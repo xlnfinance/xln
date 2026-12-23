@@ -205,7 +205,7 @@ export const handleRequestCrossJurisdictionClearEntityTx = (
   }
 
   if (canonicalRoute.status === 'clearing') {
-    // The paired close is already queued; a later cancel or removal ACK has
+    // The paired close is already queued; a later cancel or fill notice has
     // nothing left to decide.
     addMessage(newState, `🌉 Cross-j clear ${orderId} ignored: close already queued`);
     return { newState, outputs, accountTxs };
@@ -220,7 +220,7 @@ export const handleRequestCrossJurisdictionClearEntityTx = (
     && liveSourceOrderRoute(newState, accountId, orderId)
     && awaitsCrossJurisdictionBookRemoval(newState.entityId, canonicalRoute)
   ) {
-    outputs.push(buildCrossJurisdictionBookRemovalOutput(canonicalRoute, 'clear_request', accountId));
+    outputs.push(buildCrossJurisdictionBookRemovalOutput(canonicalRoute));
     addMessage(newState, `🌉 Cross-j clear ${orderId} waits for the book to remove the order`);
     return { newState, outputs, accountTxs };
   }

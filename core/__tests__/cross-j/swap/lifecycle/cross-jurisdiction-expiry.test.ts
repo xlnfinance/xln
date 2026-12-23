@@ -136,7 +136,7 @@ test('only an explicit cancel closes an unfilled pair at the source claim bounda
     expect(account.state.pulls?.size).toBe(0);
     expect(computeAccountStateRoot(account.state)).not.toBe(beforeRoot);
     const outputs: EntityInput[] = [];
-    applyCommittedCrossJurisdictionAccountTxFollowup(env, state, peer, tx, outputs);
+    applyCommittedCrossJurisdictionAccountTxFollowup(state, peer, tx, outputs, state.timestamp, []);
     expect(isCrossJurisdictionTerminalStatus(state.crossJurisdictionSwaps?.get(route.orderId)?.status)).toBe(true);
   }
   expect(readEntityFrameEventMessages(cleared.newState)).toContain(

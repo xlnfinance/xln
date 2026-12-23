@@ -1,7 +1,6 @@
 import type { EntityState } from './types';
 import type { LendingLoan, LendingSavings, LendingState } from '../types/finance/lending';
 import {
-  cloneCrossJurisdictionBookAdmission,
   cloneCrossJurisdictionRoute,
 } from '../extensions/cross-j';
 import { cloneJBatch, type JBatchState } from '../jurisdiction/machine/batch';
@@ -92,12 +91,6 @@ const cloneCrossJurisdictionState = (
       cloneCrossJurisdictionRoute,
     );
   }
-  if (source.crossJurisdictionBookAdmissions) {
-    target.crossJurisdictionBookAdmissions = new EntityCollectionCandidateMap(
-      source.crossJurisdictionBookAdmissions,
-      cloneCrossJurisdictionBookAdmission,
-    );
-  }
 };
 
 const forkPaybookEntry = (
@@ -174,7 +167,6 @@ const isolateEntityFrameShell = (
     lending: _lending,
     crossJurisdictionSwaps: _crossJurisdictionSwaps,
     crossJurisdictionAuthorizations: _crossJurisdictionAuthorizations,
-    crossJurisdictionBookAdmissions: _crossJurisdictionBookAdmissions,
     deferredAccountProposals: _deferredAccountProposals,
     settlementContinuations: _settlementContinuations,
     ...boundedShell
@@ -257,9 +249,6 @@ export const commitEntityFrameCandidateState = (state: EntityState): EntityState
   }
   if (state.crossJurisdictionAuthorizations instanceof EntityCollectionCandidateMap) {
     state.crossJurisdictionAuthorizations = state.crossJurisdictionAuthorizations.sealCandidate();
-  }
-  if (state.crossJurisdictionBookAdmissions instanceof EntityCollectionCandidateMap) {
-    state.crossJurisdictionBookAdmissions = state.crossJurisdictionBookAdmissions.sealCandidate();
   }
   return state;
 };

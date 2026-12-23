@@ -183,9 +183,11 @@ mod tests {
             Some("OWNER_RUNTIME_MISMATCH"),
         );
         let clear = json!({"orderId": route["orderId"], "cancelRemainder": true});
+        let book = |kind| command(route, &peer, kind, json!({"orderId": route["orderId"]}));
         for sibling_only in [
             request("registerCrossJurisdictionSwap"),
-            request("admitCrossJurisdictionBookOrder"),
+            book("admitCrossJurisdictionBookOrder"),
+            book("removeCrossJurisdictionBookOrder"),
             command(route, &peer, "requestCrossJurisdictionClear", clear),
         ] {
             assert_eq!(

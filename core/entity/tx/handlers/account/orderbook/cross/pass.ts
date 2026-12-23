@@ -3,7 +3,6 @@ import { buildCrossMarketOfferFromBookOrder } from '../helpers';
 import { forkBookState, type BookState } from '../../../../../../books/swap';
 import {
   buildCrossJurisdictionMarketOffer,
-  crossJurisdictionBookAdmissionKeyFor,
   type CrossMarketOffer,
 } from '../../../../../../extensions/cross-j/orderbook';
 import { swapKey, type CrossJurisdictionWorkingOrderbookOffer } from '../../../../../../books/swap/swap-execution';
@@ -30,11 +29,8 @@ export const getCrossMarketOffer = (
   const key = swapKey(offer.accountId, offer.offerId);
   const cached = pass.crossLiveOfferMeta.get(key);
   if (cached) return cached;
-  // The admitted route (or the Hub route mirror) carries the progressed remainder the book row reflects.
-  const progressedRoute =
-    getCrossAdmission(pass, offer.accountId, offer.offerId)?.route ??
-    pass.hubState.crossJurisdictionSwaps?.get(offer.offerId) ??
-    offer.crossJurisdiction;
+  // This Hub's own route carries the progressed remainder that the book row reflects.
+  const progressedRoute = pass.hubState.crossJurisdictionSwaps?.get(offer.offerId) ?? offer.crossJurisdiction;
   const marketOffer = buildCrossJurisdictionMarketOffer(
     progressedRoute === offer.crossJurisdiction ? offer : { ...offer, crossJurisdiction: progressedRoute },
     pass.hubState.entityId,
@@ -51,14 +47,6 @@ export const requireCrossMarketOffer = (pass: CrossOrderbookPass, orderId: strin
   return meta;
 };
 
-const getCrossAdmission = (
-  pass: CrossOrderbookPass,
-  accountId: string,
-  offerId: string,
-) => pass.hubState.crossJurisdictionBookAdmissions?.get(
-  crossJurisdictionBookAdmissionKeyFor(accountId, offerId),
-);
-
 export const getWorkingCrossBook = (
   pass: CrossOrderbookPass,
   pairId: string,
@@ -69,18 +57,6 @@ export const getWorkingCrossBook = (
   const working = forkBookState(committedBook);
   pass.workingBookCache.set(pairId, working);
   return working;
-};
-
-export const committedCrossRouteStatus = (
-  pass: CrossOrderbookPass,
-  accountId: string,
-  offerId: string,
-): string | undefined => {
-  const admission = getCrossAdmission(pass, accountId, offerId);
-  if (admission && admission.status !== 'admitted') {
-    return `admission:${admission.status}`;
-  }
-  return pass.hubState.crossJurisdictionSwaps?.get(offerId)?.status ?? admission?.route.status;
 };
 
 /**

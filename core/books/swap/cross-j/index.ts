@@ -18,11 +18,8 @@ import {
 } from '..';
 import { normalizeEntityRef } from '../../../support/boundary-guards';
 
-const crossJurisdictionBookOrderIdFor = (sourceEntityId: string, orderId: string): string =>
-  `${normalizeEntityRef(sourceEntityId)}:${String(orderId)}`;
-
 const crossJurisdictionBookOrderId = (route: CrossJurisdictionSwapRoute): string =>
-  crossJurisdictionBookOrderIdFor(route.source.entityId, route.orderId);
+  `${normalizeEntityRef(route.source.entityId)}:${route.orderId}`;
 
 export const removeBookOrderByIdWithPair = (
   state: EntityState,
@@ -88,23 +85,13 @@ export const hasCrossJurisdictionBookOrder = (
   route: CrossJurisdictionSwapRoute,
 ): boolean => hasBookOrderById(state, crossJurisdictionBookOrderId(route));
 
-export const removeCrossJurisdictionBookOrderByRouteId = (
+export const resizeCrossJurisdictionBookOrder = (
   state: EntityState,
-  sourceEntityId: string,
-  orderId: string,
-  storageChanges: RuntimeOverlayRecord[],
-): boolean => removeBookOrderById(
-  state,
-  crossJurisdictionBookOrderIdFor(sourceEntityId, orderId),
-  storageChanges,
-);
-
-const resizeBookOrderById = (
-  state: EntityState,
-  namespacedOrderId: string,
+  route: CrossJurisdictionSwapRoute,
   nextQtyLots: bigint,
   storageChanges: RuntimeOverlayRecord[],
 ): boolean => {
+  const namespacedOrderId = crossJurisdictionBookOrderId(route);
   if (nextQtyLots <= 0n || nextQtyLots > MAX_ORDERBOOK_QTY_LOTS) {
     throw haltRuntimeFailure("ORDERBOOK_RESIZE_INVALID", `ORDERBOOK_RESIZE_INVALID: order=${namespacedOrderId} qty=${nextQtyLots.toString()}`);
   }
@@ -133,25 +120,11 @@ const resizeBookOrderById = (
   return true;
 };
 
-export const resizeCrossJurisdictionBookOrderByRouteId = (
-  state: EntityState,
-  sourceEntityId: string,
-  orderId: string,
-  nextQtyLots: bigint,
-  storageChanges: RuntimeOverlayRecord[],
-): boolean => resizeBookOrderById(
-  state,
-  crossJurisdictionBookOrderIdFor(sourceEntityId, orderId),
-  nextQtyLots,
-  storageChanges,
-);
-
 export const materializeCrossJurisdictionBookRemainder = (
   state: EntityState,
+  route: CrossJurisdictionSwapRoute,
   input: {
     pairId: string;
-    sourceEntityId: string;
-    orderId: string;
     ownerId: string;
     side: Side;
     priceTicks: bigint;
@@ -161,7 +134,7 @@ export const materializeCrossJurisdictionBookRemainder = (
 ): boolean => {
   const ext = state.orderbookExt as OrderbookExtState | undefined;
   if (!ext) return false;
-  const namespacedOrderId = crossJurisdictionBookOrderIdFor(input.sourceEntityId, input.orderId);
+  const namespacedOrderId = crossJurisdictionBookOrderId(route);
   const existingPairs = getOrderbookPairsForOrder(ext, namespacedOrderId);
   if (existingPairs.length > 0) {
     throw haltRuntimeFailure("ORDERBOOK_REMAINDER_ALREADY_PRESENT", `ORDERBOOK_REMAINDER_ALREADY_PRESENT: order=${namespacedOrderId}`);

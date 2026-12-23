@@ -22,7 +22,6 @@ const staticMutators = new Map<string, ReadonlySet<string>>([
 ]);
 const accountCollectionFields = new Set([
   'crossJurisdictionAuthorizations',
-  'crossJurisdictionBookAdmissions',
   'crossJurisdictionSwaps',
   'deltas',
   'locks',

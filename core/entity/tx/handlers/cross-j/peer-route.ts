@@ -1,16 +1,10 @@
 import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
 import { getKnownTokenIds } from '../../../../account/utils';
-import {
-  cloneCrossJurisdictionRoute,
-  withCanonicalCrossJurisdictionRouteHash,
-} from '../../../../extensions/cross-j';
-import {
-  FailureDispositionError,
-  rejectFailure,
-} from '../../../../protocol/errors/failure-taxonomy';
+import { cloneCrossJurisdictionRoute } from '../../../../extensions/cross-j';
+import { rejectFailure } from '../../../../protocol/errors/failure-taxonomy';
 
 /**
- * Registration and book admission price both legs through the static token
+ * Registration prices both legs through the static token
  * catalog. An unknown id from a peer route is that peer's input: reject it
  * before anything is stored, never wedge the hub on every replay.
  */
@@ -36,23 +30,4 @@ export const withoutRegistryEvidence = (route: CrossJurisdictionSwapRoute): Cros
   delete terms.targetRegistryFillRatio;
   delete terms.sourceReveal;
   return terms;
-};
-
-/**
- * Canonicalize a route a sibling Entity sent. A hash mismatch
- * there is the sender's input (typed reject of its runtimeOutput); the same
- * check on a route this Entity stored stays a halt at its own call sites.
- */
-export const canonicalPeerCrossJurisdictionRoute = (
-  route: CrossJurisdictionSwapRoute,
-  code: string,
-): CrossJurisdictionSwapRoute => {
-  try {
-    return withoutRegistryEvidence(withCanonicalCrossJurisdictionRouteHash(route));
-  } catch (error) {
-    if (error instanceof FailureDispositionError) {
-      throw rejectFailure(code, `${code}:${route.orderId}:${error.code}`);
-    }
-    throw error;
-  }
 };

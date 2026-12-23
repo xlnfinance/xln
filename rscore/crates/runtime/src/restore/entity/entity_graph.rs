@@ -96,8 +96,8 @@ fn field_name(tag: u8) -> Option<&'static str> {
         40 => "accountCreditPolicies",
         41 => "orderQuotePlacedAt",
         42 => "observedQuoteBooks",
-        // Tree-backed fields 12, 13, 28, 30, 31 and 33 never appear as scalar
-        // rows; 32 (pendingCrossJurisdictionFillAcks) was retired.
+        // Tree-backed fields 12, 13, 28, 30 and 31 never appear as scalar
+        // rows; 32 and 33 were retired.
         _ => return None,
     })
 }
@@ -109,7 +109,6 @@ fn namespace(value: &str) -> Option<(&'static str, u8)> {
         "settlementContinuations" => ("settlementContinuations", 9),
         "crossJurisdictionSwaps" => ("crossJurisdictionSwaps", 3),
         "crossJurisdictionAuthorizations" => ("crossJurisdictionAuthorizations", 4),
-        "crossJurisdictionBookAdmissions" => ("crossJurisdictionBookAdmissions", 6),
         "crontabHooks" => ("crontabHooks", 7),
         _ => return None,
     })

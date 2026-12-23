@@ -180,7 +180,7 @@ pub(crate) const SCHEMAS: &[(&str, &str)] = &[
     ),
     (
         "crossJurisdictionFillNotice",
-        "orderId:string fillSeq:integer cumulativeExecutionSourceAmount:bigint cumulativeExecutionTargetAmount:bigint routeHash?:string cancelRemainder?:boolean",
+        "orderId:string fillSeq:integer cumulativeExecutionSourceAmount:bigint cumulativeExecutionTargetAmount:bigint cancelRemainder?:boolean",
     ),
     (
         "requestCrossJurisdictionClear",
@@ -191,18 +191,8 @@ pub(crate) const SCHEMAS: &[(&str, &str)] = &[
         "routeId:string observedCounterpartyEntityId:string",
     ),
     ("orderbookSweepCrossJurisdiction", "orderId:string"),
-    (
-        "admitCrossJurisdictionBookOrder",
-        "route:record reason?:string",
-    ),
-    (
-        "removeCrossJurisdictionBookOrder",
-        "orderId:string sourceEntityId:string sourceAccountId?:string route?:record reason?:string",
-    ),
-    (
-        "crossJurisdictionBookOrderRemoved",
-        "orderId:string sourceEntityId:string sourceAccountId:string route:record removedAt:integer reason?:string",
-    ),
+    ("admitCrossJurisdictionBookOrder", "orderId:string"),
+    ("removeCrossJurisdictionBookOrder", "orderId:string"),
 ];
 
 struct Field {

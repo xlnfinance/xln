@@ -16,7 +16,7 @@ struct Refusal {
     admitted: bool,
     rejected: bool,
     events: Vec<EventProjection>,
-    roots_after: [Option<String>; 3],
+    roots_after: [Option<String>; 2],
     outputs: usize,
     booked: usize,
 }
@@ -30,7 +30,6 @@ struct Before {
     frozen_accounts: Vec<String>,
     cross_jurisdiction_swaps: CollectionProjection,
     cross_jurisdiction_authorizations: CollectionProjection,
-    cross_jurisdiction_book_admissions: CollectionProjection,
 }
 
 fn hub_with_usd_ask(state: &mut EntityStateSlice, ask: BigInt) {
@@ -67,7 +66,6 @@ fn before(case: &Refusal) -> EntityStateSlice {
         .extend(row.known_accounts.iter().cloned());
     state.cross_jurisdiction_swaps = collection(&row.cross_jurisdiction_swaps);
     state.cross_jurisdiction_authorizations = collection(&row.cross_jurisdiction_authorizations);
-    state.cross_jurisdiction_book_admissions = collection(&row.cross_jurisdiction_book_admissions);
     state.orderbook = Some(crate::OrderbookState::empty(100));
     if let CanonicalValue::BigInt(ask) = canonical(&case.usd_ask) {
         hub_with_usd_ask(&mut state, ask);
@@ -139,7 +137,6 @@ fn opening_commands_get_the_typescript_answer() {
         let roots = [
             &state.cross_jurisdiction_swaps,
             &state.cross_jurisdiction_authorizations,
-            &state.cross_jurisdiction_book_admissions,
         ];
         // TypeScript creates an empty collection where Rust keeps none.
         let empty = root(&Some(EntityCanonicalCollection::empty()));

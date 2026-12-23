@@ -104,7 +104,7 @@ import { buildChangedEntityProfileHashToSign, computeEntityProfileHash } from '.
 import { entityFrameProfileEnabled, entityFrameSlowMs } from './profile';
 import { entityLog } from '../entity-log';
 import { admitOrderbookOfferForMatching } from '../account/orderbook-admission';
-import { applyCrossJurisdictionOrderbookFill } from '../../tx/handlers/account-cross-j-followups';
+import { applyCrossJurisdictionOrderbookFill } from '../../tx/handlers/cross-j/fill';
 import {
   findCounterpartyCreditPolicyConflict,
   isSelfBoardAuthorityTransitionFrame,
@@ -1086,7 +1086,7 @@ const stampOrderbookQuoteTimes = (
 };
 
 const commitOrderbookMatchResult = (context: ApplyOrderbookMatchingContext, result: OrderbookMatchResult): void => {
-  const { env, currentEntityState: state, storageChanges, candidateEffects } = context;
+  const { currentEntityState: state, storageChanges, candidateEffects } = context;
   const ext = state.orderbookExt as OrderbookExtState;
   const previousTradeCounts = new Map<string, number>();
   let matchedSwaps = 0;
@@ -1106,13 +1106,13 @@ const commitOrderbookMatchResult = (context: ApplyOrderbookMatchingContext, resu
   }
   if (result.crossJurisdictionFills.length > 0) {
     entityLog.info('crossj.firm_fills_recorded', { count: result.crossJurisdictionFills.length });
-    // Fill progress is Hub-internal: apply it to the admitted route and book
+    // Fill progress is Hub-internal: apply it to the route and its book
     // row AFTER the matcher book is installed, so the row rests at the
     // quantized remainder floor(total·r/65535) (Rust re-materializes the same),
     // not at the executed lots. The source Hub gets the same progress locally
     // or as a sibling output; the Account offers only learn the outcome at close.
     for (const fill of result.crossJurisdictionFills) {
-      applyCrossJurisdictionOrderbookFill(env, state, fill, context.allOutputs, storageChanges);
+      applyCrossJurisdictionOrderbookFill(state, fill, context.allOutputs, storageChanges);
     }
   }
   if (matchedSwaps > 0) {
@@ -1173,7 +1173,6 @@ async function applyOrderbookMatching(context: ApplyOrderbookMatchingContext): P
 }
 
 type ApplySwapCancelRequestsContext = {
-  env: EntityRuntimeContext;
   accountConsensusContext: AccountConsensusContext;
   currentEntityState: EntityState;
   allSwapCancelRequests: SwapCancelRequestEvent[];
@@ -1184,7 +1183,6 @@ type ApplySwapCancelRequestsContext = {
 
 async function applySwapCancelRequests(context: ApplySwapCancelRequestsContext): Promise<void> {
   const {
-    env,
     currentEntityState,
     allSwapCancelRequests,
     allOutputs,
@@ -1192,7 +1190,7 @@ async function applySwapCancelRequests(context: ApplySwapCancelRequestsContext):
   } = context;
   if (allSwapCancelRequests.length === 0) return;
 
-  const routedCancels = routeRemoteCrossJurisdictionBookCancels(env, currentEntityState, allSwapCancelRequests);
+  const routedCancels = routeRemoteCrossJurisdictionBookCancels(currentEntityState, allSwapCancelRequests);
   allOutputs.push(...routedCancels.outputs);
 
   const localBookCancels = routedCancels.localBookCancels;
@@ -1205,7 +1203,7 @@ async function applySwapCancelRequests(context: ApplySwapCancelRequestsContext):
   const cancelResult = processOrderbookCancels(currentEntityState, localBookCancels);
   await applyOrderbookAccountTxs(context, cancelResult, new Set());
   for (const fill of cancelResult.crossJurisdictionFills) {
-    applyCrossJurisdictionOrderbookFill(env, currentEntityState, fill, allOutputs, storageChanges);
+    applyCrossJurisdictionOrderbookFill(currentEntityState, fill, allOutputs, storageChanges);
   }
 
   const ext = currentEntityState.orderbookExt as OrderbookExtState;
@@ -1597,7 +1595,6 @@ const applyPostEntityTxPhases = async (
   }
   markRuntimeEntityFramePhase(context.env, 'apply.entity.frame.cancels');
   await applySwapCancelRequests({
-    env: context.env,
     accountConsensusContext: context.accountConsensusContext,
     currentEntityState,
     allSwapCancelRequests: context.allSwapCancelRequests,

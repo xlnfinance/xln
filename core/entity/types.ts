@@ -3,7 +3,7 @@ import type {
   ObservedMarketQuoteBookRecord,
 } from '../account/credit-policy/types';
 import type { OrderbookExtState } from '../books/swap';
-import type { CrossJurisdictionBookAdmission, CrossJurisdictionSwapRoute } from '../types/cross-jurisdiction';
+import type { CrossJurisdictionSwapRoute } from '../types/cross-jurisdiction';
 import type { DebtEntry } from '../types/finance/debt';
 import type { JHistoryFinality, JPrefixAttestation, JPrefixCertificate, JPrefixRound, ValidatorJHistory } from '../types/jurisdiction-events';
 import type { HankoString } from '../types/hanko';
@@ -381,10 +381,6 @@ export interface EntityState {
   // Exact one-shot user authorization. Both user sibling Entities record the
   // same immutable intent before either prepared Account leg is admissible.
   crossJurisdictionAuthorizations?: Map<string, CrossJurisdictionSwapRoute>;
-  // Cross-jurisdiction book admission is local hub gate state. A cross order
-  // can enter the shared matcher only after source and target account frames
-  // both committed their cross_pull_lock receipts.
-  crossJurisdictionBookAdmissions?: Map<string, CrossJurisdictionBookAdmission>;
 
   // 🔄 Rebalance Configuration - Hub-level matching strategy
   hubRebalanceConfig?: HubRebalanceConfig;

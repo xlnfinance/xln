@@ -43,6 +43,8 @@ export const prepareCrossOrderbookOffer = (
 ): PreparedCrossOffer | null => {
   const accountId = rawOffer.accountId;
   const namespacedOrderId = swapKey(accountId, rawOffer.offerId);
+  // A second admission in the same frame: the order has already traded or left in this pass.
+  if (pass.suspendedOrderIds.has(namespacedOrderId)) return null;
   const marketOffer = getCrossMarketOffer(pass, rawOffer);
   if (!marketOffer) {
     return pass.rejectInvalidCrossOffer(accountId, rawOffer.offerId, 'invalid-cross-j-route');

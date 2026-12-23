@@ -71,7 +71,6 @@ pub const ENTITY_OWNED_CONSENSUS_FIELDS: &[&str] = &[
     "observedQuoteBooks",
     "crossJurisdictionSwaps",
     "crossJurisdictionAuthorizations",
-    "crossJurisdictionBookAdmissions",
     "orderbookExt",
     "swapTradingPairs",
     "lending",

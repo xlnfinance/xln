@@ -317,14 +317,12 @@ const applyCommittedFrameTransactions = async (
       effects.accountTxs.push(...settlement.accountTxs);
       effects.hashesToSign.push(...settlement.hashesToSign);
       const crossJurisdictionHandled = applyCommittedCrossJurisdictionAccountTxFollowup(
-        env,
         state,
         counterpartyId,
         accountTx,
         effects.outputs,
         frame.timestamp,
         effects.swapOffersCreated,
-        options?.storageChanges ?? [],
       );
       if (!crossJurisdictionHandled) {
         await applyCommittedHtlcLockFollowup(

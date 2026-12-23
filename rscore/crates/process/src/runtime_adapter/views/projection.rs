@@ -98,11 +98,6 @@ pub fn entity_core(
             p.cross_jurisdiction_authorizations_present,
             &p.cross_jurisdiction_authorizations,
         ),
-        (
-            "crossJurisdictionBookAdmissions",
-            p.cross_jurisdiction_book_admissions_present,
-            &p.cross_jurisdiction_book_admissions,
-        ),
     ] {
         if present {
             out.insert(name.into(), map(values)?);

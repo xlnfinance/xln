@@ -7,13 +7,12 @@
 use thiserror::Error;
 
 /// Closed canonical EntityTx discriminant set shared with TypeScript.
-pub const ENTITY_TX_TYPES: [&str; 67] = [
+pub const ENTITY_TX_TYPES: [&str; 66] = [
     "accountInput",
     "admitCrossJurisdictionBookOrder",
     "boardHandover",
     "chat",
     "chatMessage",
-    "crossJurisdictionBookOrderRemoved",
     "crossJurisdictionFillNotice",
     "crossJurisdictionForceSiblingDispute",
     "crossPullClose",
@@ -84,7 +83,6 @@ pub enum EntityTxKind {
     BoardHandover,
     Chat,
     ChatMessage,
-    CrossJurisdictionBookOrderRemoved,
     CrossJurisdictionFillNotice,
     CrossJurisdictionForceSiblingDispute,
     CrossPullClose,
@@ -162,7 +160,6 @@ impl EntityTxKind {
             "boardHandover" => Self::BoardHandover,
             "chat" => Self::Chat,
             "chatMessage" => Self::ChatMessage,
-            "crossJurisdictionBookOrderRemoved" => Self::CrossJurisdictionBookOrderRemoved,
             "crossJurisdictionFillNotice" => Self::CrossJurisdictionFillNotice,
             "crossJurisdictionForceSiblingDispute" => Self::CrossJurisdictionForceSiblingDispute,
             "crossPullClose" => Self::CrossPullClose,
@@ -236,7 +233,6 @@ impl EntityTxKind {
             Self::BoardHandover => "boardHandover",
             Self::Chat => "chat",
             Self::ChatMessage => "chatMessage",
-            Self::CrossJurisdictionBookOrderRemoved => "crossJurisdictionBookOrderRemoved",
             Self::CrossJurisdictionFillNotice => "crossJurisdictionFillNotice",
             Self::CrossJurisdictionForceSiblingDispute => "crossJurisdictionForceSiblingDispute",
             Self::CrossPullClose => "crossPullClose",

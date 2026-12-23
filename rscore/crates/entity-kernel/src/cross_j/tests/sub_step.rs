@@ -4,10 +4,7 @@ use crate::swapbook::{
     validate_orderbook_outputs,
 };
 
-fn match_routes(
-    owner: &mut EntityStateSlice,
-    routes: Vec<CanonicalValue>,
-) -> Vec<CrossJurisdictionBookFill> {
+fn match_routes(owner: &mut EntityStateSlice, routes: Vec<CanonicalValue>) -> Vec<CanonicalValue> {
     let mut deltas = Vec::new();
     for route in routes {
         deltas.extend(admit(owner, route));
@@ -18,7 +15,7 @@ fn match_routes(
 /// The book admits an untraded order. `route` may carry the fills this book made since.
 fn admit(owner: &mut EntityStateSlice, route: CanonicalValue) -> Vec<SameJOutputDelta> {
     let kind = EntityTxKind::AdmitCrossJurisdictionBookOrder;
-    let mut opening = route.clone();
+    let mut opening = canonical_route(&route, kind).unwrap();
     set(&mut opening, "status", string("resting")).unwrap();
     for name in [
         "fillSeq",
@@ -28,20 +25,17 @@ fn admit(owner: &mut EntityStateSlice, route: CanonicalValue) -> Vec<SameJOutput
     ] {
         remove(&mut opening, name).unwrap();
     }
-    apply_admit(owner, &tx(kind, opening)).expect("admit authenticated route");
-    let route = canonical_route(&route, kind).unwrap();
     let order_id = text(&route, "orderId").unwrap().to_owned();
-    let key = format!(
-        "{}:{order_id}",
-        nested_text(&route, "source", "entityId").unwrap()
-    );
-    let admissions = collection(&mut owner.cross_jurisdiction_book_admissions);
-    let mut admission = admissions.get(&key).unwrap().clone();
-    set(&mut admission, "route", route.clone()).unwrap();
-    admissions.insert(key, admission).unwrap();
-    collection(&mut owner.cross_jurisdiction_swaps)
-        .insert(order_id, route.clone())
-        .unwrap();
+    let store = |owner: &mut EntityStateSlice, route: CanonicalValue| {
+        collection(&mut owner.cross_jurisdiction_swaps)
+            .insert(order_id.clone(), route)
+            .unwrap();
+    };
+    store(owner, opening);
+    let command = book_command(kind, text(&route, "orderId").unwrap());
+    apply_admit(owner, &BTreeMap::new(), &command).expect("admit registered order");
+    let route = canonical_route(&route, kind).unwrap();
+    store(owner, route.clone());
     let (account_id, offer) = cross_jurisdiction_working_offer(&route).unwrap();
     vec![SameJOutputDelta::Upsert {
         account_id,
@@ -52,7 +46,7 @@ fn admit(owner: &mut EntityStateSlice, route: CanonicalValue) -> Vec<SameJOutput
 fn match_deltas(
     owner: &mut EntityStateSlice,
     deltas: &[crate::swapbook::SameJOutputDelta],
-) -> (Vec<(String, AccountTx)>, Vec<CrossJurisdictionBookFill>) {
+) -> (Vec<(String, AccountTx)>, Vec<CanonicalValue>) {
     let context = crate::DeterministicContext::hlt_default();
     let entity_id = owner.entity_id.clone();
     let book = owner.orderbook.as_mut().unwrap();
@@ -113,16 +107,21 @@ fn reciprocal(ask: &CanonicalValue, id: &str, divisor: u64) -> CanonicalValue {
     bid
 }
 
-/// The ratio the receiver derives from the amounts in a fill.
-fn recorded_ratio(fill: &CrossJurisdictionBookFill) -> Option<u64> {
-    let kind = EntityTxKind::CrossJurisdictionFillNotice;
-    let executed = bigint(&fill.data, "cumulativeExecutionTargetAmount").unwrap();
-    fill_ratio_after(&fill.route, &executed, kind).ok()
+fn stored_route(owner: &EntityStateSlice, order_id: &str) -> CanonicalValue {
+    let routes = owner.cross_jurisdiction_swaps.as_ref().unwrap();
+    routes.get(order_id).unwrap().clone()
 }
 
-fn commit_fills(owner: &mut EntityStateSlice, effects: Vec<CrossJurisdictionBookFill>) {
+/// The ratio the receiver derives from the amounts in a fill.
+fn recorded_ratio(route: &CanonicalValue, fill: &CanonicalValue) -> Option<u64> {
+    let kind = EntityTxKind::CrossJurisdictionFillNotice;
+    let executed = bigint(fill, "cumulativeExecutionTargetAmount").unwrap();
+    fill_ratio_after(route, &executed, kind).ok()
+}
+
+fn commit_fills(owner: &mut EntityStateSlice, effects: Vec<CanonicalValue>) {
     for fill in effects {
-        let committed = commit_cross_jurisdiction_book_fill(owner, fill).expect("commit progress");
+        let committed = commit_cross_jurisdiction_book_fill(owner, &fill).expect("commit progress");
         apply_cross_jurisdiction_fill_deltas(
             owner.orderbook.as_mut().unwrap(),
             &committed.orderbook_deltas,
@@ -219,25 +218,22 @@ fn equal_leg_partial_route() -> CanonicalValue {
     ask
 }
 
-fn equal_leg_fill(
-    ask: CanonicalValue,
-    amount: i64,
-) -> Result<CrossJurisdictionBookFill, EntityKernelError> {
-    let market = cross_jurisdiction_market(&ask)?;
+fn equal_leg_fill(ask: &CanonicalValue, amount: i64) -> Result<CanonicalValue, EntityKernelError> {
+    let market = cross_jurisdiction_market(ask)?;
     let execution = BigInt::from(amount);
     build_cross_jurisdiction_book_fill("order-1", ask, &market, &execution, &execution, false)
 }
 
 #[test]
 fn cross_j_sub_step_uses_exact_execution_instead_of_rounded_claims() {
-    let fill = equal_leg_fill(equal_leg_partial_route(), 500)
+    let fill = equal_leg_fill(&equal_leg_partial_route(), 500)
         .expect("a sub-step execution still advances the sequence");
-    assert_eq!(unsigned(&fill.data, "fillSeq"), Some(2));
+    assert_eq!(unsigned(&fill, "fillSeq"), Some(2));
     for key in [
         "cumulativeExecutionSourceAmount",
         "cumulativeExecutionTargetAmount",
     ] {
-        assert_eq!(bigint(&fill.data, key), Some(600.into()));
+        assert_eq!(bigint(&fill, key), Some(600.into()));
     }
 }
 
@@ -266,20 +262,15 @@ fn cross_j_sub_step_commits_to_book_and_source_before_the_next_match() {
     {
         let fills = match_routes(&mut owner, vec![reciprocal(&full, id, divisor)]);
         assert_eq!(fills.len(), 2);
-        let notice = fills[0].data.clone();
+        let notice = fills[0].clone();
         assert_eq!(text(&notice, "orderId"), Some("order-1"));
         commit_fills(&mut owner, fills);
-        let source = owner.cross_jurisdiction_swaps.as_ref().unwrap();
-        let admission = owner.cross_jurisdiction_book_admissions.as_ref().unwrap();
-        let row = admission
-            .get("0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2:order-1")
-            .unwrap();
-        for route in [source.get("order-1").unwrap(), field(row, "route").unwrap()] {
-            assert_eq!(unsigned(route, "fillSeq"), Some(seq));
-            assert_eq!(unsigned(route, "cumulativeFillRatio"), Some(ratio));
-            assert_eq!(bigint(route, "executionSourceAmount"), Some(total.into()));
-            assert_eq!(bigint(route, "executionTargetAmount"), Some(total.into()));
-        }
+        let routes = owner.cross_jurisdiction_swaps.as_ref().unwrap();
+        let route = routes.get("order-1").unwrap();
+        assert_eq!(unsigned(route, "fillSeq"), Some(seq));
+        assert_eq!(unsigned(route, "cumulativeFillRatio"), Some(ratio));
+        assert_eq!(bigint(route, "executionSourceAmount"), Some(total.into()));
+        assert_eq!(bigint(route, "executionTargetAmount"), Some(total.into()));
         assert!(
             owner
                 .orderbook
@@ -289,7 +280,7 @@ fn cross_j_sub_step_commits_to_book_and_source_before_the_next_match() {
                 .is_empty()
         );
         let before = owner.clone();
-        let retry = committed::apply_source_hub_fill_progress(&mut owner, &notice, kind, rejected);
+        let retry = committed::record_progress(&mut owner, &notice, kind, rejected);
         assert!(retry.unwrap().is_none());
         assert_eq!(owner, before);
     }
@@ -298,23 +289,23 @@ fn cross_j_sub_step_commits_to_book_and_source_before_the_next_match() {
 #[test]
 fn cross_j_sub_step_keeps_the_ratio_and_requires_both_executions() {
     let mut ask = equal_leg_partial_route();
-    let fill = equal_leg_fill(ask.clone(), 500).unwrap();
+    let fill = equal_leg_fill(&ask, 500).unwrap();
     let kind = EntityTxKind::CrossJurisdictionFillNotice;
     for key in [
         "cumulativeExecutionSourceAmount",
         "cumulativeExecutionTargetAmount",
     ] {
-        let mut unchanged = fill.data.clone();
+        let mut unchanged = fill.clone();
         set(&mut unchanged, key, CanonicalValue::BigInt(100.into())).unwrap();
         let mut prior = ask.clone();
         let result = committed::with_fill_progress(&mut prior, &unchanged, 2_000, kind, invalid);
         assert!(result.is_err());
         assert_eq!(prior, ask);
     }
-    committed::with_fill_progress(&mut ask, &fill.data, 2_000, kind, invalid).unwrap();
+    committed::with_fill_progress(&mut ask, &fill, 2_000, kind, invalid).unwrap();
     assert_eq!(unsigned(&ask, "cumulativeFillRatio"), Some(1));
     assert_eq!(bigint(&ask, "executionSourceAmount"), Some(600.into()));
-    assert!(equal_leg_fill(ask, 100_000_000).is_err());
+    assert!(equal_leg_fill(&ask, 100_000_000).is_err());
 }
 
 #[test]
@@ -356,17 +347,20 @@ fn cross_j_sub_step_maker_remains_matchable_after_second_fill() {
     );
     let maker_fill = next_effects
         .iter()
-        .find(|fill| text(&fill.data, "orderId") == Some("order-1"))
+        .find(|fill| text(fill, "orderId") == Some("order-1"))
         .expect("maker progress");
     // TS buildCrossJurisdictionFillInstruction: 200_004 + 399_990 projects
     // to the full ladder step. Only an explicit taker cancel may mark it.
     assert_eq!(
-        bigint(&maker_fill.data, "cumulativeExecutionTargetAmount"),
+        bigint(maker_fill, "cumulativeExecutionTargetAmount"),
         Some(599_994.into())
     );
-    assert_eq!(recorded_ratio(maker_fill), Some(65_535));
     assert_eq!(
-        field(&maker_fill.data, "cancelRemainder"),
+        recorded_ratio(&stored_route(&owner, "order-1"), maker_fill),
+        Some(65_535)
+    );
+    assert_eq!(
+        field(maker_fill, "cancelRemainder"),
         Some(&CanonicalValue::Bool(false))
     );
     commit_fills(&mut owner, next_effects);
@@ -387,19 +381,19 @@ fn cross_j_sub_step_unmatchable_dust_preserves_ratio_and_cancels() {
     }
     let market = cross_jurisdiction_market(&ask).unwrap();
     let fill =
-        build_cross_jurisdiction_book_fill("order-1", ask, &market, &1.into(), &2.into(), false)
+        build_cross_jurisdiction_book_fill("order-1", &ask, &market, &1.into(), &2.into(), false)
             .unwrap();
-    assert_eq!(recorded_ratio(&fill), Some(21_845));
-    assert_eq!(unsigned(&fill.data, "fillSeq"), Some(2));
+    assert_eq!(recorded_ratio(&ask, &fill), Some(21_845));
+    assert_eq!(unsigned(&fill, "fillSeq"), Some(2));
     assert_eq!(
-        bigint(&fill.data, "cumulativeExecutionSourceAmount"),
+        bigint(&fill, "cumulativeExecutionSourceAmount"),
         Some(2.into())
     );
     assert_eq!(
-        bigint(&fill.data, "cumulativeExecutionTargetAmount"),
+        bigint(&fill, "cumulativeExecutionTargetAmount"),
         Some(3.into())
     );
-    assert!(canonical_bool(&fill.data, "cancelRemainder"));
+    assert!(canonical_bool(&fill, "cancelRemainder"));
 }
 
 #[test]
@@ -425,8 +419,8 @@ fn a_remainder_below_one_lot_leaves_through_its_pull_and_never_by_a_resolve() {
     let [cancel] = fills.as_slice() else {
         panic!("the remainder must be cancelled exactly once");
     };
-    assert_eq!(text(&cancel.data, "orderId"), Some("order-1"));
-    assert!(canonical_bool(&cancel.data, "cancelRemainder"));
+    assert_eq!(text(cancel, "orderId"), Some("order-1"));
+    assert!(canonical_bool(cancel, "cancelRemainder"));
 }
 
 #[test]
@@ -440,7 +434,7 @@ fn cross_j_fills_leave_maker_first_whatever_the_order_ids() {
     owner.orderbook = Some(crate::OrderbookState::empty(10_000));
     assert!(match_routes(&mut owner, vec![bid]).is_empty());
     let fills = match_routes(&mut owner, vec![ask]);
-    let order_ids = fills.iter().map(|fill| text(&fill.data, "orderId"));
+    let order_ids = fills.iter().map(|fill| text(fill, "orderId"));
     assert_eq!(
         order_ids.collect::<Vec<_>>(),
         [Some("maker"), Some("order-1")]
@@ -486,8 +480,8 @@ fn a_self_trade_after_a_fill_closes_the_cross_taker_remainder() {
     let (_, fills) = match_deltas(&mut owner, &deltas);
     let outcome = fills.iter().map(|fill| {
         (
-            text(&fill.data, "orderId"),
-            canonical_bool(&fill.data, "cancelRemainder"),
+            text(fill, "orderId"),
+            canonical_bool(fill, "cancelRemainder"),
         )
     });
     assert_eq!(
@@ -525,7 +519,7 @@ fn a_cancel_keeps_the_position_of_its_offer_behind_an_earlier_trade() {
         .collect::<Vec<_>>();
     let (account_txs, fills) = match_deltas(&mut owner, &deltas);
     assert!(account_txs.is_empty());
-    let order_ids = fills.iter().map(|fill| text(&fill.data, "orderId"));
+    let order_ids = fills.iter().map(|fill| text(fill, "orderId"));
     assert_eq!(
         order_ids.collect::<Vec<_>>(),
         [Some("maker"), Some("order-1"), Some("dust")]
@@ -553,9 +547,12 @@ fn cross_j_sub_step_does_not_reuse_stale_remainder_inside_pair_job() {
         2,
         "second taker must not reuse the first match's stale remainder"
     );
-    assert_eq!(text(&fills[0].data, "orderId"), Some("order-1"));
-    assert_eq!(text(&fills[1].data, "orderId"), Some("tiny-1"));
-    assert_eq!(recorded_ratio(&fills[1]), Some(65_535));
+    assert_eq!(text(&fills[0], "orderId"), Some("order-1"));
+    assert_eq!(text(&fills[1], "orderId"), Some("tiny-1"));
+    assert_eq!(
+        recorded_ratio(&stored_route(&owner, "tiny-1"), &fills[1]),
+        Some(65_535)
+    );
     commit_fills(&mut owner, fills);
     assert!(
         owner
@@ -571,13 +568,13 @@ fn cross_j_sub_step_does_not_reuse_stale_remainder_inside_pair_job() {
 fn cross_j_cancel_defaults_only_absent_execution_totals_to_claims() {
     let (mut ask, _) = partial_route();
     let cancel = |route: &CanonicalValue| {
-        let fill = build_cross_jurisdiction_cancel_fill("order-1", route.clone()).unwrap();
-        assert_eq!(unsigned(&fill.data, "fillSeq"), Some(1));
-        assert_eq!(recorded_ratio(&fill), Some(21_845));
-        assert!(canonical_bool(&fill.data, "cancelRemainder"));
+        let fill = recorded_progress(route, true).unwrap();
+        assert_eq!(unsigned(&fill, "fillSeq"), Some(1));
+        assert_eq!(recorded_ratio(route, &fill), Some(21_845));
+        assert!(canonical_bool(&fill, "cancelRemainder"));
         (
-            bigint(&fill.data, "cumulativeExecutionSourceAmount").unwrap(),
-            bigint(&fill.data, "cumulativeExecutionTargetAmount").unwrap(),
+            bigint(&fill, "cumulativeExecutionSourceAmount").unwrap(),
+            bigint(&fill, "cumulativeExecutionTargetAmount").unwrap(),
         )
     };
     assert_eq!(cancel(&ask), (100_000.into(), 200_000.into()));
@@ -609,8 +606,8 @@ fn cross_j_sub_step_cancel_preserves_prior_claims_and_retires_the_book() {
         .get("order-1")
         .unwrap()
         .clone();
-    let cancel = build_cross_jurisdiction_cancel_fill("order-1", current).unwrap();
-    assert_eq!(unsigned(&cancel.data, "fillSeq"), Some(2));
+    let cancel = recorded_progress(&current, true).unwrap();
+    assert_eq!(unsigned(&cancel, "fillSeq"), Some(2));
     commit_fills(&mut owner, vec![cancel]);
     let book = owner.orderbook.as_ref().unwrap();
     assert!(book.resolving_offers.is_empty());
@@ -704,7 +701,7 @@ fn cross_j_live_usdt_usdc_partial_fill_keeps_the_committed_remainder() {
 fn cross_j_sub_step_with_cancel_records_the_trade() {
     let ask = equal_leg_partial_route();
     let kind = EntityTxKind::CrossJurisdictionFillNotice;
-    let mut data = equal_leg_fill(ask.clone(), 500).unwrap().data;
+    let mut data = equal_leg_fill(&ask, 500).unwrap();
     set(&mut data, "cancelRemainder", CanonicalValue::Bool(true)).unwrap();
     let mut state = EntityStateSlice::empty(
         "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
@@ -713,7 +710,7 @@ fn cross_j_sub_step_with_cancel_records_the_trade() {
     collection(&mut state.cross_jurisdiction_swaps)
         .insert("order-1".into(), ask)
         .unwrap();
-    committed::apply_source_hub_fill_progress(&mut state, &data, kind, rejected)
+    committed::record_progress(&mut state, &data, kind, rejected)
         .unwrap()
         .expect("the cancel requests the clear");
     let routes = state.cross_jurisdiction_swaps.as_ref().unwrap();

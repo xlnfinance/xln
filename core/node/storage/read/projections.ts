@@ -33,8 +33,7 @@ type EntityStorageTreeField =
   | 'deferredAccountProposals'
   | 'settlementContinuations'
   | 'crossJurisdictionSwaps'
-  | 'crossJurisdictionAuthorizations'
-  | 'crossJurisdictionBookAdmissions';
+  | 'crossJurisdictionAuthorizations';
 
 type StorageCrontabScalarState = Pick<CrontabState, 'tasks'>;
 
@@ -128,10 +127,6 @@ export const projectEntityCoreDoc = (
     ...withDefinedProperty(
       'crossJurisdictionAuthorizations',
       state.crossJurisdictionAuthorizations && projectCrossJurisdictionRoutes(state.crossJurisdictionAuthorizations),
-    ),
-    ...withDefinedProperty(
-      'crossJurisdictionBookAdmissions',
-      state.crossJurisdictionBookAdmissions && projectStorageMap(state.crossJurisdictionBookAdmissions),
     ),
   };
 };

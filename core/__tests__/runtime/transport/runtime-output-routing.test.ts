@@ -1779,7 +1779,7 @@ describe('runtime output routing', () => {
     expect(enqueued).toEqual([{ ...input, from: sourceRuntimeId }]);
   });
 
-  test('rejects remote P2P registerCrossJurisdictionSwap and admitCrossJurisdictionBookOrder before frame admission', () => {
+  test('rejects cross-j sibling commands from a remote Runtime before frame admission', () => {
     const localRuntimeId = runtimeId('11');
     const remoteRuntimeId = runtimeId('22');
     const sourceHub = entityId('31');
@@ -1836,7 +1836,7 @@ describe('runtime output routing', () => {
       getP2P: () => null,
     };
 
-    for (const nestedType of ['registerCrossJurisdictionSwap', 'admitCrossJurisdictionBookOrder'] as const) {
+    const reject = (nestedType: string, data: unknown, reason: string) => {
       const input: RoutedEntityInput = {
         runtimeId: localRuntimeId,
         entityId: targetHub,
@@ -1848,39 +1848,21 @@ describe('runtime output routing', () => {
             sourceEntityId: sourceHub,
             sourceSignerId: sourceHubSigner,
             targetEntityId: targetHub,
-            entityTxs: [{ type: nestedType, data: { route } }],
+            entityTxs: [{ type: nestedType, data }],
           },
         } as any],
       };
-      expect(() => routeInboundP2PEntityInput(env, remoteRuntimeId, input, deps))
-        .toThrow(`REMOTE_HUB_SIBLING_TX_FORBIDDEN:${nestedType}`);
-    }
-
+      expect(() => routeInboundP2PEntityInput(env, remoteRuntimeId, input, deps)).toThrow(`${reason}:${nestedType}`);
+    };
+    reject('registerCrossJurisdictionSwap', { route }, 'REMOTE_HUB_SIBLING_TX_FORBIDDEN');
     for (const nestedType of [
       'crossJurisdictionForceSiblingDispute',
+      'admitCrossJurisdictionBookOrder',
       'removeCrossJurisdictionBookOrder',
       'crossJurisdictionFillNotice',
       'crossPullClose',
       'materializeCrossJurisdictionSwap',
       'requestCrossJurisdictionClear',
-    ] as const) {
-      const input: RoutedEntityInput = {
-        runtimeId: localRuntimeId,
-        entityId: targetHub,
-        signerId: targetHubSigner,
-        entityTxs: [{
-          type: 'runtimeOutput',
-          data: {
-            protocol: 'cross-j',
-            sourceEntityId: sourceHub,
-            sourceSignerId: sourceHubSigner,
-            targetEntityId: targetHub,
-            entityTxs: [{ type: nestedType, data: { orderId: route.orderId } }],
-          },
-        } as any],
-      };
-      expect(() => routeInboundP2PEntityInput(env, remoteRuntimeId, input, deps))
-        .toThrow(`REMOTE_INTRA_RUNTIME_TX_FORBIDDEN:${nestedType}`);
-    }
+    ]) reject(nestedType, { orderId: route.orderId }, 'REMOTE_INTRA_RUNTIME_TX_FORBIDDEN');
   });
 });

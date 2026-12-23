@@ -50,7 +50,6 @@ const CONSENSUS_FIELDS: &[&str] = &[
     "swapTradingPairs",
     "crossJurisdictionSwaps",
     "crossJurisdictionAuthorizations",
-    "crossJurisdictionBookAdmissions",
     "hubRebalanceConfig",
     "lending",
     "accountCreditPolicies",
@@ -88,7 +87,6 @@ const STORAGE_CORE_FIELDS: &[&str] = &[
     "swapTradingPairs",
     "crossJurisdictionSwaps",
     "crossJurisdictionAuthorizations",
-    "crossJurisdictionBookAdmissions",
     "hubRebalanceConfig",
     "lending",
     "prevFrameHash",
@@ -110,7 +108,6 @@ const COLLECTION_FIELDS: &[&str] = &[
     "settlementContinuations",
     "crossJurisdictionSwaps",
     "crossJurisdictionAuthorizations",
-    "crossJurisdictionBookAdmissions",
 ];
 
 #[derive(Debug, Error)]

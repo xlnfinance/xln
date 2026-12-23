@@ -4,7 +4,6 @@ import { safeParse } from '../../../protocol/serialization';
 import { createOrderbookExtState } from '../../../books/swap';
 import { markWorkingOrderbookOffer } from '../../../books/swap/swap-execution';
 import { processOrderbookSwaps } from '../../../entity/tx/handlers/account/orderbook';
-import { createEmptyEntityCollectionCandidate } from '../../../entity/state/persistent-collection-map';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 import { crossJDeadlines, crossJSourceClaimAt } from '../../../extensions/cross-j/deadlines';
 import { makeJurisdiction, makeState } from '../../helpers/cross-j';
@@ -27,7 +26,6 @@ test('cross-j quoted price uses cross admission, never same-j cancellation', () 
     makeJurisdiction('source', 31337, 'a1', 'a2'),
   );
   state.timestamp = route.createdAt;
-  state.crossJurisdictionBookAdmissions = createEmptyEntityCollectionCandidate();
   state.orderbookExt = createOrderbookExtState({
     entityId: state.entityId,
     name: 'cross quote',
@@ -38,15 +36,6 @@ test('cross-j quoted price uses cross admission, never same-j cancellation', () 
   });
   for (const [index, route] of [fixture.baselineRoute, fixture.route].entries()) {
     state.crossJurisdictionSwaps!.set(route.orderId, route);
-    state.crossJurisdictionBookAdmissions.set(`${route.source.entityId}:${route.orderId}`, {
-      orderId: route.orderId,
-      routeHash: route.routeHash!,
-      sourceEntityId: route.source.entityId,
-      bookOwnerEntityId: state.entityId,
-      status: 'admitted',
-      route,
-      updatedAt: state.timestamp,
-    });
     const offer = markWorkingOrderbookOffer({
       offerId: route.orderId,
       accountId: route.source.entityId,
@@ -92,7 +81,6 @@ test('a cross offer with 0 executable lots is cancelled through pull clearing, n
     makeJurisdiction('source', 31337, 'a1', 'a2'),
   );
   state.timestamp = route.createdAt;
-  state.crossJurisdictionBookAdmissions = createEmptyEntityCollectionCandidate();
   state.orderbookExt = createOrderbookExtState({
     entityId: state.entityId,
     name: 'cross dust',
@@ -102,15 +90,6 @@ test('a cross offer with 0 executable lots is cancelled through pull clearing, n
     supportedPairs: [],
   });
   state.crossJurisdictionSwaps!.set(route.orderId, route);
-  state.crossJurisdictionBookAdmissions.set(`${route.source.entityId}:${route.orderId}`, {
-    orderId: route.orderId,
-    routeHash: route.routeHash!,
-    sourceEntityId: route.source.entityId,
-    bookOwnerEntityId: state.entityId,
-    status: 'admitted',
-    route,
-    updatedAt: state.timestamp,
-  });
   const offer = markWorkingOrderbookOffer({
     offerId: route.orderId,
     accountId: route.source.entityId,
@@ -137,7 +116,7 @@ test('a cross offer with 0 executable lots is cancelled through pull clearing, n
 
 test('a committed cross offer on a dead route is never booked and never halts the book owner', () => {
   // The counterparty times its Account commit, so the offer can land after
-  // the source claim fell due or its admission closed or started resolving. That was
+  // the source claim fell due or the order was closed. That was
   // a plain Error in Entity frame application: a hub halt.
   const route = fixture.baselineRoute;
   const env = createEmptyEnv('cross-j-dead-route-admission');
@@ -146,7 +125,6 @@ test('a committed cross offer on a dead route is never booked and never halts th
     route.sourceHubSignerId!,
     makeJurisdiction('source', 31337, 'a1', 'a2'),
   );
-  state.crossJurisdictionBookAdmissions = createEmptyEntityCollectionCandidate();
   const offer = markWorkingOrderbookOffer({
     offerId: route.orderId,
     accountId: route.source.entityId,
@@ -166,23 +144,15 @@ test('a committed cross offer on a dead route is never booked and never halts th
     timeInForce: 0,
     crossJurisdiction: route,
   });
-  const admitWith = (status: 'admitted' | 'closed' | 'resolving', timestamp: number) => {
+  const admitWith = (status: CrossJurisdictionSwapRoute['status'], timestamp: number) => {
     state.timestamp = timestamp;
-    state.crossJurisdictionBookAdmissions!.set(`${route.source.entityId}:${route.orderId}`, {
-      orderId: route.orderId,
-      routeHash: route.routeHash!,
-      sourceEntityId: route.source.entityId,
-      bookOwnerEntityId: state.entityId,
-      status,
-      route,
-      updatedAt: route.createdAt,
-    });
+    state.crossJurisdictionSwaps!.set(route.orderId, { ...route, status });
     return admitOrderbookOfferForMatching(env, state, offer);
   };
-  expect(admitWith('admitted', route.createdAt)?.offerId).toBe(route.orderId);
+  expect(admitWith('resting', route.createdAt)?.offerId).toBe(route.orderId);
   const claimAt = crossJSourceClaimAt(crossJDeadlines(route).source);
-  expect(admitWith('admitted', claimAt - 1)?.offerId).toBe(route.orderId);
-  expect(admitWith('admitted', claimAt)).toBeNull();
-  expect(admitWith('closed', route.createdAt)).toBeNull();
-  expect(admitWith('resolving', route.createdAt)).toBeNull();
+  expect(admitWith('resting', claimAt - 1)?.offerId).toBe(route.orderId);
+  expect(admitWith('resting', claimAt)).toBeNull();
+  expect(admitWith('cancelled', route.createdAt)).toBeNull();
+  expect(admitWith('clear_requested', route.createdAt)).toBeNull();
 });

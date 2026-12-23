@@ -1,49 +1,24 @@
 import { haltRuntimeFailure, rejectFailure } from "../../../protocol/errors/failure-taxonomy";
 import { normalizeEntityRef } from '../account-key';
 import { crossJurisdictionPullRole } from '../j-events-htlc/cross-jurisdiction-helpers';
-import type { AccountTx, RuntimeOverlayRecord } from '../../../types/account';
+import type { AccountTx } from '../../../types/account';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
-import type { EntityInput, EntityOutput, EntityState } from '../../types';
-import type { EntityRuntimeContext } from '../../runtime-context';
-import type { EntityTx } from '../../../types/entity-tx';
+import type { EntityInput, EntityState } from '../../types';
 import {
   cloneCrossJurisdictionRoute,
-  CROSS_J_MAX_FILL_RATIO,
-  applyCrossJurisdictionFillProgress,
   getCrossJurisdictionCommittedProofRatio,
-  getCrossJurisdictionExecutedAmounts,
   isCrossJurisdictionTerminalStatus,
   transitionCrossJurisdictionRouteStatus,
 } from '../../../extensions/cross-j/index';
 import { isCrossJSourceClaimDue } from '../../../extensions/cross-j/deadlines';
 import { crossJurisdictionBookOwnerRef } from '../../../extensions/cross-j/market';
-import {
-  buildCrossJurisdictionFillProgressData,
-  type CrossJurisdictionFillProgressData,
-} from '../../../extensions/cross-j/fill-notice';
-import {
-  markCrossJurisdictionBookAdmissionClosed,
-  type CrossJurisdictionFillInstruction,
-} from '../../../extensions/cross-j/orderbook';
+import { crossJurisdictionRouteOffer } from '../../../extensions/cross-j/orderbook';
 import { decodeHashLadderBinary } from '../../../protocol/htlc/hash-ladder';
-import { crossJurisdictionRouteSigner } from '../../../extensions/cross-j/boundary';
-import { createStructuredLogger, shortId, shortOrder } from '../../../support/logger';
-import { removeCrossJurisdictionBookOrder } from '../../../books/swap/cross-j';
+import { createStructuredLogger, shortOrder } from '../../../support/logger';
 import { addMessage } from '../../frame-events';
 import { getEntityCollectionValueForWrite } from '../../state/persistent-collection-map';
-import {
-  buildCrossJurisdictionBookRemovalOutput,
-  buildCrossJurisdictionEntityOutput,
-  buildCrossJurisdictionFillNoticeOutput,
-} from '../j-events-htlc/cross-j-outputs';
-import {
-  applyCrossJurisdictionBookFillToState,
-  handleAdmitCrossJurisdictionBookOrderEntityTx,
-} from './cross-j/book-order';
-import {
-  armCrossJurisdictionRoute,
-  storeCrossJurisdictionRoute,
-} from './cross-j/route-lifetime';
+import { buildCrossJurisdictionBookAdmissionOutput } from '../j-events-htlc/cross-j-outputs';
+import { armCrossJurisdictionRoute, storeCrossJurisdictionRoute } from './cross-j/route-lifetime';
 import type { SwapOfferEvent } from './account';
 
 const crossJFollowupLog = createStructuredLogger('crossj.followup');
@@ -102,31 +77,6 @@ export const transitionTargetLegTerminal = (
   return terminal;
 };
 
-const isLocalBookOwner = (state: EntityState, route: CrossJurisdictionSwapRoute): boolean =>
-  crossJurisdictionBookOwnerRef(route) === normalizeEntityRef(state.entityId);
-
-const removeOrRouteCrossJurisdictionBookOrder = (
-  env: EntityRuntimeContext,
-  newState: EntityState,
-  route: CrossJurisdictionSwapRoute,
-  outputs: EntityOutput[],
-  reason: string,
-  storageChanges: RuntimeOverlayRecord[],
-): void => {
-  if (isLocalBookOwner(newState, route)) {
-    removeCrossJurisdictionBookOrder(newState, route, storageChanges);
-    markCrossJurisdictionBookAdmissionClosed(
-      newState,
-      route.source.entityId,
-      route.orderId,
-      Number(newState.timestamp || env.state.timestamp || 0),
-    );
-    return;
-  }
-
-  outputs.push(buildCrossJurisdictionBookRemovalOutput(route, reason));
-};
-
 const committedPullMatchesRoute = (
   accountTx: Extract<AccountTx, { type: 'cross_pull_lock' }>,
   route: CrossJurisdictionSwapRoute,
@@ -154,51 +104,29 @@ const committedPullMatchesRoute = (
 };
 
 const admitCommittedSourcePullToBook = (
-  env: EntityRuntimeContext,
   state: EntityState,
   route: CrossJurisdictionSwapRoute,
   outputs: EntityInput[],
   swapOffersCreated: SwapOfferEvent[],
-  storageChanges: RuntimeOverlayRecord[],
 ): void => {
   addMessage(state, `🌉 Cross-j swap ${route.orderId} committed by both Account legs`);
   // The user decides when its ACK arrives. A pair that opened too late to trade never enters the book, and its Pulls
   // close like those of any other order: the user asks this Hub, or starts a dispute.
   if (isCrossJSourceClaimDue(route, state.timestamp)) return;
-  const ownerId = crossJurisdictionBookOwnerRef(route);
-  const admissionTx: Extract<EntityTx, { type: 'admitCrossJurisdictionBookOrder' }> = {
-    type: 'admitCrossJurisdictionBookOrder',
-    data: {
-      route: cloneCrossJurisdictionRoute(route),
-      reason: 'atomic_account_pair_committed',
-    },
-  };
-  if (ownerId === normalizeEntityRef(state.entityId)) {
-    const local = handleAdmitCrossJurisdictionBookOrderEntityTx(
-      env,
-      state,
-      admissionTx,
-      { mutableFrameState: true, storageChanges },
-    );
-    swapOffersCreated.push(...local.swapOffersCreated);
-    return;
+  if (crossJurisdictionBookOwnerRef(route) === normalizeEntityRef(state.entityId)) {
+    swapOffersCreated.push(crossJurisdictionRouteOffer(route));
+  } else {
+    outputs.push(buildCrossJurisdictionBookAdmissionOutput(route));
   }
-  outputs.push(buildCrossJurisdictionEntityOutput(
-    ownerId,
-    crossJurisdictionRouteSigner(route, ownerId),
-    [admissionTx],
-  ));
 };
 
 const queueBookAdmissionOnCommittedPull = (
-  env: EntityRuntimeContext,
   newState: EntityState,
   counterpartyId: string,
   accountTx: Extract<AccountTx, { type: 'cross_pull_lock' }>,
   outputs: EntityInput[],
   committedAt: number,
   swapOffersCreated: SwapOfferEvent[],
-  storageChanges: RuntimeOverlayRecord[],
 ): boolean => {
   const { crossJurisdiction: binding, crossJurisdictionRoute: carriedRoute, pullId } = accountTx.data;
   if (!carriedRoute) {
@@ -238,211 +166,49 @@ const queueBookAdmissionOnCommittedPull = (
   // it, because a fill ends in a disclosed witness, and one disclosed before the Source answer pays the user on Target
   // with no Source lock behind it (`eager_reveal_loses` in proofs/lean/CrossJ.lean).
   if (role.leg === 'source' && role.localIsHub) {
-    admitCommittedSourcePullToBook(env, newState, route, outputs, swapOffersCreated, storageChanges);
+    admitCommittedSourcePullToBook(newState, route, outputs, swapOffersCreated);
   }
   return true;
 };
 
-const claimWritableCrossJRoute = (
-  state: EntityState,
-  orderId: string,
-): CrossJurisdictionSwapRoute => {
-  const routes = state.crossJurisdictionSwaps;
-  const route = routes
-    ? getEntityCollectionValueForWrite(routes, orderId)
-    : undefined;
-  if (!route) {
-    throw haltRuntimeFailure(
-      'CROSS_J_PULL_CLOSE_ROUTE_FORK_MISSING',
-      `CROSS_J_PULL_CLOSE_ROUTE_FORK_MISSING:${orderId}`,
-    );
-  }
-  return route;
-};
-
 const applyCrossPullCloseFollowup = (
-  env: EntityRuntimeContext,
   newState: EntityState,
   counterpartyId: string,
   accountTx: Extract<AccountTx, { type: 'cross_pull_close' }>,
-  outputs: EntityInput[],
-  storageChanges: RuntimeOverlayRecord[],
 ): boolean => {
   const { pullId, binary, crossJurisdiction: { orderId } } = accountTx.data;
   const { fillRatio } = decodeHashLadderBinary(binary);
-  const route = newState.crossJurisdictionSwaps?.get(orderId);
+  const routes = newState.crossJurisdictionSwaps;
+  const route = routes && getEntityCollectionValueForWrite(routes, orderId);
   const role = route && crossJurisdictionPullRole(route, pullId, newState.entityId, counterpartyId);
   if (!route || !role) {
     throw haltRuntimeFailure('CROSS_J_PULL_CLOSE_ROUTE_MISSING', `CROSS_J_PULL_CLOSE_ROUTE_MISSING: pull=${pullId} order=${orderId}`);
   }
-  const sourceHub = role.leg === 'source' && role.localIsHub;
-  if (isTerminalPullReplay(route, fillRatio)) {
-    if (sourceHub) removeOrRouteCrossJurisdictionBookOrder(env, newState, route, outputs, 'settled', storageChanges);
-    return true;
-  }
+  if (isTerminalPullReplay(route, fillRatio)) return true;
   assertCrossPullCloseAllowed(route, fillRatio, role.leg, role.localIsHub);
-  const writable = claimWritableCrossJRoute(newState, orderId);
-  writable.cumulativeFillRatio = fillRatio;
-  const terminal = transitionTargetLegTerminal(writable, newState.timestamp, fillRatio);
-  armCrossJurisdictionRoute(newState, writable);
-  if (sourceHub) removeOrRouteCrossJurisdictionBookOrder(env, newState, writable, outputs, terminal, storageChanges);
+  route.cumulativeFillRatio = fillRatio;
+  transitionTargetLegTerminal(route, newState.timestamp, fillRatio);
+  armCrossJurisdictionRoute(newState, route);
   crossJFollowupLog.debug(role.leg === 'source' ? 'pull.close.source_hub_committed' : 'pull.close.settled', {
-    route: shortOrder(writable.orderId, 12),
+    route: shortOrder(route.orderId, 12),
     ratio: fillRatio,
   });
   return true;
 };
 
-const requestClearFromSourceHub = (
-  state: EntityState,
-  route: CrossJurisdictionSwapRoute,
-  cancelRemainder: boolean,
-  outputs: EntityOutput[],
-): void => {
-  const signerId = String(state.config.validators[0] || '').trim().toLowerCase();
-  if (!signerId) throw haltRuntimeFailure("CROSS_J_SELF_SIGNER_MISSING", `CROSS_J_SELF_SIGNER_MISSING:${route.orderId}:${state.entityId}`);
-  outputs.push({
-    entityId: state.entityId,
-    signerId,
-    entityTxs: [{
-      type: 'requestCrossJurisdictionClear',
-      data: {
-        orderId: route.orderId,
-        cancelRemainder,
-      },
-    }],
-  });
-};
-
-/**
- * Source-Hub view of Hub-internal fill progress. The route mirror is what the
- * proposer reveals against; a terminal fill (or cancel) requests the clear,
- * which decides what a source Account in dispute still allows.
- * Returns false for an exact duplicate (durable sibling delivery may retry).
- * `refuse` names the fault: a delivered notice is refused alone, our own book halts.
- */
-export const applySourceHubCrossJurisdictionFillProgress = (
-  env: EntityRuntimeContext,
-  newState: EntityState,
-  fill: CrossJurisdictionFillProgressData,
-  outputs: EntityOutput[],
-  storageChanges: RuntimeOverlayRecord[],
-  refuse: typeof rejectFailure | typeof haltRuntimeFailure,
-): boolean => {
-  const routes = newState.crossJurisdictionSwaps;
-  const route = routes
-    ? getEntityCollectionValueForWrite(routes, fill.orderId)
-    : undefined;
-  if (!route) {
-    throw refuse('CROSS_J_FILL_ROUTE_MISSING', `CROSS_J_FILL_ROUTE_MISSING:${fill.orderId}`);
-  }
-  if (normalizeEntityRef(newState.entityId) !== normalizeEntityRef(route.source.counterpartyEntityId)) {
-    throw refuse('CROSS_J_FILL_SOURCE_HUB_REQUIRED', `CROSS_J_FILL_SOURCE_HUB_REQUIRED:${fill.orderId}:${normalizeEntityRef(newState.entityId)}`);
-  }
-  if (
-    fill.routeHash &&
-    route.routeHash &&
-    fill.routeHash.toLowerCase() !== route.routeHash.toLowerCase()
-  ) {
-    throw refuse('CROSS_J_FILL_ROUTE_HASH_MISMATCH', `CROSS_J_FILL_ROUTE_HASH_MISMATCH:${fill.orderId}`);
-  }
-  if (isCrossJurisdictionTerminalStatus(route.status)) return false;
-  const currentSeq = route.fillSeq ?? 0;
-  const executed = getCrossJurisdictionExecutedAmounts(route);
-  // One step has one pair of amounts, whether the order is open or already closing.
-  if (
-    fill.fillSeq === currentSeq &&
-    (executed.source !== fill.cumulativeExecutionSourceAmount || executed.target !== fill.cumulativeExecutionTargetAmount)
-  ) {
-    throw rejectFailure('CROSS_J_EXECUTION_NOTICE_CONFLICT', `CROSS_J_EXECUTION_NOTICE_CONFLICT:${fill.orderId}:${fill.fillSeq}`);
-  }
-  // Once the clear is requested the ladder reveal is the only remaining
-  // authority: a late fill must never re-open or raise the ratio.
-  if (route.status === 'clear_requested' || route.status === 'clearing') return false;
-  if (route.status !== 'resting' && route.status !== 'partially_filled') {
-    throw refuse('CROSS_J_FILL_ROUTE_NOT_OPEN', `CROSS_J_FILL_ROUTE_NOT_OPEN:${fill.orderId}:${route.status}`);
-  }
-  if (fill.fillSeq < currentSeq || (fill.fillSeq === currentSeq && !fill.cancelRemainder)) return false;
-
-  const previousStatus = route.status;
-  if (fill.fillSeq > currentSeq) {
-    const next = applyCrossJurisdictionFillProgress(route, fill, newState.timestamp);
-    if (!next) {
-      throw refuse('CROSS_J_FILL_PROGRESS_INVALID', `CROSS_J_FILL_PROGRESS_INVALID:${fill.orderId}:` +
-        `${fill.cumulativeExecutionSourceAmount}:${fill.cumulativeExecutionTargetAmount}`);
-    }
-    transitionCrossJurisdictionRouteStatus(route, next.status, newState.timestamp);
-    Object.assign(route, next);
-  }
-  if (fill.cancelRemainder) transitionCrossJurisdictionRouteStatus(route, 'clear_requested', newState.timestamp);
-  const ratio = getCrossJurisdictionCommittedProofRatio(route);
-  crossJFollowupLog.debug('fill.applied', {
-    entity: shortId(newState.entityId),
-    offer: shortOrder(fill.orderId, 12),
-    previousStatus,
-    status: route.status,
-    ratio,
-    fillSeq: route.fillSeq,
-    cancel: fill.cancelRemainder,
-  });
-
-  if (!fill.cancelRemainder && ratio < CROSS_J_MAX_FILL_RATIO) return true;
-  // The book owner already removed its row for a terminal progress; only a
-  // local book still needs the removal and the admission close here.
-  if (isLocalBookOwner(newState, route)) {
-    removeOrRouteCrossJurisdictionBookOrder(env, newState, route, outputs, 'fill_closed', storageChanges);
-  }
-  requestClearFromSourceHub(newState, route, Boolean(fill.cancelRemainder), outputs);
-  return true;
-};
-
-/**
- * Book-owner entry point for a matched or cancelled cross-j order. Applies the
- * progress to the admitted route and book row, then hands the same progress
- * to the source Hub: locally when it is this Entity, otherwise as a durable
- * sibling output. Nothing here touches an Account frame.
- */
-export const applyCrossJurisdictionOrderbookFill = (
-  env: EntityRuntimeContext,
-  newState: EntityState,
-  instruction: CrossJurisdictionFillInstruction,
-  outputs: EntityOutput[],
-  storageChanges: RuntimeOverlayRecord[],
-): void => {
-  const data = buildCrossJurisdictionFillProgressData(instruction);
-  applyCrossJurisdictionBookFillToState(env, newState, instruction.accountId, data, storageChanges);
-  const sourceHub = normalizeEntityRef(instruction.route.source.counterpartyEntityId);
-  if (sourceHub === normalizeEntityRef(newState.entityId)) {
-    applySourceHubCrossJurisdictionFillProgress(env, newState, data, outputs, storageChanges, haltRuntimeFailure);
-    return;
-  }
-  outputs.push(buildCrossJurisdictionFillNoticeOutput(instruction));
-};
-
 export function applyCommittedCrossJurisdictionAccountTxFollowup(
-  env: EntityRuntimeContext,
   newState: EntityState,
   counterpartyId: string,
   accountTx: AccountTx,
   outputs: EntityInput[],
   committedAt: number,
   swapOffersCreated: SwapOfferEvent[],
-  storageChanges: RuntimeOverlayRecord[],
 ): boolean {
   if (accountTx.type === 'cross_pull_lock') {
-    return queueBookAdmissionOnCommittedPull(
-      env,
-      newState,
-      counterpartyId,
-      accountTx,
-      outputs,
-      committedAt,
-      swapOffersCreated,
-      storageChanges,
-    );
+    return queueBookAdmissionOnCommittedPull(newState, counterpartyId, accountTx, outputs, committedAt, swapOffersCreated);
   }
   if (accountTx.type === 'cross_pull_close') {
-    return applyCrossPullCloseFollowup(env, newState, counterpartyId, accountTx, outputs, storageChanges);
+    return applyCrossPullCloseFollowup(newState, counterpartyId, accountTx);
   }
   return false;
 }

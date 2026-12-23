@@ -2865,7 +2865,7 @@
           }
         }
       ],
-      "canonicalRuntimeStateHash": "0x77410c7e93d7e48d7d733bffe488e8b8dd0ca79446c7da40f115fd1c4a5fe059",
+      "canonicalRuntimeStateHash": "0xd7ae820f18cc64836a198b295177715b45cdad46eb5f5beece19931efb1810c0",
       "effects": {
         "effectCount": 0,
         "orderedEffectDigest": "0x6b2b8de2742a87c6ea94e3897c037a0f74a19e13ed0bd6e31d9498c6dfb465b2",
@@ -3189,13 +3189,9 @@
             {
               "message": "🌉 Cross-j swap cross-j-opening-lifecycle-v1 committed by both Account legs",
               "type": "status"
-            },
-            {
-              "message": "🌉 Cross-j book admit cross-j-opening-lifecycle-v1: atomic_account_pair_committed",
-              "type": "status"
             }
           ],
-          "hash": "0xbfe5495d9f2bd2e8b19ca1055d28ccbd63d9a9fb00d796cddb2694d9b157fa0b",
+          "hash": "0xd3a7019ccb27e09b9bbbe8e9f79c3456f57327a76d40efde44708381446adaff",
           "height": 4,
           "nestedTxTypes": [],
           "parentFrameHash": "0x297fd9a622ee2b90ac91ac968dea686132d91d49e51ffc411a1333290ce15e28",
@@ -3211,10 +3207,6 @@
             {
               "digest": "0x5e65d3813e8e3d52d7c18b0d27f1c8e6cd0ab26b12c4ac64e1440a6fed7906da",
               "field": "crontabState"
-            },
-            {
-              "digest": "0x55eaa3bc330aa89def39d9381acd9d6e7a878ed80ef1e7244dbfb5bf69be231a",
-              "field": "crossJurisdictionBookAdmissions"
             },
             {
               "digest": "0x70dff0fdeed5546f3d26afca8f05ecf81aaab2f50d9b8d4fd83212d6054d546b",
@@ -3274,7 +3266,7 @@
             }
           ],
           "signerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
-          "stateRoot": "0x3473dafd73115da2b7c03ed9d4ec444f965e4dd88d2238f4b21527ab29718465",
+          "stateRoot": "0x860293121a63d113fca1aaaa9f0ff0afad2927704f85c0031eae1badeedbb118",
           "txTypes": [
             "accountInput"
           ],
@@ -3315,7 +3307,7 @@
         {
           "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
           "height": 4,
-          "root": "0x3473dafd73115da2b7c03ed9d4ec444f965e4dd88d2238f4b21527ab29718465",
+          "root": "0x860293121a63d113fca1aaaa9f0ff0afad2927704f85c0031eae1badeedbb118",
           "signerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea"
         },
         {
@@ -3326,8 +3318,8 @@
         }
       ],
       "events": {
-        "eventCount": 4,
-        "orderedEventDigest": "0x1d8f1cc899f9fd027c8dd71977f7e804800f7ebcd2fe4b0fea51b8102ea84f71",
+        "eventCount": 3,
+        "orderedEventDigest": "0xf6e4cdd624ec1147a3557cea1004ecd40eb1ce1921ec0551a61730166c8a8d2e",
         "runtimeHeight": 2
       },
       "outbox": {
@@ -3336,7 +3328,7 @@
         "outputs": [],
         "walOutputs": []
       },
-      "projectionDigest": "0x9f7d843308635fe6c9c61a77af1f2249ff778506c73f53b1da4d98a16a6347cc",
+      "projectionDigest": "0x0e0d7b7ffe465126360dd82bcff3898f071aef204adb36ef20050cc693d554c0",
       "runtimeHeight": 2
     }
   ],

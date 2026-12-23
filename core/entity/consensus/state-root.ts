@@ -79,7 +79,6 @@ export const ENTITY_STATE_ROOT_FIELDS = [
   'swapTradingPairs',
   'crossJurisdictionSwaps',
   'crossJurisdictionAuthorizations',
-  'crossJurisdictionBookAdmissions',
   'hubRebalanceConfig',
   'lending',
   'accountCreditPolicies',
@@ -481,7 +480,6 @@ const projectEntityConsensusState = (
         'settlementContinuations',
         'crossJurisdictionSwaps',
         'crossJurisdictionAuthorizations',
-        'crossJurisdictionBookAdmissions',
       ].includes(field))
       .filter((field) => Object.hasOwn(state, field) && state[field] !== undefined)
       .map((field) => [field, state[field]]),
@@ -525,9 +523,6 @@ const projectEntityConsensusState = (
       : {}),
     ...(state.crossJurisdictionAuthorizations
       ? { crossJurisdictionAuthorizations: entityCollectionCommitment(state.crossJurisdictionAuthorizations, cold) }
-      : {}),
-    ...(state.crossJurisdictionBookAdmissions
-      ? { crossJurisdictionBookAdmissions: entityCollectionCommitment(state.crossJurisdictionBookAdmissions, cold) }
       : {}),
     ...(orderbookExt ? { orderbookExt } : {}),
   };

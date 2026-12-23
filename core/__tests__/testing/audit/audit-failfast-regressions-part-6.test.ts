@@ -49,14 +49,12 @@ import { generateLazyEntityId } from '../../../entity/factory';
 
 import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
 
-import { openCrossJurisdictionBookAdmission } from '../../../extensions/cross-j/orderbook';
 
 import {
   buildCrossJurisdictionPullBinding,
   buildCrossJurisdictionPullReveal,
   buildPreparedCrossJurisdictionRoute,
   deriveCrossJurisdictionPrivateSeed,
-  withCanonicalCrossJurisdictionRouteHash,
 } from '../../../extensions/cross-j/index';
 
 
@@ -64,7 +62,7 @@ import {
 import { buildCrossJurisdictionEntityOutput } from '../../../entity/tx/j-events-htlc/cross-j-outputs';
 
 
-import { handleCrossJurisdictionBookOrderRemovedEntityTx } from '../../../entity/tx/handlers/cross-j/book-removal-ack';
+import { handleCrossJurisdictionFillNoticeEntityTx } from '../../../entity/tx/handlers/cross-j/fill';
 
 
 import { handleDisputeFinalize, handleDisputeStart, handlePrepareDispute } from '../../../entity/tx/handlers/dispute/index';
@@ -415,7 +413,6 @@ describe('audit fail-fast regressions', () => {
     putTestCrossPull(account, route);
     state.accounts.set(sourceUser, account);
     state.crossJurisdictionSwaps = new Map([[offerId, { ...route, status: 'resting' as const }]]);
-    openCrossJurisdictionBookAdmission(state, route, env.state.timestamp).status = 'admitted';
 
     const result = await handlePrepareDispute(
       state,
@@ -430,35 +427,19 @@ describe('audit fail-fast regressions', () => {
       entityTxs: [
         {
           type: 'removeCrossJurisdictionBookOrder',
-          data: { orderId: offerId, sourceEntityId: sourceUser, reason: 'account_dispute_prepare' },
+          data: { orderId: offerId },
         },
       ],
     });
 
-    const ack: Extract<EntityTx, { type: 'crossJurisdictionBookOrderRemoved' }> = {
-      type: 'crossJurisdictionBookOrderRemoved',
+    // The book filled half before it removed the row, and that notice has not arrived.
+    const afterAck = await handleCrossJurisdictionFillNoticeEntityTx(env, result.newState, {
+      type: 'crossJurisdictionFillNotice',
       data: {
-        orderId: offerId,
-        sourceEntityId: sourceUser,
-        sourceAccountId: sourceUser,
-        // The book filled half before it removed the row, and that notice has not arrived.
-        route: { ...route, status: 'partially_filled', fillSeq: 2, cumulativeFillRatio: 32_768,
-          executionSourceAmount: 500n, executionTargetAmount: 1_000n },
-        removedAt: env.state.timestamp,
-        reason: 'account_dispute_prepare',
+        orderId: offerId, fillSeq: 2,
+        cumulativeExecutionSourceAmount: 500n, cumulativeExecutionTargetAmount: 1_000n, cancelRemainder: true,
       },
-    };
-    // A reused order id alone cannot release a dispute waiting on another route.
-    const { routeHash: _hash, ...terms } = route;
-    const other = withCanonicalCrossJurisdictionRouteHash({ ...terms, createdAt: terms.createdAt + 1 });
-    await expect(handleCrossJurisdictionBookOrderRemovedEntityTx(env, result.newState, {
-      ...ack, data: { ...ack.data, route: other },
-    })).rejects.toThrow('CROSS_J_BOOK_REMOVAL_ACK_ROUTE_HASH_MISMATCH');
-    await expect(handleCrossJurisdictionBookOrderRemovedEntityTx(env, result.newState, {
-      ...ack, data: { ...ack.data, sourceEntityId: targetHub },
-    })).rejects.toThrow('CROSS_J_BOOK_REMOVAL_ACK_ROUTE_MISMATCH');
-    expect(result.newState.accounts.get(sourceUser)?.disputePrepare?.pendingOrderbookRemovalIds).toEqual([offerId]);
-    const afterAck = await handleCrossJurisdictionBookOrderRemovedEntityTx(env, result.newState, ack);
+    });
     expect(afterAck.newState.crossJurisdictionSwaps?.get(offerId)).toMatchObject({
       status: 'clear_requested', fillSeq: 2, cumulativeFillRatio: 32_768,
       executionSourceAmount: 500n, executionTargetAmount: 1_000n,

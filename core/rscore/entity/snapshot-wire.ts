@@ -33,7 +33,6 @@ const OWNED_FIELDS = new Set([
   'lending',
   'crossJurisdictionSwaps',
   'crossJurisdictionAuthorizations',
-  'crossJurisdictionBookAdmissions',
   'paybook',
   'orderbookExt',
   'swapTradingPairs',
@@ -272,7 +271,6 @@ export const entitySnapshotWire = (state: EntityState): RscoreWireValue[] => {
     state.lending === undefined ? null : canonicalValueWire(state.lending),
     crossJurisdictionCollectionWire(state.crossJurisdictionSwaps),
     crossJurisdictionCollectionWire(state.crossJurisdictionAuthorizations),
-    crossJurisdictionCollectionWire(state.crossJurisdictionBookAdmissions),
     canonicalValueWire(state.proposals),
     state.entityRegistryActionState === undefined
       ? null

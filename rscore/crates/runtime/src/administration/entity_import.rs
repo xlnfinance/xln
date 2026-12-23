@@ -245,7 +245,6 @@ pub(crate) fn apply(
             entity.profile.name = name.into();
         }
         entity.deferred_account_proposals = Some(EntityCanonicalCollection::empty());
-        entity.cross_jurisdiction_book_admissions = Some(EntityCanonicalCollection::empty());
         entity.swap_trading_pairs = Some(swap_pairs(j));
         let (key, state, mut live) = crate::create_entity_genesis_slot(
             entity,

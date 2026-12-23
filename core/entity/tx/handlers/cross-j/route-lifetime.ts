@@ -1,10 +1,6 @@
 import { haltRuntimeFailure } from '../../../../protocol/errors/failure-taxonomy';
 import { cloneCrossJurisdictionRoute } from '../../../../extensions/cross-j/index';
 import { CROSS_J_ROUTE_RECHECK_MS, crossJRouteEnd } from '../../../../extensions/cross-j/deadlines';
-import {
-  crossJurisdictionBookAdmissionKey,
-  deleteCrossJurisdictionBookAdmission,
-} from '../../../../extensions/cross-j/orderbook';
 import { hasCrossJurisdictionBookOrder } from '../../../../books/swap/cross-j';
 import type { AccountReplica, AccountTx } from '../../../../types/account';
 import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
@@ -65,8 +61,6 @@ export const isCrossJurisdictionRouteNeeded = (
   state: EntityState,
   route: CrossJurisdictionSwapRoute,
 ): boolean => {
-  const admission = state.crossJurisdictionBookAdmissions?.get(crossJurisdictionBookAdmissionKey(route));
-  if (admission && admission.status !== 'closed') return true;
   if (hasCrossJurisdictionBookOrder(state, route)) return true;
   const local = normalizeEntityRef(state.entityId);
   return [route.source, route.target].some(leg => {
@@ -83,5 +77,4 @@ export const deleteCrossJurisdictionRoute = (state: EntityState, route: CrossJur
   const routes = ensureEntityCollectionCandidate(state.crossJurisdictionSwaps, cloneCrossJurisdictionRoute);
   state.crossJurisdictionSwaps = routes;
   routes.delete(route.orderId);
-  deleteCrossJurisdictionBookAdmission(state, route);
 };

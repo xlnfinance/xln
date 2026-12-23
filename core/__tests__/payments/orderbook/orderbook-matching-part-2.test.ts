@@ -204,20 +204,7 @@ describe('orderbook matching execution mapping', () => {
       config: catalogAnchoredConfig,
       entityId: HUB_ENTITY,
       accounts: new Map(),
-      crossJurisdictionBookAdmissions: new Map([
-        [
-          orderKey(MAKER_ENTITY, 'maker-cross-partial'),
-          {
-            orderId: 'maker-cross-partial',
-            routeHash: 'hash',
-            sourceEntityId: MAKER_ENTITY,
-            bookOwnerEntityId: HUB_ENTITY,
-            status: 'admitted',
-            route,
-            updatedAt: 2,
-          },
-        ],
-      ]),
+      crossJurisdictionSwaps: new Map([['maker-cross-partial', route]]),
       orderbookExt: {
         hubProfile: {
           entityId: HUB_ENTITY,

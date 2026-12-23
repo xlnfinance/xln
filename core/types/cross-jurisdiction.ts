@@ -40,26 +40,11 @@ export interface CrossJurisdictionRevealWitness {
 
 type CrossJurisdictionBookLeg = 'source' | 'target';
 
-export type CrossJurisdictionBookStatus =
-  | 'admitted'
-  | 'resolving'
-  | 'closed';
-
 /** Opening-time binding of a pull to its route; fill progress never reaches it. */
 export interface CrossJurisdictionPullBinding {
   orderId: string;
   routeHash: string;
   leg: CrossJurisdictionBookLeg;
-}
-
-export interface CrossJurisdictionBookAdmission {
-  orderId: string;
-  routeHash: string;
-  sourceEntityId: string;
-  bookOwnerEntityId: string;
-  status: CrossJurisdictionBookStatus;
-  route: CrossJurisdictionSwapRoute;
-  updatedAt: number;
 }
 
 /**

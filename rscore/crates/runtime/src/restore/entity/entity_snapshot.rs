@@ -439,15 +439,12 @@ pub fn entity_snapshot_from_graph(
     }
     let paybook = object(required(core, "paybook", "core")?, "core.paybook")?;
     exact_allowed(paybook, &["entries", "feesEarned"], "core.paybook")?;
-    let admissions = entity_collection(
-        core.get("crossJurisdictionBookAdmissions"),
-        "crossJurisdictionBookAdmissions",
-    )?;
+    let cross_jurisdiction_swaps =
+        entity_collection(core.get("crossJurisdictionSwaps"), "crossJurisdictionSwaps")?;
     if let Some(book) = orderbook.as_mut() {
         xln_rscore_entity_kernel::hydrate_cross_jurisdiction_offers(
             &mut book.snapshot,
-            &entity_id,
-            admissions.as_ref(),
+            cross_jurisdiction_swaps.as_ref(),
         )
         .map_err(|error| EntitySnapshotRestoreError::Kernel(error.to_string()))?;
     }
@@ -549,15 +546,11 @@ pub fn entity_snapshot_from_graph(
             xln_rscore_entity_kernel::decode_canonical_swap_trading_pairs,
         )?,
         lending: core.get("lending").map(lending_state).transpose()?,
-        cross_jurisdiction_swaps: entity_collection(
-            core.get("crossJurisdictionSwaps"),
-            "crossJurisdictionSwaps",
-        )?,
+        cross_jurisdiction_swaps,
         cross_jurisdiction_authorizations: entity_collection(
             core.get("crossJurisdictionAuthorizations"),
             "crossJurisdictionAuthorizations",
         )?,
-        cross_jurisdiction_book_admissions: admissions,
         j_history_finality: canonical_field(
             core,
             "jHistoryFinality",

@@ -2,20 +2,13 @@ import { normalizeEntityRef } from '../../entity/tx/account-key';
 import { haltRuntimeFailure } from '../../protocol/errors/failure-taxonomy';
 import {
   CROSS_J_MAX_FILL_RATIO,
-  cloneCrossJurisdictionBookAdmission,
   cloneCrossJurisdictionRoute,
   crossJurisdictionFillRatioAfter,
   deriveCanonicalCrossJurisdictionMarket,
   getCrossJurisdictionCommittedFillAmounts,
   getCrossJurisdictionExecutedAmounts,
-  withCanonicalCrossJurisdictionRouteHash,
 } from './index';
-import { isCrossJSourceClaimDue } from './deadlines';
 import { crossJurisdictionBookOwnerRef } from './market';
-import {
-  createEmptyEntityCollectionCandidate,
-  getEntityCollectionValueForWrite,
-} from '../../entity/state/persistent-collection-map';
 import {
   baseAmountFromLotsForDecimals,
   computePriceTicksForBaseQuote,
@@ -26,7 +19,7 @@ import {
 } from '../../books/swap';
 import { getSwapPairOrientation, getTokenInfo, isLiquidSwapToken } from '../../account/utils';
 import type { NormalizedOrderbookOffer } from '../../books/swap/swap-execution';
-import type { CrossJurisdictionBookAdmission, CrossJurisdictionSwapRoute } from '../../types/cross-jurisdiction';
+import type { CrossJurisdictionSwapRoute } from '../../types/cross-jurisdiction';
 import type { EntityState } from '../../entity/types';
 import type { SwapOfferEvent } from '../../account/tx/apply-types';
 import { getJurisdictionStackId } from '../../jurisdiction/machine/jurisdiction-stack';
@@ -114,115 +107,10 @@ export const getCrossJurisdictionLocalUsdCapError = (
 export const isCrossJurisdictionBookRiskRejection = (error: string | null): boolean =>
   Boolean(error?.startsWith('CROSS_J_BOOK_USD_CAP_EXCEEDED:'));
 
-export const crossJurisdictionBookAdmissionKeyFor = (sourceEntityId: string, orderId: string): string =>
-  `${normalizeEntityRef(sourceEntityId)}:${String(orderId || '')}`;
-
-export const crossJurisdictionBookAdmissionKey = (route: CrossJurisdictionSwapRoute): string =>
-  crossJurisdictionBookAdmissionKeyFor(route.source.entityId, route.orderId);
-
-export const openCrossJurisdictionBookAdmission = (
-  currentEntityState: EntityState,
-  route: CrossJurisdictionSwapRoute,
-  now: number,
-): CrossJurisdictionBookAdmission => {
-  const key = crossJurisdictionBookAdmissionKey(route);
-  currentEntityState.crossJurisdictionBookAdmissions ??=
-    createEmptyEntityCollectionCandidate(cloneCrossJurisdictionBookAdmission);
-  const admission: CrossJurisdictionBookAdmission = {
-    orderId: route.orderId,
-    routeHash: route.routeHash || '',
-    sourceEntityId: normalizeEntityRef(route.source.entityId),
-    bookOwnerEntityId: crossJurisdictionBookOwnerRef(route),
-    status: 'admitted',
-    route: cloneCrossJurisdictionRoute(route),
-    updatedAt: now,
-  };
-  currentEntityState.crossJurisdictionBookAdmissions.set(key, admission);
-  return admission;
-};
-
-export const markCrossJurisdictionBookAdmissionResolving = (
-  currentEntityState: EntityState,
-  route: CrossJurisdictionSwapRoute,
-  now: number,
-): void => {
-  const canonicalRoute = withCanonicalCrossJurisdictionRouteHash(route);
-  const key = crossJurisdictionBookAdmissionKey(canonicalRoute);
-  const admissions = currentEntityState.crossJurisdictionBookAdmissions;
-  const admission = admissions
-    ? getEntityCollectionValueForWrite(admissions, key)
-    : undefined;
-  if (!admission || admission.status === 'closed') return;
-  admission.status = 'resolving';
-  admission.updatedAt = now;
-};
-
-export const markCrossJurisdictionBookAdmissionClosed = (
-  currentEntityState: EntityState,
-  sourceEntityId: string,
-  orderId: string,
-  now: number,
-): void => {
-  const key = crossJurisdictionBookAdmissionKeyFor(sourceEntityId, orderId);
-  const admissions = currentEntityState.crossJurisdictionBookAdmissions;
-  const admission = admissions
-    ? getEntityCollectionValueForWrite(admissions, key)
-    : undefined;
-  if (!admission) return;
-  admission.status = 'closed';
-  admission.updatedAt = now;
-};
-
-export const deleteCrossJurisdictionBookAdmission = (state: EntityState, route: CrossJurisdictionSwapRoute): void => {
-  state.crossJurisdictionBookAdmissions?.delete(crossJurisdictionBookAdmissionKey(route));
-};
-
-export const getCrossJurisdictionBookAdmissionError = (
-  currentEntityState: EntityState,
-  route: CrossJurisdictionSwapRoute,
-  now: number,
-): string | null => {
-  const canonicalRoute = withCanonicalCrossJurisdictionRouteHash(route);
-  const currentOwner = normalizeEntityRef(currentEntityState.entityId);
-  const bookOwner = crossJurisdictionBookOwnerRef(canonicalRoute);
-  if (bookOwner !== currentOwner) {
-    return `CROSS_J_ORDER_WRONG_BOOK_OWNER: order=${canonicalRoute.orderId} owner=${bookOwner} current=${currentOwner}`;
-  }
-  if (!canonicalRoute.sourcePull || !canonicalRoute.targetPull) {
-    return `CROSS_J_ORDER_LOCK_REF_MISSING: order=${canonicalRoute.orderId}`;
-  }
-  if (isCrossJSourceClaimDue(canonicalRoute, now)) {
-    return `CROSS_J_ORDER_CLAIM_DUE: order=${canonicalRoute.orderId}`;
-  }
-
-  const key = crossJurisdictionBookAdmissionKey(canonicalRoute);
-  const admission = currentEntityState.crossJurisdictionBookAdmissions?.get(key);
-  if (!admission) return `CROSS_J_BOOK_ADMISSION_MISSING: order=${canonicalRoute.orderId}`;
-  if (admission.status === 'closed') {
-    return `CROSS_J_BOOK_ADMISSION_CLOSED: order=${canonicalRoute.orderId}`;
-  }
-  if (admission.status === 'resolving') {
-    return `CROSS_J_BOOK_ADMISSION_RESOLVING: order=${canonicalRoute.orderId}`;
-  }
-  if (
-    admission.orderId !== canonicalRoute.orderId ||
-    admission.routeHash.toLowerCase() !== (canonicalRoute.routeHash || '').toLowerCase() ||
-    normalizeEntityRef(admission.bookOwnerEntityId) !== bookOwner
-  ) {
-    return `CROSS_J_BOOK_ADMISSION_ROUTE_MISMATCH: order=${canonicalRoute.orderId}`;
-  }
-
-  // USD risk is checked exactly once by the source/book Hub before either
-  // bilateral Pull registration is emitted. Rechecking a mutable latest price
-  // after both Account locks commit could close a fully collateralized route
-  // solely because the authority ask moved between frames.
-  return null;
-};
-
 /**
  * Hub-internal progress of one cross-j order. Fill progress never enters
- * bilateral Account consensus: the book owner applies it to its admitted route
- * and book row, the source Hub applies it to its route mirror, and the
+ * bilateral Account consensus: the book owner applies it to its route and
+ * book row, the source Hub applies it to its own route, and the
  * hash-ladder reveal at close settles both legs at `fillRatio`.
  *
  * It carries the exact amounts the book traded. `crossJurisdictionFillRatioAfter` turns their

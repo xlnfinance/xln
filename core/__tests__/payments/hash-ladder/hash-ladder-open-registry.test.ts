@@ -13,7 +13,6 @@ import {
   buildPreparedCrossJurisdictionRoute,
   deriveCrossJurisdictionPrivateSeed,
 } from '../../../extensions/cross-j';
-import { crossJurisdictionBookOwnerRef } from '../../../extensions/cross-j/market';
 import { revealWitness } from '../../../protocol/htlc/registry-slot';
 import { createEmptyEnv } from '../../../runtime';
 import type { CrossJurisdictionPullLeg, CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
@@ -156,17 +155,7 @@ test('no peer can hand this Entity registry evidence: it would skip its own reve
     expect(stored(clean.newState, route)).toEqual(route);
   }
 
-  // A book message carries another Hub's view. The book keeps only the opening terms.
   const { state, route, reveal } = party('targetUser');
-  const book = party(crossJurisdictionBookOwnerRef(route) === entity('02') ? 'sourceHub' : 'targetHub');
-  book.state.crossJurisdictionSwaps!.delete(route.orderId);
-  const admitted = await applyEntityTx(book.env, book.state, {
-    type: 'admitCrossJurisdictionBookOrder', data: { route: { ...route, ...evidence(reveal) } },
-  });
-  expect(admitted.skippedError).toBeUndefined();
-  expect(admitted.newState.crossJurisdictionBookAdmissions!.values().next().value).toMatchObject({ status: 'admitted', route });
-  expect(stored(admitted.newState, route)).toEqual(route);
-
   // A signed bilateral opening must already be clean.
   const account = state.accounts.get(entity('03'))!.state;
   const lock = (opening: CrossJurisdictionSwapRoute) => getPullLockAdmissionError(account, {

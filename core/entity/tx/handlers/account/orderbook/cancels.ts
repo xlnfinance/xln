@@ -1,7 +1,6 @@
 import { haltRuntimeFailure } from "../../../../../protocol/errors/failure-taxonomy";
 
 import type { EntityInput, EntityState } from '../../../../types';
-import type { EntityRuntimeContext } from '../../../../runtime-context';
 import {
   applyCommand,
   commitBookOverlay,
@@ -15,8 +14,6 @@ import { createStructuredLogger, shortId, shortOrder } from '../../../../../supp
 import { normalizeEntityRef } from '../../../../../support/boundary-guards';
 import {
   buildCrossJurisdictionCancelInstruction,
-  crossJurisdictionBookAdmissionKeyFor,
-  markCrossJurisdictionBookAdmissionResolving,
   type CrossJurisdictionFillInstruction,
 } from '../../../../../extensions/cross-j/orderbook';
 import { crossJurisdictionBookOwnerRef } from '../../../../../extensions/cross-j/market';
@@ -42,11 +39,10 @@ export interface RoutedOrderbookCancels {
 /**
  * A cross-j cancel commits on the source Account, while the canonical book can
  * belong to the source hub's sibling Entity. Route that book mutation through
- * the trusted local Runtime cascade; the removal acknowledgement then requests
- * the clear on the source Hub.
+ * the trusted local Runtime cascade; the fill notice that answers it then
+ * requests the clear on the source Hub.
  */
 export function routeRemoteCrossJurisdictionBookCancels(
-  env: EntityRuntimeContext,
   sourceHubState: EntityState,
   cancels: SwapCancelRequestEvent[],
 ): RoutedOrderbookCancels {
@@ -73,12 +69,7 @@ export function routeRemoteCrossJurisdictionBookCancels(
       continue;
     }
 
-    markCrossJurisdictionBookAdmissionResolving(
-      sourceHubState,
-      route,
-      Number(sourceHubState.timestamp || env.state.timestamp || 0),
-    );
-    outputs.push(buildCrossJurisdictionBookRemovalOutput(route, 'cancel_request', cancel.accountId));
+    outputs.push(buildCrossJurisdictionBookRemovalOutput(route));
   }
 
   return { localBookCancels, outputs };
@@ -142,14 +133,11 @@ export function processOrderbookCancels(
     }
 
     if (route) {
-      const admission = hubState.crossJurisdictionBookAdmissions?.get(
-        crossJurisdictionBookAdmissionKeyFor(accountId, offerId),
-      );
       crossJurisdictionFills.push(buildCrossJurisdictionCancelInstruction(
         accountId,
         offerId,
         namespacedOrderId,
-        admission?.route ?? route,
+        route,
       ));
       orderbookLog.debug('crossj.cancel_queued', { offer: shortOrder(offerId, 8), account: shortId(accountId, 8) });
       continue;

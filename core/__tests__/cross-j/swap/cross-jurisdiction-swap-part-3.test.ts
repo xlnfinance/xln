@@ -324,7 +324,7 @@ describe('cross-jurisdiction hashledger swap', () => {
 
     const duplicate = await applyEntityTx(env, state, {
       type: 'crossJurisdictionFillNotice',
-      data: { orderId: route.orderId, routeHash: route.routeHash, fillSeq: 1,
+      data: { orderId: route.orderId, fillSeq: 1,
         cumulativeExecutionSourceAmount: 500n, cumulativeExecutionTargetAmount: 450n },
     });
 
@@ -334,14 +334,6 @@ describe('cross-jurisdiction hashledger swap', () => {
     expect(getCrossJurisdictionCommittedFillAmounts(unchanged)).toMatchObject({
       fillRatio: 32_768, filledSourceAmount: 500n, filledTargetAmount: 450n,
     });
-
-    const foreign = await applyEntityTx(env, state, {
-      type: 'crossJurisdictionFillNotice',
-      data: { orderId: route.orderId, routeHash: `0x${'ee'.repeat(32)}`, fillSeq: 2,
-        cumulativeExecutionSourceAmount: 750n, cumulativeExecutionTargetAmount: 675n },
-    });
-    expect(foreign.skippedError).toContain('CROSS_J_FILL_ROUTE_HASH_MISMATCH');
-    expect(foreign.newState.crossJurisdictionSwaps?.get(route.orderId)).toEqual(route);
   });
 
   test('committed partial fill notice updates the source Hub route without an Account round trip', async () => {
@@ -411,7 +403,7 @@ describe('cross-jurisdiction hashledger swap', () => {
       entityTxs: [
         {
           type: 'crossJurisdictionFillNotice',
-          data: { orderId: route.orderId, routeHash: route.routeHash, fillSeq: 1,
+          data: { orderId: route.orderId, fillSeq: 1,
             cumulativeExecutionSourceAmount: sourceTotal / 4n, cumulativeExecutionTargetAmount: targetTotal / 4n },
         },
       ],

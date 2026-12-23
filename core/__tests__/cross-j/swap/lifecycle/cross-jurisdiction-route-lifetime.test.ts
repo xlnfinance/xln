@@ -12,15 +12,9 @@ import { computeCanonicalEntityConsensusStateHash } from '../../../../entity/con
 import { assertScheduledWakeMatchesState } from '../../../../entity/scheduler/wake/scheduled-wake-validation';
 import { readEntityFrameEventMessages } from '../../../../entity/frame-events';
 import { applyEntityTx } from '../../../../entity/tx/apply';
-import { removeDisputedAccountOrdersFromBook } from '../../../../entity/tx/handlers/dispute';
 import {
   buildPreparedCrossJurisdictionRoute,
 } from '../../../../extensions/cross-j';
-import {
-  crossJurisdictionBookAdmissionKey,
-  markCrossJurisdictionBookAdmissionClosed,
-  openCrossJurisdictionBookAdmission,
-} from '../../../../extensions/cross-j/orderbook';
 import { crossJRouteEnd } from '../../../../extensions/cross-j/deadlines';
 import type { EntityTx } from '../../../../types/entity-tx';
 import type { AccountTx } from '../../../../types/account';
@@ -126,17 +120,13 @@ describe('the life of a cross-chain order in Entity state', () => {
     expect(wakeOf(fixture.source, 'wake')).toBe(crossJRouteEnd(route));
   });
 
-  test('a finished order leaves the state together with its admission, and the state root is as before it', () => {
+  test('a finished order leaves the state, and the state root is as before it', () => {
     const fixture = setup('route-lifetime-delete');
     const { source, target } = fixture;
     const route: CrossJurisdictionSwapRoute = { ...fixture.resting('done'), status: 'settled' };
     const before = computeCanonicalEntityConsensusStateHash(target);
     storeCrossJurisdictionRoute(target, route);
     storeCrossJurisdictionRoute(source, route);
-    openCrossJurisdictionBookAdmission(source, route, CREATED_AT);
-    const admissionKey = crossJurisdictionBookAdmissionKey(route);
-    expect(source.crossJurisdictionBookAdmissions?.get(admissionKey)?.routeHash).toBe(route.routeHash!);
-    markCrossJurisdictionBookAdmissionClosed(source, route.source.entityId, 'done', CREATED_AT);
 
     const end = crossJRouteEnd(route);
     sweep(fixture, source, 'done', end - 1);
@@ -150,8 +140,6 @@ describe('the life of a cross-chain order in Entity state', () => {
       expect(wakeOf(state, 'done')).toBeUndefined();
       expect(readEntityFrameEventMessages(state)).toContain('🌉 Cross-j order done forgotten');
     }
-    expect(source.crossJurisdictionBookAdmissions?.size).toBe(0);
-    expect(source.crossJurisdictionBookAdmissions?.has(admissionKey)).toBe(false);
     target.timestamp = CREATED_AT;
     expect(computeCanonicalEntityConsensusStateHash(target)).toBe(before);
   });
@@ -177,8 +165,6 @@ describe('the life of a cross-chain order in Entity state', () => {
       account().pendingFrame = { ...account().currentFrame, height: 1, accountTxs: [cancel] };
     }, () => { delete account().pendingFrame; });
     staysWhile('dispute', () => { account().status = 'disputed'; }, () => { account().status = 'active'; });
-    staysWhile('open admission', () => openCrossJurisdictionBookAdmission(source, route, now), () =>
-      markCrossJurisdictionBookAdmissionClosed(source, route.source.entityId, 'named', now));
     sweep(fixture, source, 'named', now);
     expect(source.crossJurisdictionSwaps?.has('named')).toBe(false);
   });
@@ -200,7 +186,7 @@ describe('the life of a cross-chain order in Entity state', () => {
     expect(wakeOf(source, 'second')).toBe(ROUTE_END);
   });
 
-  test('a message about a forgotten order is refused alone and changes nothing', () => {
+  test('a message about a forgotten order is refused alone and changes nothing', async () => {
     const fixture = setup('route-lifetime-late');
     const { env, source, target } = fixture;
     const route = fixture.resting('late');
@@ -208,13 +194,10 @@ describe('the life of a cross-chain order in Entity state', () => {
     env.state.timestamp = source.timestamp;
     const before = computeCanonicalEntityConsensusStateHash(source);
     expect(sweep(fixture, source, 'late', source.timestamp).outputs).toEqual([]);
-    expect(() => handleCrossJurisdictionFillNoticeEntityTx(env, source, {
+    await expect(handleCrossJurisdictionFillNoticeEntityTx(env, source, {
       type: 'crossJurisdictionFillNotice',
-      data: {
-        orderId: 'late', routeHash: route.routeHash!, fillSeq: 1,
-        cumulativeSourceAmount: 1n, cumulativeTargetAmount: 1n, cancelRemainder: false,
-      },
-    } as never, [], true)).toThrow();
+      data: { orderId: 'late', fillSeq: 1, cumulativeExecutionSourceAmount: 1n, cumulativeExecutionTargetAmount: 1n },
+    }, { mutableFrameState: true })).rejects.toThrow('CROSS_J_FILL_ROUTE_MISSING:late');
     expect(computeCanonicalEntityConsensusStateHash(source)).toBe(before);
 
     // The same route cannot open a second time: its secrets may be public by now.
@@ -338,21 +321,9 @@ describe('the life of a cross-chain order in Entity state', () => {
     expect(target.crossJurisdictionSwaps?.has('far')).toBe(false);
     expect(readEntityFrameEventMessages(target))
       .toContain('❌ Cross-j swap far register blocked: the order was created in the future');
-    const admitted = await applyEntityTx(env, source, { type: 'admitCrossJurisdictionBookOrder', data: { route: far } });
-    expect(admitted.skippedError).toContain('CROSS_J_BOOK_ADMIT_REJECTED');
+    const admitted = await applyEntityTx(env, source, { type: 'admitCrossJurisdictionBookOrder', data: { orderId: 'far' } });
+    expect(admitted.skippedError).toContain('CROSS_J_BOOK_ORDER_UNKNOWN:far');
     expect(admitted.newState.crossJurisdictionSwaps?.has('far')).toBe(false);
-  });
-
-  test('a disputed Account leaves no open admission behind', () => {
-    const fixture = setup('route-lifetime-dispute-admission');
-    const { source, sourceUser } = fixture;
-    const route = fixture.resting('disputed');
-    storeCrossJurisdictionRoute(source, route);
-    openCrossJurisdictionBookAdmission(source, route, CREATED_AT);
-    const account = getTestAccountForWrite(source, sourceUser);
-    putTestCrossPull(account, route);
-    removeDisputedAccountOrdersFromBook(source, [], sourceUser, account, []);
-    expect([...source.crossJurisdictionBookAdmissions?.values() ?? []].map(row => row.status)).toEqual(['closed']);
   });
 
   test('the longest order id still gets its wake', () => {
@@ -447,26 +418,6 @@ describe('the life of a cross-chain order in Entity state', () => {
       type: 'prepareCrossJurisdictionSwap', data: { route: fixture.intent('one-too-many') },
     }, { mutableFrameState: true });
     expect(source.crossJurisdictionSwaps?.has('one-too-many')).toBe(false);
-  });
-
-  test('a removal receipt must name its own order and source user before it can clear a Pull', async () => {
-    const fixture = setup('route-lifetime-receipt');
-    const { env, source, sourceUser, targetUser } = fixture;
-    const route = fixture.resting('order-1');
-    storeCrossJurisdictionRoute(source, route);
-    putSourcePull(fixture, route);
-    const receipt = {
-      orderId: route.orderId, sourceEntityId: sourceUser, sourceAccountId: sourceUser, removedAt: CREATED_AT, route,
-    };
-    const before = computeCanonicalEntityConsensusStateHash(source);
-    for (const mismatch of [{ orderId: 'other' }, { sourceEntityId: targetUser }]) {
-      const result = await applyEntityTx(env, source, {
-        type: 'crossJurisdictionBookOrderRemoved', data: { ...receipt, ...mismatch },
-      });
-      expect(result.skippedError).toContain('CROSS_J_BOOK_REMOVAL_ACK_ROUTE_MISMATCH');
-      expect(result.outputs).toEqual([]);
-      expect(computeCanonicalEntityConsensusStateHash(result.newState)).toBe(before);
-    }
   });
 
   test('a user can prepare a dispute without waiting for either hub to remove the order', async () => {

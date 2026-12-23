@@ -40,12 +40,11 @@ const nestedCommandTxs: EntityTx[] = [{ type: 'chat', data: { from: 'owner', mes
 
 const CASES = [
   { type: 'accountInput', data: accountInput },
-  { type: 'admitCrossJurisdictionBookOrder', data: { route, reason: 'admit' } },
+  { type: 'admitCrossJurisdictionBookOrder', data: { orderId: 'order-1' } },
   { type: 'boardHandover', data: { board: { mode: 'proposer-based', threshold: 1n, validators: ['owner'], shares: { owner: 1n } } } },
   { type: 'chat', data: { from: 'owner', message: 'hello' } },
   { type: 'chatMessage', data: { message: 'hello', timestamp: 100, metadata: { type: 'test', counterpartyId: B } } },
-  { type: 'crossJurisdictionBookOrderRemoved', data: { orderId: 'order-1', sourceEntityId: A, sourceAccountId: B, route, removedAt: 100, reason: 'done' } },
-  { type: 'crossJurisdictionFillNotice', data: { orderId: 'order-1', routeHash: H, fillSeq: 1, cumulativeExecutionSourceAmount: 5n, cumulativeExecutionTargetAmount: 7n, cancelRemainder: false } },
+  { type: 'crossJurisdictionFillNotice', data: { orderId: 'order-1', fillSeq: 1, cumulativeExecutionSourceAmount: 5n, cumulativeExecutionTargetAmount: 7n, cancelRemainder: false } },
   { type: 'crossJurisdictionForceSiblingDispute', data: { routeId: 'route-1', observedCounterpartyEntityId: B } },
   { type: 'crossPullClose', data: { orderId: 'order-1', binary: '0x01' } },
   { type: 'directPayment', data: { targetEntityId: B, tokenId: 1, amount: 5n, route: [A, B], description: 'pay', deliveryMode: 'direct' } },
@@ -100,7 +99,7 @@ const CASES = [
   { type: 'r2e', data: { receivingEntity: A, tokenId: 1, amount: 5n } },
   { type: 'r2r', data: { toEntityId: B, tokenId: 1, amount: 5n } },
   { type: 'registerCrossJurisdictionSwap', data: { route } },
-  { type: 'removeCrossJurisdictionBookOrder', data: { orderId: 'order-1', sourceEntityId: A, sourceAccountId: B, route, reason: 'remove' } },
+  { type: 'removeCrossJurisdictionBookOrder', data: { orderId: 'order-1' } },
   { type: 'requestCollateral', data: { counterpartyEntityId: B, tokenId: 1, amount: 5n, feeTokenId: 1, feeAmount: 1n, policyVersion: 1 } },
   { type: 'requestCredit', data: { counterpartyEntityId: B, tokenId: 1, amount: 5n, requestId: 'credit-0123456789abcdef' } },
   { type: 'requestCrossJurisdictionClear', data: { orderId: 'order-1', cancelRemainder: false } },
@@ -143,10 +142,10 @@ if (Bun.env['RSCORE_GENERATE_ENTITY_TX_WIRE'] === '1') {
     await Bun.write(VECTORS, `${safeStringify(rows, 2)}\n`);
   });
 } else describe('EntityTx wire', () => {
-  test('production TypeScript admission covers exactly the canonical 67-kind catalog', () => {
+  test('production TypeScript admission covers exactly the canonical 66-kind catalog', () => {
     expect(validatedCases().map(tx => tx.type)).toEqual([...ENTITY_TX_TYPES]);
     expect(vectors().map(row => row.name)).toEqual([...ENTITY_TX_TYPES]);
-    expect(new Set(ENTITY_TX_TYPES).size).toBe(67);
+    expect(new Set(ENTITY_TX_TYPES).size).toBe(66);
   });
   // The same rule and count: every_command_names_its_entities_by_the_canonical_id (Rust).
   test('every command names its entities by the canonical id', () => {

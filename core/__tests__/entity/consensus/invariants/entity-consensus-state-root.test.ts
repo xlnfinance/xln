@@ -225,9 +225,6 @@ const mutators = {
   pendingSelfContinuations: state => {
     state.pendingSelfContinuations = new Map([[`0x${'ab'.repeat(32)}`, 1]]);
   },
-  crossJurisdictionBookAdmissions: state => {
-    state.crossJurisdictionBookAdmissions = new Map([['admission', { marker: 'cross-admission' } as never]]);
-  },
   hubRebalanceConfig: state => {
     state.hubRebalanceConfig = { marker: 'rebalance' } as never;
   },

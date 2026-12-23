@@ -12,9 +12,7 @@ use crate::j_batch::{
 };
 use crate::paybook::PaybookChanges;
 use crate::swapbook::SameJOutputDelta;
-use crate::{
-    EntityFrameEvent, EntityKernelError, EntityStateSlice, EntityTxKind, LocalEntityOutput,
-};
+use crate::{EntityFrameEvent, EntityKernelError, EntityStateSlice, LocalEntityOutput};
 
 use super::dispute_arguments::{
     MAX_ARGUMENT_BYTES, arguments_after_own_proposal, own_arguments, sanitized,
@@ -889,16 +887,9 @@ pub(crate) fn remove_resting_orders(
     let mut local = same_chain.collect::<Vec<_>>();
     for (order_id, route_hash) in &dispute.source_orders {
         let route = crate::cross_j::recorded_route(state, order_id, route_hash)?;
-        match plan_dispute_book_removal(&state.entity_id, counterparty, route)? {
+        match plan_dispute_book_removal(&state.entity_id, route)? {
             None => continue,
             Some(DisputeBookRemovalPlan::Local { source_entity_id }) => {
-                // The order never trades again, so nothing keeps its admission open.
-                crate::cross_j::close_admission(
-                    state,
-                    format!("{source_entity_id}:{order_id}"),
-                    state.timestamp,
-                    EntityTxKind::RemoveCrossJurisdictionBookOrder,
-                )?;
                 local.push((source_entity_id, order_id.clone()));
             }
             Some(DisputeBookRemovalPlan::Remote { output }) => {

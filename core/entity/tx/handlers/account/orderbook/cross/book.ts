@@ -12,7 +12,7 @@ import {
 import { isCrossJSourceClaimDue } from '../../../../../../extensions/cross-j/deadlines';
 import { createStructuredLogger, shortOrder } from '../../../../../../support/logger';
 import { parseNamespacedOrderId } from '../helpers';
-import { committedCrossRouteStatus, requireCrossMarketOffer } from './pass';
+import { requireCrossMarketOffer } from './pass';
 import type { CrossOrderbookPass } from './types';
 
 const orderbookCrossLog = createStructuredLogger('orderbook.cross');
@@ -65,8 +65,8 @@ export const classifyCrossBookMaker = (
     'ORDERBOOK_CROSS_J_MALFORMED_BOOK_ORDER',
   );
   const account = pass.hubState.accounts.get(accountId);
-  // A remote admitted route is intentionally represented without a local
-  // AccountReplica. Only a locally owned Account can enter dispute here.
+  // An order of another source Hub is intentionally represented without a
+  // local AccountReplica. Only a locally owned Account can enter dispute here.
   if (account && account.status !== 'active') {
     orderbookCrossLog.debug('book.remove_disputed_account', {
       pair: pairId,
@@ -75,7 +75,7 @@ export const classifyCrossBookMaker = (
     });
     return 'cancel';
   }
-  const status = committedCrossRouteStatus(pass, accountId, offerId);
+  const status = pass.hubState.crossJurisdictionSwaps?.get(offerId)?.status;
   if (status && !isWorkingCrossRouteStatus(status)) {
     orderbookCrossLog.debug('book.remove_non_working', {
       pair: pairId,

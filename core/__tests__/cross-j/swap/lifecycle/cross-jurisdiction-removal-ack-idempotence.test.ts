@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 
 import { computeCanonicalEntityConsensusStateHashCold } from '../../../../entity/consensus/state-root';
 import { applyCommittedCrossJurisdictionAccountTxFollowup } from '../../../../entity/tx/handlers/account-cross-j-followups';
-import { handleCrossJurisdictionBookOrderRemovedEntityTx } from '../../../../entity/tx/handlers/cross-j/book-removal-ack';
+import { handleCrossJurisdictionFillNoticeEntityTx } from '../../../../entity/tx/handlers/cross-j/fill';
 import { handleRemoveCrossJurisdictionBookOrderEntityTx } from '../../../../entity/tx/handlers/cross-j/book-order';
 import { applyEntityTx } from '../../../../entity/tx/apply';
 import { applyAccountTxToMutableReplica } from '../../../../account/tx/apply';
@@ -11,9 +11,8 @@ import {
   buildCrossJurisdictionPullBinding,
   buildPreparedCrossJurisdictionRoute,
   isCrossJurisdictionTerminalStatus,
-  withCanonicalCrossJurisdictionRouteHash,
 } from '../../../../extensions/cross-j';
-import { openCrossJurisdictionBookAdmission } from '../../../../extensions/cross-j/orderbook';
+import type { EntityInput, EntityState } from '../../../../entity/types';
 import { createEmptyEnv } from '../../../../runtime';
 import type { AccountTx } from '../../../../types/account';
 import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
@@ -58,6 +57,17 @@ const preparedRoute = (runtimeSeed: string): CrossJurisdictionSwapRoute => ({
   status: 'resting',
 });
 
+const removeOrder = (book: EntityState, orderId: string) => handleRemoveCrossJurisdictionBookOrderEntityTx(book, {
+  type: 'removeCrossJurisdictionBookOrder',
+  data: { orderId },
+});
+
+const finalNotice = (outputs: EntityInput[]) => {
+  const ack = outputs.flatMap(output => output.entityTxs ?? [])[0];
+  if (ack?.type !== 'crossJurisdictionFillNotice' || !ack.data.cancelRemainder) throw new Error('TEST_REMOVAL_ACK_MISSING');
+  return ack;
+};
+
 test('remote removal ack after close/retirement is an exact idempotent no-op', async () => {
   const env = createEmptyEnv('late-removal-ack');
   env.state.timestamp = NOW;
@@ -66,21 +76,8 @@ test('remote removal ack after close/retirement is an exact idempotent no-op', a
   const remoteBook = makeState(targetHub, targetHubSigner, targetJ, targetUser);
   remoteBook.timestamp = NOW;
   remoteBook.crossJurisdictionSwaps?.set(route.orderId, route);
-  openCrossJurisdictionBookAdmission(remoteBook, route, NOW).status = 'admitted';
-  const removal = handleRemoveCrossJurisdictionBookOrderEntityTx(env, remoteBook, {
-    type: 'removeCrossJurisdictionBookOrder',
-    data: {
-      orderId: route.orderId,
-      sourceEntityId: sourceUser,
-      sourceAccountId: sourceUser,
-      route,
-      reason: 'cancel_request',
-    },
-  });
-  const ack = removal.outputs.flatMap(output => output.entityTxs ?? [])[0];
-  if (!ack || ack.type !== 'crossJurisdictionBookOrderRemoved') {
-    throw new Error('TEST_REMOVAL_ACK_MISSING');
-  }
+  const removal = removeOrder(remoteBook, route.orderId);
+  const ack = finalNotice(removal.outputs);
 
   const sourceState = makeState(sourceHub, sourceHubSigner, sourceJ, sourceUser);
   sourceState.timestamp = NOW;
@@ -89,7 +86,6 @@ test('remote removal ack after close/retirement is an exact idempotent no-op', a
     status: 'clearing',
   };
   sourceState.crossJurisdictionSwaps?.set(route.orderId, clearingRoute);
-  openCrossJurisdictionBookAdmission(sourceState, clearingRoute, NOW).status = 'resolving';
   const account = getTestAccountForWrite(sourceState, sourceUser);
   const sourcePull = route.sourcePull;
   if (!sourcePull) throw new Error('TEST_SOURCE_PULL_MISSING');
@@ -126,13 +122,11 @@ test('remote removal ack after close/retirement is an exact idempotent no-op', a
   expect(account.state.pulls?.has(sourcePull.pullId)).toBe(false);
   const closeOutputs = [];
   applyCommittedCrossJurisdictionAccountTxFollowup(
-    env,
     sourceState,
     sourceUser,
     closeTx,
     closeOutputs,
     NOW + 1,
-    [],
     [],
   );
   expect(isCrossJurisdictionTerminalStatus(
@@ -140,24 +134,12 @@ test('remote removal ack after close/retirement is an exact idempotent no-op', a
   )).toBe(true);
 
   const beforeAckRoot = computeCanonicalEntityConsensusStateHashCold(sourceState);
-  const first = await handleCrossJurisdictionBookOrderRemovedEntityTx(env, sourceState, ack);
+  const first = await handleCrossJurisdictionFillNoticeEntityTx(env, sourceState, ack);
   expect(first.outputs).toEqual([]);
-  expect(first.accountTxs).toEqual([]);
   expect(computeCanonicalEntityConsensusStateHashCold(first.newState)).toBe(beforeAckRoot);
-  const duplicate = await handleCrossJurisdictionBookOrderRemovedEntityTx(env, first.newState, ack);
+  const duplicate = await handleCrossJurisdictionFillNoticeEntityTx(env, first.newState, ack);
   expect(duplicate.outputs).toEqual([]);
-  expect(duplicate.accountTxs).toEqual([]);
   expect(computeCanonicalEntityConsensusStateHashCold(duplicate.newState)).toBe(beforeAckRoot);
-
-  const { routeHash: _routeHash, ...routeWithoutHash } = ack.data.route;
-  const conflictingRoute = withCanonicalCrossJurisdictionRouteHash({
-    ...routeWithoutHash,
-    createdAt: routeWithoutHash.createdAt + 1,
-  });
-  await expect(handleCrossJurisdictionBookOrderRemovedEntityTx(env, duplicate.newState, {
-    ...ack,
-    data: { ...ack.data, route: conflictingRoute },
-  })).rejects.toThrow(/CROSS_J_BOOK_REMOVAL_ACK_ROUTE_HASH_MISMATCH/);
 });
 
 test('removal ack ahead of a stale source mirror cancels at the book progress', async () => {
@@ -178,23 +160,17 @@ test('removal ack ahead of a stale source mirror cancels at the book progress', 
   const remoteBook = makeState(targetHub, targetHubSigner, targetJ, targetUser);
   remoteBook.timestamp = NOW;
   remoteBook.crossJurisdictionSwaps?.set(route.orderId, progressed);
-  openCrossJurisdictionBookAdmission(remoteBook, progressed, NOW).status = 'admitted';
-  const removal = handleRemoveCrossJurisdictionBookOrderEntityTx(env, remoteBook, {
-    type: 'removeCrossJurisdictionBookOrder',
-    data: { orderId: route.orderId, sourceEntityId: sourceUser, sourceAccountId: sourceUser, route, reason: 'cancel_request' },
-  });
-  const ack = removal.outputs.flatMap(output => output.entityTxs ?? [])[0];
-  if (!ack || ack.type !== 'crossJurisdictionBookOrderRemoved') throw new Error('TEST_REMOVAL_ACK_MISSING');
-  expect(ack.data.route.fillSeq).toBe(1);
+  const removal = removeOrder(remoteBook, route.orderId);
+  const ack = finalNotice(removal.outputs);
+  expect(ack.data.fillSeq).toBe(1);
 
   const sourceState = makeState(sourceHub, sourceHubSigner, sourceJ, sourceUser);
   sourceState.timestamp = NOW;
   sourceState.crossJurisdictionSwaps?.set(route.orderId, { ...route });
-  openCrossJurisdictionBookAdmission(sourceState, route, NOW).status = 'resolving';
   const account = getTestAccountForWrite(sourceState, sourceUser);
   putTestCrossPull(account, route);
 
-  const acked = await handleCrossJurisdictionBookOrderRemovedEntityTx(env, sourceState, ack);
+  const acked = await handleCrossJurisdictionFillNoticeEntityTx(env, sourceState, ack);
   const mirror = acked.newState.crossJurisdictionSwaps?.get(route.orderId);
   expect(mirror?.status).toBe('clear_requested');
   expect(mirror?.fillSeq).toBe(1);
@@ -210,14 +186,11 @@ test('an order removed before its admission arrives is never booked', async () =
   const book = makeState(targetHub, targetHubSigner, targetJ, targetUser);
   book.timestamp = NOW;
   book.crossJurisdictionSwaps?.set(route.orderId, route);
-  const removal = handleRemoveCrossJurisdictionBookOrderEntityTx(env, book, {
-    type: 'removeCrossJurisdictionBookOrder',
-    data: { orderId: route.orderId, sourceEntityId: sourceUser, sourceAccountId: sourceUser, route },
-  });
+  const removal = removeOrder(book, route.orderId);
   expect(removal.outputs).toHaveLength(1);
 
-  const admitted = await applyEntityTx(env, removal.newState, { type: 'admitCrossJurisdictionBookOrder', data: { route } });
+  const admitted = await applyEntityTx(env, removal.newState, { type: 'admitCrossJurisdictionBookOrder', data: { orderId: route.orderId } });
   expect(admitted.skippedError).toBeUndefined();
   expect(admitted.swapOffersCreated ?? []).toEqual([]);
-  expect([...admitted.newState.crossJurisdictionBookAdmissions?.values() ?? []].map(row => row.status)).toEqual(['closed']);
+  expect(admitted.newState.crossJurisdictionSwaps?.get(route.orderId)?.status).toBe('clear_requested');
 });

@@ -581,10 +581,6 @@ pub fn compute_entity_owned_sections(
             "crossJurisdictionAuthorizations",
             state.cross_jurisdiction_authorizations.as_ref(),
         ),
-        (
-            "crossJurisdictionBookAdmissions",
-            state.cross_jurisdiction_book_admissions.as_ref(),
-        ),
     ] {
         if let Some(collection) = collection {
             values.push((

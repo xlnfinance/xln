@@ -1,9 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import {
-  cloneCrossJurisdictionBookAdmission,
-  cloneCrossJurisdictionRoute,
-} from '../../../extensions/cross-j';
+import { cloneCrossJurisdictionRoute } from '../../../extensions/cross-j';
 import { CROSS_JURISDICTION_SWAP_STATUSES } from '../../../types/hash-coverage/cross-j-nested';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 
@@ -43,20 +40,5 @@ describe('cross-j lifecycle status validation', () => {
     const missing = { ...route('resting') } as CrossJurisdictionSwapRoute;
     delete (missing as { status?: string }).status;
     expect(() => cloneCrossJurisdictionRoute(missing)).toThrow('CROSS_J_ROUTE_STATUS_INVALID:undefined');
-  });
-
-  test('book admission rejects an unknown status without mutation', () => {
-    const admission = {
-      orderId: 'book-1',
-      routeHash: `0x${'55'.repeat(32)}`,
-      sourceEntityId: `0x${'11'.repeat(32)}`,
-      bookOwnerEntityId: `0x${'22'.repeat(32)}`,
-      status: 'queued',
-      route: route('resting'),
-      updatedAt: 3,
-    };
-    expect(() => cloneCrossJurisdictionBookAdmission(admission as never))
-      .toThrow('CROSS_J_BOOK_STATUS_INVALID:queued');
-    expect(admission.status).toBe('queued');
   });
 });

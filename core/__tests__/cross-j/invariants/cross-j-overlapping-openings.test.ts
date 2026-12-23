@@ -655,7 +655,7 @@ test('an opening acknowledged at source claim time stays off the book until expl
   await settle();
   expect(committedPulls(hub, user)).toEqual(Array(4).fill(['first']));
   for (const { state } of hub.env.state.eReplicas.values()) {
-    expect(state.crossJurisdictionBookAdmissions?.size ?? 0).toBe(0);
+    expect(state.orderbookExt?.orderPairs.size ?? 0).toBe(0);
   }
   await run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [clear('first')] }]);
   await settle();

@@ -7,7 +7,7 @@ export const ENTITY_TX_CROSS_J_SCHEMAS = {
   prepareCrossJurisdictionSwap: ROUTE,
   crossJurisdictionFillNotice: {
     required: { orderId: 'string', fillSeq: 'integer', cumulativeExecutionSourceAmount: 'bigint', cumulativeExecutionTargetAmount: 'bigint' },
-    optional: { routeHash: 'string', cancelRemainder: 'boolean' },
+    optional: { cancelRemainder: 'boolean' },
   },
   requestCrossJurisdictionClear: {
     required: { orderId: 'string' },
@@ -17,19 +17,6 @@ export const ENTITY_TX_CROSS_J_SCHEMAS = {
     required: { routeId: 'string', observedCounterpartyEntityId: 'string' },
   },
   orderbookSweepCrossJurisdiction: { required: { orderId: 'string' } },
-  admitCrossJurisdictionBookOrder: {
-    required: { route: 'record' },
-    optional: { reason: 'string' },
-  },
-  removeCrossJurisdictionBookOrder: {
-    required: { orderId: 'string', sourceEntityId: 'string' },
-    optional: { sourceAccountId: 'string', route: 'record', reason: 'string' },
-  },
-  crossJurisdictionBookOrderRemoved: {
-    required: {
-      orderId: 'string', sourceEntityId: 'string', sourceAccountId: 'string',
-      route: 'record', removedAt: 'integer',
-    },
-    optional: { reason: 'string' },
-  },
+  admitCrossJurisdictionBookOrder: { required: { orderId: 'string' } },
+  removeCrossJurisdictionBookOrder: { required: { orderId: 'string' } },
 } as const satisfies Readonly<Record<string, EntityTxDataSchema>>;

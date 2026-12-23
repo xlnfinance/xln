@@ -100,11 +100,22 @@ pub(super) fn store(
     Ok(())
 }
 
-pub(super) fn admission_key(route: &CanonicalValue) -> Result<String, EntityKernelError> {
-    let source_entity = nested_text(route, "source", "entityId")
+/// The key of the order in the book: its source user and its id.
+pub(super) fn order_row(route: &CanonicalValue) -> Result<String, EntityKernelError> {
+    let source_user = nested_text(route, "source", "entityId")
         .map(normalized)
         .ok_or_else(|| invalid(KIND, "SOURCE_ENTITY_MISSING"))?;
-    Ok(format!("{source_entity}:{}", order_id(route)?))
+    Ok(format!("{source_user}:{}", order_id(route)?))
+}
+
+/// Whether the order rests in this Entity's own book. TS `hasCrossJurisdictionBookOrder`.
+pub(super) fn has_book_order(
+    state: &EntityStateSlice,
+    route: &CanonicalValue,
+) -> Result<bool, EntityKernelError> {
+    let row = order_row(route)?;
+    let book = state.orderbook.as_ref();
+    Ok(book.is_some_and(|book| book.pair_by_order.contains_key(&row)))
 }
 
 fn account_needs(view: &LocalAccountFinancialView, route: &CanonicalValue, order_id: &str) -> bool {
@@ -148,17 +159,7 @@ pub(super) fn is_needed(
     account_views: &AccountViews,
     route: &CanonicalValue,
 ) -> Result<bool, EntityKernelError> {
-    let key = admission_key(route)?;
-    let admission_open = state
-        .cross_jurisdiction_book_admissions
-        .as_ref()
-        .and_then(|admissions| admissions.get(&key))
-        .is_some_and(|admission| text(admission, "status") != Some("closed"));
-    let in_book = state
-        .orderbook
-        .as_ref()
-        .is_some_and(|book| book.pair_by_order.contains_key(&key));
-    if admission_open || in_book {
+    if has_book_order(state, route)? {
         return Ok(true);
     }
     let order_id = order_id(route)?;
@@ -178,9 +179,6 @@ pub(super) fn forget(
     route: &CanonicalValue,
 ) -> Result<(), EntityKernelError> {
     collection(&mut state.cross_jurisdiction_swaps).remove(order_id(route)?)?;
-    if let Some(admissions) = state.cross_jurisdiction_book_admissions.as_mut() {
-        admissions.remove(&admission_key(route)?)?;
-    }
     Ok(())
 }
 

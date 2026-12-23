@@ -4,7 +4,6 @@ import { createOrderbookExtState } from '../../../core/books/swap/types';
 import { admitOrderbookOfferForMatching } from '../../../core/entity/consensus/account/orderbook-admission';
 import { readEntityFrameEvents } from '../../../core/entity/frame-events';
 import { getEntityAccountForWrite } from '../../../core/entity/state/persistent-account-map';
-import { PersistentEntityCollectionMap } from '../../../core/entity/state/persistent-collection-map';
 import { applyEntityTx } from '../../../core/entity/tx/apply';
 import { validateEntityTx } from '../../../core/entity/tx-validation';
 import type { EntityState } from '../../../core/entity/types';
@@ -13,12 +12,12 @@ import {
   withCanonicalCrossJurisdictionRouteHash,
 } from '../../../core/extensions/cross-j';
 import { crossJDeadlines, crossJSourceClaimAt } from '../../../core/extensions/cross-j/deadlines';
-import type { CrossJurisdictionBookAdmission, CrossJurisdictionSwapRoute } from '../../../core/types/cross-jurisdiction';
+import type { CrossJurisdictionSwapRoute } from '../../../core/types/cross-jurisdiction';
 import type { EntityTx } from '../../../core/types/entity-tx';
 import {
   NOW, SOURCE_HUB, SOURCE_HUB_SIGNER, SOURCE_USER, SOURCE_USER_SIGNER,
   TARGET_HUB, TARGET_HUB_SIGNER, TARGET_USER,
-  admission, baseRoute, collection, env, filledRoute, preparedRoute, state,
+  baseRoute, collection, env, filledRoute, preparedRoute, state,
 } from './group-d';
 
 type Route = CrossJurisdictionSwapRoute;
@@ -45,28 +44,20 @@ const frozen = (value: EntityState, user: string): EntityState => {
 };
 const prepare = (route: Route): EntityTx => ({ type: 'prepareCrossJurisdictionSwap', data: { route } });
 const register = (route: Route): EntityTx => ({ type: 'registerCrossJurisdictionSwap', data: { route } });
-const admit = (route: Route): EntityTx => ({ type: 'admitCrossJurisdictionBookOrder', data: { route } });
-const remove = (route: Route, confirm: { sourceAccountId?: string } = {}): EntityTx => ({
-  type: 'removeCrossJurisdictionBookOrder',
-  data: { orderId: route.orderId, sourceEntityId: SOURCE_USER, route, ...confirm },
-});
-const removed = (route: Route, fields: { orderId?: string; sourceEntityId?: string } = {}): EntityTx => ({
-  type: 'crossJurisdictionBookOrderRemoved',
-  data: { orderId: route.orderId, sourceEntityId: SOURCE_USER, sourceAccountId: SOURCE_USER, removedAt: NOW, route, ...fields },
+const ORDER = baseRoute().orderId;
+const admit = (): EntityTx => ({ type: 'admitCrossJurisdictionBookOrder', data: { orderId: ORDER } });
+const remove = (): EntityTx => ({ type: 'removeCrossJurisdictionBookOrder', data: { orderId: ORDER } });
+const notice = (fields: Partial<Extract<EntityTx, { type: 'crossJurisdictionFillNotice' }>['data']> = {}): EntityTx => ({
+  type: 'crossJurisdictionFillNotice',
+  data: {
+    orderId: ORDER, fillSeq: 0, cumulativeExecutionSourceAmount: 0n, cumulativeExecutionTargetAmount: 0n,
+    cancelRemainder: true, ...fields,
+  },
 });
 const clear = (orderId: string): EntityTx =>
   ({ type: 'requestCrossJurisdictionClear', data: { orderId, cancelRemainder: true } });
 const materialize = (route: Route): EntityTx =>
   ({ type: 'materializeCrossJurisdictionSwap', data: { proposerSignerId: SOURCE_HUB_SIGNER, route } });
-
-const withAdmission = (row: Partial<CrossJurisdictionBookAdmission>, mirror?: Route): EntityState => {
-  const route = resting();
-  const value = sourceHub(mirror);
-  value.crossJurisdictionBookAdmissions = PersistentEntityCollectionMap.from(new Map([
-    [`${SOURCE_USER}:${route.orderId}`, { ...admission(route), ...row }],
-  ]));
-  return value;
-};
 
 const capCase = (name: string, tokenId: number, amount: bigint, usdAsk?: bigint): Case => {
   const base = baseRoute();
@@ -100,11 +91,11 @@ const malformed = (): Case[] => {
     bad('prepare-without-update-time', 'prepareCrossJurisdictionSwap', { route: noUpdate }),
     bad('prepare-without-hash', 'prepareCrossJurisdictionSwap', { route: noHash }),
     bad('register-unknown-field', 'registerCrossJurisdictionSwap', { route: { ...baseRoute(), extra: 1 } }),
-    bad('admit-negative-time', 'admitCrossJurisdictionBookOrder', { route: { ...baseRoute(), createdAt: -1 } }),
+    bad('admit-without-order', 'admitCrossJurisdictionBookOrder', {}),
+    bad('admit-with-route', 'admitCrossJurisdictionBookOrder', { orderId: 'a', route: baseRoute() }),
     bad('clear-bad-route', 'requestCrossJurisdictionClear', { orderId: 'a', route: {} }),
     bad('fill-without-amounts', 'crossJurisdictionFillNotice', { orderId: 'a', fillSeq: 1 }),
-    bad('remove-without-source', 'removeCrossJurisdictionBookOrder', { orderId: 'a' }),
-    bad('removed-without-time', 'crossJurisdictionBookOrderRemoved', { orderId: 'a', sourceEntityId: 'a', sourceAccountId: 'a', route: baseRoute() }),
+    bad('remove-without-order', 'removeCrossJurisdictionBookOrder', {}),
   ];
 };
 
@@ -117,6 +108,9 @@ const cases = (): Case[] => {
   const moreGive = reissued(base, { source: { ...base.source, amount: 2_000n } });
   // The target Hub keeps the book when its chain id is the lower one.
   const atTargetHub = reissued(base, { source: { ...base.source, jurisdiction: `stack:9999:0x${'77'.repeat(20)}` } });
+  const remote = resting(materialized(atTargetHub));
+  const { status, fillSeq, cumulativeFillRatio, executionSourceAmount, executionTargetAmount } = filledRoute();
+  const filled = { ...remote, status, fillSeq, cumulativeFillRatio, executionSourceAmount, executionTargetAmount } as Route;
   const signer = reissued(preparedRoute(), { targetHubSignerId: SOURCE_USER_SIGNER });
   const far = resting(materialized(reissued(base, { createdAt: NOW + 86_400_000 + 1 })));
   const claimAt = crossJSourceClaimAt(crossJDeadlines(base).source);
@@ -137,7 +131,6 @@ const cases = (): Case[] => {
     { name: 'materialize-from-the-future', initial: sourceHub(base), tx: materialize({ ...pulls, updatedAt: NOW + 30_001 }) },
     { name: 'materialize-without-account', initial: state(SOURCE_HUB, SOURCE_HUB_SIGNER, OTHER, base), tx: materialize(pulls) },
     { name: 'register-too-far', initial: targetHub(), tx: register(far) },
-    { name: 'admit-too-far', initial: sourceHub(), tx: admit(far) },
     { name: 'close-unknown-order', initial: sourceHub(), tx: { type: 'crossPullClose', data: { orderId: resting().orderId, binary: '0x' } } },
     { name: 'prepare-wrong-hash', initial: sourceHub(), tx: prepare({ ...base, routeHash: OTHER }) },
     { name: 'prepare-no-time', initial: sourceHub(), tx: prepare({ ...base, createdAt: 0 }) },
@@ -166,41 +159,34 @@ const cases = (): Case[] => {
     { name: 'register-unknown-token', initial: targetHub(), tx: register(resting(materialized(unknownToken))) },
     { name: 'register-repeat', initial: targetHub(resting()), tx: register(resting()) },
     { name: 'register-other-pull', initial: targetHub(resting()), tx: register(otherPull(resting())) },
-    { name: 'admit-other-pull', initial: sourceHub(resting()), tx: admit(otherPull(resting())) },
-    { name: 'admit-live-account', initial: sourceHub(), tx: admit(resting()) },
-    { name: 'admit-frozen-account', initial: frozen(sourceHub(), SOURCE_USER), tx: admit(resting()) },
+    { name: 'admit-live-account', initial: sourceHub(resting()), tx: admit() },
+    { name: 'admit-frozen-account', initial: frozen(sourceHub(resting()), SOURCE_USER), tx: admit() },
     // The gate knows the user by the source id only, so another id on the target chain is booked.
-    { name: 'admit-frozen-target-account', initial: frozen(targetHub(), TARGET_USER), tx: admit(resting(materialized(atTargetHub))) },
-    { name: 'admit-wrong-hash', initial: sourceHub(), tx: admit({ ...resting(), routeHash: OTHER }) },
-    { name: 'admit-at-target-hub', initial: targetHub(), tx: admit(resting()) },
-    { name: 'admit-unknown-token', initial: sourceHub(), tx: admit(resting(materialized(unknownToken))) },
-    { name: 'admit-without-pulls', initial: sourceHub(), tx: admit({ ...base, status: 'resting' }) },
-    { name: 'admit-expired', initial: atClaim(sourceHub()), tx: admit(resting()) },
-    { name: 'admit-closed', initial: withAdmission({ status: 'closed' }), tx: admit(resting()) },
-    { name: 'admit-resolving', initial: withAdmission({ status: 'resolving' }), tx: admit(resting()) },
-    { name: 'admit-closed-other-terms', initial: withAdmission({ status: 'closed' }), tx: admit(resting(materialized(moreGive))) },
-    { name: 'admit-after-clear-request', initial: sourceHub({ ...resting(), status: 'clear_requested', updatedAt: NOW + 5 }), tx: admit(resting()) },
-    { name: 'admit-after-cancel', initial: sourceHub({ ...resting(), status: 'cancelled', updatedAt: NOW + 5 }), tx: admit(resting()) },
-    { name: 'admit-twice-keeps-fills', initial: withAdmission({ route: filledRoute() }, resting()), tx: admit(resting()) },
-    { name: 'remove-own-order', initial: withAdmission({}, resting()), tx: remove(resting()) },
-    { name: 'remove-without-route', initial: withAdmission({}, resting()), tx: {
-      type: 'removeCrossJurisdictionBookOrder',
-      data: { orderId: resting().orderId, sourceEntityId: SOURCE_USER },
-    } },
-    { name: 'remove-own-order-with-confirmation', initial: withAdmission({}, resting()), tx: remove(resting(), { sourceAccountId: SOURCE_USER }) },
-    { name: 'remove-remote-order', initial: targetHub(resting(materialized(atTargetHub))), tx: remove(resting(materialized(atTargetHub)), { sourceAccountId: SOURCE_USER }) },
-    { name: 'remove-unknown-order', initial: targetHub(), tx: remove({ ...resting(materialized(atTargetHub)), fillSeq: 1 }, { sourceAccountId: SOURCE_USER }) },
-    { name: 'remove-wrong-hash', initial: sourceHub(resting()), tx: remove({ ...resting(), routeHash: OTHER }) },
-    { name: 'remove-at-another-hub', initial: targetHub(resting()), tx: remove(resting()) },
-    { name: 'remove-other-terms', initial: withAdmission({}), tx: remove(resting(materialized(moreGive))) },
-    { name: 'removed-other-order', initial: sourceHub(resting()), tx: removed(resting(), { orderId: 'other' }) },
-    { name: 'removed-other-user', initial: sourceHub(resting()), tx: removed(resting(), { sourceEntityId: OTHER }) },
-    { name: 'removed-wrong-hash', initial: sourceHub(resting()), tx: removed({ ...resting(), routeHash: OTHER }) },
-    { name: 'removed-at-another-hub', initial: targetHub(resting()), tx: removed(resting()) },
-    { name: 'removed-unknown-order', initial: sourceHub(), tx: removed(resting()) },
-    { name: 'removed-other-terms', initial: sourceHub(resting()), tx: removed(resting(materialized(moreGive))) },
-    { name: 'removed-after-close', initial: sourceHub({ ...resting(), status: 'cancelled' }), tx: removed(resting()) },
-    { name: 'removed-without-pull', initial: sourceHub(resting()), tx: removed(resting()) },
+    { name: 'admit-frozen-target-account', initial: frozen(targetHub(remote), TARGET_USER), tx: admit() },
+    { name: 'admit-unknown-order', initial: targetHub(), tx: admit() },
+    { name: 'admit-expired', initial: atClaim(sourceHub(resting())), tx: admit() },
+    { name: 'admit-after-fill', initial: targetHub(filled), tx: admit() },
+    { name: 'admit-after-clear-request', initial: targetHub({ ...remote, status: 'clear_requested', updatedAt: NOW + 5 }), tx: admit() },
+    { name: 'admit-after-cancel', initial: targetHub({ ...remote, status: 'cancelled', updatedAt: NOW + 5 }), tx: admit() },
+    { name: 'remove-remote-order', initial: targetHub(remote), tx: remove() },
+    { name: 'remove-after-fill', initial: targetHub(filled), tx: remove() },
+    { name: 'remove-twice', initial: targetHub({ ...remote, status: 'clear_requested' }), tx: remove() },
+    { name: 'remove-after-close', initial: targetHub({ ...remote, status: 'cancelled' }), tx: remove() },
+    { name: 'remove-unknown-order', initial: targetHub(), tx: remove() },
+    { name: 'notice-removed', initial: sourceHub(remote), tx: notice() },
+    { name: 'notice-removed-after-clear-request', initial: sourceHub({ ...remote, status: 'clear_requested' }), tx: notice() },
+    { name: 'notice-removed-after-close', initial: sourceHub({ ...remote, status: 'cancelled' }), tx: notice() },
+    { name: 'notice-unknown-order', initial: sourceHub(), tx: notice() },
+    { name: 'notice-before-the-pulls', initial: sourceHub({ ...remote, status: 'target_prepared' }), tx: notice() },
+    { name: 'notice-repeat', initial: sourceHub(remote), tx: notice({ cancelRemainder: false }) },
+    { name: 'notice-same-step-other-amounts', initial: sourceHub(remote), tx: notice({ cumulativeExecutionSourceAmount: 1n }) },
+    { name: 'notice-over-the-order', initial: sourceHub(remote), tx: notice({
+      fillSeq: 1, cumulativeExecutionSourceAmount: remote.source.amount + 1n, cumulativeExecutionTargetAmount: remote.target.amount,
+    }) },
+    { name: 'notice-whole-order', initial: sourceHub(remote), tx: notice({
+      fillSeq: 1, cumulativeExecutionSourceAmount: remote.source.amount, cumulativeExecutionTargetAmount: remote.target.amount,
+      cancelRemainder: false,
+    }) },
     { name: 'clear-unknown-order', initial: sourceHub(), tx: clear('unknown') },
     { name: 'clear-no-order', initial: sourceHub(), tx: clear('') },
     { name: 'clear-unopened-intent', initial: sourceHub(base), tx: clear(base.orderId) },
@@ -221,12 +207,11 @@ const project = (value: EntityState) => ({
   frozenAccounts: [...value.accounts].filter(([, account]) => account.status !== 'active').map(([id]) => id),
   crossJurisdictionSwaps: collection(value.crossJurisdictionSwaps),
   crossJurisdictionAuthorizations: collection(value.crossJurisdictionAuthorizations),
-  crossJurisdictionBookAdmissions: collection(value.crossJurisdictionBookAdmissions),
 });
 
 const roots = (value: EntityState) => {
-  const { crossJurisdictionSwaps, crossJurisdictionAuthorizations, crossJurisdictionBookAdmissions } = project(value);
-  return [crossJurisdictionSwaps, crossJurisdictionAuthorizations, crossJurisdictionBookAdmissions].map(row => row.root);
+  const { crossJurisdictionSwaps, crossJurisdictionAuthorizations } = project(value);
+  return [crossJurisdictionSwaps, crossJurisdictionAuthorizations].map(row => row.root);
 };
 
 const admits = (tx: EntityTx): boolean => {

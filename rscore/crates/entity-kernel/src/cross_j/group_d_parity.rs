@@ -46,7 +46,6 @@ struct StateProjection {
     accounts: Vec<AccountProjection>,
     cross_jurisdiction_swaps: CollectionProjection,
     cross_jurisdiction_authorizations: CollectionProjection,
-    cross_jurisdiction_book_admissions: CollectionProjection,
     cross_jurisdiction_wakes: Vec<(String, u64)>,
 }
 
@@ -151,8 +150,6 @@ fn state(projection: &StateProjection) -> EntityStateSlice {
     state.cross_jurisdiction_swaps = collection(&projection.cross_jurisdiction_swaps);
     state.cross_jurisdiction_authorizations =
         collection(&projection.cross_jurisdiction_authorizations);
-    state.cross_jurisdiction_book_admissions =
-        collection(&projection.cross_jurisdiction_book_admissions);
     state
 }
 
@@ -284,7 +281,6 @@ fn held_account_views(
         }
         if source_hub.as_deref() == Some(&local)
             && source_user.as_deref() == Some(account_id)
-            && case_name != "removed-without-pull"
             && let Some(pull) = field(&route, "sourcePull")
             && let Some(pull_id) = text(pull, "pullId")
         {
@@ -347,11 +343,6 @@ fn assert_state(case_name: &str, actual: &EntityStateSlice, expected: &StateProj
         root(&actual.cross_jurisdiction_authorizations),
         expected.cross_jurisdiction_authorizations.root,
         "{case_name} authorizations root"
-    );
-    assert_eq!(
-        root(&actual.cross_jurisdiction_book_admissions),
-        expected.cross_jurisdiction_book_admissions.root,
-        "{case_name} admissions root"
     );
     assert_eq!(
         wakes(actual),
@@ -875,7 +866,26 @@ fn group_d_cross_j_entity_kinds_match_typescript() {
         fixture.canonical_source,
         "TypeScript applyEntityTx cross-j Group D semantic transitions"
     );
-    assert_eq!(fixture.cases.len(), 12, "all Group D cases");
+    assert_eq!(
+        fixture
+            .cases
+            .iter()
+            .map(|case| case.name.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "prepareCrossJurisdictionSwap",
+            "admitCrossJurisdictionBookOrder",
+            "removeCrossJurisdictionBookOrder",
+            "crossJurisdictionFillNotice",
+            "requestCrossJurisdictionClear",
+            "materializeCrossJurisdictionClear",
+            "crossPullClose",
+            "orderbookSweepCrossJurisdiction",
+            "orderbookSweepCrossJurisdictionAfterEnd",
+            "crossJurisdictionForceSiblingDispute",
+        ],
+        "all Group D cases"
+    );
     for case in fixture.cases {
         let transaction = tx(&case.tx);
         if transaction.kind == EntityTxKind::CrossJurisdictionForceSiblingDispute {
@@ -940,41 +950,33 @@ fn group_d_cross_j_entity_kinds_match_typescript() {
     }
 }
 
-/// A fill or a close moves the admission. A restart rebuilds the book from the admission alone.
-fn assert_restart_follows_the_admission(
+/// A fill moves the route. A restart rebuilds the matcher index from the committed rows and the routes alone.
+fn assert_restart_follows_the_route(
     accounts: &crate::OrderbookStateSnapshot,
-    admissions: &crate::EntityCanonicalCollection,
-    hub: &str,
+    routes: &crate::EntityCanonicalCollection,
 ) {
-    let restart = |change: &dyn Fn(&mut CanonicalValue)| {
-        let entries = admissions.text_entries().unwrap().into_iter();
-        let moved = entries.map(|(key, mut admission)| {
-            change(&mut admission);
-            (key, admission)
-        });
-        let moved = crate::EntityCanonicalCollection::from_entries(moved).unwrap();
-        let mut book = accounts.clone();
+    let restart = |rows: &crate::OrderbookStateSnapshot, routes| {
+        let mut book = rows.clone();
         book.offers.clear();
-        crate::snapshot::hydrate_cross_jurisdiction_offers(&mut book, hub, Some(&moved))
-            .map(|()| book.offers)
-    };
-    let with_route = |name: &'static str, value: CanonicalValue| {
-        move |admission: &mut CanonicalValue| {
-            let mut route = field(admission, "route").unwrap().clone();
-            set(&mut route, name, value.clone()).unwrap();
-            set(admission, "route", route).unwrap();
-        }
+        crate::snapshot::hydrate_cross_jurisdiction_offers(&mut book, routes).map(|()| book.offers)
     };
     let later = CanonicalValue::Number(CanonicalNumber::try_from_u64(1_900_000_000_000).unwrap());
-    let offers = restart(&with_route("updatedAt", later.clone())).unwrap();
+    let entries = routes.text_entries().unwrap().into_iter();
+    let moved = entries.map(|(order_id, mut route)| {
+        set(&mut route, "updatedAt", later.clone()).unwrap();
+        (order_id, route)
+    });
+    let moved = crate::EntityCanonicalCollection::from_entries(moved).unwrap();
+    let offers = restart(accounts, Some(&moved)).unwrap();
     assert!(!offers.is_empty() && offers.len() == accounts.offers.len());
     for offer in offers.values() {
         let route = offer.cross_jurisdiction.as_ref().unwrap();
         assert_eq!(field(route, "updatedAt"), Some(&later));
     }
-    let close =
-        |admission: &mut CanonicalValue| set(admission, "status", string("closed")).unwrap();
-    assert!(restart(&close).unwrap().is_empty());
+    let mut empty = accounts.clone();
+    empty.pair_by_order.clear();
+    assert!(restart(&empty, Some(routes)).unwrap().is_empty());
+    restart(accounts, None).expect_err("a book row without its route is corrupted state");
 }
 
 #[test]
@@ -1026,39 +1028,19 @@ fn cross_quote_outside_same_j_anchor_uses_cross_admission() {
         assert_eq!(state.books.values().next().unwrap().orders.len(), index + 1);
         let mut snapshot = state.snapshot().unwrap();
         let expected = snapshot.offers.clone();
-        let admissions = crate::EntityCanonicalCollection::from_entries(expected.iter().map(
-            |((account, order), offer)| {
-                (
-                    format!("{account}:{order}"),
-                    CanonicalValue::Object(vec![
-                        ("orderId".into(), string(order)),
-                        ("sourceEntityId".into(), string(account)),
-                        ("bookOwnerEntityId".into(), string(&hub)),
-                        ("status".into(), string("admitted")),
-                        ("route".into(), offer.cross_jurisdiction.clone().unwrap()),
-                    ]),
-                )
-            },
-        ))
-        .unwrap();
+        let routes = expected.iter().map(|((_, order_id), offer)| {
+            (order_id.clone(), offer.cross_jurisdiction.clone().unwrap())
+        });
+        let routes = crate::EntityCanonicalCollection::from_entries(routes).unwrap();
         snapshot.offers.clear();
         assert!(
             OrderbookState::restore(snapshot.clone()).is_err(),
             "remote maker is absent from local Account rows"
         );
-        crate::snapshot::hydrate_cross_jurisdiction_offers(&mut snapshot, &hub, Some(&admissions))
-            .unwrap();
+        crate::snapshot::hydrate_cross_jurisdiction_offers(&mut snapshot, Some(&routes)).unwrap();
         assert_eq!(snapshot.offers, expected);
         assert_eq!(OrderbookState::restore(snapshot.clone()).unwrap(), state);
-        assert_restart_follows_the_admission(&snapshot, &admissions, &hub);
-        assert!(
-            crate::snapshot::hydrate_cross_jurisdiction_offers(
-                &mut snapshot,
-                "wrong-owner",
-                Some(&admissions)
-            )
-            .is_err()
-        );
+        assert_restart_follows_the_route(&snapshot, &routes);
     }
 }
 
@@ -1082,9 +1064,6 @@ fn a_clear_waits_until_the_book_of_another_entity_confirms_the_removal() {
     let route =
         canonical_route(&route, EntityTxKind::RequestCrossJurisdictionClear).expect("fixture");
     let book = nested_text(&route, "target", "entityId")
-        .expect("fixture")
-        .to_string();
-    let source_user = nested_text(&route, "source", "entityId")
         .expect("fixture")
         .to_string();
     current.cross_jurisdiction_swaps =
@@ -1113,9 +1092,7 @@ fn a_clear_waits_until_the_book_of_another_entity_confirms_the_removal() {
             panic!("one command");
         };
         assert_eq!(removal.kind, EntityTxKind::RemoveCrossJurisdictionBookOrder);
-        assert_eq!(
-            text(removal.frame_data().expect("fixture"), "sourceAccountId"),
-            Some(source_user.as_str())
-        );
+        let data = removal.frame_data().expect("fixture");
+        assert_eq!(text(data, "orderId"), Some(id.as_str()));
     }
 }

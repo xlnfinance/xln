@@ -23,7 +23,6 @@ import { applyEntityAccountEnvelopeUpdate } from '../../../account-envelope-upda
 import { removeBookOrderById } from '../../../../books/swap/cross-j';
 import { swapKey } from '../../../../books/swap/swap-keys';
 import { crossJurisdictionBookOwnerRef } from '../../../../extensions/cross-j/market';
-import { markCrossJurisdictionBookAdmissionClosed } from '../../../../extensions/cross-j/orderbook';
 import { liveSourceOrderIds } from '../../../../extensions/cross-j/pull-binding';
 import { normalizeEntityRef } from '../../account-key';
 import { buildCrossJurisdictionBookRemovalOutput } from '../../j-events-htlc/cross-j-outputs';
@@ -58,12 +57,10 @@ export const removeDisputedAccountOrdersFromBook = (
     const route = liveSourceOrderRoute(state, counterpartyEntityId, orderId);
     if (!route) continue;
     if (crossJurisdictionBookOwnerRef(route) === normalizeEntityRef(state.entityId)) {
-      // The order never trades again, so nothing keeps its admission open.
-      markCrossJurisdictionBookAdmissionClosed(state, route.source.entityId, orderId, state.timestamp);
       removeLocalRow(route.source.entityId, orderId);
     } else if (normalizeEntityRef(route.source.counterpartyEntityId) === normalizeEntityRef(state.entityId)) {
-      // Only the source hub receives the removal receipt. A user can dispute without it.
-      outputs.push(buildCrossJurisdictionBookRemovalOutput(route, 'account_dispute_prepare', counterpartyEntityId));
+      // The book answers only the source hub. A user can dispute without it.
+      outputs.push(buildCrossJurisdictionBookRemovalOutput(route));
       remoteOrderIds.push(orderId);
     }
   }

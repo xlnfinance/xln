@@ -259,7 +259,6 @@ export const decodeHubCoreRecord = (value: unknown): Record<string, unknown> => 
       'inDebtsByToken',
       'swapTradingPairs',
       'crossJurisdictionSwaps',
-      'crossJurisdictionBookAdmissions',
       'orderbookReferrals',
       'orderbookHubProfile',
       'hubRebalanceConfig',

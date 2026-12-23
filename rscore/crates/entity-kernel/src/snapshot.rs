@@ -45,7 +45,6 @@ pub struct EntityStateSnapshot {
     pub lending: Option<crate::LendingState>,
     pub cross_jurisdiction_swaps: Option<EntityCanonicalCollection>,
     pub cross_jurisdiction_authorizations: Option<EntityCanonicalCollection>,
-    pub cross_jurisdiction_book_admissions: Option<EntityCanonicalCollection>,
     pub j_history_finality: Option<CanonicalValue>,
     pub expected_owned_sections: Vec<EntityConsensusSection>,
 }
@@ -100,52 +99,29 @@ impl EntityStateSnapshot {
     }
 }
 
-// Remote makers belong to the sibling Account owner. Their matcher index is
-// derived from this Entity's committed admissions, never from remote history.
+/// Remote makers belong to the sibling Account owner, so no local Account row restores them. The committed book row says
+/// that the order trades here, and this Entity's own route says at what remainder.
 pub fn hydrate_cross_jurisdiction_offers(
     book: &mut OrderbookStateSnapshot,
-    owner: &str,
-    admissions: Option<&EntityCanonicalCollection>,
+    routes: Option<&EntityCanonicalCollection>,
 ) -> Result<(), EntityKernelError> {
-    let Some(admissions) = admissions else {
-        return Ok(());
-    };
-    for (primary_key, admission) in admissions.text_entries()? {
-        let CanonicalValue::Object(fields) = &admission else {
-            return Err(invalid("CROSS_J_ADMISSION_OBJECT"));
-        };
-        let field = |name: &str| {
-            fields
-                .iter()
-                .find_map(|(key, value)| (key == name).then_some(value))
-        };
-        let text = |name: &str| match field(name) {
-            Some(CanonicalValue::String(value)) => Some(value.as_str()),
-            _ => None,
-        };
-        let status = text("status").ok_or_else(|| invalid("CROSS_J_ADMISSION_STATUS"))?;
-        if !matches!(status, "admitted" | "resolving" | "closed")
-            || text("bookOwnerEntityId") != Some(owner)
-        {
-            return Err(invalid("CROSS_J_ADMISSION_OWNER_OR_STATUS"));
-        }
-        if status == "closed" {
+    for (row, pair_id) in &book.pair_by_order {
+        if !pair_id.starts_with("cross:") {
             continue;
         }
-        let route = field("route").ok_or_else(|| invalid("CROSS_J_ADMISSION_ROUTE"))?;
+        let (_, order_id) = row
+            .rsplit_once(':')
+            .ok_or_else(|| invalid("CROSS_J_BOOK_ROW_IDENTITY"))?;
+        let route = routes
+            .and_then(|routes| routes.get(order_id))
+            .ok_or_else(|| invalid(format!("CROSS_J_BOOK_ROW_ROUTE_MISSING:{order_id}")))?;
         let (account_id, offer) = crate::cross_j::cross_jurisdiction_working_offer(route)?;
-        if primary_key != format!("{account_id}:{}", offer.offer_id)
-            || text("sourceEntityId") != Some(account_id.as_str())
-            || text("orderId") != Some(offer.offer_id.as_str())
-        {
-            return Err(invalid("CROSS_J_ADMISSION_IDENTITY"));
+        if *row != format!("{account_id}:{}", offer.offer_id) {
+            return Err(invalid("CROSS_J_BOOK_ROW_IDENTITY"));
         }
         let key = (account_id, offer.offer_id.clone());
-        if book.offers.insert(key.clone(), offer).is_some() {
-            return Err(invalid("CROSS_J_ADMISSION_OFFER_CONFLICT"));
-        }
-        if status == "resolving" {
-            book.resolving_offers.insert(key);
+        if book.offers.insert(key, offer).is_some() {
+            return Err(invalid("CROSS_J_BOOK_ROW_OFFER_CONFLICT"));
         }
     }
     Ok(())
@@ -403,11 +379,7 @@ pub fn restore_entity_state(
         _ => return Err(invalid("ENTITY_ORDERBOOK_METADATA_MISMATCH")),
     }
     if let Some(book) = snapshot.orderbook.as_mut() {
-        hydrate_cross_jurisdiction_offers(
-            book,
-            &snapshot.entity_id,
-            snapshot.cross_jurisdiction_book_admissions.as_ref(),
-        )?;
+        hydrate_cross_jurisdiction_offers(book, snapshot.cross_jurisdiction_swaps.as_ref())?;
     }
     let state = EntityStateSlice {
         entity_id: snapshot.entity_id,
@@ -442,7 +414,6 @@ pub fn restore_entity_state(
         lending: snapshot.lending,
         cross_jurisdiction_swaps: snapshot.cross_jurisdiction_swaps,
         cross_jurisdiction_authorizations: snapshot.cross_jurisdiction_authorizations,
-        cross_jurisdiction_book_admissions: snapshot.cross_jurisdiction_book_admissions,
         j_history_finality: snapshot.j_history_finality,
     };
     let actual = compute_entity_owned_sections(&state, accounts_root, account_count)?;
@@ -491,7 +462,6 @@ pub fn capture_entity_state(
         lending: state.lending.clone(),
         cross_jurisdiction_swaps: state.cross_jurisdiction_swaps.clone(),
         cross_jurisdiction_authorizations: state.cross_jurisdiction_authorizations.clone(),
-        cross_jurisdiction_book_admissions: state.cross_jurisdiction_book_admissions.clone(),
         j_history_finality: state.j_history_finality.clone(),
         expected_owned_sections: compute_entity_owned_sections(
             state,

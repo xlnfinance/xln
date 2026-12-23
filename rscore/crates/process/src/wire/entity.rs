@@ -428,7 +428,7 @@ fn decode_credit_snapshot(
 }
 
 pub fn decode_entity_snapshot(value: &AbiValue) -> Result<EntityStateSnapshot, ProcessError> {
-    let row = exact(tuple(value)?, 33, "entityStateSnapshot")?;
+    let row = exact(tuple(value)?, 32, "entityStateSnapshot")?;
     let mut reserves = BTreeMap::new();
     for value in tuple(&row[4])? {
         let entry = exact(tuple(value)?, 2, "entityReserve")?;
@@ -474,36 +474,36 @@ pub fn decode_entity_snapshot(value: &AbiValue) -> Result<EntityStateSnapshot, P
         height: js_number(&row[1], "entityHeight")?,
         timestamp: js_number(&row[2], "entityTimestamp")?,
         entity_command_nonces: decode_entity_command_nonces(&row[11])?,
-        pending_self_continuations: decode_pending_self_continuations(&row[29])?,
+        pending_self_continuations: decode_pending_self_continuations(&row[28])?,
         proposals: xln_rscore_entity_kernel::decode_canonical_entity_proposals(
-            &crate::canonical::canonical_value(&row[19])?,
+            &crate::canonical::canonical_value(&row[18])?,
         )?,
         last_finalized_j_height: js_number(&row[3], "lastFinalizedJHeight")?,
         reserves,
-        out_debts_by_token: if matches!(row[23], AbiValue::Nil) {
+        out_debts_by_token: if matches!(row[22], AbiValue::Nil) {
+            None
+        } else {
+            Some(xln_rscore_entity_kernel::decode_canonical_debt_ledger(
+                &crate::canonical::canonical_value(&row[22])?,
+            )?)
+        },
+        in_debts_by_token: if matches!(row[23], AbiValue::Nil) {
             None
         } else {
             Some(xln_rscore_entity_kernel::decode_canonical_debt_ledger(
                 &crate::canonical::canonical_value(&row[23])?,
             )?)
         },
-        in_debts_by_token: if matches!(row[24], AbiValue::Nil) {
-            None
-        } else {
-            Some(xln_rscore_entity_kernel::decode_canonical_debt_ledger(
-                &crate::canonical::canonical_value(&row[24])?,
-            )?)
-        },
-        external_wallet: if matches!(row[25], AbiValue::Nil) {
+        external_wallet: if matches!(row[24], AbiValue::Nil) {
             None
         } else {
             Some(xln_rscore_entity_kernel::decode_canonical_external_wallet(
-                &crate::canonical::canonical_value(&row[25])?,
+                &crate::canonical::canonical_value(&row[24])?,
             )?)
         },
-        deferred_account_proposals: decode_entity_collection(&row[26], "deferredAccountProposals")?,
-        settlement_continuations: decode_entity_collection(&row[27], "settlementContinuations")?,
-        entity_encryption_public_key: fixed_bytes(&row[28], "entityEncryptionPublicKey")?,
+        deferred_account_proposals: decode_entity_collection(&row[25], "deferredAccountProposals")?,
+        settlement_continuations: decode_entity_collection(&row[26], "settlementContinuations")?,
+        entity_encryption_public_key: fixed_bytes(&row[27], "entityEncryptionPublicKey")?,
         profile: xln_rscore_entity_kernel::EntityProfile {
             name: text(&profile[0])?.to_string(),
             is_hub: boolean(&profile[1], "entityProfileIsHub")?,
@@ -520,30 +520,30 @@ pub fn decode_entity_snapshot(value: &AbiValue) -> Result<EntityStateSnapshot, P
                 &crate::canonical::canonical_value(&row[14])?,
             )?)
         },
-        entity_registry_action_state: if matches!(row[20], AbiValue::Nil) {
+        entity_registry_action_state: if matches!(row[19], AbiValue::Nil) {
             None
         } else {
             Some(
                 xln_rscore_entity_kernel::decode_canonical_entity_registry_action_state(
-                    &crate::canonical::canonical_value(&row[20])?,
+                    &crate::canonical::canonical_value(&row[19])?,
                 )?,
             )
         },
-        certified_board_state: if matches!(row[22], AbiValue::Nil) {
+        certified_board_state: if matches!(row[21], AbiValue::Nil) {
             None
         } else {
             Some(
                 xln_rscore_entity_kernel::decode_canonical_certified_board_state(
-                    &crate::canonical::canonical_value(&row[22])?,
+                    &crate::canonical::canonical_value(&row[21])?,
                 )?,
             )
         },
-        swap_trading_pairs: if matches!(row[21], AbiValue::Nil) {
+        swap_trading_pairs: if matches!(row[20], AbiValue::Nil) {
             None
         } else {
             Some(
                 xln_rscore_entity_kernel::decode_canonical_swap_trading_pairs(
-                    &crate::canonical::canonical_value(&row[21])?,
+                    &crate::canonical::canonical_value(&row[20])?,
                 )?,
             )
         },
@@ -559,10 +559,6 @@ pub fn decode_entity_snapshot(value: &AbiValue) -> Result<EntityStateSnapshot, P
             &row[17],
             "crossJurisdictionAuthorizations",
         )?,
-        cross_jurisdiction_book_admissions: decode_entity_collection(
-            &row[18],
-            "crossJurisdictionBookAdmissions",
-        )?,
         known_accounts,
         paybook: PaybookState::from_entries(
             paybook_entries.into_values(),
@@ -572,7 +568,7 @@ pub fn decode_entity_snapshot(value: &AbiValue) -> Result<EntityStateSnapshot, P
         orderbook_metadata: decode_metadata(&row[8])?,
         expected_owned_sections,
         crontab: decode_crontab(&row[10])?,
-        credit: decode_credit_snapshot(&row[30], &row[31], &row[32])?,
+        credit: decode_credit_snapshot(&row[29], &row[30], &row[31])?,
         hub_rebalance_config: if matches!(row[12], AbiValue::Nil) {
             None
         } else {

@@ -528,7 +528,6 @@ const buildGenesisReplica = (
       swapTradingPairs: buildDefaultEntitySwapPairs(
         getTokenIdsForJurisdiction(config.jurisdiction),
       ),
-      crossJurisdictionBookAdmissions: PersistentEntityCollectionMap.empty(),
     },
   };
   normalizeEntitySwapTradingPairs(replica.state);

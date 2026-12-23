@@ -61,7 +61,6 @@ const ENTITY_OPTIONAL = [
   'swapTradingPairs',
   'crossJurisdictionSwaps',
   'crossJurisdictionAuthorizations',
-  'crossJurisdictionBookAdmissions',
   'hubRebalanceConfig',
   'orderbookHubProfile',
   'orderbookReferrals',

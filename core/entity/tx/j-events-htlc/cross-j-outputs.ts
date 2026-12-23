@@ -4,9 +4,8 @@ import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdicti
 import type { EntityInput } from '../../types';
 import type { EntityTx } from '../../../types/entity-tx';
 import { crossJurisdictionRouteSigner } from '../../../extensions/cross-j/boundary';
-import { buildCrossJurisdictionFillNoticeTx } from '../../../extensions/cross-j/fill-notice';
+import { getCrossJurisdictionExecutedAmounts } from '../../../extensions/cross-j';
 import { crossJurisdictionBookOwnerRef } from '../../../extensions/cross-j/market';
-import type { CrossJurisdictionFillInstruction } from '../../../extensions/cross-j/orderbook';
 import { normalizeEntityRef } from '../../../support/boundary-guards';
 
 export const buildCrossJurisdictionEntityOutput = (
@@ -38,43 +37,40 @@ export const awaitsCrossJurisdictionBookRemoval = (entityId: string, route: Cros
   (route.status === 'resting' || route.status === 'partially_filled')
   && crossJurisdictionBookOwnerRef(route) !== normalizeEntityRef(entityId);
 
-/**
- * Take the order off another Entity's book. Naming the source Account asks for a confirmation, which
- * carries the final traded amounts and requests the clear.
- */
-export const buildCrossJurisdictionBookRemovalOutput = (
+const crossJurisdictionBookOwnerOutput = (
   route: CrossJurisdictionSwapRoute,
-  reason: string,
-  sourceAccountId?: string,
+  type: 'admitCrossJurisdictionBookOrder' | 'removeCrossJurisdictionBookOrder',
 ): EntityInput => {
   const owner = crossJurisdictionBookOwnerRef(route);
-  return buildCrossJurisdictionEntityOutput(owner, crossJurisdictionRouteSigner(route, owner), [{
-    type: 'removeCrossJurisdictionBookOrder',
-    data: {
-      orderId: route.orderId,
-      sourceEntityId: route.source.entityId,
-      ...(sourceAccountId ? { sourceAccountId } : {}),
-      route,
-      reason,
-    },
-  }]);
+  return buildCrossJurisdictionEntityOutput(owner, crossJurisdictionRouteSigner(route, owner), [
+    { type, data: { orderId: route.orderId } },
+  ]);
 };
 
-/** Hub-internal fill progress from the canonical book owner to the source Hub. */
+/** Let the order trade in another Entity's book, which registered the same order. */
+export const buildCrossJurisdictionBookAdmissionOutput = (route: CrossJurisdictionSwapRoute): EntityInput =>
+  crossJurisdictionBookOwnerOutput(route, 'admitCrossJurisdictionBookOrder');
+
+/** Take the order off another Entity's book. The answer is a fill notice with the final traded amounts. */
+export const buildCrossJurisdictionBookRemovalOutput = (route: CrossJurisdictionSwapRoute): EntityInput =>
+  crossJurisdictionBookOwnerOutput(route, 'removeCrossJurisdictionBookOrder');
+
+/** What the book traded so far, from its Hub to the source Hub. */
 export const buildCrossJurisdictionFillNoticeOutput = (
-  instruction: CrossJurisdictionFillInstruction,
+  route: CrossJurisdictionSwapRoute,
+  cancelRemainder: boolean,
 ): EntityInput => {
-  const route = instruction.route;
-  const sourceHub = normalizeEntityRef(route.source.counterpartyEntityId);
-  const signerId = normalizeEntityRef(route.sourceHubSignerId || '');
-  if (!sourceHub || !signerId) {
-    throw haltRuntimeFailure("CROSS_J_FILL_NOTICE_SOURCE_HUB_MISSING", `CROSS_J_FILL_NOTICE_SOURCE_HUB_MISSING:${instruction.offerId}`);
-  }
-  return buildCrossJurisdictionEntityOutput(
-    sourceHub,
-    signerId,
-    [buildCrossJurisdictionFillNoticeTx(instruction)],
-  );
+  const executed = getCrossJurisdictionExecutedAmounts(route);
+  return buildCrossJurisdictionEntityOutput(route.source.counterpartyEntityId, route.sourceHubSignerId, [{
+    type: 'crossJurisdictionFillNotice',
+    data: {
+      orderId: route.orderId,
+      fillSeq: route.fillSeq ?? 0,
+      cumulativeExecutionSourceAmount: executed.source,
+      cumulativeExecutionTargetAmount: executed.target,
+      cancelRemainder,
+    },
+  }]);
 };
 
 /** Exact Account protocol output; publication revalidates its bilateral route. */

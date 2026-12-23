@@ -82,7 +82,6 @@ import {
   handleAdmitCrossJurisdictionBookOrderEntityTx,
   handleRemoveCrossJurisdictionBookOrderEntityTx,
 } from './handlers/cross-j/book-order';
-import { handleCrossJurisdictionBookOrderRemovedEntityTx } from './handlers/cross-j/book-removal-ack';
 import { handleScheduledWakeEntityTx } from './handlers/system/scheduled-wake';
 import { handleProposeAccountsNowEntityTx } from './handlers/account/propose-accounts-now';
 import {
@@ -400,7 +399,7 @@ const entityTxDispatchers: EntityTxDispatcherMap = {
   registerCrossJurisdictionSwap: (env, state, tx, options) =>
     handleRegisterCrossJurisdictionSwapEntityTx(env, state, tx, options),
   crossJurisdictionFillNotice: (env, state, tx, options) =>
-    handleCrossJurisdictionFillNoticeEntityTx(env, state, tx, options?.storageChanges, options?.mutableFrameState),
+    handleCrossJurisdictionFillNoticeEntityTx(env, state, tx, options),
   materializeCrossJurisdictionClear: (env, state, tx, options) =>
     handleMaterializeCrossJurisdictionClearEntityTx(env, state, tx, options?.mutableFrameState),
   requestCrossJurisdictionClear: (env, state, tx, options) =>
@@ -415,12 +414,10 @@ const entityTxDispatchers: EntityTxDispatcherMap = {
     ),
   orderbookSweepCrossJurisdiction: (env, state, tx, options) =>
     handleOrderbookSweepCrossJurisdictionEntityTx(env, state, tx, options?.mutableFrameState),
-  admitCrossJurisdictionBookOrder: (env, state, tx, options) =>
-    handleAdmitCrossJurisdictionBookOrderEntityTx(env, state, tx, options),
-  removeCrossJurisdictionBookOrder: (env, state, tx, options) =>
-    handleRemoveCrossJurisdictionBookOrderEntityTx(env, state, tx, options),
-  crossJurisdictionBookOrderRemoved: (env, state, tx, options) =>
-    handleCrossJurisdictionBookOrderRemovedEntityTx(env, state, tx, options),
+  admitCrossJurisdictionBookOrder: (_env, state, tx, options) =>
+    handleAdmitCrossJurisdictionBookOrderEntityTx(state, tx, options),
+  removeCrossJurisdictionBookOrder: (_env, state, tx, options) =>
+    handleRemoveCrossJurisdictionBookOrderEntityTx(state, tx, options),
   placeSwapOffer: (_env, state, tx, options) => handlePlaceSwapOfferRequest(state, tx, options),
   proposeCancelSwap: (_env, state, tx, options) => handleCancelSwapRequest(state, tx, options),
   r2e: (_env, state, tx, options) => handleR2E(state, tx, options?.mutableFrameState),

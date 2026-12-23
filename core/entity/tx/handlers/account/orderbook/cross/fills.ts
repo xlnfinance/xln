@@ -28,8 +28,8 @@ const assertCrossFillConservation = (netByAsset: ReadonlyMap<string, bigint>): v
 
 /**
  * Fill progress is Hub-internal. The matcher records exact progress per order;
- * the Entity frame applies it to the admitted route (book owner) and to the
- * source Hub route mirror, and the ladder reveal at close settles both
+ * the Entity frame applies it to the route of the book owner and of the
+ * source Hub, and the ladder reveal at close settles both
  * Account legs. Nothing here enters a bilateral Account frame.
  */
 export const finalizeCrossOrderbookFills = (pass: CrossOrderbookPass): void => {

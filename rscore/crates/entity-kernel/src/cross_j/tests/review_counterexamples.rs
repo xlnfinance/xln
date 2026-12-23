@@ -209,41 +209,6 @@ fn an_intent_opens_only_beside_everything_already_on_its_way() {
 }
 
 #[test]
-fn a_disputed_account_leaves_no_open_admission_behind() {
-    let hub = format!("0x{}", "f1".repeat(32));
-    let user = format!("0x{}", "f2".repeat(32));
-    let opened = route("resting", false);
-    let resting = prepared_route(&opened, "runtime-seed", 1).unwrap();
-    let mut state = EntityStateSlice::empty(&hub, 1_000);
-    stored(&mut state, resting.clone());
-    let kind = EntityTxKind::AdmitCrossJurisdictionBookOrder;
-    collection(&mut state.cross_jurisdiction_book_admissions)
-        .insert(
-            format!("{user}:order-1"),
-            new_admission(&resting, 1_000, kind).unwrap(),
-        )
-        .unwrap();
-    let mut view = dispute_view();
-    let route_hash = text(&resting, "routeHash").unwrap().to_string();
-    view.source_orders = vec![("order-1".into(), route_hash)];
-    crate::local_financial::remove_resting_orders(
-        &mut state,
-        &user,
-        &view,
-        &mut Vec::new(),
-        &mut Vec::new(),
-        &mut Vec::new(),
-    )
-    .unwrap();
-    let admissions = state.cross_jurisdiction_book_admissions.unwrap();
-    let statuses: Vec<_> = admissions
-        .keyed_values()
-        .map(|(_, row)| text(row, "status"))
-        .collect();
-    assert_eq!(statuses, [Some("closed")]);
-}
-
-#[test]
 fn a_cancel_of_a_late_opening_closes_its_pulls_and_one_for_a_same_chain_offer_leaves_them() {
     let hub = format!("0x{}", "f1".repeat(32));
     let user = format!("0x{}", "f2".repeat(32));
@@ -759,7 +724,6 @@ fn review_11_same_sequence_different_execution_amounts_is_typed_reject() {
     }
     let data = obj(vec![
         ("orderId", string("order-1")),
-        ("routeHash", field(&next, "routeHash").unwrap().clone()),
         ("fillSeq", field(&next, "fillSeq").unwrap().clone()),
         (
             "cumulativeExecutionSourceAmount",
@@ -771,7 +735,7 @@ fn review_11_same_sequence_different_execution_amounts_is_typed_reject() {
         ),
     ]);
     stored(&mut state, next);
-    let error = committed::apply_source_hub_fill_progress(
+    let error = committed::record_progress(
         &mut state,
         &data,
         EntityTxKind::CrossJurisdictionFillNotice,
@@ -787,11 +751,9 @@ fn review_11_same_sequence_different_execution_amounts_is_typed_reject() {
 fn review_13_a_wrong_delivered_notice_is_refused_alone() {
     let kind = EntityTxKind::CrossJurisdictionFillNotice;
     let resting = canonical_route(&route("resting", false), kind).unwrap();
-    let hash = field(&resting, "routeHash").unwrap().clone();
     let notice = |field: &str, value: CanonicalValue| {
         let mut data = obj(vec![
             ("orderId", string("order-1")),
-            ("routeHash", hash.clone()),
             ("fillSeq", number(3, kind, "SEQ").unwrap()),
             (
                 "cumulativeExecutionSourceAmount",
@@ -813,14 +775,6 @@ fn review_13_a_wrong_delivered_notice_is_refused_alone() {
     let before = state.clone();
     for (name, value) in [
         ("orderId", string("never-stored")),
-        ("routeHash", string(&format!("0x{}", "ee".repeat(32)))),
-        (
-            "routeHash",
-            string(&format!(
-                " {}",
-                text(&obj(vec![("hash", hash.clone())]), "hash").unwrap()
-            )),
-        ),
         (
             "cumulativeExecutionSourceAmount",
             CanonicalValue::BigInt(0.into()),
@@ -831,13 +785,12 @@ fn review_13_a_wrong_delivered_notice_is_refused_alone() {
         ),
     ] {
         let data = notice(name, value);
-        let delivered =
-            committed::apply_source_hub_fill_progress(&mut state, &data, kind, rejected);
+        let delivered = committed::record_progress(&mut state, &data, kind, rejected);
         assert!(
             matches!(delivered, Err(EntityKernelError::RejectedEntityTx { .. })),
             "{name}"
         );
-        let own = committed::apply_source_hub_fill_progress(&mut state, &data, kind, invalid);
+        let own = committed::record_progress(&mut state, &data, kind, invalid);
         assert!(
             matches!(own, Err(EntityKernelError::InvalidLocalEntityTx { .. })),
             "{name}"
@@ -850,11 +803,11 @@ fn review_13_a_wrong_delivered_notice_is_refused_alone() {
         let mut unopened = canonical_route(&route("resting", false), kind).unwrap();
         set(&mut unopened, "status", string(status)).unwrap();
         stored(&mut early, unopened);
-        let result = committed::apply_source_hub_fill_progress(&mut early, &good, kind, rejected);
+        let result = committed::record_progress(&mut early, &good, kind, rejected);
         let error = result.unwrap_err().to_string();
         assert!(error.contains(&format!("CROSS_J_FILL_ROUTE_NOT_OPEN:order-1:{status}")));
     }
-    committed::apply_source_hub_fill_progress(&mut state, &good, kind, rejected)
+    committed::record_progress(&mut state, &good, kind, rejected)
         .unwrap()
         .expect("progress");
     let routes = state.cross_jurisdiction_swaps.as_ref().unwrap();
@@ -1080,41 +1033,47 @@ fn a_fill_step_above_the_limit_price_is_refused() {
     .expect("the limit price itself is a trade");
 }
 
-/// The route hash does not cover traded amounts, so a book never takes them from the order's Hub.
+/// An order enters the book once: a repeated admission finds its row, its fills or its end.
 #[test]
-fn a_book_admits_only_an_untraded_order() {
+fn a_book_admits_an_order_once() {
     let kind = EntityTxKind::AdmitCrossJurisdictionBookOrder;
     let opening = canonical_route(&route("resting", true), kind).unwrap();
     let mut state = EntityStateSlice::empty(route_book_owner(&opening), 1_000);
-    let before = state.clone();
+    state.orderbook = Some(crate::OrderbookState::empty(10_000));
+    let command = book_command(kind, "order-1");
+    let admit = |state: &EntityStateSlice| apply_admit(state, &BTreeMap::new(), &command);
+    assert!(matches!(
+        admit(&state),
+        Err(EntityKernelError::RejectedEntityTx { detail, .. })
+            if detail == "CROSS_J_BOOK_ORDER_UNKNOWN:order-1"
+    ));
+    stored(&mut state, opening.clone());
+    assert_eq!(admit(&state).unwrap().orderbook_deltas.len(), 1);
     for (name, value) in [
         ("status", string("partially_filled")),
+        ("status", string("clear_requested")),
         ("fillSeq", number(1, kind, "SEQ").unwrap()),
-        (
-            "executionSourceAmount",
-            CanonicalValue::BigInt(BigInt::from(10).pow(40)),
-        ),
     ] {
         let mut traded = opening.clone();
         set(&mut traded, name, value).unwrap();
-        assert!(
-            matches!(
-                apply_admit(&mut state, &tx(kind, traded)),
-                Err(EntityKernelError::RejectedEntityTx { .. })
-            ),
-            "{name}"
-        );
-        assert_eq!(state, before);
+        stored(&mut state, traded);
+        assert!(admit(&state).unwrap().orderbook_deltas.is_empty(), "{name}");
     }
-    apply_admit(&mut state, &tx(kind, opening)).expect("an untraded order");
+    stored(&mut state, opening.clone());
+    let row = super::super::route_lifetime::order_row(&opening).unwrap();
+    let book = state.orderbook.as_mut().unwrap();
+    book.pair_by_order.insert(row, "cross:pair".into());
+    let repeated = admit(&state).unwrap();
+    assert!(repeated.orderbook_deltas.is_empty());
+    let message = "🌉 Cross-j book admit order-1: already seen".into();
+    assert_eq!(repeated.events, [EntityFrameEvent::Status { message }]);
 }
 
 /// The route hash does not cover the Pulls.
 #[test]
 fn a_repeated_opening_message_never_rewrites_what_an_entity_holds() {
-    let kind = EntityTxKind::AdmitCrossJurisdictionBookOrder;
     let register = EntityTxKind::RegisterCrossJurisdictionSwap;
-    let opening = canonical_route(&route("resting", true), kind).unwrap();
+    let opening = canonical_route(&route("resting", true), register).unwrap();
     let mut other_pull = opening.clone();
     let mut pull = field(&other_pull, "targetPull").unwrap().clone();
     set(
@@ -1126,16 +1085,8 @@ fn a_repeated_opening_message_never_rewrites_what_an_entity_holds() {
     set(&mut other_pull, "targetPull", pull).unwrap();
 
     let mut state = EntityStateSlice::empty(route_book_owner(&opening), 1_000);
-    apply_admit(&mut state, &tx(kind, opening.clone())).expect("the first admission");
+    stored(&mut state, opening.clone());
     let held = state.clone();
-    assert!(matches!(
-        apply_admit(&mut state, &tx(kind, other_pull.clone())),
-        Err(EntityKernelError::RejectedEntityTx { .. })
-    ));
-    assert_eq!(state, held);
-    let repeated = apply_admit(&mut state, &tx(kind, opening.clone())).expect("a repeat");
-    assert_eq!(state, held);
-    assert!(repeated.orderbook_deltas.is_empty());
     assert!(matches!(
         apply_register(&mut state, &Default::default(), &tx(register, other_pull)),
         Err(EntityKernelError::RejectedEntityTx { .. })
@@ -1146,40 +1097,26 @@ fn a_repeated_opening_message_never_rewrites_what_an_entity_holds() {
     assert!(repeated.proposal_work.is_empty());
 }
 
-/// The book confirms a removal from its own order, never from the route the message brings.
+/// The book answers from its own order. Only an opening message brings a route.
 #[test]
 fn only_an_opening_message_brings_the_route_of_an_unknown_order() {
-    let remove = EntityTxKind::RemoveCrossJurisdictionBookOrder;
-    let opening = canonical_route(&route("resting", true), remove).unwrap();
+    let register = EntityTxKind::RegisterCrossJurisdictionSwap;
+    let opening = canonical_route(&route("resting", true), register).unwrap();
     let mut state = EntityStateSlice::empty(route_book_owner(&opening), 1_000);
-    let removal = projected(
-        remove,
-        obj(vec![
-            ("orderId", string("order-1")),
-            (
-                "sourceEntityId",
-                string(nested_text(&opening, "source", "entityId").unwrap()),
-            ),
-            ("route", opening.clone()),
-        ]),
-    )
-    .unwrap();
-    semantic_route(&state, &removal).expect_err("the book has no such order");
-
-    let mut stored = opening.clone();
-    set(
-        &mut stored,
-        "routeHash",
-        string(&format!("0x{}", "ab".repeat(32))),
-    )
-    .unwrap();
-    collection(&mut state.cross_jurisdiction_swaps)
-        .insert("order-1".into(), stored)
-        .unwrap();
-    semantic_route(&state, &removal).expect_err("another order has this id");
-    let registration = tx(EntityTxKind::RegisterCrossJurisdictionSwap, opening.clone());
-    let route = semantic_route(&state, &registration).expect("its handler compares the hashes");
-    assert_eq!(route, &opening);
+    let registration = tx(register, opening.clone());
+    let commands = [
+        EntityTxKind::AdmitCrossJurisdictionBookOrder,
+        EntityTxKind::RemoveCrossJurisdictionBookOrder,
+    ]
+    .map(|kind| book_command(kind, "order-1"));
+    for command in &commands {
+        semantic_route(&state, command).expect_err("the book has no such order");
+    }
+    assert_eq!(semantic_route(&state, &registration).unwrap(), &opening);
+    stored(&mut state, opening.clone());
+    for command in &commands {
+        assert_eq!(semantic_route(&state, command).unwrap(), &opening);
+    }
 }
 
 /// The confirmed removal ends the order, so its late admission books nothing.
@@ -1191,27 +1128,11 @@ fn an_order_removed_before_its_admission_arrives_is_never_booked() {
     collection(&mut state.cross_jurisdiction_swaps)
         .insert("order-1".into(), opening.clone())
         .unwrap();
-    let source = string(nested_text(&opening, "source", "entityId").unwrap());
-    let removal = projected(
-        remove,
-        obj(vec![
-            ("orderId", string("order-1")),
-            ("sourceEntityId", source),
-            ("route", opening.clone()),
-        ]),
-    )
-    .unwrap();
-    apply_remove_book_order(&mut state, &removal).expect("the book knows the order");
-
-    let admit = EntityTxKind::AdmitCrossJurisdictionBookOrder;
-    let late = apply_admit(&mut state, &tx(admit, opening)).expect("a repeated admission");
+    apply_remove_book_order(&mut state, &book_command(remove, "order-1"))
+        .expect("the book knows the order");
+    let admit = book_command(EntityTxKind::AdmitCrossJurisdictionBookOrder, "order-1");
+    let late = apply_admit(&state, &BTreeMap::new(), &admit).expect("a late admission");
     assert!(late.orderbook_deltas.is_empty());
-    let admissions = state.cross_jurisdiction_book_admissions.as_ref().unwrap();
-    let statuses: Vec<_> = admissions
-        .keyed_values()
-        .map(|(_, row)| text(row, "status"))
-        .collect();
-    assert_eq!(statuses, [Some("closed")]);
 }
 
 /// A notice without its step or totals never reaches the reducer.

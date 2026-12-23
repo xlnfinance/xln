@@ -4,7 +4,7 @@ import {
   deterministicEntityTimestamp,
   findAccountByCounterparty,
 } from '../../../books/swap/cross-j/orderbook';
-import { getCrossJurisdictionBookAdmissionError } from '../../../extensions/cross-j/orderbook';
+import { isCrossJSourceClaimDue } from '../../../extensions/cross-j/deadlines';
 import {
   markWorkingOrderbookOffer,
   type NormalizedOrderbookOffer,
@@ -80,25 +80,14 @@ export const admitOrderbookOfferForMatching = (
   offer: NormalizedOrderbookOffer,
 ): WorkingOrderbookOffer | null => {
   if (offer.crossJurisdiction) {
-    const crossStatus = offer.crossJurisdiction.status;
-    if (crossStatus !== 'resting' && crossStatus !== 'partially_filled') {
-      throw haltRuntimeFailure("CROSS_J_ORDERBOOK_ROUTE_NOT_WORKING", `CROSS_J_ORDERBOOK_ROUTE_NOT_WORKING: offer=${offer.offerId} status=${crossStatus}`);
-    }
     const account = findAccountByCounterparty(state, offer.accountId);
     if ((account?.status ?? 'active') !== 'active') return null;
     // The counterparty times its Account commit: the trading time can end, or
-    // the admission close or start resolving, before the offer lands. Such an
+    // a cancel arrive in this very frame, before the offer lands. Such an
     // order is never booked; the user's cancel or a dispute closes its Pulls.
-    const refusal = getCrossJurisdictionBookAdmissionError(
-      state,
-      offer.crossJurisdiction,
-      deterministicEntityTimestamp(state, env),
-    );
-    if (refusal) {
-      entityLog.warn('crossj.orderbook.admission_rejected', {
-        offer: shortOrder(offer.offerId, 8),
-        reason: refusal,
-      });
+    const status = state.crossJurisdictionSwaps?.get(offer.offerId)?.status;
+    if (status !== 'resting' || isCrossJSourceClaimDue(offer.crossJurisdiction, deterministicEntityTimestamp(state, env))) {
+      entityLog.warn('crossj.orderbook.admission_rejected', { offer: shortOrder(offer.offerId, 8), status });
       return null;
     }
   } else {

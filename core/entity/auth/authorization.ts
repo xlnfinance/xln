@@ -286,37 +286,15 @@ class RuntimeOutputAuthorityError extends Error {
   }
 }
 
-/** Another Entity wrote this route: one that no book can hold costs its command, never the Runtime. */
-const assertSuppliedRouteHasBook = (route: CrossJurisdictionSwapRoute): void => {
-  try {
-    crossJurisdictionBookOwnerRef(route);
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    throw new RuntimeOutputAuthorityError(`RUNTIME_OUTPUT_ROUTE_INVALID:${route.orderId}:${detail}`);
-  }
-};
-
 const requireSemanticRoute = (
   state: EntityState,
   orderId: string,
-  supplied?: CrossJurisdictionSwapRoute,
 ): CrossJurisdictionSwapRoute => {
   const canonicalOrderId = String(orderId ?? '');
-  const stored = state.crossJurisdictionSwaps?.get(canonicalOrderId);
-  const route = stored ?? supplied;
-  if (!route || route.orderId !== canonicalOrderId) {
+  const route = state.crossJurisdictionSwaps?.get(canonicalOrderId);
+  if (!route) {
     throw new RuntimeOutputAuthorityError(`RUNTIME_OUTPUT_ROUTE_MISSING:${canonicalOrderId || 'missing'}`);
   }
-  if (stored && supplied) {
-    const storedHash = normalizeEntityRef(stored.routeHash);
-    const suppliedHash = normalizeEntityRef(supplied.routeHash);
-    if (!storedHash || !suppliedHash || storedHash !== suppliedHash) {
-      throw new RuntimeOutputAuthorityError(
-        `RUNTIME_OUTPUT_ROUTE_HASH_MISMATCH:${canonicalOrderId}:${suppliedHash || 'missing'}:${storedHash || 'missing'}`,
-      );
-    }
-  }
-  if (!stored) assertSuppliedRouteHasBook(route);
   return route;
 };
 
@@ -346,8 +324,9 @@ const assertRuntimeBookOutputAuthority = (
   currentState: EntityState,
 ): boolean => {
   switch (tx.type) {
-    case 'admitCrossJurisdictionBookOrder': {
-      const { route } = tx.data;
+    case 'admitCrossJurisdictionBookOrder':
+    case 'removeCrossJurisdictionBookOrder': {
+      const route = requireSemanticRoute(currentState, tx.data.orderId);
       assertSemanticSource(tx.type, source, [route.source.counterpartyEntityId]);
       assertSemanticTarget(tx.type, target, crossJurisdictionBookOwnerRef(route));
       return true;
@@ -377,33 +356,6 @@ const assertRuntimeBookLifecycleAuthority = (
       const route = requireSemanticRoute(currentState, tx.data.orderId);
       assertSemanticSource(tx.type, source, [route.source.counterpartyEntityId]);
       assertSemanticTarget(tx.type, target, route.target.entityId);
-      return true;
-    }
-    case 'removeCrossJurisdictionBookOrder': {
-      const route = requireSemanticRoute(currentState, tx.data.orderId, tx.data.route);
-      if (normalizeEntityRef(tx.data.sourceEntityId) !== normalizeEntityRef(route.source.entityId)) {
-        throw new RuntimeOutputAuthorityError(
-          `RUNTIME_OUTPUT_BOOK_SOURCE_ENTITY_MISMATCH:${tx.data.sourceEntityId}:${route.source.entityId}`,
-        );
-      }
-      assertSemanticSource(tx.type, source, [route.source.counterpartyEntityId]);
-      assertSemanticTarget(tx.type, target, crossJurisdictionBookOwnerRef(route));
-      return true;
-    }
-    case 'crossJurisdictionBookOrderRemoved': {
-      const route = requireSemanticRoute(currentState, tx.data.orderId, tx.data.route);
-      if (normalizeEntityRef(tx.data.sourceEntityId) !== normalizeEntityRef(route.source.entityId)) {
-        throw new RuntimeOutputAuthorityError(
-          `RUNTIME_OUTPUT_BOOK_REMOVAL_SOURCE_MISMATCH:${tx.data.sourceEntityId}:${route.source.entityId}`,
-        );
-      }
-      if (normalizeEntityRef(tx.data.sourceAccountId) !== normalizeEntityRef(route.source.entityId)) {
-        throw new RuntimeOutputAuthorityError(
-          `RUNTIME_OUTPUT_BOOK_REMOVAL_ACCOUNT_MISMATCH:${tx.data.sourceAccountId}:${route.source.entityId}`,
-        );
-      }
-      assertSemanticSource(tx.type, source, [crossJurisdictionBookOwnerRef(route)]);
-      assertSemanticTarget(tx.type, target, route.source.counterpartyEntityId);
       return true;
     }
     default:
@@ -525,6 +477,7 @@ const assertSelfRuntimeContinuations = (
 const runtimeOutputRouteId = (tx: EntityTx): string | undefined => {
   switch (tx.type) {
     case 'crossJurisdictionFillNotice':
+    case 'admitCrossJurisdictionBookOrder':
     case 'removeCrossJurisdictionBookOrder':
     case 'crossPullClose':
       return tx.data.orderId;

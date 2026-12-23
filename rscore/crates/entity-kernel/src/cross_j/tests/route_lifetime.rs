@@ -108,15 +108,6 @@ fn anything_that_still_names_the_order_keeps_it() {
     sweep(&mut state, now, &view);
     assert!(holds(&state), "staged in this frame");
 
-    let admission = |status| obj(vec![("status", string(status))]);
-    collection(&mut state.cross_jurisdiction_book_admissions)
-        .insert(key.clone(), admission("admitted"))
-        .expect("admission");
-    sweep(&mut state, now, &account_view());
-    assert!(holds(&state), "open admission");
-    collection(&mut state.cross_jurisdiction_book_admissions)
-        .insert(key.clone(), admission("closed"))
-        .expect("admission");
     let mut book = crate::swapbook::OrderbookState::empty(10);
     book.pair_by_order.insert(key.clone(), "pair".into());
     state.orderbook = Some(book);
@@ -128,8 +119,6 @@ fn anything_that_still_names_the_order_keeps_it() {
     let message = "🌉 Cross-j order order-1 forgotten".into();
     assert_eq!(swept.events, [EntityFrameEvent::Status { message }]);
     assert!(!holds(&state));
-    let admissions = state.cross_jurisdiction_book_admissions.as_ref();
-    assert!(admissions.expect("admissions").is_empty());
 
     // A repeated wake finds nothing and changes nothing.
     let before = state.clone();
@@ -400,31 +389,33 @@ fn a_dispute_names_an_order_only_while_the_account_holds_its_pull() {
 #[test]
 fn a_user_disputes_without_waiting_for_the_book_of_a_hub() {
     let kind = EntityTxKind::RemoveCrossJurisdictionBookOrder;
-    let plan = |local, peer, owner| {
+    let plan = |local, owner| {
         let mut intent = route("intent", false);
         if owner == TARGET_HUB {
             book_at_target(&mut intent);
         }
         let resting = prepared_route(&intent, "runtime-seed", 1_000).expect("pulls");
-        plan_dispute_book_removal(local, peer, &resting).expect("plan")
+        plan_dispute_book_removal(local, &resting).expect("plan")
     };
     for owner in [SOURCE_HUB, TARGET_HUB] {
-        assert!(plan(SOURCE_USER, SOURCE_HUB, owner).is_none(), "{owner}");
+        assert!(plan(SOURCE_USER, owner).is_none(), "{owner}");
     }
     assert!(matches!(
-        plan(SOURCE_HUB, SOURCE_USER, SOURCE_HUB),
+        plan(SOURCE_HUB, SOURCE_HUB),
         Some(DisputeBookRemovalPlan::Local { source_entity_id }) if source_entity_id == SOURCE_USER
     ));
-    let Some(DisputeBookRemovalPlan::Remote { output }) = plan(SOURCE_HUB, SOURCE_USER, TARGET_HUB)
-    else {
+    let Some(DisputeBookRemovalPlan::Remote { output }) = plan(SOURCE_HUB, TARGET_HUB) else {
         panic!("the source hub must request removal on the remote book");
     };
     assert_eq!(output.entity_id, TARGET_HUB);
+    assert_eq!(
+        output.target_signer_id.as_deref(),
+        Some("target-hub-signer")
+    );
     let [LocalEntityOutputTx::Projected(tx)] = output.entity_txs.as_slice() else {
         panic!("expected one removal request");
     };
     assert_eq!(tx.kind, kind);
     let data = tx.frame_data().expect("removal");
-    assert_eq!(text(data, "sourceAccountId"), Some(SOURCE_USER));
-    assert_eq!(text(data, "reason"), Some("account_dispute_prepare"));
+    assert_eq!(data, &obj(vec![("orderId", string("order-1"))]));
 }

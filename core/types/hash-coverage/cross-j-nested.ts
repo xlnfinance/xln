@@ -1,5 +1,4 @@
 import type {
-  CrossJurisdictionBookStatus,
   CrossJurisdictionPullBinding,
   CrossJurisdictionPullLeg,
   CrossJurisdictionRevealWitness,
@@ -8,12 +7,6 @@ import type {
   CrossJurisdictionSwapStatus,
 } from '../cross-jurisdiction';
 import type { AssertNever, FieldGap } from './coverage';
-
-export const CROSS_JURISDICTION_BOOK_STATUSES = [
-  'admitted',
-  'resolving',
-  'closed',
-] as const satisfies readonly CrossJurisdictionBookStatus[];
 
 export const CROSS_JURISDICTION_SWAP_STATUSES = [
   'intent',
@@ -80,8 +73,6 @@ export const HASHABLE_CROSS_J_SWAP_ROUTE_FIELDS = [
 ] as const satisfies readonly (keyof CrossJurisdictionSwapRoute)[];
 
 export type CrossJNestedFieldCoverage = [
-  AssertNever<Exclude<CrossJurisdictionBookStatus, (typeof CROSS_JURISDICTION_BOOK_STATUSES)[number]>>,
-  AssertNever<Exclude<(typeof CROSS_JURISDICTION_BOOK_STATUSES)[number], CrossJurisdictionBookStatus>>,
   AssertNever<Exclude<CrossJurisdictionSwapStatus, (typeof CROSS_JURISDICTION_SWAP_STATUSES)[number]>>,
   AssertNever<Exclude<(typeof CROSS_JURISDICTION_SWAP_STATUSES)[number], CrossJurisdictionSwapStatus>>,
   AssertNever<FieldGap<CrossJurisdictionSwapLeg, typeof HASHABLE_CROSS_J_SWAP_LEG_FIELDS>>,

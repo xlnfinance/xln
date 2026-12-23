@@ -1461,7 +1461,6 @@ describe('audit fail-fast regressions', () => {
   });
 
   test('cross-j committed cross_pull_close followup rejects malformed binary instead of skipping it', () => {
-    const env = createEmptyEnv('cross-pull-close-invalid-binary');
     const sourceUser = `0x${'10'.repeat(32)}`;
     const sourceHub = `0x${'20'.repeat(32)}`;
     const targetHub = `0x${'30'.repeat(32)}`;
@@ -1515,7 +1514,6 @@ describe('audit fail-fast regressions', () => {
 
     expect(() =>
       applyCommittedCrossJurisdictionAccountTxFollowup(
-        env,
         sourceState,
         sourceUser,
         {
@@ -1526,6 +1524,8 @@ describe('audit fail-fast regressions', () => {
             crossJurisdiction: { orderId: 'cross-invalid-binary', routeHash: `0x${'ee'.repeat(32)}`, leg: 'source' },
           },
         },
+        [],
+        1,
         [],
       ),
     ).toThrow();

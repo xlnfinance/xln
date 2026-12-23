@@ -317,18 +317,9 @@ fn no_peer_can_hand_this_entity_registry_evidence() {
         );
         assert!(state.cross_jurisdiction_swaps.is_none());
     }
-    let mut owner = EntityStateSlice::empty(route_book_owner(&route), 1_000);
-    let admit = tx(
-        EntityTxKind::AdmitCrossJurisdictionBookOrder,
-        claimed.clone(),
-    );
-    apply_admit(&mut owner, &admit).unwrap();
-    let admissions = owner.cross_jurisdiction_book_admissions.as_ref().unwrap();
-    let admission = admissions.get(&format!("{SOURCE_USER}:order-1")).unwrap();
-    assert_eq!(field(admission, "route"), Some(&route));
-    // Removal and its acknowledgement read the peer's copy through the same door.
-    let removal = EntityTxKind::RemoveCrossJurisdictionBookOrder;
-    assert_eq!(peer_route(&claimed, removal).unwrap(), route);
+    // A materialization reads the peer's copy through the same door.
+    let materialize = EntityTxKind::MaterializeCrossJurisdictionSwap;
+    assert_eq!(peer_route(&claimed, materialize).unwrap(), route);
 }
 
 fn queue(state: &mut EntityStateSlice, fill_ratio: u16) -> RevealQueueResult {

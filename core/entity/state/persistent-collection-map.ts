@@ -374,21 +374,13 @@ export const getEntityCollectionValueForWrite = <Value>(
   return source.getForWrite(key);
 };
 
-/** Start an optional growing collection inside an already-owned Entity frame. */
-export const createEmptyEntityCollectionCandidate = <Value>(
-  forkValue: (value: Value) => Value,
-): EntityCollectionCandidateMap<Value> => new EntityCollectionCandidateMap(
-  PersistentEntityCollectionMap.empty<Value>(),
-  forkValue,
-);
-
 /** Own a missing optional collection; never replace a committed Patricia map with a plain Map. */
 export const ensureEntityCollectionCandidate = <Value>(
   source: Map<string, Value> | undefined,
   forkValue: (value: Value) => Value,
 ): EntityCollectionCandidateMap<Value> => {
   if (source instanceof EntityCollectionCandidateMap) return source;
-  if (source === undefined) return createEmptyEntityCollectionCandidate(forkValue);
+  if (source === undefined) return new EntityCollectionCandidateMap(PersistentEntityCollectionMap.empty<Value>(), forkValue);
   throw new Error('ENTITY_COLLECTION_WRITE_OUTSIDE_CANDIDATE');
 };
 

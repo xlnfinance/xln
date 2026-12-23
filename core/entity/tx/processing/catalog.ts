@@ -13,7 +13,7 @@ import type { EntityTx } from '../../../types/entity-tx';
 export const ENTITY_TX_TYPES = [
   'accountInput', 'admitCrossJurisdictionBookOrder',
   'boardHandover', 'chat', 'chatMessage',
-  'crossJurisdictionBookOrderRemoved', 'crossJurisdictionFillNotice',
+  'crossJurisdictionFillNotice',
   'crossJurisdictionForceSiblingDispute',
   'crossPullClose', 'directPayment', 'disputeFinalize', 'disputeStart', 'e2r',
   'entityCommand', 'entityRegistryActivateBoard', 'entityRegistryCancelAction',

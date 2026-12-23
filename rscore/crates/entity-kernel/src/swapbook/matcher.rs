@@ -50,7 +50,7 @@ pub(crate) enum SameJOutputDelta {
 pub(crate) struct OrderbookEffects {
     pub account_txs: Vec<TargetedAccountTx>,
     pub routed_entity_outputs: Vec<LocalEntityOutput>,
-    pub cross_jurisdiction_fills: Vec<crate::cross_j::CrossJurisdictionBookFill>,
+    pub cross_jurisdiction_fills: Vec<xln_rscore_protocol::CanonicalValue>,
     pub matched_swaps: u64,
 }
 
@@ -509,9 +509,9 @@ fn queue_cancel(
     mark_order_suspended_in_cache(state, account_id, offer_id);
     // A cross-j order leaves through its pull: no Account accepts a resolve of it.
     if let Some(route) = route {
-        effects.cross_jurisdiction_fills.push(
-            crate::cross_j::build_cross_jurisdiction_cancel_fill(offer_id, route)?,
-        );
+        effects
+            .cross_jurisdiction_fills
+            .push(crate::cross_j::recorded_progress(&route, true)?);
         return Ok(());
     }
     effects.account_txs.push((account_id.to_string(), tx));
@@ -1084,7 +1084,7 @@ fn process_cross_jurisdiction_events(
         };
         let fill = crate::cross_j::build_cross_jurisdiction_book_fill(
             &offer_id,
-            route.clone(),
+            route,
             &market,
             &execution_source,
             &execution_target,
@@ -1194,12 +1194,9 @@ fn process_events(
             current_offer.offer_id.clone(),
         );
         state.resolving_offers.insert(key);
-        effects.cross_jurisdiction_fills.push(
-            crate::cross_j::build_cross_jurisdiction_cancel_fill(
-                &current_offer.offer_id,
-                route.clone(),
-            )?,
-        );
+        effects
+            .cross_jurisdiction_fills
+            .push(crate::cross_j::recorded_progress(route, true)?);
         return Ok(());
     }
     if !rejects.is_empty() && trades == 0 {

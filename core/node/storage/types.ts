@@ -117,7 +117,6 @@ export type StorageEntityCoreDoc = {
   swapTradingPairs?: EntitySwapPair[];
   crossJurisdictionSwaps?: EntityState['crossJurisdictionSwaps'];
   crossJurisdictionAuthorizations?: EntityState['crossJurisdictionAuthorizations'];
-  crossJurisdictionBookAdmissions?: EntityState['crossJurisdictionBookAdmissions'];
   hubRebalanceConfig?: HubRebalanceConfig;
   orderbookHubProfile?: HubProfile;
   orderbookReferrals?: Map<string, EntityReferral>;

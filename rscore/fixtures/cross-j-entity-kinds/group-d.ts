@@ -5,7 +5,6 @@ import { canonicalAccountTxForFrameHash } from '../../../core/account/consensus/
 import { applyEntityTx } from '../../../core/entity/tx/apply';
 import { readEntityFrameEvents } from '../../../core/entity/frame-events';
 import { computeEntityAccountValueHash } from '../../../core/entity/consensus/state-root';
-import { PersistentEntityCollectionMap } from '../../../core/entity/state/persistent-collection-map';
 import { createEmptyEnv } from '../../../core/runtime';
 import { safeStringify } from '../../../core/protocol/serialization';
 import { encodeBinaryPayload } from '../../../core/protocol/serialization/binary-codec';
@@ -15,7 +14,6 @@ import {
   cloneCrossJurisdictionRoute,
   withCanonicalCrossJurisdictionRouteHash,
 } from '../../../core/extensions/cross-j';
-import { crossJurisdictionBookOwnerRef } from '../../../core/extensions/cross-j/market';
 import { crossJDeadlines, crossJRouteEnd } from '../../../core/extensions/cross-j/deadlines';
 import { toUnixS, unixSToUnixMs } from '../../../core/protocol/units';
 import { appendDefaultProposerCrossJMaterializations } from '../../../core/entity/transition/cross-j-proposer-materialization';
@@ -31,7 +29,7 @@ import {
 } from '../../../core/__tests__/helpers/cross-j';
 import type { EntityCandidateEffect, EntityReplica, EntityState } from '../../../core/entity/types';
 import type { EntityTx } from '../../../core/types/entity-tx';
-import type { CrossJurisdictionBookAdmission, CrossJurisdictionSwapRoute } from '../../../core/types/cross-jurisdiction';
+import type { CrossJurisdictionSwapRoute } from '../../../core/types/cross-jurisdiction';
 import type { RuntimeOverlayRecord } from '../../../core/types/account';
 
 const SEED = 'cross-j-entity-kinds-group-d-v1';
@@ -129,7 +127,6 @@ const projectState = (value: EntityState) => ({
   })),
   crossJurisdictionSwaps: collection(value.crossJurisdictionSwaps),
   crossJurisdictionAuthorizations: collection(value.crossJurisdictionAuthorizations),
-  crossJurisdictionBookAdmissions: collection(value.crossJurisdictionBookAdmissions),
   crossJurisdictionWakes: [...(value.crontabState?.hooks.values() ?? [])].flatMap(hook =>
     hook.type === 'cross_j_orderbook_sweep' ? [[hook.data.orderId, hook.triggerAt]] : []),
 });
@@ -184,27 +181,8 @@ const runCase = async (name: string, initial: EntityState, tx: EntityTx) => {
   };
 };
 
-export const admission = (route: CrossJurisdictionSwapRoute): CrossJurisdictionBookAdmission => ({
-  orderId: route.orderId,
-  routeHash: route.routeHash!,
-  sourceEntityId: route.source.entityId,
-  bookOwnerEntityId: crossJurisdictionBookOwnerRef(route),
-  status: 'admitted',
-  route: cloneCrossJurisdictionRoute(route),
-  updatedAt: NOW,
-});
-
-const bookState = (route: CrossJurisdictionSwapRoute): EntityState => {
-  const value = state(SOURCE_HUB, SOURCE_HUB_SIGNER, SOURCE_USER, route);
-  value.crossJurisdictionBookAdmissions = PersistentEntityCollectionMap.from(new Map([
-    [`${SOURCE_USER}:${route.orderId}`, admission(route)],
-  ]));
-  return value;
-};
-
 const noticeData = (route: CrossJurisdictionSwapRoute) => ({
   orderId: route.orderId,
-  routeHash: route.routeHash!,
   fillSeq: Math.floor(Number(route.fillSeq ?? 0)) + 1,
   cumulativeExecutionSourceAmount: route.source.amount,
   cumulativeExecutionTargetAmount: route.target.amount,
@@ -235,55 +213,16 @@ export const executeCrossJEntityKindsGroupD = async () => {
   ));
   cases.push(await runCase(
     'admitCrossJurisdictionBookOrder',
-    state(SOURCE_HUB, SOURCE_HUB_SIGNER, SOURCE_USER),
-    { type: 'admitCrossJurisdictionBookOrder', data: { route: { ...preparedRoute(), status: 'resting' }, reason: 'group-d-admit' } },
+    state(SOURCE_HUB, SOURCE_HUB_SIGNER, SOURCE_USER, { ...preparedRoute(), status: 'resting' }),
+    { type: 'admitCrossJurisdictionBookOrder', data: { orderId: preparedRoute().orderId } },
   ));
   // The lower stack owns the book. Reverse the stacks before deriving both Pulls.
   const remoteBookRoute = filledRoute(baseRoute(TARGET_J, SOURCE_J));
   const removingRemote = state(TARGET_HUB, TARGET_HUB_SIGNER, TARGET_USER, remoteBookRoute);
-  removingRemote.crossJurisdictionBookAdmissions = PersistentEntityCollectionMap.from(new Map([
-    [`${SOURCE_USER}:${remoteBookRoute.orderId}`, admission(remoteBookRoute)],
-  ]));
   cases.push(await runCase(
     'removeCrossJurisdictionBookOrder',
     removingRemote,
-    { type: 'removeCrossJurisdictionBookOrder', data: {
-      orderId: remoteBookRoute.orderId, sourceEntityId: SOURCE_USER, sourceAccountId: SOURCE_USER,
-      route: remoteBookRoute, reason: 'group-d-remove',
-    } },
-  ));
-  const removedAt = NOW;
-  const removed = state(SOURCE_HUB, SOURCE_HUB_SIGNER, SOURCE_USER, remoteBookRoute);
-  removed.crossJurisdictionBookAdmissions = PersistentEntityCollectionMap.from(new Map([
-    [`${SOURCE_USER}:${remoteBookRoute.orderId}`, admission(remoteBookRoute)],
-  ]));
-  addPull(removed, SOURCE_USER, remoteBookRoute, 'source');
-  cases.push(await runCase(
-    'crossJurisdictionBookOrderRemoved',
-    removed,
-    { type: 'crossJurisdictionBookOrderRemoved', data: {
-      orderId: remoteBookRoute.orderId, sourceEntityId: SOURCE_USER, sourceAccountId: SOURCE_USER,
-      route: remoteBookRoute, removedAt, reason: 'group-d-remove',
-    } },
-  ));
-  const terminalRoute = withCanonicalCrossJurisdictionRouteHash({
-    ...remoteBookRoute,
-    status: 'cancelled',
-    updatedAt: NOW + 1,
-  });
-  const removedAfterTerminal = state(SOURCE_HUB, SOURCE_HUB_SIGNER, SOURCE_USER, terminalRoute);
-  const closedAdmission = admission(terminalRoute);
-  closedAdmission.status = 'closed';
-  removedAfterTerminal.crossJurisdictionBookAdmissions = PersistentEntityCollectionMap.from(new Map([
-    [`${SOURCE_USER}:${terminalRoute.orderId}`, closedAdmission],
-  ]));
-  cases.push(await runCase(
-    'crossJurisdictionBookOrderRemovedAfterTerminal',
-    removedAfterTerminal,
-    { type: 'crossJurisdictionBookOrderRemoved', data: {
-      orderId: terminalRoute.orderId, sourceEntityId: SOURCE_USER, sourceAccountId: SOURCE_USER,
-      route: terminalRoute, removedAt, reason: 'group-d-remove',
-    } },
+    { type: 'removeCrossJurisdictionBookOrder', data: { orderId: remoteBookRoute.orderId } },
   ));
   const notice = state(SOURCE_HUB, SOURCE_HUB_SIGNER, SOURCE_USER, route);
   addPull(notice, SOURCE_USER, route, 'source');

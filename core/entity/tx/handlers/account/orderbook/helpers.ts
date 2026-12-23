@@ -1,3 +1,4 @@
+import { normalizeEntityRef } from '../../../../../support/boundary-guards';
 import { deriveSameOrderbookPriceBandBounds, resolveOrderbookPriceReference } from '../../../../../books/swap/price-band';
 import { haltRuntimeFailure } from '../../../../../protocol/errors/failure-taxonomy';
 
@@ -37,7 +38,6 @@ import {
 } from '../../../../../account/swap/swap-net-authorization';
 import {
   buildCrossJurisdictionMarketOffer,
-  crossJurisdictionBookAdmissionKeyFor,
   crossJurisdictionRouteOffer,
   type CrossMarketOffer,
 } from '../../../../../extensions/cross-j/orderbook';
@@ -337,16 +337,14 @@ export const evaluateSameOrderbookPriceBand = (input: {
 };
 
 export const buildCrossMarketOfferFromBookOrder = (
-  state: Pick<EntityState, 'entityId' | 'crossJurisdictionBookAdmissions'>,
+  state: Pick<EntityState, 'entityId' | 'crossJurisdictionSwaps'>,
   namespacedOrderId: string,
 ): CrossMarketOffer | null => {
   const { accountId, offerId } = parseNamespacedOrderId(namespacedOrderId, 'ORDERBOOK_CROSS_J_MALFORMED_BOOK_ORDER');
-  const admission = state.crossJurisdictionBookAdmissions?.get(
-    crossJurisdictionBookAdmissionKeyFor(accountId, offerId),
-  );
-  if (!admission || admission.status !== 'admitted') return null;
+  const route = state.crossJurisdictionSwaps?.get(offerId);
+  if (!route || normalizeEntityRef(route.source.entityId) !== normalizeEntityRef(accountId)) return null;
   return buildCrossJurisdictionMarketOffer(
-    normalizeSwapOfferForOrderbook(crossJurisdictionRouteOffer(admission.route), accountId),
+    normalizeSwapOfferForOrderbook(crossJurisdictionRouteOffer(route), accountId),
     state.entityId,
   );
 };

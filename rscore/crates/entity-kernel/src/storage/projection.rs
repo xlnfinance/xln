@@ -61,8 +61,6 @@ pub struct EntityStorageProjection {
     pub cross_jurisdiction_swaps_present: bool,
     pub cross_jurisdiction_authorizations: BTreeMap<String, CanonicalValue>,
     pub cross_jurisdiction_authorizations_present: bool,
-    pub cross_jurisdiction_book_admissions: BTreeMap<String, CanonicalValue>,
-    pub cross_jurisdiction_book_admissions_present: bool,
 }
 
 impl EntityStorageProjection {
@@ -300,12 +298,6 @@ pub fn project_entity_storage(
         )?,
         cross_jurisdiction_authorizations_present: state
             .cross_jurisdiction_authorizations
-            .is_some(),
-        cross_jurisdiction_book_admissions: project_collection(
-            state.cross_jurisdiction_book_admissions.as_ref(),
-        )?,
-        cross_jurisdiction_book_admissions_present: state
-            .cross_jurisdiction_book_admissions
             .is_some(),
     })
 }

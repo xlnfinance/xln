@@ -1,47 +1,141 @@
-import { rejectFailure } from '../../../../protocol/errors/failure-taxonomy';
-import { prepareEntityTxState } from '../../../state-clone';
-import { addMessage } from '../../../frame-events';
-import type { EntityInput, EntityState } from '../../../types';
-import type { EntityRuntimeContext } from '../../../runtime-context';
-import type { EntityTx } from '../../../../types/entity-tx';
+import { haltRuntimeFailure, rejectFailure } from '../../../../protocol/errors/failure-taxonomy';
 import type { RuntimeOverlayRecord } from '../../../../types/account';
-import { applySourceHubCrossJurisdictionFillProgress } from '../account-cross-j-followups';
+import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
+import type { EntityTx } from '../../../../types/entity-tx';
+import type { EntityInput, EntityOutput, EntityState } from '../../../types';
+import type { EntityRuntimeContext } from '../../../runtime-context';
+import {
+  applyCrossJurisdictionFillProgress,
+  getCrossJurisdictionExecutedAmounts,
+  isCrossJurisdictionTerminalStatus,
+  transitionCrossJurisdictionRouteStatus,
+} from '../../../../extensions/cross-j/index';
+import {
+  buildCrossJurisdictionFillProgressData,
+  type CrossJurisdictionFillProgressData,
+} from '../../../../extensions/cross-j/fill-notice';
+import type { CrossJurisdictionFillInstruction } from '../../../../extensions/cross-j/orderbook';
+import { applyEntityAccountEnvelopeUpdate } from '../../../account-envelope-update';
+import { addMessage } from '../../../frame-events';
+import { prepareEntityTxState } from '../../../state-clone';
+import { getEntityAccountForWrite } from '../../../state/persistent-account-map';
+import { getEntityCollectionValueForWrite } from '../../../state/persistent-collection-map';
+import { findAccountKey, normalizeEntityRef } from '../../account-key';
+import { buildCrossJurisdictionFillNoticeOutput } from '../../j-events-htlc/cross-j-outputs';
+import type { ApplyEntityTxOptions } from '../../apply';
+import { draftPreparedDisputeStartIfReady } from '../dispute';
+import { updateBookOrderForProgress } from './book-order';
 
 type CrossJurisdictionFillNoticeTx = Extract<EntityTx, { type: 'crossJurisdictionFillNotice' }>;
 
-type CrossJurisdictionFillResult = {
-  newState: EntityState;
-  outputs: EntityInput[];
+/**
+ * Record one step of an order in this Hub's route. Returns the route, or undefined when the step changes nothing.
+ * `refuse` names the fault: a delivered notice is refused alone, our own book halts.
+ */
+export const recordCrossJurisdictionProgress = (
+  state: EntityState,
+  fill: CrossJurisdictionFillProgressData,
+  refuse: typeof rejectFailure | typeof haltRuntimeFailure,
+): CrossJurisdictionSwapRoute | undefined => {
+  const routes = state.crossJurisdictionSwaps;
+  const route = routes && getEntityCollectionValueForWrite(routes, fill.orderId);
+  if (!route) throw refuse('CROSS_J_FILL_ROUTE_MISSING', `CROSS_J_FILL_ROUTE_MISSING:${fill.orderId}`);
+  if (isCrossJurisdictionTerminalStatus(route.status)) return undefined;
+  const currentSeq = route.fillSeq ?? 0;
+  const executed = getCrossJurisdictionExecutedAmounts(route);
+  // One step has one pair of amounts, whether the order is open or already closing.
+  if (
+    fill.fillSeq === currentSeq &&
+    (executed.source !== fill.cumulativeExecutionSourceAmount || executed.target !== fill.cumulativeExecutionTargetAmount)
+  ) {
+    throw refuse('CROSS_J_EXECUTION_NOTICE_CONFLICT', `CROSS_J_EXECUTION_NOTICE_CONFLICT:${fill.orderId}:${fill.fillSeq}`);
+  }
+  // Once the clear is requested the ladder reveal is the only remaining authority: a late fill must never re-open the
+  // order or raise its ratio.
+  if (route.status === 'clear_requested' || route.status === 'clearing') return undefined;
+  if (route.status !== 'resting' && route.status !== 'partially_filled') {
+    throw refuse('CROSS_J_FILL_ROUTE_NOT_OPEN', `CROSS_J_FILL_ROUTE_NOT_OPEN:${fill.orderId}:${route.status}`);
+  }
+  if (fill.fillSeq < currentSeq || (fill.fillSeq === currentSeq && !fill.cancelRemainder)) return undefined;
+  if (fill.fillSeq > currentSeq) {
+    const next = applyCrossJurisdictionFillProgress(route, fill, state.timestamp);
+    if (!next) {
+      throw refuse('CROSS_J_FILL_PROGRESS_INVALID', `CROSS_J_FILL_PROGRESS_INVALID:${fill.orderId}:` +
+        `${fill.cumulativeExecutionSourceAmount}:${fill.cumulativeExecutionTargetAmount}`);
+    }
+    Object.assign(route, next);
+  }
+  if (fill.cancelRemainder) transitionCrossJurisdictionRouteStatus(route, 'clear_requested', state.timestamp);
+  return route;
+};
+
+/** Only the source Hub holds the ladder seed, so it asks its own proposer to close an order that traded for the last time. */
+const requestClearWhenOver = (
+  state: EntityState,
+  route: CrossJurisdictionSwapRoute,
+  cancelRemainder: boolean,
+  outputs: EntityOutput[],
+): void => {
+  if (route.status !== 'clear_requested') return;
+  const signerId = normalizeEntityRef(state.config.validators[0] || '');
+  if (!signerId) throw haltRuntimeFailure("CROSS_J_SELF_SIGNER_MISSING", `CROSS_J_SELF_SIGNER_MISSING:${route.orderId}:${state.entityId}`);
+  outputs.push({
+    entityId: state.entityId,
+    signerId,
+    entityTxs: [{ type: 'requestCrossJurisdictionClear', data: { orderId: route.orderId, cancelRemainder } }],
+  });
 };
 
 /**
- * Hub-internal fill progress delivered from the canonical book owner to the
- * source Hub (they are sibling Entities of one Runtime). The source Hub owns
- * the ladder seed, so it alone decides when the order is terminal and asks its
- * proposer for the reveal. Users learn the outcome from the pull close.
+ * A matched or cancelled order of this Hub's own book. The Hub keeps one route per order, and the book row follows it.
+ * Another source Hub learns the same step from a fill notice. Nothing here touches an Account frame.
  */
-export const handleCrossJurisdictionFillNoticeEntityTx = (
+export const applyCrossJurisdictionOrderbookFill = (
+  state: EntityState,
+  instruction: CrossJurisdictionFillInstruction,
+  outputs: EntityOutput[],
+  storageChanges: RuntimeOverlayRecord[],
+): void => {
+  const route = recordCrossJurisdictionProgress(
+    state, buildCrossJurisdictionFillProgressData(instruction), haltRuntimeFailure);
+  if (!route) return;
+  updateBookOrderForProgress(state, route, storageChanges);
+  if (normalizeEntityRef(route.source.counterpartyEntityId) === normalizeEntityRef(state.entityId)) {
+    requestClearWhenOver(state, route, instruction.cancelRemainder, outputs);
+  } else {
+    outputs.push(buildCrossJurisdictionFillNoticeOutput(route, instruction.cancelRemainder));
+  }
+};
+
+/**
+ * Fill progress from the Hub whose book trades the order to the source Hub (sibling Entities of one Runtime). With
+ * `cancelRemainder` it is also the answer to `removeCrossJurisdictionBookOrder`: the order left the book at these
+ * amounts, so a dispute that waited for the last trade may start. Users learn the outcome from the pull close.
+ */
+export const handleCrossJurisdictionFillNoticeEntityTx = async (
   env: EntityRuntimeContext,
   entityState: EntityState,
   entityTx: CrossJurisdictionFillNoticeTx,
-  storageChanges: RuntimeOverlayRecord[] = [],
-  mutableFrameState = false,
-): CrossJurisdictionFillResult => {
-  const newState = prepareEntityTxState(entityState, mutableFrameState);
+  options?: ApplyEntityTxOptions,
+): Promise<{ newState: EntityState; outputs: EntityInput[] }> => {
+  const { orderId, fillSeq, cancelRemainder = false } = entityTx.data;
+  const newState = prepareEntityTxState(entityState, options?.mutableFrameState);
   const outputs: EntityInput[] = [];
-  const applied = applySourceHubCrossJurisdictionFillProgress(
-    env,
-    newState,
-    entityTx.data,
-    outputs,
-    storageChanges,
-    rejectFailure,
-  );
-  addMessage(
-    newState,
-    applied
-      ? `🌉 Cross-j fill notice ${entityTx.data.orderId} applied seq ${entityTx.data.fillSeq}`
-      : `🌉 Cross-j fill notice ${entityTx.data.orderId} duplicate seq ${entityTx.data.fillSeq}`,
-  );
-  return { newState, outputs };
+  const route = recordCrossJurisdictionProgress(newState, entityTx.data, rejectFailure);
+  if (route) requestClearWhenOver(newState, route, cancelRemainder, outputs);
+  addMessage(newState, `🌉 Cross-j fill notice ${orderId} ${route ? 'applied' : 'duplicate'} seq ${fillSeq}`);
+
+  const sourceUser = newState.crossJurisdictionSwaps?.get(orderId)?.source.entityId;
+  const accountId = sourceUser ? findAccountKey(newState, sourceUser) : null;
+  const visible = accountId ? newState.accounts.get(accountId) : undefined;
+  if (
+    !cancelRemainder || !accountId || visible?.status !== 'dispute_preparing'
+    || !visible.disputePrepare?.pendingOrderbookRemovalIds?.includes(orderId)
+  ) return { newState, outputs };
+  const account = getEntityAccountForWrite(newState.accounts, accountId);
+  if (!account) throw haltRuntimeFailure('CROSS_J_BOOK_REMOVAL_WRITE_ACCOUNT_MISSING', `CROSS_J_BOOK_REMOVAL_WRITE_ACCOUNT_MISSING:${accountId}`);
+  applyEntityAccountEnvelopeUpdate(env, accountId, account, { type: 'confirmDisputeBookRemoval', orderId });
+  addMessage(newState, `🌉 Cross-j dispute book removal confirmed ${orderId}`);
+  const drafted = await draftPreparedDisputeStartIfReady(newState, accountId, env, options?.storageChanges, true);
+  return { newState: drafted.newState, outputs: [...outputs, ...drafted.outputs] };
 };

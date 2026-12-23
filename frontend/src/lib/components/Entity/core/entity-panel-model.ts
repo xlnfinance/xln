@@ -170,9 +170,6 @@ function activeEntityProjectionReplica(activeEntity: RuntimeProjectionActiveEnti
     ...(core.crossJurisdictionSwaps === undefined
       ? {}
       : { crossJurisdictionSwaps: core.crossJurisdictionSwaps }),
-    ...(core.crossJurisdictionBookAdmissions === undefined
-      ? {}
-      : { crossJurisdictionBookAdmissions: core.crossJurisdictionBookAdmissions }),
     ...(core.hubRebalanceConfig === undefined ? {} : { hubRebalanceConfig: core.hubRebalanceConfig }),
   };
   return {

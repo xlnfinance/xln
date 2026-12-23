@@ -1586,8 +1586,7 @@ const assertInboundCrossJCommandsUseCanonicalTopology = (
       });
       continue;
     }
-    const isHubSiblingSetup =
-      tx.type === 'registerCrossJurisdictionSwap' || tx.type === 'admitCrossJurisdictionBookOrder';
+    const isHubSiblingSetup = tx.type === 'registerCrossJurisdictionSwap';
     const route = extractCrossJurisdictionRouteFromTx(tx);
     if (isHubSiblingSetup && !route) {
       throw new Error('CROSS_J_RUNTIME_TOPOLOGY_INVALID:route-missing');

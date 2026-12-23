@@ -162,7 +162,6 @@ export const ENTITY_TX_SEMANTIC_CATALOG = [
   coveredEntity('boardHandover', 'core/entity/tx/handlers/board-handover.ts', ENTITY_CONTROL_SEMANTIC_EVIDENCE),
   coveredEntity('chat', 'core/entity/tx/handlers/system/basic.ts', ENTITY_CONTROL_SEMANTIC_EVIDENCE),
   coveredEntity('chatMessage', 'core/entity/tx/handlers/system/basic.ts', ENTITY_CONTROL_SEMANTIC_EVIDENCE),
-  coveredEntity('crossJurisdictionBookOrderRemoved', 'core/entity/tx/handlers/cross-j/book-order.ts', CROSS_J_ENTITY_KINDS_EVIDENCE),
   coveredEntity('crossJurisdictionFillNotice', 'core/entity/tx/handlers/cross-j/fill.ts', CROSS_J_ENTITY_KINDS_EVIDENCE),
   coveredEntity('crossJurisdictionForceSiblingDispute', 'core/entity/tx/handlers/cross-j/force-sibling-dispute.ts', CROSS_J_ENTITY_KINDS_EVIDENCE),
   coveredEntity('crossPullClose', 'core/entity/tx/handlers/payments/pull.ts', CROSS_J_ENTITY_KINDS_EVIDENCE),

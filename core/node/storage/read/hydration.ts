@@ -263,10 +263,6 @@ export const hydrateEntityStateFromStorage = (options: {
       'crossJurisdictionAuthorizations',
       core.crossJurisdictionAuthorizations && PersistentEntityCollectionMap.from(core.crossJurisdictionAuthorizations),
     ),
-    ...withDefinedProperty(
-      'crossJurisdictionBookAdmissions',
-      core.crossJurisdictionBookAdmissions && PersistentEntityCollectionMap.from(core.crossJurisdictionBookAdmissions),
-    ),
     ...withDefinedProperty('hubRebalanceConfig', core.hubRebalanceConfig),
     ...withDefinedProperty('lending', core.lending),
     ...withDefinedProperty('accountCreditPolicies', core.accountCreditPolicies),

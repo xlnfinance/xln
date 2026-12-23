@@ -335,7 +335,6 @@ type EntityTxPayload =
       type: 'crossJurisdictionFillNotice';
       data: {
         orderId: string;
-        routeHash?: string;
         fillSeq: number;
         cumulativeExecutionSourceAmount: bigint;
         cumulativeExecutionTargetAmount: bigint;
@@ -369,34 +368,14 @@ type EntityTxPayload =
       };
     }
   | {
+      /** Source Hub to the Hub that keeps the book: both answers to the opening are in, the order may trade. */
       type: 'admitCrossJurisdictionBookOrder';
-      data: {
-        route: CrossJurisdictionSwapRoute;
-        reason?: string;
-      };
+      data: { orderId: string };
     }
   | {
+      /** The order leaves the book for good. The answer is a fill notice with `cancelRemainder`. */
       type: 'removeCrossJurisdictionBookOrder';
-      data: {
-        orderId: string;
-        sourceEntityId: string;
-        /** Present only when the source Account requires a committed book-removal ACK. */
-        sourceAccountId?: string;
-        route?: CrossJurisdictionSwapRoute;
-        reason?: string;
-      };
-    }
-  | {
-      /** Committed canonical-book ACK; never emitted before removal commits. */
-      type: 'crossJurisdictionBookOrderRemoved';
-      data: {
-        orderId: string;
-        sourceEntityId: string;
-        sourceAccountId: string;
-        route: CrossJurisdictionSwapRoute;
-        removedAt: number;
-        reason?: string;
-      };
+      data: { orderId: string };
     }
   | {
       type: 'disputeFinalize';

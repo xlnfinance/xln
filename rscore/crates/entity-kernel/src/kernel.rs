@@ -602,12 +602,8 @@ fn apply_commit_transitions(
                             transition.outputs.len()
                         )));
                     }
-                    let applied = crate::cross_j::apply_cross_jurisdiction_cancel_request(
-                        state,
-                        &commit.account_id,
-                        offer_id,
-                        route,
-                    )?;
+                    let applied =
+                        crate::cross_j::apply_cross_jurisdiction_cancel_request(state, &route)?;
                     deltas.extend(applied.orderbook_deltas);
                     routed_entity_outputs.extend(applied.outputs);
                     entity_events.extend(applied.events);
@@ -1370,7 +1366,7 @@ pub(crate) fn finish_orderbook_stage(
             .extend(effects.routed_entity_outputs);
         for fill in effects.cross_jurisdiction_fills {
             let applied =
-                crate::cross_j::commit_cross_jurisdiction_book_fill(&mut result.state, fill)?;
+                crate::cross_j::commit_cross_jurisdiction_book_fill(&mut result.state, &fill)?;
             for work in applied.proposal_work {
                 account_txs.extend(work.txs.into_iter().map(|tx| (work.account_id.clone(), tx)));
             }

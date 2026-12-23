@@ -524,7 +524,6 @@ pub struct EntityStateSlice {
     pub lending: Option<LendingState>,
     pub cross_jurisdiction_swaps: Option<EntityCanonicalCollection>,
     pub cross_jurisdiction_authorizations: Option<EntityCanonicalCollection>,
-    pub cross_jurisdiction_book_admissions: Option<EntityCanonicalCollection>,
     /// Exact committed `jHistoryFinality` anchor. Native J-event finalization
     /// mutates it together with `last_finalized_j_height`; both fields must be
     /// projected into the same Entity frame and checkpoint root.
@@ -571,7 +570,6 @@ impl EntityStateSlice {
             lending: None,
             cross_jurisdiction_swaps: None,
             cross_jurisdiction_authorizations: None,
-            cross_jurisdiction_book_admissions: None,
             j_history_finality: None,
         }
     }

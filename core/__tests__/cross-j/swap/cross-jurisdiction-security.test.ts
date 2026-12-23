@@ -156,31 +156,16 @@ describe('cross-jurisdiction security invariants', () => {
     const eth = makeJurisdiction('Ethereum', 1, '11', '12');
     const route = { ...buildRoute('cross-peer-route-rejects', 'cross-peer-route-rejects', eth), status: 'resting' as const };
 
-    const notOwner = makeState(entity('09'), addr('39'), eth, entity('01'));
-    const admit = await applyEntityTx(env, notOwner, {
-      type: 'admitCrossJurisdictionBookOrder',
-      data: { route },
-    });
-    expect(admit.skippedError).toContain('CROSS_J_BOOK_ADMIT_WRONG_OWNER');
-
     const sourceHub = makeState(entity('02'), addr('33'), eth, entity('01'));
-    if (!route.targetPull) throw new Error('test target Pull missing');
-    const badDeadline = await applyEntityTx(env, sourceHub, {
-      type: 'admitCrossJurisdictionBookOrder',
-      data: { route: { ...route, targetPull: { ...route.targetPull, deadline: route.targetPull.deadline - 1 } } },
+    for (const type of ['admitCrossJurisdictionBookOrder', 'removeCrossJurisdictionBookOrder'] as const) {
+      const unknown = await applyEntityTx(env, sourceHub, { type, data: { orderId: route.orderId } });
+      expect(unknown.skippedError).toContain(`CROSS_J_BOOK_ORDER_UNKNOWN:${route.orderId}`);
+    }
+    const notice = await applyEntityTx(env, sourceHub, {
+      type: 'crossJurisdictionFillNotice',
+      data: { orderId: route.orderId, fillSeq: 1, cumulativeExecutionSourceAmount: 1n, cumulativeExecutionTargetAmount: 1n },
     });
-    expect(badDeadline.skippedError).toContain('CROSS_J_DEADLINE_ORDER');
-    const ack = await applyEntityTx(env, sourceHub, {
-      type: 'crossJurisdictionBookOrderRemoved',
-      data: {
-        orderId: route.orderId,
-        sourceEntityId: entity('01'),
-        sourceAccountId: entity('01'),
-        route,
-        removedAt: 2_000,
-      },
-    });
-    expect(ack.skippedError).toContain('CROSS_J_BOOK_REMOVAL_ACK_SOURCE_STATE_MISSING');
+    expect(notice.skippedError).toContain(`CROSS_J_FILL_ROUTE_MISSING:${route.orderId}`);
 
     const materialize = await applyEntityTx(env, sourceHub, {
       type: 'materializeCrossJurisdictionSwap',

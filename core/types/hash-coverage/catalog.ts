@@ -14,7 +14,6 @@ import {
 } from './account-nested';
 import {
   CROSS_JURISDICTION_SWAP_STATUSES,
-  CROSS_JURISDICTION_BOOK_STATUSES,
   HASHABLE_CROSS_J_PULL_BINDING_FIELDS,
   HASHABLE_CROSS_J_PULL_LEG_FIELDS,
   HASHABLE_CROSS_J_SWAP_LEG_FIELDS,
@@ -66,7 +65,6 @@ export const NESTED_HASH_COVERAGE: NestedHashCoverageHeld<
   { typeName: 'SettlementOp', sourceFile: 'core/types/account.ts', fields: Object.keys(HASHABLE_SETTLEMENT_OP_FIELDS), shape: 'union-by-type' },
   { typeName: 'AccountTx', sourceFile: 'core/types/account.ts', fields: Object.keys(HASHABLE_ACCOUNT_TX_DATA_FIELDS), shape: 'union-by-type' },
   { typeName: 'CrossJurisdictionSwapStatus', sourceFile: 'core/types/cross-jurisdiction.ts', fields: CROSS_JURISDICTION_SWAP_STATUSES, shape: 'string-union' },
-  { typeName: 'CrossJurisdictionBookStatus', sourceFile: 'core/types/cross-jurisdiction.ts', fields: CROSS_JURISDICTION_BOOK_STATUSES, shape: 'string-union' },
   { typeName: 'CrossJurisdictionSwapLeg', sourceFile: 'core/types/cross-jurisdiction.ts', fields: HASHABLE_CROSS_J_SWAP_LEG_FIELDS, shape: 'interface' },
   { typeName: 'CrossJurisdictionPullLeg', sourceFile: 'core/types/cross-jurisdiction.ts', fields: HASHABLE_CROSS_J_PULL_LEG_FIELDS, shape: 'interface' },
   { typeName: 'CrossJurisdictionPullBinding', sourceFile: 'core/types/cross-jurisdiction.ts', fields: HASHABLE_CROSS_J_PULL_BINDING_FIELDS, shape: 'interface' },

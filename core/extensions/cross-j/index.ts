@@ -4,7 +4,7 @@ import { haltRuntimeFailure } from '../../protocol/errors/failure-taxonomy';
 
 import { ethers } from 'ethers';
 import { isLeftEntity } from '../../entity/id';
-import type { CrossJurisdictionBookAdmission, CrossJurisdictionPullBinding, CrossJurisdictionPullLeg, CrossJurisdictionRevealWitness, CrossJurisdictionSwapLeg, CrossJurisdictionSwapRoute, CrossJurisdictionSwapStatus } from '../../types/cross-jurisdiction';
+import type { CrossJurisdictionPullBinding, CrossJurisdictionPullLeg, CrossJurisdictionRevealWitness, CrossJurisdictionSwapLeg, CrossJurisdictionSwapRoute, CrossJurisdictionSwapStatus } from '../../types/cross-jurisdiction';
 import {
   buildHashLadderProof,
   revealHashLadder,
@@ -14,7 +14,6 @@ import { crossJurisdictionBookOwnerRef, deriveCanonicalCrossJurisdictionMarket }
 import { deriveCanonicalSwapFillRatio } from '../../books/swap/swap-execution';
 import { abiSchemaFromType, encodeAbiParams } from '../../protocol/crypto/abi-encode';
 import {
-  requireCrossJurisdictionBookStatus,
   requireCrossJurisdictionSwapStatus,
 } from './status';
 
@@ -287,20 +286,6 @@ export function buildCrossJurisdictionPullBinding(
   const { orderId, routeHash } = withCanonicalCrossJurisdictionRouteHash(route);
   if (!routeHash) throw haltRuntimeFailure('CROSS_J_ROUTE_HASH_MISSING', `CROSS_J_ROUTE_HASH_MISSING:${orderId}`);
   return { orderId, routeHash, leg };
-}
-
-export function cloneCrossJurisdictionBookAdmission(
-  admission: CrossJurisdictionBookAdmission,
-): CrossJurisdictionBookAdmission {
-  return {
-    orderId: String(admission.orderId || ''),
-    routeHash: String(admission.routeHash || ''),
-    sourceEntityId: String(admission.sourceEntityId || ''),
-    bookOwnerEntityId: String(admission.bookOwnerEntityId || ''),
-    status: requireCrossJurisdictionBookStatus(admission.status),
-    route: cloneCrossJurisdictionRoute(admission.route),
-    updatedAt: Number(admission.updatedAt || 0),
-  };
 }
 
 const ROUTE_HASH_SCHEMAS = ROUTE_HASH_ABI_TYPES.map(abiSchemaFromType);

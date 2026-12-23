@@ -59,7 +59,6 @@ import { computeEntityAccountValueHash } from '../../../entity/consensus/state-r
 import {
   buildCrossJurisdictionMarketOffer,
   crossJurisdictionRouteOffer,
-  getCrossJurisdictionBookAdmissionError,
 } from '../../../extensions/cross-j/orderbook';
 import {
   crossJurisdictionOrderTermsError,
@@ -1795,70 +1794,6 @@ describe('audit fail-fast regressions', () => {
     ).rejects.toThrow('RUNTIME_CROSS_J_EXTERNAL_INGRESS_FORBIDDEN');
   });
 
-  test('cross-j order admission requires the atomic prepared route', () => {
-    const sourceUser = `0x${'31'.repeat(32)}`;
-    const sourceHub = `0x${'41'.repeat(32)}`;
-    const targetHub = `0x${'42'.repeat(32)}`;
-    const targetUser = `0x${'32'.repeat(32)}`;
-    const route = buildPreparedCrossJurisdictionRoute(
-      {
-        orderId: 'cross-admit-atomic-route',
-        source: {
-          jurisdiction: 'stack:31337:0x1111111111111111111111111111111111111111',
-          entityId: sourceUser,
-          counterpartyEntityId: sourceHub,
-          tokenId: 1,
-          amount: 1_000n,
-        },
-        target: {
-          jurisdiction: 'stack:31338:0x2222222222222222222222222222222222222222',
-          entityId: targetHub,
-          counterpartyEntityId: targetUser,
-          tokenId: 2,
-          amount: 900n,
-        },
-        status: 'intent',
-        createdAt: 1_000,
-        updatedAt: 1_000,
-      },
-      { runtimeSeed: 'cross-admit-atomic-route', now: 1_000 },
-    );
-    const restingRoute = { ...route, status: 'resting' as const };
-    const state = makeEntityState(sourceHub);
-    state.config = {
-      ...state.config,
-      jurisdiction: {
-        ...state.config.jurisdiction,
-        name: 'Source admission stack',
-        chainId: 31337,
-        depositoryAddress: `0x${'11'.repeat(20)}`,
-      },
-    };
-    const env = createEmptyEnv('cross-admit-atomic-route');
-    env.state.timestamp = 1_000;
-
-    expect(getCrossJurisdictionBookAdmissionError(state, restingRoute, env.state.timestamp)).toContain(
-      'CROSS_J_BOOK_ADMISSION_MISSING',
-    );
-    const admitted = handleAdmitCrossJurisdictionBookOrderEntityTx(env, state, {
-      type: 'admitCrossJurisdictionBookOrder',
-      data: { route: restingRoute, reason: 'atomic_account_pair_committed' },
-    });
-    expect(admitted.swapOffersCreated).toHaveLength(1);
-    expect(admitted.newState.crossJurisdictionBookAdmissions?.values().next().value?.status).toBe('admitted');
-    expect(getCrossJurisdictionBookAdmissionError(admitted.newState, restingRoute, env.state.timestamp)).toBeNull();
-
-    const admission = admitted.newState.crossJurisdictionBookAdmissions?.values().next().value;
-    if (!admission) throw new Error('test fixture missing cross-j admission');
-    admission.status = 'resolving';
-    const duplicate = handleAdmitCrossJurisdictionBookOrderEntityTx(env, admitted.newState, {
-      type: 'admitCrossJurisdictionBookOrder',
-      data: { route: restingRoute, reason: 'duplicate_atomic_commit' },
-    });
-    expect(duplicate.swapOffersCreated).toHaveLength(0);
-    expect(duplicate.newState.crossJurisdictionBookAdmissions?.values().next().value?.status).toBe('resolving');
-  });
-
   test('committed source pull advances source route to resting before fill notice', () => {
     const env = createEmptyEnv('cross-j-source-commit-resting');
     env.state.timestamp = 10_000;
@@ -1904,7 +1839,6 @@ describe('audit fail-fast regressions', () => {
     };
 
     applyCommittedCrossJurisdictionAccountTxFollowup(
-      env,
       sourceHubState,
       sourceUser,
       {
@@ -1927,8 +1861,6 @@ describe('audit fail-fast regressions', () => {
     const sourceRoute = sourceHubState.crossJurisdictionSwaps.get(route.orderId);
     expect(sourceRoute?.status).toBe('resting');
     expect(outputs).toHaveLength(0);
-    expect(sourceHubState.crossJurisdictionBookAdmissions?.size).toBe(1);
-    expect(sourceHubState.crossJurisdictionBookAdmissions?.values().next().value?.status).toBe('admitted');
     expect(swapOffersCreated).toHaveLength(1);
   });
 
@@ -2113,11 +2045,10 @@ describe('audit fail-fast regressions', () => {
       createdAt: 1_000,
       updatedAt: 1_000,
     } satisfies CrossJurisdictionSwapRoute;
-    const env = createEmptyEnv('target-side-cross-book-owner');
     const targetHubState = makeEntityState(targetHub);
-    const admitted = handleAdmitCrossJurisdictionBookOrderEntityTx(env, targetHubState, {
-      type: 'admitCrossJurisdictionBookOrder',
-      data: { route, reason: 'atomic_account_pair_committed' },
+    targetHubState.crossJurisdictionSwaps = new Map([[route.orderId, route]]);
+    const admitted = handleAdmitCrossJurisdictionBookOrderEntityTx(targetHubState, {
+      type: 'admitCrossJurisdictionBookOrder', data: { orderId: route.orderId },
     });
     expect(admitted.swapOffersCreated).toHaveLength(1);
     expect(admitted.swapOffersCreated[0]?.accountId).toBe(sourceUser);

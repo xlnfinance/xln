@@ -170,12 +170,6 @@ pub(crate) fn prepare_entity_checkpoint(
             storage.cross_jurisdiction_authorizations,
         ),
         (
-            "crossJurisdictionBookAdmissions",
-            6_u8,
-            storage.cross_jurisdiction_book_admissions_present,
-            storage.cross_jurisdiction_book_admissions,
-        ),
-        (
             "crontabHooks",
             7_u8,
             state.entity.crontab.is_some(),
