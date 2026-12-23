@@ -32,6 +32,8 @@ test('two matching indexes beat an omission, split votes and missing quorum retr
   expect(selectLogQuorum([empty, hit, structuredClone(hit)], 2)).toEqual(hit);
   expect(() => selectLogQuorum([empty, hit], 2)).toThrow('J_LOG_QUORUM_UNAVAILABLE');
   expect(() => selectLogQuorum([empty, hit], 1)).toThrow('J_LOG_QUORUM_UNAVAILABLE');
+  expect(() => selectLogQuorum([{ ...hit, keys: ['a', 'b'] }, { ...hit, keys: ['a,b'] }], 2))
+    .toThrow('J_LOG_QUORUM_UNAVAILABLE');
   expect(() => selectLogQuorum([hit], 2)).toThrow('J_LOG_QUORUM_UNAVAILABLE');
 });
 

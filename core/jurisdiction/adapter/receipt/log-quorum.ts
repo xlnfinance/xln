@@ -32,14 +32,15 @@ export const watcherLogSources = (replica: JReplica, primary?: string): { quorum
 export type IndexedLogs = { keys: string[]; hits: Set<number> };
 
 export const selectLogQuorum = (votes: readonly IndexedLogs[], min: number): IndexedLogs => {
-  const groups = new Map<string, { count: number; vote: IndexedLogs }>();
+  // At most four sources. Compare normalized log lists without serializing them.
+  const groups: { count: number; vote: IndexedLogs }[] = [];
   for (const vote of votes) {
-    const key = JSON.stringify(vote.keys);
-    const group = groups.get(key) ?? { count: 0, vote };
-    group.count++;
-    groups.set(key, group);
+    const group = groups.find(({ vote: other }) =>
+      other.keys.length === vote.keys.length && vote.keys.every((key, i) => key === other.keys[i]));
+    if (group) group.count++;
+    else groups.push({ count: 1, vote });
   }
-  const winners = [...groups.values()].filter(group => group.count >= min);
+  const winners = groups.filter(group => group.count >= min);
   if (winners.length !== 1 || !winners[0]) {
     throw new RpcTransportUnavailableError(`J_LOG_QUORUM_UNAVAILABLE:${min}:${votes.length}:${winners.length}`);
   }
