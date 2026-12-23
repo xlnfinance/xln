@@ -110,8 +110,8 @@ pub use cross_j::{
     CrossJurisdictionAccountViewRequest, CrossJurisdictionApplyResult, RevealPortOrder,
     apply_cross_jurisdiction_entity_txs, authorize_runtime_output, build_proposer_materializations,
     can_propose_beside_waiting_legs, cross_j_opening_account_ids, due_reveal_ports,
-    is_reveal_worth_carrying, proposer_materialization_account_view_requests,
-    proposer_materialization_key, proposer_opening_legs, select_cross_j_opening_proposal,
+    is_reveal_worth_carrying, proposer_clear_source_pulls, proposer_materialization_key,
+    proposer_opening_legs, select_cross_j_opening_proposal,
 };
 pub use debt::{
     DebtDirection, DebtEntry, DebtEventType, DebtLedger, canonical_debt_entry,

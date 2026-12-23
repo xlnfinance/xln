@@ -214,7 +214,6 @@ fn empty_account_view(owner_is_left: bool) -> LocalAccountFinancialView {
         htlc_locks: BTreeMap::new(),
         pending_htlc_lock_ids: Default::default(),
         pulls: BTreeMap::new(),
-        swap_offers: BTreeMap::new(),
         pending_cross_pull_close_ids: BTreeSet::new(),
         queued_order_ids: Default::default(),
         outstanding_txs: 0,
@@ -298,7 +297,7 @@ fn held_account_views(
     views
 }
 
-/// What the resident round supplies: only the Accounts and offers planning asked for.
+/// What the resident round supplies: only the Accounts planning asked for.
 fn account_views(
     case_name: &str,
     state: &EntityStateSlice,
@@ -312,11 +311,9 @@ fn account_views(
         .unwrap_or_else(|error| panic!("{case_name}: planning judged the command: {error:?}"))
         .into_iter()
         .map(|request| {
-            let mut view = held
+            let view = held
                 .remove(&request.account_id)
                 .unwrap_or_else(|| panic!("{case_name}: no Account {}", request.account_id));
-            view.swap_offers
-                .retain(|id, _| request.swap_offer_ids.contains(id));
             (request.account_id, view)
         })
         .collect()
@@ -678,7 +675,6 @@ fn a_filled_clear_and_its_proposer_stop_at_the_same_source_claim_tick() {
     assert_events(request, &apply(&mut pending, &views).events);
     let live = xln_rscore_batch::ResidentCrossJMaterializationView {
         pull_ids: views[user].pulls.keys().cloned().collect(),
-        swap_offer_ids: Default::default(),
         pending_cross_pull_close_ids: Default::default(),
         active: true,
         disputed_with_active: false,

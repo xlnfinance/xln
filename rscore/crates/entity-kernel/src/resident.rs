@@ -972,7 +972,7 @@ fn local_financial_view_requests(
         token_ids: BTreeSet<xln_rscore_engine::TokenId>,
         htlc_lock_ids: BTreeSet<String>,
         pull_ids: BTreeSet<String>,
-        swap_offer_ids: BTreeSet<String>,
+        order_ids: BTreeSet<String>,
         dispute: bool,
     }
     let mut requested = BTreeMap::<AccountId, RequestedView>::new();
@@ -1126,14 +1126,13 @@ fn local_financial_view_requests(
     }
     for commit in commits {
         for transition in &commit.transitions {
-            // A committed cancel authorizes the source Hub to remove this
-            // offer. Without its post-commit view, cross-J cancellation sees
-            // no offer and leaves the remainder executable by later makers.
+            // The id of a committed cancel may name a cross-chain order. Without the view of its
+            // source Pull the Hub would take it for a same-chain offer and leave the order trading.
             if let AccountTx::SwapCancelRequest { offer_id } = &transition.tx {
                 requested
                     .entry(account_id(&commit.account_id)?)
                     .or_default()
-                    .swap_offer_ids
+                    .order_ids
                     .insert(offer_id.clone());
                 continue;
             }
@@ -1225,7 +1224,7 @@ fn local_financial_view_requests(
                     token_ids: request.token_ids.into_iter().collect(),
                     htlc_lock_ids: request.htlc_lock_ids.into_iter().collect(),
                     pull_ids: request.pull_ids.into_iter().collect(),
-                    swap_offer_ids: request.swap_offer_ids.into_iter().collect(),
+                    order_ids: request.order_ids.into_iter().collect(),
                     dispute: request.dispute,
                     ..Default::default()
                 },
@@ -2214,7 +2213,7 @@ fn local_account_views(
             &mut requests.last_mut().expect("inserted request").1
         };
         view.pull_ids.extend(request.pull_ids);
-        view.swap_offer_ids.extend(request.swap_offer_ids);
+        view.order_ids.extend(request.order_ids);
         view.pull_locks.extend(request.pull_locks);
         view.dispute |= request.dispute;
     }
@@ -5920,10 +5919,7 @@ mod tests {
         .unwrap();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].0, account_id(&peer).unwrap());
-        assert_eq!(
-            requests[0].1.swap_offer_ids,
-            vec!["partial-cross-j".to_string()]
-        );
+        assert_eq!(requests[0].1.order_ids, ["partial-cross-j"]);
     }
 
     #[test]

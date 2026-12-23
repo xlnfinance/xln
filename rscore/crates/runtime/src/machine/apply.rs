@@ -6,7 +6,7 @@ use sha3::{Digest as _, Keccak256};
 use xln_rscore_batch::{
     AccountId, AccountInputKind, AccountInputVerdict, CertifiedBoardAuthorityResolver,
     CertifiedSettlementHankoDraft, EntityInboundRequest, ReceiverClock,
-    ResidentAccountFinancialViewRequest, ResidentCrossJMaterializationView,
+    ResidentCrossJMaterializationView,
 };
 use xln_rscore_entity_kernel::{
     CanonicalEntityTx, EntityCommandBoard, EntityCommandDisposition, EntityFrameEvent,
@@ -22,8 +22,7 @@ use xln_rscore_entity_kernel::{
     collect_due_scheduled_wake_jobs, current_entity_command_board_hash, decode_local_entity_tx,
     encode_entity_frame_context, entity_requires_j_prefix_certificate,
     measure_entity_frame_tx_bytes, measure_entity_frame_wire, normalize_entity_command_nonce_board,
-    proposer_materialization_account_view_requests, resolve_board_handover_authority,
-    sign_j_event_range,
+    proposer_clear_source_pulls, resolve_board_handover_authority, sign_j_event_range,
 };
 use xln_rscore_protocol::{CanonicalValue, encode_canonical_consensus_bytes};
 
@@ -1440,51 +1439,24 @@ fn enqueue_proposer_materializations(
     append_to_fresh_individual_run: bool,
 ) -> Result<MaterializationAdmission, RuntimeMachineError> {
     let admission = materialization_admission(&slot.replica.entity_mempool)?;
-    let mut merged =
-        BTreeMap::<String, xln_rscore_entity_kernel::CrossJurisdictionAccountViewRequest>::new();
-    for request in proposer_materialization_account_view_requests(&slot.state.entity)
+    let source_pulls = proposer_clear_source_pulls(&slot.state.entity)
         .map_err(RuntimeMachineError::EntityFinancial)?
-    {
-        let merged_request = merged.entry(request.account_id.clone()).or_insert_with(|| {
-            xln_rscore_entity_kernel::CrossJurisdictionAccountViewRequest {
-                account_id: request.account_id.clone(),
-                ..Default::default()
-            }
-        });
-        merged_request.pull_ids.extend(request.pull_ids);
-        merged_request.swap_offer_ids.extend(request.swap_offer_ids);
-        merged_request.dispute |= request.dispute;
-    }
-    let requests = merged
-        .into_values()
-        .map(|mut request| {
-            request.pull_ids.sort();
-            request.pull_ids.dedup();
-            request.swap_offer_ids.sort();
-            request.swap_offer_ids.dedup();
-            let account_id = parse_hex32(&request.account_id).ok_or_else(|| {
+        .into_iter()
+        .map(|(account, pull_ids)| {
+            let account_id = parse_hex32(&account).ok_or_else(|| {
                 RuntimeMachineError::EntityContextMaterialization(format!(
-                    "PROPOSER_MATERIALIZATION_ACCOUNT_ID_INVALID:{}",
-                    request.account_id
+                    "PROPOSER_MATERIALIZATION_ACCOUNT_ID_INVALID:{account}"
                 ))
             })?;
-            Ok((
-                AccountId::from_bytes(account_id),
-                ResidentAccountFinancialViewRequest {
-                    pull_ids: request.pull_ids,
-                    swap_offer_ids: request.swap_offer_ids,
-                    dispute: request.dispute,
-                    ..Default::default()
-                },
-            ))
+            Ok((AccountId::from_bytes(account_id), pull_ids))
         })
         .collect::<Result<Vec<_>, RuntimeMachineError>>()?;
-    let account_views = if requests.is_empty() {
+    let account_views = if source_pulls.is_empty() {
         BTreeMap::<String, ResidentCrossJMaterializationView>::new()
     } else {
         slot.replica
             .accounts
-            .cross_j_materialization_views(requests)?
+            .cross_j_materialization_views(source_pulls)?
             .into_iter()
             .map(|(account_id, view)| (render_word(account_id.as_bytes()), view))
             .collect::<BTreeMap<_, _>>()

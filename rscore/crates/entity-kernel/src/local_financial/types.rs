@@ -379,7 +379,6 @@ pub struct LocalAccountFinancialView {
     pub stage1_settled_outbound_lock_ids: std::collections::BTreeSet<String>,
     pub pending_htlc_lock_ids: std::collections::BTreeSet<String>,
     pub pulls: BTreeMap<String, xln_rscore_protocol::CanonicalValue>,
-    pub swap_offers: BTreeMap<String, xln_rscore_engine::SwapOfferSnapshot>,
     pub pending_cross_pull_close_ids: std::collections::BTreeSet<String>,
     pub queued_order_ids: std::collections::BTreeSet<String>,
     pub pull_preflights: Vec<(
@@ -450,7 +449,6 @@ impl From<xln_rscore_batch::ResidentAccountFinancialView> for LocalAccountFinanc
             stage1_settled_outbound_lock_ids: std::collections::BTreeSet::new(),
             pending_htlc_lock_ids: view.pending_htlc_lock_ids,
             pulls: view.pulls,
-            swap_offers: view.swap_offers,
             pending_cross_pull_close_ids: view.pending_cross_pull_close_ids,
             queued_order_ids: view.queued_order_ids,
             pull_preflights: view.pull_preflights,

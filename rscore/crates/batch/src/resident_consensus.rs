@@ -209,9 +209,8 @@ pub struct ResidentAccountFinancialView {
     pub htlc_locks: BTreeMap<String, xln_rscore_engine::HtlcLock>,
     pub pending_htlc_lock_ids: BTreeSet<String>,
     pub pulls: BTreeMap<String, CanonicalValue>,
-    pub swap_offers: BTreeMap<String, SwapOfferSnapshot>,
     pub pending_cross_pull_close_ids: std::collections::BTreeSet<String>,
-    /// Requested offer ids that queued or proposed work still names.
+    /// Requested order ids that queued or proposed work still names.
     pub queued_order_ids: BTreeSet<String>,
     /// Every requested lock with its verdict.
     pub pull_preflights: Vec<(CanonicalValue, Result<PullLockPreflight, String>)>,
@@ -254,7 +253,8 @@ pub struct ResidentAccountFinancialViewRequest {
     pub all_delta_token_ids: bool,
     pub htlc_lock_ids: Vec<String>,
     pub pull_ids: Vec<String>,
-    pub swap_offer_ids: Vec<String>,
+    /// Orders whose source Pull and uncommitted work the caller needs.
+    pub order_ids: Vec<String>,
     /// Wire data of locks this Entity is about to queue here.
     pub pull_locks: Vec<CanonicalValue>,
     pub dispute: bool,
@@ -266,7 +266,6 @@ pub struct ResidentAccountFinancialViewRequest {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResidentCrossJMaterializationView {
     pub pull_ids: BTreeSet<String>,
-    pub swap_offer_ids: BTreeSet<String>,
     pub pending_cross_pull_close_ids: BTreeSet<String>,
     pub active: bool,
     pub disputed_with_active: bool,
@@ -548,7 +547,7 @@ fn financial_view(
         all_delta_token_ids,
         htlc_lock_ids,
         pull_ids,
-        swap_offer_ids,
+        order_ids,
         pull_locks,
         dispute,
     } = request;
@@ -653,10 +652,10 @@ fn financial_view(
         .into_iter()
         .filter_map(|pull_id| state.pull(&pull_id).cloned().map(|pull| (pull_id, pull)))
         .collect();
-    // An order id names a same-chain offer or the source Pull of a cross-chain order.
+    // An order id names the source Pull of its cross-chain order.
     for (_, pull) in state.pulls() {
         let asked = xln_rscore_engine::live_source_order(pull)
-            .is_some_and(|(live, _)| swap_offer_ids.iter().any(|asked| asked == live));
+            .is_some_and(|(live, _)| order_ids.iter().any(|asked| asked == live));
         if let (true, Some(pull_id)) = (
             asked,
             xln_rscore_engine::cross_j_route::text(pull, "pullId"),
@@ -664,24 +663,14 @@ fn financial_view(
             pulls.insert(pull_id.to_string(), pull.clone());
         }
     }
-    let left = state.identity().left().as_hex();
-    let right = state.identity().right().as_hex();
     let queued_order_ids = account
         .pending()
         .into_iter()
         .flat_map(|pending| &pending.frame.txs)
         .chain(account.mempool())
         .filter_map(AccountTx::cross_j_order_id)
-        .filter(|order_id| swap_offer_ids.iter().any(|requested| requested == order_id))
+        .filter(|order_id| order_ids.iter().any(|requested| requested == order_id))
         .map(str::to_string)
-        .collect();
-    let swap_offers = swap_offer_ids
-        .into_iter()
-        .filter_map(|offer_id| {
-            state
-                .swap_offer(&offer_id)
-                .map(|offer| (offer_id, offer.snapshot(left.clone(), right.clone())))
-        })
         .collect();
     let pending_cross_pull_close_ids = pending_cross_pull_close_ids(account);
     let dispute = dispute
@@ -850,7 +839,6 @@ fn financial_view(
         htlc_locks,
         pending_htlc_lock_ids,
         pulls,
-        swap_offers,
         pending_cross_pull_close_ids,
         queued_order_ids,
         pull_preflights: pull_locks
@@ -1837,18 +1825,12 @@ impl ResidentConsensusEngine {
     /// workers return only membership in the explicitly requested ids.
     pub fn cross_j_materialization_views(
         &mut self,
-        requests: Vec<(AccountId, ResidentAccountFinancialViewRequest)>,
+        source_pulls: Vec<(AccountId, Vec<String>)>,
     ) -> Result<Vec<(AccountId, ResidentCrossJMaterializationView)>, BatchError> {
-        self.forest.read_head(requests, |_, account, request| {
-            let pulls = request
-                .pull_ids
+        self.forest.read_head(source_pulls, |_, account, pull_ids| {
+            let pull_ids = pull_ids
                 .into_iter()
                 .filter(|pull_id| account.replica().state().pull(pull_id).is_some())
-                .collect();
-            let swap_offers = request
-                .swap_offer_ids
-                .into_iter()
-                .filter(|offer_id| account.replica().state().swap_offer(offer_id).is_some())
                 .collect();
             let pending_cross_pull_close_ids = pending_cross_pull_close_ids(account);
             let status = account
@@ -1868,8 +1850,7 @@ impl ResidentConsensusEngine {
                     .field("activeDispute")
                     .is_some();
             Ok(ResidentCrossJMaterializationView {
-                pull_ids: pulls,
-                swap_offer_ids: swap_offers,
+                pull_ids,
                 pending_cross_pull_close_ids,
                 active,
                 disputed_with_active,

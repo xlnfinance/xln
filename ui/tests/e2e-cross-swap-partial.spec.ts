@@ -375,6 +375,8 @@ test(
         { status: 'settled', holds: '0', pulls: 0, pending: false, mempool: 0 },
       ]);
     await expect(page.getByTestId('cross-order-row')).toHaveCount(0);
+    // The remainder was cancelled. Removing a row cannot establish a full fill.
+    await expect(page.getByText(/settled in [0-9.]+s/i)).toHaveCount(0);
     const book = await readBook(page, apiUrl, sourceHubId, pairId(receive.tokenId));
     expect(book.asks.some(level => level.orderIds.some(id => id.endsWith(`:${orderId}`)))).toBe(false);
 

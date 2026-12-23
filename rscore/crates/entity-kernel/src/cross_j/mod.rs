@@ -58,7 +58,7 @@ pub struct CrossJurisdictionApplyResult {
 pub struct CrossJurisdictionAccountViewRequest {
     pub account_id: String,
     pub pull_ids: Vec<String>,
-    pub swap_offer_ids: Vec<String>,
+    pub order_ids: Vec<String>,
     /// Wire data of the locks these transactions are about to queue.
     pub pull_locks: Vec<CanonicalValue>,
     pub dispute: bool,
@@ -731,7 +731,7 @@ pub(crate) fn cross_jurisdiction_account_view_requests(
             .ok_or_else(|| invalid(tx.kind, "DATA_MISSING"))?;
         let mut add = |account_id: String,
                        pull_id: Option<String>,
-                       offer_id: Option<String>,
+                       order_id: Option<String>,
                        dispute: bool| {
             if !state.known_accounts.contains(&account_id) {
                 return;
@@ -747,10 +747,10 @@ pub(crate) fn cross_jurisdiction_account_view_requests(
             {
                 request.pull_ids.push(pull_id);
             }
-            if let Some(offer_id) = offer_id
-                && !request.swap_offer_ids.contains(&offer_id)
+            if let Some(order_id) = order_id
+                && !request.order_ids.contains(&order_id)
             {
-                request.swap_offer_ids.push(offer_id);
+                request.order_ids.push(order_id);
             }
             request.dispute |= dispute;
         };
@@ -974,12 +974,13 @@ impl OpeningBudget<'_> {
     }
 }
 
-pub fn proposer_materialization_account_view_requests(
+/// The source Pulls this Hub may close now, by the Account that holds them.
+pub fn proposer_clear_source_pulls(
     state: &EntityStateSlice,
-) -> Result<Vec<CrossJurisdictionAccountViewRequest>, EntityKernelError> {
+) -> Result<std::collections::BTreeMap<String, Vec<String>>, EntityKernelError> {
     let local = normalized(&state.entity_id);
-    let mut requests = Vec::new();
-    for (order_id, route) in state
+    let mut pulls = std::collections::BTreeMap::<String, Vec<String>>::new();
+    for (_, route) in state
         .cross_jurisdiction_swaps
         .as_ref()
         .map(EntityCanonicalCollection::text_entries)
@@ -1009,14 +1010,9 @@ pub fn proposer_materialization_account_view_requests(
                     "SOURCE_PULL_MISSING",
                 )
             })?;
-        requests.push(CrossJurisdictionAccountViewRequest {
-            account_id: source_user,
-            pull_ids: vec![source_pull],
-            swap_offer_ids: vec![order_id],
-            ..Default::default()
-        });
+        pulls.entry(source_user).or_default().push(source_pull);
     }
-    Ok(requests)
+    Ok(pulls)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -5124,7 +5120,6 @@ mod tests {
                 htlc_locks: BTreeMap::new(),
                 pending_htlc_lock_ids: Default::default(),
                 pulls: BTreeMap::new(),
-                swap_offers: BTreeMap::new(),
                 pending_cross_pull_close_ids: Default::default(),
                 queued_order_ids: Default::default(),
                 outstanding_txs: 0,
@@ -5312,7 +5307,6 @@ mod tests {
         );
         let view = xln_rscore_batch::ResidentCrossJMaterializationView {
             pull_ids: [pull_id.clone()].into_iter().collect(),
-            swap_offer_ids: ["order-1".into()].into_iter().collect(),
             pending_cross_pull_close_ids: Default::default(),
             active: true,
             disputed_with_active: false,

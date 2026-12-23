@@ -225,23 +225,6 @@ fn a_cancel_of_a_late_opening_closes_its_pulls_and_one_for_a_same_chain_offer_le
             let mut state = EntityStateSlice::empty(&hub, 1_000);
             stored(&mut state, resting.clone());
             state.known_accounts.insert(user.clone());
-            let offer = xln_rscore_engine::SwapOfferSnapshot {
-                offer_id: "order-1".into(),
-                left_entity: hub.clone(),
-                right_entity: user.clone(),
-                give_token_id: 1,
-                give_token_decimals: 6,
-                give_amount: 100.into(),
-                want_token_id: 2,
-                want_token_decimals: 6,
-                want_amount: 200.into(),
-                max_fee: 0.into(),
-                min_net_receive: 1.into(),
-                price_ticks: 20_000.into(),
-                time_in_force: None,
-                maker_is_left: false,
-                created_height: 1,
-            };
             state.orderbook = Some(crate::OrderbookState::empty(10_000));
             let mut view = account_view();
             if is_cross_chain {
@@ -252,8 +235,6 @@ fn a_cancel_of_a_late_opening_closes_its_pulls_and_one_for_a_same_chain_offer_le
                 ]);
                 let pull = obj(vec![("crossJurisdiction", binding)]);
                 view.pulls.insert("source-pull".into(), pull);
-            } else {
-                view.swap_offers.insert("order-1".into(), offer);
             }
             let transition = crate::CommittedAccountTransition {
                 tx,

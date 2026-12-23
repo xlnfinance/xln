@@ -912,16 +912,6 @@
 	font-variant-numeric: tabular-nums;
 	color: var(--ink-2);
 }
-.cross-status-pill.routing {
-	color: var(--hold);
-	border-color: color-mix(in srgb, var(--hold) 36%, var(--line));
-	background: color-mix(in srgb, var(--hold-dim) 45%, var(--surface));
-}
-.cross-status-pill.settled {
-	color: var(--coll);
-	border-color: color-mix(in srgb, var(--coll) 38%, var(--line));
-	background: var(--coll-dim);
-}
 .cross-order-status {
 	display: inline-flex;
 	align-items: center;
