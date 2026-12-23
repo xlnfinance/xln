@@ -1939,50 +1939,9 @@ fn submit_committed_provider_attempt(
         if operator != attempt.signer_id {
             return Err(JSubmitError::Transaction("provider-signer-mismatch"));
         }
-        let row = replica
-            .durable
-            .j_replicas()
-            .as_array()
-            .and_then(|rows| {
-                rows.iter().find(|row| {
-                    row.as_array().is_some_and(|pair| {
-                        pair.first().and_then(Value::as_str)
-                            == Some(attempt.jurisdiction_name.as_str())
-                    })
-                })
-            })
-            .and_then(Value::as_array)
-            .and_then(|pair| pair.get(1))
-            .and_then(Value::as_object)
-            .ok_or(JSubmitError::Transaction("jurisdiction-replica"))?;
-        let chain_id = row
-            .get("chainId")
-            .and_then(Value::as_u64)
-            .ok_or(JSubmitError::Transaction("chain-id"))?;
-        let depository = row
-            .get("contracts")
-            .and_then(Value::as_object)
-            .and_then(|contracts| contracts.get("depository"))
-            .and_then(Value::as_str)
-            .and_then(parse_address)
-            .ok_or(JSubmitError::Transaction("depository"))?;
-        let endpoint = row
-            .get("rpcs")
-            .and_then(Value::as_array)
-            .and_then(|rpcs| rpcs.iter().find_map(Value::as_str))
-            .ok_or(JSubmitError::Transaction("rpc"))?;
-        let rpc = HttpJsonRpc::for_committed_j(endpoint, row)
-            .map_err(|error| JSubmitError::Rpc(error.to_string()))?;
-        let submitter = JSubmitter::new(
-            &rpc,
-            JSubmitConfig {
-                chain_id,
-                depository_address: depository,
-                operator_private_key,
-                max_fee_per_gas: U256::from(200_000_000_000_u64),
-                gas_headroom_bps: 12_000,
-            },
-        )?;
+        let (rpc, config, _) =
+            live_submit_context(replica, &attempt.jurisdiction_name, operator_private_key)?;
+        let submitter = JSubmitter::new(&rpc, config)?;
         let current_board = entity_state
             .certified_board_authority()
             .current_board_hash(&entity_word);
