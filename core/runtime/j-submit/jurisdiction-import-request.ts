@@ -1,3 +1,4 @@
+import { isTronChainId, rpcEndpointIdentity } from '../../jurisdiction/adapter/chain-ids';
 import { ethers } from 'ethers';
 import type { JurisdictionImportRequest, JurisdictionImportResult } from '../types';
 
@@ -63,10 +64,11 @@ export const normalizeJurisdictionImportRequest = (
     if (url.protocol !== 'http:' && url.protocol !== 'https:') {
       throw new Error(`IMPORT_J_RPC_PROTOCOL_INVALID:${index}:${url.protocol}`);
     }
+    if (url.hash || url.username || url.password) throw new Error(`IMPORT_J_RPC_INVALID:${index}`);
     return url.toString();
   });
-  if (new Set(rpcs).size !== rpcs.length) throw new Error('IMPORT_J_RPC_DUPLICATED');
-  if (rpcs.length > 8) throw new Error(`IMPORT_J_RPC_LIMIT_EXCEEDED:${rpcs.length}`);
+  if (new Set(rpcs.map(rpcEndpointIdentity)).size !== rpcs.length) throw new Error('IMPORT_J_RPC_DUPLICATED');
+  if (rpcs.length > 4) throw new Error(`IMPORT_J_RPC_LIMIT_EXCEEDED:${rpcs.length}`);
   const isBrowserVM = rpcs.length === 0;
   const contracts = normalizeJurisdictionImportContracts(raw.contracts, !isBrowserVM);
   const entityRegistryDeploymentBlock = Number(raw.entityRegistryDeploymentBlock);
@@ -96,18 +98,8 @@ export const normalizeJurisdictionImportRequest = (
     if (raw.rpcPolicy === 'failover') {
       throw new Error('IMPORT_J_RPC_POLICY_UNSUPPORTED:failover');
     }
-    if (
-      typeof raw.rpcPolicy === 'object' &&
-      raw.rpcPolicy !== null &&
-      raw.rpcPolicy.mode === 'quorum' &&
-      Number.isSafeInteger(raw.rpcPolicy.min) &&
-      raw.rpcPolicy.min > 0 &&
-      raw.rpcPolicy.min <= rpcs.length
-    ) {
-      throw new Error('IMPORT_J_RPC_POLICY_UNSUPPORTED:quorum');
-    }
     if (raw.rpcPolicy !== 'single' && (
-      !raw.rpcPolicy ||
+      isTronChainId(chainId) || !raw.rpcPolicy ||
       raw.rpcPolicy.mode !== 'quorum' ||
       !Number.isSafeInteger(raw.rpcPolicy.min) ||
       raw.rpcPolicy.min <= 0 ||
@@ -119,7 +111,7 @@ export const normalizeJurisdictionImportRequest = (
       throw new Error(`IMPORT_J_RPC_POLICY_SINGLE_REQUIRES_ONE_RPC:${rpcs.length}`);
     }
   }
-  if (rpcs.length > 1) throw new Error(`IMPORT_J_MULTIPLE_RPCS_UNSUPPORTED:${rpcs.length}`);
+  if (rpcs.length > 1 && !raw.rpcPolicy) throw new Error(`IMPORT_J_MULTIPLE_RPCS_UNSUPPORTED:${rpcs.length}`);
   return {
     name,
     chainId,

@@ -13,6 +13,7 @@ type RecoveryRequest = {
   env: RuntimeReplica;
   watcherReplica: JReplica;
   references: DisputeReferenceState;
+  maxBlocksPerPoll?: number;
   fromBlock: number;
   toBlock: number;
   tipBlockHash: string;
@@ -28,9 +29,10 @@ type RecoveryRequest = {
 export const rebuildWatcherDisputeReferences = async (request: RecoveryRequest): Promise<DisputeReferenceState | null> => {
   const references = structuredClone(request.references);
   let parentHash: string | undefined;
-  for (let from = request.fromBlock; from <= request.toBlock; from += 256) {
+  const limit = Math.max(1, Math.min(256, request.maxBlocksPerPoll ?? 256));
+  for (let from = request.fromBlock; from <= request.toBlock; from += limit) {
     if (request.isCancelled?.()) return null;
-    const to = Math.min(from + 255, request.toBlock);
+    const to = Math.min(from + limit - 1, request.toBlock);
     const range = await request.readRange(from, to);
     if (request.isCancelled?.()) return null;
     const ingress = prepareAuthenticatedWatcherIngress(range, parentHash

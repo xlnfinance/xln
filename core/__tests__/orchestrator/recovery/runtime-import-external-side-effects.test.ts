@@ -63,6 +63,20 @@ describe('runtime import external-side-effect atomicity', () => {
       rpcPolicy: 'failover',
       contracts,
     })).toThrow('IMPORT_J_RPC_POLICY_UNSUPPORTED:failover');
+    const quorum = {
+      name: 'EVM', chainId: 31337, ticker: 'ETH', entityRegistryDeploymentBlock: 1, contracts,
+      rpcs: [8545, 9545, 7545, 6545].map(port => `http://127.0.0.1:${port}`),
+      rpcPolicy: { mode: 'quorum' as const, min: 3 },
+    };
+    expect(normalizeJurisdictionImportRequest(quorum).rpcPolicy).toEqual(quorum.rpcPolicy);
+    expect(() => normalizeJurisdictionImportRequest({
+      ...quorum, rpcs: ['http://127.0.0.1:8545', 'http://localhost:8545'], rpcPolicy: { mode: 'quorum', min: 2 },
+    })).toThrow('IMPORT_J_RPC_DUPLICATED');
+    expect(() => normalizeJurisdictionImportRequest({ ...quorum, chainId: 728126428 }))
+      .toThrow('IMPORT_J_RPC_POLICY_INVALID');
+    expect(() => normalizeJurisdictionImportRequest({
+      ...quorum, rpcs: [...quorum.rpcs, 'http://127.0.0.1:5545'],
+    })).toThrow('IMPORT_J_RPC_LIMIT_EXCEEDED');
     expect(() => normalizeJurisdictionImportRequest({
       name: 'Unimplemented multi RPC',
       chainId: 31337,

@@ -1,3 +1,4 @@
+import { signedJAnchors } from '../../jurisdiction/machine/history/j-prefix-anchors';
 import { applyNumberedRegistrationReplacement } from '../registration/numbered/numbered-registration-replacement';
 import { applyRecordJPreparedTransaction } from '../j-submit/prepared-transaction';
 import { engineAccountValueHash } from '../../entity/state/engine-leaf/leaf-cache';
@@ -210,7 +211,7 @@ const reconcileRewoundJPrefixRound = (
     Array.from(round.attestations.entries()).filter(
       ([, attestation]) =>
         attestation.scannedThroughHeight < conflictingHeight
-        && headersConsistentWithHistory(attestation.headers),
+        && headersConsistentWithHistory([...signedJAnchors(attestation)]),
     ),
   );
   const { certificate, ...roundWithoutCertificate } = round;
@@ -223,7 +224,7 @@ const reconcileRewoundJPrefixRound = (
       && (!selectedTipLocalHash
         || selectedTipLocalHash.toLowerCase() === certificate.selected.tipBlockHash.toLowerCase())
       && Array.from(certificate.attestations.values()).every(
-        (attestation) => headersConsistentWithHistory(attestation.headers),
+        (attestation) => headersConsistentWithHistory([...signedJAnchors(attestation)]),
       )
       ? certificate
       : undefined;
@@ -299,6 +300,7 @@ const observeJRangeRuntimeTx = (
     jurisdictionRef: runtimeTx.data.jurisdictionRef,
     scannedThroughHeight: runtimeTx.data.scannedThroughHeight,
     tipBlockHash: runtimeTx.data.tipBlockHash,
+    ...(runtimeTx.data.coveredFrom !== undefined ? { coveredFrom: runtimeTx.data.coveredFrom } : {}),
     ...(runtimeTx.data.headers ? { headers: runtimeTx.data.headers } : {}),
     blocks: runtimeTx.data.blocks,
   };

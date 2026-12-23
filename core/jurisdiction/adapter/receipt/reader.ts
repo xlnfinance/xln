@@ -1,3 +1,6 @@
+import { matchesLogFilter, watcherLogFilters, type LogFilter, type WalletFilter } from './log-filters';
+import { RpcTransportUnavailableError } from '../../../protocol/errors/j-adapter-failure';
+import { discoverIndexedLogs, type LogQuorum } from './log-quorum';
 import { sendBatchInChunks, type RpcBatchCall, type RpcBatchSend } from '../rpc-utils';
 export type { RpcBatchCall, RpcBatchSend } from '../rpc-utils';
 import { ethers } from 'ethers';
@@ -30,6 +33,8 @@ type CanonicalRpcBlock = {
 type RpcSend = (method: string, params: unknown[]) => Promise<unknown>;
 
 export type ReceiptReadProfile = {
+  /** Explicit reliance on the configured EVM index for discovery of event heights. */
+  indexedEvents?: { checkpoints: readonly number[]; wallet?: WalletFilter; quorum?: LogQuorum };
   chainId?: number;
   commitment?: 'ethereum-trie' | 'tron-complete-receipts';
   nativeRpc?: { chainId: number; rpcUrl: string; solidifiedThroughHeight: number };
@@ -393,8 +398,35 @@ const collectWatchedLogs = (
   return authenticated;
 };
 
+const normalizeIndexedLogs = (raw: unknown, filters: LogFilter[], fromBlock: number, toBlock: number) => {
+  if (!Array.isArray(raw) || raw.length !== filters.length) throw new Error('J_RECEIPT_INDEX_INVALID');
+  const hits = new Set<number>();
+  const keys = new Set<string>();
+  for (const [i, page] of raw.entries()) {
+    const filter = filters[i];
+    if (!filter || !Array.isArray(page)) throw new Error('J_RECEIPT_INDEX_INVALID');
+    const seen = new Set<string>();
+    for (const value of page) {
+      const log = value as CanonicalRpcLog & { removed?: boolean };
+      if (!log || log.removed || !matchesLogFilter(log, filter)) throw new Error('J_RECEIPT_INDEX_INVALID_LOG');
+      const height = Number(parseReceiptQuantity(log.blockNumber, 'BLOCK_NUMBER'));
+      if (height < fromBlock || height > toBlock) throw new Error('J_RECEIPT_INDEX_OUT_OF_RANGE');
+      const key = canonicalLogKey(log);
+      if (seen.has(key)) throw new Error('J_RECEIPT_INDEX_DUPLICATE');
+      seen.add(key);
+      // A transfer between two tracked wallets matches both filters.
+      keys.add(key);
+      hits.add(height);
+    }
+  }
+  return { keys: [...keys].sort(), hits };
+};
+
 /**
- * Ethereum receipts are authenticated by the block header. TRON's JSON-RPC
+ * The EVM watcher relies on the chosen indexes for event discovery and checks
+ * all matching logs against receipts on each reported block. A matching
+ * omission by the indexes is not detectable. Other callers can require the
+ * full continuous header chain. TRON's JSON-RPC
  * currently exposes zero receipt roots/blooms, so its explicit profile instead
  * requires a complete ordered receipt set and an exact getLogs response from
  * the configured RPC. Agreement is an RPC attestation, not an execution proof.
@@ -426,6 +458,61 @@ export const readAuthenticatedReceiptRange = async (
     throw new Error('J_RECEIPT_NATIVE_SOLIDIFIED_RANGE_INVALID');
   }
   const anchorHeight = fromBlock > 1 ? fromBlock - 1 : fromBlock;
+  if (profile.indexedEvents) {
+    if (commitment !== 'ethereum-trie') throw new Error('J_RECEIPT_INDEX_PROFILE_INVALID');
+    const read = (heights: number[]) => readCanonicalBlocks(
+      send, heights, 8, createLogBloomMatcher([...addresses]), true, profile.chainId, sendBatch,
+    );
+    // Fence the query itself. A tip first sampled after getLogs cannot detect
+    // an empty response spanning a reorg.
+    const before = await read([...new Set([anchorHeight, toBlock])]);
+    assertContiguousBlocks(before.slice(0, 1), profile.expectedParent);
+    const filters = watcherLogFilters(addresses, fromBlock, toBlock, profile.indexedEvents.wallet);
+    const beforeTip = before.at(-1);
+    if (!beforeTip) throw new Error('J_RECEIPT_EMPTY_RANGE');
+    const query = async () => {
+      const calls = filters.map(filter => ({ method: 'eth_getLogs', params: [filter] }));
+      try {
+        return sendBatch ? await sendBatch(calls) : await Promise.all(calls.map(call => send(call.method, call.params)));
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (/limit|too many|too large|range|more than|429|exceed|response size/i.test(message)) {
+          throw new RpcTransportUnavailableError('J_LOG_RANGE_LIMIT', { cause: error });
+        }
+        throw error;
+      }
+    };
+    const { keys, hits } = await discoverIndexedLogs(
+      query, filters, beforeTip.hash, raw => normalizeIndexedLogs(raw, filters, fromBlock, toBlock),
+      profile.indexedEvents.quorum,
+    );
+    const heights = [...new Set([...hits, ...profile.indexedEvents.checkpoints,
+      ...(profile.indexedEvents.checkpoints.length ? [...hits].map(height => height + 1) : [])])]
+      .filter(height => height > anchorHeight && height < toBlock).sort((a, b) => a - b);
+    const blocks = [...before, ...(heights.length ? await read(heights) : [])].sort((a, b) => a.number - b.number);
+    const anchor = blocks[0];
+    const tip = blocks.at(-1);
+    if (!anchor || !tip) throw new Error('J_RECEIPT_EMPTY_RANGE');
+    for (const [index, block] of blocks.entries()) {
+      const previous = blocks[index - 1];
+      if (previous && previous.number + 1 === block.number) assertContiguousBlocks([previous, block], undefined);
+    }
+    const logs = (await mapConcurrent(blocks.filter(block => hits.has(block.number)), 4, async block => {
+      const receipts = await readBlockReceipts(send, block);
+      return collectWatchedLogs(block, receipts, addresses, await createCanonicalReceiptProofs(receipts, block.receiptsRoot));
+    })).flat().filter(log => filters.some(filter => matchesLogFilter(log, filter)));
+    assertRangeFenceUnchanged(blocks, await read(blocks.map(block => block.number)));
+    const actual = logs.map(canonicalLogKey).sort();
+    if (keys.length !== actual.length || keys.some((key, i) => key !== actual[i])) {
+      throw new RpcTransportUnavailableError('J_RECEIPT_INDEX_MISMATCH');
+    }
+    return {
+      anchor: canonicalHeader(anchor),
+      headers: blocks.filter(block => block.number >= fromBlock).map(canonicalHeader),
+      tipStateRoot: tip.stateRoot,
+      logs,
+    };
+  }
   const rangeHeights = Array.from({ length: toBlock - anchorHeight + 1 }, (_, index) => anchorHeight + index);
   // Native TRON already fans each chunk out to 12 scalar workers. Keep its
   // chunks sequential; overlap only Ethereum JSON-RPC batches within a pass.

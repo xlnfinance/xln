@@ -66,7 +66,7 @@ export const validateJPrefixAttestation = (
       'targetEntityHeight',
       'parentFrameHash',
       'validatorId',
-      'headers',
+      'firstHash', 'successorHash', 'heartbeatHash', 'checkpointHash',
       'signature',
     ],
     context,
@@ -91,17 +91,9 @@ export const validateJPrefixAttestation = (
       `${context}.targetEntityHeight must be a positive safe integer`,
     );
   }
-  const headers = validateArray<unknown>(
-    attestation['headers'],
-    `${context}.headers`,
-  );
-  headers.forEach((value, index) => {
-    const item = `${context}.headers[${index}]`;
-    const header = validateObject(value, item);
-    rejectUnexpectedKeys(header, ['jHeight', 'jBlockHash'], item);
-    validateNumber(header['jHeight'], `${item}.jHeight`);
-    validateString(header['jBlockHash'], `${item}.jBlockHash`);
-  });
+  for (const key of ['firstHash', 'successorHash', 'heartbeatHash', 'checkpointHash']) {
+    if (attestation[key] !== undefined) validateString(attestation[key], `${context}.${key}`);
+  }
 };
 
 export const validateJPrefixCertificate = (

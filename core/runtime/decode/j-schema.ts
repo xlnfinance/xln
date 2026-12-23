@@ -269,7 +269,7 @@ function assertJReplica(
     'name', 'blockNumber', 'stateRoot', 'mempool', 'blockDelayMs',
     'lastBlockTimestamp', 'position',
   ], [
-    'disputeReferences', 'blockTimeMs', 'blockReady', 'watcherConfirmationDepth', 'watcherReceiptCommitment',
+    'disputeReferences', 'blockTimeMs', 'blockReady', 'watcherConfirmationDepth', 'watcherReceiptCommitment', 'watcherLogQuorum',
     'rpcs', 'chainId', 'entityRegistryDeploymentBlock', 'contracts', 'tokenRegistry', 'usdReferenceTokens',
   ], `${code}_FIELDS`);
   const name = requireString(replica['name'], `${code}_NAME`);
@@ -306,6 +306,13 @@ function assertJReplica(
     }
   }
   if (replica['rpcs'] !== undefined) requireStringArray(replica['rpcs'], `${code}_RPCS`);
+  if (replica['watcherLogQuorum'] !== undefined) {
+    const min = requireBoundaryInteger(replica['watcherLogQuorum'], `${code}_LOG_QUORUM`, 1);
+    const rpcs = replica['rpcs'];
+    if (!Array.isArray(rpcs) || min > rpcs.length || rpcs.length > 4 || replica['watcherReceiptCommitment']) {
+      throw new Error(`${code}_LOG_QUORUM_INVALID`);
+    }
+  }
   if (replica['tokenRegistry'] !== undefined) {
     requireArray(replica['tokenRegistry'], `${code}_TOKEN_REGISTRY`).forEach((raw, index) => {
       const tokenCode = `${code}_TOKEN_REGISTRY_${index}`;

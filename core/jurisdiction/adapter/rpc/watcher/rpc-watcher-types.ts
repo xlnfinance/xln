@@ -23,6 +23,7 @@ export type RpcWatcherTrace = {
 };
 
 export type RpcWatcherServices = {
+  inboxes?: ReturnType<typeof import('../../events/entity-inbox').createEntityInboxes>;
   provider: ethers.JsonRpcProvider;
   // Explicit protocol mode also covers private TVM chains; chainId remains
   // the verified jurisdiction/signature identity, never a finality allowlist.

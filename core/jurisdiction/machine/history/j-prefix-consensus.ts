@@ -1,3 +1,4 @@
+import { prefixAnchors, signedJAnchors } from './j-prefix-anchors';
 import {
   canonicalConsensusValuesEqual,
   encodeCanonicalConsensusBytes,
@@ -17,7 +18,6 @@ import { buildJEventRangeDigest, canonicalJEventRangeHash, foldJHistoryRoot } fr
 import { normalizeStrictJEventBlock } from '../j-event-range-validation';
 import {
   buildUnsignedJEventRangeAtHeight,
-  buildValidatorJPrefixHeaders,
   finalizedJHistoryRoot,
   getValidatorJContiguousThroughHeight,
   reconcileJEventRangeWithFinalizedState,
@@ -118,10 +118,7 @@ const attestationBody = (attestation: Omit<JPrefixAttestation, 'signature'>): un
   tipBlockHash: normalizeText(attestation.tipBlockHash),
   eventHistoryRoot: normalizeText(attestation.eventHistoryRoot),
   rangeHash: normalizeText(attestation.rangeHash),
-  headers: attestation.headers.map(header => ({
-    jHeight: header.jHeight,
-    jBlockHash: normalizeText(header.jBlockHash),
-  })),
+  ...prefixAnchors(attestation, key => attestation[key]),
   blocks: attestation.blocks,
 });
 
@@ -207,6 +204,10 @@ export const getLocalJPrefixAttestableHeight = (state: EntityState, history: Val
   // for an earlier RPC chunk freezes that round before authority can exist.
   // Keep every observed header/event, but wait for the registration prefix.
   if (registrationBlock !== undefined && baseHeight < registrationBlock && contiguousHeight < registrationBlock) return null;
+  // After a commit the next shared boundary may lie inside an already
+  // scanned page. Never freeze a head that cannot meet a lagging signer.
+  if (state.config.validators.length > 1 && contiguousHeight > baseHeight &&
+      !history.blockHashes.has(baseHeight + 1)) return null;
   if (contiguousHeight > baseHeight) return contiguousHeight;
   const hasSparsePendingEvent = Array.from(history.eventBlocks.keys()).some(
     height => height > baseHeight && height <= history.scannedThroughHeight,
@@ -235,21 +236,23 @@ const buildBudgetedLocalClaim = (state: EntityState, history: ValidatorJHistory)
   // Binary search caps repeated canonical encodings at log2(backlog), even near
   // 10 MiB. There is deliberately no arbitrary block-count cap: empty blocks
   // add no frame body, so the exact available prefix advances in one frame.
-  let lower = baseHeight + 1;
-  let upper = highestHeight - 1;
+  const candidates = [...history.blockHashes.keys()].filter(h => h > baseHeight && h <= highestHeight).sort((a, b) => a - b);
+  let lower = 0;
+  let upper = candidates.length - 1;
   let selected: JPrefixClaim | null = null;
   while (lower <= upper) {
-    const height = Math.floor((lower + upper) / 2);
+    const index = Math.floor((lower + upper) / 2);
+    const height = candidates[index];
+    if (height === undefined) throw new Error('J_PREFIX_CANDIDATE_MISSING');
     const claim = claimAt(height);
-    if (budgetError(claim)) {
-      upper = height - 1;
-    } else {
+    if (budgetError(claim)) upper = index - 1;
+    else {
       selected = claim;
-      lower = height + 1;
+      lower = index + 1;
     }
   }
-
-  const failingHeight = (selected?.scannedThroughHeight ?? baseHeight) + 1;
+  const failingHeight = candidates[lower];
+  if (failingHeight === undefined) throw new Error('J_PREFIX_BUDGET_ANCHOR_MISSING');
   const failingClaim = claimAt(failingHeight);
   const error = budgetError(failingClaim);
   if (!error) throw new Error(`J_PREFIX_BUDGET_SEARCH_NON_MONOTONIC:${failingHeight}`);
@@ -268,35 +271,23 @@ const normalizeAttestationClaimEvidence = (
   raw: JPrefixAttestation,
   claim: JPrefixClaim,
   validators: readonly string[],
-): Pick<JPrefixAttestation, 'headers' | 'signature'> => {
+): Pick<JPrefixAttestation, 'signature' | 'firstHash' | 'successorHash' | 'heartbeatHash' | 'checkpointHash'> => {
   if (claim.scannedThroughHeight > claim.baseHeight) {
     const budgetError = getJRangeClaimsProposableBudgetError([claim], validators);
     if (budgetError) throw new Error(`J_PREFIX_ATTESTATION_BUDGET_INVALID:${budgetError}`);
   }
-  const expectedHeaderCount = claim.scannedThroughHeight - claim.baseHeight;
-  if (!Array.isArray(raw.headers) || raw.headers.length !== expectedHeaderCount) {
-    throw new Error(`J_PREFIX_HEADER_COUNT_MISMATCH:${raw.headers?.length ?? -1}:${expectedHeaderCount}`);
+  if ('headers' in raw) throw new Error('J_PREFIX_OBSOLETE_HEADERS');
+  const anchors = prefixAnchors(claim, key => raw[key] === undefined ? undefined : normalizeHash(raw[key], key));
+  for (const key of ['firstHash', 'successorHash', 'heartbeatHash', 'checkpointHash'] as const) {
+    if (raw[key] !== undefined && !anchors[key]) throw new Error('J_PREFIX_ANCHOR_INVALID');
   }
-  const headers = raw.headers.map((header, index) => {
-    const jHeight = normalizeHeight(header.jHeight, 'HEADER_HEIGHT');
-    const expectedHeight = claim.baseHeight + index + 1;
-    if (jHeight !== expectedHeight) {
-      throw new Error(`J_PREFIX_HEADER_ORDER_MISMATCH:${jHeight}:${expectedHeight}`);
-    }
-    return { jHeight, jBlockHash: normalizeHash(header.jBlockHash, 'HEADER_HASH') };
-  });
-  if (claim.scannedThroughHeight > claim.baseHeight && headers.at(-1)?.jBlockHash !== claim.tipBlockHash) {
-    throw new Error('J_PREFIX_TIP_HEADER_MISMATCH');
-  }
-  for (const block of claim.blocks) {
-    const header = headers[block.blockNumber - claim.baseHeight - 1];
-    if (!header || header.jBlockHash !== block.blockHash) {
-      throw new Error(`J_PREFIX_EVENT_HEADER_MISMATCH:${block.blockNumber}`);
-    }
+  const last = claim.blocks.at(-1);
+  if (last?.blockNumber === claim.scannedThroughHeight && last.blockHash !== claim.tipBlockHash) {
+    throw new Error(`J_PREFIX_EVENT_HEADER_MISMATCH:${last.blockNumber}`);
   }
   const signature = normalizeText(raw.signature);
   if (!/^0x[0-9a-f]{130}$/.test(signature)) throw new Error('J_PREFIX_SIGNATURE_INVALID');
-  return { headers, signature };
+  return { ...anchors, signature };
 };
 
 const normalizeJPrefixAttestation = (state: EntityState, raw: JPrefixAttestation): JPrefixAttestation => {
@@ -317,7 +308,7 @@ const normalizeJPrefixAttestation = (state: EntityState, raw: JPrefixAttestation
   const validatorId = normalizeText(raw.validatorId);
   if (!validatorId) throw new Error('J_PREFIX_VALIDATOR_MISSING');
   const claim = normalizeClaim(state, raw);
-  const { headers, signature } = normalizeAttestationClaimEvidence(raw, claim, state.config.validators);
+  const { signature, ...anchors } = normalizeAttestationClaimEvidence(raw, claim, state.config.validators);
   return {
     version: 1,
     entityId,
@@ -325,7 +316,7 @@ const normalizeJPrefixAttestation = (state: EntityState, raw: JPrefixAttestation
     parentFrameHash,
     validatorId,
     ...claim,
-    headers,
+    ...anchors,
     signature,
   };
 };
@@ -404,7 +395,7 @@ export const verifyOutOfRoundJPrefixAttestation = (
     throw new Error(`J_PREFIX_OUT_OF_ROUND_AUTHORITY_MISSING:${validatorId}`);
   }
   const claim = normalizeClaimEnvelope(getJEventJurisdictionRef(state.config.jurisdiction), raw);
-  const { headers, signature } = normalizeAttestationClaimEvidence(
+  const { signature, ...anchors } = normalizeAttestationClaimEvidence(
     raw,
     claim,
     authority?.validators ?? [validatorId],
@@ -416,7 +407,7 @@ export const verifyOutOfRoundJPrefixAttestation = (
     parentFrameHash,
     validatorId,
     ...claim,
-    headers,
+    ...anchors,
     signature,
   };
   const { signature: _signature, ...unsigned } = attestation;
@@ -460,7 +451,8 @@ export const buildLocalJPrefixAttestation = (
     parentFrameHash: normalizeText(currentParentFrameHash(replica.state)),
     validatorId: normalizeText(replica.signerId),
     ...claim,
-    headers: buildValidatorJPrefixHeaders(replica.state, history, claim.scannedThroughHeight),
+    ...(replica.state.config.validators.length > 1
+      ? prefixAnchors(claim, (_, height) => history.blockHashes.get(height)) : {}),
   };
   requireBoardSignerShares(replica.state.config, unsigned.validatorId);
   return { ...unsigned, signature: signAccountFrame(env, unsigned.validatorId, hashJPrefixAttestation(unsigned)) };
@@ -522,7 +514,7 @@ const clipAttestation = (
     throw new Error(`J_PREFIX_CLIP_HEIGHT_INVALID:${scannedThroughHeight}`);
   }
   if (scannedThroughHeight === attestation.baseHeight) return buildCertifiedBaseClaim(state);
-  const tip = attestation.headers[scannedThroughHeight - attestation.baseHeight - 1];
+  const tip = [...signedJAnchors(attestation)].find(anchor => anchor.jHeight === scannedThroughHeight);
   if (!tip || tip.jHeight !== scannedThroughHeight) {
     throw new Error(`J_PREFIX_CLIP_HEADER_MISSING:${scannedThroughHeight}`);
   }
@@ -596,6 +588,7 @@ const highestQuorumReachableTip = (
 type PrefixClip = {
   signerId: string;
   attestation: JPrefixAttestation;
+  anchors: Map<number, string>;
   /** prefixDigests[n] commits to the first n event blocks. */
   prefixDigests: string[];
   /** Blocks at or below the current scan height; heights only descend. */
@@ -610,17 +603,17 @@ const blockPrefixDigests = (blocks: readonly JurisdictionEventBlock[]): string[]
   return digests;
 };
 
-const clipKeyAt = (clip: PrefixClip, height: number): string => {
+const clipKeyAt = (clip: PrefixClip, height: number): string | null => {
   const { attestation } = clip;
   if (height === attestation.baseHeight) return 'base';
-  const tip = attestation.headers[height - attestation.baseHeight - 1];
-  if (!tip || tip.jHeight !== height) throw new Error(`J_PREFIX_CLIP_HEADER_MISSING:${height}`);
+  const hash = clip.anchors.get(height);
+  if (!hash) return null;
   let last = attestation.blocks[clip.blockCount - 1];
   while (last && last.blockNumber > height) {
     clip.blockCount -= 1;
     last = attestation.blocks[clip.blockCount - 1];
   }
-  return `${tip.jBlockHash}:${clip.prefixDigests[clip.blockCount]}`;
+  return `${hash}:${clip.prefixDigests[clip.blockCount]}`;
 };
 
 export const selectHighestWeightedCommonJPrefix = (
@@ -650,14 +643,19 @@ export const selectHighestWeightedCommonJPrefix = (
   const clips = Array.from(normalized, ([signerId, attestation]): PrefixClip => ({
     signerId,
     attestation,
+    anchors: new Map(Array.from(signedJAnchors(attestation), anchor => [anchor.jHeight, anchor.jBlockHash])),
     prefixDigests: blockPrefixDigests(attestation.blocks),
     blockCount: attestation.blocks.length,
   }));
-  for (let height = highestTip; height >= candidateFloor; height -= 1) {
+  const candidates = new Set([state.lastFinalizedJHeight]);
+  for (const clip of clips) for (const height of clip.anchors.keys()) candidates.add(height);
+  for (const height of [...candidates].sort((a, b) => b - a)) {
+    if (height > highestTip || height < candidateFloor) continue;
     const groups = new Map<string, { clip: PrefixClip; signerIds: string[] }>();
     for (const clip of clips) {
       if (clip.attestation.scannedThroughHeight < height) continue;
       const key = clipKeyAt(clip, height);
+      if (key === null) continue;
       const group = groups.get(key) ?? { clip, signerIds: [] };
       group.signerIds.push(clip.signerId);
       groups.set(key, group);
@@ -834,7 +832,7 @@ const localClaimAtHeight = (
   history: ValidatorJHistory | undefined,
   height: number,
 ): JPrefixClaim => {
-  if (!history || history.scannedThroughHeight < height) {
+  if (!history || getValidatorJContiguousThroughHeight(state, history) < height) {
     throw retryFailure(
       'J_PREFIX_LOCAL_HISTORY_BEHIND',
       `J_PREFIX_LOCAL_HISTORY_BEHIND:${history?.scannedThroughHeight ?? 0}:${height}`,
@@ -850,7 +848,18 @@ const assertJPrefixCertificateMatchesLocalHistory = (
   certificate: JPrefixCertificate,
 ): JPrefixCertificate => {
   const verified = verifyJPrefixCertificate(env, state, certificate);
-  const local = localClaimAtHeight(state, history, verified.selected.scannedThroughHeight);
+  // A non-voting replica may have crossed this empty height in a larger
+  // page. Only a verified quorum can supply a missing boundary. Never replace
+  // local evidence, infer coverage, or import another signer's events.
+  const height = verified.selected.scannedThroughHeight;
+  let evidence = history;
+  if (history && height > state.lastFinalizedJHeight && !history.blockHashes.has(height) &&
+      !history.eventBlocks.has(height) && getValidatorJContiguousThroughHeight(state, history) >= height) {
+    const blockHashes = new Map(history.blockHashes);
+    blockHashes.set(height, verified.selected.tipBlockHash);
+    evidence = { ...history, blockHashes };
+  }
+  const local = localClaimAtHeight(state, evidence, height);
   if (claimKey(local) !== claimKey(verified.selected)) {
     throw new Error(
       `J_PREFIX_LOCAL_PREFIX_MISMATCH:${verified.selected.scannedThroughHeight}` +

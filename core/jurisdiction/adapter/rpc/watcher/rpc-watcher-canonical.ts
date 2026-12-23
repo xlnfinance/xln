@@ -1,3 +1,4 @@
+import { signedJAnchors } from '../../../machine/history/j-prefix-anchors';
 import {
   getCertifiedBoardStackKey,
 } from '../../../machine/board-registry';
@@ -666,7 +667,7 @@ const groupTipReorgConflicts = async (
     const ownSignerId = String(replica.signerId || '').trim().toLowerCase();
     for (const attestation of replica.jPrefixRound?.attestations.values() ?? []) {
       if (String(attestation.validatorId || '').trim().toLowerCase() !== ownSignerId) continue;
-      for (const header of attestation.headers) {
+      for (const header of signedJAnchors(attestation)) {
         if (header.jHeight > replicaFinalizedHeight && header.jHeight < session.lastSyncedBlock && header.jBlockHash) {
           addObservedHash(hashesByHeight, header.jHeight, header.jBlockHash);
           allProbeHeights.add(header.jHeight);

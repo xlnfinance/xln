@@ -235,6 +235,7 @@ export type JurisdictionImportResult = {
   blockNumber: string;
   stateRoot: string | null;
   watcherConfirmationDepth: number;
+  watcherLogQuorum?: number;
   watcherReceiptCommitment?: 'tron-rpc-attested';
   tokenRegistry: import('../jurisdiction/adapter/types').JTokenInfo[];
   /** Signed reference rows of the stack, verified against `tokenRegistry`. */
@@ -311,6 +312,7 @@ export type RuntimeTx =
         jurisdictionRef: string;
         scannedThroughHeight: number;
         tipBlockHash: string;
+        coveredFrom?: number;
         headers?: import('../types/jurisdiction-events').ValidatorJBlockHeader[];
         blocks: import('../types/jurisdiction-events').ValidatorJEventBlock[];
       };

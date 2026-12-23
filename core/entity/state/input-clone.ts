@@ -27,10 +27,7 @@ const cloneJPrefixClaim = <T extends JPrefixClaim>(claim: T): T => ({
 });
 
 const cloneJPrefixAttestation = (attestation: JPrefixAttestation): JPrefixAttestation =>
-  ({
-    ...cloneJPrefixClaim(attestation),
-    headers: attestation.headers.map(header => ({ ...header })),
-  });
+  cloneJPrefixClaim(attestation);
 
 const cloneJPrefixCertificate = (certificate: JPrefixCertificate): JPrefixCertificate => ({
   ...certificate,
