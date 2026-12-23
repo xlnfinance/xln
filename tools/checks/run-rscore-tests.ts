@@ -48,7 +48,8 @@ const failures: Failure[] = [];
 let nextIndex = 0;
 
 const runLane = async (): Promise<void> => {
-  while (nextIndex < executables.length && failures.length === 0) {
+  // Report all failing targets in one run, independent of lane scheduling.
+  while (nextIndex < executables.length) {
     const executable = executables[nextIndex++];
     if (!executable) break;
     const startedAt = performance.now();

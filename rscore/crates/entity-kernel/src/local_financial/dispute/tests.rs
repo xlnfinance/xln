@@ -415,22 +415,28 @@ fn start_waits_for_cooldown_and_book_removals() {
     );
 
     // The book owner may have forgotten an order that is over: its answer is not awaited.
-    let route = |expires_at| {
-        let expiry = number(expires_at, "test").unwrap();
-        CanonicalValue::Object(vec![("expiresAt".into(), expiry)])
+    let route = |created_at| {
+        let created = number(created_at, "test").unwrap();
+        CanonicalValue::Object(vec![("createdAt".into(), created)])
     };
+    let mut case = Case::new(1_000);
+    let end = crate::cross_j::route_end(&route(1_000)).expect("first route end");
     case.state.cross_jurisdiction_swaps = Some(
         crate::EntityCanonicalCollection::from_entries([
             ("offer-1".into(), route(1_000)),
-            ("offer-2".into(), route(1_001)),
+            ("offer-2".into(), route(2_000)),
         ])
         .expect("routes"),
     );
     let preparation = CanonicalValue::Object(pending(1_000, &["offer-1", "offer-2"]));
-    assert_eq!(
-        readiness_issues(&case.state, Some(&preparation)).expect("issues"),
-        ["orderbookRemovals:1"]
-    );
+    for (now, left) in [(end - 1, 2), (end, 1), (end + 1_000, 0)] {
+        case.state.timestamp = now;
+        let expected = (left > 0).then(|| format!("orderbookRemovals:{left}"));
+        assert_eq!(
+            readiness_issues(&case.state, Some(&preparation)).expect("issues"),
+            expected.into_iter().collect::<Vec<_>>()
+        );
+    }
 
     // A removal ACK drafts the start by itself once it was the last one.
     for (ids, expected) in [

@@ -814,15 +814,18 @@ mod prepared_context_wire_tests {
 
     #[test]
     fn entity_bootstrap_requires_all_credit_slots_and_checks_their_types() {
-        let obsolete = tuple(vec![AbiValue::Nil; 30]);
-        assert!(matches!(
-            decode_entity_snapshot(&obsolete),
-            Err(ProcessError::Arity {
-                expected: 33,
-                actual: 30,
-                ..
-            })
-        ));
+        // Credit policies, quote times and observed books occupy slots 29..32.
+        for length in 29..32 {
+            let truncated = tuple(vec![AbiValue::Nil; length]);
+            assert!(matches!(
+                decode_entity_snapshot(&truncated),
+                Err(ProcessError::Arity {
+                    expected: 32,
+                    actual,
+                    ..
+                }) if actual == length
+            ));
+        }
         let absent = AbiValue::Nil;
         let orders = tuple(vec![
             AbiValue::Integer(8),
