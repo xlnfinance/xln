@@ -3116,6 +3116,7 @@ fn apply_runtime_inner(
         replica.limits,
         &entity_heights,
         input.frame.clone(),
+        derive_internal_wakes,
     )?;
     let selected_context = selected
         .as_ref()

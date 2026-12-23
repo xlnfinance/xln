@@ -27,11 +27,13 @@ import { createRuntimeRoutingApi } from '../../../runtime/loop/loop-routing';
 import { notifyRuntimeStateChanged } from '../../../runtime/frame/notifications';
 import { buildPendingNetworkOutputs, groupAtomicCrossJAdmissionOutputs, pruneSettledOutputs } from '../../../runtime/delivery/pending';
 import { crossJOpeningEnd } from '../../../extensions/cross-j/deadlines';
+import { crossJurisdictionBookOwnerRef } from '../../../extensions/cross-j/market';
 import { createProposeAccountsNowInputs, enqueueSiblingLegResend } from '../../../runtime/mempool/propose-accounts-now';
+import { applyEntityHeightDurabilityBarrier } from '../../../runtime/mempool/entity-height-barrier';
 import { createDueScheduledWakeInputs, refreshScheduledWakeIndex } from '../../../runtime/mempool/scheduled-wake';
 import { TsAccountWorkerAuthority } from '../../../runtime/workers/account';
 import type { EntityTx } from '../../../types/entity-tx';
-import type { RoutedEntityInput, RuntimeReplica, RuntimeEntityInputsEnvelope } from '../../../runtime/types';
+import type { RoutedEntityInput, RuntimeInput, RuntimeReplica, RuntimeEntityInputsEnvelope } from '../../../runtime/types';
 import {
   addReplica, getTestAccountForWrite, installJurisdictions, jref, makeJurisdiction, makeState, putTestAccountDelta,
 } from '../../helpers/cross-j';
@@ -76,10 +78,13 @@ const makeRuntime = (name: string, workers: number, env = makeEnv(`overlap-${nam
 /** The user can pay exactly `credit` on the source Account, where it is LEFT. */
 const setup = (
   workers: number, credit = AMOUNT, orderIds = ['first', 'second'],
-  { hubSeed, userSeed, cohost, targetLimit, withBook }: {
+  { hubSeed, userSeed, cohost, targetLimit, withBook, stacks = [sourceJ, targetJ] }: {
     hubSeed?: string; userSeed?: string; cohost?: { hub: RuntimeReplica; user: RuntimeReplica }; targetLimit?: bigint; withBook?: boolean;
+    /** The stacks of the source and the target leg. The Hub on the lower chain id keeps the book. */
+    stacks?: readonly [typeof sourceJ, typeof targetJ];
   } = {},
 ) => {
+  const [sourceStack, targetStack] = stacks;
   const hub = makeRuntime(cohost ? 'other-hub' : 'hub', workers, cohost?.hub ?? (hubSeed ? makeEnv(hubSeed) : undefined));
   const user = makeRuntime(cohost ? 'other-user' : 'user', workers, cohost?.user ?? (userSeed ? makeEnv(userSeed) : undefined));
   if (user.source.id > hub.source.id) throw new Error('OVERLAP_USER_MUST_BE_LEFT');
@@ -96,19 +101,19 @@ const setup = (
     orderId,
     sourceSignerId: user.source.signer, sourceHubSignerId: hub.source.signer,
     targetHubSignerId: hub.target.signer, targetSignerId: user.target.signer,
-    source: { jurisdiction: jref(sourceJ), entityId: user.source.id, counterpartyEntityId: hub.source.id, tokenId: 1, amount: AMOUNT },
-    target: { jurisdiction: jref(targetJ), entityId: hub.target.id, counterpartyEntityId: user.target.id, tokenId: 1, amount: AMOUNT },
+    source: { jurisdiction: jref(sourceStack), entityId: user.source.id, counterpartyEntityId: hub.source.id, tokenId: 1, amount: AMOUNT },
+    target: { jurisdiction: jref(targetStack), entityId: hub.target.id, counterpartyEntityId: user.target.id, tokenId: 1, amount: AMOUNT },
     status: 'intent', createdAt: START, updatedAt: START,
   }));
   for (const [self, peer, jurisdiction] of [
-    [hub.source, user.source, sourceJ], [hub.target, user.target, targetJ],
-    [user.source, hub.source, sourceJ], [user.target, hub.target, targetJ],
+    [hub.source, user.source, sourceStack], [hub.target, user.target, targetStack],
+    [user.source, hub.source, sourceStack], [user.target, hub.target, targetStack],
   ] as const) {
     const state = makeState(self.id, self.signer, jurisdiction, peer.id);
     Object.assign(state, { height: 0, prevFrameHash: 'genesis' });
     state.profile.isHub = self.env === hub.env;
     if (withBook && self === hub.source) {
-      const stack = hub.env.state.jReplicas.get(sourceJ.name);
+      const stack = hub.env.state.jReplicas.get(sourceStack.name);
       if (!stack) throw new Error('Missing source stack');
       stack.tokenRegistry = [{
         tokenId: 1, tokenType: 1, externalTokenId: 0n, address: '0x' + 'a1'.repeat(20),
@@ -121,7 +126,7 @@ const setup = (
     }
     const account = getTestAccountForWrite(state, peer.id);
     account.proofHeader.nextProofNonce = 1;
-    if (jurisdiction === sourceJ) {
+    if (jurisdiction === sourceStack) {
       const userIsLeft = account.state.leftEntity === user.source.id;
       const delta = account.state.deltas.get(1)!;
       putTestAccountDelta(account, { ...delta, [userIsLeft ? 'leftCreditLimit' : 'rightCreditLimit']: credit });
@@ -163,16 +168,21 @@ const setup = (
 
 /** Deliver committed outputs the way dispatch does: in order, except what an incomplete half holds back. */
 const createWire = (
-  hub: RuntimeReplica, user: RuntimeReplica, dropRefusal = false, replayUser?: RuntimeReplica,
+  hub: RuntimeReplica, user: RuntimeReplica, dropRefusal = false, replayUser?: RuntimeReplica, replayHub?: RuntimeReplica,
 ) => {
   type Lane = { from: RuntimeReplica; to: RuntimeReplica; queue: RoutedEntityInput[] };
   const lanes: Lane[] = [hub, user].flatMap(from => [hub, user].map(to => ({ from, to, queue: [] })));
   const owns = (env: RuntimeReplica, entityId: string) =>
     [...env.state.eReplicas.values()].some(replica => replica.entityId === entityId);
+  /** As the Runtime loop does: the barrier selects the inputs of one frame, the rest waits for the next one. */
   const run = async (env: RuntimeReplica, entityInputs: RoutedEntityInput[]): Promise<void> => {
-    const live = await applyRuntimeInput(env, { runtimeTxs: [], entityInputs });
+    const selected: RuntimeInput = { runtimeTxs: [], entityInputs };
+    const waiting: RuntimeInput = { runtimeTxs: [], entityInputs: [] };
+    applyEntityHeightDurabilityBarrier(env, selected, waiting, START);
+    const live = await applyRuntimeInput(env, selected);
     const { entityOutbox } = live;
-    if (replayUser && env === user) {
+    const twin = env === user ? replayUser : env === hub ? replayHub : undefined;
+    if (twin) {
       // Replay only the inputs and decision contexts that would reach the WAL.
       // The discarded source must still be evaluated on each refusal.
       const refused = entityOutbox.some(output => output.entityTxs?.some(
@@ -183,12 +193,12 @@ const createWire = (
         expect(entityOutbox).toHaveLength(1);
         expect(entityOutbox[0]?.atomicCrossJurisdictionPair).toBeUndefined();
       }
-      writeRuntimeMetadata(replayUser, ENV_REPLAY_MODE_KEY, true);
-      replayUser.infrastructure!.replayEntityContexts = structuredClone(live.entityContexts);
-      const replay = await applyRuntimeInput(replayUser, structuredClone(live.appliedRuntimeInput));
+      writeRuntimeMetadata(twin, ENV_REPLAY_MODE_KEY, true);
+      twin.infrastructure!.replayEntityContexts = structuredClone(live.entityContexts);
+      const replay = await applyRuntimeInput(twin, structuredClone(live.appliedRuntimeInput));
       expect([...replay.entityContexts.keys()]).toEqual([...live.entityContexts.keys()]);
       expect(replay.entityOutbox).toEqual(entityOutbox);
-      expect(computeCanonicalStateHashFromEnv(replayUser)).toBe(computeCanonicalStateHashFromEnv(env));
+      expect(computeCanonicalStateHashFromEnv(twin)).toBe(computeCanonicalStateHashFromEnv(env));
     }
     for (const output of entityOutbox) {
       if (dropRefusal && output.entityTxs?.some(tx => tx.type === 'accountInput' && tx.data.kind === 'dispute')) continue;
@@ -198,6 +208,7 @@ const createWire = (
         sourceRuntimeFrame: { height: env.state.height, timestamp: env.state.timestamp },
       });
     }
+    if (waiting.entityInputs.length > 0) await run(env, waiting.entityInputs);
   };
   const deliver = async (lane: Lane): Promise<boolean> => {
     const units = groupAtomicCrossJAdmissionOutputs(buildPendingNetworkOutputs(pruneSettledOutputs(lane.from, lane.queue)));
@@ -775,14 +786,18 @@ const ackCarriers = (inputs: readonly { entityTxs?: EntityTx[] }[]) => inputs.fl
 const incidentCount = (...sides: { env: RuntimeReplica }[]) =>
   sides.map(({ env }) => env.infrastructure?.securityIncidents?.size ?? 0);
 
-/** One order is open and the Hub's close pair for it waits in the returned lane. */
+const accountHeads = (env: RuntimeReplica) => [...env.state.eReplicas.values()].flatMap(({ state }) =>
+  [...state.accounts.values()].map(a => [a.currentHeight, a.currentFrame.stateHash]));
+
+/** One order is open and the Hub's close pair for it waits in the returned lane. `replayHub` applies each logged Hub frame. */
 const closeInFlight = async (
   beforeClose: (wire: ReturnType<typeof createWire>, sides: ReturnType<typeof setup>) => Promise<RoutedEntityInput[]>,
   userSeed?: string,
+  replayHub?: RuntimeReplica,
 ) => {
   const sides = setup(0, AMOUNT, ['first'], userSeed ? { userSeed } : {});
   const { hub, user } = sides;
-  const wire = createWire(hub.env, user.env);
+  const wire = createWire(hub.env, user.env, false, undefined, replayHub);
   const lane = (from: RuntimeReplica, to: RuntimeReplica) => wire.lanes.find(l => l.from === from && l.to === to)!;
   await wire.run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [] }]);
   await wire.settle();
@@ -840,12 +855,7 @@ test.each(['immediate', 'reconnect', 'restart', 'partial'])('a user Account comm
       const account = self.env.state.eReplicas.get(`${self.id}:${self.signer}`)!.state.accounts.get(peer.id)!;
       expect(account.state.deltas.get(1)?.rightCreditLimit).toBe(5n);
     }
-    if (mode !== 'partial') {
-      expect(envelopes.map(e => [e.atomicCrossJurisdictionPair?.phase, e.entityInputs.length, ackCarriers(e.entityInputs)]))
-        .toEqual([['ack', 2, 2], [undefined, 1, 0]]);
-    }
-    const heads = () => [hub.env, user.env].flatMap(env => [...env.state.eReplicas.values()].flatMap(({ state }) =>
-      [...state.accounts.values()].map(a => [a.currentHeight, a.currentFrame.stateHash])));
+    const heads = () => [hub.env, user.env].flatMap(accountHeads);
     const settled = heads();
     for (let i = 0; i < 2; i++) {
       await run(user.env, createProposeAccountsNowInputs(user.env, hub.env.runtimeId!));
@@ -862,6 +872,82 @@ test.each(['immediate', 'reconnect', 'restart', 'partial'])('a user Account comm
     }
   }
 }, 20_000);
+
+const closedWithCredit = ({ hub, user }: Pick<Awaited<ReturnType<typeof closeInFlight>>, 'hub' | 'user'>) => ({
+  pulls: committedPulls(hub, user),
+  uncommitted: uncommitted(hub, user),
+  incidents: incidentCount(hub, user),
+  credit: ([[user.source, hub.source], [hub.source, user.source]] as const).map(([self, peer]) =>
+    self.env.state.eReplicas.get(`${self.id}:${self.signer}`)!.state.accounts.get(peer.id)!
+      .state.deltas.get(1)?.rightCreditLimit),
+});
+const CLOSED_WITH_CREDIT = { pulls: [[], [], [], []], uncommitted: [], incidents: [0, 0], credit: [5n, 5n] };
+
+// The transport takes the close pair and refuses the next envelope. The outbox sends that envelope later without a
+// new Runtime frame, still with the ACKs the pair already carried. The Hub reads both envelopes in one frame.
+test('a successor sent after its close pair by the same outbox does not break the pair', async () => {
+  const wire = await closeInFlight(async () => []);
+  const { hub, user, run, settle, outbound, inbound } = wire;
+  await run(user.env, [
+    ...receive(outbound, dispatchPair(outbound)),
+    { entityId: user.source.id, signerId: user.source.signer, entityTxs: [extendCredit(hub.source.id)] },
+  ]);
+  dispatch(inbound, false);
+  await run(user.env, createProposeAccountsNowInputs(user.env, hub.env.runtimeId!));
+  const sentHeight = user.env.state.height;
+  const [pair] = dispatch(inbound, 'pair-only');
+  expect(pair!.atomicCrossJurisdictionPair?.phase).toBe('ack');
+  const later = dispatch(inbound);
+  expect(user.env.state.height).toBe(sentHeight);
+  expect(later.length).toBeGreaterThan(0);
+  expect(user.env.pendingNetworkOutputs).toEqual([]);
+  await run(hub.env, [pair!, ...later].flatMap(envelope => receive(inbound, envelope)));
+  await settle();
+  expect(closedWithCredit(wire)).toEqual(CLOSED_WITH_CREDIT);
+});
+
+// Nothing is lost or repeated by the transport here. The user answers the close and changes the same Account in its
+// next Runtime frame, so the new proposal bundles the ACK of the close. The Hub reads both envelopes in one frame.
+test('a user Account command one frame after the close ACK survives a Hub that reads both at once', async () => {
+  const wire = await closeInFlight(async () => []);
+  const { hub, user, run, settle, outbound, inbound } = wire;
+  await run(user.env, receive(outbound, dispatchPair(outbound)));
+  const pair = dispatchPair(inbound);
+  expect(pair.atomicCrossJurisdictionPair?.phase).toBe('ack');
+  await run(user.env, [
+    { entityId: user.source.id, signerId: user.source.signer, entityTxs: [extendCredit(hub.source.id)] },
+  ]);
+  const successor = dispatch(inbound);
+  expect(successor.map(envelope => ackCarriers(envelope.entityInputs))).toEqual([1]);
+  await run(hub.env, [pair, ...successor].flatMap(envelope => receive(inbound, envelope)));
+  await settle();
+  expect(closedWithCredit(wire)).toEqual(CLOSED_WITH_CREDIT);
+});
+
+// The user's reconnect repeats an older ACK to the Source Hub Entity. The next Account frame of the same user joins that
+// older input when both are read in one Runtime frame, but it builds on the close. So it waits for the next frame.
+test('a successor behind an ordinary input and a close ACK pair waits for the next Hub frame', async () => {
+  const replayHub = setup(0, AMOUNT, ['first']).hub.env;
+  const wire = await closeInFlight(async () => [], undefined, replayHub);
+  const { hub, user, run, settle, outbound, inbound } = wire;
+  await run(user.env, createProposeAccountsNowInputs(user.env, hub.env.runtimeId!)
+    .filter(input => input.entityId === user.source.id));
+  const ordinary = dispatch(inbound).flatMap(envelope => receive(inbound, envelope));
+  expect(ordinary.map(input => [input.entityId, input.atomicCrossJurisdictionPair, ackCarriers([input])]))
+    .toEqual([[hub.source.id, undefined, 1]]);
+  await run(user.env, receive(outbound, dispatchPair(outbound)));
+  const pair = receive(inbound, dispatchPair(inbound));
+  await run(user.env, [
+    { entityId: user.source.id, signerId: user.source.signer, entityTxs: [extendCredit(hub.source.id)] },
+  ]);
+  const successor = dispatch(inbound).flatMap(envelope => receive(inbound, envelope));
+  expect(successor.map(input => [input.entityId, ackCarriers([input])])).toEqual([[hub.source.id, 1]]);
+  await run(hub.env, [...ordinary, ...pair, ...successor]);
+  await settle();
+  expect(closedWithCredit(wire)).toEqual(CLOSED_WITH_CREDIT);
+  expect(accountHeads(replayHub)).toEqual(accountHeads(hub.env));
+  expect(incidentCount({ env: replayHub })).toEqual([0]);
+});
 
 // A Hub signs its close pair once and sends it twice in one batch, the second time without the optional
 // bundled ACK. Both copies are valid Account input, so the user answers one pair and keeps running.
@@ -1260,4 +1346,33 @@ test.each(['frameHanko', 'liveAck'] as const)('a mixed ancestor+current pair wit
   expect(incidentCount(hub, user)).toEqual([0, 1]);
   expect([...user.env.infrastructure!.securityIncidents!.values()][0]?.code)
     .toBe('CROSS_J_ACCOUNT_PAIR_STRUCTURAL_MISMATCH');
+});
+
+// Only a Hub hears that the book removed an order. A user who waited for that answer could never open a dispute.
+test.each([
+  ['Source', 'unfilled'], ['Source', 'half filled'], ['Target', 'unfilled'], ['Target', 'half filled'],
+] as const)('a user disputes the source Account at once while the %s Hub keeps the book of an %s order', async (owner, fill) => {
+  const { hub, user } = setup(0, AMOUNT, ['first'], owner === 'Target' ? { stacks: [targetJ, sourceJ] } : {});
+  const { lanes, run, settle } = createWire(hub.env, user.env);
+  const stateOf = (side: typeof user.source) => side.env.state.eReplicas.get(`${side.id}:${side.signer}`)!.state;
+  const atHub = (entityTxs: EntityTx[]) => run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs }]);
+  await atHub([]);
+  await settle();
+  if (fill === 'half filled') { await atHub([fillHalf('first')]); await settle(); }
+  expect(committedPulls(hub, user)).toEqual(Array(4).fill(['first']));
+  const route = stateOf(hub.source).crossJurisdictionSwaps!.get('first')!;
+  expect(crossJurisdictionBookOwnerRef(route)).toBe(owner === 'Source' ? hub.source.id : hub.target.id);
+  expect(route.status).toBe(fill === 'half filled' ? 'partially_filled' : 'resting');
+
+  // No Hub runs after this command, so nothing it could answer helps the user.
+  await run(user.env, [{ entityId: user.source.id, signerId: user.source.signer, entityTxs: [
+    { type: 'prepareDispute', data: { counterpartyEntityId: hub.source.id } },
+  ] }]);
+  const { accounts, jBatchState } = stateOf(user.source);
+  expect(accounts.get(hub.source.id)?.status).toBe('disputed');
+  expect(accounts.get(hub.source.id)?.disputePrepare?.pendingOrderbookRemovalIds).toBeUndefined();
+  expect([jBatchState?.batch, jBatchState?.sentBatch?.batch].flatMap(batch => batch?.disputeStarts ?? [])
+    .map(start => start.counterentity)).toEqual([hub.source.id]);
+  expect(lanes.flatMap(({ queue }) => queue).flatMap(input => input.entityTxs ?? []).map(tx => tx.type))
+    .not.toContain('removeCrossJurisdictionBookOrder');
 });

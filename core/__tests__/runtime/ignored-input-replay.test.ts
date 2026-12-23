@@ -1,0 +1,188 @@
+import { expect, test } from 'bun:test';
+
+import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../account/crypto';
+import { applyCertifiedEntityHeadPlan, buildCertifiedEntityHeadPlan } from '../../entity/consensus/certified-head-plan';
+import { buildEntityBftVoteBody } from '../../entity/consensus/leader/bft-votes';
+import { generateLazyEntityId } from '../../entity/factory';
+import { computeCanonicalStateHashFromEnv } from '../../node/storage/canonical-hash';
+import { applyRuntimeInput, createEmptyEnv } from '../../runtime';
+import { signRuntimeEntityInputsEnvelope } from '../../runtime/admit/entity-input-envelope-auth';
+import { validateInboundP2PEntityInputsEnvelope } from '../../runtime/delivery/topology/entity-routing';
+import { notifyRuntimeStateChanged } from '../../runtime/frame/notifications';
+import { assertWireEntityInput, validateDeliverableEntityInput } from '../../runtime/delivery/topology/routing-validation';
+import { createRuntimeRoutingApi } from '../../runtime/loop/loop-routing';
+import { applyEntityHeightDurabilityBarrier } from '../../runtime/mempool/entity-height-barrier';
+import { ENV_REPLAY_MODE_KEY, writeRuntimeMetadata } from '../../runtime/replica/environment';
+import type { DeliverableEntityInput, RuntimeInput, RuntimeReplica } from '../../runtime/types';
+import { addReplica, installJurisdictions, makeAccount, makeJurisdiction, makeState } from '../helpers/cross-j';
+
+const START = 10_000;
+const chain = makeJurisdiction('Source', 1, '11', '12');
+const domain = { chainId: chain.chainId!, depositoryAddress: chain.depositoryAddress! };
+const routing = createRuntimeRoutingApi({ notifyEnvChange: notifyRuntimeStateChanged });
+
+type Party = Readonly<{ id: string; signer: string; slot: string }>;
+const party = (slot: string): Party => {
+  const signer = deriveSignerAddressSync('ignored-vote-replay', slot);
+  return { id: generateLazyEntityId([signer], 1n).toLowerCase(), signer, slot };
+};
+const hub = party('hub');
+const [b1, b2, c1] = [party('b1'), party('b2'), party('c1')];
+
+/** One Runtime with its own single-signer Entities, each with an Account to every named peer. */
+const makeRuntime = (seed: string, owned: readonly Party[], peers: readonly Party[]): RuntimeReplica => {
+  const env = createEmptyEnv(seed);
+  env.scenarioMode = true;
+  env.quietRuntimeLogs = true;
+  env.state.timestamp = START;
+  installJurisdictions(env, chain);
+  for (const replica of env.state.jReplicas.values()) {
+    Object.assign(replica, {
+      blockNumber: 0n, stateRoot: null, mempool: [], blockDelayMs: 0, lastBlockTimestamp: 0, position: { x: 0, y: 0, z: 0 },
+    });
+  }
+  for (const self of owned) {
+    registerSignerKey(env, self.signer, deriveSignerKeySync('ignored-vote-replay', self.slot));
+    const state = makeState(self.id, self.signer, chain);
+    for (const peer of peers) {
+      const account = makeAccount(self.id, peer.id, domain);
+      account.proofHeader.nextProofNonce = 1;
+      state.accounts.set(peer.id, account);
+    }
+    addReplica(env, state, self.signer);
+  }
+  applyCertifiedEntityHeadPlan(env, buildCertifiedEntityHeadPlan(env));
+  return env;
+};
+
+const learnRoutes = (env: RuntimeReplica, runtimeId: string, peers: readonly Party[]): void => {
+  const routes = env.infrastructure!.verifiedProfileRoutes ??= new Map();
+  for (const peer of peers) {
+    routes.set(peer.id, { runtimeId, runtimeSignerId: peer.signer, runtimeEncPubKey: '', lastUpdated: START });
+  }
+};
+
+const hubState = (env: RuntimeReplica) => env.state.eReplicas.get(`${hub.id}:${hub.signer}`)!.state;
+
+/**
+ * A frame of the Hub reads [B1, C1, ...ignored, B2]. C sends the ignored inputs, and the Hub accepts none of them.
+ * Recovery must still rebuild the Entity frame that the Hub signed, whatever a stranger put between two inputs of B.
+ */
+const replayAround = async (ignored: (runtimeId: string) => DeliverableEntityInput[]): Promise<void> => {
+  const makeHub = () => makeRuntime('ignored-vote-replay-hub', [hub], [b1, b2, c1]);
+  const [live, twin] = [makeHub(), makeHub()];
+  const b = makeRuntime('ignored-vote-replay-b', [b1, b2], [hub]);
+  const c = makeRuntime('ignored-vote-replay-c', [c1], [hub]);
+  for (const env of [live, twin]) {
+    learnRoutes(env, b.runtimeId!, [b1, b2]);
+    learnRoutes(env, c.runtimeId!, [c1]);
+  }
+  for (const env of [b, c]) learnRoutes(env, live.runtimeId!, [hub]);
+
+  const propose = async (env: RuntimeReplica, from: Party): Promise<DeliverableEntityInput> => {
+    const { entityOutbox } = await applyRuntimeInput(env, {
+      runtimeTxs: [],
+      entityInputs: [{
+        entityId: from.id,
+        signerId: from.signer,
+        entityTxs: [{ type: 'extendCredit', data: { counterpartyEntityId: hub.id, tokenId: 1, amount: 5n } }],
+      }],
+    });
+    const toHub = entityOutbox.filter(output => output.entityTxs?.some(tx => tx.type === 'accountInput'));
+    expect(toHub.map(output => output.entityId)).toEqual([hub.id]);
+    return { ...structuredClone(toHub[0]!), signerId: hub.signer, runtimeId: live.runtimeId! };
+  };
+  const receive = (from: RuntimeReplica, entityInputs: DeliverableEntityInput[]) => {
+    // The shape checks of the network intake.
+    for (const input of entityInputs) assertWireEntityInput(validateDeliverableEntityInput(input), 'IGNORED_INPUT');
+    return validateInboundP2PEntityInputsEnvelope(
+      live,
+      from.runtimeId!,
+      signRuntimeEntityInputsEnvelope(from, live.runtimeId!, {
+        sourceRuntimeId: from.runtimeId!,
+        sourceRuntimeHeight: from.state.height,
+        sourceRuntimeTimestamp: from.state.timestamp,
+        entityInputs,
+      }),
+      routing.getRuntimeEntityRoutingDeps(),
+    );
+  };
+
+  const strangerInputs = ignored(live.runtimeId!);
+  const selected: RuntimeInput = {
+    runtimeTxs: [],
+    entityInputs: [
+      ...receive(b, [await propose(b, b1)]),
+      ...receive(c, [await propose(c, c1), ...strangerInputs]),
+      ...receive(b, [await propose(b, b2)]),
+    ],
+  };
+  expect(selected.entityInputs).toHaveLength(3 + strangerInputs.length);
+  // Production selection lets the whole sequence into one frame.
+  expect(applyEntityHeightDurabilityBarrier(live, selected, { runtimeTxs: [], entityInputs: [] }, START)).toBe(0);
+  writeRuntimeMetadata(twin, ENV_REPLAY_MODE_KEY, true);
+
+  // A refused input may end the frame. The rest then runs in the next one, as in the Runtime loop.
+  for (let input: RuntimeInput | null = selected; input;) {
+    const result = await applyRuntimeInput(live, input);
+    expect(result.appliedRuntimeInput.entityInputs.filter(row => row.bftMessage)).toEqual([]);
+    twin.infrastructure!.replayEntityContexts = structuredClone(result.entityContexts);
+    const replay = await applyRuntimeInput(twin, structuredClone(result.appliedRuntimeInput));
+    expect(hubState(twin).prevFrameHash).toBe(hubState(live).prevFrameHash);
+    expect(replay.entityOutbox).toEqual(result.entityOutbox);
+    expect(computeCanonicalStateHashFromEnv(twin)).toBe(computeCanonicalStateHashFromEnv(live));
+    input = result.deferredEntityInputs.length ? { runtimeTxs: [], entityInputs: [...result.deferredEntityInputs] } : null;
+  }
+  expect([b1, b2, c1].map(peer => hubState(live).accounts.get(peer.id)?.currentHeight)).toEqual([1, 1, 1]);
+};
+
+const frameHash = `0x${'ab'.repeat(32)}`;
+
+/** C signs its envelope but not the votes: they name an old height, so the Hub ignores them and the log keeps no row. */
+test.each([0, 2])('replay rebuilds the Hub frame around %i ignored votes of a stranger', voteCount =>
+  replayAround(runtimeId => Array.from({ length: voteCount }, (_, index): DeliverableEntityInput => ({
+    entityId: hub.id,
+    signerId: hub.signer,
+    runtimeId,
+    bftMessage: {
+      kind: 'vote',
+      vote: {
+        ...buildEntityBftVoteBody('prepare', hub.id, frameHash, 'genesis', 0, 0, frameHash),
+        voterId: c1.signer,
+        signature: `0x${String(index).repeat(130)}`,
+      },
+    },
+  }))));
+
+/** A Runtime output starts a new merge window. The Hub refuses this one after the merge, for the J vote that C attached. */
+test('replay rebuilds the Hub frame around a refused Runtime output of a stranger', () =>
+  replayAround(runtimeId => [{
+    entityId: hub.id,
+    signerId: hub.signer,
+    runtimeId,
+    entityTxs: [{
+      type: 'runtimeOutput',
+      data: {
+        protocol: 'cross-j',
+        sourceEntityId: c1.id,
+        sourceSignerId: c1.signer,
+        targetEntityId: hub.id,
+        entityTxs: [{ type: 'chat', data: { from: c1.signer, message: 'refused' } }],
+      },
+    }],
+    jPrefixAttestations: new Map([[c1.signer, {
+      version: 1,
+      entityId: c1.id,
+      targetEntityHeight: 2,
+      parentFrameHash: frameHash,
+      validatorId: c1.signer,
+      jurisdictionRef: 'stranger',
+      baseHeight: 0,
+      scannedThroughHeight: 0,
+      tipBlockHash: frameHash,
+      eventHistoryRoot: frameHash,
+      rangeHash: frameHash,
+      blocks: [],
+      signature: `0x${'11'.repeat(65)}`,
+    }]]),
+  }]));

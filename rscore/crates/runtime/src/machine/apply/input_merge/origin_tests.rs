@@ -119,7 +119,7 @@ fn failed_frame_selection_retains_runtime_txs_height_tail_and_queue_clock() {
         (BTreeMap::from([(key.clone(), 0)]), limits),
     ] {
         assert!(
-            crate::select_runtime_frame(&mut queue, limit, &heights, submitted.frame.clone())
+            crate::select_runtime_frame(&mut queue, limit, &heights, submitted.frame.clone(), true)
                 .is_err()
         );
         assert_eq!(queue.runtime_txs.front(), Some(&marker));

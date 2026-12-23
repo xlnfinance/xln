@@ -5,14 +5,18 @@ import { join } from 'node:path';
 import { hexlify, Wallet } from 'ethers';
 
 import { getSignerPrivateKey } from '../../../../account/crypto';
+import { applyEntityTx } from '../../../../entity/tx/apply';
 import type { JurisdictionConfig } from '../../../../entity/types';
 import {
   buildCrossJurisdictionPullReveal,
   buildPreparedCrossJurisdictionRoute,
+  cloneCrossJurisdictionRoute,
   deriveCrossJurisdictionPrivateSeed,
 } from '../../../../extensions/cross-j';
 import { crossJCarryAfter } from '../../../../extensions/cross-j/deadlines';
+import type { HashLadderRegistration } from '../../../../jurisdiction/machine/batch';
 import type { JInput } from '../../../../jurisdiction/machine/input';
+import { buildAccountProofBody } from '../../../../protocol/dispute/proof-builder';
 import { revealWitness } from '../../../../protocol/htlc/registry-slot';
 import { createEmptyEnv } from '../../../../runtime';
 import { attachLiveJAdapter, detachLiveJAdapter } from '../../../../runtime/j-submit/live-jadapters';
@@ -20,12 +24,15 @@ import { startJurisdictionWatchers, stopJurisdictionWatchersAndWait } from '../.
 import { carryDueReveals } from '../../../../runtime/registration/reveal-carrier';
 import type { RuntimeReplica } from '../../../../runtime/types';
 import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
+import type { EntityTx } from '../../../../types/entity-tx';
+import type { JurisdictionEvent } from '../../../../types/jurisdiction-events';
 import {
   chainTime, closeRevealChain, fund, paidRatio, registerReveal, startRevealChain, until, type RevealChain,
 } from '../../../fixtures/jurisdiction/reveal-chains';
 import {
-  addReplica, entity, getTestAccountForWrite, installJurisdictions, makeState, registerTestSigner,
+  addr, addReplica, entity, getTestAccountForWrite, installJurisdictions, makeState, putTestCrossPull, registerTestSigner, secret,
 } from '../../../helpers/cross-j';
+import { applyJEventRange } from '../../../helpers/j-history';
 
 /**
  * In a dispute a hub may raise its Source ratio as often as it likes for one day. These are the ways it could try to
@@ -150,6 +157,88 @@ describe('a Runtime carries the reveals of its own users to the second chain', (
     await carryDueReveals(user.env, user.due + 60_000);
     expect(await user.transactions()).toBe(1);
   }, 60_000);
+
+  // The digits of two witnesses of one ladder combine into a larger ratio, so the hub may disclose only one, ever. Here
+  // the order trades to its end after the hub has claimed, and every path that can claim again is tried.
+  test('a fill after the Source dispute started gives no second ratio, so both chains pay the first one', async () => {
+    const seed = 'one-ratio';
+    const user = await makeUser(seed);
+    const { route, ladder, revealOf, paid } = user.openSwap('swap');
+    // The hub is a Runtime of its own. It has the same seed because openSwap derives the ladder of the hub from it.
+    const env = createEmptyEnv(seed);
+    env.quietRuntimeLogs = true;
+    const now = env.state.timestamp = user.env.state.timestamp;
+    const signer = registerTestSigner(env, seed);
+    installJurisdictions(env, jurisdictionOf(source), jurisdictionOf(target));
+    let hub = makeState(entity('02'), signer, jurisdictionOf(source), entity('01'));
+    hub.timestamp = now;
+    hub.crossJurisdictionSwaps!.set(route.orderId, cloneCrossJurisdictionRoute(route));
+    addReplica(env, hub, signer);
+    const account = getTestAccountForWrite(hub, entity('01'));
+    const clock = { leftResponseSeconds: 86_400, rightResponseSeconds: 3_600 };
+    account.state.disputeConfig = clock;
+    putTestCrossPull(account, route);
+    const { proofBodyHash: proofbodyHash, proofBodyStruct } = buildAccountProofBody(account, addr('99'));
+
+    const published: HashLadderRegistration[] = [];
+    const apply = async (tx: EntityTx): Promise<void> => {
+      const result = await applyEntityTx(env, hub, tx);
+      expect(result.skippedError).toBeUndefined();
+      hub = result.newState;
+      for (const jTx of (result.jOutputs ?? []).flatMap(({ jTxs }) => jTxs)) {
+        if (jTx.type === 'batch') published.push(...jTx.data.batch.hashLadderRegistrations);
+      }
+    };
+    const observe = async (blockNumber: number, event: JurisdictionEvent): Promise<void> => {
+      ({ newState: hub } = await applyJEventRange(hub, {
+        from: signer, jurisdictionRef: source.stackId, event, observedAt: now,
+        blockNumber, blockHash: secret(`a${blockNumber}`), transactionHash: secret(`b${blockNumber}`),
+      }, env));
+    };
+    const fill = (fillSeq: number, sold: bigint, bought: bigint): EntityTx => ({ type: 'crossJurisdictionFillNotice', data: {
+      orderId: route.orderId, fillSeq, cumulativeExecutionSourceAmount: sold, cumulativeExecutionTargetAmount: bought,
+    } });
+    const ratio = (): number => hub.crossJurisdictionSwaps!.get(route.orderId)!.cumulativeFillRatio!;
+    const broadcast: EntityTx = { type: 'j_broadcast', data: {} };
+
+    await apply(fill(1, 400n, 500n));
+    const first = ratio();
+    expect(first).toBeGreaterThan(0);
+    await observe(2, { type: 'DisputeStarted', data: {
+      sender: entity('01'), counterentity: entity('02'), nonce: '1', proposerIsLeft: true,
+      proofbodyHash, initialProofbody: proofBodyStruct, watchSeed: account.state.watchSeed,
+      starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofCommitment: secret('00'),
+      disputeStartTimestamp: now / 1_000, disputeTimeout: now / 1_000 + 90_000, ...clock,
+    } });
+    await apply(broadcast);
+    expect(published).toHaveLength(1);
+
+    await apply(fill(2, 900n, 1_000n));
+    expect(ratio()).toBe(0xffff);
+    const lastRatio: EntityTx = { type: 'materializeCrossJurisdictionClear', data: {
+      orderId: route.orderId, proposerSignerId: signer, binary: revealOf(0xffff).binary,
+    } };
+    await apply(lastRatio);
+    expect(hub.jBatchState!.batch.hashLadderRegistrations).toEqual([]);
+
+    // The operator drops the batch, so the claim has to be made again: once by the close, once by an answer on chain.
+    for (const claimAgain of [
+      () => apply(lastRatio),
+      () => observe(3, { type: 'CounterDisputeRegistered', data: {
+        sender: entity('02'), counterentity: entity('01'), nonce: 2, proposerIsLeft: true,
+        proofbodyHash, counterProofbody: proofBodyStruct,
+      } }),
+    ]) {
+      await apply({ type: 'j_abort_sent_batch', data: { requeueToCurrent: false } });
+      await claimAgain();
+      await apply(broadcast);
+    }
+    expect(published.map(({ witness }) => witness)).toEqual(Array(3).fill(revealWitness(revealOf(first))));
+
+    for (const registration of published) await (await source.adapter.depository.registerHashLadderReveal(registration)).wait();
+    await carryDueReveals(user.env, user.due);
+    expect([await paidRatio(source, ladder), await paid()]).toEqual([first, first]);
+  });
 
   test('nothing has to be remembered: not after a restart, nor after a reorganization of the second chain', async () => {
     const user = await makeUser('restart');

@@ -307,4 +307,30 @@ describe('Entity durable-height barrier', () => {
     expect(certified.entityInputs).toEqual([p6]);
     expect(certifiedMempool.entityInputs).toEqual([p7]);
   });
+
+  test('work for the Accounts of an answered cross-market pair waits for the next frame, in order', () => {
+    const env = createEmptyEnv('entity-pair-barrier');
+    const [hub, other] = [entity('aa'), entity('bb')];
+    const hubSigner = signer('a1');
+    for (const id of [hub, other]) installLane(env, id, hubSigner, 0);
+    const [user, stranger] = [entity('c1'), entity('c2')];
+    const from = (entityId: string, senders: string[], runtime = runtimeId, paired = false): RoutedEntityInput => ({
+      entityId, signerId: hubSigner, from: runtime, sourceRuntimeFrame: { height: 1, timestamp: 1 },
+      entityTxs: senders.map(fromEntityId => ({ type: 'accountInput', data: { kind: 'ack', fromEntityId } } as never)),
+      ...(paired ? { atomicCrossJurisdictionPair: { phase: 'ack', pairKey: 'first' } as never } : {}),
+    });
+    const earlier = from(hub, [user]);
+    const pair = [from(other, [user], runtimeId, true), from(hub, [user], runtimeId, true)];
+    const successor = from(hub, [stranger, user]);
+    const behindSuccessor = from(hub, [stranger]);
+    const unrelated = from(other, [stranger]);
+    const otherRuntime = from(hub, [user], `0x${'dd'.repeat(20)}`);
+    const input: RuntimeInput = {
+      runtimeTxs: [], entityInputs: [earlier, ...pair, successor, behindSuccessor, unrelated, otherRuntime],
+    };
+    const mempool: RuntimeInput = { runtimeTxs: [], entityInputs: [] };
+    expect(applyEntityHeightDurabilityBarrier(env, input, mempool, 10)).toBe(2);
+    expect(input.entityInputs).toEqual([earlier, ...pair, unrelated, otherRuntime]);
+    expect(mempool.entityInputs).toEqual([successor, behindSuccessor]);
+  });
 });
