@@ -596,6 +596,7 @@ export const assertWatchtowerDepositoryAllowed = (
 };
 
 type WatchtowerRpcSender = {
+  call?: (tx: { to: string; data: string }) => Promise<string>;
   send?: (method: string, params: unknown[]) => Promise<unknown>;
 };
 
@@ -1338,6 +1339,39 @@ const getInFlightPaymentReveals = async (
   return result;
 };
 
+type DepositoryAddressGetter = 'clauseEvaluator' | 'entityRegistry';
+
+const readDepositoryAddress = async (
+  provider: WatchtowerSweepProvider | JsonRpcProvider,
+  depository: unknown,
+  to: string,
+  method: DepositoryAddressGetter,
+  rpcTimeoutMs: number,
+): Promise<string | null> => {
+  const contract = depository as Partial<Record<DepositoryAddressGetter, () => Promise<string>>>;
+  const label = method === 'clauseEvaluator' ? 'WATCHTOWER_CLAUSE_EVALUATOR_READ' : 'WATCHTOWER_ENTITY_REGISTRY_READ';
+  let address: string;
+  if (typeof contract[method] === 'function') {
+    address = await withWatchtowerRpcTimeout(contract[method](), label, rpcTimeoutMs);
+  } else {
+    const sender = provider as WatchtowerRpcSender;
+    // The generated overloads accept individual names. Both getters use the same address ABI.
+    const abi: ethers.Interface = DEPOSITORY_INTERFACE;
+    const tx = { to, data: abi.encodeFunctionData(method) };
+    let raw: unknown;
+    if (typeof sender.call === 'function') {
+      raw = await withWatchtowerRpcTimeout(sender.call(tx), label, rpcTimeoutMs);
+    } else if (method === 'clauseEvaluator' && typeof sender.send === 'function') {
+      raw = await withWatchtowerRpcTimeout(sender.send('eth_call', [tx, 'latest']), label, rpcTimeoutMs);
+    } else {
+      return null;
+    }
+    if (!isHexLike(raw) || raw === '0x') return null;
+    address = String(abi.decodeFunctionResult(method, raw)[0]);
+  }
+  return isHexLike(address, 42) && address !== ethers.ZeroAddress ? address.toLowerCase() : null;
+};
+
 const resolveClauseEvaluatorAddress = async (
   context: WatchtowerSweepContext,
   provider: WatchtowerSweepProvider | JsonRpcProvider,
@@ -1348,77 +1382,14 @@ const resolveClauseEvaluatorAddress = async (
   const cacheKey = `${chainId}:${depositoryAddress.toLowerCase()}`;
   const cached = context.clauseEvaluatorCache.get(cacheKey);
   if (cached) return cached;
-  const sender = provider as WatchtowerRpcSender & {
-    call?: (tx: { to: string; data: string }) => Promise<string>;
-  };
-  let resolved = '';
-  if (typeof depository.clauseEvaluator === 'function') {
-    const rawAddr = await withWatchtowerRpcTimeout(
-      depository.clauseEvaluator(),
-      'WATCHTOWER_CLAUSE_EVALUATOR_READ',
-      context.rpcTimeoutMs,
-    );
-    if (isHexLike(rawAddr, 42)) resolved = rawAddr.toLowerCase();
-  } else if (typeof sender.call === 'function') {
-    const raw = await withWatchtowerRpcTimeout(
-      sender.call({ to: depositoryAddress, data: DEPOSITORY_INTERFACE.encodeFunctionData('clauseEvaluator') }),
-      'WATCHTOWER_CLAUSE_EVALUATOR_READ',
-      context.rpcTimeoutMs,
-    );
-    if (isHexLike(raw) && raw !== '0x') {
-      resolved = String(DEPOSITORY_INTERFACE.decodeFunctionResult('clauseEvaluator', raw)[0]).toLowerCase();
-    }
-  } else if (typeof sender.send === 'function') {
-    const raw = await withWatchtowerRpcTimeout(
-      sender.send('eth_call', [{ to: depositoryAddress, data: DEPOSITORY_INTERFACE.encodeFunctionData('clauseEvaluator') }, 'latest']),
-      'WATCHTOWER_CLAUSE_EVALUATOR_READ',
-      context.rpcTimeoutMs,
-    );
-    if (typeof raw === 'string' && isHexLike(raw) && raw !== '0x') {
-      resolved = String(DEPOSITORY_INTERFACE.decodeFunctionResult('clauseEvaluator', raw)[0]).toLowerCase();
-    }
-  }
-  if (!resolved || resolved === ethers.ZeroAddress.toLowerCase()) {
-    throw new Error('WATCHTOWER_CLAUSE_EVALUATOR_UNREADABLE');
-  }
+  const resolved = await readDepositoryAddress(provider, depository, depositoryAddress, 'clauseEvaluator', context.rpcTimeoutMs);
+  if (!resolved) throw new Error('WATCHTOWER_CLAUSE_EVALUATOR_UNREADABLE');
   context.clauseEvaluatorCache.set(cacheKey, resolved);
   return resolved;
 };
 
-const resolveWatchtowerEntityRegistry = async (
-  provider: WatchtowerSweepProvider | JsonRpcProvider,
-  depository: unknown,
-  depositoryAddress: string,
-  rpcTimeoutMs: number,
-): Promise<string | null> => {
-  const sender = provider as WatchtowerRpcSender & {
-    call?: (tx: { to: string; data: string }) => Promise<string>;
-  };
-  let entityRegistryAddress = '';
-  const maybeDepository = depository as { entityRegistry?: () => Promise<string> };
-  if (typeof maybeDepository.entityRegistry === 'function') {
-    const rawAddr = await withWatchtowerRpcTimeout(
-      maybeDepository.entityRegistry(),
-      'WATCHTOWER_ENTITY_REGISTRY_READ',
-      rpcTimeoutMs,
-    );
-    if (isHexLike(rawAddr, 42)) entityRegistryAddress = rawAddr.toLowerCase();
-  } else if (typeof sender.call === 'function') {
-    const raw = await withWatchtowerRpcTimeout(
-      sender.call({ to: depositoryAddress, data: DEPOSITORY_INTERFACE.encodeFunctionData('entityRegistry') }),
-      'WATCHTOWER_ENTITY_REGISTRY_READ',
-      rpcTimeoutMs,
-    );
-    if (isHexLike(raw) && raw !== '0x') {
-      entityRegistryAddress = String(DEPOSITORY_INTERFACE.decodeFunctionResult('entityRegistry', raw)[0]).toLowerCase();
-    }
-  }
-  if (!entityRegistryAddress || entityRegistryAddress === ethers.ZeroAddress.toLowerCase()) return null;
-  return entityRegistryAddress;
-};
-
 const callEntityRegistryRead = async (
-  sender: WatchtowerRpcSender & { call?: (tx: { to: string; data: string }) => Promise<string> },
+  sender: WatchtowerRpcSender,
   entityRegistryAddress: string,
   callData: string,
   label: string,
@@ -1449,19 +1420,18 @@ const readWatchtowerMinSequence = async (
   watch: TowerLastResortWatchV1,
   rpcTimeoutMs: number,
 ): Promise<bigint> => {
-  const entityRegistryAddress = await resolveWatchtowerEntityRegistry(
+  const entityRegistryAddress = await readDepositoryAddress(
     provider,
     depository,
     watch.depositoryAddress,
+    'entityRegistry',
     rpcTimeoutMs,
   );
   // Any answer but a number stops this sweep of the appointment: taken for "not revoked" it would publish the
   // client's secrets after a revocation.
   const unreadable = () => new Error('WATCHTOWER_REVOCATION_UNREADABLE');
   if (!entityRegistryAddress) throw unreadable();
-  const sender = provider as WatchtowerRpcSender & {
-    call?: (tx: { to: string; data: string }) => Promise<string>;
-  };
+  const sender = provider as WatchtowerRpcSender;
   const rawGlobal = await callEntityRegistryRead(
     sender,
     entityRegistryAddress,
@@ -1676,16 +1646,15 @@ const processBoardExpiryDisputeStart = async (
     return 'skipped';
   }
 
-  const entityRegistryAddress = await resolveWatchtowerEntityRegistry(
+  const entityRegistryAddress = await readDepositoryAddress(
     provider,
     depository,
     depositoryAddress,
+    'entityRegistry',
     context.rpcTimeoutMs,
   );
   if (!entityRegistryAddress) return 'skipped';
-  const sender = provider as WatchtowerRpcSender & {
-    call?: (tx: { to: string; data: string }) => Promise<string>;
-  };
+  const sender = provider as WatchtowerRpcSender;
   const validUntilRaw = await callEntityRegistryRead(
     sender,
     entityRegistryAddress,
