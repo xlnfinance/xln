@@ -83,6 +83,8 @@ pub struct BoardActivatedEvent {
     pub previous_board_valid_until: BigInt,
     /// EntityRegistry boardEpochs[entityId] after this activation (always >= 1).
     pub board_epoch: BigInt,
+    /// ABI encoding of the activated board; `new_board_hash` is its Keccak hash.
+    pub encoded_board: Vec<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

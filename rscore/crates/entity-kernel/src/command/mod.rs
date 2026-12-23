@@ -14,6 +14,7 @@ use xln_rscore_protocol::CanonicalValue;
 use crate::LocalEntityTx;
 
 pub use authorization::{assert_signed_entity_command, current_entity_command_board_hash};
+pub(crate) use authorization::{board_hash, encode_board};
 pub use build::build_locally_authored_entity_command;
 pub use command_codec::decode_signed_entity_command;
 pub(crate) use command_codec::{assert_canonical_signature, decode_collective_action_txs};

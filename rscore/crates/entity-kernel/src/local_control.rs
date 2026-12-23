@@ -157,7 +157,8 @@ pub struct ControlBoardSupporterInput {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ControlBoardProposal {
     pub target_entity_id: [u8; 32],
-    pub new_board_hash: [u8; 32],
+    pub authority: crate::BoardProposalAuthority,
+    pub encoded_board: Vec<u8>,
     pub action_nonce: U256,
     pub supporter_votes: Vec<ControlBoardSupporterInput>,
 }
@@ -605,11 +606,16 @@ pub fn decode_local_entity_control_tx(
                         kind,
                         "targetEntityId",
                     )?,
-                    new_board_hash: fixed_hex(
-                        &string(entries, "newBoardHash", kind)?,
-                        kind,
-                        "newBoardHash",
-                    )?,
+                    authority: match optional_string(entries, "authority", kind)?.as_deref() {
+                        Some("board") => crate::BoardProposalAuthority::Board,
+                        None | Some("control") => crate::BoardProposalAuthority::Control,
+                        Some(_) => {
+                            return Err(invalid(kind, "CONTROL_BOARD_PROPOSAL_AUTHORITY_INVALID"));
+                        }
+                    },
+                    encoded_board: field(entries, "board")
+                        .and_then(encode_board_record)
+                        .ok_or_else(|| invalid(kind, "CONTROL_BOARD_PROPOSAL_BOARD_INVALID"))?,
                     action_nonce,
                     supporter_votes,
                 }),
@@ -1081,12 +1087,47 @@ fn apply_set_hub_config(
     Ok(())
 }
 
+/// `{threshold, validators, shares}` as EntityRegistry bytes.
+fn encode_board_record(board: &CanonicalValue) -> Option<Vec<u8>> {
+    let CanonicalValue::Object(entries) = board else {
+        return None;
+    };
+    let uint16 = |value: &CanonicalValue| match value {
+        CanonicalValue::BigInt(value) => u16::try_from(value).ok(),
+        _ => None,
+    };
+    let CanonicalValue::Array(validators) = field(entries, "validators")? else {
+        return None;
+    };
+    let CanonicalValue::Object(shares) = field(entries, "shares")? else {
+        return None;
+    };
+    if entries.len() != 3 {
+        return None;
+    }
+    crate::board_activation::encode_proposed_board(
+        uint16(field(entries, "threshold")?)?,
+        validators
+            .iter()
+            .map(|validator| match validator {
+                CanonicalValue::String(validator) => Some(validator.clone()),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()?,
+        shares
+            .iter()
+            .map(|(signer, share)| Some((signer.clone(), uint16(share)?)))
+            .collect::<Option<_>>()?,
+    )
+}
+
 fn control_board_proposal_hash(
     chain_id: U256,
     provider: [u8; 20],
     target_entity_id: [u8; 32],
     board_epoch: u64,
     new_board_hash: [u8; 32],
+    authority: crate::BoardProposalAuthority,
     action_nonce: U256,
 ) -> [u8; 32] {
     let domain: [u8; 32] = Keccak256::digest(b"XLN_ENTITY_PROVIDER_BOARD_PROPOSAL_V1").into();
@@ -1097,7 +1138,7 @@ fn control_board_proposal_hash(
         Token::FixedBytes(target_entity_id.to_vec()),
         Token::Uint(U256::from(board_epoch)),
         Token::FixedBytes(new_board_hash.to_vec()),
-        Token::Uint(U256::from(1_u8)),
+        Token::Uint(U256::from(authority as u8)),
         Token::Uint(action_nonce),
     ]))
     .into()
@@ -1120,6 +1161,19 @@ fn apply_control_board_proposal(
         "entityRegistryProposeControlBoard",
         "entityId",
     )?;
+    let by_board = tx.authority == crate::BoardProposalAuthority::Board;
+    if by_board && tx.target_entity_id != shareholder {
+        return Err(invalid(
+            "entityRegistryProposeControlBoard",
+            "CONTROL_BOARD_PROPOSAL_BOARD_TARGET_MISMATCH",
+        ));
+    }
+    if by_board && !tx.supporter_votes.is_empty() {
+        return Err(invalid(
+            "entityRegistryProposeControlBoard",
+            "CONTROL_BOARD_PROPOSAL_BOARD_SUPPORTERS_FORBIDDEN",
+        ));
+    }
     let target = registry.resolve(&tx.target_entity_id).ok_or_else(|| {
         invalid(
             "entityRegistryProposeControlBoard",
@@ -1138,12 +1192,14 @@ fn apply_control_board_proposal(
         "entityRegistryProposeControlBoard",
         "entityRegistryAddress",
     )?;
+    let new_board_hash = crate::command::board_hash(&tx.encoded_board);
     let proposal_hash = control_board_proposal_hash(
         chain_id,
         provider,
         tx.target_entity_id,
         target.board_epoch,
-        tx.new_board_hash,
+        new_board_hash,
+        tx.authority,
         tx.action_nonce,
     );
     let mut seen = std::collections::BTreeSet::new();
@@ -1194,11 +1250,18 @@ fn apply_control_board_proposal(
         ));
     }
     events.push(EntityFrameEvent::Status {
-        message: format!(
-            "🗳️ CONTROL vote {} → {}",
-            &state.entity_id[state.entity_id.len().saturating_sub(4)..],
-            &encode_hex_prefixed(&tx.target_entity_id)[62..]
-        ),
+        message: if by_board {
+            format!(
+                "🗳️ BOARD rotation → {}",
+                &encode_hex_prefixed(&new_board_hash)[..10]
+            )
+        } else {
+            format!(
+                "🗳️ CONTROL vote {} → {}",
+                &state.entity_id[state.entity_id.len().saturating_sub(4)..],
+                &encode_hex_prefixed(&tx.target_entity_id)[62..]
+            )
+        },
     });
     let jurisdiction_name = jurisdiction_text(authority, "name")?;
     Ok(LocalEntityControlResult {
@@ -1207,7 +1270,8 @@ fn apply_control_board_proposal(
             intent: crate::EntityRegistryGovernanceIntent::ProposeControlBoard {
                 shareholder_entity_id: shareholder,
                 target_entity_id: tx.target_entity_id,
-                new_board_hash: tx.new_board_hash,
+                authority: tx.authority,
+                encoded_board: tx.encoded_board,
                 target_board_epoch: target.board_epoch,
                 action_nonce: tx.action_nonce,
                 proposal_hash,
@@ -1220,7 +1284,8 @@ fn apply_control_board_proposal(
             hash: encode_hex_prefixed(&proposal_hash),
             kind: HashType::EntityRegistryAction,
             context: format!(
-                "controlBoard:{}:nonce:{}",
+                "{}:{}:nonce:{}",
+                if by_board { "board" } else { "controlBoard" },
                 &encode_hex_prefixed(&tx.target_entity_id)[62..],
                 tx.action_nonce
             ),

@@ -36,6 +36,9 @@ fn as_address(value: &Value) -> Option<Value> {
 fn as_bytes32(value: &Value) -> Option<Value> {
     normalize_bytes32(value).map(string_value)
 }
+fn as_hex_bytes(value: &Value) -> Option<Value> {
+    normalize_hex_bytes(value).map(string_value)
+}
 fn as_big(value: &Value) -> Option<Value> {
     normalize_big_numberish(value).map(string_value)
 }
@@ -390,6 +393,7 @@ pub(super) fn normalize_event_data(kind: &str, data: &Map<String, Value>) -> Opt
                     ("newBoardHash", as_bytes32),
                     ("previousBoardValidUntil", as_big),
                     ("boardEpoch", as_big),
+                    ("encodedBoard", as_hex_bytes),
                 ],
             )?;
             let until = decoded["previousBoardValidUntil"]
@@ -508,12 +512,8 @@ pub(super) fn normalize_event_data(kind: &str, data: &Map<String, Value>) -> Opt
                     ("nonce", as_big),
                     ("proofbodyHash", as_string),
                     ("watchSeed", as_bytes32),
-                    ("starterInitialArguments", |value| {
-                        normalize_hex_bytes(value).map(string_value)
-                    }),
-                    ("starterCounterArguments", |value| {
-                        normalize_hex_bytes(value).map(string_value)
-                    }),
+                    ("starterInitialArguments", as_hex_bytes),
+                    ("starterCounterArguments", as_hex_bytes),
                     ("starterCounterProofCommitment", as_bytes32),
                     ("initialProofbody", as_proof_body),
                     ("disputeTimeout", as_int),

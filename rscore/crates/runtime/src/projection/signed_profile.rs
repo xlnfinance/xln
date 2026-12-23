@@ -253,8 +253,7 @@ pub(crate) fn committed_profile_hash(
 }
 
 /// Matches isSelfBoardAuthorityTransitionFrame. A J-only registration or
-/// activation can certify this Entity's configured board for the first time
-/// without an explicit handover transaction.
+/// activation certifies the board that governs this Entity from here on.
 pub(crate) fn profile_authority_changed(
     txs: &[CanonicalEntityTx],
     owner: &[u8; 32],
@@ -262,9 +261,6 @@ pub(crate) fn profile_authority_changed(
     after: &EntityStateSlice,
     authority: &EntityFrameAuthority,
 ) -> Result<bool, crate::RuntimeMachineError> {
-    if txs.iter().any(|tx| tx.kind == EntityTxKind::BoardHandover) {
-        return Ok(true);
-    }
     if txs.is_empty() || txs.iter().any(|tx| tx.kind != EntityTxKind::JEvent) {
         return Ok(false);
     }
@@ -287,9 +283,9 @@ pub(crate) fn profile_authority_changed(
 pub(crate) fn changed_profile_hash_to_sign(
     previous: Option<[u8; 32]>,
     current: [u8; 32],
-    handover: bool,
+    authority_changed: bool,
 ) -> Option<HashToSign> {
-    if !handover && previous == Some(current) {
+    if !authority_changed && previous == Some(current) {
         return None;
     }
     let hash = bytes_hex(&current);

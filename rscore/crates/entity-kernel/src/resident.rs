@@ -2580,7 +2580,6 @@ fn is_scheduled_collective_output(owner: &str, output: &crate::LocalEntityOutput
                 && !matches!(
                     tx.kind,
                     crate::EntityTxKind::AccountInput
-                        | crate::EntityTxKind::BoardHandover
                         | crate::EntityTxKind::EntityCommand
                         | crate::EntityTxKind::JEvent
                         | crate::EntityTxKind::ProposeAccountsNow
@@ -3106,8 +3105,7 @@ fn resolve_propose_accounts_now(
 }
 
 /// Certified boards this frame's J range activates for someone other than the
-/// owner. Activating the owner's OWN board is a different rule, isolated by the
-/// board-handover path.
+/// owner. The owner's own activation replaces the board of this frame instead.
 pub fn counterparty_board_activations(
     owner_entity_id: &[u8; 32],
     batches: &[FinalizedJEventBatch],

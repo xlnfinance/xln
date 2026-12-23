@@ -31,7 +31,7 @@ pub(crate) const FOUNDATION_BOOTSTRAPPED_TOPIC: &str =
 pub(crate) const ENTITY_REGISTERED_TOPIC: &str =
     "0xc9234525033c1ac098f69b4dc192ce416b13f69ec0b6de127022496be73337fd";
 pub(crate) const BOARD_ACTIVATED_TOPIC: &str =
-    "0x1a569e26c489359ec4ca9e3bb9c3ef2a293f6fa8a6f414bc2ac9ba93f1dce1cd";
+    "0xecab5baadb448a4c71ebf102c46ca76619f9ab86f3afeb7797f4e2613cab799f";
 pub(crate) const ENTITY_REGISTRY_ACTION_EXECUTED_TOPIC: &str =
     "0xe224fd6ef14cede195ecfc899648a0b6403d2ed61ef1cb3e4f9909de329f3bee";
 pub(crate) const ENTITY_REGISTRY_ACTION_CANCELLED_TOPIC: &str =
@@ -355,7 +355,7 @@ mod catalog_tests {
                 ENTITY_REGISTERED_TOPIC,
             ),
             (
-                "BoardActivated(bytes32,bytes32,bytes32,uint256,uint256)",
+                "BoardActivated(bytes32,bytes32,bytes32,uint256,uint256,bytes)",
                 BOARD_ACTIVATED_TOPIC,
             ),
             (
@@ -714,18 +714,19 @@ pub(crate) fn require_current_depository_money_abi(
     Ok(())
 }
 
-pub(crate) fn decode_dispute_log(
+pub(crate) fn decode_dynamic_log(
     log: &RpcLog,
+    topic_count: usize,
     params: &[ethabi::ParamType],
 ) -> Result<Vec<ethabi::Token>, JWatcherError> {
-    if log.topics.len() != 4 {
-        return Err(JWatcherError::EventAbi("disputeTopics"));
+    if log.topics.len() != topic_count + 1 {
+        return Err(JWatcherError::EventAbi("topics"));
     }
-    let bytes = super::receipt::parse_hex(&log.data, None, "disputeData")?;
+    let bytes = super::receipt::parse_hex(&log.data, None, "eventData")?;
     let values =
-        ethabi::decode(params, &bytes).map_err(|_| JWatcherError::EventAbi("disputeData"))?;
+        ethabi::decode(params, &bytes).map_err(|_| JWatcherError::EventAbi("eventData"))?;
     if ethabi::encode(&values) != bytes {
-        return Err(JWatcherError::EventAbi("disputeCanonical"));
+        return Err(JWatcherError::EventAbi("eventCanonical"));
     }
     Ok(values)
 }

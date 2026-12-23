@@ -2,8 +2,8 @@ use thiserror::Error;
 
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub enum EntityKernelError {
-    #[error("ENTITY_BOARD_HANDOVER_INVALID:{detail}")]
-    BoardHandoverInvalid { detail: String },
+    #[error("ENTITY_BOARD_ACTIVATION_INVALID:{detail}")]
+    BoardActivationInvalid { detail: String },
     #[error("ENTITY_J_EVENT_INGRESS_TX_UNSUPPORTED:{kind}")]
     UnsupportedJEventIngress { kind: &'static str },
     #[error("ENTITY_J_EVENT_INVALID:{detail}")]

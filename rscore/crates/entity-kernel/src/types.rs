@@ -790,12 +790,21 @@ pub struct ControlBoardSupporterVote {
     pub hanko_signature: Option<Vec<u8>>,
 }
 
+/// Who replaces a board: the board itself, or the holders of CONTROL shares.
+/// The value is `ProposerType` of the contract.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoardProposalAuthority {
+    Board = 0,
+    Control = 1,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EntityRegistryGovernanceIntent {
     ProposeControlBoard {
         shareholder_entity_id: [u8; 32],
         target_entity_id: [u8; 32],
-        new_board_hash: [u8; 32],
+        authority: BoardProposalAuthority,
+        encoded_board: Vec<u8>,
         target_board_epoch: u64,
         action_nonce: ethabi::ethereum_types::U256,
         proposal_hash: [u8; 32],

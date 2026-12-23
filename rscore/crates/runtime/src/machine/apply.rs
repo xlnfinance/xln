@@ -9,20 +9,21 @@ use xln_rscore_batch::{
     ResidentCrossJMaterializationView,
 };
 use xln_rscore_entity_kernel::{
-    CanonicalEntityTx, EntityCommandBoard, EntityCommandDisposition, EntityFrameEvent,
-    EntityFrameWireMeasureBody, EntityTransitionCertificationRequest, EntityTransitionError,
-    EntityTxKind, HashType, JPrefixRangeClaim, LocalEntityOutput, LocalEntityOutputTx,
-    LocalEntityTx, MAX_ENTITY_FRAME_TX_BYTES, MAX_ENTITY_FRAME_TXS, MAX_ENTITY_PROPOSAL_WIRE_BYTES,
+    CanonicalEntityTx, EntityCommandBoard, EntityCommandDisposition, EntityFrameAuthority,
+    EntityFrameEvent, EntityFrameWireMeasureBody, EntitySingleSigner,
+    EntityTransitionCertificationRequest, EntityTransitionError, EntityTxKind, HashType,
+    JPrefixRangeClaim, LocalEntityOutput, LocalEntityOutputTx, LocalEntityTx,
+    MAX_ENTITY_FRAME_TX_BYTES, MAX_ENTITY_FRAME_TXS, MAX_ENTITY_PROPOSAL_WIRE_BYTES,
     MAX_SCHEDULED_WAKE_DIAGNOSTIC_JOBS, PendingNonMutatingWake, ResidentEntityOperation,
     ResidentEntityRequest, ScheduledWake, ScheduledWakeJob, ScheduledWakeJobKind, SchedulerError,
     UNREGISTERED_ENTITY_COMMAND_STACK_KEY, advance_entity_command_nonce,
-    apply_resident_entity_round_core, assert_signed_entity_command,
+    apply_resident_entity_round_core, assert_signed_entity_command, board_activation_height,
     build_locally_authored_entity_command, build_proposer_materializations,
     build_required_j_prefix_certificate, certify_entity_transition,
     collect_due_scheduled_wake_jobs, current_entity_command_board_hash, decode_local_entity_tx,
     encode_entity_frame_context, entity_requires_j_prefix_certificate,
     measure_entity_frame_tx_bytes, measure_entity_frame_wire, normalize_entity_command_nonce_board,
-    proposer_clear_source_pulls, resolve_board_handover_authority, sign_j_event_range,
+    proposer_clear_source_pulls, resolve_activated_authority, sign_j_event_range,
 };
 use xln_rscore_protocol::{CanonicalValue, encode_canonical_consensus_bytes};
 
@@ -257,6 +258,9 @@ pub(crate) fn build_local_j_prefix_entity_input(
     }
     let complete = complete_local_j_prefix_observation(state, live, Some(observation), false)?
         .ok_or_else(|| j_range_error("LOCAL_HISTORY_MISSING"))?;
+    if matches!(next_board(state, live, &complete)?, NextBoard::Stalled) {
+        return Ok(None);
+    }
     let prepared = prepare_j_prefix_range_from_parts(state, live, &complete)?;
     let Some(certificate) = build_required_j_prefix_certificate(
         &live.entity_signer,
@@ -378,6 +382,13 @@ fn complete_local_j_prefix_observation(
             blocks.insert(height, block);
         }
     }
+    let blocks = blocks
+        .into_iter()
+        .filter_map(|(height, block)| (height > base_height && height <= target).then_some(block))
+        .collect::<Vec<_>>();
+    if suffix.is_none() && blocks.is_empty() && !include_header_only {
+        return Ok(None);
+    }
     let tip_block_hash = match suffix.filter(|value| value.scanned_through_height == target) {
         Some(value) => render_word(&value.tip_block_hash),
         None => tagged_height_map(
@@ -389,13 +400,6 @@ fn complete_local_j_prefix_observation(
         .ok_or_else(|| j_range_error(format!("LOCAL_TIP_MISSING:{target}")))?
         .to_owned(),
     };
-    let blocks = blocks
-        .into_iter()
-        .filter_map(|(height, block)| (height > base_height && height <= target).then_some(block))
-        .collect::<Vec<_>>();
-    if suffix.is_none() && blocks.is_empty() && !include_header_only {
-        return Ok(None);
-    }
     let value = serde_json::json!({
         "entityId": state.entity.entity_id,
         "signerId": live.signer_id,
@@ -404,9 +408,82 @@ fn complete_local_j_prefix_observation(
         "tipBlockHash": tip_block_hash,
         "blocks": blocks,
     });
-    crate::j_watcher::decode_observe_j_range(&value)
-        .map(Some)
-        .map_err(|error| j_range_error(error.to_string()))
+    let mut observation = crate::j_watcher::decode_observe_j_range(&value)
+        .map_err(|error| j_range_error(error.to_string()))?;
+    // A frame that replaces the board ends its J range at the activation, so
+    // the new board certifies everything after it.
+    let activation = board_activation_height(
+        &live.entity_consensus.state.authority,
+        observation.entity_id.as_bytes(),
+        &observation.batches,
+    )
+    .map_err(RuntimeMachineError::EntityFinancial)?;
+    if let Some(height) = activation {
+        observation.batches.retain(|batch| batch.j_height <= height);
+        if let Some(last) = observation.batches.last() {
+            observation.scanned_through_height = height;
+            observation.tip_block_hash = last.j_block_hash;
+        }
+    }
+    Ok(Some(observation))
+}
+
+/// Who certifies the next Entity frame once it finalizes the observed J range.
+enum NextBoard {
+    Current,
+    Activated(Box<(EntityFrameAuthority, EntitySingleSigner)>),
+    /// The chain activated a board that this replica cannot sign for alone, or
+    /// that this engine cannot represent: no frame may follow.
+    Stalled,
+}
+
+fn next_board(
+    state: &RuntimeEntityState,
+    live: &RuntimeEntityReplica,
+    observation: &crate::j_watcher::ObserveJRange,
+) -> Result<NextBoard, RuntimeMachineError> {
+    let current = &live.entity_consensus.state.authority;
+    let entity_id = observation.entity_id.as_bytes();
+    if board_activation_height(current, entity_id, &observation.batches)
+        .map_err(RuntimeMachineError::EntityFinancial)?
+        .is_none()
+    {
+        return Ok(NextBoard::Current);
+    }
+    let next_height = state
+        .entity
+        .height
+        .checked_add(1)
+        .ok_or(RuntimeMachineError::EntityHeightOverflow)?;
+    let activated =
+        resolve_activated_authority(current, entity_id, next_height, &observation.batches)
+            .ok()
+            .and_then(|authority| Some((live.entity_signer.on_board(&authority)?, authority)));
+    Ok(match activated {
+        Some((signer, authority)) => NextBoard::Activated(Box::new((authority, signer))),
+        None => NextBoard::Stalled,
+    })
+}
+
+/// Nobody here can certify a frame of this Entity.
+fn is_stalled(
+    state: &RuntimeEntityState,
+    live: &RuntimeEntityReplica,
+) -> Result<bool, RuntimeMachineError> {
+    Ok(
+        match complete_local_j_prefix_observation(state, live, None, false)? {
+            Some(observation) => {
+                matches!(next_board(state, live, &observation)?, NextBoard::Stalled)
+            }
+            None => false,
+        },
+    )
+}
+
+fn log_refused_work(entity_id: &str, count: usize) {
+    if count > 0 {
+        eprintln!("RSCORE_ENTITY_BOARD_REPLACED:entity={entity_id}:refused={count}");
+    }
 }
 
 fn profile_runtime_apply() -> bool {
@@ -912,6 +989,10 @@ fn internal_wake(
     let scheduled =
         scheduled_wake_from_state(state, &replica.signer_id, frame, rebalance_from, derived)?;
     if !entity_mempool && !account_mempool && scheduled.is_none() {
+        return Ok(None);
+    }
+    // A wake would only repeat.
+    if is_stalled(state, replica)? {
         return Ok(None);
     }
     Ok(Some(RuntimeWake {
@@ -2202,6 +2283,11 @@ fn admit_deferred_entity_inputs(
         let slot = staged.get_mut(&admission.key).ok_or_else(|| {
             RuntimeMachineError::EntityStateMap("ADMISSION_ENTITY_SLOT_MISSING".into())
         })?;
+        // Work for a stopped Entity would pile up without a frame to take it.
+        if is_stalled(&slot.state, &slot.replica)? {
+            log_refused_work(&slot.state.entity.entity_id, admission.pending.len());
+            continue;
+        }
         materialize_local_open_accounts(
             &mut admission.pending,
             slot,
@@ -3312,41 +3398,9 @@ fn apply_runtime_inner(
         // Authenticated remote runtimeOutput is still an ordinary deferred
         // Entity input. R6 h65 commits [Account ACK, runtimeOutput] together;
         // its transport provenance does not create another Entity frame.
-        let isolated_protocol_input = input.is_board_handover_only();
         let j_prefix_attestation = input.j_prefix_attestation().cloned();
         let (canonical, pending, _) = input.into_parts();
         canonical_slots[position] = Some(canonical);
-        if isolated_protocol_input {
-            if !deferred_groups.is_empty() {
-                flush_deferred_entity_groups(
-                    &mut segments,
-                    &mut deferred_groups,
-                    &mut deferred_admissions,
-                    Some(FlushedWakeTargets {
-                        local_tx: &mut flushed_local_tx_targets,
-                        continuation: &mut flushed_continuation_targets,
-                    }),
-                )?;
-                deferred_indexes.clear();
-            }
-            let mut groups = Vec::with_capacity(1);
-            let mut indexes = BTreeMap::<RuntimeEntityKey, usize>::new();
-            let group_index = push_pending_entity_input(
-                &mut groups,
-                &mut indexes,
-                entity_id,
-                signer_id,
-                pending,
-                position,
-            )?;
-            attach_j_prefix_attestation(&mut groups[group_index], j_prefix_attestation.as_ref())?;
-            segments.push(PendingEntitySegment {
-                groups,
-                derived: false,
-                admission: SegmentAdmission::Inline,
-            });
-            continue;
-        }
         if is_runtime_output {
             // Replay clears `first` at every runtimeOutput boundary; mirror that so
             // trailing live wakes never coalesce across an authenticated output.
@@ -4398,6 +4452,35 @@ fn apply_entity_group(
     {
         return Ok(AppliedEntityGroup::without_frame(slot, None, apply_profile));
     }
+    // TS `addCertifiedJRange`: a frame first takes the local J history its
+    // Entity must certify. Header-only progress counts once every frame owes a
+    // certificate; until then only a semantic event does.
+    let owes_j_prefix = owes_j_prefix_certificate(&slot.state, &slot.replica);
+    let j_observation = match group.j_observation.take() {
+        Some(observation) => Some(observation),
+        None => {
+            complete_local_j_prefix_observation(&slot.state, &slot.replica, None, owes_j_prefix)?
+        }
+    };
+    let next_board = match &j_observation {
+        Some(observation) => next_board(&slot.state, &slot.replica, observation)?,
+        None => NextBoard::Current,
+    };
+    let activated = match next_board {
+        NextBoard::Current => None,
+        // The frame that replaces the board holds only its J range. Queued work
+        // waits for the new board, a due hook for the next wake.
+        NextBoard::Activated(activated) if group.cause != PendingEntityCause::CrossJurisdiction => {
+            if let Some(wake) = group.wake.as_mut() {
+                wake.scheduled = None;
+            }
+            Some(*activated)
+        }
+        _ => {
+            log_refused_work(&slot.state.entity.entity_id, group.pending.len());
+            return Ok(AppliedEntityGroup::without_frame(slot, None, apply_profile));
+        }
+    };
     let append_to_fresh_individual_run = pending_ends_in_individual_run(&group.pending);
     let retained_entity_work = slot.replica.entity_mempool.len();
     append_entity_pending_work(&mut slot.replica.entity_mempool, group.pending)?;
@@ -4415,21 +4498,12 @@ fn apply_entity_group(
         synthetic_input = Some(empty_entity_input(group.entity_id, &group.signer_id));
     }
 
-    // TS `addCertifiedJRange`: a frame first takes the local J history its
-    // Entity must certify. Header-only progress counts once every frame owes a
-    // certificate; until then only a semantic event does.
     let account_work_only = group.cause == PendingEntityCause::AccountWork;
-    let owes_j_prefix = owes_j_prefix_certificate(&slot.state, &slot.replica);
-    let j_range = match group.j_observation.take() {
-        Some(observation) => Some(observation),
-        None => {
-            complete_local_j_prefix_observation(&slot.state, &slot.replica, None, owes_j_prefix)?
-        }
-    }
-    .map(|observation| {
-        prepare_j_prefix_range(&slot, &observation).map(|prepared| (observation, prepared))
-    })
-    .transpose()?;
+    let j_range = j_observation
+        .map(|observation| {
+            prepare_j_prefix_range(&slot, &observation).map(|prepared| (observation, prepared))
+        })
+        .transpose()?;
     let j_prefix_attestable_height = local_j_prefix_attestable_height(
         &slot.replica.replica_metadata,
         slot.state.entity.last_finalized_j_height,
@@ -4505,7 +4579,7 @@ fn apply_entity_group(
     ) = 'flush: loop {
         let materialization_admission = match prepared_materialization.take() {
             Some(admission) => admission,
-            None if account_work_only => MaterializationAdmission::default(),
+            None if account_work_only || activated.is_some() => MaterializationAdmission::default(),
             None => enqueue_proposer_materializations(
                 &mut slot,
                 proposer_runtime_seed,
@@ -4565,6 +4639,9 @@ fn apply_entity_group(
             &materialization_admission,
             local_author.as_deref(),
         )?;
+        if activated.is_some() {
+            commit_phase_work.keep_prefix(1)?;
+        }
         if let Some((observation, _)) = j_range.as_ref() {
             defer_rows_of_activated_boards(
                 &group.entity_id,
@@ -4951,26 +5028,18 @@ fn apply_entity_group(
         .and_then(|_| cross_j_pairs::opening_result(&core.inbound.applied));
     let account_commits = account_commit_evidence(group.entity_id, &core.inbound.applied);
     let account_count = slot.replica.accounts.account_count();
-    let post_authority = resolve_board_handover_authority(
-        &slot.replica.entity_consensus.state.authority,
-        &group.entity_id,
-        next_entity_height,
-        &selected.txs,
-        j_range
-            .as_ref()
-            .map_or(&[], |(observation, _)| observation.batches.as_slice()),
-    )
-    .map_err(RuntimeMachineError::EntityFinancial)?;
-    if selected
-        .txs
-        .iter()
-        .any(|tx| tx.kind == EntityTxKind::BoardHandover)
-        && let Some(wallet) = core.state.external_wallet.as_mut()
-    {
-        wallet
-            .prune_non_signers(&post_authority.config.validators)
-            .map_err(RuntimeMachineError::EntityFinancial)?;
-    }
+    let post_authority = match activated {
+        Some((authority, signer)) => {
+            slot.replica.entity_signer = signer;
+            if let Some(wallet) = core.state.external_wallet.as_mut() {
+                wallet
+                    .prune_non_signers(&authority.config.validators)
+                    .map_err(RuntimeMachineError::EntityFinancial)?;
+            }
+            authority
+        }
+        None => slot.replica.entity_consensus.state.authority.clone(),
+    };
     assert_j_prefix_attestation_certified(
         fit_j_prefix_certificate.as_ref(),
         &group.signer_id,
@@ -4979,14 +5048,16 @@ fn apply_entity_group(
     let profile_hash =
         committed_profile_hash(&core.state, &post_authority, &mut slot.replica.accounts)
             .map_err(RuntimeMachineError::EntityContextMaterialization)?;
-    let handover = profile_authority_changed(
+    let authority_changed = profile_authority_changed(
         &selected.txs,
         &group.entity_id,
         &slot.state.entity,
         &core.state,
         &post_authority,
     )?;
-    if let Some(entry) = changed_profile_hash_to_sign(previous_profile, profile_hash, handover) {
+    if let Some(entry) =
+        changed_profile_hash_to_sign(previous_profile, profile_hash, authority_changed)
+    {
         core.secondary_hashes.push(entry);
     }
     let touched_account_ids = core.account_touch_order;
@@ -5918,6 +5989,10 @@ fn entity_encryption_seed<'a>(
 }
 
 #[cfg(test)]
+#[path = "tests/board_activation.rs"]
+mod board_activation;
+
+#[cfg(test)]
 #[path = "tests/deadline_actionability.rs"]
 mod deadline_actionability;
 
@@ -6406,6 +6481,7 @@ mod tests {
                     new_board_hash: [2; 32],
                     previous_board_valid_until: 100.into(),
                     board_epoch: 1.into(),
+                    encoded_board: Vec::new(),
                 },
             );
             [xln_rscore_entity_kernel::FinalizedJEventBatch {
@@ -7229,7 +7305,7 @@ mod tests {
         );
     }
 
-    fn ordered_observation_fixture() -> (crate::RuntimeReplica, RuntimeInput) {
+    pub(super) fn ordered_observation_fixture() -> (crate::RuntimeReplica, RuntimeInput) {
         let mut runtime =
             crate::machine::tests::replica(crate::RuntimeLimits::hlt()).expect("runtime replica");
         let entity_id = crate::machine::tests::owner_bytes();

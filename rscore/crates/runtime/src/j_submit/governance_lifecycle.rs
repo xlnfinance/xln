@@ -1,7 +1,9 @@
 use ethabi::ethereum_types::U256;
 use serde_json::{Map, Value, json};
 use sha3::{Digest, Keccak256};
-use xln_rscore_entity_kernel::{ControlBoardSupporterVote, EntityRegistryGovernanceIntent};
+use xln_rscore_entity_kernel::{
+    BoardProposalAuthority, ControlBoardSupporterVote, EntityRegistryGovernanceIntent,
+};
 use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 
 use crate::RuntimeReplica;
@@ -25,7 +27,8 @@ pub struct DurableGovernanceAttempt {
     pub jurisdiction_name: String,
     pub shareholder_entity_id: [u8; 32],
     pub target_entity_id: [u8; 32],
-    pub new_board_hash: [u8; 32],
+    pub authority: BoardProposalAuthority,
+    pub encoded_board: Vec<u8>,
     pub target_board_epoch: u64,
     pub action_nonce: U256,
     pub proposal_hash: [u8; 32],
@@ -117,7 +120,7 @@ fn unsigned_payload(attempt: &DurableGovernanceAttempt) -> Value {
         "entityId":hex(&attempt.shareholder_entity_id),
         "data":{
             "targetEntityId":hex(&attempt.target_entity_id),
-            "newBoardHash":hex(&attempt.new_board_hash),
+            "encodedBoard":hex(&attempt.encoded_board),
             "boardEpoch":bigint(U256::from(attempt.target_board_epoch)),
             "actionNonce":bigint(attempt.action_nonce),
             "proposalHash":hex(&attempt.proposal_hash),
@@ -159,7 +162,8 @@ pub fn prepare_governance_attempt(
     let EntityRegistryGovernanceIntent::ProposeControlBoard {
         shareholder_entity_id,
         target_entity_id,
-        new_board_hash,
+        authority,
+        encoded_board,
         target_board_epoch,
         action_nonce,
         proposal_hash,
@@ -208,7 +212,8 @@ pub fn prepare_governance_attempt(
         jurisdiction_name,
         shareholder_entity_id,
         target_entity_id,
-        new_board_hash,
+        authority,
+        encoded_board,
         target_board_epoch,
         action_nonce,
         proposal_hash,
@@ -228,18 +233,22 @@ pub fn prepare_governance_attempt(
 
 fn pending_value(attempt: &DurableGovernanceAttempt) -> Result<Value, JSubmitLifecycleError> {
     let mut tx = unsigned_payload(attempt);
-    tx.get_mut("data")
+    let data = tx
+        .get_mut("data")
         .and_then(Value::as_object_mut)
-        .ok_or_else(|| error("GOVERNANCE_PENDING_DATA"))?
-        .insert(
-            "runtimeSubmitAttempt".into(),
-            json!({
-                "attemptId":attempt.attempt_id,
-                "attemptNumber":attempt.attempt_number,
-                "attemptedAt":attempt.attempted_at,
-                "eligibleAt":attempt.eligible_at,
-            }),
-        );
+        .ok_or_else(|| error("GOVERNANCE_PENDING_DATA"))?;
+    if attempt.authority == BoardProposalAuthority::Board {
+        data.insert("authority".into(), json!(attempt.authority as u8));
+    }
+    data.insert(
+        "runtimeSubmitAttempt".into(),
+        json!({
+            "attemptId":attempt.attempt_id,
+            "attemptNumber":attempt.attempt_number,
+            "attemptedAt":attempt.attempted_at,
+            "eligibleAt":attempt.eligible_at,
+        }),
+    );
     Ok(json!({"jurisdictionName":attempt.jurisdiction_name, "jTxs":[tx]}))
 }
 
@@ -324,8 +333,13 @@ fn parse_pending(value: &Value) -> Result<DurableGovernanceAttempt, JSubmitLifec
                 .ok_or_else(|| error("GOVERNANCE_TARGET"))?,
             "GOVERNANCE_TARGET",
         )?,
-        new_board_hash: fixed_hex(
-            data.get("newBoardHash")
+        authority: match data.get("authority").map(Value::as_u64) {
+            Some(Some(0)) => BoardProposalAuthority::Board,
+            None | Some(Some(1)) => BoardProposalAuthority::Control,
+            Some(_) => return Err(error("GOVERNANCE_AUTHORITY")),
+        },
+        encoded_board: bytes_hex(
+            data.get("encodedBoard")
                 .and_then(Value::as_str)
                 .ok_or_else(|| error("GOVERNANCE_BOARD"))?,
             "GOVERNANCE_BOARD",

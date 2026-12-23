@@ -7,10 +7,9 @@
 use thiserror::Error;
 
 /// Closed canonical EntityTx discriminant set shared with TypeScript.
-pub const ENTITY_TX_TYPES: [&str; 66] = [
+pub const ENTITY_TX_TYPES: [&str; 65] = [
     "accountInput",
     "admitCrossJurisdictionBookOrder",
-    "boardHandover",
     "chat",
     "chatMessage",
     "crossJurisdictionFillNotice",
@@ -80,7 +79,6 @@ pub const ENTITY_TX_TYPES: [&str; 66] = [
 pub enum EntityTxKind {
     AccountInput,
     AdmitCrossJurisdictionBookOrder,
-    BoardHandover,
     Chat,
     ChatMessage,
     CrossJurisdictionFillNotice,
@@ -157,7 +155,6 @@ impl EntityTxKind {
         let kind = match value {
             "accountInput" => Self::AccountInput,
             "admitCrossJurisdictionBookOrder" => Self::AdmitCrossJurisdictionBookOrder,
-            "boardHandover" => Self::BoardHandover,
             "chat" => Self::Chat,
             "chatMessage" => Self::ChatMessage,
             "crossJurisdictionFillNotice" => Self::CrossJurisdictionFillNotice,
@@ -230,7 +227,6 @@ impl EntityTxKind {
         match self {
             Self::AccountInput => "accountInput",
             Self::AdmitCrossJurisdictionBookOrder => "admitCrossJurisdictionBookOrder",
-            Self::BoardHandover => "boardHandover",
             Self::Chat => "chat",
             Self::ChatMessage => "chatMessage",
             Self::CrossJurisdictionFillNotice => "crossJurisdictionFillNotice",

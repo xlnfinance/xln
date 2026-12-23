@@ -116,6 +116,8 @@ fn j_event(event: &Value) -> JurisdictionEvent {
             board_epoch: text(&data["boardEpoch"])
                 .parse::<BigInt>()
                 .expect("boardEpoch"),
+            encoded_board: hex::decode(text(&data["encodedBoard"]).strip_prefix("0x").expect("0x"))
+                .expect("encodedBoard hex"),
         }),
         other => panic!("unsupported fixture J event: {other}"),
     }

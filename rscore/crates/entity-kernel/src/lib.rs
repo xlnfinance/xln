@@ -6,8 +6,8 @@
 //! Its TypeScript-generated fixtures keep the payment/same-j slice exact while
 //! the production coordinator boundary is integrated.
 
-#[path = "support/board_handover.rs"]
-mod board_handover;
+#[path = "support/board_activation.rs"]
+mod board_activation;
 #[path = "support/certified_board.rs"]
 mod certified_board;
 mod command;
@@ -60,7 +60,7 @@ mod unsafe_account_frame;
 /// How far a validator's clock may run ahead of another's. TS `TIMING.TIMESTAMP_DRIFT_MS`.
 pub const TIMESTAMP_DRIFT_MS: u64 = 30_000;
 
-pub use board_handover::resolve_board_handover_authority;
+pub use board_activation::{board_activation_height, resolve_activated_authority};
 pub use certified_board::{
     CertifiedBoardRecord, CertifiedBoardSource, CertifiedBoardState, CertifiedBoardStorageNode,
     CertifiedBoardStoragePath, canonical_certified_board_record, canonical_certified_board_state,
@@ -211,9 +211,9 @@ pub use swapbook::{
 #[cfg(feature = "bench")]
 pub use swapbook::{OrderbookBenchmarkResult, run_orderbook_benchmark};
 pub use types::{
-    AccountProposalWork, CommittedAccountTransition, ControlBoardSupporterVote,
-    DeterministicContext, EntityCanonicalCollection, EntityJOutput, EntityKernelCommitments,
-    EntityKernelOutput, EntityKernelResult, EntityProfile, EntityReferral,
+    AccountProposalWork, BoardProposalAuthority, CommittedAccountTransition,
+    ControlBoardSupporterVote, DeterministicContext, EntityCanonicalCollection, EntityJOutput,
+    EntityKernelCommitments, EntityKernelOutput, EntityKernelResult, EntityProfile, EntityReferral,
     EntityRegistryGovernanceIntent, EntityStateSlice, EntitySwapPair, HtlcPreparedBinding,
     HtlcPreparedOutcome, HubProfile, KnownAccounts, OrderbookConsensusMetadata,
     OrderedAccountCommit, OriginatedHtlcDeliveryMode, PaybookEntry, PaybookState,

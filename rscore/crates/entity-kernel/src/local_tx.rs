@@ -168,7 +168,6 @@ fn decode_runtime_output(
         if matches!(
             kind,
             EntityTxKind::AccountInput
-                | EntityTxKind::BoardHandover
                 | EntityTxKind::EntityCommand
                 | EntityTxKind::JAnchor
                 | EntityTxKind::JEvent

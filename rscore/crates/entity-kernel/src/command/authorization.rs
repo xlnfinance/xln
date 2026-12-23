@@ -23,13 +23,24 @@ fn board_entity_id(value: &str) -> Result<[u8; 32], EntityCommandError> {
     fixed_hex::<32>(value, "BOARD_VALIDATOR_ENTITY_ID_REQUIRED")
 }
 
-/// Exact `keccak256(abi.encode(Board))` used by TS `encodeBoard` for any
-/// weighted board. Validator order is authority order; shares are looked up
-/// by canonical signer id and encoded in the same positional order.
+pub(crate) fn board_hash(encoded: &[u8]) -> [u8; 32] {
+    use sha3::{Digest as _, Keccak256};
+    Keccak256::digest(encoded).into()
+}
+
 pub fn current_entity_command_board_hash(
     authority: &EntityFrameAuthority,
     _local_signer_address: &str,
 ) -> Result<String, EntityCommandError> {
+    Ok(hex(&board_hash(&encode_board(authority)?)))
+}
+
+/// Exact `abi.encode(Board)` of TS `encodeBoard` for any weighted board.
+/// Validator order is authority order; shares are looked up by canonical
+/// signer id and encoded in the same positional order.
+pub(crate) fn encode_board(
+    authority: &EntityFrameAuthority,
+) -> Result<Vec<u8>, EntityCommandError> {
     let authority = authority
         .validate_and_normalize()
         .map_err(|error| invalid(error.to_string()))?;
@@ -85,8 +96,7 @@ pub fn current_entity_command_board_hash(
     for power in powers {
         encoded.extend_from_slice(&uint_word(u64::from(power)));
     }
-    use sha3::{Digest as _, Keccak256};
-    Ok(hex(&Keccak256::digest(encoded)))
+    Ok(encoded)
 }
 
 #[allow(clippy::too_many_arguments)]

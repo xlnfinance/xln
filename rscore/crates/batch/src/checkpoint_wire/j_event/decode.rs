@@ -53,7 +53,7 @@ pub fn decode_jurisdiction_event(value: &AbiValue) -> Result<JurisdictionEvent, 
             })
         }
         3 => {
-            let row = exact(fields, 7, "BOARD_ACTIVATED")?;
+            let row = exact(fields, 8, "BOARD_ACTIVATED")?;
             JurisdictionEvent::BoardActivated(BoardActivatedEvent {
                 metadata: metadata(&row[1])?,
                 entity_id: entity(&row[2], "ENTITY_ID")?,
@@ -61,6 +61,7 @@ pub fn decode_jurisdiction_event(value: &AbiValue) -> Result<JurisdictionEvent, 
                 new_board_hash: fixed(&row[4], "NEW_BOARD_HASH")?,
                 previous_board_valid_until: big(&row[5], "PREVIOUS_BOARD_VALID_UNTIL")?,
                 board_epoch: big(&row[6], "BOARD_EPOCH")?,
+                encoded_board: raw_bytes(&row[7], "ENCODED_BOARD")?,
             })
         }
         4 => {

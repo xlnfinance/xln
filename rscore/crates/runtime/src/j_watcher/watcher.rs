@@ -2,8 +2,8 @@ use super::dispute_reference::DisputeReferences;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::abi::{
-    ContractEventKind, address_word, bigint, decode_account_settled, decode_dispute_log,
-    decode_dispute_started, decode_static_words, entity_word_value, event_kind, hex, into_event,
+    ContractEventKind, address_word, bigint, decode_account_settled, decode_dispute_started,
+    decode_dynamic_log, decode_static_words, entity_word_value, event_kind, hex, into_event,
     require_current_depository_money_abi, safe_uint, token_bool, token_bytes, token_word, uint512,
 };
 use super::receipt::{block_height, fixed_hex, safe_u64, validate_block, validate_receipts};
@@ -830,22 +830,32 @@ fn collect_single_event(
             })
         }
         ContractEventKind::BoardActivated => {
-            let words = decode_static_words(log, 1, 4)?;
-            let until = bigint(&words.data[2]);
-            if until <= 0.into() {
-                return Err(JWatcherError::EventAbi("previousBoardValidUntil"));
-            }
-            let board_epoch = bigint(&words.data[3]);
-            if board_epoch <= 0.into() {
-                return Err(JWatcherError::EventAbi("boardEpoch"));
-            }
+            use ethabi::{ParamType as P, Token};
+            let hash = || P::FixedBytes(32);
+            let values = decode_dynamic_log(
+                log,
+                1,
+                &[hash(), hash(), P::Uint(256), P::Uint(256), P::Bytes],
+            )?;
+            let positive = |value: &Token, field| match value {
+                Token::Uint(value) if !value.is_zero() => {
+                    let mut word = [0; 32];
+                    value.to_big_endian(&mut word);
+                    Ok(bigint(&word))
+                }
+                _ => Err(JWatcherError::EventAbi(field)),
+            };
             JurisdictionEvent::BoardActivated(BoardActivatedEvent {
                 metadata,
-                entity_id: entity_word_value(&words.topics[0], "boardEntity")?,
-                previous_board_hash: words.data[0],
-                new_board_hash: words.data[1],
-                previous_board_valid_until: until,
-                board_epoch,
+                entity_id: entity_word_value(
+                    &fixed_hex::<32>(&log.topics[1], "boardEntity")?,
+                    "boardEntity",
+                )?,
+                previous_board_hash: token_word(&values[0])?,
+                new_board_hash: token_word(&values[1])?,
+                previous_board_valid_until: positive(&values[2], "previousBoardValidUntil")?,
+                board_epoch: positive(&values[3], "boardEpoch")?,
+                encoded_board: token_bytes(&values[4])?,
             })
         }
         ContractEventKind::EntityRegistryActionExecuted => {
@@ -1121,8 +1131,9 @@ fn decode_counter_dispute_event(
     _batch_nonces: &BTreeMap<EntityId, i64>,
     history: &DisputeReferences,
 ) -> Result<DecodedDisputeEvent, JWatcherError> {
-    let values = decode_dispute_log(
+    let values = decode_dynamic_log(
         log,
+        3,
         &[
             ethabi::ParamType::Bool,
             ethabi::ParamType::FixedBytes(32),
@@ -1171,8 +1182,9 @@ fn decode_dispute_finalized_event(
     history: &DisputeReferences,
 ) -> Result<DecodedDisputeEvent, JWatcherError> {
     use ethabi::{ParamType as P, Token};
-    let values = decode_dispute_log(
+    let values = decode_dynamic_log(
         log,
+        3,
         &[
             P::FixedBytes(32),
             P::FixedBytes(32),

@@ -9,7 +9,8 @@ use xln_rscore_entity_kernel::j_batch::{
     HashLadderRegistration, JBatchFeeOverrides, register_hash_ladder_reveal_calldata,
 };
 use xln_rscore_entity_kernel::{
-    EntityRegistryActionIntent, EntityRegistryActionPayload, hash_entity_registry_action,
+    BoardProposalAuthority, EntityRegistryActionIntent, EntityRegistryActionPayload,
+    hash_entity_registry_action,
 };
 use xln_rscore_hanko::{
     claims::BoardAuthorityValidator, compact_hanko_for_chain, verify_canonical_hanko,
@@ -136,7 +137,8 @@ pub struct ControlBoardProposal<'a> {
     pub entity_registry: Address,
     pub shareholder_entity_id: &'a Word,
     pub target_entity_id: &'a Word,
-    pub new_board_hash: &'a Word,
+    pub authority: BoardProposalAuthority,
+    pub encoded_board: &'a [u8],
     pub target_board_epoch: u64,
     pub action_nonce: U256,
     pub proposal_hash: &'a Word,
@@ -678,7 +680,8 @@ impl<'a> JSubmitter<'a> {
             entity_registry,
             shareholder_entity_id,
             target_entity_id,
-            new_board_hash,
+            authority,
+            encoded_board,
             target_board_epoch,
             action_nonce,
             proposal_hash,
@@ -686,6 +689,8 @@ impl<'a> JSubmitter<'a> {
             signer_key,
             board_authority,
         } = proposal;
+        let new_board_hash: Word = Keccak256::digest(encoded_board).into();
+        let authority = ethabi::Token::Uint(U256::from(authority as u8));
         let domain: Word = Keccak256::digest(b"XLN_ENTITY_PROVIDER_BOARD_PROPOSAL_V1").into();
         let encoded = ethabi::encode(&[
             ethabi::Token::FixedBytes(domain.to_vec()),
@@ -694,7 +699,7 @@ impl<'a> JSubmitter<'a> {
             ethabi::Token::FixedBytes(target_entity_id.to_vec()),
             ethabi::Token::Uint(U256::from(target_board_epoch)),
             ethabi::Token::FixedBytes(new_board_hash.to_vec()),
-            ethabi::Token::Uint(U256::one()),
+            authority.clone(),
             ethabi::Token::Uint(action_nonce),
         ]);
         let computed: Word = Keccak256::digest(&encoded).into();
@@ -719,7 +724,7 @@ impl<'a> JSubmitter<'a> {
         if chain_nonce >= action_nonce {
             let proposed = self.entity_registry_board_hashes(&entity_registry, target_entity_id)?;
             if chain_nonce == action_nonce
-                && (proposed.0 == *new_board_hash || proposed.1 == *new_board_hash)
+                && (proposed.0 == new_board_hash || proposed.1 == new_board_hash)
             {
                 return Ok(JSubmitOutcome::AwaitingAuthenticatedEvidence);
             }
@@ -730,12 +735,12 @@ impl<'a> JSubmitter<'a> {
         }
         let mut calldata = Vec::new();
         calldata.extend_from_slice(
-            &Keccak256::digest(b"proposeBoard(bytes32,bytes32,uint8,bytes[])")[..4],
+            &Keccak256::digest(b"proposeBoard(bytes32,bytes,uint8,bytes[])")[..4],
         );
         calldata.extend_from_slice(&ethabi::encode(&[
             ethabi::Token::FixedBytes(target_entity_id.to_vec()),
-            ethabi::Token::FixedBytes(new_board_hash.to_vec()),
-            ethabi::Token::Uint(U256::one()),
+            ethabi::Token::Bytes(encoded_board.to_vec()),
+            authority,
             ethabi::Token::Array(
                 supporter_hankos
                     .iter()

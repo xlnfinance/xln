@@ -93,12 +93,12 @@ fn certified_profile_witness_survives_idle_and_changes_with_hub_policy() {
 }
 
 #[test]
-fn handover_requires_a_fresh_signature_on_an_unchanged_profile() {
+fn a_new_board_signs_an_unchanged_profile_again() {
     use crate::signed_profile::changed_profile_hash_to_sign;
     use xln_rscore_entity_kernel::HashType;
     let hash = [0x76; 32];
     assert!(changed_profile_hash_to_sign(Some(hash), hash, false).is_none());
-    let entry = changed_profile_hash_to_sign(Some(hash), hash, true).expect("handover");
+    let entry = changed_profile_hash_to_sign(Some(hash), hash, true).expect("new board");
     assert_eq!(entry.kind, HashType::Profile);
     assert_eq!(entry.hash, hex(&hash));
     assert_eq!(entry.context, format!("profile:{}", hex(&hash)));

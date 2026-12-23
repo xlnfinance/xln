@@ -1,5 +1,6 @@
 //! Parity target: `core/entity/tx/j-events-board.ts`.
 
+use ethabi::ethereum_types::U256;
 use xln_rscore_engine::{BoardActivatedEvent, JurisdictionEvent};
 
 use super::ingress::{JEventContext, MAX_SAFE_INTEGER, event_block, invalid, push_status, suffix};
@@ -39,9 +40,53 @@ pub(super) fn apply(
         ),
     );
     match event {
+        JurisdictionEvent::BoardActivated(event)
+            if event
+                .entity_id
+                .as_hex()
+                .eq_ignore_ascii_case(&state.entity_id) =>
+        {
+            let board_epoch = state
+                .certified_board_state
+                .as_ref()
+                .and_then(|registry| registry.resolve(event.entity_id.as_bytes()))
+                .map(|record| record.board_epoch)
+                .ok_or_else(|| invalid("ENTITY_REGISTRY_ACTION_CERTIFIED_BOARD_MISSING"))?;
+            replace_own_board(state, context, board_epoch)
+        }
         JurisdictionEvent::BoardActivated(event) => await_peer_refresh(state, context, event),
         _ => Ok(()),
     }
+}
+
+/// The replaced board signed the pending registry action, so it expires. There
+/// are no Account proofs to sign again: this engine opens Accounts only for an
+/// Entity that is its own board hash, and the registry replaces only the boards
+/// of registered ones.
+fn replace_own_board(
+    state: &mut EntityStateSlice,
+    context: &mut JEventContext<'_>,
+    board_epoch: u64,
+) -> Result<(), EntityKernelError> {
+    if let Some(actions) = state.entity_registry_action_state.as_mut()
+        && let Some(pending) = &actions.pending
+    {
+        let certified = U256::from(board_epoch);
+        if pending.board_epoch > certified {
+            return Err(invalid("ENTITY_REGISTRY_ACTION_PENDING_BOARD_EPOCH_AHEAD"));
+        }
+        if pending.board_epoch < certified {
+            actions.pending = None;
+            push_status(
+                &mut context.events,
+                "🛑 Pending EntityRegistry action expired at board activation",
+            );
+        }
+    }
+    if let Some(crontab) = state.crontab.as_mut() {
+        crate::cancel_hook(crontab, "board-hanko-refresh")?;
+    }
+    Ok(())
 }
 
 /// The peer's old signatures expire with its old board, so it owes fresh ones.
@@ -51,11 +96,6 @@ fn await_peer_refresh(
     event: &BoardActivatedEvent,
 ) -> Result<(), EntityKernelError> {
     let account_id = event.entity_id.as_hex();
-    // This engine signs only for an Entity that is its own board hash, and the
-    // registry rotates only registered ones.
-    if account_id.eq_ignore_ascii_case(&state.entity_id) {
-        return Err(invalid("LOCAL_BOARD_ROTATION_UNSUPPORTED"));
-    }
     if context
         .views
         .get(&account_id)
@@ -120,6 +160,7 @@ mod tests {
             new_board_hash: [2; 32],
             previous_board_valid_until: BigInt::from((NOW + 7 * DAY_MS - age_ms) / 1_000),
             board_epoch: BigInt::from(2),
+            encoded_board: Vec::new(),
         }
     }
 
@@ -178,15 +219,34 @@ mod tests {
     }
 
     #[test]
-    fn a_rotation_of_our_own_board_halts() {
-        let event = activation(0x11, 0);
-        let error = Range::new(NOW)
-            .apply(|state, context| await_peer_refresh(state, context, &event))
-            .expect_err("this engine cannot sign for a rotated board");
-        assert!(
-            error
-                .to_string()
-                .contains("LOCAL_BOARD_ROTATION_UNSUPPORTED")
-        );
+    fn our_own_activation_expires_the_action_that_the_old_board_signed() {
+        let action = |board_epoch| crate::EntityRegistryActionIntent {
+            entity_id: entity(0x11).as_hex(),
+            entity_number: U256::one(),
+            chain_id: U256::one(),
+            entity_registry_address: [3; 20],
+            board_epoch,
+            action_nonce: U256::one(),
+            action_hash: [4; 32],
+            generation: 1,
+            created_at: NOW,
+            payload: crate::EntityRegistryActionPayload::Cancel {
+                cancelled_action_hash: [5; 32],
+                cancelled_action_kind: 1,
+            },
+        };
+        for (signed_epoch, survives) in [(1, false), (2, true)] {
+            let mut range = Range::new(NOW);
+            range.state.entity_registry_action_state = Some(crate::EntityRegistryActionState {
+                pending: Some(action(U256::from(signed_epoch))),
+                ..Default::default()
+            });
+            range
+                .apply(|state, context| replace_own_board(state, context, 2))
+                .expect("own activation");
+            let actions = range.state.entity_registry_action_state.as_ref();
+            assert_eq!(actions.expect("actions").pending.is_some(), survives);
+            assert_eq!(range.messages().is_empty(), survives);
+        }
     }
 }

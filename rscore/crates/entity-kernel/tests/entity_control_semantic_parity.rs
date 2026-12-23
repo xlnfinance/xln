@@ -14,10 +14,8 @@ use xln_rscore_entity_kernel::{
     FinalizedJEventBatch, HashType, LocalEntityControlTx, LocalEntityTx,
     advance_entity_command_nonce, apply_local_entity_control_tx, assert_signed_entity_command,
     canonical_entity_registry_action_intent, certified_board_stack_key,
-    compute_entity_consensus_root, compute_entity_owned_sections,
-    current_entity_command_board_hash, decode_local_entity_control_tx,
-    decode_signed_entity_command, project_entity_consensus_sections,
-    resolve_board_handover_authority,
+    compute_entity_consensus_root, compute_entity_owned_sections, decode_local_entity_control_tx,
+    decode_signed_entity_command, project_entity_consensus_sections, resolve_activated_authority,
 };
 use xln_rscore_protocol::CanonicalValue;
 
@@ -519,6 +517,7 @@ fn typescript_and_rust_control_board_governance_match_exact_j_intents() {
     let cases = fixture["cases"].as_array().expect("cases");
     for name in [
         "entityRegistryProposeControlBoard",
+        "proposeOwnBoard",
         "entityRegistryActivateBoard",
     ] {
         let case = cases
@@ -565,7 +564,8 @@ fn typescript_and_rust_control_board_governance_match_exact_j_intents() {
             EntityRegistryGovernanceIntent::ProposeControlBoard {
                 shareholder_entity_id,
                 target_entity_id,
-                new_board_hash,
+                authority,
+                encoded_board,
                 target_board_epoch,
                 action_nonce,
                 proposal_hash,
@@ -578,8 +578,9 @@ fn typescript_and_rust_control_board_governance_match_exact_j_intents() {
                     expected["jTxs"][0]["entityId"]
                 );
                 assert_eq!(hex_word(target_entity_id), data["targetEntityId"]);
-                assert_eq!(hex_word(new_board_hash), data["newBoardHash"]);
-                assert_eq!(*target_board_epoch, 1);
+                assert_eq!(hex_word(encoded_board), data["encodedBoard"]);
+                assert_eq!(*authority as u64, data["authority"].as_u64().unwrap_or(1));
+                assert_eq!(target_board_epoch.to_string(), data["boardEpoch"]["value"]);
                 assert_eq!(action_nonce.to_string(), data["actionNonce"]["value"]);
                 assert_eq!(hex_word(proposal_hash), data["proposalHash"]);
                 assert_eq!(signer_id, data["signerId"].as_str().unwrap());
@@ -618,89 +619,67 @@ fn typescript_and_rust_control_board_governance_match_exact_j_intents() {
     }
 }
 
-#[test]
-fn typescript_and_rust_board_handover_match_post_authority_sections() {
-    let fixture = fixture();
-    let case = fixture["cases"]
-        .as_array()
-        .expect("cases")
-        .iter()
-        .find(|case| case["name"] == "boardHandover")
-        .expect("boardHandover");
-    let current = authority(case);
-    let board = &case["tx"]["data"]["board"];
-    let next_signer = board["validators"][0]
-        .as_str()
-        .expect("next signer")
-        .to_string();
-    let next = EntityFrameAuthority {
-        config: EntityConsensusConfig {
-            mode: ConsensusMode::ProposerBased,
-            threshold: 1,
-            validators: vec![next_signer.clone()],
-            shares: BTreeMap::from([(next_signer.clone(), 1)]),
-            jurisdiction: current.config.jurisdiction.clone(),
-        },
-        leader_state: EntityLeaderState {
-            active_validator_id: next_signer,
-            view: 0,
-            changed_at_height: 1,
-        },
-    };
-    let previous_board_hash =
-        word(&current_entity_command_board_hash(&current, "").expect("old board"));
-    let new_board_hash = word(&current_entity_command_board_hash(&next, "").expect("new board"));
-    let entity_id =
-        EntityId::parse(case["setup"]["entityId"].as_str().expect("entityId")).expect("entity");
-    let txs = vec![
-        CanonicalEntityTx::from_frame_projection(
-            EntityTxKind::JEvent,
-            CanonicalValue::Object(Vec::new()),
-        )
-        .expect("J event"),
-        CanonicalEntityTx::from_frame_projection(
-            EntityTxKind::BoardHandover,
-            canonical(&case["tx"]["data"]),
-        )
-        .expect("handover"),
-    ];
-    let batch = FinalizedJEventBatch {
-        j_height: 3,
-        j_block_hash: [0x15; 32],
+fn activation_batch(event: &Value) -> FinalizedJEventBatch {
+    let data = &event["data"];
+    let text = |field: &str| data[field].as_str().expect("activation field");
+    let number = |field: &str| text(field).parse::<BigInt>().expect("activation number");
+    let j_height = event["blockNumber"].as_u64().expect("block number");
+    FinalizedJEventBatch {
+        j_height,
+        j_block_hash: word(event["blockHash"].as_str().expect("block hash")),
         events: vec![JurisdictionEvent::BoardActivated(BoardActivatedEvent {
             metadata: JEventMetadata {
-                block_number: Some(3),
-                block_hash: Some([0x15; 32]),
-                transaction_hash: Some([0x25; 32]),
-                log_index: Some(0),
-                event_index: None,
+                block_number: Some(j_height),
+                ..JEventMetadata::default()
             },
-            entity_id: entity_id.clone(),
-            previous_board_hash,
-            new_board_hash,
-            previous_board_valid_until: BigInt::from(1_700_604_800_u64),
-            board_epoch: BigInt::from(1_u8),
+            entity_id: EntityId::parse(text("entityId")).expect("entity"),
+            previous_board_hash: word(text("previousBoardHash")),
+            new_board_hash: word(text("newBoardHash")),
+            previous_board_valid_until: number("previousBoardValidUntil"),
+            board_epoch: number("boardEpoch"),
+            encoded_board: hex::decode(&text("encodedBoard")[2..]).expect("encoded board"),
         })],
         dispute_finalization_evidence: Vec::new(),
         reserve_updates: Vec::new(),
         account_claims: Vec::new(),
-    };
-    let post = resolve_board_handover_authority(&current, entity_id.as_bytes(), 1, &txs, &[batch])
-        .expect("handover authority");
-    let projected =
-        project_entity_consensus_sections(&[], Vec::new(), &post, 1).expect("authority sections");
-    for field in ["config", "leaderState"] {
-        let expected = case["after"]["sections"]
+    }
+}
+
+#[test]
+fn typescript_and_rust_take_the_same_board_from_its_activation() {
+    let fixture = fixture();
+    for case in fixture["activations"].as_array().expect("activations") {
+        let name = case["name"].as_str().expect("name");
+        let entity_id =
+            EntityId::parse(case["setup"]["entityId"].as_str().expect("entityId")).expect("entity");
+        let batches = case["events"]
             .as_array()
-            .expect("sections")
+            .expect("events")
             .iter()
-            .find(|row| row["field"] == field)
-            .and_then(|row| row["digest"].as_str())
-            .expect("digest");
-        let actual = projected
-            .iter()
-            .find(|row| row.field == field)
-            .expect("projected field");
-        assert_eq!(actual.digest, expected, "{field}");
+            .map(activation_batch)
+            .collect::<Vec<_>>();
+        let outcome =
+            resolve_activated_authority(&authority(case), entity_id.as_bytes(), 1, &batches);
+        if let Some(code) = case["outcome"]["error"].as_str() {
+            let error = outcome.expect_err(name).to_string();
+            assert!(error.contains(code), "{name}: {error}");
+            continue;
+        }
+        let post = outcome.expect(name);
+        assert_eq!(
+            post.config,
+            authority(&json!({ "setup": { "config": case["outcome"]["config"] } })).config,
+            "{name}"
+        );
+        let sections = project_entity_consensus_sections(&[], Vec::new(), &post, 1)
+            .expect("authority sections");
+        for row in case["outcome"]["sections"].as_array().expect("sections") {
+            let field = row["field"].as_str().expect("field");
+            let actual = sections
+                .iter()
+                .find(|section| section.field == field)
+                .unwrap_or_else(|| panic!("{name}: {field}"));
+            assert_eq!(actual.digest, row["digest"], "{name}: {field}");
+        }
     }
 }

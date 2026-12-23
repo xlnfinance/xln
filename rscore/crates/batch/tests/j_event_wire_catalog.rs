@@ -82,6 +82,7 @@ fn catalog() -> Vec<JurisdictionEvent> {
             new_board_hash: b32(5),
             previous_board_valid_until: 6.into(),
             board_epoch: 7.into(),
+            encoded_board: vec![0x12, 0x34],
         }),
         JurisdictionEvent::ReserveUpdated(ReserveUpdatedEvent {
             metadata: metadata(),
@@ -243,7 +244,7 @@ fn all_eighteen_events_round_trip_and_match_typescript_hash() {
     // Action names (EntityRegistryActionExecuted/Cancelled) are part of the key.
     assert_eq!(
         hex_bytes(&canonical_events_hash(&events).expect("events hash")),
-        "0x6f021669409450aa3e551c597fb81ebd48b24683cef6f2e28ecff5cb9fca8213",
+        "0x0817d4bfd0c5ebcee7dcd244468ffade72bdb1273715a9acfac9a1c419533d3f",
     );
 }
 

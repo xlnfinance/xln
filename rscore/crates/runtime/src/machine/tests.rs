@@ -473,36 +473,6 @@ fn scheduled_wake_keeps_its_protocol_lane_and_exact_frame_projection()
 }
 
 #[test]
-fn board_handover_keeps_its_protocol_lane_for_atomic_j_frame() -> Result<(), RuntimeMachineError> {
-    let signer = format!("0x{}", "11".repeat(20));
-    let input = RuntimeEntityInput::decode(serde_json::json!({
-        "entityId": hex32(owner_bytes()),
-        "signerId": entity_signer_id(),
-        "entityTxs": [{
-            "type": "boardHandover",
-            "data": {
-                "board": {
-                    "mode": "proposer-based",
-                    "threshold": {"__xlnType":"BigInt", "value":"1"},
-                    "validators": [signer],
-                    "shares": {format!("0x{}", "11".repeat(20)): {
-                        "__xlnType":"BigInt", "value":"1"
-                    }}
-                }
-            }
-        }]
-    }))?;
-    assert!(input.is_board_handover_only());
-    let (_, pending, _) = input.into_parts();
-    assert!(matches!(
-        pending.as_slice(),
-        [super::types::EntityPendingWork::Projected(tx)]
-            if tx.kind == EntityTxKind::BoardHandover
-    ));
-    Ok(())
-}
-
-#[test]
 fn direct_payment_is_decoded_into_the_typed_local_financial_lane() -> Result<(), RuntimeMachineError>
 {
     let owner = hex32(owner_bytes());

@@ -87,8 +87,7 @@ fn decode_native_action_txs(
         )?;
         if matches!(
             kind_text.as_str(),
-            "boardHandover"
-                | "entityCommand"
+            "entityCommand"
                 | "runtimeOutput"
                 | "scheduledWake"
                 | "j_event"

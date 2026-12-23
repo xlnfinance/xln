@@ -44,6 +44,7 @@ pub fn encode_jurisdiction_event(event: &JurisdictionEvent) -> Result<AbiValue, 
             bytes(&value.new_board_hash),
             big(&value.previous_board_valid_until),
             big(&value.board_epoch),
+            bytes(&value.encoded_board),
         ]),
         JurisdictionEvent::ReserveUpdated(value) => tuple(vec![
             integer(4),

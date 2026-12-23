@@ -141,13 +141,6 @@ impl EntityPendingWork {
             _ => None,
         }
     }
-
-    pub(super) fn is_board_handover(&self) -> bool {
-        matches!(
-            self,
-            Self::Projected(tx) if tx.kind == EntityTxKind::BoardHandover
-        )
-    }
 }
 
 /// One canonical Entity FIFO item.
@@ -366,7 +359,6 @@ impl RuntimeEntityInput {
                 if matches!(
                     projection.kind,
                     xln_rscore_entity_kernel::EntityTxKind::ScheduledWake
-                        | xln_rscore_entity_kernel::EntityTxKind::BoardHandover
                         | xln_rscore_entity_kernel::EntityTxKind::ProposeAccountsNow
                 ) {
                     if !local_projected.is_empty() {
@@ -375,12 +367,10 @@ impl RuntimeEntityInput {
                             native: std::mem::take(&mut local_native),
                         });
                     }
-                    // Runtime-generated wake inputs, the exact board handover
-                    // preimage and the locally authored `proposeAccountsNow`
-                    // recovery marker are already protocol transactions.
-                    // Wrapping any of them in an EntityCommand would change the
-                    // certified bytes and authority. Handover is admitted only
-                    // into the atomic `[j_event, boardHandover]` frame below.
+                    // Runtime-generated wake inputs and the locally authored
+                    // `proposeAccountsNow` recovery marker are already protocol
+                    // transactions. Wrapping either in an EntityCommand would
+                    // change the certified bytes and authority.
                     pending_work.push(EntityPendingWork::Projected(projection));
                     continue;
                 }
@@ -548,10 +538,6 @@ impl RuntimeEntityInput {
         self.pending_work
             .iter()
             .find_map(EntityPendingWork::scheduled_wake)
-    }
-
-    pub(super) fn is_board_handover_only(&self) -> bool {
-        self.pending_work.len() == 1 && self.pending_work[0].is_board_handover()
     }
 
     pub(crate) fn into_parts(

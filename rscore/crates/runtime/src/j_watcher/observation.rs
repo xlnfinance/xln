@@ -333,6 +333,7 @@ fn event_abi(value: &Value, path: &str) -> Result<AbiValue, JWatcherError> {
             b("newBoardHash")?,
             big("previousBoardValidUntil")?,
             big("boardEpoch")?,
+            b("encodedBoard")?,
         ]),
         "ReserveUpdated" => row.extend([t("entity")?, n("tokenId")?, big("newBalance")?]),
         "ExternalWalletSnapshot" => {

@@ -54,7 +54,6 @@ pub(super) fn is_local_tx_lane(input: &RuntimeEntityInput) -> bool {
         && input.runtime_output().is_none()
         && input.atomic_pair().is_none()
         && input.j_prefix_attestation().is_none()
-        && !input.is_board_handover_only()
 }
 
 pub(in crate::machine) fn is_continuation_lane(input: &RuntimeEntityInput) -> bool {
@@ -63,7 +62,6 @@ pub(in crate::machine) fn is_continuation_lane(input: &RuntimeEntityInput) -> bo
         && input.runtime_output().is_none()
         && input.atomic_pair().is_none()
         && input.j_prefix_attestation().is_none()
-        && !input.is_board_handover_only()
 }
 
 /// TS mergeEntityInputs iterates lanes in insertion order. A later input
@@ -93,7 +91,7 @@ pub(super) fn merge_positions(inputs: &[RuntimeEntityInput]) -> Vec<usize> {
             }
             continue;
         }
-        if input.j_prefix_attestation().is_some() || input.is_board_handover_only() {
+        if input.j_prefix_attestation().is_some() {
             positions.push(index);
             continue;
         }

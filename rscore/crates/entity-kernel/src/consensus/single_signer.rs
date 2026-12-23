@@ -175,6 +175,19 @@ impl EntitySingleSigner {
         &self.signer_id
     }
 
+    /// The same key under another board, or `None` when it cannot sign for that board alone.
+    pub fn on_board(&self, authority: &EntityFrameAuthority) -> Option<Self> {
+        let config = &authority.config;
+        if !authority.is_single_signer().ok()? {
+            return None;
+        }
+        Some(Self {
+            weight: u128::from(*config.shares.get(&self.signer_id)?),
+            threshold: u128::from(config.threshold),
+            ..self.clone()
+        })
+    }
+
     /// EOA bound to this replica's signer alias by its private key.
     pub fn signer_address(&self) -> Option<[u8; 20]> {
         address_of_private_key(&self.private_key)

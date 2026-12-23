@@ -831,6 +831,7 @@ mod tests {
                 new_board_hash: [next; 32],
                 previous_board_valid_until: BigInt::from(height + 100),
                 board_epoch: BigInt::from(epoch),
+                encoded_board: Vec::new(),
             })
         };
         let rejected = |state: &mut CertifiedBoardState, event: &JurisdictionEvent| {

@@ -53,6 +53,7 @@ pub(crate) fn canonical_event_data_value(
                 text(&value.previous_board_valid_until.to_string()),
             ),
             ("boardEpoch", text(&value.board_epoch.to_string())),
+            ("encodedBoard", bytes(&value.encoded_board)),
         ]),
         JurisdictionEvent::ReserveUpdated(value) => object(vec![
             ("entity", text(&value.entity)),

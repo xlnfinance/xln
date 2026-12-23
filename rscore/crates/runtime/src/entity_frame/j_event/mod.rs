@@ -257,7 +257,8 @@ mod tests {
                 "previousBoardHash": hash,
                 "newBoardHash": hash,
                 "previousBoardValidUntil": "0",
-                "boardEpoch": "1"
+                "boardEpoch": "1",
+                "encodedBoard": "0x"
             }
         }])))
         .expect_err("zero until");

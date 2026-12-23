@@ -1,7 +1,7 @@
 //! Content-addressed dispute bytes are committed with the watcher cursor.
 use super::abi::{
-    COUNTER_DISPUTE_REGISTERED_TOPIC, ContractEventKind, DISPUTE_STARTED_TOPIC, decode_dispute_log,
-    decode_dispute_started, event_kind, hex, token_bytes, token_word,
+    COUNTER_DISPUTE_REGISTERED_TOPIC, ContractEventKind, DISPUTE_STARTED_TOPIC,
+    decode_dispute_started, decode_dynamic_log, event_kind, hex, token_bytes, token_word,
 };
 use super::receipt::{fixed_hex, parse_hex, safe_u64};
 use super::types::{JWatcherConfig, JWatcherError, JsonRpc, RpcLog, RpcReceipt};
@@ -150,8 +150,9 @@ pub(super) fn remember(state: &mut DisputeReferences, log: &RpcLog) -> Result<()
             (start.proofbody_hash, start.proofbody.clone(), Some(start))
         }
         Some(ContractEventKind::CounterDisputeRegistered) => {
-            let fields = decode_dispute_log(
+            let fields = decode_dynamic_log(
                 log,
+                3,
                 &[
                     ethabi::ParamType::Bool,
                     ethabi::ParamType::FixedBytes(32),

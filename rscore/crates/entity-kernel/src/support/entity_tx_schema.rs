@@ -56,7 +56,7 @@ pub(crate) const SCHEMAS: &[(&str, &str)] = &[
     ("entityRegistryCancelAction", "actionHash:string"),
     (
         "entityRegistryProposeControlBoard",
-        "targetEntityId:string newBoardHash:string actionNonce:bigint supporterVotes?:array authority?:string",
+        "targetEntityId:string board:record actionNonce:bigint supporterVotes?:array authority?:string",
     ),
     ("entityRegistryActivateBoard", "targetEntityId:string"),
     ("j_rebroadcast", "gasBumpBps?:integer"),
