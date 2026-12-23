@@ -54,8 +54,8 @@ export const isEventRelevantToEntity = (
     case 'EntityRegistered':
     case 'BoardActivated':
     case 'SecretRevealed':
-    // Anyone may write a reveal, and the event names nobody.
     case 'HashLadderRevealRegistered':
+      // Reveal events name no recipient, so every Entity sees them.
       return true;
     case 'CounterDisputeRegistered':
       return (

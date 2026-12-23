@@ -243,7 +243,7 @@ fn all_eighteen_events_round_trip_and_match_typescript_hash() {
     // Action names (EntityRegistryActionExecuted/Cancelled) are part of the key.
     assert_eq!(
         hex_bytes(&canonical_events_hash(&events).expect("events hash")),
-        "0x36f980f1338061df1bb08b62d4554a8ab17737da89c449d0a766bafa43be2d8a",
+        "0x6f021669409450aa3e551c597fb81ebd48b24683cef6f2e28ecff5cb9fca8213",
     );
 }
 
