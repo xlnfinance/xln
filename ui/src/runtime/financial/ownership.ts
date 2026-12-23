@@ -8,11 +8,12 @@ import type { RuntimeAdapterViewFrame, RuntimeInput } from '@xln/core/node/api/p
 import { entityTreasuryAddress } from '@xln/core/entity/factory';
 import {
 	ENTITY_SHARE_SUPPLY,
-	buildControlBoardActivationInputs,
-	buildControlBoardProposalInput,
+	buildBoardActivationInput,
+	buildBoardProposalInput,
 	buildEntityShareReleaseInput,
 	projectEntityShareTokens,
-	type ControlTakeoverBoard,
+	readPendingBoard,
+	type BoardSeats,
 	type EntityShareTokenProjection,
 } from '@xln/frontend/lib/components/Entity/ownership/ownership-flow';
 import { getEmbeddedEnv } from '../adapter';
@@ -104,21 +105,14 @@ export function takeoverTargets(entityId: string, signerId: string, names: Map<s
 
 function requireTarget(targetEntityId: string, signerId: string) {
 	const env = getEmbeddedEnv();
-	if (!env) throw new Error('A takeover needs a local runtime');
+	if (!env) throw new Error('Replacing a board needs a local runtime');
 	const target = normalize(targetEntityId);
 	const signer = normalize(signerId);
 	const replica = Array.from(env.state.eReplicas?.values?.() ?? []).find(candidate => normalize(candidate.state?.entityId) === target && normalize(candidate.signerId) === signer);
 	if (!replica) throw new Error(`No replica of ${target.slice(0, 10)}… for this signer`);
 	if (!replica.state.config.validators.some(validator => normalize(validator) === signer)) throw new Error('Our signer is not on that board');
-	return { env, replica };
+	return replica;
 }
-
-const takeoverBoard = (mode: ControlTakeoverBoard['mode'], signerId: string): ControlTakeoverBoard => ({
-	mode,
-	threshold: 1n,
-	validators: [normalize(signerId)],
-	shares: { [normalize(signerId)]: 1n },
-});
 
 /** Read full on-chain Corporate Passport + DGCL §160(c) Cap Table for a numbered entity. */
 export async function readCorporatePassport(entityId: string, signerId: string): Promise<CorporatePassport> {
@@ -127,10 +121,10 @@ export async function readCorporatePassport(entityId: string, signerId: string):
 	const entityNumber = BigInt(canonicalId);
 	const treasury = entityTreasuryAddress(entityNumber);
 	const jadapter = await hostedJAdapter(entityId, signerId);
-	const [entity, boardEpoch, pendingProposalNonce, tokenIds, latestBlock, registry] = await Promise.all([
+	const [entity, boardEpoch, pendingBoard, tokenIds, latestBlock, registry] = await Promise.all([
 		jadapter.entityRegistry.entities(canonicalId),
 		jadapter.entityRegistry.boardEpochs(canonicalId),
-		jadapter.entityRegistry.pendingProposalNonce(canonicalId),
+		readPendingBoard(jadapter, canonicalId),
 		jadapter.entityRegistry.getTokenIds(entityNumber),
 		jadapter.provider.getBlock('latest'),
 		jadapter.getTokenRegistry(),
@@ -152,9 +146,7 @@ export async function readCorporatePassport(entityId: string, signerId: string):
 		isFoundation: entityNumber === 1n,
 		boardEpoch: BigInt(boardEpoch),
 		currentBoardHash: normalize(entity.currentBoardHash),
-		proposedBoardHash: normalize(entity.proposedBoardHash),
-		pendingProposalNonce: BigInt(pendingProposalNonce),
-		activateAt: BigInt(entity.activateAt),
+		pendingBoard,
 		previousBoardHash: normalize(entity.previousBoardHash),
 		previousBoardValidUntil: BigInt(entity.previousBoardValidUntil),
 		previousBoardHash2: normalize(entity.previousBoardHash2),
@@ -169,14 +161,15 @@ export async function readCorporatePassport(entityId: string, signerId: string):
 }
 
 export async function readTakeoverStatus(entityId: string, signerId: string, targetEntityId: string): Promise<TakeoverStatus & { controlMajority: boolean }> {
-	const { replica } = requireTarget(targetEntityId, signerId);
+	const xln = await getXLN();
+	const replica = requireTarget(targetEntityId, signerId);
 	const targetId = replica.state.entityId;
 	const targetNum = BigInt(targetId);
 	const treasury = entityTreasuryAddress(targetNum);
 	const jadapter = await hostedJAdapter(entityId, signerId);
-	const [entity, pendingProposalNonce, tokenIds, latestBlock, registry] = await Promise.all([
+	const [entity, pendingBoard, tokenIds, latestBlock, registry] = await Promise.all([
 		jadapter.entityRegistry.entities(targetId),
-		jadapter.entityRegistry.pendingProposalNonce(targetId),
+		readPendingBoard(jadapter, xln.toEntityId(targetId)),
 		jadapter.entityRegistry.getTokenIds(targetNum),
 		jadapter.provider.getBlock('latest'),
 		jadapter.getTokenRegistry(),
@@ -200,56 +193,37 @@ export async function readTakeoverStatus(entityId: string, signerId: string, tar
 		controlMajority: majority.hasMajority,
 		targetEntityId: normalize(targetId),
 		currentBoardHash: normalize(entity.currentBoardHash),
-		proposedBoardHash: normalize(entity.proposedBoardHash),
-		pendingProposalNonce: BigInt(pendingProposalNonce),
-		previousBoardValidUntil2: BigInt(entity.previousBoardValidUntil2),
-		currentUnix: BigInt(latestBlock.timestamp),
-		activateAt: BigInt(entity.activateAt),
+		pendingBoard,
+		currentValidators: replica.state.config.validators,
 		externalCirculating: capTable.externalCirculating,
-		supportBalance: support,
 		votingShareBps: majority.votingShareBps,
 	};
 }
 
-export async function proposeTakeover(
-	entityId: string,
-	signerId: string,
-	targetEntityId: string,
-	customBoard?: ControlTakeoverBoard,
-): Promise<void> {
+/** The company's own board replaces itself; the board of another company falls to a majority of its CONTROL shares. */
+export async function proposeBoard(entityId: string, signerId: string, targetEntityId: string, board: BoardSeats): Promise<void> {
 	const xln = await getXLN();
-	const { env, replica } = requireTarget(targetEntityId, signerId);
-	const board = customBoard ?? takeoverBoard(replica.state.config.mode, signerId);
-	const encodedBoard = xln.encodeBoard(
-		{ ...board, ...(replica.state.config.jurisdiction ? { jurisdiction: structuredClone(replica.state.config.jurisdiction) } : {}) },
-		env,
-	);
-	const boardHash = normalize(xln.hashBoard(encodedBoard));
-	const jadapter = await hostedJAdapter(entityId, signerId);
-	// proposeBoard accepts only committed (on-chain validated) board preimages.
-	if (!(await jadapter.entityRegistry.committedBoards(boardHash))) {
-		const commitReceipt = await (await jadapter.entityRegistry.commitBoard(encodedBoard)).wait();
-		if (commitReceipt?.status !== 1) throw new Error(`BOARD_COMMIT_FAILED:${boardHash}`);
-	}
-	const actionNonce = BigInt(await jadapter.entityRegistry.controlActionNonces(replica.state.entityId)) + 1n;
-	const input = buildControlBoardProposalInput({
-		shareholderEntityId: xln.toEntityId(entityId),
-		signerId: normalize(signerId),
-		targetEntityId: xln.toEntityId(replica.state.entityId),
-		newBoardHash: boardHash,
-		actionNonce,
-	});
-	await sendRuntimeInput({ runtimeTxs: [], entityInputs: [input] } as RuntimeInput);
+	const replica = requireTarget(targetEntityId, signerId);
+	const targetId = xln.toEntityId(replica.state.entityId);
+	const { entityRegistry } = await hostedJAdapter(entityId, signerId);
+	const usedNonce = normalize(entityId) === normalize(targetId)
+		? await entityRegistry.boardActionNonces(targetId)
+		: await entityRegistry.controlActionNonces(targetId);
+	await sendRuntimeInput({
+		runtimeTxs: [],
+		entityInputs: [buildBoardProposalInput({
+			entityId: xln.toEntityId(entityId),
+			signerId,
+			targetEntityId: targetId,
+			board,
+			currentValidators: replica.state.config.validators,
+			actionNonce: BigInt(usedNonce) + 1n,
+		})],
+	} as RuntimeInput);
 }
 
-export async function activateTakeover(entityId: string, signerId: string, targetEntityId: string): Promise<void> {
+export async function completeBoardReplacement(entityId: string, signerId: string, targetEntityId: string): Promise<void> {
 	const xln = await getXLN();
-	const { replica } = requireTarget(targetEntityId, signerId);
-	const inputs = buildControlBoardActivationInputs({
-		shareholderEntityId: xln.toEntityId(entityId),
-		targetEntityId: xln.toEntityId(replica.state.entityId),
-		signerId: normalize(signerId),
-		board: takeoverBoard(replica.state.config.mode, signerId),
-	});
-	await sendRuntimeInput({ runtimeTxs: [], entityInputs: [...inputs] } as RuntimeInput);
+	const input = buildBoardActivationInput({ entityId: xln.toEntityId(entityId), signerId, targetEntityId: xln.toEntityId(targetEntityId) });
+	await sendRuntimeInput({ runtimeTxs: [], entityInputs: [input] } as RuntimeInput);
 }

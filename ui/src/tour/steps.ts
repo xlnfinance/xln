@@ -4,6 +4,7 @@ import { WALLET_LESSONS } from '@xln/frontend/lib/tutorial/curriculum';
 import type { PaymentTerminalEvent } from '@xln/frontend/lib/stores/network/paymentTerminalMonitor';
 import { collateral, committed } from './outcomes';
 import type { WalletView } from '../runtime/views';
+import type { PendingBoard } from '@xln/frontend/lib/components/Entity/ownership/ownership-flow';
 
 export type TourContext = {
   wallet: WalletView;
@@ -36,9 +37,7 @@ export type TourContext = {
         entityId: string;
         targetId: string;
         controlMajority: boolean;
-        proposedBoardHash: string;
-        activateAt: bigint;
-        currentUnix: bigint;
+        pendingBoard: Pick<PendingBoard, 'now' | 'readyAt'> | null;
       }
     | undefined;
   backup?: { runtimeId: string; entityId: string; height: number; storedBytes: number };

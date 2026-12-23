@@ -1,4 +1,6 @@
+import { Fragment } from 'react';
 import { MAX_BOARD_DIRECTORS, type BoardDirectorDraft } from '../../runtime/financial/boardroom';
+import { SEAT_WITHOUT_DEVICE } from './PendingBoardCard';
 
 type BoardDraftEditorProps = {
 	title: string;
@@ -8,6 +10,8 @@ type BoardDraftEditorProps = {
 	onDirectorsChange: (next: BoardDirectorDraft[]) => void;
 	onThresholdChange: (next: string) => void;
 	keepFirst?: boolean;
+	/** The board being replaced; absent while a company is founded. */
+	currentValidators?: readonly string[] | undefined;
 } & (
   | { onSubmit: () => void; submitLabel: string; submitTestId: string }
   | { onSubmit?: never; submitLabel?: never; submitTestId?: never }
@@ -20,6 +24,7 @@ export function BoardDraftEditor({
 	submitLabel,
 	submitTestId,
 	keepFirst = false,
+	currentValidators,
 	directors,
 	thresholdText,
 	disabled,
@@ -59,7 +64,7 @@ export function BoardDraftEditor({
 			</div>
 			<div style={{ display: 'grid', gap: 6, marginTop: 8 }}>
 				{directors.map((director, idx) => (
-					<div key={idx} style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 68px auto', gap: 6, alignItems: 'center' }}>
+					<Fragment key={idx}><div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 68px auto', gap: 6, alignItems: 'center' }}>
 						<input
 							type="text"
 							value={director.address}
@@ -85,6 +90,9 @@ export function BoardDraftEditor({
 							</button>
 						) : <span />}
 					</div>
+					{currentValidators && director.address.trim() && !currentValidators.some(seat => seat.toLowerCase() === director.address.trim().toLowerCase())
+						? <p className="note" style={{ margin: 0 }}>{SEAT_WITHOUT_DEVICE}</p> : null}
+					</Fragment>
 				))}
 			</div>
 			<div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 8, flexWrap: 'wrap' }}>

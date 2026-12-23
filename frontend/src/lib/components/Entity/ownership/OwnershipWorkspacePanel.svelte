@@ -1,4 +1,5 @@
 <script lang="ts">
+import { onMount } from 'svelte';
 import type { EntityReadView } from '#lib/components/Entity/core/entity-panel-types.ts';
 
 import type {
@@ -15,11 +16,12 @@ import { requireRuntimeEnv } from "../core/entity-panel-model";
 import type { ExternalToken } from "../assets/entity-asset-catalog";
 import OwnershipPanel from "./OwnershipPanel.svelte";
 import {
-  buildControlBoardActivationInputs,
-  buildControlBoardProposalInput,
+  buildBoardActivationInput,
+  buildBoardProposalInput,
   buildEntityShareReleaseInput,
   projectEntityShareTokens,
-  type ControlTakeoverBoard,
+  readPendingBoard,
+  type PendingBoard,
 } from "./ownership-flow";
 
 export let entityName: string;
@@ -40,13 +42,8 @@ export let reportDiagnostic: (message: string, details?: unknown) => void;
 let busy = false;
 let error = "";
 let takeoverTargetId = "";
-let takeoverStatus: null | {
-  targetEntityId: string;
-  currentBoardHash: string;
-  proposedBoardHash: string;
-  currentUnix: bigint;
-  activateAt: bigint;
-} = null;
+let pendingBoard: PendingBoard | null = null;
+let targetPendingBoard: PendingBoard | null | undefined;
 
 const errorMessage = (value: unknown, defaultMessage: string): string =>
   value instanceof Error && value.message ? value.message : defaultMessage;
@@ -91,9 +88,10 @@ $: takeoverTargets = (() => {
   }
   return [...candidates.values()].sort((left, right) => left.name.localeCompare(right.name));
 })();
+$: { takeoverTargetId; targetPendingBoard = undefined; }
 $: if (takeoverTargetId && !takeoverTargets.some(target => target.entityId === takeoverTargetId)) {
   takeoverTargetId = "";
-  takeoverStatus = null;
+  targetPendingBoard = undefined;
 }
 
 const requireTakeoverTarget = (targetEntityId: string): EntityReadView => {
@@ -111,102 +109,76 @@ const requireTakeoverTarget = (targetEntityId: string): EntityReadView => {
   return target;
 };
 
-const buildTakeoverBoard = (target: EntityReadView): ControlTakeoverBoard => ({
-  mode: target.state.config.mode,
-  threshold: 1n,
-  validators: [signerId.toLowerCase()],
-  shares: { [signerId.toLowerCase()]: 1n },
+const readPending = async (targetEntityId: string): Promise<PendingBoard | null> => {
+  const xln = await getXLN();
+  const jadapter = resolveJAdapter(xln, requireRuntimeEnv(runtimeEnv, "pending-board"), "pending-board");
+  return readPendingBoard(jadapter, toEntityId(targetEntityId));
+};
+
+const refreshOwnPending = async (ownEntityId: string): Promise<void> => {
+  try {
+    const next = await readPending(ownEntityId);
+    if (ownEntityId === entityId) pendingBoard = next;
+  } catch (cause) {
+    error = errorMessage(cause, "The company's pending board could not be read");
+  }
+};
+// A replacement appears with a frame of this company, and becomes due with time alone.
+$: ownBoardVersion = isNumbered && activeIsLive ? `${entityId}:${replica.state.height}` : "";
+$: if (ownBoardVersion) void refreshOwnPending(entityId);
+else pendingBoard = null;
+onMount(() => {
+  const timer = setInterval(() => {
+    if (pendingBoard && pendingBoard.now < pendingBoard.readyAt) void refreshOwnPending(entityId);
+  }, 15_000);
+  return () => clearInterval(timer);
 });
 
-const refreshTakeover = async (targetEntityId: string): Promise<void> => {
+const runBoardAction = async (failure: string, work: () => Promise<void>): Promise<void> => {
   busy = true;
   error = "";
   try {
-    const xln = await getXLN();
-    const env = requireRuntimeEnv(runtimeEnv, "control-takeover-refresh");
-    const target = requireTakeoverTarget(targetEntityId);
-    const jadapter = resolveJAdapter(xln, env, "control-takeover-refresh");
-    const entity = await jadapter.entityRegistry.entities(target.state.entityId);
-    // Governance delays are seconds: activateBoard needs block.timestamp >= activateAt.
-    const latestBlock = await jadapter.provider.getBlock("latest");
-    if (!latestBlock) throw new Error("CONTROL_TAKEOVER_LATEST_BLOCK_MISSING");
-    takeoverTargetId = target.state.entityId.toLowerCase();
-    takeoverStatus = {
-      targetEntityId: takeoverTargetId,
-      currentBoardHash: String(entity.currentBoardHash).toLowerCase(),
-      proposedBoardHash: String(entity.proposedBoardHash).toLowerCase(),
-      currentUnix: BigInt(latestBlock.timestamp),
-      activateAt: BigInt(entity.activateAt),
-    };
+    await work();
   } catch (cause) {
-    error = errorMessage(cause, "CONTROL takeover status failed");
+    error = errorMessage(cause, failure);
     toasts.error(error);
   } finally {
     busy = false;
   }
 };
 
-const proposeTakeover = async (targetEntityId: string): Promise<void> => {
-  busy = true;
-  error = "";
-  try {
-    const xln = await getXLN();
-    const env = requireRuntimeEnv(runtimeEnv, "control-takeover-propose");
+const refreshTakeover = (targetEntityId: string): Promise<void> =>
+  runBoardAction("The target board could not be read", async () => {
+    targetPendingBoard = await readPending(requireTakeoverTarget(targetEntityId).state.entityId);
+  });
+
+const proposeTakeover = (targetEntityId: string): Promise<void> =>
+  runBoardAction("The new board could not be proposed", async () => {
     const target = requireTakeoverTarget(targetEntityId);
+    const targetId = toEntityId(target.state.entityId);
     const proposerSignerId = resolveEntitySigner(entityId, "control-takeover-propose").toLowerCase();
-    const board = buildTakeoverBoard(target);
-    const encodedBoard = xln.encodeBoard({
-      ...board,
-      ...(target.state.config.jurisdiction
-        ? { jurisdiction: structuredClone(target.state.config.jurisdiction) }
-        : {}),
-    }, env);
-    const boardHash = xln.hashBoard(encodedBoard).toLowerCase();
-    const jadapter = resolveJAdapter(xln, env, "control-takeover-propose");
-    // proposeBoard accepts only committed (on-chain validated) board preimages.
-    // Only this proposer holds the preimage; commit it before the proposal
-    // carries the bare hash through Entity consensus.
-    if (!(await jadapter.entityRegistry.committedBoards(boardHash))) {
-      const commitReceipt = await (await jadapter.entityRegistry.commitBoard(encodedBoard)).wait();
-      if (commitReceipt?.status !== 1) throw new Error(`BOARD_COMMIT_FAILED:${boardHash}`);
-    }
-    const actionNonce = BigInt(await jadapter.entityRegistry.controlActionNonces(target.state.entityId)) + 1n;
-    await submitEntityInputs([buildControlBoardProposalInput({
-      shareholderEntityId: toEntityId(entityId),
+    const jadapter = resolveJAdapter(await getXLN(), requireRuntimeEnv(runtimeEnv, "control-takeover-propose"), "control-takeover-propose");
+    const newDirector = signerId.toLowerCase();
+    await submitEntityInputs([buildBoardProposalInput({
+      entityId: toEntityId(entityId),
       signerId: proposerSignerId,
-      targetEntityId: toEntityId(target.state.entityId),
-      newBoardHash: boardHash,
-      actionNonce,
+      targetEntityId: targetId,
+      board: { threshold: 1n, validators: [newDirector], shares: { [newDirector]: 1n } },
+      currentValidators: target.state.config.validators,
+      actionNonce: BigInt(await jadapter.entityRegistry.controlActionNonces(targetId)) + 1n,
     })]);
-    toasts.info("CONTROL board proposal submitted through Entity consensus");
-  } catch (cause) {
-    error = errorMessage(cause, "CONTROL board proposal failed");
-    toasts.error(error);
-  } finally {
-    busy = false;
-  }
-};
+    toasts.info("The new board is proposed");
+  });
 
-const activateTakeover = async (targetEntityId: string): Promise<void> => {
-  busy = true;
-  error = "";
-  try {
-    const target = requireTakeoverTarget(targetEntityId);
-    const proposerSignerId = resolveEntitySigner(entityId, "control-takeover-activate").toLowerCase();
-    await submitEntityInputs([...buildControlBoardActivationInputs({
-      shareholderEntityId: toEntityId(entityId),
-      targetEntityId: toEntityId(target.state.entityId),
-      signerId: proposerSignerId,
-      board: buildTakeoverBoard(target),
+const completeReplacement = (targetEntityId: string): Promise<void> =>
+  runBoardAction("The replacement could not be completed", async () => {
+    await submitEntityInputs([buildBoardActivationInput({
+      entityId: toEntityId(entityId),
+      signerId: resolveEntitySigner(entityId, "board-activate"),
+      targetEntityId: toEntityId(targetEntityId),
     })]);
-    toasts.info("Board activation and state handover submitted");
-  } catch (cause) {
-    error = errorMessage(cause, "Board activation failed");
-    toasts.error(error);
-  } finally {
-    busy = false;
-  }
-};
+    toasts.info("The new board takes over once the Jurisdiction confirms it");
+  });
 
 const releaseTreasuryShares = async (): Promise<void> => {
   if (!runtimeModuleAvailable) throw new Error("ENTITY_SHARE_RUNTIME_MODULE_UNAVAILABLE");
@@ -247,10 +219,14 @@ const releaseTreasuryShares = async (): Promise<void> => {
   {busy}
   {error}
   takeoverTargets={takeoverTargets}
-  takeoverTargetId={takeoverTargetId}
-  takeoverStatus={takeoverStatus}
+  bind:takeoverTargetId
+  {signerId}
+  currentValidators={replica.state.config.validators}
+  {pendingBoard}
+  {targetPendingBoard}
+  targetValidators={activeReplicas && takeoverTargetId ? requireTakeoverTarget(takeoverTargetId).state.config.validators : []}
   onReleaseShares={releaseTreasuryShares}
   onRefreshTakeover={refreshTakeover}
   onProposeTakeover={proposeTakeover}
-  onActivateTakeover={activateTakeover}
+  onCompleteReplacement={completeReplacement}
 />

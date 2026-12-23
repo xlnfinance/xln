@@ -4,15 +4,17 @@ import {
 	MAX_VOTE_COMMENT_CHARS,
 	parseBoardDraft,
 	projectBoardroomProposals,
-	proposeBoardSelfRotation,
 	submitBoardResolution,
 	submitBoardVote,
 	type BoardDirectorDraft,
 } from '../../runtime/financial/boardroom';
+import { completeBoardReplacement, proposeBoard } from '../../runtime/financial/ownership';
+import type { PendingBoard } from '@xln/frontend/lib/components/Entity/ownership/ownership-flow';
 import { shortId } from '../../runtime/format';
 import { ConnectDevices } from './BoardConsent';
 import { boardDeviceStatus } from '../wallet-screen';
 import { BoardDraftEditor } from './BoardDraftEditor';
+import { PendingBoardCard } from './PendingBoardCard';
 
 type BoardCoreView = {
 	height: number;
@@ -25,6 +27,7 @@ type BoardroomPanelProps = {
 	signerId: string;
 	core: BoardCoreView | undefined;
 	numbered: boolean;
+	pendingBoard: PendingBoard | null;
 	boardReady: boolean;
 	commandReady: boolean;
 	busy: string | null;
@@ -47,6 +50,7 @@ export function BoardroomPanel({
 	signerId,
 	core,
 	numbered,
+	pendingBoard,
 	boardReady,
 	commandReady,
 	busy,
@@ -192,15 +196,25 @@ export function BoardroomPanel({
 				)}
 			</div>
 
-			{numbered && isDirector && config ? (
+			{pendingBoard && config ? (
+				<PendingBoardCard
+					pending={pendingBoard}
+					currentValidators={config.validators}
+					signerId={signerId}
+					disabled={!isDirector || !commandReady || !boardReady || busy !== null}
+					busy={busy === 'complete-board'}
+					onComplete={() => void onRun('complete-board', 'The new board takes over once the Jurisdiction confirms it', () => completeBoardReplacement(entityId, signerId, entityId))}
+				/>
+			) : numbered && isDirector && config ? (
 				<div style={{ marginTop: 10 }}>
 					<button type="button" className="btn ghost" disabled={!boardReady} onClick={() => setRotationOpen(open => !open)} data-testid="boardroom-toggle-rotation">
-						{!boardReady ? 'Syncing registered board…' : rotationOpen ? 'Hide board rotation editor' : 'Rotate board (1–15 directors)'}
+						{!boardReady ? 'Syncing registered board…' : rotationOpen ? 'Hide the new board' : 'Replace the board'}
 					</button>
 					{rotationOpen && boardReady ? (
 						<BoardDraftEditor
-							title="Board self-rotation (BOARD authority)"
-							submitLabel={busy === 'rotate-board' ? 'Proposing rotation…' : 'Propose new board'}
+							title="New board"
+							currentValidators={config.validators}
+							submitLabel={busy === 'rotate-board' ? 'Proposing…' : 'Propose this board'}
 							submitTestId="boardroom-rotate-board"
 							directors={directors}
 							thresholdText={thresholdText}
@@ -208,9 +222,8 @@ export function BoardroomPanel({
 							onDirectorsChange={setDirectors}
 							onThresholdChange={setThresholdText}
 							onSubmit={() =>
-								void onRun('rotate-board', 'Board self-rotation submitted to EntityRegistry', async () => {
-									const nextBoard = parseBoardDraft(config.mode, directors, thresholdText);
-									await proposeBoardSelfRotation(entityId, signerId, nextBoard);
+								void onRun('rotate-board', 'The new board is proposed', async () => {
+									await proposeBoard(entityId, signerId, entityId, parseBoardDraft(directors, thresholdText));
 									setRotationOpen(false);
 								})}
 						/>

@@ -62,7 +62,6 @@ describe('TradFi Boardroom projections & 1-15 director slate builder', () => {
 
 	test('validates 1..15 unique directors and quorum threshold bounds', () => {
 		const valid = parseBoardDraft(
-			'proposer-based',
 			[
 				{ address: ALICE.toUpperCase(), weight: '60' },
 				{ address: BOB, weight: '40' },
@@ -72,15 +71,14 @@ describe('TradFi Boardroom projections & 1-15 director slate builder', () => {
 		expect(valid.validators).toEqual([ALICE, BOB]);
 		expect(valid.threshold).toBe(61n);
 
-		expect(() => parseBoardDraft('proposer-based', [], '1')).toThrow();
+		expect(() => parseBoardDraft([], '1')).toThrow();
 		const tooMany = Array.from({ length: MAX_BOARD_DIRECTORS + 1 }, (_, index) => ({
 			address: `0x${(index + 1).toString(16).padStart(40, '0')}`,
 			weight: '1',
 		}));
-		expect(() => parseBoardDraft('proposer-based', tooMany, '1')).toThrow();
+		expect(() => parseBoardDraft(tooMany, '1')).toThrow();
 		expect(() =>
 			parseBoardDraft(
-				'proposer-based',
 				[
 					{ address: ALICE, weight: '10' },
 					{ address: ALICE, weight: '10' },
@@ -88,7 +86,7 @@ describe('TradFi Boardroom projections & 1-15 director slate builder', () => {
 				'10',
 			),
 		).toThrow();
-		expect(() => parseBoardDraft('proposer-based', [{ address: ALICE, weight: '10' }], '11')).toThrow();
+		expect(() => parseBoardDraft([{ address: ALICE, weight: '10' }], '11')).toThrow();
 	});
 });
 
@@ -129,7 +127,7 @@ describe('Registered entity creation', () => {
 			const seats = [mac, phone].map(({ vote }) => ({ address: vote.signerId, weight: '1' }));
 			const board = parseFormationBoard(mac.vote.signerId, seats, '2');
 			const id = generateLazyEntityId(board.members, BigInt(board.threshold));
-			const config = parseBoardDraft('proposer-based', seats, '2');
+			const config = { mode: 'proposer-based' as const, ...parseBoardDraft(seats, '2') };
 			expect(getCachedSignerPrivateKey(mac.env, phone.vote.signerId)).toBeNull();
 			expect(getCachedSignerPrivateKey(phone.env, mac.vote.signerId)).toBeNull();
 			for (const { vote } of [mac, phone]) {
@@ -153,7 +151,7 @@ describe('Registered entity creation', () => {
 		for (const address of ['0x' + '0'.repeat(40), '0x52908400098527886E0F7030069857D2E4169Ee7']) {
 			const seats = [alice, { ...bob, address }];
 			expect(() => parseFormationBoard(ALICE, seats, '2')).toThrow(/address/i);
-			expect(() => parseBoardDraft('proposer-based', seats, '2')).toThrow(/address/i);
+			expect(() => parseBoardDraft(seats, '2')).toThrow(/address/i);
 		}
 	});
 

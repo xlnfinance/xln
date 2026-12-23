@@ -1,7 +1,8 @@
 <!-- Optional Entity share issuance and reserve ownership; hub listing remains an Account action. -->
 <script lang="ts">
   import { Check, CircleDollarSign, LoaderCircle, PieChart, RefreshCw, Vote } from 'lucide-svelte';
-  import type { EntityShareTokenProjection } from './ownership-flow';
+  import type { EntityShareTokenProjection, PendingBoard } from './ownership-flow';
+  import PendingBoardCard from './PendingBoardCard.svelte';
 
   export let entityName = '';
   export let entityId = '';
@@ -18,34 +19,21 @@
   export let error = '';
   export let takeoverTargets: readonly { entityId: string; name: string }[] = [];
   export let takeoverTargetId = '';
-  export let takeoverStatus: null | {
-    targetEntityId: string;
-    currentBoardHash: string;
-    proposedBoardHash: string;
-    /** Latest jurisdiction block.timestamp (unix seconds). */
-    currentUnix: bigint;
-    /** Entity.activateAt: unix seconds when the pending board may be activated. */
-    activateAt: bigint;
-  } = null;
+  export let signerId = '';
+  export let currentValidators: readonly string[] = [];
+  export let pendingBoard: PendingBoard | null = null;
+  export let targetValidators: readonly string[] = [];
+  /** Undefined until the target has been checked. */
+  export let targetPendingBoard: PendingBoard | null | undefined = undefined;
   export let onReleaseShares: () => void | Promise<void> = () => undefined;
   export let onRefreshTakeover: (targetEntityId: string) => void | Promise<void> = () => undefined;
   export let onProposeTakeover: (targetEntityId: string) => void | Promise<void> = () => undefined;
-  export let onActivateTakeover: (targetEntityId: string) => void | Promise<void> = () => undefined;
+  export let onCompleteReplacement: (targetEntityId: string) => void | Promise<void> = () => undefined;
 
   $: control = shareTokens.find((token) => token.shareClass === 'control') ?? null;
   $: dividend = shareTokens.find((token) => token.shareClass === 'dividend') ?? null;
   $: sharesInReserve = (control?.reserve ?? 0n) > 0n || (dividend?.reserve ?? 0n) > 0n;
   $: releaseSubmitted = Boolean(releasePendingHash) || sharesInReserve;
-  $: selectedTakeoverStatus = takeoverStatus?.targetEntityId === takeoverTargetId ? takeoverStatus : null;
-  $: proposedBoard = selectedTakeoverStatus?.proposedBoardHash ?? '';
-  $: proposalPending = /^0x(?!0{64}$)[0-9a-f]{64}$/.test(proposedBoard);
-  $: activationReady = proposalPending
-    && (selectedTakeoverStatus?.activateAt ?? 0n) > 0n
-    && (selectedTakeoverStatus?.currentUnix ?? 0n) >= (selectedTakeoverStatus?.activateAt ?? 0n);
-
-  const formatUnix = (unixSeconds: bigint): string => unixSeconds <= 0n
-    ? '—'
-    : new Date(Number(unixSeconds) * 1000).toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
 
   const compact = (value: string): string => value.length <= 18
     ? value
@@ -62,6 +50,10 @@
     </div>
     <div class="board"><small>Board</small><strong>{boardMemberCount} · threshold {boardThreshold.toString()}</strong></div>
   </header>
+
+  {#if pendingBoard}
+    <PendingBoardCard pending={pendingBoard} {currentValidators} {signerId} disabled={busy || !activeIsLive} onComplete={() => onCompleteReplacement(entityId)} />
+  {/if}
 
   {#if sharesInReserve}
     <section class="share-grid" aria-label="Issued Entity shares">
@@ -130,28 +122,17 @@
           on:click={() => onRefreshTakeover(takeoverTargetId)}
         ><RefreshCw size={14} /> Refresh</button>
       </div>
-      {#if selectedTakeoverStatus}
-        <div class="takeover-state">
-          <span>Current board <code>{compact(selectedTakeoverStatus.currentBoardHash)}</code></span>
-          {#if proposalPending}
-            <span>Proposal <code>{compact(proposedBoard)}</code></span>
-            <span>Activation time {formatUnix(selectedTakeoverStatus.activateAt)} · chain now {formatUnix(selectedTakeoverStatus.currentUnix)}</span>
-          {:else}
-            <span>No pending board proposal</span>
-          {/if}
-        </div>
+      {#if targetPendingBoard}
+        <PendingBoardCard pending={targetPendingBoard} currentValidators={targetValidators} {signerId} disabled={busy || !activeIsLive} onComplete={() => onCompleteReplacement(takeoverTargetId)} />
+      {:else if targetPendingBoard === null}
+        <p class="hint">No replacement of this board is under way.</p>
       {/if}
       <div class="takeover-actions">
         <button
           data-testid="ownership-takeover-propose"
-          disabled={!takeoverTargetId || proposalPending || busy || !activeIsLive}
+          disabled={!takeoverTargetId || Boolean(targetPendingBoard) || busy || !activeIsLive}
           on:click={() => onProposeTakeover(takeoverTargetId)}
-        >Propose this signer as board</button>
-        <button
-          data-testid="ownership-takeover-activate"
-          disabled={!takeoverTargetId || !activationReady || busy || !activeIsLive}
-          on:click={() => onActivateTakeover(takeoverTargetId)}
-        >Activate & hand over</button>
+        >Propose a board with only me</button>
       </div>
     {/if}
   </section>
@@ -189,7 +170,6 @@
   select { min-height: 38px; width: 100%; padding: 8px 10px; border: 1px solid var(--theme-border, #2b2b30); border-radius: 9px; color: inherit; background: var(--theme-surface, #17171a); }
   button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
   button.secondary { border-color: var(--theme-border, #2b2b30); color: var(--theme-text-muted, #8b8b94); background: transparent; }
-  .takeover-state { display: grid; gap: 5px; padding: 10px 12px; border-radius: 9px; background: color-mix(in srgb, var(--theme-accent, #fbbf24) 6%, transparent); font-size: 11px; }
   .takeover-actions { display: flex; gap: 8px; flex-wrap: wrap; }
   @media (max-width: 640px) {
     header { align-items: flex-start; }

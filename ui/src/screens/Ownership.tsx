@@ -12,9 +12,9 @@ import { useApp } from '../runtime/store';
 import { formatMoney, shortId } from '../runtime/format';
 import { useWallet } from '../runtime/views';
 import {
-	activateTakeover,
+	completeBoardReplacement,
 	isNumbered,
-	proposeTakeover,
+	proposeBoard,
 	readCorporatePassport,
 	readTakeoverStatus,
 	releaseShares,
@@ -26,6 +26,7 @@ import {
 	type TakeoverStatus,
 } from '../runtime/financial/ownership';
 import { BoardDraftEditor } from '../components/ownership/BoardDraftEditor';
+import { PendingBoardCard } from '../components/ownership/PendingBoardCard';
 import { BoardroomPanel } from '../components/ownership/BoardroomPanel';
 import { parseBoardDraft, type BoardDirectorDraft } from '../runtime/financial/boardroom';
 import {
@@ -33,7 +34,6 @@ import {
 	classifyShareholderRole,
 	formatBps,
 	SCHEDULE_13D_ACTIVIST_BPS,
-	takeoverActivationReady,
 } from '../runtime/financial/ownership-activation';
 
 const SHARE_DECIMALS = asTokenDecimals(0);
@@ -140,7 +140,6 @@ export function Ownership() {
 	const previousStatus = useRef<TakeoverStatus | null>(null);
 	const sharesRequestId = useRef(0);
 	const status = takeoverStatus?.targetEntityId === targetId ? takeoverStatus : null;
-	const activationReady = takeoverActivationReady(status);
 	const targets = takeoverTargets(wallet.entityId, wallet.signerId, wallet.names);
 	const validators = core?.config?.validators ?? [];
 	const threshold = core?.config?.threshold ?? 0n;
@@ -174,6 +173,12 @@ export function Ownership() {
 	useEffect(() => {
 		void refreshShares();
 	}, [refreshShares, height]);
+	const waitingForBoard = Boolean(passport?.pendingBoard && passport.pendingBoard.now < passport.pendingBoard.readyAt);
+	useEffect(() => {
+		if (!waitingForBoard) return;
+		const timer = setInterval(() => void refreshShares(), 15_000);
+		return () => clearInterval(timer);
+	}, [refreshShares, waitingForBoard]);
 	useEffect(() => {
 		setTargetId('');
 		setStatus(null);
@@ -192,10 +197,10 @@ export function Ownership() {
   const refreshTakeover = async (): Promise<void> => {
     const next = await readTakeoverStatus(wallet.entityId, wallet.signerId, targetId);
     useTourObservations.setState({ takeover: { runtimeId: getAdapter()?.runtimeId ?? '', entityId: wallet.entityId, targetId,
-      controlMajority: next.controlMajority, proposedBoardHash: next.proposedBoardHash, activateAt: next.activateAt, currentUnix: next.currentUnix } });
+      controlMajority: next.controlMajority, pendingBoard: next.pendingBoard } });
     const old = previousStatus.current;
     if (old?.targetEntityId === targetId && old.currentBoardHash !== next.currentBoardHash &&
-      old.proposedBoardHash === next.currentBoardHash) {
+      old.pendingBoard?.boardHash === next.currentBoardHash) {
       useTourObservations.setState({ governance: { runtimeId: getAdapter()?.runtimeId ?? '', entityId: wallet.entityId, targetId, oldHash: old.currentBoardHash, newHash: next.currentBoardHash } });
     }
     previousStatus.current = next;
@@ -278,6 +283,7 @@ export function Ownership() {
 						signerId={wallet.signerId}
 						core={core}
 						numbered={numbered}
+						pendingBoard={passport?.pendingBoard ?? null}
 						boardReady={canActOnBoard}
 						commandReady={commandReady}
 						busy={busy}
@@ -385,57 +391,45 @@ export function Ownership() {
 											/>
 										</div>
 										<div className="kv">
-											<span className="k">Current board</span>
-											<span className="v mono" style={{ fontWeight: 400 }}>
-												<CopyId value={status.currentBoardHash} label="Current board hash" />
-											</span>
-										</div>
-										<div className="kv">
-											<span className="k">Proposed board</span>
-											<span className="v mono" style={{ fontWeight: 400 }}>
-												{/^0x0+$/.test(status.proposedBoardHash) ? 'none' : <CopyId value={status.proposedBoardHash} label="Proposed board hash" />}
-											</span>
-										</div>
-										<div className="kv">
-											<span className="k">Activation time</span>
+											<span className="k">Your voting share</span>
 											<span className="v num">
-												{formatUnix(status.activateAt)} · Jurisdiction now {formatUnix(status.currentUnix)}
+												{formatBps(status.votingShareBps)} of {formatMoney(status.externalCirculating, SHARE_DECIMALS, 0)} circulating
 											</span>
 										</div>
-										{status.externalCirculating !== undefined ? (
-											<div className="kv">
-												<span className="k">Your voting share</span>
-												<span className="v num">
-													{formatBps(status.votingShareBps ?? 0)} of {formatMoney(status.externalCirculating, SHARE_DECIMALS, 0)} circulating
-												</span>
-											</div>
-										) : null}
+										{status.pendingBoard ? (
+											<PendingBoardCard
+												pending={status.pendingBoard}
+												currentValidators={status.currentValidators}
+												signerId={wallet.signerId}
+												disabled={busy !== null || !commandReady || !canActOnBoard}
+												busy={busy === 'activate'}
+												onComplete={() => void run('activate', 'The new board takes over once the Jurisdiction confirms it', () => completeBoardReplacement(wallet.entityId, wallet.signerId, targetId))}
+											/>
+										) : <p className="note" data-testid="takeover-no-pending">No replacement of this board is under way.</p>}
 									</>
 								) : null}
 								<div style={{ display: 'grid', gap: 8, marginTop: 10 }}>
-									<button type="button" className="btn ghost" disabled={!targetId || busy !== null} onClick={() => void run('status', 'Takeover status refreshed', refreshTakeover)}>
-										{busy === 'status' ? 'Reading…' : 'Read status'}
+									<button type="button" className="btn ghost" disabled={!targetId || busy !== null} onClick={() => void run('status', 'Target checked', refreshTakeover)}>
+										{busy === 'status' ? 'Reading…' : 'Check the target'}
 									</button>
 									<button
 										type="button"
 										className="btn"
 										disabled={!targetId || busy !== null || !commandReady || !canActOnBoard || !canInitiateCampaign}
-										onClick={() => void run('propose', 'CONTROL board proposal submitted', () => proposeTakeover(wallet.entityId, wallet.signerId, targetId))}
+										onClick={() => void run('propose', 'The new board is proposed', () => proposeBoard(wallet.entityId, wallet.signerId, targetId, { threshold: 1n, validators: [wallet.signerId], shares: { [wallet.signerId]: 1n } }))}
 										data-testid="takeover-propose"
 									>
 										{!canActOnBoard ? 'Syncing registered board…' : busy === 'propose' ? 'Proposing…' : 'Propose a board with only me'}
 									</button>
-									<button type="button" className="btn danger" disabled={!targetId || busy !== null || !commandReady || !canActOnBoard || !activationReady} onClick={() => void run('activate', 'Board activation and handover submitted', () => activateTakeover(wallet.entityId, wallet.signerId, targetId))} data-testid="takeover-activate">
-										{busy === 'activate' ? 'Activating…' : 'Activate after the delay'}
-									</button>
 									<button type="button" className="btn ghost" disabled={!targetId} onClick={() => setCustomTakeoverOpen(open => !open)}>
-										{customTakeoverOpen ? 'Hide custom 1–15 director slate' : 'Propose multi-director slate (1–15 seats)'}
+										{customTakeoverOpen ? 'Hide the new board' : 'Propose a board with several people'}
 									</button>
 								</div>
 								{customTakeoverOpen && targetId ? (
 									<BoardDraftEditor
-										title="Replacement board"
-										submitLabel={busy === 'propose-custom' ? 'Proposing slate…' : 'Propose custom slate'}
+										title="New board"
+										currentValidators={status?.currentValidators}
+										submitLabel={busy === 'propose-custom' ? 'Proposing…' : 'Propose this board'}
 										submitTestId="takeover-propose-custom"
 										directors={takeoverDirectors}
 										thresholdText={takeoverThreshold}
@@ -443,9 +437,8 @@ export function Ownership() {
 										onDirectorsChange={setTakeoverDirectors}
 										onThresholdChange={setTakeoverThreshold}
 										onSubmit={() =>
-											void run('propose-custom', 'Custom board proposal submitted', async () => {
-												const nextBoard = parseBoardDraft(core?.config?.mode ?? 'proposer-based', takeoverDirectors, takeoverThreshold);
-												await proposeTakeover(wallet.entityId, wallet.signerId, targetId, nextBoard);
+											void run('propose-custom', 'The new board is proposed', async () => {
+												await proposeBoard(wallet.entityId, wallet.signerId, targetId, parseBoardDraft(takeoverDirectors, takeoverThreshold));
 												setCustomTakeoverOpen(false);
 											})}
 									/>

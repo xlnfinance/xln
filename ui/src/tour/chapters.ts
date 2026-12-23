@@ -206,8 +206,7 @@ const exercises: Record<string, Exercise> = {
       ctx.takeover.targetId !== ctx.wallet.entityId &&
       /^0x0{55}[0-9a-f]{9}$/i.test(ctx.takeover.targetId) &&
       ctx.takeover.controlMajority &&
-      (/^0x0{64}$/.test(ctx.takeover.proposedBoardHash) ||
-        (ctx.takeover.activateAt > 0n && ctx.takeover.currentUnix >= ctx.takeover.activateAt))
+      (!ctx.takeover.pendingBoard || ctx.takeover.pendingBoard.now >= ctx.takeover.pendingBoard.readyAt)
         ? ''
         : 'Requires a separate disposable registered target, settled CONTROL majority and the on-chain activation delay. Do not replace a live company board for this tutorial. A proposal is not activation; read status before proposing and again after activation to verify the confirmed board hash changed to the proposal.',
   },

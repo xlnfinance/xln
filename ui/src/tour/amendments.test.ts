@@ -227,12 +227,11 @@ test('Governance is exercisable only with a separate registered target, settled 
     entityId: owner,
     targetId: company,
     controlMajority: true,
-    proposedBoardHash: `0x${'b'.repeat(64)}`,
-    activateAt: 100n,
-    currentUnix: 100n,
+    pendingBoard: { now: 100n, readyAt: 100n },
   };
   const ctx = context({ takeover });
   expect(chapter('governance').skipReason?.(ctx)).toBe('');
+  expect(chapter('governance').skipReason?.(context({ takeover: { ...takeover, pendingBoard: null } }))).toBe('');
   const changes: Partial<TourContext>[] = [
     { takeover: undefined },
     ...[
@@ -240,7 +239,7 @@ test('Governance is exercisable only with a separate registered target, settled 
       { controlMajority: false },
       { runtimeId: 'other' },
       { entityId: company },
-      { currentUnix: 99n },
+      { pendingBoard: { now: 99n, readyAt: 100n } },
     ].map(change => ({ takeover: { ...takeover, ...change } })),
   ];
   for (const change of changes) expect(chapter('governance').skipReason?.({ ...ctx, ...change })).toBeTruthy();

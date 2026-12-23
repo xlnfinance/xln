@@ -1,12 +1,6 @@
 import type { EntityTx, RuntimeInput } from '@xln/core/node/api/public/runtime-module';
-import {
-	buildControlBoardProposalInput,
-	type ControlTakeoverBoard,
-} from '@xln/frontend/lib/components/Entity/ownership/ownership-flow';
-import { getEmbeddedEnv } from '../adapter';
 import { sendRuntimeInput } from '../commands';
 import { getXLN } from '../xln-loader';
-import { hostedJAdapter } from './move';
 import { MAX_VOTE_COMMENT_CHARS, type VoteChoice } from './boardroom-view';
 
 export {
@@ -75,44 +69,4 @@ export async function submitBoardVote(
 		runtimeTxs: [],
 		entityInputs: [{ entityId: xln.toEntityId(entityId), signerId: voter, entityTxs: [tx] }],
 	} as RuntimeInput);
-}
-
-/** Propose a board self-rotation (BOARD_AUTHORITY = 0) to a new 1..15 director board. */
-export async function proposeBoardSelfRotation(
-	entityId: string,
-	signerId: string,
-	nextBoard: ControlTakeoverBoard,
-): Promise<void> {
-	const xln = await getXLN();
-	const env = getEmbeddedEnv();
-	if (!env) throw new Error('Board self-rotation needs a local runtime.');
-	const canonicalId = xln.toEntityId(entityId);
-	const voter = normalize(signerId);
-	const replica = Array.from(env.state.eReplicas.values()).find(
-		candidate => normalize(candidate.state.entityId) === normalize(canonicalId) && normalize(candidate.signerId) === voter,
-	);
-	if (!replica) throw new Error('Current signer has no local replica of this entity.');
-	const encodedBoard = xln.encodeBoard(
-		{
-			...nextBoard,
-			...(replica.state.config.jurisdiction ? { jurisdiction: structuredClone(replica.state.config.jurisdiction) } : {}),
-		},
-		env,
-	);
-	const boardHash = normalize(xln.hashBoard(encodedBoard));
-	const jadapter = await hostedJAdapter(entityId, voter);
-	if (!(await jadapter.entityRegistry.committedBoards(boardHash))) {
-		const commitReceipt = await (await jadapter.entityRegistry.commitBoard(encodedBoard)).wait();
-		if (commitReceipt?.status !== 1) throw new Error(`BOARD_COMMIT_FAILED:${boardHash}`);
-	}
-	const actionNonce = BigInt(await jadapter.entityRegistry.boardActionNonces(canonicalId)) + 1n;
-	const input = buildControlBoardProposalInput({
-		shareholderEntityId: canonicalId,
-		signerId: voter,
-		targetEntityId: canonicalId,
-		newBoardHash: boardHash,
-		actionNonce,
-		authority: 'board',
-	});
-	await sendRuntimeInput({ runtimeTxs: [], entityInputs: [input] } as RuntimeInput);
 }

@@ -1,14 +1,13 @@
+import type { PendingBoard } from '@xln/frontend/lib/components/Entity/ownership/ownership-flow';
+
 export type TakeoverStatus = {
 	targetEntityId: string;
 	currentBoardHash: string;
-	proposedBoardHash: string;
-	currentUnix: bigint;
-	activateAt: bigint;
-	pendingProposalNonce?: bigint;
-	previousBoardValidUntil2?: bigint;
-	externalCirculating?: bigint;
-	supportBalance?: bigint;
-	votingShareBps?: number;
+	pendingBoard: PendingBoard | null;
+	/** People who sit on the target board now. */
+	currentValidators: readonly string[];
+	externalCirculating: bigint;
+	votingShareBps: number;
 };
 
 export type CapTableBreakdown = {
@@ -27,9 +26,7 @@ export type CorporatePassport = {
 	isFoundation: boolean;
 	boardEpoch: bigint;
 	currentBoardHash: string;
-	proposedBoardHash: string;
-	pendingProposalNonce: bigint;
-	activateAt: bigint;
+	pendingBoard: PendingBoard | null;
 	previousBoardHash: string;
 	previousBoardValidUntil: bigint;
 	previousBoardHash2: string;
@@ -41,18 +38,6 @@ export type CorporatePassport = {
 	controlCapTable: CapTableBreakdown;
 	dividendCapTable: CapTableBreakdown;
 };
-
-/**
- * EntityRegistry.activateBoard compares both `activateAt` and the second retired
- * board's 7-day grace window (`previousBoardValidUntil2`) against block.timestamp.
- */
-export function takeoverActivationReady(status: TakeoverStatus | null): boolean {
-	if (status === null) return false;
-	if (!/^0x(?!0{64}$)[0-9a-f]{64}$/.test(status.proposedBoardHash)) return false;
-	if (status.activateAt <= 0n || status.currentUnix < status.activateAt) return false;
-	if (status.previousBoardValidUntil2 && status.currentUnix < status.previousBoardValidUntil2) return false;
-	return true;
-}
 
 const toBps = (part: bigint, total: bigint): number =>
 	total <= 0n ? 0 : Number((part * 10_000n) / total);

@@ -3,11 +3,12 @@ import { toEntityId } from '../../core/protocol/identity';
 import {
   ENTITY_DIVIDEND_TOKEN_FLAG,
   ENTITY_SHARE_SUPPLY,
-  buildControlBoardActivationInputs,
-  buildControlBoardProposalInput,
+  buildBoardActivationInput,
+  buildBoardProposalInput,
   buildEntityShareReleaseInput,
   getEntityShareExternalTokenIds,
   projectEntityShareTokens,
+  seatsThatCanSign,
 } from '../src/lib/components/Entity/ownership/ownership-flow';
 import {
   buildEntityPanelHashRouteFromState,
@@ -49,43 +50,22 @@ assert.deepEqual(release.entityTxs, [{
 
 const signerId = '0x1111111111111111111111111111111111111111';
 const targetEntityId = toEntityId(`0x${'0'.repeat(63)}2`);
-const proposal = buildControlBoardProposalInput({
-  shareholderEntityId: entityId,
-  signerId,
-  targetEntityId,
-  newBoardHash: `0x${'ab'.repeat(32)}`,
-  actionNonce: 4n,
-});
-assert.deepEqual(proposal.entityTxs, [{
+const newcomer = '0x3333333333333333333333333333333333333333';
+const board = { threshold: 1n, validators: [signerId, newcomer], shares: { [signerId]: 1n, [newcomer]: 1n } };
+const proposal = { entityId, signerId, targetEntityId, board, currentValidators: [signerId], actionNonce: 4n };
+assert.deepEqual(buildBoardProposalInput(proposal).entityTxs, [{
   type: 'entityRegistryProposeControlBoard',
-  data: {
-    targetEntityId,
-    newBoardHash: `0x${'ab'.repeat(32)}`,
-    actionNonce: 4n,
-  },
+  data: { targetEntityId, board, actionNonce: 4n, authority: 'control' },
 }]);
-
-const takeoverBoard = {
-  mode: 'proposer-based' as const,
-  threshold: 1n,
-  validators: [signerId],
-  shares: { [signerId]: 1n },
-};
-assert.deepEqual(buildControlBoardActivationInputs({
-  shareholderEntityId: entityId,
-  targetEntityId,
-  signerId,
-  board: takeoverBoard,
-}).map((input) => [input.entityId, input.entityTxs[0]?.type]), [
-  [targetEntityId, 'boardHandover'],
-  [entityId, 'entityRegistryActivateBoard'],
-]);
-assert.throws(() => buildControlBoardActivationInputs({
-  shareholderEntityId: entityId,
-  targetEntityId,
-  signerId,
-  board: { ...takeoverBoard, threshold: 2n },
-}), /CONTROL_TAKEOVER_SINGLE_SUCCESSOR_BOARD_REQUIRED/);
+assert.deepEqual(buildBoardProposalInput({ ...proposal, targetEntityId: entityId }).entityTxs, [{
+  type: 'entityRegistryProposeControlBoard',
+  data: { targetEntityId: entityId, board, actionNonce: 4n, authority: 'board' },
+}]);
+assert.deepEqual(seatsThatCanSign(board, [signerId]), { waiting: [newcomer], enough: true });
+assert.throws(() => buildBoardProposalInput({ ...proposal, board: { ...board, threshold: 2n } }), /not have enough votes/);
+assert.deepEqual(buildBoardActivationInput({ entityId, signerId, targetEntityId }), {
+  entityId, signerId, entityTxs: [{ type: 'entityRegistryActivateBoard', data: { targetEntityId } }],
+});
 
 assert.deepEqual(resolveEntityPanelDeepLink({ hashRoute: 'ownership' }), { activeTab: 'ownership' });
 assert.equal(buildEntityPanelHashRouteFromState({
@@ -94,4 +74,4 @@ assert.equal(buildEntityPanelHashRouteFromState({
   accountWorkspaceTab: 'open',
   settingsSubview: 'wallet',
 }), 'ownership');
-console.info('OWNERSHIP_FLOW_CHECK_OK cases=8');
+console.info('OWNERSHIP_FLOW_CHECK_OK cases=10');

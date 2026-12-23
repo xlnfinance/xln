@@ -1,7 +1,7 @@
 import { isAddress, ZeroAddress } from 'ethers';
 import { isDemoNetwork } from '@xln/frontend/lib/config/demo-accounts';
 import type { ConsensusConfig, Proposal } from '@xln/core/entity/types';
-import type { ControlTakeoverBoard } from '@xln/frontend/lib/components/Entity/ownership/ownership-flow';
+import type { BoardSeats } from '@xln/frontend/lib/components/Entity/ownership/ownership-flow';
 
 export const MAX_BOARD_DIRECTORS = 15;
 export const MAX_VOTE_COMMENT_CHARS = 280;
@@ -44,6 +44,13 @@ function summarizeProposalAction(action: Proposal['action']): string {
 	if (action.type === 'collective_message') return action.data.message;
 	const firstTx = action.data.txs[0];
 	if (!firstTx) return 'Board action';
+	if (firstTx.type === 'entityRegistryProposeControlBoard') {
+		const { board, authority } = firstTx.data;
+		const total = board.validators.reduce((sum, seat) => sum + (board.shares[seat] ?? 0n), 0n);
+		const seats = board.validators.map(seat => `${seat} (${board.shares[seat]})`).join(', ');
+		return `${authority === 'board' ? 'Replace our board' : 'Replace the board of another company'}: ${seats}. Decisions need ${board.threshold} of ${total} votes.`;
+	}
+	if (firstTx.type === 'entityRegistryActivateBoard') return 'Complete the board replacement';
 	return action.data.txs.length === 1
 		? firstTx.type
 		: `${firstTx.type} (+${action.data.txs.length - 1})`;
@@ -116,10 +123,9 @@ function votingUnits(text: string, field: string): bigint {
 }
 
 export function parseBoardDraft(
-	mode: ConsensusConfig['mode'],
 	directors: readonly BoardDirectorDraft[],
 	thresholdText: string,
-): ControlTakeoverBoard {
+): BoardSeats {
 	if (directors.length === 0 || directors.length > MAX_BOARD_DIRECTORS) {
 		throw new Error(`Board must have between 1 and ${MAX_BOARD_DIRECTORS} directors.`);
 	}
@@ -140,7 +146,7 @@ export function parseBoardDraft(
 	}
 	const threshold = votingUnits(thresholdText, 'Threshold');
 	if (threshold > totalWeight) throw new Error(`Threshold cannot exceed the total weight of ${totalWeight}.`);
-	return { mode, threshold, validators, shares };
+	return { threshold, validators, shares };
 }
 
 /** The wallet imports the proposing replica. Paying for an unrelated board would leave it with no local control. */
@@ -149,7 +155,7 @@ export function parseFormationBoard(
 	directors: readonly BoardDirectorDraft[],
 	thresholdText: string,
 ) {
-	const board = parseBoardDraft('proposer-based', directors, thresholdText);
+	const board = parseBoardDraft(directors, thresholdText);
 	if (board.validators[0] !== normalize(signerId)) throw new Error('This wallet must be the first signer.');
 	return {
 		members: board.validators.map(name => ({ name, weight: Number(board.shares[name]) })),
