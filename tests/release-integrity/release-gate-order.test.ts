@@ -11,12 +11,13 @@ type Workflow = {
     if?: string;
     needs?: string[];
     strategy?: { 'fail-fast': boolean; matrix: { shard: number[] } };
-    steps: { name?: string; run?: string }[];
+    uses?: string;
+    steps: { name?: string; run?: string; uses?: string }[];
   }>;
 };
 
-const buildWorkflow = (): Workflow =>
-  Bun.YAML.parse(readFileSync('.github/workflows/build-and-test.yml', 'utf8')) as Workflow;
+const buildWorkflow = (path = '.github/workflows/build-and-test.yml'): Workflow =>
+  Bun.YAML.parse(readFileSync(path, 'utf8')) as Workflow;
 
 const collectTests = (path: string): string[] =>
   statSync(path).isDirectory()
@@ -62,14 +63,17 @@ describe('release gate ordering', () => {
 
   test('every GitHub workflow action is pinned to an immutable commit', () => {
     const workflows = readdirSync('.github/workflows')
-      .filter(name => name.endsWith('.yml'))
+      .filter(name => /\.ya?ml$/.test(name))
       .map(name => `.github/workflows/${name}`);
     expect(workflows.length).toBeGreaterThan(0);
     for (const path of workflows) {
-      const workflow = readFileSync(path, 'utf8');
-      const actions = [...workflow.matchAll(/^\s*uses:\s+\S+@([^\s#]+)/gm)].map(match => match[1]);
+      const { jobs } = buildWorkflow(path);
+      const actions = Object.values(jobs)
+        .flatMap(job => [job, ...(job.steps ?? [])])
+        .map(step => step.uses)
+        .filter(ref => ref !== undefined);
       expect(actions.length).toBeGreaterThan(0);
-      expect(actions.every(revision => /^[0-9a-f]{40}$/.test(revision))).toBe(true);
+      for (const action of actions) expect(action).toMatch(/^[^@\s]+@[0-9a-f]{40}$/);
     }
   });
 
