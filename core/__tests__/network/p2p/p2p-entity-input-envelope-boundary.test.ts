@@ -171,7 +171,6 @@ const jPrefix = (overrides: Record<string, unknown>) => ({
     eventHistoryRoot: hash,
     rangeHash: hash,
     blocks: [],
-    headers: [],
     signature: compactSignature,
     ...overrides,
   }]]),

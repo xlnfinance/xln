@@ -242,7 +242,9 @@ const buildBudgetedLocalClaim = (state: EntityState, history: ValidatorJHistory)
   let selected: JPrefixClaim | null = null;
   while (lower <= upper) {
     const index = Math.floor((lower + upper) / 2);
-    const claim = claimAt(candidates[index]!);
+    const height = candidates[index];
+    if (height === undefined) throw new Error('J_PREFIX_CANDIDATE_MISSING');
+    const claim = claimAt(height);
     if (budgetError(claim)) upper = index - 1;
     else {
       selected = claim;

@@ -1,8 +1,8 @@
-import { watcherLogFilters, matchesLogFilter, approvalTopic, transferTopic } from '../../../jurisdiction/adapter/receipt/log-filters';
+import { watcherLogFilters, matchesLogFilter, approvalTopic, transferTopic } from '../../../../jurisdiction/adapter/receipt/log-filters';
 import { expect, test } from 'bun:test';
-import { createEntityInboxes } from '../../../jurisdiction/adapter/events/entity-inbox';
-import { selectLogQuorum } from '../../../jurisdiction/adapter/receipt/log-quorum';
-import { recordValidatorJHistory } from '../../../jurisdiction/machine/local-history';
+import { createEntityInboxes } from '../../../../jurisdiction/adapter/events/entity-inbox';
+import { selectLogQuorum } from '../../../../jurisdiction/adapter/receipt/log-quorum';
+import { recordValidatorJHistory } from '../../../../jurisdiction/machine/local-history';
 
 const sender = `0x${'aa'.repeat(32)}`;
 const counterentity = `0x${'bb'.repeat(32)}`;

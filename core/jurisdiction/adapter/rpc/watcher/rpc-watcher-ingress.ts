@@ -1,6 +1,6 @@
 import { watcherLogSources } from '../../receipt/log-quorum';
 import { heartbeat } from '../../../machine/history/j-prefix-anchors';
-import { isEntityReplicaRelevantToWatcher } from '../../watcher/observe/watcher-replica';
+import { isEntityReplicaRelevantToWatcher, needsSigningBoundaries } from '../../watcher/observe/watcher-replica';
 import { disputeReferenceFilter } from '../../events/dispute/log-reference';
 import type { RuntimeReplica, RuntimeInput } from '../../../../runtime/types';
 import {
@@ -180,7 +180,7 @@ export const applyAuthenticatedWatcherRange = async (
   const trackedOwners = buildTrackedExternalOwners(request.activeEnv);
   const checkpoints = new Set<number>();
   for (const replica of request.activeEnv.state.eReplicas.values()) {
-    if (replica.state.config.validators.length < 2 ||
+    if (!needsSigningBoundaries(replica) ||
         !isEntityReplicaRelevantToWatcher(request.activeEnv, replica, request.watcherReplica)) continue;
     const base = replica.state.lastFinalizedJHeight;
     checkpoints.add(base + 1);

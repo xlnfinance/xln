@@ -1392,14 +1392,15 @@ describe('JAdapter watcher ingress', () => {
         through,
         blockHash(through),
         undefined,
-        Array.from({ length: through - from + 1 }, (_, i) => ({
-          jHeight: from + i,
-          jBlockHash: blockHash(from + i),
-        })),
+        [], undefined, from,
       );
     expect(readPage(1, 64).scannedReplicaKeys).toEqual([]);
     expect(replica.jHistory).toBeUndefined();
     expect(env.runtimeMempool?.runtimeTxs ?? []).toEqual([]);
+    expect(getMinimumScannedSignerJHeight(env)).toBe(64);
+    // A second seat catches up inside this carry. The first must keep its
+    // later frontier and never admit a page starting above its durable tip.
+    expect(readPage(41, 52).scannedReplicaKeys).toEqual([]);
     expect(getMinimumScannedSignerJHeight(env)).toBe(64);
     expect(readPage(65, 128).scannedReplicaKeys).toEqual([replicaKey]);
     const txs = env.runtimeMempool?.runtimeTxs ?? [];

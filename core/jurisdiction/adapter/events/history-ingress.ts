@@ -24,6 +24,7 @@ import {
 } from './event-observation';
 import {
   isEntityReplicaRelevantToWatcher,
+  needsSigningBoundaries,
   requireWatcherJurisdictionReplica,
 } from '../watcher/observe/watcher-replica';
 
@@ -117,7 +118,7 @@ const buildScanTipObservation = (
     ? [...(prior.headers ?? []), { jHeight: prior.scannedThroughHeight, jBlockHash: prior.tipBlockHash }]
     : prior?.headers ?? [];
   if (prior?.coveredFrom !== undefined && data.coveredFrom !== undefined &&
-      prior.scannedThroughHeight <= data.scannedThroughHeight && prior.scannedThroughHeight + 1 >= data.coveredFrom) {
+      prior.coveredFrom <= data.scannedThroughHeight + 1 && prior.scannedThroughHeight + 1 >= data.coveredFrom) {
     data = { ...data, coveredFrom: Math.min(prior.coveredFrom, data.coveredFrom) };
   }
   const allHeaders = [
@@ -134,7 +135,7 @@ const buildScanTipObservation = (
     next <= data.scannedThroughHeight ? Math.max(next, height) : height, base);
   const needed = new Set([base + 1, base + step, lastEvent + 1, data.scannedThroughHeight - data.scannedThroughHeight % step]);
   const headers = data.coveredFrom === undefined ? unique : unique.filter(header =>
-    !isSingleSignerEntity(replica.state) && header.jHeight < data.scannedThroughHeight && needed.has(header.jHeight));
+    needsSigningBoundaries(replica) && header.jHeight < data.scannedThroughHeight && needed.has(header.jHeight));
   const { headers: _inputHeaders, ...body } = data;
   const completeData = { ...body, ...(headers.length ? { headers } : {}) };
   const scannedHistory = data.coveredFrom === undefined ? checked : recordValidatorJHistory(current, completeData, replica.state);
@@ -201,6 +202,11 @@ export function buildJHistoryRangeRuntimeInput(
     const baseHeight = Number(replica.state.lastFinalizedJHeight || 0);
     const observations = observationsByReplica.get(key) || [];
     if (scannedThroughHeight <= baseHeight) continue;
+    // Replaying another seat's earlier empty page must not replace a longer
+    // live carry. Semantic observations still go through overlap validation.
+    const prior = env.infrastructure?.carriedJScanTips?.get(replicaKey)?.data;
+    if (!observations.length && coveredFrom !== undefined && prior?.coveredFrom !== undefined &&
+        prior.coveredFrom <= coveredFrom && prior.scannedThroughHeight > scannedThroughHeight) continue;
     // Measure from the last recorded scan, not Entity finality: an idle Entity
     // never advances finality, so the latter would checkpoint every poll after 100.
     const lastRecordedScan = Math.max(baseHeight, replica.jHistory?.contiguousThroughHeight ?? baseHeight);

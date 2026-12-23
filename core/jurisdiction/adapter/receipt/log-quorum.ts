@@ -63,7 +63,8 @@ export const discoverIndexedLogs = async (
   quorum?: LogQuorum,
 ): Promise<IndexedLogs> => {
   if (!quorum?.peers.length) return normalize(await primary());
-  const filter = filters[0]!;
+  const filter = filters[0];
+  if (!filter) throw new Error('J_LOG_FILTER_MISSING');
   const readPeer = async (url: string) => {
     const batch = await sendRpcBatch(url, [
       { id: 1, jsonrpc: '2.0', method: 'eth_chainId', params: [] },

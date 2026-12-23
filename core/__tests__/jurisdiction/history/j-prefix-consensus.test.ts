@@ -780,6 +780,11 @@ describe('validator J-prefix consensus', () => {
     const refill = () => refillSigningBoundaries(env, watcher, {
       readBlockHeaders: async heights => heights.map(jHeight => ({ jHeight, jBlockHash: blockHash(jHeight) })),
     }, () => false);
+    // A pending single -> multi handover needs anchors before switching authority.
+    split.state = makeState([split.signerId]);
+    split.state.config.threshold = 1n;
+    expect(await refill()).toBe(false);
+    split.mempool.push({ type: 'boardHandover', data: { board: state.config } });
     expect(await refill()).toBe(true);
     const points = requireRuntimeMempool(env).runtimeTxs;
     expect(points).toHaveLength(2);
@@ -789,6 +794,8 @@ describe('validator J-prefix consensus', () => {
     }
     expect(split.jHistory!.contiguousThroughHeight).toBe(995);
     expect(await refill()).toBe(false);
+    split.state = state;
+    split.mempool = [];
     const refilled = split.jHistory!;
     const ready = buildLocalJPrefixAttestation(env, split, refilled)!;
     const across = buildLocalJPrefixAttestation(env, replica(ids[1]!, 1002, [11, 1000]))!;

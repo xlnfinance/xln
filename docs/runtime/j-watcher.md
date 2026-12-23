@@ -47,6 +47,10 @@ height from a weighted quorum. A split page can require a point read before
 the next vote. A non-voting replica checks its complete local event prefix
 and uses the verified certificate for an otherwise unknown empty boundary.
 
+An empty replay inside a carried page cannot shorten it. Pending multisig
+handovers require signing boundaries before the board changes. Disagreement
+from omitted events can stall a frozen round until recovery.
+
 The TypeScript RPC adapter exposes a live read-only inbox for any Entity id.
 
 ```ts

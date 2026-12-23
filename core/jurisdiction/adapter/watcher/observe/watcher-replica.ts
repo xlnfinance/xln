@@ -24,6 +24,12 @@ const depositoryOf = (replica: JReplica | null | undefined): string =>
 const entityRegistryOf = (replica: JReplica | null | undefined): string =>
   normalizedLabel(replica?.contracts?.entityRegistry);
 
+// A handover vote can need the incoming board's common heights before
+// that board is active. This only requests evidence, never voting rights.
+export const needsSigningBoundaries = (replica: EntityReplica): boolean =>
+  replica.state.config.validators.length > 1 ||
+  replica.mempool.some(tx => tx.type === 'boardHandover' && tx.data.board.validators.length > 1);
+
 const isCurrentBoardWatcherReplica = (
   replica: Pick<EntityReplica, 'signerId' | 'state'>,
 ): boolean => {

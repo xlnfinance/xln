@@ -4,7 +4,7 @@ import type { JReplica } from '../../../../types/jurisdiction-runtime';
 import { enqueueRuntimeInput } from '../../../../runtime/mempool/input-queue';
 import { heartbeat } from '../../../machine/history/j-prefix-anchors';
 import { markLocalJAuthorityRuntimeTx } from '../../../machine/registration-evidence';
-import { isEntityReplicaRelevantToWatcher } from '../../watcher/observe/watcher-replica';
+import { isEntityReplicaRelevantToWatcher, needsSigningBoundaries } from '../../watcher/observe/watcher-replica';
 import type { RpcWatcherServices } from './rpc-watcher-types';
 
 /** A new Entity base may split an already covered empty interval. Restore
@@ -20,7 +20,7 @@ export const refillSigningBoundaries = async (
   const heights = new Set<number>();
   for (const [key, replica] of env.state.eReplicas) {
     const history = replica.jHistory;
-    if (!history || replica.state.config.validators.length < 2 ||
+    if (!history || !needsSigningBoundaries(replica) ||
         !isEntityReplicaRelevantToWatcher(env, replica, watcher)) continue;
     const base = replica.state.lastFinalizedJHeight;
     const needed = [base + 1, base + heartbeat].filter(height =>

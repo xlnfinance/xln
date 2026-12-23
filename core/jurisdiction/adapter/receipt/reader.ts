@@ -1,4 +1,4 @@
-import { matchesLogFilter, watcherLogFilters, type WalletFilter } from './log-filters';
+import { matchesLogFilter, watcherLogFilters, type LogFilter, type WalletFilter } from './log-filters';
 import { RpcTransportUnavailableError } from '../../../protocol/errors/j-adapter-failure';
 import { discoverIndexedLogs, type LogQuorum } from './log-quorum';
 import { sendBatchInChunks, type RpcBatchCall, type RpcBatchSend } from '../rpc-utils';
@@ -398,6 +398,30 @@ const collectWatchedLogs = (
   return authenticated;
 };
 
+const normalizeIndexedLogs = (raw: unknown, filters: LogFilter[], fromBlock: number, toBlock: number) => {
+  if (!Array.isArray(raw) || raw.length !== filters.length) throw new Error('J_RECEIPT_INDEX_INVALID');
+  const hits = new Set<number>();
+  const keys = new Set<string>();
+  for (const [i, page] of raw.entries()) {
+    const filter = filters[i];
+    if (!filter || !Array.isArray(page)) throw new Error('J_RECEIPT_INDEX_INVALID');
+    const seen = new Set<string>();
+    for (const value of page) {
+      const log = value as CanonicalRpcLog & { removed?: boolean };
+      if (!log || log.removed || !matchesLogFilter(log, filter)) throw new Error('J_RECEIPT_INDEX_INVALID_LOG');
+      const height = Number(parseReceiptQuantity(log.blockNumber, 'BLOCK_NUMBER'));
+      if (height < fromBlock || height > toBlock) throw new Error('J_RECEIPT_INDEX_OUT_OF_RANGE');
+      const key = canonicalLogKey(log);
+      if (seen.has(key)) throw new Error('J_RECEIPT_INDEX_DUPLICATE');
+      seen.add(key);
+      // A transfer between two tracked wallets matches both filters.
+      keys.add(key);
+      hits.add(height);
+    }
+  }
+  return { keys: [...keys].sort(), hits };
+};
+
 /**
  * The EVM watcher relies on the chosen indexes for event discovery and checks
  * all matching logs against receipts on each reported block. A matching
@@ -459,28 +483,8 @@ export const readAuthenticatedReceiptRange = async (
       }
     };
     const { keys, hits } = await discoverIndexedLogs(
-      query, filters, beforeTip.hash, raw => {
-        if (!Array.isArray(raw) || raw.length !== filters.length) throw new Error('J_RECEIPT_INDEX_INVALID');
-        const hits = new Set<number>();
-        const keys = new Set<string>();
-        for (const [i, page] of raw.entries()) {
-          if (!Array.isArray(page)) throw new Error('J_RECEIPT_INDEX_INVALID');
-          const seen = new Set<string>();
-          for (const value of page) {
-            const log = value as CanonicalRpcLog & { removed?: boolean };
-            if (!log || log.removed || !matchesLogFilter(log, filters[i]!)) throw new Error('J_RECEIPT_INDEX_INVALID_LOG');
-            const height = Number(parseReceiptQuantity(log.blockNumber, 'BLOCK_NUMBER'));
-            if (height < fromBlock || height > toBlock) throw new Error('J_RECEIPT_INDEX_OUT_OF_RANGE');
-            const key = canonicalLogKey(log);
-            if (seen.has(key)) throw new Error('J_RECEIPT_INDEX_DUPLICATE');
-            seen.add(key);
-            // A transfer between two tracked wallets matches both filters.
-            keys.add(key);
-            hits.add(height);
-          }
-        }
-        return { keys: [...keys].sort(), hits };
-      }, profile.indexedEvents.quorum,
+      query, filters, beforeTip.hash, raw => normalizeIndexedLogs(raw, filters, fromBlock, toBlock),
+      profile.indexedEvents.quorum,
     );
     const heights = [...new Set([...hits, ...profile.indexedEvents.checkpoints,
       ...(profile.indexedEvents.checkpoints.length ? [...hits].map(height => height + 1) : [])])]
