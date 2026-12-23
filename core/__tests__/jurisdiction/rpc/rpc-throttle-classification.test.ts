@@ -105,25 +105,34 @@ test('a contradiction and a revert still stop the caller', async () => {
 
 test('only the contract of a token can leave it without a name', async () => {
   const token = new ethers.Interface(['function symbol() view returns (string)', 'function decimals() view returns (uint8)']);
-  const read = async (error: { code: number; message: string; data?: string } | null, name = 'USD Coin') => {
+  const read = async (error: { code: number; message: string; data?: string } | null, name = 'USD Coin', mode = 'pinned') => {
     const node = serve(async request => {
-      const { id, params } = await request.json() as { id: number; params: [{ data: string }] };
+      type Call = { id: number; params: [{ data: string }] };
+      const body = await request.json() as Call | [Call];
+      const { id, params } = Array.isArray(body) ? body[0] : body;
+      const reply = (answer: object) => Response.json(Array.isArray(body) ? [answer] : answer);
       const { data } = params[0];
       if (data === token.encodeFunctionData('decimals')) {
-        return Response.json({ jsonrpc: '2.0', id, result: token.encodeFunctionResult('decimals', [6]) });
+        return reply({ jsonrpc: '2.0', id, result: token.encodeFunctionResult('decimals', [6]) });
       }
-      return Response.json({ jsonrpc: '2.0', id, ...(error ? { error } : { result: token.encodeFunctionResult('symbol', [name]) }) });
+      return reply({ jsonrpc: '2.0', id, ...(error ? { error } : { result: token.encodeFunctionResult('symbol', [name]) }) });
     });
-    const send = (method: string, params: unknown[]) => node.provider.send(method, params);
+    const io = node.chainIo('rpc');
+    const send = async (method: string, params: unknown[]) => mode === 'batch'
+      ? (await io.sendAuthenticatedBatch([{ method, params }]))[0]
+      : node.provider.send(method, params);
     try {
-      return await readErc20TokenInfo(node.provider, 3, `0x${'77'.repeat(20)}`, 0n, { sendRpc: send, blockHash: `0x${'ab'.repeat(32)}` });
+      return await readErc20TokenInfo(node.provider, 3, `0x${'77'.repeat(20)}`, 0n, mode !== 'call' ? { sendRpc: send, blockHash: `0x${'ab'.repeat(32)}` } : undefined);
     } finally {
       await node.stop();
     }
   };
+  const limited = await failureOf(read({ code: -32016, message: 'over rate limit' }, '', 'call'));
+  expect(isTransientRpcUnavailableError(limited)).toBe(true);
   expect(await read(null)).toMatchObject({ symbol: 'USD Coin', name: 'USD Coin', decimals: 6 });
   for (const nameless of [
     read(null, '  '),
+    read({ code: 3, message: 'execution reverted' }, '', 'batch'),
     read({ code: 3, message: 'execution reverted', data: '0x' }),
     read({ code: -32000, message: 'REVERT opcode executed' }),
     read({ code: -32000, message: 'out of gas' }),

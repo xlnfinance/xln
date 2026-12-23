@@ -421,7 +421,8 @@ fn authenticate_blocks(
     let mut batches = Vec::new();
     for block in blocks {
         let height = block_height(block)?;
-        if height < from || index.is_some_and(|events| !events.contains_key(&height)) {
+        let indexed = index.and_then(|events| events.get(&height));
+        if height < from || (index.is_some() && indexed.is_none()) {
             continue;
         }
         let receipts = if rpc.tron_rpc_attested() {
@@ -433,8 +434,8 @@ fn authenticate_blocks(
                 .map(|hash| read_receipt(rpc, hash))
                 .collect::<Result<Vec<_>, _>>()?;
             validate_receipts(block, &mut receipts)?;
-            if let Some(events) = index {
-                check_indexed_block(config, &receipts, &events[&height])?;
+            if let Some(events) = indexed {
+                check_indexed_block(config, &receipts, events)?;
             }
             receipts
         };

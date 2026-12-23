@@ -23,6 +23,18 @@ export class RpcTransportUnavailableError extends Error {
 /** The node answered this one call with a JSON-RPC error. Providers throttle this way under HTTP 200. */
 export class RpcAnswerError extends RpcTransportUnavailableError {}
 
+/** Ethers wraps even throttling as CALL_EXCEPTION with "missing revert data".
+ * Only a contract result or the node's original execution error proves a revert. */
+export const isRpcExecutionFailure = (error: unknown): boolean => {
+  if (!(error instanceof Error)) return false;
+  const rpc = error as Error & {
+    code?: unknown; data?: unknown; error?: { message?: unknown }; info?: { error?: { message?: unknown } };
+  };
+  const message = error instanceof RpcAnswerError ? error.message : rpc.info?.error?.message ?? rpc.error?.message;
+  return (rpc.code === 'CALL_EXCEPTION' && typeof rpc.data === 'string' && rpc.data.startsWith('0x')) ||
+    /revert|out of gas|opcode|invalid jump|stack underflow|stack overflow/i.test(String(message ?? ''));
+};
+
 /** The chain that a node serves replaced a block. Fatal only when an Entity already certified that block. */
 export const replacedBlockError = (finalizedCode: string | null, detail: string): Error =>
   finalizedCode ? new Error(`${finalizedCode}:${detail}`) : new RpcTransportUnavailableError(`J_RECEIPT_RANGE_REORG:${detail}`);

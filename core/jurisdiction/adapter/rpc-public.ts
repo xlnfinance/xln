@@ -12,7 +12,7 @@
 import { ethers } from 'ethers';
 import { BLOCKCHAIN } from '../../config/constants';
 import { createStructuredLogger } from '../../support/logger';
-import { isRpcTransportUnavailable, replacedBlockError } from '../../protocol/errors/j-adapter-failure';
+import { isRpcExecutionFailure, isRpcTransportUnavailable, replacedBlockError } from '../../protocol/errors/j-adapter-failure';
 import type { JBatch } from '../machine/batch';
 import { type AuthenticatedReceiptRange, type ReceiptReadProfile } from './receipt-root';
 import { type RpcBatchResponse } from './rpc-utils';
@@ -241,7 +241,11 @@ const FAILED_FETCH =
 /** The node gave no usable answer: read again. Everything else is a fault that stops the caller. */
 export const isTransientRpcUnavailableError = (error: unknown): boolean => {
   for (let current = error, depth = 0; current instanceof Error && depth < 8; current = current.cause, depth += 1) {
-    if (UNANSWERED_ETHERS_CODES.has((current as { code?: unknown }).code)) return true;
+    const code = (current as { code?: unknown }).code;
+    if (isRpcExecutionFailure(current)) return false;
+    if (code === 'CALL_EXCEPTION') return true;
+    if (code === 'BAD_DATA' && /missing response for request/i.test(current.message)) return true;
+    if (UNANSWERED_ETHERS_CODES.has(code)) return true;
   }
   return isRpcTransportUnavailable(error) || FAILED_FETCH.test(rpcErrorText(error));
 };

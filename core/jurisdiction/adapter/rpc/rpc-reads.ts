@@ -1,3 +1,4 @@
+import { isRpcExecutionFailure } from '../../../protocol/errors/j-adapter-failure';
 import { createSerialLock } from '../../../support/locks/serial-lock';
 import { toEntityId } from '../../../protocol/identity';
 import { ethers, type Provider } from 'ethers';
@@ -81,13 +82,6 @@ const settleInOrder = async <T>(reads: ReadonlyArray<() => Promise<T>>): Promise
   });
 };
 
-/** The node ran the call and the contract reverted, ran out of gas or hit a bad opcode. */
-const isExecutionFailure = (error: unknown): boolean => {
-  const { code, error: answer } = error as { code?: unknown; error?: { message?: unknown } };
-  return code === 'CALL_EXCEPTION' ||
-    /revert|out of gas|opcode|invalid jump|stack/i.test(String(answer?.message ?? ''));
-};
-
 type PinnedBlockCall = Readonly<{
   sendRpc: (method: string, params: unknown[]) => Promise<unknown>;
   blockHash: string;
@@ -120,7 +114,7 @@ export const readErc20TokenInfo = async (
     try {
       raw = await call(field);
     } catch (error) {
-      if (isExecutionFailure(error)) return placeholder;
+      if (isRpcExecutionFailure(error)) return placeholder;
       throw unavailable(field, error);
     }
     try {
