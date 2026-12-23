@@ -6,7 +6,7 @@ import {
 } from '../../../jurisdiction/machine/local-history';
 import { assertCertifiedRegistrationEvidenceStore } from '../../../jurisdiction/machine/registration-evidence';
 import { restoreJPrefixRound } from '../../../jurisdiction/machine/history/j-prefix-consensus';
-import { verifyRestoredEntityLockedQC } from '../../../entity/consensus/leader/bft-votes';
+import { isRestoredLockValid } from '../../../entity/consensus/authority/board-activation';
 import type { EntityState } from '../../../entity/types';
 import type { AccountReplica } from '../../../types/account';
 import type { BookState } from '../../../books/swap/core';
@@ -92,9 +92,6 @@ const installPersistedEntityReplicas = async (
       // validator replicas share that immutable committed root; speculative
       // work belongs in their overlays/candidates and must never clone the
       // unbounded Account or orderbook collections during recovery.
-      if (meta?.lockedQC && meta.lockedQC.height > state.height && !verifyRestoredEntityLockedQC(env, state, meta.lockedQC)) {
-        throw new Error(`STORAGE_RESTORE_LOCKED_QC_INVALID:${entityId}:${signerId}`);
-      }
       // Process-local private keys are rederived from the authoritative
       // Runtime snapshot seed map after all persisted replicas are installed,
       // then asserted before the recovered Runtime can be returned or used.
@@ -107,6 +104,9 @@ const installPersistedEntityReplicas = async (
         state,
         ...(validatorJHistory ? { jHistory: validatorJHistory } : {}),
       });
+      if (!isRestoredLockValid(env, restoredReplica)) {
+        throw new Error(`STORAGE_RESTORE_LOCKED_QC_INVALID:${entityId}:${signerId}`);
+      }
       if (jPrefixRound && jPrefixRound.targetEntityHeight > state.height) {
         // A lagging validator may persist a round that the shared certified
         // Entity root has already passed. It has no authority after that root

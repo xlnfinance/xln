@@ -825,8 +825,8 @@ describe('audit entity consensus and leadership regressions', () => {
     expect(lateRes.workingReplica.commitQC).toBeUndefined();
 
     // Forged lockedQC fails cryptographic verification on checkpoint restore.
-    const { verifyRestoredEntityLockedQC } = await import('../../../../entity/consensus/leader/bft-votes');
-    expect(verifyRestoredEntityLockedQC(v4.env, v4.replica.state, {
+    const { isRestoredLockValid } = await import('../../../../entity/consensus/authority/board-activation');
+    expect(isRestoredLockValid(v4.env, { ...v4.replica, lockedQC: {
       phase: 'prepare',
       entityId: four.entityId,
       boardHash,
@@ -835,13 +835,13 @@ describe('audit entity consensus and leadership regressions', () => {
       view: 0,
       frameHash: stalePrepHash,
       votes: new Map([[v4.signerId, '0x01']]),
-    })).toBe(false);
+    } })).toBe(false);
     const validLockedQC = v4WithStaleLock.lockedQC;
     if (!validLockedQC) throw new Error('TEST_VALID_LOCKED_QC_MISSING');
-    expect(verifyRestoredEntityLockedQC(v4.env, v4.replica.state, validLockedQC)).toBe(true);
+    expect(isRestoredLockValid(v4.env, { ...v4.replica, lockedQC: validLockedQC })).toBe(true);
   });
 
-  test('wave3: forged early vote does not poison genuine signer, lockedQC beats stale lockedFrame, a 1-of-1 board defers a foreign QC, higher-view CommitQC finalizes, and projectCommittedLockedQC omits the QC of another board', async () => {
+  test('wave3: forged early vote does not poison genuine signer, lockedQC beats stale lockedFrame, a 1-of-1 board defers a foreign QC, higher-view CommitQC finalizes, and a snapshot keeps a lock of any board', async () => {
     const four = createEntityProposalFixture('wave3-bft-fixes', 3n, ['1', '2', '3', '4']);
     const { frame: f0, proposer: v1, proposerReplica: v1Init } = await four.buildHonestProposal();
     const v2 = four.createValidator('2');
@@ -972,18 +972,11 @@ describe('audit entity consensus and leadership regressions', () => {
     });
     expect(s0Res.outcome).toEqual({ kind: 'deferred', reason: 'BFT_QC_BOARD_WAIT' });
 
-    // 6) projectCommittedLockedQC omits the lockedQC of another board and keeps the one of this board.
+    // 6) A snapshot keeps the lock of the next height, also one of an incoming board: the seat must not vote twice.
     expect(commitDigest0).toBeString();
-    const foreignDropped = projectCommittedLockedQC(
-      { ...newerLockedQC, boardHash: unknownBoardHash },
-      v4.replica.state,
-    );
-    expect(foreignDropped).toBeUndefined();
-    const keptNormal = projectCommittedLockedQC(
-      { ...newerLockedQC, boardHash },
-      v4.replica.state,
-    );
-    expect(keptNormal).toBeDefined();
+    for (const lockBoard of [unknownBoardHash, boardHash]) {
+      expect(projectCommittedLockedQC({ ...newerLockedQC, boardHash: lockBoard }, v4.replica.state)?.boardHash).toBe(lockBoard);
+    }
 
     // 7) Higher-view CommitQC delivered to a validator holding a lower-view proposal commits the frame cleanly.
     const commitDigest1 = hashEntityBftVoteBody(buildEntityBftVoteBody('commit', four.entityId, boardHash, 'genesis', 1, 1, f0.hash));

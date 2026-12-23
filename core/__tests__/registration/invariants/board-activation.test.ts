@@ -12,10 +12,13 @@ import type { ConsensusConfig, EntityOutput } from '../../../entity/types';
 import { buildRuntimeRecoveryCheckpointSnapshot } from '../../../node/storage/wal/snapshot';
 import { FailureDispositionError } from '../../../protocol/errors/failure-taxonomy';
 import { closeInfraDb, restoreEnvFromCheckpointSnapshot } from '../../../runtime';
+import { getJEventJurisdictionRef } from '../../../jurisdiction/machine/event-observation';
+import { markLocalJAuthorityRuntimeTx } from '../../../jurisdiction/machine/registration-evidence';
+import { applyRuntimeTx } from '../../../runtime/tx/tx-handlers';
 import type { RuntimeReplica } from '../../../runtime/types';
 import type { EntityTx } from '../../../types/entity-tx';
 import type { JurisdictionEvent } from '../../../types/jurisdiction-events';
-import { blockHash, boardEvent, createCompany, registeredEntityId } from '../../helpers/jurisdiction/board-activation';
+import { blockHash, boardEvent, createCompany, jurisdiction, registeredEntityId } from '../../helpers/jurisdiction/board-activation';
 
 type Company = ReturnType<typeof createCompany>;
 
@@ -23,6 +26,31 @@ const restoredRuntimes: RuntimeReplica[] = [];
 afterEach(async () => {
   for (const env of restoredRuntimes.splice(0)) await closeInfraDb(env);
 });
+
+/** The device stops and starts again from its own snapshot. */
+const restart = async (company: Company, label: string): Promise<void> => {
+  const { env } = company.nodes.get(company.seat(label))!;
+  const snapshot = buildRuntimeRecoveryCheckpointSnapshot(env);
+  await closeInfraDb(env);
+  const restored = await restoreEnvFromCheckpointSnapshot(snapshot, {
+    runtimeSeed: env.runtimeSeed,
+    runtimeId: env.runtimeId,
+  });
+  restoredRuntimes.push(restored);
+  restored.state.timestamp = env.state.timestamp;
+  restored.scenarioMode = true;
+  const replica = restored.state.eReplicas.get(`${registeredEntityId}:${company.seat(label)}`)!;
+  company.nodes.set(company.seat(label), { env: restored, replica });
+};
+
+/** Runs a frame until the first seat has voted to commit it. Every message still on its way is lost. */
+const deliverUntilLocked = async (company: Company, labels: string, outputs: readonly EntityOutput[]): Promise<string> => {
+  const locked = () => [...labels].find(label => replicaOf(company, label).lockedQC);
+  await company.deliver(outputs, { stopOnOutput: () => locked() !== undefined });
+  const label = locked();
+  if (!label) throw new Error('TEST_LOCK_REQUIRED');
+  return label;
+};
 
 const chat = (signerId: string, message: string): EntityTx => ({ type: 'chat', data: { from: signerId, message } });
 
@@ -146,28 +174,14 @@ describe('the board of a company comes from its activation on chain', () => {
   test('a device that restarts between the proposal and the activation, and again before the frame, takes its seat', async () => {
     const company = createCompany('activation-restart', 1n, { A: 1n });
     const next = company.board(2n, { B: 1n, C: 1n });
-    const restart = async (label: string): Promise<void> => {
-      const { env } = company.nodes.get(company.seat(label))!;
-      const snapshot = buildRuntimeRecoveryCheckpointSnapshot(env);
-      await closeInfraDb(env);
-      const restored = await restoreEnvFromCheckpointSnapshot(snapshot, {
-        runtimeSeed: env.runtimeSeed,
-        runtimeId: env.runtimeId,
-      });
-      restoredRuntimes.push(restored);
-      restored.state.timestamp = env.state.timestamp;
-      restored.scenarioMode = true;
-      const replica = restored.state.eReplicas.get(`${registeredEntityId}:${company.seat(label)}`)!;
-      company.nodes.set(company.seat(label), { env: restored, replica });
-    };
     const b = company.open('B');
     company.open('C');
     b.env.state.eReplicas.set(`${registeredEntityId}:${company.seat('B')}`, b.replica);
-    await restart('B');
+    await restart(company, 'B');
 
     const activation = company.activate(company.firstBoard, next);
     const fromB = await company.observe(company.nodes.get(company.seat('B'))!, [activation]);
-    await restart('B');
+    await restart(company, 'B');
     expect(getNextAuthority(company.nodes.get(company.seat('B'))!.env, replicaOf(company, 'B')).activationHeight).toBe(3);
     const fromC = await company.observe(company.nodes.get(company.seat('C'))!, [activation]);
     await company.deliver([...fromB, ...fromC]);
@@ -259,6 +273,85 @@ describe('the board of a company comes from its activation on chain', () => {
     expect(a.replica.certifiedFrameHead?.frame.txs.filter(tx => tx.type === 'entityCommand')).toHaveLength(1);
     expectBoard(company, 'A', 2, next);
     expectBoard(company, 'D', 2, next);
+  });
+
+  test('a seat of the new board keeps its vote to commit through a conflict of its watcher and a restart', async () => {
+    const company = createCompany('activation-lock-rewind', 1n, { A: 1n });
+    const next = company.board(2n, { B: 1n, C: 1n, D: 1n });
+    const activation = company.activate(company.firstBoard, next);
+    const votes = [];
+    for (const label of 'BCD') votes.push(...await company.observe(company.open(label), [activation], 4));
+    const label = await deliverUntilLocked(company, 'BCD', votes);
+    const held = replicaOf(company, label).lockedQC;
+    expect(held?.height).toBe(1);
+
+    const { env } = company.nodes.get(company.seat(label))!;
+    env.state.eReplicas.set(`${registeredEntityId}:${company.seat(label)}`, replicaOf(company, label));
+    await applyRuntimeTx(env, markLocalJAuthorityRuntimeTx({
+      type: 'rewindJHistory',
+      data: {
+        entityId: registeredEntityId,
+        signerId: company.seat(label),
+        jurisdictionRef: getJEventJurisdictionRef(jurisdiction),
+        conflictingHeight: 4,
+        conflictingBlockHash: blockHash('99'),
+      },
+    }));
+    expect(replicaOf(company, label).lockedQC).toEqual(held!);
+    // The replaced board gets nothing from this seat while the watcher reads the activation again.
+    expect(getNextAuthority(env, replicaOf(company, label))).toMatchObject({ activationHeight: null, stalled: true });
+    await restart(company, label);
+    expect(replicaOf(company, label).lockedQC).toEqual(held!);
+
+    const node = company.nodes.get(company.seat(label))!;
+    await company.observe(node, [activation], 5);
+    expect(getNextAuthority(node.env, node.replica)).toMatchObject({ activationHeight: 3, stalled: false });
+    expect(node.replica.lockedQC).toEqual(held!);
+  });
+
+  test('a seat that voted to commit a frame of the old board waits one day for it, then serves the new board', async () => {
+    const DAY = 24 * 60 * 60 * 1_000;
+    const activatedAt = 1_700_000_000_000;
+    const company = createCompany('activation-lock-release', 2n, { A: 1n, B: 1n, C: 1n });
+    const next = company.board(3n, { A: 1n, B: 1n, C: 1n });
+    const setTime = (timestamp: number): void => {
+      for (const { env } of company.nodes.values()) env.state.timestamp = timestamp;
+    };
+    const opening = [];
+    for (const label of 'ABC') opening.push(...await company.observe(company.open(label), [], 4));
+    setTime(activatedAt);
+    await company.deliver(opening);
+    const a = company.nodes.get(company.seat('A'))!;
+    const command = await applyEntityInput(a.env, a.replica, {
+      entityId: registeredEntityId,
+      signerId: company.seat('A'),
+      entityTxs: [chat(company.seat('A'), 'signed for the old board')],
+    });
+    a.replica = command.workingReplica;
+    const label = await deliverUntilLocked(company, 'ABC', command.outputs);
+    const held = company.nodes.get(company.seat(label))!;
+
+    const activation = company.activate(company.firstBoard, next, { height: 5 });
+    const early = [];
+    for (const label of 'ABC') early.push(...await company.observe(company.nodes.get(company.seat(label))!, [activation]));
+    await company.deliver(early);
+    expect(getNextAuthority(held.env, held.replica).activationHeight).toBeNull();
+    for (const seat of 'ABC') expectBoard(company, seat, 0, company.firstBoard);
+
+    setTime(activatedAt + DAY - 1);
+    await company.observe(held, [], 6);
+    expect(held.replica.lockedQC?.height).toBe(1);
+
+    setTime(activatedAt + DAY);
+    const late = await company.observe(held, [], 7);
+    expect(held.replica.lockedQC).toBeUndefined();
+    const ask = [...'ABC'].filter(seat => seat !== label).map(seat => ({
+      entityId: registeredEntityId,
+      signerId: company.seat(seat),
+      bftMessage: { kind: 'sync' as const, signerId: company.seat(label), ask: true as const },
+    }));
+    await company.deliver([...late, ...ask]);
+    for (const seat of 'ABC') expectBoard(company, seat, 1, next);
   });
 
   test('a replaced seat refuses a local Cross-swap command instead of stopping its Runtime', async () => {

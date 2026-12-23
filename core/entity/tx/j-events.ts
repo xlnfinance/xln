@@ -409,7 +409,6 @@ export const applyJEvent = async (
     // The new board certifies this very frame. Only the board changes hands: the mode and the
     // jurisdiction stay, and wallet permissions of signers who left end here.
     const { config, leaderState } = withBoardAuthority(entityState, activatedBoard.config);
-    if (!leaderState) throw new Error('BOARD_ACTIVATION_LEADER_MISSING');
     Object.assign(state, { config, leaderState });
     pruneExternalWalletNonSigners(state);
   }

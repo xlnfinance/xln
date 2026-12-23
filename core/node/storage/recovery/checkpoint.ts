@@ -15,7 +15,7 @@ import {
 import { validateDurableRuntimeMachineSnapshot } from '../wal/runtime-machine-schema';
 import { assertCrossJLocalCohorts } from '../../../runtime/delivery/topology/cross-j-topology';
 import { restoreAndAssertLocalEntityCryptoKeys } from './machine';
-import { verifyRestoredEntityLockedQC } from '../../../entity/consensus/leader/bft-votes';
+import { isRestoredLockValid } from '../../../entity/consensus/authority/board-activation';
 import type { EntityState } from '../../../entity/types';
 import type { StorageAccountDoc, StorageEntityCoreDoc } from '../types';
 import { hydrateEntityStateFromStorage } from '../read/projections';
@@ -154,7 +154,7 @@ const restoreCheckpointState = (env: RuntimeReplica, snapshot: Record<string, un
       hydratePersistedEntityReplicaSnapshot(persisted),
       context,
     );
-    if (validated.lockedQC && !verifyRestoredEntityLockedQC(env, validated.state, validated.lockedQC)) {
+    if (!isRestoredLockValid(env, validated)) {
       throw new Error(`RECOVERY_CHECKPOINT_LOCKED_QC_INVALID:${validated.entityId}:${validated.signerId}`);
     }
     env.state.eReplicas.set(key, validated);

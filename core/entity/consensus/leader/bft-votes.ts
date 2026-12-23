@@ -146,22 +146,6 @@ export const verifyEntityBftQC = (
   }
 };
 
-export const verifyRestoredEntityLockedQC = (
-  env: EntityRuntimeContext,
-  state: Pick<EntityState, 'entityId' | 'height' | 'prevFrameHash' | 'config'>,
-  qc: EntityBftQC,
-): boolean => {
-  const parentHash = state.height === 0 ? 'genesis' : String(state.prevFrameHash || '');
-  return (
-    qc.phase === 'prepare' &&
-    normalizeEntityRef(qc.entityId) === normalizeEntityRef(state.entityId) &&
-    qc.height === state.height + 1 &&
-    Boolean(parentHash) &&
-    qc.parentFrameHash === parentHash &&
-    verifyEntityBftQC(env, state.config, computeAuthorityBoardHash(env, state.config), qc, 'prepare')
-  );
-};
-
 export const buildEntityBftQC = (
   body: EntityBftVoteBody,
   votes: ReadonlyMap<string, string>,
@@ -246,19 +230,12 @@ export const cloneEntityBftQC = (qc: EntityBftQC): EntityBftQC => ({
   votes: new Map(qc.votes),
 });
 
+/** A lock belongs to its height, whatever board certifies it: a seat that forgot it could vote for a second frame. */
 export const projectCommittedLockedQC = (
   lockedQC: EntityBftQC | undefined,
-  state: Pick<EntityState, 'height' | 'config'>,
-): EntityBftQC | undefined => {
-  if (!lockedQC || lockedQC.height <= state.height) return undefined;
-  try {
-    const committedBoardHash = computeAuthorityBoardHash(undefined, state.config);
-    if (normalizeEntityRef(lockedQC.boardHash) !== committedBoardHash) return undefined;
-  } catch {
-    // Dev-alias boards without EOA/env seed cannot derive boardHash here. No chain activates them.
-  }
-  return cloneEntityBftQC(lockedQC);
-};
+  state: Pick<EntityState, 'height'>,
+): EntityBftQC | undefined =>
+  lockedQC && lockedQC.height > state.height ? cloneEntityBftQC(lockedQC) : undefined;
 
 export const cloneEntityBftMessage = (message: EntityBftMessage): EntityBftMessage => {
   if (message.kind === 'vote') return { kind: 'vote', vote: cloneEntityBftVote(message.vote) };

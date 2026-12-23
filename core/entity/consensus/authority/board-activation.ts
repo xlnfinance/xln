@@ -1,7 +1,7 @@
 import type { EntityTx } from '../../../types/entity-tx';
 import type { JurisdictionEvent, JurisdictionEventBlock } from '../../../types/jurisdiction-events';
 import type { EntityRuntimeContext } from '../../runtime-context';
-import type { ConsensusConfig, EntityReplica, EntityState } from '../../types';
+import type { ConsensusConfig, EntityBftQC, EntityReplica, EntityState } from '../../types';
 import { LIMITS } from '../../../config/constants';
 import { decodeBoard, encodeBoard, hashBoard } from '../../factory';
 import { getJRangeClaimsProposableBudgetError } from '../../../jurisdiction/machine/range-budget';
@@ -11,6 +11,7 @@ import {
 } from '../../../jurisdiction/machine/local-history';
 import { rejectFailure } from '../../../protocol/errors/failure-taxonomy';
 import { verifyEntityLeaderCertificate } from '../leader/certificates';
+import { verifyEntityBftQC } from '../leader/bft-votes';
 
 type BoardActivatedEvent = Extract<JurisdictionEvent, { type: 'BoardActivated' }>;
 type BoardState = Pick<EntityState, 'entityId' | 'height' | 'config'>;
@@ -128,6 +129,22 @@ export const isLeaderCertificateValid = (
     },
   } as Parameters<typeof verifyEntityLeaderCertificate>[2]);
 
+/** The frame of the next height that this seat voted to commit. */
+const getHeldQC = (replica: EntityReplica): EntityBftQC | undefined =>
+  [replica.commitQC, replica.lockedQC].find(qc => qc?.height === replica.state.height + 1);
+
+/** Activations of this Entity that its watcher shows, no frame finalized, and no gap in the headers hides. */
+const getOpenActivations = ({ jHistory: history, state }: EntityReplica): { event: BoardActivatedEvent; height: number }[] => {
+  if (!history || history.eventBlocks.size === 0) return [];
+  const observed = [...history.eventBlocks.values()]
+    .filter(block => block.jHeight > state.lastFinalizedJHeight)
+    .sort((left, right) => left.jHeight - right.jHeight)
+    .flatMap(block => ownActivations(state.entityId, block.events).map(event => ({ event, height: block.jHeight })));
+  if (observed.length === 0) return observed;
+  const contiguousHeight = getValidatorJContiguousThroughHeight(state, history);
+  return observed.filter(({ height }) => height <= contiguousHeight);
+};
+
 /**
  * The incoming board takes over as soon as this validator's own watcher shows
  * its activation, before any frame finalizes it: the replaced board may no
@@ -135,23 +152,17 @@ export const isLeaderCertificateValid = (
  * height, so seats whose watchers stopped at different heights still agree.
  */
 export const getNextAuthority = (env: EntityRuntimeContext, replica: EntityReplica): NextAuthority => {
-  const current: NextAuthority = { replica, activationHeight: null, stalled: false };
   const { jHistory: history, state } = replica;
-  if (!history || history.eventBlocks.size === 0) return current;
-  const observed = [...history.eventBlocks.values()]
-    .filter(block => block.jHeight > state.lastFinalizedJHeight)
-    .sort((left, right) => left.jHeight - right.jHeight)
-    .flatMap(block => ownActivations(state.entityId, block.events).map(event => ({ event, height: block.jHeight })));
-  if (observed.length === 0) return current;
-  const contiguousHeight = getValidatorJContiguousThroughHeight(state, history);
-  const reachable = observed.filter(({ height }) => height <= contiguousHeight);
-  // This seat voted to commit a frame of an earlier board: that frame may exist, so it comes first.
-  const locked = replica.commitQC ?? replica.lockedQC;
-  if (locked?.height === state.height + 1) {
-    while (reachable.length > 0 &&
-      reachable.at(-1)?.event.data.newBoardHash.toLowerCase() !== locked.boardHash.toLowerCase()) reachable.pop();
-  }
+  const reachable = getOpenActivations(replica);
+  const held = getHeldQC(replica);
+  if (!history || (reachable.length === 0 && !held)) return { replica, activationHeight: null, stalled: false };
   const currentHash = configHash(env, state.config);
+  const heldHash = held?.boardHash.toLowerCase() ?? currentHash;
+  // This seat voted to commit a frame of one board: that frame may exist, so it signs for no other board. While
+  // the watcher reads again the activation of that board, the seat signs nothing.
+  const current: NextAuthority = { replica, activationHeight: null, stalled: heldHash !== currentHash };
+  while (held && reachable.length > 0 &&
+    reachable.at(-1)?.event.data.newBoardHash.toLowerCase() !== heldHash) reachable.pop();
   while (true) {
     const target = reachable.at(-1);
     if (!target || target.event.data.newBoardHash.toLowerCase() === currentHash) return current;
@@ -179,6 +190,35 @@ export const getNextAuthority = (env: EntityRuntimeContext, replica: EntityRepli
   }
 };
 
+/** The registry keeps the previous board valid for seven days: this many of them are left when a held vote ends. */
+const GRACE_LEFT_WHEN_VOTE_ENDS_MS = 6 * 24 * 60 * 60 * 1_000;
+
+/**
+ * A vote to commit holds its seat to one board, but not for ever. The other seats of a replaced board may be gone
+ * or hostile and never finish that frame, and an incoming board that needs this seat would then never sign again.
+ * One day after the next activation is enough for every honest seat to send a frame that did commit.
+ */
+const hasHeldVoteEnded = (env: EntityRuntimeContext, replica: EntityReplica, held: EntityBftQC): boolean => {
+  const next = getOpenActivations(replica).at(-1)?.event.data;
+  return next !== undefined && next.newBoardHash.toLowerCase() !== held.boardHash.toLowerCase() &&
+    env.state.timestamp >= Number(next.previousBoardValidUntil) * 1_000 - GRACE_LEFT_WHEN_VOTE_ENDS_MS;
+};
+
+/**
+ * A lock that this seat stored must still verify after a restart. When the watcher does not show the board of the
+ * lock yet, the lock is kept as it is: it only holds the seat back, and a frame checks it again before using it.
+ */
+export const isRestoredLockValid = (env: EntityRuntimeContext, replica: EntityReplica): boolean => {
+  const { lockedQC: lock, state } = replica;
+  if (!lock || lock.height <= state.height) return true;
+  const { replica: { state: { config } }, stalled } = getNextAuthority(env, replica);
+  return lock.phase === 'prepare' &&
+    lock.entityId.toLowerCase() === state.entityId.toLowerCase() &&
+    lock.height === state.height + 1 &&
+    lock.parentFrameHash === (state.height === 0 ? 'genesis' : state.prevFrameHash) &&
+    (stalled || verifyEntityBftQC(env, config, configHash(env, config), lock, 'prepare'));
+};
+
 /**
  * Votes and proposals of the replaced board end with it. The seat signs afresh
  * for the incoming board, whose hash every one of its votes carries.
@@ -191,8 +231,10 @@ export const recordReplicaJHistory = (
   const before = getNextAuthority(env, replica);
   if (history) replica.jHistory = history;
   else delete replica.jHistory;
+  const held = getHeldQC(replica);
+  if (held && !hasHeldVoteEnded(env, replica, held)) return;
   const after = getNextAuthority(env, replica);
-  if (before.activationHeight === after.activationHeight && before.stalled === after.stalled) return;
+  if (!held && before.activationHeight === after.activationHeight && before.stalled === after.stalled) return;
   delete replica.proposal;
   delete replica.candidate;
   delete replica.lockedFrame;
