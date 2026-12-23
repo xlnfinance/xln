@@ -191,6 +191,12 @@ describe('htlc event contract and dispute tail', () => {
       data: { counterpartyEntityId: counterpartyId, description: 'auto-prepare-dispute-after-secret-ack-timeout' },
     });
     account.status = 'dispute_preparing';
+    // The frozen channel still needs its registry reveal. Once observed, it must stop waking.
+    expect(collectDerivedDeadlines(replica.state, expectedWake)).toMatchObject([
+      { type: 'htlc_secret_ack_timeout', triggerAt: entry.createdTimestamp, data: { hashlock } },
+    ]);
+    const pending = replica.state.paybook.entries.get(hashlock)!;
+    replica.state.paybook.entries.set(hashlock, { ...pending, revealedOnChain: true });
     expect(collectDerivedDeadlines(replica.state, expectedWake)).toEqual([]);
     expect(earliestDerivedDeadline(replica.state)).toBeNull();
     expect(account.state.locks.has(hashlock)).toBe(true);
