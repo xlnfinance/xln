@@ -1,4 +1,4 @@
-import type { QaRunTestCategory, QaTestCategory } from './types';
+import type { QaRunTestCategory, QaTestCategory } from './report-types';
 
 export const QA_TEST_CATEGORY_TAGS = {
   functional: '@functional',
