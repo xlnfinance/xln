@@ -80,7 +80,7 @@ test('a testnet installer only accepts a same-origin download bound to the compl
 });
 
 test('CLI install is idempotent, preserves arguments and never replaces an unrelated command', () => {
-	const home = mkdtempSync(join(tmpdir(), "Xln Кошелёк's "));
+	const home = mkdtempSync(join(tmpdir(), "Xln René's "));
 	try {
 		const windows = process.platform === 'win32';
 		const installer = join(home, 'native', 'desktop', 'cli.cjs');
