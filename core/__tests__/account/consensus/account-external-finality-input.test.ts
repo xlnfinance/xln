@@ -228,45 +228,6 @@ test('zero-window DisputeStarted accepts the exact same-second deadline', () => 
   expect(account.activeDispute?.disputeTimeout).toBe(100);
 });
 
-test('DisputeStarted atomically moves cross-j recovery into the active phase', () => {
-  const leftEntity = `0x${'11'.repeat(32)}`;
-  const rightEntity = `0x${'22'.repeat(32)}`;
-  const account = makeAccount(leftEntity, rightEntity);
-  const recovery = {
-    requiredPullIds: ['pull-1', 'pull-2'],
-    resultsByPullId: { 'pull-1': '0x1234' },
-  };
-  account.status = 'dispute_preparing';
-  account.disputePrepare = {
-    startedAt: 10,
-    readyAfter: 20,
-    reason: 'cross-j-recovery',
-    crossJurisdictionRecovery: recovery,
-  };
-  const input = createAccountDisputeStartedInput(account.state, rightEntity, {
-    kind: 'dispute_started',
-    starterEntityId: leftEntity,
-    initialProofbodyHash: `0x${'55'.repeat(32)}`,
-    initialNonce: 7,
-    initialProposerIsLeft: true,
-    disputeTimeout: 1700000020,
-    disputeStartTimestamp: 1700000000,
-    leftResponseSeconds: 10,
-    rightResponseSeconds: 10,
-    jNonce: 9,
-    starterInitialArguments: '0x',
-    starterCounterArguments: '0x',
-    starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
-    observedBlockNumber: 100,
-  });
-
-  if (input.finality.kind !== 'dispute_started') throw new Error('expected dispute_started');
-  applyAccountDisputeStarted(account, input.finality);
-
-  expect(account.disputePrepare).toBeUndefined();
-  expect(account.activeDispute?.crossJurisdictionRecovery).toEqual(recovery);
-});
-
 test('Entity J-event routing never writes Account dispute fields directly', async () => {
   const source = await Bun.file(
     new URL('../../../entity/tx/j-events.ts', import.meta.url),

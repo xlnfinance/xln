@@ -9,13 +9,11 @@ import { shortId } from '../../../../support/logger';
 import { haltRuntimeFailure } from '../../../../protocol/errors/failure-taxonomy';
 import {
   disputeLog,
-  replaceDisputeRecovery,
   warnDisputeUnlessQuiet,
 } from './shared';
 import { admitDisputeFinalize } from './finalize-admission';
 import { proofBodyRevealDeadline } from './start-admission';
 import { scheduleHook } from '../../../scheduler';
-import { refreshCrossJurisdictionTargetRecovery } from '../../j-events-htlc';
 import {
   buildFinalProofPayload,
   selectFinalProof,
@@ -160,52 +158,6 @@ const queueDisputeFinalize = (
   });
 };
 
-const selectedCrossJurisdictionRecoveryIsReady = (
-  env: EntityRuntimeContext,
-  state: EntityState,
-  account: AccountReplica,
-  counterpartyId: string,
-): boolean => {
-  const active = account.activeDispute;
-  if (!active) {
-    throw haltRuntimeFailure('DISPUTE_FINALIZE_ACTIVE_MISSING', `DISPUTE_FINALIZE_ACTIVE_MISSING:${counterpartyId}`);
-  }
-  const current = active.crossJurisdictionRecovery;
-  if (!current) return true;
-  const plan = refreshCrossJurisdictionTargetRecovery(
-    state,
-    account,
-    counterpartyId,
-    current,
-  );
-  replaceDisputeRecovery(env, counterpartyId, account, plan?.recovery);
-  if (!plan) return true;
-  const missing = plan.recovery.requiredPullIds.filter(
-    (pullId) => !Object.hasOwn(plan.recovery.resultsByPullId, pullId),
-  );
-  if (missing.length === 0) return true;
-  const timeoutSec = toUnixS(Number(active.disputeTimeout || 0));
-  const nowSec = unixMsToUnixSFloor(toUnixMs(Number(state.timestamp || 0)));
-  // A missing result waits until the local on-chain disputeTimeout. After it the
-  // contract decides alone: ClauseEvaluator lets the Target window pass and then
-  // reads the slot.
-  if (timeoutSec > 0 && nowSec >= timeoutSec) return true;
-  if (state.crontabState) {
-    scheduleHook(state.crontabState, {
-      id: `dispute-deadline:${counterpartyId.toLowerCase()}`,
-      triggerAt: toUnixMs(toUnixMs(Number(state.timestamp ?? 0)) + 1000),
-      type: 'dispute_deadline',
-      data: { accountId: counterpartyId },
-    });
-  }
-  addMessage(
-    state,
-    `⏳ disputeFinalize waiting for ${missing.length} cross-j source result(s) ` +
-      `required by the selected proof (nowSec=${nowSec}, timeoutSec=${timeoutSec})`,
-  );
-  return false;
-};
-
 /** The window of a queued hash-ladder reveal is short: it leaves before disputeFinalize can enter jBatch. */
 const deferFinalizeForPendingReveals = (
   state: EntityState,
@@ -269,14 +221,6 @@ export const handleDisputeFinalize = async (
     env,
   );
   if (!selection) return { newState, outputs };
-  if (!selectedCrossJurisdictionRecoveryIsReady(
-    env,
-    newState,
-    account,
-    counterpartyId,
-  )) {
-    return { newState, outputs };
-  }
   verifyCounterProofIdentity(entityState, account, counterpartyId, selection);
   const finalProof = buildFinalProofPayload(
     account,

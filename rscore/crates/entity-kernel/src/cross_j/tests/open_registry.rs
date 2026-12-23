@@ -66,8 +66,8 @@ fn observe(
     stack: &str,
     pull: &CanonicalValue,
     fill_ratio: u16,
-) -> Vec<(String, String)> {
-    observe_at(state, stack, pull, fill_ratio, 1, None)
+) {
+    observe_at(state, stack, pull, fill_ratio, 1, None);
 }
 
 fn observe_at(
@@ -77,7 +77,7 @@ fn observe_at(
     fill_ratio: u16,
     raised_at: u64,
     dispute_start: Option<u64>,
-) -> Vec<(String, String)> {
+) {
     let registration = pull_registration(pull, witness(fill_ratio), KIND).unwrap();
     let event = HashLadderRevealRegisteredEvent {
         metadata: Default::default(),
@@ -87,7 +87,7 @@ fn observe_at(
         full_secret: registration.witness.full_secret,
         reveals: registration.witness.reveals,
     };
-    apply_hash_ladder_reveal_registered(state, &event, stack, |_| dispute_start).unwrap()
+    apply_hash_ladder_reveal_registered(state, &event, stack, |_| dispute_start).unwrap();
 }
 
 #[test]
@@ -105,15 +105,9 @@ fn reveals_from_strangers_in_any_order_leave_the_highest_ratio_and_stop_nothing(
             let mut state = party(entity_id, &route);
             let mut highest = 0;
             for ratio in ratios {
-                let raised = ratio > highest;
                 highest = highest.max(ratio);
-                let raised_target_pulls = observe(&mut state, stack, pull, ratio);
+                observe(&mut state, stack, pull, ratio);
                 assert_eq!(stored(&state), &with(&route, &known, count(highest)));
-                // Only a raised Target slot can answer a dispute that waits for it.
-                assert_eq!(
-                    raised_target_pulls.len(),
-                    usize::from(leg == "target" && raised)
-                );
             }
         }
     }
@@ -130,7 +124,7 @@ fn a_reveal_of_another_ladder_or_on_another_chain_changes_neither_leg() {
             "partialRoot",
             string(&format!("0x{}", "ab".repeat(32))),
         );
-        assert!(observe(&mut state, stack, &other, 65_535).is_empty());
+        observe(&mut state, stack, &other, 65_535);
         assert_eq!(stored(&state), &route);
         // Its own slot on the sibling's chain is not its slot either.
         let foreign = if leg == "source" {
@@ -151,7 +145,7 @@ fn a_reveal_that_no_route_waits_for_changes_nothing() {
         let mut state = EntityStateSlice::empty(entity_id, 1_000);
         let before = state.clone();
         let pull = field(&route, &format!("{leg}Pull")).unwrap();
-        assert!(observe(&mut state, stack, pull, 65_535).is_empty());
+        observe(&mut state, stack, pull, 65_535);
         assert_eq!(state, before);
     }
 }
@@ -162,7 +156,7 @@ fn a_finished_route_ignores_a_reveal() {
         let route = with(&resting(), "status", string(status));
         let mut state = party(SOURCE_USER, &route);
         let pull = field(&route, "sourcePull").unwrap();
-        assert!(observe(&mut state, SOURCE_STACK, pull, 65_535).is_empty());
+        observe(&mut state, SOURCE_STACK, pull, 65_535);
         assert_eq!(stored(&state), &route);
     }
 }

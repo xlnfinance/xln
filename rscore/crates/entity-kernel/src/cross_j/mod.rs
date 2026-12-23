@@ -1239,94 +1239,6 @@ pub(crate) fn validate_cross_jurisdiction_dispute_route(
     Ok(())
 }
 
-pub(crate) fn target_recovery_route_ids(
-    state: &EntityStateSlice,
-    counterparty_entity_id: &str,
-    dispute: &xln_rscore_batch::ResidentAccountDisputeView,
-) -> Result<Vec<String>, EntityKernelError> {
-    let self_id = normalized(&state.entity_id);
-    let counterparty = normalized(counterparty_entity_id);
-    let frozen = dispute
-        .pull_ids
-        .iter()
-        .collect::<std::collections::BTreeSet<_>>();
-    let mut routes = Vec::new();
-    for (route_id, route) in state
-        .cross_jurisdiction_swaps
-        .as_ref()
-        .map(EntityCanonicalCollection::text_entries)
-        .transpose()?
-        .unwrap_or_default()
-    {
-        let target_pull_id = field(&route, "targetPull").and_then(|pull| text(pull, "pullId"));
-        if !terminal_route(&route)
-            && nested_text(&route, "target", "counterpartyEntityId")
-                .is_some_and(|value| normalized(value) == self_id)
-            && nested_text(&route, "target", "entityId")
-                .is_some_and(|value| normalized(value) == counterparty)
-            && target_pull_id.is_some_and(|pull_id| frozen.contains(&pull_id.to_string()))
-        {
-            routes.push(route_id);
-        }
-    }
-    routes.sort();
-    Ok(routes)
-}
-
-pub(crate) fn target_recovery_value(
-    state: &EntityStateSlice,
-    counterparty_entity_id: &str,
-    dispute: &xln_rscore_batch::ResidentAccountDisputeView,
-    current: Option<&CanonicalValue>,
-) -> Result<Option<CanonicalValue>, EntityKernelError> {
-    let route_ids = target_recovery_route_ids(state, counterparty_entity_id, dispute)?;
-    if route_ids.is_empty() {
-        return Ok(None);
-    }
-    let route_set = route_ids.iter().collect::<std::collections::BTreeSet<_>>();
-    let required = dispute
-        .pull_ids
-        .iter()
-        .filter(|pull_id| {
-            state
-                .cross_jurisdiction_swaps
-                .as_ref()
-                .is_some_and(|routes| {
-                    route_set.iter().any(|route_id| {
-                        routes
-                            .get(route_id)
-                            .and_then(|route| field(route, "targetPull"))
-                            .and_then(|pull| text(pull, "pullId"))
-                            == Some(pull_id.as_str())
-                    })
-                })
-        })
-        .cloned()
-        .collect::<Vec<_>>();
-    let required_set = required.iter().collect::<std::collections::BTreeSet<_>>();
-    let retained_results = current
-        .and_then(|recovery| field(recovery, "resultsByPullId"))
-        .and_then(object)
-        .map(|fields| {
-            fields
-                .iter()
-                .filter(|(pull_id, _)| required_set.contains(pull_id))
-                .cloned()
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    Ok(Some(CanonicalValue::Object(vec![
-        (
-            "requiredPullIds".into(),
-            CanonicalValue::Array(required.into_iter().map(string).collect()),
-        ),
-        (
-            "resultsByPullId".into(),
-            CanonicalValue::Object(retained_results),
-        ),
-    ])))
-}
-
 pub(crate) fn queue_sibling_dispute_fanout(
     state: &mut EntityStateSlice,
     counterparty_entity_id: &str,
@@ -1440,14 +1352,15 @@ pub(crate) fn queue_sibling_dispute_fanout(
 /// writer can stop this Runtime.
 ///
 /// Every party of the leg keeps what the slot pays, because `ClauseEvaluator` pays exactly that: the highest ratio, or
-/// nothing on Source once the slot has risen after its window. Copying the Source ratio to Target is not a transition:
-/// the reveal carrier reads both slots itself. Returns the (Account, Pull) of every Target leg this reveal raised.
+/// nothing on Source once the slot has risen after its window. No dispute waits for it here: the contract keeps the window
+/// open and reads the slot. Copying the Source ratio to Target is not a transition: the reveal carrier reads both slots
+/// itself.
 pub(crate) fn apply_hash_ladder_reveal_registered(
     state: &mut EntityStateSlice,
     event: &HashLadderRevealRegisteredEvent,
     stack: &str,
     dispute_start_of: impl Fn(&str) -> Option<u64>,
-) -> Result<Vec<(String, String)>, EntityKernelError> {
+) -> Result<(), EntityKernelError> {
     let fill_ratio = u64::from(event.fill_ratio);
     let mut changed = Vec::new();
     for route in stored_routes(state) {
@@ -1473,25 +1386,18 @@ pub(crate) fn apply_hash_ladder_reveal_registered(
             &known,
             canonical_event_number(ratio, "CROSS_J_REGISTRY_FILL_RATIO")?,
         )?;
-        changed.push((leg, route));
+        changed.push(route);
     }
-    let mut raised_target_pulls = Vec::new();
-    for (leg, route) in changed {
-        if leg == "target" {
-            let account_id = nested_text(&route, "target", "entityId").map(normalized);
-            let pull_id = nested_text(&route, "targetPull", "pullId").map(str::to_string);
-            raised_target_pulls.extend(account_id.zip(pull_id));
-        }
+    for route in changed {
         let order_id = text(&route, "orderId")
             .ok_or_else(|| cross_j_event_invalid("CROSS_J_ROUTE_ORDER_ID_MISSING"))?
             .to_string();
         collection(&mut state.cross_jurisdiction_swaps).insert(order_id, route)?;
     }
-    Ok(raised_target_pulls)
+    Ok(())
 }
 
-/// The Accounts whose dispute decides what this reveal pays: an open Target dispute may wait for it, and the window of a
-/// Source leg starts with the dispute.
+/// The Accounts whose dispute decides what this reveal pays: the window of a Source leg starts with the dispute.
 pub(crate) fn revealed_accounts(
     state: &EntityStateSlice,
     event: &HashLadderRevealRegisteredEvent,
@@ -1499,12 +1405,8 @@ pub(crate) fn revealed_accounts(
 ) -> Result<Vec<String>, EntityKernelError> {
     let mut accounts = Vec::new();
     for route in stored_routes(state) {
-        match leg_of_registry_slot(route, stack, &event.ladder_hash)? {
-            Some("target") => {
-                accounts.extend(nested_text(route, "target", "entityId").map(normalized));
-            }
-            Some(_) => accounts.extend(source_account(state, route)),
-            None => {}
+        if leg_of_registry_slot(route, stack, &event.ladder_hash)? == Some("source") {
+            accounts.extend(source_account(state, route));
         }
     }
     Ok(accounts)

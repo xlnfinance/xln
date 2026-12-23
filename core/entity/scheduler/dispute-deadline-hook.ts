@@ -85,7 +85,7 @@ const mayCloseAtOnce = (
   accountId: string,
 ): boolean => {
   const activeDispute = visible.activeDispute;
-  if (!activeDispute || activeDispute.crossJurisdictionRecovery || activeDispute.selectedCounterNonce !== undefined) return false;
+  if (!activeDispute || activeDispute.selectedCounterNonce !== undefined) return false;
   if ((visible.state.leftEntity === replica.state.entityId) === activeDispute.startedByLeft) return false;
   if (env.state.jReplicas.size === 0) return false;
   const selection = selectFinalProof(replica.state, replica.state, visible, accountId, env);

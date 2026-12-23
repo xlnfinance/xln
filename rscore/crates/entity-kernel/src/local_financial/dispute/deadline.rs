@@ -27,7 +27,6 @@ pub(crate) fn closes_at_once<'a>(
         if dispute.status == "dispute_preparing"
             || !active.observed_on_chain
             || now_ms / 1_000 >= active.timeout
-            || active.recovery.is_some()
             || active.selected_counter_nonce.is_some()
             || dispute.owner_is_left == active.started_by_left
         {

@@ -3,14 +3,8 @@ import { describe, expect, test } from 'bun:test';
 import { applyEntityTx } from '../../../entity/tx/apply';
 import { createEmptyEnv } from '../../../runtime';
 import {
-  buildCrossJurisdictionPullBinding,
   buildPreparedCrossJurisdictionRoute,
 } from '../../../extensions/cross-j/index';
-import { buildAccountProofBody } from '../../../protocol/dispute/proof-builder';
-import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
-import { planCrossJurisdictionTargetRecovery } from '../../../entity/tx/j-events-htlc';
-import { handlePrepareDispute } from '../../../entity/tx/handlers/dispute/index';
-import { openAccountProposal } from '../../../account/consensus/dispute/policy';
 import {
   addReplica,
   addr,
@@ -18,7 +12,6 @@ import {
   jref,
   makeJurisdiction,
   makeState,
-  openWritableEntityAccounts,
 } from '../../helpers/cross-j';
 
 describe('cross-jurisdiction target dispute route selection', () => {
@@ -89,197 +82,8 @@ describe('cross-jurisdiction target dispute route selection', () => {
       return route;
     };
 
-    const plan = (suppliedResults: Readonly<Record<string, string>> = {}) => {
-      const account = openWritableEntityAccounts(state).getForWrite(targetHub)!;
-      account.state.pulls = PersistentAccountStateMap.empty('pulls');
-      for (const route of state.crossJurisdictionSwaps?.values() ?? []) {
-        if (!route.targetPull || route.target.entityId !== targetHub) continue;
-        account.state.pulls = account.state.pulls.updated(route.targetPull.pullId, {
-          pullId: route.targetPull.pullId,
-          tokenId: route.targetPull.tokenId,
-          amount: route.targetPull.signedAmount,
-          fullHash: route.targetPull.fullHash,
-          partialRoot: route.targetPull.partialRoot,
-          crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'target'),
-          createdHeight: 1,
-          createdTimestamp: state.timestamp,
-        });
-      }
-      return planCrossJurisdictionTargetRecovery(state, account, targetHub, suppliedResults);
-    };
-
-    return { env, state, targetHub, buildRoute, plan };
+    return { env, state, targetHub, buildRoute };
   };
-
-  test('skips an older terminal route and selects the only active route', () => {
-    const fixture = makeTargetDisputeRouteSelectionFixture('cross-target-dispute-terminal-first');
-    const terminal = fixture.buildRoute('a-terminal', { status: 'settled' });
-    const active = fixture.buildRoute('z-active');
-    fixture.state.crossJurisdictionSwaps?.set(terminal.orderId, terminal);
-    fixture.state.crossJurisdictionSwaps?.set(active.orderId, active);
-
-    const plan = fixture.plan();
-    expect(plan).not.toBeNull();
-    expect(plan?.representativeRouteId).toBe(active.orderId);
-    expect(plan?.recovery.requiredPullIds).toEqual([active.targetPull!.pullId]);
-    expect(plan?.recovery).not.toHaveProperty('resolveByTimestamp');
-  });
-
-  test('ignores routes in every terminal status', () => {
-    const fixture = makeTargetDisputeRouteSelectionFixture('cross-target-dispute-terminal-only');
-    for (const status of ['settled', 'cancelled'] as const) {
-      const route = fixture.buildRoute(`terminal-${status}`, { status });
-      fixture.state.crossJurisdictionSwaps?.set(route.orderId, route);
-    }
-
-    expect(fixture.plan()).toBeNull();
-  });
-
-  test('ignores a route without a target pull commitment', () => {
-    const fixture = makeTargetDisputeRouteSelectionFixture('cross-target-dispute-no-target-pull');
-    const route = fixture.buildRoute('active-without-target-pull', { withoutTargetPull: true });
-    fixture.state.crossJurisdictionSwaps?.set(route.orderId, route);
-
-    expect(fixture.plan()).toBeNull();
-  });
-
-  test('requires only committed-fill routes present in the selected snapshot', () => {
-    const fixture = makeTargetDisputeRouteSelectionFixture('cross-target-dispute-selected-snapshot');
-    const selected = fixture.buildRoute('a-selected');
-    const later = fixture.buildRoute('z-later');
-    fixture.state.crossJurisdictionSwaps?.set(selected.orderId, selected);
-    const account = openWritableEntityAccounts(fixture.state).getForWrite(fixture.targetHub)!;
-    account.state.pulls = PersistentAccountStateMap.fromEntries('pulls', [
-      [
-        selected.targetPull!.pullId,
-        {
-          pullId: selected.targetPull!.pullId,
-          tokenId: selected.targetPull!.tokenId,
-          amount: selected.targetPull!.signedAmount,
-          fullHash: selected.targetPull!.fullHash,
-          partialRoot: selected.targetPull!.partialRoot,
-          crossJurisdiction: buildCrossJurisdictionPullBinding(selected, 'target'),
-          createdHeight: 1,
-          createdTimestamp: fixture.state.timestamp,
-        },
-      ],
-    ]);
-    fixture.state.crossJurisdictionSwaps?.set(later.orderId, later);
-
-    const plan = planCrossJurisdictionTargetRecovery(
-      fixture.state,
-      account,
-      fixture.targetHub,
-      {},
-    );
-    expect(plan?.recovery.requiredPullIds).toEqual([selected.targetPull!.pullId]);
-  });
-
-  test('recovery covers every active route on the account', () => {
-    const fixture = makeTargetDisputeRouteSelectionFixture('cross-target-dispute-ambiguous');
-    const later = fixture.buildRoute('z-active');
-    const earlier = fixture.buildRoute('a-active');
-    fixture.state.crossJurisdictionSwaps?.set(later.orderId, later);
-    fixture.state.crossJurisdictionSwaps?.set(earlier.orderId, earlier);
-
-    const plan = fixture.plan();
-    expect(plan).not.toBeNull();
-    expect(new Set(plan?.recovery.requiredPullIds)).toEqual(
-      new Set([earlier.targetPull!.pullId, later.targetPull!.pullId]),
-    );
-    expect(plan?.recovery).not.toHaveProperty('resolveByTimestamp');
-  });
-
-  test('recovery keeps supplied port results while others stay pending', () => {
-    const fixture = makeTargetDisputeRouteSelectionFixture('cross-target-dispute-partial-coverage');
-    const covered = fixture.buildRoute('a-covered');
-    const uncovered = fixture.buildRoute('z-uncovered', {
-      sourceUser: entity('61'),
-      sourceHub: entity('62'),
-      sourceSigner: addr('83'),
-    });
-    fixture.state.crossJurisdictionSwaps?.set(covered.orderId, covered);
-    fixture.state.crossJurisdictionSwaps?.set(uncovered.orderId, uncovered);
-
-    const plan = fixture.plan({ [covered.targetPull!.pullId]: String(0x1234) });
-    expect(plan).not.toBeNull();
-    expect(plan?.recovery.resultsByPullId).toEqual({
-      [covered.targetPull!.pullId]: String(0x1234),
-    });
-    expect(new Set(plan?.recovery.requiredPullIds)).toEqual(
-      new Set([covered.targetPull!.pullId, uncovered.targetPull!.pullId]),
-    );
-  });
-
-  test('target dispute preparation keeps the pending frame as evidence and waits for local recovery', async () => {
-    const fixture = makeTargetDisputeRouteSelectionFixture('cross-target-dispute-empty-recovery');
-    const route = fixture.buildRoute('empty-recovery');
-    fixture.state.crossJurisdictionSwaps?.set(route.orderId, route);
-    const recovery = fixture.plan();
-    expect(recovery?.recovery.requiredPullIds).toEqual([route.targetPull!.pullId]);
-
-    const account = openWritableEntityAccounts(fixture.state).getForWrite(fixture.targetHub)!;
-    const proofBodyHash = buildAccountProofBody(account, addr('99')).proofBodyHash;
-    account.counterpartyDisputeProofBodyHash = proofBodyHash;
-    account.counterpartyDisputeProofNonce = 1;
-    account.counterpartyDisputeProofProposerIsLeft = true;
-    account.pendingFrame = {
-      ...account.currentFrame,
-      height: account.currentFrame.height + 1,
-      timestamp: fixture.state.timestamp,
-      prevFrameHash: account.currentFrame.height === 0
-        ? 'genesis'
-        : account.currentFrame.stateHash,
-      stateHash: `0x${'88'.repeat(32)}`,
-      accountStateRoot: `0x${'99'.repeat(32)}`,
-      accountTxs: [{
-        type: 'j_event_claim',
-        data: {
-          jHeight: 7,
-          jBlockHash: `0x${'77'.repeat(32)}`,
-          events: [],
-        },
-      }],
-    };
-    account.pendingAccountInput = {
-      kind: 'ack_frame',
-      fromEntityId: account.proofHeader.fromEntity,
-      toEntityId: account.proofHeader.toEntity,
-      domain: structuredClone(account.state.domain),
-      disputeConfig: structuredClone(account.state.disputeConfig),
-      proposal: { frame: structuredClone(account.pendingFrame) },
-    };
-
-    const waiting = structuredClone(account.pendingAccountInput);
-
-    const result = await handlePrepareDispute(
-      fixture.state,
-      {
-        type: 'prepareDispute',
-        data: { counterpartyEntityId: fixture.targetHub, minCooldownMs: 1_000 },
-      },
-      fixture.env,
-    );
-    const returned = result.newState.accounts.get(fixture.targetHub)!;
-
-    expect(returned.status).toBe('dispute_preparing');
-    expect(returned.disputePrepare?.crossJurisdictionRecovery).toEqual({
-      requiredPullIds: [route.targetPull!.pullId],
-      resultsByPullId: {},
-    });
-    expect(returned.pendingAccountInput).toEqual(waiting);
-    expect(openAccountProposal(returned)).toBeUndefined();
-    expect(returned.pendingFrame?.accountTxs.map(tx => tx.type)).toEqual(['j_event_claim']);
-    expect(returned.mempool).toEqual([]);
-  });
-
-  test('ignores a route bound to another target hub', () => {
-    const fixture = makeTargetDisputeRouteSelectionFixture('cross-target-dispute-other-hub');
-    const route = fixture.buildRoute('other-target-hub', { targetHub: entity('55') });
-    fixture.state.crossJurisdictionSwaps?.set(route.orderId, route);
-
-    expect(fixture.plan()).toBeNull();
-  });
 
   test('route-bound disputeStart fails loudly before touching an unknown route', async () => {
     const env = createEmptyEnv('cross-route-bound-dispute-missing');

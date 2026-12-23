@@ -54,14 +54,6 @@ export type AccountEnvelopeUpdate =
   | Readonly<{ type: 'applyDisputeFinality'; finality: DisputeFinality }>
   | Readonly<{ type: 'confirmDisputeBookRemoval'; orderId: string }>;
 
-const cloneRecovery = <T extends { requiredPullIds: string[]; resultsByPullId: Record<string, string> }>(
-  value: T,
-): T => ({
-  ...value,
-  requiredPullIds: [...value.requiredPullIds],
-  resultsByPullId: { ...value.resultsByPullId },
-});
-
 const cloneDisputePrepare = (
   value: NonNullable<AccountReplica['disputePrepare']>,
 ): NonNullable<AccountReplica['disputePrepare']> => ({
@@ -70,18 +62,6 @@ const cloneDisputePrepare = (
     ? {}
     : { pendingOrderbookRemovalIds: [...value.pendingOrderbookRemovalIds] }),
   ...(value.startIntent === undefined ? {} : { startIntent: { ...value.startIntent } }),
-  ...(value.crossJurisdictionRecovery === undefined
-    ? {}
-    : { crossJurisdictionRecovery: cloneRecovery(value.crossJurisdictionRecovery) }),
-});
-
-const cloneActiveDispute = (
-  value: NonNullable<AccountReplica['activeDispute']>,
-): NonNullable<AccountReplica['activeDispute']> => ({
-  ...value,
-  ...(value.crossJurisdictionRecovery === undefined
-    ? {}
-    : { crossJurisdictionRecovery: cloneRecovery(value.crossJurisdictionRecovery) }),
 });
 
 /** Apply one Entity-owned Account envelope transition on the Account's owning stage. */
@@ -129,7 +109,7 @@ export const applyAccountEnvelopeUpdate = (
     if (update.disputePrepare === undefined) delete account.disputePrepare;
     else account.disputePrepare = cloneDisputePrepare(update.disputePrepare);
     if (update.activeDispute === undefined) delete account.activeDispute;
-    else account.activeDispute = cloneActiveDispute(update.activeDispute);
+    else account.activeDispute = { ...update.activeDispute };
     if (previousStatus !== update.status) {
       if (update.status === 'dispute_preparing') freezeAccountForDisputePreparation(account);
       else if (update.status === 'disputed') freezeDisputedAccount(account, false);

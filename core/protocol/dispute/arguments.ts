@@ -18,8 +18,6 @@ export type SwapFillArg = Readonly<{
 export type DisputeArgumentPlan = Readonly<{
   leftSwapOfferIds: readonly string[];
   rightSwapOfferIds: readonly string[];
-  leftPullIds: readonly string[];
-  rightPullIds: readonly string[];
 }>;
 
 const ZERO_SWAP_FILL: SwapFillArg = { give: 0n, want: 0n };
@@ -99,13 +97,7 @@ export function buildCurrentDisputeArgumentPlan(account: AccountReplica): Disput
     if (offer.makerIsLeft) rightSwapOfferIds.push(offerId);
     else leftSwapOfferIds.push(offerId);
   }
-  const leftPullIds: string[] = [];
-  const rightPullIds: string[] = [];
-  for (const [pullId, pull] of sortTransformerEntries((account.state.pulls ?? new Map()).entries())) {
-    if (pull.amount >= 0n) leftPullIds.push(pullId);
-    else rightPullIds.push(pullId);
-  }
-  return { leftSwapOfferIds, rightSwapOfferIds, leftPullIds, rightPullIds };
+  return { leftSwapOfferIds, rightSwapOfferIds };
 }
 
 export function buildDisputeArgumentsFromState(account: AccountReplica): {

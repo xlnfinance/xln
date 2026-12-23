@@ -41,13 +41,10 @@ import {
   supersedeSentBatch,
 } from '../../jurisdiction/machine/batch';
 import { canonicalizeProofBodyStruct, removeDisputedAccountOrdersFromBook } from './handlers/dispute';
-import { replaceDisputeRecovery } from './handlers/dispute/shared';
 import { createStructuredLogger, shortHash, shortId } from '../../support/logger';
 import {
-  planCrossJurisdictionTargetRecovery,
   queueCrossJurisdictionSiblingDisputeFanout,
   queueSourceHubClaimRegistrationsForAccount,
-  refreshCrossJurisdictionTargetRecovery,
 } from './j-events-htlc';
 import {
   isCrossJurisdictionTerminalStatus,
@@ -925,26 +922,6 @@ const applyStartedDisputeFollowups = (
       removeDisputedAccountOrdersFromBook(newState, outputs, counterpartyId, disputedAccount, context.storageChanges);
     }
   }
-  if (!weAreStarter && !counterProofQueued) {
-    const visible = newState.accounts.get(counterpartyId);
-    const visibleActive = visible?.activeDispute;
-    if (!visible || !visibleActive) {
-      throw haltRuntimeFailure("CROSS_J_TARGET_ACTIVE_DISPUTE_MISSING", `CROSS_J_TARGET_ACTIVE_DISPUTE_MISSING:${counterpartyId}`);
-    }
-    const plan = planCrossJurisdictionTargetRecovery(
-      newState,
-      visible,
-      counterpartyId,
-      visibleActive.crossJurisdictionRecovery?.resultsByPullId ?? {},
-    );
-    if (plan) {
-      const account = getEntityAccountForWrite(newState.accounts, counterpartyId);
-      if (!account?.activeDispute) {
-        throw haltRuntimeFailure('CROSS_J_TARGET_ACTIVE_DISPUTE_WRITE_MISSING', `CROSS_J_TARGET_ACTIVE_DISPUTE_WRITE_MISSING:${counterpartyId}`);
-      }
-      replaceDisputeRecovery(context.env, counterpartyId, account, plan.recovery);
-    }
-  }
   // Never publish the obsolete initial body while superseding it. The selected
   // body's Source registration was queued beside the counterDispute above, so
   // Depository locks the selected nonce/hash before consuming its registry
@@ -1052,22 +1029,12 @@ const selectObservedCounterDispute = (
   active.selectedCounterNonce = nonce;
   active.selectedCounterProofbodyHash = proofbodyHash;
   active.selectedCounterProposerIsLeft = data.proposerIsLeft;
-  const currentRecovery = active.crossJurisdictionRecovery;
-  const recoveryPlan = currentRecovery
-    ? refreshCrossJurisdictionTargetRecovery(
-        context.newState,
-        account,
-        resolved.counterpartyId,
-        currentRecovery,
-      )
-    : planCrossJurisdictionTargetRecovery(
-        context.newState,
-        account,
-        resolved.counterpartyId,
-        {},
-      );
-  // Publishes the counter selection above together with its recovery.
-  replaceDisputeRecovery(context.env, resolved.counterpartyId, account, recoveryPlan?.recovery);
+  applyEntityAccountEnvelopeUpdate(context.env, resolved.counterpartyId, account, {
+    type: 'replaceDisputeLifecycle',
+    status: account.status,
+    ...(account.disputePrepare ? { disputePrepare: account.disputePrepare } : {}),
+    activeDispute: active,
+  });
   return { account, proofbody: selectedProofbody };
 };
 
@@ -1523,33 +1490,13 @@ export const terminalizeCrossJurisdictionRoutesOnFinality = (
   }
 };
 
-const recordTargetRecoveryResult = (
-  context: FinalizedJEventContext,
-  route: CrossJurisdictionSwapRoute,
-  fillRatio: number,
-): void => {
-  const { newState, dirtyAccounts } = context;
-  const pullId = route.targetPull?.pullId;
-  const accountId = normalizeEntityRef(route.target.entityId);
-  const visible = newState.accounts.get(accountId)?.activeDispute?.crossJurisdictionRecovery;
-  if (!pullId || !visible?.requiredPullIds.includes(pullId)) return;
-  const account = getEntityAccountForWrite(newState.accounts, accountId);
-  const recovery = account?.activeDispute?.crossJurisdictionRecovery;
-  if (!account || !recovery) throw new Error(`HASH_LADDER_RECOVERY_WRITE_ACCOUNT_MISSING:${accountId}`);
-  replaceDisputeRecovery(context.env, accountId, account, {
-    ...recovery,
-    resultsByPullId: { ...recovery.resultsByPullId, [pullId]: String(fillRatio) },
-  });
-  dirtyAccounts.add(accountId);
-};
-
 /**
  * A reveal reached this chain's registry. Anyone may write one, so a repeated or smaller ratio changes
  * nothing, and no writer can stop this Runtime.
  *
  * Every party of the leg keeps what the slot pays, because ClauseEvaluator pays exactly that: the highest ratio, or
- * nothing on Source once the slot has risen after its window. A Target dispute that waits for this evidence receives
- * it. Copying the Source ratio to Target is not a transition: the reveal carrier reads both slots itself.
+ * nothing on Source once the slot has risen after its window. No dispute waits for it here: the contract keeps the window
+ * open and reads the slot. Copying the Source ratio to Target is not a transition: the reveal carrier reads both slots itself.
  */
 const applyHashLadderRevealRegisteredJEvent = (
   context: FinalizedJEventContext,
@@ -1572,7 +1519,6 @@ const applyHashLadderRevealRegisteredJEvent = (
       );
     }
     route[field] = isLate ? 0 : data.fillRatio;
-    if (leg === 'target') recordTargetRecoveryResult(context, route, data.fillRatio);
   }
 };
 

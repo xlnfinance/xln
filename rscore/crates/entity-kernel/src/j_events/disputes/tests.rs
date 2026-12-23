@@ -222,7 +222,6 @@ fn start_proof(hash: [u8; 32]) -> crate::j_batch::InitialDisputeProof {
 }
 
 const LADDER_SECRET: [u8; 32] = [0x55; 32];
-const LADDER_ROOT: u8 = 0x66;
 const SOURCE_CHAIN: u64 = 31_337;
 const TARGET_CHAIN: u64 = 31_338;
 
@@ -292,72 +291,6 @@ fn board_on(chain_id: u64) -> crate::EntityFrameAuthority {
     )
     .expect("chain");
     authority
-}
-
-/// The registry of one chain answers with a reveal of that ladder. It never says who wrote it.
-fn observe_reveal(range: &mut Range, chain_id: u64, fill_ratio: u16) {
-    let full_hash = Keccak256::digest(LADDER_SECRET).into();
-    let event = HashLadderRevealRegisteredEvent {
-        metadata: metadata(9),
-        ladder_hash: crate::j_batch::ladder_hash(&full_hash, &[LADDER_ROOT; 32]),
-        raised_at: 1,
-        fill_ratio,
-        full_secret: LADDER_SECRET,
-        reveals: [[0; 32]; 4],
-    };
-    let board = board_on(chain_id);
-    range
-        .apply(|state, context| {
-            apply_hash_ladder_reveal_registered(state, context, Some(&board), &event)
-        })
-        .expect("registry event");
-}
-
-/// TS `recordTargetRecoveryResult`: strangers may write the slot in any order, a dispute that waits
-/// for it settles by the highest.
-#[test]
-fn a_dispute_that_waits_for_a_target_reveal_keeps_the_highest_ratio() {
-    let (user, hub) = (entity(0x11), entity(0x22));
-    let elsewhere = [&entity(0x33), &entity(0x44)];
-    for (required, results) in [
-        ("route-1:target", [Some("4096"), Some("4096"), Some("65535")]),
-        ("another-pull", [None; 3]),
-    ] {
-        let mut range = Range::new(1_000);
-        store_routes(
-            &mut range,
-            [ladder_route("route-1", elsewhere, [&hub, &user], LADDER_ROOT)],
-        );
-        let recovery = CanonicalValue::Object(vec![
-            (
-                "requiredPullIds".into(),
-                CanonicalValue::Array(vec![CanonicalValue::String(required.into())]),
-            ),
-            ("resultsByPullId".into(), CanonicalValue::Object(Vec::new())),
-        ]);
-        range.view().active_dispute = Some(CanonicalValue::Object(vec![(
-            "crossJurisdictionRecovery".into(),
-            recovery,
-        )]));
-        for ((fill_ratio, raised), result) in [(0x1000, true), (0x0fff, false), (u16::MAX, true)]
-            .into_iter()
-            .zip(results)
-        {
-            observe_reveal(&mut range, TARGET_CHAIN, fill_ratio);
-            let changed = usize::from(raised && result.is_some());
-            assert_eq!(range.mutations.len(), changed);
-            assert!(range.outputs.is_empty() && range.events.is_empty());
-            let recorded = range.views[&peer()]
-                .active_dispute
-                .as_ref()
-                .and_then(|active| active.field("crossJurisdictionRecovery"))
-                .and_then(|recovery| recovery.field("resultsByPullId"))
-                .and_then(|results| results.text_field("route-1:target"));
-            assert_eq!(recorded, result);
-        }
-        let ratio = stored_route(&range, "route-1").u64_field("targetRegistryFillRatio");
-        assert_eq!(ratio, Some(65_535));
-    }
 }
 
 /// TS `external finality removes only the Source reveals of that Account and preserves the others`.
