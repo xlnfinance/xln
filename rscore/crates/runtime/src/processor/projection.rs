@@ -1739,7 +1739,7 @@ mod settlement_rejection_tests {
 
     fn assert_wakes(runtime: &mut crate::RuntimeReplica, expected: &Value, name: &str) {
         let slots = crate::machine::live_slots(&runtime.state.e_replicas, &mut runtime.e_replicas);
-        let woken = crate::machine::entities_with_account_work(slots, &[])
+        let woken = crate::machine::entities_with_account_work(slots, &[], 10_000)
             .expect("Account work")
             .into_iter()
             .map(|key| hash(&key.entity_id))

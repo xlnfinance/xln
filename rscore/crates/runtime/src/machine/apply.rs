@@ -2579,6 +2579,7 @@ fn external_entity_group_has_no_admitted_work(
     slot: &mut EntityApplySlot,
     group: &PendingEntityGroup,
     siblings: &[xln_rscore_entity_kernel::CrossJOpeningSiblingEntityView],
+    now_ms: u64,
 ) -> Result<bool, RuntimeMachineError> {
     if group.cause != PendingEntityCause::External
         || !group.pending.is_empty()
@@ -2590,7 +2591,7 @@ fn external_entity_group_has_no_admitted_work(
         || group.j_observation.is_some()
         || group.j_attestation_wire.is_some()
         || group.atomic_output_pair.is_some()
-        || super::has_account_work(&slot.state, &mut slot.replica, siblings)?
+        || super::has_account_work(&slot.state, &mut slot.replica, siblings, now_ms)?
     {
         return Ok(false);
     }
@@ -3237,6 +3238,7 @@ fn apply_runtime_inner(
         let account_work = super::entities_with_account_work(
             live_slots(&replica.state.e_replicas, &mut replica.e_replicas),
             &[],
+            selected_context.timestamp,
         )?;
         for (key, state) in &replica.state.e_replicas {
             let live = replica
@@ -3891,6 +3893,7 @@ fn apply_runtime_inner(
                     &mut slot,
                     &group,
                     &cross_j_opening_sibling_views,
+                    frame.frame.timestamp,
                 )?;
                 // Deferred flush re-enters canonical admission with an empty
                 // input: an earlier owner's cascade may have committed a new
@@ -3957,8 +3960,15 @@ fn apply_runtime_inner(
                         .position(|position| Some(*position) == first)
                         .ok_or(RuntimeMachineError::InputCountOverflow)?;
                     let mut refused_source = None;
-                    if applied_legs.len() == 2 && failed_attempts.recorded_count() == failed_before
-                    {
+                    let only_refusals = applied_legs.len() == 2
+                        && failed_attempts.recorded_count() == failed_before;
+                    // Neither Account holds the opening, so both refusals leave and the Hub
+                    // withdraws both proposals.
+                    let both_refused = only_refusals
+                        && applied_legs
+                            .iter()
+                            .all(|(.., applied)| cross_j_pairs::refuses_opening(applied));
+                    if only_refusals && !both_refused {
                         for source in 0..2 {
                             let target = 1 - source;
                             let candidate = &applied_legs[source].5;
@@ -3988,7 +3998,7 @@ fn apply_runtime_inner(
                             }
                         }
                     }
-                    let drop_pair = refused_source.is_none();
+                    let drop_pair = refused_source.is_none() && !both_refused;
                     if !derive_internal_wakes && (drop_pair || start + 2 != order.len()) {
                         return Err(RuntimeMachineError::AtomicCrossJurisdictionPairInvalid(
                             "REPLAY_NOT_COMMITTED".into(),
@@ -4035,6 +4045,14 @@ fn apply_runtime_inner(
                             .as_mut()
                             .ok_or(RuntimeMachineError::InputCountOverflow)?;
                         target.atomic_cross_jurisdiction_pair = None;
+                    } else if both_refused {
+                        for (.., applied) in &mut applied_legs {
+                            applied
+                                .outputs
+                                .as_mut()
+                                .ok_or(RuntimeMachineError::InputCountOverflow)?
+                                .atomic_cross_jurisdiction_pair = None;
+                        }
                     } else {
                         for (key, .., restore_point, applied) in applied_legs {
                             if let Some(point) = restore_point {
@@ -4165,8 +4183,11 @@ fn apply_runtime_inner(
                 // every local Entity again after each ordinary Entity frame.
                 unpublished.retain(|view| view.key != key);
                 if committed && cause != PendingEntityCause::AccountWork {
-                    let mut ready =
-                        super::entities_with_account_work(staged_slots(&mut staged), &unpublished)?;
+                    let mut ready = super::entities_with_account_work(
+                        staged_slots(&mut staged),
+                        &unpublished,
+                        frame.frame.timestamp,
+                    )?;
                     ready.retain(|key| {
                         staged
                             .get(key)
@@ -4477,6 +4498,7 @@ fn apply_entity_group(
             &mut slot,
             &group,
             &cross_j_opening_sibling_views,
+            frame.timestamp,
         )?
     {
         return Ok(AppliedEntityGroup::without_frame(slot, None, apply_profile));
@@ -4603,6 +4625,7 @@ fn apply_entity_group(
                 &slot.state,
                 &mut slot.replica,
                 &cross_j_opening_sibling_views,
+                frame.timestamp,
             )?
         {
             return Ok(AppliedEntityGroup::without_frame(

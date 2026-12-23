@@ -443,6 +443,20 @@ fn opening_gas_error(
         .map(crate::tx::dispute_gas_budget::budget_error)
 }
 
+/// Whether it is too late to sign this pair. The Hub can publish the reveal before the user signs,
+/// so the user needs a full day on Target after its signature, and Target ends one day after Source
+/// (`late_open_loses` in proofs/lean/CrossJ.lean). TS `isCrossJOpeningLate`.
+pub fn is_opening_late(lock: &CanonicalValue, now_ms: u64) -> bool {
+    lock.field("crossJurisdictionRoute")
+        .and_then(|route| route.field("sourcePull"))
+        .and_then(|pull| pull.field("deadline"))
+        .and_then(|deadline| match deadline {
+            CanonicalValue::Number(value) => number_u64(value, "deadline").ok(),
+            _ => None,
+        })
+        .is_some_and(|deadline| now_ms / 1_000 > deadline)
+}
+
 /// Non-mutating; the inner error is a refusal that no capacity can lift.
 pub fn pull_lock_preflight(
     account: &AccountReplica,
@@ -474,6 +488,11 @@ pub(crate) fn apply_pull_lock(
         Ok(value) => value,
         Err(error) => return Ok(reject(error)),
     };
+    if is_opening_late(data, current_timestamp) {
+        return Ok(MutationDecision::rejected(
+            AccountRejection::CrossJSourceExpired,
+        ));
+    }
     let payer = admitted.payer();
     let absolute = abs(&admitted.amount);
     let mut delta = account
@@ -621,7 +640,7 @@ pub(crate) fn apply_pull_close(
         Ok(false) => {}
         Ok(true) => {
             return Ok(MutationDecision::rejected(
-                AccountRejection::CrossJSourceCloseExpired,
+                AccountRejection::CrossJSourceExpired,
             ));
         }
         Err(error) => return Ok(reject(error)),
@@ -1431,7 +1450,7 @@ mod tests {
         let expired = apply(MAX_FILL_RATIO, late);
         assert_eq!(
             expired.verdict(),
-            &AccountVerdict::Rejected(AccountRejection::CrossJSourceCloseExpired)
+            &AccountVerdict::Rejected(AccountRejection::CrossJSourceExpired)
         );
         assert!(expired.candidate().is_none());
         // TS checks a positive source reveal's deadline before its evidence.

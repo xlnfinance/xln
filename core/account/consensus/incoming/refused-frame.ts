@@ -28,6 +28,7 @@ import {
   isCreditRefusableAccountTx,
   isNonEvictableCrossJCreditAccountTx,
   isolatedTargetPull,
+  isLateOpeningAccountTx,
 } from '../dispute/deadline-policy';
 import {
   beatsDisputeProof,
@@ -131,6 +132,10 @@ export const refuseStaleFrame = (
   });
 };
 
+/** Our pending frame opens a pair after its Source deadline. An honest peer never signs it. */
+export const isPendingOpeningLate = (account: AccountReplica, entityTimestamp: number): boolean =>
+  Boolean(account.pendingFrame?.accountTxs.some(tx => isLateOpeningAccountTx(tx, entityTimestamp)));
+
 /** Undefined when this proof does not refuse our pending frame. */
 export const withdrawRefusedFrame = (
   jurisdictions: AccountJurisdictionView,
@@ -146,17 +151,20 @@ export const withdrawRefusedFrame = (
     pending.accountTxs.some(isCreditRefusableAccountTx)
     && !pending.accountTxs.some(isNonEvictableCrossJCreditAccountTx);
   const belowOwn = isPendingBelowOwnProof(account);
+  // Rolled back like any frame. The late lock then goes without its sibling, fails its own check at the next proposal
+  // and is dropped there.
+  const lateOpening = isPendingOpeningLate(account, entityTimestamp);
   const pendingNonce = account.pendingAccountInput
     ? accountInputProposal(account.pendingAccountInput)?.disputeHanko?.proofNonce
     : undefined;
   // RIGHT may lose any frame to LEFT at any time, so it can drop any. An honest
   // RIGHT refuses only clock-priced or local credit-policy frames of LEFT.
   const localIsLeft = account.proofHeader.fromEntity.toLowerCase() === account.state.leftEntity.toLowerCase();
-  const targetRefusal = localIsLeft && !belowOwn && account.currentHeight > 0
+  const targetRefusal = localIsLeft && !belowOwn && !lateOpening && account.currentHeight > 0
     && proof.proposerIsLeft && pendingNonce === account.currentDisputeProofNonce
     && pendingNonce !== undefined && isolatedTargetPull(pending) !== undefined;
   if (
-    (localIsLeft && !belowOwn && !clockRefusable && !creditRefusable && !targetRefusal)
+    (localIsLeft && !belowOwn && !clockRefusable && !creditRefusable && !targetRefusal && !lateOpening)
     || hasSignedSettlement(account)
     || proof.nonce !== Number(account.currentDisputeProofNonce ?? 0) + 1
     || proof.proofBodyHash.toLowerCase()

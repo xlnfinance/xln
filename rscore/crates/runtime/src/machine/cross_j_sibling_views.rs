@@ -135,17 +135,18 @@ fn queued_accounts(
         .cross_j_opening_account_views(requests.collect())?)
 }
 
-/// TS `hasProposableAccount`: waking for a leg that cannot go yet would write
-/// empty Entity frames until the order expires.
+/// TS `hasProposableAccount`: waking for a leg that cannot go yet would write empty Entity frames.
+/// A late opening is no work either: it only drops out of the next frame that something else causes.
 fn has_work(
     entity_id: &[u8; 32],
     routes: Option<&EntityCanonicalCollection>,
     queued: &[ResidentCrossJOpeningAccountView],
     siblings: &[CrossJOpeningSiblingEntityView],
+    now_ms: u64,
 ) -> Result<bool, RuntimeMachineError> {
     let entity_id = encode_hex_prefixed(entity_id);
     for view in queued {
-        let selection = select_cross_j_opening_proposal(&entity_id, routes, view, siblings)
+        let selection = select_cross_j_opening_proposal(&entity_id, routes, view, siblings, now_ms)
             .map_err(ResidentEntityError::from)?;
         if can_propose_beside_waiting_legs(&selection, view) {
             return Ok(true);
@@ -158,10 +159,11 @@ pub(super) fn has_account_work(
     state: &RuntimeEntityState,
     replica: &mut RuntimeEntityReplica,
     siblings: &[CrossJOpeningSiblingEntityView],
+    now_ms: u64,
 ) -> Result<bool, RuntimeMachineError> {
     let queued = queued_accounts(replica)?;
     let routes = state.entity.cross_jurisdiction_swaps.as_ref();
-    has_work(&replica.entity_id, routes, &queued, siblings)
+    has_work(&replica.entity_id, routes, &queued, siblings, now_ms)
 }
 
 /// What one Entity shows to the readiness rule.
@@ -187,6 +189,7 @@ impl AccountWorkView {
 pub(crate) fn entities_with_account_work<'a>(
     slots: impl IntoIterator<Item = CrossJOpeningRuntimeSlot<'a>>,
     unpublished: &[AccountWorkView],
+    now_ms: u64,
 ) -> Result<BTreeSet<RuntimeEntityKey>, RuntimeMachineError> {
     let slots = slots.into_iter().collect::<Vec<_>>();
     let mut queued = unpublished.iter().any(|view| !view.queued.is_empty());
@@ -211,6 +214,7 @@ pub(crate) fn entities_with_account_work<'a>(
             view.openings.routes.as_ref(),
             &view.queued,
             &siblings,
+            now_ms,
         )? {
             ready.insert(view.key.clone());
         }

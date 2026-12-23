@@ -658,6 +658,47 @@ test('an opening acknowledged after the order expired never trades and is cancel
   expect(statusOf(hub.env, 'first')).toEqual(['expired', 'expired']);
 });
 
+// The Hub can publish the reveal before the user signs. After the Source deadline no full day is left to carry it
+// to Target, so a signature given then pays the Hub for nothing.
+test.each([0, 1])('a pair is signed until the Source deadline and refused %d s after it', async late => {
+  const { hub, user } = setup(0);
+  const { run, lanes, deliver, settle } = createWire(hub.env, user.env);
+  // A refusal signs the committed state again, so both Accounts need one. An Account that never committed a frame
+  // holds no money, so no order can open on it.
+  const userExtends = (amount: bigint) => run(user.env, [
+    { entityId: user.source.id, signerId: user.source.signer, entityTxs: [extendCredit(hub.source.id, amount)] },
+    { entityId: user.target.id, signerId: user.target.signer, entityTxs: [extendCredit(hub.target.id, amount)] },
+  ]);
+  await userExtends(AMOUNT + 10n);
+  const inside = lanes.find(({ from, to }) => from === hub.env && to === hub.env)!;
+  const outbound = lanes.find(({ from, to }) => from === hub.env && to === user.env)!;
+  const opens = () => outbound.queue.some(input => input.entityTxs?.some(tx =>
+    tx.type === 'accountInput' && tx.data.kind === 'ack_frame'
+      && tx.data.proposal.frame.accountTxs.some(accountTx => accountTx.type === 'cross_pull_lock')));
+  for (let round = 0; round < 20 && !opens(); round += 1) {
+    for (const lane of lanes) if (!opens()) await deliver(lane);
+    if (!opens()) await run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [] }]);
+  }
+  while (await deliver(inside));
+  expect(opens()).toBe(true);
+  const order = [...hub.env.state.eReplicas.values()]
+    .find(({ entityId }) => entityId === hub.source.id)!.state.crossJurisdictionSwaps!.get('first')!;
+  for (const { env } of [hub, user]) env.state.timestamp = (order.sourcePull!.deadline + late) * 1_000;
+  await deliver(outbound);
+  expect(committedPulls(user)).toEqual(late ? [[], []] : [['first'], ['first']]);
+  if (!late) return;
+
+  // Neither half stays behind, and both Accounts still move.
+  await settle();
+  expect(committedPulls(hub, user)).toEqual([[], [], [], []]);
+  expect(uncommitted(hub, user)).toEqual([]);
+  await userExtends(AMOUNT + 20n);
+  await settle();
+  expect(uncommitted(hub, user)).toEqual([]);
+  expect(committedPulls(hub, user)).toEqual([[], [], [], []]);
+  expect(user.env.infrastructure?.securityIncidents?.size ?? 0).toBe(0);
+});
+
 test('a partly filled order is paid after it expires', async () => {
   const { hub, user } = setup(0);
   const { run, settle } = createWire(hub.env, user.env);

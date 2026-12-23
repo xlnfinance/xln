@@ -401,7 +401,7 @@ fn verdict_value(verdict: &AccountVerdict) -> AbiValue {
                 AccountRejection::DeltaRowLimitExceeded { .. } => "delta_row_limit_exceeded",
                 AccountRejection::HtlcLockCapacity { .. } => "htlc_lock_capacity",
                 AccountRejection::ExposureCapacity { .. } => "exposure_capacity",
-                AccountRejection::CrossJSourceCloseExpired => "cross_j_source_close_expired",
+                AccountRejection::CrossJSourceExpired => "cross_j_source_expired",
             };
             values_tuple(vec![
                 AbiValue::Text("rejected".into()),

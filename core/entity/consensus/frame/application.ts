@@ -83,7 +83,7 @@ import { normalizeEntityProposalBoard } from '../../tx/processing/proposals';
 import { accountHasProposableMempool } from '../account/mempool-eligibility';
 import { applyRejectedLendingDraws, failedProposalHtlcFollowup } from '../account/failed-proposal-followups';
 import { traceAccountFlushHop } from '../../../support/performance/account-delivery-trace';
-import { getProposableAccountIds, getQueuedAccountIds } from '../account/work-index';
+import { getProposableAccountIds, getQueuedAccountIds, hasAccountWorkNow } from '../account/work-index';
 import { applyAccountInput } from '../../../account/consensus';
 import { requireAccountClauseEvaluatorAddress } from '../../../account/consensus/helpers';
 import { inboundAccountEvidenceFrameRejection, resolveInboundAccount } from '../../tx/handlers/account/inbound-account';
@@ -621,8 +621,7 @@ async function materializeDeferredSettlementApprovals(
     // Work that cannot go now does not drain either: an opening without its sibling (null), a lock
     // past the lock limit. Only an active Account moves at all.
     if (visible.mempool.length > 0 && !peerHankoPinsAccountState) {
-      const selected = selectCrossJOpeningAccountProposalTxs(env, state, visible);
-      if ((visible.status ?? 'active') !== 'active' || (selected !== null && accountHasProposableMempool(visible, selected))) continue;
+      if ((visible.status ?? 'active') !== 'active' || hasAccountWorkNow(env, state, visible, state.timestamp)) continue;
     }
     const account = getEntityAccountForWrite(state.accounts, accountId);
     if (!account) throw new Error(`SETTLEMENT_DEFERRED_ACCOUNT_MISSING:${accountId}`);

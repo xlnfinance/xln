@@ -205,13 +205,14 @@ const throwCriticalProposalFailure = (
       `SWAP_RESOLVE_PROPOSAL_FAILED: offer=${tx.data.offerId} error=${reason}`,
     );
   }
+  // The peer chooses when its ACK arrives, so a lock or a close queued in time can come up after the Source deadline.
+  // Such a lock opens nothing and such a pull is settled by a dispute: the tx is dropped, never a reason to halt.
+  if (rejection.kind === 'cross_j_source_expired') return;
   if (tx.type === 'cross_pull_lock') {
     throw haltRuntimeFailure("CROSS_J_PULL_LOCK_PROPOSAL_FAILED", `CROSS_J_PULL_LOCK_PROPOSAL_FAILED: pull=${tx.data.pullId} ` +
       `order=${tx.data.crossJurisdiction.orderId} error=${reason}`);
   }
-  // The peer chooses when its ACK arrives, so a close queued in time can come up after D_source. From then on
-  // only a dispute settles the pull; the close is dropped, never a reason to halt.
-  if (tx.type === 'cross_pull_close' && rejection.kind !== 'cross_j_source_close_expired') {
+  if (tx.type === 'cross_pull_close') {
     throw haltRuntimeFailure("CROSS_J_PULL_CLOSE_PROPOSAL_FAILED", `CROSS_J_PULL_CLOSE_PROPOSAL_FAILED: pull=${tx.data.pullId} error=${reason}`);
   }
 };

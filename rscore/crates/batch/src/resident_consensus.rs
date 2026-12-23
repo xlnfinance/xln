@@ -326,6 +326,11 @@ fn is_cross_j_leg(tx: &AccountTx) -> bool {
     is_cross_j_opening(tx) || cross_j_close_order_id(tx).is_some()
 }
 
+/// TS `isLateOpeningAccountTx`: this lock came up after its Source deadline and opens nothing any more.
+pub fn is_late_cross_j_opening(tx: &AccountTx, now_ms: u64) -> bool {
+    matches!(tx, AccountTx::CrossPullLock { data } if xln_rscore_engine::is_opening_late(data, now_ms))
+}
+
 pub fn cross_j_leg_txs(txs: &[AccountTx]) -> Vec<AccountTx> {
     txs.iter()
         .filter(|tx| is_cross_j_leg(tx))
@@ -3540,7 +3545,11 @@ fn apply_outbound_work(
             let free = account
                 .mempool()
                 .iter()
-                .filter(|tx| !is_held_leg(tx, &held_closes))
+                // A late lock waits for no sibling: this proposal drops it.
+                .filter(|tx| {
+                    !is_held_leg(tx, &held_closes)
+                        || is_late_cross_j_opening(tx, context.timestamp)
+                })
                 .cloned()
                 .collect::<Vec<_>>();
             (!free.is_empty()).then_some(AccountProposalSelection::Selected(free))

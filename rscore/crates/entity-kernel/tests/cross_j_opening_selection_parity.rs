@@ -457,7 +457,7 @@ fn rust_selector_matches_every_typescript_cross_j_opening_vector() {
             case.local_frozen,
         );
         let selection =
-            select_cross_j_opening_proposal(local.entity_id, Some(&routes), &local_view, &siblings)
+            select_cross_j_opening_proposal(local.entity_id, Some(&routes), &local_view, &siblings, 0)
                 .unwrap_or_else(|error| panic!("{}: {error}", case.name));
         assert_eq!(
             can_propose_beside_waiting_legs(&selection, &local_view),

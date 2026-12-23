@@ -1,5 +1,6 @@
 import type { EntityRuntimeContext } from '../../runtime-context';
 import type { EntityState } from '../../types';
+import type { AccountReplica } from '../../../types/account';
 import {
   ACCOUNT_WORK_PENDING,
   ACCOUNT_WORK_QUEUED,
@@ -9,6 +10,7 @@ import {
 } from '../../account/account-work-flags';
 import type { EntityAccountMap } from '../../state/persistent-account-map';
 import { selectCrossJOpeningAccountProposalTxs } from '../../transition/cross-j-proposer-materialization';
+import { isLateOpeningAccountTx } from '../../../account/consensus/dispute/deadline-policy';
 import { accountHasProposableMempool } from './mempool-eligibility';
 
 /**
@@ -67,14 +69,26 @@ export const getProposableAccountIds = (state: EntityState): string[] => {
   return accountIds;
 };
 
-/** An opening that waits for its sibling leg or for capacity is not work yet:
- * waking for it would write empty Entity frames until the order expires. */
+/**
+ * An opening that waits for its sibling leg or for capacity is not work yet: waking for it would write empty Entity
+ * frames. A late opening is no work either: it only drops out of the next frame that something else causes.
+ */
+export const hasAccountWorkNow = (
+  env: EntityRuntimeContext,
+  state: EntityState,
+  account: AccountReplica,
+  now: number,
+): boolean => {
+  const selected = selectCrossJOpeningAccountProposalTxs(env, state, account, now);
+  return selected !== null
+    && accountHasProposableMempool(account, (selected ?? account.mempool).filter(tx => !isLateOpeningAccountTx(tx, now)));
+};
+
 export const hasProposableAccount = (env: EntityRuntimeContext, state: EntityState): boolean => {
   for (const accountId of state.accounts.workKeys(ACCOUNT_WORK_QUEUED)) {
     const account = state.accounts.get(accountId);
     if (!account || !accountHasProposableMempool(account)) continue;
-    const selected = selectCrossJOpeningAccountProposalTxs(env, state, account);
-    if (selected !== null && accountHasProposableMempool(account, selected)) return true;
+    if (hasAccountWorkNow(env, state, account, env.state.timestamp)) return true;
   }
   return false;
 };

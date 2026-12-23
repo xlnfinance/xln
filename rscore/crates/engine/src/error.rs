@@ -315,7 +315,7 @@ pub enum AccountRejection {
     ExposureCapacity {
         message: String,
     },
-    CrossJSourceCloseExpired,
+    CrossJSourceExpired,
     /// A claim that carries the signed settlement's nonce but misses one of its
     /// tokens. Finalizing it would prune the older claim of that token forever.
     JClaimSkipsSettlement {
@@ -365,7 +365,7 @@ impl AccountRejection {
             Self::DeltaRowLimitExceeded { .. } => "ACCOUNT_DELTA_ROW_LIMIT_EXCEEDED",
             Self::HtlcLockCapacity { .. } => "ACCOUNT_HTLC_LOCK_CAPACITY",
             Self::ExposureCapacity { .. } => "ACCOUNT_EXPOSURE_CAPACITY",
-            Self::CrossJSourceCloseExpired => "CROSS_J_SOURCE_CLOSE_EXPIRED",
+            Self::CrossJSourceExpired => "CROSS_J_SOURCE_EXPIRED",
         }
     }
 
@@ -390,7 +390,7 @@ impl AccountRejection {
             Self::JClaimSkipsSettlement { j_height, token_id } => {
                 format!("J_CLAIM_SKIPS_SETTLEMENT:jHeight={j_height}:token={token_id}")
             }
-            Self::CrossJSourceCloseExpired => "Cross-j source close deadline exceeded".into(),
+            Self::CrossJSourceExpired => "Cross-j source deadline exceeded".into(),
         }
     }
 }

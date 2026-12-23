@@ -86,13 +86,15 @@ fn is_retryable(tx: &AccountTx, rejection: &AccountRejection) -> bool {
 /// step except a user-authored upsert are paired the same way. Fail the
 /// proposal instead.
 fn critical_kind(tx: &AccountTx, rejection: &AccountRejection) -> Option<&'static str> {
+    // The peer chooses when its ACK arrives, so a lock or a close queued in time can come up
+    // after the Source deadline. Such a lock opens nothing and such a pull is settled by a dispute.
+    if matches!(rejection, AccountRejection::CrossJSourceExpired) {
+        return None;
+    }
     let critical = match tx {
-        AccountTx::SwapResolve { .. } | AccountTx::CrossPullLock { .. } => true,
-        // The peer chooses when its ACK arrives, so a close queued in time can
-        // come up after D_source. From then on only a dispute settles the pull.
-        AccountTx::CrossPullClose { .. } => {
-            !matches!(rejection, AccountRejection::CrossJSourceCloseExpired)
-        }
+        AccountTx::SwapResolve { .. }
+        | AccountTx::CrossPullLock { .. }
+        | AccountTx::CrossPullClose { .. } => true,
         AccountTx::SettleTransition { data } => {
             !matches!(text(data, "kind"), Some("upsert" | "clear"))
         }
@@ -590,7 +592,7 @@ mod tests {
     }
 
     /// A rejected half of a pair (matched fill, cross-J leg, settlement step)
-    /// stops the proposal. User-authored work and an expired source close do not.
+    /// stops the proposal. User-authored work and work after the Source deadline do not.
     #[test]
     fn only_paired_transactions_are_critical() {
         let pull = object("pullId", CanonicalValue::String("pull-1".into()));
@@ -598,12 +600,13 @@ mod tests {
             data: object("kind", CanonicalValue::String(kind.into())),
         };
         let invalid = AccountRejection::from(crate::ValidationRejection::SwapOfferId);
-        let expired = AccountRejection::CrossJSourceCloseExpired;
+        let expired = AccountRejection::CrossJSourceExpired;
         let close = AccountTx::CrossPullClose { data: pull.clone() };
         let lock = AccountTx::CrossPullLock { data: pull };
         for (tx, rejection, expected) in [
             (swap_resolve(), &invalid, Some("swap_resolve")),
-            (lock, &invalid, Some("cross_pull_lock")),
+            (lock.clone(), &invalid, Some("cross_pull_lock")),
+            (lock, &expired, None),
             (swap_offer(), &invalid, None),
             (close.clone(), &invalid, Some("cross_pull_close")),
             (close, &expired, None),

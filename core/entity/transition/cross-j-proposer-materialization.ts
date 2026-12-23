@@ -11,6 +11,7 @@ import {
   isCrossJurisdictionRouteExpired,
 } from '../../extensions/cross-j';
 import { MAX_ACCOUNT_FRAME_TXS } from '../../account/consensus/frame/hash';
+import { isLateOpeningAccountTx } from '../../account/consensus/dispute/deadline-policy';
 import type { AccountReplica, AccountTx } from '../../types/account';
 import type { CrossJurisdictionSwapRoute } from '../../types/cross-jurisdiction';
 import type { EntityReplica, EntityState } from '../types';
@@ -289,6 +290,10 @@ export const pendingCrossJSiblingLeg = (
  * - a sibling froze halves for this Account: propose exactly those, or no half until they can go;
  * - otherwise propose a half only while the other one is queued too. Closes go first: they free capacity.
  *
+ * A lock that came up after its Source deadline waits for no sibling: it opens nothing any more, and its own
+ * proposal drops it. Counterexample: one half is dropped first, and the other then waits for it forever, holds a
+ * place of this Account and keeps the route.
+ *
  * `undefined` means this is an ordinary Account proposal. A half that cannot go yet never holds back other
  * work. `null` means nothing but such halves is queued.
  */
@@ -296,13 +301,14 @@ export const selectCrossJOpeningAccountProposalTxs = (
   env: EntityRuntimeContext,
   state: EntityState,
   account: AccountReplica,
+  now = state.timestamp,
 ): AccountTx[] | null | undefined => {
-  const localLegs = crossJLegs(state, account.mempool);
+  const localLegs = crossJLegs(state, account.mempool.filter(tx => !isLateOpeningAccountTx(tx, now)));
   if (localLegs.length === 0) return undefined;
   const paired = new Set(localLegs.flatMap(leg => [...leg.closes]));
   const closesAndOtherWork = (closes: ReadonlySet<string>): AccountTx[] | null => {
     const selected = account.mempool.filter(tx => {
-      if (crossJOpeningOrderId(tx) !== undefined) return false;
+      if (crossJOpeningOrderId(tx) !== undefined) return isLateOpeningAccountTx(tx, now);
       const orderId = closeOrderId(tx);
       return orderId === undefined || !paired.has(orderId) || closes.has(orderId);
     });

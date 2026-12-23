@@ -26,7 +26,9 @@ use crate::tx::handlers::settlement::{is_settlement_hanko, signed_settlement_tok
 use crate::{CounterpartyDispute, Side};
 
 use super::apply::{IncomingOutcome, ReceiverClock, rejected};
-use super::deadline::{ACCOUNT_NETWORK_ALLOWANCE_MS, is_clock_refusable, is_credit_refusable};
+use super::deadline::{
+    ACCOUNT_NETWORK_ALLOWANCE_MS, is_clock_refusable, is_credit_refusable, is_late_opening,
+};
 use super::types::StandaloneInputOutcome;
 
 /// `REFUSED_FRAME_MIN_AGE_MS`: a refused frame younger than this by its signer's
@@ -249,6 +251,14 @@ pub(super) fn can_replay_repayment(
         && committed_body(account)? == Some(peer.proof_body_hash))
 }
 
+/// Our pending frame opens a pair after its Source deadline. An honest peer never signs it.
+pub(super) fn is_pending_opening_late(account: &AccountConsensus, now_ms: u64) -> bool {
+    account.pending().is_some_and(|pending| {
+        let mut txs = pending.frame.txs.iter();
+        txs.any(|tx| is_late_opening(tx, now_ms))
+    })
+}
+
 /// `None` when this proof does not refuse our pending frame.
 pub(super) fn withdraw_refused_frame(
     account: &mut AccountConsensus,
@@ -269,12 +279,16 @@ pub(super) fn withdraw_refused_frame(
         .iter()
         .any(super::deadline::is_clock_credit_refusable);
     let below_own = is_pending_below_own_proof(account);
+    // Rolled back like any frame. The late lock then goes without its sibling, fails its own check
+    // at the next proposal and is dropped there.
+    let late_opening = is_pending_opening_late(account, clock.entity_timestamp);
     let pending_nonce = account
         .pending()
         .and_then(|pending| pending.proposal_dispute.as_ref())
         .map(|proof| proof.nonce);
     let target_refusal = account.replica().owner_side() == Side::Left
         && !below_own
+        && !late_opening
         && account.current_height() > 0
         && proof.proposer_is_left
         && pending_nonce.is_some()
@@ -286,7 +300,8 @@ pub(super) fn withdraw_refused_frame(
         && !below_own
         && !clock_refusable
         && !credit_refusable
-        && !target_refusal)
+        && !target_refusal
+        && !late_opening)
         || has_signed_settlement(account)?
         || proof.nonce != account.dispute().map_or(0, |own| own.nonce) + 1
         || committed_body(account)? != Some(proof.proof_body_hash)

@@ -65,7 +65,7 @@ test('the supervisor journals a long apply failure under the same relay incident
   const capture = captureRuntimeLog(store);
   const error = new RuntimeEntityInputApplyError(
     { entityId: `0x${'11'.repeat(32)}`, signerId: `0x${'22'.repeat(20)}` },
-    false, new Error('CROSS_J_PULL_CLOSE_PROPOSAL_FAILED: Cross-j source close deadline exceeded'),
+    false, new Error('CROSS_J_PULL_CLOSE_PROPOSAL_FAILED: Cross-j source deadline exceeded'),
   );
   capture({ error: error.message });
   capture({ error: error.message, stack: 'x'.repeat(9_000) });

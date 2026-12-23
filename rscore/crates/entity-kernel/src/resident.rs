@@ -827,6 +827,7 @@ fn select_cross_j_proposal_work(
                 state.cross_jurisdiction_swaps.as_ref(),
                 &view,
                 siblings,
+                state.timestamp,
             )? {
                 crate::CrossJOpeningProposalSelection::Ordinary => {
                     BatchAccountSelection::WholeMempool
@@ -2504,6 +2505,7 @@ fn materialize_deferred_settlement_approvals(
                 state.cross_jurisdiction_swaps.as_ref(),
                 view,
                 siblings,
+                state.timestamp,
             )?;
             let held_closes = match selection {
                 crate::CrossJOpeningProposalSelection::Wait { held_closes } => Some(held_closes),

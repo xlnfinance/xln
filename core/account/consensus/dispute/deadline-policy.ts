@@ -4,6 +4,7 @@ import type { HankoString } from '../../../types/hanko';
 import { isHtlcDeadlineExpired, isHtlcTimelockExpired } from '../../htlc-deadline';
 import { resolveHtlcTimingProfile } from '../../../config/constants';
 import { ACCOUNT_NETWORK_ALLOWANCE_MS } from '../constants';
+import { isCrossJOpeningLate } from '../../../extensions/cross-j/deadlines';
 import { announcedRebalancePolicy, DEFAULT_TERM_NOTICE_SECONDS, validTermNoticeSeconds } from '../../config/term-notice';
 import type { RebalanceFeePolicySnapshot } from '../../../types/finance/rebalance';
 
@@ -201,9 +202,6 @@ const inspectHtlcDeadline = (
  * Peer frame time/J-height is consensus data, not a trusted local clock.
  * This pure admission guard prevents stale/future frames from creating an
  * unenforceable obligation or exercising a payer timeout prematurely.
- *
- * Cross-j pulls have no sealed wall-clock reveal deadline: settlement is
- * dispute-relative seconds on L1. Payment HTLC timelocks still enforce here.
  */
 const isClockPricedAccountTx = (tx: AccountTx): boolean =>
   tx.type === 'request_collateral'
@@ -237,6 +235,13 @@ export const isCreditRefusableAccountTx = (tx: AccountTx): boolean =>
   || tx.type === 'htlc_lock'
   || tx.type === 'swap_offer'
   || (tx.type === 'settle_transition' && tx.data.kind === 'upsert');
+
+/**
+ * An opening that nobody may sign any more. The receiver judges it by its own clock, because the Hub chooses the frame
+ * clock. Both halves of a pair name one Source deadline, so a user that refuses one half refuses the other too.
+ */
+export const isLateOpeningAccountTx = (tx: AccountTx, now: number): boolean =>
+  tx.type === 'cross_pull_lock' && isCrossJOpeningLate(tx.data.crossJurisdictionRoute, now);
 
 /**
  * Clock-priced risk-increasing proposals that follow the clock-refusable path
@@ -346,6 +351,9 @@ export function getIncomingAccountDeadlineViolation(
     context,
   };
   for (const tx of frame.accountTxs) {
+    if (isLateOpeningAccountTx(tx, context.entityTimestamp)) {
+      return rejectedDeadline(`CROSS_J_OPENING_AFTER_SOURCE_DEADLINE: receiver=${context.entityTimestamp}`, 'stale');
+    }
     const clockViolation = inspectClockPricedTx(tx, frame, context, previousFrameTimestamp);
     if (clockViolation) return clockViolation;
     const policyViolation = inspectPolicyNotice(scan, account, tx);

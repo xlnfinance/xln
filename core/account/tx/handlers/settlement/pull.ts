@@ -27,6 +27,7 @@ import {
   accountTxRejected,
   accountTxValidationRejected,
 } from '../../apply-result';
+import { isCrossJOpeningLate } from '../../../../extensions/cross-j/deadlines';
 import { crossJurisdictionOrderTermsError } from '../../../../extensions/cross-j/market';
 import { crossJurisdictionPullBindingError, isOrderIdLive } from '../../../../extensions/cross-j/pull-binding';
 import {
@@ -238,6 +239,13 @@ export const getPullLockAdmissionError = (account: AccountState, accountTx: Pull
   getPullCapacityError(account, accountTx.data.tokenId, accountTx.data.amount, reserved) ??
   getPullLockDisputeGasError(account, accountTx);
 
+/** The peer chooses when its ACK arrives, so work queued in time may come up late. It is dropped, never a fault. */
+const sourceExpired = (events: string[]): ApplyAccountTxResult => accountTxRejected({
+  kind: 'cross_j_source_expired',
+  code: ACCOUNT_TX_REJECTION_CODES.crossJSourceExpired,
+  message: 'Cross-j source deadline exceeded',
+}, events);
+
 export async function handlePullLock(
   account: AccountDraftState,
   accountTx: PullLockTx,
@@ -250,6 +258,7 @@ export async function handlePullLock(
 
   const coreError = getPullLockCoreAdmissionError(account, accountTx);
   if (coreError) return accountTxValidationRejected(coreError, events);
+  if (isCrossJOpeningLate(accountTx.data.crossJurisdictionRoute, currentTimestamp)) return sourceExpired(events);
   const capacityError = getPullCapacityError(account, tokenId, amount);
   if (capacityError) return accountTxExposureCapacityRejected(capacityError, events);
   const gasBudgetError = getPullLockDisputeGasError(account, accountTx);
@@ -305,11 +314,7 @@ export async function handleCrossPullClose(
   // A late Source signature pays the Hub after the Target port can no longer settle; one without a fill pays nobody.
   // Target closes pay the user and retain their cooperative late-close authority.
   if (binding.leg === 'source' && proof.fillRatio > 0 && unixMsToUnixSFloor(toUnixMs(currentTimestamp)) > pull.deadline) {
-    return accountTxRejected({
-      kind: 'cross_j_source_close_expired',
-      code: ACCOUNT_TX_REJECTION_CODES.crossJSourceCloseExpired,
-      message: 'Cross-j source close deadline exceeded',
-    }, events);
+    return sourceExpired(events);
   }
   const evidence = validateCrossPullCloseEvidence(pull, binding, accountTx);
   if (!evidence.ok) return accountTxValidationRejected(evidence.error, events);

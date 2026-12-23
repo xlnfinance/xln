@@ -283,6 +283,16 @@ const targetCreditRefusal = (
     && signed.proofBodyHash === next.currentDisputeProofBodyHash);
 };
 
+/** The Account refused the opening and answered with its unchanged state, signed again. */
+const refusesOpening = (staged: StagedEntityInput): boolean => {
+  const { input, result } = staged;
+  if (input.atomicCrossJurisdictionPair?.phase !== 'proposal' || stagedAtomicLegCommitted(staged)) return false;
+  const peer = expectedAtomicAccountFrame(input)?.counterpartyEntityId;
+  return result.entityFrameCommitted && isCommittedEntityInput(result.outcome)
+    && result.outputs.some(output => getEffectiveEntityInputTxs(output).some(tx =>
+      tx.type === 'accountInput' && tx.data.kind === 'dispute' && tx.data.toEntityId.toLowerCase() === peer));
+};
+
 const publishCreditRefusal = (
   env: RuntimeReplica,
   staged: readonly [StagedEntityInput, StagedEntityInput],
@@ -306,7 +316,7 @@ const publishCreditRefusal = (
     context.appliedEntityInputs.push(appliedInput);
     context.inputOutcomes.push({
       inputIndex: entry.inputIndex,
-      outcome: { kind: 'rejected', code: 'CROSS_J_ACCOUNT_PAIR_CREDIT_REFUSED' },
+      outcome: { kind: 'rejected', code: 'CROSS_J_ACCOUNT_PAIR_REFUSED' },
       entityFrameCommitted: false,
       committedAccountFrames: [],
     });
@@ -314,7 +324,8 @@ const publishCreditRefusal = (
 };
 
 /**
- * Commits both legs and returns null, or commits neither and returns their unrelated payload.
+ * Commits both legs and returns null, or commits neither and returns their unrelated payload. When both Accounts
+ * refuse the opening, neither leg holds it, so both refusals leave and the Hub withdraws both proposals.
  *
  * This is the rule a cross-chain swap stands on: the user signs both legs or neither, so no moment exists at which the
  * Hub can take Source while Target is open. Do not split it into two messages. A signature that left cannot be taken
@@ -377,11 +388,19 @@ export const applyAtomicEntityInputPair = async (
 
   if (!staged.every(stagedAtomicLegCommitted)) {
     if (context.failedEntityProposals.length === failuresBefore) {
+      if (staged.every(refusesOpening)) {
+        await publishCommittedAtomicPair(env, staged, options, context);
+        context.rejectedAtomicPairs.push({
+          inputIndexes: indexes, entityIds, code: 'CROSS_J_ACCOUNT_PAIR_REFUSED',
+          detail: 'Both Accounts refused the opening. Neither opening leg committed.',
+        });
+        return [];
+      }
       for (const [source, target] of [[staged[0], staged[1]], [staged[1], staged[0]]] as const) {
         if (!targetCreditRefusal(env, source, target)) continue;
         publishCreditRefusal(env, staged, target, options, context);
         context.rejectedAtomicPairs.push({
-          inputIndexes: indexes, entityIds, code: 'CROSS_J_ACCOUNT_PAIR_CREDIT_REFUSED',
+          inputIndexes: indexes, entityIds, code: 'CROSS_J_ACCOUNT_PAIR_REFUSED',
           detail: 'Target creditor refused the opening. Neither opening leg committed.',
         });
         // End this Runtime frame before another input can reuse the source

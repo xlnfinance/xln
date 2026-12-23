@@ -28,6 +28,14 @@ export const crossJDeadlines = (expiry: UnixMs): { source: UnixS; target: UnixS 
  */
 export const crossJSourceClaimAt = (sourceDeadline: number): number => (sourceDeadline - CROSS_J_LEG_MARGIN) * 1_000;
 
+/**
+ * Whether it is too late to sign this pair. The Hub can publish the reveal before the user signs, so the user needs a
+ * full day on Target after its signature, and Target ends one day after Source (`late_open_loses` in
+ * proofs/lean/CrossJ.lean).
+ */
+export const isCrossJOpeningLate = (route: CrossJurisdictionSwapRoute, now: number): boolean =>
+  route.sourcePull !== undefined && Math.floor(now / 1_000) > route.sourcePull.deadline;
+
 const DAY_MS = 24 * 60 * 60 * 1_000;
 /** No order lives longer. This bounds how many finished orders an Entity still has to keep. */
 export const CROSS_J_MAX_ORDER_MS = 30 * DAY_MS;

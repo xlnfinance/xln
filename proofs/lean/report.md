@@ -38,11 +38,14 @@ TypeScript and Rust engines.
 Each refused design is the same machine with one rule changed, and Lean checks a run that loses the whole amount.
 `late_claim_loses` is a bug that shipped: the hub's claim once started 12 hours before the Source deadline.
 `short_gap_loses` covers the gap of one hour that once lay between the two deadlines.
+`late_open_loses` is a bug that shipped too, and the first version of this proof hid it: its clock made the user carry a
+reveal of an order that the user had never seen. Now the hub may publish before it offers the pair.
 
 | Changed rule | Run |
 |---|---|
 | The legs are signed one after the other | `sequential_legs_loses`, for all terms |
 | Less than 24 hours between the deadlines | `short_gap_loses` |
+| The user signs a pair after the Source deadline | `late_open_loses`, for all terms |
 | The claim starts less than 24 hours before the Source deadline | `late_claim_loses` |
 | A witness leaves the hub before both answers to the opening | `eager_reveal_loses` |
 | Two ratios are disclosed on one ladder | `two_witnesses_loses` |

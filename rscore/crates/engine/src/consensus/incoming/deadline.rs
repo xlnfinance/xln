@@ -62,6 +62,14 @@ pub(crate) fn is_credit_refusable(tx: &AccountTx) -> bool {
     )
 }
 
+/// An opening that nobody may sign any more, by the receiver's own clock: the Hub chooses the
+/// frame clock. Both halves of a pair name one Source deadline, so a user that refuses one half
+/// refuses the other too. Parity target: `isLateOpeningAccountTx`.
+pub(crate) fn is_late_opening(tx: &AccountTx, now_ms: u64) -> bool {
+    matches!(tx, AccountTx::CrossPullLock { data }
+        if crate::tx::handlers::cross_j::is_opening_late(data, now_ms))
+}
+
 /// Clock-priced risk-increasing proposals that follow the clock-refusable path
 /// (one rollback for possible clock skew, then eviction on the second refusal).
 /// Parity target: `isClockCreditRefusableAccountTx`.
@@ -268,6 +276,14 @@ pub fn incoming_deadline_violation(
         .collect();
 
     for tx in &frame.txs {
+        if is_late_opening(tx, clock.entity_timestamp) {
+            return Some(IncomingDeadlineViolation::Stale {
+                reason: format!(
+                    "CROSS_J_OPENING_AFTER_SOURCE_DEADLINE: receiver={}",
+                    clock.entity_timestamp
+                ),
+            });
+        }
         if let Some(violation) = inspect_clock_priced(tx, frame, clock, previous_frame_timestamp)
             .or_else(|| inspect_policy_notice(&mut policies, state, frame, proposer, clock, tx))
         {

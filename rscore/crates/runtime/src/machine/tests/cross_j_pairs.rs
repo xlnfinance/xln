@@ -29,6 +29,10 @@ pub(super) fn opened() -> (RuntimeReplica, [Value; 2]) {
 }
 
 fn run(runtime: RuntimeReplica, inputs: &[Value]) -> RuntimeApplyResult {
+    run_at(runtime, inputs, 10_000)
+}
+
+fn run_at(runtime: RuntimeReplica, inputs: &[Value], timestamp: u64) -> RuntimeApplyResult {
     apply_runtime_live(
         runtime,
         RuntimeLiveInput {
@@ -38,7 +42,7 @@ fn run(runtime: RuntimeReplica, inputs: &[Value]) -> RuntimeApplyResult {
                 .cloned()
                 .map(|input| RuntimeEntityInput::decode(input).expect("input"))
                 .collect(),
-            timestamp: 10_000,
+            timestamp,
         },
         &mut CanonicalEntityInfraMaterializer::new(),
     )
@@ -321,6 +325,50 @@ fn relay_openings(sent: &mut RuntimeApplyResult, recipient: &RuntimeReplica) -> 
         }
     }
     rows
+}
+
+/// TS: 'a pair is signed until the Source deadline and refused %d s after it'. The Hub can publish
+/// the reveal before the user signs, so a later signature would pay Source and get nothing on
+/// Target (`late_open_loses` in proofs/lean/CrossJ.lean).
+#[test]
+fn a_pair_is_signed_until_the_source_deadline_and_refused_after_it() {
+    let fixture = credit_fixture();
+    for late in [0, 1] {
+        let user = || runtime_from_initial(&fixture, "user").expect("user");
+        let hub = runtime_from_initial(&fixture, "hub").expect("Hub");
+        let mut opened = apply_fixture_frame(hub, &fixture["frames"][0]).expect("openings");
+        let pair = relay_openings(&mut opened, &user());
+        assert_eq!(pair.len(), 2);
+        let lock = &pair[0]["entityTxs"][0]["data"]["proposal"]["frame"]["accountTxs"][0]["data"];
+        let deadline = lock["crossJurisdictionRoute"]["sourcePull"]["deadline"]
+            .as_u64()
+            .expect("Source deadline");
+        let now = (deadline + late) * 1_000;
+        let mut answered = run_at(user(), &pair, now);
+        assert_replay_matches_live(user(), &answered).expect("replay");
+        let answers = relay_openings(&mut answered, &opened.replica);
+        assert_eq!(answers.len(), 2);
+        let mut hub = run_at(opened.replica, &answers, now);
+        if late == 0 {
+            assert_eq!(answered.account_commits.len(), 2);
+            assert_eq!(hub.account_commits.len(), 2);
+            continue;
+        }
+        assert!(answered.account_commits.is_empty());
+        assert!(answered.outputs.refused_source_context.is_none());
+        for answer in &answers {
+            assert_eq!(answer["entityTxs"][0]["data"]["kind"], "dispute");
+            assert!(
+                answer.get(MARKER).is_none(),
+                "a refusal is no half of a pair"
+            );
+        }
+        // The Hub takes both proposals back and does not send them again.
+        assert!(hub.account_commits.is_empty());
+        assert!(relay_openings(&mut hub, &answered.replica).is_empty());
+        let mut next = run_at(hub.replica, &[], now + 60_000);
+        assert!(relay_openings(&mut next, &answered.replica).is_empty());
+    }
 }
 
 #[test]

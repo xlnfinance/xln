@@ -179,8 +179,8 @@ const applyRuntimeEntityBatch = async (
       detail: rejection.detail,
     };
     if (rejection.code === 'CROSS_J_ACCOUNT_PAIR_HEIGHT_CONTESTED'
-      || rejection.code === 'CROSS_J_ACCOUNT_PAIR_CREDIT_REFUSED') {
-      // Neither a collision nor an authenticated credit refusal is a protocol fault.
+      || rejection.code === 'CROSS_J_ACCOUNT_PAIR_REFUSED') {
+      // Neither a collision nor an authenticated refusal is a protocol fault.
       env.info('network', rejection.code, evidence);
     } else {
       env.warn('network', rejection.code, evidence);

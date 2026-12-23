@@ -135,16 +135,16 @@ structure User where
   /-- Registry slots of this order on the two chains. -/
   rs : Nat
   rt : Nat
-  /-- When Source rose above Target. Read only while `rt < rs`. -/
+  /-- When the user could first see Source above Target. Read only while its Target is locked and `rt < rs`. -/
   since : Nat
 
 def User.start : User := ⟨0, .idle, .idle, false, 0, 0, 0⟩
 
 /-- The hub chooses every step but `carry`, in any order, with any numbers. The user's own rules are the guards:
-both legs or neither, and one ratio for both closes. -/
+both legs or neither, never after the Source deadline (`isCrossJOpeningLate`), and one ratio for both closes. -/
 inductive UserStep (t : Terms) : User → User → Prop
-  | openPair (s : User) : s.src = .idle → s.tgt = .idle → s.disputed = false →
-      UserStep t s { s with src := .locked, tgt := .locked }
+  | openPair (s : User) : s.src = .idle → s.tgt = .idle → s.disputed = false → s.now ≤ t.sourceDeadline →
+      UserStep t s { s with src := .locked, tgt := .locked, since := s.now }
   | closePair (s : User) (r e : Nat) : s.src = .locked → s.tgt = .locked → s.disputed = false →
       r ≤ R → e ≤ fill t.X r →
       UserStep t s { s with src := .closed e, tgt := .closed (fill t.Y r) }
@@ -156,8 +156,9 @@ inductive UserStep (t : Terms) : User → User → Prop
   /-- The user or its tower copies the Source reveal to Target. -/
   | carry (s : User) : s.now ≤ t.targetDeadline →
       UserStep t s { s with rt := raise s.rt s.rs }
-  /-- A1: a reveal does not stay uncarried for longer than M. -/
-  | tick (s : User) : (s.rt < s.rs → s.now < s.since + t.M) →
+  /-- A1: a reveal of an order the user has signed does not stay uncarried for longer than M. The user cannot carry
+  what it does not know: the hub may publish before it offers the pair, and that reveal waits for nobody. -/
+  | tick (s : User) : (s.tgt = .locked → s.rt < s.rs → s.now < s.since + t.M) →
       UserStep t s { s with now := s.now + 1 }
 
 /-- What each chain moves once its deadline has passed. -/
@@ -173,28 +174,28 @@ def User.Inv (t : Terms) (s : User) : Prop :=
   ((s.src = .idle ∧ s.tgt = .idle) ∨ (s.src = .locked ∧ s.tgt = .locked) ∨
     ∃ r e, r ≤ R ∧ e ≤ fill t.X r ∧ s.src = .closed e ∧ s.tgt = .closed (fill t.Y r)) ∧
   s.rs ≤ R ∧
-  (s.rt < s.rs → s.since ≤ t.sourceDeadline ∧ s.now ≤ s.since + t.M)
+  (s.tgt = .locked → s.rt < s.rs → s.since ≤ t.sourceDeadline ∧ s.now ≤ s.since + t.M)
 
 theorem User.inv_start (t : Terms) : User.start.Inv t :=
-  ⟨.inl ⟨rfl, rfl⟩, Nat.zero_le _, fun h => absurd h (Nat.lt_irrefl 0)⟩
+  ⟨.inl ⟨rfl, rfl⟩, Nat.zero_le _, fun h => nomatch h⟩
 
 theorem User.inv_step (t : Terms) (a b : User) (inv : a.Inv t) (h : UserStep t a b) : b.Inv t := by
   obtain ⟨legs, bound, fresh⟩ := inv
   cases h with
-  | openPair _ _ _ => exact ⟨.inr (.inl ⟨rfl, rfl⟩), bound, fresh⟩
-  | closePair r e _ _ _ hr he => exact ⟨.inr (.inr ⟨r, e, hr, he, rfl, rfl⟩), bound, fresh⟩
+  | openPair _ _ _ hn => exact ⟨.inr (.inl ⟨rfl, rfl⟩), bound, fun _ _ => ⟨hn, Nat.le_add_right _ _⟩⟩
+  | closePair r e _ _ _ hr he => exact ⟨.inr (.inr ⟨r, e, hr, he, rfl, rfl⟩), bound, fun h => nomatch h⟩
   | dispute => exact ⟨legs, bound, fresh⟩
   | revealSource r hn hr =>
-    refine ⟨legs, Nat.max_le.mpr ⟨bound, hr⟩, fun _ => ?_⟩
+    refine ⟨legs, Nat.max_le.mpr ⟨bound, hr⟩, fun hl _ => ?_⟩
     show (if a.rt < a.rs then a.since else a.now) ≤ t.sourceDeadline ∧
       a.now ≤ (if a.rt < a.rs then a.since else a.now) + t.M
     by_cases hq : a.rt < a.rs
-    · rw [ite_eq_left hq]; exact fresh hq
+    · rw [ite_eq_left hq]; exact fresh hl hq
     · rw [ite_eq_right hq]; exact ⟨hn, Nat.le_add_right _ _⟩
   | revealTarget r _ =>
-    exact ⟨legs, bound, fun h => fresh (Nat.lt_of_le_of_lt (Nat.le_max_left _ _) h)⟩
-  | carry _ => exact ⟨legs, bound, fun h => absurd h (Nat.not_lt.mpr (Nat.le_max_right _ _))⟩
-  | tick hg => exact ⟨legs, bound, fun h => ⟨(fresh h).1, hg h⟩⟩
+    exact ⟨legs, bound, fun hl h => fresh hl (Nat.lt_of_le_of_lt (Nat.le_max_left _ _) h)⟩
+  | carry _ => exact ⟨legs, bound, fun _ h => absurd h (Nat.not_lt.mpr (Nat.le_max_right _ _))⟩
+  | tick hg => exact ⟨legs, bound, fun hl h => ⟨(fresh hl h).1, hg hl h⟩⟩
 
 /-- **The user never pays for something it does not get.** One ratio bounds both legs, whatever the hub does. -/
 theorem user_safe (t : Terms) (sound : t.Sound) {s : User} (h : Reach (UserStep t) User.start s)
@@ -206,7 +207,7 @@ theorem user_safe (t : Terms) (sound : t.Sound) {s : User} (h : Reach (UserStep 
     · simp [User.pays, hs, Leg.pays]
     · simp [fill_zero]
   · have carried : s.rs ≤ s.rt := Nat.le_of_not_lt fun hlt => by
-      have h1 := fresh hlt
+      have h1 := fresh ht hlt
       have h2 := sound.carry
       unfold Terms.targetDeadline at over
       omega
@@ -219,20 +220,20 @@ theorem user_safe (t : Terms) (sound : t.Sound) {s : User} (h : Reach (UserStep 
 
 /-- A1 never asks for the impossible: whenever time waits for a carry, Target still accepts it. -/
 theorem user_never_stuck (t : Terms) (sound : t.Sound) {s : User} (h : Reach (UserStep t) User.start s) :
-    (s.rt < s.rs → s.now < s.since + t.M) ∨ s.now ≤ t.targetDeadline := by
+    (s.tgt = .locked → s.rt < s.rs → s.now < s.since + t.M) ∨ s.now ≤ t.targetDeadline := by
   obtain ⟨_, _, fresh⟩ := h.invariant (User.inv_start t) (User.inv_step t)
-  by_cases hlt : s.rt < s.rs
-  · have h1 := fresh hlt
+  by_cases hq : s.tgt = .locked ∧ s.rt < s.rs
+  · have h1 := fresh hq.1 hq.2
     have h2 := sound.carry
     right
     unfold Terms.targetDeadline
     omega
-  · exact .inl fun h => absurd h hlt
+  · exact .inl fun hl h => absurd ⟨hl, h⟩ hq
 
 /-- The rules are not vacuous: a swap at any ratio completes and pays both sides exactly. -/
 theorem honest_swap (t : Terms) (r : Nat) (hr : r ≤ R) :
     ∃ s, Reach (UserStep t) User.start s ∧ s.pays t = fill t.X r ∧ s.gets t = fill t.Y r :=
-  ⟨_, .next (.next .refl (.openPair _ rfl rfl rfl)) (.closePair _ r _ rfl rfl rfl hr (Nat.le_refl _)), rfl, rfl⟩
+  ⟨_, .next (.next .refl (.openPair _ rfl rfl rfl (Nat.zero_le _))) (.closePair _ r _ rfl rfl rfl hr (Nat.le_refl _)), rfl, rfl⟩
 
 /-! ### Refused: the legs one after the other
 
@@ -248,11 +249,11 @@ inductive SequentialStep (t : Terms) : User → User → Prop
   | releaseTarget (s : User) : s.tgt = .locked → SequentialStep t s { s with tgt := .closed 0 }
 
 theorem ticks {t : Terms} {step : User → User → Prop} (sub : ∀ {a b}, UserStep t a b → step a b)
-    {start s : User} (h : Reach step start s) (calm : ¬ s.rt < s.rs) (n : Nat) :
+    {start s : User} (h : Reach step start s) (calm : ¬ (s.tgt = .locked ∧ s.rt < s.rs)) (n : Nat) :
     Reach step start { s with now := s.now + n } := by
   induction n with
   | zero => exact h
-  | succ n ih => exact .next ih (sub (.tick _ fun hlt => absurd hlt calm))
+  | succ n ih => exact .next ih (sub (.tick _ fun hl hlt => absurd ⟨hl, hlt⟩ calm))
 
 /-- For every choice of amounts and deadlines the user pays everything and gets nothing. -/
 theorem sequential_legs_loses (t : Terms) :
@@ -265,7 +266,7 @@ theorem sequential_legs_loses (t : Terms) :
   have h2 : Reach (SequentialStep t) User.start revealed :=
     .next h1 (.same (.revealSource signed R (Nat.zero_le _) (Nat.le_refl _)))
   have h3 : Reach (SequentialStep t) User.start carried := .next h2 (.same (.carry revealed (Nat.zero_le _)))
-  refine ⟨_, ticks .same h3 (by simp [carried, revealed, raise]) (t.targetDeadline + 1), ?_, ?_, rfl⟩
+  refine ⟨_, ticks .same h3 (fun h => nomatch h.1) (t.targetDeadline + 1), ?_, ?_, rfl⟩
   · show t.targetDeadline < 0 + (t.targetDeadline + 1)
     omega
   · show fill t.X (raise 0 R) = t.X
@@ -282,9 +283,9 @@ theorem short_gap_loses (X Y sourceDeadline lead M gap : Nat) (short : gap < M) 
   let opened : User := { User.start with src := .locked, tgt := .locked }
   let late : User := { opened with now := 0 + sourceDeadline }
   let revealed : User := { late with rs := raise 0 R, since := 0 + sourceDeadline }
-  have h1 : Reach (UserStep t) User.start opened := .next .refl (.openPair _ rfl rfl rfl)
+  have h1 : Reach (UserStep t) User.start opened := .next .refl (.openPair _ rfl rfl rfl (Nat.zero_le _))
   have h2 : Reach (UserStep t) User.start late :=
-    ticks (step := UserStep t) id h1 (Nat.lt_irrefl 0) sourceDeadline
+    ticks (step := UserStep t) id h1 (fun h => Nat.lt_irrefl 0 h.2) sourceDeadline
   have h3 : Reach (UserStep t) User.start revealed :=
     .next h2 (.revealSource late R (by show 0 + sourceDeadline ≤ sourceDeadline; omega) (Nat.le_refl _))
   have h4 : ∀ n, n ≤ M → Reach (UserStep t) User.start { revealed with now := 0 + sourceDeadline + n } := by
@@ -293,7 +294,7 @@ theorem short_gap_loses (X Y sourceDeadline lead M gap : Nat) (short : gap < M) 
     | zero => exact fun _ => h3
     | succ n ih =>
       intro hn
-      refine .next (ih (by omega)) (.tick _ fun _ => ?_)
+      refine .next (ih (by omega)) (.tick _ fun _ _ => ?_)
       show 0 + sourceDeadline + n < 0 + sourceDeadline + M
       omega
   refine ⟨_, h4 M (Nat.le_refl _), ?_, ?_, ?_⟩
@@ -302,6 +303,29 @@ theorem short_gap_loses (X Y sourceDeadline lead M gap : Nat) (short : gap < M) 
   · show fill X (raise 0 R) = X
     simp [raise, fill_full]
   · exact fill_zero Y
+
+/-! ### Refused: a pair signed after the Source deadline
+
+The code did this until December 2026. The hub publishes the reveal while the user is away and offers the pair only
+once Target is over. Source pays the whole order, and nothing can be carried any more. -/
+
+inductive LateOpenStep (t : Terms) : User → User → Prop
+  | same {a b : User} : UserStep t a b → LateOpenStep t a b
+  | openLate (s : User) : s.src = .idle → s.tgt = .idle →
+      LateOpenStep t s { s with src := .locked, tgt := .locked, since := s.now }
+
+theorem late_open_loses (t : Terms) :
+    ∃ s, Reach (LateOpenStep t) User.start s ∧ t.targetDeadline < s.now ∧ s.pays t = t.X ∧ s.gets t = 0 := by
+  let revealed : User := { User.start with rs := raise 0 R, since := 0 }
+  have h1 : Reach (LateOpenStep t) User.start revealed :=
+    .next .refl (.same (.revealSource User.start R (Nat.zero_le _) (Nat.le_refl _)))
+  have h2 := ticks (step := LateOpenStep t) .same h1 (fun h => nomatch h.1) (t.targetDeadline + 1)
+  refine ⟨_, .next h2 (.openLate _ rfl rfl), ?_, ?_, ?_⟩
+  · show t.targetDeadline < 0 + (t.targetDeadline + 1)
+    omega
+  · show fill t.X (raise 0 R) = t.X
+    simp [raise, fill_full]
+  · exact fill_zero t.Y
 
 /-! ## The honest hub against any user -/
 
@@ -583,6 +607,7 @@ Only what Lean itself is built on may appear here: no `sorryAx`, no axiom of our
 #print axioms two_witnesses_loses
 #print axioms sequential_legs_loses
 #print axioms short_gap_loses
+#print axioms late_open_loses
 #print axioms late_claim_loses
 #print axioms eager_reveal_loses
 #print axioms xln_sound

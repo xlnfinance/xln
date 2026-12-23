@@ -67,6 +67,7 @@ Off chain the two legs of a swap commit together or not at all. [CrossJ.lean](..
 | The hub discloses one ratio per ladder | `clear.ts`, `materializeCrossJurisdictionClear` | `hash-ladder-single-shot` | `two_witnesses_loses` |
 | The hub's claim starts a full day before the Source deadline | `crossJSourceClaimAt` | `a silent user is taken to the chain` | `late_claim_loses` |
 | Target closes a full day after Source | `crossJDeadlines` | `cross-j-absolute-deadline` | `short_gap_loses` |
+| The user signs no pair after the Source deadline, by its own clock. Both Accounts then sign their unchanged state again and the hub withdraws both proposals | `isCrossJOpeningLate`, Rust `is_opening_late` | `cross-j-overlapping-openings` | `late_open_loses` |
 
 Anyone may publish a witness: a lower ratio changes nothing (`lower_reveal_is_harmless`), and one witness never yields a higher one (`one_witness_never_rises`).
 

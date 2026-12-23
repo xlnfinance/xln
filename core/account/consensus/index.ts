@@ -76,7 +76,7 @@ import {
 } from './incoming/replay';
 import { applySameHeightIncomingFrameRollback, handleUnmatchedAck, resolveAccountAckTarget } from './incoming/collision';
 import { preflightIncomingAccountFrame } from './incoming/preflight';
-import { hasSignedSettlement, refuseStaleFrame, withdrawRefusedFrame } from './incoming/refused-frame';
+import { hasSignedSettlement, isPendingOpeningLate, refuseStaleFrame, withdrawRefusedFrame } from './incoming/refused-frame';
 import {
   accountInputApplied,
   disputeIncomingFrame,
@@ -1083,11 +1083,15 @@ const handleStandaloneDispute = async (
     );
     // The transport may repeat or reorder an honest refusal. A proof we hold, one
     // below it, or one not above our pending frame changes nothing and is no fault.
+    // A Target refused for its credit limit first and for its deadline later gets the
+    // same proof twice, and only the second one may withdraw the opening.
+    const repeated = disputeHanko?.nonce === account.counterpartyDisputeProofNonce
+      && isPendingOpeningLate(account, securityContext.entityTimestamp);
     if (disputeHanko && (
-      !beatsDisputeProof(disputeHanko, {
+      (!repeated && !beatsDisputeProof(disputeHanko, {
         nonce: Number(account.counterpartyDisputeProofNonce ?? 0),
         proposerIsLeft: account.counterpartyDisputeProofProposerIsLeft,
-      })
+      }))
       || (account.pendingFrame && disputeHanko.nonce <= Number(account.currentDisputeProofNonce ?? 0))
     )) return accountInputApplied({ events });
     const withdrawn = disputeHanko && withdrawRefusedFrame(

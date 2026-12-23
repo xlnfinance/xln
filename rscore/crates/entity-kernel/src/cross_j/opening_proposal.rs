@@ -8,7 +8,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use thiserror::Error;
-use xln_rscore_batch::{ResidentCrossJOpeningAccountView, cross_j_close_order_id};
+use xln_rscore_batch::{
+    ResidentCrossJOpeningAccountView, cross_j_close_order_id, is_late_cross_j_opening,
+};
 use xln_rscore_engine::AccountTx;
 use xln_rscore_protocol::CanonicalValue;
 
@@ -338,15 +340,33 @@ fn ready_pair(
 /// opening or close or neither, so both siblings must freeze halves of the same orders:
 /// - a sibling froze halves for this Account: propose exactly those, or no half until they can go;
 /// - otherwise propose a half only while the other one is queued too. Closes go first: they free capacity.
+///
+/// A lock that came up after its Source deadline waits for no sibling: it opens nothing any more, and
+/// its own proposal drops it. Counterexample: one half is dropped first, and the other then waits for
+/// it forever, holds a place of this Account and keeps the route.
 pub fn select_cross_j_opening_proposal(
     local_entity_id: &str,
     routes: Option<&EntityCanonicalCollection>,
     local: &ResidentCrossJOpeningAccountView,
     siblings: &[CrossJOpeningSiblingEntityView],
+    now_ms: u64,
 ) -> Result<CrossJOpeningProposalSelection, CrossJOpeningSelectionError> {
-    let legs = cross_j_legs(local_entity_id, routes, &local.mempool)?;
+    let queued_legs = cross_j_legs(local_entity_id, routes, &local.mempool)?;
+    let on_time = local
+        .mempool
+        .iter()
+        .filter(|tx| !is_late_cross_j_opening(tx, now_ms))
+        .cloned()
+        .collect::<Vec<_>>();
+    let legs = cross_j_legs(local_entity_id, routes, &on_time)?;
     if legs.is_empty() {
-        return Ok(CrossJOpeningProposalSelection::Ordinary);
+        return Ok(if on_time.len() == local.mempool.len() {
+            CrossJOpeningProposalSelection::Ordinary
+        } else {
+            CrossJOpeningProposalSelection::Wait {
+                held_closes: BTreeSet::new(),
+            }
+        });
     }
     let without_openings = |closes: &BTreeSet<String>| CrossJOpeningProposalSelection::Wait {
         held_closes: local
@@ -362,7 +382,7 @@ pub fn select_cross_j_opening_proposal(
     };
     let none = BTreeSet::new();
     let account_id = &local.counterparty_entity_id;
-    if let Some(frozen) = frozen_legs(local_entity_id, account_id, &legs, siblings)? {
+    if let Some(frozen) = frozen_legs(local_entity_id, account_id, &queued_legs, siblings)? {
         let queued = |order_id: &String| {
             legs.iter()
                 .any(|legs| legs.openings.contains(order_id) || legs.closes.contains(order_id))
@@ -514,7 +534,7 @@ mod tests {
             mempool: mempool.to_vec(),
             ..Default::default()
         };
-        select_cross_j_opening_proposal(local_entity_id, None, &local, siblings)
+        select_cross_j_opening_proposal(local_entity_id, None, &local, siblings, 0)
     }
 
     #[test]

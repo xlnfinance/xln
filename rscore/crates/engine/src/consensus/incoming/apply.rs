@@ -34,7 +34,7 @@ use super::deadline::{
 pub use super::deadline::{HtlcEvidenceSecret, IncomingDeadlineViolation};
 use super::refused_frame::{
     committed_body, has_signed_settlement, is_below_refusal, is_pending_below_own_proof,
-    refuse_stale_frame, withdraw_refused_frame,
+    is_pending_opening_late, refuse_stale_frame, withdraw_refused_frame,
 };
 
 /// `MAX_ACCOUNT_FRAME_TXS` (core/account/consensus/frame/hash.ts), which is
@@ -336,7 +336,11 @@ pub fn apply_standalone_dispute(
     let stored = account
         .counterparty_dispute()
         .map_or((0, false), crate::CounterpartyDispute::rank);
-    if dispute.rank() <= stored
+    // A Target refused for its credit limit first and for its deadline later gets the same proof
+    // twice, and only the second one may withdraw the opening.
+    let repeated =
+        dispute.nonce == stored.0 && is_pending_opening_late(account, clock.entity_timestamp);
+    if (!repeated && dispute.rank() <= stored)
         || (account.pending().is_some()
             && dispute.nonce <= account.dispute().map_or(0, |own| own.nonce))
     {

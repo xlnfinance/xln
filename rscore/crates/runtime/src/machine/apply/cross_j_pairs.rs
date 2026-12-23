@@ -381,6 +381,8 @@ pub(super) fn leg_committed(
 pub(super) enum OpeningResult {
     Fresh,
     Refused,
+    /// The input also carried an ACK that is no repayment, so only a refusal of both legs counts.
+    RefusedAfterAck,
 }
 
 pub(super) fn opening_result(
@@ -397,18 +399,28 @@ pub(super) fn opening_result(
             if matches!(
                 ack.as_ref(),
                 Verdict::AckCommitted { .. } | Verdict::AckAccepted { .. }
-            ) && matches!(
-                frame.as_ref(),
+            ) =>
+        {
+            match frame.as_ref() {
                 Verdict::FrameRefused {
                     target_repayment_prefix: true,
                     ..
-                }
-            ) =>
-        {
-            Some(OpeningResult::Refused)
+                } => Some(OpeningResult::Refused),
+                Verdict::FrameRefused { .. } => Some(OpeningResult::RefusedAfterAck),
+                _ => None,
+            }
         }
         _ => None,
     }
+}
+
+/// The Account refused the opening and answered with its unchanged state, signed again.
+pub(super) fn refuses_opening(applied: &AppliedEntityGroup) -> bool {
+    applied.outputs.is_some()
+        && matches!(
+            applied.opening_result,
+            Some(OpeningResult::Refused | OpeningResult::RefusedAfterAck)
+        )
 }
 
 fn opening(leg: &RuntimeEntityInput) -> Option<(&xln_rscore_batch::AccountInput, CrossFrame<'_>)> {

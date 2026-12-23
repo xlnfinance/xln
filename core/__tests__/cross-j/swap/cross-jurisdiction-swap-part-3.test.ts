@@ -200,7 +200,7 @@ describe('cross-jurisdiction hashledger swap', () => {
     const rejected = await applyAccountTx(account, close, sourceHub < sourceUser,
       (pull.deadline + 1) * 1000, 2);
     expect(rejected.ok).toBe(false);
-    expect(rejected.ok ? '' : rejected.rejection.message).toBe('Cross-j source close deadline exceeded');
+    expect(rejected.ok ? '' : rejected.rejection.message).toBe('Cross-j source deadline exceeded');
     expect(computeAccountStateRoot(account.state)).toBe(root);
     const accepted = await applyAccountTx(account, close, sourceHub < sourceUser,
       pull.deadline * 1000 + 999, 2);

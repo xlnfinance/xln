@@ -45,7 +45,7 @@ pub use resident_consensus::{
     ResidentCrossJFrame, ResidentCrossJMaterializationView, ResidentCrossJOpeningAccountView,
     ResidentHubRebalanceAccountView, ResidentHubRebalanceFeeState,
     ResidentOrderbookAccountSnapshot, SecretDueAccount, cross_j_close_order_id, cross_j_leg_txs,
-    orderbook_debit,
+    is_late_cross_j_opening, orderbook_debit,
 };
 pub use round::{
     AccountEnvelopeUpdate, AccountResponseObligation, BatchAccountSelection,
