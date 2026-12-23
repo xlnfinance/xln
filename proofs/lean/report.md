@@ -27,7 +27,7 @@ and by `crossj.test.ts`, which compares only the windows, the ratio and the theo
 
 | | Assumption | If it fails |
 |---|---|---|
-| A1 | Both parties are online, and a transaction that an honest one sends is on its chain within 24 hours | An offline user can lose the filled part. No tower stands in, because one that may start a dispute can agree with the hub. A halted chain is a separate open decision |
+| A1 | Both parties are online, and a transaction that an honest one sends is on its chain within 24 hours. The model has one clock, so a difference between the clocks of the two chains and the wallet counts as a part of these hours | An offline user can lose the filled part. No tower stands in, because one that may start a dispute can agree with the hub. A halted chain is a separate open decision |
 | A2 | The newest state that both sides signed settles a dispute, because the honest side answers in time | Covered by the dispute protocol, not here |
 | A3 | Nobody forges a signature or inverts a hash | |
 | A4 | An honest party runs the code: it signs a pair as one step that survives a crash, and never replays an older state | C10, not proved |
