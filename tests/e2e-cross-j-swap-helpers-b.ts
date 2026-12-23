@@ -1,5 +1,9 @@
 import { readCommittedHistory } from './utils/browser/swap-account-evidence';
 import { formatUnits, parseUnits } from 'ethers';
+import {
+  deriveCanonicalCrossJurisdictionBookOwnerForLegs,
+  deriveCanonicalCrossJurisdictionMarketForLegs,
+} from '../core/extensions/cross-j/market';
 import { getTokenInfo } from '../core/account/utils';
 import { deriveTransferOffdeltaChange } from '../core/protocol/transform/delta-movement';
 import {
@@ -391,7 +395,6 @@ export async function readCrossState(
     targetEntityId: string;
     targetCounterpartyEntityId: string;
     venueId: string;
-    priceTicks: string;
     updatedAt: number;
   }>;
   offerSummaries: Array<{
@@ -418,7 +421,7 @@ export async function readCrossState(
   ownerIsLeft: boolean;
   deltas: Record<string, CrossDeltaSnapshot>;
 }> {
-  return await page.evaluate(
+  const snapshot = await page.evaluate(
     ({ identity, hubId }) => {
       const view = window as CrossRuntimeWindow;
       const env = view.__xln?.env();
@@ -465,6 +468,7 @@ export async function readCrossState(
       let claimedRoutes = 0;
       const routeSummaries = [];
       for (const route of state?.crossJurisdictionSwaps?.values?.() || []) {
+        const { source, target } = route;
         const status = String(route?.status || '');
         const orderId = String(route?.orderId || '');
         const cumulativeFillRatio = Number(route?.cumulativeFillRatio || 0);
@@ -482,13 +486,14 @@ export async function readCrossState(
           targetPull: Boolean(route?.targetPull),
           sourcePullId: String(route?.sourcePull?.pullId || ''),
           targetPullId: String(route?.targetPull?.pullId || ''),
-          bookOwnerEntityId: String(route?.bookOwnerEntityId || route?.source?.counterpartyEntityId || ''),
+          sourceStack: source.jurisdiction,
+          targetStack: target.jurisdiction,
+          sourceToken: source.tokenId,
+          targetToken: target.tokenId,
           sourceEntityId: String(route?.source?.entityId || ''),
           sourceCounterpartyEntityId: String(route?.source?.counterpartyEntityId || ''),
           targetEntityId: String(route?.target?.entityId || ''),
           targetCounterpartyEntityId: String(route?.target?.counterpartyEntityId || ''),
-          venueId: String(route?.venueId || ''),
-          priceTicks: String(route?.priceTicks ?? '0'),
           updatedAt: Number(route?.updatedAt || route?.createdAt || 0),
         });
       }
@@ -555,6 +560,15 @@ export async function readCrossState(
     },
     { identity, hubId },
   );
+  // The wire order carries the two legs. Derive the same book and venue as the Hub.
+  const routeSummaries = snapshot.routeSummaries.map(({ sourceStack, targetStack, sourceToken, targetToken, ...route }) => ({
+    ...route,
+    bookOwnerEntityId: deriveCanonicalCrossJurisdictionBookOwnerForLegs(
+      sourceStack, route.sourceCounterpartyEntityId, targetStack, route.targetEntityId,
+    ),
+    venueId: deriveCanonicalCrossJurisdictionMarketForLegs(sourceStack, sourceToken, targetStack, targetToken).venueId,
+  }));
+  return { ...snapshot, routeSummaries };
 }
 
 export async function readHubCrossDeltas(
