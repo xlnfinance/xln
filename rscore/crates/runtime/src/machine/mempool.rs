@@ -263,17 +263,18 @@ struct LaneBarrier {
 /// ordinary successor with a repeated ACK. Only live work is held: the log has each frame as selected,
 /// and it marks legs that arrived unmarked, so replay would hold work that live did not.
 /// TS: `holdWorkBehindAnswers`.
-fn hold_work_behind_answers(inputs: &VecDeque<RuntimeEntityInput>, deferred: &mut [bool]) {
+pub(super) fn hold_work_behind_answers(
+    inputs: &VecDeque<RuntimeEntityInput>,
+    deferred: &mut [bool],
+) {
     let is_answer =
         |input: &RuntimeEntityInput| input.atomic_pair().is_some_and(|pair| pair.phase == "ack");
     if !inputs.iter().any(is_answer) {
         return;
     }
-    let mut waiting = BTreeSet::new();
-    for (input, held) in inputs.iter().zip(deferred) {
+    let accounts_of = |input: &RuntimeEntityInput| {
         let txs = input.canonical()["entityTxs"].as_array();
-        let accounts = txs
-            .into_iter()
+        txs.into_iter()
             .flatten()
             .filter(|tx| tx["type"] == "accountInput")
             .map(|tx| {
@@ -284,11 +285,27 @@ fn hold_work_behind_answers(inputs: &VecDeque<RuntimeEntityInput>, deferred: &mu
                     peer.trim().to_lowercase(),
                 )
             })
+            .collect::<Vec<_>>()
+    };
+    let mut waiting = BTreeSet::new();
+    let mut start = 0;
+    while let Some(first) = inputs.get(start) {
+        // A pair waits whole, so both its Accounts wait: a later frame of the free leg's Account must not overtake that leg.
+        let pair = inputs
+            .get(start + 1)
+            .is_some_and(|next| first.is_sibling_leg(next));
+        let unit = start..start + 1 + usize::from(pair);
+        let accounts = inputs
+            .range(unit.clone())
+            .flat_map(accounts_of)
             .collect::<Vec<_>>();
-        *held |= accounts.iter().any(|account| waiting.contains(account));
-        if *held || is_answer(input) {
+        let held = deferred[unit.clone()].contains(&true)
+            || accounts.iter().any(|account| waiting.contains(account));
+        deferred[unit.clone()].fill(held);
+        if held || inputs.range(unit.clone()).any(is_answer) {
             waiting.extend(accounts);
         }
+        start = unit.end;
     }
 }
 
