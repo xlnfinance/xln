@@ -6,7 +6,6 @@ import {
   enqueueJHistoryRange,
   findWatcherJurisdictionReplica,
   getMinimumScannedSignerJHeight,
-  isEntityReplicaRelevantToWatcher,
   processEventBatch,
   settleSeenLogs,
   stageSeenLogs,
@@ -33,7 +32,6 @@ type BrowserVmHistoryOptions = {
 
 type BrowserVmWatcherProgress = {
   scannedThroughHeight: number;
-  replicaScannedThrough: Record<string, number>;
 };
 
 const decodeHistoricalLog = (options: BrowserVmHistoryOptions, log: AuthenticatedRpcLog): JEvent => {
@@ -173,7 +171,6 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
   let pollInFlight: Promise<void> | null = null;
   let progress: BrowserVmWatcherProgress = {
     scannedThroughHeight: 0,
-    replicaScannedThrough: {},
   };
   const txCounter: EventBatchCounter = { value: 0 };
 
@@ -242,17 +239,7 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
     if (observedInputs.length > 0 || range.scannedReplicaKeys.length > 0) {
       updateWatcherJurisdictionCursor(env, targetBlock, options.depositoryAddress, options.chainId);
     }
-    const byReplica = new Map(Object.entries(progress.replicaScannedThrough));
-    for (const [key, replica] of env.state.eReplicas.entries()) {
-      if (!isEntityReplicaRelevantToWatcher(env, replica, watcherReplica)) continue;
-      byReplica.set(key, Math.max(byReplica.get(key) ?? 0, targetBlock));
-    }
-    progress = {
-      scannedThroughHeight: Math.max(progress.scannedThroughHeight, targetBlock),
-      replicaScannedThrough: Object.fromEntries(
-        [...byReplica.entries()].sort(([left], [right]) => left.localeCompare(right)),
-      ),
-    };
+    progress = { scannedThroughHeight: Math.max(progress.scannedThroughHeight, targetBlock) };
   };
 
   const pollSerialized = async (): Promise<void> => {

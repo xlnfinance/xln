@@ -1,3 +1,4 @@
+import { getJScanHistory } from '../../../runtime/mempool/j-scan-carry';
 import { safeStringify } from '../../../protocol/serialization';
 import { calculateQuorumPower } from '../../../entity/consensus/config-validation';
 import { getEntityLeaderState, getReplicaProposalLeader, isEntityActiveLeader } from '../../../entity/consensus/leader';
@@ -7,6 +8,7 @@ import type { RuntimeReplica } from '../../../runtime/types';
 import type { JReplica } from '../../../types/jurisdiction-runtime';
 import type { JAdapter } from '../types';
 import {
+  contiguousJHeight,
   findWatcherJurisdictionReplica,
   isEntityReplicaRelevantToWatcher,
 } from '../watcher/observe/watcher-replica';
@@ -131,10 +133,13 @@ const hasPendingDueFinality = (
 };
 
 export const replicaDrainStatus = (key: string, replica: EntityReplica, env: RuntimeReplica) => {
-  const localScannedThrough = requireSafeBlock(
-    replica.jHistory?.scannedThroughHeight ?? replica.state.lastFinalizedJHeight,
-    'J_WATCHER_LOCAL_HISTORY_HEIGHT_INVALID',
-  );
+  const localScannedThrough = contiguousJHeight(replica);
+  // A carried empty tail is live evidence only. Recompute from this seat's
+  // history so an import or rewind never inherits a previous scan watermark.
+  const liveHistory = getJScanHistory(env, key, replica);
+  const authenticatedThrough = liveHistory === replica.jHistory
+    ? localScannedThrough
+    : contiguousJHeight(replica, liveHistory);
   const entityFinalizedThrough = requireSafeBlock(
     replica.state.lastFinalizedJHeight,
     'J_WATCHER_ENTITY_FINALITY_HEIGHT_INVALID',
@@ -142,6 +147,7 @@ export const replicaDrainStatus = (key: string, replica: EntityReplica, env: Run
   return {
     key,
     localScannedThrough,
+    authenticatedThrough,
     entityFinalizedThrough,
     pendingDueFinality: hasPendingDueFinality(env, replica, entityFinalizedThrough),
   };
@@ -160,20 +166,13 @@ export const getJWatcherDrainStatus = (
     scanProgress.scannedThroughHeight,
     'J_WATCHER_AUTHENTICATED_HEIGHT_INVALID',
   );
-  const authenticatedByReplica = scanProgress.replicaScannedThrough;
   return {
     chainId: Number(target.adapter.chainId),
     depositoryAddress: target.adapter.addresses.depository.toLowerCase(),
     targetBlock: target.targetBlock,
     committedCursor: requireSafeBlock(watcherReplica.blockNumber, 'J_WATCHER_COMMITTED_CURSOR_INVALID'),
     authenticatedThrough,
-    replicas: relevantReplicas(env, watcherReplica).map(([key, replica]) => ({
-      ...replicaDrainStatus(key, replica, env),
-      authenticatedThrough: requireSafeBlock(
-        authenticatedByReplica[key] ?? 0,
-        `J_WATCHER_REPLICA_AUTHENTICATED_HEIGHT_INVALID:${key}`,
-      ),
-    })),
+    replicas: relevantReplicas(env, watcherReplica).map(([key, replica]) => replicaDrainStatus(key, replica, env)),
   };
 };
 

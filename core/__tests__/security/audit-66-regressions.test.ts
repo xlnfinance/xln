@@ -1869,7 +1869,6 @@ describe('Audit 66-item closing regressions', () => {
     const session = {
       lastSyncedBlock: 5,
       pendingRewindReplicaKeys: [],
-      pendingBlocks: new Map(),
       txCounter: { _seenLogs: { set: new Set<string>(), order: [] } },
       boardAnchorAudits: new Map(),
       reserveAnchorAudits: new Map(),

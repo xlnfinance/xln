@@ -7,7 +7,6 @@ import type { RuntimeReplica } from '../../../../runtime/types';
 import type { EntityProvenValues } from '../state-anchor/rpc-proven-values-root';
 import type {
   EventBatchCounter,
-  PendingWatcherJBlockMap,
   PendingWatcherJHistoryRange,
 } from '../../watcher';
 import type { WatchedErc20Token } from '../../rpc-watcher-inputs';
@@ -15,7 +14,6 @@ import type { JAdapterMode, JTokenInfo } from '../../types';
 
 type RpcWatcherScanProgress = {
   scannedThroughHeight: number;
-  replicaScannedThrough: Record<string, number>;
 };
 
 export type RpcWatcherTrace = {
@@ -60,7 +58,6 @@ export type RpcWatcherSession = {
   pollMs: number;
   lastSyncedBlock: number;
   scanProgress: RpcWatcherScanProgress;
-  pendingBlocks: PendingWatcherJBlockMap;
   pendingHistoryRange: PendingWatcherJHistoryRange | null;
   pendingHistoryWaitKey: string;
   /** A fresh-import 'j_anchor' enqueued at this height; scanning waits until every replica committed it. */

@@ -66,8 +66,7 @@ const createWatcherSession = (
     // Reuse the common authenticated suffix after restore; the first poll
     // audits its canonical anchor/frontier before applying or reporting it.
     lastSyncedBlock: Math.max(0, startBlock - 1, localScan ?? 0),
-    scanProgress: { scannedThroughHeight: 0, replicaScannedThrough: {} },
-    pendingBlocks: new Map(),
+    scanProgress: { scannedThroughHeight: 0 },
     pendingHistoryRange: null,
     pendingHistoryWaitKey: '',
     pendingAnchor: null,
@@ -288,7 +287,7 @@ export const createRpcWatcherController = (services: RpcWatcherServices): RpcWat
     inFlight: null,
     fatalError: null,
     generation: 0,
-    lastScanProgress: { scannedThroughHeight: 0, replicaScannedThrough: {} },
+    lastScanProgress: { scannedThroughHeight: 0 },
   };
   return {
     startWatching(env): void {

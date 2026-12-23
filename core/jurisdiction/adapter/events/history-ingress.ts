@@ -35,16 +35,9 @@ export type JHistoryRangeRuntimeInput = {
   input: RuntimeInput;
   /** Replicas whose authenticated local scan observation must become durable. */
   scannedReplicaKeys: string[];
-  /** Subset that generated a J-range and therefore must reach Entity finality. */
-  finalityReplicaKeys: string[];
   /** Header-only pages below the checkpoint interval; never Runtime work on their own. */
   carriedScanTips: Array<{ replicaKey: string; tx: ObserveJRangeTx }>;
 };
-
-export type JHistoryRangeReplicaKeys = Pick<
-  JHistoryRangeRuntimeInput,
-  'scannedReplicaKeys' | 'finalityReplicaKeys'
->;
 
 type JHistoryRangeScope = 'watcher' | 'observed';
 
@@ -181,7 +174,6 @@ export function buildJHistoryRangeRuntimeInput(
   const runtimeTxs: RuntimeTx[] = [];
   const entityInputs: EntityInput[] = [];
   const scannedReplicaKeys: string[] = [];
-  const finalityReplicaKeys: string[] = [];
   const carriedScanTips: JHistoryRangeRuntimeInput['carriedScanTips'] = [];
   for (const [replicaKey, replica] of env.state.eReplicas.entries()) {
     if (watcherReplica && !isEntityReplicaRelevantToWatcher(env, replica, watcherReplica)) continue;
@@ -238,21 +230,6 @@ export function buildJHistoryRangeRuntimeInput(
     }
     if (scanTipObservation) runtimeTxs.push(markLocalJAuthorityRuntimeTx(scanTipObservation));
     scannedReplicaKeys.push(replicaKey);
-    // A semantic J event must hold the watcher cursor until the Entity has
-    // certified the containing authenticated prefix. This obligation is
-    // independent of whether this validator can emit a new attestation now:
-    // it may already have signed the current Entity-height round, in which
-    // case the event belongs to the next round after that one commits.
-    const registrationBlock = replica.state.config.jurisdiction?.registrationBlock;
-    const awaitingRegistration = registrationBlock !== undefined &&
-      replica.state.lastFinalizedJHeight < registrationBlock && scannedThroughHeight < registrationBlock;
-    // Pre-registration history is WAL-durable above, but cannot yet be signed
-    // by this numbered Entity. Fencing here prevents fetching its authority.
-    if (observations.length > 0 && !awaitingRegistration) finalityReplicaKeys.push(replicaKey);
-    // An authenticated empty suffix is still durable local evidence, but it is
-    // not an Entity range until the liveness interval is due. Treating every
-    // scanned replica as pending finality deadlocks the watcher one empty block
-    // after an event because no proposal is supposed to exist for that suffix.
     if (!hasDuePrefixAdvance) continue;
     if (!tentativeHistory) throw new Error(`J_HISTORY_DUE_WITHOUT_HISTORY:${replicaKey}`);
     const alreadyAttested = isSingleSignerEntity(replica.state)
@@ -276,14 +253,12 @@ export function buildJHistoryRangeRuntimeInput(
       jPrefixAttestations: new Map([[signerId, attestation]]),
     });
   }
-  // An observed event can already carry every header while this validator has
-  // signed the current round. Preserve its finality fence without adding a
-  // duplicate scan transaction; callers merge this with that observed input.
-  if (runtimeTxs.length === 0 && entityInputs.length === 0 && finalityReplicaKeys.length === 0 && carriedScanTips.length === 0) return null;
+  // A signed round may already contain the vote. Still wait for the
+  // observed input's local WAL write before fetching the next range.
+  if (scannedReplicaKeys.length === 0 && carriedScanTips.length === 0) return null;
   return {
     input: { runtimeTxs, entityInputs },
     scannedReplicaKeys: scannedReplicaKeys.sort(),
-    finalityReplicaKeys: finalityReplicaKeys.sort(),
     carriedScanTips,
   };
 }
@@ -296,7 +271,7 @@ export function enqueueJHistoryRange(
   depositoryAddress?: string,
   headers: Array<{ jHeight: number; jBlockHash: string }> = [],
   chainId?: number,
-): JHistoryRangeReplicaKeys {
+): { scannedReplicaKeys: string[] } {
   // This is the final common boundary for both RPC and BrowserVM watchers.
   // Outer poll cancellation checks reduce wasted I/O, but only this guard can
   // prove that no authenticated empty range is queued after quiesce begins.
@@ -320,12 +295,9 @@ export function enqueueJHistoryRange(
     ? appendJHistoryRange(observedInput, built?.input ?? null)
     : built?.input ?? null;
   if (input) enqueueRuntimeInput(env, input);
-  if (!built) return { scannedReplicaKeys: [], finalityReplicaKeys: [] };
+  if (!built) return { scannedReplicaKeys: [] };
   // An enqueued page starts at or below the carried page and reaches further.
   dropCarriedJScanTips(env, built.scannedReplicaKeys);
   for (const { replicaKey, tx } of built.carriedScanTips) carryJScanTip(env, replicaKey, tx);
-  return {
-    scannedReplicaKeys: built.scannedReplicaKeys,
-    finalityReplicaKeys: built.finalityReplicaKeys,
-  };
+  return { scannedReplicaKeys: built.scannedReplicaKeys };
 }

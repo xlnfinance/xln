@@ -35,10 +35,7 @@ export {
   buildRegisteredTokenCursorTx,
   getWatcherStartBlock,
   isWatcherJHistoryRangeDurable,
-  rememberPendingWatcherJBlock,
-  resolveCommittedWatcherCursor,
   updateWatcherJurisdictionCursor,
-  type PendingWatcherJBlockMap,
   type PendingWatcherJHistoryRange,
 } from './observe/watcher-cursor';
 
