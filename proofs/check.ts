@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-const CLAIM_IDS = Array.from({ length: 10 }, (_, index) => `C${index + 1}`);
+const CLAIM_IDS = Array.from({ length: 11 }, (_, index) => `C${index + 1}`);
 const SHA_PATTERN = /^[0-9a-f]{40}$/;
 const EVIDENCE_STATUSES = new Set(['bounded', 'missing', 'planned']);
 const AUDIT_KINDS = new Set(['adversary', 'repro']);

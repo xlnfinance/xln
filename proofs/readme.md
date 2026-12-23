@@ -4,7 +4,7 @@ The matrix was re-verified at `b7e3ace82b1c296dff0f646d3bebb120a90a0637`.
 Every evidence report must record its own immutable SHA, tool versions, exact
 commands, and bounded scope. A result from a dirty worktree is not evidence:
 a re-run must come from `git archive` of the declared SHA or another clean
-checkout. The machine-readable C1–C10 status is `proofs/program.json`;
+checkout. The machine-readable C1–C11 status is `proofs/program.json`;
 `bun run check:proof-program` forbids a completion claim without existing
 evidence and two current audits.
 
@@ -41,6 +41,7 @@ evidence and two current audits.
 | C8 | Machine-checked TS↔Rust transition equivalence | The repository has parity digests and test vectors, but no dedicated report with SHA, commands, cardinality, an exact transition claim, and two audits | ❌ not proven as C8 |
 | C9 | Trace refinement: one input sequence → equal roots/events/effects/outbox after every transition, with auto-shrink | phase 2 (built on the task-1 generators) | waiting |
 | C10 | Crash-cutpoint: recovery after an artificial crash at every WAL→fsync→projection→outbox boundary ≡ bitwise-identical to the uninterrupted run | phase 2; extends `core/__tests__/storage/recovery/recovery-outbox-equivalence.test.ts` | waiting |
+| C11 | For one cross-chain order the atomic pair protects an honest user against any hub and an honest hub against any user, within the Lean model | `proofs/lean/report.md`: Lean 4 theorems `user_safe` and `hub_safe`, five refused designs as losing runs, a test that ties deadlines, ratio and theorem names to the code | ⚠️ proved in the model; model-to-code table is checked by hand, no independent audits |
 
 ## Completion gate
 
@@ -107,7 +108,7 @@ JS `<`), the `ryu_js` round trip and the JS_MAX_SAFE_INTEGER boundaries, `-0`,
   current/previous-board grace; a missing/corrupt cache is a loud refusal.
   Being fixed by a parallel task.
 - **Freeze**: no new formal directions are opened; the critical path is exact
-  RRS. The current tasks (TLA/foundry/Kani) are being completed.
+  RRS. The owner opened one on 2026-12-23: the Lean proof of the cross-chain pair (C11). The current tasks (TLA/foundry/Kani) are being completed.
 
 
 
