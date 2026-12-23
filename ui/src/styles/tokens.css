@@ -81,18 +81,18 @@
 
 :root[data-theme='dark'] {
 	color-scheme: dark;
-	--bg: #0d0d0e;
-	--surface: rgba(25, 25, 27, calc(1 - .32 * var(--xln-glass, 1)));
-	--surface-solid: #19191b;
-	--surface-2: rgba(33, 33, 36, calc(1 - .36 * var(--xln-glass, 1)));
-	--surface-3: rgba(44, 44, 47, calc(1 - .26 * var(--xln-glass, 1)));
+	--bg: #181818;
+	--surface: rgba(34, 34, 34, calc(1 - .32 * var(--xln-glass, 1)));
+	--surface-solid: #222222;
+	--surface-2: rgba(36, 36, 36, calc(1 - .36 * var(--xln-glass, 1)));
+	--surface-3: rgba(49, 49, 49, calc(1 - .26 * var(--xln-glass, 1)));
 	--line: rgba(235, 235, 238, 0.095);
 	--line-2: rgba(235, 235, 238, 0.17);
 	--glass-highlight: rgba(255, 255, 255, 0.14);
 	--glass-border: rgba(255, 255, 255, 0.13);
-	--ink: #f4f4f5;
-	--ink-2: #b6b6bb;
-	--ink-3: #98989e;
+	--ink: #f7f7f7;
+	--ink-2: #b1b1b1;
+	--ink-3: #999999;
 	--display: #fafafa;
 	--accent: #2ba876;
 	--accent-2: #4cc494;
@@ -128,7 +128,7 @@
 	--shadow-sheet:
 		inset 0 1px 0 var(--glass-highlight),
 		0 -18px 64px rgba(0, 0, 0, 0.62);
-	--fade: #0d0d0e;
+	--fade: #181818;
 }
 
 /* Optional indigo accent preset. */

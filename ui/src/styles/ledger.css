@@ -258,8 +258,9 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
   .ledger-app .test-money { gap: 4px 10px; margin-bottom: 10px; }
 }
 
-.ledger-app .settings-sections { margin-bottom: 20px; gap: 0 16px; }
-.ledger-app .settings-sections button { padding-inline: 0; font-size: 14px; min-height: 44px; }
+.ledger-app .settings-sections { margin-bottom: 24px; gap: 4px; }
+.ledger-app .settings-sections button { padding-inline: 12px; border-radius: 12px; font-size: 14px; min-height: 44px; }
+.ledger-app .settings-sections button[aria-selected=true], .ledger-app .settings-sections button.active { color: var(--display); background: var(--surface-3); box-shadow: none; }
 .ledger-app .appearance-options .setting { flex-wrap: wrap; gap: 10px; }
 .ledger-app .appearance-options .setting > .segc {
   max-width: 100%; flex-wrap: wrap; gap: 4px; overflow: visible;
