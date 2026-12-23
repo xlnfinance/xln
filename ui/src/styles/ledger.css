@@ -62,7 +62,7 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
 .ledger-assets dd { margin:0; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
 .ledger-assets footer { flex-wrap:wrap; gap:20px; }
 .ledger-note { color:var(--ledger-muted); font-size:14px; line-height:1.5; margin:15px 0; overflow-wrap:anywhere; }
-.ledger-journal { margin-top:36px; border-top:2px solid var(--ledger-ink); }
+.ledger-journal { margin-top:36px; border-top:1px solid var(--line); }
 .ledger-journal header { padding:22px 0; gap:15px; border-bottom:1px solid var(--ledger-line); }
 .ledger-filters { gap:3px; flex-wrap:wrap; }
 .ledger-filters button { border:0; border-bottom:2px solid transparent; padding:7px 12px; background:none; color:var(--ledger-muted); font-size:13px; }
@@ -89,8 +89,6 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
 .ledger-faucet summary { cursor:pointer; padding:7px 0; width:fit-content; }
 
 /* Both React entry points use the ledger. Honor selected themes and wallet skins. */
-:root[data-wallet-shell][data-theme='light'] { --ledger-paper: #f7f6f1; }
-:root[data-wallet-shell][data-theme='dark'] { --ledger-paper: #111214; }
 :root[data-wallet-shell] .app.ledger-app { display: block; background: var(--ledger-paper); }
 .ledger-app .ledger-mast { height: 64px; }
 .ledger-app .ledger-content { max-width: 1440px; padding: 0 clamp(20px, 4vw, 64px) 44px; }
@@ -120,8 +118,8 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
 .ledger-app .wallet-home .page-head { margin-bottom: 10px; }
 .ledger-app .entity-switch .avatar { display: none; }
 .ledger-app .entity-switch .n {
-  font: 400 clamp(38px, 4.4vw, 65px)/1.1 var(--ledger-serif);
-  letter-spacing: -.055em;
+  font: 600 clamp(24px, 2.6vw, 36px)/1.15 var(--font-ui);
+  letter-spacing: -.035em;
 }
 .ledger-app .page-head .pro-toggle button { background: none; color: var(--ink-2); border-radius: 0; box-shadow: none; }
 .ledger-app .pro-toggle button.active { color: var(--display); box-shadow: inset 0 -2px var(--display); }
@@ -136,21 +134,11 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
   position: relative;
   isolation: isolate;
   overflow: hidden;
-  border-radius: 3px;
-  background: #191a1b;
-  color: #faf9f5;
+  border: 0;
+  border-radius: 16px;
+  box-shadow: none;
+  background: var(--surface-solid);
   padding: clamp(22px, 2.4vw, 38px);
-  --ink: #faf9f5;
-  --ink-2: #d0d0cf;
-  --ink-3: #bababb;
-  --display: #faf9f5;
-  --line: #ffffff24;
-  --line-2: #ffffff4a;
-  --surface: #222326;
-  --surface-2: #292a2d;
-  --surface-3: #303134;
-  --room: #626368;
-  color-scheme: dark;
 }
 .ledger-app .panel-card .ledger-engraving {
   inset: -8% -15% 0 33%;
@@ -159,11 +147,11 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
 }
 .ledger-app .panel-token { color: var(--ink-2); }
 .ledger-app .wallet-asset-select { color: var(--ink-2); border: 0; background-color: transparent; box-shadow: none; }
-.ledger-app .wallet-asset-select option { background: #191a1b; }
+.ledger-app .wallet-asset-select option { background: var(--surface-solid); }
 .ledger-app .wallet-overview .panel-amount .display {
   font: 400 clamp(44px, 5.5vw, 85px)/1 var(--font-num, var(--ledger-serif));
   letter-spacing: -.055em;
-  color: inherit;
+  color: var(--display);
 }
 .ledger-app .panel-card .unified-capacity, .ledger-app .panel-card .sec-chip { padding: 0; }
 .ledger-app .panel-card .sec-chip { font-size: 12px; }
@@ -173,14 +161,30 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
   background: transparent;
   color: var(--ink);
   border: none;
-  border-radius: 3px;
+  border-radius: 10px;
   box-shadow: none;
   padding-inline: 12px;
   font-size: 14px;
 }
-.ledger-app .panel-card .wallet-actions .btn:hover { background: #ffffff16; }
-.ledger-app .panel-card .wallet-actions .primary { background: #f8f7f3; color: #171719; }
-.ledger-app .panel-card .wallet-actions .primary:hover { background: white; }
+.ledger-app .panel-card .wallet-actions .btn:hover { background: var(--line); }
+.ledger-app .panel-card .wallet-actions .primary { background: var(--accent-fill); color: var(--btn-ink); }
+.ledger-app .panel-card .wallet-actions .primary:hover { opacity: .88; }
+
+/* A saved skin owns the shortcuts. Monochrome owns their colors, never the skin editor preview. */
+:root[data-accent='mono'] .ledger-app .panel-card .xln-flow-grid {
+  --ink: inherit;
+  --paper: transparent;
+  --highlight: var(--display);
+}
+:root[data-accent='mono'] .ledger-app .xln-flow-grid[data-layout] > button {
+  border: 0;
+  border-radius: 10px;
+  font: 600 14px/1.35 var(--font-ui);
+}
+:root[data-accent='mono'] .ledger-app .xln-flow-grid[data-layout] > button:first-child { color: var(--bg); }
+:root[data-accent='mono'] .ledger-app .xln-flow-grid > button:enabled:hover { box-shadow: none; background: var(--surface-3); }
+:root[data-accent='mono'] .ledger-app .xln-flow-grid > button:first-child:enabled:hover { background: var(--ink-2); }
+.ledger-app .panel-card .xln-flow-grid + .actions .btn { border: 0; box-shadow: none; background: none; color: var(--ink-2); }
 .ledger-app .panel-foot { padding: 12px 0 0; }
 .ledger-app .foot-watchtower-pill { padding: 0; background: none; border: none; }
 .ledger-positions .rt > .token-icon { display: none; }
@@ -190,15 +194,16 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
   .ledger-app .wallet-home .wallet-actions > .btn { padding-inline: 8px; }
 }
 .ledger-positions .sect { margin: 0 0 8px; }
-.ledger-app .ledger-positions h3, .ledger-app .side-title {
-  font: 400 clamp(27px, 3vw, 44px)/1.1 var(--ledger-serif);
-  letter-spacing: -.055em;
+.ledger-app .ledger-positions h3, .ledger-app .ledger-journal h2, .ledger-app .side-title {
+  font: 600 clamp(20px, 1.7vw, 26px)/1.2 var(--font-ui);
+  letter-spacing: -.03em;
 }
 .ledger-app .ledger-journal { margin: 30px 0 40px; }
 .ledger-app .ledger-filters button { min-height: 38px; }
-.ledger-app .dash-aside { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 32px; }
-.ledger-app .side-title { font-size: 28px; }
+.ledger-app .dash-aside { align-items: start; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 32px; }
+.ledger-app .side-title { font-size: 18px; }
 .ledger-app .dash-aside .side-box, .ledger-app .dash-aside .resource { padding-inline: 0; }
+.ledger-app .wallet-connections { margin: 0; }
 .ledger-app .side-count { border: 0; background: none; }
 .ledger-app .recovery-coverage-body .btn { margin-top: 12px; }
 @media (max-width: 1000px) {
@@ -209,7 +214,7 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
   .ledger-app .jurisdiction-banner { font-size: 11px; gap: 6px; }
   .ledger-app .jurisdiction-banner .jurisdiction-heading { gap: 6px; }
   .ledger-app .jurisdiction-stack { font-size: 11px; }
-  .ledger-app .panel-foot { gap: 6px; }
+  .ledger-app .panel-foot { gap: 6px; padding-inline: 0; }
   .ledger-app .test-money .test-money-intro { flex: 0 1 auto; }
   .ledger-app .test-money .disclosure { min-width: 0; }
   .ledger-app .test-money .disclosure[open] { flex-basis: 100%; }

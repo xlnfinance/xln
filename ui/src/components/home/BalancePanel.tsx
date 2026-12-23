@@ -158,13 +158,14 @@ export function BalancePanel({
         ) : null}
         <button
           type="button"
+          aria-label={disputedCount ? undefined : backup?.label}
           className={`foot-watchtower-pill ${protectionTone}`}
           onClick={() => navigate('/sovereignty')}
         >
           <Icon name="shield" size={12} />
           {disputedCount > 0
             ? `${disputedCount} disputed`
-            : (backup?.label ?? 'Security')}
+            : backup?.state === 'none' ? 'Not backed up' : 'Security'}
         </button>
       </div>
     </section>

@@ -32,9 +32,9 @@ export const MATERIALS: Array<{ id: Material; title: string; hint: string }> = [
 ];
 
 export const ACCENTS: Array<{ id: Accent; title: string; hint: string; swatch: string }> = [
+	{ id: 'mono', title: 'Monochrome', hint: 'Black and white, including wallet actions.', swatch: '#0f1720' },
 	{ id: 'sage', title: 'Forest Emerald', hint: 'Deep green buttons and links.', swatch: '#0c5c3e' },
 	{ id: 'indigo', title: 'Indigo', hint: 'Buttons, links and the active tab in one calm indigo.', swatch: '#635bff' },
-	{ id: 'mono', title: 'Monochrome', hint: 'Black in light mode, white in dark mode.', swatch: '#0f1720' },
 	{ id: 'brass', title: 'Brass', hint: 'Muted reserve gold. Restrained metal accent.', swatch: '#c9a962' },
 	{ id: 'custom', title: 'Custom', hint: 'Any hex you like.', swatch: '' },
 ];
@@ -125,6 +125,7 @@ export function applyDesign(prefs: DesignPrefs): void {
 	if (prefs.accent === 'custom' && isHex(prefs.accentHex)) {
 		const hex = prefs.accentHex.toLowerCase();
 		root.style.setProperty('--accent', hex);
+		root.style.setProperty('--accent-fill', hex);
 		root.style.setProperty('--accent-2', mix(hex, 255, 0.25));
 		root.style.setProperty('--accent-dim', rgba(hex, 0.16));
 		root.style.setProperty('--credit', hex);
@@ -132,7 +133,7 @@ export function applyDesign(prefs: DesignPrefs): void {
 		const luma = 0.299 * parseInt(hex.slice(1, 3), 16) + 0.587 * parseInt(hex.slice(3, 5), 16) + 0.114 * parseInt(hex.slice(5, 7), 16);
 		root.style.setProperty('--btn-ink', luma > 160 ? '#0b0d12' : '#ffffff');
 	} else {
-		for (const name of ['--accent', '--accent-2', '--accent-dim', '--credit', '--btn-ink']) root.style.removeProperty(name);
+		for (const name of ['--accent', '--accent-fill', '--accent-2', '--accent-dim', '--credit', '--btn-ink']) root.style.removeProperty(name);
 	}
 }
 

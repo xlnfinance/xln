@@ -56,6 +56,44 @@ export function Appearance() {
       </div>
 
       <div className="setting">
+        <div>
+          <div className="t">Color scheme</div>
+          <div className="s">{ACCENTS.find(entry => entry.id === design.accent)?.hint}</div>
+        </div>
+        <span className="segc" role="group" aria-label="Color scheme">
+          {ACCENTS.map(entry => (
+            <button
+              key={entry.id}
+              type="button"
+              className={design.accent === entry.id ? 'active' : ''}
+              aria-pressed={design.accent === entry.id}
+              onClick={() => setDesign(entry.id === 'mono' ? { accent: 'mono', material: 'obsidian' } : { accent: entry.id })}
+              data-testid={`design-accent-${entry.id}`}
+              title={entry.title}
+            >
+              {entry.swatch ? <i className="sw" style={{ background: entry.swatch }} /> : null}
+              {entry.title}
+            </button>
+          ))}
+        </span>
+      </div>
+      {design.accent === 'custom' ? (
+        <div className="setting">
+          <div className="t">Custom accent</div>
+          <span className="field-row" style={{ gap: 8 }}>
+            <input
+              type="color"
+              value={design.accentHex}
+              onChange={event => setDesign({ accentHex: event.target.value })}
+              aria-label="Accent color"
+              data-testid="design-accent-hex"
+            />
+            <span className="mono muted">{design.accentHex}</span>
+          </span>
+        </div>
+      ) : null}
+
+      <div className="setting">
         <label className="xln-glass-slider">
           <span>Liquid Glass</span><span data-glass-level="" />
           <input type="range" min="0" max="100" aria-label="Liquid Glass" data-testid="design-glass" ref={bindGlass} />
@@ -95,7 +133,6 @@ export function Appearance() {
 
       <div className="sect">
         <h3 className="caps">Design</h3>
-        <span className="faint">presets · yours to change</span>
       </div>
       <div className="card design-sample" data-testid="design-sample">
         <div className="hero-label">Sample</div>
@@ -140,42 +177,6 @@ export function Appearance() {
           ))}
         </span>
       </div>
-      <div className="setting">
-        <div>
-          <div className="t">Accent</div>
-          <div className="s">{ACCENTS.find(entry => entry.id === design.accent)?.hint}</div>
-        </div>
-        <span className="segc">
-          {ACCENTS.map(entry => (
-            <button
-              key={entry.id}
-              type="button"
-              className={design.accent === entry.id ? 'active' : ''}
-              onClick={() => setDesign({ accent: entry.id })}
-              data-testid={`design-accent-${entry.id}`}
-              title={entry.title}
-            >
-              {entry.swatch ? <i className="sw" style={{ background: entry.swatch }} /> : null}
-              {entry.title}
-            </button>
-          ))}
-        </span>
-      </div>
-      {design.accent === 'custom' ? (
-        <div className="setting">
-          <div className="t">Custom accent</div>
-          <span className="field-row" style={{ gap: 8 }}>
-            <input
-              type="color"
-              value={design.accentHex}
-              onChange={event => setDesign({ accentHex: event.target.value })}
-              aria-label="Accent color"
-              data-testid="design-accent-hex"
-            />
-            <span className="mono muted">{design.accentHex}</span>
-          </span>
-        </div>
-      ) : null}
       <div className="setting">
         <div>
           <div className="t">Numbers</div>

@@ -51,3 +51,41 @@ test('Liquid Glass persists between screens and respects reduced transparency', 
   await expect(slider).toBeEnabled();
   await expect(slider).toHaveValue('50');
 });
+
+test('Monochrome unifies a saved skin and keeps its shortcuts', { tag: '@functional' }, async ({ page }) => {
+  const skin = JSON.stringify({
+    version: 1, name: 'Iris', layout: 'tiles', accent: 'iris',
+    actions: ['swap', 'move', 'lend', 'pay', 'receive', 'manage'],
+  });
+  await page.goto('/');
+  await page.evaluate(value => {
+    localStorage.setItem('xln-wallet-skin', value);
+    localStorage.setItem('xln-ui-design', JSON.stringify({ accent: 'brass' }));
+  }, skin);
+  await page.reload();
+  await page.getByTestId('gate-learn').click();
+  const actions = page.getByRole('group', { name: 'Wallet actions' }).getByRole('button');
+  await expect(actions.first()).toHaveAccessibleName('Swap', { timeout: 30_000 });
+  const home = page.locator('[data-testid="nav-home"]:visible');
+  for (const mode of ['Dark', 'Light']) {
+    await page.locator('[data-testid="nav-settings"]:visible').click();
+    await page.getByTestId('settings-appearance-tab').click();
+    await page.getByRole('button', { name: mode, exact: true }).click();
+    const mono = page.getByTestId('design-accent-mono');
+    if (mode === 'Dark') {
+      await expect(page.getByTestId('design-accent-brass')).toHaveAttribute('aria-pressed', 'true');
+      await mono.click();
+      await page.reload();
+      await page.getByTestId('settings-appearance-tab').click();
+    }
+    await expect(mono).toHaveAttribute('aria-pressed', 'true');
+    await home.click();
+    await expect(actions.first()).toHaveAccessibleName('Swap');
+    await expect(actions.nth(1)).toHaveCSS('border-top-width', '0px');
+    await expect(actions.nth(1)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    const display = await page.getByTestId('home-total').evaluate(el => getComputedStyle(el).color);
+    await expect(actions.first()).toHaveCSS('background-color', display);
+    expect(await page.evaluate(() => localStorage.getItem('xln-wallet-skin'))).toBe(skin);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(() => innerWidth));
+  }
+});

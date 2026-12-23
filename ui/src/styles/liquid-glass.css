@@ -20,7 +20,6 @@
 /* Primary Liquid Glass Panes */
 .gate-sheet,
 .rail,
-.tabbar,
 .panel.wallet-overview,
 .card,
 .inspector-card,
@@ -345,27 +344,7 @@
 	}
 }
 
-/* iOS 26 Floating Mobile Capsule Tab Bar */
 @media (max-width: 840px) {
-	.tabbar {
-		inset: auto 12px calc(env(safe-area-inset-bottom, 0px) + 10px) 12px;
-		height: 64px;
-		padding: 6px 8px;
-		border-radius: var(--radius-pill);
-		border: 1px solid var(--glass-border, var(--line-2));
-		background: var(--glass-card);
-		box-shadow: var(--shadow-lift);
-	}
-
-	.tabbar-item {
-		border-radius: var(--radius-pill);
-	}
-
-	.tabbar-item.active {
-		background: var(--accent-dim);
-		color: var(--accent);
-	}
-
 	.screen {
 		padding: 20px 16px 104px;
 	}
