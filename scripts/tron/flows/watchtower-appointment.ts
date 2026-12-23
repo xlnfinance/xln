@@ -121,6 +121,8 @@ const remedyOf = (input: AppointmentInput): TowerCounterDisputeRemedy => ({
   lastResortWindowSeconds: LAST_RESORT_WINDOW_SECONDS,
   appointmentSequence: APPOINTMENT_SEQUENCE,
   ownerAuthorizationHanko: input.ownerAuthorizationHanko,
+  // The drill closes a balance-only proof with no conditional payments.
+  paymentSecrets: [],
   latestProof: {
     counterentity: input.parties.counterparty.entityId,
     finalNonce: FINAL_NONCE,
