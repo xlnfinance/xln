@@ -207,7 +207,7 @@ const requirements: CoverageRequirement[] = [
   {
     area: 'cross-j',
     file: 'core/__tests__/cross-j/swap/lifecycle/cross-jurisdiction-expiry.test.ts',
-    patterns: ['only an explicit cancel closes an unfilled pair at the source claim boundary'],
+    patterns: ['only an explicit cancel closes an unfilled pair, however old the order is'],
   },
   {
     area: 'cross-j',
