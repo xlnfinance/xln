@@ -4,12 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import { createBook, applyCommand, getBookOrder } from '../../../books/swap/core';
 import { commitBookOverlay } from '../../../books/swap/book-overlay';
 
-import {
-  getStaticSwapTokenDimensions,
-  ORDERBOOK_PRICE_SCALE,
-  quoteAmountAtPrice,
-  SWAP_LOT_SCALE,
-} from '../../../books/swap/types';
+import { getStaticSwapTokenDimensions, quoteAmountAtPrice, SWAP_LOT_SCALE } from '../../../books/swap/types';
 
 import { processOrderbookCancels, processOrderbookSwaps } from '../../../entity/tx/handlers/account/index';
 
@@ -31,14 +26,8 @@ import {
 const ALICE_ACCOUNT = `0x${'a1'.repeat(32)}`;
 const CROSSED_ACCOUNT = `0x${'a2'.repeat(32)}`;
 const FIXTURE_PEER = `0x${'a3'.repeat(32)}`;
-const LOCAL_TAKER_ACCOUNT = `0x${'a4'.repeat(32)}`;
 const MAKER_ACCOUNT = `0x${'a5'.repeat(32)}`;
-const MAKER_COMMITTED_ACCOUNT = `0x${'a6'.repeat(32)}`;
-const MAKER_PENDING_ACCOUNT = `0x${'a7'.repeat(32)}`;
-const REMOTE_MAKER_ACCOUNT = `0x${'a8'.repeat(32)}`;
 const TAKER_ACCOUNT = `0x${'a9'.repeat(32)}`;
-const TAKER_ONE_ACCOUNT = `0x${'aa'.repeat(32)}`;
-const TAKER_TWO_ACCOUNT = `0x${'ab'.repeat(32)}`;
 const HUB_ENTITY = `0x${'ac'.repeat(32)}`;
 const MAKER_ENTITY = `0x${'ad'.repeat(32)}`;
 const TAKER_ENTITY = `0x${'ae'.repeat(32)}`;
@@ -122,24 +111,6 @@ function makeAccountMachine(input: SwapOffer | readonly SwapOffer[]): AccountRep
 }
 
 /** See part 1: projection-only fixtures still use the canonical AccountReplica shape. */
-function makeAccountIndex(offerIds: readonly string[]): AccountReplica {
-  return makeAccountMachine(
-    offerIds.map(offerId => ({
-      offerId,
-      makerIsLeft: false,
-      fromEntity: HUB_ENTITY,
-      toEntity: FIXTURE_PEER,
-      accountId: FIXTURE_PEER,
-      createdHeight: 0,
-      giveTokenId: 1,
-      giveAmount: SWAP_LOT_SCALE,
-      wantTokenId: 2,
-      wantAmount: SWAP_LOT_SCALE,
-      timeInForce: 0,
-      priceTicks: ORDERBOOK_PRICE_SCALE,
-    })),
-  );
-}
 
 describe('orderbook matching execution mapping', () => {
   test('validates a remote cross-j book order from admitted route without refreshing it', () => {

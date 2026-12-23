@@ -3,12 +3,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { createBook, applyCommand, getBookOrder } from '../../../books/swap/core';
 
-import {
-  getStaticSwapTokenDimensions,
-  getSwapPairDimensions,
-  ORDERBOOK_PRICE_SCALE,
-  SWAP_LOT_SCALE,
-} from '../../../books/swap/types';
+import { getStaticSwapTokenDimensions, getSwapPairDimensions, SWAP_LOT_SCALE } from '../../../books/swap/types';
 
 import { processOrderbookSwaps } from '../../../entity/tx/handlers/account/index';
 
@@ -120,24 +115,6 @@ function makeAccountMachine(input: SwapOffer | readonly SwapOffer[]): AccountRep
  * Keeping the fixture structurally valid prevents projection tests from teaching readers
  * the old, impossible shape where EntityState.accounts contained partial AccountState data.
  */
-function makeAccountIndex(offerIds: readonly string[]): AccountReplica {
-  return makeAccountMachine(
-    offerIds.map(offerId => ({
-      offerId,
-      makerIsLeft: false,
-      fromEntity: HUB_ENTITY,
-      toEntity: FIXTURE_PEER,
-      accountId: FIXTURE_PEER,
-      createdHeight: 0,
-      giveTokenId: 1,
-      giveAmount: SWAP_LOT_SCALE,
-      wantTokenId: 2,
-      wantAmount: SWAP_LOT_SCALE,
-      timeInForce: 0,
-      priceTicks: ORDERBOOK_PRICE_SCALE,
-    })),
-  );
-}
 
 describe('orderbook matching execution mapping', () => {
   test('fails fast when matcher receives a raw unadmitted offer', () => {

@@ -18,10 +18,6 @@ const {
   entityId,
   mutateNestedCommand,
 } = createEntityProposalFixture('entity-proposal-preauthentication');
-const singleSignerQuorum = createEntityProposalFixture(
-  'entity-proposal-preauthentication:single-signer-quorum',
-  1n,
-);
 const fourSignerQuorum = createEntityProposalFixture(
   'entity-proposal-preauthentication:active-duplicate',
   4n,
