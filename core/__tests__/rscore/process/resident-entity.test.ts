@@ -133,7 +133,6 @@ describe.skipIf(!existsSync(BINARY))('resident Rust Entity process', () => {
         referenceTokenId: 1,
         usdQuoteAuthorityEntityId: counterparty,
         minTradeSize: 0n,
-        supportedPairs: ['1/2'],
       });
       replaceOrderbookPair(ext, '1/2', book);
       ext.pairDimensions.set('1/2', {

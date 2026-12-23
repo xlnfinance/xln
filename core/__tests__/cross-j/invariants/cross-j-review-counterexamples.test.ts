@@ -473,7 +473,6 @@ test('a book admits an order once', async () => {
     minTradeSize: 0n,
     spreadDistribution: { makerBps: 0, takerBps: 10000, hubBps: 0, makerReferrerBps: 0, takerReferrerBps: 0 },
     referenceTokenId: 1,
-    supportedPairs: [],
   });
   const { pairId, makerId, side, priceTicks } = buildCrossMarketOfferFromBookOrder(
     state, swapKey(route.source.entityId, route.orderId),

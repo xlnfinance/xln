@@ -678,7 +678,6 @@ type EntityTxPayload =
         referenceTokenId: number;
         usdQuoteAuthorityEntityId: string;
         minTradeSize: bigint;
-        supportedPairs: string[];
       };
     }
   | {

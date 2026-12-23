@@ -1342,7 +1342,7 @@
     },
     {
       "after": {
-        "root": "0xbeebeba1b0e27933194faf2505b255b41b7a75ef0c3ab0ba4fd6e5176048e47c",
+        "root": "0x373089ad528d0fb2dbfb4532677444b58301f149aada6072d5d34d6e1ecf9aa8",
         "sections": [
           {
             "digest": "0xb7c43769a6461ee6a2fdc4a61474aa1232f5e46fdad0dd33e654690a856b4dbd",
@@ -1381,7 +1381,7 @@
             "field": "nonces"
           },
           {
-            "digest": "0x4b1f982dc6cd67455776d720e97e273ff0fe6ca8d91fd6cba04a72f8d6b899bd",
+            "digest": "0xe2c6743e3be2806cfa99ceb43dca88bbc6bb49975e25a71296270b1a091fd7bb",
             "field": "orderbookExt"
           },
           {
@@ -1523,9 +1523,6 @@
             "takerBps": 10000,
             "takerReferrerBps": 0
           },
-          "supportedPairs": [
-            "1/2"
-          ],
           "usdQuoteAuthorityEntityId": "0x2222222222222222222222222222222222222222222222222222222222222222"
         },
         "type": "initOrderbookExt"

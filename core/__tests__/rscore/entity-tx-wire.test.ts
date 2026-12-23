@@ -58,7 +58,7 @@ const CASES = [
   { type: 'entityRegistryTransfer', data: { to: SIGNER, tokenId: 1n, amount: 2n } },
   { type: 'extendCredit', data: { counterpartyEntityId: B, tokenId: 1, amount: 5n } },
   { type: 'htlcPayment', data: { targetEntityId: B, tokenId: 1, amount: 5n, maxSenderDebit: 6n, route: [A, B], description: 'htlc', deliveryMode: 'instant', startedAtMs: 100, hashlock: H } },
-  { type: 'initOrderbookExt', data: { name: 'book', spreadDistribution: { makerBps: 1, takerBps: 2, hubBps: 3, makerReferrerBps: 4, takerReferrerBps: 5 }, referenceTokenId: 1, usdQuoteAuthorityEntityId: A, minTradeSize: 1n, supportedPairs: ['1/2'] } },
+  { type: 'initOrderbookExt', data: { name: 'book', spreadDistribution: { makerBps: 1, takerBps: 2, hubBps: 3, makerReferrerBps: 4, takerReferrerBps: 5 }, referenceTokenId: 1, usdQuoteAuthorityEntityId: A, minTradeSize: 1n } },
   { type: 'j_abort_sent_batch', data: { reason: 'abort', requeueToCurrent: true } },
   { type: 'j_anchor', data: {
     from: 'owner', jurisdictionRef: 'j1', baseHeight: 10, anchorHeight: 20, anchorBlockHash: H, stateRoot: H2,

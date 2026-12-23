@@ -34,8 +34,7 @@ import { createGossipLayer } from '../../node/network/p2p/gossip';
 import { getBookOrders } from '../../books/swap/core';
 import { getStaticSwapTokenDimensions } from '../../books/swap';
 
-type MarketHub = { name: string; id: string; signer: string; role: string; pairs: string[] };
-type MarketTrader = { name: string; id: string; signer: string; role: string };
+type MarketEntity = { name: string; id: string; signer: string; role: string };
 
 // Lazy-loaded runtime functions
 let _process: ((env: RuntimeReplica, inputs?: EntityInput[], delay?: number, single?: boolean) => Promise<RuntimeReplica>) | null = null;
@@ -81,7 +80,7 @@ const accountNetPosition = (
 
 const assertBookShape = (
   env: RuntimeReplica,
-  hub: MarketHub,
+  hub: MarketEntity,
   pairId: string,
   expectedBids: number,
   expectedAsks: number,
@@ -167,13 +166,13 @@ export async function swapMarket(env: RuntimeReplica): Promise<void> {
   // ============================================================================
   console.log('📦 Creating 10 market participants (3 hubs + 7 traders)...');
 
-  const hubs: MarketHub[] = [
-    { name: 'H1', id: '', signer: '1', role: 'hub', pairs: [WETH_USDC_PAIR] },
-    { name: 'H2', id: '', signer: '2', role: 'hub', pairs: [USDT_USDC_PAIR] },
-    { name: 'H3', id: '', signer: '3', role: 'hub', pairs: [WETH_USDT_PAIR] },
+  const hubs: MarketEntity[] = [
+    { name: 'H1', id: '', signer: '1', role: 'hub' },
+    { name: 'H2', id: '', signer: '2', role: 'hub' },
+    { name: 'H3', id: '', signer: '3', role: 'hub' },
   ];
 
-  const traders: MarketTrader[] = [
+  const traders: MarketEntity[] = [
     { name: 'Alice', id: '', signer: '4', role: 'maker' },
     { name: 'Bob', id: '', signer: '5', role: 'maker' },
     { name: 'Carol', id: '', signer: '6', role: 'taker' },
@@ -263,7 +262,6 @@ export async function swapMarket(env: RuntimeReplica): Promise<void> {
         referenceTokenId: USDC,
         usdQuoteAuthorityEntityId: eve.id,
         minTradeSize: 0n,
-        supportedPairs: hub.pairs,
       },
     }],
   })));
@@ -919,7 +917,6 @@ export async function swapMarketStress(env: RuntimeReplica): Promise<void> {
         referenceTokenId: USDC,
         usdQuoteAuthorityEntityId: requireDefined(traders[0], 'stress quote authority').id,
         minTradeSize: 0n,
-        supportedPairs: [WETH_USDC_PAIR], // WETH/USDC only for simplicity
       },
     }],
   }]);

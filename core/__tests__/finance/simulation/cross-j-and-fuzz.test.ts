@@ -218,7 +218,6 @@ describe('cross-jurisdiction BrowserVM economy & seeded financial fuzz', () => {
                 referenceTokenId: USDC,
                 usdQuoteAuthorityEntityId: hub.id,
                 minTradeSize: 0n,
-                supportedPairs: ['1/2'],
               },
             },
           ]);
@@ -440,7 +439,6 @@ describe('cross-jurisdiction BrowserVM economy & seeded financial fuzz', () => {
               referenceTokenId: USDC,
               usdQuoteAuthorityEntityId: hub.id,
               minTradeSize: 0n,
-              supportedPairs: ['1/2', '1/3', '2/3'],
             },
           },
         ]);

@@ -3,7 +3,7 @@ import { ethers } from 'ethers';
 import { defaultAccountDisputeConfig } from '../../../account/config/dispute-config';
 import { getSignerPrivateKey, registerSignerKey } from '../../../account/crypto';
 import { deriveSwapNetAuthorization } from '../../../account/swap/swap-net-authorization';
-import { deriveDelta, getSwapPairOrientation, isLeftEntity } from '../../../account/utils';
+import { deriveDelta, isLeftEntity } from '../../../account/utils';
 import { DEFAULT_SPREAD_DISTRIBUTION } from '../../../books/swap';
 import { entityTreasuryAddress } from '../../../entity/factory';
 import { prepareSignedBatch } from '../../../hanko/batch';
@@ -145,7 +145,6 @@ test('Founders sell Foundation #1 C and D through a hub and the buyer pays the r
         referenceTokenId: quote.tokenId,
         usdQuoteAuthorityEntityId: hub.id,
         minTradeSize: 0n,
-        supportedPairs: shares.map(({ token }) => getSwapPairOrientation(quote.tokenId, token.tokenId).pairId),
       },
     });
     for (const actor of [seller, buyer]) {

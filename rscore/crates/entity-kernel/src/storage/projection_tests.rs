@@ -78,7 +78,6 @@ fn orderbook_metadata() -> OrderbookConsensusMetadata {
             reference_token_id: 1,
             usd_quote_authority_entity_id: ENTITY.to_string(),
             min_trade_size: BigInt::from(0),
-            supported_pairs: Vec::new(),
         },
         referrals: BTreeMap::from([(
             PEER.to_string(),

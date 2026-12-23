@@ -1276,7 +1276,6 @@ test('runtime adapter view frame defaults to the live entity with real relations
           spreadDistribution: DEFAULT_SPREAD_DISTRIBUTION,
           referenceTokenId: 1,
           minTradeSize: 0n,
-          supportedPairs: [],
         },
       },
       profile: { ...primary.state.profile, name: 'Empty Hub', isHub: true },
@@ -1319,7 +1318,6 @@ test('runtime adapter historical batch without entityId defaults to live entity 
           spreadDistribution: DEFAULT_SPREAD_DISTRIBUTION,
           referenceTokenId: 1,
           minTradeSize: 0n,
-          supportedPairs: [],
         },
       },
       profile: { ...primary.state.profile, name: 'Empty Hub', isHub: true },
@@ -2559,7 +2557,6 @@ test('runtime adapter view-frame excludes unbounded core internals from remote s
     status: 'idle',
   } as any;
   replica.state.orderbookExt = makeOrderbookExt(new Map());
-  replica.state.orderbookExt.hubProfile.supportedPairs = Array.from({ length: 5_000 }, (_, index) => `1/${index + 2}`);
   replica.state.orderbookExt.referrals = new Map(
     Array.from({ length: 50_000 }, (_, index) => {
       const id = `0x${(index + 1).toString(16).padStart(64, '0')}`;
@@ -2580,7 +2577,6 @@ test('runtime adapter view-frame excludes unbounded core internals from remote s
             }>;
           };
         };
-        orderbookHubProfile?: { supportedPairs: string[] };
         orderbookReferrals?: Map<string, unknown>;
       };
     } | null;
@@ -2595,7 +2591,6 @@ test('runtime adapter view-frame excludes unbounded core internals from remote s
 
   expect(encoded.byteLength).toBeLessThan(1_048_576);
   expect(core?.nonces.size ?? 0).toBeLessThanOrEqual(100);
-  expect(core?.orderbookHubProfile?.supportedPairs.length ?? 0).toBeLessThanOrEqual(50);
   expect(core?.orderbookReferrals?.size ?? 0).toBeLessThanOrEqual(20);
   expect(core?.crontabState).toBeUndefined();
   expect(core?.jBatchState?.batch?.settlements?.length ?? 0).toBeLessThanOrEqual(50);

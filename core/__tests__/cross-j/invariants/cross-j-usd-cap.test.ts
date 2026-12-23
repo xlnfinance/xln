@@ -57,7 +57,6 @@ const riskState = (withPrice = true): EntityState => ({
       referenceTokenId: 1,
       usdQuoteAuthorityEntityId: 'market-maker',
       minTradeSize: 0n,
-      supportedPairs: ['1/2'],
     },
   },
 } as EntityState);

@@ -271,7 +271,7 @@ const buildWork = (hub: FixtureRuntime, user: FixtureRuntime, targetUser: string
         for (const replica of hub.env.state.jReplicas.values()) replica.tokenRegistry = BOOK_TOKENS;
         return sourceHub({ type: 'initOrderbookExt', data: {
         name: 'source', spreadDistribution: { makerBps: 0, takerBps: 10_000, hubBps: 0, makerReferrerBps: 0, takerReferrerBps: 0 },
-        referenceTokenId: 1, usdQuoteAuthorityEntityId: hub.sourceEntityId, minTradeSize: 1n, supportedPairs: ['1/2'],
+        referenceTokenId: 1, usdQuoteAuthorityEntityId: hub.sourceEntityId, minTradeSize: 1n,
       } });
       case 'userOffer': return fromUser([{ entityId: sourceUser, signerId: userSigner, entityTxs: [
         { type: 'extendCredit', data: { counterpartyEntityId: hub.sourceEntityId, tokenId: 2, amount: 10n ** 18n } },

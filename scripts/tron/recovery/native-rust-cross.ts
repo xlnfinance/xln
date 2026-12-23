@@ -108,7 +108,7 @@ try {
     { type: 'setHubConfig', data: { matchingStrategy: 'amount', policyVersion: 1, routingFeePPM: 0, baseFee: 0n,
       swapTakerFeeBps: 0, rebalanceLiquidityFeeBps: 0n, rebalanceTimeoutMs: 60000 } },
     { type: 'initOrderbookExt', data: { name: hub.network, spreadDistribution: DEFAULT_SPREAD_DISTRIBUTION,
-      referenceTokenId: 1, usdQuoteAuthorityEntityId: hub.entityId, minTradeSize: 10n ** 18n, supportedPairs: ['1/2'] } },
+      referenceTokenId: 1, usdQuoteAuthorityEntityId: hub.entityId, minTradeSize: 10n ** 18n } },
   ] }]);
   runtime.startRuntimeLoop(env);
   await wallet.connect({ mode: 'embedded', runtimeId: userRuntimeId });

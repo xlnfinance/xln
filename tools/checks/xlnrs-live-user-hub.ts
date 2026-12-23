@@ -299,7 +299,7 @@ async function exercise(user: ReturnType<typeof node>, hub: ReturnType<typeof no
       { type: 'setHubConfig', data: { matchingStrategy: 'amount', policyVersion: 1, routingFeePPM: 0, baseFee: 0n,
         swapTakerFeeBps: 0, rebalanceLiquidityFeeBps: 0n, rebalanceTimeoutMs: 60_000 } },
       { type: 'initOrderbookExt', data: { name: 'Local', spreadDistribution: DEFAULT_SPREAD_DISTRIBUTION,
-        referenceTokenId: 1, usdQuoteAuthorityEntityId: hub.entityId, minTradeSize: 10n ** 18n, supportedPairs: ['1/2'] } });
+        referenceTokenId: 1, usdQuoteAuthorityEntityId: hub.entityId, minTradeSize: 10n ** 18n } });
     await wait('hub configuration', async () => (await hub.info()).hubEntities[0]!.hubConfigured);
     await user.send('open', { type: 'openAccount', data: {
       targetEntityId: hub.entityId, tokenId: 1, creditAmount: credit, disputeConfig,

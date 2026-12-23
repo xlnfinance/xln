@@ -102,9 +102,9 @@ const reserveToCollateral = async (
   assertBilateralSync(ctx.env, funder.id, peer.id, token.tokenId, `${NAME}:r2c:${token.symbol}`);
 };
 
-/** The hub role is taken on the running system: rebalance config, then an order book for the new pair. */
+/** The hub role is taken on the running system: rebalance config, then an order book that names no pair. */
 const becomeHub = async (ctx: LiveRegistrationContext): Promise<void> => {
-  const { t18, t6 } = ctx.tokens;
+  const { t6 } = ctx.tokens;
   await submit(ctx, ctx.hub, [
     {
       type: 'setHubConfig',
@@ -126,7 +126,6 @@ const becomeHub = async (ctx: LiveRegistrationContext): Promise<void> => {
         referenceTokenId: t6.tokenId,
         usdQuoteAuthorityEntityId: ctx.hub.id,
         minTradeSize: 0n,
-        supportedPairs: [`${t18.tokenId}/${t6.tokenId}`],
       },
     },
   ]);

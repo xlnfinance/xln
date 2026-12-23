@@ -30,7 +30,6 @@ test('cross-j quoted price uses cross admission, never same-j cancellation', () 
     minTradeSize: 0n,
     spreadDistribution: { makerBps: 0, takerBps: 10000, hubBps: 0, makerReferrerBps: 0, takerReferrerBps: 0 },
     referenceTokenId: 1,
-    supportedPairs: [],
   });
   for (const [index, route] of [fixture.baselineRoute, fixture.route].entries()) {
     state.crossJurisdictionSwaps!.set(route.orderId, route);
@@ -85,7 +84,6 @@ test('a cross offer with 0 executable lots is cancelled through pull clearing, n
     minTradeSize: 0n,
     spreadDistribution: { makerBps: 0, takerBps: 10000, hubBps: 0, makerReferrerBps: 0, takerReferrerBps: 0 },
     referenceTokenId: 1,
-    supportedPairs: [],
   });
   state.crossJurisdictionSwaps!.set(route.orderId, route);
   const offer = markWorkingOrderbookOffer({

@@ -51,7 +51,6 @@ const match = (
     minTradeSize,
     referenceTokenId: 1,
     usdQuoteAuthorityEntityId: hub,
-    supportedPairs: ['1/2', '2/3'],
     spreadDistribution: { makerBps: 0, takerBps: 10000, hubBps: 0, makerReferrerBps: 0, takerReferrerBps: 0 },
   });
   hubState.orderbookExt = ext;

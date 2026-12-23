@@ -120,7 +120,7 @@ const setup = (
         symbol: 'USDC', name: 'USD Coin', decimals: 6,
       }];
       state.orderbookExt = createOrderbookExtState({
-        entityId: self.id, name: 'source hub', minTradeSize: 0n, referenceTokenId: 1, supportedPairs: [],
+        entityId: self.id, name: 'source hub', minTradeSize: 0n, referenceTokenId: 1,
         spreadDistribution: { makerBps: 0, takerBps: 10_000, hubBps: 0, makerReferrerBps: 0, takerReferrerBps: 0 },
       });
     }

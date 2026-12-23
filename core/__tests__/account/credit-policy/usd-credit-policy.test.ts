@@ -202,7 +202,6 @@ const makeEntityState = (
       referenceTokenId: 1,
       usdQuoteAuthorityEntityId: entityId,
       minTradeSize: 0n,
-      supportedPairs: ['1/2'],
     });
     if (options.wethAskLevels && options.wethAskLevels.length > 0) {
       let book = createBook({ bucketWidthTicks: 10_000n, maxOrders: 64, stpPolicy: 0 });

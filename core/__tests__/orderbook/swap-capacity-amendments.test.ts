@@ -27,7 +27,6 @@ test.each(vector.cases)('TS/Rust capacity amendment: $name', async row => {
     minTradeSize: 0n,
     referenceTokenId: 1,
     usdQuoteAuthorityEntityId: hub,
-    supportedPairs: ['1/2'],
     spreadDistribution: { makerBps: 0, takerBps: 10000, hubBps: 0, makerReferrerBps: 0, takerReferrerBps: 0 },
   });
   const rows = [

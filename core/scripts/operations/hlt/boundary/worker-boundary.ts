@@ -282,7 +282,6 @@ export const decodeHubMinTradeSize = (value: unknown): bigint => {
       'referenceTokenId',
       'usdQuoteAuthorityEntityId',
       'minTradeSize',
-      'supportedPairs',
     ],
     [],
     'PRODUCTION_SWAP_LOAD_HUB_PROFILE_FIELDS_INVALID',
@@ -291,12 +290,6 @@ export const decodeHubMinTradeSize = (value: unknown): bigint => {
   requireText(profile['name'], 'PRODUCTION_SWAP_LOAD_HUB_PROFILE_NAME_INVALID');
   requireText(profile['usdQuoteAuthorityEntityId'], 'PRODUCTION_SWAP_LOAD_HUB_PROFILE_AUTHORITY_INVALID');
   requireBoundaryInteger(profile['referenceTokenId'], 'PRODUCTION_SWAP_LOAD_HUB_PROFILE_TOKEN_INVALID');
-  if (
-    !Array.isArray(profile['supportedPairs']) ||
-    profile['supportedPairs'].some(pair => typeof pair !== 'string' || !pair)
-  ) {
-    throw new Error('PRODUCTION_SWAP_LOAD_HUB_PROFILE_PAIRS_INVALID');
-  }
   const spread = requireBoundaryRecord(
     profile['spreadDistribution'],
     'PRODUCTION_SWAP_LOAD_HUB_PROFILE_SPREAD_INVALID',

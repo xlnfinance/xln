@@ -259,6 +259,8 @@ fn assert_trader_without_book(trader: &str, txs: &[&AccountTx]) {
     assert!(applied.outputs.is_empty());
 }
 
+/// The Hub profile names no pairs. Any two tokens both Accounts hold trade,
+/// and both engines reach the same Entity state.
 #[test]
 fn same_j_offer_match_and_committed_resolve_lifecycle() {
     let ask = offer_tx("maker-ask", true);

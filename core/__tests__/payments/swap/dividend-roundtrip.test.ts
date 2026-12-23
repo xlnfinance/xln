@@ -6,7 +6,7 @@ import type { EntityTx } from '../../../types/entity-tx';
 import { getSignerPrivateKey } from '../../../account/crypto';
 import { defaultAccountDisputeConfig } from '../../../account/config/dispute-config';
 import { deriveSwapNetAuthorization } from '../../../account/swap/swap-net-authorization';
-import { deriveDelta, getSwapPairOrientation, isLeftEntity } from '../../../account/utils';
+import { deriveDelta, isLeftEntity } from '../../../account/utils';
 import { DEFAULT_SPREAD_DISTRIBUTION } from '../../../books/swap';
 
 test('a company sells treasury Dividend shares through a hub and repurchases them for USDC', async () => {
@@ -49,7 +49,6 @@ test('a company sells treasury Dividend shares through a hub and repurchases the
     await send(hub, { type: 'initOrderbookExt', data: {
       name: 'Hub', spreadDistribution: DEFAULT_SPREAD_DISTRIBUTION,
       referenceTokenId: usdc.tokenId, usdQuoteAuthorityEntityId: hub.id, minTradeSize: 0n,
-      supportedPairs: [getSwapPairOrientation(usdc.tokenId, dividend.tokenId).pairId],
     } });
     // Each seller posts its own inventory. Only the receiving leg may draw on the hub.
     const deposits = [

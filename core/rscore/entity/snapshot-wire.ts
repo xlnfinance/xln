@@ -124,7 +124,6 @@ const metadataWire = (state: EntityState): RscoreWireValue[] | null => {
     profile.referenceTokenId,
     bytes32(profile.usdQuoteAuthorityEntityId, 'RSCORE_ENTITY_USD_AUTHORITY'),
     profile.minTradeSize.toString(),
-    [...profile.supportedPairs],
   ], [...ext.referrals.entries()]
     .sort(([left], [right]) => compareStableText(left, right))
     .map(([key, referral]) => [
