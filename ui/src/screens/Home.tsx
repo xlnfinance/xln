@@ -4,7 +4,7 @@ import { TokenRow } from '../components/home/Balances';
 import { WalletScale } from '../components/home/WalletScale';
 import { BalanceDetails } from '../components/home/BalanceDetails';
 import { BalancePanel } from '../components/home/BalancePanel';
-import { HomeAside } from '../components/home/HomeAside';
+import { ConnectedAccounts, HomeAside } from '../components/home/HomeAside';
 import { TestMoney } from '../components/home/TestMoney';
 import { CreditLimitNotice } from '../components/home/CreditLimitNotice';
 import { OpenAccountSheet } from '../components/home/OpenAccountSheet';
@@ -81,7 +81,6 @@ export function Home() {
           {wallet.entityId}
         </span>
       </header>
-      {testMoney && <TestMoney key={`funding-${wallet.entityId}`} wallet={wallet} />}
       <div className="ledger-money-grid">
         <BalancePanel
           wallet={wallet}
@@ -105,44 +104,48 @@ export function Home() {
             </select>
           }
         />
-        <section className="ledger-positions" aria-label="Assets">
-          <div className="sect">
-            <h3>Assets</h3>
-            <button type="button" className="more" onClick={() => navigate('/assets')}>Open assets</button>
-          </div>
-          {totals.map((total, index) => (
-            <TokenRow
-              key={total.tokenId}
-              lending={lending.get(total.tokenId) ?? 0n}
-              total={total}
-              wallet={wallet}
-              first={index === 0}
-              open={expanded.get(total.tokenId) ?? proMode}
-              onToggle={() =>
-                setExpanded(previous =>
-                  new Map(previous).set(total.tokenId, !(previous.get(total.tokenId) ?? proMode))
-                )
-              }
-              onAccount={id => navigate(`/accounts/${id}`)}
-            />
-          ))}
-          {totals.length === 0 && !wallet.loading && !wallet.error && (
-            <p className="note wallet-empty">{testMoney ? 'No funds yet. Get test money above to make your first payment.' : 'No funds yet. Deposit from your jurisdiction or receive a payment.'}</p>
-          )}
-          {emptyCount > 0 && (
-            <button
-              type="button"
-              className="more wallet-show-assets"
-              aria-expanded={showZero}
-              data-testid="home-show-zero"
-              onClick={() => setShowZero(value => !value)}
-            >
-              {showZero
-                ? 'Hide zero balances'
-                : `Show ${emptyCount} ${emptyCount === 1 ? 'asset' : 'assets'} with zero balance`}
-            </button>
-          )}
-        </section>
+        <div className="wallet-holdings">
+          <section className="ledger-positions" aria-label="Assets">
+            <div className="sect">
+              <h3>Assets</h3>
+              <button type="button" className="more" onClick={() => navigate('/assets')}>Open assets</button>
+            </div>
+            {testMoney && <TestMoney key={`funding-${wallet.entityId}`} wallet={wallet} />}
+            {totals.map((total, index) => (
+              <TokenRow
+                key={total.tokenId}
+                lending={lending.get(total.tokenId) ?? 0n}
+                total={total}
+                wallet={wallet}
+                first={index === 0}
+                open={expanded.get(total.tokenId) ?? proMode}
+                onToggle={() =>
+                  setExpanded(previous =>
+                    new Map(previous).set(total.tokenId, !(previous.get(total.tokenId) ?? proMode))
+                  )
+                }
+                onAccount={id => navigate(`/accounts/${id}`)}
+              />
+            ))}
+            {!testMoney && totals.length === 0 && !wallet.loading && !wallet.error && (
+              <p className="note wallet-empty">No funds yet. Deposit from your jurisdiction or receive a payment.</p>
+            )}
+            {emptyCount > 0 && (
+              <button
+                type="button"
+                className="more wallet-show-assets"
+                aria-expanded={showZero}
+                data-testid="home-show-zero"
+                onClick={() => setShowZero(value => !value)}
+              >
+                {showZero
+                  ? 'Hide zero balances'
+                  : `Show ${emptyCount} ${emptyCount === 1 ? 'asset' : 'assets'} with zero balance`}
+              </button>
+            )}
+          </section>
+          <ConnectedAccounts wallet={wallet} onConnect={() => setOpening(true)} />
+        </div>
       </div>
       {proMode ? (
         <div className="pro-flow-strip" aria-label="Pro flows" data-testid="home-pro-flows">
@@ -167,7 +170,7 @@ export function Home() {
       {proMode ? <BalanceDetails wallet={wallet} token={balanceToken} lending={lending} /> : null}
       {proMode ? <CreditDetails wallet={wallet} tokenId={balanceToken?.tokenId} /> : null}
       <LedgerJournal key={`journal-${wallet.entityId}`} wallet={wallet} />
-      <HomeAside wallet={wallet} token={balanceToken} onConnect={() => setOpening(true)} />
+      <HomeAside wallet={wallet} />
       {opening && <OpenAccountSheet wallet={wallet} onClose={() => setOpening(false)} />}
       {addingMoney && (
         <Sheet title="Add money" onClose={() => setAddingMoney(false)}>

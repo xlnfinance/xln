@@ -3,17 +3,34 @@ import { Icon, type IconName } from '../Icons';
 import { AccountRow } from './Balances';
 import { RecoveryCoverageCard } from './RecoveryCoverageCard';
 import { hasOpenDispute } from '../../runtime/financial/manage-accounts';
-import type { TokenTotals, WalletView } from '../../runtime/views';
+import type { WalletView } from '../../runtime/views';
 
-/** Focused right column: security & watchtower pulse, connected channels, quick navigation, Entity ID. */
-export function HomeAside({
-  wallet,
-  onConnect,
-}: {
-  wallet: WalletView;
-  token: TokenTotals | undefined;
-  onConnect: () => void;
-}) {
+export function ConnectedAccounts({ wallet, onConnect }: { wallet: WalletView; onConnect: () => void }) {
+  const navigate = useNavigate();
+  return (
+    <section className="side-card wallet-connections" data-testid="home-accounts">
+      <div className="side-head">
+        <h3 className="side-title">Connected accounts</h3>
+        <span className="side-count num">{wallet.accounts.length}</span>
+      </div>
+      <div className="side-box">
+        {wallet.accounts.map((account, index) => (
+          <AccountRow
+            key={account.counterpartyId}
+            account={account}
+            first={index === 0}
+            onClick={() => navigate(`/accounts/${account.counterpartyId}`)}
+          />
+        ))}
+        <button type="button" className="btn quiet sm" onClick={onConnect} data-testid="home-open-account">
+          Connect another account
+        </button>
+      </div>
+    </section>
+  );
+}
+
+export function HomeAside({ wallet }: { wallet: WalletView }) {
   const navigate = useNavigate();
   const disputedCount = wallet.accounts.filter(hasOpenDispute).length;
   const resources: Array<{ to: string; icon: IconName; title: string; hint: string }> = [
@@ -26,26 +43,6 @@ export function HomeAside({
   return (
     <aside className="dash-aside" aria-label="Wallet details">
       <RecoveryCoverageCard wallet={wallet} disputedCount={disputedCount} />
-
-      <section className="side-card wallet-connections" data-testid="home-accounts">
-        <div className="side-head">
-          <h3 className="side-title">Connected accounts</h3>
-          <span className="side-count num">{wallet.accounts.length}</span>
-        </div>
-        <div className="side-box">
-          {wallet.accounts.map((account, index) => (
-            <AccountRow
-              key={account.counterpartyId}
-              account={account}
-              first={index === 0}
-              onClick={() => navigate(`/accounts/${account.counterpartyId}`)}
-            />
-          ))}
-          <button type="button" className="btn quiet sm" onClick={onConnect} data-testid="home-open-account">
-            Connect another account
-          </button>
-        </div>
-      </section>
 
       <section className="side-card">
         <h3 className="side-title">Modules</h3>

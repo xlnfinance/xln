@@ -57,7 +57,7 @@ export function GateWelcome({ onMode, onUnlock, onLearn, testNetwork, testHubs, 
             data-testid="gate-learn" aria-label="Open test wallet" aria-describedby="demo-description">
             {selected ? <><Icon name="bolt" />New test wallet</> : <>Open test wallet<Icon name="arrow" size={19} /></>}
           </button>
-          <small id="demo-description" hidden={Boolean(selected)}>Password-free demo · Test funds only</small>
+          <small id="demo-description" hidden={Boolean(selected)}>Random device key · Test funds only</small>
         </>
       )}
       <button type="button" className="gate-link" onClick={() => onMode('create')}>

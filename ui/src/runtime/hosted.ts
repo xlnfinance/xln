@@ -64,6 +64,7 @@ export type Stack = {
   jurisdiction: StackJurisdiction;
   jurisdictions: StackJurisdiction[];
   hubs: StackHub[];
+  jurisdictionsPayload?: Record<string, unknown>;
   /** The hub the user picked for the first Account; without it only the site operator's own hubs qualify. */
   firstHubId?: string;
   preflight?: RetiredTestnetPreflight;
@@ -119,10 +120,11 @@ const openAccountPending = (env: RuntimeReplica, entityId: string, counterpartyI
 
 /** One open per pair: a user's open and the automatic first-hub open never both send. */
 export const accountOpenedOrPending = (env: RuntimeReplica, entityId: string, counterpartyId: string): boolean =>
-  accountReady(env, entityId, counterpartyId) || openAccountPending(env, entityId, counterpartyId);
+  Boolean(findReplicaState(env, entityId)?.state.accounts.get(counterpartyId)) || openAccountPending(env, entityId, counterpartyId);
 
+/** Height zero reserves the pair locally. Only a committed frame proves that the Hub answered. */
 export function accountReady(env: RuntimeReplica, entityId: string, counterpartyId: string): boolean {
-  return Boolean(findReplicaState(env, entityId)?.state?.accounts?.get?.(counterpartyId));
+  return (findReplicaState(env, entityId)?.state.accounts.get(counterpartyId)?.currentHeight ?? 0) > 0;
 }
 
 export async function sendEntity(entityId: string, signerId: string, entityTxs: EntityTx[]): Promise<void> {
@@ -190,19 +192,10 @@ function pickJurisdictions(payload: Record<string, unknown>, apiBase: string): S
     : [];
 }
 
-async function fetchApi(apiBase: string, path: string): Promise<Record<string, unknown>> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8_000);
-  try {
-    const response = await fetch(new URL(path, apiBase), {
-      cache: 'no-store',
-      signal: controller.signal,
-    });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    return await readJson(response);
-  } finally {
-    clearTimeout(timer);
-  }
+async function fetchJurisdictions(apiBase: string, signal = AbortSignal.timeout(8_000)): Promise<Record<string, unknown>> {
+  const response = await fetch(new URL('/api/jurisdictions', apiBase), { cache: 'no-store', signal });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return readJson(response);
 }
 
 const stackJurisdictionsCache = new Map<string, StackJurisdiction[]>();
@@ -211,25 +204,27 @@ const stackJurisdictionsCache = new Map<string, StackJurisdiction[]>();
 export async function loadStackJurisdictions(apiBase: string): Promise<StackJurisdiction[]> {
   const cached = stackJurisdictionsCache.get(apiBase);
   if (cached) return cached;
-  const jurisdictions = pickJurisdictions(await fetchApi(apiBase, '/api/jurisdictions'), apiBase);
+  const jurisdictions = pickJurisdictions(await fetchJurisdictions(apiBase), apiBase);
   if (jurisdictions.length > 0) stackJurisdictionsCache.set(apiBase, jurisdictions);
   return jurisdictions;
 }
 
 /** Null only when discovery succeeds with no active jurisdictions. */
 export async function detectStack(apiBase: string = window.location.origin, restart?: TestnetRestart): Promise<Stack | null> {
-  const jurisdictionsPayload = await fetchApi(apiBase, '/api/jurisdictions');
+  // One deadline for discovery. An offline or failed catalog needs no Hub lookup.
+  const signal = AbortSignal.timeout(8_000);
+  const jurisdictionsPayload = await fetchJurisdictions(apiBase, signal);
   const jurisdictions = pickJurisdictions(jurisdictionsPayload, apiBase);
   const jurisdiction = jurisdictions[0];
   if (!jurisdiction) return null;
   stackJurisdictionsCache.set(apiBase, jurisdictions);
   // Clearing a retired testnet is reported once, so it runs only when nothing after it can fail on I/O.
-  const hubs = await loadHubDirectory(apiBase, AbortSignal.timeout(8_000));
+  const hubs = await loadHubDirectory(apiBase, signal);
   const preflight = await reconcileRetiredTestnetPayload(jurisdictionsPayload, {
     development: import.meta.env.DEV,
     hostname: window.location.hostname,
   }, {}, restart);
-  return { apiBase, relayUrl: relayUrlFor(socketOrigin(apiBase)), jurisdiction, jurisdictions, hubs, preflight };
+  return { apiBase, relayUrl: relayUrlFor(socketOrigin(apiBase)), jurisdiction, jurisdictions, jurisdictionsPayload, hubs, preflight };
 }
 
 export type HostedVaultOptions = {
@@ -274,7 +269,12 @@ export async function openFirstHubAccount(
   const hub = matchingHubs.find(entry => entry.online && entry.entityId === stack.firstHubId)
     ?? matchingHubs.find(entry => entry.online && entry.operator);
   if (hub && (await relayConnected(xln, env, owns))) {
-    await prepareAccountRoutes(xln, env, [hub.entityId]);
+    // A direct opening needs one verified profile. Fetch the wider graph only on a cache miss.
+    if (env.gossip?.getProfile?.(hub.entityId)) {
+      await xln.getP2P(env)?.bootstrapEntityRoutes?.([hub.entityId], 750);
+    } else {
+      await prepareAccountRoutes(xln, env, [hub.entityId]);
+    }
     assertSessionOwned(owns);
     // A hub whose role we cannot establish gets no account and no credit.
     let roleKnown = false;
@@ -293,16 +293,16 @@ export async function openFirstHubAccount(
         );
     }
     if (roleKnown) {
-      await hydrateJurisdictionPolicyDefaults(stack.jurisdiction.name, () => assertSessionOwned(owns));
-      assertSessionOwned(owns);
-      const rebalancePolicy = null;
-      const observedQuotes = await fetchRelayObservedQuoteBooks(
-        stack.relayUrl,
-        hub.entityId,
-        getJurisdictionIdentityRef(entityJurisdiction),
-        requireAdapter(),
-        entityId,
-      );
+      const [observedQuotes] = await Promise.all([
+        fetchRelayObservedQuoteBooks(
+          stack.relayUrl,
+          hub.entityId,
+          getJurisdictionIdentityRef(entityJurisdiction),
+          requireAdapter(),
+          entityId,
+        ),
+        hydrateJurisdictionPolicyDefaults(stack.jurisdiction.name, () => assertSessionOwned(owns), stack.jurisdictionsPayload),
+      ]);
       assertSessionOwned(owns);
       // The user (or another tab) may have opened this Account while the
       // automatic open awaited the network; decide in the same turn as sending.
@@ -316,7 +316,6 @@ export async function openFirstHubAccount(
           primaryCreditAmount: getHubOpeningCredit(USDC),
           extendMultiAssetDefaults: true,
           disputeConfig: defaultAccountDisputeConfig(),
-          rebalancePolicy,
           ...(observedQuotes ? { observedQuotes } : {}),
         }),
       );
@@ -395,9 +394,14 @@ export async function resumeWalletChainCatchup(
     if (!owns()) return;
     if (stack) {
       await Promise.all(
-        newOwners.map(owner =>
-          openFirstHubAccount(xln, env, stack, owner.entityId, owner.signerId, owns),
-        ),
+        newOwners.map(async owner => {
+          try {
+            await openFirstHubAccount(xln, env, stack, owner.entityId, owner.signerId, owns);
+          } catch (error) {
+            if (!owns() || isChainCatchupCancelled(error)) return;
+            useApp.getState().toast(`Could not open the hub account. ${error instanceof Error ? error.message : String(error)}`, 'danger');
+          }
+        }),
       );
     }
   } catch (error) {

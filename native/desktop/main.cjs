@@ -1,10 +1,8 @@
 const { app, BrowserWindow, Menu, dialog, ipcMain, powerMonitor, safeStorage, shell } = require('electron');
 const fs = require('node:fs');
 const http = require('node:http');
-const https = require('node:https');
-const net = require('node:net');
 const path = require('node:path');
-const tls = require('node:tls');
+const { proxyHttpRequest, proxyWebSocketUpgrade, dropIdleConnections } = require('./proxy.cjs');
 const { isAllowedExternalUrl, setDesktopSecurityHeaders } = require('./security.cjs');
 const { installWalletTray } = require('./tray.cjs');
 const { walletEntryPath, listenForWallet, readDesktopPrefs, writeDesktopPrefs, QuitGuard } = require('./profile.cjs');
@@ -125,66 +123,6 @@ function resolveAsset(requestUrl) {
 	return resolveInDir(WEB_DIR, pathname, path.join(WEB_DIR, 'index.html'));
 }
 
-function proxyHttpRequest(req, res) {
-	const upstream = new URL(req.url || '/', activeUpstream);
-	const transport = upstream.protocol === 'https:' ? https : http;
-	const headers = { ...req.headers, host: upstream.host, origin: upstream.origin };
-	delete headers['accept-encoding'];
-	const proxyReq = transport.request(
-		{
-			hostname: upstream.hostname,
-			port: upstream.port || (upstream.protocol === 'https:' ? 443 : 80),
-			path: `${upstream.pathname}${upstream.search}`,
-			method: req.method,
-			headers,
-			timeout: 30_000,
-		},
-		(proxyRes) => {
-			res.writeHead(proxyRes.statusCode || 502, proxyRes.headers);
-			proxyRes.pipe(res);
-		},
-	);
-	proxyReq.on('error', (err) => {
-		if (!res.headersSent) {
-			res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' });
-			res.end(JSON.stringify({ ok: false, error: 'DESKTOP_UPSTREAM_UNREACHABLE', upstream: activeUpstream, detail: err.message }));
-		}
-	});
-	req.pipe(proxyReq);
-}
-
-function proxyWebSocketUpgrade(req, clientSocket, head) {
-	const upstream = new URL(req.url || '/', activeUpstream);
-	const isTls = upstream.protocol === 'https:';
-	const port = Number(upstream.port || (isTls ? 443 : 80));
-	const connectOptions = isTls
-		? { host: upstream.hostname, port, servername: upstream.hostname }
-		: { host: upstream.hostname, port };
-	const upstreamSocket = isTls ? tls.connect(connectOptions) : net.connect(connectOptions);
-
-	upstreamSocket.on('connect', () => {
-		const rawHeaders = [];
-		for (let i = 0; i < req.rawHeaders.length; i += 2) {
-			const name = req.rawHeaders[i];
-			const value = req.rawHeaders[i + 1];
-			const lower = name.toLowerCase();
-			if (lower === 'host') rawHeaders.push(`Host: ${upstream.host}`);
-			else if (lower === 'origin') rawHeaders.push(`Origin: ${upstream.origin}`);
-			else rawHeaders.push(`${name}: ${value}`);
-		}
-		upstreamSocket.write(`${req.method} ${upstream.pathname}${upstream.search} HTTP/1.1\r\n${rawHeaders.join('\r\n')}\r\n\r\n`);
-		if (head && head.length > 0) upstreamSocket.write(head);
-		upstreamSocket.pipe(clientSocket);
-		clientSocket.pipe(upstreamSocket);
-	});
-	const closeBoth = () => {
-		try { clientSocket.destroy(); } catch {}
-		try { upstreamSocket.destroy(); } catch {}
-	};
-	upstreamSocket.on('error', closeBoth);
-	clientSocket.on('error', closeBoth);
-}
-
 async function startStaticServer() {
 	if (!fs.existsSync(path.join(WEB_DIR, 'index.html')) && !hasFlagshipUi()) {
 		throw new Error(`Missing web build in ${WEB_DIR} and ${UI_DIR}. Build frontend or ui first.`);
@@ -198,7 +136,7 @@ async function startStaticServer() {
 			pathname = '/';
 		}
 		if (isProxyPath(pathname)) {
-			proxyHttpRequest(req, res);
+			proxyHttpRequest(req, res, activeUpstream);
 			return;
 		}
 		const filePath = resolveAsset(req.url || '/');
@@ -222,7 +160,7 @@ async function startStaticServer() {
 	});
 
 	staticServer.on('upgrade', (req, socket, head) => {
-		proxyWebSocketUpgrade(req, socket, head);
+		proxyWebSocketUpgrade(req, socket, head, activeUpstream);
 	});
 
 	serverBaseUrl = await listenForWallet(staticServer, isSmokeMode() ? null : prefsFilePath());
@@ -500,6 +438,7 @@ if (!gotLock) {
 		});
 		if (!isSmokeMode() && !testnet) installProtocolHandler();
 		createMenu();
+		powerMonitor.on('resume', () => dropIdleConnections());
 		powerMonitor.on('shutdown', () => { quit.quitting = true; });
 		await startStaticServer();
 		walletTray = installWalletTray({

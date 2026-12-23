@@ -47,8 +47,9 @@ test('a testnet schema change discards the old demo once even with identical con
   });
   expect(Number(schema)).toBeGreaterThan(7);
   await page.reload();
-  await expect.poll(() => page.evaluate(() => localStorage.getItem('xln-testnet-storage-schema'))).toBe(schema);
+  // The cleanup reloads the page. Read storage only once the new document is online.
   await online();
+  expect(await page.evaluate(() => localStorage.getItem('xln-testnet-storage-schema'))).toBe(schema);
   await expect(page.locator('html')).toHaveAttribute('data-accent', 'mono');
   await expect(page.getByRole('button', { name: 'Continue' })).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem('xln-ui-vaults'))).toBeNull();

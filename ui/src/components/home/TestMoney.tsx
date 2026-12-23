@@ -4,7 +4,7 @@ import { CreditLimitFullError } from '../../runtime/financial/credit-limit';
 import { useApp } from '../../runtime/store';
 import type { WalletView } from '../../runtime/views';
 import { requireAdapter } from '../../runtime/adapter';
-import { receiveTestMoney } from '../../runtime/financial/test-money';
+import { faucetHub, receiveTestMoney } from '../../runtime/financial/test-money';
 import { withPerfWatchdog } from '../../runtime/perf-watchdog';
 import { getTokenMeta } from '../../runtime/token-meta';
 import { openFreshTestWallet } from '../../runtime/hosted';
@@ -25,8 +25,9 @@ export function TestMoney({ wallet }: { wallet: WalletView }) {
   const activeVaultId = useApp(state => state.activeVaultId);
   const isTestWallet = useApp(state => state.vaults.some(v => v.id === state.activeVaultId && v.kind === 'test'));
   const { symbol } = getTokenMeta(1);
-  const hub = wallet.accounts.find(account => account.isHub && !account.disputed);
-  const disputedHub = !hub && wallet.accounts.some(account => account.isHub && account.disputed);
+  const hub = faucetHub(wallet.accounts);
+  const unconfirmed = !hub && wallet.accounts.some(account => account.isHub && !account.disputed);
+  const disputedHub = !hub && !unconfirmed && wallet.accounts.some(account => account.isHub && account.disputed);
   const [stage, setStage] = useState('');
   const [error, setError] = useState('');
   const [limitAccountId, setLimitAccountId] = useState('');
@@ -95,7 +96,7 @@ export function TestMoney({ wallet }: { wallet: WalletView }) {
           data-testid="home-faucet"
           aria-label={`Get 100 test ${symbol}`}
         >
-          {busy ? stage || 'Receiving…' : `Get 100 test ${symbol}`}
+          {busy ? stage || 'Checking account…' : `Get 100 test ${symbol}`}
         </button>
       )}
       {hub && (
@@ -120,8 +121,10 @@ export function TestMoney({ wallet }: { wallet: WalletView }) {
               : 'Your hub account is closed after a dispute. Start a fresh throwaway wallet or connect another hub below.'
             : opening
               ? 'Connecting your hub account…'
-              : 'No hub account yet. Choose a hub to receive test money.'}
-          {!disputedHub && !opening && (
+              : unconfirmed
+                ? 'Hub has not confirmed this account. Reopen the wallet to reconnect.'
+                : 'No hub account yet. Choose a hub to receive test money.'}
+          {!disputedHub && !opening && !unconfirmed && (
             <>
               {' '}
               <button type="button" className="btn sm" onClick={() => setChoosing(true)} data-testid="test-money-choose-hub">

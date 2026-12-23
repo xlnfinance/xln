@@ -1,7 +1,7 @@
 import type { AccountReplica } from '@xln/core/types/account';
 import { VALUELESS_CHAIN_IDS } from '@xln/core/jurisdiction/adapter/chain-ids';
 import type { WalletView } from '../views';
-import { requireAdapter } from '../adapter';
+import { getEmbeddedEnv, requireAdapter } from '../adapter';
 import { peekXLN } from '../xln-loader';
 import { requestFaucet } from '../financial/external';
 import { accountNetBalance } from '@xln/frontend/lib/utils/ui/accountBalance';
@@ -14,8 +14,11 @@ import { getTokenMeta, knownTokenIds } from '../token-meta';
 /** Only a network whose money is worthless may offer test money; elsewhere the words would describe real funds. */
 export const offersTestMoney = (chainId: number | undefined): boolean => VALUELESS_CHAIN_IDS.has(Number(chainId));
 
-const hasOpeningOrPendingFrame = (doc: AccountReplica): boolean =>
-  doc.currentHeight === 0 || Boolean(doc.pendingFrame) || doc.mempool.length > 0;
+// A local account at height zero has not yet received the hub's first acknowledgement.
+export const faucetHub = <T extends Pick<WalletView['accounts'][number], 'isHub' | 'disputed' | 'frameHeight'>>(accounts: readonly T[]) =>
+  accounts.find(account => account.isHub && !account.disputed && account.frameHeight > 0);
+
+const hasPendingFrame = (doc: AccountReplica): boolean => Boolean(doc.pendingFrame) || doc.mempool.length > 0;
 
 export type FaucetAccountSnapshot = {
   currentHeight: number;
@@ -75,7 +78,7 @@ export const expectedRebalanceFeeBound = (
 };
 
 export async function receiveTestMoney(wallet: WalletView, onStage: (stage: string) => void): Promise<void> {
-  const hub = wallet.accounts.find(account => account.isHub && !account.disputed);
+  const hub = faucetHub(wallet.accounts);
   if (!hub) throw new Error('Connect a hub before receiving test money.');
   const xln = peekXLN();
   if (!xln) throw new Error('Wallet runtime is not ready');
@@ -93,24 +96,27 @@ export async function receiveTestMoney(wallet: WalletView, onStage: (stage: stri
     allowOpenAccount: false,
   };
   const accountPath = `entity/${encodeURIComponent(entityId.toLowerCase())}/account/${encodeURIComponent(hub.counterpartyId.toLowerCase())}`;
+  const adapter = requireAdapter();
   const readReplica = async (): Promise<AccountReplica> => {
-    if (!requireAdapter().commandReady)
+    if (requireAdapter() !== adapter || !adapter.commandReady)
       throw new Error('Wallet connection stopped. Reopen the wallet before continuing.');
-    const doc = await requireAdapter().read<AccountReplica>(accountPath);
+    const doc = await adapter.read<AccountReplica>(accountPath);
     if (!doc) throw new Error('Hub account is not ready');
+    if (!doc.currentHeight) throw new Error('Waiting for the hub to confirm this account.');
     if (doc.status !== 'active' || doc.activeDispute) {
       throw new Error(`ACCOUNT_FROZEN:${hub.counterpartyId}`);
     }
     return doc;
   };
+  onStage('Checking account…');
   let doc = await readReplica();
   // The faucet is a plain payment: it never changes a credit limit. If the
   // initial hub-open credit frame is still committing, wait for it before
   // reporting an insufficient limit; never raise the limit automatically.
   let plan = xln.planReceiveCapacity({ ...input, account: doc.state });
-  if (plan.status !== 'ready' && hasOpeningOrPendingFrame(doc)) {
+  if (plan.status !== 'ready' && hasPendingFrame(doc)) {
     const deadline = Date.now() + 8_000;
-    while (plan.status !== 'ready' && hasOpeningOrPendingFrame(doc) && Date.now() < deadline) {
+    while (plan.status !== 'ready' && hasPendingFrame(doc) && Date.now() < deadline) {
       await new Promise(resolve => setTimeout(resolve, 100));
       doc = await readReplica();
       plan = xln.planReceiveCapacity({ ...input, account: doc.state });
@@ -123,17 +129,21 @@ export async function receiveTestMoney(wallet: WalletView, onStage: (stage: stri
     throw new CreditLimitFullError(hub.counterpartyId,
       `Your credit limit to ${hub.label} is too low for this faucet: you can receive ${money(plan.currentInboundCapacity)} more on a ${money(plan.currentPeerCreditLimit)} limit, and it sends ${money(amount)}. The faucet never raises it; raise the limit, then try again.`);
   }
-  onStage('Receiving…');
+  const env = getEmbeddedEnv();
+  if (env && !xln.getP2P(env)?.isConnected()) throw new Error('Relay disconnected. Reopen the wallet to reconnect.');
+  if (requireAdapter() !== adapter || !adapter.commandReady) throw new Error('Wallet connection changed.');
+  onStage('Requesting funds…');
   await requestFaucet('offchain', {
     jurisdiction: wallet.jurisdiction,
     entityId,
     signerId: wallet.signerId,
-    runtimeId: requireAdapter().runtimeId,
+    runtimeId: adapter.runtimeId,
     hubEntityId: hub.counterpartyId,
     tokenId: 1,
     tokenSymbol: token.symbol,
     amount: '100',
   });
+  onStage('Confirming payment…');
   await waitFor(
     async () => {
       const latestDoc = await readReplica();
@@ -142,5 +152,7 @@ export async function receiveTestMoney(wallet: WalletView, onStage: (stage: stri
       return isFaucetDeliveryConfirmed(before, snapshotFaucetAccount(xln, latestDoc, entityId), amount, effectiveFeeBound);
     },
     'confirmed test payment',
+    30_000,
+    250,
   );
 }

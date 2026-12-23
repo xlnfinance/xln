@@ -25,7 +25,7 @@ const ensureDom = (): void => {
 };
 
 ensureDom();
-const { expectedRebalanceFeeBound, isFaucetDeliveryConfirmed } = await import('./test-money');
+const { expectedRebalanceFeeBound, faucetHub, isFaucetDeliveryConfirmed } = await import('./test-money');
 
 const AMOUNT = 100_000_000n;
 const EXACT_REBALANCE_FEE = 150_000n;
@@ -43,6 +43,14 @@ const snap = (
   requestedRebalance,
   outCollateral,
   jNonce,
+});
+
+test('a local opening cannot receive a faucet payment before the first hub commitment', () => {
+  const pending = { isHub: true, disputed: false, frameHeight: 0 };
+  const ready = { ...pending, frameHeight: 1 };
+  const blocked = [pending, { ...ready, disputed: true }, { ...ready, isHub: false }];
+  expect(faucetHub(blocked)).toBeUndefined();
+  expect(faucetHub([...blocked, ready])).toBe(ready);
 });
 
 describe('isFaucetDeliveryConfirmed', () => {

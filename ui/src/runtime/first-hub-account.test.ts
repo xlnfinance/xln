@@ -40,7 +40,7 @@ afterAll(() => {
   for (const spy of spies) spy.mockRestore();
 });
 
-const { openFirstHubAccount } = await import('./hosted');
+const { accountOpenedOrPending, accountReady, openFirstHubAccount } = await import('./hosted');
 const { isChainCatchupCancelled } = await import('./chain-catchup');
 
 const hubId = `0x${'ab'.repeat(32)}`;
@@ -66,6 +66,32 @@ const settle = (promise: Promise<void>) => promise.then(() => null, (error: unkn
 
 const absentHub = `0x${'12'.repeat(32)}`;
 const signerId = `0x${'ef'.repeat(20)}`;
+
+test('a locally opened pair blocks duplicate credit before and after the first signed frame', () => {
+  const account = { currentHeight: 0 };
+  const replica = { state: { accounts: new Map([[hubId, account]]) }, mempool: [] };
+  const local = { ...env, state: { eReplicas: new Map([[`${entityId}:${signerId}`, replica]]) } } as unknown as typeof env;
+  expect(accountOpenedOrPending(local, entityId, hubId)).toBe(true);
+  expect(accountReady(local, entityId, hubId)).toBe(false);
+  account.currentHeight = 1;
+  expect(accountReady(local, entityId, hubId)).toBe(true);
+  expect(accountOpenedOrPending(local, entityId, hubId)).toBe(true);
+});
+
+test('a cached hub profile skips the graph fetch but still requires the hub role', async () => {
+  sends.length = 0;
+  shown.length = 0;
+  const cached = { ...env, gossip: { getProfile: () => ({ entityId: hubId }) } } as unknown as typeof env;
+  const ensureGossipProfiles = mock(async () => true);
+  const handshake = mock(async () => true);
+  const xln = Object.assign(xlnWith(() => true, handshake), { ensureGossipProfiles });
+  hubRole.mockImplementationOnce(() => false);
+  await openFirstHubAccount(xln, cached, stack, entityId, signerId, () => true);
+  expect(ensureGossipProfiles).not.toHaveBeenCalled();
+  expect(handshake).toHaveBeenCalledWith([hubId], 750);
+  expect(shown[0]).toContain('ACCOUNT_PARTY_ROLE_UNAVAILABLE');
+  expect(sends).toEqual([]);
+});
 
 test('an operator listing alone does not grant credit to a user or an unknown entity', async () => {
   for (const role of [false, null]) {
@@ -99,7 +125,9 @@ test('an open to another hub queued during policy hydration prevents automatic c
     entityInputs.push(input);
     return { softLimitUsd: 1, hardLimitUsd: 1, maxFeeUsd: 0 };
   });
-  await openFirstHubAccount(xlnWith(() => true), pending, stack, entityId, signerId, () => true);
+  const jurisdictionsPayload = { jurisdictions: {} };
+  await openFirstHubAccount(xlnWith(() => true), pending, { ...stack, jurisdictionsPayload }, entityId, signerId, () => true);
+  expect(hydration).toHaveBeenCalledWith(stack.jurisdiction.name, expect.any(Function), jurisdictionsPayload);
   expect(entityInputs).toHaveLength(1);
   expect(sends).toEqual([]);
 });

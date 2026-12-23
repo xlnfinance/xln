@@ -131,7 +131,7 @@ test(
     } else {
       await page.goto('/');
       await expect(page.getByTestId('gate-learn')).toHaveAccessibleName('Open test wallet');
-      await expect(page.getByTestId('gate-learn')).toHaveAccessibleDescription(/Password-free demo/);
+      await expect(page.getByTestId('gate-learn')).toHaveAccessibleDescription(/Random device key/);
       await page.getByTestId('gate-learn').click();
       await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 30_000 });
       await nav(page, 'settings').click();

@@ -61,50 +61,44 @@ const normalizePolicyDefaults = (value: unknown): PolicyDefaults | null => {
   return { softLimitUsd, hardLimitUsd, maxFeeUsd };
 };
 
+const parsePolicyDefaults = (payload: unknown): Map<string, PolicyDefaults> => {
+  const result = new Map<string, PolicyDefaults>();
+  if (!isUnknownRecord(payload)) throw new Error('ONBOARDING_POLICY_PAYLOAD_INVALID');
+  const defaults = payload['defaults'];
+  const jurisdictionsValue = payload['jurisdictions'];
+  if (!isUnknownRecord(defaults)) throw new Error('ONBOARDING_POLICY_DEFAULTS_INVALID');
+  if (!isUnknownRecord(jurisdictionsValue)) throw new Error('ONBOARDING_POLICY_JURISDICTIONS_INVALID');
+  const globalDefaults = normalizePolicyDefaults(defaults['rebalancePolicyUsd']);
+  if (!globalDefaults) throw new Error('ONBOARDING_POLICY_DEFAULTS_MISSING');
+  result.set('default', globalDefaults);
+
+  const jurisdictions = jurisdictionsValue;
+  for (const [key, value] of Object.entries(jurisdictions)) {
+    if (!isUnknownRecord(value)) throw new Error(`ONBOARDING_POLICY_JURISDICTION_INVALID:${key}`);
+    const jurisdictionDefaults = normalizePolicyDefaults(value['rebalancePolicyUsd']) ?? globalDefaults;
+    result.set(String(key).trim().toLowerCase(), jurisdictionDefaults);
+    const nameKey = typeof value['name'] === 'string' ? value['name'].trim().toLowerCase() : '';
+    if (nameKey) result.set(nameKey, jurisdictionDefaults);
+  }
+  return result;
+};
+
 const loadPolicyDefaultsFromJurisdictions = async (): Promise<Map<string, PolicyDefaults>> => {
   if (cachedPolicyDefaultsByJurisdiction) return cachedPolicyDefaultsByJurisdiction;
   if (policyDefaultsLoadPromise) return policyDefaultsLoadPromise;
+  if (typeof window === 'undefined') return new Map([['default', DEFAULT_POLICY]]);
 
   policyDefaultsLoadPromise = (async () => {
-    const result = new Map<string, PolicyDefaults>();
-    result.set('default', { ...DEFAULT_POLICY });
-
-    if (typeof window === 'undefined') {
-      cachedPolicyDefaultsByJurisdiction = result;
-      return result;
-    }
-
-    try {
-      const response = await fetch('/api/jurisdictions', { cache: 'no-store' });
-      if (!response.ok) throw new Error(`ONBOARDING_POLICY_HTTP_ERROR:${response.status}`);
-      const payload = await readJsonUnknown(response);
-      if (!isUnknownRecord(payload)) throw new Error('ONBOARDING_POLICY_PAYLOAD_INVALID');
-      const defaults = payload['defaults'];
-      const jurisdictionsValue = payload['jurisdictions'];
-      if (!isUnknownRecord(defaults)) throw new Error('ONBOARDING_POLICY_DEFAULTS_INVALID');
-      if (!isUnknownRecord(jurisdictionsValue)) throw new Error('ONBOARDING_POLICY_JURISDICTIONS_INVALID');
-      const globalDefaults = normalizePolicyDefaults(defaults['rebalancePolicyUsd']);
-      if (!globalDefaults) throw new Error('ONBOARDING_POLICY_DEFAULTS_MISSING');
-      result.set('default', globalDefaults);
-
-      const jurisdictions = jurisdictionsValue;
-      for (const [key, value] of Object.entries(jurisdictions)) {
-        if (!isUnknownRecord(value)) throw new Error(`ONBOARDING_POLICY_JURISDICTION_INVALID:${key}`);
-        const jurisdictionDefaults = normalizePolicyDefaults(value['rebalancePolicyUsd']) ?? globalDefaults;
-        result.set(String(key).trim().toLowerCase(), jurisdictionDefaults);
-        const nameKey = typeof value['name'] === 'string' ? value['name'].trim().toLowerCase() : '';
-        if (nameKey) result.set(nameKey, jurisdictionDefaults);
-      }
-    } catch (error) {
-      policyDefaultsLoadPromise = null;
-      throw error;
-    }
-
-    cachedPolicyDefaultsByJurisdiction = result;
-    return result;
+    const response = await fetch('/api/jurisdictions', { cache: 'no-store' });
+    if (!response.ok) throw new Error(`ONBOARDING_POLICY_HTTP_ERROR:${response.status}`);
+    return parsePolicyDefaults(await readJsonUnknown(response));
   })();
-
-  return policyDefaultsLoadPromise;
+  try {
+    cachedPolicyDefaultsByJurisdiction = await policyDefaultsLoadPromise;
+    return cachedPolicyDefaultsByJurisdiction;
+  } finally {
+    policyDefaultsLoadPromise = null;
+  }
 };
 
 /** beforeApply runs after loading and before the global defaults change, so a caller whose
@@ -112,8 +106,11 @@ const loadPolicyDefaultsFromJurisdictions = async (): Promise<Map<string, Policy
 export const hydrateJurisdictionPolicyDefaults = async (
   jurisdictionName?: string,
   beforeApply?: () => void,
+  discovered?: Record<string, unknown>,
 ): Promise<PolicyDefaults> => {
-  const defaultsByJurisdiction = await loadPolicyDefaultsFromJurisdictions();
+  const defaultsByJurisdiction = discovered
+    ? parsePolicyDefaults(discovered)
+    : await loadPolicyDefaultsFromJurisdictions();
   beforeApply?.();
   const key = String(jurisdictionName || '').trim().toLowerCase();
   runtimePolicyDefaults =
