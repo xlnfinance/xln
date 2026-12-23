@@ -25,7 +25,7 @@
   import { settingsOperations } from '#lib/stores/settingsStore.ts';
   import { timeOperations } from '#lib/stores/timeStore.ts';
   import { activeRuntime, vaultOperations } from '#lib/stores/vault/vaultStore.ts';
-  import { canRestartTestnet, isDisposableLocalTestnet, isStoredTestnet, resolveDeployVersionAction } from '#lib/utils/deployVersionPolicy.ts';
+  import { canRestartTestnet, isDisposableLocalTestnet, isStoredTestnet, resolveDeployVersionAction, testnetSchemaChanged } from '#lib/utils/deployVersionPolicy.ts';
   import { resetEverything, resetRetiredTestnetState } from '#lib/utils/control/resetEverything.ts';
   import { parseStorageSchemaMismatch } from '#lib/utils/recovery/storageSchemaRecovery.ts';
   import {
@@ -90,6 +90,7 @@
   const DEPLOY_VERSION_KEY = 'xln-deploy-version';
   const DEPLOY_EPHEMERAL_KEY = 'xln-deploy-ephemeral';
   type DeployVersionPayload = {
+    storageSchemaVersion?: unknown;
     version: string;
     ephemeralTestnet: boolean;
   };
@@ -366,6 +367,7 @@
 
     return {
       version,
+      storageSchemaVersion: root['storageSchemaVersion'],
       ephemeralTestnet: root['ephemeralTestnet'] === true
         || isDisposableLocalTestnet(import.meta.env.DEV, window.location.hostname),
     };
@@ -400,6 +402,10 @@
     const storedVersion = readStoredDeployVersion();
     const storedEphemeral = readStoredDeployEphemeral();
     deployIsEphemeralTestnet = current.ephemeralTestnet && (!storedVersion || storedEphemeral);
+    if (testnetSchemaChanged(localStorage, current)) {
+      await resetRetiredTestnetState(true);
+      return true;
+    }
     const action = resolveDeployVersionAction(
       storedVersion,
       current.version,

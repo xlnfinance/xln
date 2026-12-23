@@ -1,5 +1,5 @@
 import { clearRetiredTestnetState } from '../../../frontend/src/lib/utils/control/resetBrowserData';
-import { canRestartTestnet, isDisposableLocalTestnet, isStoredTestnet, resolveDeployVersionAction } from '../../../frontend/src/lib/utils/deployVersionPolicy';
+import { canRestartTestnet, isDisposableLocalTestnet, isStoredTestnet, resolveDeployVersionAction, testnetSchemaChanged } from '../../../frontend/src/lib/utils/deployVersionPolicy';
 
 const DEPLOY_VERSION_KEY = 'xln-deploy-version';
 const DEPLOY_EPHEMERAL_KEY = 'xln-deploy-ephemeral';
@@ -7,10 +7,11 @@ const DEPLOY_EPHEMERAL_KEY = 'xln-deploy-ephemeral';
 export type DeployVersionState = Readonly<{
   version: string;
   ephemeralTestnet: boolean;
+  storageSchemaVersion?: unknown;
 }>;
 
 type RetiredTestnetDeps = Readonly<{
-  clearRetiredState?: () => Promise<void>;
+  clearRetiredState?: (schemaChanged?: boolean) => Promise<void>;
   storage?: Pick<Storage, 'getItem' | 'setItem'>;
 }>;
 
@@ -25,6 +26,7 @@ const parseDeployVersionPayload = (
   if (!version) return null;
   return {
     version,
+    storageSchemaVersion: root['storageSchemaVersion'],
     ephemeralTestnet: root['ephemeralTestnet'] === true || isDisposableLocalTestnet(development, hostname),
   };
 };
@@ -38,10 +40,15 @@ export type RetiredTestnetPreflight = Readonly<{
 const applyDeployVersionState = async (
   current: DeployVersionState | null,
   storage: Pick<Storage, 'getItem' | 'setItem'> | undefined,
-  clearRetiredState: () => Promise<void>,
+  clearRetiredState: (schemaChanged?: boolean) => Promise<void>,
   restart?: TestnetRestart,
 ): Promise<RetiredTestnetPreflight> => {
   if (!current || !storage) return { ephemeralTestnet: false, resetPerformed: false };
+
+  if (testnetSchemaChanged(storage, current)) {
+    await clearRetiredState(true);
+    return { ephemeralTestnet: true, resetPerformed: true, version: current.version };
+  }
 
   const storedVersion = String(storage.getItem(DEPLOY_VERSION_KEY) || '').trim();
   const storedEphemeral = isStoredTestnet(storedVersion, storage.getItem(DEPLOY_EPHEMERAL_KEY));

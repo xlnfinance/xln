@@ -73,6 +73,7 @@ export interface JurisdictionsData {
   version: string;
   lastUpdated: string;
   ephemeralTestnet?: boolean;
+  storageSchemaVersion?: number;
   jurisdictions: Record<string, LoadedJurisdictionConfig>;
   defaults: {
     timeout: number;
@@ -293,7 +294,7 @@ export const decodeJurisdictionsData = (value: unknown): JurisdictionsData => {
   requireExactBoundaryKeys(
     root,
     ['version', 'lastUpdated', 'jurisdictions', 'defaults'],
-    ['deployVersion', 'networkVersion', 'officialFoundationSignerId', 'jurisdictionAnnouncements', 'ephemeralTestnet'],
+    ['deployVersion', 'networkVersion', 'officialFoundationSignerId', 'jurisdictionAnnouncements', 'ephemeralTestnet', 'storageSchemaVersion'],
     'JURISDICTIONS_ROOT_FIELDS',
   );
   for (const field of ['deployVersion', 'networkVersion'] as const) {
@@ -332,6 +333,9 @@ export const decodeJurisdictionsData = (value: unknown): JurisdictionsData => {
   );
   return {
     version: requireString(root['version'], 'JURISDICTIONS_VERSION_INVALID'),
+    ...(root['storageSchemaVersion'] === undefined ? {} : {
+      storageSchemaVersion: requireBoundaryInteger(root['storageSchemaVersion'], 'JURISDICTIONS_STORAGE_SCHEMA_INVALID', 1),
+    }),
     ...(root['ephemeralTestnet'] === undefined ? {} : {
       ephemeralTestnet: requireBoolean(root['ephemeralTestnet'], 'JURISDICTIONS_EPHEMERAL_TESTNET_INVALID'),
     }),

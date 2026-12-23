@@ -215,3 +215,42 @@ test('a non-ephemeral or unknown prior deploy is never wiped even if the new cat
     }
   }
 });
+
+test('a changed testnet schema clears both demos once and keeps independent credentials', async () => {
+  const version = 'v1-31337_aaaaaaaaaaaa';
+  const local = storage({
+    'xln-deploy-version': version,
+    'xln-deploy-ephemeral': '1',
+    'xln-ui-vaults': wallets,
+    'xln-vaults': JSON.stringify({ activeRuntimeId: 'demo', runtimes: { demo: { loginType: 'demo' } } }),
+    'xln-ui-active-vault': 'alice',
+    'xln-ui-design': 'old',
+    'xln-password-vault:bob': 'keep',
+    unrelated: 'keep',
+  });
+  const restore = [
+    replaceGlobal('localStorage', local),
+    replaceGlobal('sessionStorage', storage({})),
+    replaceGlobal('indexedDB', { databases: async () => [] }),
+  ];
+  try {
+    const discover = (storageSchemaVersion: number) => reconcileRetiredDeployVersion(
+      { deployVersion: version, ephemeralTestnet: true, storageSchemaVersion }, publicTestnet,
+    );
+    expect((await discover(10)).resetPerformed).toBe(true);
+    expect(local.getItem('xln-ui-active-vault')).toBeNull();
+    expect(local.getItem('xln-ui-design')).toBeNull();
+    expect(local.getItem('xln-vaults')).toBeNull();
+    expect(JSON.parse(local.getItem('xln-ui-vaults')!)).toEqual([{ id: 'bob', kind: 'brainvault' }]);
+    expect(local.getItem('xln-password-vault:bob')).toBe('keep');
+    expect(local.getItem('unrelated')).toBe('keep');
+    expect((await discover(10)).resetPerformed).toBe(false);
+    local.setItem('xln-ui-density', 'compact');
+    expect((await discover(10)).resetPerformed).toBe(false);
+    expect(local.getItem('xln-ui-density')).toBe('compact');
+    expect((await discover(11)).resetPerformed).toBe(true);
+    expect(local.getItem('xln-ui-density')).toBeNull();
+  } finally {
+    restore.reverse().forEach(restoreGlobal => restoreGlobal());
+  }
+});

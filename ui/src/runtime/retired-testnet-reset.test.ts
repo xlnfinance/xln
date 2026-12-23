@@ -14,6 +14,21 @@ const makeMemoryStorage = (initial: Record<string, string> = {}) => {
 };
 
 describe('React wallet retired-testnet reset parity', () => {
+  test('no schema reset for a protected wallet, mixed catalog or missing schema', async () => {
+    for (const [version, marker, schema] of [
+      ['v1-31337_aaaaaaaaaaaa', '0', 10],
+      ['v1-1_aaaaaaaaaaaa.31337_bbbbbbbbbbbb', '1', 10],
+      ['v1-31337_aaaaaaaaaaaa', '1', undefined],
+    ] as const) {
+      const storage = makeMemoryStorage({ 'xln-deploy-version': version, 'xln-deploy-ephemeral': marker });
+      const result = await reconcileRetiredTestnetPayload(
+        { deployVersion: version, ephemeralTestnet: true, storageSchemaVersion: schema }, PUBLIC,
+        { storage, clearRetiredState: async () => { throw new Error('unexpected reset'); } },
+      );
+      expect(result.resetPerformed).toBe(false);
+    }
+  });
+
   test('resets retired valueless testnet state while preserving vault keys and updating deployVersion', async () => {
     const storage = makeMemoryStorage({
       'xln-deploy-version': 'testnet-v1',

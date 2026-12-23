@@ -32,6 +32,31 @@ async function createWallet(page: Page): Promise<void> {
   await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 30_000 });
 }
 
+test('a testnet schema change discards the old demo once even with identical contracts', { tag: '@functional' }, async ({ page }) => {
+  await page.goto('/?gate=1');
+  const online = () => expect(page.getByTestId('gate-stack')).toHaveAttribute('data-state', 'online', { timeout: 15_000 });
+  await online();
+  const schema = await page.evaluate(() => {
+    const saved = localStorage.getItem('xln-testnet-storage-schema');
+    localStorage.setItem('xln-testnet-storage-schema', '7');
+    localStorage.setItem('xln-ui-design', JSON.stringify({ accent: 'brass' }));
+    localStorage.setItem('xln-ui-vaults', JSON.stringify([{ id: 'old', name: 'Old demo', kind: 'test', createdAt: 1 }]));
+    localStorage.setItem('xln-ui-active-vault', 'old');
+    return saved;
+  });
+  expect(Number(schema)).toBeGreaterThan(7);
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('xln-testnet-storage-schema'))).toBe(schema);
+  await online();
+  await expect(page.locator('html')).toHaveAttribute('data-accent', 'mono');
+  await expect(page.getByRole('button', { name: 'Continue' })).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem('xln-ui-vaults'))).toBeNull();
+  await page.evaluate(() => localStorage.setItem('xln-ui-density', 'compact'));
+  await page.reload();
+  await online();
+  expect(await page.evaluate(() => localStorage.getItem('xln-ui-density'))).toBe('compact');
+});
+
 test('one click starts the new testnet without a confirmation or a second reset', { tag: '@functional' }, async ({ page }) => {
   const dialogs: string[] = [];
   page.on('dialog', async dialog => { dialogs.push(dialog.message()); await dialog.dismiss(); });

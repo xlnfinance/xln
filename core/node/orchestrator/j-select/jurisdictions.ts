@@ -1,3 +1,4 @@
+import { STORAGE_SCHEMA_VERSION } from '../../storage/keys';
 import { nativeRestProxyHost } from '../../api/server/rpc/tron-proxy';
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -740,6 +741,7 @@ export const toPublicJurisdictionsPayload = (
   // wallets may drop retired-deployment state without asking (keys are kept).
   // One real-funds chain keeps every wallet of the deployment fail-closed.
   const chainIds = Object.values(parsed.jurisdictions).map(entry => Number((entry as { chainId?: unknown })?.chainId));
+  parsed['storageSchemaVersion'] = STORAGE_SCHEMA_VERSION;
   parsed['ephemeralTestnet'] = config.ephemeralTestnet === true
     || (chainIds.length > 0 && chainIds.every(chainId => VALUELESS_CHAIN_IDS.has(chainId)));
   for (const [key, jurisdiction] of Object.entries(parsed.jurisdictions)) {

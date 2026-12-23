@@ -1,3 +1,4 @@
+import { STORAGE_SCHEMA_VERSION } from '../../../node/storage/keys';
 import { safeStringify } from '../../../protocol/serialization';
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
@@ -133,6 +134,7 @@ describe('orchestrator public RPC routes', () => {
     ]));
     const published = JSON.parse(toPublicJurisdictionsPayload(config, safeStringify({ jurisdictions })));
     expect(published.ephemeralTestnet).toBe(disposable);
+    expect(published.storageSchemaVersion).toBe(STORAGE_SCHEMA_VERSION);
   });
 
   test('rejects malformed jurisdiction JSON instead of publishing it verbatim', () => {

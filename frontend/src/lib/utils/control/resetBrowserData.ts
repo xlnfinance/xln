@@ -12,6 +12,7 @@ const RUNTIME_DATABASE =
 const RETIRED_DEPLOYMENT_STORAGE_KEYS = new Set([
   'xln-deploy-version',
   'xln-deploy-ephemeral',
+  'xln-testnet-storage-schema',
   'xln-network-machine-config-v1',
   'xln-locale',
   'xln-remote-runtime-imports',
@@ -108,14 +109,41 @@ async function deleteOwnedDatabases(owned: (name: string) => boolean): Promise<v
   await Promise.all(databases.flatMap(({ name }) => (name && owned(name) ? [deleteIndexedDb(name)] : [])));
 }
 
-/** Drop the state of a retired testnet deployment; vault credentials stay. */
-export async function clearRetiredTestnetState(): Promise<void> {
+// A schema reset discards disposable demo identities in both shells. Never delete imported keys.
+async function discardDemoWallets(): Promise<void> {
+  const { deleteVaultDeviceKey } = await import('../../security/vaultProtection');
+  const wallets = JSON.parse(localStorage.getItem('xln-ui-vaults') ?? '[]');
+  if (Array.isArray(wallets)) {
+    for (const wallet of wallets) {
+      if (wallet?.kind === 'test' && wallet.deviceProtection) {
+        await deleteVaultDeviceKey(wallet.id, wallet.deviceProtection);
+      }
+    }
+    const saved = wallets.filter(wallet => wallet?.kind !== 'test');
+    if (saved.length) localStorage.setItem('xln-ui-vaults', JSON.stringify(saved));
+    else localStorage.removeItem('xln-ui-vaults');
+  }
+  const classic = JSON.parse(localStorage.getItem('xln-vaults') ?? 'null');
+  if (!classic?.runtimes) return;
+  for (const id of Object.keys(classic.runtimes)) {
+    const runtime = classic.runtimes[id];
+    if (runtime?.loginType !== 'demo') continue;
+    if (runtime.protectedSecrets) await deleteVaultDeviceKey(id, runtime.protectedSecrets);
+    delete classic.runtimes[id];
+  }
+  classic.activeRuntimeId = null;
+  if (Object.keys(classic.runtimes).length) localStorage.setItem('xln-vaults', JSON.stringify(classic));
+  else localStorage.removeItem('xln-vaults');
+}
+
+export async function clearRetiredTestnetState(schemaChanged = false): Promise<void> {
   if (typeof window !== 'undefined') {
     broadcastHardResetRequest();
     await new Promise(resolve => setTimeout(resolve, 300));
   }
-  const vaults: unknown = JSON.parse(localStorage.getItem('xln-ui-vaults') ?? '[]');
   await deleteOwnedDatabases(name => RETIRED_DEPLOYMENT_DATABASES.has(name) || RUNTIME_DATABASE.test(name));
+  if (schemaChanged) await discardDemoWallets();
+  const vaults: unknown = JSON.parse(localStorage.getItem('xln-ui-vaults') ?? '[]');
   for (const storage of [localStorage, sessionStorage]) {
     clearStorageKeys(storage, RETIRED_DEPLOYMENT_STORAGE_KEYS, RETIRED_DEPLOYMENT_STORAGE_PREFIXES);
   }

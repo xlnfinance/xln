@@ -19,6 +19,24 @@ export const isStoredTestnet = (version: string, marker: string | null): boolean
   return new Set(ids).size === ids.length && isDemoNetwork(ids);
 };
 
+// Owner decision: before mainnet a new testnet storage format starts empty, without migration.
+// Both catalogs must be disposable. Missing markers on existing testnets predate this check.
+export function testnetSchemaChanged(
+  storage: Pick<Storage, 'getItem' | 'setItem'>,
+  current: { version: string; ephemeralTestnet: boolean; storageSchemaVersion?: unknown },
+): boolean {
+  const schema = current.storageSchemaVersion;
+  if (!current.ephemeralTestnet || !isStoredTestnet(current.version, null)
+    || typeof schema !== 'number' || !Number.isSafeInteger(schema) || schema < 1) return false;
+  const previous = storage.getItem('xln-deploy-version');
+  const marker = storage.getItem('xln-deploy-ephemeral');
+  if (marker === '0' || (previous && !isStoredTestnet(previous, marker))) return false;
+  const key = 'xln-testnet-storage-schema';
+  if (previous && storage.getItem(key) !== String(schema)) return true;
+  storage.setItem(key, String(schema));
+  return false;
+}
+
 // A short fingerprint cannot authorize automatic deletion. Offer a user-initiated
 // runtime reset only on a disposable test catalog, never over an explicit protection marker.
 export function canRestartTestnet(
