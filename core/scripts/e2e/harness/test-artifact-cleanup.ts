@@ -111,7 +111,7 @@ type CleanupOptions = {
   argv?: string[];
   env?: Record<string, string | undefined>;
   reason: string;
-  scope?: 'all' | 'e2e' | 'unit';
+  scope?: 'all' | 'e2e' | 'unit' | 'desktop';
   skipIfAlreadyDone?: boolean;
   log?: (message: string) => void;
 };
@@ -527,7 +527,9 @@ export const cleanupTestArtifactsBeforeRun = (options: CleanupOptions): TestArti
   assertNoLiveE2eRunnerLock(cwd);
 
   const cleanupPaths =
-    options.scope === 'e2e'
+    options.scope === 'desktop'
+      ? ['db-tmp', '.tmp-tests', '.logs/bench-radapter', '.logs/scenarios-parallel', 'native/dist/desktop/mac-arm64/XLN Testnet.app']
+      : options.scope === 'e2e'
       ? E2E_TEST_ARTIFACT_DIRS
       : options.scope === 'unit'
         ? UNIT_TEST_ARTIFACT_DIRS
@@ -573,7 +575,7 @@ if (import.meta.main) {
       cleanupTestArtifactsBeforeRun({
         cwd,
         reason,
-        scope: cliFlagValue(argv, 'scope') === 'e2e' ? 'e2e' : 'all',
+        scope: cliFlagValue(argv, 'scope') === 'desktop' ? 'desktop' : cliFlagValue(argv, 'scope') === 'e2e' ? 'e2e' : 'all',
       });
     }
   } catch (error) {

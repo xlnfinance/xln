@@ -11,6 +11,7 @@ app='Xln Wallet.app'
 bundle="native/dist/desktop/mac-arm64/$app"
 out="native/dist/testnet/$sha"
 [[ ! -e "$out" ]] || { echo "Already staged at $out" >&2; exit 1; }
+bun run test:cleanup --scope=desktop --reason=mac-package
 bun run native desktop --local-app --smoke
 [[ $(git rev-parse HEAD) == "$sha" && -z $(git status --porcelain) ]]
 [[ $(plutil -extract CFBundleShortVersionString raw -o - "$bundle/Contents/Info.plist") == "$version" ]]
