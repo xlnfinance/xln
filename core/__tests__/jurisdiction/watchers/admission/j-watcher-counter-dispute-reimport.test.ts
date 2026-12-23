@@ -1,11 +1,10 @@
 import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test';
-import { spawn, type ChildProcess } from 'node:child_process';
-import { createServer } from 'node:net';
+import type { ChildProcess } from 'node:child_process';
 import { ethers } from 'ethers';
 
 import { deriveSignerAddressSync, getSignerPrivateKey } from '../../../../account/crypto';
 import { generateLazyEntityId } from '../../../../entity/factory';
-import { createJAdapter, createXlnJsonRpcProvider, type JAdapter } from '../../../../jurisdiction/adapter';
+import { createJAdapter, type JAdapter } from '../../../../jurisdiction/adapter';
 import { createEmptyEnv } from '../../../../runtime';
 import { attachLiveJAdapter } from '../../../../runtime/j-submit/live-jadapters';
 import { createTestEntityImportRuntimeTx } from '../../../../qa/entity-creation-fixture';
@@ -17,6 +16,7 @@ import {
   setScenarioStorageEnabled,
 } from '../../../../scenarios/harness/helpers';
 import { counterShortfallDispute, startShortfallDispute } from '../../../fixtures/jurisdiction/real-dispute-shortfall';
+import { startLocalChain } from '../../../helpers/jurisdiction/local-chain';
 
 // A mnemonic re-imported without a checkpoint folds its full Jurisdiction
 // history. If that Entity disputed on another device and the peer answered
@@ -28,39 +28,14 @@ const CHAIN_ID = 31_337;
 const RUNTIME_SEED = 'counter-dispute-reimport';
 const JURISDICTION_NAME = 'Counter Dispute Reimport';
 
-const reservePort = (): Promise<number> =>
-  new Promise((resolve, reject) => {
-    const server = createServer();
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address();
-      if (!address || typeof address === 'string') return reject(new Error('no port'));
-      server.close(error => (error ? reject(error) : resolve(address.port)));
-    });
-  });
-
 let anvil: ChildProcess | null = null;
 let adapter: JAdapter | null = null;
 let rpcUrl = '';
 
 beforeAll(async () => {
-  const port = await reservePort();
-  rpcUrl = `http://127.0.0.1:${port}`;
-  anvil = spawn('anvil', [
-    '--host', '127.0.0.1', '--port', String(port), '--chain-id', String(CHAIN_ID),
-    '--block-gas-limit', '60000000', '--silent',
-  ], { stdio: 'ignore' });
-  const probe = createXlnJsonRpcProvider(rpcUrl);
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      await probe.getBlockNumber();
-      break;
-    } catch (error) {
-      if (attempt > 100) throw error;
-      await Bun.sleep(50);
-    }
-  }
-  await probe.destroy();
+  const chain = await startLocalChain(CHAIN_ID);
+  anvil = chain.process;
+  rpcUrl = chain.rpcUrl;
   adapter = await createJAdapter({ mode: 'rpc', chainId: CHAIN_ID, rpcUrl, watchPollMs: 100 });
   await adapter.deployStack();
 }, 60_000);

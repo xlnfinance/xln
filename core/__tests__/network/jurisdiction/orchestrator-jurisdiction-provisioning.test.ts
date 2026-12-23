@@ -2,7 +2,6 @@ import { expect, test } from 'bun:test';
 import { spawn } from 'node:child_process';
 import { readdirSync, statSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { safeStringify } from '../../../protocol/serialization';
@@ -24,6 +23,7 @@ import {
 import { createEmptyEnv, enqueueRuntimeInput, processRuntime } from '../../../runtime';
 import { setScenarioStorageEnabled } from '../../../scenarios/harness/helpers';
 import { stopProcess, type ManagedChildProcess } from '../../../scripts/e2e/harness/e2e-managed-process';
+import { reservePort } from '../../helpers/process/free-port';
 
 const CHAIN_ID = 31_337;
 const CHAIN_ID_2 = 31_338;
@@ -155,19 +155,6 @@ test('every jurisdictions.json writer goes through the atomic replace', async ()
   expect(source.match(/writeJurisdictionsFileAtomic\(/g)?.length).toBeGreaterThanOrEqual(5);
 });
 
-const reservePort = async (): Promise<number> => await new Promise((resolve, reject) => {
-  const server = createServer();
-  server.once('error', reject);
-  server.listen(0, '127.0.0.1', () => {
-    const address = server.address();
-    if (!address || typeof address === 'string') {
-      server.close();
-      reject(new Error('PRIMARY_RPC_TEST_PORT_RESERVATION_FAILED'));
-      return;
-    }
-    server.close((error) => error ? reject(error) : resolve(address.port));
-  });
-});
 const rpcCall = async (rpcUrl: string, method: string, params: unknown[] = []): Promise<unknown> => {
   const response = await fetch(rpcUrl, {
     method: 'POST',

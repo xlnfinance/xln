@@ -1,24 +1,15 @@
 import { describe, expect, test } from 'bun:test';
-import { createServer } from 'node:net';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HDNodeWallet, JsonRpcProvider, Mnemonic, Wallet, getIndexedAccountPath, parseEther } from 'ethers';
 import { createOrchestratorProxyHandlers } from '../../../node/orchestrator/proxy';
 import { safeStringify } from '../../../protocol/serialization';
-
-const freePort = (): Promise<number> => new Promise((resolve, reject) => {
-  const server = createServer();
-  server.once('error', reject);
-  server.listen(0, '127.0.0.1', () => {
-    const address = server.address();
-    server.close(() => (address && typeof address === 'object' ? resolve(address.port) : reject(new Error('PORT'))));
-  });
-});
+import { reservePort } from '../../helpers/process/free-port';
 
 /** One real node behind the public bridge, so signature, nonce and chain stay its checks. */
 const withAnvil = async (run: (rpcUrl: string) => Promise<void>): Promise<void> => {
-  const port = await freePort();
+  const port = await reservePort();
   const rpcUrl = `http://127.0.0.1:${port}`;
   const root = await mkdtemp(join(tmpdir(), 'xln-rpc-bridge-'));
   const child = Bun.spawn(['anvil', '--host', '127.0.0.1', '--port', String(port), '--chain-id', '31337'], {

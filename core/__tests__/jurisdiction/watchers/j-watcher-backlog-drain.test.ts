@@ -1,6 +1,5 @@
 import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ethers } from 'ethers';
@@ -32,6 +31,7 @@ import {
 import { attachLiveJAdapter } from '../../../runtime/j-submit/live-jadapters';
 import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';
 import { cleanupTestProcesses, spawnTestProcess } from '../../helpers/process/test-process';
+import { reservePort } from '../../helpers/process/free-port';
 
 const CHAIN_ID = 31_337;
 const RUNTIME_SEED = 'j-watcher-backlog-drain';
@@ -70,21 +70,6 @@ let managedAnvil: ManagedAnvil | null = null;
 let anvilTmpRoot: string | null = null;
 let adapter: JAdapter | null = null;
 let rpcProxy: RpcGateProxy | null = null;
-
-const reservePort = async (): Promise<number> =>
-  await new Promise((resolve, reject) => {
-    const server = createServer();
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address();
-      if (!address || typeof address === 'string') {
-        server.close();
-        reject(new Error('J_WATCHER_BACKLOG_PORT_RESERVATION_FAILED'));
-        return;
-      }
-      server.close(error => (error ? reject(error) : resolve(address.port)));
-    });
-  });
 
 const waitForRpc = async (managed: ManagedAnvil): Promise<void> => {
   const provider = createXlnJsonRpcProvider(managed.rpcUrl);

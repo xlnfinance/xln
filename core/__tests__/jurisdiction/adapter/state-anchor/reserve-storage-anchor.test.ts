@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { spawn, type ChildProcess } from 'node:child_process';
-import { createServer } from 'node:net';
+import type { ChildProcess } from 'node:child_process';
 import { ethers } from 'ethers';
 
 import type { EntityState, JurisdictionConfig } from '../../../../entity/types';
@@ -20,6 +19,7 @@ import {
 } from '../../../../jurisdiction/adapter/rpc/state-anchor/rpc-reserve-anchor';
 import { buildNonceAnchorRoot, nonceViewFromFold, readEntityNonceAnchor } from '../../../../jurisdiction/adapter/rpc/state-anchor/rpc-nonce-anchor';
 import { createEmptyBatch } from '../../../../jurisdiction/machine/batch';
+import { startLocalChain } from '../../../helpers/jurisdiction/local-chain';
 
 // The Entity reserve fold (canonical applyReserveUpdatedJEvent over the real
 // Depository log history) and eth_getProof storage at the same hash-bound block
@@ -27,17 +27,6 @@ import { createEmptyBatch } from '../../../../jurisdiction/machine/batch';
 // mints, signed reserve-to-reserve transfers including a full drain, and a
 // signed reserve-to-collateral that also emits AccountSettled.
 const CHAIN_ID = 31_337;
-
-const reservePort = (): Promise<number> =>
-  new Promise((resolve, reject) => {
-    const server = createServer();
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address();
-      if (!address || typeof address === 'string') return reject(new Error('no port'));
-      server.close(error => (error ? reject(error) : resolve(address.port)));
-    });
-  });
 
 let anvil: ChildProcess | null = null;
 let adapter: JAdapter | null = null;
@@ -83,23 +72,10 @@ const mined = async (): Promise<{ number: number; hash: string }> => {
 };
 
 beforeAll(async () => {
-  const port = await reservePort();
-  const rpcUrl = `http://127.0.0.1:${port}`;
-  anvil = spawn('anvil', [
-    '--host', '127.0.0.1', '--port', String(port), '--chain-id', String(CHAIN_ID),
-    '--block-gas-limit', '60000000', '--silent',
-  ], { stdio: 'ignore' });
-  provider = createXlnJsonRpcProvider(rpcUrl);
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      await provider.getBlockNumber();
-      break;
-    } catch (error) {
-      if (attempt > 100) throw error;
-      await Bun.sleep(50);
-    }
-  }
-  adapter = await createJAdapter({ mode: 'rpc', chainId: CHAIN_ID, rpcUrl });
+  const chain = await startLocalChain(CHAIN_ID);
+  anvil = chain.process;
+  provider = createXlnJsonRpcProvider(chain.rpcUrl);
+  adapter = await createJAdapter({ mode: 'rpc', chainId: CHAIN_ID, rpcUrl: chain.rpcUrl });
   await adapter.deployStack();
   jurisdiction = {
     chainId: CHAIN_ID,

@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 import { createXlnJsonRpcProvider } from '../../../../jurisdiction/adapter';
+import { reservePort } from '../../../helpers/process/free-port';
 
 const CHAIN_ID = 31_337;
 const fixture = join(import.meta.dir, '../../../fixtures/jurisdiction/j-submit-real-rpc-crash-child.ts');
@@ -65,20 +65,6 @@ type RecoveryProof = {
   restoredJHistoryScannedThrough: Record<string, number | null>;
   receiverAdmissionFrames: number | null;
 };
-
-const reservePort = async (): Promise<number> => await new Promise((resolvePort, reject) => {
-  const server = createServer();
-  server.once('error', reject);
-  server.listen(0, '127.0.0.1', () => {
-    const address = server.address();
-    if (!address || typeof address === 'string') {
-      server.close();
-      reject(new Error('J_SUBMIT_REAL_RPC_PORT_RESERVATION_FAILED'));
-      return;
-    }
-    server.close((error) => error ? reject(error) : resolvePort(address.port));
-  });
-});
 
 const startAnvil = async (): Promise<ManagedAnvil> => {
   const port = await reservePort();

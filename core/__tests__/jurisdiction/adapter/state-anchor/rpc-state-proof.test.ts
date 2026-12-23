@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { spawn, type ChildProcess } from 'node:child_process';
-import { createServer } from 'node:net';
+import type { ChildProcess } from 'node:child_process';
 import { ethers } from 'ethers';
 
 import {
@@ -10,20 +9,10 @@ import {
   verifyStorageProof,
   type GetProofResponse,
 } from '../../../../jurisdiction/adapter/rpc/state-anchor/rpc-state-proof';
+import { startLocalChain } from '../../../helpers/jurisdiction/local-chain';
 
 const ANVIL_KEY = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcad083cddc9fd5e1d';
 const SLOT_COUNT = 16;
-
-const reservePort = (): Promise<number> =>
-  new Promise((resolve, reject) => {
-    const server = createServer();
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address();
-      if (!address || typeof address === 'string') return reject(new Error('no port'));
-      server.close(error => (error ? reject(error) : resolve(address.port)));
-    });
-  });
 
 // Init code: SSTORE(slot i, i+1) for i < SLOT_COUNT, then return empty runtime code.
 const storingInitCode = (): string => {
@@ -48,20 +37,9 @@ const getProof = async (address: string, slots: readonly bigint[], tag = blockTa
 const allSlots = Array.from({ length: SLOT_COUNT }, (_, slot) => BigInt(slot));
 
 beforeAll(async () => {
-  const port = await reservePort();
-  anvil = spawn('anvil', ['--host', '127.0.0.1', '--port', String(port), '--chain-id', '31337', '--silent'], {
-    stdio: 'ignore',
-  });
-  provider = new ethers.JsonRpcProvider(`http://127.0.0.1:${port}`, 31337, { staticNetwork: true });
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      await provider.getBlockNumber();
-      break;
-    } catch (error) {
-      if (attempt > 100) throw error;
-      await new Promise(resolve => setTimeout(resolve, 50));
-    }
-  }
+  const chain = await startLocalChain(31337);
+  anvil = chain.process;
+  provider = new ethers.JsonRpcProvider(chain.rpcUrl, 31337, { staticNetwork: true });
   const wallet = new ethers.Wallet(ANVIL_KEY, provider);
   deployer = wallet.address;
   await provider.send('anvil_setBalance', [deployer, ethers.toQuantity(ethers.parseEther('10'))]);
