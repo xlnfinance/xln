@@ -19,6 +19,9 @@ test('both dispute participants see every phase, even with no local signer', () 
   stream.publish(depository, 1, 14, events);
   stream.publish(depository, 14, 14, events);
   expect(readers.map(reader => reader.drain().entries.map(entry => entry.type))).toEqual([phases, phases, []]);
+  const bad = { ...events[0]!, args: { sender, counterentity, get details(): string { throw new Error('decode'); } } };
+  stream.publish(depository, 14, 14, [bad, events[1]!]);
+  expect(readers[0]!.drain()).toMatchObject({ dropped: 1, entries: [{ type: phases[1] }] });
   readers.forEach(reader => reader.close());
   expect(stream.active()).toBe(false);
 });

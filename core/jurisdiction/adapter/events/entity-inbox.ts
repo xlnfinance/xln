@@ -63,14 +63,19 @@ export const createEntityInboxes = (chainId: number) => {
     for (const reader of readers) {
       reader.entries = reader.entries.filter(entry => entry.blockNumber < from || entry.blockNumber > to);
       for (const event of events) {
-        if (!matches(event, reader.id) || event.logIndex === undefined) continue;
-        reader.entries.push({
-          chainId, depository, entityId: reader.id,
-          blockNumber: event.blockNumber, blockHash: event.blockHash,
-          transactionHash: event.transactionHash, logIndex: event.logIndex,
-          type: event.name, data: copyArgs(event.args),
-          kind: isCanonicalEvent(event) ? 'protocol' : 'telemetry',
-        });
+        try {
+          if (!matches(event, reader.id) || event.logIndex === undefined) continue;
+          reader.entries.push({
+            chainId, depository, entityId: reader.id,
+            blockNumber: event.blockNumber, blockHash: event.blockHash,
+            transactionHash: event.transactionHash, logIndex: event.logIndex,
+            type: event.name, data: copyArgs(event.args),
+            kind: isCanonicalEvent(event) ? 'protocol' : 'telemetry',
+          });
+        } catch {
+          // A display-only conversion must never fail an already queued page.
+          reader.dropped++;
+        }
       }
       if (reader.entries.length > 1024) reader.dropped += reader.entries.splice(0, reader.entries.length - 1024).length;
     }

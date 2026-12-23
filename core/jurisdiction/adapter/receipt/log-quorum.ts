@@ -1,3 +1,4 @@
+import { rpcEndpointIdentity } from '../chain-ids';
 import type { LogFilter } from './log-filters';
 import { ethers } from 'ethers';
 import type { JReplica } from '../../../types/jurisdiction-runtime';
@@ -5,14 +6,6 @@ import { RpcTransportUnavailableError } from '../../../protocol/errors/j-adapter
 import { sendRpcBatch } from '../rpc-utils';
 
 export type LogQuorum = { peers: string[]; min: number; chainId: number };
-
-// The desktop adapter canonicalizes 127.0.0.1 to localhost. Those aliases
-// must match the primary and cannot be counted as separate providers.
-const endpointIdentity = (value: string): string => {
-  const url = new URL(value);
-  if (url.hostname === '127.0.0.1' || url.hostname === '[::1]') url.hostname = 'localhost';
-  return url.href;
-};
 
 export const watcherLogSources = (replica: JReplica, primary?: string): { quorum?: LogQuorum } => {
   const min = replica.watcherLogQuorum;
@@ -22,7 +15,7 @@ export const watcherLogSources = (replica: JReplica, primary?: string): { quorum
   if (!primary || !chainId || !Number.isSafeInteger(min) || min < 1 || min > peers.length + 1 || peers.length > 3) {
     throw new Error('J_LOG_QUORUM_CONFIG_INVALID');
   }
-  if (!replica.rpcs?.[0] || endpointIdentity(replica.rpcs[0]) !== endpointIdentity(primary)) {
+  if (!replica.rpcs?.[0] || rpcEndpointIdentity(replica.rpcs[0]) !== rpcEndpointIdentity(primary)) {
     throw new Error('J_LOG_QUORUM_PRIMARY_MISMATCH');
   }
   const urls = [primary, ...peers].map(value => {
@@ -30,7 +23,7 @@ export const watcherLogSources = (replica: JReplica, primary?: string): { quorum
     if (!['https:', 'http:'].includes(url.protocol) || url.hash || url.username || url.password) {
       throw new Error('J_LOG_QUORUM_URL_INVALID');
     }
-    return endpointIdentity(url.href);
+    return rpcEndpointIdentity(url.href);
   });
   if (new Set(urls).size !== urls.length) throw new Error('J_LOG_QUORUM_DUPLICATE');
   return { quorum: { peers, min, chainId } };

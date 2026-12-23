@@ -1,4 +1,4 @@
-import { isTronChainId } from '../../jurisdiction/adapter/chain-ids';
+import { isTronChainId, rpcEndpointIdentity } from '../../jurisdiction/adapter/chain-ids';
 import { ethers } from 'ethers';
 import type { JurisdictionImportRequest, JurisdictionImportResult } from '../types';
 
@@ -67,7 +67,7 @@ export const normalizeJurisdictionImportRequest = (
     if (url.hash || url.username || url.password) throw new Error(`IMPORT_J_RPC_INVALID:${index}`);
     return url.toString();
   });
-  if (new Set(rpcs).size !== rpcs.length) throw new Error('IMPORT_J_RPC_DUPLICATED');
+  if (new Set(rpcs.map(rpcEndpointIdentity)).size !== rpcs.length) throw new Error('IMPORT_J_RPC_DUPLICATED');
   if (rpcs.length > 4) throw new Error(`IMPORT_J_RPC_LIMIT_EXCEEDED:${rpcs.length}`);
   const isBrowserVM = rpcs.length === 0;
   const contracts = normalizeJurisdictionImportContracts(raw.contracts, !isBrowserVM);

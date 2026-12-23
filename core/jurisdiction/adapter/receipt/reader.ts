@@ -501,7 +501,7 @@ export const readAuthenticatedReceiptRange = async (
       const receipts = await readBlockReceipts(send, block);
       return collectWatchedLogs(block, receipts, addresses, await createCanonicalReceiptProofs(receipts, block.receiptsRoot));
     })).flat().filter(log => filters.some(filter => matchesLogFilter(log, filter)));
-    assertRangeFenceUnchanged(before, await read(before.map(block => block.number)));
+    assertRangeFenceUnchanged(blocks, await read(blocks.map(block => block.number)));
     const actual = logs.map(canonicalLogKey).sort();
     if (keys.length !== actual.length || keys.some((key, i) => key !== actual[i])) {
       throw new RpcTransportUnavailableError('J_RECEIPT_INDEX_MISMATCH');
