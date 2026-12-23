@@ -7,6 +7,9 @@ describe('canonical scenario catalog', () => {
   test('every CLI id is browser-loadable or carries an explicit reason', () => {
     const ids = SCENARIOS.map(scenario => scenario.id);
     expect(new Set(ids).size).toBe(ids.length);
+    const core = resolveScenarioSet('core');
+    expect(new Set(core).size).toBe(core.length);
+    expect(ids.filter(id => !core.includes(id))).toEqual(['grid', 'rapid-fire', 'mm-mesh']);
     // Exact catalog identity and order: a bare count went stale and cannot see a swap.
     expect(ids).toEqual([
       'lending-lifecycle', 'lending-before-deadline', 'lending-after-deadline',

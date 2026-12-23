@@ -7,6 +7,7 @@ import {
   computeFrameHash,
 } from '../../../core/account/consensus/frame/hash';
 import { accountHasProposableMempool } from '../../../core/entity/consensus/account/mempool-eligibility';
+import { crossJDeadlines } from '../../../core/extensions/cross-j/deadlines';
 import { selectCrossJOpeningAccountProposalTxs } from '../../../core/entity/transition/cross-j-proposer-materialization';
 import type { EntityState } from '../../../core/entity/types';
 import type { ValidatorJHistory } from '../../../core/types/jurisdiction-events';
@@ -157,23 +158,24 @@ const txFor = (label: CrossJOpeningTxLabel, role: CrossJOpeningRole): AccountTx 
       },
     };
   }
-  const leg = roleLeg(role);
+  const deadlines = crossJDeadlines(crossRoute);
+  const pull = (leg: 'source' | 'target') => ({
+    pullId: `${orderId}-${leg}`,
+    tokenId: crossRoute[leg].tokenId,
+    amount: crossRoute[leg].amount,
+    signedAmount: -crossRoute[leg].amount,
+    deadline: deadlines[leg],
+    fullHash: orderByte(`full:${orderId}`),
+    partialRoot: orderByte(`partial:${orderId}`),
+  });
   return {
     type: 'cross_pull_lock',
-    data: {
-      pullId: `${orderId}-${leg}`,
-      tokenId: leg === 'source' ? 1 : 2,
-      amount: -crossRoute[leg].amount,
-      fullHash: orderByte(`full:${orderId}`),
-      partialRoot: orderByte(`partial:${orderId}`),
-      crossJurisdiction: { orderId, routeHash: crossRoute.routeHash!, leg },
-      crossJurisdictionRoute: crossRoute,
-    },
+    data: { leg: roleLeg(role), route: { ...crossRoute, sourcePull: pull('source'), targetPull: pull('target') } },
   };
 };
 
 const labelFor = (tx: AccountTx): CrossJOpeningTxLabel => {
-  if (tx.type === 'cross_pull_lock') return `pull:${tx.data.crossJurisdiction.orderId}`;
+  if (tx.type === 'cross_pull_lock') return `pull:${tx.data.route.orderId}`;
   if (tx.type === 'cross_pull_close') return `close:${tx.data.crossJurisdiction.orderId}`;
   return tx.type === 'settle_transition' ? 'submit' : 'ordinary';
 };

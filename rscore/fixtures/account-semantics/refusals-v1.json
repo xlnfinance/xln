@@ -2173,12 +2173,7 @@
       "accepted": false,
       "tx": {
         "data": {
-          "amount": {
-            "__xlnType": "BigInt",
-            "value": "1"
-          },
-          "pullId": "a",
-          "tokenId": 1
+          "leg": "source"
         },
         "type": "cross_pull_lock"
       }

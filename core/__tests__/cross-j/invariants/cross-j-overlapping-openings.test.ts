@@ -1020,24 +1020,11 @@ test('a forged uncommitted opening pair at an ancestor height still raises a str
     for (const tx of copy.entityTxs ?? []) {
       if (tx.type !== 'accountInput' || tx.data.kind !== 'ack_frame') continue;
       for (const accountTx of tx.data.proposal.frame.accountTxs) {
-        if (accountTx.type === 'cross_pull_lock' && accountTx.data.crossJurisdiction) {
-          accountTx.data.fullHash = forgedFullHash;
-          accountTx.data.partialRoot = forgedPartialRoot;
-          accountTx.data.crossJurisdiction.orderId = 'forged-never-committed';
-          accountTx.data.crossJurisdiction.routeHash = forgedRouteHash;
-          if (accountTx.data.crossJurisdictionRoute) {
-            accountTx.data.crossJurisdictionRoute.orderId = 'forged-never-committed';
-            accountTx.data.crossJurisdictionRoute.routeHash = forgedRouteHash;
-            if (accountTx.data.crossJurisdictionRoute.sourcePull) {
-              accountTx.data.crossJurisdictionRoute.sourcePull.fullHash = forgedFullHash;
-              accountTx.data.crossJurisdictionRoute.sourcePull.partialRoot = forgedPartialRoot;
-            }
-            if (accountTx.data.crossJurisdictionRoute.targetPull) {
-              accountTx.data.crossJurisdictionRoute.targetPull.fullHash = forgedFullHash;
-              accountTx.data.crossJurisdictionRoute.targetPull.partialRoot = forgedPartialRoot;
-            }
-          }
-        }
+        if (accountTx.type !== 'cross_pull_lock') continue;
+        const { route } = accountTx.data;
+        Object.assign(route, { orderId: 'forged-never-committed', routeHash: forgedRouteHash });
+        Object.assign(route.sourcePull!, { fullHash: forgedFullHash, partialRoot: forgedPartialRoot });
+        Object.assign(route.targetPull!, { fullHash: forgedFullHash, partialRoot: forgedPartialRoot });
       }
     }
     await resignHubProposal(hub, copy);
@@ -1062,7 +1049,7 @@ test('a replayed ancestor opening pair with a mutated amount still raises a stru
     for (const tx of copy.entityTxs ?? []) {
       if (tx.type !== 'accountInput' || tx.data.kind !== 'ack_frame') continue;
       for (const accountTx of tx.data.proposal.frame.accountTxs) {
-        if (accountTx.type === 'cross_pull_lock') accountTx.data.amount += 1n;
+        if (accountTx.type === 'cross_pull_lock') accountTx.data.route[`${accountTx.data.leg}Pull`]!.signedAmount += 1n;
       }
     }
     await resignHubProposal(hub, copy);
@@ -1213,8 +1200,8 @@ test('an exact-height committed opening replay retains its atomic marker', async
   expect(selected.inputs.map(input => input.atomicCrossJurisdictionPair?.phase)).toEqual(['proposal', 'proposal']);
 });
 
-// Adversarial control isolating the lock amount, the route terms and the Pull deadline (re-signed with real Hub key).
-test.each(['amount', 'sourceAmount', 'targetAmount', 'createdAt', 'sourcePullDeadline'] as const)(
+// Adversarial control isolating the Pull amount, the route terms and the Pull deadline (re-signed with real Hub key).
+test.each(['pullAmount', 'sourceAmount', 'targetAmount', 'createdAt', 'sourcePullDeadline'] as const)(
   'a replayed ancestor opening pair with a mutated source lock %s still raises a structural mismatch incident',
   async field => {
     const { hub, user, run, settle, openingInputs } = await captureOpeningPair();
@@ -1226,9 +1213,9 @@ test.each(['amount', 'sourceAmount', 'targetAmount', 'createdAt', 'sourcePullDea
       for (const tx of copy.entityTxs ?? []) {
         if (tx.type !== 'accountInput' || tx.data.kind !== 'ack_frame') continue;
         for (const accountTx of tx.data.proposal.frame.accountTxs) {
-          if (accountTx.type === 'cross_pull_lock' && accountTx.data.crossJurisdiction.leg === 'source') {
-            const route = accountTx.data.crossJurisdictionRoute;
-            if (field === 'amount') accountTx.data.amount += 1n;
+          if (accountTx.type === 'cross_pull_lock' && accountTx.data.leg === 'source') {
+            const { route } = accountTx.data;
+            if (field === 'pullAmount') route.sourcePull!.signedAmount += 1n;
             else if (field === 'sourceAmount') route.source.amount += 1n;
             else if (field === 'targetAmount') route.target.amount += 1n;
             else if (field === 'createdAt') route.createdAt += 1;

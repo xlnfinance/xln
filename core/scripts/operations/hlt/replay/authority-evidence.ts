@@ -104,7 +104,7 @@ const countAccountTx = (tx: AccountTx, coverage: MixedCoverage): void => {
   if (tx.type.startsWith('lending_')) coverage.lendingAccountTxs += 1;
   if (tx.type.startsWith('cross_')) coverage.crossAccountTxs += 1;
   if (tx.type === 'swap_offer') coverage.sameChainSwapOffers += 1;
-  if (tx.type === 'cross_pull_lock' && tx.data.crossJurisdiction.leg === 'source') coverage.crossOffers += 1;
+  if (tx.type === 'cross_pull_lock' && tx.data.leg === 'source') coverage.crossOffers += 1;
   if (tx.type === 'swap_resolve') coverage.sameChainSwapResolves += 1;
   if (tx.type === 'swap_cancel_request') coverage.sameChainSwapCancels += 1;
   if (tx.type === 'direct_payment') coverage.directAccountPayments += 1;

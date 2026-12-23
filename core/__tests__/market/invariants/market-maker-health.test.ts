@@ -694,7 +694,7 @@ test('runtime market maker health stays red when same-chain offers are committed
     height: 2,
     accountTxs: [{
       type: 'cross_pull_lock',
-      data: { crossJurisdiction: buildCrossJurisdictionPullBinding(pendingSpec.crossJurisdiction!, 'source') },
+      data: { leg: 'source', route: pendingSpec.crossJurisdiction! },
     }],
   } as AccountState['pendingFrame'];
 

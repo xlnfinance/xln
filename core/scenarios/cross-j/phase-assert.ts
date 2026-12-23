@@ -1,5 +1,6 @@
 import { isLeftEntity } from '../../account/utils';
-import { CROSS_J_MAX_FILL_RATIO } from '../../extensions/cross-j';
+import { CROSS_J_MAX_FILL_RATIO, crossJurisdictionLegPull, deriveCanonicalCrossJurisdictionMarket } from '../../extensions/cross-j';
+import { crossJDeadlines } from '../../extensions/cross-j/deadlines';
 import { crossJurisdictionBookOwnerRef } from '../../extensions/cross-j/market';
 import { deriveTransferOffdeltaChange } from '../../protocol/transform/delta-movement';
 import { asTokenId } from '../../protocol/units';
@@ -18,6 +19,7 @@ import {
   isAccountWriteLaneIdle,
 } from '../../node/orchestrator/mesh/mesh-common';
 import { hasCrossJurisdictionBookOrder } from '../../books/swap/cross-j';
+import { getBookOrder } from '../../books/swap';
 import { getEntityReplicaById } from '../../node/api/server/entities/lookup';
 import { assert } from '../harness/helpers';
 
@@ -129,128 +131,141 @@ export const defaultCrossJCreditPairs = (
   },
 ];
 
-/**
- * PHASE 3b — after materialize: Entity route resting + Account offer/pulls +
- * cross-j book row on the book owner. The source Account holds the order as its live Pull.
- */
+const crossJBookOrder = (env: RuntimeReplica, route: CrossJurisdictionSwapRoute) => {
+  const owner = getEntityReplicaById(env, crossJurisdictionBookOwnerRef(route));
+  const { venueId } = deriveCanonicalCrossJurisdictionMarket(route);
+  const book = owner?.state.orderbookExt?.books.get(venueId);
+  return book && getBookOrder(book, `${route.source.entityId}:${route.orderId}`);
+};
+
+/** Both Hubs have a resting route, signed Pulls and a live row at the book owner. */
 export const assertCrossJOrderbooksReady = (
   env: RuntimeReplica,
   orderId: string,
   sourceHubEntityId: string,
   targetHubEntityId: string,
-): CrossJurisdictionSwapRoute => {
+): bigint => {
   const sourceHub = getEntityReplicaById(env, sourceHubEntityId);
   const targetHub = getEntityReplicaById(env, targetHubEntityId);
-  assert(Boolean(sourceHub), `phase=ORDERBOOK source hub missing ${sourceHubEntityId.slice(-8)}`, env);
-  assert(Boolean(targetHub), `phase=ORDERBOOK target hub missing ${targetHubEntityId.slice(-8)}`, env);
-
-  const sourceRoute = sourceHub!.state.crossJurisdictionSwaps?.get(orderId);
-  const targetRoute = targetHub!.state.crossJurisdictionSwaps?.get(orderId);
-  assert(Boolean(sourceRoute), `phase=ORDERBOOK source route missing orderId=${orderId}`, env);
-  assert(Boolean(targetRoute), `phase=ORDERBOOK target route missing orderId=${orderId}`, env);
+  const sourceRoute = sourceHub?.state.crossJurisdictionSwaps?.get(orderId);
+  const targetRoute = targetHub?.state.crossJurisdictionSwaps?.get(orderId);
   assert(
-    sourceRoute!.status === 'resting',
-    `phase=ORDERBOOK source status=${sourceRoute!.status} want=resting`,
+    sourceRoute?.status === 'resting' && targetRoute?.status === 'resting' &&
+    !!sourceRoute.routeHash && sourceRoute.routeHash === targetRoute.routeHash,
+    `phase=ORDERBOOK orderId=${orderId} both Hubs have the same resting route`,
     env,
   );
-  assert(
-    targetRoute!.status === 'resting',
-    `phase=ORDERBOOK target status=${targetRoute!.status} want=resting`,
-    env,
-  );
-  assert(Boolean(sourceRoute!.sourcePull), `phase=ORDERBOOK sourcePull missing`, env);
-  assert(Boolean(sourceRoute!.targetPull), `phase=ORDERBOOK targetPull missing`, env);
-
-  const sourceUser = String(sourceRoute!.source.entityId);
-  const targetUser = String(sourceRoute!.target.counterpartyEntityId);
-  const sourceAccount = getAccountReplica(env, sourceHubEntityId, sourceUser);
-  const targetAccount = getAccountReplica(env, targetHubEntityId, targetUser);
-  assert(Boolean(sourceAccount), `phase=ORDERBOOK source account missing`, env);
-  assert(Boolean(targetAccount), `phase=ORDERBOOK target account missing`, env);
-
-  assert(
-    Boolean(sourceAccount!.state.pulls?.has(sourceRoute!.sourcePull!.pullId)),
-    `phase=ORDERBOOK source pull not committed pullId=${sourceRoute!.sourcePull!.pullId.slice(-8)}`,
-    env,
-  );
-  assert(
-    Boolean(targetAccount!.state.pulls?.has(sourceRoute!.targetPull!.pullId)),
-    `phase=ORDERBOOK target pull not committed pullId=${sourceRoute!.targetPull!.pullId.slice(-8)}`,
-    env,
-  );
-
-  for (const [leg, account] of [[sourceRoute!.source, sourceAccount!], [sourceRoute!.target, targetAccount!]] as const) {
-    const delta = account.state.deltas.get(leg.tokenId);
-    const leftPays = isLeftEntity(leg.entityId, leg.counterpartyEntityId);
-    assert(
-      delta?.offdelta === 0n && delta.leftHold === (leftPays ? leg.amount : 0n) &&
-      delta.rightHold === (leftPays ? 0n : leg.amount),
-      `phase=ORDERBOOK exact hold token=${leg.tokenId} amount=${leg.amount}`, env,
-    );
-  }
-
-  // Cross-j book row on the book owner (usually source hub / book hub).
-  const bookOwnerId = crossJurisdictionBookOwnerRef(sourceRoute!);
-  const bookOwner = getEntityReplicaById(env, bookOwnerId);
-  assert(Boolean(bookOwner), `phase=ORDERBOOK book owner missing ${bookOwnerId.slice(-8)}`, env);
-  assert(
-    hasCrossJurisdictionBookOrder(bookOwner!.state, sourceRoute!),
-    `phase=ORDERBOOK cross-j book row missing owner=${bookOwnerId.slice(-8)} orderId=${orderId}`,
-    env,
-  );
-
-  ok(
-    `phase=ORDERBOOK orderId=${orderId} status=resting ` +
-    `sameJOffer=1 sourcePull=1 targetPull=1 crossJBook=1`,
-  );
-  return sourceRoute!;
+  assertCrossJOpenHolds(env, sourceRoute, 'hubs');
+  const order = crossJBookOrder(env, sourceRoute);
+  assert(order && order.qtyLots > 0n, `phase=ORDERBOOK cross-j book row missing orderId=${orderId}`, env);
+  return order.qtyLots;
 };
 
-/** Fresh dual-Runtime accounts carry only this scenario's swaps. A pure cancel
- * must leave them at zero before they are reused for the exact full fill. */
+type CrossJRole = 'hubs' | 'users';
+
+const crossJAccountLegs = (route: CrossJurisdictionSwapRoute, role: CrossJRole) =>
+  (['source', 'target'] as const).map(leg => {
+    const { entityId: payer, counterpartyEntityId: receiver } = route[leg];
+    const localPays = (role === 'users') === (leg === 'source');
+    return { leg, actor: localPays ? payer : receiver, peer: localPays ? receiver : payer };
+  });
+
+/** A book match alone changes neither bilateral balance nor a signed Pull. */
+export const assertCrossJOpenHolds = (
+  env: RuntimeReplica,
+  route: CrossJurisdictionSwapRoute,
+  role: CrossJRole,
+): void => {
+  const deadlines = crossJDeadlines(route);
+  for (const { leg, actor, peer } of crossJAccountLegs(route, role)) {
+    const terms = route[leg];
+    const account = getAccountReplica(env, actor, peer);
+    const pull = crossJurisdictionLegPull(route, leg);
+    const locked = pull && account?.state.pulls?.get(pull.pullId);
+    const delta = account?.state.deltas.get(terms.tokenId);
+    const leftPays = isLeftEntity(terms.entityId, terms.counterpartyEntityId);
+    const label = `orderId=${route.orderId} ${role} ${leg}`;
+    assert(
+      pull && locked && locked.crossJurisdiction.leg === leg &&
+      locked.crossJurisdiction.orderId === route.orderId && locked.crossJurisdiction.routeHash === route.routeHash &&
+      locked.tokenId === terms.tokenId && locked.amount === (leftPays ? -terms.amount : terms.amount) &&
+      pull.deadline === deadlines[leg] && locked.deadline === deadlines[leg],
+      `${label} committed Pull matches the signed leg and deadline`, env,
+    );
+    assert(
+      delta?.offdelta === 0n && delta.leftHold === (leftPays ? terms.amount : 0n) &&
+      delta.rightHold === (leftPays ? 0n : terms.amount),
+      `${label} original hold and no movement before close`, env,
+    );
+  }
+};
+
+const USDC_AMOUNT = 1_000_000_000n;
+const WETH_AMOUNT = 400_000_000_000_000_000n;
+const HALF_FILL_RATIO = 32_768;
+
+export const assertCrossJPartialMatch = (
+  env: RuntimeReplica,
+  route: CrossJurisdictionSwapRoute,
+  originalLots: bigint,
+): void => {
+  assert(
+    route.fillSeq === 1 && route.cumulativeFillRatio === HALF_FILL_RATIO &&
+    route.executionSourceAmount === USDC_AMOUNT && route.executionTargetAmount === WETH_AMOUNT,
+    `orderId=${route.orderId} exactly half matched in one book execution`, env,
+  );
+  const order = crossJBookOrder(env, route);
+  assert(order && order.qtyLots > 0n && order.qtyLots < originalLots,
+    `orderId=${route.orderId} book row stays open with fewer lots`, env);
+  assertCrossJOpenHolds(env, route, 'hubs');
+};
+
 export const crossJOutcomeReady = (
   env: RuntimeReplica,
   orderId: string,
-  role: 'hubs' | 'users',
+  role: CrossJRole,
   sourceActor: string,
   targetActor: string,
-  expected: 'cancelled' | 'settled',
-  reverse = false,
+  outcome: 'cancelled' | 'partial' | 'full',
 ): boolean => {
   const first = getEntityReplicaById(env, sourceActor)?.state.crossJurisdictionSwaps?.get(orderId);
   const second = getEntityReplicaById(env, targetActor)?.state.crossJurisdictionSwaps?.get(orderId);
   if (!first || !second) return false;
-  const paid = expected === 'settled';
-  const label = `phase=${expected} role=${role} orderId=${orderId}`;
+  const expected = outcome === 'cancelled' ? 'cancelled' : 'settled';
+  const label = `outcome=${outcome} role=${role} orderId=${orderId}`;
+  const reverse = outcome === 'full';
   const usdc = asTokenId(1);
   const weth = asTokenId(2);
+  const ratio = outcome === 'cancelled' ? 0 : outcome === 'partial' ? HALF_FILL_RATIO : CROSS_J_MAX_FILL_RATIO;
   const sourceToken = reverse ? weth : usdc;
   const targetToken = reverse ? usdc : weth;
   // Independent fixture at 2,500 USDC per WETH. Do not reuse the order's USD conversion.
-  const usdcAmount = 1_000_000_000n;
-  const wethAmount = 400_000_000_000_000_000n;
-  const sourceAmount = reverse ? wethAmount : usdcAmount;
-  const targetAmount = reverse ? usdcAmount : wethAmount;
-  for (const [route, leg, actor] of [[first, 'source', sourceActor], [second, 'target', targetActor]] as const) {
+  const size = outcome === 'partial' ? 2n : 1n;
+  const sourceAmount = (reverse ? WETH_AMOUNT : USDC_AMOUNT) * size;
+  const targetAmount = (reverse ? USDC_AMOUNT : WETH_AMOUNT) * size;
+  for (const { leg, actor, peer } of crossJAccountLegs(first, role)) {
+    const route = leg === 'source' ? first : second;
     if (!['cancelled', 'settled'].includes(route.status)) return false;
     assert(route.status === expected, `${label} ${leg} outcome=${route.status}`, env);
     const { entityId: payer, counterpartyEntityId: receiver, tokenId, amount } = route[leg];
-    const localPays = (role === 'users') === (leg === 'source');
-    const peer = localPays ? receiver : payer;
     const account = getAccountReplica(env, actor, peer);
     if (!account || !isAccountWriteLaneIdle(account)) return false;
     const delta = account.state.deltas.get(tokenId);
     assert(
-      actor === (localPays ? payer : receiver) && !!first.routeHash && route.routeHash === first.routeHash &&
+      actor === (leg === 'source' ? sourceActor : targetActor) && !!first.routeHash && route.routeHash === first.routeHash &&
       route.source.tokenId === sourceToken && route.target.tokenId === targetToken &&
       route.source.amount === sourceAmount && route.target.amount === targetAmount,
       `${label} ${leg} signed route and exact amounts`, env,
     );
     assert(
-      route.cumulativeFillRatio === (paid ? CROSS_J_MAX_FILL_RATIO : 0),
+      route.cumulativeFillRatio === ratio,
       `${label} ${leg} close ratio`, env,
     );
-    const movement = deriveTransferOffdeltaChange(isLeftEntity(payer, receiver), paid ? amount : 0n);
+    // The quote-paying maker spends the exact matched USDC. Its WETH credit is the signed ratio's floor.
+    const transferred = outcome === 'partial' && leg === 'source'
+      ? USDC_AMOUNT
+      : amount * BigInt(ratio) / BigInt(CROSS_J_MAX_FILL_RATIO);
+    const movement = deriveTransferOffdeltaChange(isLeftEntity(payer, receiver), transferred);
     assert(
       delta?.offdelta === movement && delta.leftHold === 0n && delta.rightHold === 0n &&
       (account.state.pulls?.size ?? 0) === 0,
@@ -262,4 +277,40 @@ export const crossJOutcomeReady = (
     assert(!!owner && !hasCrossJurisdictionBookOrder(owner.state, first), `${label} book cleared`, env);
   }
   return true;
+};
+
+/** Verify what was actually co-signed on each Account, including the current lock wire format. */
+export const assertCrossJAccountHistory = async (
+  env: RuntimeReplica,
+  orderId: string,
+  role: CrossJRole,
+  sourceActor: string,
+): Promise<void> => {
+  const { readPersistedAccountFrameHistoryRecords } = await import('../../runtime');
+  const route = getEntityReplicaById(env, sourceActor)?.state.crossJurisdictionSwaps?.get(orderId);
+  assert(route, `${role} orderId=${orderId} closed route present`, env);
+  const evidence = await Promise.all(crossJAccountLegs(route, role).map(async ({ leg, actor, peer }) => {
+    const records = await readPersistedAccountFrameHistoryRecords(env, actor, peer);
+    const executions = records.flatMap(record => record.frame.accountTxs.map(tx => ({ tx, record })))
+      .filter(({ tx }) => (tx.type === 'cross_pull_lock' && tx.data.route.orderId === orderId) ||
+        (tx.type === 'cross_pull_close' && tx.data.crossJurisdiction.orderId === orderId))
+      .sort((a, b) => a.record.accountHeight - b.record.accountHeight);
+    const [lock, close] = executions;
+    const pull = crossJurisdictionLegPull(route, leg);
+    const label = `${role} orderId=${orderId} ${leg} Account history`;
+    assert(executions.length === 2 && lock?.tx.type === 'cross_pull_lock' && close?.tx.type === 'cross_pull_close',
+      `${label} one opening and one close`, env);
+    assert(pull && lock.tx.data.leg === leg && lock.tx.data.route.routeHash === route.routeHash &&
+      crossJurisdictionLegPull(lock.tx.data.route, leg)?.pullId === pull.pullId &&
+      close.tx.data.pullId === pull.pullId && close.tx.data.crossJurisdiction.leg === leg &&
+      close.tx.data.crossJurisdiction.routeHash === route.routeHash &&
+      close.record.accountHeight > lock.record.accountHeight &&
+      close.record.frame.accountStateRoot !== lock.record.frame.accountStateRoot,
+    `${label} close releases the opening's Pull and changes the Account root`, env);
+    return { opened: lock.record.runtimeHeight, closed: close.record.runtimeHeight, binary: close.tx.data.binary };
+  }));
+  const [source, target] = evidence;
+  assert(source && target && source.opened === target.opened && source.closed === target.closed &&
+    source.binary === target.binary,
+  `${role} orderId=${orderId} both openings and closes committed together with one close witness`, env);
 };

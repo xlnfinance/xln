@@ -218,29 +218,28 @@ impl AdmittedPull {
     }
 }
 
-/// Checks that need neither capacity nor gas, in the order of TS
-/// `getPullLockCoreAdmissionError`: the first failure names the refusal.
+/// Checks that need neither capacity nor gas, in the order of TS `admitOpeningPull`: the first
+/// failure names the refusal. The route alone names the terms of the Pull.
 fn admit_pull_lock(
     account: &AccountReplica,
     data: &CanonicalValue,
 ) -> Result<AdmittedPull, String> {
     let data = fields(data)?;
-    let pull_id = string(data, "pullId")?;
-    let token_raw = uint(data, "tokenId")?;
-    let amount = bigint(data, "amount")?;
-    let full_hash = string(data, "fullHash")?;
-    let partial_root = string(data, "partialRoot")?;
-    let binding = object(data, "crossJurisdiction")?;
-    validate_pull_route(account, data, binding)?;
-    validate_new_pull_slot(account, &pull_id, &string(binding, "orderId")?)?;
-    validate_pull_hashes(account, &full_hash, &partial_root)?;
+    let leg = string(data, "leg")?;
+    let route = object(data, "route")?;
+    validate_pull_route(account, route, &leg)?;
+    let terms = pull_leg(route, &leg)?;
+    let pull_id = string(terms, "pullId")?;
+    let token_raw = uint(terms, "tokenId")?;
+    let amount = bigint(terms, "signedAmount")?;
+    let full_hash = string(terms, "fullHash")?;
+    let partial_root = string(terms, "partialRoot")?;
+    validate_new_pull_slot(account, &pull_id, &string(route, "orderId")?)?;
+    validate_pull_ladder(account, &full_hash, &partial_root)?;
     let token_id = u32::try_from(token_raw)
         .ok()
         .and_then(|id| TokenId::new(id).ok())
         .ok_or("Invalid pull tokenId")?;
-    if amount == BigInt::from(0) {
-        return Err("Pull amount must be non-zero".into());
-    }
     let absolute = abs(&amount);
     if absolute > (BigInt::from(1) << 256_usize) - 1_u8 {
         return Err(format!("Pull amount out of bounds: {absolute}"));
@@ -250,13 +249,10 @@ fn admit_pull_lock(
         ("tokenId".into(), number(token_raw)?),
         ("amount".into(), CanonicalValue::BigInt(amount.clone())),
         ("claimedRatio".into(), number(0)?),
-        ("deadline".into(), number(uint(data, "deadline")?)?),
+        ("deadline".into(), number(uint(terms, "deadline")?)?),
         ("fullHash".into(), CanonicalValue::String(full_hash)),
         ("partialRoot".into(), CanonicalValue::String(partial_root)),
-        (
-            "crossJurisdiction".into(),
-            CanonicalValue::Object(binding.clone()),
-        ),
+        ("crossJurisdiction".into(), binding_from_route(route, &leg)?),
     ];
     Ok(AdmittedPull {
         pull_id,
@@ -267,14 +263,11 @@ fn admit_pull_lock(
 }
 
 /// TS `validateCrossJurisdictionPullRoute`.
-fn validate_pull_route(
-    account: &AccountReplica,
-    data: &Fields,
-    binding: &Fields,
-) -> Result<(), String> {
-    let route = object(data, "crossJurisdictionRoute")?;
-    // TS `validateCrossJurisdictionPullRoute`: the supplied route must be
-    // its own canonical form (defaults filled, routeHash recomputed).
+fn validate_pull_route(account: &AccountReplica, route: &Fields, leg: &str) -> Result<(), String> {
+    if leg != "source" && leg != "target" {
+        return Err("Cross-j pull leg invalid".into());
+    }
+    // The supplied route must be its own canonical form (defaults filled, routeHash recomputed).
     let supplied = CanonicalValue::Object(route.to_vec());
     super::cross_j_route_shape::validate(&supplied)
         .map_err(|detail| format!("Cross-j pull route invalid: {detail}"))?;
@@ -287,29 +280,7 @@ fn validate_pull_route(
     if !super::cross_j_route_shape::is_opening(route) {
         return Err("Cross-j pull opening must be a zero-progress resting route".into());
     }
-    let leg = string(binding, "leg")?;
-    if leg != "source" && leg != "target" {
-        return Err("Cross-j pull binding leg invalid".into());
-    }
-    if !same_canonical_object(
-        &CanonicalValue::Object(binding.clone()),
-        &binding_from_route(route, &leg)?,
-    )? {
-        return Err("Cross-j pull binding does not match route".into());
-    }
-    let route_pull = pull_leg(route, &leg)?;
-    if string(route_pull, "pullId")? != string(data, "pullId")?
-        || uint(route_pull, "tokenId")? != uint(data, "tokenId")?
-        || bigint(route_pull, "signedAmount")? != bigint(data, "amount")?
-        || uint(route_pull, "deadline")? != uint(data, "deadline")?
-        || normalized_hex(&string(route_pull, "fullHash")?, 32, "route fullHash")?
-            != string(data, "fullHash")?
-        || normalized_hex(&string(route_pull, "partialRoot")?, 32, "route partialRoot")?
-            != string(data, "partialRoot")?
-    {
-        return Err("Cross-j pull terms do not match route".into());
-    }
-    let route_leg = object(route, &leg)?;
+    let route_leg = object(route, leg)?;
     let left = account
         .state()
         .identity()
@@ -373,28 +344,18 @@ pub fn validate_new_pull_slot(
     Ok(())
 }
 
-fn validate_pull_hashes(
+/// One reveal must not settle two orders. A validated route spells its hashes in lower case.
+fn validate_pull_ladder(
     account: &AccountReplica,
     full_hash: &str,
     partial_root: &str,
 ) -> Result<(), String> {
-    // Preserve identical state bytes in TS/Rust: reject noncanonical case.
-    if !crate::cross_j_route::canonical_pull_hash(full_hash)
-        || !crate::cross_j_route::canonical_pull_hash(partial_root)
-    {
-        return Err("Invalid pull hashladder commitment".into());
-    }
-    for (_, existing) in account.state().pulls() {
-        let existing = fields(existing)?;
-        if optional_string(existing, "fullHash")?
-            .is_some_and(|value| value.eq_ignore_ascii_case(full_hash))
-            || optional_string(existing, "partialRoot")?
-                .is_some_and(|value| value.eq_ignore_ascii_case(partial_root))
+    use crate::cross_j_route::text;
+    for (id, existing) in account.state().pulls() {
+        if text(existing, "fullHash") == Some(full_hash)
+            || text(existing, "partialRoot") == Some(partial_root)
         {
-            return Err(format!(
-                "Pull hash material collides with live pull {}",
-                string(existing, "pullId")?
-            ));
+            return Err(format!("Pull hash material collides with live pull {id}"));
         }
     }
     Ok(())
@@ -439,7 +400,7 @@ fn opening_gas_error(
 /// so the user needs a full day on Target after its signature, and Target ends one day after Source
 /// (`late_open_loses` in proofs/lean/CrossJ.lean). TS `isCrossJOpeningLate`.
 pub fn is_opening_late(lock: &CanonicalValue, now_ms: u64) -> bool {
-    lock.field("crossJurisdictionRoute")
+    lock.field("route")
         .and_then(|route| route.field("sourcePull"))
         .and_then(|pull| pull.field("deadline"))
         .and_then(|deadline| match deadline {
@@ -878,114 +839,66 @@ mod tests {
         lock_tx_with_amount(10.into())
     }
 
-    #[test]
-    fn review_2_cross_leg_ladder_substitution_rejects() {
+    fn at<'a>(value: &'a mut CanonicalValue, path: &[&str]) -> &'a mut CanonicalValue {
+        path.iter().fold(value, |value, name| {
+            let CanonicalValue::Object(entries) = value else {
+                panic!("{name}: object")
+            };
+            let entry = entries.iter_mut().find(|(key, _)| key == *name);
+            &mut entry.unwrap_or_else(|| panic!("{name}: missing")).1
+        })
+    }
+
+    /// The refusal of the canonical lock with one field of its route replaced.
+    fn refusal_with(path: &[&str], value: CanonicalValue) -> String {
         let AccountTx::CrossPullLock { mut data } = lock_tx() else {
             unreachable!()
         };
-        let CanonicalValue::Object(ref mut entries) = data else {
-            unreachable!()
-        };
-        let route = &mut entries
-            .iter_mut()
-            .find(|(key, _)| key == "crossJurisdictionRoute")
-            .unwrap()
-            .1;
-        let CanonicalValue::Object(route) = route else {
-            unreachable!()
-        };
-        let target = &mut route
-            .iter_mut()
-            .find(|(key, _)| key == "targetPull")
-            .unwrap()
-            .1;
-        let CanonicalValue::Object(target) = target else {
-            unreachable!()
-        };
-        target
-            .iter_mut()
-            .find(|(key, _)| key == "fullHash")
-            .unwrap()
-            .1 = text(format!("0x{}", "dd".repeat(32)));
+        *at(at(&mut data, &["route"]), path) = value;
+        refusal(&AccountTx::CrossPullLock { data })
+    }
+
+    fn refusal(tx: &AccountTx) -> String {
+        let base = replica();
+        let before = base.state().deltas_root();
         let result = SequentialAccountEngine::apply_with_context(
-            &replica(),
+            &base,
             Side::Left,
-            &AccountTx::CrossPullLock { data },
+            tx,
             &AccountExecutionContext::new(1_000, 1_000, 10, 7, 10),
         )
-        .unwrap();
-        assert!(
-            result.committed().is_none(),
-            "different source and target ladders must reject"
+        .expect("typed rejection");
+        let AccountVerdict::Rejected(reason) = result.verdict() else {
+            panic!("invalid lock accepted")
+        };
+        assert!(result.candidate().is_none());
+        assert!(result.outputs().is_empty());
+        assert!(result.events().is_empty());
+        assert_eq!(base.state().deltas_root(), before);
+        reason.message()
+    }
+
+    #[test]
+    fn a_lock_with_a_foreign_ladder_pull_id_or_hash_case_is_refused() {
+        refusal_with(
+            &["targetPull", "fullHash"],
+            text(format!("0x{}", "dd".repeat(32))),
         );
+        refusal_with(&["sourcePull", "pullId"], text("forged-id"));
+        // Case-changing storage would diverge from TS.
+        let upper = binary_hash(&FULL_REVEAL)[2..].to_ascii_uppercase();
+        refusal_with(&["sourcePull", "fullHash"], text(format!("0x{upper}")));
     }
 
     #[test]
-    fn review_2_non_derived_pull_ids_reject() {
+    fn a_lock_names_the_source_or_the_target_leg() {
         let AccountTx::CrossPullLock { mut data } = lock_tx() else {
             unreachable!()
         };
-        let CanonicalValue::Object(ref mut entries) = data else {
-            unreachable!()
-        };
-        entries
-            .iter_mut()
-            .find(|(key, _)| key == "pullId")
-            .unwrap()
-            .1 = text("forged-id");
-        let CanonicalValue::Object(route) = &mut entries
-            .iter_mut()
-            .find(|(key, _)| key == "crossJurisdictionRoute")
-            .unwrap()
-            .1
-        else {
-            unreachable!()
-        };
-        let CanonicalValue::Object(pull) = &mut route
-            .iter_mut()
-            .find(|(key, _)| key == "sourcePull")
-            .unwrap()
-            .1
-        else {
-            unreachable!()
-        };
-        pull.iter_mut().find(|(key, _)| key == "pullId").unwrap().1 = text("forged-id");
-        let result = SequentialAccountEngine::apply_with_context(
-            &replica(),
-            Side::Left,
-            &AccountTx::CrossPullLock { data },
-            &AccountExecutionContext::new(1_000, 1_000, 10, 7, 10),
-        )
-        .unwrap();
-        assert!(result.committed().is_none(), "unbound pull IDs must reject");
-    }
-
-    #[test]
-    fn review_6_uppercase_hash_is_rejected_not_normalized() {
-        let AccountTx::CrossPullLock { mut data } = lock_tx() else {
-            unreachable!()
-        };
-        let CanonicalValue::Object(ref mut entries) = data else {
-            unreachable!()
-        };
-        entries
-            .iter_mut()
-            .find(|(key, _)| key == "fullHash")
-            .unwrap()
-            .1 = text(format!(
-            "0x{}",
-            binary_hash(&FULL_REVEAL)[2..].to_ascii_uppercase()
-        ));
-        let result = SequentialAccountEngine::apply_with_context(
-            &replica(),
-            Side::Left,
-            &AccountTx::CrossPullLock { data },
-            &AccountExecutionContext::new(1_000, 1_000, 10, 7, 10),
-        )
-        .unwrap();
-        assert!(
-            result.committed().is_none(),
-            "case-changing storage would diverge from TS"
+        *at(&mut data, &["leg"]) = text("both");
+        assert_eq!(
+            refusal(&AccountTx::CrossPullLock { data }),
+            "Cross-j pull leg invalid"
         );
     }
 
@@ -1004,57 +917,23 @@ mod tests {
             ("targetRegistryFillRatio", number(1).expect("ratio")),
             ("sourceReveal", secret()),
         ] {
-            let AccountTx::CrossPullLock {
-                data: CanonicalValue::Object(mut data),
-            } = lock_tx()
-            else {
+            let AccountTx::CrossPullLock { mut data } = lock_tx() else {
                 unreachable!()
             };
-            let (_, CanonicalValue::Object(route)) = data
-                .iter_mut()
-                .find(|(key, _)| key == "crossJurisdictionRoute")
-                .expect("route")
-            else {
+            let CanonicalValue::Object(route) = at(&mut data, &["route"]) else {
                 unreachable!()
             };
             route.push((field.into(), value));
-            let result = SequentialAccountEngine::apply_with_context(
-                &replica(),
-                Side::Left,
-                &AccountTx::CrossPullLock {
-                    data: CanonicalValue::Object(data),
-                },
-                &AccountExecutionContext::new(1_000, 1_000, 10, 7, 10),
-            )
-            .unwrap();
-            assert!(
-                format!("{:?}", result.verdict()).contains("zero-progress"),
-                "{field}: {:?}",
-                result.verdict()
-            );
+            let refused = refusal(&AccountTx::CrossPullLock { data });
+            assert!(refused.contains("zero-progress"), "{field}: {refused}");
         }
     }
 
     fn lock_tx_with_amount(amount: BigInt) -> AccountTx {
-        let full_hash = binary_hash(&FULL_REVEAL);
-        let partial_root = format!("0x{}", "cc".repeat(32));
-        let route = lock_route_with_amount(amount.clone());
-        let route_hash = string(fields(&route).expect("route"), "routeHash").expect("route hash");
-        let binding = object(vec![
-            ("orderId", text("order-1")),
-            ("routeHash", text(route_hash.clone())),
-            ("leg", text("source")),
-        ]);
         AccountTx::CrossPullLock {
             data: object(vec![
-                ("pullId", text(test_pull_id(&route_hash, "source"))),
-                ("deadline", number(SOURCE_DEADLINE).expect("deadline")),
-                ("tokenId", number(1).expect("number")),
-                ("amount", CanonicalValue::BigInt(amount)),
-                ("fullHash", text(full_hash)),
-                ("partialRoot", text(partial_root)),
-                ("crossJurisdiction", binding),
-                ("crossJurisdictionRoute", route),
+                ("leg", text("source")),
+                ("route", lock_route_with_amount(amount)),
             ]),
         }
     }
@@ -1213,36 +1092,11 @@ mod tests {
     #[test]
     fn cross_pull_lock_zero_and_unrepresentable_magnitude_reject_atomically() {
         let boundary = BigInt::from(1) << 256_usize;
-        // No canonical route carries such an amount, so the lock can only contradict its route.
         for amount in [BigInt::from(0), -&boundary, boundary] {
-            let base = replica();
-            let before = base.state().deltas_root();
-            let mut transaction = lock_tx();
-            let AccountTx::CrossPullLock {
-                data: CanonicalValue::Object(data),
-            } = &mut transaction
-            else {
-                panic!("pull fixture")
-            };
-            *data
-                .iter_mut()
-                .find_map(|(name, value)| (name == "amount").then_some(value))
-                .expect("amount") = CanonicalValue::BigInt(amount.clone());
-            let result = SequentialAccountEngine::apply_with_context(
-                &base,
-                Side::Left,
-                &transaction,
-                &AccountExecutionContext::new(1_000, 1_000, 10, 7, 10),
-            )
-            .expect("typed rejection");
-            let AccountVerdict::Rejected(reason) = result.verdict() else {
-                panic!("invalid amount accepted")
-            };
-            assert_eq!(reason.message(), "Cross-j pull terms do not match route");
-            assert!(result.candidate().is_none());
-            assert!(result.outputs().is_empty());
-            assert!(result.events().is_empty());
-            assert_eq!(base.state().deltas_root(), before);
+            refusal_with(
+                &["sourcePull", "signedAmount"],
+                CanonicalValue::BigInt(amount),
+            );
         }
     }
 
@@ -1348,22 +1202,15 @@ mod tests {
     }
 
     #[test]
-    fn pull_lock_accepts_canonically_equal_reordered_binding_fields() {
-        let mut transaction = lock_tx();
-        let AccountTx::CrossPullLock {
-            data: CanonicalValue::Object(data),
-        } = &mut transaction
-        else {
-            panic!("cross-J lock fixture")
+    fn pull_lock_accepts_a_canonically_equal_route_with_reordered_fields() {
+        let AccountTx::CrossPullLock { mut data } = lock_tx() else {
+            unreachable!()
         };
-        let binding = data
-            .iter_mut()
-            .find_map(|(key, value)| (key == "crossJurisdiction").then_some(value))
-            .expect("cross-J binding");
-        let CanonicalValue::Object(fields) = binding else {
-            panic!("cross-J binding object")
+        let CanonicalValue::Object(route) = at(&mut data, &["route"]) else {
+            unreachable!()
         };
-        fields.reverse();
+        route.reverse();
+        let transaction = AccountTx::CrossPullLock { data };
 
         let context = AccountExecutionContext::new(1_000, 1_000, 10, 7, 10);
         let applied = SequentialAccountEngine::apply_with_context(
@@ -1372,7 +1219,7 @@ mod tests {
             &transaction,
             &context,
         )
-        .expect("reordered canonical binding");
+        .expect("reordered canonical route");
         assert_eq!(applied.verdict(), &AccountVerdict::Applied);
         assert_eq!(
             applied.candidate().expect("candidate").state().pull_count(),
@@ -1477,98 +1324,15 @@ mod tests {
 
     #[test]
     fn cross_pull_lock_rejects_flipped_payer_sign_or_mismatched_leg_terms() {
-        let context = AccountExecutionContext::new(1_000, 1_000, 10, 7, 10);
-        let mutate_source_pull = |field_name: &str,
-                                  replacement: CanonicalValue,
-                                  tx_amount: Option<BigInt>,
-                                  tx_token: Option<u64>| {
-            let AccountTx::CrossPullLock { mut data } = lock_tx() else {
-                unreachable!()
-            };
-            let CanonicalValue::Object(ref mut entries) = data else {
-                unreachable!()
-            };
-            if let Some(amount) = tx_amount {
-                entries
-                    .iter_mut()
-                    .find(|(key, _)| key == "amount")
-                    .unwrap()
-                    .1 = CanonicalValue::BigInt(amount);
-            }
-            if let Some(token) = tx_token {
-                entries
-                    .iter_mut()
-                    .find(|(key, _)| key == "tokenId")
-                    .unwrap()
-                    .1 = number(token).expect("token");
-            }
-            let CanonicalValue::Object(ref mut route) = entries
-                .iter_mut()
-                .find(|(key, _)| key == "crossJurisdictionRoute")
-                .unwrap()
-                .1
-            else {
-                unreachable!()
-            };
-            let CanonicalValue::Object(ref mut pull) = route
-                .iter_mut()
-                .find(|(key, _)| key == "sourcePull")
-                .unwrap()
-                .1
-            else {
-                unreachable!()
-            };
-            pull.iter_mut()
-                .find(|(key, _)| key == field_name)
-                .unwrap()
-                .1 = replacement;
-            AccountTx::CrossPullLock { data }
-        };
-
-        let flipped = mutate_source_pull(
-            "signedAmount",
-            CanonicalValue::BigInt((-10).into()),
-            Some((-10).into()),
-            None,
-        );
-        let flipped_result =
-            SequentialAccountEngine::apply_with_context(&replica(), Side::Left, &flipped, &context)
-                .expect("flipped sign");
-        assert!(matches!(
-            flipped_result.verdict(),
-            AccountVerdict::Rejected(AccountRejection::Validation(
-                ValidationRejection::AccountTx { message }
-            )) if message == "Cross-j pull signedAmount does not match route"
-        ));
-
-        let inflated = mutate_source_pull("amount", CanonicalValue::BigInt(20.into()), None, None);
-        let inflated_result = SequentialAccountEngine::apply_with_context(
-            &replica(),
-            Side::Left,
-            &inflated,
-            &context,
-        )
-        .expect("inflated amount");
-        assert!(matches!(
-            inflated_result.verdict(),
-            AccountVerdict::Rejected(AccountRejection::Validation(
-                ValidationRejection::AccountTx { message }
-            )) if message == "Cross-j pull amount does not match route"
-        ));
-
-        let wrong_token = mutate_source_pull("tokenId", number(2).expect("token"), None, Some(2));
-        let token_result = SequentialAccountEngine::apply_with_context(
-            &replica(),
-            Side::Left,
-            &wrong_token,
-            &context,
-        )
-        .expect("wrong token");
-        assert!(matches!(
-            token_result.verdict(),
-            AccountVerdict::Rejected(AccountRejection::Validation(
-                ValidationRejection::AccountTx { message }
-            )) if message == "Cross-j pull tokenId does not match route"
-        ));
+        for (field, value) in [
+            ("signedAmount", CanonicalValue::BigInt((-10).into())),
+            ("amount", CanonicalValue::BigInt(20.into())),
+            ("tokenId", number(2).expect("token")),
+        ] {
+            assert_eq!(
+                refusal_with(&["sourcePull", field], value),
+                format!("Cross-j pull {field} does not match route")
+            );
+        }
     }
 }

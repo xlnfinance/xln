@@ -75,9 +75,9 @@ export const summarizeAccountEnvelopeOutputs = (outputs: readonly RoutedEntityIn
               accountTx.type === 'cross_pull_lock'
                 ? [
                     {
-                      leg: accountTx.data.crossJurisdiction.leg,
-                      orderId: accountTx.data.crossJurisdiction.orderId,
-                      routeHash: accountTx.data.crossJurisdiction.routeHash,
+                      leg: accountTx.data.leg,
+                      orderId: accountTx.data.route.orderId,
+                      routeHash: accountTx.data.route.routeHash,
                     },
                   ]
                 : [],

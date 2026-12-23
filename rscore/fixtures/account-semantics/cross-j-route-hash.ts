@@ -18,9 +18,9 @@ export const executeCrossJRouteHashAccountSemanticVector = async () => {
   const missingUpdatedAt = { ...prepared };
   Reflect.deleteProperty(missingUpdatedAt, 'updatedAt');
   const { sourceLock } = inputs(prepared);
-  const tampered = (crossJurisdictionRoute: typeof prepared): Extract<AccountTx, { type: 'cross_pull_lock' }> => ({
+  const tampered = (route: typeof prepared): Extract<AccountTx, { type: 'cross_pull_lock' }> => ({
     ...sourceLock,
-    data: { ...sourceLock.data, crossJurisdictionRoute },
+    data: { ...sourceLock.data, route },
   });
   const locks = {
     claimedHashChanged: tampered({ ...prepared, routeHash: `0x${'ee'.repeat(32)}` }),

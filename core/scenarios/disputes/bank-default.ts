@@ -237,9 +237,12 @@ const firstEnforcement = async (ctx: Context, queue: readonly Party[]): Promise<
     remaining: debtTo(ctx, party),
   })));
   const [first, second] = rows;
-  assert(first!.remaining === 0n && second!.amount > 0n && second!.remaining > 0n,
-    `BANK_DEFAULT_FIFO:${safeStringify(rows)}`, ctx.env);
-  tell(ctx.env, BANK_DEFAULT_STORY.enforced(rows, await reserveOf(ctx, ctx.hub)));
+  const bobPayout = CAPITAL - DEPOSITS.Carol - DEPOSITS.Alice;
+  const free = await reserveOf(ctx, ctx.hub);
+  assert(first?.amount === DEPOSITS.Alice && first.remaining === 0n &&
+    second?.amount === bobPayout && second.remaining === DEPOSITS.Bob - bobPayout && free === 0n,
+    `BANK_DEFAULT_FIFO:${safeStringify(rows)}:reserve=${free}`, ctx.env);
+  tell(ctx.env, BANK_DEFAULT_STORY.enforced(rows, free));
 };
 
 const refillAndSettle = async (ctx: Context, last: Party): Promise<void> => {

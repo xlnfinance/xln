@@ -321,7 +321,7 @@ const decodeBoundary = () => {
     { type: 'lending_rate', data: { positionId: 'lend-1111111111111111', hubEntityId: entity, lenderEntityId: entity, tokenId: 1, claimHash: entity, interestBps: -1 } },
     { type: 'swap_resolve', data: { offerId: 'offer', fillRatio: 0, cancelRemainder: false, feeTokenId: 65_536 } },
     { type: 'htlc_lock', data: { lockId: 'lock', hashlock: entity, timelock: 1n, revealBeforeHeight: 1, amount: 1n, tokenId: 1 } },
-    { type: 'cross_pull_lock', data: { pullId: 'a', tokenId: 1, amount: 1n } },
+    { type: 'cross_pull_lock', data: { leg: 'source' } },
   ];
   const amounts = [UINT256_MAX, -UINT256_MAX, UINT256_MAX + 1n, -UINT256_MAX - 1n, 10n ** 78n];
   const tokens = [65_535, 65_536, 4_294_967_297];

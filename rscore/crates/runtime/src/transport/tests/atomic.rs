@@ -543,7 +543,7 @@ fn r7_h44_cross_pull_lock_wal_infers_the_exact_ts_atomic_envelope() {
         env!("CARGO_MANIFEST_DIR"),
         "/../../fixtures/runtime-transport/r7-h44-atomic.json"
     )))
-    .expect("immutable production R7 h44 capsule");
+    .expect("production R7 h44 capsule in the current lock shape");
     let rows: Vec<Vec<u8>> = capsule["rowsBase64"]
         .as_array()
         .expect("original WAL rows")
@@ -568,11 +568,11 @@ fn r7_h44_cross_pull_lock_wal_infers_the_exact_ts_atomic_envelope() {
         .collect::<Vec<_>>();
     let mut mismatches = Vec::new();
     let mut wrong_ladder = original.clone();
-    wrong_ladder[1]["entityTxs"][0]["data"]["proposal"]["frame"]["accountTxs"][0]["data"]["fullHash"] =
-        json!("0x01");
+    wrong_ladder[1]["entityTxs"][0]["data"]["proposal"]["frame"]["accountTxs"][0]["data"]["route"]
+        ["targetPull"]["fullHash"] = json!("0x01");
     mismatches.push(wrong_ladder);
     let mut wrong_route = original.clone();
-    wrong_route[1]["entityTxs"][0]["data"]["proposal"]["frame"]["accountTxs"][0]["data"]["crossJurisdictionRoute"]
+    wrong_route[1]["entityTxs"][0]["data"]["proposal"]["frame"]["accountTxs"][0]["data"]["route"]
         ["target"]["amount"] = json!("1");
     mismatches.push(wrong_route);
     let mut same_entity = original.clone();

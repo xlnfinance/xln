@@ -304,20 +304,10 @@ describe('cross-jurisdiction security invariants', () => {
       leftAllowance: 0n,
       rightAllowance: 0n,
     });
-    const binding = buildCrossJurisdictionPullBinding(resting, 'source');
     const sourcePull = resting.sourcePull!;
-    const makePullTx = (route: CrossJurisdictionSwapRoute, tokenId = route.sourcePull!.tokenId, amount = route.sourcePull!.signedAmount) => ({
+    const makePullTx = (route: CrossJurisdictionSwapRoute) => ({
       type: 'cross_pull_lock' as const,
-      data: {
-        pullId: route.sourcePull!.pullId,
-        tokenId,
-        amount,
-        deadline: route.sourcePull!.deadline,
-        fullHash: route.sourcePull!.fullHash,
-        partialRoot: route.sourcePull!.partialRoot,
-        crossJurisdiction: binding,
-        crossJurisdictionRoute: route,
-      },
+      data: { leg: 'source' as const, route },
     });
 
     expect(getPullLockAdmissionError(account.state, makePullTx(resting))).toBeNull();
@@ -340,7 +330,7 @@ describe('cross-jurisdiction security invariants', () => {
       ...resting,
       sourcePull: { ...sourcePull, tokenId: 2 },
     };
-    expect(getPullLockAdmissionError(account.state, makePullTx(wrongTokenRoute, 2)))
+    expect(getPullLockAdmissionError(account.state, makePullTx(wrongTokenRoute)))
       .toBe('Cross-j pull tokenId does not match route');
 
     const nullTokenRoute = {

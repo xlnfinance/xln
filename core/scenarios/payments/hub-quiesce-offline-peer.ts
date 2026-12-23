@@ -18,7 +18,9 @@ import {
 import type { RuntimeReplica } from '../../runtime/types';
 import { getLiveJAdapter } from '../../runtime/j-submit/live-jadapters';
 import { enqueuePeerReadyProposeAccountsNow } from '../../runtime/mempool/propose-accounts-now';
+import { isLeftEntity } from '../../protocol/identity/entity-id';
 import { safeStringify } from '../../protocol/serialization';
+import { deriveTransferOffdeltaChange } from '../../protocol/transform/delta-movement';
 import { quiesceNodeRuntime } from '../../node/orchestrator/process/node-runtime-quiesce';
 import { bootScenario } from '../harness/boot';
 import { assert, readScenarioJurisdictionUnix } from '../harness/helpers';
@@ -92,6 +94,9 @@ export async function hubQuiesceOfflinePeer(runtimeReplica: RuntimeReplica): Pro
     await openRecoveryAccount(hub, bob, actors);
 
     // 1. The proposal reached Bob, whose Runtime has not run. A wallet lock waits for his answer.
+    const bobOffdeltaBefore = bobAccount()?.state.deltas.get(1)?.offdelta;
+    if (bobOffdeltaBefore === undefined) throw new Error('HUB_QUIESCE_BOB_DELTA_MISSING');
+    const bobExpected = bobOffdeltaBefore + deriveTransferOffdeltaChange(isLeftEntity(hub.id, bob.id), 1n);
     await payFromHub(hub, bob, 'answer in flight');
     await pumpRecoveryActors(
       [hub],
@@ -159,6 +164,11 @@ export async function hubQuiesceOfflinePeer(runtimeReplica: RuntimeReplica): Pro
     await closeRuntimeDb(hub.env);
     await closeInfraDb(hub.env);
     await pumpRecoveryActors([bob], () => bobAccount()?.currentHeight === bobPending.height, 'Bob answers a stopped Hub');
+    assert(
+      bobAccount()?.state.deltas.get(1)?.offdelta === bobExpected,
+      `Bob committed one incoming unit before the Hub reopens: expected offdelta=${bobExpected}`,
+      bob.env,
+    );
     const restored = await loadEnvFromDB(hub.signer, hub.seed);
     if (!restored) throw new Error('HUB_QUIESCE_WAL_REOPEN_FAILED');
     hub.env = restored;
@@ -203,26 +213,21 @@ export async function hubQuiesceOfflinePeer(runtimeReplica: RuntimeReplica): Pro
     // Every Hub transport makes this call when a peer comes back, and a Hub restart breaks every connection.
     enqueuePeerReadyProposeAccountsNow(restored, bob.signer, true);
     await pumpRecoveryActors(actors, () => !hubAccount(bob)?.pendingFrame, 'the frame Bob answered to a stopped Hub');
-    assert(
-      hubAccount(bob)?.currentHeight === bobPending.height && bobAccount()?.currentHeight === bobPending.height &&
-        hubAccount(bob)?.currentFrame?.stateHash === bobPending.stateHash,
-      'Bob and the Hub committed the original frame once',
-      restored,
-    );
-    const hubCommitted = hubAccount();
-    assert(
-      !!hubCommitted?.currentFrame && frameKey(hubCommitted.currentFrame) === frameKey(pendingBefore),
-      'Hub committed the original signed frame',
-      restored,
-    );
-    assert(
-      hubCommitted?.currentHeight === pendingBefore.height && aliceAccount()?.currentHeight === pendingBefore.height,
-      'exactly one Account frame committed on both sides',
-      restored,
-    );
-    const moved = (aliceAccount()?.state.deltas.get(1)?.offdelta ?? 0n) - offdeltaBefore;
-    assert(hubCommitted?.state.deltas.get(1)?.offdelta === aliceAccount()?.state.deltas.get(1)?.offdelta, 'deltas agree', restored);
-    assert(moved === 1n || moved === -1n, `exactly one unit moved: ${moved}`, restored);
+    const moved = deriveTransferOffdeltaChange(isLeftEntity(hub.id, alice.id), 1n);
+    for (const [label, frame, expected, accounts] of [
+      ['Alice', pendingBefore, offdeltaBefore + moved, [hubAccount(), aliceAccount()]],
+      ['Bob', bobPending, bobExpected, [hubAccount(bob), bobAccount()]],
+    ] as const) {
+      for (const account of accounts) {
+        assert(
+          account?.currentHeight === frame.height && frameKey(account.currentFrame) === frameKey(frame),
+          `${label}: both peers committed the original signed frame once`,
+          restored,
+        );
+        const offdelta = account.state.deltas.get(1)?.offdelta;
+        assert(offdelta === expected, `${label}: offdelta=${offdelta} expected=${expected} after redelivery`, restored);
+      }
+    }
     network.assertHealthy();
     console.log(
       `HUB_QUIESCE_OFFLINE_PEER_OK:bobHeight=${bobPending.height} pendingHeight=${pendingBefore.height} ` +

@@ -54,7 +54,7 @@ export const TX_WIRE_CASES: { name: string; tx: AccountTx }[] = [
   { name: 'swap_resolve/cancellation', tx: { type: 'swap_resolve', data: { offerId: 'offer-2', giveTokenId: 1, wantTokenId: 2, expectedRestingGiveAmount: 1_000_000n, giveAmount: 0n, wantAmount: 0n, feeAmount: 0n, cancelRemainder: true } } },
   // A partial fill that keeps the offer open: `cancelRemainder` is present and false.
   { name: 'swap_resolve/partial-fill', tx: { type: 'swap_resolve', data: { offerId: 'offer-3', giveTokenId: 1, wantTokenId: 2, expectedRestingGiveAmount: 1_000_000n, giveAmount: 333_333n, wantAmount: 666_666n, feeAmount: 1n, cancelRemainder: false } } },
-  { name: 'cross_pull_lock', tx: { type: 'cross_pull_lock', data: { pullId: 'pull-1', tokenId: 1, amount: 10n, fullHash: C, partialRoot: D, crossJurisdiction: { routeId: 'route-1' }, crossJurisdictionRoute: { routeId: 'route-1' } } } as AccountTx },
+  { name: 'cross_pull_lock', tx: { type: 'cross_pull_lock', data: { leg: 'source', route: { orderId: 'order-1' } } } as AccountTx },
   { name: 'cross_pull_close', tx: { type: 'cross_pull_close', data: { pullId: 'pull-1', binary: '0x01', proof: { routeId: 'route-1', fillRatio: 65535 } } } as AccountTx },
   { name: 'settle_transition', tx: { type: 'settle_transition', data: { kind: 'clear', revision: 1, workspaceHash: C } } },
   { name: 'j_event_claim/minimal', tx: { type: 'j_event_claim', data: { jHeight: 43, jBlockHash: C, events: [{ type: 'AccountSettled', blockNumber: 43, blockHash: C, transactionHash: D, logIndex: 1, data: { leftEntity: A, rightEntity: B, tokenId: 1, leftReserve: '0', rightReserve: '1999999000000', collateral: '1000000', ondelta: '0', nonce: 0 } }] } } },

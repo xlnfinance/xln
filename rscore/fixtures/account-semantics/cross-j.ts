@@ -74,21 +74,11 @@ export const inputs = (prepared: CrossJurisdictionSwapRoute): Pick<CrossJInputs,
   if (!sourcePull || !targetPull) throw new Error('CROSS_J_VECTOR_PULLS_MISSING');
   const sourceLock: CrossJInputs['sourceLock'] = {
     type: 'cross_pull_lock',
-    data: {
-      ...sourcePull,
-      amount: sourcePull.signedAmount,
-      crossJurisdiction: buildCrossJurisdictionPullBinding(prepared, 'source'),
-      crossJurisdictionRoute: prepared,
-    },
+    data: { leg: 'source', route: prepared },
   };
   const targetLock: CrossJInputs['targetLock'] = {
     type: 'cross_pull_lock',
-    data: {
-      ...targetPull,
-      amount: targetPull.signedAmount,
-      crossJurisdiction: buildCrossJurisdictionPullBinding(prepared, 'target'),
-      crossJurisdictionRoute: prepared,
-    },
+    data: { leg: 'target', route: prepared },
   };
   return {
     sourceLock,
@@ -97,7 +87,7 @@ export const inputs = (prepared: CrossJurisdictionSwapRoute): Pick<CrossJInputs,
       type: 'cross_pull_close',
       data: {
         pullId: sourcePull.pullId,
-        crossJurisdiction: sourceLock.data.crossJurisdiction,
+        crossJurisdiction: buildCrossJurisdictionPullBinding(prepared, 'source'),
         binary: '0x',
       },
     },

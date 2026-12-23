@@ -24,7 +24,7 @@ import { deriveSwapNetAuthorization } from '../../account/swap/swap-net-authoriz
 import { getLiveJAdapterEntries } from '../../runtime/j-submit/live-jadapters';
 import type { EntityInput } from '../../entity/types';
 import { ethers } from 'ethers';
-import { getBestAsk, getStaticSwapTokenDimensions, SWAP_LOT_SCALE } from '../../books/swap';
+import { getBestAsk, getBookOrder, getStaticSwapTokenDimensions, SWAP_LOT_SCALE } from '../../books/swap';
 import {
   bindScenarioJReplica,
   ensureJAdapter,
@@ -849,16 +849,12 @@ export async function swapWithOrderbook(env: RuntimeReplica): Promise<RuntimeRep
     assert(aliceUsdcDelta === executedQuote, `Alice USDC delta = +${executedQuote} (got ${aliceUsdcDelta})`);
 
     // Alice's offer should be partially filled (Bob took half of the order)
-    const aliceOfferRemaining = aliceAccount?.state.swapOffers?.get('alice-sell-001');
-    if (aliceOfferRemaining) {
-      const expectedRemaining = eth(TRADE_ETH) - executedBase;
-      assertQuantizedRemaining(
-        aliceOfferRemaining.giveAmount,
-        expectedRemaining,
-        eth(TRADE_ETH),
-        'Alice remaining ETH',
-      );
-    }
+    const aliceOfferRemaining = aliceHubFinal?.state.swapOffers?.get('alice-sell-001');
+    const expectedRemaining = eth(TRADE_ETH) - executedBase;
+    assertQuantizedRemaining(aliceOfferRemaining?.giveAmount, expectedRemaining, eth(TRADE_ETH), 'Alice remaining ETH');
+    assert(!!aliceEth && aliceEth.leftHold + aliceEth.rightHold === aliceOfferRemaining?.giveAmount,
+      'The resting remainder reserves its exact WETH amount');
+    assert(!!bobHubFinal && !bobHubFinal.state.swapOffers.has('bob-buy-001'), 'Bob fully filled and his offer closed');
 
     console.log('  ✅ Phase 2 assertions passed');
     tell(env, {
@@ -874,31 +870,31 @@ export async function swapWithOrderbook(env: RuntimeReplica): Promise<RuntimeRep
       focusEntityIds: [alice.id, hub.id, bob.id],
     });
 
-    // Clear residual open orders to isolate dispute test
-    const [, aliceBeforeDispute] = findReplica(env, alice.id);
-    const aliceHubAccountPreDispute = aliceBeforeDispute.state.accounts.get(hub.id);
-    if (aliceHubAccountPreDispute?.state.swapOffers?.has('alice-sell-001')) {
-      console.log('🧹 Cancelling leftover alice-sell-001 before dispute test...');
-      snap(env, 'Alice cancels the rest', {
-        what: `Alice cancels the unfilled ${ethText(TRADE_ETH - TRADE_ETH_HALF)} of her order. Hub co-signs the cancellation and the reserved capacity is released.`,
-        why: 'A cancellation is a signed account change like any other, so both sides agree exactly what is still open.',
-        tradfiParallel: 'Withdrawing a resting order with a dealer.',
-      });
-      await process(env, [
-        {
-          entityId: alice.id,
-          signerId: alice.signer,
-          entityTxs: [
-            {
-              type: 'proposeCancelSwap',
-              data: { counterpartyEntityId: hub.id, offerId: 'alice-sell-001' },
-            },
-          ],
-        },
-      ]);
-      await converge(env);
-      await converge(env);
+    snap(env, 'Alice cancels the rest', {
+      what: `Alice cancels the unfilled ${ethText(TRADE_ETH - TRADE_ETH_HALF)} of her order. Hub co-signs the cancellation and the reserved capacity is released.`,
+      why: 'A cancellation is a signed account change like any other, so both sides agree exactly what is still open.',
+      tradfiParallel: 'Withdrawing a resting order with a dealer.',
+    });
+    await process(env, [{
+      entityId: alice.id,
+      signerId: alice.signer,
+      entityTxs: [{ type: 'proposeCancelSwap', data: { counterpartyEntityId: hub.id, offerId: 'alice-sell-001' } }],
+    }]);
+    await converge(env);
+    await converge(env);
+    const [, aliceAfterCancel] = findReplica(env, alice.id);
+    const [, hubAfterCancel] = findReplica(env, hub.id);
+    for (const account of [aliceAfterCancel.state.accounts.get(hub.id), hubAfterCancel.state.accounts.get(alice.id)]) {
+      const weth = account?.state.deltas.get(ETH_TOKEN_ID);
+      assert(!!account && !account.state.swapOffers.has('alice-sell-001') &&
+        weth?.leftHold === 0n && weth.rightHold === 0n,
+      'Cancellation removes the remaining offer and releases WETH on both Account replicas');
+      assert(weth?.offdelta === aliceEth?.offdelta && account?.state.deltas.get(USDC_TOKEN_ID)?.offdelta === aliceUsdc?.offdelta,
+        'Cancellation preserves both settled legs');
     }
+    const bookAfterCancel = hubAfterCancel.state.orderbookExt?.books.get('1/2');
+    assert(!!bookAfterCancel && !getBookOrder(bookAfterCancel, `${alice.id}:alice-sell-001`),
+      'Cancellation removes the remainder from the Hub book');
 
     // ============================================================================
     // PHASE 2B: Dispute swap fillRatio (pending orderbook fill)

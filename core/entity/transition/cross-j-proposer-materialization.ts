@@ -5,6 +5,7 @@ import { LIMITS } from '../../config/constants';
 import {
   buildCrossJurisdictionPullReveal,
   buildPreparedCrossJurisdictionRoute,
+  crossJurisdictionLegPull,
   getCrossJurisdictionCommittedFillAmounts,
   deriveCrossJurisdictionPrivateSeed,
 } from '../../extensions/cross-j';
@@ -170,22 +171,18 @@ const openingStillFits = (account: AccountReplica, openingTxs: readonly AccountT
   && freeOpeningPlaces(account, account.pendingFrame?.accountTxs ?? []) > 0 && openingTxs.every(tx => {
     if (getSignedSettlementWorkspaceTxError(account, tx) !== undefined) return false;
     if (tx.type !== 'cross_pull_lock') return true;
-    const { pullId, tokenId, amount, crossJurisdiction } = tx.data;
-    if (getNewPullSlotError(account.state, pullId, crossJurisdiction.orderId) !== null) return false;
+    const { leg, route } = tx.data;
+    const pull = crossJurisdictionLegPull(route, leg);
+    if (!pull || getNewPullSlotError(account.state, pull.pullId, route.orderId) !== null) return false;
+    const { tokenId, signedAmount: amount } = pull;
     return account.state.deltas.get(tokenId) === undefined
       || getPullCapacityError(account.state, tokenId, amount, queuedTokenDebit(
         account, account.pendingFrame?.accountTxs ?? [], tokenId, amount < 0n)) === null;
   });
 
 // Order ids are exact: two that differ only in letter case are two orders, never one cohort.
-const crossJOpeningOrderId = (tx: AccountTx): string | undefined => {
-  if (tx.type === 'cross_pull_lock') {
-    const { orderId } = tx.data.crossJurisdiction;
-    if (!orderId) throw haltRuntimeFailure("CROSS_J_OPENING_ORDER_ID_REQUIRED", 'CROSS_J_OPENING_ORDER_ID_REQUIRED');
-    return orderId;
-  }
-  return undefined;
-};
+const crossJOpeningOrderId = (tx: AccountTx): string | undefined =>
+  tx.type === 'cross_pull_lock' ? tx.data.route.orderId : undefined;
 
 const closeOrderId = (tx: AccountTx): string | undefined =>
   tx.type === 'cross_pull_close' ? tx.data.crossJurisdiction.orderId : undefined;
@@ -206,7 +203,7 @@ const crossJLegs = (state: EntityState, txs: readonly AccountTx[]): CrossJLegs[]
   const legs = new Map<string, CrossJLegs>();
   for (const tx of txs) {
     const orderId = crossJOpeningOrderId(tx) ?? closeOrderId(tx);
-    const route = tx.type === 'cross_pull_lock' ? tx.data.crossJurisdictionRoute
+    const route = tx.type === 'cross_pull_lock' ? tx.data.route
       : tx.type === 'cross_pull_close' ? state.crossJurisdictionSwaps?.get(tx.data.crossJurisdiction.orderId) : undefined;
     if (orderId === undefined || !route) continue;
     const sibling = pairedCrossJSiblingAccount(state.entityId, route);

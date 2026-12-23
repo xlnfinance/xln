@@ -90,7 +90,7 @@ impl crate::RuntimeReplica {
             return Ok(None);
         }
         let target_data = crate::tagged_json_from_canonical_value(data)?;
-        let route = &target_data["crossJurisdictionRoute"];
+        let route = &target_data["route"];
         let source = &route["source"];
         let (Some(hub), Some(user), Some(signer)) = (
             source["counterpartyEntityId"].as_str(),
@@ -133,9 +133,7 @@ impl crate::RuntimeReplica {
             return Ok(None);
         };
         let source_data = crate::tagged_json_from_canonical_value(lock)?;
-        if source_data["crossJurisdiction"]["leg"] != "source"
-            || &source_data["crossJurisdictionRoute"] != route
-        {
+        if source_data["leg"] != "source" || &source_data["route"] != route {
             return Ok(None);
         }
         Ok(Some((

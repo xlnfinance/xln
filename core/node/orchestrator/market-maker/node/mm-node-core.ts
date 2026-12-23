@@ -59,7 +59,7 @@ import { enqueueRuntimeInput, getP2P } from '../../../../runtime';
 import { withRuntimeCommittedRead } from '../../../../runtime/frame/lifecycle/writer-lock';
 import { hasCertifiedCurrentProfileWitness } from '../../../../runtime/frame/dispatch';
 import type { AccountReplica } from '../../../../types/account';
-import type { CrossJurisdictionPullBinding, CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
+import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
 import type { EntityInput } from '../../../../entity/types';
 import type { RuntimeReplica } from '../../../../runtime/types';
 import { hasLocalSignerForEntitySigner } from '../../../../runtime/loop/loop-identity';
@@ -1059,7 +1059,7 @@ export const MAX_OPEN_ORDERS_PER_ACCOUNT =
 const collectProposedOfferIds = (account: AccountReplica): string[] =>
   [...(account.mempool ?? []), ...(account.pendingFrame?.accountTxs ?? [])].flatMap(tx => {
     if (tx.type === 'swap_offer') return [tx.data.offerId];
-    return tx.type === 'cross_pull_lock' ? [tx.data.crossJurisdiction.orderId] : [];
+    return tx.type === 'cross_pull_lock' ? [tx.data.route.orderId] : [];
   });
 
 /** Every open order id on the Account, whichever party made it: placement must never collide. */
@@ -2107,19 +2107,23 @@ export const hasCrossRouteRegistered = (env: RuntimeReplica, entityId: string, o
   return Boolean(route && route.status !== 'intent');
 };
 
-const isMatchingCrossOrder = (binding: CrossJurisdictionPullBinding, route: CrossJurisdictionSwapRoute): boolean =>
-  binding.leg === 'source' && binding.orderId === route.orderId &&
-  binding.routeHash.toLowerCase() === String(route.routeHash || '').toLowerCase();
+const isSameOrder = (
+  order: Pick<CrossJurisdictionSwapRoute, 'orderId' | 'routeHash'>,
+  route: CrossJurisdictionSwapRoute,
+): boolean =>
+  order.orderId === route.orderId && Boolean(route.routeHash) &&
+  order.routeHash?.toLowerCase() === route.routeHash?.toLowerCase();
 
 const hasCommittedSourceAccountCrossOffer = (env: RuntimeReplica, route: CrossJurisdictionSwapRoute): boolean => {
   const account = getAccountReplica(env, route.source.entityId, route.source.counterpartyEntityId);
-  return [...account?.state.pulls?.values() ?? []].some(pull => isMatchingCrossOrder(pull.crossJurisdiction, route));
+  return [...account?.state.pulls?.values() ?? []].some(({ crossJurisdiction }) =>
+    crossJurisdiction.leg === 'source' && isSameOrder(crossJurisdiction, route));
 };
 
 const hasPendingSourceAccountCrossOffer = (env: RuntimeReplica, route: CrossJurisdictionSwapRoute): boolean => {
   const account = getAccountReplica(env, route.source.entityId, route.source.counterpartyEntityId);
   return [...account?.mempool ?? [], ...account?.pendingFrame?.accountTxs ?? []]
-    .some(tx => tx.type === 'cross_pull_lock' && isMatchingCrossOrder(tx.data.crossJurisdiction, route));
+    .some(tx => tx.type === 'cross_pull_lock' && tx.data.leg === 'source' && isSameOrder(tx.data.route, route));
 };
 
 const hasSourceAccountCrossOffer = (env: RuntimeReplica, route: CrossJurisdictionSwapRoute): boolean =>

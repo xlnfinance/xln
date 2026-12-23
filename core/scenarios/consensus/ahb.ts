@@ -1467,6 +1467,9 @@ export async function ahb(env: RuntimeReplica): Promise<void> {
     `Simultaneous payments: A-H delta changed by ${netChange}, expected ${expected}`,
     env
   );
+  assert(rollbackDetected, 'PHASE 6: no ROLLBACK event; simultaneous proposals did not exercise rollback', env);
+  assert(leftWinsDetected, 'PHASE 6: no LEFT-WINS event; deterministic tiebreak was not observed', env);
+  assertBilateralSync(env, alice.id, hub.id, USDC_TOKEN_ID, 'PHASE 6 - post-tiebreaker');
 
   console.log(`\n✅ PHASE 6 COMPLETE: Both simultaneous payments succeeded!`);
   console.log('   - Alice→Hub $10K: ✅');

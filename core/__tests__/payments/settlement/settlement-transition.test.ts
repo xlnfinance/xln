@@ -63,7 +63,7 @@ import {
   resolveObserverCertifiedBoardHash,
 } from '../../../jurisdiction/machine/board-registry';
 import { createEmptyEnv } from '../../../runtime';
-import { buildCrossJurisdictionPullBinding, buildPreparedCrossJurisdictionRoute, withCanonicalCrossJurisdictionRouteHash } from '../../../extensions/cross-j';
+import { buildPreparedCrossJurisdictionRoute, withCanonicalCrossJurisdictionRouteHash } from '../../../extensions/cross-j';
 import { createAccountConsensusContext } from '../../../entity/account/account-consensus-context';
 import { forkAccountReplicaShell } from '../../../account/state/account-replica-shell';
 import type { AccountReplica, AccountTx, Delta, SettlementOp } from '../../../types/account';
@@ -723,7 +723,6 @@ describe('atomic settlement Account transition', () => {
       status: 'intent', createdAt: 1_000, updatedAt: 1_000,
     });
     const route = buildPreparedCrossJurisdictionRoute(intent, { runtimeSeed: 'waiting-opening', now: 1_000 });
-    const pull = route.targetPull!;
     const drainedAccount = writableAccount(approved.newState, counterparty);
     const lock = (index: number) => ({
       lockId: `0x${index.toString(16).padStart(64, '0')}`, hashlock: `0x${index.toString(16).padStart(64, '0')}`,
@@ -732,10 +731,7 @@ describe('atomic settlement Account transition', () => {
     drainedAccount.state.locks = PersistentAccountStateMap.fromEntries('locks', Array.from({ length: LIMITS.MAX_ACCOUNT_HTLC_LOCKS }, (_, index) => [
       lock(index).lockId, { ...lock(index), senderIsLeft: true, createdHeight: 0, createdTimestamp: 1_000 },
     ]));
-    drainedAccount.mempool = [{ type: 'htlc_lock', data: lock(LIMITS.MAX_ACCOUNT_HTLC_LOCKS) }, { type: 'cross_pull_lock', data: {
-      pullId: pull.pullId, tokenId: pull.tokenId, amount: pull.signedAmount, fullHash: pull.fullHash, partialRoot: pull.partialRoot,
-      crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'target'), crossJurisdictionRoute: route,
-    } }];
+    drainedAccount.mempool = [{ type: 'htlc_lock', data: lock(LIMITS.MAX_ACCOUNT_HTLC_LOCKS) }, { type: 'cross_pull_lock', data: { leg: 'target', route } }];
     drainedAccount.proofHeader.nextProofNonce = 6;
     sealWritableAccounts(approved.newState);
     const materialized = await applyEntityFrameWithMaterializedTestInfraContext(env, approved.newState, [], 2_000);

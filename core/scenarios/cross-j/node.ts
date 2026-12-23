@@ -11,9 +11,10 @@ import { asTokenId, type TokenId } from '../../protocol/units';
  *   1. ACCOUNTS_OPEN  — bilateral open frames committed + idle
  *   2. CREDIT_READY   — hub→MM credit committed, limits verified, idle
  *   3. ORDERS         — MM prepareCrossJurisdictionSwap only after (2)
- *   4. ORDERBOOK      — resting route + same-j offer + cross-j book + pulls
+ *   4. ORDERBOOK      — resting route + cross-j book + pulls
  *   5. CANCELLED      — unfilled order released on both stacks
- *   6. SETTLED       — distinct maker and taker fully exchange both assets
+ *   6. PARTIAL_MATCH  — taker auto-closes while the maker's remainder stays held
+ *   7. SETTLED        — maker clears the remainder and both balances are verified
  */
 
 import { wholeUsdToTokenAmount } from '../../jurisdiction/machine/config/usd-reference-rate';
@@ -62,7 +63,10 @@ import type { AccountReplica } from '../../types/account';
 import {
   assertAccountsOpenPhase,
   assertCreditReadyPhase,
+  assertCrossJAccountHistory,
+  assertCrossJOpenHolds,
   assertCrossJOrderbooksReady,
+  assertCrossJPartialMatch,
   crossJOutcomeReady,
   defaultCrossJCreditPairs,
 } from './phase-assert';
@@ -560,20 +564,9 @@ const runHubs = async (): Promise<void> => {
   console.log(`CROSS_J_HUB_ACCOUNT_DIAG orderId=${orderId} orderbook=ok`);
 
   // ── PHASE 5: pure cancellation ───────────────────────────────────────
-  await waitForBarrier('cancel-ready', env);
-  console.log(`CROSS_J_CLEAR_SUBMIT orderId=${orderId}`);
-  await processRuntime(env, [{
-    entityId: hubSrc.id,
-    signerId: hubSrc.signer,
-    entityTxs: [{
-      type: 'requestCrossJurisdictionClear',
-      data: { orderId, cancelRemainder: true },
-    }],
-  }]);
-  const outcome = (id: string, expected: 'cancelled' | 'settled', reverse = false) =>
-    crossJOutcomeReady(env, id, 'hubs', reverse ? hubTgt.id : hubSrc.id,
-      reverse ? hubSrc.id : hubTgt.id, expected, reverse);
-  await waitUntil('hub-cancelled', () => outcome(orderId, 'cancelled'), env, 180_000);
+  await waitUntil('hub-cancelled', () =>
+    crossJOutcomeReady(env, orderId, 'hubs', hubSrc.id, hubTgt.id, 'cancelled'), env, 180_000);
+  await assertCrossJAccountHistory(env, orderId, 'hubs', hubSrc.id);
   phase('CANCELLED', 'role=hubs');
   await waitForBarrier('cancelled', env);
   await waitUntil('maker-resting', () => {
@@ -583,10 +576,18 @@ const runHubs = async (): Promise<void> => {
     return !!maker && maker.status === 'resting' && target?.status === 'resting' &&
       hasCrossJurisdictionBookOrder(state, maker);
   }, env, 180_000);
-  assertCrossJOrderbooksReady(env, makerId, hubSrc.id, hubTgt.id);
+  const makerLots = assertCrossJOrderbooksReady(env, makerId, hubSrc.id, hubTgt.id);
   phase('MAKER_RESTING');
-  await waitUntil('hub-fully-paid', () =>
-    outcome(makerId, 'settled') && outcome(takerId, 'settled', true), env, 180_000);
+  await waitUntil('hub-taker-fully-paid', () =>
+    crossJOutcomeReady(env, takerId, 'hubs', hubTgt.id, hubSrc.id, 'full'), env, 180_000);
+  const maker = findReplica(env, hubSrc.id).state.crossJurisdictionSwaps?.get(makerId);
+  if (maker?.status !== 'partially_filled') throw new Error(`CROSS_J_PARTIAL_MAKER_STATUS:${maker?.status}`);
+  assertCrossJPartialMatch(env, maker, makerLots);
+  phase('PARTIAL_MATCH');
+  await waitUntil('hub-maker-cleared', () =>
+    crossJOutcomeReady(env, makerId, 'hubs', hubSrc.id, hubTgt.id, 'partial'), env, 180_000);
+  await assertCrossJAccountHistory(env, takerId, 'hubs', hubTgt.id);
+  await assertCrossJAccountHistory(env, makerId, 'hubs', hubSrc.id);
   phase('SETTLED', 'role=hubs');
   for (let i = 0; i < 40; i++) {
     await processRuntime(env);
@@ -705,6 +706,7 @@ const runUsers = async (): Promise<void> => {
     const [from, srcHub, dstHub, to, sourceTokenId, targetTokenId] = reverse
       ? [seller, hubTgt, hubSrc, recipient, WETH, USDC] as const
       : [mm, hubSrc, hubTgt, mmt, USDC, WETH] as const;
+    const sizeUsd = id === makerId ? 2_000 : 1_000;
     const { route } = buildCrossJurisdictionSwapSubmission(env, {
       orderId: id,
       sourceUserEntityId: from.id,
@@ -712,9 +714,9 @@ const runUsers = async (): Promise<void> => {
       targetHubEntityId: dstHub.id,
       targetUserEntityId: to.id,
       sourceTokenId,
-      sourceAmount: usd(sourceTokenId, 1_000),
+      sourceAmount: usd(sourceTokenId, sizeUsd),
       targetTokenId,
-      targetAmount: usd(targetTokenId, 1_000),
+      targetAmount: usd(targetTokenId, sizeUsd),
       sourceUserSignerId: from.signer,
       sourceHubSignerId: srcHub.signer,
       targetHubSignerId: dstHub.signer,
@@ -731,6 +733,11 @@ const runUsers = async (): Promise<void> => {
     await processRuntime(env);
     console.log(`CROSS_J_INTENT_SUBMITTED orderId=${id}`);
   };
+  const clear = (id: string) => processRuntime(env, [{
+    entityId: mm.id,
+    signerId: mm.signer,
+    entityTxs: [{ type: 'requestCrossJurisdictionClear', data: { orderId: id, cancelRemainder: true } }],
+  }]);
   await submit(orderId);
   await waitUntil('user-auth', () => {
     const mmAuth = findReplica(env, mm.id).state.crossJurisdictionAuthorizations?.has(orderId);
@@ -749,16 +756,27 @@ const runUsers = async (): Promise<void> => {
   }, env, 60_000);
 
   phase('USER_PULLS');
+  await waitForBarrier('cancel-ready', env);
+  await clear(orderId);
   await waitUntil('user-cancelled', () =>
     crossJOutcomeReady(env, orderId, 'users', mm.id, mmt.id, 'cancelled'), env, 180_000);
+  await assertCrossJAccountHistory(env, orderId, 'users', mm.id);
   phase('CANCELLED', 'role=users');
   await waitForBarrier('cancelled', env);
   await submit(makerId);
   await waitForBarrier('maker-resting', env);
   await submit(takerId, true);
-  await waitUntil('user-fully-paid', () =>
-    crossJOutcomeReady(env, makerId, 'users', mm.id, mmt.id, 'settled') &&
-    crossJOutcomeReady(env, takerId, 'users', seller.id, recipient.id, 'settled', true), env, 180_000);
+  await waitUntil('user-taker-fully-paid', () =>
+    crossJOutcomeReady(env, takerId, 'users', seller.id, recipient.id, 'full'), env, 180_000);
+  await waitForBarrier('partial-match', env);
+  const maker = findReplica(env, mm.id).state.crossJurisdictionSwaps?.get(makerId);
+  if (maker?.status !== 'resting') throw new Error(`CROSS_J_USER_LIVE_MAKER_STATUS:${maker?.status}`);
+  assertCrossJOpenHolds(env, maker, 'users');
+  await clear(makerId);
+  await waitUntil('user-maker-cleared', () =>
+    crossJOutcomeReady(env, makerId, 'users', mm.id, mmt.id, 'partial'), env, 180_000);
+  await assertCrossJAccountHistory(env, takerId, 'users', seller.id);
+  await assertCrossJAccountHistory(env, makerId, 'users', mm.id);
   phase('SETTLED', 'role=users');
   while (true) {
     await processRuntime(env);

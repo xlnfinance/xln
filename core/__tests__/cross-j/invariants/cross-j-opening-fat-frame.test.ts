@@ -6,7 +6,6 @@ import { handlePullLock } from '../../../account/tx/handlers/settlement/pull';
 import { ACCOUNT_TX_REJECTION_CODES, type ApplyAccountTxResult } from '../../../account/tx/apply-types';
 import type { AccountState, AccountTx } from '../../../types/account';
 import {
-  buildCrossJurisdictionPullBinding,
   cloneCrossJurisdictionRoute,
   deriveCrossJurisdictionPullId,
   withCanonicalCrossJurisdictionRouteHash,
@@ -86,19 +85,10 @@ const buildRoute = (
 const pullLockTx = (
   route: CrossJurisdictionSwapRoute,
   leg: 'source' | 'target',
-): Extract<AccountTx, { type: 'cross_pull_lock' }> => {
-  const pull = leg === 'source' ? route.sourcePull! : route.targetPull!;
-  const { signedAmount, ...proof } = pull;
-  return {
-    type: 'cross_pull_lock',
-    data: {
-      ...proof,
-      amount: signedAmount,
-      crossJurisdiction: { orderId: route.orderId, routeHash: route.routeHash!, leg },
-      crossJurisdictionRoute: cloneCrossJurisdictionRoute(route),
-    },
-  };
-};
+): Extract<AccountTx, { type: 'cross_pull_lock' }> => ({
+  type: 'cross_pull_lock',
+  data: { leg, route: cloneCrossJurisdictionRoute(route) },
+});
 
 /**
  * Mirrored dual-pull fat frame for two orders:
@@ -354,15 +344,7 @@ describe('cross-j pull hash material durability', () => {
     collidingRoute.targetPull.pullId = deriveCrossJurisdictionPullId(collidingRoute, 'target');
     const collideFull: Extract<AccountTx, { type: 'cross_pull_lock' }> = {
       type: 'cross_pull_lock',
-      data: {
-        pullId: collidingRoute.sourcePull!.pullId,
-        tokenId: collidingRoute.sourcePull!.tokenId,
-        amount: collidingRoute.sourcePull!.signedAmount,
-        fullHash: collidingRoute.sourcePull!.fullHash,
-        partialRoot: collidingRoute.sourcePull!.partialRoot, deadline: collidingRoute.sourcePull!.deadline,
-        crossJurisdiction: buildCrossJurisdictionPullBinding(collidingRoute, 'source'),
-        crossJurisdictionRoute: collidingRoute,
-      },
+      data: { leg: 'source', route: collidingRoute },
     };
     const rootBefore = computeAccountStateRoot(account.state);
     const fullCollision = await handlePullLock(account.state, collideFull, true, 1, 1_000);
@@ -393,15 +375,7 @@ describe('cross-j pull hash material durability', () => {
     collidePartialRoute.targetPull.pullId = deriveCrossJurisdictionPullId(collidePartialRoute, 'target');
     const collidePartial: Extract<AccountTx, { type: 'cross_pull_lock' }> = {
       type: 'cross_pull_lock',
-      data: {
-        pullId: collidePartialRoute.sourcePull!.pullId,
-        tokenId: collidePartialRoute.sourcePull!.tokenId,
-        amount: collidePartialRoute.sourcePull!.signedAmount,
-        fullHash: collidePartialRoute.sourcePull!.fullHash,
-        partialRoot: collidePartialRoute.sourcePull!.partialRoot, deadline: collidePartialRoute.sourcePull!.deadline,
-        crossJurisdiction: buildCrossJurisdictionPullBinding(collidePartialRoute, 'source'),
-        crossJurisdictionRoute: collidePartialRoute,
-      },
+      data: { leg: 'source', route: collidePartialRoute },
     };
     const partialCollision = await handlePullLock(account.state, collidePartial, true, 1, 1_000);
     expectPullHashCollisionRejected(partialCollision, account.state, rootBefore, 'order-a-source');

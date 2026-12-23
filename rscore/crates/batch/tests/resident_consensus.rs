@@ -91,25 +91,24 @@ fn htlc_lock(byte: u8) -> AccountTx {
 }
 
 /// A cross-market opening lock as the readiness views see it.
-/// The part of a cross-chain opening that names its order.
-fn order_binding(order_id: &str) -> CanonicalValue {
-    CanonicalValue::Object(vec![(
-        "orderId".into(),
-        CanonicalValue::String(order_id.into()),
-    )])
-}
-
-fn opening_lock(pull_id: &str) -> AccountTx {
+fn opening_lock(order_id: &str, token_id: u32, signed_amount: BigInt) -> AccountTx {
+    let text = |value: &str| CanonicalValue::String(value.into());
+    let pull = CanonicalValue::Object(vec![
+        ("pullId".into(), text(order_id)),
+        (
+            "tokenId".into(),
+            CanonicalValue::Number(CanonicalNumber::from_u32(token_id)),
+        ),
+        ("signedAmount".into(), CanonicalValue::BigInt(signed_amount)),
+    ]);
+    let route = CanonicalValue::Object(vec![
+        ("orderId".into(), text(order_id)),
+        ("sourcePull".into(), pull),
+    ]);
     AccountTx::CrossPullLock {
         data: CanonicalValue::Object(vec![
-            ("pullId".into(), CanonicalValue::String(pull_id.into())),
-            (
-                "tokenId".into(),
-                CanonicalValue::Number(CanonicalNumber::from_u32(1)),
-            ),
-            ("amount".into(), CanonicalValue::BigInt(0.into())),
-            ("crossJurisdiction".into(), order_binding(pull_id)),
-            ("crossJurisdictionRoute".into(), CanonicalValue::Null),
+            ("leg".into(), text("source")),
+            ("route".into(), route),
         ]),
     }
 }
@@ -179,15 +178,7 @@ fn orderbook_debit_distinguishes_payments_from_offers_and_settlement() {
     use xln_rscore_batch::{OrderbookDebit, orderbook_debit};
 
     // Negative amount: the left side pays.
-    let pull = AccountTx::CrossPullLock {
-        data: CanonicalValue::Object(vec![
-            (
-                "tokenId".into(),
-                CanonicalValue::Number(CanonicalNumber::from_u32(7)),
-            ),
-            ("amount".into(), CanonicalValue::BigInt((-9).into())),
-        ]),
-    };
+    let pull = opening_lock("order", 7, (-9).into());
     let token = |id, amount: u64| {
         Some(OrderbookDebit::Token(
             id,
@@ -310,18 +301,7 @@ fn selected_window_admits_once_and_preserves_unselected_fifo() {
 /// An opening that lost its room must not hold back other work on the Account.
 #[test]
 fn waiting_opening_lets_other_account_work_go() {
-    let opening = |pull_id: &str, amount: BigInt| AccountTx::CrossPullLock {
-        data: CanonicalValue::Object(vec![
-            ("pullId".into(), CanonicalValue::String(pull_id.into())),
-            (
-                "tokenId".into(),
-                CanonicalValue::Number(CanonicalNumber::from_u32(1)),
-            ),
-            ("amount".into(), CanonicalValue::BigInt(amount)),
-            ("crossJurisdiction".into(), order_binding(pull_id)),
-            ("crossJurisdictionRoute".into(), CanonicalValue::Null),
-        ]),
-    };
+    let opening = |order_id: &str, amount: BigInt| opening_lock(order_id, 1, amount);
     let payment = fixture::payment(&fixture::pair(), 25).1.remove(0);
     let replica = funded_seed().0.replica;
     let payer = replica.owner_side();
@@ -346,7 +326,7 @@ fn waiting_opening_lets_other_account_work_go() {
         .expect("opening view")
         .remove(0);
     assert_eq!(view.mempool, [fits.clone(), broke.clone()]);
-    assert_eq!(view.blocked_pull_ids, ["broke".to_string()].into());
+    assert_eq!(view.blocked_orders, ["broke".to_string()].into());
     assert!(view.has_other_work);
 
     let mut request = outbound_request(pair.payer_entity, pair.payer_account, Vec::new());
@@ -372,7 +352,7 @@ fn waiting_opening_lets_other_account_work_go() {
 /// A frozen Account never proposes again, so a leg paired with one of its openings would never finish.
 #[test]
 fn an_account_that_left_active_opens_nothing() {
-    let (mut seed, pair) = funded_seed_with_mempool(vec![opening_lock("free")]);
+    let (mut seed, pair) = funded_seed_with_mempool(vec![opening_lock("free", 1, 0.into())]);
     let envelope = seed.replica.envelope();
     let mut fields = envelope.fields().to_vec();
     fields.retain(|(name, _)| name != "status");
@@ -385,7 +365,7 @@ fn an_account_that_left_active_opens_nothing() {
             .cross_j_opening_account_views(vec![(pair.payer_account, Vec::new())])
             .expect("opening view")
             .remove(0)
-            .blocked_pull_ids
+            .blocked_orders
     };
     assert!(blocked(seed.clone()).is_empty());
     seed.replica.set_envelope(frozen);
@@ -468,7 +448,7 @@ fn ready_to_submit_seed() -> (AccountSeed, fixture::Pair, AccountTx) {
 /// Only the submission ends the freeze, so the opening it freezes must not hold it back.
 #[test]
 fn settlement_submission_goes_before_the_opening_it_freezes() {
-    let opening = opening_lock("frozen");
+    let opening = opening_lock("frozen", 1, 0.into());
     let (mut seed, pair, submit) = ready_to_submit_seed();
     let payment = fixture::payment(&pair, 25).1.remove(0);
     let queued = vec![opening.clone(), payment.clone(), submit.clone()];
@@ -483,7 +463,7 @@ fn settlement_submission_goes_before_the_opening_it_freezes() {
         .cross_j_opening_account_views(vec![(pair.payer_account, Vec::new())])
         .expect("opening view")
         .remove(0);
-    assert_eq!(view.blocked_pull_ids, ["frozen".to_string()].into());
+    assert_eq!(view.blocked_orders, ["frozen".to_string()].into());
     assert!(view.has_other_work);
 
     let mut request = outbound_request(pair.payer_entity, pair.payer_account, Vec::new());
@@ -524,7 +504,7 @@ fn a_payment_behind_a_full_lock_table_is_no_other_work() {
         .expect("room in the lock table");
     }
     seed.consensus = Some(ConsensusSnapshot {
-        mempool: vec![opening_lock("waiting"), htlc_lock(32)],
+        mempool: vec![opening_lock("waiting", 1, 0.into()), htlc_lock(32)],
         ..AccountConsensus::new(seed.replica.clone()).consensus_snapshot()
     });
     let mut engine = resident(1, "payer-0", REVISION, fixture::market(), vec![seed]);

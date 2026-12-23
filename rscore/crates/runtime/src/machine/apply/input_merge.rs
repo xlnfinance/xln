@@ -27,10 +27,7 @@ pub(in crate::machine) fn has_source_pull(input: &RuntimeEntityInput) -> bool {
             let AccountTx::CrossPullLock { data } = tx else {
                 return false;
             };
-            let leg = data
-                .field("crossJurisdiction")
-                .and_then(|route| route.field("leg"));
-            matches!(leg, Some(CanonicalValue::String(side)) if side == "source")
+            matches!(data.field("leg"), Some(CanonicalValue::String(leg)) if leg == "source")
         })
     })
 }

@@ -872,11 +872,13 @@ export async function readCrossCloseSnapshots(
       });
       const routes = new Map(
         frames.flatMap(frame =>
-          frame.accountTxs.flatMap(tx =>
-            tx.type === 'cross_pull_lock' && tx.data.crossJurisdictionRoute.orderId === orderId
-              ? [[tx.data.pullId, tx.data.crossJurisdictionRoute] as const]
-              : [],
-          ),
+          frame.accountTxs.flatMap(tx => {
+            if (tx.type !== 'cross_pull_lock' || tx.data.route.orderId !== orderId) return [];
+            const { route, leg } = tx.data;
+            const pull = leg === 'source' ? route.sourcePull : route.targetPull;
+            if (!pull) throw new Error(`CROSS_OPEN_PULL_MISSING:${orderId}:${leg}`);
+            return [[pull.pullId, route] as const];
+          }),
         ),
       );
       return frames.flatMap(frame =>

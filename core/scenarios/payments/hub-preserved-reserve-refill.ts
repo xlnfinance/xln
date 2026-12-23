@@ -6,7 +6,9 @@
 import { closeRuntimeDb, closeInfraDb, loadEnvFromDB, processRuntime } from '../../runtime';
 import type { RuntimeReplica } from '../../runtime/types';
 import { getLiveJAdapter } from '../../runtime/j-submit/live-jadapters';
+import { isLeftEntity } from '../../protocol/identity/entity-id';
 import { safeStringify } from '../../protocol/serialization';
+import { deriveTransferOffdeltaChange } from '../../protocol/transform/delta-movement';
 import { bootScenario } from '../harness/boot';
 import { assert, readScenarioJurisdictionUnix } from '../harness/helpers';
 import { hasLocalRuntimeWork, hasPendingRuntimeWork } from '../../node/orchestrator/mesh/mesh-common';
@@ -201,8 +203,9 @@ export async function hubPreservedReserveRefill(runtimeReplica: RuntimeReplica):
     const hubAccount = recoveryReplica(hub).state.accounts.get(alice.id);
     const aliceAccount = recoveryReplica(alice).state.accounts.get(hub.id);
     assert(
-      !!hubAccount?.currentFrame && frameKey(hubAccount.currentFrame) === frameKey(pendingBefore),
-      'Hub committed the original signed frame',
+      [hubAccount, aliceAccount].every(account =>
+        account?.currentFrame && frameKey(account.currentFrame) === frameKey(pendingBefore)),
+      'Both peers committed the original signed frame',
       hub.env,
     );
     assert(
@@ -212,9 +215,13 @@ export async function hubPreservedReserveRefill(runtimeReplica: RuntimeReplica):
     );
     const hubOffdelta = hubAccount?.state.deltas.get(1)?.offdelta;
     const aliceOffdelta = aliceAccount?.state.deltas.get(1)?.offdelta;
-    assert(hubOffdelta === aliceOffdelta, 'both sides agree on the delta', hub.env);
-    const moved = (aliceOffdelta ?? 0n) - offdeltaBefore;
-    assert(moved === 1n || moved === -1n, `exactly one unit moved: ${moved}`, hub.env);
+    const moved = deriveTransferOffdeltaChange(isLeftEntity(hub.id, alice.id), 1n);
+    const expected = offdeltaBefore + moved;
+    assert(
+      hubOffdelta === expected && aliceOffdelta === expected,
+      `Hub paid Alice exactly one unit: Hub=${hubOffdelta} Alice=${aliceOffdelta} expected=${expected}`,
+      hub.env,
+    );
     network.assertHealthy();
     console.log(
       `HUB_PRESERVED_RESERVE_REFILL_OK:oldGateClosed=${oldGateClosed}/${NEGATIVE_ROUNDS} ` +

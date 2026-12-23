@@ -345,6 +345,16 @@ pub fn canonical_book_and_venue(route: &CanonicalValue) -> Result<(String, Strin
     Ok((book_owner, format!("cross:{base}/{quote}")))
 }
 
+/// The Pull that a `cross_pull_lock` creates: its route alone names the terms. TS `crossJurisdictionLegPull`.
+pub fn opening_pull(lock: &CanonicalValue) -> Option<&CanonicalValue> {
+    let route = field(lock, "route")?;
+    match text(lock, "leg")? {
+        "source" => field(route, "sourcePull"),
+        "target" => field(route, "targetPull"),
+        _ => None,
+    }
+}
+
 /// Same route-derived IDs, ladder, token, amount and payer direction on both
 /// legs prevent a malicious counterparty from flipping the payer sign or
 /// inflating a pull while matching `routeHash` (ladder derives from routeHash).
@@ -407,7 +417,7 @@ pub fn validate_pull_binding(route: &CanonicalValue) -> Result<(), String> {
     Ok(())
 }
 
-pub fn canonical_pull_hash(value: &str) -> bool {
+fn canonical_pull_hash(value: &str) -> bool {
     value.len() == 66
         && value.starts_with("0x")
         && value[2..]

@@ -18,6 +18,7 @@ import {
 import { getAccountPerspective } from '../../../../../../account/state/perspective';
 import { hasPendingSettlementTransition } from '../../../../../../account/tx/handlers/settlement/transition';
 import { SWAP_CONSTANTS } from '../../../../../../config/constants';
+import { crossJurisdictionLegPull } from '../../../../../../extensions/cross-j';
 import type { SwapPairPolicy } from '../../../../../../account/utils';
 import { createStructuredLogger, shortId, shortOrder } from '../../../../../../support/logger';
 import type {
@@ -189,8 +190,8 @@ export const outboundDebit = (
     case 'lending_close_payout':
       return { tokenId: tx.data.tokenId, amount: tx.data.amount };
     case 'cross_pull_lock': {
-      const { tokenId, amount } = tx.data;
-      return { tokenId, amount: amount < 0n ? -amount : amount, payerIsLeft: amount < 0n };
+      const pull = crossJurisdictionLegPull(tx.data.route, tx.data.leg);
+      return pull && { tokenId: pull.tokenId, amount: pull.amount, payerIsLeft: pull.signedAmount < 0n };
     }
     case 'request_collateral':
       return { tokenId: tx.data.tokenId, amount: tx.data.feeAmount };

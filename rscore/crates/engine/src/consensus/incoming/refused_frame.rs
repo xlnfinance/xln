@@ -144,16 +144,17 @@ impl crate::AccountFrame {
     /// operations cannot use the repayment exception.
     pub fn isolated_target_token(&self) -> Option<crate::TokenId> {
         use crate::CanonicalValue;
-        use crate::cross_j_route::{field, text};
+        use crate::cross_j_route::{field, opening_pull, text};
         let [crate::AccountTx::CrossPullLock { data }] = self.txs.as_slice() else {
             return None;
         };
-        if text(field(data, "crossJurisdiction")?, "leg")? != "target"
-            || !matches!(field(data,"amount")?, CanonicalValue::BigInt(amount) if amount.sign() == num_bigint::Sign::Minus)
+        let pull = opening_pull(data)?;
+        if text(data, "leg")? != "target"
+            || !matches!(field(pull, "signedAmount")?, CanonicalValue::BigInt(amount) if amount.sign() == num_bigint::Sign::Minus)
         {
             return None;
         }
-        let CanonicalValue::Number(id) = field(data, "tokenId")? else {
+        let CanonicalValue::Number(id) = field(pull, "tokenId")? else {
             return None;
         };
         crate::TokenId::new(id.as_str().parse().ok()?).ok()

@@ -1,6 +1,6 @@
 import { createAccountConsensusContext } from '../../../entity/account/account-consensus-context';
 import { createEmptyEnv } from '../../../runtime';
-import { buildPreparedCrossJurisdictionRoute, buildCrossJurisdictionPullBinding } from '../../../extensions/cross-j';
+import { buildPreparedCrossJurisdictionRoute } from '../../../extensions/cross-j';
 import { validateProposalTransactions } from '../../../account/consensus/proposal/transactions';
 import { getPullLockAdmissionError } from '../../../account/tx/handlers/settlement/pull';
 import type { AccountTx } from '../../../types/account';
@@ -121,19 +121,9 @@ test('cross_pull_lock refuses before mutation and remains queued when a concurre
     { runtimeSeed: 'gas-budget-cohort', now: 1000 },
   );
   const route = { ...prepared, status: 'resting' as const };
-  if (!route.sourcePull) throw new Error('Expected prepared source pull');
-  const pull = route.sourcePull;
   const tx: Extract<AccountTx, { type: 'cross_pull_lock' }> = {
     type: 'cross_pull_lock',
-    data: {
-      pullId: pull.pullId,
-      tokenId: pull.tokenId,
-      amount: pull.signedAmount,
-      fullHash: pull.fullHash,
-      partialRoot: pull.partialRoot, deadline: pull.deadline,
-      crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'source'),
-      crossJurisdictionRoute: route,
-    },
+    data: { leg: 'source', route },
   };
   expect(getPullLockAdmissionError(account.state, tx)).toBe('ACCOUNT_DISPUTE_GAS_BUDGET_EXCEEDED:5100000/5000000');
   const result = await validateProposalTransactions({

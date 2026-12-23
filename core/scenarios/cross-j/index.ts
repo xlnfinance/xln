@@ -226,8 +226,11 @@ export async function crossJ(_existingEnv?: RuntimeReplica): Promise<RuntimeRepl
     await waitForLineOrError(hubs, /CROSS_J_PHASE_MAKER_RESTING/,
       [/CROSS_J_NODE_FATAL/i, /TIMEOUT/i, /ASSERTION FAILED/i], 180_000);
     fs.writeFileSync(path.join(barrierDir, 'maker-resting'), '1');
+    await waitForLineOrError(hubs, /CROSS_J_PHASE_PARTIAL_MATCH/,
+      [/CROSS_J_NODE_FATAL/i, /TIMEOUT/i, /ASSERTION FAILED/i], 180_000);
+    fs.writeFileSync(path.join(barrierDir, 'partial-match'), '1');
     await both('SETTLED');
-    console.log('✅ cross-j dual-Runtime: pure cancellation and two fully paid orders verified on both runtimes');
+    console.log('✅ cross-j dual-Runtime: pure cancel, full taker close and partial maker clear verified on both runtimes');
     return _existingEnv;
   } finally {
     // Do not delete phase markers until every child has acknowledged SIGTERM;

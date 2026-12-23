@@ -32,13 +32,7 @@ export const ACCOUNT_TX_PAYMENT_SCHEMAS = {
       liquidityFeeBps: 'bigint', gasFee: 'bigint',
     },
   },
-  cross_pull_lock: {
-    required: {
-      pullId: 'string', tokenId: 'tokenId', amount: 'bigint',
-      fullHash: 'string', partialRoot: 'string', deadline: 'integer',
-      crossJurisdiction: 'record', crossJurisdictionRoute: 'record',
-    },
-  },
+  cross_pull_lock: { required: { leg: 'string', route: 'record' } },
   cross_pull_close: {
     required: { pullId: 'string', crossJurisdiction: 'record', binary: 'string' },
     optional: { executionAmount: 'bigint' },

@@ -152,29 +152,15 @@ const readCrossRecoveryProof = (page: Page, parties: CrossParties, orderId: stri
         const frames = await xln.readPersistedAccountFrameHistory(env, entityId, hubId, account.currentHeight, {
           maxAccountHeight: account.currentHeight,
         });
-        const pullIds = new Set(
-          frames.flatMap(signed =>
-            signed.accountTxs.flatMap(tx =>
-              tx.type === 'cross_pull_lock' && tx.data.crossJurisdictionRoute.orderId === orderId
-                ? [tx.data.pullId]
-                : [],
-            ),
-          ),
-        );
         const executions = frames.flatMap(signed =>
-          signed.accountTxs.flatMap(tx =>
-            (tx.type === 'cross_pull_lock' || tx.type === 'cross_pull_close') && pullIds.has(tx.data.pullId)
-              ? [
-                  {
-                    height: signed.height,
-                    stateHash: signed.stateHash,
-                    root: signed.accountStateRoot,
-                    type: tx.type,
-                    pullId: tx.data.pullId,
-                  },
-                ]
-              : [],
-          ),
+          signed.accountTxs.flatMap(tx => {
+            if (tx.type !== 'cross_pull_lock' && tx.type !== 'cross_pull_close') return [];
+            const binding = tx.type === 'cross_pull_lock' ? tx.data.route : tx.data.crossJurisdiction;
+            if (binding.orderId !== orderId) return [];
+            const leg = tx.type === 'cross_pull_lock' ? tx.data.leg : tx.data.crossJurisdiction.leg;
+            const pullId = tx.type === 'cross_pull_lock' ? tx.data.route[`${leg}Pull`]?.pullId : tx.data.pullId;
+            return [{ height: signed.height, stateHash: signed.stateHash, root: signed.accountStateRoot, type: tx.type, leg, pullId }];
+          }),
         );
         accounts.push({
           entityId,
@@ -542,6 +528,11 @@ for (const scenario of [
     expect(new Set(recoveryBefore.preparations.map(input => input.frameHash)).size).toBe(1);
     for (const account of recoveryBefore.accounts) {
       expect(account.executions.map(execution => execution.type)).toEqual(['cross_pull_lock', 'cross_pull_close']);
+      const leg = account.entityId === sourceEntityId ? 'source' : 'target';
+      expect(account.executions.map(execution => execution.leg)).toEqual([leg, leg]);
+      const [lock, close] = account.executions;
+      expect(lock!.pullId).toBeTruthy();
+      expect(close!.pullId).toBe(lock!.pullId);
     }
     await page.reload({ waitUntil: 'domcontentloaded' });
     await reopenStack(page, wallet);

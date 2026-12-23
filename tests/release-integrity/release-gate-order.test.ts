@@ -8,6 +8,7 @@ import { XLN_RELEASE_PATHS } from '../../tools/release-snapshot/scope.ts';
 
 type Workflow = {
   jobs: Record<string, {
+    if?: string;
     needs?: string[];
     strategy?: { 'fail-fast': boolean; matrix: { shard: number[] } };
     steps: { name?: string; run?: string }[];
@@ -98,7 +99,7 @@ describe('release gate ordering', () => {
         'e2e-tower-restore.spec.ts,e2e-sovereignty.spec.ts',
         'e2e-lending.spec.ts,lending/e2e-bank-policy.spec.ts,lending/e2e-demand.spec.ts,lending/e2e-principal.spec.ts,lending/e2e-unfunded.spec.ts',
         'e2e-wallet-entry.spec.ts,e2e-demo-sync.spec.ts,e2e-tutorial-company.spec.ts',
-        'e2e-home-faucet.spec.ts,e2e-move.spec.ts',
+        'e2e-home-faucet.spec.ts,e2e-repeat-faucet.spec.ts,e2e-move.spec.ts',
         'e2e-tour.spec.ts',
         'e2e-svelte-pay.spec.ts,e2e-svelte-swap-notification.spec.ts,e2e-svelte-tutorial.spec.ts',
         'e2e-svelte-cross-tutorial.spec.ts,e2e-svelte-cross-swap-cover.spec.ts,lending/e2e-svelte-principal.spec.ts',
@@ -131,12 +132,28 @@ describe('release gate ordering', () => {
     }
   });
 
+  test('ordinary commands run Runtime scenarios and only release runs launch browsers', () => {
+    const { scripts } = JSON.parse(readFileSync('package.json', 'utf8'));
+    for (const alias of ['test', 'gate:quick', 'gate:ci', 'test:all:fast', 'test:all:quick', 'test:all:smoke']) {
+      expect(scripts[alias]).toBe('bun run gate');
+    }
+    expect(scripts.gate).toBe('bun run test:scenarios:core');
+    expect(scripts['test:scenarios:core']).toContain('bun core/scenarios/run.ts all --set=core');
+    const { jobs } = buildWorkflow();
+    const release = "github.event_name == 'workflow_dispatch' && inputs.release";
+    expect(jobs['e2e-tests']!.if).toBe(release);
+    expect(jobs['e2e-tests-result']!.if).toBe(`always() && ${release}`);
+    expect(jobs['wallet-types']!.steps.some(step => step.run === 'bun run test:unit')).toBe(true);
+    expect(jobs['wallet-types']!.steps.some(step => step.run?.includes('playwright'))).toBe(false);
+    expect(plannedSteps()).toContain('React discovery recovery');
+  });
+
   test('the E2E job matrix runs every ci gate step in exactly one shard', () => {
     const job = buildWorkflow().jobs['e2e-tests']!;
     const shards = job.strategy!.matrix.shard;
     expect(job.strategy!['fail-fast']).toBe(false);
     expect(job.steps.find(step => step.name === 'Run CI release gate')?.run).toBe(
-      `bun run gate:ci --shard=\${{ matrix.shard }}/${shards.length}`,
+      `bun run gate:ci:release --shard=\${{ matrix.shard }}/${shards.length}`,
     );
     expect(buildWorkflow().jobs['e2e-tests-result']!.needs).toEqual(['e2e-tests']);
     const plans = shards.map(shard => plannedSteps(`--shard=${shard}/${shards.length}`));

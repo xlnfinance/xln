@@ -48,17 +48,7 @@ fn exact(value: &Value, required: Fields, optional: Fields, index: u64, path: &s
 }
 
 pub(super) fn cross_pull_lock(value: &Value, index: u64, path: &str) -> Checked {
-    let required = [
-        ("pullId", Text),
-        ("tokenId", Token),
-        ("amount", Amount),
-        ("fullHash", Text),
-        ("partialRoot", Text),
-        ("deadline", Integer),
-        ("crossJurisdiction", Record),
-        ("crossJurisdictionRoute", Record),
-    ];
-    exact(value, &required, &[], index, path)
+    exact(value, &[("leg", Text), ("route", Record)], &[], index, path)
 }
 
 pub(super) fn cross_pull_close(value: &Value, index: u64, path: &str) -> Checked {

@@ -179,10 +179,9 @@ fn halves_of(row: usize, value: &Value) -> impl Iterator<Item = Half<'_>> {
 }
 
 fn has_cross_proposal(value: &Value) -> bool {
-    proposed_txs(value).flatten().any(|tx| {
-        tx["type"] == "cross_pull_close"
-            || (tx["type"] == "cross_pull_lock" && !tx["data"]["crossJurisdiction"].is_null())
-    })
+    proposed_txs(value)
+        .flatten()
+        .any(|tx| tx["type"] == "cross_pull_close" || tx["type"] == "cross_pull_lock")
 }
 
 fn proposed_txs(value: &Value) -> impl Iterator<Item = &Vec<Value>> {

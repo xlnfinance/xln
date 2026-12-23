@@ -187,7 +187,6 @@ export const localAvailableOutboundCapacity = (
   const seenLocks = new Set<string>();
   const seenSwapOffers = new Set<string>();
   const seenSwapResolves = new Set<string>();
-  const seenCrossPullLocks = new Set<string>();
   let localQueuedDebit = 0n;
 
   const queues: readonly (readonly [readonly AccountTx[], boolean])[] = [
@@ -212,9 +211,6 @@ export const localAvailableOutboundCapacity = (
       } else if (tx.type === 'swap_resolve') {
         if (seenSwapResolves.has(tx.data.offerId)) continue;
         seenSwapResolves.add(tx.data.offerId);
-      } else if (tx.type === 'cross_pull_lock') {
-        if (seenCrossPullLocks.has(tx.data.pullId)) continue;
-        seenCrossPullLocks.add(tx.data.pullId);
       }
       const debit = outboundDebit(tx);
       if (debit === 'all') return 0n;

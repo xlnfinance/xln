@@ -749,21 +749,14 @@ export async function lockAhb(env: RuntimeReplica): Promise<void> {
     }
     console.log(`✅ Total shift verified: A-H=${ahDeltaFinal}, H-B=${hbDeltaFinal} (htlcFee=${htlcFee}, hbPrepaidFee=${hbPrepaidFee})`);
 
-    // Verify Bob's view (recipient-exact amount for HTLC + direct payment2)
-    const expectedBobReceived = payment1 + payment2;
+    // Bob's receivable includes the two payments and any separate prepaid rebalance fee.
+    const expectedBobClaim = payment1 + payment2 - hbPrepaidFee;
     const [, bobRep] = findReplica(env, bob.id);
-    const bobHubAcc = bobRep.state.accounts.get(bob.id);
-    const bobDelta = bobHubAcc?.state.deltas.get(USDC_TOKEN_ID);
-    if (bobDelta) {
-      const bobIsLeftHB = isLeftEntity(bob.id, hub.id);
-      const bobDerived = deriveDelta(bobDelta, bobIsLeftHB);
-      console.log(`   Bob outCapacity: ${bobDerived.outCapacity} (received $${Number(expectedBobReceived) / 1e18})`);
-      if (bobDerived.outCapacity !== expectedBobReceived) {
-        throw new Error(`❌ ASSERTION FAILED: Bob outCapacity=${bobDerived.outCapacity}, expected ${expectedBobReceived}`);
-      }
-    }
-
-    const bobViewAfter2 = deriveDelta(findReplica(env, bob.id)[1].state.accounts.get(hub.id)!.state.deltas.get(USDC_TOKEN_ID)!, isLeftEntity(bob.id, hub.id));
+    const bobDelta = bobRep.state.accounts.get(hub.id)?.state.deltas.get(USDC_TOKEN_ID);
+    assert(bobDelta, 'Bob has a committed Hub balance after both payments', env);
+    const bobViewAfter2 = deriveDelta(bobDelta, isLeftEntity(bob.id, hub.id));
+    const bobClaim = bobViewAfter2.outCollateral + bobViewAfter2.outPeerCredit;
+    assert(bobClaim === expectedBobClaim, `Bob's claim on Hub is ${bobClaim}, expected ${expectedBobClaim}`, env);
     tell(env, AHB_PAYMENTS.bothDone(payment1 + payment2, bobViewAfter2.outPeerCredit, bobCreditAmount, payment1 + payment2));
     await process(env);
 
@@ -989,15 +982,14 @@ export async function lockAhb(env: RuntimeReplica): Promise<void> {
 
 
     // ============================================================================
-    // PHASE 6: HTLC TIMEOUT TEST
+    // PHASE 6: ACCOUNT TOPOLOGY EXPANSION
     // ============================================================================
 
     console.log('\n═══════════════════════════════════════');
-    console.log('⏰ PHASE 6: HTLC TIMEOUT TEST');
+    console.log('👥 PHASE 6: ACCOUNT TOPOLOGY EXPANSION');
     console.log('═══════════════════════════════════════\n');
 
-    // Create HTLC that will timeout (Charlie doesn't reveal)
-    console.log('📋 Creating test entity Charlie for timeout scenario...\n');
+    console.log('📋 Creating Charlie to open a credit account with Hub...\n');
 
     announce(env, LOCK_ROUTES.charlie(usd(50_000)));
     const charlieSigner = resolveScenarioBoardSigner(env, '6');

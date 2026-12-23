@@ -67,7 +67,6 @@ import {
 import { normalizeSwapOfferForOrderbook } from '../../../books/swap/swap-execution';
 
 import {
-  buildCrossJurisdictionPullBinding,
   buildPreparedCrossJurisdictionRoute,
   withCanonicalCrossJurisdictionRouteHash,
 } from '../../../extensions/cross-j/index';
@@ -1843,15 +1842,7 @@ describe('audit fail-fast regressions', () => {
       sourceUser,
       {
         type: 'cross_pull_lock',
-        data: {
-          pullId: route.sourcePull!.pullId,
-          tokenId: route.sourcePull!.tokenId,
-          amount: route.sourcePull!.signedAmount,
-          fullHash: route.sourcePull!.fullHash,
-          partialRoot: route.sourcePull!.partialRoot, deadline: route.sourcePull!.deadline,
-          crossJurisdiction: buildCrossJurisdictionPullBinding(committedRoute, 'source'),
-          crossJurisdictionRoute: committedRoute,
-        },
+        data: { leg: 'source', route: committedRoute },
       },
       outputs,
       env.state.timestamp,

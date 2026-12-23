@@ -951,6 +951,12 @@ export async function runSettleScenario(existingEnv?: RuntimeReplica): Promise<R
       'Workspace should be cleared after execute',
       env,
     );
+    const hubState = findReplica(env, HUB_ID)[1].state;
+    assert(
+      !hubState.accounts.get(ALICE_ID)?.state.settlementWorkspace,
+      'Workspace should be cleared on both replicas after execute',
+      env,
+    );
     const reservesAfterNet = await Promise.all([
       jadapter.getReserves(ALICE_ID, USDC_TOKEN_ID),
       jadapter.getReserves(HUB_ID, USDC_TOKEN_ID),
@@ -1063,6 +1069,8 @@ export async function runSettleScenario(existingEnv?: RuntimeReplica): Promise<R
 
     const aliceAccount5 = findReplica(env, ALICE_ID)[1].state.accounts.get(HUB_ID);
     assert(!aliceAccount5?.state.settlementWorkspace, 'Workspace should be cleared after reject', env);
+    const hubAccount5 = findReplica(env, HUB_ID)[1].state.accounts.get(ALICE_ID);
+    assert(!hubAccount5?.state.settlementWorkspace, 'Workspace should be cleared on both replicas after reject', env);
 
     console.log(`✅ Settlement rejected - workspace cleared`);
 

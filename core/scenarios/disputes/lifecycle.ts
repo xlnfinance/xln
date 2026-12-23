@@ -6,10 +6,12 @@
  * 2) DisputeStarted/DisputeFinalized are handled unilaterally (no j_event_claim path)
  * 3) DisputeFinalized clears activeDispute but keeps the account finalized-disputed
  * 4) finalized Accounts stay permanently closed and reject later business traffic
+ * 5) one award pays USDC in full and splits USDT between collateral, reserve and debt
  */
 
 import type { RuntimeReplica } from '../../runtime/types';
 import { defaultAccountDisputeConfig } from '../../account/config/dispute-config';
+import { decodeUint768 } from '../../protocol/crypto/abi-money';
 import { bootScenario, DEMO_JURISDICTION_NAME, registerEntities, fundEntities } from '../harness/boot';
 import {
   getProcess,
@@ -31,11 +33,17 @@ import { tell } from '../harness/narration';
 import { CHALLENGE_WINDOW_WHY, DISPUTE_PARALLEL, SETTLEMENT_ASSET, disputeWindowText } from '../harness/story';
 
 const USDC = 1;
+const USDT = 3;
 const usdc = (amount: bigint): string => formatTokenMoney(USDC, amount);
 // Presentation amounts: the same order of magnitude as the other parts.
 const RESERVE = usd(2_000_000);
 const CREDIT = usd(500_000);
 const OWED = usd(100_000);
+// Both stablecoins have six decimals. Only the USDT leg has a shortfall.
+const CLAIM = usd(250);
+const COLLATERAL = usd(100);
+const FREE_RESERVE = usd(100);
+const SHORTFALL = CLAIM - COLLATERAL - FREE_RESERVE;
 const DETERMINISTIC_DISPUTE_START_UNIX = 4_102_500_000;
 
 type Registered = { id: string; signer: string; name: string };
@@ -99,6 +107,7 @@ export async function runDisputeLifecycle(runtimeReplica: RuntimeReplica): Promi
     await fundEntities(env, jadapter, [
       { id: alice.id, tokenId: USDC, amount: RESERVE },
       { id: hub.id, tokenId: USDC, amount: RESERVE },
+      { id: hub.id, tokenId: USDT, amount: COLLATERAL + FREE_RESERVE },
     ]);
 
     snap(env, 'Account opened with a credit line', {
@@ -125,8 +134,31 @@ export async function runDisputeLifecycle(runtimeReplica: RuntimeReplica): Promi
     for (let i = 0; i < 4; i++) await process(env);
     await converge(env, 12);
 
+    snap(env, 'Hub posts 100 USDT as collateral', {
+      what: 'Alice also accepts USDT on credit. Hub locks half of its 200 USDT on their account.',
+      why: 'The locked funds belong to this account. Only the remaining 100 USDT can cover a shortfall.',
+    });
+    await process(env, [{
+      entityId: alice.id,
+      signerId: alice.signer,
+      entityTxs: [{ type: 'extendCredit', data: { counterpartyEntityId: hub.id, tokenId: USDT, amount: CLAIM } }],
+    }]);
+    await converge(env, 12);
+    await process(env, [{
+      entityId: hub.id,
+      signerId: hub.signer,
+      entityTxs: [
+        { type: 'r2c', data: { counterpartyId: alice.id, tokenId: USDT, amount: COLLATERAL } },
+        { type: 'j_broadcast', data: {} },
+      ],
+    }]);
+    await syncChain(env, 5);
+    await processJEvents(env);
+    await converge(env, 12);
+    assert(await jadapter.getCollateral(alice.id, hub.id, USDT) === COLLATERAL, 'Missing USDT collateral', env);
+
     snap(env, `Hub pays Alice ${usdc(OWED)}`, {
-      what: `Hub pays Alice ${usdc(OWED)} inside the account. Both sign the new state: Hub now owes Alice ${usdc(OWED)} under her credit line, unsecured.`,
+      what: `Both sign payments of ${usdc(OWED)} and 250 USDT. Hub has enough USDC but only 200 USDT.`,
       why: 'Every co-signed frame is evidence. Either side can take the latest one to the Depository without asking the other.',
       tradfiParallel: 'A bilateral payment against a credit line, confirmed by both banks at once.',
       keyMetrics: [`Hub owes Alice: ${usdc(OWED)}`],
@@ -136,17 +168,17 @@ export async function runDisputeLifecycle(runtimeReplica: RuntimeReplica): Promi
     await process(env, [{
       entityId: hub.id,
       signerId: hub.signer,
-      entityTxs: [{
-        type: 'directPayment',
+      entityTxs: [{ tokenId: USDC, amount: OWED }, { tokenId: USDT, amount: CLAIM }].map(({ tokenId, amount }) => ({
+        type: 'directPayment' as const,
         data: {
           targetEntityId: alice.id,
-          tokenId: USDC,
-          amount: OWED,
+          tokenId,
+          amount,
           route: [hub.id, alice.id],
-          deliveryMode: 'direct',
-          description: 'dispute-seed-payment',
+          deliveryMode: 'direct' as const,
+          description: `dispute-seed-payment-${tokenId}`,
         },
-      }],
+      })),
     }]);
     for (let i = 0; i < 6; i++) await process(env);
     await converge(env, 12);
@@ -280,7 +312,25 @@ export async function runDisputeLifecycle(runtimeReplica: RuntimeReplica): Promi
     );
 
     // Finalize must not enqueue before timeout.
-    const finalizeBatchCountBefore = Number(findReplica(env, alice.id)[1].state.jBatchState?.batch?.disputeFinalizations?.length || 0);
+    const active = aliceAfterStart.activeDispute;
+    const { leftResponseSeconds, rightResponseSeconds } = aliceAfterStart.state.disputeConfig;
+    const timeoutUnix = active.disputeTimeout;
+    assert(
+      active.disputeStartTimestamp !== undefined &&
+        timeoutUnix === active.disputeStartTimestamp + leftResponseSeconds + rightResponseSeconds,
+      'Dispute timeout differs from the two signed challenge windows',
+      env,
+    );
+    const onChain = await jadapter.getAccountInfo(alice.id, hub.id);
+    assert(onChain.disputeTimeout === BigInt(timeoutUnix), 'Dispute timeout differs on chain', env);
+    const assertNoFinalization = () => {
+      const state = findReplica(env, alice.id)[1].state;
+      const pending = state.accounts.get(hub.id)?.activeDispute;
+      assert(pending?.disputeTimeout === timeoutUnix && !pending.finalizeQueued, 'Early finalization queued', env);
+      assert(!state.jBatchState?.batch?.disputeFinalizations?.length, 'Early finalization drafted', env);
+      assert(!state.jBatchState?.sentBatch?.batch?.disputeFinalizations?.length, 'Early finalization sent', env);
+    };
+    assertNoFinalization();
     snap(env, 'Too early to finalize', {
       what: 'Alice tries to finalize before the challenge window ends. Nothing is submitted.',
       why: 'The window protects the counterparty: Hub must get its full time to present a newer state.',
@@ -298,24 +348,31 @@ export async function runDisputeLifecycle(runtimeReplica: RuntimeReplica): Promi
       }],
     }]);
     await process(env);
-    const finalizeBatchAfterEarly = Number(findReplica(env, alice.id)[1].state.jBatchState?.batch?.disputeFinalizations?.length || 0);
+    assertNoFinalization();
+    const afterEarly = await jadapter.getAccountInfo(alice.id, hub.id);
     assert(
-      finalizeBatchAfterEarly === finalizeBatchCountBefore,
-      `early disputeFinalize must not enqueue before timeout (${finalizeBatchCountBefore} -> ${finalizeBatchAfterEarly})`,
+      afterEarly.disputeHash === onChain.disputeHash && afterEarly.nonce === onChain.nonce &&
+        afterEarly.disputeTimeout === onChain.disputeTimeout,
+      'Early finalization changed the dispute on chain',
       env,
     );
 
     // Advance jurisdiction wall-clock past absolute unix challenge end.
-    const timeoutUnix = Number(aliceAfterStart?.activeDispute?.disputeTimeout || 0);
     const currentUnix = await readScenarioJurisdictionUnix(jadapter);
     assert(
-      timeoutUnix >= currentUnix,
+      timeoutUnix > currentUnix,
       `Expected present-or-future unix timeout, got timeout=${timeoutUnix}, current=${currentUnix}`,
       env,
     );
-    const reserveBeforeFinalize = await jadapter.getReserves(alice.id, USDC);
-    const hubReserveBeforeFinalize = await jadapter.getReserves(hub.id, USDC);
-    const aliceCollateralBeforeFinalize = aliceAfterStart?.state.deltas.get(USDC)?.collateral ?? 0n;
+    const checkFunds = async (tokenId: number, aliceReserve: bigint, hubReserve: bigint, locked: bigint, debt: bigint) => {
+      assert(await jadapter.getReserves(alice.id, tokenId) === aliceReserve, `Wrong Alice reserve for token ${tokenId}`, env);
+      assert(await jadapter.getReserves(hub.id, tokenId) === hubReserve, `Wrong Hub reserve for token ${tokenId}`, env);
+      assert(await jadapter.getCollateral(alice.id, hub.id, tokenId) === locked, `Wrong collateral for token ${tokenId}`, env);
+      const outstanding = decodeUint768(await jadapter.depository.debtOutstanding(hub.id, tokenId));
+      assert(outstanding === debt, `Hub debt for token ${tokenId} was ${outstanding}, expected ${debt}`, env);
+    };
+    await checkFunds(USDC, RESERVE, RESERVE, 0n, 0n);
+    await checkFunds(USDT, 0n, FREE_RESERVE, COLLATERAL, 0n);
 
     await advanceScenarioPastDisputeTimeout(env, jadapter, timeoutUnix);
 
@@ -384,41 +441,35 @@ export async function runDisputeLifecycle(runtimeReplica: RuntimeReplica): Promi
       env,
     );
 
-    const reserveAfterFinalize = await jadapter.getReserves(alice.id, USDC);
-    const hubReserveAfterFinalize = await jadapter.getReserves(hub.id, USDC);
-    const aliceCollateralAfterFinalize = aliceAfterFinalize?.state.deltas.get(USDC)?.collateral ?? 0n;
-    const reserveDelta = reserveAfterFinalize - reserveBeforeFinalize;
-    const releasedCollateral = aliceCollateralBeforeFinalize - aliceCollateralAfterFinalize;
-    assert(
-      reserveDelta > 0n,
-      `Alice reserve did not increase after dispute finalize: before=${reserveBeforeFinalize}, after=${reserveAfterFinalize}`,
-      env,
-    );
-    assert(
-      aliceCollateralAfterFinalize <= aliceCollateralBeforeFinalize,
-      `Alice collateral increased after dispute finalize: before=${aliceCollateralBeforeFinalize}, after=${aliceCollateralAfterFinalize}`,
-      env,
-    );
-    if (releasedCollateral > 0n) {
-      assert(
-        reserveDelta >= releasedCollateral,
-        `Released collateral did not return to reserve: reserveDelta=${reserveDelta}, releasedCollateral=${releasedCollateral}`,
-        env,
-      );
-    } else {
-      assert(
-        hubReserveAfterFinalize < hubReserveBeforeFinalize,
-        `Alice reserve increased but Hub reserve did not decrease: hubBefore=${hubReserveBeforeFinalize}, hubAfter=${hubReserveAfterFinalize}`,
-        env,
-      );
+    const finalized = await jadapter.getAccountInfo(alice.id, hub.id);
+    assert(finalized.disputeTimeout === 0n && finalized.nonce > onChain.nonce, 'Dispute not finalized on chain', env);
+    await checkFunds(USDC, RESERVE + OWED, RESERVE - OWED, 0n, 0n);
+    await checkFunds(USDT, CLAIM - SHORTFALL, 0n, 0n, SHORTFALL);
+
+    const aliceState = findReplica(env, alice.id)[1].state;
+    const hubState = findReplica(env, hub.id)[1].state;
+    for (const account of [aliceAfterFinalize, hubAfterFinalize]) {
+      for (const tokenId of [USDC, USDT]) {
+        const delta = account.state.deltas.get(tokenId);
+        assert(!delta || (delta.collateral === 0n && delta.offdelta === 0n && delta.ondelta === 0n),
+          `Finalized token ${tokenId} still has an account balance`, env);
+      }
+    }
+    for (const debts of [aliceState.inDebtsByToken, hubState.outDebtsByToken]) {
+      const [entry, extra] = Array.from(debts?.get(USDT)?.values() ?? []);
+      assert(entry && !extra && entry.creditor.toLowerCase() === alice.id && entry.debtor.toLowerCase() === hub.id,
+        'Expected a single USDT debt from Hub to Alice', env);
+      assert(entry.createdAmount === SHORTFALL && entry.remainingAmount === SHORTFALL && entry.paidAmount === 0n,
+        'The USDT debt must equal the unpaid remainder', env);
+      assert(!debts?.get(USDC)?.size, 'The fully paid USDC claim created debt', env);
     }
 
     tell(env, {
-      title: 'Dispute finalized: Alice is paid from Hub\'s reserve',
-      what: `The Depository applied the last co-signed state: Hub's reserve fell by ${usdc(hubReserveBeforeFinalize - hubReserveAfterFinalize)} and Alice's rose by ${usdc(reserveDelta)}. Hub had enough reserve, so nothing was left as debt.`,
-      why: 'The outcome follows from signed evidence and a deadline, not from either bank\'s cooperation. Had Hub\'s reserve been short, the rest would have been booked on-chain as Hub\'s debt to Alice (Part 1 shows that case).',
+      title: 'Alice receives the full USDC claim and 200 USDT',
+      what: `Hub pays ${usdc(OWED)} from reserve. The 250 USDT claim draws 100 from collateral and 100 from reserve.`,
+      why: 'The remaining 50 USDT stays on the Depository as a debt from Hub to Alice.',
       tradfiParallel: DISPUTE_PARALLEL,
-      keyMetrics: [`Paid to Alice: ${usdc(reserveDelta)}`, `Hub reserve: ${usdc(hubReserveAfterFinalize)}`],
+      keyMetrics: [`Paid to Alice: ${usdc(OWED)} and 200 USDT`, 'Debt: 50 USDT'],
     });
 
     const finalizedHeight = Number(aliceAfterFinalize?.currentHeight || 0);

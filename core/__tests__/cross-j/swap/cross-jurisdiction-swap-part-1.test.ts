@@ -956,16 +956,10 @@ describe('cross-jurisdiction hashledger swap', () => {
     const targetAccount = getEntityAccountForWrite(writableTargetState.accounts, targetUser);
     if (!sourceAccount || !targetAccount) throw new Error('TEST_CROSS_J_WRITABLE_ACCOUNTS_MISSING');
     const laterTargetPull = structuredClone(targetAccount.mempool[0]);
-    if (laterTargetPull?.type !== 'cross_pull_lock' || !laterTargetPull.data.crossJurisdictionRoute) {
-      throw new Error('TEST_CROSS_J_TARGET_PULL_REQUIRED');
-    }
-    laterTargetPull.data.crossJurisdiction.orderId = `${intent.orderId}-later`;
-    laterTargetPull.data.crossJurisdictionRoute.orderId = `${intent.orderId}-later`;
+    if (laterTargetPull?.type !== 'cross_pull_lock') throw new Error('TEST_CROSS_J_TARGET_PULL_REQUIRED');
+    laterTargetPull.data.route.orderId = `${intent.orderId}-later`;
     const laterSourceTxs = structuredClone(sourceAccount.mempool).map(tx => {
-      if (tx.type === 'cross_pull_lock') {
-        tx.data.crossJurisdiction.orderId = `${intent.orderId}-later`;
-        tx.data.crossJurisdictionRoute.orderId = `${intent.orderId}-later`;
-      }
+      if (tx.type === 'cross_pull_lock') tx.data.route.orderId = `${intent.orderId}-later`;
       return tx;
     });
     sourceAccount.mempool.push(...laterSourceTxs);
@@ -980,7 +974,7 @@ describe('cross-jurisdiction hashledger swap', () => {
       writableSourceState,
       sourceAccount,
     );
-    expect(sourceSelected?.map(tx => tx.type === 'cross_pull_lock' && tx.data.crossJurisdiction.orderId)).toEqual([intent.orderId]);
+    expect(sourceSelected?.map(tx => tx.type === 'cross_pull_lock' && tx.data.route.orderId)).toEqual([intent.orderId]);
     sourceAccount.pendingFrame = {
       ...sourceAccount.currentFrame,
       height: sourceAccount.currentHeight + 1,
@@ -988,7 +982,7 @@ describe('cross-jurisdiction hashledger swap', () => {
     };
     const selected = selectCrossJOpeningAccountProposalTxs(env, writableTargetState, targetAccount);
     expect(selected?.map(tx => tx.type)).toEqual(['cross_pull_lock']);
-    expect(selected?.[0]?.type === 'cross_pull_lock' && selected[0].data.crossJurisdiction?.orderId).toBe(intent.orderId);
+    expect(selected?.[0]?.type === 'cross_pull_lock' && selected[0].data.route.orderId).toBe(intent.orderId);
     expect(targetAccount.mempool).toHaveLength(2);
   });
 
@@ -1370,7 +1364,7 @@ describe('cross-jurisdiction hashledger swap', () => {
       ).toEqual([2, 2, 0, 0, 1, 1]);
     const crossJOrderIds = (txs: readonly AccountTx[]): string[] =>
       txs.flatMap(tx => {
-        if (tx.type === 'cross_pull_lock') return tx.data.crossJurisdiction?.orderId ?? [];
+        if (tx.type === 'cross_pull_lock') return [tx.data.route.orderId];
         return [];
       });
     const firstAccountFrameOrderIds = new Set([intent.orderId]);

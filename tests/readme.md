@@ -76,9 +76,8 @@ cd jurisdictions && bunx hardhat test --grep ClauseEvaluator
 
 ## Current Fast Gates
 
-- `bun run test` runs quick all-tests: smoke scenarios plus one focused E2E path.
-- `bun run test:e2e:fast` runs the canonical isolated browser flow set from `core/scripts/e2e/runners/run-e2e-fast.ts`.
-- `bun run gate:quick` runs source checks, selected core/native tests, soundcheck, and whitespace checks.
-- `bun run gate:ci` adds frontend check, contracts, persistence/watchtower smoke, coverage markers, and fast E2E.
+- `bun run gate`, `bun run test`, `gate:quick` and `gate:ci` run the core Runtime catalog without browsers.
+- The core set includes all new flows by default. The visual grid and load generators run at release.
+- `bun run gate:ci:release` is the optional GitHub release matrix. Use `bun run gate:predeploy` on the final SHA for the release gate and full E2E.
 - `bun run gate:release` adds deterministic replay, core E2E, RPC scenarios, and the storage benchmark.
 - Production topology health is a post-deploy gate run by the mainnet/capped-testnet preflight.

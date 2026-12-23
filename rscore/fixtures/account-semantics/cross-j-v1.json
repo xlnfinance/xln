@@ -126,16 +126,8 @@
     },
     "buyerSourceLock": {
       "data": {
-        "amount": {
-          "__xlnType": "BigInt",
-          "value": "-78000000"
-        },
-        "crossJurisdiction": {
-          "leg": "source",
-          "orderId": "buyer-order",
-          "routeHash": "0xd82221a55f7b60bd6c0b59168e5aa244a9388ed346f1c83999b0cb82cb82af8d"
-        },
-        "crossJurisdictionRoute": {
+        "leg": "source",
+        "route": {
           "createdAt": 1000,
           "orderId": "buyer-order",
           "routeHash": "0xd82221a55f7b60bd6c0b59168e5aa244a9388ed346f1c83999b0cb82cb82af8d",
@@ -191,16 +183,7 @@
             "tokenId": 2
           },
           "updatedAt": 1000
-        },
-        "deadline": 259201,
-        "fullHash": "0xa3c3c4f675ea38fe23b3fc4c82650f7a49c5cf4fb19ca891482224ab66d15595",
-        "partialRoot": "0xb0b1b300aad30146894e1578aebfe797e8c8ee2e9d43817ba42977de625bad45",
-        "pullId": "0x1f81cd4f884156baa372fe189267321d7dd3acd9e419a71a3b433713a634a5b5",
-        "signedAmount": {
-          "__xlnType": "BigInt",
-          "value": "-78000000"
-        },
-        "tokenId": 1
+        }
       },
       "type": "cross_pull_lock"
     },
@@ -218,16 +201,8 @@
     },
     "sourceLock": {
       "data": {
-        "amount": {
-          "__xlnType": "BigInt",
-          "value": "-100"
-        },
-        "crossJurisdiction": {
-          "leg": "source",
-          "orderId": "order-1",
-          "routeHash": "0x88c1497be6f4af35fc321dde6dc63e96bafadd28f291188599de751aa5952189"
-        },
-        "crossJurisdictionRoute": {
+        "leg": "source",
+        "route": {
           "createdAt": 1000,
           "orderId": "order-1",
           "routeHash": "0x88c1497be6f4af35fc321dde6dc63e96bafadd28f291188599de751aa5952189",
@@ -283,31 +258,14 @@
             "tokenId": 2
           },
           "updatedAt": 1000
-        },
-        "deadline": 259201,
-        "fullHash": "0x4704460460b87445efb6de207049f53ecc780f2617c6d8f15a6e47944359af5e",
-        "partialRoot": "0x1d720fcc92685cd02da8d05c781cfa4c0ca24403bed3f0729b699f86192b760d",
-        "pullId": "0xd9de9e8d96686586bbcb1735c1527c8f480c57abada52039531f49348ccef9f6",
-        "signedAmount": {
-          "__xlnType": "BigInt",
-          "value": "-100"
-        },
-        "tokenId": 1
+        }
       },
       "type": "cross_pull_lock"
     },
     "targetLock": {
       "data": {
-        "amount": {
-          "__xlnType": "BigInt",
-          "value": "-1000000000000"
-        },
-        "crossJurisdiction": {
-          "leg": "target",
-          "orderId": "order-1",
-          "routeHash": "0x88c1497be6f4af35fc321dde6dc63e96bafadd28f291188599de751aa5952189"
-        },
-        "crossJurisdictionRoute": {
+        "leg": "target",
+        "route": {
           "createdAt": 1000,
           "orderId": "order-1",
           "routeHash": "0x88c1497be6f4af35fc321dde6dc63e96bafadd28f291188599de751aa5952189",
@@ -363,16 +321,7 @@
             "tokenId": 2
           },
           "updatedAt": 1000
-        },
-        "deadline": 345601,
-        "fullHash": "0x4704460460b87445efb6de207049f53ecc780f2617c6d8f15a6e47944359af5e",
-        "partialRoot": "0x1d720fcc92685cd02da8d05c781cfa4c0ca24403bed3f0729b699f86192b760d",
-        "pullId": "0x580c1e315e4d6eb6f1be1ee0e5c1638a7aea0e86e2f629455a9af145e60d1d10",
-        "signedAmount": {
-          "__xlnType": "BigInt",
-          "value": "-1000000000000"
-        },
-        "tokenId": 2
+        }
       },
       "type": "cross_pull_lock"
     }

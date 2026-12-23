@@ -6,6 +6,7 @@ import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdicti
 import type { EntityInput, EntityState } from '../../types';
 import {
   cloneCrossJurisdictionRoute,
+  crossJurisdictionLegPull,
   getCrossJurisdictionCommittedProofRatio,
   isCrossJurisdictionTerminalStatus,
   transitionCrossJurisdictionRouteStatus,
@@ -77,32 +78,6 @@ export const transitionTargetLegTerminal = (
   return terminal;
 };
 
-const committedPullMatchesRoute = (
-  accountTx: Extract<AccountTx, { type: 'cross_pull_lock' }>,
-  route: CrossJurisdictionSwapRoute,
-  leg: 'source' | 'target',
-): boolean => {
-  const pull = leg === 'source' ? route.sourcePull : route.targetPull;
-  if (!pull) return false;
-  const binding = accountTx.data.crossJurisdiction;
-  if (
-    !binding ||
-    binding.leg !== leg ||
-    binding.orderId !== route.orderId ||
-    (binding.routeHash || '').toLowerCase() !== (route.routeHash || '').toLowerCase()
-  ) {
-    return false;
-  }
-  return (
-    accountTx.data.pullId === pull.pullId &&
-    accountTx.data.tokenId === pull.tokenId &&
-    accountTx.data.amount === pull.signedAmount &&
-    (accountTx.data.fullHash || '').toLowerCase() === pull.fullHash.toLowerCase() &&
-    accountTx.data.deadline === pull.deadline &&
-    (accountTx.data.partialRoot || '').toLowerCase() === pull.partialRoot.toLowerCase()
-  );
-};
-
 const admitCommittedSourcePullToBook = (
   state: EntityState,
   route: CrossJurisdictionSwapRoute,
@@ -128,25 +103,18 @@ const queueBookAdmissionOnCommittedPull = (
   committedAt: number,
   swapOffersCreated: SwapOfferEvent[],
 ): boolean => {
-  const { crossJurisdiction: binding, crossJurisdictionRoute: carriedRoute, pullId } = accountTx.data;
-  if (!carriedRoute) {
-    if (!binding) return false;
-    throw haltRuntimeFailure('CROSS_J_COMMITTED_PULL_ROUTE_MISSING', `CROSS_J_COMMITTED_PULL_ROUTE_MISSING:${pullId}`);
-  }
-  const carried = cloneCrossJurisdictionRoute(carriedRoute);
+  // The Account validated the whole route before it committed this Pull.
+  const carried = cloneCrossJurisdictionRoute(accountTx.data.route);
   const existing = newState.crossJurisdictionSwaps?.get(carried.orderId);
   if (existing?.routeHash && carried.routeHash && existing.routeHash.toLowerCase() !== carried.routeHash.toLowerCase()) {
     throw haltRuntimeFailure('CROSS_J_COMMITTED_PULL_ROUTE_CONFLICT', `CROSS_J_COMMITTED_PULL_ROUTE_CONFLICT:${carried.orderId}`);
   }
   const route = existing ? cloneCrossJurisdictionRoute({ ...existing, ...carried }) : carried;
-  const role = crossJurisdictionPullRole(route, pullId, newState.entityId, counterpartyId);
+  const pullId = crossJurisdictionLegPull(route, accountTx.data.leg)?.pullId;
+  const role = pullId === undefined ? undefined : crossJurisdictionPullRole(route, pullId, newState.entityId, counterpartyId);
   if (!role) {
     storeCrossJurisdictionRoute(newState, route);
     return false;
-  }
-  if (!committedPullMatchesRoute(accountTx, route, role.leg)) {
-    throw haltRuntimeFailure('CROSS_J_COMMITTED_PULL_ROUTE_MISMATCH',
-      `CROSS_J_COMMITTED_PULL_ROUTE_MISMATCH: route=${route.orderId} leg=${role.leg} pull=${pullId}`);
   }
   if (!role.localIsHub) {
     const authorizations = newState.crossJurisdictionAuthorizations;

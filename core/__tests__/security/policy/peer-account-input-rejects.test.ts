@@ -138,12 +138,7 @@ describe('peer Account input is a typed reject, never a Runtime halt', () => {
 
   const crossLock = (route: Record<string, unknown>): AccountTx => ({
     type: 'cross_pull_lock',
-    data: {
-      pullId: pull.pullId, deadline: pull.deadline, tokenId: 1, amount: pull.signedAmount,
-      fullHash: pull.fullHash, partialRoot: pull.partialRoot,
-      crossJurisdiction: { leg: 'source', orderId: 'order-1', routeHash: `0x${'ee'.repeat(32)}` },
-      crossJurisdictionRoute: route as never,
-    },
+    data: { leg: 'source', route: route as never },
   });
 
   test('cross_pull_lock: a record-only cross-j route without its creation time is a shape reject, not a TypeError', async () => {

@@ -241,7 +241,7 @@ export const isCreditRefusableAccountTx = (tx: AccountTx): boolean =>
  * clock. Both halves of a pair name one Source deadline, so a user that refuses one half refuses the other too.
  */
 export const isLateOpeningAccountTx = (tx: AccountTx, now: number): boolean =>
-  tx.type === 'cross_pull_lock' && isCrossJOpeningLate(tx.data.crossJurisdictionRoute, now);
+  tx.type === 'cross_pull_lock' && isCrossJOpeningLate(tx.data.route, now);
 
 /**
  * Clock-priced risk-increasing proposals that follow the clock-refusable path
@@ -260,11 +260,13 @@ export const isNonEvictableCrossJCreditAccountTx = (tx: AccountTx): boolean =>
   tx.type === 'cross_pull_lock';
 
 /** Only the target hub's isolated pull can wait behind a repayment. */
-export const isolatedTargetPull = (frame: AccountFrame) => {
-  const [tx] = frame.accountTxs;
-  return frame.accountTxs.length === 1 && tx?.type === 'cross_pull_lock'
-    && tx.data.crossJurisdiction?.leg === 'target' && tx.data.amount < 0n
-    ? tx.data : undefined;
+export const isolatedTargetPull = (frame: AccountFrame): { orderId: string; routeHash?: string; tokenId: number } | undefined => {
+  const [tx, extra] = frame.accountTxs;
+  if (extra || tx?.type !== 'cross_pull_lock' || tx.data.leg !== 'target') return undefined;
+  const { orderId, routeHash, targetPull } = tx.data.route;
+  return targetPull && targetPull.signedAmount < 0n
+    ? { orderId, ...(routeHash ? { routeHash } : {}), tokenId: targetPull.tokenId }
+    : undefined;
 };
 
 /** The peer may return only the LEFT debt already drawn on the opening token. */

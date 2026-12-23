@@ -58,9 +58,7 @@ const context = (role: 'sourceHub' | 'targetHub' | 'sourceUser' | 'targetUser') 
   return { state, env };
 };
 const targetLock = (route: CrossJurisdictionSwapRoute): Extract<AccountTx, { type: 'cross_pull_lock' }> => ({
-  type: 'cross_pull_lock', data: { pullId: route.targetPull!.pullId, tokenId: route.targetPull!.tokenId,
-    amount: route.targetPull!.signedAmount, fullHash: route.targetPull!.fullHash, partialRoot: route.targetPull!.partialRoot,
-    crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'target'), crossJurisdictionRoute: route },
+  type: 'cross_pull_lock', data: { leg: 'target', route },
 });
 
 test('review 2: target Account rejects a source hub substituting the target ladder', () => {

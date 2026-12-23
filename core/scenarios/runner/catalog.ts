@@ -190,15 +190,11 @@ const PAYMENT_ROUTES = [
 ] as const;
 const PAYMENT_SCENARIOS = [...PAYMENT_ROUTES, 'swap', 'settle-rebalance', 'cross-j'] as const;
 
-// Active financial/consensus paths. Visual grid, load stands and the parked
-// company product remain available through the explicit full catalog.
-const CORE_SCENARIOS = [
-  'lending-lifecycle', 'lending-before-deadline', 'lending-after-deadline',
-  ...PAYMENT_ROUTES,
-  'hub-preserved-reserve-refill', 'hub-quiesce-offline-peer', 'swap', 'swap-market', 'multi-sig',
-  'settle', 'rebalance', 'settle-rebalance', 'processbatch',
-  'dispute-lifecycle', 'bank-default', 'dispute-transformer', 'cross-j',
-] as const;
+// New Runtime flows join the normal gate by default. Leave visual topology
+// and dedicated load generators to the full release run.
+const CORE_SCENARIOS = SCENARIOS
+  .filter(({ id }) => !['grid', 'rapid-fire', 'mm-mesh'].includes(id))
+  .map(({ id }) => id);
 
 export const resolveScenarioSet = (set: string): readonly string[] => {
   if (set === 'smoke') return SMOKE_SCENARIOS;

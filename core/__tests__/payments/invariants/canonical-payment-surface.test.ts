@@ -117,8 +117,7 @@ test('each payment operation retains one explicit canonical transaction path', (
 
   const crossJurisdiction = source('core/entity/tx/handlers/cross-j/setup.ts');
   expect(crossJurisdiction).toContain("{ type: 'registerCrossJurisdictionSwap', data: { route: readyRoute } }");
-  expect(crossJurisdiction).toContain("buildCrossJurisdictionPullBinding(route, 'source')");
-  expect(crossJurisdiction).toContain("buildCrossJurisdictionPullBinding(route, 'target')");
+  expect(crossJurisdiction).toContain("type: 'cross_pull_lock'");
 
   expect(source('core/entity/tx/handlers/account/lifecycle/admin.ts'))
     .toContain("type: 'set_credit_limit'");

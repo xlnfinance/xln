@@ -187,7 +187,6 @@ describe('cross-jurisdiction hashledger swap', () => {
     expect(result.ok ? undefined : result.rejection.message).toContain('execution amount invalid');
     expect(account.state.deltas.get(route.source.tokenId)!.offdelta).toBe(before);
 
-    const forgedOpeningBinding = buildCrossJurisdictionPullBinding(route, 'source');
     const revealed = { fillRatio: 1, fullSecret: `0x${'00'.repeat(32)}`, reveals: ['0x', '0x', '0x', '0x'] as [string, string, string, string] };
     // A peer's opening carries neither locally observed registry results nor a Source witness.
     for (const progress of [
@@ -199,15 +198,7 @@ describe('cross-jurisdiction hashledger swap', () => {
       const openingAccount = makeAccount(sourceHub, sourceUser);
       const opening = await applyAccountTx(openingAccount, {
         type: 'cross_pull_lock',
-        data: {
-          pullId: route.sourcePull!.pullId,
-          tokenId: route.sourcePull!.tokenId,
-          amount: route.sourcePull!.signedAmount,
-          fullHash: route.sourcePull!.fullHash,
-          partialRoot: route.sourcePull!.partialRoot, deadline: route.sourcePull!.deadline,
-          crossJurisdiction: forgedOpeningBinding,
-          crossJurisdictionRoute: { ...route, ...progress },
-        },
+        data: { leg: 'source', route: { ...route, ...progress } },
       }, route.sourcePull!.signedAmount > 0n, 2_000, 1);
       expect(opening.ok).toBe(false);
       expect(opening.ok ? undefined : opening.rejection.message).toBe('Cross-j pull opening must be a zero-progress resting route');

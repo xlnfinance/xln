@@ -2369,23 +2369,7 @@ mod rc10_credit_tests {
             }
         }
         AccountTx::CrossPullLock {
-            data: obj(vec![
-                ("pullId", text(pull_id(&route_hash, "source"))),
-                ("deadline", num(source_deadline)),
-                ("tokenId", num(1)),
-                ("amount", CanonicalValue::BigInt(-amount)),
-                ("fullHash", text(full_hash)),
-                ("partialRoot", text(partial_root)),
-                (
-                    "crossJurisdiction",
-                    obj(vec![
-                        ("orderId", text("order-1")),
-                        ("routeHash", text(route_hash)),
-                        ("leg", text("source")),
-                    ]),
-                ),
-                ("crossJurisdictionRoute", route),
-            ]),
+            data: obj(vec![("leg", text("source")), ("route", route)]),
         }
     }
 

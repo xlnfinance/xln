@@ -1,7 +1,10 @@
 use super::*;
 use crate::LocalAccountFinancialView;
 use crate::local_financial::test_fixtures::dispute_view;
-use xln_rscore_engine::{Side as AccountSide, TokenId, cross_j_route::CROSS_J_LEG_MARGIN};
+use xln_rscore_engine::{
+    Side as AccountSide, TokenId,
+    cross_j_route::{CROSS_J_LEG_MARGIN, opening_pull},
+};
 
 fn stored(state: &mut EntityStateSlice, route: CanonicalValue) {
     collection(&mut state.cross_jurisdiction_swaps)
@@ -20,7 +23,8 @@ fn lock_verdict(
     let AccountTx::CrossPullLock { data } = lock else {
         panic!("a registration starts with its lock")
     };
-    let amount = bigint(data, "amount").unwrap();
+    let pull = opening_pull(data).unwrap();
+    let amount = bigint(pull, "signedAmount").unwrap();
     let verdict = xln_rscore_engine::cross_j_route::validate_pull_binding(route).map(|()| {
         xln_rscore_engine::PullLockPreflight {
             payer: if amount < 0.into() {
@@ -28,7 +32,7 @@ fn lock_verdict(
             } else {
                 AccountSide::Right
             },
-            token_id: TokenId::new(unsigned(data, "tokenId").unwrap() as u32).unwrap(),
+            token_id: TokenId::new(unsigned(pull, "tokenId").unwrap() as u32).unwrap(),
             amount: amount.magnitude().clone().into(),
             available: available.into(),
             gas_error: None,
@@ -83,7 +87,8 @@ fn registration_counts_locks_staged_in_the_same_entity_frame() {
     let AccountTx::CrossPullLock { data } = &staged[0] else {
         panic!("target lock")
     };
-    let need = i64::try_from(bigint(data, "amount").unwrap().magnitude().clone()).unwrap();
+    let amount = bigint(opening_pull(data).unwrap(), "amount").unwrap();
+    let need = i64::try_from(amount).unwrap();
 
     let mut state = hub();
     let admitted = register(&mut state, next.clone(), 2 * need, &staged).unwrap();

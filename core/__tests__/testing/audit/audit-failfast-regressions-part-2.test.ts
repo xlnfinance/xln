@@ -78,7 +78,6 @@ import {
 
 
 import {
-  buildCrossJurisdictionPullBinding,
   deriveCrossJurisdictionPullId,
   withCanonicalCrossJurisdictionRouteHash,
 } from '../../../extensions/cross-j/index';
@@ -1360,16 +1359,7 @@ describe('audit fail-fast regressions', () => {
     route.targetPull.pullId = deriveCrossJurisdictionPullId(route, 'target');
     const pullLock: AccountTx = {
       type: 'cross_pull_lock',
-      data: {
-        pullId: route.sourcePull.pullId,
-        deadline: crossJDeadlines({ createdAt: 1 }).source,
-        tokenId: 1,
-        amount: -100n,
-        fullHash: `0x${'a1'.repeat(32)}`,
-        partialRoot: `0x${'b2'.repeat(32)}`,
-        crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'source'),
-        crossJurisdictionRoute: route,
-      },
+      data: { leg: 'source', route },
     };
     const proposer = makeProposalAccount([pullLock], left, right);
     proposer.currentHeight = 4;

@@ -627,6 +627,11 @@ real-clock disputes on controlled EVM and native TRON chains (todo.md blockers 1
 
 ## Release Check
 
+Use `bun run gate` during development. Pushes and pull requests run the Runtime
+catalog and non-browser CI checks. For the final SHA, `bun run gate:predeploy`
+includes both wallets and full browser E2E. The GitHub workflow also offers a
+manual `release` input for running the wallet matrix on CI.
+
 Before declaring a deploy healthy:
 
 ```bash

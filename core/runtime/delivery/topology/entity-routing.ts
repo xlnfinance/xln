@@ -21,7 +21,7 @@ import { accountInputAck, accountInputProposal } from '../../../account/consensu
 import { verifyAccountFrameHashMatches } from '../../../account/consensus/frame/hash';
 import { isValidPeerHankoForHashSync } from '../../../hanko/signing';
 import { safeStringify } from '../../../protocol/serialization';
-import { cloneCrossJurisdictionRoute, getCrossJurisdictionCommittedProofRatio } from '../../../extensions/cross-j';
+import { cloneCrossJurisdictionRoute, crossJurisdictionLegPull, getCrossJurisdictionCommittedProofRatio } from '../../../extensions/cross-j';
 import { verifyHashLadderBinary } from '../../../protocol/htlc/hash-ladder';
 import { validatePreparedCrossJurisdictionRoute } from '../../../extensions/cross-j/prepared-route';
 import { assertRuntimeEntityInputsEnvelopeSource } from '../../admit/entity-input-envelope-auth.ts';
@@ -131,10 +131,10 @@ const crossPulls = (
   leg: 'source' | 'target',
 ): CrossJPullTx[] =>
   accountTxs.filter((tx): tx is CrossJPullTx =>
-    tx.type === 'cross_pull_lock' && tx.data.crossJurisdiction?.leg === leg);
+    tx.type === 'cross_pull_lock' && tx.data.leg === leg);
 
-const crossPullKey = ({ data: { crossJurisdiction: { orderId, routeHash } } }: CrossJPullTx): string =>
-  `open\u0000${admissionKey(orderId, routeHash)}`;
+const crossPullKey = ({ data: { route } }: CrossJPullTx): string =>
+  `open\u0000${admissionKey(route.orderId, route.routeHash ?? '')}`;
 
 type CrossJCloseTx = Extract<AccountTx, { type: 'cross_pull_close' }>;
 
@@ -191,26 +191,16 @@ const ancestorPullLockCommitted = (
   counterpartyId: string,
   tx: Extract<AccountTx, { type: 'cross_pull_lock' }>,
 ): boolean => {
-  const binding = tx.data?.crossJurisdiction;
-  if (!binding || (binding.leg !== 'source' && binding.leg !== 'target') || !tx.data.pullId) return false;
-  const stored = replica.state.crossJurisdictionSwaps?.get(binding.orderId);
+  const { leg, route } = tx.data;
+  if (leg !== 'source' && leg !== 'target') return false;
+  const stored = replica.state.crossJurisdictionSwaps?.get(route.orderId);
   if (!stored || !COMMITTED_CROSS_J_ROUTE_STATUSES.has(stored.status)) return false;
-  if (!ancestorPullLegMatchesEntity(stored, binding.leg, replica.state.entityId, counterpartyId)) return false;
+  if (!ancestorPullLegMatchesEntity(stored, leg, replica.state.entityId, counterpartyId)) return false;
+  // The route hash does not cover the Pulls, so the carried Pull must be the committed one.
   const routeHash = normalizeNonEmptyHex(stored.routeHash);
-  const pull = binding.leg === 'source' ? stored.sourcePull : stored.targetPull;
-  const fullHash = normalizeNonEmptyHex(pull?.fullHash);
-  const partialRoot = normalizeNonEmptyHex(pull?.partialRoot);
-  if (!routeHash || !pull || !fullHash || !partialRoot) return false;
-  if (normalizeNonEmptyHex(binding.routeHash) !== routeHash) return false;
-  const carried = tx.data.crossJurisdictionRoute;
-  const carriedPull = binding.leg === 'source' ? carried?.sourcePull : carried?.targetPull;
-  if (carried && (carried.orderId !== stored.orderId || normalizeNonEmptyHex(carried.routeHash) !== routeHash)) return false;
-  if (carriedPull && (carriedPull.pullId !== pull.pullId ||
-    normalizeNonEmptyHex(carriedPull.fullHash) !== fullHash ||
-    normalizeNonEmptyHex(carriedPull.partialRoot) !== partialRoot)) return false;
-  return tx.data.pullId === pull.pullId && tx.data.tokenId === pull.tokenId &&
-    tx.data.amount === pull.signedAmount && tx.data.deadline === pull.deadline &&
-    normalizeNonEmptyHex(tx.data.fullHash) === fullHash && normalizeNonEmptyHex(tx.data.partialRoot) === partialRoot;
+  const committed = crossJurisdictionLegPull(stored, leg);
+  return Boolean(routeHash && committed) && normalizeNonEmptyHex(route.routeHash) === routeHash &&
+    safeStringify(crossJurisdictionLegPull(route, leg)) === safeStringify(committed);
 };
 
 const ancestorPullCloseCommitted = (
@@ -224,7 +214,7 @@ const ancestorPullCloseCommitted = (
   const stored = replica.state.crossJurisdictionSwaps?.get(binding.orderId);
   if (!stored || !COMMITTED_CROSS_J_ROUTE_STATUSES.has(stored.status)) return false;
   const { leg } = binding;
-  const pull = leg === 'source' ? stored.sourcePull : stored.targetPull;
+  const pull = crossJurisdictionLegPull(stored, leg);
   const routeHash = normalizeNonEmptyHex(stored.routeHash);
   if (!pull || pull.pullId !== pullId || !routeHash || normalizeNonEmptyHex(binding.routeHash) !== routeHash) return false;
   if (!ancestorPullLegMatchesEntity(stored, leg, replica.state.entityId, counterpartyId)) return false;
@@ -311,26 +301,14 @@ const proposalCommitmentStatus = (
     : 'uncommitted';
 };
 
+/** Both legs of one opening carry the same route, and each creates its own Pull of it. */
 const pairedPullListsMatch = (
   sourcePulls: readonly CrossJPullTx[],
   targetPulls: readonly CrossJPullTx[],
 ): boolean => {
-  if (sourcePulls.length !== targetPulls.length) return false;
-  for (const sourcePull of sourcePulls) {
-    const sourceRoute = sourcePull.data.crossJurisdictionRoute;
-    const key = crossPullKey(sourcePull);
-    const [targetPull, ...extraTargets] = targetPulls.filter(target => crossPullKey(target) === key);
-    if (!sourceRoute || !targetPull || extraTargets.length > 0) return false;
-    const targetRoute = targetPull.data.crossJurisdictionRoute;
-    if (safeStringify(sourceRoute) !== safeStringify(targetRoute)) return false;
-    if (
-      sourcePull.data.pullId !== sourceRoute.sourcePull?.pullId ||
-      targetPull.data.pullId !== sourceRoute.targetPull?.pullId ||
-      String(sourcePull.data.fullHash || '').toLowerCase() !== String(targetPull.data.fullHash || '').toLowerCase() ||
-      String(sourcePull.data.partialRoot || '').toLowerCase() !== String(targetPull.data.partialRoot || '').toLowerCase()
-    ) return false;
-  }
-  return true;
+  const targetRoutes = targetPulls.map(({ data }) => safeStringify(data.route));
+  return sourcePulls.length === targetPulls.length &&
+    sourcePulls.every(({ data }) => targetRoutes.includes(safeStringify(data.route)));
 };
 
 const pairedCloseListsMatch = (
@@ -844,12 +822,15 @@ const openingSharedHashMaterialFailure = (
   const { byFullHash, byPartialRoot } = collectRuntimeHashLadderOwners(env);
   for (const candidate of group) {
     for (const pull of [...candidate.sourcePulls, ...candidate.targetPulls]) {
-      const orderId = String(pull.data.crossJurisdiction?.orderId || '').trim();
+      const { leg, route } = pull.data;
+      const orderId = String(route.orderId || '').trim();
       if (!orderId) return 'opening-order-id-missing';
-      const routeHash = normalizeOpeningHash(pull.data.crossJurisdiction?.routeHash || '');
+      const routeHash = normalizeOpeningHash(route.routeHash || '');
       if (!routeHash) return `opening-route-hash-missing:${orderId}`;
-      const fullHash = normalizeOpeningHash(pull.data.fullHash);
-      const partialRoot = normalizeOpeningHash(pull.data.partialRoot);
+      const terms = crossJurisdictionLegPull(route, leg);
+      if (!terms) return `opening-pull-missing:${orderId}`;
+      const fullHash = normalizeOpeningHash(terms.fullHash);
+      const partialRoot = normalizeOpeningHash(terms.partialRoot);
       const existing = byRoute.get(routeHash);
       if (existing) {
         if (existing.fullHash !== fullHash || existing.partialRoot !== partialRoot) {
@@ -879,15 +860,11 @@ const authorizeOpeningSourcePull = (
   targetInput: RoutedEntityInput,
   sourcePull: OpeningPullLock,
 ): string | null => {
-  const binding = sourcePull.data.crossJurisdiction;
-  const route = sourcePull.data.crossJurisdictionRoute;
-  if (!binding || !route) return 'opening-route-missing';
-  const key = admissionKey(binding.orderId, binding.routeHash);
-  const matchingTargets = targetCandidate.targetPulls.filter(targetPull => {
-    const targetBinding = targetPull.data.crossJurisdiction;
-    return Boolean(targetBinding && admissionKey(targetBinding.orderId, targetBinding.routeHash) === key);
-  });
-  if (matchingTargets.length !== 1) return `opening-target-pull-mismatch:${binding.orderId}`;
+  const { route } = sourcePull.data;
+  const key = crossPullKey(sourcePull);
+  if (targetCandidate.targetPulls.filter(targetPull => crossPullKey(targetPull) === key).length !== 1) {
+    return `opening-target-pull-mismatch:${route.orderId}`;
+  }
 
   const sourceReplica = findInputReplica(env, sourceInput);
   const targetReplica = findInputReplica(env, targetInput);
@@ -1833,8 +1810,7 @@ const assertAtomicCrossJEnvelope = (
     effectiveAccountInputs(input).some(accountInput => {
       const proposal = accountInputProposal(accountInput);
       return proposal?.frame.accountTxs.some(tx =>
-        (tx.type === 'cross_pull_lock' && tx.data.crossJurisdiction) ||
-        tx.type === 'cross_pull_close') === true;
+        tx.type === 'cross_pull_lock' || tx.type === 'cross_pull_close') === true;
     }),
   );
   if (!hasCrossJProposal && !atomicPair) return;

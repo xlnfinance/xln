@@ -278,7 +278,13 @@ export function cloneCrossJurisdictionRoute(route: CrossJurisdictionSwapRoute): 
   return clone;
 }
 
-/** The same three values name the order in the Pull, in its opening and in its close. */
+/** The Pull of one leg, on its own chain. */
+export const crossJurisdictionLegPull = (
+  route: CrossJurisdictionSwapRoute,
+  leg: CrossJurisdictionPullBinding['leg'],
+): CrossJurisdictionPullLeg | undefined => leg === 'source' ? route.sourcePull : route.targetPull;
+
+/** The same three values name the order in the Pull and in its close. */
 export function buildCrossJurisdictionPullBinding(
   route: CrossJurisdictionSwapRoute,
   leg: CrossJurisdictionPullBinding['leg'],

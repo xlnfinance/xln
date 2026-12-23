@@ -1037,14 +1037,8 @@ describe('pending outbound payment capacity accounting', () => {
     const crossPullTx = {
       type: 'cross_pull_lock',
       data: {
-        pullId: 'pull-counterexample-b',
-        tokenId: 1,
-        amount: selfIsLeft ? -50_000n : 50_000n,
-        fullHash: secret('74'),
-        partialRoot: secret('75'),
-        deadline: state.timestamp + 60_000,
-        crossJurisdiction: { routeId: 'route-counterexample-b' },
-        crossJurisdictionRoute: { routeId: 'route-counterexample-b' },
+        leg: 'source',
+        route: { sourcePull: { tokenId: 1, amount: 50_000n, signedAmount: selfIsLeft ? -50_000n : 50_000n } },
       },
     } as unknown as AccountTx;
 

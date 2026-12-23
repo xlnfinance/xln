@@ -249,9 +249,9 @@ const targetCreditRefusal = (
     || !target.result.entityFrameCommitted || !isCommittedEntityInput(target.result.outcome)) return false;
   const [lock, extra] = from.proposal.frame.accountTxs;
   const pull = isolatedTargetPull(to.proposal.frame);
-  if (extra || lock?.type !== 'cross_pull_lock' || lock.data.crossJurisdiction.leg !== 'source'
-    || !pull || pull.crossJurisdiction.orderId !== lock.data.crossJurisdiction.orderId
-    || pull.crossJurisdiction.routeHash !== lock.data.crossJurisdiction.routeHash) return false;
+  if (extra || lock?.type !== 'cross_pull_lock' || lock.data.leg !== 'source'
+    || !pull || pull.orderId !== lock.data.route.orderId
+    || pull.routeHash !== lock.data.route.routeHash) return false;
   const original = env.state.eReplicas.get(source.replicaKey)?.state.accounts.get(from.fromEntityId);
   const previous = env.state.eReplicas.get(target.replicaKey)?.state.accounts.get(to.fromEntityId);
   const next = target.result.nextReplica.state.accounts.get(to.fromEntityId);

@@ -135,11 +135,33 @@ export async function htlcAckRecovery(runtimeReplica: RuntimeReplica): Promise<R
   if (!aliceClient) throw new Error('HTLC_ACK_RECOVERY_ALICE_SOCKET_MISSING');
   const restoreStrict = actors.map(actor => enableStrictScenario(actor.env, 'HTLC ACK RECOVERY'));
   try {
+    const routingFee = 3n;
+    await processRuntime(hub.env, [{
+      entityId: hub.id,
+      signerId: hub.signer,
+      entityTxs: [{ type: 'setHubConfig', data: { routingFeePPM: 0, baseFee: routingFee } }],
+    }]);
     await openRecoveryAccount(alice, hub, actors);
     await openRecoveryAccount(hub, bob, actors);
     await network.shareProfiles();
     await proveOfflinePayment(network);
-    const quote = quoteHtlcPaymentRoute(alice.env.gossip.getProfiles(), [alice.id, hub.id, bob.id], 1, 10n);
+    const amount = 10n;
+    const hubUpstream = () => recoveryReplica(hub).state.accounts.get(alice.id);
+    const hubDownstream = () => recoveryReplica(hub).state.accounts.get(bob.id);
+    const downstreamBefore = hubDownstream()?.state.deltas.get(1)?.offdelta;
+    if (downstreamBefore === undefined) throw new Error('HTLC_ACK_RECOVERY_DOWNSTREAM_DELTA_MISSING');
+    const quote = quoteHtlcPaymentRoute(alice.env.gossip.getProfiles(), [alice.id, hub.id, bob.id], 1, amount);
+    assert(quote.senderLockAmount === amount + routingFee, 'Quote includes the configured routing fee', alice.env);
+    const downstreamExpected = downstreamBefore + deriveTransferOffdeltaChange(isLeftEntity(hub.id, bob.id), amount);
+    const feesBefore = recoveryReplica(hub).state.paybook.feesEarned;
+    const assertDownstreamPaid = (label: string) => {
+      const downstream = hubDownstream();
+      const actualDelta = downstream?.state.deltas.get(1)?.offdelta;
+      assert(actualDelta === downstreamExpected && !downstream?.state.locks.has(HASHLOCK),
+        `${label}: Hub's settled downstream offdelta=${actualDelta} expected=${downstreamExpected}`, hub.env);
+      const fee = recoveryReplica(hub).state.paybook.feesEarned - feesBefore;
+      assert(fee === routingFee, `${label}: Hub fee=${fee} expected=${routingFee}`, hub.env);
+    };
     await processRuntime(alice.env, [
       {
         entityId: alice.id,
@@ -151,7 +173,7 @@ export async function htlcAckRecovery(runtimeReplica: RuntimeReplica): Promise<R
               data: {
                 targetEntityId: bob.id,
                 tokenId: 1,
-                amount: 10n,
+                amount,
                 maxSenderDebit: quote.senderLockAmount,
                 route: [alice.id, hub.id, bob.id],
                 deliveryMode: 'async',
@@ -171,8 +193,8 @@ export async function htlcAckRecovery(runtimeReplica: RuntimeReplica): Promise<R
           ?.pendingFrame?.accountTxs.some(tx => tx.type === 'htlc_lock') === true,
       'downstream signed lock',
     );
-    const inbound = recoveryReplica(hub).state.accounts.get(alice.id)?.state.locks.get(HASHLOCK);
-    if (!inbound) throw new Error('HTLC_ACK_RECOVERY_UPSTREAM_LOCK_MISSING');
+    const inbound = hubUpstream()?.state.locks.get(HASHLOCK);
+    assert(inbound?.amount === quote.senderLockAmount, 'Upstream lock covers the quoted sender debit', hub.env);
 
     // Hold Hub's ingress, then disconnect Alice through authenticated transport
     // readiness. WAL-owned outputs remain intact and cannot bypass this partition.
@@ -199,6 +221,18 @@ export async function htlcAckRecovery(runtimeReplica: RuntimeReplica): Promise<R
       'verified preimage must await upstream ACK',
       hub.env,
     );
+    const assertUnacknowledged = (label: string) => {
+      const upstream = hubUpstream();
+      const lock = upstream?.state.locks.get(HASHLOCK);
+      assert(
+        lock?.amount === quote.senderLockAmount && lock.timelock === inbound.timelock &&
+          upstream?.state.deltas.get(1)?.offdelta === 0n,
+        `${label}: upstream lock remains at its quoted amount and deadline with no committed debit`,
+        hub.env,
+      );
+    };
+    assertUnacknowledged('Before WAL reopen');
+    assertDownstreamPaid('Before WAL reopen');
     const wakeAt = Number(inbound.timelock) - HTLC_ENFORCEMENT_RESERVE_MS;
     assert(
       earliestDerivedDeadline(recoveryReplica(hub).state) === wakeAt,
@@ -226,6 +260,8 @@ export async function htlcAckRecovery(runtimeReplica: RuntimeReplica): Promise<R
       'WAL replay must retain verified preimage and pending ACK',
       restored,
     );
+    assertUnacknowledged('After WAL reopen');
+    assertDownstreamPaid('After WAL reopen');
     assert(
       earliestDerivedDeadline(recoveryReplica(hub).state) === wakeAt,
       'WAL replay must reconstruct the same early wake',
@@ -284,6 +320,17 @@ export async function htlcAckRecovery(runtimeReplica: RuntimeReplica): Promise<R
       answered !== undefined && (answered.selectedCounterNonce ?? 0) > answered.initialNonce,
       "Alice's newer proof must be registered on the real J",
       alice.env,
+    );
+    assertDownstreamPaid('After chain reveal and reconnect');
+    const downstream = hubDownstream();
+    const recipient = recoveryReplica(bob).state.accounts.get(hub.id);
+    assert(
+      downstream && recipient && !recipient.state.locks.has(HASHLOCK) &&
+        downstream.currentHeight === recipient.currentHeight &&
+        downstream.currentFrame.stateHash === recipient.currentFrame.stateHash &&
+        recipient.state.deltas.get(1)?.offdelta === downstreamExpected,
+      'Bob and the Hub agree on the original downstream payment after recovery',
+      bob.env,
     );
     network.assertHealthy();
     for (const actor of actors) assertRuntimeIdle(actor.env, `HTLC recovery ${actor.id}`);

@@ -6,7 +6,6 @@ import { computeAccountStateRoot } from '../../../account/commitment/state-root'
 import { applyAccountInput } from '../../../account/consensus';
 import { applyAccountTx } from '../../../account/tx/apply';
 import {
-  buildCrossJurisdictionPullBinding,
   buildPreparedCrossJurisdictionRoute,
   withCanonicalCrossJurisdictionRouteHash,
 } from '../../../extensions/cross-j';
@@ -1766,16 +1765,7 @@ describe('USD creditor credit policy', () => {
     });
     const pullLockTx: AccountTx = {
       type: 'cross_pull_lock',
-      data: {
-        pullId: route.sourcePull!.pullId,
-        tokenId: route.sourcePull!.tokenId,
-        amount: route.sourcePull!.signedAmount,
-        deadline: route.sourcePull!.deadline,
-        fullHash: route.sourcePull!.fullHash,
-        partialRoot: route.sourcePull!.partialRoot,
-        crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'source'),
-        crossJurisdictionRoute: route,
-      },
+      data: { leg: 'source', route },
     };
     const baseCtx = createAccountConsensusContext(env, leftState);
     const ctx = { ...baseCtx, verifyHanko: async () => ({ valid: true, entityId: RIGHT }) };

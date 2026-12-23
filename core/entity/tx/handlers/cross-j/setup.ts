@@ -3,8 +3,8 @@ import { haltRuntimeFailure, rejectFailure } from "../../../../protocol/errors/f
 
 import { deterministicEntityTimestamp } from '../../../../books/swap/cross-j/orderbook';
 import {
-  buildCrossJurisdictionPullBinding,
   cloneCrossJurisdictionRoute,
+  crossJurisdictionLegPull,
   isCrossJurisdictionTerminalStatus,
   withCanonicalCrossJurisdictionRouteHash,
 } from '../../../../extensions/cross-j/index';
@@ -27,7 +27,8 @@ import { ensureEntityCollectionCandidate } from '../../../state/persistent-colle
 import { addMessage } from '../../../frame-events';
 import { safeStringify } from '../../../../protocol/serialization';
 import { assertCrossJurisdictionRouteTokensKnown, withoutRegistryEvidence } from './peer-route';
-import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
+import type { AccountTx } from '../../../../types/account';
+import type { CrossJurisdictionPullBinding, CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
 import type { EntityInput, EntityState } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
 import type { EntityTx } from '../../../../types/entity-tx';
@@ -396,58 +397,19 @@ export const handleMaterializeCrossJurisdictionSwapEntityTx = (
   return prepareMaterializedCrossJurisdictionRoute(newState, prepared);
 };
 
-const buildSourceRegistrationTxs = (
+/** The opening of one leg, for the Account between this Hub and the user of that leg. */
+const openingWork = (
   state: EntityState,
   route: CrossJurisdictionSwapRoute,
-): AccountTxTarget[] => {
-  const sourcePull = route.sourcePull;
-  if (!sourcePull) throw haltRuntimeFailure("CROSS_J_REGISTER_SOURCE_PULL_MISSING", `CROSS_J_REGISTER_SOURCE_PULL_MISSING:${route.orderId}`);
-  const accountId = findAccountKey(state, route.source.entityId);
-  if (!accountId) throw haltRuntimeFailure("CROSS_J_SOURCE_ACCOUNT_MISSING", `CROSS_J_SOURCE_ACCOUNT_MISSING:${route.orderId}`);
-  return [
-    {
-      accountId,
-      tx: {
-        type: 'cross_pull_lock',
-        data: {
-          pullId: sourcePull.pullId,
-          tokenId: sourcePull.tokenId,
-          amount: sourcePull.signedAmount,
-          fullHash: sourcePull.fullHash,
-          partialRoot: sourcePull.partialRoot,
-          deadline: sourcePull.deadline,
-          crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'source'),
-          crossJurisdictionRoute: cloneCrossJurisdictionRoute(route),
-        },
-      },
-    },
-  ];
-};
-
-const buildTargetRegistrationTxs = (
-  state: EntityState,
-  route: CrossJurisdictionSwapRoute,
-): AccountTxTarget[] => {
-  const targetPull = route.targetPull;
-  if (!targetPull) throw haltRuntimeFailure("CROSS_J_REGISTER_TARGET_PULL_MISSING", `CROSS_J_REGISTER_TARGET_PULL_MISSING:${route.orderId}`);
-  const accountId = findAccountKey(state, route.target.counterpartyEntityId);
-  if (!accountId) throw haltRuntimeFailure("CROSS_J_TARGET_ACCOUNT_MISSING", `CROSS_J_TARGET_ACCOUNT_MISSING:${route.orderId}`);
-  return [{
-    accountId,
-    tx: {
-      type: 'cross_pull_lock',
-      data: {
-        pullId: targetPull.pullId,
-        tokenId: targetPull.tokenId,
-        amount: targetPull.signedAmount,
-        fullHash: targetPull.fullHash,
-        partialRoot: targetPull.partialRoot,
-        deadline: targetPull.deadline,
-        crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'target'),
-        crossJurisdictionRoute: cloneCrossJurisdictionRoute(route),
-      },
-    },
-  }];
+  leg: CrossJurisdictionPullBinding['leg'],
+): AccountTxTarget & { tx: Extract<AccountTx, { type: 'cross_pull_lock' }> } => {
+  const user = leg === 'source' ? route.source.entityId : route.target.counterpartyEntityId;
+  const accountId = findAccountKey(state, user);
+  // The route's user picks this Hub, so a missing Account is its refusal.
+  if (!accountId) {
+    throw rejectFailure('CROSS_J_REGISTER_ACCOUNT_MISSING', `CROSS_J_REGISTER_ACCOUNT_MISSING:${route.orderId}:${user}`);
+  }
+  return { accountId, tx: { type: 'cross_pull_lock', data: { leg, route: cloneCrossJurisdictionRoute(route) } } };
 };
 
 const requireOpeningRoute = (incoming: CrossJurisdictionSwapRoute): void => {
@@ -506,33 +468,19 @@ export const handleRegisterCrossJurisdictionSwapEntityTx = (
     }
     return { newState, outputs: [] };
   }
-  const localPull = localEntityId === sourceHubEntityId
-    ? route.sourcePull
-    : localEntityId === targetHubEntityId
-      ? route.targetPull
-      : undefined;
-  const localPeer = localEntityId === sourceHubEntityId
-    ? route.source.entityId
-    : route.target.counterpartyEntityId;
-  if (localPull) {
-    const accountId = findAccountKey(newState, localPeer);
-    const account = accountId ? newState.accounts.get(accountId) : undefined;
-    if (!account) throw rejectFailure('CROSS_J_REGISTER_ACCOUNT_MISSING', `CROSS_J_REGISTER_ACCOUNT_MISSING:${route.orderId}:${localPeer}`);
-    const pullTx = (localEntityId === sourceHubEntityId
-      ? buildSourceRegistrationTxs(newState, route)
-      : buildTargetRegistrationTxs(newState, route))
-      .find(target => target.tx.type === 'cross_pull_lock')?.tx;
-    if (!pullTx || pullTx.type !== 'cross_pull_lock') {
-      throw haltRuntimeFailure("CROSS_J_REGISTER_PULL_TX_MISSING", `CROSS_J_REGISTER_PULL_TX_MISSING:${route.orderId}`);
-    }
+  const hubLeg = localEntityId === sourceHubEntityId ? 'source' : localEntityId === targetHubEntityId ? 'target' : undefined;
+  const opening = hubLeg && openingWork(newState, route, hubLeg);
+  const account = opening && newState.accounts.get(opening.accountId);
+  const pull = hubLeg && crossJurisdictionLegPull(route, hubLeg);
+  if (opening && account && pull) {
     // Every opening and payment we queued earlier takes its capacity first.
     const queued = [
       ...(account.pendingFrame?.accountTxs ?? []),
       ...account.mempool,
-      ...(env.accountAuthorityEntityStage?.stagedAccountTxs(localPeer) ?? []),
+      ...(env.accountAuthorityEntityStage?.stagedAccountTxs(opening.accountId) ?? []),
     ];
-    const reserved = queuedTokenDebit(account, queued, pullTx.data.tokenId, pullTx.data.amount < 0n);
-    const admissionError = getPullLockAdmissionError(account.state, pullTx, reserved);
+    const reserved = queuedTokenDebit(account, queued, pull.tokenId, pull.signedAmount < 0n);
+    const admissionError = getPullLockAdmissionError(account.state, opening.tx, reserved);
     if (admissionError) {
       addMessage(newState, `❌ Cross-j register ${route.orderId} rejected before Account queue: ${admissionError}`);
       return { newState, outputs: [] };
@@ -541,16 +489,9 @@ export const handleRegisterCrossJurisdictionSwapEntityTx = (
   storeCrossJurisdictionRoute(newState, mergeCrossJurisdictionRoute(existing, route));
   addMessage(newState, `🌉 Cross-j swap ${route.orderId} registered`);
 
-  if (localEntityId === sourceHubEntityId) {
-    const prepared = {
-      ...cloneCrossJurisdictionRoute(route),
-      status: 'target_prepared' as const,
-    };
-    validatePreparedCrossJurisdictionRoute(newState, prepared);
-    return registeredAccountWork(newState, buildSourceRegistrationTxs(newState, route));
+  if (!opening) return { newState, outputs: [] };
+  if (hubLeg === 'source') {
+    validatePreparedCrossJurisdictionRoute(newState, { ...cloneCrossJurisdictionRoute(route), status: 'target_prepared' });
   }
-  if (localEntityId === targetHubEntityId) {
-    return registeredAccountWork(newState, buildTargetRegistrationTxs(newState, route));
-  }
-  return { newState, outputs: [] };
+  return registeredAccountWork(newState, [opening]);
 };

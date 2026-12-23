@@ -8,7 +8,6 @@ import { computeEntityConsensusSectionDigestsCold } from '../../../entity/consen
 import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import type { EntityState } from '../../../entity/types';
 import {
-  buildCrossJurisdictionPullBinding,
   buildCrossJurisdictionPullReveal,
   buildPreparedCrossJurisdictionRoute,
   deriveCrossJurisdictionPrivateSeed,
@@ -160,12 +159,7 @@ test('no peer can hand this Entity registry evidence: it would skip its own reve
   const account = state.accounts.get(entity('03'))!.state;
   const lock = (opening: CrossJurisdictionSwapRoute) => getPullLockAdmissionError(account, {
     type: 'cross_pull_lock',
-    data: {
-      pullId: opening.targetPull!.pullId, tokenId: opening.targetPull!.tokenId, amount: opening.targetPull!.signedAmount,
-      fullHash: opening.targetPull!.fullHash, partialRoot: opening.targetPull!.partialRoot,
-      deadline: opening.targetPull!.deadline,
-      crossJurisdiction: buildCrossJurisdictionPullBinding(opening, 'target'), crossJurisdictionRoute: opening,
-    },
+    data: { leg: 'target', route: opening },
   });
   expect(lock(route)).toBeNull();
   for (const [field, value] of Object.entries(evidence(reveal))) {

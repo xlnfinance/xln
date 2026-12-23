@@ -97,41 +97,6 @@ fn pull_role(
     Ok((if source { "source" } else { "target" }, source_hub))
 }
 
-fn validate_pull_binding(
-    data: &CanonicalValue,
-    route: &CanonicalValue,
-    leg: &str,
-) -> Result<(), EntityKernelError> {
-    let kind = "cross_pull_lock";
-    let binding = required_field(data, "crossJurisdiction", kind)?;
-    let route_pull = required_field(
-        route,
-        if leg == "source" {
-            "sourcePull"
-        } else {
-            "targetPull"
-        },
-        kind,
-    )?;
-    let route_id = required_text(route, "orderId", kind)?;
-    if required_text(binding, "orderId", kind)? != route_id
-        || required_text(binding, "leg", kind)? != leg
-        || text(binding, "routeHash").map(normalized) != text(route, "routeHash").map(normalized)
-        || text(data, "pullId") != text(route_pull, "pullId")
-        || field(data, "tokenId") != field(route_pull, "tokenId")
-        || field(data, "amount") != field(route_pull, "signedAmount")
-        || text(data, "fullHash").map(normalized) != text(route_pull, "fullHash").map(normalized)
-        || text(data, "partialRoot").map(normalized)
-            != text(route_pull, "partialRoot").map(normalized)
-    {
-        return Err(committed_invalid(
-            kind,
-            format!("ROUTE_MISMATCH:{route_id}:{leg}"),
-        ));
-    }
-    Ok(())
-}
-
 fn committed_pull_lock(
     state: &mut EntityStateSlice,
     counterparty: &str,
@@ -139,15 +104,8 @@ fn committed_pull_lock(
     committed_at: u64,
 ) -> Result<CrossJurisdictionApplyResult, EntityKernelError> {
     let kind = "cross_pull_lock";
-    let binding = required_field(data, "crossJurisdiction", kind)?;
-    let order_id = required_text(binding, "orderId", kind)?.to_string();
-    let carried = required_field(data, "crossJurisdictionRoute", kind)?;
-    if required_text(carried, "orderId", kind)? != order_id {
-        return Err(committed_invalid(
-            kind,
-            format!("ROUTE_ID_MISMATCH:{order_id}"),
-        ));
-    }
+    let carried = required_field(data, "route", kind)?;
+    let order_id = required_text(carried, "orderId", kind)?.to_string();
     let prior = state
         .cross_jurisdiction_swaps
         .as_ref()
@@ -163,9 +121,11 @@ fn committed_pull_lock(
     let mut route = merge_route(prior, carried)?;
     let local = normalized(&state.entity_id);
     let counterparty = normalized(counterparty);
-    let pull_id = required_text(data, "pullId", kind)?;
-    let (leg, source_hub_committed) = pull_role(&route, &local, &counterparty, pull_id)?;
-    validate_pull_binding(data, &route, leg)?;
+    // The Account validated the whole route before it committed this Pull.
+    let pull = xln_rscore_engine::cross_j_route::opening_pull(data)
+        .ok_or_else(|| committed_invalid(kind, format!("PULL_MISSING:{order_id}")))?;
+    let pull_id = required_text(pull, "pullId", kind)?;
+    let (_, source_hub_committed) = pull_role(&route, &local, &counterparty, pull_id)?;
 
     let user_leg = nested_text(&route, "source", "entityId")
         .is_some_and(|value| normalized(value) == local)

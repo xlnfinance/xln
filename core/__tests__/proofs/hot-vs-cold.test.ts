@@ -72,7 +72,6 @@ import { safeStringify } from '../../protocol/serialization';
 import { isLeftEntity } from '../../account/utils';
 import { hashHtlcSecret } from '../../protocol/htlc/utils';
 import {
-  buildCrossJurisdictionPullBinding,
   cloneCrossJurisdictionRoute,
   deriveCrossJurisdictionPullId,
   signedCrossJurisdictionAmountForBeneficiary,
@@ -431,8 +430,8 @@ class BilateralHarness {
 
   /**
    * Production-shaped cross-j pull lock for one order leg: the resting route
-   * and its binding are built by the production canonicalizers
-   * (withCanonicalCrossJurisdictionRouteHash + buildCrossJurisdictionPullBinding),
+   * and both Pull IDs use the production helpers
+   * (withCanonicalCrossJurisdictionRouteHash + deriveCrossJurisdictionPullId),
    * exactly as the Entity command planner would emit them.
    */
   buildPullLockTx(side: HarnessSide, orderNum: number, tokenId: number, amount: bigint): Extract<AccountTx, { type: 'cross_pull_lock' }> {
@@ -487,16 +486,7 @@ class BilateralHarness {
     route.targetPull.pullId = deriveCrossJurisdictionPullId(route, 'target');
     return {
       type: 'cross_pull_lock',
-      data: {
-        pullId: route.sourcePull.pullId,
-        tokenId,
-        amount: -amount,
-        fullHash,
-        partialRoot,
-        deadline: deadlines.source,
-        crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'source'),
-        crossJurisdictionRoute: cloneCrossJurisdictionRoute(route),
-      },
+      data: { leg: 'source', route: cloneCrossJurisdictionRoute(route) },
     };
   }
 
@@ -584,14 +574,14 @@ class BilateralHarness {
       case 'cross_pull_lock': {
         const account = this.committed(side);
         const tx = this.buildPullLockTx(side, spec.orderId, spec.tokenId, spec.amount);
-        const { orderId } = tx.data.crossJurisdiction;
+        const { orderId } = tx.data.route;
         // Model bound (finding C2-H2): the Entity planner proposes a lock only
         // while its order id is free in the Account, and local enqueue admits a
         // second one of the same order, which trips the proposal halt_runtime
         // tripwire CROSS_J_PULL_LOCK_PROPOSAL_FAILED. The random model keeps
         // the planner invariant; the halt itself is pinned in its own test.
         const queued = [...account.mempool, ...(account.pendingFrame?.accountTxs ?? [])]
-          .some(tx => tx.type === 'cross_pull_lock' && tx.data.crossJurisdiction.orderId === orderId);
+          .some(tx => tx.type === 'cross_pull_lock' && tx.data.route.orderId === orderId);
         if (queued || batchOrderIds.has(orderId) || isOrderIdLive(account.state, orderId)) return [];
         batchOrderIds.add(orderId);
         return [tx];
@@ -1086,8 +1076,8 @@ describe('proofs/C2 hot-vs-cold account roots', () => {
     const harness = new BilateralHarness();
     const firstTx = harness.buildPullLockTx('alpha', 2, 4, 150n);
     const secondTx = harness.buildPullLockTx('alpha', 2, 4, 150n);
-    secondTx.data.crossJurisdictionRoute.updatedAt = 2;
-    expect(secondTx.data.pullId).toBe(firstTx.data.pullId);
+    secondTx.data.route.updatedAt = 2;
+    expect(secondTx.data.route.sourcePull!.pullId).toBe(firstTx.data.route.sourcePull!.pullId);
     const first = await harness.admitRaw('alpha', [firstTx]);
     expect(first.ok && first.admittedAccountTxCount).toBe(1);
     harness.checkAll('c2-h2 step-1');

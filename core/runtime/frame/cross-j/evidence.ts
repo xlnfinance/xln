@@ -100,9 +100,9 @@ export const summarizeAtomicCrossJAccountInput = (
       proposal?.frame.accountTxs.flatMap(accountTx => {
         if (accountTx.type !== 'cross_pull_lock') return [];
         return [{
-          leg: accountTx.data.crossJurisdiction.leg,
-          orderId: accountTx.data.crossJurisdiction.orderId,
-          routeHash: accountTx.data.crossJurisdiction.routeHash,
+          leg: accountTx.data.leg,
+          orderId: accountTx.data.route.orderId,
+          routeHash: accountTx.data.route.routeHash,
         }];
       }) ?? [];
     return [{

@@ -315,6 +315,9 @@ export function captureHtlcRoute(env: RuntimeReplica, route: string[], tokenId: 
         assert(actual === expected, `${hop} offdelta ${actual} expected ${expected}`);
         assert([outgoing, incoming].every(a => !a.pendingFrame && a.state.locks.size === 0),
           `${hop} settled on both replicas`);
+        assert(outgoing.currentHeight === incoming.currentHeight &&
+          outgoing.currentFrame.stateHash === incoming.currentFrame.stateHash,
+          `${hop} both peers committed the same final frame`);
         if (i === 0) continue;
         const fee = state(from).paybook.feesEarned - leg.feesBefore;
         const expectedFee = legs[i - 1]!.forward - leg.forward;

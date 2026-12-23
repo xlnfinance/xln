@@ -209,8 +209,8 @@ const throwCriticalProposalFailure = (
   // Such a lock opens nothing and such a pull is settled by a dispute: the tx is dropped, never a reason to halt.
   if (rejection.kind === 'cross_j_source_expired') return;
   if (tx.type === 'cross_pull_lock') {
-    throw haltRuntimeFailure("CROSS_J_PULL_LOCK_PROPOSAL_FAILED", `CROSS_J_PULL_LOCK_PROPOSAL_FAILED: pull=${tx.data.pullId} ` +
-      `order=${tx.data.crossJurisdiction.orderId} error=${reason}`);
+    throw haltRuntimeFailure("CROSS_J_PULL_LOCK_PROPOSAL_FAILED", `CROSS_J_PULL_LOCK_PROPOSAL_FAILED: ` +
+      `order=${tx.data.route.orderId} leg=${tx.data.leg} error=${reason}`);
   }
   if (tx.type === 'cross_pull_close') {
     throw haltRuntimeFailure("CROSS_J_PULL_CLOSE_PROPOSAL_FAILED", `CROSS_J_PULL_CLOSE_PROPOSAL_FAILED: pull=${tx.data.pullId} error=${reason}`);

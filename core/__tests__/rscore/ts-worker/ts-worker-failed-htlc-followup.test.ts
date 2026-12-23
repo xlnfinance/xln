@@ -17,7 +17,7 @@ import { createEmptyEnv } from '../../../runtime';
 import { collectDueScheduledWakeJobs } from '../../../runtime/mempool/scheduled-wake';
 import { TsAccountWorkerAuthority } from '../../../runtime/workers/account';
 import { createJReplica } from '../../../scenarios/harness/boot';
-import { buildPreparedCrossJurisdictionRoute, buildCrossJurisdictionPullBinding } from '../../../extensions/cross-j';
+import { buildPreparedCrossJurisdictionRoute } from '../../../extensions/cross-j';
 import { prepareLocallyAuthoredEntityTxs } from '../../../entity/command';
 import { generateLazyEntityId } from '../../../entity/factory';
 import { selectCrossJOpeningAccountProposalTxs } from '../../../entity/transition/cross-j-proposer-materialization';
@@ -269,13 +269,7 @@ const crossJWorkerFixture = (reciprocal: boolean, useRegisteredLazyHub = false) 
       status: 'intent', createdAt: 1_000, updatedAt: 1_000,
     }, { runtimeSeed: env.runtimeSeed, now: 1_000 }), status: 'resting' as const };
     for (const leg of ['source', 'target'] as const) {
-      const pull = leg === 'source' ? route.sourcePull : route.targetPull;
-      if (!pull) throw new Error('WORKER_CROSS_J_PULL_MISSING');
-      const tx: AccountTx = { type: 'cross_pull_lock', data: {
-        pullId: pull.pullId, tokenId: pull.tokenId, amount: pull.signedAmount,
-        fullHash: pull.fullHash, partialRoot: pull.partialRoot, deadline: pull.deadline,
-        crossJurisdiction: buildCrossJurisdictionPullBinding(route, leg), crossJurisdictionRoute: route,
-      } };
+      const tx: AccountTx = { type: 'cross_pull_lock', data: { leg, route } };
       if (leg === 'target') txs.push(tx);
       else if (reciprocal) siblingAccount.mempool.push(tx);
     }

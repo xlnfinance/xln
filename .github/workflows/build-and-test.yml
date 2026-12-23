@@ -6,9 +6,14 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      release:
+        description: Run the release browser matrix
+        type: boolean
+        default: false
 
 concurrency:
-  group: build-and-test-${{ github.ref }}
+  group: build-and-test-${{ github.ref }}-${{ inputs.release && 'release' || 'standard' }}
   cancel-in-progress: true
 
 jobs:
@@ -221,29 +226,9 @@ jobs:
           cd ui
           bun run check
 
-      - name: Cache Playwright browsers
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-wallet-shell-${{ hashFiles('ui/bun.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-playwright-chromium-
-
-      - name: Install Chromium for the wallet discovery test
-        working-directory: ui
-        run: |
-          # Use the locked CLI. A stuck package mirror must not consume the whole job.
-          for attempt in 1 2; do
-            if timeout --kill-after=15s 180s ./node_modules/.bin/playwright install --with-deps --only-shell chromium; then
-              exit 0
-            fi
-            echo "Chromium install attempt $attempt failed" >&2
-          done
-          exit 1
-
       - name: Run React wallet unit tests
         working-directory: ui
-        run: bun test --isolate ./src
+        run: bun run test:unit
 
   unit-tests:
     name: Unit Tests (shard ${{ matrix.shard }}/2)
@@ -434,9 +419,10 @@ jobs:
         run: bun run test:scenarios:core
 
   e2e-tests:
+    if: github.event_name == 'workflow_dispatch' && inputs.release
     name: E2E Tests (shard ${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
-    # The gate:ci step watchdogs (React + Svelte wallet groups) require headroom
+    # The gate:ci:release step watchdogs (React + Svelte wallet groups) require headroom
     # so any slow step fails with its own named watchdog.
     timeout-minutes: 115
     needs: [build-xln, frontend-build, contracts-test]
@@ -527,7 +513,7 @@ jobs:
           rm -rf jurisdictions/ignition/deployments/chain-* || true
 
       - name: Run CI release gate
-        run: bun run gate:ci --shard=${{ matrix.shard }}/4
+        run: bun run gate:ci:release --shard=${{ matrix.shard }}/4
         env:
           CI: true
 
@@ -588,7 +574,7 @@ jobs:
   # One check name for all shards, for branch protection.
   e2e-tests-result:
     name: E2E Tests
-    if: always()
+    if: always() && github.event_name == 'workflow_dispatch' && inputs.release
     needs: [e2e-tests]
     runs-on: ubuntu-latest
     steps:

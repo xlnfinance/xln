@@ -843,14 +843,9 @@ export type AccountTx =
   | {
       type: 'cross_pull_lock';
       data: {
-        pullId: string;
-        tokenId: number;
-        amount: bigint;
-        fullHash: string;
-        partialRoot: string;
-        deadline: number;
-        crossJurisdiction: CrossJurisdictionPullBinding;
-        crossJurisdictionRoute: CrossJurisdictionSwapRoute;
+        leg: CrossJurisdictionPullBinding['leg'];
+        /** The route alone names the terms of the Pull (`crossJurisdictionLegPull`). */
+        route: CrossJurisdictionSwapRoute;
       };
     }
   | {

@@ -280,8 +280,8 @@ pub struct ResidentCrossJOpeningAccountView {
     pub counterparty_entity_id: String,
     pub mempool: Vec<AccountTx>,
     pub pending_frame_txs: Option<Vec<AccountTx>>,
-    /// Pull ids of queued locks that cannot go now.
-    pub blocked_pull_ids: BTreeSet<String>,
+    /// Orders whose queued lock cannot go now.
+    pub blocked_orders: BTreeSet<String>,
     /// The mempool holds work that waits for no sibling and can go now.
     pub has_other_work: bool,
     /// A queued close can go as soon as its sibling's close may go with it.
@@ -291,13 +291,7 @@ pub struct ResidentCrossJOpeningAccountView {
 }
 
 fn is_cross_j_opening(tx: &AccountTx) -> bool {
-    match tx {
-        AccountTx::CrossPullLock { data } => {
-            data.field("crossJurisdiction").is_some()
-                && data.field("crossJurisdictionRoute").is_some()
-        }
-        _ => false,
-    }
+    matches!(tx, AccountTx::CrossPullLock { .. })
 }
 
 /// The approved workspace hash and, beside waiting legs, the closes that stay held.
@@ -349,11 +343,7 @@ fn free_opening_places<'a>(
     account: &AccountConsensus,
     uncommitted: impl Iterator<Item = &'a AccountTx>,
 ) -> usize {
-    let coming = uncommitted
-        .filter(|tx| {
-            matches!(tx, AccountTx::CrossPullLock { data } if data.field("crossJurisdiction").is_some())
-        })
-        .count();
+    let coming = uncommitted.filter(|tx| is_cross_j_opening(tx)).count();
     xln_rscore_engine::cross_j_free_places(account.replica()).saturating_sub(coming)
 }
 
@@ -362,7 +352,7 @@ fn free_opening_places<'a>(
 /// A signed settlement freezes every opening, and only its submission, queued behind, ends that.
 /// A disputed Account never proposes again, and a frame on its way to the peer already spends its debits.
 /// Openings commit one by one, so an earlier one, even still on its way to the peer, may take the last place.
-fn blocked_pull_ids(
+fn blocked_orders(
     account: &AccountConsensus,
     opening: &[AccountTx],
 ) -> Result<BTreeSet<String>, BatchError> {
@@ -378,21 +368,23 @@ fn blocked_pull_ids(
             let AccountTx::CrossPullLock { data } = tx else {
                 return None;
             };
-            let CanonicalValue::String(pull_id) = data.field("pullId")? else {
-                return None;
-            };
             let order_id = tx.cross_j_order_id()?;
+            let CanonicalValue::String(pull_id) =
+                xln_rscore_engine::cross_j_route::opening_pull(data)?.field("pullId")?
+            else {
+                return Some(order_id.to_string());
+            };
             let slot =
                 xln_rscore_engine::validate_new_pull_slot(account.replica(), pull_id, order_id);
             if closed || slot.is_err() {
-                return Some(pull_id.clone());
+                return Some(order_id.to_string());
             }
             let (token, amount) = cross_pull_terms(data)?;
             let payer = cross_pull_payer(amount);
             let token = TokenId::new(token).ok()?;
             let capacity = account.replica().state().delta(token)?.perspective(payer);
             let room = capacity.out_capacity - token_debit(account, pending, token, payer);
-            (BigInt::from(amount.magnitude().clone()) > room).then(|| pull_id.clone())
+            (BigInt::from(amount.magnitude().clone()) > room).then(|| order_id.to_string())
         })
         .collect())
 }
@@ -464,15 +456,16 @@ pub fn orderbook_debit(tx: &AccountTx, payer_is_left: bool) -> Option<OrderbookD
 }
 
 fn cross_pull_terms(data: &CanonicalValue) -> Option<(u32, &BigInt)> {
+    let pull = xln_rscore_engine::cross_j_route::opening_pull(data)?;
     let (CanonicalValue::Number(token), CanonicalValue::BigInt(amount)) =
-        (data.field("tokenId")?, data.field("amount")?)
+        (pull.field("tokenId")?, pull.field("signedAmount")?)
     else {
         return None;
     };
     Some((token.as_str().parse().ok()?, amount))
 }
 
-/// A negative lock amount names the left side as the payer.
+/// A negative signed amount names the left side as the payer.
 fn cross_pull_payer(amount: &BigInt) -> Side {
     if amount.sign() == Sign::Minus {
         Side::Left
@@ -1926,7 +1919,7 @@ impl ResidentConsensusEngine {
                 let runnable = runnable(account);
                 Ok(ResidentCrossJOpeningAccountView {
                     counterparty_entity_id: format!("0x{}", root_hex(*account_id.as_bytes())),
-                    blocked_pull_ids: blocked_pull_ids(account, &mempool)?,
+                    blocked_orders: blocked_orders(account, &mempool)?,
                     has_other_work: account
                         .mempool()
                         .iter()
@@ -3982,32 +3975,14 @@ mod clone_on_mutation_tests {
     }
 
     #[test]
-    fn cross_j_opening_projection_excludes_ordinary_and_incomplete_txs() {
+    fn cross_j_opening_projection_excludes_ordinary_txs() {
         let opening = AccountTx::CrossPullLock {
-            data: CanonicalValue::Object(vec![
-                (
-                    "crossJurisdiction".into(),
-                    CanonicalValue::Object(Vec::new()),
-                ),
-                (
-                    "crossJurisdictionRoute".into(),
-                    CanonicalValue::Object(Vec::new()),
-                ),
-            ]),
-        };
-        let incomplete = AccountTx::CrossPullLock {
-            data: CanonicalValue::Object(vec![(
-                "crossJurisdiction".into(),
-                CanonicalValue::Object(Vec::new()),
-            )]),
+            data: CanonicalValue::Null,
         };
         let ordinary = AccountTx::AddDelta {
             token_id: TokenId::new(1).expect("token"),
         };
-        assert_eq!(
-            cross_j_leg_txs(&[ordinary, incomplete, opening.clone()]),
-            vec![opening]
-        );
+        assert_eq!(cross_j_leg_txs(&[ordinary, opening.clone()]), [opening]);
     }
 }
 

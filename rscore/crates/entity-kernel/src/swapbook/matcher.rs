@@ -1954,8 +1954,16 @@ pub(crate) fn prepare_orderbook_outputs(
         .map(|_| None)
         .collect::<Vec<Option<OrderbookEffects>>>();
     let mut commands_by_pair = BTreeMap::<String, Vec<(usize, String, SameJOffer)>>::new();
+    let mut admitted_cross_j = BTreeSet::new();
     for (ordinal, (account_id, offer)) in upserts.into_iter().enumerate() {
         if !same_snapshot(state, account_id, offer) {
+            continue;
+        }
+        // Same-frame admits see the same pre-match book. Like TS collectOffersForMatching,
+        // queue one command even if the first preview consumes the entire order.
+        if offer.cross_jurisdiction.is_some()
+            && !admitted_cross_j.insert((account_id, offer.offer_id.as_str()))
+        {
             continue;
         }
         if suppressed.contains(&(account_id.to_string(), offer.offer_id.clone())) {
@@ -3328,8 +3336,7 @@ mod tests {
         assert_eq!(effects.account_txs.len(), 1);
     }
 
-    #[test]
-    fn cross_j_maker_honors_inactive_override_and_route_expiry_without_awaits_token_suspend() {
+    fn cross_j_ask() -> SameJOffer {
         use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
         let obj = |entries: Vec<(&str, CanonicalValue)>| {
             CanonicalValue::Object(
@@ -3408,6 +3415,44 @@ mod tests {
                 obj(vec![("pullId", s("target-pull")), ("deadline", n(345_601))]),
             ),
         ]));
+        offer
+    }
+
+    #[test]
+    fn cross_j_same_frame_admits_match_once_unless_removed() {
+        let offer = cross_j_ask();
+        let account = &offer.left_entity;
+        let owner = "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1";
+        let mut deltas = vec![upsert(account, &offer), upsert(account, &offer)];
+        let prepare = |deltas: &[SameJOutputDelta]| {
+            prepare_orderbook_outputs(
+                &mut OrderbookState::empty(20_000),
+                deltas,
+                &DeterministicContext::hlt_default(),
+                owner,
+                None,
+                None,
+                &OrderbookCapacity::new(),
+                &Default::default(),
+                1_000,
+            )
+            .unwrap()
+            .take_jobs()
+        };
+        let jobs = prepare(&deltas);
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].commands.len(), 1);
+
+        deltas.push(SameJOutputDelta::Remove {
+            account_id: account.clone(),
+            offer_id: offer.offer_id.clone(),
+        });
+        assert!(prepare(&deltas).is_empty());
+    }
+
+    #[test]
+    fn cross_j_maker_honors_inactive_override_and_route_expiry_without_awaits_token_suspend() {
+        let offer = cross_j_ask();
         let materialized = materialize_committed(
             "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2",
             &offer,

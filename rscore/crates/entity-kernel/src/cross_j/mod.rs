@@ -2506,40 +2506,14 @@ fn pull_binding(
     ]))
 }
 
-fn cross_pull_lock(
-    route: &CanonicalValue,
-    leg_name: &'static str,
-    kind: EntityTxKind,
-) -> Result<AccountTx, EntityKernelError> {
-    let pull = field(
-        route,
-        if leg_name == "source" {
-            "sourcePull"
-        } else {
-            "targetPull"
-        },
-    )
-    .ok_or_else(|| invalid(kind, format!("{leg_name}:PULL_MISSING")))?;
-    let mut data = Vec::new();
-    for name in ["pullId", "tokenId", "fullHash", "partialRoot", "deadline"] {
-        let value =
-            field(pull, name).ok_or_else(|| invalid(kind, format!("{leg_name}.{name}:MISSING")))?;
-        data.push((name.into(), value.clone()));
+/// The opening of one leg: the route alone names the terms of its Pull.
+fn cross_pull_lock(route: &CanonicalValue, leg: &str) -> AccountTx {
+    AccountTx::CrossPullLock {
+        data: CanonicalValue::Object(vec![
+            ("leg".into(), CanonicalValue::String(leg.into())),
+            ("route".into(), route.clone()),
+        ]),
     }
-    let signed_amount = field(pull, "signedAmount")
-        .ok_or_else(|| invalid(kind, format!("{leg_name}.signedAmount:MISSING")))?;
-    // The committed route calls the signed leg amount `signedAmount`, while
-    // the canonical Account `cross_pull_lock` wire calls the same value
-    // `amount`. Preserve the value exactly and change only its schema key.
-    data.push(("amount".into(), signed_amount.clone()));
-    data.push((
-        "crossJurisdiction".into(),
-        pull_binding(route, leg_name, kind)?,
-    ));
-    data.push(("crossJurisdictionRoute".into(), route.clone()));
-    Ok(AccountTx::CrossPullLock {
-        data: CanonicalValue::Object(data),
-    })
 }
 
 /// The route's user picks this Hub, so a missing Account is his refusal.
@@ -2573,27 +2547,18 @@ fn registration_work(
         nested_text(route, "target", "entityId")
             .ok_or_else(|| invalid(kind, "TARGET_HUB_MISSING"))?,
     );
-    if local == source_hub {
-        let source = field(route, "source").ok_or_else(|| invalid(kind, "SOURCE_MISSING"))?;
-        let account_id =
-            text(source, "entityId").ok_or_else(|| invalid(kind, "SOURCE_USER_MISSING"))?;
-        let account_id = registration_account(state, route, account_id, kind)?;
-        return Ok(vec![AccountProposalWork {
-            account_id,
-            txs: vec![cross_pull_lock(route, "source", kind)?],
-        }]);
-    }
-    if local == target_hub {
-        let target = field(route, "target").ok_or_else(|| invalid(kind, "TARGET_MISSING"))?;
-        let account_id = text(target, "counterpartyEntityId")
-            .ok_or_else(|| invalid(kind, "TARGET_USER_MISSING"))?;
-        let account_id = registration_account(state, route, account_id, kind)?;
-        return Ok(vec![AccountProposalWork {
-            account_id,
-            txs: vec![cross_pull_lock(route, "target", kind)?],
-        }]);
-    }
-    Ok(Vec::new())
+    let (leg, user, missing) = if local == source_hub {
+        ("source", "entityId", "SOURCE_USER_MISSING")
+    } else if local == target_hub {
+        ("target", "counterpartyEntityId", "TARGET_USER_MISSING")
+    } else {
+        return Ok(Vec::new());
+    };
+    let user = nested_text(route, leg, user).ok_or_else(|| invalid(kind, missing))?;
+    Ok(vec![AccountProposalWork {
+        account_id: registration_account(state, route, user, kind)?,
+        txs: vec![cross_pull_lock(route, leg)],
+    }])
 }
 
 /// Exact Account ids whose committed cross-J routes may hold an opening
@@ -5447,12 +5412,7 @@ mod tests {
             xln_rscore_engine::cross_j_route::absolute_deadlines(&prepared).unwrap();
         let at = xln_rscore_engine::cross_j_route::source_claim_at_ms(source.get());
         let end = (target.get() + 1) * 1_000;
-        let tx = cross_pull_lock(
-            &prepared,
-            "source",
-            EntityTxKind::RegisterCrossJurisdictionSwap,
-        )
-        .unwrap();
+        let tx = cross_pull_lock(&prepared, "source");
         for now in [at, at + 1] {
             let mut state = EntityStateSlice::empty(
                 "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",

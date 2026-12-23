@@ -17,6 +17,7 @@ const DEFAULT_UNIT_TEST_TARGETS = ['core/__tests__', 'tests/unit', 'tests/fronte
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
 const REQUIRED_CONTRACT_ARTIFACTS = [
+  'jurisdictions/artifacts/solidity/ClauseEvaluator.sol/ClauseEvaluator.json',
   'jurisdictions/artifacts/solidity/Court.sol/Court.json',
   'jurisdictions/artifacts/solidity/EntityRegistry.sol/EntityRegistry.json',
   'jurisdictions/artifacts/solidity/Depository.sol/Depository.json',

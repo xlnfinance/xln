@@ -40,8 +40,6 @@ pub enum CrossJOpeningProposalSelection {
 
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub enum CrossJOpeningSelectionError {
-    #[error("CROSS_J_OPENING_ORDER_ID_REQUIRED")]
-    OrderIdRequired,
     #[error("CROSS_J_OPENING_LOCAL_ROLE_INVALID:{order_id}:{local_entity_id}")]
     LocalRoleInvalid {
         order_id: String,
@@ -76,33 +74,17 @@ fn nested_text<'a>(value: &'a CanonicalValue, parent: &str, name: &str) -> Optio
 }
 
 /// Order ids are exact: two that differ only in letter case are two orders, never one cohort.
-fn required_order_id(value: &CanonicalValue) -> Result<String, CrossJOpeningSelectionError> {
-    let order_id = text(value, "orderId").unwrap_or_default();
-    (!order_id.is_empty())
-        .then(|| order_id.to_string())
-        .ok_or(CrossJOpeningSelectionError::OrderIdRequired)
-}
-
-fn opening_order_id(tx: &AccountTx) -> Result<Option<String>, CrossJOpeningSelectionError> {
+fn opening_order_id(tx: &AccountTx) -> Option<&str> {
     match tx {
-        AccountTx::CrossPullLock { data } => data
-            .field("crossJurisdiction")
-            .map(required_order_id)
-            .transpose(),
-        _ => Ok(None),
+        AccountTx::CrossPullLock { .. } => tx.cross_j_order_id(),
+        _ => None,
     }
 }
 
-fn select_opening_txs(
-    txs: &[AccountTx],
-    order_ids: &BTreeSet<String>,
-) -> Result<Vec<AccountTx>, CrossJOpeningSelectionError> {
+fn select_opening_txs(txs: &[AccountTx], order_ids: &BTreeSet<String>) -> Vec<AccountTx> {
     txs.iter()
-        .filter_map(|tx| match opening_order_id(tx) {
-            Ok(Some(order_id)) if order_ids.contains(&order_id) => Some(Ok(tx.clone())),
-            Ok(_) => None,
-            Err(error) => Some(Err(error)),
-        })
+        .filter(|tx| opening_order_id(tx).is_some_and(|order_id| order_ids.contains(order_id)))
+        .cloned()
         .collect()
 }
 
@@ -193,17 +175,16 @@ fn cross_j_legs(
 ) -> Result<Vec<CrossJLegs>, CrossJOpeningSelectionError> {
     let mut legs = BTreeMap::<String, CrossJLegs>::new();
     for tx in txs {
-        let opening = opening_order_id(tx)?;
+        let opening = opening_order_id(tx);
         let close = cross_j_close_order_id(tx);
         let route = match tx {
-            AccountTx::CrossPullLock { data } => data.field("crossJurisdictionRoute"),
+            AccountTx::CrossPullLock { data } => data.field("route"),
             _ => close.and_then(|order_id| routes?.get(order_id)),
         };
-        let is_opening = opening.is_some();
-        let (Some(order_id), Some(route)) = (opening.or(close.map(str::to_string)), route) else {
+        let (Some(order_id), Some(route)) = (opening.or(close), route) else {
             continue;
         };
-        let sibling = sibling_binding(entity_id, &order_id, route)?;
+        let sibling = sibling_binding(entity_id, order_id, route)?;
         let leg = legs
             .entry(sibling_key(&sibling))
             .or_insert_with(|| CrossJLegs {
@@ -211,11 +192,12 @@ fn cross_j_legs(
                 openings: BTreeSet::new(),
                 closes: BTreeSet::new(),
             });
-        if is_opening {
-            leg.openings.insert(order_id);
+        let orders = if opening.is_some() {
+            &mut leg.openings
         } else {
-            leg.closes.insert(order_id);
-        }
+            &mut leg.closes
+        };
+        orders.insert(order_id.to_string());
     }
     Ok(legs.into_values().collect())
 }
@@ -272,18 +254,8 @@ fn frozen_legs(
 
 /// An order whose lock cannot go now on one sibling must be skipped by both,
 /// or one proposes a leg its pair can never join.
-fn still_fits(
-    account: &ResidentCrossJOpeningAccountView,
-    order_ids: &BTreeSet<String>,
-) -> Result<bool, CrossJOpeningSelectionError> {
-    Ok(select_opening_txs(&account.mempool, order_ids)?
-        .iter()
-        .all(|tx| match tx {
-            AccountTx::CrossPullLock { data } => {
-                text(data, "pullId").is_none_or(|id| !account.blocked_pull_ids.contains(id))
-            }
-            _ => true,
-        }))
+fn still_fits(account: &ResidentCrossJOpeningAccountView, order_ids: &BTreeSet<String>) -> bool {
+    order_ids.is_disjoint(&account.blocked_orders)
 }
 
 /// What both siblings can propose for one another now, when neither froze anything yet.
@@ -328,8 +300,8 @@ fn ready_pair(
     // One order per cohort keeps both Accounts on the same proof-gas boundary.
     for order_id in legs.openings.intersection(&queued.openings) {
         let order = BTreeSet::from([order_id.clone()]);
-        if still_fits(local, &order)? && still_fits(account, &order)? {
-            let opening = select_opening_txs(&local.mempool, &order)?;
+        if still_fits(local, &order) && still_fits(account, &order) {
+            let opening = select_opening_txs(&local.mempool, &order);
             return Ok(Some(ReadyPair::Opening(opening)));
         }
     }
@@ -393,8 +365,8 @@ pub fn select_cross_j_opening_proposal(
         if frozen.openings.is_empty() {
             return Ok(without_openings(&frozen.closes));
         }
-        return Ok(if still_fits(local, &frozen.openings)? {
-            let opening = select_opening_txs(&local.mempool, &frozen.openings)?;
+        return Ok(if still_fits(local, &frozen.openings) {
+            let opening = select_opening_txs(&local.mempool, &frozen.openings);
             CrossJOpeningProposalSelection::Selected(opening)
         } else {
             without_openings(&none)
@@ -490,10 +462,7 @@ mod tests {
 
     fn pull(order_id: &str) -> AccountTx {
         AccountTx::CrossPullLock {
-            data: object([
-                ("crossJurisdiction", object([("orderId", string(order_id))])),
-                ("crossJurisdictionRoute", route(order_id)),
-            ]),
+            data: object([("route", route(order_id))]),
         }
     }
 
@@ -726,10 +695,7 @@ mod tests {
         };
         fields.retain(|(key, _)| key != "targetSignerId");
         let tx = AccountTx::CrossPullLock {
-            data: object([
-                ("crossJurisdiction", object([("orderId", string("a"))])),
-                ("crossJurisdictionRoute", invalid_route),
-            ]),
+            data: object([("route", invalid_route)]),
         };
         assert_eq!(
             select(

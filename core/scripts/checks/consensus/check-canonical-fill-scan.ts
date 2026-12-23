@@ -120,6 +120,7 @@ for (const [path, markers] of [
     'getCrossJurisdictionCommittedProofRatio',
     'getCrossJurisdictionCommittedFillAmounts',
     'The one place where a fill ratio becomes money.',
+    'cumulativeFillRatio >= CROSS_J_MAX_FILL_RATIO',
   ]],
   ['core/extensions/cross-j/orderbook.ts', [
     'getCrossJurisdictionCommittedFillAmounts',
@@ -127,11 +128,15 @@ for (const [path, markers] of [
   ]],
   ['core/entity/tx/handlers/account-cross-j-followups.ts', [
     'getCrossJurisdictionCommittedProofRatio',
+  ]],
+  ['core/entity/tx/handlers/cross-j/fill.ts', [
     'applyCrossJurisdictionFillProgress',
-    'CROSS_J_MAX_FILL_RATIO',
+    'recordCrossJurisdictionProgress',
+    'updateBookOrderForProgress',
   ]],
   ['core/entity/tx/handlers/cross-j/book-order.ts', [
-    'applyCrossJurisdictionFillProgress',
+    'updateBookOrderForProgress',
+    'materializeCrossJurisdictionBookRemainder',
   ]],
 ] as const) {
   const text = readText(path);

@@ -63,7 +63,6 @@ export interface CrossJurisdictionSwapRoute {
   target: CrossJurisdictionSwapLeg;
   sourcePull?: CrossJurisdictionPullLeg;
   targetPull?: CrossJurisdictionPullLeg;
-  /** One close, one proof for both legs. A Hub keeps it from its proposal on, a user from the commit. */
   fillSeq?: number;
   /** The whole fill: both legs settle floor(total * ratio / 65535), off-chain and in a dispute. */
   cumulativeFillRatio?: number;

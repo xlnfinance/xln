@@ -388,7 +388,7 @@ fn a_pair_is_signed_until_the_source_deadline_and_refused_after_it() {
         let pair = relay_openings(&mut opened, &credited.replica);
         assert_eq!(pair.len(), 2, "opening proposals: {pair:?}");
         let lock = &pair[0]["entityTxs"][0]["data"]["proposal"]["frame"]["accountTxs"][0]["data"];
-        let deadline = lock["crossJurisdictionRoute"]["sourcePull"]["deadline"]
+        let deadline = lock["route"]["sourcePull"]["deadline"]
             .as_u64()
             .expect("Source deadline");
         let now = (deadline + late) * 1_000;
@@ -481,8 +481,7 @@ pub(crate) fn target_repayment_case(
     let signed_source = pair
         .iter()
         .find(|row| {
-            row["entityTxs"][0]["data"]["proposal"]["frame"]["accountTxs"][0]["data"]["crossJurisdiction"]
-                ["leg"]
+            row["entityTxs"][0]["data"]["proposal"]["frame"]["accountTxs"][0]["data"]["leg"]
                 == "source"
         })
         .expect("source");

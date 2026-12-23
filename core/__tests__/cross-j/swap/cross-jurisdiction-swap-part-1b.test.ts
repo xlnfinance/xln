@@ -446,11 +446,12 @@ describe('cross-jurisdiction hashledger swap', () => {
     );
     expect(exactRetry.accountTxs).toBeUndefined();
     expect(exactRetry.outputs).toEqual([]);
-    expect((targetRegistration.accountTxs?.[0]?.tx as any).data.crossJurisdiction).toMatchObject({
-      orderId: preparedRoute.orderId,
-      routeHash: preparedRoute.routeHash,
-      leg: 'target',
-    });
+    for (const [leg, registration] of [['source', sourceRegistration], ['target', targetRegistration]] as const) {
+      expect(registration.accountTxs?.[0]?.tx).toMatchObject({
+        type: 'cross_pull_lock',
+        data: { leg, route: { orderId: preparedRoute.orderId, routeHash: preparedRoute.routeHash } },
+      });
+    }
   });
 
   test('prepared cross-j route keeps immutable routeHash through alias-named source commit and clear', async () => {
@@ -567,9 +568,9 @@ describe('cross-jurisdiction hashledger swap', () => {
     const sourceRegistration = await applyEntityTx(env, preparedResult.newState, sourceHubOutput!.entityTxs![0]!);
     const sourcePullTx = sourceRegistration.accountTxs?.find(op => op.tx.type === 'cross_pull_lock')?.tx as
       Extract<AccountTx, { type: 'cross_pull_lock' }> | undefined;
-    expect(sourcePullTx?.data.crossJurisdictionRoute?.routeHash).toBe(preparedRoute.routeHash);
-    expect(sourcePullTx?.data.crossJurisdictionRoute?.source.jurisdiction).toBe(jref(sourceUserAliasJurisdiction));
-    expect(sourcePullTx?.data.crossJurisdictionRoute?.sourcePull?.fullHash).toBe(preparedRoute.sourcePull.fullHash);
+    expect(sourcePullTx?.data.route.routeHash).toBe(preparedRoute.routeHash);
+    expect(sourcePullTx?.data.route.source.jurisdiction).toBe(jref(sourceUserAliasJurisdiction));
+    expect(sourcePullTx?.data.route.sourcePull?.fullHash).toBe(preparedRoute.sourcePull.fullHash);
 
     const clearingHubState = sourceRegistration.newState;
     const clearingRoute = {

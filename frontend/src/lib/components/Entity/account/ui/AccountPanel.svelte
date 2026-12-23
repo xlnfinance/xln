@@ -170,7 +170,7 @@ import type { AccountReadView, EntityReadView } from '#lib/components/Entity/cor
       offerId: 'Offer',
       pullId: 'Pull',
       crossJurisdiction: 'Cross-J leg',
-      crossJurisdictionRoute: 'Cross-J route',
+      leg: 'Leg',
       tokenId: 'Token',
       giveTokenId: 'Sell Token',
       wantTokenId: 'Buy Token',
@@ -267,7 +267,7 @@ import type { AccountReadView, EntityReadView } from '#lib/components/Entity/cor
         .map((hop) => entityLabel(hop));
       return { label, value: path.length > 0 ? path.join(' → ') : '-' };
     }
-    if ((key === 'crossJurisdiction' || key === 'crossJurisdictionRoute') && value && typeof value === 'object') {
+    if ((key === 'crossJurisdiction' || key === 'route') && value && typeof value === 'object') {
       const cross = value as Record<string, unknown>;
       const orderId = String(cross['orderId'] || '-');
       const leg = String(cross['leg'] || '').trim();
@@ -343,7 +343,7 @@ import type { AccountReadView, EntityReadView } from '#lib/components/Entity/cor
       'offerId',
       'pullId',
       'crossJurisdiction',
-      'crossJurisdictionRoute',
+      'leg',
       'counterpartyEntityId',
       'fromEntityId',
       'toEntityId',

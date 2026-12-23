@@ -69,8 +69,9 @@
 - Work on `main` without task branches or worktrees. Assign one writer per area and one integrator.
   Stop concurrent writers before shared commits. Format owned paths, run `git diff --check` and
   commit only those paths. No WIP commits. Read-only auditors may use immutable checkouts.
-- Run focused unit and production-equivalent tests, browser checks for UI or browser-runtime work,
-  and `bun run check` before completion, merge, push or release. A failed check blocks promotion.
+- Use `bun run gate` for ordinary work. It runs Runtime scenarios directly without a browser.
+  Keep full browser E2E for the final release SHA through `bun run gate:predeploy`.
+  A failed required check blocks promotion.
 - Before heavy work run `bun run stand:status`. Use [the stand lock](docs/stand-ownership.md)
   with capacity one. Never disable it. Wrap unwired commands with `bun run stand:run --reason <why> -- <command>`.
   Poll a live job by handle. Observation timeouts never justify a restart. On an execution timeout,

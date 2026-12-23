@@ -3,13 +3,13 @@
   "cases": [
     {
       "expected": {
-        "frameHash": "0x80182af9fc78ed274b0c5ef6e866486ba7127017c0402241c878113614aa251d",
+        "frameHash": "0xef680cd57f163451b0eb1752c9f6132fd4b327fc6fae5dfa881d304a63e26593",
         "kind": "selected",
         "selected": [
           "pull:a"
         ],
         "selectedTxDigests": [
-          "0x092990012fb3d3d7057eaa7dc4a530d41f7b566a3d3a39c82c56cfb7f5fd8e72"
+          "0x928ec70117ab942261ac89159efe65565d466f8dda7bc07ea1ec4565fd7379a5"
         ],
         "work": true
       },
@@ -26,13 +26,13 @@
     },
     {
       "expected": {
-        "frameHash": "0xe770e96f427f3d98358904ab5ca0c512e27b091aedb7c0fe848d7d486659b5ca",
+        "frameHash": "0x634a1678b4be205358c422ec69de4fd61309af093930418023978a44912d8ab6",
         "kind": "selected",
         "selected": [
           "pull:X"
         ],
         "selectedTxDigests": [
-          "0xbe6f274b60cbfde5bad168d480753a005f84717b428c5b119cf3bb0a81296b23"
+          "0xd0f9dc9ad6e9baf4a7c452d7a4ec95f23268c0eeccb8bf8ad1431831b83aee97"
         ],
         "work": true
       },
@@ -49,13 +49,13 @@
     },
     {
       "expected": {
-        "frameHash": "0xdebfe564c977c9255525f68dfce269bbace48a609c22d0ba25c638c68b325c32",
+        "frameHash": "0x99a660c69dcc6ce7296ddb65db6478ed75dae99c142f4933611dc4943eac89e1",
         "kind": "selected",
         "selected": [
           "pull:b"
         ],
         "selectedTxDigests": [
-          "0xc4efd0b4ce8cbc7cce55f172ae56ac1ebaf76f38b30be994ed77854bbbb37437"
+          "0x75e862753bb32f19bd73d26439b40c413e8f19530d963407bd52de5464295813"
         ],
         "work": true
       },
@@ -91,13 +91,13 @@
     },
     {
       "expected": {
-        "frameHash": "0x1d6d1a989bceac4518fd5a7a65f5d6757336172659f57d08cbaf5c0ab584261b",
+        "frameHash": "0xa880be66fcdf4a4fa1db0e5d69f53959e953046aac519fc7d57b81e97f061e34",
         "kind": "selected",
         "selected": [
           "pull:role"
         ],
         "selectedTxDigests": [
-          "0xcd99f4ce7502fba7ad7a3954f3698d9a4d5841f03423fdbe753ff9c6c538a303"
+          "0xa9a16d342c259846eb2ae973e541f89cd32a6d704b2bdf533cc3792c1bf296d0"
         ],
         "work": true
       },
@@ -112,13 +112,13 @@
     },
     {
       "expected": {
-        "frameHash": "0x1d6d1a989bceac4518fd5a7a65f5d6757336172659f57d08cbaf5c0ab584261b",
+        "frameHash": "0xa880be66fcdf4a4fa1db0e5d69f53959e953046aac519fc7d57b81e97f061e34",
         "kind": "selected",
         "selected": [
           "pull:role"
         ],
         "selectedTxDigests": [
-          "0xcd99f4ce7502fba7ad7a3954f3698d9a4d5841f03423fdbe753ff9c6c538a303"
+          "0xa9a16d342c259846eb2ae973e541f89cd32a6d704b2bdf533cc3792c1bf296d0"
         ],
         "work": true
       },
@@ -133,13 +133,13 @@
     },
     {
       "expected": {
-        "frameHash": "0xf8e95c39e6e47e0f2d484c20663a7473db34b3bdd3528aab91e06954ee586500",
+        "frameHash": "0x724cde6ed31e6ea5d109b1eaad8555f46433fa0744634d2a29fe88baef16ef57",
         "kind": "selected",
         "selected": [
           "pull:role"
         ],
         "selectedTxDigests": [
-          "0x676c976eca030fe4f72bc5abdfb45bddd0ab9681d6f321241955e95e2998a37e"
+          "0x18f259f77bf792a48d4bfad89d0a5e0b90d88b3b1ba212ecd2b74e6bc09adc4c"
         ],
         "work": true
       },
@@ -154,13 +154,13 @@
     },
     {
       "expected": {
-        "frameHash": "0xf8e95c39e6e47e0f2d484c20663a7473db34b3bdd3528aab91e06954ee586500",
+        "frameHash": "0x724cde6ed31e6ea5d109b1eaad8555f46433fa0744634d2a29fe88baef16ef57",
         "kind": "selected",
         "selected": [
           "pull:role"
         ],
         "selectedTxDigests": [
-          "0x676c976eca030fe4f72bc5abdfb45bddd0ab9681d6f321241955e95e2998a37e"
+          "0x18f259f77bf792a48d4bfad89d0a5e0b90d88b3b1ba212ecd2b74e6bc09adc4c"
         ],
         "work": true
       },
@@ -175,13 +175,13 @@
     },
     {
       "expected": {
-        "frameHash": "0xdebfe564c977c9255525f68dfce269bbace48a609c22d0ba25c638c68b325c32",
+        "frameHash": "0x99a660c69dcc6ce7296ddb65db6478ed75dae99c142f4933611dc4943eac89e1",
         "kind": "selected",
         "selected": [
           "pull:b"
         ],
         "selectedTxDigests": [
-          "0xc4efd0b4ce8cbc7cce55f172ae56ac1ebaf76f38b30be994ed77854bbbb37437"
+          "0x75e862753bb32f19bd73d26439b40c413e8f19530d963407bd52de5464295813"
         ],
         "work": true
       },
@@ -200,13 +200,13 @@
     },
     {
       "expected": {
-        "frameHash": "0xdebfe564c977c9255525f68dfce269bbace48a609c22d0ba25c638c68b325c32",
+        "frameHash": "0x99a660c69dcc6ce7296ddb65db6478ed75dae99c142f4933611dc4943eac89e1",
         "kind": "selected",
         "selected": [
           "pull:b"
         ],
         "selectedTxDigests": [
-          "0xc4efd0b4ce8cbc7cce55f172ae56ac1ebaf76f38b30be994ed77854bbbb37437"
+          "0x75e862753bb32f19bd73d26439b40c413e8f19530d963407bd52de5464295813"
         ],
         "work": true
       },
@@ -225,13 +225,13 @@
     },
     {
       "expected": {
-        "frameHash": "0x888e749a8db3e77c2e2180c49b47ec02dab95146c98be95f162019f0e2bc3ce1",
+        "frameHash": "0x95b0f21b112f84851a4ea8e21066082b4123adecb0a619d59e7a3ebb8ac34c95",
         "kind": "selected",
         "selected": [
           "pull:a-big"
         ],
         "selectedTxDigests": [
-          "0xcf6678062fb5550abc3811c3f74b1b923ff145da229249721e6905c7a2bfcb56"
+          "0xa04717b28c3f790db35d7fc548441ffb5796e983e1a85b067cf2b01f0c920975"
         ],
         "work": true
       },
@@ -369,13 +369,13 @@
     },
     {
       "expected": {
-        "frameHash": "0x80182af9fc78ed274b0c5ef6e866486ba7127017c0402241c878113614aa251d",
+        "frameHash": "0xef680cd57f163451b0eb1752c9f6132fd4b327fc6fae5dfa881d304a63e26593",
         "kind": "selected",
         "selected": [
           "pull:a"
         ],
         "selectedTxDigests": [
-          "0x092990012fb3d3d7057eaa7dc4a530d41f7b566a3d3a39c82c56cfb7f5fd8e72"
+          "0x928ec70117ab942261ac89159efe65565d466f8dda7bc07ea1ec4565fd7379a5"
         ],
         "work": true
       },
@@ -612,13 +612,13 @@
     },
     {
       "expected": {
-        "frameHash": "0xdebfe564c977c9255525f68dfce269bbace48a609c22d0ba25c638c68b325c32",
+        "frameHash": "0x99a660c69dcc6ce7296ddb65db6478ed75dae99c142f4933611dc4943eac89e1",
         "kind": "selected",
         "selected": [
           "pull:b"
         ],
         "selectedTxDigests": [
-          "0xc4efd0b4ce8cbc7cce55f172ae56ac1ebaf76f38b30be994ed77854bbbb37437"
+          "0x75e862753bb32f19bd73d26439b40c413e8f19530d963407bd52de5464295813"
         ],
         "work": true
       },

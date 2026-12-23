@@ -3,11 +3,12 @@ import { accountDisputeGasCharge, disputeGasAdmissionError } from '../../../vali
 import { UINT256_MAX } from '../../../../protocol/boundary/integer-ranges';
 import type { AccountState, AccountTx } from '../../../../types/account';
 import type { AccountDraftState } from '../../../state/account-state-draft';
-import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
+import type { CrossJurisdictionPullLeg, CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
 import { deriveDelta } from '../../../utils';
 import { LIMITS, TOKENS } from '../../../../config/constants';
 import {
   buildCrossJurisdictionPullBinding,
+  crossJurisdictionLegPull,
   projectCrossJurisdictionFill,
   withCanonicalCrossJurisdictionRouteHash,
 } from '../../../../extensions/cross-j/index';
@@ -37,14 +38,13 @@ import {
 type PullLockTx = Extract<AccountTx, { type: 'cross_pull_lock' }>;
 type CrossPullCloseTx = Extract<AccountTx, { type: 'cross_pull_close' }>;
 
-const HEX_32_RE = /^0x[0-9a-f]{64}$/;
-
 const absBigInt = (value: bigint): bigint => (value >= 0n ? value : -value);
 
-const validateCrossJurisdictionPullRoute = (account: AccountState, tx: PullLockTx): string | null => {
-  const binding = tx.data.crossJurisdiction;
-  const supplied = tx.data.crossJurisdictionRoute;
-  if (!binding || !supplied) return 'Cross-j pull requires both route and binding';
+const validateCrossJurisdictionPullRoute = (
+  account: AccountState,
+  { leg: side, route: supplied }: PullLockTx['data'],
+): string | null => {
+  if (side !== 'source' && side !== 'target') return 'Cross-j pull leg invalid';
   let route: CrossJurisdictionSwapRoute;
   try {
     assertCrossJurisdictionSwapRoute(supplied, 'CROSS_J_SWAP_OFFER_ROUTE');
@@ -58,22 +58,7 @@ const validateCrossJurisdictionPullRoute = (account: AccountState, tx: PullLockT
   if (!isCrossJurisdictionOpeningRoute(route)) {
     return 'Cross-j pull opening must be a zero-progress resting route';
   }
-  if (binding.leg !== 'source' && binding.leg !== 'target') return 'Cross-j pull binding leg invalid';
-  if (safeStringify(binding) !== safeStringify(buildCrossJurisdictionPullBinding(route, binding.leg))) {
-    return 'Cross-j pull binding does not match route';
-  }
-  const leg = binding.leg === 'source' ? route.source : route.target;
-  const pull = binding.leg === 'source' ? route.sourcePull : route.targetPull;
-  if (
-    !pull ||
-    tx.data.pullId !== pull.pullId ||
-    tx.data.tokenId !== pull.tokenId ||
-    tx.data.amount !== pull.signedAmount ||
-    tx.data.deadline !== pull.deadline ||
-    tx.data.fullHash.toLowerCase() !== pull.fullHash.toLowerCase() ||
-    tx.data.partialRoot.toLowerCase() !== pull.partialRoot.toLowerCase()
-  )
-    return 'Cross-j pull terms do not match route';
+  const leg = route[side];
   const endpoints = new Set([account.leftEntity.toLowerCase(), account.rightEntity.toLowerCase()]);
   if (!endpoints.has(leg.entityId.toLowerCase()) || !endpoints.has(leg.counterpartyEntityId.toLowerCase())) {
     return 'Cross-j pull Account endpoints do not match route leg';
@@ -102,22 +87,12 @@ export const getNewPullSlotError = (
     : null;
 };
 
-const validatePullHashMaterial = (
-  account: AccountState,
-  fullHash: string,
-  partialRoot: string,
-): string | null => {
-  if (!HEX_32_RE.test(fullHash) || !HEX_32_RE.test(partialRoot)) {
-    return 'Invalid pull hashladder commitment';
-  }
-  const normalizedFullHash = fullHash.toLowerCase();
-  const normalizedPartialRoot = partialRoot.toLowerCase();
+/** One reveal must not settle two orders. A validated route spells its hashes in lower case. */
+const pullLadderCollisionError = (account: AccountState, { fullHash, partialRoot }: CrossJurisdictionPullLeg): string | null => {
   for (const existing of account.pulls?.values() ?? []) {
-    if (
-      existing.fullHash.toLowerCase() === normalizedFullHash ||
-      existing.partialRoot.toLowerCase() === normalizedPartialRoot
-    )
+    if (existing.fullHash === fullHash || existing.partialRoot === partialRoot) {
       return `Pull hash material collides with live pull ${existing.pullId}`;
+    }
   }
   return null;
 };
@@ -130,38 +105,39 @@ export const getPullCapacityError = (account: AccountState, tokenId: number, amo
   return absAmount > loserCapacity ? `Insufficient pull capacity: need ${absAmount}, available ${loserCapacity}` : null;
 };
 
-const getPullLockCoreAdmissionError = (account: AccountState, accountTx: PullLockTx): string | null => {
-  const { pullId, tokenId, amount, fullHash, partialRoot, crossJurisdiction } = accountTx.data;
-  const routeError = validateCrossJurisdictionPullRoute(account, accountTx);
-  if (routeError) return routeError;
-  const slotError = getNewPullSlotError(account, pullId, crossJurisdiction.orderId);
-  if (slotError) return slotError;
-  const hashError = validatePullHashMaterial(account, fullHash, partialRoot);
-  if (hashError) return hashError;
-  if (!Number.isSafeInteger(tokenId) || tokenId < 0 || tokenId > TOKENS.MAX_TOKEN_ID) {
-    return 'Invalid pull tokenId';
-  }
-  if (amount === 0n) return 'Pull amount must be non-zero';
-  const absAmount = absBigInt(amount);
-  if (absAmount > UINT256_MAX) {
-    return `Pull amount out of bounds: ${absAmount}`;
-  }
-  return null;
+/** The Pull that a valid opening creates, or why this Account refuses it. */
+const admitOpeningPull = (
+  account: AccountState,
+  { data }: PullLockTx,
+): { pull: CrossJurisdictionPullLeg } | { error: string } => {
+  const routeError = validateCrossJurisdictionPullRoute(account, data);
+  const pull = crossJurisdictionLegPull(data.route, data.leg);
+  if (routeError !== null || !pull) return { error: routeError ?? 'Cross-j opening pulls missing' };
+  const { pullId, tokenId, signedAmount } = pull;
+  const error = getNewPullSlotError(account, pullId, data.route.orderId) ?? pullLadderCollisionError(account, pull);
+  if (error) return { error };
+  if (tokenId > TOKENS.MAX_TOKEN_ID) return { error: 'Invalid pull tokenId' };
+  return absBigInt(signedAmount) > UINT256_MAX
+    ? { error: `Pull amount out of bounds: ${absBigInt(signedAmount)}` }
+    : { pull };
 };
 
-const getPullLockDisputeGasError = (account: AccountState, accountTx: PullLockTx): string | null =>
+const getPullLockDisputeGasError = (account: AccountState, accountTx: PullLockTx, tokenId: number): string | null =>
   disputeGasAdmissionError(
     undefined,
-    accountDisputeGasCharge(account, account.deltas.has(accountTx.data.tokenId) ? 0 : 1, 1),
+    accountDisputeGasCharge(account, account.deltas.has(tokenId) ? 0 : 1, 1),
     accountTx,
   ) ?? null;
 
 /** Non-mutating preflight shared by Entity and Account; reserve one new clause
  * for a pull before queueing. Account apply checks the actual resulting proof. */
-export const getPullLockAdmissionError = (account: AccountState, accountTx: PullLockTx, reserved = 0n): string | null =>
-  getPullLockCoreAdmissionError(account, accountTx) ??
-  getPullCapacityError(account, accountTx.data.tokenId, accountTx.data.amount, reserved) ??
-  getPullLockDisputeGasError(account, accountTx);
+export const getPullLockAdmissionError = (account: AccountState, accountTx: PullLockTx, reserved = 0n): string | null => {
+  const admitted = admitOpeningPull(account, accountTx);
+  if ('error' in admitted) return admitted.error;
+  const { tokenId, signedAmount } = admitted.pull;
+  return getPullCapacityError(account, tokenId, signedAmount, reserved) ??
+    getPullLockDisputeGasError(account, accountTx, tokenId);
+};
 
 /** The peer chooses when its ACK arrives, so work queued in time may come up late. It is dropped, never a fault. */
 const sourceExpired = (events: string[]): ApplyAccountTxResult => accountTxRejected({
@@ -177,15 +153,16 @@ export async function handlePullLock(
   currentHeight: number,
   currentTimestamp: number,
 ): Promise<ApplyAccountTxResult> {
-  const { pullId, tokenId, amount, fullHash, partialRoot, crossJurisdiction } = accountTx.data;
+  const { leg, route } = accountTx.data;
   const events: string[] = [];
 
-  const coreError = getPullLockCoreAdmissionError(account, accountTx);
-  if (coreError) return accountTxValidationRejected(coreError, events);
-  if (isCrossJOpeningLate(accountTx.data.crossJurisdictionRoute, currentTimestamp)) return sourceExpired(events);
+  const admitted = admitOpeningPull(account, accountTx);
+  if ('error' in admitted) return accountTxValidationRejected(admitted.error, events);
+  const { pullId, tokenId, signedAmount: amount, deadline, fullHash, partialRoot } = admitted.pull;
+  if (isCrossJOpeningLate(route, currentTimestamp)) return sourceExpired(events);
   const capacityError = getPullCapacityError(account, tokenId, amount);
   if (capacityError) return accountTxExposureCapacityRejected(capacityError, events);
-  const gasBudgetError = getPullLockDisputeGasError(account, accountTx);
+  const gasBudgetError = getPullLockDisputeGasError(account, accountTx, tokenId);
   if (gasBudgetError) return accountTxDisputeGasBudgetRejected(gasBudgetError, events);
   const absAmount = absBigInt(amount);
 
@@ -209,10 +186,10 @@ export async function handlePullLock(
     tokenId,
     amount,
     claimedRatio: 0,
-    deadline: accountTx.data.deadline,
+    deadline,
     fullHash,
     partialRoot,
-    crossJurisdiction: { ...crossJurisdiction },
+    crossJurisdiction: buildCrossJurisdictionPullBinding(route, leg),
     createdHeight: currentHeight,
     createdTimestamp: currentTimestamp,
   });

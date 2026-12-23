@@ -200,7 +200,7 @@ const reactWalletE2eUnits: GateStep[][] = (
       'e2e-wallet-entry.spec.ts,e2e-demo-sync.spec.ts,e2e-tutorial-company.spec.ts',
       'ownership',
     ],
-    ['React home faucet and move E2E', 'e2e-home-faucet.spec.ts,e2e-move.spec.ts', 'faucet-move'],
+    ['React home faucet and move E2E', 'e2e-home-faucet.spec.ts,e2e-repeat-faucet.spec.ts,e2e-move.spec.ts', 'faucet-move'],
     ['React tutorial guide E2E', 'e2e-tour.spec.ts', 'tour'],
   ] as const
 )
@@ -292,7 +292,15 @@ const svelteWalletE2eUnits: GateStep[][] = (
 ]);
 
 // Owning browser E2E for both launch wallets: React (/ui/) and Svelte (/app).
-const walletE2eUnits: GateStep[][] = [...reactWalletE2eUnits, ...svelteWalletE2eUnits];
+const walletE2eUnits: GateStep[][] = [
+  [{
+    name: 'React discovery recovery',
+    command: 'bun run stand:run --reason wallet-discovery --timeout-ms 120000 -- bun test ./ui/browser-tests/screens/gate-discovery.test.ts',
+    timeoutMs: 130_000,
+  }],
+  ...reactWalletE2eUnits,
+  ...svelteWalletE2eUnits,
+];
 
 const releasePreE2eSteps: GateStep[] = [
   ...ciPreE2eSteps,

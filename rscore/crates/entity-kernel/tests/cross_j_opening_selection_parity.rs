@@ -2,7 +2,9 @@ use num_bigint::BigInt;
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
 use xln_rscore_batch::{ResidentCrossJOpeningAccountView, cross_j_close_order_id};
-use xln_rscore_engine::{AccountFrame, AccountTx, canonical_tx_digest, parse_root_hex};
+use xln_rscore_engine::{
+    AccountFrame, AccountTx, canonical_tx_digest, cross_j_route::opening_pull, parse_root_hex,
+};
 use xln_rscore_entity_kernel::{
     CrossJOpeningProposalSelection, CrossJOpeningSiblingEntityView, EntityCanonicalCollection,
     can_propose_beside_waiting_legs, select_cross_j_opening_proposal,
@@ -144,16 +146,18 @@ fn view(
     room: Option<i64>,
     frozen: bool,
 ) -> ResidentCrossJOpeningAccountView {
-    let blocked_pull_ids = mempool
+    let blocked_orders = mempool
         .iter()
         .filter_map(|tx| {
             let AccountTx::CrossPullLock { data } = tx else {
                 return None;
             };
-            let CanonicalValue::BigInt(amount) = field(data, "amount") else {
+            let pull = opening_pull(data).expect("fixture pull");
+            let CanonicalValue::BigInt(amount) = field(pull, "signedAmount") else {
                 panic!("fixture pull amount")
             };
-            (frozen || -amount > BigInt::from(room?)).then(|| text(data, "pullId").to_string())
+            (frozen || -amount > BigInt::from(room?))
+                .then(|| text(field(data, "route"), "orderId").to_string())
         })
         .collect();
     ResidentCrossJOpeningAccountView {
@@ -166,8 +170,19 @@ fn view(
         active: true,
         mempool,
         pending_frame_txs,
-        blocked_pull_ids,
+        blocked_orders,
     }
+}
+
+fn pull(order_id: &str, leg: &str, token: u64, amount: i64) -> CanonicalValue {
+    object([
+        ("pullId", string(&format!("{order_id}-{leg}"))),
+        ("tokenId", number(token)),
+        (
+            "signedAmount",
+            CanonicalValue::BigInt(scaled(order_id, amount).into()),
+        ),
+    ])
 }
 
 fn route(order_id: &str) -> CanonicalValue {
@@ -223,6 +238,8 @@ fn route(order_id: &str) -> CanonicalValue {
                 ),
             ]),
         ),
+        ("sourcePull", pull(order_id, "source", 1, -10)),
+        ("targetPull", pull(order_id, "target", 2, -20)),
         ("status", string("intent")),
         ("createdAt", number(1_000)),
         ("updatedAt", number(1_000)),
@@ -245,42 +262,16 @@ fn tx(label: &str, role_name: &str) -> AccountTx {
         };
     }
     let (kind, order_id) = label.split_once(':').expect("kind:order fixture label");
-    let route = route(order_id);
-    let source = matches!(role_name, "source-user" | "source-hub");
-    let leg = if source { "source" } else { "target" };
+    let leg = match role_name {
+        "source-user" | "source-hub" => "source",
+        _ => "target",
+    };
     if kind == "close" {
         return close(order_id, leg);
     }
     assert_eq!(kind, "pull", "fixture transaction kind");
     AccountTx::CrossPullLock {
-        data: object([
-            ("pullId", string(&format!("{order_id}-{leg}"))),
-            ("tokenId", number(if source { 1 } else { 2 })),
-            (
-                "amount",
-                CanonicalValue::BigInt(scaled(order_id, if source { -10 } else { -20 }).into()),
-            ),
-            (
-                "fullHash",
-                string(&repeated_hash(&format!("full:{order_id}"))),
-            ),
-            (
-                "partialRoot",
-                string(&repeated_hash(&format!("partial:{order_id}"))),
-            ),
-            (
-                "crossJurisdiction",
-                object([
-                    ("orderId", string(order_id)),
-                    (
-                        "routeHash",
-                        string(&repeated_hash(&format!("route:{order_id}"))),
-                    ),
-                    ("leg", string(leg)),
-                ]),
-            ),
-            ("crossJurisdictionRoute", route),
-        ]),
+        data: object([("leg", string(leg)), ("route", route(order_id))]),
     }
 }
 
@@ -328,8 +319,7 @@ fn label(tx: &AccountTx) -> String {
         AccountTx::SettleTransition { .. } => return "submit".into(),
         _ => return "ordinary".into(),
     };
-    let binding = field(data, "crossJurisdiction");
-    format!("pull:{}", text(binding, "orderId"))
+    format!("pull:{}", text(field(data, "route"), "orderId"))
 }
 
 fn field<'a>(value: &'a CanonicalValue, name: &str) -> &'a CanonicalValue {

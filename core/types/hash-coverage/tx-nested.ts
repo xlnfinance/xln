@@ -32,10 +32,7 @@ export const HASHABLE_ACCOUNT_TX_DATA_FIELDS = {
     'deliveryMode', 'envelope',
   ],
   htlc_resolve: ['lockId', 'outcome', 'secret', 'reason'],
-  cross_pull_lock: [
-    'pullId', 'tokenId', 'amount', 'fullHash', 'partialRoot', 'deadline',
-    'crossJurisdiction', 'crossJurisdictionRoute',
-  ],
+  cross_pull_lock: ['leg', 'route'],
   cross_pull_close: ['pullId', 'crossJurisdiction', 'binary', 'executionAmount'],
   swap_offer: [
     'offerId', 'giveTokenId', 'giveTokenDecimals', 'giveAmount',

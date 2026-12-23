@@ -1,5 +1,5 @@
 //! Structure of a cross-market cohort, shared by outbound pairing and inbound admission. The signed
-//! Account frames stay the authority: pairing binds both routes and pull proofs, not merely an order id.
+//! Account frames stay the authority: pairing binds the whole route with both Pulls, not merely an order id.
 
 use std::collections::BTreeSet;
 
@@ -19,15 +19,21 @@ pub(crate) struct CrossFrame<'a> {
 impl<'a> CrossFrame<'a> {
     /// `None` for a frame without cross-market work.
     pub(crate) fn read(txs: &'a [Value], phase: &str) -> Option<Self> {
-        let legs = |kind: &'static str, leg: &str| {
+        let of_type = |kind: &'static str| {
             txs.iter()
-                .filter(|tx| tx["type"] == kind)
+                .filter(move |tx| tx["type"] == kind)
                 .map(|tx| &tx["data"])
+        };
+        let pulls = |leg: &str| {
+            of_type("cross_pull_lock")
+                .filter(|data| data["leg"] == leg)
+                .collect::<Vec<_>>()
+        };
+        let closes = |leg: &str| {
+            of_type("cross_pull_close")
                 .filter(|data| data["crossJurisdiction"]["leg"] == leg)
                 .collect::<Vec<_>>()
         };
-        let pulls = |leg| legs("cross_pull_lock", leg);
-        let closes = |leg| legs("cross_pull_close", leg);
         let (source_pulls, target_pulls) = (pulls("source"), pulls("target"));
         let (source_closes, target_closes) = (closes("source"), closes("target"));
         let mut keys = source_pulls
@@ -71,42 +77,29 @@ pub(crate) fn lower_text(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_ascii_lowercase()
 }
 
-fn order_key(data: &Value) -> String {
-    let binding = &data["crossJurisdiction"];
+fn order_key(order: &Value) -> String {
     format!(
         "{}\0{}",
-        binding["orderId"].as_str().unwrap_or_default().trim(),
-        lower_text(&binding["routeHash"]).trim()
+        order["orderId"].as_str().unwrap_or_default().trim(),
+        lower_text(&order["routeHash"]).trim()
     )
 }
 
 fn open_key(data: &Value) -> String {
-    format!("open\0{}", order_key(data))
+    format!("open\0{}", order_key(&data["route"]))
 }
 
 fn close_key(data: &Value) -> String {
     let binary = data["binary"].as_str().unwrap_or_default();
-    format!("close\0{}\0{binary}", order_key(data))
+    format!("close\0{}\0{binary}", order_key(&data["crossJurisdiction"]))
 }
 
+/// Both legs of one opening carry the same route, and each creates its own Pull of it.
 fn paired_pulls(source: &[&Value], target: &[&Value]) -> bool {
     source.len() == target.len()
-        && source.iter().all(|left| {
-            let matches = target
-                .iter()
-                .filter(|right| open_key(left) == open_key(right))
-                .collect::<Vec<_>>();
-            let [right] = matches.as_slice() else {
-                return false;
-            };
-            let route = &left["crossJurisdictionRoute"];
-            route.is_object()
-                && route == &right["crossJurisdictionRoute"]
-                && left["pullId"] == route["sourcePull"]["pullId"]
-                && right["pullId"] == route["targetPull"]["pullId"]
-                && lower_text(&left["fullHash"]) == lower_text(&right["fullHash"])
-                && lower_text(&left["partialRoot"]) == lower_text(&right["partialRoot"])
-        })
+        && source
+            .iter()
+            .all(|left| target.iter().any(|right| left["route"] == right["route"]))
 }
 
 fn paired_closes(source: &[&Value], target: &[&Value]) -> bool {
