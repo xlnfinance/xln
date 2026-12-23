@@ -137,7 +137,8 @@ describe('release gate ordering', () => {
     for (const alias of ['test', 'gate:quick', 'gate:ci', 'test:all:fast', 'test:all:quick', 'test:all:smoke']) {
       expect(scripts[alias]).toBe('bun run gate');
     }
-    expect(scripts.gate).toBe('bun run test:scenarios:core');
+    expect(scripts.gate).toBe('bun run test:scenarios:timeouts && bun run test:scenarios:core');
+    expect(scripts['test:scenarios:timeouts']).toContain('payments/htlc/timing/originated-timeout.test.ts');
     expect(scripts['test:scenarios:core']).toContain('bun core/scenarios/run.ts all --set=core');
     const { jobs } = buildWorkflow();
     const release = "github.event_name == 'workflow_dispatch' && inputs.release";

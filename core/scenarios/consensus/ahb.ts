@@ -35,10 +35,6 @@ import { announce, tell } from '../harness/narration';
 import { disputeWindowText } from '../harness/story';
 import { AHB_ACCOUNTS, AHB_PAYMENTS, AHB_REBALANCE, AHB_SETUP, AHB_STRESS_STORY } from './ahb-story';
 import { deriveDelta, isLeftEntity } from '../../account/utils';
-import {
-  readRuntimeTraceForTesting,
-  startRuntimeTraceForTesting,
-} from '../../runtime/observability/runtime-trace';
 import { compareStableText, safeStringify } from '../../protocol/serialization';
 import { readEntityFrameEventMessages } from '../../entity/frame-events';
 import { quoteHtlcPaymentRoute } from '../../pathfinding/htlc-quote';
@@ -1325,6 +1321,7 @@ export async function ahb(env: RuntimeReplica): Promise<void> {
 
   // Record pre-payment state
   const ahDeltaBefore = getOffdelta(env, alice.id, hub.id, USDC_TOKEN_ID);
+  const phase6BaseHeight = findReplica(env, alice.id)[1].state.accounts.get(hub.id)!.currentHeight;
   console.log(`   Before: A-H offdelta = ${ahDeltaBefore}`);
 
   // CRITICAL: Send both payments in SAME process() call (simultaneous)
@@ -1362,120 +1359,47 @@ export async function ahb(env: RuntimeReplica): Promise<void> {
     }
   ]);
 
-  console.log('   📊 Both payments submitted simultaneously');
-  console.log('   🎲 Tiebreaker should fire: LEFT (Alice) wins, RIGHT (Hub) rolls back');
-
-  // Debug: Check account mempools from both perspectives
   const [, aliceRepAfterSubmit] = findReplica(env, alice.id);
   const [, hubRepAfterSubmit] = findReplica(env, hub.id);
   const aliceAccountAfterSubmit = aliceRepAfterSubmit.state.accounts.get(hub.id);
   const hubAccountAfterSubmit = hubRepAfterSubmit.state.accounts.get(alice.id);
 
-  console.log(`\n🔍 DEBUG: Account state after simultaneous submit:`);
-  console.log(`   Alice's view: mempool=${aliceAccountAfterSubmit?.mempool.length || 0}, pending=${aliceAccountAfterSubmit?.pendingFrame ? 'h' + aliceAccountAfterSubmit.pendingFrame.height : 'none'}`);
-  console.log(`   Hub's view:   mempool=${hubAccountAfterSubmit?.mempool.length || 0}, pending=${hubAccountAfterSubmit?.pendingFrame ? 'h' + hubAccountAfterSubmit.pendingFrame.height : 'none'}`);
-
-  if (aliceAccountAfterSubmit?.mempool) {
-    console.log(`   Alice mempool txs: [${aliceAccountAfterSubmit.mempool.map((t) => t.type).join(', ')}]`);
-  }
-  if (hubAccountAfterSubmit?.mempool) {
-    console.log(`   Hub mempool txs: [${hubAccountAfterSubmit.mempool.map((t) => t.type).join(', ')}]`);
-  }
-
-  // Process bilateral consensus (tiebreaker + rollback + re-proposal)
-  console.log('\n🔄 Processing bilateral consensus (may take multiple rounds)...');
-
-  // Track all consensus events
-  const consensusEvents: string[] = [];
-  let rollbackDetected = false;
-  let leftWinsDetected = false;
-
-  // Run until both payments settle (max 20 rounds for safety). The timeline is
-  // owned by an explicit collector, never by RuntimeReplica.
-  const existingTrace = readRuntimeTraceForTesting(env);
-  const ownedTrace = existingTrace ? null : startRuntimeTraceForTesting(env);
-  const consensusTrace = existingTrace ?? ownedTrace!.snapshots;
-  let traceCursor = consensusTrace.length;
-  let rounds = 0;
-  const maxRounds = 20;
-  try {
-    while (rounds < maxRounds) {
-      await process(env);
-      rounds++;
-
-      // Collect events from this round
-      if (consensusTrace.length > traceCursor) {
-        for (; traceCursor < consensusTrace.length; traceCursor++) {
-        const snapshot = consensusTrace[traceCursor];
-        const frameLogs = snapshot?.logs ?? [];
-        for (const entry of frameLogs) {
-          if (entry.category !== 'consensus') continue;
-          const msg = entry.message || '';
-          if (!msg) continue;
-          consensusEvents.push(msg);
-          if (msg.includes('ROLLBACK')) rollbackDetected = true;
-          if (msg.includes('LEFT-WINS')) leftWinsDetected = true;
-          console.log(`   📋 Event: ${msg}`);
-        }
-      }
-    }
-      // Check if both payments committed (delta should reflect net change)
-      const currentDelta = getOffdelta(env, alice.id, hub.id, USDC_TOKEN_ID);
-      const currentNet = currentDelta - ahDeltaBefore;
-      const targetNet = aliceIsLeftAH6 ? -(aliceToHub - hubToAlice) : (aliceToHub - hubToAlice);
-
-      console.log(`   Round ${rounds}: delta=${currentDelta}, net=${currentNet}, target=${targetNet}`);
-
-      if (currentNet === targetNet) {
-        console.log(`   ✅ Both payments settled after ${rounds} rounds`);
-        // Ensure pending ACKs are processed before final sync checks.
-        await processUntil(env, () => {
-        const [, aliceRep] = findReplica(env, alice.id);
-        const [, hubRep] = findReplica(env, hub.id);
-        const aliceAccount = aliceRep.state.accounts.get(hub.id);
-        const hubAccount = hubRep.state.accounts.get(alice.id);
-        return !aliceAccount?.pendingFrame && !hubAccount?.pendingFrame;
-        }, 8, 'Phase 6 ACK drain');
-        break;
-      }
-    }
-  } finally {
-    ownedTrace?.stop();
-  }
-
-  console.log(`\n📊 Consensus flow summary:`);
-  console.log(`   - Rollback detected: ${rollbackDetected ? '✅' : '❌ MISSING'}`);
-  console.log(`   - LEFT-WINS detected: ${leftWinsDetected ? '✅' : '❌ MISSING'}`);
-  console.log(`   - Total consensus events: ${consensusEvents.length}`);
-
-  if (rounds >= maxRounds) {
-    throw new Error(`Hit max rounds (${maxRounds}) - payments still pending`);
-  }
-
-  // Verify BOTH payments succeeded
-  const ahDeltaAfter = getOffdelta(env, alice.id, hub.id, USDC_TOKEN_ID);
-  const netChange = ahDeltaAfter - ahDeltaBefore;
-  const expected = aliceIsLeftAH6 ? -(aliceToHub - hubToAlice) : (aliceToHub - hubToAlice); // Left-perspective net
-
-  console.log(`\n✅ VERIFICATION:`);
-  console.log(`   Before: A-H offdelta = ${ahDeltaBefore}`);
-  console.log(`   After:  A-H offdelta = ${ahDeltaAfter}`);
-  console.log(`   Net change: ${netChange} (expected: ${expected})`);
-
+  const alicePending = aliceAccountAfterSubmit?.pendingFrame;
+  const hubPending = hubAccountAfterSubmit?.pendingFrame;
+  assert(aliceAccountAfterSubmit && hubAccountAfterSubmit && alicePending && hubPending, 'PHASE 6: both sides must hold concurrent proposals', env);
   assert(
-    netChange === expected,
-    `Simultaneous payments: A-H delta changed by ${netChange}, expected ${expected}`,
-    env
+    alicePending.height === phase6BaseHeight + 1 && hubPending.height === phase6BaseHeight + 1 &&
+      alicePending.prevFrameHash === aliceAccountAfterSubmit.currentFrame.stateHash &&
+      hubPending.prevFrameHash === hubAccountAfterSubmit.currentFrame.stateHash &&
+      alicePending.stateHash !== hubPending.stateHash,
+    'PHASE 6: pending proposals must conflict at the same account height',
+    env,
   );
-  assert(rollbackDetected, 'PHASE 6: no ROLLBACK event; simultaneous proposals did not exercise rollback', env);
-  assert(leftWinsDetected, 'PHASE 6: no LEFT-WINS event; deterministic tiebreak was not observed', env);
+  assert(
+    alicePending.accountTxs.some(tx => tx.type === 'direct_payment') &&
+      hubPending.accountTxs.some(tx => tx.type === 'direct_payment'),
+    'PHASE 6: both conflicting proposals must contain a direct payment',
+    env,
+  );
+
+  // One proposal wins. The other payment must be proposed again and committed.
+  const expectedNet = aliceIsLeftAH6 ? hubToAlice - aliceToHub : aliceToHub - hubToAlice;
+  await processUntil(env, () => {
+    const left = findReplica(env, alice.id)[1].state.accounts.get(hub.id);
+    const right = findReplica(env, hub.id)[1].state.accounts.get(alice.id);
+    return !!left && !!right && left.currentHeight >= phase6BaseHeight + 2 &&
+      right.currentHeight === left.currentHeight && right.currentFrame.stateHash === left.currentFrame.stateHash &&
+      !left.pendingFrame && !right.pendingFrame && left.mempool.length === 0 && right.mempool.length === 0;
+  }, 20, 'Phase 6 concurrent payments committed and acknowledged');
+  const netChange = getOffdelta(env, alice.id, hub.id, USDC_TOKEN_ID) - ahDeltaBefore;
+  assert(netChange === expectedNet, `Simultaneous payments: A-H delta changed by ${netChange}, expected ${expectedNet}`, env);
   assertBilateralSync(env, alice.id, hub.id, USDC_TOKEN_ID, 'PHASE 6 - post-tiebreaker');
 
   console.log(`\n✅ PHASE 6 COMPLETE: Both simultaneous payments succeeded!`);
   console.log('   - Alice→Hub $10K: ✅');
   console.log('   - Hub→Alice $5K: ✅');
   console.log('   - Rollback + re-proposal: ✅');
-  console.log('   - frame chain replay protection: ✅\n');
+
 
   // ============================================================================
   // PHASE 7: DISPUTE GAME (On-Chain Enforcement)

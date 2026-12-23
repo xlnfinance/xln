@@ -351,10 +351,11 @@ fn validate_pull_ladder(
     partial_root: &str,
 ) -> Result<(), String> {
     use crate::cross_j_route::text;
-    for (id, existing) in account.state().pulls() {
+    for (_, existing) in account.state().pulls() {
         if text(existing, "fullHash") == Some(full_hash)
             || text(existing, "partialRoot") == Some(partial_root)
         {
+            let id = text(existing, "pullId").ok_or("Invalid pullId")?;
             return Err(format!("Pull hash material collides with live pull {id}"));
         }
     }

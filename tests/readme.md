@@ -28,13 +28,14 @@ including the browser tests for actual wallet actions and recovery.
 ## Daily Commands
 
 ```bash
-bun run check
-bun run test:unit
-bun run test
-bun run test:e2e:fast
+bun run gate
 ```
 
-For one browser flow:
+The gate starts with the three direct Entity timeout cases (offline recipient
+on either side and direct refund), then runs the Runtime catalog. The CI unit
+shards already own those three cases, so the CI scenarios job runs only the catalog.
+
+For one browser flow during release diagnosis:
 
 ```bash
 bun core/scripts/e2e/runners/run-e2e-parallel-isolated.ts \
