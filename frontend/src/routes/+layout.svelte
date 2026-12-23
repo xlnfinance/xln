@@ -77,7 +77,7 @@
 			const payload = requireUnknownRecord(await readJsonUnknown(response), 'DEPLOY_LABEL_PAYLOAD_INVALID');
 			if (signal.aborted) return;
 			const networks = requireUnknownRecord(payload['jurisdictions'], 'SITE_NETWORKS_INVALID');
-			rejectExtraKeys(payload, ['deployVersion', 'networkVersion', 'version', 'jurisdictions', 'lastUpdated', 'defaults', 'ephemeralTestnet'], 'DEPLOY_LABEL_PAYLOAD_EXTRA_FIELD');
+			rejectExtraKeys(payload, ['deployVersion', 'networkVersion', 'version', 'jurisdictions', 'lastUpdated', 'defaults', 'ephemeralTestnet', 'storageSchemaVersion'], 'DEPLOY_LABEL_PAYLOAD_EXTRA_FIELD');
 			optionalBoolean(payload['ephemeralTestnet'], 'SITE_EPHEMERAL_FLAG_INVALID');
 			testnet.set(isDemoNetwork(Object.values(networks).map(entry =>
 				requireUnknownRecord(entry, 'SITE_NETWORK_INVALID')['chainId']

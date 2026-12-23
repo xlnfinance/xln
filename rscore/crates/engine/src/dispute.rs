@@ -1191,7 +1191,7 @@ mod chunk_parity_tests {
             prefixed_hex(&Keccak256::digest(encode_proof_body(&body).unwrap())),
             "0x7331b0e30fbe6940ecbc6d33c9fb4e1a56820b0429a0c14e1ecf750cf1231b4f"
         );
-        let pulls = (0..22)
+        let pulls = (0..25)
             .map(|index| {
                 let mut full_hash = [0; 32];
                 full_hash[31] = index + 1;
@@ -1204,21 +1204,25 @@ mod chunk_parity_tests {
                 }
             })
             .collect::<Vec<_>>();
-        let clauses = chunk_clauses(&pulls, |items| {
+        let encode_pulls = |items: &[Pull]| -> Result<DisputeTransformerClause, StateError> {
             Ok(DisputeTransformerClause {
                 transformer_address: [0x22; 20],
                 encoded_batch: encode_batch(&[], &[], items, &[])?,
                 allowances: pull_allowances(items),
             })
-        })
-        .unwrap();
-        assert_eq!(
-            clauses
+        };
+        // Six words per Pull. The 25th starts a new clause, independently of the amounts.
+        let sizes = |count| {
+            chunk_clauses(&pulls[..count], encode_pulls)
+                .unwrap()
                 .iter()
                 .map(|clause| clause.encoded_batch.len() * 2 + 26)
-                .collect::<Vec<_>>(),
-            [9562, 1498]
-        );
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(sizes(22), [9050]);
+        assert_eq!(sizes(24), [9818]);
+        assert_eq!(sizes(25), [9818, 986]);
+        let clauses = chunk_clauses(&pulls[..22], encode_pulls).unwrap();
         body.transformers.extend(clauses);
         assert_eq!(
             prefixed_hex(&Keccak256::digest(encode_proof_body(&body).unwrap())),

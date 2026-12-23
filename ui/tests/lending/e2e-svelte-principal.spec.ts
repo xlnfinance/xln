@@ -42,19 +42,20 @@ test('Svelte signed savings and loan preserve exact money without leaving /app',
   await expect(page.getByTestId('lending-repay-amount')).toHaveValue('');
   await page.getByTestId('lending-repay-submit').click();
   await expect(page.getByTestId('lending-loan-row')).toContainText('repaid');
-  const repaid = await accountMoney(page);
   const response = await page.request.get('/api/lending/state', { params: { hubEntityId: ids.hubId, userEntityId: ids.ownerId, tokenId: '1' } });
   expect(response.ok()).toBe(true);
   const state = await response.json();
   expect(state.loans).toHaveLength(1);
   expect(state.loans[0].repaidAmount).toMatch(/^[0-9]+$/);
-  expect(repaid.owned).toBe(97_000_000n - BigInt(state.loans[0].repaidAmount));
+  // The Hub can report repayment before the browser has applied the final frame.
+  const afterRepayment = 97_000_000n - BigInt(state.loans[0].repaidAmount);
+  await expect.poll(async () => (await accountMoney(page)).owned).toBe(afterRepayment);
   await panel.getByRole('button', { name: 'Withdraw', exact: true }).click();
-  await expect.poll(async () => (await accountMoney(page)).owned).toBe(repaid.owned + 5_000_000n);
+  await expect.poll(async () => (await accountMoney(page)).owned).toBe(afterRepayment + 5_000_000n);
   await expect(panel.getByText(/closed · withdrawal/)).toBeVisible();
   await page.reload();
   await expect(page.getByTestId('context-current')).toHaveAttribute('data-entity-id', ids.ownerId);
-  await expect.poll(async () => (await accountMoney(page)).owned).toBe(repaid.owned + 5_000_000n);
+  await expect.poll(async () => (await accountMoney(page)).owned).toBe(afterRepayment + 5_000_000n);
   await page.getByRole('button', { name: 'Lending', exact: true }).click();
   await expect(page.getByTestId('lending-loan-row')).toContainText('repaid');
   await expect(page).toHaveURL(/\/app#accounts\/lending$/);

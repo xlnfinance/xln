@@ -1,5 +1,5 @@
 import { toEntityId } from '../../protocol/identity';
-import { isCrossJOpeningLate } from './deadlines';
+import { crossJOpeningEnd, isCrossJOpeningLate } from './deadlines';
 import { haltRuntimeFailure } from '../../protocol/errors/failure-taxonomy';
 
 import { ethers } from 'ethers';
@@ -297,6 +297,9 @@ const ROUTE_HASH_SCHEMAS = ROUTE_HASH_ABI_TYPES.map(abiSchemaFromType);
 
 /** What the order is: the terms its user signs. Everything else about it follows from them or is progress. */
 export function deriveCrossJurisdictionRouteHash(route: CrossJurisdictionSwapRoute): string {
+  if (!Number.isSafeInteger(route.createdAt) || route.createdAt <= 0 || !Number.isSafeInteger(crossJOpeningEnd(route))) {
+    throw haltRuntimeFailure('CROSS_J_CREATED_AT_INVALID', 'CROSS_J_CREATED_AT_INVALID');
+  }
   const leg = (value: CrossJurisdictionSwapLeg) => [
     normalizeJurisdiction(value.jurisdiction),
     toEntityId(value.entityId),

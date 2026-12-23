@@ -431,8 +431,11 @@ pub fn route_hash(route: &CanonicalValue) -> Result<String, String> {
             Token::Uint(positive_u256(&required_bigint(leg, "amount")?, "AMOUNT")?),
         ]);
     }
-    let created_at =
-        unsigned(route, "createdAt").ok_or_else(|| "CROSS_J_CREATED_AT_INVALID".to_string())?;
+    // The opening deadline must be an exact integer in both engines.
+    const LAST_CREATED_MS: u64 = (1_u64 << 53) - 1 - DAY_MS;
+    let created_at = unsigned(route, "createdAt")
+        .filter(|ms| (1..=LAST_CREATED_MS).contains(ms))
+        .ok_or_else(|| "CROSS_J_CREATED_AT_INVALID".to_string())?;
     tokens.push(Token::Uint(U256::from(created_at)));
     Ok(format!(
         "0x{}",

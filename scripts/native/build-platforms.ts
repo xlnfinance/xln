@@ -738,6 +738,15 @@ export function desktopExecutable(appPath: string): string {
 	return executable;
 }
 
+function smokeDesktop(command: string, args: string[], cwd: string): void {
+	const profile = mkdtempSync(path.join(tmpdir(), 'xln-smoke-profile-'));
+	try {
+		run(command, [...args, `--user-data-dir=${profile}`], cwd, { ...process.env, XLN_ELECTRON_SMOKE: '1' });
+	} finally {
+		rmSync(profile, { recursive: true, force: true });
+	}
+}
+
 // Smoke the actual distribution, including extraction, before publishing the ZIP.
 function smokeDesktopArchive(archive: string, appName: string): void {
 	const unpacked = mkdtempSync(path.join(tmpdir(), 'xln-desktop-smoke-'));
@@ -746,7 +755,7 @@ function smokeDesktopArchive(archive: string, appName: string): void {
 		const app = path.join(unpacked, appName);
 		run('codesign', ['--verify', '--deep', '--strict', app], ROOT);
 		run('xcrun', ['stapler', 'validate', app], ROOT);
-		run(desktopExecutable(app), [], unpacked, { ...process.env, XLN_ELECTRON_SMOKE: '1' });
+		smokeDesktop(desktopExecutable(app), [], unpacked);
 	} finally {
 		rmSync(unpacked, { recursive: true, force: true });
 	}
@@ -798,12 +807,9 @@ function prepareDesktop(flags: Set<string>): NativeArtifact[] {
 			if (!zip || !app) throw new Error('DESKTOP_ARCHIVE_MISSING');
 			smokeDesktopArchive(zip, path.basename(app));
 		} else {
-			const env = flags.has('--smoke') ? { ...process.env, XLN_ELECTRON_SMOKE: '1' } : process.env;
-			if (app) run(desktopExecutable(app), [], ROOT, env);
-			else {
-				if (process.platform === 'darwin') buildMacIcons(DIST_DIR);
-				run('bunx', ['electron', 'native/desktop/main.cjs'], ROOT, env);
-			}
+			if (!app && process.platform === 'darwin') buildMacIcons(DIST_DIR);
+			const launch = flags.has('--smoke') ? smokeDesktop : run;
+			launch(app ? desktopExecutable(app) : 'bunx', app ? [] : ['electron', 'native/desktop/main.cjs'], ROOT);
 		}
 	}
 	if (packageArtifacts.length === 0) {

@@ -285,7 +285,7 @@ const buildProofTermLoans = (account: Pick<AccountReplica, 'state'>, deltaIndex:
   });
 
 const EMPTY_BATCH_HEX_LENGTH = 2 + 9 * 64;
-const BATCH_ITEM_ABI_WORDS = { payment: 5, swap: 5, pull: 7, loan: 10 } as const;
+const BATCH_ITEM_ABI_WORDS = { payment: 5, swap: 5, pull: 6, loan: 10 } as const;
 
 const computeMaxItemsPerBatchAtom = (itemWords: number): number => {
   const perItemHex = itemWords * 64;
