@@ -265,6 +265,7 @@ describe('entity panel model helpers', () => {
     expect(source).toContain('availableJurisdictions = panelView.jurisdictions');
     expect(source).toContain('isSameJurisdictionEntityInReplicas(activeReplicas');
     expect(source).not.toContain('getEnvReplicaMap(activeEnv');
+    expect(source).not.toContain('getGossipProfiles(activeEnv');
     expect(source).not.toContain('env?.state.jReplicas');
     expect(source).not.toContain('getRuntimeId(activeEnv');
     expect(source).not.toContain('getCurrentEntityJurisdictionName(activeEnv');

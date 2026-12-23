@@ -605,11 +605,13 @@ test('radapter page redirects remote users into the canonical app workspace', ()
 
 test('remote Time Machine scan reads historical frames through history-frame-batch only', () => {
   const source = readFileSync('frontend/src/lib/stores/runtimeHistoryStore.ts', 'utf8');
+  const querySource = readFileSync('frontend/src/lib/stores/runtimeQueryClient.ts', 'utf8');
   const scanStart = source.indexOf('export const scanRuntimeAdapterHistoryAtHeight');
   expect(scanStart).toBeGreaterThan(0);
   const scanSource = source.slice(scanStart);
 
   expect(scanSource).toContain('runtimeQueryClient.readHistoryFrameBatch');
+  expect(querySource).toContain("'history-frame-batch'");
   expect(scanSource).toContain('heights: [requestedHeight]');
   expect(scanSource).toContain('upsertRuntimeHistoryFrame');
   expect(scanSource).toContain('ensureRuntimeHistoryContext');
