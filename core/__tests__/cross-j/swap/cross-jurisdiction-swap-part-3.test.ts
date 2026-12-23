@@ -6,6 +6,7 @@ import { applyEntityTx } from '../../../entity/tx/apply';
 
 import { applyAccountTxToMutableReplica as applyAccountTx } from '../../../account/tx/apply';
 
+import { RESPONSE_SECONDS } from '../../../account/config/dispute-config';
 import { requireAccountClauseEvaluatorAddress } from '../../../account/consensus/helpers';
 import { BATCH_ABI } from '../../../protocol/dispute/proof-body';
 import { hashHtlcSecret } from '../../../protocol/htlc/utils';
@@ -16,7 +17,7 @@ import { createEmptyEnv, submitCrossJurisdictionSwap } from '../../../runtime';
 
 
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
-import type { EntityInput } from '../../../entity/types';
+import type { EntityInput, EntityState } from '../../../entity/types';
 import type { JurisdictionEvent } from '../../../types/jurisdiction-events';
 
 import { generateLazyEntityId } from '../../../entity/factory';
@@ -65,6 +66,7 @@ import {
   putTestAccountPull,
   putTestCrossPull,
   registerTestSigner,
+  registryRevealEvent,
   secret,
   prepareJEventInput,
 } from '../../helpers/cross-j';
@@ -781,6 +783,106 @@ describe('cross-jurisdiction hashledger swap', () => {
     expect(late.jBatchState?.batch.disputeFinalizations).toMatchObject([
       { finalNonce: 1, finalProofbody: initialProof.proofBodyStruct, sig: '0x' },
     ]);
+  });
+
+  // An Entity has one batch in flight at a time. The claim may neither change that batch nor stay behind it, and other
+  // work that waited longer may not go before it, because only the claim has a deadline.
+  test('a Source claim waits for the submitted batch, then leaves once and first, inside its window', async () => {
+    const seed = 'claim-behind-batch';
+    const startSec = 1_700_000_000;
+    const windowEnd = startSec + RESPONSE_SECONDS;
+    const env = createEmptyEnv(seed);
+    env.scenarioMode = true;
+    env.state.timestamp = startSec * 1_000;
+    env.quietRuntimeLogs = true;
+    const eth = makeJurisdiction('Ethereum', 1, '11', '12');
+    const base = makeJurisdiction('Base', 8453, '21', '22');
+    installJurisdictions(env, eth, base);
+    const [sourceUser, sourceHub, targetHub, targetUser] = [entity('61'), entity('62'), entity('63'), entity('64')] as const;
+    const signer = registerTestSigner(env, seed, '1');
+    let hub = makeState(sourceHub, signer, eth, sourceUser);
+    hub.timestamp = env.state.timestamp;
+    hub.reserves.set(1, 100n);
+    addReplica(env, hub, signer);
+    const leg = { tokenId: 1, amount: 100n };
+    const route = buildPreparedCrossJurisdictionRoute({
+      orderId: seed, sourceHubSignerId: signer, targetHubSignerId: addr('63'),
+      source: { ...leg, jurisdiction: jref(eth), entityId: sourceUser, counterpartyEntityId: sourceHub },
+      target: { ...leg, jurisdiction: jref(base), entityId: targetHub, counterpartyEntityId: targetUser },
+      status: 'resting', createdAt: env.state.timestamp, updatedAt: env.state.timestamp,
+    }, { runtimeSeed: seed, now: env.state.timestamp });
+    applyExactTestFill(route, 0x2345);
+    hub.crossJurisdictionSwaps?.set(route.orderId, route);
+    const account = getTestAccountForWrite(hub, sourceUser);
+    const clock = { leftResponseSeconds: 86_400, rightResponseSeconds: 3_600 };
+    account.state.disputeConfig = clock;
+    putTestCrossPull(account, route);
+    const { proofBodyHash: proofbodyHash, proofBodyStruct } = buildAccountProofBody(account, addr('99'));
+
+    /** What each broadcast submitted: how many claims and how many reserve transfers. */
+    const submitted: [claims: number, transfers: number][] = [];
+    const broadcast = async (): Promise<void> => {
+      const { newState, jOutputs } = await handleJBroadcast(hub, { type: 'j_broadcast', data: {} }, env);
+      hub = newState;
+      for (const jTx of (jOutputs ?? []).flatMap(({ jTxs }) => jTxs)) {
+        if (jTx.type !== 'batch') continue;
+        const { hashLadderRegistrations, reserveToReserve } = jTx.data.batch;
+        submitted.push([hashLadderRegistrations.length, reserveToReserve.length]);
+      }
+    };
+    const transfer = async (): Promise<void> => {
+      const { newState, skippedError } = await applyEntityTx(env, hub, {
+        type: 'r2r', data: { toEntityId: targetHub, tokenId: 1, amount: 5n },
+      });
+      expect(skippedError).toBeUndefined();
+      hub = newState;
+    };
+    /** Returns how often the Hub asked itself for a broadcast. */
+    const observe = async (blockNumber: number, atSec: number, ...events: [JurisdictionEvent, ...JurisdictionEvent[]]): Promise<number> => {
+      hub.timestamp = atSec * 1_000;
+      const { newState, outputs } = await applyJEventRange(hub, {
+        from: signer, jurisdictionRef: jref(eth), event: events[0], events, observedAt: hub.timestamp,
+        blockNumber, blockHash: secret(`a${blockNumber}`), transactionHash: secret(`b${blockNumber}`),
+      }, env);
+      hub = newState;
+      return outputs.flatMap(output => output.entityTxs ?? []).filter(tx => tx.type === 'j_broadcast').length;
+    };
+    const processed = ({ jBatchState }: EntityState): JurisdictionEvent => {
+      const { batchHash, entityNonce } = jBatchState!.sentBatch!;
+      return { type: 'HankoBatchProcessed', data: { entityId: sourceHub, batchHash, nonce: entityNonce } };
+    };
+
+    await transfer();
+    await broadcast();
+    await transfer();
+    const pending = structuredClone(hub.jBatchState!.sentBatch);
+    await observe(2, startSec, { type: 'DisputeStarted', data: {
+      sender: sourceUser, counterentity: sourceHub, nonce: '1', proposerIsLeft: true,
+      proofbodyHash, initialProofbody: proofBodyStruct, watchSeed: account.state.watchSeed,
+      starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofCommitment: ethers.ZeroHash,
+      disputeStartTimestamp: startSec, disputeTimeout: startSec + 90_000, ...clock,
+    } });
+    await expect(broadcast()).rejects.toThrow('SENT_BATCH_PENDING');
+    expect(hub.jBatchState!.sentBatch).toEqual(pending!);
+    const [claim, secondClaim] = hub.jBatchState!.batch.hashLadderRegistrations;
+    expect(claim).toMatchObject({ fullHash: route.sourcePull!.fullHash, witness: { fillRatio: 0x2345 } });
+    expect(secondClaim).toBeUndefined();
+    expect(submitted).toEqual([[0, 1]]);
+
+    // The batch is mined a minute before the window closes, and that event alone sends the claim.
+    expect(await observe(3, windowEnd - 60, processed(hub))).toBe(1);
+    await broadcast();
+    expect(submitted).toEqual([[0, 1], [1, 0]]);
+    expect(await observe(
+      4, windowEnd - 30, registryRevealEvent(route.sourcePull!, claim!.witness, windowEnd - 30), processed(hub),
+    )).toBe(1);
+    await observe(5, windowEnd - 10, { type: 'CounterDisputeRegistered', data: {
+      sender: sourceHub, counterentity: sourceUser, nonce: 2, proposerIsLeft: true,
+      proofbodyHash, counterProofbody: proofBodyStruct,
+    } });
+    await broadcast();
+    expect(submitted).toEqual([[0, 1], [1, 0], [0, 1]]);
+    expect(hub.jBatchState!.batch.hashLadderRegistrations).toEqual([]);
   });
 
   test('DisputeFinalized sidecar args are rejected unless the signer binds the evidence hash', async () => {

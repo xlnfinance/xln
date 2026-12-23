@@ -1,6 +1,4 @@
 import { FailureDispositionError } from '../../protocol/errors/failure-taxonomy';
-import { safeStringify } from '../../protocol/serialization';
-import type { AccountInput } from '../../types/account';
 import type {
   DeliverableEntityInput,
   RuntimeReplica,
@@ -498,34 +496,6 @@ const reportRetainedNetworkOutbox = (
   routeLog.warn('output.retained', { runtimeId: env.runtimeId, retained: retained.length, targets });
 };
 
-const ackDeliveryKey = (output: DeliverableEntityInput, input: AccountInput): string =>
-  safeStringify([output.runtimeId, output.from, output.entityId, output.signerId, input]);
-
-// A peer-ready retry can put the same signed ACKs behind a deferred pair, one
-// bundled with a successor and the other standalone. Once the pair has been
-// accepted, send only the successor. Keep the original slots intact on defer.
-const omitDeliveredPairAcks = (
-  output: DeliverableEntityInput,
-  delivered: ReadonlySet<string>,
-): DeliverableEntityInput[] => {
-  if (!output.entityTxs?.length) return [output];
-  const entityTxs: typeof output.entityTxs = [];
-  for (const tx of output.entityTxs) {
-    if (tx.type === 'accountInput') {
-      if (tx.data.kind === 'ack' && delivered.has(ackDeliveryKey(output, tx.data))) continue;
-      if (tx.data.kind === 'ack_frame' && tx.data.ack) {
-        const { proposal, ack, ...route } = tx.data;
-        if (delivered.has(ackDeliveryKey(output, { ...route, kind: 'ack', ack }))) {
-          entityTxs.push({ ...tx, data: { ...route, proposal } });
-          continue;
-        }
-      }
-    }
-    entityTxs.push(tx);
-  }
-  return entityTxs.length ? [{ ...output, entityTxs }] : [];
-};
-
 export const dispatchEntityOutputs = (
   env: RuntimeReplica,
   outputs: PlannedRemoteOutput[],
@@ -535,10 +505,6 @@ export const dispatchEntityOutputs = (
   const groups = buildOutputEnvelopeGroups(env, outputs, graph);
   env.pendingNetworkOutputs = outputs.flatMap(({ output }) => graph.split(output));
   const accepted = new Set<string>();
-  const deliveredPairAcks = new Set<string>();
-  const retire = (group: OutputEnvelopeGroup) => {
-    for (const output of group.sources) accepted.add(graph.prepare(output).routeKey);
-  };
   // A target whose envelope was retained keeps its later envelopes too, so
   // delivery to it stays in committed order.
   const retainedTargets = new Map<string, DeliverableEntityInput[]>();
@@ -550,13 +516,7 @@ export const dispatchEntityOutputs = (
         continue;
       }
       if (retainedTargets.has(group.targetRuntimeId)) continue;
-      const sendable = !group.atomic && deliveredPairAcks.size
-        ? group.outputs.flatMap(output => omitDeliveredPairAcks(output, deliveredPairAcks))
-        : group.outputs;
-      if (sendable.length === 0) {
-        retire(group);
-        continue;
-      }
+      const sendable = group.outputs;
       const envelope = buildRuntimeEntityInputsEnvelope(env, group.targetRuntimeId, sendable);
       traceAccountDeliveryHop('committed-output', envelope, {
         runtimeId: env.runtimeId,
@@ -578,14 +538,7 @@ export const dispatchEntityOutputs = (
       }
       // Retirement follows exact accepted transport units. A later peer may still
       // be catching up or a send may fail: retain every untouched original slot.
-      retire(group);
-      if (group.atomic && sendable[0]?.atomicCrossJurisdictionPair?.phase === 'ack') {
-        for (const output of sendable) {
-          for (const tx of output.entityTxs ?? []) {
-            if (tx.type === 'accountInput' && tx.data.kind === 'ack') deliveredPairAcks.add(ackDeliveryKey(output, tx.data));
-          }
-        }
-      }
+      for (const output of group.sources) accepted.add(graph.prepare(output).routeKey);
     }
   } finally {
     env.pendingNetworkOutputs = env.pendingNetworkOutputs.filter(
