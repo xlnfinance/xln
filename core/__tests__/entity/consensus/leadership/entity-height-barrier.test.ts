@@ -356,9 +356,10 @@ describe('Entity durable-height barrier', () => {
 
     // A stranger names the same pair beside it. That input is its own, so the pair still enters whole.
     const strange = from(hub, [stranger], signer('dd'), 'first');
-    const beside: RuntimeInput = { runtimeTxs: [], entityInputs: [from(hub, [stranger], signer('dd'), 'zero'), strange, ...pair] };
-    applyEntityHeightDurabilityBarrier(env, beside, { runtimeTxs: [], entityInputs: [] }, 10);
-    expect(beside.entityInputs.slice(-2)).toEqual(pair);
+    const strangeAnswer = from(hub, [stranger], signer('dd'), 'zero');
+    const beside: RuntimeInput = { runtimeTxs: [], entityInputs: [strangeAnswer, strange, ...pair] };
+    expect(applyEntityHeightDurabilityBarrier(env, beside, { runtimeTxs: [], entityInputs: [] }, 10)).toBe(1);
+    expect(beside.entityInputs).toEqual([strangeAnswer, ...pair]);
 
     // Two answers of one marker on the same Account are no pair: each takes its turn, and none waits for ever.
     const sameAccount = [from(hub, [user], runtimeId, 'third'), from(hub, [user], runtimeId, 'third')];
