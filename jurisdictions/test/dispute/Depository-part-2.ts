@@ -801,7 +801,6 @@ describe('Depository', () => {
 
     const fillRatio = 0x0123;
     const pullProof = buildHashLadderProof('depository-cross-pull', fillRatio);
-    const pullDeadline = (await time.latest()) + 100;
     // Negative amount: the pull credits the RIGHT side.
     const encodedPullBatch = await transformer.encodeBatch({
       payment: [],
@@ -810,8 +809,7 @@ describe('Depository', () => {
         {
           deltaIndex: 1,
           amount: encodeSignedAmount(-MAX_FILL_RATIO),
-          claimedRatio: 0,
-          deadline: pullDeadline,
+          isSource: false,
           fullHash: pullProof.fullHash,
           partialRoot: pullProof.partialRoot,
         },
@@ -858,7 +856,6 @@ describe('Depository', () => {
         {
           fullHash: pullProof.fullHash,
           partialRoot: pullProof.partialRoot,
-          deadline: pullDeadline,
           witness: {
             fillRatio,
             fullSecret: ethers.ZeroHash,
@@ -910,6 +907,8 @@ describe('Depository', () => {
     await depository.connect(left.signer).processBatch(counter.entityId, counter.encodedBatch, counter.hankoData, counter.nonce);
 
     await advancePastDisputeTimeout(depository, left.entityId, right.entityId);
+    // A Target Pull keeps its window for three days, longer than this dispute timeout.
+    await time.increase(3 * 86_400);
 
     const finalBatch = emptyBatch({ disputeFinalizations: [finalization] });
     const final = await signDepositoryBatch(depository, left.entityId, left.privateKey, finalBatch);

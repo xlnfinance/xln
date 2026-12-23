@@ -1182,7 +1182,7 @@ contract LifecycleTest is XlnFixture {
     assertTrue(_submit(0, bDisp), "disputeStart at reserved boundary must succeed");
   }
 
-  function _mixedSwapPullProofBody(bytes32 seed, uint256 pullDeadline, bool ownerIsLeft)
+  function _mixedSwapPullProofBody(bytes32 seed, bool ownerIsLeft)
     internal view returns (ProofBody memory pb)
   {
     ClauseEvaluator.Batch memory cb;
@@ -1199,8 +1199,7 @@ contract LifecycleTest is XlnFixture {
     cb.pull[0] = ClauseEvaluator.Pull({
       deltaIndex: 0,
       amount: SignedAmount({ negative: false, magnitude: 50 }),
-      claimedRatio: 0,
-      deadline: pullDeadline,
+      isSource: false,
       fullHash: keccak256("pull-full"),
       partialRoot: keccak256("pull-partial")
     });
@@ -1248,8 +1247,8 @@ contract LifecycleTest is XlnFixture {
     _fundPairToken(leftIdx, rightIdx, T, 200);
     _fundPairToken(rightIdx, leftIdx, 2, 300);
 
-    uint256 pullDeadline = block.timestamp + DISPUTE_WINDOW_SECONDS + 20;
-    ProofBody memory pb = _mixedSwapPullProofBody(keccak256("mixed-swap-pull"), pullDeadline, true);
+    uint256 pullWindowEnd = block.timestamp + 3 days;
+    ProofBody memory pb = _mixedSwapPullProofBody(keccak256("mixed-swap-pull"), true);
     bytes32 pbHash = keccak256(abi.encode(pb));
     bytes memory key = XlnHanko.accountKey(entity[leftIdx], entity[rightIdx]);
     bytes32 dh = XlnHanko.disputeProofHash(address(dep), key, 1, false, pbHash, pb.watchSeed);
@@ -1270,8 +1269,8 @@ contract LifecycleTest is XlnFixture {
     });
     assertTrue(_submit(leftIdx, startBatch));
 
-    // Move to max(T, pullDeadline) + 1: starter must NOT snipe with empty args.
-    vm.warp(pullDeadline + 1);
+    // Move to max(T, pullWindowEnd) + 1: starter must NOT snipe with empty args.
+    vm.warp(pullWindowEnd + 1);
     Batch memory starterEarlyFin = XlnHanko.emptyBatch();
     starterEarlyFin.disputeFinalizations = new FinalDisputeProof[](1);
     starterEarlyFin.disputeFinalizations[0] = FinalDisputeProof({
@@ -1293,7 +1292,7 @@ contract LifecycleTest is XlnFixture {
     vm.expectRevert(bytes4(keccak256("E2()")));
     dep.processBatch(entity[leftIdx], encStarterEarly, _hanko(leftIdx, bhStarter), bnStarter);
 
-    // At max(T, pullDeadline) + 1, non-starter finalizes with full swap fill (65535).
+    // At max(T, pullWindowEnd) + 1, non-starter finalizes with full swap fill (65535).
     ClauseEvaluator.Arguments memory peerArgs;
     peerArgs.swapFills = new ClauseEvaluator.SwapFill[](1);
     peerArgs.swapFills[0] = ClauseEvaluator.SwapFill(200, 300);
@@ -1326,8 +1325,8 @@ contract LifecycleTest is XlnFixture {
     (uint256 l2, uint256 r2) = entity[2] < entity[3] ? (uint256(2), uint256(3)) : (uint256(3), uint256(2));
     _fundPairToken(l2, r2, T, 200);
     _fundPairToken(r2, l2, 2, 300);
-    uint256 pullDeadline2 = block.timestamp + DISPUTE_WINDOW_SECONDS + 20;
-    ProofBody memory pb2 = _mixedSwapPullProofBody(keccak256("mixed-swap-pull-liveness"), pullDeadline2, true);
+    uint256 pullWindowEnd2 = block.timestamp + 3 days;
+    ProofBody memory pb2 = _mixedSwapPullProofBody(keccak256("mixed-swap-pull-liveness"), true);
     bytes32 pbHash2 = keccak256(abi.encode(pb2));
     bytes32 dh2 = XlnHanko.disputeProofHash(
       address(dep), XlnHanko.accountKey(entity[l2], entity[r2]), 1, false, pbHash2, pb2.watchSeed
@@ -1348,7 +1347,7 @@ contract LifecycleTest is XlnFixture {
     });
     assertTrue(_submit(l2, start2));
 
-    vm.warp(pullDeadline2 + 1 + RIGHT_RESPONSE_SECONDS);
+    vm.warp(pullWindowEnd2 + 1 + RIGHT_RESPONSE_SECONDS);
     Batch memory starterLivenessFin = XlnHanko.emptyBatch();
     starterLivenessFin.disputeFinalizations = new FinalDisputeProof[](1);
     starterLivenessFin.disputeFinalizations[0] = FinalDisputeProof({

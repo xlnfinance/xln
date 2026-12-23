@@ -330,8 +330,7 @@ describe('Dispute entitlement: TS mirror == Depository finalization', () => {
             pullId: 'pull-parity-1',
             tokenId: 2,
             amount: 40n,
-            claimedRatio: 65_535,
-            deadline: BigInt(nowSec + 600),
+            isSource: false,
             fullHash: pullFullHash,
             partialRoot: pullFullHash,
           },
@@ -384,8 +383,8 @@ describe('Dispute entitlement: TS mirror == Depository finalization', () => {
 
     const args = buildDisputeArgumentsFromState(account);
     const { disputeStartMs, timeout, finalize } = await startAccountDispute(stand, pair, account, args);
-    const pullDeadline = BigInt(nowSec + 600);
-    const finalizeAt = (timeout > pullDeadline ? timeout : pullDeadline) + 1n;
+    const pullWindowEnd = BigInt(disputeStartMs) / 1_000n + 259_200n;
+    const finalizeAt = (timeout > pullWindowEnd ? timeout : pullWindowEnd) + 1n;
     await networkHelpers.time.increaseTo(Number(finalizeAt));
 
     const finalizeReceipt = await finalize();
