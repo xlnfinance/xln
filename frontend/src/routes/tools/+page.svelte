@@ -15,7 +15,7 @@
       ['/market-cap', 'Market cap', 'Explore the network valuation model.'],
     ] },
     { id: 'testing', title: 'Testing & review', links: [
-      ['/qa', 'QA recordings', 'Review swap timelines, failures and local test videos.'],
+      ['/qa', 'Tests', 'Watch what every wallet test does, step by step.'],
       ['/qa/quorum', 'Review history', 'Read the decisions behind code reviews.'],
       ['/releases', 'Releases', 'Browse changes by version.'],
     ] },

@@ -107,7 +107,6 @@ const rows: LinkRow[] = [
   { label: 'suggested runtimes', url: `${api}/api/runtime-import?access=admin` },
   { label: 'health admin', url: `${web}/health` },
   { label: 'qa cockpit', url: `${web}/qa` },
-  { label: 'runs history', url: `${web}/runs` },
   { label: 'custody dashboard', url: custody },
   { label: 'api health', url: `${api}/api/health` },
   { label: 'custody daemon health', url: `${custodyDaemon}/api/health` },

@@ -42,7 +42,6 @@ import {
   type PreparedParallelSameLoad,
 } from './worker-same-lanes';
 import { assertRealisticExchangeDistribution } from './worker-same-plan';
-import { publishHltDashboardPerfFromWorkDir, publishHltDashboardReport } from '../../../../qa/hlt/hlt-dashboard';
 import {
   connectRuntime,
   disconnectRuntimeControl,
@@ -874,7 +873,6 @@ export const runMixedProductionLoad = async (args: WorkerArgs): Promise<void> =>
     }) : null;
     if (paymentReport !== null) {
       persistReport(join(args.workDir, 'hlt-payment-load-report.json'), paymentReport, decodeLoadPaymentReport);
-      publishHltDashboardReport('payment', paymentReport);
     }
 
     const swapReport = mixedTpsAuthority ? decodeLoadSustainedReport({
@@ -919,8 +917,6 @@ export const runMixedProductionLoad = async (args: WorkerArgs): Promise<void> =>
     }) : null;
     if (swapReport !== null) {
       persistReport(join(args.workDir, 'production-swap-load-report.json'), swapReport);
-      publishHltDashboardReport('swap', swapReport);
-      publishHltDashboardPerfFromWorkDir(args.workDir);
     }
     const functionalEvidence = {
       engine: 'ts',

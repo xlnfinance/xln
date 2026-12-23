@@ -56,7 +56,7 @@ const EXTERNAL_RUNTIME_CONSUMERS: Readonly<Record<string, readonly ExternalRunti
     consumer: 'frontend/src/lib/view/core/TimeMachine.svelte',
     specifier: '@xln/core/config/constants',
   }, {
-    consumer: 'frontend/src/routes/qa/+page.svelte',
+    consumer: 'frontend/src/lib/components/Health/BootstrapLive.svelte',
     specifier: '@xln/core/config/constants',
   }],
   'core/node/network/relay/market/wire.ts': [{
@@ -67,21 +67,13 @@ const EXTERNAL_RUNTIME_CONSUMERS: Readonly<Record<string, readonly ExternalRunti
     consumer: 'frontend/src/routes/market-cap/+page.svelte',
     specifier: '@xln/core/node/network/relay/market/cap/market-cap-wire',
   }],
-  'core/qa/report-types.ts': [{
-    consumer: 'core/qa/types.ts',
-    specifier: './report-types',
-    downstream: {
-      consumer: 'frontend/src/lib/qa/types.ts',
-      specifier: '@xln/core/qa/types',
-    },
+  'core/qa/flow/evidence.ts': [{
+    consumer: 'frontend/src/routes/qa/+page.svelte',
+    specifier: '@xln/core/qa/flow/evidence',
   }],
   'core/qa/severity.ts': [{
     consumer: 'frontend/src/routes/health/+page.svelte',
     specifier: '@xln/core/qa/severity',
-  }],
-  'core/qa/types.ts': [{
-    consumer: 'frontend/src/lib/qa/types.ts',
-    specifier: '@xln/core/qa/types',
   }],
 };
 

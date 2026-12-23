@@ -181,15 +181,6 @@ export const summarizeRuntimePerfProfiles = (profiles: readonly ParsedProfile[])
   return { parsedProfiles: profiles.length, rows: rowsFrom(metrics) };
 };
 
-export const summarizeRuntimePerfLines = (lines: readonly string[]): RuntimePerfSummary => {
-  const profiles: ParsedProfile[] = [];
-  for (const line of lines) {
-    const profile = parseProfileLine(line);
-    if (profile) profiles.push(profile);
-  }
-  return summarizeRuntimePerfProfiles(profiles);
-};
-
 const main = async (): Promise<void> => {
   const args = process.argv.slice(2);
   const logPath = args.find(arg => !arg.startsWith('--'));
