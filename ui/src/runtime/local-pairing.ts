@@ -1,0 +1,88 @@
+import { parseRemoteRuntimeImportSourcePayload } from '@xln/frontend/lib/utils/onboarding/remoteRuntimeImport';
+import { isUnknownRecord } from '@xln/frontend/lib/utils/boundary';
+import { normalizeWsConnectUrl } from '@xln/frontend/lib/utils/runtime/wsUrl';
+
+const PAIR_PARAM = 'xlnPair';
+const LAUNCH_PARAMS = [PAIR_PARAM, 'xlnOnboarding', 'xlnEntity'];
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+const launchFragment = (url: URL): URLSearchParams => new URLSearchParams(url.hash.slice(1));
+
+export function isLocalWalletOrigin(url: URL): boolean {
+  return url.protocol === 'http:' && LOOPBACK_HOSTS.has(url.hostname) && url.pathname === '/ui/';
+}
+
+export async function hasLocalPairingDaemon(url: URL): Promise<boolean> {
+  if (!isLocalWalletOrigin(url)) return false;
+  try {
+    const response = await fetch(new URL('/api/local-pairing/status', url.origin), {
+      cache: 'no-store', credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(2_000),
+    });
+    if (!response.ok) return false;
+    const status: unknown = await response.json();
+    return isUnknownRecord(status) && status['ok'] === true && status['enabled'] === true &&
+      typeof status['instanceId'] === 'string' && /^[0-9a-f]{32}$/.test(status['instanceId']);
+  } catch {
+    // Development servers can lack the launcher API or serve the SPA for this path.
+    return false;
+  }
+}
+
+export function hasLocalPairingLink(url: URL): boolean {
+  const fragment = launchFragment(url);
+  return LAUNCH_PARAMS.some(key => fragment.has(key) || url.searchParams.has(key));
+}
+
+export function stripLocalPairingLink(url: URL): URL {
+  const clean = new URL(url);
+  const fragment = launchFragment(url);
+  if (LAUNCH_PARAMS.some(key => fragment.has(key))) {
+    for (const key of LAUNCH_PARAMS) fragment.delete(key);
+    clean.hash = fragment.toString();
+  }
+  for (const key of LAUNCH_PARAMS) clean.searchParams.delete(key);
+  return clean;
+}
+
+export function readLocalPairingToken(url: URL): string {
+  if (!isLocalWalletOrigin(url)) {
+    throw new Error('Open the wallet from the local xlnfinance launcher to pair it.');
+  }
+  const fragment = launchFragment(url);
+  const token = fragment.get(PAIR_PARAM);
+  if (url.search || [...fragment.keys()].length !== 1 || !token || !/^[A-Za-z0-9_-]{43}$/.test(token)) {
+    throw new Error('This pairing link is invalid. Open the wallet again with xlnfinance.');
+  }
+  return token;
+}
+
+export function readLocalPairingManifest(url: URL, payload: unknown): { wsUrl: string; token: string } {
+  const expected = new URL('/rpc', url.origin);
+  expected.protocol = 'ws:';
+  const entries = parseRemoteRuntimeImportSourcePayload(payload);
+  const [entry] = entries;
+  if (entries.length !== 1 || !entry || entry.wsUrl !== normalizeWsConnectUrl(expected.href)) {
+    throw new Error('The pairing response does not name this local node.');
+  }
+  // Use the page's exact origin for the socket and the adapter's related HTTP requests.
+  return { wsUrl: expected.href, token: entry.token };
+}
+
+export async function consumeLocalPairingLink(url: URL): Promise<{ wsUrl: string; token: string }> {
+  const pairingToken = readLocalPairingToken(url);
+  const response = await fetch(new URL('/api/local-pairing/consume', url.origin), {
+    method: 'POST',
+    cache: 'no-store',
+    credentials: 'same-origin',
+    redirect: 'error',
+    signal: AbortSignal.timeout(5_000),
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ pairingToken }),
+  });
+  if (!response.ok) {
+    throw new Error(response.status === 401
+      ? 'This pairing link has expired or already been used. Open the wallet again with xlnfinance.'
+      : `The local node could not pair the wallet (HTTP ${response.status}). Open it again with xlnfinance.`);
+  }
+  return readLocalPairingManifest(url, await response.json());
+}

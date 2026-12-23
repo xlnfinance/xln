@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 
 import { randomBytes } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
@@ -20,6 +20,7 @@ import { openSystemBrowser, spawnDaemon, stopDaemonProcess } from '../lib/proces
 import {
   DEV_PATHS,
   PORT,
+  PACKAGE_ROOT,
   TESTNET_PATHS,
   pathsForMode,
   readDaemonMetadata,
@@ -29,7 +30,8 @@ import {
 import packageJson from '../package.json' with { type: 'json' };
 
 const VERSION = String(packageJson.version);
-const WALLET = `http://localhost:${PORT}/app`;
+const WALLET = `http://localhost:${PORT}/ui/`;
+const SETUP = `http://localhost:${PORT}/app`;
 const PORT_IN_USE = `PORT_${PORT}_IS_NOT_XLNFINANCE`;
 
 const ALL_PATHS = [TESTNET_PATHS, DEV_PATHS];
@@ -42,6 +44,7 @@ const requireDistributionAssets = (paths) => {
   if (!existsSync(paths.launcherClient)) {
     throw new Error(`XLNFINANCE_LAUNCHER_CLIENT_BUNDLE_MISSING:${paths.launcherClient}`);
   }
+  if (!existsSync(join(paths.ui, 'index.html'))) throw new Error(`XLN_UI_BUNDLE_MISSING:${paths.ui}`);
   if (!existsSync(`${paths.app}/app.html`)) throw new Error(`XLN_APP_BUNDLE_MISSING:${paths.app}/app.html`);
 };
 
@@ -101,7 +104,7 @@ const browserUrl = (pairingToken, onboardingStage, entityId = '') => {
   const params = new URLSearchParams({ xlnPair: pairingToken });
   if (onboardingStage) params.set('xlnOnboarding', onboardingStage);
   if (entityId) params.set('xlnEntity', entityId);
-  return `${WALLET}#${params.toString()}`;
+  return `${onboardingStage ? SETUP : WALLET}#${params.toString()}`;
 };
 
 const withLocalAdapter = async (paths, action) => {
@@ -182,7 +185,7 @@ const openWallet = async ({ deriveCli = false, mode = 'testnet' } = {}) => {
     : existsSync(paths.brainvaultOwner) ? '' : 'create';
   const url = browserUrl(pairingToken, onboardingStage, derived?.entityId || '');
   openSystemBrowser(url);
-  console.log(`xln ${mode} is running at ${WALLET}`);
+  console.log(`xln ${mode} is running at ${onboardingStage ? SETUP : WALLET}`);
 };
 
 const showStatus = async () => {
@@ -240,7 +243,7 @@ const main = async () => {
   const argv = process.argv.slice(2);
   const rawCommand = argv.find((argument) => !argument.startsWith('-')) || 'start';
   if (rawCommand === 'hub') return hub(argv.toSpliced(argv.indexOf('hub'), 1));
-  if (rawCommand !== 'start' && runWorkspaceScript(rawCommand, argv.slice(argv.indexOf(rawCommand) + 1))) return;
+  if (!packageJson.xlnDesktop && rawCommand !== 'start' && runWorkspaceScript(rawCommand, argv.slice(argv.indexOf(rawCommand) + 1))) return;
   const deriveCli = argv.includes('--derive-cli');
   const devMode = rawCommand === 'dev' || argv.includes('--dev');
   const showVersion = argv.includes('--version') || argv.includes('-v');
@@ -253,11 +256,19 @@ const main = async () => {
     console.log('  daemon           Run the node in the background without opening a browser.');
     console.log('  hub plan         See how to run and register a hub on this node.');
     console.log('  dev              Start the self-contained local development network.');
-    console.log('  <bun script>     In an xln checkout, map exactly to bun run <script>.');
+    if (packageJson.xlnDesktop) console.log('  app              Open the installed Xln Wallet app.');
+    else console.log('  <bun script>     In an xln checkout, map exactly to bun run <script>.');
     console.log('  --derive-cli  Derive the default 1,000-shard BrainVault owner in this terminal before opening the UI.');
     return;
   }
   if (showVersion || command === 'version') return console.log(VERSION);
+  if (command === 'app' && packageJson.xlnDesktop) {
+    const executable = process.platform === 'darwin' ? 'MacOS/XLN'
+      : process.platform === 'win32' ? 'Xln Wallet.exe' : 'xln-wallet';
+    const child = spawn(join(PACKAGE_ROOT, '../../..', executable), [], { detached: true, stdio: 'ignore' });
+    child.unref();
+    return;
+  }
   if (command === 'status') return showStatus();
   if (command === 'stop') return stopDaemon();
   if (command === 'logs') return showLogs();

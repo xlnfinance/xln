@@ -139,6 +139,13 @@ describe('runtime-owned swap command plan', () => {
     ]);
   });
 
+  test('same-j plans do not need hub signer metadata while cross-j requires it', () => {
+    const base = baseInput();
+    const { hubSignerId: _hubSignerId, ...source } = base.source;
+    expect(planSwapCommand({ ...base, mode: 'same', source })).toEqual(planSwapCommand({ ...base, mode: 'same' }));
+    expectSwapFailure(() => planSwapCommand({ ...base, mode: 'cross', source }), 'reject', 'SWAP_COMMAND_SOURCE_PARTY_INVALID');
+  });
+
   test('opens a missing cross-j target account with exact credit and returns canonical M1', () => {
     const plan = planSwapCommand({
       ...baseInput(),

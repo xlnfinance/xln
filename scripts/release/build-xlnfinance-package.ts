@@ -17,6 +17,8 @@ import { spawnSync } from 'node:child_process';
 
 import { RemoteRuntimeAdapter } from '../../core/node/api/runtime-adapter/remote';
 import { BRAINVAULT_V1_SPEC_ID } from '../../brainvault/src/core/primitives/spec';
+import { buildHostedWallet } from '../native/build-platforms';
+import { runtimeDigest } from '../../ui/tools/offline-copy';
 
 const ROOT = resolve(import.meta.dir, '../..');
 const PACKAGE_DIR = join(ROOT, 'packages/npm/xlnfinance');
@@ -24,6 +26,7 @@ const DIST_DIR = join(PACKAGE_DIR, 'dist');
 const APP_DIR = join(PACKAGE_DIR, 'app');
 const CONFIG_DIR = join(PACKAGE_DIR, 'config');
 const FRONTEND_BUILD = join(ROOT, 'frontend/build');
+const UI_DIR = join(DIST_DIR, 'ui');
 const skipBuild = process.argv.includes('--skip-build');
 const shouldPack = process.argv.includes('--pack');
 const localSmoke = process.argv.includes('--local-smoke');
@@ -91,6 +94,7 @@ const buildPackage = (): void => {
     run('bun', ['run', 'compile'], join(ROOT, 'jurisdictions'));
     run('bun', ['run', 'build'], join(ROOT, 'frontend'));
   }
+  const hostedWallet = buildHostedWallet(skipBuild);
   rmSync(DIST_DIR, { recursive: true, force: true });
   rmSync(APP_DIR, { recursive: true, force: true });
   rmSync(CONFIG_DIR, { recursive: true, force: true });
@@ -145,6 +149,7 @@ const buildPackage = (): void => {
     recursive: true,
     filter: includeLauncherAppAsset,
   });
+  cpSync(hostedWallet, UI_DIR, { recursive: true, filter: source => basename(source) !== '.DS_Store' });
   cpSync(join(ROOT, 'jurisdictions/jurisdictions.json'), join(CONFIG_DIR, 'jurisdictions.json'));
 
   const files = [...walkFiles(DIST_DIR), ...walkFiles(APP_DIR), ...walkFiles(CONFIG_DIR)];
@@ -220,6 +225,29 @@ const awaitHeight = async (adapter: RemoteRuntimeAdapter, minimum: number): Prom
   throw new Error(`XLNFINANCE_PACKAGE_SMOKE_HEIGHT_TIMEOUT:${minimum}`);
 };
 
+// Compare the installed daemon's responses to the staged files, including the lazy runtime bundles.
+const smokePackedWallets = async (): Promise<void> => {
+  const check = async (url: string, file: string) => {
+    const response = await fetch(`http://127.0.0.1:8080${url}`, { redirect: 'error', signal: AbortSignal.timeout(10_000) });
+    if (!response.ok || !Buffer.from(await response.arrayBuffer()).equals(readFileSync(file))) {
+      throw new Error(`XLNFINANCE_PACKAGE_SMOKE_ASSET_MISMATCH:${url}`);
+    }
+  };
+  await check('/app', join(APP_DIR, 'app.html'));
+  const digest = runtimeDigest(APP_DIR);
+  for (const shell of ['ui', 'ui2']) {
+    const dir = shell === 'ui' ? UI_DIR : join(UI_DIR, 'ui2');
+    const index = join(dir, 'index.html');
+    await check(`/${shell}/`, index);
+    const html = readFileSync(index, 'utf8');
+    const assets = html.matchAll(/(?:src|href)="\/(ui2?)\/(assets\/[^"]+)"/g);
+    for (const [, base, file] of assets) await check(`/${base}/${file}`, join(dir, file!));
+    for (const bundle of ['runtime', 'account-worker']) {
+      await check(`/${shell}/assets/${bundle}-${digest}.js`, join(APP_DIR, `${bundle}.js`));
+    }
+  }
+};
+
 const smokePackedPackage = async (version: string): Promise<void> => {
   const archive = join(PACKAGE_DIR, `xlnfinance-${version}.tgz`);
   const workspace = mkdtempSync(join(tmpdir(), 'xlnfinance-package-smoke-'));
@@ -263,6 +291,7 @@ const smokePackedPackage = async (version: string): Promise<void> => {
     executable = join(project, 'node_modules', '.bin', 'xlnfinance');
     command([executable, ...daemon]);
     command([executable, 'status']);
+    await smokePackedWallets();
     const firstAdapter = await pairPackedRuntime(state);
     const brainVault = await firstAdapter.deriveBrainVault({
       specId: BRAINVAULT_V1_SPEC_ID,

@@ -103,22 +103,28 @@ export type SwapPlanRequest = {
 };
 
 /**
- * One canonical planner for both modes, the runtime's planSwapCommand. The plan
- * carries the exact RuntimeInput (same network) or the cross-network intent plus
- * an optional target setup input. Mirrors the SvelteKit SwapPanel submission.
+ * Cross-J signs both hub identities into the intent. Ask the active Runtime for its verified peer route
+ * when the aggregate entity view only provides the hub's public profile.
  */
-/**
- * The hub's signer for a swap command. A hub hosted in this runtime shows its signer in the entity summary;
- * a remote hub does not (gossip carries no signer), so fall back to the runtime's proposer resolution, which
- * knows the hub runtime's signer from its verified profile route, the same way the SvelteKit swap panel does.
- */
-function hubSignerIdFor(xln: Awaited<ReturnType<typeof getXLN>>, hubEntityId: string, summary: RuntimeAdapterEntitySummary | undefined): string {
+async function hubSignerIdFor(
+	xln: Awaited<ReturnType<typeof getXLN>>,
+	hubEntityId: string,
+	summary: RuntimeAdapterEntitySummary | undefined,
+): Promise<string> {
 	const fromSummary = normalizeId(summary?.signerId || '');
 	if (fromSummary) return fromSummary;
+	const entityId = normalizeId(hubEntityId);
 	const env = getEmbeddedEnv();
-	if (!env) return '';
+	if (!env) {
+		const adapter = requireAdapter();
+		if (adapter.mode !== 'remote' || adapter.authLevel !== 'admin') return '';
+		const replicas = await adapter.read<RuntimeAdapterEntitySummary[]>('entities', { entityId });
+		if (requireAdapter() !== adapter) throw new Error('Wallet changed. Reopen the swap form.');
+		const hub = replicas.find(entry => normalizeId(entry.entityId) === entityId && entry.isHub === true);
+		return normalizeId(hub?.signerId);
+	}
 	try {
-		return normalizeId(xln.resolveEntityProposerId(env, normalizeId(hubEntityId), 'swap-plan') || '');
+		return normalizeId(xln.resolveEntityProposerId(env, entityId, 'swap-plan'));
 	} catch {
 		return '';
 	}
@@ -129,6 +135,11 @@ const requireHub = (party: SwapParty, summaries: readonly RuntimeAdapterEntitySu
 		throw new Error(`SWAP_${label}_PARTY_ROLE_UNAVAILABLE:${normalizeId(party.entityId)}:${normalizeId(party.hubEntityId)}`);
 };
 
+/**
+ * One canonical planner for both modes, the runtime's planSwapCommand. The plan
+ * carries the exact RuntimeInput (same network) or the cross-network intent plus
+ * an optional target setup input. Mirrors the SvelteKit SwapPanel submission.
+ */
 export async function planSwap(request: SwapPlanRequest): Promise<SwapCommandPlan> {
 	const xln = await getXLN();
 	const summaries = request.frame.entities;
@@ -137,20 +148,15 @@ export async function planSwap(request: SwapPlanRequest): Promise<SwapCommandPla
 	if (logicalTimestamp <= 0 || logicalHeight <= 0) throw new Error('Swap runtime clock is unavailable');
 
 	requireHub(request.source, summaries, 'SOURCE');
-	const sourceHub = summaries.find(summary => normalizeId(summary.entityId) === normalizeId(request.source.hubEntityId));
-	const sourceHubSignerId = hubSignerIdFor(xln, request.source.hubEntityId, sourceHub);
-	if (!sourceHubSignerId) throw new Error(`SWAP_HUB_SIGNER_UNAVAILABLE:${request.source.hubEntityId}`);
-
 	const net =
 		request.mode === 'same'
 			? xln.deriveSwapNetAuthorization(request.expectedWantAmount, hubTakerFeeBps(request.source.hubEntityId, summaries))
 			: { maxFee: 0n, minNetReceive: request.expectedWantAmount };
 
-	const source: SwapCommandPlanInput['source'] = {
+	let source: SwapCommandPlanInput['source'] = {
 		entityId: request.source.entityId,
 		signerId: request.source.signerId,
 		hubEntityId: request.source.hubEntityId,
-		hubSignerId: sourceHubSignerId,
 		jurisdiction: request.source.jurisdiction,
 		account: request.source.account,
 	};
@@ -158,10 +164,16 @@ export async function planSwap(request: SwapPlanRequest): Promise<SwapCommandPla
 	let target: SwapCommandPlanInput['target'] | undefined;
 	if (request.mode === 'cross') {
 		if (!request.target) throw new Error('Select the account on the other network.');
-		const targetHub = summaries.find(summary => normalizeId(summary.entityId) === normalizeId(request.target?.hubEntityId));
-		const targetHubSignerId = hubSignerIdFor(xln, request.target.hubEntityId, targetHub);
-		if (!targetHubSignerId) throw new Error(`SWAP_HUB_SIGNER_UNAVAILABLE:${request.target.hubEntityId}`);
 		requireHub(request.target, summaries, 'TARGET');
+		const sourceHub = summaries.find(summary => normalizeId(summary.entityId) === normalizeId(request.source.hubEntityId));
+		const targetHub = summaries.find(summary => normalizeId(summary.entityId) === normalizeId(request.target?.hubEntityId));
+		const [sourceHubSignerId, targetHubSignerId] = await Promise.all([
+			hubSignerIdFor(xln, request.source.hubEntityId, sourceHub),
+			hubSignerIdFor(xln, request.target.hubEntityId, targetHub),
+		]);
+		if (!sourceHubSignerId) throw new Error(`SWAP_HUB_SIGNER_UNAVAILABLE:${request.source.hubEntityId}`);
+		if (!targetHubSignerId) throw new Error(`SWAP_HUB_SIGNER_UNAVAILABLE:${request.target.hubEntityId}`);
+		source = { ...source, hubSignerId: sourceHubSignerId };
 		target = {
 			entityId: request.target.entityId,
 			signerId: request.target.signerId,
@@ -194,10 +206,10 @@ export async function planSwap(request: SwapPlanRequest): Promise<SwapCommandPla
 const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
 /** Opening the target Account is a bilateral proposal; the readiness check is side-effect free, so retrying is safe. */
-async function submitCrossIntent(route: CrossJurisdictionSwapRoute, waitForTargetReady: boolean): Promise<void> {
-	const adapter = requireAdapter();
+async function submitCrossIntent(adapter: RuntimeAdapter, route: CrossJurisdictionSwapRoute, waitForTargetReady: boolean): Promise<void> {
 	const deadline = Date.now() + 20_000;
 	for (;;) {
+		if (requireAdapter() !== adapter) throw new Error('RUNTIME_SESSION_CHANGED');
 		try {
 			await adapter.submitCrossJurisdictionIntent(route);
 			return;
@@ -217,20 +229,29 @@ export async function submitSwapPlan(plan: SwapCommandPlan): Promise<void> {
 			await sendRuntimeInput(plan.runtimeInput);
 			return;
 		}
+		const adapter = requireAdapter();
+		const route = plan.crossJurisdictionIntent;
 		if (plan.targetSetupInput) {
 			mark('targetSetup');
 			const env = getEmbeddedEnv();
-			if (!env) throw new Error('SWAP_TARGET_SETUP_REQUIRES_EMBEDDED_RUNTIME');
-			const xln = await getXLN();
-			const targets = plan.targetSetupInput.entityInputs.flatMap(input =>
-				(input.entityTxs ?? []).flatMap(tx => (tx.type === 'openAccount' ? [tx.data.targetEntityId] : [])),
-			);
-			await prepareAccountRoutes(xln, env, targets);
-			if (getEmbeddedEnv() !== env) throw new Error('Wallet changed. Reopen the swap form.');
-			await sendRuntimeInput(plan.targetSetupInput);
+			if (env) {
+				const targets = plan.targetSetupInput.entityInputs.flatMap(input =>
+					(input.entityTxs ?? []).flatMap(tx => (tx.type === 'openAccount' ? [tx.data.targetEntityId] : [])),
+				);
+				await prepareAccountRoutes(await getXLN(), env, targets);
+				if (getEmbeddedEnv() !== env) throw new Error('RUNTIME_SESSION_CHANGED');
+			} else {
+				// The daemon owns the outbox. Recheck the live, verified destination
+				// before allowing the setup command to change receive capacity.
+				const signer = await hubSignerIdFor(await getXLN(), route.target.entityId, undefined);
+				if (!signer || signer !== normalizeId(route.targetHubSignerId)) {
+					throw new Error('The destination hub changed. Reopen the swap form.');
+				}
+			}
+			await sendRuntimeInput(plan.targetSetupInput, { expectedAdapter: adapter });
 		}
 		mark('submitCrossIntent');
-		await submitCrossIntent(plan.crossJurisdictionIntent, plan.targetSetupInput !== null);
+		await submitCrossIntent(adapter, route, plan.targetSetupInput !== null);
 	});
 }
 

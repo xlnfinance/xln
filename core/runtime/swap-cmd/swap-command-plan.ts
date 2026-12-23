@@ -29,7 +29,7 @@ type SwapCommandParty = Readonly<{
   entityId: string;
   signerId: string;
   hubEntityId: string;
-  hubSignerId: string;
+  hubSignerId?: string;
   jurisdiction: string;
   account: AccountCapacitySource | null;
 }>;
@@ -88,7 +88,11 @@ const requirePositiveInteger = (value: number, code: string): number => {
   return value;
 };
 
-const requireParty = (party: SwapCommandParty, label: 'SOURCE' | 'TARGET'): SwapCommandParty => {
+const requireParty = (
+  party: SwapCommandParty,
+  label: 'SOURCE' | 'TARGET',
+  requireHubSigner: boolean,
+): Required<SwapCommandParty> => {
   const normalized = {
     ...party,
     entityId: normalizeEntityRef(party.entityId),
@@ -101,7 +105,7 @@ const requireParty = (party: SwapCommandParty, label: 'SOURCE' | 'TARGET'): Swap
     !normalized.entityId ||
     !normalized.signerId ||
     !normalized.hubEntityId ||
-    !normalized.hubSignerId ||
+    (requireHubSigner && !normalized.hubSignerId) ||
     !normalized.jurisdiction ||
     normalized.entityId === normalized.hubEntityId
   ) {
@@ -206,8 +210,8 @@ const runtimeInputFor = (
 
 const buildCrossIntent = (
   input: SwapCommandPlanInput,
-  source: SwapCommandParty,
-  target: SwapCommandParty,
+  source: Required<SwapCommandParty>,
+  target: Required<SwapCommandParty>,
   offerId: string,
   preparedOrder: SwapCommandPreparedOrder,
 ): CrossJurisdictionSwapRoute => {
@@ -314,7 +318,7 @@ const buildSameJurisdictionPlan = (
 };
 
 export const planSwapCommand = (input: SwapCommandPlanInput): SwapCommandPlan => {
-  const source = requireParty(input.source, 'SOURCE');
+  const source = requireParty(input.source, 'SOURCE', input.mode === 'cross');
   const preparedOrder = prepareOrder(input);
   if (!source.account) throw rejectFailure('SWAP_COMMAND_SOURCE_ACCOUNT_MISSING');
   const sourceOutCapacity = requireSourceCapacity(
@@ -340,7 +344,7 @@ export const planSwapCommand = (input: SwapCommandPlanInput): SwapCommandPlan =>
     return buildSameJurisdictionPlan(input, source, offerId, preparedOrder, sourceOutCapacity);
   }
 
-  const target = input.target ? requireParty(input.target, 'TARGET') : null;
+  const target = input.target ? requireParty(input.target, 'TARGET', true) : null;
   if (!target) throw rejectFailure('SWAP_COMMAND_TARGET_REQUIRED');
   if (input.maxFee !== 0n || input.minNetReceive !== preparedOrder.effectiveWant) {
     throw rejectFailure('SWAP_COMMAND_CROSS_J_NET_AUTHORIZATION_INVALID');

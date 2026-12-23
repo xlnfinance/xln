@@ -60,6 +60,7 @@ import { readCommittedCrossOrder } from './read/cross-order';
 
 import { calculateSolvency } from '../../../runtime/swap-cmd/solvency';
 import { acquireRuntimeCommittedRead, withRuntimeCommittedRead } from '../../../runtime/frame/lifecycle/writer-lock';
+import { resolveEntityDefaultProposerId } from '../../../runtime/delivery/entity-output-signer';
 import { ensureGossipProfiles } from '../../../runtime/composition';
 
 /**
@@ -602,7 +603,19 @@ const resolveRuntimeAdapterReadFromCommittedState = async <T = unknown>(
   }
 
   if (parts.length === 1 && parts[0] === 'entities') {
-    return await listEntitySummaries(ctx, query) as T;
+    const summaries = await listEntitySummaries(ctx, query);
+    const entityId = query?.entityId?.trim().toLowerCase();
+    if (!ctx.includeVerifiedHubSigner || !entityId || readAtHeight(query) !== null) return summaries as T;
+    const route = ctx.env.infrastructure?.verifiedProfileRoutes?.get(entityId);
+    const profile = ctx.env.gossip.getProfile(entityId);
+    // The role and signer must describe the same verified profile version.
+    if (!route?.runtimeSignerId || route.lastUpdated !== profile?.lastUpdated) return summaries as T;
+    return summaries.map(summary => {
+      if (summary.entityId !== entityId || !summary.isHub || summary.signerId || summary.runtimeId !== route.runtimeId) {
+        return summary;
+      }
+      return { ...summary, signerId: resolveEntityDefaultProposerId(ctx.env, entityId, 'adapter.entities') };
+    }) as T;
   }
 
   if (parts.length === 1 && parts[0] === 'view-frame') {

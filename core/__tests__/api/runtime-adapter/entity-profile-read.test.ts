@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { resolveRuntimeAdapterRead } from '../../../node/api/runtime-adapter/resolve';
 import type { RuntimeAdapterEntitySummary } from '../../../node/api/runtime-adapter/types';
 import { createEmptyEnv } from '../../../runtime';
+import { buildCryptographicProfileFixture, deriveSingleSignerFixtureEntityId } from '../../helpers/cryptographic-profile';
 import { createEntityProposalFixture } from '../../helpers/entity-proposal-fixture';
 
 test('explicit peer lookup rejects malformed and unavailable profiles without inventing a role', async () => {
@@ -30,4 +31,36 @@ test('committed local role does not require a network profile; historical lookup
     atHeight: 1,
   });
   expect(historical).toEqual(current);
+});
+
+test('an explicit admin lookup publishes only the requested hub signer from a matching verified route', async () => {
+  const env = createEmptyEnv('verified hub lookup');
+  const buildHub = (signingSeed: string) => buildCryptographicProfileFixture({
+    signingSeed, entityId: deriveSingleSignerFixtureEntityId(signingSeed), name: signingSeed, isHub: true, lastUpdated: 2,
+  });
+  const hub = buildHub('requested hub');
+  const otherHub = buildHub('other hub');
+  env.gossip.announce(hub);
+  env.gossip.announce(otherHub);
+  const query = { entityId: hub.entityId };
+  const admin = { env, includeVerifiedHubSigner: true };
+  const read = (context: typeof admin, requested?: typeof query) =>
+    resolveRuntimeAdapterRead<RuntimeAdapterEntitySummary[]>(context, 'entities', requested);
+  const projectedSigners = (summaries: RuntimeAdapterEntitySummary[]) => summaries.flatMap(summary =>
+    summary.signerId ? [{ entityId: summary.entityId, signerId: summary.signerId }] : [],
+  );
+  expect(projectedSigners(await read(admin, query))).toEqual([]);
+
+  const routes = new Map([hub, otherHub].map(profile => [profile.entityId, {
+    runtimeId: profile.runtimeId, runtimeSignerId: profile.runtimeId, runtimeEncPubKey: profile.runtimeEncPubKey,
+    lastUpdated: profile.lastUpdated,
+  }]));
+  env.infrastructure = { ...env.infrastructure, verifiedProfileRoutes: routes };
+  expect(projectedSigners(await read({ env, includeVerifiedHubSigner: false }, query))).toEqual([]);
+  expect(projectedSigners(await read(admin))).toEqual([]);
+  expect(projectedSigners(await read(admin, query))).toEqual([{ entityId: hub.entityId, signerId: hub.runtimeId }]);
+
+  const binding = routes.get(hub.entityId)!;
+  routes.set(hub.entityId, { ...binding, lastUpdated: binding.lastUpdated - 1 });
+  expect(projectedSigners(await read(admin, query))).toEqual([]);
 });

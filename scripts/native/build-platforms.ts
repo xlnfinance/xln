@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildIosRuntime } from './build-ios-runtime';
+import { copyDesktopDaemon } from './desktop-daemon';
 import { runtimeDigest } from '../../ui/tools/offline-copy';
 
 type Platform = 'ios' | 'android' | 'desktop' | 'extension';
@@ -51,7 +52,7 @@ function printHelp(): void {
 	console.log(`XLN native build pipeline
 
 Usage:
-  bun scripts/native/build-platforms.ts [mobile|ios|android|desktop|extension|all] [--open] [--smoke] [--no-build] [--local-app | --package]
+  bun scripts/native/build-platforms.ts [mobile|ios|android|desktop|extension|all] [--open] [--smoke] [--no-build] [--local-app | --portable | --package]
 
 Targets:
   mobile     Build/sync iOS + Android from frontend/build
@@ -66,6 +67,7 @@ Flags:
   --open         Open the native IDE/shell after sync
   --smoke        Launch desktop shell once and exit
   --local-app    Build a locally signed macOS testnet app only, without distribution credentials
+  --portable     Build an unsigned Windows ZIP or Linux tar.gz on the target host (test funds only)
   --package      Produce signed release packages; missing signing/notarization fails closed
 
 Examples:
@@ -183,7 +185,7 @@ export function expandTargets(input: string[]): Platform[] {
 
 export function parseNativeBuildOptions(argv: string[]): NativeBuildOptions {
 	const flags = new Set(argv.filter(arg => arg.startsWith('--')));
-	const allowedFlags = new Set(['--help', '-h', '--no-build', '--open', '--smoke', '--package', '--local-app']);
+	const allowedFlags = new Set(['--help', '-h', '--no-build', '--open', '--smoke', '--package', '--local-app', '--portable']);
 	for (const flag of flags) {
 		if (!allowedFlags.has(flag)) throw new Error(`Unknown native flag: ${flag}`);
 	}
@@ -191,6 +193,14 @@ export function parseNativeBuildOptions(argv: string[]): NativeBuildOptions {
 	const targets = expandTargets(tokens);
 	if (flags.has('--local-app') && (targets.length !== 1 || targets[0] !== 'desktop' || flags.has('--package'))) {
 		throw new Error('--local-app requires desktop alone and cannot be combined with --package');
+	}
+	if (flags.has('--portable')) {
+		if (targets.length !== 1 || targets[0] !== 'desktop' || flags.has('--package') || flags.has('--local-app')) {
+			throw new Error('--portable requires desktop alone and excludes --local-app and --package');
+		}
+		if (process.platform !== 'win32' && process.platform !== 'linux') {
+			throw new Error('--portable requires a Windows or Linux host');
+		}
 	}
 	return { flags, targets };
 }
@@ -565,6 +575,74 @@ function updateDesktopInfoPlist(appPath: string, name: string, local: boolean): 
 	writeFileSync(plistPath, plist);
 }
 
+function copyDesktopResources(resourcesApp: string, local: boolean): void {
+	rmSync(resourcesApp, { recursive: true, force: true });
+	mkdirSync(resourcesApp, { recursive: true });
+	writeFileSync(path.join(resourcesApp, 'package.json'), JSON.stringify({
+		name: 'xln-wallet-desktop',
+		productName: APP_NAME,
+		xlnTestnet: local,
+		version: packageJsonVersion(),
+		main: 'native/desktop/main.cjs',
+		private: true,
+	}, null, 2));
+	cpSync(path.join(NATIVE_DIR, 'desktop'), path.join(resourcesApp, 'native/desktop'), { recursive: true });
+	cpSync(BUILD_DIR, path.join(resourcesApp, 'frontend/build'), {
+		recursive: true,
+		filter: source => !source.includes(`${path.sep}.DS_Store`),
+	});
+	cpSync(UI_DIST, path.join(resourcesApp, 'ui/dist'), { recursive: true });
+	if (local) copyDesktopDaemon(resourcesApp);
+}
+
+// Host builds only. These archives never receive a signed distribution receipt.
+function packagePortableDesktop(flags: Set<string>): NativeArtifact[] {
+	const windows = process.platform === 'win32';
+	const electron = path.join(ROOT, 'node_modules', 'electron');
+	const dist = path.join(electron, 'dist');
+	const binary = windows ? 'electron.exe' : 'electron';
+	if (!existsSync(path.join(dist, binary))) run('bun', [path.join(electron, 'install.js')], ROOT);
+	const target = `${process.platform}-${process.arch}`;
+	const output = path.join(DIST_DIR, 'desktop', target);
+	const app = path.join(output, APP_NAME);
+	const executable = windows ? `${APP_NAME}.exe` : 'xln-wallet';
+	rmSync(app, { recursive: true, force: true });
+	mkdirSync(output, { recursive: true });
+	cpSync(dist, app, { recursive: true });
+	renameSync(path.join(app, binary), path.join(app, executable));
+	rmSync(path.join(app, 'resources', 'default_app.asar'), { force: true });
+	copyDesktopResources(path.join(app, 'resources', 'app'), true);
+
+	const extension = windows ? 'zip' : 'tar.gz';
+	const archive = path.join(DIST_DIR, 'desktop', `xln-wallet-${packageJsonVersion()}-${target}.${extension}`);
+	// Use Windows' bundled bsdtar for ZIP, even when Git's GNU tar is on PATH.
+	const tar = windows ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
+	rmSync(archive, { force: true });
+	run(tar, [...(windows ? ['-a', '-cf'] : ['-czf']), path.relative(output, archive), APP_NAME], output);
+	if (flags.has('--smoke')) {
+		const temp = mkdtempSync(path.join(tmpdir(), 'xln-portable-'));
+		try {
+			run(tar, ['-xf', archive, '-C', temp], output);
+			const smoke = runCapture(path.join(temp, APP_NAME, executable), [`--user-data-dir=${path.join(temp, 'profile')}`], temp, {
+				...process.env, XLN_ELECTRON_SMOKE: '1',
+			});
+			if (smoke.error) throw smoke.error;
+			if (smoke.status !== 0 || !smoke.output.includes('XLN_ELECTRON_SMOKE_READY')) {
+				throw new Error(`PORTABLE_DESKTOP_SMOKE_FAILED:${smoke.output}`);
+			}
+		} finally {
+			rmSync(temp, { recursive: true, force: true });
+		}
+	} else if (flags.has('--open')) {
+		run(path.join(app, executable), [], app);
+	}
+	console.log(`Unsigned desktop archive for test funds only: ${archive}`);
+	return [
+		{ target: 'desktop', kind: 'portable-app', status: 'built', path: app },
+		{ target: 'desktop', kind: 'portable-archive', status: 'built', path: archive },
+	];
+}
+
 function packageDesktopApp(local: boolean): NativeArtifact[] {
 	if (process.platform !== 'darwin') {
 		throw new Error(`MACOS_RELEASE_REQUIRES_DARWIN:current=${process.platform}`);
@@ -592,22 +670,7 @@ function packageDesktopApp(local: boolean): NativeArtifact[] {
 	rmSync(appPath, { recursive: true, force: true });
 	mkdirSync(outputDir, { recursive: true });
 	run('ditto', [electronApp, appPath], ROOT);
-	rmSync(resourcesApp, { recursive: true, force: true });
-	mkdirSync(resourcesApp, { recursive: true });
-	writeFileSync(path.join(resourcesApp, 'package.json'), JSON.stringify({
-		name: 'xln-wallet-desktop',
-		productName: name,
-		xlnTestnet: local,
-		version: packageJsonVersion(),
-		main: 'native/desktop/main.cjs',
-		private: true,
-	}, null, 2));
-	cpSync(path.join(NATIVE_DIR, 'desktop'), path.join(resourcesApp, 'native/desktop'), { recursive: true });
-	cpSync(BUILD_DIR, path.join(resourcesApp, 'frontend/build'), {
-		recursive: true,
-		filter: source => !source.includes(`${path.sep}.DS_Store`),
-	});
-	cpSync(UI_DIST, path.join(resourcesApp, 'ui/dist'), { recursive: true });
+	copyDesktopResources(resourcesApp, local);
 	const binaries = path.join(appPath, 'Contents/MacOS');
 	renameSync(path.join(binaries, 'Electron'), path.join(binaries, DESKTOP_EXECUTABLE));
 	buildMacIcons(path.join(resourcesApp, 'native/dist'), path.dirname(resourcesApp));
@@ -706,16 +769,22 @@ export function assertDesktopWallets(uiDir: string, frontend: string): void {
 	}
 }
 
-function prepareDesktop(flags: Set<string>): NativeArtifact[] {
-	const main = path.join(NATIVE_DIR, 'desktop/main.cjs');
-	if (!existsSync(main)) throw new Error(`Missing ${main}`);
-	if (!flags.has('--no-build')) {
+export function buildHostedWallet(reuse: boolean): string {
+	if (!reuse) {
 		run('bun', ['run', 'build:hosted'], path.join(ROOT, 'ui'), {
 			...process.env, NODE_ENV: 'production', XLN_UI_STACK_ORIGIN: '', XLN_UI_DIAGNOSTICS: '0',
 			XLN_UI_BUILD_DIR: UI_DIST, XLN_UI_RUNTIME_BUNDLE_DIR: BUILD_DIR,
 		});
 	}
 	assertDesktopWallets(UI_DIST, BUILD_DIR);
+	return UI_DIST;
+}
+
+function prepareDesktop(flags: Set<string>): NativeArtifact[] {
+	const main = path.join(NATIVE_DIR, 'desktop/main.cjs');
+	if (!existsSync(main)) throw new Error(`Missing ${main}`);
+	buildHostedWallet(flags.has('--no-build'));
+	if (flags.has('--portable')) return packagePortableDesktop(flags);
 	const artifacts: NativeArtifact[] = [];
 	const local = flags.has('--local-app');
 	const packageArtifacts = local || flags.has('--package') ? packageDesktopApp(local) : [];

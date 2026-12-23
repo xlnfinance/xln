@@ -15,7 +15,7 @@ import type { TestnetRestart } from '../runtime/retired-testnet-reset';
 import { DiscoveryError } from '../components/gate/DiscoveryError';
 import { PasswordEntry } from '../components/PasswordEntry';
 import { hasPasswordVault, savePasswordVault } from '../../../frontend/src/lib/security/passwordVault';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../components/Icons';
 import { GateWelcome } from '../components/GateWelcome';
 import { RestoreChoice } from '../components/RestoreChoice';
@@ -42,15 +42,38 @@ import {
 } from '../runtime/brainvault';
 import { walletErrorParts } from '@xln/frontend/lib/utils/ui/walletError';
 import { isValidMnemonic, runtimeIdForSeed } from '../runtime/keys';
-import { connectRemote, requireAdapter } from '../runtime/adapter';
+import { connectRemote, disconnectAdapter, getAdapter, requireAdapter } from '../runtime/adapter';
+import { consumeLocalPairingLink, hasLocalPairingDaemon, hasLocalPairingLink, isLocalWalletOrigin, stripLocalPairingLink } from '../runtime/local-pairing';
 import type { RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
 
-type GateMode = 'landing' | 'create' | 'import' | 'remote' | 'remote-import';
+type GateMode = 'landing' | 'create' | 'import' | 'remote' | 'remote-import' | 'checking-local' | 'paired';
+
+function openRemoteEntity(endpoint: string, entity: RuntimeAdapterEntitySummary): void {
+  const app = useApp.getState();
+  const vaultId = `remote:${endpoint}:${entity.entityId}`;
+  if (!app.vaults.some(entry => entry.id === vaultId)) {
+    app.addVault({
+      id: vaultId,
+      name: entity.label || 'Remote runtime',
+      kind: 'remote',
+      createdAt: Date.now(),
+      remote: { wsUrl: endpoint },
+    });
+  }
+  app.setActiveVault(vaultId);
+  app.setActiveEntityId(entity.entityId);
+}
 
 export function Gate() {
   const navigate = useNavigate();
   const location = useLocation();
-  const [mode, setMode] = useState<GateMode>('landing');
+  const [mode, setMode] = useState<GateMode>(() => {
+    const url = new URL(window.location.href);
+    if (hasLocalPairingLink(url)) return 'paired';
+    return isLocalWalletOrigin(url) ? 'checking-local' : 'landing';
+  });
+  const isPairing = mode === 'paired';
+  const isCheckingLocal = mode === 'checking-local';
   const [passwordEntry, setPasswordEntry] = useState<{
     id: string;
     name: string;
@@ -72,6 +95,7 @@ export function Gate() {
     return result;
   };
   useEffect(() => {
+    if (isPairing || isCheckingLocal) return;
     let alive = true;
     setStack(undefined);
     setFailure(null);
@@ -91,7 +115,7 @@ export function Gate() {
     return () => {
       alive = false;
     };
-  }, [retry]);
+  }, [isPairing, isCheckingLocal, retry]);
 
   const switchMode = (next: GateMode): void => {
     setError(null);
@@ -111,7 +135,10 @@ export function Gate() {
     if (restore || !vaults.some(vault => vault.id === vaultId)) throw new Error(reason ?? NO_STACK);
     return { stack: null, runtimeId: vaultId };
   };
-  const [busyStep, setBusyStep] = useState<string | null>(null);
+  const [busyStep, setBusyStep] = useState<string | null>(() => {
+    if (isPairing) return 'Pairing with the local node';
+    return isCheckingLocal ? 'Checking for the local node' : null;
+  });
   const [progress, setProgress] = useState<BrainvaultProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const toast = useApp(s => s.toast);
@@ -132,12 +159,52 @@ export function Gate() {
   const [authKey, setAuthKey] = useState('');
   const [importSource, setImportSource] = useState('');
   const [remoteEntities, setRemoteEntities] = useState<RuntimeAdapterEntitySummary[] | null>(null);
+  const pairedAdapter = useRef<Awaited<ReturnType<typeof connectRemote>> | null>(null);
+  const locationProcessed = useRef(false);
   const deriveAbort = useRef<AbortController | null>(null);
   const bootAbort = useRef<AbortController | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (locationProcessed.current) return;
+    locationProcessed.current = true;
     const url = new URL(window.location.href);
-    try {
+    const clean = stripRemoteRuntimeLink(stripLocalPairingLink(url));
+    if (clean.href !== url.href) window.history.replaceState(window.history.state, '', clean);
+    if (hasLocalPairingLink(url)) {
+      void run(async () => {
+        try {
+          const entry = await consumeLocalPairingLink(url);
+          const adapter = await connectRemote(entry.wsUrl, entry.token);
+          pairedAdapter.current = adapter;
+          if (adapter.authLevel !== 'admin') throw new Error('The local node did not authorize this wallet.');
+          const summaries = await adapter.read<RuntimeAdapterEntitySummary[]>('entities');
+          const owned = summaries.filter(entity => entity.signerId && entity.runtimeId?.toLowerCase() === adapter.runtimeId);
+          const [first] = owned;
+          if (!first) throw new Error('The local node has no wallet to open. Complete its setup with xlnfinance.');
+          setWsUrl(entry.wsUrl);
+          if (owned.length === 1) openRemoteEntity(entry.wsUrl, first);
+          else setRemoteEntities(owned);
+        } catch (error) {
+          if (pairedAdapter.current && pairedAdapter.current === getAdapter()) disconnectAdapter();
+          pairedAdapter.current = null;
+          throw error;
+        } finally {
+          setBusyStep(null);
+        }
+      });
+      return;
+    }
+    void run(async () => {
+      if (isCheckingLocal) {
+        const hasDaemon = await hasLocalPairingDaemon(url);
+        setBusyStep(null);
+        if (hasDaemon) {
+          setMode('paired');
+          setError('Open the wallet again with xlnfinance to connect to this node.');
+          return;
+        }
+        setMode('landing');
+      }
       const source = parseRemoteRuntimeImportLink(url);
       const request = parseRemoteRuntimeLink(url);
       if (source) {
@@ -149,12 +216,7 @@ export function Gate() {
         setAuthKey(request.authKey);
         setMode('remote');
       }
-    } catch (error) {
-      setError(error instanceof Error ? error.message : String(error));
-    } finally {
-      const clean = stripRemoteRuntimeLink(url);
-      if (clean.href !== url.href) window.history.replaceState(window.history.state, '', clean);
-    }
+    });
   }, []);
 
   const run = async (work: () => Promise<void>): Promise<void> => {
@@ -346,19 +408,7 @@ export function Gate() {
         return;
       }
       if (!chosen) throw new Error('That entity is no longer served by this runtime.');
-      const app = useApp.getState();
-      app.setActiveEntityId(chosen.entityId);
-      const vaultId = `remote:${wsUrl.trim()}:${chosen.entityId}`;
-      if (!app.vaults.some(entry => entry.id === vaultId)) {
-        app.addVault({
-          id: vaultId,
-          name: chosen.label || 'Remote runtime',
-          kind: 'remote',
-          createdAt: Date.now(),
-          remote: { wsUrl: wsUrl.trim() },
-        });
-      }
-      app.setActiveVault(vaultId);
+      openRemoteEntity(wsUrl.trim(), chosen);
       setRemoteEntities(null);
       setBusyStep(null);
     });
@@ -525,7 +575,7 @@ export function Gate() {
               <span style={progress ? { width: Math.round((progress.completed / Math.max(1, progress.total)) * 100) + '%' } : undefined} />
             </div>
             {leftMs && leftMs > 0 ? <p className="faint">About {formatWait(leftMs)} left</p> : null}
-            <button
+            {!isPairing && !isCheckingLocal && <button
               type="button"
               className="gate-link"
               onClick={() => {
@@ -539,7 +589,7 @@ export function Gate() {
               }}
             >
               Cancel
-            </button>
+            </button>}
           </div>
         </div>
       </div>
@@ -561,7 +611,7 @@ export function Gate() {
             </button>
           </div>
         )}
-        {discoveryError ? (
+        {!isPairing && (discoveryError ? (
           <div data-testid="gate-stack" data-state="error">
             <DiscoveryError
               error={discoveryError}
@@ -584,7 +634,7 @@ export function Gate() {
                 ? `${stack.jurisdiction.name} · Connected`
                 : 'No xln network at this address. Open the wallet from a running stack.'}
           </p>
-        )}
+        ))}
 
         {error && error !== discoveryError ? (
           <div className="gate-error" role="alert">
@@ -643,7 +693,7 @@ export function Gate() {
           </form>
         )}
 
-        {mode === 'remote' && remoteEntities && (
+        {(mode === 'remote' || isPairing) && remoteEntities && (
           <div className="gate-cards fade-in">
             <p className="muted">That runtime serves more than one entity. Pick the one to open.</p>
             {remoteEntities.map(entry => (
@@ -651,7 +701,19 @@ export function Gate() {
                 key={entry.entityId}
                 type="button"
                 className="gate-card"
-                onClick={() => connectRemoteRuntime(entry.entityId)}
+                onClick={() => {
+                  if (!isPairing) {
+                    connectRemoteRuntime(entry.entityId);
+                    return;
+                  }
+                  const adapter = pairedAdapter.current;
+                  if (adapter && adapter === getAdapter() && adapter.status === 'connected' && adapter.authLevel === 'admin') {
+                    openRemoteEntity(wsUrl, entry);
+                    return;
+                  }
+                  setRemoteEntities(null);
+                  setError('The local node disconnected. Open the wallet again with xlnfinance.');
+                }}
               >
                 <span className="gate-card-icon">
                   <Icon name="bank" size={18} />
@@ -663,10 +725,28 @@ export function Gate() {
                 <Icon name="chevronRight" size={16} />
               </button>
             ))}
-            <button type="button" className="btn quiet" onClick={() => setRemoteEntities(null)}>
+            {!isPairing && <button type="button" className="btn quiet" onClick={() => setRemoteEntities(null)}>
+              Back
+            </button>}
+          </div>
+        )}
+
+        {isPairing && (
+          (remoteEntities || !isLocalWalletOrigin(new URL(window.location.href))) && (
+            <button type="button" className="btn quiet" onClick={() => {
+              if (pairedAdapter.current && pairedAdapter.current === getAdapter()) disconnectAdapter();
+              pairedAdapter.current = null;
+              setRemoteEntities(null);
+              if (isLocalWalletOrigin(new URL(window.location.href))) {
+                setError('Open the wallet again with xlnfinance to connect to this node.');
+              } else {
+                autoResumedRef.current = true;
+                switchMode('landing');
+              }
+            }}>
               Back
             </button>
-          </div>
+          )
         )}
 
         {mode === 'remote' && !remoteEntities && (
