@@ -1,35 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readHubNodeSource, readMarketMakerNodeSource } from '../../helpers/source/node-source';
 
 const repoRoot = process.cwd();
 const readPlatformDeploy = (): string => readFileSync(join(repoRoot, 'scripts/deployment/deploy-platform.sh'), 'utf8');
-
-const readMarketMakerNodeModule = (file: string): string =>
-  readFileSync(join(repoRoot, 'core/node/orchestrator', file), 'utf8');
-
-const readMarketMakerNodeSource = (): string =>
-  [
-    'mm-node.ts',
-    'market-maker/node/mm-node-core.ts',
-    'market-maker/node/mm-node-health.ts',
-    'market-maker/node/mm-node-run.ts',
-  ]
-    .map(readMarketMakerNodeModule)
-    .join('\n');
-
-// hub-node.ts goes last so declaration-order slices keep ending inside it.
-const readHubNodeSource = (): string =>
-  [
-    'hub/node/token-catalog.ts',
-    'hub/node/hub-jurisdiction-binding.ts',
-    'hub/node/hub-mesh-plan.ts',
-    'hub/node/hub-reserves.ts',
-    'hub/node/hub-http.ts',
-    'hub-node.ts',
-  ]
-    .map(file => readFileSync(join(repoRoot, 'core/node/orchestrator', file), 'utf8'))
-    .join('\n');
 
 const readRpcAdapterSource = (): string =>
   [

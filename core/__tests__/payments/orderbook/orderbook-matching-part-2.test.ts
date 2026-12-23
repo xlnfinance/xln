@@ -1,13 +1,11 @@
 import { catalogAnchoredConfig, catalogTokenRegistry } from '../../helpers/j-replica';
 import { describe, expect, test } from 'bun:test';
 
-
 import { createBook, applyCommand, getBookOrder } from '../../../books/swap/core';
 import { commitBookOverlay } from '../../../books/swap/book-overlay';
 
 import {
   getStaticSwapTokenDimensions,
-  getSwapExactQuoteLotMultipleAtPriceForDimensions,
   ORDERBOOK_PRICE_SCALE,
   quoteAmountAtPrice,
   SWAP_LOT_SCALE,
@@ -22,14 +20,13 @@ import type { AccountReplica, SwapOffer } from '../../../types/account';
 
 import { createDefaultDelta } from '../../../account/state/delta';
 import { swapResolveTx } from '../../helpers/consensus/swap-resolve';
-
-const TESTNET_STACK = `stack:31337:0x${'11'.repeat(20)}`;
-
-const TRON_STACK = `stack:31338:0x${'22'.repeat(20)}`;
-
-const CROSS_WETH_USDC_PAIR = `cross:${TESTNET_STACK}:2/${TRON_STACK}:1`;
-
-const CROSS_USDC_USDC_PAIR = `cross:${TESTNET_STACK}:1/${TRON_STACK}:1`;
+import {
+  CROSS_WETH_USDC_PAIR,
+  TESTNET_STACK,
+  TRON_STACK,
+  exactWethBaseAmount,
+  orderKey,
+} from './orderbook-matching-fixture';
 
 const ALICE_ACCOUNT = `0x${'a1'.repeat(32)}`;
 const CROSSED_ACCOUNT = `0x${'a2'.repeat(32)}`;
@@ -46,12 +43,6 @@ const HUB_ENTITY = `0x${'ac'.repeat(32)}`;
 const MAKER_ENTITY = `0x${'ad'.repeat(32)}`;
 const TAKER_ENTITY = `0x${'ae'.repeat(32)}`;
 const CROSSED_ENTITY = `0x${'af'.repeat(32)}`;
-const orderKey = (entityId: string, offerId: string): string => `${entityId}:${offerId}`;
-const exactWethBaseAmount = (priceTicks: bigint, minimumLots: bigint): bigint => {
-  const multiple = getSwapExactQuoteLotMultipleAtPriceForDimensions(18, 6, priceTicks);
-  return ((minimumLots + multiple - 1n) / multiple) * multiple * SWAP_LOT_SCALE;
-};
-
 const withStaticDimensions = <T extends { giveTokenId: number; wantTokenId: number }>(offer: T) => ({
   ...getStaticSwapTokenDimensions(offer.giveTokenId, offer.wantTokenId),
   ...offer,

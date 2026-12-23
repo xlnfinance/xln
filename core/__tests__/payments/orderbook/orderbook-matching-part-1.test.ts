@@ -1,12 +1,10 @@
 import { catalogAnchoredConfig, catalogTokenRegistry } from '../../helpers/j-replica';
 import { describe, expect, test } from 'bun:test';
 
-
 import { createBook, applyCommand, getBookOrder } from '../../../books/swap/core';
 
 import {
   getStaticSwapTokenDimensions,
-  getSwapExactQuoteLotMultipleAtPriceForDimensions,
   getSwapPairDimensions,
   ORDERBOOK_PRICE_SCALE,
   SWAP_LOT_SCALE,
@@ -14,83 +12,35 @@ import {
 
 import { processOrderbookSwaps } from '../../../entity/tx/handlers/account/index';
 
-import { handleSwapResolve } from '../../../account/tx/handlers/swap/resolve/index';
-
-import {
-  markWorkingOrderbookOffer,
-  type NormalizedOrderbookOffer,
-} from '../../../books/swap/swap-execution';
-
 import type { AccountReplica, AccountTx, SwapOffer } from '../../../types/account';
 
 import { createDefaultDelta } from '../../../account/state/delta';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
-import {
-  accountTransitionView,
-  beginAccountTransition,
-  discardAccountTransition,
-  publishAccountTransition,
-} from '../../../account/state/candidate-overlay';
 import type { EntityState } from '../../../entity/types';
 import { initCrontab } from '../../../entity/scheduler';
-
-const TESTNET_STACK = `stack:31337:0x${'11'.repeat(20)}`;
-
-const TRON_STACK = `stack:31338:0x${'22'.repeat(20)}`;
-
-const CROSS_WETH_USDC_PAIR = `cross:${TESTNET_STACK}:2/${TRON_STACK}:1`;
-
-const CROSS_USDC_USDC_PAIR = `cross:${TESTNET_STACK}:1/${TRON_STACK}:1`;
-
-const fixtureEntityId = (byte: string): string => `0x${byte.repeat(32)}`;
-const HUB_ENTITY = fixtureEntityId('01');
-const ALICE = fixtureEntityId('02');
-const MAKER_ACCOUNT = fixtureEntityId('03');
-const MAKER_ACCOUNT_ONE = fixtureEntityId('04');
-const MAKER_ACCOUNT_TWO = fixtureEntityId('05');
-const ALICE_MAKER_ACCOUNT = fixtureEntityId('06');
-const ALICE_TAKER_ACCOUNT = fixtureEntityId('07');
-const ASK_MAKER_ACCOUNT = fixtureEntityId('08');
-const BID_MAKER_ACCOUNT = fixtureEntityId('09');
-const BOB_MAKER_ACCOUNT = fixtureEntityId('0a');
-const FAR_MAKER_ACCOUNT = fixtureEntityId('0b');
-const NEAR_MAKER_ACCOUNT = fixtureEntityId('0c');
-const NEW_TAKER_ACCOUNT = fixtureEntityId('0d');
-const TAKER_ACCOUNT = fixtureEntityId('0e');
-const MAKER_ENTITY = fixtureEntityId('0f');
-const TAKER_ENTITY = fixtureEntityId('10');
-const FIXTURE_PEER = fixtureEntityId('11');
-const MAKER_ONE = fixtureEntityId('12');
-const MAKER_TWO = fixtureEntityId('13');
-const BOB = fixtureEntityId('14');
-const orderKey = (entityId: string, offerId: string): string => `${entityId}:${offerId}`;
-const exactWethBaseAmount = (priceTicks: bigint, minimumLots: bigint): bigint => {
-  const multiple = getSwapExactQuoteLotMultipleAtPriceForDimensions(18, 6, priceTicks);
-  return ((minimumLots + multiple - 1n) / multiple) * multiple * SWAP_LOT_SCALE;
-};
-
-const withZeroFeeTestAuthorization = <T extends { wantAmount: bigint }>(
-  offer: T,
-): T & {
-  maxFee: bigint;
-  minNetReceive: bigint;
-} => ({
-  maxFee: 0n,
-  minNetReceive: offer.wantAmount,
-  ...getStaticSwapTokenDimensions(Number(Reflect.get(offer, 'giveTokenId')), Number(Reflect.get(offer, 'wantTokenId'))),
-  ...offer,
-});
-
-const processCommittedOrderbookSwaps = (
-  state: Parameters<typeof processOrderbookSwaps>[0],
-  offers: NormalizedOrderbookOffer[],
-  options?: Omit<Parameters<typeof processOrderbookSwaps>[2], 'tokenRegistry'>,
-) =>
-  processOrderbookSwaps(
-    state,
-    offers.map(offer => markWorkingOrderbookOffer(withZeroFeeTestAuthorization(offer))),
-    { tokenRegistry: catalogTokenRegistry, ...options },
-  );
+import {
+  ALICE,
+  ALICE_MAKER_ACCOUNT,
+  ALICE_TAKER_ACCOUNT,
+  ASK_MAKER_ACCOUNT,
+  BID_MAKER_ACCOUNT,
+  BOB,
+  BOB_MAKER_ACCOUNT,
+  FIXTURE_PEER,
+  HUB_ENTITY,
+  MAKER_ACCOUNT,
+  MAKER_ACCOUNT_ONE,
+  MAKER_ACCOUNT_TWO,
+  MAKER_ENTITY,
+  MAKER_ONE,
+  MAKER_TWO,
+  TAKER_ACCOUNT,
+  TAKER_ENTITY,
+  applyFixtureSwapResolve,
+  orderKey,
+  processCommittedOrderbookSwaps,
+  withZeroFeeTestAuthorization,
+} from './orderbook-matching-fixture';
 
 // Matching requires committed offers, give-token holds and bilateral credit capacity.
 function makeAccountMachine(input: SwapOffer | readonly SwapOffer[]): AccountReplica {
@@ -165,26 +115,6 @@ function makeAccountMachine(input: SwapOffer | readonly SwapOffer[]): AccountRep
 }
 
 /** Exercise swap settlement through the same explicit Account overlay as production. */
-const applyFixtureSwapResolve = async (
-  account: AccountReplica,
-  tx: Extract<AccountTx, { type: 'swap_resolve' }>,
-  byLeft: boolean,
-) => {
-  const owner = beginAccountTransition(account);
-  try {
-    const result = await handleSwapResolve(accountTransitionView(owner), tx, byLeft, 1);
-    if (!result.ok) {
-      discardAccountTransition(owner);
-      return result;
-    }
-    publishAccountTransition(account, owner);
-    return result;
-  } catch (error) {
-    if (owner.lifecycle.status === 'active') discardAccountTransition(owner);
-    throw error;
-  }
-};
-
 /**
  * Builds a real Account replica when a projection test only needs admitted offer IDs.
  * Keeping the fixture structurally valid prevents projection tests from teaching readers
@@ -1101,7 +1031,6 @@ describe('orderbook matching execution mapping', () => {
     expect(makerResolve!.tx.data.giveAmount).toBe(lot);
     expect(makerResolve!.tx.data.wantAmount).toBe((1000n * lot) / 10_000n);
   });
-
 
   test('accepts resting offers with priceTicks above qty-lot limits', () => {
     const lot = SWAP_LOT_SCALE;
