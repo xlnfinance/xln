@@ -152,8 +152,8 @@ pub(super) fn read_token_catalog(
         }
         let external = ethabi::ethereum_types::U256::from_big_endian(&row[32..64]);
         let (symbol, name, decimals) = if kind == 0 {
-            let symbol = read_token_string(rpc, &address, "symbol")?;
-            let name = read_token_string(rpc, &address, "name")?;
+            let symbol = read_token_string(rpc, &address, "symbol", format!("TKN-{id}"))?;
+            let name = read_token_string(rpc, &address, "name", format!("Token #{id}"))?;
             let value = call_token(
                 rpc,
                 &address,
@@ -176,23 +176,34 @@ pub(super) fn read_token_catalog(
     Ok(catalog)
 }
 
+/// A display string of a token, or the placeholder when its contract has none to give: no contract may stop the watcher.
+/// A failure of the node is no answer of the contract. A placeholder committed for it would contradict the real string
+/// for good. TS `readOptionalDisplayMetadata`.
 fn read_token_string(
     rpc: &impl JsonRpc,
     address: &[u8; 20],
     method: &str,
+    placeholder: String,
 ) -> Result<String, JWatcherError> {
-    let value = call_token(rpc, address, ethabi::short_signature(method, &[]).to_vec())?;
+    let value = match call_token(rpc, address, ethabi::short_signature(method, &[]).to_vec()) {
+        Err(JWatcherError::RpcResponse(error)) if is_execution_failure(&error) => Value::Null,
+        value => value?,
+    };
     let text = value
         .as_str()
-        .and_then(|v| v.strip_prefix("0x"))
-        .ok_or(JWatcherError::Hex("tokenMetadata"))?;
-    let bytes = hex::decode(text).map_err(|_| JWatcherError::Hex("tokenMetadata"))?;
-    let tokens = ethabi::decode(&[ethabi::ParamType::String], &bytes)
-        .map_err(|_| JWatcherError::EventAbi("tokenMetadata"))?;
-    match tokens.first() {
-        Some(ethabi::Token::String(text)) if !text.trim().is_empty() => Ok(text.trim().to_owned()),
-        _ => Err(JWatcherError::EventAbi("tokenMetadata")),
-    }
+        .and_then(|value| hex::decode(value.strip_prefix("0x")?).ok())
+        .and_then(|bytes| ethabi::decode(&[ethabi::ParamType::String], &bytes).ok())
+        .and_then(|tokens| tokens.into_iter().next()?.into_string())
+        .map(|text| text.trim().to_owned())
+        .filter(|text| !text.is_empty());
+    Ok(text.unwrap_or(placeholder))
+}
+
+fn is_execution_failure(error: &str) -> bool {
+    let error = error.to_ascii_lowercase();
+    ["revert", "out of gas", "opcode", "invalid jump", "stack"]
+        .iter()
+        .any(|reason| error.contains(reason))
 }
 
 fn non_fungible_metadata(
@@ -256,6 +267,49 @@ mod catalog_tests {
                 validate_catalog_refresh(Some(&prior), &changed),
                 Err(JWatcherError::EventAbi("tokenRegistryConflict"))
             ));
+        }
+    }
+
+    struct Token(Result<Value, JWatcherError>);
+
+    impl JsonRpc for Token {
+        fn call(&self, _: &str, _: Value) -> Result<Value, JWatcherError> {
+            match &self.0 {
+                Ok(value) => Ok(value.clone()),
+                Err(JWatcherError::RpcResponse(reason)) => {
+                    Err(JWatcherError::RpcResponse(reason.clone()))
+                }
+                Err(error) => Err(JWatcherError::Rpc(error.to_string())),
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_contract_of_a_token_can_leave_it_without_a_name() {
+        let read = |answer| {
+            read_token_string(&Token(answer), &[7; 20], "symbol", "TKN-3".into())
+                .map_err(|error| error.is_transient())
+        };
+        let word = |text: &str| {
+            let bytes = ethabi::encode(&[ethabi::Token::String(text.into())]);
+            Ok(json!(format!("0x{}", hex::encode(bytes))))
+        };
+        assert_eq!(read(word(" USDC ")), Ok("USDC".into()));
+        // A bytes32 symbol, no code, an empty text and a revert are answers of the contract.
+        for answer in [
+            Ok(json!(format!("0x{}", "4d".repeat(32)))),
+            Ok(json!("0x")),
+            word("  "),
+            Err(JWatcherError::RpcResponse("execution reverted".into())),
+        ] {
+            assert_eq!(read(answer), Ok("TKN-3".into()));
+        }
+        // A quota or a lost connection says nothing about the token and is read again.
+        for error in [
+            JWatcherError::RpcResponse("daily request count exceeded".into()),
+            JWatcherError::Rpc("connection reset".into()),
+        ] {
+            assert_eq!(read(Err(error)), Err(true));
         }
     }
 
