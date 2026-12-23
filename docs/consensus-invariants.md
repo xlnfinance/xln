@@ -56,6 +56,20 @@ For each admitted token row, total net position is $\Delta = \text{ondelta} + \t
 - A registry slot `(ladderHash, deadline)` keeps the highest ratio proven by its deadline. Runtime merges a foreign registration into its route by maximum: it can raise the recorded ratio, never lower it, and never halt the Runtime.
 - Carrying the Source witness to Target is not a transition: no Entity frame, batch or WAL record depends on it. Any valid witness is carried, regardless of whether its ratio runs ahead of the last informational fill message; when **both** the Source reveal ($\le D_{\text{source}}$) and a Target port by anyone ($\le D_{\text{target}}$) confirm on-chain in time, both Jurisdictions settle identical ratio $\rho$.
 
+### The atomic pair
+
+Off chain the two legs of a swap commit together or not at all. [CrossJ.lean](../proofs/lean/CrossJ.lean) proves for one order that this protects an honest user against any hub (`user_safe`) and an honest hub against any user (`hub_safe`), given that a transaction lands within 24 hours and that an honest party answers a dispute with its newest signed state. Each rule below is needed: the theorem in the last column is a run that loses the whole amount without it.
+
+| Rule | Code | Test | Without it |
+|---|---|---|---|
+| The user signs both legs or neither, at the opening and at the close | `applyAtomicEntityInputPair`, Rust `cross_j_pairs.rs` | `cross-jurisdiction-swap-part-1`, `cross-j-overlapping-openings` | `sequential_legs_loses` |
+| The hub discloses a witness only after both answers to the opening | `queueBookAdmissionOnCommittedPull` | `audit-failfast-regressions-part-1` | `eager_reveal_loses` |
+| The hub discloses one ratio per ladder | `clear.ts`, `materializeCrossJurisdictionClear` | `hash-ladder-single-shot` | `two_witnesses_loses` |
+| The hub's claim starts a full day before the Source deadline | `crossJSourceClaimAt` | `a silent user is taken to the chain` | `late_claim_loses` |
+| Target closes a full day after Source | `crossJDeadlines` | `cross-j-absolute-deadline` | `short_gap_loses` |
+
+Anyone may publish a witness: a lower ratio changes nothing (`lower_reveal_is_harmless`), and one witness never yields a higher one (`one_witness_never_rises`).
+
 ---
 
 ## 6. Board-activation frame isolation

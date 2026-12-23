@@ -1,5 +1,7 @@
 //! A cross-market swap commits on two Accounts of two Entities. One leg alone would move money on
 //! one jurisdiction only, so a leg reaches Account consensus next to its sibling or not at all.
+//! Do not split the pair into two messages: `sequential_legs_loses` in proofs/lean/CrossJ.lean is
+//! the run in which the user then loses the whole amount.
 //! Parity target: `core/runtime/frame/cross-j/atomic-admission.ts`.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};

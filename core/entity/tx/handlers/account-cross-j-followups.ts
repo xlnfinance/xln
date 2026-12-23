@@ -311,7 +311,9 @@ const queueBookAdmissionOnCommittedPull = (
   transitionCrossJurisdictionRouteStatus(route, 'resting', committedAt);
   storeCrossJurisdictionRoute(newState, route);
 
-  // The source Hub's committed frame already proves that both proposals and both ACKs were admitted.
+  // The source Hub's committed frame already proves that both proposals and both ACKs were admitted. The book waits for
+  // it, because a fill ends in a disclosed witness, and one disclosed before the Source answer pays the user on Target
+  // with no Source lock behind it (`eager_reveal_loses` in proofs/lean/CrossJ.lean).
   if (role.leg === 'source' && role.localIsHub) {
     admitCommittedSourcePullToBook(env, newState, route, outputs, swapOffersCreated, storageChanges);
   }
