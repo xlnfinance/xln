@@ -2,9 +2,8 @@ import { hubDirectoryLabel } from '@xln/frontend/lib/utils/onboarding/hub-direct
 import { Icon } from './Icons';
 import { ShellSwitcher } from './ShellSwitcher';
 import { useApp, type VaultMeta } from '../runtime/store';
-import { hashToAvatar } from '@xln/core/presentation/identity-display';
 import { isInactiveTabStandby } from '../../../frontend/src/lib/utils/control/activeTabLock';
-import { opensWithoutPassword, type StackHub } from '../runtime/hosted';
+import type { StackHub } from '../runtime/hosted';
 
 type Props = {
   onMode: (mode: 'create' | 'import' | 'remote') => void;
@@ -25,109 +24,55 @@ export function GateWelcome({ onMode, onUnlock, onLearn, testNetwork, testHubs, 
   const selected = vaults.find(vault => vault.id === activeId);
   const chosenHub = testHubs.find(hub => hub.entityId === testHubId);
   const others = vaults.filter(vault => vault.id !== selected?.id);
-  const selectedIsTest = selected?.kind === 'test';
   return (
     <div className="gate-cards gate-welcome fade-in">
       {selected && isInactiveTabStandby() ? (
         <p className="note" role="status" data-testid="gate-taken-over">
-          Signed out because this wallet was opened in another tab. Press Continue to use it here.
+          Opened in another tab. Select your wallet to use it here.
         </p>
       ) : null}
       {selected && (
-        <section className="gate-resume">
-          <div className="gate-resume-head">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
-              <img
-                src={hashToAvatar(selected.id, 40)}
-                alt=""
-                width={40}
-                height={40}
-                style={{ borderRadius: 10, flexShrink: 0 }}
-              />
-              <div className="gate-resume-meta">
-                <p className="caps muted">{opensWithoutPassword(selected) ? 'Demo · opens without a password' : 'Saved wallet'}</p>
-                <h2>{selected.name}</h2>
-                <p className="muted mono" title={selected.id}>
-                  Wallet · {selected.id.slice(-8)}
-                </p>
-              </div>
-            </div>
-            {selectedIsTest && (
-              <button
-                type="button"
-                className="btn quiet"
-                onClick={() => void removeVault(selected.id)}
-                data-testid="gate-discard-test"
-              >
-                Discard
-              </button>
-            )}
-          </div>
-          <div className="gate-resume-actions">
-            <button type="button" className="btn primary" onClick={() => onUnlock(selected)}>
-              Continue <Icon name="arrow" size={16} />
-            </button>
-          </div>
-        </section>
-      )}
-      {/* Owner decision: keep the password-free test wallet first on testnets until mainnet launches. */}
-      {testNetwork && (
-        <section className="gate-start">
-          <button
-            type="button"
-            className={`btn ${selected ? 'ghost' : 'primary'}`}
-            onClick={onLearn}
-            data-testid="gate-learn"
-            aria-describedby="demo-description"
-          >
-            Open test wallet
-            <Icon name="arrow" size={16} />
-          </button>
-          <small className="muted" id="demo-description">Password-free demo. Test funds only.</small>
-        </section>
-      )}
-      <div className="gate-entry-actions">
-        <button type="button" className="gate-entry-action" onClick={() => onMode('create')}>
-          <span className="gate-entry-icon">
-            <Icon name="plus" size={17} />
+        <button type="button" className="gate-primary" aria-label="Continue" aria-describedby="gate-identity" onClick={() => onUnlock(selected)}>
+          <span id="gate-identity">
+            {selected.name} <small className="mono" title={selected.id}>{selected.id.slice(-8)}</small>
           </span>
-          <span>
-            <strong>Create a wallet</strong>
-            <small>Name &amp; passphrase</small>
-          </span>
+          <Icon name="arrow" size={19} />
         </button>
-        <button type="button" className="gate-entry-action" onClick={() => onMode('import')}>
-          <span className="gate-entry-icon">
-            <Icon name="receive" size={17} />
-          </span>
-          <span>
-            <strong>Restore a wallet</strong>
-            <small>12 or 24-word phrase</small>
-          </span>
-        </button>
-      </div>
+      )}
       {others.length > 0 && (
-        <details className="gate-other-wallets">
-          <summary>{selected ? 'Choose another wallet' : 'Saved wallets'} ({others.length})</summary>
+        <details className="gate-options">
+          <summary><Icon name="wallet" />{selected ? 'Choose another wallet' : 'Saved wallets'} ({others.length})<Icon name="chevronDown" /></summary>
           {others.map(vault => (
             <button key={vault.id} type="button" className="gate-wallet-row" onClick={() => onUnlock(vault)}>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                <img
-                  src={hashToAvatar(vault.id, 22)}
-                  alt=""
-                  width={22}
-                  height={22}
-                  style={{ borderRadius: 5, flexShrink: 0 }}
-                />
-                <span>{identity(vault)}</span>
-              </span>
-              <Icon name="chevronRight" size={16} />
+              <span>{identity(vault)}</span>
+              <Icon name="arrow" />
             </button>
           ))}
         </details>
       )}
-      <details className="disclosure" data-testid="gate-advanced">
-        <summary>Advanced options</summary>
+      {/* One primary action. Keep the password-free demo first on a fresh testnet until mainnet. */}
+      {testNetwork && (
+        <>
+          <button type="button" className={selected ? 'gate-link' : 'gate-primary'} onClick={onLearn}
+            data-testid="gate-learn" aria-label="Open test wallet" aria-describedby="demo-description">
+            {selected ? <><Icon name="bolt" />New test wallet</> : <>Open test wallet<Icon name="arrow" size={19} /></>}
+          </button>
+          <small id="demo-description" hidden={Boolean(selected)}>Password-free demo. Test funds only.</small>
+        </>
+      )}
+      <button type="button" className="gate-link" onClick={() => onMode('create')}>
+        <Icon name="plus" />Create a wallet
+      </button>
+      <button type="button" className="gate-link" onClick={() => onMode('import')}>
+        <Icon name="download" />Restore a wallet
+      </button>
+      <details className="gate-options gate-extra" data-testid="gate-advanced">
+        <summary><Icon name="settings" />Advanced options<Icon name="chevronDown" /></summary>
+        {selected?.kind === 'test' && (
+          <button type="button" className="gate-link" onClick={() => void removeVault(selected.id)} data-testid="gate-discard-test">
+            Discard {selected.name}
+          </button>
+        )}
         {testNetwork && testHubs.length > 1 && (
           <label className="field">
             <span className="field-label">First hub for a new test account</span>

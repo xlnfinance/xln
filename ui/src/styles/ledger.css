@@ -21,24 +21,40 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
 .ledger-page-title h1,.ledger-journal h2,.ledger-assets h2 { font-family:var(--ledger-serif); font-weight:400; letter-spacing:-.055em; }
 .ledger-engraving { position:absolute; z-index:0; pointer-events:none; background:url('../../../frontend/static/img/dollar.jpg') center / cover; filter:grayscale(1); mix-blend-mode:screen; opacity:.055; }
 .ledger-entrance { display:grid; place-items:center; padding:32px 20px; }
-.ledger-access { min-width:0; width:min(100%,408px); }
-.ledger-access h1 { margin:0; font-size:clamp(28px,6vw,34px); font-weight:600; letter-spacing:-.045em; }
+.ledger-access { min-width:0; width:min(100%,360px); }
+.ledger-access h1 { margin:0; font-size:clamp(26px,5vw,30px); font-weight:550; line-height:1.2; letter-spacing:-.035em; }
 .ledger-access .gate-form .field { border-radius:12px; box-shadow:none; }
-.ledger-access .gate-form .btn,.ledger-access .gate-start .btn,.ledger-access .gate-reset .btn { border-radius:12px; box-shadow:none; }
+.ledger-access .gate-form .btn,.ledger-access .gate-reset .btn { border-radius:12px; box-shadow:none; }
 .ledger-access .gate-reset { display:grid; gap:16px; width:100%; }
 .ledger-access [data-state="error"] { width:100%; }
-.ledger-access .gate { min-height:0; height:auto; background:none; padding:22px 0 0; display:block; }
+.ledger-access .gate { min-height:0; height:auto; background:none; padding:6px 0 0; display:block; }
 .ledger-access .gate-sheet { backdrop-filter:none; padding:0; max-width:none; width:100%; border:0; border-radius:0; background:none; box-shadow:none; }
-.ledger-access .gate-stack { align-self:flex-start; margin:0 0 10px; padding:0; color:var(--ledger-muted); background:none; border:none; box-shadow:none; }
+.ledger-access .gate-stack { align-self:flex-start; margin:0; font-weight:400; font-size:13px; padding:0; color:var(--ledger-muted); background:none; border:none; box-shadow:none; }
 .ledger-access .gate-stack.st-settled::before { background:var(--ledger-muted); }
-.ledger-access .gate-start small,.ledger-access .gate-reset { text-align:left; }
-.ledger-access .gate-cards { margin:0; }
-.ledger-access .gate-entry-actions { display:grid; grid-template-columns:1fr; gap:0; border-top:1px solid var(--ledger-line); }
-.ledger-access .gate-entry-action { justify-content:flex-start; align-items:center; display:flex; flex-direction:row; padding:16px 4px; border:0; border-radius:0; border-bottom:1px solid var(--ledger-line); background:none; box-shadow:none; text-align:left; }
-.ledger-access .gate-entry-action strong,.ledger-access .gate-entry-action small { display:block; }
-.ledger-access .gate-entry-action small { margin-top:4px; color:var(--ledger-muted); }
-.ledger-access .gate-start .btn { width:100%; justify-content:space-between; }
-.ledger-access .gate-shell-foot { flex-wrap:wrap; }
+.ledger-access .gate-reset { text-align:left; }
+.gate-sheet .gate-welcome { margin:0; gap:0; text-align:left; }
+.gate-primary,.gate-link,.gate-options summary,.gate-wallet-row {
+  display:flex; align-items:center; gap:12px; width:100%; min-height:44px; padding:0 6px;
+  border:0; background:transparent; border-radius:10px; color:var(--ink); text-align:left;
+  font-size:15px; font-weight:450; letter-spacing:-.012em; cursor:pointer; overflow-wrap:anywhere;
+}
+.gate-primary {
+  min-height:50px; padding:12px 18px; justify-content:space-between; margin:8px 0 16px;
+  background:var(--ink); color:var(--bg); font-weight:600; border-radius:14px;
+}
+.gate-primary small { margin-inline-start:6px; font-size:12px; font-weight:400; opacity:.7; }
+.gate-primary:hover { opacity:.9; }
+.gate-welcome #demo-description { margin:-6px 0 16px; color:var(--ink-2); font-size:13px; text-align:center; }
+.gate-link svg,.gate-options summary svg { color:var(--ink-2); flex:none; }
+.gate-options summary { list-style:none; }
+.gate-options summary::-webkit-details-marker { display:none; }
+.gate-options summary svg:last-child { margin-left:auto; width:14px; }
+.gate-options[open] summary svg:last-child { transform:rotate(180deg); }
+.gate-extra summary { color:var(--ink-2); }
+.gate-wallet-row { padding-left:35px; justify-content:space-between; font-size:14px; }
+.gate-link:hover,.gate-options summary:hover,.gate-wallet-row:hover { background:var(--surface-2); }
+.gate-options .field { margin-top:12px; }
+.gate-options .gate-shell-foot { flex-wrap:wrap; border:0; }
 .ledger-content { max-width:1440px; padding:20px clamp(22px,5vw,88px) 64px; margin:auto; }
 .ledger-page-title { justify-content:space-between; gap:18px; margin:32px 0 22px; }
 .ledger-page-title h1 { font-size:clamp(40px,5vw,78px); line-height:1; margin:0; }

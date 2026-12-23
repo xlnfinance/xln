@@ -962,34 +962,6 @@ button.crumb:hover {
 	font-weight: 700;
 }
 
-.gate-sheet .gate-entry-action {
-	padding: 12px 14px;
-	border-radius: 12px;
-	background: var(--surface-2);
-	box-shadow: inset 0 0 0 1px var(--line);
-	transition: box-shadow var(--dur-fast) var(--ease);
-}
-
-.gate-sheet .gate-entry-action:hover {
-	box-shadow: inset 0 0 0 1px var(--accent);
-}
-
-.gate-sheet .gate-entry-action > svg {
-	color: var(--accent);
-}
-
-.gate-sheet .gate-entry-actions {
-	border-top: 0;
-	padding-top: 4px;
-	gap: 10px;
-}
-
-.gate-sheet .gate-resume {
-	background: var(--surface-2);
-	box-shadow: inset 0 0 0 1px var(--line);
-	border: 0;
-}
-
 .password-form {
 	gap: 10px;
 }
@@ -1285,13 +1257,6 @@ details[open] > summary::before {
 	background: var(--line);
 }
 
-.gate-sheet .gate-entry-action > svg {
-	width: 28px;
-	height: 28px;
-	padding: 6px;
-	border-radius: 8px;
-	background: var(--accent-dim);
-}
 
 /* Desk: the lane table takes the full width; recent activity and the book share the row below. */
 .desk-stack {
