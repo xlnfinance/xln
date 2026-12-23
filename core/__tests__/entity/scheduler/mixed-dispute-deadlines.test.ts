@@ -113,8 +113,7 @@ test('awaitsOnChainReveal uses inclusive sub-second revealedUntilTimestamp cutof
     disputeTimeout: 20,
     leftResponseSeconds: 5,
     rightResponseSeconds: 5,
-    observedOnChain: true,
-    observedBlockNumber: 1,
+    observedOnChain: false,
   };
   account.state.locks = new Map([[hashlock, {
     lockId: 'lock-1',

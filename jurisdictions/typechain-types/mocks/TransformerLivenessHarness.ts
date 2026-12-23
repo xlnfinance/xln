@@ -45,8 +45,6 @@ export interface TransformerLivenessHarnessInterface extends Interface {
       BytesLike,
       BytesLike,
       BytesLike,
-      BigNumberish,
-      BigNumberish,
       BytesLike,
       BytesLike,
       BigNumberish,
@@ -119,14 +117,12 @@ export interface TransformerLivenessHarness extends BaseContract {
       encodedBatch: BytesLike,
       arg3: BytesLike,
       arg4: BytesLike,
-      arg5: BigNumberish,
-      arg6: BigNumberish,
-      arg7: BytesLike,
-      arg8: BytesLike,
+      arg5: BytesLike,
+      arg6: BytesLike,
+      arg7: BigNumberish,
+      arg8: BigNumberish,
       arg9: BigNumberish,
-      arg10: BigNumberish,
-      arg11: BigNumberish,
-      arg12: BigNumberish
+      arg10: BigNumberish
     ],
     [Int768StructOutput[]],
     "view"
@@ -167,14 +163,12 @@ export interface TransformerLivenessHarness extends BaseContract {
       encodedBatch: BytesLike,
       arg3: BytesLike,
       arg4: BytesLike,
-      arg5: BigNumberish,
-      arg6: BigNumberish,
-      arg7: BytesLike,
-      arg8: BytesLike,
+      arg5: BytesLike,
+      arg6: BytesLike,
+      arg7: BigNumberish,
+      arg8: BigNumberish,
       arg9: BigNumberish,
-      arg10: BigNumberish,
-      arg11: BigNumberish,
-      arg12: BigNumberish
+      arg10: BigNumberish
     ],
     [Int768StructOutput[]],
     "view"

@@ -843,17 +843,16 @@ export function batchAddReserveToExternal(
   });
 }
 
-/**
- * Add HTLC secret reveal to batch (idempotent per transformer+secret)
- */
-/** A reveal waits once, and in the draft: an aborted batch may keep reverting for another operation's sake. */
+/** On its way to the chain. An aborted batch returns its reveals to the draft, so nothing else can hold one. */
+export const isSecretRevealUnderway = (jBatchState: JBatchState | undefined, secret: string): boolean =>
+  [jBatchState?.batch, jBatchState?.sentBatch?.batch].some(queued =>
+    queued?.revealSecrets.some(reveal => reveal.secret.toLowerCase() === secret.toLowerCase()));
+
+/** Add an HTLC secret reveal to the draft unless it is already underway. */
 export function batchAddRevealSecret(jBatchState: JBatchState, transformer: string, secret: string): void {
   // Block if batch has pending broadcast
   assertBatchNotPending(jBatchState, 'secret reveal');
-  const exists = jBatchState.batch.revealSecrets.find(r => r.transformer === transformer && r.secret === secret);
-  if (exists) {
-    return;
-  }
+  if (isSecretRevealUnderway(jBatchState, secret)) return;
   jBatchState.batch.revealSecrets.push({ transformer, secret });
   if (jBatchState.status === 'empty') jBatchState.status = 'accumulating';
   jBatchLog.debug('secret_reveal.added', {

@@ -1081,14 +1081,13 @@ pub(crate) fn apply_entity_transitions(
                 let authority = entity_authority.ok_or_else(|| {
                     EntityKernelError::local("proposal", "ENTITY_GOVERNANCE_AUTHORITY_REQUIRED")
                 })?;
-                let applied = crate::local_control::apply_control_with_paybook(
+                let applied = crate::local_control::apply_local_entity_control_tx(
                     &mut state,
                     tx,
                     &mut local_events,
                     authority,
                     board_epoch,
                     &views.accounts,
-                    &paybook_changes,
                 )
                 .map_err(|error| {
                     log_local_reject(&state.entity_id, &signer_id, error.into_user_reject())

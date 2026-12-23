@@ -75,7 +75,7 @@ export interface RuntimeTermLoan {
 export interface RuntimePayment {
   deltaIndex: number; // Index in tokenIds array
   amount: bigint; // signed uint256 magnitude - positive = right owes left after reveal
-  revealedUntilTimestamp: number; // Unix-second deadline for on-chain/argument secret reveal
+  revealedUntilTimestamp: number; // Unix-second deadline for the on-chain secret reveal
   hash: string; // bytes32 hashlock
 }
 

@@ -209,8 +209,9 @@ impl<'a> SecretAckWait<'a> {
             .then_some(wait)
     }
 
-    /// TS `secretDueAt`. In a dispute the secret leaves this set once it waits in
-    /// the draft or in flight, so each one is paid for once and nothing polls.
+    /// TS `secretDueAt`. An Account frozen for a dispute reveals at once: the start need not be
+    /// observed or even sent, because the registry keeps the reveal for it. The secret leaves
+    /// this set once its reveal is underway, so each one is paid for once and nothing polls.
     fn due(
         &self,
         state: &EntityStateSlice,
@@ -227,8 +228,7 @@ impl<'a> SecretAckWait<'a> {
             };
             return Ok(Some((at, action)));
         }
-        if !account.dispute_on_chain
-            || entry.revealed_on_chain
+        if entry.revealed_on_chain
             || timelock.is_none_or(|timelock| {
                 timelock == 0 || state.timestamp / 1_000 > (timelock - 1) / 1_000
             })
@@ -237,13 +237,10 @@ impl<'a> SecretAckWait<'a> {
         }
         let secret = decode_hex_array_ascii::<32>(&self.secret.to_ascii_lowercase())
             .ok_or_else(|| EntityKernelError::htlc("PAYBOOK_SECRET_INVALID"))?;
-        let queued = state.j_batch_state.as_ref().is_some_and(|j_state| {
-            let sent = j_state.sent_batch.as_ref().map(|sent| &sent.batch);
-            std::iter::once(&j_state.batch)
-                .chain(sent)
-                .flat_map(|batch| &batch.reveal_secrets)
-                .any(|reveal| reveal.secret == secret)
-        });
+        let queued = state
+            .j_batch_state
+            .as_ref()
+            .is_some_and(|j_state| j_state.is_secret_reveal_underway(&secret));
         Ok((!queued).then_some((self.started_at, SecretAction::Reveal(secret))))
     }
 }
@@ -1292,9 +1289,9 @@ mod key_tests {
         );
     }
 
-    /// TS "a disputing starter reveals a secret on chain once, right behind a batch in flight".
+    /// TS "a frozen Account reveals a secret on chain once, until the deadline of the payment".
     #[test]
-    fn a_disputed_payment_asks_for_one_reveal_while_its_lock_is_open() {
+    fn a_frozen_payment_asks_for_one_reveal_while_its_lock_is_open() {
         use super::{SecretAction, SecretDueAccount};
         use crate::j_batch::{JBatch, JBatchState, SecretReveal, SentJBatch};
         const SECRET: [u8; 32] = [0x61; 32];
@@ -1340,16 +1337,15 @@ mod key_tests {
             ..JBatchState::default()
         };
         let reveal = Some((40_000, SecretAction::Reveal(SECRET)));
-        // (dispute on chain, revealed, timelock, batches, due)
-        for (index, (dispute_on_chain, revealed, timelock, batches, due)) in [
-            (true, false, Some(50_001), None, reveal),
-            (true, false, Some(50_001), Some(recovery), reveal),
-            (true, false, Some(50_001), Some(draft), None),
-            (true, false, Some(50_001), Some(in_flight), None),
-            (true, true, Some(50_001), None, None),
-            (true, false, Some(50_000), None, None),
-            (true, false, None, None, None),
-            (false, false, Some(50_001), None, None),
+        // (revealed, timelock, batches, due)
+        for (index, (revealed, timelock, batches, due)) in [
+            (false, Some(50_001), None, reveal),
+            (false, Some(50_001), Some(recovery), reveal),
+            (false, Some(50_001), Some(draft), None),
+            (false, Some(50_001), Some(in_flight), None),
+            (true, Some(50_001), None, None),
+            (false, Some(50_000), None, None),
+            (false, None, None, None),
         ]
         .into_iter()
         .enumerate()
@@ -1363,7 +1359,6 @@ mod key_tests {
             assert_eq!(locks.len(), 1);
             let account = SecretDueAccount {
                 owes_ack: false,
-                dispute_on_chain,
                 timelocks: timelock
                     .map(|time| (hashlock.clone(), time))
                     .into_iter()

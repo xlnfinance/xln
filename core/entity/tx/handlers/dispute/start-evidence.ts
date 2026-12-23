@@ -11,11 +11,9 @@ import {
   type OptionalDisputeArgumentWarning,
 } from '../../../../jurisdiction/machine/batch';
 import { hashProofBodyStruct } from '../../../../protocol/dispute/proof-builder';
-import type { DisputeArgumentSide } from '../../../../protocol/dispute/arguments';
 import { counterProofCommitment } from '../../../../protocol/dispute/dispute-hash';
 import { beatsDisputeProof } from '../../../../account/consensus/dispute/hanko';
-import { buildDisputeArgumentsForCurrentState } from '../../../dispute-arguments';
-import { accountAfterOwnProposal } from '../../../dispute-secret-arguments';
+import { accountAfterOwnProposal, buildDisputeArgumentsForCurrentState } from '../../../dispute-arguments';
 import { createAccountConsensusContext } from '../../../account/account-consensus-context';
 import {
   buildAccountProofBodyFromJurisdictions,
@@ -212,7 +210,7 @@ const buildCounterEvidence = async (
   counterpartyId: string,
   initial: Pick<StartEvidence, 'signedNonce' | 'proposerIsLeft' | 'proofBodyHash'>,
   rawInitial: string,
-  secretsSide: DisputeArgumentSide,
+  starterIsLeft: boolean,
   env: EntityRuntimeContext,
 ): Promise<CounterEvidence | undefined> => {
   const strongest = strongestOwnProof(account, initial);
@@ -236,10 +234,8 @@ const buildCounterEvidence = async (
     return undefined;
   }
   if (!next) return { rawArguments: rawInitial, commitment, warnings: [] };
-  const built = buildDisputeArgumentsForCurrentState(
-    next, state, env.state, counterpartyId, proof.proofBodyHash, { secretsSide },
-  );
-  return { rawArguments: secretsSide === 'left' ? built.leftArguments : built.rightArguments, commitment, warnings: built.warnings };
+  const built = buildDisputeArgumentsForCurrentState(next, env.state, proof.proofBodyHash);
+  return { rawArguments: starterIsLeft ? built.leftArguments : built.rightArguments, commitment, warnings: built.warnings };
 };
 
 export const buildStarterArguments = async (
@@ -256,15 +252,7 @@ export const buildStarterArguments = async (
   | 'starterCounterProofCommitment'
 >> => {
   const starterIsLeft = account.state.leftEntity === state.entityId;
-  const starterSide: DisputeArgumentSide = starterIsLeft ? 'left' : 'right';
-  const initial = buildDisputeArgumentsForCurrentState(
-    account,
-    state,
-    env.state,
-    counterpartyId,
-    initialProof.proofBodyHash,
-    { secretsSide: starterSide },
-  );
+  const initial = buildDisputeArgumentsForCurrentState(account, env.state, initialProof.proofBodyHash);
   const rawInitial =
     overrideInitial && overrideInitial !== '0x'
       ? overrideInitial
@@ -272,7 +260,7 @@ export const buildStarterArguments = async (
         ? initial.leftArguments
         : initial.rightArguments;
   const counter = await buildCounterEvidence(
-    state, account, counterpartyId, initialProof, rawInitial, starterSide, env,
+    state, account, counterpartyId, initialProof, rawInitial, starterIsLeft, env,
   );
   const warnings = [...initial.warnings, ...(counter?.warnings ?? [])];
   const sanitized = sanitizeOptionalDisputeStarterArgumentPair(

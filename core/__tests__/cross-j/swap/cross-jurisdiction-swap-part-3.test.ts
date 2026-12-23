@@ -521,7 +521,7 @@ describe('cross-jurisdiction hashledger swap', () => {
     ).rejects.toThrow(/CROSS_SWAP_TARGET_ACCOUNT_MISSING/);
   });
 
-  test('DisputeStarted relays payment secrets from source to target cross-j lock', async () => {
+  test('a registry reveal relays the payment secret from source to target cross-j lock during a dispute', async () => {
     const env = createEmptyEnv('cross-dispute-secret');
     env.scenarioMode = true;
     env.state.timestamp = 20_000;
@@ -559,11 +559,6 @@ describe('cross-jurisdiction hashledger swap', () => {
     });
 
     const abiCoder = ethers.AbiCoder.defaultAbiCoder();
-    const paymentArgs = abiCoder.encode(
-      ['tuple(tuple(uint256 give, uint256 want)[] swapFills, bytes32[] secrets)'],
-      [{ swapFills: [], secrets: [revealedSecret] }],
-    );
-    const starterInitialArguments = abiCoder.encode(['bytes[]'], [[paymentArgs]]);
     const clauseEvaluator = requireAccountClauseEvaluatorAddress(env.state, state.accounts.get(hub)!.state);
     const disputeProof = buildAccountProofBody(state.accounts.get(hub)!, clauseEvaluator);
     const proofbodyWithEvaluator = {
@@ -581,7 +576,7 @@ describe('cross-jurisdiction hashledger swap', () => {
       initialProofbody: proofbodyWithEvaluator,
       watchSeed: state.accounts.get(hub)!.state.watchSeed,
       sig: '0x',
-      starterInitialArguments,
+      starterInitialArguments: '0x',
       starterCounterArguments: '0x',
       starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
     });
@@ -594,7 +589,7 @@ describe('cross-jurisdiction hashledger swap', () => {
         proposerIsLeft: true,
         proofbodyHash,
         initialProofbody: proofbodyWithEvaluator,
-        starterInitialArguments,
+        starterInitialArguments: '0x',
         starterCounterArguments: '0x',
         starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
         disputeTimeout: 1700000020,
@@ -604,11 +599,15 @@ describe('cross-jurisdiction hashledger swap', () => {
         watchSeed: state.accounts.get(hub)!.state.watchSeed,
       },
     };
+    const events: JurisdictionEvent[] = [
+      disputeStartedEvent,
+      { type: 'SecretRevealed', data: { hashlock, revealer: hub, secret: revealedSecret } },
+    ];
     const signed = prepareJEventInput(env, user, signer, {
       blockNumber: 2,
       blockHash: secret('7b'),
       transactionHash: secret('7c'),
-      events: [disputeStartedEvent],
+      events,
       jurisdictionRef: jref(eth),
     });
     const result = await applyJEventRange(
@@ -616,6 +615,7 @@ describe('cross-jurisdiction hashledger swap', () => {
       {
         from: signer,
         event: disputeStartedEvent,
+        events,
         observedAt: env.state.timestamp,
         blockNumber: 2,
         blockHash: secret('7b'),
@@ -919,8 +919,8 @@ describe('cross-jurisdiction hashledger swap', () => {
       deriveCrossJurisdictionPrivateSeed('test-seed', route),
     ).binary;
     const crossPullArgs = ethers.AbiCoder.defaultAbiCoder().encode(
-      ['tuple(tuple(uint256 give, uint256 want)[] swapFills, bytes32[] secrets)'],
-      [{ swapFills: [], secrets: [] }],
+      ['tuple(tuple(uint256 give, uint256 want)[] swapFills)'],
+      [{ swapFills: [] }],
     );
     const finalProofbody = buildAccountProofBody(state.accounts.get(sourceHub)!, '').proofBodyStruct;
     const disputeFinalizationEvidence = [
@@ -1038,7 +1038,7 @@ describe('cross-jurisdiction hashledger swap', () => {
     // The signed proof keeps the pull (it is account state), and the dispute
     // arguments for it carry nothing: pulls settle from the on-chain registry.
     expect(proof.runtimeProofBody.transformers[0]?.batch.pulls).toHaveLength(1);
-    const built = buildDisputeArgumentsFromState(account, { secretsSide: 'none' }, []);
+    const built = buildDisputeArgumentsFromState(account);
     expect(built.leftArguments).toBe('0x');
     expect(built.rightArguments).toBe('0x');
   });

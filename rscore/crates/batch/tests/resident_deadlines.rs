@@ -149,7 +149,6 @@ fn queued_resolves_and_frozen_accounts_do_not_rearm_htlc_deadlines() {
                 accounts[&pair.payer_account],
                 xln_rscore_batch::SecretDueAccount {
                     owes_ack: status == "active",
-                    dispute_on_chain: false,
                     timelocks: [(hashlock.clone(), 2_000)].into(),
                 }
             );

@@ -15,7 +15,7 @@ abstract contract DisputeGasFixture is XlnFixture {
   uint16 internal pullRatio = 65535;
   uint256 internal chunkSize = 8;
   bool internal maximalStarter;
-  bool internal irrelevantSecrets;
+  bool internal irrelevantFills;
   bytes internal hostileStarter;
   uint256 internal savingsCount;
   bool internal wideSavings;
@@ -58,7 +58,8 @@ abstract contract DisputeGasFixture is XlnFixture {
     root = HashLadder.partialRootFromReveals(pullRatio, witness.reveals);
   }
 
-  function _revealPulls(uint256 pulls) internal {
+  function _reveal(uint256 payments, uint256 pulls) internal {
+    for (uint256 i; i < payments; i++) dep.revealSecret(_paymentSecret(i));
     if (pulls == 0) return;
     Batch memory reveal = XlnHanko.emptyBatch();
     reveal.hashLadderRegistrations = new HashLadderRegistration[](pulls);
@@ -68,6 +69,8 @@ abstract contract DisputeGasFixture is XlnFixture {
     }
     console.log("reveal total conservative gas", _submitBudget(0, reveal));
   }
+
+  function _paymentSecret(uint256 index) internal pure returns (bytes32) { return keccak256(abi.encode(index, "payment")); }
 
   function _body(uint256 tokens, uint256 payments, uint256 swaps, uint256 pulls, bool wide) internal view returns (ProofBody memory pb, bytes memory arguments) {
     pb.watchSeed = keccak256("gas-admission");
@@ -94,12 +97,10 @@ abstract contract DisputeGasFixture is XlnFixture {
         b.pull = new ClauseEvaluator.Pull[](kind == 2 ? n : 0);
         b.loans = new ClauseEvaluator.TermLoan[](kind == 3 ? n : 0);
         ClauseEvaluator.Arguments memory a;
-        a.secrets = new bytes32[](kind == 0 ? n : 0);
         a.swapFills = new ClauseEvaluator.SwapFill[](kind == 1 ? n : 0);
         for (uint256 i; i < n; i++) {
           if (kind == 0) {
-            a.secrets[i] = keccak256(abi.encode(offset, i));
-            b.payment[i] = ClauseEvaluator.Payment(i % tokens, SignedAmount(false, 1), block.timestamp + DISPUTE_WINDOW_SECONDS + 100, keccak256(abi.encode(a.secrets[i])));
+            b.payment[i] = ClauseEvaluator.Payment(i % tokens, SignedAmount(false, 1), block.timestamp + DISPUTE_WINDOW_SECONDS + 100, keccak256(abi.encode(_paymentSecret(offset + i))));
           } else if (kind == 1) {
             a.swapFills[i] = ClauseEvaluator.SwapFill(1, 1);
             b.swap[i] = ClauseEvaluator.Swap(1, i % tokens, 1, (i + 1) % tokens, 1);
@@ -137,16 +138,15 @@ abstract contract DisputeGasFixture is XlnFixture {
       }
       for (uint256 i; i < args.length; i++) starter[i] = args[i];
     }
-    if (irrelevantSecrets) {
+    if (irrelevantFills) {
       ClauseEvaluator.Arguments memory noise;
-      noise.swapFills = new ClauseEvaluator.SwapFill[](0);
-      noise.secrets = new bytes32[](2000);
-      for (uint256 i; i < noise.secrets.length; i++) noise.secrets[i] = keccak256(abi.encode("irrelevant", i));
+      noise.swapFills = new ClauseEvaluator.SwapFill[](1000);
+      for (uint256 i; i < noise.swapFills.length; i++) noise.swapFills[i] = ClauseEvaluator.SwapFill(i, i);
       bytes[] memory clauses = new bytes[](1);
       clauses[0] = abi.encode(noise);
       starter = abi.encode(clauses);
     }
-    // The finalizer knows no preimage, so every payment reads the whole hostile list.
+    // No secret is revealed, so the payments also hold the dispute open to their deadline.
     if (hostileStarter.length > 0) (starter, args) = (hostileStarter, bytes(""));
     bytes32 hash = keccak256(abi.encode(pb));
     bool proposerIsLeft = entity[1] < entity[0];
@@ -155,7 +155,7 @@ abstract contract DisputeGasFixture is XlnFixture {
     start.disputeStarts[0] = InitialDisputeProof(entity[1], 1, proposerIsLeft, hash, pb, pb.watchSeed,
       _hanko(1, XlnHanko.disputeProofHash(address(dep), XlnHanko.accountKey(entity[0], entity[1]), 1, proposerIsLeft, hash, pb.watchSeed)), starter, "", bytes32(0));
     console.log("start total conservative gas", _submitBudget(0, start));
-    _revealPulls(pulls);
+    _reveal(hostileStarter.length > 0 ? 0 : payments, pulls);
     // An unrevealed payment keeps the dispute open for 100 seconds more.
     vm.warp(block.timestamp + DISPUTE_WINDOW_SECONDS + (hostileStarter.length > 0 ? 101 : 1));
     Batch memory finish = XlnHanko.emptyBatch();
@@ -175,16 +175,16 @@ contract DisputeGasAdmissionTest is DisputeGasFixture {
   function test_budget5m_revealedPulls18() public { _exercise(2, 0, 0, 18, true); }
   function test_budget5m_mixedWithRevealedPulls() public { _exercise(3, 8, 8, 14, true); }
 
-  function test_budget5m_irrelevantSecrets() public { irrelevantSecrets = true; chunkSize = 32; _exercise(7, 32, 0, 0, true); }
+  function test_budget5m_irrelevantFills() public { irrelevantFills = true; chunkSize = 32; _exercise(7, 32, 0, 0, true); }
 
   /// The 5M charge prices the signed body. Hostile evidence is extra, but it must
   /// never push the finalization past one transaction (EIP-7825), or the Account is locked.
-  function test_transactionCap_aliasedSecrets() public {
+  function test_transactionCap_aliasedArguments() public {
     budget = 16_777_216;
     chunkSize = 16;
     ClauseEvaluator.Arguments memory noise;
-    noise.secrets = new bytes32[](2030);
-    for (uint256 i; i < noise.secrets.length; i++) noise.secrets[i] = keccak256(abi.encode("irrelevant", i));
+    noise.swapFills = new ClauseEvaluator.SwapFill[](1015);
+    for (uint256 i; i < noise.swapFills.length; i++) noise.swapFills[i] = ClauseEvaluator.SwapFill(i, i);
     bytes memory blob = abi.encode(noise);
     // Both bytes[] offsets share one tail, so 64 KiB of calldata is charged twice.
     hostileStarter = abi.encodePacked(uint256(0x20), uint256(2), uint256(0x40), uint256(0x40), blob.length, blob);

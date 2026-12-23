@@ -185,51 +185,25 @@ fn due_secret_ack_deduplicates_peer_and_reserves_last_slot_in_deadline_order() {
 }
 
 #[test]
-fn due_secret_ack_active_dispute_and_unknown_account_are_idempotent() {
-    for case in [
-        Case {
-            active_dispute: true,
-            ..base_case()
-        },
+fn due_secret_ack_of_an_unknown_account_is_idempotent() {
+    let (result, mut accounts, peers) = run_case(
+        1,
         Case {
             unknown_account: true,
             ..base_case()
         },
-    ] {
-        let (result, mut accounts, peers) = run_case(1, case);
-        assert_eq!(
-            account_statuses(&mut accounts, &peers),
-            [if case.active_dispute {
-                "disputed"
-            } else {
-                "active"
-            }]
-        );
-        assert!(result.entity_frame_events.is_empty());
-        assert_eq!(result.state.paybook.entries.len(), 1);
-        assert_eq!(
-            result
-                .state
-                .paybook
-                .entries
-                .iter()
-                .next()
-                .unwrap()
-                .1
-                .secret_ack_deadline_at,
-            Some(DUE - 10)
-        );
-    }
+    );
+    assert_eq!(account_statuses(&mut accounts, &peers), ["active"]);
+    assert!(result.entity_frame_events.is_empty());
+    assert_eq!(result.state.paybook.entries.len(), 1);
+    let entry = result.state.paybook.entries.iter().next().unwrap().1;
+    assert_eq!(entry.secret_ack_deadline_at, Some(DUE - 10));
 }
 
+/// The Account may still prepare its dispute, or wait for the chain to show the start.
 #[test]
-fn a_secret_of_a_disputed_payment_goes_on_chain_in_its_wake_frame_once_w1_w4() {
-    let run = |workers| {
-        let case = Case {
-            active_dispute: true,
-            on_chain: true,
-            ..base_case()
-        };
+fn a_secret_of_a_frozen_payment_goes_on_chain_in_its_wake_frame_once_w1_w4() {
+    let run = |workers, case: Case, status| {
         let (result, mut accounts, peers) = run_case(workers, case);
         let sent = |state: &EntityStateSlice| {
             let batch = state.j_batch_state.as_ref().expect("batch state");
@@ -244,7 +218,7 @@ fn a_secret_of_a_disputed_payment_goes_on_chain_in_its_wake_frame_once_w1_w4() {
         };
         assert_eq!(sent(&result.state), [reveal]);
         assert_eq!(result.j_outputs.len(), 1);
-        assert_eq!(account_statuses(&mut accounts, &peers), ["disputed"]);
+        assert_eq!(account_statuses(&mut accounts, &peers), [status]);
         let root = accounts.accounts_root();
         accounts.complete_entity_round();
         let again = fixture::repeat_wake(result.state, &mut accounts);
@@ -252,7 +226,25 @@ fn a_secret_of_a_disputed_payment_goes_on_chain_in_its_wake_frame_once_w1_w4() {
         assert!(again.j_outputs.is_empty());
         (result.commitments, root)
     };
-    assert_eq!(run(1), run(4));
+    let preparing = Case {
+        frozen_status: Some("dispute_preparing"),
+        ..base_case()
+    };
+    let started = Case {
+        active_dispute: true,
+        ..base_case()
+    };
+    let observed = Case {
+        on_chain: true,
+        ..started
+    };
+    for (case, status) in [
+        (preparing, "dispute_preparing"),
+        (started, "disputed"),
+        (observed, "disputed"),
+    ] {
+        assert_eq!(run(1, case, status), run(4, case, status));
+    }
 }
 
 #[test]
@@ -328,16 +320,17 @@ fn due_secret_ack_with_verified_peer_hanko_starts_dispute_in_same_frame() {
             .unwrap();
         let dispute = views[0].1.dispute.as_ref().unwrap();
         let counter = dispute.counterparty_dispute.as_ref().unwrap();
-        let starts = &result
-            .state
-            .j_batch_state
-            .as_ref()
-            .unwrap()
+        let lane = result.state.j_batch_state.as_ref().unwrap();
+        let sent = &lane
             .sent_batch
             .as_ref()
-            .expect("the wake broadcasts the dispute it drafted")
-            .batch
-            .dispute_starts;
+            .expect("the wake broadcasts the secret of the verified lock")
+            .batch;
+        let reveals = sent.reveal_secrets.iter().map(|reveal| reveal.secret);
+        assert_eq!(reveals.collect::<Vec<_>>(), [[1; 32]]);
+        assert!(sent.dispute_starts.is_empty());
+        assert!(lane.auto_broadcast_draft, "the start leaves right behind");
+        let starts = &lane.batch.dispute_starts;
         assert_eq!(starts.len(), 1);
         assert_eq!(starts[0].counterentity, *peers[0].as_bytes());
         assert_eq!(
@@ -346,13 +339,7 @@ fn due_secret_ack_with_verified_peer_hanko_starts_dispute_in_same_frame() {
         );
         assert_eq!(starts[0].proofbody_hash, counter.proof_body_hash);
         assert_eq!(starts[0].sig, *counter.hanko.as_ref().unwrap());
-        assert!(
-            starts[0]
-                .starter_initial_arguments
-                .windows(32)
-                .any(|word| word == [1; 32]),
-            "the verified lock's known secret must enter enforcement arguments"
-        );
+        assert!(starts[0].starter_initial_arguments.is_empty());
         assert_eq!(result.j_outputs.len(), 1);
         let repeated = fixture::repeat_wake(result.state.clone(), &mut accounts);
         assert_eq!(repeated.state.j_batch_state, result.state.j_batch_state);

@@ -964,7 +964,6 @@ describe('htlc event contract and dispute tail', () => {
       hashlock,
       secret,
       42,
-      'SecretRevealed',
       program.openSlot(),
     );
     applyBookIntentProgram(nextState, program);

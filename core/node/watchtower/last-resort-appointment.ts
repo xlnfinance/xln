@@ -1,8 +1,12 @@
 import { assertWatchtowerSubmissionSupported } from './submission-support';
 import { Wallet } from 'ethers';
 import type { AccountReplica } from '../../types/account';
-import { buildAccountProofBodyFromJurisdictions } from '../../account/consensus/helpers';
+import {
+  buildAccountProofBodyFromJurisdictions,
+  requireAccountClauseEvaluatorAddress,
+} from '../../account/consensus/helpers';
 import { buildDisputeArgumentsForCurrentState } from '../../entity/dispute-arguments';
+import { collectKnownProofBodyPaymentRevealSecrets } from '../../entity/dispute-payment-reveals';
 import type { EntityState } from '../../entity/types';
 import { buildBoardQuorumHanko, buildSingleSignerHanko } from '../../hanko/batch';
 import {
@@ -158,11 +162,8 @@ const buildWatchedSideArguments = (
   }
   const built = buildDisputeArgumentsForCurrentState(
     account,
-    entity.entityState,
     { jReplicas },
-    claim.counterpartyId,
     claim.proofBodyHash,
-    { secretsSide: watchedSide },
   );
   return watchedSide === 'left'
     ? { leftArguments: built.leftArguments, rightArguments: '0x' }
@@ -176,6 +177,7 @@ const buildLastResortPayload = async (
   claim: FrozenProofClaim,
   lastResortWindowSeconds: number,
   finalProofbody: TowerProofBody,
+  paymentSecrets: string[],
 ): Promise<TowerLastResortPayloadV1> => {
   const totalResponseSeconds =
     Number(finalProofbody.leftResponseSeconds) + Number(finalProofbody.rightResponseSeconds);
@@ -276,6 +278,7 @@ const buildLastResortPayload = async (
     lastResortWindowSeconds,
     appointmentSequence,
     ownerAuthorizationHanko: resolveOwnerAuthorizationHanko(),
+    paymentSecrets,
     latestProof: {
       counterentity: claim.counterpartyId,
       finalNonce: claim.proofNonce,
@@ -346,6 +349,14 @@ const buildAccountLastResortAppointment = async (
   // Delegate only the second half. For a one-second dispute the owner's
   // exclusive second exhausts registration, but a post-timeout rescue remains possible.
   const lastResortWindowSeconds = Math.max(1, Math.floor(totalResponseSeconds / 2));
+  // A payment that is already past its deadline is the tower's to skip: it reads the chain's own clock.
+  const paymentSecrets = collectKnownProofBodyPaymentRevealSecrets(
+    currentProof.proofBodyStruct,
+    hashlock => entity.entityState.paybook.entries.get(hashlock),
+    claim.counterpartyId,
+    requireAccountClauseEvaluatorAddress({ jReplicas: context.jReplicas }, account.state),
+    0,
+  );
   const lastResortPayload = await buildLastResortPayload(
     context,
     entity,
@@ -353,6 +364,7 @@ const buildAccountLastResortAppointment = async (
     claim,
     lastResortWindowSeconds,
     finalProofbody,
+    paymentSecrets,
   );
   // Last-resort appointments use a separate blind lookup namespace so towers
   // cannot infer backup availability from the action channel and vice versa.

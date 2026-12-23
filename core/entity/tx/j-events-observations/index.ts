@@ -63,7 +63,6 @@ export const applySecretRevealedJEvent = (context: FinalizedJEventContext): void
     String(event.data.hashlock),
     String(event.data.secret),
     blockNumber,
-    'SecretRevealed',
     bookIntentSlot,
   );
 };

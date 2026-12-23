@@ -174,6 +174,7 @@ describe('watchtower restart resilience', () => {
       lastResortWindowSeconds: 8,
       appointmentSequence: 3,
       ownerAuthorizationHanko: '0x1234',
+      paymentSecrets: [],
       latestProof: {
         counterentity,
         finalNonce: 7,

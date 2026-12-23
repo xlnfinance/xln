@@ -110,6 +110,7 @@ const makeTronAppointment = async (
     lastResortWindowSeconds: 40,
     appointmentSequence: proofNonce,
     ownerAuthorizationHanko: '0x1234',
+    paymentSecrets: [],
     latestProof: {
       counterentity: COUNTER_ENTITY,
       finalNonce: proofNonce,

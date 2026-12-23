@@ -10,10 +10,10 @@ pub(crate) use dispute::{
     draft_prepared_dispute_start, outranking_counter, proof_digest, remove_resting_orders,
     select_final_proof, submit_at,
 };
-pub(crate) use dispute_arguments::{
-    known_payment_reveal_secrets, refresh_broadcast_dispute_arguments,
-    refresh_dispute_secret_arguments, revealed_secrets, started_exit_swap_arguments,
-};
+pub(crate) use dispute_arguments::started_exit_swap_arguments;
+#[path = "dispute/payment_reveals.rs"]
+mod payment_reveals;
+pub(crate) use payment_reveals::queue_known_payment_reveals;
 #[path = "payments/credit_request.rs"]
 mod credit_request;
 mod extend_credit;

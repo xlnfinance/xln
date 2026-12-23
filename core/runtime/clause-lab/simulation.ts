@@ -51,7 +51,7 @@ export async function simulateCustomContract(input: ClauseSimulationInput): Prom
   if (input.deltas.length !== input.tokenIds.length) throw new Error('CLAUSE_TOKEN_DIMENSIONS_INVALID');
   const calldata = (timestamp: number) => customTransformerInterface.encodeFunctionData('applyBatch', [
     input.deltas.map(encodeInt768), input.tokenIds, input.encodedBatch,
-    input.leftArguments, input.rightArguments, timestamp, timestamp,
+    input.leftArguments, input.rightArguments,
     input.leftEntity, input.rightEntity, timestamp, timestamp, 0, 0,
   ]);
   const execution = await execute(input.artifact.runtimeBytecode, calldata, input);

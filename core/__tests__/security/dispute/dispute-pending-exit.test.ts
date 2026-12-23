@@ -117,8 +117,8 @@ test.each(['none', 'ingress', 'seal'] as const)('review 2: Alice exits certified
       starterArguments: '0x', otherArguments: '0x', sig: '0x', startedByLeft: false, cooperative: false,
     });
     if (secretAt === 'none') expect(encodeJBatch(queued.batch)).toBe(encodeJBatch(expected));
-    if (secretAt === 'ingress') expect(queued.batch.disputeFinalizations[0]!.otherArguments).not.toBe('0x');
-    else expect(queued.batch.disputeFinalizations[0]!.otherArguments).toBe('0x');
+    expect(queued.batch.disputeFinalizations[0]!.otherArguments).toBe('0x');
+    expect(queued.batch.revealSecrets.map(entry => entry.secret)).toEqual(secretAt === 'ingress' ? [secret] : []);
     if (secretAt === 'seal') learnSecret(result.newState);
     queued.entityNonce = Number(funded.nextNonce);
     const mineSent = async () => {
@@ -164,7 +164,7 @@ test.each(['none', 'ingress', 'seal'] as const)('review 2: Alice exits certified
       expect(reveal.batch.revealSecrets.map(entry => entry.secret)).toEqual([secret]);
       expect(reveal.batch.disputeFinalizations).toHaveLength(0);
       const program = createBookIntentProgram();
-      applyKnownHtlcSecret(result.newState, [], [], hashlock, secret, 2, 'SecretRevealed', program.openSlot());
+      applyKnownHtlcSecret(result.newState, [], [], hashlock, secret, 2, program.openSlot());
       applyBookIntentProgram(result.newState, program);
       delete result.newState.jBatchState!.sentBatch;
       result.newState.jBatchState!.entityNonce = Number(reveal.nonce);

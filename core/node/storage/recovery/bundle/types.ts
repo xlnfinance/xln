@@ -114,6 +114,8 @@ export type TowerCounterDisputeRemedy = {
   lastResortWindowSeconds: number;
   appointmentSequence: number;
   ownerAuthorizationHanko: string;
+  /** Preimages the owner knew for payments of the signed body. The tower publishes the ones that pay the owner. */
+  paymentSecrets: string[];
   latestProof: TowerFinalDisputeProof;
 };
 

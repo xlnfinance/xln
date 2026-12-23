@@ -239,8 +239,10 @@ export async function htlcAckRecovery(runtimeReplica: RuntimeReplica): Promise<R
       () => recoveryReplica(hub).state.accounts.get(alice.id)?.status === 'disputed',
       'auto-broadcast upstream dispute',
     );
+    // The reveal leaves first. The dispute start may wait behind it only under the latch that sends it next.
+    const jBatchState = recoveryReplica(hub).state.jBatchState;
     assert(
-      (recoveryReplica(hub).state.jBatchState?.batch.disputeStarts.length ?? 0) === 0,
+      jBatchState?.batch.disputeStarts.length === 0 || jBatchState?.autoBroadcastDraft === true,
       'S1-3 deadline must auto-broadcast the drafted dispute without leaving an unsent draft',
       restored,
     );
@@ -256,9 +258,10 @@ export async function htlcAckRecovery(runtimeReplica: RuntimeReplica): Promise<R
       'authenticated real J receipt must confirm the dispute',
       restored,
     );
+    const revealedAt = await adapter.depository.secretReveals(HASHLOCK);
     assert(
-      account?.activeDispute?.starterInitialArguments?.toLowerCase().includes(SECRET.slice(2)) === true,
-      'authenticated dispute must carry the retained preimage',
+      revealedAt > 0n && revealedAt * 1_000n <= inbound.timelock,
+      'the retained preimage must reach the registry before the inbound lock expires',
       restored,
     );
     network.assertHealthy();

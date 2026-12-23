@@ -1205,8 +1205,8 @@ export async function swapWithOrderbook(env: RuntimeReplica): Promise<RuntimeRep
     if (typeof ratioArgs !== 'string') throw new Error('SWAP_MISSING_FINAL_RATIO_ARGS');
     // Soft-decoded empty tuples are valid ABI; fail on missing fill instead of
     // treating empty bytes as success.
-    const [decoded] = abiCoder.decode(['tuple(tuple(uint256 give, uint256 want)[] swapFills, bytes32[] secrets)'], ratioArgs) as unknown as [
-      { swapFills: readonly { give: bigint; want: bigint }[]; secrets: readonly string[] },
+    const [decoded] = abiCoder.decode(['tuple(tuple(uint256 give, uint256 want)[] swapFills)'], ratioArgs) as unknown as [
+      { swapFills: readonly { give: bigint; want: bigint }[] },
     ];
     const swapFill = decoded.swapFills[0];
     assert(Boolean(swapFill && swapFill.give > 0n && swapFill.want > 0n), `swap fill present for the pending fill (${pendingGive})`);

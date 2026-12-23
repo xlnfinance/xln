@@ -3,7 +3,6 @@ import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { AbiCoder, Interface, ParamType, Wallet, keccak256, solidityPacked, toUtf8Bytes } from 'ethers';
 import { Depository__factory } from '../../../../jurisdictions/typechain-types/index.ts';
-import { encodeClauseEvaluatorArgs, wrapTransformerArgs } from '../../../protocol/dispute/arguments';
 import { BATCH_ABI } from '../../../protocol/dispute/proof-body';
 import { hashHtlcSecret } from '../../../protocol/htlc/utils';
 import { createWatchtowerStore } from '../../../node/watchtower/store';
@@ -104,6 +103,7 @@ const sequenceAppointment = async (lookupKey: string, runtimeId: string) => {
       lastResortWindowSeconds: 8,
       appointmentSequence: 4,
       ownerAuthorizationHanko: '0xbeef',
+      paymentSecrets: [],
       latestProof: {
         counterentity: '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
         finalNonce: 4,
@@ -171,6 +171,7 @@ describe('watchtower delayed last-resort sweep', () => {
       lastResortWindowSeconds: 8,
       appointmentSequence: 1,
       ownerAuthorizationHanko: '0xbeef',
+      paymentSecrets: [],
       latestProof: {
         counterentity: `0x${'44'.repeat(32)}`,
         finalNonce: 2,
@@ -194,6 +195,14 @@ describe('watchtower delayed last-resort sweep', () => {
       ...remedy,
       latestProof: { ...remedy.latestProof, sig: '' },
     }))).rejects.toThrow('WATCHTOWER_REMEDY_SIGNATURE_INVALID');
+    await expect(decodeTowerCounterDisputeRemedy(encodeTowerCounterDisputeRemedy({
+      ...remedy,
+      paymentSecrets: ['0x1234'],
+    }))).rejects.toThrow('WATCHTOWER_REMEDY_PAYMENT_SECRET_INVALID');
+    await expect(decodeTowerCounterDisputeRemedy(encodeTowerCounterDisputeRemedy({
+      ...remedy,
+      paymentSecrets: Array.from({ length: 33 }, () => `0x${'66'.repeat(32)}`),
+    }))).rejects.toThrow('WATCHTOWER_REMEDY_PAYMENT_SECRETS_INVALID');
   });
 
   test('allows configured public RPC slots by default', () => {
@@ -244,6 +253,7 @@ describe('watchtower delayed last-resort sweep', () => {
           lastResortWindowSeconds: 8,
           appointmentSequence: 1,
           ownerAuthorizationHanko: '0xbeef',
+          paymentSecrets: [],
           latestProof: {
             counterentity: '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
             finalNonce: 2,
@@ -341,6 +351,7 @@ describe('watchtower delayed last-resort sweep', () => {
         lastResortWindowSeconds: 8,
         appointmentSequence: 5,
         ownerAuthorizationHanko: '0xbeef',
+        paymentSecrets: [],
 	        latestProof: {
 	          counterentity,
 	          finalNonce: 2,
@@ -548,6 +559,7 @@ describe('watchtower delayed last-resort sweep', () => {
         lastResortWindowSeconds: 8,
         appointmentSequence: 9,
         ownerAuthorizationHanko: '0xbeef',
+        paymentSecrets: [],
         latestProof: {
           counterentity: '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
           finalNonce: 2,
@@ -675,6 +687,7 @@ describe('watchtower delayed last-resort sweep', () => {
         lastResortWindowSeconds: 8,
         appointmentSequence: 10,
         ownerAuthorizationHanko: '0xbeef',
+        paymentSecrets: [],
         latestProof: {
           counterentity: '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
           finalNonce: 2,
@@ -772,6 +785,7 @@ describe('watchtower delayed last-resort sweep', () => {
         lastResortWindowSeconds: 8,
         appointmentSequence: 12,
         ownerAuthorizationHanko: '0xbeef',
+        paymentSecrets: [],
         latestProof: {
           counterentity: '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
           finalNonce: 6,
@@ -1005,6 +1019,7 @@ const activeDisputeScenario = async (towerWallet: { address: string }, lookupKey
     lastResortWindowSeconds: 8,
     appointmentSequence: 5,
     ownerAuthorizationHanko: '0xbeef',
+    paymentSecrets: [],
     latestProof: {
       counterentity, finalNonce: 2, proposerIsLeft: false, finalProofbody,
       leftArguments: '0x', rightArguments: '0x', sig: '0xcafe',
@@ -1192,7 +1207,6 @@ const runRevealPair = async (
         allowances: [{ deltaIndex: 0n, rightAllowance: 20n, leftAllowance: 20n }],
       }],
     };
-    const leftArguments = wrapTransformerArgs([encodeClauseEvaluatorArgs([], secretBytes)]);
     const encryptedRemedy = await encryptTowerPayloadForWatchSeed(
       encodeTowerCounterDisputeRemedy({
         version: 1,
@@ -1205,12 +1219,13 @@ const runRevealPair = async (
         lastResortWindowSeconds: 8,
         appointmentSequence: 1,
         ownerAuthorizationHanko: '0xbeef',
+        paymentSecrets: secretBytes,
         latestProof: {
           counterentity,
           finalNonce: 2,
           proposerIsLeft: false,
           finalProofbody,
-          leftArguments,
+          leftArguments: '0x',
           rightArguments: '0x',
           sig: '0xcafe',
         },
@@ -1477,7 +1492,8 @@ test('RC11: payment reveal recovers from a nonce gap by re-broadcasting at conti
       allowances: [{ deltaIndex: 0n, rightAllowance: 20n, leftAllowance: 20n }],
     }],
   };
-  const leftArguments = wrapTransformerArgs([encodeClauseEvaluatorArgs([], secretBytes)]);
+  // A secret whose hash the signed body does not hold is never published.
+  const paymentSecrets = [`0x${'33'.repeat(32)}`, ...secretBytes];
   const encryptedRemedy = await encryptTowerPayloadForWatchSeed(
     encodeTowerCounterDisputeRemedy({
       version: 1,
@@ -1490,12 +1506,13 @@ test('RC11: payment reveal recovers from a nonce gap by re-broadcasting at conti
       lastResortWindowSeconds: 8,
       appointmentSequence: 1,
       ownerAuthorizationHanko: '0xbeef',
+      paymentSecrets,
       latestProof: {
         counterentity,
         finalNonce: 2,
         proposerIsLeft: false,
         finalProofbody,
-        leftArguments,
+        leftArguments: '0x',
         rightArguments: '0x',
         sig: '0xcafe',
       },

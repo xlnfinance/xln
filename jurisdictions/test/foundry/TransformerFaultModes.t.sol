@@ -344,7 +344,7 @@ contract TransformerFaultModes is Test {
     uint256 succeededRuns = 0;
     for (uint256 gasLimit = 300_000; gasLimit <= 1_200_000; gasLimit += 150_000) {
       try decoder.applyBatch{gas: gasLimit}(
-        deltas, tokenIds, encodedBatch, starterArgs, "", block.timestamp, block.timestamp,
+        deltas, tokenIds, encodedBatch, starterArgs, "",
         bytes32(uint256(1)), bytes32(uint256(2)), block.timestamp, block.timestamp + 100, 600, 600
       ) returns (Int768[] memory out) {
         succeededRuns += 1;
@@ -358,7 +358,7 @@ contract TransformerFaultModes is Test {
     assertGt(succeededRuns, 0, "sufficient gas budgets must succeed cleanly");
 
     Int768[] memory malformedOut = decoder.applyBatch(
-      deltas, tokenIds, encodedBatch, hex"01", "", block.timestamp, block.timestamp,
+      deltas, tokenIds, encodedBatch, hex"01", "",
       bytes32(uint256(1)), bytes32(uint256(2)), block.timestamp, block.timestamp + 100, 600, 600
     );
     assertEq(malformedOut[0].low, 0, "malformed evidence remains soft empty");

@@ -361,7 +361,7 @@
   "linkReferences": {},
   "deployedLinkReferences": {},
   "immutableReferences": {
-    "25980": [
+    "25719": [
       {
         "length": 32,
         "start": 777
@@ -369,5 +369,5 @@
     ]
   },
   "inputSourceName": "project/solidity/ERC20Mock.sol",
-  "buildInfoId": "solc-0_8_37-18e77e3fb8ca96f1a46195a9caae3f6eeee9d3ee"
+  "buildInfoId": "solc-0_8_37-98168db6c9ed9117a504e71a8dd966bb88233014"
 }

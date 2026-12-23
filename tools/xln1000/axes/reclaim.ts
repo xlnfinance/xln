@@ -90,7 +90,7 @@ const STATE_TYPES: readonly StateType[] = [
     why: 'ClauseEvaluator.sol:258-290',
     deferred: false,
     tests: [
-      'uses timestamp deadlines for payment secrets from arguments and on-chain reveals',
+      'pays a payment only from a registry reveal recorded by its deadline',
       'test_lateSecretsDoNotApplyEitherFullWidthHtlc',
     ],
   },

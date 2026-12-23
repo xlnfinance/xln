@@ -278,7 +278,6 @@ export const handleDisputeFinalize = async (
   }
   verifyCounterProofIdentity(entityState, account, counterpartyId, selection);
   const finalProof = buildFinalProofPayload(
-    newState,
     account,
     counterpartyId,
     selection,

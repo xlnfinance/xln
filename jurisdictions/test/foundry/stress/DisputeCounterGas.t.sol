@@ -83,8 +83,8 @@ contract DisputeCounterGasTest is DisputeGasFixture {
                 newer.watchSeed
             )
         );
-        // Publish Pull witnesses before the last-resort tower window.
-        _revealPulls(pulls);
+        // Publish secrets and Pull witnesses before the last-resort tower window.
+        _reveal(payments, pulls);
         if (watchtower) {
             vm.warp(block.timestamp + DISPUTE_WINDOW_SECONDS - 10);
             FinalDisputeProof memory params = FinalDisputeProof(entity[0], 1, COUNTER_NONCE,

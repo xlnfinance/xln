@@ -15,10 +15,11 @@ import type { ScheduledHookBase } from './types';
 import { isSecretAckPendingPayment, type SecretAckPendingPayment } from '../../books/pay/views';
 
 import { compareStableText } from '../../protocol/serialization';
-import { canProcessAccountTxForDisputeStatus } from '../../account/consensus/dispute/policy';
+import { canProcessAccountTxForDisputeStatus, isFrozenForDispute } from '../../account/consensus/dispute/policy';
 import type { HtlcLock, AccountReplica, AccountTx, PullCommitment } from '../../types/account';
 import { getCrossJurisdictionCommittedProofRatio } from '../../extensions/cross-j';
 import { crossJSourceClaimAt } from '../../extensions/cross-j/deadlines';
+import { isSecretRevealUnderway } from '../../jurisdiction/machine/batch';
 import { normalizeEntityRef } from '../tx/account-key';
 
 type DerivedHtlcTimeout = ScheduledHookBase<'htlc_timeout', {
@@ -78,26 +79,21 @@ const isHtlcTimeoutHeld = (state: EntityState, accountId: string, account: Accou
 };
 
 /**
- * A payment owed to us in a disputed Account counts only if its secret is on chain before its deadline. It leaves this
- * set once it waits in the draft or in flight, so nothing polls for a new one. An aborted batch does not count:
- * it may keep reverting, so the secret moves from there to the draft.
+ * A payment owed to us in an Account frozen for a dispute counts only if its secret is on chain before its deadline.
+ * The start need not be observed or even sent: the registry keeps the reveal for it. The payment leaves this set once
+ * its reveal is underway, so nothing polls for a new one.
  */
 export const awaitsOnChainReveal = (state: EntityState, account: AccountReplica, entry: SecretAckPendingPayment): boolean => {
   const lock = account.state.locks.get(entry.hashlock);
-  if (!account.activeDispute?.observedOnChain || entry.revealedOnChain) return false;
-  if (!lock || lock.timelock <= 0n || Math.floor(state.timestamp / 1000) > Number((lock.timelock - 1n) / 1000n)) return false;
-  const { batch, sentBatch } = state.jBatchState ?? {};
-  return ![batch, sentBatch?.batch].some(queued =>
-    queued?.revealSecrets.some(reveal => reveal.secret.toLowerCase() === entry.secret.toLowerCase()));
+  if (!lock || entry.revealedOnChain || lock.timelock <= 0n || Math.floor(state.timestamp / 1000) > Number((lock.timelock - 1n) / 1000n)) return false;
+  return !isSecretRevealUnderway(state.jBatchState, entry.secret);
 };
 
-/** When a known secret must act: its peer withholds the ACK, or the Account is in a dispute. */
+/** When a known secret must act: its peer withholds the ACK, or the Account is frozen for a dispute. */
 const secretDueAt = (state: EntityState, entry: SecretAckPendingPayment): number | null => {
   const account = state.accounts.get(entry.inboundEntity);
   if (!account) return null;
-  if (canProcessAccountTxForDisputeStatus(account.status) && !account.activeDispute) {
-    return secretAckTriggerAt(state, account, entry);
-  }
+  if (!isFrozenForDispute(account)) return secretAckTriggerAt(state, account, entry);
   return awaitsOnChainReveal(state, account, entry) ? entry.secretAckStartedAt : null;
 };
 

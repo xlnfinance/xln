@@ -10,6 +10,7 @@ use crate::cross_j::{DisputeBookRemovalPlan, RevealQueueResult, plan_dispute_boo
 use crate::j_batch::{
     InitialDisputeProof, JBatch, JBatchState, ProofBody, proof_body_from_engine, proof_body_hash,
 };
+use crate::paybook::PaybookChanges;
 use crate::swapbook::SameJOutputDelta;
 use crate::{
     EntityFrameEvent, EntityKernelError, EntityStateSlice, EntityTxKind, LocalEntityOutput,
@@ -18,6 +19,7 @@ use crate::{
 use super::dispute_arguments::{
     MAX_ARGUMENT_BYTES, arguments_after_own_proposal, own_arguments, sanitized,
 };
+use super::payment_reveals::queue_known_payment_reveals;
 use super::types::{
     AccountEnvelopeMutation, DisputeStartEntityTx, LocalAccountFinancialView,
     PrepareDisputeEntityTx,
@@ -93,7 +95,7 @@ fn view<'a>(
         .and_then(|view| view.dispute.as_ref())
 }
 
-fn last4(entity_id: &str) -> &str {
+pub(super) fn last4(entity_id: &str) -> &str {
     &entity_id[entity_id.len().saturating_sub(4)..]
 }
 
@@ -463,9 +465,7 @@ fn start_hanko_is_valid(
 /// with it, and without the commitment the chain takes no arguments of ours. The chain takes one
 /// commitment, so of two such proofs only the stronger is covered. TS `buildCounterEvidence`.
 fn counter_evidence(
-    state: &EntityStateSlice,
     dispute: &ResidentAccountDisputeView,
-    counterparty: &str,
     initial_rank: (u64, bool),
     initial_hash: &[u8; 32],
     initial_arguments: &[u8],
@@ -491,7 +491,7 @@ fn counter_evidence(
         if hashed_body(&next.proof_body, KIND)?.1 != draft.proof_body_hash {
             return Ok(NONE);
         }
-        arguments_after_own_proposal(state, dispute.owner_is_left, next, counterparty)?
+        arguments_after_own_proposal(dispute.owner_is_left, next)?
     } else if draft.proof_body_hash == *initial_hash {
         // A refusal signs the committed state again, so the initial arguments fit it.
         initial_arguments.to_vec()
@@ -567,9 +567,9 @@ pub(super) fn start(
             ),
         ));
     }
+    let evaluator = clause_evaluator(dispute, KIND)?;
     // Pull semantics come from the signed ProofBody, never from a route hint.
-    let has_pulls =
-        crate::cross_j::proof_body_has_signed_pulls(&body, clause_evaluator(dispute, KIND)?)?;
+    let has_pulls = crate::cross_j::proof_body_has_signed_pulls(&body, evaluator)?;
     if let Some(route_id) = tx.cross_jurisdiction_route_id.as_deref()
         && !has_pulls
     {
@@ -597,12 +597,10 @@ pub(super) fn start(
         .filter(|value| *value != "0x")
     {
         Some(value) => sanitized(bytes(value, KIND, "STARTER_ARGUMENTS").unwrap_or_default()),
-        None => own_arguments(state, dispute, counterparty)?,
+        None => own_arguments(dispute)?,
     };
     let (starter_counter_arguments, starter_counter_proof_commitment) = counter_evidence(
-        state,
         dispute,
-        counterparty,
         (stored.nonce, stored.proposer_is_left),
         &body_hash,
         &starter_initial_arguments,
@@ -641,7 +639,7 @@ pub(super) fn start(
         Some(active) => active,
         None => active_dispute_value(dispute, &proof, stored.nonce)?,
     };
-    let body = has_pulls.then(|| proof.initial_proofbody.clone());
+    let body = proof.initial_proofbody.clone();
     let j_state = state.j_batch_state.get_or_insert_with(JBatchState::default);
     j_state.batch.dispute_starts.push(proof);
     mutations.push((
@@ -652,15 +650,15 @@ pub(super) fn start(
             active_dispute: Some(active_dispute),
         },
     ));
-    if let Some(body) = body {
-        queue_start_registrations(
-            state,
-            counterparty,
-            &body,
-            clause_evaluator(dispute, KIND)?,
-            runtime_seed,
-            events,
-        )?;
+    // A payment settles only from the registry, so its secret leaves in the deadline batch
+    // ahead of the start too.
+    let committed = PaybookChanges::default();
+    let payments =
+        queue_known_payment_reveals(state, &committed, events, counterparty, &body, evaluator)?;
+    if has_pulls {
+        queue_start_registrations(state, counterparty, &body, evaluator, runtime_seed, events)?;
+    }
+    if has_pulls || payments > 0 {
         request_draft_broadcast(state, routed_outputs)?;
     }
     status(

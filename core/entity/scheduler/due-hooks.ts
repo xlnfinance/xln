@@ -10,6 +10,7 @@ import { createStructuredLogger, shortHash, shortId } from '../../support/logger
 import { programPaymentTermination } from '../../books/pay/lifecycle';
 import { awaitsOnChainReveal, type DerivedDeadline, type DerivedSecretAckTimeout } from './derived-deadlines';
 import { J_BATCH_CONTRACT_LIMITS, batchAddRevealSecret, initJBatch } from '../../jurisdiction/machine/batch';
+import { isFrozenForDispute } from '../../account/consensus/dispute/policy';
 import { requireAccountClauseEvaluatorAddress } from '../../account/consensus/helpers';
 import { createDueHookPlan, type DueHookPlan } from './due-hook-types';
 import { processDisputeDeadlineHook } from './dispute-deadline-hook';
@@ -59,7 +60,7 @@ const processSecretAckTimeout = (
     programPaymentTermination(replica.state, hashlock, bookIntentSlot);
     return;
   }
-  if (account.activeDispute) {
+  if (isFrozenForDispute(account)) {
     if (!awaitsOnChainReveal(replica.state, account, route)) return;
     batchAddRevealSecret(
       replica.state.jBatchState ??= initJBatch(),

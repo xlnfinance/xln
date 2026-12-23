@@ -272,8 +272,8 @@ describe('cross-jurisdiction security invariants', () => {
     });
     state.crossJurisdictionSwaps?.set(route.orderId, route);
     const pullArgs = ethers.AbiCoder.defaultAbiCoder().encode(
-      ['tuple(tuple(uint256 give, uint256 want)[] swapFills, bytes32[] secrets)'],
-      [{ swapFills: [], secrets: [] }],
+      ['tuple(tuple(uint256 give, uint256 want)[] swapFills)'],
+      [{ swapFills: [] }],
     );
     const starterInitialArguments = ethers.AbiCoder.defaultAbiCoder().encode(['bytes[]'], [[pullArgs]]);
 

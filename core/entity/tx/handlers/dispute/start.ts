@@ -27,6 +27,7 @@ import {
 } from './start-evidence';
 import { verifyStartHanko } from './start-hanko';
 import { requireAccountClauseEvaluatorAddress } from '../../../../account/consensus/helpers';
+import { queueKnownProofBodyPaymentReveals } from '../../../dispute-payment-reveals';
 import { queueSourceHubClaimRegistrationsForAccount } from '../../j-events-htlc';
 
 type StartTx = Extract<EntityTx, { type: 'disputeStart' }>;
@@ -66,7 +67,6 @@ const queuePullDisputeRegistrations = (
   state: EntityState,
   tx: StartTx,
   evidence: StartEvidence,
-  outputs: EntityInput[],
   runtimeSeed: string | undefined,
   canonicalClauseEvaluatorAddress: string,
 ): void => {
@@ -84,7 +84,6 @@ const queuePullDisputeRegistrations = (
       addMessage(state, `❌ Cross-j claim ${routeId}: source reveal missed its deadline`);
     }
   }
-  requestDisputeDraftBroadcast(state, outputs);
 };
 
 const queueDisputeStart = (
@@ -97,7 +96,7 @@ const queueDisputeStart = (
   outputs: EntityInput[],
   runtimeSeed: string | undefined,
   canonicalClauseEvaluatorAddress: string,
-): boolean => {
+): void => {
   const batchState = requireJBatchState(state);
   const batch = batchState.batch;
   const hasPulls = proofBodyHasPulls(evidence.initialProofbody, canonicalClauseEvaluatorAddress);
@@ -135,6 +134,10 @@ const queueDisputeStart = (
       finalizeQueued: false,
     },
   });
+  // A payment settles only from the registry, so its secret leaves in the deadline batch ahead of the start too.
+  const payments = queueKnownProofBodyPaymentReveals(
+    state, tx.data.counterpartyEntityId, evidence.initialProofbody, canonicalClauseEvaluatorAddress,
+  );
   if (hasPulls) {
     // A verified Target witness may have arrived while order removal was still
     // preparing this dispute. Its registration counts from the moment it is mined,
@@ -145,12 +148,11 @@ const queueDisputeStart = (
       state,
       tx,
       evidence,
-      outputs,
       runtimeSeed,
       canonicalClauseEvaluatorAddress,
     );
   }
-  return true;
+  if (hasPulls || payments > 0) requestDisputeDraftBroadcast(state, outputs);
 };
 
 export const handleDisputeStart = async (
@@ -201,7 +203,7 @@ export const handleDisputeStart = async (
   if (!(await verifyStartHanko(entityState, newState, account, counterpartyId, evidence, env))) {
     return { newState, outputs };
   }
-  if (!queueDisputeStart(
+  queueDisputeStart(
     env,
     entityState,
     newState,
@@ -211,7 +213,7 @@ export const handleDisputeStart = async (
     outputs,
     env.runtimeSeed,
     requireAccountClauseEvaluatorAddress(env.state, account.state),
-  )) return { newState, outputs };
+  );
   disputeLog.debug('start.jbatch_queued', {
     entity: shortId(entityState.entityId),
     counterparty: shortId(counterpartyId),

@@ -402,15 +402,24 @@ impl JBatchState {
         }
     }
 
+    /// On its way to the chain. An aborted batch returns its reveals to the draft, so nothing else
+    /// can hold one (TS `isSecretRevealUnderway`).
+    pub(crate) fn is_secret_reveal_underway(&self, secret: &Word) -> bool {
+        std::iter::once(&self.batch)
+            .chain(self.sent_batch.as_ref().map(|sent| &sent.batch))
+            .flat_map(|batch| &batch.reveal_secrets)
+            .any(|reveal| reveal.secret == *secret)
+    }
+
     pub(crate) fn add_secret_reveal(&mut self, transformer: [u8; 20], secret: Word) {
-        let reveal = SecretReveal {
+        if self.is_secret_reveal_underway(&secret) {
+            return;
+        }
+        self.batch.reveal_secrets.push(SecretReveal {
             transformer,
             secret,
-        };
-        if !self.batch.reveal_secrets.contains(&reveal) {
-            self.batch.reveal_secrets.push(reveal);
-            self.note_draft_work();
-        }
+        });
+        self.note_draft_work();
     }
 }
 

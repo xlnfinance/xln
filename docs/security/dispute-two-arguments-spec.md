@@ -6,7 +6,7 @@ Status: canonical on-chain and Runtime dispute protocol (`Court.sol`, `Depositor
 
 ## 1. Problem and dual-blob commitment
 
-A co-signed `ProofBody` commits deterministic Clause bytecode and parameters (`ClauseEvaluator.sol`), while dynamic execution witnesses (HTLC preimages and 2D `SwapFill(give, want)` tuples) may become known only after that `ProofBody` is signed. Positional dynamic arguments must remain strictly bound to the exact `ProofBody` finalized; reconstructing arguments from newer live `AccountState` can shift Clause indices and apply valid witnesses to the wrong signed program.
+A co-signed `ProofBody` commits deterministic Clause bytecode and parameters (`ClauseEvaluator.sol`), while dynamic execution witnesses (2D `SwapFill(give, want)` tuples) may become known only after that `ProofBody` is signed. Positional dynamic arguments must remain strictly bound to the exact `ProofBody` finalized; reconstructing arguments from newer live `AccountState` can shift Clause indices and apply valid witnesses to the wrong signed program.
 
 At `startDispute`, `InitialDisputeProof` therefore commits the full `initialProofbody` (checking structural bounds and `ProofBody <= 176 KiB` byte ceilings on-chain, while Runtime `dispute-gas-budget.ts` enforces the 5,000,000-gas worst-case evaluation bound pre-sign) plus **two** starter-owned argument blobs:
 
@@ -31,7 +31,7 @@ At finalization (`FinalDisputeProof`), `Court.sol` selects starter arguments det
 - Finalizing the exact `starterCounterProofCommitment` identity verifies `starterArguments` against `starterCounterArgumentsCommitment`.
 - Finalizing any other valid winning counter-proof (`finalNonce > nonce`, or equal-nonce `LEFT` overriding `RIGHT`) succeeds with empty starter-side arguments (`""`), preventing both stale-state vetoes and cross-program argument mispairing.
 - Malformed dynamic argument wrappers soft-decode to empty witnesses inside `ClauseEvaluator.sol`, whereas missing code, OOG, or reverting Clause batches revert finalization and leave the active dispute intact.
-- Cross-Jurisdiction `Pull` witnesses never travel in `starterArguments` or `otherArguments`; `ClauseEvaluator.applyPull` reads `HashLadderRegistry` directly.
+- Payment secrets and cross-Jurisdiction `Pull` witnesses never travel in `starterArguments` or `otherArguments`; `ClauseEvaluator.applyPayment` and `applyPull` read the Depository reveal registries directly.
 
 ---
 

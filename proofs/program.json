@@ -331,6 +331,28 @@
       "residualRisks": [
         "No exhaustive crash-cutpoint harness or production mapping exists."
       ]
+    },
+    {
+      "id": "C11",
+      "phase": 2,
+      "evidenceStatus": "bounded",
+      "complete": false,
+      "statement": "For one cross-chain order the atomic pair protects an honest user against any hub and an honest hub against any user, within the Lean model.",
+      "evidenceSha": "444e3febd0cac3edd85ec7f8d9c3c93b87321ccd",
+      "evidence": [
+        "proofs/lean/report.md",
+        "proofs/lean/CrossJ.lean",
+        "proofs/lean/crossj.test.ts"
+      ],
+      "auditIds": [],
+      "metrics": {
+        "theoremsReported": 12,
+        "refusedDesigns": 5
+      },
+      "residualRisks": [
+        "The model is tied to the code by hand; only deadlines, ratio and theorem names are compared by a test.",
+        "No independent audits. One order per Account; collateral, gas and crash recovery are outside the model."
+      ]
     }
   ]
 }

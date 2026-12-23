@@ -21,15 +21,13 @@ contract WideTransformerTest is Test {
     tokens[0] = 1;
     vm.expectRevert(ClauseEvaluator.InvalidLendingCovenant.selector);
     transformer.applyBatch(
-      new Int768[](1), tokens, abi.encode(batch), "", "", 0, 0,
+      new Int768[](1), tokens, abi.encode(batch), "", "",
       bytes32(uint256(1)), bytes32(uint256(2)), 2, 3, 0, 0
     );
   }
 
-  /// This test is the caller, so it is the reveal registry: nothing is revealed on chain.
-  function secretReveals(bytes32) external pure returns (uint256) {
-    return 0;
-  }
+  /// This test is the caller, so it is the reveal registry.
+  mapping(bytes32 => uint256) public secretReveals;
 
   /// A caller with no registry cannot prove a secret unrevealed: the payment fails loud.
   function test_paymentWithoutRevealRegistryFailsLoud() public {
@@ -47,7 +45,7 @@ contract WideTransformerTest is Test {
     vm.expectRevert(abi.encodeWithSelector(ClauseEvaluator.PullRevealRegistryUnavailable.selector, noRegistry));
     vm.prank(noRegistry);
     transformer.applyBatch(
-      deltas, tokenIds, encodedBatch, "", "", 0, 0,
+      deltas, tokenIds, encodedBatch, "", "",
       bytes32(uint256(1)), bytes32(uint256(2)), 0, 0, 0, 0
     );
   }
@@ -58,28 +56,25 @@ contract WideTransformerTest is Test {
     assertEq(actual.low, low, "low limb");
   }
 
-  function _oppositePayments(bool positiveRevealed, bool negativeRevealed, uint256 argumentTimestamp)
-    internal view returns (Int768 memory)
+  function _oppositePayments(bool positiveRevealed, bool negativeRevealed, uint256 revealedAt)
+    internal returns (Int768 memory)
   {
-    bytes32 positiveSecret = bytes32("wide-positive");
-    bytes32 negativeSecret = bytes32("wide-negative");
+    bytes32 positiveHash = keccak256("wide-positive");
+    bytes32 negativeHash = keccak256("wide-negative");
+    secretReveals[positiveHash] = positiveRevealed ? revealedAt : 0;
+    secretReveals[negativeHash] = negativeRevealed ? revealedAt : 0;
     ClauseEvaluator.Batch memory batch;
     batch.payment = new ClauseEvaluator.Payment[](2);
-    batch.payment[0] = ClauseEvaluator.Payment(0, SignedAmount(false, MAX), 10, keccak256(abi.encode(positiveSecret)));
-    batch.payment[1] = ClauseEvaluator.Payment(0, SignedAmount(true, MAX), 10, keccak256(abi.encode(negativeSecret)));
+    batch.payment[0] = ClauseEvaluator.Payment(0, SignedAmount(false, MAX), 10, positiveHash);
+    batch.payment[1] = ClauseEvaluator.Payment(0, SignedAmount(true, MAX), 10, negativeHash);
     batch.swap = new ClauseEvaluator.Swap[](0);
     batch.pull = new ClauseEvaluator.Pull[](0);
-    ClauseEvaluator.Arguments memory arguments;
-    arguments.swapFills = new ClauseEvaluator.SwapFill[](0);
-    arguments.secrets = new bytes32[](2);
-    arguments.secrets[0] = positiveRevealed ? positiveSecret : bytes32(0);
-    arguments.secrets[1] = negativeRevealed ? negativeSecret : bytes32(0);
     Int768[] memory deltas = new Int768[](1);
     deltas[0] = WideMath.expand(WideMath.fromInt(7));
     uint256[] memory tokenIds = new uint256[](1);
     tokenIds[0] = 1;
     return transformer.applyBatch(
-      deltas, tokenIds, abi.encode(batch), abi.encode(arguments), "", argumentTimestamp, 0,
+      deltas, tokenIds, abi.encode(batch), "", "",
       bytes32(uint256(1)), bytes32(uint256(2)), 0, 0, 0, 0
     )[0];
   }
@@ -110,10 +105,10 @@ contract WideTransformerTest is Test {
     _assertDelta(_oppositePayments(true, false, 1), 0, 1, 6);
   }
 
-  function oppositePayments(bool positiveRevealed, bool negativeRevealed, uint256 argumentTimestamp)
-    external view returns (Int768 memory)
+  function oppositePayments(bool positiveRevealed, bool negativeRevealed, uint256 revealedAt)
+    external returns (Int768 memory)
   {
-    return _oppositePayments(positiveRevealed, negativeRevealed, argumentTimestamp);
+    return _oppositePayments(positiveRevealed, negativeRevealed, revealedAt);
   }
 
   function test_unrevealedHtlcRejectsNegativeZeroAndPreservesPositiveZero() public {
@@ -128,7 +123,7 @@ contract WideTransformerTest is Test {
     uint256[] memory tokenIds = new uint256[](1);
     tokenIds[0] = 1;
     Int768[] memory result = transformer.applyBatch(
-      deltas, tokenIds, abi.encode(batch), "", "", 0, 0,
+      deltas, tokenIds, abi.encode(batch), "", "",
       bytes32(uint256(1)), bytes32(uint256(2)), 0, 0, 0, 0
     );
     _assertDelta(result[0], 0, 1, 7);
@@ -136,7 +131,7 @@ contract WideTransformerTest is Test {
     batch.payment[0].amount.negative = true;
     vm.expectRevert(WideMath.NonCanonicalSign.selector);
     transformer.applyBatch(
-      deltas, tokenIds, abi.encode(batch), "", "", 0, 0,
+      deltas, tokenIds, abi.encode(batch), "", "",
       bytes32(uint256(1)), bytes32(uint256(2)), 0, 0, 0, 0
     );
   }
@@ -151,12 +146,11 @@ contract WideTransformerTest is Test {
     ClauseEvaluator.Arguments memory counterparty;
     counterparty.swapFills = new ClauseEvaluator.SwapFill[](1);
     counterparty.swapFills[0] = ClauseEvaluator.SwapFill(expected, expected);
-    counterparty.secrets = new bytes32[](0);
     uint256[] memory tokenIds = new uint256[](2);
     tokenIds[0] = 1;
     tokenIds[1] = 2;
     Int768[] memory result = transformer.applyBatch(
-      new Int768[](2), tokenIds, abi.encode(batch), "", abi.encode(counterparty), 0, 0,
+      new Int768[](2), tokenIds, abi.encode(batch), "", abi.encode(counterparty),
       bytes32(uint256(1)), bytes32(uint256(2)), 0, 0, 0, 0
     );
     _assertDelta(result[0], -1, MAX, MAX - expected + 1);
