@@ -57,14 +57,6 @@ fn string(fields: &Fields, key: &str) -> Result<String, String> {
     }
 }
 
-fn optional_string(fields: &Fields, key: &str) -> Result<Option<String>, String> {
-    match get(fields, key) {
-        None => Ok(None),
-        Some(CanonicalValue::String(value)) => Ok(Some(value.clone())),
-        _ => Err(format!("Cross-j field must be string: {key}")),
-    }
-}
-
 fn bigint(fields: &Fields, key: &str) -> Result<BigInt, String> {
     match required(fields, key)? {
         CanonicalValue::BigInt(value) => Ok(value.clone()),

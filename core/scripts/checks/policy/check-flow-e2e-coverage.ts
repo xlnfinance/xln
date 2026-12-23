@@ -8,21 +8,7 @@ type CoverageRequirement = {
   patterns: string[];
 };
 
-const readText = (path: string): string => {
-  if (path !== 'core/__tests__/cross-jurisdiction-swap.test.ts') return readFileSync(path, 'utf8');
-  return [
-    'core/__tests__/cross-j/swap/cross-jurisdiction-swap-part-1.test.ts',
-    'core/__tests__/cross-j/swap/cross-jurisdiction-swap-part-2a.test.ts',
-    'core/__tests__/cross-j/swap/cross-jurisdiction-swap-part-2b.test.ts',
-    'core/__tests__/cross-j/swap/cross-jurisdiction-swap-part-3.test.ts',
-    'core/__tests__/cross-j/swap/cross-jurisdiction-swap-part-4.test.ts',
-    'core/__tests__/cross-j/swap/cross-jurisdiction-swap-part-5.test.ts',
-    'core/__tests__/cross-j/swap/lifecycle/cross-jurisdiction-expiry.test.ts',
-    'core/__tests__/testing/audit/audit-failfast-regressions-part-6.test.ts',
-  ]
-    .map(file => readFileSync(file, 'utf8'))
-    .join('\n');
-};
+const readText = (path: string): string => readFileSync(path, 'utf8');
 
 const includesAll = (text: string, patterns: string[], file: string): string[] => {
   const missing: string[] = [];
@@ -207,15 +193,31 @@ const requirements: CoverageRequirement[] = [
   },
   {
     area: 'cross-j',
-    file: 'core/__tests__/cross-jurisdiction-swap.test.ts',
+    file: 'core/__tests__/cross-j/swap/cross-jurisdiction-swap-part-1.test.ts',
+    patterns: ['cross-j close proposals are accepted only as one exact source+target cohort'],
+  },
+  {
+    area: 'cross-j',
+    file: 'core/__tests__/cross-j/swap/cross-jurisdiction-swap-part-2b.test.ts',
     patterns: [
-      'cross-j close proposals are accepted only as one exact source+target cohort',
       'clear request reveals one source pull binary and can cancel remainder',
       'target cross_pull_close rejects user-authored economics before target binding has fill progress',
-      'cross-j orderbook sweep closes expired unfilled route instead of being a no-op',
-      'production API exposes only the hashledger orderbook flow',
-      'disputeStart treats pending cross_pull_close as foldable dispute evidence',
     ],
+  },
+  {
+    area: 'cross-j',
+    file: 'core/__tests__/cross-j/swap/lifecycle/cross-jurisdiction-expiry.test.ts',
+    patterns: ['only an explicit cancel closes an unfilled pair at the source claim boundary'],
+  },
+  {
+    area: 'cross-j',
+    file: 'core/__tests__/cross-j/swap/cross-jurisdiction-swap-part-4.test.ts',
+    patterns: ['production API exposes only the hashledger orderbook flow'],
+  },
+  {
+    area: 'cross-j',
+    file: 'core/__tests__/testing/audit/audit-failfast-regressions-part-6.test.ts',
+    patterns: ['disputeStart treats pending cross_pull_close as foldable dispute evidence'],
   },
 ];
 

@@ -3635,6 +3635,15 @@ fn apply_clear_request(
                     "🌉 Cross-j clear {order_id} waiting for the source close"
                 )));
             }
+            // A same-frame admission is still an Upsert, not yet in pair_by_order.
+            // TS skips it at matching because the route is now clearing.
+            if prelude.orderbook_deltas.is_empty()
+                && state.orderbook.is_some()
+                && xln_rscore_engine::cross_j_route::is_opening_route(&route)
+                && route_book_owner(&route) == local
+            {
+                prelude.orderbook_deltas.push(book_removal_delta(&route)?);
+            }
             return queue_paired_close(
                 state,
                 route,
@@ -4931,6 +4940,57 @@ mod tests {
                 "cross:stack:1:0x1111111111111111111111111111111111111111:2/stack:2:0x2222222222222222222222222222222222222222:1".into(),
             ))
         );
+    }
+
+    #[test]
+    fn local_clear_cancels_an_admission_before_the_book_stage() {
+        let kind = EntityTxKind::AdmitCrossJurisdictionBookOrder;
+        let route = canonical_route(&route("resting", true), kind).unwrap();
+        let hub = route_book_owner(&route);
+        let user = nested_text(&route, "source", "entityId")
+            .unwrap()
+            .to_owned();
+        let mut owner = EntityStateSlice::empty(&hub, 2_000);
+        owner.orderbook = Some(crate::OrderbookState::empty(10_000));
+        let mut view = crate::local_financial::test_fixtures::account_view();
+        let binding = pull_binding(&route, "source", kind).unwrap();
+        view.pulls.insert(
+            "source-pull".into(),
+            obj(vec![("crossJurisdiction", binding)]),
+        );
+        let views = BTreeMap::from([(user, view)]);
+        super::route_lifetime::store(&mut owner, route).unwrap();
+        let admit = book_command(kind, "order-1");
+        let clear = projected(
+            EntityTxKind::RequestCrossJurisdictionClear,
+            obj(vec![
+                ("orderId", string("order-1")),
+                ("cancelRemainder", CanonicalValue::Bool(true)),
+            ]),
+        )
+        .unwrap();
+        let admission = apply_admit(&owner, &views, &admit).unwrap();
+        let mut deltas = admission.orderbook_deltas;
+        assert_eq!(deltas.len(), 1);
+        let cancel = apply_clear_request(&mut owner, &views, &clear).unwrap();
+        assert_eq!(cancel.proposal_work.len(), 1);
+        deltas.extend(cancel.orderbook_deltas);
+
+        let book = owner.orderbook.as_mut().unwrap();
+        let mut prepared = crate::swapbook::prepare_orderbook_outputs(
+            book,
+            &deltas,
+            &crate::DeterministicContext::hlt_default(),
+            &hub,
+            None,
+            None,
+            &Default::default(),
+            &Default::default(),
+            owner.timestamp,
+        )
+        .unwrap();
+        assert!(prepared.take_jobs().is_empty());
+        assert!(book.offers.is_empty());
     }
 
     #[test]
