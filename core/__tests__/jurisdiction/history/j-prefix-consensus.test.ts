@@ -38,6 +38,7 @@ import {
 } from '../../../jurisdiction/machine/history/j-prefix-consensus';
 import { recordValidatorJHistory } from '../../../jurisdiction/machine/local-history';
 import { buildJHistoryRangeRuntimeInput } from '../../../jurisdiction/adapter/events/history-ingress';
+import { getMinimumCommittedSignerJHeight, getMinimumScannedSignerJHeight } from '../../../jurisdiction/adapter/watcher';
 import { replicaDrainStatus } from '../../../jurisdiction/adapter/operations/backlog-drain-status';
 import { createEmptyEnv, hasRuntimeWork } from '../../../runtime';
 import { collectReplicaMempoolWakeInputs } from '../../../runtime/mempool/work';
@@ -318,6 +319,45 @@ describe('validator J-prefix consensus', () => {
     expect(waits()).toBe(false);
   });
 
+  test('a shared chain scan leaves an offline board pending while a neighboring Entity commits', async () => {
+    const { env, state: joint, replica: board, waits } = sharedBoard();
+    env.state.timestamp = 2_000;
+    env.quietRuntimeLogs = true;
+    const signerId = installOwnKey(env, 'independent-seat');
+    entityId = generateLazyEntityId([signerId], 1n);
+    const state = makeState([signerId]);
+    state.entityEncryptionPublicKey = provisionTestEntityEncryptionKey(env, entityId).publicKey;
+    state.config.threshold = 1n;
+    state.config.shares = { [signerId]: 1n };
+    delete state.config.jurisdiction!.registrationBlock;
+    delete state.jHistoryFinality;
+    state.lastFinalizedJHeight = 0;
+    state.jBlockChain = [];
+    const events = [reserveUpdatedAt(12, 100n)];
+    const jHistory = recordValidatorJHistory(undefined, {
+      jurisdictionRef, scannedThroughHeight: 12, tipBlockHash: blockHash(12),
+      headers: Array.from({ length: 12 }, (_, i) => ({ jHeight: i + 1, jBlockHash: blockHash(i + 1) })),
+      blocks: [{
+        jurisdictionRef, jHeight: 12, jBlockHash: blockHash(12),
+        eventsHash: canonicalJurisdictionEventsHash(events), events,
+      }],
+    }, state);
+    const key = `${entityId}:${signerId}`;
+    const seat: EntityReplica = { entityId, signerId, state, jHistory, isProposer: true, mempool: [] };
+    env.state.eReplicas.set(key, seat);
+    expect(getMinimumScannedSignerJHeight(env)).toBe(12);
+    expect(waits()).toBe(false);
+    const result = await applyEntityInput(env, seat, { entityId, signerId, entityTxs: [hubConfigTx(777)] });
+    expect(result.outcome).toEqual({ kind: 'committed' });
+    env.state.eReplicas.set(key, result.workingReplica);
+    expect(result.workingReplica.state.lastFinalizedJHeight).toBe(12);
+    expect(result.workingReplica.state.reserves.get(1)).toBe(100n);
+    expect(joint.lastFinalizedJHeight).toBe(10);
+    expect(board.jHistory?.eventBlocks.has(12)).toBe(true);
+    expect(getMinimumCommittedSignerJHeight(env)).toBe(10);
+    expect(getMinimumScannedSignerJHeight(env)).toBe(12);
+  });
+
   test('the wallet waits for a board only when its leader and quorum are on this device', () => {
     const { env, replica, state, local, remote, waits } = sharedBoard();
     const leaderChange = (nextLeaderId: string) => ({ targetHeight: 1, nextLeaderId, toView: 1 }) as EntityLeaderCertificate;
@@ -579,6 +619,10 @@ describe('validator J-prefix consensus', () => {
       isProposer: true,
       jHistory: caughtUpHistory,
     };
+    const status = replicaDrainStatus(`${entityId}:${validatorId}`, replica, env);
+    expect(status.localScannedThrough).toBe(25);
+    expect(status.authenticatedThrough).toBe(25);
+    expect(status.entityFinalizedThrough).toBe(0);
 
     const result = await applyEntityInput(env, replica, {
       entityId,

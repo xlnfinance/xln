@@ -132,12 +132,6 @@ const enqueueTargetedRewinds = (
     }
   }
   session.pendingRewindReplicaKeys = [...rewoundReplicaKeys].sort();
-  for (const group of targetedRewinds.values()) {
-    for (const [height, replicaKeys] of session.pendingBlocks) {
-      for (const replicaKey of group.replicaKeys) replicaKeys.delete(replicaKey);
-      if (replicaKeys.size === 0) session.pendingBlocks.delete(height);
-    }
-  }
   session.txCounter._seenLogs = { set: new Set<string>(), order: [] };
   emitWatcherDebug({
     event: 'j_watch_local_frontier_rewind_enqueued',
@@ -174,7 +168,6 @@ const enqueueTipRewind = (
     throw new Error(`J_HISTORY_REORG_WITHOUT_REWINDABLE_SUFFIX:${conflictingHeight}`);
   }
   session.pendingRewindReplicaKeys = rewoundReplicaKeys;
-  session.pendingBlocks.clear();
   session.txCounter._seenLogs = { set: new Set<string>(), order: [] };
   session.lastSyncedBlock = Math.max(0, Math.min(...relevantLastFinalizedHeights));
   emitWatcherDebug({
@@ -841,7 +834,6 @@ const reconcileAuditedCanonicalTip = async (
     throw new Error(`J_HISTORY_REORG_WITHOUT_REWINDABLE_SUFFIX:${firstGroup?.conflictingHeight ?? session.lastSyncedBlock}`);
   }
   session.pendingRewindReplicaKeys = rewoundReplicaKeys;
-  session.pendingBlocks.clear();
   session.txCounter._seenLogs = { set: new Set<string>(), order: [] };
   session.lastSyncedBlock = Math.max(0, Math.min(...relevantFinalizedHeights));
   emitWatcherDebug({

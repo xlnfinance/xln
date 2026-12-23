@@ -139,8 +139,8 @@ test('controller restart at a fresh certified anchor with no dispute starts read
 
 const anchorSession = (env: RpcWatcherSession['env'], replicaKeys: string[]): RpcWatcherSession => ({
   env, generation: 1, interval: null, manualPolling: true, confirmationDepth: 0, pollMs: 1,
-  lastSyncedBlock: 0, scanProgress: { scannedThroughHeight: 0, replicaScannedThrough: {} },
-  pendingBlocks: new Map(), pendingHistoryRange: null, pendingHistoryWaitKey: '',
+  lastSyncedBlock: 0, scanProgress: { scannedThroughHeight: 0 },
+  pendingHistoryRange: null, pendingHistoryWaitKey: '',
   pendingAnchor: { height: 42, replicaKeys }, pendingRewindReplicaKeys: [],
   lastAuthorityAuditKey: '', boardAnchorAudits: new Map(), reserveAnchorAudits: new Map(),
   actionNonceAudits: new Map(), debtAnchorAudits: new Map(), debtProvenanceAudits: new Set(),

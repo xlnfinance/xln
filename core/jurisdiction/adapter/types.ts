@@ -237,7 +237,6 @@ export interface JAdapter {
   /** Authenticated watcher progress that may be newer than the durable WAL cursor. */
   getWatcherScanProgress?(): {
     scannedThroughHeight: number;
-    replicaScannedThrough: Record<string, number>;
   };
   /** Certified block whose hash disagreed with the RPC during this watcher's canonical audit. */
   getFinalizedHistoryConflictHeight?(): number | null;

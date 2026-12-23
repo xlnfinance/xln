@@ -28,8 +28,6 @@ import {
   enqueueJHistoryRewindForReplicaKeys,
   isEntityReplicaRelevantToWatcher,
   rawEventToJEvents,
-  rememberPendingWatcherJBlock,
-  resolveCommittedWatcherCursor,
   setJEventIngressTransform,
   setJHistoryRangeIngressTransform,
   settleSeenLogs,
@@ -239,7 +237,6 @@ describe('JAdapter watcher ingress', () => {
       [1, 2].map(jHeight => ({ jHeight, jBlockHash: blockHash(jHeight) })),
     );
     expect(range.scannedReplicaKeys).toEqual([replicaKey]);
-    expect(range.finalityReplicaKeys).toEqual([]);
     expect(env.runtimeMempool?.runtimeTxs).toContainEqual(observation);
     expect(env.runtimeMempool?.entityInputs).toEqual([]);
   });
@@ -1033,20 +1030,13 @@ describe('JAdapter watcher ingress', () => {
       },
     ];
     const replicaKeys = collectRelevantJEventReplicaKeys(env, rawEvents);
-    const pending = new Map<number, Set<string>>();
 
     expect(replicaKeys).toEqual([`${entityId}:${proposerSignerId}`, `${entityId}:${validatorSignerId}`]);
-    rememberPendingWatcherJBlock(pending, 10, replicaKeys);
-    expect(resolveCommittedWatcherCursor(env, pending, 20, 8)).toBe(9);
-    expect(pending.has(10)).toBe(true);
-
+    expect(getMinimumCommittedSignerJHeight(env)).toBe(8);
     proposer.state.lastFinalizedJHeight = 10;
-    expect(resolveCommittedWatcherCursor(env, pending, 20, 9)).toBe(9);
-    expect(pending.has(10)).toBe(true);
-
+    expect(getMinimumCommittedSignerJHeight(env)).toBe(8);
     validator.state.lastFinalizedJHeight = 10;
-    expect(resolveCommittedWatcherCursor(env, pending, 20, 9)).toBe(20);
-    expect(pending.has(10)).toBe(false);
+    expect(getMinimumCommittedSignerJHeight(env)).toBe(10);
   });
 
   test('semantic watcher event holds finality when its validator already signed the current round', () => {
@@ -1116,19 +1106,13 @@ describe('JAdapter watcher ingress', () => {
     );
 
     expect(range.scannedReplicaKeys).toEqual([replicaKey]);
-    expect(range.finalityReplicaKeys).toEqual([replicaKey]);
     expect(env.runtimeMempool?.runtimeTxs).toEqual([observedEvent]);
     // A signer cannot replace its own current-round head. The independent
     // finality fence remains until the next round certifies this event block.
     expect(env.runtimeMempool?.entityInputs).toEqual([]);
-    const pending = new Map<number, Set<string>>();
-    rememberPendingWatcherJBlock(pending, 2, range.finalityReplicaKeys);
-    expect(resolveCommittedWatcherCursor(env, pending, 2, 0)).toBe(1);
-    expect(pending.has(2)).toBe(true);
-
+    expect(getMinimumCommittedSignerJHeight(env)).toBe(0);
     replica.state.lastFinalizedJHeight = 2;
-    expect(resolveCommittedWatcherCursor(env, pending, 2, 1)).toBe(2);
-    expect(pending.has(2)).toBe(false);
+    expect(getMinimumCommittedSignerJHeight(env)).toBe(2);
   });
 
   test('authenticated empty watcher progress never creates a global Entity-finality fence', () => {
@@ -1156,11 +1140,8 @@ describe('JAdapter watcher ingress', () => {
     );
 
     expect(range.scannedReplicaKeys).toEqual([replicaKey]);
-    expect(range.finalityReplicaKeys).toEqual([]);
     expect(env.runtimeMempool?.entityInputs ?? []).toEqual([]);
-    const pending = new Map<number, Set<string>>();
-    rememberPendingWatcherJBlock(pending, 100, range.finalityReplicaKeys);
-    expect(resolveCommittedWatcherCursor(env, pending, 100, 0)).toBe(100);
+    expect(replica.state.lastFinalizedJHeight).toBe(0);
   });
 
   test('idle Entity carries empty scan progress and checkpoints it once per interval, not every poll', () => {
@@ -1205,7 +1186,6 @@ describe('JAdapter watcher ingress', () => {
       Array.from({ length: 100 }, (_, i) => ({ jHeight: i + 101, jBlockHash: blockHash(i + 101) })),
     );
     expect(due.scannedReplicaKeys).toEqual([`${entityId}:${signerId}`]);
-    expect(due.finalityReplicaKeys).toEqual([]);
     expect(env.runtimeMempool?.runtimeTxs.map(tx => tx.type)).toEqual(['observeJRange']);
     expect(env.infrastructure?.carriedJScanTips?.size ?? 0).toBe(0);
 
@@ -1264,7 +1244,7 @@ describe('JAdapter watcher ingress', () => {
       const { env, key } = await setup();
       const history = env.state.eReplicas.get(key)!.jHistory;
       const result = enqueueJHistoryRange(env, [], 10, hash(10), undefined, [{ jHeight: 10, jBlockHash: hash(10) }]);
-      expect(result).toEqual({ scannedReplicaKeys: [], finalityReplicaKeys: [] });
+      expect(result).toEqual({ scannedReplicaKeys: [] });
       expect(env.runtimeMempool!.runtimeTxs).toEqual([]);
       expect(env.runtimeMempool!.entityInputs).toEqual([]);
       expect(env.state.eReplicas.get(key)!.jHistory).toBe(history);
@@ -1324,7 +1304,7 @@ describe('JAdapter watcher ingress', () => {
       })),
     );
 
-    expect(range).toEqual({ scannedReplicaKeys: [], finalityReplicaKeys: [] });
+    expect(range).toEqual({ scannedReplicaKeys: [] });
     expect(env.runtimeMempool?.runtimeTxs ?? []).toEqual([]);
     expect(env.runtimeMempool?.entityInputs ?? []).toEqual([]);
     expect(env.infrastructure?.wakeRequested).not.toBe(true);

@@ -22,8 +22,6 @@ import {
   watcherChainIdOf,
 } from './watcher-replica';
 
-export type PendingWatcherJBlockMap = Map<number, Set<string>>;
-
 export type PendingWatcherJHistoryRange = {
   fromBlock: number;
   toBlock: number;
@@ -126,37 +124,6 @@ export const buildRegisteredTokenCursorTx = (
   });
 };
 
-export const rememberPendingWatcherJBlock = (
-  pending: PendingWatcherJBlockMap,
-  blockNumber: number,
-  replicaKeys: Iterable<string>,
-): void => {
-  const block = Math.floor(Number(blockNumber));
-  if (!Number.isFinite(block) || block < 0) return;
-  for (const replicaKey of replicaKeys) {
-    if (!replicaKey) continue;
-    const entry = pending.get(block) ?? new Set<string>();
-    entry.add(replicaKey);
-    pending.set(block, entry);
-  }
-};
-
-const areJEventReplicaKeysFinalizedThrough = (
-  env: RuntimeReplica,
-  replicaKeys: Iterable<string>,
-  blockNumber: number,
-): boolean => {
-  const target = Math.floor(Number(blockNumber));
-  if (!Number.isFinite(target) || target < 0) return false;
-  for (const replicaKey of replicaKeys) {
-    const replica = env.state.eReplicas?.get(replicaKey);
-    if (!replica) return false;
-    const finalized = Number(replica.state?.lastFinalizedJHeight ?? 0);
-    if (!Number.isFinite(finalized) || finalized < target) return false;
-  }
-  return true;
-};
-
 export const isWatcherJHistoryRangeDurable = (
   env: RuntimeReplica,
   range: PendingWatcherJHistoryRange,
@@ -199,35 +166,4 @@ export const isWatcherJHistoryRangeDurable = (
     }
   }
   return true;
-};
-
-export const resolveCommittedWatcherCursor = (
-  env: RuntimeReplica,
-  pending: PendingWatcherJBlockMap,
-  candidateCursor: number,
-  currentCursor: number,
-): number => {
-  const candidate = Math.max(0, Math.floor(Number(candidateCursor)));
-  let resolved = Math.max(0, Math.floor(Number(currentCursor)));
-  if (!Number.isFinite(candidate) || !Number.isFinite(resolved)) return 0;
-  if (candidate <= resolved) return resolved;
-
-  for (const block of [...pending.keys()].sort((left, right) => left - right)) {
-    if (block <= resolved) {
-      pending.delete(block);
-      continue;
-    }
-    if (block > candidate) break;
-    const replicaKeys = pending.get(block);
-    if (!replicaKeys || replicaKeys.size === 0) {
-      pending.delete(block);
-      continue;
-    }
-    if (!areJEventReplicaKeysFinalizedThrough(env, replicaKeys, block)) {
-      return Math.max(resolved, block - 1);
-    }
-    pending.delete(block);
-    resolved = block;
-  }
-  return Math.max(resolved, candidate);
 };

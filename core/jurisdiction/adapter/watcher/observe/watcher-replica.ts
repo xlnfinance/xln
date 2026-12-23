@@ -97,6 +97,17 @@ export const getMinimumCommittedSignerJHeight = (
   return minimum;
 };
 
+/** A receipt can arrive ahead of the scan. Only a continuous prefix counts. */
+export const contiguousJHeight = (replica: EntityReplica, history = replica.jHistory): number => {
+  const height = history
+    ? getValidatorJContiguousThroughHeight(replica.state, history)
+    : replica.state.lastFinalizedJHeight;
+  if (!Number.isSafeInteger(height) || height < 0) {
+    throw new Error(`J_WATCHER_LOCAL_SCAN_HEIGHT_INVALID:${String(height)}`);
+  }
+  return height;
+};
+
 export const getMinimumScannedSignerJHeight = (
   env: RuntimeReplica,
   watcher?: JReplica,
@@ -105,15 +116,7 @@ export const getMinimumScannedSignerJHeight = (
   for (const [replicaKey, replica] of env.state.eReplicas) {
     if (!isCurrentBoardWatcherReplica(replica)) continue;
     if (watcher && !isEntityReplicaRelevantToWatcher(env, replica, watcher)) continue;
-    const history = getJScanHistory(env, replicaKey, replica);
-    const height = Number(
-      history
-        ? getValidatorJContiguousThroughHeight(replica.state, history)
-        : replica.state?.lastFinalizedJHeight ?? 0,
-    );
-    if (!Number.isSafeInteger(height) || height < 0) {
-      throw new Error(`J_WATCHER_LOCAL_SCAN_HEIGHT_INVALID:${String(height)}`);
-    }
+    const height = contiguousJHeight(replica, getJScanHistory(env, replicaKey, replica));
     minimum = minimum === null ? height : Math.min(minimum, height);
   }
   return minimum;

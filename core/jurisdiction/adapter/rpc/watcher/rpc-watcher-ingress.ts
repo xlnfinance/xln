@@ -7,7 +7,6 @@ import {
   type PendingWatcherJHistoryRange,
   type findWatcherJurisdictionReplica,
   processEventBatch,
-  rememberPendingWatcherJBlock,
   settleSeenLogs,
   stageSeenLogs,
 } from '../../watcher';
@@ -144,11 +143,6 @@ const commitAuthenticatedRange = (
     request.services.depositoryAddress,
     headers,
     request.services.chainId,
-  );
-  rememberPendingWatcherJBlock(
-    request.session.pendingBlocks,
-    request.toBlock,
-    replicaKeys.finalityReplicaKeys,
   );
   if (replicaKeys.scannedReplicaKeys.length > 0) {
     rememberPendingHistoryRange(request.session, {
