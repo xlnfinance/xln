@@ -88,7 +88,7 @@ test('reset deletes only named XLN stores and preserves other applications, cach
   }
 });
 
-test('a retired testnet deployment loses its state but keeps vault keys, passwords and preferences', async () => {
+test('a retired testnet deployment clears preferences but keeps vault keys and passwords', async () => {
   const runtime = `level-js-db-0x${'1'.repeat(40)}-storage-current`;
   const retired = ['xln-runtime-command-journal-v1', runtime, 'level-js-db-default-wal'];
   const local = storage({
@@ -122,7 +122,6 @@ test('a retired testnet deployment loses its state but keeps vault keys, passwor
       'xln-vaults',
       'xln-ui-vaults',
       'xln-password-vault:alice',
-      'xln-settings',
       'other-app',
     ]);
   } finally {

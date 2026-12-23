@@ -22,7 +22,7 @@ export function GateWelcome({ onMode, onUnlock, onLearn, testNetwork, testHubs, 
   const vaults = useApp(s => s.vaults).filter(vault => vault.kind !== 'sandbox');
   const activeId = useApp(s => s.activeVaultId);
   const removeVault = useApp(s => s.removeVault);
-  const selected = vaults.find(vault => vault.id === activeId) ?? vaults[0];
+  const selected = vaults.find(vault => vault.id === activeId);
   const chosenHub = testHubs.find(hub => hub.entityId === testHubId);
   const others = vaults.filter(vault => vault.id !== selected?.id);
   const selectedIsTest = selected?.kind === 'test';
@@ -68,26 +68,6 @@ export function GateWelcome({ onMode, onUnlock, onLearn, testNetwork, testHubs, 
               Continue <Icon name="arrow" size={16} />
             </button>
           </div>
-          {others.length > 0 && (
-            <details className="gate-other-wallets">
-              <summary>Choose another wallet ({others.length})</summary>
-              {others.map(vault => (
-                <button key={vault.id} type="button" className="gate-wallet-row" onClick={() => onUnlock(vault)}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                    <img
-                      src={hashToAvatar(vault.id, 22)}
-                      alt=""
-                      width={22}
-                      height={22}
-                      style={{ borderRadius: 5, flexShrink: 0 }}
-                    />
-                    <span>{identity(vault)}</span>
-                  </span>
-                  <Icon name="chevronRight" size={16} />
-                </button>
-              ))}
-            </details>
-          )}
         </section>
       )}
       {/* Owner decision: keep the password-free test wallet first on testnets until mainnet launches. */}
@@ -126,6 +106,26 @@ export function GateWelcome({ onMode, onUnlock, onLearn, testNetwork, testHubs, 
           </span>
         </button>
       </div>
+      {others.length > 0 && (
+        <details className="gate-other-wallets">
+          <summary>{selected ? 'Choose another wallet' : 'Saved wallets'} ({others.length})</summary>
+          {others.map(vault => (
+            <button key={vault.id} type="button" className="gate-wallet-row" onClick={() => onUnlock(vault)}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                <img
+                  src={hashToAvatar(vault.id, 22)}
+                  alt=""
+                  width={22}
+                  height={22}
+                  style={{ borderRadius: 5, flexShrink: 0 }}
+                />
+                <span>{identity(vault)}</span>
+              </span>
+              <Icon name="chevronRight" size={16} />
+            </button>
+          ))}
+        </details>
+      )}
       <details className="disclosure" data-testid="gate-advanced">
         <summary>Advanced options</summary>
         {testNetwork && testHubs.length > 1 && (

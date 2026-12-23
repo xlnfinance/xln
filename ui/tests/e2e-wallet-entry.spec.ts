@@ -44,6 +44,8 @@ test('one click starts the new testnet without a confirmation or a second reset'
     localStorage.setItem('xln-deploy-version', 'v1-6eb6741a11d6');
     localStorage.removeItem('xln-deploy-ephemeral');
     localStorage.setItem('xln-time-state', 'retired');
+    localStorage.setItem('xln-ui-design', JSON.stringify({ accent: 'brass' }));
+    localStorage.setItem('xln-ui-density', 'compact');
     return localStorage.getItem('xln-ui-active-vault');
   });
   expect(vault).toBeTruthy();
@@ -55,9 +57,13 @@ test('one click starts the new testnet without a confirmation or a second reset'
   await reset.click();
   await online();
   expect(await page.evaluate(() => localStorage.getItem('xln-time-state'))).toBeNull();
-  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-accent', 'mono');
+  expect(await page.evaluate(() => localStorage.getItem('xln-ui-active-vault'))).toBeNull();
+  await page.goto('/');
   await online();
-  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page.getByRole('button', { name: 'Continue' })).toHaveCount(0);
+  await page.getByText('Saved wallets', { exact: false }).click();
+  await page.locator('.gate-wallet-row').first().click();
   await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 30_000 });
   expect(await page.evaluate(() => localStorage.getItem('xln-ui-active-vault'))).toBe(vault);
   expect(await page.evaluate(() => Object.keys(localStorage).some(key => key.startsWith('xln-first-testnet-open:')))).toBe(false);

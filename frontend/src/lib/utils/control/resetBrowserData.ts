@@ -8,7 +8,8 @@ export const RESET_WARNING = `This permanently deletes all local XLN data, inclu
 const DATABASE_NAMES = new Set(['xln-vault-keys-v1', 'xln-runtime-command-journal-v1']);
 const RUNTIME_DATABASE =
   /^level-js-db-(?:default|0x[0-9a-f]{40})-(?:storage-current|storage-previous|wal|infra|history-views)$/;
-const STORAGE_KEYS = new Set([
+// A replacement testnet starts signed out with default settings. Keep credentials and tab coordination.
+const RETIRED_DEPLOYMENT_STORAGE_KEYS = new Set([
   'xln-deploy-version',
   'xln-deploy-ephemeral',
   'xln-network-machine-config-v1',
@@ -16,26 +17,16 @@ const STORAGE_KEYS = new Set([
   'xln-remote-runtime-imports',
   'xln-remote-runtime-import-last-result',
   'xln-watchtower-urls',
-  'xln-vaults',
-  'xln-ui-vaults',
   'xln-ui-active-vault',
   'xln-ui-recovery',
   'xln-ui-backups',
-  'xln-embedded-runtime-seed-v1',
   'xln-runtime-adapter-mode',
   'xln-runtime-adapter-ws',
-  'xln-runtime-adapter-access',
-  'xln-runtime-adapter-key',
   'xln-entity-tabs',
   'xln-settings',
   'xlnComponentStates',
   'xln-jmachines',
   'xln-time-state',
-  'xln-tab-id',
-  'xln-active-tab-owned',
-  'xln-inactive-tab-standby',
-  'xln-hard-reset',
-  'xln-reset-notice',
   'xln-push-wake-registrations-v1',
   'xln-display-name',
   'xln-collateral-policy',
@@ -53,6 +44,25 @@ const STORAGE_KEYS = new Set([
   'xln-ui-scale-mode',
   'xln-ui-places',
   'xln-ui-design',
+  'xln-ui-glass',
+  'xln-ui-pro-mode',
+  'xln-ui-route-discovery',
+  'xln-wallet-skin',
+  'xln-wallet-shell-preference',
+  'xln-web-security-banner-dismissed',
+]);
+const STORAGE_KEYS = new Set([
+  ...RETIRED_DEPLOYMENT_STORAGE_KEYS,
+  'xln-vaults',
+  'xln-ui-vaults',
+  'xln-embedded-runtime-seed-v1',
+  'xln-runtime-adapter-access',
+  'xln-runtime-adapter-key',
+  'xln-tab-id',
+  'xln-active-tab-owned',
+  'xln-inactive-tab-standby',
+  'xln-hard-reset',
+  'xln-reset-notice',
 ]);
 const FIRST_OPEN = 'xln-first-testnet-open:';
 export const firstTestnetOpenKey = (vaultId: string) => FIRST_OPEN + vaultId;
@@ -65,23 +75,7 @@ const STORAGE_PREFIXES = [
   'xln-runtime-recovery-discovery:',
 ];
 
-// A redeployed testnet retires the chain, so everything derived from it is
-// disposable. Vault keys, passwords and preferences are not: the same keys
-// re-derive the same Entities on the new deployment, so no confirmation is asked.
 const RETIRED_DEPLOYMENT_DATABASES = new Set(['xln-runtime-command-journal-v1']);
-const RETIRED_DEPLOYMENT_STORAGE_KEYS = new Set([
-  'xln-deploy-version',
-  'xln-deploy-ephemeral',
-  'xln-network-machine-config-v1',
-  'xln-remote-runtime-imports',
-  'xln-remote-runtime-import-last-result',
-  'xln-entity-tabs',
-  'xln-jmachines',
-  'xln-time-state',
-  'xln-push-wake-registrations-v1',
-  'xln-ui-recovery',
-  'xln-ui-backups',
-]);
 const RETIRED_DEPLOYMENT_STORAGE_PREFIXES = [
   FIRST_OPEN,
   'xln-onboarding-complete:',
@@ -114,7 +108,7 @@ async function deleteOwnedDatabases(owned: (name: string) => boolean): Promise<v
   await Promise.all(databases.flatMap(({ name }) => (name && owned(name) ? [deleteIndexedDb(name)] : [])));
 }
 
-/** Drop the state of a retired testnet deployment; keys and preferences stay. */
+/** Drop the state of a retired testnet deployment; vault credentials stay. */
 export async function clearRetiredTestnetState(): Promise<void> {
   if (typeof window !== 'undefined') {
     broadcastHardResetRequest();

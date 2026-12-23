@@ -80,6 +80,11 @@ export function Gate() {
     const probe = !retry && discoveryRef.current ? discoveryRef.current.result : discover(retry?.restart);
     void probe.then(result => {
       if (!alive) return;
+      if (result.stack?.preflight?.resetPerformed) {
+        // Settings and the signed-in profile were loaded before network discovery.
+        window.location.reload();
+        return;
+      }
       setStack(result.stack);
       if (result.error) setFailure(result);
     });
@@ -427,7 +432,7 @@ export function Gate() {
     if (autoResumedRef.current || mode !== 'landing' || busyStep || passwordEntry || stack === undefined || discoveryError)
       return;
     const saved = vaults.filter(vault => vault.kind !== 'sandbox');
-    const selected = saved.find(vault => vault.id === activeVaultId) ?? saved[0];
+    const selected = saved.find(vault => vault.id === activeVaultId);
     if (!selected) return;
     if (
       !shouldAutoResumeVault(selected, {
