@@ -283,8 +283,14 @@ describe('Watchtower hardening', () => {
     try {
       const { call, ...provider } = fixture.providerFactory();
       const { entityRegistry, ...contract } = await fixture.contractFactory();
-      const send = async (method: string, [tx]: [{ to: string; data: string }]) => {
+      const send = async (method: string, params: unknown[]) => {
+        if (method === 'eth_blockNumber') return '0x32';
+        if (method === 'eth_getBlockByNumber') {
+          const block = await provider.getBlock(Number(params[0]));
+          return { timestamp: '0x' + block.timestamp.toString(16), gasLimit: block.gasLimit };
+        }
         expect(method).toBe('eth_call');
+        const tx = params[0] as { to: string; data: string };
         if (tx.to === DEPOSITORY) {
           expect(tx.data).toBe(DEPOSITORY_IFACE.encodeFunctionData('entityRegistry'));
           return abiCoder.encode(['address'], [await entityRegistry()]);
