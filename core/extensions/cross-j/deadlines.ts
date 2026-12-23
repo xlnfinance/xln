@@ -10,6 +10,10 @@ export const CROSS_J_LEG_MARGIN = RESPONSE_SECONDS;
 /**
  * An order trades until its expiry. The first day after it is for the paired close, the second for the reveal on the
  * source chain if the user stayed silent, the third for the port to the target chain.
+ *
+ * Neither day can be shortened below the time a transaction may need, nor shared. The Hub may reveal in the last second
+ * of Source, and a user with less than a full day left on Target pays for nothing (`short_gap_loses` in
+ * proofs/lean/CrossJ.lean).
  */
 export const crossJDeadlines = (expiry: UnixMs): { source: UnixS; target: UnixS } => {
   const source = toUnixS(unixMsToUnixSFloor(expiry) + 2 * CROSS_J_LEG_MARGIN);
@@ -19,7 +23,8 @@ export const crossJDeadlines = (expiry: UnixMs): { source: UnixS; target: UnixS 
 /**
  * When a filled order goes to the chain, in milliseconds: the Hub has the whole last day to publish. From here on it
  * reveals nothing to the user off chain: a user that keeps the Target half and ignores the Source half would be paid
- * for free.
+ * for free. A claim that starts later than a full day before the deadline loses the same way (`late_claim_loses` in
+ * proofs/lean/CrossJ.lean).
  */
 export const crossJSourceClaimAt = (sourceDeadline: number): number => (sourceDeadline - CROSS_J_LEG_MARGIN) * 1_000;
 

@@ -313,7 +313,16 @@ const publishCreditRefusal = (
   }
 };
 
-/** Commits both legs and returns null, or commits neither and returns their unrelated payload. */
+/**
+ * Commits both legs and returns null, or commits neither and returns their unrelated payload.
+ *
+ * This is the rule a cross-chain swap stands on: the user signs both legs or neither, so no moment exists at which the
+ * Hub can take Source while Target is open. Do not split it into two messages. A signature that left cannot be taken
+ * back, so a user who signed Source and hears nothing cannot tell "refused" from "kept for later"; if it then releases
+ * Target, the Hub uses the signature and the user loses the whole amount (`sequential_legs_loses`). Never releasing
+ * Target is no way out: every cancelled order would hold its capacity until the deadline, up to 33 days, and a market
+ * maker cancels all day. The proof for any Hub and any user is in proofs/lean/CrossJ.lean (`user_safe`, `hub_safe`).
+ */
 export const applyAtomicEntityInputPair = async (
   env: RuntimeReplica,
   pair: readonly [RoutedEntityInput, RoutedEntityInput],

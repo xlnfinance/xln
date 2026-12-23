@@ -70,10 +70,11 @@ const observedIsOtherLegParticipant = (
  * Sibling-leg dispute fanout (must-close).
  *
  * Invariant: observing DisputeStarted on any live cross-j leg MUST start the
- * sibling Account's dispute clock in the same runtime. Legs are not atomic
- * 2PC — silence still settles 0 — but clocks must start together so the
+ * sibling Account's dispute clock in the same runtime. The pair is atomic only
+ * off chain: two chains cannot commit together, so there each leg settles by
+ * its own registry slot and silence settles 0. Clocks start together so that
  * Source and Target can each publish within the beneficiary-side window of
- * their own independently started Account dispute.
+ * their own Account dispute.
  *
  * A command whose route this Entity does not hold, or holds in another role, is
  * refused. A forgotten route needs no clock: no chain can pay it any more.

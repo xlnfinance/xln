@@ -21,7 +21,8 @@ pub const RESPONSE_SECONDS: u32 = 24 * 60 * 60;
 /// TS `CROSS_J_LEG_MARGIN`.
 pub const CROSS_J_LEG_MARGIN: u64 = RESPONSE_SECONDS as u64;
 
-/// TS `crossJSourceClaimAt`. The last day of the source window is for the on-chain claim.
+/// TS `crossJSourceClaimAt`. The last day of the source window is for the on-chain claim. With less,
+/// the Hub can lose the whole amount (`late_claim_loses` in proofs/lean/CrossJ.lean).
 /// Keep the threshold beyond the last legal Runtime tick if necessary. Clamping
 /// it to the largest safe timestamp would make that final tick fire too early.
 pub const fn source_claim_at_ms(source_deadline: u64) -> u64 {
@@ -35,7 +36,8 @@ pub fn absolute_deadlines(route: &CanonicalValue) -> Result<(UnixS, UnixS), Stri
         .filter(|value| (1000..=9_007_199_254_740_991).contains(value))
         .ok_or_else(|| "CROSS_J_DEADLINE_MISSING".to_string())?;
     // After trading closes: a day for the paired close, a day to reveal on the source, a day to
-    // carry the reveal to the target.
+    // carry the reveal to the target. A shorter last day costs the user the whole amount
+    // (`short_gap_loses` in proofs/lean/CrossJ.lean).
     let source = UnixMs::new(expiry)
         .map_err(|_| "CROSS_J_DEADLINE_MISSING")?
         .floor_seconds()
