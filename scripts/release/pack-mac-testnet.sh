@@ -7,7 +7,7 @@ cd "$(dirname "$0")/../.."
 sha=$(git rev-parse HEAD)
 version=$(cat VERSION)
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $sha =~ ^[a-f0-9]{40}$ ]]
-app='XLN Testnet.app'
+app='Xln Wallet.app'
 bundle="native/dist/desktop/mac-arm64/$app"
 out="native/dist/testnet/$sha"
 [[ ! -e "$out" ]] || { echo "Already staged at $out" >&2; exit 1; }

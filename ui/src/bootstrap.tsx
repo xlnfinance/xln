@@ -54,3 +54,5 @@ export function mountWallet(basename = import.meta.env.BASE_URL): void {
     </StrictMode>,
   );
 }
+
+if ('xlnDesktop' in window) document.documentElement.dataset['desktop'] = 'true';

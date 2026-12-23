@@ -90,7 +90,34 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
 
 /* Both React entry points use the ledger. Honor selected themes and wallet skins. */
 :root[data-wallet-shell] .app.ledger-app { display: block; background: var(--ledger-paper); }
-.ledger-app .ledger-mast { height: 64px; }
+/* Keep translucent material on navigation, with a solid fallback for Reduce Transparency. */
+.ledger-app .ledger-mast, .ledger-app .tabbar {
+  background: color-mix(in srgb, var(--bg) calc(100% - 24% * var(--xln-glass)), transparent);
+  backdrop-filter: var(--xln-pane-filter);
+  -webkit-backdrop-filter: var(--xln-pane-filter);
+  border-color: var(--line);
+}
+.ledger-app .ledger-mast {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  height: 64px;
+  padding-inline: clamp(24px, 4vw, 64px);
+}
+.ledger-app .ledger-primary { gap: 4px; }
+.ledger-app .ledger-primary a {
+  padding: 0 16px;
+  border: 0;
+  border-radius: 24px;
+  color: var(--ink-2);
+  font-weight: 500;
+}
+.ledger-app .ledger-primary a:hover { background: var(--line); }
+.ledger-app .ledger-primary a.active { color: var(--display); background: var(--accent-dim); }
+:root[data-desktop] .ledger-mast { padding-left: 96px; -webkit-app-region: drag; }
+:root[data-desktop] .ledger-mast :is(nav, a, button) { -webkit-app-region: no-drag; }
+:root[data-desktop] .ledger-entrance { padding-top: 56px; }
+:root[data-desktop] .ledger-entrance::before { content: ''; position: fixed; inset: 0 0 auto; height: 44px; -webkit-app-region: drag; }
 .ledger-app .ledger-content { max-width: 1440px; padding: 0 clamp(20px, 4vw, 64px) 44px; }
 .ledger-app .screen { margin-inline: auto; min-width: 0; }
 .ledger-app .wallet-home { max-width: none; padding-inline: 0; }
@@ -128,7 +155,7 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
   color: var(--ink); background: none; border: 0; box-shadow: none; padding: 0;
 }
 .ledger-app .test-money .btn { text-decoration: underline; text-underline-offset: 4px; }
-.ledger-app .ledger-money-grid { align-items: start; gap: clamp(24px, 3.3vw, 54px); }
+.ledger-app .ledger-money-grid { align-items: start; gap: clamp(24px, 3vw, 48px); }
 .ledger-money-grid > * { min-width: 0; }
 .ledger-app .ledger-money-grid .panel-card {
   position: relative;
@@ -138,7 +165,7 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
   border-radius: 16px;
   box-shadow: none;
   background: var(--surface-solid);
-  padding: clamp(22px, 2.4vw, 38px);
+  padding: clamp(24px, 2.5vw, 32px);
 }
 .ledger-app .panel-card .ledger-engraving {
   inset: -8% -15% 0 33%;
@@ -161,7 +188,7 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
   background: transparent;
   color: var(--ink);
   border: none;
-  border-radius: 10px;
+  border-radius: 12px;
   box-shadow: none;
   padding-inline: 12px;
   font-size: 14px;
@@ -178,7 +205,7 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
 }
 :root[data-accent='mono'] .ledger-app .xln-flow-grid[data-layout] > button {
   border: 0;
-  border-radius: 10px;
+  border-radius: 12px;
   font: 600 14px/1.35 var(--font-ui);
 }
 :root[data-accent='mono'] .ledger-app .xln-flow-grid[data-layout] > button:first-child { color: var(--bg); }
@@ -198,7 +225,7 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
   font: 600 clamp(20px, 1.7vw, 26px)/1.2 var(--font-ui);
   letter-spacing: -.03em;
 }
-.ledger-app .ledger-journal { margin: 30px 0 40px; }
+.ledger-app .ledger-journal { margin: 32px 0 40px; }
 .ledger-app .ledger-filters button { min-height: 38px; }
 .ledger-app .dash-aside { align-items: start; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 32px; }
 .ledger-app .side-title { font-size: 18px; }

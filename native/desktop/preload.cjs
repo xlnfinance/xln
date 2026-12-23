@@ -11,6 +11,11 @@ contextBridge.exposeInMainWorld('xlnDesktop', {
 	platform: 'desktop',
 	shell: 'electron',
 	stackOrigin: ipcRenderer.sendSync('xln-desktop-stack-origin'),
+	onWalletAction(listener) {
+		const receive = (_event, action) => listener(action);
+		ipcRenderer.on('xln-wallet-action', receive);
+		return () => ipcRenderer.removeListener('xln-wallet-action', receive);
+	},
 	onWalletFocus(listener) {
 		listeners.add(listener);
 		listener(focused);

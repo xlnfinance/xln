@@ -33,7 +33,7 @@ describe('desktop shell security policy', () => {
 	});
 
 	test('only a local count can reach the lock screen', () => {
-		expect(paymentNotification(1)).toEqual({ title: 'XLN', body: '1 new payment. Open your wallet to review.' });
+		expect(paymentNotification(1)).toEqual({ title: 'Xln Wallet', body: '1 new payment. Open your wallet to review.' });
 		expect(paymentNotification(2).body).toBe('2 new payments. Open your wallet to review.');
 		for (const invalid of [0, -1, NaN, 1.5, '1', { title: 'Pay 42 USDC', body: 'Sender' }]) {
 			expect(() => paymentNotification(invalid)).toThrow('XLN_DESKTOP_COUNT_INVALID');

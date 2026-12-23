@@ -42,7 +42,7 @@ const UI_DIST = path.join(ROOT, 'ui/dist');
 const NATIVE_DIR = path.join(ROOT, 'native');
 const DIST_DIR = path.join(NATIVE_DIR, 'dist');
 const ARTIFACT_MANIFEST = path.join(DIST_DIR, 'native-artifacts.json');
-const APP_NAME = 'xln finance';
+const APP_NAME = 'Xln Wallet';
 // A main binary named Electron disables packaged-only behavior, including login settings.
 const DESKTOP_EXECUTABLE = 'XLN';
 const DESKTOP_BUNDLE_ID = 'finance.xln.wallet.desktop';
@@ -586,7 +586,7 @@ function packageDesktopApp(local: boolean): NativeArtifact[] {
 
 	const platformTag = `mac-${process.arch}`;
 	const outputDir = path.join(DIST_DIR, 'desktop', platformTag);
-	const name = local ? 'XLN Testnet' : APP_NAME;
+	const name = APP_NAME;
 	const appPath = path.join(outputDir, `${name}.app`);
 	const resourcesApp = path.join(appPath, 'Contents/Resources/app');
 	rmSync(appPath, { recursive: true, force: true });
@@ -597,6 +597,7 @@ function packageDesktopApp(local: boolean): NativeArtifact[] {
 	writeFileSync(path.join(resourcesApp, 'package.json'), JSON.stringify({
 		name: 'xln-wallet-desktop',
 		productName: name,
+		xlnTestnet: local,
 		version: packageJsonVersion(),
 		main: 'native/desktop/main.cjs',
 		private: true,

@@ -5,6 +5,7 @@ import { Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { Shell } from './components/Shell';
 import { Toasts } from './components/Toasts';
 import { PaymentReceiptSheet } from './components/PaymentReceipt';
+import { getDesktopBridge } from './runtime/desktop';
 import { useApp } from './runtime/store';
 import { startPaymentTerminal } from './runtime/financial/receipts';
 import { CompactOverview, LedgerEntrance } from './Ledger';
@@ -96,6 +97,16 @@ function WalletApp() {
   const connected = useWalletConnected();
   useHomeOnWalletChange(connected);
   useInvoiceDeepLink(connected);
+
+  // Tray actions are navigation only. A locked wallet must finish its normal login first.
+  const navigate = useNavigate();
+  const [action, setAction] = useState(() => getDesktopBridge() ? new URLSearchParams(window.location.search).get('action') : null);
+  useEffect(() => getDesktopBridge()?.onWalletAction?.(setAction), []);
+  useEffect(() => {
+    if (!connected || !action) return;
+    setAction(null);
+    if (['pay', 'receive', 'swap'].includes(action)) navigate('/' + action, { replace: true });
+  }, [action, connected, navigate]);
 
   // The monitor pauses while disconnected and retains its delivered cursor.
   useEffect(startPaymentTerminal, []);

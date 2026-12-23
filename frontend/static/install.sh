@@ -27,14 +27,14 @@ install_xln() {
      $sha =~ ^[a-f0-9]{40}$ && $digest =~ ^[a-f0-9]{64}$ ]] || fail 'Invalid release information.'
   case "$channel" in
     testnet)
-      name="XLN Testnet.app"
+      name="Xln Wallet.app"
       identifier=finance.xln.wallet.desktop.testnet
       [[ "$url" == "/downloads/xln-testnet-$sha-mac-arm64.zip" ]] || fail 'Unexpected testnet download.'
       expected="https://xln.finance$url"
       printf 'Test funds only. No Apple Developer ID. macOS may block this app.\n'
       ;;
     release)
-      name="xln finance.app"
+      name="Xln Wallet.app"
       identifier=finance.xln.wallet.desktop
       team=$(field teamId) && [[ $team =~ ^[A-Z0-9]{10}$ ]] || fail 'Invalid Apple team.'
       expected="https://github.com/xlnfinance/xln/releases/download/v$version/xln-finance-$version-mac-arm64-signed-notarized.zip"

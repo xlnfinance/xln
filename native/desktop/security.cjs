@@ -43,7 +43,7 @@ function isAllowedExternalUrl(url) {
 // The renderer can signal a receipt but cannot supply text for the lock screen.
 function paymentNotification(unread) {
 	if (!Number.isSafeInteger(unread) || unread < 1) throw new Error('XLN_DESKTOP_COUNT_INVALID');
-	return { title: 'XLN', body: `${unread} new payment${unread === 1 ? '' : 's'}. Open your wallet to review.` };
+	return { title: 'Xln Wallet', body: `${unread} new payment${unread === 1 ? '' : 's'}. Open your wallet to review.` };
 }
 
 module.exports = {

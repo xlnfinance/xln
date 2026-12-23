@@ -16,6 +16,7 @@ export type XlnDesktopApi = {
 	platform: 'desktop';
 	stackOrigin: string;
 	shell?: 'electron';
+	onWalletAction?: (listener: (action: string) => void) => () => void;
 	getVersion?: () => Promise<string>;
 	getRecoveryStatus?: () => Promise<DesktopRecoveryStatus>;
 	saveRecoveryBundle?: (payload: {

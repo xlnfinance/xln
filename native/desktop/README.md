@@ -1,4 +1,4 @@
-# xln finance desktop
+# Xln Wallet desktop
 
 Electron serves a single React wallet at `/ui/` and the bookmarked `/ui2/` paths.
 The classic wallet at `/app` shares the same
@@ -11,7 +11,7 @@ bun run native:desktop
 ```
 
 For an Apple Silicon test Mac, run `bun run native desktop --local-app --smoke`
-and open `native/dist/desktop/mac-arm64/XLN Testnet.app`. The local bundle
+and open `native/dist/desktop/mac-arm64/Xln Wallet.app`. The local bundle
 has its own wallet profile and an ad hoc signature. It leaves the system's
 `xln://` handler unchanged. Distribution still requires the normal Developer ID
 signature and Apple notarization through `--package`.

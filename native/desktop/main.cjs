@@ -12,7 +12,12 @@ const { walletEntryPath, listenForWallet, readDesktopPrefs, writeDesktopPrefs, Q
 const ROOT = path.resolve(__dirname, '../..');
 const WEB_DIR = path.resolve(process.env.XLN_DESKTOP_WEB_DIR || path.join(ROOT, 'frontend/build'));
 const UI_DIR = path.resolve(process.env.XLN_DESKTOP_UI_DIR || path.join(ROOT, 'ui/dist'));
-const APP_NAME = 'xln finance';
+const APP_NAME = 'Xln Wallet';
+const testnet = app.isPackaged && require('../../package.json').xlnTestnet === true;
+// Electron derives its storage path from the product name. Keep existing profiles separate.
+if (app.isPackaged && !app.commandLine.hasSwitch('user-data-dir')) {
+	app.setPath('userData', path.join(app.getPath('appData'), testnet ? 'XLN Testnet' : 'xln finance'));
+}
 const DEFAULT_UPSTREAM = (process.env.XLN_DESKTOP_STACK_ORIGIN || 'https://xln.finance').replace(/\/+$/, '');
 const MAX_KEYCHAIN_BYTES = 16 * 1024;
 const MAX_RECOVERY_BUNDLE_BYTES = 16 * 1024 * 1024;
@@ -232,6 +237,15 @@ function showMainWindow() {
 	mainWindow.focus();
 }
 
+function openAction(action) {
+	if (!serverBaseUrl || quit.quitting) return;
+	if (!mainWindow || !mainWindow.webContents.getURL().startsWith(serverBaseUrl + '/ui/')) {
+		return navigateTo('/ui/?gate=1&action=' + action);
+	}
+	showMainWindow();
+	mainWindow.webContents.send('xln-wallet-action', action);
+}
+
 function navigateTo(routePath) {
 	if (!serverBaseUrl) return;
 	if (!mainWindow) return createWindow(serverBaseUrl, routePath);
@@ -270,13 +284,13 @@ function createMenu() {
 		{
 			label: APP_NAME,
 			submenu: [
-				{ label: 'Show xln finance', click: showMainWindow },
+				{ label: 'Show Xln Wallet', click: showMainWindow },
 				{ type: 'separator' },
 				{ role: 'hide' },
 				{ role: 'hideOthers' },
 				{ role: 'unhide' },
 				{ type: 'separator' },
-				{ role: 'quit', label: 'Quit XLN…' },
+				{ role: 'quit', label: 'Quit Xln Wallet…' },
 			],
 		},
 		{
@@ -285,17 +299,17 @@ function createMenu() {
 				{ role: 'close' },
 				{ type: 'separator' },
 				{
-					label: 'Flagship Wallet (React /ui/)',
+					label: 'Xln Wallet',
 					accelerator: 'CmdOrCtrl+1',
 					click: () => navigateTo(walletEntryPath(true, false)),
 				},
 				{
-					label: 'Network Observer (Svelte /app)',
+					label: 'Network Observer',
 					accelerator: 'CmdOrCtrl+2',
 					click: () => navigateTo('/app'),
 				},
 				{
-					label: 'Live Network Status (/status)',
+					label: 'Network Status',
 					accelerator: 'CmdOrCtrl+3',
 					click: () => navigateTo('/status'),
 				},
@@ -352,7 +366,7 @@ function createWindow(baseUrl, entryPath = walletEntryPath(hasFlagshipUi(), fals
 		title: APP_NAME,
 		backgroundColor: '#0a0c10',
 		titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
-		...(process.platform === 'darwin' ? { trafficLightPosition: { x: 14, y: 14 } } : {}),
+		...(process.platform === 'darwin' ? { trafficLightPosition: { x: 16, y: 24 } } : {}),
 		show: false,
 		webPreferences: {
 			preload: path.join(__dirname, 'preload.cjs'),
@@ -365,6 +379,7 @@ function createWindow(baseUrl, entryPath = walletEntryPath(hasFlagshipUi(), fals
 		},
 	});
 
+	mainWindow.on('page-title-updated', event => event.preventDefault());
 	mainWindow.once('ready-to-show', () => showMainWindow());
 	// The wallet UI is local. External navigation is a trust boundary: keep it
 	// out of the privileged app window and only hand safe web/mail URLs to OS.
@@ -463,27 +478,27 @@ if (!gotLock) {
 		try {
 			const { response } = await dialog.showMessageBox({
 				type: 'warning',
-				message: 'Quit XLN and stop this wallet?',
+				message: 'Quit Xln Wallet and stop this wallet?',
 				detail: 'This device will stop receiving payments until you reopen and unlock your wallet. Close the window instead to keep it running.',
-				buttons: ['Keep running', 'Quit XLN'],
+				buttons: ['Keep running', 'Quit Xln Wallet'],
 				defaultId: 0,
 				cancelId: 0,
 			});
 			if (quit.respond(response)) app.quit();
 		} catch (error) {
 			quit.respond(0);
-			dialog.showErrorBox('XLN is still running', error.message);
+			dialog.showErrorBox('Xln Wallet is still running', error.message);
 		}
 	});
 
 	app.whenReady().then(async () => {
-		if (app.getName() !== 'XLN Testnet') app.name = APP_NAME;
+		app.name = APP_NAME;
 		installSmokeTimeout();
 		app.on('web-contents-created', (_event, contents) => {
 			contents.session.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
 			contents.session.setPermissionCheckHandler(() => false);
 		});
-		if (!isSmokeMode() && app.getName() !== 'XLN Testnet') installProtocolHandler();
+		if (!isSmokeMode() && !testnet) installProtocolHandler();
 		createMenu();
 		powerMonitor.on('shutdown', () => { quit.quitting = true; });
 		await startStaticServer();
@@ -491,7 +506,7 @@ if (!gotLock) {
 			iconPath: process.platform === 'darwin'
 				? path.join(ROOT, 'native/dist/TrayTemplate.png')
 				: path.join(WEB_DIR, 'favicon-32x32.png'),
-			baseUrl: serverBaseUrl, getWindow: () => mainWindow, showWallet: showMainWindow,
+			baseUrl: serverBaseUrl, getWindow: () => mainWindow, showWallet: showMainWindow, openAction,
 			isExiting: () => quit.quitting || isSmokeMode(),
 		});
 		const loginLaunch = process.platform === 'darwin' && app.isPackaged && app.getLoginItemSettings().wasOpenedAtLogin;
@@ -499,7 +514,7 @@ if (!gotLock) {
 		if (entry) createWindow(serverBaseUrl, entry);
 	}).catch(error => {
 		if (isSmokeMode()) return finishSmoke(1, `XLN_DESKTOP_START_FAILED ${error.message}`);
-		dialog.showErrorBox('XLN could not open your wallet', error.message);
+		dialog.showErrorBox('Xln Wallet could not open your wallet', error.message);
 		app.exit(1);
 	});
 
@@ -603,7 +618,7 @@ ipcMain.handle('xln-desktop-pick-recovery-dir', async () => {
 	const result = await dialog.showOpenDialog(mainWindow, {
 		defaultPath: dir,
 		properties: ['openDirectory', 'createDirectory'],
-		title: 'Choose XLN Recovery Backup Folder',
+		title: 'Choose Xln Wallet Backup Folder',
 	});
 	if (result.canceled || !result.filePaths?.[0]) return { canceled: true, dir };
 	const selected = path.resolve(result.filePaths[0]);

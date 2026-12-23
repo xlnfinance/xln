@@ -10,18 +10,18 @@ function unreadUpdate(previous, values, hidden) {
 function trayStatus(unread, stopped) {
 	if (stopped) return {
 		title: 'stopped',
-		hint: 'This Mac is no longer receiving payments. Choose Open XLN and unlock your wallet to resume.',
+		hint: 'This Mac is no longer receiving payments. Choose Open Xln Wallet and unlock your wallet to resume.',
 		payload: null,
 	};
 	const payload = unread ? paymentNotification(unread) : null;
-	return { title: unread ? String(unread) : '', hint: payload?.body ?? 'Open XLN', payload };
+	return { title: unread ? String(unread) : '', hint: payload?.body ?? 'Open Xln Wallet', payload };
 }
 
 // This menu never opens a wallet on the user's behalf. At login even the
 // renderer stays unloaded until the user chooses Open or follows a link.
 function loginMenuItem(app, dialog) {
 	return {
-		label: 'Start XLN at login (locked)',
+		label: 'Open at Login',
 		type: 'checkbox',
 		checked: app.getLoginItemSettings().openAtLogin,
 		click: item => {
@@ -30,17 +30,21 @@ function loginMenuItem(app, dialog) {
 				const actual = app.getLoginItemSettings();
 				item.checked = actual.openAtLogin;
 				if (actual.status === 'requires-approval') {
-					dialog.showErrorBox('XLN needs approval', 'Allow XLN in System Settings → General → Login Items.');
+					dialog.showErrorBox('Xln Wallet needs approval', 'Allow Xln Wallet in System Settings → General → Login Items.');
 				}
 			} catch (error) {
 				item.checked = app.getLoginItemSettings().openAtLogin;
-				dialog.showErrorBox('XLN could not change login settings', error.message);
+				dialog.showErrorBox('Xln Wallet could not change login settings', error.message);
 			}
 		},
 	};
 }
 
-function installWalletTray({ iconPath, baseUrl, getWindow, showWallet, isExiting }) {
+function walletActions(openAction) {
+	return ['Pay', 'Receive', 'Swap'].map(label => ({ label, click: () => openAction(label.toLowerCase()) }));
+}
+
+function installWalletTray({ iconPath, baseUrl, getWindow, showWallet, openAction, isExiting }) {
 	const { app, dialog, ipcMain, Menu, nativeImage, Notification, Tray } = require('electron');
 	const mac = process.platform === 'darwin';
 	const icon = nativeImage.createFromPath(iconPath);
@@ -50,11 +54,14 @@ function installWalletTray({ iconPath, baseUrl, getWindow, showWallet, isExiting
 	}
 	const tray = new Tray(icon);
 	const menu = Menu.buildFromTemplate([
-		{ label: 'Open XLN', click: showWallet },
-		{ label: 'Hide wallet', click: () => getWindow()?.hide() },
+		{ label: 'Open Xln Wallet', click: showWallet },
+		{ type: 'separator' },
+		...walletActions(openAction),
+		{ type: 'separator' },
+		{ label: 'Hide Xln Wallet', click: () => getWindow()?.hide() },
 		{ type: 'separator' },
 		...(mac && app.isPackaged ? [loginMenuItem(app, dialog)] : []),
-		{ label: 'Quit XLN…', click: () => app.quit() },
+		{ label: 'Quit Xln Wallet…', click: () => app.quit() },
 	]);
 	tray.setContextMenu(menu);
 	if (!mac) tray.on('click', showWallet);
@@ -67,7 +74,7 @@ function installWalletTray({ iconPath, baseUrl, getWindow, showWallet, isExiting
 		const { title, hint, payload } = trayStatus(unread ?? 0, stopped);
 		if (mac) tray.setTitle(title);
 		tray.setToolTip(hint);
-		if (stopped) return dialog.showErrorBox('XLN wallet stopped', hint);
+		if (stopped) return dialog.showErrorBox('Xln Wallet stopped', hint);
 		return payload;
 	}
 	refresh();
@@ -116,4 +123,4 @@ function installWalletTray({ iconPath, baseUrl, getWindow, showWallet, isExiting
 	return tray;
 }
 
-module.exports = { installWalletTray, trayStatus, unreadUpdate };
+module.exports = { walletActions, installWalletTray, trayStatus, unreadUpdate };

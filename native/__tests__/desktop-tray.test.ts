@@ -37,7 +37,7 @@ test('a stopped wallet takes priority over a pending payment notification until 
 	expect(stopped.title).toBe('stopped');
 	expect(stopped.hint).toContain('unlock');
 	expect(stopped.payload).toBeNull();
-	expect(trayStatus(0, false)).toEqual({ title: '', hint: 'Open XLN', payload: null });
+	expect(trayStatus(0, false)).toEqual({ title: '', hint: 'Open Xln Wallet', payload: null });
 });
 
 test('quit needs one explicit confirmation, cancel preserves the wallet, OS shutdown takes priority', () => {
@@ -95,4 +95,12 @@ test('only the selected desktop relay uses the local transport', () => {
 	for (const url of [relay + '/other', 'wss://other.example/relay', 'ws://xln.finance/relay']) {
 		expect(browserRelayTransport(url, local, desktop)).toBe(url);
 	}
+});
+
+test('tray shortcuts open one form each without payment data', () => {
+	const { walletActions } = createRequire(import.meta.url)('../desktop/tray.cjs');
+	const routes: string[] = [];
+	const menu = walletActions((action: string) => routes.push(action));
+	for (const item of menu) item.click();
+	expect(routes).toEqual(['pay', 'receive', 'swap']);
 });
