@@ -14,7 +14,7 @@
  *
  * Authority: only the local watcher stores here, and it stores the exact
  * `observeJRange` object it marked as local J authority. Old/new: the watcher
- * joins each newly authenticated page with the carried headers. Watchers use
+ * joins each touching range with the carried coverage. Watchers use
  * this contiguous live evidence for reads and canonical reorg audits; the next
  * admitted observation includes the complete suffix and supersedes the carry.
  * Counterexample: a page read before a reorg rewind would

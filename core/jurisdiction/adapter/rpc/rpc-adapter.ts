@@ -1,3 +1,4 @@
+import { createEntityInboxes } from '../events/entity-inbox';
 import {
   createNativeTronClient,
   readTronExpiryEvidence,
@@ -99,7 +100,9 @@ export async function createRpcAdapter(
     mintDebugEnabled: process.env['XLN_JADAPTER_MINT_DEBUG'] === '1',
     isQuiet: () => quietLogs,
   });
+  const inboxes = createEntityInboxes(config.chainId);
   const watcher = createRpcWatcherController({
+    inboxes,
     provider,
     mode: config.mode,
     chainId: config.chainId,
@@ -191,6 +194,7 @@ export async function createRpcAdapter(
       writes,
     }),
     ...watcher,
+    followEntity: inboxes.follow,
     getBrowserVM(): BrowserVMProvider | null { return null; },
     setQuietLogs(quiet: boolean): void { quietLogs = quiet; },
     getCurrentBlockNumber: chainIo.readSafeBlockNumber,
@@ -198,6 +202,7 @@ export async function createRpcAdapter(
     close(): Promise<void> {
       closePromise ??= (async () => {
         await watcher.stopWatchingAndWait();
+        inboxes.clear();
         stack.removeAllListeners();
         const lifecycleProvider = provider as Provider & { destroy?: () => void | Promise<void> };
         if (typeof lifecycleProvider.destroy === 'function') await lifecycleProvider.destroy();

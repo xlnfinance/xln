@@ -36,7 +36,9 @@ const getReplicaJRangeValidationError = (
         activeProposerId,
         (signerId, digest, signature) => verifyAccountSignature(env, signerId, digest, signature),
       );
-      if (error) return error;
+      // Both callers immediately verify the entire frame certificate, which
+      // must certify this exact boundary when our local page skipped it.
+      if (error && error !== 'J_RANGE_LOCAL_TIP_UNKNOWN') return error;
     }
   } catch (error) {
     if (isRuntimeHalt(error)) throw error;
@@ -109,7 +111,7 @@ export const validateFrameJRange = (
   const rangeError = getReplicaJRangeValidationError(env, workingReplica, frame.txs, expectedProposerId);
   const prefixError = rangeError ? null : getFrameJPrefixValidationError(env, workingReplica, frame);
   if (!rangeError && !prefixError) return null;
-  if (prefixError?.code === 'J_PREFIX_LOCAL_HISTORY_BEHIND') {
+  if (rangeError === 'J_RANGE_LOCAL_HISTORY_BEHIND' || prefixError?.code === 'J_PREFIX_LOCAL_HISTORY_BEHIND') {
     return deferEntityConsensusInput(context, `${stage}_J_PREFIX_HISTORY_WAIT`);
   }
   const localAhead = prefixError?.disposition === 'retry';
@@ -136,7 +138,8 @@ export const isCertifiedPrefixBeyondLocalHistory = (
   certificate: JPrefixCertificate | null | undefined,
 ): boolean => {
   const certified = certificate?.selected.scannedThroughHeight ?? 0;
-  return certified > replica.state.lastFinalizedJHeight && certified > (replica.jHistory?.scannedThroughHeight ?? 0);
+  return certified > replica.state.lastFinalizedJHeight && (!replica.jHistory ||
+    certified > getValidatorJContiguousThroughHeight(replica.state, replica.jHistory));
 };
 
 /**
@@ -159,7 +162,13 @@ export const seedReplicaJHistoryFromCommittedAnchor = (replica: EntityReplica, t
 
 export const pruneReplicaFinalizedJHistory = (replica: EntityReplica): void => {
   const pruned = pruneFinalizedValidatorJHistory(replica.jHistory, replica.state.lastFinalizedJHeight);
-  if (pruned) replica.jHistory = pruned;
+  if (pruned) {
+    const finality = replica.state.jHistoryFinality;
+    if (finality && !pruned.blockHashes.has(finality.finalizedThroughHeight)) {
+      pruned.blockHashes.set(finality.finalizedThroughHeight, finality.tipBlockHash);
+    }
+    replica.jHistory = pruned;
+  }
   else delete replica.jHistory;
 };
 
@@ -278,6 +287,7 @@ export const ensureLocalJPrefixAttestation = (
     : replica;
   const attestation = buildLocalJPrefixAttestation(env, authorityReplica, history);
   if (!attestation) {
+    if (pendingConfig && getLocalJPrefixAttestableHeight(authorityReplica.state, history) === null) return false;
     throw new Error(`J_PREFIX_LOCAL_ATTESTATION_MISSING:${replica.entityId}:${history.scannedThroughHeight}`);
   }
   const sourceValidatorId = replica.signerId.trim().toLowerCase();

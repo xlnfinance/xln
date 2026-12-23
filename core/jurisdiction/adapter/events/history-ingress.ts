@@ -110,17 +110,34 @@ const buildScanTipObservation = (
   current: EntityReplica['jHistory'],
   data: ObserveJRangeTx['data'],
 ) => {
-  // Retain every carried header in the eventual WAL input. Authenticate
-  // overlapping hashes through the canonical recorder before deduplicating.
-  const carried = env.infrastructure?.carriedJScanTips?.get(replicaKey)?.data.headers ?? [];
-  const headers = [
+  // Join only touching pages. Validate overlaps before compacting the WAL
+  // input to the boundaries this signer actually needs.
+  const prior = env.infrastructure?.carriedJScanTips?.get(replicaKey)?.data;
+  const carried = prior?.coveredFrom !== undefined
+    ? [...(prior.headers ?? []), { jHeight: prior.scannedThroughHeight, jBlockHash: prior.tipBlockHash }]
+    : prior?.headers ?? [];
+  if (prior?.coveredFrom !== undefined && data.coveredFrom !== undefined &&
+      prior.scannedThroughHeight <= data.scannedThroughHeight && prior.scannedThroughHeight + 1 >= data.coveredFrom) {
+    data = { ...data, coveredFrom: Math.min(prior.coveredFrom, data.coveredFrom) };
+  }
+  const allHeaders = [
     ...carried.filter(
       header => header.jHeight > replica.state.lastFinalizedJHeight && header.jHeight <= data.scannedThroughHeight,
     ),
     ...(data.headers ?? []),
   ];
-  const completeData = { ...data, ...(headers.length > 0 ? { headers } : {}) };
-  const scannedHistory = recordValidatorJHistory(current, completeData, replica.state);
+  const checked = recordValidatorJHistory(current, { ...data, headers: allHeaders }, replica.state);
+  const unique = [...new Map(allHeaders.map(header => [header.jHeight, header])).values()];
+  const base = replica.state.lastFinalizedJHeight;
+  const step = BLOCKCHAIN.JBLOCK_LIVENESS_INTERVAL;
+  const lastEvent = [...checked.eventBlocks.keys()].reduce((height, next) =>
+    next <= data.scannedThroughHeight ? Math.max(next, height) : height, base);
+  const needed = new Set([base + 1, base + step, lastEvent + 1, data.scannedThroughHeight - data.scannedThroughHeight % step]);
+  const headers = data.coveredFrom === undefined ? unique : unique.filter(header =>
+    !isSingleSignerEntity(replica.state) && header.jHeight < data.scannedThroughHeight && needed.has(header.jHeight));
+  const { headers: _inputHeaders, ...body } = data;
+  const completeData = { ...body, ...(headers.length ? { headers } : {}) };
+  const scannedHistory = data.coveredFrom === undefined ? checked : recordValidatorJHistory(current, completeData, replica.state);
   const addsHeader = (height: number): boolean =>
     scannedHistory.blockHashes.get(height) !== current?.blockHashes.get(height);
   const changed =
@@ -131,15 +148,7 @@ const buildScanTipObservation = (
     addsHeader(data.scannedThroughHeight) ||
     headers.some(header => addsHeader(header.jHeight));
   const scanTipObservation: ObserveJRangeTx | null = changed
-    ? {
-        type: 'observeJRange',
-        data: {
-          ...completeData,
-          ...(headers.length > 0
-            ? { headers: [...new Map(headers.map(header => [header.jHeight, header])).values()] }
-            : {}),
-        },
-      }
+    ? { type: 'observeJRange', data: completeData }
     : null;
   return { scannedHistory, scanTipObservation };
 };
@@ -153,6 +162,7 @@ export function buildJHistoryRangeRuntimeInput(
   headers: Array<{ jHeight: number; jBlockHash: string }> = [],
   chainId?: number,
   scope: JHistoryRangeScope = 'watcher',
+  coveredFrom?: number,
 ): JHistoryRangeRuntimeInput | null {
   if (!Number.isSafeInteger(scannedThroughHeight) || scannedThroughHeight <= 0) {
     throw new Error(`J_HISTORY_RANGE_INVALID_SCANNED_HEIGHT:${String(scannedThroughHeight)}`);
@@ -212,6 +222,7 @@ export function buildJHistoryRangeRuntimeInput(
       jurisdictionRef,
       scannedThroughHeight,
       tipBlockHash: String(tipBlockHash).toLowerCase(),
+      ...(coveredFrom !== undefined ? { coveredFrom } : {}),
       ...(headers.length > 0 ? { headers } : {}),
       blocks: [],
     });
@@ -271,6 +282,7 @@ export function enqueueJHistoryRange(
   depositoryAddress?: string,
   headers: Array<{ jHeight: number; jBlockHash: string }> = [],
   chainId?: number,
+  coveredFrom?: number,
 ): { scannedReplicaKeys: string[] } {
   // This is the final common boundary for both RPC and BrowserVM watchers.
   // Outer poll cancellation checks reduce wasted I/O, but only this guard can
@@ -289,6 +301,8 @@ export function enqueueJHistoryRange(
     depositoryAddress,
     ingress.headers,
     chainId,
+    'watcher',
+    coveredFrom,
   );
   const observedInput = combineRuntimeInputs(newlyObservedInputs);
   const input = observedInput

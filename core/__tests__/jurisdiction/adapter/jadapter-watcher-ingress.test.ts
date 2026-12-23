@@ -1685,7 +1685,8 @@ describe('JAdapter watcher ingress', () => {
     expect(observations[1]?.data.headers?.map(header => header.jHeight)).toEqual([1, 2, 3, 4, 5, 6, 7]);
     const attestation = env.runtimeMempool?.entityInputs[0]?.jPrefixAttestations?.get(signerId);
     expect(attestation?.scannedThroughHeight).toBe(7);
-    expect(attestation?.headers.map(header => header.jHeight)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(attestation?.scannedThroughHeight).toBe(7);
+    expect(attestation).not.toHaveProperty('headers');
     expect(env.infrastructure?.wakeRequested).toBe(true);
 
     for (const tx of env.runtimeMempool?.runtimeTxs ?? []) await applyRuntimeTx(env, tx);

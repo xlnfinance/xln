@@ -1,3 +1,5 @@
+import { refillSigningBoundaries } from './rpc-watcher-checkpoints';
+import { watcherLogSources } from '../../receipt/log-quorum';
 import { emptyDisputeReferences, referencesThrough } from '../../../../protocol/dispute/reference-state';
 import { readAuthenticatedReceiptRange } from '../../receipt-root';
 import { rebuildWatcherDisputeReferences } from './rpc-watcher-reference-recovery';
@@ -145,8 +147,7 @@ const resolveExpectedParent = (
 };
 
 /**
- * Executes one watcher poll. Every return before applyAuthenticatedWatcherRange
- * is read-only; that function owns the final cancellation/quiesce fences.
+ * Execute a poll. Both point refills and range ingress fence cancellation before enqueue.
  */
 export const runWatcherPoll = async (request: PollRequest): Promise<void> => {
   const { session, services } = request;
@@ -181,14 +182,14 @@ export const runWatcherPoll = async (request: PollRequest): Promise<void> => {
   };
   if (await auditCanonicalStateWhenDue(request, currentBlock, nextFromBlock(), safeToBlock)) return;
   if (waitForPendingHistory(request)) return;
+  if (await refillSigningBoundaries(session.env, watcherReplica, services,
+    () => request.isCancelled() || isIngressPaused(session.env))) return;
   if (!session.disputeReferences) {
     const durableHeight = Number(watcherReplica.blockNumber);
     const target = getMinimumCommittedSignerJHeight(session.env, watcherReplica) ?? durableHeight;
     // Only active starts referenced by committed Entity state need eager recovery.
     // Fresh storage anchors have none: zero receipt reads regardless of chain age.
-    // Worst case: N = max(0, target - max(durable+1, earliestStart) + 1),
-    // P = ceil(N/256): <= 2(N+P) header reads + all transactions' receipts
-    // in those N blocks. Chain age before the earliest start adds no reads.
+    // EVM recovery uses the same indexed filter and checks each page boundary.
     // Deployment-floor lookup belongs exclusively to lazy, hash-bound refill.
     let fromBlock = target + 1;
     for (const replica of session.env.state.eReplicas.values()) {
@@ -209,7 +210,10 @@ export const runWatcherPoll = async (request: PollRequest): Promise<void> => {
         services.mode === 'tron'
           ? { commitment: 'tron-complete-receipts', nativeRpc: { chainId: services.chainId,
               rpcUrl: services.rpcUrl ?? '', solidifiedThroughHeight: safeHead } }
-          : { commitment: 'ethereum-trie', chainId: services.chainId }, services.sendAuthenticatedBatch),
+          : {
+              commitment: 'ethereum-trie', chainId: services.chainId,
+              indexedEvents: { checkpoints: [], ...watcherLogSources(watcherReplica, services.rpcUrl) },
+            }, services.sendAuthenticatedBatch),
     });
     if (!references || request.isCancelled() || isIngressPaused(session.env)) return;
     session.disputeReferences = references;

@@ -1,3 +1,6 @@
+import { watcherLogSources } from '../../receipt/log-quorum';
+import { heartbeat } from '../../../machine/history/j-prefix-anchors';
+import { isEntityReplicaRelevantToWatcher } from '../../watcher/observe/watcher-replica';
 import { disputeReferenceFilter } from '../../events/dispute/log-reference';
 import type { RuntimeReplica, RuntimeInput } from '../../../../runtime/types';
 import {
@@ -143,6 +146,7 @@ const commitAuthenticatedRange = (
     request.services.depositoryAddress,
     headers,
     request.services.chainId,
+    request.services.mode === 'tron' ? undefined : request.fromBlock,
   );
   if (replicaKeys.scannedReplicaKeys.length > 0) {
     rememberPendingHistoryRange(request.session, {
@@ -173,6 +177,16 @@ export const applyAuthenticatedWatcherRange = async (
   request.setStep('resolveErc20Registry');
   const watchedTokens = await request.session.readWatchedErc20Tokens();
   request.setStep('authenticatedReceipts');
+  const trackedOwners = buildTrackedExternalOwners(request.activeEnv);
+  const checkpoints = new Set<number>();
+  for (const replica of request.activeEnv.state.eReplicas.values()) {
+    if (replica.state.config.validators.length < 2 ||
+        !isEntityReplicaRelevantToWatcher(request.activeEnv, replica, request.watcherReplica)) continue;
+    const base = replica.state.lastFinalizedJHeight;
+    checkpoints.add(base + 1);
+    checkpoints.add(base + heartbeat);
+    checkpoints.add(request.toBlock - request.toBlock % heartbeat);
+  }
   const authenticatedRange = await readAuthenticatedReceiptRange(
     (method, params) => request.services.provider.send(method, params),
     request.fromBlock,
@@ -190,7 +204,13 @@ export const applyAuthenticatedWatcherRange = async (
       ...(request.services.mode === 'tron' ? {
         nativeRpc: { chainId: request.services.chainId, rpcUrl: requireNativeRpcUrl(request.services),
           solidifiedThroughHeight: requireNativeSolidifiedHeight(request) },
-      } : {}),
+      } : {
+        indexedEvents: {
+          checkpoints: [...checkpoints],
+          wallet: { tokens: watchedTokens.map(token => token.address), owners: [...trackedOwners.keys()] },
+          ...watcherLogSources(request.watcherReplica, request.services.rpcUrl),
+        },
+      }),
     },
     request.services.sendAuthenticatedBatch,
   );
@@ -205,8 +225,12 @@ export const applyAuthenticatedWatcherRange = async (
         }
       : undefined,
   );
+  const currentOwners = buildTrackedExternalOwners(request.activeEnv);
+  if (request.services.mode !== 'tron' && [...currentOwners.keys()].some(owner => !trackedOwners.has(owner))) return false;
   const tokenByAddress = new Map(watchedTokens.map(token => [token.address, token]));
+  const inboxEvents: JEvent[] = [];
   const decoded = await decodeAuthenticatedWatcherEvents({
+    ...(request.services.inboxes?.active() ? { inboxEvents } : {}),
     env: request.activeEnv,
     watcherReplica: request.watcherReplica,
     logs: authenticatedIngress.logs,
@@ -219,7 +243,7 @@ export const applyAuthenticatedWatcherRange = async (
     depositoryAddress,
     entityRegistryAddress,
     tokenByAddress,
-    trackedOwners: buildTrackedExternalOwners(request.activeEnv),
+    trackedOwners: currentOwners,
     observedThroughHeight: request.toBlock,
     observedTipBlockHash: authenticatedIngress.tipBlockHash,
     observedHeadHeight: request.currentBlock,
@@ -251,6 +275,8 @@ export const applyAuthenticatedWatcherRange = async (
   // certified prefix may precede this range: admitting 515..770 to a signer
   // anchored at 2 makes pending-history wait forever for missing 3..514.
   // Re-read from the current minimum before publishing any of these inputs.
+  if (request.services.mode !== 'tron' &&
+      [...buildTrackedExternalOwners(request.activeEnv).keys()].some(owner => !trackedOwners.has(owner))) return false;
   const minimumLocalScan = getMinimumScannedSignerJHeight(request.activeEnv, request.watcherReplica);
   if (minimumLocalScan !== null && request.fromBlock > minimumLocalScan + 1) {
     request.emitDebug({
@@ -265,6 +291,7 @@ export const applyAuthenticatedWatcherRange = async (
   let enqueued = false;
   try {
     enqueued = ingestAuthenticatedRange(request, decoded, authenticatedIngress);
+    if (enqueued) request.services.inboxes?.publish(depositoryAddress, request.fromBlock, request.toBlock, inboxEvents);
     return enqueued;
   } finally {
     settleSeenLogs(request.session.txCounter, enqueued);

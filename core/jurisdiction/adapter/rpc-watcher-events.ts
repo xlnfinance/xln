@@ -31,6 +31,7 @@ import { buildRegisteredTokenCursorTx } from './watcher';
 type WatcherLogKind = 'depository' | 'entityRegistry' | 'erc20';
 
 type WatcherEventDecodeInput = {
+  inboxEvents?: JEvent[];
   env: RuntimeReplica;
   watcherReplica: JReplica;
   logs: readonly PreparedAuthenticatedWatcherLog[];
@@ -210,9 +211,9 @@ const decodeWatcherLog = async (
     }
     const token = input.tokenByAddress.get(normalizeEvmAddress(log.address));
     if (token) {
-      result.events.push(
-        ...decodeExternalWalletEvents(log, parsed, token, input.trackedOwners),
-      );
+      const events = decodeExternalWalletEvents(log, parsed, token, input.trackedOwners);
+      result.events.push(...events);
+      input.inboxEvents?.push(...events);
     }
     return;
   }
@@ -221,6 +222,7 @@ const decodeWatcherLog = async (
     log,
     kind === 'depository' ? depositoryInterface : entityRegistryInterface,
   );
+  input.inboxEvents?.push(event);
   if (kind === 'depository' && event.name === 'TokenRegistered' && input.readTokenRegistry) {
     const chainId = Number(input.watcherReplica.chainId);
     if (!Number.isSafeInteger(chainId) || chainId <= 0) {

@@ -302,7 +302,7 @@ describe('budgeted exact J-prefix catch-up', () => {
 
     expect(proposerHead.baseHeight).toBe(10);
     expect(proposerHead.scannedThroughHeight).toBe(75);
-    expect(proposerHead.headers).toHaveLength(65);
+    expect(proposerHead).not.toHaveProperty('headers');
     expect(proposerHead.blocks).toHaveLength(65);
     expect(canonicalEntityFrameJRangePayloadByteLength([{
       type: 'j_event',
@@ -340,7 +340,7 @@ describe('budgeted exact J-prefix catch-up', () => {
     const proposerHead = buildLocalJPrefixAttestation(env, proposerReplica)!;
     const validatorHead = buildLocalJPrefixAttestation(env, validatorReplica)!;
     expect(proposerHead.scannedThroughHeight).toBe(75);
-    expect(proposerHead.headers).toHaveLength(65);
+    expect(proposerHead).not.toHaveProperty('headers');
     expect(validatorHead.scannedThroughHeight).toBe(75);
 
     const round = mergeJPrefixAttestations(env, state, undefined, new Map([
@@ -372,7 +372,7 @@ describe('budgeted exact J-prefix catch-up', () => {
     })!;
     expect(caughtUp.baseHeight).toBe(75);
     expect(caughtUp.scannedThroughHeight).toBe(75);
-    expect(caughtUp.headers).toHaveLength(0);
+    expect(caughtUp).not.toHaveProperty('headers');
   });
 
   test('halts on a single event-bearing block whose canonical body exceeds 10 MiB', () => {
