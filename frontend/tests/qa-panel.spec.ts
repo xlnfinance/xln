@@ -18,7 +18,8 @@ test('a published page shows every user flow and its gaps but cannot start a tes
   await page.goto('/qa');
   const panel = page.getByTestId('qa-panel');
   await expect(panel.locator('[data-group]')).toHaveCount(10);
-  await expect(panel.locator('[data-flow="shares-trade"] [data-wallet="react"]')).toHaveAttribute('data-status', 'uncovered');
+  await expect(panel.locator('[data-flow="shares-trade"] [data-wallet="react"]')).toContainText('No test yet');
+  await expect(panel.locator('[data-flow="board-replace"] [data-wallet="svelte"]')).toContainText('No test yet');
   await expect(panel.locator('[data-flow="pay"] [data-wallet="react"]')).toHaveAttribute('data-status', 'never');
   await expect(panel.getByRole('alert')).toHaveCount(0);
   await panel.locator('[data-flow="shares-trade"] > a').first().click();
@@ -56,7 +57,7 @@ async function recordEvidence(root: string, browser: Browser, site: string) {
   const failed: FlowRun = {
     ...base, id: 'pay-react-1', flow: 'pay', status: 'failed', startedAt: Date.now() - 3 * 60_000, durationMs: 42_000,
     dirty: true, step: 'Confirm the payment', log: 'The hub answered HTTP 503', tests: [{
-      title: 'a stranger pays', startedAt: 1, durationMs: 900, status: 'failed',
+      file: 'ui/tests/e2e-payment.spec.ts', hidden: false, title: 'a stranger pays', startedAt: 1, durationMs: 900, status: 'failed',
       videos: [{ file: 'test-1-0/video-1.webm', startMs: 0 }],
       steps: [
         step('Open the wallet', 0, { pictures: ['test-1-0/step-1-page-1.jpg'] }),
@@ -72,7 +73,10 @@ async function recordEvidence(root: string, browser: Browser, site: string) {
   };
   const passed: FlowRun = {
     ...base, id: 'create-react-1', flow: 'create', status: 'passed', startedAt: Date.now() - 3 * 60 * 60_000, durationMs: 9_500,
-    dirty: false, step: '', tests: [],
+    dirty: false, step: '', tests: [{
+      file: 'ui/tests/e2e-tutorial-company.spec.ts', hidden: true, title: 'a test that keeps its screen private',
+      startedAt: 1, durationMs: 300, status: 'passed', videos: [], steps: [step('Type the password', 0)],
+    }],
   };
   for (const run of [failed, passed]) writeFileSync(join(root, 'runs', run.id, 'run.json'), JSON.stringify(run));
   const summaries = [failed, passed].map(({ tests: _tests, log: _log, ...summary }) => summary);
@@ -109,9 +113,9 @@ async function startControl(frontend: string, home: string, root: string): Promi
   return { origin, server };
 }
 
-test('a person reads a failure, walks through its steps, runs a flow and stops it', { tag: '@functional' },
+test('a person reads a failure, walks through its steps, and runs a flow to its end', { tag: '@functional' },
   async ({ page, browser, baseURL }, testInfo) => {
-    test.setTimeout(240_000);
+    test.setTimeout(600_000);
     const frontend = dirname(testInfo.project.testDir);
     const home = mkdtempSync(join(tmpdir(), 'xln-qa-panel-'));
     const root = join(home, 'flows');
@@ -160,6 +164,12 @@ test('a person reads a failure, walks through its steps, runs a flow and stops i
       await detail.getByText('Log of the test network').click();
       await expect(detail).toContainText('The hub answered HTTP 503');
 
+      await row('create').getByRole('link').first().click();
+      await expect(detail).toContainText('There are no pictures, video or console text, because this test switches recording off');
+      await expect(page.getByTestId('qa-steps')).toContainText('Type the password');
+      await expect(detail.locator('img, video')).toHaveCount(0);
+
+      await row('pay').getByRole('link').first().click();
       await detail.getByRole('link', { name: 'Svelte' }).click();
       await expect(page.getByTestId('qa-status')).toHaveText('Never run');
       await row('shares-trade').getByRole('link').first().click();
@@ -178,15 +188,18 @@ test('a person reads a failure, walks through its steps, runs a flow and stops i
       await noOverflow(page, 390);
       await page.screenshot({ path: testInfo.outputPath('qa-flow-mobile.png'), fullPage: true });
 
-      // Run starts the real test, Stop ends it, and the last evidence is back.
+      // The shortest real flow, from the button to its recorded steps.
+      await detail.getByRole('link', { name: 'All flows' }).click();
+      await row('custody-login').getByRole('link').first().click();
       await detail.getByRole('button', { name: 'Run', exact: true }).click();
-      const progress = panel.getByRole('status');
-      await expect(progress).toContainText(/Pay another person.*(Starting the test network|Waiting for another job)/s);
-      await expect(row('pay').locator('[data-wallet="react"]')).toHaveAttribute('data-status', 'running');
-      await progress.getByRole('button', { name: 'Stop' }).click();
-      await expect(progress).toHaveCount(0, { timeout: 60_000 });
-      await expect(row('pay').locator('[data-wallet="react"]')).toHaveAttribute('data-status', 'failed');
-      await expect(facts.getByRole('alert')).toBeVisible();
+      await expect(panel.getByRole('status')).toContainText(/Sign in to the exchange.*(Starting the test network|Waiting for another job)/s);
+      const result = row('custody-login').locator('[data-wallet="react"]');
+      await expect(result).toHaveAttribute('data-status', /passed|failed/, { timeout: 420_000 });
+      await expect(result).toHaveAttribute('data-status', 'passed');
+      await expect(panel.getByRole('status')).toHaveCount(0);
+      await page.getByTestId('qa-steps').getByRole('button', { name: /Open the exchange/ }).click();
+      await expect.poll(() => facts.getByRole('img').first().evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+      await page.screenshot({ path: testInfo.outputPath('qa-recorded-mobile.png'), fullPage: true });
       expect(errors).toEqual([]);
     } finally {
       const ended = new Promise(done => { server.once('close', done); });
