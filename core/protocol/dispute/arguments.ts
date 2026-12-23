@@ -24,7 +24,7 @@ export type DisputeArgumentPlan = Readonly<{
 
 const ZERO_SWAP_FILL: SwapFillArg = { give: 0n, want: 0n };
 
-export const CLAUSE_EVALUATOR_ARGS_ABI_TYPE = 'tuple(tuple(uint256 give, uint256 want)[] swapFills)';
+const CLAUSE_EVALUATOR_ARGS_ABI_TYPE = 'tuple(tuple(uint256 give, uint256 want)[] swapFills)';
 
 // Dispute arguments carry only exact same-jurisdiction swap fills. Payments and
 // cross-j pulls settle from the Depository reveal registries, so no dispute
