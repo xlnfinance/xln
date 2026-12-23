@@ -174,7 +174,7 @@ const reserveWatchtowerQuota = async (
 };
 
 /** One counted record. It is flushed to disk before the caller signs or reports anything about it. */
-export const putWithinWatchtowerQuota = async (
+const putWithinWatchtowerQuota = async (
   context: WatchtowerStoreContext,
   storageKey: string,
   serialized: string,
