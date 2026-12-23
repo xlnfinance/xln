@@ -222,8 +222,7 @@ fn voted_index(
         return event_index(rpc, config, from, to);
     };
     let peer_vote = |url: &String| {
-        let peer =
-            super::HttpJsonRpc::new(url.clone())?.with_timeout(std::time::Duration::from_secs(10));
+        let peer = super::HttpJsonRpc::new(url.clone())?;
         assert_chain_id(&peer, config.chain_id)?;
         super::receipt::assert_same_block(tip, &read_block(&peer, to)?)?;
         event_index(&peer, config, from, to)
@@ -297,10 +296,10 @@ fn event_index(
 fn wallet_topics(config: &JWatcherConfig) -> BTreeSet<String> {
     config
         .external_wallets
-        .iter()
-        .map(|wallet| {
+        .keys()
+        .map(|owner| {
             let mut word = [0; 32];
-            word[12..].copy_from_slice(&wallet.owner);
+            word[12..].copy_from_slice(owner);
             hex(&word)
         })
         .collect()

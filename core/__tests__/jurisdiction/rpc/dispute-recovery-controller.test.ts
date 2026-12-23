@@ -45,6 +45,7 @@ const setup = (certified: number, durable = 41) => {
       reads.push(method);
       if (method === 'eth_chainId') return '0x7a69';
       if (method === 'eth_call') return hash(1);
+      if (method === 'eth_getLogs') return [];
       if (method === 'eth_getBlockByNumber') {
         const height = Number(params[0]);
         if (height === 41) return block41;
@@ -193,6 +194,7 @@ test('canonical unfinalized suffix is reauthenticated before its lost cache can 
     f.controller.startWatching(f.env);
     await f.controller.pollNow();
     expect(f.reads).toContain('eth_getBlockByNumber');
+    expect(f.reads).toContain('eth_getLogs');
     expect(f.controller.isWatching()).toBe(true);
     expect(f.watcher.blockNumber).toBe(41n);
     expect(f.env.runtimeMempool?.runtimeTxs.some(tx => tx.type === 'advanceJWatcherCursor') ?? false).toBe(false);

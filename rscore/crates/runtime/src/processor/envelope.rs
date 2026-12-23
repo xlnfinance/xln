@@ -50,7 +50,7 @@ const J_REPLICA_REQUIRED_FIELDS: [&str; 7] = [
     "position",
     "stateRoot",
 ];
-const J_REPLICA_OPTIONAL_FIELDS: [&str; 11] = [
+const J_REPLICA_OPTIONAL_FIELDS: [&str; 12] = [
     "disputeReferences",
     "blockTimeMs",
     "blockReady",
@@ -750,7 +750,9 @@ fn validate_j_replicas(value: &Value) -> Result<(), RuntimeDurableEnvelopeError>
                 .map_or(0, Vec::len);
             if count > 4
                 || replica.contains_key("watcherReceiptCommitment")
-                || !min.as_u64().is_some_and(|n| (1..=count as u64).contains(&n))
+                || !min
+                    .as_u64()
+                    .is_some_and(|n| (1..=count as u64).contains(&n))
             {
                 return Err(RuntimeDurableEnvelopeError::JReplicaRow(index));
             }
