@@ -262,7 +262,7 @@
       if (options.persistDeployVersionAfterBoot) {
         try {
           const current = await fetchCurrentDeployVersion();
-          persistDeployVersion(current.version, current.ephemeralTestnet);
+          persistDeployVersion(current);
         } catch (deployError) {
           logAppShellDiagnostic('Deploy version persistence failed after boot', deployError);
         }
@@ -345,8 +345,12 @@
     return isStoredTestnet(readStoredDeployVersion(), localStorage.getItem(DEPLOY_EPHEMERAL_KEY));
   }
 
-  function persistDeployVersion(version: string, ephemeralTestnet: boolean): void {
-    if (!browser || !version) return;
+  function persistDeployVersion(current: DeployVersionPayload): void {
+    if (!browser || !current.version) return;
+    // An explicit Observer import skips the embedded wallet preflight. Record the
+    // first schema before its version, but never overwrite a pending local reset.
+    if (testnetSchemaChanged(localStorage, current)) return;
+    const { version, ephemeralTestnet } = current;
     const storedVersion = readStoredDeployVersion();
     const storedEphemeral = readStoredDeployEphemeral();
     const safeEphemeral = ephemeralTestnet && (!storedVersion || storedEphemeral);
@@ -413,7 +417,7 @@
       storedEphemeral,
     );
     if (action === 'persist-current') {
-      persistDeployVersion(current.version, current.ephemeralTestnet);
+      persistDeployVersion(current);
       return false;
     }
     if (action === 'continue') return false;
@@ -557,7 +561,7 @@
         error.set(null);
         try {
           const deployInfo = await fetchCurrentDeployVersion();
-          persistDeployVersion(deployInfo.version, deployInfo.ephemeralTestnet);
+          persistDeployVersion(deployInfo);
         } catch (error) {
           logAppShellDiagnostic('Deploy version persistence failed in lock test mode', error);
         }
@@ -566,7 +570,7 @@
       await bootApp();
       try {
         const deployInfo = await fetchCurrentDeployVersion();
-        persistDeployVersion(deployInfo.version, deployInfo.ephemeralTestnet);
+        persistDeployVersion(deployInfo);
       } catch (error) {
         logAppShellDiagnostic('Deploy version persistence failed after app boot', error);
       }

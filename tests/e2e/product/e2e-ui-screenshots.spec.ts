@@ -312,7 +312,16 @@ test(
       platform: 'desktop',
       tags: ['remote-runtime', 'wallet', 'bulk-import'],
     });
+    // A fresh import must survive reload without being mistaken for a retired testnet.
+    const schema = await page.evaluate(async () => {
+      const response = await fetch('/api/jurisdictions', { cache: 'no-store' });
+      if (!response.ok) throw new Error('Could not read the testnet schema');
+      return (await response.json()).storageSchemaVersion;
+    });
+    expect(Number.isSafeInteger(schema)).toBe(true);
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('xln-testnet-storage-schema'))).toBe(String(schema));
     await page.goto(`${APP_BASE_URL}/app?observer=1`, { waitUntil: 'domcontentloaded' });
+    await expect(runtimeSelect).toBeVisible({ timeout: 30_000 });
     await runtimeSelect.selectOption({ label: 'H1 · remote' });
     await expect(runtimeSelect).toHaveValue(h1RuntimeId);
     await expect(page.getByTestId('time-machine-remote-runtime')).toHaveValue(h1RuntimeId);
