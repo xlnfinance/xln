@@ -1,3 +1,4 @@
+import { flowStep } from '../../utils/flow/recorder.mts';
 import type { RuntimeReplica } from '../../../core/node/api/public/runtime-module';
 import { createWalletIdentity, LOCAL_PASSWORD } from '../../../ui/tests/wallet-ui';
 import { chooseVisibleRoute } from '../../utils/runtime/e2e-pay-ui';
@@ -57,6 +58,7 @@ test.describe('Canonical /app#pay deep link', () => {
       await gotoApp(aliceSetupPage);
       const alice = await createWalletIdentity(aliceSetupPage, 'alice', selectDemoMnemonic('alice'));
       await connectRuntimeToHub(aliceSetupPage, alice, hubId);
+      await flowStep('The payer gets 100 test USDC.');
       await faucetOffchain(aliceSetupPage, alice.entityId, hubId, alice.runtimeId);
       await waitForRenderedOutboundForAccountDelta(aliceSetupPage, hubId, 0, 100);
 
@@ -65,6 +67,7 @@ test.describe('Canonical /app#pay deep link', () => {
       await connectRuntimeToHub(bobPage, bob, hubId);
       await aliceSetupPage.close();
 
+      await flowStep('The payer opens the payment link in a new tab and unlocks the wallet.');
       const payPage = await aliceContext.newPage();
       const invoiceParams = new URLSearchParams({
         token: '1',
@@ -89,6 +92,7 @@ test.describe('Canonical /app#pay deep link', () => {
         return env.runtimeId;
       });
       expect(restoredId).toBe(alice.runtimeId);
+      await flowStep('Choose a route and pay.');
       await waitForReceiveReadyGossipProfiles(payPage, [alice.entityId, hubId, bob.entityId], hubId);
       await chooseVisibleRoute(payPage, [hubId, bob.entityId]);
       const [senderCursor, recipientCursor] = await Promise.all([

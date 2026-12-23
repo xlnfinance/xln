@@ -1,3 +1,4 @@
+import { flowStep } from '../../utils/flow/recorder.mts';
 import { parseUnits, formatUnits } from 'ethers';
 import type { RuntimeReplica, XLNModule } from '../../../core/node/api/public/runtime-module';
 /**
@@ -83,6 +84,7 @@ async function faucetOffchain(
   tokenId: 1,
   amount: string,
 ): Promise<void> {
+  await flowStep('Get test USDC.');
   const runtimeId = await page.evaluate(() => (window as SwapRuntimeWindow).__xln?.env()?.runtimeId);
   if (!runtimeId) throw new Error('SWAP_RUNTIME_UNAVAILABLE');
   const response = await page.request.post(`${API_BASE_URL}/api/faucet/offchain`, {
@@ -303,6 +305,7 @@ async function configurePair(page: Page, pairLabel: string, side: 'buy' | 'sell'
 }
 
 async function placeAliceSellOffer(page: Page, amount: string, price: string): Promise<void> {
+  await flowStep(`Alice offers ${amount} WETH at ${price}.`);
   await configurePair(page, 'WETH/USDC', 'sell');
   await page.getByTestId('swap-give').fill(amount);
   const quoteUnits = (parseUnits(amount, 18) * parseUnits(price, 4)) / 10n ** 16n;
@@ -314,6 +317,7 @@ async function placeAliceSellOffer(page: Page, amount: string, price: string): P
 }
 
 async function placeBobMatchingBuyOrder(page: Page, spendAmount: string, price: string): Promise<void> {
+  await flowStep(`Buy WETH for ${spendAmount} USDC at ${price} or better.`);
   await configurePair(page, 'WETH/USDC', 'buy');
   await page.getByTestId('swap-give').fill(spendAmount);
   const baseUnits = (parseUnits(spendAmount, 6) * 10n ** 16n) / parseUnits(price, 4);
@@ -726,6 +730,7 @@ test.describe('E2E Swap Isolated Flow', () => {
           waitForOutCapAtLeast(bobPage, bob.entityId, hubId, 1, wholeSwapTokenUnits(1, 10n)),
         ]);
 
+        await flowStep('Both open Swap.');
         await Promise.all([openSwapWorkspace(alicePage), openSwapWorkspace(bobPage)]);
         await Promise.all([selectCounterpartyInSwap(alicePage, hubId), selectCounterpartyInSwap(bobPage, hubId)]);
 
@@ -738,6 +743,7 @@ test.describe('E2E Swap Isolated Flow', () => {
 
         await placeAliceSellOffer(alicePage, '0.03', visibleRestingPrices.ask);
 
+        await flowStep('Both see the offer of Alice.');
         await expect
           .poll(async () => await readSwapOfferCount(alicePage, alice.entityId, alice.signerId, hubId), {
             timeout: 30_000,
@@ -758,6 +764,7 @@ test.describe('E2E Swap Isolated Flow', () => {
         ]);
 
         await placeBobMatchingBuyOrder(bobPage, '50', visibleRestingPrices.bid);
+        await flowStep('Both see the offer of Bob.');
         await expect(bobPage.getByTestId('swap-offer-cancel')).toBeVisible();
         await expect
           .poll(async () => await readSwapOfferCount(bobPage, bob.entityId, bob.signerId, hubId), {
@@ -802,6 +809,7 @@ test.describe('E2E Swap Isolated Flow', () => {
           ]),
         ]);
 
+        await flowStep('Alice cancels the order.');
         await alicePage.getByTestId('swap-offer-cancel').first().click();
         await expect
           .poll(async () => await readSwapOfferCount(alicePage, alice.entityId, alice.signerId, hubId), {
@@ -815,6 +823,7 @@ test.describe('E2E Swap Isolated Flow', () => {
           waitForOrderbookLevelGone(bobPage, 'ask', restingAskPrice),
         ]);
 
+        await flowStep('Bob cancels the order.');
         await bobPage.getByTestId('swap-offer-cancel').first().click();
         await expect
           .poll(async () => await readSwapOfferCount(bobPage, bob.entityId, bob.signerId, hubId), {
@@ -891,6 +900,7 @@ test.describe('E2E Swap Isolated Flow', () => {
           waitForOutCapAtLeast(alicePage, alice.entityId, hubId, 1, wholeSwapTokenUnits(1, 75n)),
         ]);
 
+        await flowStep('Open Swap.');
         await openSwapWorkspace(alicePage);
         await selectCounterpartyInSwap(alicePage, hubId);
 
@@ -914,6 +924,7 @@ test.describe('E2E Swap Isolated Flow', () => {
           holdTotal(alicePage, alice.entityId, hubId, 2),
         ]);
         await placeBobMatchingBuyOrder(alicePage, '80', selfTradeAskPrice);
+        await flowStep('The wallet must not trade with itself: the second order is cancelled.');
         const stpResolve = await waitForSwapResolveSnapshotByComment(alicePage, alice.entityId, hubId, /^STP:/);
         expect(stpResolve.cancelRemainder, 'self-trade taker must close without resting against own maker').toBe(true);
         expect(stpResolve.comment, 'self-trade resolve must identify STP in machine state').toMatch(/^STP:/);
@@ -954,14 +965,15 @@ test.describe('E2E Swap Isolated Flow', () => {
             { message: 'self-trade must preserve both token capacities and the original maker holds' },
           )
           .toEqual(beforeSelfTrade);
+        await flowStep('Find the cancelled order in the history.');
         const history = await openSwapHistory(alicePage, hubId);
         const stpOrder = history.getByTestId('swap-history-order').filter({ hasText: /STP:/ });
         await expect(stpOrder).toHaveCount(1);
         await expect(stpOrder.locator('summary')).toContainText('Closed');
         await stpOrder.locator('summary').click();
         await expect(stpOrder.getByText(/^STP:/)).toBeVisible();
-        await expect(stpOrder.locator('[data-field="gave"]')).toHaveText('Not recorded');
-        await expect(stpOrder.locator('[data-field="received"]')).toHaveText('Not recorded');
+        await expect(stpOrder.locator('[data-field="gave"]')).toHaveAttribute('data-amount', '0');
+        await expect(stpOrder.locator('[data-field="received"]')).toHaveAttribute('data-amount', '0');
         await alicePage.screenshot({ path: testInfo.outputPath('peer-self-trade.png'), fullPage: true });
       } finally {
         await aliceContext?.close().catch(() => {});
@@ -1050,6 +1062,7 @@ test.describe('E2E Swap Isolated Flow', () => {
         await waitForOrderbookLevelVisible(bobPage, 'ask', '2500');
         await placeBobMatchingBuyOrder(bobPage, '78', '2600');
 
+        await flowStep('The orders meet: both receive the money.');
         await expect
           .poll(async () => await readSwapOfferCount(alicePage, alice.entityId, alice.signerId, hubId), {
             timeout: 30_000,
@@ -1173,6 +1186,7 @@ test.describe('E2E Swap Isolated Flow', () => {
         await selectCounterpartyInSwap(bobPage, hubId);
         await placeBobMatchingBuyOrder(bobPage, '50', '2500');
 
+        await flowStep('A part is sold and the rest waits.');
         await waitForSwapResolveCountAtLeast(alicePage, alice.entityId, hubId, 1);
         await waitForSwapResolveCountAtLeast(bobPage, bob.entityId, hubId, 1);
 
@@ -1193,6 +1207,7 @@ test.describe('E2E Swap Isolated Flow', () => {
           `expected remaining UI amount around 0.02 WETH, got ${remainingText}`,
         ).toBe(true);
 
+        await flowStep('Alice reloads and unlocks: the rest still waits.');
         await alicePage.reload({ waitUntil: 'domcontentloaded' });
         await unlockSavedWalletAfterReload(alicePage);
         await waitForRestoredRuntime(alicePage, alice.runtimeId);
@@ -1211,6 +1226,7 @@ test.describe('E2E Swap Isolated Flow', () => {
           `expected remaining UI amount around 0.02 WETH after reload, got ${remainingTextAfterReload}`,
         ).toBe(true);
 
+        await flowStep('Bob leaves. Alice cancels the rest.');
         // The taker can disappear after receiving the partial fill; the maker must still be
         // able to cancel/resolve the remaining committed order without counterparty UI help.
         await bobContext.close();
@@ -1246,6 +1262,7 @@ test.describe('E2E Swap Isolated Flow', () => {
         expect(filledGive, 'exactly half of the original0.04WETH maker order executes').toBe(20_000_000_000_000_000n);
         expect(filledWant).toBe(50_000_000n);
         expect(closed.some(fill => fill.cancelRemainder)).toBe(true);
+        await flowStep('Find the partly filled order in the history.');
         await alicePage.getByTestId('nav-activity').locator('visible=true').first().click();
         await alicePage.getByRole('button', { name: 'Swaps', exact: true }).click();
         const history = alicePage.getByRole('region', { name: 'Swap history', exact: true });
@@ -1336,6 +1353,7 @@ test.describe('E2E Swap Isolated Flow', () => {
         await selectCounterpartyInSwap(bobPage, hubId);
         await placeBobMatchingBuyOrder(bobPage, '50', '2500');
 
+        await flowStep('A part is sold to Bob.');
         await waitForSwapResolveCountAtLeast(alicePage, alice.entityId, hubId, 1);
         await waitForSwapResolveCountAtLeast(bobPage, bob.entityId, hubId, 1);
 
@@ -1364,6 +1382,7 @@ test.describe('E2E Swap Isolated Flow', () => {
         await selectCounterpartyInSwap(carolPage, hubId);
         await placeBobMatchingBuyOrder(carolPage, '100', '2500');
 
+        await flowStep('The rest is sold to Carol.');
         await expect
           .poll(async () => await readSwapOfferCount(alicePage, alice.entityId, alice.signerId, hubId), {
             timeout: 30_000,
@@ -1382,6 +1401,7 @@ test.describe('E2E Swap Isolated Flow', () => {
           ['20000000000000000', '50000000'],
           ['40000000000000000', '100000000'],
         ]);
+        await flowStep('Find both trades in the history.');
         await alicePage.getByTestId('nav-activity').locator('visible=true').first().click();
         await alicePage.getByRole('button', { name: 'Swaps', exact: true }).click();
         const history = alicePage.getByRole('region', { name: 'Swap history', exact: true });
@@ -1457,6 +1477,7 @@ test.describe('E2E Swap Isolated Flow', () => {
         await Promise.all([openSwapWorkspace(alicePage), openSwapWorkspace(bobPage)]);
         await Promise.all([selectCounterpartyInSwap(alicePage, hubId), selectCounterpartyInSwap(bobPage, hubId)]);
 
+        await flowStep('Trade three times in a row.');
         for (let round = 1; round <= 3; round += 1) {
           await placeAliceSellOffer(alicePage, '0.01', '2500');
           await placeBobMatchingBuyOrder(bobPage, '25', '2500');
@@ -1520,6 +1541,7 @@ test.describe('E2E Swap Isolated Flow', () => {
             }
           }
         }
+        await flowStep('Find the trades in both histories.');
         for (const userPage of [alicePage, bobPage]) {
           await expect(userPage.getByTestId('swap-history-order')).toHaveCount(3);
         }
@@ -1588,6 +1610,7 @@ test.describe('E2E Swap Isolated Flow', () => {
         await placeAliceSellOffer(alicePage, '0.01', '2500');
         await placeBobMatchingBuyOrder(bobPage, '25', '2500');
 
+        await flowStep('The orders meet: both receive the money.');
         await expect
           .poll(async () => await readSwapOfferCount(alicePage, alice.entityId, alice.signerId, hubId), {
             timeout: 30_000,
@@ -1615,6 +1638,7 @@ test.describe('E2E Swap Isolated Flow', () => {
         await placeAliceSellOffer(bobPage, '0.0095', '2600');
         await placeBobMatchingBuyOrder(alicePage, '24.7', '2600');
 
+        await flowStep('The reverse orders meet: both receive the money.');
         await expect
           .poll(async () => await readSwapOfferCount(bobPage, bob.entityId, bob.signerId, hubId), {
             timeout: 30_000,
@@ -1652,6 +1676,7 @@ test.describe('E2E Swap Isolated Flow', () => {
             ],
           },
         ];
+        await flowStep('Find both trades in both histories.');
         for (const peer of peerExecutions) {
           const closed = await readClosedSwapResolveSnapshots(peer.page, peer.entityId, hubId);
           expect(closed).toHaveLength(2);

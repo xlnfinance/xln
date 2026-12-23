@@ -1,3 +1,4 @@
+import { flowStep } from '../../tests/utils/flow/recorder.mts';
 import { expect, type Page } from '@playwright/test';
 import { HDNodeWallet } from 'ethers';
 import { fundFromHubUi } from './fund-from-hub';
@@ -85,6 +86,7 @@ export async function firstHubChoices(page: Page): Promise<string[]> {
 
 /** Enter the wallet on the running stack with a fresh phrase; the account with the stack hub must exist on our side. */
 export async function enterStack(page: Page, providedPhrase?: string, firstHubId?: string): Promise<StackWallet> {
+  await flowStep('Import a new wallet and open its Account with the hub.');
   await page.goto('/');
   const requested = process.env['XLN_E2E_FIRST_HUB'];
   let selected = firstHubId;
@@ -121,6 +123,7 @@ export async function enterStack(page: Page, providedPhrase?: string, firstHubId
 
 /** Unlock the same durable wallet after reload; never generate a replacement phrase or clear storage. */
 export async function reopenStack(page: Page, wallet: StackWallet): Promise<void> {
+  await flowStep('Unlock the wallet with its password.');
   await page.getByRole('button', { name: 'Continue', exact: true }).click();
   await page.getByLabel('Password', { exact: true }).fill(LOCAL_PASSWORD);
   await page.getByRole('button', { name: 'Unlock', exact: true }).click();

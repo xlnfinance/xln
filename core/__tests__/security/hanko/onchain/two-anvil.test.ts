@@ -1,7 +1,6 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ethers } from 'ethers';
@@ -20,6 +19,7 @@ import { createJAdapter, createXlnJsonRpcProvider, type JAdapter } from '../../.
 import { computeBatchHankoHash, createEmptyBatch, encodeJBatch } from '../../../../jurisdiction/machine/batch';
 import { createSettlementHashWithNonce } from '../../../../protocol/dispute/proof-builder';
 import { createEmptyEnv } from '../../../../runtime';
+import { reservePort } from '../../../helpers/process/free-port';
 
 const CHAIN_A = 31_337;
 const CHAIN_B = 31_338;
@@ -37,20 +37,6 @@ type ManagedAnvil = {
 
 const managedAnvils: ManagedAnvil[] = [];
 const adapters: JAdapter[] = [];
-
-const reservePort = async (): Promise<number> => await new Promise((resolve, reject) => {
-  const server = createServer();
-  server.once('error', reject);
-  server.listen(0, '127.0.0.1', () => {
-    const address = server.address();
-    if (!address || typeof address === 'string') {
-      server.close();
-      reject(new Error('TWO_ANVIL_PORT_RESERVATION_FAILED'));
-      return;
-    }
-    server.close((error) => error ? reject(error) : resolve(address.port));
-  });
-});
 
 const waitForRpc = async (rpcUrl: string, expectedChainId: number): Promise<void> => {
   const provider = createXlnJsonRpcProvider(rpcUrl);

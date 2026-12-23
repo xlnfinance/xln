@@ -1,3 +1,4 @@
+import { flowStep } from '../../../tests/utils/flow/recorder.mts';
 import { expect, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -29,6 +30,7 @@ export async function readBankOwnerConnection(page: Page, hubId: string) {
 export async function setBankPolicy(page: Page, ids: Parties, options: {
   termId: LendingTermId; savingsInterestBps: number; loanInterestBps: number; maxPrincipal?: bigint; loanLateMs?: number;
 }) {
+  await flowStep('The bank publishes its rates.');
   const { hub, entry } = await readBankOwnerConnection(page, ids.hubId);
   const adapter = new RemoteRuntimeAdapter();
   await adapter.connect({ mode: 'remote', wsUrl: entry.wsUrl, authKey: entry.token, runtimeId: hub.runtimeId });

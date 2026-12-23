@@ -1876,7 +1876,7 @@ async function queueReserveToCollateralDraft(tokenId: number, amount: bigint, co
       throw new Error("Wait for the counterparty to sign this account before funding it");
     }
     if (!localAccount.state?.deltas?.has(tokenId)) {
-      throw new Error("Add this token to the account before funding it");
+      throw new Error("Add this token to the account first: Manage, Add Token");
     }
   }
   await submitEntityInputs([

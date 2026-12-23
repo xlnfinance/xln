@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { spawn, type ChildProcess } from 'node:child_process';
-import { createServer } from 'node:net';
+import type { ChildProcess } from 'node:child_process';
 import { ethers } from 'ethers';
 
 import {
@@ -9,6 +8,7 @@ import {
   type GetProofResponse,
 } from '../../../../jurisdiction/adapter/rpc/state-anchor/rpc-state-proof';
 import { safeStringify } from '../../../../protocol/serialization';
+import { startLocalChain } from '../../../helpers/jurisdiction/local-chain';
 
 // Anvil's with_database_at reads its best number, then waits for the state
 // lock. eth_getProof for the head, issued while the next block executes, is
@@ -16,17 +16,6 @@ import { safeStringify } from '../../../../protocol/serialization';
 // root. In the E2E stack that was the MM watcher's startup audit at the head
 // (STATE_PROOF_NODE_HASH_MISMATCH at verifyCanonicalState:29:29) whenever
 // another child mined a block at that moment.
-
-const reservePort = (): Promise<number> =>
-  new Promise((resolve, reject) => {
-    const server = createServer();
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address();
-      if (!address || typeof address === 'string') return reject(new Error('no port'));
-      server.close(error => (error ? reject(error) : resolve(address.port)));
-    });
-  });
 
 // Runtime JUMPDEST PUSH1 0 JUMP: every call burns its whole gas limit, so the
 // block that includes it holds Anvil's state write lock for a measurable time.
@@ -81,21 +70,9 @@ const outcome = (run: () => unknown): string => {
 };
 
 beforeAll(async () => {
-  const port = await reservePort();
-  rpcUrl = `http://127.0.0.1:${port}`;
-  anvil = spawn('anvil', [
-    '--host', '127.0.0.1', '--port', String(port), '--chain-id', '31338',
-    '--block-gas-limit', '60000000', '--prune-history', '8192', '--silent',
-  ], { stdio: 'ignore' });
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      await rpc('eth_blockNumber');
-      break;
-    } catch (error) {
-      if (attempt > 100) throw error;
-      await new Promise(resolve => setTimeout(resolve, 50));
-    }
-  }
+  const chain = await startLocalChain(31338, ['--prune-history', '8192']);
+  anvil = chain.process;
+  rpcUrl = chain.rpcUrl;
   [sender] = (await rpc('eth_accounts')) as string[];
   const deployHash = await rpc('eth_sendTransaction', [{ from: sender, data: GAS_BURNER_INIT_CODE }]);
   burner = String((await waitForReceipt(deployHash)).contractAddress);

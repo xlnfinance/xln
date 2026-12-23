@@ -11,6 +11,7 @@
  *
  * These tests exist to prove that rebalance is deterministic, visually correct, and replay-safe.
  */
+import { flowStep } from '../../utils/flow/recorder.mts';
 import { allowBrowserIssue, allowDebugIncident, test, expect, type Browser, type BrowserContext, type Page } from '../../global-setup.mts';
 import { safeStringify } from '../../../core/protocol/serialization';
 import { createWalletIdentity, LOCAL_PASSWORD } from '../../../ui/tests/wallet-ui';
@@ -561,6 +562,7 @@ async function setRebalancePolicy(
   hardUsd: bigint = 10_000n,
   maxFeeUsd: bigint = 20n,
 ) {
+  await flowStep('Choose when the hub must lock collateral.');
   if (softUsd < hardUsd) await optIntoAutomaticCollateral(page, entityId, signerId, hubId);
   await enqueueEntityTxs(page, entityId, signerId, [{
     type: 'setRebalancePolicy',
@@ -766,6 +768,7 @@ async function sendRoutedHtlcPayment(
   amountUsd: bigint,
   description: string,
 ): Promise<{ senderAmount: string; recipientAmount: string; feeAmount: string }> {
+  await flowStep('Pay through the hub.');
   const active = await getLocalEntity(page);
   expect(active).toEqual({ entityId: fromEntityId, signerId: fromSignerId });
   await prepareUiPayment(page, {
@@ -1164,6 +1167,7 @@ async function driveFaucetsUntilRequestCollateralCommitted(
     receiptCursor?: Awaited<ReturnType<typeof getPersistedReceiptCursor>>;
   },
 ) {
+  await flowStep('Get test money until the wallet asks the hub for collateral.');
   const softLimitUnits = opts.softLimitUnits ?? DEFAULT_REBALANCE_SOFT_LIMIT_UNITS;
   const maxFaucets = opts.maxFaucets ?? 14;
   const cycleCursor = opts.receiptCursor ?? await getPersistedReceiptCursor(page);
@@ -1409,6 +1413,7 @@ test.describe('Rebalance E2E', () => {
       },
     });
 
+    await flowStep('The hub locks the collateral on the chain.');
     // Wait until bilateral j-event finalized and account becomes secured.
     const start = Date.now();
     let snapshot: any = null;
@@ -1503,6 +1508,7 @@ test.describe('Rebalance E2E', () => {
     ).toBe(true);
     expect(snapshot.lastFinalizedJHeight, `jHeight must finalize (>0)\n${debugDump}`).toBeGreaterThan(0);
 
+    await flowStep('See on Home that all the money is secured.');
     // The React balance breakdown must show the same fully secured exposure.
     await page.getByTestId('nav-home').locator('visible=true').first().click();
     await page.getByTestId('mode-pro').click();
@@ -1549,6 +1555,7 @@ test.describe('Rebalance E2E', () => {
 
     let postSnapshot: any = null;
     const postStart = Date.now();
+    await flowStep('The hub locks collateral a second time.');
     await timedStep('rebalance.wait_second_secured_cycle', async () => {
       while (Date.now() - postStart < 120_000) {
         postSnapshot = await readRebalanceState(page, hubId);
@@ -1840,6 +1847,7 @@ test.describe('Rebalance E2E', () => {
     expect(BigInt(hanko.args.nonce)).toBe(crashBoundary.pending.entityNonce);
     expect(minedJHeight).toBeGreaterThan(Number(baseline!.lastFinalizedJHeight));
 
+    await flowStep('The hub crashed right after the chain accepted its transaction. Wait for its restart.');
     await expect.poll(async () => {
       const health = await getHealth(page, API_BASE_URL);
       const child = health?.process?.children?.find((candidate) => candidate.role === 'hub' && candidate.name === 'H1');
@@ -1911,6 +1919,7 @@ test.describe('Rebalance E2E', () => {
       'account_settled_finalized_bilateral',
     ]);
 
+    await flowStep('Reload the wallet.');
     await reloadRuntimeAndWaitReady(page, 'rebalance_persist.reload_user_after_finality');
     let finalState: Awaited<ReturnType<typeof readRebalanceState>> = null;
     await expect.poll(async () => {
@@ -1920,6 +1929,7 @@ test.describe('Rebalance E2E', () => {
         && BigInt(finalState.uncollateralized) === 0n
         && Number(finalState.lastFinalizedJHeight) === minedJHeight);
     }, { timeout: 60_000, intervals: [250, 500, 1000] }).toBe(true);
+    await flowStep('Check that the collateral was locked exactly once.');
     const finalClaimSnapshot = await readAccountJEventClaims(page, hubId);
     const finalClaims = (finalClaimSnapshot?.claims || []).filter((claim) =>
       claim.txHash.toLowerCase() === crashBoundary.pending.transactionHash.toLowerCase());
@@ -2008,6 +2018,7 @@ test.describe('Rebalance E2E', () => {
       expect(edgeBaseline, 'edge baseline must exist').toBeTruthy();
       if (!edgeBaseline) throw new Error('REBALANCE_EDGE_BASELINE_MISSING');
       const chainBefore = await readActiveChainRebalanceState(page, entityId, hubId);
+      await flowStep('Ask for eight faucet payments while the chain makes no blocks.');
       const pendingProof = await timedStep('rebalance_edge.hold_batch_through_tail', async () => {
         await callTestnetRpc<unknown>(page, 'evm_setAutomine', [false]);
         try {
@@ -2084,6 +2095,7 @@ test.describe('Rebalance E2E', () => {
       const firstRequestCommit = pendingProof.firstTrigger.committed;
       const pendingSnapshot = pendingProof.firstTrigger.snapshot;
       expect(pendingSnapshot, 'expected committed request before first finalize').toBeTruthy();
+      await flowStep('The chain works again: the hub locks the collateral.');
       const settlement = await waitForPersistedFrameEventMatch(page, {
         cursor: edgeCursor,
         eventName: 'account_settled_finalized_bilateral',
@@ -2159,6 +2171,7 @@ test.describe('Rebalance E2E', () => {
       expect(await countExactHankoBatchLogs(page, chainBefore.depository, hubId, pendingProof.pending.batchHash)).toBe(
         1,
       );
+      await flowStep('See on Home what is secured and what is still at risk.');
       await page.getByTestId('nav-home').locator('visible=true').first().click();
       await page.getByTestId('mode-pro').click();
       await expect(page.getByTestId('home-risk').locator('strong')).toHaveText('$300.00');
@@ -2248,6 +2261,7 @@ test.describe('Rebalance E2E', () => {
       ]);
       return String(reserveInterface.decodeFunctionResult('_reserves', raw)[0]);
     };
+    await flowStep('Pay the hub until it takes a part of the collateral back.');
     const reserveBefore = await readHubReserve();
     const c2rCursor = await getPersistedReceiptCursor(page);
     const repayments: Snapshot[] = [];
@@ -2285,6 +2299,7 @@ test.describe('Rebalance E2E', () => {
       timeoutMs: 30_000,
       predicate: event => persistedEventHasAccountToken(event, hubId, USDC_TOKEN_ID),
     });
+    await flowStep('Check the result on the chain.');
     const chainAfter = await readActiveChainRebalanceState(page, entityId, hubId);
     const reserveAfter = await readHubReserve();
     expect(BigInt(chainBefore.collateral) - BigInt(chainAfter.collateral)).toBe(600n * USDC_UNIT);
@@ -2308,6 +2323,7 @@ test.describe('Rebalance E2E', () => {
     expect(BigInt(receipt.status ?? '0')).toBe(1n);
     expect(Number(BigInt(receipt.blockNumber ?? '0'))).toBe(c2r.lastFinalizedJHeight);
 
+    await flowStep('Get money again: the hub locks collateral again.');
     const third = await settleR2C();
     expect(third.settlement.frameHeight).toBeGreaterThan(c2rSettlement.frameHeight);
     expect(c2rSettlement.frameHeight).toBeGreaterThan(second.settlement.frameHeight);
@@ -2315,6 +2331,7 @@ test.describe('Rebalance E2E', () => {
     expect(BigInt(finalChain.collateral) - BigInt(chainAfter.collateral)).toBe(499_850_000n);
     expect(BigInt(third.snapshot.collateral)).toBe(899_550_000n);
     expect(BigInt(third.snapshot.uncollateralized)).toBe(0n);
+    await flowStep('See on Home that all the money is secured.');
     await page.getByTestId('nav-home').locator('visible=true').first().click();
     await page.getByTestId('mode-pro').click();
     await expect(page.getByTestId('home-risk').locator('strong')).toHaveText('$0.00');
@@ -2438,6 +2455,7 @@ test.describe('Rebalance E2E', () => {
           hubId: h2,
           expectedAmount: BigInt(data.requestedAmount),
         };
+        await flowStep('The hub starts to lock collateral.');
         const pending = await waitForPendingRebalanceBatch(page, pendingInput);
         const firstPayment = await readCommittedPayment(senderPage, rt1.entityId, senderCursor.nextHeight);
         expect(firstPayment.senderAmount).toBe(firstQuote.senderAmount);
@@ -2454,6 +2472,7 @@ test.describe('Rebalance E2E', () => {
         );
         expect(BigInt(receiverPending.inCapacity)).toBeLessThan(550n * USDC_UNIT);
         expect(receiverPending.lastFinalizedJHeight).toBe(receiverBefore.lastFinalizedJHeight);
+        await flowStep('A second payment does not fit yet: it must be refused.');
         const rejectedSenderCursor = await getPersistedReceiptCursor(senderPage);
         const rejectedRecipientCursor = await getPersistedReceiptCursor(recipientPage);
         const rejectedQuote = await sendRoutedHtlcPayment(
@@ -2498,6 +2517,7 @@ test.describe('Rebalance E2E', () => {
         expect((await readActiveChainRebalanceState(recipientPage, rt2.entityId, h2)).collateral).toBe(
           chainBefore.collateral,
         );
+        await flowStep('The collateral is locked on the chain.');
         await callTestnetRpc<unknown>(page, 'evm_mine');
         const receipt = await waitForTransactionReceipt(page, pending.transactionHash);
         expect(BigInt(receipt.status ?? '0')).toBe(1n);
@@ -2524,6 +2544,7 @@ test.describe('Rebalance E2E', () => {
             BigInt(chainBefore.collateral),
         ).toBe(BigInt(data.requestedAmount));
         expect(await countExactHankoBatchLogs(page, chainBefore.depository, h2, pending.batchHash)).toBe(1);
+        await flowStep('The same payment fits now.');
         const secondSenderCursor = await getPersistedReceiptCursor(senderPage);
         const secondRecipientCursor = await getPersistedReceiptCursor(recipientPage);
         const secondQuote = await sendRoutedHtlcPayment(
@@ -2709,6 +2730,7 @@ test.describe('Rebalance E2E', () => {
         expect(BigInt(afterP1.inCapacity)).toBe(usdcUnits(450n));
         expect(afterP1.requested).toBe('0');
         expect(afterP1.lastFinalizedJHeight).toBe(baseline.lastFinalizedJHeight);
+        await flowStep('A second payment does not fit yet: it must be refused.');
         const beforeReject = await waitForPairIdle(senderPage, h3, 20_000, rt1.entityId);
         expect(BigInt(senderBefore.outCapacity) - BigInt(beforeReject.outCapacity)).toBe(
           BigInt(firstPayment.senderAmount),
@@ -2771,6 +2793,7 @@ test.describe('Rebalance E2E', () => {
         });
         const chainReady = await readActiveChainRebalanceState(recipientPage, rt2.entityId, h3);
         expect(BigInt(chainReady.collateral) - BigInt(chainBefore.collateral)).toBe(549_845_000n);
+        await flowStep('The same payment fits now.');
         const lastSenderCursor = await getPersistedReceiptCursor(senderPage);
         const lastRecipientCursor = await getPersistedReceiptCursor(recipientPage);
         await waitForPairIdle(senderPage, h3, 20_000, rt1.entityId);

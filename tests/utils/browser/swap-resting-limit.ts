@@ -1,3 +1,4 @@
+import { flowStep } from '../flow/recorder.mts';
 import { expect, type Page, type TestInfo } from '../../global-setup.mts';
 import { formatUnits, parseUnits } from 'ethers';
 import { quoteAmountAtPriceForDecimals } from '../../../core/books/swap/types';
@@ -14,12 +15,14 @@ export async function verifyRestingLimit(
   baseAmount: bigint,
   editPrice: (clickedPrice: bigint, bestBid: bigint) => bigint,
 ): Promise<void> {
+  await flowStep('Get 100 test USDC.');
   await page.getByTestId('home-faucet').click();
   await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received');
   await page.getByTestId('account-row').first().click();
   const hubId = new URL(page.url()).pathname.split('/accounts/')[1];
   if (!hubId || !/^0x[0-9a-f]{64}$/.test(hubId)) throw new Error('SWAP_HUB_ID_MISSING');
   await page.getByTestId('back').click();
+  await flowStep('Take the best price from the book.');
   await page.getByTestId('home-swap').click();
   const book = page.getByTestId('orderbook').locator('visible=true').first();
   await expect(book).toHaveAttribute('data-status', 'live');
@@ -42,6 +45,7 @@ export async function verifyRestingLimit(
   expect(quoteAmount).toBeLessThanOrEqual(25_000_000n);
   const give = page.getByTestId('swap-give');
   const want = page.getByTestId('swap-want');
+  await flowStep('Ask for a better price.');
   await give.fill(formatUnits(quoteAmount, 6));
   await want.fill(formatUnits(baseAmount, 18));
   await expect.poll(readPreviewPrice).toBe(editedPrice);
@@ -69,6 +73,7 @@ export async function verifyRestingLimit(
       tags: ['swap', 'limit-order'],
     },
   });
+  await flowStep('Place the order: it waits in the book.');
   await submit.click();
   await expect
     .poll(async () => {
@@ -103,6 +108,7 @@ export async function verifyRestingLimit(
   await expect(workingBid).toHaveCount(1);
   expect(parseUnits((await workingBid.locator('.bk-price').innerText()).replaceAll(',', ''), 4)).toBe(editedPrice);
   expect(parseUnits((await workingBid.locator('.bk-size').innerText()).replaceAll(',', ''), 18)).toBe(baseAmount);
+  await flowStep('Reload and unlock: the order still waits.');
   // Recovery must preserve the exact signed obligation and its published limit.
   // Drain accepted work before closing the browser; never recreate or resubmit it.
   await page.getByTestId('back').click();
@@ -144,6 +150,7 @@ export async function verifyRestingLimit(
       tags: ['swap', 'open-order'],
     },
   });
+  await flowStep('Cancel the order.');
   await cancel.click();
   await expect
     .poll(async () => {

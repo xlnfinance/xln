@@ -125,7 +125,7 @@ describe('move validation', () => {
       targetHubId: hubId,
       targetAccountSigned: true,
       targetAccountHasToken: false,
-    }))).toBe('Add this token to the account before funding it');
+    }))).toBe('Add this token to the account first: Manage, Add Token');
     expect(getMoveValidationErrorForContext(ctx({
       from: 'reserve',
       to: 'account',

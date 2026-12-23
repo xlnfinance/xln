@@ -121,8 +121,8 @@ export XLN_MIN_DISK_FREE_BYTES=${XLN_MIN_DISK_FREE_BYTES:-$((5 * 1024 * 1024 * 1
 
 # QA evidence root: persistent on prod (outside the /root/xln checkout that the
 # canonical platform deploy hard-resets + git-cleans), and the local .logs dir for dev. Detected
-# by checkout path so the same script works on the Mac and on the server. Run artifacts
-# + the history DB are uploaded here by scripts/deployment/deploy-qa-evidence.sh (bun run deploy:qa),
+# by checkout path so the same script works on the Mac and on the server. Recorded
+# user flows are uploaded here by scripts/deployment/deploy-qa-evidence.sh (bun run deploy:qa),
 # decoupled from the code deploy.
 if [ -z "${QA_EVIDENCE_ROOT:-}" ]; then
   if [ "$REPO_ROOT" = "/root/xln" ]; then
@@ -132,7 +132,7 @@ if [ -z "${QA_EVIDENCE_ROOT:-}" ]; then
   fi
 fi
 export QA_EVIDENCE_ROOT
-mkdir -p "$QA_EVIDENCE_ROOT/e2e-parallel"
+mkdir -p "$QA_EVIDENCE_ROOT/qa/flows"
 
 mkdir -p "$XLN_DB_PATH"
 mkdir -p "$XLN_MESH_DB_ROOT"

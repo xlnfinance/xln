@@ -1,3 +1,4 @@
+import { flowStep } from '../../utils/flow/recorder.mts';
 import type { RuntimeAdapterInspection } from '../../../ui/src/runtime/adapter';
 import type { RuntimeReplica } from '../../../core/node/api/public/runtime-module';
 import { createWalletIdentity, LOCAL_PASSWORD } from '../../../ui/tests/wallet-ui';
@@ -50,8 +51,10 @@ test.describe('Active tab lock handoff', () => {
 
     try {
       await ensureE2EBaseline(first, { requireHubMesh: true });
+      await flowStep('Open the wallet in the first tab.');
       await openApp(first, '/app?locktest=1');
       await waitUntilOwnsActiveLock(first);
+      await flowStep('Open it in a second tab: the first one stops.');
       await openApp(second, '/app?locktest=1');
       await waitUntilOwnsActiveLock(second);
 
@@ -69,19 +72,23 @@ test.describe('Active tab lock handoff', () => {
 
     try {
       await ensureE2EBaseline(first, { requireHubMesh: true });
+      await flowStep('Open the wallet in the first tab.');
       await openApp(first, '/app?locktest=1');
       await waitUntilOwnsActiveLock(first);
+      await flowStep('Open it in a second tab: the first one stops.');
       await openApp(second, '/app?locktest=1');
       await waitUntilOwnsActiveLock(second);
 
       await expect(inactiveTabScreen(first)).toBeVisible({ timeout: 30_000 });
       await expect(inactiveTabScreen(second)).toHaveCount(0);
 
+      await flowStep('Return to the first tab: it does not start by itself.');
       await first.bringToFront();
       await first.waitForTimeout(1500);
       await expect(inactiveTabScreen(first)).toBeVisible();
       await expect(inactiveTabScreen(second)).toHaveCount(0);
 
+      await flowStep('Take the wallet back in the first tab.');
       await first.getByTestId('inactive-tab-acquire').click();
       await expect(inactiveTabScreen(second)).toBeVisible({ timeout: 30_000 });
       await expect(inactiveTabScreen(first)).toHaveCount(0);
@@ -98,8 +105,10 @@ test.describe('Active tab lock handoff', () => {
 
     try {
       await ensureE2EBaseline(first, { requireHubMesh: true });
+      await flowStep('Open the wallet in the first tab.');
       await openApp(first, '/app?locktest=1');
       await waitUntilOwnsActiveLock(first);
+      await flowStep('Open a payment link in a second tab: the first one stops.');
       await openApp(
         second,
         `/app?locktest=1#pay/${encodeURIComponent(`${targetEntityId}?token=1&amount=1`)}`,
@@ -146,6 +155,7 @@ test.describe('Active tab lock handoff', () => {
         await wallet.evaluate(() => {
           (window as Window & { __xlnDocumentMarker?: string }).__xlnDocumentMarker = 'same-document';
         });
+        await flowStep('Use the wallet.');
         // React owns wallet navigation; /address is a separate read-only observer.
         await wallet.getByTestId('nav-manage').locator('visible=true').first().click();
         await wallet.getByTestId('nav-home').locator('visible=true').first().click();
@@ -155,12 +165,14 @@ test.describe('Active tab lock handoff', () => {
         await expect(wallet.getByTestId('home-entity-id')).toHaveText(identity.entityId);
         expect(await waitForEmbeddedRuntime(wallet)).toBe(runtimeId);
 
+        await flowStep('Open the address directory in another tab: it may only look.');
         await openApp(projection, '/address');
         await expect(projection.getByRole('heading', { name: 'XLN Address Directory' })).toBeVisible();
 
         await expect(projection.getByText('LOCAL_RUNTIME_ACTIVE_IN_ANOTHER_TAB')).toBeVisible({ timeout: 10_000 });
         await waitUntilOwnsActiveLock(wallet);
         expect(await waitForEmbeddedRuntime(wallet)).toBe(runtimeId);
+        await flowStep('Refresh the directory: the wallet keeps working.');
         await projection.getByRole('button', { name: 'Refresh', exact: true }).click();
         await expect(projection.getByText('LOCAL_RUNTIME_ACTIVE_IN_ANOTHER_TAB')).toBeVisible();
         await waitUntilOwnsActiveLock(wallet);
@@ -218,6 +230,7 @@ test(
         if (!env) throw new Error("ACTIVE_TAB_RUNTIME_MISSING");
         return env;
       });
+      await flowStep('Open the address directory in another tab.');
       const projection = await context.newPage();
       await openApp(projection, "/address");
       await expect(
@@ -231,6 +244,7 @@ test(
       ).toBe(true);
       await projection.close();
       phase = "open-second";
+      await flowStep('Open the wallet in a second tab with a wrong password: the first tab keeps it.');
       await gotoApp(second);
       await second.getByRole("button", { name: /Continue/ }).click();
       await second
@@ -246,6 +260,7 @@ test(
       expect(
         await previous.evaluate((env) => env.runtimeSeed !== undefined),
       ).toBe(true);
+      await flowStep('Enter the right password: the wallet moves to the second tab.');
       await second.getByLabel("Password", { exact: true }).fill(LOCAL_PASSWORD);
       phase = "unlock-second";
       await second.getByRole("button", { name: "Unlock", exact: true }).click();
@@ -266,7 +281,7 @@ test(
         .poll(retired)
         .toEqual({ paused: true, loopStopped: true, seedRemoved: true });
       await expect(first.getByTestId("nav-home")).toHaveCount(0);
-      await expect(first.getByTestId("gate-taken-over")).toContainText("opened in another tab");
+      await expect(first.getByTestId("gate-taken-over")).toContainText("Opened in another tab");
       await previous.dispose();
     } finally {
       await closeRuntimeContext(context);

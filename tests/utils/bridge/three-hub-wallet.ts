@@ -1,3 +1,4 @@
+import { flowStep } from '../flow/recorder.mts';
 import { Wallet } from 'ethers';
 import { expect, type Page } from '../../global-setup.mts';
 import { APP_BASE_URL } from '../e2e-baseline';
@@ -23,6 +24,7 @@ export async function reopenHubWallet(
   identity: Awaited<ReturnType<typeof readWalletIdentity>>,
   accounts: number,
 ) {
+  await flowStep('Reload and unlock the wallet.');
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.getByRole('button', { name: 'Continue', exact: true }).click();
   await page.getByLabel('Password', { exact: true }).fill(LOCAL_PASSWORD);

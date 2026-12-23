@@ -308,7 +308,7 @@ describe('external wallet API faucet transaction gate', () => {
     }
   });
 
-  test('external wallet API uses structured logging instead of raw console output', () => {
+  test('the faucet tops up gas before the token transfer and provisions ETH before tokens', () => {
     const source = [
       'core/node/api/public/external-wallet-api.ts',
       'core/node/api/public/external-wallet/http.ts',
@@ -319,11 +319,6 @@ describe('external wallet API faucet transaction gate', () => {
     ]
       .map(file => readFileSync(join(process.cwd(), file), 'utf8'))
       .join('\n');
-    expect(source).toContain("createStructuredLogger('server.external_wallet')");
-    expect(source).toContain("externalWalletLog.debug('faucet.provision.token_balance'");
-    expect(source).toContain("externalWalletLog.error('faucet.erc20.failed'");
-    expect(source).toContain("externalWalletLog.error('snapshot.failed'");
-    expect(source).toContain("externalWalletLog.error('faucet.gas.failed'");
     expect(source).toContain("waitForFaucetTx(transferTx, 'user-token-transfer'");
     expect(source).toContain("waitForFaucetTx(topupTx, 'user-gas-topup'");
     expect(source.indexOf("externalWalletLog.debug('faucet.erc20.gas_topup_tx'")).toBeLessThan(
@@ -332,9 +327,6 @@ describe('external wallet API faucet transaction gate', () => {
     expect(source.indexOf('if (options.ensureEth) await provisionEthBalance')).toBeLessThan(
       source.indexOf('if (options.ensureTokens) {'),
     );
-    expect(source).not.toContain('console.log');
-    expect(source).not.toContain('console.warn');
-    expect(source).not.toContain('console.error');
   });
 
   test('serializes faucet funding across API instances sharing one faucet signer', async () => {

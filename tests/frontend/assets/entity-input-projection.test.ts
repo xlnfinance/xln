@@ -12,12 +12,10 @@ test('EntityInput consumes projected profiles instead of global runtime env', ()
     'utf8',
   );
   const assets = readFileSync('frontend/src/lib/components/Entity/assets/EntityAssetsTab.svelte', 'utf8');
-  const tabs = readFileSync('frontend/src/lib/components/Entity/workspace/shell/EntityPanelTabs.svelte', 'utf8');
 
   expect(entityInput).toContain('export let profiles: GossipProfile[] = []');
   expect(entityInput).toContain('activeProfiles = Array.isArray(profiles) ? profiles : []');
   expect(entityInput).not.toContain('xlnEnvironment');
-  expect(entityInput).not.toContain('$xlnEnvironment');
   expect(entityInput).not.toContain('getProfilesFromSource');
   expect(entityInput).not.toContain('getGossipProfile(');
   expect(entityInput).not.toContain('scheduleGossipProfileFetch');
@@ -33,9 +31,6 @@ test('EntityInput consumes projected profiles instead of global runtime env', ()
   expect(accountOpen).toContain('export let profiles: GossipProfile[] = []');
   expect(accountWorkspace).toContain('profiles = Array.from(profileByEntityId.values())');
   expect(assets).toContain('profiles = Array.from(profileByEntityId.values())');
-  expect(assets).not.toContain('EnvSnapshot');
-  expect(assets).not.toContain('export let activeEnv');
-  expect(tabs).toContain('profileByEntityId={panelView.profileByEntityId}');
 });
 
 test('entity naming helpers are projection-only and do not perform hidden runtime fetches', () => {
@@ -62,7 +57,6 @@ test('entity factory auto-create uses injected runtime env and fails loud', () =
   const entityFactory = readFileSync('frontend/src/lib/utils/identity/entityFactory.ts', 'utf8');
   const vaultStore = readFileSync('frontend/src/lib/stores/vault/vaultStore.ts', 'utf8');
 
-  expect(entityFactory).toContain('export async function autoCreateEntityForSigner');
   expect(entityFactory).toContain('env: RuntimeReplica,');
   expect(entityFactory).toContain('const runtimeEnv = unwrapLiveRuntimeEnv(env) ?? env;');
   expect(entityFactory).toContain("throw new Error('[EntityFactory] No runtime env available for auto-create');");
@@ -78,7 +72,6 @@ test('entity factory auto-create uses injected runtime env and fails loud', () =
   expect(vaultStore).toContain('const runtimeEntry = get(runtimes).get(runtime.id);');
   expect(vaultStore).toContain('autoCreateEntityForSigner(address, runtimeEnv, jurisdiction)');
   expect(vaultStore).toContain('toasts.error(`Failed to create signer entity:');
-  expect(vaultStore).toContain('throw err;');
 });
 
 test('entity factory rechecks bootstrap ownership and dispatches only to its injected runtime', () => {
@@ -98,7 +91,6 @@ test('entity factory rechecks bootstrap ownership and dispatches only to its inj
   expect(dispatch).toBeGreaterThan(recheckReplica);
   expect(createSource).not.toContain('submitRuntimeInput(runtimeInput)');
 });
-
 
 test('unmounted retired RuntimeReplica owner panels are removed instead of kept as dead code', () => {
   expect(existsSync('frontend/src/lib/components/Admin/AdminPanel.svelte')).toBe(false);

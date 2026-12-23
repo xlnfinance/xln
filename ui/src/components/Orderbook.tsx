@@ -104,8 +104,8 @@ export function Orderbook({
         </span>
       </div>
       <div className="bk-cols caps">
-        <span>Price {quoteMeta.symbol}</span>
-        <span>Size {baseMeta.symbol}</span>
+        <span>Price</span>
+        <span>Size</span>
         <span />
       </div>
       {empty ? (

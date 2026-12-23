@@ -1,3 +1,4 @@
+import { flowStep } from '../flow/recorder.mts';
 import { expect, type Page, type TestInfo } from '../../global-setup.mts';
 import { getHealth } from '../e2e-baseline';
 import type { RuntimeAdapterViewFrame } from '../../../core/node/api/public/runtime-module';
@@ -58,7 +59,7 @@ export async function connectBookAccounts(page: Page): Promise<Array<{ name: str
     const sheet = page.getByRole('dialog', { name: 'Open account', exact: true });
     await sheet.getByPlaceholder('or paste an entity id, 0x…').fill(hub.id);
     await sheet.getByPlaceholder('0.00').fill('50');
-    await sheet.getByRole('button', { name: 'Propose account', exact: true }).click();
+    await sheet.getByRole('button', { name: 'Open account', exact: true }).click();
     await expect(page.getByTestId('account-row')).toHaveCount(index + 2);
   }
   for (const hub of hubs) {
@@ -85,14 +86,17 @@ export async function connectBookAccounts(page: Page): Promise<Array<{ name: str
 }
 
 export async function verifyBookSwitching(page: Page, info: TestInfo): Promise<void> {
+  await flowStep('Open Accounts with three hubs.');
   const hubs = await connectBookAccounts(page);
   const before = await Promise.all(hubs.map(hub => readAccount(page, hub.id)));
+  await flowStep('Take the best price of the first hub.');
   await page.getByTestId('home-swap').click();
   const book = page.getByTestId('orderbook').locator('visible=true').first();
   await expect(book.locator('.bk-head .caps')).toHaveText('WETH/USDC · H1');
   await expect(book).toHaveAttribute('data-status', 'live');
   await ticketAtBestLevel(page, 'ask');
   await expect(page.getByTestId('swap-want')).not.toHaveValue('');
+  await flowStep('Switch to the other hubs: each shows its own book.');
   for (const hub of hubs.slice(1)) {
     await observeSwitch(page, info, `WETH/USDC · ${hub.name}`, () =>
       page.getByRole('button', { name: hub.name, exact: true }).click(),
@@ -102,6 +106,7 @@ export async function verifyBookSwitching(page: Page, info: TestInfo): Promise<v
     .locator('.field-row')
     .filter({ has: page.getByTestId('swap-want') })
     .getByRole('button');
+  await flowStep('Switch to another token.');
   await picker.click();
   await observeSwitch(page, info, 'USDC/USDT · H3', () => page.getByRole('option', { name: /USDT/ }).click());
   await capturePageScreenshot(page, info, 'swap-selected-book-after-pair-switch.png', { fullPage: false });

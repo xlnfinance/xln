@@ -1,3 +1,4 @@
+import { flowStep } from './utils/flow/recorder.mts';
 import type { Page } from '@playwright/test';
 import type { AccountCreditorEvaluation } from '../core/account/credit-policy/types';
 import type { RuntimeAdapterInspection } from '../ui/src/runtime/adapter';
@@ -84,6 +85,7 @@ async function authorizePaidRebalance(
   hubId: string,
   credit?: { tokenId: number; amount: bigint },
 ) {
+  await flowStep('Allow the hub to lock collateral for a fee.');
   const readPolicy = () => page.evaluate(async ({ entityId, hubId }) => {
     const adapter = (window as Window & { __xln?: { adapter(): RuntimeAdapterInspection | null } }).__xln?.adapter();
     if (!adapter) throw new Error('CROSS_J_WALLET_ADAPTER_MISSING');
@@ -131,6 +133,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
     'completion modal dismissal fails loud when the overlay remains visible',
     { tag: '@functional' },
     async ({ page }) => {
+      await flowStep('Close the message about a finished swap: a stuck one must be reported.');
       await page.setContent('<button data-testid="swap-completion-close" type="button">Close</button>');
       let rejection: unknown;
       try {
@@ -146,6 +149,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
     'market maker prepublishes same-chain and ETH/TRON cross-chain books before user swaps',
     { tag: '@functional' },
     async ({ page }) => {
+      await flowStep('Look at the offers of the market maker on both networks.');
       const baseline = await timedStep('cross_j_mm_books.ensure_baseline', () =>
         ensureE2EBaseline(page, {
           apiBaseUrl: API_BASE_URL,
@@ -172,6 +176,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
         code: 'H2_UNEXPECTED_EXIT',
         message: 'H2_UNEXPECTED_EXIT code=null signal=SIGKILL',
       });
+      await flowStep('Look at the offers of hub H2.');
       const baseline = await ensureE2EBaseline(page, {
         apiBaseUrl: API_BASE_URL,
         requireMarketMaker: true,
@@ -207,6 +212,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
 
       process.kill(oldPid, 'SIGKILL');
 
+      await flowStep('Stop the process of H2 and wait for a new one.');
       await expect
         .poll(
           async () => {
@@ -271,6 +277,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
           systemOk: true,
         });
 
+      await flowStep('The offers of H2 are back.');
       const restored = await readFullMeshHealth(page);
       expectMarketMakerSameAndCrossBooksHealthy(restored);
       expect(
@@ -317,6 +324,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
       await selectSourceChainInSwap(page, source.entityId);
       await selectCounterpartyInSwap(page, hubId);
       await configureTokens(page, USDC, USDT);
+      await flowStep('Look at the swap form.');
       await expect(page.getByTestId('swap-give')).toBeVisible();
       await expect(page.getByTestId('swap-submit')).toBeDisabled();
     },
@@ -388,6 +396,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
         price: formatUnits(BigInt(fullBid.price), 4),
         screenshotPath: testInfo.outputPath('cross-j-mm-explicit-minimum.png'),
       });
+      await flowStep('Wait until both networks have the exact result.');
       await waitForCrossPullFlow(page, source, target, hubId, targetHub.entityId, {
         sourceRouteId: orderId,
         targetRouteId: orderId,
@@ -447,6 +456,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
       );
       const fullSourceAfter = filledSourceState.deltas[String(USDC)];
       const fullTargetAfter = filledTargetState.deltas[String(USDC)];
+      await flowStep('Check the history and both balances.');
       await expect
         .poll(
           async () => {
@@ -527,6 +537,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
         price: formatUnits(BigInt(wethUsdcBook.bids[0]!.price), 4),
       });
       const partial = { routeId: partialOrderId };
+      await flowStep('A part is filled and the rest waits.');
       await expect
         .poll(
           async () => {
@@ -570,6 +581,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
       const clearButton = page
         .locator(`[data-testid="cross-order-row"][data-order-id="${partialOrderId}"]`)
         .getByTestId('cross-order-cancel-clear');
+      await flowStep('Close the rest.');
       await expect(clearButton, 'real MM partial remainder must expose Clear + Close').toBeVisible({ timeout: 20_000 });
       await clearButton.click();
       await flushRuntime(page, 5);
@@ -578,6 +590,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
         waitForCrossRouteStatus(page, target, targetHub.entityId, partial.routeId, ['settled'], 'real MM target clear'),
       ]);
       await waitForCrossOffersCleared(page, source, hubId, 'real MM partial clear', { orderId: partial.routeId });
+      await flowStep('Check the exact amounts on both networks.');
       await expect
         .poll(
           async () => {
@@ -735,6 +748,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
 
       const orderbook = page.getByTestId('orderbook').locator('visible=true').first();
       const panel = orderbook;
+      await flowStep('Look at the empty market: it must say so and not load forever.');
       await expect(
         orderbook,
         'cross route must keep the right-side orderbook mounted when stream is silent',
@@ -835,6 +849,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
       await timedStep('cross_j_tron_rebalance.connect_rpc2', () =>
         ensureDirectHubAccount(page, target, targetHub.entityId, SWAP_TOKENS, 150_000),
       );
+      await flowStep('Wait for the limits of the Account.');
       const policySnapshot = await timedStep('cross_j_tron_rebalance.wait_policy', () =>
         waitForRebalancePolicy(page, target, targetHub.entityId, USDC),
       );
@@ -845,6 +860,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
       await timedStep('cross_j_tron_rebalance.faucet_usdc_over_soft_limit', () =>
         faucetOffchain(page, primaryHubApiBaseUrl, target.entityId, targetHub.entityId, USDC, '700'),
       );
+      await flowStep('The hub locks collateral by itself.');
       const secured = await timedStep('cross_j_tron_rebalance.wait_secured', () =>
         waitForRebalanceSecured(page, target, targetHub.entityId, USDC),
       );
@@ -1164,6 +1180,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
       await timedStep('cross_j_wrong_side.configure_pair', () => configurePair(page, 'sell'));
       await timedStep('cross_j_wrong_side.select_cross_route', () => selectCrossRoute(page, target.entityId));
 
+      await flowStep('Read the offers of both sides.');
       await expectCrossOrderbookReady(page);
       await expectSwapTokens(page, WETH, USDC);
       await expectDirectCrossOrderbookReady(page);
@@ -1176,6 +1193,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
         timeout: 10_000,
       });
 
+      await flowStep('Click an offer that cannot be taken, then one that can.');
       await expectCrossLevelSetsOnlyPrice(page, 'ask', WETH, USDC);
       await clickCrossOrderbookLevel(page, 'bid', WETH, USDC);
     },
@@ -1239,6 +1257,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
         await timedStep('cross_j_stable_quote.route', () => selectCrossRoute(page, testnetEntity.entityId));
       });
 
+      await flowStep('Read the names of the networks and the tokens.');
       await expectCrossOrderbookReady(page, {
         titlePattern: /WETH\s*\(Tron\)\s*-\s*USDT\s*\(Testnet\)/,
         pairIdPattern: /^cross:stack:31338:[^/]+:2\/stack:31337:[^/]+:3$/,
@@ -1271,6 +1290,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
       ).toHaveText('2,500.0000', { timeout: 10_000 });
       await expectSwapTokens(page, WETH, USDT);
 
+      await flowStep('Choose USDT on both networks.');
       await timedStep('cross_j_stable_quote.select_stable_assets', () => configureTokens(page, USDT, USDT));
       await expectSwapTokens(page, USDT, USDT);
       await expectCrossOrderbookReady(page, {
@@ -1279,6 +1299,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
       });
       await expectSwapAssetRoute(page, USDT, 'Tron', USDT, 'Testnet');
 
+      await flowStep('Reverse the swap and return.');
       await timedStep('cross_j_stable_quote.reverse_same_symbol_asset_identity', async () => {
         await page.getByTestId('swap-flip').click();
       });
@@ -1296,6 +1317,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
 
       await expectCatalogs('swap-give');
 
+      await flowStep('Sell USDT for WETH.');
       await timedStep('cross_j_stable_quote.configure_reverse_stable_source', async () => {
         await configureTokens(page, USDT, WETH);
         await selectCrossRoute(page, testnetEntity.entityId);
@@ -1441,6 +1463,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
             price: '1',
           }),
         );
+        await flowStep('Wait for the USDT trade on both networks.');
         await Promise.all([
           waitForCrossPullFlow(alicePage, alice, aliceRpc2, hubId, targetHubId, {
             sourceRouteId: aliceUsdtOrderId,
@@ -1481,6 +1504,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
           }),
         );
 
+        await flowStep('The orders meet: both receive the money.');
         await Promise.all([
           waitForCrossPullFlow(alicePage, alice, aliceRpc2, hubId, targetHubId, {
             sourceRouteId: aliceFullOrderId,
@@ -1542,6 +1566,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
             price: '2500',
           }),
         );
+        await flowStep('The reverse orders meet: both receive the money.');
         await Promise.all([
           waitForCrossPullFlow(alicePage, aliceRpc2, alice, targetHubId, hubId, {
             sourceRouteId: aliceReverseOrderId,
@@ -1599,6 +1624,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
           }),
         );
         await waitForCrossRouteMaterialized(bobPage, bobRpc2, targetHubId, bobPartialFirstOrderId, 'Bob partial');
+        await flowStep('A part is filled and the rest waits.');
         await expect
           .poll(() => sourceAskSize(alicePartialOrderId, alicePartialRoute.venueId), {
             timeout: 45_000,
@@ -1629,6 +1655,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
           }),
         );
 
+        await flowStep('Another part is filled.');
         await expect
           .poll(() => sourceAskSize(alicePartialOrderId, alicePartialRoute.venueId), {
             timeout: 45_000,
@@ -1651,6 +1678,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
           'Bob second taker full close',
         );
 
+        await flowStep('Alice closes the rest.');
         await timedStep('cross_j_swap.partial.alice_cancel_clear_button', async () => {
           const beforeClear = await readCrossState(alicePage, alice, hubId);
           expect(beforeClear.pulls, 'Alice partial source pull must be locked before Clear + Close').toBeGreaterThan(0);
@@ -1769,6 +1797,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
         expect(await sourceAskSize(aliceDisputeOrderId, aliceDisputeRoute.venueId)).toBeGreaterThan(0n);
         await waitForCrossRouteStatus(bobPage, bobRpc2, targetHubId, bobDisputeOrderId, ['settled'], 'Bob dispute');
 
+        await flowStep('Bob goes offline. The trade must still finish for Alice.');
         // Bob can disappear after submitting the counter-order. Recovery is driven by Alice's own
         // Source and Target state and must not require the counterparty browser.
         await bobContext.close();

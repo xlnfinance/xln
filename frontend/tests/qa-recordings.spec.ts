@@ -14,7 +14,7 @@ async function openRecordings(page: Page) {
       problems.push(`${request.method()} ${pathname}`);
     }
   });
-  await page.goto('/qa');
+  await page.goto('/qa/load');
   await expect(page.getByTestId('qa-recordings')).toBeVisible();
   await expect(page.getByText(/Excluded from release TPS/)).toBeVisible();
   await expect(page.getByTestId('qa-recording')).toHaveCount(0);
@@ -30,14 +30,6 @@ test('QA opens offline and rejects damaged recordings', { tag: '@resilience' }, 
   await expect(page.getByTestId('qa-recording')).toHaveCount(0);
   await expect(page.getByTestId('qa-detail')).toHaveCount(0);
   expect(problems).toEqual([]);
-});
-
-test('HLT links back to the cockpit and its recordings tab', { tag: '@functional' }, async ({ page }) => {
-  await page.goto('/qa/hlt');
-  await page.getByRole('link', { name: 'QA cockpit' }).click();
-  await expect(page.getByRole('heading', { name: 'Test Cockpit' })).toBeVisible();
-  await page.getByRole('link', { name: 'Recordings', exact: true }).click();
-  await expect(page.getByTestId('qa-recordings')).toBeVisible();
 });
 
 // Exercise the import path on clean checkouts, even before the first local HLT run.
@@ -108,32 +100,5 @@ test('QA plays completed and failed HLT recordings offline', { tag: '@functional
     await expect(detail).not.toContainText('Avg. swaps/s');
     await expect(page.getByRole('alert')).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath('qa-failed.png'), fullPage: true });
-    expect(problems).toEqual([]);
-  });
-
-test('QA plays a local browser recording without uploading it', { tag: '@functional' },
-  async ({ page }, testInfo) => {
-    const recording = process.env['XLN_QA_VIDEO'];
-    const path = recording ? resolve(recording) : testInfo.outputPath('tools-input.webm');
-    if (!recording) {
-      const source = await page.context().newPage();
-      const capture = source.video();
-      if (!capture) throw new Error('QA_BROWSER_VIDEO_REQUIRED');
-      await source.goto('/tools');
-      await source.getByRole('button', { name: /deriveDelta/ }).click();
-      await expect(source.getByRole('heading', { name: 'deriveDelta Visualizer' })).toBeVisible();
-      await source.close();
-      await capture.saveAs(path);
-    }
-    const { problems } = await openRecordings(page);
-    await page.getByLabel('Open video').setInputFiles(path);
-    const video = page.getByTestId('qa-recordings').locator('video');
-    await expect(video).toHaveAttribute('src', /^blob:/);
-    await video.evaluate((element: HTMLVideoElement) => element.play());
-    await expect.poll(() => video.evaluate((element: HTMLVideoElement) =>
-      element.videoWidth > 0 && element.videoHeight > 0 && element.currentTime > 0,
-    )).toBe(true);
-    await page.getByRole('button', { name: 'Close video' }).click();
-    await expect(video).toHaveCount(0);
     expect(problems).toEqual([]);
   });

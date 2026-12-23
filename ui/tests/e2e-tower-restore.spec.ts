@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, flowStep, test, type Page } from './test';
 import { buildTowerRequestUrl } from '../../core/node/storage/recovery/discovery/tower-http';
 import { readCommittedPayment, readUsdcAccount } from './payment-evidence';
 import { execFileSync } from 'node:child_process';
@@ -60,6 +60,7 @@ test('tower backup restores funded Account proofs, refuses overwrite and continu
 		});
 		await fundFromHub(page);
 		await expect.poll(async () => (await readWalletCheckpoint(page)).accounts.every(account => !account.pending && account.mempool === 0)).toBe(true);
+		await flowStep('Give the backup to the tower.');
 		await page.getByTestId('home-sovereignty').click();
 		await page.getByTestId('watchtower-url').fill(tower);
 		await page.getByTestId('watchtower-add').click();
@@ -70,6 +71,7 @@ test('tower backup restores funded Account proofs, refuses overwrite and continu
 		const initialCoverageHeight = Number(match[1].replaceAll(',', ''));
 		if (!Number.isSafeInteger(initialCoverageHeight) || initialCoverageHeight <= 0) throw new Error('TOWER_BACKUP_HEIGHT_INVALID');
 
+		await flowStep('Open the wallet page on a new device.');
 		const restoredPage = await target.newPage();
 		await restoredPage.goto('/');
 		const restore = () => requestTowerRestore(restoredPage, wallet.phrase, tower);
@@ -115,10 +117,12 @@ test('tower backup restores funded Account proofs, refuses overwrite and continu
 		// differs from a live frame. Compare the canonical Runtime root over every Entity.
 		expect(await canonicalRoot(restoredPage, before.frame.height)).toBe(expectedCanonicalRoot);
 		expect(after.accounts).toEqual(before.accounts);
+		await flowStep('Try to restore over the wallet: it is refused.');
 		await restoredPage.reload();
 		await restore();
 		await expect(restoredPage.getByRole('alert')).toContainText('already has data', { timeout: 5000 });
 		await expect(restoredPage.getByRole('heading', { name: 'Set a local password' })).toHaveCount(0);
+		await flowStep('Return to the restored wallet.');
 		await restoredPage.reload();
 		await reopenStack(restoredPage, wallet);
 		expect((await readWalletCheckpoint(restoredPage, before.frame.height)).accounts).toEqual(before.accounts);
@@ -127,6 +131,7 @@ test('tower backup restores funded Account proofs, refuses overwrite and continu
 		// Receipt ranges are inclusive. The imported checkpoint intentionally has no
 		// earlier activity journal; the new payment belongs only to later frames.
 		const fromHeight = (await readWalletCheckpoint(restoredPage)).frame.height + 1;
+		await flowStep('Pay 1 USDC from the restored wallet.');
 		await restoredPage.getByTestId('home-pay').click();
 		await restoredPage.getByTestId('pay-to').fill('H2');
 		await restoredPage.getByTestId('pay-amount').fill('1');
@@ -134,6 +139,7 @@ test('tower backup restores funded Account proofs, refuses overwrite and continu
 		const quotedDebit = await restoredPage.getByTestId('pay-quote').getAttribute('data-sender-amount');
 		if (!quotedDebit) throw new Error('RECOVERY_PAYMENT_QUOTE_MISSING');
 		await restoredPage.getByTestId('pay-submit').click();
+		await flowStep('Read the receipt.');
 		await restoredPage.getByTestId('receipt-open').click();
 		await expect(restoredPage.getByTestId('payment-receipt')).toBeVisible({ timeout: 15_000 });
 		await expect(restoredPage.getByTestId('receipt-kicker')).toHaveText('Paid');

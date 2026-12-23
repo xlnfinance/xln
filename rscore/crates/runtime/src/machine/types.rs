@@ -513,6 +513,8 @@ impl RuntimeEntityInput {
     pub(super) fn is_sibling_leg(&self, next: &Self) -> bool {
         self.atomic_cross_jurisdiction_pair.is_some()
             && self.atomic_cross_jurisdiction_pair == next.atomic_cross_jurisdiction_pair
+            // One sender sends both legs: a stranger's input beside a leg must not become its sibling.
+            && self.source_runtime_id == next.source_runtime_id
             && self.entity_id != next.entity_id
     }
 

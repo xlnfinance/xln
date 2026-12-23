@@ -197,7 +197,7 @@ const reactWalletE2eUnits: GateStep[][] = (
     ],
     [
       'React onboarding and ownership E2E',
-      'e2e-wallet-entry.spec.ts,e2e-demo-sync.spec.ts,e2e-tutorial-company.spec.ts',
+      'e2e-wallet-entry.spec.ts,e2e-demo-sync.spec.ts,e2e-tutorial-company.spec.ts,e2e-company-shares.spec.ts',
       'ownership',
     ],
     ['React home faucet and move E2E', 'e2e-home-faucet.spec.ts,e2e-repeat-faucet.spec.ts,e2e-move.spec.ts', 'faucet-move'],

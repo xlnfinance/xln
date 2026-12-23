@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, flowStep, test } from './test';
 import type { RuntimeAdapterViewFrame } from '../../core/node/api/public/runtime-module';
 import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
 import { safeStringify } from '../../core/protocol/serialization';
@@ -27,6 +27,7 @@ test(
       if (new URL(request.url()).pathname === '/api/faucet/reserve' && request.method() === 'POST') requests++;
     });
     try {
+      await flowStep('Open the faucet on the Assets screen.');
       await page.getByTestId('nav-manage').locator('visible=true').first().click();
       await page.getByTestId('manage-assets').click();
       await page.getByTestId('faucet-amount').fill('1');
@@ -40,6 +41,7 @@ test(
       const submitted = page.waitForRequest(
         req => new URL(req.url()).pathname === '/api/faucet/reserve' && req.method() === 'POST',
       );
+      await flowStep('Ask for 1 USDC while the chain makes no blocks for 22 seconds.');
       await page.getByTestId('faucet-reserve').click();
       await submitted;
       // No fabricated receipt or clock advance: the actual transaction cannot
@@ -81,12 +83,14 @@ test('a withdrawal is reviewed before it is signed and leaves a receipt with its
     await expect(review).toContainText(recipient);
     await expect(review).toContainText('This cannot be undone.');
     expect((await readRoutes(page, recipient)).foreign).toBe('0');
+    await flowStep('Confirm and read the receipt.');
     await page.getByTestId('withdraw-confirm').click();
     await expect.poll(async () => (await readRoutes(page, recipient)).foreign, { timeout: 20_000 }).toBe('10000000');
     const shown = page.getByTestId('withdraw-receipt').locator('.kv').filter({ hasText: 'Transaction' }).locator('[title^="0x"]');
     await expect(shown).toBeVisible({ timeout: 20_000 });
     const mined = await provider.getTransactionReceipt((await shown.getAttribute('title'))!.slice(0, 66));
     expect(mined?.status).toBe(1);
+    await flowStep('Find the withdrawal in Activity.');
     await page.getByTestId('withdraw-done').click();
     await page.getByTestId('nav-activity').locator('visible=true').first().click();
     await expect(page.getByTestId('activity-row').filter({ hasText: 'Withdrew' })).toHaveCount(1);

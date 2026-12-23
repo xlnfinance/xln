@@ -1,3 +1,4 @@
+import { flowStep } from './utils/flow/recorder.mts';
 import { readCommittedHistory } from './utils/browser/swap-account-evidence';
 import { formatUnits, parseUnits } from 'ethers';
 import {
@@ -207,6 +208,7 @@ export async function placeCrossOrder(
     screenshotPath?: string;
   },
 ): Promise<string> {
+  await flowStep(`Place a cross-swap: ${params.side} ${params.amount} at ${params.price}.`);
   const flowStartedAt = Date.now();
   const emitPhaseTiming = (phase: string, startedAt: number): void => {
     console.log(`[E2E-TIMING] cross_j_order.${phase} ${Date.now() - startedAt}ms`);

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, flowStep, test, type Page } from './test';
 import { HDNodeWallet } from 'ethers';
 import type { RuntimeAdapterViewFrame, XLNModule } from '../../core/node/api/public/runtime-module';
 import type { RuntimeAdapterFrameSummary } from '../../core/node/api/runtime-adapter/resolve';
@@ -93,6 +93,7 @@ test(`Move ${isLeft ? 'LEFT' : 'RIGHT'} refuses an unfunded reserve, then conser
   const selected = await walletForSide(page, isLeft);
   const wallet = await enterStack(page, selected.phrase, selected.hubId);
   expect(wallet.entityId).toBe(selected.entityId);
+  await flowStep('Look at the new Account.');
   await page.getByTestId('account-row').first().click();
   const hubId = new URL(page.url()).pathname.split('/accounts/')[1];
   if (!hubId || !/^0x[0-9a-f]{64}$/.test(hubId)) throw new Error('Expected the fresh wallet hub Account');
@@ -108,6 +109,7 @@ test(`Move ${isLeft ? 'LEFT' : 'RIGHT'} refuses an unfunded reserve, then conser
   expect(unfunded.ownValue).toBe('0');
   expect(unfunded.batch).toEqual({ draftOperations: 0, sent: false });
   console.log(`MOVE_OWNER isLeft=${unfunded.isLeft} hub=${hubId}`);
+  await flowStep('Try to move 100 USDC that is not there: it is refused.');
   await page.getByTestId('home-move').click();
   await page.getByTestId('move-from-reserve').click();
   await page.getByTestId('move-to-account').click();
@@ -123,6 +125,7 @@ test(`Move ${isLeft ? 'LEFT' : 'RIGHT'} refuses an unfunded reserve, then conser
   expect(refused.ownValue).toBe(unfunded.ownValue);
   expect(refused.batch).toEqual(unfunded.batch);
 
+  await flowStep('Get gas and 100 USDC on the chain from the faucet.');
   await page.getByTestId('nav-manage').locator('visible=true').first().click();
   await page.getByTestId('manage-assets').click();
   await page.getByTestId('faucet-amount').fill('0.1');
@@ -137,11 +140,13 @@ test(`Move ${isLeft ? 'LEFT' : 'RIGHT'} refuses an unfunded reserve, then conser
   const reserve = await reserveResponse;
   expect(reserve.ok(), await reserve.text()).toBe(true);
   await expect.poll(async () => (await readMoveState(page, hubId)).reserve, { timeout: 15_000 }).toBe('100000000');
+  await flowStep('Return to Home.');
   await page.getByTestId('nav-home').locator('visible=true').first().click();
   await expect(page.getByTestId('token-net-USDC')).toHaveText('100.00');
   const before = await readMoveState(page, hubId);
   expect(before.ownValue).toBe('0');
   expect(before.batch).toEqual({ draftOperations: 0, sent: false });
+  await flowStep('Move 100 USDC from the chain to the Account.');
   await page.getByTestId('home-move').click();
   await page.getByTestId('move-from-reserve').click();
   await page.getByTestId('move-to-account').click();
@@ -149,6 +154,7 @@ test(`Move ${isLeft ? 'LEFT' : 'RIGHT'} refuses an unfunded reserve, then conser
   await expect(page.getByTestId('move-now')).toBeEnabled();
   await page.getByTestId('move-now').click();
   await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 15_000 });
+  await flowStep('Wait for the chain and check that no money was lost.');
   await expect.poll(async () => {
     const state = await readMoveState(page, hubId);
     return {
@@ -178,6 +184,7 @@ test(`Move ${isLeft ? 'LEFT' : 'RIGHT'} refuses an unfunded reserve, then conser
   await expect(page.getByTestId('pending-batch')).toHaveCount(0);
   await expect(page.getByTestId('token-net-USDC')).toHaveText('100.00');
 
+  await flowStep('Look at the collateral in the Account.');
   await page.getByTestId('account-row').first().click();
   await expect(page.locator('.kv').filter({ hasText: 'Collateral' }).first().locator('.v')).toHaveText('100.00');
   expect(pageErrors, 'no uncaught browser errors during the flow').toEqual([]);

@@ -1,3 +1,7 @@
+import { resolve } from 'node:path';
+import type { QaCandidateIdentity } from './candidate';
+import type { QaSeveritySignal } from './severity';
+
 export type QaSlowStep = {
   label: string;
   ms: number;
@@ -43,22 +47,6 @@ export type QaPhaseTimings = {
 };
 
 export type QaPhaseKey = keyof QaPhaseTimings;
-
-export type QaPhaseWaterfallSegment = {
-  key: QaPhaseKey;
-  label: string;
-  ms: number;
-  pct: number;
-  limitMs: number;
-  limitKind: 'budget' | 'historical-p95';
-  overLimit: boolean;
-};
-
-export type QaPhaseWaterfall = {
-  totalMs: number;
-  overLimitCount: number;
-  segments: QaPhaseWaterfallSegment[];
-};
 
 export const QA_PHASE_WATERFALL_ORDER = [
   'preflight',
@@ -110,8 +98,6 @@ export type QaPerfSummary = {
   maxChildRssKb: number;
   samples: QaPerfSample[];
 };
-
-export type QaPerfSummaryView = Omit<QaPerfSummary, 'samples'>;
 
 export type QaBrowserIssueType = 'console' | 'pageerror' | 'requestfailed' | 'http';
 
@@ -166,43 +152,6 @@ export type QaBenchmarkComparison = {
   likelyCauses: string[];
 } & QaSeveritySignal;
 
-export type QaRegressionStatus = QaBenchmarkStatus | 'failed';
-
-export type QaRegressionBaselineKind = 'previous' | 'same-code-hash' | 'same-git-head' | 'last-green-main';
-
-export type QaRegressionMetricDelta = {
-  metric: string;
-  label: string;
-  unit: QaBenchmarkMetricDelta['unit'] | 'count';
-  current: number;
-  baseline: number;
-  delta: number;
-  deltaPct: number;
-  thresholdPct: number;
-  verdict: 'ok' | 'faster' | 'slower';
-};
-
-export type QaRegressionBaselineComparison = {
-  kind: QaRegressionBaselineKind;
-  label: string;
-  status: QaRegressionStatus;
-  comparedRunId: string | null;
-  comparedGitHead: string | null;
-  comparedCodeHash: string | null;
-  reason: string;
-  metrics: QaRegressionMetricDelta[];
-  newFailingTargets: string[];
-  likelyCauses: string[];
-};
-
-export type QaRegressionReport = QaSeveritySignal & {
-  status: QaRegressionStatus;
-  latestRunId: string | null;
-  suiteKey: string | null;
-  suiteLabel: string | null;
-  comparisons: QaRegressionBaselineComparison[];
-};
-
 export type QaRunTimingSummary = {
   avgShardMs: number | null;
   maxShardMs: number | null;
@@ -212,17 +161,6 @@ export type QaRunTimingSummary = {
   phaseP95: QaPhaseTimings | null;
 };
 
-export type QaFatalMarker = {
-  shard: number;
-  handle: string | null;
-  title: string | null;
-  target: string | null;
-  failureClass: QaFailureClass;
-  source: 'error' | 'logTail';
-  line: string;
-};
-
-export type QaRunCategory = 'unit' | 'contract' | 'e2e' | 'scenario' | 'benchmark' | 'release' | 'unknown';
 export type QaTestCategory = 'functional' | 'resilience';
 export type QaRunTestCategory = QaTestCategory | 'mixed' | 'unknown';
 
@@ -311,90 +249,7 @@ export type QaRunManifestDraft = Omit<QaRunManifest, keyof QaSeveritySignal | 's
     shards: QaShardManifestDraft[];
   };
 
-export type QaShardView = Omit<QaShardManifest, 'perf'> & {
-  perf?: QaPerfSummaryView;
-  phaseWaterfall?: QaPhaseWaterfall | null;
-};
-
-export type QaRunView = Omit<QaRunManifest, 'perf' | 'shards'> & {
-  perf?: QaPerfSummaryView;
-  shards: QaShardView[];
-};
-
-export type QaRunSummary = Omit<QaRunManifest, 'perf' | 'shards'> & {
-  perf?: QaPerfSummaryView;
-  timing: QaRunTimingSummary;
-  suiteKey: string;
-  suiteLabel: string;
-  category: QaRunCategory;
-  testCategory: QaRunTestCategory;
-  failingTargets: string[];
-  fatalMarkers: QaFatalMarker[];
-  artifactBytes: number;
-  childCpuP95Pct: number | null;
-};
-
 export const QA_RUN_MANIFEST_VERSION = 5;
-
-export type QaSystemVerdictStatus = 'PASS' | 'DEGRADED' | 'FAIL' | 'UNKNOWN';
-
-export type QaSystemVerdict = QaSeveritySignal & {
-  schemaVersion: 1;
-  status: QaSystemVerdictStatus;
-  activeCount: number;
-  failingSurfaceCount: number;
-  latestRunId: string | null;
-  latestAt: number | null;
-  gitHead: string | null;
-  codeHash: string | null;
-  dirty: boolean;
-  regressionStatus: QaBenchmarkStatus | null;
-  browserErrorCount: number;
-  browserWarningCount: number;
-};
-
-export type QaRunLedgerEntry = QaSeveritySignal & {
-  runId: string;
-  createdAt: number;
-  completedAt: number | null;
-  status: QaRunManifest['status'];
-  category: QaRunCategory;
-  testCategory: QaRunTestCategory;
-  suiteKey: string;
-  suiteLabel: string;
-  gitHead: string | null;
-  gitBranch: string | null;
-  codeHash: string | null;
-  dirty: boolean;
-  startedBy: string;
-  durationMs: number | null;
-  timing: QaRunTimingSummary;
-  failedShard: string | null;
-  failedTargets: string[];
-  artifactBytes: number;
-  cpuP95Pct: number | null;
-  cpuPeakPct: number | null;
-  ramPeakKb: number | null;
-  browserErrors: number;
-  browserWarnings: number;
-  networkFailures: number;
-  benchmarkStatus: QaBenchmarkStatus | null;
-  benchmarkDeltaPct: number | null;
-  benchmarkComparedRunId: string | null;
-  auditAction: string | null;
-};
-
-export type QaTestLedgerEntry = {
-  testId: string;
-  category: QaTestCategory | 'unknown';
-  target: string;
-  title: string;
-  description: string;
-  status: QaShardManifest['status'];
-  durationMs: number | null;
-  lastRunId: string;
-  lastRunAt: number;
-};
 
 export type QaShardFailureInput = Pick<QaShardManifest, 'status' | 'error' | 'logTail'> & {
   browserIssues?: QaBrowserIssue[];
@@ -409,89 +264,3 @@ const QA_EVIDENCE_ROOT = process.env['QA_EVIDENCE_ROOT']
   ? resolve(process.env['QA_EVIDENCE_ROOT'])
   : resolve(process.cwd(), '.logs');
 export const QA_HISTORY_DB_PATH = resolve(QA_EVIDENCE_ROOT, 'qa-history.sqlite');
-
-export type QaHistoryEntry = {
-  runId: string;
-  createdAt: number;
-  completedAt: number | null;
-  status: QaRunManifest['status'];
-  totalMs: number | null;
-  totalShards: number;
-  passedShards: number;
-  failedShards: number;
-  gitHead: string | null;
-  gitBranch: string | null;
-  dirty: boolean;
-  codeHash: string | null;
-  avgLoad1: number | null;
-  peakLoad1: number | null;
-  maxChildCpuPct: number | null;
-  maxChildRssKb: number | null;
-  suiteKey: string | null;
-  benchmarkStatus: QaBenchmarkStatus | null;
-  benchmarkDeltaPct: number | null;
-  benchmarkComparedRunId: string | null;
-  browserIssueCount: number;
-  browserErrorCount: number;
-  browserWarningCount: number;
-  networkFailureCount: number;
-  httpErrorCount: number;
-  childCpuP95Pct: number | null;
-  avgShardMs: number | null;
-  maxShardMs: number | null;
-  bootstrapMs: number | null;
-  apiHealthyMs: number | null;
-  playwrightMs: number | null;
-  phaseP95: QaPhaseTimings | null;
-  logsDir: string;
-};
-
-export type QaHistoryBackfillResult = {
-  scannedRuns: number;
-  recordedRuns: number;
-  failedRuns: Array<{ runId: string; error: string }>;
-};
-
-export type QaRetentionPurgeResult = {
-  retentionDays: number;
-  cutoff: number;
-  deletedRunIds: string[];
-  deletedLogDirs: number;
-  deletedHistoryRows: number;
-};
-
-type QaStorySource = 'e2e-screenshots' | 'qa-run';
-
-export type QaStoryScreenshot = {
-  id: string;
-  source: QaStorySource;
-  title: string;
-  group: string;
-  description: string | null;
-  platform: string | null;
-  tags: string[];
-  curated: boolean;
-  name: string;
-  relativePath: string;
-  sizeBytes: number;
-  updatedAt: number;
-  url: string;
-  runId?: string;
-  shard?: number;
-  status?: QaShardManifest['status'];
-};
-
-export type QaUxReleasePackAudit = {
-  status: 'ready' | 'missing';
-  minScreens: number;
-  curatedCount: number;
-  desktopCount: number;
-  mobileCount: number;
-  requiredGroups: string[];
-  presentGroups: string[];
-  missingGroups: string[];
-  missingReasons: string[];
-};
-import { resolve } from 'node:path';
-import type { QaCandidateIdentity } from './candidate';
-import type { QaSeveritySignal } from './severity';

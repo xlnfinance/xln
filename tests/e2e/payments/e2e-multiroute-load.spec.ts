@@ -37,6 +37,7 @@
  * Prereqs: localhost:8080, xln.finance with 3 hubs (H1/H2/H3)
  */
 
+import { flowStep } from '../../utils/flow/recorder.mts';
 import { test, expect, type BrowserContext, type Page } from '../../global-setup.mts';
 import { resetProdServer as resetSharedProdServer } from '../../utils/e2e-baseline';
 import { APP_BASE_URL, API_BASE_URL } from '../../utils/e2e-baseline';
@@ -361,6 +362,7 @@ test.describe('E2E Multi-Route Load: 6 users x 3 hubs x 18 test cases', () => {
       if (t.includes('[E2E]') || t.includes('HTLC') || msg.type() === 'error') console.log(`[CTRL] ${t.slice(0, 250)}`);
     });
 
+    await flowStep('Start three hubs and open six wallets.');
     // ═══════════════════════════════════════════════════════════════
     // PHASE A: SETUP (reset, discover hubs, create 6 users)
     // ═══════════════════════════════════════════════════════════════
@@ -429,6 +431,7 @@ test.describe('E2E Multi-Route Load: 6 users x 3 hubs x 18 test cases', () => {
       console.log(`[E2E] ${name} -> ${hubNames.join('+')}`);
     }
 
+    await flowStep('Everyone gets 100 test USDC in every Account.');
     // Fund all users on ALL their hub accounts
     for (const name of userNames) {
       const userPage = pageFor(name);
@@ -442,6 +445,7 @@ test.describe('E2E Multi-Route Load: 6 users x 3 hubs x 18 test cases', () => {
     }
     console.log('[E2E] All 6 users funded on all hubs');
 
+    await flowStep('Everyone sees the others.');
     // Discover other users only after their receive-ready topology is published.
     // Pull-only ensureProfiles retains existing profiles, so pre-opening discovery
     // would freeze an empty peer account list in this direct-admission fixture.
@@ -529,6 +533,7 @@ test.describe('E2E Multi-Route Load: 6 users x 3 hubs x 18 test cases', () => {
     // ═══════════════════════════════════════════════════════════════
     console.log('\n[E2E] === PHASE B: 1-HOP PAYMENTS ===');
 
+    await flowStep('Pay people at the same hub.');
     // TC1: Alice->H1->Dave ($5)
     const tc1 = await testPayment('alice', 'dave', [users.alice!.entityId, h1!, users.dave!.entityId], 5, 'TC1');
     expect(tc1.totalFee, 'TC1: fee must be > 0').toBeGreaterThan(0n);
@@ -554,6 +559,7 @@ test.describe('E2E Multi-Route Load: 6 users x 3 hubs x 18 test cases', () => {
     // ═══════════════════════════════════════════════════════════════
     console.log('\n[E2E] === PHASE C: 2-HOP PAYMENTS ===');
 
+    await flowStep('Pay people at another hub.');
     // TC5: Alice->H1->H2->Bob ($15)
     const tc5 = await testPayment('alice', 'bob', [users.alice!.entityId, h1!, h2!, users.bob!.entityId], 15, 'TC5');
     expect(tc5.totalFee, 'TC5: 2-hop fee > 1-hop fee').toBeGreaterThan(tc1.totalFee);
@@ -586,6 +592,7 @@ test.describe('E2E Multi-Route Load: 6 users x 3 hubs x 18 test cases', () => {
     // ═══════════════════════════════════════════════════════════════
     console.log('\n[E2E] === PHASE D: 3-HOP PAYMENTS ===');
 
+    await flowStep('Pay people through three hubs.');
     // TC10: Alice->H1->H2->H3->Carol ($1, minimum through full mesh)
     const tc10 = await testPayment(
       'alice',
@@ -622,6 +629,7 @@ test.describe('E2E Multi-Route Load: 6 users x 3 hubs x 18 test cases', () => {
     // ═══════════════════════════════════════════════════════════════
     console.log('\n[E2E] === PHASE E: CONCURRENT 3-WAY ===');
 
+    await flowStep('Three people pay at the same moment.');
     // TC13: Alice->H1->Dave ($4), Bob->H2->Eve ($6), Carol->H3->Frank ($9)
 
     // Capture all before states
@@ -700,6 +708,7 @@ test.describe('E2E Multi-Route Load: 6 users x 3 hubs x 18 test cases', () => {
     // ═══════════════════════════════════════════════════════════════
     console.log('\n[E2E] === PHASE F: RAPID-FIRE 10x ===');
 
+    await flowStep('Pay ten times in a row.');
     // TC14: 10x $2 Alice->H1->Dave (throughput test)
     const aliceRapidBefore = await outCap(pageFor('alice'), users.alice!.entityId, h1!);
     const daveRapidBefore = await outCap(pageFor('dave'), users.dave!.entityId, h1!);
@@ -754,6 +763,7 @@ test.describe('E2E Multi-Route Load: 6 users x 3 hubs x 18 test cases', () => {
     // ═══════════════════════════════════════════════════════════════
     console.log('\n[E2E] === PHASE G: CHAIN PAYMENT ===');
 
+    await flowStep('Money goes through four people one after another.');
     // TC15: Chain $5 through 4 steps
     const chainAmount = toWei(5);
 
@@ -851,6 +861,7 @@ test.describe('E2E Multi-Route Load: 6 users x 3 hubs x 18 test cases', () => {
     // ═══════════════════════════════════════════════════════════════
     console.log('\n[E2E] === PHASE H: VERIFY LOCKS ===');
 
+    await flowStep('Check that no payment is left unfinished.');
     await page.waitForTimeout(5000);
 
     for (const name of userNames) {
@@ -886,6 +897,7 @@ test.describe('E2E Multi-Route Load: 6 users x 3 hubs x 18 test cases', () => {
 
     // --- TC17: REVERSE PAYMENT + NETTING ---
     console.log('[E2E] TC17: Reverse payment Bob->Eve + netting');
+    await flowStep('Pay back a part of the money.');
     // Eve received $10 from Bob in TC2, now Bob gets $5 back from Eve
     const eveBeforeReverse = await outCap(pageFor('eve'), users.eve!.entityId, h2!);
     expect(eveBeforeReverse, 'Eve must have capacity to reverse-pay').toBeGreaterThanOrEqual(toWei(5));
@@ -906,6 +918,7 @@ test.describe('E2E Multi-Route Load: 6 users x 3 hubs x 18 test cases', () => {
 
     // --- TC18: SELF-PAY LOOP ---
     console.log('[E2E] TC18: Self-pay loop Frank->H1->H3->Frank');
+    await flowStep('Pay themselves through two hubs.');
     // Frank has accounts with H1 and H3, so Frank->H1->H3->Frank is a valid 2-hub self-pay
     const frankH1Before = await outCap(pageFor('frank'), users.frank!.entityId, h1!);
     const frankH3Before = await outCap(pageFor('frank'), users.frank!.entityId, h3!);
@@ -960,6 +973,7 @@ test.describe('E2E Multi-Route Load: 6 users x 3 hubs x 18 test cases', () => {
     // ═══════════════════════════════════════════════════════════════
     console.log('\n[E2E] === PHASE K: PERSISTENCE CHECK ===');
 
+    await flowStep('Everyone reloads and unlocks: the balances are the same.');
     // Record balances before reload
     const balancesBefore: Record<string, bigint> = {};
     for (const name of userNames) {

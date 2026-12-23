@@ -35,6 +35,8 @@ export const atomicPairInputsMatch = (
   const right = second?.atomicCrossJurisdictionPair;
   if (!left || !right) return false;
   if (left.phase !== right.phase || left.pairKey !== right.pairKey) return false;
+  // One sender sends both legs: a stranger's input beside a leg must not become its sibling.
+  if (normalizeEntityKey(first.from ?? '') !== normalizeEntityKey(second?.from ?? '')) return false;
   // Sibling legs are distinct Entities that happen to share a Runtime, and
   // buildCrossJProposalFrameCandidate only ever pairs candidates that target
   // different ones. This re-pairing walks adjacent inputs by their stamped

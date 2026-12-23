@@ -1,3 +1,4 @@
+import { flowStep } from './utils/flow/recorder.mts';
 import type { RuntimeReplica } from '../core/runtime/types';
 import type { XLNModule } from '../core/node/api/public/runtime-module';
 import { HDNodeWallet, Mnemonic, getIndexedAccountPath } from 'ethers';
@@ -445,6 +446,7 @@ export async function importRpc2SiblingEntity(
   mnemonic: string,
   label: string,
 ): Promise<JurisdictionIdentity> {
+  await flowStep('Open the same wallet on the second network.');
   const result = await page.evaluate(async () => {
     const view = window as CrossRuntimeWindow;
     const env = view.__xln?.env();
@@ -629,6 +631,7 @@ export async function ensureDirectHubAccount(
   tokenIds: readonly number[],
   timeoutMs = 75_000,
 ): Promise<void> {
+  await flowStep('Open an Account with the hub there.');
   await waitForHubProfile(page, hubId);
   // Onboarding opens H1 on both networks. A live sibling can appear before
   // its opening frame is committed. Sending a second open races the wallet.
@@ -764,6 +767,7 @@ export async function faucetOffchain(
   tokenId: number,
   amount: string,
 ): Promise<void> {
+  await flowStep('Get test money from the hub.');
   let lastError = '';
   await expect
     .poll(
@@ -1197,6 +1201,7 @@ export async function dismissSwapCompletionModal(page: Page): Promise<void> {
 }
 
 export async function openSwapWorkspace(page: Page): Promise<void> {
+  await flowStep('Open Swap.');
   await page.getByTestId('nav-home').locator('visible=true').first().click();
   await page.getByTestId('home-swap').click();
   await expect(page.getByTestId('swap-give')).toBeVisible();

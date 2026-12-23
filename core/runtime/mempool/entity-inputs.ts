@@ -240,6 +240,12 @@ const logEntityInputBatchProfile = (
   });
 };
 
+const isRefusedRuntimeOutput = (input: RoutedEntityInput, context: EntityInputBatchContext): boolean => {
+  if (!input.entityTxs?.some(tx => tx.type === 'runtimeOutput')) return false;
+  const last = context.inputOutcomes.at(-1);
+  return !last || !isCommittedEntityInput(last.outcome);
+};
+
 /**
  * Runtime composition root for ordered Entity inputs.
  *
@@ -251,6 +257,10 @@ const logEntityInputBatchProfile = (
  * the proposal flush it forced: with a peer's work on both sides, live would
  * commit two Entity frames where replay derives one, and the Hub would not
  * restart. Nothing may follow that flush in the same Runtime frame.
+ *
+ * A refused `runtimeOutput` ends the frame for the same reason: it kept the inputs
+ * around it apart, and without its row replay would merge them into one. With nothing
+ * applied in front of it there is nothing to merge, so a row of refused outputs costs one frame.
  */
 export const applyMergedEntityInputs = async (
   env: RuntimeReplica,
@@ -304,6 +314,10 @@ export const applyMergedEntityInputs = async (
         rejectedIngress.push(rejectedInputEvidence(error));
       }
       index += 1;
+      if (!options.isReplay && context.appliedEntityInputs.length > 0 && isRefusedRuntimeOutput(input, context)) {
+        deferredEntityInputs = inputs.slice(index);
+        break;
+      }
     }
     await drainImmediateCrossJurisdictionOutputs(env, options, context);
   }

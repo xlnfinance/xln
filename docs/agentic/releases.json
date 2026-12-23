@@ -1,0 +1,100 @@
+{
+  "releases": [
+    {
+      "title": "Swaps between networks survive a lost connection",
+      "date": "2026-12-24",
+      "changes": [
+        {
+          "text": "A swap between two networks closes even when the wallet repeats a message after a reconnect.",
+          "commit": "5aedd8e493f2c04bbd3f627cd52d7aa2524f19e0"
+        },
+        {
+          "text": "A hub comes back after a restart even when a stranger’s refused messages stood between those of its users.",
+          "commit": "2f678eac1568d6e60b353f24d92d422d872f6d24"
+        },
+        {
+          "text": "A company can sell its shares on the exchange from the wallet, and one test walks the whole trade between two people.",
+          "commit": "23e18c4e77930f3c7d2670e59e992cfdbb52a522"
+        },
+        {
+          "text": "One control panel lists every user path, explains its steps, runs its test and shows which paths have no test yet.",
+          "commit": "9c03c81ca61bb212dce7fc27e651eee7983a8a56"
+        },
+        {
+          "text": "Repeated tests are merged, so the ones that remain are easier to read.",
+          "commit": "e5a9a98247043c1335b48a0b3774e7f21d3b0372"
+        },
+        {
+          "text": "This page shows decisions and disagreements instead of internal notes.",
+          "commit": "02073b556ac1961f57c87ff7f0f557eca1a685e3"
+        }
+      ],
+      "votes": [
+        {
+          "question": "What should the next two releases contain?",
+          "outcome": "All five put the two swap failures first. They disagreed about a halted chain, and that item was left out.",
+          "record": "docs/agentic/votes/2026-12-24-choose.md",
+          "seats": [
+            {
+              "model": "Claude Opus 5.6",
+              "quote": "This is a proved failure under ordinary conditions: reconnect, restart, simultaneous commands."
+            },
+            {
+              "model": "Claude Opus 5.5",
+              "quote": "This breaks xln's core promise that a user can always dispute."
+            },
+            {
+              "model": "GLM 5.4",
+              "quote": "six of the thirteen candidates are \"read\", so a release can chase a phantom while a real pain stays unlisted."
+            },
+            {
+              "model": "Grok 4.7",
+              "quote": "This list can pick unread items and skip what the live network actually does."
+            },
+            {
+              "model": "Kimi K3.1 Pro",
+              "quote": "Proven unresolved pair closure blocks reliable swaps."
+            }
+          ]
+        },
+        {
+          "question": "What should this page show?",
+          "outcome": "All five asked for changes to the first plan. The page now links every claim and shows what went wrong.",
+          "record": "docs/agentic/votes/2026-12-24-agentic.md",
+          "seats": [
+            {
+              "model": "Claude Opus 5.6",
+              "quote": "Every release must state what went wrong or was disputed, with a link."
+            },
+            {
+              "model": "Claude Opus 5.5",
+              "quote": "Bad news gets the same space as good news."
+            },
+            {
+              "model": "GLM 5.4",
+              "quote": "No claim without a link, and no silence"
+            },
+            {
+              "model": "Grok 4.7",
+              "quote": "State as fact only what a visitor can open and check; everything else is labeled as the release lead’s record."
+            },
+            {
+              "model": "Kimi K3.1 Pro",
+              "quote": "Treat the release leader’s account as a claim, never as proof"
+            }
+          ]
+        }
+      ],
+      "problems": [
+        {
+          "text": "One of the two swap failures that the models voted for had already been fixed. The failures are now reproduced before the vote.",
+          "link": "https://github.com/xlnfinance/xln/blob/main/docs/agentic/votes/2026-12-24-choose.md"
+        },
+        {
+          "text": "The first two versions of the swap fix still let one message overtake another. Two reviewers found it, and both cases are now tests.",
+          "link": "https://github.com/xlnfinance/xln/commit/26d0edab3cb149a8ca341138389f3408c1ac365a"
+        }
+      ]
+    }
+  ]
+}

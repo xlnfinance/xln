@@ -225,6 +225,7 @@ export function Swap() {
 
   const giveToken = hub?.tokens.find(token => token.tokenId === giveTokenId) ?? null;
   const giveSpendable = giveToken?.derived.outCapacity ?? 0n;
+  const giveReserve = wallet.reserves.find(row => row.tokenId === giveTokenId)?.amount ?? 0n;
 
   const parsedGive = useMemo(() => {
     if (!assetsReady) return null;
@@ -992,6 +993,16 @@ export function Swap() {
           {disabledReason || missing ? (
             <p className="note" style={disabledReason && giveText ? { color: 'var(--dispute)' } : undefined} role="status" data-testid="swap-disabled-reason">
               {disabledReason ?? missing}
+            </p>
+          ) : null}
+
+          {mode === 'same' && hub && giveSpendable === 0n && giveReserve > 0n ? (
+            <p className="note" data-testid="swap-from-reserve">
+              {formatLimit(giveReserve, giveMeta.decimals)} {giveMeta.symbol} are in your reserve.{' '}
+              <Link to={`/move?from=reserve&to=account&token=${giveTokenId}&account=${hub.counterpartyId}`}>
+                Move them into the account with {hub.label}
+              </Link>{' '}
+              to sell them here.
             </p>
           ) : null}
 

@@ -96,17 +96,21 @@ describe('Entity durable-height barrier', () => {
 
     const a1 = input(entityA, signerA, 1, 'a1');
     const a2 = input(entityA, signerA, 2, 'a2');
-    const b1 = input(entityB, signerB, 1, 'b1');
     const marker = { phase: 'proposal' as const, pairKey: 'height-pair' };
     const sourceRuntimeFrame = { height: 12, timestamp: 77 };
+    const later: RoutedEntityInput = {
+      entityId: entityB, signerId: signerB, from: signer('cc'), sourceRuntimeFrame,
+      entityTxs: [{ type: 'accountInput', data: { kind: 'ack', fromEntityId: entity('c1') } } as never],
+    };
+    const b1: RoutedEntityInput = { ...later, atomicCrossJurisdictionPair: marker };
     Object.assign(a2, { from: signer('cc'), sourceRuntimeFrame, atomicCrossJurisdictionPair: marker });
-    Object.assign(b1, { from: signer('cc'), sourceRuntimeFrame, atomicCrossJurisdictionPair: marker });
-    const runtimeInput: RuntimeInput = { runtimeTxs: [], entityInputs: [a1, a2, b1] };
+    // The sender's later work for the free leg's Account must not overtake that leg.
+    const runtimeInput: RuntimeInput = { runtimeTxs: [], entityInputs: [a1, a2, b1, later] };
     const mempool: RuntimeInput = { runtimeTxs: [], entityInputs: [] };
 
-    expect(applyEntityHeightDurabilityBarrier(env, runtimeInput, mempool, 77)).toBe(2);
+    expect(applyEntityHeightDurabilityBarrier(env, runtimeInput, mempool, 77)).toBe(3);
     expect(runtimeInput.entityInputs).toEqual([a1]);
-    expect(mempool.entityInputs).toEqual([a2, b1]);
+    expect(mempool.entityInputs).toEqual([a2, b1, later]);
   });
 
   test('startup batch: unmerged local command + loopback commit in one frame and lose no work', () => {
@@ -306,5 +310,60 @@ describe('Entity durable-height barrier', () => {
     expect(applyEntityHeightDurabilityBarrier(env, certified, certifiedMempool, 11)).toBe(1);
     expect(certified.entityInputs).toEqual([p6]);
     expect(certifiedMempool.entityInputs).toEqual([p7]);
+  });
+
+  test('work for the Accounts of an answered cross-market pair waits for the next frame, in order', () => {
+    const env = createEmptyEnv('entity-pair-barrier');
+    const [hub, other] = [entity('aa'), entity('bb')];
+    const hubSigner = signer('a1');
+    for (const id of [hub, other]) installLane(env, id, hubSigner, 0);
+    const [user, stranger] = [entity('c1'), entity('c2')];
+    const from = (entityId: string, senders: string[], runtime = runtimeId, pairKey?: string, phase = 'ack'): RoutedEntityInput => ({
+      entityId, signerId: hubSigner, from: runtime, sourceRuntimeFrame: { height: 1, timestamp: 1 },
+      entityTxs: senders.map(fromEntityId => ({ type: 'accountInput', data: { kind: 'ack', fromEntityId } } as never)),
+      ...(pairKey ? { atomicCrossJurisdictionPair: { phase, pairKey } as never } : {}),
+    });
+    const earlier = from(hub, [user]);
+    const pair = [from(other, [user], runtimeId, 'first'), from(hub, [user], runtimeId, 'first')];
+    const successor = from(hub, [stranger, user]);
+    const behindSuccessor = from(hub, [stranger]);
+    const unrelated = from(other, [stranger]);
+    const otherRuntime = from(hub, [user], `0x${'dd'.repeat(20)}`);
+    const input: RuntimeInput = {
+      runtimeTxs: [], entityInputs: [earlier, ...pair, successor, behindSuccessor, unrelated, otherRuntime],
+    };
+    const mempool: RuntimeInput = { runtimeTxs: [], entityInputs: [] };
+    expect(applyEntityHeightDurabilityBarrier(env, input, mempool, 10)).toBe(2);
+    expect(input.entityInputs).toEqual([earlier, ...pair, unrelated, otherRuntime]);
+    expect(mempool.entityInputs).toEqual([successor, behindSuccessor]);
+
+    // The next pair shares one Account with the answer. It waits whole, and so does the next frame of its other Account.
+    const nextPair = [from(other, [stranger], runtimeId, 'second', 'proposal'), from(hub, [user], runtimeId, 'second', 'proposal')];
+    const behindFreeLeg = from(other, [stranger]);
+    const second: RuntimeInput = { runtimeTxs: [], entityInputs: [...pair, ...nextPair, behindFreeLeg] };
+    const waiting: RuntimeInput = { runtimeTxs: [], entityInputs: [] };
+    expect(applyEntityHeightDurabilityBarrier(env, second, waiting, 10)).toBe(3);
+    expect(second.entityInputs).toEqual(pair);
+    expect(waiting.entityInputs).toEqual([...nextPair, behindFreeLeg]);
+
+    // The sender repeats its answer after a restart. The repeated pair is a pair of its own and stays behind the successor.
+    const repeated = pair.map(leg => ({ ...leg }));
+    const third: RuntimeInput = { runtimeTxs: [], entityInputs: [...pair, successor, ...repeated] };
+    const behind: RuntimeInput = { runtimeTxs: [], entityInputs: [] };
+    expect(applyEntityHeightDurabilityBarrier(env, third, behind, 10)).toBe(3);
+    expect(third.entityInputs).toEqual(pair);
+    expect(behind.entityInputs).toEqual([successor, ...repeated]);
+
+    // A stranger names the same pair beside it. That input is its own, so the pair still enters whole.
+    const strange = from(hub, [stranger], signer('dd'), 'first');
+    const strangeAnswer = from(hub, [stranger], signer('dd'), 'zero');
+    const beside: RuntimeInput = { runtimeTxs: [], entityInputs: [strangeAnswer, strange, ...pair] };
+    expect(applyEntityHeightDurabilityBarrier(env, beside, { runtimeTxs: [], entityInputs: [] }, 10)).toBe(1);
+    expect(beside.entityInputs).toEqual([strangeAnswer, ...pair]);
+
+    // Two answers of one marker on the same Account are no pair: each takes its turn, and none waits for ever.
+    const sameAccount = [from(hub, [user], runtimeId, 'third'), from(hub, [user], runtimeId, 'third')];
+    const fourth: RuntimeInput = { runtimeTxs: [], entityInputs: [...sameAccount] };
+    expect(applyEntityHeightDurabilityBarrier(env, fourth, { runtimeTxs: [], entityInputs: [] }, 10)).toBe(1);
   });
 });

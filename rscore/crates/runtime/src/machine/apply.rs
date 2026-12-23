@@ -3171,7 +3171,7 @@ fn apply_runtime_inner(
     // explicit Entity inputs in the Runtime WAL. Exact execution already
     // receives those inputs from that WAL, so deriving them again would apply
     // one committed wake twice after restoring the pre-frame checkpoint.
-    let derive_internal_wakes = materializer.is_some();
+    let is_live = materializer.is_some();
     for entity_input in &input.entity_inputs {
         let Some((_, slot)) =
             replica.entity_slot(entity_input.entity_id(), entity_input.signer_id())
@@ -3187,7 +3187,7 @@ fn apply_runtime_inner(
 
     // Live ingress rejection precedes every queue and frame cap. Exact
     // replay never filters the authenticated WAL.
-    if derive_internal_wakes {
+    if is_live {
         reject_invalid_remote_commands(&replica, &mut input.entity_inputs)?;
     }
     enqueue_runtime_input(&mut replica.mempool, &mut input, replica.limits)?;
@@ -3202,6 +3202,7 @@ fn apply_runtime_inner(
         replica.limits,
         &entity_heights,
         input.frame.clone(),
+        is_live,
     )?;
     let selected_context = selected
         .as_ref()
@@ -3215,7 +3216,7 @@ fn apply_runtime_inner(
             .any(|tx| matches!(tx, super::RuntimeTx::CheckpointBarrier))
     });
     let mut wakes = Vec::new();
-    if derive_internal_wakes && !has_checkpoint_barrier {
+    if is_live && !has_checkpoint_barrier {
         let account_work = super::entities_with_account_work(
             live_slots(&replica.state.e_replicas, &mut replica.e_replicas),
             &[],
@@ -3284,7 +3285,7 @@ fn apply_runtime_inner(
         .checked_add(1)
         .ok_or(RuntimeMachineError::HeightOverflow)?;
 
-    if derive_internal_wakes {
+    if is_live {
         frame.entity_inputs =
             cross_j_pairs::admit(&mut replica, std::mem::take(&mut frame.entity_inputs))?;
         frame.receipt.count(&frame.entity_inputs);
@@ -3310,7 +3311,7 @@ fn apply_runtime_inner(
     // Input positions in execution order: what follows a refused pair returns to the mempool.
     let mut order = Vec::with_capacity(external_count);
     while let Some((position, input)) = inputs.next() {
-        let recorded_wake = (!derive_internal_wakes)
+        let recorded_wake = (!is_live)
             .then(|| recorded_scheduled_wake(&input))
             .transpose()?
             .flatten();
@@ -3948,7 +3949,7 @@ fn apply_runtime_inner(
                         }
                     }
                     let drop_pair = refused_source.is_none() && !both_refused;
-                    if !derive_internal_wakes && (drop_pair || start + 2 != order.len()) {
+                    if !is_live && (drop_pair || start + 2 != order.len()) {
                         return Err(RuntimeMachineError::AtomicCrossJurisdictionPairInvalid(
                             "REPLAY_NOT_COMMITTED".into(),
                         ));

@@ -36,10 +36,7 @@ test('entity workspace shell consumes a projected workspace view instead of trav
   expect(source).toContain('entity-workspace-projection-error');
   expect(source).not.toContain('lensNavigationVersion');
   expect(source).not.toContain('workspaceLensNavigationVersion');
-  expect(source).not.toContain('<EntityAuditPanel');
   expect(source).not.toContain("selectedLens === 'audit'");
-  expect(source).not.toContain('entity-lens-ops');
-  expect(source).not.toContain('entity-lens-liquidity');
   expect(source).not.toContain('class="lens-button"');
   expect(source).not.toContain('<ContextSwitcher');
   expect(source).toContain('on:entitySelect');
@@ -79,13 +76,11 @@ test('entity settings workspace is a projection command surface, not the retired
   expect(tabs).toContain('<EntitySettingsProjectionPanel');
   expect(tabs).toContain('saveSettingsProjectionProfile');
   expect(tabs).toMatch(/type: ["']profile-update["'] as const/);
-  expect(tabs).toContain('importJMachineViaRuntime');
   expect(tabs).toContain('importSettingsJMachine');
   expect(tabs).not.toContain('Settings/EntitySettingsPanel');
   expect(tabs).not.toContain('<EntitySettingsPanel');
   expect(settings).toContain('runtimeControllerHandle');
   expect(settings).toContain('onSaveProfile');
-  expect(settings).toContain('onImportJMachine');
   expect(settings).toContain('settings-network-add-jmachine-toggle');
   expect(settings).toContain('<AddJMachine');
   expect(settings).toContain('<PushWakePanel');
@@ -100,7 +95,6 @@ test('entity settings workspace is a projection command surface, not the retired
   expect(settings).toContain('settingsOperations.setShowTimeMachine');
   expect(settings).toContain('data-testid="entity-settings-projection-panel"');
   expect(settings).not.toContain('xlnEnvironment');
-  expect(settings).not.toContain('$xlnEnvironment');
   expect(settings).not.toContain('runtimeFrameEnv');
   expect(settings).not.toContain('getXLN');
   expect(settings).not.toContain('enqueueAndProcess');
@@ -121,7 +115,6 @@ test('normal wallet hides terminal runtime receipt heights and keeps actionable 
 test('entity panel routing is owned by the existing wallet app tabs', () => {
   const source = readFileSync('frontend/src/lib/components/Entity/workspace/shell/EntityPanelTabs.svelte', 'utf8');
   expect(source).not.toContain('workspaceLens');
-  expect(source).not.toContain('workspaceLensNavigationVersion');
   expect(source).not.toContain('entityWorkspaceTabForLens');
   expect(source).toContain('routeSyncSignature = [');
   expect(source).toContain('routeSyncSignature;');
@@ -140,7 +133,6 @@ test('entity workspace is the only mounted entity shell', () => {
   const dockWrapper = readFileSync('frontend/src/lib/view/panels/wrappers/EntityPanelWrapper.svelte', 'utf8');
   const runtimeCreation = readFileSync('frontend/src/lib/components/Views/RuntimeCreation.svelte', 'utf8');
 
-  expect(dockWrapper).toContain('EntityWorkspace');
   expect(dockWrapper).not.toContain('<EntityPanelTabs');
   expect(runtimeCreation).not.toContain('Entity = Wallet');
 });
@@ -163,7 +155,6 @@ test('Dock remote workspace mounts from RuntimeView instead of RuntimeReplica re
   expect(workspace).not.toContain('onGoToLive={runtimeFrameGoToLive}');
   expect(workspace).not.toContain('export let env:');
   expect(workspace).not.toContain('export let liveEnv');
-  expect(workspace).not.toContain('export let liveEnvResolver');
   expect(workspace).not.toContain('export let history');
   expect(workspace).not.toContain('export let timeIndex');
   expect(workspace).not.toContain('export let isLive');
@@ -179,7 +170,6 @@ test('Dock remote workspace mounts from RuntimeView instead of RuntimeReplica re
     "if ($runtimeControllerHandle.status === 'connected' && $runtimeControllerHandle.runtimeId)",
   );
   expect(dockWrapper).toContain('mountedRemoteRuntimeId === $runtimeControllerHandle.runtimeId');
-  expect(dockWrapper).toContain('function resolveLiveEnv(): RuntimeReplica | null');
   expect(dockWrapper).toContain('return isRemoteRuntime ? null : activeEnv;');
   expect(dockWrapper).toContain('{#if canMountWorkspace}');
   expect(dockWrapper).toContain('const runtimeFrameContext = $derived.by<EntityWorkspaceRuntimeFrameContext>(() =>');

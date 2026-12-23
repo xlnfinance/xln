@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use serde_json::Value;
 use xln_rscore_protocol::CanonicalValue;
@@ -103,6 +103,7 @@ pub fn select_runtime_frame(
     limits: RuntimeLimits,
     entity_heights: &BTreeMap<RuntimeEntityKey, u64>,
     mut frame: RuntimeFrameContext,
+    live: bool,
 ) -> Result<Option<SelectedRuntimeFrame>, RuntimeMachineError> {
     if mempool.is_empty() {
         return Ok(None);
@@ -110,7 +111,7 @@ pub fn select_runtime_frame(
     frame.timestamp = mempool.queued_at.unwrap_or(frame.timestamp);
     // All fallible barrier and cap checks run against borrowed inputs.
     // Leave the complete FIFO and its clock intact even on a bad head.
-    let blocked = entity_height_barrier(&mempool.entity_inputs, entity_heights)?;
+    let blocked = entity_height_barrier(&mempool.entity_inputs, entity_heights, live)?;
     let mut selected_count = 0_usize;
     let mut account_inputs = 0_usize;
     let mut wire_bytes = 0_usize;
@@ -255,9 +256,60 @@ struct LaneBarrier {
     closed: bool,
 }
 
+/// After an answered cross-market pair, everything else its sender has for the same two Accounts waits for
+/// the next Runtime frame. A user answers a pair once, but its next Account frame carries the same
+/// ACK again and builds on that answer. Read in one frame, the two would compete for the ACK, or
+/// the next frame would join an earlier input and overtake the pair. In the next frame it is an
+/// ordinary successor with a repeated ACK. Only live work is held: the log has each frame as selected,
+/// and it marks legs that arrived unmarked, so replay would hold work that live did not.
+/// TS: `holdWorkBehindAnswers`.
+pub(super) fn hold_work_behind_answers(
+    inputs: &VecDeque<RuntimeEntityInput>,
+    deferred: &mut [bool],
+) {
+    let is_answer =
+        |input: &RuntimeEntityInput| input.atomic_pair().is_some_and(|pair| pair.phase == "ack");
+    let accounts_of = |input: &RuntimeEntityInput| {
+        let txs = input.canonical()["entityTxs"].as_array();
+        txs.into_iter()
+            .flatten()
+            .filter(|tx| tx["type"] == "accountInput")
+            .map(|tx| {
+                let peer = tx["data"]["fromEntityId"].as_str().unwrap_or_default();
+                (
+                    input.source_runtime_id().map(str::to_owned),
+                    *input.entity_id(),
+                    peer.trim().to_lowercase(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut waiting = BTreeSet::new();
+    let mut start = 0;
+    while let Some(first) = inputs.get(start) {
+        // A pair waits whole, so both its Accounts wait: a later frame of the free leg's Account must not overtake that leg.
+        let pair = inputs
+            .get(start + 1)
+            .is_some_and(|next| first.is_sibling_leg(next));
+        let unit = start..start + 1 + usize::from(pair);
+        let accounts = inputs
+            .range(unit.clone())
+            .flat_map(accounts_of)
+            .collect::<Vec<_>>();
+        let held = deferred[unit.clone()].contains(&true)
+            || accounts.iter().any(|account| waiting.contains(account));
+        deferred[unit.clone()].fill(held);
+        if held || inputs.range(unit.clone()).any(is_answer) {
+            waiting.extend(accounts);
+        }
+        start = unit.end;
+    }
+}
+
 fn entity_height_barrier(
     inputs: &VecDeque<RuntimeEntityInput>,
     entity_heights: &BTreeMap<RuntimeEntityKey, u64>,
+    live: bool,
 ) -> Result<Vec<bool>, RuntimeMachineError> {
     let mut deferred = vec![false; inputs.len()];
     let mut lanes = BTreeMap::<RuntimeEntityKey, LaneBarrier>::new();
@@ -298,6 +350,9 @@ fn entity_height_barrier(
                 _ => {}
             },
         }
+    }
+    if live {
+        hold_work_behind_answers(inputs, &mut deferred);
     }
     // A pair waits whole when the barrier holds one of its legs.
     let mut leg = 0;

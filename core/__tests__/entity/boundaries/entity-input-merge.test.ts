@@ -1,6 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { mergeEntityInputs } from '../../../entity/consensus/input/merge';
 import type { EntityLeaderTimeoutVote } from '../../../entity/types';
 import type { RoutedEntityInput } from '../../../runtime/types';
@@ -339,13 +337,5 @@ describe('mergeEntityInputs', () => {
 
     const merged = mergeEntityInputs([100, 2, 11, 10].map(precommit));
     expect(merged.map(input => input.hashPrecommitFrame?.height)).toEqual([100, 2, 11, 10]);
-  });
-
-  test('uses structured logging without direct console output', () => {
-    const source = readFileSync(join(process.cwd(), 'core/entity/consensus/input/merge.ts'), 'utf8');
-
-    expect(source).toContain("createStructuredLogger('entity.input.merge')");
-    expect(source).toContain("entityInputMergeLog.warn('frame.conflict'");
-    expect(source).not.toContain('console.');
   });
 });

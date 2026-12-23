@@ -1,5 +1,5 @@
 import { selectLocalVaultPreset } from './svelte-wallet';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, flowStep, test, type Page } from './test';
 import { ZeroHash } from 'ethers';
 import type { RuntimeReplica } from '../../core/runtime/types';
 import { safeStringify } from '../../core/protocol/serialization';
@@ -48,6 +48,7 @@ test('Svelte dispute returns collateral to reserve and permanently removes dispu
   page.on('pageerror', error => errors.push(error.message));
   try {
     await page.clock.install();
+    await flowStep('Open the Svelte wallet and create a wallet.');
     await page.goto('/app');
     await page.getByRole('button', { name: 'Create or restore a personal wallet', exact: true }).click();
     await page.locator('#name').fill(`dispute-${crypto.randomUUID()}`);
@@ -58,6 +59,7 @@ test('Svelte dispute returns collateral to reserve and permanently removes dispu
     await page.locator('#unlock-duration').selectOption('forever');
     await page.getByRole('button', { name: 'Derive wallet', exact: true }).click();
     await page.getByRole('button', { name: 'Start', exact: true }).click();
+    await flowStep('Get gas and 100 USDC on the chain.');
     await page.getByTestId('tab-assets').click();
     expect(await page.evaluate(() => {
       const stored = JSON.parse(localStorage.getItem('xln-vaults') ?? '{}');
@@ -73,6 +75,7 @@ test('Svelte dispute returns collateral to reserve and permanently removes dispu
     }, WAIT).toBe(true);
     const before = await state(page);
     expect(BigInt(before.reserve)).toBeGreaterThanOrEqual(AMOUNT);
+    await flowStep('Move 100 USDC to the Account as collateral.');
     await page.getByTestId('asset-tab-move').click();
     await page.getByTestId('move-source-reserve').click();
     await page.getByTestId('move-target-account').click();
@@ -87,15 +90,18 @@ test('Svelte dispute returns collateral to reserve and permanently removes dispu
     const initialBlock = await provider.getBlockNumber();
     const fundedChain = await chainMoney(contract, funded.entityId, funded.hubId);
     expect(fundedChain.collateral).toBe(AMOUNT.toString());
+    await flowStep('Open the dispute lesson.');
     await page.getByTestId('wallet-tutorial').click();
     await page.getByTestId('tour-chapter').selectOption('dispute');
     await expect(page.getByTestId('configure-dispute-window')).toHaveAttribute('data-total-seconds', String(funded.challengeSeconds));
     await expect(page.getByTestId('configure-dispute-window')).toContainText('from the confirmed on-chain start');
+    await flowStep('Start the dispute.');
     await page.getByTestId('configure-dispute-prepare').click();
     await page.getByTestId('settle-sign-broadcast').click();
     await expect.poll(async () => (await state(page)).dispute?.observedOnChain, WAIT).toBe(true);
     await expect(page.getByTestId('home-in-dispute')).toHaveText('In dispute $100.00', WAIT);
     await expect(page.getByTestId('home-available')).toHaveText('Available to send $0.00');
+    await flowStep('Move the chain clock past the dispute period.');
     const started = await state(page);
     if (!started.dispute) throw new Error('SVELTE_DISPUTE_START_MISSING');
     await expect(page.getByTestId('configure-dispute-finalize')).toBeDisabled();
@@ -110,6 +116,7 @@ test('Svelte dispute returns collateral to reserve and permanently removes dispu
       const current = await state(page);
       return [current.dispute, current.status, current.reserve, current.collateral];
     }, WAIT).toEqual([null, 'disputed', before.reserve, '0']);
+    await flowStep('Check that the money is back in the reserve.');
     const finished = await state(page);
     const finalChain = await chainMoney(contract, finished.entityId, finished.hubId);
     const expectedFinalNonce = ((BigInt(started.dispute.initialNonce) >> 40n) + 1n) << 40n;
@@ -125,6 +132,7 @@ test('Svelte dispute returns collateral to reserve and permanently removes dispu
     await expect(page.locator('[data-testid="configure-dispute-prepare"], [data-testid="configure-dispute-finalize"]')).toHaveCount(0);
     expect(errors).toEqual([]);
     await info.attach('svelte-dispute-finality', { body: safeStringify({ before, funded, started, finished, fundedChain, finalChain }), contentType: 'application/json' });
+    await flowStep('Take the money out to an outside address.');
     const externalBefore = await externalUsdc(contract, funded.signerId, provider);
     await page.getByRole('button', { name: 'Assets', exact: true }).click();
     await page.getByTestId('asset-tab-move').click();

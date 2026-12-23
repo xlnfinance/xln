@@ -1,360 +1,71 @@
 import { describe, expect, test } from 'bun:test';
 import { createAccountConsensusContext } from '../../../entity/account/account-consensus-context';
 import { readEntityFrameEventMessages } from '../../../entity/frame-events';
-
-
 import { proposeAccountFrame } from '../../../account/consensus/index';
-
 import { computeAccountStateRoot, computeAccountStateRootCold } from '../../../account/commitment/state-root';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
-
-
-
-import {
-  deriveSignerAddressSync,
-  deriveSignerKeySync,
-  registerSignerKey,
-} from '../../../account/crypto';
-
-import { deriveAccountWatchSeed } from '../../../protocol/identity/account-watch-seed';
-
 import { applyAccountTx } from '../../../account/tx/apply';
-
-
 import { handleHtlcLock } from '../../../account/tx/handlers/htlc/lock';
-
-
 import { createSettlementWorkspaceHash } from '../../../account/tx/handlers/settlement/transition';
-
-
-
-
-
-
-
-
 import { LIMITS } from '../../../config/constants';
-
-import { initCrontab } from '../../../entity/scheduler';
-
-import { generateLazyEntityId } from '../../../entity/factory';
-
 import { isLeftEntity } from '../../../entity/id';
-
 import {
   applyEntityInput,
 } from '../../../entity/consensus/index';
 import { applyEntityFrameWithMaterializedTestInfraContext } from '../../helpers/entity-frame';
-
-
-
-
-
-
-
-import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
-import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
-
-
-
-
-
 import { applyCommittedCrossJurisdictionAccountTxFollowup } from '../../../entity/tx/handlers/account-cross-j-followups';
-
-
-
-
-
 import {
   handleDisputeFinalize,
 } from '../../../entity/tx/handlers/dispute/index';
-
-
 import { handleJRebroadcast } from '../../../entity/tx/handlers/j-batch/j-rebroadcast';
-
-
 import { buildSettlementHankoDraft, processCommittedSettlementTransitionFollowup } from '../../../entity/tx/handlers/payments/settle';
-
-
 import { applyJEventRange } from '../../helpers/j-history';
-
-import { applyFinalizedAccountJEventsOnView } from '../../../account/tx/handlers/j-events/finality';
-import {
-  accountTransitionView,
-  beginAccountTransition,
-  discardAccountTransition,
-  publishAccountTransition,
-} from '../../../account/state/candidate-overlay';
-
-
 import {
   canonicalDisputeFinalizationEvidenceHash,
-  canonicalJurisdictionEventsHash,
   getJEventJurisdictionRef,
 } from '../../../jurisdiction/machine/event-observation';
-
-
-
-
 import { createEmptyBatch, encodeJBatch } from '../../../jurisdiction/machine/batch';
-
-
-
 import { createEmptyEnv } from '../../../runtime';
-
-
-
-
-
-
-
-
 import { safeStringify } from '../../../protocol/serialization';
-
 import type { ProofBodyStruct } from '../../../protocol/dispute/proof-body';
 import { decodeInt512, encodeInt512 } from '../../../protocol/crypto/abi-money';
-
 import { projectAccountDoc } from '../../../node/storage/read/projections';
-
 import { createDefaultDelta } from '../../../account/state/delta';
-
 import { createEntityFrameCandidateState } from '../../../entity/state-clone';
-
 import {
   buildAccountProofBody,
   createDisputeProofHashWithNonce,
   hashProofBodyStruct,
 } from '../../../protocol/dispute/proof-builder';
-
-
-import { resolveHankoBoardDelays } from '../../../hanko/claims';
-
 import { attachAccountDraftHankosAsEntity } from '../../../qa/account/draft';
-
-
-
-
-
-
-
-
-
-import type { AccountReplica, AccountState, AccountTx } from '../../../types/account';
+import type { AccountState, AccountTx } from '../../../types/account';
+import type { RuntimeReplica } from '../../../runtime/types';
 import type { EntityReplica, EntityState } from '../../../entity/types';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 import type { DisputeFinalizationEvidence, JurisdictionEvent } from '../../../types/jurisdiction-events';
 import type { EntityTx } from '../../../types/entity-tx';
-
-
 import { ethers } from 'ethers';
 import {
   isProposedAccountFrame,
   proposeAccountFrameMessage,
 } from '../../../account/consensus/result';
+import { applyFinalizedAccountJEvents } from '../../helpers/jurisdiction/account-j-finality';
+import {
+  attachSigningReplica as attachAuditReplica,
+  hex20,
+  makeEmptyProofBody,
+  makeProposalAccount,
+  makeSealedEntityState as makeEntityState,
+  makeSingleSignerConfigFor,
+  prepareJEventInput,
+  registerLazySigner,
+} from './audit-fixture';
 
-const makeSingleSignerConfig = (): EntityState['config'] => ({
-  mode: 'proposer-based',
-  threshold: 1n,
-  validators: ['1'],
-  shares: { '1': 1n },
-  jurisdiction: {
-    name: 'AuditTestnet',
-    chainId: 31337,
-    depositoryAddress: `0x${'dd'.repeat(20)}`,
-    entityRegistryAddress: `0x${'ee'.repeat(20)}`,
-  },
-});
-
-const makeSingleSignerConfigFor = (signerId: string): EntityState['config'] => ({
-  mode: 'proposer-based',
-  threshold: 1n,
-  validators: [signerId],
-  shares: { [signerId]: 1n },
-  jurisdiction: {
-    name: 'AuditTestnet',
-    chainId: 31337,
-    depositoryAddress: `0x${'dd'.repeat(20)}`,
-    entityRegistryAddress: `0x${'ee'.repeat(20)}`,
-  },
-});
-
-const hex20 = (byte: string): string => `0x${byte.repeat(byte.length === 2 ? 20 : 40)}`;
-
-const HANKO_DELAYS = resolveHankoBoardDelays();
-
-/** Atomic J finality on a committed replica, the way an Account transition applies it. */
-const applyFinalizedAccountJEvents = (
-  account: AccountReplica,
-  counterpartyId: string,
-  events: readonly JurisdictionEvent[],
-  clauseEvaluatorAddress: string,
-): void => {
-  const overlay = beginAccountTransition(account);
-  try {
-    applyFinalizedAccountJEventsOnView(
-      accountTransitionView(overlay),
-      counterpartyId,
-      events,
-      clauseEvaluatorAddress,
-    );
-    publishAccountTransition(account, overlay, 'jFinality');
-  } catch (error) {
-    if (overlay.lifecycle.status === 'active') discardAccountTransition(overlay);
-    throw error;
-  }
-};
-
-const makeEmptyProofBody = () => ({
-  watchSeed: `0x${'f1'.repeat(32)}`,
-  leftResponseSeconds: 10,
-  rightResponseSeconds: 10,
-  offdeltas: [],
-  tokenIds: [],
-  transformers: [],
-});
-
-const makeProposalAccount = (mempool: AccountTx[], leftEntity: string, rightEntity: string): AccountReplica => {
-  return {
-    state: {
-      leftEntity,
-      rightEntity,
-      domain: { chainId: 31337, depositoryAddress: `0x${'dd'.repeat(20)}` },
-      watchSeed: deriveAccountWatchSeed({
-        runtimeSeed: 'audit-failfast-test-helper',
-        entityId: leftEntity,
-        counterpartyId: rightEntity,
-      }),
-      deltas: PersistentAccountStateMap.empty('deltas'),
-      locks: PersistentAccountStateMap.empty('locks'),
-      swapOffers: PersistentAccountStateMap.empty('swapOffers'),
-      pendingJClaims: PersistentAccountStateMap.empty('pendingJClaims'),
-      lastFinalizedJHeight: 0,
-      disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-      jNonce: 0,
-      requestedRebalance: PersistentAccountStateMap.empty('requestedRebalance'),
-      requestedRebalanceFeeState: PersistentAccountStateMap.empty('requestedRebalanceFeeState'),
-    },
-    status: 'active',
-    mempool: [...mempool],
-    currentFrame: {
-      height: 0,
-      timestamp: 0,
-      jHeight: 0,
-      accountTxs: [],
-      prevFrameHash: '',
-      accountStateRoot: `0x${'00'.repeat(32)}`,
-      deltas: [],
-      stateHash: '',
-      byLeft: true,
-    },
-    currentHeight: 0,
-    rollbackCount: 0,
-    proofHeader: { fromEntity: leftEntity, toEntity: rightEntity, nextProofNonce: 0 },
-    pendingWithdrawals: PersistentAccountStateMap.empty('pendingWithdrawals'),
-    shadow: {
-      rebalance: {
-        policy: PersistentAccountStateMap.empty('rebalanceShadowPolicy'),
-        submittedAtByToken: PersistentAccountStateMap.empty('rebalanceShadowSubmitted'),
-      },
-    },
-  };
-};
-
-const attachSigningReplica = (env: ReturnType<typeof createEmptyEnv>, entityId: string, signerId: string): void => {
-  const config = makeSingleSignerConfigFor(signerId);
-  const jurisdiction = config.jurisdiction!;
-  if (!env.state.jReplicas.has('__audit_test__')) {
-    env.state.jReplicas.set('__audit_test__', {
-      name: '__audit_test__',
-      chainId: jurisdiction.chainId,
-      rpcs: [],
-      contracts: { depository: jurisdiction.depositoryAddress, entityRegistry: jurisdiction.entityRegistryAddress },
-      contracts: {
-        depository: jurisdiction.depositoryAddress,
-        entityRegistry: jurisdiction.entityRegistryAddress,
-        account: hex20('98'),
-        clauseEvaluator: hex20('99'),
-      },
-      blockNumber: 0n,
-      stateRoot: null,
-      mempool: [],
-      blockDelayMs: 0,
-      lastBlockTimestamp: 0,
-      watcherConfirmationDepth: 0,
-      position: { x: 0, y: 0, z: 0 },
-    });
-  }
-  env.state.eReplicas.set(`${entityId}:${signerId}`, {
-    entityId,
-    signerId,
-    entityEncPubKey: '',
-    mempool: [],
-    isProposer: true,
-    state: {
-      ...makeEntityState(entityId),
-      config,
-    },
-  } satisfies EntityReplica);
-};
-
-const registerLazySigner = (seed: string, signerSlot: string): { signerId: string; entityId: string } => {
-  const signerId = deriveSignerAddressSync(seed, signerSlot);
-  const privateKey = deriveSignerKeySync(seed, signerSlot);
-  registerSignerKey(seed, signerId, privateKey);
-  return {
-    signerId,
-    entityId: generateLazyEntityId([signerId], 1n).toLowerCase(),
-  };
-};
-
-const prepareJEventInput = (
-  env: ReturnType<typeof createEmptyEnv>,
-  entityId: string,
-  signerId: string,
-  input: {
-    blockNumber: number;
-    blockHash: string;
-    transactionHash: string;
-    events: JurisdictionEvent[];
-    disputeFinalizationEvidence?: DisputeFinalizationEvidence[];
-    jurisdictionRef?: string;
-  },
-): { jurisdictionRef: string; eventsHash: string; disputeFinalizationEvidenceHash?: string } => {
-  const eventsHash = canonicalJurisdictionEventsHash(input.events);
-  const jurisdictionRef = input.jurisdictionRef ?? getJEventJurisdictionRef(undefined);
-  const disputeFinalizationEvidenceHash = input.disputeFinalizationEvidence?.length
-    ? canonicalDisputeFinalizationEvidenceHash(input.disputeFinalizationEvidence)
-    : undefined;
-  return {
-    jurisdictionRef,
-    eventsHash,
-    ...(disputeFinalizationEvidenceHash ? { disputeFinalizationEvidenceHash } : {}),
-  };
-};
-
-const makeEntityState = (entityId: string): EntityState => ({
-  entityId,
-  entityEncryptionPublicKey: `0x${'44'.repeat(32)}`,
-  height: 0,
-  timestamp: 1_000,
-  nonces: new Map(),
-  proposals: new Map(),
-  config: makeSingleSignerConfig(),
-  reserves: new Map(),
-  accounts: PersistentEntityAccountMap.empty(entityId, computeEntityAccountValueHash),
-  deferredAccountProposals: new Map(),
-  lastFinalizedJHeight: 0,
-  profile: {
-    name: 'Audit Entity',
-    isHub: false,
-    avatar: '',
-    bio: '',
-    website: '',
-  },
-  paybook: { entries: new Map(), feesEarned: 0n },
-  swapTradingPairs: [],
-  crontabState: initCrontab(),
-});
+const attachSigningReplica = (env: RuntimeReplica, entityId: string, signerId: string): void =>
+  attachAuditReplica(env, entityId, signerId, {
+    state: makeEntityState(entityId),
+    jReplica: { watcherConfirmationDepth: 0 },
+  });
 
 const makeDisputeFinalizedFixture = (seed: string, finalProofbody: ProofBodyStruct) => {
   const entityId = `0x${'12'.repeat(32)}`;

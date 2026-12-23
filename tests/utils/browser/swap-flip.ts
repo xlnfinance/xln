@@ -1,3 +1,4 @@
+import { flowStep } from '../flow/recorder.mts';
 import { expect, type Page, type TestInfo } from '../../global-setup.mts';
 import { parseUnits } from 'ethers';
 import { safeStringify } from '../../../core/protocol/serialization';
@@ -6,10 +7,12 @@ import { fundManualSwapAccount } from './swap-account-evidence';
 
 /** Flipping an explicit book quote swaps amounts and units; it must never admit an order or grant credit. */
 export async function verifySwapFlip(page: Page, info: TestInfo, side: 'ask' | 'bid'): Promise<void> {
+  await flowStep('Get test money.');
   const { hubId, before } = await fundManualSwapAccount(page, true);
   const ordersBefore = await readOrders(page, hubId);
   expect(before.offers).toBe(0);
   expect(ordersBefore.items).toHaveLength(0);
+  await flowStep('Take the best price from the book.');
   await page.getByTestId('home-swap').click();
   const book = page.getByTestId('orderbook').locator('visible=true').first();
   await expect(book).toHaveAttribute('data-status', 'live');
@@ -27,6 +30,7 @@ export async function verifySwapFlip(page: Page, info: TestInfo, side: 'ask' | '
   const quoted = { give: await give.inputValue(), want: await want.inputValue() };
   expect(parseUnits(quoted.give, sourceDecimals)).toBeGreaterThan(0n);
   expect(parseUnits(quoted.want, targetDecimals)).toBeGreaterThan(0n);
+  await flowStep('Reverse the swap: the amounts change places.');
   await page.getByTestId('swap-flip').click();
   await expect(givePicker).toContainText(targetSymbol);
   await expect(wantPicker).toContainText(sourceSymbol);
@@ -37,6 +41,7 @@ export async function verifySwapFlip(page: Page, info: TestInfo, side: 'ask' | '
   expect(parseUnits(flipped.want, sourceDecimals)).toBe(parseUnits(quoted.give, sourceDecimals));
   if (side === 'ask') expect(parseUnits(flipped.give, 18) * 100n).toBeLessThan(parseUnits(quoted.give, 18));
   else expect(parseUnits(flipped.give, 18)).toBeGreaterThan(parseUnits(quoted.give, 18) * 100n);
+  await flowStep('Reverse it again: the first amounts return.');
   // A second click is the exact inverse, including all decimal digits. No submission occurs.
   await page.getByTestId('swap-flip').click();
   await expect(givePicker).toContainText(sourceSymbol);

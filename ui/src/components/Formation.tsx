@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getEmbeddedEnv } from '../runtime/adapter';
 import { useApp } from '../runtime/store';
@@ -66,6 +66,12 @@ function BoardForm({
   const [error, setError] = useState('');
   const [result, setResult] = useState<Awaited<ReturnType<typeof formEntity>> | null>(null);
 
+  // The long form gives way to a short card, which would otherwise sit above the visible part of the page.
+  const resultCard = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    resultCard.current?.scrollIntoView({ block: 'center' });
+  }, [result]);
+
   const totalWeight = totalWeightOf(directors);
   const majorityWeight = totalWeight > 0n ? totalWeight / 2n + 1n : 1n;
 
@@ -127,7 +133,7 @@ function BoardForm({
 
   if (result)
     return (
-      <div className="formation-result" role="status" data-testid="formation-result" data-entity-id={result.entityId}>
+      <div ref={resultCard} className="formation-result" role="status" data-testid="formation-result" data-entity-id={result.entityId}>
         <strong>Entity created · {name.trim()}</strong>
         <CopyId value={result.entityId} label="Created entity id" />
         {result.transactionHash && <CopyId value={result.transactionHash} label="Registration transaction" />}

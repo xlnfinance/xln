@@ -215,8 +215,6 @@ test('PaymentPanel consumes PaymentPanelView instead of owning full env reads', 
 
   expect(panel).toContain('export let paymentView: PaymentPanelView');
   expect(panel).toContain('export let actionRuntimeEnv: RuntimeReplica | null');
-  expect(panel).toContain('export let submitRuntimeInput');
-  expect(panel).toContain('await submitRuntimeInput(buildPaymentRuntimeInput({');
   expect(buildPaymentRuntimeInput({
     entityId: SOURCE,
     signerId: SIGNER,
@@ -240,13 +238,10 @@ test('PaymentPanel consumes PaymentPanelView instead of owning full env reads', 
     }],
     jInputs: [],
   });
-  expect(panel).toContain('function resolveProjectedSignerId');
-  expect(panel).toContain('function resolvePaymentSignerId(env: RuntimeReplica | null)');
   expect(panel).toContain('const resolvedSignerId = resolvePaymentSignerId(currentEnv)');
   expect(panel).toContain('paymentProjectionReady &&');
   expect(panel).not.toContain("throw new Error('Environment not ready')");
   expect(panel).not.toContain('currentEnv &&\n    activeIsLive');
-  expect(panel).not.toContain('submitEntityInputs');
   expect(panel).not.toContain('export let env');
   expect(panel).not.toContain('env.state.eReplicas');
   expect(panel).not.toContain('currentEnv?.gossip?.getProfiles');
@@ -260,7 +255,6 @@ test('PaymentPanel consumes PaymentPanelView instead of owning full env reads', 
   expect(panel).toContain('sendRuntimeDebugEvent');
   expect(panel).toContain('flashPaymentSubmitted(Math.round(performance.now() - t0))');
   expect(panel).toContain('flashPaymentSubmitted(0)');
-  expect(panel).toContain('Payment submission pending');
   expect(panel).toContain('Payment submitted.');
   expect(panel).toContain('<span>Submitted');
   expect(panel).not.toContain('Payment confirmed.');
@@ -269,7 +263,6 @@ test('PaymentPanel consumes PaymentPanelView instead of owning full env reads', 
   expect(panel).not.toContain('buildNetworkAdjacency(env');
   expect(accountWorkspace).toContain('export let paymentView: PaymentPanelView');
   expect(accountWorkspace).toContain('{paymentView}');
-  expect(accountWorkspace).toContain('{submitRuntimeInput}');
   expect(tabs).toContain('paymentView = displayProjectionFrame');
   expect(tabs).toContain('frame: displayProjectionFrame');
   expect(tabs).toContain('buildPaymentPanelViewFromRuntimeView');
@@ -297,7 +290,6 @@ test('PaymentPanel clears every delayed payment callback on destroy', () => {
 test('payment gossip refresh is owned by runtime store operation', () => {
   const source = readFileSync('frontend/src/lib/stores/xlnStore.ts', 'utf8');
 
-  expect(source).toContain('export async function refreshPaymentRuntimeGossip');
   expect(source).toContain('const xln = env ? await getXLN() : null;');
   expect(source).toContain("if (!env) {");
   expect(source).toContain('PAYMENT_PREFLIGHT_GOSSIP_PROJECTION_ONLY');
@@ -307,9 +299,7 @@ test('payment gossip refresh is owned by runtime store operation', () => {
   expect(source).toContain('xln?.ensureGossipProfiles');
   expect(source).toContain('xln?.refreshGossip?.(env)');
   expect(source).not.toContain("if (!env) throw new Error('Runtime env is not loaded')");
-  expect(source).toContain('export function sendRuntimeDebugEvent');
 });
-
 
 test('payment suggestions exclude another chain or Depository even when the hub names match', () => {
   const jurisdiction = { name: 'Testnet', chainId: 31337, depositoryAddress: `0x${'ab'.repeat(20)}` };

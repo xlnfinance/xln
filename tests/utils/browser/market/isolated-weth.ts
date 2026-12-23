@@ -1,3 +1,4 @@
+import { flowStep } from '../../flow/recorder.mts';
 import { expect, type Page } from '@playwright/test';
 import { formatUnits, parseUnits } from 'ethers';
 import type { RuntimeReplica, XLNModule } from '../../../../core/node/api/public/runtime-module';
@@ -41,6 +42,7 @@ export async function fundIsolatedWeth(
   wholeWeth: bigint,
   buyers: { page: Page; entityId: string }[] = [],
 ): Promise<void> {
+  await flowStep('Get test WETH and make the hub able to pay it out.');
   const sellerAmount = parseUnits(wholeWeth.toString(), WETH_DECIMALS);
   // Includes repeated cross-network payouts to the same buyer, below the hub withdrawal threshold.
   const payout = parseUnits('0.1', WETH_DECIMALS);

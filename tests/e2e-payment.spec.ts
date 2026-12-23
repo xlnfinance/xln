@@ -12,6 +12,7 @@
  * discover recipient, find a route, pay, and observe the balance delta on screen.
  */
 
+import { flowStep } from './utils/flow/recorder.mts';
 import type { Page } from '@playwright/test';
 import type { RuntimeReplica } from '../core/runtime/types';
 import { createWalletIdentity, LOCAL_PASSWORD } from '../ui/tests/wallet-ui';
@@ -37,6 +38,7 @@ type CurrentWalletWindow = Window & {
 };
 
 async function reloadWallet(page: Page, identity: { entityId: string; runtimeId: string }): Promise<void> {
+  await flowStep('Reload and unlock the wallet.');
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.getByRole('button', { name: 'Continue', exact: true }).click();
   await page.getByLabel('Password', { exact: true }).fill(LOCAL_PASSWORD);
@@ -95,6 +97,7 @@ test.describe('E2E HTLC Payment Flow', () => {
     process.stdout.write(`  Connected hub: ${connectedHubId}\n`);
     process.stdout.write('  Account opened and synced.\n');
 
+    await flowStep('Get 100 test USDC.');
     // ── Step 3: Get Test Funds ──
     process.stdout.write('Step 3: Requesting test funds...\n');
     const faucetBtn = page.getByTestId('home-faucet');
@@ -133,6 +136,7 @@ test.describe('E2E HTLC Payment Flow', () => {
       await expect(quote).toHaveAttribute('data-fee-amount', '0');
     });
 
+    await flowStep('Pay 25 USDC.');
     // Send payment and assert durable HTLC finalize on the sender side.
     const paymentCursor = await getPersistedReceiptCursor(page);
     const finalizedEvent = await timedStep('payment.send_to_finalize', async () => {
@@ -187,6 +191,7 @@ test.describe('E2E HTLC Payment Flow', () => {
       Number(finalizedEvent.data?.finalizedInMs || 0),
       'sender finalized event should include finalizedInMs',
     ).toBeGreaterThan(0);
+    await flowStep('Read the receipt.');
     // The terminal event raises a short notice; the receipt opens on demand.
     const paymentNotice = page.getByTestId('payment-notification');
     await expect(paymentNotice).toContainText('Paid', { timeout: 10_000 });
@@ -200,6 +205,7 @@ test.describe('E2E HTLC Payment Flow', () => {
     await page.screenshot({ path: 'test-results/e2e-payment-terminal.png', fullPage: true });
     await terminalSpotlight.getByRole('button', { name: 'Done' }).click();
     let outboundAfterPayment = outboundBeforePayment;
+    await flowStep('Check the balance after the payment.');
     await timedStep('payment.send_to_ui_delta', async () => {
       await expect
         .poll(

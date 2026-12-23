@@ -95,7 +95,8 @@ export function takeoverTargets(entityId: string, signerId: string, names: Map<s
 	const out = new Map<string, TakeoverTarget>();
 	for (const replica of env.state.eReplicas?.values?.() ?? []) {
 		const candidate = normalize(replica.state?.entityId);
-		if (!candidate || candidate === self || normalize(replica.signerId) !== signer) continue;
+		// Only a registered organization has shares, so only its board can change by a vote of shareholders.
+		if (!candidate || !isNumbered(candidate) || candidate === self || normalize(replica.signerId) !== signer) continue;
 		if (!replica.state?.config?.validators?.some(validator => normalize(validator) === signer)) continue;
 		if (!provider || normalize(replica.state?.config?.jurisdiction?.entityRegistryAddress) !== provider) continue;
 		out.set(candidate, { entityId: candidate, name: names.get(candidate) || candidate });

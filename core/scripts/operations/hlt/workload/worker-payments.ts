@@ -30,7 +30,6 @@ import {
   decodeLoadPaymentReport,
   type PaymentSettlementSample,
 } from '../boundary/worker-payment-boundary';
-import { publishHltDashboardPerfFromWorkDir, publishHltDashboardReport } from '../../../../qa/hlt/hlt-dashboard';
 import {
   HLT_FAUCET_AMOUNT,
   provisionParallelLoadLaneAccounts,
@@ -1176,8 +1175,6 @@ export const runPaymentProductionLoad = async (args: WorkerArgs): Promise<void> 
         productionEquivalent: isProductionEquivalentHltEnvironment(report.environment),
         deliveredTps: report.deliveredTps,
       });
-      publishHltDashboardReport('payment', report);
-      publishHltDashboardPerfFromWorkDir(args.workDir);
     }
     if (report) console.log(safeStringify(report));
     if (authoritativeCardinality && report) {

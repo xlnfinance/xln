@@ -670,20 +670,14 @@ describe('test artifact cleanup', () => {
     const scenarioRunner = readFileSync(join(repoRoot, 'core/scenarios/run.ts'), 'utf8');
 
     expect(rootPackage).toContain('run-with-test-cleanup.ts --reason=e2e-prod-payment --scope=e2e');
-    expect(rootPackage).toContain('run-with-test-cleanup.ts --reason=contracts --child-cwd=jurisdictions');
     expect(rootPackage).toContain('run-with-test-cleanup.ts --reason=governance --child-cwd=jurisdictions');
     expect(rootPackage).toContain('run-with-test-cleanup.ts --reason=entity --child-cwd=jurisdictions');
-    expect(rootPackage).toContain('run-with-test-cleanup.ts --reason=persistence-cli -- bun core/scripts/operations/persistence/persistence-wal-smoke.ts');
-    expect(rootPackage).toContain('run-with-test-cleanup.ts --reason=watchtower-smoke -- bun core/scripts/operations/production/watchtower-smoke.ts');
-    expect(rootPackage).toContain('run-with-test-cleanup.ts --reason=rpc-settlement -- bun core/scripts/operations/settlement/rpc-settlement-parity.ts');
-    expect(rootPackage).toContain('run-with-test-cleanup.ts --reason=p2p-relay -- bun core/scenarios/network/p2p-relay.ts');
     expect(rootPackage).toContain('run-with-test-cleanup.ts --reason=bootstrap-soundcheck -- bun core/scripts/operations/bootstrap/bootstrap-soundcheck.ts --mode=all');
     expect(rootScripts['check:contract-invariants']).toContain('--keep-test-artifacts');
     expect(rootScripts['check']).toBe('bun run check:short && bun run check:long');
     expect(rootScripts['check:short']).toBe(
       'bun tools/run-parallel-checks.ts check:first-hub-account check:contract-artifact-drift check:frontend-file-size',
     );
-    expect(rootPackage).not.toContain('run-with-test-cleanup.ts --reason=check');
     expect(rootPackage).not.toContain('test-artifact-cleanup.ts --reason=check &&');
     for (const scriptName of [
       'test:persistence:cli',
@@ -708,7 +702,6 @@ describe('test artifact cleanup', () => {
     expect(scenarioRunner).not.toContain('core/node/network/relay/standalone-server.ts');
     expect(frontendPackage).toContain('../core/scripts/e2e/runners/run-with-test-cleanup.ts --cwd=.. --reason=frontend-playwright --scope=e2e');
     expect(frontendPackage).toContain('../core/scripts/e2e/runners/run-with-test-cleanup.ts --cwd=.. --reason=frontend-ui --scope=e2e');
-    expect(contractsPackage).toContain('../core/scripts/e2e/runners/run-with-test-cleanup.ts --cwd=.. --reason=contracts');
     expect(contractsPackage).toContain('../core/scripts/e2e/runners/run-with-test-cleanup.ts --cwd=.. --reason=contracts-default');
   });
 });

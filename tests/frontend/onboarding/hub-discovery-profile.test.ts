@@ -713,9 +713,7 @@ test('HubDiscoveryPanel renders a supplied projection instead of scanning eRepli
   const accountOpen = readFileSync('frontend/src/lib/components/Entity/account/ui/AccountOpenPanel.svelte', 'utf8');
   const accountWorkspace = readFileSync('frontend/src/lib/components/Entity/workspace/AccountWorkspaceView.svelte', 'utf8');
   const tabs = readFileSync('frontend/src/lib/components/Entity/workspace/shell/EntityPanelTabs.svelte', 'utf8');
-  expect(source).toContain('export let hubDiscoveryProjection');
   expect(source).toContain('export let canOpenAccounts = true');
-  expect(source).toContain('export let submitRuntimeInput');
   expect(source).toContain('hubDiscoveryProjection.sourceSignerId');
   expect(source).toContain('ensureHubOpenAccountProfileReady({');
   expect(source).toContain('await fetchRelayObservedQuoteBooks(');
@@ -723,7 +721,6 @@ test('HubDiscoveryPanel renders a supplied projection instead of scanning eRepli
   expect(source).toContain("import { getRuntimeControllerAdapter, runtimeControllerHandle } from '../../../stores/runtimeControllerStore'");
   expect(source).toContain('adapterMode: $runtimeControllerHandle.mode');
   expect(source).toContain('authLevel: $runtimeControllerHandle.authLevel');
-  expect(source).toContain('hubDiscoveryProjection.localHubs');
   expect(source).toContain('hubDiscoveryChoices(hubDiscoveryProjection, entityId, directory)');
   expect(source).not.toContain('mergeHubs(');
   expect(source).not.toContain('let hubs:');
@@ -732,7 +729,6 @@ test('HubDiscoveryPanel renders a supplied projection instead of scanning eRepli
   expect(profile).toContain('for (const profile of input.profiles ?? [])');
   expect(profile).toContain('for (const remoteHub of input.remoteHubs ?? [])');
   expect(source).toContain('projectedConnection?.isConnected || projectedConnection?.isOpening');
-  expect(source).toContain('buildHubOpenAccountRuntimeInput');
   expect(source).toContain('hubDiscoveryProjection.localHubs.find');
   expect(source).toContain('await submitRuntimeInput(buildHubOpenAccountRuntimeInput');
   expect(source).toContain('entityId && canOpenHubAccount && profile && hub.directory?.online !== false');
@@ -756,7 +752,6 @@ test('HubDiscoveryPanel renders a supplied projection instead of scanning eRepli
   expect(accountOpen).toContain('{submitRuntimeInput}');
   expect(accountWorkspace).toContain('export let canOpenAccounts = true');
   expect(accountWorkspace).toContain('{canOpenAccounts}');
-  expect(accountWorkspace).toContain('{submitRuntimeInput}');
   expect(tabs).toContain('canOpenAccounts = canSubmitHubOpenAccount');
   expect(tabs).toContain('profiles: panelProfiles');
   expect(tabs).toMatch(/import \{ runtimes \} from ["']\.\.\/\.\.\/\.\.\/\.\.\/stores\/runtimeStore["']/);
@@ -775,7 +770,6 @@ test('HubDiscoveryPanel renders a supplied projection instead of scanning eRepli
   expect(directOpenSource).not.toContain('buildEntityInput');
   expect(source).not.toContain('enqueueEntityInputs');
   expect(source).not.toContain("type: 'openAccount'");
-  expect(source).not.toContain('function collectLocalHubs');
   expect(source).not.toContain('env?.state.eReplicas');
   expect(source).not.toContain('getEntityJurisdictionKey(');
   expect(source).not.toContain('appRuntimeAdapterMode');

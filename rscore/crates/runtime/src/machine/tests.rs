@@ -613,6 +613,7 @@ fn runtime_tx_only_selection_retains_its_context() -> Result<(), RuntimeMachineE
         RuntimeLimits::hlt(),
         &entity_heights(0),
         selected_context.clone(),
+        true,
     )?
     .ok_or(RuntimeMachineError::InputCountOverflow)?;
     assert_eq!(selected.runtime_txs.len(), 1);
@@ -662,6 +663,7 @@ fn runtime_selection_preserves_exact_entity_input_fifo_order() -> Result<(), Run
         RuntimeLimits::hlt(),
         &entity_heights(0),
         context,
+        true,
     )?
     .ok_or(RuntimeMachineError::InputCountOverflow)?;
     assert_eq!(
@@ -699,6 +701,7 @@ fn one_runtime_frame_makes_at_most_one_entity_height_durable() -> Result<(), Run
         RuntimeLimits::hlt(),
         &entity_heights(4),
         selected_context.clone(),
+        true,
     )?
     .ok_or(RuntimeMachineError::InputCountOverflow)?;
     assert_eq!(selected.entity_inputs.len(), 1);
@@ -713,6 +716,7 @@ fn one_runtime_frame_makes_at_most_one_entity_height_durable() -> Result<(), Run
         RuntimeLimits::hlt(),
         &entity_heights(5),
         next_context,
+        true,
     )?
     .ok_or(RuntimeMachineError::InputCountOverflow)?;
     assert_eq!(next.entity_inputs.len(), 2);
@@ -742,6 +746,7 @@ fn one_entity_height_still_merges_every_arrival_group() -> Result<(), RuntimeMac
         RuntimeLimits::hlt(),
         &entity_heights(4),
         selected_context,
+        true,
     )?
     .ok_or(RuntimeMachineError::InputCountOverflow)?;
     assert_eq!(selected.entity_inputs.len(), 3);

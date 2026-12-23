@@ -12,7 +12,7 @@
  * Actions use real UI controls; recovery also reads committed evidence through the wallet adapter.
  */
 import { readFile } from 'node:fs/promises';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, flowStep, test, type Page } from './test';
 import type { RuntimeAdapterViewFrame } from '../../core/node/api/public/runtime-module';
 import type { RuntimeAdapter, RuntimeAdapterFrameReceiptResponse } from '../../core/node/api/runtime-adapter/types';
 import type { RuntimeAdapterFrameSummary } from '../../core/node/api/runtime-adapter/resolve';
@@ -62,11 +62,13 @@ async function readPaymentStarts(page: Page, entityId: string, fromHeight = 1) {
 
 test.describe('wallet UI payment', () => {
   test('the VPN demo returns an inert sample and keeps the draft intact', { tag: '@functional' }, async ({ page }) => {
+    await flowStep('Open the test wallet and the Pay screen.');
     await page.goto('/');
     await page.getByTestId('gate-learn').click();
     await page.getByTestId('home-pay').click({ timeout: 30_000 });
     await page.getByTestId('pay-amount').fill('7');
     await page.getByTestId('pay-to').click();
+    await flowStep('Try the VPN demo and download its sample.');
     await page.getByTestId('pay-service-vpn').click();
     await expect(page.getByTestId('demo-vpn-download')).toHaveCount(0);
     await page.getByTestId('demo-vpn-confirm').click();
@@ -76,6 +78,7 @@ test.describe('wallet UI payment', () => {
     const [file] = await Promise.all([page.waitForEvent('download'), page.getByTestId('demo-vpn-download').click()]);
     expect(file.suggestedFilename()).toBe('xln-vpn-demo.txt');
     expect(await readFile(await file.path(), 'utf8')).toBe(await preview.textContent());
+    await flowStep('Return to the unfinished payment.');
     await page.getByTestId('sheet-close').click();
     await expect(page.getByTestId('pay-amount')).toHaveValue('7');
     await expect(page.getByTestId('pay-submit')).toBeDisabled();
@@ -86,10 +89,12 @@ test.describe('wallet UI payment', () => {
     test.setTimeout(90_000);
     const wallet = await enterStack(page);
     const faucet = page.getByTestId('home-faucet');
+    await flowStep('Get 100 test USDC.');
     await expect(faucet).toBeEnabled({ timeout: CONSENSUS_TIMEOUT });
     await faucet.click();
     await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received', { timeout: 20_000 });
     const before = await readUsdcAccount(page, wallet.entityId);
+    await flowStep('Enter wrong amounts: Pay stays disabled.');
     await page.getByTestId('home-pay').click();
     await page.getByTestId('pay-to').fill('H2');
     const submit = page.getByTestId('pay-submit');
@@ -97,12 +102,14 @@ test.describe('wallet UI payment', () => {
       await page.getByTestId('pay-amount').fill(amount);
       await expect(submit, `invalid or unfunded payment ${amount}`).toBeDisabled();
     }
+    await flowStep('Enter an unknown recipient: Pay stays disabled.');
     await page.getByTestId('pay-amount').fill(PAYMENT_AMOUNT);
     await page.getByTestId('pay-to').fill('unknown-recipient');
     await expect(page.getByTestId('pay-handle-unresolved')).toHaveText('No wallet found for “unknown-recipient”. Ask for their payment link or ID.');
     await expect(submit).toBeDisabled();
     expect(await readUsdcAccount(page, wallet.entityId)).toEqual(before);
     await expect(page.getByTestId('payment-receipt')).toHaveCount(0);
+    await flowStep('Enter a valid recipient, then clear it.');
     await page.getByTestId('pay-to').fill('H2');
     await expect(submit).toBeEnabled({ timeout: CONSENSUS_TIMEOUT });
     // Clearing a valid recipient must revoke its previously usable quote.
@@ -134,6 +141,7 @@ test.describe('wallet UI payment', () => {
       const wallet = await enterStack(page);
       console.log('PAYMENT_HOME_MS', Date.now() - startedAt);
       const faucet = page.getByTestId('home-faucet');
+      await flowStep('Get 100 test USDC.');
       await expect(faucet).toBeEnabled({ timeout: CONSENSUS_TIMEOUT });
       await faucet.click();
       await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received', { timeout: 20_000 });
@@ -145,6 +153,7 @@ test.describe('wallet UI payment', () => {
       await expect.poll(() => readUsdcNet(page), { timeout: CONSENSUS_TIMEOUT }).toBe(100);
       await page.screenshot({ path: 'tests/test-results/ui-home.png', fullPage: true });
 
+      await flowStep('Choose the recipient and the amount.');
       await page.getByTestId('home-pay').click();
       await page.getByTestId('pay-to').fill('H2');
       const submit = page.getByTestId('pay-submit');
@@ -156,6 +165,7 @@ test.describe('wallet UI payment', () => {
       await expect(best).toHaveAttribute('aria-pressed', 'true');
       await expect(best.getByTestId('pay-hub-capacity').first()).toContainText('USDC');
       await expect(page.getByTestId('pay-sample-time')).toContainText('before holds');
+      await flowStep('Compare the route choices.');
       await expect(page.getByRole('radio', { name: /Instant/ })).toBeChecked();
       await best.click();
       await page.getByRole('button', { name: 'Use automatic' }).click();
@@ -192,10 +202,12 @@ test.describe('wallet UI payment', () => {
       await expect(quote.getByText('You pay').locator('..')).toContainText(debit);
       await expect(submit).toHaveText(`Pay ${debit}`);
       const fromHeight = (await readWalletCheckpoint(page)).frame.height;
+      await flowStep('Pay with a double click: one payment leaves.');
       expect(await readPaymentStarts(page, wallet.entityId)).toHaveLength(0);
       // A rapid second click must not create a second payment.
       await submit.dblclick();
 
+      await flowStep('Read the receipt.');
       await openCommittedReceipt(page);
 
       const receipt = page.getByTestId('payment-receipt');
@@ -212,6 +224,7 @@ test.describe('wallet UI payment', () => {
       expect(BigInt(committed.senderAmount)).toBeLessThanOrEqual(senderAmount);
       const expectedOwned = (100_000_000n - BigInt(committed.senderAmount)).toString();
       await page.screenshot({ path: 'tests/test-results/ui-receipt.png', fullPage: true });
+      await flowStep('Check the balance after the payment.');
       await receipt.getByTestId('receipt-done').click();
       await expect(receipt).toHaveCount(0);
 
@@ -229,6 +242,7 @@ test.describe('wallet UI payment', () => {
       const checkpoint = await readWalletCheckpoint(page);
       expect(checkpoint.accounts.every(account => !account.pending && account.mempool === 0)).toBe(true);
 
+      await flowStep('Find the payment in Activity.');
       // In-app navigation: a full page load would drop the embedded runtime.
       await page.getByRole('link', { name: 'Activity' }).first().click();
       await expect(page).toHaveURL(/\/activity$/);
@@ -242,6 +256,7 @@ test.describe('wallet UI payment', () => {
         contentType: 'application/json',
       });
       console.log('PAYMENT_RELOAD_MS', Date.now() - startedAt);
+      await flowStep('Reload the page.');
       await page.reload({ waitUntil: 'domcontentloaded' });
       await reopenStack(page, wallet);
       console.log('PAYMENT_RESTORED_MS', Date.now() - startedAt);
@@ -253,6 +268,7 @@ test.describe('wallet UI payment', () => {
         const frame = await adapter.read<RuntimeAdapterFrameSummary>(`frame/${height}`);
         return { height: frame.height, frameHash: frame.frameHash, postStateHash: frame.postStateHash };
       }, checkpoint.frame.height);
+      await flowStep('Check that the money and the history are the same.');
       expect(retainedFrame).toEqual(checkpoint.frame);
       // Current roots and exact balances must survive recovery, as well as the
       // immutable pre-reload Runtime frame; replaying old Accounts proves less.
@@ -280,6 +296,7 @@ test('a stranger pays from the shared link and the payee screen says Paid', { ta
   try {
     const payee = await other.newPage();
     const { entityId } = await enterStack(payee);
+    await flowStep('The payee asks for 7 USDC and gets a link and a QR code.');
     await payee.getByTestId('home-receive').click();
     const openQr = await payee.getByRole('img', { name: 'Invoice QR', exact: true }).screenshot();
     await payee.getByTestId('receive-amount').fill('1.0000001');
@@ -290,6 +307,7 @@ test('a stranger pays from the shared link and the payee screen says Paid', { ta
     await expect(payee.getByRole('img', { name: 'Invoice QR', exact: true })).toBeInViewport({ ratio: 1 });
     await expect(payee.getByTestId('receive-amount')).toBeInViewport({ ratio: 1 });
     const link = (await payee.getByTestId('receive-copy-link').getAttribute('data-href'))!;
+    await flowStep('A stranger opens the link and creates a wallet.');
     // The payer has never met the payee: the link alone, opened before any wallet exists, must be enough.
     // On a slow device Pay mounts before the first view frame names the payer's network. Every alert it
     // ever renders is recorded: a refusal that the next frame withdraws is still a false statement.
@@ -310,9 +328,11 @@ test('a stranger pays from the shared link and the payee screen says Paid', { ta
     await expect(page.getByTestId('pay-amount')).toHaveValue('7');
     await cpu.send('Emulation.setCPUThrottlingRate', { rate: 1 });
     expect(await page.evaluate(() => (window as Window & { __payAlerts?: string[] }).__payAlerts)).toEqual([]);
+    await flowStep('The stranger gets 100 test USDC.');
     await page.getByTestId('nav-home').locator('visible=true').first().click();
     await page.getByTestId('home-faucet').click();
     await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received', { timeout: 20_000 });
+    await flowStep('The stranger scans the QR code over an unfinished payment.');
     await page.getByTestId('home-pay').click();
     await page.getByTestId('pay-to').fill('H2');
     await page.getByTestId('pay-amount').fill('32');
@@ -325,8 +345,10 @@ test('a stranger pays from the shared link and the payee screen says Paid', { ta
     await expect(page.getByTestId('pay-submit')).toBeDisabled();
     await page.evaluate(hash => { window.location.hash = hash; }, new URL(link).hash);
     await expect(page.getByTestId('pay-submit')).toBeEnabled({ timeout: CONSENSUS_TIMEOUT });
+    await flowStep('The stranger pays: the payee sees Paid.');
     await page.getByTestId('pay-submit').click();
     await expect(payee.getByTestId('receive-paid')).toContainText('Paid 7.00 USDC', { timeout: 20_000 });
+    await flowStep('The payee opens the receipt.');
     await payee.getByTestId('receive-receipt').click();
     await expect(payee.getByTestId('receipt-kicker')).toHaveText('Received');
   } finally { await other.close(); }
@@ -335,6 +357,7 @@ test('a stranger pays from the shared link and the payee screen says Paid', { ta
 test('payment receipts and recovery dialogs keep keyboard focus inside and restore it on close', { tag: '@functional' }, async ({ page }) => {
   test.setTimeout(90_000);
   await enterStack(page);
+  await flowStep('Open the recovery phrase dialog with the keyboard.');
   await page.getByTestId('nav-settings').first().click();
   const reveal = page.getByRole('button', { name: 'Reveal recovery phrase', exact: true });
   await reveal.focus();
@@ -358,6 +381,7 @@ test('payment receipts and recovery dialogs keep keyboard focus inside and resto
   await page.getByTestId('nav-home').first().focus();
   await expect(page.getByTestId('nav-home').first()).not.toBeFocused();
   expect(await recovery.evaluate(node => node.matches(':modal'))).toBe(true);
+  await flowStep('Close it with Escape and with a click outside.');
   await page.keyboard.press('Escape');
   await expect(recovery).toHaveCount(0);
   await expect(reveal).toBeFocused();
@@ -367,11 +391,13 @@ test('payment receipts and recovery dialogs keep keyboard focus inside and resto
   await expect(recovery).toHaveCount(0);
   await expect(reveal).toBeFocused();
 
+  await flowStep('Get 100 test USDC.');
   await page.getByTestId('nav-home').first().click();
   const dialogFaucet = page.getByTestId('home-faucet');
   await expect(dialogFaucet).toBeEnabled({ timeout: CONSENSUS_TIMEOUT });
   await dialogFaucet.click();
   await expect(page.getByTestId('test-money-status')).toContainText('100 USDC received', { timeout: 20_000 });
+  await flowStep('Pay 25 USDC to hub H2.');
   await page.getByTestId('home-pay').click();
   await page.getByTestId('pay-to').fill('H2');
   await page.getByTestId('pay-amount').fill('25');
@@ -381,8 +407,10 @@ test('payment receipts and recovery dialogs keep keyboard focus inside and resto
   const payment = page.getByTestId('payment-receipt');
   await expect(payment.getByTestId('receipt-kicker')).toHaveText('Paid', { timeout: 15_000 });
   expect(await payment.evaluate(node => node.contains(document.activeElement))).toBe(true);
+  await flowStep('Close the receipt with Escape.');
   await page.keyboard.press('Escape');
   await expect(payment).toHaveCount(0);
+  await flowStep('Open the receipt again from Activity with the keyboard.');
   await page.getByTestId('nav-activity').first().click();
   await expect(page.getByTestId('activity-search')).toBeVisible();
   const movement = page.getByTestId('activity-row').filter({ hasText: 'Sent' }).first().getByRole('button');

@@ -3,19 +3,9 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { readHubNodeSource } from './helpers/source/node-source';
 
 const repoRoot = resolve(import.meta.dir, '../..');
-
-// hub-node.ts goes last so declaration-order slices keep ending inside it.
-const readHubNodeSource = (): string =>
-  [
-    'hub/node/token-catalog.ts',
-    'hub/node/hub-jurisdiction-binding.ts',
-    'hub/node/hub-mesh-plan.ts',
-    'hub/node/hub-reserves.ts',
-    'hub/node/hub-http.ts',
-    'hub-node.ts',
-  ].map(file => readFileSync(join(repoRoot, 'core/node/orchestrator', file), 'utf8')).join('\n');
 
 test('dev link banner prints stable subsystem links and bulk import fragments', () => {
   const dir = mkdtempSync(join(tmpdir(), 'xln-dev-links-'));

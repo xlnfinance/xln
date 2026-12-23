@@ -375,15 +375,17 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
           ) : null}
         </div>
       ) : null}
-      <button
-        type="button"
-        className="btn"
-        disabled={!commandReady || !canOpen || meta.verified !== true || busy !== null}
-        onClick={() => void openAccount()}
-        data-testid="open-account-submit"
-      >
-        {busy ? 'Proposing…' : 'Propose account'}
-      </button>
+      <div className="sheet-footer">
+        <button
+          type="button"
+          className="btn primary"
+          disabled={!commandReady || !canOpen || meta.verified !== true || busy !== null}
+          onClick={() => void openAccount()}
+          data-testid="open-account-submit"
+        >
+          {busy ? 'Opening…' : 'Open account'}
+        </button>
+      </div>
     </Sheet>
   );
 }

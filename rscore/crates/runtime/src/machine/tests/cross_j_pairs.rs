@@ -103,7 +103,6 @@ fn a_leg_without_its_exact_sibling_never_reaches_account_consensus() {
         vec![target.clone(), later],
         vec![target.clone(), unknown],
         vec![target.clone(), crowded],
-        vec![target.clone(), source.clone(), source.clone()],
     ] {
         let (runtime, legs) = opened();
         let height = runtime.state.height;
@@ -113,6 +112,205 @@ fn a_leg_without_its_exact_sibling_never_reaches_account_consensus() {
         assert_eq!(settled(&mut result.replica, &legs), [false, false]);
         assert_eq!(result.replica.state.height, height);
     }
+}
+
+/// A user's next Account frame carries the ACK of the pair again, and an outbox can resend the pair itself.
+#[test]
+fn an_ack_repeated_behind_its_pair_is_answered_once() {
+    let fixture: Value = serde_json::from_str(FIXTURE).expect("opening fixture");
+    let (runtime, legs) = opened();
+    let mut successor = without_marker(&legs[1]);
+    let bundled = &mut successor["entityTxs"][0]["data"];
+    bundled["kind"] = json!("ack_frame");
+    bundled["proposal"] = fixture["frames"][1]["canonicalEntityInputs"][1]["entityTxs"][0]["data"]
+        ["proposal"]
+        .clone();
+    let inputs = [
+        &legs[0],
+        &legs[1],
+        &legs[1],
+        &without_marker(&legs[0]),
+        &successor,
+    ]
+    .map(Clone::clone);
+    let mut result = run(runtime, &inputs);
+    assert_eq!(settled(&mut result.replica, &legs), [true, true]);
+    let journalled = &result.applied_frame.as_ref().expect("frame").entity_inputs;
+    assert_eq!(*journalled, legs);
+    assert_replay_matches_live(opened().0, &result).expect("same frames on replay");
+    let waiting = result.replica.mempool.pending_entity_inputs();
+    assert_eq!(waiting.count(), 3);
+    let mut next = run(result.replica, &[]);
+    assert_eq!(settled(&mut next.replica, &legs), [true, true]);
+}
+
+/// TS: 'a successor behind an ordinary input and a close ACK pair waits for the next Hub frame'.
+/// The user's next Account frame builds on its answer to the pair, so it must not join an earlier input of the same
+/// user and overtake that answer. Every Account input here is really signed.
+#[test]
+fn a_successor_behind_an_ordinary_input_and_a_pair_waits_for_the_next_frame() {
+    let fixture = credit_fixture();
+    let at_user = &fixture["frames"][1]["canonicalEntityInputs"];
+    let at_hub = &fixture["frames"][2]["canonicalEntityInputs"];
+    let payments = [0, 1].map(|i| payment(&at_user[i], &at_hub[i], 1));
+    let hub = || runtime_from_initial(&fixture, "hub").unwrap();
+    let mut funding = run(runtime_from_initial(&fixture, "user").unwrap(), &payments);
+    let initial = relay_openings(&mut funding, &hub());
+    let mut funded = run(hub(), &initial);
+    let acks = relay_openings(&mut funded, &funding.replica);
+    let credited = run(funding.replica, &acks);
+    let open = || apply_fixture_frame(run(hub(), &initial).replica, &fixture["frames"][0]).unwrap();
+    let mut opened = open();
+    let pair = relay_openings(&mut opened, &credited.replica);
+    let mut answered = run(credited.replica, &pair);
+    let answers = relay_openings(&mut answered, &opened.replica);
+    assert_eq!(answers.len(), 2);
+    let credit = json!({"entityId": at_user[1]["entityId"], "signerId": at_user[1]["signerId"],
+        "entityTxs": [{"type": "extendCredit", "data": {
+            "counterpartyEntityId": at_hub[1]["entityId"], "tokenId": 1,
+            "amount": {"__xlnType": "BigInt", "value": "1000001"}}}]});
+    let mut next = run(answered.replica, &[credit]);
+    let successor = relay_openings(&mut next, &opened.replica);
+    assert_eq!(successor.len(), 1);
+    // A repeat of the user's committed payment is the ordinary input in front of the pair.
+    let ordinary = initial
+        .iter()
+        .find(|row| row["entityId"] == at_hub[1]["entityId"])
+        .expect("payment to the source Hub Entity");
+
+    let sent = |row: &Value, height: u64| {
+        let mut row = row.clone();
+        for field in ["from", "runtimeId"] {
+            row[field] = at_hub[1][field].clone();
+        }
+        row["sourceRuntimeFrame"] = json!({"height": height, "timestamp": 10_000});
+        row
+    };
+    let leg = |row: &Value| {
+        let mut row = sent(row, 2);
+        row[MARKER] = at_hub[1][MARKER].clone();
+        row
+    };
+    let inputs = [
+        sent(ordinary, 1),
+        leg(&answers[0]),
+        leg(&answers[1]),
+        sent(&successor[0], 3),
+    ];
+    let heights = |result: &RuntimeApplyResult| {
+        let commits = result.account_commits.iter().map(|row| row.frame_height);
+        commits.filter(|height| *height > 1).collect::<Vec<_>>()
+    };
+    let first = run(opened.replica, &inputs);
+    assert_eq!(heights(&first), [2, 2]);
+    let journalled = &first.applied_frame.as_ref().expect("frame").entity_inputs;
+    assert_eq!(*journalled, inputs[..3]);
+    assert_replay_matches_live(open().replica, &first).expect("same frames on replay");
+    let second = run(first.replica, &[]);
+    assert_eq!(heights(&second), [3]);
+    assert!(second.replica.mempool.is_empty());
+}
+
+/// TS: 'work for the Accounts of an answered cross-market pair waits for the next frame, in order'.
+/// The next pair shares one Account with the answer. It waits whole, and so does the next frame of its other Account.
+#[test]
+fn a_frame_behind_the_free_leg_of_a_waiting_pair_waits_too() {
+    let (_, legs) = opened();
+    let other_user = json!(format!("0x{}", "c2".repeat(32)));
+    let mut free = legs[0].clone();
+    free["entityTxs"][0]["data"]["fromEntityId"] = other_user;
+    let mut shared = legs[1].clone();
+    for leg in [&mut free, &mut shared] {
+        leg[MARKER]["pairKey"] = json!("next-pair");
+    }
+    let behind_free_leg = without_marker(&free);
+    let inputs = [
+        legs[0].clone(),
+        legs[1].clone(),
+        free,
+        shared,
+        behind_free_leg,
+    ]
+    .map(|input| RuntimeEntityInput::decode(input).expect("input"));
+    let mut deferred = [false; 5];
+    super::super::mempool::hold_work_behind_answers(&inputs.into(), &mut deferred);
+    assert_eq!(deferred, [false, false, true, true, true]);
+
+    // The same holds with no answer in front, when only the height barrier stops one leg.
+    let mut free = legs[0].clone();
+    free[MARKER]["phase"] = json!("proposal");
+    let mut blocked = legs[1].clone();
+    blocked[MARKER]["phase"] = json!("proposal");
+    let behind = without_marker(&free);
+    let inputs =
+        [free, blocked, behind].map(|input| RuntimeEntityInput::decode(input).expect("input"));
+    let mut deferred = [false, true, false];
+    super::super::mempool::hold_work_behind_answers(&inputs.into(), &mut deferred);
+    assert_eq!(deferred, [true, true, true]);
+}
+
+/// Admission marks an ACK pair that came without its marker, so the log holds a marked pair. Live selection saw no pair and
+/// let the user's next frame in. Replay must not hold that row back.
+#[test]
+fn a_successor_behind_an_unmarked_pair_replays_in_its_recorded_frame() {
+    let fixture = credit_fixture();
+    let at_user = &fixture["frames"][1]["canonicalEntityInputs"];
+    let at_hub = &fixture["frames"][2]["canonicalEntityInputs"];
+    let user = runtime_from_initial(&fixture, "user").unwrap();
+    let mut opened_hub = opened().0;
+    let opening = [at_user[0].clone(), at_user[1].clone()];
+    let mut answered = run(user, &opening);
+    let answers = relay_openings(&mut answered, &opened_hub);
+    assert_eq!(answers.len(), 2);
+    let credit = json!({"entityId": at_user[1]["entityId"], "signerId": at_user[1]["signerId"],
+        "entityTxs": [{"type": "extendCredit", "data": {
+            "counterpartyEntityId": at_hub[1]["entityId"], "tokenId": 1,
+            "amount": {"__xlnType": "BigInt", "value": "1000001"}}}]});
+    let mut next = run(answered.replica, &[credit]);
+    let mut successor = relay_openings(&mut next, &opened_hub);
+    assert_eq!(successor.len(), 1);
+    // The repeated ACK is optional. Without it this is no second leg of the pair.
+    successor[0]["entityTxs"][0]["data"]
+        .as_object_mut()
+        .unwrap()
+        .remove("ack");
+
+    let sent = |row: &Value, height: u64| {
+        let mut row = without_marker(row);
+        for field in ["from", "runtimeId"] {
+            row[field] = at_hub[1][field].clone();
+        }
+        row["sourceRuntimeFrame"] = json!({"height": height, "timestamp": 10_000});
+        row
+    };
+    let inputs = [
+        sent(&answers[0], 2),
+        sent(&answers[1], 2),
+        sent(&successor[0], 3),
+    ];
+    let legs = [at_hub[0].clone(), at_hub[1].clone()];
+    assert_eq!(settled(&mut opened_hub, &legs), [false, false]);
+    let live = run(opened_hub, &inputs);
+    let mut heights: Vec<_> = live
+        .account_commits
+        .iter()
+        .map(|row| row.frame_height)
+        .collect();
+    heights.sort_unstable();
+    assert_eq!(
+        heights,
+        [1, 1, 2],
+        "the successor settles in the frame of the pair"
+    );
+    let journalled = &live.applied_frame.as_ref().expect("frame").entity_inputs;
+    assert_eq!(journalled.len(), 3);
+    assert!(
+        journalled[..2]
+            .iter()
+            .all(|leg| leg[MARKER]["phase"] == "ack")
+    );
+    let replayed = assert_replay_matches_live(opened().0, &live).expect("same frame on replay");
+    assert!(replayed.mempool.is_empty());
 }
 
 /// Transport may lose the marker. Siblings of one envelope still settle as one pair.

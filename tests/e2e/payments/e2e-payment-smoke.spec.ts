@@ -1,3 +1,4 @@
+import { flowStep } from '../../utils/flow/recorder.mts';
 import type { RuntimeReplica, XLNModule } from '../../../core/node/api/public/runtime-module';
 import type { RuntimeAdapter } from '../../../core/node/api/runtime-adapter/types';
 import { createWalletIdentity, LOCAL_PASSWORD } from '../../../ui/tests/wallet-ui';
@@ -415,6 +416,7 @@ test.describe('Payment Smoke', () => {
           waitForEntityAdvertised(recipientPage, recipient.entityId),
         ]);
 
+        await flowStep('The payer gets 100 test USDC.');
         const senderBeforeFaucet = await getRenderedOutboundForAccount(senderPage, hubId);
         await faucetOffchain(senderPage, sender.entityId, hubId);
         const senderAfterFaucet = await waitForRenderedOutboundForAccountDelta(
@@ -428,6 +430,7 @@ test.describe('Payment Smoke', () => {
         );
         expect(senderAfterFaucet).toBeGreaterThan(senderBeforeFaucet);
 
+        await flowStep('The payer pays the recipient.');
         const recipientBeforePayment = await getRenderedOutboundForAccount(recipientPage, hubId);
         const senderCursor = await getPersistedReceiptCursor(senderPage);
         const recipientCursor = await getPersistedReceiptCursor(recipientPage);
@@ -467,6 +470,7 @@ test.describe('Payment Smoke', () => {
           ).toBe(hubId.toLowerCase());
         }
 
+        await flowStep('Check the money on both sides.');
         const recipientAfterPayment = await waitForRenderedOutboundForAccountDelta(
           recipientPage,
           hubId,
@@ -481,6 +485,7 @@ test.describe('Payment Smoke', () => {
           Number(PAYMENT_AMOUNT / 10n ** USDC_DECIMALS),
         );
 
+        await flowStep('Both reload and unlock: the balances are the same.');
         await Promise.all([
           verifyEntityActivityHistory(senderPage, sender.entityId, { requirePaymentFilter: true }),
           verifyEntityActivityHistory(recipientPage, recipient.entityId),

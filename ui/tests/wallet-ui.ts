@@ -1,3 +1,4 @@
+import { flowStep } from '../../tests/utils/flow/recorder.mts';
 import type { Page } from '@playwright/test';
 import type { RuntimeReplica } from '../../core/runtime/types';
 
@@ -35,6 +36,7 @@ export async function createWalletIdentity(
   label: string,
   mnemonic: string,
 ): Promise<{ entityId: string; signerId: string; runtimeId: string }> {
+  await flowStep(`Create a wallet named ${label}.`);
   await importStackPhraseUi(page, mnemonic.trim().split(/\s+/).join(' '));
   await page.waitForFunction(
     () => {

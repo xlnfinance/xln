@@ -10,8 +10,8 @@ import type {
   QaPerfChildSample,
   QaPerfSample,
   QaPerfSummary,
-} from '../../../qa/types';
-export type { QaPerfSummary } from '../../../qa/types';
+} from '../../../qa/report-types';
+export type { QaPerfSummary } from '../../../qa/report-types';
 
 export type E2ECodeFingerprint = QaCodeFingerprint & { buildInputHash: string };
 

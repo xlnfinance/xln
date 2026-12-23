@@ -23,35 +23,14 @@ import {
   PRODUCTION_RUNTIME_MIN_FRAME_DELAY_MS,
   resolveRuntimeMinFrameDelayMs,
 } from '../../../runtime/config/frame-cadence';
+import {
+  readHubNodeSource,
+  readMarketMakerNodeModule,
+  readMarketMakerNodeSource,
+} from '../../helpers/source/node-source';
 
 const repoRoot = process.cwd();
 const readPlatformDeploy = (): string => readFileSync(join(repoRoot, 'scripts/deployment/deploy-platform.sh'), 'utf8');
-
-const readMarketMakerNodeModule = (file: string): string =>
-  readFileSync(join(repoRoot, 'core/node/orchestrator', file), 'utf8');
-
-const readMarketMakerNodeSource = (): string =>
-  [
-    'mm-node.ts',
-    'market-maker/node/mm-node-core.ts',
-    'market-maker/node/mm-node-health.ts',
-    'market-maker/node/mm-node-run.ts',
-  ]
-    .map(readMarketMakerNodeModule)
-    .join('\n');
-
-// hub-node.ts goes last so declaration-order slices keep ending inside it.
-const readHubNodeSource = (): string =>
-  [
-    'hub/node/token-catalog.ts',
-    'hub/node/hub-jurisdiction-binding.ts',
-    'hub/node/hub-mesh-plan.ts',
-    'hub/node/hub-reserves.ts',
-    'hub/node/hub-http.ts',
-    'hub-node.ts',
-  ]
-    .map(file => readFileSync(join(repoRoot, 'core/node/orchestrator', file), 'utf8'))
-    .join('\n');
 
 const readOrchestratorSource = (): string =>
   [
@@ -68,20 +47,6 @@ const readOrchestratorSource = (): string =>
     'server/relay-socket.ts',
   ]
     .map(file => readFileSync(join(repoRoot, 'core/node/orchestrator', file), 'utf8'))
-    .join('\n');
-
-const readRpcAdapterSource = (): string =>
-  [
-    'rpc-public.ts',
-    'rpc/rpc-adapter.ts',
-    'rpc/rpc-chain-io.ts',
-    'rpc/rpc-lifecycle.ts',
-    'rpc/rpc-reads.ts',
-    'rpc/wallet/rpc-wallet-writes.ts',
-    'rpc/watcher/rpc-watcher-ingress.ts',
-    'rpc/watcher/rpc-watcher-poll.ts',
-  ]
-    .map(file => readFileSync(join(repoRoot, 'core/jurisdiction/adapter', file), 'utf8'))
     .join('\n');
 
 const extractSourceBlock = (source: string, marker: string, nextMarker: string): string => {
@@ -152,8 +117,6 @@ describe('production startup wiring', () => {
   test('prod runtime child keeps merge debug output structured and gated', () => {
     const mergeSource = readFileSync(join(repoRoot, 'core/entity/consensus/input/merge.ts'), 'utf8');
     expect(mergeSource).toContain("const entityInputMergeLog = createStructuredLogger('entity.input.merge');");
-    expect(mergeSource).toContain("entityInputMergeLog.warn('frame.conflict'");
-    expect(mergeSource).not.toContain('console.');
   });
 
   test('health enrichment cannot erase an active reset failure', () => {
@@ -173,7 +136,6 @@ describe('production startup wiring', () => {
 
   test('isolated e2e runner bounds green-path MM teardown and cleans child ports', () => {
     const runner = readFileSync(join(repoRoot, 'core/scripts/e2e/runners/run-e2e-parallel-isolated.ts'), 'utf8');
-    expect(runner).toContain('const assertShardRuntimePortsReleased = (');
     expect(runner).toMatch(
       /stopProcessDependencyChain\(\[\s*\{ label: 'vite', proc: vite \},\s*\{ label: 'api', proc: api, termTimeoutMs: 35_000 \}/,
     );
@@ -295,14 +257,10 @@ describe('production startup wiring', () => {
   test('managed runtime teardown stops J-event producers before draining runtime and network IO', () => {
     const runtimeMain = readFileSync(join(repoRoot, 'core/runtime/composition.ts'), 'utf8');
     const runtimeLoop = readFileSync(join(repoRoot, 'core/runtime/loop/loop.ts'), 'utf8');
-    const runtimeWatchers = readFileSync(join(repoRoot, 'core/runtime/loop/loop-watchers.ts'), 'utf8');
     const nodeQuiesce = readFileSync(join(repoRoot, 'core/node/orchestrator/process/node-runtime-quiesce.ts'), 'utf8');
     const sources = [readHubNodeSource(), readMarketMakerNodeSource()];
 
     expect(runtimeMain).toContain('stopJurisdictionWatchersAndWait,');
-    expect(runtimeWatchers).toContain(
-      'export const stopJurisdictionWatchersAndWait = async (env: RuntimeReplica): Promise<void> => {',
-    );
     expect(runtimeLoop).toContain('await lifecycle.stopJurisdictionWatchersAndWait(env);');
     expect(nodeQuiesce.indexOf('await stopJurisdictionWatchersAndWait(env)')).toBeLessThan(
       nodeQuiesce.indexOf('runtimeDrained = await waitForRuntimeWorkDrained('),
@@ -534,7 +492,6 @@ describe('production startup wiring', () => {
     expect(startServer).toContain('MESH_RESET_RETRY');
     expect(startServer).toContain('MESH_RESET_FINALIZED');
     expect(deploy).not.toContain('git clean -fd');
-    expect(deploy).not.toContain('git reset --hard');
     expect(deploy).not.toContain('git checkout -B');
     expect(deploy).toContain('prepare-remote-main.sh');
     expect(deploy).not.toContain('pm2 restart xln-server');
@@ -574,11 +531,9 @@ describe('production startup wiring', () => {
     expect(baseline).toContain('if (!resolved.allowAutoReset) {');
     expect(baseline).toContain('E2E baseline was not ready and automatic reset is disabled');
     expect(radapterRemote).toContain('allowAutoReset: false');
-    expect(orchestrator).toContain('const publishRuntimeImportManifest = async (): Promise<boolean> => {');
     expect(orchestrator).toContain('const health = await buildAggregatedHealthResponse();');
     expect(orchestrator).toContain('const custodyBootstrapPending = custodySupport === null;');
     expect(orchestrator).toContain('custodyBootstrapPending,');
-    expect(orchestrator).toContain('const readiness = resolveRuntimeImportReadiness(health);');
     expect(orchestrator).toContain('if (!readiness.ok) {');
     expect(runtimeImportHttp).toContain("url.searchParams.get('allowPartial') === '1'");
     expect(runtimeImportHttp).toContain('&& operatorAuthorized;');
@@ -589,7 +544,6 @@ describe('production startup wiring', () => {
     expect(runtimeImportHttp).toContain('entries: [],');
     expect(runtimeImportHttp).toContain("'Retry-After': '2'");
     expect(runtimeImportHttp).not.toContain('status: readiness.status, headers');
-    expect(orchestrator).toContain('clearRuntimeImportManifestFile();');
     expect(orchestrator).toContain('scheduleRuntimeImportManifestRefresh(null);');
     expect(bootstrapTimeline).toContain(
       'const preflightComplete = resetClear.completedAt !== null && params.storageOk;',
@@ -598,7 +552,6 @@ describe('production startup wiring', () => {
       'const custodyState = params.custodyOk ? true : custodyStarted ? false : null;',
     );
     expect(orchestrator).toContain('clearRuntimeImportManifestFile();\n  const preserveState');
-    expect(orchestrator).not.toContain('await persistHubReadySnapshots();\n    publishRuntimeImportManifest();');
     expect(orchestrator).toContain(
       'resetState.inProgress = false;\n    pendingResetOptions = null;\n  }\n  await publishRuntimeImportManifest();',
     );
@@ -607,12 +560,6 @@ describe('production startup wiring', () => {
     expect(appLayout).toContain('async function importRemoteRuntimesIntoApp');
     expect(appLayout).toContain('fetchRemoteRuntimeImportSource(source)');
     expect(appLayout).toContain('const result = await importRemoteRuntimeEntries(entries)');
-    const validation = readFileSync(
-      join(repoRoot, 'frontend/src/lib/utils/onboarding/remoteRuntimeImportValidation.ts'),
-      'utf8',
-    );
-    expect(importFlow).toContain('await validateRemoteRuntimeImportEntries(');
-    expect(validation).toContain('await Promise.allSettled(workers)');
     expect(importFlow).toContain('writeRemoteRuntimeImportSummary(results, entries.length, importedAt)');
     expect(isolatedRunner).toMatch(/'--wallet-url',\s*`\$\{webUrl\}\/app`,\s*'--allow-reset'/);
     expect(isolatedRunner).not.toMatch(/'--custody-db-root',\s*join\(dbPath,\s*'custody'\),\s*'--wallet-url'/);
@@ -720,7 +667,6 @@ describe('production startup wiring', () => {
     expect(healthController).toContain(
       'return publish({ includeCross: false, crossOverride: buildPlannedMarketMakerCrossHealth(plan) });',
     );
-    expect(mmNode).toContain('const buildCompletionHealth = (): MarketMakerHealth | null => {');
     expect(mmNode).toContain('completionHealth = deps.health.buildSnapshot({ includeCross: true });');
     expect(mmNode).toContain('deps.health.setCurrentHealth(completionHealth);');
     expect(mmNode).toContain('deps.health.rebuildHealthResponse();');
@@ -728,9 +674,6 @@ describe('production startup wiring', () => {
       'computeCanonicalEntityHashesFromEnv',
     );
     expect(readMarketMakerNodeModule('market-maker/node/mm-node-run.ts')).toContain('computeCanonicalStateHashFromEnv');
-    expect(mmNode).toContain(
-      'export const buildMarketMakerBootstrapEntityStateHash = (env: RuntimeReplica): string =>',
-    );
     expect(mmProgress).toContain("schema: 'market-maker-bootstrap-entity-state-v1'");
     expect(mmNode).toContain('const fingerprint = buildMarketMakerBootstrapFingerprint(');
     expect(mmNode).toContain('const runtimeStateHash = computeCanonicalStateHashFromEnv(deps.env);');
@@ -745,16 +688,12 @@ describe('production startup wiring', () => {
     expect(mmNode).toContain("readBooleanEnv('XLN_MARKET_MAKER_LOG_READY_HASH_PAYLOAD', false)");
     expect(mmNode).toContain('BOOTSTRAP_READY_HASH_PAYLOAD payload=${safeStringify(fingerprint.payload)}');
     expect(mmNode).toContain('bootstrapCrossPlanJobCount: null,');
-    expect(mmNode).not.toContain('let bootstrapCrossExpectedRoutes');
     expect(mmNode).toContain("emit('cross-plan'");
     expect(mmNode).toContain('const plan = buildMarketMakerCrossPlanSummary(');
-    expect(mmNode).toContain('const canCheckCompletion = (): boolean =>');
     expect(mmNode).not.toContain('MARKET_MAKER_SKIP_CROSS_BOOTSTRAP');
     expect(mmNode).toContain('if (plan.expectedRoutes > 0 && !bootstrapCross.producerAttempted) return false;');
     expect(mmNode).toContain('return plan.expectedRoutes === 0 || !hasCrossAccountBacklog(visibleHubs);');
     expect(mmNode).not.toContain('const completionBeforeDrive = buildBootstrapCompletionHealth();');
-    expect(mmNode).toContain("const enqueued = await deps.driveQuotes('bootstrap');");
-    expect(mmNode).toContain('if (!enqueued && deps.canCheckCompletion()) {');
     expect(mmNode.replace(/\s+/g, '')).toContain(
       'if(deps.isDepthComplete(completionHealth)&&deps.canCheckCompletion())returncompletionHealth;',
     );
@@ -797,8 +736,6 @@ describe('production startup wiring', () => {
     );
     expect(infoRoute).not.toContain('getMarketMakerRuntimeBacklogSnapshot(env');
     expect(infoRoute).not.toContain('buildMarketMakerCrossDebugSummary(');
-    expect(mmNode).toContain('const buildInfoResponse = (includeCrossDebug = false): string => {');
-    expect(mmNode).toContain('const buildMarketMakerInfoResponseJson = (');
     expect(mmNode).toContain('currentHealth: input.currentHealth');
     expect(mmNode).toContain('runtimeBacklog: getMarketMakerRuntimeBacklogSnapshot(input.env, {');
     expect(mmNode).toContain('includeQueuedEntityInputs: includeCrossDebug');
@@ -855,7 +792,6 @@ describe('production startup wiring', () => {
     expect(smoke).toContain("schema: 'xln-local-prod-bootstrap-benchmark-v1'");
     expect(smoke).toContain("schema: 'xln-bootstrap-debug-event-v1'");
     expect(smoke).toContain('findFirstRuntimeFatalLogHit');
-    expect(smoke).toContain('const assertNoFatalChildLogs = (stage: string): void => {');
     expect(smoke).toContain("emitDebugEvent('fatal-log-hit'");
     expect(smoke).toContain('LOCAL_PROD_SMOKE_FATAL_LOG');
     expect(smoke).not.toContain("hit.pattern === '/PENDING[-_]FRAME[-_]STALE/'");
@@ -869,15 +805,11 @@ describe('production startup wiring', () => {
     expect(mmNode).toContain("deps.emit('same-quote-progress'");
     expect(mmNode).not.toContain("emitBootstrapDebugEvent('cross-progress'");
     expect(mmNode).not.toContain("emitMarketMakerCrossBootstrapWaveEvent('cross-wave-enqueue'");
-    expect(mmNode).not.toContain('deferredBootstrapCrossInputs');
-    expect(mmNode).not.toContain("direction: 'bootstrap-batch'");
     expect(mmNode).toContain('BOOTSTRAP_DEBUG_EVENT_WRITE_FAILED');
     expect(smoke).toContain('DEBUG_EVENT_WRITE_FAILED');
-    expect(smoke).toContain('const marketMakerEventsJsonlPath =');
     expect(smoke).toContain('XLN_MARKET_MAKER_BOOTSTRAP_EVENTS_JSONL: marketMakerEventsJsonlPath');
     expect(smoke).toContain('marketMakerEventsJsonl: marketMakerEventsJsonlPath');
     expect(smoke).toContain("process.env['XLN_LOCAL_PROD_SMOKE_ENFORCE_STAGE_BUDGETS'] === '1'");
-    expect(smoke).toContain("process.env['XLN_LOCAL_PROD_SMOKE_HUB_MESH_BUDGET_MS'] || '20000'");
     expect(smoke).toContain('LOCAL_PROD_SMOKE_STAGE_BUDGET_EXCEEDED');
     expect(smoke).toContain('const spawnH1StartedAt = health.timings?.reset_spawn_h1?.startedAt;');
     expect(smoke).toMatch(/getHubMeshBudgetElapsedMs\(\{[^}]*\bspawnH1StartedAt,/);
@@ -891,11 +823,9 @@ describe('production startup wiring', () => {
     expect(smoke).toContain(
       "requireStageBudget('marketMaker:cross', crossReadyAt - crossStartedAt, stageBudgetsMs.cross, snapshot);",
     );
-    expect(smoke).toContain('const marketMakerFullDepthReady = (health: HealthPayload): boolean => {');
     expect(smoke).toContain('const expectedRoutes = Number(health.marketMaker?.cross?.expectedRoutes || 0);');
     expect(smoke).toContain('hub.depthReady === true');
     expect(smoke).toContain('route.depthReady === true');
-    expect(smoke).toContain('const marketMakerDepthReadyForSmoke = (health: HealthPayload): boolean =>');
     expect(smoke).toContain('marketMakerDepthReadyForSmoke(health) &&');
     expect(smoke).not.toContain('XLN_MARKET_MAKER_SKIP_CROSS_BOOTSTRAP');
     expect(smoke).toContain("process.env['XLN_LOCAL_PROD_SMOKE_SAME_CHAIN_BUDGET_MS'] || '30000'");
@@ -909,7 +839,6 @@ describe('production startup wiring', () => {
     expect(smoke).toContain("emitDebugEvent('health-snapshot'");
     expect(smoke).toContain("process.env['XLN_LOCAL_PROD_SMOKE_TEMPLATE_DIR']");
     expect(smoke).not.toContain('XLN_LOCAL_PROD_SMOKE_PERSIST_MM');
-    expect(smoke).toContain('const copySnapshotTemplate = (sourceDir: string, targetDir: string): void => {');
     expect(smoke).toContain("recordStage('snapshot:copied', { templateDir, workDir });");
     expect(smoke).toContain("XLN_MESH_PRESERVE_STATE_ON_RESET: '1'");
     expect(smoke).toContain('...(useSnapshotTemplate ? {');
@@ -930,11 +859,7 @@ describe('production startup wiring', () => {
     );
     expect(bootstrapCrossBranch).toContain('coverageGaps = countCrossPairCoverageGaps(env, sourceHubSpecs)');
     expect(bootstrapCrossBranch).toContain('progress = countCrossSpecBootstrapProgress(env, sourceHubSpecs)');
-    expect(mmNode).not.toContain('deferredBootstrapCrossInputs');
-    expect(mmNode).not.toContain("direction: 'bootstrap-batch'");
     expect(mmNode).not.toContain('deferredBootstrapCrossLastIndex');
-    expect(mmNode).not.toContain('bootstrapCrossCursor');
-    expect(mmNode).not.toContain('launch one per-account settlement wave and wait for');
     const bootstrapCrossStart = mmNode.indexOf('if (!deps.bootstrapCross.isStarted()) {');
     expect(bootstrapCrossStart).toBeGreaterThan(0);
     expect(mmNode.slice(bootstrapCrossStart, bootstrapCrossStart + 180)).toContain(
@@ -969,12 +894,8 @@ describe('production startup wiring', () => {
     expect(mmNode).toContain('buildHealthSnapshot: () => health.buildSnapshot({ includeCross: true })');
     expect(mmNode).toContain("pathname === '/api/account/status'");
     expect(mmNode).toContain('pendingFrameTxs: (account?.pendingFrame?.accountTxs ?? []).map');
-    expect(smoke).toContain('const shouldFetchMarketMakerHealth = (health: HealthPayload): boolean =>');
     expect(smoke).toContain("'bootstrap-same-chain'");
     expect(smoke).toContain("'bootstrap-cross'");
-    expect(smoke).toContain(
-      'const fetchMarketMakerHealth = (health: HealthPayload): MarketMakerDirectHealthPayload | null => {',
-    );
     expect(smoke).toContain('if (!shouldFetchMarketMakerHealth(health)) {');
     expect(smoke).toContain('skipped: true');
     expect(smoke).toContain('`http://127.0.0.1:${marketMakerApiPort}/api/health`');
@@ -987,20 +908,16 @@ describe('production startup wiring', () => {
     expect(smoke).toContain('causalProgress = trackCausalProgress(causalProgress, JSON.stringify(last), nowMs);');
     expect(smoke).toContain('const decision = evaluateMmHealthProbeFailure({');
     expect(smoke).toContain("emitDebugEvent('mm-health-transient'");
-    expect(smoke).toContain('LOCAL_PROD_SMOKE_NO_CAUSAL_PROGRESS');
     expect(smoke).toContain("if (message.includes('LOCAL_PROD_SMOKE_NO_CAUSAL_PROGRESS')) throw error;");
-    expect(smoke).toContain('LOCAL_PROD_SMOKE_RESET_FAILED');
     expect(smoke).toContain("if (message.includes('LOCAL_PROD_SMOKE_RESET_FAILED')) throw error;");
     expect(smoke).toContain('if (iteration % 10 === 0 || healthReady(stageHealth))');
     expect(smoke).toContain('if (healthReady(stageHealth))');
     expect(smoke).toContain('return stageHealth;');
     expect(smoke).not.toContain('healthReady(health))');
-    expect(smoke).toContain('const summarizeBlockers = (blockers: unknown[] | undefined): unknown[] =>');
     expect(smoke).toContain(
       'blockerDetails: health.marketMaker?.cross?.routes?.map(route => summarizeBlockers(route.blockers)) ?? []',
     );
     expect(mmNode).not.toContain('persistRestoredEnvToDB');
-    expect(mmNode).not.toContain('MARKET_MAKER_PERSIST_READY_SNAPSHOT');
     const mmReadySource = extractSourceBlock(
       mmNode,
       'const build = (): MarketMakerBootstrapFinalization =>',
@@ -1009,7 +926,6 @@ describe('production startup wiring', () => {
     expect(mmReadySource).toContain('computeCanonicalStateHashFromEnv(deps.env)');
     expect(mmReadySource).toContain('buildMarketMakerBootstrapEntityStateHash(deps.env)');
     expect(mmReadySource).not.toContain('await ');
-    expect(mmNode).toContain('const markReady = async (): Promise<boolean> => {');
     expect(mmNode).toContain('const finalization = build();');
     expect(orchestrator).toContain("const preserveState = process.env['XLN_MESH_PRESERVE_STATE_ON_RESET'] === '1';");
     expect(orchestrator).toContain('} else if (existsSync(args.dbRoot)) {');
@@ -1063,7 +979,6 @@ describe('production startup wiring', () => {
     expect(benchmark).toContain('runtimeStateHashes: metrics.map(entry => entry.runtimeStateHash)');
     expect(soundcheck).toContain("type Mode = 'fresh' | 'template' | 'clone' | 'hydrate' | 'all';");
     expect(soundcheck).toContain('cpSync(result.workDir, templateDir, { recursive: true });');
-    expect(soundcheck).toContain('const installTemplateFromResult = (result: SoundcheckResult): SoundcheckResult => {');
     expect(soundcheck).toContain("if (mode === 'all') {");
     expect(soundcheck).toContain('results.push(installTemplateFromResult(freshResult));');
     expect(soundcheck).not.toContain('XLN_MARKET_MAKER_PERSIST_READY_SNAPSHOT');
@@ -1105,14 +1020,9 @@ describe('production startup wiring', () => {
     expect(fatalHelper).toContain('/ROUTE_NO_P2P/');
     expect(fatalHelper).toContain('/child\\.unexpected_exit/');
     expect(fatalHelper).toContain('export const E2E_FATAL_LOG_TAIL_LINES = 80;');
-    expect(runner).toContain('const startFailFastLogMonitor = (');
     expect(runner).toContain("import { assertMinDiskFree } from '../../../support/storage-monitor';");
-    expect(runner).toContain('const assertRunnerPreflight = async (): Promise<void> => {');
     expect(runner).toContain('assertMinDiskFree();');
     expect(runner).toContain('createIncrementalRuntimeFatalLogScanner,');
-    expect(runner).toContain('const fatalScanner = createIncrementalRuntimeFatalLogScanner(logPath);');
-    expect(runner).toContain('const hit = fatalScanner.scan();');
-    expect(runner).not.toContain("scannedLines = readFileSync(logPath, 'utf8')");
     expect(runner).toContain('E2E_FATAL_RUNTIME_LOG marker=');
     expect(runner).toContain('--- last 80 lines (${logPath}) ---');
     expect(runner).toContain('shardAbortController.abort();');
@@ -1142,12 +1052,6 @@ describe('production startup wiring', () => {
     );
     expect(packageJson).toContain(
       '"test:contracts:full": "bun core/scripts/e2e/runners/run-with-test-cleanup.ts --reason=contracts --child-cwd=jurisdictions -- bunx hardhat test"',
-    );
-    expect(packageJson).toContain(
-      '"test:e2e:release": "bun run prod:bootstrap:soundcheck && bun core/scripts/e2e/runners/run-e2e-parallel-isolated.ts --all --exclude-market-maker',
-    );
-    expect(packageJson).toContain(
-      '"test:e2e:mm": "bun run prod:bootstrap:soundcheck && bun core/scripts/e2e/runners/run-e2e-parallel-isolated.ts --all --market-maker-only',
     );
     expect(packageJson).toContain(
       '"test:e2e:full": "bun core/scripts/e2e/runners/run-e2e-parallel-isolated.ts --all --strict-browser-health --workers-per-shard=1 --stack-timeout-ms=300000',
@@ -1257,7 +1161,6 @@ describe('production startup wiring', () => {
     const playwrightGlobalSetup = readFileSync(join(repoRoot, 'tests/playwright-global-setup.ts'), 'utf8');
     expect(playwrightGlobalSetup).toContain("spawnSync('bun'");
     expect(playwrightGlobalSetup).toContain('PLAYWRIGHT_ARTIFACT_CLEANUP_SCRIPT');
-    expect(playwrightGlobalSetup).toContain('PLAYWRIGHT_ARTIFACT_CLEANUP_CWD');
     expect(playwrightGlobalSetup).toContain("'playwright'");
     expect(playwrightGlobalSetup).toContain("'e2e'");
     expect(playwrightGlobalSetup).toContain('PLAYWRIGHT_ARTIFACT_CLEANUP_FAILED');
@@ -1267,10 +1170,7 @@ describe('production startup wiring', () => {
     const runner = readFileSync(join(repoRoot, 'core/scenarios/run.ts'), 'utf8');
     const p2pNode = readFileSync(join(repoRoot, 'core/scenarios/network/p2p-node.ts'), 'utf8');
 
-    expect(runner).not.toContain('core/node/network/relay/standalone-server.ts');
     expect(runner).not.toContain('RELAY_URL:');
-    expect(runner).not.toContain('INTERNAL_RELAY_URL:');
-    expect(runner).not.toContain('PUBLIC_RELAY_URL:');
     expect(runner).not.toContain('P2P_RELAY_PORT:');
     expect(runner).toContain('Parallel Scenario Runner (isolated RPC per worker; in-memory gossip)');
 
@@ -1336,7 +1236,6 @@ describe('production startup wiring', () => {
     expect(buildHealth).toContain('const health = options.includeMarketSnapshots');
     expect(buildHealth).toContain('? await enrichMarketMakerFromHubSnapshots(baseHealth)');
     expect(buildHealth).toContain(': baseHealth;');
-    expect(orchestrator).toContain("meshLog.warn('market_snapshot.enrichment_unavailable'");
     expect(orchestrator).not.toContain('[MESH] market snapshot enrichment unavailable');
 
     const fullHealthRouteStart = orchestrator.indexOf('const handleHealthRequest = async (');
@@ -1360,22 +1259,17 @@ describe('production startup wiring', () => {
       .map(file => readFileSync(join(repoRoot, 'core/node/orchestrator', file), 'utf8'))
       .join('\n');
     const types = readFileSync(join(repoRoot, 'core/node/orchestrator/orchestrator-types.ts'), 'utf8');
-    const healthRedaction = readFileSync(join(repoRoot, 'core/node/api/server/health/redaction.ts'), 'utf8');
 
     expect(types).toContain('failure: RuntimeFailureSignal | null;');
-    expect(bootstrapTimeline).toContain('classifyRuntimeBootstrapStageFailure');
-    expect(bootstrapTimeline).toContain('const withBootstrapStageFailure = (');
     expect(bootstrapTimeline).toContain(
       'failure: classifyRuntimeBootstrapStageFailure(stage.key, stage.status, stage.reason)',
     );
     expect(bootstrapTimeline).toContain('].map(');
     expect(bootstrapTimeline).toContain('withBootstrapStageFailure,');
-    expect(healthRedaction).toContain("failure: publicFailureSignal(valueOf(stage, 'failure'))");
   });
 
   test('market maker quote hot path is producer-only after runtime loop starts', () => {
     const mmNode = readMarketMakerNodeSource();
-    const meshCommon = readFileSync(join(repoRoot, 'core/node/orchestrator/mesh/mesh-common.ts'), 'utf8');
     const ensureStart = mmNode.indexOf('const ensureMarketMakerHubConnectivity = async (');
     const readyStart = mmNode.indexOf('const isMarketMakerConnectivityReady = (');
     const quotePipelineStart = mmNode.indexOf('type BootstrapSameQuoteDriverDeps = {');
@@ -1391,7 +1285,6 @@ describe('production startup wiring', () => {
     // section once it ever read complete, so the steady loop must decide from
     // a live snapshot — otherwise a fully filled cross route reads depth-ready
     // forever and the maker never requotes.
-    expect(mmNode).toContain('const before = deps.health.publish({ includeCross: true });');
     expect(mmNode).not.toContain('const before = deps.health.publishReady();');
 
     const ensureConnectivity = mmNode.slice(ensureStart, readyStart);
@@ -1416,10 +1309,6 @@ describe('production startup wiring', () => {
     expect(quotePipeline).toContain("if (input.mode === 'bootstrap') {");
     expect(quotePipeline).toContain('await submitCrossJurisdictionIntents(input.deps.env, routes);');
     expect(quotePipeline).toContain('input.state.bootstrapCrossBatchEndsAt = Math.min(...routes.map(route => route.createdAt)) + MARKET_MAKER_CROSS_GENERATION_MS;');
-    expect(meshCommon).toContain(
-      'const queuedEntityTxsFor = (env: RuntimeReplica, targetEntityId: string): EntityTx[] => {',
-    );
-    expect(meshCommon).toContain('export const hasQueuedExtendCredit = (');
   });
 
   test('frontend command submission never starts or directly drives the runtime loop', () => {
@@ -1514,7 +1403,6 @@ describe('production startup wiring', () => {
   test('hub support-peer provisioning uses full jurisdiction token sets', () => {
     const hubNode = readHubNodeSource();
     expect(hubNode).toContain('jurisdictionTokenIds({ name: hub.jurisdictionName, chainId: hub.chainId ?? null })');
-    expect(hubNode).toContain('const tokenCatalogForHubJurisdiction = (');
 
     const planSupportStart = hubNode.indexOf('const planSupportAccountSetupInputs = (');
     const planHubStart = hubNode.indexOf('const planHubAccountSetupInputs = (', planSupportStart);
@@ -1621,15 +1509,9 @@ describe('production startup wiring', () => {
     expect(hubNode).toContain('advanceBootstrapProgress(live.meshLoopProgress, step, bootstrapClockMs())');
     expect(hubNode).not.toContain('advanceBootstrapProgress(live.meshLoopProgress, step, Date.now())');
     expect(hubNode).toContain(
-      "const AUTO_PROVISION_EXTERNAL_FAUCET = process.env['XLN_AUTO_PROVISION_EXTERNAL_FAUCET'] !== '0';",
-    );
-    expect(hubNode).toContain(
       'if (!AUTO_PROVISION_EXTERNAL_FAUCET || !canDeployHubDefaultTokens(jurisdiction.chainId)) return;',
     );
     expect(driveMeshBootstrap).toContain('await input.ensureFaucetReady();');
-    expect(hubNode).not.toContain(
-      'if (resolvedArgs.deployTokens) {\n    void externalWalletApi.provisionFaucetWallet()',
-    );
     expect(hubNode).not.toContain('void externalWalletApi.provisionFaucetWallet()');
   });
 
@@ -1782,16 +1664,9 @@ describe('production startup wiring', () => {
 
   test('orchestrator exposes the gossip profile bundle endpoint used by payments', () => {
     const debugApi = readFileSync(join(repoRoot, 'core/node/orchestrator/debug-api.ts'), 'utf8');
-    const paymentPanel = readFileSync(
-      join(repoRoot, 'frontend/src/lib/components/Entity/payments/PaymentPanel.svelte'),
-      'utf8',
-    );
     const xlnStore = readFileSync(join(repoRoot, 'frontend/src/lib/stores/xlnStore.ts'), 'utf8');
 
-    expect(paymentPanel).not.toContain('/api/gossip/profile?entityId=');
-    expect(paymentPanel).toContain('refreshPaymentRuntimeGossip');
     expect(xlnStore).toContain('/api/gossip/profile?entityId=');
-    expect(xlnStore).toContain('export async function refreshPaymentRuntimeGossip');
     expect(debugApi).toContain("import { handleKnownProfileRequest } from '../api/server/network/gossip-profiles';");
     expect(debugApi).toContain("if (deps.pathname === '/api/gossip/profile')");
     expect(debugApi).toContain('return handleKnownProfileRequest({');

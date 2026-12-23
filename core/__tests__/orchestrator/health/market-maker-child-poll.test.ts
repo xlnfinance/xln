@@ -106,3 +106,37 @@ test('malformed health payload is rejected and clears cached health', async () =
   await poller.pollHealthOnce();
   expect(child.lastHealth).toBeNull();
 });
+
+test('a late answer from a replaced child process never reaches its successor', async () => {
+  const child = createChild();
+  const answer = createDeferred<Record<string, unknown> | null>();
+  const requests: Array<[string, number | undefined]> = [];
+  const poller = createMarketMakerChildPoller({
+    child, host: '127.0.0.1', healthTimeoutMs: 30, fullHealthTimeoutMs: 50,
+    fetchJson: async (url, timeoutMs) => {
+      requests.push([url, timeoutMs]);
+      return await answer.promise;
+    },
+  });
+  const poll = poller.pollHealthOnce();
+  child.proc = { exitCode: null } as ChildProcess;
+  answer.resolve({ runtimeId: 'runtime-old', startupPhase: 'offers-ready' });
+  await poll;
+  expect(requests).toEqual([['http://127.0.0.1:21040/api/health', 30]]);
+  expect(child.lastHealth).toBeNull();
+  expect(child.lastInfo).toBeNull();
+  expect(child.lastStartupPhase).toBeNull();
+});
+
+test('health without a startup phase keeps the last reported phase', async () => {
+  const child = createChild();
+  const answers = [{ startupPhase: 'bootstrap-cross' }, { runtimeId: 'runtime-health' }];
+  const poller = createMarketMakerChildPoller({
+    child, host: '127.0.0.1', healthTimeoutMs: 30, fullHealthTimeoutMs: 50,
+    fetchJson: async () => answers.shift() ?? null,
+  });
+  await poller.pollHealthOnce();
+  await poller.pollHealthOnce();
+  expect(child.lastInfo).toMatchObject({ runtimeId: 'runtime-health', startupPhase: 'bootstrap-cross' });
+  expect(child.lastStartupPhase).toBe('bootstrap-cross');
+});

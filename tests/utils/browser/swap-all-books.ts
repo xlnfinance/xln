@@ -1,3 +1,4 @@
+import { flowStep } from '../flow/recorder.mts';
 import { expect, type Page, type TestInfo } from '../../global-setup.mts';
 import { parseUnits } from 'ethers';
 import { buildDefaultEntitySwapPairs, getTokenInfo } from '../../../core/account/utils';
@@ -79,6 +80,7 @@ async function selectPair(page: Page, pair: (typeof pairs)[number]): Promise<voi
 }
 
 export async function verifyAllBooks(page: Page, info: TestInfo): Promise<void> {
+  await flowStep('Open Accounts with three hubs.');
   const hubs = await connectBookAccounts(page);
   const before = await Promise.all(hubs.map(hub => readAccount(page, hub.id)));
   const snapshots = new Map<string, RelayMarketSnapshotPayload>();
@@ -95,6 +97,7 @@ export async function verifyAllBooks(page: Page, info: TestInfo): Promise<void> 
       snapshots.set(`${source.hubEntityId}:${message.payload.pairId}`, message.payload);
     });
   });
+  await flowStep('Open every market of every hub and see its offers.');
   await page.getByTestId('home-swap').click();
   const book = page.getByTestId('orderbook').locator('visible=true').first();
   const observed = [];

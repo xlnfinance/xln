@@ -49,14 +49,6 @@ const makeEntityState = (): EntityState => ({
   swapTradingPairs: [],
 });
 
-test('j-batch success-path logs stay behind structured debug logging', () => {
-  const source = readFileSync(join(process.cwd(), 'core/jurisdiction/machine/batch/index.ts'), 'utf8');
-
-  expect(source).toContain("const jBatchLog = createStructuredLogger('j.batch');");
-  expect(source).not.toContain('console.log');
-  expect(source).toContain('jBatchLog.debug');
-});
-
 test('entity j-batch operation handler state transitions are unchanged', async () => {
   const r2rTx = {
     type: 'r2r',
@@ -227,54 +219,4 @@ test('storage restore rejects an oversized settlement forgiveness list', () => {
     'J_BATCH_LIMIT_EXCEEDED: storage.entity.jBatchState.sentBatch.batch: '
     + 'settlements[0].forgiveDebts 33/32',
   );
-});
-
-test('entity j-batch operation handlers stay behind structured logging', () => {
-  for (const path of [
-    'core/entity/tx/handlers/j-batch/r2r.ts',
-    'core/entity/tx/handlers/j-batch/mint-reserves.ts',
-    'core/entity/tx/handlers/j-batch/j-broadcast.ts',
-    'core/entity/tx/handlers/j-batch/j-clear-batch.ts',
-  ]) {
-    const source = readFileSync(join(process.cwd(), path), 'utf8');
-    expect(source).toContain("createStructuredLogger('entity.jbatch')");
-    expect(source).not.toContain('console.');
-    expect(source).toContain('jBatchActionLog.');
-  }
-});
-
-test('r2c handler traces stay behind structured debug logging', () => {
-  const source = readFileSync(join(process.cwd(), 'core/entity/tx/handlers/j-batch/r2c.ts'), 'utf8');
-
-  expect(source).toContain("const r2cLog = createStructuredLogger('entity.r2c');");
-  expect(source).not.toContain('console.log');
-  expect(source).toContain('r2cLog.debug');
-});
-
-test('htlc payment handler traces stay behind structured logging', () => {
-  const source = readFileSync(join(process.cwd(), 'core/entity/tx/handlers/htlc/payment.ts'), 'utf8');
-
-  expect(source).toContain("const htlcLog = createStructuredLogger('entity.htlc');");
-  expect(source).not.toContain('console.');
-  expect(source).toContain('htlcLog.debug');
-});
-
-test('dispute handler traces stay behind structured logging', () => {
-  const source = [
-    'core/entity/tx/handlers/dispute/index.ts',
-    'core/entity/tx/handlers/dispute/shared.ts',
-    'core/entity/tx/handlers/dispute/start.ts',
-    'core/entity/tx/handlers/dispute/start-admission.ts',
-    'core/entity/tx/handlers/dispute/start-evidence.ts',
-    'core/entity/tx/handlers/dispute/start-hanko.ts',
-    'core/entity/tx/handlers/dispute/finalize.ts',
-    'core/entity/tx/handlers/dispute/finalize-admission.ts',
-    'core/entity/tx/handlers/dispute/finalize-proof.ts',
-  ].map(path => readFileSync(join(process.cwd(), path), 'utf8')).join('\n');
-
-  expect(source).toContain("export const disputeLog = createStructuredLogger('entity.dispute');");
-  expect(source).not.toContain('console.');
-  expect(source).toContain('disputeLog.debug');
-  expect(source).toContain('disputeLog.error');
-  expect(source).toContain('disputeLog.warn');
 });

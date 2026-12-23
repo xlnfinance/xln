@@ -102,7 +102,6 @@ const auditHubId = entity('11');
 const auditPeerId = entity('22');
 const auditSignerId = addr('41');
 const auditTransformerAddress = addr('51');
-const auditLockId = `0x${'71'.repeat(32)}`;
 
 describe('audit dispute and HTLC regressions', () => {
   // The start itself may still wait in our draft: a frozen Account reveals before the chain shows any dispute.

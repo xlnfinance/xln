@@ -8,6 +8,8 @@ import { WithdrawSheet } from '../components/WithdrawSheet';
 import { TokenPicker } from '../components/TokenPicker';
 import { useApp } from '../runtime/store';
 import { useSubmission } from '../runtime/hooks';
+import { sendEntityTxs } from '../runtime/tx';
+import { buildAddTokenTx } from '../runtime/financial/manage';
 import { getEmbeddedEnv } from '../runtime/adapter';
 import { peekXLN } from '../runtime/xln-loader';
 import { formatMoney, amountInputText, signableAmount } from '../runtime/format';
@@ -70,7 +72,7 @@ export function Move() {
 	const [reserveRecipientId, setReserveRecipientId] = useState('');
 	const [externalRecipient, setExternalRecipient] = useState('');
 	const [reviewing, setReviewing] = useState(false);
-	const { busy, submit } = useSubmission<MoveMode | 'approve' | 'approve-max'>();
+	const { busy, submit } = useSubmission<MoveMode | 'approve' | 'approve-max' | 'token'>();
 	const fundingRequest = useMemo(() => {
 		try { return { funding: readPaymentFunding(params), error: '' }; }
 		catch (error) { return { funding: null, error: error instanceof Error ? error.message : String(error) }; }
@@ -145,6 +147,7 @@ export function Move() {
 	const targetAccountSigned = recipientId !== wallet.entityId || Boolean(targetAccount && targetAccount.frameHeight >= 1);
 	const targetAccountHasToken = recipientId !== wallet.entityId
 		|| Boolean(targetAccount && targetAccount.tokens.some(token => token.tokenId === intent.tokenId));
+	const addsToken = to === 'account' && targetAccountSigned && !targetAccountHasToken;
 	const check = (mode: MoveMode): string | null =>
 		validateMove({
 			intent,
@@ -202,6 +205,14 @@ export function Move() {
 			if (max) await approveDepositoryMax(wallet.entityId, wallet.signerId, externalRow.tokenAddress, tokenId);
 			else await approveDepository(wallet.entityId, wallet.signerId, externalRow.tokenAddress, amount, tokenId);
 			toast(max ? `Depository may now pull ${meta.symbol} from your jurisdiction balance` : `Depository may now take ${formatMoney(amount, meta.decimals)} ${meta.symbol} from your jurisdiction balance`);
+		});
+	};
+	const addToken = async (): Promise<void> => {
+		if (!wallet.signerId) return;
+		const signerId = wallet.signerId;
+		await submit('token', async () => {
+			await sendEntityTxs(wallet.entityId, signerId, [buildAddTokenTx(intent.targetHubId, tokenId)]);
+			toast(`Asked ${displayEntityName(wallet.names, intent.targetHubId)} to accept ${meta.symbol}`);
 		});
 	};
 	const accountIdFor = (side: 'from' | 'to'): string =>
@@ -382,6 +393,11 @@ export function Move() {
 					) : null}
 
 					<div className="actions">
+						{addsToken ? (
+							<button type="button" className="btn primary" disabled={busy !== null || !commandReady} onClick={() => void addToken()} data-testid="move-add-token">
+								{busy === 'token' ? 'Adding…' : `Add ${meta.symbol}`}
+							</button>
+						) : null}
 						{needsAllowance ? (
 							<>
 								<button type="button" className="btn" disabled={busy !== null || !commandReady || amount <= 0n} onClick={() => void approve(false)} data-testid="move-approve">
@@ -392,7 +408,7 @@ export function Move() {
 								</button>
 							</>
 						) : null}
-						<button type="button" className="btn primary" disabled={busy !== null || !commandReady || fundingSubmitted || Boolean(nowIssue) || needsAllowance} onClick={() => (to === 'external' ? setReviewing(true) : void go('now'))} data-testid="move-now">
+						<button type="button" className={`btn ${addsToken ? 'ghost' : 'primary'}`} disabled={busy !== null || !commandReady || fundingSubmitted || Boolean(nowIssue) || needsAllowance} onClick={() => (to === 'external' ? setReviewing(true) : void go('now'))} data-testid="move-now">
 							<Icon name="check" size={15} />
 							{busy === 'now' ? 'Sending…' : directTransfer ? 'Review transfer' : to === 'external' ? 'Review withdrawal' : 'Sign & send'}
 						</button>
@@ -400,7 +416,9 @@ export function Move() {
 							{busy === 'draft' ? 'Adding…' : 'Add to batch'}
 						</button>
 					</div>
-					{(amountText || from === 'external') && (nowIssue || draftIssue) ? (
+					{addsToken ? (
+						<p className="note">Your account with {displayEntityName(wallet.names, intent.targetHubId)} does not hold {meta.symbol} yet. Add it once, then send. No chain transaction, no fee.</p>
+					) : (amountText || from === 'external') && (nowIssue || draftIssue) ? (
 						<p className="note" style={{ color: nowIssue ? 'var(--dispute)' : 'var(--ink-2)' }}>{nowIssue ?? draftIssue}</p>
 					) : null}
 

@@ -2,26 +2,12 @@ import { XLN_PROTOCOL_VERSION } from '../../../protocol/version';
 
 import { expect, test } from 'bun:test';
 
-import {
-  decodeRuntimeAdapterBrowserMessage,
-  decodeRuntimeAdapterMessage,
-  encodeRuntimeAdapterMessage,
-} from '../../../node/api/runtime-adapter/codec';
+import { encodeRuntimeAdapterMessage } from '../../../node/api/runtime-adapter/codec';
 
 import { RemoteRuntimeAdapter } from '../../../node/api/runtime-adapter/remote';
-
-const entityId = `0x${'aa'.repeat(32)}`;
-
-const counterpartyId = `0x${'bb'.repeat(32)}`;
-
-const adapterAuthChallenge = `0x${'41'.repeat(32)}`;
+import { decodeTestRuntimeAdapterMessage } from '../../helpers/runtime-adapter/radapter-fixture';
 
 process.env['XLN_RADAPTER_AUTH_SEED'] = process.env['XLN_RADAPTER_AUTH_SEED'] || 'seed';
-
-const decodeTestRuntimeAdapterMessage = <T>(raw: unknown): T =>
-  (typeof raw === 'string'
-    ? decodeRuntimeAdapterBrowserMessage(raw)
-    : decodeRuntimeAdapterMessage(raw)) as unknown as T;
 
 test('remote runtime adapter does not reconnect after unauthorized auth', async () => {
   const previousWebSocket = globalThis.WebSocket;

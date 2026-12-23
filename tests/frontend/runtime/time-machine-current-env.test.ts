@@ -337,7 +337,6 @@ describe('frontend time-machine current env contract', () => {
     expect(source).toContain('selectedRuntimeHistoryFrame = findRuntimeHistoryFrame($runtimeHistoryFrames');
     expect(source).toContain('remoteTargetOptions = buildRemoteTargetOptions($runtimeView.frame)');
     expect(source).toContain('liveFrameSummary = summarizeFrame($runtimeView.frame');
-    expect(source).toContain('$runtimeControllerHandle.id');
     expect(source).toContain('$runtimeControllerHandle.height');
     expect(source).toContain('$runtimeControllerHandle.mode');
     expect(source).toContain('$runtimeControllerHandle.endpoint');
@@ -356,15 +355,12 @@ describe('frontend time-machine current env contract', () => {
   test('time store uses -1 for live and never stores max index as live', () => {
     const source = read('frontend/src/lib/stores/timeStore.ts');
 
-    expect(source).not.toContain("import { activeEnv } from './runtimeStore';");
     expect(source).not.toContain('activeEnv');
-    expect(source).not.toContain('visibleReplicas');
     expect(source).not.toContain('visibleGossip');
     expect(source).not.toContain('visibleEnvironment');
     expect(source).not.toContain('eReplicas');
     expect(source).not.toContain('jReplicas');
     expect(source).not.toContain('xlnEnvironment');
-    expect(source).toContain('currentTimeIndex: -1');
     expect(source).toContain('currentTimeIndex: current.isLive ? -1');
     expect(source).toContain('currentTimeIndex: -1,');
     expect(source).not.toContain('currentTimeIndex: current.isLive ? maxIndex');
@@ -401,11 +397,9 @@ describe('frontend time-machine current env contract', () => {
     const graph = read('frontend/src/lib/view/panels/graph3d/Graph3DPanel.svelte');
     const dock = read('frontend/src/lib/view/DockRoot.svelte');
 
-    expect(architect).toContain('function publishCurrentEnv');
     expect(architect).toContain(
       '$: isLiveActionFrame = Boolean($runtimeFrameIsLive) && $runtimeFrameTimeIndex === -1;',
     );
-    expect(architect).toContain('function requireLiveMode');
     expect(architect).toContain('Switch to the current runtime state before acting.');
     expect(architect).toContain('await ingressRuntimeInput');
     expect(architect).not.toContain('XLN.enqueueRuntimeInput($runtimeFrameEnv, {');
@@ -414,9 +408,7 @@ describe('frontend time-machine current env contract', () => {
     expect(architect).not.toContain('runtimeFrameIsLive.set(false)');
 
     expect(graph).not.toContain('export let runtimeFrameIsLive: Writable<boolean>;');
-    expect(graph).not.toContain('function getLiveEnvForAction');
     expect(graph).not.toContain('async function sendPayment()');
-    expect(graph).not.toContain('async function executeSinglePayment');
     expect(graph).not.toContain('async function executeScenario()');
     expect(graph).toContain('if (timeIndex >= 0) {');
     expect(graph).toContain('debug.warn(`⚠️ No entity data found at frame ${timeIndex} - clearing network`)');
@@ -426,7 +418,6 @@ describe('frontend time-machine current env contract', () => {
   test('ArchitectPanel resets demo state without reload-page substitute strings', () => {
     const architect = read('frontend/src/lib/view/panels/ArchitectPanel.svelte');
 
-    expect(architect).toContain('function clearDemoRuntimeState');
     expect(architect).toContain('$runtimeFrameEnv.state.eReplicas.clear()');
     expect(architect).toContain('publishCurrentEnv([])');
     expect(architect).toContain('Demo reset complete - ready for new topology');

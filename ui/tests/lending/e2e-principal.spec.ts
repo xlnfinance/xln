@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, flowStep, test, type Page } from '../test';
 import { safeStringify } from '../../../core/protocol/serialization';
 import { enterStack } from '../stack';
 import { readAccount, readPools, setCreditLimit, readRoutingEvidence, type Parties } from './financial-evidence';
@@ -13,6 +13,7 @@ const home = async (page: Page) => {
 };
 async function fundedWallet(page: Page): Promise<Parties> {
   const wallet = await enterStack(page);
+  await flowStep('Get 100 test USDC.');
   await page.getByTestId('home-faucet').click();
   await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received');
   await page.getByTestId('account-row').first().click();
@@ -54,6 +55,7 @@ test('term loan spends principal, repays partially then fully, and keeps saver m
     expect(borrowerIds.hubId).toBe(lenderIds.hubId);
     await setBankPolicy(page, borrowerIds, { termId: '1h', savingsInterestBps: 100, loanInterestBps: 200, loanLateMs: 3_600_000, maxPrincipal: 2_000_000n });
     const before = await readAccount(borrower, borrowerIds);
+    await flowStep('The saver lends 5 USDC to the bank for one hour.');
     await page.getByTestId('wallet-tutorial').click();
     await page.getByTestId('tour-chapter').selectOption('lending');
     await page.getByRole('button', { name: '1 hour', exact: true }).click();
@@ -69,6 +71,7 @@ test('term loan spends principal, repays partially then fully, and keeps saver m
     await expect(page.getByTestId('tour')).toHaveAttribute('data-step', 'borrow');
     await home(page);
     await expect(page.getByTestId('home-total')).toContainText('100.00');
+    await flowStep('The saver leaves no room for incoming money.');
     // Exhaust the saver's incoming capacity without changing the bank's debt.
     await page.getByTestId('account-row').first().click();
     await page.getByRole('button', { name: 'Extend credit', exact: true }).click();
@@ -77,6 +80,7 @@ test('term loan spends principal, repays partially then fully, and keeps saver m
     await credit.getByRole('button', { name: 'Extend credit', exact: true }).click();
     await expect.poll(async () => (await readAccount(page, lenderIds)).credit).toBe('95000000');
     await home(page);
+    await flowStep('The borrower asks for 2 USDC at 2 percent.');
     await borrower.getByTestId('wallet-tutorial').click();
     await borrower.getByTestId('tour-chapter').selectOption('borrow');
     await borrower.getByTestId('lend-side-borrow').click();
@@ -85,11 +89,13 @@ test('term loan spends principal, repays partially then fully, and keeps saver m
     await borrower.getByTestId('lend-rate').fill('2');
     await expect(borrower.getByTestId('lend-submit')).toBeDisabled();
     const receive = borrower.getByTestId('receive-spectrum');
+    await flowStep('The borrower agrees to receive it on credit.');
     await receive.getByRole('button', { name: '0% collateral', exact: true }).click();
     await receive.getByRole('checkbox').uncheck();
     await borrower.getByTestId('receive-spectrum-confirm').click();
     await expect.poll(async () => (await readAccount(borrower, borrowerIds)).credit).toBe('102000000');
     await expect(borrower.getByTestId('lend-submit')).toBeEnabled();
+    await flowStep('The borrower reads the total and takes the loan.');
     await borrower.getByTestId('lend-submit').click();
     await expect(borrower.getByTestId('loan-total')).toContainText('2.04 USDC');
     await expect(borrower.getByTestId('loan-maximum')).toContainText('2.08 USDC');
@@ -103,6 +109,7 @@ test('term loan spends principal, repays partially then fully, and keeps saver m
     await expect.poll(async () => (await readPools(page, lenderIds)).map(pool => pool.principal)).toEqual(['5000000']);
     const [fundedPool] = await readPools(page, lenderIds);
     if (!fundedPool) throw new Error('LENDING_POOL_MISSING');
+    await flowStep('The saver asks for the money back: the bank waits for room.');
     // A real UI withdrawal stays payable while capacity is absent. The bank's
     // independent borrower loan remains active throughout the withdrawal.
     await lending(page);
@@ -113,6 +120,7 @@ test('term loan spends principal, repays partially then fully, and keeps saver m
       .toEqual([{ id: `close:${fundedPool.positionId}`, kind: 'close-early' }]);
     await expect.poll(async () => (await readPools(page, lenderIds))[0]?.status).toBe('queued');
     await expect(page.getByTestId('lending-withdrawal-queued')).toBeVisible();
+    await flowStep('The saver makes room and the money arrives.');
     await home(page);
     await expect(page.getByTestId('home-total')).toContainText('100.00');
     await page.getByTestId('account-row').first().click();
@@ -127,6 +135,7 @@ test('term loan spends principal, repays partially then fully, and keeps saver m
     expect((await loans(borrower, borrowerIds)).map(loan => loan.status)).toEqual(['active']);
     const disbursed = await readAccount(borrower, borrowerIds);
     expect(disbursed.borrowingLimit).toBe(before.borrowingLimit);
+    await flowStep('The borrower pays the saver with the borrowed money.');
     await home(borrower);
     await expect(borrower.getByTestId('home-total')).toContainText('100.00');
     await expect(borrower.getByTestId('home-loan-debt')).toContainText('You owe $2.00');
@@ -143,6 +152,7 @@ test('term loan spends principal, repays partially then fully, and keeps saver m
     await borrower.getByTestId('receipt-done').click();
     await expect.poll(async () => (await readAccount(page, lenderIds)).balance).toBe('102000000');
     await expect(page.getByTestId('payment-notification')).toContainText('Received');
+    await flowStep('The borrower repays 1 USDC.');
     await page.getByRole('button', { name: 'Dismiss payment notification' }).click();
     await borrower.getByTestId('tour-chapter').selectOption('repay');
     await lending(borrower);
@@ -159,6 +169,7 @@ test('term loan spends principal, repays partially then fully, and keeps saver m
     expect(partial.principalAmount).toBe((1_000_000n + initialInterest).toString());
     expect(partial.interestRemainder).toBe((initialNumerator % denominator).toString());
     await expect(borrower.getByTestId('lending-repay-amount')).toHaveValue('');
+    await flowStep('The borrower repays the rest.');
     await borrower.getByTestId('lending-repay').click();
     await expect.poll(async () => (await loans(borrower, borrowerIds)).map(loan => loan.status)).toEqual(['repaid']);
     const repaid = await readAccount(borrower, borrowerIds);
@@ -174,6 +185,7 @@ test('term loan spends principal, repays partially then fully, and keeps saver m
     expect(repaid.balance).toBe((100_000_000n - debit - interest).toString());
     expect(repaid.borrowingLimit).toBe(before.borrowingLimit);
     expect(repaid.debt).toBe('0');
+    await flowStep('Check that the saver and the borrower are settled.');
     await lending(page);
     await expect(page.getByTestId('lending-close')).toHaveCount(0);
     await expect.poll(async () => (await readPools(page, lenderIds)).map(pool => pool.status)).toEqual(['closed']);

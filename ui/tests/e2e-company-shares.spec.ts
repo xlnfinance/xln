@@ -1,0 +1,120 @@
+import { expect, flowStep, test, type Page } from './test';
+import { fundRegistration, openOwnership, registeredId } from './company-wallet';
+import { enterStack } from './stack';
+
+/** One billion shares are 1% of a class. The company sells half a million for 50 USDC. */
+const SHARES = '500000';
+const PRICE = '0.0001';
+const PAID = '50';
+
+/** The page holds the book twice, for a wide screen and for a phone. */
+const book = (page: Page) => page.getByTestId('orderbook').locator('visible=true').first();
+
+const goHome = (page: Page) => page.getByTestId('nav-home').locator('visible=true').first().click();
+
+const shot = async (page: Page, name: string) => {
+  const directory = process.env['XLN_SHARES_DIR'];
+  if (directory) await page.screenshot({ path: `${directory}/${name}.png`, fullPage: true, animations: 'disabled' });
+};
+
+/** Choose both sides of a swap by symbol, as a person does. */
+async function chooseMarket(page: Page, pay: string, receive: string) {
+  const pickers = page.getByTestId('swap-screen').locator('.picker');
+  for (const [side, symbol] of [[0, pay], [1, receive]] as const) {
+    const picker = pickers.nth(side);
+    if ((await picker.locator('button.pill').innerText()).includes(symbol)) continue;
+    await picker.locator('button.pill').click();
+    await picker.getByRole('option').filter({ hasText: symbol }).first().click();
+  }
+}
+
+test(
+  'a company sells its control shares on the exchange and another person buys them',
+  { tag: '@functional' },
+  async ({ page, browser, baseURL }) => {
+    test.setTimeout(120_000);
+    if (!baseURL) throw new Error('COMPANY_SHARES_URL_MISSING');
+    await enterStack(page);
+    await fundRegistration(page);
+    await flowStep('Register the company.');
+    await openOwnership(page);
+    await page.getByTestId('entity-formation').locator(':scope > summary').click();
+    const name = `Aurora ${crypto.randomUUID().slice(0, 8)}`;
+    await page.getByTestId('formation-name').fill(name);
+    await page.getByTestId('formation-submit').click();
+    const entityId = await registeredId(page);
+    await shot(page, '01-registered');
+    const share = `CONTROL-${BigInt(entityId)}`;
+    await page.getByTestId('formation-result').getByRole('button', { name: 'Open governance' }).click();
+
+    await flowStep('Issue the shares into the reserve of the company.');
+    await page.getByTestId('release-shares').click();
+    await expect(page.getByTestId('shares-control')).toHaveText('100,000,000,000', { timeout: 20_000 });
+    await shot(page, '02-released');
+
+    await flowStep('Open an Account of the company with a hub.');
+    await goHome(page);
+    await page.getByTestId('test-money-choose-hub').click();
+    await shot(page, '03-open-account');
+    await page.getByRole('button', { name: /^H1 hub/ }).click();
+    await page.getByTestId('open-account-submit').click();
+    await expect(page.getByTestId('account-row').first()).toBeVisible({ timeout: 20_000 });
+    await shot(page, '04-company-home');
+
+    await flowStep('Lock shares in that Account.');
+    await page.getByTestId('home-move').click();
+    const token = page.locator('.picker').first();
+    await token.locator('button.pill').click();
+    await token.getByRole('option').filter({ hasText: share }).click();
+    await page.getByTestId('move-from-reserve').click();
+    await page.getByTestId('move-to-account').click();
+    await page.getByTestId('move-amount').fill(SHARES);
+    await shot(page, '05-move');
+    await page.getByTestId('move-add-token').click();
+    await expect(page.getByTestId('move-now')).toBeEnabled({ timeout: 20_000 });
+    await page.getByTestId('move-now').click();
+    await shot(page, '06-moved');
+
+    await flowStep('Offer the shares for USDC.');
+    await goHome(page);
+    await page.getByTestId('home-swap').click();
+    await chooseMarket(page, share, 'USDC');
+    await expect(page.getByTestId('swap-screen')).toContainText('Up to 500,000', { timeout: 30_000 });
+    await page.getByTestId('swap-give').fill(SHARES);
+    await page.getByTestId('swap-limit-price').fill(PRICE);
+    await shot(page, '07-sell');
+    await page.getByTestId('swap-submit').click();
+    await expect(book(page)).toContainText('500,000', { timeout: 20_000 });
+    await shot(page, '08-order-rests');
+
+    await flowStep('Another person opens a wallet and gets 100 USDC.');
+    const context = await browser.newContext({ baseURL });
+    const buyer = await context.newPage();
+    try {
+      await enterStack(buyer);
+      await buyer.getByTestId('home-faucet').click();
+      await expect(buyer.getByTestId('test-money-status')).toHaveText('100 USDC received');
+      await flowStep('The buyer finds the share and takes the offer.');
+      await buyer.getByTestId('home-swap').click();
+      await expect(buyer.getByTestId('swap-give')).toBeVisible();
+      await shot(buyer, '09-buyer-swap');
+      await chooseMarket(buyer, 'USDC', share);
+      const offer = book(buyer).getByText(PRICE, { exact: true }).first();
+      await expect(offer).toBeVisible({ timeout: 20_000 });
+      await buyer.getByTestId('swap-give').fill(PAID);
+      await offer.click();
+      await shot(buyer, '10-buy');
+      await buyer.getByTestId('swap-submit').click();
+      await flowStep('Both wallets show the trade.');
+      await goHome(buyer);
+      await expect(buyer.getByTestId(`token-net-${share}`)).toContainText('499,', { timeout: 20_000 });
+      await shot(buyer, '11-buyer-owns');
+      await goHome(page);
+      await expect(page.getByTestId('token-net-USDC')).toHaveText('50.00', { timeout: 20_000 });
+      await expect(page.getByTestId('home-gas')).toContainText('ETH');
+      await shot(page, '12-company-paid');
+    } finally {
+      await context.close();
+    }
+  },
+);

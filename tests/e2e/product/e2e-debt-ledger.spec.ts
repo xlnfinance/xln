@@ -1,3 +1,4 @@
+import { flowStep } from '../../utils/flow/recorder.mts';
 import { expect, test, type Page } from '../../global-setup.mts';
 import { JsonRpcProvider } from 'ethers';
 import { Depository__factory } from '../../../jurisdictions/typechain-types/factories/Depository.sol/Depository__factory';
@@ -141,6 +142,7 @@ test(
       });
       const hubPath = `/entity/${hubId}`;
       const accountPath = `${hubPath}/account/${alice.entityId}`;
+      await flowStep('The hub gives credit to the wallet.');
       const hubCore = await hub.read<EntityView>(hubPath);
       if (!hubCore.signerId) throw new Error('DEBT_HUB_SIGNER_MISSING');
       const beforeHub = await hub.read<AccountView>(accountPath);
@@ -168,6 +170,7 @@ test(
       await expect
         .poll(async () => (await hubReader.read<AccountView>(accountPath)).currentHeight, WAIT)
         .toBeGreaterThan(beforeHub.currentHeight);
+      await flowStep('Spend borrowed money.');
       const before = await readBrowser(page, alice.entityId, hubId);
       evidence.before = before;
       expect(before.disputeConfig).toEqual({ leftResponseSeconds: 86_400, rightResponseSeconds: 86_400 });
@@ -207,10 +210,12 @@ test(
       evidence.paid = paid;
       console.log('DEBT_STAGE payment-150-committed-both-owners');
 
+      await flowStep('Get gas for the chain.');
       // The only faucet here buys transaction gas; the debtor's token reserve stays zero.
       await page.getByTestId('nav-manage').locator('visible=true').first().click();
       await page.getByTestId('manage-assets').click();
       await clickFaucet(page, 'gas', expect);
+      await flowStep('Start a dispute with the hub.');
       await page.getByTestId('nav-home').locator('visible=true').first().click();
       await page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`).click();
       await page.getByTestId('account-manage').click();
@@ -246,9 +251,11 @@ test(
       expect(batches.filter(row => row.args.nonce === BigInt(paid.entityNonce + 1))).toHaveLength(1);
       console.log('DEBT_STAGE dispute-start-receipt');
       evidence.started = { ...started, txHash: start.transactionHash, blockHash: start.blockHash };
+      await flowStep('Look at the running dispute in Activity.');
       await page.getByTestId('nav-activity').locator('visible=true').first().click();
       await page.screenshot({ path: testInfo.outputPath('dispute-active-history.png'), fullPage: true });
 
+      await flowStep('Move the chain clock past the dispute period.');
       // This runner owns its private chain. Preserve the actual signed window, never shorten it.
       // Advance both the private chain and the browser wallet clock to disputeTimeout + 1.
       const latest = await provider.getBlock('latest');
@@ -264,6 +271,7 @@ test(
       } finally {
         await page.clock.resume();
       }
+      await flowStep('Finish the dispute: a debt is left.');
       await expect
         .poll(async () => {
           const state = await readBrowser(page, alice.entityId, hubId);
@@ -320,6 +328,7 @@ test(
         finalProofbodyHash: finalization.args.finalProofbodyHash,
       };
       evidence.mirrored = mirrored;
+      await flowStep('Read the debt on the Assets screen.');
       const final = await readBrowser(page, alice.entityId, hubId);
       expect(final.reserve).toBe('0');
       expect(final.collateral).toBe('0');

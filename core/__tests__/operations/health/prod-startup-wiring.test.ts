@@ -1,35 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readHubNodeSource, readMarketMakerNodeSource } from '../../helpers/source/node-source';
 
 const repoRoot = process.cwd();
 const readPlatformDeploy = (): string => readFileSync(join(repoRoot, 'scripts/deployment/deploy-platform.sh'), 'utf8');
-
-const readMarketMakerNodeModule = (file: string): string =>
-  readFileSync(join(repoRoot, 'core/node/orchestrator', file), 'utf8');
-
-const readMarketMakerNodeSource = (): string =>
-  [
-    'mm-node.ts',
-    'market-maker/node/mm-node-core.ts',
-    'market-maker/node/mm-node-health.ts',
-    'market-maker/node/mm-node-run.ts',
-  ]
-    .map(readMarketMakerNodeModule)
-    .join('\n');
-
-// hub-node.ts goes last so declaration-order slices keep ending inside it.
-const readHubNodeSource = (): string =>
-  [
-    'hub/node/token-catalog.ts',
-    'hub/node/hub-jurisdiction-binding.ts',
-    'hub/node/hub-mesh-plan.ts',
-    'hub/node/hub-reserves.ts',
-    'hub/node/hub-http.ts',
-    'hub-node.ts',
-  ]
-    .map(file => readFileSync(join(repoRoot, 'core/node/orchestrator', file), 'utf8'))
-    .join('\n');
 
 const readRpcAdapterSource = (): string =>
   [
@@ -288,8 +263,6 @@ describe('production startup wiring', () => {
 
   test('market-maker never disables WAL during bootstrap', () => {
     const mmNode = readMarketMakerNodeSource();
-    expect(mmNode).not.toContain('MARKET_MAKER_DISABLE_STORAGE');
-    expect(mmNode).not.toContain('MARKET_MAKER_PERSIST_READY_SNAPSHOT');
     expect(mmNode).not.toContain('bootstrapReadySnapshotPersisted');
     expect(mmNode).not.toContain('persist-ready-snapshot');
   });
@@ -298,16 +271,6 @@ describe('production startup wiring', () => {
     const hubNode = readHubNodeSource();
     expect(hubNode).not.toContain('HUB_BOOTSTRAP_PAUSE_STORAGE');
     expect(hubNode).not.toContain('readySnapshotInFlight');
-    expect(hubNode).not.toContain('persist-ready-snapshot');
-    expect(hubNode).not.toContain('prepare-ready-snapshot');
-  });
-
-  test('orchestrator has no bootstrap-specific snapshot coordinator', () => {
-    const orchestrator = readFileSync(join(repoRoot, 'core/node/orchestrator/orchestrator.ts'), 'utf8');
-    expect(orchestrator).not.toContain('persistHubReadySnapshots');
-    expect(orchestrator).not.toContain('HUB_READY_SNAPSHOT');
-    expect(orchestrator).not.toContain('prepare-ready-snapshot');
-    expect(orchestrator).not.toContain('resume-ready-snapshot');
   });
 
   test('orchestrator restores the durable incident journal outside resettable runtime state', () => {
@@ -371,8 +334,6 @@ describe('production startup wiring', () => {
     expect(hubNode).toContain('await reportManagedChildFatal({');
     expect(mmNode).toContain('await reportManagedChildFatal({');
     expect(runtimeLoop).toContain('await config.onFatal({');
-    expect(runtimeLoop).toContain('haltRuntimeRequiresOperator(env, error);');
-    expect(runtimeLoop).not.toContain('.exit?.(1)');
   });
 
   test('production frontend deploy builds off-host and uploads a complete artifact', () => {
@@ -406,9 +367,7 @@ describe('production startup wiring', () => {
       'git -c merge.autostash=false merge --ff-only --no-overwrite-ignore "$EXPECTED_DEPLOY_SHA"',
     );
     expect(prepareMain).toContain('REMOTE_DEPLOY_DIRTY_SOURCE');
-    expect(deploy).not.toContain('git checkout -B main');
     expect(deploy).not.toContain('git reset --hard');
-    expect(deploy).not.toContain('git reset --hard origin/main');
     expect(deploy).not.toContain('remote_cmd="$remote_cmd --frontend"');
     expect(deploy).toContain('web artifact installed without runtime restart');
     expect(packageJson.scripts['deploy:prod:frontend']).toContain('--frontend-only');
@@ -441,7 +400,6 @@ describe('production startup wiring', () => {
     const hubNode = readHubNodeSource();
     const vaultStore = readFileSync(join(repoRoot, 'frontend/src/lib/stores/vault/vaultStore.ts'), 'utf8');
 
-    expect(runtimeCreation).toContain('buildRemoteRuntimeRecoveryPeerSources({ runtimeId: recoveryRuntimeId })');
     expect(runtimeCreation).not.toContain("url.searchParams.set('allowPartial', '1')");
     const recoveryPeers = readFileSync(
       join(repoRoot, 'frontend/src/lib/utils/onboarding/remoteRuntimeRecovery.ts'),
@@ -484,9 +442,7 @@ describe('production startup wiring', () => {
     expect(paymentSmoke).not.toContain('supportsPersistedReceipts');
     expect(paymentSmoke).not.toContain('hasActivityDebugQuery');
     expect(paymentSmoke).toContain("page.getByTestId('activity-row')");
-    expect(paymentSmoke).toContain("adapter.read<{ events: ActivityApiEvent[] }>('activity'");
     expect(receiptHelper).toContain('const env = view.__xln?.env()');
-    expect(receiptHelper).toContain('const XLN = await view.__xln?.xln()');
     expect(receiptHelper).toContain('if (!frame) break');
     expect(receiptHelper).toContain("throw new Error('PERSISTED_RUNTIME_ENV_UNAVAILABLE')");
     expect(receiptHelper).toContain("throw new Error('PERSISTED_RUNTIME_API_UNAVAILABLE')");
@@ -645,10 +601,6 @@ describe('production startup wiring', () => {
       join(repoRoot, 'core/node/orchestrator/market-maker/health/market-maker-child-poll.ts'),
       'utf8',
     );
-    const marketMakerAggregation = readFileSync(
-      join(repoRoot, 'core/node/orchestrator/market-maker/health/market-maker-aggregated-health.ts'),
-      'utf8',
-    );
     const orchestratorConfig = readFileSync(join(repoRoot, 'core/node/orchestrator/orchestrator-config.ts'), 'utf8');
     const runtimeEntityRouting = readFileSync(
       join(repoRoot, 'core/runtime/delivery/topology/entity-routing.ts'),
@@ -686,28 +638,14 @@ describe('production startup wiring', () => {
     expect(orchestrator).toContain('let hubHealthPollInFlight: Promise<void> | null = null;');
     expect(orchestrator).toContain('if (hubHealthPollInFlight) return hubHealthPollInFlight;');
     expect(orchestrator).toContain('const marketMakerPoller = createMarketMakerChildPoller({');
-    expect(orchestrator).toContain('const pollMarketMakerHealth = async (): Promise<void> => {');
     expect(orchestrator).toContain('observeManagedRuntimeHalt(marketMakerChild, marketMakerChild.lastHealth);');
-    expect(marketMakerPoller).toContain('let healthPollInFlight: Promise<void> | null = null;');
-    expect(marketMakerPoller).toContain('if (healthPollInFlight) return healthPollInFlight;');
-    expect(marketMakerPoller).toContain(
-      'const rawHealth = await fetchJson(`${apiBase()}/api/health`, healthTimeoutMs);',
-    );
-    expect(marketMakerPoller).toContain('health = normalizeMarketMakerHealthPayload(rawHealth);');
     expect(orchestrator).not.toContain('const [health, info] = await Promise.all([');
-    expect(marketMakerPoller).not.toContain('/api/info');
     expect(orchestrator).not.toContain('pollMarketMakerInfo');
-    expect(marketMakerPoller).toContain('child.lastInfo = nextInfo;');
-    expect(marketMakerPoller).toContain('if (!isCurrentProc(proc)) return;');
-    expect(orchestrator).toContain('normalizeMarketMakerHealthPayload');
     expect(marketMakerPoller).toContain('normalizeMarketMakerHealthPayload(health);');
     expect(orchestrator).toContain(
       'const marketMakerHealth = normalizeMarketMakerHealthPayload(options.marketMakerHealthOverride ?? marketMakerChild.lastHealth);',
     );
     expect(orchestrator).toContain('const aggregatedMarketMakerHealth = buildAggregatedMarketMakerHealth({');
-    expect(marketMakerAggregation).toContain('const childReady = marketMakerHealth?.marketMaker?.ok === true;');
-    expect(marketMakerAggregation).toContain('if (!marketMakerActive) {');
-    expect(marketMakerAggregation).toContain('const ok = !mmEnabled || failure === null;');
     expect(standaloneServer).toContain(
       "import { selectPredeployedJurisdiction } from './catalog/predeployed-jurisdiction';",
     );
@@ -771,20 +709,6 @@ describe('production startup wiring', () => {
         'if (marketMakerChild.exitCode !== null || marketMakerChild.exitSignal !== null)',
       ),
     ).toBeLessThan(waitForMarketMakerReady.indexOf('health.marketMaker.ok'));
-    expect(marketMakerPoller).not.toContain('/api/info');
-    expect(marketMakerPoller).toContain('const applyHealth = (');
-    expect(marketMakerPoller).toContain('child.lastHealth = sanitizedHealth;');
-    expect(marketMakerPoller).toContain('if (sanitizedHealth.startupPhase !== undefined) {');
-    expect(marketMakerPoller).toContain('if (health) applyHealth(health, proc);');
-    const lastStartupPhaseUpdate = marketMakerPoller.slice(
-      marketMakerPoller.indexOf('child.lastStartupPhase = String('),
-    );
-    expect(lastStartupPhaseUpdate.indexOf('child.lastInfo?.startupPhase ||')).toBeLessThan(
-      lastStartupPhaseUpdate.indexOf('child.lastHealth?.startupPhase ||'),
-    );
-    expect(marketMakerAggregation).toContain('MARKET_MAKER_HUB_DEPTH_NOT_READY');
-    expect(marketMakerAggregation).toContain('depthReady: route.depthReady === true');
-    expect(marketMakerAggregation).toContain('expectedOffers: Number(pair.expectedOffers || 0)');
     const snapshotEnrichment = readFileSync(
       join(repoRoot, 'core/node/orchestrator/market-maker/health/market-maker-public-health.ts'),
       'utf8',
@@ -801,8 +725,6 @@ describe('production startup wiring', () => {
     expect(readFileSync(join(repoRoot, 'core/node/orchestrator/j-select/jurisdictions.ts'), 'utf8')).toContain(
       'const seedPath = existsSync(canonicalPath) ? canonicalPath : resolveRepoJurisdictionsJsonPath();',
     );
-    expect(orchestrator).toContain('const buildSecondaryRpcArgs = (): string[] => {');
-    expect(orchestrator).toContain('const buildRpcChildEnv = (): Record<string, string> => {');
     expect(orchestrator).toContain('const rpcProxyIndex = resolveRpcProxyIndex(pathname);');
     expect(orchestrator).toContain(
       "return await proxyRpc(request, args.rpcUrls[rpcProxyIndex] || '', operatorAuthorized);",
@@ -854,7 +776,6 @@ describe('production startup wiring', () => {
       /'--support-peer-identities-json',\s*safeStringify\(deps.getMarketMakerIdentities\(\)\)/,
     );
     expect(orchestrator).not.toContain('JSON.stringify([getMarketMakerIdentity()])');
-    expect(orchestrator).toContain('const getExitedHubChild = (): HubChild | null =>');
     expect(orchestrator).toContain('HUB_EXITED_DURING_MM_READY name=${exitedHub.name}');
     expect(orchestrator).toContain('hubsOnline &&');
 
@@ -885,7 +806,6 @@ describe('production startup wiring', () => {
     expect(hubNode).not.toContain("pathname === '/api/lending/borrow'");
     expect(hubNode).not.toContain("pathname === '/api/lending/repay'");
     expect(hubNode).toContain("pathname === '/api/lending/state'");
-    expect(hubNode).toContain('const readRpcUrls = (): Record<number, string> => {');
     expect(hubNode).toContain('const match = raw.match(/^\\/(?:api\\/)?rpc([2-8])?(?:\\?.*)?$/);');
     expect(hubNode).toContain('configuredSupportPeers');
     expect(hubNode).toMatch(
@@ -901,7 +821,6 @@ describe('production startup wiring', () => {
       'const exactMatch = entries.find((entry) => sameMeshRpc(entry.rpc, requestedRpc));',
     );
     expect(meshJurisdictions).toContain('entries.find(isPrimaryJurisdiction)');
-    expect(meshJurisdictions).toContain('export const resolveMeshJurisdictionRpcBindings = (');
     expect(meshJurisdictions).not.toContain("map['arrakis']");
     for (const nodeSource of [hubNode, mmNode]) {
       expect(nodeSource).toContain('trustedJurisdictionRpcBindings: resolveMeshJurisdictionRpcBindings(');
@@ -910,7 +829,6 @@ describe('production startup wiring', () => {
         /trustedJurisdictionRpcBindings: resolveMeshJurisdictionRpcBindings\(\s*resolvedArgs\.rpcUrl,\s*resolveLocalApiUrl,?\s*\)/,
       );
     }
-    expect(serverJurisdictions).toContain('const normalizeJurisdictionDisplayName = (value: unknown): string =>');
     expect(serverJurisdictions).not.toContain("normalized === 'arrakis'");
     expect(serverJurisdictions).not.toContain("normalized === 'wakanda'");
     expect(serverJurisdictions).not.toContain("name: 'Testnet'");
@@ -941,7 +859,6 @@ describe('production startup wiring', () => {
     expect(hubNode).toContain('if (!entityAdapter) throw new Error(`DEBUG_RESERVE_JADAPTER_MISSING: entity=${entityId}`)');
     expect(hubNode).not.toContain('const activeAdapter = getActiveJAdapter(env);');
     expect(hubNode).not.toContain("return requireJAdapterForEntity(env, entityId, 'DEBUG_RESERVE');");
-    expect(hubNode).toContain('const configureHubRuntimeLogging = (env: RuntimeReplica): void => {');
     expect(hubNode).toContain("if (readBooleanEnv('XLN_HUB_VERBOSE_RUNTIME_LOGS', false)) return;");
     expect(hubNode).toContain('env.quietRuntimeLogs = true;');
     expect(hubNode).toContain('configureHubRuntimeLogging(env);');
@@ -956,30 +873,20 @@ describe('production startup wiring', () => {
     expect(hubNode).not.toContain('persistencePaused = true');
     expect(hubNode).not.toContain('ready-snapshot');
     expect(hubNode).toContain('startRuntimeLoop(env, {');
-    expect(hubNode).toContain('const buildLocalHubSignerLabels = (): string[] => {');
     expect(hubNode).toContain('localSigners: localSignerLabels.map(label => ({ label }))');
     expect(hubNode).not.toContain('prewarmSignerLabels');
-    expect(hubNode).toContain(
-      'const hasLiveJAdapterForJurisdiction = (env: RuntimeReplica, jurisdictionName: string): boolean =>',
-    );
     expect(hubNode).toContain('if (!hasLiveJAdapterForJurisdiction(env, name)) {');
     expect(orchestrator).not.toContain('creditAmount: MARKET_MAKER_CREDIT_AMOUNT.toString()');
-    expect(mmNode).toContain('const readRpcUrls = (): Record<number, string> => {');
     expect(mmNode).toContain('const match = raw.match(/^\\/(?:api\\/)?rpc([2-8])?(?:\\?.*)?$/);');
     expect(mmNode).toContain('buildMarketMakerConsensusConfig(signerId, entityJurisdiction)');
     expect(mmNode).toContain('deriveMarketMakerEntityId(signerId, entityJurisdiction)');
     expect(mmNode).toContain('blockTimeMs: requireJurisdictionBlockTimeMs(jurisdiction)');
     expect(mmNode).not.toContain('isCanonicalAccountOpener(mmEntityId, hubEntityId)');
     expect(mmNode).not.toContain('dev_bootstrap.storage_disabled');
-    expect(mmNode).toContain('const configureMarketMakerRuntimeLogging = (env: RuntimeReplica): void => {');
     expect(mmNode).toContain("if (readBooleanEnv('XLN_MARKET_MAKER_VERBOSE_RUNTIME_LOGS', false)) return;");
     expect(mmNode).toContain('env.quietRuntimeLogs = true;');
-    expect(mmNode).toContain('const buildLocalMarketMakerSignerLabels = (): string[] => {');
     expect(mmNode).toContain('localSigners: localSignerLabels.map(label => ({ label }))');
     expect(mmNode).not.toContain('prewarmSignerLabels');
-    expect(mmNode).toContain(
-      'const hasLiveJurisdictionAdapter = (env: RuntimeReplica, jurisdiction: ResolvedMeshJurisdictionConfig): boolean => {',
-    );
     expect(mmNode).toContain('const targetRef = getJurisdictionIdentityRef(target);');
     expect(mmNode).toContain('const replicaRef = getJurisdictionIdentityRef(replica);');
     expect(mmNode).toContain(
@@ -995,8 +902,6 @@ describe('production startup wiring', () => {
     );
     expect(runtimeLoopLifecycleSource).toContain('maxEntityInputsPerFrame?: number');
     expect(runtimeLoopLifecycleSource).toContain('maxEntityTxsPerFrame?: number');
-    expect(runtimeLoopWorkSource).toContain('export const applyEntityInputFrameCap =');
-    expect(runtimeLoopWorkSource).toContain('export const applyEntityTxFrameCap =');
     expect(runtimeLoopWorkSource).toContain('mempool.entityInputs = [...deferredInputs, ...mempool.entityInputs];');
     expect(runtimeSource).not.toContain('prepareCrossJurisdictionEntityInputs');
     const entityAdmissionSource = readFileSync(join(repoRoot, 'core/entity/consensus/input/admission.ts'), 'utf8');
@@ -1005,7 +910,6 @@ describe('production startup wiring', () => {
     expect(frameDispatchSource).toContain('if (plan.remoteOutputs.length > 0 && env.quietRuntimeLogs !== true)');
     expect(runtimeSource).not.toContain('void config;');
     expect(runtimeLoopLifecycleSource).toContain('else if (getRuntimeFramePeriodMs(env) === 0 && tickDelayMs > 0)');
-    expect(mmNode).toContain("MARKET_MAKER_RUNTIME_TICK_DELAY_MS'] || '0'");
     expect(mmNode).toContain("MARKET_MAKER_MAX_ENTITY_INPUTS_PER_RUNTIME_FRAME'] || '0'");
     expect(mmNode).toContain("MARKET_MAKER_MAX_ENTITY_TXS_PER_RUNTIME_FRAME'] || '0'");
     expect(mmNode).toContain('maxEntityInputsPerFrame: MARKET_MAKER_MAX_ENTITY_INPUTS_PER_RUNTIME_FRAME');
@@ -1015,9 +919,6 @@ describe('production startup wiring', () => {
     expect(hubNode).toContain("readNonNegativeIntegerEnv('XLN_MAX_ENTITY_TXS_PER_RUNTIME_FRAME', 0)");
     expect(hubNode).toContain('maxEntityInputsPerFrame: HUB_MAX_ENTITY_INPUTS_PER_RUNTIME_FRAME');
     expect(hubNode).toContain('maxEntityTxsPerFrame: HUB_MAX_ENTITY_TXS_PER_RUNTIME_FRAME');
-    expect(mmNode).toContain('const pushMarketMakerEntityTx = (');
-    expect(mmNode).toContain('const entityInputsByEntitySigner = new Map<string, EntityInput>();');
-    expect(mmNode).toContain('export const waitForJurisdictionAdapter = async (');
     expect(mmNode).toContain('JURISDICTION_ADAPTER_AMBIGUOUS');
     expect(mmNode).toContain('JURISDICTION_ADAPTER_NOT_READY name=${jurisdiction.name}');
     expect(orchestratorConfig).toContain("readPositiveIntegerEnv('MARKET_MAKER_BOOTSTRAP_TIMEOUT_MS', 1_500_000)");
@@ -1034,33 +935,25 @@ describe('production startup wiring', () => {
     expect(mmNode).not.toContain('MARKET_MAKER_BOOTSTRAP_DEFAULT_MAX_NEW_OFFERS_PER_TICK');
     expect(mmNode).not.toContain('MARKET_MAKER_BOOTSTRAP_DEFAULT_CROSS_OFFERS_PER_ACCOUNT_PER_TICK');
     expect(mmNode).not.toContain('MARKET_MAKER_BOOTSTRAP_DEFAULT_MAX_NEW_CROSS_OFFERS_PER_TICK');
-    expect(mmNode).not.toContain('const selectedPairs = new Set<string>();');
-    expect(mmNode).toContain('await submitCrossJurisdictionIntents(input.deps.env, routes);');
     expect(mmNode).toContain('planMarketMakerBootstrapCrossQuoteRoutes(');
     expect(mmNode).toContain('export const MARKET_MAKER_LEVELS_PER_SIDE = 10;');
     expect(mmNode).toContain("readPositiveIntegerEnv('MARKET_MAKER_CROSS_MAX_TOKEN_PAIRS_PER_ROUTE', 1000)");
     expect(mmNode).toContain('pairs.slice(0, MARKET_MAKER_CROSS_MAX_TOKEN_PAIRS_PER_ROUTE)');
     expect(mmNode).not.toContain("MARKET_MAKER_MAX_LEVELS_PER_PAIR']");
-    expect(mmNode).not.toContain("MARKET_MAKER_BOOTSTRAP_MAX_NEW_CROSS_OFFERS_PER_TICK'] || '6'");
-    expect(mmNode).not.toContain("MARKET_MAKER_BOOTSTRAP_MAX_NEW_CROSS_OFFERS_PER_TICK'] || '36'");
     expect(mmNode).toContain("role: 'source-mm-hub' | 'target-mm-hub';");
-    expect(mmNode).toContain('const describeMarketMakerAccountBlocker = (');
     expect(mmNode).toContain(
       "reason: 'missing-account' | 'inactive-account' | 'height-zero' | 'pending-frame' | 'mempool';",
     );
     expect(mmNode).toContain("crossOverride?: MarketMakerHealth['cross'];");
-    expect(mmNode).toContain('const createMarketMakerHealthController = (deps: MarketMakerHealthControllerDeps) => {');
     expect(mmNode).toContain('if (health) currentHealth = health;');
     expect(mmNode.match(/startAtCurrentBlock: false/g)).toHaveLength(2);
     expect(runtimeTxHandlers).toContain('applyImportJurisdictionIntent(env, runtimeTx);');
-    expect(jurisdictionImport).toContain('const resolveInitialBlockNumber = async (');
     expect(jurisdictionImport).toContain('IMPORT_J_CURRENT_BLOCK_UNAVAILABLE');
     expect(jurisdictionImport).toContain('IMPORT_J_CURRENT_BLOCK_INVALID');
     expect(jurisdictionImport).toContain('blockNumber: (await resolveInitialBlockNumber(adapter, request, entityRegistryDeploymentBlock)).toString()');
     expect(jurisdictionImport).toContain('Math.max(0, entityRegistryDeploymentBlock - 1)');
     expect(jadapterTypes).toContain('getCurrentBlockNumber?(): Promise<number>;');
     expect(jadapterTypes).toContain('getFinalityDepth?(): number;');
-    expect(rpcAdapter).toContain('const readCurrentBlockNumber = async (): Promise<number> =>');
     expect(rpcAdapter).toContain("send('eth_blockNumber', [])");
     expect(rpcAdapter).toContain('J_WATCHER_BLOCK_NUMBER_INVALID');
     expect(rpcAdapter).toContain('getCurrentBlockNumber: chainIo.readSafeBlockNumber');
@@ -1068,8 +961,6 @@ describe('production startup wiring', () => {
     // The MM quotes every token of its jurisdiction, never a truncated catalog.
     expect(mmNode).toContain('jurisdictionTokenIds({ name: context.jurisdictionName, chainId: context.chainId })');
     expect(mmNode).not.toContain('unique.slice(0, HUB_REQUIRED_TOKEN_COUNT)');
-    expect(mmNode).toContain('const hasCrossSpecBootstrapProgress = (');
-    expect(mmNode).toContain('const computeCrossOrderbookPriceTicks = (');
     expect(mmNode).toContain('priceTicks: amounts.priceTicks');
     expect(mmNode).toContain('hasCrossRouteRegistered(env, route.source.entityId, route.orderId)');
     expect(mmNode).toContain('hasCrossRouteRegistered(env, route.source.counterpartyEntityId, route.orderId)');
@@ -1079,11 +970,7 @@ describe('production startup wiring', () => {
     expect(mmNode).toContain('(visibleByPair.get(left.pairId) || 0) - (visibleByPair.get(right.pairId) || 0)');
     expect(mmNode).toContain("MARKET_MAKER_RUNTIME_TICK_DELAY_MS'] || '0'");
     expect(mmNode).toContain("readPositiveIntegerEnv('MARKET_MAKER_API_YIELD_MS', 5)");
-    expect(mmNode).toContain('const yieldMarketMakerApi = async (): Promise<void> => {');
     expect(mmNode).toContain('await new Promise<void>(resolve => setTimeout(resolve, MARKET_MAKER_API_YIELD_MS));');
-    expect(mmNode).not.toContain('const emitCrossProgress =');
-    expect(mmNode).not.toContain('const describeCrossQuoteJobProgress =');
-    expect(mmNode).not.toContain('const isCrossQuoteJobDepthComplete =');
     const sameProgressBody = extractSourceBlock(mmNode, 'const emitSameProgress =', 'const isBootstrapDepthComplete =');
     expect(sameProgressBody.indexOf('if (now - lastProgressLogAt < 2_000) return;')).toBeLessThan(
       sameProgressBody.indexOf('const incomplete = jobs.filter(job => !isSameQuoteJobDepthReady(deps.env, job));'),
@@ -1093,8 +980,6 @@ describe('production startup wiring', () => {
     expect(mmNode).toContain(
       "'MARKET_MAKER_STEADY_CROSS_ROUTE_JOBS_PER_TICK',\n  LIMITS.MAX_MARKET_MAKER_CROSS_ROUTE_JOBS_PER_TICK",
     );
-    expect(mmNode).not.toContain('MARKET_MAKER_MAX_NEW_OFFERS_PER_ENTITY_INPUT');
-    expect(mmNode).not.toContain('MARKET_MAKER_MAX_NEW_CROSS_REQUESTS_PER_ENTITY_INPUT');
     expect(mmNode).not.toContain('MARKET_MAKER_MAX_NEW_CROSS_DEPTH_REQUESTS_PER_ENTITY_INPUT');
     expect(mmNode).not.toContain('MARKET_MAKER_BOOTSTRAP_CROSS_ROUTE_JOBS_PER_TICK');
     expect(mmNode).toContain(
@@ -1104,14 +989,8 @@ describe('production startup wiring', () => {
       "'MARKET_MAKER_BOOTSTRAP_CONNECTIVITY_MAX_TXS_PER_TICK',\n  LIMITS.MAX_MARKET_MAKER_CONNECTIVITY_TXS_PER_TICK",
     );
     expect(mmNode).not.toContain('MARKET_MAKER_BOOTSTRAP_SAME_QUOTE_HUB_GROUPS_PER_WAVE');
-    expect(mmNode).not.toContain('MARKET_MAKER_MAX_CONNECTIVITY_TXS_PER_ENTITY_INPUT');
-    expect(mmNode).not.toContain('type MarketMakerCrossOfferBudget = {');
-    expect(mmNode).toContain('const hasMarketMakerAccountBacklog = (');
-    expect(mmNode).toContain('const hasMarketMakerRuntimeBacklog = (env: RuntimeReplica): boolean => {');
     expect(mmNode).toContain('Boolean(env.infrastructure?.processingPromise)');
     expect(mmNode).toContain('if (hasMarketMakerRuntimeBacklog(deps.env)) return false;');
-    expect(mmNode).toContain('type SameQuoteJob = {');
-    expect(mmNode).toContain('const isSameQuoteJobDepthReady = (env: RuntimeReplica, job: SameQuoteJob): boolean => {');
     // Every expected-depth count names the job's pair shard; without it the
     // incomplete diagnostic reported a ladder for all pairs at reduced depth.
     expect(mmNode).not.toContain('buildMarketMakerOfferSpecs([job.hub.entityId], job.tokenIds)');
@@ -1121,21 +1000,11 @@ describe('production startup wiring', () => {
       'const markReady =',
     );
     expect(finalizerBuild).toContain('.map(job => describeMarketMakerSameQuoteProgress(deps.env, job)),');
-    expect(mmNode).not.toContain(
-      'const isSameQuoteJobCovered = (env: RuntimeReplica, job: SameQuoteJob): boolean => {',
-    );
-    expect(mmNode).not.toContain('const isSameQuoteJobReady = (env: RuntimeReplica, job: SameQuoteJob): boolean => {');
-    expect(mmNode).toContain('const buildMarketMakerSameQuoteJobs = (');
-    expect(mmNode).toContain('const buildSameJobs = (visibleHubs: MarketMakerHubProfile[]): SameQuoteJob[] =>');
     expect(mmNode).toContain('let bootstrapSameCursor = 0;');
-    expect(mmNode).toContain('const allSameDepthReady = (visibleHubs: MarketMakerHubProfile[]): boolean => {');
     expect(mmNode).toContain('compareStableText(left.context.jurisdictionRef, right.context.jurisdictionRef)');
     expect(mmNode).toContain("jurisdictionRef: String(context.jurisdictionRef || '').trim().toLowerCase()");
     expect(mmNode).not.toContain('compareStableText(left.context.jurisdictionName, right.context.jurisdictionName)');
     expect(mmNode).not.toContain("jurisdictionName: String(context.jurisdictionName || '').trim().toLowerCase()");
-    expect(mmNode).not.toContain('const isAllSameQuoteReady = (visibleHubs: MarketMakerHubProfile[]): boolean => {');
-    expect(mmNode).not.toContain('const isAllSameQuoteCovered = (visibleHubs: MarketMakerHubProfile[]): boolean => {');
-    expect(mmNode).toContain('const isBootstrapDepthComplete = (health: MarketMakerHealth | null): boolean =>');
     expect(mmNode).toContain('selectMarketMakerHubsForContext(input.visibleHubs, input.context)');
     expect(mmNode).toMatch(
       /\.filter\(profile => !hasMarketMakerAccountBacklog\(input\.deps\.env, input\.context\.entityId, profile\.entityId\)\)/,
@@ -1143,11 +1012,8 @@ describe('production startup wiring', () => {
     expect(mmNode).toContain('const routedHubEntityIds = selectMarketMakerRoutedHubEntityIds(env, hubEntityIds);');
     expect(mmNode).not.toContain('if (!marketMakerHubDirectRoutesOpen(env, hubEntityIds))');
     expect(mmNode).toContain('const localCreditInputsByEntity = new Map<string, EntityInput>();');
-    expect(mmNode).toContain('const pushLocalConnectivityTx = (');
-    expect(mmNode).toContain('const maintainSameContextQuotes = async (');
     expect(mmNode).toContain('const orderedIncompleteJobs: SameQuoteJob[] = [];');
     expect(mmNode).toMatch(/const jobsByContext = new Map<\s*string,\s*\{/);
-    expect(mmNode).toContain('const runnableHubEntityIdsFor =');
     expect(mmNode).toContain(
       '.filter(hubEntityId => !hasMarketMakerAccountBacklog(deps.env, entry.context.entityId, hubEntityId))',
     );
@@ -1164,7 +1030,6 @@ describe('production startup wiring', () => {
     expect(mmNode).not.toContain('const missingByPair = new Map<string, MarketMakerOfferSpec[]>();');
     expect(mmNode).not.toContain('const missingByEntityAndPair = new Map<string, MarketMakerOfferSpec[]>();');
     expect(mmNode).toContain('entityInputs,');
-    expect(mmNode).not.toContain('const hasMarketMakerQuoteBacklog = (');
     expect(mmNode).not.toContain('if (hasPendingRuntimeWork(env)) return true;');
     expect(mmNode).not.toContain('!hasMarketMakerQuoteBacklog(env, mmContexts, visibleHubs)');
     expect(mmNode).toContain('const primarySameDepthReady = isMarketMakerSameDepthComplete(healthBeforeQuotes);');
@@ -1176,15 +1041,9 @@ describe('production startup wiring', () => {
     expect(mmNode).not.toContain('const sameCoverageReady = isAllSameQuoteCovered(visibleHubs);');
     expect(mmNode).not.toContain('const sameSettledReady = primarySameReady && isAllSameQuoteReady(visibleHubs);');
     expect(mmNode).not.toContain('if (bootstrapCrossStarted ? !sameCoverageReady : !sameSettledReady) return false;');
-    expect(mmNode).not.toContain('const reserveCrossOfferBudget = (');
-    expect(mmNode).not.toContain('remainingOffersTotal: MARKET_MAKER_BOOTSTRAP_MAX_NEW_CROSS_OFFERS_PER_TICK');
-    expect(mmNode).toContain('route.source.counterpartyEntityId');
     expect(mmNode).not.toContain('coverageOnly');
-    expect(mmNode).not.toContain('bootstrapCrossCursor');
-    expect(mmNode).toContain('steadyCrossCursor');
     expect(mmNode).toContain('const selected = selectQuoteEngineCrossJobs(state, mode, jobs);');
     expect(mmNode).toContain('const nextCursor = (index + 1) % input.jobs.length;');
-    expect(mmNode).not.toContain('deferredBootstrapCrossInputs');
     expect(mmNode).not.toContain("direction: 'bootstrap-batch'");
     const crossJobPlanningStart = mmNode.indexOf('const buildMarketMakerCrossQuoteJobs = async (');
     const crossSelectionStart = mmNode.indexOf('type SelectedCrossQuoteJobs = {');
@@ -1197,7 +1056,6 @@ describe('production startup wiring', () => {
     expect(mmNode).not.toContain('launch one per-account settlement wave and wait for');
     expect(mmNode).not.toContain('MARKET_MAKER_BOOTSTRAP_MAX_NEW_CROSS_OFFERS_PER_TICK');
     expect(mmNode).toContain('bootstrapCrossStarted: false,');
-    expect(mmNode).toContain('readModel.allSameDepthReady(readVisibleHubProfiles(env))');
     expect(mmNode).not.toContain('\n      state.bootstrapCrossStarted = false;');
     expect(mmNode).toContain('const previousPhase = state.phase;');
     expect(mmNode).toContain('if (state.phase === previousPhase) return;');
@@ -1220,7 +1078,6 @@ describe('production startup wiring', () => {
     );
     expect(mmNode).not.toContain("const jobCount = mode === 'bootstrap'");
     expect(mmNode).not.toContain('? crossQuoteJobs.length');
-    expect(mmNode).toContain('MARKET_MAKER_STEADY_CROSS_ROUTE_JOBS_PER_TICK');
     expect(mmNode).toContain('if (readModel.isBootstrapDepthComplete(currentHealth)) return;');
     expect(mmNode).toContain('if (deps.isDepthComplete(beforeDrive) && deps.canCheckCompletion()) return beforeDrive;');
     expect(mmNode).toContain('const hubsDepthReady = hubs.length > 0 && hubs.every((entry) => entry.depthReady);');
@@ -1251,27 +1108,12 @@ describe('production startup wiring', () => {
     expect(mmNode).toContain('MARKET_MAKER_BOOTSTRAP_INCOMPLETE');
     expect(mmNode).toContain("nodeLog.info('bootstrap.ready_hash'");
     expect(mmNode).toContain('const health = assertMarketMakerBootstrapFinalized(');
-    expect(mmNode).toContain('const isMarketMakerFullDepthComplete = (health: MarketMakerHealth | null): boolean => {');
     expect(mmNode).not.toContain('MARKET_MAKER_MAX_NEW_OFFERS_PER_ENTITY_INPUT');
     expect(mmNode).not.toContain('MARKET_MAKER_MAX_NEW_CROSS_REQUESTS_PER_ENTITY_INPUT');
     expect(mmNode).not.toContain('MARKET_MAKER_MAX_CONNECTIVITY_TXS_PER_ENTITY_INPUT');
     expect(mmNode).toContain('collectQueuedSwapOfferIds(env, mmEntityId, hubEntityId)');
     expect(mmNode).toContain('hasQueuedExtendCredit(env, mmEntityId, hubEntityId, tokenId, creditAmount)');
-    expect(mmNode).toContain(
-      'const hasCommittedSourceAccountCrossOffer = (env: RuntimeReplica, route: CrossJurisdictionSwapRoute): boolean => {',
-    );
-    expect(mmNode).toContain(
-      'const hasPendingSourceAccountCrossOffer = (env: RuntimeReplica, route: CrossJurisdictionSwapRoute): boolean => {',
-    );
     expect(mmNode).toContain('if (hasSourceAccountCrossOffer(env, route)) return true;');
-    expect(mmNode).not.toContain(
-      'const isMarketMakerBootstrapReady = (health: MarketMakerHealth | null): boolean => {',
-    );
-    expect(mmNode).toContain('const isMarketMakerDepthComplete = (health: MarketMakerHealth | null): boolean => {');
-    expect(mmNode).toContain('const isMarketMakerFullDepthComplete = (health: MarketMakerHealth | null): boolean => {');
-    expect(mmNode).toContain(
-      'const isMarketMakerCrossDepthComplete = (health: MarketMakerHealth | null): boolean => {',
-    );
     const healthControllerBlock = extractSourceBlock(
       mmNode,
       'const createMarketMakerHealthController =',

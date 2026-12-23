@@ -1,3 +1,4 @@
+import { flowStep } from '../../utils/flow/recorder.mts';
 import { test, expect, type Page } from '../../global-setup.mts';
 import { API_BASE_URL, ensureE2EBaseline } from '../../utils/e2e-baseline';
 import { connectRuntimeToHub } from '../../utils/e2e-connect';
@@ -102,10 +103,12 @@ test(
       await connectRuntimeToHub(recipient, payee, h3);
       await expectDeliveryDrained(recipient, expect);
       const payer = await openHubWallet(page, 'three-hub-sender');
+      await flowStep('The payer gets 100 test USDC.');
       await page.getByTestId('home-faucet').click();
       await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received');
       await expectDeliveryDrained(page, expect);
       const path = [payer.entityId, h1, h2, h3, payee.entityId];
+      await flowStep('Wait for a route through three hubs.');
       await expect(async () => expect(await quotedRoute(page, path)).toBeDefined()).toPass({ timeout: 30_000 });
       const route = await quotedRoute(page, path);
       if (!route) throw new Error('THREE_HUB_QUOTE_UNAVAILABLE');
@@ -126,6 +129,7 @@ test(
       await expect(quote).toHaveAttribute('data-route-path', path.join(','));
       await expect(quote).toHaveAttribute('data-sender-amount', route.senderAmount);
       await expect(quote).toHaveAttribute('data-fee-amount', route.totalFee);
+      await flowStep('Pay.');
       const before = await mesh(page, h1, h2, h3);
       const sender = await readAccount(page, h1),
         receiver = await readAccount(recipient, h3);
@@ -150,6 +154,7 @@ test(
           for (const hold of account.holds) expect(hold).toMatchObject({ incoming: '0', outgoing: '0' });
         }
       };
+      await flowStep('Check the balances of both wallets and of every hub.');
       await expect(balances).toPass({ timeout: 30_000 });
       const after = await mesh(page, h1, h2, h3);
       moved(before.first, after.first, forwarded);
