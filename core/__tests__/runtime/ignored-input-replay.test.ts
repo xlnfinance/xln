@@ -68,7 +68,7 @@ const hubState = (env: RuntimeReplica) => env.state.eReplicas.get(`${hub.id}:${h
  * A frame of the Hub reads [B1, C1, ...ignored, B2]. C sends the ignored inputs, and the Hub accepts none of them.
  * Recovery must still rebuild the Entity frame that the Hub signed, whatever a stranger put between two inputs of B.
  */
-const replayAround = async (ignored: (runtimeId: string) => DeliverableEntityInput[]): Promise<void> => {
+const replayAround = async (ignored: (runtimeId: string) => DeliverableEntityInput[]): Promise<number> => {
   const makeHub = () => makeRuntime('ignored-vote-replay-hub', [hub], [b1, b2, c1]);
   const [live, twin] = [makeHub(), makeHub()];
   const b = makeRuntime('ignored-vote-replay-b', [b1, b2], [hub]);
@@ -123,7 +123,8 @@ const replayAround = async (ignored: (runtimeId: string) => DeliverableEntityInp
   writeRuntimeMetadata(twin, ENV_REPLAY_MODE_KEY, true);
 
   // A refused input may end the frame. The rest then runs in the next one, as in the Runtime loop.
-  for (let input: RuntimeInput | null = selected; input;) {
+  let frames = 0;
+  for (let input: RuntimeInput | null = selected; input; frames += 1) {
     const result = await applyRuntimeInput(live, input);
     expect(result.appliedRuntimeInput.entityInputs.filter(row => row.bftMessage)).toEqual([]);
     twin.infrastructure!.replayEntityContexts = structuredClone(result.entityContexts);
@@ -134,13 +135,14 @@ const replayAround = async (ignored: (runtimeId: string) => DeliverableEntityInp
     input = result.deferredEntityInputs.length ? { runtimeTxs: [], entityInputs: [...result.deferredEntityInputs] } : null;
   }
   expect([b1, b2, c1].map(peer => hubState(live).accounts.get(peer.id)?.currentHeight)).toEqual([1, 1, 1]);
+  return frames;
 };
 
 const frameHash = `0x${'ab'.repeat(32)}`;
 
 /** C signs its envelope but not the votes: they name an old height, so the Hub ignores them and the log keeps no row. */
-test.each([0, 2])('replay rebuilds the Hub frame around %i ignored votes of a stranger', voteCount =>
-  replayAround(runtimeId => Array.from({ length: voteCount }, (_, index): DeliverableEntityInput => ({
+test.each([0, 2])('replay rebuilds the Hub frame around %i ignored votes of a stranger', async voteCount => {
+  expect(await replayAround(runtimeId => Array.from({ length: voteCount }, (_, index): DeliverableEntityInput => ({
     entityId: hub.id,
     signerId: hub.signer,
     runtimeId,
@@ -152,11 +154,15 @@ test.each([0, 2])('replay rebuilds the Hub frame around %i ignored votes of a st
         signature: `0x${String(index).repeat(130)}`,
       },
     },
-  }))));
+  })))).toBe(1);
+});
 
-/** A Runtime output starts a new merge window. The Hub refuses this one after the merge, for the J vote that C attached. */
-test('replay rebuilds the Hub frame around a refused Runtime output of a stranger', () =>
-  replayAround(runtimeId => [{
+/**
+ * A Runtime output starts a new merge window. The Hub refuses these after the merge, for the J vote that C attached.
+ * However many a stranger sends in a row, the work of B behind them waits for one frame.
+ */
+test.each([1, 3])('replay rebuilds the Hub frame around %i refused Runtime outputs of a stranger', async outputCount => {
+  expect(await replayAround(runtimeId => Array.from({ length: outputCount }, (_, index): DeliverableEntityInput => ({
     entityId: hub.id,
     signerId: hub.signer,
     runtimeId,
@@ -167,7 +173,7 @@ test('replay rebuilds the Hub frame around a refused Runtime output of a strange
         sourceEntityId: c1.id,
         sourceSignerId: c1.signer,
         targetEntityId: hub.id,
-        entityTxs: [{ type: 'chat', data: { from: c1.signer, message: 'refused' } }],
+        entityTxs: [{ type: 'chat', data: { from: c1.signer, message: `refused ${index}` } }],
       },
     }],
     jPrefixAttestations: new Map([[c1.signer, {
@@ -185,4 +191,5 @@ test('replay rebuilds the Hub frame around a refused Runtime output of a strange
       blocks: [],
       signature: `0x${'11'.repeat(65)}`,
     }]]),
-  }]));
+  })))).toBe(2);
+});

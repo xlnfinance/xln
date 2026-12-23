@@ -211,6 +211,32 @@ fn a_successor_behind_an_ordinary_input_and_a_pair_waits_for_the_next_frame() {
     assert!(second.replica.mempool.is_empty());
 }
 
+/// TS: 'work for the Accounts of an answered cross-market pair waits for the next frame, in order'.
+/// The next pair shares one Account with the answer. It waits whole, and so does the next frame of its other Account.
+#[test]
+fn a_frame_behind_the_free_leg_of_a_waiting_pair_waits_too() {
+    let (_, legs) = opened();
+    let other_user = json!(format!("0x{}", "c2".repeat(32)));
+    let mut free = legs[0].clone();
+    free["entityTxs"][0]["data"]["fromEntityId"] = other_user;
+    let mut shared = legs[1].clone();
+    for leg in [&mut free, &mut shared] {
+        leg[MARKER]["pairKey"] = json!("next-pair");
+    }
+    let behind_free_leg = without_marker(&free);
+    let inputs = [
+        legs[0].clone(),
+        legs[1].clone(),
+        free,
+        shared,
+        behind_free_leg,
+    ]
+    .map(|input| RuntimeEntityInput::decode(input).expect("input"));
+    let mut deferred = [false; 5];
+    super::super::mempool::hold_work_behind_answers(&inputs.into(), &mut deferred);
+    assert_eq!(deferred, [false, false, true, true, true]);
+}
+
 /// Admission marks an ACK pair that came without its marker, so the log holds a marked pair. Live selection saw no pair and
 /// let the user's next frame in. Replay must not hold that row back.
 #[test]

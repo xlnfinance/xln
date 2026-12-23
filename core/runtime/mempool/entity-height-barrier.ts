@@ -162,15 +162,24 @@ const createCommitBlocker = (
 const holdWorkBehindAnswers = (inputs: readonly RoutedEntityInput[], blocked: readonly boolean[]): readonly boolean[] => {
   const isAnswer = (input: RoutedEntityInput) => input.atomicCrossJurisdictionPair?.phase === 'ack';
   if (!inputs.some(isAnswer)) return blocked;
-  const waiting = new Set<string>();
-  return inputs.map((input, index) => {
-    const accounts = (input.entityTxs ?? []).flatMap(tx => tx.type === 'accountInput'
-      ? [[input.from ?? '', input.entityId, tx.data.fromEntityId].map(normalizeEntityRef).join(':')]
-      : []);
-    const held = blocked[index] || accounts.some(account => waiting.has(account));
-    if (held || isAnswer(input)) accounts.forEach(account => waiting.add(account));
-    return held;
+  const accountsOf = (input: RoutedEntityInput) => (input.entityTxs ?? []).flatMap(tx => tx.type === 'accountInput'
+    ? [[input.from ?? '', input.entityId, tx.data.fromEntityId].map(normalizeEntityRef).join(':')]
+    : []);
+  // A pair waits whole, so both its Accounts wait: a later frame of the free leg's Account must not overtake that leg.
+  const units = new Map<string | number, { input: RoutedEntityInput; index: number }[]>();
+  inputs.forEach((input, index) => {
+    const key = atomicCrossJInputCohortKey(input) ?? index;
+    units.set(key, [...units.get(key) ?? [], { input, index }]);
   });
+  const held = [...blocked];
+  const waiting = new Set<string>();
+  for (const unit of units.values()) {
+    const accounts = unit.flatMap(({ input }) => accountsOf(input));
+    const waits = unit.some(({ index }) => blocked[index]) || accounts.some(account => waiting.has(account));
+    if (waits || unit.some(({ input }) => isAnswer(input))) accounts.forEach(account => waiting.add(account));
+    for (const { index } of unit) held[index] = waits;
+  }
+  return held;
 };
 
 const partitionDurableEntityInputs = (

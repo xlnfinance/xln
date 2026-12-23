@@ -240,9 +240,11 @@ const logEntityInputBatchProfile = (
   });
 };
 
-const isRefusedRuntimeOutput = (input: RoutedEntityInput, context: EntityInputBatchContext): boolean =>
-  input.entityTxs?.some(tx => tx.type === 'runtimeOutput') === true &&
-  !isCommittedEntityInput(context.inputOutcomes.at(-1)!.outcome);
+const isRefusedRuntimeOutput = (input: RoutedEntityInput, context: EntityInputBatchContext): boolean => {
+  if (!input.entityTxs?.some(tx => tx.type === 'runtimeOutput')) return false;
+  const last = context.inputOutcomes.at(-1);
+  return !last || !isCommittedEntityInput(last.outcome);
+};
 
 /**
  * Runtime composition root for ordered Entity inputs.
@@ -257,7 +259,8 @@ const isRefusedRuntimeOutput = (input: RoutedEntityInput, context: EntityInputBa
  * restart. Nothing may follow that flush in the same Runtime frame.
  *
  * A refused `runtimeOutput` ends the frame for the same reason: it kept the inputs
- * around it apart, and without its row replay would merge them into one.
+ * around it apart, and without its row replay would merge them into one. With nothing
+ * applied in front of it there is nothing to merge, so a row of refused outputs costs one frame.
  */
 export const applyMergedEntityInputs = async (
   env: RuntimeReplica,
@@ -311,7 +314,7 @@ export const applyMergedEntityInputs = async (
         rejectedIngress.push(rejectedInputEvidence(error));
       }
       index += 1;
-      if (!options.isReplay && isRefusedRuntimeOutput(input, context)) {
+      if (!options.isReplay && context.appliedEntityInputs.length > 0 && isRefusedRuntimeOutput(input, context)) {
         deferredEntityInputs = inputs.slice(index);
         break;
       }
