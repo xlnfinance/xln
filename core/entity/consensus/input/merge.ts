@@ -297,6 +297,11 @@ export const mergeEntityInputs = (
   const merged = new Map<string, EntityConsensusInput>();
   const conflicts: EntityConsensusInput[] = [];
   let outputBoundary = 0;
+  // Conflicting evidence stays a separate input for the canonical verifier and never moves the lanes around it. The
+  // write-ahead log drops an ignored vote, so a replay would otherwise merge the inputs around it in another order.
+  const keepSeparate = (key: string, input: EntityConsensusInput): void => {
+    merged.set(`${key}:conflict:${merged.size}`, { ...input });
+  };
   for (const input of inputs) {
     const isRuntimeOutput = input.entityTxs?.some(tx => tx.type === 'runtimeOutput') === true;
     const laneKey = entityInputMergeKey(input);
@@ -309,10 +314,8 @@ export const mergeEntityInputs = (
     if (existing) {
 
       if (!matchingConsensusEvidence(existing, input)) {
-        // Unverified signatures remain separate inputs for the canonical verifier.
         // A malformed envelope cannot erase a genuine vote or halt before typed rejection.
-        outputBoundary += 1;
-        merged.set(`${outputBoundary}:${laneKey}`, { ...input });
+        keepSeparate(key, input);
         continue;
       }
 
@@ -351,11 +354,8 @@ export const mergeEntityInputs = (
         : undefined;
       if (precommits === null) {
         // These signatures are still unverified. Never let a forged first
-        // bundle erase a later genuine vote or halt the Runtime. Preserve both
-        // envelopes for the canonical Entity verifier's typed rejection, and
-        // retain adjacent transactions and their original ordering.
-        outputBoundary += 1;
-        merged.set(`${outputBoundary}:${laneKey}`, { ...input });
+        // bundle erase a later genuine vote or halt the Runtime.
+        keepSeparate(key, input);
         continue;
       }
 
