@@ -4,18 +4,16 @@ This document specifies the operational contract, HTTP surfaces, allowlist rules
 
 ---
 
-## 1. Three services
+## 1. Two services
 
 A single standalone daemon may serve backup and rescue modes, backed by separate lookup namespaces, HTTP endpoints, and privacy boundaries:
 
 | Service mode | HTTP upload endpoint | Privacy boundary | On-chain entrypoint |
 |---|---|---|---|
 | **Encrypted backup** (`blind_backup`) | `PUT /api/tower/appointment` | `AES-256-GCM` (`12 B` random IV) encrypted under `backupKey = keccak256("xln:recovery:key:v1|" || lower(runtimeId) || "|" || runtimeSeed)`; opaque permanently | None (`/api/tower/restore` only) |
-| **Last-resort counter-dispute** (`delayed_last_resort`) | `PUT /api/tower/appointment` | `encryptedRemedy` `AES-256-GCM` sealed under `watchSeedKey = keccak256(solidityPacked("xln:tower:watch-seed-payload-key:v1", normalizeAccountWatchSeed(watchSeed)))` until `startDispute` calldata or `DisputeStarted` reveals `watchSeed` (unless co-hosted with `board_expiry` for that pair) | `Depository.watchtowerCounterDispute` |
-| **Board-expiry dispute start** (`board_expiry`) | `PUT /api/tower/board-expiry` | Carries readable `encodedInitialProof` (disclosing `watchSeed` to that tower; empty `starterCounter*`) to initiate exit pre-dispute | `Depository.watchtowerStartDispute` |
+| **Last-resort counter-dispute** (`delayed_last_resort`) | `PUT /api/tower/appointment` | `encryptedRemedy` `AES-256-GCM` sealed under `watchSeedKey = keccak256(solidityPacked("xln:tower:watch-seed-payload-key:v1", normalizeAccountWatchSeed(watchSeed)))` until `startDispute` calldata or `DisputeStarted` reveals `watchSeed` | `Depository.watchtowerCounterDispute` |
 
-- **Counter-dispute boundary:** On a healthy current-board Account with no active dispute, a `delayed_last_resort` counter-dispute payload cannot start a dispute or spend reserves.
-- **Board-expiry start boundary:** A `board_expiry` appointment invokes `Depository.watchtowerStartDispute` strictly when `EntityRegistry.verifyCurrentHankoSignature` fails on the counterparty's signature and `validUntil - expiryWindowSeconds <= block.timestamp < validUntil` (`DepositoryOps.sol:216-225`).
+- **A tower answers a dispute and never starts one.** Whoever starts a dispute chooses the state it starts with, so a tower with that right could agree with the counterparty and take the user's money with an old state. The contract has no such call.
 
 ---
 
@@ -27,7 +25,6 @@ A single standalone daemon may serve backup and rescue modes, backed by separate
 GET  /healthz
 GET  /api/tower/healthz
 PUT  /api/tower/appointment
-PUT  /api/tower/board-expiry
 POST /api/tower/restore
 GET  /api/tower/receipt/:lookupKey
 POST /api/recovery/discover
@@ -87,12 +84,12 @@ bun core/node/watchtower/standalone-server.ts \
 
 On every `--sweep-interval-ms` tick (`30 s` default), the sweep engine evaluates the highest-ranked appointment per watched Account (`appointmentSequence`, then `proofNonce`, then bundle height):
 
-1. **Sequence fence & state preflight:** Reads on-chain `AccountInfo`, `watchtowerMinSequence`, and `watchtowerPairMinSequence`. Skips superseded appointments or accounts with no actionable dispute / board-expiry condition.
+1. **Sequence fence & state preflight:** Reads on-chain `AccountInfo`, `watchtowerMinSequence`, and `watchtowerPairMinSequence`. Skips superseded appointments or accounts with no actionable dispute.
 2. **Stale active dispute (`watchtowerCounterDispute`):** When `ownerIsNonstarter`, `!params.cooperative`, `block.timestamp + lastResortWindowSeconds >= disputeTimeout`, and the stored proof beats `account.nonce` (or overrides an equal-nonce `RIGHT` proposal with `LEFT`), reads `watchSeed` from `DisputeStarted`, decrypts `encryptedRemedy`, verifies every domain field (`chainId`, `depository`, `entityId`, `counterentity`, `tower`, `proofNonce`, `proofBodyHash`, `watchSeed`), and submits `watchtowerCounterDispute` carrying `params.sig`. Once `block.timestamp >= disputeTimeout` (and `>= max(disputeTimeout, D) + 1` if the locked proof contains `Pull` Clauses), calling `watchtowerCounterDispute` with the same `FinalDisputeProof` (still supplying `params.sig`; `Depository.sol:462` clears `executable.sig = ""` internally) finalizes the pre-locked counter-proof.
-3. **Expiring retired board (`watchtowerStartDispute`) & owner rotation:** When a counterparty's retired board enters `[validUntil - expiryWindowSeconds, validUntil)` with no active dispute and no refreshed current-board proof, submits `watchtowerStartDispute` to lock the expiring proof on-chain before `validUntil` (the owner's active board subsequently finalizes after timeout). Because `ownerAuthorizationHanko` requires `verifyCurrentHankoSignature`, an owner rotating its **own** board must immediately re-upload appointments under the new board. Operators monitor `/api/watchtower/actions/:lookupKey` for unconfirmed (`blockNumber == 0` / receipt-timeout) submissions and configure redundant independent towers.
+3. **Owner rotation:** Because `ownerAuthorizationHanko` requires `verifyCurrentHankoSignature`, an owner rotating its **own** board must immediately re-upload appointments under the new board. Operators monitor `/api/watchtower/actions/:lookupKey` for unconfirmed (`blockNumber == 0` / receipt-timeout) submissions and configure redundant independent towers.
 4. **Action receipts & SLAs:**
    - **Backup restore SLO:** `< 60 s` end-to-end for `/api/tower/restore` fetch, local AES-GCM decryption, and Merkle/Hanko verification.
-   - **On-chain rescue SLO & burst staggering:** `p95` submission within `2 × sweepIntervalMs` (`<= 60 s`) of window entry (`T - W_lastResort` or `validUntil - W_expiry`, where `W_expiry = 172,800 s` / `48 h` default satisfies $W_{\text{expiry}} > W_L + W_R - W_{\text{lastResort}} + t_{\text{obs}} + \Delta_{\text{sweep}} + t_{\text{incl}}$ across `24 h + 1 h` accounts), with priority-fee escalation across the trailing window (`W_lastResort = 7,200 s` default on `24 h` user windows; minimum `>= 1,800 s` on public L1 EVM and `>= 300 s` on native TRON). For user-facing accounts with $W_{\text{own}} > 6\text{ h}$, high-population hubs deterministically stagger per-Account `W_lastResort` via `keccak256(accountId)` across `[2 h, 6 h]` so simultaneous stale dispute starts distribute counter-registrations across blocks rather than concentrating into a single `2 h` slice.
+   - **On-chain rescue SLO & burst staggering:** `p95` submission within `2 × sweepIntervalMs` (`<= 60 s`) of window entry (`T - W_lastResort`), with priority-fee escalation across the trailing window (`W_lastResort = 7,200 s` default on `24 h` user windows; minimum `>= 1,800 s` on public L1 EVM and `>= 300 s` on native TRON). For user-facing accounts with $W_{\text{own}} > 6\text{ h}$, high-population hubs deterministically stagger per-Account `W_lastResort` via `keccak256(accountId)` across `[2 h, 6 h]` so simultaneous stale dispute starts distribute counter-registrations across blocks rather than concentrating into a single `2 h` slice.
 
 ---
 

@@ -19,7 +19,6 @@ export const DEPOSITORY_J_EVENTS = {
   ],
   telemetry: [
     'CooperativeClose', 'TokenRegistered', 'TransformerDeltaClamped',
-    'WatchtowerBoardExpiryDisputeStarted',
     'WatchtowerCounterDisputeExecuted',
   ],
 } as const;

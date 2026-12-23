@@ -831,13 +831,6 @@ contract EntityRegistry is ERC1155 {
     return HankoVerifier.verify(entities, hankoData, hash, true);
   }
 
-  function verifyHankoWithExpiry(
-    bytes calldata hankoData,
-    bytes32 hash
-  ) external view returns (bytes32 entityId, bool success, bytes32 expiringBoardHash, uint256 minValidUntil) {
-    return HankoVerifier.verifyWithExpiry(entities, hankoData, hash);
-  }
-
   function _verifyCurrentHankoSignature(
     bytes calldata hankoData,
     bytes32 hash
@@ -1525,17 +1518,6 @@ contract EntityRegistry is ERC1155 {
       newMinimum,
       actionNonce
     ));
-  }
-
-  /// @notice Unix expiry timestamp of a retired board still in its grace window (0 if absent or expired).
-  function retiredBoardValidUntil(bytes32 entityId, bytes32 boardHash) external view returns (uint256) {
-    if (boardHash == bytes32(0)) return 0;
-    Entity storage entity = entities[entityId];
-    if (boardHash == entity.currentBoardHash) return 0;
-    uint256 validUntil = boardHash == entity.previousBoardHash
-      ? entity.previousBoardValidUntil
-      : (boardHash == entity.previousBoardHash2 ? entity.previousBoardValidUntil2 : 0);
-    return validUntil > block.timestamp ? validUntil : 0;
   }
 
   /// @notice Raise the minimum accepted watchtower appointment sequence.

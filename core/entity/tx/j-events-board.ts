@@ -15,6 +15,8 @@ import {
 } from './state-effects/board-rotation-hanko-refresh';
 import type { FinalizedJEventContext } from './j-events';
 
+// A counterparty with a new board has a day to sign the Account again. Then this Runtime starts the dispute itself, while
+// the old signature is still valid. No watchtower does it for an offline user: whoever starts a dispute chooses its state.
 export const COUNTERPARTY_BOARD_HANKO_REFRESH_DEADLINE_MS = 24 * 60 * 60 * 1_000;
 export const ENTITY_REGISTRY_BOARD_GRACE_PERIOD_MS = 7 * 24 * 60 * 60 * 1_000;
 

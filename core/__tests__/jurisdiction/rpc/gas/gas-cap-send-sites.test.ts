@@ -97,7 +97,6 @@ const SEND_SITES: Readonly<Record<string, readonly [count: number, bound: Bound]
   'core/node/watchtower/action.ts#submitCounterDisputeTx#watchtowerCounterDispute': [1, 'guarded'],
   'core/node/watchtower/action.ts#publishPaymentSecrets#processBatch': [1, 'guarded'],
   'core/node/watchtower/action.ts#broadcastDirectReveals#revealSecret': [1, 'guarded'],
-  'core/node/watchtower/action.ts#processBoardExpiryDisputeStart#watchtowerStartDispute': [1, 'guarded'],
   // The deploy script: eight planned creations, then the binding and the listings.
   'jurisdictions/scripts/deploy-stack.cjs#main#deploy': [8, 'explicit'],
   'jurisdictions/scripts/deploy-stack.cjs#main#bindShareDepository': [1, 'explicit'],

@@ -11,7 +11,6 @@ import {
   handleRecoveryDiscover,
   handleRecoveryState,
   handleTowerAppointment,
-  handleTowerBoardExpiry,
   handleTowerReceipt,
   handleTowerRestore,
   handleWatchtowerActions,
@@ -294,14 +293,12 @@ const rateLimitedResponse = (): Response => new Response(
   { status: 429, headers: { ...WATCHTOWER_JSON_HEADERS, 'retry-after': '60' } },
 );
 
-const TOWER_WRITE_PATHS: ReadonlySet<string> = new Set(['/api/tower/appointment', '/api/tower/board-expiry']);
-
 const handlePublicTowerRoute = async (
   context: StandaloneWatchtowerContext, request: Request, pathname: string, clientIp: string,
 ): Promise<Response | null> => {
   const { store } = context;
   const isWriteRoute =
-    (request.method === 'PUT' && TOWER_WRITE_PATHS.has(pathname)) ||
+    (request.method === 'PUT' && pathname === '/api/tower/appointment') ||
     (request.method === 'POST' && pathname === '/api/recovery/complaint' && process.env['XLN_WATCHTOWER_ACCEPT_COMPLAINTS'] === '1');
   if (isWriteRoute && !context.writeRateLimiter.allow(clientIp)) return rateLimitedResponse();
   if (pathname === '/api/tower/appointment' && request.method === 'PUT') {
@@ -312,12 +309,6 @@ const handlePublicTowerRoute = async (
       : undefined);
     if (response.ok) context.scheduler.rearm();
     return withCors(response);
-  }
-  if (pathname === '/api/tower/board-expiry' && request.method === 'PUT') {
-    const { enableLastResortAgent, allowedRpcUrls } = context.options;
-    return withCors(await handleTowerBoardExpiry(request, store, enableLastResortAgent === true
-      ? rpcUrl => { assertWatchtowerRpcUrlAllowed(rpcUrl, allowedRpcUrls); }
-      : undefined));
   }
   if (pathname === '/api/tower/restore' && request.method === 'POST') {
     return withCors(await handleTowerRestore(request, store));

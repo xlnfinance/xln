@@ -1,7 +1,7 @@
 import { CodedError, getErrorCode } from '../../protocol/errors/coded-error';
 import { assertWatchtowerSubmissionSupported } from './submission-support';
 import { ethers } from 'ethers';
-import { deserializeTaggedJson, serializeTaggedJson } from '../../protocol/serialization';
+import { serializeTaggedJson } from '../../protocol/serialization';
 import {
   requireBoundaryInteger,
   requireBoundaryRecord,
@@ -19,8 +19,6 @@ import {
 } from '../storage/recovery/bundle/crypto';
 import type { WatchtowerStore } from './store';
 import { normalizeLookupKey, WatchtowerGlobalQuotaError } from './store/db';
-import { validateBoardExpiryStartRecordFields } from './store/decode';
-import type { StoredBoardExpiryStartRecord } from './store/types';
 import { assertEncryptedLastResortPayload } from './store/appointments';
 import { assertWatchtowerDepositoryAllowed, type WatchtowerSweepResult } from './action';
 import { PushRegistrationQuotaError, type PushStore } from './push/store';
@@ -82,13 +80,12 @@ const readCappedRequestBody = async (request: Request, maxBytes: number): Promis
 const parseJsonBody = async (
   request: Request,
   maxBytes = DEFAULT_MAX_JSON_BODY_BYTES,
-  tagged = false,
 ): Promise<unknown> => {
   const raw = await readCappedRequestBody(request, maxBytes);
   if (!raw.trim()) {
     throw new Error('TOWER_BODY_EMPTY');
   }
-  return tagged ? deserializeTaggedJson(raw) : (JSON.parse(raw) as unknown);
+  return JSON.parse(raw) as unknown;
 };
 
 const decodeTowerRestoreRequest = (value: unknown): TowerRestoreRequestV1 => {
@@ -353,109 +350,6 @@ export const handleTowerAppointment = async (
     return new Response(serializeTaggedJson({ ok: true, receipt }), {
       headers: { 'content-type': 'application/json' },
     });
-  } catch (error) {
-    return errorResponse(error);
-  }
-};
-
-export const buildBoardExpiryOwnerMessage = (payload: {
-  runtimeId: string;
-  lookupKey: string;
-  chainId: number;
-  depositoryAddress: string;
-  watchedEntityId: string;
-  counterentity: string;
-  retiredEntityId?: string;
-  retiredBoardHash: string;
-  expiryWindowSeconds: number;
-  appointmentSequence: number;
-  ownerSignedAt: number;
-  ownerAuthorizationHanko: string;
-  initialProof: Record<string, unknown>;
-}): string => {
-  const hankoHash = ethers.keccak256(String(payload.ownerAuthorizationHanko));
-  const proofHash = ethers.keccak256(ethers.toUtf8Bytes(serializeTaggedJson(payload.initialProof)));
-  const boardOwnerEntity = (payload.retiredEntityId ?? payload.counterentity).toLowerCase();
-  return [
-    'xln:tower:board-expiry:v1',
-    payload.runtimeId.toLowerCase(),
-    payload.lookupKey.toLowerCase(),
-    String(payload.chainId),
-    payload.depositoryAddress.toLowerCase(),
-    payload.watchedEntityId.toLowerCase(),
-    payload.counterentity.toLowerCase(),
-    boardOwnerEntity,
-    payload.retiredBoardHash.toLowerCase(),
-    String(payload.expiryWindowSeconds),
-    String(payload.appointmentSequence),
-    String(payload.ownerSignedAt),
-    hankoHash.toLowerCase(),
-    proofHash.toLowerCase(),
-  ].join('|');
-};
-
-const verifyTowerBoardExpiry = (
-  input: unknown,
-  assertActionRpcUrl: TowerActionRpcPolicy | undefined,
-): StoredBoardExpiryStartRecord => {
-  const body = decodeTowerRecord(input, 'TOWER_BOARD_EXPIRY_INVALID');
-  requireExactBoundaryKeys(
-    body,
-    [
-      'type', 'version', 'lookupKey', 'ownerProof', 'rpcUrl', 'chainId',
-      'depositoryAddress', 'watchedEntityId', 'counterentity', 'retiredBoardHash',
-      'expiryWindowSeconds', 'appointmentSequence', 'ownerAuthorizationHanko', 'initialProof',
-    ],
-    ['retiredEntityId'],
-    'TOWER_BOARD_EXPIRY_FIELDS_INVALID',
-  );
-  if (body['type'] !== 'tower_board_expiry' || body['version'] !== 1) {
-    throw new Error('TOWER_BOARD_EXPIRY_INVALID');
-  }
-  const ownerProof = decodeTowerRecord(body['ownerProof'], 'TOWER_BOARD_EXPIRY_OWNER_PROOF_INVALID');
-  requireExactBoundaryKeys(ownerProof, ['runtimeId', 'signedAt', 'signature'], [], 'TOWER_BOARD_EXPIRY_OWNER_PROOF_FIELDS_INVALID');
-  const runtimeId = String(ownerProof['runtimeId'] || '').trim().toLowerCase();
-  if (!/^0x[0-9a-f]{40}$/.test(runtimeId)) throw new Error('TOWER_BOARD_EXPIRY_RUNTIME_ID_INVALID');
-  const ownerSignedAt = requireTowerInteger(ownerProof['signedAt'], 'BOARD_EXPIRY_SIGNED_AT', 1);
-  if (Math.abs(Date.now() - ownerSignedAt) > TOWER_APPOINTMENT_MAX_CLOCK_SKEW_MS) {
-    throw new Error('TOWER_BOARD_EXPIRY_STALE');
-  }
-  const validated = validateBoardExpiryStartRecordFields(body, {
-    lookupKey: normalizeLookupKey(body['lookupKey']),
-    runtimeId,
-    ownerSignedAt,
-    updatedAt: ownerSignedAt,
-  });
-  if (validated.rpcUrl.length > 512 || !/^https?:\/\//i.test(validated.rpcUrl)) {
-    throw new Error('TOWER_BOARD_EXPIRY_RPC_INVALID');
-  }
-  assertActionRpcUrl?.(validated.rpcUrl);
-  assertWatchtowerSubmissionSupported(validated.chainId);
-  const depositoryAddress = assertWatchtowerDepositoryAllowed(validated.chainId, validated.depositoryAddress);
-  const normalized: StoredBoardExpiryStartRecord = { ...validated, depositoryAddress };
-  const message = buildBoardExpiryOwnerMessage(normalized);
-  const recovered = ethers.verifyMessage(message, String(ownerProof['signature'] || '')).toLowerCase();
-  if (recovered !== runtimeId) {
-    throw new Error(`TOWER_BOARD_EXPIRY_SIGNATURE_INVALID: recovered=${recovered} expected=${runtimeId}`);
-  }
-  return normalized;
-};
-
-export const handleTowerBoardExpiry = async (
-  req: Request,
-  store: WatchtowerStore,
-  assertActionRpcUrl?: TowerActionRpcPolicy,
-): Promise<Response> => {
-  try {
-    const body = await parseJsonBody(req, resolveAppointmentBodyLimit(store), true);
-    const verified = verifyTowerBoardExpiry(body, assertActionRpcUrl);
-    const stored = await store.upsertBoardExpiryStart(verified);
-    return new Response(serializeTaggedJson({
-      ok: true,
-      lookupKey: stored.lookupKey,
-      appointmentSequence: stored.appointmentSequence,
-      updatedAt: stored.updatedAt,
-    }), { headers: { 'content-type': 'application/json' } });
   } catch (error) {
     return errorResponse(error);
   }

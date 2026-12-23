@@ -23,7 +23,6 @@ const DEFAULT_MAX_TOTAL_STORED_BYTES = 1024 * 1024 * 1024;
 const DEFAULT_RECEIPT_TTL_MS = 365 * 24 * 60 * 60 * 1000;
 export const STATS_CACHE_TTL_MS = 5_000;
 export const META_STATS_KEY = 'meta:stats:v1';
-export const BOARD_EXPIRY_PREFIX = 'board_expiry:';
 
 export class WatchtowerGlobalQuotaError extends Error {
   readonly code = 'TOWER_GLOBAL_QUOTA_EXCEEDED';
@@ -140,12 +139,10 @@ const readLookupUsage = async (
   await ensureWatchtowerStoreOpen(context);
   const bytesByKey = new Map<string, number>();
   let totalStoredBytes = 0;
-  for (const prefix of ['lookup:', BOARD_EXPIRY_PREFIX]) {
-    for await (const [key, raw] of context.db.iterator({ gte: prefix, lte: `${prefix}\xff` })) {
-      const bytes = Buffer.byteLength(String(raw), 'utf8');
-      bytesByKey.set(String(key), bytes);
-      totalStoredBytes += bytes;
-    }
+  for await (const [key, raw] of context.db.iterator({ gte: 'lookup:', lte: 'lookup:\xff' })) {
+    const bytes = Buffer.byteLength(String(raw), 'utf8');
+    bytesByKey.set(String(key), bytes);
+    totalStoredBytes += bytes;
   }
   context.lookupUsage = { bytesByKey, totalStoredBytes };
   return context.lookupUsage;

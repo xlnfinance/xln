@@ -26,7 +26,6 @@ const isAllowedTowerPath = (path: string): boolean =>
   || path === '/api/tower/healthz'
   || path === '/api/tower/restore'
   || path === '/api/tower/appointment'
-  || path === '/api/tower/board-expiry'
   || path === '/api/recovery/discover'
   || path === '/api/recovery/state'
   || path === '/api/push/register'

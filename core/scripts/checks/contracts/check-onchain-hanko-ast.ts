@@ -259,16 +259,6 @@ export const checkOnchainHankoAst = (): void => {
     'Account.registerWatchtowerCounterDispute encoding calls',
   );
 
-  const towerStart = namedFunction(contracts.DepositoryOps, 'verifyWatchtowerStartDispute');
-  if (!hasChainId(towerStart) || !hasAddressThis(towerStart)) {
-    fail('DepositoryOps.verifyWatchtowerStartDispute must derive local domain');
-  }
-  assertExact(
-    hankoEncodingCalls(towerStart),
-    ['encodeDisputeProof', 'encodeWatchtowerStartDispute'],
-    'DepositoryOps.verifyWatchtowerStartDispute encoding calls',
-  );
-
   for (const [contractName, functionName, encodingName] of [
     ['DepositoryOps', 'computeBatchHankoHash', 'encodeBatch'],
     ['Depository', 'computeWatchtowerCounterDisputeHash', 'encodeWatchtowerCounterDispute'],
@@ -289,8 +279,6 @@ export const checkOnchainHankoAst = (): void => {
       `${contractName}.${String(fn.name)}:${call}`)));
   assertExact(productionInventory, [
     'DepositoryOps.computeBatchHankoHash:encodeBatch',
-    'DepositoryOps.verifyWatchtowerStartDispute:encodeDisputeProof',
-    'DepositoryOps.verifyWatchtowerStartDispute:encodeWatchtowerStartDispute',
     'Court._encodeCooperativeUpdateHankoPayload:encodeCooperativeUpdate',
     'Court._encodeDisputeProofHankoPayload:encodeDisputeProof',
     'Court.registerWatchtowerCounterDispute:encodeWatchtowerCounterDispute',
@@ -306,8 +294,8 @@ export const checkOnchainHankoAst = (): void => {
 
   for (const [contractName, functionNames] of [
     ['Court', Object.keys(localEncoders)],
-    ['DepositoryOps', ['computeBatchHankoHash', 'verifyWatchtowerStartDispute']],
-    ['Depository', ['processBatch', 'computeWatchtowerCounterDisputeHash', 'watchtowerCounterDispute', 'watchtowerStartDispute']],
+    ['DepositoryOps', ['computeBatchHankoHash']],
+    ['Depository', ['processBatch', 'computeWatchtowerCounterDisputeHash', 'watchtowerCounterDispute']],
     ['EntityRegistry', ['entityTransferTokens', 'releaseControlShares', 'setWatchtowerPairMinSequence', 'cancelEntityRegistryAction']],
   ] as const) {
     for (const functionName of functionNames) {
@@ -407,7 +395,6 @@ export const checkOnchainHankoAst = (): void => {
       .map((fn) => `${contractName}.${String(fn.name)}`));
   assertExact(currentInterfaceVerifyConsumers, [
     'Court.processC2R', 'Court._settleDiffs', 'Court.registerWatchtowerCounterDispute',
-    'DepositoryOps.verifyWatchtowerStartDispute',
     'Depository.processBatch',
   ], 'verifyCurrentHankoSignature consumers');
 

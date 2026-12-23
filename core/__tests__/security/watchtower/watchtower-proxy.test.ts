@@ -145,7 +145,7 @@ describe('watchtower same-origin proxy', () => {
     }
   });
 
-  test.each(['board-expiry'])('forwards /api/tower/%s requests', async route => {
+  test.each(['appointment'])('forwards /api/tower/%s requests', async route => {
     const originalFetch = globalThis.fetch;
     const calls: Array<{ url: string; method?: string }> = [];
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {

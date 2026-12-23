@@ -32,17 +32,6 @@ export type WatchtowerCounterDisputeAuthorization = Readonly<{
   appointmentSequence: number | bigint;
 }>;
 
-export type WatchtowerStartDisputeAuthorization = Readonly<{
-  towerAddress: string;
-  entityId: string;
-  counterentity: string;
-  nonce: number | bigint;
-  proofbodyHash: string;
-  starterInitialArgumentsHash: string;
-  expiryWindowSeconds: number | bigint;
-  appointmentSequence: number | bigint;
-}>;
-
 export type EntityTransferAuthorization = Readonly<{
   entityNumber: number | bigint;
   to: string;
@@ -85,9 +74,6 @@ export type BoardProposalCancelAuthorization = Readonly<{
 const DEPOSITORY_BATCH_HANKO_DOMAIN = ethers.keccak256(ethers.toUtf8Bytes('XLN_DEPOSITORY_HANKO_V1'));
 const WATCHTOWER_COUNTER_DISPUTE_HANKO_DOMAIN = ethers.keccak256(
   ethers.toUtf8Bytes('XLN_WATCHTOWER_COUNTER_DISPUTE_V1'),
-);
-const WATCHTOWER_START_DISPUTE_HANKO_DOMAIN = ethers.keccak256(
-  ethers.toUtf8Bytes('XLN_WATCHTOWER_START_DISPUTE_V1'),
 );
 const ENTITY_TRANSFER_HANKO_LABEL = 'ENTITY_TRANSFER';
 const RELEASE_CONTROL_SHARES_HANKO_LABEL = 'RELEASE_CONTROL_SHARES';
@@ -322,29 +308,6 @@ export const encodeWatchtowerCounterDisputeHankoPayload = (
   );
 };
 
-const encodeWatchtowerStartDisputeHankoPayload = (
-  domain: DepositoryHankoDomain,
-  authorization: WatchtowerStartDisputeAuthorization,
-): string => {
-  const [chainId, depositoryAddress] = requireDepositoryDomain(domain);
-  return encodeParams(
-    ['bytes32', 'uint256', 'address', 'address', 'bytes32', 'bytes32', 'uint256', 'bytes32', 'bytes32', 'uint256', 'uint256'],
-    [
-      WATCHTOWER_START_DISPUTE_HANKO_DOMAIN,
-      chainId,
-      depositoryAddress,
-      requireAddress(authorization.towerAddress, 'TOWER_ADDRESS'),
-      authorization.entityId,
-      authorization.counterentity,
-      requireUint(authorization.nonce, 'NONCE'),
-      authorization.proofbodyHash,
-      authorization.starterInitialArgumentsHash,
-      requireUint(authorization.expiryWindowSeconds, 'EXPIRY_WINDOW'),
-      requireUint(authorization.appointmentSequence, 'APPOINTMENT_SEQUENCE'),
-    ],
-  );
-};
-
 export const encodeEntityTransferHankoPayload = (
   domain: EntityRegistryHankoDomain,
   authorization: EntityTransferAuthorization,
@@ -481,10 +444,6 @@ export const hashDepositoryBatchHankoPayload = (
 export const hashWatchtowerCounterDisputeHankoPayload = (
   ...args: Parameters<typeof encodeWatchtowerCounterDisputeHankoPayload>
 ): string => keccakHexHash(encodeWatchtowerCounterDisputeHankoPayload(...args));
-
-export const hashWatchtowerStartDisputeHankoPayload = (
-  ...args: Parameters<typeof encodeWatchtowerStartDisputeHankoPayload>
-): string => keccakHexHash(encodeWatchtowerStartDisputeHankoPayload(...args));
 
 export const hashEntityTransferHankoPayload = (...args: Parameters<typeof encodeEntityTransferHankoPayload>): string =>
   keccakHexHash(encodeEntityTransferHankoPayload(...args));

@@ -1364,16 +1364,6 @@ library Court {
     return true;
   }
 
-  /// @dev Compact entrypoint so Depository can delegate encoded InitialDisputeProof after validation.
-  function startDisputeEncoded(
-    mapping(bytes => AccountInfo) storage _accounts,
-    bytes32 entityId,
-    bytes calldata encodedInitialProof,
-    address entityRegistry
-  ) external {
-    _disputeStart(_accounts, entityId, abi.decode(encodedInitialProof, (InitialDisputeProof)), entityRegistry);
-  }
-
   function _registerCounterDispute(
     mapping(bytes => AccountInfo) storage _accounts,
     bytes32 entityId,

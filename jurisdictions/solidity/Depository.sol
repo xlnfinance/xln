@@ -255,8 +255,6 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   bytes32 public constant DOMAIN_SEPARATOR = keccak256("XLN_DEPOSITORY_HANKO_V1");
   bytes32 public constant WATCHTOWER_COUNTER_DISPUTE_DOMAIN_SEPARATOR =
     keccak256("XLN_WATCHTOWER_COUNTER_DISPUTE_V1");
-  bytes32 public constant WATCHTOWER_START_DISPUTE_DOMAIN_SEPARATOR =
-    keccak256("XLN_WATCHTOWER_START_DISPUTE_V1");
 
   event HankoBatchProcessed(bytes32 indexed entityId, bytes32 indexed batchHash, uint256 nonce);
   event WatchtowerCounterDisputeExecuted(
@@ -264,14 +262,6 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     bytes32 indexed entityId,
     bytes32 indexed counterentity,
     uint256 finalNonce,
-    uint256 appointmentSequence
-  );
-  event WatchtowerBoardExpiryDisputeStarted(
-    address indexed tower,
-    bytes32 indexed entityId,
-    bytes32 indexed counterentity,
-    uint256 nonce,
-    bytes32 retiredBoardHash,
     uint256 appointmentSequence
   );
 
@@ -339,7 +329,9 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   /// @notice Delegated last-resort counter-dispute for a designated watchtower.
   /// @dev This path is intentionally narrower than processBatch():
   ///      - tower may only submit newer signed counter-disputes
-  ///      - tower may never start disputes
+  ///      - tower may never start disputes. Whoever may start one chooses the
+  ///        state it starts with, so a tower that agrees with the counterparty
+  ///        could take the user's money with an old state. The user starts it.
   ///      - tower may never use unilateral timeout finalize
   ///      - tower may never act before the final last-resort window
   ///      - dynamic otherArguments are trusted execution evidence, while the
@@ -382,39 +374,6 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
       entityId,
       params.counterentity,
       params.finalNonce,
-      appointmentSequence
-    );
-    return true;
-  }
-
-  /// @notice Delegated watchtower dispute start before counterparty's retired board expires.
-  function watchtowerStartDispute(
-    bytes32 entityId,
-    bytes calldata encodedInitialProof,
-    bytes32 retiredBoardHash,
-    uint256 expiryWindowSeconds,
-    uint256 appointmentSequence,
-    bytes calldata ownerAuthorizationHanko
-  ) external nonReentrant returns (bool) {
-    if (msg.data.length > MAX_ENCODED_BATCH_BYTES) revert E10();
-    (bytes32 counterentity, uint256 nonce) = DepositoryOps.verifyWatchtowerStartDispute(
-      WATCHTOWER_START_DISPUTE_DOMAIN_SEPARATOR,
-      msg.sender,
-      entityId,
-      encodedInitialProof,
-      retiredBoardHash,
-      expiryWindowSeconds,
-      appointmentSequence,
-      ownerAuthorizationHanko,
-      entityRegistry
-    );
-    Court.startDisputeEncoded(_accounts, entityId, encodedInitialProof, entityRegistry);
-    emit WatchtowerBoardExpiryDisputeStarted(
-      msg.sender,
-      entityId,
-      counterentity,
-      nonce,
-      retiredBoardHash,
       appointmentSequence
     );
     return true;

@@ -31,7 +31,7 @@ Vocabulary reference for Unified Financial Theory (UFT) and the xln engine. Type
 - `R2C` (`ReserveToCollateral`) and `C2R` (`CollateralToReserve`): `Depository` transfers between an Entity's J-reserve and an Account's 2-of-2 collateral $C$ (`R2C` is unilateral; `C2R` is co-signed).
 - `BatchScratch`: per-token intra-batch netting ledger in `Depository.processBatch` allowing temporary intra-batch reserve deficits when `debtOutstanding == 0` provided net deficit closes at zero ([contracts.md §2.1](architecture/contracts.md#21-processbatch-execution-order)).
 - `ProofBody`: co-signed Account state payload (`nonce`, sorted `tokenIds`, `offdeltas`, `TransformerClause` groups, response windows) submitted to `Court.sol` during a dispute.
-- Watchtower: delegated service authorized to submit `watchtowerStartDispute` or `watchtowerCounterDispute` on J for an offline user without withdrawal custody ([recovery-watchtower-protocol.md](recovery-watchtower-protocol.md)).
+- Watchtower: delegated service authorized to answer a dispute with `watchtowerCounterDispute` on J for an offline user, never to start one, without withdrawal custody ([recovery-watchtower-protocol.md](recovery-watchtower-protocol.md)).
 - MML (Roman numeral for 2050): the 2050 mission and `MML edges` value-weighted proxy defined in [intro.md §3](intro.md#3-mission-mml) and [xln1000.md](xln1000.md).
 
 ---
