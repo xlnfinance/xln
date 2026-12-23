@@ -248,6 +248,11 @@ test('a changed testnet schema clears both demos once and keeps independent cred
     local.setItem('xln-ui-density', 'compact');
     expect((await discover(10)).resetPerformed).toBe(false);
     expect(local.getItem('xln-ui-density')).toBe('compact');
+    const replacement = { deployVersion: 'v1-31337_bbbbbbbbbbbb', ephemeralTestnet: true, storageSchemaVersion: 10 };
+    local.setItem('xln-ui-vaults', wallets);
+    expect((await reconcileRetiredDeployVersion(replacement, publicTestnet)).resetPerformed).toBe(true);
+    expect((await reconcileRetiredDeployVersion(replacement, publicTestnet)).resetPerformed).toBe(false);
+    expect(local.getItem('xln-ui-vaults')).toBe(wallets);
     expect((await discover(11)).resetPerformed).toBe(true);
     expect(local.getItem('xln-ui-density')).toBeNull();
   } finally {

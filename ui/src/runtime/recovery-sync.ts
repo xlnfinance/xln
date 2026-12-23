@@ -43,10 +43,15 @@ export function useRecoverySync(): void {
 				const xln = peekXLN();
 				const env = getEmbeddedEnv();
 				if (xln && env && height > 0) {
-					await syncRevealPorts(env, towers);
 					const needsTower = towers.length > 0 && towerKey !== savedTowerKey;
 					const needsDesktop = Boolean(desktop?.saveRecoveryBundle) && height > savedDesktopHeight;
 					const errors: string[] = [];
+					// A failed order read must not skip either backup.
+					try {
+						await syncRevealPorts(env, towers);
+					} catch (error) {
+						errors.push(error instanceof Error ? error.message : String(error));
+					}
 					if (needsDesktop && desktop?.saveRecoveryBundle) {
 						try {
 							const encrypted = await encryptTip(xln, env, seed);

@@ -45,14 +45,10 @@ const applyDeployVersionState = async (
 ): Promise<RetiredTestnetPreflight> => {
   if (!current || !storage) return { ephemeralTestnet: false, resetPerformed: false };
 
-  if (testnetSchemaChanged(storage, current)) {
-    await clearRetiredState(true);
-    return { ephemeralTestnet: true, resetPerformed: true, version: current.version };
-  }
-
+  const schemaChanged = testnetSchemaChanged(storage, current);
   const storedVersion = String(storage.getItem(DEPLOY_VERSION_KEY) || '').trim();
   const storedEphemeral = isStoredTestnet(storedVersion, storage.getItem(DEPLOY_EPHEMERAL_KEY));
-  const action = resolveDeployVersionAction(
+  const action = schemaChanged ? 'reset-ephemeral-testnet' : resolveDeployVersionAction(
     storedVersion,
     current.version,
     current.ephemeralTestnet,
@@ -75,7 +71,12 @@ const applyDeployVersionState = async (
     }
   }
 
-  await clearRetiredState();
+  await clearRetiredState(schemaChanged);
+  // Commit the schema with the catalog after cleanup so a contract reset cannot trigger a second reset.
+  const schema = current.storageSchemaVersion;
+  if (typeof schema === 'number' && Number.isSafeInteger(schema) && schema > 0) {
+    storage.setItem('xln-testnet-storage-schema', String(schema));
+  }
   storage.setItem(DEPLOY_VERSION_KEY, current.version);
   storage.setItem(DEPLOY_EPHEMERAL_KEY, '1');
   return { ephemeralTestnet: true, resetPerformed: true, version: current.version };

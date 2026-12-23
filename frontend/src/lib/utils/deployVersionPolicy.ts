@@ -32,7 +32,7 @@ export function testnetSchemaChanged(
   const marker = storage.getItem('xln-deploy-ephemeral');
   if (marker === '0' || (previous && !isStoredTestnet(previous, marker))) return false;
   const key = 'xln-testnet-storage-schema';
-  if (previous && storage.getItem(key) !== String(schema)) return true;
+  if (previous) return storage.getItem(key) !== String(schema);
   storage.setItem(key, String(schema));
   return false;
 }

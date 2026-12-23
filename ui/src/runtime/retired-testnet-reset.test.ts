@@ -113,7 +113,7 @@ describe('React wallet retired-testnet reset parity', () => {
 
   test('old short ID on a disposable testnet restarts on one click and preserves wallets', async () => {
     const previous = 'v1-6eb6741a11d6';
-    const current = { deployVersion: 'v1-11155111_6a7436afee21.31337_a4d1fe2fbb40.31338_c93b1463dbb2.3448148188_599c76123875.42431_7f1d169d1e66', ephemeralTestnet: true };
+    const current = { deployVersion: 'v1-11155111_6a7436afee21.31337_a4d1fe2fbb40.31338_c93b1463dbb2.3448148188_599c76123875.42431_7f1d169d1e66', ephemeralTestnet: true, storageSchemaVersion: 10 };
     const storage = makeMemoryStorage({ 'xln-deploy-version': previous, 'xln-ui-vaults': 'saved' });
     let cleared = 0;
     const deps = { storage, clearRetiredState: async () => { cleared += 1; } };
