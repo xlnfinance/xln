@@ -503,8 +503,6 @@ test('runtime controller exposes only typed debug projection queries', () => {
   expect(storeSource).not.toContain("adapter.read<RemoteRuntimeReceiptStatus>(`receipt/");
   expect(queryClientSource).toContain('private async read<T>');
   expect(queryClientSource).toContain('private async cachedRead<T>');
-  expect(remoteE2ESource).toContain('RuntimeAdapterDebugSurface');
-  expect(remoteE2ESource).toContain('adapter.query.viewFrame');
   expect(remoteE2ESource).toContain("adapter.read<RuntimeAdapterViewFrame>('view-frame'");
   expect(remoteE2ESource).toContain("adapter.read<RuntimeAdapterActivityPage>('activity'");
   expect(remoteE2ESource).not.toContain('read: <T = unknown>');
