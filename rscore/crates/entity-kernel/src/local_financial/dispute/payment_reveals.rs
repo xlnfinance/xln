@@ -55,8 +55,7 @@ fn known_payment_reveal_secrets(
                 continue;
             };
             let secret = super::dispute::word(secret, "dispute", "SECRET")?;
-            if Keccak256::digest(secret).as_slice() == hash.as_slice()
-                && !secrets.contains(&secret)
+            if Keccak256::digest(secret).as_slice() == hash.as_slice() && !secrets.contains(&secret)
             {
                 secrets.push(secret);
             }

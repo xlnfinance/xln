@@ -1184,8 +1184,7 @@ fn counter_arguments_that_do_not_fit_are_left_out() {
     });
     let hash = case.body_hash();
     let evidence = |bytes: usize| {
-        counter_evidence(&case.view, (7, false), &hash, &vec![1; bytes])
-            .expect("counter evidence")
+        counter_evidence(&case.view, (7, false), &hash, &vec![1; bytes]).expect("counter evidence")
     };
     assert_eq!(
         evidence(MAX_ARGUMENT_BYTES / 2).1,
