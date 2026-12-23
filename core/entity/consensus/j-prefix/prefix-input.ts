@@ -22,7 +22,7 @@ import { ensureLocalJPrefixAttestation } from './prefix-round';
 import type { EntityReplica } from '../../types';
 import type { EntityRuntimeContext } from '../../runtime-context';
 import type { JPrefixAttestation } from '../../../types/jurisdiction-events';
-import { getActivationHeight, getNextAuthority, type NextAuthority } from '../authority/board-activation';
+import { getLastActivation, getNextAuthority, type NextAuthority } from '../authority/board-activation';
 
 /**
  * Seats learn of a board change from their own watchers, one after another. A
@@ -35,15 +35,15 @@ const classifyVoteBoard = (
   state: EntityReplica['state'],
   attestation: JPrefixAttestation,
 ): 'same' | 'later' | 'earlier' => {
-  const attested = getActivationHeight(env, state, attestation.blocks);
+  const { height, keepsBoard } = getLastActivation(env, state, attestation.blocks);
   const observed = next.activationHeight;
-  if (attested === observed) {
+  if ((keepsBoard ? null : height) === observed) {
     if (observed !== null && attestation.scannedThroughHeight !== observed) {
       throw new Error(`J_PREFIX_ACTIVATION_HEIGHT_MISMATCH:${attestation.scannedThroughHeight}:${observed}`);
     }
     return 'same';
   }
-  return attested !== null && attested > (observed ?? 0) ? 'later' : 'earlier';
+  return height > (observed ?? 0) ? 'later' : 'earlier';
 };
 
 const verifyAttestationRound = (

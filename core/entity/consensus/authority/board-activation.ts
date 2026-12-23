@@ -84,15 +84,19 @@ export const getActivatedFrameConfig = (
   return board;
 };
 
-/** J height at which this range last replaces the current board, or null when it leaves that board in charge. */
-export const getActivationHeight = (
+/**
+ * J height of the last activation in this range, and whether it leaves the current board in charge: a board can
+ * be replaced and then come back within one range.
+ */
+export const getLastActivation = (
   env: EntityRuntimeContext,
   state: BoardState,
   blocks: readonly JurisdictionEventBlock[],
-): number | null => {
+): Readonly<{ height: number; keepsBoard: boolean }> => {
   const last = [...blocks].reverse().find(block => ownActivations(state.entityId, block.events).length > 0);
   const target = last && ownActivations(state.entityId, last.events).at(-1);
-  return last && target?.data.newBoardHash.toLowerCase() !== configHash(env, state.config) ? last.blockNumber : null;
+  if (!last || !target) return { height: 0, keepsBoard: true };
+  return { height: last.blockNumber, keepsBoard: target.data.newBoardHash.toLowerCase() === configHash(env, state.config) };
 };
 
 /** State whose board and first leader certify this frame. */
@@ -190,18 +194,38 @@ export const getNextAuthority = (env: EntityRuntimeContext, replica: EntityRepli
   }
 };
 
+/**
+ * May this seat not vote for a frame of these J blocks, because another board certifies it? A frame of a board that
+ * this watcher does not show yet is no such frame: it waits. But a seat that voted to commit a frame refuses every
+ * other board, whatever view its frame has: views of two boards do not compare, so a later view releases nothing.
+ */
+export const isFrameOfOtherBoard = (
+  env: EntityRuntimeContext,
+  replica: EntityReplica,
+  blocks: readonly JurisdictionEventBlock[],
+): boolean => {
+  const next = getNextAuthority(env, replica);
+  if (next.stalled) return true;
+  const { height, keepsBoard } = getLastActivation(env, replica.state, blocks);
+  if ((keepsBoard ? null : height) === next.activationHeight) return false;
+  return getHeldQC(replica) !== undefined || height <= (getOpenActivations(replica).at(-1)?.height ?? 0);
+};
+
 /** The registry keeps the previous board valid for seven days: this many of them are left when a held vote ends. */
 const GRACE_LEFT_WHEN_VOTE_ENDS_MS = 6 * 24 * 60 * 60 * 1_000;
 
 /**
  * A vote to commit holds its seat to one board, but not for ever. The other seats of a replaced board may be gone
  * or hostile and never finish that frame, and an incoming board that needs this seat would then never sign again.
- * One day after the next activation is enough for every honest seat to send a frame that did commit.
+ * One day after its board was replaced is enough for every honest seat to send a frame that did commit.
+ * Checked with each page that the watcher records.
  */
 const hasHeldVoteEnded = (env: EntityRuntimeContext, replica: EntityReplica, held: EntityBftQC): boolean => {
-  const next = getOpenActivations(replica).at(-1)?.event.data;
-  return next !== undefined && next.newBoardHash.toLowerCase() !== held.boardHash.toLowerCase() &&
-    env.state.timestamp >= Number(next.previousBoardValidUntil) * 1_000 - GRACE_LEFT_WHEN_VOTE_ENDS_MS;
+  const heldHash = held.boardHash.toLowerCase();
+  const activations = getOpenActivations(replica).map(({ event }) => event.data);
+  const replacement = activations.findLast(({ previousBoardHash }) => previousBoardHash.toLowerCase() === heldHash);
+  return replacement !== undefined && activations.at(-1)?.newBoardHash.toLowerCase() !== heldHash &&
+    env.state.timestamp >= Number(replacement.previousBoardValidUntil) * 1_000 - GRACE_LEFT_WHEN_VOTE_ENDS_MS;
 };
 
 /**
