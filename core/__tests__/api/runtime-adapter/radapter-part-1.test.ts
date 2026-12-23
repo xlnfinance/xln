@@ -4,7 +4,6 @@ import type { RuntimeAdapterCrossOrder } from '../../../node/api/runtime-adapter
 import { acquireRuntimeFrameWriter } from '../../../runtime/frame/lifecycle/writer-lock';
 import { createEmptyEnv, saveEnvToDB, closeRuntimeDb, closeInfraDb } from '../../../runtime';
 import { XLN_PROTOCOL_VERSION } from '../../../protocol/version';
-import { readFileSync } from 'node:fs';
 
 import { expect, test } from 'bun:test';
 
@@ -334,24 +333,6 @@ test('runtime adapter solvency-summary rejects historical substitution until a p
   await expect(resolveRuntimeAdapterRead({ env: makeEnv() }, 'solvency-summary', { atHeight: 6 })).rejects.toThrow(
     'historical solvency-summary reads are not available yet',
   );
-});
-
-test('runtime adapter server diagnostics use structured logging only', () => {
-  const source = readFileSync(new URL('../../../node/api/runtime-adapter/session/context.ts', import.meta.url), 'utf8');
-
-  expect(source).toContain("createStructuredLogger('runtime.radapter')");
-  expect(source).toContain('response_too_large');
-  for (const file of [
-    'server.ts',
-    'session/context.ts',
-    'session/read.ts',
-    'session/command-lane.ts',
-    'session/auth.ts',
-  ]) {
-    const text = readFileSync(new URL(`../../../node/api/runtime-adapter/${file}`, import.meta.url), 'utf8');
-    expect(text).not.toContain('[RADAPTER] RESPONSE_TOO_LARGE');
-    expect(text).not.toContain('console.');
-  }
 });
 
 test('runtime adapter capability tokens are scoped by level', () => {

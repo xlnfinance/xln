@@ -4,8 +4,6 @@ import {
   expect,
   test,
 } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { deriveSignerAddressSync } from '../../../account/crypto';
 import { deriveEncryptionKeyPair } from '../../../protocol/crypto/p2p-crypto';
 import { RuntimeWsClient } from '../../../node/network/p2p/ws-client';
@@ -78,15 +76,6 @@ afterEach(() => {
 });
 
 describe('runtime websocket recovery requests', () => {
-  test('standalone relay uses structured startup logging', () => {
-    const source = readFileSync(join(process.cwd(), 'core/node/network/relay/standalone-server.ts'), 'utf8');
-
-    expect(source).toContain("createStructuredLogger('relay.standalone')");
-    expect(source).toContain("relayStandaloneLog.info('service.listen'");
-    expect(source).not.toContain('console.');
-    expect(source).not.toContain('[WS] Runtime relay');
-  });
-
   test('authenticated client becomes ready only after relay registration is acknowledged', async () => {
     const relay = startRelay();
     const errors: string[] = [];

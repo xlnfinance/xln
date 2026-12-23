@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { safeStringify } from '../../../protocol/serialization';
@@ -85,17 +85,6 @@ afterEach(() => {
 });
 
 describe('jurisdiction loader diagnostics', () => {
-  test('uses structured logging without direct console output', () => {
-    const source = readFileSync(join(process.cwd(), 'core/jurisdiction/adapter/kernel/jurisdiction-loader.ts'), 'utf8');
-
-    expect(source).toContain("const jurisdictionLoaderLog = createStructuredLogger('runtime.jurisdiction_loader');");
-    expect(source).toContain("logJurisdictionLoaderDebug('config_loaded'");
-    expect(source).toContain("logJurisdictionLoaderDebug('cache_cleared'");
-    expect(source).toContain('JURISDICTIONS_CONFIG_MISSING');
-    expect(source).not.toContain('console.');
-    expect(source).not.toContain('new Date()');
-  });
-
   test('missing canonical config fails loud without logging', async () => {
     const path = useTempJurisdictionsPath();
     const { messages } = await captureConsole(async () => {

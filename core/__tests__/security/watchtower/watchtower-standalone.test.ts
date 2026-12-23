@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { enforceApiBodyLimit, WATCHTOWER_PROXY_BODY_MAX_BYTES } from '../../../node/api/server/http-body-limit';
@@ -227,21 +227,6 @@ describe('standalone watchtower service', () => {
       expect(response.body.error).toContain(code);
     }
     expect((await server.store.listLatestLastResortAppointments()).length).toBe(1);
-  });
-
-  test('uses structured logging without direct console output', () => {
-    const source = readFileSync(join(process.cwd(), 'core/node/watchtower/standalone-server.ts'), 'utf8');
-
-    expect(source).toContain("createStructuredLogger('watchtower.standalone')");
-    expect(source).toContain('WATCHTOWER_CORS_HEADERS');
-    expect(source).toContain('const handleWatchtowerRequest');
-    expect(source).toContain("request.method === 'OPTIONS'");
-    expect(source).toContain("watchtowerLog.info('service.listen'");
-    expect(source).toContain("failed: 'sweep.failed'");
-    expect(source).toContain("failed: 'push_sweep.failed'");
-    expect(source).not.toContain('console.');
-    expect(source).not.toContain('[WATCHTOWER] sweep');
-    expect(source).not.toContain('[PUSH-WATCH] sweep');
   });
 
   test('answers browser CORS preflight for recovery endpoints', async () => {

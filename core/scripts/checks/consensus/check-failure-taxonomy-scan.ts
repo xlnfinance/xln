@@ -118,11 +118,6 @@ const readText = (path: string): string => {
       'core/__tests__/testing/audit/audit-failfast-regressions-part-5.test.ts',
       'core/__tests__/testing/audit/audit-failfast-regressions-part-6.test.ts',
     ],
-    'core/__tests__/radapter.test.ts': [
-      'core/__tests__/api/runtime-adapter/radapter-part-1.test.ts',
-      'core/__tests__/api/runtime-adapter/radapter-part-2.test.ts',
-      'core/__tests__/api/runtime-adapter/radapter-part-3.test.ts',
-    ],
   };
   return (splitSources[path] ?? [path]).map(file => readFileSync(file, 'utf8')).join('\n');
 };
@@ -553,10 +548,6 @@ for (const [path, markers] of [
   ['core/node/api/server/faucet/failure.ts', ['classifyRuntimeFaucetFailure', 'failure,']],
   ['core/node/api/server/faucet/offchain.ts', ['faucetFailureBody']],
   ['core/node/api/server/faucet/reserve.ts', ['faucetFailureBody']],
-  [
-    'core/node/api/public/external-wallet-api.ts',
-    ["createStructuredLogger('server.external_wallet')", 'faucet.erc20.failed', 'snapshot.failed', 'faucet.gas.failed'],
-  ],
   ['core/entity/tx/processing/invariant-errors.ts', ['FailureDispositionError', 'entityInputFailureDisposition']],
   [
     'core/entity/tx/handlers/payments/direct-payment.ts',
@@ -566,112 +557,9 @@ for (const [path, markers] of [
     'core/protocol/payments/route.ts',
     ['requireCommittedDirectPaymentRoute', "'ROUTE_START_INVALID'", "'ROUTE_END_INVALID'"],
   ],
-  ['core/entity/tx/handlers/system/basic.ts', ["createStructuredLogger('entity.basic')"]],
-  ['core/entity/tx/processing/proposals.ts', ["createStructuredLogger('entity.basic')"]],
-  ['core/entity/factory.ts', ["createStructuredLogger('entity.factory')", 'lazy.create']],
-  ['core/entity/consensus/entity-log.ts', ["createStructuredLogger('entity')"]],
-  ['core/entity/consensus/frame/application.ts', ['frame.profile', 'frame.apply']],
-  [
-    'core/runtime/mempool/entity-inputs.ts',
-    ["createStructuredLogger('runtime.entity_inputs')", 'inputs.profile', 'replay.merged_input'],
-  ],
-  [
-    'core/runtime/mempool/input-queue.ts',
-    ["createStructuredLogger('runtime.input_queue')", 'interesting_entity_inputs'],
-  ],
-  ['core/runtime/envelope/p2p-lifecycle.ts', ["createStructuredLogger('p2p.lifecycle')", 'gossip.accepted']],
-  ['core/node/network/relay/standalone-server.ts', ["createStructuredLogger('relay.standalone')", 'service.listen']],
-  ['core/entity/consensus/input/merge.ts', ["createStructuredLogger('entity.input.merge')", 'frame.conflict']],
-  ['core/entity/tx/handlers/account/index.ts', ["createStructuredLogger('account.handler')", 'ACCOUNT_INPUT_EMPTY']],
-  ['core/entity/tx/handlers/account/lifecycle/open-account.ts', ["createStructuredLogger('account.open')"]],
-  [
-    'core/entity/tx/handlers/account/committed-frame-followups.ts',
-    ["createStructuredLogger('account.followup')", 'frame.commit', 'frame.tx'],
-  ],
-  [
-    'core/entity/tx/handlers/account/committed-htlc-followups.ts',
-    ["createStructuredLogger('account.followup')", 'htlc.secret_check'],
-  ],
-  [
-    'core/account/consensus/index.ts',
-    ["createStructuredLogger('account')", 'frame.prev_hash_mismatch', 'frame.state_root_mismatch'],
-  ],
-  [
-    'core/account/consensus/proposal/propose.ts',
-    ["createStructuredLogger('account')", 'frame.validation_failed', 'proposal.profile'],
-  ],
-  ['core/entity/tx/handlers/account/orderbook/index.ts', ["createStructuredLogger('orderbook.same')"]],
-  ['core/runtime/tx/tx-handlers.ts', ["createStructuredLogger('runtime.tx')", 'replica.import_start']],
-  [
-    'core/runtime/j-submit/jurisdiction-import.ts',
-    [
-      "createStructuredLogger('runtime.jurisdiction_import')",
-      'jurisdiction.import_failed',
-      'jurisdiction.import_retry',
-    ],
-  ],
-  ['core/entity/tx/handlers/j-batch/r2r.ts', ["createStructuredLogger('entity.jbatch')"]],
-  ['core/entity/tx/handlers/j-batch/mint-reserves.ts', ["createStructuredLogger('entity.jbatch')"]],
-  ['core/entity/tx/handlers/j-batch/j-broadcast.ts', ["createStructuredLogger('entity.jbatch')"]],
-  ['core/entity/tx/handlers/j-batch/j-clear-batch.ts', ["createStructuredLogger('entity.jbatch')"]],
-  ['core/entity/tx/handlers/j-batch/r2c.ts', ["createStructuredLogger('entity.r2c')"]],
-  ['core/entity/tx/handlers/htlc/payment.ts', ["createStructuredLogger('entity.htlc')"]],
-  ['core/entity/tx/handlers/dispute/index.ts', ["createStructuredLogger('entity.dispute')"]],
-  ['core/entity/tx/handlers/payments/settle.ts', ["createStructuredLogger('entity.settle')"]],
-  ['core/entity/tx/j-events-observations/debt.ts', ["createStructuredLogger('entity.debt')", 'ledger.divergence']],
   ['core/account/utils.ts', ["logDebug('ACCOUNT_STATE'", 'deriveDelta.return']],
-  ['core/account/validation/delta-validation.ts', ['ACCOUNT_DELTAS_MISSING', 'ACCOUNT_DELTAS_INVALID_TOKEN_ID']],
   ['core/runtime.ts', ["createStructuredLogger('runtime')", 'apply.profile', 'process.profile', 'joutbox.incoming']],
-  [
-    'core/runtime/recovery/j-adapter-restore.ts',
-    ["createStructuredLogger('runtime.restore')", 'jadapter.restore_retry', 'jadapter.restore_failed'],
-  ],
-  [
-    'core/runtime/envelope/gossip-store.ts',
-    ["createStructuredLogger('runtime.envelope_gossip')", 'profile.restore_failed'],
-  ],
-  [
-    'core/node/storage/runtime-dbs.ts',
-    ["createStructuredLogger('runtime.storage')", 'storage_db.blocked', 'storage_db.open_failed'],
-  ],
-  ['core/node/storage/index.ts', ["createStructuredLogger('runtime.storage')", 'persist.frame']],
-  [
-    'core/node/watchtower/standalone-server.ts',
-    ["createStructuredLogger('watchtower.standalone')", 'service.listen', 'sweep.failed', 'push_sweep.failed'],
-  ],
-  ['core/node/watchtower/dispute-watch.ts', ["createStructuredLogger('watchtower.dispute_watch')", 'target.failed']],
-  [
-    'core/node/orchestrator/graceful-server.ts',
-    ["createStructuredLogger('orchestrator.lifecycle')", 'http.shutdown_timeout'],
-  ],
-  [
-    'core/node/orchestrator/process/managed-runtime-leases.ts',
-    ["createStructuredLogger('orchestrator.managed_leases')", 'stale_processes.kill', 'MANAGED_RUNTIME_LEASE_INVALID'],
-  ],
-  [
-    'core/support/process/parent-watch.ts',
-    ["createStructuredLogger('orchestrator.parent_watch')", 'missing_parent_pid', 'parent_pid_missing'],
-  ],
-  [
-    'core/jurisdiction/adapter/kernel/config.ts',
-    ["createStructuredLogger('runtime.jurisdiction_config')", 'loadJurisdictionsAsync'],
-  ],
-  [
-    'core/jurisdiction/adapter/kernel/jurisdiction-loader.ts',
-    [
-      "createStructuredLogger('runtime.jurisdiction_loader')",
-      'JURISDICTIONS_CONFIG_MISSING',
-      'decodeJurisdictionsData',
-      'JURISDICTIONS_BROWSER_FETCH_FAILED',
-      'JURISDICTIONS_BROWSER_CONFIG_INVALID',
-    ],
-  ],
-  ['core/node/api/runtime-adapter/session/context.ts', ["createStructuredLogger('runtime.radapter')", 'response_too_large']],
   ['core/node/orchestrator/proxy.ts', ['classifyRuntimeTransportFailure', 'failure,']],
-  [
-    'core/runtime/j-submit/j-submit.ts',
-    ["createStructuredLogger('runtime.jsubmit')", 'J_SUBMIT_TRANSIENT', 'J_SUBMIT_FATAL', 'tx.submit_failed'],
-  ],
   [
     'core/runtime/j-submit/j-submit-result.ts',
     ['classifyRuntimeJBatchFailure', 'J_SUBMIT_TRANSIENT', 'J_SUBMIT_FATAL'],
@@ -688,6 +576,12 @@ for (const [path, markers] of [
   const text = readText(path);
   for (const marker of markers) assertIncludes(text, marker, path);
 }
+
+const jBatchMachinePath = 'core/jurisdiction/machine/batch/index.ts';
+const jBatchMachine = readText(jBatchMachinePath);
+assertIncludes(jBatchMachine, "createStructuredLogger('j.batch')", jBatchMachinePath);
+assertIncludes(jBatchMachine, 'jBatchLog.debug', jBatchMachinePath);
+assertNotIncludes(jBatchMachine, 'console.log', jBatchMachinePath);
 
 const directPaymentHandlerPath = 'core/entity/tx/handlers/payments/direct-payment.ts';
 const directPaymentHandler = readText(directPaymentHandlerPath);
@@ -708,208 +602,270 @@ for (const legacyRuntimeLogMarker of [
   assertNotIncludes(runtimeCore, legacyRuntimeLogMarker, runtimeCorePath);
 }
 
-const runtimeTxHandlersPath = 'core/runtime/tx/tx-handlers.ts';
-const runtimeTxHandlers = readText(runtimeTxHandlersPath);
-assertNotIncludes(runtimeTxHandlers, 'console.', runtimeTxHandlersPath);
+/**
+ * One row per module that reports only through the structured logger: text it must keep, then text it
+ * must not bring back. No row's source may contain `console.`.
+ */
+const STRUCTURED_LOG_MODULES: ReadonlyArray<
+  readonly [path: string, required?: readonly string[], forbidden?: readonly string[]]
+> = [
+  ['core/account/consensus/helpers.ts'],
+  [
+    'core/account/consensus/index.ts',
+    [
+      "createStructuredLogger('account')",
+      "accountLog.debug('frame.commit.complete'",
+      "preflightLog.warn('frame.prev_hash_mismatch'",
+      "accountLog.warn('frame.state_root_mismatch'",
+      "accountLog.debug('return.no_response'",
+    ],
+  ],
+  [
+    'core/account/consensus/proposal/propose.ts',
+    [
+      "createStructuredLogger('account')",
+      "accountLog.debug('proof.header'",
+      "accountLog.warn('frame.validation_failed'",
+      "accountLog.info('proposal.profile'",
+    ],
+  ],
+  ['core/account/tx/apply.ts'],
+  ['core/account/validation/delta-validation.ts', ['ACCOUNT_DELTAS_MISSING', 'ACCOUNT_DELTAS_INVALID_TOKEN_ID']],
+  ['core/account/validation/state-validation.ts'],
+  ['core/entity/consensus/entity-log.ts', ["createStructuredLogger('entity')"]],
+  [
+    'core/entity/consensus/frame.ts',
+    ["createStructuredLogger('entity.frame')", "entityFrameLog.debug('frame_hash.input'"],
+  ],
+  ['core/entity/consensus/frame/application.ts', ["entityLog.info('frame.profile'", "entityLog.debug('frame.apply'"]],
+  ['core/entity/consensus/input/consensus.ts'],
+  [
+    'core/entity/consensus/input/merge.ts',
+    ["createStructuredLogger('entity.input.merge')", "entityInputMergeLog.warn('frame.conflict'"],
+  ],
+  ['core/entity/consensus/j-prefix/prefix-round.ts'],
+  ['core/entity/consensus/leader/certificates.ts'],
+  ['core/entity/consensus/state-quota.ts'],
+  ['core/entity/factory.ts', ["createStructuredLogger('entity.factory')", "factoryLog.debug('lazy.create'"]],
+  ['core/entity/replica/replica-validation.ts'],
+  ['core/entity/state/state-validation.ts'],
+  [
+    'core/entity/tx/handlers/account/committed-frame-followups.ts',
+    [
+      "createStructuredLogger('account.followup')",
+      "accountFollowupLog.debug('frame.commit'",
+      "accountFollowupLog.debug('frame.tx'",
+    ],
+  ],
+  [
+    'core/entity/tx/handlers/account/committed-htlc-followups.ts',
+    ["createStructuredLogger('account.followup')", "accountFollowupLog.debug('htlc.secret_check'"],
+  ],
+  ['core/entity/tx/handlers/account/index.ts', ["createStructuredLogger('account.handler')", 'ACCOUNT_INPUT_EMPTY']],
+  ['core/entity/tx/handlers/account/input-phases.ts', ["createStructuredLogger('account.handler')"]],
+  ['core/entity/tx/handlers/account/lifecycle/open-account.ts', ["createStructuredLogger('account.open')"]],
+  [
+    'core/entity/tx/handlers/account/orderbook/index.ts',
+    ["createStructuredLogger('orderbook.same')", 'orderbookSameLog.debug'],
+  ],
+  [
+    'core/entity/tx/handlers/dispute/index.ts',
+    [
+      "export const disputeLog = createStructuredLogger('entity.dispute');",
+      'disputeLog.debug',
+      'disputeLog.error',
+      'disputeLog.warn',
+    ],
+  ],
+  ['core/entity/tx/handlers/htlc/payment.ts', ["createStructuredLogger('entity.htlc')", 'htlcLog.debug']],
+  ['core/entity/tx/handlers/j-batch/j-abort-sent-batch.ts'],
+  ['core/entity/tx/handlers/j-batch/j-broadcast.ts', ["createStructuredLogger('entity.jbatch')", 'jBatchActionLog.']],
+  ['core/entity/tx/handlers/j-batch/j-clear-batch.ts', ["createStructuredLogger('entity.jbatch')", 'jBatchActionLog.']],
+  ['core/entity/tx/handlers/j-batch/mint-reserves.ts', ["createStructuredLogger('entity.jbatch')", 'jBatchActionLog.']],
+  ['core/entity/tx/handlers/j-batch/r2c.ts', ["createStructuredLogger('entity.r2c')", 'r2cLog.debug']],
+  ['core/entity/tx/handlers/j-batch/r2r.ts', ["createStructuredLogger('entity.jbatch')", 'jBatchActionLog.']],
+  [
+    'core/entity/tx/handlers/payments/settle.ts',
+    ["createStructuredLogger('entity.settle')", 'settleLog.debug', 'settleLog.warn'],
+  ],
+  ['core/entity/tx/handlers/system/basic.ts', ["createStructuredLogger('entity.basic')", 'basicLog.debug']],
+  ['core/entity/tx/j-events-observations/debt.ts', ["createStructuredLogger('entity.debt')", 'ledger.divergence']],
+  ['core/entity/tx/processing/proposals.ts', ["createStructuredLogger('entity.basic')", 'proposalLog.debug']],
+  [
+    'core/jurisdiction/adapter/events/event-observation.ts',
+    ["createStructuredLogger('jadapter.event-observation')", "log.info('j_event.deliver_settled'"],
+  ],
+  [
+    'core/jurisdiction/adapter/kernel/config.ts',
+    ["createStructuredLogger('runtime.jurisdiction_config')", 'await loadJurisdictionsAsync()'],
+    ['fetch('],
+  ],
+  [
+    'core/jurisdiction/adapter/kernel/jurisdiction-loader.ts',
+    [
+      "createStructuredLogger('runtime.jurisdiction_loader')",
+      "logJurisdictionLoaderDebug('config_loaded'",
+      "logJurisdictionLoaderDebug('cache_cleared'",
+      "jurisdictionLoaderLog.error('browser_config_invalid'",
+      'JURISDICTIONS_CONFIG_MISSING',
+      'decodeJurisdictionsData',
+      'JURISDICTIONS_BROWSER_FETCH_FAILED',
+      'JURISDICTIONS_BROWSER_CONFIG_INVALID',
+    ],
+    ['new Date()'],
+  ],
+  [
+    'core/node/api/public/external-wallet-api.ts',
+    [
+      "createStructuredLogger('server.external_wallet')",
+      "externalWalletLog.debug('faucet.provision.token_balance'",
+      "externalWalletLog.error('faucet.erc20.failed'",
+      "externalWalletLog.error('snapshot.failed'",
+      "externalWalletLog.error('faucet.gas.failed'",
+    ],
+    ['[EXT-FAUCET/', '[EXT-WALLET/'],
+  ],
+  ['core/node/api/runtime-adapter/server.ts', [], ['[RADAPTER] RESPONSE_TOO_LARGE']],
+  ['core/node/api/runtime-adapter/session/auth.ts', [], ['[RADAPTER] RESPONSE_TOO_LARGE']],
+  ['core/node/api/runtime-adapter/session/command-lane.ts', [], ['[RADAPTER] RESPONSE_TOO_LARGE']],
+  [
+    'core/node/api/runtime-adapter/session/context.ts',
+    ["createStructuredLogger('runtime.radapter')", 'response_too_large'],
+    ['[RADAPTER] RESPONSE_TOO_LARGE'],
+  ],
+  ['core/node/api/runtime-adapter/session/read.ts', [], ['[RADAPTER] RESPONSE_TOO_LARGE']],
+  ['core/node/network/relay/router.ts'],
+  [
+    'core/node/network/relay/standalone-server.ts',
+    ["createStructuredLogger('relay.standalone')", "relayStandaloneLog.info('service.listen'"],
+    ['[WS] Runtime relay'],
+  ],
+  [
+    'core/node/orchestrator/graceful-server.ts',
+    ["createStructuredLogger('orchestrator.lifecycle')", 'http.shutdown_timeout'],
+  ],
+  [
+    'core/node/orchestrator/process/managed-runtime-leases.ts',
+    ["createStructuredLogger('orchestrator.managed_leases')", 'stale_processes.kill', 'MANAGED_RUNTIME_LEASE_INVALID'],
+  ],
+  [
+    'core/node/storage/index.ts',
+    ["createStructuredLogger('runtime.storage')", "storageLog.info('persist.frame'"],
+    ['[PERSIST]'],
+  ],
+  [
+    'core/node/storage/runtime-dbs.ts',
+    [
+      "createStructuredLogger('runtime.storage')",
+      "storageLog.warn('storage_db.blocked'",
+      "storageLog.error('storage_db.open_failed'",
+      "storageLog.warn('storage_epoch.recover_complete_interrupted'",
+    ],
+    ['[storage-epoch]'],
+  ],
+  [
+    'core/node/watchtower/dispute-watch.ts',
+    ["createStructuredLogger('watchtower.dispute_watch')", "disputeWatchLog.error('target.failed'"],
+    ['[PUSH-WATCH] target'],
+  ],
+  [
+    'core/node/watchtower/standalone-server.ts',
+    [
+      "createStructuredLogger('watchtower.standalone')",
+      "watchtowerLog.info('service.listen'",
+      "failed: 'sweep.failed'",
+      "failed: 'push_sweep.failed'",
+    ],
+    ['[WATCHTOWER] sweep', '[PUSH-WATCH] sweep'],
+  ],
+  [
+    'core/pathfinding/graph.ts',
+    ["createStructuredLogger('routing.graph')", "routingGraphLog.error('drop_hub_profile_missing_metadata'"],
+  ],
+  ['core/protocol/settlement/operations.ts', ['SETTLEMENT_UNKNOWN_OP_TYPE']],
+  ['core/runtime/delivery/topology/routing-validation.ts'],
+  [
+    'core/runtime/envelope/gossip-store.ts',
+    ["createStructuredLogger('runtime.envelope_gossip')", "infraGossipLog.warn('profile.restore_failed'"],
+    ['[infra-db]'],
+  ],
+  [
+    'core/runtime/envelope/p2p-lifecycle.ts',
+    ["createStructuredLogger('p2p.lifecycle')", "p2pLifecycleLog.info('gossip.accepted'"],
+  ],
+  [
+    'core/runtime/j-submit/j-submit.ts',
+    [
+      "createStructuredLogger('runtime.jsubmit')",
+      "jSubmitLog.debug('outbox.submit_start'",
+      "jSubmitLog.debug('tx.submit_start'",
+      "jSubmitLog.debug('tx.submit_ok'",
+      "jSubmitLog.error('tx.submit_failed'",
+      "jSubmitLog.warn('sealed_batch.non_local_skipped'",
+      'J_SUBMIT_TRANSIENT',
+      'J_SUBMIT_FATAL',
+    ],
+    ['[J-SUBMIT]', '[SIDE-EFFECT]'],
+  ],
+  [
+    'core/runtime/j-submit/jurisdiction-import.ts',
+    [
+      "createStructuredLogger('runtime.jurisdiction_import')",
+      "jurisdictionImportLog.info('jurisdiction.import_start'",
+      "jurisdictionImportLog.warn('jurisdiction.import_retry'",
+      "jurisdictionImportLog.info('jurisdiction.ready'",
+      "jurisdictionImportLog.error('jurisdiction.import_failed'",
+    ],
+  ],
+  [
+    'core/runtime/mempool/entity-inputs.ts',
+    [
+      "createStructuredLogger('runtime.entity_inputs')",
+      "entityInputLog.debug('j_outputs.collected'",
+      "entityInputLog.debug('replay.merged_input'",
+      "entityInputLog.info('inputs.profile'",
+      "entityInputLog.debug('input.processing'",
+    ],
+  ],
+  [
+    'core/runtime/mempool/input-queue.ts',
+    ["createStructuredLogger('runtime.input_queue')", "runtimeInputQueueLog.info('interesting_entity_inputs'"],
+    ['[enqueueRuntimeInput]'],
+  ],
+  [
+    'core/runtime/recovery/j-adapter-restore.ts',
+    [
+      "createStructuredLogger('runtime.restore')",
+      "infraLog.info('jadapter.restore_retry'",
+      "infraLog.debug('jadapter.derived'",
+      "infraLog.debug('browservm.restored'",
+      "infraLog.error('jadapter.restore_failed'",
+    ],
+  ],
+  ['core/runtime/recovery/restore-adapters.ts', ["runtimeLog.debug('browservm.wallet_bind_deferred'"]],
+  ['core/runtime/swap-cmd/solvency.ts'],
+  [
+    'core/runtime/tx/tx-handlers.ts',
+    [
+      "createStructuredLogger('runtime.tx')",
+      "runtimeTxLog.debug('replica.import_start'",
+      'ENTITY_CREATION_INVALID_J_HEIGHT',
+    ],
+  ],
+  [
+    'core/support/process/parent-watch.ts',
+    ["createStructuredLogger('orchestrator.parent_watch')", 'missing_parent_pid', 'parent_pid_missing'],
+  ],
+];
 
-const runtimeJSubmitPath = 'core/runtime/j-submit/j-submit.ts';
-const runtimeJSubmit = readText(runtimeJSubmitPath);
-assertNotIncludes(runtimeJSubmit, 'console.', runtimeJSubmitPath);
-assertNotIncludes(runtimeJSubmit, '[J-SUBMIT]', runtimeJSubmitPath);
-assertNotIncludes(runtimeJSubmit, '[SIDE-EFFECT]', runtimeJSubmitPath);
-
-const runtimeInfraPath = 'core/runtime/recovery/j-adapter-restore.ts';
-const runtimeInfra = readText(runtimeInfraPath);
-assertNotIncludes(runtimeInfra, 'console.', runtimeInfraPath);
-
-const runtimeInfraGossipPath = 'core/runtime/envelope/gossip-store.ts';
-const runtimeInfraGossip = readText(runtimeInfraGossipPath);
-assertNotIncludes(runtimeInfraGossip, 'console.', runtimeInfraGossipPath);
-assertNotIncludes(runtimeInfraGossip, '[infra-db]', runtimeInfraGossipPath);
-
-const runtimeStorageDbsPath = 'core/node/storage/runtime-dbs.ts';
-const runtimeStorageDbs = readText(runtimeStorageDbsPath);
-assertNotIncludes(runtimeStorageDbs, 'console.', runtimeStorageDbsPath);
-assertNotIncludes(runtimeStorageDbs, '[storage-epoch]', runtimeStorageDbsPath);
-
-const runtimeStoragePath = 'core/node/storage/index.ts';
-const runtimeStorage = readText(runtimeStoragePath);
-assertNotIncludes(runtimeStorage, 'console.', runtimeStoragePath);
-assertNotIncludes(runtimeStorage, '[PERSIST]', runtimeStoragePath);
-
-const standaloneWatchtowerPath = 'core/node/watchtower/standalone-server.ts';
-const standaloneWatchtower = readText(standaloneWatchtowerPath);
-assertNotIncludes(standaloneWatchtower, 'console.', standaloneWatchtowerPath);
-assertNotIncludes(standaloneWatchtower, '[WATCHTOWER] sweep', standaloneWatchtowerPath);
-assertNotIncludes(standaloneWatchtower, '[PUSH-WATCH] sweep', standaloneWatchtowerPath);
-
-const disputeWatchPath = 'core/node/watchtower/dispute-watch.ts';
-const disputeWatch = readText(disputeWatchPath);
-assertNotIncludes(disputeWatch, 'console.', disputeWatchPath);
-assertNotIncludes(disputeWatch, '[PUSH-WATCH] target', disputeWatchPath);
-
-for (const orchestratorLifecyclePath of [
-  'core/node/orchestrator/graceful-server.ts',
-  'core/node/orchestrator/process/managed-runtime-leases.ts',
-  'core/support/process/parent-watch.ts',
-]) {
-  assertNotIncludes(readText(orchestratorLifecyclePath), 'console.', orchestratorLifecyclePath);
-}
-
-const jurisdictionConfigPath = 'core/jurisdiction/adapter/kernel/config.ts';
-const jurisdictionConfig = readText(jurisdictionConfigPath);
-assertNotIncludes(jurisdictionConfig, 'console.', jurisdictionConfigPath);
-
-const jurisdictionLoaderPath = 'core/jurisdiction/adapter/kernel/jurisdiction-loader.ts';
-const jurisdictionLoader = readText(jurisdictionLoaderPath);
-assertNotIncludes(jurisdictionLoader, 'console.', jurisdictionLoaderPath);
-assertNotIncludes(jurisdictionLoader, 'new Date()', jurisdictionLoaderPath);
-
-const runtimeInputQueuePath = 'core/runtime/mempool/input-queue.ts';
-const runtimeInputQueue = readText(runtimeInputQueuePath);
-assertNotIncludes(runtimeInputQueue, 'console.', runtimeInputQueuePath);
-assertNotIncludes(runtimeInputQueue, '[enqueueRuntimeInput]', runtimeInputQueuePath);
-
-const runtimeP2PLifecyclePath = 'core/runtime/envelope/p2p-lifecycle.ts';
-const runtimeP2PLifecycle = readText(runtimeP2PLifecyclePath);
-assertNotIncludes(runtimeP2PLifecycle, 'console.', runtimeP2PLifecyclePath);
-
-for (const relayLoggingPath of ['core/node/network/relay/router.ts', 'core/node/network/relay/standalone-server.ts']) {
-  assertNotIncludes(readText(relayLoggingPath), 'console.', relayLoggingPath);
-}
-assertNotIncludes(
-  readText('core/node/network/relay/standalone-server.ts'),
-  '[WS] Runtime relay',
-  'core/node/network/relay/standalone-server.ts',
-);
-
-const solvencyPath = 'core/runtime/swap-cmd/solvency.ts';
-const solvency = readText(solvencyPath);
-assertNotIncludes(solvency, 'console.', solvencyPath);
-
-const r2cHandlerPath = 'core/entity/tx/handlers/j-batch/r2c.ts';
-const r2cHandler = readText(r2cHandlerPath);
-assertNotIncludes(r2cHandler, 'console.log', r2cHandlerPath);
-
-const basicHandlerPath = 'core/entity/tx/handlers/system/basic.ts';
-const basicHandler = readText(basicHandlerPath);
-assertNotIncludes(basicHandler, 'console.', basicHandlerPath);
-
-const proposalHandlerPath = 'core/entity/tx/processing/proposals.ts';
-const proposalHandler = readText(proposalHandlerPath);
-assertNotIncludes(proposalHandler, 'console.', proposalHandlerPath);
-
-const entityFactoryPath = 'core/entity/factory.ts';
-const entityFactory = readText(entityFactoryPath);
-assertNotIncludes(entityFactory, 'console.', entityFactoryPath);
-
-const entityInputMergePath = 'core/entity/consensus/input/merge.ts';
-const entityInputMerge = readText(entityInputMergePath);
-assertNotIncludes(entityInputMerge, 'console.', entityInputMergePath);
-
-for (const entityConsensusPath of [
-  'core/entity/consensus/leader/certificates.ts',
-  'core/entity/consensus/j-prefix/prefix-round.ts',
-  'core/entity/consensus/state-quota.ts',
-  'core/entity/consensus/input/consensus.ts',
-  'core/entity/consensus/frame/application.ts',
-]) {
-  assertNotIncludes(readText(entityConsensusPath), 'console.', entityConsensusPath);
+for (const [path, required = [], forbidden = []] of STRUCTURED_LOG_MODULES) {
+  const text = readText(path);
+  for (const marker of required) assertIncludes(text, marker, path);
+  for (const marker of ['console.', ...forbidden]) assertNotIncludes(text, marker, path);
 }
 
 const runtimeEntityInputsPath = 'core/runtime/mempool/entity-inputs.ts';
 const runtimeEntityInputs = readText(runtimeEntityInputsPath);
-assertNotIncludes(runtimeEntityInputs, 'console.', runtimeEntityInputsPath);
-
-const accountHandlerPath = 'core/entity/tx/handlers/account/index.ts';
-const accountHandler = readText(accountHandlerPath);
-assertNotIncludes(accountHandler, 'console.', accountHandlerPath);
-
-const openAccountHandlerPath = 'core/entity/tx/handlers/account/lifecycle/open-account.ts';
-const openAccountHandler = readText(openAccountHandlerPath);
-assertNotIncludes(openAccountHandler, 'console.', openAccountHandlerPath);
-
-for (const accountFollowupPath of [
-  'core/entity/tx/handlers/account/committed-frame-followups.ts',
-  'core/entity/tx/handlers/account/committed-htlc-followups.ts',
-]) {
-  assertNotIncludes(readText(accountFollowupPath), 'console.', accountFollowupPath);
-}
-
-const accountTxApplyPath = 'core/account/tx/apply.ts';
-const accountTxApply = readText(accountTxApplyPath);
-assertNotIncludes(accountTxApply, 'console.', accountTxApplyPath);
-
-const accountConsensusPath = 'core/account/consensus/index.ts';
-const accountConsensus = readText(accountConsensusPath);
-assertNotIncludes(accountConsensus, 'console.', accountConsensusPath);
-
-const accountProposePath = 'core/account/consensus/proposal/propose.ts';
-const accountPropose = readText(accountProposePath);
-assertNotIncludes(accountPropose, 'console.', accountProposePath);
-
-const sameOrderbookMatchingPath = 'core/entity/tx/handlers/account/orderbook/index.ts';
-const sameOrderbookMatching = readText(sameOrderbookMatchingPath);
-assertNotIncludes(sameOrderbookMatching, 'console.', sameOrderbookMatchingPath);
-
-const settlementOpsPath = 'core/protocol/settlement/operations.ts';
-const settlementOps = readText(settlementOpsPath);
-assertIncludes(settlementOps, 'SETTLEMENT_UNKNOWN_OP_TYPE', settlementOpsPath);
-assertNotIncludes(settlementOps, 'console.', settlementOpsPath);
-
-const externalWalletApiPath = 'core/node/api/public/external-wallet-api.ts';
-const externalWalletApi = readText(externalWalletApiPath);
-assertNotIncludes(externalWalletApi, 'console.', externalWalletApiPath);
-assertNotIncludes(externalWalletApi, '[EXT-FAUCET/', externalWalletApiPath);
-assertNotIncludes(externalWalletApi, '[EXT-WALLET/', externalWalletApiPath);
-
-for (const runtimeAdapterServerPath of [
-  'core/node/api/runtime-adapter/server.ts',
-  'core/node/api/runtime-adapter/session/context.ts',
-  'core/node/api/runtime-adapter/session/read.ts',
-  'core/node/api/runtime-adapter/session/command-lane.ts',
-  'core/node/api/runtime-adapter/session/auth.ts',
-]) {
-  const runtimeAdapterServer = readText(runtimeAdapterServerPath);
-  assertNotIncludes(runtimeAdapterServer, 'console.', runtimeAdapterServerPath);
-  assertNotIncludes(runtimeAdapterServer, '[RADAPTER] RESPONSE_TOO_LARGE', runtimeAdapterServerPath);
-}
-
-for (const jBatchHandlerPath of [
-  'core/entity/tx/handlers/j-batch/r2r.ts',
-  'core/entity/tx/handlers/j-batch/mint-reserves.ts',
-  'core/entity/tx/handlers/j-batch/j-broadcast.ts',
-  'core/entity/tx/handlers/j-batch/j-clear-batch.ts',
-  'core/entity/tx/handlers/j-batch/j-abort-sent-batch.ts',
-]) {
-  assertNotIncludes(readText(jBatchHandlerPath), 'console.', jBatchHandlerPath);
-}
-
-const htlcPaymentHandlerPath = 'core/entity/tx/handlers/htlc/payment.ts';
-const htlcPaymentHandler = readText(htlcPaymentHandlerPath);
-assertNotIncludes(htlcPaymentHandler, 'console.', htlcPaymentHandlerPath);
-
-const disputeHandlerPath = 'core/entity/tx/handlers/dispute/index.ts';
-const disputeHandler = readText(disputeHandlerPath);
-assertNotIncludes(disputeHandler, 'console.', disputeHandlerPath);
-
-const settleHandlerPath = 'core/entity/tx/handlers/payments/settle.ts';
-const settleHandler = readText(settleHandlerPath);
-assertNotIncludes(settleHandler, 'console.', settleHandlerPath);
-
-const debtEventsPath = 'core/entity/tx/j-events-observations/debt.ts';
-const debtEvents = readText(debtEventsPath);
-assertNotIncludes(debtEvents, 'console.', debtEventsPath);
-
-for (const validationPath of [
-  'core/account/validation/state-validation.ts',
-  'core/entity/state/state-validation.ts',
-  'core/entity/replica/replica-validation.ts',
-  'core/runtime/delivery/topology/routing-validation.ts',
-]) {
-  assertNotIncludes(readText(validationPath), 'console.', validationPath);
-}
-
 for (const marker of [
   'failureKind: EntityInputApplyFailureKind',
   'classifyEntityInputApplyFailure(cause)',
@@ -953,36 +909,8 @@ for (const [path, markers] of [
   ],
   ['core/__tests__/operations/health/prod-health-smoke.test.ts', ['getFatalHealthFailures']],
   [
-    'core/__tests__/registration/invariants/entity-factory-logging.test.ts',
-    ['lazy entity creation uses structured logging without direct console output', 'entity.factory'],
-  ],
-  [
-    'core/__tests__/entity/consensus/invariants/entity-consensus-logging.test.ts',
-    ['entity consensus core uses structured logging only', 'frame.profile'],
-  ],
-  [
-    'core/__tests__/runtime/ingress/runtime-entity-input-logging.test.ts',
-    ['runtime entity input j-output collection logs stay behind structured debug logging', 'inputs.profile'],
-  ],
-  [
-    'core/__tests__/entity/boundaries/entity-input-merge.test.ts',
-    ['uses structured logging without direct console output', 'entity.input.merge'],
-  ],
-  [
     'core/__tests__/payments/settlement/settlement-ops.test.ts',
     ['SETTLEMENT_UNKNOWN_OP_TYPE', 'without console substitution'],
-  ],
-  [
-    'core/__tests__/account/transactions/account-followup-logging.test.ts',
-    ['account committed followups use structured logging only', 'account.followup'],
-  ],
-  [
-    'core/__tests__/account/consensus/logging/account-consensus-logging.test.ts',
-    ['account consensus core uses structured logging only', 'frame.state_root_mismatch'],
-  ],
-  [
-    'core/__tests__/account/consensus/logging/account-propose-logging.test.ts',
-    ['account frame proposal path uses structured logging only', 'proposal.profile'],
   ],
   [
     'core/__tests__/finance/state/debt-ledger.test.ts',
@@ -1001,42 +929,6 @@ for (const [path, markers] of [
       'relay_never_forwards_error_frames',
       'relay.router',
     ],
-  ],
-  [
-    'core/__tests__/runtime/transport/runtime-ws-recovery.test.ts',
-    ['standalone relay uses structured startup logging', 'relay.standalone'],
-  ],
-  [
-    'core/__tests__/storage/runtime/runtime-storage-logging.test.ts',
-    ['runtime storage DB boundary uses structured logging without direct console output', 'runtime.storage'],
-  ],
-  [
-    'core/__tests__/security/watchtower/watchtower-standalone.test.ts',
-    ['uses structured logging without direct console output', 'watchtower.standalone'],
-  ],
-  [
-    'core/__tests__/security/dispute/push-dispute-wake.test.ts',
-    ['uses structured logging without direct console output', 'watchtower.dispute_watch'],
-  ],
-  [
-    'core/__tests__/orchestrator/process/orchestrator-lifecycle-logging.test.ts',
-    ['orchestrator lifecycle helpers use structured logging without direct console output', 'orchestrator.lifecycle'],
-  ],
-  [
-    'core/__tests__/network/jurisdiction/jurisdiction-config-logging.test.ts',
-    ['jurisdiction config loader uses structured logging without direct console output', 'runtime.jurisdiction_config'],
-  ],
-  [
-    'core/__tests__/network/jurisdiction/jurisdiction-loader-logging.test.ts',
-    ['jurisdiction loader diagnostics', 'runtime.jurisdiction_loader'],
-  ],
-  [
-    'core/__tests__/api/server/external-wallet-api.test.ts',
-    ['external wallet API uses structured logging instead of raw console output', 'server.external_wallet'],
-  ],
-  [
-    'core/__tests__/radapter.test.ts',
-    ['runtime adapter server diagnostics use structured logging only', 'runtime.radapter'],
   ],
 ] as const) {
   const text = readText(path);

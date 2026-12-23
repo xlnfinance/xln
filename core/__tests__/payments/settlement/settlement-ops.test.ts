@@ -1,6 +1,4 @@
 import { expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { compileOps, userAutoApprove } from '../../../protocol/settlement/operations';
 import type { SettlementOp } from '../../../types/account';
 
@@ -138,13 +136,4 @@ test('getNextSettlementNonce reserves MAX_SAFE_INTEGER - 1 for dispute finality'
   };
   expect(getNextSettlementNonce(makeAccountWithNonce(Number.MAX_SAFE_INTEGER - 2))).toBe(Number.MAX_SAFE_INTEGER - 2);
   expect(() => getNextSettlementNonce(makeAccountWithNonce(Number.MAX_SAFE_INTEGER - 1))).toThrow(AccountNonceExhaustedError);
-});
-
-test('settlement entity handler keeps progress and warning logs behind structured logging', () => {
-  const source = readFileSync(join(process.cwd(), 'core/entity/tx/handlers/payments/settle.ts'), 'utf8');
-
-  expect(source).toContain("const settleLog = createStructuredLogger('entity.settle');");
-  expect(source).not.toContain('console.');
-  expect(source).toContain('settleLog.debug');
-  expect(source).toContain('settleLog.warn');
 });

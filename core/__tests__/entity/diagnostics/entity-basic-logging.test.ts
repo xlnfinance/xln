@@ -1,6 +1,4 @@
 import { expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 
 import { handleProposeEntityTx, handleVoteEntityTx } from '../../../entity/tx/handlers/system/basic';
 import { deriveSignerAddressSync } from '../../../account/crypto';
@@ -12,18 +10,6 @@ import type { EntityTx } from '../../../types/entity-tx';
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
 import { PersistentEntityCollectionMap } from '../../../entity/state/persistent-collection-map';
 import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
-
-test('basic entity proposal and vote traces stay behind structured logging', () => {
-  const handler = readFileSync(join(process.cwd(), 'core/entity/tx/handlers/system/basic.ts'), 'utf8');
-  const proposals = readFileSync(join(process.cwd(), 'core/entity/tx/processing/proposals.ts'), 'utf8');
-
-  expect(handler).toContain("const basicLog = createStructuredLogger('entity.basic');");
-  expect(proposals).toContain("const proposalLog = createStructuredLogger('entity.basic');");
-  expect(handler).not.toContain('console.');
-  expect(proposals).not.toContain('console.');
-  expect(handler).toContain('basicLog.debug');
-  expect(proposals).toContain('proposalLog.debug');
-});
 
 const makeEntityState = (validators: readonly [string, string], entityId: string): EntityState => ({
   entityId,
