@@ -59,12 +59,10 @@ export interface EntityRegistryInterface extends Interface {
       | "balanceOfBatch"
       | "bindShareDepository"
       | "boardActionNonces"
+      | "boardChangeDelays"
       | "boardEpochs"
       | "cancelBoardProposal"
       | "cancelEntityRegistryAction"
-      | "commitBoard"
-      | "committedBoardChangeDelay"
-      | "committedBoards"
       | "computeBoardProposalCancelHash"
       | "computeBoardProposalHash"
       | "computeCancelEntityRegistryActionHankoHash"
@@ -96,6 +94,7 @@ export interface EntityRegistryInterface extends Interface {
       | "nextNumber"
       | "pendingProposalNonce"
       | "proposeBoard"
+      | "proposedBoards"
       | "registerNumberedEntitiesBatch"
       | "registerNumberedEntity"
       | "registerNumberedEntityWithDelay"
@@ -121,7 +120,6 @@ export interface EntityRegistryInterface extends Interface {
     nameOrSignatureOrTopic:
       | "ApprovalForAll"
       | "BoardActivated"
-      | "BoardCommitted"
       | "BoardProposed"
       | "ControlReserveTokenSynced"
       | "ControlSharesReleased"
@@ -226,6 +224,10 @@ export interface EntityRegistryInterface extends Interface {
     values: [BytesLike]
   ): string;
   encodeFunctionData(
+    functionFragment: "boardChangeDelays",
+    values: [BytesLike]
+  ): string;
+  encodeFunctionData(
     functionFragment: "boardEpochs",
     values: [BytesLike]
   ): string;
@@ -236,18 +238,6 @@ export interface EntityRegistryInterface extends Interface {
   encodeFunctionData(
     functionFragment: "cancelEntityRegistryAction",
     values: [BigNumberish, BytesLike, BigNumberish, BytesLike]
-  ): string;
-  encodeFunctionData(
-    functionFragment: "commitBoard",
-    values: [BytesLike]
-  ): string;
-  encodeFunctionData(
-    functionFragment: "committedBoardChangeDelay",
-    values: [BytesLike]
-  ): string;
-  encodeFunctionData(
-    functionFragment: "committedBoards",
-    values: [BytesLike]
   ): string;
   encodeFunctionData(
     functionFragment: "computeBoardProposalCancelHash",
@@ -402,6 +392,10 @@ export interface EntityRegistryInterface extends Interface {
   encodeFunctionData(
     functionFragment: "proposeBoard",
     values: [BytesLike, BytesLike, BigNumberish, BytesLike[]]
+  ): string;
+  encodeFunctionData(
+    functionFragment: "proposedBoards",
+    values: [BytesLike]
   ): string;
   encodeFunctionData(
     functionFragment: "registerNumberedEntitiesBatch",
@@ -580,6 +574,10 @@ export interface EntityRegistryInterface extends Interface {
     data: BytesLike
   ): Result;
   decodeFunctionResult(
+    functionFragment: "boardChangeDelays",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
     functionFragment: "boardEpochs",
     data: BytesLike
   ): Result;
@@ -589,18 +587,6 @@ export interface EntityRegistryInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "cancelEntityRegistryAction",
-    data: BytesLike
-  ): Result;
-  decodeFunctionResult(
-    functionFragment: "commitBoard",
-    data: BytesLike
-  ): Result;
-  decodeFunctionResult(
-    functionFragment: "committedBoardChangeDelay",
-    data: BytesLike
-  ): Result;
-  decodeFunctionResult(
-    functionFragment: "committedBoards",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -722,6 +708,10 @@ export interface EntityRegistryInterface extends Interface {
     data: BytesLike
   ): Result;
   decodeFunctionResult(
+    functionFragment: "proposedBoards",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
     functionFragment: "registerNumberedEntitiesBatch",
     data: BytesLike
   ): Result;
@@ -824,14 +814,16 @@ export namespace BoardActivatedEvent {
     previousBoardHash: BytesLike,
     newBoardHash: BytesLike,
     previousBoardValidUntil: BigNumberish,
-    boardEpoch: BigNumberish
+    boardEpoch: BigNumberish,
+    encodedBoard: BytesLike
   ];
   export type OutputTuple = [
     entityId: string,
     previousBoardHash: string,
     newBoardHash: string,
     previousBoardValidUntil: bigint,
-    boardEpoch: bigint
+    boardEpoch: bigint,
+    encodedBoard: string
   ];
   export interface OutputObject {
     entityId: string;
@@ -839,18 +831,7 @@ export namespace BoardActivatedEvent {
     newBoardHash: string;
     previousBoardValidUntil: bigint;
     boardEpoch: bigint;
-  }
-  export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
-  export type Filter = TypedDeferredTopicFilter<Event>;
-  export type Log = TypedEventLog<Event>;
-  export type LogDescription = TypedLogDescription<Event>;
-}
-
-export namespace BoardCommittedEvent {
-  export type InputTuple = [boardHash: BytesLike];
-  export type OutputTuple = [boardHash: string];
-  export interface OutputObject {
-    boardHash: string;
+    encodedBoard: string;
   }
   export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
   export type Filter = TypedDeferredTopicFilter<Event>;
@@ -1377,6 +1358,8 @@ export interface EntityRegistry extends BaseContract {
 
   boardActionNonces: TypedContractMethod<[arg0: BytesLike], [bigint], "view">;
 
+  boardChangeDelays: TypedContractMethod<[arg0: BytesLike], [bigint], "view">;
+
   boardEpochs: TypedContractMethod<[arg0: BytesLike], [bigint], "view">;
 
   cancelBoardProposal: TypedContractMethod<
@@ -1399,20 +1382,6 @@ export interface EntityRegistry extends BaseContract {
     [void],
     "nonpayable"
   >;
-
-  commitBoard: TypedContractMethod<
-    [encodedBoard: BytesLike],
-    [string],
-    "nonpayable"
-  >;
-
-  committedBoardChangeDelay: TypedContractMethod<
-    [arg0: BytesLike],
-    [bigint],
-    "view"
-  >;
-
-  committedBoards: TypedContractMethod<[arg0: BytesLike], [boolean], "view">;
 
   computeBoardProposalCancelHash: TypedContractMethod<
     [
@@ -1709,13 +1678,15 @@ export interface EntityRegistry extends BaseContract {
   proposeBoard: TypedContractMethod<
     [
       entityId: BytesLike,
-      newBoardHash: BytesLike,
+      encodedBoard: BytesLike,
       proposerType: BigNumberish,
       authorizations: BytesLike[]
     ],
     [void],
     "nonpayable"
   >;
+
+  proposedBoards: TypedContractMethod<[arg0: BytesLike], [string], "view">;
 
   registerNumberedEntitiesBatch: TypedContractMethod<
     [encodedBoards: BytesLike[]],
@@ -1931,6 +1902,9 @@ export interface EntityRegistry extends BaseContract {
     nameOrSignature: "boardActionNonces"
   ): TypedContractMethod<[arg0: BytesLike], [bigint], "view">;
   getFunction(
+    nameOrSignature: "boardChangeDelays"
+  ): TypedContractMethod<[arg0: BytesLike], [bigint], "view">;
+  getFunction(
     nameOrSignature: "boardEpochs"
   ): TypedContractMethod<[arg0: BytesLike], [bigint], "view">;
   getFunction(
@@ -1956,15 +1930,6 @@ export interface EntityRegistry extends BaseContract {
     [void],
     "nonpayable"
   >;
-  getFunction(
-    nameOrSignature: "commitBoard"
-  ): TypedContractMethod<[encodedBoard: BytesLike], [string], "nonpayable">;
-  getFunction(
-    nameOrSignature: "committedBoardChangeDelay"
-  ): TypedContractMethod<[arg0: BytesLike], [bigint], "view">;
-  getFunction(
-    nameOrSignature: "committedBoards"
-  ): TypedContractMethod<[arg0: BytesLike], [boolean], "view">;
   getFunction(
     nameOrSignature: "computeBoardProposalCancelHash"
   ): TypedContractMethod<
@@ -2284,13 +2249,16 @@ export interface EntityRegistry extends BaseContract {
   ): TypedContractMethod<
     [
       entityId: BytesLike,
-      newBoardHash: BytesLike,
+      encodedBoard: BytesLike,
       proposerType: BigNumberish,
       authorizations: BytesLike[]
     ],
     [void],
     "nonpayable"
   >;
+  getFunction(
+    nameOrSignature: "proposedBoards"
+  ): TypedContractMethod<[arg0: BytesLike], [string], "view">;
   getFunction(
     nameOrSignature: "registerNumberedEntitiesBatch"
   ): TypedContractMethod<
@@ -2448,13 +2416,6 @@ export interface EntityRegistry extends BaseContract {
     BoardActivatedEvent.OutputObject
   >;
   getEvent(
-    key: "BoardCommitted"
-  ): TypedContractEvent<
-    BoardCommittedEvent.InputTuple,
-    BoardCommittedEvent.OutputTuple,
-    BoardCommittedEvent.OutputObject
-  >;
-  getEvent(
     key: "BoardProposed"
   ): TypedContractEvent<
     BoardProposedEvent.InputTuple,
@@ -2586,7 +2547,7 @@ export interface EntityRegistry extends BaseContract {
       ApprovalForAllEvent.OutputObject
     >;
 
-    "BoardActivated(bytes32,bytes32,bytes32,uint256,uint256)": TypedContractEvent<
+    "BoardActivated(bytes32,bytes32,bytes32,uint256,uint256,bytes)": TypedContractEvent<
       BoardActivatedEvent.InputTuple,
       BoardActivatedEvent.OutputTuple,
       BoardActivatedEvent.OutputObject
@@ -2595,17 +2556,6 @@ export interface EntityRegistry extends BaseContract {
       BoardActivatedEvent.InputTuple,
       BoardActivatedEvent.OutputTuple,
       BoardActivatedEvent.OutputObject
-    >;
-
-    "BoardCommitted(bytes32)": TypedContractEvent<
-      BoardCommittedEvent.InputTuple,
-      BoardCommittedEvent.OutputTuple,
-      BoardCommittedEvent.OutputObject
-    >;
-    BoardCommitted: TypedContractEvent<
-      BoardCommittedEvent.InputTuple,
-      BoardCommittedEvent.OutputTuple,
-      BoardCommittedEvent.OutputObject
     >;
 
     "BoardProposed(bytes32,bytes32,uint8,uint256,uint256)": TypedContractEvent<

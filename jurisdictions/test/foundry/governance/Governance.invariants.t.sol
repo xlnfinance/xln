@@ -49,10 +49,10 @@ contract GovernanceInvariants is XlnFixture {
     _deployXln();
 
     uint256 entityNum = ep.registerNumberedEntity(_singleBoard(vm.addr(INITIAL_BOARD_PK)));
-    bytes32[3] memory candidates = [
-      ep.commitBoard(_singleBoard(vm.addr(INITIAL_BOARD_PK))),
-      ep.commitBoard(_singleBoard(vm.addr(BOARD_1_PK))),
-      ep.commitBoard(_singleBoard(vm.addr(BOARD_2_PK)))
+    bytes[3] memory candidates = [
+      _singleBoard(vm.addr(INITIAL_BOARD_PK)),
+      _singleBoard(vm.addr(BOARD_1_PK)),
+      _singleBoard(vm.addr(BOARD_2_PK))
     ];
     uint256[3] memory candidatePks = [INITIAL_BOARD_PK, BOARD_1_PK, BOARD_2_PK];
     uint256[4] memory keys = [pk[0], pk[1], pk[2], pk[3]];

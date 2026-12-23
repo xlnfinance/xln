@@ -50,7 +50,7 @@ contract EntityRegistry is ERC1155 {
   error ShareDepositoryRequired();
   error ShareDepositoryLimit();
   error InvalidBoard();
-  error BoardNotCommitted();
+  error NoProposedBoard();
   error TreasuryCannotVote();
   error NoCirculatingShares();
   error ControlAuthorityRequired();
@@ -86,14 +86,14 @@ contract EntityRegistry is ERC1155 {
   // an entity revokes every older tower appointment with one current-board
   // action instead of having to out-race a fired tower until T.
   mapping(bytes32 => uint256) public watchtowerMinSequence;
-  // Board preimages that were validated on chain. proposeBoard accepts only
-  // committed hashes so an unreachable threshold can never brick an entity.
-  mapping(bytes32 => bool) public committedBoards;
+  // abi.encode(Board) of each entity's pending proposal, empty when there is none.
+  // The hash alone would name a board that its own members cannot learn from the chain.
+  mapping(bytes32 => bytes) public proposedBoards;
   // DIVIDEND votes are read at (block.timestamp - 1): every transaction in a
   // block shares the timestamp, so a same-transaction flash borrow carries no
   // weight. Keyed by seconds like everything else in this system.
   mapping(uint256 => mapping(address => Checkpoints.Trace208)) private _dividendCheckpoints;
-  // Appended strictly after slot 12 so `ENTITY_REGISTRY_SLOTS` (3,4,5,7,11) and
+  // Appended strictly after slot 12 so `ENTITY_REGISTRY_SLOTS` (3,4,5,7) and
   // `ENTITY_FIELD_OFFSETS` (0..9) stay byte-for-byte intact for eth_getProof anchors.
   // Exact nonce of the currently pending board proposal (across either boardActionNonces
   // or controlActionNonces) so cancellation always binds to and emits the exact nonce.
@@ -116,8 +116,8 @@ contract EntityRegistry is ERC1155 {
   // Registered internal Depository tokenId per (entityId, depository) for DIVIDEND reserves.
   // Appended strictly after existing storage so anchored slots remain unchanged.
   mapping(bytes32 => mapping(address => uint256)) private dividendReserveTokenIds;
-  // Self-rotation boardChangeDelay recorded when a Board preimage is validated.
-  mapping(bytes32 => uint32) public committedBoardChangeDelay;
+  // Self-rotation boardChangeDelay of every validated board that has one, by board hash.
+  mapping(bytes32 => uint32) public boardChangeDelays;
   // Per-counterparty watchtower appointment fence.
   mapping(bytes32 => mapping(bytes32 => uint256)) public watchtowerPairMinSequence;
 
@@ -157,7 +157,8 @@ contract EntityRegistry is ERC1155 {
     bytes32 previousBoardHash,
     bytes32 newBoardHash,
     uint256 previousBoardValidUntil,
-    uint256 boardEpoch
+    uint256 boardEpoch,
+    bytes encodedBoard
   );
   event GovernanceEnabled(bytes32 indexed entityId, uint256 controlTokenId, uint256 dividendTokenId);
   event FoundationBootstrapped(
@@ -194,7 +195,6 @@ contract EntityRegistry is ERC1155 {
     bytes32 indexed argumentsHash
   );
   event ShareDepositoryBound(address indexed depository);
-  event BoardCommitted(bytes32 indexed boardHash);
   event ExternalTokenListed(
     address indexed depository,
     uint8 tokenType,
@@ -224,7 +224,7 @@ contract EntityRegistry is ERC1155 {
     if (initialFoundationBoard.length == 0) revert InvalidBoard();
 
     // Create foundation entity #1 with validated multi-sig genesis board.
-    bytes32 foundationQuorum = _validatedBoardHash(initialFoundationBoard);
+    (bytes32 foundationQuorum, ) = _validatedBoard(initialFoundationBoard);
     bytes32 foundationId = bytes32(FOUNDATION_ENTITY);
 
     entities[foundationId] = Entity({
@@ -345,24 +345,16 @@ contract EntityRegistry is ERC1155 {
 
   // ========== BOARD PREIMAGES ==========
 
-  /// @notice Validate a board and record its hash as installable.
-  /// @dev Permissionless. HankoVerifier checks member/weight/threshold ranges
-  ///      at proof time but not reachability; a blind hash whose threshold
-  ///      exceeds the weight sum would brick the entity at birth. Every ingress
-  ///      (registration, proposal) goes through this predicate.
-  function commitBoard(bytes calldata encodedBoard) external returns (bytes32 boardHash) {
-    boardHash = _validatedBoardHash(encodedBoard);
-  }
-
-  function _validatedBoardHash(bytes memory encodedBoard) private returns (bytes32 boardHash) {
+  /// @dev HankoVerifier checks member/weight/threshold ranges at proof time but
+  ///      not reachability; a board whose threshold exceeds the weight sum would
+  ///      brick the entity. Every ingress (registration, proposal) decodes the
+  ///      board here and keeps only its canonical encoding.
+  function _validatedBoard(bytes memory encodedBoard) private returns (bytes32 boardHash, bytes memory canonicalBoard) {
     Board memory board = abi.decode(encodedBoard, (Board));
     _validateBoard(board);
-    boardHash = keccak256(abi.encode(board));
-    if (!committedBoards[boardHash]) {
-      committedBoards[boardHash] = true;
-      committedBoardChangeDelay[boardHash] = board.boardChangeDelay;
-      emit BoardCommitted(boardHash);
-    }
+    canonicalBoard = abi.encode(board);
+    boardHash = keccak256(canonicalBoard);
+    if (board.boardChangeDelay != 0) boardChangeDelays[boardHash] = board.boardChangeDelay;
   }
 
   /// @dev Mirrors HankoVerifier's per-claim rules plus reachability:
@@ -454,7 +446,7 @@ contract EntityRegistry is ERC1155 {
    * @return entityNumber The assigned entity number
    */
   function registerNumberedEntity(bytes calldata encodedBoard) external returns (uint256 entityNumber) {
-    return _registerEntity(_validatedBoardHash(encodedBoard), _defaultArticles());
+    return _registerValidated(encodedBoard, _defaultArticles());
   }
 
   /**
@@ -472,7 +464,7 @@ contract EntityRegistry is ERC1155 {
     }
     EntityArticles memory articles = _defaultArticles();
     articles.foundationDelay = foundationDelay;
-    return _registerEntity(_validatedBoardHash(encodedBoard), articles);
+    return _registerValidated(encodedBoard, articles);
   }
 
   /**
@@ -514,9 +506,7 @@ contract EntityRegistry is ERC1155 {
     ) {
       bytes32 cancelledHash = entity.proposedBoardHash;
       uint256 cancelledNonce = pendingProposalNonce[entityId];
-      entity.proposedBoardHash = bytes32(0);
-      entity.activateAt = 0;
-      pendingProposalNonce[entityId] = 0;
+      _clearProposal(entityId);
       emit ProposalCancelled(entityId, cancelledHash, ProposerType.FOUNDATION, ProposerType.CONTROL, cancelledNonce);
     }
     emit FoundationDelayExtended(entityId, oldDelay, newFoundationDelay);
@@ -563,7 +553,7 @@ contract EntityRegistry is ERC1155 {
     entityNumbers = new uint256[](encodedBoards.length);
     EntityArticles memory defaultArticles = _defaultArticles();
     for (uint256 i = 0; i < encodedBoards.length; i++) {
-      entityNumbers[i] = _registerEntity(_validatedBoardHash(encodedBoards[i]), defaultArticles);
+      entityNumbers[i] = _registerValidated(encodedBoards[i], defaultArticles);
     }
     return entityNumbers;
   }
@@ -635,26 +625,22 @@ contract EntityRegistry is ERC1155 {
    *      members hold the same keys and the same lane, so mutual replacement
    *      is an unbounded livelock. Strict priority terminates: the first
    *      proposal activates after its delay unless a higher lane cancels it.
-   *      The new board hash must have been committed (validated preimage) or be
-   *      one of this entity's retired boards. Board Hankos are deliberately
+   *      The contract keeps the proposed board until it activates, so anybody can
+   *      read who is proposed. The signatures cover its hash. Board Hankos are deliberately
    *      current-only; the seven-day previous-board grace applies only to
    *      historical bilateral dispute proofs, including start/finalization,
    *      never to creation of a new governance epoch.
    */
   function proposeBoard(
-    bytes32 entityId, 
-    bytes32 newBoardHash,
+    bytes32 entityId,
+    bytes calldata encodedBoard,
     ProposerType proposerType,
     bytes[] calldata authorizations
   ) external {
-    if (entities[entityId].currentBoardHash == bytes32(0)) revert EntityDoesNotExist();
-    if (newBoardHash == bytes32(0) || newBoardHash == entities[entityId].currentBoardHash) revert InvalidBoard();
     Entity storage entity = entities[entityId];
-    if (
-      !committedBoards[newBoardHash] &&
-      newBoardHash != entity.previousBoardHash &&
-      newBoardHash != entity.previousBoardHash2
-    ) revert BoardNotCommitted();
+    if (entity.currentBoardHash == bytes32(0)) revert EntityDoesNotExist();
+    (bytes32 newBoardHash, bytes memory canonicalBoard) = _validatedBoard(encodedBoard);
+    if (newBoardHash == entity.currentBoardHash) revert InvalidBoard();
     EntityArticles memory articles = entity.articles;
     _requireAuthorityEnabled(articles, proposerType);
     if (entity.proposedBoardHash != bytes32(0)) {
@@ -669,7 +655,7 @@ contract EntityRegistry is ERC1155 {
 
     uint32 delay = _authorityDelay(articles, proposerType);
     if (proposerType == ProposerType.BOARD) {
-      uint32 boardDelay = committedBoardChangeDelay[entity.currentBoardHash];
+      uint32 boardDelay = boardChangeDelays[entity.currentBoardHash];
       if (boardDelay > delay) delay = boardDelay;
     }
     uint256 activateAt = block.timestamp + delay;
@@ -680,6 +666,7 @@ contract EntityRegistry is ERC1155 {
       boardActionNonces[entityId] = actionNonce;
     }
     entity.proposedBoardHash = newBoardHash;
+    proposedBoards[entityId] = canonicalBoard;
     entity.activateAt = activateAt;
     entity.proposerType = proposerType;
     pendingProposalNonce[entityId] = actionNonce;
@@ -692,9 +679,7 @@ contract EntityRegistry is ERC1155 {
    * @param entityId The entity ID
    */
   function activateBoard(bytes32 entityId) external {
-    Entity storage entity = entities[entityId];
-    if (entity.currentBoardHash == bytes32(0)) revert EntityDoesNotExist();
-    require(entity.proposedBoardHash != bytes32(0), "No proposed board");
+    Entity storage entity = _pendingProposal(entityId);
     // Re-verify the proposing lane is still enabled (e.g. Foundation authority
     // may have been permanently renounced via `extendFoundationDelay(0)`).
     _requireAuthorityEnabled(entity.articles, entity.proposerType);
@@ -712,12 +697,13 @@ contract EntityRegistry is ERC1155 {
     entity.previousBoardHash = previousBoardHash;
     entity.previousBoardValidUntil = previousBoardValidUntil;
     entity.currentBoardHash = proposedBoardHash;
-    boardEpochs[entityId] += 1;
-    entity.proposedBoardHash = bytes32(0);
-    entity.activateAt = 0;
-    pendingProposalNonce[entityId] = 0;
+    uint256 boardEpoch = ++boardEpochs[entityId];
+    bytes memory encodedBoard = proposedBoards[entityId];
+    _clearProposal(entityId);
 
-    emit BoardActivated(entityId, previousBoardHash, proposedBoardHash, previousBoardValidUntil, boardEpochs[entityId]);
+    emit BoardActivated(
+      entityId, previousBoardHash, proposedBoardHash, previousBoardValidUntil, boardEpoch, encodedBoard
+    );
   }
 
   /**
@@ -737,9 +723,7 @@ contract EntityRegistry is ERC1155 {
     ProposerType proposerType,
     bytes[] calldata authorizations
   ) external {
-    if (entities[entityId].currentBoardHash == bytes32(0)) revert EntityDoesNotExist();
-    require(entities[entityId].proposedBoardHash != bytes32(0), "No proposed board");
-    Entity storage entity = entities[entityId];
+    Entity storage entity = _pendingProposal(entityId);
     EntityArticles memory articles = entity.articles;
     ProposerType proposedBy = entity.proposerType;
     bool sameTierControlCancel = proposerType == ProposerType.CONTROL && proposedBy == ProposerType.CONTROL;
@@ -757,9 +741,7 @@ contract EntityRegistry is ERC1155 {
     _requireBoardAuthority(entityId, proposerType, cancelHash, authorizations, snapshotTs);
 
     bytes32 proposedBoardHash = entity.proposedBoardHash;
-    entity.proposedBoardHash = bytes32(0);
-    entity.activateAt = 0;
-    pendingProposalNonce[entityId] = 0;
+    _clearProposal(entityId);
 
     emit ProposalCancelled(entityId, proposedBoardHash, proposedBy, proposerType, actionNonce);
   }
@@ -828,7 +810,7 @@ contract EntityRegistry is ERC1155 {
     bytes calldata hankoData,
     bytes32 hash
   ) external view returns (bytes32 entityId, bool success) {
-    return HankoVerifier.verify(entities, hankoData, hash, true);
+    return _verifyCurrentHankoSignature(hankoData, hash);
   }
 
   function _verifyCurrentHankoSignature(
@@ -853,11 +835,29 @@ contract EntityRegistry is ERC1155 {
 
   // === INTERNAL HELPER FUNCTIONS ===
 
+  function _pendingProposal(bytes32 entityId) private view returns (Entity storage entity) {
+    entity = entities[entityId];
+    if (entity.currentBoardHash == bytes32(0)) revert EntityDoesNotExist();
+    if (entity.proposedBoardHash == bytes32(0)) revert NoProposedBoard();
+  }
+
+  function _clearProposal(bytes32 entityId) private {
+    Entity storage entity = entities[entityId];
+    entity.proposedBoardHash = bytes32(0);
+    entity.activateAt = 0;
+    delete pendingProposalNonce[entityId];
+    delete proposedBoards[entityId];
+  }
+
+  function _registerValidated(bytes memory encodedBoard, EntityArticles memory articles) private returns (uint256) {
+    (bytes32 boardHash, ) = _validatedBoard(encodedBoard);
+    return _registerEntity(boardHash, articles);
+  }
+
   function _registerEntity(
     bytes32 boardHash,
     EntityArticles memory articles
   ) internal returns (uint256 entityNumber) {
-    if (boardHash == bytes32(0)) revert InvalidBoard();
     entityNumber = nextNumber++;
     bytes32 entityId = bytes32(entityNumber);
 
@@ -1151,7 +1151,7 @@ contract EntityRegistry is ERC1155 {
     bytes calldata hankoData,
     uint256 actionNonce
   ) external returns (uint256 entityNumber) {
-    bytes32 boardHash = _validatedBoardHash(encodedBoard);
+    (bytes32 boardHash, ) = _validatedBoard(encodedBoard);
     _authorizeFoundation(
       FOUNDATION_REGISTER_ENTITY,
       keccak256(abi.encode(boardHash, articles)),
@@ -1413,7 +1413,7 @@ contract EntityRegistry is ERC1155 {
     _validateShareRelease(recipient, controlAmount, dividendAmount);
     
     bytes32 entityId = bytes32(entityNumber);
-    require(entities[entityId].currentBoardHash != bytes32(0), "Entity doesn't exist");
+    if (entities[entityId].currentBoardHash == bytes32(0)) revert EntityDoesNotExist();
     uint256 actionNonce = entityActionNonces[entityId] + 1;
     
     bytes32 releaseHash = computeReleaseControlSharesHankoHash(

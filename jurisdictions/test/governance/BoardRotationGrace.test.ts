@@ -90,12 +90,9 @@ describe('EntityRegistry board rotation grace', function () {
     const provider = await deployEntityRegistry(foundation.address);
 
     const oldBoardHash = singleSignerLazyEntityId(oldSigner.address);
-    const newBoardHash = singleSignerLazyEntityId(newSigner.address);
+    const newBoard = encodeSingleSignerBoard(newSigner.address);
+    const newBoardHash = boardHashOf(newBoard);
     await provider.registerNumberedEntity(encodeSingleSignerBoard(oldSigner.address));
-    // proposeBoard accepts only committed (validated) preimages.
-    await provider.commitBoard(encodeSingleSignerBoard(newSigner.address));
-    await provider.commitBoard(encodeSingleSignerBoard(outsider.address));
-    await provider.commitBoard(encodeSingleSignerBoard(fourthSigner!.address));
     const entityNumber = 2n;
     const entityId = ethers.zeroPadValue(ethers.toBeHex(entityNumber), 32);
     const proposalSignature = async (newHash: string, privateKey: string): Promise<string> => {
@@ -113,6 +110,7 @@ describe('EntityRegistry board rotation grace', function () {
       fourthSigner: fourthSigner!,
       entityId,
       oldBoardHash,
+      newBoard,
       newBoardHash,
       proposalSignature,
     };
@@ -126,11 +124,12 @@ describe('EntityRegistry board rotation grace', function () {
       newSigner,
       entityId,
       oldBoardHash,
+      newBoard,
       newBoardHash,
       proposalSignature,
     } = await fixture();
     const support = await proposalSignature(newBoardHash, deriveHardhatPrivateKey(1));
-    await provider.connect(foundation).proposeBoard(entityId, newBoardHash, 0, [support]);
+    await provider.connect(foundation).proposeBoard(entityId, newBoard, 0, [support]);
     await time.increase(DEFAULT_ARTICLES.controlDelay);
 
     const epochBefore = await provider.boardEpochs(entityId);
@@ -145,6 +144,7 @@ describe('EntityRegistry board rotation grace', function () {
       newBoardHash,
       validUntil,
       epochBefore + 1n,
+      newBoard,
     );
     const entity = await provider.entities(entityId);
     expect(entity.currentBoardHash).to.equal(newBoardHash);
@@ -203,19 +203,21 @@ describe('EntityRegistry board rotation grace', function () {
       fourthSigner,
       entityId,
       oldBoardHash,
+      newBoard,
       newBoardHash,
       proposalSignature,
     } = await fixture();
     const firstSupport = await proposalSignature(newBoardHash, deriveHardhatPrivateKey(1));
-    await provider.connect(foundation).proposeBoard(entityId, newBoardHash, 0, [firstSupport]);
+    await provider.connect(foundation).proposeBoard(entityId, newBoard, 0, [firstSupport]);
     await time.increase(DEFAULT_ARTICLES.controlDelay);
     const firstActivation = await (await provider.activateBoard(entityId)).wait();
     const firstActivationBlock = await ethers.provider.getBlock(firstActivation!.blockNumber);
     const firstValidUntil = BigInt(firstActivationBlock!.timestamp + BOARD_GRACE_SECONDS);
 
-    const thirdBoardHash = singleSignerLazyEntityId(outsider.address);
+    const thirdBoard = encodeSingleSignerBoard(outsider.address);
+    const thirdBoardHash = boardHashOf(thirdBoard);
     const secondSupport = await proposalSignature(thirdBoardHash, deriveHardhatPrivateKey(2));
-    await provider.proposeBoard(entityId, thirdBoardHash, 0, [secondSupport]);
+    await provider.proposeBoard(entityId, thirdBoard, 0, [secondSupport]);
     await time.increase(DEFAULT_ARTICLES.controlDelay);
     const secondActivation = await (await provider.activateBoard(entityId)).wait();
     const secondActivationBlock = await ethers.provider.getBlock(secondActivation!.blockNumber);
@@ -228,9 +230,10 @@ describe('EntityRegistry board rotation grace', function () {
     expect(afterSecond.previousBoardValidUntil2).to.equal(firstValidUntil);
     expect(await provider.boardEpochs(entityId)).to.equal(2n);
 
-    const fourthBoardHash = singleSignerLazyEntityId(fourthSigner.address);
+    const fourthBoard = encodeSingleSignerBoard(fourthSigner.address);
+    const fourthBoardHash = boardHashOf(fourthBoard);
     const thirdSupport = await proposalSignature(fourthBoardHash, deriveHardhatPrivateKey(4));
-    await provider.proposeBoard(entityId, fourthBoardHash, 0, [thirdSupport]);
+    await provider.proposeBoard(entityId, fourthBoard, 0, [thirdSupport]);
     await time.increase(DEFAULT_ARTICLES.controlDelay);
 
     const proofDigest = ethers.keccak256(ethers.toUtf8Bytes('board-grace-overlap-regression'));
@@ -267,15 +270,15 @@ describe('EntityRegistry board rotation grace', function () {
   });
 
   it('applies current-only rotation authority to every registered claim in a recursive Hanko', async function () {
-    const { provider, foundation, outsider, entityId, newBoardHash, proposalSignature } = await fixture();
+    const { provider, foundation, outsider, entityId, newBoard, newBoardHash, proposalSignature } = await fixture();
     const support = await proposalSignature(newBoardHash, deriveHardhatPrivateKey(1));
-    await provider.connect(foundation).proposeBoard(entityId, newBoardHash, 0, [support]);
+    await provider.connect(foundation).proposeBoard(entityId, newBoard, 0, [support]);
     await time.increase(DEFAULT_ARTICLES.controlDelay);
     await provider.activateBoard(entityId);
 
-    const thirdBoard = singleSignerLazyEntityId(outsider.address);
+    const thirdBoard = encodeSingleSignerBoard(outsider.address);
     const nonce = await provider.boardActionNonces(entityId) + 1n;
-    const digest = await provider.computeBoardProposalHash(entityId, thirdBoard, 0, nonce);
+    const digest = await provider.computeBoardProposalHash(entityId, boardHashOf(thirdBoard), 0, nonce);
     const oldBoardHanko = buildSingleSignerHanko(entityId, digest, deriveHardhatPrivateKey(1));
     await expect(provider.proposeBoard(
       entityId,
@@ -287,9 +290,9 @@ describe('EntityRegistry board rotation grace', function () {
     const anchor = ethers.zeroPadValue(foundation.address, 32);
     await provider.registerNumberedEntity(anchoredEntityMemberBoard(foundation.address, entityId));
     const parentId = ethers.zeroPadValue(ethers.toBeHex(3), 32);
-    const parentNextBoard = singleSignerLazyEntityId(outsider.address);
+    const parentNextBoard = encodeSingleSignerBoard(outsider.address);
     const parentNonce = await provider.boardActionNonces(parentId) + 1n;
-    const parentDigest = await provider.computeBoardProposalHash(parentId, parentNextBoard, 0, parentNonce);
+    const parentDigest = await provider.computeBoardProposalHash(parentId, boardHashOf(parentNextBoard), 0, parentNonce);
     const oldNestedHanko = buildClaimsHanko(parentDigest, [deriveHardhatPrivateKey(1)], [anchor], [
       [entityId, [1], [1], 1],
       [parentId, [0, 2], [1, 1], 1],
@@ -310,11 +313,12 @@ describe('EntityRegistry board rotation grace', function () {
       provider,
       foundation,
       entityId,
+      newBoard,
       newBoardHash,
       proposalSignature,
     } = await fixture();
     const support = await proposalSignature(newBoardHash, deriveHardhatPrivateKey(1));
-    await provider.connect(foundation).proposeBoard(entityId, newBoardHash, 0, [support]);
+    await provider.connect(foundation).proposeBoard(entityId, newBoard, 0, [support]);
     await time.increase(DEFAULT_ARTICLES.controlDelay);
     await provider.activateBoard(entityId);
 
@@ -350,11 +354,12 @@ describe('EntityRegistry board rotation grace', function () {
       foundation,
       outsider,
       entityId,
+      newBoard,
       newBoardHash,
       proposalSignature,
     } = await fixture();
     const support = await proposalSignature(newBoardHash, deriveHardhatPrivateKey(1));
-    await provider.connect(foundation).proposeBoard(entityId, newBoardHash, 0, [support]);
+    await provider.connect(foundation).proposeBoard(entityId, newBoard, 0, [support]);
     await time.increase(DEFAULT_ARTICLES.controlDelay);
     await provider.activateBoard(entityId);
 
@@ -570,11 +575,12 @@ describe('EntityRegistry board rotation grace', function () {
       newSigner,
       outsider,
       entityId,
+      newBoard,
       newBoardHash,
       proposalSignature,
     } = await fixture();
     const support = await proposalSignature(newBoardHash, deriveHardhatPrivateKey(1));
-    await provider.connect(foundation).proposeBoard(entityId, newBoardHash, 0, [support]);
+    await provider.connect(foundation).proposeBoard(entityId, newBoard, 0, [support]);
     await time.increase(DEFAULT_ARTICLES.controlDelay);
     await provider.activateBoard(entityId);
 
@@ -696,7 +702,7 @@ describe('EntityRegistry board rotation grace', function () {
       .withArgs(newSigner.address, entityId, counterentity, finalNonce, 1n);
   });
 
-  it('1A: enforces committedBoardChangeDelay ratchet, keeps the retired board for seven days, and isolates watchtowerPairMinSequence', async function () {
+  it('1A: enforces the boardChangeDelay ratchet, keeps the retired board for seven days, and isolates watchtowerPairMinSequence', async function () {
     const [foundation, oldSigner, newSigner, altSigner] = await ethers.getSigners();
     const provider = await deployEntityRegistry(foundation.address);
     const { depository } = await deployDepositoryStack(await provider.getAddress());
@@ -710,16 +716,15 @@ describe('EntityRegistry board rotation grace', function () {
 
     const newBoard = encodeSingleSignerBoard(newSigner.address);
     const newBoardHash = boardHashOf(newBoard);
-    await provider.commitBoard(newBoard);
 
-    // Proposing via ProposerType.BOARD must honor committedBoardChangeDelay (30 days), not controlDelay (1 day).
+    // Proposing via ProposerType.BOARD must honor the board's own boardChangeDelay (30 days), not controlDelay (1 day).
     const signLongBoard = (digest: string) =>
       buildClaimsHanko(digest, [deriveHardhatPrivateKey(1)], [], [[entityId, [0], [1], 1, [thirtyDays, 0, 0]]]);
     const pNonce = (await provider.boardActionNonces(entityId)) + 1n;
     const pDigest = await provider.computeBoardProposalHash(entityId, newBoardHash, 0, pNonce);
     const propTx = await provider.proposeBoard(
       entityId,
-      newBoardHash,
+      newBoard,
       0,
       [signLongBoard(pDigest)],
     );
@@ -749,7 +754,7 @@ describe('EntityRegistry board rotation grace', function () {
     const ctrlPropDigest = await provider.computeBoardProposalHash(entityId, newBoardHash, 1, ctrlPropNonce);
     const ctrlPropTx = await provider.proposeBoard(
       entityId,
-      newBoardHash,
+      newBoard,
       1,
       [buildSingleSignerHanko(altEntityId, ctrlPropDigest, deriveHardhatPrivateKey(3))],
     );

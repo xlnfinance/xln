@@ -77,11 +77,10 @@ async function elect(
     keys.map(s => addressEntityId(s.address)),
     weights,
   );
-  await (await registry.commitBoard(board)).wait();
   const hash = ethers.keccak256(board);
   const nonce = (await registry.boardActionNonces(foundation)) + 1n;
   const vote = authorize(await registry.computeBoardProposalHash(foundation, hash, 0, nonce));
-  await (await registry.proposeBoard(foundation, hash, 0, [vote])).wait();
+  await (await registry.proposeBoard(foundation, board, 0, [vote])).wait();
   await networkHelpers.time.increase(DAY);
   await (await registry.activateBoard(foundation)).wait();
   expect((await registry.entities(foundation)).currentBoardHash).to.equal(hash);

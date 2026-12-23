@@ -238,7 +238,7 @@ describe("Entity Control-Shares System", function () {
           "Invalid Release",
           "0x"
         )
-      ).to.be.revertedWith("Entity doesn't exist");
+      ).to.be.revertedWithCustomError(entityRegistry, 'EntityDoesNotExist');
     });
   });
 

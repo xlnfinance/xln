@@ -84,11 +84,13 @@ kind: batch-scratch
 | Authority tier | Nonce lane | Powers and preemption | Checkpoint rule |
 |---|---|---|---|
 | Control (Class A) | `controlActionNonces[entity]` | `> 50%` circulating supply proposes Board (`controlDelay`); cancels pending Control, Board, Dividend, or Foundation proposals | `Depository` reserve checkpoints at `t - 1`; excludes treasury and self-held reserves (reverts if `0`) |
-| Board (Executive) | `boardActionNonces[entity]` | Signs Hanko batches and Account proofs; proposes Board rotation (`max(controlDelay, boardChangeDelay)`); cancels Dividend or Foundation proposals | Pre-validated `committedBoards` hash rejects unreachable quorum thresholds |
+| Board (Executive) | `boardActionNonces[entity]` | Signs Hanko batches and Account proofs; proposes Board rotation (`max(controlDelay, boardChangeDelay)`); cancels Dividend or Foundation proposals | `_validateBoard` rejects unreachable quorum thresholds |
 | Dividend (Class B) | `boardActionNonces[entity]` | Non-voting in normal course; when enabled, `> 50%` circulating supply proposes Board (`dividendDelay`), cancelling Foundation proposals | Holder checkpoints at `t - 1`; excludes treasury and self-held reserves |
 | Foundation (`#1`) | `boardActionNonces[entity]` | When `foundationDelay > 0`, proposes recovery Board (`foundationDelay`, lowest priority); lists external tokens (`entityActionNonces[1]`) | Any Control, Board, or Dividend proposal cancels it; Control can set `foundationDelay = 0` permanently |
 
 ### Two-slot historical board grace window and rate-limit tradeoff
+
+`proposeBoard` stores the whole encoded board; `proposedBoards(entityId)` shows it while it waits, and `BoardActivated` carries it, so the chain alone tells every Runtime who sits on the new board. A cancelled or replaced proposal overwrites or deletes the bytes.
 
 Once `block.timestamp >= activateAt` and `block.timestamp >= previousBoardValidUntil2`, `activateBoard(entityId)` is callable by anyone:
 

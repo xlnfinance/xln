@@ -27,15 +27,10 @@ const HOLDER_B_ID = ethers.zeroPadValue(ethers.toBeHex(4), 32);
 const ARTICLES = { controlDelay: 3, dividendDelay: 5, foundationDelay: 7 };
 const DEFAULT_CONTROL_DELAY = 24 * 60 * 60;
 
-type BoardCommitter = { commitBoard(encodedBoard: string): Promise<{ wait(): Promise<unknown> }> };
-// proposeBoard only accepts validated preimages: derive a distinct 1-of-1 board
-// per label and commit it (on every provider that must see it).
-const nextBoard = async (label: string, ...providers: BoardCommitter[]): Promise<string> => {
-  const member = ethers.getAddress(ethers.dataSlice(ethers.keccak256(ethers.toUtf8Bytes(label)), 12));
-  const encoded = encodeSingleSignerBoard(member);
-  for (const provider of providers) await (await provider.commitBoard(encoded)).wait();
-  return boardHashOf(encoded);
-};
+// A distinct 1-of-1 board per label.
+const nextBoard = (label: string): string => encodeSingleSignerBoard(
+  ethers.getAddress(ethers.dataSlice(ethers.keccak256(ethers.toUtf8Bytes(label)), 12)),
+);
 
 async function fixture(splitA = 60n) {
   const signers = await ethers.getSigners();
@@ -115,10 +110,10 @@ const controlHanko = async (
   fx: Awaited<ReturnType<typeof fixture>>,
   holderId: string,
   signerIndex: number,
-  boardHash: string,
+  board: string,
   nonce = 1n,
 ): Promise<string> => {
-  const digest = await fx.provider.computeBoardProposalHash(TARGET_ID, boardHash, CONTROL, nonce);
+  const digest = await fx.provider.computeBoardProposalHash(TARGET_ID, boardHashOf(board), CONTROL, nonce);
   return buildSingleSignerHanko(holderId, digest, deriveHardhatPrivateKey(signerIndex));
 };
 
@@ -149,18 +144,18 @@ describe('EntityRegistry settled CONTROL governance', function () {
 
   it('lets a current Entity Hanko backed by more than 50% settled CONTROL schedule rotation', async function () {
     const fx = await fixture();
-    const boardHash = await nextBoard('reserve-majority', fx.provider);
-    const hanko = await controlHanko(fx, HOLDER_A_ID, 3, boardHash);
-    await expect(fx.provider.proposeBoard(TARGET_ID, boardHash, CONTROL, [hanko]))
+    const board = nextBoard('reserve-majority');
+    const hanko = await controlHanko(fx, HOLDER_A_ID, 3, board);
+    await expect(fx.provider.proposeBoard(TARGET_ID, board, CONTROL, [hanko]))
       .to.emit(fx.provider, 'BoardProposed');
     await time.increase(ARTICLES.controlDelay);
     await expect(fx.provider.activateBoard(TARGET_ID)).to.emit(fx.provider, 'BoardActivated');
-    expect((await fx.provider.entities(TARGET_ID)).currentBoardHash).to.equal(boardHash);
+    expect((await fx.provider.entities(TARGET_ID)).currentBoardHash).to.equal(boardHashOf(board));
   });
 
   it('rejects exactly 50%, duplicate/unsorted supporters, and an unbacked Entity', async function () {
     const half = await fixture(50n);
-    const halfBoard = await nextBoard('exact-half', half.provider);
+    const halfBoard = nextBoard('exact-half');
     await expect(half.provider.proposeBoard(
       TARGET_ID,
       halfBoard,
@@ -169,30 +164,28 @@ describe('EntityRegistry settled CONTROL governance', function () {
     )).to.be.revertedWithCustomError(half.provider, 'InsufficientShareSupport');
 
     const fx = await fixture();
-    const boardHash = await nextBoard('supporter-order', fx.provider);
-    const a = await controlHanko(fx, HOLDER_A_ID, 3, boardHash);
-    const b = await controlHanko(fx, HOLDER_B_ID, 4, boardHash);
-    await expect(fx.provider.proposeBoard(TARGET_ID, boardHash, CONTROL, [a, a]))
+    const board = nextBoard('supporter-order');
+    const a = await controlHanko(fx, HOLDER_A_ID, 3, board);
+    const b = await controlHanko(fx, HOLDER_B_ID, 4, board);
+    await expect(fx.provider.proposeBoard(TARGET_ID, board, CONTROL, [a, a]))
       .to.be.revertedWithCustomError(fx.provider, 'DuplicateShareSupporter');
-    await expect(fx.provider.proposeBoard(TARGET_ID, boardHash, CONTROL, [b, a]))
+    await expect(fx.provider.proposeBoard(TARGET_ID, board, CONTROL, [b, a]))
       .to.be.revertedWithCustomError(fx.provider, 'ShareSupportersNotSorted');
 
     const unbackedId = singleSignerLazyEntityId(fx.signers[7]!.address);
-    const digest = await fx.provider.computeBoardProposalHash(TARGET_ID, boardHash, CONTROL, 1n);
+    const digest = await fx.provider.computeBoardProposalHash(TARGET_ID, boardHashOf(board), CONTROL, 1n);
     const unbacked = buildSingleSignerHanko(unbackedId, digest, deriveHardhatPrivateKey(7));
-    await expect(fx.provider.proposeBoard(TARGET_ID, boardHash, CONTROL, [unbacked]))
+    await expect(fx.provider.proposeBoard(TARGET_ID, board, CONTROL, [unbacked]))
       .to.be.revertedWithCustomError(fx.provider, 'ShareSupporterHasNoShares');
   });
 
   it('rejects a retired shareholder board even during historical-proof grace', async function () {
     const fx = await fixture();
-    const replacementBoard = encodeSingleSignerBoard(fx.signers[8]!.address);
-    await (await fx.provider.commitBoard(replacementBoard)).wait();
-    const replacement = boardHashOf(replacementBoard);
+    const replacement = encodeSingleSignerBoard(fx.signers[8]!.address);
     const shareholderNonce = 1n;
     const shareholderDigest = await fx.provider.computeBoardProposalHash(
       HOLDER_A_ID,
-      replacement,
+      boardHashOf(replacement),
       BOARD,
       shareholderNonce,
     );
@@ -205,7 +198,7 @@ describe('EntityRegistry settled CONTROL governance', function () {
     await time.increase(DEFAULT_CONTROL_DELAY);
     await fx.provider.activateBoard(HOLDER_A_ID);
 
-    const targetBoard = await nextBoard('retired-shareholder-board', fx.provider);
+    const targetBoard = nextBoard('retired-shareholder-board');
     const stale = await controlHanko(fx, HOLDER_A_ID, 3, targetBoard);
     await expect(fx.provider.proposeBoard(TARGET_ID, targetBoard, CONTROL, [stale]))
       .to.be.revertedWithCustomError(fx.provider, 'InvalidShareSupportSignature');
@@ -217,22 +210,22 @@ describe('EntityRegistry settled CONTROL governance', function () {
   it('binds proposal signatures to provider, epoch and nonce', async function () {
     const left = await fixture();
     const right = await fixture();
-    const boardHash = await nextBoard('replay-domain', left.provider, right.provider);
-    const leftHanko = await controlHanko(left, HOLDER_A_ID, 3, boardHash);
-    await expect(right.provider.proposeBoard(TARGET_ID, boardHash, CONTROL, [leftHanko]))
+    const board = nextBoard('replay-domain');
+    const leftHanko = await controlHanko(left, HOLDER_A_ID, 3, board);
+    await expect(right.provider.proposeBoard(TARGET_ID, board, CONTROL, [leftHanko]))
       .to.be.revertedWithCustomError(right.provider, 'InvalidShareSupportSignature');
-    await left.provider.proposeBoard(TARGET_ID, boardHash, CONTROL, [leftHanko]);
-    await expect(left.provider.proposeBoard(TARGET_ID, await nextBoard('stale', left.provider), CONTROL, [leftHanko]))
+    await left.provider.proposeBoard(TARGET_ID, board, CONTROL, [leftHanko]);
+    await expect(left.provider.proposeBoard(TARGET_ID, nextBoard('stale'), CONTROL, [leftHanko]))
       .to.revert(ethers);
   });
 
   it('keeps BOARD authority current-only and activation permissionless', async function () {
     const fx = await fixture();
-    const boardHash = await nextBoard('board-authority', fx.provider);
-    const digest = await fx.provider.computeBoardProposalHash(TARGET_ID, boardHash, BOARD, 1n);
+    const board = nextBoard('board-authority');
+    const digest = await fx.provider.computeBoardProposalHash(TARGET_ID, boardHashOf(board), BOARD, 1n);
     await fx.provider.proposeBoard(
       TARGET_ID,
-      boardHash,
+      board,
       BOARD,
       [buildSingleSignerHanko(TARGET_ID, digest, deriveHardhatPrivateKey(1))],
     );
@@ -240,11 +233,11 @@ describe('EntityRegistry settled CONTROL governance', function () {
     await expect(fx.provider.connect(fx.signers[9]!).activateBoard(TARGET_ID))
       .to.emit(fx.provider, 'BoardActivated');
 
-    const lowerPriority = await nextBoard('foundation-after-board', fx.provider);
+    const lowerPriority = nextBoard('foundation-after-board');
     const nonce = (await fx.provider.boardActionNonces(TARGET_ID)) + 1n;
     const foundationDigest = await fx.provider.computeBoardProposalHash(
       TARGET_ID,
-      lowerPriority,
+      boardHashOf(lowerPriority),
       FOUNDATION,
       nonce,
     );

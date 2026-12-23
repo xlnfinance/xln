@@ -34,7 +34,7 @@ contract GovernanceHandler is CommonBase, StdCheats, StdUtils {
   uint256 internal boardPk;
   uint256[ACTORS] internal pk;
   bytes32[ACTORS] public actorEntity;
-  bytes32[3] public candidateBoards;
+  bytes[3] public candidateBoards;
   uint256[3] public candidateBoardPks;
 
   // ── Security Oracles (MUST stay 0 across every fuzzed sequence) ──
@@ -59,7 +59,7 @@ contract GovernanceHandler is CommonBase, StdCheats, StdUtils {
     uint256 _entityNum,
     uint256 _boardPk,
     uint256[ACTORS] memory _pk,
-    bytes32[3] memory _candidateBoards,
+    bytes[3] memory _candidateBoards,
     uint256[3] memory _candidateBoardPks
   ) {
     ep = _ep;
@@ -83,6 +83,12 @@ contract GovernanceHandler is CommonBase, StdCheats, StdUtils {
   function _signHanko(bytes32 signerEntityId, uint256 signerPk, bytes32 digest) internal view returns (bytes memory) {
     (uint8 v, bytes32 r, bytes32 s) = vm.sign(signerPk, digest);
     return XlnHanko.encodeSingleSignerHanko(signerEntityId, v, r, s);
+  }
+
+  /// @dev The seeded candidate, or the next one when the seeded board is already current.
+  function _candidate(uint256 seed, bytes32 current) internal view returns (bytes memory board) {
+    board = candidateBoards[seed % 3];
+    if (keccak256(board) == current) board = candidateBoards[((seed % 3) + 1) % 3];
   }
 
   function _single(bytes memory x) internal pure returns (bytes[] memory arr) {
@@ -226,14 +232,14 @@ contract GovernanceHandler is CommonBase, StdCheats, StdUtils {
 
     if (!_r2r(actorEntity[fromIdx], pk[fromIdx], actorEntity[toIdx], fromBal)) return;
 
-    bytes32 nextHash = candidateBoards[boardSeed % 3];
     (, bytes32 cur, , ) = ep.getEntityInfo(entityId);
-    if (nextHash == cur) nextHash = candidateBoards[((boardSeed % 3) + 1) % 3];
+    bytes memory nextBoard = _candidate(boardSeed, cur);
+    bytes32 nextHash = keccak256(nextBoard);
     uint256 nextNonce = ep.controlActionNonces(entityId) + 1;
     bytes32 digest = ep.computeBoardProposalHash(entityId, nextHash, ProposerType.CONTROL, nextNonce);
 
     try ep.proposeBoard(
-      entityId, nextHash, ProposerType.CONTROL, _single(_signHanko(actorEntity[toIdx], pk[toIdx], digest))
+      entityId, nextBoard, ProposerType.CONTROL, _single(_signHanko(actorEntity[toIdx], pk[toIdx], digest))
     ) {
       // CRITICAL VIOLATION: receiver had 0 shares at t-1 yet passed CONTROL vote!
       flashLoanAccepted++;
@@ -246,14 +252,14 @@ contract GovernanceHandler is CommonBase, StdCheats, StdUtils {
   function attemptOwnReserveSelfVote(uint256 boardSeed) external {
     uint256 ownBal = dep._reserves(entityId, internalControlTokenId);
     if (ownBal == 0) return;
-    bytes32 nextHash = candidateBoards[boardSeed % 3];
     (, bytes32 cur, , ) = ep.getEntityInfo(entityId);
-    if (nextHash == cur) nextHash = candidateBoards[((boardSeed % 3) + 1) % 3];
+    bytes memory nextBoard = _candidate(boardSeed, cur);
+    bytes32 nextHash = keccak256(nextBoard);
     uint256 nextNonce = ep.controlActionNonces(entityId) + 1;
     bytes32 digest = ep.computeBoardProposalHash(entityId, nextHash, ProposerType.CONTROL, nextNonce);
 
     try ep.proposeBoard(
-      entityId, nextHash, ProposerType.CONTROL, _single(_signHanko(entityId, boardPk, digest))
+      entityId, nextBoard, ProposerType.CONTROL, _single(_signHanko(entityId, boardPk, digest))
     ) {
       treasuryVoteAccepted++;
     } catch {
@@ -270,12 +276,12 @@ contract GovernanceHandler is CommonBase, StdCheats, StdUtils {
       uint48 snap = uint48(vm.getBlockTimestamp() - 1);
       (bool hasMaj, uint256 majIdx) = _findMajorityActorAt(snap);
       if (!hasMaj) return;
-      bytes32 nextHash = candidateBoards[boardSeed % 3];
-      if (nextHash == cur) nextHash = candidateBoards[((boardSeed % 3) + 1) % 3];
+      bytes memory nextBoard = _candidate(boardSeed, cur);
+      bytes32 nextHash = keccak256(nextBoard);
       uint256 nextNonce = ep.controlActionNonces(entityId) + 1;
       bytes32 digest = ep.computeBoardProposalHash(entityId, nextHash, ProposerType.CONTROL, nextNonce);
       try ep.proposeBoard(
-        entityId, nextHash, ProposerType.CONTROL, _single(_signHanko(actorEntity[majIdx], pk[majIdx], digest))
+        entityId, nextBoard, ProposerType.CONTROL, _single(_signHanko(actorEntity[majIdx], pk[majIdx], digest))
       ) {
         totalProposalsAccepted++;
       } catch {}
@@ -297,7 +303,7 @@ contract GovernanceHandler is CommonBase, StdCheats, StdUtils {
         totalActivationsAccepted++;
         // Sync active boardPk to the newly activated board so Board actions stay live.
         for (uint256 k = 0; k < 3; k++) {
-          if (candidateBoards[k] == prop) {
+          if (keccak256(candidateBoards[k]) == prop) {
             boardPk = candidateBoardPks[k];
             break;
           }

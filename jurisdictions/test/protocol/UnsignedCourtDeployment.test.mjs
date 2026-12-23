@@ -115,8 +115,7 @@ describe('unsigned EVM deployment through the Foundation registry', function () 
       const foundationId = ethers.toBeHex(await registry.FOUNDATION_ENTITY(), 32);
       expect(await registry.foundationDeployer()).to.equal(recipient.address);
       expect((await registry.getEntityInfo(foundationId)).currentBoardHash).to.equal(hash);
-      expect(await registry.committedBoards(hash)).to.equal(true);
-      expect(await registry.committedBoardChangeDelay(hash)).to.equal(BigInt(board.boardChangeDelay));
+      expect(await registry.boardChangeDelays(hash)).to.equal(BigInt(board.boardChangeDelay));
       expect(await registry.shareDepository()).to.equal(ethers.ZeroAddress);
     });
   }
