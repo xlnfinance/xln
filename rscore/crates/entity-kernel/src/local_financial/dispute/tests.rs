@@ -412,27 +412,14 @@ fn start_waits_for_cooldown_and_book_removals() {
         ]
     );
 
-    // The book owner may have forgotten an order that is over: its answer is not awaited.
-    let route = |created_at| {
-        let created = number(created_at, "test").unwrap();
-        CanonicalValue::Object(vec![("createdAt".into(), created)])
-    };
+    // Orders can rest indefinitely. Time alone never acknowledges a removal.
     let mut case = Case::new(1_000);
-    let end = crate::cross_j::route_end(&route(1_000)).expect("first route end");
-    case.state.cross_jurisdiction_swaps = Some(
-        crate::EntityCanonicalCollection::from_entries([
-            ("offer-1".into(), route(1_000)),
-            ("offer-2".into(), route(2_000)),
-        ])
-        .expect("routes"),
-    );
     let preparation = CanonicalValue::Object(pending(1_000, &["offer-1", "offer-2"]));
-    for (now, left) in [(end - 1, 2), (end, 1), (end + 1_000, 0)] {
+    for now in [1_000, 1_000 + 365 * 86_400_000] {
         case.state.timestamp = now;
-        let expected = (left > 0).then(|| format!("orderbookRemovals:{left}"));
         assert_eq!(
             readiness_issues(&case.state, Some(&preparation)).expect("issues"),
-            expected.into_iter().collect::<Vec<_>>()
+            ["orderbookRemovals:2"]
         );
     }
 

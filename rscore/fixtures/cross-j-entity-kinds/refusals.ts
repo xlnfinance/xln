@@ -244,6 +244,6 @@ export const executeCrossJRefusals = async () => Promise.all(cases().map(async (
     events: readEntityFrameEvents(result.newState).slice(prior),
     rootsAfter: roots(result.newState),
     outputs: result.outputs.length,
-    booked: offers.filter(offer => admitOrderbookOfferForMatching(env, result.newState, offer)).length,
+    booked: offers.filter(offer => admitOrderbookOfferForMatching(result.newState, offer)).length,
   };
 }));

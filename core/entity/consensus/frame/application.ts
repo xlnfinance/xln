@@ -967,7 +967,6 @@ const emptyOrderbookFrameStats = (): OrderbookFrameStats => ({
 });
 
 const collectOffersForMatching = (
-  env: EntityRuntimeContext,
   state: EntityState,
   created: SwapOfferEvent[],
 ): WorkingOrderbookOffer[] => {
@@ -1147,7 +1146,7 @@ async function applyOrderbookMatching(context: ApplyOrderbookMatchingContext): P
     hasPersistedCrossJurisdictionBook: stats.hasPersistedCrossJurisdictionBook,
   });
 
-  const offersToMatch = collectOffersForMatching(env, currentEntityState, allSwapOffersCreated);
+  const offersToMatch = collectOffersForMatching(currentEntityState, allSwapOffersCreated);
   const accountOutputVerifiedOffers = new Set(
     offersToMatch.filter(offer => offer.accountOutputVerified).map(offer => swapKey(offer.accountId, offer.offerId)),
   );

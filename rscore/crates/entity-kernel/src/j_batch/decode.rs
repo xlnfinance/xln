@@ -4,7 +4,6 @@ use super::{JSubmitError, encode_j_batch};
 use ethabi::Token;
 use ethabi::ethereum_types::{H160, U256};
 use num_bigint::{BigInt, BigUint};
-use xln_rscore_protocol::JS_MAX_SAFE_INTEGER;
 
 struct Fields(std::vec::IntoIter<Token>);
 

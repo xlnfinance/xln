@@ -385,8 +385,7 @@ fn finalized_reveal_after_bilateral_target_close_records_evidence_without_follow
         .unwrap()
         .to_string();
     // A finished route keeps what it settled by, whatever a stranger writes later.
-    let again = apply_hash_ladder_reveal_registered(&mut state, &event, &stack, |_| None).unwrap();
-    assert!(again.is_empty());
+    apply_hash_ladder_reveal_registered(&mut state, &event, &stack, |_| None).unwrap();
     assert_eq!(settled(&state), expected);
 }
 

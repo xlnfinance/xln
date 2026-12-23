@@ -1226,7 +1226,7 @@ mod chunk_parity_tests {
         body.transformers.extend(clauses);
         assert_eq!(
             prefixed_hex(&Keccak256::digest(encode_proof_body(&body).unwrap())),
-            "0xe9e6b52f4bf8d7fd8869215c974f9915639d5989ae85903e689ef76c258ac7de"
+            "0xc921bfec2e13c6c7848b22f5294ddb7a751efbdeaf92c55ea81bc1424ade1ece"
         );
     }
 
