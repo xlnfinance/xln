@@ -259,16 +259,14 @@ const crossJWorkerFixture = (reciprocal: boolean, useRegisteredLazyHub = false) 
   const txs: AccountTx[] = [];
   for (let index = 0; index < 9; index += 1) {
     const route = { ...buildPreparedCrossJurisdictionRoute({
-      orderId: `opening-${index}`, makerEntityId: sourceUser, hubEntityId: sourceHub,
+      orderId: `opening-${index}`,
       sourceSignerId: addr('51'), sourceHubSignerId: sourceSigner,
       targetHubSignerId: signerId, targetSignerId: addr('54'),
-      sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-      targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
       source: { jurisdiction: jref(sourceJ), entityId: sourceUser,
         counterpartyEntityId: sourceHub, tokenId: 1, amount: 10n },
       target: { jurisdiction: jref(targetJ), entityId: targetHub,
         counterpartyEntityId: targetUser, tokenId: 1, amount: 9n },
-      status: 'intent', createdAt: 1_000, updatedAt: 1_000, expiresAt: 61_000,
+      status: 'intent', createdAt: 1_000, updatedAt: 1_000,
     }, { runtimeSeed: env.runtimeSeed, now: 1_000 }), status: 'resting' as const };
     for (const leg of ['source', 'target'] as const) {
       const pull = leg === 'source' ? route.sourcePull : route.targetPull;

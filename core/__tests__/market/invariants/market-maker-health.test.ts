@@ -21,10 +21,10 @@ import {
   getMarketMakerHealth as getRuntimeMarketMakerHealth,
 } from '../../../node/orchestrator/market-maker/node/mm-node-health';
 import {
+  MARKET_MAKER_CROSS_GENERATION_MS,
   MARKET_MAKER_LEVELS_PER_SIDE,
   buildMarketMakerCrossOfferSpecs,
   buildMarketMakerOfferSpecs,
-  deriveMarketMakerCrossExpiryAt,
   deriveMarketMakerCrossLevelPriceTicks,
   hasFinalizedMarketMakerCrossOffer,
   listMarketMakerQuotablePairs,
@@ -882,7 +882,7 @@ test('runtime market maker health stays red until every byte-budgeted cross mark
   )).toBe(true);
 });
 
-test('market maker cross order identity is stable within one expiry generation', () => {
+test('market maker cross order identity is stable within one daily quote generation', () => {
   const { env, contexts, visibleHubs } = buildBootstrapTopology();
   const sourceContext = contexts[0]!;
   const targetContext = contexts[1]!;
@@ -890,7 +890,7 @@ test('market maker cross order identity is stable within one expiry generation',
   const targetHub = visibleHubs[1]!;
   addReplica(env, sourceContext.entityId, sourceContext.signerId);
   addReplica(env, targetContext.entityId, targetContext.signerId);
-  env.state.timestamp = 10_000;
+  env.state.timestamp = Date.UTC(2026, 8, 30, 12);
   const build = () => buildMarketMakerCrossOfferSpecs(
     env,
     sourceContext,
@@ -902,18 +902,18 @@ test('market maker cross order identity is stable within one expiry generation',
     2,
   );
   const first = build();
-  const firstExpiry = deriveMarketMakerCrossExpiryAt(env.state.timestamp);
+  const firstEnd = Date.UTC(2026, 9, 1);
   env.state.timestamp += 1;
   const retry = build();
   expect(retry.map(spec => spec.crossJurisdiction))
     .toEqual(first.map(spec => spec.crossJurisdiction));
   expect(retry.map(spec => [spec.offerId, spec.crossJurisdiction?.routeHash]))
     .toEqual(first.map(spec => [spec.offerId, spec.crossJurisdiction?.routeHash]));
-  expect(first.every(spec => spec.crossJurisdiction?.expiresAt === firstExpiry)).toBe(true);
+  expect(first.every(spec => spec.crossJurisdiction!.createdAt === firstEnd - MARKET_MAKER_CROSS_GENERATION_MS)).toBe(true);
   expect(first.every(spec => /^mmx-[0-9a-f]{6}-[0-9a-f]{6}-\d+-\d+-[0-9a-f]{64}-sell-\d+$/.test(spec.offerId)))
     .toBe(true);
 
-  env.state.timestamp = firstExpiry;
+  env.state.timestamp = firstEnd;
   const nextGeneration = build();
   expect(nextGeneration.map(spec => spec.offerId)).not.toEqual(first.map(spec => spec.offerId));
   expect(nextGeneration.map(spec => spec.crossJurisdiction?.routeHash))
@@ -1211,7 +1211,7 @@ test('bootstrap cross quotes enqueue exactly once again after the submitted UTC 
     new Map([[sourceHub!.entityId, makeAccount(sourceContext!.entityId, sourceHub!.entityId)]]));
   addReplica(env, targetContext!.entityId, targetContext!.signerId,
     new Map([[targetHub!.entityId, makeAccount(targetContext!.entityId, targetHub!.entityId)]]));
-  const state = { inFlight: false, steadyCrossCursor: 0, bootstrapCrossBatchExpiresAt: null as number | null };
+  const state = { inFlight: false, steadyCrossCursor: 0, bootstrapCrossBatchEndsAt: null as number | null };
   const input = {
     deps: { env }, state, shouldContinue: () => true,
     selected: [{ index: 0, job: {
@@ -1225,13 +1225,13 @@ test('bootstrap cross quotes enqueue exactly once again after the submitted UTC 
   expect(await submitMarketMakerBootstrapCrossQuotes(input)).toBe(true);
   const oldInputs = structuredClone(env.runtimeMempool!.entityInputs);
   expect(oldInputs).toHaveLength(2);
-  const oldRoutes = oldInputs[0]!.entityTxs!.map(tx => (tx.data as { route: { orderId: string; expiresAt: number } }).route);
+  const oldRoutes = oldInputs[0]!.entityTxs!.map(tx => (tx.data as { route: { orderId: string; createdAt: number } }).route);
   expect(oldRoutes.length).toBeGreaterThan(0);
-  expect(oldRoutes.every(route => route.expiresAt === midnight)).toBe(true);
-  expect(state.bootstrapCrossBatchExpiresAt).toBe(midnight);
+  expect(oldRoutes.every(route => route.createdAt === midnight - MARKET_MAKER_CROSS_GENERATION_MS)).toBe(true);
+  expect(state.bootstrapCrossBatchEndsAt).toBe(midnight);
   expect(await submitMarketMakerBootstrapCrossQuotes(input)).toBe(false);
   expect(env.runtimeMempool!.entityInputs).toEqual(oldInputs);
-  // The production caller waits for canonical Account expiry/ACK quiescence.
+  // The production caller waits for canonical Account cancel/ACK quiescence.
   // Start the next producer pass with that drained ingress and closed-pull state.
   env.runtimeMempool!.entityInputs = [];
   env.state.timestamp = midnight - 1;
@@ -1241,9 +1241,9 @@ test('bootstrap cross quotes enqueue exactly once again after the submitted UTC 
   expect(await submitMarketMakerBootstrapCrossQuotes(input)).toBe(true);
   const nextInputs = structuredClone(env.runtimeMempool!.entityInputs);
   expect(nextInputs).toHaveLength(2);
-  const nextRoutes = nextInputs[0]!.entityTxs!.map(tx => (tx.data as { route: { orderId: string; expiresAt: number } }).route);
+  const nextRoutes = nextInputs[0]!.entityTxs!.map(tx => (tx.data as { route: { orderId: string; createdAt: number } }).route);
   expect(nextRoutes).toHaveLength(oldRoutes.length);
-  expect(nextRoutes.every(route => route.expiresAt === midnight + 86_400_000)).toBe(true);
+  expect(nextRoutes.every(route => route.createdAt === midnight)).toBe(true);
   expect(nextRoutes.every(route => !oldRoutes.some(old => old.orderId === route.orderId))).toBe(true);
   expect(await submitMarketMakerBootstrapCrossQuotes(input)).toBe(false);
   expect(env.runtimeMempool!.entityInputs).toEqual(nextInputs);

@@ -94,9 +94,9 @@ structure Terms where
 def Terms.targetDeadline (t : Terms) : Nat := t.sourceDeadline + t.gap
 def Terms.claimAt (t : Terms) : Nat := t.sourceDeadline - t.lead
 
-/-- `crossJDeadlines` and `crossJSourceClaimAt` for an order that expires at `expiry`. -/
-def xln (X Y expiry : Nat) : Terms :=
-  { X, Y, sourceDeadline := expiry + 2 * 86400, gap := 86400, lead := 86400, M := 86400 }
+/-- `crossJDeadlines` and `crossJSourceClaimAt` for an order that the user signed at `createdAt`. -/
+def xln (X Y createdAt : Nat) : Terms :=
+  { X, Y, sourceDeadline := createdAt + 3 * 86400, gap := 86400, lead := 86400, M := 86400 }
 
 /-- The three conditions the theorems need. -/
 structure Terms.Sound (t : Terms) : Prop where
@@ -104,7 +104,7 @@ structure Terms.Sound (t : Terms) : Prop where
   claim : t.M ≤ t.lead
   start : t.lead ≤ t.sourceDeadline
 
-theorem xln_sound (X Y expiry : Nat) : (xln X Y expiry).Sound :=
+theorem xln_sound (X Y createdAt : Nat) : (xln X Y createdAt).Sound :=
   ⟨by simp [xln], by simp [xln], by simp only [xln]; omega⟩
 
 inductive Reach {σ : Type} (step : σ → σ → Prop) (start : σ) : σ → Prop

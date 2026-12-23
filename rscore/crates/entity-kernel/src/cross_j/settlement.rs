@@ -127,8 +127,6 @@ pub(crate) fn terminalize_finalized_routes(
             "cancelled"
         } else if ratio > 0 {
             "settled"
-        } else if route_runtime_expired(&route, state.timestamp) {
-            "expired"
         } else {
             "cancelled"
         };

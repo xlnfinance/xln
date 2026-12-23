@@ -48,10 +48,6 @@ type CrossJInputs = Readonly<{
 export const route = (buyer = false): CrossJurisdictionSwapRoute => {
   const prepared = buildPreparedCrossJurisdictionRoute({
     orderId: buyer ? 'buyer-order' : 'order-1',
-    makerEntityId: SOURCE_USER,
-    hubEntityId: SOURCE_HUB,
-    sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-    targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
     source: {
       jurisdiction: `stack:31337:${address('88')}`,
       entityId: SOURCE_USER,
@@ -69,7 +65,6 @@ export const route = (buyer = false): CrossJurisdictionSwapRoute => {
     status: 'resting',
     createdAt: 1_000,
     updatedAt: 1_000,
-    expiresAt: 61_000,
   }, { runtimeSeed: 'cross-j-account-semantic-v1', now: 1_000 });
   return { ...prepared, status: 'resting' };
 };

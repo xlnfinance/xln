@@ -59,9 +59,6 @@ const signer = (byte: string): string => `0x${byte.repeat(40)}`;
 const route = (orderId: string, sourceHub: string, targetHub: string) =>
   withCanonicalCrossJurisdictionRouteHash({
     orderId,
-    makerEntityId: entity('1'),
-    hubEntityId: sourceHub,
-    bookOwnerEntityId: sourceHub,
     sourceSignerId: signer('1'),
     sourceHubSignerId: signer('2'),
     targetHubSignerId: signer('3'),
@@ -80,13 +77,9 @@ const route = (orderId: string, sourceHub: string, targetHub: string) =>
       tokenId: 2,
       amount: 4_000_000_000_000_000n,
     },
-    sourceDisputeConfig: { leftResponseSeconds: 3_600, rightResponseSeconds: 86_400 },
-    targetDisputeConfig: { leftResponseSeconds: 3_600, rightResponseSeconds: 86_400 },
-    priceTicks: 25_000_000n,
     status: 'resting',
     createdAt: 1_000,
     updatedAt: 1_000,
-    expiresAt: 61_000,
   });
 
 const hubCore = (routes: ReadonlyMap<string, unknown>) => ({
@@ -221,7 +214,7 @@ describe('production cross-j swap load boundaries', () => {
     const { routeHash: _oldRouteHash, ...cheapTerms } = route('mmx-cheap', sourceHub, targetHub);
     const cheap = withCanonicalCrossJurisdictionRouteHash({
       ...cheapTerms,
-      priceTicks: 24_999_000n,
+      target: { ...cheapTerms.target, amount: cheapTerms.target.amount - 1_000n },
     });
     const decoded = decodeCommittedCrossRoutes(
       hubCore(

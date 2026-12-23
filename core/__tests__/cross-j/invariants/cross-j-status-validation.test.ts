@@ -10,8 +10,6 @@ import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdicti
 
 const route = (status: CrossJurisdictionSwapRoute['status']): CrossJurisdictionSwapRoute => ({
   orderId: 'order-status',
-  makerEntityId: `0x${'11'.repeat(32)}`,
-  hubEntityId: `0x${'22'.repeat(32)}`,
   source: {
     jurisdiction: 'source',
     entityId: `0x${'11'.repeat(32)}`,
@@ -26,8 +24,6 @@ const route = (status: CrossJurisdictionSwapRoute['status']): CrossJurisdictionS
     tokenId: 2,
     amount: 20n,
   },
-  sourceDisputeConfig: { leftResponseSeconds: 1, rightResponseSeconds: 1 },
-  targetDisputeConfig: { leftResponseSeconds: 1, rightResponseSeconds: 1 },
   status,
   createdAt: 1,
   updatedAt: 2,

@@ -207,8 +207,6 @@ describe('cross-j hub USD admission cap', () => {
     const sourceHubSigner = addr('65');
     const raw = withCanonicalCrossJurisdictionRouteHash({
       orderId: 'materialize-usd-cap',
-      makerEntityId: sourceUser,
-      hubEntityId: sourceHub,
       sourceSignerId: addr('66'),
       sourceHubSignerId: sourceHubSigner,
       targetHubSignerId: addr('67'),
@@ -227,12 +225,9 @@ describe('cross-j hub USD admission cap', () => {
         tokenId: 1,
         amount: 6_500_000n * 10n ** 6n,
       },
-      sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-      targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
       status: 'intent',
       createdAt: 1_000,
       updatedAt: 1_000,
-      expiresAt: 61_000,
     } as CrossJurisdictionSwapRoute);
     const prepared = buildPreparedCrossJurisdictionRoute(raw, {
       runtimeSeed: 'usd-cap-materialize-seed',

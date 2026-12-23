@@ -247,9 +247,8 @@ export const handleRequestCrossJurisdictionClearEntityTx = (
 
   const canonicalRoute: CrossJurisdictionSwapRoute = withCanonicalCrossJurisdictionRouteHash(route);
   if (!canonicalRoute.sourcePull || !canonicalRoute.targetPull) {
-    // An unmaterialized intent has nothing on the book to clear; a user's
-    // cancel of it is a typed reject. Any later status without pulls is
-    // corrupted committed state and stays fatal.
+    // Only an open order can be cancelled: an intent has no Pulls and locks no money. Any later status without pulls
+    // is corrupted committed state and stays fatal.
     if (canonicalRoute.status === 'intent') {
       throw rejectFailure('CROSS_J_CLEAR_INTENT_UNMATERIALIZED', `CROSS_J_CLEAR_INTENT_UNMATERIALIZED:${orderId}`);
     }

@@ -83,12 +83,11 @@ const makeUser = async (seed: string) => {
     const responses = { leftResponseSeconds: 10, rightResponseSeconds: 10 };
     const route: CrossJurisdictionSwapRoute = {
       ...buildPreparedCrossJurisdictionRoute({
-        orderId, makerEntityId: payer.entityId, hubEntityId: entity('02'), sourceSignerId: signer, targetSignerId: signer,
+        orderId, sourceSignerId: signer, targetSignerId: signer,
         sourceHubSignerId: entity('02'), targetHubSignerId: entity('03'),
         source: { ...leg, jurisdiction: on.stackId, entityId: payer.entityId, counterpartyEntityId: entity('02') },
         target: { ...leg, jurisdiction: target.stackId, entityId: entity('03'), counterpartyEntityId: payee.entityId },
-        sourceDisputeConfig: responses, targetDisputeConfig: responses,
-        status: 'intent', createdAt: now, updatedAt: now, expiresAt: now + 60_000,
+        status: 'intent', createdAt: now, updatedAt: now,
       }, { runtimeSeed: seed, now }),
       status: 'resting',
     };
@@ -311,7 +310,7 @@ describe('a Runtime carries the reveals of its own users to the second chain', (
     const user = await makeUser('over');
     const { order, store, disclose, closedAt } = user.openSwap('swap');
     await disclose(0xffff);
-    for (const status of ['settled', 'cancelled', 'expired'] as const) {
+    for (const status of ['settled', 'cancelled'] as const) {
       store({ status, sourceRegistryFillRatio: 0xffff });
       await carryDueReveals(user.env, closedAt);
     }

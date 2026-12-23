@@ -117,7 +117,7 @@ Sender Alice derives canonical $h = \operatorname{keccak256}(\operatorname{abi.e
 1. Same-Jurisdiction matching: Maker A signs a resting Swap Clause with Hub H (`G_max = 1 ETH, W_max = 3,000 USDC`). Crossing orders on `(H, Taker)` emit `swap_resolve` transitions satisfying the maker's limit ratio; on dispute, `ClauseEvaluator.applySwap` verifies `SwapFill(give, want)` in `Uint512`.
 2. Cross-Jurisdiction partial fills (Ethereum ↔ TRON): one single-shot `HashLadder` (`HashLadder.sol`) binds both Jurisdictions in four base-16 hash chains (on-chain reveals encode positive `uint16` fill ratios $\rho \in \{1 \dots 65535\}$, while $\rho = 0$ is the unfilled baseline). Consensus (`core/extensions/cross-j/deadlines.ts`) enforces `CROSS_J_LEG_MARGIN = 86,400 s`:
 
-$$D_{\text{source}} = \lfloor \text{expiresAt} / 1000 \rfloor + 172{,}800\text{ s}, \qquad D_{\text{target}} = D_{\text{source}} + 86{,}400\text{ s}$$
+$$D_{\text{source}} = \lfloor \text{createdAt} / 1000 \rfloor + 259{,}200\text{ s}, \qquad D_{\text{target}} = D_{\text{source}} + 86{,}400\text{ s}$$
 
 | Margin component | Typical duration | Operational note |
 |---|---|---|

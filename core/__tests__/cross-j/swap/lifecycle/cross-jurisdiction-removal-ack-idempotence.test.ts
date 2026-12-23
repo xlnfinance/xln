@@ -37,20 +37,15 @@ const targetHub = entity('a3');
 const targetUser = entity('a4');
 const sourceHubSigner = addr('b2');
 const targetHubSigner = addr('b3');
-const sourceJ = makeJurisdiction('Source', 1, '11', '12');
-const targetJ = makeJurisdiction('Target', 8453, '21', '22');
+// The lower chain ID owns the book. These tests require a remote book on Target.
+const sourceJ = makeJurisdiction('Source', 8453, '11', '12');
+const targetJ = makeJurisdiction('Target', 1, '21', '22');
 
 const preparedRoute = (runtimeSeed: string): CrossJurisdictionSwapRoute => ({
   ...buildPreparedCrossJurisdictionRoute({
     orderId: 'late-removal-ack',
-    makerEntityId: sourceUser,
-    hubEntityId: sourceHub,
-    bookOwnerEntityId: targetHub,
     sourceHubSignerId: sourceHubSigner,
     targetHubSignerId: targetHubSigner,
-    bookHubSignerId: targetHubSigner,
-    sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-    targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
     source: {
       jurisdiction: jref(sourceJ), entityId: sourceUser,
       counterpartyEntityId: sourceHub, tokenId: 1, amount: 1_000n,
@@ -59,7 +54,7 @@ const preparedRoute = (runtimeSeed: string): CrossJurisdictionSwapRoute => ({
       jurisdiction: jref(targetJ), entityId: targetHub,
       counterpartyEntityId: targetUser, tokenId: 1, amount: 900n,
     },
-    status: 'resting', createdAt: NOW, updatedAt: NOW, expiresAt: 70_000,
+    status: 'resting', createdAt: NOW, updatedAt: NOW,
   }, { runtimeSeed, now: NOW }),
   status: 'resting',
 });
@@ -158,7 +153,7 @@ test('remote removal ack after close/retirement is an exact idempotent no-op', a
   const { routeHash: _routeHash, ...routeWithoutHash } = ack.data.route;
   const conflictingRoute = withCanonicalCrossJurisdictionRouteHash({
     ...routeWithoutHash,
-    expiresAt: Number(routeWithoutHash.expiresAt) + 1,
+    createdAt: routeWithoutHash.createdAt + 1,
   });
   await expect(handleCrossJurisdictionBookOrderRemovedEntityTx(env, duplicate.newState, {
     ...ack,

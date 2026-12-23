@@ -32,29 +32,11 @@ import {
   buildCrossJurisdictionCloseProof,
   buildCrossJurisdictionPullBinding,
   buildCrossJurisdictionPullReveal,
-  buildPreparedCrossJurisdictionRoute as buildPreparedCrossJurisdictionRouteCanonical,
+  buildPreparedCrossJurisdictionRoute,
   deriveCrossJurisdictionPrivateSeed,
   getCrossJurisdictionCommittedFillAmounts,
   cloneCrossJurisdictionRoute,
 } from '../../../extensions/cross-j/index';
-
-const TEST_DISPUTE_CONFIG = { leftResponseSeconds: 10, rightResponseSeconds: 10 } as const;
-type TestRouteInput = Omit<CrossJurisdictionSwapRoute, 'sourceDisputeConfig' | 'targetDisputeConfig'>;
-// Every historical fixture in this suite models the same 10s/10s bilateral
-// Account policy. Keep that explicit in one fixture constructor; production
-// route construction has no default or compatibility path.
-const buildPreparedCrossJurisdictionRoute = (
-  route: TestRouteInput,
-  options: { runtimeSeed?: string; now: number },
-): CrossJurisdictionSwapRoute =>
-  buildPreparedCrossJurisdictionRouteCanonical(
-    {
-      ...route,
-      sourceDisputeConfig: TEST_DISPUTE_CONFIG,
-      targetDisputeConfig: TEST_DISPUTE_CONFIG,
-    } as CrossJurisdictionSwapRoute,
-    options,
-  );
 
 import { createEmptyBatch, initJBatch } from '../../../jurisdiction/machine/batch';
 import { applyHankoBatchProcessedEvent } from '../../../entity/tx/j-events-batch';
@@ -119,10 +101,7 @@ describe('cross-jurisdiction hashledger swap', () => {
     targetState.prevFrameHash = 'genesis';
     const route = buildPreparedCrossJurisdictionRoute(
       {
-        expiresAt: 90_000,
         orderId: `${scenario}-route`,
-        makerEntityId: sourceUser,
-        hubEntityId: sourceHub,
         sourceSignerId: sourceSigner,
         targetSignerId: targetSigner,
         source: {
@@ -250,8 +229,6 @@ describe('cross-jurisdiction hashledger swap', () => {
     const route = buildPreparedCrossJurisdictionRoute(
       {
         orderId: 'cross-cancel-no-orderbook-ext',
-        makerEntityId: sourceUser,
-        hubEntityId: sourceHub,
         source: {
           jurisdiction: jref(eth),
           entityId: sourceUser,
@@ -269,7 +246,6 @@ describe('cross-jurisdiction hashledger swap', () => {
         status: 'resting',
         createdAt: env.state.timestamp,
         updatedAt: env.state.timestamp,
-        expiresAt: 70_000,
       },
       { runtimeSeed: 'cross-cancel-no-orderbook-ext', now: env.state.timestamp },
     );
@@ -319,8 +295,6 @@ describe('cross-jurisdiction hashledger swap', () => {
       ...buildPreparedCrossJurisdictionRoute(
         {
           orderId: 'cross-fill-notice-idempotent',
-          makerEntityId: sourceUser,
-          hubEntityId: sourceHub,
           source: {
             jurisdiction: jref(eth),
             entityId: sourceUser,
@@ -338,7 +312,6 @@ describe('cross-jurisdiction hashledger swap', () => {
           status: 'resting',
           createdAt: env.state.timestamp,
           updatedAt: env.state.timestamp,
-          expiresAt: 70_000,
         },
         { runtimeSeed: 'cross-fill-notice-idempotent', now: env.state.timestamp },
       ),
@@ -398,8 +371,6 @@ describe('cross-jurisdiction hashledger swap', () => {
     const route = buildPreparedCrossJurisdictionRoute(
       {
         orderId: 'cross-fill-notice-owner-partial',
-        makerEntityId: sourceUser,
-        hubEntityId: sourceHub,
         targetHubSignerId: targetHubSigner,
         source: {
           jurisdiction: jref(eth),
@@ -418,7 +389,6 @@ describe('cross-jurisdiction hashledger swap', () => {
         status: 'resting',
         createdAt: env.state.timestamp,
         updatedAt: env.state.timestamp,
-        expiresAt: 70_000,
       },
       { runtimeSeed: seed, now: env.state.timestamp },
     );
@@ -664,11 +634,8 @@ describe('cross-jurisdiction hashledger swap', () => {
       : { leftResponseSeconds: 86_400, rightResponseSeconds: 3_600 };
     const initialProof = buildAccountProofBody(account, addr('99'));
 
-    const route = buildPreparedCrossJurisdictionRouteCanonical({
-      expiresAt: (env.state.timestamp) + 60_000,
+    const route = buildPreparedCrossJurisdictionRoute({
       orderId: 'cross-counter-source-window',
-      makerEntityId: sourceUser,
-      hubEntityId: sourceHub,
       sourceHubSignerId: sourceHubSigner,
       targetHubSignerId: addr('63'),
       source: {
@@ -685,8 +652,6 @@ describe('cross-jurisdiction hashledger swap', () => {
         tokenId: 1,
         amount: 90n,
       },
-      sourceDisputeConfig: account.state.disputeConfig,
-      targetDisputeConfig: { leftResponseSeconds: 3_600, rightResponseSeconds: 86_400 },
       status: 'resting',
       createdAt: env.state.timestamp,
       updatedAt: env.state.timestamp,
@@ -886,10 +851,7 @@ describe('cross-jurisdiction hashledger swap', () => {
     const state = makeState(sourceUser, signer, eth, sourceHub);
     const route = buildPreparedCrossJurisdictionRoute(
       {
-      expiresAt: (env.state.timestamp) + 60_000,
         orderId: 'cross-pull-finalize-unsigned-sidecar',
-        makerEntityId: sourceUser,
-        hubEntityId: sourceHub,
         source: {
           jurisdiction: jref(eth),
           entityId: sourceUser,
@@ -990,10 +952,7 @@ describe('cross-jurisdiction hashledger swap', () => {
     const state = makeState(sourceUser, sourceSigner, eth, sourceHub);
     const route = buildPreparedCrossJurisdictionRoute(
       {
-      expiresAt: (env.state.timestamp) + 60_000,
         orderId: 'cross-no-pull-args',
-        makerEntityId: sourceUser,
-        hubEntityId: sourceHub,
         sourceSignerId: sourceSigner,
         source: {
           jurisdiction: jref(eth),

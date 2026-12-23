@@ -25,7 +25,7 @@ import { validateDeliverableEntityInput } from '../../../runtime/delivery/topolo
 import { createRuntimeRoutingApi } from '../../../runtime/loop/loop-routing';
 import { notifyRuntimeStateChanged } from '../../../runtime/frame/notifications';
 import { buildPendingNetworkOutputs, groupAtomicCrossJAdmissionOutputs, pruneSettledOutputs } from '../../../runtime/delivery/pending';
-import { CROSS_J_LEG_MARGIN } from '../../../extensions/cross-j/deadlines';
+import { CROSS_J_LEG_MARGIN, crossJDeadlines, crossJSourceClaimAt } from '../../../extensions/cross-j/deadlines';
 import { createProposeAccountsNowInputs, enqueueSiblingLegResend } from '../../../runtime/mempool/propose-accounts-now';
 import { createDueScheduledWakeInputs, refreshScheduledWakeIndex } from '../../../runtime/mempool/scheduled-wake';
 import { TsAccountWorkerAuthority } from '../../../runtime/workers/account';
@@ -37,6 +37,7 @@ import {
 
 const AMOUNT = 1_000n;
 const START = 10_000;
+const CLAIM_AT = crossJSourceClaimAt(crossJDeadlines({ createdAt: START }).source);
 
 const sourceJ = makeJurisdiction('Source', 1, '11', '12');
 const targetJ = makeJurisdiction('Target', 8453, '21', '22');
@@ -90,14 +91,12 @@ const setup = (
     registerSignerKey(user.env, user.target.signer, deriveSignerKeySync('overlap', 'hub-target'));
   }
   const routes = orderIds.map(orderId => withCanonicalCrossJurisdictionRouteHash({
-    orderId, makerEntityId: user.source.id, hubEntityId: hub.source.id, bookOwnerEntityId: hub.source.id,
+    orderId,
     sourceSignerId: user.source.signer, sourceHubSignerId: hub.source.signer,
-    targetHubSignerId: hub.target.signer, targetSignerId: user.target.signer, bookHubSignerId: hub.source.signer,
-    sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-    targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
+    targetHubSignerId: hub.target.signer, targetSignerId: user.target.signer,
     source: { jurisdiction: jref(sourceJ), entityId: user.source.id, counterpartyEntityId: hub.source.id, tokenId: 1, amount: AMOUNT },
     target: { jurisdiction: jref(targetJ), entityId: hub.target.id, counterpartyEntityId: user.target.id, tokenId: 1, amount: AMOUNT },
-    status: 'intent', createdAt: START, updatedAt: START, expiresAt: 600_000,
+    status: 'intent', createdAt: START, updatedAt: START,
   }));
   for (const [self, peer, jurisdiction] of [
     [hub.source, user.source, sourceJ], [hub.target, user.target, targetJ],
@@ -457,8 +456,8 @@ const wakeAt = async (run: ReturnType<typeof createWire>['run'], envs: RuntimeRe
 
 // Dec 11: each of three Hubs emitted two Account proposals with nine zero-fill closes at D_source.
 // Exercise the observed timing offsets independently; the failed inputs were not in the WAL.
-const expireNine = async (delay: number, freshHubSeed?: string) => {
-  const orders = Array.from({ length: 9 }, (_, i) => `expiry-${delay}-${i}`);
+const cancelNine = async (delay: number, freshHubSeed?: string) => {
+  const orders = Array.from({ length: 9 }, (_, i) => `cancel-${delay}-${i}`);
   const { hub, user } = setup(0, 9n * AMOUNT, orders, freshHubSeed ? { hubSeed: freshHubSeed } : {});
   const { lanes, run, deliver, settle } = createWire(hub.env, user.env);
   for (let round = 0; round < orders.length; round++) {
@@ -469,12 +468,13 @@ const expireNine = async (delay: number, freshHubSeed?: string) => {
   expect(committedPulls(hub, user)).toEqual(Array(4).fill(orders));
   const source = [...hub.env.state.eReplicas.values()].find(r => r.entityId === hub.source.id);
   const deadline = source?.state.crossJurisdictionSwaps?.values().next().value?.sourcePull?.deadline;
-  if (!deadline) throw new Error('EXPIRY_SOURCE_DEADLINE_MISSING');
+  if (!deadline) throw new Error('CANCEL_SOURCE_DEADLINE_MISSING');
   const at = deadline * 1_000;
-  await wakeAt(run, [hub.env], at);
+  hub.env.state.timestamp = at;
+  await run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: orders.map(clear) }]);
   const inside = lanes.find(({ from, to }) => from === hub.env && to === hub.env);
   const outbound = lanes.find(({ from, to }) => from === hub.env && to === user.env);
-  if (!inside || !outbound) throw new Error('EXPIRY_DELIVERY_LANE_MISSING');
+  if (!inside || !outbound) throw new Error('CANCEL_DELIVERY_LANE_MISSING');
   for (let round = 0; round < 20 && inside.queue.length; round++) await deliver(inside);
   const packets = outbound.queue.flatMap(input => input.entityTxs ?? []).flatMap(tx =>
     tx.type === 'accountInput' && tx.data.kind === 'ack_frame' ? [tx.data] : []);
@@ -490,8 +490,8 @@ const expireNine = async (delay: number, freshHubSeed?: string) => {
   return { hub, user, orders, lanes, outbound, at, run, deliver, settle };
 };
 
-test.each([1_446, 1_607, 1_619])('nine expired orders close on both legs after %d ms in transit', async delay => {
-  const { hub, user, orders, outbound, at, deliver, settle } = await expireNine(delay);
+test.each([1_446, 1_607, 1_619])('nine cancelled orders close on both legs after %d ms in transit', async delay => {
+  const { hub, user, orders, outbound, at, deliver, settle } = await cancelNine(delay);
   for (const { env } of [hub, user]) env.state.timestamp = at + delay;
   await deliver(outbound);
   expect(committedPulls(user)).toEqual([[], []]);
@@ -499,7 +499,7 @@ test.each([1_446, 1_607, 1_619])('nine expired orders close on both legs after %
   await settle();
   expect(committedPulls(hub, user)).toEqual([[], [], [], []]);
   expect(uncommitted(hub, user)).toEqual([]);
-  for (const id of orders) expect(statusOf(hub.env, id)).toEqual(['expired', 'expired']);
+  for (const id of orders) expect(statusOf(hub.env, id)).toEqual(['cancelled', 'cancelled']);
 });
 
 const routing = createRuntimeRoutingApi({ notifyEnvChange: notifyRuntimeStateChanged });
@@ -527,9 +527,9 @@ const dispatchPair = (lane: Lane) => {
 const receive = (lane: Lane, envelope: RuntimeEntityInputsEnvelope) =>
   validateInboundP2PEntityInputsEnvelope(lane.to, lane.from.runtimeId!, envelope, routing.getRuntimeEntityRoutingDeps());
 
-test('nine expired orders survive WAL restore with late and duplicated ACKs', async () => {
+test('nine cancelled orders survive WAL restore with late and duplicated ACKs', async () => {
   const { hub, user, orders, lanes, outbound, at, run } =
-    await expireNine(1_619, `expiry-restart-${process.pid}-${Date.now()}`);
+    await cancelNine(1_619, `cancel-restart-${process.pid}-${Date.now()}`);
   // Crash before delivery retirement. Only the User saw the first proposals.
   const original = structuredClone(outbound.queue.splice(0));
   hub.env.pendingNetworkOutputs = original;
@@ -578,7 +578,7 @@ test('nine expired orders survive WAL restore with late and duplicated ACKs', as
       expect(side.infrastructure?.securityIncidents?.size ?? 0).toBe(0);
     }
     expect(uncommitted({ env }, user)).toEqual([]);
-    for (const order of orders) expect(statusOf(env, order)).toEqual(['expired', 'expired']);
+    for (const order of orders) expect(statusOf(env, order)).toEqual(['cancelled', 'cancelled']);
   } finally {
     await closeRuntimeDb(env);
     await closeInfraDb(env);
@@ -642,20 +642,26 @@ test('peer-ready keeps both replayed ACKs together across a second atomic pair',
 });
 
 // The user chooses when its ACK of an opening arrives. The Hub must survive any moment of it.
-test('an opening acknowledged after the order expired never trades and is cancelled', async () => {
+test('an opening acknowledged at source claim time stays off the book until explicitly cancelled', async () => {
   const { hub, user } = setup(0);
   const { run, lanes, deliver, settle } = createWire(hub.env, user.env);
   await run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [] }]);
   const inside = lanes.find(({ from, to }) => from === hub.env && to === hub.env)!;
   while (await deliver(inside));
   await deliver(lanes.find(({ from, to }) => from === hub.env && to === user.env)!);
-  for (const { env } of [hub, user]) env.state.timestamp = 600_000;
+  for (const { env } of [hub, user]) env.state.timestamp = CLAIM_AT;
   await settle();
   expect(committedPulls(hub, user)).toEqual(Array(4).fill(['first']));
-  await wakeAt(run, [hub.env, user.env], 600_500);
+  await wakeAt(run, [hub.env, user.env], CLAIM_AT + 500);
+  await settle();
+  expect(committedPulls(hub, user)).toEqual(Array(4).fill(['first']));
+  for (const { state } of hub.env.state.eReplicas.values()) {
+    expect(state.crossJurisdictionBookAdmissions?.size ?? 0).toBe(0);
+  }
+  await run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [clear('first')] }]);
   await settle();
   expect(committedPulls(hub, user)).toEqual([[], [], [], []]);
-  expect(statusOf(hub.env, 'first')).toEqual(['expired', 'expired']);
+  expect(statusOf(hub.env, 'first')).toEqual(['cancelled', 'cancelled']);
 });
 
 // The Hub can publish the reveal before the user signs. After the Source deadline no full day is left to carry it
@@ -699,7 +705,7 @@ test.each([0, 1])('a pair is signed until the Source deadline and refused %d s a
   expect(user.env.infrastructure?.securityIncidents?.size ?? 0).toBe(0);
 });
 
-test('a partly filled order is paid after it expires', async () => {
+test('cancelling a partly filled order before the claim pays the fill on both legs', async () => {
   const { hub, user } = setup(0);
   const { run, settle } = createWire(hub.env, user.env);
   const atHub = (entityTxs: EntityTx[]) => run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs }]);
@@ -707,7 +713,8 @@ test('a partly filled order is paid after it expires', async () => {
   await settle();
   await atHub([fillHalf('first')]);
   await settle();
-  await wakeAt(run, [hub.env, user.env], 605_000);
+  for (const { env } of [hub, user]) env.state.timestamp = CLAIM_AT - 5_000;
+  await atHub([clear('first')]);
   await settle();
   expect(committedPulls(hub, user)).toEqual([[], [], [], []]);
   expect(statusOf(hub.env, 'first')).toEqual(['settled', 'settled']);
@@ -1208,7 +1215,7 @@ test('an exact-height committed opening replay retains its atomic marker', async
 });
 
 // Adversarial control isolating the lock amount, the route terms and the Pull deadline (re-signed with real Hub key).
-test.each(['amount', 'sourceAmount', 'targetAmount', 'disputeConfig', 'sourcePullDeadline'] as const)(
+test.each(['amount', 'sourceAmount', 'targetAmount', 'createdAt', 'sourcePullDeadline'] as const)(
   'a replayed ancestor opening pair with a mutated source lock %s still raises a structural mismatch incident',
   async field => {
     const { hub, user, run, settle, openingInputs } = await captureOpeningPair();
@@ -1225,7 +1232,7 @@ test.each(['amount', 'sourceAmount', 'targetAmount', 'disputeConfig', 'sourcePul
             if (field === 'amount') accountTx.data.amount += 1n;
             else if (field === 'sourceAmount') route.source.amount += 1n;
             else if (field === 'targetAmount') route.target.amount += 1n;
-            else if (field === 'disputeConfig') route.sourceDisputeConfig.leftResponseSeconds += 1;
+            else if (field === 'createdAt') route.createdAt += 1;
             else if (route.sourcePull) route.sourcePull.deadline += 1;
             touched = true;
           }

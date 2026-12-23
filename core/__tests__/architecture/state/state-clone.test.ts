@@ -1,3 +1,4 @@
+import { crossJDeadlines } from '../../../extensions/cross-j/deadlines';
 import { describe, expect, test } from 'bun:test';
 import {
   forkEntityReplicaForInput,
@@ -56,8 +57,6 @@ const putCommittedAccount = (
 const makeCrossJurisdictionRoute = () => ({
   orderId: 'order-1',
   routeHash: `0x${'aa'.repeat(32)}`,
-  makerEntityId: 'maker',
-  hubEntityId: 'hub',
   source: {
     jurisdiction: 'source-j',
     entityId: 'source',
@@ -72,9 +71,8 @@ const makeCrossJurisdictionRoute = () => ({
     tokenId: 2,
     amount: 200n,
   },
-  sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-  targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
   sourcePull: {
+    deadline: crossJDeadlines({ createdAt: 1 }).source,
     pullId: 'source-pull',
     tokenId: 1,
     amount: 100n,
@@ -83,6 +81,7 @@ const makeCrossJurisdictionRoute = () => ({
     partialRoot: `0x${'cc'.repeat(32)}`,
   },
   targetPull: {
+    deadline: crossJDeadlines({ createdAt: 1 }).target,
     pullId: 'target-pull',
     tokenId: 2,
     amount: 200n,

@@ -72,7 +72,7 @@ export const normalizeEntityKey = (value: string): string => String(value || '')
 const normalizeNonEmptyHex = (value: string | undefined): string =>
   typeof value === 'string' && /^0x[0-9a-fA-F]+$/.test(value) ? value.toLowerCase() : '';
 const COMMITTED_CROSS_J_ROUTE_STATUSES = new Set<CrossJurisdictionSwapRoute['status']>([
-  'resting', 'partially_filled', 'clear_requested', 'clearing', 'settled', 'cancelled', 'expired',
+  'resting', 'partially_filled', 'clear_requested', 'clearing', 'settled', 'cancelled',
 ]);
 const RUNTIME_HINT_TTL_MS = 60_000;
 

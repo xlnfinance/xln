@@ -1,36 +1,29 @@
 import { toEntityId } from '../../protocol/identity';
-import { assertCrossJDeadlines, parseCrossJDeadlines } from './deadlines';
-import { rejectFailure, haltRuntimeFailure } from '../../protocol/errors/failure-taxonomy';
+import { assertCrossJDeadlines, crossJDeadlines, isCrossJSourceClaimDue } from './deadlines';
+import { haltRuntimeFailure } from '../../protocol/errors/failure-taxonomy';
 
 import { ethers } from 'ethers';
 import { isLeftEntity } from '../../entity/id';
-import type { CrossJurisdictionBookAdmission, CrossJurisdictionCloseProof, CrossJurisdictionRouteDomain, CrossJurisdictionPullBinding, CrossJurisdictionPullLeg, CrossJurisdictionRevealWitness, CrossJurisdictionSwapLeg, CrossJurisdictionSwapRoute, CrossJurisdictionSwapStatus, CrossJurisdictionTimePolicy } from '../../types/cross-jurisdiction';
+import type { CrossJurisdictionBookAdmission, CrossJurisdictionCloseProof, CrossJurisdictionPullBinding, CrossJurisdictionPullLeg, CrossJurisdictionRevealWitness, CrossJurisdictionSwapLeg, CrossJurisdictionSwapRoute, CrossJurisdictionSwapStatus } from '../../types/cross-jurisdiction';
 import type { RuntimeReplica } from '../../runtime/types';
 import {
   buildHashLadderProof,
   revealHashLadder,
   type HashLadderReveal,
 } from '../../protocol/htlc/hash-ladder';
-import {
-  deriveCanonicalCrossJurisdictionBookOwner,
-  deriveCanonicalCrossJurisdictionMarket,
-  deriveCanonicalCrossJurisdictionVenueId,
-} from './market';
+import { crossJurisdictionBookOwnerRef, deriveCanonicalCrossJurisdictionMarket } from './market';
 import { deriveCanonicalSwapFillRatio } from '../../books/swap/swap-execution';
 import { abiSchemaFromType, encodeAbiParams } from '../../protocol/crypto/abi-encode';
-import { canonicalAccountDisputeConfig } from '../../account/config/dispute-config';
 import {
   requireCrossJurisdictionBookStatus,
   requireCrossJurisdictionSwapStatus,
 } from './status';
 
 export {
-  deriveCanonicalCrossJurisdictionBookOwnerForLegs,
   deriveCanonicalCrossJurisdictionMarket,
   deriveCanonicalCrossJurisdictionMarketForLegs,
 } from './market';
 
-/** Book TTL default only — not a sealed pull/settlement reveal window. */
 export const CROSS_J_MAX_FILL_RATIO = 65_535;
 
 export function cooperativeCrossJurisdictionSourceSpend(
@@ -47,19 +40,18 @@ export function cooperativeCrossJurisdictionSourceSpend(
 }
 
 export function isCrossJurisdictionTerminalStatus(status: CrossJurisdictionSwapStatus | undefined): boolean {
-  return status === 'settled' || status === 'cancelled' || status === 'expired';
+  return status === 'settled' || status === 'cancelled';
 }
 
 const CROSS_J_ALLOWED_TRANSITIONS: Record<CrossJurisdictionSwapStatus, ReadonlySet<CrossJurisdictionSwapStatus>> = {
-  intent: new Set(['intent', 'target_prepared', 'resting', 'cancelled', 'expired']),
-  target_prepared: new Set(['target_prepared', 'resting', 'clearing', 'cancelled', 'expired']),
-  resting: new Set(['resting', 'partially_filled', 'clear_requested', 'clearing', 'cancelled', 'expired']),
-  partially_filled: new Set(['partially_filled', 'clear_requested', 'clearing', 'cancelled', 'expired']),
-  clear_requested: new Set(['clear_requested', 'clearing', 'cancelled', 'expired']),
-  clearing: new Set(['clearing', 'settled', 'cancelled', 'expired']),
+  intent: new Set(['intent', 'target_prepared', 'resting', 'cancelled']),
+  target_prepared: new Set(['target_prepared', 'resting', 'clearing', 'cancelled']),
+  resting: new Set(['resting', 'partially_filled', 'clear_requested', 'clearing', 'cancelled']),
+  partially_filled: new Set(['partially_filled', 'clear_requested', 'clearing', 'cancelled']),
+  clear_requested: new Set(['clear_requested', 'clearing', 'cancelled']),
+  clearing: new Set(['clearing', 'settled', 'cancelled']),
   settled: new Set(['settled']),
   cancelled: new Set(['cancelled']),
-  expired: new Set(['expired']),
 };
 
 export function isCrossJurisdictionRouteTransitionAllowed(
@@ -81,11 +73,6 @@ export function transitionCrossJurisdictionRouteStatus(
   route.status = nextStatus;
   route.updatedAt = updatedAt;
   return route;
-}
-
-export function isCrossJurisdictionRouteExpired(route: CrossJurisdictionSwapRoute, now: number): boolean {
-  const expiresAt = Number(route.expiresAt || 0);
-  return Number.isFinite(expiresAt) && expiresAt > 0 && expiresAt <= now;
 }
 
 export type CrossJurisdictionFillProgressInput = {
@@ -127,76 +114,6 @@ export function getCrossJurisdictionCommittedFillAmounts(route: CrossJurisdictio
     filledSourceAmount: projectFill(sourceTotal, fillRatio),
     filledTargetAmount: projectFill(targetTotal, fillRatio),
     fillRatio,
-  };
-}
-
-const normalizeOptionalAddress = (value: unknown): string | undefined => {
-  if (value === undefined) return undefined;
-  if (typeof value !== 'string' || !/^0x[0-9a-f]{40}$/.test(value.trim().toLowerCase())) {
-    throw rejectFailure('CROSS_J_DOMAIN_ADDRESS_INVALID');
-  }
-  return value.trim().toLowerCase();
-};
-
-const normalizeStackRef = (value: unknown): string =>
-  String(value ?? '').trim().toLowerCase();
-
-const defaultAssetRef = (jurisdiction: string, tokenId: number): string =>
-  `${normalizeStackRef(jurisdiction)}:${Math.floor(Number(tokenId))}`;
-
-const normalizeCrossJurisdictionRouteDomain = (
-  route: CrossJurisdictionSwapRoute,
-): CrossJurisdictionRouteDomain => {
-  const sourceStackId = normalizeStackRef(route.domain?.sourceStackId || route.source.jurisdiction);
-  const targetStackId = normalizeStackRef(route.domain?.targetStackId || route.target.jurisdiction);
-  const sourceEntityRegistryAddress = normalizeOptionalAddress(route.domain?.sourceEntityRegistryAddress);
-  const targetEntityRegistryAddress = normalizeOptionalAddress(route.domain?.targetEntityRegistryAddress);
-  const sourceClauseEvaluatorAddress = normalizeOptionalAddress(route.domain?.sourceClauseEvaluatorAddress);
-  const targetClauseEvaluatorAddress = normalizeOptionalAddress(route.domain?.targetClauseEvaluatorAddress);
-  return {
-    protocol: 'xln-cross-j',
-    hashSchema: 'route-domain',
-    sourceStackId,
-    targetStackId,
-    ...(sourceEntityRegistryAddress ? { sourceEntityRegistryAddress } : {}),
-    ...(targetEntityRegistryAddress ? { targetEntityRegistryAddress } : {}),
-    ...(sourceClauseEvaluatorAddress ? { sourceClauseEvaluatorAddress } : {}),
-    ...(targetClauseEvaluatorAddress ? { targetClauseEvaluatorAddress } : {}),
-    sourceAssetRef: String(route.domain?.sourceAssetRef || defaultAssetRef(route.source.jurisdiction, route.source.tokenId)).trim().toLowerCase(),
-    targetAssetRef: String(route.domain?.targetAssetRef || defaultAssetRef(route.target.jurisdiction, route.target.tokenId)).trim().toLowerCase(),
-  };
-};
-
-const normalizeCrossJurisdictionTimePolicy = (
-  route: CrossJurisdictionSwapRoute,
-): CrossJurisdictionTimePolicy => {
-  const runtimeExpiresAtMs = Math.floor(Number(route.timePolicy?.runtimeExpiresAtMs ?? route.expiresAt ?? 0));
-  if (!Number.isFinite(runtimeExpiresAtMs) || runtimeExpiresAtMs < 0) {
-    throw haltRuntimeFailure("CROSS_J_TIME_POLICY_EXPIRES_INVALID", `CROSS_J_TIME_POLICY_EXPIRES_INVALID:${route.orderId}`);
-  }
-  return {
-    runtimeClock: 'unix_ms',
-    settlementClock: 'unix_seconds',
-    deadlineConversion: 'floor_ms_to_unix_seconds',
-    runtimeExpiresAtMs,
-    finalityPolicy: 'absolute_pull_deadlines',
-  };
-};
-
-function withCrossJurisdictionPolicyDefaults(
-  route: CrossJurisdictionSwapRoute,
-): CrossJurisdictionSwapRoute & {
-  domain: CrossJurisdictionRouteDomain;
-  timePolicy: CrossJurisdictionTimePolicy;
-} {
-  const sourceDisputeConfig = canonicalAccountDisputeConfig(route.sourceDisputeConfig);
-  const targetDisputeConfig = canonicalAccountDisputeConfig(route.targetDisputeConfig);
-  return {
-    ...route,
-    sourceDisputeConfig,
-    targetDisputeConfig,
-    domain: normalizeCrossJurisdictionRouteDomain(route),
-    timePolicy: normalizeCrossJurisdictionTimePolicy(route),
   };
 }
 
@@ -258,47 +175,10 @@ export function applyCrossJurisdictionFillProgress(
 const normalizeJurisdiction = (value: string): string => String(value || '').trim().toLowerCase();
 const ROUTE_HASH_ABI_TYPES = [
   'string',
-  'string',
-  'string',
-  'string',
-  'string',
-  'string',
-  'string',
-  'string',
-  'string',
-  'string',
-  'string',
-  'string',
-  'string',
+  'string', 'string', 'string', 'string',
+  'string', 'string', 'string', 'uint256', 'uint256',
+  'string', 'string', 'string', 'uint256', 'uint256',
   'uint256',
-  'uint256',
-  'string',
-  'string',
-  'string',
-  'uint256',
-  'uint256',
-  'bool',
-  'int256',
-  'uint256',
-  'string',
-  'string',
-  'string',
-  'string',
-  'string',
-  'string',
-  'string',
-  'string',
-  'string',
-  'string',
-  'string',
-  'string',
-  'string',
-  'uint256',
-  'string',
-  'uint32',
-  'uint32',
-  'uint32',
-  'uint32',
 ] as const;
 
 function requireRuntimeSeed(runtimeSeed: string | undefined): string {
@@ -438,64 +318,20 @@ export function getCrossJurisdictionPrivateSeed(
   return deriveCrossJurisdictionPrivateSeed(env.runtimeSeed, route);
 }
 
-const cloneCrossJurisdictionRouteDomain = (
-  domain: CrossJurisdictionRouteDomain | undefined,
-): CrossJurisdictionRouteDomain | undefined => {
-  if (!domain) return undefined;
-  return {
-    protocol: 'xln-cross-j',
-    hashSchema: 'route-domain',
-    sourceStackId: String(domain.sourceStackId || ''),
-    targetStackId: String(domain.targetStackId || ''),
-    ...(domain.sourceEntityRegistryAddress ? { sourceEntityRegistryAddress: String(domain.sourceEntityRegistryAddress) } : {}),
-    ...(domain.targetEntityRegistryAddress ? { targetEntityRegistryAddress: String(domain.targetEntityRegistryAddress) } : {}),
-    ...(domain.sourceClauseEvaluatorAddress ? { sourceClauseEvaluatorAddress: String(domain.sourceClauseEvaluatorAddress) } : {}),
-    ...(domain.targetClauseEvaluatorAddress ? { targetClauseEvaluatorAddress: String(domain.targetClauseEvaluatorAddress) } : {}),
-    sourceAssetRef: String(domain.sourceAssetRef || ''),
-    targetAssetRef: String(domain.targetAssetRef || ''),
-  };
-};
-
-const cloneCrossJurisdictionTimePolicy = (
-  policy: CrossJurisdictionTimePolicy | undefined,
-): CrossJurisdictionTimePolicy | undefined => {
-  if (!policy) return undefined;
-  return {
-    runtimeClock: 'unix_ms',
-    settlementClock: 'unix_seconds',
-    deadlineConversion: 'floor_ms_to_unix_seconds',
-    runtimeExpiresAtMs: Number(policy.runtimeExpiresAtMs || 0),
-    finalityPolicy: 'absolute_pull_deadlines',
-  };
-};
-
 export function cloneCrossJurisdictionRoute(route: CrossJurisdictionSwapRoute): CrossJurisdictionSwapRoute {
   const clone: CrossJurisdictionSwapRoute = {
     orderId: String(route.orderId || ''),
-    makerEntityId: String(route.makerEntityId || ''),
-    hubEntityId: String(route.hubEntityId || ''),
     source: cloneCrossJurisdictionSwapLeg(route.source),
     target: cloneCrossJurisdictionSwapLeg(route.target),
-    sourceDisputeConfig: {
-      leftResponseSeconds: Number(route.sourceDisputeConfig.leftResponseSeconds),
-      rightResponseSeconds: Number(route.sourceDisputeConfig.rightResponseSeconds),
-    },
-    targetDisputeConfig: {
-      leftResponseSeconds: Number(route.targetDisputeConfig.leftResponseSeconds),
-      rightResponseSeconds: Number(route.targetDisputeConfig.rightResponseSeconds),
-    },
     status: requireCrossJurisdictionSwapStatus(route.status),
     createdAt: Number(route.createdAt || 0),
     updatedAt: Number(route.updatedAt || 0),
   };
   const routeHash = optionalString(route.routeHash);
-  const bookOwnerEntityId = optionalString(route.bookOwnerEntityId);
-  const venueId = optionalString(route.venueId);
   const sourceSignerId = optionalString(route.sourceSignerId);
   const sourceHubSignerId = optionalString(route.sourceHubSignerId);
   const targetHubSignerId = optionalString(route.targetHubSignerId);
   const targetSignerId = optionalString(route.targetSignerId);
-  const bookHubSignerId = optionalString(route.bookHubSignerId);
   const sourcePull = cloneCrossJurisdictionPullLeg(route.sourcePull);
   const targetPull = cloneCrossJurisdictionPullLeg(route.targetPull);
   const sourceCloseProof = route.sourceCloseProof
@@ -504,40 +340,29 @@ export function cloneCrossJurisdictionRoute(route: CrossJurisdictionSwapRoute): 
   const targetCloseProof = route.targetCloseProof
     ? cloneCrossJurisdictionCloseProof(route.targetCloseProof)
     : undefined;
-  const priceTicks = optionalBigInt(route.priceTicks);
   const fillSeq = optionalNumber(route.fillSeq);
   const cumulativeFillRatio = optionalNumber(route.cumulativeFillRatio);
   const executionSourceAmount = optionalBigInt(route.executionSourceAmount);
   const executionTargetAmount = optionalBigInt(route.executionTargetAmount);
-  const domain = cloneCrossJurisdictionRouteDomain(route.domain);
-  const timePolicy = cloneCrossJurisdictionTimePolicy(route.timePolicy);
   const sourceRegistryFillRatio = optionalNumber(route.sourceRegistryFillRatio);
   const targetRegistryFillRatio = optionalNumber(route.targetRegistryFillRatio);
-  const expiresAt = optionalNumber(route.expiresAt);
 
   if (routeHash) clone.routeHash = routeHash;
-  if (bookOwnerEntityId) clone.bookOwnerEntityId = bookOwnerEntityId;
-  if (venueId) clone.venueId = venueId;
   if (sourceSignerId) clone.sourceSignerId = sourceSignerId;
   if (sourceHubSignerId) clone.sourceHubSignerId = sourceHubSignerId;
   if (targetHubSignerId) clone.targetHubSignerId = targetHubSignerId;
   if (targetSignerId) clone.targetSignerId = targetSignerId;
-  if (bookHubSignerId) clone.bookHubSignerId = bookHubSignerId;
   if (sourcePull) clone.sourcePull = sourcePull;
   if (targetPull) clone.targetPull = targetPull;
   if (sourceCloseProof) clone.sourceCloseProof = sourceCloseProof;
   if (targetCloseProof) clone.targetCloseProof = targetCloseProof;
-  if (priceTicks !== undefined) clone.priceTicks = priceTicks;
   if (fillSeq !== undefined) clone.fillSeq = fillSeq;
   if (cumulativeFillRatio !== undefined) clone.cumulativeFillRatio = cumulativeFillRatio;
   if (executionSourceAmount !== undefined) clone.executionSourceAmount = executionSourceAmount;
   if (executionTargetAmount !== undefined) clone.executionTargetAmount = executionTargetAmount;
-  if (domain) clone.domain = domain;
-  if (timePolicy) clone.timePolicy = timePolicy;
   if (sourceRegistryFillRatio !== undefined) clone.sourceRegistryFillRatio = sourceRegistryFillRatio;
   if (targetRegistryFillRatio !== undefined) clone.targetRegistryFillRatio = targetRegistryFillRatio;
   if (route.sourceReveal) clone.sourceReveal = cloneCrossJurisdictionRevealWitness(route.sourceReveal);
-  if (expiresAt !== undefined) clone.expiresAt = expiresAt;
   return clone;
 }
 
@@ -582,77 +407,34 @@ export function cloneCrossJurisdictionBookAdmission(
 
 const ROUTE_HASH_SCHEMAS = ROUTE_HASH_ABI_TYPES.map(abiSchemaFromType);
 
+/** What the order is: the terms its user signs. Everything else about it follows from them or is progress. */
 export function deriveCrossJurisdictionRouteHash(route: CrossJurisdictionSwapRoute): string {
-  const policyRoute = withCrossJurisdictionPolicyDefaults(route);
-  const { domain, timePolicy } = policyRoute;
-  return ethers.keccak256(encodeAbiParams(
-    ROUTE_HASH_SCHEMAS,
-    [
-      String(policyRoute.orderId || ''),
-      toEntityId(policyRoute.bookOwnerEntityId || policyRoute.source.counterpartyEntityId || policyRoute.hubEntityId),
-      String(policyRoute.venueId || ''),
-      toEntityId(policyRoute.makerEntityId),
-      toEntityId(policyRoute.hubEntityId),
-      String(policyRoute.sourceSignerId || '').toLowerCase(),
-      String(policyRoute.sourceHubSignerId || '').toLowerCase(),
-      String(policyRoute.targetHubSignerId || '').toLowerCase(),
-      String(policyRoute.targetSignerId || '').toLowerCase(),
-      String(policyRoute.bookHubSignerId || '').toLowerCase(),
-      normalizeJurisdiction(policyRoute.source.jurisdiction),
-      toEntityId(policyRoute.source.entityId),
-      toEntityId(policyRoute.source.counterpartyEntityId),
-      String(Math.floor(Number(policyRoute.source.tokenId))),
-      BigInt(policyRoute.source.amount),
-      normalizeJurisdiction(policyRoute.target.jurisdiction),
-      toEntityId(policyRoute.target.entityId),
-      toEntityId(policyRoute.target.counterpartyEntityId),
-      String(Math.floor(Number(policyRoute.target.tokenId))),
-      BigInt(policyRoute.target.amount),
-      policyRoute.priceTicks !== undefined,
-      BigInt(policyRoute.priceTicks ?? 0n),
-      BigInt(Math.floor(Number(policyRoute.expiresAt ?? 0))),
-      domain.protocol,
-      domain.hashSchema,
-      domain.sourceStackId,
-      domain.targetStackId,
-      domain.sourceEntityRegistryAddress || '',
-      domain.targetEntityRegistryAddress || '',
-      domain.sourceClauseEvaluatorAddress || '',
-      domain.targetClauseEvaluatorAddress || '',
-      domain.sourceAssetRef,
-      domain.targetAssetRef,
-      timePolicy.runtimeClock,
-      timePolicy.settlementClock,
-      timePolicy.deadlineConversion,
-      BigInt(timePolicy.runtimeExpiresAtMs),
-      timePolicy.finalityPolicy,
-      policyRoute.sourceDisputeConfig.leftResponseSeconds,
-      policyRoute.sourceDisputeConfig.rightResponseSeconds,
-      policyRoute.targetDisputeConfig.leftResponseSeconds,
-      policyRoute.targetDisputeConfig.rightResponseSeconds,
-    ],
-  ));
-}
-
-function withCrossJurisdictionVenueDefaults(route: CrossJurisdictionSwapRoute): CrossJurisdictionSwapRoute {
-  const bookOwnerEntityId = toEntityId(route.bookOwnerEntityId || deriveCanonicalCrossJurisdictionBookOwner(route));
-  const venueId = route.venueId || deriveCanonicalCrossJurisdictionVenueId(route);
-  return {
-    ...route,
-    bookOwnerEntityId,
-    venueId,
-    hubEntityId: route.hubEntityId || bookOwnerEntityId,
-  };
+  const leg = (value: CrossJurisdictionSwapLeg) => [
+    normalizeJurisdiction(value.jurisdiction),
+    toEntityId(value.entityId),
+    toEntityId(value.counterpartyEntityId),
+    BigInt(value.tokenId),
+    BigInt(value.amount),
+  ];
+  return ethers.keccak256(encodeAbiParams(ROUTE_HASH_SCHEMAS, [
+    route.orderId,
+    ...[route.sourceSignerId, route.sourceHubSignerId, route.targetHubSignerId, route.targetSignerId]
+      .map(signer => String(signer ?? '').toLowerCase()),
+    ...leg(route.source),
+    ...leg(route.target),
+    BigInt(route.createdAt),
+  ]));
 }
 
 export function withCanonicalCrossJurisdictionRouteHash(route: CrossJurisdictionSwapRoute): CrossJurisdictionSwapRoute {
-  const withDefaults = withCrossJurisdictionPolicyDefaults(withCrossJurisdictionVenueDefaults(route));
-  assertCrossJDeadlines(withDefaults);
-  const routeHash = deriveCrossJurisdictionRouteHash(withDefaults);
-  if (withDefaults.routeHash && String(withDefaults.routeHash).toLowerCase() !== routeHash.toLowerCase()) {
+  // An order between two Accounts of one chain has no book.
+  crossJurisdictionBookOwnerRef(route);
+  assertCrossJDeadlines(route);
+  const routeHash = deriveCrossJurisdictionRouteHash(route);
+  if (route.routeHash && route.routeHash.toLowerCase() !== routeHash.toLowerCase()) {
     throw haltRuntimeFailure("CROSS_J_ROUTE_HASH_MISMATCH", `CROSS_J_ROUTE_HASH_MISMATCH:${route.orderId}`);
   }
-  return { ...withDefaults, routeHash };
+  return { ...route, routeHash };
 }
 
 export function deriveCrossJurisdictionPullId(route: CrossJurisdictionSwapRoute, leg: 'source' | 'target'): string {
@@ -701,19 +483,17 @@ export function buildPreparedCrossJurisdictionRoute(
 ): CrossJurisdictionSwapRoute {
   const now = Math.floor(Number(options.now || 0));
   if (!Number.isFinite(now) || now <= 0) throw haltRuntimeFailure("CROSS_J_NOW_INVALID", `CROSS_J_NOW_INVALID:${options.now}`);
-  // The signed route expiry deterministically seals both Pull deadlines. The
-  // route hash already commits expiry; no hub-selected clock can replace it.
+  // Both Pull deadlines follow from the signed creation time. No hub-selected clock can replace them.
   const canonicalRoute = withCanonicalCrossJurisdictionRouteHash(route);
-  const marketExpiresAt = Number(canonicalRoute.expiresAt);
-  if (!Number.isFinite(marketExpiresAt) || marketExpiresAt <= now) {
-    throw haltRuntimeFailure("CROSS_J_EXPIRES_AT_INVALID", `CROSS_J_EXPIRES_AT_INVALID:${route.orderId}`);
+  if (isCrossJSourceClaimDue(canonicalRoute, now)) {
+    throw haltRuntimeFailure("CROSS_J_OPENING_TOO_LATE", `CROSS_J_OPENING_TOO_LATE:${route.orderId}`);
   }
   assertCrossJurisdictionAssetRouteIsUseful(canonicalRoute);
   const privateSeed = deriveCrossJurisdictionPrivateSeed(options.runtimeSeed, canonicalRoute);
   const proof = deriveCrossJurisdictionHashLadderProof(canonicalRoute, privateSeed);
   const sourceAmount = BigInt(canonicalRoute.source.amount);
   const targetAmount = BigInt(canonicalRoute.target.amount);
-  const deadlines = parseCrossJDeadlines(canonicalRoute);
+  const deadlines = crossJDeadlines(canonicalRoute);
   const sourcePullId = deriveCrossJurisdictionPullId(canonicalRoute, 'source');
   const targetPullId = deriveCrossJurisdictionPullId(canonicalRoute, 'target');
   return {
@@ -746,7 +526,6 @@ export function buildPreparedCrossJurisdictionRoute(
     },
     status: 'target_prepared',
     updatedAt: now,
-    expiresAt: marketExpiresAt,
   };
 }
 

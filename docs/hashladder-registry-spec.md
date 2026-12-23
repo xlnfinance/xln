@@ -27,11 +27,11 @@ kind: hashladder-crossj
 
 ## 2. Consensus deadline invariant (`CROSS_J_LEG_MARGIN = 86,400 s`)
 
-Each signed `Pull` commits its absolute `deadline`, signed `amount`, `claimedRatio` and `(fullHash, partialRoot)` inside the bilateral Account `ProofBody`. From the route expiry `expiresAt` (milliseconds), user and hub admission derive exact Unix-second deadlines (`core/extensions/cross-j/deadlines.ts`):
+Each signed `Pull` commits its absolute `deadline`, signed `amount`, `claimedRatio` and `(fullHash, partialRoot)` inside the bilateral Account `ProofBody`. From the time the user signed, `createdAt` (milliseconds), user and hub admission derive exact Unix-second deadlines (`core/extensions/cross-j/deadlines.ts`):
 
-$$D_{\text{source}} = \lfloor \text{expiresAt} / 1000 \rfloor + 172{,}800, \qquad D_{\text{target}} = D_{\text{source}} + 86{,}400$$
+$$D_{\text{source}} = \lfloor \text{createdAt} / 1000 \rfloor + 259{,}200, \qquad D_{\text{target}} = D_{\text{source}} + 86{,}400$$
 
-The order trades until `expiresAt`. A partly filled order is closed in the two days after it: the sweep at `expiresAt` requests the paired cooperative close, and if the user has not signed it by $D_{\text{source}} - 86{,}400$ the Source Hub prepares a dispute (`cross_j_source_claim` in `core/entity/scheduler/derived-deadlines.ts`), whose start batch registers the reveal on the Source chain. The start of that dispute fans out to the Target Account. An opening that commits after `expiresAt` never trades; the sweep cancels it.
+The order itself has no expiry. There is one way to remove it: the user asks the Hub, the Hub commands the orderbook and closes both Pulls; if the Hub is silent, the user starts a dispute. If a filled order is still open at $D_{\text{source}} - 86{,}400$, the Source Hub prepares a dispute (`cross_j_source_claim` in `core/entity/scheduler/derived-deadlines.ts`), whose start batch registers the reveal on the Source chain. The start of that dispute fans out to the Target Account. From that moment nothing opens or fills the order, because the Hub may already be revealing its ratio.
 
 `CROSS_J_LEG_MARGIN = 86400` (one day, the same as every dispute response window) is an immutable consensus constant pinned identically across TypeScript, Rust, and WAL replay; deriving it from mutable operator RPC polling config is forbidden because config changes would split replay on in-flight routes. The separation covers Source-chain economic finality, witness observation, Target transaction inclusion, inter-chain clock skew, and operator rebroadcast margin across Ethereum and native TRON (see the component budget in [clauses-and-books.md](core/clauses-and-books.md#32-orderbook-same-j-and-cross-j-hashladder-exchange)).
 

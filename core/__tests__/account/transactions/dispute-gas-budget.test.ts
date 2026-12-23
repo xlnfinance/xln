@@ -100,8 +100,6 @@ test('cross_pull_lock refuses before mutation and remains queued when a concurre
   const prepared = buildPreparedCrossJurisdictionRoute(
     {
       orderId: 'gas-budget-cohort',
-      makerEntityId: LEFT,
-      hubEntityId: RIGHT,
       source: {
         jurisdiction: jref(jurisdiction),
         entityId: LEFT,
@@ -116,12 +114,9 @@ test('cross_pull_lock refuses before mutation and remains queued when a concurre
         tokenId: 1,
         amount: 10n,
       },
-      sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-      targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
       status: 'resting',
       createdAt: 1000,
       updatedAt: 1000,
-      expiresAt: 61000,
     },
     { runtimeSeed: 'gas-budget-cohort', now: 1000 },
   );

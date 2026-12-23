@@ -4,11 +4,10 @@ import { applyEntityTx } from '../../../entity/tx/apply';
 import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { getEntityCollectionValueForWrite } from '../../../entity/state/persistent-collection-map';
 import { createEmptyEnv } from '../../../runtime';
-import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 import {
   buildCrossJurisdictionCloseProof,
   buildCrossJurisdictionPullReveal,
-  buildPreparedCrossJurisdictionRoute as buildPreparedCrossJurisdictionRouteCanonical,
+  buildPreparedCrossJurisdictionRoute,
   cloneCrossJurisdictionRoute,
   deriveCrossJurisdictionPrivateSeed,
 } from '../../../extensions/cross-j/index';
@@ -20,16 +19,6 @@ import {
   makeJurisdiction,
   makeState,
 } from '../../helpers/cross-j';
-
-const TEST_DISPUTE_CONFIG = { leftResponseSeconds: 10, rightResponseSeconds: 10 } as const;
-
-const withFixtureDisputeConfig = (
-  route: Omit<CrossJurisdictionSwapRoute, 'sourceDisputeConfig' | 'targetDisputeConfig'>,
-): CrossJurisdictionSwapRoute => ({
-  ...route,
-  sourceDisputeConfig: TEST_DISPUTE_CONFIG,
-  targetDisputeConfig: TEST_DISPUTE_CONFIG,
-} as CrossJurisdictionSwapRoute);
 
 describe('crossPullClose sealed Patricia leaf', () => {
   test('target close forks a frozen route instead of assigning in place', async () => {
@@ -47,30 +36,27 @@ describe('crossPullClose sealed Patricia leaf', () => {
     addReplica(env, targetState, targetHubSigner);
 
     const fillRatio = 32_768;
-    const prepared = buildPreparedCrossJurisdictionRouteCanonical(
-      withFixtureDisputeConfig({
-        orderId: 'cross-pull-close-sealed-leaf',
-        makerEntityId: sourceUser,
-        hubEntityId: sourceHub,
-        source: {
-          jurisdiction: jref(eth),
-          entityId: sourceUser,
-          counterpartyEntityId: sourceHub,
-          tokenId: 1,
-          amount: 1_000n,
-        },
-        target: {
-          jurisdiction: jref(base),
-          entityId: targetHub,
-          counterpartyEntityId: targetUser,
-          tokenId: 1,
-          amount: 900n,
-        },
-        status: 'partially_filled',
-        createdAt: env.state.timestamp,
-        updatedAt: env.state.timestamp,
-        expiresAt: 70_000,
-      }),
+    const prepared = buildPreparedCrossJurisdictionRoute(
+      {
+      orderId: 'cross-pull-close-sealed-leaf',
+      source: {
+        jurisdiction: jref(eth),
+        entityId: sourceUser,
+        counterpartyEntityId: sourceHub,
+        tokenId: 1,
+        amount: 1_000n,
+      },
+      target: {
+        jurisdiction: jref(base),
+        entityId: targetHub,
+        counterpartyEntityId: targetUser,
+        tokenId: 1,
+        amount: 900n,
+      },
+      status: 'partially_filled',
+      createdAt: env.state.timestamp,
+      updatedAt: env.state.timestamp,
+      },
       { runtimeSeed: env.runtimeSeed, now: env.state.timestamp },
     );
     const route = {
@@ -121,30 +107,27 @@ describe('crossPullClose sealed Patricia leaf', () => {
     const targetState = makeState(targetHub, targetHubSigner, base, targetUser);
     addReplica(env, targetState, targetHubSigner);
 
-    const prepared = buildPreparedCrossJurisdictionRouteCanonical(
-      withFixtureDisputeConfig({
-        orderId: 'frozen-overlay-leaf',
-        makerEntityId: entity('81'),
-        hubEntityId: entity('82'),
-        source: {
-          jurisdiction: jref(makeJurisdiction('Ethereum', 1, '11', '12')),
-          entityId: entity('81'),
-          counterpartyEntityId: entity('82'),
-          tokenId: 1,
-          amount: 1_000n,
-        },
-        target: {
-          jurisdiction: jref(base),
-          entityId: targetHub,
-          counterpartyEntityId: targetUser,
-          tokenId: 1,
-          amount: 900n,
-        },
-        status: 'partially_filled',
-        createdAt: env.state.timestamp,
-        updatedAt: env.state.timestamp,
-        expiresAt: 70_000,
-      }),
+    const prepared = buildPreparedCrossJurisdictionRoute(
+      {
+      orderId: 'frozen-overlay-leaf',
+      source: {
+        jurisdiction: jref(makeJurisdiction('Ethereum', 1, '11', '12')),
+        entityId: entity('81'),
+        counterpartyEntityId: entity('82'),
+        tokenId: 1,
+        amount: 1_000n,
+      },
+      target: {
+        jurisdiction: jref(base),
+        entityId: targetHub,
+        counterpartyEntityId: targetUser,
+        tokenId: 1,
+        amount: 900n,
+      },
+      status: 'partially_filled',
+      createdAt: env.state.timestamp,
+      updatedAt: env.state.timestamp,
+      },
       { runtimeSeed: env.runtimeSeed, now: env.state.timestamp },
     );
     targetState.crossJurisdictionSwaps?.set(prepared.orderId, cloneCrossJurisdictionRoute(prepared));

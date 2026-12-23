@@ -1,7 +1,8 @@
 // Only statuses with a live production writer belong here. The pre-book lock
 // states and the per-leg claimed states were vestigial: every real terminal
 // transition is driven by the Hub-authored atomic Account close or by dispute
-// finality, never by a per-leg claim flag.
+// finality, never by a per-leg claim flag. An order that nobody filled ends as `cancelled`, whatever closed it: there is
+// no expiry (see extensions/cross-j/deadlines.ts).
 export type CrossJurisdictionSwapStatus =
   | 'intent'
   | 'target_prepared'
@@ -10,8 +11,7 @@ export type CrossJurisdictionSwapStatus =
   | 'clear_requested'
   | 'clearing'
   | 'settled'
-  | 'cancelled'
-  | 'expired';
+  | 'cancelled';
 
 export interface CrossJurisdictionSwapLeg {
   jurisdiction: string;
@@ -38,11 +38,6 @@ export interface CrossJurisdictionRevealWitness {
   reveals: [string, string, string, string];
 }
 
-interface CrossJurisdictionDisputeConfig {
-  leftResponseSeconds: number;
-  rightResponseSeconds: number;
-}
-
 type CrossJurisdictionBookLeg = 'source' | 'target';
 
 export type CrossJurisdictionBookStatus =
@@ -60,27 +55,6 @@ export interface CrossJurisdictionCloseProof {
   cumulativeTargetAmount: bigint;
   binaryHash: string;
   closeMode: 'full' | 'partial_cancel_remainder' | 'pure_cancel';
-}
-
-export interface CrossJurisdictionRouteDomain {
-  protocol: 'xln-cross-j';
-  hashSchema: 'route-domain';
-  sourceStackId: string;
-  targetStackId: string;
-  sourceEntityRegistryAddress?: string;
-  targetEntityRegistryAddress?: string;
-  sourceClauseEvaluatorAddress?: string;
-  targetClauseEvaluatorAddress?: string;
-  sourceAssetRef: string;
-  targetAssetRef: string;
-}
-
-export interface CrossJurisdictionTimePolicy {
-  runtimeClock: 'unix_ms';
-  settlementClock: 'unix_seconds';
-  deadlineConversion: 'floor_ms_to_unix_seconds';
-  runtimeExpiresAtMs: number;
-  finalityPolicy: 'absolute_pull_deadlines';
 }
 
 /** Opening-time binding of a pull to its route; fill progress never reaches it. */
@@ -101,43 +75,37 @@ export interface CrossJurisdictionBookAdmission {
   updatedAt: number;
 }
 
+/**
+ * One cross-chain order. Its user signs the id, the two legs, the four signers and the creation time; the route hash
+ * covers exactly these. The rest follows from them (both deadlines, the market, the Hub Entity that keeps the book) or
+ * is progress.
+ */
 export interface CrossJurisdictionSwapRoute {
   orderId: string;
   routeHash?: string;
-  bookOwnerEntityId?: string;
-  venueId?: string;
   sourceSignerId?: string;
   sourceHubSignerId?: string;
   targetHubSignerId?: string;
   targetSignerId?: string;
-  bookHubSignerId?: string;
-  makerEntityId: string;
-  hubEntityId: string;
   source: CrossJurisdictionSwapLeg;
   target: CrossJurisdictionSwapLeg;
-  /** Signed Account-clock snapshots; both are committed by routeHash. */
-  sourceDisputeConfig: CrossJurisdictionDisputeConfig;
-  targetDisputeConfig: CrossJurisdictionDisputeConfig;
   sourcePull?: CrossJurisdictionPullLeg;
   targetPull?: CrossJurisdictionPullLeg;
   sourceCloseProof?: CrossJurisdictionCloseProof;
   targetCloseProof?: CrossJurisdictionCloseProof;
-  priceTicks?: bigint;
   fillSeq?: number;
   /** The whole fill: both legs settle floor(total * ratio / 65535), off-chain and in a dispute. */
   cumulativeFillRatio?: number;
   /** Cumulative book execution amounts; cooperative close uses source spend. */
   executionSourceAmount?: bigint;
   executionTargetAmount?: bigint;
-  domain?: CrossJurisdictionRouteDomain;
-  timePolicy?: CrossJurisdictionTimePolicy;
   /** Highest ratio in each leg's registry slot, whoever wrote it. The registry refuses late writes, so it always counts. */
   sourceRegistryFillRatio?: number;
   targetRegistryFillRatio?: number;
   /** The one witness the Source Hub discloses on chain: two ratios of one ladder combine into a larger one. */
   sourceReveal?: CrossJurisdictionRevealWitness;
   status: CrossJurisdictionSwapStatus;
+  /** Milliseconds. The order trades for one day from here (`crossJDeadlines`). */
   createdAt: number;
   updatedAt: number;
-  expiresAt?: number;
 }

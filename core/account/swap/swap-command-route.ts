@@ -1,9 +1,4 @@
 import { withCanonicalCrossJurisdictionRouteHash } from '../../extensions/cross-j';
-import {
-  deriveCanonicalCrossJurisdictionBookOwnerForLegs,
-  deriveCanonicalCrossJurisdictionVenueIdForLegs,
-} from '../../extensions/cross-j/market';
-import { rejectFailure } from '../../protocol/errors/failure-taxonomy';
 import { normalizeEntityRef } from '../../support/boundary-guards';
 import type { CrossJurisdictionSwapRoute } from '../../types/cross-jurisdiction';
 
@@ -51,54 +46,25 @@ type RouteParty = Readonly<{
   hubEntityId: string;
   hubSignerId: string;
   jurisdiction: string;
-  disputeConfig: CrossJurisdictionSwapRoute['sourceDisputeConfig'];
 }>;
 
 export const buildCrossJurisdictionSwapIntent = (input: Readonly<{
   offerId: string;
   logicalTimestamp: number;
-  expiresInMs: number;
   giveTokenId: number;
   wantTokenId: number;
   giveAmount: bigint;
   wantAmount: bigint;
-  priceTicks: bigint;
   source: RouteParty;
   target: RouteParty;
 }>): CrossJurisdictionSwapRoute => {
-  const bookOwnerEntityId = deriveCanonicalCrossJurisdictionBookOwnerForLegs(
-    input.source.jurisdiction,
-    input.source.hubEntityId,
-    input.target.jurisdiction,
-    input.target.hubEntityId,
-  );
-  const bookHubSignerId = bookOwnerEntityId === input.source.hubEntityId
-    ? input.source.hubSignerId
-    : bookOwnerEntityId === input.target.hubEntityId
-      ? input.target.hubSignerId
-      : '';
-  if (!bookHubSignerId) throw new Error('SWAP_COMMAND_BOOK_HUB_SIGNER_MISSING');
   const now = Math.max(0, Math.floor(Number(input.logicalTimestamp) || 0));
-  const expiresInMs = Math.floor(input.expiresInMs);
-  if (!Number.isSafeInteger(expiresInMs) || expiresInMs < 30_000) {
-    throw rejectFailure('SWAP_COMMAND_EXPIRES_IN_BELOW_MINIMUM');
-  }
   return withCanonicalCrossJurisdictionRouteHash({
     orderId: input.offerId,
-    bookOwnerEntityId,
-    venueId: deriveCanonicalCrossJurisdictionVenueIdForLegs(
-      input.source.jurisdiction,
-      input.giveTokenId,
-      input.target.jurisdiction,
-      input.wantTokenId,
-    ),
-    makerEntityId: input.source.entityId,
-    hubEntityId: bookOwnerEntityId,
     sourceSignerId: input.source.signerId,
     sourceHubSignerId: input.source.hubSignerId,
     targetHubSignerId: input.target.hubSignerId,
     targetSignerId: input.target.signerId,
-    bookHubSignerId,
     source: {
       jurisdiction: input.source.jurisdiction,
       entityId: input.source.entityId,
@@ -106,7 +72,6 @@ export const buildCrossJurisdictionSwapIntent = (input: Readonly<{
       tokenId: input.giveTokenId,
       amount: input.giveAmount,
     },
-    sourceDisputeConfig: { ...input.source.disputeConfig },
     target: {
       jurisdiction: input.target.jurisdiction,
       entityId: input.target.hubEntityId,
@@ -114,11 +79,8 @@ export const buildCrossJurisdictionSwapIntent = (input: Readonly<{
       tokenId: input.wantTokenId,
       amount: input.wantAmount,
     },
-    targetDisputeConfig: { ...input.target.disputeConfig },
-    priceTicks: input.priceTicks,
     status: 'intent',
     createdAt: now,
     updatedAt: now,
-    expiresAt: now + expiresInMs,
   });
 };

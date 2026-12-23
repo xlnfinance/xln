@@ -8,9 +8,10 @@ import {
   deriveCanonicalCrossJurisdictionMarket,
   getCrossJurisdictionCommittedFillAmounts,
   getCrossJurisdictionExecutedAmounts,
-  isCrossJurisdictionRouteExpired,
   withCanonicalCrossJurisdictionRouteHash,
 } from './index';
+import { isCrossJSourceClaimDue } from './deadlines';
+import { crossJurisdictionBookOwnerRef } from './market';
 import {
   createEmptyEntityCollectionCandidate,
   getEntityCollectionValueForWrite,
@@ -204,9 +205,6 @@ export const crossJurisdictionBookAdmissionKeyFor = (sourceEntityId: string, ord
 export const crossJurisdictionBookAdmissionKey = (route: CrossJurisdictionSwapRoute): string =>
   crossJurisdictionBookAdmissionKeyFor(route.source.entityId, route.orderId);
 
-export const crossJurisdictionBookOwnerRef = (route: CrossJurisdictionSwapRoute): string =>
-  normalizeEntityRef(route.bookOwnerEntityId || route.source.counterpartyEntityId || route.hubEntityId || '');
-
 export const openCrossJurisdictionBookAdmission = (
   currentEntityState: EntityState,
   route: CrossJurisdictionSwapRoute,
@@ -283,8 +281,8 @@ export const getCrossJurisdictionBookAdmissionError = (
   if (!canonicalRoute.sourcePull || !canonicalRoute.targetPull) {
     return `CROSS_J_ORDER_LOCK_REF_MISSING: order=${canonicalRoute.orderId}`;
   }
-  if (isCrossJurisdictionRouteExpired(canonicalRoute, now)) {
-    return `CROSS_J_ORDER_ROUTE_EXPIRED: order=${canonicalRoute.orderId}`;
+  if (isCrossJSourceClaimDue(canonicalRoute, now)) {
+    return `CROSS_J_ORDER_CLAIM_DUE: order=${canonicalRoute.orderId}`;
   }
 
   const key = crossJurisdictionBookAdmissionKey(canonicalRoute);
@@ -444,7 +442,6 @@ export const crossJurisdictionRouteOffer = (route: CrossJurisdictionSwapRoute): 
     wantAmount: remaining.targetRemaining,
     maxFee: 0n,
     minNetReceive: remaining.targetRemaining,
-    ...(route.priceTicks !== undefined ? { priceTicks: route.priceTicks } : {}),
     crossJurisdiction: cloneCrossJurisdictionRoute(route),
   };
 };
@@ -455,8 +452,7 @@ export const buildCrossJurisdictionMarketOffer = (
 ): CrossMarketOffer | null => {
   const route = offer.crossJurisdiction;
   if (!route) return null;
-  const bookOwner = normalizeEntityRef(route.bookOwnerEntityId || route.source.counterpartyEntityId || route.hubEntityId);
-  if (bookOwner && bookOwner !== normalizeEntityRef(hubEntityId)) return null;
+  if (crossJurisdictionBookOwnerRef(route) !== normalizeEntityRef(hubEntityId)) return null;
   if (route.status !== 'resting' && route.status !== 'partially_filled') return null;
   const market = deriveCanonicalCrossJurisdictionMarket(route);
   if (!market.sourceKey || !market.targetKey || market.sourceKey === market.targetKey) return null;

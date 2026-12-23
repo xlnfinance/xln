@@ -141,7 +141,7 @@ try {
       targetUserEntityId: target.entityId, sourceHubEntityId: sourceHub.entityId, targetHubEntityId: targetHub.entityId,
       sourceUserSignerId: source.signerId, targetUserSignerId: target.signerId,
       sourceHubSignerId: sourceHub.signerId, targetHubSignerId: targetHub.signerId,
-      sourceTokenId: 1, targetTokenId: 1, sourceAmount: amount, targetAmount: amount, expiresInMs: 600000 });
+      sourceTokenId: 1, targetTokenId: 1, sourceAmount: amount, targetAmount: amount });
     if (index === 0) {
       // Exercise native sender rejection before the valid routes. The same
       // Account roots, empty locks and successful swap below must still hold.

@@ -17,6 +17,5 @@ export const tokensAreNotSeconds: UnixS = asTokenId(1);
 export const numbersCannotMintTokens: TokenId = 1;
 
 import { compareEntityIds } from '../../../../protocol/identity/entity-id';
-import { crossJDeadlines } from '../../../../extensions/cross-j/deadlines';
 compareEntityIds(toRuntimeId(`0x${'22'.repeat(20)}`), toEntityId(`0x${'11'.repeat(32)}`));
-crossJDeadlines(toUnixS(1000));
+unixMsToUnixSFloor(toUnixS(1000));

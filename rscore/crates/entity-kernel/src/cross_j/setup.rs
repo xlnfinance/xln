@@ -3,7 +3,7 @@
 //! stops. Parity target: core/entity/tx/handlers/cross-j/setup.ts.
 
 use super::*;
-use xln_rscore_engine::cross_j_route::{canonical_dispute_config, is_canonical_liquid_token};
+use xln_rscore_engine::cross_j_route::is_canonical_liquid_token;
 
 pub(super) type AccountViews =
     std::collections::BTreeMap<String, crate::local_financial::LocalAccountFinancialView>;
@@ -105,58 +105,23 @@ pub(super) fn require_known_tokens(
     Ok(())
 }
 
-/// The route must quote the clock this exact source Account committed.
-fn source_clock_error(
-    account_views: &AccountViews,
-    route: &CanonicalValue,
-    peer: &str,
-    kind: EntityTxKind,
-) -> Result<Option<String>, EntityKernelError> {
-    let order_id = route_order_id(kind, route)?;
-    let Some(view) = account_views.get(peer) else {
-        return Ok(Some(format!(
-            "CROSS_J_PREPARED_SOURCE_ACCOUNT_MISSING:{order_id}"
-        )));
-    };
-    let expected = canonical_dispute_config(route, "sourceDisputeConfig")
-        .map_err(|detail| rejected(kind, detail))?;
-    let actual = (
-        view.dispute_config.left_response_seconds(),
-        view.dispute_config.right_response_seconds(),
-    );
-    Ok((actual != expected).then(|| {
-        format!(
-            "CROSS_J_PREPARED_SOURCE_ACCOUNT_CLOCK_MISMATCH:{order_id}:actual={},{}:route={},{}",
-            actual.0, actual.1, expected.0, expected.1
-        )
-    }))
-}
-
 /// Why the proposer's Pulls do not open the stored intent, or `None`.
 /// TS `validatePreparedCrossJurisdictionRoute`.
 pub(super) fn prepared_route_error(
     state: &EntityStateSlice,
-    account_views: &AccountViews,
     route: &CanonicalValue,
-    kind: EntityTxKind,
-) -> Result<Option<String>, EntityKernelError> {
+) -> Option<String> {
     if text(route, "status") != Some("target_prepared") {
-        return Ok(Some("CROSS_J_PREPARED_STATUS_INVALID".into()));
+        return Some("CROSS_J_PREPARED_STATUS_INVALID".into());
     }
     let Some(prepared_at) = unsigned(route, "updatedAt").filter(|at| *at > 0) else {
-        return Ok(Some("CROSS_J_PREPARED_TIMESTAMP_INVALID".into()));
+        return Some("CROSS_J_PREPARED_TIMESTAMP_INVALID".into());
     };
     // Validators have no common millisecond clock.
     if prepared_at > state.timestamp.saturating_add(crate::TIMESTAMP_DRIFT_MS) {
-        return Ok(Some("CROSS_J_PREPARED_TIMESTAMP_FUTURE".into()));
+        return Some("CROSS_J_PREPARED_TIMESTAMP_FUTURE".into());
     }
-    if let Err(error) = xln_rscore_engine::cross_j_route::validate_pull_binding(route) {
-        return Ok(Some(error));
-    }
-    let source_user = nested_text(route, "source", "entityId")
-        .map(normalized)
-        .unwrap_or_default();
-    source_clock_error(account_views, route, &source_user, kind)
+    xln_rscore_engine::cross_j_route::validate_pull_binding(route).err()
 }
 
 fn canonical_bytes(
@@ -226,16 +191,17 @@ fn authorize_intent(
     if text(route, "status") != Some("intent") {
         return refuse("CROSS_J_USER_AUTH_INTENT_INVALID");
     }
-    if let Some(error) = route_lifetime::expiry_error(route, state.timestamp) {
+    if let Some(error) = route_lifetime::opening_time_error(route, state.timestamp)? {
         return Err(rejected(
             kind,
-            format!("CROSS_J_USER_AUTH_EXPIRY:{order_id}:{error}"),
+            format!("CROSS_J_USER_AUTH_TIME:{order_id}:{error}"),
         ));
     }
-    if let Some(hub) = &source_hub
-        && let Some(error) = source_clock_error(account_views, route, hub, kind)?
+    if source_hub
+        .as_ref()
+        .is_some_and(|hub| !account_views.contains_key(hub))
     {
-        return Err(invalid(kind, error));
+        return refuse("CROSS_J_USER_AUTH_ACCOUNT_MISSING");
     }
     // A sibling dispute needs every participant's signer later.
     for signer in [
@@ -305,12 +271,7 @@ fn prepare_intent(
             format!("CROSS_J_RAW_PREPARE_OFFER_INVALID:{refusal}"),
         ));
     }
-    if let Some(error) = route_lifetime::expiry_error(&route, state.timestamp) {
-        return Ok(status(format!(
-            "❌ Cross-j prepare {order_id} blocked: {error}"
-        )));
-    }
-    if let Some(error) = source_clock_error(account_views, &route, source_user, kind)? {
+    if let Some(error) = route_lifetime::opening_time_error(&route, state.timestamp)? {
         return Ok(status(format!(
             "❌ Cross-j prepare {order_id} blocked: {error}"
         )));

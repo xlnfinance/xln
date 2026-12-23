@@ -161,8 +161,9 @@ export const selectMarketMakerCrossRoutes = (
   );
   if (matches.length === 0) throw new Error('PRODUCTION_SWAP_LOAD_CROSS_MM_ROUTE_MISSING');
   return matches.slice().sort((left, right) => {
-    const leftPrice = left.priceTicks ?? 0n;
-    const rightPrice = right.priceTicks ?? 0n;
+    // Every route here has one direction, so the ratio of the amounts orders them by price.
+    const leftPrice = left.target.amount * right.source.amount;
+    const rightPrice = right.target.amount * left.source.amount;
     if (leftPrice !== rightPrice) return leftPrice < rightPrice ? -1 : 1;
     return left.orderId.localeCompare(right.orderId);
   });

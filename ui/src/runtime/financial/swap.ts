@@ -186,7 +186,6 @@ export async function planSwap(request: SwapPlanRequest): Promise<SwapCommandPla
 		...net,
 		source,
 		...(target ? { target, allowOpenTargetAccount: target.account === null } : {}),
-		expiresInMs: 24 * 60 * 60 * 1_000,
 	});
 	if (plan.mode !== request.mode) throw new Error(`SWAP_COMMAND_PLAN_MODE_MISMATCH:${plan.mode}`);
 	return plan;

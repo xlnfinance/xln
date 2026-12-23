@@ -4,15 +4,11 @@ import type {
   CrossJurisdictionPullBinding,
   CrossJurisdictionPullLeg,
   CrossJurisdictionRevealWitness,
-  CrossJurisdictionRouteDomain,
   CrossJurisdictionSwapLeg,
   CrossJurisdictionSwapRoute,
   CrossJurisdictionSwapStatus,
-  CrossJurisdictionTimePolicy,
 } from '../cross-jurisdiction';
 import type { AssertNever, FieldGap } from './coverage';
-
-type CrossJurisdictionDisputeConfig = CrossJurisdictionSwapRoute['sourceDisputeConfig'];
 
 export const CROSS_JURISDICTION_BOOK_STATUSES = [
   'admitted',
@@ -29,7 +25,6 @@ export const CROSS_JURISDICTION_SWAP_STATUSES = [
   'clearing',
   'settled',
   'cancelled',
-  'expired',
 ] as const satisfies readonly CrossJurisdictionSwapStatus[];
 
 export const HASHABLE_CROSS_J_SWAP_LEG_FIELDS = [
@@ -62,32 +57,6 @@ export const HASHABLE_CROSS_J_CLOSE_PROOF_FIELDS = [
   'closeMode',
 ] as const satisfies readonly (keyof CrossJurisdictionCloseProof)[];
 
-const HASHABLE_CROSS_J_DISPUTE_CONFIG_FIELDS = [
-  'leftResponseSeconds',
-  'rightResponseSeconds',
-] as const satisfies readonly (keyof CrossJurisdictionDisputeConfig)[];
-
-export const HASHABLE_CROSS_J_ROUTE_DOMAIN_FIELDS = [
-  'protocol',
-  'hashSchema',
-  'sourceStackId',
-  'targetStackId',
-  'sourceEntityRegistryAddress',
-  'targetEntityRegistryAddress',
-  'sourceClauseEvaluatorAddress',
-  'targetClauseEvaluatorAddress',
-  'sourceAssetRef',
-  'targetAssetRef',
-] as const satisfies readonly (keyof CrossJurisdictionRouteDomain)[];
-
-export const HASHABLE_CROSS_J_TIME_POLICY_FIELDS = [
-  'runtimeClock',
-  'settlementClock',
-  'deadlineConversion',
-  'runtimeExpiresAtMs',
-  'finalityPolicy',
-] as const satisfies readonly (keyof CrossJurisdictionTimePolicy)[];
-
 export const HASHABLE_CROSS_J_PULL_BINDING_FIELDS = [
   'orderId',
   'routeHash',
@@ -104,37 +73,26 @@ const HASHABLE_CROSS_J_REVEAL_WITNESS_FIELDS = [
 export const HASHABLE_CROSS_J_SWAP_ROUTE_FIELDS = [
   'orderId',
   'routeHash',
-  'bookOwnerEntityId',
-  'venueId',
   'sourceSignerId',
   'sourceHubSignerId',
   'targetHubSignerId',
   'targetSignerId',
-  'bookHubSignerId',
-  'makerEntityId',
-  'hubEntityId',
   'source',
   'target',
-  'sourceDisputeConfig',
-  'targetDisputeConfig',
   'sourcePull',
   'targetPull',
   'sourceCloseProof',
   'targetCloseProof',
-  'priceTicks',
   'fillSeq',
   'cumulativeFillRatio',
   'executionSourceAmount',
   'executionTargetAmount',
-  'domain',
-  'timePolicy',
   'sourceRegistryFillRatio',
   'targetRegistryFillRatio',
   'sourceReveal',
   'status',
   'createdAt',
   'updatedAt',
-  'expiresAt',
 ] as const satisfies readonly (keyof CrossJurisdictionSwapRoute)[];
 
 export type CrossJNestedFieldCoverage = [
@@ -145,9 +103,6 @@ export type CrossJNestedFieldCoverage = [
   AssertNever<FieldGap<CrossJurisdictionSwapLeg, typeof HASHABLE_CROSS_J_SWAP_LEG_FIELDS>>,
   AssertNever<FieldGap<CrossJurisdictionPullLeg, typeof HASHABLE_CROSS_J_PULL_LEG_FIELDS>>,
   AssertNever<FieldGap<CrossJurisdictionCloseProof, typeof HASHABLE_CROSS_J_CLOSE_PROOF_FIELDS>>,
-  AssertNever<FieldGap<CrossJurisdictionDisputeConfig, typeof HASHABLE_CROSS_J_DISPUTE_CONFIG_FIELDS>>,
-  AssertNever<FieldGap<CrossJurisdictionRouteDomain, typeof HASHABLE_CROSS_J_ROUTE_DOMAIN_FIELDS>>,
-  AssertNever<FieldGap<CrossJurisdictionTimePolicy, typeof HASHABLE_CROSS_J_TIME_POLICY_FIELDS>>,
   AssertNever<FieldGap<CrossJurisdictionPullBinding, typeof HASHABLE_CROSS_J_PULL_BINDING_FIELDS>>,
   AssertNever<FieldGap<CrossJurisdictionRevealWitness, typeof HASHABLE_CROSS_J_REVEAL_WITNESS_FIELDS>>,
   AssertNever<FieldGap<CrossJurisdictionSwapRoute, typeof HASHABLE_CROSS_J_SWAP_ROUTE_FIELDS>>,

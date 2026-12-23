@@ -2578,7 +2578,6 @@ async function placeSwapOffer() {
             jurisdiction: sourceJurisdictionRef, account: committedSourceReplica.state.accounts.get(submitted.resolvedCounterparty)?.state ?? null,
           },
           ...(targetCommandParty ? { target: targetCommandParty, allowOpenTargetAccount: !targetAccountExists } : {}),
-          expiresInMs: 24 * 60 * 60 * 1_000,
         });
     const offerId = commandPlan.offerId;
     assertPlannedCreditLimitWithinPreview(commandPlan.mode === 'cross' ? commandPlan.targetSetupInput : commandPlan.runtimeInput, submitted.previewedCreditLimit);

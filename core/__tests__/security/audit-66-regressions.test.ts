@@ -59,7 +59,7 @@ import {
 } from '../../jurisdiction/adapter/events/history-rewind';
 import { auditWatcherCanonicalState } from '../../jurisdiction/adapter/rpc/watcher/rpc-watcher-canonical';
 import { applyCrossJurisdictionFillProgress } from '../../extensions/cross-j';
-import { crossJSourceClaimAt } from '../../extensions/cross-j/deadlines';
+import { crossJDeadlines, crossJSourceClaimAt } from '../../extensions/cross-j/deadlines';
 import { handleRequestCrossJurisdictionClearEntityTx } from '../../entity/tx/handlers/cross-j/clear';
 import {
   getTestAccountForWrite,
@@ -1905,7 +1905,7 @@ describe('Audit 66-item closing regressions', () => {
     const srcJur = makeJurisdiction('SrcChain', 31_337, 'dd', 'ee');
     const dstJur = makeJurisdiction('DstChain', 31_338, 'aa', 'bb');
     const state = makeState(sourceHub, addrHex(0x01), srcJur, sourceUser);
-    const sourceDeadline = 172_861;
+    const { source: sourceDeadline, target: targetDeadline } = crossJDeadlines({ createdAt: 1_000 });
     const timestamp = crossJSourceClaimAt(sourceDeadline) + 100_000;
     expect(timestamp).toBeLessThan(sourceDeadline * 1_000);
     state.timestamp = timestamp;
@@ -1930,8 +1930,6 @@ describe('Audit 66-item closing regressions', () => {
     } as never);
     const route = {
       orderId: 'order-rc11-disputed',
-      makerEntityId: sourceUser,
-      hubEntityId: sourceHub,
       source: {
         jurisdiction: jref(srcJur),
         entityId: sourceUser,
@@ -1946,8 +1944,6 @@ describe('Audit 66-item closing regressions', () => {
         tokenId: 1,
         amount: 1_000n,
       },
-      sourceDisputeConfig: { leftResponseSeconds: 86_400, rightResponseSeconds: 86_400 },
-      targetDisputeConfig: { leftResponseSeconds: 86_400, rightResponseSeconds: 86_400 },
       sourcePull: {
         pullId: 'pull-src-1',
         fullHash: entityHex(0x55),
@@ -1960,7 +1956,7 @@ describe('Audit 66-item closing regressions', () => {
         pullId: 'pull-dst-1',
         fullHash: entityHex(0x55),
         partialRoot: entityHex(0x66),
-        deadline: sourceDeadline + 86_400,
+        deadline: targetDeadline,
         tokenId: 1,
         maxAmount: 1_000n,
       },
@@ -1968,7 +1964,6 @@ describe('Audit 66-item closing regressions', () => {
       cumulativeFillRatio: 65_535,
       createdAt: 1_000,
       updatedAt: 1_000,
-      expiresAt: 61_000,
     };
     state.crossJurisdictionSwaps!.set('order-rc11-disputed', route as never);
 

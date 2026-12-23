@@ -1,7 +1,7 @@
 use super::*;
 use crate::LocalAccountFinancialView;
 use crate::local_financial::test_fixtures::dispute_view;
-use xln_rscore_engine::{Side as AccountSide, TokenId};
+use xln_rscore_engine::{Side as AccountSide, TokenId, cross_j_route::CROSS_J_LEG_MARGIN};
 
 fn stored(state: &mut EntityStateSlice, route: CanonicalValue) {
     collection(&mut state.cross_jurisdiction_swaps)
@@ -212,8 +212,7 @@ fn an_intent_opens_only_beside_everything_already_on_its_way() {
 fn a_disputed_account_leaves_no_open_admission_behind() {
     let hub = format!("0x{}", "f1".repeat(32));
     let user = format!("0x{}", "f2".repeat(32));
-    let mut opened = route("resting", false);
-    set(&mut opened, "bookOwnerEntityId", string(&hub)).unwrap();
+    let opened = route("resting", false);
     let resting = prepared_route(&opened, "runtime-seed", 1).unwrap();
     let mut state = EntityStateSlice::empty(&hub, 1_000);
     stored(&mut state, resting.clone());
@@ -248,8 +247,7 @@ fn a_disputed_account_leaves_no_open_admission_behind() {
 fn a_cancel_beside_a_late_opening_waits_and_one_for_a_same_chain_offer_does_not() {
     let hub = format!("0x{}", "f1".repeat(32));
     let user = format!("0x{}", "f2".repeat(32));
-    let mut opened = route("resting", false);
-    set(&mut opened, "bookOwnerEntityId", string(&hub)).unwrap();
+    let opened = route("resting", false);
     let resting = prepared_route(&opened, "runtime-seed", 1).unwrap();
     let committed =
         |is_cross_chain: bool, tx: AccountTx, output: xln_rscore_engine::AccountOutput| {
@@ -595,7 +593,7 @@ fn review_4_duplicate_register_emits_no_opening_work() {
 fn review_5_expired_prepare_cannot_become_durable() {
     let mut state = EntityStateSlice::empty(
         "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
-        61_000,
+        1_000 + 2 * CROSS_J_LEG_MARGIN * 1_000,
     );
     let result = setup::apply_prepare(
         &mut state,
@@ -621,7 +619,7 @@ fn an_order_that_no_account_accepts_is_refused_before_it_is_stored() {
     let prepare = |change: &dyn Fn(&mut CanonicalValue)| {
         let mut state = EntityStateSlice::empty(
             "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
-            61_000,
+            1_000 + 2 * CROSS_J_LEG_MARGIN * 1_000,
         );
         let mut intent = route("intent", false);
         change(&mut intent);
@@ -642,45 +640,6 @@ fn an_order_that_no_account_accepts_is_refused_before_it_is_stored() {
     };
     prepare(&|_| ()).expect("the unchanged order only expires");
     refused(&|route| set(route, "orderId", string("a/b")).unwrap());
-    refused(&|route| {
-        set(
-            route,
-            "makerEntityId",
-            string("0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1"),
-        )
-        .unwrap();
-    });
-}
-
-#[test]
-fn review_5_response_window_mismatch_does_not_become_durable() {
-    let mut state = EntityStateSlice::empty(
-        "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
-        1_000,
-    );
-    state
-        .known_accounts
-        .insert("0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2".into());
-    let result = apply_cross_jurisdiction_entity_txs(
-        &mut state,
-        &BTreeMap::from([(
-            "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2".into(),
-            source_clock_view(10, 10),
-        )]),
-        &[tx(
-            EntityTxKind::PrepareCrossJurisdictionSwap,
-            route("intent", false),
-        )],
-        None,
-        &authority(
-            "source-hub-signer",
-            1,
-            "0x1111111111111111111111111111111111111111",
-        ),
-    )
-    .unwrap();
-    assert!(result.outputs.is_empty());
-    assert!(state.cross_jurisdiction_swaps.is_none());
 }
 
 #[test]
@@ -693,7 +652,7 @@ fn review_5_expiry_between_prepare_and_wake_does_not_halt() {
     let result = build_proposer_materializations(
         &state,
         "runtime-seed",
-        61_000,
+        1_000 + 2 * CROSS_J_LEG_MARGIN * 1_000,
         "source-hub-signer",
         &authority(
             "source-hub-signer",
@@ -750,7 +709,6 @@ fn review_10_materialization_of_just_cancelled_exact_intent_is_absorbed() {
     stored(&mut state, prior.clone());
     let result = apply_materialize_swap(
         &mut state,
-        &BTreeMap::new(),
         &tx(EntityTxKind::MaterializeCrossJurisdictionSwap, next),
     )
     .unwrap();
@@ -903,50 +861,20 @@ fn review_13_runtime_seed_whitespace_is_canonical() {
 }
 
 #[test]
-fn review_5_amend_source_user_clock_failure_remains_fatal() {
-    for missing in [false, true] {
-        let mut state = EntityStateSlice::empty(
-            "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2",
-            1_000,
-        );
-        state
-            .known_accounts
-            .insert("0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1".into());
-        let views = if missing {
-            BTreeMap::new()
-        } else {
-            BTreeMap::from([(
-                "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1".into(),
-                source_clock_view(10, 10),
-            )])
-        };
-        let before = state.clone();
-        let result = apply_cross_jurisdiction_entity_txs(
-            &mut state,
-            &views,
-            &[tx(
-                EntityTxKind::PrepareCrossJurisdictionSwap,
-                route("intent", false),
-            )],
-            None,
-            &authority(
-                "source-user-signer",
-                1,
-                "0x1111111111111111111111111111111111111111",
-            ),
-        );
-        let error =
-            result.expect_err("source-user authority corruption must not become a hub status");
-        let expected = if missing {
-            "CROSS_J_PREPARED_SOURCE_ACCOUNT_MISSING"
-        } else {
-            "CROSS_J_PREPARED_SOURCE_ACCOUNT_CLOCK_MISMATCH"
-        };
-        assert!(
-            matches!(error, EntityKernelError::InvalidLocalEntityTx { detail, .. } if detail.starts_with(expected))
-        );
-        assert_eq!(state, before);
-    }
+fn a_user_without_an_account_at_the_source_hub_is_refused() {
+    let mut state = EntityStateSlice::empty(format!("0x{}", "f2".repeat(32)), 1_000);
+    let before = state.clone();
+    let command = tx(
+        EntityTxKind::PrepareCrossJurisdictionSwap,
+        route("intent", false),
+    );
+    let error = setup::apply_prepare(&mut state, &BTreeMap::new(), &command).unwrap_err();
+    assert!(
+        matches!(&error, EntityKernelError::RejectedEntityTx { detail, .. }
+            if detail == "CROSS_J_USER_AUTH_ACCOUNT_MISSING:order-1"),
+        "{error}"
+    );
+    assert_eq!(state, before);
 }
 
 #[test]

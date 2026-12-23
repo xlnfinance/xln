@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { CROSS_J_LEG_MARGIN } from '../../../extensions/cross-j/deadlines';
+import { crossJDeadlines } from '../../../extensions/cross-j/deadlines';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
 import { createEntityFrameCandidateState } from '../../../entity/state-clone';
@@ -166,11 +166,9 @@ import { QUOTE_EXPIRY_MS } from '../../../types/finance/rebalance';
 import type { AccountFrame, AccountInput, AccountReplica, AccountState, AccountTx } from '../../../types/account';
 import type { EntityReplica, EntityState } from '../../../entity/types';
 import type { RuntimeReplica } from '../../../runtime/types';
-import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 import type { EntityTx } from '../../../types/entity-tx';
 
 
-import { ethers } from 'ethers';
 import {
   accountInputFailureMessage,
   isProposedAccountFrame,
@@ -1334,10 +1332,6 @@ describe('audit fail-fast regressions', () => {
     const right = `0x${'ff'.repeat(32)}`;
     const route = withCanonicalCrossJurisdictionRouteHash({
       orderId: 'timestamp-parity-order',
-      makerEntityId: left,
-      sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-      targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-      hubEntityId: right,
       source: {
         jurisdiction: `stack:31337:${depositoryAddress}`,
         entityId: left,
@@ -1353,7 +1347,7 @@ describe('audit fail-fast regressions', () => {
         amount: 100_000_000_000_000n,
       },
       sourcePull: {
-        pullId: 'timestamp-parity-pull', deadline: 60 + 2 * CROSS_J_LEG_MARGIN,
+        pullId: 'timestamp-parity-pull', deadline: crossJDeadlines({ createdAt: 1 }).source,
         tokenId: 1,
         amount: 100n,
         signedAmount: -100n,
@@ -1361,7 +1355,7 @@ describe('audit fail-fast regressions', () => {
         partialRoot: `0x${'b2'.repeat(32)}`,
       },
       targetPull: {
-        pullId: 'timestamp-parity-target-pull', deadline: 60 + 3 * CROSS_J_LEG_MARGIN,
+        pullId: 'timestamp-parity-target-pull', deadline: crossJDeadlines({ createdAt: 1 }).target,
         tokenId: 2,
         amount: 100_000_000_000_000n,
         signedAmount: -100_000_000_000_000n,
@@ -1371,7 +1365,6 @@ describe('audit fail-fast regressions', () => {
       status: 'resting',
       createdAt: 1,
       updatedAt: 1,
-      expiresAt: 60_000,
     });
     if (!route.sourcePull || !route.targetPull) throw new Error('TIMESTAMP_PARITY_PULLS_MISSING');
     route.sourcePull.pullId = deriveCrossJurisdictionPullId(route, 'source');
@@ -1380,7 +1373,7 @@ describe('audit fail-fast regressions', () => {
       type: 'cross_pull_lock',
       data: {
         pullId: route.sourcePull.pullId,
-        deadline: 60 + 2 * CROSS_J_LEG_MARGIN,
+        deadline: crossJDeadlines({ createdAt: 1 }).source,
         tokenId: 1,
         amount: -100n,
         fullHash: `0x${'a1'.repeat(32)}`,

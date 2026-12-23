@@ -245,10 +245,6 @@ const makeCrossLifecycleOffer = (
   const targetJurisdiction = side === 1 ? TRON_STACK : TESTNET_STACK;
   const route = {
     orderId: offerId,
-    bookOwnerEntityId: HUB_ENTITY,
-    venueId: CROSS_USDC_USDC_PAIR,
-    makerEntityId,
-    hubEntityId: HUB_ENTITY,
     source: {
       jurisdiction: sourceJurisdiction,
       entityId: makerEntityId,
@@ -279,7 +275,6 @@ const makeCrossLifecycleOffer = (
     wantTokenId: 1,
     wantAmount: lots * SWAP_LOT_SCALE,
     timeInForce,
-    priceTicks: ORDERBOOK_PRICE_SCALE,
     crossJurisdiction: route,
   };
 };
@@ -1319,10 +1314,6 @@ describe('orderbook matching execution mapping', () => {
 
     const route = {
       orderId: 'taker-cross',
-      bookOwnerEntityId: HUB_ENTITY,
-      venueId: pairId,
-      makerEntityId: TAKER_ENTITY,
-      hubEntityId: HUB_ENTITY,
       source: {
         jurisdiction: TESTNET_STACK,
         entityId: TAKER_ENTITY,
@@ -1421,10 +1412,6 @@ describe('orderbook matching execution mapping', () => {
 
     const route = {
       orderId: 'maker-cross-partial',
-      bookOwnerEntityId: HUB_ENTITY,
-      venueId: pairId,
-      makerEntityId: MAKER_ENTITY,
-      hubEntityId: HUB_ENTITY,
       source: {
         jurisdiction: TESTNET_STACK,
         entityId: MAKER_ENTITY,
@@ -1515,10 +1502,6 @@ describe('orderbook matching execution mapping', () => {
 
     const staleRoute = {
       orderId: 'old-cross',
-      bookOwnerEntityId: HUB_ENTITY,
-      venueId: pairId,
-      makerEntityId: MAKER_ENTITY,
-      hubEntityId: HUB_ENTITY,
       source: {
         jurisdiction: TESTNET_STACK,
         entityId: MAKER_ENTITY,
@@ -1536,13 +1519,10 @@ describe('orderbook matching execution mapping', () => {
       status: 'clearing',
       createdAt: 1,
       updatedAt: 2,
-      sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-      targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
     };
     const takerRoute = {
       ...staleRoute,
       orderId: 'new-taker',
-      makerEntityId: TAKER_ENTITY,
       source: {
         jurisdiction: TRON_STACK,
         entityId: TAKER_ENTITY,
@@ -1648,10 +1628,6 @@ describe('orderbook matching execution mapping', () => {
 
     const staleRoute = {
       orderId: 'old-cross',
-      bookOwnerEntityId: HUB_ENTITY,
-      venueId: pairId,
-      makerEntityId: MAKER_ENTITY,
-      hubEntityId: HUB_ENTITY,
       source: {
         jurisdiction: TESTNET_STACK,
         entityId: MAKER_ENTITY,
@@ -1669,8 +1645,6 @@ describe('orderbook matching execution mapping', () => {
       status: 'resting',
       createdAt: 1,
       updatedAt: 2,
-      sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-      targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
     };
     const makerOffer = {
       offerId: 'old-cross',
@@ -1690,7 +1664,6 @@ describe('orderbook matching execution mapping', () => {
     const takerRoute = {
       ...staleRoute,
       orderId: 'new-taker',
-      makerEntityId: TAKER_ENTITY,
       source: {
         jurisdiction: TRON_STACK,
         entityId: TAKER_ENTITY,

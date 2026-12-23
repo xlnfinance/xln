@@ -19,7 +19,7 @@ import {
   markCrossJurisdictionBookAdmissionResolving,
   type CrossJurisdictionFillInstruction,
 } from '../../../../../extensions/cross-j/orderbook';
-import { crossJurisdictionBookOwnerRef } from '../../../../../books/swap/cross-j/orderbook';
+import { crossJurisdictionBookOwnerRef } from '../../../../../extensions/cross-j/market';
 import { buildCrossJurisdictionBookRemovalOutput } from '../../../j-events-htlc/cross-j-outputs';
 import { liveSourceOrderRoute } from '../../../j-events-htlc/cross-jurisdiction-helpers';
 import {

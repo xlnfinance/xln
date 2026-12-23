@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { CROSS_J_LEG_MARGIN } from '../../../extensions/cross-j/deadlines';
+import { crossJDeadlines } from '../../../extensions/cross-j/deadlines';
 
 import { computeAccountStateRoot } from '../../../account/commitment/state-root';
 import { handlePullLock } from '../../../account/tx/handlers/settlement/pull';
@@ -36,8 +36,6 @@ const targetHub = entityId('a3');
 const targetUser = entityId('a4');
 const sourceSigner = addr('b1');
 const targetSigner = addr('b2');
-const TEST_DISPUTE_CONFIG = { leftResponseSeconds: 10, rightResponseSeconds: 10 } as const;
-
 const buildRoute = (
   orderId: string,
   routeHash: string,
@@ -46,14 +44,8 @@ const buildRoute = (
 ): CrossJurisdictionSwapRoute => ({
   orderId,
   routeHash,
-  makerEntityId: sourceUser,
-  hubEntityId: sourceHub,
   sourceSignerId: sourceSigner,
   targetSignerId: targetSigner,
-  // Response clocks are signed route economics. Fixtures must state them
-  // explicitly so tests cannot normalize a route production would reject.
-  sourceDisputeConfig: TEST_DISPUTE_CONFIG,
-  targetDisputeConfig: TEST_DISPUTE_CONFIG,
   source: {
     jurisdiction: 'stack:1:source',
     entityId: sourceUser,
@@ -70,7 +62,7 @@ const buildRoute = (
   },
   sourcePull: {
     pullId: `${orderId}-source`,
-    deadline: 20 + 2 * CROSS_J_LEG_MARGIN,
+    deadline: crossJDeadlines({ createdAt: 1 }).source,
     tokenId: 1,
     amount: 10n,
     signedAmount: -10n,
@@ -79,7 +71,7 @@ const buildRoute = (
   },
   targetPull: {
     pullId: `${orderId}-target`,
-    deadline: 20 + 3 * CROSS_J_LEG_MARGIN,
+    deadline: crossJDeadlines({ createdAt: 1 }).target,
     tokenId: 2,
     amount: 20n,
     signedAmount: -20n,
@@ -89,7 +81,6 @@ const buildRoute = (
   status: 'intent',
   createdAt: 1,
   updatedAt: 1,
-  expiresAt: 20_000,
 });
 
 const pullLockTx = (
@@ -343,7 +334,7 @@ describe('cross-j pull hash material durability', () => {
       },
       sourcePull: {
         pullId: 'order-b-source',
-        deadline: 20 + 2 * CROSS_J_LEG_MARGIN,
+        deadline: crossJDeadlines({ createdAt: 1 }).source,
         tokenId: 1,
         amount: 10n,
         signedAmount: -10n,
@@ -352,7 +343,7 @@ describe('cross-j pull hash material durability', () => {
       },
       targetPull: {
         pullId: 'order-b-target',
-        deadline: 20 + 3 * CROSS_J_LEG_MARGIN,
+        deadline: crossJDeadlines({ createdAt: 1 }).target,
         tokenId: 2,
         amount: 20_000_000_000_000n,
         signedAmount: -20_000_000_000_000n,
@@ -385,7 +376,7 @@ describe('cross-j pull hash material durability', () => {
       routeHash: undefined,
       sourcePull: {
         pullId: 'order-c-source',
-        deadline: 20 + 2 * CROSS_J_LEG_MARGIN,
+        deadline: crossJDeadlines({ createdAt: 1 }).source,
         tokenId: 1,
         amount: 10n,
         signedAmount: -10n,

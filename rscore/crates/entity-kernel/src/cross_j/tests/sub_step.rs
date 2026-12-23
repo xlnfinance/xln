@@ -101,10 +101,6 @@ fn reciprocal(ask: &CanonicalValue, id: &str, divisor: u64) -> CanonicalValue {
     }
     for (name, value) in [
         ("orderId", string(id)),
-        (
-            "makerEntityId",
-            string("0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4"),
-        ),
         ("source", source),
         ("target", target),
         ("sourceSignerId", string("target-user-signer")),
@@ -467,11 +463,7 @@ fn a_self_trade_after_a_fill_closes_the_cross_taker_remainder() {
     let mut own_ask = maker.clone();
     let mut source = field(&own_ask, "source").unwrap().clone();
     set(&mut source, "entityId", string(taker_entity)).unwrap();
-    for (name, value) in [
-        ("orderId", string("own-ask")),
-        ("makerEntityId", string(taker_entity)),
-        ("source", source),
-    ] {
+    for (name, value) in [("orderId", string("own-ask")), ("source", source)] {
         set(&mut own_ask, name, value).unwrap();
     }
     let routes = [maker, own_ask, reciprocal(&double, "taker", 1)];

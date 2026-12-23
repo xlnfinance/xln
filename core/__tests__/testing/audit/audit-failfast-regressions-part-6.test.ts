@@ -317,17 +317,10 @@ describe('audit fail-fast regressions', () => {
     const route = buildPreparedCrossJurisdictionRoute(
       {
         orderId,
-        sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-        targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-        makerEntityId: sourceUser,
-        hubEntityId: targetHub,
-        bookOwnerEntityId: targetHub,
-        venueId: 'cross:base:2/tron:1',
         sourceSignerId: 'source-user-signer',
         sourceHubSignerId: 'source-hub-signer',
         targetHubSignerId: 'target-hub-signer',
         targetSignerId: 'target-user-signer',
-        bookHubSignerId: 'target-hub-signer',
         source: {
           jurisdiction: 'base',
           entityId: sourceUser,
@@ -345,7 +338,6 @@ describe('audit fail-fast regressions', () => {
         status: 'resting',
         createdAt: env.state.timestamp,
         updatedAt: env.state.timestamp,
-        expiresAt: env.state.timestamp + 60_000,
       },
       { runtimeSeed: 'cross-fill-ack-admission-regression', now: env.state.timestamp },
     );
@@ -457,16 +449,10 @@ describe('audit fail-fast regressions', () => {
     const route = buildPreparedCrossJurisdictionRoute(
       {
         orderId: offerId,
-        sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-        targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-        makerEntityId: sourceUser,
-        hubEntityId: targetHub,
-        bookOwnerEntityId: targetHub,
         sourceSignerId: 'source-user-signer',
         sourceHubSignerId: 'source-hub-signer',
         targetHubSignerId: 'committed-book-owner-signer',
         targetSignerId: 'target-user-signer',
-        bookHubSignerId: 'committed-book-owner-signer',
         source: {
           jurisdiction: 'stack:31338:0x2222222222222222222222222222222222222222',
           entityId: sourceUser,
@@ -484,7 +470,6 @@ describe('audit fail-fast regressions', () => {
         status: 'resting',
         createdAt: env.state.timestamp,
         updatedAt: env.state.timestamp,
-        expiresAt: env.state.timestamp + 60_000,
       },
       { runtimeSeed: 'dispute-start-cross-j-remote-book', now: env.state.timestamp },
     );
@@ -755,12 +740,7 @@ describe('audit fail-fast regressions', () => {
     attachSigningReplica(env, hubId, hubSigner.signerId);
     const route = buildPreparedCrossJurisdictionRoute(
       {
-      expiresAt: (env.state.timestamp) + 60_000,
         orderId: 'cross-close-evidence',
-        sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-        targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-        makerEntityId: userId,
-        hubEntityId: hubId,
         source: {
           jurisdiction: `stack:1:0x${'b1'.repeat(20)}`,
           entityId: userId,

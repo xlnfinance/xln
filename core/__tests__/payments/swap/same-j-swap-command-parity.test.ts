@@ -58,7 +58,6 @@ describe('same-j swap command helper', () => {
         jurisdiction,
         account: account.state,
       },
-      expiresInMs: 24 * 60 * 60 * 1_000,
     };
     let receivedInput: SwapCommandPlanInput | null = null;
     const actual = planSameJSwapCommand({

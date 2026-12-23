@@ -19,10 +19,8 @@ import {
   HASHABLE_CROSS_J_CLOSE_PROOF_FIELDS,
   HASHABLE_CROSS_J_PULL_BINDING_FIELDS,
   HASHABLE_CROSS_J_PULL_LEG_FIELDS,
-  HASHABLE_CROSS_J_ROUTE_DOMAIN_FIELDS,
   HASHABLE_CROSS_J_SWAP_LEG_FIELDS,
   HASHABLE_CROSS_J_SWAP_ROUTE_FIELDS,
-  HASHABLE_CROSS_J_TIME_POLICY_FIELDS,
   type CrossJNestedFieldCoverage,
 } from './cross-j-nested';
 import {
@@ -75,8 +73,6 @@ export const NESTED_HASH_COVERAGE: NestedHashCoverageHeld<
   { typeName: 'CrossJurisdictionSwapLeg', sourceFile: 'core/types/cross-jurisdiction.ts', fields: HASHABLE_CROSS_J_SWAP_LEG_FIELDS, shape: 'interface' },
   { typeName: 'CrossJurisdictionPullLeg', sourceFile: 'core/types/cross-jurisdiction.ts', fields: HASHABLE_CROSS_J_PULL_LEG_FIELDS, shape: 'interface' },
   { typeName: 'CrossJurisdictionCloseProof', sourceFile: 'core/types/cross-jurisdiction.ts', fields: HASHABLE_CROSS_J_CLOSE_PROOF_FIELDS, shape: 'interface' },
-  { typeName: 'CrossJurisdictionRouteDomain', sourceFile: 'core/types/cross-jurisdiction.ts', fields: HASHABLE_CROSS_J_ROUTE_DOMAIN_FIELDS, shape: 'interface' },
-  { typeName: 'CrossJurisdictionTimePolicy', sourceFile: 'core/types/cross-jurisdiction.ts', fields: HASHABLE_CROSS_J_TIME_POLICY_FIELDS, shape: 'interface' },
   { typeName: 'CrossJurisdictionPullBinding', sourceFile: 'core/types/cross-jurisdiction.ts', fields: HASHABLE_CROSS_J_PULL_BINDING_FIELDS, shape: 'interface' },
   { typeName: 'CrossJurisdictionSwapRoute', sourceFile: 'core/types/cross-jurisdiction.ts', fields: HASHABLE_CROSS_J_SWAP_ROUTE_FIELDS, shape: 'interface' },
   { typeName: 'RuntimeProofBody', sourceFile: 'core/protocol/dispute/proof-body.ts', fields: HASHABLE_RUNTIME_PROOF_BODY_FIELDS, shape: 'interface' },

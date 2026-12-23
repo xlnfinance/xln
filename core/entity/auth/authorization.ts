@@ -6,6 +6,7 @@ import type { ConsensusConfig, EntityState, ProposalAction } from '../types';
 import type { CrossJurisdictionSwapRoute } from '../../types/cross-jurisdiction';
 import type { EntityTx } from '../../types/entity-tx';
 import { isCrossJurisdictionTerminalStatus } from '../../extensions/cross-j';
+import { crossJurisdictionBookOwnerRef } from '../../extensions/cross-j/market';
 import { EntityCommandRejectionError, MalformedEntityFrameInputError } from '../tx/processing/invariant-errors';
 
 import { assertNoConsensusVisibleHtlcPaymentSecrets } from '../../protocol/htlc/consensus-secret-guard';
@@ -286,8 +287,15 @@ class RuntimeOutputAuthorityError extends Error {
   }
 }
 
-const routeBookOwner = (route: CrossJurisdictionSwapRoute): string =>
-  normalizeEntityRef(route.bookOwnerEntityId || route.source.counterpartyEntityId || route.hubEntityId);
+/** Another Entity wrote this route: one that no book can hold costs its command, never the Runtime. */
+const assertSuppliedRouteHasBook = (route: CrossJurisdictionSwapRoute): void => {
+  try {
+    crossJurisdictionBookOwnerRef(route);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new RuntimeOutputAuthorityError(`RUNTIME_OUTPUT_ROUTE_INVALID:${route.orderId}:${detail}`);
+  }
+};
 
 const requireSemanticRoute = (
   state: EntityState,
@@ -309,6 +317,7 @@ const requireSemanticRoute = (
       );
     }
   }
+  if (!stored) assertSuppliedRouteHasBook(route);
   return route;
 };
 
@@ -367,7 +376,7 @@ const assertRuntimeBookOutputAuthority = (
     case 'admitCrossJurisdictionBookOrder': {
       const { route } = tx.data;
       assertSemanticSource(tx.type, source, [route.source.counterpartyEntityId]);
-      assertSemanticTarget(tx.type, target, routeBookOwner(route));
+      assertSemanticTarget(tx.type, target, crossJurisdictionBookOwnerRef(route));
       return true;
     }
     case 'crossJurisdictionFillNotice': {
@@ -376,7 +385,7 @@ const assertRuntimeBookOutputAuthority = (
       if (target !== sourceHub) {
         throw new RuntimeOutputAuthorityError(`RUNTIME_OUTPUT_CROSS_J_PROGRESS_TARGET_INVALID:${target}`);
       }
-      assertSemanticSource(tx.type, source, [routeBookOwner(route)]);
+      assertSemanticSource(tx.type, source, [crossJurisdictionBookOwnerRef(route)]);
       return true;
     }
     default:
@@ -411,7 +420,7 @@ const assertRuntimeBookLifecycleAuthority = (
         );
       }
       assertSemanticSource(tx.type, source, [route.source.counterpartyEntityId]);
-      assertSemanticTarget(tx.type, target, routeBookOwner(route));
+      assertSemanticTarget(tx.type, target, crossJurisdictionBookOwnerRef(route));
       return true;
     }
     case 'crossJurisdictionBookOrderRemoved': {
@@ -426,7 +435,7 @@ const assertRuntimeBookLifecycleAuthority = (
           `RUNTIME_OUTPUT_BOOK_REMOVAL_ACCOUNT_MISMATCH:${tx.data.sourceAccountId}:${route.source.entityId}`,
         );
       }
-      assertSemanticSource(tx.type, source, [routeBookOwner(route)]);
+      assertSemanticSource(tx.type, source, [crossJurisdictionBookOwnerRef(route)]);
       assertSemanticTarget(tx.type, target, route.source.counterpartyEntityId);
       return true;
     }
@@ -435,7 +444,7 @@ const assertRuntimeBookLifecycleAuthority = (
       assertSemanticSource(tx.type, source, [
         route.source.counterpartyEntityId,
         route.target.entityId,
-        routeBookOwner(route),
+        crossJurisdictionBookOwnerRef(route),
       ]);
       assertSemanticTarget(tx.type, target, route.source.counterpartyEntityId);
       return true;

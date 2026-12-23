@@ -860,8 +860,9 @@ mod tests {
         .expect("replica")
     }
 
-    const EXPIRY_MS: u64 = 120_000;
-    const SOURCE_DEADLINE: u64 = EXPIRY_MS / 1_000 + 2 * crate::cross_j_route::CROSS_J_LEG_MARGIN;
+    const CREATED_AT_MS: u64 = 120_000;
+    const SOURCE_DEADLINE: u64 =
+        CREATED_AT_MS / 1_000 + 3 * crate::cross_j_route::CROSS_J_LEG_MARGIN;
     const TARGET_DEADLINE: u64 = SOURCE_DEADLINE + crate::cross_j_route::CROSS_J_LEG_MARGIN;
     /// The smallest order size of the 18-decimal token that the target leg trades.
     const TARGET_LOT: i64 = 1_000_000_000_000;
@@ -923,25 +924,15 @@ mod tests {
             ("fullHash", text(full_hash.clone())),
             ("partialRoot", text(partial_root.clone())),
         ]);
-        let dispute = || {
-            object(vec![
-                ("leftResponseSeconds", number(10).expect("number")),
-                ("rightResponseSeconds", number(10).expect("number")),
-            ])
-        };
         // The Account layer admits only the canonical route (TS parity).
         let mut route = crate::cross_j_route::canonical_route(&object(vec![
             ("orderId", text("order-1")),
-            ("makerEntityId", text(source_payer.as_hex())),
-            ("expiresAt", number(EXPIRY_MS).expect("expiry")),
             ("source", source),
             ("target", target),
             ("sourcePull", source_pull),
             ("targetPull", target_pull),
-            ("sourceDisputeConfig", dispute()),
-            ("targetDisputeConfig", dispute()),
             ("status", text("resting")),
-            ("createdAt", number(1).expect("number")),
+            ("createdAt", number(CREATED_AT_MS).expect("number")),
             ("updatedAt", number(1).expect("number")),
         ]))
         .expect("canonical route");

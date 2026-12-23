@@ -132,9 +132,8 @@ import { crossJDeadlines } from '../../../../extensions/cross-j/deadlines';
 export const tokenBoundary: TokenId = asTokenId(65535);
 export const secondsBoundary: UnixS = unixMsToUnixSFloor(toUnixMs(1999));
 export const millisecondsBoundary: UnixMs = unixSToUnixMs(toUnixS(1));
-export const sourcePullDeadline: UnixS = crossJDeadlines(toUnixMs(1999)).source;
+export const sourcePullDeadline: UnixS = crossJDeadlines({ createdAt: 1999 }).source;
 
 import { compareEntityIds } from '../../../../protocol/identity/entity-id';
 type ComparatorTakesEntityIds = Expect<Equal<Parameters<typeof compareEntityIds>, [EntityId, EntityId]>>;
-type DeadlineTakesUnixMs = Expect<Equal<Parameters<typeof crossJDeadlines>[0], UnixMs>>;
-export const actualApiUnitContracts: [ComparatorTakesEntityIds, DeadlineTakesUnixMs] = [true, true];
+export const actualApiUnitContracts: [ComparatorTakesEntityIds] = [true];

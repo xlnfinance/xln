@@ -4,7 +4,6 @@ import { resolve } from 'node:path';
 
 import { CROSS_J_LEG_MARGIN, crossJDeadlines, crossJSourceClaimAt } from '../../core/extensions/cross-j/deadlines';
 import { HASHLADDER_MAX_FILL_RATIO } from '../../core/protocol/htlc/hash-ladder';
-import { toUnixMs } from '../../core/protocol/units';
 
 // Lean itself runs in check.sh. These tests keep the proof and the code about the same protocol.
 const read = (path: string): string => readFileSync(resolve(import.meta.dir, '../..', path), 'utf8');
@@ -21,11 +20,11 @@ const CITING_FILES = [
 ];
 
 test('the proof is about the deadlines and the ratio the engine uses', () => {
-  const terms = proof.match(/sourceDeadline := expiry \+ 2 \* (\d+), gap := (\d+), lead := (\d+), M := (\d+) }/);
+  const terms = proof.match(/sourceDeadline := createdAt \+ 3 \* (\d+), gap := (\d+), lead := (\d+), M := (\d+) }/);
   expect(terms?.slice(1).map(Number)).toEqual(Array(4).fill(CROSS_J_LEG_MARGIN));
-  const { source, target } = crossJDeadlines(toUnixMs(1_000_000));
+  const { source, target } = crossJDeadlines({ createdAt: 1_000_000 });
   expect([source, target - source, source - crossJSourceClaimAt(source) / 1_000])
-    .toEqual([1_000 + 2 * CROSS_J_LEG_MARGIN, CROSS_J_LEG_MARGIN, CROSS_J_LEG_MARGIN]);
+    .toEqual([1_000 + 3 * CROSS_J_LEG_MARGIN, CROSS_J_LEG_MARGIN, CROSS_J_LEG_MARGIN]);
   expect(proof).toContain(`def R : Nat := ${HASHLADDER_MAX_FILL_RATIO}\n`);
 });
 

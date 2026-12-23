@@ -32,12 +32,8 @@ const sourceHubState = () => {
   state.timestamp = 1_000;
   const route: CrossJurisdictionSwapRoute = {
     orderId: ORDER,
-    makerEntityId: user,
-    hubEntityId: hub,
     source: { jurisdiction: 'eth', entityId: user, counterpartyEntityId: hub, tokenId: 1, amount: 100n },
-    sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
     target: { jurisdiction: 'base', entityId: entity('5d'), counterpartyEntityId: entity('5e'), tokenId: 1, amount: 90n },
-    targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
     sourcePull: {
       pullId: 'source-pull',
       deadline: DEADLINE,

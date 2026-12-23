@@ -13,7 +13,7 @@ use ethabi::ethereum_types::U256;
 use num_bigint::{BigInt, BigUint, Sign};
 use sha3::{Digest as _, Keccak256};
 use xln_rscore_protocol::hex_util::encode_hex_lower as hex;
-use xln_rscore_protocol::{CanonicalNumber, CanonicalValue, UnixMs, UnixS, trim_ecmascript};
+use xln_rscore_protocol::{CanonicalValue, UnixMs, UnixS, trim_ecmascript};
 
 /// The worst case for putting evidence on a chain. Every window in which somebody has to do it is
 /// this long. TS `RESPONSE_SECONDS`.
@@ -31,22 +31,40 @@ pub const fn source_claim_at_ms(source_deadline: u64) -> u64 {
         .saturating_mul(1_000)
 }
 
+/// The deadlines of the Source and the Target Pull. TS `crossJDeadlines`.
+///
+/// They are not order terms: an order has none. The one way to remove an order: the user asks the Hub, the Hub commands
+/// the orderbook and closes both Pulls, and if the Hub does not answer, the user starts a dispute. Why an expiry
+/// protects nobody is written in core/extensions/cross-j/deadlines.ts. The chain needs a deadline for every Pull.
+///
+/// The last day on the source chain is for the Hub's reveal, and one more day on the target chain is for the user to
+/// carry it there. A shorter last day costs the user the whole amount (`short_gap_loses` in proofs/lean/CrossJ.lean).
 pub fn absolute_deadlines(route: &CanonicalValue) -> Result<(UnixS, UnixS), String> {
-    let expiry = unsigned(route, "expiresAt")
-        .filter(|value| (1000..=9_007_199_254_740_991).contains(value))
-        .ok_or_else(|| "CROSS_J_DEADLINE_MISSING".to_string())?;
-    // After trading closes: a day for the paired close, a day to reveal on the source, a day to
-    // carry the reveal to the target. A shorter last day costs the user the whole amount
-    // (`short_gap_loses` in proofs/lean/CrossJ.lean).
-    let source = UnixMs::new(expiry)
-        .map_err(|_| "CROSS_J_DEADLINE_MISSING")?
+    let invalid = |_| "CROSS_J_CREATED_AT_INVALID".to_string();
+    let created_at = unsigned(route, "createdAt")
+        .filter(|created_at| *created_at > 0)
+        .filter(|created_at| {
+            created_at
+                .checked_add(4 * CROSS_J_LEG_MARGIN * 1_000)
+                .is_some_and(|end| end <= xln_rscore_protocol::JS_MAX_SAFE_INTEGER)
+        })
+        .ok_or_else(|| "CROSS_J_CREATED_AT_INVALID".to_string())?;
+    let source = UnixMs::new(created_at)
+        .map_err(invalid)?
         .floor_seconds()
-        .checked_add_seconds(2 * CROSS_J_LEG_MARGIN)
-        .map_err(|_| "CROSS_J_DEADLINE_MISSING")?;
+        .checked_add_seconds(3 * CROSS_J_LEG_MARGIN)
+        .map_err(invalid)?;
     let target = source
         .checked_add_seconds(CROSS_J_LEG_MARGIN)
-        .map_err(|_| "CROSS_J_DEADLINE_MISSING")?;
+        .map_err(invalid)?;
     Ok((source, target))
+}
+
+/// From the source claim on, the Hub may already be revealing its ratio on chain, so the order can neither open nor
+/// fill any more. This limit belongs to the Pull. It closes nothing. TS `isCrossJSourceClaimDue`.
+pub fn is_source_claim_due(route: &CanonicalValue, now_ms: u64) -> Result<bool, String> {
+    let (source, _) = absolute_deadlines(route)?;
+    Ok(now_ms >= source_claim_at_ms(source.get()))
 }
 
 fn validate_deadlines(route: &CanonicalValue) -> Result<(), String> {
@@ -134,12 +152,6 @@ fn string(value: impl Into<String>) -> CanonicalValue {
     CanonicalValue::String(value.into())
 }
 
-fn number(value: u64, name: &'static str) -> Result<CanonicalValue, String> {
-    Ok(CanonicalValue::Number(
-        CanonicalNumber::try_from_u64(value).map_err(|_| format!("{name}:UNSAFE"))?,
-    ))
-}
-
 fn normalized(value: &str) -> String {
     trim_ecmascript(value).to_ascii_lowercase()
 }
@@ -213,20 +225,6 @@ pub fn parse_stack(value: &str) -> Result<(u64, String), String> {
     Ok((chain, address))
 }
 
-fn optional_address(value: Option<&CanonicalValue>) -> Result<Option<String>, String> {
-    let Some(value) = value else { return Ok(None) };
-    if let CanonicalValue::String(value) = value {
-        let address = normalized(value);
-        if address.len() == 42
-            && address.starts_with("0x")
-            && address[2..].bytes().all(|byte| byte.is_ascii_hexdigit())
-        {
-            return Ok(Some(address));
-        }
-    }
-    Err("CROSS_J_DOMAIN_ADDRESS_INVALID".into())
-}
-
 pub fn canonical_source_is_base(route: &CanonicalValue) -> Result<bool, String> {
     let source = field(route, "source").ok_or_else(|| "SOURCE_MISSING".to_string())?;
     let target = field(route, "target").ok_or_else(|| "TARGET_MISSING".to_string())?;
@@ -251,10 +249,6 @@ pub fn order_terms_error(route: &CanonicalValue) -> Result<Option<String>, Strin
     }
     let leg = |name: &str| field(route, name).ok_or_else(|| "LEG_MISSING".to_string());
     let (source, target) = (leg("source")?, leg("target")?);
-    let maker = text(route, "makerEntityId").map(normalized);
-    if maker.is_none() || maker != text(source, "entityId").map(normalized) {
-        return Ok(Some("Cross-j swap maker must be the source user".into()));
-    }
     let source_is_base = canonical_source_is_base(route)?;
     let (base, quote) = if source_is_base {
         (source, target)
@@ -342,20 +336,6 @@ pub fn canonical_book_and_venue(route: &CanonicalValue) -> Result<(String, Strin
     Ok((book_owner, format!("cross:{base}/{quote}")))
 }
 
-pub fn canonical_dispute_config(
-    route: &CanonicalValue,
-    field_name: &'static str,
-) -> Result<(u32, u32), String> {
-    let config = field(route, field_name).ok_or_else(|| format!("{field_name}:MISSING"))?;
-    let left = required_u32(config, "leftResponseSeconds")?;
-    let right = required_u32(config, "rightResponseSeconds")?;
-    let total = u64::from(left) + u64::from(right);
-    if total > 365 * 24 * 60 * 60 {
-        return Err(format!("ACCOUNT_DISPUTE_RESPONSE_TOTAL_EXCEEDED:{total}"));
-    }
-    Ok((left, right))
-}
-
 /// Same route-derived IDs, ladder, token, amount and payer direction on both
 /// legs prevent a malicious counterparty from flipping the payer sign or
 /// inflating a pull while matching `routeHash` (ladder derives from routeHash).
@@ -426,199 +406,56 @@ pub fn canonical_pull_hash(value: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+/// What the order is: the terms its user signs. TS `deriveCrossJurisdictionRouteHash`.
 pub fn route_hash(route: &CanonicalValue) -> Result<String, String> {
-    let source = field(route, "source").ok_or_else(|| "SOURCE_MISSING".to_string())?;
-    let target = field(route, "target").ok_or_else(|| "TARGET_MISSING".to_string())?;
-    let domain = field(route, "domain").ok_or_else(|| "DOMAIN_MISSING".to_string())?;
-    let time = field(route, "timePolicy").ok_or_else(|| "TIME_POLICY_MISSING".to_string())?;
-    let source_dispute = canonical_dispute_config(route, "sourceDisputeConfig")?;
-    let target_dispute = canonical_dispute_config(route, "targetDisputeConfig")?;
-    let source_amount = required_bigint(source, "amount")?;
-    let target_amount = required_bigint(target, "amount")?;
-    let source_token = required_u32(source, "tokenId")?;
-    let target_token = required_u32(target, "tokenId")?;
-    let price_ticks = bigint(route, "priceTicks").unwrap_or_default();
-    let expires_at = unsigned(route, "expiresAt").unwrap_or(0);
-    let runtime_expires = unsigned(time, "runtimeExpiresAtMs")
-        .ok_or_else(|| "RUNTIME_EXPIRES_MISSING".to_string())?;
     let s = |value: Option<&str>| Token::String(value.map(normalized).unwrap_or_default());
-    let raw = |value: Option<&str>| Token::String(value.unwrap_or_default().to_string());
-    let tokens = vec![
-        raw(text(route, "orderId")),
-        entity_id(text(route, "bookOwnerEntityId"))?,
-        raw(text(route, "venueId")),
-        entity_id(text(route, "makerEntityId"))?,
-        entity_id(text(route, "hubEntityId"))?,
+    let mut tokens = vec![
+        Token::String(text(route, "orderId").unwrap_or_default().to_string()),
         s(text(route, "sourceSignerId")),
         s(text(route, "sourceHubSignerId")),
         s(text(route, "targetHubSignerId")),
         s(text(route, "targetSignerId")),
-        s(text(route, "bookHubSignerId")),
-        s(text(source, "jurisdiction")),
-        entity_id(text(source, "entityId"))?,
-        entity_id(text(source, "counterpartyEntityId"))?,
-        Token::Uint(U256::from(source_token)),
-        Token::Uint(positive_u256(&source_amount, "SOURCE_AMOUNT")?),
-        s(text(target, "jurisdiction")),
-        entity_id(text(target, "entityId"))?,
-        entity_id(text(target, "counterpartyEntityId"))?,
-        Token::Uint(U256::from(target_token)),
-        Token::Uint(positive_u256(&target_amount, "TARGET_AMOUNT")?),
-        Token::Bool(field(route, "priceTicks").is_some()),
-        Token::Int(signed_u256(&price_ticks, "PRICE_TICKS")?),
-        Token::Uint(U256::from(expires_at)),
-        raw(text(domain, "protocol")),
-        raw(text(domain, "hashSchema")),
-        raw(text(domain, "sourceStackId")),
-        raw(text(domain, "targetStackId")),
-        raw(text(domain, "sourceEntityRegistryAddress")),
-        raw(text(domain, "targetEntityRegistryAddress")),
-        raw(text(domain, "sourceClauseEvaluatorAddress")),
-        raw(text(domain, "targetClauseEvaluatorAddress")),
-        raw(text(domain, "sourceAssetRef")),
-        raw(text(domain, "targetAssetRef")),
-        raw(text(time, "runtimeClock")),
-        raw(text(time, "settlementClock")),
-        raw(text(time, "deadlineConversion")),
-        Token::Uint(U256::from(runtime_expires)),
-        raw(text(time, "finalityPolicy")),
-        Token::Uint(U256::from(source_dispute.0)),
-        Token::Uint(U256::from(source_dispute.1)),
-        Token::Uint(U256::from(target_dispute.0)),
-        Token::Uint(U256::from(target_dispute.1)),
     ];
-    let encoded = ethabi::encode(&tokens);
-    Ok(format!("0x{}", hex(&Keccak256::digest(encoded))))
+    for name in ["source", "target"] {
+        let leg = field(route, name).ok_or_else(|| format!("{name}:MISSING"))?;
+        tokens.extend([
+            s(text(leg, "jurisdiction")),
+            entity_id(text(leg, "entityId"))?,
+            entity_id(text(leg, "counterpartyEntityId"))?,
+            Token::Uint(U256::from(required_u32(leg, "tokenId")?)),
+            Token::Uint(positive_u256(&required_bigint(leg, "amount")?, "AMOUNT")?),
+        ]);
+    }
+    let created_at =
+        unsigned(route, "createdAt").ok_or_else(|| "CROSS_J_CREATED_AT_INVALID".to_string())?;
+    tokens.push(Token::Uint(U256::from(created_at)));
+    Ok(format!(
+        "0x{}",
+        hex(&Keccak256::digest(ethabi::encode(&tokens)))
+    ))
 }
 
 pub fn canonical_route(route: &CanonicalValue) -> Result<CanonicalValue, String> {
     if object(route).is_none() {
         return Err("ROUTE_OBJECT".to_string());
     }
-    let mut canonical = route.clone();
-    let (default_book_owner, default_venue) = canonical_book_and_venue(&canonical)?;
-    let book_owner = text(&canonical, "bookOwnerEntityId")
-        .filter(|value| !value.is_empty())
-        .map_or(default_book_owner, str::to_string);
-    let venue = text(&canonical, "venueId")
-        .filter(|value| !value.is_empty())
-        .map(str::to_string)
-        .unwrap_or(default_venue);
-    let hub = text(&canonical, "hubEntityId")
-        .filter(|value| !value.is_empty())
-        .map_or_else(|| book_owner.clone(), str::to_string);
-    set(&mut canonical, "bookOwnerEntityId", string(book_owner))?;
-    set(&mut canonical, "venueId", string(venue))?;
-    set(&mut canonical, "hubEntityId", string(hub))?;
-
-    let source = field(&canonical, "source").ok_or_else(|| "SOURCE_MISSING".to_string())?;
-    let target = field(&canonical, "target").ok_or_else(|| "TARGET_MISSING".to_string())?;
-    let source_j = text(source, "jurisdiction")
-        .map(normalized)
-        .ok_or_else(|| "SOURCE_JURISDICTION".to_string())?;
-    let target_j = text(target, "jurisdiction")
-        .map(normalized)
-        .ok_or_else(|| "TARGET_JURISDICTION".to_string())?;
-    let source_token = required_u32(source, "tokenId")?;
-    let target_token = required_u32(target, "tokenId")?;
-    let source_amount = required_bigint(source, "amount")?;
-    let target_amount = required_bigint(target, "amount")?;
-    if source_amount <= BigInt::from(0) || target_amount <= BigInt::from(0) {
-        return Err("AMOUNT_NON_POSITIVE".to_string());
-    }
-
-    canonical_dispute_config(&canonical, "sourceDisputeConfig")?;
-    canonical_dispute_config(&canonical, "targetDisputeConfig")?;
-    let supplied_domain = field(&canonical, "domain");
-    let mut domain = vec![
-        ("protocol".into(), string("xln-cross-j")),
-        ("hashSchema".into(), string("route-domain")),
-        // TS preserves supplied domain commitments independently of the leg
-        // jurisdictions. Replacing them here invalidates a user's exact
-        // route authorization; the hash check below rejects substitutions.
-        (
-            "sourceStackId".into(),
-            string(normalized(
-                supplied_domain
-                    .and_then(|domain| text(domain, "sourceStackId"))
-                    .filter(|value| !value.is_empty())
-                    .unwrap_or(&source_j),
-            )),
-        ),
-        (
-            "targetStackId".into(),
-            string(normalized(
-                supplied_domain
-                    .and_then(|domain| text(domain, "targetStackId"))
-                    .filter(|value| !value.is_empty())
-                    .unwrap_or(&target_j),
-            )),
-        ),
-    ];
-    for name in [
-        "sourceEntityRegistryAddress",
-        "targetEntityRegistryAddress",
-        "sourceClauseEvaluatorAddress",
-        "targetClauseEvaluatorAddress",
-    ] {
-        if let Some(address) =
-            optional_address(supplied_domain.and_then(|value| field(value, name)))?
-        {
-            domain.push((name.into(), string(address)));
+    // An order between two Accounts of one chain has no book.
+    canonical_book_and_venue(route)?;
+    for name in ["source", "target"] {
+        let leg = field(route, name).ok_or_else(|| format!("{name}:MISSING"))?;
+        if required_bigint(leg, "amount")? <= BigInt::from(0) {
+            return Err("AMOUNT_NON_POSITIVE".to_string());
         }
     }
-    domain.push((
-        "sourceAssetRef".into(),
-        string(
-            supplied_domain
-                .and_then(|value| text(value, "sourceAssetRef"))
-                .map(normalized)
-                .filter(|value| !value.is_empty())
-                .unwrap_or_else(|| format!("{source_j}:{source_token}")),
-        ),
-    ));
-    domain.push((
-        "targetAssetRef".into(),
-        string(
-            supplied_domain
-                .and_then(|value| text(value, "targetAssetRef"))
-                .map(normalized)
-                .filter(|value| !value.is_empty())
-                .unwrap_or_else(|| format!("{target_j}:{target_token}")),
-        ),
-    ));
-    set(&mut canonical, "domain", CanonicalValue::Object(domain))?;
-
-    let supplied_time = field(&canonical, "timePolicy");
-    let runtime_expires = supplied_time
-        .and_then(|value| unsigned(value, "runtimeExpiresAtMs"))
-        .or_else(|| unsigned(&canonical, "expiresAt"))
-        .unwrap_or(0);
-    set(
-        &mut canonical,
-        "timePolicy",
-        CanonicalValue::Object(vec![
-            ("runtimeClock".into(), string("unix_ms")),
-            ("settlementClock".into(), string("unix_seconds")),
-            (
-                "deadlineConversion".into(),
-                string("floor_ms_to_unix_seconds"),
-            ),
-            (
-                "runtimeExpiresAtMs".into(),
-                number(runtime_expires, "RUNTIME_EXPIRES")?,
-            ),
-            ("finalityPolicy".into(), string("absolute_pull_deadlines")),
-        ]),
-    )?;
-    let order_id = text(route, "orderId").unwrap_or_default();
     validate_deadlines(route)?;
-    let expected = route_hash(&canonical)?;
+    let expected = route_hash(route)?;
     if let Some(actual) = text(route, "routeHash")
         && normalized(actual) != expected
     {
+        let order_id = text(route, "orderId").unwrap_or_default();
         return Err(format!("CROSS_J_ROUTE_HASH_MISMATCH:{order_id}"));
     }
+    let mut canonical = route.clone();
     set(&mut canonical, "routeHash", string(expected))?;
     Ok(canonical)
 }
@@ -626,6 +463,7 @@ pub fn canonical_route(route: &CanonicalValue) -> Result<CanonicalValue, String>
 #[cfg(test)]
 mod deadline_tests {
     use super::*;
+    use xln_rscore_protocol::CanonicalNumber;
 
     #[test]
     fn source_claim_threshold_preserves_the_full_runtime_range() {
@@ -633,23 +471,27 @@ mod deadline_tests {
 
         assert_eq!(source_claim_at_ms(86_401), 1_000);
         assert_eq!(source_claim_at_ms(0), 0);
-        let expiry = CanonicalNumber::try_from_u64(JS_MAX_SAFE_INTEGER).unwrap();
-        let route =
-            CanonicalValue::Object(vec![("expiresAt".into(), CanonicalValue::Number(expiry))]);
+        let created_at =
+            CanonicalNumber::try_from_u64(JS_MAX_SAFE_INTEGER - 4 * CROSS_J_LEG_MARGIN * 1_000)
+                .unwrap();
+        let route = CanonicalValue::Object(vec![(
+            "createdAt".into(),
+            CanonicalValue::Number(created_at),
+        )]);
         let (source, _) = absolute_deadlines(&route).unwrap();
-        assert_eq!(source_claim_at_ms(source.get()), 9_007_199_341_140_000);
+        assert_eq!(source_claim_at_ms(source.get()), 9_007_199_081_940_000);
         assert_eq!(source_claim_at_ms(u64::MAX), u64::MAX);
     }
 
     #[test]
     fn deadlines_floor_once_then_allow_one_margin_per_leg() {
         for (ms, source, target) in [
-            (1_000, 172_801, 259_201),
-            (1_999, 172_801, 259_201),
-            (2_000, 172_802, 259_202),
+            (1_000, 259_201, 345_601),
+            (1_999, 259_201, 345_601),
+            (2_000, 259_202, 345_602),
         ] {
-            let expiry = CanonicalValue::Number(CanonicalNumber::try_from_u64(ms).unwrap());
-            let route = CanonicalValue::Object(vec![("expiresAt".into(), expiry)]);
+            let created_at = CanonicalValue::Number(CanonicalNumber::try_from_u64(ms).unwrap());
+            let route = CanonicalValue::Object(vec![("createdAt".into(), created_at)]);
             let (actual_source, actual_target) = absolute_deadlines(&route).unwrap();
             assert_eq!((actual_source.get(), actual_target.get()), (source, target));
         }

@@ -85,25 +85,8 @@ export function deriveCanonicalCrossJurisdictionMarketForLegs(
   };
 }
 
-export function deriveCanonicalCrossJurisdictionVenueId(route: CrossJurisdictionSwapRoute): string {
-  return deriveCanonicalCrossJurisdictionMarket(route).venueId;
-}
-
-export function deriveCanonicalCrossJurisdictionVenueIdForLegs(
-  sourceJurisdiction: string,
-  sourceTokenId: number,
-  targetJurisdiction: string,
-  targetTokenId: number,
-): string {
-  return deriveCanonicalCrossJurisdictionMarketForLegs(
-    sourceJurisdiction,
-    sourceTokenId,
-    targetJurisdiction,
-    targetTokenId,
-  ).venueId;
-}
-
-export function deriveCanonicalCrossJurisdictionBookOwner(route: CrossJurisdictionSwapRoute): string {
+/** The Hub Entity that keeps the book of this order. The two stacks alone decide it. */
+export function crossJurisdictionBookOwnerRef(route: CrossJurisdictionSwapRoute): string {
   return deriveCanonicalCrossJurisdictionBookOwnerForLegs(
     route.source.jurisdiction,
     route.source.counterpartyEntityId,
@@ -147,9 +130,6 @@ export function deriveCanonicalCrossJurisdictionBookOwnerForLegs(
  */
 export const crossJurisdictionOrderTermsError = (route: CrossJurisdictionSwapRoute): string | null => {
   if (!isCanonicalOfferId(route.orderId)) return SWAP_OFFER_ID_REJECTION;
-  if (normalizeEntityRef(route.makerEntityId) !== normalizeEntityRef(route.source.entityId)) {
-    return 'Cross-j swap maker must be the source user';
-  }
   const { sourceIsBase } = deriveCanonicalCrossJurisdictionMarket(route);
   const [base, quote] = sourceIsBase ? [route.source, route.target] : [route.target, route.source];
   const lotScale = getSwapLotScaleForDecimals(getTokenInfo(base.tokenId).decimals);

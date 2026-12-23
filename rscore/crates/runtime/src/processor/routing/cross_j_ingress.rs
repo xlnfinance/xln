@@ -101,9 +101,7 @@ impl EntityRouteTable {
         }) {
             return Some("OWNER_RUNTIME_MISMATCH");
         }
-        let book_owner = text(route, "bookOwnerEntityId");
-        let known = book_owner.is_empty() || hubs.iter().any(|(entity, _)| *entity == book_owner);
-        (!known).then_some("BOOK_OWNER_INVALID")
+        None
     }
 }
 

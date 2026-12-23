@@ -9,7 +9,7 @@ import {
   type BookOrderState,
   type BookState,
 } from '../../../../../../books/swap';
-import { isCrossJurisdictionRouteExpired } from '../../../../../../extensions/cross-j';
+import { isCrossJSourceClaimDue } from '../../../../../../extensions/cross-j/deadlines';
 import { createStructuredLogger, shortOrder } from '../../../../../../support/logger';
 import {
   buildCrossMarketOfferFromBookOrder,
@@ -95,11 +95,11 @@ export const classifyCrossBookMaker = (
       `account=${accountId} offer=${offerId}`);
   }
   pass.crossLiveOfferMeta.set(orderId, meta);
-  if (isCrossJurisdictionRouteExpired(meta.route, Number(pass.hubState.timestamp || 0))) {
-    orderbookCrossLog.debug('book.remove_expired_before_match', {
+  // The Pull behind this order can no longer be claimed safely, so nothing may fill it.
+  if (isCrossJSourceClaimDue(meta.route, Number(pass.hubState.timestamp || 0))) {
+    orderbookCrossLog.debug('book.remove_at_source_claim', {
       pair: pairId,
       order: shortOrder(orderId, 20),
-      expiresAt: meta.route.expiresAt,
       now: pass.hubState.timestamp,
     });
     return 'cancel';

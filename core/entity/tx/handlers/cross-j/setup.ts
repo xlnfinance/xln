@@ -9,10 +9,7 @@ import {
   withCanonicalCrossJurisdictionRouteHash,
 } from '../../../../extensions/cross-j/index';
 import { isCrossJurisdictionOpeningRoute } from '../../../../extensions/cross-j/route-shape';
-import {
-  committedCrossJSourceResponseWindowMs,
-  validatePreparedCrossJurisdictionRoute,
-} from '../../../../extensions/cross-j/prepared-route';
+import { validatePreparedCrossJurisdictionRoute } from '../../../../extensions/cross-j/prepared-route';
 import {
   buildCrossJurisdictionEntityOutput,
   pushCrossJurisdictionEntityOutput,
@@ -25,7 +22,7 @@ import {
   validateCrossJurisdictionLocalBinding,
   validateCrossJurisdictionRouteTransition,
 } from '../../j-events-htlc/cross-jurisdiction-helpers';
-import { crossJExpiryError, crossJNewRouteError } from '../../../../extensions/cross-j/deadlines';
+import { crossJNewRouteError, crossJOpeningTimeError } from '../../../../extensions/cross-j/deadlines';
 import { LIMITS } from '../../../../config/constants';
 import { storeCrossJurisdictionRoute } from './route-lifetime';
 import { normalizeEntityRef , findAccountKey } from '../../account-key';
@@ -102,9 +99,11 @@ const authorizeCrossJurisdictionIntent = (
   if (route.status !== 'intent' || route.sourcePull || route.targetPull) {
     throw rejectFailure("CROSS_J_USER_AUTH_INTENT_INVALID", `CROSS_J_USER_AUTH_INTENT_INVALID:${route.orderId}`);
   }
-  const expiryError = crossJExpiryError(route.expiresAt, deterministicEntityTimestamp(state, env));
-  if (expiryError) throw rejectFailure('CROSS_J_USER_AUTH_EXPIRY', `CROSS_J_USER_AUTH_EXPIRY:${route.orderId}:${expiryError}`);
-  if (role === 'source') committedCrossJSourceResponseWindowMs(state, route);
+  const timeError = crossJOpeningTimeError(route, deterministicEntityTimestamp(state, env));
+  if (timeError) throw rejectFailure('CROSS_J_USER_AUTH_TIME', `CROSS_J_USER_AUTH_TIME:${route.orderId}:${timeError}`);
+  if (role === 'source' && !findAccountKey(state, route.source.counterpartyEntityId)) {
+    throw rejectFailure('CROSS_J_USER_AUTH_ACCOUNT_MISSING', `CROSS_J_USER_AUTH_ACCOUNT_MISSING:${route.orderId}`);
+  }
   // Sibling-dispute fanout needs every participant's signer. Admitting a route
   // with a blank targetSignerId (or hub signer) lets DisputeStarted throw inside
   // j_event apply and permanently wedge the victim's watcher redelivery.
@@ -181,21 +180,9 @@ const prepareRawCrossJurisdictionIntent = (
   assertCrossJurisdictionRouteTokensKnown(route);
   const refusal = crossJurisdictionOrderTermsError(route);
   if (refusal) throw rejectFailure('CROSS_J_RAW_PREPARE_OFFER_INVALID', `CROSS_J_RAW_PREPARE_OFFER_INVALID:${refusal}`);
-  const expiryError = crossJExpiryError(route.expiresAt, deterministicEntityTimestamp(state, env));
-  if (expiryError) {
-    addMessage(state, `❌ Cross-j prepare ${route.orderId} blocked: ${expiryError}`);
-    return { newState: state, outputs };
-  }
-  try {
-    // Validate every public prerequisite before making the intent durable.
-    // The private seed remains untouched until the default proposer signs
-    // the later materialization command.
-    committedCrossJSourceResponseWindowMs(state, route);
-  } catch (error) {
-    addMessage(
-      state,
-      `❌ Cross-j prepare ${route.orderId} blocked: ${error instanceof Error ? error.message : String(error)}`,
-    );
+  const timeError = crossJOpeningTimeError(route, deterministicEntityTimestamp(state, env));
+  if (timeError) {
+    addMessage(state, `❌ Cross-j prepare ${route.orderId} blocked: ${timeError}`);
     return { newState: state, outputs };
   }
   const existing = state.crossJurisdictionSwaps?.get(route.orderId);
@@ -363,7 +350,7 @@ export const handlePrepareCrossJurisdictionSwapEntityTx = (
 /** The proposer writes this command and may be late or wrong: that costs the command, never the Entity. */
 const storedIntentFor = (state: EntityState, route: CrossJurisdictionSwapRoute): CrossJurisdictionSwapRoute => {
   const existing = state.crossJurisdictionSwaps?.get(route.orderId);
-  // The order expired and was forgotten while this command waited for its frame.
+  // The order was forgotten while this command waited for its frame.
   if (!existing) throw rejectFailure('CROSS_J_MATERIALIZE_ROUTE_UNKNOWN', `CROSS_J_MATERIALIZE_ROUTE_UNKNOWN:${route.orderId}`);
   const isIntent = existing.status === 'intent' || isCrossJurisdictionTerminalStatus(existing.status);
   if (!isIntent || existing.sourcePull || existing.targetPull) {

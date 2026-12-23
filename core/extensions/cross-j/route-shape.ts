@@ -10,31 +10,21 @@ import {
   requireString,
 } from '../../protocol/boundary-validation';
 
-const REQUIRED = [
-  'orderId', 'makerEntityId', 'hubEntityId', 'source', 'target',
-  'sourceDisputeConfig', 'targetDisputeConfig', 'status', 'createdAt', 'updatedAt',
-] as const;
+const REQUIRED = ['orderId', 'source', 'target', 'status', 'createdAt', 'updatedAt'] as const;
 const OPTIONAL = [
-  'routeHash', 'bookOwnerEntityId', 'venueId', 'sourceSignerId', 'sourceHubSignerId',
-  'targetHubSignerId', 'targetSignerId', 'bookHubSignerId', 'sourcePull', 'targetPull',
-  'sourceCloseProof', 'targetCloseProof', 'priceTicks', 'fillSeq', 'cumulativeFillRatio',
-  'executionSourceAmount', 'executionTargetAmount', 'domain', 'timePolicy',
+  'routeHash', 'sourceSignerId', 'sourceHubSignerId', 'targetHubSignerId', 'targetSignerId', 'sourcePull', 'targetPull',
+  'sourceCloseProof', 'targetCloseProof', 'fillSeq', 'cumulativeFillRatio',
+  'executionSourceAmount', 'executionTargetAmount',
   'sourceRegistryFillRatio', 'targetRegistryFillRatio', 'sourceReveal',
-  'expiresAt',
 ] as const;
 
 const identityFields = [
-  'orderId', 'makerEntityId', 'hubEntityId', 'routeHash', 'bookOwnerEntityId', 'venueId',
-  'sourceSignerId', 'sourceHubSignerId', 'targetHubSignerId', 'targetSignerId',
-  'bookHubSignerId',
+  'orderId', 'routeHash', 'sourceSignerId', 'sourceHubSignerId', 'targetHubSignerId', 'targetSignerId',
 ] as const;
 const integerFields = [
-  'createdAt', 'updatedAt', 'fillSeq', 'cumulativeFillRatio',
-  'sourceRegistryFillRatio', 'targetRegistryFillRatio', 'expiresAt',
+  'updatedAt', 'fillSeq', 'cumulativeFillRatio', 'sourceRegistryFillRatio', 'targetRegistryFillRatio',
 ] as const;
-const bigintFields = [
-  'priceTicks', 'executionSourceAmount', 'executionTargetAmount',
-] as const;
+const bigintFields = ['executionSourceAmount', 'executionTargetAmount'] as const;
 
 // An intent states opening terms only. The route hash does not cover these
 // fields, and a stored claim of progress stopped the hub at its expiry sweep.
@@ -79,13 +69,6 @@ const validateLeg = (value: unknown, code: string): void => {
   requireBigInt(leg['amount'], `${code}_AMOUNT`, 1n);
 };
 
-const validateDisputeConfig = (value: unknown, code: string): void => {
-  const config = requireBoundaryRecord(value, code);
-  requireExactBoundaryKeys(config, ['leftResponseSeconds', 'rightResponseSeconds'], [], `${code}_FIELDS`);
-  requireBoundaryInteger(config['leftResponseSeconds'], `${code}_LEFT`, 0);
-  requireBoundaryInteger(config['rightResponseSeconds'], `${code}_RIGHT`, 0);
-};
-
 const validatePull = (value: unknown, code: string): void => {
   const pull = requireBoundaryRecord(value, code);
   requireExactBoundaryKeys(
@@ -116,33 +99,6 @@ const validateCloseProof = (value: unknown, code: string): void => {
   requireLiteral(proof['closeMode'], ['full', 'partial_cancel_remainder', 'pure_cancel'], `${code}_MODE`);
 };
 
-const validateDomain = (value: unknown, code: string): void => {
-  const domain = requireBoundaryRecord(value, code);
-  requireExactBoundaryKeys(domain, [
-    'protocol', 'hashSchema', 'sourceStackId', 'targetStackId', 'sourceAssetRef', 'targetAssetRef',
-  ], [
-    'sourceEntityRegistryAddress', 'targetEntityRegistryAddress',
-    'sourceClauseEvaluatorAddress', 'targetClauseEvaluatorAddress',
-  ], `${code}_FIELDS`);
-  requireLiteral(domain['protocol'], ['xln-cross-j'], `${code}_PROTOCOL`);
-  requireLiteral(domain['hashSchema'], ['route-domain'], `${code}_SCHEMA`);
-  for (const field of Object.keys(domain)) {
-    if (field !== 'protocol' && field !== 'hashSchema') requireIdentity(domain[field], `${code}_${field}`);
-  }
-};
-
-const validateTimePolicy = (value: unknown, code: string): void => {
-  const policy = requireBoundaryRecord(value, code);
-  requireExactBoundaryKeys(policy, [
-    'runtimeClock', 'settlementClock', 'deadlineConversion', 'runtimeExpiresAtMs', 'finalityPolicy',
-  ], [], `${code}_FIELDS`);
-  requireLiteral(policy['runtimeClock'], ['unix_ms'], `${code}_RUNTIME_CLOCK`);
-  requireLiteral(policy['settlementClock'], ['unix_seconds'], `${code}_SETTLEMENT_CLOCK`);
-  requireLiteral(policy['deadlineConversion'], ['floor_ms_to_unix_seconds'], `${code}_CONVERSION`);
-  requireLiteral(policy['finalityPolicy'], ['absolute_pull_deadlines'], `${code}_FINALITY`);
-  requireBoundaryInteger(policy['runtimeExpiresAtMs'], `${code}_EXPIRES`, 0);
-};
-
 const validateRevealWitness = (value: unknown, code: string): void => {
   const reveal = requireBoundaryRecord(value, code);
   requireExactBoundaryKeys(reveal, ['fillRatio', 'fullSecret', 'reveals'], [], `${code}_FIELDS`);
@@ -165,22 +121,17 @@ export function assertCrossJurisdictionSwapRoute(
     if (Number(route[field] ?? 0) > 0xffff) throw new Error(`${code}_${field}`);
   }
   for (const field of bigintFields) if (route[field] !== undefined) requireBigInt(route[field], `${code}_${field}`);
+  requireBoundaryInteger(route['createdAt'], `${code}_createdAt`, 1);
   validateLeg(route['source'], `${code}_SOURCE`);
   validateLeg(route['target'], `${code}_TARGET`);
-  validateDisputeConfig(route['sourceDisputeConfig'], `${code}_SOURCE_DISPUTE`);
-  validateDisputeConfig(route['targetDisputeConfig'], `${code}_TARGET_DISPUTE`);
   if (route['sourcePull'] !== undefined) validatePull(route['sourcePull'], `${code}_SOURCE_PULL`);
   if (route['targetPull'] !== undefined) validatePull(route['targetPull'], `${code}_TARGET_PULL`);
   if (route['sourceCloseProof'] !== undefined) validateCloseProof(route['sourceCloseProof'], `${code}_SOURCE_CLOSE`);
   if (route['targetCloseProof'] !== undefined) validateCloseProof(route['targetCloseProof'], `${code}_TARGET_CLOSE`);
-  if (route['domain'] !== undefined) validateDomain(route['domain'], `${code}_DOMAIN`);
-  if (route['timePolicy'] !== undefined) validateTimePolicy(route['timePolicy'], `${code}_TIME`);
   if (route['sourceReveal'] !== undefined) validateRevealWitness(route['sourceReveal'], `${code}_SOURCE_REVEAL`);
-  const timePolicy = route['timePolicy'] as CrossJurisdictionSwapRoute['timePolicy'];
-  if (timePolicy && timePolicy.runtimeExpiresAtMs !== (route['expiresAt'] ?? 0)) throw new Error(`${code}_TIME_EXPIRES`);
   requireLiteral(route['status'], [
     'intent', 'target_prepared', 'resting', 'partially_filled', 'clear_requested',
-    'clearing', 'settled', 'cancelled', 'expired',
+    'clearing', 'settled', 'cancelled',
   ], `${code}_STATUS`);
   if (route['status'] === 'intent') {
     for (const field of CROSS_J_ROUTE_PROGRESS_FIELDS) if (route[field] !== undefined) throw new Error(`${code}_INTENT_${field}`);

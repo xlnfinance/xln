@@ -24,7 +24,6 @@ import {
 import { deriveCanonicalCrossJurisdictionMarketForLegs } from '../../extensions/cross-j/market';
 import { defaultAccountDisputeConfig } from '../../account/config/dispute-config';
 
-type SwapSourceAccount = AccountCapacitySource & Pick<AccountState, 'disputeConfig'>;
 
 type SwapCommandParty = Readonly<{
   entityId: string;
@@ -32,7 +31,7 @@ type SwapCommandParty = Readonly<{
   hubEntityId: string;
   hubSignerId: string;
   jurisdiction: string;
-  account: SwapSourceAccount | null;
+  account: AccountCapacitySource | null;
 }>;
 
 export type SwapCommandPlanInput = Readonly<{
@@ -51,7 +50,6 @@ export type SwapCommandPlanInput = Readonly<{
   source: SwapCommandParty;
   target?: SwapCommandParty;
   allowOpenTargetAccount?: boolean;
-  expiresInMs?: number;
 }>;
 
 export type SwapCommandPreparedOrder = Readonly<{
@@ -149,7 +147,7 @@ const prepareOrder = (input: SwapCommandPlanInput): SwapCommandPreparedOrder => 
 
 const requireSourceCapacity = (
   source: SwapCommandParty,
-  account: SwapSourceAccount,
+  account: AccountCapacitySource,
   tokenId: number,
   amount: bigint,
 ): bigint => {
@@ -209,7 +207,6 @@ const runtimeInputFor = (
 const buildCrossIntent = (
   input: SwapCommandPlanInput,
   source: SwapCommandParty,
-  sourceAccount: SwapSourceAccount,
   target: SwapCommandParty,
   offerId: string,
   preparedOrder: SwapCommandPreparedOrder,
@@ -217,22 +214,12 @@ const buildCrossIntent = (
   return buildCrossJurisdictionSwapIntent({
     offerId,
     logicalTimestamp: input.logicalTimestamp,
-    expiresInMs: input.expiresInMs ?? 24 * 60 * 60 * 1_000,
     giveTokenId: input.giveTokenId,
     wantTokenId: input.wantTokenId,
     giveAmount: preparedOrder.effectiveGive,
     wantAmount: preparedOrder.effectiveWant,
-    priceTicks: preparedOrder.priceTicks,
-    source: {
-      ...source,
-      disputeConfig: { ...sourceAccount.disputeConfig },
-    },
-    target: {
-      ...target,
-      disputeConfig: target.account
-        ? { ...target.account.disputeConfig }
-        : defaultAccountDisputeConfig(),
-    },
+    source,
+    target,
   });
 };
 
@@ -370,7 +357,6 @@ export const planSwapCommand = (input: SwapCommandPlanInput): SwapCommandPlan =>
   const crossJurisdictionIntent = buildCrossIntent(
     input,
     source,
-    source.account,
     target,
     offerId,
     preparedOrder,

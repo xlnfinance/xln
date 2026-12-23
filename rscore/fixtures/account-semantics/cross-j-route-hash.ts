@@ -27,7 +27,7 @@ export const executeCrossJRouteHashAccountSemanticVector = async () => {
     hashedFieldChanged: tampered({ ...prepared, targetSignerId: entity('55') }),
     missingUpdatedAt: tampered(missingUpdatedAt),
     unknownField: tampered({ ...prepared, ...{ unknownField: true } }),
-    malformedNestedField: tampered({ ...prepared, sourceDisputeConfig: { ...prepared.sourceDisputeConfig, leftResponseSeconds: -1 } }),
+    malformedNestedField: tampered({ ...prepared, createdAt: -1 }),
   } as const;
   const cases = [];
   for (const [name, lock] of Object.entries(locks)) {

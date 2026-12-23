@@ -13,7 +13,6 @@ import {
 } from '../../../runtime';
 
 import type { AccountTx } from '../../../types/account';
-import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 import type { EntityReplica } from '../../../entity/types';
 import { signRuntimeEntityInputsEnvelope } from '../../../runtime/admit/entity-input-envelope-auth.ts';
 
@@ -34,33 +33,11 @@ import { projectEntityCoreDoc } from '../../../node/storage/read/projections';
 
 import {
   buildCrossJurisdictionPullBinding,
-  buildPreparedCrossJurisdictionRoute as buildPreparedCrossJurisdictionRouteCanonical,
+  buildPreparedCrossJurisdictionRoute,
   deriveCrossJurisdictionRouteHash,
-  withCanonicalCrossJurisdictionRouteHash as withCanonicalCrossJurisdictionRouteHashCanonical,
+  withCanonicalCrossJurisdictionRouteHash,
   cloneCrossJurisdictionRoute,
 } from '../../../extensions/cross-j/index';
-
-const TEST_DISPUTE_CONFIG = { leftResponseSeconds: 10, rightResponseSeconds: 10 } as const;
-type TestRouteInput = Omit<CrossJurisdictionSwapRoute, 'sourceDisputeConfig' | 'targetDisputeConfig'>;
-// These historical fixtures all model the same bilateral response policy. The
-// Explicit test adapter avoids reintroducing a production substitute.
-const withFixtureDisputeConfig = (route: TestRouteInput): CrossJurisdictionSwapRoute => ({
-  ...route,
-  sourceDisputeConfig: TEST_DISPUTE_CONFIG,
-  targetDisputeConfig: TEST_DISPUTE_CONFIG,
-} as CrossJurisdictionSwapRoute);
-const buildPreparedCrossJurisdictionRoute = (
-  route: TestRouteInput,
-  options: { runtimeSeed?: string; now: number },
-): CrossJurisdictionSwapRoute => buildPreparedCrossJurisdictionRouteCanonical(
-  withFixtureDisputeConfig(route),
-  options,
-);
-const withCanonicalCrossJurisdictionRouteHash = (
-  route: TestRouteInput,
-): CrossJurisdictionSwapRoute => withCanonicalCrossJurisdictionRouteHashCanonical(
-  withFixtureDisputeConfig(route),
-);
 
 import { verifyHashLadderBinary } from '../../../protocol/htlc/hash-ladder';
 
@@ -270,7 +247,6 @@ describe('cross-jurisdiction hashledger swap', () => {
       sourceHubSignerId: sourceHubSigner,
       targetHubSignerId: targetHubSigner,
       targetUserSignerId: targetUserSigner,
-      bookHubSignerId: sourceHubSigner,
     } as const;
     const result = await submitCrossJurisdictionSwap(env, submitParams);
     await submitCrossJurisdictionSwap(env, submitParams);
@@ -545,14 +521,10 @@ describe('cross-jurisdiction hashledger swap', () => {
     addReplica(env, targetUserState, addr('b1'));
     const staleIntent = withCanonicalCrossJurisdictionRouteHash({
       orderId: 'cross-prepared-routehash-immutable',
-      makerEntityId: sourceUser,
-      hubEntityId: sourceHub,
-      bookOwnerEntityId: sourceHub,
       sourceSignerId: addr('af'),
       sourceHubSignerId: addr('ae'),
       targetHubSignerId: addr('b0'),
       targetSignerId: addr('b1'),
-      bookHubSignerId: addr('ae'),
       source: {
         jurisdiction: jref(sourceUserAliasJurisdiction),
         entityId: sourceUser,
@@ -570,7 +542,6 @@ describe('cross-jurisdiction hashledger swap', () => {
       status: 'intent',
       createdAt: env.state.timestamp,
       updatedAt: env.state.timestamp,
-      expiresAt: env.state.timestamp + 60_000,
     });
 
     const rawPreparedResult = await applyEntityTx(env, sourceHubState, {
@@ -672,8 +643,6 @@ describe('cross-jurisdiction hashledger swap', () => {
     const route = buildPreparedCrossJurisdictionRoute(
       {
         orderId: 'cross-public-route-shape',
-        makerEntityId: sourceUser,
-        hubEntityId: sourceHub,
         source: {
           jurisdiction: jref(eth),
           entityId: sourceUser,
@@ -691,7 +660,6 @@ describe('cross-jurisdiction hashledger swap', () => {
         status: 'resting',
         createdAt: 1_000,
         updatedAt: 1_000,
-        expiresAt: 61_000,
       },
       { runtimeSeed: 'cross-public-route-shape', now: 1_000 },
     );

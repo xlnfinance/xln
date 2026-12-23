@@ -2,7 +2,7 @@ use super::*;
 use xln_rscore_entity_kernel::{ScheduledHookKind, ScheduledHookMap};
 
 // The first restored R7 live wake failed on this committed order's expiry.
-const R7_EXPIRY: &str = "cross-j-expiry:mmx-b57761-6d6ba0-1-1-5232fa982d280b1e015b715ea727378bc2c0cdee161a3a571f78338f8c637f1b-sell-1";
+const R7_EXPIRY: &str = "cross-j-route:mmx-b57761-6d6ba0-1-1-5232fa982d280b1e015b715ea727378bc2c0cdee161a3a571f78338f8c637f1b-sell-1";
 
 #[test]
 fn cross_j_r7_expiry_executes_collective_sweep_in_the_same_frame_w1_w4() {

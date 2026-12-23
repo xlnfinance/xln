@@ -123,8 +123,6 @@ export const isCrossJurisdictionRouteParticipant = (
     route.source.counterpartyEntityId,
     route.target.entityId,
     route.target.counterpartyEntityId,
-    route.bookOwnerEntityId,
-    route.hubEntityId,
   ].some(candidate => normalizeEntityRef(candidate) === participant);
 };
 
@@ -154,18 +152,6 @@ export const resolveCrossJurisdictionRuntimeTopology = (
   if (sourceUserRuntimeId !== targetUserRuntimeId) return null;
   if (sourceHubRuntimeId !== targetHubRuntimeId) return null;
   if (sourceUserRuntimeId === sourceHubRuntimeId) return null;
-
-  const bookOwnerId = normalizeEntityRef(route.bookOwnerEntityId || route.source?.counterpartyEntityId || route.hubEntityId);
-  if (bookOwnerId) {
-    const bookOwnerSignerId = bookOwnerId === sourceHubId
-      ? sourceHubSignerId
-      : bookOwnerId === targetHubId
-        ? targetHubSignerId
-        : '';
-    if (!bookOwnerSignerId) return null;
-    const bookOwnerRuntimeId = normalizeRuntimeRef(resolveRuntimeId(bookOwnerId, bookOwnerSignerId));
-    if (!bookOwnerRuntimeId || bookOwnerRuntimeId !== sourceHubRuntimeId) return null;
-  }
 
   return {
     sourceUserRuntimeId,

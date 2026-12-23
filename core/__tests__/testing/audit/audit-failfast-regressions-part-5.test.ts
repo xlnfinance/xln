@@ -1,3 +1,4 @@
+import { crossJDeadlines } from '../../../extensions/cross-j/deadlines';
 import { describe, expect, test } from 'bun:test';
 import { createAccountConsensusContext } from '../../../entity/account/account-consensus-context';
 import { readEntityFrameEventMessages } from '../../../entity/frame-events';
@@ -1471,8 +1472,6 @@ describe('audit fail-fast regressions', () => {
         'cross-invalid-binary',
         {
           orderId: 'cross-invalid-binary',
-          makerEntityId: sourceUser,
-          hubEntityId: sourceHub,
           source: {
             jurisdiction: 'eth',
             entityId: sourceUser,
@@ -1488,6 +1487,7 @@ describe('audit fail-fast regressions', () => {
             amount: 1_000n,
           },
           sourcePull: {
+            deadline: crossJDeadlines({ createdAt: 1 }).source,
             pullId: 'source-pull',
             tokenId: 1,
             amount: 1_000n,
@@ -1496,6 +1496,7 @@ describe('audit fail-fast regressions', () => {
             partialRoot: `0x${'bb'.repeat(32)}`,
           },
           targetPull: {
+            deadline: crossJDeadlines({ createdAt: 1 }).target,
             pullId: 'target-pull',
             tokenId: 1,
             amount: 1_000n,
@@ -1508,7 +1509,6 @@ describe('audit fail-fast regressions', () => {
           fillSeq: 1,
           createdAt: 1,
           updatedAt: 1,
-          expiresAt: 60_000,
         } satisfies CrossJurisdictionSwapRoute,
       ],
     ]);

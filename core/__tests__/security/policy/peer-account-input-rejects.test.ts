@@ -24,7 +24,7 @@ import { createEmptyEnv } from '../../../runtime';
 import type { AccountInput, AccountReplica, AccountTx } from '../../../types/account';
 import type { EntityTx } from '../../../types/entity-tx';
 import { entity, jref, makeAccount, makeJurisdiction, putTestAccountDelta } from '../../helpers/cross-j';
-import { parseCrossJDeadlines } from '../../../extensions/cross-j/deadlines';
+import { crossJDeadlines } from '../../../extensions/cross-j/deadlines';
 
 const SELF = entity('11');
 const PEER = entity('22');
@@ -125,17 +125,14 @@ describe('peer Account input is a typed reject, never a Runtime halt', () => {
     }
   });
 
-  const expiresAt = 20_000;
-  const deadlines = parseCrossJDeadlines({ expiresAt });
+  const deadlines = crossJDeadlines({ createdAt: 1 });
   const pull = { pullId: `0x${'aa'.repeat(32)}`, tokenId: 1, amount: 10n ** 18n, signedAmount: 10n ** 18n, deadline: deadlines.source,
     fullHash: `0x${'bb'.repeat(32)}`, partialRoot: `0x${'cc'.repeat(32)}` };
   const validRoute = (): Record<string, unknown> => ({
-    orderId: 'order-1', makerEntityId: PEER, hubEntityId: SELF,
+    orderId: 'order-1',
     source: { jurisdiction: SOURCE_J, entityId: PEER, counterpartyEntityId: SELF, tokenId: 1, amount: 10n ** 18n },
     target: { jurisdiction: TARGET_J, entityId: PEER, counterpartyEntityId: SELF, tokenId: 2, amount: 10n ** 18n },
-    sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-    targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-    status: 'resting', createdAt: 1, updatedAt: 1, expiresAt,
+    status: 'resting', createdAt: 1, updatedAt: 1,
     sourcePull: { ...pull }, targetPull: { ...pull, pullId: `0x${'dd'.repeat(32)}`, tokenId: 2, deadline: deadlines.target },
   });
 
@@ -149,9 +146,9 @@ describe('peer Account input is a typed reject, never a Runtime halt', () => {
     },
   });
 
-  test('cross_pull_lock: a record-only cross-j route without makerEntityId is a shape reject, not a TypeError', async () => {
-    const { makerEntityId: _omitted, ...route } = validRoute();
-    await expectTypedFrameRejection(makeAccount(SELF, PEER), crossLock(route), 'Cross-j pull route invalid: CROSS_J_SWAP_OFFER_ROUTE_FIELDS:missing=makerEntityId');
+  test('cross_pull_lock: a record-only cross-j route without its creation time is a shape reject, not a TypeError', async () => {
+    const { createdAt: _createdAt, ...route } = validRoute();
+    await expectTypedFrameRejection(makeAccount(SELF, PEER), crossLock(route), 'Cross-j pull route invalid: CROSS_J_SWAP_OFFER_ROUTE_FIELDS:missing=createdAt');
   });
 
   test('cross_pull_lock: a claimed route hash that is not canonical rejects instead of haltRuntimeFailure', async () => {

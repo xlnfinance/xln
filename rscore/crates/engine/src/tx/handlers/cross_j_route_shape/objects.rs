@@ -1,6 +1,6 @@
 use xln_rscore_protocol::CanonicalValue;
 
-use super::primitives::{bigint, get, identity, integer, literal, shape, stack, string};
+use super::primitives::{bigint, get, integer, literal, shape, stack, string};
 
 pub(super) fn leg(value: Option<&CanonicalValue>, code: &str) -> Result<(), String> {
     let fields = shape(
@@ -24,25 +24,6 @@ pub(super) fn leg(value: Option<&CanonicalValue>, code: &str) -> Result<(), Stri
     }
     integer(get(fields, "tokenId"), &format!("{code}_TOKEN"), 1)?;
     bigint(get(fields, "amount"), &format!("{code}_AMOUNT"), Some(1))
-}
-
-pub(super) fn dispute(value: Option<&CanonicalValue>, code: &str) -> Result<(), String> {
-    let fields = shape(
-        value,
-        &["leftResponseSeconds", "rightResponseSeconds"],
-        &[],
-        code,
-    )?;
-    integer(
-        get(fields, "leftResponseSeconds"),
-        &format!("{code}_LEFT"),
-        0,
-    )?;
-    integer(
-        get(fields, "rightResponseSeconds"),
-        &format!("{code}_RIGHT"),
-        0,
-    )
 }
 
 pub(super) fn pull(value: Option<&CanonicalValue>, code: &str) -> Result<(), String> {
@@ -118,75 +99,6 @@ pub(super) fn close_proof(value: Option<&CanonicalValue>, code: &str) -> Result<
         get(fields, "closeMode"),
         &["full", "partial_cancel_remainder", "pure_cancel"],
         &format!("{code}_MODE"),
-    )
-}
-
-pub(super) fn domain(value: Option<&CanonicalValue>, code: &str) -> Result<(), String> {
-    let fields = shape(
-        value,
-        &[
-            "protocol",
-            "hashSchema",
-            "sourceStackId",
-            "targetStackId",
-            "sourceAssetRef",
-            "targetAssetRef",
-        ],
-        &[
-            "sourceEntityRegistryAddress",
-            "targetEntityRegistryAddress",
-            "sourceClauseEvaluatorAddress",
-            "targetClauseEvaluatorAddress",
-        ],
-        code,
-    )?;
-    literal(
-        get(fields, "protocol"),
-        &["xln-cross-j"],
-        &format!("{code}_PROTOCOL"),
-    )?;
-    literal(
-        get(fields, "hashSchema"),
-        &["route-domain"],
-        &format!("{code}_SCHEMA"),
-    )?;
-    for (key, value) in fields {
-        if key != "protocol" && key != "hashSchema" {
-            identity(Some(value), &format!("{code}_{key}"))?;
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn time_policy(value: Option<&CanonicalValue>, code: &str) -> Result<(), String> {
-    let fields = shape(
-        value,
-        &[
-            "runtimeClock",
-            "settlementClock",
-            "deadlineConversion",
-            "runtimeExpiresAtMs",
-            "finalityPolicy",
-        ],
-        &[],
-        code,
-    )?;
-    for (key, allowed, suffix) in [
-        ("runtimeClock", "unix_ms", "RUNTIME_CLOCK"),
-        ("settlementClock", "unix_seconds", "SETTLEMENT_CLOCK"),
-        (
-            "deadlineConversion",
-            "floor_ms_to_unix_seconds",
-            "CONVERSION",
-        ),
-        ("finalityPolicy", "absolute_pull_deadlines", "FINALITY"),
-    ] {
-        literal(get(fields, key), &[allowed], &format!("{code}_{suffix}"))?;
-    }
-    integer(
-        get(fields, "runtimeExpiresAtMs"),
-        &format!("{code}_EXPIRES"),
-        0,
     )
 }
 

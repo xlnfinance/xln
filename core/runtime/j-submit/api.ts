@@ -11,7 +11,6 @@ import {
   buildDebtEnforcementRuntimeInputFromProjection,
   type DebtEnforcementProjectionRuntimeInputParams,
 } from '../tx/debt-enforcement-input';
-import { deriveCanonicalCrossJurisdictionBookOwnerForLegs } from '../../extensions/cross-j/market';
 import { getLiveJAdapter } from '../j-submit/live-jadapters';
 
 export function getActiveJAdapter(env: RuntimeReplica): JAdapter | null {
@@ -35,14 +34,10 @@ export type CrossJurisdictionSwapSubmitParams = {
   sourceAmount: bigint;
   targetTokenId: number;
   targetAmount: bigint;
-  bookHubEntityId?: string;
   sourceUserSignerId?: string;
   sourceHubSignerId?: string;
   targetHubSignerId?: string;
   targetUserSignerId?: string;
-  bookHubSignerId?: string;
-  expiresInMs?: number;
-  priceTicks?: bigint;
 };
 
 export type CrossJurisdictionSwapSubmitResult = {
@@ -169,44 +164,9 @@ const resolveCrossJurisdictionSwapContext = (
     sourceHubSignerId,
     targetHubSignerId,
     targetUserSignerId,
-    sourceJurisdiction,
-    targetJurisdiction,
     sourceStackId,
     targetStackId,
-    sourceDisputeConfig: { ...sourceAccount.disputeConfig },
-    targetDisputeConfig: { ...targetAccount.disputeConfig },
   };
-};
-
-const resolveCrossJurisdictionBook = (
-  params: CrossJurisdictionSwapSubmitParams,
-  context: ReturnType<typeof resolveCrossJurisdictionSwapContext>,
-): { entityId: string; signerId: string } => {
-  const entityId = deriveCanonicalCrossJurisdictionBookOwnerForLegs(
-    context.sourceStackId,
-    params.sourceHubEntityId,
-    context.targetStackId,
-    params.targetHubEntityId,
-  );
-  if (
-    params.bookHubEntityId &&
-    normalizeRuntimeEntityId(params.bookHubEntityId) !== normalizeRuntimeEntityId(entityId)
-  ) {
-    throw new Error(`CROSS_SWAP_BOOK_OWNER_NON_CANONICAL:${params.bookHubEntityId}:${entityId}`);
-  }
-  const signerId =
-    normalizeRuntimeEntityId(entityId) === normalizeRuntimeEntityId(params.sourceHubEntityId)
-      ? context.sourceHubSignerId
-      : normalizeRuntimeEntityId(entityId) === normalizeRuntimeEntityId(params.targetHubEntityId)
-        ? context.targetHubSignerId
-        : '';
-  if (
-    params.bookHubSignerId &&
-    normalizeRuntimeEntityId(params.bookHubSignerId) !== normalizeRuntimeEntityId(signerId)
-  ) {
-    throw new Error(`CROSS_SWAP_BOOK_SIGNER_NON_CANONICAL:${params.bookHubSignerId}:${signerId}`);
-  }
-  return { entityId, signerId };
 };
 
 export function buildCrossJurisdictionSwapSubmission(
@@ -214,18 +174,12 @@ export function buildCrossJurisdictionSwapSubmission(
   params: CrossJurisdictionSwapSubmitParams,
 ): CrossJurisdictionSwapSubmitResult {
   const context = resolveCrossJurisdictionSwapContext(env, params);
-  const book = resolveCrossJurisdictionBook(params, context);
-  const expiresInMs = Math.max(30_000, Math.floor(params.expiresInMs ?? 120_000));
   const route: CrossJurisdictionSwapRoute = withCanonicalCrossJurisdictionRouteHash({
     orderId: context.orderId,
-    bookOwnerEntityId: book.entityId,
-    makerEntityId: params.sourceUserEntityId,
-    hubEntityId: book.entityId,
     sourceSignerId: context.sourceUserSignerId,
     sourceHubSignerId: context.sourceHubSignerId,
     targetHubSignerId: context.targetHubSignerId,
     targetSignerId: context.targetUserSignerId,
-    ...(book.signerId ? { bookHubSignerId: book.signerId } : {}),
     source: {
       jurisdiction: context.sourceStackId,
       entityId: params.sourceUserEntityId,
@@ -233,7 +187,6 @@ export function buildCrossJurisdictionSwapSubmission(
       tokenId: Number(params.sourceTokenId),
       amount: BigInt(params.sourceAmount),
     },
-    sourceDisputeConfig: context.sourceDisputeConfig,
     target: {
       jurisdiction: context.targetStackId,
       entityId: params.targetHubEntityId,
@@ -241,22 +194,9 @@ export function buildCrossJurisdictionSwapSubmission(
       tokenId: Number(params.targetTokenId),
       amount: BigInt(params.targetAmount),
     },
-    targetDisputeConfig: context.targetDisputeConfig,
-    domain: {
-      protocol: 'xln-cross-j',
-      hashSchema: 'route-domain',
-      sourceStackId: context.sourceStackId,
-      targetStackId: context.targetStackId,
-      sourceEntityRegistryAddress: context.sourceJurisdiction.entityRegistryAddress.toLowerCase(),
-      targetEntityRegistryAddress: context.targetJurisdiction.entityRegistryAddress.toLowerCase(),
-      sourceAssetRef: `${context.sourceStackId}:${Number(params.sourceTokenId)}`,
-      targetAssetRef: `${context.targetStackId}:${Number(params.targetTokenId)}`,
-    },
-    ...(params.priceTicks !== undefined ? { priceTicks: params.priceTicks } : {}),
     status: 'intent',
     createdAt: context.now,
     updatedAt: context.now,
-    expiresAt: context.now + expiresInMs,
   });
 
   return {

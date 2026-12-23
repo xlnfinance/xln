@@ -37,7 +37,7 @@ import { buildCrossMarketOfferFromBookOrder } from '../../../../entity/tx/handle
 import { createBook, getBookOrder } from '../../../../books/swap';
 import { replaceOrderbookPair } from '../../../../books/swap/order-index';
 import { crossJurisdictionBookQtyLots, crossJurisdictionExecutableQtyLots } from '../../../../books/swap/cross-j/quantity';
-import { createOrderbookExtState, ORDERBOOK_PRICE_SCALE } from '../../../../books/swap/types';
+import { createOrderbookExtState } from '../../../../books/swap/types';
 import { normalizeSwapOfferForOrderbook, swapKey } from '../../../../books/swap/swap-execution';
 import type { EntityInput, EntityState } from '../../../../entity/types';
 import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
@@ -55,6 +55,8 @@ import {
 
 const eth = makeJurisdiction('Ethereum', 1, '11', '12');
 const base = makeJurisdiction('Base', 8453, '21', '22');
+// The Hub on the lower chain id keeps the book, so an order from here has its book at the target Hub.
+const far = makeJurisdiction('Far', 9999, '31', '32');
 const sourceUser = entity('a1');
 const sourceHub = entity('a2');
 const targetHub = entity('a3');
@@ -65,24 +67,17 @@ const SOURCE_TOTAL = 40_000_000_000_000_000n;
 const TARGET_TOTAL = 100_000_000_000_000_000_000n;
 const NOW = 10_000;
 
-const prepareRoute = (orderId: string, bookOwnerEntityId: string, runtimeSeed = `fill-progress:${orderId}`): CrossJurisdictionSwapRoute => ({
+const prepareRoute = (orderId: string, bookOwner: string, runtimeSeed = `fill-progress:${orderId}`): CrossJurisdictionSwapRoute => ({
   ...buildPreparedCrossJurisdictionRoute(
     {
       orderId,
-      makerEntityId: sourceUser,
-      hubEntityId: sourceHub,
-      bookOwnerEntityId,
       sourceHubSignerId: sourceHubSigner,
       targetHubSignerId: targetHubSigner,
-      bookHubSignerId: bookOwnerEntityId === targetHub ? targetHubSigner : sourceHubSigner,
-      sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-      targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-      source: { jurisdiction: jref(eth), entityId: sourceUser, counterpartyEntityId: sourceHub, tokenId: 1, amount: SOURCE_TOTAL },
+      source: { jurisdiction: jref(bookOwner === targetHub ? far : eth), entityId: sourceUser, counterpartyEntityId: sourceHub, tokenId: 1, amount: SOURCE_TOTAL },
       target: { jurisdiction: jref(base), entityId: targetHub, counterpartyEntityId: targetUser, tokenId: 1, amount: TARGET_TOTAL },
       status: 'resting',
       createdAt: NOW,
       updatedAt: NOW,
-      expiresAt: 70_000,
     },
     { runtimeSeed, now: NOW },
   ),

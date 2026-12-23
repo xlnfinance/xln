@@ -1,12 +1,13 @@
 #!/usr/bin/env bun
 
 import { createHash } from 'node:crypto';
-import { crossJurisdictionBookOwnerRef, crossJurisdictionRouteOffer } from '../../../../extensions/cross-j/orderbook';
+import { crossJurisdictionBookOwnerRef, deriveCanonicalCrossJurisdictionMarket } from '../../../../extensions/cross-j/market';
+import { crossJurisdictionRouteOffer } from '../../../../extensions/cross-j/orderbook';
 import { normalizeSwapOfferForOrderbook, type NormalizedOrderbookOffer } from '../../../../books/swap/swap-execution';
-import { deriveCanonicalCrossJurisdictionMarket } from '../../../../extensions/cross-j/market';
 import { hasCrossJurisdictionBookOrder } from '../../../../books/swap/cross-j';
 import { compareStableText,safeStringify } from '../../../../protocol/serialization';
 import {
+enqueueRuntimeInput,
 submitCrossJurisdictionIntent,
 } from '../../../../runtime';
 import { computeCanonicalEntityHashesFromEnv } from '../../../storage/canonical-hash';
@@ -48,6 +49,7 @@ collectCommittedMarketMakerOfferIds,
 collectOfferIdsForAccount,
 MAX_OPEN_ORDERS_PER_ACCOUNT,
 deriveMarketMakerCrossOffersPerDirectedRoute,
+collectOutdatedMarketMakerCrossOrderIds,
 collectPendingCrossRequestOrderIds,
 countCommittedMarketMakerOffersForHub,
 countMarketMakerCrossJurisdictions,
@@ -744,6 +746,25 @@ const maintainSteadyCrossQuotes = async (
     jurisdictionCount,
   );
   if (desiredOffers.length === 0) return false;
+  const outdatedOrderIds = collectOutdatedMarketMakerCrossOrderIds(
+    env,
+    sourceContext.entityId,
+    sourceHubs.map(hub => hub.entityId),
+  ).slice(0, maxNewOffersTotal);
+  if (outdatedOrderIds.length > 0) {
+    enqueueRuntimeInput(env, {
+      runtimeTxs: [],
+      entityInputs: [{
+        entityId: sourceContext.entityId,
+        signerId: sourceContext.signerId,
+        entityTxs: outdatedOrderIds.map(orderId => ({
+          type: 'requestCrossJurisdictionClear' as const,
+          data: { orderId, cancelRemainder: true },
+        })),
+      }],
+    });
+    return true;
+  }
   if (process.env['XLN_MM_CROSS_QUOTE_DEBUG'] === '1') {
     const lookup = createPendingCrossRequestLookup(env);
     const counts = { desired: desiredOffers.length, committed: 0, pending: 0, registered: 0, requested: 0, free: 0 };

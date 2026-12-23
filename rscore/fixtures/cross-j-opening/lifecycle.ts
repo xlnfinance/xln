@@ -183,22 +183,15 @@ export const buildFixtureRuntimes = (twoOrderCredit?: bigint, shapeHubs?: HubSha
   }
   const routeFor = (orderId: string) => withCanonicalCrossJurisdictionRouteHash({
     orderId,
-    makerEntityId: sourceUser,
-    hubEntityId: sourceHub,
-    bookOwnerEntityId: sourceHub,
     sourceSignerId: sourceUserSigner,
     sourceHubSignerId: sourceHubSigner,
     targetHubSignerId: targetHubSigner,
     targetSignerId: targetUserSigner,
-    bookHubSignerId: sourceHubSigner,
-    sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-    targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
     source: { jurisdiction: jref(sourceJ), entityId: sourceUser, counterpartyEntityId: sourceHub, tokenId: 1, amount: 1_000n },
     target: { jurisdiction: jref(targetJ), entityId: targetHub, counterpartyEntityId: targetUser, tokenId: 1, amount: 900n },
     status: 'intent',
     createdAt: TIMESTAMP,
     updatedAt: TIMESTAMP,
-    expiresAt: 70_000,
   });
   const route = routeFor('cross-j-opening-lifecycle-v1');
   const routes = twoOrderCredit !== undefined ? [route, routeFor('cross-j-opening-lifecycle-v1-later')] : [route];

@@ -14,7 +14,6 @@ import { appendDefaultProposerCrossJMaterializations } from '../../../entity/tra
 import { createEmptyEnv } from '../../../runtime';
 
 import type { AccountTx } from '../../../types/account';
-import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 import type { EntityReplica } from '../../../entity/types';
 
 import { createDefaultDelta } from '../../../account/state/delta';
@@ -28,36 +27,12 @@ import {
   buildCrossJurisdictionCloseProof,
   buildCrossJurisdictionPullBinding,
   buildCrossJurisdictionPullReveal,
-  buildPreparedCrossJurisdictionRoute as buildPreparedCrossJurisdictionRouteCanonical,
+  buildPreparedCrossJurisdictionRoute,
   deriveCrossJurisdictionPrivateSeed,
   hashCrossJurisdictionCloseBinary,
-  withCanonicalCrossJurisdictionRouteHash as withCanonicalCrossJurisdictionRouteHashCanonical,
   cloneCrossJurisdictionCloseProof,
   cloneCrossJurisdictionRoute,
 } from '../../../extensions/cross-j/index';
-
-const TEST_DISPUTE_CONFIG = { leftResponseSeconds: 10, rightResponseSeconds: 10 } as const;
-type TestRouteInput = Omit<CrossJurisdictionSwapRoute, 'sourceDisputeConfig' | 'targetDisputeConfig'>;
-// Explicit fixture policy; production rejects a route that omits either
-// bilateral Account clock instead of supplying compatibility defaults.
-const withFixtureDisputeConfig = (route: TestRouteInput): CrossJurisdictionSwapRoute => ({
-  ...route,
-  sourceDisputeConfig: TEST_DISPUTE_CONFIG,
-  targetDisputeConfig: TEST_DISPUTE_CONFIG,
-} as CrossJurisdictionSwapRoute);
-const buildPreparedCrossJurisdictionRoute = (
-  route: TestRouteInput,
-  options: { runtimeSeed?: string; now: number },
-): CrossJurisdictionSwapRoute => buildPreparedCrossJurisdictionRouteCanonical(
-  withFixtureDisputeConfig(route),
-  options,
-);
-const withCanonicalCrossJurisdictionRouteHash = (
-  route: TestRouteInput,
-): CrossJurisdictionSwapRoute => withCanonicalCrossJurisdictionRouteHashCanonical(
-  withFixtureDisputeConfig(route),
-);
-
 
 import { type RuntimeEntityRoutingDeps } from '../../../runtime/delivery/topology/entity-routing';
 
@@ -144,7 +119,7 @@ describe('cross-jurisdiction hashledger swap', () => {
     const buildRoute = (
       orderId: string,
       options: {
-        status?: 'resting' | 'settled' | 'cancelled' | 'expired' | 'failed';
+        status?: 'resting' | 'settled' | 'cancelled' | 'failed';
         targetHub?: string;
         withoutTargetPull?: boolean;
       } = {},
@@ -152,10 +127,7 @@ describe('cross-jurisdiction hashledger swap', () => {
       const route = {
         ...buildPreparedCrossJurisdictionRoute(
           {
-      expiresAt: (env.state.timestamp) + 60_000,
             orderId,
-            makerEntityId: sourceUser,
-            hubEntityId: sourceHub,
             sourceSignerId: sourceSigner,
             source: {
               jurisdiction: jref(sourceJ),
@@ -205,8 +177,6 @@ describe('cross-jurisdiction hashledger swap', () => {
     const prepared = buildPreparedCrossJurisdictionRoute(
       {
         orderId: 'cross-clear-delayed',
-        makerEntityId: sourceUser,
-        hubEntityId: sourceHub,
         sourceHubSignerId: sourceHubSigner,
         targetHubSignerId: targetHubSigner,
         targetSignerId: targetUserSigner,
@@ -227,7 +197,6 @@ describe('cross-jurisdiction hashledger swap', () => {
         status: 'resting',
         createdAt: env.state.timestamp,
         updatedAt: env.state.timestamp,
-        expiresAt: 70_000,
       },
       { runtimeSeed: env.runtimeSeed, now: env.state.timestamp },
     );
@@ -412,8 +381,6 @@ describe('cross-jurisdiction hashledger swap', () => {
     const prepared = buildPreparedCrossJurisdictionRoute(
       {
         orderId: 'cross-close-lower-ratio-reject',
-        makerEntityId: sourceUser,
-        hubEntityId: sourceHub,
         source: {
           jurisdiction: jref(eth),
           entityId: sourceUser,
@@ -431,7 +398,6 @@ describe('cross-jurisdiction hashledger swap', () => {
         status: 'resting',
         createdAt: env.state.timestamp,
         updatedAt: env.state.timestamp,
-        expiresAt: 70_000,
       },
       { runtimeSeed: env.runtimeSeed, now: env.state.timestamp },
     );
@@ -508,8 +474,6 @@ describe('cross-jurisdiction hashledger swap', () => {
     const prepared = buildPreparedCrossJurisdictionRoute(
       {
         orderId: 'cross-close-forged-target-economics',
-        makerEntityId: sourceUser,
-        hubEntityId: sourceHub,
         source: {
           jurisdiction: jref(eth),
           entityId: sourceUser,
@@ -527,7 +491,6 @@ describe('cross-jurisdiction hashledger swap', () => {
         status: 'resting',
         createdAt: env.state.timestamp,
         updatedAt: env.state.timestamp,
-        expiresAt: 70_000,
       },
       {
         runtimeSeed: env.runtimeSeed,
@@ -604,8 +567,6 @@ describe('cross-jurisdiction hashledger swap', () => {
     const prepared = buildPreparedCrossJurisdictionRoute(
       {
         orderId: 'cross-close-forged-source-economics',
-        makerEntityId: sourceUser,
-        hubEntityId: sourceHub,
         source: {
           jurisdiction: jref(eth),
           entityId: sourceUser,
@@ -623,7 +584,6 @@ describe('cross-jurisdiction hashledger swap', () => {
         status: 'resting',
         createdAt: env.state.timestamp,
         updatedAt: env.state.timestamp,
-        expiresAt: 70_000,
       },
       { runtimeSeed: env.runtimeSeed, now: env.state.timestamp },
     );
@@ -741,8 +701,6 @@ describe('cross-jurisdiction hashledger swap', () => {
     const prepared = buildPreparedCrossJurisdictionRoute(
       {
         orderId: 'cross-clear-source-account',
-        makerEntityId: sourceUser,
-        hubEntityId: sourceHub,
         source: {
           jurisdiction: jref(eth),
           entityId: sourceUser,
@@ -760,7 +718,6 @@ describe('cross-jurisdiction hashledger swap', () => {
         status: 'resting',
         createdAt: env.state.timestamp,
         updatedAt: env.state.timestamp,
-        expiresAt: 70_000,
       },
       { runtimeSeed: env.runtimeSeed, now: env.state.timestamp },
     );

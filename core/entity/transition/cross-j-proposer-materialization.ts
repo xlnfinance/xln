@@ -8,7 +8,6 @@ import {
   buildPreparedCrossJurisdictionRoute,
   getCrossJurisdictionCommittedFillAmounts,
   getCrossJurisdictionPrivateSeed,
-  isCrossJurisdictionRouteExpired,
 } from '../../extensions/cross-j';
 import { MAX_ACCOUNT_FRAME_TXS } from '../../account/consensus/frame/hash';
 import { isLateOpeningAccountTx } from '../../account/consensus/dispute/deadline-policy';
@@ -19,7 +18,7 @@ import type { EntityRuntimeContext } from '../runtime-context';
 import type { EntityTx } from '../../types/entity-tx';
 import { hasPendingLocalJEvent } from '../../jurisdiction/machine/history/j-prefix-consensus';
 import { findAccountKey, normalizeEntityRef } from '../tx/account-key';
-import { crossJSourceClaimAt } from '../../extensions/cross-j/deadlines';
+import { crossJSourceClaimAt, isCrossJSourceClaimDue } from '../../extensions/cross-j/deadlines';
 import { accountHasCrossPullCloseQueued } from '../tx/j-events-htlc/cross-jurisdiction-helpers';
 import { isSourceRevealUnderway } from '../tx/j-events-htlc';
 import { getAccountPerspective } from '../../account/state/perspective';
@@ -415,7 +414,7 @@ export const appendDefaultProposerCrossJMaterializations = (
   const room = createOpeningRoom(env, replica.state);
   for (const route of routes) {
     const registering = route.status === 'target_prepared' || (route.status === 'intent' && pending.has(`setup:${route.orderId}`));
-    if (registering && !isCrossJurisdictionRouteExpired(route, env.state.timestamp)) room.reserve(route);
+    if (registering && !isCrossJSourceClaimDue(route, env.state.timestamp)) room.reserve(route);
   }
   for (const route of routes) {
     if (
@@ -424,9 +423,8 @@ export const appendDefaultProposerCrossJMaterializations = (
       route.targetPull ||
       pending.has(`setup:${route.orderId}`) ||
       normalizeEntityRef(route.source.counterpartyEntityId) !== normalizeEntityRef(replica.entityId) ||
-      // A peer chooses expiresAt; an intent past it can no longer be prepared
-      // (CROSS_J_EXPIRES_AT_INVALID halted the hub on the next wake).
-      isCrossJurisdictionRouteExpired(route, env.state.timestamp) ||
+      // Preparing it now would halt the hub (CROSS_J_OPENING_TOO_LATE).
+      isCrossJSourceClaimDue(route, env.state.timestamp) ||
       !room.fits(route)
     ) continue;
     room.reserve(route);

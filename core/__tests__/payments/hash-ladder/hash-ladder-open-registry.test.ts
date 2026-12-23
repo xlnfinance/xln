@@ -13,7 +13,7 @@ import {
   buildPreparedCrossJurisdictionRoute,
   deriveCrossJurisdictionPrivateSeed,
 } from '../../../extensions/cross-j';
-import { crossJurisdictionBookOwnerRef } from '../../../extensions/cross-j/orderbook';
+import { crossJurisdictionBookOwnerRef } from '../../../extensions/cross-j/market';
 import { revealWitness } from '../../../protocol/htlc/registry-slot';
 import { createEmptyEnv } from '../../../runtime';
 import type { CrossJurisdictionPullLeg, CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
@@ -39,14 +39,12 @@ const signerOf = (role: keyof typeof PARTIES) => deriveSignerAddressSync(SEED, P
 
 const resting = (): CrossJurisdictionSwapRoute => ({
   ...buildPreparedCrossJurisdictionRoute({
-    orderId: 'open-registry', makerEntityId: entity('01'), hubEntityId: entity('02'),
+    orderId: 'open-registry',
     sourceSignerId: signerOf('sourceUser'), sourceHubSignerId: signerOf('sourceHub'),
     targetHubSignerId: signerOf('targetHub'), targetSignerId: signerOf('targetUser'),
     source: { jurisdiction: jref(sourceJ), entityId: entity('01'), counterpartyEntityId: entity('02'), tokenId: 1, amount: 1000n },
     target: { jurisdiction: jref(targetJ), entityId: entity('03'), counterpartyEntityId: entity('04'), tokenId: 1, amount: 900n },
-    sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-    targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-    status: 'intent', createdAt: 1000, updatedAt: 1000, expiresAt: 61_000,
+    status: 'intent', createdAt: 1000, updatedAt: 1000,
   }, { runtimeSeed: SEED, now: 1000 }),
   status: 'resting',
 });
@@ -188,7 +186,7 @@ test('no peer can hand this Entity registry evidence: it would skip its own reve
 
 test('a finished route records a late reveal and does nothing else', async () => {
   for (const leg of ['source', 'target'] as const) {
-    for (const status of ['settled', 'cancelled', 'expired'] as const) {
+    for (const status of ['settled', 'cancelled'] as const) {
       const { state, route, observe } = party(`${leg}User`);
       state.crossJurisdictionSwaps!.set(route.orderId, { ...route, status });
       const before = computeEntityConsensusSectionDigestsCold(state);

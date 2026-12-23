@@ -13,7 +13,7 @@ import {
   buildPreparedCrossJurisdictionRoute,
   withCanonicalCrossJurisdictionRouteHash,
 } from '../../../core/extensions/cross-j';
-import { CROSS_J_MAX_ORDER_MS } from '../../../core/extensions/cross-j/deadlines';
+import { crossJDeadlines, crossJSourceClaimAt } from '../../../core/extensions/cross-j/deadlines';
 import type { CrossJurisdictionBookAdmission, CrossJurisdictionSwapRoute } from '../../../core/types/cross-jurisdiction';
 import type { EntityTx } from '../../../core/types/entity-tx';
 import {
@@ -123,12 +123,12 @@ const cases = (): Case[] => {
   const foreign = reissued(base, { source: { ...base.source, jurisdiction: `stack:5:${`0x${'77'.repeat(20)}`}` } });
   const foreignSigner = reissued(base, { sourceHubSignerId: SOURCE_USER_SIGNER });
   const moreGive = reissued(base, { source: { ...base.source, amount: 2_000n } });
-  const atTargetHub = reissued(base, { bookOwnerEntityId: TARGET_HUB, bookHubSignerId: TARGET_HUB_SIGNER });
+  // The target Hub keeps the book when its chain id is the lower one.
+  const atTargetHub = reissued(base, { source: { ...base.source, jurisdiction: `stack:9999:0x${'77'.repeat(20)}` } });
   const signer = reissued(preparedRoute(), { targetHubSignerId: SOURCE_USER_SIGNER });
-  const expiry = (expiresAt: number) => ({
-    expiresAt, timePolicy: { ...base.timePolicy!, runtimeExpiresAtMs: expiresAt },
-  });
-  const far = resting(materialized(reissued(base, expiry(NOW + CROSS_J_MAX_ORDER_MS + 1))));
+  const far = resting(materialized(reissued(base, { createdAt: NOW + 86_400_000 + 1 })));
+  const claimAt = crossJSourceClaimAt(crossJDeadlines(base).source);
+  const atClaim = (value: EntityState): EntityState => Object.assign(value, { timestamp: claimAt });
   const pulls = materialized(base);
   const earlyTarget: Route = { ...pulls, targetPull: { ...pulls.targetPull!, deadline: 1 } };
   return [
@@ -148,10 +148,8 @@ const cases = (): Case[] => {
     { name: 'admit-too-far', initial: sourceHub(), tx: admit(far) },
     { name: 'close-unknown-order', initial: sourceHub(), tx: close(resting()) },
     { name: 'prepare-wrong-hash', initial: sourceHub(), tx: prepare({ ...base, routeHash: OTHER }) },
-    { name: 'prepare-no-deadline', initial: sourceHub(), tx: prepare({ ...base, ...expiry(999) }) },
+    { name: 'prepare-no-time', initial: sourceHub(), tx: prepare({ ...base, createdAt: 0 }) },
     { name: 'prepare-one-pull', initial: sourceHub(), tx: prepare({ ...base, sourcePull: preparedRoute().sourcePull! }) },
-    { name: 'prepare-year-long-dispute', initial: sourceHub(), tx: prepare({ ...base, sourceDisputeConfig: { leftResponseSeconds: 31_536_000, rightResponseSeconds: 1 } }) },
-    { name: 'prepare-bad-registry', initial: sourceHub(), tx: prepare({ ...base, domain: { ...base.domain!, sourceEntityRegistryAddress: 'registry' } }) },
     { name: 'prepare-same-stack', initial: sourceHub(), tx: prepare({ ...base, target: { ...base.target, jurisdiction: base.source.jurisdiction } }) },
     { name: 'prepare-colon-order', initial: sourceHub(), tx: prepare(reissued(base, { orderId: 'a:b' })) },
     { name: 'prepare-at-target-hub', initial: targetHub(), tx: prepare(base) },
@@ -168,7 +166,7 @@ const cases = (): Case[] => {
     { name: 'prepare-retired-other-terms', initial: sourceHub(retired), tx: prepare(moreGive) },
     { name: 'prepare-without-account', initial: state(SOURCE_HUB, SOURCE_HUB_SIGNER, OTHER), tx: prepare(base) },
     { name: 'prepare-user-with-pulls', initial: state(SOURCE_USER, SOURCE_USER_SIGNER, SOURCE_HUB), tx: prepare(preparedRoute()) },
-    { name: 'prepare-user-expired', initial: state(SOURCE_USER, SOURCE_USER_SIGNER, SOURCE_HUB), tx: prepare(reissued(base, expiry(NOW))) },
+    { name: 'prepare-user-expired', initial: atClaim(state(SOURCE_USER, SOURCE_USER_SIGNER, SOURCE_HUB)), tx: prepare(base) },
     { name: 'register-wrong-hash', initial: targetHub(), tx: register({ ...resting(), routeHash: OTHER }) },
     { name: 'register-no-pulls', initial: targetHub(), tx: register({ ...base, status: 'resting' }) },
     { name: 'register-elsewhere', initial: state(OTHER, SOURCE_USER_SIGNER, SOURCE_USER), tx: register(resting()) },
@@ -185,7 +183,7 @@ const cases = (): Case[] => {
     { name: 'admit-at-target-hub', initial: targetHub(), tx: admit(resting()) },
     { name: 'admit-unknown-token', initial: sourceHub(), tx: admit(resting(materialized(unknownToken))) },
     { name: 'admit-without-pulls', initial: sourceHub(), tx: admit({ ...base, status: 'resting' }) },
-    { name: 'admit-expired', initial: sourceHub(), tx: admit(resting(materialized(reissued(base, expiry(NOW)), NOW - 1))) },
+    { name: 'admit-expired', initial: atClaim(sourceHub()), tx: admit(resting()) },
     { name: 'admit-closed', initial: withAdmission({ status: 'closed' }), tx: admit(resting()) },
     { name: 'admit-resolving', initial: withAdmission({ status: 'resolving' }), tx: admit(resting()) },
     { name: 'admit-closed-other-terms', initial: withAdmission({ status: 'closed' }), tx: admit(resting(materialized(moreGive))) },

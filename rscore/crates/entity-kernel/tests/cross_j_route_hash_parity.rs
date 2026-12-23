@@ -40,14 +40,6 @@ fn object(entries: Vec<(&str, CanonicalValue)>) -> CanonicalValue {
 fn route(route_hash: Option<&str>) -> CanonicalValue {
     let mut fields = vec![
         ("orderId", string("order-1")),
-        (
-            "makerEntityId",
-            string("0x2222222222222222222222222222222222222222222222222222222222222222"),
-        ),
-        (
-            "hubEntityId",
-            string("0x1111111111111111111111111111111111111111111111111111111111111111"),
-        ),
         ("sourceSignerId", string("source-user-signer")),
         ("sourceHubSignerId", string("source-hub-signer")),
         ("targetHubSignerId", string("target-hub-signer")),
@@ -96,24 +88,9 @@ fn route(route_hash: Option<&str>) -> CanonicalValue {
                 ),
             ]),
         ),
-        (
-            "sourceDisputeConfig",
-            object(vec![
-                ("leftResponseSeconds", number(3_600)),
-                ("rightResponseSeconds", number(86_400)),
-            ]),
-        ),
-        (
-            "targetDisputeConfig",
-            object(vec![
-                ("leftResponseSeconds", number(3_600)),
-                ("rightResponseSeconds", number(86_400)),
-            ]),
-        ),
         ("status", string("intent")),
         ("createdAt", number(1_000)),
         ("updatedAt", number(1_000)),
-        ("expiresAt", number(61_000)),
     ];
     if let Some(route_hash) = route_hash {
         fields.push(("routeHash", string(route_hash)));
@@ -159,10 +136,7 @@ fn authority(signer: &str) -> EntityFrameAuthority {
 fn source_account_view() -> BTreeMap<String, LocalAccountFinancialView> {
     BTreeMap::from([(
         "0x1111111111111111111111111111111111111111111111111111111111111111".into(),
-        LocalAccountFinancialView {
-            dispute_config: xln_rscore_engine::AccountDisputeConfig::new(3600, 86400).unwrap(),
-            ..test_fixtures::account_view()
-        },
+        test_fixtures::account_view(),
     )])
 }
 
@@ -194,7 +168,7 @@ fn typescript_route_hash_vector_is_materialized_before_state_commit() {
     assert_eq!(
         hash,
         Some(&string(
-            "0x5a5fca210f865d4a61b46cd11a8145a248a4714321361bdccbb85909ffe1cfc9"
+            "0x7a2a9481720e5172dc58a022696838d89b744442444c8a75dc9cc8bcb2a42b99"
         ))
     );
     assert_eq!(
@@ -207,64 +181,6 @@ fn typescript_route_hash_vector_is_materialized_before_state_commit() {
                 .root_hash())
         ),
         "0xf620aa9ee1073ad52ff0ebe3310b104976a2cbffe12702836b73c00ffdb00b8f"
-    );
-}
-
-#[test]
-fn cross_j_domain_override_preserves_typescript_authorization_and_rejects_substitution() {
-    let signed_hash = "0xf3dab781879e165b10e713922037603a08a085e09a1f06872b11c25e3628a947";
-    let mut supplied = route(Some(signed_hash));
-    let CanonicalValue::Object(fields) = &mut supplied else {
-        panic!("route object")
-    };
-    fields.push((
-        "domain".into(),
-        object(vec![
-            (
-                "sourceStackId",
-                string("stack:999:0x9999999999999999999999999999999999999999"),
-            ),
-            (
-                "targetStackId",
-                string("stack:888:0x8888888888888888888888888888888888888888"),
-            ),
-        ]),
-    ));
-    let mut state = EntityStateSlice::empty(
-        "0x2222222222222222222222222222222222222222222222222222222222222222",
-        1_000,
-    );
-    // The source user's existing board authorizes this exact domain and both
-    // leg jurisdictions. A hub cannot substitute the default domain under
-    // the same hash, nor may canonicalization rewrite the signed domain.
-    apply_cross_jurisdiction_entity_txs(
-        &mut state,
-        &source_account_view(),
-        &[prepare(supplied.clone())],
-        Some("source-user-signer"),
-        &authority("source-user-signer"),
-    )
-    .expect("TS signed domain before state commit");
-    let committed = state.cross_jurisdiction_authorizations.as_ref().unwrap();
-    let before = committed.root_hash();
-    let canonical = xln_rscore_engine::cross_j_route::canonical_route(&supplied).unwrap();
-    assert_eq!(committed.get("order-1"), Some(&canonical));
-    let refused = apply_cross_jurisdiction_entity_txs(
-        &mut state,
-        &BTreeMap::new(),
-        &[prepare(route(Some(signed_hash)))],
-        Some("source-user-signer"),
-        &authority("source-user-signer"),
-    )
-    .expect("domain substitution under existing hash is answered");
-    assert!(refused.outputs.is_empty());
-    assert_eq!(
-        state
-            .cross_jurisdiction_authorizations
-            .as_ref()
-            .unwrap()
-            .root_hash(),
-        before
     );
 }
 
@@ -312,65 +228,21 @@ fn growing_collection_matches_typescript_leaf_admission_limits() {
     assert!(collection.is_empty());
 }
 
-#[test]
-fn malformed_domain_addresses_cannot_hash_as_absent_authorization() {
-    for name in [
-        "sourceEntityRegistryAddress",
-        "targetEntityRegistryAddress",
-        "sourceClauseEvaluatorAddress",
-        "targetClauseEvaluatorAddress",
-    ] {
-        for value in [
-            string("invalid"),
-            string(""),
-            CanonicalValue::Null,
-            number(1),
-        ] {
-            let mut supplied = route(None);
-            let CanonicalValue::Object(fields) = &mut supplied else {
-                panic!("route")
-            };
-            fields.push(("domain".into(), object(vec![(name, value)])));
-            assert_eq!(
-                xln_rscore_engine::cross_j_route::canonical_route(&supplied)
-                    .expect_err("malformed address"),
-                "CROSS_J_DOMAIN_ADDRESS_INVALID"
-            );
-        }
-    }
-}
-
 /// TS `toEntityId` refuses an Entity id that is not exactly `0x` and 64 lowercase hex digits.
 /// Repairing one here would commit a route the other engine answers as invalid.
 #[test]
 fn route_entity_ids_are_refused_unless_already_canonical() {
     let id = format!("0x{}", "ab".repeat(32));
-    let with = |leg: Option<&str>, name: &str, value: &str| {
+    let with = |leg: &str, name: &str, value: &str| {
         let mut supplied = route(None);
-        let CanonicalValue::Object(fields) = &mut supplied else {
-            panic!("route")
-        };
-        let mut fields = fields;
-        if let Some(leg) = leg {
-            let (_, CanonicalValue::Object(inner)) =
-                fields.iter_mut().find(|(key, _)| key == leg).expect("leg")
-            else {
-                panic!("leg")
-            };
-            fields = inner;
-        }
-        fields.retain(|(key, _)| key != name);
-        fields.push((name.into(), string(value)));
+        put(object_mut(&mut supplied, leg), name, string(value));
         xln_rscore_engine::cross_j_route::canonical_route(&supplied)
     };
     for (leg, name) in [
-        (None, "makerEntityId"),
-        (None, "hubEntityId"),
-        (None, "bookOwnerEntityId"),
-        (Some("source"), "entityId"),
-        (Some("source"), "counterpartyEntityId"),
-        (Some("target"), "entityId"),
-        (Some("target"), "counterpartyEntityId"),
+        ("source", "entityId"),
+        ("source", "counterpartyEntityId"),
+        ("target", "entityId"),
+        ("target", "counterpartyEntityId"),
     ] {
         with(leg, name, &id).expect("canonical id");
         for value in [
@@ -383,7 +255,7 @@ fn route_entity_ids_are_refused_unless_already_canonical() {
             assert_eq!(
                 with(leg, name, &value),
                 Err(format!("FINTECH-SAFETY: Invalid EntityId format: {value}")),
-                "{leg:?}.{name}"
+                "{leg}.{name}"
             );
         }
     }
@@ -427,34 +299,15 @@ fn route_identities_are_visible_ascii() {
     ] {
         for name in [
             "orderId",
-            "makerEntityId",
-            "hubEntityId",
-            "bookOwnerEntityId",
-            "venueId",
             "sourceSignerId",
             "sourceHubSignerId",
             "targetHubSignerId",
             "targetSignerId",
-            "bookHubSignerId",
             "routeHash",
         ] {
             let mut supplied = canonical.clone();
             put(&mut supplied, name, string(text));
             assert_eq!(check(&supplied), code(name));
-        }
-        for name in [
-            "sourceStackId",
-            "targetStackId",
-            "sourceAssetRef",
-            "targetAssetRef",
-            "sourceEntityRegistryAddress",
-            "targetEntityRegistryAddress",
-            "sourceClauseEvaluatorAddress",
-            "targetClauseEvaluatorAddress",
-        ] {
-            let mut supplied = canonical.clone();
-            put(object_mut(&mut supplied, "domain"), name, string(text));
-            assert_eq!(check(&supplied), code(&format!("DOMAIN_{name}")));
         }
         let mut supplied = canonical.clone();
         put(
@@ -464,18 +317,6 @@ fn route_identities_are_visible_ascii() {
         );
         assert_eq!(check(&supplied), code("SOURCE_JURISDICTION"));
     }
-    let expiry = object_mut(&mut canonical.clone(), "expiresAt").clone();
-    let mut supplied = canonical.clone();
-    put(
-        &mut supplied,
-        "expiresAt",
-        CanonicalValue::Number(
-            xln_rscore_protocol::CanonicalNumber::try_from_u64(1).expect("number"),
-        ),
-    );
-    assert_eq!(check(&supplied), code("TIME_EXPIRES"));
-    put(&mut supplied, "expiresAt", expiry);
-    assert_eq!(check(&supplied), Ok(()));
 }
 
 /// TypeScript trims U+FEFF from a jurisdiction and keeps U+0085, which then is no stack.

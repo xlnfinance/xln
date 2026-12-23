@@ -96,7 +96,7 @@ try {
           targetHubEntityId: targetHub.entityId, targetUserEntityId: target.entityId,
           sourceUserSignerId: source.signerId, sourceHubSignerId: sourceHub.signerId,
           targetHubSignerId: targetHub.signerId, targetUserSignerId: target.signerId,
-          sourceTokenId: 1, sourceAmount: amount, targetTokenId: 1, targetAmount: amount, expiresInMs: 600_000 });
+          sourceTokenId: 1, sourceAmount: amount, targetTokenId: 1, targetAmount: amount });
         await save(`submitting-${index}`);
         await userWallet.submitCrossJurisdictionIntent(result.route);
       }

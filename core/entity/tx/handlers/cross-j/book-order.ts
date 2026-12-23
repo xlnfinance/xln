@@ -9,7 +9,6 @@ import {
   cloneCrossJurisdictionRoute,
   applyCrossJurisdictionFillProgress,
   getCrossJurisdictionExecutedAmounts,
-  isCrossJurisdictionRouteExpired,
   transitionCrossJurisdictionRouteStatus,
   withCanonicalCrossJurisdictionRouteHash,
 } from '../../../../extensions/cross-j/index';
@@ -17,12 +16,12 @@ import {
   buildCrossJurisdictionMarketOffer,
   crossJurisdictionBookAdmissionKey,
   crossJurisdictionBookAdmissionKeyFor,
-  crossJurisdictionBookOwnerRef,
   crossJurisdictionRouteOffer,
   markCrossJurisdictionBookAdmissionClosed,
   openCrossJurisdictionBookAdmission,
 } from '../../../../extensions/cross-j/orderbook';
-import { crossJNewRouteError } from '../../../../extensions/cross-j/deadlines';
+import { crossJNewRouteError, isCrossJSourceClaimDue } from '../../../../extensions/cross-j/deadlines';
+import { crossJurisdictionBookOwnerRef } from '../../../../extensions/cross-j/market';
 import { isCrossJurisdictionOpeningRoute } from '../../../../extensions/cross-j/route-shape';
 import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
 import type { EntityState } from '../../../types';
@@ -142,7 +141,7 @@ export const handleAdmitCrossJurisdictionBookOrderEntityTx = (
     addMessage(newState, `🌉 Cross-j book admit ${route.orderId}: duplicate ${admitted.status}`);
     return { newState, outputs: [], swapOffersCreated: [] };
   }
-  const isOver = isCrossJurisdictionRouteExpired(route, now)
+  const isOver = isCrossJSourceClaimDue(route, now)
     || (stored ? !isCrossJurisdictionOpeningRoute(stored) : crossJNewRouteError(route, now) !== null);
   if (!route.sourcePull || !route.targetPull || isOver) {
     throw rejectFailure('CROSS_J_BOOK_ADMIT_REJECTED', `CROSS_J_BOOK_ADMIT_REJECTED: order=${route.orderId}`);

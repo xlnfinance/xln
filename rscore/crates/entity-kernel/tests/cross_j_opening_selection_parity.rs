@@ -187,26 +187,10 @@ fn route(order_id: &str) -> CanonicalValue {
             "routeHash",
             string(&repeated_hash(&format!("route:{order_id}"))),
         ),
-        ("makerEntityId", string(source_user)),
-        ("hubEntityId", string(SOURCE_HUB)),
         ("sourceSignerId", string(SOURCE_USER_SIGNER)),
         ("sourceHubSignerId", string(SOURCE_HUB_SIGNER)),
         ("targetHubSignerId", string(TARGET_HUB_SIGNER)),
         ("targetSignerId", string(TARGET_USER_SIGNER)),
-        (
-            "sourceDisputeConfig",
-            object([
-                ("leftResponseSeconds", number(10)),
-                ("rightResponseSeconds", number(10)),
-            ]),
-        ),
-        (
-            "targetDisputeConfig",
-            object([
-                ("leftResponseSeconds", number(10)),
-                ("rightResponseSeconds", number(10)),
-            ]),
-        ),
         (
             "source",
             object([
@@ -242,7 +226,6 @@ fn route(order_id: &str) -> CanonicalValue {
         ("status", string("intent")),
         ("createdAt", number(1_000)),
         ("updatedAt", number(1_000)),
-        ("expiresAt", number(61_000)),
     ])
 }
 
@@ -456,9 +439,14 @@ fn rust_selector_matches_every_typescript_cross_j_opening_vector() {
             case.local_room,
             case.local_frozen,
         );
-        let selection =
-            select_cross_j_opening_proposal(local.entity_id, Some(&routes), &local_view, &siblings, 0)
-                .unwrap_or_else(|error| panic!("{}: {error}", case.name));
+        let selection = select_cross_j_opening_proposal(
+            local.entity_id,
+            Some(&routes),
+            &local_view,
+            &siblings,
+            0,
+        )
+        .unwrap_or_else(|error| panic!("{}: {error}", case.name));
         assert_eq!(
             can_propose_beside_waiting_legs(&selection, &local_view),
             case.expected.work,

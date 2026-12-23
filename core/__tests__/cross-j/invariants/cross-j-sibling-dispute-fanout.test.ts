@@ -1,3 +1,4 @@
+import { crossJDeadlines } from '../../../extensions/cross-j/deadlines';
 import { describe, expect, test } from 'bun:test';
 
 import {
@@ -7,7 +8,6 @@ import {
   cloneCrossJurisdictionRoute,
   deriveCrossJurisdictionPrivateSeed,
 } from '../../../extensions/cross-j';
-import { committedCrossJSourceResponseWindowMs } from '../../../extensions/cross-j/prepared-route';
 import {
   EntityCollectionCandidateMap,
   PersistentEntityCollectionMap,
@@ -45,8 +45,6 @@ const baseRoute = (
   },
 ): CrossJurisdictionSwapRoute => ({
   orderId,
-  makerEntityId: parties.sourceUser,
-  hubEntityId: parties.sourceHub,
   sourceSignerId: parties.sourceSigner,
   targetSignerId: parties.targetSigner,
   sourceHubSignerId: parties.sourceHubSigner,
@@ -58,7 +56,6 @@ const baseRoute = (
     tokenId: 1,
     amount: 100n,
   },
-  sourceDisputeConfig: { leftResponseSeconds: 86_400, rightResponseSeconds: 3_600 },
   target: {
     jurisdiction: 'base',
     entityId: parties.targetHub,
@@ -66,8 +63,8 @@ const baseRoute = (
     tokenId: 1,
     amount: 90n,
   },
-  targetDisputeConfig: { leftResponseSeconds: 3_600, rightResponseSeconds: 86_400 },
   sourcePull: {
+    deadline: crossJDeadlines({ createdAt: 1 }).source,
     pullId: `${orderId}:source`,
     tokenId: 1,
     amount: 100n,
@@ -76,6 +73,7 @@ const baseRoute = (
     partialRoot: `0x${'22'.repeat(32)}`,
   },
   targetPull: {
+    deadline: crossJDeadlines({ createdAt: 1 }).target,
     pullId: `${orderId}:target`,
     tokenId: 1,
     amount: 90n,
@@ -94,7 +92,6 @@ const prepare = (intent: CrossJurisdictionSwapRoute, runtimeSeed: string, now: n
   intent.source.jurisdiction = jref(makeJurisdiction('Ethereum', 1, '11', '12'));
   intent.target.jurisdiction = jref(makeJurisdiction('Base', 8453, '21', '22'));
   intent.status = 'intent';
-  intent.expiresAt = 61_000;
   return buildPreparedCrossJurisdictionRoute(intent, { runtimeSeed, now });
 };
 
@@ -374,28 +371,6 @@ describe('cross-j sibling dispute fanout', () => {
 
     const account = result.newState.accounts.get(targetUser);
     expect(account?.status === 'dispute_preparing' || account?.status === 'disputed').toBe(true);
-  });
-
-  test('prepare rejects a route clock that differs from the signed Account clock', () => {
-    const eth = makeJurisdiction('Ethereum', 1, '11', '12');
-    const sourceUser = entity('71');
-    const sourceHub = entity('72');
-    const state = makeState(sourceUser, addr('a1'), eth, sourceHub);
-    const account = getTestAccountForWrite(state, sourceHub);
-    account.state.disputeConfig = { leftResponseSeconds: 10, rightResponseSeconds: 11 };
-    const route = baseRoute('delay-mismatch', {
-      sourceUser,
-      sourceHub,
-      targetHub: entity('73'),
-      targetUser: entity('74'),
-      sourceSigner: addr('a1'),
-      targetSigner: addr('a2'),
-      sourceHubSigner: addr('a3'),
-      targetHubSigner: addr('a4'),
-    });
-    expect(() => committedCrossJSourceResponseWindowMs(state, route)).toThrow(
-      /CROSS_J_PREPARED_SOURCE_ACCOUNT_CLOCK_MISMATCH/,
-    );
   });
 
   test('materializeCrossJurisdictionClear refuses to disclose binary while source Account is disputed', () => {

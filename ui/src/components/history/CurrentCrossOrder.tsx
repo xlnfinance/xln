@@ -11,7 +11,6 @@ const labels: Record<RuntimeAdapterCrossOrder['status'], string> = {
   clearing: 'Settling',
   settled: 'Settled locally',
   cancelled: 'Cancelled locally',
-  expired: 'Expired locally',
 };
 
 export function CurrentCrossOrder({ entityId, orderId }: { entityId: string; orderId: string }) {

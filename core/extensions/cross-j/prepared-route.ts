@@ -2,7 +2,6 @@ import { haltRuntimeFailure } from "../../protocol/errors/failure-taxonomy";
 
 import type { CrossJurisdictionSwapRoute } from '../../types/cross-jurisdiction';
 import type { EntityState } from '../../entity/types';
-import { canonicalAccountDisputeConfig } from '../../account/config/dispute-config';
 import {
   cloneCrossJurisdictionRoute,
   deriveCrossJurisdictionPullId,
@@ -10,107 +9,6 @@ import {
   withCanonicalCrossJurisdictionRouteHash,
 } from './index';
 import { TIMING } from '../../config/constants';
-import { toUnixS, unixSToUnixMs } from '../../protocol/units';
-import { normalizeEntityRef } from '../../support/boundary-guards';
-
-const accountForLeg = (
-  state: EntityState,
-  route: CrossJurisdictionSwapRoute,
-  leg: 'source' | 'target',
-) => {
-  const self = normalizeEntityRef(state.entityId);
-  const routeLeg = route[leg];
-  const entity = normalizeEntityRef(routeLeg.entityId);
-  const counterparty = normalizeEntityRef(routeLeg.counterpartyEntityId);
-  const expectedAccount = self === entity
-    ? counterparty
-    : self === counterparty
-      ? entity
-      : '';
-  if (!expectedAccount) throw haltRuntimeFailure("CROSS_J_PREPARED", `CROSS_J_PREPARED_${leg.toUpperCase()}_PARTICIPANT_INVALID:${route.orderId}`);
-  const account = state.accounts.get(expectedAccount);
-  if (account) return account;
-  throw haltRuntimeFailure("CROSS_J_PREPARED", `CROSS_J_PREPARED_${leg.toUpperCase()}_ACCOUNT_MISSING:${route.orderId}`);
-};
-
-const routeDisputeConfig = (
-  route: CrossJurisdictionSwapRoute,
-  leg: 'source' | 'target',
-): ReturnType<typeof canonicalAccountDisputeConfig> => canonicalAccountDisputeConfig(
-  leg === 'source' ? route.sourceDisputeConfig : route.targetDisputeConfig,
-);
-
-const assertAccountClockMatchesRoute = (
-  state: EntityState,
-  route: CrossJurisdictionSwapRoute,
-  leg: 'source' | 'target',
-) => {
-  const account = accountForLeg(state, route, leg);
-  const actual = canonicalAccountDisputeConfig(account.state.disputeConfig);
-  const expected = routeDisputeConfig(route, leg);
-  if (
-    actual.leftResponseSeconds !== expected.leftResponseSeconds ||
-    actual.rightResponseSeconds !== expected.rightResponseSeconds
-  ) {
-    throw haltRuntimeFailure("CROSS_J_PREPARED", `CROSS_J_PREPARED_${leg.toUpperCase()}_ACCOUNT_CLOCK_MISMATCH:${route.orderId}:` +
-      `actual=${actual.leftResponseSeconds},${actual.rightResponseSeconds}:` +
-      `route=${expected.leftResponseSeconds},${expected.rightResponseSeconds}`);
-  }
-  return expected;
-};
-
-const responseWindowForEntity = (
-  route: CrossJurisdictionSwapRoute,
-  leg: 'source' | 'target',
-  entityId: string,
-): number => {
-  const routeLeg = route[leg];
-  const leftEntity = normalizeEntityRef(routeLeg.entityId) < normalizeEntityRef(routeLeg.counterpartyEntityId)
-    ? normalizeEntityRef(routeLeg.entityId)
-    : normalizeEntityRef(routeLeg.counterpartyEntityId);
-  const config = routeDisputeConfig(route, leg);
-  return normalizeEntityRef(entityId) === leftEntity
-    ? config.leftResponseSeconds
-    : config.rightResponseSeconds;
-};
-
-export const committedCrossJSourceResponseWindowMs = (
-  state: EntityState,
-  route: CrossJurisdictionSwapRoute,
-): number => {
-  assertAccountClockMatchesRoute(state, route, 'source');
-  return unixSToUnixMs(toUnixS(
-    responseWindowForEntity(route, 'source', route.source.counterpartyEntityId),
-  ));
-};
-
-const committedCrossJTargetResponseWindowMs = (
-  state: EntityState,
-  route: CrossJurisdictionSwapRoute,
-): number => {
-  assertAccountClockMatchesRoute(state, route, 'target');
-  return unixSToUnixMs(toUnixS(
-    responseWindowForEntity(route, 'target', route.target.counterpartyEntityId),
-  ));
-};
-
-/**
- * Validate the local leg's exact signed Account clock. Source and Target use
- * independent dispute clocks. Route admission separately enforces the signed
- * absolute deadlines and the bounded Source-to-Target delivery margin.
- */
-const assertLocalCrossJDisputeClock = (
-  state: EntityState,
-  route: CrossJurisdictionSwapRoute,
-): void => {
-  const self = normalizeEntityRef(state.entityId);
-  const onSourceLeg = self === normalizeEntityRef(route.source.entityId)
-    || self === normalizeEntityRef(route.source.counterpartyEntityId);
-  const onTargetLeg = self === normalizeEntityRef(route.target.entityId)
-    || self === normalizeEntityRef(route.target.counterpartyEntityId);
-  if (onSourceLeg) committedCrossJSourceResponseWindowMs(state, route);
-  if (onTargetLeg) committedCrossJTargetResponseWindowMs(state, route);
-};
 
 const assertBytes32 = (value: unknown, code: string): string => {
   const normalized = String(value ?? '');
@@ -169,9 +67,6 @@ export const validatePreparedCrossJurisdictionRoute = (
     ),
     'CROSS_J_PREPARED_TARGET_SIGNED_AMOUNT',
   );
-  // Route hash commits both Account clocks. This makes the cross-domain safety
-  // comparison deterministic instead of trusting mutable jurisdiction config.
-  assertLocalCrossJDisputeClock(state, route);
   const fullHash = assertBytes32(sourcePull.fullHash, 'CROSS_J_PREPARED_FULL_HASH_INVALID');
   const partialRoot = assertBytes32(sourcePull.partialRoot, 'CROSS_J_PREPARED_PARTIAL_ROOT_INVALID');
   assertEqual(assertBytes32(targetPull.fullHash, 'CROSS_J_PREPARED_FULL_HASH_INVALID'), fullHash, 'CROSS_J_PREPARED_FULL_HASH_MISMATCH');

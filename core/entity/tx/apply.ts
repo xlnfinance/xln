@@ -414,7 +414,7 @@ const entityTxDispatchers: EntityTxDispatcherMap = {
       options?.mutableFrameState,
     ),
   orderbookSweepCrossJurisdiction: (env, state, tx, options) =>
-    handleOrderbookSweepCrossJurisdictionEntityTx(env, state, tx, options?.storageChanges, options?.mutableFrameState),
+    handleOrderbookSweepCrossJurisdictionEntityTx(env, state, tx, options?.mutableFrameState),
   admitCrossJurisdictionBookOrder: (env, state, tx, options) =>
     handleAdmitCrossJurisdictionBookOrderEntityTx(env, state, tx, options),
   removeCrossJurisdictionBookOrder: (env, state, tx, options) =>

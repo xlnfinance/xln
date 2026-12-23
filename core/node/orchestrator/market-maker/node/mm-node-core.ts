@@ -23,12 +23,11 @@ import { deriveSameOrderbookPriceBandBounds } from '../../../../books/swap/price
 import { readBooleanEnv, readPositiveIntegerEnv } from '../../../../config/environment';
 import { resolveCrossJurisdictionRuntimeTopology } from '../../../../extensions/cross-j/boundary';
 import {
-  deriveCanonicalCrossJurisdictionBookOwnerForLegs,
   deriveCanonicalCrossJurisdictionMarketForLegs,
   isCrossJurisdictionTerminalStatus,
   withCanonicalCrossJurisdictionRouteHash,
 } from '../../../../extensions/cross-j/index';
-import { crossJurisdictionBookOwnerRef } from '../../../../extensions/cross-j/orderbook';
+import { crossJurisdictionBookOwnerRef } from '../../../../extensions/cross-j/market';
 import { createStructuredLogger } from '../../../../support/logger';
 import type { JAdapter } from '../../../../jurisdiction/adapter/types';
 import { attachManagedJurisdiction } from '../../mesh/attach-jurisdiction';
@@ -352,10 +351,6 @@ export const emitMarketMakerBootstrapDebugEvent = (event: string, fields: Record
     );
   }
 };
-const MARKET_MAKER_CROSS_EXPIRY_MS = Math.max(
-  60_000,
-  readPositiveIntegerEnv('MARKET_MAKER_CROSS_EXPIRY_MS', 24 * 60 * 60 * 1000),
-);
 export const yieldMarketMakerApi = async (): Promise<void> => {
   await new Promise<void>(resolve => setTimeout(resolve, MARKET_MAKER_API_YIELD_MS));
 };
@@ -1351,57 +1346,21 @@ const requireMarketMakerQuoteTimestamp = (env: RuntimeReplica): number => {
   return timestamp;
 };
 
-export const deriveMarketMakerCrossExpiryAt = (timestamp: number): number => {
-  const now = Math.floor(Number(timestamp));
-  const generationMs = Math.floor(Number(MARKET_MAKER_CROSS_EXPIRY_MS));
-  if (!Number.isSafeInteger(now) || now <= 0 || !Number.isSafeInteger(generationMs) || generationMs <= 0) {
-    throw new Error(`MARKET_MAKER_CROSS_EXPIRY_GENERATION_INVALID:${String(timestamp)}`);
-  }
-  // One deadline generation gives transport retries stable timestamps. Any
-  // changed economic term receives a different fingerprinted order identity.
-  const expiresAt = (Math.floor(now / generationMs) + 1) * generationMs;
-  if (!Number.isSafeInteger(expiresAt) || expiresAt <= now) {
-    throw new Error(`MARKET_MAKER_CROSS_EXPIRY_INVALID:${String(expiresAt)}`);
-  }
-  return expiresAt;
-};
-
 const buildMarketMakerCrossRouteBase = (
   sourceContext: MarketMakerEntityContext,
   targetContext: MarketMakerEntityContext,
   sourceHub: MarketMakerHubProfile,
   targetHub: MarketMakerHubProfile,
-  sourceJurisdictionRef: string,
-  targetJurisdictionRef: string,
   createdAt: number,
-  expiresAt: number,
-) => {
-  const bookOwnerEntityId = deriveCanonicalCrossJurisdictionBookOwnerForLegs(
-    sourceJurisdictionRef,
-    sourceHub.entityId,
-    targetJurisdictionRef,
-    targetHub.entityId,
-  );
-  const bookHubSignerId = normalizeEntityRef(bookOwnerEntityId) === normalizeEntityRef(sourceHub.entityId)
-    ? sourceHub.signerId
-    : targetHub.signerId;
-  return {
-    makerEntityId: sourceContext.entityId,
-    hubEntityId: sourceHub.entityId,
-    bookOwnerEntityId,
-    sourceSignerId: sourceContext.signerId,
-    ...(sourceHub.signerId ? { sourceHubSignerId: sourceHub.signerId } : {}),
-    ...(targetHub.signerId ? { targetHubSignerId: targetHub.signerId } : {}),
-    targetSignerId: targetContext.signerId,
-    ...(bookHubSignerId ? { bookHubSignerId } : {}),
-    sourceDisputeConfig: defaultAccountDisputeConfig(),
-    targetDisputeConfig: defaultAccountDisputeConfig(),
-    status: 'intent' as const,
-    createdAt,
-    updatedAt: createdAt,
-    expiresAt,
-  };
-};
+) => ({
+  sourceSignerId: sourceContext.signerId,
+  ...(sourceHub.signerId ? { sourceHubSignerId: sourceHub.signerId } : {}),
+  ...(targetHub.signerId ? { targetHubSignerId: targetHub.signerId } : {}),
+  targetSignerId: targetContext.signerId,
+  status: 'intent' as const,
+  createdAt,
+  updatedAt: createdAt,
+});
 
 const latestCommittedCrossOfferGeneration = (
   env: RuntimeReplica,
@@ -1463,6 +1422,36 @@ const finalizeCrossOfferRoute = (
 export const marketMakerCrossJurisdictionEnabled = (): boolean =>
   readBooleanEnv('XLN_MM_CROSS_J', true);
 
+/** How often this maker replaces its cross-market quotes. Its own policy: the protocol gives an order no term. */
+export const MARKET_MAKER_CROSS_GENERATION_MS = 24 * 60 * 60 * 1_000;
+
+// The first generation also needs a positive creation time on clocks starting at the Unix epoch.
+export const marketMakerCrossGenerationStart = (now: number): number =>
+  Math.max(1, now - now % MARKET_MAKER_CROSS_GENERATION_MS);
+
+/**
+ * Live quotes of an earlier day. Nothing closes an order by itself, so the maker cancels them like any other user: it
+ * asks the Hub, and the Hub removes them from the book and closes both Pulls.
+ */
+export const collectOutdatedMarketMakerCrossOrderIds = (
+  env: RuntimeReplica,
+  sourceEntityId: string,
+  sourceHubEntityIds: readonly string[],
+): string[] => {
+  const generationStartedAt = marketMakerCrossGenerationStart(requireMarketMakerQuoteTimestamp(env));
+  const hubs = new Set(sourceHubEntityIds.map(normalizeEntityRef));
+  const source = normalizeEntityRef(sourceEntityId);
+  return [...getEntityReplicaById(env, sourceEntityId)?.state.crossJurisdictionSwaps?.values() ?? []]
+    .filter(route =>
+      route.orderId.startsWith('mmx-')
+      && route.createdAt < generationStartedAt
+      && (route.status === 'resting' || route.status === 'partially_filled')
+      && normalizeEntityRef(route.source.entityId) === source
+      && hubs.has(normalizeEntityRef(route.source.counterpartyEntityId)))
+    .map(route => route.orderId)
+    .sort(compareStableText);
+};
+
 export const buildMarketMakerCrossOfferSpecs = (
   env: RuntimeReplica,
   sourceContext: MarketMakerEntityContext,
@@ -1483,8 +1472,9 @@ export const buildMarketMakerCrossOfferSpecs = (
   const crossPairs = buildMarketMakerCrossTokenPairs(sourceTokenIds, targetTokenIds);
   const targetByBaseName = new Map(targetHubs.map(hub => [hubRoleName(hub), hub] as const));
   const now = requireMarketMakerQuoteTimestamp(env);
-  const expiresAt = deriveMarketMakerCrossExpiryAt(now);
-  const generationStartedAt = expiresAt - Math.floor(MARKET_MAKER_CROSS_EXPIRY_MS);
+  // One creation time per day gives transport retries stable terms. Any changed
+  // economic term receives a different fingerprinted order identity.
+  const generationStartedAt = marketMakerCrossGenerationStart(now);
 
   for (const sourceHub of sourceHubs) {
     const targetHub = targetByBaseName.get(hubRoleName(sourceHub));
@@ -1496,10 +1486,7 @@ export const buildMarketMakerCrossOfferSpecs = (
       targetContext,
       sourceHub,
       targetHub,
-      sourceJurisdictionRef,
-      targetJurisdictionRef,
       generationStartedAt,
-      expiresAt,
     );
     const hubSpecStart = specs.length;
     for (const pair of crossPairs) {
@@ -1572,7 +1559,6 @@ export const buildMarketMakerCrossOfferSpecs = (
           const draftRoute = canonicalizeLocalCrossJurisdictionRoute(env, {
             ...routeBase,
             orderId: offerSlot.draftId,
-            priceTicks: amounts.priceTicks,
             source: {
               jurisdiction: sourceJurisdictionRef,
               entityId: sourceContext.entityId,

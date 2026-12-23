@@ -116,14 +116,10 @@ const sourceUserOf = (orderId: string): string => orderId.endsWith('-second') ? 
 const route = (orderId: string): CrossJurisdictionSwapRoute => ({
   orderId,
   routeHash: orderByte(`route:${orderId}`),
-  makerEntityId: sourceUserOf(orderId),
-  hubEntityId: SOURCE_HUB,
   sourceSignerId: SOURCE_USER_SIGNER,
   sourceHubSignerId: SOURCE_HUB_SIGNER,
   targetHubSignerId: TARGET_HUB_SIGNER,
   targetSignerId: TARGET_USER_SIGNER,
-  sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-  targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
   source: {
     jurisdiction: `stack:1:${addr('61')}`,
     entityId: sourceUserOf(orderId),
@@ -141,7 +137,6 @@ const route = (orderId: string): CrossJurisdictionSwapRoute => ({
   status: 'intent',
   createdAt: 1_000,
   updatedAt: 1_000,
-  expiresAt: 61_000,
 });
 
 const roleLeg = (role: CrossJOpeningRole): 'source' | 'target' =>

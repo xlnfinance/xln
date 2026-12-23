@@ -13,26 +13,8 @@ import type { JurisdictionEvent } from '../../../types/jurisdiction-events';
 
 import {
   buildCrossJurisdictionPullBinding,
-  buildPreparedCrossJurisdictionRoute as buildPreparedCrossJurisdictionRouteCanonical,
+  buildPreparedCrossJurisdictionRoute,
 } from '../../../extensions/cross-j/index';
-
-const TEST_DISPUTE_CONFIG = { leftResponseSeconds: 10, rightResponseSeconds: 10 } as const;
-type TestRouteInput = Omit<CrossJurisdictionSwapRoute, 'sourceDisputeConfig' | 'targetDisputeConfig'>;
-// Every historical fixture in this suite models the same 10s/10s bilateral
-// Account policy. Keep that explicit in one fixture constructor; production
-// route construction has no default or compatibility path.
-const buildPreparedCrossJurisdictionRoute = (
-  route: TestRouteInput,
-  options: { runtimeSeed?: string; now: number },
-): CrossJurisdictionSwapRoute =>
-  buildPreparedCrossJurisdictionRouteCanonical(
-    {
-      ...route,
-      sourceDisputeConfig: TEST_DISPUTE_CONFIG,
-      targetDisputeConfig: TEST_DISPUTE_CONFIG,
-    } as CrossJurisdictionSwapRoute,
-    options,
-  );
 
 import { createEmptyBatch, initJBatch } from '../../../jurisdiction/machine/batch';
 
@@ -123,10 +105,7 @@ describe('cross-jurisdiction hashledger swap', () => {
     const state = makeState(targetUser, targetSigner, base, targetHub);
     const route = buildPreparedCrossJurisdictionRoute(
       {
-      expiresAt: (env.state.timestamp) + 60_000,
         orderId: 'cross-port-confirm',
-        makerEntityId: sourceUser,
-        hubEntityId: sourceHub,
         source: {
           jurisdiction: jref(eth),
           entityId: sourceUser,
@@ -212,10 +191,7 @@ describe('cross-jurisdiction hashledger swap', () => {
     installJurisdictions(env, eth, base);
     const route = buildPreparedCrossJurisdictionRoute(
       {
-      expiresAt: (env.state.timestamp) + 60_000,
         orderId: 'cross-target-dispute-force-source',
-        makerEntityId: sourceUser,
-        hubEntityId: sourceHub,
         sourceSignerId: sourceSigner,
         source: {
           jurisdiction: jref(eth),

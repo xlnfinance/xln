@@ -8,7 +8,7 @@
 
 ## What is proved
 
-For one order, any amounts, any expiry and any number of steps in any order, within the model:
+For one order, any amounts, any signing time and any number of steps in any order, within the model:
 
 - `user_safe`: against any hub, once the Target deadline has passed there is one ratio `r` such that Source took from
   the user at most `fill X r` and Target gave the user at least `fill Y r`.

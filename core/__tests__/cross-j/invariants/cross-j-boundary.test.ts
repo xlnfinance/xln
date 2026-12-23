@@ -30,9 +30,6 @@ const TARGET_HUB_SIGNER = addr('d2');
 
 const route: CrossJurisdictionSwapRoute = {
   orderId: 'cross-pull-close-boundary',
-  makerEntityId: SOURCE_USER,
-  hubEntityId: SOURCE_HUB,
-  bookOwnerEntityId: SOURCE_HUB,
   sourceSignerId: SOURCE_USER_SIGNER,
   targetSignerId: TARGET_USER_SIGNER,
   sourceHubSignerId: SOURCE_HUB_SIGNER,

@@ -1415,9 +1415,7 @@ describe('production startup wiring', () => {
     expect(quotePipeline).toContain('job.targetHubs,');
     expect(quotePipeline).toContain("if (input.mode === 'bootstrap') {");
     expect(quotePipeline).toContain('await submitCrossJurisdictionIntents(input.deps.env, routes);');
-    expect(quotePipeline).toContain('input.state.bootstrapCrossBatchExpiresAt = expiresAt;');
-    expect(quotePipeline).toContain('const expiresAt = Math.min(...routes.map(route => {');
-    expect(quotePipeline).toContain('MARKET_MAKER_CROSS_EXPIRY_INVALID:');
+    expect(quotePipeline).toContain('input.state.bootstrapCrossBatchEndsAt = Math.min(...routes.map(route => route.createdAt)) + MARKET_MAKER_CROSS_GENERATION_MS;');
     expect(meshCommon).toContain(
       'const queuedEntityTxsFor = (env: RuntimeReplica, targetEntityId: string): EntityTx[] => {',
     );

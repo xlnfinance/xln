@@ -267,16 +267,6 @@ fn held_account_views(
     let mut views = BTreeMap::new();
     for account_id in state.known_accounts.iter() {
         let mut view = empty_account_view(local < normalized(account_id));
-        if transaction.kind == EntityTxKind::PrepareCrossJurisdictionSwap {
-            let (left, right) = xln_rscore_engine::cross_j_route::canonical_dispute_config(
-                &route,
-                "sourceDisputeConfig",
-            )
-            .unwrap_or((10, 10));
-            view.dispute_config =
-                xln_rscore_engine::AccountDisputeConfig::new(u64::from(left), u64::from(right))
-                    .unwrap();
-        }
         if case_name == "crossJurisdictionForceSiblingDispute" {
             view.dispute = Some(xln_rscore_batch::ResidentAccountDisputeView {
                 owner_is_left: view.owner_side == Side::Left,
@@ -609,21 +599,24 @@ fn clear_without_a_source_account_matches_the_typescript_status_only() {
 }
 
 #[test]
-fn after_the_source_deadline_only_an_unfilled_order_queues_both_closes() {
+fn after_the_source_deadline_only_an_explicit_unfilled_cancel_queues_both_closes() {
     let fixture: Fixture = serde_json::from_str(FIXTURE).unwrap();
-    for name in [
-        "orderbookSweepCrossJurisdiction",
-        "requestCrossJurisdictionClear",
-    ] {
-        let case = fixture.cases.iter().find(|case| case.name == name).unwrap();
-        let transaction = tx(&case.tx);
+    let case = |name: &str| fixture.cases.iter().find(|case| case.name == name).unwrap();
+    let resting = case("orderbookSweepCrossJurisdiction");
+    let filled = case("requestCrossJurisdictionClear");
+    for case in [resting, filled] {
         let mut state = state(&case.before);
         let [(id, route)] = case.before.cross_jurisdiction_swaps.entries.as_slice() else {
             panic!("expected one route");
         };
         let deadline = route["sourcePull"]["deadline"].as_u64().unwrap();
         state.timestamp = (deadline + 1) * 1_000;
-        let views = account_views(name, &state, &transaction);
+        let transaction = projected(
+            EntityTxKind::RequestCrossJurisdictionClear,
+            canonical(&serde_json::json!({"orderId": id, "cancelRemainder": true})),
+        )
+        .unwrap();
+        let views = account_views(&case.name, &state, &transaction);
         let actual = apply_cross_jurisdiction_entity_txs(
             &mut state,
             &views,
@@ -638,7 +631,7 @@ fn after_the_source_deadline_only_an_unfilled_order_queues_both_closes() {
             .unwrap()
             .get(id)
             .unwrap();
-        if name == "requestCrossJurisdictionClear" {
+        if route["status"] == "partially_filled" {
             assert_eq!(text(after, "status"), Some("partially_filled"));
             assert!(actual.proposal_work.is_empty());
             assert!(actual.outputs.is_empty());
@@ -801,28 +794,21 @@ fn late_clear_removes_the_live_remainder_before_reporting_the_source_claim() {
     assert!(live.books[pair].orders.contains_key(&key));
     assert!(live.offers.contains_key(&offer_key));
 
-    let clear = tx(&request.tx);
     let sweep = projected(
         EntityTxKind::OrderbookSweepCrossJurisdiction,
         CanonicalValue::Object(vec![("orderId".into(), string(id))]),
     )
-    .unwrap();
+    .expect("fixture");
+    let clear = tx(&request.tx);
     let authority = authority(&request.signer_id, &request.authority_jurisdiction);
-    for (now, name, command) in [
-        (at, request.name.as_str(), &clear),
-        (
-            (deadline + 1) * 1_000,
-            "orderbookSweepCrossJurisdiction",
-            &sweep,
-        ),
-    ] {
+    for now in [at, (deadline + 1) * 1_000] {
         let mut current = state(&request.before);
         current.timestamp = now;
         current.orderbook = Some(live.clone());
-        let views = account_views(name, &current, command);
         let pull_id = raw["sourcePull"]["pullId"].as_str().unwrap();
-        assert!(views[&account_id].pulls.contains_key(pull_id));
-        let apply = |state: &mut EntityStateSlice| {
+        let apply = |state: &mut EntityStateSlice, command: &CanonicalEntityTx| {
+            let views = account_views(&request.name, state, command);
+            assert!(views[&account_id].pulls.contains_key(pull_id));
             apply_cross_jurisdiction_entity_txs(
                 state,
                 &views,
@@ -842,14 +828,22 @@ fn late_clear_removes_the_live_remainder_before_reporting_the_source_claim() {
                 ),
             },
         ];
+        // The wake schedules cleanup after the target deadline. It cannot cancel a live order.
         let mut before = current.clone();
-        let result = apply(&mut current);
+        let wake = apply(&mut current, &sweep);
+        assert!(wake.events.is_empty());
+        assert!(wake.proposal_work.is_empty());
+        assert!(wake.outputs.is_empty());
+        assert!(wake.orderbook_deltas.is_empty());
+        assert_eq!(
+            wakes(&current),
+            [(id.clone(), route_lifetime::end(&route).unwrap())]
+        );
+        before.crontab.clone_from(&current.crontab);
+        assert_eq!(current, before);
+
+        let result = apply(&mut current, &clear);
         assert_eq!(result.events, expected);
-        if command.kind == EntityTxKind::OrderbookSweepCrossJurisdiction {
-            // The wake only sets the next one.
-            assert_eq!(wakes(&current).len(), 1);
-            before.crontab.clone_from(&current.crontab);
-        }
         assert_eq!(current, before);
         assert!(result.proposal_work.is_empty());
         assert!(result.outputs.is_empty());
@@ -868,7 +862,7 @@ fn late_clear_removes_the_live_remainder_before_reporting_the_source_claim() {
         assert!(!book.pair_by_order.contains_key(&key));
         assert!(book.books.values().all(|b| !b.orders.contains_key(&key)));
 
-        let replay = apply(&mut current);
+        let replay = apply(&mut current, &clear);
         assert!(replay.orderbook_deltas.is_empty());
         assert_eq!(replay.events, expected[1..]);
     }
@@ -1084,23 +1078,21 @@ fn a_clear_waits_until_the_book_of_another_entity_confirms_the_removal() {
         panic!("expected one partially filled route");
     };
     let mut route = canonical(raw);
+    super::tests::book_at_target(&mut route);
+    remove(&mut route, "routeHash").expect("fixture");
+    let route =
+        canonical_route(&route, EntityTxKind::RequestCrossJurisdictionClear).expect("fixture");
     let book = nested_text(&route, "target", "entityId")
         .expect("fixture")
         .to_string();
     let source_user = nested_text(&route, "source", "entityId")
         .expect("fixture")
         .to_string();
-    set(&mut route, "bookOwnerEntityId", string(&book)).expect("fixture");
-    current.timestamp = unsigned(&route, "expiresAt").expect("fixture");
     current.cross_jurisdiction_swaps =
         Some(EntityCanonicalCollection::from_entries([(id.clone(), route)]).expect("fixture"));
-    let sweep = projected(
-        EntityTxKind::OrderbookSweepCrossJurisdiction,
-        CanonicalValue::Object(vec![("orderId".into(), string(id))]),
-    )
-    .expect("fixture");
     let authority = authority(&request.signer_id, &request.authority_jurisdiction);
-    for command in [tx(&request.tx), sweep] {
+    {
+        let command = tx(&request.tx);
         let views = account_views("orderbookSweepCrossJurisdiction", &current, &command);
         let mut before = current.clone();
         let result = apply_cross_jurisdiction_entity_txs(

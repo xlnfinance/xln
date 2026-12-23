@@ -2129,22 +2129,13 @@ mod rc10_credit_tests {
     #[test]
     fn unsolicited_cross_j_credit_tx_above_cap_is_rejected_without_refusal_proof() {
         let mut pair = make_pair(0, 0, Vec::new());
-        let expiry_ms = 120_000_u64;
-        let source_deadline = expiry_ms / 1_000 + 2 * crate::cross_j_route::CROSS_J_LEG_MARGIN;
+        let source_deadline = 1 + 3 * crate::cross_j_route::CROSS_J_LEG_MARGIN;
         let target_deadline = source_deadline + crate::cross_j_route::CROSS_J_LEG_MARGIN;
         let full_hash = format!("0x{}", hex::encode(Keccak256::digest([0xbb; 32])));
         let partial_root = format!("0x{}", "cc".repeat(32));
         let amount = BigInt::from(150);
-        let dispute = || {
-            obj(vec![
-                ("leftResponseSeconds", num(10)),
-                ("rightResponseSeconds", num(10)),
-            ])
-        };
         let mut route = crate::cross_j_route::canonical_route(&obj(vec![
             ("orderId", text("order-1")),
-            ("makerEntityId", text(pair.left_entity.as_hex())),
-            ("expiresAt", num(expiry_ms)),
             (
                 "source",
                 obj(vec![
@@ -2198,8 +2189,6 @@ mod rc10_credit_tests {
                     ("partialRoot", text(partial_root.clone())),
                 ]),
             ),
-            ("sourceDisputeConfig", dispute()),
-            ("targetDisputeConfig", dispute()),
             ("status", text("resting")),
             ("createdAt", num(1_000)),
             ("updatedAt", num(1_000)),
@@ -2397,23 +2386,14 @@ mod rc10_credit_tests {
     const TARGET_LOT: i64 = 1_000_000_000_000;
 
     fn make_cross_j_lock(left: &EntityId, right: &EntityId) -> AccountTx {
-        let expiry_ms = 120_000_u64;
-        let source_deadline = expiry_ms / 1_000 + 2 * crate::cross_j_route::CROSS_J_LEG_MARGIN;
+        let source_deadline = 1 + 3 * crate::cross_j_route::CROSS_J_LEG_MARGIN;
         let target_deadline = source_deadline + crate::cross_j_route::CROSS_J_LEG_MARGIN;
         let full_hash = format!("0x{}", hex::encode(Keccak256::digest([0xbb; 32])));
         let partial_root = format!("0x{}", "cc".repeat(32));
         let amount = BigInt::from(150);
         let want_amount = BigInt::from(TARGET_LOT);
-        let dispute = || {
-            obj(vec![
-                ("leftResponseSeconds", num(10)),
-                ("rightResponseSeconds", num(10)),
-            ])
-        };
         let mut route = crate::cross_j_route::canonical_route(&obj(vec![
             ("orderId", text("order-1")),
-            ("makerEntityId", text(left.as_hex())),
-            ("expiresAt", num(expiry_ms)),
             (
                 "source",
                 obj(vec![
@@ -2467,8 +2447,6 @@ mod rc10_credit_tests {
                     ("partialRoot", text(partial_root.clone())),
                 ]),
             ),
-            ("sourceDisputeConfig", dispute()),
-            ("targetDisputeConfig", dispute()),
             ("status", text("resting")),
             ("createdAt", num(1_000)),
             ("updatedAt", num(1_000)),

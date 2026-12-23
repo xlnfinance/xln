@@ -10,6 +10,7 @@ import { defaultAccountDisputeConfig } from '../../../account/config/dispute-con
 import { deriveSignerAddressSync } from '../../../account/crypto';
 import { deriveSwapNetAuthorization } from '../../../account/swap/swap-net-authorization';
 import { DEFAULT_SPREAD_DISTRIBUTION, getBookOrders, getStaticSwapTokenDimensions } from '../../../books/swap';
+import { crossJurisdictionBookOwnerRef } from '../../../extensions/cross-j/market';
 import { quoteHtlcPaymentRoute } from '../../../pathfinding/htlc-quote';
 import { withDeterministicHtlcTestSecret } from '../../../protocol/htlc/test-secret-capability';
 import { deriveAccountWatchSeed } from '../../../protocol/identity/account-watch-seed';
@@ -298,7 +299,7 @@ describe('cross-jurisdiction BrowserVM economy & seeded financial fuzz', () => {
         });
         await convergeTwoRuntimes(hubsEnv, usersEnv);
 
-        const bookOwner = submitted.route.bookOwnerEntityId.toLowerCase() === hubSrc.id.toLowerCase() ? hubSrc : hubTgt;
+        const bookOwner = crossJurisdictionBookOwnerRef(submitted.route) === hubSrc.id.toLowerCase() ? hubSrc : hubTgt;
         expect(findReplica(hubsEnv, hubSrc.id)[1].state.crossJurisdictionSwaps?.get('sim-cross-1')?.status).toBe('resting');
         expect(findReplica(hubsEnv, hubTgt.id)[1].state.crossJurisdictionSwaps?.get('sim-cross-1')?.status).toBe('resting');
         checkCombinedFinancialConservation([hubsEnv, usersEnv], expectedByToken, 'cross-j-resting');
@@ -354,7 +355,7 @@ describe('cross-jurisdiction BrowserVM economy & seeded financial fuzz', () => {
           targetUserSignerId: mmt.signer,
         });
         await convergeTwoRuntimes(hubsEnv, usersEnv);
-        const cancelBookOwner = cancelSub.route.bookOwnerEntityId.toLowerCase() === hubSrc.id.toLowerCase() ? hubSrc : hubTgt;
+        const cancelBookOwner = crossJurisdictionBookOwnerRef(cancelSub.route) === hubSrc.id.toLowerCase() ? hubSrc : hubTgt;
         await processRuntime(hubsEnv, [{
           entityId: cancelBookOwner.id,
           signerId: cancelBookOwner.signer,

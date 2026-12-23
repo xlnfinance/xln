@@ -6,6 +6,7 @@ import { markWorkingOrderbookOffer } from '../../../books/swap/swap-execution';
 import { processOrderbookSwaps } from '../../../entity/tx/handlers/account/orderbook';
 import { createEmptyEntityCollectionCandidate } from '../../../entity/state/persistent-collection-map';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
+import { crossJDeadlines, crossJSourceClaimAt } from '../../../extensions/cross-j/deadlines';
 import { makeJurisdiction, makeState } from '../../helpers/cross-j';
 import { admitOrderbookOfferForMatching } from '../../../entity/consensus/account/orderbook-admission';
 import { createEmptyEnv } from '../../../runtime';
@@ -136,7 +137,7 @@ test('a cross offer with 0 executable lots is cancelled through pull clearing, n
 
 test('a committed cross offer on a dead route is never booked and never halts the book owner', () => {
   // The counterparty times its Account commit, so the offer can land after
-  // its route expired or its admission closed or started resolving. That was
+  // the source claim fell due or its admission closed or started resolving. That was
   // a plain Error in Entity frame application: a hub halt.
   const route = fixture.baselineRoute;
   const env = createEmptyEnv('cross-j-dead-route-admission');
@@ -179,7 +180,9 @@ test('a committed cross offer on a dead route is never booked and never halts th
     return admitOrderbookOfferForMatching(env, state, offer);
   };
   expect(admitWith('admitted', route.createdAt)?.offerId).toBe(route.orderId);
-  expect(admitWith('admitted', route.expiresAt!)).toBeNull();
+  const claimAt = crossJSourceClaimAt(crossJDeadlines(route).source);
+  expect(admitWith('admitted', claimAt - 1)?.offerId).toBe(route.orderId);
+  expect(admitWith('admitted', claimAt)).toBeNull();
   expect(admitWith('closed', route.createdAt)).toBeNull();
   expect(admitWith('resolving', route.createdAt)).toBeNull();
 });

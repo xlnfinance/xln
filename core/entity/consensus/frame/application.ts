@@ -24,9 +24,9 @@ import {
 import { replaceOrderbookPair, type BookState, type OrderbookExtState } from '../../../books/swap';
 import {
   applyCommittedSwapCancelsToOrderbook,
-  crossJurisdictionBookOwnerRef,
   normalizeEntityRef,
 } from '../../../books/swap/cross-j/orderbook';
+import { crossJurisdictionBookOwnerRef } from '../../../extensions/cross-j/market';
 import { normalizeSwapOfferForOrderbook, swapKey, type WorkingOrderbookOffer } from '../../../books/swap/swap-execution';
 import { mergeStorageOverlayRecords } from '../../../protocol/state/overlay';
 import { compareStableText, safeStringify } from '../../../protocol/serialization';

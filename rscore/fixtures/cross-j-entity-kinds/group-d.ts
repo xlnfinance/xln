@@ -15,7 +15,8 @@ import {
   cloneCrossJurisdictionRoute,
   withCanonicalCrossJurisdictionRouteHash,
 } from '../../../core/extensions/cross-j';
-import { crossJRouteEnd, parseCrossJDeadlines } from '../../../core/extensions/cross-j/deadlines';
+import { crossJurisdictionBookOwnerRef } from '../../../core/extensions/cross-j/market';
+import { crossJDeadlines, crossJRouteEnd } from '../../../core/extensions/cross-j/deadlines';
 import { toUnixS, unixSToUnixMs } from '../../../core/protocol/units';
 import { appendDefaultProposerCrossJMaterializations } from '../../../core/entity/transition/cross-j-proposer-materialization';
 import {
@@ -65,36 +66,30 @@ const entityTxDigest = (tx: EntityTx): string => `0x${createHash('sha256')
   .update(encodeBinaryPayload({ type: tx.type, data: tx.data }))
   .digest('hex')}`;
 
-export const baseRoute = (): CrossJurisdictionSwapRoute => withCanonicalCrossJurisdictionRouteHash({
+export const baseRoute = (source = SOURCE_J, target = TARGET_J): CrossJurisdictionSwapRoute => withCanonicalCrossJurisdictionRouteHash({
   orderId: 'cross-j-group-d-order',
-  makerEntityId: SOURCE_USER,
-  hubEntityId: SOURCE_HUB,
-  bookOwnerEntityId: SOURCE_HUB,
   sourceSignerId: SOURCE_USER_SIGNER,
   sourceHubSignerId: SOURCE_HUB_SIGNER,
   targetHubSignerId: TARGET_HUB_SIGNER,
   targetSignerId: TARGET_USER_SIGNER,
-  bookHubSignerId: SOURCE_HUB_SIGNER,
-  sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-  targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
   source: {
-    jurisdiction: jref(SOURCE_J), entityId: SOURCE_USER,
+    jurisdiction: jref(source), entityId: SOURCE_USER,
     counterpartyEntityId: SOURCE_HUB, tokenId: 1, amount: 1_000n,
   },
   target: {
-    jurisdiction: jref(TARGET_J), entityId: TARGET_HUB,
+    jurisdiction: jref(target), entityId: TARGET_HUB,
     counterpartyEntityId: TARGET_USER, tokenId: 1, amount: 900n,
   },
-  status: 'intent', createdAt: NOW, updatedAt: NOW, expiresAt: 70_000,
+  status: 'intent', createdAt: NOW, updatedAt: NOW,
 });
 
-export const preparedRoute = (): CrossJurisdictionSwapRoute => buildPreparedCrossJurisdictionRoute(
-  baseRoute(),
+export const preparedRoute = (intent = baseRoute()): CrossJurisdictionSwapRoute => buildPreparedCrossJurisdictionRoute(
+  intent,
   { runtimeSeed: SEED, now: NOW },
 );
 
-export const filledRoute = (): CrossJurisdictionSwapRoute => ({
-  ...preparedRoute(),
+export const filledRoute = (intent = baseRoute()): CrossJurisdictionSwapRoute => ({
+  ...preparedRoute(intent),
   status: 'partially_filled',
   fillSeq: 1,
   cumulativeFillRatio: 32_768,
@@ -103,7 +98,9 @@ export const filledRoute = (): CrossJurisdictionSwapRoute => ({
 });
 
 export const state = (owner: string, signer: string, peer: string, route?: CrossJurisdictionSwapRoute): EntityState => {
-  const jurisdiction = owner === TARGET_HUB || owner === TARGET_USER ? TARGET_J : SOURCE_J;
+  const onTarget = owner === TARGET_HUB || owner === TARGET_USER;
+  const reversed = route?.source.jurisdiction === jref(TARGET_J);
+  const jurisdiction = onTarget !== reversed ? TARGET_J : SOURCE_J;
   const value = makeState(owner, signer, jurisdiction, peer);
   value.timestamp = NOW;
   value.profile.isHub = owner === SOURCE_HUB || owner === TARGET_HUB;
@@ -146,6 +143,7 @@ const runCase = async (name: string, initial: EntityState, tx: EntityTx) => {
     storageChanges,
     candidateEffects,
   });
+  if (result.skippedError) throw new Error(`${name} was rejected: ${result.skippedError}`);
   const events = readEntityFrameEvents(result.newState).slice(priorEventCount);
   const effects = {
     storageChanges,
@@ -190,7 +188,7 @@ export const admission = (route: CrossJurisdictionSwapRoute): CrossJurisdictionB
   orderId: route.orderId,
   routeHash: route.routeHash!,
   sourceEntityId: route.source.entityId,
-  bookOwnerEntityId: route.bookOwnerEntityId!,
+  bookOwnerEntityId: crossJurisdictionBookOwnerRef(route),
   status: 'admitted',
   route: cloneCrossJurisdictionRoute(route),
   updatedAt: NOW,
@@ -240,12 +238,8 @@ export const executeCrossJEntityKindsGroupD = async () => {
     state(SOURCE_HUB, SOURCE_HUB_SIGNER, SOURCE_USER),
     { type: 'admitCrossJurisdictionBookOrder', data: { route: { ...preparedRoute(), status: 'resting' }, reason: 'group-d-admit' } },
   ));
-  const { routeHash: _routeHash, ...routeWithoutHash } = route;
-  const remoteBookRoute = withCanonicalCrossJurisdictionRouteHash({
-    ...routeWithoutHash,
-    bookOwnerEntityId: TARGET_HUB,
-    bookHubSignerId: TARGET_HUB_SIGNER,
-  });
+  // The lower stack owns the book. Reverse the stacks before deriving both Pulls.
+  const remoteBookRoute = filledRoute(baseRoute(TARGET_J, SOURCE_J));
   const removingRemote = state(TARGET_HUB, TARGET_HUB_SIGNER, TARGET_USER, remoteBookRoute);
   removingRemote.crossJurisdictionBookAdmissions = PersistentEntityCollectionMap.from(new Map([
     [`${SOURCE_USER}:${remoteBookRoute.orderId}`, admission(remoteBookRoute)],
@@ -329,7 +323,7 @@ export const executeCrossJEntityKindsGroupD = async () => {
   const resting: CrossJurisdictionSwapRoute = { ...preparedRoute(), status: 'resting' };
   const sweepState = state(SOURCE_HUB, SOURCE_HUB_SIGNER, SOURCE_USER, resting);
   addPull(sweepState, SOURCE_USER, resting, 'source');
-  const { source } = parseCrossJDeadlines(resting);
+  const { source } = crossJDeadlines(resting);
   sweepState.timestamp = unixSToUnixMs(toUnixS(source + 1));
   cases.push(await runCase(
     'orderbookSweepCrossJurisdiction',

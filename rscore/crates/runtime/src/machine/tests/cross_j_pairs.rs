@@ -327,25 +327,73 @@ fn relay_openings(sent: &mut RuntimeApplyResult, recipient: &RuntimeReplica) -> 
     rows
 }
 
+fn payment(from: &Value, to: &Value, amount: u32) -> Value {
+    json!({
+        "entityId":from["entityId"],"signerId":from["signerId"],
+        "entityTxs":[{"type":"directPayment","data":{"tokenId":1,
+            "amount":{"__xlnType":"BigInt","value":amount.to_string()},
+            "deliveryMode":"direct","targetEntityId":to["entityId"],"route":[from["entityId"],to["entityId"]]}}]
+    })
+}
+
+fn assert_opening_drained(runtime: &mut RuntimeReplica, inputs: &[Value]) {
+    assert_eq!(inputs.len(), 2);
+    for leg in inputs {
+        let input = RuntimeEntityInput::decode(leg.clone()).expect("leg");
+        let [super::super::types::EntityPendingWork::Account { row, .. }] = input.pending_work()
+        else {
+            panic!("one Account per leg");
+        };
+        let (_, live) = runtime
+            .entity_slot_mut(input.entity_id(), input.signer_id())
+            .expect("Account owner");
+        let account = live
+            .accounts
+            .account_status(row.account_id, Vec::new())
+            .expect("Account status")
+            .expect("Account");
+        assert_eq!(account.current_height, 1);
+        assert_eq!(account.pending_frame_height, None);
+        assert_eq!(account.mempool_len, 0);
+    }
+}
+
 /// TS: 'a pair is signed until the Source deadline and refused %d s after it'. The Hub can publish
 /// the reveal before the user signs, so a later signature would pay Source and get nothing on
 /// Target (`late_open_loses` in proofs/lean/CrossJ.lean).
 #[test]
 fn a_pair_is_signed_until_the_source_deadline_and_refused_after_it() {
     let fixture = credit_fixture();
+    // Commit height one on both Accounts before the Hub proposes the locks.
+    // A refusal needs that committed state to sign again.
+    let payments = [0, 1].map(|i| {
+        payment(
+            &fixture["frames"][1]["canonicalEntityInputs"][i],
+            &fixture["frames"][2]["canonicalEntityInputs"][i],
+            1,
+        )
+    });
+    let user = || run(runtime_from_initial(&fixture, "user").unwrap(), &payments);
     for late in [0, 1] {
-        let user = || runtime_from_initial(&fixture, "user").expect("user");
-        let hub = runtime_from_initial(&fixture, "hub").expect("Hub");
-        let mut opened = apply_fixture_frame(hub, &fixture["frames"][0]).expect("openings");
-        let pair = relay_openings(&mut opened, &user());
-        assert_eq!(pair.len(), 2);
+        let mut funding = user();
+        let hub = runtime_from_initial(&fixture, "hub").unwrap();
+        let initial = relay_openings(&mut funding, &hub);
+        let mut funded = run(hub, &initial);
+        assert_eq!(funded.account_commits.len(), 2);
+        let acks = relay_openings(&mut funded, &funding.replica);
+        assert_eq!(acks.len(), 2, "funding ACKs: {acks:?}");
+        let credited = run(funding.replica, &acks);
+        assert_eq!(credited.account_commits.len(), 2);
+        let mut opened = apply_fixture_frame(funded.replica, &fixture["frames"][0]).unwrap();
+        let pair = relay_openings(&mut opened, &credited.replica);
+        assert_eq!(pair.len(), 2, "opening proposals: {pair:?}");
         let lock = &pair[0]["entityTxs"][0]["data"]["proposal"]["frame"]["accountTxs"][0]["data"];
         let deadline = lock["crossJurisdictionRoute"]["sourcePull"]["deadline"]
             .as_u64()
             .expect("Source deadline");
         let now = (deadline + late) * 1_000;
-        let mut answered = run_at(user(), &pair, now);
-        assert_replay_matches_live(user(), &answered).expect("replay");
+        let mut answered = run_at(credited.replica, &pair, now);
+        assert_replay_matches_live(run(user().replica, &acks).replica, &answered).expect("replay");
         let answers = relay_openings(&mut answered, &opened.replica);
         assert_eq!(answers.len(), 2);
         let mut hub = run_at(opened.replica, &answers, now);
@@ -363,7 +411,9 @@ fn a_pair_is_signed_until_the_source_deadline_and_refused_after_it() {
                 "a refusal is no half of a pair"
             );
         }
-        // The Hub takes both proposals back and does not send them again.
+        // A lock stranded in either Account queue would also be silent.
+        assert_opening_drained(&mut answered.replica, &pair);
+        assert_opening_drained(&mut hub.replica, &answers);
         assert!(hub.account_commits.is_empty());
         assert!(relay_openings(&mut hub, &answered.replica).is_empty());
         let mut next = run_at(hub.replica, &[], now + 60_000);
@@ -393,14 +443,6 @@ pub(crate) fn target_repayment_case(
 ) {
     let target = &fixture["frames"][1]["canonicalEntityInputs"][0];
     let hub_target = &fixture["frames"][2]["canonicalEntityInputs"][0];
-    let payment = |from: &Value, to: &Value, amount: u32| {
-        json!({
-            "entityId":from["entityId"],"signerId":from["signerId"],
-            "entityTxs":[{"type":"directPayment","data":{"tokenId":1,
-                "amount":{"__xlnType":"BigInt","value":amount.to_string()},
-                "deliveryMode":"direct","targetEntityId":to["entityId"],"route":[from["entityId"],to["entityId"]]}}]
-        })
-    };
     let policy = json!({"entityId":target["entityId"],"signerId":target["signerId"],
     "entityTxs":[{"type":"setAccountCreditPolicy","data":{
         "counterpartyEntityId":hub_target["entityId"],"usdCreditLimitMinor":null,

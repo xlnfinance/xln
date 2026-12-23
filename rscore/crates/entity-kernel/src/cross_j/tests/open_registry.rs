@@ -161,7 +161,7 @@ fn a_reveal_that_no_route_waits_for_changes_nothing() {
 
 #[test]
 fn a_finished_route_still_records_a_late_reveal() {
-    for status in ["settled", "cancelled", "expired"] {
+    for status in ["settled", "cancelled"] {
         let route = with(&resting(), "status", string(status));
         let mut state = party(SOURCE_USER, &route);
         let pull = field(&route, "sourcePull").unwrap();
@@ -228,7 +228,7 @@ fn a_port_is_due_while_target_lacks_much_and_once_the_source_slot_is_closed() {
             due(&[source(disclosed), party(TARGET_USER, &paid)], now),
             is_due
         );
-        for status in ["settled", "cancelled", "expired"] {
+        for status in ["settled", "cancelled"] {
             let over = party(TARGET_USER, &with(&paid, "status", string(status)));
             assert!(!due(&[source(disclosed), over], now));
         }

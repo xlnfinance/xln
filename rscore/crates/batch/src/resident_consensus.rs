@@ -3547,8 +3547,7 @@ fn apply_outbound_work(
                 .iter()
                 // A late lock waits for no sibling: this proposal drops it.
                 .filter(|tx| {
-                    !is_held_leg(tx, &held_closes)
-                        || is_late_cross_j_opening(tx, context.timestamp)
+                    !is_held_leg(tx, &held_closes) || is_late_cross_j_opening(tx, context.timestamp)
                 })
                 .cloned()
                 .collect::<Vec<_>>();

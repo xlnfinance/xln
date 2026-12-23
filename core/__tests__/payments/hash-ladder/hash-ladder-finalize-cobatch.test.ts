@@ -149,12 +149,8 @@ describe('hash-ladder / dispute batch ordering', () => {
     const state = makeState(user, addr('83'), makeJurisdiction('Base', 8453, '21', '22'), hub);
     const route = {
       orderId: 'terminal-reveal',
-      makerEntityId: user,
-      hubEntityId: hub,
       source: { jurisdiction: 'eth', entityId: user, counterpartyEntityId: hub, tokenId: 1, amount: 100n },
-      sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
       target: { jurisdiction: 'base', entityId: hub, counterpartyEntityId: user, tokenId: 1, amount: 90n },
-      targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
       status: 'resting',
       createdAt: 1,
       updatedAt: 1,
@@ -186,12 +182,8 @@ describe('hash-ladder / dispute batch ordering', () => {
     const state = makeState(hub, addr('93'), makeJurisdiction('Ethereum', 1, '11', '12'), user);
     const route = {
       orderId: 'raw-intent-finality',
-      makerEntityId: user,
-      hubEntityId: hub,
       source: { jurisdiction: 'eth', entityId: user, counterpartyEntityId: hub, tokenId: 1, amount: 100n },
-      sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
       target: { jurisdiction: 'base', entityId: entity('94'), counterpartyEntityId: entity('95'), tokenId: 1, amount: 90n },
-      targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
       status: 'intent',
       createdAt: 1,
       updatedAt: 1,

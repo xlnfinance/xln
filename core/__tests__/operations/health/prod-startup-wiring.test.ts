@@ -1203,9 +1203,7 @@ describe('production startup wiring', () => {
     expect(mmNode).toContain('if (state.phase === previousPhase) return;');
     expect(mmNode).toContain('rebuildCachedHealthResponseJson();');
     expect(mmNode).toContain("state.phase = 'bootstrap-cross';");
-    expect(mmNode).toContain('input.state.bootstrapCrossBatchExpiresAt = expiresAt;');
-    expect(mmNode).toContain('const expiresAt = Math.min(...routes.map(route => {');
-    expect(mmNode).toContain('MARKET_MAKER_CROSS_EXPIRY_INVALID:');
+    expect(mmNode).toContain('input.state.bootstrapCrossBatchEndsAt = Math.min(...routes.map(route => route.createdAt)) + MARKET_MAKER_CROSS_GENERATION_MS;');
     expect(mmNode).not.toContain('bootstrapCrossCursor');
     expect(mmNode).toContain("if (mode === 'steady') state.steadyCrossCursor = selection.nextCursor;");
     expect(mmNode).not.toContain('deferredBootstrapCrossInputs');

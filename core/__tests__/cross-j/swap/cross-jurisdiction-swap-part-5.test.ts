@@ -2,10 +2,9 @@ import { describe, expect, test } from 'bun:test';
 
 import { applyEntityTx } from '../../../entity/tx/apply';
 import { createEmptyEnv } from '../../../runtime';
-import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 import {
   buildCrossJurisdictionPullBinding,
-  buildPreparedCrossJurisdictionRoute as buildPreparedCrossJurisdictionRouteCanonical,
+  buildPreparedCrossJurisdictionRoute,
 } from '../../../extensions/cross-j/index';
 import { buildAccountProofBody } from '../../../protocol/dispute/proof-builder';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
@@ -21,22 +20,6 @@ import {
   makeState,
   openWritableEntityAccounts,
 } from '../../helpers/cross-j';
-
-const TEST_DISPUTE_CONFIG = { leftResponseSeconds: 10, rightResponseSeconds: 10 } as const;
-type TestRouteInput = Omit<CrossJurisdictionSwapRoute, 'sourceDisputeConfig' | 'targetDisputeConfig'>;
-
-const buildPreparedCrossJurisdictionRoute = (
-  route: TestRouteInput,
-  options: { runtimeSeed?: string; now: number },
-): CrossJurisdictionSwapRoute =>
-  buildPreparedCrossJurisdictionRouteCanonical(
-    {
-      ...route,
-      sourceDisputeConfig: TEST_DISPUTE_CONFIG,
-      targetDisputeConfig: TEST_DISPUTE_CONFIG,
-    } as CrossJurisdictionSwapRoute,
-    options,
-  );
 
 describe('cross-jurisdiction target dispute route selection', () => {
   const makeTargetDisputeRouteSelectionFixture = (scenario: string) => {
@@ -60,7 +43,7 @@ describe('cross-jurisdiction target dispute route selection', () => {
     const buildRoute = (
       orderId: string,
       options: {
-        status?: 'resting' | 'settled' | 'cancelled' | 'expired';
+        status?: 'resting' | 'settled' | 'cancelled';
         targetHub?: string;
         withoutTargetPull?: boolean;
         sourceUser?: string;
@@ -73,10 +56,7 @@ describe('cross-jurisdiction target dispute route selection', () => {
       const route = {
         ...buildPreparedCrossJurisdictionRoute(
           {
-      expiresAt: (env.state.timestamp) + 60_000,
             orderId,
-            makerEntityId: routeSourceUser,
-            hubEntityId: routeSourceHub,
             sourceSignerId: options.sourceSigner ?? sourceSigner,
             source: {
               jurisdiction: jref(sourceJ),
@@ -147,7 +127,7 @@ describe('cross-jurisdiction target dispute route selection', () => {
 
   test('ignores routes in every terminal status', () => {
     const fixture = makeTargetDisputeRouteSelectionFixture('cross-target-dispute-terminal-only');
-    for (const status of ['settled', 'cancelled', 'expired'] as const) {
+    for (const status of ['settled', 'cancelled'] as const) {
       const route = fixture.buildRoute(`terminal-${status}`, { status });
       fixture.state.crossJurisdictionSwaps?.set(route.orderId, route);
     }

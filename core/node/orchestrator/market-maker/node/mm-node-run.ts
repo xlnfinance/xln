@@ -95,6 +95,7 @@ import {
   MARKET_MAKER_BOOTSTRAP_LOOP_MS,
   MARKET_MAKER_BOOTSTRAP_START_DELAY_MS,
   MARKET_MAKER_CONNECTIVITY_MAX_TXS_PER_TICK,
+  MARKET_MAKER_CROSS_GENERATION_MS,
   MARKET_MAKER_HEALTH_REFRESH_MS,
   MARKET_MAKER_MAX_ENTITY_INPUTS_PER_RUNTIME_FRAME,
   MARKET_MAKER_MAX_ENTITY_TXS_PER_RUNTIME_FRAME,
@@ -1750,7 +1751,7 @@ const createMarketMakerQuoteReadModel = (deps: MarketMakerQuoteReadModelDeps) =>
 type MarketMakerQuoteEngineState = {
   inFlight: boolean;
   steadyCrossCursor: number;
-  bootstrapCrossBatchExpiresAt: number | null;
+  bootstrapCrossBatchEndsAt: number | null;
 };
 
 type MarketMakerQuoteEngineDeps = {
@@ -1833,11 +1834,11 @@ type SelectedCrossQuoteInput = {
 export const submitMarketMakerBootstrapCrossQuotes = async (
   input: Pick<SelectedCrossQuoteInput, 'state' | 'selected' | 'shouldContinue'> & { deps: Pick<MarketMakerQuoteEngineDeps, 'env'> },
 ): Promise<boolean> => {
-  // The same generation is submitted once. A UTC expiry during bootstrap closes
-  // its old pulls normally; the next generation must still enter canonical admission.
+  // The same generation is submitted once. When a new UTC day starts during bootstrap, the next generation must still
+  // enter canonical admission. The steady pass then asks the Hubs to cancel the orders of the old day.
   if (
-    input.state.bootstrapCrossBatchExpiresAt !== null &&
-    input.deps.env.state.timestamp < input.state.bootstrapCrossBatchExpiresAt
+    input.state.bootstrapCrossBatchEndsAt !== null &&
+    input.deps.env.state.timestamp < input.state.bootstrapCrossBatchEndsAt
   ) return false;
   const routesById = new Map<string, ReturnType<typeof planMarketMakerBootstrapCrossQuoteRoutes>[number]>();
   for (const { job } of input.selected) {
@@ -1863,22 +1864,16 @@ export const submitMarketMakerBootstrapCrossQuotes = async (
   const routes = [...routesById.values()].sort((left, right) =>
     compareStableText(left.orderId, right.orderId));
   if (routes.length === 0) return false;
-  const expiresAt = Math.min(...routes.map(route => {
-    if (route.expiresAt === undefined || !Number.isSafeInteger(route.expiresAt)) {
-      throw new Error(`MARKET_MAKER_CROSS_EXPIRY_INVALID:${route.orderId}:${String(route.expiresAt)}`);
-    }
-    return route.expiresAt;
-  }));
   // One canonical cross-J RuntimeInput. Runtime keeps each target/source
   // cohort adjacent and atomically promotes every cohort in this R-frame.
   await submitCrossJurisdictionIntents(input.deps.env, routes);
-  input.state.bootstrapCrossBatchExpiresAt = expiresAt;
+  input.state.bootstrapCrossBatchEndsAt = Math.min(...routes.map(route => route.createdAt)) + MARKET_MAKER_CROSS_GENERATION_MS;
   return true;
 };
 
 const maintainSelectedCrossQuotes = async (input: SelectedCrossQuoteInput): Promise<boolean> => {
   if (input.mode === 'bootstrap') {
-    // The bootstrap cross batch is submitted once per expiry generation, so it
+    // The bootstrap cross batch is submitted once per quote generation, so it
     // waits for every selected Hub route instead of freezing a partial batch.
     const hubEntityIds = input.selected.flatMap(({ job }) =>
       [...job.sourceHubs, ...job.targetHubs].map(hub => hub.entityId));
@@ -2285,7 +2280,7 @@ const createMarketMakerQuoteLifecycle = (
   const quoteEngineState: MarketMakerQuoteEngineState = {
     inFlight: false,
     steadyCrossCursor: 0,
-    bootstrapCrossBatchExpiresAt: null,
+    bootstrapCrossBatchEndsAt: null,
   };
   const quoteEngineDeps: MarketMakerQuoteEngineDeps = {
     env,

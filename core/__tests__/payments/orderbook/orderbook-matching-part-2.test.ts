@@ -179,12 +179,6 @@ describe('orderbook matching execution mapping', () => {
 
     const route = {
       orderId: 'maker-cross-partial',
-      bookOwnerEntityId: HUB_ENTITY,
-      venueId: pairId,
-      makerEntityId: MAKER_ENTITY,
-      hubEntityId: HUB_ENTITY,
-      sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-      targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
       source: {
         jurisdiction: TESTNET_STACK,
         entityId: MAKER_ENTITY,

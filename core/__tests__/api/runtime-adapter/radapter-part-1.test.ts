@@ -2786,8 +2786,6 @@ const makeCrossOrderReadFixture = () => {
   const targetStack = 'stack:31338:0x0000000000000000000000000000000000000003';
   const route: CrossJurisdictionSwapRoute = {
     orderId: 'old/swap:1',
-    makerEntityId: entityId,
-    hubEntityId: counterpartyId,
     source: {
       jurisdiction: sourceStack,
       entityId,
@@ -2802,8 +2800,6 @@ const makeCrossOrderReadFixture = () => {
       tokenId: 1,
       amount: 2_000_000_000_000_000_000n,
     },
-    sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-    targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
     status: 'settled',
     createdAt: 100,
     updatedAt: 700,

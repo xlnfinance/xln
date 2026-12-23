@@ -9,7 +9,6 @@ import { revealPortDeadline, revealPortOrderKey, type RevealPortOrder } from '..
 import type { TowerAppointmentV1 } from '../../../../node/storage/recovery/bundle/types';
 import { MAX_REVEAL_PORT_SECONDS, revealPortOrdersOf } from '../../../../node/watchtower/reveal-port';
 import { createWatchtowerStore, type WatchtowerStore } from '../../../../node/watchtower/store';
-import { toUnixMs } from '../../../../protocol/units';
 import type { CrossJurisdictionPullLeg, CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
 import { addr, entity, jref, makeJurisdiction, makeState } from '../../../helpers/cross-j';
 
@@ -140,17 +139,15 @@ describe('the order a wallet sends for its swap', () => {
   const pull = (pullId: string, deadline: number): CrossJurisdictionPullLeg => ({
     pullId, deadline, tokenId: 1, amount: 100n, signedAmount: 100n, fullHash: `0x${'AB'.repeat(32)}`, partialRoot: `0x${'22'.repeat(32)}`,
   });
-  const route = (lifetimeSeconds = 86_400): CrossJurisdictionSwapRoute => {
-    const expiresAt = (START + lifetimeSeconds) * 1_000;
-    const deadlines = crossJDeadlines(toUnixMs(expiresAt));
+  const route = (createdSeconds = START): CrossJurisdictionSwapRoute => {
+    const createdAt = createdSeconds * 1_000;
+    const deadlines = crossJDeadlines({ createdAt });
     return {
-      orderId: 'order', makerEntityId: entity('5b'), hubEntityId: entity('5a'),
+      orderId: 'order',
       source: { jurisdiction: ethereum, entityId: entity('5b'), counterpartyEntityId: entity('5a'), tokenId: 1, amount: 100n },
-      sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
       target: { jurisdiction: base, entityId: entity('5e'), counterpartyEntityId: user, tokenId: 1, amount: 90n },
-      targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
       sourcePull: pull('source', deadlines.source), targetPull: pull('target', deadlines.target),
-      status: 'resting', createdAt: START * 1_000, updatedAt: START * 1_000, expiresAt,
+      status: 'resting', createdAt, updatedAt: createdAt,
     };
   };
 
@@ -179,6 +176,6 @@ describe('the order a wallet sends for its swap', () => {
     expect(covered(entity('5b'), route())).toBe(0);
     expect(covered(entity('5e'), route())).toBe(0);
     expect(covered(user, { ...route(), status: 'settled' })).toBe(0);
-    expect(covered(user, route(MAX_REVEAL_PORT_SECONDS))).toBe(0);
+    expect(covered(user, route(START + MAX_REVEAL_PORT_SECONDS))).toBe(0);
   });
 });

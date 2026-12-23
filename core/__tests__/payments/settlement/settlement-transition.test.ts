@@ -716,13 +716,11 @@ describe('atomic settlement Account transition', () => {
     const siblingJurisdiction = makeJurisdiction('settlement-transition-sibling', 31338, 'c6', 'd7');
     addReplica(env, makeState(siblingHub, signer, siblingJurisdiction), signer);
     const intent = withCanonicalCrossJurisdictionRouteHash({
-      orderId: 'waiting-opening', makerEntityId: entity('47'), hubEntityId: siblingHub,
+      orderId: 'waiting-opening',
       sourceSignerId: signer, sourceHubSignerId: signer, targetHubSignerId: signer, targetSignerId: signer,
       source: { jurisdiction: jref(siblingJurisdiction), entityId: entity('47'), counterpartyEntityId: siblingHub, tokenId: 1, amount: 2n },
       target: { jurisdiction: jref(jurisdiction), entityId: self, counterpartyEntityId: counterparty, tokenId: 1, amount: 2n },
-      sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-      targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-      status: 'intent', createdAt: 1_000, updatedAt: 1_000, expiresAt: 61_000,
+      status: 'intent', createdAt: 1_000, updatedAt: 1_000,
     });
     const route = buildPreparedCrossJurisdictionRoute(intent, { runtimeSeed: 'waiting-opening', now: 1_000 });
     const pull = route.targetPull!;

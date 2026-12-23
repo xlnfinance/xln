@@ -136,6 +136,11 @@ export const refuseStaleFrame = (
 export const isPendingOpeningLate = (account: AccountReplica, entityTimestamp: number): boolean =>
   Boolean(account.pendingFrame?.accountTxs.some(tx => isLateOpeningAccountTx(tx, entityTimestamp)));
 
+const wasRetriedAfterRefusal = (account: AccountReplica): boolean =>
+  Boolean(account.lastRollbackFrameHash)
+  && account.lastRollbackFrameHash?.toLowerCase() === account.counterpartyDisputeHash?.toLowerCase()
+  && Number(account.counterpartyDisputeProofNonce ?? 0) + 1 === Number(account.currentDisputeProofNonce ?? 0);
+
 /** Undefined when this proof does not refuse our pending frame. */
 export const withdrawRefusedFrame = (
   jurisdictions: AccountJurisdictionView,
@@ -151,6 +156,7 @@ export const withdrawRefusedFrame = (
     pending.accountTxs.some(isCreditRefusableAccountTx)
     && !pending.accountTxs.some(isNonEvictableCrossJCreditAccountTx);
   const belowOwn = isPendingBelowOwnProof(account);
+  const retriedAfterRefusal = wasRetriedAfterRefusal(account);
   // Rolled back like any frame. The late lock then goes without its sibling, fails its own check at the next proposal
   // and is dropped there.
   const lateOpening = isPendingOpeningLate(account, entityTimestamp);
@@ -180,11 +186,6 @@ export const withdrawRefusedFrame = (
     events.push(`⏳ Frame ${pending.height} refused while fresh: the clocks disagree, waiting for the next resend`);
     return accountInputApplied({ events });
   }
-  const ownNonce = Number(account.currentDisputeProofNonce ?? 0);
-  const retriedAfterRefusal =
-    Boolean(account.lastRollbackFrameHash)
-    && account.lastRollbackFrameHash?.toLowerCase() === account.counterpartyDisputeHash?.toLowerCase()
-    && Number(account.counterpartyDisputeProofNonce ?? 0) + 1 === ownNonce;
   storeCounterpartyDisputeHanko(account, proof);
   // Deadline 'stale' refusals exist exclusively on isolated isClockRefusableAccountTx
   // frames (deadline-policy.ts), and isBelowRefusal never fires on LEFT. So any

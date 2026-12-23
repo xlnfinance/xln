@@ -8,8 +8,9 @@ const SOURCE_HUB: &str = "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1
 const SOURCE_USER: &str = "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2";
 const TARGET_HUB: &str = "0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3";
 const TARGET_USER: &str = "0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4";
-const EXPIRES_AT: u64 = 61_000;
-const END: u64 = 259_262_000;
+/// The fixture order is created at one second. Its source claim starts two days later, its Target Pull ends after four.
+const CLAIM_AT: u64 = 1_000 + 2 * DAY;
+const END: u64 = 1_000 + 4 * DAY + 1_000;
 const DAY: u64 = 24 * 60 * 60 * 1_000;
 
 fn owner(entity: &str, peer: &str) -> EntityStateSlice {
@@ -22,7 +23,7 @@ fn wake(state: &EntityStateSlice) -> Option<u64> {
     let hooks = &state.crontab.as_ref().expect("crontab").hooks;
     hooks
         .values()
-        .find(|hook| hook.id == "cross-j-expiry:order-1")
+        .find(|hook| hook.id == "cross-j-route:order-1")
         .map(|hook| hook.trigger_at)
 }
 
@@ -54,7 +55,7 @@ fn sweep(
 #[test]
 fn one_wake_follows_the_order() {
     for (entity, peer, status, at) in [
-        (SOURCE_HUB, SOURCE_USER, "resting", EXPIRES_AT),
+        (SOURCE_HUB, SOURCE_USER, "resting", END),
         (SOURCE_HUB, SOURCE_USER, "settled", END),
         (SOURCE_USER, SOURCE_HUB, "resting", END),
         (TARGET_HUB, TARGET_USER, "resting", END),
@@ -63,11 +64,12 @@ fn one_wake_follows_the_order() {
         super::super::route_lifetime::store(&mut state, route(status, true)).expect("store");
         assert_eq!(wake(&state), Some(at), "{entity}:{status}");
     }
-    // An intent has no Pulls, so it ends with its expiry.
+    // The wake forgets the order. It never closes one.
     let mut state = owner(SOURCE_HUB, SOURCE_USER);
-    super::super::route_lifetime::store(&mut state, route("intent", false)).expect("store");
-    sweep(&mut state, EXPIRES_AT, &account_view());
-    assert!(!holds(&state));
+    super::super::route_lifetime::store(&mut state, route("resting", true)).expect("store");
+    let swept = sweep(&mut state, CLAIM_AT, &account_view());
+    assert!(swept.events.is_empty() && swept.outputs.is_empty() && swept.proposal_work.is_empty());
+    assert_eq!((holds(&state), wake(&state)), (true, Some(END)));
 }
 
 #[test]
@@ -150,19 +152,24 @@ fn a_forgotten_order_cannot_open_again() {
 #[test]
 fn a_hub_keeps_a_bounded_number_of_waiting_intents() {
     let now = 1_000;
-    let expiring = |at| {
+    let opening = |created_at, now| {
         let mut intent = route("intent", false);
-        let at = number(at, EntityTxKind::PrepareCrossJurisdictionSwap, "TIME").expect("time");
-        set(&mut intent, "expiresAt", at).expect("route");
-        super::super::route_lifetime::expiry_error(&intent, now)
+        let kind = EntityTxKind::PrepareCrossJurisdictionSwap;
+        set(
+            &mut intent,
+            "createdAt",
+            number(created_at, kind, "TIME").expect("time"),
+        )
+        .expect("route");
+        super::super::route_lifetime::opening_time_error(&intent, now).expect("time")
     };
-    assert_eq!(expiring(now + 30 * DAY), None);
+    assert_eq!(opening(now + DAY, now), None);
     assert_eq!(
-        expiring(now + 30 * DAY + 1),
-        Some("expiry is more than 30 days ahead")
+        opening(now + DAY + 1, now),
+        Some("the order was created in the future")
     );
-    assert_eq!(expiring(now), Some("expired"));
-    assert_eq!(expiring(999), Some("expiry invalid"));
+    assert_eq!(opening(now, CLAIM_AT - 1), None);
+    assert_eq!(opening(now, CLAIM_AT), Some("too late to open its Pulls"));
 
     let mut state = owner(SOURCE_HUB, SOURCE_USER);
     let mut views = BTreeMap::from([(SOURCE_USER.to_string(), account_view())]);
@@ -192,9 +199,8 @@ fn a_hub_keeps_a_bounded_number_of_waiting_intents() {
 fn a_late_or_wrong_materialization_costs_only_itself() {
     let kind = EntityTxKind::MaterializeCrossJurisdictionSwap;
     let refusal = |state: &mut EntityStateSlice, route: CanonicalValue| {
-        let views = source_clock_views();
         let before = state.clone();
-        let error = apply_materialize_swap(state, &views, &tx(kind, route)).expect_err("refused");
+        let error = apply_materialize_swap(state, &tx(kind, route)).expect_err("refused");
         assert_eq!(*state, before);
         match error {
             EntityKernelError::RejectedEntityTx { detail, .. } => detail,
@@ -225,8 +231,8 @@ fn a_late_or_wrong_materialization_costs_only_itself() {
     // The stored intent is a newer order with the same id.
     let intent = |route: &CanonicalValue| canonical_route(route, kind).expect("intent");
     let mut newer = route("intent", false);
-    let at = number(EXPIRES_AT + DAY, kind, "TIME").expect("time");
-    set(&mut newer, "expiresAt", at).expect("route");
+    let at = number(1_001, kind, "TIME").expect("time");
+    set(&mut newer, "createdAt", at).expect("route");
     remove(&mut newer, "routeHash").expect("route");
     super::super::route_lifetime::store(&mut state, intent(&newer)).expect("store");
     assert_eq!(
@@ -248,9 +254,8 @@ fn a_late_or_wrong_materialization_costs_only_itself() {
     let detail = refusal(&mut state, future);
     assert!(detail.contains("TIMESTAMP_FUTURE"), "{detail}");
 
-    let views = source_clock_views();
     let command = tx(kind, prepared.clone());
-    apply_materialize_swap(&mut state, &views, &command).expect("the right Pulls open the order");
+    apply_materialize_swap(&mut state, &command).expect("the right Pulls open the order");
     assert_eq!(
         refusal(&mut state, prepared),
         "CROSS_J_MATERIALIZE_INTENT_MISSING:order-1"
@@ -268,18 +273,25 @@ fn a_sibling_dispute_for_a_forgotten_order_costs_only_itself() {
 }
 
 #[test]
-fn no_message_makes_an_entity_keep_a_new_order_for_more_than_30_days() {
+fn no_message_makes_an_entity_keep_a_new_order_for_more_than_five_days() {
     let far = {
-        let mut far = route("resting", true);
+        let mut intent = route("intent", false);
         let kind = EntityTxKind::RegisterCrossJurisdictionSwap;
-        let at = number(1_000 + 30 * DAY + 1, kind, "TIME").expect("time");
-        set(&mut far, "expiresAt", at).expect("route");
-        far
+        let at = 1_000 + DAY + 1;
+        set(
+            &mut intent,
+            "createdAt",
+            number(at, kind, "TIME").expect("time"),
+        )
+        .expect("route");
+        prepared_route(&intent, "runtime-seed", at).expect("pulls")
     };
     let error = |now| super::super::route_lifetime::new_route_error(&far, now).expect("route");
-    assert_eq!(error(1_000), Some("expiry is more than 30 days ahead"));
+    assert_eq!(error(1_000), Some("the order was created in the future"));
     assert_eq!(error(1_001), None);
-    assert_eq!(error(END), Some("the order is over"));
+    // Both Pulls follow createdAt rounded down to the second, exactly one day later.
+    assert_eq!(error(END + DAY - 1), None);
+    assert_eq!(error(END + DAY), Some("the order is over"));
 }
 
 fn detail_of<T: std::fmt::Debug>(result: Result<T, EntityKernelError>) -> String {
@@ -296,7 +308,7 @@ fn the_longest_order_id_still_gets_its_wake() {
     let mut state = owner(SOURCE_HUB, SOURCE_USER);
     super::super::route_lifetime::store(&mut state, intent).expect("store");
     let crontab = state.crontab.as_ref().expect("crontab");
-    let jobs = crate::collect_due_scheduled_wake_jobs(crontab, EXPIRES_AT, None).expect("jobs");
+    let jobs = crate::collect_due_scheduled_wake_jobs(crontab, END, None).expect("jobs");
     let due: Vec<_> = jobs.iter().filter(|job| job.id.len() > 256).collect();
     assert_eq!(due.len(), 1);
     let wake = crate::ScheduledWake {
@@ -305,7 +317,7 @@ fn the_longest_order_id_still_gets_its_wake() {
         due_at: jobs[0].due_at,
         jobs,
     };
-    crate::scheduler_runtime::validate_scheduled_wake(&wake, "hub", EXPIRES_AT).expect("wake");
+    crate::scheduler_runtime::validate_scheduled_wake(&wake, "hub", END).expect("wake");
 }
 
 #[test]
@@ -390,11 +402,11 @@ fn a_dispute_names_an_order_only_while_the_account_holds_its_pull() {
 fn a_user_disputes_without_waiting_for_the_book_of_a_hub() {
     let kind = EntityTxKind::RemoveCrossJurisdictionBookOrder;
     let plan = |local, peer, owner| {
-        let mut resting =
-            prepared_route(&route("intent", false), "runtime-seed", 1_000).expect("pulls");
-        set(&mut resting, "bookOwnerEntityId", string(owner)).expect("route");
-        remove(&mut resting, "routeHash").expect("route");
-        let resting = canonical_route(&resting, kind).expect("route");
+        let mut intent = route("intent", false);
+        if owner == TARGET_HUB {
+            book_at_target(&mut intent);
+        }
+        let resting = prepared_route(&intent, "runtime-seed", 1_000).expect("pulls");
         plan_dispute_book_removal(local, peer, &resting).expect("plan")
     };
     for owner in [SOURCE_HUB, TARGET_HUB] {

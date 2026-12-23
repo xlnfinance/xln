@@ -22,10 +22,8 @@ import { addMessage } from '../../../frame-events';
 import { applyEntityAccountEnvelopeUpdate } from '../../../account-envelope-update';
 import { removeBookOrderById } from '../../../../books/swap/cross-j';
 import { swapKey } from '../../../../books/swap/swap-keys';
-import {
-  crossJurisdictionBookOwnerRef,
-  markCrossJurisdictionBookAdmissionClosed,
-} from '../../../../extensions/cross-j/orderbook';
+import { crossJurisdictionBookOwnerRef } from '../../../../extensions/cross-j/market';
+import { markCrossJurisdictionBookAdmissionClosed } from '../../../../extensions/cross-j/orderbook';
 import { liveSourceOrderIds } from '../../../../extensions/cross-j/pull-binding';
 import { normalizeEntityRef } from '../../account-key';
 import { buildCrossJurisdictionBookRemovalOutput } from '../../j-events-htlc/cross-j-outputs';

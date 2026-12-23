@@ -1,5 +1,6 @@
 import { isLeftEntity } from '../../account/utils';
 import { CROSS_J_MAX_FILL_RATIO } from '../../extensions/cross-j';
+import { crossJurisdictionBookOwnerRef } from '../../extensions/cross-j/market';
 import { deriveTransferOffdeltaChange } from '../../protocol/transform/delta-movement';
 import { asTokenId } from '../../protocol/units';
 /**
@@ -189,9 +190,7 @@ export const assertCrossJOrderbooksReady = (
   }
 
   // Cross-j book row on the book owner (usually source hub / book hub).
-  const bookOwnerId = String(
-    sourceRoute!.bookOwnerEntityId || sourceRoute!.hubEntityId || sourceHubEntityId,
-  ).toLowerCase();
+  const bookOwnerId = crossJurisdictionBookOwnerRef(sourceRoute!);
   const bookOwner = getEntityReplicaById(env, bookOwnerId);
   assert(Boolean(bookOwner), `phase=ORDERBOOK book owner missing ${bookOwnerId.slice(-8)}`, env);
   assert(
@@ -233,7 +232,7 @@ export const crossJOutcomeReady = (
   const sourceAmount = reverse ? wethAmount : usdcAmount;
   const targetAmount = reverse ? usdcAmount : wethAmount;
   for (const [route, leg, actor] of [[first, 'source', sourceActor], [second, 'target', targetActor]] as const) {
-    if (!['cancelled', 'expired', 'settled'].includes(route.status)) return false;
+    if (!['cancelled', 'settled'].includes(route.status)) return false;
     assert(route.status === expected, `${label} ${leg} outcome=${route.status}`, env);
     const { entityId: payer, counterpartyEntityId: receiver, tokenId, amount } = route[leg];
     const localPays = (role === 'users') === (leg === 'source');
@@ -264,7 +263,7 @@ export const crossJOutcomeReady = (
     );
   }
   if (role === 'hubs') {
-    const owner = getEntityReplicaById(env, first.bookOwnerEntityId || first.hubEntityId);
+    const owner = getEntityReplicaById(env, crossJurisdictionBookOwnerRef(first));
     assert(!!owner && !hasCrossJurisdictionBookOrder(owner.state, first), `${label} book cleared`, env);
   }
   return true;

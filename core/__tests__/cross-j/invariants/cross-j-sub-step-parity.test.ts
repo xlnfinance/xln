@@ -14,7 +14,7 @@ test('cross-j one-leg sub-step preserves progress until full fill or cancellatio
   // 21845/65535 claims 1/1 of totals 3/5. Execution 1/2 would still claim
   // only 1 on source, so the Hub absorbs it without changing route progress.
   const route = withCanonicalCrossJurisdictionRouteHash({
-    orderId: 'order-1', makerEntityId: '0x2222222222222222222222222222222222222222222222222222222222222222', hubEntityId: '0x1111111111111111111111111111111111111111111111111111111111111111',
+    orderId: 'order-1',
     source: {
       jurisdiction: 'stack:1:0x1111111111111111111111111111111111111111',
       entityId: '0x2222222222222222222222222222222222222222222222222222222222222222', counterpartyEntityId: '0x1111111111111111111111111111111111111111111111111111111111111111', tokenId: 1, amount: 3n,
@@ -23,9 +23,7 @@ test('cross-j one-leg sub-step preserves progress until full fill or cancellatio
       jurisdiction: 'stack:2:0x2222222222222222222222222222222222222222',
       entityId: '0x3333333333333333333333333333333333333333333333333333333333333333', counterpartyEntityId: '0x4444444444444444444444444444444444444444444444444444444444444444', tokenId: 1, amount: 5n,
     },
-    sourceDisputeConfig: { leftResponseSeconds: 3_600, rightResponseSeconds: 86_400 },
-    targetDisputeConfig: { leftResponseSeconds: 3_600, rightResponseSeconds: 86_400 },
-    status: 'partially_filled', createdAt: 1_000, updatedAt: 1_000, expiresAt: 61_000,
+    status: 'partially_filled', createdAt: 1_000, updatedAt: 1_000,
     fillSeq: 1, cumulativeFillRatio: 21_845,
   });
   const offer = normalizeSwapOfferForOrderbook({
@@ -38,7 +36,7 @@ test('cross-j one-leg sub-step preserves progress until full fill or cancellatio
   const meta = buildCrossJurisdictionMarketOffer(offer, '0x1111111111111111111111111111111111111111111111111111111111111111');
   if (!meta) throw new Error('CROSS_J_TEST_META_MISSING');
   const orderId = '0x2222222222222222222222222222222222222222222222222222222222222222:order-1';
-  const maker = route.makerEntityId;
+  const maker = route.source.entityId;
   // Fill 1/2 leaves less than one lot, so the rest is cancelled with it.
   const dust = buildCrossJurisdictionFillInstruction(maker, route.orderId, orderId, meta, { filledLots: 1n, weightedCost: 20_000n });
   expect(dust).toMatchObject({ fillSeq: 2, cancelRemainder: true, executionSourceAmount: 1n, executionTargetAmount: 2n });
@@ -56,8 +54,6 @@ test('cross-j multi-lot sub-step fill persists execution progress, shrinks remai
   const total = 100_000_000n;
   const route = withCanonicalCrossJurisdictionRouteHash({
     orderId: 'order-substep-multi',
-    makerEntityId: maker,
-    hubEntityId: hub,
     source: {
       jurisdiction: 'stack:1:0x1111111111111111111111111111111111111111',
       entityId: maker,
@@ -72,12 +68,9 @@ test('cross-j multi-lot sub-step fill persists execution progress, shrinks remai
       tokenId: 1,
       amount: total,
     },
-    sourceDisputeConfig: { leftResponseSeconds: 3_600, rightResponseSeconds: 86_400 },
-    targetDisputeConfig: { leftResponseSeconds: 3_600, rightResponseSeconds: 86_400 },
     status: 'partially_filled',
     createdAt: 1_000,
     updatedAt: 1_000,
-    expiresAt: 61_000,
     fillSeq: 1,
     cumulativeFillRatio: 1,
     executionSourceAmount: 100n,

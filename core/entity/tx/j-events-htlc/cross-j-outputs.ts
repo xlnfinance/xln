@@ -5,7 +5,8 @@ import type { EntityInput } from '../../types';
 import type { EntityTx } from '../../../types/entity-tx';
 import { crossJurisdictionRouteSigner } from '../../../extensions/cross-j/boundary';
 import { buildCrossJurisdictionFillNoticeTx } from '../../../extensions/cross-j/fill-notice';
-import { crossJurisdictionBookOwnerRef, type CrossJurisdictionFillInstruction } from '../../../extensions/cross-j/orderbook';
+import { crossJurisdictionBookOwnerRef } from '../../../extensions/cross-j/market';
+import type { CrossJurisdictionFillInstruction } from '../../../extensions/cross-j/orderbook';
 import { normalizeEntityRef } from '../../../support/boundary-guards';
 
 export const crossJurisdictionRouteSignerHint = (

@@ -695,11 +695,7 @@ export function createJurisdictionConfig(
   entityRegistryAddress: string = '0x0000000000000000000000000000000000000000',
   address: string = 'browservm://',
   chainId: number = 31337,
-  // Cross-j derives wall-clock dispute deadlines from the settlement chain's
-  // signed account clock (`committedCrossJSourceResponseWindowMs`), and the real
-  // jurisdiction loader requires the field. Omitting it here left scenario
-  // jurisdictions incomplete in a way only cross-j could notice, as
-  // CROSS_J_PREPARED_BLOCK_TIME_MISSING.
+  // The real jurisdiction loader requires the field.
   blockTimeMs: number = 1_000,
 ): JurisdictionConfig {
   return {

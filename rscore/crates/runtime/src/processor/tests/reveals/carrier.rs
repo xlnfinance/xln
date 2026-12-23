@@ -418,7 +418,7 @@ fn a_swap_that_is_over_is_not_even_looked_up() {
     let order = swap("swap", AWAY_CHAIN);
     user.source.register(&[reveal(&order, u16::MAX)]);
     let looked = user.requests();
-    for (status, minutes) in [("settled", 1), ("cancelled", 2), ("expired", 3)] {
+    for (status, minutes) in [("settled", 1), ("cancelled", 2)] {
         let fields = json!({"status":status, "sourceRegistryFillRatio":u16::MAX});
         user.store(&[(&order, fields)]);
         user.carry(CLOSES + minutes * 60);

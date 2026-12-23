@@ -74,7 +74,6 @@ export const planSameJSwapCommand = (
       jurisdiction: input.source.jurisdiction,
       account: input.committedSourceReplica.state.accounts.get(input.hub.entityId)?.state ?? null,
     },
-    expiresInMs: 24 * 60 * 60 * 1_000,
   });
   if (plan.mode !== 'same') throw new Error('SWAP_COMMAND_SAME_J_PLAN_INVALID');
   return plan;

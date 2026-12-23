@@ -14,13 +14,13 @@ import {
   getCrossJurisdictionCommittedFillAmounts,
   getCrossJurisdictionExecutedAmounts,
   hashCrossJurisdictionCloseBinary,
-  isCrossJurisdictionRouteExpired,
   isCrossJurisdictionTerminalStatus,
   transitionCrossJurisdictionRouteStatus,
   withCrossJurisdictionCloseProofProgress,
   cloneCrossJurisdictionCloseProof,
 } from '../../../extensions/cross-j/index';
-import { deriveCanonicalCrossJurisdictionBookOwner } from '../../../extensions/cross-j/market';
+import { isCrossJSourceClaimDue } from '../../../extensions/cross-j/deadlines';
+import { crossJurisdictionBookOwnerRef } from '../../../extensions/cross-j/market';
 import {
   buildCrossJurisdictionFillProgressData,
   type CrossJurisdictionFillProgressData,
@@ -46,7 +46,6 @@ import {
 } from './cross-j/book-order';
 import {
   armCrossJurisdictionRoute,
-  armLateCrossJurisdictionOpening,
   storeCrossJurisdictionRoute,
 } from './cross-j/route-lifetime';
 import type { SwapOfferEvent } from './account';
@@ -142,30 +141,23 @@ export const transitionTargetLegTerminal = (
   route: CrossJurisdictionSwapRoute,
   updatedAt: number,
   fillRatio: number,
-): 'settled' | 'cancelled' | 'expired' => {
+): 'settled' | 'cancelled' => {
   if (route.status !== 'clearing') {
     // The Hub-authored atomic Account close is the authoritative transition.
     // Either bilateral participant may still have a resting route projection
     // when that same frame commits, so materialize clearing before settlement.
     transitionCrossJurisdictionRouteStatus(route, 'clearing', updatedAt);
   }
-  const terminal = fillRatio > 0
-    ? 'settled'
-    : isCrossJurisdictionRouteExpired(route, updatedAt)
-      ? 'expired'
-      : 'cancelled';
+  const terminal = fillRatio > 0 ? 'settled' : 'cancelled';
   transitionCrossJurisdictionRouteStatus(route, terminal, updatedAt);
   return terminal;
 };
-
-const routeBookOwnerEntityId = (route: CrossJurisdictionSwapRoute): string =>
-  normalizeEntityRef(route.bookOwnerEntityId || deriveCanonicalCrossJurisdictionBookOwner(route));
 
 const resolveLocalBookOwner = (
   newState: EntityState,
   route: CrossJurisdictionSwapRoute,
 ): { ownerId: string; isCurrent: boolean } => {
-  const ownerId = routeBookOwnerEntityId(route);
+  const ownerId = crossJurisdictionBookOwnerRef(route);
   const currentId = normalizeEntityRef(newState.entityId);
   if (!ownerId || ownerId === currentId) {
     return { ownerId: newState.entityId, isCurrent: true };
@@ -240,9 +232,10 @@ const admitCommittedSourcePullToBook = (
   storageChanges: RuntimeOverlayRecord[],
 ): void => {
   addMessage(state, `🌉 Cross-j swap ${route.orderId} committed by both Account legs`);
-  // The user decides when its ACK arrives.
-  if (isCrossJurisdictionRouteExpired(route, state.timestamp)) return armLateCrossJurisdictionOpening(state, route);
-  const ownerId = routeBookOwnerEntityId(route);
+  // The user decides when its ACK arrives. A pair that opened too late to trade never enters the book, and its Pulls
+  // close like those of any other order: the user asks this Hub, or starts a dispute.
+  if (isCrossJSourceClaimDue(route, state.timestamp)) return;
+  const ownerId = crossJurisdictionBookOwnerRef(route);
   const admissionTx: Extract<EntityTx, { type: 'admitCrossJurisdictionBookOrder' }> = {
     type: 'admitCrossJurisdictionBookOrder',
     data: {

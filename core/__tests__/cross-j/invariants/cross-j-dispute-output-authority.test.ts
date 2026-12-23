@@ -11,12 +11,10 @@ const signers = [addr('11'), addr('22'), addr('33'), addr('44')] as const;
 const sourceJ = makeJurisdiction('source', 31337, 'a1', 'a2');
 const targetJ = makeJurisdiction('target', 31338, 'b1', 'b2');
 const route: CrossJurisdictionSwapRoute = {
-  orderId: 'counterproof-authority', makerEntityId: users[0], hubEntityId: users[1],
+  orderId: 'counterproof-authority',
   source: { entityId: users[0], counterpartyEntityId: users[1], jurisdiction: jref(sourceJ), tokenId: 1, amount: 10n },
   target: { entityId: users[2], counterpartyEntityId: users[3], jurisdiction: jref(targetJ), tokenId: 1, amount: 20n },
   sourceSignerId: signers[0], sourceHubSignerId: signers[1], targetHubSignerId: signers[2], targetSignerId: signers[3],
-  sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-  targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
   status: 'resting', createdAt: 1, updatedAt: 1,
 };
 

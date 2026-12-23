@@ -3,7 +3,7 @@ import { beginAccountStateDraft } from '../../../account/state/account-state-dra
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
 import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { afterEach, describe, expect, test } from 'bun:test';
-import { CROSS_J_LEG_MARGIN } from '../../../extensions/cross-j/deadlines';
+import { crossJDeadlines } from '../../../extensions/cross-j/deadlines';
 import { rmSync } from 'node:fs';
 import { readEntityFrameEventMessages } from '../../../entity/frame-events';
 
@@ -63,7 +63,7 @@ import {
 } from '../../../extensions/cross-j/orderbook';
 import {
   crossJurisdictionOrderTermsError,
-  deriveCanonicalCrossJurisdictionBookOwner,
+  crossJurisdictionBookOwnerRef,
 } from '../../../extensions/cross-j/market';
 import { normalizeSwapOfferForOrderbook } from '../../../books/swap/swap-execution';
 
@@ -1786,8 +1786,6 @@ describe('audit fail-fast regressions', () => {
                   orderId: 'route-derived-hint-attack',
                   source: { entityId: sourceUserId, counterpartyEntityId: sourceHubId },
                   target: { entityId: targetHubId, counterpartyEntityId: targetUserId },
-                  bookOwnerEntityId: sourceHubId,
-                  hubEntityId: sourceHubId,
                 },
               },
             } as any,
@@ -1805,11 +1803,6 @@ describe('audit fail-fast regressions', () => {
     const route = buildPreparedCrossJurisdictionRoute(
       {
         orderId: 'cross-admit-atomic-route',
-        sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-        targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-        makerEntityId: sourceUser,
-        hubEntityId: sourceHub,
-        bookOwnerEntityId: sourceHub,
         source: {
           jurisdiction: 'stack:31337:0x1111111111111111111111111111111111111111',
           entityId: sourceUser,
@@ -1827,7 +1820,6 @@ describe('audit fail-fast regressions', () => {
         status: 'intent',
         createdAt: 1_000,
         updatedAt: 1_000,
-        expiresAt: 60_000,
       },
       { runtimeSeed: 'cross-admit-atomic-route', now: 1_000 },
     );
@@ -1877,15 +1869,8 @@ describe('audit fail-fast regressions', () => {
     const route = buildPreparedCrossJurisdictionRoute(
       {
         orderId: 'cross-source-commit-resting',
-        sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-        targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-        makerEntityId: sourceUser,
-        hubEntityId: sourceHub,
-        bookOwnerEntityId: sourceHub,
         sourceHubSignerId: '1',
         targetHubSignerId: 'target-hub-signer',
-        bookHubSignerId: '1',
-        venueId: 'cross:test:1/target:2',
         source: {
           jurisdiction: `stack:31337:0x${'dd'.repeat(20)}`,
           entityId: sourceUser,
@@ -1903,7 +1888,6 @@ describe('audit fail-fast regressions', () => {
         status: 'target_prepared',
         createdAt: 10_000,
         updatedAt: 10_000,
-        expiresAt: 60_000,
       },
       { runtimeSeed: 'cross-source-commit-resting', now: 10_000 },
     );
@@ -1951,7 +1935,7 @@ describe('audit fail-fast regressions', () => {
   /** The row a committed cross-chain order gets in its book. */
   const bookedCrossOrder = (route: CrossJurisdictionSwapRoute) => buildCrossJurisdictionMarketOffer(
     normalizeSwapOfferForOrderbook(crossJurisdictionRouteOffer(route), route.source.entityId),
-    route.bookOwnerEntityId ?? deriveCanonicalCrossJurisdictionBookOwner(route),
+    crossJurisdictionBookOwnerRef(route),
   );
 
   test('a cross-j same-token order is priced by its jurisdiction market side', async () => {
@@ -1960,7 +1944,7 @@ describe('audit fail-fast regressions', () => {
     const targetHub = `0x${'44'.repeat(32)}`;
     const targetUser = `0x${'34'.repeat(32)}`;
     const sourcePull = {
-      pullId: 'same-token-source-pull', deadline: 60 + 2 * CROSS_J_LEG_MARGIN,
+      pullId: 'same-token-source-pull', deadline: crossJDeadlines({ createdAt: 1_000 }).source,
       tokenId: 1,
       amount: 2_000_000_000_000n,
       signedAmount: 2_000_000_000_000n,
@@ -1968,7 +1952,7 @@ describe('audit fail-fast regressions', () => {
       partialRoot: `0x${'bc'.repeat(32)}`,
     };
     const targetPull = {
-      pullId: 'same-token-target-pull', deadline: 60 + 3 * CROSS_J_LEG_MARGIN,
+      pullId: 'same-token-target-pull', deadline: crossJDeadlines({ createdAt: 1_000 }).target,
       tokenId: 1,
       amount: 1_000_000_000_000n,
       signedAmount: 1_000_000_000_000n,
@@ -1977,13 +1961,6 @@ describe('audit fail-fast regressions', () => {
     };
     const route = {
       orderId: 'cross-same-token-offer',
-      makerEntityId: sourceUser,
-      sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-      targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-      hubEntityId: targetHub,
-      bookOwnerEntityId: targetHub,
-      venueId:
-        'cross:stack:31337:0x1111111111111111111111111111111111111111:1/stack:31338:0x2222222222222222222222222222222222222222:1',
       source: {
         jurisdiction: 'stack:31338:0x2222222222222222222222222222222222222222',
         entityId: sourceUser,
@@ -2003,7 +1980,6 @@ describe('audit fail-fast regressions', () => {
       status: 'resting',
       createdAt: 1_000,
       updatedAt: 1_000,
-      expiresAt: 60_000,
     } satisfies CrossJurisdictionSwapRoute;
 
     expect(crossJurisdictionOrderTermsError(route)).toBeNull();
@@ -2054,10 +2030,6 @@ describe('audit fail-fast regressions', () => {
       const route = buildPreparedCrossJurisdictionRoute(
         {
           orderId: `mm-fit-roundtrip-${entry.label}`,
-          sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-          targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-          makerEntityId: sourceMm,
-          hubEntityId: sourceHub,
           source: {
             jurisdiction: entry.sourceJurisdiction,
             entityId: sourceMm,
@@ -2072,11 +2044,9 @@ describe('audit fail-fast regressions', () => {
             tokenId: entry.targetTokenId,
             amount: amounts.targetAmount,
           },
-          priceTicks: amounts.priceTicks,
           status: 'intent',
           createdAt: 1_000,
           updatedAt: 1_000,
-          expiresAt: 61_000,
         },
         { runtimeSeed: `mm-fit-roundtrip-${entry.label}`, now: 1_000 },
       );
@@ -2099,7 +2069,7 @@ describe('audit fail-fast regressions', () => {
     const targetHub = `0x${'46'.repeat(32)}`;
     const targetUser = `0x${'36'.repeat(32)}`;
     const sourcePull = {
-      pullId: 'remote-source-pull', deadline: 60 + 2 * CROSS_J_LEG_MARGIN,
+      pullId: 'remote-source-pull', deadline: crossJDeadlines({ createdAt: 1_000 }).source,
       tokenId: 1,
       amount: 75_000_000_000_000_000_000n,
       signedAmount: 75_000_000_000_000_000_000n,
@@ -2107,7 +2077,7 @@ describe('audit fail-fast regressions', () => {
       partialRoot: `0x${'be'.repeat(32)}`,
     };
     const targetPull = {
-      pullId: 'remote-target-pull', deadline: 60 + 3 * CROSS_J_LEG_MARGIN,
+      pullId: 'remote-target-pull', deadline: crossJDeadlines({ createdAt: 1_000 }).target,
       tokenId: 2,
       amount: 30_000_000_000_000_000n,
       signedAmount: 30_000_000_000_000_000n,
@@ -2116,12 +2086,6 @@ describe('audit fail-fast regressions', () => {
     };
     const route = {
       orderId: 'remote-source-admit',
-      makerEntityId: sourceUser,
-      sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-      targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-      hubEntityId: targetHub,
-      bookOwnerEntityId: targetHub,
-      venueId: 'cross:base:2/tron:1',
       source: {
         jurisdiction: `stack:31338:0x${'de'.repeat(20)}`,
         entityId: sourceUser,
@@ -2141,7 +2105,6 @@ describe('audit fail-fast regressions', () => {
       status: 'resting',
       createdAt: 1_000,
       updatedAt: 1_000,
-      expiresAt: 60_000,
     } satisfies CrossJurisdictionSwapRoute;
     const env = createEmptyEnv('target-side-cross-book-owner');
     const targetHubState = makeEntityState(targetHub);

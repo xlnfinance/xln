@@ -15,8 +15,8 @@ use super::{
     CrossJurisdictionApplyResult, apply_close_proof_fields, bigint, canonical_bool,
     close_binary_hash, collection, committed_fill, executed_amounts, field, fill_ratio_after,
     nested_text, normalized, number, project_fill, projected, required_bigint, route_book_owner,
-    route_hash_matches, route_lifetime, route_runtime_expired, route_signer, routed,
-    routed_for_route, set, string, terminal_route, text, unsigned,
+    route_hash_matches, route_lifetime, route_signer, routed, routed_for_route, set, string,
+    terminal_route, text, unsigned,
 };
 
 const MAX_FILL_RATIO: u64 = 65_535;
@@ -203,9 +203,9 @@ fn committed_pull_lock(
     let committed_event = EntityFrameEvent::Status {
         message: format!("🌉 Cross-j swap {order_id} committed by both Account legs"),
     };
-    // The peer decides when its ACK arrives.
-    if route_runtime_expired(&route, state.timestamp) {
-        route_lifetime::arm_late_opening(state, &route)?;
+    // The user decides when its ACK arrives. A pair that opened too late to trade never enters the book, and its Pulls
+    // close like those of any other order: the user asks this Hub, or starts a dispute.
+    if route_lifetime::is_source_claim_due(&route, state.timestamp)? {
         return Ok(CrossJurisdictionApplyResult {
             events: vec![committed_event],
             ..Default::default()
@@ -402,13 +402,7 @@ fn committed_pull_close(
     apply_close_proof_fields(&mut route, proof, EntityTxKind::CrossPullClose)?;
     set(&mut route, "sourceCloseProof", proof.clone())?;
     set(&mut route, "targetCloseProof", proof.clone())?;
-    let terminal = if ratio > 0 {
-        "settled"
-    } else if route_runtime_expired(&route, state.timestamp) {
-        "expired"
-    } else {
-        "cancelled"
-    };
+    let terminal = if ratio > 0 { "settled" } else { "cancelled" };
     set(&mut route, "status", string(terminal))?;
     set(
         &mut route,

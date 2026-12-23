@@ -1750,20 +1750,15 @@ describe('USD creditor credit policy', () => {
     const signerD = `0x${'34'.repeat(20)}`;
     const intent: CrossJurisdictionSwapRoute = {
       orderId: 'rc10-pull-order',
-      makerEntityId: RIGHT,
-      hubEntityId: LEFT,
       sourceSignerId: signerA,
       sourceHubSignerId: signerB,
       targetHubSignerId: signerC,
       targetSignerId: signerD,
       source: { jurisdiction: getJurisdictionStackId(sourceJ), entityId: RIGHT, counterpartyEntityId: LEFT, tokenId: 1, amount: 60n * ONE_USDC },
       target: { jurisdiction: getJurisdictionStackId(targetJ), entityId: THIRD, counterpartyEntityId: LEFT, tokenId: 1, amount: 60n * ONE_USDC },
-      sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-      targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
       status: 'intent',
       createdAt: 1_000,
       updatedAt: 1_000,
-      expiresAt: 61_000,
     };
     const route = withCanonicalCrossJurisdictionRouteHash({
       ...buildPreparedCrossJurisdictionRoute(intent, { runtimeSeed: 'rc10-seed', now: 1_000 }),

@@ -6,60 +6,44 @@ use xln_rscore_protocol::CanonicalValue;
 mod objects;
 mod primitives;
 
-use objects::{close_proof, dispute, domain, leg, pull, reveal_witness, time_policy};
+use objects::{close_proof, leg, pull, reveal_witness};
 use primitives::{bigint, get, identity, integer, literal, shape};
 const REQUIRED: &[&str] = &[
     "orderId",
-    "makerEntityId",
-    "hubEntityId",
     "source",
     "target",
-    "sourceDisputeConfig",
-    "targetDisputeConfig",
     "status",
     "createdAt",
     "updatedAt",
 ];
 const OPTIONAL: &[&str] = &[
     "routeHash",
-    "bookOwnerEntityId",
-    "venueId",
     "sourceSignerId",
     "sourceHubSignerId",
     "targetHubSignerId",
     "targetSignerId",
-    "bookHubSignerId",
     "sourcePull",
     "targetPull",
     "sourceCloseProof",
     "targetCloseProof",
-    "priceTicks",
     "fillSeq",
     "cumulativeFillRatio",
     "executionSourceAmount",
     "executionTargetAmount",
-    "domain",
-    "timePolicy",
     "sourceRegistryFillRatio",
     "targetRegistryFillRatio",
     "sourceReveal",
-    "expiresAt",
 ];
 const IDENTITIES: &[&str] = &[
     "orderId",
-    "makerEntityId",
-    "hubEntityId",
     "routeHash",
-    "bookOwnerEntityId",
-    "venueId",
     "sourceSignerId",
     "sourceHubSignerId",
     "targetHubSignerId",
     "targetSignerId",
-    "bookHubSignerId",
 ];
 /// An intent states opening terms only. The route hash does not cover these
-/// fields, and a stored claim of progress stopped the hub at its expiry sweep.
+/// fields, and a stored claim of progress stopped the hub when it swept the order.
 pub(crate) const PROGRESS: &[&str] = &[
     "fillSeq",
     "cumulativeFillRatio",
@@ -80,19 +64,13 @@ pub fn is_opening(route: &[(String, CanonicalValue)]) -> bool {
 }
 
 const INTEGERS: &[&str] = &[
-    "createdAt",
     "updatedAt",
     "fillSeq",
     "cumulativeFillRatio",
     "sourceRegistryFillRatio",
     "targetRegistryFillRatio",
-    "expiresAt",
 ];
-const BIGINTS: &[&str] = &[
-    "priceTicks",
-    "executionSourceAmount",
-    "executionTargetAmount",
-];
+const BIGINTS: &[&str] = &["executionSourceAmount", "executionTargetAmount"];
 
 fn number_text(value: &CanonicalValue) -> Option<&str> {
     match value {
@@ -133,35 +111,20 @@ pub fn validate(value: &CanonicalValue) -> Result<(), String> {
             bigint(Some(value), &format!("{code}_{key}"), None)?;
         }
     }
+    integer(get(fields, "createdAt"), &format!("{code}_createdAt"), 1)?;
     leg(get(fields, "source"), &format!("{code}_SOURCE"))?;
     leg(get(fields, "target"), &format!("{code}_TARGET"))?;
-    dispute(
-        get(fields, "sourceDisputeConfig"),
-        &format!("{code}_SOURCE_DISPUTE"),
-    )?;
-    dispute(
-        get(fields, "targetDisputeConfig"),
-        &format!("{code}_TARGET_DISPUTE"),
-    )?;
     type Validator = fn(Option<&CanonicalValue>, &str) -> Result<(), String>;
     let nested: &[(&str, &str, Validator)] = &[
         ("sourcePull", "SOURCE_PULL", pull),
         ("targetPull", "TARGET_PULL", pull),
         ("sourceCloseProof", "SOURCE_CLOSE", close_proof),
         ("targetCloseProof", "TARGET_CLOSE", close_proof),
-        ("domain", "DOMAIN", domain),
-        ("timePolicy", "TIME", time_policy),
         ("sourceReveal", "SOURCE_REVEAL", reveal_witness),
     ];
     for (key, suffix, validate) in nested {
         if let Some(value) = get(fields, key) {
             validate(Some(value), &format!("{code}_{suffix}"))?;
-        }
-    }
-    if let Some(CanonicalValue::Object(policy)) = get(fields, "timePolicy") {
-        let expiry = get(fields, "expiresAt").map_or(Some("0"), number_text);
-        if get(policy, "runtimeExpiresAtMs").and_then(number_text) != expiry {
-            return Err(format!("{code}_TIME_EXPIRES"));
         }
     }
     literal(
@@ -175,7 +138,6 @@ pub fn validate(value: &CanonicalValue) -> Result<(), String> {
             "clearing",
             "settled",
             "cancelled",
-            "expired",
         ],
         &format!("{code}_STATUS"),
     )?;

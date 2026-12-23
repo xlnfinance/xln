@@ -227,17 +227,14 @@ export const runCrossProductionSwapLoad = async (args: WorkerArgs): Promise<void
       const entry = prepared[0]!;
       const now = Date.now();
       const resting = withCanonicalCrossJurisdictionRouteHash({
-        orderId: `counterproof-${now}`, makerEntityId: entry.cohort.source.entityId,
-        hubEntityId: sourceHub.entityId, bookOwnerEntityId: sourceHub.entityId, bookHubSignerId: sourceHub.signerId,
+        orderId: `counterproof-${now}`,
         sourceSignerId: entry.cohort.source.signerId, sourceHubSignerId: sourceHub.signerId,
         targetSignerId: entry.cohort.target.signerId, targetHubSignerId: targetHub.signerId,
         source: { ...entry.level.source, entityId: entry.cohort.source.entityId, counterpartyEntityId: sourceHub.entityId },
         target: { ...entry.level.target, entityId: targetHub.entityId, counterpartyEntityId: entry.cohort.target.entityId,
           // A resting quote must remain inside the production anchor band.
           amount: (entry.level.target.amount * 101n + 99n) / 100n },
-        sourceDisputeConfig: { ...entry.sourceAccount.state.disputeConfig },
-        targetDisputeConfig: { ...entry.targetAccount.state.disputeConfig },
-        status: 'intent', createdAt: now, updatedAt: now, expiresAt: now + 600_000,
+        status: 'intent', createdAt: now, updatedAt: now,
       });
       await sendObserved(load, resting.orderId, { runtimeTxs: [], entityInputs:
         [entry.cohort.target, entry.cohort.source].map(identity => ({ entityId: identity.entityId,
@@ -265,17 +262,13 @@ export const runCrossProductionSwapLoad = async (args: WorkerArgs): Promise<void
       `${level.source.tokenId}>${level.target.tokenId}`;
     const cohortByPair = new Map(prepared.map(entry => [pairKeyOf(entry.level), entry] as const));
     const buildVolleyRoute = (entry: PreparedCohort, level: LevelEntry, tag: string, now: number) => {
-      const { cohort: pairCohort, sourceAccount, targetAccount } = entry;
+      const { cohort: pairCohort } = entry;
       return withCanonicalCrossJurisdictionRouteHash({
         orderId: `prod-cross-${hubBefore.height}-${tag}-${level.orderId}`,
-        makerEntityId: pairCohort.target.entityId,
-        hubEntityId: targetHub.entityId,
-        ...(level.bookOwnerEntityId ? { bookOwnerEntityId: level.bookOwnerEntityId } : {}),
         sourceSignerId: pairCohort.target.signerId,
         sourceHubSignerId: targetHub.signerId,
         targetHubSignerId: sourceHub.signerId,
         targetSignerId: pairCohort.source.signerId,
-        ...(level.bookHubSignerId ? { bookHubSignerId: level.bookHubSignerId } : {}),
         source: {
           jurisdiction: level.target.jurisdiction,
           entityId: pairCohort.target.entityId,
@@ -290,13 +283,9 @@ export const runCrossProductionSwapLoad = async (args: WorkerArgs): Promise<void
           tokenId: level.source.tokenId,
           amount: level.source.amount,
         },
-        sourceDisputeConfig: { ...targetAccount.state.disputeConfig },
-        targetDisputeConfig: { ...sourceAccount.state.disputeConfig },
-        ...(level.priceTicks !== undefined ? { priceTicks: level.priceTicks } : {}),
         status: 'intent',
         createdAt: now,
         updatedAt: now,
-        expiresAt: now + 10 * 60_000,
       });
     };
     // Fresh maker levels for the next volley: after a round fully fills every

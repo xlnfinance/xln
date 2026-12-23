@@ -1,5 +1,5 @@
 import { haltRuntimeFailure } from '../../../../protocol/errors/failure-taxonomy';
-import { isCrossJurisdictionTerminalStatus, cloneCrossJurisdictionRoute } from '../../../../extensions/cross-j/index';
+import { cloneCrossJurisdictionRoute } from '../../../../extensions/cross-j/index';
 import { CROSS_J_ROUTE_RECHECK_MS, crossJRouteEnd } from '../../../../extensions/cross-j/deadlines';
 import {
   crossJurisdictionBookAdmissionKey,
@@ -14,38 +14,22 @@ import { scheduleHook } from '../../../scheduler';
 import { ensureEntityCollectionCandidate } from '../../../state/persistent-collection-map';
 import { findAccountKey, normalizeEntityRef } from '../../account-key';
 
-const isSourceHub = (state: EntityState, route: CrossJurisdictionSwapRoute): boolean =>
-  normalizeEntityRef(route.source.counterpartyEntityId) === normalizeEntityRef(state.entityId);
-
-const wakeRouteAt = (state: EntityState, route: CrossJurisdictionSwapRoute, triggerAt: number): void => {
+/**
+ * One wake per stored route: once neither chain can pay the order, everyone forgets it. The wake never closes an order.
+ * Only the user's cancel through the Hub, or a dispute, does that (see core/extensions/cross-j/deadlines.ts).
+ */
+export const armCrossJurisdictionRoute = (state: EntityState, route: CrossJurisdictionSwapRoute): void => {
   if (!state.crontabState) {
-    throw haltRuntimeFailure('CROSS_J_EXPIRY_CRONTAB_MISSING', `CROSS_J_EXPIRY_CRONTAB_MISSING:${route.orderId}`);
+    throw haltRuntimeFailure('CROSS_J_ROUTE_CRONTAB_MISSING', `CROSS_J_ROUTE_CRONTAB_MISSING:${route.orderId}`);
   }
+  const end = crossJRouteEnd(route);
   scheduleHook(state.crontabState, {
-    id: `cross-j-expiry:${route.orderId}`,
+    id: `cross-j-route:${route.orderId}`,
     type: 'cross_j_orderbook_sweep',
-    triggerAt,
+    triggerAt: state.timestamp < end ? end : state.timestamp + CROSS_J_ROUTE_RECHECK_MS,
     data: { orderId: route.orderId },
   });
 };
-
-/**
- * One wake per stored route owns the rest of its life: the source Hub closes an open order at its expiry,
- * and everyone forgets the order once neither chain can pay it any more.
- */
-export const armCrossJurisdictionRoute = (state: EntityState, route: CrossJurisdictionSwapRoute): void => {
-  const now = state.timestamp;
-  const expiresAt = Number(route.expiresAt);
-  if (now < expiresAt && isSourceHub(state, route) && !isCrossJurisdictionTerminalStatus(route.status)) {
-    return wakeRouteAt(state, route, expiresAt);
-  }
-  const end = crossJRouteEnd(route);
-  wakeRouteAt(state, route, now < end ? end : now + CROSS_J_ROUTE_RECHECK_MS);
-};
-
-/** An opening that commits after the expiry never trades: the source Hub closes it in the next wake. */
-export const armLateCrossJurisdictionOpening = (state: EntityState, route: CrossJurisdictionSwapRoute): void =>
-  wakeRouteAt(state, route, state.timestamp + 1);
 
 export const storeCrossJurisdictionRoute = (state: EntityState, route: CrossJurisdictionSwapRoute): void => {
   const routes = ensureEntityCollectionCandidate(state.crossJurisdictionSwaps, cloneCrossJurisdictionRoute);

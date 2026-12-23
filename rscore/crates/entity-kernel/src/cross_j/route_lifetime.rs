@@ -1,9 +1,10 @@
 //! How long an Entity keeps a cross-market route. Parity target:
 //! core/entity/tx/handlers/cross-j/route-lifetime.ts and core/extensions/cross-j/deadlines.ts.
 
-use xln_rscore_protocol::{CanonicalValue, JS_MAX_SAFE_INTEGER};
+use xln_rscore_engine::cross_j_route::absolute_deadlines;
+use xln_rscore_protocol::CanonicalValue;
 
-use super::{collection, field, invalid, nested_text, normalized, terminal_route, text, unsigned};
+use super::{collection, field, invalid, nested_text, normalized, text, unsigned};
 use crate::local_financial::LocalAccountFinancialView;
 use crate::scheduler::{ScheduledHook, ScheduledHookKind, schedule_hook};
 use crate::{EntityKernelError, EntityStateSlice, EntityTxKind};
@@ -11,27 +12,23 @@ use crate::{EntityKernelError, EntityStateSlice, EntityTxKind};
 type AccountViews = std::collections::BTreeMap<String, LocalAccountFinancialView>;
 
 const KIND: EntityTxKind = EntityTxKind::OrderbookSweepCrossJurisdiction;
-const DAY_MS: u64 = 24 * 60 * 60 * 1_000;
-/// No order lives longer. This bounds how many finished orders an Entity still has to keep.
-const MAX_ORDER_MS: u64 = 30 * DAY_MS;
-const EXPIRY_TOO_FAR: &str = "expiry is more than 30 days ahead";
 /// How often a route that something still names is looked at again after its end.
 const ROUTE_RECHECK_MS: u64 = DAY_MS;
+const DAY_MS: u64 = 24 * 60 * 60 * 1_000;
 
-/// Why no order with this expiry can open at `now`, or `None`.
-pub(super) fn expiry_error(route: &CanonicalValue, now: u64) -> Option<&'static str> {
-    let Some(expires_at) =
-        unsigned(route, "expiresAt").filter(|at| (1_000..=JS_MAX_SAFE_INTEGER).contains(at))
-    else {
-        return Some("expiry invalid");
-    };
-    if expires_at <= now {
-        return Some("expired");
+/// Why no order created at that time can open at `now`, or `None`. TS `crossJOpeningTimeError`.
+pub(super) fn opening_time_error(
+    route: &CanonicalValue,
+    now: u64,
+) -> Result<Option<&'static str>, EntityKernelError> {
+    if is_source_claim_due(route, now)? {
+        return Ok(Some("too late to open its Pulls"));
     }
-    (expires_at > now.saturating_add(MAX_ORDER_MS)).then_some(EXPIRY_TOO_FAR)
+    new_route_error(route, now)
 }
 
-/// Why an Entity that does not know this order never starts to keep it, or `None`.
+/// Why an Entity that does not know this order never starts to keep it, or `None`. The two bounds
+/// together keep every order for about five days at most.
 pub(super) fn new_route_error(
     route: &CanonicalValue,
     now: u64,
@@ -39,77 +36,56 @@ pub(super) fn new_route_error(
     if now >= end(route)? {
         return Ok(Some("the order is over"));
     }
-    Ok((expires_at(route)? > now.saturating_add(MAX_ORDER_MS)).then_some(EXPIRY_TOO_FAR))
+    let created_at =
+        unsigned(route, "createdAt").ok_or_else(|| invalid(KIND, "CREATED_AT_INVALID"))?;
+    Ok((created_at > now.saturating_add(DAY_MS)).then_some("the order was created in the future"))
 }
 
-fn expires_at(route: &CanonicalValue) -> Result<u64, EntityKernelError> {
-    unsigned(route, "expiresAt").ok_or_else(|| invalid(KIND, "EXPIRY_INVALID"))
+pub(super) fn is_source_claim_due(
+    route: &CanonicalValue,
+    now: u64,
+) -> Result<bool, EntityKernelError> {
+    xln_rscore_engine::cross_j_route::is_source_claim_due(route, now)
+        .map_err(|error| invalid(KIND, error))
 }
 
 /// From this moment, in milliseconds, no chain accepts a claim for the order.
 pub(crate) fn end(route: &CanonicalValue) -> Result<u64, EntityKernelError> {
-    let Some(pull) = field(route, "targetPull") else {
-        return expires_at(route);
-    };
-    unsigned(pull, "deadline")
-        .and_then(|deadline| deadline.checked_add(1)?.checked_mul(1_000))
-        .ok_or_else(|| invalid(KIND, "TARGET_DEADLINE_INVALID"))
+    let (_, target) = absolute_deadlines(route).map_err(|error| invalid(KIND, error))?;
+    Ok((target.get() + 1) * 1_000)
 }
 
 fn order_id(route: &CanonicalValue) -> Result<&str, EntityKernelError> {
     text(route, "orderId").ok_or_else(|| invalid(KIND, "ORDER_ID_MISSING"))
 }
 
-pub(super) fn is_source_hub(state: &EntityStateSlice, route: &CanonicalValue) -> bool {
-    nested_text(route, "source", "counterpartyEntityId")
-        .is_some_and(|hub| normalized(hub) == normalized(&state.entity_id))
-}
-
-fn wake_at(
+/// One wake per stored route: once neither chain can pay the order, everyone forgets it. The wake never closes an order.
+/// Only the user's cancel through the Hub, or a dispute, does that (see core/extensions/cross-j/deadlines.ts).
+pub(super) fn arm(
     state: &mut EntityStateSlice,
     route: &CanonicalValue,
-    trigger_at: u64,
 ) -> Result<(), EntityKernelError> {
+    let (now, end) = (state.timestamp, end(route)?);
+    let trigger_at = if now < end {
+        end
+    } else {
+        now.saturating_add(ROUTE_RECHECK_MS)
+    };
     let order_id = order_id(route)?;
     let crontab = state
         .crontab
         .as_mut()
-        .ok_or_else(|| invalid(KIND, format!("CROSS_J_EXPIRY_CRONTAB_MISSING:{order_id}")))?;
+        .ok_or_else(|| invalid(KIND, format!("CROSS_J_ROUTE_CRONTAB_MISSING:{order_id}")))?;
     schedule_hook(
         crontab,
         ScheduledHook {
-            id: format!("cross-j-expiry:{order_id}"),
+            id: format!("cross-j-route:{order_id}"),
             trigger_at,
             kind: ScheduledHookKind::CrossJOrderbookSweep {
                 order_id: order_id.into(),
             },
         },
     )
-}
-
-/// One wake per stored route owns the rest of its life: the source Hub closes an open order at its
-/// expiry, and everyone forgets the order once neither chain can pay it any more.
-pub(super) fn arm(
-    state: &mut EntityStateSlice,
-    route: &CanonicalValue,
-) -> Result<(), EntityKernelError> {
-    let (now, expires_at, end) = (state.timestamp, expires_at(route)?, end(route)?);
-    let trigger_at = if now < expires_at && is_source_hub(state, route) && !terminal_route(route) {
-        expires_at
-    } else if now < end {
-        end
-    } else {
-        now.saturating_add(ROUTE_RECHECK_MS)
-    };
-    wake_at(state, route, trigger_at)
-}
-
-/// An opening that commits after the expiry never trades: the source Hub closes it in the next wake.
-pub(super) fn arm_late_opening(
-    state: &mut EntityStateSlice,
-    route: &CanonicalValue,
-) -> Result<(), EntityKernelError> {
-    wake_at(state, route, state.timestamp.saturating_add(1))
 }
 
 pub(super) fn store(

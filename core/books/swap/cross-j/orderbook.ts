@@ -6,7 +6,6 @@ import { type OrderbookExtState } from '..';
 import { removeBookOrderByIdWithPair } from '.';
 import {
   crossJurisdictionBookAdmissionKeyFor,
-  crossJurisdictionBookOwnerRef,
   findCrossJurisdictionBookAdmissionKeyByRoute,
 } from '../../../extensions/cross-j/orderbook';
 import { createStructuredLogger, shortOrder } from '../../../support/logger';
@@ -71,8 +70,4 @@ export const findCrossJurisdictionBookAdmissionForAck = (
     expectedRouteHash,
   );
   return indexedKey ? admissions.get(indexedKey) ?? null : null;
-};
-
-export {
-  crossJurisdictionBookOwnerRef,
 };

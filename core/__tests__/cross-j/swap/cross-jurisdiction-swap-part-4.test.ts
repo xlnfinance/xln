@@ -2,9 +2,8 @@ import { ethers } from 'ethers';
 import { describe, expect, test } from 'bun:test';
 
 import {
-  buildPreparedCrossJurisdictionRoute as buildPreparedCrossJurisdictionRouteCanonical,
+  buildPreparedCrossJurisdictionRoute,
 } from '../../../extensions/cross-j';
-import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 import {
   buildCrossJurisdictionMarketOffer,
 } from '../../../extensions/cross-j/orderbook';
@@ -25,17 +24,6 @@ import {
   makeState,
 } from '../../helpers/cross-j';
 
-const TEST_DISPUTE_CONFIG = { leftResponseSeconds: 10, rightResponseSeconds: 10 } as const;
-type TestRouteInput = Omit<CrossJurisdictionSwapRoute, 'sourceDisputeConfig' | 'targetDisputeConfig'>;
-const buildPreparedCrossJurisdictionRoute = (
-  route: TestRouteInput,
-  options: { runtimeSeed?: string; now: number },
-): CrossJurisdictionSwapRoute => buildPreparedCrossJurisdictionRouteCanonical({
-  ...route,
-  sourceDisputeConfig: TEST_DISPUTE_CONFIG,
-  targetDisputeConfig: TEST_DISPUTE_CONFIG,
-} as CrossJurisdictionSwapRoute, options);
-
 describe('cross-jurisdiction canonical market surface', () => {
   test('production API exposes only the hashledger orderbook flow', async () => {
     const runtime = await import('../../../runtime');
@@ -51,9 +39,6 @@ describe('cross-jurisdiction canonical market surface', () => {
     const route = {
       ...buildPreparedCrossJurisdictionRoute({
         orderId: 'cross-same-token-market',
-        makerEntityId: entity('c1'),
-        hubEntityId: entity('c2'),
-        bookOwnerEntityId: entity('c3'),
         source: {
           jurisdiction: sourceRef,
           entityId: entity('c1'),
@@ -71,8 +56,6 @@ describe('cross-jurisdiction canonical market surface', () => {
         status: 'resting',
         createdAt: 1_000,
         updatedAt: 1_000,
-        expiresAt: 61_000,
-        priceTicks: 1n,
       }, { runtimeSeed: 'cross-same-token-market', now: 1_000 }),
       status: 'resting' as const,
     };
@@ -90,7 +73,7 @@ describe('cross-jurisdiction canonical market surface', () => {
       timeInForce: 0,
       createdHeight: 1,
       crossJurisdiction: route,
-    }, route.bookOwnerEntityId || '');
+    }, route.target.entityId);
 
     expect(market?.pairId).toBe(`cross:${targetRef}:1/${sourceRef}:1`);
     expect(market?.side).toBe(0);
@@ -170,9 +153,6 @@ describe('cross-jurisdiction canonical market surface', () => {
     const route = {
       ...buildPreparedCrossJurisdictionRoute({
         orderId: `cross-stable-quote-${sourceTokenId}-${targetTokenId}`,
-        makerEntityId: ethers.id(`stable-maker-${sourceTokenId}`),
-        hubEntityId: sourceHub,
-        bookOwnerEntityId: targetHub,
         source: {
           jurisdiction: sourceRef,
           entityId: ethers.id(`stable-maker-${sourceTokenId}`),
@@ -190,8 +170,6 @@ describe('cross-jurisdiction canonical market surface', () => {
         status: 'resting',
         createdAt: 1_000,
         updatedAt: 1_000,
-        expiresAt: 61_000,
-        priceTicks: 25_000_000n,
       }, { runtimeSeed: `stable-quote-${sourceTokenId}-${targetTokenId}`, now: 1_000 }),
       status: 'resting' as const,
     };
@@ -256,8 +234,6 @@ describe('cross-jurisdiction canonical market surface', () => {
     const jurisdictionRef = `stack:31337:0x${'11'.repeat(20)}`;
     expect(() => buildPreparedCrossJurisdictionRoute({
       orderId: 'cross-same-chain-same-token-invalid',
-      makerEntityId: entity('d1'),
-      hubEntityId: entity('d2'),
       source: {
         jurisdiction: jurisdictionRef,
         entityId: entity('d1'),
@@ -275,7 +251,6 @@ describe('cross-jurisdiction canonical market surface', () => {
       status: 'resting',
       createdAt: 1_000,
       updatedAt: 1_000,
-      expiresAt: 61_000,
     }, {
       runtimeSeed: 'cross-same-chain-same-token-invalid',
       now: 1_000,

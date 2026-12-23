@@ -29,8 +29,6 @@ import {
   secret,
 } from '../../helpers/cross-j';
 
-const TEST_DISPUTE_CONFIG = { leftResponseSeconds: 10, rightResponseSeconds: 10 } as const;
-
 const buildRoute = (
   orderId: string,
   seed: string,
@@ -38,10 +36,6 @@ const buildRoute = (
   tron = makeJurisdiction('Tron', 2, '21', '22'),
 ): CrossJurisdictionSwapRoute => buildPreparedCrossJurisdictionRoute({
     orderId,
-    makerEntityId: entity('01'),
-    hubEntityId: entity('02'),
-    sourceDisputeConfig: TEST_DISPUTE_CONFIG,
-    targetDisputeConfig: TEST_DISPUTE_CONFIG,
     source: {
       jurisdiction: jref(eth),
       entityId: entity('01'),
@@ -59,7 +53,6 @@ const buildRoute = (
     status: 'intent',
     createdAt: 1_000,
     updatedAt: 1_000,
-    expiresAt: 61_000,
 }, { runtimeSeed: seed, now: 1_000 });
 
 describe('cross-jurisdiction security invariants', () => {
@@ -100,13 +93,13 @@ describe('cross-jurisdiction security invariants', () => {
     })).toThrow('CROSS_J_PREPARED_TIMESTAMP_FUTURE');
   });
 
-  test('route preparation rejects missing signed response clocks without defaults', () => {
+  test('route preparation requires the signed creation time even when the Hub provides its clock', () => {
     const route = buildRoute('cross-clock-required', 'cross-clock-required');
-    const { sourceDisputeConfig: _source, ...withoutSourceClock } = route;
+    const { createdAt: _missing, ...withoutCreationTime } = route;
     expect(() => buildPreparedCrossJurisdictionRoute(
-      withoutSourceClock as CrossJurisdictionSwapRoute,
+      withoutCreationTime as CrossJurisdictionSwapRoute,
       { runtimeSeed: 'cross-clock-required', now: 1_000 },
-    )).toThrow('ACCOUNT_DISPUTE_CONFIG_INVALID');
+    )).toThrow('CROSS_J_CREATED_AT_INVALID');
   });
 
   test('local binding rejects display-name stack ref collision with wrong local stack', () => {

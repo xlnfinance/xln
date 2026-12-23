@@ -792,13 +792,13 @@ fn classify_maker(
     if let Some(disposition) = overrides.get(&key) {
         return Ok(*disposition);
     }
-    if offer
-        .cross_jurisdiction
-        .as_ref()
-        .and_then(|route| route.u64_field("expiresAt"))
-        .is_some_and(|expires_at| expires_at > 0 && expires_at <= now_ms)
-    {
-        return Ok(MakerDisposition::Cancel);
+    if let Some(route) = offer.cross_jurisdiction.as_ref() {
+        // The Pull behind this order can no longer be claimed safely, so nothing may fill it.
+        if xln_rscore_engine::cross_j_route::is_source_claim_due(route, now_ms)
+            .map_err(EntityKernelError::orderbook)?
+        {
+            return Ok(MakerDisposition::Cancel);
+        }
     }
     if resolving.contains(&key) {
         return Ok(MakerDisposition::Suspended);
@@ -3365,14 +3365,6 @@ mod tests {
         offer.cross_jurisdiction = Some(obj(vec![
             ("orderId", s("cross-1")),
             (
-                "makerEntityId",
-                s("0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2"),
-            ),
-            (
-                "hubEntityId",
-                s("0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1"),
-            ),
-            (
                 "source",
                 obj(vec![
                     (
@@ -3410,35 +3402,20 @@ mod tests {
                     ("amount", CanonicalValue::BigInt(offer.want_amount.clone())),
                 ]),
             ),
-            (
-                "sourceDisputeConfig",
-                obj(vec![
-                    ("leftResponseSeconds", n(3_600)),
-                    ("rightResponseSeconds", n(86_400)),
-                ]),
-            ),
-            (
-                "targetDisputeConfig",
-                obj(vec![
-                    ("leftResponseSeconds", n(3_600)),
-                    ("rightResponseSeconds", n(86_400)),
-                ]),
-            ),
             ("status", s("resting")),
             ("createdAt", n(1_000)),
             ("updatedAt", n(1_000)),
-            ("expiresAt", n(61_000)),
             ("sourceSignerId", s("source-user-signer")),
             ("sourceHubSignerId", s("source-hub-signer")),
             ("targetHubSignerId", s("target-hub-signer")),
             ("targetSignerId", s("target-user-signer")),
             (
                 "sourcePull",
-                obj(vec![("pullId", s("source-pull")), ("deadline", n(172_861))]),
+                obj(vec![("pullId", s("source-pull")), ("deadline", n(259_201))]),
             ),
             (
                 "targetPull",
-                obj(vec![("pullId", s("target-pull")), ("deadline", n(259_261))]),
+                obj(vec![("pullId", s("target-pull")), ("deadline", n(345_601))]),
             ),
         ]));
         let materialized = materialize_committed(
@@ -3461,12 +3438,13 @@ mod tests {
             page_sequence: 0,
             page_slot: 0,
         };
+        let claim_at = 1_000 + 2 * xln_rscore_engine::cross_j_route::CROSS_J_LEG_MARGIN * 1_000;
         assert_eq!(
             classify_maker(
                 &offers,
                 &BTreeSet::new(),
                 &MakerOverrides::new(),
-                60_999,
+                claim_at - 1,
                 &order
             )
             .unwrap(),
@@ -3477,7 +3455,7 @@ mod tests {
                 &offers,
                 &BTreeSet::new(),
                 &MakerOverrides::new(),
-                61_000,
+                claim_at,
                 &order
             )
             .unwrap(),
