@@ -68,6 +68,12 @@ test('unfinalized target and intermediate page races retry; certified target mis
   await expect(rebuildWatcherDisputeReferences(request)).rejects.toThrow('J_RECEIPT_RANGE_REORG');
   await expect(rebuildWatcherDisputeReferences({ ...request, targetFinalized: true }))
     .rejects.toThrow('J_DISPUTE_REFERENCE_ANCHOR_MISMATCH');
+  // A reduced watcher window must also bound every recovery retry.
+  reads = 0;
+  expect(await rebuildWatcherDisputeReferences({
+    ...request, tipBlockHash: hash(257), maxBlocksPerPoll: 64,
+  })).toEqual(emptyDisputeReferences());
+  expect(reads).toBe(5);
   changedPage = true;
   await expect(rebuildWatcherDisputeReferences({ ...request, targetFinalized: true }))
     .rejects.toThrow('J_RECEIPT_RANGE_REORG');

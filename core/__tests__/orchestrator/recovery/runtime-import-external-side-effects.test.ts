@@ -69,6 +69,8 @@ describe('runtime import external-side-effect atomicity', () => {
       rpcPolicy: { mode: 'quorum' as const, min: 3 },
     };
     expect(normalizeJurisdictionImportRequest(quorum).rpcPolicy).toEqual(quorum.rpcPolicy);
+    expect(() => normalizeJurisdictionImportRequest({ ...quorum, chainId: 728126428 }))
+      .toThrow('IMPORT_J_RPC_POLICY_INVALID');
     expect(() => normalizeJurisdictionImportRequest({
       ...quorum, rpcs: [...quorum.rpcs, 'http://127.0.0.1:5545'],
     })).toThrow('IMPORT_J_RPC_LIMIT_EXCEEDED');

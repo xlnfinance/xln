@@ -1,3 +1,4 @@
+import { isTronChainId } from '../../jurisdiction/adapter/chain-ids';
 import { ethers } from 'ethers';
 import type { JurisdictionImportRequest, JurisdictionImportResult } from '../types';
 
@@ -98,7 +99,7 @@ export const normalizeJurisdictionImportRequest = (
       throw new Error('IMPORT_J_RPC_POLICY_UNSUPPORTED:failover');
     }
     if (raw.rpcPolicy !== 'single' && (
-      !raw.rpcPolicy ||
+      isTronChainId(chainId) || !raw.rpcPolicy ||
       raw.rpcPolicy.mode !== 'quorum' ||
       !Number.isSafeInteger(raw.rpcPolicy.min) ||
       raw.rpcPolicy.min <= 0 ||

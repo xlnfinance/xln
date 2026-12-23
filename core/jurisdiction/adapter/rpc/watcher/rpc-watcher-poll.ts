@@ -205,15 +205,20 @@ export const runWatcherPoll = async (request: PollRequest): Promise<void> => {
       env: session.env, watcherReplica, fromBlock, toBlock: target, tipBlockHash: anchor.hash ?? '', targetFinalized: anchor.finalized,
       isCancelled: () => request.isCancelled() || isIngressPaused(session.env),
       references: referencesThrough(watcherReplica.disputeReferences ?? emptyDisputeReferences(), target),
-      readRange: (from, to) => readAuthenticatedReceiptRange(
-        (method, params) => services.provider.send(method, params), from, to, [services.depositoryAddress],
-        services.mode === 'tron'
-          ? { commitment: 'tron-complete-receipts', nativeRpc: { chainId: services.chainId,
-              rpcUrl: services.rpcUrl ?? '', solidifiedThroughHeight: safeHead } }
-          : {
-              commitment: 'ethereum-trie', chainId: services.chainId,
-              indexedEvents: { checkpoints: [], ...watcherLogSources(watcherReplica, services.rpcUrl) },
-            }, services.sendAuthenticatedBatch),
+      maxBlocksPerPoll: session.maxBlocksPerPoll,
+      readRange: (from, to) => {
+        request.trace.fromBlock = from;
+        request.trace.toBlock = to;
+        return readAuthenticatedReceiptRange(
+          (method, params) => services.provider.send(method, params), from, to, [services.depositoryAddress],
+          services.mode === 'tron'
+            ? { commitment: 'tron-complete-receipts', nativeRpc: { chainId: services.chainId,
+                rpcUrl: services.rpcUrl ?? '', solidifiedThroughHeight: safeHead } }
+            : {
+                commitment: 'ethereum-trie', chainId: services.chainId,
+                indexedEvents: { checkpoints: [], ...watcherLogSources(watcherReplica, services.rpcUrl) },
+              }, services.sendAuthenticatedBatch);
+      },
     });
     if (!references || request.isCancelled() || isIngressPaused(session.env)) return;
     session.disputeReferences = references;
