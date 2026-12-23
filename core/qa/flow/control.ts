@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { redactQaSecretText } from '../redact';
 import { FLOWS, FLOW_GROUPS, WALLETS, type Wallet } from './catalog';
-import { decodeFlowIndex, decodeFlowRun, decodeFlowTest, type FlowRun, type FlowSummary, type FlowTest } from './evidence';
+import { decodeFlowIndex, decodeFlowTest, type FlowRun, type FlowSummary, type FlowTest } from './evidence';
 
 export type FlowOrder = Readonly<{ flow: string; wallet: Wallet }>;
 type Command = Readonly<{ argv: readonly string[]; env: Readonly<Record<string, string>>; minutes: number }>;
