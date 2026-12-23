@@ -299,8 +299,9 @@ export const mergeEntityInputs = (
   let outputBoundary = 0;
   // Conflicting evidence stays a separate input for the canonical verifier and never moves the lanes around it. The
   // write-ahead log drops an ignored vote, so a replay would otherwise merge the inputs around it in another order.
+  // An exact repeat of it is still one input.
   const keepSeparate = (key: string, input: EntityConsensusInput): void => {
-    merged.set(`${key}:conflict:${merged.size}`, { ...input });
+    merged.set(`${key}:conflict:${safeStringify(input)}`, { ...input });
   };
   for (const input of inputs) {
     const isRuntimeOutput = input.entityTxs?.some(tx => tx.type === 'runtimeOutput') === true;
