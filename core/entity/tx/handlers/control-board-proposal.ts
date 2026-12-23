@@ -18,6 +18,9 @@ import {
 import { requireUsableContractAddress } from '../../../jurisdiction/machine/contract-address';
 import { toEntityId } from '../../../protocol/identity';
 import { toBoardHash } from '../../../protocol/hashes';
+import { canonicalConsensusValuesEqual } from '../../../protocol/serialization/binary-codec';
+import { LIMITS } from '../../../config/constants';
+import { decodeBoard, encodeBoard, hashBoard } from '../../factory';
 import { compareStableText } from '../../../protocol/serialization';
 import { prepareEntityTxState } from '../../state-clone';
 import { addMessage } from '../../frame-events';
@@ -97,6 +100,15 @@ const resolveProposalAuthorityCode = (
   return authorityCode;
 };
 
+/** Only a board that this Runtime can serve after its activation may be proposed from here. */
+const encodeProposedBoard = (board: ControlProposalTx['data']['board']): string => {
+  const encodedBoard = encodeBoard({ mode: 'proposer-based', ...board });
+  if (board.validators.length > LIMITS.MAX_VALIDATORS || !canonicalConsensusValuesEqual(decodeBoard(encodedBoard), board)) {
+    throw new Error('CONTROL_BOARD_PROPOSAL_BOARD_INVALID');
+  }
+  return encodedBoard;
+};
+
 export const handleEntityRegistryProposeControlBoard = async (
   entityState: EntityState,
   entityTx: ControlProposalTx,
@@ -118,7 +130,8 @@ export const handleEntityRegistryProposeControlBoard = async (
   ).toLowerCase();
   const targetEntityId = canonicalEntityId(entityTx.data.targetEntityId);
   const shareholderEntityId = canonicalEntityId(entityState.entityId);
-  const newBoardHash = toBoardHash(entityTx.data.newBoardHash);
+  const encodedBoard = encodeProposedBoard(entityTx.data.board);
+  const newBoardHash = toBoardHash(hashBoard(encodedBoard));
   const actionNonce = requireActionNonce(entityTx.data.actionNonce);
   const authorityCode = resolveProposalAuthorityCode(
     entityTx.data.authority,
@@ -175,7 +188,7 @@ export const handleEntityRegistryProposeControlBoard = async (
     entityId: shareholderEntityId,
     data: {
       targetEntityId,
-      newBoardHash,
+      encodedBoard,
       boardEpoch: BigInt(targetBoard.boardEpoch),
       actionNonce,
       proposalHash,

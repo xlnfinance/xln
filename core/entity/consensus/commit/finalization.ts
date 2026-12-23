@@ -307,7 +307,7 @@ export const finalizeCommitNotification = async (
   signaturesBySigner: Map<string, string[]>,
   options: {
     broadcastCommit?: boolean;
-    /** Board to notify (defaults to the committed board); a handover notifies the retired one. */
+    /** Board to notify (defaults to the committed board); an activation also notifies the replaced one. */
     broadcastValidators?: readonly string[];
     /** Frame built by this replica in this same input (single-signer board = own quorum). */
     localProposal?: boolean;

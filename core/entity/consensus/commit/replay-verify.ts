@@ -1,6 +1,6 @@
 import { logError } from '../../../support/logger';
 import type { EntityCandidate, EntityFrame, EntityState } from '../../types';
-import { getBoardHandoverFrameConfig, withBoardAuthority } from '../authority/board-handover';
+import { getFrameAuthorityState } from '../authority/board-activation';
 import { copyProposableAccounts } from '../account/touched-accounts';
 import { entityLog } from '../entity-log';
 import {
@@ -44,21 +44,20 @@ export const resolveReplayLeaderBaseState = (
 ): {
   replayBaseState: EntityState;
   frameLeader: ReturnType<typeof expectedCommittedLeaderState>;
-  handoverFrameLeader?: ReturnType<typeof expectedCommittedLeaderState> | undefined;
+  /** First leader of the board which this frame puts in charge. */
+  activatedLeader?: ReturnType<typeof expectedCommittedLeaderState> | undefined;
 } => {
   const committedLeader = getEntityLeaderState(baseState);
-  const handoverConfig = getBoardHandoverFrameConfig(env, baseState, frame.txs);
-  const authorityBase = handoverConfig
-    ? withBoardAuthority(baseState, handoverConfig, frame.height)
-    : baseState;
+  const authorityBase = getFrameAuthorityState(env, baseState, frame.txs, frame.height);
+  const activatesBoard = authorityBase !== baseState;
   const frameLeader = expectedCommittedLeaderState(authorityBase, frame);
-  const replayBaseState = handoverConfig
+  const replayBaseState = activatesBoard
     ? baseState
     : frameLeader.view > committedLeader.view ||
         frameLeader.activeValidatorId.toLowerCase() !== committedLeader.activeValidatorId.toLowerCase()
       ? { ...baseState, leaderState: frameLeader }
       : baseState;
-  return { replayBaseState, frameLeader, handoverFrameLeader: handoverConfig ? frameLeader : undefined };
+  return { replayBaseState, frameLeader, activatedLeader: activatesBoard ? frameLeader : undefined };
 };
 
 const rejectReplayedFrame = async (

@@ -46,7 +46,7 @@ describe('J submit maintenance lane', () => {
       entityId: `0x${'31'.repeat(32)}`,
       data: {
         targetEntityId: `0x${'32'.repeat(32)}`,
-        newBoardHash: `0x${'41'.repeat(32)}`,
+        encodedBoard: '0x41',
         boardEpoch: 2n,
         actionNonce: 7n,
         proposalHash: `0x${'51'.repeat(32)}`,
@@ -124,7 +124,7 @@ const makeGovernanceTx = (): Extract<JTx, { type: 'entityRegistryProposeControlB
   entityId: `0x${'31'.repeat(32)}`,
   data: {
     targetEntityId: `0x${'32'.repeat(32)}`,
-    newBoardHash: `0x${'41'.repeat(32)}`,
+    encodedBoard: '0x41',
     boardEpoch: 2n,
     actionNonce: 7n,
     proposalHash: `0x${'51'.repeat(32)}`,

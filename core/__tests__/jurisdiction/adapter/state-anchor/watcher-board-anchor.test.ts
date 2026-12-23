@@ -226,12 +226,11 @@ test('watcher canonical audit proves the finalized registry against storage and 
   const hashB = hashBoard(boardB).toLowerCase();
   await mined(ep.registerNumberedEntity(boardA));
   const rotatedEntityId = ethers.toBeHex((await ep.nextNumber()) - 1n, 32).toLowerCase();
-  await mined(ep.commitBoard(boardB));
   const digest = hashBoardProposalHankoPayload(
     { chainId: CHAIN_ID, entityRegistryAddress: jAdapter.addresses.entityRegistry, boardEpoch: 0n },
     { entityId: rotatedEntityId, newBoardHash: hashB, authority: BOARD_AUTHORITY, actionNonce: 1n },
   );
-  await mined(ep.proposeBoard(rotatedEntityId, hashB, BOARD_AUTHORITY, [
+  await mined(ep.proposeBoard(rotatedEntityId, boardB, BOARD_AUTHORITY, [
     buildSingleSignerHanko(rotatedEntityId, digest, signerA.privateKey),
   ]));
   await provider.send('evm_increaseTime', [ONE_DAY]);

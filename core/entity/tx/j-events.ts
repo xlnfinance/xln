@@ -69,6 +69,8 @@ import {
 } from '../../jurisdiction/machine/local-history';
 import { assertEntityFrameJRangeBudget } from '../../jurisdiction/machine/range-budget';
 import { getEntityLeaderState } from '../consensus/leader';
+import { withBoardAuthority, type ActivatedBoard } from '../consensus/authority/board-activation';
+import { pruneExternalWalletNonSigners } from '../auth/signer-wallet';
 import { advanceCertifiedBoardFinality } from '../../jurisdiction/machine/board-registry';
 import { validateJEventRangeEnvelope } from '../../jurisdiction/machine/j-event-range-validation';
 import { applyEntityAccountEnvelopeUpdate } from '../account-envelope-update';
@@ -344,20 +346,9 @@ export const applyJEvent = async (
   candidateEffects: EntityCandidateEffect[] = [],
   mutableFrameState = false,
   bookIntentSlot?: BookIntentSlotWriter,
-  authorizedBoardHandoverConfig?: EntityState['config'],
-  authorizedBoardHandoverLeaderState?: NonNullable<EntityState['leaderState']>,
+  activatedBoard?: ActivatedBoard,
 ): Promise<JEventApplyResult> => {
-  if (Boolean(authorizedBoardHandoverConfig) !== Boolean(authorizedBoardHandoverLeaderState)) {
-    throw new Error('BOARD_HANDOVER_LEADER_STATE_REQUIRED');
-  }
-  const leaderViewState =
-    authorizedBoardHandoverConfig && authorizedBoardHandoverLeaderState
-      ? {
-          ...entityState,
-          config: authorizedBoardHandoverConfig,
-          leaderState: authorizedBoardHandoverLeaderState,
-        }
-      : entityState;
+  const leaderViewState = activatedBoard ? { ...entityState, ...activatedBoard } : entityState;
   const activeProposerId = normalizeEntityRef(getEntityLeaderState(leaderViewState).activeValidatorId);
   // Reject unauthorized senders before canonicalizing attacker-controlled bytes.
   // Active proposers still pass the exact same aggregate frame budget below.
@@ -414,6 +405,14 @@ export const applyJEvent = async (
     signerId,
     signature,
   );
+  if (activatedBoard) {
+    // The new board certifies this very frame. Only the board changes hands: the mode and the
+    // jurisdiction stay, and wallet permissions of signers who left end here.
+    const { config, leaderState } = withBoardAuthority(entityState, activatedBoard.config);
+    if (!leaderState) throw new Error('BOARD_ACTIVATION_LEADER_MISSING');
+    Object.assign(state, { config, leaderState });
+    pruneExternalWalletNonSigners(state);
+  }
   mergeJEventClaimOps(applied.accountTxs);
   jEventLog.info('history.finalized_by_entity', {
     range: `${reconciled.baseHeight + 1}-${reconciled.scannedThroughHeight}`,

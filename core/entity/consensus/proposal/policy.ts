@@ -17,7 +17,7 @@ import { selectEntityTxsWithinJRangeBudget } from '../../../jurisdiction/machine
 import type { EntityTx } from '../../../types/entity-tx';
 import { findAccountKey } from '../../tx/account-key';
 import type { EntityRuntimeContext } from '../../runtime-context';
-import type { EntityReplica, EntityState, EntityFrame } from '../../types';
+import type { EntityState, EntityFrame } from '../../types';
 import { selectCrossJCommitPhaseTxs } from '../../transition/cross-j-proposer-materialization';
 import {
   selectEntityFrameTxByteBudgetWithMeter,
@@ -27,11 +27,7 @@ import {
   verifyEntityLeaderCertificate,
   verifyEntityRelayCertificate,
 } from '../leader/certificates';
-import {
-  getBoardHandoverFrameConfig,
-  getPendingBoardHandoverConfig,
-  withBoardAuthority,
-} from '../authority/board-handover';
+import { getActivatedFrameConfig, getFrameAuthorityState } from '../authority/board-activation';
 import { resolveEntityProposalTimestamp } from './clock';
 
 const FOUNDATION_ENTITY_ID = `0x${'0'.repeat(63)}1`;
@@ -637,40 +633,21 @@ export const selectProposableEntityTxs = async (
   const selfAuthorityRanges = jRanges
     .map(tx => ({ tx, target: getSelfAuthorityTargetFromJRange(tx, normalizedEntityId) }))
     .filter((entry): entry is { tx: Extract<EntityTx, { type: 'j_event' }>; target: string } => Boolean(entry.target));
-  const handovers = mempool.filter(
-    (tx): tx is Extract<EntityTx, { type: 'boardHandover' }> => tx.type === 'boardHandover',
-  );
 
   if (selfAuthorityRanges.length > 0) {
     const latestRange = selfAuthorityRanges.at(-1);
     if (!latestRange) throw new Error('SELF_BOARD_AUTHORITY_RANGE_MISSING');
     const latestTarget = latestRange.target;
     if (latestTarget !== configBoardHash) {
-      if (handovers.length === 1) {
-        const handover = handovers[0];
-        if (!handover) throw new Error('SELF_BOARD_HANDOVER_MISSING');
-        const transitionTxs: EntityTx[] = [latestRange.tx, handover];
-        getBoardHandoverFrameConfig(env, state, transitionTxs);
-        return {
-          txs: transitionTxs,
-          currentAuthorityReady: true,
-          reason: 'SELF_BOARD_HANDOVER_PRIORITY',
-        };
-      }
-      return { txs: [], currentAuthorityReady, reason: 'SELF_BOARD_CONFIG_HANDOVER_REQUIRED' };
+      return getActivatedFrameConfig(env, state, [latestRange.tx])
+        ? { txs: [latestRange.tx], currentAuthorityReady: true, reason: 'SELF_BOARD_ACTIVATION_PRIORITY' }
+        : { txs: [], currentAuthorityReady, reason: 'SELF_BOARD_CONFIG_MISMATCH' };
     }
     return applyJRangeBudgetToSelection({
       txs: selfAuthorityRanges.map(entry => entry.tx),
       currentAuthorityReady,
       reason: currentAuthorityReady ? 'SELF_BOARD_ROTATION_PRIORITY' : 'SELF_BOARD_BOOTSTRAP_PRIORITY',
     });
-  }
-  if (handovers.length > 0) {
-    return {
-      txs: [],
-      currentAuthorityReady,
-      reason: 'SELF_BOARD_ACTIVATION_REQUIRED',
-    };
   }
   if (!currentAuthorityReady) {
     return { txs: [], currentAuthorityReady: false, reason: 'SELF_BOARD_CERTIFICATION_REQUIRED' };
@@ -703,7 +680,6 @@ export const isSelfBoardAuthorityTransitionFrame = async (
   state: EntityState,
   entityTxs: EntityTx[],
 ): Promise<boolean> => {
-  if (getBoardHandoverFrameConfig(env, state, entityTxs)) return true;
   if (entityTxs.length === 0 || entityTxs.some(tx => tx.type !== 'j_event')) return false;
   const configBoardHash = await getEntityConfigBoardHash(env, state.config);
   if (configBoardHash === state.entityId.toLowerCase()) return false;
@@ -716,67 +692,28 @@ export const isSelfBoardAuthorityTransitionFrame = async (
   return finalTarget === configBoardHash;
 };
 
-export const isHandoverLeaderCertificateValid = (
-  env: EntityRuntimeContext,
-  authorityState: EntityState,
-  certificate: NonNullable<EntityFrame['leader']['certificate']>,
-): boolean =>
-  verifyEntityLeaderCertificate(env, authorityState, {
-    hash: certificate.preparedFrameHash ?? '',
-    leader: {
-      proposerSignerId: certificate.nextLeaderId,
-      view: certificate.toView,
-      certificate,
-    },
-  } as EntityFrame);
-
-export const resolvePendingBoardHandoverAuthorityReplica = (
-  env: EntityRuntimeContext,
-  replica: EntityReplica,
-  extraTxs: readonly EntityTx[] = [],
-): { authorityReplica: EntityReplica; handoverConfig: EntityState['config'] | null } => {
-  const pendingConfig = getPendingBoardHandoverConfig(
-    replica.state,
-    extraTxs.length > 0 ? [...replica.mempool, ...extraTxs] : replica.mempool,
-  );
-  if (!pendingConfig) return { authorityReplica: replica, handoverConfig: null };
-  const authorityState = withBoardAuthority(replica.state, pendingConfig);
-  const cert = replica.pendingLeaderCertificate;
-  if (cert && !isHandoverLeaderCertificateValid(env, authorityState, cert)) {
-    const { pendingLeaderCertificate: _retired, ...withoutCert } = replica;
-    return {
-      authorityReplica: { ...withoutCert, state: authorityState },
-      handoverConfig: pendingConfig,
-    };
-  }
-  return { authorityReplica: { ...replica, state: authorityState }, handoverConfig: pendingConfig };
-};
-
 export const validateProposedFrameLeader = (
   env: EntityRuntimeContext,
   state: EntityState,
   frame: EntityFrame,
 ): boolean => {
   if (!frame.leader || typeof frame.leader.proposerSignerId !== 'string') return false;
-  const handoverConfig = getBoardHandoverFrameConfig(env, state, frame.txs);
-  if (handoverConfig) {
-    // Handover-only envelope rules; non-handover frames proceed straight to
+  const authorityState = getFrameAuthorityState(env, state, frame.txs, frame.height);
+  if (authorityState !== state) {
+    // Rules for the first frame of an incoming board; other frames proceed straight to
     // verifyEntityLeaderCertificate and verifyEntityRelayCertificate below.
     if (!Number.isSafeInteger(frame.leader.view) || frame.leader.view < 0) return false;
-    const handoverLeader = handoverConfig.validators[0];
+    const firstLeader = authorityState.config.validators[0];
     if (frame.leader.view === 0) {
       if (
-        !handoverLeader ||
+        !firstLeader ||
         frame.leader.certificate ||
-        frame.leader.proposerSignerId.toLowerCase() !== handoverLeader.toLowerCase()
+        frame.leader.proposerSignerId.toLowerCase() !== firstLeader.toLowerCase()
       ) return false;
     } else if (!frame.leader.certificate && !frame.leader.relayCertificate) {
       return false;
     }
   }
-  const authorityState = handoverConfig
-    ? withBoardAuthority(state, handoverConfig, frame.height)
-    : state;
   return Boolean(
     frame.leader &&
     verifyEntityLeaderCertificate(env, authorityState, frame) &&

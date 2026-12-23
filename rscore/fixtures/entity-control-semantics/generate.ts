@@ -1,5 +1,6 @@
 /** TypeScript production-reducer oracle for Entity control/governance semantics. */
 import { createHash } from 'node:crypto';
+import { AbiCoder, zeroPadValue } from 'ethers';
 
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../core/account/crypto';
 import { computeEntityAccountValueHash, computeEntityConsensusSectionDigestsCold, computeCanonicalEntityConsensusStateHashCold } from '../../../core/entity/consensus/state-root';
@@ -14,6 +15,9 @@ import type { EntityTx } from '../../../core/types/entity-tx';
 import { safeStringify } from '../../../core/protocol/serialization';
 import { encodeCanonicalConsensusBytes } from '../../../core/protocol/serialization/binary-codec';
 import { hashBoard, encodeBoard } from '../../../core/entity/factory';
+import { getFrameAuthorityState } from '../../../core/entity/consensus/authority/board-activation';
+import { FailureDispositionError } from '../../../core/protocol/errors/failure-taxonomy';
+import type { JurisdictionEvent } from '../../../core/types/jurisdiction-events';
 import { buildSignedEntityCommand, assertSignedEntityCommand, advanceEntityCommandNonce } from '../../../core/entity/command';
 import { createEmptyEnv } from '../../../core/runtime';
 import {
@@ -227,6 +231,8 @@ const entityCommandCase = async () => {
 
 const numberedEntityId = (value: bigint): string => `0x${value.toString(16).padStart(64, '0')}`;
 const blockHash = (byte: string): string => `0x${byte.repeat(32)}`;
+const PROPOSED_SIGNER = `0x${'7a'.repeat(20)}`;
+const PROPOSED_BOARD = { threshold: 1n, validators: [PROPOSED_SIGNER], shares: { [PROPOSED_SIGNER]: 1n } };
 
 const applyBoardEvent = (
   context: RuntimeReplica,
@@ -287,7 +293,7 @@ const installProviderTarget = (fixture: ReturnType<typeof providerSetup>) => {
   applyBoardEvent(fixture.context, fixture.state, {
     type: 'BoardActivated',
     data: { entityId: targetEntityId, previousBoardHash: initialBoardHash,
-      newBoardHash: blockHash('55'), previousBoardValidUntil: '1700604800', boardEpoch: '1' },
+      newBoardHash: blockHash('55'), previousBoardValidUntil: '1700604800', boardEpoch: '1', encodedBoard: '0x' },
     blockNumber: 4, blockHash: blockHash('14'), transactionHash: blockHash('24'), logIndex: 0,
   });
   return targetEntityId;
@@ -304,6 +310,7 @@ const providerCases = async () => {
   if (!pendingHash) throw new Error('ENTITY_CONTROL_FIXTURE_PENDING_ACTION_MISSING');
   const propose = providerSetup('propose-board');
   const proposeTarget = installProviderTarget(propose);
+  const replace = providerSetup('propose-own-board');
   const activate = providerSetup('activate-board');
   const activateTarget = installProviderTarget(activate);
   return Promise.all([
@@ -320,56 +327,89 @@ const providerCases = async () => {
     }, pending.newState, cancel.context),
     applyCase('entityRegistryProposeControlBoard', {
       type: 'entityRegistryProposeControlBoard', data: {
-        targetEntityId: proposeTarget, newBoardHash: blockHash('7a'), actionNonce: 7n,
+        targetEntityId: proposeTarget, board: PROPOSED_BOARD, actionNonce: 7n, authority: 'control',
       },
     }, propose.state, propose.context),
+    applyCase('proposeOwnBoard', {
+      type: 'entityRegistryProposeControlBoard', data: {
+        targetEntityId: replace.state.entityId, board: PROPOSED_BOARD, actionNonce: 1n, authority: 'board',
+      },
+    }, replace.state, replace.context),
     applyCase('entityRegistryActivateBoard', {
       type: 'entityRegistryActivateBoard', data: { targetEntityId: activateTarget },
     }, activate.state, activate.context),
   ]);
 };
 
-const boardHandoverCase = async () => {
-  const fixture = providerSetup('board-handover');
-  const nextSigner = deriveSignerAddressSync(fixture.context.runtimeSeed!, 'next').toLowerCase();
-  registerSignerKey(
-    fixture.context,
-    nextSigner,
-    deriveSignerKeySync(fixture.context.runtimeSeed!, 'next'),
-  );
-  const nextConfig: ConsensusConfig = {
+/** The authority of the frame that finalizes these activations, or the code of its typed reject. */
+const activationCases = () => {
+  const seat = (label: string): string =>
+    deriveSignerAddressSync('entity-control-semantic-fixture', label).toLowerCase();
+  const board = (threshold: bigint, labels: string): ConsensusConfig => ({
     mode: 'proposer-based',
-    threshold: 1n,
-    validators: [nextSigner],
-    shares: { [nextSigner]: 1n },
+    threshold,
+    validators: [...labels].map(seat),
+    shares: Object.fromEntries([...labels].map(label => [seat(label), 1n])),
     jurisdiction: JURISDICTION,
-  };
-  const previousBoardHash = hashBoard(encodeBoard(fixture.state.config, fixture.context));
-  const nextBoardHash = hashBoard(encodeBoard(nextConfig, fixture.context));
-  applyBoardEvent(fixture.context, fixture.state, {
+  });
+  const entityId = numberedEntityId(2n);
+  const activated = (previous: string, encodedBoard: string, blockNumber: number, target = entityId): JurisdictionEvent => ({
     type: 'BoardActivated',
     data: {
-      entityId: fixture.state.entityId,
-      previousBoardHash,
-      newBoardHash: nextBoardHash,
+      entityId: target,
+      previousBoardHash: previous,
+      newBoardHash: hashBoard(encodedBoard).toLowerCase(),
       previousBoardValidUntil: '1700604800',
-      boardEpoch: '1',
+      boardEpoch: String(blockNumber - 2),
+      encodedBoard,
     },
-    blockNumber: 3, blockHash: blockHash('15'), transactionHash: blockHash('25'), logIndex: 0,
+    blockNumber, blockHash: blockHash('15'), transactionHash: blockHash('25'), logIndex: 0,
   });
-  const board = {
-    mode: nextConfig.mode,
-    threshold: nextConfig.threshold,
-    validators: nextConfig.validators,
-    shares: nextConfig.shares,
-  };
-  return applyCase(
-    'boardHandover',
-    { type: 'boardHandover', data: { board } },
-    fixture.state,
-    fixture.context,
-    { mutableFrameState: true, authorizedBoardHandoverConfig: nextConfig },
+  const foreign = (member: string, delay: number): string => AbiCoder.defaultAbiCoder().encode(
+    ['tuple(uint16,bytes32[],uint16[],uint32,uint32,uint32)'],
+    [[1, [member], [1], delay, 0, 0]],
   );
+  const run = (name: string, current: ConsensusConfig, events: JurisdictionEvent[]) => {
+    const state = { ...baseState(current), entityId };
+    const blocks = events.map(event => ({ blockNumber: event.blockNumber, blockHash: event.blockHash, events: [event] }));
+    const outcome = (() => {
+      try {
+        const next = getFrameAuthorityState(env(), state, [{ type: 'j_event', data: { blocks } } as unknown as EntityTx]);
+        return {
+          config: next.config,
+          sections: computeEntityConsensusSectionDigestsCold(next)
+            .filter(({ field }) => field === 'config' || field === 'leaderState'),
+        };
+      } catch (error) {
+        if (!(error instanceof FailureDispositionError)) throw error;
+        return { error: error.code };
+      }
+    })();
+    return canonicalJson({ name, setup: { entityId, config: current }, events, outcome });
+  };
+  const hashOf = (config: ConsensusConfig): string => hashBoard(encodeBoard(config)).toLowerCase();
+  const one = board(1n, 'a');
+  const both = board(2n, 'bc');
+  const middle = board(1n, 'b');
+  const replacement = activated(hashOf(one), encodeBoard(both), 3);
+  if (replacement.type !== 'BoardActivated') throw new Error('ENTITY_CONTROL_FIXTURE_ACTIVATION_MISSING');
+  return [
+    run('one seat', one, [activated(hashOf(one), encodeBoard(middle), 3)]),
+    run('two of two', board(2n, 'ab'), [activated(hashOf(board(2n, 'ab')), encodeBoard(board(2n, 'cd')), 3)]),
+    run('two of three', board(2n, 'abc'), [activated(hashOf(board(2n, 'abc')), encodeBoard(board(2n, 'ade')), 3)]),
+    run('two activations', one, [
+      activated(hashOf(one), encodeBoard(middle), 3), activated(hashOf(middle), encodeBoard(both), 4),
+    ]),
+    run('back to the current board', one, [
+      activated(hashOf(one), encodeBoard(middle), 3), activated(hashOf(middle), encodeBoard(one), 4),
+    ]),
+    run('another company', one, [activated(hashOf(one), encodeBoard(middle), 3, numberedEntityId(3n))]),
+    run('broken chain', one, [activated(hashOf(both), encodeBoard(middle), 3)]),
+    run('other bytes', one, [{ ...replacement, data: { ...replacement.data, encodedBoard: encodeBoard(middle) } }]),
+    run('company as a member', one, [activated(hashOf(one), foreign(numberedEntityId(5n), 0), 3)]),
+    run('word as a member', one, [activated(hashOf(one), foreign(blockHash('c3'), 0), 3)]),
+    run('delayed board', one, [activated(hashOf(one), foreign(zeroPadValue(seat('b'), 32), 60), 3)]),
+  ];
 };
 
 const fixture = {
@@ -380,8 +420,8 @@ const fixture = {
     ...await proposalCases(),
     await entityCommandCase(),
     ...await providerCases(),
-    await boardHandoverCase(),
   ],
+  activations: activationCases(),
 };
 
 await Bun.write(new URL('./group-b-v1.json', import.meta.url), `${safeStringify(fixture, 2)}\n`);

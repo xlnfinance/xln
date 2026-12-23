@@ -5,7 +5,7 @@ import type { ConsensusConfig, EntityReplica, HashToSign, EntityFrame } from '..
 import type { EntityRuntimeContext } from '../../runtime-context';
 import type { EntityConsensusInput } from '../input/types';
 import { createEntityFrameHashFromStateRoot, isCanonicalEntityFrameDigest } from '../frame';
-import { getBoardHandoverFrameConfig } from '../authority/board-handover';
+import { getActivatedFrameConfig } from '../authority/board-activation';
 import { computeAuthorityBoardHash, verifyEntityBftQC } from '../leader/bft-votes';
 import { getEntityHashManifestMismatch } from '../input/hanko-witness';
 import { isLockedEntityFrame } from '../frame/phase-views';
@@ -86,7 +86,7 @@ export const hasVerifiedEntityCommitPrecertificate = (
   // runtime frame cap; full consensus validation remains authoritative.
   const localFrame = locallyValidatedFrame(replica, frame);
   if (!localFrame || !frameBodyAndLeaderMatchesLocalReplay(replica, localFrame, frame)) return false;
-  const authorityConfig = getBoardHandoverFrameConfig(env, replica.state, localFrame.txs) ?? config;
+  const authorityConfig = getActivatedFrameConfig(env, replica.state, localFrame.txs) ?? config;
   if (
     authorityConfig.validators.length > 1 &&
     (!frame.commitQC ||

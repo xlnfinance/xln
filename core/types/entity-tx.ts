@@ -471,7 +471,8 @@ type EntityTxPayload =
       type: 'entityRegistryProposeControlBoard';
       data: {
         targetEntityId: string;
-        newBoardHash: string;
+        /** The full board, so that every voter sees whom it seats. */
+        board: Pick<import('../entity/types').ConsensusConfig, 'threshold' | 'validators' | 'shares'>;
         actionNonce: bigint;
         supporterVotes?: Array<{ entityId: string; hankoSignature: string }>;
         authority?: 'board' | 'control';
@@ -481,20 +482,6 @@ type EntityTxPayload =
       /** Permissionless liveness call after the proposal delay has elapsed. */
       type: 'entityRegistryActivateBoard';
       data: { targetEntityId: string };
-    }
-  | {
-      /**
-       * Exact post-activation Entity authority preimage. The preceding
-       * certified BoardActivated J range is the authority; these bytes only
-       * let validators deterministically materialize that on-chain decision.
-       */
-      type: 'boardHandover';
-      data: {
-        board: Pick<
-          import('../entity/types').ConsensusConfig,
-          'mode' | 'threshold' | 'validators' | 'shares'
-        >;
-      };
     }
   | {
       // J-Rebroadcast: resend current sentBatch with same nonce/hash and optional fee bump.

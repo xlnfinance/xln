@@ -93,7 +93,7 @@ import {
   handleEntityRegistryActivateBoard,
   handleEntityRegistryProposeControlBoard,
 } from './handlers/control-board-proposal';
-import { handleBoardHandoverEntityTx } from './handlers/board-handover';
+import type { ActivatedBoard } from '../consensus/authority/board-activation';
 
 const entityTxLog = createStructuredLogger('entity.tx');
 
@@ -139,10 +139,8 @@ export interface ApplyEntityTxOptions {
   acknowledgedBookFrames?: Map<string, string>;
   /** Notification collector bound to the same candidate frame. */
   candidateEffects?: EntityCandidateEffect[];
-  /** Exact authority resolved from this frame's contiguous BoardActivated chain. */
-  authorizedBoardHandoverConfig?: EntityState['config'];
-  /** Active handover proposer state matched to authorizedBoardHandoverConfig. */
-  authorizedBoardHandoverLeaderState?: NonNullable<EntityState['leaderState']>;
+  /** The board which this frame's own BoardActivated chain puts in charge. */
+  activatedBoard?: ActivatedBoard;
   /** True when executing inside a multi-leg atomic command or approved proposal batch. */
   atomicCommand?: boolean;
 }
@@ -203,8 +201,7 @@ const handleJEventEntityTx: EntityTxDispatcherFor<'j_event'> = async (env, entit
     candidateEffects,
     options?.mutableFrameState,
     options?.bookIntentSlot,
-    options?.authorizedBoardHandoverConfig,
-    options?.authorizedBoardHandoverLeaderState,
+    options?.activatedBoard,
   );
   return {
     newState,
@@ -317,8 +314,6 @@ const entityTxDispatchers: EntityTxDispatcherMap = {
   initOrderbookExt: (_env, state, tx, options) => handleInitOrderbookExtEntityTx(state, tx, options?.mutableFrameState),
   j_event: handleJEventEntityTx,
   j_anchor: handleJAnchorEntityTx,
-  boardHandover: (env, state, tx, options) =>
-    handleBoardHandoverEntityTx(state, tx, env, options?.mutableFrameState, options.authorizedBoardHandoverConfig),
   accountInput: handleAccountInputEntityTx,
   openAccount: (_env, state, tx, options) =>
     handleOpenAccountEntityTx(

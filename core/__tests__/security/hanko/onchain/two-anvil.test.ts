@@ -477,15 +477,8 @@ describe('On-chain Hanko cross-chain replay protection', () => {
 
     const unusedBoardSigner = new ethers.Wallet(ethers.zeroPadValue('0x03', 32));
     const proposedBoardHash = generateLazyEntityId([unusedBoardSigner.address], 1n).toLowerCase();
-    // proposeBoard accepts only committed (on-chain validated) preimages; commit
-    // the same board on both chains so only the Hanko domain differs below.
+    // Both chains get the same board, so only the Hanko domain differs below.
     const proposedEncodedBoard = encodeSingleSignerBoard(unusedBoardSigner.address);
-    await Promise.all([
-      adapterA.entityRegistry.commitBoard(proposedEncodedBoard).then((tx) => tx.wait()),
-      adapterB.entityRegistry.commitBoard(proposedEncodedBoard).then((tx) => tx.wait()),
-    ]);
-    expect(await adapterA.entityRegistry.committedBoards(proposedBoardHash)).toBe(true);
-    expect(await adapterB.entityRegistry.committedBoards(proposedBoardHash)).toBe(true);
     const proposalAuthorization = {
       entityId: numberedEntityId,
       newBoardHash: proposedBoardHash,
@@ -507,7 +500,7 @@ describe('On-chain Hanko cross-chain replay protection', () => {
     const proposalHankoA = buildSingleSignerHanko(foundationId, proposalHashA, PRIVATE_KEYS[0]);
     await (await adapterA.entityRegistry.proposeBoard(
       numberedEntityId,
-      proposedBoardHash,
+      proposedEncodedBoard,
       proposalAuthorization.authority,
       [proposalHankoA],
     )).wait();
@@ -515,7 +508,7 @@ describe('On-chain Hanko cross-chain replay protection', () => {
 
     const proposalReplayFailure = await adapterB.entityRegistry.proposeBoard.staticCall(
       numberedEntityId,
-      proposedBoardHash,
+      proposedEncodedBoard,
       proposalAuthorization.authority,
       [proposalHankoA],
     ).then(() => null, (error: unknown) => error);
@@ -527,7 +520,7 @@ describe('On-chain Hanko cross-chain replay protection', () => {
     const proposalHankoB = buildSingleSignerHanko(foundationId, proposalHashB, PRIVATE_KEYS[0]);
     await (await adapterB.entityRegistry.proposeBoard(
       numberedEntityId,
-      proposedBoardHash,
+      proposedEncodedBoard,
       proposalAuthorization.authority,
       [proposalHankoB],
     )).wait();

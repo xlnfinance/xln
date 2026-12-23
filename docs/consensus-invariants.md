@@ -79,6 +79,8 @@ Anyone may publish a witness: a lower ratio changes nothing (`lower_reveal_is_ha
 
 An Entity consensus frame never combines a counterparty board-activation observation with an Account transition row for that same counterparty. Isolating board-authority updates into a preceding committed frame ensures every bilateral Hanko verification inside a frame evaluates against one unambiguous board epoch.
 
+The board of an Entity changes only by its own `BoardActivated` events. The frame that finalizes the activation holds exactly that J range, takes the board from the event bytes, whose hash must equal the new board hash, and is certified by the new board. Everything else waits in the mempool for the next frame. The consensus mode and the jurisdiction stay. If the Runtime cannot represent the activated board, this Entity stops producing frames until a later activation; the Runtime and its other Entities continue.
+
 ---
 
 ## 7. Zero automatic unsecured hub credit (`CREDIT_REQUEST_CAP_USD = 0n`)

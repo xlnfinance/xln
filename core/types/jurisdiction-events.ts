@@ -84,6 +84,8 @@ export type JurisdictionEvent =
         previousBoardValidUntil: string;
         /** EntityRegistry boardEpochs[entityId] after this activation (>= 1). */
         boardEpoch: string;
+        /** abi.encode(Board) whose keccak256 is newBoardHash: who sits on the board now. */
+        encodedBoard: string;
       };
     })
   | (JEventMetadata & {

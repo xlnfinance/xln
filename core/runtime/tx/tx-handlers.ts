@@ -42,6 +42,7 @@ import { DEBUG } from '../../support/debug-flags';
 import { createStructuredLogger } from '../../support/logger';
 import { encodeBoard, hashBoard } from '../../entity/factory';
 import { isNumberedEntity, toEntityId } from '../../protocol/identity';
+import { recordReplicaJHistory } from '../../entity/consensus/authority/board-activation';
 import { getCertifiedBoardStackKey } from '../../jurisdiction/machine/board-registry';
 import { buildRuntimeCheckpointHeadPlan } from '../../entity/consensus/certified-head-plan';
 import {
@@ -274,8 +275,7 @@ const rewindJHistoryRuntimeTx = (
     runtimeTx.data.conflictingHeight,
   );
   const rewound = rewindValidatorJHistory(match.replica.state, match.replica.jHistory);
-  if (rewound) match.replica.jHistory = rewound;
-  else delete match.replica.jHistory;
+  recordReplicaJHistory(env, match.replica, rewound);
   reconcileRewoundJPrefixRound(match.replica, signerId, runtimeTx.data.conflictingHeight);
   return entityId;
 };
@@ -321,11 +321,11 @@ const observeJRangeRuntimeTx = (
     });
     return;
   }
-  match.replica.jHistory = recordValidatorJHistory(
+  recordReplicaJHistory(env, match.replica, recordValidatorJHistory(
     match.replica.jHistory,
     observation,
     match.replica.state,
-  );
+  ));
   return entityId;
 };
 

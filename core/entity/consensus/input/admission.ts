@@ -15,14 +15,13 @@ import {
   isReplicaProposalLeader,
 } from '../leader';
 import { entityLog } from '../entity-log';
-import { resolvePendingBoardHandoverAuthorityReplica } from '../proposal/policy';
+import { getNextAuthority } from '../authority/board-activation';
 import { AccountInputReplayIndex } from './account-replays';
 import { RecencyMemo } from '../../../support/collections/recency-memo';
 
 type MempoolIndex = Readonly<{
   length: number;
   fingerprints: AccountInputReplayIndex;
-  hasBoardHandover: boolean;
 }>;
 
 // Bounded identity memo for immutable EntityReplica.mempool snapshots.
@@ -31,36 +30,15 @@ type MempoolIndex = Readonly<{
 // drops from O(N^2) index rebuilds to O(1) per admitted tx.
 const mempoolIndexMemo = new RecencyMemo<readonly EntityTx[], MempoolIndex>(1_024);
 
-const buildMempoolIndex = (mempool: readonly EntityTx[]): MempoolIndex => {
-  const fingerprints = new AccountInputReplayIndex();
-  let hasBoardHandover = false;
-  for (const tx of mempool) {
-    if (tx.type === 'accountInput') fingerprints.admit(tx);
-    else if (tx.type === 'boardHandover') hasBoardHandover = true;
-  }
-  return { length: mempool.length, fingerprints, hasBoardHandover };
-};
-
-const readMempoolIndex = (mempool: readonly EntityTx[]): MempoolIndex => {
-  if (mempool.length === 0) {
-    return { length: 0, fingerprints: new AccountInputReplayIndex(), hasBoardHandover: false };
-  }
-  const cached = mempoolIndexMemo.get(mempool);
-  if (cached && cached.length === mempool.length) return cached;
-  const built = buildMempoolIndex(mempool);
-  mempoolIndexMemo.set(mempool, built);
-  return built;
-};
-
-const takeMempoolIndex = (mempool: readonly EntityTx[]): { fingerprints: AccountInputReplayIndex; hasBoardHandover: boolean } => {
-  if (mempool.length === 0) return { fingerprints: new AccountInputReplayIndex(), hasBoardHandover: false };
+const takeAccountInputIndex = (mempool: readonly EntityTx[]): AccountInputReplayIndex => {
   const cached = mempoolIndexMemo.get(mempool);
   if (cached && cached.length === mempool.length) {
     mempoolIndexMemo.delete(mempool);
-    return { fingerprints: cached.fingerprints, hasBoardHandover: cached.hasBoardHandover };
+    return cached.fingerprints;
   }
-  const built = buildMempoolIndex(mempool);
-  return { fingerprints: built.fingerprints, hasBoardHandover: built.hasBoardHandover };
+  const fingerprints = new AccountInputReplayIndex();
+  for (const tx of mempool) if (tx.type === 'accountInput') fingerprints.admit(tx);
+  return fingerprints;
 };
 
 export type EntityTransactionAdmission = {
@@ -91,23 +69,20 @@ export const appendEntityMempoolTransactions = (
       mempoolIndexMemo.set(appended, {
         length: appended.length,
         fingerprints: cached.fingerprints,
-        hasBoardHandover: cached.hasBoardHandover || admitted.some(tx => tx.type === 'boardHandover'),
       });
     }
     return appended;
   }
-  const { fingerprints: seen, hasBoardHandover: inheritedHandover } = takeMempoolIndex(mempool);
-  let hasBoardHandover = inheritedHandover;
+  const seen = takeAccountInputIndex(mempool);
   const appended = [...mempool];
   for (const tx of admitted) {
     if (tx.type !== 'accountInput') {
-      if (tx.type === 'boardHandover') hasBoardHandover = true;
       appended.push(tx);
       continue;
     }
     if (seen.admit(tx)) appended.push(tx);
   }
-  mempoolIndexMemo.set(appended, { length: appended.length, fingerprints: seen, hasBoardHandover });
+  mempoolIndexMemo.set(appended, { length: appended.length, fingerprints: seen });
   return appended;
 };
 
@@ -203,12 +178,7 @@ export const admitEntityTransactions = async (
 ): Promise<EntityTransactionAdmission> => {
   const { env, entityInput, workingReplica } = context;
   const supplied = entityInput.entityTxs ?? [];
-  const hasPendingBoardHandover =
-    (workingReplica.mempool.length > 0 && readMempoolIndex(workingReplica.mempool).hasBoardHandover) ||
-    supplied.some(tx => tx.type === 'boardHandover');
-  const { authorityReplica } = hasPendingBoardHandover
-    ? resolvePendingBoardHandoverAuthorityReplica(env, workingReplica, supplied)
-    : { authorityReplica: workingReplica };
+  const { replica: authorityReplica } = getNextAuthority(env, workingReplica);
   const warning = getEntityQuorumSafetyWarning(authorityReplica.state.config);
   if (warning && workingReplica.state.height === 0) {
     entityLog.warn('board.quorum_safety', { warning });

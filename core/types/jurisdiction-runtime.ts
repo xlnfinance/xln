@@ -199,7 +199,7 @@ export type JTx =
       entityId: string;
       data: {
         targetEntityId: string;
-        newBoardHash: string;
+        encodedBoard: string;
         boardEpoch: bigint;
         actionNonce: bigint;
         proposalHash: string;

@@ -15,6 +15,7 @@ import {
   hasDueLocalJPrefixAdvance,
   hasSignedCurrentRoundJPrefixAttestation,
 } from '../../machine/history/j-prefix-consensus';
+import { getNextAuthority } from '../../../entity/consensus/authority/board-activation';
 import { markLocalJAuthorityRuntimeTx } from '../../machine/registration-evidence';
 import {
   applyJHistoryRangeIngressTransform,
@@ -233,7 +234,17 @@ export function buildJHistoryRangeRuntimeInput(
       blocks: [],
     });
     if (scanTipObservation) tentativeHistory = scannedHistory;
-    const hasDuePrefixAdvance = hasDueLocalJPrefixAdvance(replica.state, tentativeHistory);
+    const { replica: authorityReplica, activationHeight, stalled } = getNextAuthority(env, {
+      ...replica,
+      ...(tentativeHistory ? { jHistory: tentativeHistory } : {}),
+    });
+    // An incoming seat votes once, for the activation of its board. A seat that left has no vote.
+    const activationVoted = activationHeight !== null && (
+      !authorityReplica.state.config.validators.includes(signerId) ||
+      (getNextAuthority(env, replica).activationHeight === activationHeight &&
+        hasSignedCurrentRoundJPrefixAttestation(authorityReplica)));
+    const hasDuePrefixAdvance = !stalled && !activationVoted &&
+      (activationHeight !== null || hasDueLocalJPrefixAdvance(replica.state, tentativeHistory));
     const hasDueJWork = observations.length > 0 || hasDuePrefixAdvance;
     if (!hasDueJWork && !scanTipObservation) continue;
     if (!hasDueJWork && scanTipObservation && !scanCheckpointDue) {
@@ -249,11 +260,11 @@ export function buildJHistoryRangeRuntimeInput(
     scannedReplicaKeys.push(replicaKey);
     if (!hasDuePrefixAdvance) continue;
     if (!tentativeHistory) throw new Error(`J_HISTORY_DUE_WITHOUT_HISTORY:${replicaKey}`);
-    const alreadyAttested = isSingleSignerEntity(replica.state)
+    const alreadyAttested = activationHeight === null && (isSingleSignerEntity(replica.state)
       ? hasCurrentRoundJPrefixAttestation({ ...replica, jHistory: tentativeHistory })
-      : hasSignedCurrentRoundJPrefixAttestation(replica);
+      : hasSignedCurrentRoundJPrefixAttestation(replica));
     if (alreadyAttested) continue;
-    if (getLocalJPrefixAttestableHeight(replica.state, tentativeHistory) === null) {
+    if (activationHeight === null && getLocalJPrefixAttestableHeight(replica.state, tentativeHistory) === null) {
       log.debug('j_prefix.attestation_deferred', {
         entity: shortId(entityId),
         baseHeight: replica.state.lastFinalizedJHeight,
@@ -262,7 +273,7 @@ export function buildJHistoryRangeRuntimeInput(
       });
       continue;
     }
-    const attestation = buildLocalJPrefixAttestation(env, replica, tentativeHistory);
+    const attestation = buildLocalJPrefixAttestation(env, authorityReplica, tentativeHistory, activationHeight ?? undefined);
     if (!attestation) continue;
     entityInputs.push({
       entityId,

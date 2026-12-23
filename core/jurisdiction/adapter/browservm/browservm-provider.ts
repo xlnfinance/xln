@@ -1697,7 +1697,7 @@ export class BrowserVMProvider {
   /** Submit a reserve-backed CONTROL or BOARD proposal; Runtime signer only pays gas. */
   async submitControlBoardProposal(
     targetEntityId: string,
-    newBoardHash: string,
+    encodedBoard: string,
     supporterHankos: string[],
     authority: 0 | 1 = 1,
   ): Promise<JEvent[]> {
@@ -1708,10 +1708,9 @@ export class BrowserVMProvider {
     if (supporterHankos.length === 0 || supporterHankos.some((hanko) => !/^0x(?:[0-9a-f]{2})+$/i.test(hanko))) {
       throw new Error('CONTROL_BOARD_PROPOSAL_HANKOS_INVALID');
     }
-    await this.assertBoardCommitted(targetEntityId, newBoardHash);
     const callData = this.entityRegistryInterface.encodeFunctionData('proposeBoard', [
       targetEntityId,
-      newBoardHash,
+      encodedBoard,
       authority,
       supporterHankos,
     ]);
@@ -2195,38 +2194,6 @@ export class BrowserVMProvider {
       }
     }
     return `${reason}:returnData=${returnData}`;
-  }
-
-  private async readEntityRegistry(functionName: string, args: readonly unknown[]): Promise<ethers.Result> {
-    if (!this.entityRegistryAddress || !this.entityRegistryInterface) {
-      throw new Error('EntityRegistry not deployed');
-    }
-    const callData = this.entityRegistryInterface.encodeFunctionData(functionName, [...args]);
-    const result = await this.runReadOnlyCall({
-      to: this.entityRegistryAddress,
-      data: hexToBytes(callData as `0x${string}`),
-    });
-    if (result.execResult.exceptionError) {
-      throw new Error(`BROWSERVM_ENTITY_REGISTRY_READ_FAILED:${functionName}:${this.describeEntityRegistryRevert(result)}`);
-    }
-    return this.entityRegistryInterface.decodeFunctionResult(functionName, result.execResult.returnValue);
-  }
-
-  /**
-   * proposeBoard reverts BoardNotCommitted unless the preimage was validated by
-   * commitBoard (registration auto-commits) or the hash is one of the entity's
-   * retired boards. Surface that as a named failure before spending gas.
-   */
-  private async assertBoardCommitted(targetEntityId: string, newBoardHash: string): Promise<void> {
-    const committed = (await this.readEntityRegistry('committedBoards', [newBoardHash]))[0] as boolean;
-    if (committed) return;
-    const entity = await this.readEntityRegistry('entities', [targetEntityId]);
-    const hash = newBoardHash.toLowerCase();
-    if (
-      String(entity[1]).toLowerCase() === hash ||
-      String(entity[8]).toLowerCase() === hash
-    ) return;
-    throw new Error(`BOARD_NOT_COMMITTED:${newBoardHash}`);
   }
 
   async getEntityInfo(entityId: string): Promise<{ exists: boolean; currentBoardHash?: string; registrationBlock?: number }> {

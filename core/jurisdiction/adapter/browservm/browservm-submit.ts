@@ -10,6 +10,7 @@ import type { JAdapter, JAdapterAddresses, JBatchReceipt, JEvent, JSubmitResult 
 import { makeJAdapterFailureResult } from '../../../protocol/errors/j-adapter-failure';
 import { submitDebtEnforcement, submitMint } from '../rpc/write/rpc-submit-basic';
 import { hashBoardProposalHankoPayload } from '../../../hanko/onchain-domain';
+import { hashBoard } from '../../../entity/factory';
 
 type BrowserVmSubmitContext = {
   chainId: number;
@@ -93,7 +94,7 @@ const submitControlBoardProposal = async (
       },
       {
         entityId: jTx.data.targetEntityId,
-        newBoardHash: jTx.data.newBoardHash,
+        newBoardHash: hashBoard(jTx.data.encodedBoard),
         authority,
         actionNonce: jTx.data.actionNonce,
       },
@@ -107,7 +108,7 @@ const submitControlBoardProposal = async (
     });
     const events = await context.browserVM.submitControlBoardProposal(
       jTx.data.targetEntityId,
-      jTx.data.newBoardHash,
+      jTx.data.encodedBoard,
       hankos,
       authority,
     );

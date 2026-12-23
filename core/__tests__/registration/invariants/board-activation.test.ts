@@ -1,0 +1,285 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { AbiCoder, zeroPadValue } from 'ethers';
+
+import { applyEntityInput } from '../../../entity/consensus';
+import {
+  getActivatedFrameConfig,
+  getNextAuthority,
+} from '../../../entity/consensus/authority/board-activation';
+import { prepareEntityInputIngress } from '../../../entity/consensus/input/ingress';
+import { encodeBoard, hashBoard } from '../../../entity/factory';
+import type { ConsensusConfig, EntityOutput } from '../../../entity/types';
+import { buildRuntimeRecoveryCheckpointSnapshot } from '../../../node/storage/wal/snapshot';
+import { FailureDispositionError } from '../../../protocol/errors/failure-taxonomy';
+import { closeInfraDb, restoreEnvFromCheckpointSnapshot } from '../../../runtime';
+import type { RuntimeReplica } from '../../../runtime/types';
+import type { EntityTx } from '../../../types/entity-tx';
+import type { JurisdictionEvent } from '../../../types/jurisdiction-events';
+import { blockHash, boardEvent, createCompany, registeredEntityId } from '../../helpers/board-activation';
+
+type Company = ReturnType<typeof createCompany>;
+
+const restoredRuntimes: RuntimeReplica[] = [];
+afterEach(async () => {
+  for (const env of restoredRuntimes.splice(0)) await closeInfraDb(env);
+});
+
+const chat = (signerId: string, message: string): EntityTx => ({ type: 'chat', data: { from: signerId, message } });
+
+const say = async (company: Company, label: string, message: string) => {
+  const node = company.nodes.get(company.seat(label))!;
+  const result = await applyEntityInput(node.env, node.replica, {
+    entityId: registeredEntityId,
+    signerId: company.seat(label),
+    entityTxs: [chat(company.seat(label), message)],
+  });
+  node.replica = result.workingReplica;
+  await company.deliver(result.outputs);
+  return result;
+};
+
+const observeAll = async (company: Company, labels: string, events: readonly JurisdictionEvent[]): Promise<void> => {
+  const outputs: EntityOutput[] = [];
+  for (const label of labels) outputs.push(...await company.observe(company.nodes.get(company.seat(label))!, events));
+  await company.deliver(outputs);
+};
+
+const replicaOf = (company: Company, label: string) => company.nodes.get(company.seat(label))!.replica;
+
+const expectBoard = (company: Company, label: string, height: number, config: ConsensusConfig): void => {
+  const { state } = replicaOf(company, label);
+  expect(state.height).toBe(height);
+  expect(state.config).toEqual(config);
+};
+
+/** An activation whose bytes this Entity machine cannot represent; the contract accepts such boards. */
+const foreignActivation = (company: Company, previousBoardHash: string, member: string, delay = 0): JurisdictionEvent => {
+  const encodedBoard = AbiCoder.defaultAbiCoder().encode(
+    ['tuple(uint16,bytes32[],uint16[],uint32,uint32,uint32)'],
+    [[1, [member], [1], delay, 0, 0]],
+  );
+  return boardEvent('BoardActivated', hashBoard(encodedBoard).toLowerCase(), { height: 3, previousBoardHash, encodedBoard });
+};
+
+const rejectionOf = (run: () => unknown): string => {
+  try {
+    run();
+  } catch (error) {
+    expect(error).toBeInstanceOf(FailureDispositionError);
+    expect((error as FailureDispositionError).disposition).toBe('reject');
+    return (error as FailureDispositionError).code;
+  }
+  throw new Error('TEST_REJECTION_EXPECTED');
+};
+
+describe('the board of a company comes from its activation on chain', () => {
+  test.each([
+    ['one seat to one other seat', 1n, 'A', 1n, 'B', 'AB'],
+    ['one seat to two seats that both sign', 1n, 'A', 2n, 'AB', 'AB'],
+    ['two of two to two other seats', 2n, 'AB', 2n, 'CD', 'ABCD'],
+    ['two of three to a partly new two of three', 2n, 'ABC', 2n, 'ADE', 'ABCDE'],
+    ['two of three while one new seat is offline', 2n, 'ABC', 2n, 'CDE', 'ABCD'],
+    ['three seats to one of them', 2n, 'ABC', 1n, 'B', 'ABC'],
+  ])('%s', async (name, oldThreshold, oldSeats, newThreshold, newSeats, online) => {
+    const seats = (labels: string) => Object.fromEntries([...labels].map(label => [label, 1n]));
+    const company = createCompany(`activation:${name}`, oldThreshold, seats(oldSeats));
+    const next = company.board(newThreshold, seats(newSeats));
+    for (const label of online) company.open(label);
+
+    await observeAll(company, online, [company.activate(company.firstBoard, next)]);
+
+    for (const label of [...newSeats].filter(seat => online.includes(seat))) {
+      expectBoard(company, label, 1, next);
+      const { certifiedFrameHead, mempool, state } = replicaOf(company, label);
+      expect(state.leaderState).toEqual({ activeValidatorId: next.validators[0]!, view: 0, changedAtHeight: 1 });
+      expect(state.lastFinalizedJHeight).toBe(3);
+      expect(mempool).toEqual([]);
+      expect(certifiedFrameHead?.frame.txs.map(tx => tx.type)).toEqual(['j_event']);
+      const signers = [...certifiedFrameHead?.frame.jPrefixCertificate?.attestations.keys() ?? []];
+      expect(signers.length).toBeGreaterThan(0);
+      expect(signers.every(signer => next.validators.includes(signer))).toBe(true);
+    }
+
+    // Only the new board certifies what follows.
+    const leader = newSeats[0]!;
+    if (online.includes(leader)) {
+      await say(company, leader, 'the new board is in charge');
+      for (const label of [...newSeats].filter(seat => online.includes(seat))) expectBoard(company, label, 2, next);
+    }
+    for (const label of [...oldSeats].filter(seat => !newSeats.includes(seat))) {
+      const before = replicaOf(company, label).state.height;
+      try {
+        await say(company, label, 'the replaced board is not');
+      } catch (error) {
+        // A replaced seat that already holds the new board's frame is told so at once.
+        expect(error).toMatchObject({ disposition: 'reject', rejection: expect.stringMatching(/^ENTITY_COMMAND_AUTHOR_NOT_ON_BOARD:/) });
+      }
+      expect(replicaOf(company, label).state.height).toBe(before);
+    }
+  });
+
+  test.each([['one block', 3], ['two blocks', 5], ['two distant blocks', 1_205]])(
+    'two activations in %s are one frame of the last board, wherever each watcher stopped',
+    async (name, secondHeight) => {
+      const company = createCompany(`activation-chain:${name}`, 1n, { A: 1n });
+      const middle = company.board(1n, { B: 1n });
+      const last = company.board(2n, { C: 1n, D: 1n });
+      const events = [
+        company.activate(company.firstBoard, middle),
+        company.activate(middle, last, { height: secondHeight, logIndex: 1, boardEpoch: 2 }),
+      ];
+      const nodes = [...'BCD'].map(label => company.open(label));
+      const outputs = [
+        ...await company.observe(nodes[0]!, events),
+        ...await company.observe(nodes[1]!, events),
+        ...await company.observe(nodes[2]!, events, secondHeight + 7),
+      ];
+      expect(outputs.some(output => output.signerId === company.seat('B'))).toBe(false);
+      await company.deliver(outputs);
+      expectBoard(company, 'C', 1, last);
+      expectBoard(company, 'D', 1, last);
+      expect(replicaOf(company, 'C').state.lastFinalizedJHeight).toBe(secondHeight);
+      expect(replicaOf(company, 'B').state.config).not.toEqual(middle);
+    },
+  );
+
+  test('a device that restarts between the proposal and the activation, and again before the frame, takes its seat', async () => {
+    const company = createCompany('activation-restart', 1n, { A: 1n });
+    const next = company.board(2n, { B: 1n, C: 1n });
+    const restart = async (label: string): Promise<void> => {
+      const { env } = company.nodes.get(company.seat(label))!;
+      const snapshot = buildRuntimeRecoveryCheckpointSnapshot(env);
+      await closeInfraDb(env);
+      const restored = await restoreEnvFromCheckpointSnapshot(snapshot, {
+        runtimeSeed: env.runtimeSeed,
+        runtimeId: env.runtimeId,
+      });
+      restoredRuntimes.push(restored);
+      restored.state.timestamp = env.state.timestamp;
+      restored.scenarioMode = true;
+      const replica = restored.state.eReplicas.get(`${registeredEntityId}:${company.seat(label)}`)!;
+      company.nodes.set(company.seat(label), { env: restored, replica });
+    };
+    const b = company.open('B');
+    company.open('C');
+    b.env.state.eReplicas.set(`${registeredEntityId}:${company.seat('B')}`, b.replica);
+    await restart('B');
+
+    const activation = company.activate(company.firstBoard, next);
+    const fromB = await company.observe(company.nodes.get(company.seat('B'))!, [activation]);
+    await restart('B');
+    expect(getNextAuthority(company.nodes.get(company.seat('B'))!.env, replicaOf(company, 'B')).activationHeight).toBe(3);
+    const fromC = await company.observe(company.nodes.get(company.seat('C'))!, [activation]);
+    await company.deliver([...fromB, ...fromC]);
+    expectBoard(company, 'B', 1, next);
+    expectBoard(company, 'C', 1, next);
+  });
+
+  test.each([
+    ['a member that is itself a company', `0x${'00'.repeat(31)}05`, 0],
+    ['a member id that is not an address', `0x${'c3'.repeat(32)}`, 0],
+    ['a delay on the board', undefined, 60],
+  ])('%s stops this company and never its Runtime; the next readable board starts it again', async (name, member, delay) => {
+    const company = createCompany(`activation-foreign:${name}`, 1n, { A: 1n });
+    const a = company.open('A');
+    const b = company.open('B');
+    const foreign = foreignActivation(
+      company, company.boardHash(company.firstBoard), member ?? zeroPadValue(company.seat('B'), 32), delay,
+    );
+    expect(await company.observe(a, [foreign])).toEqual([]);
+    expect(getNextAuthority(a.env, a.replica).stalled).toBe(true);
+    await say(company, 'A', 'nobody can certify this');
+    expect(a.replica.state.height).toBe(0);
+    expect(a.env.infrastructure?.halted ?? false).toBe(false);
+    if (foreign.type !== 'BoardActivated') throw new Error('TEST_ACTIVATION_REQUIRED');
+
+    const next = company.board(1n, { B: 1n });
+    const readable = boardEvent('BoardActivated', company.boardHash(next), {
+      height: 5, previousBoardHash: foreign.data.newBoardHash, boardEpoch: 2, encodedBoard: encodeBoard(next),
+    });
+    await company.deliver(await company.observe(b, [foreign, readable]));
+    expectBoard(company, 'B', 1, next);
+  });
+
+  test('a frame may carry only the exact activation of the current board', () => {
+    const company = createCompany('activation-frame', 1n, { A: 1n });
+    const { env, replica } = company.open('A');
+    const next = company.board(1n, { B: 1n });
+    const range = (event: JurisdictionEvent): EntityTx => ({
+      type: 'j_event', data: { blocks: [{ blockNumber: 3, blockHash: event.blockHash, eventsHash: '', events: [event] }] },
+    } as unknown as EntityTx);
+    const activation = company.activate(company.firstBoard, next);
+    if (activation.type !== 'BoardActivated') throw new Error('TEST_ACTIVATION_REQUIRED');
+    const otherBytes = encodeBoard(company.board(1n, { C: 1n }));
+
+    expect(getActivatedFrameConfig(env, replica.state, [range(activation)])).toEqual(next);
+    expect(getActivatedFrameConfig(env, replica.state, [chat(company.seat('A'), 'no activation')])).toBeNull();
+    expect(rejectionOf(() => getActivatedFrameConfig(env, replica.state, [
+      range(activation), chat(company.seat('B'), 'smuggled'),
+    ]))).toBe('BOARD_ACTIVATION_FRAME_SHAPE_INVALID');
+    expect(rejectionOf(() => getActivatedFrameConfig(env, replica.state, [
+      range({ ...activation, data: { ...activation.data, previousBoardHash: blockHash('99') } }),
+    ]))).toBe('BOARD_ACTIVATION_CHAIN_INVALID');
+    expect(rejectionOf(() => getActivatedFrameConfig(env, replica.state, [
+      range({ ...activation, data: { ...activation.data, encodedBoard: otherBytes } }),
+    ]))).toBe('BOARD_ACTIVATION_HASH_MISMATCH');
+    expect(rejectionOf(() => getActivatedFrameConfig(env, replica.state, [
+      range(foreignActivation(company, company.boardHash(company.firstBoard), `0x${'00'.repeat(31)}05`)),
+    ]))).toBe('BOARD_ACTIVATION_UNREPRESENTABLE');
+  });
+
+  test('an open proposal of the replaced board ends and the command it carried is refused', async () => {
+    const company = createCompany('activation-open-round', 2n, { A: 1n, B: 1n, C: 1n });
+    const next = company.board(2n, { A: 1n, D: 1n });
+    const a = company.open('A');
+    const b = company.open('B');
+    company.open('D');
+    await company.observe(a, [], 4);
+    const fromB = await company.observe(b, [], 4);
+    const command = await applyEntityInput(a.env, a.replica, {
+      entityId: registeredEntityId,
+      signerId: company.seat('A'),
+      entityTxs: [chat(company.seat('A'), 'signed for the old board')],
+    });
+    a.replica = command.workingReplica;
+    // B goes silent before it votes, so this proposal of the old board never commits.
+    await company.deliver([...fromB, ...command.outputs], { stopOnOutput: output => Boolean(output.proposedFrame) });
+    expect(a.replica.proposal?.txs.length).toBeGreaterThan(0);
+
+    const activation = company.activate(company.firstBoard, next, { height: 5 });
+    const fromA = await company.observe(a, [activation]);
+    expect(a.replica.proposal).toBeUndefined();
+    expect(a.replica.bftRound).toBeUndefined();
+    await company.deliver([...fromA, ...await company.observe(company.nodes.get(company.seat('D'))!, [activation])]);
+    expectBoard(company, 'A', 1, next);
+    // A signed command names its board. The Runtime drops exactly this one.
+    const stale = a.replica.mempool;
+    expect(stale).toHaveLength(1);
+    await expect(applyEntityInput(a.env, a.replica, {
+      entityId: registeredEntityId, signerId: company.seat('A'), entityTxs: [],
+    })).rejects.toMatchObject({
+      disposition: 'reject',
+      rejection: expect.stringMatching(/^ENTITY_COMMAND_BOARD_MISMATCH:/),
+      frameTx: stale[0],
+    });
+    a.replica = { ...a.replica, mempool: [] };
+    await say(company, 'A', 'signed for the new board');
+    expectBoard(company, 'A', 2, next);
+    expectBoard(company, 'D', 2, next);
+  });
+
+  test('a replaced seat refuses a local Cross-swap command instead of stopping its Runtime', async () => {
+    const company = createCompany('activation-cross-j', 1n, { A: 1n });
+    const a = company.open('A');
+    await company.observe(a, [company.activate(company.firstBoard, company.board(1n, { B: 1n }))]);
+    const ingress = prepareEntityInputIngress(a.env, a.replica, {
+      entityId: registeredEntityId,
+      signerId: company.seat('A'),
+      entityTxs: [],
+    }, 'cross-j', false, false);
+    expect(ingress).toMatchObject({
+      accepted: false,
+      result: { outcome: { kind: 'rejected', code: 'ENTITY_BOARD_REPLACED' } },
+    });
+  });
+});

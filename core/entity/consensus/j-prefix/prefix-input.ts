@@ -12,30 +12,48 @@ import { isSingleSignerEntity } from '../replica-validation';
 import {
   commitEntityConsensusInput,
   deferEntityConsensusInput,
+  noopEntityConsensusInput,
   rejectEntityConsensusInput,
   type ApplyEntityInputContext,
   type ApplyEntityInputResult,
 } from '../input/types';
 import { entityLog } from '../entity-log';
-import { ensureLocalJPrefixAttestation, projectJPrefixRoundForAuthority } from './prefix-round';
+import { ensureLocalJPrefixAttestation } from './prefix-round';
 import type { EntityReplica } from '../../types';
-import {
-  getPendingBoardHandoverConfig,
-  withBoardAuthority,
-} from '../authority/board-handover';
+import type { EntityRuntimeContext } from '../../runtime-context';
+import type { JPrefixAttestation } from '../../../types/jurisdiction-events';
+import { getActivationHeight, getNextAuthority, type NextAuthority } from '../authority/board-activation';
 
-const getJPrefixAuthorityReplica = (replica: EntityReplica): EntityReplica => {
-  const config = getPendingBoardHandoverConfig(replica.state, replica.mempool);
-  return config
-    ? { ...replica, state: withBoardAuthority(replica.state, config) }
-    : replica;
+/**
+ * Seats learn of a board change from their own watchers, one after another. A
+ * vote cast for a later board than the one observed here waits for this
+ * watcher. A vote cast for an earlier board has no use any more.
+ */
+const classifyVoteBoard = (
+  env: EntityRuntimeContext,
+  next: NextAuthority,
+  state: EntityReplica['state'],
+  attestation: JPrefixAttestation,
+): 'same' | 'later' | 'earlier' => {
+  const attested = getActivationHeight(env, state, attestation.blocks);
+  const observed = next.activationHeight;
+  if (attested === observed) {
+    if (observed !== null && attestation.scannedThroughHeight !== observed) {
+      throw new Error(`J_PREFIX_ACTIVATION_HEIGHT_MISMATCH:${attestation.scannedThroughHeight}:${observed}`);
+    }
+    return 'same';
+  }
+  return attested !== null && attested > (observed ?? 0) ? 'later' : 'earlier';
 };
 
-const verifyAttestationRound = (context: ApplyEntityInputContext): 'stale' | 'current' | 'future' => {
+const verifyAttestationRound = (
+  context: ApplyEntityInputContext,
+  next: NextAuthority,
+): 'stale' | 'current' | 'future' | 'later' | 'earlier' => {
   const { env, entityInput, workingReplica } = context;
   const incoming = entityInput.jPrefixAttestations;
   if (!incoming) throw new Error('J_PREFIX_ATTESTATIONS_MISSING');
-  const authorityReplica = getJPrefixAuthorityReplica(workingReplica);
+  const authorityReplica = next.replica;
   const authorityConfigs = [
     authorityReplica.state.config,
     ...(workingReplica.certifiedFrameHead ? [workingReplica.certifiedFrameHead.postAuthority.config] : []),
@@ -48,7 +66,10 @@ const verifyAttestationRound = (context: ApplyEntityInputContext): 'stale' | 'cu
   if (dispositions.size !== 1) throw new Error('J_PREFIX_MIXED_TARGET_HEIGHTS');
   const disposition = dispositions.values().next().value;
   if (!disposition) throw new Error('J_PREFIX_TEMPORAL_DISPOSITION_MISSING');
-  if (disposition === 'current') return disposition;
+  if (disposition === 'current') {
+    const boards = new Set([...incoming.values()].map(vote => classifyVoteBoard(env, next, workingReplica.state, vote)));
+    return boards.has('later') ? 'later' : boards.has('earlier') || next.stalled ? 'earlier' : disposition;
+  }
   // Stale votes are terminal no-ops for Entity state, but they still affect
   // durable delivery bookkeeping. Authenticate them against retained board
   // lineage before allowing Runtime to stop retrying the exact input.
@@ -64,9 +85,9 @@ const verifyAttestationRound = (context: ApplyEntityInputContext): 'stale' | 'cu
 const rebroadcastLocalAttestation = (
   context: ApplyEntityInputContext,
   priorRound: EntityReplica['jPrefixRound'],
+  authorityReplica: EntityReplica,
 ): void => {
   const { entityInput, entityOutbox, workingReplica } = context;
-  const authorityReplica = getJPrefixAuthorityReplica(workingReplica);
   const incoming = entityInput.jPrefixAttestations;
   if (!incoming) throw new Error('J_PREFIX_ATTESTATIONS_MISSING');
   for (const [signerId, attestation] of incoming) {
@@ -97,9 +118,11 @@ export const handleJPrefixAttestations = (context: ApplyEntityInputContext): App
     return rejectEntityConsensusInput(context, 'J_PREFIX_ATTESTATION_INVALID');
   }
 
-  let disposition: 'stale' | 'current' | 'future';
+  const next = getNextAuthority(env, workingReplica);
+  const authorityReplica = next.replica;
+  let disposition: ReturnType<typeof verifyAttestationRound>;
   try {
-    disposition = verifyAttestationRound(context);
+    disposition = verifyAttestationRound(context, next);
   } catch (error) {
     entityLog.error('j_prefix.attestation_rejected', {
       error: error instanceof Error ? error.message : String(error),
@@ -109,6 +132,8 @@ export const handleJPrefixAttestations = (context: ApplyEntityInputContext): App
   if (disposition === 'future') {
     return deferEntityConsensusInput(context, 'J_PREFIX_FUTURE_HEIGHT');
   }
+  if (disposition === 'later') return deferEntityConsensusInput(context, 'J_PREFIX_ACTIVATION_WAIT');
+  if (disposition === 'earlier') return noopEntityConsensusInput(context, 'J_PREFIX_BOARD_REPLACED');
   if (disposition === 'stale') {
     const firstAttestation = incoming.values().next().value;
     if (!firstAttestation) return rejectEntityConsensusInput(context, 'J_PREFIX_ATTESTATION_INVALID');
@@ -119,7 +144,7 @@ export const handleJPrefixAttestations = (context: ApplyEntityInputContext): App
     // A queued vote can become stale after unrelated traffic commits. Preserve
     // the observed J obligation by deriving a fresh vote for the current parent.
     if (
-      hasDueLocalJPrefixAdvance(workingReplica.state, workingReplica.jHistory) &&
+      (next.activationHeight !== null || hasDueLocalJPrefixAdvance(workingReplica.state, workingReplica.jHistory)) &&
       ensureLocalJPrefixAttestation(env, workingReplica, entityOutbox, false)
     ) {
       return null;
@@ -131,13 +156,7 @@ export const handleJPrefixAttestations = (context: ApplyEntityInputContext): App
   const priorHeads = priorRound?.attestations ?? new Map();
   let merged;
   try {
-    const authorityReplica = getJPrefixAuthorityReplica(workingReplica);
-    const currentRound = projectJPrefixRoundForAuthority(
-      priorRound,
-      authorityReplica.state,
-      authorityReplica !== workingReplica,
-    );
-    merged = mergeJPrefixAttestations(env, authorityReplica.state, currentRound, incoming);
+    merged = mergeJPrefixAttestations(env, authorityReplica.state, priorRound, incoming);
   } catch (error) {
     entityLog.error('j_prefix.attestation_rejected', {
       error: error instanceof Error ? error.message : String(error),
@@ -152,7 +171,7 @@ export const handleJPrefixAttestations = (context: ApplyEntityInputContext): App
   }
   workingReplica.jPrefixRound = merged;
   if (changed) workingReplica.lastConsensusProgressAt = env.state.timestamp;
-  const authorityWithMerged = getJPrefixAuthorityReplica(workingReplica);
+  const authorityWithMerged = { ...authorityReplica, jPrefixRound: merged };
   const hasCompanionPayload =
     Boolean(entityInput.entityTxs?.length) ||
     Boolean(entityInput.proposedFrame) ||
@@ -172,6 +191,6 @@ export const handleJPrefixAttestations = (context: ApplyEntityInputContext): App
   // Watchers deliver this validator's already-signed local vote as input.
   // Compare against the pre-merge round: comparing after assignment makes the
   // new vote look like a duplicate and silently suppresses peer fanout.
-  rebroadcastLocalAttestation(context, priorRound);
+  rebroadcastLocalAttestation(context, priorRound, authorityReplica);
   return null;
 };

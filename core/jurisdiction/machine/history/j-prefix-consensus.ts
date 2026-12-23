@@ -435,6 +435,8 @@ export const buildLocalJPrefixAttestation = (
   env: EntityRuntimeContext,
   replica: EntityReplica,
   history: ValidatorJHistory | undefined = replica.jHistory,
+  /** Attest exactly this height instead of the highest local one. */
+  exactHeight?: number | undefined,
 ): JPrefixAttestation | null => {
   if (!history) return null;
   if (history.scannedThroughHeight < replica.state.lastFinalizedJHeight) {
@@ -442,7 +444,9 @@ export const buildLocalJPrefixAttestation = (
       `J_PREFIX_LOCAL_HISTORY_BEHIND:${history.scannedThroughHeight}:${replica.state.lastFinalizedJHeight}`,
     );
   }
-  const claim = buildBudgetedLocalClaim(replica.state, history);
+  const claim = exactHeight === undefined
+    ? buildBudgetedLocalClaim(replica.state, history)
+    : localClaimAtHeight(replica.state, history, exactHeight);
   if (!claim) return null;
   const unsigned: Omit<JPrefixAttestation, 'signature'> = {
     version: 1,

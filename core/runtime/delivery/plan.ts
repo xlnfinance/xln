@@ -5,6 +5,7 @@ import { normalizeRuntimeId } from '../../protocol/identity/runtime-id';
 import { createPreparedOutputGraph, type PreparedOutputGraph } from './prepared-output';
 import { resolveReplayOutputRuntimeRoute } from './replay-output-route';
 import { resolveBoardSeatRuntimeId } from './topology/board-seat';
+import { getNextAuthority } from '../../entity/consensus/authority/board-activation';
 import {
   isTriggerOnlyOutput,
   isTxBearingOutput,
@@ -28,7 +29,7 @@ const sameRecipient = (left: RoutedEntityInput, right: RoutedEntityInput): boole
 /**
  * Entity consensus between the members of one board, one of whom is hosted here.
  * Proposals, votes and precommits are addressed to nobody else. A follower also
- * forwards commands to its leader, and the leader may come from a pending board.
+ * forwards commands to its leader, and the leader may sit on an activated board.
  */
 const isBoardMessage = (env: RuntimeReplica, output: RoutedEntityInput): boolean => {
   if (isTriggerOnlyOutput(output)) return false;
@@ -36,9 +37,9 @@ const isBoardMessage = (env: RuntimeReplica, output: RoutedEntityInput): boolean
   if (entityInputHasCrossJurisdictionIntraRuntimeTx(output)) return false;
   const isMember = (board: { validators: readonly string[] }): boolean =>
     board.validators.some(validator => validator.toLowerCase() === output.signerId.toLowerCase());
-  return [...env.state.eReplicas.values()].some(({ entityId, state, mempool }) =>
-    entityId.toLowerCase() === output.entityId.toLowerCase() &&
-    (isMember(state.config) || mempool.some(tx => tx.type === 'boardHandover' && isMember(tx.data.board))));
+  return [...env.state.eReplicas.values()].some(replica =>
+    replica.entityId.toLowerCase() === output.entityId.toLowerCase() &&
+    (isMember(replica.state.config) || isMember(getNextAuthority(env, replica).replica.state.config)));
 };
 
 /**

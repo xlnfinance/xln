@@ -201,7 +201,7 @@ export const buildStorageLiveReplicaMetaCommitment = (env: RuntimeReplica): {
           { omitSymbolKeys: true },
         ))
       : undefined;
-    const committedLockedQC = projectCommittedLockedQC(replica.lockedQC, replica.state, replica.proposal ?? replica.lockedFrame);
+    const committedLockedQC = projectCommittedLockedQC(replica.lockedQC, replica.state);
     const committedJPrefixRound = projectCommittedJPrefixRound(replica.jPrefixRound, replica.state);
     entries.push({
       key: keyLiveReplicaMeta(entityId, signerId),

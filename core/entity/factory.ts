@@ -134,9 +134,33 @@ export const encodeBoard = (config: ConsensusConfig, env?: BoardSignerContext): 
 
   const abiCoder = ethers.AbiCoder.defaultAbiCoder();
   return abiCoder.encode(
-    ['tuple(uint16,bytes32[],uint16[],uint32,uint32,uint32)'],
+    BOARD_ABI,
     [[threshold, entityIds, votingPowers, 0, 0, 0]]
   );
+};
+
+const BOARD_ABI = ['tuple(uint16,bytes32[],uint16[],uint32,uint32,uint32)'];
+
+/**
+ * The board an EntityRegistry encoding names, or null when this Runtime cannot
+ * represent it exactly: members are addresses here, not Entities, and a board
+ * has no delays. The same bytes must come out of encodeBoard again.
+ */
+export const decodeBoard = (encodedBoard: string): Pick<ConsensusConfig, 'threshold' | 'validators' | 'shares'> | null => {
+  try {
+    const [[threshold, members, powers]] = ethers.AbiCoder.defaultAbiCoder().decode(BOARD_ABI, encodedBoard) as unknown as
+      [[bigint, string[], bigint[]]];
+    const validators = members.map(member => {
+      // An id below 2^64 is a numbered Entity, not an address.
+      if (BigInt(member) >> 160n !== 0n || BigInt(member) < 1n << 64n) throw new Error('BOARD_MEMBER_NOT_ADDRESS');
+      return `0x${member.slice(26).toLowerCase()}`;
+    });
+    const shares = Object.fromEntries(validators.map((validator, index) => [validator, powers[index] ?? 0n]));
+    const board = { threshold, validators, shares };
+    return encodeBoard({ mode: 'proposer-based', ...board }) === encodedBoard.toLowerCase() ? board : null;
+  } catch {
+    return null;
+  }
 };
 
 export const hashBoard = (encodedBoard: string): string => {
@@ -148,12 +172,12 @@ export const hashBoard = (encodedBoard: string): string => {
 
 /**
  * abi.encode(Board) for a 1-of-1 EOA board. EntityRegistry registration and
- * commitBoard take this preimage; the board hash stays keccak256 of it.
+ * proposeBoard take this preimage; the board hash stays keccak256 of it.
  */
 export const encodeSingleSignerBoard = (signerAddress: string): string => {
   const address = cachedChecksumAddress(signerAddress);
   return ethers.AbiCoder.defaultAbiCoder().encode(
-    ['tuple(uint16,bytes32[],uint16[],uint32,uint32,uint32)'],
+    BOARD_ABI,
     [[1, [ethers.zeroPadValue(address, 32)], [1], 0, 0, 0]],
   );
 };

@@ -22,7 +22,7 @@ const unsignedGovernancePayload = (jTx: GovernanceJTx) => ({
   entityId: jTx.entityId,
   data: {
     targetEntityId: jTx.data.targetEntityId,
-    newBoardHash: jTx.data.newBoardHash,
+    encodedBoard: jTx.data.encodedBoard,
     boardEpoch: jTx.data.boardEpoch,
     actionNonce: jTx.data.actionNonce,
     proposalHash: jTx.data.proposalHash,

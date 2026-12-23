@@ -50,7 +50,7 @@ export const replayProposedEntityFrame = async (
   context: ApplyEntityInputContext,
   frame: EntityFrame,
 ): Promise<ProposalReplayResult> => {
-  const { replayBaseState, frameLeader, handoverFrameLeader } = resolveReplayLeaderBaseState(
+  const { replayBaseState, frameLeader, activatedLeader } = resolveReplayLeaderBaseState(
     context.env,
     context.workingReplica.state,
     frame,
@@ -80,7 +80,7 @@ export const replayProposedEntityFrame = async (
       frame.timestamp,
       false,
       'reject',
-      handoverFrameLeader,
+      activatedLeader,
     );
   } catch (error) {
     if (error instanceof MalformedEntityFrameInputError) {

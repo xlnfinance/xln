@@ -44,6 +44,7 @@ const boardActivated = defineEventNormalizer('BoardActivated', data => {
     newBoardHash: normalizeBytes32,
     previousBoardValidUntil: normalizeBigNumberish,
     boardEpoch: normalizeBigNumberish,
+    encodedBoard: normalizeHexBytes,
   });
   return decoded && BigInt(decoded.previousBoardValidUntil) > 0n && BigInt(decoded.boardEpoch) > 0n
     ? decoded

@@ -17,7 +17,7 @@ import { signRuntimeEntityInputsEnvelope } from '../../../../runtime/admit/entit
 import { deliverBftOutputs } from '../../../helpers/entity-proposal-fixture';
 import {
   buildAuthenticatedInvalidProposal,
-  buildMalformedBoardHandoverProposal,
+  buildMalformedActivationProposal,
   cleanupPersistedProposalFixtures,
   deliverEncryptedProposal,
   durableProposalFixture,
@@ -112,10 +112,10 @@ describe('Entity proposal Runtime isolation', () => {
     expect(restoredReplica.leaderVotes?.has(voterId)).toBe(true);
   }, 30_000);
 
-  test('remote duplicate board handover is a typed reject: dropped without halting Runtime under the production policy, surfaced to the caller under fail-fast, never mutating the validator', async () => {
+  test('remote forged board activation is a typed reject: dropped without halting Runtime under the production policy, surfaced to the caller under fail-fast, never mutating the validator', async () => {
     const { env, signerId } = await installPersistedProposalValidator();
-    const frame = await buildMalformedBoardHandoverProposal(env, signerId);
-    const remoteEnv = createEmptyEnv('duplicate-board-handover-remote');
+    const frame = await buildMalformedActivationProposal(env, signerId);
+    const remoteEnv = createEmptyEnv('forged-board-activation-remote');
     const remoteRuntimeId = remoteEnv.runtimeId!;
     const queueHostileFrame = (): void => {
       const inbound = handleInboundP2PEntityInputs(
@@ -188,46 +188,6 @@ describe('Entity proposal Runtime isolation', () => {
       delete env.infrastructure!.recoveryBackupBarrier;
       env.infrastructure!.pendingCommittedJOutbox = prevPendingJOutbox;
     }
-  }, 30_000);
-
-  test('remote raw board handover cannot enter mempool or stall honest frames', async () => {
-    const { env, signerId } = await installPersistedProposalValidator();
-    const replicaKey = `${durableProposalFixture.entityId}:${signerId}`;
-    const before = env.state.eReplicas.get(replicaKey)!;
-    const remoteEnv = createEmptyEnv('raw-board-handover-remote');
-    const remoteRuntimeId = remoteEnv.runtimeId!;
-    const config = before.state.config;
-    expect(() => handleInboundP2PEntityInputs(
-      env,
-      remoteRuntimeId,
-      signRuntimeEntityInputsEnvelope(remoteEnv, env.runtimeId!, {
-        sourceRuntimeId: remoteRuntimeId,
-        sourceRuntimeHeight: 1,
-        sourceRuntimeTimestamp: 1_000,
-        entityInputs: [{
-          entityId: durableProposalFixture.entityId,
-          signerId,
-          runtimeId: env.runtimeId!,
-          entityTxs: [{
-            type: 'boardHandover',
-            data: {
-              board: {
-                mode: config.mode,
-                threshold: config.threshold,
-                validators: [...config.validators],
-                shares: { ...config.shares },
-              },
-            },
-          }],
-        }],
-      }),
-    )).toThrow('INBOUND_ENTITY_UNSIGNED_USER_COMMAND');
-    const after = env.state.eReplicas.get(replicaKey)!;
-    expect(env.infrastructure?.halted).toBe(false);
-    expect(env.state.height).toBe(1);
-    expect(after.state.height).toBe(before.state.height);
-    expect(after.mempool).toEqual([]);
-    expect(await readPersistedFrameJournal(env, 2)).toBeNull();
   }, 30_000);
 
   test('S4-2: non-scenario P2P ingress ignores untrusted sourceRuntimeTimestamp', async () => {

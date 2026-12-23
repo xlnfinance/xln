@@ -11,22 +11,10 @@ const getReplicaJRangeValidationError = (
   try {
     const budgetError = getEntityFrameJRangeBudgetError(txs);
     if (budgetError) return budgetError;
-    const handoverConfig = getBoardHandoverFrameConfig(env, replica.state, txs);
-    const authorityState = handoverConfig
-      ? withBoardAuthority(replica.state, handoverConfig)
-      : replica.state;
-    const authorityReplica = (() => {
-      if (!handoverConfig) return replica;
-      const cert = replica.pendingLeaderCertificate;
-      if (cert && !isHandoverLeaderCertificateValid(env, authorityState, cert)) {
-        const { pendingLeaderCertificate: _retired, ...withoutCert } = replica;
-        return { ...withoutCert, state: authorityState };
-      }
-      return { ...replica, state: authorityState };
-    })();
+    const authorityState = getFrameAuthorityState(env, replica.state, txs);
     const activeProposerId =
       expectedProposerId?.trim().toLowerCase() ||
-      getReplicaProposalLeader(authorityReplica).activeValidatorId;
+      getReplicaProposalLeader(getNextAuthority(env, replica).replica).activeValidatorId;
     for (const tx of txs) {
       if (tx.type !== 'j_event') continue;
       const error = getJEventRangeValidationError(
@@ -69,16 +57,15 @@ const getFrameJPrefixValidationError = (
   frame: EntityFrame,
 ): JPrefixValidationFailure | null => {
   try {
-    const handoverConfig = getBoardHandoverFrameConfig(env, replica.state, frame.txs);
-    let authorityReplica = replica;
-    if (handoverConfig) {
-      const { jPrefixRound: _retiredRound, ...replicaWithoutRound } = replica;
-      authorityReplica = {
-        ...replicaWithoutRound,
-        state: withBoardAuthority(replica.state, handoverConfig, frame.height),
-      };
-    }
-    assertFrameJPrefix(env, authorityReplica, frame);
+    const state = getFrameAuthorityState(env, replica.state, frame.txs, frame.height);
+    // The local round may belong to another board than the one that certifies this frame.
+    const { jPrefixRound, ...replicaWithoutRound } = replica;
+    const sameBoard = state === replica.state && getNextAuthority(env, replica).activationHeight === null;
+    assertFrameJPrefix(env, {
+      ...replicaWithoutRound,
+      state,
+      ...(sameBoard && jPrefixRound ? { jPrefixRound } : {}),
+    }, frame);
     return null;
   } catch (error) {
     if (isRuntimeHalt(error)) throw error;
@@ -90,6 +77,19 @@ const getFrameJPrefixValidationError = (
       message: error instanceof Error ? error.message : String(error),
     };
   }
+};
+
+/** This validator's watcher already shows a later board than the one that certifies the frame. */
+const isFrameOfReplacedBoard = (
+  env: EntityRuntimeContext,
+  replica: EntityReplica,
+  frame: EntityFrame,
+): boolean => {
+  const next = getNextAuthority(env, replica);
+  if (next.stalled) return true;
+  if (next.activationHeight === null) return false;
+  const frameBoard = getFrameAuthorityState(env, replica.state, frame.txs, frame.height).config;
+  return computeAuthorityBoardHash(env, frameBoard) !== computeAuthorityBoardHash(env, next.replica.state.config);
 };
 
 /**
@@ -108,6 +108,9 @@ export const validateFrameJRange = (
   stage: 'PROPOSAL' | 'RELAY' | 'COMMIT',
 ): ApplyEntityInputResult | null => {
   const { env, workingReplica } = context;
+  if (stage !== 'COMMIT' && isFrameOfReplacedBoard(env, workingReplica, frame)) {
+    return rejectEntityConsensusInput(context, `${stage}_BOARD_REPLACED`);
+  }
   const rangeError = getReplicaJRangeValidationError(env, workingReplica, frame.txs, expectedProposerId);
   const prefixError = rangeError ? null : getFrameJPrefixValidationError(env, workingReplica, frame);
   if (!rangeError && !prefixError) return null;
@@ -199,36 +202,13 @@ export const projectCommittedJPrefixRound = (
   };
 };
 
-export const projectJPrefixRoundForAuthority = (
-  priorRound: EntityReplica['jPrefixRound'],
-  authorityState: EntityReplica['state'],
-  authorityChanged: boolean,
-): EntityReplica['jPrefixRound'] => {
-  if (!authorityChanged || !priorRound) return priorRound;
-  const authoritySigners = new Set(
-    authorityState.config.validators.map(v => v.trim().toLowerCase()),
-  );
-  return {
-    targetEntityHeight: priorRound.targetEntityHeight,
-    parentFrameHash: priorRound.parentFrameHash,
-    jurisdictionRef: priorRound.jurisdictionRef,
-    baseHeight: priorRound.baseHeight,
-    attestations: new Map(
-      [...priorRound.attestations.entries()].filter(([signer]) =>
-        authoritySigners.has(signer.trim().toLowerCase()),
-      ),
-    ),
-  };
-};
-
 const broadcastJPrefixAttestation = (
   replica: EntityReplica,
   authorityState: EntityReplica['state'],
   sourceValidatorId: string,
   attestation: NonNullable<ReturnType<typeof buildLocalJPrefixAttestation>>,
   entityOutbox: EntityOutput[],
-): boolean => {
-  let broadcasted = false;
+): void => {
   for (const validatorId of authorityState.config.validators) {
     if (validatorId.trim().toLowerCase() === sourceValidatorId) continue;
     entityOutbox.push({
@@ -236,9 +216,34 @@ const broadcastJPrefixAttestation = (
       signerId: validatorId,
       jPrefixAttestations: new Map([[sourceValidatorId, structuredClone(attestation)]]),
     });
-    broadcasted = true;
   }
-  return broadcasted;
+};
+
+/** One vote of an incoming seat, exactly through the activation of its board. */
+const attestActivation = (
+  env: EntityRuntimeContext,
+  replica: EntityReplica,
+  authorityReplica: EntityReplica,
+  activationHeight: number,
+  entityOutbox: EntityOutput[],
+): boolean => {
+  const signerId = replica.signerId.trim().toLowerCase();
+  if (
+    replica.proposal || replica.lockedFrame ||
+    !authorityReplica.state.config.validators.includes(signerId) ||
+    hasSignedCurrentRoundJPrefixAttestation(authorityReplica)
+  ) return false;
+  const attestation = buildLocalJPrefixAttestation(env, authorityReplica, replica.jHistory, activationHeight);
+  if (!attestation) return false;
+  replica.jPrefixRound = mergeJPrefixAttestations(
+    env,
+    authorityReplica.state,
+    replica.jPrefixRound,
+    new Map([[signerId, attestation]]),
+  );
+  replica.lastConsensusProgressAt = env.state.timestamp;
+  broadcastJPrefixAttestation(replica, authorityReplica.state, signerId, attestation, entityOutbox);
+  return true;
 };
 
 export const ensureLocalJPrefixAttestation = (
@@ -247,14 +252,13 @@ export const ensureLocalJPrefixAttestation = (
   entityOutbox: EntityOutput[],
   force: boolean,
 ): boolean => {
-  const pendingConfig = getPendingBoardHandoverConfig(replica.state, replica.mempool);
+  const { replica: authorityReplica, activationHeight, stalled } = getNextAuthority(env, replica);
+  if (stalled) return false;
+  if (activationHeight !== null) {
+    return attestActivation(env, replica, authorityReplica, activationHeight, entityOutbox);
+  }
   const singleSigner = isSingleSignerEntity(replica.state);
-  if (
-    !pendingConfig &&
-    (singleSigner
-      ? hasCurrentRoundJPrefixAttestation(replica)
-      : hasSignedCurrentRoundJPrefixAttestation(replica))
-  ) {
+  if (singleSigner ? hasCurrentRoundJPrefixAttestation(replica) : hasSignedCurrentRoundJPrefixAttestation(replica)) {
     return false;
   }
   if (replica.proposal || replica.lockedFrame) return false;
@@ -282,50 +286,21 @@ export const ensureLocalJPrefixAttestation = (
     });
     return false;
   }
-  const authorityReplica = pendingConfig
-    ? { ...replica, state: withBoardAuthority(replica.state, pendingConfig) }
-    : replica;
-  const attestation = buildLocalJPrefixAttestation(env, authorityReplica, history);
+  const attestation = buildLocalJPrefixAttestation(env, replica, history);
   if (!attestation) {
-    if (pendingConfig && getLocalJPrefixAttestableHeight(authorityReplica.state, history) === null) return false;
     throw new Error(`J_PREFIX_LOCAL_ATTESTATION_MISSING:${replica.entityId}:${history.scannedThroughHeight}`);
   }
   const sourceValidatorId = replica.signerId.trim().toLowerCase();
-  const existing = projectJPrefixRoundForAuthority(
-    replica.jPrefixRound,
-    authorityReplica.state,
-    Boolean(pendingConfig),
-  );
-  const authorityWithExisting = existing ? { ...authorityReplica, jPrefixRound: existing } : authorityReplica;
-  const authoritySingleSigner = isSingleSignerEntity(authorityReplica.state);
-  const localValid = authoritySingleSigner
-    ? hasCurrentRoundJPrefixAttestation(authorityWithExisting)
-    : hasSignedCurrentRoundJPrefixAttestation(authorityWithExisting);
-  const sameRound = existing !== undefined && isCurrentJPrefixRound(authorityWithExisting);
-  const existingLocal = localValid && sameRound
-    ? existing.attestations.get(sourceValidatorId)
-    : undefined;
-  if (existingLocal && existing) {
-    if (!pendingConfig) return false;
-    replica.jPrefixRound = existing;
-    return broadcastJPrefixAttestation(replica, authorityReplica.state, sourceValidatorId, existingLocal, entityOutbox);
-  }
-  // On a multi-signer board, a signed JPrefixAttestation for this round is immutable:
-  // never strip our previous vote and broadcast a conflicting one after a shallow reorg.
-  if (!authoritySingleSigner && sameRound && Boolean(existing.attestations.get(sourceValidatorId)?.signature)) return false;
-  const mergeBase = !sameRound
-    ? undefined
-    : !localValid && (authoritySingleSigner || !existing.attestations.get(sourceValidatorId)?.signature)
-      ? { ...existing, attestations: new Map([...existing.attestations.entries()].filter(([signer]) => signer !== sourceValidatorId)) }
-      : existing;
-  replica.jPrefixRound = mergeJPrefixAttestations(
-    env,
-    authorityReplica.state,
-    mergeBase,
-    new Map([[sourceValidatorId, attestation]]),
-  );
+  // A signed vote of a multi-signer board is immutable for its round, and returned above. Only a
+  // single signer replaces its own vote, when its local history changed below the voted height.
+  const existing = isCurrentJPrefixRound(replica) ? replica.jPrefixRound : undefined;
+  const mergeBase = existing && {
+    ...existing,
+    attestations: new Map([...existing.attestations.entries()].filter(([signer]) => signer !== sourceValidatorId)),
+  };
+  replica.jPrefixRound = mergeJPrefixAttestations(env, replica.state, mergeBase, new Map([[sourceValidatorId, attestation]]));
   replica.lastConsensusProgressAt = env.state.timestamp;
-  broadcastJPrefixAttestation(replica, authorityReplica.state, sourceValidatorId, attestation, entityOutbox);
+  broadcastJPrefixAttestation(replica, replica.state, sourceValidatorId, attestation, entityOutbox);
   return true;
 };
 
@@ -346,12 +321,13 @@ const advanceLocalJPrefixRoundAfterCommit = (
   entityOutbox: EntityOutput[],
 ): void => {
   clearCommittedJPrefixRound(replica);
-  if (!hasDueLocalJPrefixAdvance(replica.state, replica.jHistory)) return;
+  const { replica: authorityReplica, activationHeight } = getNextAuthority(env, replica);
+  if (activationHeight === null && !hasDueLocalJPrefixAdvance(replica.state, replica.jHistory)) return;
   if (!ensureLocalJPrefixAttestation(env, replica, entityOutbox, false)) return;
   const round = replica.jPrefixRound;
   if (!round) return;
   if (
-    isEntityActiveLeader(replica) &&
+    isEntityActiveLeader(authorityReplica) &&
     round.certificate &&
     round.certificate.selected.scannedThroughHeight > replica.state.lastFinalizedJHeight
   ) {
@@ -396,7 +372,6 @@ import type { EntityRuntimeContext } from '../../runtime-context';
 import type { EntityOutput, EntityReplica, EntityFrame } from '../../types';
 import { getReplicaProposalLeader, isEntityActiveLeader } from '../leader';
 import { isSingleSignerEntity } from '../replica-validation';
-import { isHandoverLeaderCertificateValid } from '../proposal/policy';
 import {
   deferEntityConsensusInput,
   rejectEntityConsensusInput,
@@ -405,8 +380,5 @@ import {
 } from '../input/types';
 import { entityLog } from '../entity-log';
 import { FailureDispositionError, retryFailure } from '../../../protocol/errors/failure-taxonomy';
-import {
-  getBoardHandoverFrameConfig,
-  getPendingBoardHandoverConfig,
-  withBoardAuthority,
-} from '../authority/board-handover';
+import { computeAuthorityBoardHash } from '../leader/bft-votes';
+import { getFrameAuthorityState, getNextAuthority } from '../authority/board-activation';

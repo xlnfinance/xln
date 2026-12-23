@@ -29,7 +29,7 @@ export const ENTITY_REGISTRY_J_EVENTS = {
     'EntityRegistryActionExecuted', 'EntityRegistryActionCancelled',
   ],
   telemetry: [
-    'ApprovalForAll', 'BoardCommitted', 'BoardProposed', 'ControlReserveTokenSynced',
+    'ApprovalForAll', 'BoardProposed', 'ControlReserveTokenSynced',
     'ControlSharesReleased', 'ControlSharesReleasedByControl',
     'ExternalTokenListed',
     'FoundationActionExecuted', 'FoundationDelayExtended', 'GovernanceEnabled',

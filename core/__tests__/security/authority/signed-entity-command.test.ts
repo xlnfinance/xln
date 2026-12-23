@@ -228,6 +228,7 @@ const certifiedBoardEvent = (
       newBoardHash: boardHash,
       previousBoardValidUntil: '1700604800',
       boardEpoch: String(options.boardEpoch ?? 1),
+      encodedBoard: '0x',
     },
   };
 };

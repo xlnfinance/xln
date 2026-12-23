@@ -180,7 +180,7 @@ const buildReplicaMetaProjection = (
   ...withDefinedProperty('entityRegistryActionSubmitState', replica.entityRegistryActionSubmitState),
   ...withDefinedProperty(
     'lockedQC',
-    projectCommittedLockedQC(replica.lockedQC, state, replica.proposal ?? replica.lockedFrame),
+    projectCommittedLockedQC(replica.lockedQC, state),
   ),
   ...withDefinedProperty(
     'bftVotedViews',

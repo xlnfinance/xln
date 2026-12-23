@@ -127,7 +127,7 @@ describe('selective rerun ledger', () => {
           target: 'company-ipo',
           failedCodeHash: CODE_HASH,
           failedAt: '2026-08-14T00:00:00.000Z',
-          reason: 'BOARD_HANDOVER_ACTIVATION_CHAIN_INVALID',
+          reason: 'BOARD_ACTIVATION_CHAIN_INVALID',
         },
         path,
       );

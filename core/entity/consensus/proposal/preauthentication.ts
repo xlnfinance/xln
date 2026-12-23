@@ -4,7 +4,7 @@ import { createEntityFrameHashFromStateRoot, isCanonicalEntityFrameDigest } from
 import { earliestNextFrameTimestamp, getPrevFrameHash } from '../frame/lineage';
 import { getEntityFrameShapeError } from '../frame/application';
 import { buildEntityHashesToSign } from '../input/hanko-witness';
-import { getEntityFrameConsensusConfig } from '../authority/board-handover';
+import { getFrameAuthorityState } from '../authority/board-activation';
 import { isSingleSignerBoard } from '../replica-validation';
 import {
   buildEntityBftVoteBody,
@@ -137,11 +137,11 @@ export const preauthenticateEntityProposal = (
   if (!hasExactFrameManifestHead(context, frame)) {
     return reject(context, 'PROPOSAL_FRAME_MANIFEST_INVALID');
   }
-  const authorityConfig = getEntityFrameConsensusConfig(
+  const authorityConfig = getFrameAuthorityState(
     context.env,
     context.workingReplica.state,
     frame.txs,
-  );
+  ).config;
   if (isSingleSignerBoard(authorityConfig)) {
     const signature = getUniqueProposerFrameSignature(frame);
     if (!signature) {

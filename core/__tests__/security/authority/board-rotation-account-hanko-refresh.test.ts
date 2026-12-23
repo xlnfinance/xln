@@ -327,6 +327,7 @@ test('board Hanko refresh routing is identical with sparse and populated validat
       newBoardHash: digest('f5'),
       previousBoardValidUntil: '1700604800',
       boardEpoch: '1',
+      encodedBoard: '0x',
     },
   } satisfies JurisdictionEvent;
 
@@ -410,6 +411,7 @@ test('one uncertified Account cannot block BoardActivated Hanko refreshes for ce
       newBoardHash: digest('a2'),
       previousBoardValidUntil: '1700604800',
       boardEpoch: '1',
+      encodedBoard: '0x',
     },
   } satisfies JurisdictionEvent;
 
@@ -514,6 +516,7 @@ test.each(['missing peer', 'same nonce with different dispute hashes'])(
       newBoardHash: digest('b2'),
       previousBoardValidUntil: '1700604800',
       boardEpoch: '1',
+      encodedBoard: '0x',
     },
   } satisfies JurisdictionEvent;
 
@@ -583,6 +586,7 @@ test('one board Hanko refresh pass emits at most 32 deterministic Accounts', asy
       newBoardHash: digest('c2'),
       previousBoardValidUntil: '1700604800',
       boardEpoch: '1',
+      encodedBoard: '0x',
     },
   } satisfies JurisdictionEvent;
 
@@ -679,6 +683,7 @@ test('two board rotations in one finalized J range collapse to the latest board 
       newBoardHash: digest('33'),
       previousBoardValidUntil: '1700604800',
       boardEpoch: '1',
+      encodedBoard: '0x',
     },
   }, {
     type: 'BoardActivated',
@@ -692,6 +697,7 @@ test('two board rotations in one finalized J range collapse to the latest board 
       newBoardHash: digest('34'),
       previousBoardValidUntil: '1700604801',
       boardEpoch: '2',
+      encodedBoard: '0x',
     },
   }] satisfies JurisdictionEvent[];
   const applied = await applyJEventRange(state, {
@@ -797,6 +803,7 @@ test('certified counterparty board activation arms an exact 24-hour board Hanko 
       newBoardHash: digest('33'),
       previousBoardValidUntil: '1700604800',
       boardEpoch: '1',
+      encodedBoard: '0x',
     },
   } satisfies JurisdictionEvent;
   const applied = await applyJEventRange(state, {
@@ -878,6 +885,7 @@ const installCertifiedCounterpartyRotation = async (
       newBoardHash,
       previousBoardValidUntil: '1700604800',
       boardEpoch: '1',
+      encodedBoard: '0x',
     },
   });
   return { oldState, observerState, jurisdiction };

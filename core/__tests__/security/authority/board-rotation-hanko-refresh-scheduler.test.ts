@@ -86,6 +86,7 @@ const activation = (entityId: string, logIndex = 2): Extract<JurisdictionEvent, 
     newBoardHash: digest(47),
     previousBoardValidUntil: '1700604800',
     boardEpoch: '1',
+    encodedBoard: '0x',
   },
 });
 

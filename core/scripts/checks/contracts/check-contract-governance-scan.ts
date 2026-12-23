@@ -136,7 +136,6 @@ assertFunctionAllowlist(entityRegistry, entityRegistryPath, [
   'activateBoard',
   'bindShareDepository',
   'cancelBoardProposal',
-  'commitBoard',
   'depositoryControlBalanceAt',
   'dividendBalanceAt',
   'foundationAddShareDepository',

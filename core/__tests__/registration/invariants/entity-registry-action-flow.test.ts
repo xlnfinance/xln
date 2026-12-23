@@ -258,6 +258,7 @@ const installRegisteredTarget = (
       newBoardHash: blockHash('55'),
       previousBoardValidUntil: '1700604800',
       boardEpoch: '1',
+      encodedBoard: '0x',
     },
     blockNumber: 4,
     blockHash: blockHash('14'),
@@ -270,14 +271,17 @@ describe('EntityRegistry action flow', () => {
   test('builds the exact reserve-CONTROL board proposal domain and rejects duplicate or invalid authority', async () => {
     const fixture = setup('control-board-proposal');
     const targetEntityId = numberedEntityId(3n);
-    const nextBoardHash = blockHash('7a');
+    const nextSigner = address('7a');
+    const board = { threshold: 1n, validators: [nextSigner], shares: { [nextSigner]: 1n } };
+    const encodedBoard = encodeBoard({ mode: 'proposer-based', ...board });
+    const nextBoardHash = hashBoard(encodedBoard).toLowerCase();
     installRegisteredTarget(fixture, targetEntityId);
 
     const result = await handleEntityRegistryProposeControlBoard(fixture.state, {
       type: 'entityRegistryProposeControlBoard',
       data: {
         targetEntityId,
-        newBoardHash: nextBoardHash,
+        board,
         actionNonce: 7n,
       },
     }, fixture.env);
@@ -304,7 +308,7 @@ describe('EntityRegistry action flow', () => {
     }).toLowerCase();
     expect(output.data).toEqual({
       targetEntityId,
-      newBoardHash: nextBoardHash,
+      encodedBoard,
       boardEpoch: 1n,
       actionNonce: 7n,
       proposalHash: expectedHash,
@@ -320,7 +324,7 @@ describe('EntityRegistry action flow', () => {
       type: 'entityRegistryProposeControlBoard',
       data: {
         targetEntityId,
-        newBoardHash: nextBoardHash,
+        board,
         actionNonce: 7n,
         supporterVotes: [{
           entityId: fixture.state.entityId,
@@ -332,7 +336,7 @@ describe('EntityRegistry action flow', () => {
       type: 'entityRegistryProposeControlBoard',
       data: {
         targetEntityId: numberedEntityId(99n),
-        newBoardHash: nextBoardHash,
+        board,
         actionNonce: 7n,
       },
     }, fixture.env)).rejects.toThrow('CONTROL_BOARD_PROPOSAL_TARGET_AUTHORITY_MISSING');
@@ -340,16 +344,30 @@ describe('EntityRegistry action flow', () => {
       type: 'entityRegistryProposeControlBoard',
       data: {
         targetEntityId,
-        newBoardHash: nextBoardHash,
+        board,
         actionNonce: 0n,
       },
     }, fixture.env)).rejects.toThrow('CONTROL_BOARD_PROPOSAL_NONCE_INVALID');
+
+    const companyMember = numberedEntityId(5n);
+    await expect(handleEntityRegistryProposeControlBoard(fixture.state, {
+      type: 'entityRegistryProposeControlBoard',
+      data: {
+        targetEntityId,
+        board: {
+          threshold: 1n,
+          validators: [nextSigner, companyMember],
+          shares: { [nextSigner]: 1n, [companyMember]: 1n },
+        },
+        actionNonce: 7n,
+      },
+    }, fixture.env)).rejects.toThrow('CONTROL_BOARD_PROPOSAL_BOARD_INVALID');
 
     const selfBoard = await handleEntityRegistryProposeControlBoard(fixture.state, {
       type: 'entityRegistryProposeControlBoard',
       data: {
         targetEntityId: fixture.state.entityId,
-        newBoardHash: nextBoardHash,
+        board,
         actionNonce: 8n,
         authority: 'board',
       },
@@ -374,7 +392,7 @@ describe('EntityRegistry action flow', () => {
       type: 'entityRegistryProposeControlBoard',
       data: {
         targetEntityId,
-        newBoardHash: nextBoardHash,
+        board,
         actionNonce: 8n,
         authority: 'board',
       },
@@ -839,6 +857,7 @@ describe('EntityRegistry action flow', () => {
         newBoardHash: blockHash('32'),
         previousBoardValidUntil: '1700604800',
         boardEpoch: '1',
+        encodedBoard: '0x',
       },
       blockNumber: 3,
       blockHash: blockHash('13'),
@@ -870,6 +889,7 @@ describe('EntityRegistry action flow', () => {
         newBoardHash: blockHash('34'),
         previousBoardValidUntil: '1700604800',
         boardEpoch: '1',
+        encodedBoard: '0x',
       },
       blockNumber: 4,
       blockHash: blockHash('14'),
@@ -909,6 +929,7 @@ describe('EntityRegistry action flow', () => {
         newBoardHash: blockHash('35'),
         previousBoardValidUntil: '1700604800',
         boardEpoch: '1',
+        encodedBoard: '0x',
       },
       blockNumber: 3,
       blockHash: blockHash('15'),

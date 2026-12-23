@@ -13,7 +13,6 @@ import {
   depositoryTokenCountSlot,
   entityRegistryActionNonceSlot,
   entityRegistryBoardEpochSlot,
-  entityRegistryCommittedBoardSlot,
   entityRegistryFieldSlot,
   entityRegistryNextNumberSlot,
 } from '../../../../jurisdiction/adapter/rpc/state-anchor/rpc-storage-slots';
@@ -91,7 +90,6 @@ test('derived Depository/EntityRegistry slots prove the same values as the contr
     registrationBlock: entityRegistryFieldSlot(entityId, 'registrationBlock'),
     boardEpoch: entityRegistryBoardEpochSlot(entityId),
     actionNonce: entityRegistryActionNonceSlot(entityId),
-    committedBoard: entityRegistryCommittedBoardSlot(boardHash),
   };
   const ep = await prove(jAdapter.addresses.entityRegistry, Object.values(entitySlots));
   const onChainEntity = await jAdapter.entityRegistry.entities(entityId, { blockTag });
@@ -104,7 +102,6 @@ test('derived Depository/EntityRegistry slots prove the same values as the contr
   expect(ep.get(entitySlots.registrationBlock)).toBeGreaterThan(0n);
   expect(ep.get(entitySlots.boardEpoch)).toBe(await jAdapter.entityRegistry.boardEpochs(entityId, { blockTag }));
   expect(ep.get(entitySlots.actionNonce)).toBe(await jAdapter.entityRegistry.entityActionNonces(entityId, { blockTag }));
-  expect(ep.get(entitySlots.committedBoard)).toBe(1n);
 
   const depositorySlots = {
     reserve: depositoryReserveSlot(entityId, TOKEN_ID),

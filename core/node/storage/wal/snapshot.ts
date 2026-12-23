@@ -98,7 +98,7 @@ export const buildCanonicalEntityReplicaSnapshot = (
   // and certified authority are persistent values. Replica-envelope work is
   // rebuilt from accepted Runtime WAL inputs and never enters a snapshot.
   const committedJPrefixRound = projectCommittedJPrefixRound(replica.jPrefixRound, replica.state);
-  const committedLockedQC = projectCommittedLockedQC(replica.lockedQC, replica.state, replica.proposal ?? replica.lockedFrame);
+  const committedLockedQC = projectCommittedLockedQC(replica.lockedQC, replica.state);
   return {
     entityId: replica.entityId,
     signerId: replica.signerId,

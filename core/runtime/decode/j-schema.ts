@@ -16,7 +16,8 @@ import {
   type JHeight,
   type UnixMs,
 } from '../../protocol/units';
-import { toBoardHash, toBoardProposalHash } from '../../protocol/hashes';
+import { toBoardProposalHash } from '../../protocol/hashes';
+import { decodeBoard } from '../../entity/factory';
 import { validateJBatch } from '../../jurisdiction/machine/batch-validation';
 import {
   requireArray,
@@ -201,11 +202,11 @@ function assertJTx(value: unknown, code: string): asserts value is DecodedJTx {
     if (data['signerId'] !== undefined) requireString(data['signerId'], `${code}_DATA_SIGNER`);
   } else if (tx['type'] === 'entityRegistryProposeControlBoard') {
     requireExactBoundaryKeys(data, [
-      'targetEntityId', 'newBoardHash', 'boardEpoch', 'actionNonce',
+      'targetEntityId', 'encodedBoard', 'boardEpoch', 'actionNonce',
       'proposalHash', 'supporterVotes',
     ], ['signerId', 'authority', 'runtimeSubmitAttempt'], `${code}_DATA_FIELDS`);
     toEntityId(requireString(data['targetEntityId'], `${code}_DATA_TARGET_ENTITY`));
-    toBoardHash(requireString(data['newBoardHash'], `${code}_DATA_BOARD_HASH`));
+    if (!decodeBoard(requireString(data['encodedBoard'], `${code}_DATA_BOARD`))) throw new Error(`${code}_DATA_BOARD_INVALID`);
     requireBigInt(data['boardEpoch'], `${code}_DATA_BOARD_EPOCH`, 0n);
     requireBigInt(data['actionNonce'], `${code}_DATA_ACTION_NONCE`, 1n);
     toBoardProposalHash(requireString(data['proposalHash'], `${code}_DATA_PROPOSAL_HASH`));

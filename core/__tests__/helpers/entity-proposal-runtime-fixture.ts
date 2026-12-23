@@ -16,6 +16,8 @@ import { materializeEntityInfraContext } from '../../entity/consensus/proposal/i
 import { buildEntityHashesToSign } from '../../entity/consensus/input/hanko-witness';
 import { getEntityLeaderState } from '../../entity/consensus/leader';
 import type { EntityFrame } from '../../entity/types';
+import { encodeBoard, hashBoard } from '../../entity/factory';
+import { getJEventJurisdictionRef } from '../../jurisdiction/machine/event-observation';
 import { createDirectRuntimeWsRoute } from '../../node/network/p2p/direct-runtime-bun';
 import {
   deserializeWsMessage,
@@ -45,6 +47,7 @@ import type {
 } from '../../runtime/types';
 import { signRuntimeEntityInputsEnvelope } from '../../runtime/admit/entity-input-envelope-auth.ts';
 import { createEntityProposalFixture } from './entity-proposal-fixture';
+import { buildJEventRangeData } from './j-history';
 import { createTestJReplica } from './j-replica';
 
 const fixtureSeed = 'entity-proposal-runtime-isolation';
@@ -240,7 +243,7 @@ export const buildAuthenticatedInvalidProposal = async (
   };
 };
 
-export const buildMalformedBoardHandoverProposal = async (
+export const buildMalformedActivationProposal = async (
   env: RuntimeReplica,
   signerId: string,
 ): Promise<EntityFrame> => {
@@ -249,14 +252,34 @@ export const buildMalformedBoardHandoverProposal = async (
   if (!replica) throw new Error('TEST_PROPOSAL_REPLICA_MISSING');
   const proposer = durableProposalFixture.createValidator('1');
   const proposerId = durableProposalFixture.validators[0]!;
-  const board = {
-    mode: replica.state.config.mode,
-    threshold: replica.state.config.threshold,
-    validators: [...replica.state.config.validators],
-    shares: { ...replica.state.config.shares },
-  };
-  const handover = { type: 'boardHandover', data: { board } } as const;
-  const txs = [handover, structuredClone(handover)];
+  // Bytes that do not hash to the board they claim: no chain event can carry them.
+  const jurisdictionRef = getJEventJurisdictionRef(replica.state.config.jurisdiction);
+  const activation = {
+    type: 'BoardActivated',
+    blockNumber: 1,
+    blockHash: `0x${'63'.repeat(32)}`,
+    transactionHash: `0x${'64'.repeat(32)}`,
+    logIndex: 0,
+    data: {
+      entityId,
+      previousBoardHash: hashBoard(encodeBoard(replica.state.config)).toLowerCase(),
+      newBoardHash: `0x${'65'.repeat(32)}`,
+      previousBoardValidUntil: '1700604800',
+      boardEpoch: '1',
+      encodedBoard: encodeBoard(replica.state.config),
+    },
+  } as const;
+  const txs = [{
+    type: 'j_event' as const,
+    data: buildJEventRangeData(replica.state, {
+      from: proposerId,
+      jurisdictionRef,
+      event: activation,
+      observedAt: 1,
+      blockNumber: 1,
+      blockHash: activation.blockHash,
+    }, proposer.env),
+  }];
   const leader = getEntityLeaderState(replica.state);
   const stateRoot = `0x${'61'.repeat(32)}`;
   const authorityRoot = `0x${'62'.repeat(32)}`;

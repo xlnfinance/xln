@@ -38,6 +38,7 @@
         "blockNumber": 3,
         "data": {
           "boardEpoch": "1",
+          "encodedBoard": "0x",
           "entityId": "0x0000000000000000000000000000000000000000000000000000000000000003",
           "newBoardHash": "0xc3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
           "previousBoardHash": "0xb2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",

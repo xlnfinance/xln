@@ -114,6 +114,7 @@ const EVENTS: readonly { readonly name: string; readonly event: JurisdictionEven
         newBoardHash: ROTATED_BOARD,
         previousBoardValidUntil: PREVIOUS_BOARD_VALID_UNTIL,
         boardEpoch: '1',
+        encodedBoard: '0x',
       },
     } as unknown as JurisdictionEvent,
   },

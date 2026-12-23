@@ -89,17 +89,10 @@ const validateProposeAccountsNow = (value: unknown, code: string): void => {
   });
 };
 
-const validateBoardHandover = (value: unknown, code: string): void => {
-  const data = requireBoundaryRecord(value, code);
-  requireExactBoundaryKeys(data, ['board'], [], `${code}_FIELDS`);
-  const board = requireBoundaryRecord(data['board'], `${code}_BOARD`);
-  requireExactBoundaryKeys(
-    board,
-    ['mode', 'threshold', 'validators', 'shares'],
-    [],
-    `${code}_BOARD_FIELDS`,
-  );
-  validateConsensusConfig(board, `${code}_BOARD`);
+const validateProposedBoard = (value: unknown, code: string): void => {
+  const board = requireBoundaryRecord(value, code);
+  requireExactBoundaryKeys(board, ['threshold', 'validators', 'shares'], [], `${code}_FIELDS`);
+  validateConsensusConfig({ mode: 'proposer-based', ...board }, code);
 };
 
 const HTLC_PAYMENT_FIELDS = ['amount', 'deliveryMode', 'maxSenderDebit', 'route', 'targetEntityId', 'tokenId'] as const;
@@ -219,7 +212,6 @@ function assertEntityTxRecord(
   const type = requireKnownEntityTxType(tx, code);
   requireBoundaryRecord(tx['data'], `${code}_DATA`);
   if (type === 'entityCommand') validateEntityCommand(tx['data'], `${code}_DATA`, depth);
-  else if (type === 'boardHandover') validateBoardHandover(tx['data'], `${code}_DATA`);
   else if (type === 'j_anchor') validateJAnchor(tx['data'], `${code}_DATA`);
   else if (type === 'propose') validateProposal(tx['data'], `${code}_DATA`, depth);
   else if (type === 'runtimeOutput') validateRuntimeOutput(tx['data'], `${code}_DATA`, depth);
@@ -232,6 +224,9 @@ function assertEntityTxRecord(
   else if (type === 'chat' || type === 'vote') validateSimpleIdentityTx(type, tx['data'], `${code}_DATA`);
   else if (isSimpleEntityTxType(type)) {
     validateSimpleEntityTxData(type, tx['data'], `${code}_DATA`);
+    if (type === 'entityRegistryProposeControlBoard') {
+      validateProposedBoard((tx['data'] as Record<string, unknown>)['board'], `${code}_DATA_BOARD`);
+    }
     validateCrossJurisdictionRouteEntityTx(type, tx['data'], `${code}_DATA`);
   }
   else {

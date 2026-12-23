@@ -166,26 +166,25 @@ test('history fold and eth_getProof storage give the same board leaves and root 
   const registered = await assertHistoryEqualsStorage(registeredAt);
   expect(registered.anchor.records.get(entityId)).toMatchObject({ boardHash: hashA, boardEpoch: 0, source: 'EntityRegistered' });
 
-  const rotate = async (nextHash: string, currentSignerKey: string, epoch: bigint, nonce: bigint): Promise<number> => {
+  const rotate = async (nextBoard: string, currentSignerKey: string, epoch: bigint, nonce: bigint): Promise<number> => {
     const digest = hashBoardProposalHankoPayload(
       { chainId: CHAIN_ID, entityRegistryAddress: jAdapter.addresses.entityRegistry, boardEpoch: epoch },
-      { entityId, newBoardHash: nextHash, authority: BOARD_AUTHORITY, actionNonce: nonce },
+      { entityId, newBoardHash: hashBoard(nextBoard).toLowerCase(), authority: BOARD_AUTHORITY, actionNonce: nonce },
     );
     const hanko = buildSingleSignerHanko(entityId, digest, currentSignerKey);
-    await mined(ep.proposeBoard(entityId, nextHash, BOARD_AUTHORITY, [hanko]));
+    await mined(ep.proposeBoard(entityId, nextBoard, BOARD_AUTHORITY, [hanko]));
     await provider.send('evm_increaseTime', [ONE_DAY]);
     await provider.send('evm_mine', []);
     return mined(ep.activateBoard(entityId));
   };
 
-  await mined(ep.commitBoard(boardB));
-  const toB = await rotate(hashB, signerA.privateKey, 0n, 1n);
+  const toB = await rotate(boardB, signerA.privateKey, 0n, 1n);
   const afterB = await assertHistoryEqualsStorage(toB);
   expect(afterB.anchor.records.get(entityId)).toMatchObject({
     boardHash: hashB, boardEpoch: 1, previousBoardHash: hashA, source: 'BoardActivated',
   });
 
-  const backToA = await rotate(hashA, signerB.privateKey, 1n, 2n);
+  const backToA = await rotate(boardA, signerB.privateKey, 1n, 2n);
   const afterA = await assertHistoryEqualsStorage(backToA);
   const finalRecord = afterA.anchor.records.get(entityId)!;
   expect(finalRecord).toMatchObject({ boardHash: hashA, boardEpoch: 2, previousBoardHash: hashB, source: 'BoardActivated' });

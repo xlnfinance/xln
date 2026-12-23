@@ -841,7 +841,7 @@ describe('audit entity consensus and leadership regressions', () => {
     expect(verifyRestoredEntityLockedQC(v4.env, v4.replica.state, validLockedQC)).toBe(true);
   });
 
-  test('wave3: non-EOA handover buffer rejects without halt, forged early vote does not poison genuine signer, lockedQC beats stale lockedFrame, 1-of-1 handover QC defers, higher-view CommitQC finalizes, and projectCommittedLockedQC omits handover QC', async () => {
+  test('wave3: forged early vote does not poison genuine signer, lockedQC beats stale lockedFrame, a 1-of-1 board defers a foreign QC, higher-view CommitQC finalizes, and projectCommittedLockedQC omits the QC of another board', async () => {
     const four = createEntityProposalFixture('wave3-bft-fixes', 3n, ['1', '2', '3', '4']);
     const { frame: f0, proposer: v1, proposerReplica: v1Init } = await four.buildHonestProposal();
     const v2 = four.createValidator('2');
@@ -931,29 +931,6 @@ describe('audit entity consensus and leadership regressions', () => {
     });
     expect(recoveredVoteRes.outcome).toEqual({ kind: 'committed' });
 
-    // 3) Pending non-EOA handover config in mempool produces typed reject (never halt_runtime).
-    const numberedMember = `0x${'00'.repeat(31)}05`;
-    const nonEoaReplica: EntityReplica = {
-      ...structuredClone(v4.replica),
-      mempool: [{
-        type: 'boardHandover' as const,
-        data: {
-          board: {
-            mode: v4.replica.state.config.mode,
-            threshold: 1n,
-            validators: [numberedMember],
-            shares: { [numberedMember]: 1n },
-          },
-        },
-      }],
-    };
-    const nonEoaRes = await applyEntityInput(v4.env, nonEoaReplica, {
-      entityId: four.entityId,
-      signerId: v4.signerId,
-      bftMessage: { kind: 'vote', vote: { ...genuineVote, boardHash: unknownBoardHash } },
-    });
-    expect(nonEoaRes.outcome).toEqual({ kind: 'rejected', code: 'BFT_PENDING_HANDOVER_BOARD_INVALID' });
-
     // 4) CommitNotification prioritizes newer lockedQC.frameHash over stale lockedFrame.hash.
     const newerBody = buildEntityBftVoteBody('prepare', four.entityId, boardHash, 'genesis', 1, 1, `0x${'99'.repeat(32)}`);
     const newerDigest = hashEntityBftVoteBody(newerBody);
@@ -985,7 +962,7 @@ describe('audit entity consensus and leadership regressions', () => {
     });
     expect(commitOverrideAttempt.outcome).toEqual({ kind: 'rejected', code: 'COMMIT_QC_REQUIRED_FOR_OVERRIDE' });
 
-    // 5) 1-of-1 board receiving foreign/handover BFT QC defers with BFT_QC_BOARD_WAIT instead of noop.
+    // 5) 1-of-1 board receiving a foreign BFT QC defers with BFT_QC_BOARD_WAIT instead of noop.
     const solo = createEntityProposalFixture('wave3-solo-qc', 1n, ['1']);
     const s0 = solo.createValidator('1');
     const s0Res = await applyEntityInput(s0.env, structuredClone(s0.replica), {
@@ -995,18 +972,16 @@ describe('audit entity consensus and leadership regressions', () => {
     });
     expect(s0Res.outcome).toEqual({ kind: 'deferred', reason: 'BFT_QC_BOARD_WAIT' });
 
-    // 6) projectCommittedLockedQC omits handover lockedQC cleanly while preserving normal lockedQC.
+    // 6) projectCommittedLockedQC omits the lockedQC of another board and keeps the one of this board.
     expect(commitDigest0).toBeString();
-    const handoverDropped = projectCommittedLockedQC(
+    const foreignDropped = projectCommittedLockedQC(
       { ...newerLockedQC, boardHash: unknownBoardHash },
       v4.replica.state,
-      { txs: [{ type: 'boardHandover', data: { board: v4.replica.state.config } }] },
     );
-    expect(handoverDropped).toBeUndefined();
+    expect(foreignDropped).toBeUndefined();
     const keptNormal = projectCommittedLockedQC(
       { ...newerLockedQC, boardHash },
       v4.replica.state,
-      { txs: [{ type: 'chat', data: { from: v1.signerId, message: 'normal' } }] },
     );
     expect(keptNormal).toBeDefined();
 
@@ -1329,7 +1304,7 @@ describe('audit entity consensus and leadership regressions', () => {
     expect(env.pendingNetworkOutputs).toEqual([]);
   });
 
-  test('wave1: stale BFT vote returns BFT_VOTE_ALREADY_COMMITTED noop and unverified mempool handover QC defers', async () => {
+  test('wave1: stale BFT vote returns BFT_VOTE_ALREADY_COMMITTED noop and a QC of a board this validator has not seen activated defers', async () => {
     const four = createEntityProposalFixture('wave1-bft-fixes', 3n, ['1', '2', '3', '4']);
     const v1 = four.createValidator('1');
     const v2 = four.createValidator('2');
@@ -1354,29 +1329,28 @@ describe('audit entity consensus and leadership regressions', () => {
     });
     expect(staleRes.outcome).toEqual({ kind: 'noop', reason: 'BFT_VOTE_ALREADY_COMMITTED' });
 
-    // 2) An unverified mempool board handover must never authenticate or install lockedQC before BoardActivated verification.
-    const handoverBoard = {
+    // 2) Only an observed BoardActivated lets another board authenticate and install lockedQC.
+    const otherBoard = {
       mode: v4.replica.state.config.mode,
       threshold: 2n,
       validators: [v1.signerId, v2.signerId, v3.signerId],
       shares: { [v1.signerId]: 1n, [v2.signerId]: 1n, [v3.signerId]: 1n },
     };
-    const handoverBoardHash = computeAuthorityBoardHash(v1.env, handoverBoard);
-    const handoverFrameHash = `0x${'cd'.repeat(32)}`;
-    const handoverTx = { type: 'boardHandover' as const, data: { board: handoverBoard } };
-    const handoverBody = buildEntityBftVoteBody('prepare', four.entityId, handoverBoardHash, 'genesis', 1, 0, handoverFrameHash);
-    const digest = hashEntityBftVoteBody(handoverBody);
-    const validHandoverQC = buildEntityBftQC(
-      handoverBody,
+    const otherBoardHash = computeAuthorityBoardHash(v1.env, otherBoard);
+    const otherFrameHash = `0x${'cd'.repeat(32)}`;
+    const otherBody = buildEntityBftVoteBody('prepare', four.entityId, otherBoardHash, 'genesis', 1, 0, otherFrameHash);
+    const digest = hashEntityBftVoteBody(otherBody);
+    const validOtherQC = buildEntityBftQC(
+      otherBody,
       new Map([
         [v1.signerId, signAccountFrame(v1.env, v1.signerId, digest)],
         [v2.signerId, signAccountFrame(v2.env, v2.signerId, digest)],
       ]),
     );
-    const deferredQcRes = await applyEntityInput(v4.env, { ...four.createValidator('4').replica, mempool: [handoverTx] }, {
+    const deferredQcRes = await applyEntityInput(v4.env, four.createValidator('4').replica, {
       entityId: four.entityId,
       signerId: v4.signerId,
-      bftMessage: { kind: 'qc', qc: validHandoverQC },
+      bftMessage: { kind: 'qc', qc: validOtherQC },
     });
     expect(deferredQcRes.outcome).toEqual({ kind: 'deferred', reason: 'BFT_QC_BOARD_WAIT' });
     expect(deferredQcRes.workingReplica.lockedQC).toBeUndefined();

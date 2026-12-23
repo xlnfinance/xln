@@ -109,7 +109,7 @@ import {
   findCounterpartyCreditPolicyConflict,
   isSelfBoardAuthorityTransitionFrame,
 } from '../proposal/policy';
-import { getBoardHandoverFrameConfig } from '../authority/board-handover';
+import { getActivatedFrameConfig, type ActivatedBoard, type FrameLeaderState } from '../authority/board-activation';
 import { admitOrderbookAccountTxBatch } from '../account/orderbook-account-admission';
 import { scheduleChangedAccountBoardHankoRefreshes } from '../../scheduler/board-hanko-refresh-hook';
 import { captureAccountBoardHankoRefreshEvidence } from '../../tx/state-effects/board-rotation-hanko-refresh';
@@ -351,12 +351,7 @@ const applyRegularEntityTx = async (
     bookIntentSlot: context.bookIntents.openSlot(),
     acknowledgedBookFrames: context.acknowledgedBookFrames,
     ...(context.atomicCommand ? { atomicCommand: true } : {}),
-    ...(context.authorizedBoardHandoverConfig
-      ? { authorizedBoardHandoverConfig: context.authorizedBoardHandoverConfig }
-      : {}),
-    ...(context.authorizedBoardHandoverLeaderState
-      ? { authorizedBoardHandoverLeaderState: context.authorizedBoardHandoverLeaderState }
-      : {}),
+    ...(context.activatedBoard ? { activatedBoard: context.activatedBoard } : {}),
   });
   if (result.skippedError) {
     throw new MalformedEntityFrameInputError(String(tx.type), result.skippedError);
@@ -1260,9 +1255,8 @@ const createEntityFrameApplyContext = (
   entityContext: import('../../../types/entity/infra-context').EntityInfraContext,
   entityTxs: EntityTx[],
   currentEntityState: EntityState,
-  authorizedBoardHandoverConfig: EntityState['config'] | undefined,
+  activatedBoard: ActivatedBoard | undefined,
   plainTxErrorPolicy: 'halt' | 'reject' = 'halt',
-  authorizedBoardHandoverLeaderState?: NonNullable<EntityState['leaderState']>,
 ): ApplyEntityTxsInOrderContext => {
   return {
     env,
@@ -1290,10 +1284,7 @@ const createEntityFrameApplyContext = (
     frameProfileTxTotals: new Map(),
     candidateEffects: [],
     storageChanges: [],
-    ...(authorizedBoardHandoverConfig ? { authorizedBoardHandoverConfig } : {}),
-    ...(authorizedBoardHandoverConfig && authorizedBoardHandoverLeaderState
-      ? { authorizedBoardHandoverLeaderState }
-      : {}),
+    ...(activatedBoard ? { activatedBoard } : {}),
     plainTxErrorPolicy,
   };
 };
@@ -1375,7 +1366,7 @@ const prepareEntityFrameWorkingSet = async (
   entityTxs: EntityTx[],
   frameTimestamp: number | undefined,
   plainTxErrorPolicy: 'halt' | 'reject' = 'halt',
-  handoverFrameLeader?: NonNullable<EntityState['leaderState']>,
+  activatedLeader?: FrameLeaderState,
 ): Promise<EntityFrameWorkingSet> => {
   markRuntimeEntityFramePhase(env, 'apply.entity.frame.prepare.validate');
   const shapeError = getEntityFrameShapeError(entityState, entityContext, entityTxs);
@@ -1383,16 +1374,19 @@ const prepareEntityFrameWorkingSet = async (
   const crossJSetupPhase = entityTxs.some(entityTxContainsCrossJSetup);
   markRuntimeEntityFramePhase(env, 'apply.entity.frame.prepare.normalize');
   const normalized = normalizeEntityProposalBoard(env, normalizeEntityCommandNonceBoard(env, entityState));
-  const authorizedBoardHandoverConfig = getBoardHandoverFrameConfig(env, normalized, entityTxs);
-  if (Boolean(authorizedBoardHandoverConfig) !== Boolean(handoverFrameLeader)) {
-    throw new Error('BOARD_HANDOVER_LEADER_AUTHORITY_MISMATCH');
+  const activatedConfig = getActivatedFrameConfig(env, normalized, entityTxs);
+  if (Boolean(activatedConfig) !== Boolean(activatedLeader)) {
+    throw new Error('BOARD_ACTIVATION_LEADER_MISMATCH');
   }
+  const activatedBoard = activatedConfig && activatedLeader
+    ? { config: activatedConfig, leaderState: activatedLeader }
+    : undefined;
   markRuntimeEntityFramePhase(
     env,
     `apply.entity.frame.prepare.authority:${entityTxs.map(tx => tx.type).join('+') || 'empty'}`,
   );
   const authorityTransitionOnly =
-    authorizedBoardHandoverConfig !== null || (await isSelfBoardAuthorityTransitionFrame(env, normalized, entityTxs));
+    activatedBoard !== undefined || (await isSelfBoardAuthorityTransitionFrame(env, normalized, entityTxs));
   const frameProfileStartMs = getPerfMs();
   const frameProfileMarks: Record<string, number> = {};
   const markFrameProfile = (label: string): void => {
@@ -1408,9 +1402,8 @@ const prepareEntityFrameWorkingSet = async (
     entityContext,
     entityTxs,
     currentEntityState,
-    authorizedBoardHandoverConfig ?? undefined,
+    activatedBoard,
     plainTxErrorPolicy,
-    handoverFrameLeader,
   );
   markRuntimeEntityFramePhase(env, 'apply.entity.frame.prepare.authority-begin');
   await env.accountAuthorityEntityStage?.beginEntityAccountFrame({
@@ -1728,7 +1721,7 @@ const finishAuthorityTransitionOnly = async (
     txs: entityTxs.length,
     finalizedJHeight: working.currentEntityState.lastFinalizedJHeight,
   });
-  // A board handover must re-certify the current public profile even when its
+  // A board change must re-certify the current public profile even when its
   // descriptor bytes did not change. Otherwise the hash-keyed witness slot can
   // retain the retired board's Hanko and fail current-board authentication.
   const profileHash = computeEntityProfileHash(working.currentEntityState);
@@ -1748,7 +1741,7 @@ const applyEntityFrameWithIsolation = async (
   frameTimestamp: number | undefined,
   inProcessInfraValidated = false,
   plainTxErrorPolicy: 'halt' | 'reject' = 'halt',
-  handoverFrameLeader?: NonNullable<EntityState['leaderState']>,
+  activatedLeader?: FrameLeaderState,
 ): Promise<EntityFrameResult> => {
   // Live proposal already ran validateEntityInfraContext in materialize.
   // Do not stamp that object — Entity frame/state hashing rejects symbol keys
@@ -1762,7 +1755,7 @@ const applyEntityFrameWithIsolation = async (
   const previousProfileHash = computeEntityProfileHash(entityState);
   const previousProfileHashMs = Math.round(getPerfMs() - profileHashStartedAt);
   markRuntimeEntityFramePhase(env, 'apply.entity.frame.prepare');
-  const working = await prepareEntityFrameWorkingSet(env, entityState, entityContext, entityTxs, frameTimestamp, plainTxErrorPolicy, handoverFrameLeader);
+  const working = await prepareEntityFrameWorkingSet(env, entityState, entityContext, entityTxs, frameTimestamp, plainTxErrorPolicy, activatedLeader);
   markRuntimeEntityFramePhase(env, `apply.entity.frame.tx-loop:${entityTxs.map(tx => tx.type).join('+') || 'empty'}`);
   working.currentEntityState = await applyEntityTxsInOrder(working.context);
   markRuntimeEntityFramePhase(env, 'apply.entity.frame.settlement');
@@ -1804,6 +1797,6 @@ export const applyEntityFrame = (
   frameTimestamp?: number,
   inProcessInfraValidated = false,
   plainTxErrorPolicy: 'halt' | 'reject' = 'halt',
-  handoverFrameLeader?: NonNullable<EntityState['leaderState']>,
+  activatedLeader?: FrameLeaderState,
 ): Promise<EntityFrameResult> =>
-  applyEntityFrameWithIsolation(env, entityState, entityContext, entityTxs, frameTimestamp, inProcessInfraValidated, plainTxErrorPolicy, handoverFrameLeader);
+  applyEntityFrameWithIsolation(env, entityState, entityContext, entityTxs, frameTimestamp, inProcessInfraValidated, plainTxErrorPolicy, activatedLeader);

@@ -549,7 +549,7 @@ describe('Watchtower hardening', () => {
     };
     const boardLog = REGISTRY_IFACE.encodeEventLog(
       REGISTRY_IFACE.getEvent('BoardActivated')!,
-      [COUNTER, `0x${'01'.repeat(32)}`, `0x${'02'.repeat(32)}`, 1_700_600_000n, 3n],
+      [COUNTER, `0x${'01'.repeat(32)}`, `0x${'02'.repeat(32)}`, 1_700_600_000n, 3n, '0x'],
     );
     const provider = {
       send: async (m: string) => (m === 'eth_chainId' ? '0x7a69' : null),

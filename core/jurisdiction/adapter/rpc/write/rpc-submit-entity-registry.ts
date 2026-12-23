@@ -13,6 +13,7 @@ import { parseReceiptLogsToJEvents } from '../../../machine/events/log-decoder';
 import { eventCarriers, type FeeOverrides, type RpcReceipt } from '../rpc-boundary';
 import type { JEvent, JSubmitResult } from '../../types';
 import { hashBoardProposalHankoPayload } from '../../../../hanko/onchain-domain';
+import { hashBoard } from '../../../../entity/factory';
 import { assertChainHankoShape, compactHankoForChain } from '../../../../hanko/short';
 
 type EntityRegistryJTx = Extract<
@@ -205,6 +206,7 @@ export const submitControlBoardProposal = async (
       throw new Error('JADAPTER_WATCH_ONLY_SIGNER_REQUIRED:controlBoardProposal');
     }
     const authority: 0 | 1 = jTx.data.authority ?? 1;
+    const newBoardHash = hashBoard(jTx.data.encodedBoard).toLowerCase();
     const expectedHash = hashBoardProposalHankoPayload(
       {
         chainId: context.chainId,
@@ -213,7 +215,7 @@ export const submitControlBoardProposal = async (
       },
       {
         entityId: jTx.data.targetEntityId,
-        newBoardHash: jTx.data.newBoardHash,
+        newBoardHash,
         authority,
         actionNonce: jTx.data.actionNonce,
       },
@@ -238,7 +240,7 @@ export const submitControlBoardProposal = async (
         const proposed = String(entity.proposedBoardHash).toLowerCase();
         const current = String(entity.currentBoardHash).toLowerCase();
         if (chainNonce === jTx.data.actionNonce &&
-            (proposed === jTx.data.newBoardHash.toLowerCase() || current === jTx.data.newBoardHash.toLowerCase())) {
+            (proposed === newBoardHash || current === newBoardHash)) {
           return { success: true };
         }
         throw new Error(`CONTROL_BOARD_PROPOSAL_CHAIN_NONCE_CONSUMED:${jTx.data.actionNonce}:${chainNonce}`);
@@ -246,20 +248,7 @@ export const submitControlBoardProposal = async (
       if (chainNonce + 1n !== jTx.data.actionNonce) {
         throw new Error(`CONTROL_BOARD_PROPOSAL_CHAIN_NONCE_MISMATCH:${jTx.data.actionNonce}:${chainNonce + 1n}`);
       }
-      // proposeBoard reverts BoardNotCommitted unless commitBoard(encodedBoard)
-      // validated the preimage (registration auto-commits) or the hash is one of
-      // the entity's retired boards. The JTx carries only the hash, so name it.
-      if (!(await context.entityRegistry.committedBoards(jTx.data.newBoardHash))) {
-        const entity = await context.entityRegistry.entities(jTx.data.targetEntityId);
-        const hash = jTx.data.newBoardHash.toLowerCase();
-        if (
-          String(entity.previousBoardHash).toLowerCase() !== hash &&
-          String(entity.previousBoardHash2).toLowerCase() !== hash
-        ) {
-          throw new Error(`BOARD_NOT_COMMITTED:${jTx.data.newBoardHash}`);
-        }
-      }
-      const args = [jTx.data.targetEntityId, jTx.data.newBoardHash, authority, hankos] as const;
+      const args = [jTx.data.targetEntityId, jTx.data.encodedBoard, authority, hankos] as const;
       try {
         await contract.proposeBoard.staticCall(...args);
       } catch (error) {

@@ -1,5 +1,3 @@
-import { haltRuntimeFailure } from "../../../protocol/errors/failure-taxonomy";
-
 import { shortId } from '../../../support/logger';
 import { cloneIsolatedEntityInput } from '../../state/input-clone';
 import { forkEntityReplicaForInput } from '../../replica/replica-clone';
@@ -17,6 +15,7 @@ import {
   isEntityInputWellFormed,
 } from '../replica-validation';
 import { entityLog } from '../entity-log';
+import { getNextAuthority } from '../authority/board-activation';
 
 export type EntityInputIngress =
   | { accepted: false; result: ApplyEntityInputResult }
@@ -78,16 +77,28 @@ const logEntityInput = (
   }
 };
 
+const controlsNextFrame = (env: EntityRuntimeContext, replica: EntityReplica): boolean => {
+  const { activationHeight, stalled } = getNextAuthority(env, replica);
+  return !stalled && activationHeight === null &&
+    replica.state.config.validators.some(validator => validator.toLowerCase() === replica.signerId.toLowerCase());
+};
+
 export const prepareEntityInputIngress = (
   env: EntityRuntimeContext,
   replica: EntityReplica,
   ingressInput: EntityInput,
   trustedLocalRuntimeProtocol: 'cross-j' | 'account-work' | undefined,
   promoteCandidateState: boolean,
+  atomicAccountInput: boolean,
 ): EntityInputIngress => {
   const trustedLocalCrossJurisdiction = trustedLocalRuntimeProtocol === 'cross-j';
-  if (trustedLocalCrossJurisdiction && !isSingleSignerEntity(replica.state)) {
-    throw haltRuntimeFailure("CROSS_J_LOCAL_COMMAND_SINGLE_SIGNER_REQUIRED", `CROSS_J_LOCAL_COMMAND_SINGLE_SIGNER_REQUIRED:${replica.entityId}`);
+  // The board can change between two sibling commands. The seat that lost it refuses them, as a
+  // remote sibling would: a chain event must not stop the Runtime of a replaced signer.
+  if (
+    (trustedLocalCrossJurisdiction && !isSingleSignerEntity(replica.state)) ||
+    ((trustedLocalCrossJurisdiction || atomicAccountInput) && !controlsNextFrame(env, replica))
+  ) {
+    return rejectIngress('ENTITY_BOARD_REPLACED', replica);
   }
   const admissionError = getEntityMempoolAdmissionError(
     replica,

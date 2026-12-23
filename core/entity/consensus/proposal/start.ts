@@ -18,11 +18,7 @@ import {
   entityFrameEventsEqual,
 } from '../frame';
 import { applyEntityFrame, getEntityFrameShapeError } from '../frame/application';
-import {
-  findCounterpartyBoardActivationConflict,
-  isHandoverLeaderCertificateValid,
-  resolvePendingBoardHandoverAuthorityReplica,
-} from './policy';
+import { findCounterpartyBoardActivationConflict } from './policy';
 import { copyProposableAccounts } from '../account/touched-accounts';
 import {
   buildEntityHashesToSign,
@@ -52,7 +48,6 @@ import {
 import { entityLog } from '../entity-log';
 import {
   assertProposerJRangesMatchLocalHistory,
-  projectCommittedJPrefixRound,
   validateFrameJRange,
 } from '../j-prefix/prefix-round';
 import {
@@ -74,12 +69,7 @@ import { assertHtlcPreparedInfraContext, startInboundLayerPriming } from '../../
 import { requireEntityEncryptionPrivateKey } from '../../auth/crypto';
 import { assertEntityInfraContextAuthority } from '../frame/infra-context-validation';
 import { proposalNeedsHtlcInfra, recordFailedEntityProposal, repeatFailedEntityProposal } from './infra-context';
-import {
-  getBoardHandoverFrameConfig,
-  getBoardHandoverLeaderState,
-  getEntityFrameConsensusConfig,
-  withBoardAuthority,
-} from '../authority/board-handover';
+import { getActivatedFrameConfig, getFrameAuthorityState, getNextAuthority } from '../authority/board-activation';
 import { finalizeCommitNotification } from '../commit/finalization';
 import { MalformedEntityFrameInputError } from '../../tx/processing/invariant-errors';
 import { entityFrameProfileEnabled, entityFrameSlowMs } from '../frame/profile';
@@ -118,10 +108,8 @@ const replayPreparedFrameForRelay = async (
   }
   const shapeError = getEntityFrameShapeError(replica.state, frame.entityContext, frame.txs);
   if (shapeError) throw new Error(`ENTITY_PREPARED_FRAME_SHAPE_INVALID:${shapeError}`);
-  const handoverConfig = getBoardHandoverFrameConfig(env, replica.state, frame.txs);
-  const authorityBase = handoverConfig
-    ? withBoardAuthority(replica.state, handoverConfig, frame.height)
-    : replica.state;
+  const authorityBase = getFrameAuthorityState(env, replica.state, frame.txs, frame.height);
+  const activatesBoard = authorityBase !== replica.state;
   const frameLeader = expectedCommittedLeaderState(authorityBase, frame);
   await assertEntityInfraContextAuthority(env, frame.entityContext, replica.state, frame.txs);
   await assertHtlcPreparedInfraContext({
@@ -130,7 +118,7 @@ const replayPreparedFrameForRelay = async (
     context: frame.entityContext,
     entityEncryptionPrivateKey: requireEntityEncryptionPrivateKey(env, replica.entityId),
   });
-  const frameInputState = handoverConfig
+  const frameInputState = activatesBoard
     ? replica.state
     : withFrameLeaderState(replica.state, frameLeader);
   const applied = await applyEntityFrame(
@@ -141,7 +129,7 @@ const replayPreparedFrameForRelay = async (
     frame.timestamp,
     false,
     'halt',
-    handoverConfig ? frameLeader : undefined,
+    activatesBoard ? frameLeader : undefined,
   );
   if (!entityFrameEventsEqual(applied.events, frame.events)) {
     throw new Error('ENTITY_PREPARED_EVENTS_MISMATCH');
@@ -218,10 +206,10 @@ export const relayPreparedFrameIfReady = async (
     !certificate.preparedFrameHash
   ) return;
 
-  const { authorityReplica: relayAuthorityReplica } = resolvePendingBoardHandoverAuthorityReplica(env, workingReplica);
-  const trySelectPreparedFrame = (state: EntityState) => {
+  const { replica: relayAuthorityReplica } = getNextAuthority(env, workingReplica);
+  const trySelectPreparedFrame = () => {
     try {
-      const frame = selectPreparedFrameFromCertificate(env, state, certificate)?.frame;
+      const frame = selectPreparedFrameFromCertificate(env, relayAuthorityReplica.state, certificate)?.frame;
       return frame && frame.hash === certificate.preparedFrameHash ? frame : undefined;
     } catch {
       return undefined;
@@ -231,9 +219,7 @@ export const relayPreparedFrameIfReady = async (
   const preparedFrame = locked && locked.hash === certificate.preparedFrameHash
     ? locked
     : (() => {
-        const recovered = relayAuthorityReplica.state !== workingReplica.state
-          ? (trySelectPreparedFrame(relayAuthorityReplica.state) ?? trySelectPreparedFrame(workingReplica.state))
-          : trySelectPreparedFrame(workingReplica.state);
+        const recovered = trySelectPreparedFrame();
         if (recovered && recovered.hash === certificate.preparedFrameHash) {
           workingReplica.lockedFrame = recovered;
           return recovered;
@@ -248,10 +234,7 @@ export const relayPreparedFrameIfReady = async (
   }
   // The certificate stays pending: this leader relays once its watcher agrees,
   // or the next view picks another leader. A lagging watcher is not corruption.
-  const preparedHandoverConfig = getBoardHandoverFrameConfig(env, workingReplica.state, preparedFrame.txs);
-  const relayBaseState = preparedHandoverConfig
-    ? withBoardAuthority(workingReplica.state, preparedHandoverConfig, preparedFrame.height)
-    : workingReplica.state;
+  const relayBaseState = getFrameAuthorityState(env, workingReplica.state, preparedFrame.txs, preparedFrame.height);
   const proposerId = expectedCommittedLeaderState(relayBaseState, preparedFrame).activeValidatorId;
   if (validateFrameJRange(context, preparedFrame, proposerId, 'RELAY')) return;
   const candidate = await replayPreparedFrameForRelay(
@@ -334,21 +317,16 @@ const buildProposalState = (
   timestamp: number,
   view: number,
 ): EntityState => {
-  const handoverLeader = getBoardHandoverLeaderState(env, replica.state, txs);
-  const effectiveHandoverLeader = handoverLeader
-    ? (view > 0
-        ? { activeValidatorId: replica.signerId.toLowerCase(), view, changedAtHeight: height }
-        : handoverLeader)
-    : null;
+  const activatesBoard = getActivatedFrameConfig(env, replica.state, txs) !== null;
   return {
     ...appliedState,
     entityId: replica.state.entityId,
     height,
     timestamp,
-    leaderState: effectiveHandoverLeader ?? {
+    leaderState: {
       activeValidatorId: replica.signerId.toLowerCase(),
       view,
-      changedAtHeight: replica.pendingLeaderCertificate?.targetHeight === height
+      changedAtHeight: activatesBoard || replica.pendingLeaderCertificate?.targetHeight === height
         ? height
         : (replica.state.leaderState?.changedAtHeight ?? 0),
     },
@@ -437,18 +415,9 @@ const assertProposalPrefix = (
   const { proposalJPrefixCertificate, proposalTxs } = selection;
   // The activation chain starts at the committed board. The resulting prefix
   // certificate and leader are authenticated by the board installed by that
-  // same frame; using it for both checks would apply the handover twice.
+  // same frame; using it for both checks would apply the board change twice.
   assertProposerJRangesMatchLocalHistory(env, committedReplica, proposalTxs, leaderId);
-  const projectedRound = projectCommittedJPrefixRound(committedReplica.jPrefixRound, committedReplica.state);
-  const { jPrefixRound: _ignoredRound, ...committedWithoutRound } = committedReplica;
-  const prefixReplica =
-    authorityReplica === committedReplica
-      ? {
-          ...committedWithoutRound,
-          ...(projectedRound ? { jPrefixRound: projectedRound } : {}),
-        }
-      : authorityReplica;
-  assertFrameJPrefix(env, prefixReplica, {
+  assertFrameJPrefix(env, authorityReplica, {
     height: committedReplica.state.height + 1,
     parentFrameHash: getPrevFrameHash(committedReplica.state),
     leader: { proposerSignerId: authorityReplica.signerId.toLowerCase(), view },
@@ -501,19 +470,7 @@ const fitAndApplyEntityProposal = async (
 ): Promise<PreparedEntityProposal | null> => {
   const { env, workingReplica } = context;
   const { proposalJPrefixCertificate, proposalTxs } = selection;
-  const authorityConfig = getEntityFrameConsensusConfig(env, workingReplica.state, proposalTxs);
-  let authorityReplica = authorityConfig === workingReplica.state.config
-    ? workingReplica
-    : { ...workingReplica, state: withBoardAuthority(workingReplica.state, authorityConfig) };
-  if (
-    authorityConfig !== workingReplica.state.config &&
-    workingReplica.pendingLeaderCertificate &&
-    !isHandoverLeaderCertificateValid(env, authorityReplica.state, workingReplica.pendingLeaderCertificate)
-  ) {
-    delete workingReplica.pendingLeaderCertificate;
-    const { pendingLeaderCertificate: _retired, ...withoutCert } = authorityReplica;
-    authorityReplica = withoutCert;
-  }
+  const { replica: authorityReplica, activationHeight } = getNextAuthority(env, workingReplica);
   const leader = getReplicaProposalLeader(authorityReplica);
   assertProposalPrefix(env, workingReplica, authorityReplica, selection, leader.view, leader.activeValidatorId);
   markProposalPhase(env, 'apply.entity.proposal.wire-fit');
@@ -538,8 +495,8 @@ const fitAndApplyEntityProposal = async (
   await (context.hankoPriming ??
     primeProposalHankos(selection.proposalTxs, env.accountAuthorityEntityStage ? 'frame' : 'frame-and-dispute'));
   markProposalPhase(env, 'apply.entity.proposal.frame-apply');
-  const isHandover = getBoardHandoverFrameConfig(env, workingReplica.state, selection.proposalTxs) !== null;
-  const frameInputState = isHandover
+  const activatesBoard = activationHeight !== null;
+  const frameInputState = activatesBoard
     ? workingReplica.state
     : withFrameLeaderState(workingReplica.state, leader);
   const applied = await applyEntityFrame(
@@ -550,7 +507,7 @@ const fitAndApplyEntityProposal = async (
     resolveEntityProposalTimestamp(env, workingReplica.state),
     !fitted.replayed,
     'reject',
-    isHandover ? leader : undefined,
+    activatesBoard ? leader : undefined,
   );
   profile.checkpoint('frameApply');
   if (!shouldKeepPreparedEntityFrame(selection, applied.accountsToProposeFramesCount)) {
@@ -890,14 +847,14 @@ export const startEntityProposalIfReady = async (
   const candidate = workingReplica.candidate;
   if (!candidate) throw new Error('ENTITY_PROPOSAL_CANDIDATE_MISSING');
   if (selection.isSingleSigner) {
-    // Retired validators of a board handover remain full-state observers:
+    // Retired validators of a replaced board remain full-state observers:
     // deliver the certified transition to the old board, never authority.
-    const handoverConfig = getBoardHandoverFrameConfig(context.env, priorState, frame.txs);
+    const activatesBoard = getActivatedFrameConfig(context.env, priorState, frame.txs) !== null;
     markProposalPhase(context.env, 'apply.entity.proposal.finalize');
     const result = await finalizeCommitNotification(context, frame, candidate, frame.collectedSigs ?? new Map(), {
       localProposal: true,
       ...(certified.localCommitHankos ? { localCommitHankos: certified.localCommitHankos } : {}),
-      ...(handoverConfig ? { broadcastCommit: true, broadcastValidators: priorState.config.validators } : {}),
+      ...(activatesBoard ? { broadcastCommit: true, broadcastValidators: priorState.config.validators } : {}),
     });
     profile.checkpoint('commit');
     logProposalProfile(context, frame, profile);
@@ -913,10 +870,7 @@ export const startEntityProposalIfReady = async (
     txs: frame.txs.length,
     hashes: frame.hashesToSign?.length ?? 0,
   });
-  const proposalValidators = frame.txs.some(tx => tx.type === 'boardHandover')
-    ? candidate.state.config.validators
-    : workingReplica.state.config.validators;
-  for (const validatorId of proposalValidators) {
+  for (const validatorId of candidate.state.config.validators) {
     if (validatorId === workingReplica.signerId) continue;
     context.entityOutbox.push({
       entityId: context.entityInput.entityId,

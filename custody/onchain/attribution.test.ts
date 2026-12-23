@@ -194,6 +194,7 @@ test('a retired registered board within its grace window cannot direct a fresh c
       newBoardHash: id('new-board'),
       previousBoardValidUntil: '1000',
       boardEpoch: '1',
+      encodedBoard: '0x',
     },
   });
   cacheCertifiedBoardNodes(env, rotated.newNodes);

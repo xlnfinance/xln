@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { ethers } from 'ethers';
 import { getSignerPrivateKey } from '../../../account/crypto';
-import { entityTreasuryAddress } from '../../../entity/factory';
+import { encodeSingleSignerBoard, entityTreasuryAddress, hashBoard } from '../../../entity/factory';
 import { buildSingleSignerHanko, prepareSignedBatch } from '../../../hanko/batch';
 import { DEFAULT_PRIVATE_KEY } from '../../../jurisdiction/adapter';
 import { batchAddReserveToReserve, initJBatch } from '../../../jurisdiction/machine/batch';
@@ -71,6 +71,8 @@ test('Foundation CONTROL with 51B founders, 10B buyer and 39B treasury rotates t
       );
     }
     const newBoardHash = (await registry.entities(founders.id)).currentBoardHash;
+    const encodedBoard = encodeSingleSignerBoard(founders.signer);
+    expect(hashBoard(encodedBoard)).toBe(newBoardHash);
     const original = (await registry.entities(foundation)).currentBoardHash;
     const authority = 1;
     const boardEpoch = await registry.boardEpochs(foundation);
@@ -84,7 +86,7 @@ test('Foundation CONTROL with 51B founders, 10B buyer and 39B treasury rotates t
           timestamp,
           data: {
             targetEntityId: foundation,
-            newBoardHash,
+            encodedBoard,
             authority,
             boardEpoch,
             actionNonce,

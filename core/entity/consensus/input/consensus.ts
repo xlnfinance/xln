@@ -43,7 +43,7 @@ import {
   relayPreparedFrameIfReady,
   startEntityProposalIfReady,
 } from '../proposal/start';
-import { getEntityFrameConsensusConfig } from '../authority/board-handover';
+import { getFrameAuthorityState } from '../authority/board-activation';
 
 export type { EntityInputOutcome } from './types';
 
@@ -86,11 +86,11 @@ async function handleCommitNotification(context: ApplyEntityInputContext): Promi
     proposedFrame,
   );
   if (authenticationResult) return authenticationResult;
-  const authorityConfig = getEntityFrameConsensusConfig(
+  const authorityConfig = getFrameAuthorityState(
     context.env,
     workingReplica.state,
     proposedFrame.txs,
-  );
+  ).config;
   let frameCollectedSigs: Map<string, string[]>;
   try {
     frameCollectedSigs = normalizePrecommitBundles(
@@ -318,6 +318,7 @@ export const applyEntityInput = async (
     entityInput,
     options.trustedLocalRuntimeProtocol,
     options.promoteCandidateState !== false,
+    options.requiredEntityTxIndex !== undefined,
   );
   if (!ingress.accepted) return ingress.result;
   const phaseContext = ingress.context;

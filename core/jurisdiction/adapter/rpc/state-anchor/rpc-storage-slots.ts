@@ -22,7 +22,6 @@ const ENTITY_REGISTRY_SLOTS = {
   nextNumber: 4n,
   entityActionNonces: 5n,
   boardEpochs: 7n,
-  committedBoards: 11n,
 } as const;
 
 // Word offsets inside EntityRegistry.Entity.
@@ -135,6 +134,3 @@ export const entityRegistryBoardEpochSlot = (entityId: string): bigint =>
 
 export const entityRegistryActionNonceSlot = (entityId: string): bigint =>
   bytes32MappingSlot(entityId, ENTITY_REGISTRY_SLOTS.entityActionNonces);
-
-export const entityRegistryCommittedBoardSlot = (boardHash: string): bigint =>
-  bytes32MappingSlot(boardHash, ENTITY_REGISTRY_SLOTS.committedBoards);

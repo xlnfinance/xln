@@ -249,15 +249,13 @@ export const cloneEntityBftQC = (qc: EntityBftQC): EntityBftQC => ({
 export const projectCommittedLockedQC = (
   lockedQC: EntityBftQC | undefined,
   state: Pick<EntityState, 'height' | 'config'>,
-  pendingFrame?: Pick<import('../../types').EntityFrame, 'txs'>,
 ): EntityBftQC | undefined => {
   if (!lockedQC || lockedQC.height <= state.height) return undefined;
-  if (pendingFrame?.txs.some(tx => tx.type === 'boardHandover')) return undefined;
   try {
     const committedBoardHash = computeAuthorityBoardHash(undefined, state.config);
     if (normalizeEntityRef(lockedQC.boardHash) !== committedBoardHash) return undefined;
   } catch {
-    // Dev-alias boards without EOA/env seed cannot derive boardHash here; pendingFrame check covers handovers.
+    // Dev-alias boards without EOA/env seed cannot derive boardHash here. No chain activates them.
   }
   return cloneEntityBftQC(lockedQC);
 };

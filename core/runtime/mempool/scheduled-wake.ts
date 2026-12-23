@@ -20,7 +20,7 @@ import {
 } from '../../entity/consensus/leader';
 import { calculateQuorumPower } from '../../entity/consensus/config-validation';
 import { cloneEntityBftQC } from '../../entity/consensus/leader/bft-votes';
-import { resolvePendingBoardHandoverAuthorityReplica } from '../../entity/consensus/proposal/policy';
+import { getNextAuthority } from '../../entity/consensus/authority/board-activation';
 
 type DeadlineEntry = {
   dueAt: number;
@@ -150,7 +150,7 @@ const pendingLeaderTimeout = (
   env: RuntimeReplica,
   replica: EntityReplica,
 ): { body: EntityLeaderTimeoutVoteBody; dueAt: number } | null => {
-  const { authorityReplica } = resolvePendingBoardHandoverAuthorityReplica(env, replica);
+  const { replica: authorityReplica } = getNextAuthority(env, replica);
   const { config } = authorityReplica.state;
   if (!config.validators.some(id => id.toLowerCase() === authorityReplica.signerId.toLowerCase())) return null;
   const votes = authorityReplica.leaderVotes;
@@ -174,7 +174,7 @@ const pendingLeaderTimeout = (
 
 const nextReplicaDeadline = (env: RuntimeReplica, replica: EntityReplica): number | null => {
   const leaderTimeout = pendingLeaderTimeout(env, replica)?.dueAt ?? Infinity;
-  const { authorityReplica } = resolvePendingBoardHandoverAuthorityReplica(env, replica);
+  const { replica: authorityReplica } = getNextAuthority(env, replica);
   if (!isReplicaProposalLeader(authorityReplica)) return Number.isFinite(leaderTimeout) ? leaderTimeout : null;
   let next = Math.min(leaderTimeout, earliestDerivedDeadline(authorityReplica.state) ?? Infinity);
   for (const hook of authorityReplica.state.crontabState?.hooks?.values() ?? []) {
@@ -307,7 +307,7 @@ export const createDueScheduledWakeInputs = (env: RuntimeReplica, now: number): 
     }
     const leaderTimeout = pendingLeaderTimeout(env, replica);
     const timedOut = leaderTimeout !== null && leaderTimeout.dueAt <= now;
-    const { authorityReplica } = resolvePendingBoardHandoverAuthorityReplica(env, replica);
+    const { replica: authorityReplica } = getNextAuthority(env, replica);
     if (!timedOut && !isReplicaProposalLeader(authorityReplica)) {
       refreshReplica(env, replica);
       continue;

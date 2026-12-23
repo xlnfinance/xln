@@ -77,12 +77,11 @@ async function verifyFoundation(
   const registry = EntityRegistry__factory.connect(entityRegistry, provider);
   const vault = Depository__factory.connect(depository, provider);
   const at = { blockTag: height };
-  const [id, next, entity, epoch, committed, deployer, bound, linked, balances] = await Promise.all([
+  const [id, next, entity, epoch, deployer, bound, linked, balances] = await Promise.all([
     registry.FOUNDATION_ENTITY(at),
     registry.nextNumber(at),
     registry.entities(entityId, at),
     registry.boardEpochs(entityId, at),
-    registry.committedBoards(boardHash, at),
     registry.foundationDeployer(at),
     registry.shareDepositories(at),
     vault.entityRegistry(at),
@@ -91,7 +90,6 @@ async function verifyFoundation(
   if (id !== 1n || next !== 2n || entity.registrationBlock < 1n || entity.registrationBlock > BigInt(height))
     throw new Error('XLNC_FOUNDATION_REGISTRATION');
   if (
-    !committed ||
     epoch !== 0n ||
     deployer !== recipient ||
     entity.currentBoardHash !== boardHash ||

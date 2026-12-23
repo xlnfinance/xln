@@ -13,6 +13,7 @@ import type { EntityInfraContext } from '../../../types/entity/infra-context';
 import type { PreparedHtlcEntry } from '../../../types/entity/htlc-infra-context';
 import type { ProposableAccountMap } from '../account/canonical-worklist';
 import type { BookIntentProgram } from '../../books/book-intents';
+import type { ActivatedBoard } from '../authority/board-activation';
 
 export type ApplyEntityTxsInOrderContext = {
   env: EntityRuntimeContext;
@@ -41,10 +42,8 @@ export type ApplyEntityTxsInOrderContext = {
   authorizedCollective?: true | undefined;
   authorizedRuntimeOutput?: true | undefined;
   atomicCommand?: boolean | undefined;
-  /** Exact authority proven from this frame's contiguous BoardActivated chain. */
-  authorizedBoardHandoverConfig?: EntityState['config'];
-  /** Active handover proposer state matched to authorizedBoardHandoverConfig. */
-  authorizedBoardHandoverLeaderState?: NonNullable<EntityState['leaderState']>;
+  /** The board which this frame's own BoardActivated chain puts in charge. */
+  activatedBoard?: ActivatedBoard;
   /** Origin/phase guard: pre-commit proposal downgrades unexpected plain Errors to tx reject; certified catch-up halts. */
   plainTxErrorPolicy?: 'halt' | 'reject';
 };
