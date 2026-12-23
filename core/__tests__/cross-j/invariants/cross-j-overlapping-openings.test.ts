@@ -108,6 +108,12 @@ const setup = (
     Object.assign(state, { height: 0, prevFrameHash: 'genesis' });
     state.profile.isHub = self.env === hub.env;
     if (withBook && self === hub.source) {
+      const stack = hub.env.state.jReplicas.get(sourceJ.name);
+      if (!stack) throw new Error('Missing source stack');
+      stack.tokenRegistry = [{
+        tokenId: 1, tokenType: 1, externalTokenId: 0n, address: '0x' + 'a1'.repeat(20),
+        symbol: 'USDC', name: 'USD Coin', decimals: 6,
+      }];
       state.orderbookExt = createOrderbookExtState({
         entityId: self.id, name: 'source hub', minTradeSize: 0n, referenceTokenId: 1, supportedPairs: [],
         spreadDistribution: { makerBps: 0, takerBps: 10_000, hubBps: 0, makerReferrerBps: 0, takerReferrerBps: 0 },

@@ -101,7 +101,7 @@ fn operation_sections_match_the_typescript_batch_vector() {
     assert_eq!(encoded.len(), 2_688);
     assert_eq!(
         hex::encode(Keccak256::digest(&encoded)),
-        "b299b43c4ddfddec70c05e765c98f3e8a16abfd968f893e7bd5a8a7f3f424c2a"
+        "ba7ed61f4c894ae7e938eceb1163a5652d2ded309b74bc737f2ee01ecee8248c"
     );
     assert_eq!(decode_j_batch(&encoded).expect("decode"), batch);
 }

@@ -13,13 +13,14 @@ import {XlnHanko} from "../helpers/XlnHanko.sol";
 ///
 /// Drives both real reveal paths, the permissionless
 /// Depository.registerHashLadderReveal and processBatch().hashLadderRegistrations,
-/// and ghosts the registry slots (ladderHash, deadline).
+/// and ghosts the registry slots (ladderHash).
 ///
 /// Doc invariants under test (docs/hashladder-registry-spec.md):
-/// - MAX WINS: a slot holds the highest ratio anyone proved in time. Writers,
-///   order, retries and disputes cannot lower it.
-/// - FINAL AT THE DEADLINE: later evidence changes nothing. A standalone call
-///   reverts, a batch keeps its other operations.
+/// - MAX WINS: a slot holds the highest ratio anyone proved. Writers, order,
+///   retries and disputes cannot lower it, and no deadline ends it.
+/// - LOWER IS INERT: a lower-or-equal reveal is a no-op through both paths.
+/// - SNAPSHOT: hashLadderReveals(ladder, latest) reads 0 when the last raise
+///   came after `latest`; an earlier ratio is never resurrected.
 /// - ASYMMETRIC CLOCKS: signed Account windows remain correctly stored,
 ///   while arbitrary start/close order cannot change registry admission.
 contract HashLadderHandler is CommonBase, StdCheats, StdUtils {
@@ -36,33 +37,27 @@ contract HashLadderHandler is CommonBase, StdCheats, StdUtils {
   uint256[ACTORS] internal pk;
   bytes32[ACTORS] public entityOf;
 
-  /// Deadlines are multiples of this step, so slots recur across calls and one
-  /// pick in three is already in the past.
-  uint256 public constant DEADLINE_STEP = 1000;
-
   // ── slot ghost book ──
   struct Slot {
     bytes32 ladder; // keccak(fullHash, partialRoot)
-    uint256 deadline;
-    uint16 ratio; // highest ratio accepted no later than the deadline
-    uint256 raisedInBlock; // the block that accepted it
+    uint256 raisedInBlock;
+    uint256 raisedAt; // block.timestamp of the last accepted raise
+    uint16 ratio; // highest ratio ever accepted
   }
   Slot[] public slots;
-  mapping(bytes32 => uint256) internal slotIndex; // keccak(ladder, deadline) -> index+1
+  mapping(bytes32 => uint256) internal slotIndex; // ladder -> index+1
 
   // ── oracles ──
   uint256 public loweredSlots; // a write reduced a slot
-  uint256 public lateWrites; // a slot changed after its deadline
-  uint256 public wrongLateOutcomes; // late batch reverted, or late standalone call succeeded
-  uint256 public timelyRejected; // valid evidence before the deadline must be publishable
+  uint256 public staleWrites; // a lower-or-equal reveal changed a slot
+  uint256 public validRejected; // valid evidence must be publishable at any time
   /// @dev C4-hardening A5: a registration with an invalid witness (reveals do
   ///      not hash to the declared ratio) was accepted — the E9 branch failed.
   uint256 public invalidWitnessAccepted;
 
   // coverage
   uint256 public raisedSlots;
-  uint256 public keptSlots; // timely lower-or-equal ratio after a higher one
-  uint256 public lateAttempts;
+  uint256 public keptSlots; // lower-or-equal ratio after a higher one
   uint256 public disputesStarted;
   uint256 public disputesClosed;
   uint256 public invalidWitnessAttempts;
@@ -277,34 +272,31 @@ contract HashLadderHandler is CommonBase, StdCheats, StdUtils {
   }
 
   /// @notice The core action: one reveal by any writer through either real path,
-  ///         ghost-checked against "highest timely ratio wins".
+  ///         ghost-checked against "highest ratio wins".
   function registerReveal(
     uint256 writerSeed,
     uint256 ratioSeed,
     uint256 bucketSeed,
-    uint256 deadlineSeed,
     bool standalone
   ) external {
     uint16 ratio = uint16(bound(ratioSeed, 1, type(uint16).max));
-    uint256 deadline = (vm.getBlockTimestamp() / DEADLINE_STEP + deadlineSeed % 3) * DEADLINE_STEP;
     // C4-hardening A5: occasionally corrupt the witness (declared fillRatio
     // does not match the reveals) so the E9 forgery branch executes.
     bool corrupt = ratio != type(uint16).max && ratioSeed % 7 == 6;
-    writeReveal(_actor(writerSeed), ratio, bucketSeed % 4, deadline, standalone, corrupt);
+    writeReveal(_actor(writerSeed), ratio, bucketSeed % 4, standalone, corrupt);
   }
 
   function writeReveal(
-    uint256 writer, uint16 ratio, uint256 bucket, uint256 deadline, bool standalone, bool corrupt
+    uint256 writer, uint16 ratio, uint256 bucket, bool standalone, bool corrupt
   ) public {
     HashLadderRegistration memory reg;
     (reg.fullHash, reg.partialRoot, reg.witness) = ladderMaterial(bucket, ratio);
-    reg.deadline = deadline;
     if (corrupt) reg.witness.fillRatio = ratio == 1 ? 2 : 1;
 
     bytes32 ladder = keccak256(abi.encodePacked(reg.fullHash, reg.partialRoot));
-    uint16 beforeRatio = dep.hashLadderReveals(ladder, deadline);
+    uint16 beforeRatio = dep.hashLadderReveals(ladder, type(uint256).max);
     bool ok = standalone ? _writeStandalone(writer, reg) : _writeBatch(writer, reg);
-    uint16 afterRatio = dep.hashLadderReveals(ladder, deadline);
+    uint16 afterRatio = dep.hashLadderReveals(ladder, type(uint256).max);
     if (afterRatio < beforeRatio) loweredSlots++;
 
     if (corrupt) {
@@ -312,28 +304,23 @@ contract HashLadderHandler is CommonBase, StdCheats, StdUtils {
       if (ok || afterRatio != beforeRatio) invalidWitnessAccepted++;
       return;
     }
-    if (vm.getBlockTimestamp() > deadline) {
-      lateAttempts++;
-      if (afterRatio != beforeRatio) lateWrites++;
-      if (ok == standalone) wrongLateOutcomes++;
-      return;
-    }
     if (!ok) {
-      timelyRejected++;
+      validRejected++;
       return;
     }
-    bytes32 key = keccak256(abi.encode(ladder, deadline));
-    if (slotIndex[key] == 0) {
-      slots.push(Slot({ ladder: ladder, deadline: deadline, ratio: 0, raisedInBlock: 0 }));
-      slotIndex[key] = slots.length;
+    if (slotIndex[ladder] == 0) {
+      slots.push(Slot({ ladder: ladder, raisedInBlock: 0, raisedAt: 0, ratio: 0 }));
+      slotIndex[ladder] = slots.length;
     }
-    Slot storage slot = slots[slotIndex[key] - 1];
+    Slot storage slot = slots[slotIndex[ladder] - 1];
     if (ratio > slot.ratio) {
       slot.ratio = ratio;
+      slot.raisedAt = vm.getBlockTimestamp();
       slot.raisedInBlock = vm.getBlockNumber();
       raisedSlots++;
     } else {
       keptSlots++;
+      if (afterRatio != beforeRatio) staleWrites++;
     }
   }
 
@@ -354,8 +341,8 @@ contract HashLadderHandler is CommonBase, StdCheats, StdUtils {
     return _submit(writer, b);
   }
 
-  /// @notice Warps past dispute timeouts and reveal deadlines, so late writes
-  ///         are reachable.
+  /// @notice Warps past dispute timeouts, so raises land in later blocks and
+  ///         snapshots taken before them are exercised.
   function advance(uint256 blocks_, uint256 secs) external {
     blocks_ = bound(blocks_, 1, 200);
     secs = bound(secs, 1, 2000);
@@ -381,11 +368,15 @@ contract HashLadderHandler is CommonBase, StdCheats, StdUtils {
     }
   }
 
-  /// @dev Every tracked slot holds exactly the highest timely ratio and names the block of its event.
+  /// @dev Every tracked slot holds exactly the highest ratio ever accepted. A
+  ///      snapshot reads it from the raise's own timestamp on and zero before.
   function checkSlots() external view returns (uint256 violations) {
     for (uint256 i = 0; i < slots.length; i++) {
-      if (dep.hashLadderReveals(slots[i].ladder, slots[i].deadline) != slots[i].ratio) violations++;
-      if (dep.hashLadderRevealBlock(slots[i].ladder, slots[i].deadline) != slots[i].raisedInBlock) violations++;
+      Slot storage s = slots[i];
+      if (dep.hashLadderReveals(s.ladder, type(uint256).max) != s.ratio) violations++;
+      if (dep.hashLadderReveals(s.ladder, s.raisedAt) != s.ratio) violations++;
+      if (s.raisedAt > 0 && dep.hashLadderReveals(s.ladder, s.raisedAt - 1) != 0) violations++;
+      if (dep.hashLadderRevealBlock(s.ladder) != s.raisedInBlock) violations++;
     }
   }
 }
