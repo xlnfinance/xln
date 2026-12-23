@@ -40,6 +40,18 @@ const consumeRequest = (pairingToken: string, origin = 'http://localhost:8080'):
 );
 
 describe('local runtime pairing', () => {
+  test('a server without the launcher reports pairing off and exposes no pairing actions', async () => {
+    const controller = createLocalPairingController();
+    const read = (action: string, method: string) => {
+      const path = '/api/local-pairing/' + action;
+      return controller.handle(new Request('http://localhost:8080' + path, { method }), path, null);
+    };
+    const status = await read('status', 'GET');
+    expect(status?.status).toBe(200);
+    expect(await status?.json()).toEqual({ ok: true, enabled: false, ready: false });
+    for (const action of ['issue', 'consume', 'status']) expect(await read(action, 'POST')).toBeNull();
+  });
+
   test('launcher status remains available until the runtime is ready for RPC', async () => {
     const controller = createLocalPairingController({ controlToken: CONTROL_TOKEN, instanceId: 'limit', version: 'test' });
     const path = '/api/local-pairing/status';

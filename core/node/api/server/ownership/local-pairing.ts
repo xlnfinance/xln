@@ -118,12 +118,18 @@ const runtimeManifest = (seed: string, env: RuntimeReplica, requestUrl: string, 
   };
 };
 
+// Local wallet origins include desktop proxies and dev servers without a launcher.
+export const pairingUnavailable = (request: Request, pathname: string): Response | null =>
+  request.method === 'GET' && pathname === '/api/local-pairing/status'
+    ? jsonResponse({ ok: true, enabled: false, ready: false })
+    : null;
+
 export const createLocalPairingController = (options: LocalPairingOptions = {}): LocalPairingController => {
   const controlToken = normalizedSecret(options.controlToken);
   if (controlToken && Buffer.byteLength(controlToken) < 32) {
     throw new Error('LOCAL_PAIRING_CONTROL_TOKEN_TOO_SHORT');
   }
-  if (!controlToken) return { enabled: false, handle: async () => null };
+  if (!controlToken) return { enabled: false, handle: async (request, path) => pairingUnavailable(request, path) };
 
   const instanceId = normalizedSecret(options.instanceId);
   const version = normalizedSecret(options.version);

@@ -52,6 +52,7 @@ import {
   getStorageHealth,
   getStorageHealthSnapshotSync,
 } from '../../support/storage-monitor';
+import { pairingUnavailable } from '../api/server/ownership/local-pairing';
 import { serveStaticApp } from '../api/server/static-assets';
 import { enforceFaucetPolicy } from '../api/server/faucet/policy';
 import { handleCustomContractsApi } from '../api/server/clause-lab';
@@ -1904,6 +1905,9 @@ const server = Bun.serve<OrchestratorWebSocket['data']>({
     const headers = ORCHESTRATOR_JSON_HEADERS;
     const preflightResponse = operatorPreflightResponse(request, url, operatorAuthorized);
     if (preflightResponse) return preflightResponse;
+
+    const pairingStatus = pairingUnavailable(request, pathname);
+    if (pairingStatus) return pairingStatus;
 
     const performanceResponse = handlePerformanceControl(request, pathname, operatorAuthorized, headers);
     if (performanceResponse) return performanceResponse;
