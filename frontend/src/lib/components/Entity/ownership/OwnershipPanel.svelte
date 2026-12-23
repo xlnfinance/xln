@@ -77,7 +77,7 @@
       </article>
     </section>
     <p class="hint">To sell shares, open an Account with the chosen hub, move the amount into that Account, then place an ordinary swap offer.</p>
-    {#if releaseConfirmedNonce > 0n}<code class="receipt">confirmed nonce {releaseConfirmedNonce.toString()}</code>{/if}
+    {#if releaseConfirmedNonce > 0n}<code class="receipt">release confirmed on chain</code>{/if}
   {:else}
     <section class="empty">
       <CircleDollarSign size={22} />

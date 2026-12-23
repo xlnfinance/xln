@@ -8,6 +8,7 @@ import { catalogProblems, FLOW_GROUPS, FLOWS, OTHER_SPECS } from '../../../qa/fl
 import { exposedTests, flowCommands, flowOrders } from '../../../qa/flow/control';
 import { decodeFlowIndex, decodeFlowTest, EVIDENCE_PATH } from '../../../qa/flow/evidence';
 import { createQaServer } from '../../../qa/flow/serve';
+import { safeStringify } from '../../../protocol/serialization';
 import { describeMachines } from '../../../../tests/utils/flow/recorder.mts';
 
 const cleanup: (() => void)[] = [];
@@ -34,7 +35,7 @@ test('a flow, a group and everything become orders, and a gap cannot be run', ()
   expect(flowOrders('pay', 'svelte')).toEqual([{ flow: 'pay', wallet: 'svelte' }]);
   expect(flowOrders('payments').length).toBeGreaterThan(flowOrders('pay').length);
   expect(new Set(flowOrders('all').map(order => order.flow)).size).toBe(FLOWS.filter(flow => flow.react.length + flow.svelte.length > 0).length);
-  expect(() => flowOrders('shares-trade')).toThrow('FLOW_NOT_COVERED');
+  expect(() => flowOrders('board-replace')).toThrow('FLOW_NOT_COVERED');
   expect(() => flowOrders('nothing')).toThrow('FLOW_NOT_COVERED');
 });
 
@@ -72,7 +73,7 @@ test('a picture of a test that switched its video off is found, whatever its rec
   };
   const record = (name: string, file: string, hidden: boolean, shown: Partial<typeof step> = {}) => {
     mkdirSync(join(run, name), { recursive: true });
-    writeFileSync(join(run, name, 'test.json'), JSON.stringify({
+    writeFileSync(join(run, name, 'test.json'), safeStringify({
       file, title: name, hidden, startedAt: 1, durationMs: 1, status: 'passed', videos: [], steps: [{ ...step, ...shown }],
     }));
   };
@@ -134,12 +135,12 @@ test('the local server answers only its own page and refuses a gap before anythi
   expect(readdirSync(join(root, 'runs'))).toEqual([]);
   expect(await request(port, 'GET', '/qa-evidence/index.json', own)).toContain('{"runs":[]}');
   expect(await request(port, 'GET', '/qa', own)).toStartWith('HTTP/1.1 418');
-  const order = JSON.stringify({ orders: [{ flow: 'pay', wallet: 'react' }], watch: false });
+  const order = safeStringify({ orders: [{ flow: 'pay', wallet: 'react' }], watch: false });
   for (const headers of [{}, { 'Sec-Fetch-Site': 'cross-site' }, { ...own, Host: 'qa.example' }]) {
     expect(await request(port, 'POST', '/__qa/run', headers, order)).toStartWith('HTTP/1.1 403');
   }
-  const gap = JSON.stringify({ orders: [{ flow: 'shares-trade', wallet: 'react' }], watch: false });
-  expect(await request(port, 'POST', '/__qa/run', own, gap)).toContain('FLOW_NOT_COVERED:shares-trade:react');
+  const gap = safeStringify({ orders: [{ flow: 'board-replace', wallet: 'react' }], watch: false });
+  expect(await request(port, 'POST', '/__qa/run', own, gap)).toContain('FLOW_NOT_COVERED:board-replace:react');
   expect(await request(port, 'POST', '/__qa/run', own, '{"orders":[{"flow":"../x","wallet":"react"}],"watch":false}')).toContain('FLOW_ORDER_INVALID');
   expect(readFileSync(join(root, 'index.json'), 'utf8')).toBe('{"runs":[]}');
 });

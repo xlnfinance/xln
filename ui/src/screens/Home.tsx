@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { TokenRow } from '../components/home/Balances';
+import { GasRow, TokenRow } from '../components/home/Balances';
 import { WalletScale } from '../components/home/WalletScale';
 import { BalanceDetails } from '../components/home/BalanceDetails';
 import { BalancePanel } from '../components/home/BalancePanel';
@@ -127,6 +127,7 @@ export function Home() {
                 onAccount={id => navigate(`/accounts/${id}`)}
               />
             ))}
+            <GasRow />
             {!testMoney && totals.length === 0 && !wallet.loading && !wallet.error && (
               <p className="note wallet-empty">No funds yet. Deposit from your jurisdiction or receive a payment.</p>
             )}

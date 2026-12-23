@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSy
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { redactQaSecretText } from '../redact';
+import { safeStringify } from '../../protocol/serialization';
 import { FLOWS, FLOW_GROUPS, WALLETS, type Wallet } from './catalog';
 import { decodeFlowIndex, decodeFlowTest, type FlowRun, type FlowSummary, type FlowTest } from './evidence';
 
@@ -58,7 +59,7 @@ export const flowCommands = (order: FlowOrder, work: string, watch: boolean): Co
   if (isolated.length > 0) commands.push({
     argv: ['core/scripts/e2e/runners/run-e2e-parallel-isolated.ts', '--strict-browser-health', '--shards=1',
       '--workers-per-shard=1', '--pw-project=chromium', '--video=on', '--trace=off', '--screenshot=only-on-failure',
-      `--pw-files=${JSON.stringify(isolated)}`],
+      `--pw-files=${safeStringify(isolated)}`],
     env: watch ? { XLN_FLOW_WATCH: '1' } : {},
     minutes: 10 * isolated.length,
   });
@@ -77,7 +78,7 @@ export const flowOrders = (target: string, wallet?: Wallet): FlowOrder[] => {
 };
 
 const writeJson = (path: string, value: unknown): void => {
-  writeFileSync(`${path}.tmp`, JSON.stringify(value));
+  writeFileSync(`${path}.tmp`, safeStringify(value));
   renameSync(`${path}.tmp`, path);
 };
 const readJson = (path: string): unknown => JSON.parse(readFileSync(path, 'utf8'));

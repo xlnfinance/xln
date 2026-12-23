@@ -126,7 +126,7 @@ const JOURNEYS: readonly Journey[] = [
   {
     id: 'company_multisig',
     w: 3,
-    specs: ['ui/tests/e2e-tutorial-company.spec.ts'],
+    specs: ['ui/tests/e2e-tutorial-company.spec.ts', 'ui/tests/e2e-company-shares.spec.ts'],
     headless: [],
     reviewLevel: 2,
     deferred: true,

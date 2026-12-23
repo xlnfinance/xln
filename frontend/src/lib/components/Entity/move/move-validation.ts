@@ -84,7 +84,7 @@ export function getMoveValidationErrorForContext(context: MoveValidationContext)
     return 'Wait for the counterparty to sign this account before funding it';
   }
   if (context.to === 'account' && targetEntityId === selfEntityId && context.targetAccountHasToken === false) {
-    return 'Add this token to the account before funding it';
+    return 'Add this token to the account first: Manage, Add Token';
   }
   if (moveNeedsReserveRecipient(context.from, context.to) && !reserveRecipient) return 'Select recipient entity';
   if (moveNeedsExternalRecipient(context.from, context.to) && !externalRecipient) return 'Enter recipient EOA';

@@ -100,7 +100,7 @@ function CorporatePassportCard({ passport, canDiscuss }: { passport: CorporatePa
 				<p className="note">A resolution records the board’s decision. Registry rules stay in effect. A <a href="https://delcode.delaware.gov/title8/c001/sc08/index.html#242" target="_blank" rel="noreferrer">Delaware amendment</a> needs a separate legal process.</p>
 			</>}
 			<div className="kv">
-				<span className="k">Historical grace slots</span>
+				<span className="k">Earlier boards, valid in disputes</span>
 				<span className="v mono" style={{ fontWeight: 400 }}>
 					1: {graceSlotLabel(passport.previousBoardHash, passport.previousBoardValidUntil, passport.currentUnix)} · 2: {graceSlotLabel(passport.previousBoardHash2, passport.previousBoardValidUntil2, passport.currentUnix)}
 				</span>
@@ -269,7 +269,7 @@ export function Ownership() {
 						<p className="note" style={{ marginTop: 10 }}>
 							{numbered
 								? 'A registered entity has a number in the Jurisdiction; its CONTROL shares decide the board and its DIVIDEND shares carry the economics.'
-								: 'A lazy entity is identified by the hash of its board. Register it on the EntityRegistry to issue shares or change owners.'}
+								: 'This is a personal wallet: its board is fixed. To issue shares or change owners, create an organization above.'}
 						</p>
 					</div>
 
@@ -300,7 +300,7 @@ export function Ownership() {
 							<div className="kv">
 								<span className="k">Release</span>
 								<span className="v" style={{ fontWeight: 400 }}>
-									{release.pendingNonce !== null ? `pending · nonce ${release.pendingNonce.toString()}` : `confirmed nonce ${release.confirmedNonce.toString()}`}
+									{release.pendingNonce !== null ? 'waiting for the chain' : release.confirmedNonce > 0n ? 'done' : 'not released yet'}
 								</span>
 							</div>
 							<button

@@ -9,11 +9,14 @@
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 import type { Browser, BrowserContext, Page, test as playwrightTest, TestInfo, TestStepInfo } from '@playwright/test';
-import type { FlowStep, FlowTest, MachineLine } from '../../../core/qa/flow/evidence';
+import type { FlowTest } from '../../../core/qa/flow/evidence';
 import { redactQaSecretText } from '../../../core/qa/redact';
 import type { StorageHead } from '../../../core/node/storage/types';
 import type { RuntimeAdapterFrameSummary } from '../../../core/node/api/runtime-adapter/resolve';
 import type { RuntimeAdapterActivityPage, RuntimeAdapterReadQuery } from '../../../core/node/api/runtime-adapter/types';
+
+type FlowStep = FlowTest['steps'][number];
+type MachineLine = FlowStep['machines'][number];
 
 const ROOT = process.env['XLN_FLOW_DIR'];
 const REPO = process.env['XLN_FLOW_REPO'] ?? '';

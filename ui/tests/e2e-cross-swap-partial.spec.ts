@@ -224,7 +224,7 @@ test(
       await page.getByRole('button', { name: 'Connect another account', exact: true }).click();
       const sheet = page.getByRole('dialog', { name: 'Open account', exact: true });
       await sheet.getByPlaceholder('or paste an entity id, 0x…').fill(sourceHubId);
-      await sheet.getByRole('button', { name: 'Propose account', exact: true }).click();
+      await sheet.getByRole('button', { name: 'Open account', exact: true }).click();
       await expect(page.getByTestId('account-row')).toHaveCount(2, { timeout: 20_000 });
     }
     await faucetWeth(page, sourceHubId, formatUnits(take.effectiveGive + FAUCET_SPARE, 18), !opened);

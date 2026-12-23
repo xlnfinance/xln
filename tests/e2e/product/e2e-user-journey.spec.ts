@@ -130,7 +130,7 @@ test.describe('E2E User Journey', () => {
         await expect(scope).toBeDisabled();
         await expect.poll(() => sheet.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
         await info.attach('credit-scope-' + viewport.width, { body: await sheet.screenshot(), contentType: 'image/png' });
-        await sheet.getByRole('button', { name: 'Propose account', exact: true }).click();
+        await sheet.getByRole('button', { name: 'Open account', exact: true }).click();
         await expect(page.getByTestId('account-row')).toHaveCount(index + 2);
       }
       await flowStep('Check the three Accounts.');

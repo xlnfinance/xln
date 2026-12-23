@@ -7,7 +7,31 @@ import { useApp } from '../../runtime/store';
 import { formatAmount, formatMoney, formatUsd } from '../../runtime/format';
 import { getTokenMeta } from '../../runtime/token-meta';
 import { isUsdStable, usdOf } from '../../runtime/financial/prices';
+import { nativeGasAsset } from '../../runtime/financial/move';
+import { getAssetValueUsd } from '@xln/frontend/lib/components/Entity/assets/entity-asset-values';
 import type { AccountView, TokenTotals, WalletView } from '../../runtime/views';
+
+/** Native gas is part of the total balance, so the list must show it too. */
+export function GasRow() {
+  const external = useApp(s => s.externalWallet);
+  const shown = useApp(s => s.places.onchain);
+  if (!shown || !external?.native) return null;
+  const gas = nativeGasAsset(external.chainId);
+  return (
+    <div className="row" data-testid="home-gas">
+      <div className="rt">
+        <span className="tx">
+          <span className="t">{gas.symbol}</span>
+          <span className="s">For gas, in your Jurisdiction wallet</span>
+        </span>
+        <span className="r">
+          <span className="v num">{formatAmount(external.native, gas.decimals, 4)}</span>
+          <span className="u num">≈ {formatUsd(getAssetValueUsd(external.native, gas))}</span>
+        </span>
+      </div>
+    </div>
+  );
+}
 
 export function TokenRow({
   total,
@@ -28,7 +52,8 @@ export function TokenRow({
 }) {
   const places = useApp(s => s.places);
   const meta = getTokenMeta(total.tokenId);
-  const money = (value: bigint): string =>
+  // Fresh shares arrive before their name and decimals are read: a guessed scale would show a wrong amount.
+  const money = (value: bigint): string => meta.verified !== true ? '…' :
     isUsdStable(total.tokenId) && value % 10n ** BigInt(Math.max(0, meta.decimals - 2)) === 0n
       ? formatMoney(value, meta.decimals)
       : formatAmount(value, meta.decimals, meta.decimals);
@@ -57,9 +82,9 @@ export function TokenRow({
       >
         <TokenIcon tokenId={total.tokenId} />
         <span className="tx">
-          <span className="t">{meta.symbol}</span>
+          <span className="t">{meta.verified === true ? meta.symbol : 'New asset'}</span>
           <span className="s">
-            {meta.name}
+            {meta.verified === true ? meta.name : 'Reading its name from the chain…'}
             {places.accounts && owed > 0n ? (
               <>
                 {' · '}

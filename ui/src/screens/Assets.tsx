@@ -139,6 +139,11 @@ export function Assets() {
                     <span className="k">Gas</span>
                     <span className="v num">
                       {external.native === null ? '—' : `${formatMoney(external.native, gasAsset.decimals, 4)} ${gasAsset.symbol}`}
+                      {external.native === 0n && offersTestMoney(chainId) ? (
+                        <button type="button" className="btn sm" style={{ marginLeft: 8 }} disabled={busy !== null || !wallet.jurisdiction} onClick={() => void faucet('gas')}>
+                          Get test {gasAsset.symbol}
+                        </button>
+                      ) : null}
                     </span>
                   </div>
                   {external.rows.map((row, index) => (

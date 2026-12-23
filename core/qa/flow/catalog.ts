@@ -361,12 +361,15 @@ export const FLOW_GROUPS: readonly FlowGroup[] = [
       react: ['ui/tests/e2e-tutorial-company.spec.ts::two independent BrainVaults form a registered 2-of-2 board and sign together'],
     }),
     flow('shares-trade', 'Trade company shares', [
-      'The board releases shares from the treasury on the chain, and they land in the reserve of the company.',
-      'The company sends shares to their first owner, who locks them in a hub Account with a chain transaction.',
-      'On a hub that lists the pair, the owner signs an order to sell for USDT, and a buyer signs one at that price.',
-      'The hub matches them, and each side settles in its own Account without the chain.',
-      'To vote with control shares, the buyer moves them into their own reserve, because shares in an Account do not count.',
-    ]),
+      'You register a company and release its shares, and they land in the reserve of the company.',
+      'The company opens an Account with a hub and adds its control share there, without a chain transaction.',
+      'A chain transaction locks half a million shares in that Account, and the wallet waits for the block.',
+      'The company offers them for USDC, and the hub puts the signed order into the book.',
+      'Another person gets 100 USDC, finds the offer and signs an order at that price.',
+      'The hub matches the two orders without the chain: the buyer sees the shares, and the company sees 50 USDC.',
+    ], {
+      react: ['ui/tests/e2e-company-shares.spec.ts'],
+    }),
     flow('board-replace', 'Replace the board', [
       'The board proposes its successor, or owners of more than half of the control shares in circulation do it without the board.',
       'The wallet stores the hash of the new board on the chain and sends the signed proposal, and the contract checks the right to propose.',

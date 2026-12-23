@@ -9,9 +9,9 @@ import {
 import { FLOWS, WALLETS, type Wallet } from './catalog';
 
 /** One readable line about a machine, with the raw facts behind it. */
-export type MachineLine = { machine: 'Runtime' | 'Entity' | 'Account' | 'Chain'; text: string; details: string[] };
+type MachineLine = { machine: 'Runtime' | 'Entity' | 'Account' | 'Chain'; text: string; details: string[] };
 
-export type FlowStep = {
+type FlowStep = {
   title: string;
   /** Offset from the start of the test. */
   startMs: number;

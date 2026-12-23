@@ -59,7 +59,7 @@ export async function connectBookAccounts(page: Page): Promise<Array<{ name: str
     const sheet = page.getByRole('dialog', { name: 'Open account', exact: true });
     await sheet.getByPlaceholder('or paste an entity id, 0x…').fill(hub.id);
     await sheet.getByPlaceholder('0.00').fill('50');
-    await sheet.getByRole('button', { name: 'Propose account', exact: true }).click();
+    await sheet.getByRole('button', { name: 'Open account', exact: true }).click();
     await expect(page.getByTestId('account-row')).toHaveCount(index + 2);
   }
   for (const hub of hubs) {

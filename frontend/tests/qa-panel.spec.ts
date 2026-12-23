@@ -4,7 +4,9 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { expect, test, type Browser, type Page } from '@playwright/test';
-import type { FlowRun, FlowStep } from '../../core/qa/flow/evidence';
+import type { FlowRun } from '../../core/qa/flow/evidence';
+
+type FlowStep = FlowRun['tests'][number]['steps'][number];
 
 const noOverflow = async (page: Page, width: number) =>
   expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
@@ -18,13 +20,13 @@ test('a published page shows every user flow and its gaps but cannot start a tes
   await page.goto('/qa');
   const panel = page.getByTestId('qa-panel');
   await expect(panel.locator('[data-group]')).toHaveCount(10);
-  await expect(panel.locator('[data-flow="shares-trade"] [data-wallet="react"]')).toContainText('No test yet');
+  await expect(panel.locator('[data-flow="board-replace"] [data-wallet="react"]')).toContainText('No test yet');
   await expect(panel.locator('[data-flow="board-replace"] [data-wallet="svelte"]')).toContainText('No test yet');
   await expect(panel.locator('[data-flow="pay"] [data-wallet="react"]')).toHaveAttribute('data-status', 'never');
   await expect(panel.getByRole('alert')).toHaveCount(0);
-  await panel.locator('[data-flow="shares-trade"] > a').first().click();
+  await panel.locator('[data-flow="board-replace"] > a').first().click();
   await expect(page.getByTestId('qa-flow')).toContainText('No browser test covers this flow');
-  await expect(page.getByTestId('qa-story').getByRole('listitem').first()).toContainText('The board releases shares from the treasury');
+  await expect(page.getByTestId('qa-story').getByRole('listitem').first()).toContainText('The board proposes its successor');
   await expect(panel.getByRole('button')).toHaveCount(0);
   await panel.getByRole('link', { name: 'Load tests' }).click();
   await expect(page.getByTestId('qa-recordings')).toBeVisible();
@@ -173,7 +175,7 @@ test('a person reads a failure, walks through its steps, and runs a flow to its 
       await row('pay').getByRole('link').first().click();
       await detail.getByRole('link', { name: 'Svelte' }).click();
       await expect(page.getByTestId('qa-status')).toHaveText('Never run');
-      await row('shares-trade').getByRole('link').first().click();
+      await row('board-replace').getByRole('link').first().click();
       await expect(detail).toContainText('No browser test covers this flow');
       await expect(detail.getByRole('button')).toHaveCount(0);
 

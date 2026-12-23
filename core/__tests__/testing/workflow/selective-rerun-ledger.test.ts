@@ -37,7 +37,7 @@ describe('selective rerun ledger', () => {
       const fail = (env: Record<string, string>) => {
         const { XLN_FLOW_RERUN_LEDGER: _own, ...inherited } = process.env;
         const child = spawnSync(process.execPath, ['--no-env-file', '-e',
-          `import { recordSelectiveRerunFailure } from ${JSON.stringify(module)}; recordSelectiveRerunFailure(${JSON.stringify(entry)});`,
+          `import { recordSelectiveRerunFailure } from ${safeStringify(module)}; recordSelectiveRerunFailure(${safeStringify(entry)});`,
         ], { cwd, env: { ...inherited, ...env }, encoding: 'utf8' });
         expect(child.stderr).toBe('');
         expect(child.status).toBe(0);

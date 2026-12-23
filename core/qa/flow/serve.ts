@@ -6,6 +6,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { existsSync, readFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { requireArray, requireBoolean, requireBoundaryRecord } from '../../protocol/boundary-validation';
+import { safeStringify } from '../../protocol/serialization';
 import { readHltProbeHistory } from '../hlt/probe-record';
 import { FLOWS, WALLETS } from './catalog';
 import { FlowControl, flowEvidenceRoot, type FlowOrder } from './control';
@@ -53,7 +54,7 @@ export const createQaServer = (repo: string, port: number, root = flowEvidenceRo
       if (req.method === 'GET' && path === '/__qa/probes') {
         let skipped = 0;
         const records = readHltProbeHistory(repo, () => { skipped++; });
-        return answer(200, JSON.stringify(records), { 'X-QA-Skipped': String(skipped) });
+        return answer(200, safeStringify(records), { 'X-QA-Skipped': String(skipped) });
       }
       if (req.method === 'POST' && path === '/__qa/run') {
         const body = requireBoundaryRecord(await readBody(req), code);
@@ -66,7 +67,7 @@ export const createQaServer = (repo: string, port: number, root = flowEvidenceRo
       }
       return answer(404, '"NOT_FOUND"');
     } catch (error) {
-      return answer(400, JSON.stringify(error instanceof Error ? error.message : String(error)));
+      return answer(400, safeStringify(error instanceof Error ? error.message : String(error)));
     }
   };
 };
