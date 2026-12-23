@@ -42,8 +42,6 @@ import {
   type QaTestCategory,
 } from './report-types';
 
-export * from './report-types';
-
 const QA_BROWSER_ISSUE_TYPES = new Set<QaBrowserIssueType>(['console', 'pageerror', 'requestfailed', 'http']);
 const QA_BROWSER_ISSUE_SEVERITIES = new Set<QaBrowserIssueSeverity>(['error', 'warning']);
 

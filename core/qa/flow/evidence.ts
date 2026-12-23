@@ -34,7 +34,7 @@ export type FlowTest = {
   videos: { file: string; startMs: number }[];
 };
 
-export type FlowStatus = 'waiting' | 'running' | 'passed' | 'failed';
+type FlowStatus = 'waiting' | 'running' | 'passed' | 'failed';
 
 export type FlowSummary = {
   id: string;
@@ -63,10 +63,15 @@ const oneOf = <T extends string>(value: unknown, allowed: readonly T[]): T => {
   if (found === undefined) throw new Error(code);
   return found;
 };
+const RUN_ID = '[a-z0-9]+(?:-[a-z0-9]+)*';
+const PICTURE_OR_VIDEO = '[a-z0-9]+(?:[-/][a-z0-9]+)*\\.(?:jpg|webm)';
+/** Everything a reader may ask for, relative to the evidence root. */
+export const EVIDENCE_PATH = new RegExp(`^(?:index\\.json|runs/${RUN_ID}/(?:run\\.json|${PICTURE_OR_VIDEO}))$`);
+
 /** Files are named by the recorder; anything else could point outside the run directory. */
 const file = (value: unknown): string => {
   const name = requireString(value, code);
-  if (!/^[a-z0-9]+(?:[-/][a-z0-9]+)*\.(?:jpg|webm)$/.test(name)) throw new Error(code);
+  if (!new RegExp(`^${PICTURE_OR_VIDEO}$`).test(name)) throw new Error(code);
   return name;
 };
 const list = <T>(value: unknown, decode: (entry: unknown) => T): T[] => requireArray(value, code).map(decode);
@@ -113,7 +118,7 @@ export const decodeFlowTest = (value: unknown): FlowTest => {
 const decodeSummary = (value: unknown): FlowSummary => {
   const row = requireBoundaryRecord(value, code);
   const id = requireString(row['id'], code);
-  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)) throw new Error(code);
+  if (!new RegExp(`^${RUN_ID}$`).test(id)) throw new Error(code);
   return {
     id,
     flow: requireString(row['flow'], code),

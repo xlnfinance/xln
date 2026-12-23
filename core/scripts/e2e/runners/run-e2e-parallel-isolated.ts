@@ -43,7 +43,7 @@ import {
   inspectQaTestCategory,
   qaTestCategoryFromTags,
 } from '../../../qa/test-categories';
-import type { QaFailureCapsule, QaScenarioMetadata, QaTestCategory } from '../../../qa/types';
+import type { QaFailureCapsule, QaScenarioMetadata, QaTestCategory } from '../../../qa/report-types';
 import { assertMinDiskFree } from '../../../support/storage-monitor';
 import { compareStableText } from '../../../protocol/serialization';
 import { sanitizeChildProcessEnv } from '../../../node/api/server/child-process-env';
@@ -2031,9 +2031,9 @@ const runShard = async (
         env: {
           ...process.env,
           // Keep isolated CI-style runs headless even if the parent shell has
-          // debugging/browser-opening variables set.
+          // debugging/browser-opening variables set. Only the QA page asks to watch.
           CI: process.env['CI'] || '1',
-          HEADED: 'false',
+          HEADED: process.env['XLN_FLOW_WATCH'] === '1' ? 'true' : 'false',
           PWDEBUG: '0',
           PLAYWRIGHT_HTML_OPEN: 'never',
           PW_BASE_URL: webUrl,

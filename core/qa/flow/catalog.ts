@@ -11,7 +11,7 @@ export type Flow = Readonly<{
   react: readonly string[];
   svelte: readonly string[];
 }>;
-export type FlowGroup = Readonly<{ id: string; name: string; flows: readonly Flow[] }>;
+type FlowGroup = Readonly<{ id: string; name: string; flows: readonly Flow[] }>;
 
 const flow = (id: string, name: string, tests: Partial<Record<Wallet, readonly string[]>> = {}): Flow =>
   ({ id, name, react: tests.react ?? [], svelte: tests.svelte ?? [] });
@@ -47,7 +47,7 @@ export const FLOW_GROUPS: readonly FlowGroup[] = [
       svelte: ['ui/tests/e2e-wallet-skins.spec.ts'],
     }),
   ] },
-  { id: 'pay', name: 'Receive and pay', flows: [
+  { id: 'payments', name: 'Receive and pay', flows: [
     flow('faucet', 'Get test money', {
       react: ['ui/tests/e2e-home-faucet.spec.ts', 'ui/tests/e2e-repeat-faucet.spec.ts'],
     }),
@@ -72,7 +72,7 @@ export const FLOW_GROUPS: readonly FlowGroup[] = [
       svelte: ['tests/e2e/payments/e2e-move.spec.ts::Svelte account to remote reserve credits the selected React wallet'],
     }),
   ] },
-  { id: 'swap', name: 'Swap', flows: [
+  { id: 'swaps', name: 'Swap', flows: [
     flow('swap', 'Swap two assets on one network', {
       react: ['ui/tests/e2e-swap.spec.ts'], svelte: ['ui/tests/e2e-svelte-swap-notification.spec.ts'],
     }),
@@ -82,7 +82,7 @@ export const FLOW_GROUPS: readonly FlowGroup[] = [
       react: ['tests/e2e/swap/e2e-swap-isolated.spec.ts', 'tests/e2e/swap/e2e-three-hub-swap.spec.ts'],
     }),
   ] },
-  { id: 'cross-swap', name: 'Cross-swap', flows: [
+  { id: 'cross-swaps', name: 'Cross-swap', flows: [
     flow('cross-swap', 'Swap between two networks', {
       react: ['ui/tests/e2e-cross-swap.spec.ts', 'tests/e2e-cross-j-swap.spec.ts'],
       svelte: ['ui/tests/e2e-svelte-cross-tutorial.spec.ts'],
@@ -113,7 +113,7 @@ export const FLOW_GROUPS: readonly FlowGroup[] = [
       react: ['tests/e2e/payments/e2e-rebalance-bar.spec.ts'],
     }),
   ] },
-  { id: 'dispute', name: 'Dispute and exit', flows: [
+  { id: 'disputes', name: 'Dispute and exit', flows: [
     flow('dispute', 'Dispute an Account and take the money out', {
       react: ['ui/tests/e2e-dispute-finality.spec.ts', 'tests/e2e-dispute.spec.ts'],
       svelte: ['ui/tests/e2e-svelte-dispute-finality.spec.ts'],
@@ -133,7 +133,7 @@ export const FLOW_GROUPS: readonly FlowGroup[] = [
       react: ['ui/tests/e2e-hub-outage-exit.spec.ts'],
     }),
   ] },
-  { id: 'company', name: 'Company', flows: [
+  { id: 'companies', name: 'Company', flows: [
     flow('company', 'Create a company and issue its shares', {
       react: ['ui/tests/e2e-tutorial-company.spec.ts::company lesson registers a real Entity, releases both share classes, then another wallet can open'],
     }),
@@ -187,7 +187,8 @@ export const catalogProblems = (
   const problems: string[] = [];
   const listed = new Set<string>(Object.keys(OTHER_SPECS));
   for (const spec of listed) if (!files.has(spec)) problems.push(`FLOW_SPEC_MISSING:${spec}`);
-  const seen = new Set<string>();
+  // A flow and a group are both named on the command line.
+  const seen = new Set<string>(FLOW_GROUPS.map(group => group.id));
   for (const item of FLOWS) {
     if (seen.has(item.id)) problems.push(`FLOW_ID_REPEATED:${item.id}`);
     seen.add(item.id);

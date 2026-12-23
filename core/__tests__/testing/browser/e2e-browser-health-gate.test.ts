@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { summarizeQaBrowserIssues, type QaBrowserIssue } from '../../../qa/report';
+import { summarizeQaBrowserIssues } from '../../../qa/report';
+import type { QaBrowserIssue } from '../../../qa/report-types';
 import { assertE2EBrowserHealthGate } from '../../../scripts/e2e/runners/run-e2e-parallel-isolated';
 
 const browserHealth = (overrides: Partial<{
