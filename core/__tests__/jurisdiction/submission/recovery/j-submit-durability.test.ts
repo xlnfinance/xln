@@ -18,6 +18,9 @@ import { J_SUBMIT_RESULT_FINGERPRINT_LIMIT } from '../../../../runtime/j-submit/
 import { collectDueJSubmitRuntimeTxs } from '../../../../runtime/j-submit/j-submit-scheduler';
 import { submitRuntimeJOutbox } from '../../../../runtime/j-submit/j-submit';
 import { ENTITY_J_SUBMIT_RETRY_MS } from '../../../../entity/consensus/leader';
+import { canonicalJurisdictionEventsHash, getJEventJurisdictionRef } from '../../../../jurisdiction/machine/event-observation';
+import { EMPTY_J_HISTORY_ROOT, foldJHistoryRoot } from '../../../../jurisdiction/machine/history-consensus';
+import { recordValidatorJHistory } from '../../../../jurisdiction/machine/local-history';
 import { createEmptyBatch } from '../../../../jurisdiction/machine/batch';
 import { computeCanonicalEntityHash } from '../../../../node/storage/canonical-hash';
 import { buildCanonicalEntityReplicaSnapshot } from '../../../../node/storage/wal/snapshot';
@@ -204,11 +207,31 @@ describe('durable validator-local J submit state', () => {
     state.config = { ...state.config, threshold: 2n, validators: [signerId, `0x${'42'.repeat(20)}`],
       shares: { [signerId]: 1n, [`0x${'42'.repeat(20)}`]: 1n } };
     // While the wallet was closed the chain changed the reserve that this batch spends.
-    const observe = (...heights: number[]) => {
-      replica.jHistory = { scannedThroughHeight: 20, eventBlocks: new Map(heights.map(height => [height, {}])) } as never;
+    const jurisdictionRef = getJEventJurisdictionRef(state.config.jurisdiction);
+    const hash = (height: number) => `0x${height.toString(16).padStart(64, '0')}`;
+    const reserveBlock = (jHeight: number) => {
+      const events = [{
+        blockNumber: jHeight, blockHash: hash(jHeight), transactionHash: hash(100 + jHeight), logIndex: 0,
+        type: 'ReserveUpdated' as const, data: { entity: entityId, tokenId: 1, newBalance: String(jHeight) },
+      }];
+      return { jurisdictionRef, jHeight, jBlockHash: hash(jHeight), eventsHash: canonicalJurisdictionEventsHash(events), events };
     };
-    state.lastFinalizedJHeight = 10;
-    observe(12);
+    const observe = (base: number, eventHeight: number) => {
+      state.lastFinalizedJHeight = base;
+      state.jHistoryFinality = {
+        jurisdictionRef, baseHeight: 0, finalizedThroughHeight: base, tipBlockHash: hash(base),
+        eventHistoryRoot: foldJHistoryRoot(EMPTY_J_HISTORY_ROOT, base === 10 ? [] : [reserveBlock(12)]),
+        proposerSignerId: signerId, proposerSignature: '0xgenesis', entityHeight: state.height,
+      };
+      replica.jHistory = recordValidatorJHistory(undefined, {
+        jurisdictionRef, scannedThroughHeight: 20, tipBlockHash: hash(20),
+        headers: Array.from({ length: 20 - base }, (_, i) => ({
+          jHeight: base + i + 1, jBlockHash: hash(base + i + 1),
+        })),
+        blocks: [reserveBlock(eventHeight)],
+      }, state);
+    };
+    observe(10, 12);
     let submitted: string[] = [];
     installSubmitAdapter(env, {
       pollNow: async () => {},
@@ -219,7 +242,9 @@ describe('durable validator-local J submit state', () => {
       outputPlan: { localOutputs: [], remoteOutputs: [] } as never, routing: { ensureRuntimeInfrastructure, getP2P: () => null } as never,
     }, { mark: () => {}, metrics: {} } as never, { reconcileRuntimeInfraEffects: async () => {}, enqueueRuntimeInputs: () => {} });
 
-    expect(replicaDrainStatus(`${entityId}:${signerId}`, replica, env).pendingDueFinality).toBe(false);
+    expect(replicaDrainStatus(`${entityId}:${signerId}`, replica, env)).toMatchObject({
+      entityFinalizedThrough: 10, localScannedThrough: 20, pendingDueFinality: false,
+    });
     setRuntimeDeliveryReady(env, false);
     await commitFrame(jOutbox);
     setRuntimeDeliveryReady(env, true);
@@ -236,8 +261,7 @@ describe('durable validator-local J submit state', () => {
 
     // The joint frame finalizes that history. A later stranger's deposit does not close the fence again.
     submitted = [];
-    state.lastFinalizedJHeight = 12;
-    observe(15);
+    observe(12, 15);
     expect(hasReadyCommittedJOutbox(env)).toBe(true);
     await commitFrame(jOutbox);
     expect(submitted).toEqual(['batch']);
