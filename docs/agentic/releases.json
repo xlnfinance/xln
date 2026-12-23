@@ -1,0 +1,141 @@
+{
+  "releases": [
+    {
+      "title": "A company can replace its board",
+      "date": "2026-12-24",
+      "changes": [
+        {
+          "text": "A new board takes over as soon as the chain confirms it. Before, the company could stop signing for good.",
+          "commit": null
+        },
+        {
+          "text": "A member who was away, lost a device or just joined gets the company’s books from the other members.",
+          "commit": null
+        }
+      ],
+      "votes": [
+        {
+          "question": "How does a company get a new board?",
+          "outcome": "All five chose the board that the chain itself announces, and all five wanted absent members to catch up in the same release.",
+          "record": "docs/agentic/votes/2026-12-24-board.md",
+          "seats": [
+            {
+              "model": "Claude Opus 5.6",
+              "quote": "The board bytes arrive with the event that makes them binding, so every seat and both engines derive the same switch without anyone's local memory."
+            },
+            {
+              "model": "Claude Opus 5.5",
+              "quote": "The chain is the only authority every seat already observes."
+            },
+            {
+              "model": "GLM 5.4",
+              "quote": "A makes the proposer's device a single point of failure (lost → the company never signs again); with a hash, seats vote blind."
+            },
+            {
+              "model": "Grok 4.7",
+              "quote": "A wallet-local board plus `boardHandover` is why replacement already bricks the company"
+            },
+            {
+              "model": "Kimi K3.1 Pro",
+              "quote": "If every book-holder refuses, E cannot recover private books."
+            }
+          ]
+        }
+      ],
+      "problems": [
+        {
+          "text": "The wallets offered a new board, but nothing completed the change. Found by reading the whole path before the release.",
+          "link": "https://github.com/xlnfinance/xln/blob/main/docs/agentic/votes/2026-12-24-board.md"
+        }
+      ]
+    },
+    {
+      "title": "Swaps between networks survive a lost connection",
+      "date": "2026-12-24",
+      "changes": [
+        {
+          "text": "A swap between two networks closes even when the wallet repeats a message after a reconnect.",
+          "commit": null
+        },
+        {
+          "text": "A hub comes back after a restart even when a stranger’s refused messages stood between those of its users.",
+          "commit": null
+        },
+        {
+          "text": "One control panel lists every user path, explains its steps, runs its test and shows which paths have no test yet.",
+          "commit": null
+        },
+        {
+          "text": "Repeated tests are merged, so the ones that remain are easier to read.",
+          "commit": null
+        },
+        {
+          "text": "This page shows decisions and disagreements instead of internal notes.",
+          "commit": null
+        }
+      ],
+      "votes": [
+        {
+          "question": "What should the next two releases contain?",
+          "outcome": "All five put the two swap failures first. They disagreed about a halted chain, and that item was left out.",
+          "record": "docs/agentic/votes/2026-12-24-choose.md",
+          "seats": [
+            {
+              "model": "Claude Opus 5.6",
+              "quote": "This is a proved failure under ordinary conditions: reconnect, restart, simultaneous commands."
+            },
+            {
+              "model": "Claude Opus 5.5",
+              "quote": "This breaks xln's core promise that a user can always dispute."
+            },
+            {
+              "model": "GLM 5.4",
+              "quote": "six of the thirteen candidates are \"read\", so a release can chase a phantom while a real pain stays unlisted."
+            },
+            {
+              "model": "Grok 4.7",
+              "quote": "This list can pick unread items and skip what the live network actually does."
+            },
+            {
+              "model": "Kimi K3.1 Pro",
+              "quote": "Proven unresolved pair closure blocks reliable swaps."
+            }
+          ]
+        },
+        {
+          "question": "What should this page show?",
+          "outcome": "All five asked for changes to the first plan. The page now links every claim and shows what went wrong.",
+          "record": "docs/agentic/votes/2026-12-24-agentic.md",
+          "seats": [
+            {
+              "model": "Claude Opus 5.6",
+              "quote": "Every release must state what went wrong or was disputed, with a link."
+            },
+            {
+              "model": "Claude Opus 5.5",
+              "quote": "Bad news gets the same space as good news."
+            },
+            {
+              "model": "GLM 5.4",
+              "quote": "No claim without a link, and no silence"
+            },
+            {
+              "model": "Grok 4.7",
+              "quote": "State as fact only what a visitor can open and check; everything else is labeled as the release lead’s record."
+            },
+            {
+              "model": "Kimi K3.1 Pro",
+              "quote": "Treat the release leader’s account as a claim, never as proof"
+            }
+          ]
+        }
+      ],
+      "problems": [
+        {
+          "text": "One of the two swap failures that the models voted for had already been fixed. The failures are now reproduced before the vote.",
+          "link": "https://github.com/xlnfinance/xln/blob/main/docs/agentic/votes/2026-12-24-choose.md"
+        }
+      ]
+    }
+  ]
+}
