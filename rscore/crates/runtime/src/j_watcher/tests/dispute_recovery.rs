@@ -14,6 +14,7 @@ impl JsonRpc for ReceiptChain {
             .borrow_mut()
             .push((method.into(), params.clone()));
         match method {
+            "eth_getLogs" => Ok(super::indexed_logs(self.receipts.values(), &params[0])),
             "eth_chainId" => Ok(json!("0x7a69")),
             "eth_blockNumber" => Ok(json!(43)),
             "eth_call" => Ok(json!(format!("0x{:064x}", 0))),
@@ -93,6 +94,15 @@ fn crash_after_entity_certificate_before_shared_cursor_reauthenticates_start() {
     let recovered =
         watcher::recover_dispute_references(&chain, &cfg, &restored, 41, Some(42)).unwrap();
     assert_eq!(recovered.scanned_through, 42);
+    assert!(
+        chain
+            .reads
+            .borrow()
+            .iter()
+            .any(|(method, params)| method == "eth_getLogs"
+                && params[0]["fromBlock"] == "0x2a"
+                && params[0]["toBlock"] == "0x2a")
+    );
     assert_eq!(
         recovered
             .dispute_references
@@ -290,6 +300,9 @@ fn intermediate_recovery_page_link_does_not_claim_finality() {
         fn call(&self, method: &str, params: Value) -> Result<Value, JWatcherError> {
             if method == "eth_chainId" {
                 return Ok(json!("0x7a69"));
+            }
+            if method == "eth_getLogs" {
+                return Ok(json!([]));
             }
             assert_eq!(method, "eth_getBlockByNumber");
             let height = super::super::receipt::safe_u64(&params[0], "height")?;

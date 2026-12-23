@@ -56,6 +56,7 @@ const J_REPLICA_OPTIONAL_FIELDS: [&str; 11] = [
     "blockReady",
     "watcherConfirmationDepth",
     "watcherReceiptCommitment",
+    "watcherLogQuorum",
     "rpcs",
     "chainId",
     "entityRegistryDeploymentBlock",
@@ -741,6 +742,18 @@ fn validate_j_replicas(value: &Value) -> Result<(), RuntimeDurableEnvelopeError>
                 || replica.get("stateRoot") != Some(&Value::Null))
         {
             return Err(RuntimeDurableEnvelopeError::JReplicaRow(index));
+        }
+        if let Some(min) = replica.get("watcherLogQuorum") {
+            let count = replica
+                .get("rpcs")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            if count > 4
+                || replica.contains_key("watcherReceiptCommitment")
+                || !min.as_u64().is_some_and(|n| (1..=count as u64).contains(&n))
+            {
+                return Err(RuntimeDurableEnvelopeError::JReplicaRow(index));
+            }
         }
         optional_boolean(replica, "blockReady")?;
         if let Some(rpcs) = replica.get("rpcs")

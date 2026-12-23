@@ -14,6 +14,7 @@ const RPC_TIMEOUT: Duration = Duration::from_secs(10);
 #[derive(Clone)]
 pub struct HttpJsonRpc {
     endpoint: String,
+    log_quorum: Option<(Vec<String>, usize)>,
     agent: ureq::Agent,
     tron_solidity_endpoint: Option<String>,
     tron_full_endpoint: Option<String>,
@@ -34,6 +35,7 @@ impl HttpJsonRpc {
         }
         Ok(Self {
             endpoint,
+            log_quorum: None,
             tron_solidity_endpoint: None,
             tron_full_endpoint: None,
             agent: ureq::Agent::config_builder()
@@ -59,6 +61,53 @@ impl HttpJsonRpc {
                 rpc.tron_solidity_endpoint = Some(solid);
             }
             Some(_) => return Err(JWatcherError::RpcResponse("RECEIPT_POLICY_INVALID".into())),
+        }
+        if let Some(min) = row.get("watcherLogQuorum") {
+            let urls = row
+                .get("rpcs")
+                .and_then(Value::as_array)
+                .ok_or_else(|| JWatcherError::RpcResponse("QUORUM_URLS".into()))?;
+            let min = min
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .filter(|n| {
+                    (1..=urls.len()).contains(n) && urls.len() <= 4 && !rpc.tron_rpc_attested()
+                })
+                .ok_or_else(|| JWatcherError::RpcResponse("QUORUM_MIN".into()))?;
+            let identity = |raw: &str| -> Result<String, JWatcherError> {
+                let mut url = url::Url::parse(raw)
+                    .ok()
+                    .filter(|url| {
+                        matches!(url.scheme(), "https" | "http")
+                            && url.fragment().is_none()
+                            && url.username().is_empty()
+                            && url.password().is_none()
+                    })
+                    .ok_or_else(|| JWatcherError::RpcResponse("QUORUM_URL".into()))?;
+                if matches!(url.host_str(), Some("127.0.0.1" | "[::1]")) {
+                    url.set_host(Some("localhost"))
+                        .map_err(|_| JWatcherError::RpcResponse("QUORUM_URL".into()))?;
+                }
+                Ok(url.to_string())
+            };
+            let mut seen = std::collections::BTreeSet::new();
+            let mut peers = Vec::new();
+            for (index, raw) in urls.iter().enumerate() {
+                let url = raw
+                    .as_str()
+                    .ok_or_else(|| JWatcherError::RpcResponse("QUORUM_URL".into()))?;
+                let key = identity(url)?;
+                if index == 0 && key != identity(endpoint)? {
+                    return Err(JWatcherError::RpcResponse("QUORUM_PRIMARY".into()));
+                }
+                if !seen.insert(key) {
+                    return Err(JWatcherError::RpcResponse("QUORUM_DUPLICATE".into()));
+                }
+                if index > 0 {
+                    peers.push(url.to_owned());
+                }
+            }
+            rpc.log_quorum = Some((peers, min));
         }
         Ok(rpc)
     }
@@ -89,6 +138,11 @@ impl HttpJsonRpc {
 }
 
 impl JsonRpc for HttpJsonRpc {
+    fn log_quorum(&self) -> Option<(&[String], usize)> {
+        self.log_quorum
+            .as_ref()
+            .map(|(urls, min)| (urls.as_slice(), *min))
+    }
     fn tron_rpc_attested(&self) -> bool {
         self.tron_solidity_endpoint.is_some()
     }

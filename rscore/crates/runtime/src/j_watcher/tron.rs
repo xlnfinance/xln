@@ -7,7 +7,7 @@ use super::types::{JWatcherConfig, JWatcherError, JsonRpc, RpcBlock, RpcLog, Rpc
 use serde_json::json;
 use std::collections::BTreeSet;
 
-fn log_key(log: &RpcLog) -> Result<String, JWatcherError> {
+pub(super) fn log_key(log: &RpcLog) -> Result<String, JWatcherError> {
     if log.removed == Some(true) {
         return Err(JWatcherError::RemovedLog);
     }

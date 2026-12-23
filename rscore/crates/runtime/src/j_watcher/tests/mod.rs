@@ -412,10 +412,33 @@ fn mine(chain: &mut FakeChain, transaction: [u8; 32], logs: &[(Vec<String>, Vec<
     chain.receipts.insert(transaction, receipt);
 }
 
+fn indexed_logs<'a>(receipts: impl Iterator<Item = &'a Value>, filter: &Value) -> Value {
+    let height = |value| receipt::safe_u64(value, "height").expect("fixture height");
+    let span = height(&filter["fromBlock"])..=height(&filter["toBlock"]);
+    let addresses = filter["address"].as_array().expect("watch addresses");
+    let logs = receipts.flat_map(|receipt| receipt["logs"].as_array().expect("receipt logs"));
+    json!(
+        logs.filter(|log| span.contains(&height(&log["blockNumber"]))
+            && addresses.contains(&log["address"])
+            && filter["topics"]
+                .as_array()
+                .is_none_or(|topics| topics.iter().enumerate().all(|(i, topic)| {
+                    topic.is_null()
+                        || topic
+                            .as_array()
+                            .is_some_and(|choices| choices.contains(&log["topics"][i]))
+                })))
+        .collect::<Vec<_>>()
+    )
+}
+
 fn rpc_result(chain: &mut FakeChain, request: &Value) -> Value {
     let method = request["method"].as_str().expect("rpc method");
     if let Some(result) = chain.rpc_overrides.get(method) {
         return result.clone();
+    }
+    if method == "eth_getLogs" && request["params"][0]["address"].is_array() {
+        return indexed_logs(chain.receipts.values(), &request["params"][0]);
     }
     if let Some(result) = reveal_chain::answer(chain, method, &request["params"]) {
         return result;

@@ -22,6 +22,9 @@ pub struct WatchedExternalWallet {
 }
 
 pub trait JsonRpc {
+    fn log_quorum(&self) -> Option<(&[String], usize)> {
+        None
+    }
     /// Native receipt trust is selected from the committed JReplica policy.
     fn tron_rpc_attested(&self) -> bool {
         false

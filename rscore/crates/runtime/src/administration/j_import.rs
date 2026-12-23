@@ -29,6 +29,7 @@ pub struct JurisdictionImportRequest {
     pub chain_id: u64,
     pub ticker: String,
     pub rpcs: Vec<String>,
+    pub watcher_log_quorum: Option<u64>,
     pub entity_registry_deployment_block: u64,
     pub block_time_ms: Option<u64>,
     pub start_at_current_block: Option<bool>,
@@ -55,6 +56,7 @@ pub struct JurisdictionImportResult {
     pub chain_id: u64,
     pub ticker: String,
     pub rpcs: Vec<String>,
+    pub watcher_log_quorum: Option<u64>,
     pub block_time_ms: Option<u64>,
     pub block_number: BigUint,
     pub watcher_confirmation_depth: u64,
@@ -212,10 +214,10 @@ pub(crate) fn decode_import_request(
         return Err(err("CHAIN_ID_ZERO"));
     }
     let raw_rpcs = row["rpcs"].as_array().ok_or_else(|| err("RPCS_ARRAY"))?;
-    if raw_rpcs.len() != 1 {
+    if !(1..=4).contains(&raw_rpcs.len()) {
         return Err(err(format!("RPC_COUNT_UNSUPPORTED:{}", raw_rpcs.len())));
     }
-    let mut rpcs = Vec::with_capacity(1);
+    let mut rpcs = Vec::with_capacity(raw_rpcs.len());
     for raw in raw_rpcs {
         let source = raw.as_str().ok_or_else(|| err("RPC_STRING"))?;
         let parsed = Url::parse(source).map_err(|_| err("RPC_URL"))?;
@@ -223,7 +225,12 @@ pub(crate) fn decode_import_request(
             return Err(err("RPC_PROTOCOL"));
         }
         let canonical = parsed.to_string();
-        if canonical != source {
+        if canonical != source
+            || rpcs.contains(&canonical)
+            || parsed.fragment().is_some()
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
+        {
             return Err(err("RPC_NON_CANONICAL"));
         }
         rpcs.push(canonical);
@@ -247,10 +254,20 @@ pub(crate) fn decode_import_request(
                 .ok_or_else(|| err("START_AT_CURRENT_BLOCK_BOOL"))
         })
         .transpose()?;
-    let rpc_policy_single = match row.get("rpcPolicy") {
-        None => false,
-        Some(Value::String(value)) if value == "single" => true,
-        Some(_) => return Err(err("RPC_POLICY_UNSUPPORTED")),
+    let (rpc_policy_single, watcher_log_quorum) = match row.get("rpcPolicy") {
+        None if rpcs.len() == 1 => (false, None),
+        Some(Value::String(value)) if value == "single" && rpcs.len() == 1 => (true, None),
+        Some(Value::Object(policy))
+            if policy.len() == 2 && policy.get("mode") == Some(&json!("quorum")) =>
+        {
+            let min = policy
+                .get("min")
+                .and_then(Value::as_u64)
+                .filter(|n| (1..=rpcs.len() as u64).contains(n))
+                .ok_or_else(|| err("RPC_QUORUM"))?;
+            (false, Some(min))
+        }
+        _ => return Err(err("RPC_POLICY_UNSUPPORTED")),
     };
     Ok(JurisdictionImportRequest {
         name,
@@ -261,6 +278,7 @@ pub(crate) fn decode_import_request(
         block_time_ms,
         start_at_current_block,
         rpc_policy_single,
+        watcher_log_quorum,
         contracts: decode_contracts(&row["contracts"], "CONTRACTS")?,
     })
 }
@@ -288,6 +306,9 @@ pub(crate) fn encode_import_request(value: &JurisdictionImportRequest) -> Value 
     }
     if let Some(flag) = value.start_at_current_block {
         row.insert("startAtCurrentBlock".into(), Value::Bool(flag));
+    }
+    if let Some(min) = value.watcher_log_quorum {
+        row.insert("rpcPolicy".into(), json!({"mode": "quorum", "min": min}));
     }
     if value.rpc_policy_single {
         row.insert("rpcPolicy".into(), Value::String("single".into()));
@@ -424,7 +445,11 @@ pub(crate) fn decode_import_result(
             "entityRegistryDeploymentBlock",
             "contracts",
         ],
-        &["blockTimeMs", "watcherReceiptCommitment"],
+        &[
+            "blockTimeMs",
+            "watcherReceiptCommitment",
+            "watcherLogQuorum",
+        ],
         "RESULT",
     )?;
     if !row["stateRoot"].is_null() {
@@ -451,7 +476,15 @@ pub(crate) fn decode_import_result(
                 .ok_or_else(|| err("RESULT_RPC_STRING"))
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let watcher_log_quorum = row
+        .get("watcherLogQuorum")
+        .map(|v| safe_u64(v, "LOG_QUORUM"))
+        .transpose()?;
+    if watcher_log_quorum.is_some_and(|n| tron_rpc_attested || n == 0 || n > rpcs.len() as u64) {
+        return Err(err("RESULT_LOG_QUORUM"));
+    }
     Ok(JurisdictionImportResult {
+        watcher_log_quorum,
         tron_rpc_attested,
         import_id: digest(&text(row, "importId", "RESULT")?, "IMPORT_ID")?,
         request_hash: digest(&text(row, "requestHash", "RESULT")?, "REQUEST_HASH")?,
@@ -519,6 +552,9 @@ pub(crate) fn encode_import_result(value: &JurisdictionImportResult) -> Value {
             Value::Number(Number::from(value.watcher_confirmation_depth)),
         ),
     ]);
+    if let Some(min) = value.watcher_log_quorum {
+        row.insert("watcherLogQuorum".into(), json!(min));
+    }
     if value.tron_rpc_attested {
         row.insert(
             "watcherReceiptCommitment".into(),
@@ -685,6 +721,9 @@ pub(crate) fn apply_import_result(
         // This is the durable J replica: the TS snapshot commits a zero
         // watcher wall-clock marker, never the live frame timestamp.
         let mut replica = json!({"blockDelayMs":300,"blockNumber":encode_biguint(&result.block_number),"chainId":result.chain_id,"contracts":encode_contracts(&result.contracts),"entityRegistryDeploymentBlock":result.entity_registry_deployment_block,"lastBlockTimestamp":0,"mempool":[],"name":result.name,"position":{"x":0,"y":50,"z":0},"rpcs":result.rpcs,"stateRoot":null,"tokenRegistry":encode_token_registry(&result.token_registry),"watcherConfirmationDepth":result.watcher_confirmation_depth});
+        if let Some(min) = result.watcher_log_quorum {
+            replica["watcherLogQuorum"] = json!(min);
+        }
         if result.tron_rpc_attested {
             replica["watcherReceiptCommitment"] = json!("tron-rpc-attested");
         }
@@ -728,6 +767,7 @@ fn assert_result_matches_request(
         || result.name != request.name
         || result.chain_id != request.chain_id
         || result.ticker != request.ticker
+        || result.watcher_log_quorum != request.watcher_log_quorum
         || result.rpcs != request.rpcs
         || result.block_time_ms != request.block_time_ms
         || result.contracts != request.contracts
@@ -795,6 +835,15 @@ mod tests {
     fn request_normalizes_to_typescript_hash() {
         let request=decode_import_request(&json!({"name":"Local","chainId":31337,"ticker":"LOC","rpcs":["http://127.0.0.1:8545/"],"entityRegistryDeploymentBlock":1,"rpcPolicy":"single","contracts":{"depository":"0x1111111111111111111111111111111111111111","entityRegistry":"0x2222222222222222222222222222222222222222","account":"0x3333333333333333333333333333333333333333","clauseEvaluator":"0x4444444444444444444444444444444444444444"}})).expect("request");
         assert_eq!(encode_import_request(&request)["ticker"], "LOC");
+        let mut multi = encode_import_request(&request);
+        multi["rpcs"] = json!(["http://localhost:8545/", "http://localhost:8546/"]);
+        multi["rpcPolicy"] = json!({"mode":"quorum","min":2});
+        assert_eq!(
+            encode_import_request(&decode_import_request(&multi).unwrap()),
+            multi
+        );
+        multi["rpcPolicy"]["min"] = json!(3);
+        assert!(decode_import_request(&multi).is_err());
         assert_eq!(
             hex32(&request_hash(&request).expect("hash")),
             "0xe70be0109130ddaa3e2ed810c632bd8d98a01c031e47f9cf7fc6d080a4b75131"
