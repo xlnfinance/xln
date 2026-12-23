@@ -1,4 +1,3 @@
-import { crossJDeadlines } from '../../../extensions/cross-j/deadlines';
 import { describe, expect, test } from 'bun:test';
 
 import {
@@ -64,7 +63,6 @@ const baseRoute = (
     amount: 90n,
   },
   sourcePull: {
-    deadline: crossJDeadlines({ createdAt: 1 }).source,
     pullId: `${orderId}:source`,
     tokenId: 1,
     amount: 100n,
@@ -73,7 +71,6 @@ const baseRoute = (
     partialRoot: `0x${'22'.repeat(32)}`,
   },
   targetPull: {
-    deadline: crossJDeadlines({ createdAt: 1 }).target,
     pullId: `${orderId}:target`,
     tokenId: 1,
     amount: 90n,

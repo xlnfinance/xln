@@ -1,4 +1,3 @@
-import { toUnixMs, unixMsToUnixSFloor } from '../../../../protocol/units';
 import { accountDisputeGasCharge, disputeGasAdmissionError } from '../../../validation/dispute-gas-budget';
 import { UINT256_MAX } from '../../../../protocol/boundary/integer-ranges';
 import type { AccountState, AccountTx } from '../../../../types/account';
@@ -139,13 +138,6 @@ export const getPullLockAdmissionError = (account: AccountState, accountTx: Pull
     getPullLockDisputeGasError(account, accountTx, tokenId);
 };
 
-/** The peer chooses when its ACK arrives, so work queued in time may come up late. It is dropped, never a fault. */
-const sourceExpired = (events: string[]): ApplyAccountTxResult => accountTxRejected({
-  kind: 'cross_j_source_expired',
-  code: ACCOUNT_TX_REJECTION_CODES.crossJSourceExpired,
-  message: 'Cross-j source deadline exceeded',
-}, events);
-
 export async function handlePullLock(
   account: AccountDraftState,
   accountTx: PullLockTx,
@@ -158,8 +150,15 @@ export async function handlePullLock(
 
   const admitted = admitOpeningPull(account, accountTx);
   if ('error' in admitted) return accountTxValidationRejected(admitted.error, events);
-  const { pullId, tokenId, signedAmount: amount, deadline, fullHash, partialRoot } = admitted.pull;
-  if (isCrossJOpeningLate(route, currentTimestamp)) return sourceExpired(events);
+  const { pullId, tokenId, signedAmount: amount, fullHash, partialRoot } = admitted.pull;
+  // The peer chooses when its ACK arrives, so a lock queued in time may come up late. It is dropped, never a fault.
+  if (isCrossJOpeningLate(route, currentTimestamp)) {
+    return accountTxRejected({
+      kind: 'cross_j_opening_late',
+      code: ACCOUNT_TX_REJECTION_CODES.crossJOpeningLate,
+      message: 'Cross-j opening is too late',
+    }, events);
+  }
   const capacityError = getPullCapacityError(account, tokenId, amount);
   if (capacityError) return accountTxExposureCapacityRejected(capacityError, events);
   const gasBudgetError = getPullLockDisputeGasError(account, accountTx, tokenId);
@@ -179,14 +178,11 @@ export async function handlePullLock(
   const holdError = addHold(delta, loserIsLeft ? 'left' : 'right', absAmount);
   if (holdError) return accountTxValidationRejected(holdError, events);
 
-  // Persist the same deadline signed in the route and next Account proof.
   commitDeltaDraft(account, delta);
   account.pulls.put(pullId, {
     pullId,
     tokenId,
     amount,
-    claimedRatio: 0,
-    deadline,
     fullHash,
     partialRoot,
     crossJurisdiction: buildCrossJurisdictionPullBinding(route, leg),
@@ -202,7 +198,6 @@ export async function handleCrossPullClose(
   account: AccountDraftState,
   accountTx: CrossPullCloseTx,
   byLeft: boolean,
-  currentTimestamp: number,
 ): Promise<ApplyAccountTxResult> {
   const { pullId, binary, crossJurisdiction, executionAmount } = accountTx.data;
   const events: string[] = [];
@@ -222,11 +217,6 @@ export async function handleCrossPullClose(
   } catch (error) {
     return accountTxValidationRejected(
       `Invalid cross-j close binary: ${error instanceof Error ? error.message : String(error)}`, events);
-  }
-  // A late Source signature pays the Hub after the Target port can no longer settle; one without a fill pays nobody.
-  // Target closes pay the user and retain their cooperative late-close authority.
-  if (binding.leg === 'source' && ratio > 0 && unixMsToUnixSFloor(toUnixMs(currentTimestamp)) > pull.deadline) {
-    return sourceExpired(events);
   }
 
   const beneficiaryIsLeft = pull.amount > 0n;

@@ -61,7 +61,7 @@ describe('cross-jurisdiction hashledger swap', () => {
       tokenId: pull.tokenId,
       amount: pull.signedAmount,
       fullHash: pull.fullHash,
-      partialRoot: pull.partialRoot, deadline: pull.deadline,
+      partialRoot: pull.partialRoot,
       crossJurisdiction: buildCrossJurisdictionPullBinding(route, role),
       createdHeight: 1,
       createdTimestamp: state.timestamp,
@@ -222,7 +222,7 @@ describe('cross-jurisdiction hashledger swap', () => {
       tokenId: route.targetPull!.tokenId,
       amount: route.targetPull!.signedAmount,
       fullHash: route.targetPull!.fullHash,
-      partialRoot: route.targetPull!.partialRoot, deadline: route.targetPull!.deadline,
+      partialRoot: route.targetPull!.partialRoot,
       crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'target'),
       createdHeight: 1,
       createdTimestamp: env.state.timestamp,
@@ -249,7 +249,6 @@ describe('cross-jurisdiction hashledger swap', () => {
     sealedBatch.hashLadderRegistrations.push({
       fullHash: route.targetPull!.fullHash,
       partialRoot: route.targetPull!.partialRoot,
-      deadline: route.targetPull!.deadline,
       witness: {
         fillRatio: 0x1234,
         fullSecret: secret('a1'),

@@ -107,11 +107,11 @@ pub use consensus::{
 pub use cross_j::{
     CrossJOpeningLeg, CrossJOpeningProposalSelection, CrossJOpeningRoom,
     CrossJOpeningSelectionError, CrossJOpeningSiblingEntityView,
-    CrossJurisdictionAccountViewRequest, CrossJurisdictionApplyResult, RevealPortOrder,
+    CrossJurisdictionAccountViewRequest, CrossJurisdictionApplyResult, RevealCarry,
     apply_cross_jurisdiction_entity_txs, authorize_runtime_output, build_proposer_materializations,
-    can_propose_beside_waiting_legs, cross_j_opening_account_ids, due_reveal_ports,
-    is_reveal_worth_carrying, proposer_clear_source_pulls, proposer_materialization_key,
-    proposer_opening_legs, select_cross_j_opening_proposal,
+    can_propose_beside_waiting_legs, cross_j_opening_account_ids, open_target_swaps,
+    proposer_clear_source_pulls, proposer_materialization_key, proposer_opening_legs,
+    select_cross_j_opening_proposal,
 };
 pub use debt::{
     DebtDirection, DebtEntry, DebtEventType, DebtLedger, canonical_debt_entry,
@@ -191,7 +191,7 @@ pub use scheduler::{
 pub use scheduler_runtime::{
     CrontabExecutionContext, MAX_SCHEDULED_WAKE_DIAGNOSTIC_JOBS, ScheduledWake, ScheduledWakeJob,
     ScheduledWakeJobKind, SchedulerCommand, SchedulerError, SchedulerExecution,
-    collect_due_scheduled_wake_jobs, execute_crontab, scheduled_wake_entity_tx, source_claims_due,
+    collect_due_scheduled_wake_jobs, execute_crontab, scheduled_wake_entity_tx,
 };
 pub use self_continuation::canonical_pending_self_continuations;
 pub use snapshot::{

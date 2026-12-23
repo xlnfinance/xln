@@ -18,7 +18,6 @@ import {
 } from './proof-body.ts';
 import { sortTransformerEntries } from '../transform/transformer-ordering';
 import { normalizeAccountWatchSeed } from '../identity/account-watch-seed';
-import { HASHLADDER_MAX_FILL_RATIO } from '../htlc/hash-ladder.ts';
 import { assertDisputeProofBodyWithinContractLimits } from '../../jurisdiction/machine/batch/index.ts';
 import { compareStableText } from '../serialization';
 import { abiSchemaFromFragment, encodeAbi } from '../crypto/abi-encode';
@@ -223,8 +222,7 @@ const buildProofPulls = (account: Pick<AccountReplica, 'state'>, deltaIndex: Rea
       `PROOF_BODY_PULL_TOKEN_MISSING:${pullId}:${pull.tokenId}`,
     ),
     amount: pull.amount,
-    claimedRatio: Math.max(0, Math.min(HASHLADDER_MAX_FILL_RATIO, Math.floor(Number(pull.claimedRatio ?? 0)))),
-    deadline: pull.deadline,
+    isSource: pull.crossJurisdiction.leg === 'source',
     fullHash: pull.fullHash,
     partialRoot: pull.partialRoot,
   }));
@@ -631,8 +629,7 @@ function runtimeToBatchStruct(batch: RuntimeBatch): ClauseEvaluator.BatchStruct 
     pull: batch.pulls.map(p => ({
       deltaIndex: BigInt(p.deltaIndex),
       amount: encodeSignedAmount(p.amount),
-      claimedRatio: p.claimedRatio,
-      deadline: p.deadline,
+      isSource: p.isSource,
       fullHash: p.fullHash,
       partialRoot: p.partialRoot,
     })),

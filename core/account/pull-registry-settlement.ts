@@ -18,8 +18,7 @@ type FinalizedRouteProjection = Readonly<{
 
 type SignedProofBodyPull = Readonly<{
   amount: bigint;
-  claimedRatio: number;
-  deadline: number;
+  isSource: boolean;
   fullHash: string;
   partialRoot: string;
 }>;
@@ -60,17 +59,10 @@ const decodeSignedProofBodyPulls = (
       );
     }
     const decodedPulls = Array.from(decoded['pull'] ?? []) as ethers.Result[];
-    for (const [pullIndex, raw] of decodedPulls.entries()) {
-      const deadline = safeUint(raw['deadline'], Number.MAX_SAFE_INTEGER, 'CROSS_J_FINAL_DEADLINE');
-      if (deadline === 0) throw new Error('CROSS_J_FINAL_DEADLINE_ZERO');
+    for (const raw of decodedPulls) {
       pulls.push({
         amount: decodeSignedAmount(raw['amount']),
-        claimedRatio: safeUint(
-          raw['claimedRatio'],
-          MAX_FILL_RATIO,
-          `CROSS_J_FINAL_PULL_RATIO_${transformerIndex}_${pullIndex}`,
-        ),
-        deadline,
+        isSource: Boolean(raw['isSource']),
         fullHash: String(raw['fullHash']).toLowerCase(),
         partialRoot: String(raw['partialRoot']).toLowerCase(),
       });
@@ -84,11 +76,12 @@ const decodeSignedProofBodyPulls = (
 export const findExactSignedProofBodyPull = (
   proofbody: ProofBodyStruct,
   expected: CrossJurisdictionPullLeg,
+  leg: 'source' | 'target',
   canonicalClauseEvaluatorAddress: string,
 ): SignedProofBodyPull | undefined => {
   const matches = decodeSignedProofBodyPulls(proofbody, canonicalClauseEvaluatorAddress).filter(
     pull =>
-      pull.deadline === expected.deadline &&
+      pull.isSource === (leg === 'source') &&
       pull.fullHash === expected.fullHash.toLowerCase() &&
       pull.partialRoot === expected.partialRoot.toLowerCase() &&
       pull.amount === expected.signedAmount,
@@ -97,18 +90,6 @@ export const findExactSignedProofBodyPull = (
     throw haltRuntimeFailure('CROSS_J_FINAL_PULL_AMBIGUOUS', `CROSS_J_FINAL_PULL_AMBIGUOUS:${expected.pullId}`);
   }
   return matches[0];
-};
-
-const requireExactSignedPull = (
-  proofbody: ProofBodyStruct,
-  expected: CrossJurisdictionPullLeg,
-  canonicalClauseEvaluatorAddress: string,
-): SignedProofBodyPull => {
-  const pull = findExactSignedProofBodyPull(proofbody, expected, canonicalClauseEvaluatorAddress);
-  if (!pull) {
-    throw haltRuntimeFailure('CROSS_J_FINAL_PULL_MISSING', `CROSS_J_FINAL_PULL_MISSING:${expected.pullId}`);
-  }
-  return pull;
 };
 
 const validateDisputeClock = (account: AccountReplica, proofbody: ProofBodyStruct): void => {
@@ -168,19 +149,19 @@ export const resolveFinalizedCrossJurisdictionRouteLeg = (input: {
 };
 
 /**
- * Mirror ClauseEvaluator.applyPull exactly for route terminal accounting: the
- * signed claimedRatio or the ratio in the Pull's registry slot, whichever is
- * higher. The registry takes nothing after the deadline, so there is no late
- * record to exclude here.
+ * Mirror ClauseEvaluator.applyPull for route terminal accounting: the Pull pays the ratio of its registry slot. A late
+ * Source raise is already zero there (`isCrossJSourceRevealLate`). A proof without this Pull pays nothing.
  */
 export const resolveFinalizedPullFillRatio = (input: {
   account: AccountReplica;
   proofbody: ProofBodyStruct;
   canonicalClauseEvaluatorAddress: string;
   expectedPull: CrossJurisdictionPullLeg;
+  leg: 'source' | 'target';
   registryFillRatio: number;
 }): number => {
-  const pull = requireExactSignedPull(input.proofbody, input.expectedPull, input.canonicalClauseEvaluatorAddress);
-  validateDisputeClock(input.account, input.proofbody);
-  return Math.max(pull.claimedRatio, safeUint(input.registryFillRatio, MAX_FILL_RATIO, 'CROSS_J_REGISTRY_RATIO'));
+  const { account, proofbody, expectedPull, leg, canonicalClauseEvaluatorAddress, registryFillRatio } = input;
+  if (!findExactSignedProofBodyPull(proofbody, expectedPull, leg, canonicalClauseEvaluatorAddress)) return 0;
+  validateDisputeClock(account, proofbody);
+  return safeUint(registryFillRatio, MAX_FILL_RATIO, 'CROSS_J_REGISTRY_RATIO');
 };

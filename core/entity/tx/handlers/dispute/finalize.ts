@@ -46,7 +46,7 @@ const finalizeRetryDelayMs = (nowMs: number, timeoutSec: number): number => {
  * - no Payments or Pulls: the non-starter may immediately accept the state
  *   selected and signed by the starter; its fresh outer Hanko makes that mutual consent
  * - the starter has no fresh response from its peer and therefore waits T
- * - Payments or Pulls present: both wait strictly after max(T, every signed reveal deadline)
+ * - Payments or Pulls present: both wait strictly after max(T, every reveal window)
  * Role is security authority, not presentation metadata. Never collapse these
  * branches into a generic fast path.
  */
@@ -67,6 +67,7 @@ const resolveFinalizeSubmitNotBefore = (
   const revealDeadline = proofBodyRevealDeadline(
     selection.finalProofbody,
     requireAccountClauseEvaluatorAddress(env.state, account.state),
+    activeDispute.disputeStartTimestamp,
   );
   const awaitsReveal = revealDeadline !== undefined;
   const callerIsLeft = account.state.leftEntity === state.entityId;
@@ -185,9 +186,9 @@ const selectedCrossJurisdictionRecoveryIsReady = (
   if (missing.length === 0) return true;
   const timeoutSec = toUnixS(Number(active.disputeTimeout || 0));
   const nowSec = unixMsToUnixSFloor(toUnixMs(Number(state.timestamp || 0)));
-  // Missing ports wait until the local on-chain disputeTimeout. After it the
-  // contract decides alone: ClauseEvaluator lets the signed Target deadline
-  // pass and then reads the slot.
+  // A missing result waits until the local on-chain disputeTimeout. After it the
+  // contract decides alone: ClauseEvaluator lets the Target window pass and then
+  // reads the slot.
   if (timeoutSec > 0 && nowSec >= timeoutSec) return true;
   if (state.crontabState) {
     scheduleHook(state.crontabState, {
@@ -205,7 +206,7 @@ const selectedCrossJurisdictionRecoveryIsReady = (
   return false;
 };
 
-/** Queued hash-ladder reveals have a deadline: they leave before disputeFinalize can enter jBatch. */
+/** The window of a queued hash-ladder reveal is short: it leaves before disputeFinalize can enter jBatch. */
 const deferFinalizeForPendingReveals = (
   state: EntityState,
   outputs: EntityInput[],

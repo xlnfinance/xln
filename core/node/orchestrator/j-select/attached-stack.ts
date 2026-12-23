@@ -5,7 +5,6 @@ import { HUB_NAMES } from '../../../config/constants';
 import { createMarketMakerIdentityResolver } from '../market-maker/identity-resolver';
 import { readMeshSeedOverrides } from '../mesh/mesh-seeds';
 import { buildWatchtowerEnv } from '../process/spawn/watchtower';
-import { revealWalletOf } from '../../watchtower/reveal-port/wallet';
 import { buildAttachedPlan } from './operator-pair';
 
 const SEED_VARIABLES = ['XLN_MESH_RUNTIME_SEEDS_JSON', 'XLN_MESH_RADAPTER_AUTH_SEEDS_JSON'] as const;
@@ -73,10 +72,9 @@ export const planAttachedStack = async (args: readonly string[], env: NodeJS.Pro
     jurisdictionArgvOrigins: plan.argv.map((arg, index) => index % 2 ? new URL(arg).origin : arg),
     jurisdictionEnv: plan.env,
     // A hub starts only after each of its entities holds a reserve of every listed token.
-    // Signers and both wallets of the tower pay chain fees, so they also need native coin.
+    // Signers and the tower pay chain fees, so they also need native coin.
     accounts: [...getHubIdentities(), ...getMarketMakerIdentities()].map(account => account.chainId === Number(plan.native.chainId)
       ? { ...account, signerTronAddress: tronAddress(account.signerId) } : account),
     watchtower: payer(tower),
-    watchtowerRevealWallet: payer(revealWalletOf(tower)),
   };
 };

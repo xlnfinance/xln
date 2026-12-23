@@ -53,21 +53,23 @@ For each admitted token row, total net position is $\Delta = \text{ondelta} + \t
 
 - No Hanko-signed fill receipts exist. Off-chain fill notifications (`crossJurisdictionFillNotice`) are hub-internal informational progress and never gate a cooperative close or a dispute.
 - The Source Hub discloses one ratio per ladder, because two could be mixed into a higher one. It does so in exactly two places: (a) bilateral cooperative `cross_pull_close` (releasing unused Source hold and crediting exact matched quote price improvement), or (b) on-chain `HashLadderRegistry` publication in `processBatch` on Source. Anyone may then copy that witness into the Target registry (`Depository.registerHashLadderReveal`).
-- A registry slot `(ladderHash, deadline)` keeps the highest ratio proven by its deadline. Runtime merges a foreign registration into its route by maximum: it can raise the recorded ratio, never lower it, and never halt the Runtime.
-- Carrying the Source witness to Target is not a transition: no Entity frame, batch or WAL record depends on it. Any valid witness is carried, regardless of whether its ratio runs ahead of the last informational fill message; when **both** the Source reveal ($\le D_{\text{source}}$) and a Target port by anyone ($\le D_{\text{target}}$) confirm on-chain in time, both Jurisdictions settle identical ratio $\rho$.
+- A registry slot `ladderHash` keeps the highest ratio proven and the second it last rose. A Source Pull ignores a slot that rose later than one day after the Source dispute started. Runtime merges a foreign registration into its route by maximum: it can raise the recorded ratio, never lower it, and never halt the Runtime.
+- Carrying the Source witness to Target is not a transition: no Entity frame, batch or WAL record depends on it. Any valid witness is carried, regardless of whether its ratio runs ahead of the last informational fill message. Both Jurisdictions then settle the same ratio $\rho$ ([windows](hashladder-registry-spec.md#2-an-order-has-no-term-a-dispute-has-windows)).
+- An order and its Pulls name no time. Only a dispute runs a clock. A cross-chain swap needs its user online: no watchtower starts its dispute or carries its reveal, because a tower that may start a dispute can agree with the hub and start it with an old state.
 
 ### The atomic pair
 
-Off chain the two legs of a swap commit together or not at all. [CrossJ.lean](../proofs/lean/CrossJ.lean) proves for one order that this protects an honest user against any hub (`user_safe`) and an honest hub against any user (`hub_safe`), given that a transaction lands within 24 hours and that an honest party answers a dispute with its newest signed state. Each rule below is needed: the theorem in the last column is a run that loses the whole amount without it.
+Off chain the two legs of a swap commit together or not at all. [CrossJ.lean](../proofs/lean/CrossJ.lean) proves for one order that this protects an honest user against any hub (`user_safe`) and an honest hub against any user (`hub_safe`), given that both are online, that a transaction lands within 24 hours and that an honest party answers a dispute with its newest signed state. Each rule below is needed: the theorem in the last column is a run that loses the whole amount without it.
 
 | Rule | Code | Test | Without it |
 |---|---|---|---|
 | The user signs both legs or neither, at the opening and at the close | `applyAtomicEntityInputPair`, Rust `cross_j_pairs.rs` | `cross-jurisdiction-swap-part-1`, `cross-j-overlapping-openings` | `sequential_legs_loses` |
 | The hub discloses a witness only after both answers to the opening | `queueBookAdmissionOnCommittedPull` | `audit-failfast-regressions-part-1` | `eager_reveal_loses` |
 | The hub discloses one ratio per ladder | `clear.ts`, `materializeCrossJurisdictionClear` | `hash-ladder-single-shot` | `two_witnesses_loses` |
-| The hub's claim starts a full day before the Source deadline | `crossJSourceClaimAt` | `a silent user is taken to the chain` | `late_claim_loses` |
-| Target closes a full day after Source | `crossJDeadlines` | `cross-j-absolute-deadline` | `short_gap_loses` |
-| The user signs no pair after the Source deadline, by its own clock. Both Accounts then sign their unchanged state again and the hub withdraws both proposals | `isCrossJOpeningLate`, Rust `is_opening_late` | `cross-j-overlapping-openings` | `late_open_loses` |
+| The hub has a full day after the Source dispute starts to reveal | `ClauseEvaluator._pullWindowEnd`, `crossJPullWindowEnd` | `ClauseEvaluator.test`, `hash-ladder-reveal-queue` | `short_source_window_loses` |
+| Target waits three days: a day to start Source, a day for the hub, a day to copy the ratio | `ClauseEvaluator._pullWindowEnd`, `crossJCarryAfter` | `ClauseEvaluator.test`, `cross-jurisdiction-reveal-carrier` | `short_target_window_loses` |
+
+The clock never ends an order (`order_never_expires`), and a silent hub holds nobody (`user_can_leave`). An opening is refused one day after its signed creation time (`isCrossJOpeningLate`, Rust `is_opening_late`). That keeps an old price from being opened, and no theorem needs it.
 
 Anyone may publish a witness: a lower ratio changes nothing (`lower_reveal_is_harmless`), and one witness never yields a higher one (`one_witness_never_rises`).
 

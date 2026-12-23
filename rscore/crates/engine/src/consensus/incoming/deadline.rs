@@ -63,7 +63,7 @@ pub(crate) fn is_credit_refusable(tx: &AccountTx) -> bool {
 }
 
 /// An opening that nobody may sign any more, by the receiver's own clock: the Hub chooses the
-/// frame clock. Both halves of a pair name one Source deadline, so a user that refuses one half
+/// frame clock. Both halves of a pair name one creation time, so a user that refuses one half
 /// refuses the other too. Parity target: `isLateOpeningAccountTx`.
 pub(crate) fn is_late_opening(tx: &AccountTx, now_ms: u64) -> bool {
     matches!(tx, AccountTx::CrossPullLock { data }
@@ -279,7 +279,7 @@ pub fn incoming_deadline_violation(
         if is_late_opening(tx, clock.entity_timestamp) {
             return Some(IncomingDeadlineViolation::Stale {
                 reason: format!(
-                    "CROSS_J_OPENING_AFTER_SOURCE_DEADLINE: receiver={}",
+                    "CROSS_J_OPENING_LATE: receiver={}",
                     clock.entity_timestamp
                 ),
             });

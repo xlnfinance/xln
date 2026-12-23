@@ -2,7 +2,6 @@ import {
   CANONICAL_J_EVENTS,
   type CanonicalJEvent,
 } from '../../machine/event-catalog';
-import { normalizeInt } from '../../machine/event-normalization-primitives';
 import type { RuntimeReplica } from '../../../runtime/types';
 import type { JEventIngress } from '../types';
 
@@ -55,10 +54,9 @@ export const isEventRelevantToEntity = (
     case 'EntityRegistered':
     case 'BoardActivated':
     case 'SecretRevealed':
-      return true;
+    // Anyone may write a reveal, and the event names nobody.
     case 'HashLadderRevealRegistered':
-      // Anyone may write a reveal, and the event names nobody. No Pull has a deadline beyond a safe integer.
-      return normalizeInt(args['deadline']) !== null;
+      return true;
     case 'CounterDisputeRegistered':
       return (
         normalizedId(args['sender']) === normalizedEntity

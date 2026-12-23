@@ -59,7 +59,6 @@ type MakerOverrides = BTreeMap<(String, String), MakerDisposition>;
 pub(crate) struct OrderbookPairJob {
     capacity: OrderbookCapacity,
     overrides: MakerOverrides,
-    now_ms: u64,
     resumes: Vec<(usize, String)>,
     pair_ids: Vec<String>,
     state: OrderbookState,
@@ -77,7 +76,6 @@ struct UsdQuoteAuthority {
 struct OfferExecutionContext<'a> {
     deterministic: &'a DeterministicContext,
     overrides: &'a MakerOverrides,
-    now_ms: u64,
     usd_quote_authority: Option<&'a UsdQuoteAuthority>,
     anchored_tokens: Option<&'a BTreeSet<u32>>,
 }
@@ -177,7 +175,6 @@ impl OrderbookPairJob {
                 &self.state.offers,
                 &self.state.resolving_offers,
                 &self.overrides,
-                self.now_ms,
             ) {
                 return Err((first_ordinal, error));
             }
@@ -193,7 +190,6 @@ impl OrderbookPairJob {
         let execution = OfferExecutionContext {
             deterministic: context,
             overrides: &self.overrides,
-            now_ms: self.now_ms,
             usd_quote_authority: self.usd_quote_authority.as_ref(),
             anchored_tokens: self.anchored_tokens.as_ref(),
         };
@@ -418,13 +414,12 @@ fn init_book_matcher_cache(
     offers: &BTreeMap<(String, String), SameJOffer>,
     resolving: &BTreeSet<(String, String)>,
     overrides: &MakerOverrides,
-    now_ms: u64,
 ) -> Result<(), EntityKernelError> {
     let mut eligible_bids = BTreeMap::new();
     let mut eligible_asks = BTreeMap::new();
     let mut dispositions = std::collections::HashMap::with_capacity(book.orders.len());
     for order in book.orders.values() {
-        let disposition = classify_maker(offers, resolving, overrides, now_ms, order)?;
+        let disposition = classify_maker(offers, resolving, overrides, order)?;
         dispositions.insert(order.order_id.clone(), disposition);
         if disposition != MakerDisposition::Suspended {
             match order.side {
@@ -771,7 +766,6 @@ fn classify_maker(
     offers: &BTreeMap<(String, String), SameJOffer>,
     resolving: &BTreeSet<(String, String)>,
     overrides: &MakerOverrides,
-    now_ms: u64,
     order: &BookOrder,
 ) -> Result<MakerDisposition, EntityKernelError> {
     let (account_id, offer_id) = split_order_id(&order.order_id)?;
@@ -784,14 +778,6 @@ fn classify_maker(
     })?;
     if let Some(disposition) = overrides.get(&key) {
         return Ok(*disposition);
-    }
-    if let Some(route) = offer.cross_jurisdiction.as_ref() {
-        // The Pull behind this order can no longer be claimed safely, so nothing may fill it.
-        if xln_rscore_engine::cross_j_route::is_source_claim_due(route, now_ms)
-            .map_err(EntityKernelError::orderbook)?
-        {
-            return Ok(MakerDisposition::Cancel);
-        }
     }
     if resolving.contains(&key) {
         return Ok(MakerDisposition::Suspended);
@@ -819,14 +805,10 @@ pub(super) fn validate_restored_state(state: &OrderbookState) -> Result<(), Enti
             ));
         }
         for order in book.orders.values() {
-            // Static restore has no wall clock; passing `now_ms = 0` skips expiry
-            // (`expires_at > 0 && expires_at <= 0` is always false) while still
-            // validating snapshot existence and canonical order dimensions.
             classify_maker(
                 &state.offers,
                 &state.resolving_offers,
                 &MakerOverrides::new(),
-                0,
                 order,
             )?;
             let (account_id, offer_id) = split_order_id(&order.order_id)?;
@@ -869,7 +851,6 @@ fn band_anchor(
     book: &BookState,
     state: &OrderbookState,
     overrides: &MakerOverrides,
-    now_ms: u64,
     policy: &PairPolicy,
     has_explicit_policy: bool,
 ) -> Result<Option<BigInt>, EntityKernelError> {
@@ -878,7 +859,6 @@ fn band_anchor(
             &state.offers,
             &state.resolving_offers,
             overrides,
-            now_ms,
             order,
         )
     })?;
@@ -948,13 +928,12 @@ fn sweep_pair(
     policy: &PairPolicy,
     has_explicit_policy: bool,
     overrides: &MakerOverrides,
-    now_ms: u64,
     effects: &mut OrderbookEffects,
 ) -> Result<(), EntityKernelError> {
     let Some(book) = state.books.get(pair_id) else {
         return Ok(());
     };
-    let Some(anchor) = band_anchor(book, state, overrides, now_ms, policy, has_explicit_policy)?
+    let Some(anchor) = band_anchor(book, state, overrides, policy, has_explicit_policy)?
     else {
         return Ok(());
     };
@@ -985,7 +964,6 @@ fn sweep_pair(
                 &state.offers,
                 &state.resolving_offers,
                 overrides,
-                now_ms,
                 &order,
             )?
         };
@@ -1382,7 +1360,6 @@ fn drain_crossed(
                     &state.offers,
                     &state.resolving_offers,
                     execution.overrides,
-                    execution.now_ms,
                     maker,
                 )
             },
@@ -1440,7 +1417,6 @@ fn prepare_resume(
                 &state.offers,
                 &state.resolving_offers,
                 execution.overrides,
-                execution.now_ms,
                 order,
             )?,
         };
@@ -1491,7 +1467,6 @@ fn sweep_pair_once(
             &policy,
             explicit,
             execution.overrides,
-            execution.now_ms,
             effects,
         )?;
     }
@@ -1572,7 +1547,6 @@ fn prepare_offer(
                 book,
                 state,
                 execution.overrides,
-                execution.now_ms,
                 &policy,
                 has_explicit_policy,
             )?,
@@ -1692,7 +1666,6 @@ fn process_one_offer<'a>(
                         offers,
                         resolving,
                         execution.overrides,
-                        execution.now_ms,
                         maker,
                     )
                 },
@@ -1717,7 +1690,6 @@ fn process_one_offer<'a>(
                         offers,
                         resolving,
                         execution.overrides,
-                        execution.now_ms,
                         maker,
                     )
                 },
@@ -1941,7 +1913,6 @@ pub(crate) fn prepare_orderbook_outputs(
     anchored_tokens: Option<&BTreeSet<u32>>,
     capacity: &OrderbookCapacity,
     debits: &super::OrderbookDebits,
-    now_ms: u64,
 ) -> Result<PreparedOrderbookStage, EntityKernelError> {
     let mut effects = OrderbookEffects::default();
     apply_final_offer_index(state, deltas, entity_id);
@@ -2068,7 +2039,6 @@ pub(crate) fn prepare_orderbook_outputs(
             .collect();
         jobs.push(OrderbookPairJob {
             overrides,
-            now_ms,
             resumes: resumes
                 .remove(&pair_id)
                 .map(|ordinal| (ordinal, pair_id.clone()))
@@ -2300,7 +2270,6 @@ fn apply_with_debits(
         None,
         &test_capacity(state, deltas),
         debits,
-        0,
     )?;
     let jobs = prepared.take_jobs();
     let results = jobs.into_iter().map(|job| job.apply(context)).collect();
@@ -3024,7 +2993,6 @@ mod tests {
             None,
             &capacity,
             &Default::default(),
-            0,
         )
         .unwrap();
         let jobs = prepared.take_jobs();
@@ -3070,7 +3038,6 @@ mod tests {
             None,
             &test_capacity(&sequential, &deltas),
             &Default::default(),
-            0,
         )
         .expect("prepare");
         let jobs = prepared.take_jobs();
@@ -3302,7 +3269,6 @@ mod tests {
             Some(&anchored),
             &unanchored_capacity,
             &Default::default(),
-            0,
         )
         .expect("prepare unanchored");
         let jobs = prepared.take_jobs();
@@ -3326,7 +3292,6 @@ mod tests {
             Some(&both_anchored),
             &anchored_capacity,
             &Default::default(),
-            0,
         )
         .expect("prepare anchored");
         let jobs = prepared.take_jobs();
@@ -3408,11 +3373,11 @@ mod tests {
             ("targetSignerId", s("target-user-signer")),
             (
                 "sourcePull",
-                obj(vec![("pullId", s("source-pull")), ("deadline", n(259_201))]),
+                obj(vec![("pullId", s("source-pull"))]),
             ),
             (
                 "targetPull",
-                obj(vec![("pullId", s("target-pull")), ("deadline", n(345_601))]),
+                obj(vec![("pullId", s("target-pull"))]),
             ),
         ]));
         offer
@@ -3434,7 +3399,6 @@ mod tests {
                 None,
                 &OrderbookCapacity::new(),
                 &Default::default(),
-                1_000,
             )
             .unwrap()
             .take_jobs()
@@ -3451,7 +3415,7 @@ mod tests {
     }
 
     #[test]
-    fn cross_j_maker_honors_inactive_override_and_route_expiry_without_awaits_token_suspend() {
+    fn cross_j_maker_honors_inactive_override_without_awaits_token_suspend() {
         let offer = cross_j_ask();
         let materialized = materialize_committed(
             "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2",
@@ -3473,28 +3437,10 @@ mod tests {
             page_sequence: 0,
             page_slot: 0,
         };
-        let claim_at = 1_000 + 2 * xln_rscore_engine::cross_j_route::CROSS_J_LEG_MARGIN * 1_000;
+        // Time takes no part: an order rests until it is removed.
         assert_eq!(
-            classify_maker(
-                &offers,
-                &BTreeSet::new(),
-                &MakerOverrides::new(),
-                claim_at - 1,
-                &order
-            )
-            .unwrap(),
+            classify_maker(&offers, &BTreeSet::new(), &MakerOverrides::new(), &order).unwrap(),
             MakerDisposition::Eligible
-        );
-        assert_eq!(
-            classify_maker(
-                &offers,
-                &BTreeSet::new(),
-                &MakerOverrides::new(),
-                claim_at,
-                &order
-            )
-            .unwrap(),
-            MakerDisposition::Cancel
         );
 
         let mut state = OrderbookState::empty(20_000);
@@ -3517,7 +3463,6 @@ mod tests {
             None,
             &pending_capacity,
             &debits,
-            1_000,
         )
         .expect("prepare pending cross-j");
         assert!(prepared.take_jobs()[0].overrides.is_empty());
@@ -3535,7 +3480,6 @@ mod tests {
             None,
             &inactive_capacity,
             &debits,
-            1_000,
         )
         .expect("prepare inactive cross-j");
         assert_eq!(

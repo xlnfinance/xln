@@ -1002,7 +1002,7 @@ const collectOffersForMatching = (
       });
       continue;
     }
-    const candidate = admitOrderbookOfferForMatching(env, state, offer);
+    const candidate = admitOrderbookOfferForMatching(state, offer);
     if (candidate) admitted.push(candidate);
   }
   entityLog.debug('orderbook.offers_enriched', { local: enriched.length, admitted: admitted.length });

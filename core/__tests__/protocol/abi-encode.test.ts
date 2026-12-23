@@ -62,8 +62,7 @@ const randBatch = () => ({
   loans: [], pull: Array.from({ length: randInt(2) }, () => ({
     deltaIndex: BigInt(randInt(10)),
     amount: encodeSignedAmount(randInt256()),
-    claimedRatio: randUint(16),
-    deadline: randUint(32) + 1n,
+    isSource: rand() < 0.5,
     fullHash: randHex(32),
     partialRoot: randHex(32),
   })),

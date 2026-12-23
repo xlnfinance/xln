@@ -234,9 +234,9 @@ pub(crate) fn decode_static_words(
 }
 
 impl StaticEventWords {
-    /// The data of `HashLadderRevealRegistered`.
-    pub(crate) fn hash_ladder_witness(&self) -> Result<HashLadderWitness, JWatcherError> {
-        let [fill_ratio, full_secret, reveals @ ..] = self.data.as_slice() else {
+    /// The data of `HashLadderRevealRegistered`: the second of the raise and the witness.
+    pub(crate) fn hash_ladder_reveal(&self) -> Result<(u64, HashLadderWitness), JWatcherError> {
+        let [raised_at, fill_ratio, full_secret, reveals @ ..] = self.data.as_slice() else {
             return Err(JWatcherError::EventAbi("hashLadderDomain"));
         };
         let witness = HashLadderWitness {
@@ -247,10 +247,11 @@ impl StaticEventWords {
                 .try_into()
                 .map_err(|_| JWatcherError::EventAbi("hashLadderDomain"))?,
         };
-        if witness.fill_ratio == 0 {
+        let raised_at = safe_uint(raised_at, "raisedAt")?;
+        if witness.fill_ratio == 0 || raised_at == 0 {
             return Err(JWatcherError::EventAbi("hashLadderDomain"));
         }
-        Ok(witness)
+        Ok((raised_at, witness))
     }
 }
 

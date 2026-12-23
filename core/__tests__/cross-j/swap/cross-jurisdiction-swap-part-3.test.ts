@@ -6,7 +6,6 @@ import { applyEntityTx } from '../../../entity/tx/apply';
 
 import { applyAccountTxToMutableReplica as applyAccountTx } from '../../../account/tx/apply';
 
-import { computeAccountStateRoot } from '../../../account/commitment/state-root';
 import { requireAccountClauseEvaluatorAddress } from '../../../account/consensus/helpers';
 import { BATCH_ABI } from '../../../protocol/dispute/proof-body';
 import { hashHtlcSecret } from '../../../protocol/htlc/utils';
@@ -16,7 +15,6 @@ import { applyEntityInput } from '../../../entity/consensus/index';
 import { createEmptyEnv, submitCrossJurisdictionSwap } from '../../../runtime';
 
 
-import type { AccountTx } from '../../../types/account';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 import type { EntityInput } from '../../../entity/types';
 import type { JurisdictionEvent } from '../../../types/jurisdiction-events';
@@ -141,7 +139,7 @@ describe('cross-jurisdiction hashledger swap', () => {
       tokenId: route.sourcePull!.tokenId,
       amount: route.sourcePull!.signedAmount,
       fullHash: route.sourcePull!.fullHash,
-      partialRoot: route.sourcePull!.partialRoot, deadline: route.sourcePull!.deadline,
+      partialRoot: route.sourcePull!.partialRoot,
       crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'source'),
       createdHeight: 1,
       createdTimestamp: env.state.timestamp,
@@ -152,7 +150,7 @@ describe('cross-jurisdiction hashledger swap', () => {
       tokenId: route.targetPull!.tokenId,
       amount: route.targetPull!.signedAmount,
       fullHash: route.targetPull!.fullHash,
-      partialRoot: route.targetPull!.partialRoot, deadline: route.targetPull!.deadline,
+      partialRoot: route.targetPull!.partialRoot,
       crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'target'),
       createdHeight: 1,
       createdTimestamp: env.state.timestamp,
@@ -163,29 +161,7 @@ describe('cross-jurisdiction hashledger swap', () => {
     return { sourceUser, sourceHub, targetUser, sourceState, targetState, route, binary };
   };
 
-  test('hub Source close at D_source+1 is rejected without changing the Account', async () => {
-    const { sourceState, sourceHub, sourceUser, route, binary } = makeFilledSwap('late-source-close');
-    const account = getTestAccountForWrite(sourceState, sourceHub);
-    const pull = route.sourcePull!;
-    const delta = { ...account.state.deltas.get(pull.tokenId)! };
-    if (pull.signedAmount > 0n) delta.rightHold = pull.signedAmount;
-    else delta.leftHold = -pull.signedAmount;
-    account.state.deltas = account.state.deltas.updated(pull.tokenId, delta);
-    const root = computeAccountStateRoot(account.state);
-    const close: AccountTx = { type: 'cross_pull_close', data: {
-      pullId: pull.pullId, crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'source'), binary,
-    } };
-    const rejected = await applyAccountTx(account, close, sourceHub < sourceUser,
-      (pull.deadline + 1) * 1000, 2);
-    expect(rejected.ok).toBe(false);
-    expect(rejected.ok ? '' : rejected.rejection.message).toBe('Cross-j source deadline exceeded');
-    expect(computeAccountStateRoot(account.state)).toBe(root);
-    const accepted = await applyAccountTx(account, close, sourceHub < sourceUser,
-      pull.deadline * 1000 + 999, 2);
-    expect(accepted.ok).toBe(true);
-  });
-
-  test('late Target close still pays the user after D_target', async () => {
+  test('a Target close pays the user however old the order is', async () => {
     const { targetState, targetUser, route, binary } = makeFilledSwap('late-target-close');
     const account = getTestAccountForWrite(targetState, route.target.entityId);
     const pull = route.targetPull!;
@@ -195,7 +171,7 @@ describe('cross-jurisdiction hashledger swap', () => {
     account.state.deltas = account.state.deltas.updated(pull.tokenId, delta);
     const result = await applyAccountTx(account, { type: 'cross_pull_close', data: {
       pullId: pull.pullId, crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'target'), binary,
-    } }, route.target.entityId < targetUser, (pull.deadline + 1000) * 1000, 2);
+    } }, route.target.entityId < targetUser, 200_000_000_000, 2);
     expect(result.ok, result.ok ? '' : result.rejection.message).toBe(true);
     expect(account.state.pulls.has(pull.pullId)).toBe(false);
   });
@@ -635,7 +611,7 @@ describe('cross-jurisdiction hashledger swap', () => {
       tokenId: route.sourcePull!.tokenId,
       amount: route.sourcePull!.signedAmount,
       fullHash: route.sourcePull!.fullHash,
-      partialRoot: route.sourcePull!.partialRoot, deadline: route.sourcePull!.deadline,
+      partialRoot: route.sourcePull!.partialRoot,
       crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'source'),
       createdHeight: 1,
       createdTimestamp: env.state.timestamp,
@@ -709,7 +685,6 @@ describe('cross-jurisdiction hashledger swap', () => {
       expect.objectContaining({
         fullHash: route.sourcePull!.fullHash,
         partialRoot: route.sourcePull!.partialRoot,
-        deadline: route.sourcePull!.deadline,
       }),
     ]);
 
@@ -958,7 +933,7 @@ describe('cross-jurisdiction hashledger swap', () => {
           tokenId: route.sourcePull!.tokenId,
           amount: route.sourcePull!.signedAmount,
           fullHash: route.sourcePull!.fullHash,
-          partialRoot: route.sourcePull!.partialRoot, deadline: route.sourcePull!.deadline,
+          partialRoot: route.sourcePull!.partialRoot,
           crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'source'),
           createdHeight: 1,
           createdTimestamp: env.state.timestamp,

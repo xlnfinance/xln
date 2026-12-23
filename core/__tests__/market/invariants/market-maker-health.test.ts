@@ -1069,10 +1069,8 @@ const commitCrossOrder = (account: AccountReplica, route: CrossJurisdictionSwapR
     tokenId: route.source.tokenId,
     amount: signedCrossJurisdictionAmountForBeneficiary(
       route.source.counterpartyEntityId, route.source.entityId, route.source.amount),
-    claimedRatio: 0,
     fullHash: `0x${'01'.repeat(32)}`,
     partialRoot: `0x${'02'.repeat(32)}`,
-    deadline: 1,
     crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'source'),
     createdHeight: 1,
     createdTimestamp: 1,

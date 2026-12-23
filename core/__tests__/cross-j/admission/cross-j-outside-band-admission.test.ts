@@ -5,10 +5,8 @@ import { createOrderbookExtState } from '../../../books/swap';
 import { markWorkingOrderbookOffer } from '../../../books/swap/swap-execution';
 import { processOrderbookSwaps } from '../../../entity/tx/handlers/account/orderbook';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
-import { crossJDeadlines, crossJSourceClaimAt } from '../../../extensions/cross-j/deadlines';
 import { makeJurisdiction, makeState } from '../../helpers/cross-j';
 import { admitOrderbookOfferForMatching } from '../../../entity/consensus/account/orderbook-admission';
-import { createEmptyEnv } from '../../../runtime';
 
 // The exact committed route that caused native H1 to emit forbidden swap_resolve.
 const fixture = safeParse(
@@ -119,7 +117,6 @@ test('a committed cross offer on a dead route is never booked and never halts th
   // the source claim fell due or the order was closed. That was
   // a plain Error in Entity frame application: a hub halt.
   const route = fixture.baselineRoute;
-  const env = createEmptyEnv('cross-j-dead-route-admission');
   const state = makeState(
     route.source.counterpartyEntityId,
     route.sourceHubSignerId!,
@@ -147,12 +144,11 @@ test('a committed cross offer on a dead route is never booked and never halts th
   const admitWith = (status: CrossJurisdictionSwapRoute['status'], timestamp: number) => {
     state.timestamp = timestamp;
     state.crossJurisdictionSwaps!.set(route.orderId, { ...route, status });
-    return admitOrderbookOfferForMatching(env, state, offer);
+    return admitOrderbookOfferForMatching(state, offer);
   };
   expect(admitWith('resting', route.createdAt)?.offerId).toBe(route.orderId);
-  const claimAt = crossJSourceClaimAt(crossJDeadlines(route).source);
-  expect(admitWith('resting', claimAt - 1)?.offerId).toBe(route.orderId);
-  expect(admitWith('resting', claimAt)).toBeNull();
+  // An order has no term.
+  expect(admitWith('resting', route.createdAt + 200_000_000_000)?.offerId).toBe(route.orderId);
   expect(admitWith('cancelled', route.createdAt)).toBeNull();
   expect(admitWith('clear_requested', route.createdAt)).toBeNull();
 });

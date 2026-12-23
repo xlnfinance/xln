@@ -7,7 +7,6 @@ import {
   computeFrameHash,
 } from '../../../core/account/consensus/frame/hash';
 import { accountHasProposableMempool } from '../../../core/entity/consensus/account/mempool-eligibility';
-import { crossJDeadlines } from '../../../core/extensions/cross-j/deadlines';
 import { selectCrossJOpeningAccountProposalTxs } from '../../../core/entity/transition/cross-j-proposer-materialization';
 import type { EntityState } from '../../../core/entity/types';
 import type { ValidatorJHistory } from '../../../core/types/jurisdiction-events';
@@ -158,13 +157,11 @@ const txFor = (label: CrossJOpeningTxLabel, role: CrossJOpeningRole): AccountTx 
       },
     };
   }
-  const deadlines = crossJDeadlines(crossRoute);
   const pull = (leg: 'source' | 'target') => ({
     pullId: `${orderId}-${leg}`,
     tokenId: crossRoute[leg].tokenId,
     amount: crossRoute[leg].amount,
     signedAmount: -crossRoute[leg].amount,
-    deadline: deadlines[leg],
     fullHash: orderByte(`full:${orderId}`),
     partialRoot: orderByte(`partial:${orderId}`),
   });

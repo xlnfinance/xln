@@ -249,8 +249,6 @@ test('decode validation accepts signed pull amounts and rejects zero', () => {
     pullId: 'pull-canonical',
     tokenId: 1,
     amount,
-    claimedRatio: 0,
-    deadline: 120,
     fullHash: `0x${'ab'.repeat(32)}`,
     partialRoot: `0x${'cd'.repeat(32)}`,
     crossJurisdiction: {

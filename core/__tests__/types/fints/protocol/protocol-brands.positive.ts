@@ -128,11 +128,9 @@ export const fintsPositiveProtocolBrands = (): readonly [
 ];
 
 
-import { crossJDeadlines } from '../../../../extensions/cross-j/deadlines';
 export const tokenBoundary: TokenId = asTokenId(65535);
 export const secondsBoundary: UnixS = unixMsToUnixSFloor(toUnixMs(1999));
 export const millisecondsBoundary: UnixMs = unixSToUnixMs(toUnixS(1));
-export const sourcePullDeadline: UnixS = crossJDeadlines({ createdAt: 1999 }).source;
 
 import { compareEntityIds } from '../../../../protocol/identity/entity-id';
 type ComparatorTakesEntityIds = Expect<Equal<Parameters<typeof compareEntityIds>, [EntityId, EntityId]>>;

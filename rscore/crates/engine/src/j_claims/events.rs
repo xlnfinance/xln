@@ -145,10 +145,10 @@ pub(crate) fn validate_event(event: &JurisdictionEvent) -> Result<(), StateError
             validate_proof_body(&value.counter_proofbody)
         }
         JurisdictionEvent::HashLadderRevealRegistered(value) => {
-            if value.fill_ratio == 0 || value.deadline == 0 {
+            if value.fill_ratio == 0 || value.raised_at == 0 {
                 return Err(j_error("HASH_LADDER_REVEAL_INVALID"));
             }
-            validate_u64(value.deadline, "HASH_LADDER_REVEAL_DEADLINE")
+            validate_u64(value.raised_at, "HASH_LADDER_REVEAL_RAISED_AT")
         }
         JurisdictionEvent::DebtEnforced(value) => {
             validate_entity_pair(&value.debtor, &value.creditor)?;

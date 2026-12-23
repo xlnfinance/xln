@@ -26,7 +26,7 @@ import {
   accountHasCrossPullCloseQueued,
   liveSourceOrderRoute,
 } from '../../j-events-htlc/cross-jurisdiction-helpers';
-import { crossJSourceClaimAt } from '../../../../extensions/cross-j/deadlines';
+import { isCrossJSourceRevealLate } from '../../../../extensions/cross-j/deadlines';
 import {
   awaitsCrossJurisdictionBookRemoval,
   buildCrossJurisdictionBookRemovalOutput,
@@ -142,7 +142,7 @@ const requestFilledRouteReveal = (
     && Boolean(account.activeDispute)
     && Boolean(sourcePull)
     && !isSourceRevealUnderway(newState, route)
-    && Math.floor(Number(newState.timestamp) / 1000) <= Number(sourcePull?.deadline ?? 0);
+    && !isCrossJSourceRevealLate(account, Math.floor(Number(newState.timestamp) / 1000));
   if ((account.status ?? 'active') !== 'active' && !canRegisterOnChainReveal) {
     addMessage(newState, `🌉 Cross-j clear ${orderId} deferred: source Account ${accountId.slice(-4)} is not active`);
     return { newState, outputs, accountTxs };
@@ -213,7 +213,6 @@ export const handleRequestCrossJurisdictionClearEntityTx = (
   const committedFill = getCrossJurisdictionCommittedFillAmounts(canonicalRoute);
   const ratio = committedFill.fillRatio;
   const accountId = findAccountKey(newState, canonicalRoute.source.entityId);
-  const sourceAccount = accountId ? newState.accounts.get(accountId) : undefined;
   if (
     accountId
     && (cancelRemainder || ratio > 0)
@@ -228,17 +227,7 @@ export const handleRequestCrossJurisdictionClearEntityTx = (
   if (accountId && cancelOrderbookOfferIfPresent(newState, accountId, orderId, storageChanges)) {
     addMessage(newState, `🌉 Cross-j clear ${orderId} removed live book order`);
   }
-  // A cancel without a fill pays nobody, so it has no deadline.
   if (ratio <= 0) return requestPureCancel(context, canonicalRoute, accountId);
-  // From here only a dispute settles the source pull. A target close without its source leg never leaves the
-  // outbox and would freeze the target Account, so neither leg is queued.
-  if (
-    (!sourceAccount || (sourceAccount.status ?? 'active') === 'active')
-    && deterministicEntityTimestamp(newState, env) >= crossJSourceClaimAt(canonicalRoute.sourcePull.deadline)
-  ) {
-    addMessage(newState, `🌉 Cross-j clear ${orderId} ignored: the fill is claimed on the source chain`);
-    return { newState, outputs, accountTxs };
-  }
   return requestFilledRouteReveal(context, canonicalRoute, accountId, ratio);
 };
 

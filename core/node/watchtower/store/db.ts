@@ -24,8 +24,6 @@ const DEFAULT_RECEIPT_TTL_MS = 365 * 24 * 60 * 60 * 1000;
 export const STATS_CACHE_TTL_MS = 5_000;
 export const META_STATS_KEY = 'meta:stats:v1';
 export const BOARD_EXPIRY_PREFIX = 'board_expiry:';
-export const REVEAL_PORT_PREFIX = 'reveal_port:';
-export const SENT_REVEALS_PREFIX = 'sent_reveals:';
 
 export class WatchtowerGlobalQuotaError extends Error {
   readonly code = 'TOWER_GLOBAL_QUOTA_EXCEEDED';
@@ -97,7 +95,6 @@ export const createWatchtowerStoreContext = (options: WatchtowerStoreOptions = {
     opened: false,
     cachedStats: null,
     lookupUsage: null,
-    revealPorts: null,
     appointmentWriteQueue: Promise.resolve(),
   };
 };
@@ -143,7 +140,7 @@ const readLookupUsage = async (
   await ensureWatchtowerStoreOpen(context);
   const bytesByKey = new Map<string, number>();
   let totalStoredBytes = 0;
-  for (const prefix of ['lookup:', BOARD_EXPIRY_PREFIX, REVEAL_PORT_PREFIX]) {
+  for (const prefix of ['lookup:', BOARD_EXPIRY_PREFIX]) {
     for await (const [key, raw] of context.db.iterator({ gte: prefix, lte: `${prefix}\xff` })) {
       const bytes = Buffer.byteLength(String(raw), 'utf8');
       bytesByKey.set(String(key), bytes);
@@ -167,10 +164,7 @@ const reserveWatchtowerQuota = async (
   }
   const usage = await readLookupUsage(context);
   const previousBytes = usage.bytesByKey.get(storageKey) ?? 0;
-  // Reveal ports have no owner to limit. Counted apart, a flood of them never takes a backup's place.
-  const isRevealPort = storageKey.startsWith(REVEAL_PORT_PREFIX);
-  const sameKind = [...usage.bytesByKey.keys()].filter(key => key.startsWith(REVEAL_PORT_PREFIX) === isRevealPort).length;
-  const nextLookupCount = sameKind + (previousBytes === 0 ? 1 : 0);
+  const nextLookupCount = usage.bytesByKey.size + (previousBytes === 0 ? 1 : 0);
   const nextTotalStoredBytes = usage.totalStoredBytes - previousBytes + storedBytes;
   if (nextLookupCount > context.maxLookupKeys) {
     throw new WatchtowerGlobalQuotaError(`lookupKeys=${nextLookupCount}:max=${context.maxLookupKeys}`);

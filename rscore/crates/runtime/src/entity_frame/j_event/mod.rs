@@ -368,7 +368,7 @@ mod tests {
                 "proposerIsLeft":false,"proofbodyHash":hash,"counterProofbody":proof
             }},
             {"type":"HashLadderRevealRegistered","data":{
-                "ladderHash":hash,"deadline":101,
+                "ladderHash":hash,"raisedAt":101,
                 "fillRatio":65535,"fullSecret":hash,"reveals":[hash,hash,hash,hash]
             }}
         ]));

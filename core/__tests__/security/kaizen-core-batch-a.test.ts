@@ -6,7 +6,7 @@ import { asTokenId } from '../../protocol/units';
 import { BLOCKCHAIN, TIMING } from '../../config/constants';
 import { getCreditRequestCap } from '../../account/config/defaults';
 import { requireCatalogAnchor } from '../../jurisdiction/machine/config/usd-reference-rate';
-import { CROSS_J_LEG_MARGIN } from '../../extensions/cross-j/deadlines';
+import { RESPONSE_SECONDS } from '../../account/config/dispute-config';
 import { buildCrossJurisdictionFillInstruction } from '../../extensions/cross-j/orderbook';
 import { applyCrossJurisdictionFillProgress, crossJurisdictionFillRatioAfter } from '../../extensions/cross-j';
 import { buildCrossJurisdictionFillProgressData } from '../../extensions/cross-j/fill-notice';
@@ -131,10 +131,10 @@ describe('kaizen core batch A (800+/1000 regressions)', () => {
     expect(trades[1]).toMatchObject({ makerOrderId: 'ask-2', qty: 1n });
   });
 
-  test('[860/1000] CROSS_J_LEG_MARGIN is a day and bounds current operator delivery config', () => {
-    expect(CROSS_J_LEG_MARGIN).toBe(86_400);
+  test('[860/1000] RESPONSE_SECONDS is a day and bounds current operator delivery config', () => {
+    expect(RESPONSE_SECONDS).toBe(86_400);
     const configured = BLOCKCHAIN.CONFIRMATION_BLOCKS * 12 + BLOCKCHAIN.J_WATCHER_POLL_INTERVAL_MS / 1000 + 24 + (2 * TIMING.TIMESTAMP_DRIFT_MS) / 1000;
-    expect(configured).toBeLessThanOrEqual(CROSS_J_LEG_MARGIN);
+    expect(configured).toBeLessThanOrEqual(RESPONSE_SECONDS);
   });
 
   test('[935/1000] demandSavingsRenewals picks identical first position regardless of Map insertion order', () => {
@@ -239,15 +239,14 @@ describe('kaizen core batch A (800+/1000 regressions)', () => {
     if (!refundRes.ok) expect(refundRes.rejection.message).toContain('no prepaid fee to refund');
   });
 
-  test('TS and Rust share identical cross-j deadline margin and zero credit request cap constants', () => {
+  test('TS and Rust share an identical response window and zero credit request cap constants', () => {
     const repoRoot = join(import.meta.dir, '../../..');
     const rustCrossJ = readFileSync(join(repoRoot, 'rscore/crates/engine/src/cross_j_route.rs'), 'utf8');
     const rustTokens = readFileSync(join(repoRoot, 'rscore/crates/protocol/src/tokens.rs'), 'utf8');
     const rustCreditRequest = readFileSync(join(repoRoot, 'rscore/crates/entity-kernel/src/account/credit_request.rs'), 'utf8');
 
-    expect(CROSS_J_LEG_MARGIN).toBe(86_400);
+    expect(RESPONSE_SECONDS).toBe(86_400);
     expect(rustCrossJ).toContain('pub const RESPONSE_SECONDS: u32 = 24 * 60 * 60;');
-    expect(rustCrossJ).toContain('pub const CROSS_J_LEG_MARGIN: u64 = RESPONSE_SECONDS as u64;');
     expect(getCreditRequestCap(requireCatalogAnchor(asTokenId(1)))).toBe(0n);
     expect(rustTokens).toContain('pub const CREDIT_REQUEST_CAP_USD: u64 = 0;');
     expect(rustCreditRequest).toContain('if cap <= BigInt::from(0)');

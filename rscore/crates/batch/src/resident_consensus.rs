@@ -268,7 +268,8 @@ pub struct ResidentCrossJMaterializationView {
     pub pull_ids: BTreeSet<String>,
     pub pending_cross_pull_close_ids: BTreeSet<String>,
     pub active: bool,
-    pub disputed_with_active: bool,
+    /// The second the running dispute started. `None` without one.
+    pub dispute_start: Option<u64>,
 }
 
 /// Transient sibling-Account evidence used only while choosing an atomic
@@ -319,7 +320,7 @@ fn is_cross_j_leg(tx: &AccountTx) -> bool {
     is_cross_j_opening(tx) || cross_j_close_order_id(tx).is_some()
 }
 
-/// TS `isLateOpeningAccountTx`: this lock came up after its Source deadline and opens nothing any more.
+/// TS `isLateOpeningAccountTx`: this lock came up too late and opens nothing any more.
 pub fn is_late_cross_j_opening(tx: &AccountTx, now_ms: u64) -> bool {
     matches!(tx, AccountTx::CrossPullLock { data } if xln_rscore_engine::is_opening_late(data, now_ms))
 }
@@ -1720,38 +1721,6 @@ impl ResidentConsensusEngine {
         Ok(htlc_deadlines(self.active_lock_deadlines()?, now, j_clock).1)
     }
 
-    /// Read only the source peers selected by Entity. Runtime uses its committed
-    /// parent root, while execution uses the Account round active at this wake.
-    pub fn source_claim_pulls(
-        &mut self,
-        peers: Vec<AccountId>,
-        selected_root: Option<[u8; 32]>,
-    ) -> Result<Vec<(AccountId, Vec<CanonicalValue>)>, BatchError> {
-        if peers.is_empty() {
-            return Ok(Vec::new());
-        }
-        let requests = peers.into_iter().map(|id| (id, ())).collect();
-        let read = |account: &AccountConsensus| {
-            if !active(account)? {
-                return Ok(Vec::new());
-            }
-            Ok(account
-                .replica()
-                .state()
-                .pulls()
-                .map(|(_, value)| value.clone())
-                .collect())
-        };
-        match selected_root {
-            Some(root) => self
-                .forest
-                .read_selected(root, requests, move |_, account, ()| read(account)),
-            None => self
-                .forest
-                .read_outbound(requests, move |_, account, _, ()| read(account)),
-        }
-    }
-
     /// Read what decides when a known secret must act, for the named committed
     /// inbound locks. Runtime selects its parent root; Entity reads its round.
     pub fn secret_due_accounts(
@@ -1843,17 +1812,17 @@ impl ResidentConsensusEngine {
                 })
                 .unwrap_or("active");
             let active = status == "active";
-            let disputed_with_active = status == "disputed"
-                && account
-                    .replica()
-                    .envelope()
-                    .field("activeDispute")
-                    .is_some();
+            let dispute_start = account
+                .replica()
+                .envelope()
+                .field("activeDispute")
+                .filter(|_| status == "disputed")
+                .map(|dispute| dispute.u64_field("disputeStartTimestamp").unwrap_or(0));
             Ok(ResidentCrossJMaterializationView {
                 pull_ids,
                 pending_cross_pull_close_ids,
                 active,
-                disputed_with_active,
+                dispute_start,
             })
         })
     }

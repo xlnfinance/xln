@@ -294,14 +294,10 @@ describe('standalone watchtower service', () => {
       const healthPayload = await health.json() as {
         ok: boolean;
         signerAddress?: string;
-        revealWalletAddress?: string;
         sweep?: { enabled?: boolean };
       };
       expect(healthPayload.ok).toBe(true);
       expect(healthPayload.signerAddress).toBe(server.store.signerAddress);
-      // An operator funds both addresses, so both are on show.
-      expect(healthPayload.revealWalletAddress).toBe(server.store.revealWalletAddress);
-      expect(server.store.revealWalletAddress).not.toBe(server.store.signerAddress);
       expect('actionPublicKey' in healthPayload).toBe(false);
       expect(healthPayload.sweep?.enabled).toBe(false);
     }

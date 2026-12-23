@@ -11,9 +11,7 @@ import {
   buildPreparedCrossJurisdictionRoute,
   deriveCrossJurisdictionPrivateSeed,
 } from '../../../../extensions/cross-j';
-import {
-  isRevealWorthCarrying, revealPortDeadline, revealPortOrderKey, revealPortOrderOf,
-} from '../../../../extensions/cross-j/reveal-port';
+import { crossJCarryAfter } from '../../../../extensions/cross-j/deadlines';
 import type { JInput } from '../../../../jurisdiction/machine/input';
 import { revealWitness } from '../../../../protocol/htlc/registry-slot';
 import { createEmptyEnv } from '../../../../runtime';
@@ -25,11 +23,13 @@ import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdi
 import {
   chainTime, closeRevealChain, fund, paidRatio, registerReveal, startRevealChain, until, type RevealChain,
 } from '../../../fixtures/jurisdiction/reveal-chains';
-import { addReplica, entity, installJurisdictions, makeState, registerTestSigner } from '../../../helpers/cross-j';
+import {
+  addReplica, entity, getTestAccountForWrite, installJurisdictions, makeState, registerTestSigner,
+} from '../../../helpers/cross-j';
 
 /**
- * A hub may disclose a fill whenever and as often as it likes before the Source registry closes. These are the ways it
- * could try to keep an honest Runtime from bringing the best of its reveals to the Target registry within the hour.
+ * In a dispute a hub may raise its Source ratio as often as it likes for one day. These are the ways it could try to
+ * keep a user who is online from bringing the final one to the Target registry on the last day.
  */
 const root = mkdtempSync(join(tmpdir(), 'xln-reveal-carrier-'));
 let source: RevealChain;
@@ -77,6 +77,14 @@ const makeUser = async (seed: string) => {
   const payer = makeState(entity('01'), signer, jurisdictionOf(source), entity('02'));
   const payee = makeState(entity('04'), signer, jurisdictionOf(target), entity('03'));
   for (const state of [payer, payee]) addReplica(env, state, signer);
+  /** The Target dispute runs since `now`, unless a test says otherwise. */
+  const dispute = (disputeStartTimestamp?: number): void => {
+    const account = getTestAccountForWrite(payee, entity('03'));
+    if (disputeStartTimestamp === undefined) delete account.activeDispute;
+    else account.activeDispute = { disputeStartTimestamp } as never;
+  };
+  dispute(now / 1_000);
+  const lastRaise = crossJCarryAfter(now / 1_000) * 1_000 + 999;
 
   const openSwap = (orderId: string, on = source) => {
     const leg = { tokenId: 1, amount: 1_000n };
@@ -95,20 +103,19 @@ const makeUser = async (seed: string) => {
       for (const state of [payer, payee]) state.crossJurisdictionSwaps!.set(orderId, { ...route, ...change });
     };
     store();
-    const order = revealPortOrderOf(route)!;
+    const ladder = route.targetPull!;
     const revealOf = (fillRatio: number) =>
       buildCrossJurisdictionPullReveal(route, fillRatio, deriveCrossJurisdictionPrivateSeed(seed, route));
     return {
-      route, order, revealOf, store,
-      closedAt: (order.sourceDeadline + 1) * 1_000,
-      disclose: (fillRatio: number) => registerReveal(on, order, revealOf(fillRatio)),
-      /** What the finalized Source event leaves in the user's own copies of the route. */
-      observe: (sourceRegistryFillRatio: number) => store({ sourceRegistryFillRatio }),
-      paid: () => paidRatio(target, order),
+      route, ladder, revealOf, store,
+      disclose: (fillRatio: number) => registerReveal(on, ladder, revealOf(fillRatio)),
+      paid: () => paidRatio(target, ladder),
     };
   };
   return {
-    env, now, signer, openSwap,
+    env, signer, openSwap, dispute,
+    /** The last moment before the carrier acts, and the first one at which it does. */
+    lastRaise, due: lastRaise + 1,
     payer: new Wallet(hexlify(getSignerPrivateKey(env, signer)), target.provider),
     /** Another process with the same committed state and nothing else. */
     restart: () => {
@@ -122,84 +129,48 @@ const makeUser = async (seed: string) => {
 };
 
 describe('a Runtime carries the reveals of its own users to the second chain', () => {
-  test('three hundred small raises cost three transactions, and the last of them is what the user is paid by', async () => {
+  test('three hundred small raises cost one transaction, and the last of them is what the user is paid by', async () => {
     const user = await makeUser('raises');
-    const { order, revealOf, disclose, observe, paid, closedAt } = user.openSwap('swap');
+    const { ladder: { fullHash, partialRoot }, revealOf, disclose, paid } = user.openSwap('swap');
     await disclose(1);
-    observe(1);
-    await carryDueReveals(user.env, user.now);
-    expect(await paid()).toBe(1);
-
     const { depository, signer } = source.adapter;
     const nonce = await source.provider.getTransactionCount(await signer.getAddress(), 'pending');
-    const { fullHash, partialRoot, sourceDeadline: deadline } = order;
     const raise = (step: number) => depository.registerHashLadderReveal(
-      { fullHash, partialRoot, deadline, witness: revealWitness(revealOf(0x1000 + step)) }, { nonce: nonce + step, gasLimit: 300_000 },
+      { fullHash, partialRoot, witness: revealWitness(revealOf(0x1000 + step)) }, { nonce: nonce + step, gasLimit: 300_000 },
     );
     for (let sent = 0; sent < 300; sent += 50) await Promise.all(Array.from({ length: 50 }, (_, step) => raise(sent + step)));
     await until('every raise', async () =>
       await source.provider.getTransactionCount(await signer.getAddress(), 'latest') === nonce + 300);
-    observe(0x1000 + 299);
-    await carryDueReveals(user.env, user.now + 30_000);
-    expect(await paid()).toBe(0x1000 + 299);
 
-    // One more step is too small to pay for while the hub can still take another one.
-    await disclose(0x1000 + 300);
-    observe(0x1000 + 300);
-    await carryDueReveals(user.env, order.sourceDeadline * 1_000);
-    expect(await user.transactions()).toBe(2);
-
-    // It has looked a second ago, so it looks again when its pause of half a minute is over.
-    await carryDueReveals(user.env, closedAt + 30_000);
-    expect(await paid()).toBe(0x1000 + 300);
-    await carryDueReveals(user.env, closedAt + 60_000);
-    expect(await user.transactions()).toBe(3);
-  }, 60_000);
-
-  test('no way to climb step by step makes a carrier pay for thirty steps before the Source registry closes', () => {
-    let [carried, paid] = [0, 0];
-    for (let disclosed = 1; disclosed <= 0xffff; disclosed += 1) {
-      if (!isRevealWorthCarrying(disclosed, carried, false)) continue;
-      [carried, paid] = [disclosed, paid + 1];
-    }
-    expect(paid).toBe(27);
-    expect(isRevealWorthCarrying(0, 0, true)).toBeFalse();
-    expect(isRevealWorthCarrying(5, 9, true)).toBeFalse();
-    expect(isRevealWorthCarrying(0x1fff, 0x1000, false)).toBeFalse();
-    expect(isRevealWorthCarrying(0x1fff, 0x1000, true)).toBeTrue();
-  });
-
-  test('a reveal that is older than the swap is found when the Source registry closes', async () => {
-    const user = await makeUser('early');
-    const { order, disclose, paid, closedAt } = user.openSwap('swap');
-    await disclose(0xffff);
-    await carryDueReveals(user.env, order.sourceDeadline * 1_000);
+    // The hub can still take another step, so nothing is paid for yet.
+    await carryDueReveals(user.env, user.lastRaise);
     expect(user.tried()).toEqual([]);
-    await carryDueReveals(user.env, closedAt);
-    expect(await paid()).toBe(0xffff);
-  });
+    await carryDueReveals(user.env, user.due);
+    expect(await paid()).toBe(0x1000 + 299);
+    await carryDueReveals(user.env, user.due + 60_000);
+    expect(await user.transactions()).toBe(1);
+  }, 60_000);
 
   test('nothing has to be remembered: not after a restart, nor after a reorganization of the second chain', async () => {
     const user = await makeUser('restart');
-    const { disclose, observe, paid } = user.openSwap('swap');
+    const { disclose, paid } = user.openSwap('swap');
     await disclose(0x4321);
-    observe(0x4321);
     const before = await target.provider.send('evm_snapshot', []);
-    await carryDueReveals(user.env, user.now);
+    await carryDueReveals(user.env, user.due);
     expect(await paid()).toBe(0x4321);
     await target.provider.send('evm_revert', [before]);
     expect(await paid()).toBe(0);
-    await carryDueReveals(user.restart(), user.now);
+    await carryDueReveals(user.restart(), user.due);
     expect(await paid()).toBe(0x4321);
   });
 
-  test('a lower reveal that the hub carries first does not make the user wait for the close of the Source registry', async () => {
+  test('a lower reveal that the hub carries first does not stand in for the final one', async () => {
     const user = await makeUser('stranger');
-    const { order, revealOf, disclose, store, paid } = user.openSwap('swap');
-    await registerReveal(target, order, revealOf(0x1111));
+    const { ladder, revealOf, disclose, store, paid } = user.openSwap('swap');
+    await registerReveal(target, ladder, revealOf(0x1111));
     await disclose(0x8421);
-    store({ sourceRegistryFillRatio: 0x8421, targetRegistryFillRatio: 0x1111 });
-    await carryDueReveals(user.env, user.now);
+    store({ targetRegistryFillRatio: 0x1111 });
+    await carryDueReveals(user.env, user.due);
     expect(await paid()).toBe(0x8421);
   });
 
@@ -207,14 +178,11 @@ describe('a Runtime carries the reveals of its own users to the second chain', (
     const user = await makeUser('silent');
     const [stuck, unknown, quick] = [user.openSwap('stuck', silent), user.openSwap('unknown'), user.openSwap('quick')];
     const elsewhere = { ...unknown.route.source, jurisdiction: `stack:4040:0x${'40'.repeat(20)}` };
-    unknown.store({ sourceRegistryFillRatio: 1, source: elsewhere });
-    for (const swap of [stuck, quick]) {
-      await swap.disclose(0x7000);
-      swap.observe(0x7000);
-    }
+    unknown.store({ source: elsewhere });
+    for (const swap of [stuck, quick]) await swap.disclose(0x7000);
     silent.process.kill('SIGSTOP');
     try {
-      const pass = carryDueReveals(user.env, user.now);
+      const pass = carryDueReveals(user.env, user.due);
       await until('quick order', async () => await quick.paid() === 0x7000, 5_000);
       expect(await stuck.paid()).toBe(0);
       silent.process.kill('SIGCONT');
@@ -231,18 +199,14 @@ describe('a Runtime carries the reveals of its own users to the second chain', (
   test('a batch of the user waits for one reveal, not for a whole row of them', async () => {
     const user = await makeUser('row');
     const swaps = ['one', 'two', 'three'].map(orderId => user.openSwap(orderId));
-    for (const swap of swaps) {
-      await swap.disclose(0x2222);
-      swap.observe(0x2222);
-    }
-    const { order, revealOf } = user.openSwap('own');
+    for (const swap of swaps) await swap.disclose(0x2222);
+    const { ladder, revealOf } = user.openSwap('own');
     await target.provider.send('evm_setAutomine', [false]);
     try {
-      const pass = carryDueReveals(user.env, user.now);
+      const pass = carryDueReveals(user.env, user.due);
       await until('first reveal', async () => await user.transactions('pending') === 1);
       const own = target.adapter.registerHashLadderReveal(getSignerPrivateKey(user.env, user.signer), {
-        fullHash: order.fullHash, partialRoot: order.partialRoot,
-        deadline: revealPortDeadline(order), witness: revealWitness(revealOf(1)),
+        fullHash: ladder.fullHash, partialRoot: ladder.partialRoot, witness: revealWitness(revealOf(1)),
       });
       // The first reveal waits for its block, so everything else of this signer is in the row behind it by now.
       await Bun.sleep(500);
@@ -258,73 +222,73 @@ describe('a Runtime carries the reveals of its own users to the second chain', (
 
   test('a signed batch that no node has seen yet goes first', async () => {
     const user = await makeUser('batch');
-    const { disclose, observe, paid } = user.openSwap('swap');
+    const { disclose, paid } = user.openSwap('swap');
     await disclose(0x4321);
-    observe(0x4321);
     const rawTransaction = await user.payer.signTransaction(await user.payer.populateTransaction({ to: user.signer }));
     user.env.infrastructure!.pendingCommittedJOutbox = [{
       jurisdictionName: jurisdictionOf(target).name, jTxs: [{ type: 'batch', data: { runtimeSubmitAttempt: { rawTransaction } } }],
     }] as unknown as JInput[];
-    await Promise.race([carryDueReveals(user.env, user.now), Bun.sleep(1_000)]);
+    await Promise.race([carryDueReveals(user.env, user.due), Bun.sleep(1_000)]);
     // Behind a missing nonce no node would count the reveal, and the next batch would be signed with the same one.
     expect(await target.provider.send('txpool_status', [])).toEqual({ pending: '0x0', queued: '0x0' });
     await (await target.provider.broadcastTransaction(rawTransaction)).wait();
-    await carryDueReveals(user.env, user.now + 30_000);
+    await carryDueReveals(user.env, user.due + 30_000);
     expect(await paid()).toBe(0x4321);
     expect(await user.transactions()).toBe(2);
   });
 
   test('no reveal is paid for behind a transaction that has no block yet, be it a batch or an earlier reveal', async () => {
     const user = await makeUser('pending');
-    const { disclose, observe, paid } = user.openSwap('swap');
+    const { disclose, paid } = user.openSwap('swap');
     await disclose(0x4321);
-    observe(0x4321);
     await target.provider.send('evm_setAutomine', [false]);
     try {
       await user.payer.sendTransaction({ to: user.signer });
-      await Promise.race([carryDueReveals(user.env, user.now), Bun.sleep(1_000)]);
+      await Promise.race([carryDueReveals(user.env, user.due), Bun.sleep(1_000)]);
       expect(await user.transactions('pending')).toBe(1);
     } finally {
       await target.provider.send('evm_setAutomine', [true]);
       await target.provider.send('evm_mine', []);
     }
-    await carryDueReveals(user.env, user.now + 30_000);
+    await carryDueReveals(user.env, user.due + 30_000);
     expect(await paid()).toBe(0x4321);
     expect(await user.transactions()).toBe(2);
   });
 
   test('two routes that share one slot are one order', async () => {
     const user = await makeUser('twins');
-    const { route, order, disclose, paid, closedAt } = user.openSwap('swap');
+    const { route, disclose, paid } = user.openSwap('swap');
     for (const { state } of user.env.state.eReplicas.values()) {
       state.crossJurisdictionSwaps!.set('twin', { ...route, orderId: 'twin' });
     }
     await disclose(0x0fff);
-    await carryDueReveals(user.env, closedAt);
+    await carryDueReveals(user.env, user.due);
     expect(await paid()).toBe(0x0fff);
-    expect(user.tried()).toEqual([revealPortOrderKey(order)]);
+    expect(user.tried()).toHaveLength(1);
     expect(await user.transactions()).toBe(1);
   });
 
-  test('a swap that is over, or whose hour has passed, is not even looked up', async () => {
+  test('a swap that is over, or whose Account is in no dispute, is not even looked up', async () => {
     const user = await makeUser('over');
-    const { order, store, disclose, closedAt } = user.openSwap('swap');
+    const { store, disclose } = user.openSwap('swap');
     await disclose(0xffff);
     for (const status of ['settled', 'cancelled'] as const) {
-      store({ status, sourceRegistryFillRatio: 0xffff });
-      await carryDueReveals(user.env, closedAt);
+      store({ status });
+      await carryDueReveals(user.env, user.due);
     }
-    store({ sourceRegistryFillRatio: 0xffff });
-    await carryDueReveals(user.env, (revealPortDeadline(order) + 1) * 1_000);
+    store();
+    user.dispute();
+    await carryDueReveals(user.env, user.due);
     expect(user.tried()).toEqual([]);
     expect(await user.transactions()).toBe(0);
   });
 
   test('a running Runtime does it without being asked, and a stopped one does not', async () => {
     const user = await makeUser('running');
-    const { disclose, observe, paid } = user.openSwap('swap');
+    const { disclose, paid } = user.openSwap('swap');
     await disclose(0x0abc);
-    observe(0x0abc);
+    // Two days and a minute ago.
+    user.dispute(Math.floor(Date.now() / 1_000) - crossJCarryAfter(0) - 60);
     startJurisdictionWatchers(user.env);
     try {
       await until('carried reveal', async () => await paid() === 0x0abc);

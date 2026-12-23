@@ -240,8 +240,6 @@ fn admit_pull_lock(
         ("pullId".into(), CanonicalValue::String(pull_id.clone())),
         ("tokenId".into(), number(token_raw)?),
         ("amount".into(), CanonicalValue::BigInt(amount.clone())),
-        ("claimedRatio".into(), number(0)?),
-        ("deadline".into(), number(uint(terms, "deadline")?)?),
         ("fullHash".into(), CanonicalValue::String(full_hash)),
         ("partialRoot".into(), CanonicalValue::String(partial_root)),
         ("crossJurisdiction".into(), binding_from_route(route, &leg)?),
@@ -389,18 +387,10 @@ fn opening_gas_error(
         .map(crate::tx::dispute_gas_budget::budget_error)
 }
 
-/// Whether it is too late to sign this pair. The Hub can publish the reveal before the user signs,
-/// so the user needs a full day on Target after its signature, and Target ends one day after Source
-/// (`late_open_loses` in proofs/lean/CrossJ.lean). TS `isCrossJOpeningLate`.
+/// Whether this pair may open no more. TS `isLateOpeningAccountTx`.
 pub fn is_opening_late(lock: &CanonicalValue, now_ms: u64) -> bool {
     lock.field("route")
-        .and_then(|route| route.field("sourcePull"))
-        .and_then(|pull| pull.field("deadline"))
-        .and_then(|deadline| match deadline {
-            CanonicalValue::Number(value) => number_u64(value, "deadline").ok(),
-            _ => None,
-        })
-        .is_some_and(|deadline| now_ms / 1_000 > deadline)
+        .is_some_and(|route| crate::cross_j_route::is_opening_late(route, now_ms))
 }
 
 /// Non-mutating; the inner error is a refusal that no capacity can lift.
@@ -435,7 +425,7 @@ pub(crate) fn apply_pull_lock(
     };
     if is_opening_late(data, current_timestamp) {
         return Ok(MutationDecision::rejected(
-            AccountRejection::CrossJSourceExpired,
+            AccountRejection::CrossJOpeningLate,
         ));
     }
     let payer = admitted.payer();
@@ -541,7 +531,6 @@ pub(crate) fn apply_pull_close(
     account: &mut AccountReplica,
     data: &CanonicalValue,
     proposer: Side,
-    current_timestamp: u64,
 ) -> Result<MutationDecision, TransitionError> {
     let data = match fields(data) {
         Ok(value) => value,
@@ -572,19 +561,12 @@ pub(crate) fn apply_pull_close(
             &binary,
         )
         .map_err(|error| format!("Invalid cross-j close binary: {error}"))?;
-        Ok((pull, is_source, ratio, uint(pull, "deadline")?))
+        Ok((pull, is_source, ratio))
     })();
-    let (pull, is_source, ratio, deadline) = match checked {
+    let (pull, is_source, ratio) = match checked {
         Ok(value) => value,
         Err(error) => return Ok(reject(error)),
     };
-    // A late Source signature pays the Hub after the Target port can no longer settle; one without a
-    // fill pays nobody. Target closes pay the user and retain their cooperative late-close authority.
-    if is_source && ratio > 0 && current_timestamp / 1_000 > deadline {
-        return Ok(MutationDecision::rejected(
-            AccountRejection::CrossJSourceExpired,
-        ));
-    }
     let outcome = (|| -> Result<_, String> {
         let amount = bigint(pull, "amount")?;
         let beneficiary = if amount > BigInt::from(0) {
@@ -723,9 +705,7 @@ mod tests {
     }
 
     const CREATED_AT_MS: u64 = 120_000;
-    const SOURCE_DEADLINE: u64 =
-        CREATED_AT_MS / 1_000 + 3 * crate::cross_j_route::CROSS_J_LEG_MARGIN;
-    const TARGET_DEADLINE: u64 = SOURCE_DEADLINE + crate::cross_j_route::CROSS_J_LEG_MARGIN;
+    const YEARS_LATER: u64 = 200_000_000_000;
     /// The smallest order size of the 18-decimal token that the target leg trades.
     const TARGET_LOT: i64 = 1_000_000_000_000;
     const FULL_REVEAL: [u8; 32] = [0xbb; 32];
@@ -770,7 +750,6 @@ mod tests {
         ]);
         let source_pull = object(vec![
             ("pullId", text("pull-1")),
-            ("deadline", number(SOURCE_DEADLINE).expect("deadline")),
             ("tokenId", number(1).expect("number")),
             ("amount", CanonicalValue::BigInt(abs(&amount))),
             ("signedAmount", CanonicalValue::BigInt(amount)),
@@ -779,7 +758,6 @@ mod tests {
         ]);
         let target_pull = object(vec![
             ("pullId", text("pull-2")),
-            ("deadline", number(TARGET_DEADLINE).expect("deadline")),
             ("tokenId", number(2).expect("number")),
             ("amount", CanonicalValue::BigInt(TARGET_LOT.into())),
             ("signedAmount", CanonicalValue::BigInt((-TARGET_LOT).into())),
@@ -945,10 +923,8 @@ mod tests {
         let identity = base.state().identity().clone();
         let pull = object(vec![
             ("pullId", text("pull-1")),
-            ("deadline", number(SOURCE_DEADLINE).expect("deadline")),
             ("tokenId", number(1).expect("number")),
             ("amount", CanonicalValue::BigInt(100.into())),
-            ("claimedRatio", number(0).expect("number")),
             ("fullHash", text(binary_hash(&FULL_REVEAL))),
             ("partialRoot", text(format!("0x{}", "cc".repeat(32)))),
             ("crossJurisdiction", source_binding()),
@@ -1143,8 +1119,6 @@ mod tests {
         );
 
         let source_id = test_pull_id(&lock_route_hash(), "source");
-        let pull = fields(locked.state().pull(&source_id).expect("pull")).unwrap();
-        let late = (uint(pull, "deadline").unwrap() + 1) * 1_000;
         let close = |ratio: u64| AccountTx::CrossPullClose {
             data: object(vec![
                 ("pullId", text(&source_id)),
@@ -1160,38 +1134,25 @@ mod tests {
                 ),
             ]),
         };
-        let apply = |ratio, now| {
+        let apply = |ratio| {
             SequentialAccountEngine::apply_with_context(
                 &locked,
                 Side::Left,
                 &close(ratio),
-                &AccountExecutionContext::new(now, now, 11, 8, 11),
+                &AccountExecutionContext::new(YEARS_LATER, YEARS_LATER, 11, 8, 11),
             )
             .expect("close")
         };
-        // The same valid reveal succeeds through the last ms of the deadline second.
-        assert_eq!(
-            apply(MAX_FILL_RATIO, late - 1).verdict(),
-            &AccountVerdict::Applied
-        );
-        let expired = apply(MAX_FILL_RATIO, late);
-        assert_eq!(
-            expired.verdict(),
-            &AccountVerdict::Rejected(AccountRejection::CrossJSourceExpired)
-        );
-        assert!(expired.candidate().is_none());
-        // The ladder is checked first, so a wrong opening is refused the same way at any time.
-        let malformed = apply(1, late);
-        assert_ne!(malformed.verdict(), expired.verdict());
-        assert_eq!(malformed.verdict(), apply(1, late - 1).verdict());
+        // The order has no term: years later the same opening still pays, and a cancel still frees the hold.
+        assert_eq!(apply(MAX_FILL_RATIO).verdict(), &AccountVerdict::Applied);
+        let malformed = apply(1);
+        assert_ne!(malformed.verdict(), &AccountVerdict::Applied);
         assert!(malformed.candidate().is_none());
-        for now in [late - 1, late] {
-            let closed = apply(0, now).committed().expect("cancel");
-            assert_eq!(closed.state().pull_count(), 0);
-            let delta = closed.state().delta(TokenId::new(1).unwrap()).unwrap();
-            assert_eq!(delta.hold(Side::Right), &BigInt::from(0));
-            assert_eq!(delta.offdelta(), &BigInt::from(0));
-        }
+        let closed = apply(0).committed().expect("cancel");
+        assert_eq!(closed.state().pull_count(), 0);
+        let delta = closed.state().delta(TokenId::new(1).unwrap()).unwrap();
+        assert_eq!(delta.hold(Side::Right), &BigInt::from(0));
+        assert_eq!(delta.offdelta(), &BigInt::from(0));
     }
 
     #[test]

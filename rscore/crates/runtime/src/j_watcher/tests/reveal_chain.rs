@@ -5,12 +5,12 @@ use ethabi::{Contract, Token};
 
 use super::*;
 use crate::j_submit::prepared_wire::decode_prepared_transaction;
-use crate::j_submit::{HashLadderRegistration, HashLadderWitness, RegistrySlot, Word};
+use crate::j_submit::{HashLadderRegistration, HashLadderWitness, Word};
 
 #[derive(Clone, Default)]
 pub(super) struct RevealChain {
-    /// The highest reveal and the block that raised it.
-    slots: BTreeMap<RegistrySlot, (HashLadderWitness, u64)>,
+    /// By ladder: the highest reveal and the block that raised it.
+    slots: BTreeMap<Word, (HashLadderWitness, u64)>,
     /// The transactions of the payer, by nonce.
     accepted: Vec<Word>,
     /// Those that no block holds yet.
@@ -34,8 +34,8 @@ impl FakeRpcServer {
         });
     }
 
-    pub(crate) fn highest_reveal(&self, slot: RegistrySlot) -> Option<HashLadderWitness> {
-        self.mutate(|chain| Some(chain.reveals.slots.get(&slot)?.0.clone()))
+    pub(crate) fn highest_reveal(&self, ladder_hash: Word) -> Option<HashLadderWitness> {
+        self.mutate(|chain| Some(chain.reveals.slots.get(&ladder_hash)?.0.clone()))
     }
 
     pub(crate) fn transactions(&self) -> usize {
@@ -102,7 +102,7 @@ fn registration(data: &[u8]) -> Option<HashLadderRegistration> {
     let [Token::Tuple(fields)] = &tokens[..] else {
         panic!("one registration: {tokens:?}");
     };
-    let [full_hash, partial_root, deadline, Token::Tuple(witness)] = &fields[..] else {
+    let [full_hash, partial_root, Token::Tuple(witness)] = &fields[..] else {
         panic!("registration: {fields:?}");
     };
     let [fill_ratio, full_secret, Token::FixedArray(reveals)] = &witness[..] else {
@@ -111,7 +111,6 @@ fn registration(data: &[u8]) -> Option<HashLadderRegistration> {
     Some(HashLadderRegistration {
         full_hash: word(full_hash),
         partial_root: word(partial_root),
-        deadline: number(deadline),
         witness: HashLadderWitness {
             fill_ratio: number(fill_ratio).try_into().expect("uint16"),
             full_secret: word(full_secret),
@@ -120,8 +119,8 @@ fn registration(data: &[u8]) -> Option<HashLadderRegistration> {
     })
 }
 
-fn slot_of(chain: &FakeChain, slot: RegistrySlot) -> (u64, u64) {
-    let highest = chain.reveals.slots.get(&slot);
+fn slot_of(chain: &FakeChain, ladder_hash: Word) -> (u64, u64) {
+    let highest = chain.reveals.slots.get(&ladder_hash);
     highest.map_or((0, 0), |(witness, block)| {
         (witness.fill_ratio.into(), *block)
     })
@@ -132,19 +131,21 @@ fn execute(chain: &mut FakeChain, transaction: Word, registrations: &[HashLadder
     let block = chain.head + 1;
     let mut logs = Vec::new();
     for registration in registrations {
-        let slot = registration.slot();
+        let ladder_hash = registration.ladder_hash();
         let witness = &registration.witness;
         let ratio = u64::from(witness.fill_ratio);
-        if ratio <= slot_of(chain, slot).0 {
+        if ratio <= slot_of(chain, ladder_hash).0 {
             continue;
         }
-        chain.reveals.slots.insert(slot, (witness.clone(), block));
+        chain.reveals.slots.insert(ladder_hash, (witness.clone(), block));
         let event = depository().event("HashLadderRevealRegistered");
         let topic = event.expect("compiled event").signature();
-        let deadline = ethabi::encode(&[Token::Uint(slot.1.into())]);
-        let topics = [topic.as_bytes(), &slot.0[..], &deadline[..]].map(hex_text);
+        let topics = [topic.as_bytes(), &ladder_hash[..]].map(hex_text);
         let bytes32 = |word: &Word| Token::FixedBytes(word.to_vec());
+        // Any second will do: the carrier reads the ratio and the witness.
+        let raised_at = block + 1;
         let data = ethabi::encode(&[
+            Token::Uint(raised_at.into()),
             Token::Uint(ratio.into()),
             bytes32(&witness.full_secret),
             Token::FixedArray(witness.reveals.iter().map(bytes32).collect()),
@@ -180,7 +181,7 @@ pub(super) fn answer(chain: &mut FakeChain, method: &str, params: &Value) -> Opt
             let data = hex::decode(data.trim_start_matches("0x")).expect("call hex");
             let slot = |name| {
                 let tokens = arguments(name, &data)?;
-                Some(slot_of(chain, (word(&tokens[0]), number(&tokens[1]))))
+                Some(slot_of(chain, word(&tokens[0])))
             };
             let value = slot("hashLadderReveals").map(|(ratio, _)| ratio);
             let value = value.or_else(|| slot("hashLadderRevealBlock").map(|(_, block)| block));

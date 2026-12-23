@@ -132,7 +132,7 @@ export const refuseStaleFrame = (
   });
 };
 
-/** Our pending frame opens a pair after its Source deadline. An honest peer never signs it. */
+/** Our pending frame opens a pair that may open no more. An honest peer never signs it. */
 export const isPendingOpeningLate = (account: AccountReplica, entityTimestamp: number): boolean =>
   Boolean(account.pendingFrame?.accountTxs.some(tx => isLateOpeningAccountTx(tx, entityTimestamp)));
 

@@ -86,9 +86,9 @@ fn is_retryable(tx: &AccountTx, rejection: &AccountRejection) -> bool {
 /// step except a user-authored upsert are paired the same way. Fail the
 /// proposal instead.
 fn critical_kind(tx: &AccountTx, rejection: &AccountRejection) -> Option<&'static str> {
-    // The peer chooses when its ACK arrives, so a lock or a close queued in time can come up
-    // after the Source deadline. Such a lock opens nothing and such a pull is settled by a dispute.
-    if matches!(rejection, AccountRejection::CrossJSourceExpired) {
+    // The peer chooses when its ACK arrives, so a lock queued in time can come up when the order
+    // may open no more. It opens nothing.
+    if matches!(rejection, AccountRejection::CrossJOpeningLate) {
         return None;
     }
     let critical = match tx {
@@ -600,16 +600,15 @@ mod tests {
             data: object("kind", CanonicalValue::String(kind.into())),
         };
         let invalid = AccountRejection::from(crate::ValidationRejection::SwapOfferId);
-        let expired = AccountRejection::CrossJSourceExpired;
+        let late = AccountRejection::CrossJOpeningLate;
         let close = AccountTx::CrossPullClose { data: pull.clone() };
         let lock = AccountTx::CrossPullLock { data: pull };
         for (tx, rejection, expected) in [
             (swap_resolve(), &invalid, Some("swap_resolve")),
             (lock.clone(), &invalid, Some("cross_pull_lock")),
-            (lock, &expired, None),
+            (lock, &late, None),
             (swap_offer(), &invalid, None),
-            (close.clone(), &invalid, Some("cross_pull_close")),
-            (close, &expired, None),
+            (close, &invalid, Some("cross_pull_close")),
             (settle("sign"), &invalid, Some("settle_transition")),
             (settle("upsert"), &invalid, None),
             (payment(), &invalid, None),

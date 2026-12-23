@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { crossJDeadlines } from '../../../extensions/cross-j/deadlines';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
 import { createEntityFrameCandidateState } from '../../../entity/state-clone';
@@ -1040,8 +1039,6 @@ describe('audit fail-fast regressions', () => {
           pullId: 'pull-1',
           tokenId: 1,
           amount: -100n,
-          claimedRatio: 0,
-          deadline: 120,
           fullHash: proof.fullHash,
           partialRoot: proof.partialRoot,
           crossJurisdiction: {
@@ -1335,7 +1332,7 @@ describe('audit fail-fast regressions', () => {
         amount: 100_000_000_000_000n,
       },
       sourcePull: {
-        pullId: 'timestamp-parity-pull', deadline: crossJDeadlines({ createdAt: 1 }).source,
+        pullId: 'timestamp-parity-pull',
         tokenId: 1,
         amount: 100n,
         signedAmount: -100n,
@@ -1343,7 +1340,7 @@ describe('audit fail-fast regressions', () => {
         partialRoot: `0x${'b2'.repeat(32)}`,
       },
       targetPull: {
-        pullId: 'timestamp-parity-target-pull', deadline: crossJDeadlines({ createdAt: 1 }).target,
+        pullId: 'timestamp-parity-target-pull',
         tokenId: 2,
         amount: 100_000_000_000_000n,
         signedAmount: -100_000_000_000_000n,
@@ -1575,8 +1572,6 @@ describe('audit fail-fast regressions', () => {
           pullId: 'target-pull',
           tokenId: 1,
           amount: 1_000n,
-          claimedRatio: 0,
-          deadline: 120,
           fullHash: `0x${'aa'.repeat(32)}`,
           partialRoot: `0x${'bb'.repeat(32)}`,
           crossJurisdiction: {

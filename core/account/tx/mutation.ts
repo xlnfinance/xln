@@ -192,7 +192,7 @@ export const applyAccountTxMutation = async (
     case 'htlc_lock': return handleHtlcLock(account, tx, byLeft, jHeight, timestamp);
     case 'htlc_resolve': return applyHtlcResolve(context);
     case 'cross_pull_lock': return handlePullLock(account.state, tx, byLeft, jHeight, timestamp);
-    case 'cross_pull_close': return handleCrossPullClose(account.state, tx, byLeft, timestamp);
+    case 'cross_pull_close': return handleCrossPullClose(account.state, tx, byLeft);
     case 'swap_offer': return handleSwapOffer(account, tx, byLeft, jHeight, isValidation);
     case 'swap_resolve': return handleSwapResolve(account, tx, byLeft, jHeight, isValidation);
     case 'swap_cancel_request':

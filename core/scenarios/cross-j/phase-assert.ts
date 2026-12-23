@@ -1,6 +1,5 @@
 import { isLeftEntity } from '../../account/utils';
 import { CROSS_J_MAX_FILL_RATIO, crossJurisdictionLegPull, deriveCanonicalCrossJurisdictionMarket } from '../../extensions/cross-j';
-import { crossJDeadlines } from '../../extensions/cross-j/deadlines';
 import { crossJurisdictionBookOwnerRef } from '../../extensions/cross-j/market';
 import { deriveTransferOffdeltaChange } from '../../protocol/transform/delta-movement';
 import { asTokenId } from '../../protocol/units';
@@ -176,7 +175,6 @@ export const assertCrossJOpenHolds = (
   route: CrossJurisdictionSwapRoute,
   role: CrossJRole,
 ): void => {
-  const deadlines = crossJDeadlines(route);
   for (const { leg, actor, peer } of crossJAccountLegs(route, role)) {
     const terms = route[leg];
     const account = getAccountReplica(env, actor, peer);
@@ -188,9 +186,8 @@ export const assertCrossJOpenHolds = (
     assert(
       pull && locked && locked.crossJurisdiction.leg === leg &&
       locked.crossJurisdiction.orderId === route.orderId && locked.crossJurisdiction.routeHash === route.routeHash &&
-      locked.tokenId === terms.tokenId && locked.amount === (leftPays ? -terms.amount : terms.amount) &&
-      pull.deadline === deadlines[leg] && locked.deadline === deadlines[leg],
-      `${label} committed Pull matches the signed leg and deadline`, env,
+      locked.tokenId === terms.tokenId && locked.amount === (leftPays ? -terms.amount : terms.amount),
+      `${label} committed Pull matches the signed leg`, env,
     );
     assert(
       delta?.offdelta === 0n && delta.leftHold === (leftPays ? terms.amount : 0n) &&

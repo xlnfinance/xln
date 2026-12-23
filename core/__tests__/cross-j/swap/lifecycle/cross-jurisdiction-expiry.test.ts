@@ -12,7 +12,6 @@ import {
   buildCrossJurisdictionPullBinding,
   isCrossJurisdictionTerminalStatus,
 } from '../../../../extensions/cross-j';
-import { crossJDeadlines, crossJSourceClaimAt } from '../../../../extensions/cross-j/deadlines';
 import { createEmptyEnv } from '../../../../runtime';
 import type { EntityInput } from '../../../../entity/types';
 import {
@@ -26,11 +25,11 @@ import {
   putTestAccountPull,
 } from '../../../helpers/cross-j';
 
-test('only an explicit cancel closes an unfilled pair at the source claim boundary', async () => {
+test('only an explicit cancel closes an unfilled pair, however old the order is', async () => {
   const createdAt = 10_000;
-  const claimAt = crossJSourceClaimAt(crossJDeadlines({ createdAt }).source);
+  const yearsLater = 200_000_000_000;
   const env = createEmptyEnv('cross-expiry-holds');
-  env.state.timestamp = claimAt;
+  env.state.timestamp = yearsLater;
   const sourceJ = makeJurisdiction('Source', 1, '11', '12');
   const targetJ = makeJurisdiction('Target', 8453, '21', '22');
   const sourceUser = entity('a1');
@@ -71,7 +70,7 @@ test('only an explicit cancel closes an unfilled pair at the source claim bounda
     [source, sourceUser, 'source'],
     [target, targetUser, 'target'],
   ] as const) {
-    state.timestamp = claimAt;
+    state.timestamp = yearsLater;
     state.crontabState = initCrontab();
     state.crossJurisdictionSwaps?.set(route.orderId, route);
     const account = getTestAccountForWrite(state, peer);
@@ -83,13 +82,12 @@ test('only an explicit cancel closes an unfilled pair at the source claim bounda
     putTestAccountPull(account, pull.pullId, {
       ...pull,
       amount: pull.signedAmount,
-      claimedRatio: 0,
       crossJurisdiction: buildCrossJurisdictionPullBinding(route, leg),
       createdHeight: 0,
       createdTimestamp: createdAt,
     });
   }
-  for (const at of [claimAt - 1, claimAt]) {
+  for (const at of [yearsLater - 1, yearsLater]) {
     source.timestamp = env.state.timestamp = at;
     const swept = handleOrderbookSweepCrossJurisdictionEntityTx(env, source, {
       type: 'orderbookSweepCrossJurisdiction',
@@ -127,7 +125,7 @@ test('only an explicit cancel closes an unfilled pair at the source claim bounda
     const deltaBefore = account.state.deltas.get(1)!;
     expect(deltaBefore.leftHold + deltaBefore.rightHold).toBeGreaterThan(0n);
     const beforeRoot = computeAccountStateRoot(account.state);
-    const closed = await applyAccountTxToMutableReplica(account, tx, sender === account.state.leftEntity, claimAt, 1);
+    const closed = await applyAccountTxToMutableReplica(account, tx, sender === account.state.leftEntity, yearsLater, 1);
     expect(closed.ok).toBe(true);
     const after = account.state.deltas.get(1)!;
     expect(after.offdelta).toBe(deltaBefore.offdelta);

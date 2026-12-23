@@ -24,7 +24,6 @@ import { createEmptyEnv } from '../../../runtime';
 import type { AccountInput, AccountReplica, AccountTx } from '../../../types/account';
 import type { EntityTx } from '../../../types/entity-tx';
 import { entity, jref, makeAccount, makeJurisdiction, putTestAccountDelta } from '../../helpers/cross-j';
-import { crossJDeadlines } from '../../../extensions/cross-j/deadlines';
 
 const SELF = entity('11');
 const PEER = entity('22');
@@ -125,15 +124,14 @@ describe('peer Account input is a typed reject, never a Runtime halt', () => {
     }
   });
 
-  const deadlines = crossJDeadlines({ createdAt: 1 });
-  const pull = { pullId: `0x${'aa'.repeat(32)}`, tokenId: 1, amount: 10n ** 18n, signedAmount: 10n ** 18n, deadline: deadlines.source,
+  const pull = { pullId: `0x${'aa'.repeat(32)}`, tokenId: 1, amount: 10n ** 18n, signedAmount: 10n ** 18n,
     fullHash: `0x${'bb'.repeat(32)}`, partialRoot: `0x${'cc'.repeat(32)}` };
   const validRoute = (): Record<string, unknown> => ({
     orderId: 'order-1',
     source: { jurisdiction: SOURCE_J, entityId: PEER, counterpartyEntityId: SELF, tokenId: 1, amount: 10n ** 18n },
     target: { jurisdiction: TARGET_J, entityId: PEER, counterpartyEntityId: SELF, tokenId: 2, amount: 10n ** 18n },
     status: 'resting', createdAt: 1, updatedAt: 1,
-    sourcePull: { ...pull }, targetPull: { ...pull, pullId: `0x${'dd'.repeat(32)}`, tokenId: 2, deadline: deadlines.target },
+    sourcePull: { ...pull }, targetPull: { ...pull, pullId: `0x${'dd'.repeat(32)}`, tokenId: 2 },
   });
 
   const crossLock = (route: Record<string, unknown>): AccountTx => ({

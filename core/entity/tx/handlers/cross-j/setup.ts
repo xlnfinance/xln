@@ -18,7 +18,7 @@ import {
   validateCrossJurisdictionLocalBinding,
   validateCrossJurisdictionRouteTransition,
 } from '../../j-events-htlc/cross-jurisdiction-helpers';
-import { crossJNewRouteError, crossJOpeningTimeError } from '../../../../extensions/cross-j/deadlines';
+import { crossJOpeningTimeError } from '../../../../extensions/cross-j/deadlines';
 import { LIMITS } from '../../../../config/constants';
 import { storeCrossJurisdictionRoute } from './route-lifetime';
 import { normalizeEntityRef , findAccountKey } from '../../account-key';
@@ -417,7 +417,7 @@ const requireOpeningRoute = (incoming: CrossJurisdictionSwapRoute): void => {
   if (!isCrossJurisdictionOpeningRoute(incoming)) {
     throw rejectFailure('CROSS_J_REGISTER_ROUTE_NOT_OPENING', `CROSS_J_REGISTER_ROUTE_NOT_OPENING:${incoming.orderId}`);
   }
-  // Preserve the typed peer refusal before deadline validation needs both legs.
+  // Preserve the typed peer refusal before the checks that need both legs.
   if (!incoming.sourcePull || !incoming.targetPull) {
     throw rejectFailure('CROSS_J_REGISTER_OPENING_PULLS_MISSING', `CROSS_J_REGISTER_OPENING_PULLS_MISSING:${incoming.orderId}`);
   }
@@ -453,9 +453,9 @@ export const handleRegisterCrossJurisdictionSwapEntityTx = (
   const sourceHubEntityId = normalizeEntityRef(route.source.counterpartyEntityId);
   const targetHubEntityId = normalizeEntityRef(route.target.entityId);
   const existing = newState.crossJurisdictionSwaps?.get(route.orderId);
-  // A route hash opens once: after its end the Entity may already have forgotten it.
+  // A route hash opens once: an Entity may already have forgotten one that can open no more.
   const transitionError = !existing
-    ? crossJNewRouteError(route, newState.timestamp)
+    ? crossJOpeningTimeError(route, newState.timestamp)
     : validateCrossJurisdictionRouteTransition(existing, route);
   if (transitionError) {
     addMessage(newState, `❌ Cross-j swap ${route.orderId} register blocked: ${transitionError}`);

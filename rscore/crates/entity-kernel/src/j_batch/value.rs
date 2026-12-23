@@ -381,7 +381,6 @@ pub fn canonical_j_batch(value: &JBatch) -> Result<CanonicalValue, JBatchError> 
                 Ok(object([
                     ("fullHash", text(hex(&op.full_hash))),
                     ("partialRoot", text(hex(&op.partial_root))),
-                    ("deadline", number(op.deadline, "hashLadder.deadline")?),
                     (
                         "witness",
                         object([
@@ -1059,12 +1058,7 @@ fn decode_batch_at(value: &CanonicalValue, context: &str) -> Result<JBatch, JBat
             f.get("hashLadderRegistrations")?,
             "batch.hashLadderRegistrations",
             |v, c| {
-                let x = Fields::new(
-                    v,
-                    c,
-                    &["fullHash", "partialRoot", "deadline", "witness"],
-                    &[],
-                )?;
+                let x = Fields::new(v, c, &["fullHash", "partialRoot", "witness"], &[])?;
                 let w = Fields::new(
                     x.get("witness")?,
                     c,
@@ -1076,7 +1070,6 @@ fn decode_batch_at(value: &CanonicalValue, context: &str) -> Result<JBatch, JBat
                 Ok(HashLadderRegistration {
                     full_hash: fixed(x.get("fullHash")?, c)?,
                     partial_root: fixed(x.get("partialRoot")?, c)?,
-                    deadline: safe_u64(x.get("deadline")?, c)?,
                     witness: HashLadderWitness {
                         fill_ratio: u16::try_from(ratio).map_err(|_| err(format!("U16:{c}")))?,
                         full_secret: fixed(w.get("fullSecret")?, c)?,

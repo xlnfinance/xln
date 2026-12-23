@@ -93,8 +93,8 @@ const validatePull = (key: unknown, value: unknown, context: string): void => {
   const pull = validateObject(value, context);
   requireExactBoundaryKeys(
     pull,
-    HASHABLE_PULL_COMMITMENT_FIELDS.filter(field => field !== 'claimedRatio'),
-    ['claimedRatio'],
+    HASHABLE_PULL_COMMITMENT_FIELDS,
+    [],
     `${context}.fields`,
   );
   const pullId = validateString(pull['pullId'], `${context}.pullId`);
@@ -103,10 +103,8 @@ const validatePull = (key: unknown, value: unknown, context: string): void => {
   requireSignedAssetAmount(pull['amount'], `${context}.amount`);
   requireHash(pull['fullHash'], `${context}.fullHash`);
   requireHash(pull['partialRoot'], `${context}.partialRoot`);
-  requireBoundaryInteger(pull['deadline'], `${context}.deadline`, 1);
   requireBoundaryInteger(pull['createdHeight'], `${context}.createdHeight`);
   requireBoundaryInteger(pull['createdTimestamp'], `${context}.createdTimestamp`);
-  if (pull['claimedRatio'] !== undefined) requireBoundaryInteger(pull['claimedRatio'], `${context}.claimedRatio`);
   validatePullBinding(pull['crossJurisdiction'], `${context}.crossJurisdiction`);
 };
 

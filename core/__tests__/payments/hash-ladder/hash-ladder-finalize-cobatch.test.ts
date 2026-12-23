@@ -24,10 +24,9 @@ import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 
 const hash = (byte: string): string => `0x${byte.repeat(64)}`;
 
-const registration = (deadline = 100) => ({
+const registration = (partialRoot = hash('2')) => ({
   fullHash: hash('1'),
-  partialRoot: hash('2'),
-  deadline,
+  partialRoot,
   witness: {
     fillRatio: 0x1000,
     fullSecret: hash('0'),
@@ -76,26 +75,26 @@ describe('hash-ladder / dispute batch ordering', () => {
     const counterparty = entity('62');
     const eth = makeJurisdiction('Ethereum', 1, '11', '12');
     const state = makeState(hub, addr('64'), eth, counterparty);
-    const sourceRoute = (orderId: string, user: string, deadline: number) => ({
+    const sourceRoute = (orderId: string, user: string, partialRoot: string) => ({
       orderId,
       source: { jurisdiction: jref(eth), entityId: user, counterpartyEntityId: hub },
       target: { jurisdiction: 'elsewhere', entityId: entity('65'), counterpartyEntityId: entity('66') },
-      sourcePull: { fullHash: hash('1'), partialRoot: hash('2'), deadline },
-      targetPull: { fullHash: hash('1'), partialRoot: hash('2'), deadline: deadline + 3600 },
+      sourcePull: { fullHash: hash('1'), partialRoot },
+      targetPull: { fullHash: hash('1'), partialRoot },
     }) as unknown as CrossJurisdictionSwapRoute;
     state.crossJurisdictionSwaps = new Map([
-      ['closed', sourceRoute('closed', counterparty, 100)],
-      ['other-user', sourceRoute('other-user', entity('63'), 200)],
+      ['closed', sourceRoute('closed', counterparty, hash('a'))],
+      ['other-user', sourceRoute('other-user', entity('63'), hash('b'))],
     ]);
     const batch = createEmptyBatch();
     batch.disputeFinalizations.push({ counterentity: counterparty } as never);
-    // This Account's reveal, the same ladder for another deadline, another user's, and one no route here knows.
-    batch.hashLadderRegistrations.push(registration(100), registration(3700), registration(200), registration(300));
+    // This Account's reveal, another user's, and one no route here knows.
+    batch.hashLadderRegistrations.push(registration(hash('a')), registration(hash('b')), registration(hash('c')));
 
     expect(scrubDisputeFinalizationsForCounterparty(batch, counterparty)).toBe(1);
     expect(scrubSourceHashLadderRegistrationsForCounterparty(state, batch, counterparty)).toBe(1);
     expect(batch.disputeFinalizations).toHaveLength(0);
-    expect(batch.hashLadderRegistrations.map(({ deadline }) => deadline)).toEqual([3700, 200, 300]);
+    expect(batch.hashLadderRegistrations.map(({ partialRoot }) => partialRoot)).toEqual([hash('b'), hash('c')]);
   });
 
   test('observed counter-proof preserves a strictly better queued branch', () => {

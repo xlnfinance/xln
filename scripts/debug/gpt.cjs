@@ -178,7 +178,6 @@ const CORE_FILES = {
     'entity/tx/handlers/cross-j/setup.ts',   // Cross-j setup/admission path
     'entity/tx/handlers/cross-j/book-order.ts', // Remote book-order admission
     'entity/tx/handlers/cross-j/fill.ts',    // Cross-j fill notice routing
-    'extensions/cross-j/reveal-port/index.ts', // What is left to carry to the Target registry
     'runtime/registration/reveal-carrier.ts', // Carries reveals for the users of this Runtime
     'entity/tx/handlers/cross-j/clear.ts',   // Cross-j route cleanup
     'entity/tx/handlers/cross-j/sweep.ts',   // Cross-j terminal sweep
@@ -380,7 +379,6 @@ const CROSS_FILES = {
     'entity/tx/handlers/cross-j/setup.ts',
     'entity/tx/handlers/cross-j/book-order.ts',
     'entity/tx/handlers/cross-j/fill.ts',
-    'extensions/cross-j/reveal-port/index.ts',
     'runtime/registration/reveal-carrier.ts',
     'entity/tx/handlers/cross-j/clear.ts',
     'entity/tx/handlers/cross-j/sweep.ts',

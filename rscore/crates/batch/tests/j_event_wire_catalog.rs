@@ -203,7 +203,7 @@ fn catalog() -> Vec<JurisdictionEvent> {
         JurisdictionEvent::HashLadderRevealRegistered(HashLadderRevealRegisteredEvent {
             metadata: metadata(),
             ladder_hash: b32(38),
-            deadline: 45,
+            raised_at: 45,
             fill_ratio: 39,
             full_secret: b32(40),
             reveals: [b32(41), b32(42), b32(43), b32(44)],

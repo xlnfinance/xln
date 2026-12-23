@@ -1,4 +1,4 @@
-import { crossJRouteEnd } from '../../../../extensions/cross-j/deadlines';
+import { isCrossJOpeningLate } from '../../../../extensions/cross-j/deadlines';
 import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
 import type { EntityInput, EntityState } from '../../../types';
@@ -12,7 +12,7 @@ import {
 
 type CrossJurisdictionSweepTx = Extract<EntityTx, { type: 'orderbookSweepCrossJurisdiction' }>;
 
-/** The wake of one order: forget it once no chain can pay it and nothing here names it. It never closes an order. */
+/** The wake of one order: forget it once it can open no more and nothing here names it. It never closes an order. */
 export const handleOrderbookSweepCrossJurisdictionEntityTx = (
   env: EntityRuntimeContext,
   entityState: EntityState,
@@ -24,7 +24,7 @@ export const handleOrderbookSweepCrossJurisdictionEntityTx = (
   const route = newState.crossJurisdictionSwaps?.get(orderId);
   // A repeated wake of an order that is already forgotten.
   if (!route) return { newState, outputs: [] };
-  if (newState.timestamp >= crossJRouteEnd(route) && !isCrossJurisdictionRouteNeeded(env, newState, route)) {
+  if (isCrossJOpeningLate(route, newState.timestamp) && !isCrossJurisdictionRouteNeeded(env, newState, route)) {
     deleteCrossJurisdictionRoute(newState, route);
     addMessage(newState, `🌉 Cross-j order ${orderId} forgotten`);
   } else {

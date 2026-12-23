@@ -5,7 +5,7 @@ use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 
 use super::recovery::{AccountViews, Latches, release_submitted};
 use super::{
-    JBatch, JBatchState, RegistrySlot, batch_is_empty, proof_body_hash, supersede_sent_batch,
+    JBatch, JBatchState, batch_is_empty, proof_body_hash, supersede_sent_batch,
 };
 use crate::local_control::fixed_hex;
 use crate::{EntityFrameEvent, EntityKernelError, EntityStateSlice};
@@ -102,10 +102,10 @@ pub(crate) fn scrub_counter_disputes_superseded_by_observed(
 /// that dispute is final the write changes no payout and only costs gas.
 pub(crate) fn scrub_source_registrations(
     batch: &mut JBatch,
-    source_slots: &BTreeSet<RegistrySlot>,
+    source_ladders: &BTreeSet<[u8; 32]>,
 ) -> usize {
     remove_matching(&mut batch.hash_ladder_registrations, |row| {
-        source_slots.contains(&row.slot())
+        source_ladders.contains(&row.ladder_hash())
     })
 }
 
@@ -495,21 +495,18 @@ mod tests {
             cooperative: false,
             submit_not_before_timestamp: None,
         });
-        let registration = |ladder: u8, deadline| crate::j_batch::HashLadderRegistration {
+        let registration = |ladder: u8| crate::j_batch::HashLadderRegistration {
             full_hash: [ladder; 32],
             partial_root: [0; 32],
-            deadline,
             witness: crate::j_batch::HashLadderWitness {
                 fill_ratio: 1,
                 full_secret: [0; 32],
                 reveals: [[0; 32]; 4],
             },
         };
-        let source = registration(7, 100);
-        let other_deadline = registration(7, 101);
-        let other_ladder = registration(8, 100);
-        batch.hash_ladder_registrations =
-            vec![source.clone(), other_deadline.clone(), other_ladder.clone()];
+        let source = registration(7);
+        let other_ladder = registration(8);
+        batch.hash_ladder_registrations = vec![source.clone(), other_ladder.clone()];
         assert_eq!(
             scrub_dispute_starts_for_counterparty(&mut batch, &target),
             1
@@ -519,14 +516,11 @@ mod tests {
             1
         );
         assert_eq!(
-            scrub_source_registrations(&mut batch, &BTreeSet::from([source.slot()])),
+            scrub_source_registrations(&mut batch, &BTreeSet::from([source.ladder_hash()])),
             1
         );
         assert_eq!(batch.dispute_starts[0].counterentity, other);
-        assert_eq!(
-            batch.hash_ladder_registrations,
-            [other_deadline, other_ladder]
-        );
+        assert_eq!(batch.hash_ladder_registrations, [other_ladder]);
     }
 
     fn dispute_accounts(peer: [u8; 32], observed: bool, timeout: u64) -> AccountViews {

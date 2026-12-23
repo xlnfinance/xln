@@ -10,7 +10,7 @@ import "./math/WideMath.sol";
 
 // ========== SHARED ERRORS ==========
 // Selectors are name-derived. Declared once so Account (library) and Depository
-// cannot drift. Depository-only codes (E11/E12) stay on Depository.
+// cannot drift. The Depository-only code E11 stays on Depository.
 // Account-only errors bubble through Depository's DELEGATECALL boundary. The
 // ABI-only interface below exposes those same zero-argument selectors without
 // unreachable constructor branches.
@@ -355,9 +355,6 @@ struct HashLadderWitness {
 struct HashLadderRegistration {
   bytes32 fullHash;
   bytes32 partialRoot;
-  // Reveal deadline of the Pull this evidence serves, in Unix seconds. Only a
-  // Pull signed with the same ladder and deadline reads it.
-  uint256 deadline;
   HashLadderWitness witness;
 }
 

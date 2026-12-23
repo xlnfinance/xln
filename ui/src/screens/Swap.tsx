@@ -37,7 +37,6 @@ import {
   readSwapAccount,
   submitSwapPlan,
 } from '../runtime/financial/swap';
-import { useCoveredSwaps } from '../runtime/reveal-ports';
 import { PRICE_DECIMALS, amountInputText, formatMoney, formatLimit, parseAmount } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
 import { openSwapOffers, useWallet } from '../runtime/views';
@@ -52,15 +51,6 @@ const normalizeId = (value: unknown): string =>
   String(value || '')
     .trim()
     .toLowerCase();
-
-function OfflineCover({ orderId, network }: { orderId: string; network: string }) {
-  const covered = useCoveredSwaps(state => state.swapIds.has(orderId));
-  return covered ? (
-    <span className="s" style={{ whiteSpace: 'normal' }} data-testid="cross-order-covered">
-      Watchtower accepted the proof relay to {network}. Delivery is not guaranteed.
-    </span>
-  ) : null;
-}
 
 export function Swap() {
   const [params, setParams] = useSearchParams();
@@ -788,13 +778,14 @@ export function Swap() {
             <div className="card tight">
               <div className="field-head" data-testid="cross-swap-safety" style={{ marginBottom: 8 }}>
                 <span className="note" style={{ margin: 0 }}>
-                  Stay online until both networks settle, then check the destination balance
+                  Stay online until the swap ends. No watchtower can settle it for you
                 </span>
                 <details className="ux-help">
                   <summary>?</summary>
                   <p className="note">
-                    This device finishes the swap on both networks. Use Clear to settle fills, or Cancel rest to
-                    settle fills and release the remaining hold.
+                    An order rests until you cancel it. If the hub stops answering, this wallet has one day to settle
+                    the order on both networks. Use Clear to settle fills, or Cancel rest to settle fills and release
+                    the remaining hold.
                   </p>
                 </details>
               </div>
@@ -1081,10 +1072,6 @@ export function Swap() {
                             ? `filled ${amountInputText(order.filledSourceAmount, sMeta.decimals)} ${sMeta.symbol} so far`
                             : 'nothing filled yet'}
                         </span>
-                        <OfflineCover
-                          orderId={order.orderId}
-                          network={networkLabel(order.targetJurisdiction) || 'the other network'}
-                        />
                       </span>
                       <span className="r">
                         <span className="cross-order-status">

@@ -45,8 +45,6 @@ test('authenticated J finality retires the Account dispute epoch', () => {
       pullId: 'stale-after-finality',
       tokenId: 1,
       amount: -1n,
-      claimedRatio: 0,
-      deadline: 120,
       fullHash: `0x${'aa'.repeat(32)}`,
       partialRoot: `0x${'bb'.repeat(32)}`,
       createdHeight: 1,

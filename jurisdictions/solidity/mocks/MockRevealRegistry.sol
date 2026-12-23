@@ -2,12 +2,13 @@
 pragma solidity ^0.8.24;
 
 import "../ClauseEvaluator.sol";
+import {HashLadderSlot} from "../HashLadderRegistry.sol";
 
 /// @notice Test stand-in for the Depository reveal registries. Forwards
 /// applyBatch so msg.sender inside the transformer is a registry-backed
 /// contract, and lets tests set arbitrary records.
 contract MockRevealRegistry is IHashLadderRevealRegistry, ISecretRevealRegistry {
-  mapping(bytes32 => mapping(uint256 => uint16)) public hashLadderReveals;
+  mapping(bytes32 => HashLadderSlot) private _slots;
   mapping(bytes32 => uint256) public secretReveals;
 
   function revealSecret(bytes32 secret) external {
@@ -17,8 +18,13 @@ contract MockRevealRegistry is IHashLadderRevealRegistry, ISecretRevealRegistry 
     }
   }
 
-  function setReveal(bytes32 ladderHash, uint256 deadline, uint16 fillRatio) external {
-    hashLadderReveals[ladderHash][deadline] = fillRatio;
+  function setReveal(bytes32 ladderHash, uint48 raisedAt, uint16 fillRatio) external {
+    _slots[ladderHash] = HashLadderSlot(fillRatio, raisedAt, uint48(block.number));
+  }
+
+  function hashLadderReveals(bytes32 ladderHash, uint256 latest) external view returns (uint16) {
+    HashLadderSlot storage slot = _slots[ladderHash];
+    return slot.raisedAt > latest ? 0 : slot.fillRatio;
   }
 
   function applyBatchViaRegistry(

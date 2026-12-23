@@ -7,20 +7,20 @@ export const ladderHashForPull = (pull: { fullHash: string; partialRoot: string 
   ethers.keccak256(ethers.concat([pull.fullHash, pull.partialRoot])).toLowerCase();
 
 /**
- * The registry files a reveal under (ladder, deadline) and never says for whom. Both legs of a route share the ladder,
- * so the deadline and the chain tell which leg this slot pays. The deadline goes first: every reveal of the chain is
- * compared with every route, and only a hash costs anything.
+ * The registry files a reveal under its ladder and never says for whom. Both legs of a route share the ladder and lie
+ * on different chains, so the chain tells which leg this slot pays. The chain goes first, because only a hash costs
+ * anything.
  */
 export const routeLegOfRegistrySlot = (
   route: CrossJurisdictionSwapRoute,
   stackId: string,
-  slot: { ladderHash: string; deadline: number },
+  ladderHash: string,
 ): 'source' | 'target' | undefined =>
   (['source', 'target'] as const).find(leg => {
     const pull = leg === 'source' ? route.sourcePull : route.targetPull;
-    return pull?.deadline === slot.deadline
+    return pull !== undefined
       && route[leg].jurisdiction.toLowerCase() === stackId
-      && ladderHashForPull(pull) === slot.ladderHash;
+      && ladderHashForPull(pull) === ladderHash;
   });
 
 /** The form the contract takes: the unused half of a witness is zero. */

@@ -53,8 +53,10 @@ import {
   isCrossJurisdictionTerminalStatus,
   transitionCrossJurisdictionRouteStatus,
 } from '../../extensions/cross-j';
+import { isCrossJSourceRevealLate } from '../../extensions/cross-j/deadlines';
 import { routeLegOfRegistrySlot } from '../../protocol/htlc/registry-slot';
 import { transitionTargetLegTerminal } from './handlers/account-cross-j-followups';
+import { sourceAccountOf } from './j-events-htlc/cross-jurisdiction-helpers';
 import { mergeJEventClaimOps } from './j-events-account';
 import type { JEventApplyResult, JEventAccountTx } from './j-events-types';
 import { adoptMinedBatch, applyHankoBatchProcessedEvent, queueLocalJBatchBroadcast } from './j-events-batch';
@@ -87,12 +89,11 @@ import { requireBoundaryUint } from '../../protocol/boundary-validation';
 import { toUnixMs, toUnixS, unixMsToUnixSFloor, type UnixS } from '../../protocol/units';
 import { getJurisdictionStackId } from '../../jurisdiction/machine/jurisdiction-runtime';
 import {
-  findExactSignedProofBodyPull,
   resolveFinalizedCrossJurisdictionRouteLeg,
   resolveFinalizedPullFillRatio,
 } from '../../account/pull-registry-settlement';
 import { selectFinalProof, verifyCounterProofIdentity } from './handlers/dispute/finalize-proof';
-import { proofBodyRevealDeadline } from './handlers/dispute/start-admission';
+import { proofBodyAwaitsReveals, proofBodyRevealDeadline } from './handlers/dispute/start-admission';
 import type { BookIntentSlotWriter } from '../books/book-intents';
 import { retireDisputedLendingClaims } from '../../books/lend/lifecycle';
 
@@ -605,7 +606,7 @@ const queueSelectedCounterProof = (
     context.env.state,
     account.state,
   );
-  if (proofBodyRevealDeadline(selection.finalProofbody, clauseEvaluator) === undefined) return 'none';
+  if (!proofBodyAwaitsReveals(selection.finalProofbody, clauseEvaluator)) return 'none';
   verifyCounterProofIdentity(context.newState, account, counterpartyId, selection);
   const nowSec = unixMsToUnixSFloor(toUnixMs(Number(context.newState.timestamp || 0)));
   if (nowSec >= active.disputeTimeout) {
@@ -785,7 +786,7 @@ const queueStartedProposalExit = (
   const state = context.newState;
   state.jBatchState ??= initJBatch();
   const clauseEvaluator = requireAccountClauseEvaluatorAddress(context.env.state, account.state);
-  const revealDeadline = proofBodyRevealDeadline(initialProofbody, clauseEvaluator);
+  const revealDeadline = proofBodyRevealDeadline(initialProofbody, clauseEvaluator, active.disputeStartTimestamp);
   const callerIsLeft = account.state.leftEntity.toLowerCase() === state.entityId.toLowerCase();
   const callerIsStarter = callerIsLeft === active.startedByLeft;
   const baseSubmitAt = revealDeadline !== undefined ? Math.max(active.disputeTimeout, revealDeadline) + 1 : active.disputeTimeout;
@@ -1413,9 +1414,8 @@ const applyResolvedDisputeFinality = async (
 
 /**
  * Resolve economics before Account finality retires the active clock/body.
- * The exact signed Pull contributes claimedRatio; only its registry slot may
- * raise it. The registry closes a slot at the Pull's deadline and the contract
- * finalizes after it, so every event of the slot precedes this one.
+ * A Pull pays the ratio of its registry slot. The contract finalizes only after
+ * the reveal window of the leg, so every event that counts precedes this one.
  */
 type CrossJurisdictionFinalitySettlement = Readonly<{
   route: CrossJurisdictionSwapRoute;
@@ -1458,22 +1458,20 @@ const resolveCrossJurisdictionFinalitySettlements = (
       }
       throw haltRuntimeFailure("CROSS_J_FINALITY_PULL_MISSING", `CROSS_J_FINALITY_PULL_MISSING:${route.orderId}:${role}`);
     }
-    const signedPull = findExactSignedProofBodyPull(finalProofbody, expectedPull, canonicalClauseEvaluatorAddress);
     settlements.push({
       route,
       // A valid older bilateral proof may predate a route that exists only in
       // newer local state. On-chain finality then never executed that Pull.
       // Retire the local route at zero instead of fail-stopping the watcher;
       // malformed/ambiguous canonical clauses still throw above.
-      settledRatio: signedPull
-        ? resolveFinalizedPullFillRatio({
-            account,
-            proofbody: finalProofbody,
-            canonicalClauseEvaluatorAddress,
-            expectedPull,
-            registryFillRatio: (role === 'source' ? route.sourceRegistryFillRatio : route.targetRegistryFillRatio) ?? 0,
-          })
-        : 0,
+      settledRatio: resolveFinalizedPullFillRatio({
+        account,
+        proofbody: finalProofbody,
+        canonicalClauseEvaluatorAddress,
+        expectedPull,
+        leg: role,
+        registryFillRatio: (role === 'source' ? route.sourceRegistryFillRatio : route.targetRegistryFillRatio) ?? 0,
+      }),
     });
   }
   return settlements;
@@ -1546,12 +1544,12 @@ const recordTargetRecoveryResult = (
 };
 
 /**
- * A reveal reached this chain's registry. Anyone may write one, so this event only ever raises what a route already
- * knows. A repeated or smaller ratio changes nothing, and no writer can stop this Runtime.
+ * A reveal reached this chain's registry. Anyone may write one, so a repeated or smaller ratio changes
+ * nothing, and no writer can stop this Runtime.
  *
- * Every party of the leg keeps the slot's highest ratio, because ClauseEvaluator pays exactly that, and a Target
- * dispute that waits for this evidence receives it. Carrying a Source reveal to the Target registry is not a
- * transition: the reveal carrier reads both slots itself.
+ * Every party of the leg keeps what the slot pays, because ClauseEvaluator pays exactly that: the highest ratio, or
+ * nothing on Source once the slot has risen after its window. A Target dispute that waits for this evidence receives
+ * it. Copying the Source ratio to Target is not a transition: the reveal carrier reads both slots itself.
  */
 const applyHashLadderRevealRegisteredJEvent = (
   context: FinalizedJEventContext,
@@ -1561,9 +1559,11 @@ const applyHashLadderRevealRegisteredJEvent = (
   const routes = newState.crossJurisdictionSwaps;
   const stackId = getJurisdictionStackId(newState.config.jurisdiction);
   for (const found of routes?.values?.() ?? []) {
-    const leg = routeLegOfRegistrySlot(found, stackId, data);
+    const leg = routeLegOfRegistrySlot(found, stackId, data.ladderHash);
     const field = leg === 'source' ? 'sourceRegistryFillRatio' : 'targetRegistryFillRatio';
-    if (!routes || !leg || (found[field] ?? 0) >= data.fillRatio) continue;
+    if (!routes || !leg || isCrossJurisdictionTerminalStatus(found.status)) continue;
+    const isLate = leg === 'source' && isCrossJSourceRevealLate(sourceAccountOf(newState, found), data.raisedAt);
+    if (!isLate && (found[field] ?? 0) >= data.fillRatio) continue;
     const route = getEntityCollectionValueForWrite(routes, found.orderId);
     if (!route) {
       throw haltRuntimeFailure(
@@ -1571,7 +1571,7 @@ const applyHashLadderRevealRegisteredJEvent = (
         `CROSS_J_REGISTRY_ROUTE_FORK_MISSING:${found.orderId}`,
       );
     }
-    route[field] = data.fillRatio;
+    route[field] = isLate ? 0 : data.fillRatio;
     if (leg === 'target') recordTargetRecoveryResult(context, route, data.fillRatio);
   }
 };

@@ -183,7 +183,7 @@ const reactWalletE2eUnits: GateStep[][] = (
     ['React dispute E2E', 'e2e-dispute-finality.spec.ts', 'dispute'],
     [
       'React offline protection E2E',
-      'e2e-dispute-protection.spec.ts,e2e-cross-swap-cover.spec.ts',
+      'e2e-dispute-protection.spec.ts',
       'protection',
     ],
     // Separate real fresh-device restores keep each stand inside its existing
@@ -270,7 +270,7 @@ const svelteWalletE2eUnits: GateStep[][] = (
     ],
     [
       'Svelte cross-swap and lending E2E',
-      'e2e-svelte-cross-tutorial.spec.ts,e2e-svelte-cross-swap-cover.spec.ts,lending/e2e-svelte-principal.spec.ts',
+      'e2e-svelte-cross-tutorial.spec.ts,lending/e2e-svelte-principal.spec.ts',
       'cross-lending',
     ],
     [

@@ -203,6 +203,7 @@ fn queue_source_claims(
     counterparty: &str,
     body: &ProofBody,
     view: &ResidentAccountDisputeView,
+    dispute_start: u64,
 ) -> Result<(), EntityKernelError> {
     let claims = crate::cross_j::queue_source_hub_claim_registrations(
         state,
@@ -210,6 +211,7 @@ fn queue_source_claims(
         context.runtime_seed,
         body,
         clause_evaluator(view)?,
+        Some(dispute_start),
     )?;
     for SourceClaim {
         route_id,
@@ -386,7 +388,7 @@ fn queue_selected_counter_proof(
     let Some(proof) = select_final_proof(view, active, counterparty, &mut context.events)? else {
         return Ok(CounterAnswer::None);
     };
-    if crate::cross_j::proof_body_reveal_deadline(&proof.body, clause_evaluator(view)?)?.is_none() {
+    if !crate::cross_j::proof_body_awaits_reveals(&proof.body, clause_evaluator(view)?)? {
         return Ok(CounterAnswer::None);
     }
     assert_counter_identity(state, view, active, counterparty, &proof)?;
@@ -414,7 +416,14 @@ fn queue_selected_counter_proof(
         },
     )?;
     queue_payment_reveals(state, context, counterparty, &proof.body, view)?;
-    queue_source_claims(state, context, counterparty, &proof.body, view)?;
+    queue_source_claims(
+        state,
+        context,
+        counterparty,
+        &proof.body,
+        view,
+        active.start,
+    )?;
     push_status(
         &mut context.events,
         format!("🛡️ Locked newer state N{nonce} before dispute T"),
@@ -582,7 +591,14 @@ pub(super) fn apply_dispute_started(
         }
         // While a counter proof replaces it, the body the peer started with must
         // not be claimed.
-        queue_source_claims(state, context, &counterparty, &body, &view)?;
+        queue_source_claims(
+            state,
+            context,
+            &counterparty,
+            &body,
+            &view,
+            event.dispute_start_timestamp,
+        )?;
     }
     context.mutate(
         &counterparty,
@@ -793,7 +809,8 @@ pub(super) fn apply_counter_dispute_registered(
     if queue_payment_reveals(state, context, &counterparty, &body, &view)? > 0 {
         queue_j_broadcast(state, &mut context.outputs)?;
     }
-    queue_source_claims(state, context, &counterparty, &body, &view)?;
+    let start = crate::cross_j::dispute_start(&view).unwrap_or(0);
+    queue_source_claims(state, context, &counterparty, &body, &view, start)?;
     let peer = hex_word(&counterparty, "COUNTER_DISPUTE_COUNTERPARTY")?;
     let retired = retire_ops(state, false, false, |batch, sealed| {
         scrub_counter_disputes_superseded_by_observed(
@@ -1115,7 +1132,10 @@ pub(super) fn apply_hash_ladder_reveal_registered(
     event: &HashLadderRevealRegisteredEvent,
 ) -> Result<(), EntityKernelError> {
     let stack = crate::cross_j::own_stack(authority);
-    let raised = crate::cross_j::apply_hash_ladder_reveal_registered(state, event, &stack)?;
+    let raised =
+        crate::cross_j::apply_hash_ladder_reveal_registered(state, event, &stack, |account| {
+            crate::cross_j::dispute_start(context.views.get(account)?)
+        })?;
     for (account_id, pull_id) in &raised {
         record_target_recovery_result(context, account_id, pull_id, event.fill_ratio)?;
     }

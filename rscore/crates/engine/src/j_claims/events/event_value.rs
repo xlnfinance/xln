@@ -203,7 +203,7 @@ pub(crate) fn canonical_event_data_value(
         ]),
         JurisdictionEvent::HashLadderRevealRegistered(value) => object(vec![
             ("ladderHash", hash(&value.ladder_hash)),
-            ("deadline", u64_number(value.deadline)?),
+            ("raisedAt", u64_number(value.raised_at)?),
             ("fillRatio", u64_number(u64::from(value.fill_ratio))?),
             ("fullSecret", hash(&value.full_secret)),
             (

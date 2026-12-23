@@ -3,7 +3,6 @@ import { beginAccountStateDraft } from '../../../account/state/account-state-dra
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
 import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { afterEach, describe, expect, test } from 'bun:test';
-import { crossJDeadlines } from '../../../extensions/cross-j/deadlines';
 import { rmSync } from 'node:fs';
 import { readEntityFrameEventMessages } from '../../../entity/frame-events';
 
@@ -1867,7 +1866,7 @@ describe('audit fail-fast regressions', () => {
     const targetHub = `0x${'44'.repeat(32)}`;
     const targetUser = `0x${'34'.repeat(32)}`;
     const sourcePull = {
-      pullId: 'same-token-source-pull', deadline: crossJDeadlines({ createdAt: 1_000 }).source,
+      pullId: 'same-token-source-pull',
       tokenId: 1,
       amount: 2_000_000_000_000n,
       signedAmount: 2_000_000_000_000n,
@@ -1875,7 +1874,7 @@ describe('audit fail-fast regressions', () => {
       partialRoot: `0x${'bc'.repeat(32)}`,
     };
     const targetPull = {
-      pullId: 'same-token-target-pull', deadline: crossJDeadlines({ createdAt: 1_000 }).target,
+      pullId: 'same-token-target-pull',
       tokenId: 1,
       amount: 1_000_000_000_000n,
       signedAmount: 1_000_000_000_000n,
@@ -1999,7 +1998,7 @@ describe('audit fail-fast regressions', () => {
     const targetHub = `0x${'46'.repeat(32)}`;
     const targetUser = `0x${'36'.repeat(32)}`;
     const sourcePull = {
-      pullId: 'remote-source-pull', deadline: crossJDeadlines({ createdAt: 1_000 }).source,
+      pullId: 'remote-source-pull',
       tokenId: 1,
       amount: 75_000_000_000_000_000_000n,
       signedAmount: 75_000_000_000_000_000_000n,
@@ -2007,7 +2006,7 @@ describe('audit fail-fast regressions', () => {
       partialRoot: `0x${'be'.repeat(32)}`,
     };
     const targetPull = {
-      pullId: 'remote-target-pull', deadline: crossJDeadlines({ createdAt: 1_000 }).target,
+      pullId: 'remote-target-pull',
       tokenId: 2,
       amount: 30_000_000_000_000_000n,
       signedAmount: 30_000_000_000_000_000n,

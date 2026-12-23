@@ -40,7 +40,7 @@ pub(crate) fn closes_at_once<'a>(
         let changes_outcome = proof.uses_counter
             && (proof.body_hash != active.initial_hash || !proof.body.transformers.is_empty());
         if changes_outcome
-            && crate::cross_j::proof_body_reveal_deadline(&proof.body, transformer)?.is_none()
+            && !crate::cross_j::proof_body_awaits_reveals(&proof.body, transformer)?
         {
             closing.insert(account.clone());
         }

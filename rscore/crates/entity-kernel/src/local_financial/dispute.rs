@@ -127,24 +127,6 @@ fn note_sent_batch(
     }
 }
 
-/// Once no chain can pay an order its book owner forgets it, so that answer may never come.
-fn removal_is_awaited(
-    state: &EntityStateSlice,
-    order_id: &CanonicalValue,
-) -> Result<bool, EntityKernelError> {
-    let CanonicalValue::String(order_id) = order_id else {
-        return Err(invalid("prepareDispute", "PENDING_REMOVALS"));
-    };
-    let route = state
-        .cross_jurisdiction_swaps
-        .as_ref()
-        .and_then(|routes| routes.get(order_id));
-    match route {
-        Some(route) => Ok(state.timestamp < crate::cross_j::route_end(route)?),
-        None => Ok(true),
-    }
-}
-
 /// Why this Account's dispute evidence may still change.
 fn readiness_issues(
     state: &EntityStateSlice,
@@ -156,13 +138,8 @@ fn readiness_issues(
     let fields = object(preparation, "prepareDispute", "DISPUTE_PREPARE")?;
     let ready_after = fields.u64_field("readyAfter").unwrap_or(0);
     let pending = match fields.field("pendingOrderbookRemovalIds") {
-        Some(CanonicalValue::Array(rows)) => rows
-            .iter()
-            .map(|row| removal_is_awaited(state, row))
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .filter(|awaited| *awaited)
-            .count(),
+        // The Hub with the book keeps a route while a Pull or a dispute needs it, so its answer always comes.
+        Some(CanonicalValue::Array(rows)) => rows.len(),
         None => 0,
         Some(_) => return Err(invalid("prepareDispute", "PENDING_REMOVALS")),
     };
@@ -693,6 +670,7 @@ fn queue_start_registrations(
         runtime_seed.unwrap_or_default(),
         body,
         clause_evaluator,
+        None,
     )?;
     for claim in claims {
         let route_id = claim.route_id;

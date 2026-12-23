@@ -717,8 +717,6 @@ describe('audit fail-fast regressions', () => {
           pullId: route.sourcePull!.pullId,
           tokenId: route.sourcePull!.tokenId,
           amount: route.sourcePull!.signedAmount,
-          claimedRatio: 0,
-          deadline: route.sourcePull!.deadline,
           fullHash: route.sourcePull!.fullHash,
           partialRoot: route.sourcePull!.partialRoot,
           crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'source'),

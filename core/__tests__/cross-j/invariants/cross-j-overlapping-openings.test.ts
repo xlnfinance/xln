@@ -25,7 +25,7 @@ import { validateDeliverableEntityInput } from '../../../runtime/delivery/topolo
 import { createRuntimeRoutingApi } from '../../../runtime/loop/loop-routing';
 import { notifyRuntimeStateChanged } from '../../../runtime/frame/notifications';
 import { buildPendingNetworkOutputs, groupAtomicCrossJAdmissionOutputs, pruneSettledOutputs } from '../../../runtime/delivery/pending';
-import { CROSS_J_LEG_MARGIN, crossJDeadlines, crossJSourceClaimAt } from '../../../extensions/cross-j/deadlines';
+import { crossJOpeningEnd } from '../../../extensions/cross-j/deadlines';
 import { createProposeAccountsNowInputs, enqueueSiblingLegResend } from '../../../runtime/mempool/propose-accounts-now';
 import { createDueScheduledWakeInputs, refreshScheduledWakeIndex } from '../../../runtime/mempool/scheduled-wake';
 import { TsAccountWorkerAuthority } from '../../../runtime/workers/account';
@@ -37,7 +37,8 @@ import {
 
 const AMOUNT = 1_000n;
 const START = 10_000;
-const CLAIM_AT = crossJSourceClaimAt(crossJDeadlines({ createdAt: START }).source);
+/** An order has no term, so everything after this moment works as on the first day. */
+const YEARS_LATER = START + 200_000_000_000;
 
 const sourceJ = makeJurisdiction('Source', 1, '11', '12');
 const targetJ = makeJurisdiction('Target', 8453, '21', '22');
@@ -414,8 +415,7 @@ test.each([0, 1])('two closes finish when one leg was busy for the first of them
   }
 });
 
-// The user comes back after the source deadline, or the Hub cancels only then. Without a fill nobody is paid late.
-test.each(['a busy leg held the cancel', 'the cancel itself is late'])('an unfilled order closes after its deadline: %s', async late => {
+test.each(['a busy leg held the cancel', 'the cancel itself is late'])('an unfilled order closes years later: %s', async late => {
   const { hub, user } = setup(0);
   const { run, settle } = createWire(hub.env, user.env);
   const atHub = (entityTxs: EntityTx[]) => run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs }]);
@@ -426,10 +426,7 @@ test.each(['a busy leg held the cancel', 'the cancel itself is late'])('an unfil
     await atHub([extendCredit(user.source.id)]);
     await atHub([clear('first')]);
   }
-  const [pull] = [...hub.env.state.eReplicas.values()].flatMap(({ state }) =>
-    [...state.accounts.values()].flatMap(account => [...account.state.pulls?.values() ?? []]))
-    .filter(({ crossJurisdiction }) => crossJurisdiction!.leg === 'source');
-  for (const { env } of [hub, user]) env.state.timestamp = (pull!.deadline + 1) * 1_000;
+  for (const { env } of [hub, user]) env.state.timestamp = YEARS_LATER;
   if (!cancelsInTime) await atHub([clear('first')]);
   await settle();
   expect(committedPulls(hub, user)).toEqual([[], [], [], []]);
@@ -454,7 +451,7 @@ const wakeAt = async (run: ReturnType<typeof createWire>['run'], envs: RuntimeRe
   }
 };
 
-// Dec 11: each of three Hubs emitted two Account proposals with nine zero-fill closes at D_source.
+// Dec 11: each of three Hubs emitted two Account proposals with nine zero-fill closes at one moment.
 // Exercise the observed timing offsets independently; the failed inputs were not in the WAL.
 const cancelNine = async (delay: number, freshHubSeed?: string) => {
   const orders = Array.from({ length: 9 }, (_, i) => `cancel-${delay}-${i}`);
@@ -466,10 +463,7 @@ const cancelNine = async (delay: number, freshHubSeed?: string) => {
     if (committedPulls(hub)[0]?.length === orders.length) break;
   }
   expect(committedPulls(hub, user)).toEqual(Array(4).fill(orders));
-  const source = [...hub.env.state.eReplicas.values()].find(r => r.entityId === hub.source.id);
-  const deadline = source?.state.crossJurisdictionSwaps?.values().next().value?.sourcePull?.deadline;
-  if (!deadline) throw new Error('CANCEL_SOURCE_DEADLINE_MISSING');
-  const at = deadline * 1_000;
+  const at = YEARS_LATER;
   hub.env.state.timestamp = at;
   await run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: orders.map(clear) }]);
   const inside = lanes.find(({ from, to }) => from === hub.env && to === hub.env);
@@ -641,31 +635,29 @@ test('peer-ready keeps both replayed ACKs together across a second atomic pair',
 });
 
 // The user chooses when its ACK of an opening arrives. The Hub must survive any moment of it.
-test('an opening acknowledged at source claim time stays off the book until explicitly cancelled', async () => {
+test('an opening acknowledged in time and delivered years later still rests in the book', async () => {
   const { hub, user } = setup(0);
   const { run, lanes, deliver, settle } = createWire(hub.env, user.env);
   await run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [] }]);
   const inside = lanes.find(({ from, to }) => from === hub.env && to === hub.env)!;
   while (await deliver(inside));
   await deliver(lanes.find(({ from, to }) => from === hub.env && to === user.env)!);
-  for (const { env } of [hub, user]) env.state.timestamp = CLAIM_AT;
+  for (const { env } of [hub, user]) env.state.timestamp = YEARS_LATER;
   await settle();
   expect(committedPulls(hub, user)).toEqual(Array(4).fill(['first']));
-  await wakeAt(run, [hub.env, user.env], CLAIM_AT + 500);
+  await wakeAt(run, [hub.env, user.env], YEARS_LATER + 500);
   await settle();
   expect(committedPulls(hub, user)).toEqual(Array(4).fill(['first']));
-  for (const { state } of hub.env.state.eReplicas.values()) {
-    expect(state.orderbookExt?.orderPairs.size ?? 0).toBe(0);
-  }
+  const booked = [...hub.env.state.eReplicas.values()].map(({ state }) => state.orderbookExt?.orderPairs.size ?? 0);
+  expect(booked.reduce((sum, size) => sum + size, 0)).toBe(1);
   await run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [clear('first')] }]);
   await settle();
   expect(committedPulls(hub, user)).toEqual([[], [], [], []]);
   expect(statusOf(hub.env, 'first')).toEqual(['cancelled', 'cancelled']);
 });
 
-// The Hub can publish the reveal before the user signs. After the Source deadline no full day is left to carry it
-// to Target, so a signature given then pays the Hub for nothing.
-test.each([0, 1])('a pair is signed until the Source deadline and refused %d s after it', async late => {
+// An old signed opening would let the Hub open the order at a price the user gave long ago. Once open, it has no term.
+test.each([0, 1])('a pair opens for one day after its creation and is refused after it: %d', async late => {
   const { hub, user } = setup(0);
   const { run, lanes, deliver, settle } = createWire(hub.env, user.env);
   // A refusal signs the committed state again, so both Accounts need one. An Account that never committed a frame
@@ -688,7 +680,7 @@ test.each([0, 1])('a pair is signed until the Source deadline and refused %d s a
   expect(opens()).toBe(true);
   const order = [...hub.env.state.eReplicas.values()]
     .find(({ entityId }) => entityId === hub.source.id)!.state.crossJurisdictionSwaps!.get('first')!;
-  for (const { env } of [hub, user]) env.state.timestamp = (order.sourcePull!.deadline + late) * 1_000;
+  for (const { env } of [hub, user]) env.state.timestamp = crossJOpeningEnd(order) - 1 + late;
   await deliver(outbound);
   expect(committedPulls(user)).toEqual(late ? [[], []] : [['first'], ['first']]);
   if (!late) return;
@@ -704,7 +696,7 @@ test.each([0, 1])('a pair is signed until the Source deadline and refused %d s a
   expect(user.env.infrastructure?.securityIncidents?.size ?? 0).toBe(0);
 });
 
-test('cancelling a partly filled order before the claim pays the fill on both legs', async () => {
+test('cancelling a partly filled order years later pays the fill on both legs', async () => {
   const { hub, user } = setup(0);
   const { run, settle } = createWire(hub.env, user.env);
   const atHub = (entityTxs: EntityTx[]) => run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs }]);
@@ -712,33 +704,25 @@ test('cancelling a partly filled order before the claim pays the fill on both le
   await settle();
   await atHub([fillHalf('first')]);
   await settle();
-  for (const { env } of [hub, user]) env.state.timestamp = CLAIM_AT - 5_000;
+  for (const { env } of [hub, user]) env.state.timestamp = YEARS_LATER;
   await atHub([clear('first')]);
   await settle();
   expect(committedPulls(hub, user)).toEqual([[], [], [], []]);
   expect(statusOf(hub.env, 'first')).toEqual(['settled', 'settled']);
 });
 
-// The Hub paid the other side of the fill. Only a dispute with the reveal on the source chain pays it back.
-test.each(['in time', 'after the Hub slept past the deadline'])('a silent user is taken to the chain: %s', async when => {
+// A partly filled order is an order like any other. No clock takes it to the chain, and it still trades.
+test('a partly filled order rests until somebody closes it', async () => {
   const { hub, user } = setup(0);
   const { run, settle } = createWire(hub.env, user.env);
-  const atHub = (entityTxs: EntityTx[]) => run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs }]);
-  await atHub([]);
+  await run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [] }]);
   await settle();
-  await atHub([fillHalf('first')]);
-  const [pull] = [...hub.env.state.eReplicas.values()].flatMap(({ state }) =>
-    [...state.accounts.values()].flatMap(account => [...account.state.pulls?.values() ?? []]))
-    .filter(({ crossJurisdiction }) => crossJurisdiction!.leg === 'source');
-  const disputeAt = (pull!.deadline - CROSS_J_LEG_MARGIN) * 1_000;
-  await wakeAt(run, [hub.env], disputeAt - 1_000);
+  await run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [fillHalf('first')] }]);
+  await wakeAt(run, [hub.env, user.env], YEARS_LATER);
+  await settle();
   expect(accountStatuses(hub.env)).toEqual(['active', 'active']);
-  await wakeAt(run, [hub.env], when === 'in time' ? disputeAt : (pull!.deadline + 1) * 1_000);
-  const { jBatchState } = [...hub.env.state.eReplicas.values()].find(({ entityId }) => entityId === hub.source.id)!.state;
-  // The reveal has a deadline and the peer can make the start revert, so it leaves first and alone.
-  const { sentBatch, batch } = jBatchState!;
-  expect([sentBatch!.batch.hashLadderRegistrations.length, sentBatch!.batch.disputeStarts.length, batch.disputeStarts.length])
-    .toEqual(when === 'in time' ? [1, 0, 1] : [0, 1, 0]);
+  expect(accountStatuses(user.env)).toEqual(['active', 'active']);
+  expect(committedPulls(hub, user)[0]).toContain('first');
 });
 
 const sequence = (seed: number) => (limit: number): number => {
@@ -1200,8 +1184,8 @@ test('an exact-height committed opening replay retains its atomic marker', async
   expect(selected.inputs.map(input => input.atomicCrossJurisdictionPair?.phase)).toEqual(['proposal', 'proposal']);
 });
 
-// Adversarial control isolating the Pull amount, the route terms and the Pull deadline (re-signed with real Hub key).
-test.each(['pullAmount', 'sourceAmount', 'targetAmount', 'createdAt', 'sourcePullDeadline'] as const)(
+// Adversarial control isolating the Pull amount and the route terms (re-signed with real Hub key).
+test.each(['pullAmount', 'sourceAmount', 'targetAmount', 'createdAt'] as const)(
   'a replayed ancestor opening pair with a mutated source lock %s still raises a structural mismatch incident',
   async field => {
     const { hub, user, run, settle, openingInputs } = await captureOpeningPair();
@@ -1218,8 +1202,7 @@ test.each(['pullAmount', 'sourceAmount', 'targetAmount', 'createdAt', 'sourcePul
             if (field === 'pullAmount') route.sourcePull!.signedAmount += 1n;
             else if (field === 'sourceAmount') route.source.amount += 1n;
             else if (field === 'targetAmount') route.target.amount += 1n;
-            else if (field === 'createdAt') route.createdAt += 1;
-            else if (route.sourcePull) route.sourcePull.deadline += 1;
+            else route.createdAt += 1;
             touched = true;
           }
         }

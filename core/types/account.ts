@@ -43,8 +43,6 @@ export interface PullCommitment {
   pullId: string;
   tokenId: number;
   amount: bigint;
-  claimedRatio?: number;
-  deadline: number; // Signed absolute Unix-second reveal deadline.
   fullHash: string;
   partialRoot: string;
   crossJurisdiction: CrossJurisdictionPullBinding;

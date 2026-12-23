@@ -252,7 +252,7 @@ pub(super) fn can_replay_repayment(
         && committed_body(account)? == Some(peer.proof_body_hash))
 }
 
-/// Our pending frame opens a pair after its Source deadline. An honest peer never signs it.
+/// Our pending frame opens a pair that may open no more. An honest peer never signs it.
 pub(super) fn is_pending_opening_late(account: &AccountConsensus, now_ms: u64) -> bool {
     account.pending().is_some_and(|pending| {
         let mut txs = pending.frame.txs.iter();

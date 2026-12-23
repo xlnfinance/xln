@@ -1,12 +1,10 @@
 use super::*;
 
-// Mirrors ClauseEvaluator.applyPull: the signed claimed ratio or the ratio in the Pull's registry
-// slot, whichever is higher. The registry takes nothing after the deadline, so there is no late
-// record to exclude here.
-fn settled_ratio(pull: &SignedProofPull, registry: Option<u64>) -> Result<u16, EntityKernelError> {
-    let registry = u16::try_from(registry.unwrap_or(0))
-        .map_err(|_| invalid(EntityTxKind::DisputeFinalize, "REGISTRY_RATIO"))?;
-    Ok(registry.max(pull.claimed_ratio))
+// Mirrors ClauseEvaluator.applyPull: a Pull pays the ratio of its registry slot. A late Source raise is already zero
+// there (`apply_hash_ladder_reveal_registered`).
+fn settled_ratio(registry: Option<u64>) -> Result<u16, EntityKernelError> {
+    u16::try_from(registry.unwrap_or(0))
+        .map_err(|_| invalid(EntityTxKind::DisputeFinalize, "REGISTRY_RATIO"))
 }
 
 fn finalized_leg(
@@ -92,9 +90,9 @@ pub(crate) fn terminalize_finalized_routes(
                 return Err(invalid(kind, "FINAL_CLAUSE_EVALUATOR_MISSING"));
             }
             let pulls = decode_signed_clauses(body, transformer, kind)?.pulls;
-            match exact_signed_pull(&pulls, expected, kind)? {
+            match exact_signed_pull(&pulls, expected, leg == "source", kind)? {
                 None => 0,
-                Some(pull) => {
+                Some(_) => {
                     let active = view
                         .active_dispute
                         .as_ref()
@@ -110,7 +108,7 @@ pub(crate) fn terminalize_finalized_routes(
                     {
                         return Err(invalid(kind, "FINAL_CLOCK_MISMATCH"));
                     }
-                    settled_ratio(&pull, unsigned(&route, &format!("{leg}RegistryFillRatio")))?
+                    settled_ratio(unsigned(&route, &format!("{leg}RegistryFillRatio")))?
                 }
             }
         };
@@ -146,46 +144,4 @@ pub(crate) fn terminalize_finalized_routes(
         });
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn registry_ratio_raises_the_signed_claim_as_in_typescript() {
-        let kind = EntityTxKind::DisputeFinalize;
-        let vectors: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../fixtures/cross-j-absolute-deadline.json"
-        ))
-        .unwrap();
-        for vector in vectors.as_array().unwrap() {
-            let body = crate::j_batch::ProofBody {
-                watch_seed: [0; 32],
-                left_response_seconds: 10,
-                right_response_seconds: 20,
-                offdeltas: Vec::new(),
-                token_ids: Vec::new(),
-                transformers: vec![crate::j_batch::TransformerClause {
-                    transformer_address: [0x44; 20],
-                    encoded_batch: ::hex::decode(
-                        vector["encodedBatch"]
-                            .as_str()
-                            .unwrap()
-                            .trim_start_matches("0x"),
-                    )
-                    .unwrap(),
-                    allowances: Vec::new(),
-                }],
-            };
-            let pulls = decode_signed_clauses(&body, [0x44; 20], kind)
-                .unwrap()
-                .pulls;
-            assert_eq!(
-                u64::from(settled_ratio(&pulls[0], vector["registry"].as_u64()).unwrap()),
-                vector["expected"].as_u64().unwrap()
-            );
-            assert!(settled_ratio(&pulls[0], Some(65_536)).is_err());
-            assert_eq!(pulls[0].deadline, vector["deadline"].as_u64().unwrap());
-        }
-    }
 }

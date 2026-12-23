@@ -4,7 +4,6 @@ import { getDesktopBridge } from './desktop';
 import { checkProtectionScope, stopProtection, syncProtection } from './protection-session';
 import { announceRecoveryChange, backUpToTowers, RECOVERY_CHANGED } from './backup-records';
 import { activeTowers, encryptTip } from './recovery';
-import { clearRevealCoverage, syncRevealPorts } from './reveal-ports';
 import { useApp } from './store';
 import { peekXLN } from './xln-loader';
 
@@ -46,12 +45,6 @@ export function useRecoverySync(): void {
 					const needsTower = towers.length > 0 && towerKey !== savedTowerKey;
 					const needsDesktop = Boolean(desktop?.saveRecoveryBundle) && height > savedDesktopHeight;
 					const errors: string[] = [];
-					// A failed order read must not skip either backup.
-					try {
-						await syncRevealPorts(env, towers);
-					} catch (error) {
-						errors.push(error instanceof Error ? error.message : String(error));
-					}
 					if (needsDesktop && desktop?.saveRecoveryBundle) {
 						try {
 							const encrypted = await encryptTip(xln, env, seed);
@@ -92,7 +85,6 @@ export function useRecoverySync(): void {
 		timer = setTimeout(() => void sync(), 2_000);
 		return () => {
 			stopped = true;
-			clearRevealCoverage();
 			clearTimeout(timer);
 		};
 	}, [vaultId, seed]);

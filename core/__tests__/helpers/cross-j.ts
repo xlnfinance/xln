@@ -36,11 +36,12 @@ export const secret = (byte: string): string => `0x${byte.repeat(32)}`;
 
 /** What the registry emits when anyone, hub, user or stranger, writes this reveal for this Pull. */
 export const registryRevealEvent = (
-  pull: Pick<CrossJurisdictionPullLeg, 'fullHash' | 'partialRoot' | 'deadline'>,
+  pull: Pick<CrossJurisdictionPullLeg, 'fullHash' | 'partialRoot'>,
   reveal: Parameters<typeof revealWitness>[0],
+  raisedAt = 1,
 ): JurisdictionEvent => ({
   type: 'HashLadderRevealRegistered',
-  data: { ladderHash: ladderHashForPull(pull), deadline: pull.deadline, ...revealWitness(reveal) },
+  data: { ladderHash: ladderHashForPull(pull), raisedAt, ...revealWitness(reveal) },
 });
 
 export const makeJurisdiction = (name: string, chainId: number, depByte: string, epByte: string): JurisdictionConfig => ({
@@ -199,10 +200,8 @@ export const putTestCrossPull = (
     pullId: pull.pullId,
     tokenId: pull.tokenId,
     amount: pull.signedAmount,
-    claimedRatio: 0,
     fullHash: pull.fullHash,
     partialRoot: pull.partialRoot,
-    deadline: pull.deadline,
     crossJurisdiction: buildCrossJurisdictionPullBinding(route, leg),
     createdHeight: 0,
     createdTimestamp: route.createdAt,

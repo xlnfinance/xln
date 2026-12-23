@@ -15,7 +15,7 @@ import {
   unixSToUnixMsClamped,
 } from '../../protocol/units';
 import { requireAccountClauseEvaluatorAddress } from '../../account/consensus/helpers';
-import { proofBodyRevealDeadline } from '../tx/handlers/dispute/start-admission';
+import { proofBodyAwaitsReveals } from '../tx/handlers/dispute/start-admission';
 import { hasRefusedSentBatchOps } from '../tx/dispute-finalize-guards';
 import { selectFinalProof } from '../tx/handlers/dispute/finalize-proof';
 import type { EntityRuntimeContext } from '../runtime-context';
@@ -96,7 +96,7 @@ const mayCloseAtOnce = (
     && selection.finalProofbody.transformers.length === 0
   )) return false;
   const clauseEvaluator = requireAccountClauseEvaluatorAddress(env.state, visible.state);
-  return proofBodyRevealDeadline(selection.finalProofbody, clauseEvaluator) === undefined;
+  return !proofBodyAwaitsReveals(selection.finalProofbody, clauseEvaluator);
 };
 
 const tryHandleQueuedDisputeFinalization = (

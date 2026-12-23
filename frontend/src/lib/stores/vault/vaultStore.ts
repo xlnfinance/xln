@@ -127,7 +127,7 @@ import {
   type RuntimesState,
   type Signer,
 } from './vault-recovery';
-import { buildDelayedLastResortAppointmentsForTower, syncRevealPorts } from './vault-watchtower';
+import { buildDelayedLastResortAppointmentsForTower } from './vault-watchtower';
 import { decodePersistedVaultState } from './vault-persistence-decoder';
 import {
   resolveJurisdictionChainId,
@@ -742,18 +742,13 @@ function scheduleRuntimeRecoveryUpload(runtimeId: string, env: RuntimeReplica, x
     setTimeout(() => {
       runtimeRecoveryUploadTimers.delete(normalizedRuntimeId);
       const liveEnv = unwrapLiveRuntimeEnv(env) ?? env;
-      const runtime = get(runtimesState).runtimes[normalizedRuntimeId];
-      for (const upload of [
-        uploadRuntimeRecoverySnapshot(normalizedRuntimeId, liveEnv, xln, 'scheduled-reader'),
-        ...(runtime ? [syncRevealPorts(runtime, liveEnv)] : []),
-      ]) {
-        void trackRuntimeRecoveryUpload(normalizedRuntimeId, upload).catch(error => {
-          errorLog.log(`Tower recovery upload failed for ${normalizedRuntimeId.slice(0, 12)}`, 'Runtime Recovery', {
-            runtimeId: normalizedRuntimeId,
-            error,
-          });
+      const upload = uploadRuntimeRecoverySnapshot(normalizedRuntimeId, liveEnv, xln, 'scheduled-reader');
+      void trackRuntimeRecoveryUpload(normalizedRuntimeId, upload).catch(error => {
+        errorLog.log(`Tower recovery upload failed for ${normalizedRuntimeId.slice(0, 12)}`, 'Runtime Recovery', {
+          runtimeId: normalizedRuntimeId,
+          error,
         });
-      }
+      });
     }, RECOVERY_UPLOAD_DEBOUNCE_MS),
   );
 }

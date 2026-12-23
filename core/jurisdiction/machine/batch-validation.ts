@@ -209,7 +209,6 @@ export function validateJBatch(value: unknown, code: string): asserts value is J
   validateRecordArray(batch['hashLadderRegistrations'], `${code}_HASH_LADDER_REVEALS`, {
     fullHash: string,
     partialRoot: string,
-    deadline: integer,
     witness: (witness, witnessCode) => {
       const record = requireBoundaryRecord(witness, witnessCode);
       requireExactBoundaryKeys(record, ['fillRatio', 'fullSecret', 'reveals'], [], `${witnessCode}_FIELDS`);

@@ -191,7 +191,7 @@ fn authorize_intent(
     if text(route, "status") != Some("intent") {
         return refuse("CROSS_J_USER_AUTH_INTENT_INVALID");
     }
-    if let Some(error) = route_lifetime::opening_time_error(route, state.timestamp)? {
+    if let Some(error) = opening_time_error(route, state.timestamp) {
         return Err(rejected(
             kind,
             format!("CROSS_J_USER_AUTH_TIME:{order_id}:{error}"),
@@ -271,7 +271,7 @@ fn prepare_intent(
             format!("CROSS_J_RAW_PREPARE_OFFER_INVALID:{refusal}"),
         ));
     }
-    if let Some(error) = route_lifetime::opening_time_error(&route, state.timestamp)? {
+    if let Some(error) = opening_time_error(&route, state.timestamp) {
         return Ok(status(format!(
             "❌ Cross-j prepare {order_id} blocked: {error}"
         )));

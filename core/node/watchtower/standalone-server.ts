@@ -14,12 +14,11 @@ import {
   handleTowerBoardExpiry,
   handleTowerReceipt,
   handleTowerRestore,
-  handleTowerRevealPort,
   handleWatchtowerActions,
   handleWatchtowerSweep,
   resolveAppointmentBodyLimit,
 } from './http';
-import { assertWatchtowerRpcUrlAllowed, countPayableReveals, runWatchtowerSweep } from './action';
+import { assertWatchtowerRpcUrlAllowed, runWatchtowerSweep } from './action';
 import { parseWatchtowerTronChainIds } from './submission-support';
 import { runDisputeWatchSweep } from './dispute-watch';
 import { createWatchtowerStore, type WatchtowerStore } from './store';
@@ -269,7 +268,6 @@ const handleHealth = async (
     service: 'xln-watchtower',
     towerId: store.towerId,
     signerAddress: store.signerAddress,
-    revealWalletAddress: store.revealWalletAddress,
     maxStoredBytesPerLookupKey: store.maxStoredBytesPerLookupKey,
     maxAppointmentBytes: resolveAppointmentBodyLimit(store),
     maxLookupKeys: store.maxLookupKeys,
@@ -296,9 +294,7 @@ const rateLimitedResponse = (): Response => new Response(
   { status: 429, headers: { ...WATCHTOWER_JSON_HEADERS, 'retry-after': '60' } },
 );
 
-const TOWER_WRITE_PATHS: ReadonlySet<string> = new Set([
-  '/api/tower/appointment', '/api/tower/board-expiry', '/api/tower/reveal-port',
-]);
+const TOWER_WRITE_PATHS: ReadonlySet<string> = new Set(['/api/tower/appointment', '/api/tower/board-expiry']);
 
 const handlePublicTowerRoute = async (
   context: StandaloneWatchtowerContext, request: Request, pathname: string, clientIp: string,
@@ -322,13 +318,6 @@ const handlePublicTowerRoute = async (
     return withCors(await handleTowerBoardExpiry(request, store, enableLastResortAgent === true
       ? rpcUrl => { assertWatchtowerRpcUrlAllowed(rpcUrl, allowedRpcUrls); }
       : undefined));
-  }
-  if (pathname === '/api/tower/reveal-port' && request.method === 'PUT') {
-    const { enableLastResortAgent, allowedRpcUrls } = context.options;
-    return withCors(await handleTowerRevealPort(request, store, order => {
-      if (enableLastResortAgent !== true) throw new Error('TOWER_REVEAL_PORT_NOT_SERVED');
-      return countPayableReveals(order, store.revealWalletAddress, allowedRpcUrls);
-    }));
   }
   if (pathname === '/api/tower/restore' && request.method === 'POST') {
     return withCors(await handleTowerRestore(request, store));
@@ -487,7 +476,6 @@ export const startStandaloneWatchtowerServer = (options: StandaloneWatchtowerOpt
   watchtowerLog.info('service.listen', {
     towerId: store.towerId,
     signerAddress: store.signerAddress,
-    revealWalletAddress: store.revealWalletAddress,
     host: bindHost,
     port: server.port,
     maxStoredBytesPerLookupKey: store.maxStoredBytesPerLookupKey,

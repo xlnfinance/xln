@@ -334,8 +334,8 @@
     <section class="cross-j-safety-banner" data-testid="cross-j-safety-banner" aria-live="polite">
       <strong>Stay online for this cross-network swap</strong>
       <span>
-        Cross-jurisdiction Pulls require this device to relay secrets. Fills and closure are not automatic:
-        cancel the remaining order manually when you are done. Dispute progress is quantized into 65,535 steps.
+        The order rests until you cancel it. If the hub stops answering, this wallet settles on both networks by
+        itself, and nobody else can do it for you.
       </span>
     </section>
   {/if}

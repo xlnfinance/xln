@@ -30,6 +30,8 @@ pub(crate) struct ActiveDispute {
     /// `(nonce, proposerIsLeft)`, the order in which the chain prefers proofs.
     pub(crate) initial_rank: (u64, bool),
     pub(crate) initial_hash: [u8; 32],
+    /// The second the chain started it, or 0 before that.
+    pub(crate) start: u64,
     pub(crate) timeout: u64,
     pub(crate) observed_on_chain: bool,
     pub(crate) finalize_queued: bool,
@@ -67,6 +69,7 @@ impl ActiveDispute {
             ),
             initial_hash: hash("initialProofbodyHash")?
                 .ok_or_else(|| invalid(KIND, "INITIAL_PROOFBODY_HASH"))?,
+            start: fields.u64_field("disputeStartTimestamp").unwrap_or(0),
             timeout: fields.u64_field("disputeTimeout").unwrap_or(0),
             observed_on_chain: fields.bool_field("observedOnChain") == Some(true),
             finalize_queued: fields.bool_field("finalizeQueued") == Some(true),
@@ -360,8 +363,9 @@ pub(crate) fn submit_at(
     active: &ActiveDispute,
     body: &ProofBody,
 ) -> Result<(u64, bool), EntityKernelError> {
+    let evaluator = clause_evaluator(dispute, KIND)?;
     let deadline =
-        crate::cross_j::proof_body_reveal_deadline(body, clause_evaluator(dispute, KIND)?)?;
+        crate::cross_j::proof_body_reveal_deadline(body, evaluator, active.start)?;
     let base = deadline.map_or(active.timeout, |deadline| active.timeout.max(deadline) + 1);
     let caller_is_starter = dispute.owner_is_left == active.started_by_left;
     let grace =
@@ -390,7 +394,7 @@ enum SubmitTime {
 /// - no Payments or Pulls: the non-starter may at once accept the state that the
 ///   starter chose and signed; its outer Hanko makes that mutual consent;
 /// - the starter has no fresh answer of its peer and waits for the timeout;
-/// - Payments or Pulls: both wait until every signed reveal deadline has passed.
+/// - Payments or Pulls: both wait until every reveal window has passed.
 fn submit_time(
     state: &EntityStateSlice,
     dispute: &ResidentAccountDisputeView,

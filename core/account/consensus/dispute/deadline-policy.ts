@@ -238,7 +238,7 @@ export const isCreditRefusableAccountTx = (tx: AccountTx): boolean =>
 
 /**
  * An opening that nobody may sign any more. The receiver judges it by its own clock, because the Hub chooses the frame
- * clock. Both halves of a pair name one Source deadline, so a user that refuses one half refuses the other too.
+ * clock. Both halves of a pair name one creation time, so a user that refuses one half refuses the other too.
  */
 export const isLateOpeningAccountTx = (tx: AccountTx, now: number): boolean =>
   tx.type === 'cross_pull_lock' && isCrossJOpeningLate(tx.data.route, now);
@@ -354,7 +354,7 @@ export function getIncomingAccountDeadlineViolation(
   };
   for (const tx of frame.accountTxs) {
     if (isLateOpeningAccountTx(tx, context.entityTimestamp)) {
-      return rejectedDeadline(`CROSS_J_OPENING_AFTER_SOURCE_DEADLINE: receiver=${context.entityTimestamp}`, 'stale');
+      return rejectedDeadline(`CROSS_J_OPENING_LATE: receiver=${context.entityTimestamp}`, 'stale');
     }
     const clockViolation = inspectClockPricedTx(tx, frame, context, previousFrameTimestamp);
     if (clockViolation) return clockViolation;

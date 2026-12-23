@@ -3,9 +3,9 @@ import { ethers } from 'ethers';
 
 import {
   isSourceRevealUnderway,
-  isSourceRevealWindowExpired,
   queueSourceReveal,
 } from '../../../entity/tx/j-events-htlc';
+import { RESPONSE_SECONDS } from '../../../account/config/dispute-config';
 import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import {
   batchAddHashLadderRegistration,
@@ -14,9 +14,10 @@ import {
   type HashLadderRegistration,
 } from '../../../jurisdiction/machine/batch';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
-import { addr, entity, makeJurisdiction, makeState } from '../../helpers/cross-j';
+import { addr, entity, getTestAccountForWrite, makeJurisdiction, makeState } from '../../helpers/cross-j';
 
-const DEADLINE = 11;
+/** The Source dispute started at the first second. The registry takes the claim for one day after it. */
+const LAST_SECOND = 1 + RESPONSE_SECONDS;
 const ORDER = 'reveal-queue';
 const eth = makeJurisdiction('Ethereum', 1, '11', '12');
 
@@ -30,13 +31,13 @@ const sourceHubState = () => {
   const user = entity('5b');
   const state = createEntityFrameCandidateState(makeState(hub, addr('5c'), eth, user));
   state.timestamp = 1_000;
+  getTestAccountForWrite(state, user).activeDispute = { disputeStartTimestamp: 1 } as never;
   const route: CrossJurisdictionSwapRoute = {
     orderId: ORDER,
     source: { jurisdiction: 'eth', entityId: user, counterpartyEntityId: hub, tokenId: 1, amount: 100n },
     target: { jurisdiction: 'base', entityId: entity('5d'), counterpartyEntityId: entity('5e'), tokenId: 1, amount: 90n },
     sourcePull: {
       pullId: 'source-pull',
-      deadline: DEADLINE,
       tokenId: 1,
       amount: 100n,
       signedAmount: 100n,
@@ -69,27 +70,19 @@ const sendDraft = (state: ReturnType<typeof sourceHubState>): void => {
   jBatchState.batch = createEmptyBatch();
 };
 
-test('Source reveal window includes the complete signed deadline second', () => {
-  const deadlineSec = 1_700_000_123;
-  expect(isSourceRevealWindowExpired(deadlineSec * 1_000, deadlineSec)).toBe(false);
-  expect(isSourceRevealWindowExpired(deadlineSec * 1_000 + 999, deadlineSec)).toBe(false);
-  expect(isSourceRevealWindowExpired((deadlineSec + 1) * 1_000, deadlineSec)).toBe(true);
-});
-
 describe('Source reveal queue', () => {
-  test('takes a reveal through the whole deadline second and nothing after it', () => {
+  test('takes a reveal through the whole last second and nothing after it', () => {
     const timely = sourceHubState();
-    timely.timestamp = 11_999;
+    timely.timestamp = LAST_SECOND * 1_000 + 999;
     expect(queueSourceReveal(timely, ORDER, reveal(0x1000))).toBe('queued');
     expect(timely.jBatchState!.batch.hashLadderRegistrations).toEqual([{
       fullHash: `0x${'11'.repeat(32)}`,
       partialRoot: `0x${'22'.repeat(32)}`,
-      deadline: DEADLINE,
       witness: { fillRatio: 0x1000, fullSecret: ethers.ZeroHash, reveals: reveal(0x1000).reveals },
     }]);
 
     const late = sourceHubState();
-    late.timestamp = 12_000;
+    late.timestamp = (LAST_SECOND + 1) * 1_000;
     expect(queueSourceReveal(late, ORDER, reveal(0x1000))).toBe('source-window-expired');
     expect(late.jBatchState).toBeUndefined();
     // Nothing was disclosed, so nothing is latched either.
@@ -145,7 +138,6 @@ describe('Source reveal queue', () => {
       batchAddHashLadderRegistration(state.jBatchState, {
         fullHash: ethers.toBeHex(index + 100, 32),
         partialRoot: ethers.toBeHex(index + 200, 32),
-        deadline: DEADLINE,
         witness: { ...reveal(1), fullSecret: ethers.ZeroHash },
       });
     }
@@ -164,10 +156,9 @@ describe('Source reveal queue', () => {
 
 test('one registry slot waits in the draft once, with its highest ratio', () => {
   const state = initJBatch();
-  const registration = (fillRatio: number, deadline = DEADLINE): HashLadderRegistration => ({
+  const registration = (fillRatio: number, partialRoot = `0x${'22'.repeat(32)}`): HashLadderRegistration => ({
     fullHash: `0x${'aA'.repeat(32)}`,
-    partialRoot: `0x${'22'.repeat(32)}`,
-    deadline,
+    partialRoot,
     witness: { ...reveal(fillRatio), fullSecret: ethers.ZeroHash },
   });
   const ratios = (): number[] => state.batch.hashLadderRegistrations.map(entry => entry.witness.fillRatio);
@@ -178,8 +169,7 @@ test('one registry slot waits in the draft once, with its highest ratio', () => 
   }
   batchAddHashLadderRegistration(state, registration(0x3000));
   expect(ratios()).toEqual([0x3000]);
-  // The other leg has the same ladder and another deadline.
-  batchAddHashLadderRegistration(state, registration(0x1000, DEADLINE + 3600));
+  batchAddHashLadderRegistration(state, registration(0x1000, `0x${'33'.repeat(32)}`));
   expect(ratios()).toEqual([0x3000, 0x1000]);
   expect(state.status).toBe('accumulating');
 });

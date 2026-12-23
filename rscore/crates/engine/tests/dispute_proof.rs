@@ -176,8 +176,6 @@ fn a_pull_becomes_the_third_canonical_clause_byte_for_byte_with_typescript() {
         ("pullId".into(), CanonicalValue::String("pull-b".into())),
         ("tokenId".into(), number(1)),
         ("amount".into(), CanonicalValue::BigInt(BigInt::from(-25))),
-        ("claimedRatio".into(), number(17)),
-        ("deadline".into(), number(120)),
         (
             "fullHash".into(),
             CanonicalValue::String(format!("0x{}", "aa".repeat(32))),

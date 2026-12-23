@@ -3,7 +3,7 @@ use crate::LocalAccountFinancialView;
 use crate::local_financial::test_fixtures::dispute_view;
 use xln_rscore_engine::{
     Side as AccountSide, TokenId,
-    cross_j_route::{CROSS_J_LEG_MARGIN, opening_pull},
+    cross_j_route::{ROUTE_RECHECK_MS, opening_pull},
 };
 
 fn stored(state: &mut EntityStateSlice, route: CanonicalValue) {
@@ -369,15 +369,14 @@ fn finalized_reveal_after_bilateral_target_close_records_evidence_without_follow
         let routes = state.cross_jurisdiction_swaps.as_ref().unwrap();
         routes.get("order-1").unwrap().clone()
     };
-    let mut expected = settled(&state);
+    let expected = settled(&state);
     assert_eq!(text(&expected, "status"), Some("settled"));
     let witness = reveal_witness(&binary, 65535, kind).unwrap();
     let registration = pull_registration(&target_pull, witness, kind).unwrap();
-    let (ladder_hash, deadline) = registration.slot();
     let event = HashLadderRevealRegisteredEvent {
         metadata: Default::default(),
-        ladder_hash,
-        deadline,
+        ladder_hash: registration.ladder_hash(),
+        raised_at: 1,
         fill_ratio: 65535,
         full_secret: registration.witness.full_secret,
         reveals: registration.witness.reveals,
@@ -385,11 +384,8 @@ fn finalized_reveal_after_bilateral_target_close_records_evidence_without_follow
     let stack = nested_text(&expected, "target", "jurisdiction")
         .unwrap()
         .to_string();
-    apply_hash_ladder_reveal_registered(&mut state, &event, &stack).unwrap();
-    let ratio = number(65535, kind, "RATIO").unwrap();
-    set(&mut expected, "targetRegistryFillRatio", ratio).unwrap();
-    assert_eq!(settled(&state), expected);
-    let again = apply_hash_ladder_reveal_registered(&mut state, &event, &stack).unwrap();
+// A finished route keeps what it settled by, whatever a stranger writes later.
+    let again = apply_hash_ladder_reveal_registered(&mut state, &event, &stack, |_| None).unwrap();
     assert!(again.is_empty());
     assert_eq!(settled(&state), expected);
 }
@@ -553,7 +549,7 @@ fn review_4_duplicate_register_emits_no_opening_work() {
 fn review_5_expired_prepare_cannot_become_durable() {
     let mut state = EntityStateSlice::empty(
         "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
-        1_000 + 2 * CROSS_J_LEG_MARGIN * 1_000,
+        1_000 + ROUTE_RECHECK_MS,
     );
     let result = setup::apply_prepare(
         &mut state,
@@ -579,7 +575,7 @@ fn an_order_that_no_account_accepts_is_refused_before_it_is_stored() {
     let prepare = |change: &dyn Fn(&mut CanonicalValue)| {
         let mut state = EntityStateSlice::empty(
             "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
-            1_000 + 2 * CROSS_J_LEG_MARGIN * 1_000,
+            1_000 + ROUTE_RECHECK_MS,
         );
         let mut intent = route("intent", false);
         change(&mut intent);
@@ -612,7 +608,7 @@ fn review_5_expiry_between_prepare_and_wake_does_not_halt() {
     let result = build_proposer_materializations(
         &state,
         "runtime-seed",
-        1_000 + 2 * CROSS_J_LEG_MARGIN * 1_000,
+        1_000 + ROUTE_RECHECK_MS,
         "source-hub-signer",
         &authority(
             "source-hub-signer",
@@ -898,11 +894,18 @@ fn review_13_amend_exact_trim_set_and_seed_presence() {
 #[test]
 fn dispute_finality_records_the_ratio_the_chain_paid() {
     let kind = EntityTxKind::DisputeFinalize;
-    let vectors: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../../fixtures/cross-j-absolute-deadline.json"
-    ))
-    .unwrap();
-    let encoded = vectors[0]["encodedBatch"].as_str().unwrap();
+    let encoded_batch = ethabi::encode(&[Token::Tuple(vec![
+        Token::Array(Vec::new()),
+        Token::Array(Vec::new()),
+        Token::Array(vec![Token::Tuple(vec![
+            Token::Uint(U256::from(0)),
+            Token::Tuple(vec![Token::Bool(false), Token::Uint(U256::from(100))]),
+            Token::Bool(true),
+            Token::FixedBytes(vec![0x41; 32]),
+            Token::FixedBytes(vec![0x42; 32]),
+        ])]),
+        Token::Array(Vec::new()),
+    ])]);
     let depository = "0x1111111111111111111111111111111111111111";
     let peer = "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1";
     let user = "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2";
@@ -912,7 +915,6 @@ fn dispute_finality_records_the_ratio_the_chain_paid() {
         ("signedAmount", CanonicalValue::BigInt(100.into())),
         ("fullHash", string(&format!("0x{}", "41".repeat(32)))),
         ("partialRoot", string(&format!("0x{}", "42".repeat(32)))),
-        ("deadline", number(120, kind, "DEADLINE").unwrap()),
     ] {
         set(&mut pull, name, value).unwrap();
     }
@@ -933,7 +935,7 @@ fn dispute_finality_records_the_ratio_the_chain_paid() {
         token_ids: Vec::new(),
         transformers: vec![crate::j_batch::TransformerClause {
             transformer_address: [0x44; 20],
-            encoded_batch: ::hex::decode(encoded.trim_start_matches("0x")).unwrap(),
+            encoded_batch,
             allowances: Vec::new(),
         }],
     };

@@ -222,7 +222,7 @@ fn start_proof(hash: [u8; 32]) -> crate::j_batch::InitialDisputeProof {
 }
 
 const LADDER_SECRET: [u8; 32] = [0x55; 32];
-const LADDER_ROOT: [u8; 32] = [0x66; 32];
+const LADDER_ROOT: u8 = 0x66;
 const SOURCE_CHAIN: u64 = 31_337;
 const TARGET_CHAIN: u64 = 31_338;
 
@@ -231,17 +231,16 @@ fn ladder_route(
     order_id: &str,
     source: [&EntityId; 2],
     target: [&EntityId; 2],
-    source_deadline: u64,
+    ladder_root: u8,
 ) -> CanonicalValue {
     let text = |value: &str| CanonicalValue::String(value.into());
     let full_hash: [u8; 32] = Keccak256::digest(LADDER_SECRET).into();
-    let pull = |deadline: u64| {
+    let pull = |leg: &str| {
         CanonicalValue::Object(vec![
-            ("pullId".into(), text(&format!("{order_id}:{deadline}"))),
+            ("pullId".into(), text(&format!("{order_id}:{leg}"))),
             ("signedAmount".into(), CanonicalValue::BigInt(100.into())),
-            ("deadline".into(), number(deadline, "DEADLINE").unwrap()),
             ("fullHash".into(), text(&prefixed_hex(&full_hash))),
-            ("partialRoot".into(), text(&prefixed_hex(&LADDER_ROOT))),
+            ("partialRoot".into(), text(&prefixed_hex(&[ladder_root; 32]))),
         ])
     };
     let leg = |chain: u64, [entity, counterparty]: [&EntityId; 2]| {
@@ -262,8 +261,8 @@ fn ladder_route(
         ("targetSignerId".into(), text("target-user-signer")),
         ("source".into(), leg(SOURCE_CHAIN, source)),
         ("target".into(), leg(TARGET_CHAIN, target)),
-        ("sourcePull".into(), pull(source_deadline)),
-        ("targetPull".into(), pull(source_deadline + 86_400)),
+        ("sourcePull".into(), pull("source")),
+        ("targetPull".into(), pull("target")),
     ])
 }
 
@@ -296,12 +295,12 @@ fn board_on(chain_id: u64) -> crate::EntityFrameAuthority {
 }
 
 /// The registry of one chain answers with a reveal of that ladder. It never says who wrote it.
-fn observe_reveal(range: &mut Range, chain_id: u64, deadline: u64, fill_ratio: u16) {
+fn observe_reveal(range: &mut Range, chain_id: u64, fill_ratio: u16) {
     let full_hash = Keccak256::digest(LADDER_SECRET).into();
     let event = HashLadderRevealRegisteredEvent {
         metadata: metadata(9),
-        ladder_hash: crate::j_batch::ladder_hash(&full_hash, &LADDER_ROOT),
-        deadline,
+        ladder_hash: crate::j_batch::ladder_hash(&full_hash, &[LADDER_ROOT; 32]),
+        raised_at: 1,
         fill_ratio,
         full_secret: LADDER_SECRET,
         reveals: [[0; 32]; 4],
@@ -321,13 +320,13 @@ fn a_dispute_that_waits_for_a_target_reveal_keeps_the_highest_ratio() {
     let (user, hub) = (entity(0x11), entity(0x22));
     let elsewhere = [&entity(0x33), &entity(0x44)];
     for (required, results) in [
-        ("route-1:86500", [Some("4096"), Some("4096"), Some("65535")]),
+        ("route-1:target", [Some("4096"), Some("4096"), Some("65535")]),
         ("another-pull", [None; 3]),
     ] {
         let mut range = Range::new(1_000);
         store_routes(
             &mut range,
-            [ladder_route("route-1", elsewhere, [&hub, &user], 100)],
+            [ladder_route("route-1", elsewhere, [&hub, &user], LADDER_ROOT)],
         );
         let recovery = CanonicalValue::Object(vec![
             (
@@ -344,7 +343,7 @@ fn a_dispute_that_waits_for_a_target_reveal_keeps_the_highest_ratio() {
             .into_iter()
             .zip(results)
         {
-            observe_reveal(&mut range, TARGET_CHAIN, 86_500, fill_ratio);
+            observe_reveal(&mut range, TARGET_CHAIN, fill_ratio);
             let changed = usize::from(raised && result.is_some());
             assert_eq!(range.mutations.len(), changed);
             assert!(range.outputs.is_empty() && range.events.is_empty());
@@ -353,7 +352,7 @@ fn a_dispute_that_waits_for_a_target_reveal_keeps_the_highest_ratio() {
                 .as_ref()
                 .and_then(|active| active.field("crossJurisdictionRecovery"))
                 .and_then(|recovery| recovery.field("resultsByPullId"))
-                .and_then(|results| results.text_field("route-1:86500"));
+                .and_then(|results| results.text_field("route-1:target"));
             assert_eq!(recorded, result);
         }
         let ratio = stored_route(&range, "route-1").u64_field("targetRegistryFillRatio");
@@ -373,19 +372,17 @@ fn finality_retires_only_the_source_reveals_of_that_account() {
     store_routes(
         &mut range,
         [
-            ladder_route("closed", [&user, &hub], elsewhere, 100),
-            ladder_route("other-user", [&entity(0x63), &hub], elsewhere, 200),
+            ladder_route("closed", [&user, &hub], elsewhere, 1),
+            ladder_route("other-user", [&entity(0x63), &hub], elsewhere, 2),
         ],
     );
     range
         .started(&started(peer(), 3, false, &body))
         .expect("started");
-    // This Account's reveal, the same ladder for another deadline, another user's, and one no route
-    // here knows.
-    let registrations = [100, 86_500, 200, 300].map(|deadline| HashLadderRegistration {
+    // This Account's reveal, another user's, and one no route here knows.
+    let registrations = [1, 2, 3].map(|root| HashLadderRegistration {
         full_hash: Keccak256::digest(LADDER_SECRET).into(),
-        partial_root: LADDER_ROOT,
-        deadline,
+        partial_root: [root; 32],
         witness: HashLadderWitness {
             fill_ratio: u16::MAX,
             full_secret: LADDER_SECRET,
@@ -415,8 +412,8 @@ fn finality_retires_only_the_source_reveals_of_that_account() {
     assert!(batch.dispute_finalizations.is_empty());
     let kept = batch.hash_ladder_registrations.iter();
     assert_eq!(
-        kept.map(|item| item.deadline).collect::<Vec<_>>(),
-        [86_500, 200, 300]
+        kept.map(|item| item.partial_root[0]).collect::<Vec<_>>(),
+        [2, 3]
     );
     // The final body has no clause at all: a valid proof older than the route pays it nothing.
     let status = |order_id| stored_route(&range, order_id).text_field("status");
@@ -714,7 +711,6 @@ fn broadcast_drops_only_the_expired_answer_and_keeps_the_reveal_and_started_exit
     let reveal = HashLadderRegistration {
         full_hash: Keccak256::digest(full_secret).into(),
         partial_root: [0x66; 32],
-        deadline: 160,
         witness: HashLadderWitness {
             fill_ratio: u16::MAX,
             full_secret,
@@ -724,8 +720,7 @@ fn broadcast_drops_only_the_expired_answer_and_keeps_the_reveal_and_started_exit
     let pull = Token::Tuple(vec![
         Token::Uint(U256::zero()),
         signed_amount(100),
-        Token::Uint(U256::from(17_u8)),
-        Token::Uint(U256::from(reveal.deadline)),
+        Token::Bool(true),
         Token::FixedBytes(reveal.full_hash.to_vec()),
         Token::FixedBytes(reveal.partial_root.to_vec()),
     ]);

@@ -272,7 +272,7 @@ fn decode_hash_ladder(fields: &[AbiValue]) -> Result<JurisdictionEvent, JEventWi
         HashLadderRevealRegisteredEvent {
             metadata: metadata(&row[1])?,
             ladder_hash: fixed(&row[2], "LADDER_HASH")?,
-            deadline: u64_value(&row[3], "DEADLINE")?,
+            raised_at: u64_value(&row[3], "RAISED_AT")?,
             fill_ratio: u16_value(&row[4], "FILL_RATIO")?,
             full_secret: fixed(&row[5], "FULL_SECRET")?,
             reveals,

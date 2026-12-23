@@ -16,11 +16,8 @@ import { isSecretAckPendingPayment, type SecretAckPendingPayment } from '../../b
 
 import { compareStableText } from '../../protocol/serialization';
 import { canProcessAccountTxForDisputeStatus, isFrozenForDispute } from '../../account/consensus/dispute/policy';
-import type { HtlcLock, AccountReplica, AccountTx, PullCommitment } from '../../types/account';
-import { getCrossJurisdictionCommittedProofRatio } from '../../extensions/cross-j';
-import { crossJSourceClaimAt } from '../../extensions/cross-j/deadlines';
+import type { HtlcLock, AccountReplica, AccountTx } from '../../types/account';
 import { isSecretRevealUnderway } from '../../jurisdiction/machine/batch';
-import { normalizeEntityRef } from '../tx/account-key';
 
 type DerivedHtlcTimeout = ScheduledHookBase<'htlc_timeout', {
   accountId: string;
@@ -40,12 +37,8 @@ type DerivedLendingOverdue = ScheduledHookBase<'lending_overdue', {
   loanId: string;
 }>;
 
-/** A filled order is still open. The Hub's reveal pays only if it is on the source chain by the pull's deadline. */
-type DerivedCrossJSourceClaim = ScheduledHookBase<'cross_j_source_claim', { accountId: string }>;
-
 type DerivedLendingRenewal = ScheduledHookBase<'lending_renewal', { positionId: string }>;
-export type DerivedDeadline = DerivedHtlcTimeout | DerivedSecretAckTimeout | DerivedLendingOverdue | DerivedLendingRenewal
-  | DerivedCrossJSourceClaim;
+export type DerivedDeadline = DerivedHtlcTimeout | DerivedSecretAckTimeout | DerivedLendingOverdue | DerivedLendingRenewal;
 
 export const compareDeadlines = (
   left: Readonly<{ triggerAt: number; id: string }>,
@@ -61,13 +54,6 @@ const secretAckTriggerAt = (state: EntityState, account: AccountReplica, entry: 
   const ackAt = BigInt(entry.secretAckDeadlineAt);
   const startedAt = BigInt(entry.secretAckStartedAt);
   return Number(enforcementAt < startedAt ? startedAt : enforcementAt < ackAt ? enforcementAt : ackAt);
-};
-
-const pullSourceClaimAt = (state: EntityState, { crossJurisdiction: { leg, orderId }, deadline }: PullCommitment): number | null => {
-  const route = leg === 'source' ? state.crossJurisdictionSwaps?.get(orderId) : undefined;
-  if (!route || normalizeEntityRef(route.source.counterpartyEntityId) !== normalizeEntityRef(state.entityId)) return null;
-  if (getCrossJurisdictionCommittedProofRatio(route) <= 0) return null;
-  return crossJSourceClaimAt(deadline);
 };
 
 // Only inspect queued transactions and downstream obligations for a lock that
@@ -131,11 +117,6 @@ export const collectDerivedDeadlines = (state: EntityState, now?: number): Deriv
         data: { accountId, lockId: lock.lockId },
       });
     }
-    for (const pull of account.state.pulls?.values() ?? []) {
-      const triggerAt = pullSourceClaimAt(state, pull);
-      if (triggerAt === null || (now !== undefined && triggerAt > now)) continue;
-      due.push({ id: `cross-j-source-claim:${pull.pullId}`, triggerAt, type: 'cross_j_source_claim', data: { accountId } });
-    }
   }
   for (const entry of state.paybook.entries.values()) {
     if (!isSecretAckPendingPayment(entry)) continue;
@@ -177,9 +158,6 @@ export const earliestDerivedDeadline = (state: EntityState): number | null => {
       if (triggerAt !== null && triggerAt < earliest && !isHtlcTimeoutHeld(state, accountId, account, lock)) {
         earliest = triggerAt;
       }
-    }
-    for (const pull of account.state.pulls?.values() ?? []) {
-      earliest = Math.min(earliest, pullSourceClaimAt(state, pull) ?? Infinity);
     }
   }
   for (const entry of state.paybook.entries.values()) {

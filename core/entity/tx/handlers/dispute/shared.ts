@@ -1,6 +1,5 @@
 import { decodeInt512, encodeInt512 } from '../../../../protocol/crypto/abi-money';
 import { haltRuntimeFailure } from '../../../../protocol/errors/failure-taxonomy';
-import { crossJRouteEnd } from '../../../../extensions/cross-j/deadlines';
 
 import type { AccountReplica, CrossJurisdictionDisputeRecovery } from '../../../../types/account';
 import type { EntityState } from '../../../types';
@@ -225,11 +224,8 @@ export const collectDisputeEvidenceReadinessIssues = (state: EntityState, accoun
   const now = state.timestamp;
   const readyAfter = Number(account.disputePrepare?.readyAfter ?? 0);
   if (readyAfter > now) issues.push(`cooldown:${readyAfter - now}ms`);
-  // Once no chain can pay an order its book owner forgets it, so that answer may never come.
-  const pendingOrderbookRemovals = (account.disputePrepare?.pendingOrderbookRemovalIds ?? []).filter(orderId => {
-    const route = state.crossJurisdictionSwaps?.get(orderId);
-    return !route || now < crossJRouteEnd(route);
-  }).length;
+  // The Hub with the book keeps a route while a Pull or a dispute needs it, so its answer always comes.
+  const pendingOrderbookRemovals = account.disputePrepare?.pendingOrderbookRemovalIds?.length ?? 0;
   if (pendingOrderbookRemovals > 0) {
     issues.push(`orderbookRemovals:${pendingOrderbookRemovals}`);
   }

@@ -1,4 +1,3 @@
-import { crossJDeadlines } from '../../../extensions/cross-j/deadlines';
 import { describe, expect, test } from 'bun:test';
 import { createAccountConsensusContext } from '../../../entity/account/account-consensus-context';
 import { readEntityFrameEventMessages } from '../../../entity/frame-events';
@@ -601,7 +600,6 @@ describe('audit fail-fast regressions', () => {
         hashLadderRegistrations: [{
           fullHash: `0x${'01'.repeat(32)}`,
           partialRoot: `0x${'02'.repeat(32)}`,
-          deadline: 1700000123,
           witness: {
             fillRatio: 1,
             fullSecret: `0x${'00'.repeat(32)}`,
@@ -642,7 +640,6 @@ describe('audit fail-fast regressions', () => {
           hashLadderRegistrations: [{
             fullHash: `0x${'01'.repeat(32)}`,
             partialRoot: `0x${'02'.repeat(32)}`,
-            deadline: 1700000123,
             witness: {
               fillRatio: 1,
               fullSecret: `0x${'00'.repeat(32)}`,
@@ -1486,7 +1483,6 @@ describe('audit fail-fast regressions', () => {
             amount: 1_000n,
           },
           sourcePull: {
-            deadline: crossJDeadlines({ createdAt: 1 }).source,
             pullId: 'source-pull',
             tokenId: 1,
             amount: 1_000n,
@@ -1495,7 +1491,6 @@ describe('audit fail-fast regressions', () => {
             partialRoot: `0x${'bb'.repeat(32)}`,
           },
           targetPull: {
-            deadline: crossJDeadlines({ createdAt: 1 }).target,
             pullId: 'target-pull',
             tokenId: 1,
             amount: 1_000n,

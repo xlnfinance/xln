@@ -600,9 +600,9 @@ wait_for_watchtower() {
     || return 1
   bun -e "
     const { JsonRpcProvider } = await import('ethers');
-    const { signerAddress, revealWalletAddress } = await (await fetch('http://127.0.0.1:9100/api/tower/healthz')).json();
-    for (const port of [8545, 8546]) for (const address of [signerAddress, revealWalletAddress]) {
-      if (await new JsonRpcProvider('http://127.0.0.1:' + port).getBalance(address) === 0n) throw new Error('WATCHTOWER_WITHOUT_GAS:' + port + ':' + address);
+    const { signerAddress } = await (await fetch('http://127.0.0.1:9100/api/tower/healthz')).json();
+    for (const port of [8545, 8546]) {
+      if (await new JsonRpcProvider('http://127.0.0.1:' + port).getBalance(signerAddress) === 0n) throw new Error('WATCHTOWER_WITHOUT_GAS:' + port + ':' + signerAddress);
     }
     process.exit(0);
   "

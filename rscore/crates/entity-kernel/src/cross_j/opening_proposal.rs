@@ -313,7 +313,7 @@ fn ready_pair(
 /// - a sibling froze halves for this Account: propose exactly those, or no half until they can go;
 /// - otherwise propose a half only while the other one is queued too. Closes go first: they free capacity.
 ///
-/// A lock that came up after its Source deadline waits for no sibling: it opens nothing any more, and
+/// A lock that came up too late to open waits for no sibling: it opens nothing any more, and
 /// its own proposal drops it. Counterexample: one half is dropped first, and the other then waits for
 /// it forever, holds a place of this Account and keeps the route.
 pub fn select_cross_j_opening_proposal(

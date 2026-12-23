@@ -37,8 +37,7 @@ export const HASHABLE_RUNTIME_SWAP_FIELDS = [
 export const HASHABLE_RUNTIME_PULL_FIELDS = [
   'deltaIndex',
   'amount',
-  'claimedRatio',
-  'deadline',
+  'isSource',
   'fullHash',
   'partialRoot',
 ] as const satisfies readonly (keyof RuntimePull)[];

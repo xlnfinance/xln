@@ -15,8 +15,10 @@ import {
   isCrossJurisdictionTerminalStatus,
   transitionCrossJurisdictionRouteStatus,
 } from '../../../extensions/cross-j';
+import { isCrossJSourceRevealLate } from '../../../extensions/cross-j/deadlines';
 import { revealWitness } from '../../../protocol/htlc/registry-slot';
 import { createStructuredLogger, shortHash } from '../../../support/logger';
+import { sourceAccountOf } from './cross-jurisdiction-helpers';
 import { awaitsCrossJurisdictionBookRemoval, buildCrossJurisdictionEntityOutput } from './cross-j-outputs';
 import { batchAddHashLadderRegistration, initJBatch } from '../../../jurisdiction/machine/batch';
 import type { JEventAccountTx } from '../j-events-types';
@@ -32,10 +34,8 @@ import type { BookIntentSlotWriter } from '../../books/book-intents';
 
 const jEventHtlcLog = createStructuredLogger('j.event.htlc');
 
-export const isSourceRevealWindowExpired = (
-  runtimeTimestampMs: number,
-  deadlineSec: number,
-): boolean => unixMsToUnixSFloor(toUnixMs(runtimeTimestampMs)) > deadlineSec;
+const isSourceWindowOver = (state: EntityState, route: CrossJurisdictionSwapRoute): boolean =>
+  isCrossJSourceRevealLate(sourceAccountOf(state, route), unixMsToUnixSFloor(toUnixMs(state.timestamp)));
 
 /** The Source Hub's witness is on chain or in a batch. An operator who cleared the draft must see it queued again. */
 export const isSourceRevealUnderway = (state: EntityState, route: CrossJurisdictionSwapRoute): boolean => {
@@ -46,7 +46,6 @@ export const isSourceRevealUnderway = (state: EntityState, route: CrossJurisdict
   return [batch, sentBatch?.batch, ...(recoveryBatches ?? [])].some(queued => queued?.hashLadderRegistrations.some(registration => (
     registration.fullHash === sourcePull.fullHash
     && registration.partialRoot === sourcePull.partialRoot
-    && registration.deadline === sourcePull.deadline
   )));
 };
 
@@ -70,15 +69,15 @@ export const queueSourceReveal = (
   if (!route?.sourcePull) {
     throw haltRuntimeFailure('CROSS_J_SOURCE_REVEAL_ROUTE_MISSING', `CROSS_J_SOURCE_REVEAL_ROUTE_MISSING:${routeId}`);
   }
-  const { fullHash, partialRoot, deadline } = route.sourcePull;
-  if (isSourceRevealWindowExpired(Number(state.timestamp), deadline)) return 'source-window-expired';
+  const { fullHash, partialRoot } = route.sourcePull;
+  if (isSourceWindowOver(state, route)) return 'source-window-expired';
   const witness = (route.sourceReveal ??= revealWitness(decoded));
   if (isSourceRevealUnderway(state, route)) return 'already-queued';
 
   // The sent batch is immutable, but the next draft remains writable, and the
   // ACK of the sent one owns the next broadcast: latch the draft for it.
   const jBatchState = (state.jBatchState ??= initJBatch());
-  batchAddHashLadderRegistration(jBatchState, { fullHash, partialRoot, deadline, witness });
+  batchAddHashLadderRegistration(jBatchState, { fullHash, partialRoot, witness });
   if (jBatchState.sentBatch) jBatchState.autoBroadcastDraft = true;
   return 'queued';
 };
@@ -114,14 +113,10 @@ export const queueSourceHubClaimRegistrationsForAccount = (
       || !route.sourcePull
       || route.source.counterpartyEntityId.toLowerCase() !== self
       || route.source.entityId.toLowerCase() !== counterparty
-      || !findExactSignedProofBodyPull(signedProofbody, route.sourcePull, canonicalClauseEvaluatorAddress)
+      || !findExactSignedProofBodyPull(signedProofbody, route.sourcePull, 'source', canonicalClauseEvaluatorAddress)
     ) continue;
     const fillRatio = getCrossJurisdictionCommittedProofRatio(route);
     if (fillRatio <= 0) continue;
-    if (isSourceRevealWindowExpired(state.timestamp, route.sourcePull.deadline)) {
-      claims.push({ routeId: route.orderId, fillRatio, result: 'source-window-expired' });
-      continue;
-    }
     const reveal = buildCrossJurisdictionPullReveal(
       route,
       fillRatio,

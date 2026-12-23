@@ -1,4 +1,4 @@
-//! A Runtime carries the reveals of its own users to the second chain.
+//! The Runtime of a user copies the final Source ratio of a disputed swap to the Target chain.
 //! TS: `cross-jurisdiction-reveal-carrier`.
 use super::*;
 use crate::canonical_value_from_tagged_json as canonical;
@@ -13,7 +13,9 @@ use crate::transport::{DirectRuntimeIngressConfig, derive_local_runtime_id};
 use serde_json::json;
 use sha3::{Digest, Keccak256};
 use std::path::PathBuf;
-use xln_rscore_entity_kernel::{EntityCanonicalCollection, RevealPortOrder};
+use xln_rscore_engine::AccountEnvelope;
+use xln_rscore_entity_kernel::{EntityCanonicalCollection, RevealCarry};
+use xln_rscore_engine::cross_j_route::carry_after;
 
 const SEED: &str = "reveal-carrier";
 const LABEL: &str = "runtime";
@@ -21,8 +23,10 @@ const HOME_CHAIN: u64 = 31_337;
 const AWAY_CHAIN: u64 = 31_338;
 const SLOW_CHAIN: u64 = 31_339;
 const OPERATOR_KEY: [u8; 32] = [0x21; 32];
-/// The last second in which the Source registry takes a reveal.
-const CLOSES: u64 = 1_900_000_000;
+/// When the Target dispute started.
+const STARTED: u64 = 1_900_000_000;
+/// The last second in which the Source ratio may still change. After it the carrier copies.
+const FINAL: u64 = carry_after(STARTED);
 
 fn repeat(byte: u8, length: usize) -> String {
     hex_text(&vec![byte; length])
@@ -41,16 +45,28 @@ fn directory(name: &str) -> PathBuf {
 }
 
 /// One Entity on the home chain, a Runtime that knows three chains, and the routes that this frame
-/// left. The Entity is the user of both of their legs.
+/// left. The Entity is the user of both of their legs, and its Account with the Hub is in dispute.
 fn frame(
     name: &str,
     frame: usize,
     chains: [&FakeRpcServer; 3],
     routes: &[Value],
+    disputed_at: Option<u64>,
 ) -> DurableRuntimeProcessor {
     let depository = repeat(0x88, 20);
     let entity_registry = repeat(0x12, 20);
-    let mut replica = crate::machine::tests::replica(crate::RuntimeLimits::hlt()).unwrap();
+    let limits = crate::RuntimeLimits::hlt();
+    let mut replica =
+        crate::machine::tests::replica_with_account_setup(limits, Vec::new(), |mut seed| {
+            let dispute = disputed_at.map(|start| {
+                let dispute = canonical(&json!({"disputeStartTimestamp":start})).unwrap();
+                ("activeDispute".to_string(), dispute)
+            });
+            let envelope = AccountEnvelope::new(dispute.into_iter().collect(), Vec::new());
+            seed.replica.set_envelope(envelope.unwrap());
+            seed
+        })
+        .unwrap();
     let key = replica.state.e_replicas.keys().next().unwrap().clone();
     let live = replica.e_replicas.get_mut(&key).unwrap();
     live.entity_consensus.state.authority.config.jurisdiction = Some(
@@ -118,29 +134,28 @@ struct User {
     /// What the last committed frame left, and how many there were.
     routes: Vec<Value>,
     frames: usize,
+    disputed_at: Option<u64>,
     source: FakeRpcServer,
     slow: FakeRpcServer,
     target: FakeRpcServer,
     service: ResidentRuntimeService,
 }
 
-fn swap(name: &str, source_chain: u64) -> RevealPortOrder {
-    RevealPortOrder {
+fn swap(name: &str, source_chain: u64) -> RevealCarry {
+    RevealCarry {
         full_hash: Keccak256::digest(name).into(),
         partial_root: Keccak256::digest(format!("{name}-root")).into(),
-        source_deadline: CLOSES,
         source: stack(source_chain),
         target: stack(HOME_CHAIN),
     }
 }
 
 /// What the Source Hub registers to take this part of the order.
-fn reveal(order: &RevealPortOrder, fill_ratio: u16) -> HashLadderRegistration {
+fn reveal(order: &RevealCarry, fill_ratio: u16) -> HashLadderRegistration {
     let digit = |digit: u8| Keccak256::digest([&[digit], &fill_ratio.to_be_bytes()[..]].concat());
     HashLadderRegistration {
         full_hash: order.full_hash,
         partial_root: order.partial_root,
-        deadline: order.source_deadline,
         witness: HashLadderWitness {
             fill_ratio,
             full_secret: [0; 32],
@@ -149,19 +164,17 @@ fn reveal(order: &RevealPortOrder, fill_ratio: u16) -> HashLadderRegistration {
     }
 }
 
-fn order_id(order: &RevealPortOrder) -> String {
+fn order_id(order: &RevealCarry) -> String {
     hex_text(&order.full_hash)
 }
 
-fn route(order: &RevealPortOrder, fields: Value) -> Value {
-    let pull = |deadline: u64| {
-        json!({"fullHash":hex_text(&order.full_hash), "deadline":deadline,
-            "partialRoot":hex_text(&order.partial_root)})
-    };
+fn route(order: &RevealCarry, fields: Value) -> Value {
+    let pull = json!({"fullHash":hex_text(&order.full_hash),
+        "partialRoot":hex_text(&order.partial_root)});
     let mut route = json!({"orderId":order_id(order), "status":"resting",
         "source":{"jurisdiction":order.source, "counterpartyEntityId":repeat(0xf1, 32)},
-        "target":{"jurisdiction":order.target, "entityId":repeat(0xf3, 32)},
-        "sourcePull":pull(order.source_deadline), "targetPull":pull(order.target_deadline())});
+        "target":{"jurisdiction":order.target, "entityId":repeat(0xff, 32)},
+        "sourcePull":pull, "targetPull":pull});
     for (name, value) in fields.as_object().unwrap() {
         route[name] = value.clone();
     }
@@ -192,12 +205,14 @@ impl User {
         let source = FakeRpcServer::on_chain(AWAY_CHAIN);
         let slow = FakeRpcServer::on_chain(SLOW_CHAIN);
         let target = FakeRpcServer::on_chain(HOME_CHAIN);
-        let (routes, frames) = (Vec::new(), 0);
-        let service = start(frame(name, frames, [&target, &source, &slow], &routes));
+        let (routes, frames, disputed_at) = (Vec::new(), 0, Some(STARTED));
+        let chains = [&target, &source, &slow];
+        let service = start(frame(name, frames, chains, &routes, disputed_at));
         Self {
             name,
             routes,
             frames,
+            disputed_at,
             source,
             slow,
             target,
@@ -208,11 +223,17 @@ impl User {
     fn next_frame(&mut self) -> DurableRuntimeProcessor {
         self.frames += 1;
         let chains = [&self.target, &self.source, &self.slow];
-        frame(self.name, self.frames, chains, &self.routes)
+        frame(
+            self.name,
+            self.frames,
+            chains,
+            &self.routes,
+            self.disputed_at,
+        )
     }
 
     /// The next committed frame leaves these routes.
-    fn store(&mut self, routes: &[(&RevealPortOrder, Value)]) {
+    fn store(&mut self, routes: &[(&RevealCarry, Value)]) {
         let routes = routes
             .iter()
             .map(|(order, fields)| route(order, fields.clone()));
@@ -239,9 +260,8 @@ impl User {
     }
 
     /// The ratio that the second chain pays this swap by, proven by the witness of that ratio.
-    fn paid(&self, order: &RevealPortOrder) -> Option<u16> {
-        let slot = (order.ladder_hash(), order.target_deadline());
-        let witness = self.target.highest_reveal(slot)?;
+    fn paid(&self, order: &RevealCarry) -> Option<u16> {
+        let witness = self.target.highest_reveal(order.ladder_hash())?;
         assert_eq!(witness, reveal(order, witness.fill_ratio).witness);
         Some(witness.fill_ratio)
     }
@@ -265,58 +285,31 @@ fn start(processor: DurableRuntimeProcessor) -> ResidentRuntimeService {
         .unwrap()
 }
 
-fn seen(ratio: u16) -> Value {
-    json!({"sourceRegistryFillRatio":ratio})
-}
-
 #[test]
-fn three_hundred_small_raises_cost_three_transactions_and_the_last_one_pays() {
-    let mut user = User::new("raises");
+fn the_final_ratio_is_copied_once_and_nothing_is_paid_before_it() {
+    let mut user = User::new("final");
     let order = swap("swap", AWAY_CHAIN);
     user.source.register(&[reveal(&order, 1)]);
-    user.store(&[(&order, seen(1))]);
-    user.carry(CLOSES - 900);
-    assert_eq!(user.paid(&order), Some(1));
-
+    user.store(&[(&order, json!({}))]);
+    let looked = user.requests();
     for ratio in 0x1000..0x1000 + 300 {
         user.source.register(&[reveal(&order, ratio)]);
     }
-    user.store(&[(&order, seen(0x1000 + 299))]);
-    user.carry(CLOSES - 800);
-    assert_eq!(user.paid(&order), Some(0x1000 + 299));
-
-    // One more step is too small to pay for while the hub can still take another one.
-    user.source.register(&[reveal(&order, 0x1000 + 300)]);
-    user.store(&[(&order, seen(0x1000 + 300))]);
-    user.carry(CLOSES);
-    assert_eq!(user.target.transactions(), 2);
-    user.carry(CLOSES + 30);
-    assert_eq!(user.paid(&order), Some(0x1000 + 300));
-    user.carry(CLOSES + 60);
-    assert_eq!(user.target.transactions(), 3);
-    user.close();
-}
-
-#[test]
-fn a_reveal_that_is_older_than_the_swap_is_found_when_the_source_registry_closes() {
-    let mut user = User::new("early");
-    let order = swap("swap", AWAY_CHAIN);
-    user.source.register(&[reveal(&order, u16::MAX)]);
-    user.store(&[(&order, json!({}))]);
-    let looked = user.requests();
-    // The registry is open at the first of these times, and the next look is due after the last.
-    for now in [CLOSES, CLOSES + 4] {
+    // The Hub may still raise its ratio, and the next look is due after the last of these times.
+    for now in [FINAL, FINAL + 4] {
         user.carry(now);
         assert_eq!(user.requests(), looked);
     }
-    user.carry(CLOSES + 5);
-    assert_eq!(user.paid(&order), Some(u16::MAX));
-    // An order that was tried rests for half a minute, whatever came of it.
+    user.carry(FINAL + 5);
+    assert_eq!(user.paid(&order), Some(0x1000 + 299));
+    assert_eq!(user.target.transactions(), 1);
+    // A swap that was tried rests for half a minute, whatever came of it.
     let looked = user.requests();
-    user.carry(CLOSES + 34);
+    user.carry(FINAL + 34);
     assert_eq!(user.requests(), looked);
-    user.carry(CLOSES + 39);
+    user.carry(FINAL + 39);
     assert!(user.requests() > looked);
+    assert_eq!(user.target.transactions(), 1);
     user.close();
 }
 
@@ -324,18 +317,12 @@ fn a_reveal_that_is_older_than_the_swap_is_found_when_the_source_registry_closes
 fn a_low_reveal_that_the_hub_carries_first_does_not_delay_the_real_one() {
     let mut user = User::new("stranger");
     let order = swap("swap", AWAY_CHAIN);
-    let deadline = order.target_deadline();
-    let low = HashLadderRegistration {
-        deadline,
-        ..reveal(&order, 1)
-    };
-    user.target.register(&[low]);
+    user.target.register(&[reveal(&order, 1)]);
     // Both steps of the hub are in one block.
     user.source
         .register(&[reveal(&order, 0x8000), reveal(&order, 0x8421)]);
-    let fields = json!({"sourceRegistryFillRatio":0x8421, "targetRegistryFillRatio":1});
-    user.store(&[(&order, fields)]);
-    user.carry(CLOSES);
+    user.store(&[(&order, json!({"targetRegistryFillRatio":1}))]);
+    user.carry(FINAL + 1);
     assert_eq!(user.paid(&order), Some(0x8421));
     user.close();
 }
@@ -345,16 +332,16 @@ fn nothing_has_to_be_remembered_after_a_restart_or_a_reorganization() {
     let mut user = User::new("restart");
     let order = swap("swap", AWAY_CHAIN);
     user.source.register(&[reveal(&order, 0x4321)]);
-    user.store(&[(&order, seen(0x4321))]);
-    user.carry(CLOSES - 900);
+    user.store(&[(&order, json!({}))]);
+    user.carry(FINAL + 1);
     assert_eq!(user.paid(&order), Some(0x4321));
     user.restart();
-    user.carry(CLOSES - 900);
+    user.carry(FINAL + 1);
     assert_eq!(user.target.transactions(), 1);
     for minutes in 1..=2 {
         user.target.reorganize();
         assert_eq!(user.paid(&order), None);
-        user.carry(CLOSES - 900 + minutes * 60);
+        user.carry(FINAL + 1 + minutes * 60);
         assert_eq!(user.paid(&order), Some(0x4321));
         assert_eq!(user.target.transactions(), 1);
         user.restart();
@@ -370,7 +357,7 @@ fn a_chain_that_is_silent_or_unknown_holds_up_only_its_own_orders() {
     let unknown = swap("unknown", 4_040);
     user.slow.register(&[reveal(&stuck, 0x7000)]);
     user.source.register(&[reveal(&quick, 0x7000)]);
-    user.store(&[&stuck, &unknown, &quick].map(|order| (order, seen(0x7000))));
+    user.store(&[&stuck, &unknown, &quick].map(|order| (order, json!({}))));
     user.slow.silence(true);
     let started = Instant::now();
     while user.paid(&quick).is_none() {
@@ -378,12 +365,12 @@ fn a_chain_that_is_silent_or_unknown_holds_up_only_its_own_orders() {
             started.elapsed() < Duration::from_secs(5),
             "the quick order waits"
         );
-        user.turn(CLOSES);
+        user.turn(FINAL + 1);
     }
     assert!(!user.service.reveal_carrier.is_idle());
     assert_eq!(user.paid(&stuck), None);
     user.slow.silence(false);
-    user.carry(CLOSES);
+    user.carry(FINAL + 60);
     assert_eq!(user.paid(&stuck), Some(0x7000));
     assert_eq!(user.target.transactions(), 2);
     user.close();
@@ -406,31 +393,34 @@ fn two_routes_on_one_slot_are_one_order() {
     let order = swap("swap", AWAY_CHAIN);
     user.source.register(&[reveal(&order, 0x0fff)]);
     user.store(&[(&order, json!({})), (&order, json!({"orderId":"twin"}))]);
-    user.carry(CLOSES + 1);
+    user.carry(FINAL + 1);
     assert_eq!(user.paid(&order), Some(0x0fff));
     assert_eq!(user.target.transactions(), 1);
     user.close();
 }
 
 #[test]
-fn a_swap_that_is_over_is_not_even_looked_up() {
+fn a_swap_that_is_over_or_not_disputed_is_not_even_looked_up() {
     let mut user = User::new("over");
     let order = swap("swap", AWAY_CHAIN);
     user.source.register(&[reveal(&order, u16::MAX)]);
     let looked = user.requests();
     for (status, minutes) in [("settled", 1), ("cancelled", 2)] {
-        let fields = json!({"status":status, "sourceRegistryFillRatio":u16::MAX});
-        user.store(&[(&order, fields)]);
-        user.carry(CLOSES + minutes * 60);
+        user.store(&[(&order, json!({"status":status}))]);
+        user.carry(FINAL + minutes * 60);
     }
-    user.store(&[(&order, seen(u16::MAX))]);
-    user.carry(order.target_deadline() + 1);
+    // Without a dispute the two Pulls close with one signature each, and no chain is involved.
+    user.disputed_at = None;
+    user.store(&[(&order, json!({}))]);
+    user.carry(FINAL + 180);
+    user.disputed_at = Some(STARTED);
+    user.store(&[(&order, json!({}))]);
     // Nor does anything happen without a key that could pay.
     user.service.j_submit_operator_key = None;
-    user.carry(CLOSES + 1);
+    user.carry(FINAL + 240);
     assert_eq!(user.requests(), looked);
     user.service.j_submit_operator_key = Some(OPERATOR_KEY);
-    user.carry(CLOSES + 1);
+    user.carry(FINAL + 300);
     assert_eq!(user.paid(&order), Some(u16::MAX));
     user.close();
 }
@@ -440,14 +430,14 @@ fn a_transaction_that_waits_for_a_block_is_not_paid_for_again() {
     let mut user = User::new("pending");
     let order = swap("swap", AWAY_CHAIN);
     user.source.register(&[reveal(&order, 0x4321)]);
-    user.store(&[(&order, seen(0x4321))]);
+    user.store(&[(&order, json!({}))]);
     user.target.hold_blocks();
     for minutes in 0..3 {
-        user.carry(CLOSES - 900 + minutes * 60);
+        user.carry(FINAL + 1 + minutes * 60);
         assert_eq!((user.paid(&order), user.target.transactions()), (None, 1));
     }
     user.target.release_blocks();
-    user.carry(CLOSES);
+    user.carry(FINAL + 200);
     assert_eq!(
         (user.paid(&order), user.target.transactions()),
         (Some(0x4321), 1)
@@ -460,12 +450,12 @@ fn a_signed_batch_goes_before_a_reveal() {
     let mut user = User::new("nonce");
     let order = swap("swap", AWAY_CHAIN);
     user.source.register(&[reveal(&order, 0x4321)]);
-    user.store(&[(&order, seen(0x4321))]);
+    user.store(&[(&order, json!({}))]);
     // It is signed, and the frame that records it did not come yet.
     user.service
         .pending_runtime_txs
         .push_back(wire(HOME_CHAIN, 0, &OPERATOR_KEY));
-    user.carry(CLOSES - 900);
+    user.carry(FINAL + 1);
     assert_eq!(user.target.transactions(), 0);
 
     let batch = user.service.pending_runtime_txs.front();
@@ -475,7 +465,7 @@ fn a_signed_batch_goes_before_a_reveal() {
     let rpc = HttpJsonRpc::new(user.target.endpoint.as_str()).unwrap();
     rpc.call("eth_sendRawTransaction", json!([batch.raw_transaction]))
         .unwrap();
-    user.carry(CLOSES - 800);
+    user.carry(FINAL + 100);
     assert_eq!(
         (user.paid(&order), user.target.transactions()),
         (Some(0x4321), 2)
@@ -511,11 +501,9 @@ fn a_payer_owns_the_nonces_of_its_queued_and_recorded_batches_on_one_chain() {
 #[test]
 fn a_running_runtime_carries_without_being_asked() {
     let mut user = User::new("running");
-    let source_deadline = wall_clock_ms().unwrap() / 1_000 - 60;
-    let order = RevealPortOrder {
-        source_deadline,
-        ..swap("swap", AWAY_CHAIN)
-    };
+    let order = swap("swap", AWAY_CHAIN);
+    let window = carry_after(0);
+    user.disputed_at = Some(wall_clock_ms().unwrap() / 1_000 - window - 60);
     user.source.register(&[reveal(&order, 0x0abc)]);
     user.store(&[(&order, json!({}))]);
     let started = Instant::now();
