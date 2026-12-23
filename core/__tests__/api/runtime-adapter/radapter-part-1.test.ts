@@ -2823,10 +2823,21 @@ test('cross-order reads the exact old order, omitting secrets and detaching comm
     entityHeight: 7,
     orderId: 'old/swap:1',
     status: 'settled',
+    tradingEndsAt: 172_800_000,
     updatedAt: 700,
   });
   route.status = 'clearing';
   expect(result.status).toBe('settled');
+});
+
+test('cross-order trading cutoff follows the signed creation second and never changes status', async () => {
+  const { route, read } = makeCrossOrderReadFixture();
+  route.createdAt = 123_999;
+  for (const status of ['resting', 'partially_filled'] as const) {
+    route.status = status;
+    route.updatedAt = 172_923_001;
+    expect(await read()).toMatchObject({ status, tradingEndsAt: 172_923_000 });
+  }
 });
 
 test('cross-order does not promote positive fill, stored close proofs, or an uncommitted close proposal', async () => {
@@ -2843,8 +2854,7 @@ test('cross-order does not promote positive fill, stored close proofs, or an unc
     binaryHash: `0x${'22'.repeat(32)}`,
     closeMode: 'partial_cancel_remainder' as const,
   };
-  route.sourceCloseProof = proof;
-  route.targetCloseProof = proof;
+  route.closeProof = proof;
   const account = replica.state.accounts.get(counterpartyId)!;
   account.pendingFrame = {
     ...account.currentFrame,

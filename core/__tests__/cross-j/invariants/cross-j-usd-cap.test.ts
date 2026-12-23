@@ -3,7 +3,6 @@ import { describe, expect, test } from 'bun:test';
 import type { EntityState } from '../../../entity/types';
 import {
   CROSS_J_BOOK_MAX_USD_MICROS,
-  crossJurisdictionLegUsdMicros,
   getCrossJurisdictionLegUsdCapError,
   getCrossJurisdictionLocalUsdCapError,
   isCrossJurisdictionBookRiskRejection,
@@ -91,18 +90,10 @@ describe('cross-j hub USD admission cap', () => {
     const book = state.orderbookExt!.books.get('1/2')!;
     expect(book.lastTradePriceTicks).toBe(0n);
     expect(book.lastAcceptedUsdAskPriceTicks).toBe(25_000_000n);
-    expect(crossJurisdictionLegUsdMicros(state, 2, 2_600n * 10n ** 18n)).toBe(CROSS_J_BOOK_MAX_USD_MICROS);
-    expect(crossJurisdictionLegUsdMicros(state, 1, 6_500_000n * 10n ** 6n)).toBe(CROSS_J_BOOK_MAX_USD_MICROS);
-    expect(getCrossJurisdictionLegUsdCapError(
-      state,
-      route(2_600n * 10n ** 18n, 6_500_000n * 10n ** 6n),
-      'source',
-    )).toBeNull();
-    expect(getCrossJurisdictionLegUsdCapError(
-      state,
-      route(2_600n * 10n ** 18n, 6_500_000n * 10n ** 6n),
-      'target',
-    )).toBeNull();
+    const atCap = route(2_600n * 10n ** 18n, 6_500_000n * 10n ** 6n);
+    expect(CROSS_J_BOOK_MAX_USD_MICROS).toBe(6_500_000_000_000n);
+    expect(getCrossJurisdictionLegUsdCapError(state, atCap, 'source')).toBeNull();
+    expect(getCrossJurisdictionLegUsdCapError(state, atCap, 'target')).toBeNull();
   });
 
   test('authority price survives the exact authoritative book codec', () => {
@@ -119,12 +110,12 @@ describe('cross-j hub USD admission cap', () => {
       state,
       route(2_600n * 10n ** 18n + 1n, 6_500_000n * 10n ** 6n),
       'source',
-    )).toContain('leg=source');
+    )).toContain('leg=source:usdMicros=6500000000001:cap=6500000000000');
     expect(getCrossJurisdictionLegUsdCapError(
       state,
       route(2_600n * 10n ** 18n, 6_500_000n * 10n ** 6n + 1n),
       'target',
-    )).toContain('leg=target');
+    )).toContain('leg=target:usdMicros=6500000000001:cap=6500000000000');
   });
 
   test('same Hub Entity on both stacks enforces the stack-local leg', () => {

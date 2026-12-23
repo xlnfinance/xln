@@ -6,10 +6,7 @@ import { crossJurisdictionRouteOffer } from '../../../../extensions/cross-j/orde
 import { normalizeSwapOfferForOrderbook, type NormalizedOrderbookOffer } from '../../../../books/swap/swap-execution';
 import { hasCrossJurisdictionBookOrder } from '../../../../books/swap/cross-j';
 import { compareStableText,safeStringify } from '../../../../protocol/serialization';
-import {
-enqueueRuntimeInput,
-submitCrossJurisdictionIntent,
-} from '../../../../runtime';
+import { submitCrossJurisdictionIntent } from '../../../../runtime';
 import { computeCanonicalEntityHashesFromEnv } from '../../../storage/canonical-hash';
 import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
 import type { RuntimeReplica } from '../../../../runtime/types';
@@ -49,7 +46,7 @@ collectCommittedMarketMakerOfferIds,
 collectOfferIdsForAccount,
 MAX_OPEN_ORDERS_PER_ACCOUNT,
 deriveMarketMakerCrossOffersPerDirectedRoute,
-collectOutdatedMarketMakerCrossOrderIds,
+cancelOutdatedMarketMakerCrossOrders,
 collectPendingCrossRequestOrderIds,
 countCommittedMarketMakerOffersForHub,
 countMarketMakerCrossJurisdictions,
@@ -746,25 +743,6 @@ const maintainSteadyCrossQuotes = async (
     jurisdictionCount,
   );
   if (desiredOffers.length === 0) return false;
-  const outdatedOrderIds = collectOutdatedMarketMakerCrossOrderIds(
-    env,
-    sourceContext.entityId,
-    sourceHubs.map(hub => hub.entityId),
-  ).slice(0, maxNewOffersTotal);
-  if (outdatedOrderIds.length > 0) {
-    enqueueRuntimeInput(env, {
-      runtimeTxs: [],
-      entityInputs: [{
-        entityId: sourceContext.entityId,
-        signerId: sourceContext.signerId,
-        entityTxs: outdatedOrderIds.map(orderId => ({
-          type: 'requestCrossJurisdictionClear' as const,
-          data: { orderId, cancelRemainder: true },
-        })),
-      }],
-    });
-    return true;
-  }
   if (process.env['XLN_MM_CROSS_QUOTE_DEBUG'] === '1') {
     const lookup = createPendingCrossRequestLookup(env);
     const counts = { desired: desiredOffers.length, committed: 0, pending: 0, registered: 0, requested: 0, free: 0 };
@@ -847,6 +825,11 @@ export const maintainMarketMakerCrossQuotes = async (
   ));
   const routedSourceHubs = sourceHubs.filter(profile => routedHubEntityIds.has(profile.entityId));
   const routedTargetHubs = targetHubs.filter(profile => routedHubEntityIds.has(profile.entityId));
+  if (routedSourceHubs.length === 0 || !shouldContinue()) return false;
+  // Cancellation travels through the source account even when no new quotes are possible.
+  if (cancelOutdatedMarketMakerCrossOrders(
+    env, sourceContext, routedSourceHubs.map(hub => hub.entityId), maxNewOffersTotal,
+  )) return true;
   const maintenanceContext: CrossQuoteMaintenanceContext = {
     env,
     sourceContext,
@@ -861,7 +844,6 @@ export const maintainMarketMakerCrossQuotes = async (
     startedAt,
   };
   if (
-    routedSourceHubs.length === 0 ||
     routedTargetHubs.length === 0 ||
     !canPairMakerLegs(sourceContext, targetContext)
   ) {

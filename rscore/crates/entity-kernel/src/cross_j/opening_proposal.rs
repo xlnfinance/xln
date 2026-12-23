@@ -304,7 +304,7 @@ fn ready_pair(
         }
     })?;
     // A sibling with no Account to the route's user can never post the other half: the user chose
-    // that counterparty, so wait (the route expires and sweeps) instead of a Runtime halt.
+    // that counterparty, so wait instead of a Runtime halt: only the user loses time.
     let Some(account) = account_of(entity, &legs.sibling.account_id) else {
         return Ok(None);
     };

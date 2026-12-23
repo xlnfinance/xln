@@ -112,7 +112,7 @@ test('fixpay-2 a secret revealed earlier in the same Entity frame blocks the tim
   const env = createEmptyEnv('fixpay-same-frame-reveal');
   const books = createBookIntentProgram();
   const revealed: Parameters<typeof applyKnownHtlcSecret>[1] = [];
-  applyKnownHtlcSecret(state, revealed, [], hashlock, secret, 111, books.openSlot());
+  applyKnownHtlcSecret(state, revealed, hashlock, secret, 111, books.openSlot());
   expect(revealed).toMatchObject([{ accountId: alice, tx: { type: 'htlc_resolve', data: { outcome: 'secret' } } }]);
   expect(state.paybook.entries.get(hashlock)?.secret).toBeUndefined();
   const { accountTxs } = await applyEntityTx(env, state, {

@@ -122,13 +122,13 @@ export function TestMoney({ wallet }: { wallet: WalletView }) {
             : opening
               ? 'Connecting your hub account…'
               : unconfirmed
-                ? 'Hub has not confirmed this account. Reopen the wallet to reconnect.'
+                ? 'Waiting for hub confirmation.'
                 : 'No hub account yet. Choose a hub to receive test money.'}
-          {!disputedHub && !opening && !unconfirmed && (
+          {!disputedHub && (!opening || unconfirmed) && (
             <>
               {' '}
               <button type="button" className="btn sm" onClick={() => setChoosing(true)} data-testid="test-money-choose-hub">
-                Choose a hub
+                {unconfirmed ? 'Choose another hub' : 'Choose a hub'}
               </button>
             </>
           )}

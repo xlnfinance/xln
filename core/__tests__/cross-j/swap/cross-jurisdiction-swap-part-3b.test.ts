@@ -347,7 +347,6 @@ describe('cross-jurisdiction hashledger swap', () => {
         data: {
           routeId: route.orderId,
           observedCounterpartyEntityId: targetHub.toLowerCase(),
-          observedAt: 2,
         },
       },
     ]);

@@ -25,7 +25,7 @@ fn force_sibling_dispute(
     exact_fields(
         data,
         &["routeId", "observedCounterpartyEntityId"],
-        &["observedAt"],
+        &[],
         KIND,
     )?;
     Ok(
@@ -36,9 +36,6 @@ fn force_sibling_dispute(
                 KIND,
                 "OBSERVED_COUNTERPARTY_ENTITY_ID",
             )?,
-            observed_at: optional_field(data, "observedAt")
-                .map(|value| u64_number(value, KIND, "OBSERVED_AT"))
-                .transpose()?,
         }),
     )
 }
@@ -457,7 +454,7 @@ fn resolve_htlc_lock(tx: &CanonicalEntityTx) -> Result<LocalEntityFinancialTx, E
     exact_fields(
         data,
         &["counterpartyEntityId", "lockId", "secret"],
-        &["crossJurisdictionRouteId", "description"],
+        &["description"],
         KIND,
     )?;
     Ok(LocalEntityFinancialTx::ResolveHtlcLock(
@@ -469,12 +466,6 @@ fn resolve_htlc_lock(tx: &CanonicalEntityTx) -> Result<LocalEntityFinancialTx, E
             )?,
             lock_id: string(field(data, "lockId", KIND)?, KIND, "LOCK_ID")?,
             secret: string(field(data, "secret", KIND)?, KIND, "SECRET")?.to_ascii_lowercase(),
-            cross_jurisdiction_route_id: optional_string(
-                data,
-                "crossJurisdictionRouteId",
-                KIND,
-                "CROSS_JURISDICTION_ROUTE_ID",
-            )?,
             description: optional_string(data, "description", KIND, "DESCRIPTION")?,
         },
     ))

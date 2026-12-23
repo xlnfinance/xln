@@ -186,7 +186,6 @@ pub struct ResolveHtlcLockEntityTx {
     pub counterparty_entity_id: String,
     pub lock_id: String,
     pub secret: String,
-    pub cross_jurisdiction_route_id: Option<String>,
     pub description: Option<String>,
 }
 
@@ -194,7 +193,6 @@ pub struct ResolveHtlcLockEntityTx {
 pub struct ForceSiblingDisputeEntityTx {
     pub route_id: String,
     pub observed_counterparty_entity_id: String,
-    pub observed_at: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

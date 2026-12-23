@@ -2,7 +2,6 @@ import { HASHABLE_ACCOUNT_TX_DATA_FIELDS } from './tx-nested';
 import {
   HASHABLE_ACCOUNT_SUBCONTRACT_FIELDS,
   HASHABLE_ACCOUNT_LENDING_COVENANT_FIELDS,
-  HASHABLE_CROSS_J_SECRET_RELAY_FIELDS,
   HASHABLE_DELTA_FIELDS,
   HASHABLE_HTLC_LOCK_FIELDS,
   HASHABLE_PAYBOOK_ENTRY_FIELDS,
@@ -63,7 +62,6 @@ export const NESTED_HASH_COVERAGE: NestedHashCoverageHeld<
   { typeName: 'SettlementDiff', sourceFile: 'core/types/account.ts', fields: HASHABLE_SETTLEMENT_DIFF_FIELDS, shape: 'interface' },
   { typeName: 'SettlementWorkspace', sourceFile: 'core/types/account.ts', fields: HASHABLE_SETTLEMENT_WORKSPACE_FIELDS, shape: 'interface' },
   { typeName: 'PaybookEntry', sourceFile: 'core/entity/types.ts', fields: HASHABLE_PAYBOOK_ENTRY_FIELDS, shape: 'interface' },
-  { typeName: 'CrossJurisdictionSecretRelay', sourceFile: 'core/entity/types.ts', fields: HASHABLE_CROSS_J_SECRET_RELAY_FIELDS, shape: 'interface' },
   { typeName: 'AccountExternalSubcontract', sourceFile: 'core/types/account.ts', fields: HASHABLE_ACCOUNT_SUBCONTRACT_FIELDS, shape: 'interface' },
   { typeName: 'AccountLendingCovenant', sourceFile: 'core/types/account.ts', fields: HASHABLE_ACCOUNT_LENDING_COVENANT_FIELDS, shape: 'interface' },
   { typeName: 'SettlementOp', sourceFile: 'core/types/account.ts', fields: Object.keys(HASHABLE_SETTLEMENT_OP_FIELDS), shape: 'union-by-type' },

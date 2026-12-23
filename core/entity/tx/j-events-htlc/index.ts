@@ -17,7 +17,7 @@ import {
 } from '../../../extensions/cross-j';
 import { revealWitness } from '../../../protocol/htlc/registry-slot';
 import { createStructuredLogger, shortHash } from '../../../support/logger';
-import { awaitsCrossJurisdictionBookRemoval, buildCrossJurisdictionEntityOutput, pushCrossJurisdictionEntityOutput } from './cross-j-outputs';
+import { awaitsCrossJurisdictionBookRemoval, buildCrossJurisdictionEntityOutput } from './cross-j-outputs';
 import { batchAddHashLadderRegistration, initJBatch } from '../../../jurisdiction/machine/batch';
 import type { JEventAccountTx } from '../j-events-types';
 import { compareStableText } from '../../../protocol/serialization';
@@ -205,7 +205,7 @@ export function planCrossJurisdictionTargetRecovery(
   state: EntityState,
   account: AccountReplica,
   counterpartyId: string,
-  suppliedResults: Readonly<Record<string, string>>,
+  suppliedResults: Readonly<Record<string, string>> = {},
 ): CrossJurisdictionTargetRecoveryPlan | null {
   const { routes, frozenPullIds } = selectTargetRecoveryRoutes(
     state,
@@ -307,7 +307,6 @@ export function queueCrossJurisdictionSiblingDisputeFanout(
   state: EntityState,
   outputs: EntityInput[],
   counterpartyId: string,
-  observedAt?: number,
 ): number {
   const self = String(state.entityId || '').toLowerCase();
   const counterparty = String(counterpartyId || '').toLowerCase();
@@ -365,7 +364,6 @@ export function queueCrossJurisdictionSiblingDisputeFanout(
       data: {
         routeId: sibling.routeId,
         observedCounterpartyEntityId: counterparty,
-        ...(observedAt !== undefined ? { observedAt } : {}),
       },
     });
     batches.set(key, batch);
@@ -441,7 +439,6 @@ function queueInboundResolvesByHashlock(
 export function applyKnownHtlcSecret(
   newState: EntityState,
   accountTxs: JEventAccountTx[],
-  outputs: EntityInput[],
   hashlockRaw: string,
   secretRaw: string,
   blockNumber: number,
@@ -490,18 +487,6 @@ export function applyKnownHtlcSecret(
       },
     });
     armPaymentSecretAckTimeout(newState, writableRoute);
-  } else if (writableRoute.crossJurisdictionRelay) {
-    const relay = writableRoute.crossJurisdictionRelay;
-    pushCrossJurisdictionEntityOutput(outputs, relay.targetEntityId, [{
-        type: 'resolveHtlcLock',
-        data: {
-          counterpartyEntityId: relay.targetCounterpartyEntityId,
-          lockId: relay.targetLockId,
-          secret,
-          crossJurisdictionRouteId: relay.routeId,
-          description: `Cross-j ${relay.routeId} target claim ${relay.fillRatio}/${CROSS_J_MAX_FILL_RATIO}`,
-        },
-      }], relay.targetSignerId);
   }
 
   addMessage(newState, `🔓 HTLC reveal observed: ${hashlock.slice(0, 10)}... | Block ${blockNumber}`);

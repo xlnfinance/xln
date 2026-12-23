@@ -24,8 +24,7 @@ const OPTIONAL: &[&str] = &[
     "targetSignerId",
     "sourcePull",
     "targetPull",
-    "sourceCloseProof",
-    "targetCloseProof",
+    "closeProof",
     "fillSeq",
     "cumulativeFillRatio",
     "executionSourceAmount",
@@ -42,15 +41,14 @@ const IDENTITIES: &[&str] = &[
     "targetHubSignerId",
     "targetSignerId",
 ];
-/// An intent states opening terms only. The route hash does not cover these
-/// fields, and a stored claim of progress stopped the hub when it swept the order.
+/// An intent states opening terms only. The route hash does not cover these fields,
+/// so a sender could otherwise claim progress that nobody made.
 pub(crate) const PROGRESS: &[&str] = &[
     "fillSeq",
     "cumulativeFillRatio",
     "executionSourceAmount",
     "executionTargetAmount",
-    "sourceCloseProof",
-    "targetCloseProof",
+    "closeProof",
     "sourceRegistryFillRatio",
     "targetRegistryFillRatio",
     "sourceReveal",
@@ -118,8 +116,7 @@ pub fn validate(value: &CanonicalValue) -> Result<(), String> {
     let nested: &[(&str, &str, Validator)] = &[
         ("sourcePull", "SOURCE_PULL", pull),
         ("targetPull", "TARGET_PULL", pull),
-        ("sourceCloseProof", "SOURCE_CLOSE", close_proof),
-        ("targetCloseProof", "TARGET_CLOSE", close_proof),
+        ("closeProof", "CLOSE", close_proof),
         ("sourceReveal", "SOURCE_REVEAL", reveal_witness),
     ];
     for (key, suffix, validate) in nested {

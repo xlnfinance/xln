@@ -160,7 +160,6 @@ const finishDisputePreparation = async (
   state: EntityState,
   account: AccountReplica,
   counterpartyEntityId: string,
-  recovery: CrossJurisdictionDisputeRecovery | null,
   outputs: EntityInput[],
   env: EntityRuntimeContext,
   storageChanges: RuntimeOverlayRecord[],
@@ -175,16 +174,6 @@ const finishDisputePreparation = async (
         'evidence currently stable, queue disputeStart when ready',
   );
   if (issues.length > 0) return { newState: state, outputs };
-  if (recovery?.requiredPullIds.every(
-    (pullId) => recovery.resultsByPullId[pullId] === '0x',
-  )) {
-    applyEntityAccountEnvelopeUpdate(env, counterpartyEntityId, account, {
-      type: 'replaceDisputeLifecycle',
-      status: 'active',
-    });
-    addMessage(state, '🌉 Cross-j source finality required no target dispute');
-    return { newState: state, outputs };
-  }
   const drafted = await draftPreparedDisputeStartIfReady(
     state,
     counterpartyEntityId,
@@ -204,7 +193,6 @@ export const handlePrepareDispute = async (
   env: EntityRuntimeContext,
   storageChanges: RuntimeOverlayRecord[] = [],
   mutableFrameState = false,
-  suppliedCrossJurisdictionResults: Readonly<Record<string, string>> = {},
 ): Promise<{ newState: EntityState; outputs: EntityInput[] }> => {
   const counterpartyEntityId = entityTx.data.counterpartyEntityId;
   const description = entityTx.data.description ?? 'prepare-dispute';
@@ -255,7 +243,6 @@ export const handlePrepareDispute = async (
     newState,
     account,
     counterpartyEntityId,
-    suppliedCrossJurisdictionResults,
   );
   const recovery = recoveryPlan?.recovery ?? null;
   const removal = removeDisputedAccountOrdersFromBook(
@@ -280,7 +267,6 @@ export const handlePrepareDispute = async (
     newState,
     account,
     counterpartyEntityId,
-    recovery,
     outputs,
     env,
     storageChanges,

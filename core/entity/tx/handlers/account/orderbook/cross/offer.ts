@@ -11,13 +11,12 @@ import { createStructuredLogger, shortOrder } from '../../../../../../support/lo
 import { resolveCrossJurisdictionExecutionPriceTicks } from '../../../../../../extensions/cross-j/orderbook';
 import {
   aggregateCrossTradeFills,
-  buildCrossMarketOfferFromBookOrder,
   collectTradeEvents,
   rejectEventsForOrder,
 } from '../helpers';
 import { prepareCrossOrderbookOffer } from './admission';
 import { classifyCrossBookMaker } from './book';
-import { getWorkingCrossBook, queueCrossOfferCancellation } from './pass';
+import { getWorkingCrossBook, queueCrossOfferCancellation, requireCrossMarketOffer } from './pass';
 import type {
   CrossOrderbookPass,
   PreparedCrossOffer,
@@ -100,18 +99,8 @@ const canonicalCrossTradeEvents = (
   pass: CrossOrderbookPass,
   events: ReturnType<typeof collectTradeEvents>,
 ): ReturnType<typeof collectTradeEvents> => events.map(event => {
-  const maker =
-    pass.crossLiveOfferMeta.get(event.makerOrderId) ??
-    buildCrossMarketOfferFromBookOrder(pass.hubState, event.makerOrderId);
-  const taker =
-    pass.crossLiveOfferMeta.get(event.takerOrderId) ??
-    buildCrossMarketOfferFromBookOrder(pass.hubState, event.takerOrderId);
-  if (!maker || !taker) {
-    throw haltRuntimeFailure("ORDERBOOK_CROSS_J_TRADE_META_MISSING", `ORDERBOOK_CROSS_J_TRADE_META_MISSING:` +
-      `maker=${event.makerOrderId}:taker=${event.takerOrderId}`);
-  }
-  pass.crossLiveOfferMeta.set(event.makerOrderId, maker);
-  pass.crossLiveOfferMeta.set(event.takerOrderId, taker);
+  const maker = requireCrossMarketOffer(pass, event.makerOrderId);
+  const taker = requireCrossMarketOffer(pass, event.takerOrderId);
   return {
     ...event,
     price: resolveCrossJurisdictionExecutionPriceTicks(maker, taker),
@@ -152,12 +141,6 @@ const aggregateCrossTrades = (
     pass.suspendedOrderIds.add(event.takerOrderId);
   }
   for (const [orderId, fill] of aggregateCrossTradeFills(trades)) {
-    const meta =
-      pass.crossLiveOfferMeta.get(orderId) ??
-      buildCrossMarketOfferFromBookOrder(pass.hubState, orderId);
-    if (!meta) {
-      throw haltRuntimeFailure("ORDERBOOK_CROSS_J_FILL_META_MISSING", `ORDERBOOK_CROSS_J_FILL_META_MISSING: order=${orderId}`);
-    }
     const current = pass.aggregatedFills.get(orderId);
     if (current) {
       current.filledLots += fill.filledLots;

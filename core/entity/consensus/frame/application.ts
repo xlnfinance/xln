@@ -1158,7 +1158,6 @@ async function applyOrderbookMatching(context: ApplyOrderbookMatchingContext): P
   }
   const matchResult = processOrderbookSwaps(currentEntityState, offersToMatch, {
     tokenRegistry: registry,
-    candidateEffects: context.candidateEffects,
     resumeSamePairIds,
     stagedAccountTxs: accountId => env.accountAuthorityEntityStage?.stagedAccountTxs(accountId) ?? [],
   });

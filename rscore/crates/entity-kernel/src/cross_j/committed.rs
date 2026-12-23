@@ -13,10 +13,10 @@ use crate::{EntityFrameEvent, EntityKernelError, EntityStateSlice, EntityTxKind}
 
 use super::{
     CrossJurisdictionApplyResult, apply_close_proof_fields, bigint, canonical_bool,
-    close_binary_hash, collection, committed_fill, executed_amounts, field, fill_ratio_after,
-    nested_text, normalized, number, project_fill, projected, required_bigint, route_book_owner,
-    route_hash_matches, route_lifetime, route_signer, routed, routed_for_route, set, string,
-    terminal_route, text, unsigned,
+    close_binary_hash, close_proofs_match, collection, committed_fill, executed_amounts, field,
+    fill_ratio_after, nested_text, normalized, number, project_fill, projected, required_bigint,
+    route_book_owner, route_hash_matches, route_lifetime, route_signer, routed, routed_for_route,
+    set, string, terminal_route, text, unsigned,
 };
 
 const MAX_FILL_RATIO: u64 = 65_535;
@@ -251,24 +251,12 @@ fn close_local_book(
         .map(normalized)
         .ok_or_else(|| committed_invalid("cross_pull_close", "SOURCE_ENTITY_MISSING"))?;
     let key = format!("{source_entity}:{order_id}");
-    if let Some(mut admission) = state
-        .cross_jurisdiction_book_admissions
-        .as_ref()
-        .and_then(|values| values.get(&key))
-        .cloned()
-    {
-        set(&mut admission, "status", string("closed"))?;
-        set(
-            &mut admission,
-            "updatedAt",
-            number(
-                state.timestamp,
-                EntityTxKind::RemoveCrossJurisdictionBookOrder,
-                "TIMESTAMP",
-            )?,
-        )?;
-        collection(&mut state.cross_jurisdiction_book_admissions).insert(key, admission)?;
-    }
+    super::close_admission(
+        state,
+        key,
+        state.timestamp,
+        EntityTxKind::RemoveCrossJurisdictionBookOrder,
+    )?;
     Ok(vec![SameJOutputDelta::Remove {
         account_id: source_entity,
         offer_id: order_id,
@@ -292,22 +280,6 @@ fn remove_book(
         outputs: vec![super::book_removal_output(route, &owner, None, reason)?],
         ..Default::default()
     })
-}
-
-/// TS `assertTerminalPullReplay`: field-wise, hash-normalized proof equality.
-fn close_proof_matches(stored: Option<&CanonicalValue>, proof: &CanonicalValue) -> bool {
-    let Some(stored) = stored else {
-        return false;
-    };
-    text(stored, "orderId") == text(proof, "orderId")
-        && text(stored, "routeHash").map(normalized) == text(proof, "routeHash").map(normalized)
-        && text(stored, "sourcePullId") == text(proof, "sourcePullId")
-        && text(stored, "targetPullId") == text(proof, "targetPullId")
-        && text(stored, "closeMode") == text(proof, "closeMode")
-        && unsigned(stored, "fillRatio") == unsigned(proof, "fillRatio")
-        && bigint(stored, "cumulativeSourceAmount") == bigint(proof, "cumulativeSourceAmount")
-        && bigint(stored, "cumulativeTargetAmount") == bigint(proof, "cumulativeTargetAmount")
-        && text(stored, "binaryHash").map(normalized) == text(proof, "binaryHash").map(normalized)
 }
 
 fn committed_pull_close(
@@ -369,7 +341,7 @@ fn committed_pull_close(
         return Err(refuse(format!("ECONOMICS_MISMATCH:{order_id}")));
     }
     if terminal_route(&route) {
-        if !close_proof_matches(field(&route, "sourceCloseProof"), proof) {
+        if !field(&route, "closeProof").is_some_and(|stored| close_proofs_match(stored, proof)) {
             return Err(committed_invalid(
                 kind,
                 format!("TERMINAL_REPLAY_MISMATCH:{order_id}"),
@@ -400,8 +372,7 @@ fn committed_pull_close(
         }
     }
     apply_close_proof_fields(&mut route, proof, EntityTxKind::CrossPullClose)?;
-    set(&mut route, "sourceCloseProof", proof.clone())?;
-    set(&mut route, "targetCloseProof", proof.clone())?;
+    set(&mut route, "closeProof", proof.clone())?;
     let terminal = if ratio > 0 { "settled" } else { "cancelled" };
     set(&mut route, "status", string(terminal))?;
     set(
@@ -582,7 +553,7 @@ pub(super) fn apply_source_hub_fill_progress(
     // The book owner already removed its row for a terminal progress; only a
     // local book still needs the removal and the admission close here.
     let owner = route_book_owner(&route);
-    if owner.is_empty() || owner == local {
+    if owner == local {
         result.orderbook_deltas = close_local_book(state, &route)?;
     }
     result.outputs.push(routed(

@@ -1,3 +1,5 @@
+import { haltRuntimeFailure } from '../../../../../../protocol/errors/failure-taxonomy';
+import { buildCrossMarketOfferFromBookOrder } from '../helpers';
 import { forkBookState, type BookState } from '../../../../../../books/swap';
 import {
   buildCrossJurisdictionMarketOffer,
@@ -39,6 +41,14 @@ export const getCrossMarketOffer = (
   );
   if (marketOffer) pass.crossLiveOfferMeta.set(key, marketOffer);
   return marketOffer;
+};
+
+/** Market terms of an order that this pass has just seen or that already rests in the book. */
+export const requireCrossMarketOffer = (pass: CrossOrderbookPass, orderId: string): CrossMarketOffer => {
+  const meta = pass.crossLiveOfferMeta.get(orderId) ?? buildCrossMarketOfferFromBookOrder(pass.hubState, orderId);
+  if (!meta) throw haltRuntimeFailure('ORDERBOOK_CROSS_J_SNAPSHOT_MISSING', `ORDERBOOK_CROSS_J_SNAPSHOT_MISSING:order=${orderId}`);
+  pass.crossLiveOfferMeta.set(orderId, meta);
+  return meta;
 };
 
 const getCrossAdmission = (

@@ -68,9 +68,6 @@ export function routeRemoteCrossJurisdictionBookCancels(
     }
 
     const bookOwnerEntityId = crossJurisdictionBookOwnerRef(route);
-    if (!bookOwnerEntityId) {
-      throw haltRuntimeFailure("CROSS_J_CANCEL_BOOK_OWNER_MISSING", `CROSS_J_CANCEL_BOOK_OWNER_MISSING:offer=${cancel.offerId}`);
-    }
     if (bookOwnerEntityId === currentEntityId) {
       localBookCancels.push(cancel);
       continue;
@@ -148,10 +145,6 @@ export function processOrderbookCancels(
       const admission = hubState.crossJurisdictionBookAdmissions?.get(
         crossJurisdictionBookAdmissionKeyFor(accountId, offerId),
       );
-      // A late opening never enters this Hub's book; its scheduled sweep clears the order.
-      if (!admission && crossJurisdictionBookOwnerRef(route) === normalizeEntityRef(hubState.entityId)) {
-        continue;
-      }
       crossJurisdictionFills.push(buildCrossJurisdictionCancelInstruction(
         accountId,
         offerId,

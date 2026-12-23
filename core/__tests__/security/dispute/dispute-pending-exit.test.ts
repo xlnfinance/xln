@@ -164,7 +164,7 @@ test.each(['none', 'ingress', 'seal'] as const)('review 2: Alice exits certified
       expect(reveal.batch.revealSecrets.map(entry => entry.secret)).toEqual([secret]);
       expect(reveal.batch.disputeFinalizations).toHaveLength(0);
       const program = createBookIntentProgram();
-      applyKnownHtlcSecret(result.newState, [], [], hashlock, secret, 2, program.openSlot());
+      applyKnownHtlcSecret(result.newState, [], hashlock, secret, 2, program.openSlot());
       applyBookIntentProgram(result.newState, program);
       delete result.newState.jBatchState!.sentBatch;
       result.newState.jBatchState!.entityNonce = Number(reveal.nonce);

@@ -91,8 +91,8 @@ export interface CrossJurisdictionSwapRoute {
   target: CrossJurisdictionSwapLeg;
   sourcePull?: CrossJurisdictionPullLeg;
   targetPull?: CrossJurisdictionPullLeg;
-  sourceCloseProof?: CrossJurisdictionCloseProof;
-  targetCloseProof?: CrossJurisdictionCloseProof;
+  /** One close, one proof for both legs. A Hub keeps it from its proposal on, a user from the commit. */
+  closeProof?: CrossJurisdictionCloseProof;
   fillSeq?: number;
   /** The whole fill: both legs settle floor(total * ratio / 65535), off-chain and in a dispute. */
   cumulativeFillRatio?: number;
@@ -105,7 +105,7 @@ export interface CrossJurisdictionSwapRoute {
   /** The one witness the Source Hub discloses on chain: two ratios of one ladder combine into a larger one. */
   sourceReveal?: CrossJurisdictionRevealWitness;
   status: CrossJurisdictionSwapStatus;
-  /** Milliseconds. The order trades for one day from here (`crossJDeadlines`). */
+  /** Milliseconds. The order trades for two days from here (`crossJDeadlines`). */
   createdAt: number;
   updatedAt: number;
 }

@@ -34,10 +34,15 @@ import {
   applyCrossJurisdictionOrderbookFill,
 } from '../../../../entity/tx/handlers/account-cross-j-followups';
 import { buildCrossMarketOfferFromBookOrder } from '../../../../entity/tx/handlers/account/orderbook/helpers';
-import { createBook, getBookOrder } from '../../../../books/swap';
+import {
+  createBook,
+  createOrderbookExtState,
+  crossJurisdictionExecutableQtyLotsForDimensions,
+  getBookOrder,
+  getSwapLotScaleForDecimals,
+  getSwapPairDimensions,
+} from '../../../../books/swap';
 import { replaceOrderbookPair } from '../../../../books/swap/order-index';
-import { crossJurisdictionBookQtyLots, crossJurisdictionExecutableQtyLots } from '../../../../books/swap/cross-j/quantity';
-import { createOrderbookExtState } from '../../../../books/swap/types';
 import { normalizeSwapOfferForOrderbook, swapKey } from '../../../../books/swap/swap-execution';
 import type { EntityInput, EntityState } from '../../../../entity/types';
 import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
@@ -123,7 +128,8 @@ const fillInstruction = (
 ): CrossJurisdictionFillInstruction => {
   const meta = buildCrossMarketOfferFromBookOrder(state, namespacedOrderId);
   if (!meta) throw new Error('TEST_CROSS_META_MISSING');
-  const filledLots = share(crossJurisdictionBookQtyLots(meta.baseTokenId, meta.baseAmount));
+  const { baseTokenDecimals } = getSwapPairDimensions(meta.side, meta.offer);
+  const filledLots = share(meta.baseAmount / getSwapLotScaleForDecimals(baseTokenDecimals));
   const instruction = buildCrossJurisdictionFillInstruction(sourceUser, route.orderId, namespacedOrderId, meta, {
     filledLots,
     weightedCost: meta.priceTicks * filledLots,
@@ -191,8 +197,9 @@ describe('cross-j ratio-only fill progress', () => {
     const meta = buildCrossMarketOfferFromBookOrder(state, namespacedOrderId);
     expect(meta?.priceTicks, 'partial fill must preserve the signed limit price').toBe(initialPrice);
     const row = bookRow(state, meta!.pairId, `${sourceUser}:${route.orderId}`);
-    expect(row?.qtyLots).toBe(crossJurisdictionExecutableQtyLots(
-      meta!.baseTokenId, meta!.quoteTokenId, meta!.baseAmount, meta!.quoteAmount, meta!.priceTicks,
+    const { baseTokenDecimals, quoteTokenDecimals } = getSwapPairDimensions(meta!.side, meta!.offer);
+    expect(row?.qtyLots).toBe(crossJurisdictionExecutableQtyLotsForDimensions(
+      baseTokenDecimals, quoteTokenDecimals, meta!.baseAmount, meta!.quoteAmount, meta!.priceTicks,
     ));
     expect(state.accounts.get(sourceUser)?.mempool).toHaveLength(0);
     expect(state.accounts.get(sourceUser)?.state.pulls?.has(route.sourcePull!.pullId)).toBe(true);

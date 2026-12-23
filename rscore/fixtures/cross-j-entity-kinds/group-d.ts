@@ -315,12 +315,13 @@ export const executeCrossJEntityKindsGroupD = async () => {
     .flatMap(output => output.entityTxs ?? [])
     .find(tx => tx.type === 'crossPullClose');
   if (!targetClose || targetClose.type !== 'crossPullClose') throw new Error('GROUP_D_TARGET_CLOSE_MISSING');
-  const targetState = state(TARGET_HUB, TARGET_HUB_SIGNER, TARGET_USER, targetClose.data.route);
-  addPull(targetState, TARGET_USER, targetClose.data.route, 'target');
+  // Target learns the fill from the proof alone, using its own resting order.
+  const resting: CrossJurisdictionSwapRoute = { ...preparedRoute(), status: 'resting' };
+  const targetState = state(TARGET_HUB, TARGET_HUB_SIGNER, TARGET_USER, resting);
+  addPull(targetState, TARGET_USER, resting, 'target');
   cases.push(await runCase('crossPullClose', targetState, targetClose));
 
   // Wake after the source deadline without rewriting a signed route or its pull IDs.
-  const resting: CrossJurisdictionSwapRoute = { ...preparedRoute(), status: 'resting' };
   const sweepState = state(SOURCE_HUB, SOURCE_HUB_SIGNER, SOURCE_USER, resting);
   addPull(sweepState, SOURCE_USER, resting, 'source');
   const { source } = crossJDeadlines(resting);
@@ -349,7 +350,6 @@ export const executeCrossJEntityKindsGroupD = async () => {
     { type: 'crossJurisdictionForceSiblingDispute', data: {
       routeId: forceRoute.orderId,
       observedCounterpartyEntityId: TARGET_HUB,
-      observedAt: NOW,
     } },
   ));
 

@@ -148,11 +148,11 @@ pub(crate) const SCHEMAS: &[(&str, &str)] = &[
     ),
     (
         "resolveHtlcLock",
-        "counterpartyEntityId:entityId lockId:string secret:string crossJurisdictionRouteId?:string description?:string",
+        "counterpartyEntityId:entityId lockId:string secret:string description?:string",
     ),
     (
         "crossPullClose",
-        "counterpartyEntityId:entityId pullId:string binary:string proof:record route?:record description?:string",
+        "counterpartyEntityId:entityId pullId:string binary:string proof:record",
     ),
     (
         "requestCollateral",
@@ -187,11 +187,11 @@ pub(crate) const SCHEMAS: &[(&str, &str)] = &[
     ),
     (
         "requestCrossJurisdictionClear",
-        "orderId:string cancelRemainder?:boolean route?:record",
+        "orderId:string cancelRemainder?:boolean",
     ),
     (
         "crossJurisdictionForceSiblingDispute",
-        "routeId:string observedCounterpartyEntityId:string observedAt?:integer",
+        "routeId:string observedCounterpartyEntityId:string",
     ),
     ("orderbookSweepCrossJurisdiction", "orderId:string"),
     (
@@ -295,12 +295,8 @@ pub fn require_entity_tx_schema(tx: &CanonicalEntityTx) -> Result<(), EntityKern
             return Err(refuse("trustedGatewayEntityId"));
         }
     }
-    // TypeScript does not check the route inside `crossPullClose` here either.
     match data.iter().find(|(name, _)| name == "route") {
-        Some((_, route))
-            if tx.kind != EntityTxKind::CrossPullClose
-                && crate::is_cross_jurisdiction_entity_tx_kind(tx.kind) =>
-        {
+        Some((_, route)) if crate::is_cross_jurisdiction_entity_tx_kind(tx.kind) => {
             xln_rscore_engine::cross_j_route::require_route_shape(route)
                 .map_err(|detail| EntityKernelError::local(tx.kind.as_str(), detail))
         }

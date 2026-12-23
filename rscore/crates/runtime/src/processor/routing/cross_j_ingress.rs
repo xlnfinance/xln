@@ -22,15 +22,6 @@ fn owner_pair(first: Owner, second: Owner) -> Option<[Owner; 2]> {
     (named(&first) && named(&second) && first.0 != second.0).then_some([first, second])
 }
 
-/// These two kinds also serve orders of one chain. Their own rules judge them.
-fn is_sibling_command(kind: EntityTxKind) -> bool {
-    is_cross_jurisdiction_entity_tx_kind(kind)
-        && !matches!(
-            kind,
-            EntityTxKind::DisputeStart | EntityTxKind::ResolveHtlcLock
-        )
-}
-
 impl EntityRouteTable {
     /// Only a user's request to open an order crosses between Runtimes. Everything else passes
     /// between Entities of one Runtime: from a stranger it could plant a route in which he plays
@@ -45,7 +36,7 @@ impl EntityRouteTable {
             .iter()
             .filter_map(RuntimeEntityInput::runtime_output)
             .flat_map(|output| &output.entity_txs)
-            .filter(|tx| is_sibling_command(tx.kind));
+            .filter(|tx| is_cross_jurisdiction_entity_tx_kind(tx.kind));
         for tx in commands {
             let reason = if tx.kind == EntityTxKind::PrepareCrossJurisdictionSwap {
                 let route = tx.frame_data().and_then(|data| data.field("route"));

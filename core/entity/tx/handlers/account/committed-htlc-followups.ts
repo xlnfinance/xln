@@ -15,8 +15,6 @@ import {
   armPaymentSecretAckTimeout,
   programPaymentTermination,
 } from '../../../../books/pay/lifecycle';
-import { pushCrossJurisdictionEntityOutput } from '../../j-events-htlc/cross-j-outputs';
-import { CROSS_J_MAX_FILL_RATIO } from '../../../../extensions/cross-j/index';
 import { buildHtlcFinalizedEventPayload } from '../../../../protocol/htlc/events';
 import { createStructuredLogger } from '../../../../support/logger';
 import type { AccountTxTarget } from './orderbook/queue';
@@ -51,7 +49,7 @@ type RevealedSecret = { secret: string; hashlock: string };
 type DirectPaymentForward = Extract<AccountOutput, { kind: 'directPaymentForward' }>;
 type HtlcSecretFollowupContext = Pick<
   HtlcFollowupContext,
-  'env' | 'state' | 'newState' | 'outputs' | 'accountTxs' | 'candidateEffects' | 'bookIntentSlot'
+  'env' | 'state' | 'newState' | 'accountTxs' | 'candidateEffects' | 'bookIntentSlot'
 >;
 
 const getJurisdictionId = (state: EntityState, env: EntityRuntimeContext): string =>
@@ -326,7 +324,7 @@ export function applyHtlcTimeoutFollowups(ctx: HtlcFollowupContext, timedOutHash
 }
 
 export function applyHtlcSecretFollowups(ctx: HtlcSecretFollowupContext, revealedSecrets: RevealedSecret[]): void {
-  const { env, state, newState, outputs, accountTxs, candidateEffects } = ctx;
+  const { env, state, newState, accountTxs, candidateEffects } = ctx;
   if (revealedSecrets.length === 0) return;
   const bookIntentSlot = ctx.bookIntentSlot;
   if (!bookIntentSlot) throw new Error('ACCOUNT_INPUT_BOOK_INTENT_SLOT_REQUIRED');
@@ -358,19 +356,6 @@ export function applyHtlcSecretFollowups(ctx: HtlcSecretFollowupContext, reveale
       continue;
     }
 
-    if (route.crossJurisdictionRelay) {
-      const relay = route.crossJurisdictionRelay;
-      pushCrossJurisdictionEntityOutput(outputs, relay.targetEntityId, [{
-        type: 'resolveHtlcLock',
-        data: {
-          counterpartyEntityId: relay.targetCounterpartyEntityId,
-          lockId: relay.targetLockId,
-          secret,
-          crossJurisdictionRouteId: relay.routeId,
-          description: `Cross-j ${relay.routeId} target claim ${relay.fillRatio}/${CROSS_J_MAX_FILL_RATIO}`,
-        },
-      }], relay.targetSignerId);
-    }
     programPaymentTermination(newState, hashlock, bookIntentSlot);
     candidateEffects.push({
       kind: 'runtimeEvent',

@@ -2897,7 +2897,7 @@ mod tests {
             "entityTxs": [{"type": "runtimeOutput", "data": {
                 "protocol": "cross-j", "sourceEntityId": source, "sourceSignerId": source_signer,
                 "targetEntityId": format!("0x{}", hex::encode(target.entity_id)),
-                "entityTxs": [{"type": "disputeStart", "data": {
+                "entityTxs": [{"type": "prepareDispute", "data": {
                     "counterpartyEntityId": format!("0x{}", "ff".repeat(32)),
                     "crossJurisdictionRouteId": "ingress-rejection"
                 }}]

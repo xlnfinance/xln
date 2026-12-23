@@ -211,11 +211,11 @@ describe('cross-jurisdiction target dispute route selection', () => {
     );
   });
 
-  test('atomic empty target recovery returns active and still waits for the answer to its frame', async () => {
+  test('target dispute preparation keeps the pending frame as evidence and waits for local recovery', async () => {
     const fixture = makeTargetDisputeRouteSelectionFixture('cross-target-dispute-empty-recovery');
     const route = fixture.buildRoute('empty-recovery');
     fixture.state.crossJurisdictionSwaps?.set(route.orderId, route);
-    const recovery = fixture.plan({ [route.targetPull!.pullId]: '0x' });
+    const recovery = fixture.plan();
     expect(recovery?.recovery.requiredPullIds).toEqual([route.targetPull!.pullId]);
 
     const account = openWritableEntityAccounts(fixture.state).getForWrite(fixture.targetHub)!;
@@ -256,18 +256,19 @@ describe('cross-jurisdiction target dispute route selection', () => {
       fixture.state,
       {
         type: 'prepareDispute',
-        data: { counterpartyEntityId: fixture.targetHub },
+        data: { counterpartyEntityId: fixture.targetHub, minCooldownMs: 1_000 },
       },
       fixture.env,
-      [],
-      false,
-      { [route.targetPull!.pullId]: '0x' },
     );
     const returned = result.newState.accounts.get(fixture.targetHub)!;
 
-    expect(returned.status).toBe('active');
-    expect(returned.disputePrepare).toBeUndefined();
-    expect(openAccountProposal(returned)).toEqual(waiting);
+    expect(returned.status).toBe('dispute_preparing');
+    expect(returned.disputePrepare?.crossJurisdictionRecovery).toEqual({
+      requiredPullIds: [route.targetPull!.pullId],
+      resultsByPullId: {},
+    });
+    expect(returned.pendingAccountInput).toEqual(waiting);
+    expect(openAccountProposal(returned)).toBeUndefined();
     expect(returned.pendingFrame?.accountTxs.map(tx => tx.type)).toEqual(['j_event_claim']);
     expect(returned.mempool).toEqual([]);
   });

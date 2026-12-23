@@ -5,7 +5,6 @@ import { LIMITS } from '../../config/constants';
 import type { ConsensusConfig, EntityState, ProposalAction } from '../types';
 import type { CrossJurisdictionSwapRoute } from '../../types/cross-jurisdiction';
 import type { EntityTx } from '../../types/entity-tx';
-import { isCrossJurisdictionTerminalStatus } from '../../extensions/cross-j';
 import { crossJurisdictionBookOwnerRef } from '../../extensions/cross-j/market';
 import { EntityCommandRejectionError, MalformedEntityFrameInputError } from '../tx/processing/invariant-errors';
 
@@ -339,32 +338,6 @@ const assertSemanticTarget = (txType: string, target: string, expected: unknown)
   }
 };
 
-const assertRuntimeCrossJSourceDispute = (
-  source: string,
-  target: string,
-  tx: Extract<EntityTx, { type: 'disputeStart' }>,
-  currentState: EntityState,
-): void => {
-  const routeId = String(tx.data.crossJurisdictionRouteId ?? '');
-  if (!routeId) throw new RuntimeOutputAuthorityError('RUNTIME_OUTPUT_CROSS_J_DISPUTE_ROUTE_REQUIRED');
-  const route = requireSemanticRoute(currentState, routeId);
-  const allowedFields = new Set(['counterpartyEntityId', 'crossJurisdictionRouteId']);
-  if (Object.keys(tx.data).some(field => !allowedFields.has(field))) {
-    throw new RuntimeOutputAuthorityError('RUNTIME_OUTPUT_CROSS_J_DISPUTE_DATA_FORBIDDEN');
-  }
-  if (isCrossJurisdictionTerminalStatus(route.status) || !route.targetPull) {
-    throw new RuntimeOutputAuthorityError(`RUNTIME_OUTPUT_CROSS_J_DISPUTE_ROUTE_INACTIVE:${route.orderId}:${route.status}`);
-  }
-  if (normalizeEntityRef(tx.data.counterpartyEntityId) !== normalizeEntityRef(route.source.counterpartyEntityId)) {
-    throw new RuntimeOutputAuthorityError(
-      `RUNTIME_OUTPUT_CROSS_J_DISPUTE_COUNTERPARTY_MISMATCH:` +
-        `${tx.data.counterpartyEntityId}:${route.source.counterpartyEntityId}`,
-    );
-  }
-  assertSemanticSource(tx.type, source, [route.target.counterpartyEntityId]);
-  assertSemanticTarget(tx.type, target, route.source.entityId);
-};
-
 /** Verify book-owner/source-hub roles carried by certified cross-J outputs. */
 const assertRuntimeBookOutputAuthority = (
   source: string,
@@ -401,7 +374,7 @@ const assertRuntimeBookLifecycleAuthority = (
 ): boolean => {
   switch (tx.type) {
     case 'crossPullClose': {
-      const route = requireSemanticRoute(currentState, tx.data.proof.orderId, tx.data.route);
+      const route = requireSemanticRoute(currentState, tx.data.proof.orderId);
       assertSemanticSource(tx.type, source, [route.source.counterpartyEntityId]);
       assertSemanticTarget(tx.type, target, route.target.entityId);
       if (normalizeEntityRef(tx.data.counterpartyEntityId) !== normalizeEntityRef(route.target.counterpartyEntityId)) {
@@ -439,16 +412,6 @@ const assertRuntimeBookLifecycleAuthority = (
       assertSemanticTarget(tx.type, target, route.source.counterpartyEntityId);
       return true;
     }
-    case 'requestCrossJurisdictionClear': {
-      const route = requireSemanticRoute(currentState, tx.data.orderId, tx.data.route);
-      assertSemanticSource(tx.type, source, [
-        route.source.counterpartyEntityId,
-        route.target.entityId,
-        crossJurisdictionBookOwnerRef(route),
-      ]);
-      assertSemanticTarget(tx.type, target, route.source.counterpartyEntityId);
-      return true;
-    }
     default:
       return false;
   }
@@ -476,21 +439,6 @@ const assertRuntimeCrossJRecoveryAuthority = (
       if (observed !== normalizeEntityRef(edge[2])) {
         throw new RuntimeOutputAuthorityError(`RUNTIME_OUTPUT_SIBLING_DISPUTE_OBSERVED_MISMATCH:${observed}:${edge[2]}`);
       }
-      return true;
-    }
-    case 'resolveHtlcLock': {
-      const routeId = String(tx.data.crossJurisdictionRouteId ?? '');
-      if (!routeId) throw new RuntimeOutputAuthorityError('RUNTIME_OUTPUT_CROSS_J_HTLC_ROUTE_REQUIRED');
-      const route = requireSemanticRoute(currentState, routeId);
-      assertSemanticSource(tx.type, source, [route.source.entityId]);
-      assertSemanticTarget(tx.type, target, route.target.counterpartyEntityId);
-      if (normalizeEntityRef(tx.data.counterpartyEntityId) !== normalizeEntityRef(route.target.entityId)) {
-        throw new RuntimeOutputAuthorityError(`RUNTIME_OUTPUT_CROSS_J_HTLC_COUNTERPARTY_MISMATCH:${routeId}`);
-      }
-      return true;
-    }
-    case 'disputeStart': {
-      assertRuntimeCrossJSourceDispute(source, target, tx, currentState);
       return true;
     }
     default:
@@ -564,19 +512,6 @@ const assertSelfRuntimeContinuations = (
     if (protocolTxTypes.has(tx.type)) {
       throw new RuntimeOutputAuthorityError(`RUNTIME_OUTPUT_NESTED_PROTOCOL_TX_FORBIDDEN:${tx.type}`);
     }
-    if (tx.type === 'requestCrossJurisdictionClear') {
-      const route = currentState.crossJurisdictionSwaps?.get(tx.data.orderId);
-      const expectedSourceSigner = route && crossJurisdictionRouteSigner(route, source);
-      if (!route || !isCrossJurisdictionRouteParticipant(route, source)) {
-        throw new RuntimeOutputAuthorityError(`RUNTIME_OUTPUT_NON_SIBLING_FORBIDDEN:${tx.type}:${source}:${target}`);
-      }
-      if (!expectedSourceSigner || expectedSourceSigner !== sourceSigner) {
-        throw new RuntimeOutputAuthorityError(
-          `RUNTIME_OUTPUT_SOURCE_SIGNER_MISMATCH:${source}:${sourceSigner}:${expectedSourceSigner || 'missing'}`,
-        );
-      }
-      assertRuntimeOutputSemanticAuthority(source, target, tx, currentState);
-    }
     const txHash = hashSelfContinuationTx(tx);
     const entry = required.get(txHash);
     required.set(txHash, { count: (entry?.count ?? 0) + 1, type: tx.type });
@@ -597,14 +532,11 @@ const runtimeOutputRouteId = (tx: EntityTx): string | undefined => {
   switch (tx.type) {
     case 'crossJurisdictionFillNotice':
     case 'removeCrossJurisdictionBookOrder':
-    case 'requestCrossJurisdictionClear':
       return tx.data.orderId;
+    case 'crossPullClose':
+      return tx.data.proof.orderId;
     case 'crossJurisdictionForceSiblingDispute':
       return tx.data.routeId;
-    case 'resolveHtlcLock':
-      return tx.data.crossJurisdictionRouteId;
-    case 'disputeStart':
-      return tx.data.crossJurisdictionRouteId;
     default:
       return undefined;
   }

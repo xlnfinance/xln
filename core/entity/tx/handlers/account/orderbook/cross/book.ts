@@ -11,11 +11,8 @@ import {
 } from '../../../../../../books/swap';
 import { isCrossJSourceClaimDue } from '../../../../../../extensions/cross-j/deadlines';
 import { createStructuredLogger, shortOrder } from '../../../../../../support/logger';
-import {
-  buildCrossMarketOfferFromBookOrder,
-  parseNamespacedOrderId,
-} from '../helpers';
-import { committedCrossRouteStatus } from './pass';
+import { parseNamespacedOrderId } from '../helpers';
+import { committedCrossRouteStatus, requireCrossMarketOffer } from './pass';
 import type { CrossOrderbookPass } from './types';
 
 const orderbookCrossLog = createStructuredLogger('orderbook.cross');
@@ -87,14 +84,7 @@ export const classifyCrossBookMaker = (
     });
     return 'cancel';
   }
-  const meta =
-    pass.crossLiveOfferMeta.get(orderId) ??
-    buildCrossMarketOfferFromBookOrder(pass.hubState, orderId);
-  if (!meta) {
-    throw haltRuntimeFailure("ORDERBOOK_CROSS_J_SNAPSHOT_MISSING", `ORDERBOOK_CROSS_J_SNAPSHOT_MISSING: pair=${pairId} order=${orderId} ` +
-      `account=${accountId} offer=${offerId}`);
-  }
-  pass.crossLiveOfferMeta.set(orderId, meta);
+  const meta = requireCrossMarketOffer(pass, orderId);
   // The Pull behind this order can no longer be claimed safely, so nothing may fill it.
   if (isCrossJSourceClaimDue(meta.route, Number(pass.hubState.timestamp || 0))) {
     orderbookCrossLog.debug('book.remove_at_source_claim', {
@@ -116,16 +106,12 @@ export const classifyCrossBookMaker = (
   if (
     meta.pairId !== pairId ||
     order.priceTicks !== meta.priceTicks ||
-    order.ownerId !== meta.makerId
+    order.ownerId !== meta.makerId ||
+    order.qtyLots !== canonicalQty
   ) {
     throw haltRuntimeFailure("ORDERBOOK_CROSS_J_CACHE_MISMATCH", `ORDERBOOK_CROSS_J_CACHE_MISMATCH: pair=${pairId} order=${orderId} ` +
       `storedPair=${pairId} canonicalPair=${meta.pairId} ` +
       `storedOwner=${order.ownerId} canonicalOwner=${meta.makerId} ` +
-      `storedQty=${order.qtyLots.toString()} canonicalQty=${canonicalQty.toString()} ` +
-      `storedPrice=${order.priceTicks.toString()} canonicalPrice=${meta.priceTicks.toString()}`);
-  }
-  if (order.qtyLots !== canonicalQty) {
-    throw haltRuntimeFailure("ORDERBOOK_CROSS_J_CACHE_MISMATCH", `ORDERBOOK_CROSS_J_CACHE_MISMATCH: pair=${pairId} order=${orderId} ` +
       `storedQty=${order.qtyLots.toString()} canonicalQty=${canonicalQty.toString()} ` +
       `storedPrice=${order.priceTicks.toString()} canonicalPrice=${meta.priceTicks.toString()}`);
   }

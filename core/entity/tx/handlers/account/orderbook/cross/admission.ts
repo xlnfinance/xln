@@ -11,7 +11,6 @@ import {
 import { getSwapPairPolicyByBaseQuote } from '../../../../../../account/utils';
 import { swapKey, type CrossJurisdictionWorkingOrderbookOffer } from '../../../../../../books/swap/swap-execution';
 import { createEmptyPairBook } from '../helpers';
-import { hasQueuedSwapResolveForEntityState } from '../queue';
 import { getCrossMarketOffer, queueCrossOfferCancellation } from './pass';
 import type {
   CrossOrderbookPass,
@@ -85,16 +84,6 @@ export const prepareCrossOrderbookOffer = (
     );
   }
   pass.crossLiveOfferMeta.set(namespacedOrderId, marketOffer);
-  if (
-    hasQueuedSwapResolveForEntityState(
-      pass.hubState,
-      pass.queuedSwapResolutions,
-      accountId,
-      rawOffer.offerId,
-    )
-  ) {
-    return null;
-  }
   let committedBook = pass.bookCache.get(marketOffer.pairId);
   if (!committedBook) {
     const publishedBook = pass.ext.books.get(marketOffer.pairId);
@@ -116,9 +105,5 @@ export const prepareCrossOrderbookOffer = (
     qtyLots,
     committedBook,
   };
-  if (validateExistingCrossOrder(prepared)) {
-    pass.bookCache.set(marketOffer.pairId, committedBook);
-    return null;
-  }
-  return prepared;
+  return validateExistingCrossOrder(prepared) ? null : prepared;
 };

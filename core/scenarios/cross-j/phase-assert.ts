@@ -240,7 +240,7 @@ export const crossJOutcomeReady = (
     const account = getAccountReplica(env, actor, peer);
     if (!account || !isAccountWriteLaneIdle(account)) return false;
     const delta = account.state.deltas.get(tokenId);
-    const proof = leg === 'source' ? route.sourceCloseProof : route.targetCloseProof;
+    const proof = route.closeProof;
     assert(
       actor === (localPays ? payer : receiver) && !!first.routeHash && route.routeHash === first.routeHash &&
       route.source.tokenId === sourceToken && route.target.tokenId === targetToken &&

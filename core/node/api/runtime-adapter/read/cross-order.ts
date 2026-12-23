@@ -1,3 +1,4 @@
+import { crossJDeadlines, crossJSourceClaimAt } from '../../../../extensions/cross-j/deadlines';
 import type { CrossJurisdictionSwapStatus } from '../../../../types/cross-jurisdiction';
 import { RuntimeAdapterError } from '../errors';
 import type { RuntimeAdapterReadQuery } from '../types';
@@ -11,6 +12,8 @@ export type RuntimeAdapterCrossOrder = Readonly<{
   entityHeight: number;
   orderId: string;
   status: CrossJurisdictionSwapStatus;
+  /** Milliseconds since epoch. Trading stops here, settlement is separate. */
+  tradingEndsAt: number;
   updatedAt: number;
 }>;
 
@@ -42,6 +45,7 @@ export const readCommittedCrossOrder = (
     entityHeight: state.height,
     orderId: route.orderId,
     status: route.status,
+    tradingEndsAt: crossJSourceClaimAt(crossJDeadlines(route).source),
     updatedAt: route.updatedAt,
   };
 };

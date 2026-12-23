@@ -7,9 +7,7 @@ const REQUIRED_ROUTE_TX_TYPES = new Set([
   'registerCrossJurisdictionSwap', 'prepareCrossJurisdictionSwap',
   'admitCrossJurisdictionBookOrder', 'crossJurisdictionBookOrderRemoved',
 ]);
-const OPTIONAL_ROUTE_TX_TYPES = new Set([
-  'requestCrossJurisdictionClear', 'removeCrossJurisdictionBookOrder',
-]);
+const OPTIONAL_ROUTE_TX_TYPES = new Set(['removeCrossJurisdictionBookOrder']);
 
 export const validateCrossJurisdictionRouteEntityTx = (
   type: string,

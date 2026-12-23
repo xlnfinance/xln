@@ -1,12 +1,11 @@
 import {
   buildCrossJurisdictionCloseProof,
-  getCrossJurisdictionCommittedProofRatio,
-  hashCrossJurisdictionCloseBinary,
-  isCrossJurisdictionTerminalStatus,
-  transitionCrossJurisdictionRouteStatus,
   cloneCrossJurisdictionCloseProof,
+  getCrossJurisdictionCommittedProofRatio,
+  isCrossJurisdictionTerminalStatus,
+  sameCrossJurisdictionCloseProof,
+  transitionCrossJurisdictionRouteStatus,
   withCrossJurisdictionCloseProofProgress,
-  cooperativeCrossJurisdictionSourceSpend,
 } from '../../../../extensions/cross-j/index';
 import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
 import { crossJurisdictionPullRole } from '../../j-events-htlc/cross-jurisdiction-helpers';
@@ -25,148 +24,55 @@ import type { AccountTxTarget } from '../account';
 type CrossPullCloseTx = Extract<EntityTx, { type: 'crossPullClose' }>;
 type PullResult = { newState: EntityState; outputs: EntityInput[]; accountTxs: AccountTxTarget[] };
 
-const createResult = (state: EntityState, options?: ApplyEntityTxOptions): PullResult => ({
-  newState: prepareEntityTxState(state, options?.mutableFrameState),
-  outputs: [],
-  accountTxs: [],
-});
-const fail = (result: PullResult, message: string): PullResult => {
-  addMessage(result.newState, message);
-  return result;
-};
-const requestFrame = (state: EntityState, outputs: EntityInput[]): void => {
-  const signerId = state.config.validators[0];
-  if (signerId) outputs.push({ entityId: state.entityId, signerId, entityTxs: [] });
+/** Everything in the proof follows from the route and the ratio that the disclosed witness opens. */
+const targetCloseError = (route: CrossJurisdictionSwapRoute, tx: CrossPullCloseTx): string | null => {
+  const { binary, proof } = tx.data;
+  if (!route.targetPull) return 'pull commitments missing';
+  const { fillRatio } = verifyHashLadderBinary(route.targetPull, binary);
+  // The Source Hub sees fills first, so the close may run ahead of this copy, never behind it.
+  const known = getCrossJurisdictionCommittedProofRatio(route);
+  if (fillRatio < known) return `ratio ${fillRatio} < informed ${known}`;
+  const expected = buildCrossJurisdictionCloseProof({ ...route, cumulativeFillRatio: fillRatio }, binary);
+  return sameCrossJurisdictionCloseProof(expected, proof) ? null : 'proof mismatch';
 };
 
-const resolveCounterparty = (result: PullResult, counterpartyEntityId: string): string | null => {
-  const accountId = findAccountKey(result.newState, counterpartyEntityId);
-  if (!accountId) fail(result, `❌ Cross-j pull close failed: no account with ${counterpartyEntityId}`);
-  return accountId;
-};
-
-const closeProofsMatch = (
-  left: CrossPullCloseTx['data']['proof'] | undefined,
-  right: CrossPullCloseTx['data']['proof'] | undefined,
-): boolean => {
-  if (!left || !right) return false;
-  return left.orderId === right.orderId &&
-    (left.routeHash || '').toLowerCase() === (right.routeHash || '').toLowerCase() &&
-    left.sourcePullId === right.sourcePullId &&
-    left.targetPullId === right.targetPullId &&
-    left.fillRatio === right.fillRatio &&
-    left.cumulativeSourceAmount === right.cumulativeSourceAmount &&
-    left.cumulativeTargetAmount === right.cumulativeTargetAmount &&
-    (left.binaryHash || '').toLowerCase() === (right.binaryHash || '').toLowerCase() &&
-    left.closeMode === right.closeMode;
-};
-
-const proofRouteError = (
-  route: CrossJurisdictionSwapRoute,
-  proof: CrossPullCloseTx['data']['proof'],
-  binary: string,
-  leg: 'source' | 'target',
-  commandRoute?: CrossPullCloseTx['data']['route'],
-): string | null => {
-  const routeHash = String(route.routeHash || '').toLowerCase();
-  if (!routeHash) return 'route hash missing';
-  if ((proof.routeHash || '').toLowerCase() !== routeHash) return `route hash ${proof.routeHash} != ${routeHash}`;
-  if (commandRoute) {
-    if (commandRoute.orderId !== proof.orderId) return `command route order ${commandRoute.orderId} != ${proof.orderId}`;
-    if ((commandRoute.routeHash || '').toLowerCase() !== (proof.routeHash || '').toLowerCase()) {
-      return `command route hash ${commandRoute.routeHash} != ${proof.routeHash}`;
-    }
-    if (commandRoute.sourcePull?.pullId !== proof.sourcePullId) {
-      return `command source pull ${commandRoute.sourcePull?.pullId} != ${proof.sourcePullId}`;
-    }
-    if (commandRoute.targetPull?.pullId !== proof.targetPullId) {
-      return `command target pull ${commandRoute.targetPull?.pullId} != ${proof.targetPullId}`;
-    }
-  }
-  if (proof.orderId !== route.orderId) return `order ${proof.orderId} != ${route.orderId}`;
-  if (!route.sourcePull || !route.targetPull) return 'pull commitments missing';
-  if (proof.sourcePullId !== route.sourcePull.pullId) return `source pull ${proof.sourcePullId} != ${route.sourcePull.pullId}`;
-  if (proof.targetPullId !== route.targetPull.pullId) return `target pull ${proof.targetPullId} != ${route.targetPull.pullId}`;
-  const expectedPullId = leg === 'source' ? route.sourcePull.pullId : route.targetPull.pullId;
-  if ((leg === 'source' ? proof.sourcePullId : proof.targetPullId) !== expectedPullId) return `${leg} pull mismatch`;
-  if ((proof.binaryHash || '').toLowerCase() !== hashCrossJurisdictionCloseBinary(binary).toLowerCase()) {
-    return 'binary hash mismatch';
-  }
-  const commitment = leg === 'source' ? route.sourcePull : route.targetPull;
-  const decoded = verifyHashLadderBinary({ fullHash: commitment.fullHash, partialRoot: commitment.partialRoot }, binary);
-  if (decoded.fillRatio !== proof.fillRatio) return `binary ratio ${decoded.fillRatio} != proof ${proof.fillRatio}`;
-  if (leg === 'target') {
-    const sourceProof = route.sourceCloseProof ?? commandRoute?.sourceCloseProof;
-    if (!sourceProof) return 'source close proof missing';
-    if (!closeProofsMatch(sourceProof, proof)) return 'source close proof mismatch';
-  }
-  const routeRatio = getCrossJurisdictionCommittedProofRatio(route);
-  if (proof.fillRatio < routeRatio) return `ratio ${proof.fillRatio} < informed ${routeRatio}`;
-  if (leg === 'source' || routeRatio > 0) {
-    // Off-chain progress never gates the close: the hub's real fill may run
-    // ahead of this mirror, so the expectation is built at the proof's ratio.
-    const expectedProof = buildCrossJurisdictionCloseProof(
-      withCrossJurisdictionCloseProofProgress(route, proof, route.updatedAt),
-      binary,
-    );
-    if (proof.fillRatio !== expectedProof.fillRatio) return `ratio ${proof.fillRatio} != ${expectedProof.fillRatio}`;
-    if (proof.cumulativeSourceAmount !== expectedProof.cumulativeSourceAmount) {
-      return `source amount ${proof.cumulativeSourceAmount} != ${expectedProof.cumulativeSourceAmount}`;
-    }
-    if (proof.cumulativeTargetAmount !== expectedProof.cumulativeTargetAmount) {
-      return `target amount ${proof.cumulativeTargetAmount} != ${expectedProof.cumulativeTargetAmount}`;
-    }
-    if (proof.closeMode !== expectedProof.closeMode) return `mode ${proof.closeMode} != ${expectedProof.closeMode}`;
-  }
-  return null;
-};
-
-export const handleCrossPullCloseEntityTx = (env: EntityRuntimeContext, state: EntityState, tx: CrossPullCloseTx, options?: ApplyEntityTxOptions): PullResult => {
-  const result = createResult(state, options);
-  const { counterpartyEntityId, pullId, binary, proof, route: commandRoute } = tx.data;
-  const found = result.newState.crossJurisdictionSwaps?.get(proof.orderId);
+/**
+ * The Target half of a paired close. The Source Hub sends it beside its own `cross_pull_close`,
+ * so this Hub only repeats the same proof on the Target Account.
+ */
+export const handleCrossPullCloseEntityTx = (
+  env: EntityRuntimeContext,
+  state: EntityState,
+  tx: CrossPullCloseTx,
+  options?: ApplyEntityTxOptions,
+): PullResult => {
+  const newState = prepareEntityTxState(state, options?.mutableFrameState);
+  const { counterpartyEntityId, pullId, binary, proof } = tx.data;
+  const routes = newState.crossJurisdictionSwaps;
+  const route = routes && getEntityCollectionValueForWrite(routes, proof.orderId);
   // A repeat may come after this Entity has forgotten the order.
-  if (!found) throw rejectFailure('CROSS_J_PULL_CLOSE_ROUTE_UNKNOWN', `CROSS_J_PULL_CLOSE_ROUTE_UNKNOWN:${proof.orderId}`);
-  const accountId = resolveCounterparty(result, counterpartyEntityId);
+  if (!route) throw rejectFailure('CROSS_J_PULL_CLOSE_ROUTE_UNKNOWN', `CROSS_J_PULL_CLOSE_ROUTE_UNKNOWN:${proof.orderId}`);
+  const accountId = findAccountKey(newState, counterpartyEntityId);
   if (!accountId) throw haltRuntimeFailure("CROSS_J_PULL_CLOSE_ACCOUNT_MISSING", `CROSS_J_PULL_CLOSE_ACCOUNT_MISSING:${counterpartyEntityId}`);
-  const role = crossJurisdictionPullRole(found, pullId, result.newState.entityId, counterpartyEntityId);
-  if (!role?.localIsHub) {
+  const role = crossJurisdictionPullRole(route, pullId, newState.entityId, counterpartyEntityId);
+  if (!role?.localIsHub || role.leg !== 'target') {
     throw haltRuntimeFailure('CROSS_J_PULL_CLOSE_ROUTE_MISSING', `CROSS_J_PULL_CLOSE_ROUTE_MISSING:${pullId}`);
   }
-  const { leg } = role;
-  if (isCrossJurisdictionTerminalStatus(found.status)) {
-    return fail(result, `❌ Cross-j ${leg} pull close ${pullId.slice(0, 8)} blocked: route ${found.status}`);
+  if (isCrossJurisdictionTerminalStatus(route.status)) {
+    addMessage(newState, `❌ Cross-j target pull close ${pullId.slice(0, 8)} blocked: route ${route.status}`);
+    return { newState, outputs: [], accountTxs: [] };
   }
-  if (leg === 'source' && found.status !== 'clearing' && found.status !== 'clear_requested') {
-    return fail(result, `❌ Cross-j source pull close ${pullId.slice(0, 8)} blocked: route ${found.status}`);
-  }
-  // Invalid sibling close data is a runtime fault (owner canon): fail-stop,
-  // like Rust. Only the terminal/status fences above stay soft.
-  const proofError = proofRouteError(found, proof, binary, leg, commandRoute);
-  if (proofError) throw haltRuntimeFailure("CROSS_J_PULL_CLOSE_PROOF_INVALID", `CROSS_J_PULL_CLOSE_PROOF_INVALID:${pullId}:${proofError}`);
-  // Every gate runs before any mutation: a soft-fail return must not leak
-  // route economics into the committed mirror while the Account tx was never
-  // queued.
-  const routes = result.newState.crossJurisdictionSwaps;
-  if (!routes) {
-    throw new Error(`CROSS_J_PULL_CLOSE_COLLECTION_MISSING:${found.orderId}`);
-  }
-  const route = getEntityCollectionValueForWrite(routes, found.orderId);
-  if (!route) {
-    throw new Error(`CROSS_J_PULL_CLOSE_ROUTE_FORK_MISSING:${found.orderId}`);
-  }
-  route.sourceCloseProof = cloneCrossJurisdictionCloseProof(proof);
-  if (leg === 'target') {
-    Object.assign(route, withCrossJurisdictionCloseProofProgress(route, proof, route.updatedAt));
-    transitionCrossJurisdictionRouteStatus(route, 'clearing', result.newState.timestamp || env.state.timestamp);
-  }
-  routes.set(route.orderId, route);
-  const executionAmount = leg === 'source'
-    ? cooperativeCrossJurisdictionSourceSpend(route, proof.cumulativeSourceAmount)
-    : undefined;
-  result.accountTxs.push({ accountId, tx: { type: 'cross_pull_close', data: {
-    pullId, binary, proof, ...(executionAmount !== undefined ? { executionAmount } : {}),
-  } } });
-  requestFrame(state, result.outputs);
-  return result;
+  // The sibling Hub wrote this close, so wrong data is our own broken invariant.
+  const error = targetCloseError(route, tx);
+  if (error) throw haltRuntimeFailure("CROSS_J_PULL_CLOSE_PROOF_INVALID", `CROSS_J_PULL_CLOSE_PROOF_INVALID:${pullId}:${error}`);
+  Object.assign(route, withCrossJurisdictionCloseProofProgress(route, proof, route.updatedAt));
+  route.closeProof = cloneCrossJurisdictionCloseProof(proof);
+  transitionCrossJurisdictionRouteStatus(route, 'clearing', newState.timestamp || env.state.timestamp);
+  routes?.set(route.orderId, route);
+  const signerId = newState.config.validators[0];
+  return {
+    newState,
+    outputs: signerId ? [{ entityId: newState.entityId, signerId, entityTxs: [] }] : [],
+    accountTxs: [{ accountId, tx: { type: 'cross_pull_close', data: { pullId, binary, proof } } }],
+  };
 };

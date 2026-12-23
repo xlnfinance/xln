@@ -1,13 +1,8 @@
-import type { CrossJurisdictionBookAdmission } from '../../../types/cross-jurisdiction';
 import type { EntityState } from '../../../entity/types';
 import type { EntityRuntimeContext } from '../../../entity/runtime-context';
 import type { RuntimeOverlayRecord } from '../../../types/account';
 import { type OrderbookExtState } from '..';
 import { removeBookOrderByIdWithPair } from '.';
-import {
-  crossJurisdictionBookAdmissionKeyFor,
-  findCrossJurisdictionBookAdmissionKeyByRoute,
-} from '../../../extensions/cross-j/orderbook';
 import { createStructuredLogger, shortOrder } from '../../../support/logger';
 import { normalizeEntityRef } from '../../../support/boundary-guards';
 
@@ -45,29 +40,4 @@ export const findAccountByCounterparty = (state: EntityState | null | undefined,
   if (!state?.accounts) return null;
   const target = normalizeEntityRef(counterpartyId);
   return state.accounts.get(target) ?? null;
-};
-
-export const findCrossJurisdictionBookAdmissionForAck = (
-  currentEntityState: EntityState,
-  sourceEntityId: string,
-  orderId: string,
-  routeHash?: string,
-): CrossJurisdictionBookAdmission | null => {
-  const admissions = currentEntityState.crossJurisdictionBookAdmissions;
-  const expectedRouteHash = String(routeHash || '').toLowerCase();
-  const direct = admissions?.get(crossJurisdictionBookAdmissionKeyFor(sourceEntityId, orderId));
-  if (direct) {
-    if (!expectedRouteHash) return direct;
-    const directRouteHash = String(
-      direct.routeHash || direct.route?.routeHash || '',
-    ).toLowerCase();
-    return directRouteHash === expectedRouteHash ? direct : null;
-  }
-  if (!admissions || !expectedRouteHash) return null;
-  const indexedKey = findCrossJurisdictionBookAdmissionKeyByRoute(
-    currentEntityState,
-    orderId,
-    expectedRouteHash,
-  );
-  return indexedKey ? admissions.get(indexedKey) ?? null : null;
 };

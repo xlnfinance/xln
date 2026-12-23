@@ -1,11 +1,10 @@
-import type { EntityCandidateEffect, EntityState } from '../../../../../types';
+import type { EntityState } from '../../../../../types';
 import type { BookState, OrderbookExtState } from '../../../../../../books/swap';
 import type {
   CrossJurisdictionFillInstruction,
   CrossMarketOffer,
 } from '../../../../../../extensions/cross-j/orderbook';
 import type { CrossJurisdictionWorkingOrderbookOffer } from '../../../../../../books/swap/swap-execution';
-import type { AccountTxTarget } from '../queue';
 
 type RejectInvalidCrossOffer = (
   accountId: string,
@@ -14,15 +13,12 @@ type RejectInvalidCrossOffer = (
 ) => never;
 
 export type CrossOrderbookProcessInput = {
-  candidateEffects?: EntityCandidateEffect[];
   hubState: EntityState;
   ext: OrderbookExtState;
   crossJurisdictionSwapOffers: CrossJurisdictionWorkingOrderbookOffer[];
   bookCache: Map<string, BookState>;
   bookUpdates: { pairId: string; book: BookState }[];
-  accountTxs: AccountTxTarget[];
   crossJurisdictionFills: CrossJurisdictionFillInstruction[];
-  queuedSwapResolutions: Set<string>;
   rejectInvalidCrossOffer: RejectInvalidCrossOffer;
 };
 

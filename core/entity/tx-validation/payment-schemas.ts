@@ -11,11 +11,10 @@ export const ENTITY_TX_PAYMENT_SCHEMAS = {
   },
   resolveHtlcLock: {
     required: { counterpartyEntityId: 'entityId', lockId: 'string', secret: 'string' },
-    optional: { crossJurisdictionRouteId: 'string', description: 'string' },
+    optional: { description: 'string' },
   },
   crossPullClose: {
     required: { counterpartyEntityId: 'entityId', pullId: 'string', binary: 'string', proof: 'record' },
-    optional: { route: 'record', description: 'string' },
   },
   requestCollateral: {
     required: {

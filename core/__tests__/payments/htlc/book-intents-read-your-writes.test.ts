@@ -132,7 +132,6 @@ test('J-event reveal observes an earlier Book slot and records secret plus fee p
   expect(applyKnownHtlcSecret(
     state,
     accountTxs as never,
-    [],
     hashlock,
     secret,
     12,
@@ -155,24 +154,23 @@ test('J-event reveal observes an earlier Book slot and records secret plus fee p
   expect(state.paybook.entries.get(hashlock)?.pendingFee).toBeUndefined();
 });
 
-test('Book writable view isolates top-level mutation without cloning immutable relay data', () => {
+test('Book writable view isolates an acknowledgement until commit', () => {
   const hashlock = id('4');
-  const relay = {
-    routeId: id('8'), targetEntityId: id('5'), targetCounterpartyEntityId: id('6'),
-    targetLockId: id('7'), targetSignerId: id('9'), fillRatio: 1,
-  } as any;
-  const original = { hashlock, secretAckPending: true, crossJurisdictionRelay: relay };
+  const original = { hashlock, secretAckPending: true, createdTimestamp: 1 };
   const state = {
     paybook: { entries: new Map([[hashlock, original]]), feesEarned: 0n },
   } as any;
-  const slot = createBookIntentProgram().openSlot();
+  const program = createBookIntentProgram();
+  const slot = program.openSlot();
   const writable = slot.getPaybookEntryForWrite(state, hashlock);
   if (!writable) throw new Error('TEST_WRITABLE_PAYBOOK_ENTRY_MISSING');
   writable.secretAckPending = false;
 
   expect(original.secretAckPending).toBe(true);
   expect(writable).not.toBe(original);
-  expect(writable.crossJurisdictionRelay).toBe(relay);
+  expect(slot.getPaybookEntry(state, hashlock)?.secretAckPending).toBe(false);
+  applyBookIntentProgram(state, program);
+  expect(state.paybook.entries.get(hashlock)?.secretAckPending).toBe(false);
 });
 
 test('nested book rollback restores an older slot, tombstones, fees and repeated debits', () => {

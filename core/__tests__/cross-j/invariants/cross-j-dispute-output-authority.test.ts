@@ -25,7 +25,7 @@ for (const [source, target, observed] of [[0, 3, 1], [1, 2, 0], [3, 0, 2], [2, 1
     const state = makeState(users[target], signers[target], target < 2 ? sourceJ : targetJ);
     state.crossJurisdictionSwaps!.set(route.orderId, route);
     const tx: EntityTx = { type: 'crossJurisdictionForceSiblingDispute', data: {
-      routeId: route.orderId, observedCounterpartyEntityId: users[observed], observedAt: 123,
+      routeId: route.orderId, observedCounterpartyEntityId: users[observed],
     } };
     const check = (sender: string, signer: string, nested: EntityTx) =>
       assertRuntimeOutputAuthorization(sender, signer, users[target], [nested], state);
@@ -62,8 +62,8 @@ test('a sibling output that fails its route binding rejects that tx; a self cont
   expect(unknown.rejection).toBe(`RUNTIME_OUTPUT_NON_SIBLING_FORBIDDEN:crossJurisdictionFillNotice:${users[2]}:${users[1]}`);
 
   const clear: EntityTx = { type: 'requestCrossJurisdictionClear', data: {
-    orderId: 'retired-or-unknown', reason: 'test',
-  } } as unknown as EntityTx;
+    orderId: 'retired-or-unknown',
+  } };
   let selfError: unknown;
   try {
     assertRuntimeOutputAuthorization(users[1], signers[1], users[1], [clear], state);
@@ -72,7 +72,7 @@ test('a sibling output that fails its route binding rejects that tx; a self cont
   }
   expect(selfError).toBeInstanceOf(Error);
   expect(selfError).not.toBeInstanceOf(FailureDispositionError);
-  expect((selfError as Error).message).toContain('RUNTIME_OUTPUT_NON_SIBLING_FORBIDDEN');
+  expect((selfError as Error).message).toContain('RUNTIME_OUTPUT_SELF_CONTINUATION_UNCOMMITTED:requestCrossJurisdictionClear');
 });
 
 test('B3: self-continuations require prior certified EntityState commitment and resist forgery/replay', () => {

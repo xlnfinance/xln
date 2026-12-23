@@ -7,7 +7,7 @@ import {
   buildCrossJurisdictionPullReveal,
   buildPreparedCrossJurisdictionRoute,
   getCrossJurisdictionCommittedFillAmounts,
-  getCrossJurisdictionPrivateSeed,
+  deriveCrossJurisdictionPrivateSeed,
 } from '../../extensions/cross-j';
 import { MAX_ACCOUNT_FRAME_TXS } from '../../account/consensus/frame/hash';
 import { isLateOpeningAccountTx } from '../../account/consensus/dispute/deadline-policy';
@@ -328,8 +328,8 @@ export const selectCrossJOpeningAccountProposalTxs = (
     if (!reciprocal) throw haltRuntimeFailure("CROSS_J_OPENING_SIBLING_REPLICA_MISSING", `CROSS_J_OPENING_SIBLING_REPLICA_MISSING:${siblingKey(sibling)}`);
     const siblingAccount = accountOf(reciprocal.state, sibling.accountId);
     // A sibling with no Account to the route's user can never post the
-    // reciprocal leg: the user chose that counterparty, so wait (the route
-    // expires and sweeps) instead of a Runtime halt. Rust waits too.
+    // reciprocal leg: the user chose that counterparty, so wait
+    // instead of a Runtime halt: only the user loses time. Rust waits too.
     if (!siblingAccount) continue;
     // The sibling applies its chain events before its leg, and one of them may close its Account.
     if (hasPendingLocalJEvent(reciprocal.state, reciprocal.jHistory)) continue;
@@ -471,7 +471,7 @@ export const appendDefaultProposerCrossJMaterializations = (
     const reveal = buildCrossJurisdictionPullReveal(
       route,
       fillRatio,
-      getCrossJurisdictionPrivateSeed(env, route),
+      deriveCrossJurisdictionPrivateSeed(env.runtimeSeed, route),
     );
     additions.push({
       type: 'materializeCrossJurisdictionClear',

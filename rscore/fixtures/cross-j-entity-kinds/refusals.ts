@@ -60,7 +60,7 @@ const clear = (orderId: string): EntityTx =>
 const close = (route: Route): EntityTx => ({
   type: 'crossPullClose',
   data: {
-    counterpartyEntityId: SOURCE_USER, pullId: route.sourcePull!.pullId, binary: '0x', route,
+    counterpartyEntityId: TARGET_USER, pullId: route.targetPull!.pullId, binary: '0x',
     proof: buildCrossJurisdictionCloseProof(route, '0x'),
   },
 });
@@ -146,7 +146,7 @@ const cases = (): Case[] => {
     { name: 'materialize-without-account', initial: state(SOURCE_HUB, SOURCE_HUB_SIGNER, OTHER, base), tx: materialize(pulls) },
     { name: 'register-too-far', initial: targetHub(), tx: register(far) },
     { name: 'admit-too-far', initial: sourceHub(), tx: admit(far) },
-    { name: 'close-unknown-order', initial: sourceHub(), tx: close(resting()) },
+    { name: 'close-unknown-order', initial: targetHub(), tx: close(resting()) },
     { name: 'prepare-wrong-hash', initial: sourceHub(), tx: prepare({ ...base, routeHash: OTHER }) },
     { name: 'prepare-no-time', initial: sourceHub(), tx: prepare({ ...base, createdAt: 0 }) },
     { name: 'prepare-one-pull', initial: sourceHub(), tx: prepare({ ...base, sourcePull: preparedRoute().sourcePull! }) },

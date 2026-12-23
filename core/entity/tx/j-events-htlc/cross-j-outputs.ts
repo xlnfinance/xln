@@ -9,11 +9,6 @@ import { crossJurisdictionBookOwnerRef } from '../../../extensions/cross-j/marke
 import type { CrossJurisdictionFillInstruction } from '../../../extensions/cross-j/orderbook';
 import { normalizeEntityRef } from '../../../support/boundary-guards';
 
-export const crossJurisdictionRouteSignerHint = (
-  route: CrossJurisdictionSwapRoute,
-  entityId: string,
-): string | null => crossJurisdictionRouteSigner(route, entityId);
-
 export const buildCrossJurisdictionEntityOutput = (
   entityId: string,
   signerId: string | null | undefined,
@@ -53,7 +48,7 @@ export const buildCrossJurisdictionBookRemovalOutput = (
   sourceAccountId?: string,
 ): EntityInput => {
   const owner = crossJurisdictionBookOwnerRef(route);
-  return buildCrossJurisdictionEntityOutput(owner, crossJurisdictionRouteSignerHint(route, owner), [{
+  return buildCrossJurisdictionEntityOutput(owner, crossJurisdictionRouteSigner(route, owner), [{
     type: 'removeCrossJurisdictionBookOrder',
     data: {
       orderId: route.orderId,
@@ -92,12 +87,3 @@ export const buildAccountEntityOutput = (
   signerId: normalizeEntityRef(signerId),
   entityTxs,
 });
-
-export const pushCrossJurisdictionEntityOutput = (
-  outputs: EntityInput[],
-  entityId: string,
-  entityTxs: EntityTx[],
-  signerId: string | null | undefined,
-): void => {
-  outputs.push(buildCrossJurisdictionEntityOutput(entityId, signerId, entityTxs));
-};

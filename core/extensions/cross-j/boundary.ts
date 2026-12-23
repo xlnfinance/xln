@@ -93,26 +93,6 @@ export const crossJurisdictionRouteSigner = (
   return null;
 };
 
-export const isCrossJurisdictionSiblingPair = (
-  route: CrossJurisdictionSwapRoute,
-  sourceEntityId: string,
-  targetEntityId: string,
-): boolean => {
-  const source = normalizeEntityRef(sourceEntityId);
-  const target = normalizeEntityRef(targetEntityId);
-  if (!source || !target || source === target) return false;
-  const sourceUser = normalizeEntityRef(route.source?.entityId);
-  const targetUser = normalizeEntityRef(route.target?.counterpartyEntityId);
-  const sourceHub = normalizeEntityRef(route.source?.counterpartyEntityId);
-  const targetHub = normalizeEntityRef(route.target?.entityId);
-  return (
-    (source === sourceUser && target === targetUser) ||
-    (source === targetUser && target === sourceUser) ||
-    (source === sourceHub && target === targetHub) ||
-    (source === targetHub && target === sourceHub)
-  );
-};
-
 export const isCrossJurisdictionRouteParticipant = (
   route: CrossJurisdictionSwapRoute,
   entityId: string,

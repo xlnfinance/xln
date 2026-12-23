@@ -1,4 +1,3 @@
-import { getTokenInfo } from '../../../account/utils';
 import {
   getSwapExactQuoteLotMultipleAtPriceForDimensions,
   getSwapLotScaleForDecimals,
@@ -22,11 +21,6 @@ const crossJurisdictionBookQtyLotsForDecimals = (
   return baseAmount / getSwapLotScaleForDecimals(baseDecimals);
 };
 
-export const crossJurisdictionBookQtyLots = (
-  baseTokenId: number,
-  baseAmount: bigint,
-): bigint => crossJurisdictionBookQtyLotsForDecimals(getTokenInfo(baseTokenId).decimals, baseAmount);
-
 /**
  * Cap a resting route by both signed legs at its committed limit price using
  * each leg's confirmed jurisdiction decimals (e.g. TRON WTRX=6 vs EVM WETH=18
@@ -49,18 +43,3 @@ export const crossJurisdictionExecutableQtyLotsForDimensions = (
   const exact = getSwapExactQuoteLotMultipleAtPriceForDimensions(baseDecimals, quoteDecimals, priceTicks);
   return bounded - bounded % exact;
 };
-
-/** Cap a resting route by both signed legs using the default token catalog. */
-export const crossJurisdictionExecutableQtyLots = (
-  baseTokenId: number,
-  quoteTokenId: number,
-  baseAmount: bigint,
-  quoteAmount: bigint,
-  priceTicks: bigint,
-): bigint => crossJurisdictionExecutableQtyLotsForDimensions(
-  getTokenInfo(baseTokenId).decimals,
-  getTokenInfo(quoteTokenId).decimals,
-  baseAmount,
-  quoteAmount,
-  priceTicks,
-);

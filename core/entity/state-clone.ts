@@ -6,7 +6,6 @@ import {
 } from '../extensions/cross-j';
 import { cloneJBatch, type JBatchState } from '../jurisdiction/machine/batch';
 import { structuredCloneOrThrow } from '../protocol/serialization/structured-clone';
-import { forkCrossJurisdictionBookAdmissionIndex } from '../extensions/cross-j/orderbook';
 import {
   commitEntityAccountCandidate,
   commitEntityOrderbookCandidate,
@@ -105,9 +104,6 @@ const forkPaybookEntry = (
   entry: EntityState['paybook']['entries'] extends Map<string, infer Value> ? Value : never,
 ) => ({
   ...entry,
-  ...(entry.crossJurisdictionRelay
-    ? { crossJurisdictionRelay: { ...entry.crossJurisdictionRelay } }
-    : {}),
 });
 
 const forkScheduledHook = <Hook extends ScheduledHook>(hook: Hook): Hook => ({
@@ -235,7 +231,6 @@ export const createEntityFrameCandidateState = (
     );
   }
   installGrowingEntityCollections(candidate, source);
-  forkCrossJurisdictionBookAdmissionIndex(source, candidate);
   return candidate;
 };
 

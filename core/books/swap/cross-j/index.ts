@@ -125,7 +125,7 @@ const resizeBookOrderById = (
   if (!match) return false;
 
   // This is not matcher repair. Cross-j book quantity changes only when the
-  // book owner applies an explicit committed account-ACK progress event.
+  // book owner applies a committed fill.
   const working = reduceBookOrderQuantity(match.book, namespacedOrderId, nextQtyLots);
   const nextBook = isBookOverlay(match.book) ? commitBookOverlay(working) : working;
   replaceOrderbookPair(ext, match.pairId, nextBook);

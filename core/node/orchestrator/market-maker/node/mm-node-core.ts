@@ -1433,15 +1433,16 @@ export const marketMakerCrossGenerationStart = (now: number): number =>
  * Live quotes of an earlier day. Nothing closes an order by itself, so the maker cancels them like any other user: it
  * asks the Hub, and the Hub removes them from the book and closes both Pulls.
  */
-export const collectOutdatedMarketMakerCrossOrderIds = (
+export const cancelOutdatedMarketMakerCrossOrders = (
   env: RuntimeReplica,
-  sourceEntityId: string,
+  { entityId, signerId }: MarketMakerEntityContext,
   sourceHubEntityIds: readonly string[],
-): string[] => {
+  limit: number,
+): boolean => {
   const generationStartedAt = marketMakerCrossGenerationStart(requireMarketMakerQuoteTimestamp(env));
   const hubs = new Set(sourceHubEntityIds.map(normalizeEntityRef));
-  const source = normalizeEntityRef(sourceEntityId);
-  return [...getEntityReplicaById(env, sourceEntityId)?.state.crossJurisdictionSwaps?.values() ?? []]
+  const source = normalizeEntityRef(entityId);
+  const stale = [...getEntityReplicaById(env, entityId)?.state.crossJurisdictionSwaps?.values() ?? []]
     .filter(route =>
       route.orderId.startsWith('mmx-')
       && route.createdAt < generationStartedAt
@@ -1449,7 +1450,21 @@ export const collectOutdatedMarketMakerCrossOrderIds = (
       && normalizeEntityRef(route.source.entityId) === source
       && hubs.has(normalizeEntityRef(route.source.counterpartyEntityId)))
     .map(route => route.orderId)
-    .sort(compareStableText);
+    .sort(compareStableText)
+    .slice(0, Math.max(1, limit));
+  if (!stale.length) return false;
+  enqueueRuntimeInput(env, {
+    runtimeTxs: [],
+    entityInputs: [{
+      entityId,
+      signerId,
+      entityTxs: stale.map(orderId => ({
+        type: 'requestCrossJurisdictionClear' as const,
+        data: { orderId, cancelRemainder: true },
+      })),
+    }],
+  });
+  return true;
 };
 
 export const buildMarketMakerCrossOfferSpecs = (

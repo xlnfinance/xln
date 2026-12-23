@@ -89,7 +89,6 @@ pub fn is_cross_jurisdiction_entity_tx_kind(kind: EntityTxKind) -> bool {
             | EntityTxKind::CrossJurisdictionFillNotice
             | EntityTxKind::CrossJurisdictionForceSiblingDispute
             | EntityTxKind::CrossPullClose
-            | EntityTxKind::DisputeStart
             | EntityTxKind::MaterializeCrossJurisdictionClear
             | EntityTxKind::MaterializeCrossJurisdictionSwap
             | EntityTxKind::OrderbookSweepCrossJurisdiction
@@ -97,7 +96,6 @@ pub fn is_cross_jurisdiction_entity_tx_kind(kind: EntityTxKind) -> bool {
             | EntityTxKind::RegisterCrossJurisdictionSwap
             | EntityTxKind::RemoveCrossJurisdictionBookOrder
             | EntityTxKind::RequestCrossJurisdictionClear
-            | EntityTxKind::ResolveHtlcLock
     )
 }
 

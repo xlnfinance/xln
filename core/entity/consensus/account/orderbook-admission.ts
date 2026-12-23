@@ -86,9 +86,9 @@ export const admitOrderbookOfferForMatching = (
     }
     const account = findAccountByCounterparty(state, offer.accountId);
     if ((account?.status ?? 'active') !== 'active') return null;
-    // The counterparty times its Account commit: the route can expire, or
-    // its admission close or start resolving, before the offer lands. A dead
-    // route is never booked; its sweep or close releases the source pull.
+    // The counterparty times its Account commit: the trading time can end, or
+    // the admission close or start resolving, before the offer lands. Such an
+    // order is never booked; the user's cancel or a dispute closes its Pulls.
     const refusal = getCrossJurisdictionBookAdmissionError(
       state,
       offer.crossJurisdiction,

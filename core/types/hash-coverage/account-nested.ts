@@ -13,7 +13,6 @@ import { LENDING_COVENANT_FIELDS } from '../../protocol/dispute/lending-covenant
 import type { PaybookEntry } from '../../entity/types';
 import type { AssertNever, FieldGap } from './coverage';
 
-type CrossJurisdictionSecretRelay = NonNullable<PaybookEntry['crossJurisdictionRelay']>;
 type PostSettlementDisputeProof = NonNullable<SettlementWorkspace['postSettlementDisputeProof']>;
 
 export const HASHABLE_DELTA_FIELDS = [
@@ -135,20 +134,8 @@ export const HASHABLE_PAYBOOK_ENTRY_FIELDS = [
   'secretAckDeadlineAt',
   'revealedOnChain',
   'pendingFee',
-  'crossJurisdictionRelay',
   'createdTimestamp',
 ] as const satisfies readonly (keyof PaybookEntry)[];
-
-export const HASHABLE_CROSS_J_SECRET_RELAY_FIELDS = [
-  'routeId',
-  'fillRatio',
-  'sourceAmount',
-  'targetAmount',
-  'targetEntityId',
-  'targetSignerId',
-  'targetCounterpartyEntityId',
-  'targetLockId',
-] as const satisfies readonly (keyof CrossJurisdictionSecretRelay)[];
 
 export const HASHABLE_ACCOUNT_SUBCONTRACT_FIELDS = [
   'transformerAddress',
@@ -175,7 +162,6 @@ export type AccountNestedFieldCoverage = [
   AssertNever<FieldGap<SettlementWorkspace, typeof HASHABLE_SETTLEMENT_WORKSPACE_FIELDS>>,
   AssertNever<FieldGap<PostSettlementDisputeProof, typeof HASHABLE_POST_SETTLEMENT_DISPUTE_PROOF_FIELDS>>,
   AssertNever<FieldGap<PaybookEntry, typeof HASHABLE_PAYBOOK_ENTRY_FIELDS>>,
-  AssertNever<FieldGap<CrossJurisdictionSecretRelay, typeof HASHABLE_CROSS_J_SECRET_RELAY_FIELDS>>,
   AssertNever<FieldGap<AccountExternalSubcontract, typeof HASHABLE_ACCOUNT_SUBCONTRACT_FIELDS>>,
   AssertNever<FieldGap<AccountLendingCovenant, typeof HASHABLE_ACCOUNT_LENDING_COVENANT_FIELDS>>,
   AssertNever<FieldGap<

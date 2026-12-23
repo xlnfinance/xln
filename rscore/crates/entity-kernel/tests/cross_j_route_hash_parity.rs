@@ -398,8 +398,7 @@ fn an_intent_states_opening_terms_only() {
         ("cumulativeFillRatio", one()),
         ("executionSourceAmount", amount()),
         ("executionTargetAmount", amount()),
-        ("sourceCloseProof", close_proof(1)),
-        ("targetCloseProof", close_proof(1)),
+        ("closeProof", close_proof(1)),
         ("sourceRegistryFillRatio", one()),
         ("targetRegistryFillRatio", one()),
         ("sourceReveal", reveal()),
@@ -412,10 +411,10 @@ fn an_intent_states_opening_terms_only() {
     }
     let mut settled = canonical.clone();
     put(&mut settled, "status", string("settled"));
-    put(&mut settled, "sourceCloseProof", close_proof(65_535));
+    put(&mut settled, "closeProof", close_proof(65_535));
     assert_eq!(check(&settled), Ok(()));
-    put(&mut settled, "sourceCloseProof", close_proof(65_536));
-    assert_eq!(check(&settled), code("SOURCE_CLOSE_RATIO"));
+    put(&mut settled, "closeProof", close_proof(65_536));
+    assert_eq!(check(&settled), code("CLOSE_RATIO"));
 
     let address = format!("0x{}", "ab".repeat(20));
     let leg = |jurisdiction: String| {

@@ -326,9 +326,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
     'real MM full fill auto-closes and partial fill closes manually on both legs',
     { tag: '@functional' },
     async ({ page }, testInfo) => {
-      const {
-        crossJurisdictionBookQtyLots,
-      }: typeof import('../core/books/swap/cross-j/quantity') = require('../core/books/swap/cross-j/quantity');
+      const { getSwapLotScale }: typeof import('../core/books/swap/types') = require('../core/books/swap/types');
       const baseline = await timedStep('cross_j_mm_fill.ensure_baseline', () =>
         ensureE2EBaseline(page, {
           apiBaseUrl: API_BASE_URL,
@@ -496,9 +494,10 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
       });
       const wethUsdcBook = await readHubPairSnapshot(page, sourceHubProfile, wethUsdcCrossPair!.pairId);
       const bestBidSize = BigInt(wethUsdcBook.bids[0]?.size ?? 0);
+      const orderLots = tokenAmount(WETH, 25n) / getSwapLotScale(WETH);
       expect(bestBidSize, 'the MM best bid must have executable WETH liquidity').toBeGreaterThan(0n);
       expect(bestBidSize, '25 WETH must exceed the best bid and leave a partial remainder').toBeLessThan(
-        crossJurisdictionBookQtyLots(WETH, tokenAmount(WETH, 25n)),
+        orderLots,
       );
       // Fund 26 WETH so the 25 WETH partial order keeps >=25 WETH outbound capacity
       // even after H1 auto-collateralizes and deducts its 1 bps + base collateral fee.
@@ -537,7 +536,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
               makerBidConsumed: book.bids.every(level => level.price !== wethUsdcBook.bids[0]?.price),
               remaining:
                 BigInt(ownAsk?.size ?? 0) > 0n &&
-                BigInt(ownAsk?.size ?? 0) < crossJurisdictionBookQtyLots(WETH, tokenAmount(WETH, 25n)),
+                BigInt(ownAsk?.size ?? 0) < orderLots,
             };
           },
           {

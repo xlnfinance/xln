@@ -44,10 +44,7 @@ import {
 } from '../../j-events-htlc/cross-jurisdiction-helpers';
 import { normalizeSwapOfferForOrderbook } from '../../../../books/swap/swap-execution';
 import type { ApplyEntityTxOptions } from '../../apply';
-import {
-  buildCrossJurisdictionEntityOutput,
-  crossJurisdictionRouteSignerHint,
-} from '../../j-events-htlc/cross-j-outputs';
+import { buildCrossJurisdictionEntityOutput } from '../../j-events-htlc/cross-j-outputs';
 import type { CrossJurisdictionFillProgressData } from '../../../../extensions/cross-j/fill-notice';
 
 const stateForEntityTx = (entityState: EntityState, options?: ApplyEntityTxOptions): EntityState =>
@@ -170,12 +167,12 @@ export const applyCrossJurisdictionBookFillToState = (
   const admission = admissions
     ? getEntityCollectionValueForWrite(admissions, admissionKey)
     : undefined;
+  // The book has nothing left to cancel: it already closed this order, or the order opened too late to enter it.
+  // The source Hub still closes the Pulls.
+  if (data.cancelRemainder && (!admission || admission.status === 'closed')) return false;
   if (!admission) {
     throw haltRuntimeFailure("CROSS_J_BOOK_PROGRESS_ADMISSION_MISSING", `CROSS_J_BOOK_PROGRESS_ADMISSION_MISSING: order=${data.orderId} source=${sourceEntityId}`);
   }
-  // The book owner already closed this order (terminal fill or an earlier
-  // cancel); a repeated cancel request has nothing left to decide.
-  if (admission.status === 'closed' && data.cancelRemainder) return false;
   if (admission.status !== 'admitted' && admission.status !== 'resolving') {
     throw haltRuntimeFailure("CROSS_J_BOOK_PROGRESS_ADMISSION_NOT_ADMITTED", `CROSS_J_BOOK_PROGRESS_ADMISSION_NOT_ADMITTED: order=${data.orderId} status=${admission.status}`);
   }
@@ -244,11 +241,7 @@ const buildCrossJurisdictionBookRemovalAckOutput = (
   reason: string,
 ) => {
   const sourceHubEntityId = normalizeEntityRef(route.source.counterpartyEntityId);
-  const signerId = crossJurisdictionRouteSignerHint(route, sourceHubEntityId);
-  if (!signerId) {
-    throw haltRuntimeFailure("CROSS_J_BOOK_REMOVAL_ACK_SIGNER_MISSING", `CROSS_J_BOOK_REMOVAL_ACK_SIGNER_MISSING:order=${route.orderId}:target=${sourceHubEntityId}`);
-  }
-  return buildCrossJurisdictionEntityOutput(sourceHubEntityId, signerId, [{
+  return buildCrossJurisdictionEntityOutput(sourceHubEntityId, route.sourceHubSignerId, [{
     type: 'crossJurisdictionBookOrderRemoved',
     data: {
       orderId: route.orderId,

@@ -1368,7 +1368,6 @@ pub(crate) fn target_recovery_value(
 pub(crate) fn queue_sibling_dispute_fanout(
     state: &mut EntityStateSlice,
     counterparty_entity_id: &str,
-    observed_at: u64,
     events: &mut Vec<EntityFrameEvent>,
 ) -> Result<Vec<LocalEntityOutput>, EntityKernelError> {
     let kind = EntityTxKind::CrossJurisdictionForceSiblingDispute;
@@ -1456,10 +1455,6 @@ pub(crate) fn queue_sibling_dispute_fanout(
                     (
                         "observedCounterpartyEntityId".into(),
                         string(counterparty.clone()),
-                    ),
-                    (
-                        "observedAt".into(),
-                        number(observed_at, kind, "OBSERVED_AT")?,
                     ),
                 ]),
             )?);
@@ -1584,23 +1579,6 @@ fn route_signer(route: &CanonicalValue, entity_id: &str) -> Option<String> {
                 .filter(|value| !value.is_empty());
         }
     }
-    let book_owner = route_book_owner(route);
-    if book_owner != entity_id {
-        return None;
-    }
-    if nested_text(route, "source", "counterpartyEntityId")
-        .is_some_and(|value| normalized(value) == book_owner)
-    {
-        return text(route, "sourceHubSignerId")
-            .map(normalized)
-            .filter(|value| !value.is_empty());
-    }
-    if nested_text(route, "target", "entityId").is_some_and(|value| normalized(value) == book_owner)
-    {
-        return text(route, "targetHubSignerId")
-            .map(normalized)
-            .filter(|value| !value.is_empty());
-    }
     None
 }
 
@@ -1708,7 +1686,7 @@ fn apply_materialize_clear(
         .to_string();
     let binary = text(data, "binary").ok_or_else(|| invalid(tx.kind, "BINARY_MISSING"))?;
     let proof = field(data, "proof").ok_or_else(|| invalid(tx.kind, "PROOF_MISSING"))?;
-    let mut route = state
+    let route = state
         .cross_jurisdiction_swaps
         .as_ref()
         .and_then(|routes| routes.get(&order_id))
@@ -1817,37 +1795,17 @@ fn apply_materialize_clear(
             ..CrossJurisdictionApplyResult::default()
         });
     }
-    set(&mut route, "sourceCloseProof", expected_proof.clone())?;
-    set(&mut route, "status", string("clearing"))?;
-    set(
-        &mut route,
-        "updatedAt",
-        number(state.timestamp, tx.kind, "TIMESTAMP")?,
-    )?;
-    let target = queue_target_close(
-        &route,
+    queue_paired_close(
+        state,
+        route,
+        source_user,
         binary,
-        &expected_proof,
-        format!("Cross-j {order_id} paired target close {ratio}/65535"),
+        expected_proof,
+        format!(
+            "🌉 Cross-j clear {order_id} queued atomic Hub source+target close ratio={ratio}/65535"
+        ),
         tx.kind,
-    )?;
-    let account_txs = vec![AccountTx::CrossPullClose {
-        data: source_close_data(&route, &source_pull_id, binary, expected_proof, tx.kind)?,
-    }];
-    collection(&mut state.cross_jurisdiction_swaps).insert(order_id.clone(), route)?;
-    Ok(CrossJurisdictionApplyResult {
-        outputs: vec![target, LocalEntityOutput::non_mutating_wake(local)],
-        proposal_work: vec![AccountProposalWork {
-            account_id: source_user,
-            txs: account_txs,
-        }],
-        events: vec![EntityFrameEvent::Status {
-            message: format!(
-                "🌉 Cross-j clear {order_id} queued atomic Hub source+target close ratio={ratio}/65535"
-            ),
-        }],
-        ..CrossJurisdictionApplyResult::default()
-    })
+    )
 }
 
 fn semantic_order_id(tx: &CanonicalEntityTx) -> Option<&str> {
@@ -1862,9 +1820,6 @@ fn semantic_order_id(tx: &CanonicalEntityTx) -> Option<&str> {
         | EntityTxKind::RequestCrossJurisdictionClear
         | EntityTxKind::MaterializeCrossJurisdictionClear => text(data, "orderId"),
         EntityTxKind::CrossJurisdictionForceSiblingDispute => text(data, "routeId"),
-        EntityTxKind::ResolveHtlcLock | EntityTxKind::DisputeStart => {
-            text(data, "crossJurisdictionRouteId")
-        }
         _ => field(data, "route").and_then(|route| text(route, "orderId")),
     }
 }
@@ -1894,11 +1849,8 @@ fn semantic_route<'a>(
         .as_ref()
         .and_then(|routes| routes.get(order_id))
         .filter(|_| !opening);
-    // Only these two may name an unknown order; their handlers refuse it.
-    let answers_unknown = matches!(
-        tx.kind,
-        EntityTxKind::CrossPullClose | EntityTxKind::CrossJurisdictionBookOrderRemoved
-    );
+    // Only this answer may name an unknown order; its handler refuses it.
+    let answers_unknown = tx.kind == EntityTxKind::CrossJurisdictionBookOrderRemoved;
     let carried = supplied.filter(|_| opening || answers_unknown);
     let route = stored.or(carried).ok_or_else(|| {
         rejected(
@@ -1985,7 +1937,6 @@ fn exact_order_id(
 }
 
 fn authorize_semantic_role(
-    _state: &EntityStateSlice,
     source: &str,
     target: &str,
     tx: &CanonicalEntityTx,
@@ -2051,14 +2002,6 @@ fn authorize_semantic_role(
             assert_source(tx.kind, source, [book_owner])?;
             assert_target(tx.kind, target, &source_hub)
         }
-        EntityTxKind::RequestCrossJurisdictionClear => {
-            assert_source(
-                tx.kind,
-                source,
-                [source_hub.clone(), target_hub, book_owner],
-            )?;
-            assert_target(tx.kind, target, &source_hub)
-        }
         EntityTxKind::CrossJurisdictionForceSiblingDispute => {
             // The finalized Account observer notifies its same-role sibling,
             // and must name its own Account counterparty, never another leg.
@@ -2084,27 +2027,6 @@ fn authorize_semantic_role(
                 )));
             }
             Ok(())
-        }
-        EntityTxKind::ResolveHtlcLock => {
-            let counterparty = required_text(data, "counterpartyEntityId", tx)?;
-            if counterparty != target_hub {
-                return Err(runtime_invalid(format!(
-                    "RUNTIME_OUTPUT_CROSS_J_HTLC_COUNTERPARTY_MISMATCH:{}",
-                    semantic_order_id(tx).unwrap_or_default()
-                )));
-            }
-            assert_source(tx.kind, source, [source_user])?;
-            assert_target(tx.kind, target, &target_user)
-        }
-        EntityTxKind::DisputeStart => {
-            let counterparty = required_text(data, "counterpartyEntityId", tx)?;
-            if counterparty != source_hub {
-                return Err(runtime_invalid(format!(
-                    "RUNTIME_OUTPUT_CROSS_J_DISPUTE_COUNTERPARTY_MISMATCH:{counterparty}:{source_hub}"
-                )));
-            }
-            assert_source(tx.kind, source, [target_user])?;
-            assert_target(tx.kind, target, &source_user)
         }
         EntityTxKind::PrepareCrossJurisdictionSwap => {
             assert_source(tx.kind, source, [source_user])?;
@@ -2172,26 +2094,6 @@ pub fn authorize_runtime_output(
                 "RUNTIME_OUTPUT_SOURCE_SIGNER_MISMATCH:{source}:{source_signer}:current-board"
             )));
         }
-        for tx in &output.entity_txs {
-            if tx.kind != EntityTxKind::RequestCrossJurisdictionClear {
-                continue;
-            }
-            let route = semantic_route(state, tx)?;
-            let participants = route_participants(route);
-            if !participants.iter().any(|value| value == &source) {
-                return Err(runtime_invalid(format!(
-                    "RUNTIME_OUTPUT_NON_SIBLING_FORBIDDEN:{}:{source}:{target}",
-                    tx.kind.as_str()
-                )));
-            }
-            let expected = route_signer(route, &source).unwrap_or_default();
-            if expected.is_empty() || expected != source_signer {
-                return Err(runtime_invalid(format!(
-                    "RUNTIME_OUTPUT_SOURCE_SIGNER_MISMATCH:{source}:{source_signer}:{expected}"
-                )));
-            }
-            authorize_semantic_role(state, &source, &target, tx, route)?;
-        }
         return state.consume_self_continuations(&output.entity_txs);
     }
     let authorize_sibling = || -> Result<(), EntityKernelError> {
@@ -2226,7 +2128,7 @@ pub fn authorize_runtime_output(
                     "RUNTIME_OUTPUT_SOURCE_SIGNER_MISMATCH:{source}:{source_signer}:{expected}"
                 )));
             }
-            authorize_semantic_role(state, &source, &target, tx, route)?;
+            authorize_semantic_role(&source, &target, tx, route)?;
         }
         Ok(())
     };
@@ -2482,23 +2384,27 @@ fn apply_book_fill_to_state(
         .ok_or_else(|| invalid(kind, "ORDER_ID_MISSING"))?
         .to_string();
     let admission_key = format!("{source_entity}:{order_id}");
-    let mut admission = state
+    let admission = state
         .cross_jurisdiction_book_admissions
         .as_ref()
         .and_then(|values| values.get(&admission_key))
-        .cloned()
-        .ok_or_else(|| {
-            invalid(
-                kind,
-                format!("CROSS_J_BOOK_PROGRESS_ADMISSION_MISSING:{order_id}:{source_entity}"),
-            )
-        })?;
-    let status = text(&admission, "status").unwrap_or("");
-    // The book owner already closed this order (terminal fill or an earlier
-    // cancel); a repeated cancel request has nothing left to decide.
-    if status == "closed" && canonical_bool(data, "cancelRemainder") {
+        .cloned();
+    // The book has nothing left to cancel: it already closed this order, or the order opened too late to enter it.
+    // The source Hub still closes the Pulls.
+    if canonical_bool(data, "cancelRemainder")
+        && admission
+            .as_ref()
+            .is_none_or(|admission| text(admission, "status") == Some("closed"))
+    {
         return Ok(Vec::new());
     }
+    let mut admission = admission.ok_or_else(|| {
+        invalid(
+            kind,
+            format!("CROSS_J_BOOK_PROGRESS_ADMISSION_MISSING:{order_id}:{source_entity}"),
+        )
+    })?;
+    let status = text(&admission, "status").unwrap_or("");
     if status != "admitted" && status != "resolving" {
         return Err(invalid(
             kind,
@@ -2620,12 +2526,6 @@ pub(crate) fn apply_cross_jurisdiction_cancel_request(
         .ok_or_else(|| invalid(kind, "SOURCE_ENTITY_MISSING"))?;
     let admission_key = format!("{source_entity}:{offer_id}");
     let owner = route_book_owner(&route);
-    if owner.is_empty() {
-        return Err(invalid(
-            kind,
-            format!("CROSS_J_CANCEL_BOOK_OWNER_MISSING:{offer_id}"),
-        ));
-    }
     if owner != local {
         if let Some(mut admission) = state
             .cross_jurisdiction_book_admissions
@@ -2655,15 +2555,14 @@ pub(crate) fn apply_cross_jurisdiction_cancel_request(
     if state.orderbook.is_none() {
         return Ok(CrossJurisdictionApplyResult::default());
     }
-    // A late opening never enters this Hub's book; its scheduled sweep clears the order.
-    let Some(admission) = state
+    // An order that opened too late has no admission, but the user still gets its Pulls closed.
+    let admitted = state
         .cross_jurisdiction_book_admissions
         .as_ref()
         .and_then(|values| values.get(&admission_key))
-    else {
-        return Ok(CrossJurisdictionApplyResult::default());
-    };
-    let admitted = field(admission, "route").cloned().unwrap_or(route);
+        .and_then(|admission| field(admission, "route"))
+        .cloned()
+        .unwrap_or(route);
     commit_cross_jurisdiction_book_fill(
         state,
         build_cross_jurisdiction_cancel_fill(offer_id, admitted)?,
@@ -3562,7 +3461,9 @@ pub(super) fn apply_close_proof_fields(
     set(route, "cumulativeFillRatio", ratio)
 }
 
-fn close_proofs_match(left: &CanonicalValue, right: &CanonicalValue) -> bool {
+/// One close has one proof: both Accounts, both Hubs and every repeat must name exactly the same one.
+/// TS `sameCrossJurisdictionCloseProof`.
+pub(super) fn close_proofs_match(left: &CanonicalValue, right: &CanonicalValue) -> bool {
     for name in [
         "orderId",
         "sourcePullId",
@@ -3633,6 +3534,9 @@ fn build_close_proof(
     ]))
 }
 
+/// The Target half of a paired close. The Source Hub sends it beside its own `cross_pull_close`, so this Hub only
+/// repeats the same proof on the Target Account. Everything in the proof follows from the route and the ratio that the
+/// disclosed witness opens. The sibling Hub wrote it, so wrong data is our own broken invariant.
 fn apply_cross_pull_close(
     state: &mut EntityStateSlice,
     tx: &CanonicalEntityTx,
@@ -3640,19 +3544,12 @@ fn apply_cross_pull_close(
     let data = tx
         .frame_data()
         .ok_or_else(|| invalid(tx.kind, "DATA_MISSING"))?;
-    let counterparty = text(data, "counterpartyEntityId")
-        .map(normalized)
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| invalid(tx.kind, "COUNTERPARTY_ENTITY_ID_MISSING"))?;
-    let pull_id = text(data, "pullId")
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| invalid(tx.kind, "PULL_ID_MISSING"))?;
+    let counterparty = required_text(data, "counterpartyEntityId", tx)?;
+    let pull_id = text(data, "pullId").ok_or_else(|| invalid(tx.kind, "PULL_ID_MISSING"))?;
     let binary = text(data, "binary").ok_or_else(|| invalid(tx.kind, "BINARY_MISSING"))?;
     let proof = field(data, "proof").ok_or_else(|| invalid(tx.kind, "PROOF_MISSING"))?;
-    let order_id = text(proof, "orderId")
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| invalid(tx.kind, "PROOF_ORDER_ID_MISSING"))?
-        .to_string();
+    let order_id = text(proof, "orderId").unwrap_or_default().to_string();
+    // A repeat may come after this Entity has forgotten the order.
     let mut route = state
         .cross_jurisdiction_swaps
         .as_ref()
@@ -3660,21 +3557,15 @@ fn apply_cross_pull_close(
         .cloned()
         .ok_or_else(|| rejected(tx.kind, format!("ROUTE_MISSING:{order_id}")))?;
     let local = normalized(&state.entity_id);
-    let source_pull =
-        field(&route, "sourcePull").ok_or_else(|| invalid(tx.kind, "SOURCE_PULL_MISSING"))?;
     let target_pull =
         field(&route, "targetPull").ok_or_else(|| invalid(tx.kind, "TARGET_PULL_MISSING"))?;
-    let closes_source = nested_text(&route, "source", "counterpartyEntityId")
-        .is_some_and(|value| normalized(value) == local)
-        && nested_text(&route, "source", "entityId")
-            .is_some_and(|value| normalized(value) == counterparty)
-        && text(source_pull, "pullId") == Some(pull_id);
-    let closes_target = nested_text(&route, "target", "entityId")
-        .is_some_and(|value| normalized(value) == local)
-        && nested_text(&route, "target", "counterpartyEntityId")
-            .is_some_and(|value| normalized(value) == counterparty)
-        && text(target_pull, "pullId") == Some(pull_id);
-    if closes_source == closes_target {
+    let is_target_party = |side: &str, entity: &str| {
+        nested_text(&route, "target", side).is_some_and(|value| normalized(value) == entity)
+    };
+    if !is_target_party("entityId", &local)
+        || !is_target_party("counterpartyEntityId", &counterparty)
+        || text(target_pull, "pullId") != Some(pull_id)
+    {
         return Err(invalid(
             tx.kind,
             format!("PULL_ROLE_INVALID:{order_id}:{pull_id}"),
@@ -3683,119 +3574,58 @@ fn apply_cross_pull_close(
     if !state.known_accounts.contains(&counterparty) {
         return Err(invalid(tx.kind, format!("ACCOUNT_MISSING:{counterparty}")));
     }
-    let blocked = |message: String| CrossJurisdictionApplyResult {
-        events: vec![EntityFrameEvent::Status { message }],
-        ..Default::default()
-    };
-    let leg = if closes_source { "source" } else { "target" };
-    let short_pull: String = pull_id.chars().take(8).collect();
-    let status = text(&route, "status").unwrap_or("");
     if terminal_route(&route) {
-        return Ok(blocked(format!(
-            "❌ Cross-j {leg} pull close {short_pull} blocked: route {status}"
-        )));
+        let short_pull: String = pull_id.chars().take(8).collect();
+        let status = text(&route, "status").unwrap_or("");
+        return Ok(CrossJurisdictionApplyResult {
+            events: vec![EntityFrameEvent::Status {
+                message: format!(
+                    "❌ Cross-j target pull close {short_pull} blocked: route {status}"
+                ),
+            }],
+            ..Default::default()
+        });
     }
-    if closes_source && !matches!(status, "clearing" | "clear_requested") {
-        return Ok(blocked(format!(
-            "❌ Cross-j source pull close {short_pull} blocked: route {status}"
-        )));
-    }
-    if text(proof, "routeHash").map(normalized) != text(&route, "routeHash").map(normalized)
-        || text(proof, "orderId") != Some(order_id.as_str())
-        || text(proof, "sourcePullId") != text(source_pull, "pullId")
-        || text(proof, "targetPullId") != text(target_pull, "pullId")
-        || text(proof, "binaryHash").map(normalized)
-            != Some(normalized(&close_binary_hash(binary, tx.kind)?))
-    {
-        return Err(invalid(tx.kind, format!("CLOSE_PROOF_BINDING:{order_id}")));
-    }
-    if let Some(command_route) = field(data, "route")
-        && (text(command_route, "orderId") != Some(order_id.as_str())
-            || text(command_route, "routeHash").map(normalized)
-                != text(proof, "routeHash").map(normalized)
-            || field(command_route, "sourcePull").and_then(|pull| text(pull, "pullId"))
-                != text(proof, "sourcePullId")
-            || field(command_route, "targetPull").and_then(|pull| text(pull, "pullId"))
-                != text(proof, "targetPullId"))
-    {
-        return Err(invalid(
-            tx.kind,
-            format!("COMMAND_ROUTE_MISMATCH:{order_id}"),
-        ));
-    }
-    let commitment = if closes_source {
-        source_pull
-    } else {
-        target_pull
-    };
-    let verified = xln_rscore_engine::verify_hash_ladder_binary(
-        text(commitment, "fullHash").unwrap_or(""),
-        text(commitment, "partialRoot").unwrap_or(""),
+    let ratio = xln_rscore_engine::verify_hash_ladder_binary(
+        text(target_pull, "fullHash").unwrap_or(""),
+        text(target_pull, "partialRoot").unwrap_or(""),
         binary,
     )
     .map_err(|detail| invalid(tx.kind, detail))?;
-    if unsigned(proof, "fillRatio") != Some(verified) {
-        return Err(invalid(tx.kind, format!("PROOF_RATIO:{order_id}")));
-    }
-    if closes_target {
-        let source_proof = field(&route, "sourceCloseProof")
-            .or_else(|| field(data, "route").and_then(|value| field(value, "sourceCloseProof")))
-            .ok_or_else(|| invalid(tx.kind, format!("SOURCE_CLOSE_PROOF_MISSING:{order_id}")))?;
-        if !close_proofs_match(source_proof, proof) {
-            return Err(invalid(
-                tx.kind,
-                format!("SOURCE_CLOSE_PROOF_MISMATCH:{order_id}"),
-            ));
-        }
-    }
-    let (route_ratio, _, _) = committed_fill(&route, tx.kind)?;
-    if verified < route_ratio {
+    // The Source Hub sees fills first, so the close may run ahead of this copy, never behind it.
+    let (known, _, _) = committed_fill(&route, tx.kind)?;
+    if ratio < known {
         return Err(invalid(
             tx.kind,
-            format!("PROOF_RATIO_ROLLBACK:{order_id}:{verified}:{route_ratio}"),
+            format!("PROOF_RATIO_ROLLBACK:{order_id}:{ratio}:{known}"),
         ));
     }
-    if closes_source || route_ratio > 0 {
-        // Off-chain progress never gates the close: the hub's real fill may
-        // run ahead of this mirror, so the expectation is built at the
-        // proof's ratio (TS `proofRouteError`).
-        let mut projected = route.clone();
-        apply_close_proof_fields(&mut projected, proof, tx.kind)?;
-        let expected = build_close_proof(&projected, binary, tx.kind)?;
-        if !close_proofs_match(&expected, proof) {
-            return Err(invalid(
-                tx.kind,
-                format!("CLOSE_PROOF_ECONOMICS:{order_id}"),
-            ));
-        }
+    set(
+        &mut route,
+        "cumulativeFillRatio",
+        number(ratio, tx.kind, "FILL_RATIO")?,
+    )?;
+    if !close_proofs_match(&build_close_proof(&route, binary, tx.kind)?, proof) {
+        return Err(invalid(tx.kind, format!("CLOSE_PROOF_MISMATCH:{order_id}")));
     }
-    set(&mut route, "sourceCloseProof", proof.clone())?;
-    if closes_target {
-        apply_close_proof_fields(&mut route, proof, tx.kind)?;
-        set(&mut route, "status", string("clearing"))?;
-        set(
-            &mut route,
-            "updatedAt",
-            number(state.timestamp, tx.kind, "TIMESTAMP")?,
-        )?;
-    }
-    let account_close_data = if closes_source {
-        source_close_data(&route, pull_id, binary, proof.clone(), tx.kind)?
-    } else {
-        CanonicalValue::Object(vec![
-            ("pullId".into(), string(pull_id)),
-            ("binary".into(), string(binary)),
-            ("proof".into(), proof.clone()),
-        ])
-    };
+    set(&mut route, "closeProof", proof.clone())?;
+    set(&mut route, "status", string("clearing"))?;
+    set(
+        &mut route,
+        "updatedAt",
+        number(state.timestamp, tx.kind, "TIMESTAMP")?,
+    )?;
+    let close = CanonicalValue::Object(vec![
+        ("pullId".into(), string(pull_id)),
+        ("binary".into(), string(binary)),
+        ("proof".into(), proof.clone()),
+    ]);
     collection(&mut state.cross_jurisdiction_swaps).insert(order_id, route)?;
     Ok(CrossJurisdictionApplyResult {
         outputs: vec![LocalEntityOutput::non_mutating_wake(local)],
         proposal_work: vec![AccountProposalWork {
             account_id: counterparty,
-            txs: vec![AccountTx::CrossPullClose {
-                data: account_close_data,
-            }],
+            txs: vec![AccountTx::CrossPullClose { data: close }],
         }],
         ..CrossJurisdictionApplyResult::default()
     })
@@ -4308,24 +4138,31 @@ pub(crate) fn queue_source_hub_claim_registrations(
     Ok(claims)
 }
 
-fn queue_target_close(
-    route: &CanonicalValue,
+/// Close both legs with one proof: the Source leg on our own Account, the Target leg through the Target Hub.
+/// Both proposals leave in one Runtime frame, and the user commits the two closes together or neither.
+fn queue_paired_close(
+    state: &mut EntityStateSlice,
+    mut route: CanonicalValue,
+    source_user: String,
     binary: &str,
-    proof: &CanonicalValue,
-    description: String,
+    proof: CanonicalValue,
+    message: String,
     kind: EntityTxKind,
-) -> Result<LocalEntityOutput, EntityKernelError> {
-    let target_hub = nested_text(route, "target", "entityId")
+) -> Result<CrossJurisdictionApplyResult, EntityKernelError> {
+    let pull_id = |leg: &str| {
+        field(&route, leg)
+            .and_then(|pull| text(pull, "pullId"))
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| invalid(kind, format!("{leg}:PULL_ID_MISSING")))
+    };
+    let (source_pull_id, target_pull_id) = (pull_id("sourcePull")?, pull_id("targetPull")?);
+    let target_hub = nested_text(&route, "target", "entityId")
         .ok_or_else(|| invalid(kind, "TARGET_HUB_MISSING"))?;
-    let target_user = nested_text(route, "target", "counterpartyEntityId")
+    let target_user = nested_text(&route, "target", "counterpartyEntityId")
         .ok_or_else(|| invalid(kind, "TARGET_USER_MISSING"))?;
-    let target_pull =
-        field(route, "targetPull").ok_or_else(|| invalid(kind, "TARGET_PULL_MISSING"))?;
-    let target_pull_id = text(target_pull, "pullId")
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| invalid(kind, "TARGET_PULL_ID_MISSING"))?;
-    routed_for_route(
-        route,
+    let target = routed_for_route(
+        &route,
         target_hub,
         vec![projected(
             EntityTxKind::CrossPullClose,
@@ -4334,12 +4171,34 @@ fn queue_target_close(
                 ("pullId".into(), string(target_pull_id)),
                 ("binary".into(), string(binary)),
                 ("proof".into(), proof.clone()),
-                ("route".into(), route.clone()),
-                ("description".into(), string(description)),
             ]),
         )?],
         kind,
-    )
+    )?;
+    let close = AccountTx::CrossPullClose {
+        data: source_close_data(&route, &source_pull_id, binary, proof.clone(), kind)?,
+    };
+    set(&mut route, "closeProof", proof)?;
+    set(&mut route, "status", string("clearing"))?;
+    set(
+        &mut route,
+        "updatedAt",
+        number(state.timestamp, kind, "TIMESTAMP")?,
+    )?;
+    let order_id = route_order_id(kind, &route)?.to_string();
+    collection(&mut state.cross_jurisdiction_swaps).insert(order_id, route)?;
+    Ok(CrossJurisdictionApplyResult {
+        outputs: vec![
+            target,
+            LocalEntityOutput::non_mutating_wake(normalized(&state.entity_id)),
+        ],
+        proposal_work: vec![AccountProposalWork {
+            account_id: source_user,
+            txs: vec![close],
+        }],
+        events: vec![EntityFrameEvent::Status { message }],
+        ..CrossJurisdictionApplyResult::default()
+    })
 }
 
 fn apply_clear_request(
@@ -4369,7 +4228,7 @@ fn apply_clear_request(
         ..CrossJurisdictionApplyResult::default()
     };
     if terminal_route(&route) {
-        // A replayed cancel or a late sweep after the close: nothing left to decide.
+        // A repeated cancel after the close: nothing left to decide.
         return Ok(status_only(format!(
             "🌉 Cross-j clear {order_id} ignored: route {}",
             text(&route, "status").unwrap_or("")
@@ -4507,40 +4366,15 @@ fn apply_clear_request(
                 )));
             }
             let proof = build_close_proof(&route, "0x", tx.kind)?;
-            set(&mut route, "sourceCloseProof", proof.clone())?;
-            set(&mut route, "status", string("clearing"))?;
-            set(
-                &mut route,
-                "updatedAt",
-                number(state.timestamp, tx.kind, "TIMESTAMP")?,
-            )?;
-            let target = queue_target_close(
-                &route,
+            return queue_paired_close(
+                state,
+                route,
+                source_user,
                 "0x",
-                &proof,
-                format!("Cross-j {order_id} paired pure-cancel target close"),
+                proof,
+                format!("🌉 Cross-j clear {order_id} queued atomic Hub pure-cancel close"),
                 tx.kind,
-            )?;
-            collection(&mut state.cross_jurisdiction_swaps).insert(order_id.clone(), route)?;
-            return Ok(CrossJurisdictionApplyResult {
-                outputs: vec![target, LocalEntityOutput::non_mutating_wake(local)],
-                proposal_work: vec![AccountProposalWork {
-                    account_id: source_user,
-                    txs: vec![AccountTx::CrossPullClose {
-                        data: CanonicalValue::Object(vec![
-                            ("pullId".into(), string(source_pull_id)),
-                            ("binary".into(), string("0x")),
-                            ("proof".into(), proof),
-                        ]),
-                    }],
-                }],
-                events: vec![EntityFrameEvent::Status {
-                    message: format!(
-                        "🌉 Cross-j clear {order_id} queued atomic Hub pure-cancel close"
-                    ),
-                }],
-                ..CrossJurisdictionApplyResult::default()
-            });
+            );
         }
         // Only a filled order needs a timely reveal. A pure cancel pays nobody.
         if view.as_ref().is_none_or(|v| v.active) && source_claim_due(&route, state.timestamp) {
@@ -4555,12 +4389,11 @@ fn apply_clear_request(
         };
         let can_register_on_chain_reveal = view.dispute.as_ref().is_some_and(|dispute| {
             dispute.status == "disputed" && dispute.active_dispute.is_some()
-        }) && ratio > 0
-            && field(&route, "sourcePull").is_some_and(|pull| {
-                unsigned(pull, "deadline")
-                    .is_some_and(|deadline| state.timestamp / 1_000 <= deadline)
-            })
-            && !is_source_reveal_underway(state, &route, tx.kind)?;
+        }) && field(&route, "sourcePull").is_some_and(|pull| {
+            unsigned(pull, "deadline").is_some_and(|deadline| state.timestamp / 1_000 <= deadline)
+        }) && !is_source_reveal_underway(
+            state, &route, tx.kind,
+        )?;
         if !view.active && !can_register_on_chain_reveal {
             // Never disclose the hash-ladder binary through cross_pull_close while
             // the source Account is frozen/disputed; the on-chain dispute owns it.
@@ -5717,21 +5550,18 @@ mod tests {
     }
 
     #[test]
-    fn source_cross_pull_close_uses_proof_order_for_point_lookup_and_queues_one_account_tx() {
-        let mut stored = canonical_route(
-            &route("clear_requested", true),
-            EntityTxKind::CrossPullClose,
-        )
-        .expect("canonical route");
+    fn target_cross_pull_close_repeats_the_paired_proof_on_the_target_account() {
+        let mut stored = canonical_route(&route("resting", true), EntityTxKind::CrossPullClose)
+            .expect("canonical route");
         let proof =
             build_close_proof(&stored, "0x", EntityTxKind::CrossPullClose).expect("close proof");
         let mut state = EntityStateSlice::empty(
-            "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+            "0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3",
             2_000,
         );
         state
             .known_accounts
-            .insert("0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2".into());
+            .insert("0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4".into());
         state.cross_jurisdiction_swaps = Some(
             EntityCanonicalCollection::from_entries([("order-1".into(), stored.clone())])
                 .expect("routes"),
@@ -5741,12 +5571,11 @@ mod tests {
             obj(vec![
                 (
                     "counterpartyEntityId",
-                    string("0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2"),
+                    string("0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4"),
                 ),
-                ("pullId", string("source-pull")),
+                ("pullId", string("target-pull")),
                 ("binary", string("0x")),
                 ("proof", proof.clone()),
-                ("route", stored.clone()),
             ]),
         )
         .expect("close tx");
@@ -5754,18 +5583,18 @@ mod tests {
             &mut state,
             &std::collections::BTreeMap::new(),
             &[close],
-            Some("source-hub-signer"),
+            Some("target-hub-signer"),
             &authority(
-                "source-hub-signer",
-                1,
-                "0x1111111111111111111111111111111111111111",
+                "target-hub-signer",
+                2,
+                "0x2222222222222222222222222222222222222222",
             ),
         )
-        .expect("source close");
+        .expect("target close");
         assert!(matches!(
             result.proposal_work.as_slice(),
             [AccountProposalWork { account_id, txs }]
-                if account_id == "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2"
+                if account_id == "0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4"
                     && matches!(txs.as_slice(), [AccountTx::CrossPullClose { .. }])
         ));
         stored = state
@@ -5774,7 +5603,8 @@ mod tests {
             .and_then(|routes| routes.get("order-1"))
             .cloned()
             .expect("updated route");
-        assert_eq!(field(&stored, "sourceCloseProof"), Some(&proof));
+        assert_eq!(field(&stored, "closeProof"), Some(&proof));
+        assert_eq!(text(&stored, "status"), Some("clearing"));
     }
 
     #[test]

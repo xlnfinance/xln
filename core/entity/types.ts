@@ -42,17 +42,6 @@ export interface EntityLeaderState {
   changedAtHeight: number;
 }
 
-interface CrossJurisdictionSecretRelay {
-  routeId: string;
-  fillRatio: number;
-  sourceAmount: bigint;
-  targetAmount: bigint;
-  targetEntityId: string;
-  targetSignerId?: string;
-  targetCounterpartyEntityId: string;
-  targetLockId: string;
-}
-
 export interface PaybookEntry {
   hashlock: string;
   /** Private invoice note, retained only by the payment owner/final recipient. */
@@ -77,7 +66,6 @@ export interface PaybookEntry {
   /** The preimage is public on chain, so no further transaction needs to reveal it. */
   revealedOnChain?: true;
   pendingFee?: bigint;
-  crossJurisdictionRelay?: CrossJurisdictionSecretRelay;
   createdTimestamp: number;
 }
 

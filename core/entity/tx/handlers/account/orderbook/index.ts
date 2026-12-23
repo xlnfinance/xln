@@ -71,7 +71,7 @@ const processSameAccountOrderbookOffers = (
  *
  * Hard invariants:
  * - same-chain rows require an offer already stored in account.swapOffers
- * - cross-chain rows require account.swapOffers or an admitted cross book route
+ * - cross-chain rows require an admitted cross book route
  * - same-chain fills settle with account-level swap_resolve
  * - cross-chain fills are Hub-internal progress (never an Account tx); the
  *   hash-ledger pull close settles both legs at the final ratio
@@ -102,12 +102,10 @@ export function processOrderbookSwaps(
     ? Math.max(0, Math.min(10_000, Math.floor(Number(swapTakerFeeBpsRaw))))
     : 0;
   // Pair books stay hot within this pass so same-tick offers see each other's exact fills.
-  // The book is a deterministic projection of account swapOffers, not a second owner of order lifecycle.
+  // The book is a deterministic projection of Account offers and admitted cross routes, not a second owner of order lifecycle.
   const bookCache = new Map<string, BookState>();
-  const queuedSwapResolutions = new Set<string>();
   // Cross-j orders settle through fill notices and pull clearing. The book
-  // row is never refreshed from route/admission data: the account swapOffer
-  // or admitted route must validate the existing row exactly.
+  // row is never refreshed from route data: the admitted route must match it exactly.
   const rejectInvalidCrossOffer = (accountId: string, offerId: string, reason: string): never => {
     throw haltRuntimeFailure(
       'ORDERBOOK_LIVE_PROJECTION_REJECT',
@@ -115,15 +113,12 @@ export function processOrderbookSwaps(
     );
   };
   processCrossJurisdictionOrderbookOffers({
-    ...(options.candidateEffects ? { candidateEffects: options.candidateEffects } : {}),
     hubState,
     ext,
     crossJurisdictionSwapOffers,
     bookCache,
     bookUpdates,
-    accountTxs,
     crossJurisdictionFills,
-    queuedSwapResolutions,
     rejectInvalidCrossOffer,
   });
   processSameAccountOrderbookOffers(
@@ -146,7 +141,7 @@ export function processOrderbookSwaps(
       bookCache,
       bookUpdates,
       accountTxs,
-      queuedSwapResolutions,
+      queuedSwapResolutions: new Set(),
       stagedAccountTxs: options.stagedAccountTxs ?? (() => []),
     },
     options.resumeSamePairIds ?? [],

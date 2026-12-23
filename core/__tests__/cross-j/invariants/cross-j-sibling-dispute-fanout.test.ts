@@ -120,12 +120,7 @@ describe('cross-j sibling dispute fanout', () => {
     state.crossJurisdictionSwaps = new Map([[route.orderId, route]]);
     const outputs: EntityInput[] = [];
 
-    expect(queueCrossJurisdictionSiblingDisputeFanout(
-      state,
-      outputs,
-      parties.sourceUser,
-      9,
-    )).toBe(0);
+    expect(queueCrossJurisdictionSiblingDisputeFanout(state, outputs, parties.sourceUser)).toBe(0);
     expect(route.status).toBe('cancelled');
     expect(outputs).toEqual([]);
   });
@@ -159,12 +154,7 @@ describe('cross-j sibling dispute fanout', () => {
     expect(Object.isFrozen(routes.get(route.orderId))).toBe(true);
     const outputs: EntityInput[] = [];
 
-    expect(queueCrossJurisdictionSiblingDisputeFanout(
-      state,
-      outputs,
-      parties.sourceUser,
-      9,
-    )).toBe(0);
+    expect(queueCrossJurisdictionSiblingDisputeFanout(state, outputs, parties.sourceUser)).toBe(0);
     expect(routes.get(route.orderId)).toMatchObject({ status: 'cancelled', updatedAt: 1_000 });
     expect(committed.get(route.orderId)?.status).toBe('intent');
     expect(outputs).toEqual([]);
@@ -186,12 +176,7 @@ describe('cross-j sibling dispute fanout', () => {
     const route = baseRoute('fanout-target', parties);
     state.crossJurisdictionSwaps = new Map([[route.orderId, route]]);
     const outputs: EntityInput[] = [];
-    const count = queueCrossJurisdictionSiblingDisputeFanout(
-      state,
-      outputs,
-      parties.targetHub,
-      9,
-    );
+    const count = queueCrossJurisdictionSiblingDisputeFanout(state, outputs, parties.targetHub);
     expect(count).toBe(1);
     expect(outputs).toHaveLength(1);
     expect(outputs[0]?.entityId).toBe(parties.sourceUser.toLowerCase());
@@ -200,7 +185,6 @@ describe('cross-j sibling dispute fanout', () => {
       data: {
         routeId: route.orderId,
         observedCounterpartyEntityId: parties.targetHub.toLowerCase(),
-        observedAt: 9,
       },
     });
   });
@@ -223,7 +207,7 @@ describe('cross-j sibling dispute fanout', () => {
     state.crossJurisdictionSwaps = new Map([[route.orderId, route]]);
     const outputs: EntityInput[] = [];
     expect(() =>
-      queueCrossJurisdictionSiblingDisputeFanout(state, outputs, parties.sourceHub, 9),
+      queueCrossJurisdictionSiblingDisputeFanout(state, outputs, parties.sourceHub),
     ).toThrow(/CROSS_J_SIBLING_DISPUTE_SIGNER_MISSING/);
   });
 
@@ -243,7 +227,6 @@ describe('cross-j sibling dispute fanout', () => {
         data: {
           routeId: 'missing-route',
           observedCounterpartyEntityId: entity('63'),
-          observedAt: 1,
         },
       }),
     ).rejects.toThrow(/CROSS_J_SIBLING_DISPUTE_ROUTE_MISSING/);
@@ -279,7 +262,6 @@ describe('cross-j sibling dispute fanout', () => {
         data: {
           routeId: route.orderId,
           observedCounterpartyEntityId: sourceHub,
-          observedAt: 1,
         },
       }),
     ).rejects.toThrow(/CROSS_J_SIBLING_DISPUTE_OBSERVED_LEG_INVALID/);
@@ -321,7 +303,6 @@ describe('cross-j sibling dispute fanout', () => {
         data: {
           routeId: route.orderId,
           observedCounterpartyEntityId: targetHub,
-          observedAt: 1,
         },
       },
     );
@@ -364,7 +345,6 @@ describe('cross-j sibling dispute fanout', () => {
           // The source-side Hub observed on the other leg authenticates why
           // this target-side Hub must start its own bilateral clock now.
           observedCounterpartyEntityId: sourceHub,
-          observedAt: 1,
         },
       },
     );

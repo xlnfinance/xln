@@ -11,11 +11,10 @@ export const ENTITY_TX_CROSS_J_SCHEMAS = {
   },
   requestCrossJurisdictionClear: {
     required: { orderId: 'string' },
-    optional: { cancelRemainder: 'boolean', route: 'record' },
+    optional: { cancelRemainder: 'boolean' },
   },
   crossJurisdictionForceSiblingDispute: {
     required: { routeId: 'string', observedCounterpartyEntityId: 'string' },
-    optional: { observedAt: 'integer' },
   },
   orderbookSweepCrossJurisdiction: { required: { orderId: 'string' } },
   admitCrossJurisdictionBookOrder: {

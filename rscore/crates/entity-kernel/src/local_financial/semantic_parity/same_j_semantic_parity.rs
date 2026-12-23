@@ -145,7 +145,6 @@ fn transaction(name: &str) -> LocalEntityFinancialTx {
                 counterparty_entity_id: PEER.into(),
                 lock_id: hashlock(),
                 secret: format!("0x{}", "55".repeat(32)),
-                cross_jurisdiction_route_id: None,
                 description: None,
             },
         ),

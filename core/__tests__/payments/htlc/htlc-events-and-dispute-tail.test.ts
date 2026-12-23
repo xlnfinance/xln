@@ -962,11 +962,9 @@ describe('htlc event contract and dispute tail', () => {
     const program = createBookIntentProgram();
     const nextState = createEntityFrameCandidateState(replica.state);
     const accountTxs: Array<{ accountId: string; tx: unknown }> = [];
-    const outputs: unknown[] = [];
     const applied = applyKnownHtlcSecret(
       nextState,
       accountTxs as never,
-      outputs as never,
       hashlock,
       secret,
       42,

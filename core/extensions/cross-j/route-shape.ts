@@ -13,7 +13,7 @@ import {
 const REQUIRED = ['orderId', 'source', 'target', 'status', 'createdAt', 'updatedAt'] as const;
 const OPTIONAL = [
   'routeHash', 'sourceSignerId', 'sourceHubSignerId', 'targetHubSignerId', 'targetSignerId', 'sourcePull', 'targetPull',
-  'sourceCloseProof', 'targetCloseProof', 'fillSeq', 'cumulativeFillRatio',
+  'closeProof', 'fillSeq', 'cumulativeFillRatio',
   'executionSourceAmount', 'executionTargetAmount',
   'sourceRegistryFillRatio', 'targetRegistryFillRatio', 'sourceReveal',
 ] as const;
@@ -26,11 +26,11 @@ const integerFields = [
 ] as const;
 const bigintFields = ['executionSourceAmount', 'executionTargetAmount'] as const;
 
-// An intent states opening terms only. The route hash does not cover these
-// fields, and a stored claim of progress stopped the hub at its expiry sweep.
+// An intent states opening terms only. The route hash does not cover these fields,
+// so a sender could otherwise claim progress that nobody made.
 const CROSS_J_ROUTE_PROGRESS_FIELDS = [
   'fillSeq', 'cumulativeFillRatio', 'executionSourceAmount', 'executionTargetAmount',
-  'sourceCloseProof', 'targetCloseProof',
+  'closeProof',
   'sourceRegistryFillRatio', 'targetRegistryFillRatio', 'sourceReveal',
 ] as const;
 
@@ -126,8 +126,7 @@ export function assertCrossJurisdictionSwapRoute(
   validateLeg(route['target'], `${code}_TARGET`);
   if (route['sourcePull'] !== undefined) validatePull(route['sourcePull'], `${code}_SOURCE_PULL`);
   if (route['targetPull'] !== undefined) validatePull(route['targetPull'], `${code}_TARGET_PULL`);
-  if (route['sourceCloseProof'] !== undefined) validateCloseProof(route['sourceCloseProof'], `${code}_SOURCE_CLOSE`);
-  if (route['targetCloseProof'] !== undefined) validateCloseProof(route['targetCloseProof'], `${code}_TARGET_CLOSE`);
+  if (route['closeProof'] !== undefined) validateCloseProof(route['closeProof'], `${code}_CLOSE`);
   if (route['sourceReveal'] !== undefined) validateRevealWitness(route['sourceReveal'], `${code}_SOURCE_REVEAL`);
   requireLiteral(route['status'], [
     'intent', 'target_prepared', 'resting', 'partially_filled', 'clear_requested',

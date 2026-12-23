@@ -18,7 +18,7 @@ import {
   buildPreparedCrossJurisdictionRoute,
 } from '../../../../extensions/cross-j';
 import {
-  findCrossJurisdictionBookAdmissionKeyByRoute,
+  crossJurisdictionBookAdmissionKey,
   markCrossJurisdictionBookAdmissionClosed,
   openCrossJurisdictionBookAdmission,
 } from '../../../../extensions/cross-j/orderbook';
@@ -135,7 +135,8 @@ describe('the life of a cross-chain order in Entity state', () => {
     storeCrossJurisdictionRoute(target, route);
     storeCrossJurisdictionRoute(source, route);
     openCrossJurisdictionBookAdmission(source, route, CREATED_AT);
-    expect(findCrossJurisdictionBookAdmissionKeyByRoute(source, 'done', route.routeHash!)).not.toBeNull();
+    const admissionKey = crossJurisdictionBookAdmissionKey(route);
+    expect(source.crossJurisdictionBookAdmissions?.get(admissionKey)?.routeHash).toBe(route.routeHash!);
     markCrossJurisdictionBookAdmissionClosed(source, route.source.entityId, 'done', CREATED_AT);
 
     const end = crossJRouteEnd(route);
@@ -151,7 +152,7 @@ describe('the life of a cross-chain order in Entity state', () => {
       expect(readEntityFrameEventMessages(state)).toContain('🌉 Cross-j order done forgotten');
     }
     expect(source.crossJurisdictionBookAdmissions?.size).toBe(0);
-    expect(findCrossJurisdictionBookAdmissionKeyByRoute(source, 'done', route.routeHash!)).toBeNull();
+    expect(source.crossJurisdictionBookAdmissions?.has(admissionKey)).toBe(false);
     target.timestamp = CREATED_AT;
     expect(computeCanonicalEntityConsensusStateHash(target)).toBe(before);
   });

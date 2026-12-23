@@ -168,7 +168,7 @@ describe('audit dispute and HTLC regressions', () => {
     state.jBatchState = initJBatch();
     const unmined = structuredClone(state.paybook.entries.get(hashlock)!);
     const program = createBookIntentProgram();
-    applyKnownHtlcSecret(state, [], [], hashlock, preimage, 5, program.openSlot());
+    applyKnownHtlcSecret(state, [], hashlock, preimage, 5, program.openSlot());
     applyBookIntentProgram(state, program);
     expect(earliestDerivedDeadline(state)).toBeNull();
     // The chain counts no reveal after the deadline.

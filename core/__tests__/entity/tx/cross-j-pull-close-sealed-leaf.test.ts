@@ -68,7 +68,6 @@ describe('crossPullClose sealed Patricia leaf', () => {
     const privateSeed = deriveCrossJurisdictionPrivateSeed(env.runtimeSeed!, route);
     const reveal = buildCrossJurisdictionPullReveal(route, fillRatio, privateSeed);
     const proof = buildCrossJurisdictionCloseProof(route, reveal.binary);
-    route.sourceCloseProof = proof;
     targetState.crossJurisdictionSwaps?.set(route.orderId, cloneCrossJurisdictionRoute(route));
 
     const candidate = createEntityFrameCandidateState(targetState);
@@ -83,8 +82,6 @@ describe('crossPullClose sealed Patricia leaf', () => {
         pullId: route.targetPull!.pullId,
         binary: reveal.binary,
         proof,
-        route: cloneCrossJurisdictionRoute(route),
-        description: 'sealed-leaf target close',
       },
     });
 
@@ -92,7 +89,7 @@ describe('crossPullClose sealed Patricia leaf', () => {
     expect(result.accountTxs?.map(op => op.tx.type)).toEqual(['cross_pull_close']);
     const written = result.newState.crossJurisdictionSwaps?.get(route.orderId);
     expect(written?.status).toBe('clearing');
-    expect(written?.sourceCloseProof?.fillRatio).toBe(fillRatio);
+    expect(written?.closeProof?.fillRatio).toBe(fillRatio);
     expect(Object.isFrozen(written)).toBe(false);
   });
 

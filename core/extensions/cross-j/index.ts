@@ -5,7 +5,6 @@ import { haltRuntimeFailure } from '../../protocol/errors/failure-taxonomy';
 import { ethers } from 'ethers';
 import { isLeftEntity } from '../../entity/id';
 import type { CrossJurisdictionBookAdmission, CrossJurisdictionCloseProof, CrossJurisdictionPullBinding, CrossJurisdictionPullLeg, CrossJurisdictionRevealWitness, CrossJurisdictionSwapLeg, CrossJurisdictionSwapRoute, CrossJurisdictionSwapStatus } from '../../types/cross-jurisdiction';
-import type { RuntimeReplica } from '../../runtime/types';
 import {
   buildHashLadderProof,
   revealHashLadder,
@@ -273,6 +272,22 @@ export function cloneCrossJurisdictionCloseProof(
   };
 }
 
+/** One close has one proof: both Accounts, both Hubs and every repeat must name exactly the same one. */
+export function sameCrossJurisdictionCloseProof(
+  left: CrossJurisdictionCloseProof,
+  right: CrossJurisdictionCloseProof,
+): boolean {
+  return left.orderId === right.orderId
+    && left.routeHash.toLowerCase() === right.routeHash.toLowerCase()
+    && left.sourcePullId === right.sourcePullId
+    && left.targetPullId === right.targetPullId
+    && left.fillRatio === right.fillRatio
+    && left.cumulativeSourceAmount === right.cumulativeSourceAmount
+    && left.cumulativeTargetAmount === right.cumulativeTargetAmount
+    && left.binaryHash.toLowerCase() === right.binaryHash.toLowerCase()
+    && left.closeMode === right.closeMode;
+}
+
 export function withCrossJurisdictionCloseProofProgress(
   route: CrossJurisdictionSwapRoute,
   proof: CrossJurisdictionCloseProof,
@@ -311,13 +326,6 @@ export function buildCrossJurisdictionCloseProof(
   });
 }
 
-export function getCrossJurisdictionPrivateSeed(
-  env: Pick<RuntimeReplica, 'runtimeSeed'>,
-  route: CrossJurisdictionSwapRoute,
-): string {
-  return deriveCrossJurisdictionPrivateSeed(env.runtimeSeed, route);
-}
-
 export function cloneCrossJurisdictionRoute(route: CrossJurisdictionSwapRoute): CrossJurisdictionSwapRoute {
   const clone: CrossJurisdictionSwapRoute = {
     orderId: String(route.orderId || ''),
@@ -334,12 +342,6 @@ export function cloneCrossJurisdictionRoute(route: CrossJurisdictionSwapRoute): 
   const targetSignerId = optionalString(route.targetSignerId);
   const sourcePull = cloneCrossJurisdictionPullLeg(route.sourcePull);
   const targetPull = cloneCrossJurisdictionPullLeg(route.targetPull);
-  const sourceCloseProof = route.sourceCloseProof
-    ? cloneCrossJurisdictionCloseProof(route.sourceCloseProof)
-    : undefined;
-  const targetCloseProof = route.targetCloseProof
-    ? cloneCrossJurisdictionCloseProof(route.targetCloseProof)
-    : undefined;
   const fillSeq = optionalNumber(route.fillSeq);
   const cumulativeFillRatio = optionalNumber(route.cumulativeFillRatio);
   const executionSourceAmount = optionalBigInt(route.executionSourceAmount);
@@ -354,8 +356,7 @@ export function cloneCrossJurisdictionRoute(route: CrossJurisdictionSwapRoute): 
   if (targetSignerId) clone.targetSignerId = targetSignerId;
   if (sourcePull) clone.sourcePull = sourcePull;
   if (targetPull) clone.targetPull = targetPull;
-  if (sourceCloseProof) clone.sourceCloseProof = sourceCloseProof;
-  if (targetCloseProof) clone.targetCloseProof = targetCloseProof;
+  if (route.closeProof) clone.closeProof = cloneCrossJurisdictionCloseProof(route.closeProof);
   if (fillSeq !== undefined) clone.fillSeq = fillSeq;
   if (cumulativeFillRatio !== undefined) clone.cumulativeFillRatio = cumulativeFillRatio;
   if (executionSourceAmount !== undefined) clone.executionSourceAmount = executionSourceAmount;
@@ -465,15 +466,6 @@ export function signedCrossJurisdictionAmountForBeneficiary(
     : -amount;
 }
 
-const assertCrossJurisdictionAssetRouteIsUseful = (route: CrossJurisdictionSwapRoute): void => {
-  const sameJurisdiction = normalizeJurisdiction(route.source.jurisdiction) === normalizeJurisdiction(route.target.jurisdiction);
-  const sameToken = Number(route.source.tokenId) === Number(route.target.tokenId);
-  if (sameJurisdiction && sameToken) {
-    throw haltRuntimeFailure("CROSS_J_SAME_JURISDICTION_TOKEN_INVALID", `CROSS_J_SAME_JURISDICTION_TOKEN_INVALID:${route.orderId}:` +
-        `${route.source.jurisdiction}:${route.source.tokenId}`);
-  }
-};
-
 export function buildPreparedCrossJurisdictionRoute(
   route: CrossJurisdictionSwapRoute,
   options: {
@@ -488,7 +480,6 @@ export function buildPreparedCrossJurisdictionRoute(
   if (isCrossJSourceClaimDue(canonicalRoute, now)) {
     throw haltRuntimeFailure("CROSS_J_OPENING_TOO_LATE", `CROSS_J_OPENING_TOO_LATE:${route.orderId}`);
   }
-  assertCrossJurisdictionAssetRouteIsUseful(canonicalRoute);
   const privateSeed = deriveCrossJurisdictionPrivateSeed(options.runtimeSeed, canonicalRoute);
   const proof = deriveCrossJurisdictionHashLadderProof(canonicalRoute, privateSeed);
   const sourceAmount = BigInt(canonicalRoute.source.amount);

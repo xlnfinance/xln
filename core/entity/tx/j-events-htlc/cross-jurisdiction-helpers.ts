@@ -15,7 +15,6 @@ import { findLiveSourcePull } from '../../../extensions/cross-j/pull-binding';
 import { haltRuntimeFailure } from '../../../protocol/errors/failure-taxonomy';
 import * as crossJurisdictionBoundary from '../../../extensions/cross-j/boundary';
 import type { EntityState } from '../../types';
-import type { EntityRuntimeContext } from '../../runtime-context';
 
 /** A pull belongs to one bilateral Account. Its role is fixed by the published route. */
 export const crossJurisdictionPullRole = (
@@ -102,19 +101,6 @@ export const isCrossJurisdictionRouteParticipant = (
   route: CrossJurisdictionSwapRoute,
 ): boolean => crossJurisdictionBoundary.isCrossJurisdictionRouteParticipant(route, entityId);
 
-export const canonicalizeCrossJurisdictionRouteForKnownEntities = (
-  env: EntityRuntimeContext,
-  state: EntityState,
-  route: CrossJurisdictionSwapRoute,
-): CrossJurisdictionSwapRoute => {
-  void env;
-  void state;
-  // Jurisdiction labels are part of route identity and may be local aliases for
-  // the same chain/depository. Rewriting them after signing changes routeHash
-  // and breaks prepared pull commitments. Identity binding is enforced below.
-  return route;
-};
-
 const jurisdictionIdentityKey = (jurisdiction: { name?: string; chainId?: number; depositoryAddress?: string } | undefined | null): string => {
   if (!jurisdiction) return '';
   return getJurisdictionStackId(jurisdiction);
@@ -143,11 +129,9 @@ const routeSignerHintForLocalEntity = (
 };
 
 export const validateCrossJurisdictionLocalBinding = (
-  env: EntityRuntimeContext,
   state: EntityState,
   route: CrossJurisdictionSwapRoute,
 ): string | null => {
-  void env;
   const local = normalizeEntityRef(state.entityId);
   if (!state.config?.jurisdiction) return 'local jurisdiction unknown';
 

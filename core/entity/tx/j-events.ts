@@ -906,11 +906,7 @@ const applyStartedDisputeFollowups = (
   context: FinalizedJEventContext,
   dispute: StartedDispute,
 ): void => {
-  const {
-    newState,
-    blockNumber,
-    outputs,
-  } = context;
+  const { newState, outputs } = context;
   const {
     counterpartyId,
     weAreStarter,
@@ -963,12 +959,7 @@ const applyStartedDisputeFollowups = (
     );
   }
   // Any local dispute on a live cross-j leg starts the sibling clock too.
-  queueCrossJurisdictionSiblingDisputeFanout(
-    newState,
-    outputs,
-    counterpartyId,
-    blockNumber,
-  );
+  queueCrossJurisdictionSiblingDisputeFanout(newState, outputs, counterpartyId);
 
   addMessage(
     newState,

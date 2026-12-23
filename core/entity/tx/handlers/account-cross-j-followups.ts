@@ -2,7 +2,7 @@ import { haltRuntimeFailure, rejectFailure } from "../../../protocol/errors/fail
 import { normalizeEntityRef } from '../account-key';
 import { crossJurisdictionPullRole } from '../j-events-htlc/cross-jurisdiction-helpers';
 import type { AccountTx, RuntimeOverlayRecord } from '../../../types/account';
-import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
+import type { CrossJurisdictionCloseProof, CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 import type { EntityInput, EntityOutput, EntityState } from '../../types';
 import type { EntityRuntimeContext } from '../../runtime-context';
 import type { EntityTx } from '../../../types/entity-tx';
@@ -13,8 +13,8 @@ import {
   getCrossJurisdictionCommittedProofRatio,
   getCrossJurisdictionCommittedFillAmounts,
   getCrossJurisdictionExecutedAmounts,
-  hashCrossJurisdictionCloseBinary,
   isCrossJurisdictionTerminalStatus,
+  sameCrossJurisdictionCloseProof,
   transitionCrossJurisdictionRouteStatus,
   withCrossJurisdictionCloseProofProgress,
   cloneCrossJurisdictionCloseProof,
@@ -30,6 +30,7 @@ import {
   type CrossJurisdictionFillInstruction,
 } from '../../../extensions/cross-j/orderbook';
 import { decodeHashLadderBinary } from '../../../protocol/htlc/hash-ladder';
+import { crossJurisdictionRouteSigner } from '../../../extensions/cross-j/boundary';
 import { createStructuredLogger, shortId, shortOrder } from '../../../support/logger';
 import { removeCrossJurisdictionBookOrder } from '../../../books/swap/cross-j';
 import { addMessage } from '../../frame-events';
@@ -38,7 +39,6 @@ import {
   buildCrossJurisdictionBookRemovalOutput,
   buildCrossJurisdictionEntityOutput,
   buildCrossJurisdictionFillNoticeOutput,
-  crossJurisdictionRouteSignerHint,
 } from '../j-events-htlc/cross-j-outputs';
 import {
   applyCrossJurisdictionBookFillToState,
@@ -52,41 +52,14 @@ import type { SwapOfferEvent } from './account';
 
 const crossJFollowupLog = createStructuredLogger('crossj.followup');
 
-const assertTerminalPullReplay = (
+/** True when the route is already closed. The same close may come again, another one may not. */
+const isTerminalPullReplay = (
   route: CrossJurisdictionSwapRoute,
-  fillRatio: number,
-  binary: string,
-  suppliedProof?: Extract<AccountTx, { type: 'cross_pull_close' }>['data']['proof'],
+  proof: CrossJurisdictionCloseProof,
 ): boolean => {
   if (!isCrossJurisdictionTerminalStatus(route.status)) return false;
-  const proof = route.sourceCloseProof;
-  const committed = getCrossJurisdictionCommittedFillAmounts(route);
-  const binaryHash = hashCrossJurisdictionCloseBinary(binary);
-  if (
-    !proof ||
-    fillRatio !== committed.fillRatio ||
-    proof.fillRatio !== committed.fillRatio ||
-    normalizeEntityRef(proof.binaryHash) !== normalizeEntityRef(binaryHash) ||
-    proof.cumulativeSourceAmount !== committed.filledSourceAmount ||
-    proof.cumulativeTargetAmount !== committed.filledTargetAmount
-  ) {
-    throw haltRuntimeFailure("CROSS_J_TERMINAL_PULL_REPLAY_MISMATCH", `CROSS_J_TERMINAL_PULL_REPLAY_MISMATCH: route=${route.orderId} ratio=${fillRatio}`);
-  }
-  if (
-    suppliedProof &&
-    (
-      suppliedProof.orderId !== proof.orderId ||
-      normalizeEntityRef(suppliedProof.routeHash) !== normalizeEntityRef(proof.routeHash) ||
-      suppliedProof.sourcePullId !== proof.sourcePullId ||
-      suppliedProof.targetPullId !== proof.targetPullId ||
-      suppliedProof.closeMode !== proof.closeMode ||
-      suppliedProof.fillRatio !== proof.fillRatio ||
-      suppliedProof.cumulativeSourceAmount !== proof.cumulativeSourceAmount ||
-      suppliedProof.cumulativeTargetAmount !== proof.cumulativeTargetAmount ||
-      normalizeEntityRef(suppliedProof.binaryHash) !== normalizeEntityRef(proof.binaryHash)
-    )
-  ) {
-    throw haltRuntimeFailure("CROSS_J_TERMINAL_PULL_PROOF_REPLAY_MISMATCH", `CROSS_J_TERMINAL_PULL_PROOF_REPLAY_MISMATCH: route=${route.orderId}`);
+  if (!route.closeProof || !sameCrossJurisdictionCloseProof(route.closeProof, proof)) {
+    throw haltRuntimeFailure("CROSS_J_TERMINAL_PULL_REPLAY_MISMATCH", `CROSS_J_TERMINAL_PULL_REPLAY_MISMATCH: route=${route.orderId} ratio=${proof.fillRatio}`);
   }
   return true;
 };
@@ -96,7 +69,7 @@ const assertCrossPullCloseAllowed = (
   fillRatio: number,
   leg: 'source' | 'target',
   hubCommitted: boolean,
-  proof: Extract<AccountTx, { type: 'cross_pull_close' }>['data']['proof'],
+  proof: CrossJurisdictionCloseProof,
 ): void => {
   // Each Account checks only its own leg of the proof. A user hears the other leg's terms from the Hub,
   // so wrong ones refuse both closes. A Hub wrote its own close, and there they are a broken invariant.
@@ -153,26 +126,8 @@ export const transitionTargetLegTerminal = (
   return terminal;
 };
 
-const resolveLocalBookOwner = (
-  newState: EntityState,
-  route: CrossJurisdictionSwapRoute,
-): { ownerId: string; isCurrent: boolean } => {
-  const ownerId = crossJurisdictionBookOwnerRef(route);
-  const currentId = normalizeEntityRef(newState.entityId);
-  if (!ownerId || ownerId === currentId) {
-    return { ownerId: newState.entityId, isCurrent: true };
-  }
-  return { ownerId, isCurrent: false };
-};
-
-const requireRouteSignerHint = (
-  route: CrossJurisdictionSwapRoute,
-  entityId: string,
-): string => {
-  const signerId = crossJurisdictionRouteSignerHint(route, entityId);
-  if (!signerId) throw haltRuntimeFailure("CROSS_J_ROUTE_SIGNER_MISSING", `CROSS_J_ROUTE_SIGNER_MISSING:${route.orderId}:${entityId}`);
-  return signerId;
-};
+const isLocalBookOwner = (state: EntityState, route: CrossJurisdictionSwapRoute): boolean =>
+  crossJurisdictionBookOwnerRef(route) === normalizeEntityRef(state.entityId);
 
 const removeOrRouteCrossJurisdictionBookOrder = (
   env: EntityRuntimeContext,
@@ -182,8 +137,7 @@ const removeOrRouteCrossJurisdictionBookOrder = (
   reason: string,
   storageChanges: RuntimeOverlayRecord[],
 ): void => {
-  const owner = resolveLocalBookOwner(newState, route);
-  if (owner.isCurrent) {
+  if (isLocalBookOwner(newState, route)) {
     removeCrossJurisdictionBookOrder(newState, route, storageChanges);
     markCrossJurisdictionBookAdmissionClosed(
       newState,
@@ -255,7 +209,7 @@ const admitCommittedSourcePullToBook = (
   }
   outputs.push(buildCrossJurisdictionEntityOutput(
     ownerId,
-    requireRouteSignerHint(route, ownerId),
+    crossJurisdictionRouteSigner(route, ownerId),
     [admissionTx],
   ));
 };
@@ -340,15 +294,14 @@ const claimWritableCrossJRoute = (
 const applyCrossPullCloseProgress = (
   state: EntityState,
   orderId: string,
-  proof: Extract<AccountTx, { type: 'cross_pull_close' }>['data']['proof'],
+  proof: CrossJurisdictionCloseProof,
   fillRatio: number,
 ): { writable: CrossJurisdictionSwapRoute; terminal: ReturnType<typeof transitionTargetLegTerminal> } => {
   // Both mirrors project the same committed Account proof after the caller
   // validates its route binding, economics, and Hub authorship.
   const writable = claimWritableCrossJRoute(state, orderId);
   Object.assign(writable, withCrossJurisdictionCloseProofProgress(writable, proof, state.timestamp));
-  writable.sourceCloseProof = cloneCrossJurisdictionCloseProof(proof);
-  writable.targetCloseProof = cloneCrossJurisdictionCloseProof(proof);
+  writable.closeProof = cloneCrossJurisdictionCloseProof(proof);
   const terminal = transitionTargetLegTerminal(writable, state.timestamp, fillRatio);
   armCrossJurisdictionRoute(state, writable);
   return { writable, terminal };
@@ -374,7 +327,7 @@ const applyCrossPullCloseFollowup = (
     throw haltRuntimeFailure('CROSS_J_PULL_CLOSE_ROUTE_MISSING', `CROSS_J_PULL_CLOSE_ROUTE_MISSING: pull=${pullId} order=${proof.orderId}`);
   }
   const sourceHub = role.leg === 'source' && role.localIsHub;
-  if (assertTerminalPullReplay(route, fillRatio, binary, proof)) {
+  if (isTerminalPullReplay(route, proof)) {
     if (sourceHub) removeOrRouteCrossJurisdictionBookOrder(env, newState, route, outputs, 'settled', storageChanges);
     return true;
   }
@@ -484,7 +437,7 @@ export const applySourceHubCrossJurisdictionFillProgress = (
   if (!fill.cancelRemainder && ratio < CROSS_J_MAX_FILL_RATIO) return true;
   // The book owner already removed its row for a terminal progress; only a
   // local book still needs the removal and the admission close here.
-  if (resolveLocalBookOwner(newState, route).isCurrent) {
+  if (isLocalBookOwner(newState, route)) {
     removeOrRouteCrossJurisdictionBookOrder(env, newState, route, outputs, 'fill_closed', storageChanges);
   }
   requestClearFromSourceHub(newState, route, Boolean(fill.cancelRemainder), outputs);

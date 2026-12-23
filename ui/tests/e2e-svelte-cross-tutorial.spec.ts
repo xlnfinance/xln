@@ -22,7 +22,7 @@ async function crossEvidence(page: Page, sourceEntityId: string) {
       orderId: route.orderId, status: route.status, targetEntityId: route.target.counterpartyEntityId,
       filledSource: (route.source.amount * BigInt(route.cumulativeFillRatio ?? 0)) / 65_535n,
       filledTarget: (route.target.amount * BigInt(route.cumulativeFillRatio ?? 0)) / 65_535n,
-      sourceProof: route.sourceCloseProof, targetProof: route.targetCloseProof,
+      closeProof: route.closeProof,
       sourceDelta, targetDelta,
       sourceIsLeft: sourceAccount.state.leftEntity === sourceId,
       targetIsLeft: targetAccount.state.leftEntity === route.target.counterpartyEntityId,
@@ -70,9 +70,8 @@ test('Svelte cross tutorial uses a visible quote and proves delivery with a pers
   await expect.poll(async () => (await crossEvidence(page, sourceId))?.status).toBe('settled');
   const evidence = await crossEvidence(page, sourceId);
   if (!evidence?.filledSource || !evidence.filledTarget) throw new Error('CROSS_TUTORIAL_FILL_MISSING');
-  expect(evidence.sourceProof).toEqual(evidence.targetProof);
-  expect(evidence.sourceProof?.cumulativeSourceAmount).toBe(evidence.filledSource);
-  expect(evidence.sourceProof?.cumulativeTargetAmount).toBe(evidence.filledTarget);
+  expect(evidence.closeProof?.cumulativeSourceAmount).toBe(evidence.filledSource);
+  expect(evidence.closeProof?.cumulativeTargetAmount).toBe(evidence.filledTarget);
   expect(evidence.sourceOwned).toBe(100_000_000n - evidence.filledSource);
   expect(evidence.targetOwned).toBe(evidence.filledTarget);
   expect(evidence.filledTarget).toBeGreaterThanOrEqual(quoted);

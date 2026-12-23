@@ -9,11 +9,9 @@ import {
   type CrossJurisdictionFillInstruction,
 } from '../../../../../../extensions/cross-j/orderbook';
 import { crossJurisdictionAssetKey } from '../../../../../../extensions/cross-j/market';
-import {
-  buildCrossMarketOfferFromBookOrder,
-  parseNamespacedOrderId,
-} from '../helpers';
+import { parseNamespacedOrderId } from '../helpers';
 import { removeCrossBookOrderAfterFill } from './book';
+import { requireCrossMarketOffer } from './pass';
 import type { CrossOrderbookPass } from './types';
 
 const orderbookCrossLog = createStructuredLogger('orderbook.cross');
@@ -28,19 +26,20 @@ const assertCrossFillConservation = (netByAsset: ReadonlyMap<string, bigint>): v
   }
 };
 
-const planCrossFills = (pass: CrossOrderbookPass): CrossJurisdictionFillInstruction[] => {
-  const planned: CrossJurisdictionFillInstruction[] = [];
+/**
+ * Fill progress is Hub-internal. The matcher records exact progress per order;
+ * the Entity frame applies it to the admitted route (book owner) and to the
+ * source Hub route mirror, and the ladder reveal at close settles both
+ * Account legs. Nothing here enters a bilateral Account frame.
+ */
+export const finalizeCrossOrderbookFills = (pass: CrossOrderbookPass): void => {
+  const planned: { pairId: string; instruction: CrossJurisdictionFillInstruction }[] = [];
   // Conservation is over every executed amount, also below one uint16 step (Rust nets the same set).
   const netByAsset = new Map<string, bigint>();
   // Preserve positional trade-execution insertion order rather than sorting by
   // orderId (RJEA positional-output invariant).
   for (const [orderId, fill] of pass.aggregatedFills) {
-    const meta =
-      pass.crossLiveOfferMeta.get(orderId) ??
-      buildCrossMarketOfferFromBookOrder(pass.hubState, orderId);
-    if (!meta) {
-      throw haltRuntimeFailure("ORDERBOOK_CROSS_J_FILL_META_MISSING", `ORDERBOOK_CROSS_J_FILL_META_MISSING: order=${orderId}`);
-    }
+    const meta = requireCrossMarketOffer(pass, orderId);
     const execution = crossJurisdictionExecutionAmounts(meta, fill);
     if (execution) {
       const sourceKey = crossJurisdictionAssetKey(meta.route.source.jurisdiction, meta.route.source.tokenId);
@@ -52,58 +51,19 @@ const planCrossFills = (pass: CrossOrderbookPass): CrossJurisdictionFillInstruct
       orderId,
       'ORDERBOOK_CROSS_J_MALFORMED_FILL_ORDER',
     );
-    const instruction = buildCrossJurisdictionFillInstruction(
-      accountId,
-      offerId,
-      orderId,
-      meta,
-      fill,
-    );
-    if (instruction) planned.push(instruction);
     // The taker's remainder is cancelled even when nothing of it traded.
-    else if (fill.cancelRemainder) planned.push(buildCrossJurisdictionCancelInstruction(accountId, offerId, orderId, meta.route));
+    const instruction = buildCrossJurisdictionFillInstruction(accountId, offerId, orderId, meta, fill) ?? (fill.cancelRemainder ? buildCrossJurisdictionCancelInstruction(accountId, offerId, orderId, meta.route) : null);
+    if (instruction) planned.push({ pairId: meta.pairId, instruction });
   }
   assertCrossFillConservation(netByAsset);
-  return planned;
-};
-
-const commitCrossFill = (
-  pass: CrossOrderbookPass,
-  instruction: CrossJurisdictionFillInstruction,
-): void => {
-  const { orderId } = instruction;
-  const meta =
-    pass.crossLiveOfferMeta.get(orderId) ??
-    buildCrossMarketOfferFromBookOrder(pass.hubState, orderId);
-  if (!meta) {
-    throw haltRuntimeFailure("ORDERBOOK_CROSS_J_FILL_META_MISSING", `ORDERBOOK_CROSS_J_FILL_META_MISSING: order=${orderId}`);
+  for (const { pairId, instruction } of planned) {
+    orderbookCrossLog.debug('fill', {
+      account: shortOrder(instruction.accountId, 12),
+      offer: shortOrder(instruction.offerId, 12),
+      cancel: instruction.cancelRemainder,
+      seq: instruction.fillSeq,
+    });
+    if (instruction.cancelRemainder) removeCrossBookOrderAfterFill(pass, pairId, instruction.orderId, 'cross-fill-terminal');
+    pass.crossJurisdictionFills.push(instruction);
   }
-  orderbookCrossLog.debug('fill', {
-    account: shortOrder(instruction.accountId, 12),
-    offer: shortOrder(instruction.offerId, 12),
-    cancel: instruction.cancelRemainder,
-    seq: instruction.fillSeq,
-  });
-  if (instruction.cancelRemainder) {
-    removeCrossBookOrderAfterFill(
-      pass,
-      meta.pairId,
-      orderId,
-      'cross-fill-terminal',
-    );
-  }
-  pass.crossJurisdictionFills.push(instruction);
-};
-
-/**
- * Fill progress is Hub-internal. The matcher records exact progress per order;
- * the Entity frame applies it to the admitted route (book owner) and to the
- * source Hub route mirror, and the ladder reveal at close settles both
- * Account legs. Nothing here enters a bilateral Account frame.
- */
-export const finalizeCrossOrderbookFills = (
-  pass: CrossOrderbookPass,
-): void => {
-  const planned = planCrossFills(pass);
-  for (const instruction of planned) commitCrossFill(pass, instruction);
 };

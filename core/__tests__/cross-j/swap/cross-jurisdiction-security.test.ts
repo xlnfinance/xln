@@ -103,17 +103,15 @@ describe('cross-jurisdiction security invariants', () => {
   });
 
   test('local binding rejects display-name stack ref collision with wrong local stack', () => {
-    const env = createEmptyEnv('cross-local-stack-name-collision');
     const eth = makeJurisdiction('Ethereum', 1, '11', '12');
     const wrongLocal = {
       ...makeJurisdiction('Wrong Local', 9, '99', '98'),
       name: jref(eth),
     };
-    installJurisdictions(env, eth, wrongLocal);
     const route = buildRoute('cross-local-stack-name-collision', 'cross-local-stack-name-collision', eth);
     const state = makeState(route.source.entityId, addr('31'), wrongLocal, route.source.counterpartyEntityId);
 
-    const error = validateCrossJurisdictionLocalBinding(env, state, route);
+    const error = validateCrossJurisdictionLocalBinding(state, route);
 
     expect(error).toContain('does not match local jurisdiction');
   });

@@ -310,7 +310,7 @@ test('an opening waits while its Account has no free pull or offer place', async
   expect(selected()).toEqual(opening);
 });
 
-test('a cancel beside a late opening waits for the sweep, and one for a same-chain offer with its id does not', () => {
+test('a cancel of a late opening closes its Pulls, and one for a same-chain offer with its id leaves them', () => {
   const { state } = context('sourceHub');
   const route = resting();
   const accountId = entity('01');
@@ -324,7 +324,8 @@ test('a cancel beside a late opening waits for the sweep, and one for a same-cha
     const { accountTxs, crossJurisdictionFills } = processOrderbookCancels(state, [{ accountId, offerId: route.orderId }]);
     return { resolves: accountTxs.map(({ tx }) => tx.type), fills: crossJurisdictionFills.length };
   };
-  expect(cancelled(true)).toEqual({ resolves: [], fills: 0 });
+  // The order never entered the book, but only this cancel can free the user's money early.
+  expect(cancelled(true)).toEqual({ resolves: [], fills: 1 });
   expect(cancelled(false)).toEqual({ resolves: ['swap_resolve'], fills: 0 });
   state.crossJurisdictionBookAdmissions =
     new Map([[crossJurisdictionBookAdmissionKeyFor(accountId, route.orderId), { route }]]) as never;

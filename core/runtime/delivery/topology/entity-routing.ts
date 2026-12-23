@@ -21,7 +21,7 @@ import { accountInputAck, accountInputProposal } from '../../../account/consensu
 import { verifyAccountFrameHashMatches } from '../../../account/consensus/frame/hash';
 import { isValidPeerHankoForHashSync } from '../../../hanko/signing';
 import { safeStringify } from '../../../protocol/serialization';
-import { cloneCrossJurisdictionRoute } from '../../../extensions/cross-j';
+import { cloneCrossJurisdictionRoute, sameCrossJurisdictionCloseProof } from '../../../extensions/cross-j';
 import { validatePreparedCrossJurisdictionRoute } from '../../../extensions/cross-j/prepared-route';
 import { assertRuntimeEntityInputsEnvelopeSource } from '../../admit/entity-input-envelope-auth.ts';
 import { traceAccountDeliveryHop } from '../../../support/performance/account-delivery-trace';
@@ -250,18 +250,7 @@ const ancestorPullCloseCommitted = (
   const leg = pullId === stored.sourcePull?.pullId ? 'source'
     : pullId === stored.targetPull?.pullId ? 'target' : null;
   if (!leg || !ancestorPullLegMatchesEntity(stored, leg, replica.state.entityId, counterpartyId)) return false;
-  const committed = leg === 'source' ? stored.sourceCloseProof : stored.targetCloseProof;
-  const routeHash = normalizeNonEmptyHex(committed?.routeHash);
-  const binaryHash = normalizeNonEmptyHex(committed?.binaryHash);
-  return Boolean(committed && routeHash && binaryHash &&
-    normalizeNonEmptyHex(proof.routeHash) === routeHash &&
-    proof.sourcePullId === committed.sourcePullId &&
-    proof.targetPullId === committed.targetPullId &&
-    proof.fillRatio === committed.fillRatio &&
-    proof.cumulativeSourceAmount === committed.cumulativeSourceAmount &&
-    proof.cumulativeTargetAmount === committed.cumulativeTargetAmount &&
-    normalizeNonEmptyHex(proof.binaryHash) === binaryHash &&
-    proof.closeMode === committed.closeMode);
+  return Boolean(stored.closeProof && sameCrossJurisdictionCloseProof(proof, stored.closeProof));
 };
 
 const ancestorFrameTxsAllCommitted = (

@@ -491,7 +491,7 @@ describe('cross-jurisdiction hashledger swap', () => {
     ).rejects.toThrow(/CROSS_SWAP_TARGET_ACCOUNT_MISSING/);
   });
 
-  test('a registry reveal relays the payment secret from source to target cross-j lock during a dispute', async () => {
+  test('a registry reveal records the payment secret locally without sending a second dispute or relay', async () => {
     const env = createEmptyEnv('cross-dispute-secret');
     env.scenarioMode = true;
     env.state.timestamp = 20_000;
@@ -499,32 +499,17 @@ describe('cross-jurisdiction hashledger swap', () => {
     const eth = makeJurisdiction('Ethereum', 1, '11', '12');
     const user = entity('21');
     const hub = entity('22');
-    const targetUser = entity('23');
-    const targetHub = entity('24');
     const signer = registerTestSigner(env, 'cross-dispute-secret', '1');
-    const targetSigner = registerTestSigner(env, 'cross-dispute-secret', '2');
     const state = makeState(user, signer, eth, hub);
     installJurisdictions(env, eth);
     addReplica(env, state, signer);
-    addReplica(env, makeState(targetUser, targetSigner, eth, targetHub), targetSigner);
     const revealedSecret = secret('77');
     const hashlock = hashHtlcSecret(revealedSecret);
-    const targetLockId = hashlock;
     state.paybook.entries.set(hashlock, {
       hashlock,
       tokenId: 1,
       amount: 100n,
       outboundEntity: hub,
-      crossJurisdictionRelay: {
-        routeId: 'relay-dispute',
-        fillRatio: 65_535,
-        sourceAmount: 100n,
-        targetAmount: 90n,
-        targetEntityId: targetUser,
-        targetSignerId: targetSigner,
-        targetCounterpartyEntityId: targetHub,
-        targetLockId,
-      },
       createdTimestamp: state.timestamp,
     });
 
@@ -595,20 +580,16 @@ describe('cross-jurisdiction hashledger swap', () => {
       env,
     );
 
-    expect(result.outputs).toHaveLength(1);
+    expect(result.newState.paybook.entries.get(hashlock)).toMatchObject({
+      secret: revealedSecret,
+      revealedOnChain: true,
+    });
     // The external start invalidates our duplicate mutable start, but the
     // mutable batch already has the durable j_broadcast continuation emitted
     // when it was queued. Emitting a second continuation here could arrive
     // after the first seals the batch and fail-stop on the active sentBatch.
     expect(result.newState.jBatchState?.batch.disputeStarts).toEqual([]);
-    expect(result.outputs?.filter(output => output.entityTxs?.[0]?.type === 'j_broadcast')).toEqual([]);
-    expect(result.outputs?.[0]?.entityId).toBe(targetUser);
-    expect(result.outputs?.[0]?.signerId).toBe(targetSigner);
-    expect(result.outputs?.[0]?.entityTxs?.[0]?.type).toBe('resolveHtlcLock');
-    const data = result.outputs?.[0]?.entityTxs?.[0]?.data as any;
-    expect(data.counterpartyEntityId).toBe(targetHub);
-    expect(data.lockId).toBe(targetLockId);
-    expect(data.secret).toBe(revealedSecret);
+    expect(result.outputs).toEqual([]);
   });
 
   test('newer Pull counter-proof queues its Source reveal in the same batch', async () => {

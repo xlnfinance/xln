@@ -257,19 +257,17 @@ type EntityTxPayload =
         counterpartyEntityId: string;
         lockId: string;
         secret: string;
-        crossJurisdictionRouteId?: string;
         description?: string;
       };
     }
   | {
+      /** Source Hub to Target Hub only: close the Target leg with the same proof. */
       type: 'crossPullClose';
       data: {
         counterpartyEntityId: string;
         pullId: string;
         binary: string;
         proof: CrossJurisdictionCloseProof;
-        route?: CrossJurisdictionSwapRoute;
-        description?: string;
       };
     }
   | {
@@ -300,7 +298,7 @@ type EntityTxPayload =
       type: 'disputeStart';
       data: {
         counterpartyEntityId: string;
-        /** Exact committed route authorizing a target user to force its source-side dispute. */
+        /** The live cross-j order behind this dispute, when there is one. */
         crossJurisdictionRouteId?: string;
         starterInitialArguments?: string;
         description?: string;
@@ -352,7 +350,6 @@ type EntityTxPayload =
       data: {
         orderId: string;
         cancelRemainder?: boolean;
-        route?: CrossJurisdictionSwapRoute;
       };
     }
   | {
@@ -366,7 +363,6 @@ type EntityTxPayload =
       data: {
         routeId: string;
         observedCounterpartyEntityId: string;
-        observedAt?: number;
       };
     }
   | {

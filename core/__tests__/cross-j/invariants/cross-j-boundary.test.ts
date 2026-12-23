@@ -1,10 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
-import {
-  entityInputHasCrossJurisdictionIntraRuntimeTx,
-  isCrossJurisdictionSiblingPair,
-} from '../../../extensions/cross-j/boundary';
+import { entityInputHasCrossJurisdictionIntraRuntimeTx } from '../../../extensions/cross-j/boundary';
 import { deriveCanonicalCrossJurisdictionBookOwnerForLegs } from '../../../extensions/cross-j/market';
 import {
   assertCrossJLocalOwnerCohort,
@@ -53,7 +50,7 @@ const route: CrossJurisdictionSwapRoute = {
   updatedAt: 2,
 };
 
-const closeTx = (txRoute?: CrossJurisdictionSwapRoute): EntityTx => ({
+const closeTx = (): EntityTx => ({
   type: 'crossPullClose',
   data: {
     counterpartyEntityId: TARGET_HUB,
@@ -70,7 +67,6 @@ const closeTx = (txRoute?: CrossJurisdictionSwapRoute): EntityTx => ({
       binaryHash: `0x${'55'.repeat(32)}`,
       closeMode: 'full',
     },
-    ...(txRoute ? { route: txRoute } : {}),
   },
 });
 
@@ -105,22 +101,7 @@ const addRouteOwner = (
 
 describe('cross-j runtime boundary', () => {
   test('classifies cross-j Entity inputs without pretending any remote hop is allowed', () => {
-    expect(entityInputHasCrossJurisdictionIntraRuntimeTx(inputWith(closeTx(route)))).toBe(true);
     expect(entityInputHasCrossJurisdictionIntraRuntimeTx(inputWith(closeTx()))).toBe(true);
-  });
-
-  test('allows only the two sibling edges encoded by the route', () => {
-    expect(isCrossJurisdictionSiblingPair(route, SOURCE_HUB, TARGET_HUB)).toBe(true);
-    expect(isCrossJurisdictionSiblingPair(route, TARGET_HUB, SOURCE_HUB)).toBe(true);
-    expect(isCrossJurisdictionSiblingPair(route, SOURCE_USER, TARGET_USER)).toBe(true);
-    expect(isCrossJurisdictionSiblingPair(route, TARGET_USER, SOURCE_USER)).toBe(true);
-  });
-
-  test('rejects every Account edge and diagonal as a sibling message', () => {
-    expect(isCrossJurisdictionSiblingPair(route, SOURCE_USER, SOURCE_HUB)).toBe(false);
-    expect(isCrossJurisdictionSiblingPair(route, TARGET_HUB, TARGET_USER)).toBe(false);
-    expect(isCrossJurisdictionSiblingPair(route, SOURCE_USER, TARGET_HUB)).toBe(false);
-    expect(isCrossJurisdictionSiblingPair(route, SOURCE_HUB, TARGET_USER)).toBe(false);
   });
 
   test('chooses one book owner by numeric chain id in either trade direction', () => {

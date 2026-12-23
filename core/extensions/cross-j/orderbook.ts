@@ -64,16 +64,6 @@ const usdMicrosAtPrice = (tokenId: number, amount: bigint, priceTicks: bigint): 
   );
 };
 
-export const crossJurisdictionLegUsdMicros = (
-  state: EntityState,
-  tokenId: number,
-  amount: bigint,
-): bigint => {
-  const priceTicks = internalUsdPrice(state, tokenId);
-  if (priceTicks === null) throw new Error(`CROSS_J_USD_PRICE_UNAVAILABLE:token=${tokenId}`);
-  return usdMicrosAtPrice(tokenId, amount, priceTicks);
-};
-
 export const getCrossJurisdictionLegUsdCapError = (
   state: EntityState,
   route: CrossJurisdictionSwapRoute,
@@ -124,81 +114,6 @@ export const getCrossJurisdictionLocalUsdCapError = (
 export const isCrossJurisdictionBookRiskRejection = (error: string | null): boolean =>
   Boolean(error?.startsWith('CROSS_J_BOOK_USD_CAP_EXCEEDED:'));
 
-const ADMISSION_ROUTE_INDEX = Symbol('xln.cross-j.admission-route-index');
-
-type EntityStateWithAdmissionRouteIndex = EntityState & {
-  [ADMISSION_ROUTE_INDEX]?: Map<string, string>;
-};
-
-const admissionRouteIndexKey = (orderId: string, routeHash: string): string =>
-  `${String(orderId || '')}\0${String(routeHash || '').toLowerCase()}`;
-
-const readAdmissionRouteIndex = (
-  state: EntityState,
-): Map<string, string> | undefined =>
-  (state as EntityStateWithAdmissionRouteIndex)[ADMISSION_ROUTE_INDEX];
-
-const writeAdmissionRouteIndex = (
-  state: EntityState,
-  index: Map<string, string>,
-): void => {
-  Object.defineProperty(state, ADMISSION_ROUTE_INDEX, {
-    value: index,
-    configurable: true,
-    writable: true,
-    enumerable: false,
-  });
-};
-
-const buildAdmissionRouteIndex = (state: EntityState): Map<string, string> => {
-  const index = new Map<string, string>();
-  for (const [primaryKey, admission] of state.crossJurisdictionBookAdmissions ?? []) {
-    const key = admissionRouteIndexKey(
-      admission.orderId || admission.route.orderId,
-      admission.routeHash || admission.route.routeHash || '',
-    );
-    const existing = index.get(key);
-    if (existing && existing !== primaryKey) {
-      throw new Error(`CROSS_J_BOOK_ADMISSION_INDEX_CONFLICT:${key}`);
-    }
-    index.set(key, primaryKey);
-  }
-  writeAdmissionRouteIndex(state, index);
-  return index;
-};
-
-const indexAdmission = (
-  state: EntityState,
-  primaryKey: string,
-  admission: CrossJurisdictionBookAdmission,
-): void => {
-  const index = readAdmissionRouteIndex(state);
-  if (!index) return;
-  index.set(
-    admissionRouteIndexKey(
-      admission.orderId || admission.route.orderId,
-      admission.routeHash || admission.route.routeHash || '',
-    ),
-    primaryKey,
-  );
-};
-
-export const findCrossJurisdictionBookAdmissionKeyByRoute = (
-  state: EntityState,
-  orderId: string,
-  routeHash: string,
-): string | null =>
-  (readAdmissionRouteIndex(state) ?? buildAdmissionRouteIndex(state))
-    .get(admissionRouteIndexKey(orderId, routeHash)) ?? null;
-
-export const forkCrossJurisdictionBookAdmissionIndex = (
-  source: EntityState,
-  target: EntityState,
-): void => {
-  const index = readAdmissionRouteIndex(source);
-  if (index) writeAdmissionRouteIndex(target, new Map(index));
-};
-
 export const crossJurisdictionBookAdmissionKeyFor = (sourceEntityId: string, orderId: string): string =>
   `${normalizeEntityRef(sourceEntityId)}:${String(orderId || '')}`;
 
@@ -223,7 +138,6 @@ export const openCrossJurisdictionBookAdmission = (
     updatedAt: now,
   };
   currentEntityState.crossJurisdictionBookAdmissions.set(key, admission);
-  indexAdmission(currentEntityState, key, admission);
   return admission;
 };
 
@@ -260,11 +174,7 @@ export const markCrossJurisdictionBookAdmissionClosed = (
 };
 
 export const deleteCrossJurisdictionBookAdmission = (state: EntityState, route: CrossJurisdictionSwapRoute): void => {
-  const key = crossJurisdictionBookAdmissionKey(route);
-  const admission = state.crossJurisdictionBookAdmissions?.get(key);
-  if (!admission) return;
-  state.crossJurisdictionBookAdmissions?.delete(key);
-  readAdmissionRouteIndex(state)?.delete(admissionRouteIndexKey(admission.orderId, admission.routeHash));
+  state.crossJurisdictionBookAdmissions?.delete(crossJurisdictionBookAdmissionKey(route));
 };
 
 export const getCrossJurisdictionBookAdmissionError = (
@@ -455,7 +365,6 @@ export const buildCrossJurisdictionMarketOffer = (
   if (crossJurisdictionBookOwnerRef(route) !== normalizeEntityRef(hubEntityId)) return null;
   if (route.status !== 'resting' && route.status !== 'partially_filled') return null;
   const market = deriveCanonicalCrossJurisdictionMarket(route);
-  if (!market.sourceKey || !market.targetKey || market.sourceKey === market.targetKey) return null;
   const side: 0 | 1 = market.sourceIsBase ? 1 : 0;
   const remaining = getCrossJurisdictionRouteRemainingAmounts(route);
   const baseTokenId = Number(market.sourceIsBase ? route.source.tokenId : route.target.tokenId);

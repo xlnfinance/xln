@@ -36,7 +36,7 @@ export const validatePreparedCrossJurisdictionRoute = (
     throw haltRuntimeFailure("CROSS_J_PREPARED_TIMESTAMP_INVALID", `CROSS_J_PREPARED_TIMESTAMP_INVALID:${route.orderId}`);
   }
   // Independent Runtimes cannot share an exact millisecond clock. Bound the
-  // proposer-controlled time like an Entity frame so it cannot drive expiry.
+  // proposer-controlled time like an Entity frame so it cannot move the deadlines.
   if (
     !Number.isSafeInteger(currentTimestamp) ||
     preparedAt - currentTimestamp > TIMING.TIMESTAMP_DRIFT_MS

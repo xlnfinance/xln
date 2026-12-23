@@ -10,12 +10,8 @@ import {
 } from '../../../../extensions/cross-j/index';
 import { isCrossJurisdictionOpeningRoute } from '../../../../extensions/cross-j/route-shape';
 import { validatePreparedCrossJurisdictionRoute } from '../../../../extensions/cross-j/prepared-route';
+import { buildCrossJurisdictionEntityOutput } from '../../j-events-htlc/cross-j-outputs';
 import {
-  buildCrossJurisdictionEntityOutput,
-  pushCrossJurisdictionEntityOutput,
-} from '../../j-events-htlc/cross-j-outputs';
-import {
-  canonicalizeCrossJurisdictionRouteForKnownEntities,
   isCrossJurisdictionRouteParticipant,
   isSameCrossJurisdictionOpening,
   mergeCrossJurisdictionRoute,
@@ -269,12 +265,11 @@ const prepareMaterializedCrossJurisdictionRoute = (
   const readyRoute = { ...cloneCrossJurisdictionRoute(publicPreparedRoute), status: 'resting' as const };
   // Both Account legs originate in one committed Entity frame. Routing them
   // together prevents one sibling from observing a half-created swap.
-  pushCrossJurisdictionEntityOutput(outputs, readyRoute.source.counterpartyEntityId, [
-    { type: 'registerCrossJurisdictionSwap', data: { route: readyRoute } },
-  ], readyRoute.sourceHubSignerId);
-  pushCrossJurisdictionEntityOutput(outputs, readyRoute.target.entityId, [
-    { type: 'registerCrossJurisdictionSwap', data: { route: readyRoute } },
-  ], readyRoute.targetHubSignerId);
+  const register: EntityTx = { type: 'registerCrossJurisdictionSwap', data: { route: readyRoute } };
+  outputs.push(
+    buildCrossJurisdictionEntityOutput(readyRoute.source.counterpartyEntityId, readyRoute.sourceHubSignerId, [register]),
+    buildCrossJurisdictionEntityOutput(readyRoute.target.entityId, readyRoute.targetHubSignerId, [register]),
+  );
   addMessage(state, `🌉 Cross-j swap ${preparedRoute.orderId} paired source and target proposals requested by hub`);
   return { newState: state, outputs };
 };
@@ -294,9 +289,7 @@ export const handlePrepareCrossJurisdictionSwapEntityTx = (
   const newState = stateForEntityTx(entityState, options);
   const outputs: EntityInput[] = [];
   try {
-    route = withCanonicalCrossJurisdictionRouteHash(
-      canonicalizeCrossJurisdictionRouteForKnownEntities(env, newState, entityTx.data.route),
-    );
+    route = withCanonicalCrossJurisdictionRouteHash(entityTx.data.route);
   } catch (error) {
     addMessage(newState, `❌ Cross-j prepare invalid route: ${error instanceof Error ? error.message : String(error)}`);
     return { newState, outputs };
@@ -315,7 +308,7 @@ export const handlePrepareCrossJurisdictionSwapEntityTx = (
     addMessage(newState, `❌ Cross-j prepare ${route.orderId} wrong source hub`);
     return { newState, outputs };
   }
-  const bindingError = validateCrossJurisdictionLocalBinding(env, newState, route);
+  const bindingError = validateCrossJurisdictionLocalBinding(newState, route);
   if (bindingError) {
     addMessage(newState, `❌ Cross-j prepare ${route.orderId} blocked: ${bindingError}`);
     return { newState, outputs };
@@ -479,9 +472,7 @@ export const handleRegisterCrossJurisdictionSwapEntityTx = (
   const incoming = entityTx.data.route;
   requireOpeningRoute(incoming);
   try {
-    route = withoutRegistryEvidence(withCanonicalCrossJurisdictionRouteHash(
-      canonicalizeCrossJurisdictionRouteForKnownEntities(env, newState, entityTx.data.route),
-    ));
+    route = withoutRegistryEvidence(withCanonicalCrossJurisdictionRouteHash(incoming));
   } catch (error) {
     addMessage(newState, `❌ Cross-j register invalid route: ${error instanceof Error ? error.message : String(error)}`);
     return { newState, outputs: [] };
@@ -490,7 +481,7 @@ export const handleRegisterCrossJurisdictionSwapEntityTx = (
     addMessage(newState, `❌ Cross-j register ${route.orderId} routed to non-participant entity`);
     return { newState, outputs: [] };
   }
-  const bindingError = validateCrossJurisdictionLocalBinding(env, newState, route);
+  const bindingError = validateCrossJurisdictionLocalBinding(newState, route);
   if (bindingError) {
     addMessage(newState, `❌ Cross-j register ${route.orderId} blocked: ${bindingError}`);
     return { newState, outputs: [] };

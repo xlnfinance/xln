@@ -591,15 +591,8 @@ pub(super) fn apply_dispute_started(
             j_nonce: nonce,
         }),
     );
-    let fanout = crate::cross_j::queue_sibling_dispute_fanout(
-        state,
-        &counterparty,
-        event
-            .metadata
-            .block_number
-            .expect("validated event block number"),
-        &mut context.events,
-    )?;
+    let fanout =
+        crate::cross_j::queue_sibling_dispute_fanout(state, &counterparty, &mut context.events)?;
     context.outputs.extend(fanout);
     push_status(
         &mut context.events,

@@ -244,11 +244,12 @@ fn a_disputed_account_leaves_no_open_admission_behind() {
 }
 
 #[test]
-fn a_cancel_beside_a_late_opening_waits_and_one_for_a_same_chain_offer_does_not() {
+fn a_cancel_of_a_late_opening_closes_its_pulls_and_one_for_a_same_chain_offer_leaves_them() {
     let hub = format!("0x{}", "f1".repeat(32));
     let user = format!("0x{}", "f2".repeat(32));
     let opened = route("resting", false);
-    let resting = prepared_route(&opened, "runtime-seed", 1).unwrap();
+    let mut resting = prepared_route(&opened, "runtime-seed", 1).unwrap();
+    set(&mut resting, "status", string("resting")).unwrap();
     let committed =
         |is_cross_chain: bool, tx: AccountTx, output: xln_rscore_engine::AccountOutput| {
             let mut state = EntityStateSlice::empty(&hub, 1_000);
@@ -299,7 +300,7 @@ fn a_cancel_beside_a_late_opening_waits_and_one_for_a_same_chain_offer_does_not(
                 inbound_position: 0,
                 transitions: vec![transition],
             };
-            crate::kernel::apply_entity_transitions(
+            let applied = crate::kernel::apply_entity_transitions(
                 state,
                 Default::default(),
                 vec![commit],
@@ -311,8 +312,12 @@ fn a_cancel_beside_a_late_opening_waits_and_one_for_a_same_chain_offer_does_not(
                 None,
                 &crate::DeterministicContext::hlt_default(),
             )
-            .unwrap()
-            .orderbook_deltas
+            .unwrap();
+            let routes = applied.state.cross_jurisdiction_swaps.as_ref().unwrap();
+            let status = text(routes.get("order-1").unwrap(), "status")
+                .unwrap()
+                .to_string();
+            (status, applied.orderbook_deltas)
         };
     let cancel = |is_cross_chain| {
         committed(
@@ -326,9 +331,12 @@ fn a_cancel_beside_a_late_opening_waits_and_one_for_a_same_chain_offer_does_not(
         )
     };
     use crate::swapbook::SameJOutputDelta;
-    assert!(cancel(true).is_empty());
+    // The order never entered the book, but only this cancel can free the user's money early.
+    assert_eq!(cancel(true).0, "clear_requested");
+    let (status, deltas) = cancel(false);
+    assert_eq!(status, "resting");
     assert!(matches!(
-        cancel(false).as_slice(),
+        deltas.as_slice(),
         [SameJOutputDelta::CancelRequest { offer_id, .. }] if offer_id == "order-1"
     ));
     // The committed resolve then frees the same-chain row beside the waiting order.
@@ -348,7 +356,7 @@ fn a_cancel_beside_a_late_opening_waits_and_one_for_a_same_chain_offer_does_not(
         maker_is_left: false,
     };
     assert!(matches!(
-        committed(false, resolve, removed).as_slice(),
+        committed(false, resolve, removed).1.as_slice(),
         [SameJOutputDelta::Remove { offer_id, .. }] if offer_id == "order-1"
     ));
 }

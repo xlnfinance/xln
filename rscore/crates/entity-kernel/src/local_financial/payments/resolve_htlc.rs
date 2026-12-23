@@ -197,7 +197,6 @@ mod tests {
                     } else {
                         secret.clone()
                     },
-                    cross_jurisdiction_route_id: None,
                     description: None,
                 },
                 &BTreeMap::from([(peer.clone(), view.clone())]),
@@ -250,7 +249,6 @@ mod tests {
                 counterparty_entity_id: peer.clone(),
                 lock_id: lock_id.clone(),
                 secret: secret.clone(),
-                cross_jurisdiction_route_id: Some("route-1".into()),
                 description: None,
             },
             &views,

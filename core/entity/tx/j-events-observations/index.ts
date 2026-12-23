@@ -52,14 +52,13 @@ export const applyExternalWalletJEvent = (context: FinalizedJEventContext): void
 };
 
 export const applySecretRevealedJEvent = (context: FinalizedJEventContext): void => {
-  const { newState, event, blockNumber, accountTxs, outputs, bookIntentSlot } = context;
+  const { newState, event, blockNumber, accountTxs, bookIntentSlot } = context;
   if (event.type !== 'SecretRevealed') {
     throw haltRuntimeFailure("J_EVENT_SECRET_ROUTE_MISMATCH", `J_EVENT_SECRET_ROUTE_MISMATCH:${event.type}`);
   }
   applyKnownHtlcSecret(
     newState,
     accountTxs,
-    outputs,
     String(event.data.hashlock),
     String(event.data.secret),
     blockNumber,
