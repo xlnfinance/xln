@@ -44,6 +44,7 @@
       <p class="name">{wallet?.label || 'Wallet'}</p>
       <h1>{setup ? 'Set a local password' : 'Unlock wallet'}</h1>
       {#if protectedHere || setup}
+        <!-- Owner decision: ask once. Keep setup as simple as unlock. -->
         <label for="local-wallet-password">Password</label>
         <input id="local-wallet-password" type="password" bind:this={passwordInput} bind:value={password} autocomplete={setup ? 'new-password' : 'current-password'} required minlength={setup ? 8 : undefined} disabled={busy} />
         <button type="submit" disabled={busy || !password}>{busy ? 'Opening…' : setup ? 'Save and open' : 'Unlock'}</button>

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { WORK_PRESETS, expectedWorkMs, formatWait, measureRound, type BrainvaultWork } from '../../runtime/brainvault';
+import { WORK_PRESETS, expectedWorkMs, formatWait, measureRound, workLabel, type BrainvaultWork } from '../../runtime/brainvault';
 import type { WalletDraft } from './CreateWallet';
 
 type RoundTime = number | 'measuring' | 'unknown';
@@ -21,12 +21,6 @@ export function useRoundTime(): RoundTime {
 const waitLabel = (work: BrainvaultWork, roundMs: RoundTime): string =>
   typeof roundMs === 'number' ? `about ${formatWait(expectedWorkMs(work, roundMs))}` : roundMs === 'measuring' ? '…' : '';
 
-export function waitSentence(work: BrainvaultWork, roundMs: RoundTime): string {
-  if (roundMs === 'measuring') return 'Measuring how long it takes on this device…';
-  if (roundMs === 'unknown') return 'This device could not measure how long it takes.';
-  return `It takes ${waitLabel(work, roundMs)} on this device.`;
-}
-
 type Props = {
   work: BrainvaultWork | null;
   draft: WalletDraft;
@@ -38,11 +32,12 @@ export function WorkLevels({ work, draft, onDraft, roundMs }: Props) {
   const digits = (value: string): string => value.replace(/[^\d]/g, '');
   return (
     <details className="disclosure" data-testid="create-advanced">
-      <summary>Change security level</summary>
-      <p className="note">
-        A higher level makes guessing your passphrase slower for a thief, and makes opening this wallet on a new device
-        slower for you. The shard count sets how much work each attempt takes. To open an existing wallet, use its original level.
-      </p>
+      <summary data-testid="create-level">
+        Security level · {work ? workLabel(work) : 'Check settings'}
+        {work && roundMs !== 'unknown' && <span className="muted" aria-live="polite"> · {waitLabel(work, roundMs)}</span>}
+      </summary>
+      <p className="note">Higher levels take longer to unlock. Restore with the original level.</p>
+      {!work && <p className="note st-dispute" role="alert">Use at least 1 shard and a multiplier from 1 to 7.</p>}
       <div className="gate-factors">
         {WORK_PRESETS.map(preset => (
           <button

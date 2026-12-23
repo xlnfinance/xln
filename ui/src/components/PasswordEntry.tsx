@@ -73,8 +73,9 @@ export function PasswordEntry({ status, id, name, seed, secretName = 'Password',
           }}
         >
           <p className="muted">{name}</p>
-          <h1>{seed ? 'Set a local password' : 'Unlock wallet'}</h1>
-          {seed && <p className="note">Encrypts this wallet on this device so you can reopen it after a reload. It does not work on another device: there you need your recovery phrase and a backup.</p>}
+          <h2>{seed ? 'Set a local password' : 'Unlock wallet'}</h2>
+          {seed && <p className="note">On another device, use your recovery phrase and backup.</p>}
+          {/* Keep setup and unlock to one password field. */}
           <label htmlFor="wallet-password">{secretName}</label>
           <input
             className="input boxed"

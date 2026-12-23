@@ -13,7 +13,7 @@ async function createWallet(page: Page): Promise<void> {
   await page.getByRole('button', { name: /Create a wallet/ }).click();
   const level = page.getByTestId('create-level');
   await expect(level).toContainText('Security level · Quick');
-  await expect(level).toContainText(/It takes about \d/, { timeout: 20_000 });
+  await expect(level).toContainText(/about \d/, { timeout: 20_000 });
   const create = page.getByRole('button', { name: 'Create wallet', exact: true });
   await page.getByLabel('Name', { exact: true }).fill('entry wallet');
   await expect(page.getByLabel('Repeat passphrase')).toHaveCount(0);

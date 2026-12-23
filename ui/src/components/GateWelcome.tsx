@@ -103,7 +103,7 @@ export function GateWelcome({ onMode, onUnlock, onLearn, testNetwork, testHubs, 
             Open test wallet
             <Icon name="arrow" size={16} />
           </button>
-          <small className="muted" id="demo-description">Password-free demo on this device. Test funds only.</small>
+          <small className="muted" id="demo-description">Password-free demo. Test funds only.</small>
         </section>
       )}
       <div className="gate-entry-actions">

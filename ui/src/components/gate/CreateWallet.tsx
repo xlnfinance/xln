@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { validateInputs } from '../../../../brainvault/src/core/index';
-import { customWork, workLabel, type BrainvaultWork } from '../../runtime/brainvault';
-import { WorkLevels, useRoundTime, waitSentence } from './WorkLevels';
+import { customWork, type BrainvaultWork } from '../../runtime/brainvault';
+import { WorkLevels, useRoundTime } from './WorkLevels';
 
 /** Everything typed on the form; `shards` stays empty until the person picks a level. */
 export type WalletDraft = { name: string; passphrase: string; shards: string; multiplier: string };
@@ -42,6 +42,7 @@ export function CreateWallet({ draft, onDraft, defaultShards, restoring, onSubmi
         <span className="field-label">Name</span>
         <input className="input" value={draft.name} onChange={event => onDraft({ name: event.target.value })} placeholder="alice" autoFocus />
       </label>
+      {/* Owner decision: ask once. Repeating the passphrase clutters the form without verifying recovery. */}
       <label className="field">
         <span className="field-label">Passphrase</span>
         <input
@@ -50,17 +51,12 @@ export function CreateWallet({ draft, onDraft, defaultShards, restoring, onSubmi
           autoComplete={restoring ? 'current-password' : 'new-password'}
           value={draft.passphrase}
           onChange={event => onDraft({ passphrase: event.target.value })}
-          placeholder="Long, and used nowhere else"
+          placeholder="Use a unique passphrase"
         />
       </label>
-      <p className="note">Keep your name, passphrase and security level for recovery.</p>
-      <p className="note" role="status" data-testid="create-level">
-        {work
-          ? <><strong>Security level · {workLabel(work)}</strong>. {waitSentence(work, roundMs)}</>
-          : 'Enter a level of at least 1 shard and a memory multiplier from 1 to 7.'}
-      </p>
-      {work?.doNotFund ? <p className="note st-dispute">This level is for tests only. Do not put money in this wallet.</p> : null}
+      <p className="note">Save your name, passphrase and level for recovery.</p>
       <WorkLevels work={work} draft={draft} onDraft={onDraft} roundMs={roundMs} />
+      {work?.doNotFund && <p className="note st-dispute">Test only. Do not put money in this wallet.</p>}
       {children}
       <div className="gate-form-actions">
         <button type="button" className="btn quiet" onClick={onBack}>

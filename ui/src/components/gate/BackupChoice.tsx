@@ -31,10 +31,7 @@ export function BackupChoice({ enabled, address, error, onToggle, onAddress }: P
         </label>
       )}
       <TowerError error={error} />
-      <p className="note">
-        Your name, passphrase and level bring back the keys. The backup brings back your account balances; it is
-        encrypted before it leaves this device.
-      </p>
+      <p className="note">Backups restore balances and are encrypted on this device.</p>
       {!defaultTowerUrl() && <p className="note">This network has no default tower. Add the address of one you trust.</p>}
     </details>
   );
