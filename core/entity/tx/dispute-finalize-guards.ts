@@ -133,8 +133,8 @@ export function scrubSourceHashLadderRegistrationsForCounterparty(
     route.source.counterpartyEntityId.toLowerCase() === self && route.source.entityId.toLowerCase() === counterparty);
   const before = batch.hashLadderRegistrations.length;
   batch.hashLadderRegistrations = batch.hashLadderRegistrations.filter(registration => {
-    const slot = { ladderHash: ladderHashForPull(registration), deadline: registration.deadline };
-    return !routes.some(route => routeLegOfRegistrySlot(route, stackId, slot) === 'source');
+    const ladderHash = ladderHashForPull(registration);
+    return !routes.some(route => routeLegOfRegistrySlot(route, stackId, ladderHash) === 'source');
   });
   return before - batch.hashLadderRegistrations.length;
 }

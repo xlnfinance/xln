@@ -134,7 +134,7 @@ export const handleRuntimeAdapterRead = async (
   }, RUNTIME_ADAPTER_PENDING_READ_LOG_MS);
   try {
     const payload = await resolveRuntimeAdapterRead(
-      buildRuntimeAdapterReadContext(env, deps),
+      { ...buildRuntimeAdapterReadContext(env, deps), includeVerifiedHubSigner: state.authLevel === 'admin' },
       msg.path,
       msg.query,
     );

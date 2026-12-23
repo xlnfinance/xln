@@ -14,8 +14,7 @@ import {
   cloneCrossJurisdictionRoute,
   withCanonicalCrossJurisdictionRouteHash,
 } from '../../../core/extensions/cross-j';
-import { crossJDeadlines, crossJRouteEnd } from '../../../core/extensions/cross-j/deadlines';
-import { toUnixS, unixSToUnixMs } from '../../../core/protocol/units';
+import { crossJOpeningEnd } from '../../../core/extensions/cross-j/deadlines';
 import { appendDefaultProposerCrossJMaterializations } from '../../../core/entity/transition/cross-j-proposer-materialization';
 import {
   addr,
@@ -194,9 +193,8 @@ const addPull = (value: EntityState, peer: string, route: CrossJurisdictionSwapR
     pullId: pull.pullId,
     tokenId: pull.tokenId,
     amount: pull.signedAmount,
-    claimedRatio: 0,
     fullHash: pull.fullHash,
-    partialRoot: pull.partialRoot, deadline: pull.deadline,
+    partialRoot: pull.partialRoot,
     crossJurisdiction: buildCrossJurisdictionPullBinding(route, role),
     createdHeight: 0,
     createdTimestamp: NOW,
@@ -260,11 +258,10 @@ export const executeCrossJEntityKindsGroupD = async () => {
   addPull(targetState, TARGET_USER, resting, 'target');
   cases.push(await runCase('crossPullClose', targetState, targetClose));
 
-  // Wake after the source deadline without rewriting a signed route or its pull IDs.
+  // The wake never closes an order, however old it is.
   const sweepState = state(SOURCE_HUB, SOURCE_HUB_SIGNER, SOURCE_USER, resting);
   addPull(sweepState, SOURCE_USER, resting, 'source');
-  const { source } = crossJDeadlines(resting);
-  sweepState.timestamp = unixSToUnixMs(toUnixS(source + 1));
+  sweepState.timestamp = crossJOpeningEnd(resting) + 1;
   cases.push(await runCase(
     'orderbookSweepCrossJurisdiction',
     sweepState,
@@ -273,7 +270,7 @@ export const executeCrossJEntityKindsGroupD = async () => {
 
   const finished: CrossJurisdictionSwapRoute = { ...filledRoute(), status: 'settled' };
   const finishedState = state(SOURCE_USER, SOURCE_USER_SIGNER, SOURCE_HUB, finished);
-  finishedState.timestamp = crossJRouteEnd(finished);
+  finishedState.timestamp = crossJOpeningEnd(finished);
   cases.push(await runCase(
     'orderbookSweepCrossJurisdictionAfterEnd',
     finishedState,

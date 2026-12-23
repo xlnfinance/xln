@@ -30,12 +30,13 @@ pub(crate) struct ActiveDispute {
     /// `(nonce, proposerIsLeft)`, the order in which the chain prefers proofs.
     pub(crate) initial_rank: (u64, bool),
     pub(crate) initial_hash: [u8; 32],
+    /// The second the chain started it, or 0 before that.
+    pub(crate) start: u64,
     pub(crate) timeout: u64,
     pub(crate) observed_on_chain: bool,
     pub(crate) finalize_queued: bool,
     pub(crate) selected_counter_nonce: Option<u64>,
     selected_counter: Option<(bool, [u8; 32])>,
-    pub(crate) recovery: Option<CanonicalValue>,
     starter_initial_arguments: Vec<u8>,
     pub(crate) starter_counter_arguments: Vec<u8>,
     starter_counter_commitment: [u8; 32],
@@ -67,12 +68,12 @@ impl ActiveDispute {
             ),
             initial_hash: hash("initialProofbodyHash")?
                 .ok_or_else(|| invalid(KIND, "INITIAL_PROOFBODY_HASH"))?,
+            start: fields.u64_field("disputeStartTimestamp").unwrap_or(0),
             timeout: fields.u64_field("disputeTimeout").unwrap_or(0),
             observed_on_chain: fields.bool_field("observedOnChain") == Some(true),
             finalize_queued: fields.bool_field("finalizeQueued") == Some(true),
             selected_counter_nonce: fields.u64_field("selectedCounterNonce"),
             selected_counter: selected_role.zip(hash("selectedCounterProofbodyHash")?),
-            recovery: fields.field("crossJurisdictionRecovery").cloned(),
             starter_initial_arguments: arguments("starterInitialArguments")?,
             starter_counter_arguments: arguments("starterCounterArguments")?,
             starter_counter_commitment: hash("starterCounterProofCommitment")?.unwrap_or(ZERO_WORD),
@@ -217,14 +218,13 @@ fn finalization_is_queued(
 fn replace_active(
     counterparty: &str,
     dispute: &ResidentAccountDisputeView,
-    dispute_prepare: Option<CanonicalValue>,
     active: CanonicalValue,
 ) -> (String, AccountEnvelopeMutation) {
     (
         counterparty.to_string(),
         AccountEnvelopeMutation::ReplaceDisputeLifecycle {
             status: dispute.status.clone(),
-            dispute_prepare,
+            dispute_prepare: None,
             active_dispute: Some(active),
         },
     )
@@ -278,7 +278,7 @@ fn admit_finalize<'a>(
             "finalizeQueued",
             Some(CanonicalValue::Bool(true)),
         );
-        mutations.push(replace_active(counterparty, dispute, None, value));
+        mutations.push(replace_active(counterparty, dispute, value));
         return Ok(Err(format!(
             "ℹ️ disputeFinalize already present in batch lifecycle for {last4}"
         )));
@@ -300,57 +300,6 @@ fn admit_finalize<'a>(
     Ok(Ok((dispute, value)))
 }
 
-/// Results of the source chain that the selected proof still waits for, after
-/// the plan is computed again from the current routes. The signed Target slot
-/// stays writable until the dispute timeout; after it a missing result is zero.
-fn missing_recovery_results(
-    state: &EntityStateSlice,
-    counterparty: &str,
-    dispute: &ResidentAccountDisputeView,
-    active: &ActiveDispute,
-    value: &mut CanonicalValue,
-    mutations: &mut Vec<(String, AccountEnvelopeMutation)>,
-) -> Result<usize, EntityKernelError> {
-    let Some(current) = active.recovery.as_ref() else {
-        return Ok(0);
-    };
-    let recovery =
-        crate::cross_j::target_recovery_value(state, counterparty, dispute, Some(current))?;
-    let missing = recovery
-        .as_ref()
-        .map(missing_results)
-        .transpose()?
-        .unwrap_or(0);
-    set_object_field(value, "crossJurisdictionRecovery", recovery);
-    mutations.push(replace_active(
-        counterparty,
-        dispute,
-        dispute.dispute_prepare.clone(),
-        value.clone(),
-    ));
-    let now = state.timestamp / 1_000;
-    if active.timeout > 0 && now >= active.timeout {
-        return Ok(0);
-    }
-    Ok(missing)
-}
-
-fn missing_results(recovery: &CanonicalValue) -> Result<usize, EntityKernelError> {
-    let recovery = object(recovery, KIND, "CROSS_J_RECOVERY")?;
-    let (Some(CanonicalValue::Array(required)), Some(CanonicalValue::Object(results))) = (
-        recovery.field("requiredPullIds"),
-        recovery.field("resultsByPullId"),
-    ) else {
-        return Err(invalid(KIND, "CROSS_J_RECOVERY"));
-    };
-    Ok(required
-        .iter()
-        .filter(|id| {
-            !matches!(id, CanonicalValue::String(id) if results.iter().any(|(known, _)| known == id))
-        })
-        .count())
-}
-
 /// Seconds from which `Court` accepts this proof from this caller, and whether
 /// the proof awaits reveals: it has Payments or Pulls. The starter leaves the
 /// other side its own response time after a counter was selected or when such
@@ -360,8 +309,9 @@ pub(crate) fn submit_at(
     active: &ActiveDispute,
     body: &ProofBody,
 ) -> Result<(u64, bool), EntityKernelError> {
+    let evaluator = clause_evaluator(dispute, KIND)?;
     let deadline =
-        crate::cross_j::proof_body_reveal_deadline(body, clause_evaluator(dispute, KIND)?)?;
+        crate::cross_j::proof_body_reveal_deadline(body, evaluator, active.start)?;
     let base = deadline.map_or(active.timeout, |deadline| active.timeout.max(deadline) + 1);
     let caller_is_starter = dispute.owner_is_left == active.started_by_left;
     let grace =
@@ -390,7 +340,7 @@ enum SubmitTime {
 /// - no Payments or Pulls: the non-starter may at once accept the state that the
 ///   starter chose and signed; its outer Hanko makes that mutual consent;
 /// - the starter has no fresh answer of its peer and waits for the timeout;
-/// - Payments or Pulls: both wait until every signed reveal deadline has passed.
+/// - Payments or Pulls: both wait until every reveal window has passed.
 fn submit_time(
     state: &EntityStateSlice,
     dispute: &ResidentAccountDisputeView,
@@ -521,20 +471,6 @@ pub(crate) fn apply_finalize(
         return Ok(());
     };
     let now = state.timestamp;
-    let missing =
-        missing_recovery_results(state, counterparty, dispute, &active, &mut value, mutations)?;
-    if missing > 0 {
-        schedule_deadline(state, counterparty, now + 1_000)?;
-        status(
-            events,
-            format!(
-                "⏳ disputeFinalize waiting for {missing} cross-j source result(s) required by the selected proof (nowSec={}, timeoutSec={})",
-                now / 1_000,
-                active.timeout
-            ),
-        );
-        return Ok(());
-    }
     assert_counter_identity(state, dispute, &active, counterparty, &proof)?;
     let submit = submit_time(state, dispute, &active, &proof)?;
     let mut finalization = final_dispute_proof(counterparty, dispute, &active, proof)?;
@@ -580,7 +516,7 @@ pub(crate) fn apply_finalize(
         "finalizeQueued",
         Some(CanonicalValue::Bool(true)),
     );
-    mutations.push(replace_active(counterparty, dispute, None, value));
+    mutations.push(replace_active(counterparty, dispute, value));
     status(
         events,
         format!(

@@ -77,7 +77,7 @@ const observedIsOtherLegParticipant = (
  * their own Account dispute.
  *
  * A command whose route this Entity does not hold, or holds in another role, is
- * refused. A forgotten route needs no clock: no chain can pay it any more.
+ * refused. A route is forgotten only when neither Account holds its Pull.
  */
 export const handleCrossJurisdictionForceSiblingDisputeEntityTx = async (
   env: EntityRuntimeContext,

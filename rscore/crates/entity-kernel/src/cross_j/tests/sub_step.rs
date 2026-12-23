@@ -59,7 +59,6 @@ fn match_deltas(
         None,
         &Default::default(),
         &Default::default(),
-        0,
     )
     .expect("prepare production matcher");
     let results = prepared

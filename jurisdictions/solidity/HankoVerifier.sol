@@ -75,31 +75,13 @@ library HankoVerifier {
     bytes32 hash,
     bool currentOnly
   ) external view returns (bytes32 entityId, bool success) {
-    (entityId, success,,) = _verify(entities, hankoData, hash, currentOnly);
-  }
-
-  /// @notice Verify a Hanko and also return the earliest-expiring retired board claim used.
-  function verifyWithExpiry(
-    mapping(bytes32 => Entity) storage entities,
-    bytes calldata hankoData,
-    bytes32 hash
-  ) external view returns (bytes32 entityId, bool success, bytes32 expiringBoardHash, uint256 minValidUntil) {
-    return _verify(entities, hankoData, hash, false);
-  }
-
-  function _verify(
-    mapping(bytes32 => Entity) storage entities,
-    bytes calldata hankoData,
-    bytes32 hash,
-    bool currentOnly
-  ) private view returns (bytes32 entityId, bool success, bytes32 expiringBoardHash, uint256 minValidUntil) {
     if (hankoData.length > MAX_HANKO_BYTES) revert HankoProofTooLarge();
     if (hankoData.length == 65) {
       address signer = recoverRaw(hash, hankoData);
-      if (signer == address(0)) return (bytes32(0), false, bytes32(0), 0);
+      if (signer == address(0)) return (bytes32(0), false);
       entityId = singleSignerEntityId(signer);
-      if (!_boardMatches(entities[entityId], entityId, entityId, currentOnly)) return (bytes32(0), false, bytes32(0), 0);
-      return (entityId, true, bytes32(0), 0);
+      if (!_boardMatches(entities[entityId], entityId, entityId, currentOnly)) return (bytes32(0), false);
+      return (entityId, true);
     }
     HankoBytes memory hanko = abi.decode(hankoData, (HankoBytes));
     bytes[] memory memberSignatures = hanko.memberSignatures;
@@ -109,15 +91,15 @@ library HankoVerifier {
     uint256 signatureCount = _signatureCount(hanko.packedSignatures);
     uint256 totalEntities = hanko.placeholders.length + signatureCount + hanko.claims.length;
     _assertShape(hanko, signatureCount, totalEntities);
-    if (hanko.claims.length == 0) return (bytes32(0), false, bytes32(0), 0);
+    if (hanko.claims.length == 0) return (bytes32(0), false);
 
     _assertUniquePlaceholders(hanko.placeholders);
     (bool[] memory memberValid, uint256 memberCount, bool membersOk) =
       _validateMemberSignatures(hash, hanko.placeholders, memberSignatures);
-    if (!membersOk) return (bytes32(0), false, bytes32(0), 0);
-    if (signatureCount == 0 && memberCount == 0) return (bytes32(0), false, bytes32(0), 0);
+    if (!membersOk) return (bytes32(0), false);
+    if (signatureCount == 0 && memberCount == 0) return (bytes32(0), false);
     address[] memory signers = _recoverSigners(hash, hanko.placeholders, hanko.packedSignatures, signatureCount);
-    if (signers.length != signatureCount) return (bytes32(0), false, bytes32(0), 0);
+    if (signers.length != signatureCount) return (bytes32(0), false);
     bool[] memory usedPlaceholders = new bool[](hanko.placeholders.length);
     bool[] memory usedSignatures = new bool[](signatureCount);
 
@@ -137,22 +119,13 @@ library HankoVerifier {
       );
       Entity storage entity = entities[claim.entityId];
       if (!_boardMatches(entity, claim.entityId, boardHash, currentOnly)) {
-        return (bytes32(0), false, bytes32(0), 0);
+        return (bytes32(0), false);
       }
-      if (votingPower < claim.threshold) return (bytes32(0), false, bytes32(0), 0);
-      if (!currentOnly && entity.currentBoardHash != bytes32(0) && boardHash != entity.currentBoardHash) {
-        uint256 validUntil = boardHash == entity.previousBoardHash
-          ? entity.previousBoardValidUntil
-          : (boardHash == entity.previousBoardHash2 ? entity.previousBoardValidUntil2 : 0);
-        if (validUntil > block.timestamp && (minValidUntil == 0 || validUntil < minValidUntil)) {
-          minValidUntil = validUntil;
-          expiringBoardHash = boardHash;
-        }
-      }
+      if (votingPower < claim.threshold) return (bytes32(0), false);
     }
 
     _assertMinimalProof(hanko, signatureCount, usedPlaceholders, usedSignatures);
-    return (hanko.claims[hanko.claims.length - 1].entityId, true, expiringBoardHash, minValidUntil);
+    return (hanko.claims[hanko.claims.length - 1].entityId, true);
   }
 
   /// @notice Lazy entity id of an EOA: keccak256 of its canonical 1-of-1 board.

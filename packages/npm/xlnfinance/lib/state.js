@@ -12,6 +12,7 @@ import {
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import metadata from '../package.json' with { type: 'json' };
 
 export const PACKAGE_ROOT = fileURLToPath(new URL('..', import.meta.url));
 export const PORT = process.env['XLNFINANCE_PORT'] ?? '8080';
@@ -36,7 +37,8 @@ const makePaths = (mode) => {
   return Object.freeze({
     mode,
     stateDir,
-    app: join(PACKAGE_ROOT, 'app'),
+    app: metadata.xlnDesktop ? join(PACKAGE_ROOT, '../frontend/build') : join(PACKAGE_ROOT, 'app'),
+    ui: metadata.xlnDesktop ? join(PACKAGE_ROOT, '../ui/dist') : join(PACKAGE_ROOT, 'dist', 'ui'),
     server: join(PACKAGE_ROOT, 'dist', 'server.js'),
     brainvaultWorker: join(PACKAGE_ROOT, 'dist', 'brainvault-worker-native.js'),
     launcherClient: join(PACKAGE_ROOT, 'dist', 'launcher-client.js'),

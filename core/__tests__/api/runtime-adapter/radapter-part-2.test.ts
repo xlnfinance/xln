@@ -468,7 +468,6 @@ test('runtime adapter preserves dispute preparation, observed finality and clear
     reason: 'user requested dispute',
     pendingOrderbookRemovalIds: ['cross-order-to-remove'],
     startIntent: { starterInitialArguments: proofArguments, description: 'original private start intent' },
-    crossJurisdictionRecovery: { requiredPullIds: ['cross-pull-to-recover'], resultsByPullId: {} },
   };
   const read = async () => {
     // No historical loaders or DB are supplied: this must remain a latest-state point read.
@@ -538,7 +537,6 @@ test('runtime adapter preserves dispute preparation, observed finality and clear
   });
   expect(observed.disputePrepare).toBeUndefined();
   expect(account.activeDispute?.starterInitialArguments).toBe(proofArguments);
-  expect(account.activeDispute?.crossJurisdictionRecovery?.requiredPullIds).toEqual(['cross-pull-to-recover']);
   if (!account.activeDispute) throw new Error('DISPUTE_VIEW_OBSERVED_STATE_MISSING');
   Object.assign(account.activeDispute, {
     selectedCounterNonce: 15,

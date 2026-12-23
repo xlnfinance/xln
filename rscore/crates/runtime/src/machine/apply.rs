@@ -1032,21 +1032,6 @@ fn derived_wake_jobs(
             due_at: timelock,
         })
         .collect::<Vec<_>>();
-    let claims = xln_rscore_entity_kernel::source_claims_due(
-        &state.entity,
-        &mut replica.accounts,
-        now,
-        Some(state.accounts_root),
-    )?;
-    jobs.extend(
-        claims
-            .into_iter()
-            .map(|(due_at, pull_id, _)| ScheduledWakeJob {
-                kind: ScheduledWakeJobKind::Hook,
-                id: format!("cross-j-source-claim:{pull_id}"),
-                due_at,
-            }),
-    );
     let secret_accounts = replica.accounts.secret_due_accounts(
         xln_rscore_entity_kernel::waiting_secret_locks(&state.entity)
             .map_err(RuntimeMachineError::EntityFinancial)?,

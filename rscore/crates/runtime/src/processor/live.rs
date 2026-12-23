@@ -27,7 +27,8 @@ use crate::{
 use ethabi::ethereum_types::U256;
 use xln_rscore_batch::{AccountId, ResidentAccountStatusView};
 use xln_rscore_engine::TokenId;
-use xln_rscore_entity_kernel::TIMESTAMP_DRIFT_MS;
+use xln_rscore_engine::cross_j_route::carry_after;
+use xln_rscore_entity_kernel::{RevealCarry, TIMESTAMP_DRIFT_MS};
 
 use super::{DurableRuntimeProcessor, DurableRuntimeProcessorError, RuntimeProcessReport};
 
@@ -1171,29 +1172,32 @@ impl ResidentRuntimeService {
         Ok(())
     }
 
-    /// Beside the frame loop: it needs nothing but the committed routes, so it also runs while a
+    /// Beside the frame loop: it needs nothing but committed state, so it also runs while a
     /// jurisdiction catches up. Only a fault of this Runtime itself leaves it as an error.
     fn carry_reveals(&mut self, now: u64) -> Result<(), ResidentRuntimeServiceError> {
         let Some(operator_key) = self.j_submit_operator_key else {
             return Ok(());
         };
         // One transaction a turn, on the thread that also signs and sends the batches.
-        if let Some((order, registration)) = self.reveal_carrier.next_finding() {
+        if let Some((carry, registration)) = self.reveal_carrier.next_finding() {
             if let Some(report) = self.sync_committed()? {
                 self.deferred_publication.add(report)?;
             }
             let replica = self.processor.replica()?;
-            let sent = reveal_stack(replica, &order.target, operator_key).and_then(|chain| {
+            let sent = reveal_stack(replica, &carry.target, operator_key).and_then(|chain| {
                 let (rpc, config) = chain;
                 let queued = &self.pending_runtime_txs;
                 let signed = signed_nonces(replica, queued, config.chain_id, &operator_key)?;
                 JSubmitter::new(&rpc, config)?.submit_target_reveal(&registration, &signed)
             });
-            self.reveal_carrier.finish(&order, sent);
+            self.reveal_carrier.finish(&carry, sent);
         }
+        if !self.reveal_carrier.starts_scan(now) {
+            return Ok(());
+        }
+        let due = due_reveal_carries(&mut self.processor, now / 1_000)?;
         let replica = self.processor.replica()?;
-        let entities = replica.state.e_replicas.values().map(|slot| &slot.entity);
-        self.reveal_carrier.scan(entities, now, |stack| {
+        self.reveal_carrier.scan(due, now, |stack| {
             let (rpc, config) = reveal_stack(replica, stack, operator_key)?;
             let depository = config.depository_address;
             Ok(RevealRegistry { rpc, depository })
@@ -1205,6 +1209,32 @@ impl ResidentRuntimeService {
         self.ingress.shutdown()?;
         Ok(())
     }
+}
+
+/// Every open swap that pays a local Entity in a Target dispute, once its Source ratio is final.
+fn due_reveal_carries(
+    processor: &mut DurableRuntimeProcessor,
+    now_seconds: u64,
+) -> Result<BTreeSet<RevealCarry>, ResidentRuntimeServiceError> {
+    let mut open = Vec::new();
+    for (key, slot) in &processor.replica()?.state.e_replicas {
+        let swaps = xln_rscore_entity_kernel::open_target_swaps(&slot.entity)
+            .map_err(|error| ResidentRuntimeServiceError::JSubmit(error.to_string()))?;
+        open.extend(swaps.into_iter().map(|swap| (key.clone(), swap)));
+    }
+    let mut due = BTreeSet::new();
+    for (key, (hub, carry)) in open {
+        let fields = processor.account_envelope_fields(&key, AccountId::from_bytes(hub))?;
+        let start = fields.iter().flatten().find_map(|(name, dispute)| {
+            dispute
+                .u64_field("disputeStartTimestamp")
+                .filter(|start| name == "activeDispute" && *start > 0)
+        });
+        if start.is_some_and(|start| now_seconds > carry_after(start)) {
+            due.insert(carry);
+        }
+    }
+    Ok(due)
 }
 
 /// The chain that a hash-ladder route names, with a bound on every answer.

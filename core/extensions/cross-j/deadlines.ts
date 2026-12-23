@@ -1,88 +1,74 @@
 import { RESPONSE_SECONDS } from '../../account/config/dispute-config';
-import { toUnixMs, toUnixS, unixMsToUnixSFloor, type UnixS } from '../../protocol/units';
-import { haltRuntimeFailure } from '../../protocol/errors/failure-taxonomy';
+import type { AccountReplica } from '../../types/account';
 import type { CrossJurisdictionSwapRoute } from '../../types/cross-jurisdiction';
 
-// A protocol constant in seconds, never computed from operator settings: another poll or confirmation setting would
-// split consensus or stop the replay of an open order.
-export const CROSS_J_LEG_MARGIN = RESPONSE_SECONDS;
-
 const DAY_MS = 24 * 60 * 60 * 1_000;
+
 /**
- * An order has no term of its own: no expiry field, no expiry status, no timer that closes it.
+ * A cross-chain order has no term: no expiry field, no expiry status, no timer that closes it, and its Pulls name no
+ * time at all. It rests until it is removed, a partially filled one like any other.
  *
- * There is one way to remove an order. The user asks the Hub, the Hub commands the orderbook and closes both Pulls. If
- * the Hub does not answer, the user starts a dispute, and the chain settles the Pulls. An expiry would only repeat this:
- * it cannot free a Pull that the peer signed, because just a new signature or the chain can do that, and it cannot stop
- * a Hub that ignores a cancel, because the same Hub would run the clock. It would add a field to sign, a status, wakes
- * and races around one moment, and protect nobody. A partially filled order is an order like any other.
+ * There is one way to remove it. The user asks the Hub, the Hub commands the orderbook and closes both Pulls. If the
+ * Hub does not answer, the user starts a dispute, and the chain settles the Pulls. An expiry would only repeat this: it
+ * cannot free a Pull that the peer signed, because just a new signature or the chain can do that, and it cannot stop a
+ * Hub that ignores a cancel, because the same Hub would run the clock. A date inside the Pull was tried and is the same
+ * thing under another name: trading had to stop before it, and every filled order had to go to the chain.
  *
- * The deadlines below are not order terms. They tell the chain until when it accepts a reveal, and every Pull needs one.
- * Both follow from the time the user signed. The last day on the source chain is for the Hub's reveal, and one more day
- * on the target chain is for the user to carry it there.
+ * So only a dispute runs a clock. Both windows start with the dispute on their own chain (ClauseEvaluator.sol):
  *
- * Neither day can be shortened below the time a transaction may need, nor shared. The Hub may reveal in the last second
- * of Source, and a user with less than a full day left on Target pays for nothing (`short_gap_loses` in
- * proofs/lean/CrossJ.lean).
+ *   Target dispute starts                    b
+ *   the user starts the Source dispute       by b + 1 day
+ *   the Hub reveals on Source                by b + 2 days
+ *   the user copies the ratio to Target      by b + 3 days
+ *
+ * A swap needs its user online for that. No watchtower takes part, neither to start a dispute nor to carry a reveal:
+ * one that may start a dispute can agree with the Hub, start it with an old state and give the user's money away.
+ *
+ * proofs/lean/CrossJ.lean proves it for any Hub (`user_safe`, `order_never_expires`), and shows what is lost with a
+ * shorter day on either chain (`short_source_window_loses`, `short_target_window_loses`).
  */
-export const crossJDeadlines = (
-  route: Pick<CrossJurisdictionSwapRoute, 'createdAt'>,
-): { source: UnixS; target: UnixS } => {
-  const { createdAt } = route;
-  if (!Number.isSafeInteger(createdAt + 4 * CROSS_J_LEG_MARGIN * 1_000) || createdAt <= 0) {
-    throw haltRuntimeFailure('CROSS_J_CREATED_AT_INVALID', 'CROSS_J_CREATED_AT_INVALID');
-  }
-  const source = toUnixS(unixMsToUnixSFloor(toUnixMs(createdAt)) + 3 * CROSS_J_LEG_MARGIN);
-  return { source, target: toUnixS(source + CROSS_J_LEG_MARGIN) };
+const CROSS_J_SOURCE_REVEAL_SECONDS = RESPONSE_SECONDS;
+const CROSS_J_TARGET_OPEN_SECONDS = 3 * RESPONSE_SECONDS;
+
+/** When a Pull of that leg takes no more evidence, in seconds. Parity target: ClauseEvaluator._pullWindowEnd. */
+export const crossJPullWindowEnd = (isSource: boolean, disputeStartTimestamp: number): number =>
+  disputeStartTimestamp + (isSource ? CROSS_J_SOURCE_REVEAL_SECONDS : CROSS_J_TARGET_OPEN_SECONDS);
+
+/** Whether a Source reveal of that second pays nothing: the contract reads a slot that rose after the window as zero. */
+export const isCrossJSourceRevealLate = (
+  account: Pick<AccountReplica, 'activeDispute'> | undefined,
+  revealedAt: number,
+): boolean => {
+  const start = account?.activeDispute?.disputeStartTimestamp;
+  return start !== undefined && start > 0 && revealedAt > crossJPullWindowEnd(true, start);
 };
 
 /**
- * When a filled order goes to the chain, in milliseconds: the Hub has the whole last day to publish. From here on it
- * reveals nothing to the user off chain: a user that keeps the Target half and ignores the Source half would be paid
- * for free. A claim that starts later than a full day before the deadline loses the same way (`late_claim_loses` in
- * proofs/lean/CrossJ.lean).
+ * After this second the Source ratio is final, so the user pays for one copy to Target. Copying earlier would pay for
+ * every small raise that a Hub cares to make.
  */
-export const crossJSourceClaimAt = (sourceDeadline: number): number => (sourceDeadline - CROSS_J_LEG_MARGIN) * 1_000;
+export const crossJCarryAfter = (targetDisputeStart: number): number =>
+  crossJPullWindowEnd(false, targetDisputeStart) - RESPONSE_SECONDS;
 
-/**
- * From the source claim on, the Hub may already be revealing its ratio on chain, so the order can neither open nor fill
- * any more. This limit belongs to the Pull. It closes nothing: a cancel still goes through the Hub, or a dispute.
- */
-export const isCrossJSourceClaimDue = (route: Pick<CrossJurisdictionSwapRoute, 'createdAt'>, now: number): boolean =>
-  now >= crossJSourceClaimAt(crossJDeadlines(route).source);
-
-/**
- * Whether it is too late to sign this pair. The Hub can publish the reveal before the user signs, so the user needs a
- * full day on Target after its signature, and Target ends one day after Source (`late_open_loses` in
- * proofs/lean/CrossJ.lean).
- */
-export const isCrossJOpeningLate = (route: CrossJurisdictionSwapRoute, now: number): boolean =>
-  route.sourcePull !== undefined && Math.floor(now / 1_000) > route.sourcePull.deadline;
-
-/** How often a route that something still names is looked at again after its end. */
+/** How often a route that something still names is looked at again. */
 export const CROSS_J_ROUTE_RECHECK_MS = DAY_MS;
 
-/** From this moment, in milliseconds, no chain accepts a claim for the order. */
-export const crossJRouteEnd = (route: Pick<CrossJurisdictionSwapRoute, 'createdAt'>): number =>
-  (crossJDeadlines(route).target + 1) * 1_000;
-
 /**
- * Why an Entity that does not know this order never starts to keep it, or null. The two bounds together keep every
- * order for about five days at most.
+ * Until this moment the order can still open. It says nothing about how long an open order rests. The hash of a route
+ * may open once, because its secrets are public after the first close. So an Entity remembers a route until nothing can
+ * open it any more, and refuses one that is older.
  */
-export const crossJNewRouteError = (route: CrossJurisdictionSwapRoute, now: number): string | null => {
-  if (now >= crossJRouteEnd(route)) return 'the order is over';
-  return route.createdAt > now + DAY_MS ? 'the order was created in the future' : null;
-};
+export const crossJOpeningEnd = ({ createdAt }: Pick<CrossJurisdictionSwapRoute, 'createdAt'>): number =>
+  createdAt + DAY_MS;
+
+export const isCrossJOpeningLate = (route: Pick<CrossJurisdictionSwapRoute, 'createdAt'>, now: number): boolean =>
+  now >= crossJOpeningEnd(route);
 
 /** Why no order created at that time can open at `now`, or null. */
-export const crossJOpeningTimeError = (route: CrossJurisdictionSwapRoute, now: number): string | null =>
-  isCrossJSourceClaimDue(route, now) ? 'too late to open its Pulls' : crossJNewRouteError(route, now);
-
-export const assertCrossJDeadlines = (route: CrossJurisdictionSwapRoute): void => {
-  const deadlines = crossJDeadlines(route);
-  if (!route.sourcePull && !route.targetPull) return;
-  if (route.sourcePull?.deadline !== deadlines.source || route.targetPull?.deadline !== deadlines.target) {
-    throw haltRuntimeFailure('CROSS_J_DEADLINE_ORDER', 'CROSS_J_DEADLINE_ORDER');
-  }
+export const crossJOpeningTimeError = (
+  route: Pick<CrossJurisdictionSwapRoute, 'createdAt'>,
+  now: number,
+): string | null => {
+  if (isCrossJOpeningLate(route, now)) return 'too late to open its Pulls';
+  return route.createdAt > now + DAY_MS ? 'the order was created in the future' : null;
 };

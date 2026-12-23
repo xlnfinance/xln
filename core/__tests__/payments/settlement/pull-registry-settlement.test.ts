@@ -1,4 +1,3 @@
-import parityVectors from '../../../../rscore/fixtures/cross-j-absolute-deadline.json';
 import { describe, expect, test } from 'bun:test';
 import { ethers } from 'ethers';
 import type { ClauseEvaluator } from '../../../../jurisdictions/typechain-types/ClauseEvaluator.sol/ClauseEvaluator';
@@ -18,7 +17,6 @@ const jurisdiction = { chainId: 1, depositoryAddress: addr('31') };
 const clauseEvaluatorAddress = `0x${'44'.repeat(20)}`;
 const pull: CrossJurisdictionPullLeg = {
   pullId: 'target-pull',
-  deadline: 120,
   tokenId: 1,
   amount: 100n,
   signedAmount: 100n,
@@ -26,7 +24,7 @@ const pull: CrossJurisdictionPullLeg = {
   partialRoot: secret('42'),
 };
 
-const proofbody = (claimedRatio: number, signedAmount = pull.signedAmount, deadline = pull.deadline): ProofBodyStruct => ({
+const proofbody = (signedAmount = pull.signedAmount, isSource = false): ProofBodyStruct => ({
   watchSeed: secret('43'),
   leftResponseSeconds: 10,
   rightResponseSeconds: 20,
@@ -43,8 +41,7 @@ const proofbody = (claimedRatio: number, signedAmount = pull.signedAmount, deadl
         pull: [{
           deltaIndex: 0,
           amount: encodeSignedAmount(signedAmount),
-          claimedRatio,
-          deadline,
+          isSource,
           fullHash: pull.fullHash,
           partialRoot: pull.partialRoot,
         }],
@@ -73,30 +70,12 @@ const activeAccount = () => {
 };
 
 describe('finalized Pull registry settlement parity', () => {
-  test('changing only a Pull deadline changes signed bytes and rejects substitution', () => {
-    // Both legs share the ladder. The deadline alone says which registry slot pays this one.
-    const original = proofbody(0);
-    const changed = proofbody(0, pull.signedAmount, pull.deadline + 1);
-    expect(ethers.keccak256(original.transformers[0]!.encodedBatch))
-      .not.toBe(ethers.keccak256(changed.transformers[0]!.encodedBatch));
-    expect(() => resolveFinalizedPullFillRatio({
-      account: activeAccount(), proofbody: changed, canonicalClauseEvaluatorAddress: clauseEvaluatorAddress,
-      expectedPull: pull, registryFillRatio: 65535,
-    })).toThrow('CROSS_J_FINAL_PULL_MISSING');
-  });
-
-  test('shared TS/Rust signed ABI settlement vectors', () => {
-    for (const vector of parityVectors) {
-      const account = activeAccount();
-      account.activeDispute!.disputeStartTimestamp = vector.start;
-      account.activeDispute!.disputeTimeout = vector.start + 30;
-      const body = proofbody(vector.claimed, 100n, vector.deadline);
-      expect(body.transformers[0]!.encodedBatch).toBe(vector.encodedBatch);
-      expect(resolveFinalizedPullFillRatio({
-        account, proofbody: body, canonicalClauseEvaluatorAddress: clauseEvaluatorAddress,
-        expectedPull: { ...pull, deadline: vector.deadline }, registryFillRatio: vector.registry,
-      })).toBe(vector.expected);
-    }
+  test('the leg is signed: a Source Pull never settles a Target one', () => {
+    const settle = (leg: 'source' | 'target') => resolveFinalizedPullFillRatio({
+      account: activeAccount(), proofbody: proofbody(pull.signedAmount, true),
+      canonicalClauseEvaluatorAddress: clauseEvaluatorAddress, expectedPull: pull, leg, registryFillRatio: 65535,
+    });
+    expect([settle('source'), settle('target')]).toEqual([65535, 0]);
   });
 
   test('selects the same leg for user and Hub projections without crossing stacks', () => {
@@ -147,23 +126,19 @@ describe('finalized Pull registry settlement parity', () => {
     })).toThrow('CROSS_J_FINALITY_LEG_MISSING');
   });
 
-  test('the registry only ever raises the signed ratio, in either direction of the Pull', () => {
+  test('the slot alone sets the ratio, in either direction of the Pull', () => {
     for (const signedAmount of [100n, -100n]) {
-      const settle = (claimedRatio: number, registryFillRatio: number): number => resolveFinalizedPullFillRatio({
+      const settle = (registryFillRatio: number): number => resolveFinalizedPullFillRatio({
         account: activeAccount(),
-        proofbody: proofbody(claimedRatio, signedAmount),
+        proofbody: proofbody(signedAmount),
         canonicalClauseEvaluatorAddress: clauseEvaluatorAddress,
         expectedPull: { ...pull, signedAmount },
+        leg: 'target',
         registryFillRatio,
       });
-      expect(settle(0x1000, 0x2000)).toBe(0x2000);
-      expect(settle(0x1000, 0)).toBe(0x1000);
-      expect(settle(0x3000, 0x2000)).toBe(0x3000);
+      expect([0, 0x2000, 65535].map(settle)).toEqual([0, 0x2000, 65535]);
+      expect(() => settle(0x1_0000)).toThrow('CROSS_J_REGISTRY_RATIO');
     }
-    expect(() => resolveFinalizedPullFillRatio({
-      account: activeAccount(), proofbody: proofbody(0), canonicalClauseEvaluatorAddress: clauseEvaluatorAddress,
-      expectedPull: pull, registryFillRatio: 0x1_0000,
-    })).toThrow('CROSS_J_REGISTRY_RATIO');
   });
 
   test('a final ProofBody clock mismatch fails loud', () => {
@@ -171,9 +146,10 @@ describe('finalized Pull registry settlement parity', () => {
     account.activeDispute!.disputeTimeout = 131;
     expect(() => resolveFinalizedPullFillRatio({
       account,
-      proofbody: proofbody(0x1000),
+      proofbody: proofbody(),
       canonicalClauseEvaluatorAddress: clauseEvaluatorAddress,
       expectedPull: pull,
+      leg: 'target',
       registryFillRatio: 0,
     })).toThrow('CROSS_J_FINAL_CLOCK_MISMATCH');
   });

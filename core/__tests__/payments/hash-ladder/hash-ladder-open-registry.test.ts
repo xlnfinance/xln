@@ -101,22 +101,13 @@ for (const role of ['sourceUser', 'sourceHub', 'targetHub', 'targetUser'] as con
   });
 }
 
-test("a reveal in another slot of the same ladder changes neither leg's ratio", async () => {
+test("a reveal of another ladder changes neither leg's ratio", async () => {
   for (const role of ['sourceUser', 'targetUser'] as const) {
     const { state, route, observe } = party(role);
     const own = role === 'sourceUser' ? route.sourcePull! : route.targetPull!;
-    const sibling = role === 'sourceUser' ? route.targetPull! : route.sourcePull!;
-    let current = state;
-    // The other leg's deadline on this chain, then the neighbouring seconds, then another ladder.
-    for (const pull of [
-      sibling, { ...own, deadline: own.deadline - 1 }, { ...own, deadline: own.deadline + 1 },
-      { ...own, partialRoot: secret('ab') },
-    ]) {
-      const result = await observe(current, pull, 65_535);
-      current = result.newState;
-      expect(result.outputs).toEqual([]);
-    }
-    expect(stored(current, route)).toEqual(route);
+    const result = await observe(state, { ...own, partialRoot: secret('ab') }, 65_535);
+    expect(result.outputs).toEqual([]);
+    expect(stored(result.newState, route)).toEqual(route);
   }
 });
 
@@ -126,7 +117,7 @@ test("a stranger's smaller Source reveal does not stop the hub from registering 
   const candidate = createEntityFrameCandidateState(newState);
   expect(queueSourceReveal(candidate, route.orderId, reveal(0x1234))).toBe('queued');
   expect(candidate.jBatchState!.batch.hashLadderRegistrations).toMatchObject([
-    { deadline: route.sourcePull!.deadline, witness: { fillRatio: 0x1234 } },
+    { fullHash: route.sourcePull!.fullHash, witness: { fillRatio: 0x1234 } },
   ]);
 });
 
@@ -167,7 +158,7 @@ test('no peer can hand this Entity registry evidence: it would skip its own reve
   }
 });
 
-test('a finished route records a late reveal and does nothing else', async () => {
+test('a finished route ignores a reveal', async () => {
   for (const leg of ['source', 'target'] as const) {
     for (const status of ['settled', 'cancelled'] as const) {
       const { state, route, observe } = party(`${leg}User`);
@@ -175,7 +166,7 @@ test('a finished route records a late reveal and does nothing else', async () =>
       const before = computeEntityConsensusSectionDigestsCold(state);
       const { newState, outputs } = await observe(state, route[`${leg}Pull`]!, 65_535);
       expect(outputs).toEqual([]);
-      expect(stored(newState, route)).toEqual({ ...route, status, [`${leg}RegistryFillRatio`]: 65_535 });
+      expect(stored(newState, route)).toEqual({ ...route, status });
       // The frame that failed or was replayed starts from the same bytes.
       expect(computeEntityConsensusSectionDigestsCold(state)).toEqual(before);
     }

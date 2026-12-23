@@ -12,19 +12,11 @@ interface IEntityRegistry {
     view
     returns (bytes32 entityId, bool success);
 
-  function verifyHankoWithExpiry(bytes calldata hankoData, bytes32 hash)
-    external
-    view
-    returns (bytes32 entityId, bool success, bytes32 expiringBoardHash, uint256 minValidUntil);
-
   /// @notice Minimum watchtower appointment sequence an entity still honours.
   function watchtowerMinSequence(bytes32 entityId) external view returns (uint256);
 
   /// @notice Per-counterparty watchtower appointment sequence fence.
   function watchtowerPairMinSequence(bytes32 entityId, bytes32 counterentity) external view returns (uint256);
-
-  /// @notice Unix expiry timestamp of a retired board still in its grace window (0 if not retired).
-  function retiredBoardValidUntil(bytes32 entityId, bytes32 boardHash) external view returns (uint256);
 
   /// @notice Historical Class A CONTROL ERC-1155 custody balance of an approved Depository at `timestamp`.
   function depositoryControlBalanceAt(uint256 controlTokenId, address depository, uint48 timestamp)

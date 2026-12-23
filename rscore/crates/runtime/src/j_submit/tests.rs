@@ -91,7 +91,6 @@ fn operation_sections_match_the_typescript_batch_vector() {
         .push(HashLadderRegistration {
             full_hash: word(0xdd),
             partial_root: word(0xee),
-            deadline: 23,
             witness: HashLadderWitness {
                 fill_ratio: 123,
                 full_secret: word(0xff),
@@ -99,7 +98,7 @@ fn operation_sections_match_the_typescript_batch_vector() {
             },
         });
     let encoded = encode_j_batch(&batch).expect("encode");
-    assert_eq!(encoded.len(), 2_720);
+    assert_eq!(encoded.len(), 2_688);
     assert_eq!(
         hex::encode(Keccak256::digest(&encoded)),
         "b299b43c4ddfddec70c05e765c98f3e8a16abfd968f893e7bd5a8a7f3f424c2a"

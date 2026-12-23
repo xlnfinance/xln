@@ -334,7 +334,7 @@ library Court {
     bytes4(keccak256("applyBatch((int256,uint256,uint256)[],uint256[],bytes,bytes,bytes,bytes32,bytes32,uint256,uint256,uint32,uint32)"));
   bytes4 private constant DECODE_TRANSFORMER_ARGUMENT_LIST_SELECTOR =
     bytes4(keccak256("decodeTransformerArgumentListStrict(bytes)"));
-  bytes4 private constant MAX_REVEAL_DEADLINE_SELECTOR = bytes4(keccak256("maxRevealDeadline(bytes)"));
+  bytes4 private constant MAX_REVEAL_DEADLINE_SELECTOR = bytes4(keccak256("maxRevealDeadline(bytes,uint256)"));
   // Keep room for strict return validation and cold full-width settlement rows.
   // A fixed 2M starved otherwise executable small proofs under a 5M transaction.
   uint256 private constant TRANSFORMER_POST_CALL_GAS_RESERVE = 100_000;
@@ -619,7 +619,7 @@ library Court {
         uint256 minFinalizeTime = !senderIsCounterparty
           ? _starterMinFinalizeTime(
               account,
-              _proofBodyMaxRevealDeadline(params.finalProofbody, canonicalClauseEvaluator),
+              _proofBodyMaxRevealDeadline(account, params.finalProofbody, canonicalClauseEvaluator),
               true
             )
           : account.disputeTimeout;
@@ -671,7 +671,7 @@ library Court {
         // state containing Payments or Pulls must have been locked by processCounterDisputes
         // before T; accepting it for the first time at T would recreate the
         // exact miner-ordering race this lock exists to remove.
-        if (_proofBodyMaxRevealDeadline(params.finalProofbody, canonicalClauseEvaluator) != 0) revert E2();
+        if (_proofBodyMaxRevealDeadline(account, params.finalProofbody, canonicalClauseEvaluator) != 0) revert E2();
         expectedStarterArgumentsCommitment = _counterStarterArgumentsCommitment(
           account,
           params.finalNonce,
@@ -690,7 +690,7 @@ library Court {
         // and the non-starter has no newer nonce to register a counter-proof;
         // grant the same exclusive response window after max(T, D) + 1 so
         // starter cannot zero-fill peer swaps at max(T, D) + 1.
-        uint256 revealDeadline = _proofBodyMaxRevealDeadline(params.finalProofbody, canonicalClauseEvaluator);
+        uint256 revealDeadline = _proofBodyMaxRevealDeadline(account, params.finalProofbody, canonicalClauseEvaluator);
         uint256 minFinalizeTime = !senderIsCounterparty
           ? _starterMinFinalizeTime(account, revealDeadline, false)
           : (revealDeadline != 0 ? account.disputeTimeout : 0);
@@ -711,9 +711,9 @@ library Court {
     leftArguments = params.startedByLeft ? params.starterArguments : params.otherArguments;
     rightArguments = params.startedByLeft ? params.otherArguments : params.starterArguments;
 
-    // Capture the dispute clock BEFORE clearing. applyPull validates both the
-    // lower bound (this dispute's start) and the signed role-specific upper
-    // bound; finalization uses the signed sum of the two response windows.
+    // Capture the dispute clock BEFORE clearing. applyPull counts its reveal
+    // window from this start; finalization uses the signed sum of the two
+    // response windows.
     disputeStartTimestamp = account.disputeStartTimestamp;
     disputeTimeout = account.disputeTimeout;
     leftResponseSeconds = account.leftResponseSeconds;
@@ -769,7 +769,11 @@ library Court {
   /// malformed canonical batch cannot masquerade as reveal-free: the strict
   /// decoder failure is converted into the same fatal transformer error used
   /// during execution, leaving the active dispute untouched.
-  function _proofBodyMaxRevealDeadline(ProofBody memory proofbody, address canonicalClauseEvaluator)
+  function _proofBodyMaxRevealDeadline(
+    AccountInfo storage account,
+    ProofBody memory proofbody,
+    address canonicalClauseEvaluator
+  )
     private
     view
     returns (uint256 maxDeadline)
@@ -778,7 +782,7 @@ library Court {
       TransformerClause memory clause = proofbody.transformers[i];
       if (clause.transformerAddress != canonicalClauseEvaluator) continue;
       (bool ok, bytes memory result) = canonicalClauseEvaluator.staticcall(
-        abi.encodeWithSelector(MAX_REVEAL_DEADLINE_SELECTOR, clause.encodedBatch)
+        abi.encodeWithSelector(MAX_REVEAL_DEADLINE_SELECTOR, clause.encodedBatch, account.disputeStartTimestamp)
       );
       if (!ok || result.length != 32) {
         revert IDepositoryDelegateErrorAbi.TransformerExecutionFailed();
@@ -1336,7 +1340,7 @@ library Court {
       // Apply the same owner priority even to a reveal-free rescue with
       // no registered counter. The direct owner's finalization is unchanged.
       uint256 starterFloor = _starterMinFinalizeTime(
-        account, _proofBodyMaxRevealDeadline(params.finalProofbody, canonicalClauseEvaluator), true
+        account, _proofBodyMaxRevealDeadline(account, params.finalProofbody, canonicalClauseEvaluator), true
       );
       _requireWatchtowerWindow(starterFloor, _nonStarterResponseSeconds(account), lastResortWindowSeconds);
       return false;
@@ -1358,16 +1362,6 @@ library Court {
       encodedProofbody
     );
     return true;
-  }
-
-  /// @dev Compact entrypoint so Depository can delegate encoded InitialDisputeProof after validation.
-  function startDisputeEncoded(
-    mapping(bytes => AccountInfo) storage _accounts,
-    bytes32 entityId,
-    bytes calldata encodedInitialProof,
-    address entityRegistry
-  ) external {
-    _disputeStart(_accounts, entityId, abi.decode(encodedInitialProof, (InitialDisputeProof)), entityRegistry);
   }
 
   function _registerCounterDispute(

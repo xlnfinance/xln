@@ -198,9 +198,8 @@ describe('cross-jurisdiction hashledger swap', () => {
           pullId: route.sourcePull!.pullId,
           tokenId: 1,
           amount: route.sourcePull!.signedAmount,
-          claimedRatio: 0,
           fullHash: route.sourcePull!.fullHash,
-          partialRoot: route.sourcePull!.partialRoot, deadline: route.sourcePull!.deadline,
+          partialRoot: route.sourcePull!.partialRoot,
           crossJurisdiction: buildCrossJurisdictionPullBinding(
             { ...route, status: 'clearing' },
             'source',
@@ -227,9 +226,8 @@ describe('cross-jurisdiction hashledger swap', () => {
           pullId: route.targetPull!.pullId,
           tokenId: route.targetPull!.tokenId,
           amount: route.targetPull!.signedAmount,
-          claimedRatio: 0,
           fullHash: route.targetPull!.fullHash,
-          partialRoot: route.targetPull!.partialRoot, deadline: route.targetPull!.deadline,
+          partialRoot: route.targetPull!.partialRoot,
           crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'target'),
           createdHeight: 0,
           createdTimestamp: env.state.timestamp,
@@ -306,19 +304,6 @@ describe('cross-jurisdiction hashledger swap', () => {
     expect(invalidProposalAccount.mempool).toEqual([invalidClose]);
     expect(invalidProposalAccount.pendingFrame).toBeUndefined();
 
-    // A peer that withholds one ACK past D_source must not halt the Hub, and a clear that starts late queues no leg.
-    const lateAt = (route.sourcePull!.deadline + 1) * 1_000;
-    const lateAccount = forkAccountReplicaShell(accountAfterClear);
-    lateAccount.mempool = [validClose];
-    await proposeAccountFrame(createAccountConsensusContext(env), lateAccount, lateAt, state.lastFinalizedJHeight);
-    expect(lateAccount.mempool).toEqual([]);
-    expect(lateAccount.state.pulls.has(route.sourcePull!.pullId)).toBe(true);
-    result.newState.timestamp = lateAt;
-    const lateClear = await applyEntityTx(env, result.newState, {
-      type: 'requestCrossJurisdictionClear', data: { orderId: route.orderId, cancelRemainder: true },
-    });
-    expect([lateClear.accountTxs, lateClear.outputs]).toEqual([[], []]);
-
     const bySourceHub = sourceHub.toLowerCase() < sourceUser.toLowerCase();
     const resolveResult = await applyAccountTx(
       accountAfterClear,
@@ -392,9 +377,8 @@ describe('cross-jurisdiction hashledger swap', () => {
           pullId: targetPull.pullId,
           tokenId: targetPull.tokenId,
           amount: targetPull.signedAmount,
-          claimedRatio: 0,
           fullHash: targetPull.fullHash,
-          partialRoot: targetPull.partialRoot, deadline: targetPull.deadline,
+          partialRoot: targetPull.partialRoot,
           crossJurisdiction: buildCrossJurisdictionPullBinding(prepared, 'target'),
           createdHeight: 0,
           createdTimestamp: env.state.timestamp,
@@ -471,9 +455,8 @@ describe('cross-jurisdiction hashledger swap', () => {
         pullId: sourcePull.pullId,
         tokenId: sourcePull.tokenId,
         amount: sourcePull.signedAmount,
-        claimedRatio: 0,
         fullHash: sourcePull.fullHash,
-        partialRoot: sourcePull.partialRoot, deadline: sourcePull.deadline,
+        partialRoot: sourcePull.partialRoot,
         crossJurisdiction: buildCrossJurisdictionPullBinding(prepared, 'source'),
         createdHeight: 0,
         createdTimestamp: env.state.timestamp,

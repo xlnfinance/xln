@@ -5,10 +5,6 @@ import { JsonRpcProvider, Wallet, ethers } from 'ethers';
 import { disputeArgumentCommitment, encodeDisputeHash } from '../../protocol/dispute/dispute-hash';
 import { Depository__factory, EntityRegistry__factory } from '../../../jurisdictions/typechain-types/index.ts';
 import {
-  hashWatchtowerStartDisputeHankoPayload,
-  type WatchtowerStartDisputeAuthorization,
-} from '../../hanko/onchain-domain';
-import {
   requireBoundaryRecord,
   requireExactBoundaryKeys,
 } from '../../protocol/boundary-validation';
@@ -16,15 +12,12 @@ import { deserializeTaggedJson, serializeTaggedJson } from '../../protocol/seria
 import { createXlnJsonRpcProvider } from '../../jurisdiction/adapter';
 import { DISPUTE_GAS_CEILING, GAS_HEADROOM_BPS, gasLimitWithinCap, transactionGasCap } from '../../jurisdiction/adapter/chain-ids';
 import { computeAccountKey } from '../../jurisdiction/adapter/events/contract-codec';
-import { readJurisdictionsText, resolveJurisdictionsJsonPath } from '../../jurisdiction/adapter/jurisdictions-path';
-import { decodeJurisdictionsData } from '../../jurisdiction/adapter/kernel/jurisdiction-loader';
 import { proofBodyPayments, proofBodyRevealDeadline } from '../../entity/tx/handlers/dispute/start-admission';
 import { generateLazyEntityId } from '../../entity/factory';
 import { getPerfMs } from '../../support/time';
 import { createStructuredLogger } from '../../support/logger';
 import { prepareSignedBatch } from '../../hanko/batch';
-import { createEmptyBatch, type HashLadderRegistration } from '../../jurisdiction/machine/batch';
-import { getJurisdictionStackId, parseJurisdictionStackIdentity, type JurisdictionStackIdentity } from '../../jurisdiction/machine/jurisdiction-stack';
+import { createEmptyBatch } from '../../jurisdiction/machine/batch';
 import { hashHtlcSecret } from '../../protocol/htlc/utils';
 import { LIMITS } from '../../config/constants';
 import { PROOF_BODY_ABI } from '../../protocol/dispute/proof-body';
@@ -38,32 +31,12 @@ import {
   computeTowerLastResortPayloadDigest,
   decryptTowerPayloadWithWatchSeed,
 } from '../storage/recovery/bundle/crypto';
-import { planRevealPort, revealPortOrderKey, type RevealPortOrder, type RevealRegistry } from '../../extensions/cross-j/reveal-port';
-import { chainIdOf } from './reveal-port';
-import { countPayable, openRevealWallet, revealWalletOf, type ReadChain, type RevealRegistrar } from './reveal-port/wallet';
-import type { LastResortTowerAppointment, RevealPort, WatchtowerStore, StoredTowerActionReceipt } from './store';
-import { MAX_BOARD_EXPIRY_WINDOW_SECONDS } from './store/decode';
+import type { LastResortTowerAppointment, WatchtowerStore, StoredTowerActionReceipt } from './store';
 
 const DEPOSITORY_INTERFACE = Depository__factory.createInterface();
 const ENTITY_REGISTRY_INTERFACE = EntityRegistry__factory.createInterface();
 const ABI_CODER = ethers.AbiCoder.defaultAbiCoder();
 const PROOF_BODY_PARAM = ethers.ParamType.from(PROOF_BODY_ABI);
-const INITIAL_DISPUTE_PROOF_PARAM = ethers.ParamType.from({
-  type: 'tuple',
-  name: 'initialDisputeProof',
-  components: [
-    { name: 'counterentity', type: 'bytes32' },
-    { name: 'nonce', type: 'uint256' },
-    { name: 'proposerIsLeft', type: 'bool' },
-    { name: 'proofbodyHash', type: 'bytes32' },
-    { ...PROOF_BODY_ABI, name: 'initialProofbody' },
-    { name: 'watchSeed', type: 'bytes32' },
-    { name: 'sig', type: 'bytes' },
-    { name: 'starterInitialArguments', type: 'bytes' },
-    { name: 'starterCounterArguments', type: 'bytes' },
-    { name: 'starterCounterProofCommitment', type: 'bytes32' },
-  ],
-});
 const ZERO_HASH = ethers.ZeroHash.toLowerCase();
 const MAX_BLOCK_ANCHORS_PER_TARGET = 64;
 
@@ -405,33 +378,6 @@ const assertLastResortPayloadBasics = (appointment: LastResortTowerAppointment):
   }
 };
 
-type BoardExpiryDisputeStartRequest = {
-  lookupKey?: string;
-  runtimeId?: string;
-  rpcUrl: string;
-  chainId: number;
-  depositoryAddress: string;
-  watchedEntityId: string;
-  counterentity: string;
-  retiredEntityId?: string;
-  retiredBoardHash: string;
-  expiryWindowSeconds: number;
-  appointmentSequence: number;
-  ownerAuthorizationHanko: string;
-  initialProof: {
-    counterentity: string;
-    nonce: number;
-    proposerIsLeft: boolean;
-    proofbodyHash: string;
-    initialProofbody: TowerFinalDisputeProof['finalProofbody'] | Record<string, unknown>;
-    watchSeed: string;
-    sig: string;
-    starterInitialArguments: string;
-    starterCounterArguments: string;
-    starterCounterProofCommitment: string;
-  };
-};
-
 type WatchtowerSweepOptions = {
   lookupKey?: string;
   towerPrivateKey?: string;
@@ -444,7 +390,6 @@ type WatchtowerSweepOptions = {
   now?: () => number;
   txWaitTimeoutMs?: number;
   rpcTimeoutMs?: number;
-  boardExpiryStarts?: readonly BoardExpiryDisputeStartRequest[];
   providerFactory?: (rpcUrl: string, chainId: number) => {
     getBlockNumber: () => Promise<number>;
     getBlock?: (blockTag: string | number) => Promise<{ timestamp: number | bigint } | null>;
@@ -478,14 +423,7 @@ type CounterArgs = [
   entityId: string, finalization: WatchtowerFinalizationArg, lastResortWindowSeconds: number,
   appointmentSequence: number, ownerAuthorizationHanko: string,
 ];
-type StartArgs = [
-  entityId: string, encodedInitialProof: string, retiredBoardHash: string, expiryWindowSeconds: number,
-  appointmentSequence: number, ownerAuthorizationHanko: string,
-];
-interface DisputeMethod<Args extends unknown[]> {
-  (...args: Args): Promise<WatchtowerTx>;
-  staticCall?: (...args: Args) => Promise<boolean>;
-}
+type CounterCall = CounterArgs | [...CounterArgs, { gasLimit: bigint }];
 
 type WatchtowerDepositoryContract = {
   clauseEvaluator?: () => Promise<string>;
@@ -510,13 +448,14 @@ type WatchtowerDepositoryContract = {
     starterCounterProofCommitment: string;
     disputeStartedByLeft: boolean;
   }>;
-  watchtowerCounterDispute: DisputeMethod<CounterArgs | [...CounterArgs, { gasLimit: bigint }]> & {
+  // The one dispute call of a tower: it answers a dispute and never starts one. Whoever starts a dispute chooses its state,
+  // so a tower with that right could agree with the counterparty and take the user's money.
+  watchtowerCounterDispute: {
+    (...args: CounterCall): Promise<WatchtowerTx>;
+    staticCall?: (...args: CounterCall) => Promise<boolean>;
     estimateGas?: (...args: CounterArgs) => Promise<bigint>;
   };
-  watchtowerStartDispute?: DisputeMethod<StartArgs>;
-  hashLadderReveals: (ladderHash: string, deadline: number) => Promise<bigint>;
-  hashLadderRevealBlock: (ladderHash: string, deadline: number) => Promise<bigint>;
-} & RevealRegistrar;
+};
 
 const DEFAULT_ALLOWED_RPC_URLS = [
   'http://127.0.0.1:8545/',
@@ -1445,131 +1384,10 @@ const readWatchtowerMinSequence = async (
   return globalMin > pairMin ? globalMin : pairMin;
 };
 
-const encodeInitialDisputeProofAbi = (proof: BoardExpiryDisputeStartRequest['initialProof']): string =>
-  ABI_CODER.encode([INITIAL_DISPUTE_PROOF_PARAM], [{
-    counterentity: normalizeHex32(proof.counterentity, 'START_COUNTERENTITY'),
-    nonce: BigInt(proof.nonce),
-    proposerIsLeft: Boolean(proof.proposerIsLeft),
-    proofbodyHash: normalizeHex32(proof.proofbodyHash, 'START_PROOFBODY_HASH'),
-    initialProofbody: towerProofBodyForAbi(normalizeFinalProofbody(proof.initialProofbody)),
-    watchSeed: normalizeHex32(proof.watchSeed, 'START_WATCH_SEED'),
-    sig: proof.sig,
-    starterInitialArguments: proof.starterInitialArguments,
-    starterCounterArguments: proof.starterCounterArguments,
-    starterCounterProofCommitment: normalizeHex32(
-      proof.starterCounterProofCommitment,
-      'START_COUNTER_COMMITMENT',
-    ),
-  }]);
-
-const resolveBoardExpiryMeta = (request: BoardExpiryDisputeStartRequest) => {
-  const watchedEntityId = normalizeHex32(request.watchedEntityId, 'WATCH_ENTITY');
-  const counterentity = normalizeHex32(request.counterentity, 'WATCH_COUNTERENTITY');
-  const retiredEntityId = request.retiredEntityId
-    ? normalizeHex32(request.retiredEntityId, 'RETIRED_ENTITY_ID')
-    : counterentity;
-  const retiredBoardHash = normalizeHex32(request.retiredBoardHash, 'RETIRED_BOARD_HASH');
-  const lookupKey = request.lookupKey && isHexLike(request.lookupKey, 66)
-    ? request.lookupKey.toLowerCase()
-    : ethers.keccak256(ethers.toUtf8Bytes(`board_expiry:${watchedEntityId}:${counterentity}`));
-  const runtimeId = request.runtimeId && isHexLike(request.runtimeId, 42)
-    ? request.runtimeId.toLowerCase()
-    : ethers.ZeroAddress;
-  return {
-    lookupKey,
-    runtimeId,
-    watchedEntityId,
-    counterentity,
-    retiredEntityId,
-    retiredBoardHash,
-    triggerHint: `board_expiry:${retiredBoardHash}`,
-    payloadDigest: ethers.keccak256(ethers.toUtf8Bytes(serializeTaggedJson(request))),
-  };
-};
-
-const safeBoardExpiryMeta = (request: BoardExpiryDisputeStartRequest) => {
-  try {
-    return resolveBoardExpiryMeta(request);
-  } catch {
-    const rawLookup = typeof request?.lookupKey === 'string' && isHexLike(request.lookupKey, 66)
-      ? request.lookupKey.toLowerCase()
-      : ethers.ZeroHash;
-    const rawRuntime = typeof request?.runtimeId === 'string' && isHexLike(request.runtimeId, 42)
-      ? request.runtimeId.toLowerCase()
-      : ethers.ZeroAddress;
-    return {
-      lookupKey: rawLookup,
-      runtimeId: rawRuntime,
-      triggerHint: 'board_expiry:invalid',
-      payloadDigest: ethers.ZeroHash,
-    };
-  }
-};
-
-const hasActiveBoardExpirySubmission = async (
-  context: WatchtowerSweepContext,
-  provider: WatchtowerSweepProvider | JsonRpcProvider,
-  lookupKey: string,
-  triggerHint: string,
-  appointmentSequence: number,
-  payloadDigest: string,
-): Promise<boolean> => {
-  const receipts = await context.store.listActionReceipts(lookupKey);
-  const sender = provider as WatchtowerRpcSender;
-  for (const entry of receipts) {
-    if (
-      entry.actionKind !== 'board_expiry_start'
-      || entry.triggerHint !== triggerHint
-      || entry.appointmentSequence !== appointmentSequence
-    ) continue;
-    if (
-      entry.status === 'skipped'
-      && entry.error === 'WATCHTOWER_BOARD_EXPIRY_WINDOW_PASSED'
-      && entry.payloadDigest === payloadDigest
-    ) return true;
-    if (entry.status === 'submitted' && (!entry.txHash || typeof sender.send !== 'function')) return true;
-    if ((entry.status !== 'pending' && entry.status !== 'submitted') || !entry.txHash || typeof sender.send !== 'function') continue;
-    const mined = await withWatchtowerRpcTimeout(
-      sender.send('eth_getTransactionReceipt', [entry.txHash]),
-      'WATCHTOWER_TX_RECEIPT_READ',
-      context.rpcTimeoutMs,
-    ) as { blockNumber?: string } | null;
-    if (mined?.blockNumber) return true;
-    const pending = await withWatchtowerRpcTimeout(
-      sender.send('eth_getTransactionByHash', [entry.txHash]),
-      'WATCHTOWER_TX_PENDING_READ',
-      context.rpcTimeoutMs,
-    );
-    if (pending !== null && pending !== undefined) return true;
-  }
-  return false;
-};
-
-const buildWatchtowerStartDisputeAuthorization = (
-  request: BoardExpiryDisputeStartRequest,
-  towerAddress: string,
-): { authorization: WatchtowerStartDisputeAuthorization; ownerHash: string } => {
-  const authorization: WatchtowerStartDisputeAuthorization = {
-    towerAddress: towerAddress.toLowerCase(),
-    entityId: normalizeHex32(request.watchedEntityId, 'WATCH_ENTITY'),
-    counterentity: normalizeHex32(request.counterentity, 'WATCH_COUNTERENTITY'),
-    nonce: request.initialProof.nonce,
-    proofbodyHash: normalizeHex32(request.initialProof.proofbodyHash, 'START_PROOFBODY_HASH'),
-    starterInitialArgumentsHash: ethers.keccak256(request.initialProof.starterInitialArguments),
-    expiryWindowSeconds: request.expiryWindowSeconds,
-    appointmentSequence: request.appointmentSequence,
-  };
-  const ownerHash = hashWatchtowerStartDisputeHankoPayload(
-    { chainId: request.chainId, depositoryAddress: request.depositoryAddress },
-    authorization,
-  );
-  return { authorization, ownerHash };
-};
-
 // Simulate with the same signer, calldata and gas cap as the paid transaction.
 // Never treat a simulation error as a permanent revocation. The dispute may advance.
-const preflightDispute = async <Args extends unknown[]>(
-  context: WatchtowerSweepContext, method: DisputeMethod<Args>, args: Args,
+const preflightCounterDispute = async (
+  context: WatchtowerSweepContext, method: WatchtowerDepositoryContract['watchtowerCounterDispute'], args: CounterCall,
 ): Promise<void> => {
   if (!method.staticCall) {
     if (context.customContractFactory) return;
@@ -1578,148 +1396,6 @@ const preflightDispute = async <Args extends unknown[]>(
   if (!await withWatchtowerRpcTimeout(method.staticCall(...args), 'WATCHTOWER_DISPUTE_SIMULATE', context.rpcTimeoutMs)) {
     throw new Error('WATCHTOWER_DISPUTE_SIMULATION_REFUSED');
   }
-};
-
-const processBoardExpiryDisputeStart = async (
-  context: WatchtowerSweepContext,
-  request: BoardExpiryDisputeStartRequest,
-  createdAt: number,
-): Promise<'submitted' | 'skipped'> => {
-  const rpcUrl = context.customProviderFactory
-    ? normalizeRpcUrl(request.rpcUrl)
-    : assertWatchtowerRpcUrlAllowed(request.rpcUrl, context.allowedRpcUrls);
-  const depositoryAddress = assertWatchtowerDepositoryAllowed(
-    request.chainId,
-    request.depositoryAddress,
-    context.allowedDepositories,
-  );
-  const meta = resolveBoardExpiryMeta(request);
-  const {
-    lookupKey,
-    runtimeId,
-    watchedEntityId,
-    counterentity,
-    retiredEntityId,
-    retiredBoardHash,
-    triggerHint,
-    payloadDigest,
-  } = meta;
-  if (normalizeHex32(request.initialProof.counterentity, 'START_COUNTERENTITY') !== counterentity) {
-    throw new Error('WATCHTOWER_START_DISPUTE_COUNTERENTITY_MISMATCH');
-  }
-  if (
-    !Number.isSafeInteger(request.expiryWindowSeconds)
-    || request.expiryWindowSeconds <= 0
-    || request.expiryWindowSeconds > MAX_BOARD_EXPIRY_WINDOW_SECONDS
-  ) {
-    throw new Error('WATCHTOWER_START_DISPUTE_WINDOW_INVALID');
-  }
-  const watch: TowerLastResortWatchV1 = {
-    rpcUrl,
-    chainId: request.chainId,
-    depositoryAddress,
-    watchedEntityId,
-    counterentity,
-  };
-  const provider = context.providerFactory(rpcUrl, request.chainId);
-  const depository = await context.contractFactory(watch, context.towerWallet, provider);
-  if (typeof depository.watchtowerStartDispute !== 'function') {
-    throw new Error('WATCHTOWER_START_DISPUTE_CONTRACT_METHOD_MISSING');
-  }
-  if (await hasActiveBoardExpirySubmission(context, provider, lookupKey, triggerHint, request.appointmentSequence, payloadDigest)) {
-    return 'skipped';
-  }
-  const minSeq = await readWatchtowerMinSequence(provider, depository, watch, context.rpcTimeoutMs);
-  if (BigInt(request.appointmentSequence) < minSeq) {
-    await context.store.appendActionReceipt(buildActionReceipt(
-      lookupKey, runtimeId, triggerHint, request.appointmentSequence,
-      'skipped', createdAt, 'WATCHTOWER_APPOINTMENT_REVOKED', undefined, undefined, 'board_expiry_start', payloadDigest,
-    ));
-    return 'skipped';
-  }
-
-  const entityRegistryAddress = await readDepositoryAddress(
-    provider,
-    depository,
-    depositoryAddress,
-    'entityRegistry',
-    context.rpcTimeoutMs,
-  );
-  if (!entityRegistryAddress) return 'skipped';
-  const sender = provider as WatchtowerRpcSender;
-  const validUntilRaw = await callWatchtowerRead(
-    sender,
-    entityRegistryAddress,
-    ENTITY_REGISTRY_INTERFACE.encodeFunctionData('retiredBoardValidUntil', [retiredEntityId, retiredBoardHash]),
-    'WATCHTOWER_RETIRED_BOARD_VALID_UNTIL',
-    context.rpcTimeoutMs,
-  );
-  if (validUntilRaw === null) return 'skipped';
-  const validUntil = BigInt(ENTITY_REGISTRY_INTERFACE.decodeFunctionResult('retiredBoardValidUntil', validUntilRaw)[0]);
-  const currentBlockNumber = await readProviderBlockNumber(provider, context.rpcTimeoutMs);
-  const currentTimestamp = await readProviderBlockTimestamp(provider, currentBlockNumber, context.rpcTimeoutMs);
-  if (validUntil === 0n) return 'skipped';
-  if (currentTimestamp >= validUntil) {
-    await context.store.appendActionReceipt(buildActionReceipt(
-      lookupKey, runtimeId, triggerHint, request.appointmentSequence,
-      'skipped', createdAt, 'WATCHTOWER_BOARD_EXPIRY_WINDOW_PASSED', undefined, undefined, 'board_expiry_start', payloadDigest,
-    ));
-    return 'skipped';
-  }
-  if (currentTimestamp + BigInt(request.expiryWindowSeconds) < validUntil) {
-    return 'skipped';
-  }
-  const account = await withWatchtowerRpcTimeout(
-    depository._accounts(computeAccountKey(watchedEntityId, counterentity)),
-    'WATCHTOWER_ACCOUNT_READ',
-    context.rpcTimeoutMs,
-  );
-  if (
-    String(account.disputeHash || '').toLowerCase() !== ZERO_HASH
-    || BigInt(account.nonce || 0n) >= BigInt(request.initialProof.nonce)
-  ) {
-    await context.store.appendActionReceipt(buildActionReceipt(
-      lookupKey, runtimeId, triggerHint, request.appointmentSequence,
-      'skipped', createdAt, 'WATCHTOWER_BOARD_EXPIRY_DISPUTE_ALREADY_ACTIVE', undefined, undefined, 'board_expiry_start', payloadDigest,
-    ));
-    return 'skipped';
-  }
-  if (!isHexLike(request.ownerAuthorizationHanko) || request.ownerAuthorizationHanko === '0x') {
-    throw new Error('WATCHTOWER_START_DISPUTE_AUTH_EMPTY');
-  }
-  const { ownerHash } = buildWatchtowerStartDisputeAuthorization(request, context.towerWallet.address);
-  if (!isHexLike(ownerHash, 66)) throw new Error('WATCHTOWER_START_DISPUTE_HASH_INVALID');
-  const args: StartArgs = [
-    watchedEntityId, encodeInitialDisputeProofAbi(request.initialProof), retiredBoardHash,
-    request.expiryWindowSeconds, request.appointmentSequence, request.ownerAuthorizationHanko,
-  ];
-  await preflightDispute(context, depository.watchtowerStartDispute, args);
-  const tx = await withWatchtowerRpcTimeout(
-    depository.watchtowerStartDispute(...args),
-    'WATCHTOWER_START_DISPUTE_SEND',
-    context.txSendTimeoutMs,
-  );
-  const txHash = String(tx.hash || '');
-  if (txHash) {
-    await context.store.appendActionReceipt(buildActionReceipt(
-      lookupKey, runtimeId, triggerHint, request.appointmentSequence,
-      'pending', createdAt, undefined, txHash, 0, 'board_expiry_start', payloadDigest,
-    ));
-  }
-  const receipt = await waitForReceiptWithTimeout(tx, context.txWaitTimeoutMs);
-  if (receipt?.blockNumber) {
-    await context.store.appendActionReceipt(buildActionReceipt(
-      lookupKey, runtimeId, triggerHint, request.appointmentSequence,
-      receipt.status === 0 ? 'error' : 'submitted',
-      createdAt,
-      receipt.status === 0 ? 'WATCHTOWER_TX_REVERTED' : undefined,
-      txHash || undefined,
-      Number(receipt.blockNumber),
-      'board_expiry_start',
-      payloadDigest,
-    ));
-  }
-  return 'submitted';
 };
 
 const formatSweepError = (error: unknown): string => error instanceof Error ? error.message : String(error);
@@ -1972,8 +1648,8 @@ const submitCounterDisputeTx = async (opened: OpenAppointment): Promise<void> =>
     remedy.watchedEntityId, finalizationArg, remedy.lastResortWindowSeconds,
     remedy.appointmentSequence, remedy.ownerAuthorizationHanko,
   ];
-  const args: CounterArgs | [...CounterArgs, { gasLimit: bigint }] = overrides ? [...base, overrides] : base;
-  await preflightDispute(opened.context, depository.watchtowerCounterDispute, args);
+  const args: CounterCall = overrides ? [...base, overrides] : base;
+  await preflightCounterDispute(opened.context, depository.watchtowerCounterDispute, args);
   const sendCounterDispute = depository.watchtowerCounterDispute(...args);
   await sendAndRecord(opened, 'counter_dispute_only', sendCounterDispute, 'WATCHTOWER_COUNTER_DISPUTE_SEND');
 };
@@ -2030,15 +1706,15 @@ const answerStaleProof = async (opened: OpenAppointment): Promise<boolean> => {
         remedy.chainId,
         remedy.depositoryAddress,
       ),
+      Number(account.disputeStartTimestamp),
     );
   const atOrAfterDeadline = currentTimestamp >= account.disputeTimeout;
-  const hasRevealDeadline = revealDeadline !== undefined && revealDeadline > 0;
   if (counterSubmissionIsMoot(account, {
     nonce: finalNonce,
     proposerIsLeft: remedy.latestProof.proposerIsLeft,
     bodyHash: computeProofBodyHash(remedy.latestProof.finalProofbody),
-  }, atOrAfterDeadline, hasRevealDeadline)) return false;
-  if (atOrAfterDeadline && hasRevealDeadline &&
+  }, atOrAfterDeadline, revealDeadline !== undefined)) return false;
+  if (atOrAfterDeadline && revealDeadline !== undefined &&
     !watchtowerCounterWindowOpen(account, currentTimestamp, delegated, BigInt(revealDeadline))) return false;
   if (await hasPendingSubmission(context, provider, appointment, 'counter_dispute_only', opened.createdAt)) return false;
   await submitCounterDisputeTx(opened);
@@ -2118,58 +1794,6 @@ const processLastResortAppointment = async (
   return 'skipped';
 };
 
-/**
- * A stranger's order makes the tower pay, so it may name only the stacks in this tower's own jurisdictions.json. Any
- * other contract could forget the reveal and be paid for again and again. The file is read again every time, because a
- * deployment writes it while its tower already runs.
- */
-const requireOwnStack = (
-  stackId: string,
-  allowedDepositories?: Readonly<Record<number, string>>,
-): JurisdictionStackIdentity => {
-  const { jurisdictions } = decodeJurisdictionsData(JSON.parse(readJurisdictionsText(resolveJurisdictionsJsonPath())));
-  const isOwn = Object.values(jurisdictions).some(({ chainId, contracts: { depository } }) =>
-    getJurisdictionStackId({ chainId, depositoryAddress: depository }) === stackId);
-  const stack = isOwn ? parseJurisdictionStackIdentity(stackId) : null;
-  if (!stack) throw new Error(`WATCHTOWER_STACK_NOT_SERVED:${stackId}`);
-  assertWatchtowerDepositoryAllowed(stack.chainId, stack.depositoryAddress, allowedDepositories);
-  return stack;
-};
-
-/** An order names a chain and never an address to call. The tower asks its own endpoints, and the first one on that chain serves. */
-const reachChain = async (
-  { allowedRpcUrls, providerFactory, rpcTimeoutMs }: Pick<WatchtowerSweepContext, 'allowedRpcUrls' | 'providerFactory' | 'rpcTimeoutMs'>,
-  chainId: number,
-) => {
-  const asked = [...resolveAllowedRpcUrls(allowedRpcUrls)].map(async rpcUrl => {
-    const provider = providerFactory(rpcUrl, chainId);
-    const { send } = provider as WatchtowerRpcSender;
-    const answer = send && await withWatchtowerRpcTimeout(send.call(provider, 'eth_chainId', []), 'WATCHTOWER_CHAIN_ID', rpcTimeoutMs);
-    if (Number(answer) !== chainId) throw new Error(`${rpcUrl}:chain=${String(answer)}`);
-    const read: ReadChain = (method, params = []) => withWatchtowerRpcTimeout(
-      (provider as Required<WatchtowerRpcSender>).send(method, params), `WATCHTOWER_WALLET_READ:${chainId}:${method}`, rpcTimeoutMs,
-    );
-    return { rpcUrl, provider, read };
-  });
-  try {
-    return await Promise.any(asked);
-  } catch (error) {
-    throw new Error(`WATCHTOWER_CHAIN_UNREACHABLE:${chainId}`, { cause: error });
-  }
-};
-
-/** How many orders the reveal wallet can take on the Target chain now. Refuses an order that this tower could not carry out. */
-export const countPayableReveals = async (
-  { source, target }: RevealPortOrder, revealWalletAddress: string, allowedRpcUrls?: string[],
-): Promise<number> => {
-  const access = {
-    ...(allowedRpcUrls ? { allowedRpcUrls } : {}), providerFactory: createXlnJsonRpcProvider, rpcTimeoutMs: WATCHTOWER_RPC_READ_TIMEOUT_MS,
-  };
-  const [from, to] = [requireOwnStack(source).chainId, requireOwnStack(target).chainId];
-  const [{ read }] = await Promise.all([reachChain(access, to), reachChain(access, from)]);
-  return countPayable(read, revealWalletAddress);
-};
-
 const groupBy = <T, K>(items: readonly T[], keyOf: (item: T) => K): Map<K, T[]> => {
   const groups = new Map<K, T[]>();
   for (const item of items) {
@@ -2178,130 +1802,6 @@ const groupBy = <T, K>(items: readonly T[], keyOf: (item: T) => K): Map<K, T[]> 
     groups.set(keyOf(item), group);
   }
   return groups;
-};
-
-/** Makes the value of each key once, however many ask for it. */
-const once = <K, V>(make: (key: K) => V): ((key: K) => V) => {
-  const made = new Map<K, V>();
-  return key => {
-    const value = made.get(key) ?? make(key);
-    made.set(key, value);
-    return value;
-  };
-};
-
-/** Says whether some of the budget is left, counted from now. */
-const budget = (budgetMs: number): (() => boolean) => {
-  const startedAt = getPerfMs();
-  return () => getPerfMs() - startedAt < budgetMs;
-};
-
-const REVEAL_PORT_SWEEP_MS = 30_000;
-const REVEAL_PORT_WORKERS = 4;
-
-/**
- * Carries reveals from Source to Target for absent users. An order is due for the day between its two deadlines: before
- * that the Source slot may still rise, and the user or the hub may still carry the reveal at their own expense.
- *
- * Every Target chain is swept on its own. First the tower reads what each due order needs, and then it pays in the order
- * of acceptance. What is already carried gets a second look, because a chain may forget a block. Each Source has its own
- * readers and a time limit, so one that does not answer holds up only its own orders. Orders are free to send, so they
- * may not hold up the disputes of the next sweep either: what does not fit the time waits.
- */
-const sweepRevealPorts = async (context: WatchtowerSweepContext, now: number): Promise<WatchtowerSweepResult> => {
-  const { allowedDepositories, contractFactory, rpcTimeoutMs, signsForTron, store, towerWallet, txSendTimeoutMs } = context;
-  const nowSeconds = Math.floor(now / 1_000);
-  const maySweep = budget(REVEAL_PORT_SWEEP_MS);
-  const wallet = revealWalletOf(towerWallet);
-  const kept = await store.listRevealPorts(nowSeconds);
-  const isDue = ({ order }: RevealPort): boolean => order.sourceDeadline < nowSeconds;
-  let submitted = 0;
-  let errors = 0;
-  const fail = (order: RevealPortOrder, error: unknown): void => {
-    errors += 1;
-    revealLog.error('port.failed', { order: revealPortOrderKey(order), error: formatSweepError(error) });
-  };
-
-  const reach = once((chainId: number) => reachChain(context, chainId));
-  const open = once(async (stackId: string) => {
-    const { chainId, depositoryAddress } = requireOwnStack(stackId, allowedDepositories);
-    const { provider, rpcUrl } = await reach(chainId);
-    const depository = await contractFactory({ chainId, depositoryAddress, rpcUrl }, wallet, provider);
-    const registry: RevealRegistry = {
-      fillRatio: (ladderHash, deadline) => depository.hashLadderReveals(ladderHash, deadline),
-      raisedInBlock: (ladderHash, deadline) => depository.hashLadderRevealBlock(ladderHash, deadline),
-      logs: filter => readAdaptiveWatchtowerLogs(provider, { address: depositoryAddress, ...filter }, rpcTimeoutMs),
-    };
-    return { depository, registry };
-  });
-
-  const sweepChain = async (chainId: number, ports: readonly RevealPort[]): Promise<void> => {
-    const [waiting, settled] = [ports.filter(({ isSettled }) => !isSettled), ports.filter(({ isSettled }) => isSettled)];
-    const { provider, read } = await reach(chainId);
-    const isTron = signsForTron(chainId);
-    // For all orders, due or not, so that the operator hears early if the money is short.
-    const { line, underway, pay } = await openRevealWallet({
-      chainId, provider: provider as JsonRpcProvider, read, wallet, isTron,
-      waiting: waiting.map(({ order }) => revealPortOrderKey(order)), store, txSendTimeoutMs,
-    });
-
-    const needed: { port: RevealPort; registration: HashLadderRegistration }[] = [];
-    const mayRead = budget(rpcTimeoutMs);
-    const readNext = async (queue: RevealPort[]): Promise<void> => {
-      while (mayRead()) {
-        const port = queue.shift();
-        if (!port) return;
-        const { order, isSettled } = port;
-        const orderKey = revealPortOrderKey(order);
-        try {
-          const registration = await withWatchtowerRpcTimeout(
-            planRevealPort(order, async stackId => (await open(stackId)).registry, nowSeconds), 'WATCHTOWER_REVEAL_READ', rpcTimeoutMs,
-          );
-          await store.settleRevealPort(order, registration === null);
-          // A reveal that a chain has forgotten gets back into the line with the next sweep.
-          if (!registration || isSettled || underway.has(orderKey)) continue;
-          if (!line.has(orderKey)) throw new Error(`WATCHTOWER_REVEAL_WALLET_SHORT:${chainId}`);
-          needed.push({ port, registration });
-        } catch (error) {
-          fail(order, error);
-        }
-      }
-    };
-    const bySource = groupBy([...waiting, ...settled].filter(isDue), ({ order }) => order.source);
-    await Promise.all([...bySource.values()].flatMap(queue => Array.from({ length: REVEAL_PORT_WORKERS }, () => readNext(queue))));
-
-    needed.sort((left, right) => left.port.place - right.port.place);
-    const payNext = async (): Promise<void> => {
-      while (maySweep()) {
-        const next = needed.shift();
-        if (!next) return;
-        const { order } = next.port;
-        const orderKey = revealPortOrderKey(order);
-        try {
-          const txHash = await pay(orderKey, (await open(order.target)).depository, next.registration);
-          if (!txHash) return;
-          submitted += 1;
-          const { fillRatio } = next.registration.witness;
-          revealLog.info('port.sent', { order: orderKey, target: order.target, fillRatio, txHash });
-        } catch (error) {
-          fail(order, error);
-        }
-      }
-    };
-    await Promise.all(Array.from({ length: isTron ? REVEAL_PORT_WORKERS : 1 }, payNext));
-  };
-
-  await Promise.all([...groupBy(kept, ({ order }) => chainIdOf(order.target))].map(async ([chainId, ports]) => {
-    try {
-      await sweepChain(chainId, ports);
-    } catch (error) {
-      errors += ports.filter(isDue).length;
-      revealLog.error('chain.failed', { chainId, error: formatSweepError(error) });
-    }
-  }));
-  const scanned = kept.filter(isDue).length;
-  if (!maySweep()) revealLog.warn('port.time_spent', { scanned, submitted, errors });
-  return { scanned, submitted, skipped: scanned - submitted - errors, errors };
 };
 
 export type WatchtowerSweepResult = { scanned: number; submitted: number; skipped: number; errors: number };
@@ -2392,46 +1892,5 @@ export const runWatchtowerSweep = async (
     }
   }));
 
-  const persistedBoardExpiryStarts = await store.listBoardExpiryStarts(options?.lookupKey);
-  const boardExpiryByKey = new Map<string, BoardExpiryDisputeStartRequest>();
-  for (const persisted of persistedBoardExpiryStarts) {
-    boardExpiryByKey.set(persisted.lookupKey, persisted);
-  }
-  for (const request of options?.boardExpiryStarts ?? []) {
-    boardExpiryByKey.set(safeBoardExpiryMeta(request).lookupKey, request);
-  }
-  const boardExpiryStarts = [...boardExpiryByKey.values()];
-
-  for (const request of boardExpiryStarts) {
-    const createdAt = now();
-    try {
-      const result = await processBoardExpiryDisputeStart(context, request, createdAt);
-      if (result === 'submitted') submitted += 1;
-      else skipped += 1;
-    } catch (error) {
-      const meta = safeBoardExpiryMeta(request);
-      await context.store.appendActionReceipt(buildActionReceipt(
-        meta.lookupKey,
-        meta.runtimeId,
-        meta.triggerHint,
-        Number.isSafeInteger(request?.appointmentSequence) && request.appointmentSequence > 0 ? request.appointmentSequence : 0,
-        'error',
-        createdAt,
-        formatSweepError(error),
-        undefined,
-        undefined,
-        'board_expiry_start',
-        meta.payloadDigest,
-      ));
-      errors += 1;
-    }
-  }
-
-  const ports = await sweepRevealPorts(context, now());
-  return {
-    scanned: lastResortAppointments.length + boardExpiryStarts.length + ports.scanned,
-    submitted: submitted + ports.submitted,
-    skipped: skipped + ports.skipped,
-    errors: errors + ports.errors,
-  };
+  return { scanned: lastResortAppointments.length, submitted, skipped, errors };
 };

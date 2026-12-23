@@ -10,7 +10,6 @@ import { rejectFailure } from '../../../../protocol/errors/failure-taxonomy';
 
 import type {
   AccountReplica,
-  CrossJurisdictionDisputeRecovery,
   RuntimeOverlayRecord,
 } from '../../../../types/account';
 import type { EntityInput, EntityState } from '../../../types';
@@ -30,7 +29,6 @@ import { liveSourceOrderRoute } from '../../j-events-htlc/cross-jurisdiction-hel
 import { collectDisputeEvidenceReadinessIssues } from './shared';
 import { handleDisputeStart } from './start';
 import { validateCrossJurisdictionDisputeRoute } from './start-admission';
-import { planCrossJurisdictionTargetRecovery } from '../../j-events-htlc';
 
 export { canonicalizeProofBodyStruct } from './shared';
 export { handleDisputeFinalize } from './finalize';
@@ -83,7 +81,6 @@ const markAccountDisputePreparing = (
   minCooldownMs: number,
   pendingOrderbookRemovalIds: readonly string[],
   startIntent: NonNullable<AccountReplica['disputePrepare']>['startIntent'],
-  crossJurisdictionRecovery: CrossJurisdictionDisputeRecovery | null,
 ): void => {
   const startedAt = Number(state.timestamp ?? 0);
   applyEntityAccountEnvelopeUpdate(env, accountId, account, {
@@ -96,27 +93,18 @@ const markAccountDisputePreparing = (
       ...(pendingOrderbookRemovalIds.length > 0
         ? { pendingOrderbookRemovalIds: [...pendingOrderbookRemovalIds].sort() }
         : {}),
-      ...(crossJurisdictionRecovery ? { crossJurisdictionRecovery } : {}),
       ...(startIntent ? { startIntent } : {}),
     },
   });
 };
 
-const buildDisputeStartIntent = (
-  tx: Extract<EntityTx, { type: 'prepareDispute' }>,
-  recovery: CrossJurisdictionDisputeRecovery | null,
-  representativeRouteId?: string,
-): NonNullable<AccountReplica['disputePrepare']>['startIntent'] => {
-  const crossJurisdictionRouteId =
-    tx.data.crossJurisdictionRouteId ?? representativeRouteId;
-  return {
-    description: tx.data.description ?? 'prepare-dispute',
-    ...(crossJurisdictionRouteId !== undefined ? { crossJurisdictionRouteId } : {}),
-    ...(tx.data.starterInitialArguments !== undefined && !recovery
-      ? { starterInitialArguments: tx.data.starterInitialArguments }
-      : {}),
-  };
-};
+const buildDisputeStartIntent = ({
+  description, crossJurisdictionRouteId, starterInitialArguments,
+}: Extract<EntityTx, { type: 'prepareDispute' }>['data']): NonNullable<AccountReplica['disputePrepare']>['startIntent'] => ({
+  description: description ?? 'prepare-dispute',
+  ...(crossJurisdictionRouteId !== undefined ? { crossJurisdictionRouteId } : {}),
+  ...(starterInitialArguments !== undefined ? { starterInitialArguments } : {}),
+});
 
 export const draftPreparedDisputeStartIfReady = async (
   entityState: EntityState,
@@ -236,12 +224,6 @@ export const handlePrepareDispute = async (
   }
   const account = getEntityAccountForWrite(newState.accounts, counterpartyEntityId);
   if (!account) throw new Error(`PREPARE_DISPUTE_ACCOUNT_MISSING:${counterpartyEntityId}`);
-  const recoveryPlan = planCrossJurisdictionTargetRecovery(
-    newState,
-    account,
-    counterpartyEntityId,
-  );
-  const recovery = recoveryPlan?.recovery ?? null;
   const removal = removeDisputedAccountOrdersFromBook(
     newState,
     outputs,
@@ -257,8 +239,7 @@ export const handlePrepareDispute = async (
     description,
     minCooldownMs,
     removal.remoteOrderIds,
-    buildDisputeStartIntent(entityTx, recovery, recoveryPlan?.representativeRouteId),
-    recovery,
+    buildDisputeStartIntent(entityTx.data),
   );
   return finishDisputePreparation(
     newState,

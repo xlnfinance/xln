@@ -99,17 +99,15 @@ impl Case {
         self
     }
 
-    fn with_pull(self, deadline: u64) -> Self {
+    fn with_pull(self) -> Self {
         self.with_clause(
             Vec::new(),
             vec![Token::Tuple(vec![
                 Token::Uint(0.into()),
                 amount(1),
-                Token::Uint(0.into()),
-                Token::Uint(deadline.into()),
+                Token::Bool(true),
                 Token::FixedBytes(vec![0x41; 32]),
                 Token::FixedBytes(vec![0x42; 32]),
-                Token::Bool(true),
             ])],
         )
     }
@@ -765,7 +763,7 @@ fn repeated_pull_starts_share_one_kernel_broadcast_or_wait_for_the_receipt() {
     }
     for (pending, manual) in [(false, false), (true, false), (false, true)] {
         let mut case = Case::new(1_000)
-            .with_pull(99)
+            .with_pull()
             .peer_signed(1, false)
             .preparing(ready());
         let mut lane = JBatchState::default();
@@ -870,7 +868,7 @@ fn start_takes_the_proof_that_follows_a_signed_settlement() {
 fn pull_start_joins_a_busy_draft_and_asks_the_active_leader_to_send_it() {
     let busy = || {
         let mut case = Case::new(1_000)
-            .with_pull(99)
+            .with_pull()
             .peer_signed(1, false)
             .preparing(ready());
         let mut lane = JBatchState::default();
@@ -964,7 +962,7 @@ fn a_body_the_chain_chose_and_we_never_committed_waits_for_its_holder() {
 
 #[test]
 fn an_unregistered_pull_counter_never_finalizes() {
-    let mut case = Case::new(120_000).with_pull(99).peer_signed(8, false);
+    let mut case = Case::new(120_000).with_pull().peer_signed(8, false);
     let hash = case.body_hash();
     case = case.disputed(false, 7, hash, 100);
     case.finalize().expect("wait");
@@ -1029,7 +1027,6 @@ fn reveals_leave_before_a_finalization() {
         .push(HashLadderRegistration {
             full_hash: [1; 32],
             partial_root: [2; 32],
-            deadline: 160,
             witness: HashLadderWitness {
                 fill_ratio: 1,
                 full_secret: [0; 32],

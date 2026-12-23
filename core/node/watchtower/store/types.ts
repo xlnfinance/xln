@@ -1,6 +1,5 @@
 import type { Wallet } from 'ethers';
 import type { Level } from 'level';
-import type { RevealPortOrder } from '../../../extensions/cross-j/reveal-port';
 import type {
   EncryptedRuntimeRecoveryBundleV1,
   TowerLastResortPayloadV1,
@@ -33,7 +32,7 @@ export type StoredTowerActionReceipt = {
   lookupKey: string;
   runtimeId: string;
   towerMode: TowerModeV1;
-  actionKind: 'counter_dispute_only' | 'payment_reveal' | 'board_expiry_start';
+  actionKind: 'counter_dispute_only' | 'payment_reveal';
   triggerHint: string;
   appointmentSequence: number;
   payloadDigest?: string;
@@ -43,44 +42,6 @@ export type StoredTowerActionReceipt = {
   error?: string;
   createdAt: number;
 };
-
-export type StoredBoardExpiryStartRecord = {
-  lookupKey: string;
-  runtimeId: string;
-  ownerSignedAt: number;
-  rpcUrl: string;
-  chainId: number;
-  depositoryAddress: string;
-  watchedEntityId: string;
-  counterentity: string;
-  retiredEntityId?: string;
-  retiredBoardHash: string;
-  expiryWindowSeconds: number;
-  appointmentSequence: number;
-  ownerAuthorizationHanko: string;
-  initialProof: {
-    counterentity: string;
-    nonce: number;
-    proposerIsLeft: boolean;
-    proofbodyHash: string;
-    initialProofbody: Record<string, unknown>;
-    watchSeed: string;
-    sig: string;
-    starterInitialArguments: string;
-    starterCounterArguments: string;
-    starterCounterProofCommitment: string;
-  };
-  updatedAt: number;
-};
-
-/** `place` is the order of acceptance: if money gets short, those who came first are paid first. */
-export type StoredRevealPort = { order: RevealPortOrder; place: number };
-
-/** `isSettled` means that the last sweep found nothing left to carry. It is not kept on disk: the next sweep sees it again. */
-export type RevealPort = StoredRevealPort & { isSettled: boolean };
-
-/** One transaction of the reveal wallet and the order it is for. Its nonce was still open when it was written. */
-export type SentReveal = { nonce: number; txHash: string; orderKey: string };
 
 export type LastResortTowerAppointment = {
   lookupKey: string;
@@ -123,6 +84,5 @@ export type WatchtowerStoreContext = {
   opened: boolean;
   cachedStats: { cachedAt: number; value: WatchtowerStoreStats } | null;
   lookupUsage: { bytesByKey: Map<string, number>; totalStoredBytes: number } | null;
-  revealPorts: Promise<Map<string, RevealPort>> | null;
   appointmentWriteQueue: Promise<void>;
 };

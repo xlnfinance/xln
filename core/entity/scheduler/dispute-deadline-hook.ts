@@ -15,7 +15,7 @@ import {
   unixSToUnixMsClamped,
 } from '../../protocol/units';
 import { requireAccountClauseEvaluatorAddress } from '../../account/consensus/helpers';
-import { proofBodyRevealDeadline } from '../tx/handlers/dispute/start-admission';
+import { proofBodyAwaitsReveals } from '../tx/handlers/dispute/start-admission';
 import { hasRefusedSentBatchOps } from '../tx/dispute-finalize-guards';
 import { selectFinalProof } from '../tx/handlers/dispute/finalize-proof';
 import type { EntityRuntimeContext } from '../runtime-context';
@@ -85,7 +85,7 @@ const mayCloseAtOnce = (
   accountId: string,
 ): boolean => {
   const activeDispute = visible.activeDispute;
-  if (!activeDispute || activeDispute.crossJurisdictionRecovery || activeDispute.selectedCounterNonce !== undefined) return false;
+  if (!activeDispute || activeDispute.selectedCounterNonce !== undefined) return false;
   if ((visible.state.leftEntity === replica.state.entityId) === activeDispute.startedByLeft) return false;
   if (env.state.jReplicas.size === 0) return false;
   const selection = selectFinalProof(replica.state, replica.state, visible, accountId, env);
@@ -96,7 +96,7 @@ const mayCloseAtOnce = (
     && selection.finalProofbody.transformers.length === 0
   )) return false;
   const clauseEvaluator = requireAccountClauseEvaluatorAddress(env.state, visible.state);
-  return proofBodyRevealDeadline(selection.finalProofbody, clauseEvaluator) === undefined;
+  return !proofBodyAwaitsReveals(selection.finalProofbody, clauseEvaluator);
 };
 
 const tryHandleQueuedDisputeFinalization = (

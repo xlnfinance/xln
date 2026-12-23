@@ -10,8 +10,8 @@ import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 /// chain) with the settling Depository as the immediate caller, so the registry
 /// read is always scoped to the jurisdiction that owns the disputed account.
 interface IHashLadderRevealRegistry {
-  /// @return fillRatio Highest ratio proven no later than `deadline`, or 0.
-  function hashLadderReveals(bytes32 ladderHash, uint256 deadline) external view returns (uint16 fillRatio);
+  /// @return fillRatio Highest ratio proven for the ladder, or 0 if it last rose after `latest`.
+  function hashLadderReveals(bytes32 ladderHash, uint256 latest) external view returns (uint16 fillRatio);
 }
 
 /// @notice The Depository's canonical payment-secret reveal registry.
@@ -92,13 +92,23 @@ contract ClauseEvaluator {
   struct Pull {
     uint deltaIndex;
     SignedAmount amount;
-    uint16 claimedRatio;
-    // Absolute Unix-second reveal deadline, authenticated by the Account proof.
-    // It also separates the Source and Target legs of one hash ladder.
-    uint256 deadline;
+    // The leg on which the user pays the hub. See SOURCE_REVEAL_SECONDS.
+    bool isSource;
     bytes32 fullHash;
     bytes32 partialRoot;
   }
+
+  // A cross-chain order has no term. Its Pull names no time at all, so it may rest for years, and both windows below
+  // start with the dispute on their own chain. Signed deadlines were tried: they forced a hidden end on every order.
+  //
+  // The user keeps its Runtime online. It answers a dispute on Target with one on Source within a day. The hub then has
+  // a day to reveal on Source, where a later raise pays nothing. In the third day the user copies the final ratio to
+  // Target. Target has no such cutoff: there a late higher raise would void what the user has already proven.
+  // Nobody else may start a dispute for the user: a watchtower in league with the hub would start it with an old state.
+  // Proved in proofs/lean/CrossJ.lean; `short_source_window_loses` and `short_target_window_loses` are the runs that
+  // lose everything with smaller numbers.
+  uint256 private constant SOURCE_REVEAL_SECONDS = 1 days;
+  uint256 private constant TARGET_OPEN_SECONDS = 3 days;
 
   // Dispute arguments carry only same-jurisdiction swap fills. Payments and Pulls
   // settle from the Depository reveal registries, so no calldata can assert them.
@@ -110,7 +120,8 @@ contract ClauseEvaluator {
     return abi.encode(b);
   }
 
-  /// @notice Return the last reveal deadline of a Payment or Pull in this batch, or 0 if it holds neither.
+  /// @notice Return when the last reveal window of a Payment or Pull in this batch ends, or 0 if it holds neither.
+  /// The window of a Pull starts with the dispute, the deadline of a Payment is signed.
   /// @dev Both read evidence that may arrive after disputeStart. A Hub pays a forwarded Payment
   /// downstream until that deadline: were its payer, as the non-starter, able to close at once, the
   /// unrevealed Payment would return to the payer and the Hub would pay it alone. Returning
@@ -119,7 +130,9 @@ contract ClauseEvaluator {
   /// window (`max(T, D + 1) + nonStarterGrace`) in one single STATICCALL.
   /// Decoding is deliberately strict: malformed signed executable state must
   /// fail the dispute, never be reclassified as reveal-free.
-  function maxRevealDeadline(bytes calldata encodedBatch) external pure returns (uint256 maxDeadline) {
+  function maxRevealDeadline(bytes calldata encodedBatch, uint256 disputeStartTimestamp)
+    external pure returns (uint256 maxDeadline)
+  {
     Batch memory decodedBatch = abi.decode(encodedBatch, (Batch));
     if (decodedBatch.pull.length == 0 && decodedBatch.payment.length == 0) return 0;
     maxDeadline = 1;
@@ -129,10 +142,13 @@ contract ClauseEvaluator {
       }
     }
     for (uint256 i = 0; i < decodedBatch.pull.length; i++) {
-      if (decodedBatch.pull[i].deadline > maxDeadline) {
-        maxDeadline = decodedBatch.pull[i].deadline;
-      }
+      uint256 windowEnd = _pullWindowEnd(decodedBatch.pull[i].isSource, disputeStartTimestamp);
+      if (windowEnd > maxDeadline) maxDeadline = windowEnd;
     }
+  }
+
+  function _pullWindowEnd(bool isSource, uint256 disputeStartTimestamp) private pure returns (uint256) {
+    return disputeStartTimestamp + (isSource ? SOURCE_REVEAL_SECONDS : TARGET_OPEN_SECONDS);
   }
 
   /// @notice Strict decoder used through a gas-capped STATICCALL by Account.
@@ -366,30 +382,24 @@ contract ClauseEvaluator {
     if (pull.deltaIndex >= deltas.length) revert InvalidDeltaIndex();
     if (pull.amount.magnitude == 0) revert InvalidPullAmount();
 
-    // A payer may open either dispute arbitrarily early or late. Only the
-    // bilaterally signed absolute deadline bounds reveal validity. Waiting past
-    // max(T,D) prevents finalizing at D before another transaction reveals at D.
-    uint256 finalizeAfter = pull.deadline > disputeTimeout ? pull.deadline : disputeTimeout;
-    if (pull.deadline == 0 || disputeStartTimestamp == 0 ||
+    // Waiting past max(T, D) prevents finalizing at D before another transaction reveals at D.
+    uint256 windowEnd = _pullWindowEnd(pull.isSource, disputeStartTimestamp);
+    uint256 finalizeAfter = windowEnd > disputeTimeout ? windowEnd : disputeTimeout;
+    if (disputeStartTimestamp == 0 ||
         disputeTimeout != disputeStartTimestamp + uint256(leftResponseSeconds) + uint256(rightResponseSeconds) ||
         block.timestamp <= finalizeAfter) revert RevealWindowActive(finalizeAfter);
 
     // Pulls settle exclusively from public registry evidence, never dispute
-    // calldata. The registry accepts nothing after this deadline, so the ratio
-    // is final once the check above passes. The signed Pull alone says who pays.
+    // calldata. The signed Pull alone says who pays.
     bytes32 ladderHash = keccak256(abi.encodePacked(pull.fullHash, pull.partialRoot));
     (bool registryOk, uint256 fillRatio) = readUint256(
       msg.sender,
-      abi.encodeWithSelector(IHashLadderRevealRegistry.hashLadderReveals.selector, ladderHash, pull.deadline),
+      abi.encodeWithSelector(IHashLadderRevealRegistry.hashLadderReveals.selector, ladderHash, pull.isSource ? windowEnd : type(uint256).max),
       gasleft()
     );
     if (!registryOk || fillRatio > type(uint16).max) revert PullRevealRegistryUnavailable(msg.sender);
-    if (fillRatio <= pull.claimedRatio) return;
-
-    uint newClaim = WideMath.fill(pull.amount.magnitude, uint16(fillRatio));
-    uint previousClaim = WideMath.fill(pull.amount.magnitude, pull.claimedRatio);
-    if (newClaim <= previousClaim) return;
-    uint256 applied = newClaim - previousClaim;
+    uint256 applied = WideMath.fill(pull.amount.magnitude, uint16(fillRatio));
+    if (applied == 0) return;
     deltas[pull.deltaIndex] = pull.amount.negative
       ? WideMath.subUint(deltas[pull.deltaIndex], applied)
       : WideMath.addUint(deltas[pull.deltaIndex], applied);

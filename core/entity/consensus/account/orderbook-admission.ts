@@ -1,17 +1,14 @@
 import { haltRuntimeFailure } from "../../../protocol/errors/failure-taxonomy";
 
 import {
-  deterministicEntityTimestamp,
   findAccountByCounterparty,
 } from '../../../books/swap/cross-j/orderbook';
-import { isCrossJSourceClaimDue } from '../../../extensions/cross-j/deadlines';
 import {
   markWorkingOrderbookOffer,
   type NormalizedOrderbookOffer,
   type WorkingOrderbookOffer,
 } from '../../../books/swap/swap-execution';
 import { shortOrder } from '../../../support/logger';
-import type { EntityRuntimeContext } from '../../runtime-context';
 import type { EntityState } from '../../types';
 import { entityLog } from '../entity-log';
 
@@ -75,18 +72,16 @@ const assertSameJurisdictionOrderHoldCommitted = (
  * Entity orderbook events are projections; they can never create liquidity.
  */
 export const admitOrderbookOfferForMatching = (
-  env: EntityRuntimeContext,
   state: EntityState,
   offer: NormalizedOrderbookOffer,
 ): WorkingOrderbookOffer | null => {
   if (offer.crossJurisdiction) {
     const account = findAccountByCounterparty(state, offer.accountId);
     if ((account?.status ?? 'active') !== 'active') return null;
-    // The counterparty times its Account commit: the trading time can end, or
-    // a cancel arrive in this very frame, before the offer lands. Such an
-    // order is never booked; the user's cancel or a dispute closes its Pulls.
+    // The counterparty times its Account commit, so a cancel can arrive in this
+    // very frame before the offer lands. Such an order is never booked.
     const status = state.crossJurisdictionSwaps?.get(offer.offerId)?.status;
-    if (status !== 'resting' || isCrossJSourceClaimDue(offer.crossJurisdiction, deterministicEntityTimestamp(state, env))) {
+    if (status !== 'resting') {
       entityLog.warn('crossj.orderbook.admission_rejected', { offer: shortOrder(offer.offerId, 8), status });
       return null;
     }

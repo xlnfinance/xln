@@ -72,12 +72,11 @@ const validatePull = (value: unknown, code: string): void => {
   const pull = requireBoundaryRecord(value, code);
   requireExactBoundaryKeys(
     pull,
-    ['pullId', 'tokenId', 'amount', 'signedAmount', 'fullHash', 'partialRoot', 'deadline'],
+    ['pullId', 'tokenId', 'amount', 'signedAmount', 'fullHash', 'partialRoot'],
     [],
     `${code}_FIELDS`,
   );
   for (const field of ['pullId', 'fullHash', 'partialRoot']) requireString(pull[field], `${code}_${field}`);
-  requireBoundaryInteger(pull['deadline'], `${code}_DEADLINE`, 1);
   requireBoundaryInteger(pull['tokenId'], `${code}_TOKEN`, 1);
   requireBigInt(pull['amount'], `${code}_AMOUNT`, 0n);
   requireBigInt(pull['signedAmount'], `${code}_SIGNED_AMOUNT`);

@@ -87,27 +87,25 @@ const relay = async (adapter: JAdapter, party: DrillParty, batch: JBatch): Promi
   await adapter.processBatch(party.entityId, signed.encodedBatch, signed.hankoData, signed.nextNonce);
 };
 
-/** The tower answers disputes from one wallet and pays for reveals from another. The reveal flow runs later on this stand. */
 const fundTower = async (): Promise<void> => {
   const tronWeb = new TronWeb({ fullHost, solidityNode: solidityHost, privateKey: STAND_KEY });
   const parameters = await tronWeb.trx.getChainParameters();
   const limit = parameters.find(item => item.key === 'getMaxFeeLimit')?.value;
   assert(Number.isSafeInteger(limit) && Number(limit) > 0, 'NATIVE_WATCHTOWER_FEE_LIMIT_MISSING');
   process.env['TRON_FEE_LIMIT'] = String(limit);
-  for (const address of [parties.towerAddress, parties.revealWalletAddress]) {
-    const base58 = TronWeb.address.fromHex(`41${address.slice(2)}`);
-    assertSyntheticRecipient('tower-funding', `0x${TronWeb.address.toHex(base58).slice(2)}`, [address]);
-    const sent = await tronWeb.trx.sendTransaction(base58, 2_000_000_000_000);
-    assert(sent.result === true, 'NATIVE_WATCHTOWER_TOWER_FUNDING_FAILED');
-    await waitFor('tower-funded', 30_000, async () => {
-      const account = await fetch(`${solidityHost}/walletsolidity/getaccount`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: safeStringify({ address: `41${address.slice(2)}` }),
-      }).then(response => response.json() as Promise<Record<string, unknown>>);
-      return Object.keys(account).length > 0 ? true : null;
-    });
-  }
+  const address = parties.towerAddress;
+  const base58 = TronWeb.address.fromHex(`41${address.slice(2)}`);
+  assertSyntheticRecipient('tower-funding', `0x${TronWeb.address.toHex(base58).slice(2)}`, [address]);
+  const sent = await tronWeb.trx.sendTransaction(base58, 2_000_000_000_000);
+  assert(sent.result === true, 'NATIVE_WATCHTOWER_TOWER_FUNDING_FAILED');
+  await waitFor('tower-funded', 30_000, async () => {
+    const account = await fetch(`${solidityHost}/walletsolidity/getaccount`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: safeStringify({ address: `41${address.slice(2)}` }),
+    }).then(response => response.json() as Promise<Record<string, unknown>>);
+    return Object.keys(account).length > 0 ? true : null;
+  });
 };
 
 const openAdapter = (): Promise<JAdapter> =>

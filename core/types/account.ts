@@ -43,8 +43,6 @@ export interface PullCommitment {
   pullId: string;
   tokenId: number;
   amount: bigint;
-  claimedRatio?: number;
-  deadline: number; // Signed absolute Unix-second reveal deadline.
   fullHash: string;
   partialRoot: string;
   crossJurisdiction: CrossJurisdictionPullBinding;
@@ -182,15 +180,6 @@ export interface AccountState {
  * Entity-owned automation. The parent Entity may commit this wider envelope,
  * but Account-root helpers must accept `AccountState`, never the envelope.
  */
-export interface CrossJurisdictionDisputeRecovery {
-  /** Snapshot-positioned pull IDs whose reveal port must resolve before finalize. */
-  requiredPullIds: string[];
-  /** Missing = pending; otherwise the decimal fillRatio confirmed registered on this chain. */
-  resultsByPullId: Record<string, string>;
-  // Settle-or-0 for missing ports: abandon after the Source beneficiary's
-  // signed deadline. Target may still register until the signed sum timeout.
-}
-
 export interface AccountReplica {
   /** Bilateral state authenticated by AccountFrame.accountStateRoot. */
   state: AccountState;
@@ -280,8 +269,6 @@ export interface AccountReplica {
       starterInitialArguments?: string;
       description?: string;
     };
-    /** Retained across prepare → DisputeStarted so j-finality can latch it. */
-    crossJurisdictionRecovery?: CrossJurisdictionDisputeRecovery;
   };
 
   // Active dispute state (set after disputeStart, needed for disputeFinalize)
@@ -303,8 +290,6 @@ export interface AccountReplica {
     selectedCounterProofbodyHash?: string;
     selectedCounterProposerIsLeft?: boolean;
     finalizeQueued?: boolean;         // Finalize op already queued locally (single-source lifecycle guard)
-    /** Target-user (nonstarter) recovery after a target-hub initiated dispute. */
-    crossJurisdictionRecovery?: CrossJurisdictionDisputeRecovery;
   };
 
   // Withdrawal tracking (Phase 2: C→R)

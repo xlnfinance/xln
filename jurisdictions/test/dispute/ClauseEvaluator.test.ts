@@ -1048,8 +1048,7 @@ describe("ClauseEvaluator", function () {
       pull: [{
         deltaIndex: 2,
         amount: encodeSignedAmount(pullAmount),
-        claimedRatio: 0,
-        deadline: nowSec - 1,
+        isSource: false,
         fullHash: pullProof.fullHash,
         partialRoot: pullProof.partialRoot,
       }],

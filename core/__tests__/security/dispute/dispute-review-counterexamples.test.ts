@@ -22,8 +22,7 @@ const owner = entity('01');
 const jurisdiction = makeJurisdiction('test', 31337, '21', '22');
 const peerHanko = (digest: string) => encodeSignedHanko({ digest, privateKeys: [new Uint8Array(Buffer.from(peerSigner.privateKey.slice(2), 'hex'))], placeholders: [], claims: [{ entityId: peer as `0x${string}`, entityIndexes: [0n], weights: [1n], threshold: 1n, ...resolveHankoBoardDelays() }], memberSignatures: [] });
 const putPull = (account: AccountReplica) => putTestAccountPull(account, 'pull', {
-  pullId: 'pull', tokenId: 1, amount: 1n, claimedRatio: 0,
-  deadline: 99,
+  pullId: 'pull', tokenId: 1, amount: 1n,
   fullHash: entity('41'), partialRoot: entity('42'), createdHeight: 1, createdTimestamp: 1000,
   crossJurisdiction: { orderId: 'order', routeHash: entity('43'), leg: 'target' },
 });

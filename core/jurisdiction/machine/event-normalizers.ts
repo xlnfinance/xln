@@ -137,7 +137,7 @@ const normalizeBytes32Quartet = (value: unknown): [string, string, string, strin
 const hashLadderRevealRegistered = defineEventNormalizer('HashLadderRevealRegistered', data => {
   const decoded = decodeFields(data, {
     ladderHash: normalizeBytes32,
-    deadline: normalizeInt,
+    raisedAt: normalizeInt,
     fillRatio: normalizeInt,
     fullSecret: normalizeBytes32,
     reveals: normalizeBytes32Quartet,
@@ -149,7 +149,7 @@ const hashLadderRevealRegistered = defineEventNormalizer('HashLadderRevealRegist
     !decoded
     || decoded.fillRatio <= 0
     || decoded.fillRatio > 0xffff
-    || decoded.deadline <= 0
+    || decoded.raisedAt <= 0
   ) return null;
   return decoded;
 });

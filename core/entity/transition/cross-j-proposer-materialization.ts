@@ -18,7 +18,7 @@ import type { EntityRuntimeContext } from '../runtime-context';
 import type { EntityTx } from '../../types/entity-tx';
 import { hasPendingLocalJEvent } from '../../jurisdiction/machine/history/j-prefix-consensus';
 import { findAccountKey, normalizeEntityRef } from '../tx/account-key';
-import { crossJSourceClaimAt, isCrossJSourceClaimDue } from '../../extensions/cross-j/deadlines';
+import { isCrossJOpeningLate, isCrossJSourceRevealLate } from '../../extensions/cross-j/deadlines';
 import { accountHasCrossPullCloseQueued } from '../tx/j-events-htlc/cross-jurisdiction-helpers';
 import { isSourceRevealUnderway } from '../tx/j-events-htlc';
 import { getAccountPerspective } from '../../account/state/perspective';
@@ -285,7 +285,7 @@ export const pendingCrossJSiblingLeg = (
  * - a sibling froze halves for this Account: propose exactly those, or no half until they can go;
  * - otherwise propose a half only while the other one is queued too. Closes go first: they free capacity.
  *
- * A lock that came up after its Source deadline waits for no sibling: it opens nothing any more, and its own
+ * A lock that came up too late to open waits for no sibling: it opens nothing any more, and its own
  * proposal drops it. Counterexample: one half is dropped first, and the other then waits for it forever, holds a
  * place of this Account and keeps the route.
  *
@@ -410,7 +410,7 @@ export const appendDefaultProposerCrossJMaterializations = (
   const room = createOpeningRoom(env, replica.state);
   for (const route of routes) {
     const registering = route.status === 'target_prepared' || (route.status === 'intent' && pending.has(`setup:${route.orderId}`));
-    if (registering && !isCrossJSourceClaimDue(route, env.state.timestamp)) room.reserve(route);
+    if (registering && !isCrossJOpeningLate(route, env.state.timestamp)) room.reserve(route);
   }
   for (const route of routes) {
     if (
@@ -420,7 +420,7 @@ export const appendDefaultProposerCrossJMaterializations = (
       pending.has(`setup:${route.orderId}`) ||
       normalizeEntityRef(route.source.counterpartyEntityId) !== normalizeEntityRef(replica.entityId) ||
       // Preparing it now would halt the hub (CROSS_J_OPENING_TOO_LATE).
-      isCrossJSourceClaimDue(route, env.state.timestamp) ||
+      isCrossJOpeningLate(route, env.state.timestamp) ||
       !room.fits(route)
     ) continue;
     room.reserve(route);
@@ -454,14 +454,12 @@ export const appendDefaultProposerCrossJMaterializations = (
       accountHasCrossPullCloseQueued(account, route.sourcePull.pullId)
     ) continue;
     const status = account.status ?? 'active';
-    if (status === 'active') {
-      if (env.state.timestamp >= crossJSourceClaimAt(route.sourcePull.deadline)) continue;
-    } else if (status === 'disputed' && account.activeDispute) {
+    if (status === 'disputed' && account.activeDispute) {
       if (
-        Math.floor(env.state.timestamp / 1000) > Number(route.sourcePull.deadline) ||
+        isCrossJSourceRevealLate(account, Math.floor(env.state.timestamp / 1000)) ||
         isSourceRevealUnderway(replica.state, route)
       ) continue;
-    } else {
+    } else if (status !== 'active') {
       continue;
     }
     const reveal = buildCrossJurisdictionPullReveal(

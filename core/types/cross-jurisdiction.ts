@@ -26,7 +26,6 @@ export interface CrossJurisdictionPullLeg {
   tokenId: number;
   amount: bigint;
   signedAmount: bigint;
-  deadline: number;
   fullHash: string;
   partialRoot: string;
 }
@@ -49,8 +48,7 @@ export interface CrossJurisdictionPullBinding {
 
 /**
  * One cross-chain order. Its user signs the id, the two legs, the four signers and the creation time; the route hash
- * covers exactly these. The rest follows from them (both deadlines, the market, the Hub Entity that keeps the book) or
- * is progress.
+ * covers exactly these. The rest follows from them (the market, the Hub Entity that keeps the book) or is progress.
  */
 export interface CrossJurisdictionSwapRoute {
   orderId: string;
@@ -69,13 +67,13 @@ export interface CrossJurisdictionSwapRoute {
   /** Cumulative book execution amounts; cooperative close uses source spend. */
   executionSourceAmount?: bigint;
   executionTargetAmount?: bigint;
-  /** Highest ratio in each leg's registry slot, whoever wrote it. The registry refuses late writes, so it always counts. */
+  /** What each leg's registry slot pays, whoever wrote it. Zero on Source after a late raise, as in ClauseEvaluator. */
   sourceRegistryFillRatio?: number;
   targetRegistryFillRatio?: number;
   /** The one witness the Source Hub discloses on chain: two ratios of one ladder combine into a larger one. */
   sourceReveal?: CrossJurisdictionRevealWitness;
   status: CrossJurisdictionSwapStatus;
-  /** Milliseconds. The order trades for two days from here (`crossJDeadlines`). */
+  /** Milliseconds. The order may open for one day from here (`crossJOpeningEnd`), and then rests without a term. */
   createdAt: number;
   updatedAt: number;
 }

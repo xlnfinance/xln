@@ -33,7 +33,6 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   // Shared E2..E10 / transformer errors: Types.sol.
   // Depository-only codes stay here — not used by the Court library.
   error E11(); // UnsupportedToken
-  error E12(); // RevealDeadlinePassed
 
   // Immutable EntityRegistry (set in constructor, gas-efficient static calls)
   address public immutable entityRegistry;
@@ -50,10 +49,10 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   mapping (bytes => AccountInfo) public _accounts;
   mapping (bytes => mapping(uint => AccountCollateral)) public _collaterals;
 
-  // Sprites-like public evidence: ladder hash => reveal deadline => highest
-  // proven fill ratio. Account and dispute semantics are intentionally absent:
-  // the signed ClauseEvaluator.Pull owns them.
-  mapping (bytes32 => mapping (uint256 => HashLadderSlot)) private _hashLadderSlots;
+  // Sprites-like public evidence: ladder hash => highest proven fill ratio.
+  // Account and dispute semantics are intentionally absent: the signed
+  // ClauseEvaluator.Pull owns them.
+  mapping (bytes32 => HashLadderSlot) private _hashLadderSlots;
 
   mapping (bytes32 => mapping (uint => Debt[])) public _debts;
   // the current debt index to pay
@@ -133,7 +132,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   // port the registration without tracing the registration tx calldata.
   event HashLadderRevealRegistered(
     bytes32 indexed ladderHash,
-    uint256 indexed deadline,
+    uint256 raisedAt,
     uint16 fillRatio,
     bytes32 fullSecret,
     bytes32[4] reveals
@@ -154,22 +153,21 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   }
 
   /// @notice Permissionless hash-ladder reveal without a processBatch nonce dependency.
-  /// @dev The witness is its own authority. A reveal made on the Source chain can
-  /// be carried here by the beneficiary, by its watchtower or by anyone else, so
-  /// an offline beneficiary keeps its fill. Late evidence reverts instead of
-  /// spending gas on a silent no-op.
+  /// @dev The witness is its own authority. The beneficiary carries a reveal made
+  /// on the Source chain here itself: a cross-chain swap needs its user online.
   function registerHashLadderReveal(HashLadderRegistration calldata registration) external nonReentrant {
-    if (!HashLadderRegistry.registerReveal(_hashLadderSlots, registration)) revert E12();
+    HashLadderRegistry.registerReveal(_hashLadderSlots, registration);
   }
 
-  /// @return Highest fill ratio proven for this ladder no later than `deadline`, or 0. A Pull is paid by it.
-  function hashLadderReveals(bytes32 ladderHash, uint256 deadline) external view returns (uint16) {
-    return _hashLadderSlots[ladderHash][deadline].fillRatio;
+  /// @return Highest fill ratio proven for this ladder, or 0 if it last rose after `latest`. A Pull is paid by it.
+  function hashLadderReveals(bytes32 ladderHash, uint256 latest) external view returns (uint16) {
+    HashLadderSlot storage slot = _hashLadderSlots[ladderHash];
+    return slot.raisedAt > latest ? 0 : slot.fillRatio;
   }
 
   /// @return Block with the HashLadderRevealRegistered event that proved this ratio, or 0.
-  function hashLadderRevealBlock(bytes32 ladderHash, uint256 deadline) external view returns (uint48) {
-    return _hashLadderSlots[ladderHash][deadline].raisedInBlock;
+  function hashLadderRevealBlock(bytes32 ladderHash) external view returns (uint48) {
+    return _hashLadderSlots[ladderHash].raisedInBlock;
   }
 
   /// @notice Permissionless HTLC secret reveal without a processBatch nonce dependency.
@@ -257,8 +255,6 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   bytes32 public constant DOMAIN_SEPARATOR = keccak256("XLN_DEPOSITORY_HANKO_V1");
   bytes32 public constant WATCHTOWER_COUNTER_DISPUTE_DOMAIN_SEPARATOR =
     keccak256("XLN_WATCHTOWER_COUNTER_DISPUTE_V1");
-  bytes32 public constant WATCHTOWER_START_DISPUTE_DOMAIN_SEPARATOR =
-    keccak256("XLN_WATCHTOWER_START_DISPUTE_V1");
 
   event HankoBatchProcessed(bytes32 indexed entityId, bytes32 indexed batchHash, uint256 nonce);
   event WatchtowerCounterDisputeExecuted(
@@ -266,14 +262,6 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     bytes32 indexed entityId,
     bytes32 indexed counterentity,
     uint256 finalNonce,
-    uint256 appointmentSequence
-  );
-  event WatchtowerBoardExpiryDisputeStarted(
-    address indexed tower,
-    bytes32 indexed entityId,
-    bytes32 indexed counterentity,
-    uint256 nonce,
-    bytes32 retiredBoardHash,
     uint256 appointmentSequence
   );
 
@@ -341,7 +329,9 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   /// @notice Delegated last-resort counter-dispute for a designated watchtower.
   /// @dev This path is intentionally narrower than processBatch():
   ///      - tower may only submit newer signed counter-disputes
-  ///      - tower may never start disputes
+  ///      - tower may never start disputes. Whoever may start one chooses the
+  ///        state it starts with, so a tower that agrees with the counterparty
+  ///        could take the user's money with an old state. The user starts it.
   ///      - tower may never use unilateral timeout finalize
   ///      - tower may never act before the final last-resort window
   ///      - dynamic otherArguments are trusted execution evidence, while the
@@ -384,39 +374,6 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
       entityId,
       params.counterentity,
       params.finalNonce,
-      appointmentSequence
-    );
-    return true;
-  }
-
-  /// @notice Delegated watchtower dispute start before counterparty's retired board expires.
-  function watchtowerStartDispute(
-    bytes32 entityId,
-    bytes calldata encodedInitialProof,
-    bytes32 retiredBoardHash,
-    uint256 expiryWindowSeconds,
-    uint256 appointmentSequence,
-    bytes calldata ownerAuthorizationHanko
-  ) external nonReentrant returns (bool) {
-    if (msg.data.length > MAX_ENCODED_BATCH_BYTES) revert E10();
-    (bytes32 counterentity, uint256 nonce) = DepositoryOps.verifyWatchtowerStartDispute(
-      WATCHTOWER_START_DISPUTE_DOMAIN_SEPARATOR,
-      msg.sender,
-      entityId,
-      encodedInitialProof,
-      retiredBoardHash,
-      expiryWindowSeconds,
-      appointmentSequence,
-      ownerAuthorizationHanko,
-      entityRegistry
-    );
-    Court.startDisputeEncoded(_accounts, entityId, encodedInitialProof, entityRegistry);
-    emit WatchtowerBoardExpiryDisputeStarted(
-      msg.sender,
-      entityId,
-      counterentity,
-      nonce,
-      retiredBoardHash,
       appointmentSequence
     );
     return true;
@@ -513,9 +470,9 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
       _recordSecretReveal(entityId, reveal.secret);
     }
 
-    // Hash-ladder reveals (must run before dispute finalizations). One that is
-    // mined after its deadline is skipped: it can no longer change a payout, and
-    // reverting would block every other operation of this batch on each retry.
+    // Hash-ladder reveals (must run before dispute finalizations). One that does
+    // not raise its slot changes nothing and never reverts, so somebody else's
+    // earlier copy cannot block the other operations of this batch.
     for (uint i = 0; i < batch.hashLadderRegistrations.length; i++) {
       HashLadderRegistry.registerReveal(_hashLadderSlots, batch.hashLadderRegistrations[i]);
     }

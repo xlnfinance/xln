@@ -24,6 +24,8 @@ export const spawnDaemon = async ({ instanceId, version, runtimeSeed, authSeed, 
       ...process.env,
       NODE_ENV: 'production',
       RUNTIME_VERBOSE_LOGS: '0',
+      XLN_UI_BUILD_DIR: paths.ui,
+      XLN_PUBLIC_TESTNET_FAUCET_PROXY: paths.mode === 'testnet' ? '1' : '0',
       XLN_DB_PATH: paths.database,
       XLN_JURISDICTIONS_PATH: jurisdictions.path,
       XLN_DISTRIBUTION_VERSION: version,
@@ -60,7 +62,7 @@ export const openSystemBrowser = (url) => {
   const command = process.platform === 'darwin'
     ? ['open', url]
     : process.platform === 'win32'
-      ? ['cmd', '/c', 'start', '', url]
+      ? ['rundll32.exe', 'url.dll,FileProtocolHandler', url]
       : ['xdg-open', url];
   const child = spawn(command[0], command.slice(1), { detached: true, stdio: 'ignore' });
   child.unref();

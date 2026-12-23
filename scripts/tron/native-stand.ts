@@ -162,7 +162,6 @@ try {
   if (
     withdraw ||
     swap ||
-    standArguments.includes('--reveal-port') ||
     standArguments.includes('--cross-network') ||
     standArguments.includes('--cross-network-restore') ||
     standArguments.includes('--cross-network-resume')
@@ -175,7 +174,6 @@ try {
         ...(automaticWithdraw ? ['--automatic-withdraw'] : []),
         ...(standArguments.includes('--cross-withdraw-inspect') ? ['--inspect'] : []),
         ...(swap ? ['--swap'] : []),
-        ...(standArguments.includes('--reveal-port') ? ['--reveal-port'] : []),
         ...(standArguments.includes('--cross-network-restore') ||
         standArguments.includes('--cross-swap-restore') ||
         standArguments.includes('--cross-withdraw-restore') ||

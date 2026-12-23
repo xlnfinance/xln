@@ -1,34 +1,35 @@
+import { ethers } from 'ethers';
+import { Depository__factory } from '../../../jurisdictions/typechain-types/index.ts';
 import { getLocalSignerPrivateKey, getSignerPrivateKey } from '../../account/crypto';
-import {
-  isRevealBeneficiary,
-  isRevealWorthCarrying,
-  planRevealPort,
-  revealPortDeadline,
-  revealPortOrderKey,
-  revealPortOrderOf,
-  revealRegistryOf,
-  type RevealPortOrder,
-} from '../../extensions/cross-j/reveal-port';
+import { isCrossJurisdictionTerminalStatus } from '../../extensions/cross-j';
+import { crossJCarryAfter } from '../../extensions/cross-j/deadlines';
 import type { JAdapter } from '../../jurisdiction/adapter/types';
+import {
+  extractCanonicalDepositoryEventArgs,
+  parseKnownDepositoryLog,
+} from '../../jurisdiction/machine/events/depository-event-codec';
+import { normalizeJurisdictionEvent } from '../../jurisdiction/machine/events/event-normalization';
 import { getJurisdictionStackId } from '../../jurisdiction/machine/jurisdiction-stack';
+import { ladderHashForPull } from '../../protocol/htlc/registry-slot';
 import { toUnixMs, unixMsToUnixSFloor } from '../../protocol/units';
 import { createStructuredLogger } from '../../support/logger';
 import { getWallClockMs } from '../../support/time';
+import type { CrossJurisdictionRevealWitness } from '../../types/cross-jurisdiction';
 import { ensureRuntimeInfrastructure } from '../envelope/replica-envelope';
-import type { RuntimeReplica } from '../types';
 import { getLiveJAdapterEntries } from '../j-submit/live-jadapters';
+import type { RuntimeReplica } from '../types';
 
 /**
- * Carries disclosed reveals to the Target registry for the Entities this Runtime holds the keys of: a watchtower for
- * its own user, on the same plan as the real one.
+ * Copies the final Source ratio of a disputed cross-chain swap to the Target registry, for the Entities this Runtime
+ * holds the keys of. The user must be online for it. No watchtower does it instead (see extensions/cross-j/deadlines.ts).
  *
- * It is no part of any transition. The committed routes say what is open and the two registry slots say what is left to
- * do, so nothing goes through a frame or the WAL and a restart loses nothing. A failure belongs to one order and only
- * delays it.
+ * It is no part of any transition. The committed Target dispute says when to look and the two registry slots say what
+ * is left to do, so nothing goes through a frame or the WAL and a restart loses nothing. A failure belongs to one swap
+ * and only delays it.
  */
 export type RevealCarrier = {
   timer?: ReturnType<typeof setInterval> | undefined;
-  /** When an order may be tried again, by its key. */
+  /** When a slot may be looked at again, by its key. */
   pauses: Map<string, number>;
   /** The pairs of chains it works on now. */
   busy: Set<string>;
@@ -36,43 +37,48 @@ export type RevealCarrier = {
 
 const SCAN_MS = 5_000;
 const RETRY_MS = 30_000;
+const REVEALED = 'HashLadderRevealRegistered';
+const DEPOSITORY = Depository__factory.createInterface();
 
 const carrierLog = createStructuredLogger('runtime.reveal-carrier');
 
 const carrierOf = (env: RuntimeReplica): RevealCarrier =>
   (ensureRuntimeInfrastructure(env).revealCarrier ??= { pauses: new Map(), busy: new Set() });
 
-type DueOrder = { order: RevealPortOrder; signerId: string };
+type DueSlot = Readonly<{
+  fullHash: string;
+  partialRoot: string;
+  ladderHash: string;
+  source: string;
+  target: string;
+  signerId: string;
+}>;
 
 /**
- * Every order that may have something to carry now, once per slot. Until the Source slot closes, that is an order whose
- * reveal this Runtime saw on the Source chain. Afterwards it is every open one: a reveal can be older than the route it
- * pays, and then no event announces it.
+ * Every open swap that pays a local Entity in a Target dispute, once its Source ratio is final. Two routes with one
+ * slot are one entry.
  */
-const listDueOrders = (env: RuntimeReplica, nowSeconds: number): ReadonlyMap<string, DueOrder> => {
-  const replicas = [...env.state.eReplicas.values()];
-  const disclosed = new Map<string, number>();
-  for (const { entityId, state } of replicas) {
-    for (const route of state.crossJurisdictionSwaps?.values() ?? []) {
-      if (!route.sourceRegistryFillRatio || route.source.entityId.toLowerCase() !== entityId.toLowerCase()) continue;
-      const order = revealPortOrderOf(route);
-      if (!order) continue;
-      const key = revealPortOrderKey(order);
-      disclosed.set(key, Math.max(route.sourceRegistryFillRatio, disclosed.get(key) ?? 0));
-    }
-  }
-  const due = new Map<string, DueOrder>();
-  for (const { entityId, signerId, state } of replicas) {
+const listDueSlots = (env: RuntimeReplica, nowSeconds: number): ReadonlyMap<string, DueSlot> => {
+  const due = new Map<string, DueSlot>();
+  for (const { entityId, signerId, state } of env.state.eReplicas.values()) {
     if (!state.crossJurisdictionSwaps || getLocalSignerPrivateKey(env, signerId) === null) continue;
-    for (const route of state.crossJurisdictionSwaps.values()) {
-      const order = isRevealBeneficiary(route, entityId) ? revealPortOrderOf(route) : null;
-      if (!order || nowSeconds > revealPortDeadline(order)) continue;
-      const isSourceClosed = nowSeconds > order.sourceDeadline;
-      if (!isSourceClosed && disclosed.size === 0) continue;
-      const key = revealPortOrderKey(order);
-      if (isSourceClosed || isRevealWorthCarrying(disclosed.get(key) ?? 0, route.targetRegistryFillRatio ?? 0, false)) {
-        due.set(key, { order, signerId });
-      }
+    for (const { source, target, targetPull, status } of state.crossJurisdictionSwaps.values()) {
+      if (
+        !targetPull
+        || isCrossJurisdictionTerminalStatus(status)
+        || target.counterpartyEntityId.toLowerCase() !== entityId.toLowerCase()
+      ) continue;
+      const start = state.accounts.get(target.entityId.toLowerCase())?.activeDispute?.disputeStartTimestamp;
+      if (!start || nowSeconds <= crossJCarryAfter(start)) continue;
+      const slot = {
+        fullHash: targetPull.fullHash,
+        partialRoot: targetPull.partialRoot,
+        ladderHash: ladderHashForPull(targetPull),
+        source: source.jurisdiction.toLowerCase(),
+        target: target.jurisdiction.toLowerCase(),
+        signerId,
+      };
+      due.set([slot.ladderHash, slot.source, slot.target].join('|'), slot);
     }
   }
   return due;
@@ -85,40 +91,67 @@ const requireLiveStack = (env: RuntimeReplica, stackId: string): JAdapter => {
   return live.adapter;
 };
 
-const carry = async (env: RuntimeReplica, key: string, { order, signerId }: DueOrder, nowSeconds: number): Promise<void> => {
-  const open = async (stackId: string) => revealRegistryOf(requireLiveStack(env, stackId));
-  const registration = await planRevealPort(order, open, nowSeconds);
-  if (!registration) return;
-  const txHash = await requireLiveStack(env, order.target)
-    .registerHashLadderReveal(getSignerPrivateKey(env, signerId), registration);
-  carrierLog.info('sent', { order: key, target: order.target, fillRatio: registration.witness.fillRatio, txHash });
+const readRatio = async ({ depository }: JAdapter, ladderHash: string): Promise<number> =>
+  Number(await depository.hashLadderReveals(ladderHash, ethers.MaxUint256));
+
+/** The slot keeps a ratio, and the event in the block that raised it keeps the witness. */
+const readHighestReveal = async (
+  { addresses, depository, provider }: JAdapter,
+  ladderHash: string,
+): Promise<CrossJurisdictionRevealWitness> => {
+  const block = Number(await depository.hashLadderRevealBlock(ladderHash));
+  const topics = DEPOSITORY.encodeFilterTopics(REVEALED, [ladderHash]);
+  let highest: CrossJurisdictionRevealWitness | undefined;
+  for (const log of await provider.getLogs({ address: addresses.depository, topics, fromBlock: block, toBlock: block })) {
+    const parsed = parseKnownDepositoryLog(log);
+    const event = parsed && normalizeJurisdictionEvent({
+      type: parsed.name, data: extractCanonicalDepositoryEventArgs(parsed),
+    });
+    if (event?.type !== REVEALED || event.data.fillRatio <= (highest?.fillRatio ?? 0)) continue;
+    const { fillRatio, fullSecret, reveals } = event.data;
+    highest = { fillRatio, fullSecret, reveals };
+  }
+  if (!highest) throw new Error(`CROSS_J_REVEAL_EVENT_NOT_FOUND:${ladderHash}:block=${block}`);
+  return highest;
+};
+
+/** The two slots are the whole evidence, so a restart or a chain reorganization needs no bookkeeping. */
+const carry = async (env: RuntimeReplica, slot: DueSlot): Promise<void> => {
+  const { fullHash, partialRoot, ladderHash, signerId } = slot;
+  const source = requireLiveStack(env, slot.source);
+  const target = requireLiveStack(env, slot.target);
+  if (await readRatio(source, ladderHash) <= await readRatio(target, ladderHash)) return;
+  const witness = await readHighestReveal(source, ladderHash);
+  const txHash = await target.registerHashLadderReveal(
+    getSignerPrivateKey(env, signerId), { fullHash, partialRoot, witness },
+  );
+  carrierLog.info('sent', { ladderHash, target: slot.target, fillRatio: witness.fillRatio, txHash });
 };
 
 /**
- * One pass. Orders between the same two chains go one after another, and other pairs go side by side: a chain that does
- * not answer holds up only its own orders, and a batch that the same signer has to send waits for one reveal, not for a
+ * One pass. Slots between the same two chains go one after another, and other pairs go side by side: a chain that does
+ * not answer holds up only its own swaps, and a batch that the same signer has to send waits for one reveal, not for a
  * whole row of them.
  */
 export const carryDueReveals = async (env: RuntimeReplica, now = getWallClockMs()): Promise<void> => {
   const { pauses, busy } = carrierOf(env);
   for (const [key, until] of pauses) if (until <= now) pauses.delete(key);
-  const nowSeconds = unixMsToUnixSFloor(toUnixMs(now));
-  const rows = new Map<string, [string, DueOrder][]>();
-  for (const [key, due] of listDueOrders(env, nowSeconds)) {
-    const pair = `${due.order.source}|${due.order.target}`;
+  const rows = new Map<string, [string, DueSlot][]>();
+  for (const [key, slot] of listDueSlots(env, unixMsToUnixSFloor(toUnixMs(now)))) {
+    const pair = `${slot.source}|${slot.target}`;
     if (pauses.has(key) || busy.has(pair)) continue;
     const row = rows.get(pair) ?? [];
-    row.push([key, due]);
+    row.push([key, slot]);
     rows.set(pair, row);
   }
   await Promise.all([...rows].map(async ([pair, row]) => {
     busy.add(pair);
-    for (const [key, due] of row) {
+    for (const [key, slot] of row) {
       pauses.set(key, now + RETRY_MS);
       try {
-        await carry(env, key, due, nowSeconds);
+        await carry(env, slot);
       } catch (error) {
-        carrierLog.warn('retry_later', { order: key, error: error instanceof Error ? error.message : String(error) });
+        carrierLog.warn('retry_later', { slot: key, error: error instanceof Error ? error.message : String(error) });
       }
     }
     busy.delete(pair);

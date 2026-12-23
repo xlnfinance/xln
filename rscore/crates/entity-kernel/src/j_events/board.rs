@@ -6,6 +6,9 @@ use super::ingress::{JEventContext, MAX_SAFE_INTEGER, event_block, invalid, push
 use crate::scheduler::{ScheduledHook, ScheduledHookKind};
 use crate::{EntityFrameAuthority, EntityKernelError, EntityStateSlice};
 
+/// A counterparty with a new board has a day to sign the Account again. Then this Runtime starts the dispute itself,
+/// while the old signature is still valid. No watchtower does it for an offline user: whoever starts a dispute
+/// chooses its state.
 const REFRESH_DEADLINE_MS: u64 = 24 * 60 * 60 * 1_000;
 const BOARD_GRACE_MS: u64 = 7 * REFRESH_DEADLINE_MS;
 

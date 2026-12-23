@@ -150,31 +150,9 @@ export const forkAccountReplicaShell = (base: AccountReplica): AccountReplica =>
       ...(base.disputePrepare.startIntent === undefined
         ? {}
         : { startIntent: copyRecord(base.disputePrepare.startIntent) }),
-      ...(base.disputePrepare.crossJurisdictionRecovery === undefined
-        ? {}
-        : {
-            crossJurisdictionRecovery: {
-              ...base.disputePrepare.crossJurisdictionRecovery,
-              requiredPullIds: copyArray(base.disputePrepare.crossJurisdictionRecovery.requiredPullIds),
-              resultsByPullId: copyRecord(base.disputePrepare.crossJurisdictionRecovery.resultsByPullId),
-            },
-          }),
     };
   }
-  if (base.activeDispute) {
-    shell.activeDispute = {
-      ...base.activeDispute,
-      ...(base.activeDispute.crossJurisdictionRecovery === undefined
-        ? {}
-        : {
-            crossJurisdictionRecovery: {
-              ...base.activeDispute.crossJurisdictionRecovery,
-              requiredPullIds: copyArray(base.activeDispute.crossJurisdictionRecovery.requiredPullIds),
-              resultsByPullId: copyRecord(base.activeDispute.crossJurisdictionRecovery.resultsByPullId),
-            },
-          }),
-    };
-  }
+  if (base.activeDispute) shell.activeDispute = { ...base.activeDispute };
   shellLog.debug('replica.forked', {
     from: base.proofHeader.fromEntity.slice(-8),
     to: base.proofHeader.toEntity.slice(-8),

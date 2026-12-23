@@ -2793,7 +2793,6 @@ fn apply_scheduled_wake(
         .filter(|(account, _)| state.known_accounts.contains(account))
         .collect::<Vec<_>>();
 
-    let source_claims = crate::source_claims_due(state, accounts, now, None)?;
     let waiting_locks = paybook.waiting_secret_locks(state)?;
     let secret_accounts = accounts.secret_due_accounts(waiting_locks, None)?;
     let due_secrets = paybook.due_secrets(state, now, &secret_accounts, reserve_ms)?;
@@ -2914,7 +2913,6 @@ fn apply_scheduled_wake(
             expired_htlc_locks: &expired_locks,
             overdue_lending_loans: &overdue_lending,
             secret_acks_requiring_dispute: &withheld_acks,
-            source_claims: &source_claims,
             dispute_views: &dispute_views,
             finalize_before_timeout: &closing,
             j_batch_state: state.j_batch_state.as_ref(),
@@ -3634,7 +3632,9 @@ fn apply_j_ingress(
     let mut revealed_account_ids = Vec::new();
     for event in events() {
         if let xln_rscore_engine::JurisdictionEvent::HashLadderRevealRegistered(reveal) = event {
-            revealed_account_ids.extend(crate::cross_j::target_accounts(state, reveal, &stack)?);
+            revealed_account_ids.extend(crate::cross_j::revealed_accounts(
+                state, reveal, &stack,
+            )?);
         }
     }
     let dispute_account_ids = events()

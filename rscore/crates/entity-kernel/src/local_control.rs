@@ -3495,7 +3495,6 @@ mod tests {
                 .map(|index| HashLadderRegistration {
                     full_hash: word(index),
                     partial_root: [0x68; 32],
-                    deadline: 160,
                     witness: HashLadderWitness {
                         fill_ratio: 1,
                         full_secret: [0; 32],
@@ -3674,7 +3673,6 @@ mod tests {
             hash_ladder_registrations: vec![HashLadderRegistration {
                 full_hash: [0x67; 32],
                 partial_root: [0x68; 32],
-                deadline: 160,
                 witness: HashLadderWitness {
                     fill_ratio: 1,
                     full_secret: [0; 32],

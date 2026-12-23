@@ -15,7 +15,7 @@ import { applyEntityTx } from '../../../../entity/tx/apply';
 import {
   buildPreparedCrossJurisdictionRoute,
 } from '../../../../extensions/cross-j';
-import { crossJRouteEnd } from '../../../../extensions/cross-j/deadlines';
+import { crossJOpeningEnd } from '../../../../extensions/cross-j/deadlines';
 import type { EntityTx } from '../../../../types/entity-tx';
 import type { AccountTx } from '../../../../types/account';
 import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
@@ -34,7 +34,7 @@ import {
 } from '../../../helpers/cross-j';
 
 const CREATED_AT = 10_000;
-const ROUTE_END = crossJRouteEnd({ createdAt: CREATED_AT });
+const ROUTE_END = crossJOpeningEnd({ createdAt: CREATED_AT });
 const LATER = CREATED_AT + 60_000;
 const DAY = 24 * 60 * 60 * 1_000;
 
@@ -106,18 +106,17 @@ const dropSourcePulls = (fixture: Fixture): void => {
 };
 
 describe('the life of a cross-chain order in Entity state', () => {
-  test('both Hubs wake to forget a route only after the last claim is impossible', () => {
+  test('both Hubs wake to forget a route once it can open no more', () => {
     const fixture = setup('route-lifetime-wake');
     const route = fixture.resting('wake');
     storeCrossJurisdictionRoute(fixture.source, route);
     storeCrossJurisdictionRoute(fixture.target, route);
     expect(wakeOf(fixture.source, 'wake')).toBe(ROUTE_END);
-    expect(crossJRouteEnd(route)).toBe((route.targetPull!.deadline + 1) * 1_000);
-    expect(wakeOf(fixture.target, 'wake')).toBe(crossJRouteEnd(route));
+    expect(wakeOf(fixture.target, 'wake')).toBe(crossJOpeningEnd(route));
 
     // Settlement does not shorten the retention window.
     armCrossJurisdictionRoute(fixture.source, { ...route, status: 'settled' });
-    expect(wakeOf(fixture.source, 'wake')).toBe(crossJRouteEnd(route));
+    expect(wakeOf(fixture.source, 'wake')).toBe(crossJOpeningEnd(route));
   });
 
   test('a finished order leaves the state, and the state root is as before it', () => {
@@ -128,7 +127,7 @@ describe('the life of a cross-chain order in Entity state', () => {
     storeCrossJurisdictionRoute(target, route);
     storeCrossJurisdictionRoute(source, route);
 
-    const end = crossJRouteEnd(route);
+    const end = crossJOpeningEnd(route);
     sweep(fixture, source, 'done', end - 1);
     expect(source.crossJurisdictionSwaps?.has('done')).toBe(true);
     expect(wakeOf(source, 'done')).toBe(end);
@@ -149,7 +148,7 @@ describe('the life of a cross-chain order in Entity state', () => {
     const { source, sourceUser } = fixture;
     const route: CrossJurisdictionSwapRoute = { ...fixture.resting('named'), status: 'settled' };
     storeCrossJurisdictionRoute(source, route);
-    let now = crossJRouteEnd(route);
+    let now = crossJOpeningEnd(route);
     const staysWhile = (name: string, set: () => void, unset: () => void): void => {
       set();
       sweep(fixture, source, 'named', now);
@@ -190,7 +189,7 @@ describe('the life of a cross-chain order in Entity state', () => {
     const fixture = setup('route-lifetime-late');
     const { env, source, target } = fixture;
     const route = fixture.resting('late');
-    source.timestamp = crossJRouteEnd(route);
+    source.timestamp = crossJOpeningEnd(route);
     env.state.timestamp = source.timestamp;
     const before = computeCanonicalEntityConsensusStateHash(source);
     expect(sweep(fixture, source, 'late', source.timestamp).outputs).toEqual([]);
@@ -201,7 +200,7 @@ describe('the life of a cross-chain order in Entity state', () => {
     expect(computeCanonicalEntityConsensusStateHash(source)).toBe(before);
 
     // The same route cannot open a second time: its secrets may be public by now.
-    target.timestamp = crossJRouteEnd(route);
+    target.timestamp = crossJOpeningEnd(route);
     handleRegisterCrossJurisdictionSwapEntityTx(env, target, {
       type: 'registerCrossJurisdictionSwap', data: { route },
     }, { mutableFrameState: true });
@@ -209,17 +208,15 @@ describe('the life of a cross-chain order in Entity state', () => {
     expect(readEntityFrameEventMessages(target)).toContain('❌ Cross-j swap late register blocked: the order is over');
   });
 
-  test('a dispute stops waiting for the book owner once the order is over', () => {
+  test('a dispute waits for the book owner, however old the order is', () => {
     const fixture = setup('route-lifetime-dispute');
     const { source, sourceUser } = fixture;
     const route = fixture.resting('remote');
     storeCrossJurisdictionRoute(source, route);
     const account = getTestAccountForWrite(source, sourceUser);
     account.disputePrepare = { startedAt: 0, readyAfter: 0, reason: 'test', pendingOrderbookRemovalIds: ['remote'] };
-    source.timestamp = crossJRouteEnd(route) - 1;
+    source.timestamp = crossJOpeningEnd(route) + 1_000 * DAY;
     expect(collectDisputeEvidenceReadinessIssues(source, account)).toEqual(['orderbookRemovals:1']);
-    source.timestamp += 1;
-    expect(collectDisputeEvidenceReadinessIssues(source, account)).toEqual([]);
   });
 
   test('the same order id with another creation time is another order with other Pulls', () => {
@@ -269,9 +266,9 @@ describe('the life of a cross-chain order in Entity state', () => {
     };
 
     const late = prepared('late');
-    const wrongDeadline = { ...late, targetPull: { ...late.targetPull!, deadline: 1 } };
+    const wrongAmount = { ...late, targetPull: { ...late.targetPull!, signedAmount: 1n } };
     expect(await refusal(materialize(late))).toContain('CROSS_J_MATERIALIZE_ROUTE_UNKNOWN:late');
-    expect(await refusal(materialize(wrongDeadline))).toContain('CROSS_J_MATERIALIZE_ROUTE_UNKNOWN:late');
+    expect(await refusal(materialize(wrongAmount))).toContain('CROSS_J_MATERIALIZE_ROUTE_UNKNOWN:late');
     storeCrossJurisdictionRoute(source, fixture.resting('opened'));
     expect(await refusal(materialize(prepared('opened')))).toContain('CROSS_J_MATERIALIZE_INTENT_MISSING:opened');
     storeCrossJurisdictionRoute(source, fixture.intent('late', LATER));
@@ -299,7 +296,7 @@ describe('the life of a cross-chain order in Entity state', () => {
     const stored = source.crossJurisdictionSwaps!.get('intent')!;
     const good = buildPreparedCrossJurisdictionRoute(stored, { runtimeSeed: env.runtimeSeed!, now: CREATED_AT });
     for (const route of [
-      { ...good, targetPull: { ...good.targetPull!, deadline: 1 } },
+      { ...good, targetPull: { ...good.targetPull!, signedAmount: 1n } },
       { ...good, sourcePull: { ...good.sourcePull!, pullId: `0x${'ab'.repeat(32)}` } },
       { ...good, updatedAt: CREATED_AT + 30_001 },
     ]) {

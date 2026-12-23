@@ -9,7 +9,6 @@ import {
   type BookOrderState,
   type BookState,
 } from '../../../../../../books/swap';
-import { isCrossJSourceClaimDue } from '../../../../../../extensions/cross-j/deadlines';
 import { createStructuredLogger, shortOrder } from '../../../../../../support/logger';
 import { parseNamespacedOrderId } from '../helpers';
 import { requireCrossMarketOffer } from './pass';
@@ -85,15 +84,6 @@ export const classifyCrossBookMaker = (
     return 'cancel';
   }
   const meta = requireCrossMarketOffer(pass, orderId);
-  // The Pull behind this order can no longer be claimed safely, so nothing may fill it.
-  if (isCrossJSourceClaimDue(meta.route, Number(pass.hubState.timestamp || 0))) {
-    orderbookCrossLog.debug('book.remove_at_source_claim', {
-      pair: pairId,
-      order: shortOrder(orderId, 20),
-      now: pass.hubState.timestamp,
-    });
-    return 'cancel';
-  }
   if (pass.suspendedOrderIds.has(orderId)) return 'suspended';
   const { baseTokenDecimals, quoteTokenDecimals } = getSwapPairDimensions(meta.side, meta.offer);
   const canonicalQty = crossJurisdictionExecutableQtyLotsForDimensions(

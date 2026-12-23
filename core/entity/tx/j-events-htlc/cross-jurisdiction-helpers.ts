@@ -9,7 +9,7 @@ import {
   isJurisdictionStackRef,
 } from '../../../jurisdiction/machine/jurisdiction-runtime';
 import { safeStringify } from '../../../protocol/serialization';
-import type { AccountTx } from '../../../types/account';
+import type { AccountReplica, AccountTx } from '../../../types/account';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 import { findLiveSourcePull } from '../../../extensions/cross-j/pull-binding';
 import { haltRuntimeFailure } from '../../../protocol/errors/failure-taxonomy';
@@ -38,6 +38,16 @@ export const crossJurisdictionPullRole = (
     if (local === user && peer === hub) return { leg: 'target', localIsHub: false };
   }
   return undefined;
+};
+
+/** This Entity's side of the Account with the Source Pull, or undefined when it is no party of that leg. */
+export const sourceAccountOf = (
+  state: Pick<EntityState, 'entityId' | 'accounts'>,
+  { source }: CrossJurisdictionSwapRoute,
+): AccountReplica | undefined => {
+  const [self, user, hub] = [state.entityId, source.entityId, source.counterpartyEntityId].map(normalizeEntityRef);
+  if (self !== user && self !== hub) return undefined;
+  return state.accounts.get(self === user ? hub! : user!);
 };
 
 /**

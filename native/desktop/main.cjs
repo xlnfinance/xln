@@ -1,5 +1,6 @@
 const { app, BrowserWindow, Menu, dialog, ipcMain, powerMonitor, safeStorage, shell } = require('electron');
 const fs = require('node:fs');
+const cli = require('./cli.cjs');
 const http = require('node:http');
 const path = require('node:path');
 const { proxyHttpRequest, proxyWebSocketUpgrade, dropIdleConnections } = require('./proxy.cjs');
@@ -234,6 +235,13 @@ function createMenu() {
 		{
 			label: 'Wallet',
 			submenu: [
+				...(cli.available ? [
+					{ label: 'Open background node in browser', click: () => cli.openNode(message => dialog.showErrorBox(APP_NAME, message)) },
+					{ label: 'Show CLI location', click: () => {
+						try { shell.showItemInFolder(cli.installCli()); }
+						catch (error) { dialog.showErrorBox(APP_NAME, error.message); }
+					} },
+				] : []),
 				{ role: 'close' },
 				{ type: 'separator' },
 				{
@@ -432,6 +440,10 @@ if (!gotLock) {
 	app.whenReady().then(async () => {
 		app.name = APP_NAME;
 		installSmokeTimeout();
+		if (app.isPackaged && !isSmokeMode() && cli.available && !process.execPath.includes('/AppTranslocation/')) {
+			try { cli.installCli(); }
+			catch (error) { console.warn('Xln Wallet CLI:', error.message); }
+		}
 		app.on('web-contents-created', (_event, contents) => {
 			contents.session.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
 			contents.session.setPermissionCheckHandler(() => false);

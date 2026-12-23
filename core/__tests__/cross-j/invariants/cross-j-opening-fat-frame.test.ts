@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { crossJDeadlines } from '../../../extensions/cross-j/deadlines';
 
 import { computeAccountStateRoot } from '../../../account/commitment/state-root';
 import { handlePullLock } from '../../../account/tx/handlers/settlement/pull';
@@ -61,7 +60,6 @@ const buildRoute = (
   },
   sourcePull: {
     pullId: `${orderId}-source`,
-    deadline: crossJDeadlines({ createdAt: 1 }).source,
     tokenId: 1,
     amount: 10n,
     signedAmount: -10n,
@@ -70,7 +68,6 @@ const buildRoute = (
   },
   targetPull: {
     pullId: `${orderId}-target`,
-    deadline: crossJDeadlines({ createdAt: 1 }).target,
     tokenId: 2,
     amount: 20n,
     signedAmount: -20n,
@@ -232,8 +229,6 @@ describe('cross-j fat-frame opening admission', () => {
         pullId: 'prior-order-source',
         tokenId: 1,
         amount: -10n,
-        claimedRatio: 0,
-        deadline: 120,
         fullHash: secret('yy'),
         partialRoot: liveRoot,
         crossJurisdiction: {
@@ -287,8 +282,6 @@ describe('cross-j pull hash material durability', () => {
         pullId: 'order-a-source',
         tokenId: 1,
         amount: -10n,
-        claimedRatio: 0,
-        deadline: 120,
         fullHash: secret('aa'),
         partialRoot: secret('bb'),
         crossJurisdiction: {
@@ -322,7 +315,6 @@ describe('cross-j pull hash material durability', () => {
       },
       sourcePull: {
         pullId: 'order-b-source',
-        deadline: crossJDeadlines({ createdAt: 1 }).source,
         tokenId: 1,
         amount: 10n,
         signedAmount: -10n,
@@ -331,7 +323,6 @@ describe('cross-j pull hash material durability', () => {
       },
       targetPull: {
         pullId: 'order-b-target',
-        deadline: crossJDeadlines({ createdAt: 1 }).target,
         tokenId: 2,
         amount: 20_000_000_000_000n,
         signedAmount: -20_000_000_000_000n,
@@ -356,7 +347,6 @@ describe('cross-j pull hash material durability', () => {
       routeHash: undefined,
       sourcePull: {
         pullId: 'order-c-source',
-        deadline: crossJDeadlines({ createdAt: 1 }).source,
         tokenId: 1,
         amount: 10n,
         signedAmount: -10n,

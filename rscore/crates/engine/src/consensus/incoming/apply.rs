@@ -2289,8 +2289,6 @@ mod rc10_credit_tests {
     const TARGET_LOT: i64 = 1_000_000_000_000;
 
     fn make_cross_j_lock(left: &EntityId, right: &EntityId) -> AccountTx {
-        let source_deadline = 1 + 3 * crate::cross_j_route::CROSS_J_LEG_MARGIN;
-        let target_deadline = source_deadline + crate::cross_j_route::CROSS_J_LEG_MARGIN;
         let full_hash = format!("0x{}", hex::encode(Keccak256::digest([0xbb; 32])));
         let partial_root = format!("0x{}", "cc".repeat(32));
         let amount = BigInt::from(150);
@@ -2330,7 +2328,6 @@ mod rc10_credit_tests {
                 "sourcePull",
                 obj(vec![
                     ("pullId", text("pull-1")),
-                    ("deadline", num(source_deadline)),
                     ("tokenId", num(1)),
                     ("amount", CanonicalValue::BigInt(amount.clone())),
                     ("signedAmount", CanonicalValue::BigInt(-amount.clone())),
@@ -2342,7 +2339,6 @@ mod rc10_credit_tests {
                 "targetPull",
                 obj(vec![
                     ("pullId", text("pull-2")),
-                    ("deadline", num(target_deadline)),
                     ("tokenId", num(2)),
                     ("amount", CanonicalValue::BigInt(want_amount.clone())),
                     ("signedAmount", CanonicalValue::BigInt(-want_amount.clone())),

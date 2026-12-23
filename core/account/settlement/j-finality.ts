@@ -77,7 +77,6 @@ export const applyAccountDisputeStarted = (
   );
   account.status = 'disputed';
   freezeDisputedAccount(account, true);
-  const preparedRecovery = account.disputePrepare?.crossJurisdictionRecovery;
   account.activeDispute = {
     startedByLeft,
     initialProofbodyHash: finality.initialProofbodyHash,
@@ -93,9 +92,6 @@ export const applyAccountDisputeStarted = (
     observedBlockNumber: finality.observedBlockNumber,
     ...(finality.batchNonce !== undefined
       ? { batchNonce: finality.batchNonce }
-      : {}),
-    ...(preparedRecovery !== undefined
-      ? { crossJurisdictionRecovery: preparedRecovery }
       : {}),
     finalizeQueued: false,
   };

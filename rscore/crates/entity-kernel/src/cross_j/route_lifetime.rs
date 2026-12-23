@@ -1,10 +1,10 @@
 //! How long an Entity keeps a cross-market route. Parity target:
 //! core/entity/tx/handlers/cross-j/route-lifetime.ts and core/extensions/cross-j/deadlines.ts.
 
-use xln_rscore_engine::cross_j_route::absolute_deadlines;
+use xln_rscore_engine::cross_j_route::{ROUTE_RECHECK_MS, opening_end_ms};
 use xln_rscore_protocol::CanonicalValue;
 
-use super::{collection, field, invalid, nested_text, normalized, text, unsigned};
+use super::{collection, field, invalid, nested_text, normalized, text};
 use crate::local_financial::LocalAccountFinancialView;
 use crate::scheduler::{ScheduledHook, ScheduledHookKind, schedule_hook};
 use crate::{EntityKernelError, EntityStateSlice, EntityTxKind};
@@ -12,60 +12,18 @@ use crate::{EntityKernelError, EntityStateSlice, EntityTxKind};
 type AccountViews = std::collections::BTreeMap<String, LocalAccountFinancialView>;
 
 const KIND: EntityTxKind = EntityTxKind::OrderbookSweepCrossJurisdiction;
-/// How often a route that something still names is looked at again after its end.
-const ROUTE_RECHECK_MS: u64 = DAY_MS;
-const DAY_MS: u64 = 24 * 60 * 60 * 1_000;
-
-/// Why no order created at that time can open at `now`, or `None`. TS `crossJOpeningTimeError`.
-pub(super) fn opening_time_error(
-    route: &CanonicalValue,
-    now: u64,
-) -> Result<Option<&'static str>, EntityKernelError> {
-    if is_source_claim_due(route, now)? {
-        return Ok(Some("too late to open its Pulls"));
-    }
-    new_route_error(route, now)
-}
-
-/// Why an Entity that does not know this order never starts to keep it, or `None`. The two bounds
-/// together keep every order for about five days at most.
-pub(super) fn new_route_error(
-    route: &CanonicalValue,
-    now: u64,
-) -> Result<Option<&'static str>, EntityKernelError> {
-    if now >= end(route)? {
-        return Ok(Some("the order is over"));
-    }
-    let created_at =
-        unsigned(route, "createdAt").ok_or_else(|| invalid(KIND, "CREATED_AT_INVALID"))?;
-    Ok((created_at > now.saturating_add(DAY_MS)).then_some("the order was created in the future"))
-}
-
-pub(super) fn is_source_claim_due(
-    route: &CanonicalValue,
-    now: u64,
-) -> Result<bool, EntityKernelError> {
-    xln_rscore_engine::cross_j_route::is_source_claim_due(route, now)
-        .map_err(|error| invalid(KIND, error))
-}
-
-/// From this moment, in milliseconds, no chain accepts a claim for the order.
-pub(crate) fn end(route: &CanonicalValue) -> Result<u64, EntityKernelError> {
-    let (_, target) = absolute_deadlines(route).map_err(|error| invalid(KIND, error))?;
-    Ok((target.get() + 1) * 1_000)
-}
-
 fn order_id(route: &CanonicalValue) -> Result<&str, EntityKernelError> {
     text(route, "orderId").ok_or_else(|| invalid(KIND, "ORDER_ID_MISSING"))
 }
 
-/// One wake per stored route: once neither chain can pay the order, everyone forgets it. The wake never closes an order.
-/// Only the user's cancel through the Hub, or a dispute, does that (see core/extensions/cross-j/deadlines.ts).
+/// One wake per stored route: once it can open no more and nothing names it, it is forgotten. The wake never closes an
+/// order. Only the user's cancel through the Hub, or a dispute, does that (see core/extensions/cross-j/deadlines.ts).
 pub(super) fn arm(
     state: &mut EntityStateSlice,
     route: &CanonicalValue,
 ) -> Result<(), EntityKernelError> {
-    let (now, end) = (state.timestamp, end(route)?);
+    let now = state.timestamp;
+    let end = opening_end_ms(route).ok_or_else(|| invalid(KIND, "CREATED_AT_INVALID"))?;
     let trigger_at = if now < end {
         end
     } else {

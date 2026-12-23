@@ -11,16 +11,15 @@ pub(crate) use settlement::terminalize_finalized_routes;
 #[cfg(test)]
 mod group_d_parity;
 mod opening_proposal;
-mod reveal_port;
+mod reveal_carry;
 mod route_lifetime;
-pub(crate) use route_lifetime::end as route_end;
 
 pub(crate) use committed::apply_committed_account_tx_followup;
 pub use opening_proposal::{
     CrossJOpeningProposalSelection, CrossJOpeningSelectionError, CrossJOpeningSiblingEntityView,
     can_propose_beside_waiting_legs, select_cross_j_opening_proposal,
 };
-pub use reveal_port::{RevealPortOrder, due_reveal_ports, is_reveal_worth_carrying};
+pub use reveal_carry::{RevealCarry, open_target_swaps};
 
 use std::collections::BTreeSet;
 
@@ -28,7 +27,10 @@ use ethabi::ethereum_types::U256;
 use ethabi::{ParamType, Token};
 use num_bigint::{BigInt, BigUint, Sign};
 use sha3::{Digest as _, Keccak256};
-use xln_rscore_engine::cross_j_route::canonical_market_assets;
+use xln_rscore_engine::cross_j_route::{
+    canonical_market_assets, is_opening_late, is_source_reveal_late, opening_time_error,
+    pull_window_end,
+};
 use xln_rscore_engine::{AccountTx, HashLadderRevealRegisteredEvent};
 use xln_rscore_protocol::hex_util::encode_hex_lower as hex;
 pub(crate) use xln_rscore_protocol::trim_ecmascript;
@@ -41,7 +43,7 @@ use crate::{
     SameJOffer, Side,
 };
 
-use crate::j_batch::{HashLadderRegistration, HashLadderWitness, RegistrySlot};
+use crate::j_batch::{HashLadderRegistration, HashLadderWitness};
 use crate::local_tx::is_self_runtime_continuation_kind;
 use crate::swapbook::SameJOutputDelta;
 
@@ -375,10 +377,6 @@ fn pull_ladder(pull: &CanonicalValue) -> Result<([u8; 32], [u8; 32]), EntityKern
     Ok((full_hash, partial_root))
 }
 
-fn pull_deadline(pull: &CanonicalValue) -> Result<u64, EntityKernelError> {
-    unsigned(pull, "deadline").ok_or_else(|| cross_j_event_invalid("CROSS_J_PULL_DEADLINE_MISSING"))
-}
-
 /// TS `getJurisdictionStackId`. Empty without a jurisdiction: no leg is on it.
 pub(crate) fn own_stack(authority: Option<&EntityFrameAuthority>) -> String {
     authority
@@ -391,14 +389,14 @@ pub(crate) fn own_stack(authority: Option<&EntityFrameAuthority>) -> String {
         .unwrap_or_default()
 }
 
-/// The registry files a reveal under (ladder, deadline) and never says for whom. Both legs of a
-/// route share the ladder, so the deadline and the chain tell which leg a slot pays. `None` for a
-/// leg on another chain.
-fn route_registry_slot(
+/// The registry files a reveal under its ladder and never says for whom. Both legs of a route share the ladder and lie on
+/// different chains, so the chain tells which leg a slot pays. The chain goes first, because only a hash costs anything.
+/// `None` for a leg on another chain.
+fn leg_ladder_hash(
     route: &CanonicalValue,
     leg: &str,
     stack: &str,
-) -> Result<Option<RegistrySlot>, EntityKernelError> {
+) -> Result<Option<[u8; 32]>, EntityKernelError> {
     if nested_text(route, leg, "jurisdiction")
         .is_none_or(|value| !value.eq_ignore_ascii_case(stack))
     {
@@ -408,20 +406,39 @@ fn route_registry_slot(
         return Ok(None);
     };
     let (full_hash, partial_root) = pull_ladder(pull)?;
-    let ladder_hash = crate::j_batch::ladder_hash(&full_hash, &partial_root);
-    Ok(Some((ladder_hash, pull_deadline(pull)?)))
+    Ok(Some(crate::j_batch::ladder_hash(&full_hash, &partial_root)))
 }
 
-/// Whether this slot pays that leg. The deadline goes first: every reveal of the chain is compared
-/// with every route, and only a hash costs anything.
-fn slot_pays_leg(
+/// Which leg of the route the slot of that ladder pays on this chain. TS `routeLegOfRegistrySlot`.
+fn leg_of_registry_slot(
     route: &CanonicalValue,
-    leg: &str,
     stack: &str,
-    slot: RegistrySlot,
-) -> Result<bool, EntityKernelError> {
-    let deadline = field(route, &format!("{leg}Pull")).and_then(|pull| unsigned(pull, "deadline"));
-    Ok(deadline == Some(slot.1) && route_registry_slot(route, leg, stack)? == Some(slot))
+    ladder_hash: &[u8; 32],
+) -> Result<Option<&'static str>, EntityKernelError> {
+    for leg in ["source", "target"] {
+        if leg_ladder_hash(route, leg, stack)?.as_ref() == Some(ladder_hash) {
+            return Ok(Some(leg));
+        }
+    }
+    Ok(None)
+}
+
+/// The peer of this Entity in the Account with the Source Pull, or `None` when it is no party of that leg. TS
+/// `sourceAccountOf`.
+fn source_account(state: &EntityStateSlice, route: &CanonicalValue) -> Option<String> {
+    let local = normalized(&state.entity_id);
+    let user = nested_text(route, "source", "entityId").map(normalized)?;
+    let hub = nested_text(route, "source", "counterpartyEntityId").map(normalized)?;
+    if local == user {
+        Some(hub)
+    } else {
+        (local == hub).then_some(user)
+    }
+}
+
+/// When the running dispute of an Account started, in seconds.
+pub(crate) fn dispute_start(dispute: &xln_rscore_batch::ResidentAccountDisputeView) -> Option<u64> {
+    unsigned(dispute.active_dispute.as_ref()?, "disputeStartTimestamp")
 }
 
 fn stored_routes(state: &EntityStateSlice) -> impl Iterator<Item = &CanonicalValue> {
@@ -459,14 +476,14 @@ fn source_hub_routes<'state>(
     })
 }
 
-/// The registry slots of those Source legs.
+/// The registry slots of those Source legs, each named by its ladder hash.
 pub(crate) fn source_registry_slots(
     state: &EntityStateSlice,
     counterparty: &str,
     stack: &str,
-) -> Result<BTreeSet<RegistrySlot>, EntityKernelError> {
+) -> Result<BTreeSet<[u8; 32]>, EntityKernelError> {
     source_hub_routes(state, counterparty)
-        .filter_map(|route| route_registry_slot(route, "source", stack).transpose())
+        .filter_map(|route| leg_ladder_hash(route, "source", stack).transpose())
         .collect()
 }
 
@@ -538,14 +555,12 @@ fn prepared_route(
 ) -> Result<CanonicalValue, EntityKernelError> {
     let kind = EntityTxKind::MaterializeCrossJurisdictionSwap;
     let mut route = canonical_route(route, kind)?;
-    if route_lifetime::is_source_claim_due(&route, now)? {
+    if is_opening_late(&route, now) {
         return Err(invalid(kind, "OPENING_TOO_LATE"));
     }
     let route_hash = text(&route, "routeHash")
         .ok_or_else(|| invalid(kind, "ROUTE_HASH_MISSING"))?
         .to_string();
-    let deadlines = xln_rscore_engine::cross_j_route::absolute_deadlines(&route)
-        .map_err(|error| invalid(kind, error))?;
     let proof = hash_ladder_proof(runtime_seed, &route_hash);
     let source = field(&route, "source")
         .cloned()
@@ -565,18 +580,6 @@ fn prepared_route(
             text(leg, "entityId").ok_or_else(|| invalid(kind, "PULL_COUNTERPARTY_MISSING"))?;
         Ok(CanonicalValue::Object(vec![
             ("pullId".into(), string(pull_id(&route_hash, leg_name))),
-            (
-                "deadline".into(),
-                number(
-                    if leg_name == "source" {
-                        deadlines.0.get()
-                    } else {
-                        deadlines.1.get()
-                    },
-                    kind,
-                    "DEADLINE",
-                )?,
-            ),
             (
                 "tokenId".into(),
                 field(leg, "tokenId")
@@ -894,17 +897,13 @@ fn opening_legs(
 }
 
 /// An intent this source Hub may still materialize now.
-fn open_intent(
-    route: &CanonicalValue,
-    local: &str,
-    runtime_timestamp: u64,
-) -> Result<bool, EntityKernelError> {
-    Ok(text(route, "status") == Some("intent")
+fn open_intent(route: &CanonicalValue, local: &str, runtime_timestamp: u64) -> bool {
+    text(route, "status") == Some("intent")
         && field(route, "sourcePull").is_none()
         && field(route, "targetPull").is_none()
-        && !route_lifetime::is_source_claim_due(route, runtime_timestamp)?
+        && !is_opening_late(route, runtime_timestamp)
         && nested_text(route, "source", "counterpartyEntityId")
-            .is_some_and(|value| normalized(value) == local))
+            .is_some_and(|value| normalized(value) == local)
 }
 
 /// Every leg whose room decides a materialization on this wake.
@@ -919,7 +918,7 @@ pub fn proposer_opening_legs(
         .iter()
         .flat_map(|routes| routes.keyed_values())
     {
-        if open_intent(route, &local, runtime_timestamp)? {
+        if open_intent(route, &local, runtime_timestamp) {
             legs.extend(opening_legs(route)?.map(|(leg, _)| leg));
         }
     }
@@ -1070,13 +1069,13 @@ pub fn build_proposer_materializations(
             Some("intent") => setup_pending(order_id),
             _ => false,
         };
-        if registering && !route_lifetime::is_source_claim_due(route, runtime_timestamp)? {
+        if registering && !is_opening_late(route, runtime_timestamp) {
             budget.reserve(route)?;
         }
     }
     let mut additions = Vec::new();
     for (order_id, route) in &routes {
-        if !open_intent(route, &local, runtime_timestamp)?
+        if !open_intent(route, &local, runtime_timestamp)
             || setup_pending(order_id)
             || !budget.fits(route)?
         {
@@ -1136,15 +1135,8 @@ pub fn build_proposer_materializations(
         {
             continue;
         }
-        if view.active {
-            if route_lifetime::is_source_claim_due(route, runtime_timestamp)? {
-                continue;
-            }
-        } else if view.disputed_with_active {
-            let deadline = field(route, "sourcePull")
-                .and_then(|pull| unsigned(pull, "deadline"))
-                .unwrap_or(0);
-            if runtime_timestamp / 1_000 > deadline
+        if view.dispute_start.is_some() {
+            if is_source_reveal_late(view.dispute_start, runtime_timestamp / 1_000)
                 || is_source_reveal_underway(
                     state,
                     route,
@@ -1153,7 +1145,7 @@ pub fn build_proposer_materializations(
             {
                 continue;
             }
-        } else {
+        } else if !view.active {
             continue;
         }
         let route_hash = text(route, "routeHash").ok_or_else(|| {
@@ -1245,94 +1237,6 @@ pub(crate) fn validate_cross_jurisdiction_dispute_route(
         ));
     }
     Ok(())
-}
-
-pub(crate) fn target_recovery_route_ids(
-    state: &EntityStateSlice,
-    counterparty_entity_id: &str,
-    dispute: &xln_rscore_batch::ResidentAccountDisputeView,
-) -> Result<Vec<String>, EntityKernelError> {
-    let self_id = normalized(&state.entity_id);
-    let counterparty = normalized(counterparty_entity_id);
-    let frozen = dispute
-        .pull_ids
-        .iter()
-        .collect::<std::collections::BTreeSet<_>>();
-    let mut routes = Vec::new();
-    for (route_id, route) in state
-        .cross_jurisdiction_swaps
-        .as_ref()
-        .map(EntityCanonicalCollection::text_entries)
-        .transpose()?
-        .unwrap_or_default()
-    {
-        let target_pull_id = field(&route, "targetPull").and_then(|pull| text(pull, "pullId"));
-        if !terminal_route(&route)
-            && nested_text(&route, "target", "counterpartyEntityId")
-                .is_some_and(|value| normalized(value) == self_id)
-            && nested_text(&route, "target", "entityId")
-                .is_some_and(|value| normalized(value) == counterparty)
-            && target_pull_id.is_some_and(|pull_id| frozen.contains(&pull_id.to_string()))
-        {
-            routes.push(route_id);
-        }
-    }
-    routes.sort();
-    Ok(routes)
-}
-
-pub(crate) fn target_recovery_value(
-    state: &EntityStateSlice,
-    counterparty_entity_id: &str,
-    dispute: &xln_rscore_batch::ResidentAccountDisputeView,
-    current: Option<&CanonicalValue>,
-) -> Result<Option<CanonicalValue>, EntityKernelError> {
-    let route_ids = target_recovery_route_ids(state, counterparty_entity_id, dispute)?;
-    if route_ids.is_empty() {
-        return Ok(None);
-    }
-    let route_set = route_ids.iter().collect::<std::collections::BTreeSet<_>>();
-    let required = dispute
-        .pull_ids
-        .iter()
-        .filter(|pull_id| {
-            state
-                .cross_jurisdiction_swaps
-                .as_ref()
-                .is_some_and(|routes| {
-                    route_set.iter().any(|route_id| {
-                        routes
-                            .get(route_id)
-                            .and_then(|route| field(route, "targetPull"))
-                            .and_then(|pull| text(pull, "pullId"))
-                            == Some(pull_id.as_str())
-                    })
-                })
-        })
-        .cloned()
-        .collect::<Vec<_>>();
-    let required_set = required.iter().collect::<std::collections::BTreeSet<_>>();
-    let retained_results = current
-        .and_then(|recovery| field(recovery, "resultsByPullId"))
-        .and_then(object)
-        .map(|fields| {
-            fields
-                .iter()
-                .filter(|(pull_id, _)| required_set.contains(pull_id))
-                .cloned()
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    Ok(Some(CanonicalValue::Object(vec![
-        (
-            "requiredPullIds".into(),
-            CanonicalValue::Array(required.into_iter().map(string).collect()),
-        ),
-        (
-            "resultsByPullId".into(),
-            CanonicalValue::Object(retained_results),
-        ),
-    ])))
 }
 
 pub(crate) fn queue_sibling_dispute_fanout(
@@ -1444,60 +1348,65 @@ pub(crate) fn queue_sibling_dispute_fanout(
         .collect())
 }
 
-/// A reveal reached this chain's registry. Anyone may write one, so this event only ever raises
-/// what a route already knows. A repeated or smaller ratio changes nothing, and no writer can stop
-/// this Runtime. Every party of the leg keeps the highest ratio: `ClauseEvaluator` pays exactly
-/// that. Carrying a Source reveal to the Target registry is not a transition: the reveal carrier
-/// reads both slots itself. Returns the (Account, Pull) of every Target leg this reveal raised.
+/// A reveal reached this chain's registry. Anyone may write one, so a repeated or smaller ratio changes nothing, and no
+/// writer can stop this Runtime.
+///
+/// Every party of the leg keeps what the slot pays, because `ClauseEvaluator` pays exactly that: the highest ratio, or
+/// nothing on Source once the slot has risen after its window. No dispute waits for it here: the contract keeps the window
+/// open and reads the slot. Copying the Source ratio to Target is not a transition: the reveal carrier reads both slots
+/// itself.
 pub(crate) fn apply_hash_ladder_reveal_registered(
     state: &mut EntityStateSlice,
     event: &HashLadderRevealRegisteredEvent,
     stack: &str,
-) -> Result<Vec<(String, String)>, EntityKernelError> {
-    let slot = (event.ladder_hash, event.deadline);
+    dispute_start_of: impl Fn(&str) -> Option<u64>,
+) -> Result<(), EntityKernelError> {
     let fill_ratio = u64::from(event.fill_ratio);
-    let mut raised = Vec::new();
+    let mut changed = Vec::new();
     for route in stored_routes(state) {
-        for (leg, known) in [
-            ("source", "sourceRegistryFillRatio"),
-            ("target", "targetRegistryFillRatio"),
-        ] {
-            if slot_pays_leg(route, leg, stack, slot)?
-                && unsigned(route, known).unwrap_or(0) < fill_ratio
-            {
-                let ratio = canonical_event_number(fill_ratio, "CROSS_J_REGISTRY_FILL_RATIO")?;
-                let mut route = route.clone();
-                set(&mut route, known, ratio)?;
-                raised.push((leg, route));
-            }
+        if terminal_route(route) {
+            continue;
         }
+        let Some(leg) = leg_of_registry_slot(route, stack, &event.ladder_hash)? else {
+            continue;
+        };
+        let is_late = leg == "source"
+            && is_source_reveal_late(
+                source_account(state, route).and_then(|account| dispute_start_of(&account)),
+                event.raised_at,
+            );
+        let known = format!("{leg}RegistryFillRatio");
+        if !is_late && unsigned(route, &known).unwrap_or(0) >= fill_ratio {
+            continue;
+        }
+        let ratio = if is_late { 0 } else { fill_ratio };
+        let mut route = route.clone();
+        set(
+            &mut route,
+            &known,
+            canonical_event_number(ratio, "CROSS_J_REGISTRY_FILL_RATIO")?,
+        )?;
+        changed.push(route);
     }
-    let mut raised_target_pulls = Vec::new();
-    for (leg, route) in raised {
-        if leg == "target" {
-            let account_id = nested_text(&route, "target", "entityId").map(normalized);
-            let pull_id = nested_text(&route, "targetPull", "pullId").map(str::to_string);
-            raised_target_pulls.extend(account_id.zip(pull_id));
-        }
+    for route in changed {
         let order_id = text(&route, "orderId")
             .ok_or_else(|| cross_j_event_invalid("CROSS_J_ROUTE_ORDER_ID_MISSING"))?
             .to_string();
         collection(&mut state.cross_jurisdiction_swaps).insert(order_id, route)?;
     }
-    Ok(raised_target_pulls)
+    Ok(())
 }
 
-/// The Accounts whose Target leg this reveal pays: an open dispute there may wait for it.
-pub(crate) fn target_accounts(
+/// The Accounts whose dispute decides what this reveal pays: the window of a Source leg starts with the dispute.
+pub(crate) fn revealed_accounts(
     state: &EntityStateSlice,
     event: &HashLadderRevealRegisteredEvent,
     stack: &str,
 ) -> Result<Vec<String>, EntityKernelError> {
-    let slot = (event.ladder_hash, event.deadline);
     let mut accounts = Vec::new();
     for route in stored_routes(state) {
-        if slot_pays_leg(route, "target", stack, slot)? {
-            accounts.extend(nested_text(route, "target", "entityId").map(normalized));
+        if leg_of_registry_slot(route, stack, &event.ladder_hash)? == Some("source") {
+            accounts.extend(source_account(state, route));
         }
     }
     Ok(accounts)
@@ -1729,7 +1638,8 @@ fn apply_materialize_clear(
             .is_some_and(|dispute| dispute.status == "disputed" && dispute.active_dispute.is_some())
         {
             let witness = reveal_witness(binary, ratio, tx.kind)?;
-            let queued = queue_source_reveal(state, &order_id, witness, tx.kind)?;
+            let start = view.dispute.as_ref().and_then(dispute_start);
+            let queued = queue_source_reveal(state, &order_id, witness, start, tx.kind)?;
             let mut outputs = Vec::new();
             if queued == RevealQueueResult::Queued {
                 crate::j_events::queue_j_broadcast(state, &mut outputs)?;
@@ -2634,10 +2544,10 @@ fn apply_register(
         .cross_jurisdiction_swaps
         .as_ref()
         .and_then(|routes| routes.get(&order_id));
-    // A route hash opens once: after its end the Entity may already have forgotten it.
+    // A route hash opens once: an Entity may already have forgotten one that can open no more.
     let transition_error = match existing {
         Some(prior) => route_transition_error(prior, &route),
-        None => route_lifetime::new_route_error(&route, state.timestamp)?.map(str::to_string),
+        None => opening_time_error(&route, state.timestamp).map(str::to_string),
     };
     if let Some(error) = transition_error {
         return Ok(CrossJurisdictionApplyResult {
@@ -2791,13 +2701,11 @@ fn apply_admit(
             ..Default::default()
         });
     };
-    // A frozen Account cannot settle a fill, and an order too old to claim is never booked.
+    // A frozen Account cannot settle a fill.
     let is_active = account_views
         .get(&account_id)
         .is_none_or(|view| view.active);
-    let trades = is_active
-        && state.orderbook.is_some()
-        && !route_lifetime::is_source_claim_due(&route, state.timestamp)?;
+    let trades = is_active && state.orderbook.is_some();
     let delta = SameJOutputDelta::Upsert {
         account_id,
         offer: Box::new(offer),
@@ -3047,8 +2955,7 @@ pub(crate) struct SourceClaim {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct SignedProofPull {
     amount: BigInt,
-    claimed_ratio: u16,
-    deadline: u64,
+    is_source: bool,
     full_hash: [u8; 32],
     partial_root: [u8; 32],
 }
@@ -3087,8 +2994,7 @@ pub(crate) fn delta_batch_param() -> ParamType {
         ParamType::Array(Box::new(ParamType::Tuple(vec![
             ParamType::Uint(256),
             ParamType::Tuple(vec![ParamType::Bool, ParamType::Uint(256)]),
-            ParamType::Uint(16),
-            ParamType::Uint(256),
+            ParamType::Bool,
             ParamType::FixedBytes(32),
             ParamType::FixedBytes(32),
         ]))),
@@ -3167,37 +3073,29 @@ fn decode_signed_clauses(
                 .payment_deadlines
                 .push(reveal_deadline(deadline, kind)?);
         }
-        for (pull_index, row) in rows.into_iter().enumerate() {
+        for row in rows {
             let Token::Tuple(mut fields) = row else {
                 return Err(invalid(kind, "CANONICAL_DELTA_PULL_TUPLE"));
             };
-            if fields.len() != 6 {
+            if fields.len() != 5 {
                 return Err(invalid(kind, "CANONICAL_DELTA_PULL_FIELDS"));
             }
-            let Token::FixedBytes(partial_root) = fields.pop().expect("six fields") else {
+            let Token::FixedBytes(partial_root) = fields.pop().expect("five fields") else {
                 return Err(invalid(kind, "CANONICAL_DELTA_PULL_PARTIAL_ROOT"));
             };
-            let Token::FixedBytes(full_hash) = fields.pop().expect("six fields") else {
+            let Token::FixedBytes(full_hash) = fields.pop().expect("five fields") else {
                 return Err(invalid(kind, "CANONICAL_DELTA_PULL_FULL_HASH"));
             };
-            let deadline = reveal_deadline(&fields.pop().expect("six fields"), kind)?;
-            let Token::Uint(claimed_ratio) = fields.pop().expect("six fields") else {
-                return Err(invalid(kind, "CANONICAL_DELTA_PULL_RATIO"));
+            let Token::Bool(is_source) = fields.pop().expect("five fields") else {
+                return Err(invalid(kind, "CANONICAL_DELTA_PULL_LEG"));
             };
-            let amount = signed_amount(fields.pop().expect("six fields"), kind)?;
-            let Token::Uint(_) = fields.pop().expect("six fields") else {
+            let amount = signed_amount(fields.pop().expect("five fields"), kind)?;
+            let Token::Uint(_) = fields.pop().expect("five fields") else {
                 return Err(invalid(kind, "CANONICAL_DELTA_PULL_INDEX"));
             };
-            if claimed_ratio > U256::from(u16::MAX) {
-                return Err(invalid(
-                    kind,
-                    format!("CANONICAL_DELTA_PULL_RATIO_RANGE:{clause_index}:{pull_index}"),
-                ));
-            }
             clauses.pulls.push(SignedProofPull {
                 amount,
-                claimed_ratio: claimed_ratio.as_u32() as u16,
-                deadline,
+                is_source,
                 full_hash: full_hash
                     .try_into()
                     .map_err(|_| invalid(kind, "CANONICAL_DELTA_PULL_FULL_HASH_LENGTH"))?,
@@ -3210,17 +3108,32 @@ fn decode_signed_clauses(
     Ok(clauses)
 }
 
+/// Whether evidence of a Payment or Pull may still arrive in a dispute over this body.
+pub(crate) fn proof_body_awaits_reveals(
+    body: &crate::j_batch::ProofBody,
+    clause_evaluator: [u8; 20],
+) -> Result<bool, EntityKernelError> {
+    let clauses = decode_signed_clauses(body, clause_evaluator, EntityTxKind::DisputeFinalize)?;
+    Ok(!clauses.pulls.is_empty() || !clauses.payment_deadlines.is_empty())
+}
+
 /// Mirrors `ClauseEvaluator.maxRevealDeadline`. Until then evidence of a Payment or Pull may still
-/// arrive, so nobody finalizes the dispute and a newer proof must be locked on chain before T.
+/// arrive, so nobody finalizes the dispute and a newer proof must be locked on chain before T. A
+/// Payment signs its deadline, and the window of a Pull starts with the dispute.
 pub(crate) fn proof_body_reveal_deadline(
     body: &crate::j_batch::ProofBody,
     clause_evaluator: [u8; 20],
+    dispute_start: u64,
 ) -> Result<Option<u64>, EntityKernelError> {
-    let clauses = decode_signed_clauses(body, clause_evaluator, EntityTxKind::DisputeFinalize)?;
+    let kind = EntityTxKind::DisputeFinalize;
+    let clauses = decode_signed_clauses(body, clause_evaluator, kind)?;
+    if !clauses.pulls.is_empty() && dispute_start == 0 {
+        return Err(invalid(kind, "DISPUTE_START_TIMESTAMP_MISSING"));
+    }
     Ok(clauses
         .pulls
         .iter()
-        .map(|pull| pull.deadline)
+        .map(|pull| pull_window_end(pull.is_source, dispute_start))
         .chain(clauses.payment_deadlines)
         .max())
 }
@@ -3236,6 +3149,7 @@ pub(crate) fn proof_body_has_signed_pulls(
 fn exact_signed_pull(
     pulls: &[SignedProofPull],
     expected: &CanonicalValue,
+    is_source: bool,
     kind: EntityTxKind,
 ) -> Result<Option<SignedProofPull>, EntityKernelError> {
     let amount = required_bigint(expected, "signedAmount", kind)?;
@@ -3252,7 +3166,7 @@ fn exact_signed_pull(
     let matching = pulls
         .iter()
         .filter(|pull| {
-            pull.deadline == unsigned(expected, "deadline").unwrap_or(0)
+            pull.is_source == is_source
                 && pull.amount == amount
                 && pull.full_hash == full_hash
                 && pull.partial_root == partial_root
@@ -3282,8 +3196,6 @@ fn pull_registration(
             kind,
             "PULL_PARTIAL_ROOT",
         )?,
-        deadline: unsigned(pull, "deadline")
-            .ok_or_else(|| invalid(kind, "PULL_DEADLINE_MISSING"))?,
         witness,
     })
 }
@@ -3319,6 +3231,7 @@ fn queue_source_reveal(
     state: &mut EntityStateSlice,
     route_id: &str,
     witness: HashLadderWitness,
+    dispute_start: Option<u64>,
     kind: EntityTxKind,
 ) -> Result<RevealQueueResult, EntityKernelError> {
     let missing = || {
@@ -3335,7 +3248,7 @@ fn queue_source_reveal(
         .ok_or_else(missing)?;
     let pull = field(&route, "sourcePull").ok_or_else(missing)?;
     let mut reveal = pull_registration(pull, witness, kind)?;
-    if state.timestamp / 1_000 > reveal.deadline {
+    if is_source_reveal_late(dispute_start, state.timestamp / 1_000) {
         return Ok(RevealQueueResult::WindowExpired);
     }
     if let Some(disclosed) = field(&route, "sourceReveal") {
@@ -3363,14 +3276,15 @@ fn queue_source_reveal(
 
 /// Queue every committed Source claim frozen by one Account dispute, at its exact committed ratio.
 /// The registration leaves in the batch before the start, and the contract counts one that is
-/// mined before its dispute. The Runtime seed stays transient; only the public witness enters the
-/// jBatch.
+/// mined before its dispute. `dispute_start` is `None` before that. The Runtime seed stays transient;
+/// only the public witness enters the jBatch.
 pub(crate) fn queue_source_hub_claim_registrations(
     state: &mut EntityStateSlice,
     counterparty: &str,
     runtime_seed: &str,
     body: &crate::j_batch::ProofBody,
     clause_evaluator: [u8; 20],
+    dispute_start: Option<u64>,
 ) -> Result<Vec<SourceClaim>, EntityKernelError> {
     let kind = EntityTxKind::DisputeStart;
     let mut routes = source_hub_routes(state, counterparty)
@@ -3399,23 +3313,17 @@ pub(crate) fn queue_source_hub_claim_registrations(
             signed_pulls = Some(decode_signed_clauses(body, clause_evaluator, kind)?.pulls);
         }
         let signed = signed_pulls.as_deref().expect("initialized signed pulls");
-        if exact_signed_pull(signed, pull, kind)?.is_none() {
+        if exact_signed_pull(signed, pull, true, kind)?.is_none() {
             continue;
         }
-        let deadline =
-            unsigned(pull, "deadline").ok_or_else(|| invalid(kind, "PULL_DEADLINE_MISSING"))?;
-        let result = if state.timestamp / 1_000 > deadline {
-            RevealQueueResult::WindowExpired
-        } else {
-            if trim_ecmascript(runtime_seed).is_empty() {
-                return Err(invalid(kind, "RUNTIME_SEED_MISSING"));
-            }
-            let route_hash =
-                text(&route, "routeHash").ok_or_else(|| invalid(kind, "ROUTE_HASH_MISSING"))?;
-            let binary = reveal_binary(&hash_ladder_proof(runtime_seed, route_hash), fill_ratio);
-            let witness = reveal_witness(&binary, ratio, kind)?;
-            queue_source_reveal(state, &route_id, witness, kind)?
-        };
+        if trim_ecmascript(runtime_seed).is_empty() {
+            return Err(invalid(kind, "RUNTIME_SEED_MISSING"));
+        }
+        let route_hash =
+            text(&route, "routeHash").ok_or_else(|| invalid(kind, "ROUTE_HASH_MISSING"))?;
+        let binary = reveal_binary(&hash_ladder_proof(runtime_seed, route_hash), fill_ratio);
+        let witness = reveal_witness(&binary, ratio, kind)?;
+        let result = queue_source_reveal(state, &route_id, witness, dispute_start, kind)?;
         claims.push(SourceClaim {
             route_id,
             fill_ratio,
@@ -3649,23 +3557,15 @@ fn apply_clear_request(
                 tx.kind,
             );
         }
-        // Only a filled order needs a timely reveal. A pure cancel pays nobody.
-        if view.as_ref().is_none_or(|v| v.active)
-            && route_lifetime::is_source_claim_due(&route, state.timestamp)?
-        {
-            return Ok(status_only(format!(
-                "🌉 Cross-j clear {order_id} ignored: the fill is claimed on the source chain"
-            )));
-        }
         let Some(view) = view else {
             return Ok(status_only(format!(
                 "❌ Cross-j clear {order_id} blocked: no source account with {source_user}"
             )));
         };
         let can_register_on_chain_reveal = view.dispute.as_ref().is_some_and(|dispute| {
-            dispute.status == "disputed" && dispute.active_dispute.is_some()
-        }) && field(&route, "sourcePull").is_some_and(|pull| {
-            unsigned(pull, "deadline").is_some_and(|deadline| state.timestamp / 1_000 <= deadline)
+            dispute.status == "disputed"
+                && dispute.active_dispute.is_some()
+                && !is_source_reveal_late(dispute_start(dispute), state.timestamp / 1_000)
         }) && !is_source_reveal_underway(
             state, &route, tx.kind,
         )?;
@@ -3748,7 +3648,7 @@ fn apply_orderbook_sweep(
     else {
         return Ok(Default::default());
     };
-    if state.timestamp < route_lifetime::end(&route)?
+    if !is_opening_late(&route, state.timestamp)
         || route_lifetime::is_needed(state, account_views, &route)?
     {
         route_lifetime::arm(state, &route)?;
@@ -4187,25 +4087,6 @@ mod tests {
     use std::collections::BTreeMap;
 
     #[test]
-    fn absolute_deadline_admission_rejects_missing_and_reversed_authority() {
-        let kind = EntityTxKind::PrepareCrossJurisdictionSwap;
-        let mut missing = route("intent", false);
-        remove(&mut missing, "createdAt").unwrap();
-        assert!(canonical_route(&missing, kind).is_err());
-        let mut prepared =
-            prepared_route(&route("intent", false), "deadline-vector", 1000).unwrap();
-        let mut target = field(&prepared, "targetPull").unwrap().clone();
-        set(
-            &mut target,
-            "deadline",
-            number(1 + 86_400 + 172_800 + 86_399, kind, "DEADLINE").unwrap(),
-        )
-        .unwrap();
-        set(&mut prepared, "targetPull", target).unwrap();
-        assert!(canonical_route(&prepared, kind).is_err());
-    }
-
-    #[test]
     fn opening_account_ids_read_nothing_without_committed_routes() {
         let state = EntityStateSlice::empty(
             "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
@@ -4394,15 +4275,6 @@ mod tests {
                 "sourcePull",
                 obj(vec![
                     ("pullId", string("source-pull")),
-                    (
-                        "deadline",
-                        number(
-                            1 + 86_400 + 172_800,
-                            EntityTxKind::PrepareCrossJurisdictionSwap,
-                            "DEADLINE",
-                        )
-                        .unwrap(),
-                    ),
                 ]),
             )
             .expect("source pull");
@@ -4411,15 +4283,6 @@ mod tests {
                 "targetPull",
                 obj(vec![
                     ("pullId", string("target-pull")),
-                    (
-                        "deadline",
-                        number(
-                            1 + 86_400 + 259_200,
-                            EntityTxKind::PrepareCrossJurisdictionSwap,
-                            "DEADLINE",
-                        )
-                        .unwrap(),
-                    ),
                 ]),
             )
             .expect("target pull");
@@ -4615,7 +4478,6 @@ mod tests {
                 None,
                 &Default::default(),
                 &Default::default(),
-                0,
             )
             .expect("prepare canonical matcher");
             let results = prepared
@@ -4982,7 +4844,6 @@ mod tests {
             None,
             &Default::default(),
             &Default::default(),
-            owner.timestamp,
         )
         .unwrap();
         assert!(prepared.take_jobs().is_empty());
@@ -5309,7 +5170,7 @@ mod tests {
             pull_ids: [pull_id.clone()].into_iter().collect(),
             pending_cross_pull_close_ids: Default::default(),
             active: true,
-            disputed_with_active: false,
+            dispute_start: None,
         };
         let materialize = |view, signer| {
             build_proposer_materializations(
@@ -5436,8 +5297,6 @@ mod tests {
             text(route, "routeHash"),
             Some("0xc5d6c1ded7d3b9dfa9c221284dbf452bfa8609f2438480b8fc131cb8934ced3b")
         );
-        assert_eq!(unsigned(source_pull, "deadline"), Some(259_201));
-        assert_eq!(unsigned(target_pull, "deadline"), Some(345_601));
         assert_eq!(
             text(source_pull, "pullId"),
             Some("0xc497a767113bae8b36fa53164e75c065963e395efafb0afa2613c6c7efa66b68")
@@ -5455,45 +5314,6 @@ mod tests {
                 text(pull, "partialRoot"),
                 Some("0xe7d26742b31fd55023a1108fe565d235273174ee7634dcef351831a1b48d6293")
             );
-        }
-    }
-
-    #[test]
-    fn late_source_ack_neither_admits_the_offer_nor_schedules_a_close() {
-        let raw = route("intent", false);
-        let prepared = prepared_route(&raw, "runtime-seed", 1_000).unwrap();
-        let (source, target) =
-            xln_rscore_engine::cross_j_route::absolute_deadlines(&prepared).unwrap();
-        let at = xln_rscore_engine::cross_j_route::source_claim_at_ms(source.get());
-        let end = (target.get() + 1) * 1_000;
-        let tx = cross_pull_lock(&prepared, "source");
-        for now in [at, at + 1] {
-            let mut state = EntityStateSlice::empty(
-                "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
-                now,
-            );
-            state.crontab = Some(Default::default());
-            let result = apply_committed_account_tx_followup(
-                &mut state,
-                "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2",
-                now,
-                &tx,
-            )
-            .unwrap()
-            .unwrap();
-            assert!(result.outputs.is_empty());
-            assert!(result.orderbook_deltas.is_empty());
-            assert_eq!(
-                result.events,
-                [EntityFrameEvent::Status {
-                    message: "🌉 Cross-j swap order-1 committed by both Account legs".into(),
-                }]
-            );
-            let hooks = &state.crontab.as_ref().unwrap().hooks;
-            assert_eq!(hooks.due(end - 1).count(), 0);
-            let mut due = hooks.due(end);
-            assert_eq!(due.next().unwrap().id, "cross-j-route:order-1");
-            assert!(due.next().is_none());
         }
     }
 
@@ -5549,8 +5369,7 @@ mod tests {
                     Token::Bool(amount_sign == num_bigint::Sign::Minus),
                     Token::Uint(U256::from_big_endian(&amount_bytes)),
                 ]),
-                Token::Uint(U256::from(0)),
-                Token::Uint(U256::from(unsigned(source_pull, "deadline").unwrap())),
+                Token::Bool(true),
                 Token::FixedBytes(full_hash.to_vec()),
                 Token::FixedBytes(partial_root.to_vec()),
             ])]),
@@ -5568,8 +5387,9 @@ mod tests {
                 allowances: Vec::new(),
             }],
         };
-        let deadline = unsigned(source_pull, "deadline").unwrap();
-        let first_late_ms = (deadline + 1) * 1_000;
+        // The Source dispute started at the first second. The registry takes the claim for one day after it.
+        let dispute_start = Some(1);
+        let first_late_ms = (1 + 86_400 + 1) * 1_000;
         let unregistered = prepared.clone();
         let mut state = EntityStateSlice::empty(source_hub.clone(), 1_000);
         state.cross_jurisdiction_swaps = Some(
@@ -5584,6 +5404,7 @@ mod tests {
             "runtime-seed",
             &body,
             transformer,
+            dispute_start,
         )
         .unwrap();
         assert!(
@@ -5600,6 +5421,7 @@ mod tests {
             "runtime-seed",
             &body,
             transformer,
+            dispute_start,
         )
         .expect("source registration");
         // Another Entity's book may still trade a resting order, so wait for its final amounts.
@@ -5622,6 +5444,7 @@ mod tests {
                 "runtime-seed",
                 &body,
                 transformer,
+                dispute_start,
             )
             .unwrap();
             assert_eq!(claims.len(), registered, "{status}");
@@ -5635,7 +5458,7 @@ mod tests {
             .batch
             .hash_ladder_registrations;
         assert!(matches!(registrations.as_slice(), [registration]
-            if registration.slot() == (crate::j_batch::ladder_hash(&full_hash, &partial_root), deadline)
+            if registration.ladder_hash() == crate::j_batch::ladder_hash(&full_hash, &partial_root)
                 && registration.witness.fill_ratio == 32_768));
     }
 
@@ -5993,16 +5816,14 @@ mod tests {
     }
 
     #[test]
-    fn request_cross_j_clear_allows_disputed_source_account_past_source_claim_due() {
+    fn request_cross_j_clear_works_while_the_source_account_is_disputed() {
         let authority = authority(
             "source-hub-signer",
             1,
             "0x1111111111111111111111111111111111111111",
         );
-        let source_deadline = 259_201_u64;
-        let claim_due_ms = xln_rscore_engine::cross_j_route::source_claim_at_ms(source_deadline);
-        let now_ms = claim_due_ms + 100_000;
-        assert!(now_ms / 1_000 <= source_deadline);
+        // Years after the order was made: it has no term.
+        let now_ms = 200_000_000_000;
 
         let mut prepared = route("active", true);
         set(
@@ -6076,7 +5897,7 @@ mod tests {
             Some("source-hub-signer"),
             &authority,
         )
-        .expect("disputed clear past source_claim_due must succeed");
+        .expect("a disputed clear must succeed");
         let updated = state
             .cross_jurisdiction_swaps
             .as_ref()

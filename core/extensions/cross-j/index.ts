@@ -1,5 +1,5 @@
 import { toEntityId } from '../../protocol/identity';
-import { assertCrossJDeadlines, crossJDeadlines, isCrossJSourceClaimDue } from './deadlines';
+import { isCrossJOpeningLate } from './deadlines';
 import { haltRuntimeFailure } from '../../protocol/errors/failure-taxonomy';
 
 import { ethers } from 'ethers';
@@ -232,7 +232,6 @@ const cloneCrossJurisdictionPullLeg = (value: CrossJurisdictionPullLeg | undefin
     tokenId: Number(value.tokenId),
     amount: BigInt(value.amount),
     signedAmount: BigInt(value.signedAmount),
-    deadline: Number(value.deadline),
     fullHash: String(value.fullHash || ''),
     partialRoot: String(value.partialRoot || ''),
   };
@@ -318,7 +317,6 @@ export function deriveCrossJurisdictionRouteHash(route: CrossJurisdictionSwapRou
 export function withCanonicalCrossJurisdictionRouteHash(route: CrossJurisdictionSwapRoute): CrossJurisdictionSwapRoute {
   // An order between two Accounts of one chain has no book.
   crossJurisdictionBookOwnerRef(route);
-  assertCrossJDeadlines(route);
   const routeHash = deriveCrossJurisdictionRouteHash(route);
   if (route.routeHash && route.routeHash.toLowerCase() !== routeHash.toLowerCase()) {
     throw haltRuntimeFailure("CROSS_J_ROUTE_HASH_MISMATCH", `CROSS_J_ROUTE_HASH_MISMATCH:${route.orderId}`);
@@ -363,23 +361,20 @@ export function buildPreparedCrossJurisdictionRoute(
 ): CrossJurisdictionSwapRoute {
   const now = Math.floor(Number(options.now || 0));
   if (!Number.isFinite(now) || now <= 0) throw haltRuntimeFailure("CROSS_J_NOW_INVALID", `CROSS_J_NOW_INVALID:${options.now}`);
-  // Both Pull deadlines follow from the signed creation time. No hub-selected clock can replace them.
   const canonicalRoute = withCanonicalCrossJurisdictionRouteHash(route);
-  if (isCrossJSourceClaimDue(canonicalRoute, now)) {
+  if (isCrossJOpeningLate(canonicalRoute, now)) {
     throw haltRuntimeFailure("CROSS_J_OPENING_TOO_LATE", `CROSS_J_OPENING_TOO_LATE:${route.orderId}`);
   }
   const privateSeed = deriveCrossJurisdictionPrivateSeed(options.runtimeSeed, canonicalRoute);
   const proof = deriveCrossJurisdictionHashLadderProof(canonicalRoute, privateSeed);
   const sourceAmount = BigInt(canonicalRoute.source.amount);
   const targetAmount = BigInt(canonicalRoute.target.amount);
-  const deadlines = crossJDeadlines(canonicalRoute);
   const sourcePullId = deriveCrossJurisdictionPullId(canonicalRoute, 'source');
   const targetPullId = deriveCrossJurisdictionPullId(canonicalRoute, 'target');
   return {
     ...canonicalRoute,
     sourcePull: {
       pullId: sourcePullId,
-      deadline: deadlines.source,
       tokenId: Number(route.source.tokenId),
       amount: sourceAmount,
       signedAmount: signedCrossJurisdictionAmountForBeneficiary(
@@ -392,7 +387,6 @@ export function buildPreparedCrossJurisdictionRoute(
     },
     targetPull: {
       pullId: targetPullId,
-      deadline: deadlines.target,
       tokenId: Number(route.target.tokenId),
       amount: targetAmount,
       signedAmount: signedCrossJurisdictionAmountForBeneficiary(

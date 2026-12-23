@@ -8,9 +8,8 @@ const SOURCE_HUB: &str = "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1
 const SOURCE_USER: &str = "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2";
 const TARGET_HUB: &str = "0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3";
 const TARGET_USER: &str = "0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4";
-/// The fixture order is created at one second. Its source claim starts two days later, its Target Pull ends after four.
-const CLAIM_AT: u64 = 1_000 + 2 * DAY;
-const END: u64 = 1_000 + 4 * DAY + 1_000;
+/// The fixture order is created at one second. For one day it can open. An open order has no end.
+const END: u64 = 1_000 + DAY;
 const DAY: u64 = 24 * 60 * 60 * 1_000;
 
 fn owner(entity: &str, peer: &str) -> EntityStateSlice {
@@ -67,9 +66,11 @@ fn one_wake_follows_the_order() {
     // The wake forgets the order. It never closes one.
     let mut state = owner(SOURCE_HUB, SOURCE_USER);
     super::super::route_lifetime::store(&mut state, route("resting", true)).expect("store");
-    let swept = sweep(&mut state, CLAIM_AT, &account_view());
+    let mut view = account_view();
+    view.pulls.insert("source-pull".into(), CanonicalValue::Null);
+    let swept = sweep(&mut state, 1_000 * DAY, &view);
     assert!(swept.events.is_empty() && swept.outputs.is_empty() && swept.proposal_work.is_empty());
-    assert_eq!((holds(&state), wake(&state)), (true, Some(END)));
+    assert_eq!((holds(&state), wake(&state)), (true, Some(1_001 * DAY)));
 }
 
 #[test]
@@ -150,15 +151,15 @@ fn a_hub_keeps_a_bounded_number_of_waiting_intents() {
             number(created_at, kind, "TIME").expect("time"),
         )
         .expect("route");
-        super::super::route_lifetime::opening_time_error(&intent, now).expect("time")
+        xln_rscore_engine::cross_j_route::opening_time_error(&intent, now)
     };
     assert_eq!(opening(now + DAY, now), None);
     assert_eq!(
         opening(now + DAY + 1, now),
         Some("the order was created in the future")
     );
-    assert_eq!(opening(now, CLAIM_AT - 1), None);
-    assert_eq!(opening(now, CLAIM_AT), Some("too late to open its Pulls"));
+    assert_eq!(opening(now, END - 1), None);
+    assert_eq!(opening(now, END), Some("too late to open its Pulls"));
 
     let mut state = owner(SOURCE_HUB, SOURCE_USER);
     let mut views = BTreeMap::from([(SOURCE_USER.to_string(), account_view())]);
@@ -204,13 +205,13 @@ fn a_late_or_wrong_materialization_costs_only_itself() {
         set(&mut wrong, name, pull).expect("route");
         wrong
     };
-    let wrong_deadline = with_pull(
+    let wrong_amount = with_pull(
         "targetPull",
-        "deadline",
-        number(1, kind, "DEADLINE").expect("number"),
+        "signedAmount",
+        CanonicalValue::BigInt(1.into()),
     );
     let mut state = owner(SOURCE_HUB, SOURCE_USER);
-    for late in [prepared.clone(), wrong_deadline.clone()] {
+    for late in [prepared.clone(), wrong_amount.clone()] {
         assert_eq!(
             refusal(&mut state, late),
             "CROSS_J_MATERIALIZE_ROUTE_UNKNOWN:order-1"
@@ -232,7 +233,7 @@ fn a_late_or_wrong_materialization_costs_only_itself() {
     let mut state = owner(SOURCE_HUB, SOURCE_USER);
     let stored = intent(&route("intent", false));
     super::super::route_lifetime::store(&mut state, stored).expect("store");
-    let detail = refusal(&mut state, wrong_deadline);
+    let detail = refusal(&mut state, wrong_amount);
     assert!(detail.contains("ROUTE_INVALID"), "{detail}");
     let wrong_id = with_pull("sourcePull", "pullId", string("0xab"));
     let detail = refusal(&mut state, wrong_id);
@@ -259,28 +260,6 @@ fn a_sibling_dispute_for_a_forgotten_order_costs_only_itself() {
         error,
         Err(EntityKernelError::RejectedEntityTx { .. })
     ));
-}
-
-#[test]
-fn no_message_makes_an_entity_keep_a_new_order_for_more_than_five_days() {
-    let far = {
-        let mut intent = route("intent", false);
-        let kind = EntityTxKind::RegisterCrossJurisdictionSwap;
-        let at = 1_000 + DAY + 1;
-        set(
-            &mut intent,
-            "createdAt",
-            number(at, kind, "TIME").expect("time"),
-        )
-        .expect("route");
-        prepared_route(&intent, "runtime-seed", at).expect("pulls")
-    };
-    let error = |now| super::super::route_lifetime::new_route_error(&far, now).expect("route");
-    assert_eq!(error(1_000), Some("the order was created in the future"));
-    assert_eq!(error(1_001), None);
-    // Both Pulls follow createdAt rounded down to the second, exactly one day later.
-    assert_eq!(error(END + DAY - 1), None);
-    assert_eq!(error(END + DAY), Some("the order is over"));
 }
 
 fn detail_of<T: std::fmt::Debug>(result: Result<T, EntityKernelError>) -> String {

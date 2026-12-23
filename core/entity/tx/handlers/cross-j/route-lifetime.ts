@@ -1,6 +1,6 @@
 import { haltRuntimeFailure } from '../../../../protocol/errors/failure-taxonomy';
 import { cloneCrossJurisdictionRoute } from '../../../../extensions/cross-j/index';
-import { CROSS_J_ROUTE_RECHECK_MS, crossJRouteEnd } from '../../../../extensions/cross-j/deadlines';
+import { CROSS_J_ROUTE_RECHECK_MS, crossJOpeningEnd } from '../../../../extensions/cross-j/deadlines';
 import { hasCrossJurisdictionBookOrder } from '../../../../books/swap/cross-j';
 import type { AccountReplica, AccountTx } from '../../../../types/account';
 import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
@@ -11,14 +11,14 @@ import { ensureEntityCollectionCandidate } from '../../../state/persistent-colle
 import { findAccountKey, normalizeEntityRef } from '../../account-key';
 
 /**
- * One wake per stored route: once neither chain can pay the order, everyone forgets it. The wake never closes an order.
- * Only the user's cancel through the Hub, or a dispute, does that (see core/extensions/cross-j/deadlines.ts).
+ * One wake per stored route: once it can open no more and nothing names it, it is forgotten. The wake never closes an
+ * order. Only the user's cancel through the Hub, or a dispute, does that (see core/extensions/cross-j/deadlines.ts).
  */
 export const armCrossJurisdictionRoute = (state: EntityState, route: CrossJurisdictionSwapRoute): void => {
   if (!state.crontabState) {
     throw haltRuntimeFailure('CROSS_J_ROUTE_CRONTAB_MISSING', `CROSS_J_ROUTE_CRONTAB_MISSING:${route.orderId}`);
   }
-  const end = crossJRouteEnd(route);
+  const end = crossJOpeningEnd(route);
   scheduleHook(state.crontabState, {
     id: `cross-j-route:${route.orderId}`,
     type: 'cross_j_orderbook_sweep',

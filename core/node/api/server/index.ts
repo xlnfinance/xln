@@ -110,6 +110,7 @@ import { handleLendingStateRequest } from './entities/lending';
 import { handleWatchtowerProxy } from './rpc/watchtower-proxy';
 import { withApiBodyLimit, WATCHTOWER_PROXY_BODY_MAX_BYTES } from './http-body-limit';
 import { handleOffchainFaucet } from './faucet/offchain';
+import { maybeHandlePublicTestnetOffchainFaucet } from './faucet/public-testnet-proxy';
 import { handleReserveFaucet } from './faucet/reserve';
 import { handleRuntimeHealth, type RuntimeHealthCacheEntry } from './health/api';
 import { handleRuntimeRpcProxy } from './rpc/proxy';
@@ -862,6 +863,7 @@ const handleApi = async (
   env: RuntimeReplica | null,
   clientId: string,
   operatorAuthorized: boolean,
+  server: Server<RelaySocketData>,
 ): Promise<Response> => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: JSON_HEADERS });
   if (requiresLocalNodeOperator(new URL(req.url)) && !operatorAuthorized) {
@@ -869,6 +871,10 @@ const handleApi = async (
       status: 403,
       headers: JSON_HEADERS,
     });
+  }
+  if (pathname === '/api/faucet/offchain' && req.method === 'POST') {
+    const proxied = await maybeHandlePublicTestnetOffchainFaucet(req, resolveSocketPeerAddress(server, req));
+    if (proxied) return proxied;
   }
   const upstreamResponse = await maybeHandleUpstreamApi(req, pathname, clientId);
   if (upstreamResponse) return upstreamResponse;
@@ -949,7 +955,7 @@ const handleHttpRequest = async (
       // TCP peer is not operator identity. Privileged Runtime APIs require the
       // Runtime-bound admin capability even when the socket peer is local.
       const operatorAuthorized = hasDaemonControlAuth(req, session.env);
-      return await handleApi(req, pathname, session.env, clientId, operatorAuthorized);
+      return await handleApi(req, pathname, session.env, clientId, operatorAuthorized, server);
     } catch (error) {
       const message = getErrorMessage(error, 'API handler failed');
       serverLog.error('api.unhandled_route_error', { pathname, message });

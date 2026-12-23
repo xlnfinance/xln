@@ -1,10 +1,6 @@
 import { haltRuntimeFailure } from "../../../protocol/errors/failure-taxonomy";
 
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
-import type {
-  AccountReplica,
-  CrossJurisdictionDisputeRecovery,
-} from '../../../types/account';
 import type { EntityInput, EntityState } from '../../types';
 import { addMessage } from '../../frame-events';
 import {
@@ -15,8 +11,10 @@ import {
   isCrossJurisdictionTerminalStatus,
   transitionCrossJurisdictionRouteStatus,
 } from '../../../extensions/cross-j';
+import { isCrossJSourceRevealLate } from '../../../extensions/cross-j/deadlines';
 import { revealWitness } from '../../../protocol/htlc/registry-slot';
 import { createStructuredLogger, shortHash } from '../../../support/logger';
+import { sourceAccountOf } from './cross-jurisdiction-helpers';
 import { awaitsCrossJurisdictionBookRemoval, buildCrossJurisdictionEntityOutput } from './cross-j-outputs';
 import { batchAddHashLadderRegistration, initJBatch } from '../../../jurisdiction/machine/batch';
 import type { JEventAccountTx } from '../j-events-types';
@@ -27,15 +25,12 @@ import { hasInboundPayment } from '../../../books/pay/views';
 import { armPaymentSecretAckTimeout } from '../../../books/pay/lifecycle';
 import { toUnixMs, unixMsToUnixSFloor } from '../../../protocol/units';
 import { getEntityCollectionValueForWrite } from '../../state/persistent-collection-map';
-import { buildCurrentDisputeArgumentPlan } from '../../../protocol/dispute/arguments';
 import type { BookIntentSlotWriter } from '../../books/book-intents';
 
 const jEventHtlcLog = createStructuredLogger('j.event.htlc');
 
-export const isSourceRevealWindowExpired = (
-  runtimeTimestampMs: number,
-  deadlineSec: number,
-): boolean => unixMsToUnixSFloor(toUnixMs(runtimeTimestampMs)) > deadlineSec;
+const isSourceWindowOver = (state: EntityState, route: CrossJurisdictionSwapRoute): boolean =>
+  isCrossJSourceRevealLate(sourceAccountOf(state, route), unixMsToUnixSFloor(toUnixMs(state.timestamp)));
 
 /** The Source Hub's witness is on chain or in a batch. An operator who cleared the draft must see it queued again. */
 export const isSourceRevealUnderway = (state: EntityState, route: CrossJurisdictionSwapRoute): boolean => {
@@ -46,7 +41,6 @@ export const isSourceRevealUnderway = (state: EntityState, route: CrossJurisdict
   return [batch, sentBatch?.batch, ...(recoveryBatches ?? [])].some(queued => queued?.hashLadderRegistrations.some(registration => (
     registration.fullHash === sourcePull.fullHash
     && registration.partialRoot === sourcePull.partialRoot
-    && registration.deadline === sourcePull.deadline
   )));
 };
 
@@ -70,15 +64,15 @@ export const queueSourceReveal = (
   if (!route?.sourcePull) {
     throw haltRuntimeFailure('CROSS_J_SOURCE_REVEAL_ROUTE_MISSING', `CROSS_J_SOURCE_REVEAL_ROUTE_MISSING:${routeId}`);
   }
-  const { fullHash, partialRoot, deadline } = route.sourcePull;
-  if (isSourceRevealWindowExpired(Number(state.timestamp), deadline)) return 'source-window-expired';
+  const { fullHash, partialRoot } = route.sourcePull;
+  if (isSourceWindowOver(state, route)) return 'source-window-expired';
   const witness = (route.sourceReveal ??= revealWitness(decoded));
   if (isSourceRevealUnderway(state, route)) return 'already-queued';
 
   // The sent batch is immutable, but the next draft remains writable, and the
   // ACK of the sent one owns the next broadcast: latch the draft for it.
   const jBatchState = (state.jBatchState ??= initJBatch());
-  batchAddHashLadderRegistration(jBatchState, { fullHash, partialRoot, deadline, witness });
+  batchAddHashLadderRegistration(jBatchState, { fullHash, partialRoot, witness });
   if (jBatchState.sentBatch) jBatchState.autoBroadcastDraft = true;
   return 'queued';
 };
@@ -114,14 +108,10 @@ export const queueSourceHubClaimRegistrationsForAccount = (
       || !route.sourcePull
       || route.source.counterpartyEntityId.toLowerCase() !== self
       || route.source.entityId.toLowerCase() !== counterparty
-      || !findExactSignedProofBodyPull(signedProofbody, route.sourcePull, canonicalClauseEvaluatorAddress)
+      || !findExactSignedProofBodyPull(signedProofbody, route.sourcePull, 'source', canonicalClauseEvaluatorAddress)
     ) continue;
     const fillRatio = getCrossJurisdictionCommittedProofRatio(route);
     if (fillRatio <= 0) continue;
-    if (isSourceRevealWindowExpired(state.timestamp, route.sourcePull.deadline)) {
-      claims.push({ routeId: route.orderId, fillRatio, result: 'source-window-expired' });
-      continue;
-    }
     const reveal = buildCrossJurisdictionPullReveal(
       route,
       fillRatio,
@@ -131,110 +121,6 @@ export const queueSourceHubClaimRegistrationsForAccount = (
   }
   return claims;
 };
-
-type TargetRecoveryRoute = CrossJurisdictionSwapRoute & {
-  targetPull: NonNullable<CrossJurisdictionSwapRoute['targetPull']>;
-};
-
-function findCrossJurisdictionRoutesForTargetDispute(
-  state: EntityState,
-  counterpartyId: string,
-): TargetRecoveryRoute[] {
-  const self = String(state.entityId || '').toLowerCase();
-  const counterparty = String(counterpartyId || '').toLowerCase();
-  return Array.from(state.crossJurisdictionSwaps?.values() ?? [])
-    .filter((route): route is TargetRecoveryRoute =>
-      String(route.target.counterpartyEntityId || '').toLowerCase() === self &&
-      String(route.target.entityId || '').toLowerCase() === counterparty &&
-      Boolean(route.targetPull) &&
-      // Informational fill progress must not gate dispute recovery: a valid
-      // on-chain reveal governs even when no local fill info ever arrived.
-      !isCrossJurisdictionTerminalStatus(route.status),
-    )
-    .sort((left, right) => {
-      const leftId = String(left.orderId || '');
-      const rightId = String(right.orderId || '');
-      return leftId < rightId ? -1 : leftId > rightId ? 1 : 0;
-    });
-}
-
-const targetUserFrozenPullIds = (
-  state: EntityState,
-  account: AccountReplica,
-): string[] => {
-  const self = String(state.entityId || '').toLowerCase();
-  const side = self === String(account.state.leftEntity || '').toLowerCase()
-    ? 'left'
-    : self === String(account.state.rightEntity || '').toLowerCase()
-      ? 'right'
-      : null;
-  if (!side) throw haltRuntimeFailure("CROSS_J_TARGET_ACCOUNT_ROLE_MISMATCH", `CROSS_J_TARGET_ACCOUNT_ROLE_MISMATCH:${state.entityId}`);
-  const pullIds: string[] = [];
-  const seen = new Set<string>();
-  const plan = buildCurrentDisputeArgumentPlan(account);
-  const sidePullIds = side === 'left' ? plan.leftPullIds : plan.rightPullIds;
-  for (const pullId of sidePullIds) {
-    if (!seen.has(pullId)) {
-      seen.add(pullId);
-      pullIds.push(pullId);
-    }
-  }
-  return pullIds;
-};
-
-export type CrossJurisdictionTargetRecoveryPlan = {
-  recovery: CrossJurisdictionDisputeRecovery;
-  representativeRouteId: string;
-};
-
-const selectTargetRecoveryRoutes = (
-  state: EntityState,
-  account: AccountReplica,
-  counterpartyId: string,
-): { routes: TargetRecoveryRoute[]; frozenPullIds: string[] } => {
-  const candidates = findCrossJurisdictionRoutesForTargetDispute(state, counterpartyId);
-  if (candidates.length === 0) return { routes: [], frozenPullIds: [] };
-  const frozenPullIds = targetUserFrozenPullIds(state, account);
-  const frozenSet = new Set(frozenPullIds);
-  const routes = candidates
-    .filter((route) => frozenSet.has(route.targetPull.pullId));
-  return { routes, frozenPullIds };
-};
-
-export function planCrossJurisdictionTargetRecovery(
-  state: EntityState,
-  account: AccountReplica,
-  counterpartyId: string,
-  suppliedResults: Readonly<Record<string, string>> = {},
-): CrossJurisdictionTargetRecoveryPlan | null {
-  const { routes, frozenPullIds } = selectTargetRecoveryRoutes(
-    state,
-    account,
-    counterpartyId,
-  );
-  const [firstRoute] = routes;
-  if (!firstRoute) return null;
-  const requiredSet = new Set(routes.map((route) => route.targetPull.pullId));
-  const resultsByPullId: Record<string, string> = {};
-  for (const [pullId, result] of Object.entries(suppliedResults)) {
-    if (!requiredSet.has(pullId)) {
-      throw haltRuntimeFailure("CROSS_J_TARGET_RECOVERY_RESULT_UNBOUND", `CROSS_J_TARGET_RECOVERY_RESULT_UNBOUND:${pullId}`);
-    }
-    resultsByPullId[pullId] = String(result || '0').toLowerCase();
-  }
-  // Port-wait recovery stays local. Sibling dispute fanout is a separate
-  // EntityTx path (`crossJurisdictionForceSiblingDispute`): observing any
-  // DisputeStarted on a route leg asks every sibling to start its own clock
-  // (must-close — missing signer binder throws). A missing port holds the
-  // finalization until the local disputeTimeout and no longer.
-  return {
-    representativeRouteId: firstRoute.orderId,
-    recovery: {
-      requiredPullIds: frozenPullIds.filter((pullId) => requiredSet.has(pullId)),
-      resultsByPullId,
-    },
-  };
-}
 
 type SiblingDisputeTarget = {
   entityId: string;
@@ -380,30 +266,6 @@ export function queueCrossJurisdictionSiblingDisputeFanout(
     );
   }
   return batches.size;
-}
-
-export function refreshCrossJurisdictionTargetRecovery(
-  state: EntityState,
-  account: AccountReplica,
-  counterpartyId: string,
-  current: CrossJurisdictionDisputeRecovery,
-): CrossJurisdictionTargetRecoveryPlan | null {
-  const { routes } = selectTargetRecoveryRoutes(
-    state,
-    account,
-    counterpartyId,
-  );
-  const required = new Set(routes.map((route) => route.targetPull.pullId));
-  const retainedResults = Object.fromEntries(
-    Object.entries(current.resultsByPullId)
-      .filter(([pullId]) => required.has(pullId)),
-  );
-  return planCrossJurisdictionTargetRecovery(
-    state,
-    account,
-    counterpartyId,
-    retainedResults,
-  );
 }
 
 function queueInboundResolvesByHashlock(

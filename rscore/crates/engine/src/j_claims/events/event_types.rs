@@ -236,8 +236,8 @@ pub struct CounterDisputeRegisteredEvent {
 pub struct HashLadderRevealRegisteredEvent {
     pub metadata: JEventMetadata,
     pub ladder_hash: [u8; 32],
-    /// The Pull deadline this reveal counts for; the other half of its registry key.
-    pub deadline: u64,
+    /// The second of the raise. A Source Pull does not count one after its window.
+    pub raised_at: u64,
     pub fill_ratio: u16,
     pub full_secret: [u8; 32],
     pub reveals: [[u8; 32]; 4],

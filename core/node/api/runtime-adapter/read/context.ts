@@ -45,6 +45,7 @@ export type RuntimeAdapterEntityViewPage = {
 
 export type RuntimeAdapterResolveContext = {
   env: RuntimeReplica;
+  includeVerifiedHubSigner?: boolean;
   readHead?: () => Promise<StorageHead | null>;
   readFrame?: (height: number) => Promise<RuntimeFrame | null>;
   listCheckpoints?: () => Promise<number[]>;

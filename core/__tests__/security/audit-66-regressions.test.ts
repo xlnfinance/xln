@@ -59,7 +59,6 @@ import {
 } from '../../jurisdiction/adapter/events/history-rewind';
 import { auditWatcherCanonicalState } from '../../jurisdiction/adapter/rpc/watcher/rpc-watcher-canonical';
 import { applyCrossJurisdictionFillProgress } from '../../extensions/cross-j';
-import { crossJDeadlines, crossJSourceClaimAt } from '../../extensions/cross-j/deadlines';
 import { handleRequestCrossJurisdictionClearEntityTx } from '../../entity/tx/handlers/cross-j/clear';
 import {
   getTestAccountForWrite,
@@ -1897,7 +1896,7 @@ describe('Audit 66-item closing regressions', () => {
     ).rejects.toThrow('J_HISTORY_PROBE_HEADER_MISSING:height=1');
   });
 
-  test('RC11: requestCrossJurisdictionClear allows disputed source account reveal past sourceClaimAt before deadline', () => {
+  test('RC11: requestCrossJurisdictionClear works for a disputed source Account, however old the order is', () => {
     const sourceHub = entityHex(0xa1);
     const sourceUser = entityHex(0xa2);
     const targetHub = entityHex(0xa3);
@@ -1905,15 +1904,12 @@ describe('Audit 66-item closing regressions', () => {
     const srcJur = makeJurisdiction('SrcChain', 31_337, 'dd', 'ee');
     const dstJur = makeJurisdiction('DstChain', 31_338, 'aa', 'bb');
     const state = makeState(sourceHub, addrHex(0x01), srcJur, sourceUser);
-    const { source: sourceDeadline, target: targetDeadline } = crossJDeadlines({ createdAt: 1_000 });
-    const timestamp = crossJSourceClaimAt(sourceDeadline) + 100_000;
-    expect(timestamp).toBeLessThan(sourceDeadline * 1_000);
-    state.timestamp = timestamp;
+    state.timestamp = 200_000_000_000;
     const sourceAccount = getTestAccountForWrite(state, sourceUser);
     sourceAccount.status = 'disputed';
     sourceAccount.activeDispute = {
       initialNonce: 1,
-      disputeTimeout: sourceDeadline + 600,
+      disputeTimeout: 200_000_600,
       observedOnChain: true,
     } as never;
     putTestAccountPull(sourceAccount, 'pull-src-1', {
@@ -1923,7 +1919,6 @@ describe('Audit 66-item closing regressions', () => {
       maxAmount: 1_000n,
       fullHash: entityHex(0x55),
       partialRoot: entityHex(0x66),
-      deadline: sourceDeadline,
       status: 'open',
       createdAt: 1_000,
       isCrossJurisdiction: true,
@@ -1948,7 +1943,6 @@ describe('Audit 66-item closing regressions', () => {
         pullId: 'pull-src-1',
         fullHash: entityHex(0x55),
         partialRoot: entityHex(0x66),
-        deadline: sourceDeadline,
         tokenId: 2,
         maxAmount: 1_000n,
       },
@@ -1956,7 +1950,6 @@ describe('Audit 66-item closing regressions', () => {
         pullId: 'pull-dst-1',
         fullHash: entityHex(0x55),
         partialRoot: entityHex(0x66),
-        deadline: targetDeadline,
         tokenId: 1,
         maxAmount: 1_000n,
       },

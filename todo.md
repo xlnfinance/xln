@@ -85,8 +85,7 @@ evidence never authorizes real-funds activation.
 5. Require 10 consecutive green main push runs. Run #2144 broke the preceding six-run streak.
 6. Optional pre-mainnet ABI polish (owner sign-off if doing one final contract redeploy): relax
    `Court.sol` counter-dispute `ResponseSeconds` equality and drop dead ABI fields (`cooperative`,
-   `starterCounterArguments`; `DepositoryOps` double Hanko decode/ecrecover already closed via
-   `EntityRegistry.verifyHankoWithExpiry` while keeping `531 B` EIP-170 headroom).
+   `starterCounterArguments`).
 7. Record any independent contract/runtime audit findings and resolve confirmed blockers. External sign-off is optional.
 
 ## Post-launch v1.1 (not Mainnet v1 blockers)

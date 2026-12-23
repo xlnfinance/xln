@@ -114,3 +114,18 @@ bunx --no-install --bun xlnfinance stop
 bunx --no-install --bun xlnfinance hub --dev
 bunx --no-install --bun xlnfinance stop
 ```
+
+## Desktop builds with a bundled node
+
+First launch installs the same CLI as `~/.local/bin/xln` or
+`%LOCALAPPDATA%\Xln Wallet\bin\xln.cmd`. The app leaves existing commands and
+shell profiles untouched. Use Wallet → Show CLI location to find the executable.
+Run `xln app` for the desktop wallet, `xln daemon` for a node without a window,
+or `xln open` for the node and its browser controls. The Mac installer accepts
+`--browser` when the downloaded app includes the node.
+
+The desktop wallet and the node share the packaged frontend. Their stores are
+separate. Only accounts hosted by the node stay online when the browser closes.
+First launch opens owner setup in `/app`. For an existing owner, `xln open`
+pairs the React wallet at `/ui/` using a one-time link. Run it again after
+a reload. The login capability is kept in memory.

@@ -9,7 +9,6 @@ import { peekXLN } from '../runtime/xln-loader';
 import { useApp } from '../runtime/store';
 import { timeAgo } from '../runtime/format';
 import { announceRecoveryChange, backUpToTowers, RECOVERY_CHANGED } from '../runtime/backup-records';
-import { clearRevealCoverage } from '../runtime/reveal-ports';
 import { useBackupState } from '../runtime/backup-state';
 import {
   defaultTowerUrl,
@@ -79,7 +78,6 @@ export function Watchtower({ accountCount }: { accountCount: number }) {
 
   const changeConfig = (vaultId: string, next: RecoveryConfig): RecoveryConfig => {
     const saved = saveRecovery(vaultId, next);
-    clearRevealCoverage();
     setConfig(saved);
     announceRecoveryChange();
     return saved;

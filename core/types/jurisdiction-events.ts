@@ -236,8 +236,8 @@ export type JurisdictionEvent =
       type: 'HashLadderRevealRegistered';
       data: {
         ladderHash: string;
-        /** The Pull deadline this reveal counts for; the other half of its registry key. */
-        deadline: number;
+        /** The second of the raise. A Source Pull does not count one after its window. */
+        raisedAt: number;
         fillRatio: number;
         fullSecret: string;
         reveals: [string, string, string, string];

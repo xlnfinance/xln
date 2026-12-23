@@ -205,9 +205,9 @@ const throwCriticalProposalFailure = (
       `SWAP_RESOLVE_PROPOSAL_FAILED: offer=${tx.data.offerId} error=${reason}`,
     );
   }
-  // The peer chooses when its ACK arrives, so a lock or a close queued in time can come up after the Source deadline.
-  // Such a lock opens nothing and such a pull is settled by a dispute: the tx is dropped, never a reason to halt.
-  if (rejection.kind === 'cross_j_source_expired') return;
+  // The peer chooses when its ACK arrives, so a lock queued in time can come up when the order may open no more.
+  // It opens nothing: the tx is dropped, never a reason to halt.
+  if (rejection.kind === 'cross_j_opening_late') return;
   if (tx.type === 'cross_pull_lock') {
     throw haltRuntimeFailure("CROSS_J_PULL_LOCK_PROPOSAL_FAILED", `CROSS_J_PULL_LOCK_PROPOSAL_FAILED: ` +
       `order=${tx.data.route.orderId} leg=${tx.data.leg} error=${reason}`);

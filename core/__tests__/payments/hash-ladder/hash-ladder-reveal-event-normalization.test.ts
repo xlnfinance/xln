@@ -6,7 +6,7 @@ const bytes32 = (byte: string): string => `0x${byte.repeat(64)}`;
 
 const revealData = {
   ladderHash: bytes32('3'),
-  deadline: 1_700_000_000,
+  raisedAt: 1_700_000_000,
   fillRatio: 0x1234,
   fullSecret: bytes32('4'),
   reveals: [bytes32('5'), bytes32('6'), bytes32('7'), bytes32('8')],
@@ -25,7 +25,7 @@ describe('HashLadderRevealRegistered event normalization', () => {
 
   test('fails closed if any settlement-security field is absent', () => {
     // None of these fields is display-only. Omitting one could rebind a ladder
-    // or credit the other leg, which has the same ladder and another deadline.
+    // or hide that the Source slot rose after its window.
     for (const field of Object.keys(revealData)) {
       const malformed = { ...revealData } as Record<string, unknown>;
       delete malformed[field];
@@ -36,11 +36,11 @@ describe('HashLadderRevealRegistered event normalization', () => {
     }
   });
 
-  test('rejects a deadline no signed Pull can have', () => {
-    for (const deadline of [0, -1, 1.5, 2n ** 256n - 1n]) {
+  test('rejects a second that no block can have', () => {
+    for (const raisedAt of [0, -1, 1.5, 2n ** 256n - 1n]) {
       expect(normalizeJurisdictionEvent({
         type: 'HashLadderRevealRegistered',
-        data: { ...revealData, deadline },
+        data: { ...revealData, raisedAt },
       })).toBeNull();
     }
   });

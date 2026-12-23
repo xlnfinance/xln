@@ -435,7 +435,7 @@ fn event_abi(value: &Value, path: &str) -> Result<AbiValue, JWatcherError> {
         ]),
         "HashLadderRevealRegistered" => row.extend([
             b("ladderHash")?,
-            n("deadline")?,
+            n("raisedAt")?,
             n("fillRatio")?,
             b("fullSecret")?,
             tuple(

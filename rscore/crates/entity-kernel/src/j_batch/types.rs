@@ -249,31 +249,21 @@ pub struct HashLadderWitness {
 pub struct HashLadderRegistration {
     pub full_hash: Word,
     pub partial_root: Word,
-    /// Deadline of the Pull it pays. The registry refuses the reveal after it.
-    pub deadline: u64,
     pub witness: HashLadderWitness,
 }
 
-/// The registry files a reveal under (ladder hash, Pull deadline) and keeps
-/// the highest ratio, whoever wrote it.
-pub type RegistrySlot = (Word, u64);
-
 impl HashLadderRegistration {
-    pub fn slot(&self) -> RegistrySlot {
-        (
-            ladder_hash(&self.full_hash, &self.partial_root),
-            self.deadline,
-        )
+    /// The registry files a reveal under this hash and keeps the highest ratio, whoever wrote it.
+    pub fn ladder_hash(&self) -> Word {
+        ladder_hash(&self.full_hash, &self.partial_root)
     }
 
     pub(crate) fn shares_slot(&self, other: &Self) -> bool {
-        self.full_hash == other.full_hash
-            && self.partial_root == other.partial_root
-            && self.deadline == other.deadline
+        self.full_hash == other.full_hash && self.partial_root == other.partial_root
     }
 }
 
-/// Both legs of a route share it; only the deadline and the chain differ.
+/// Both legs of a route share it; only the chain differs.
 pub fn ladder_hash(full_hash: &Word, partial_root: &Word) -> Word {
     Keccak256::new()
         .chain_update(full_hash)

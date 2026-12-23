@@ -61,8 +61,7 @@ struct Swap {
 struct Pull {
     delta_index: usize,
     amount: BigInt,
-    claimed_ratio: u16,
-    deadline: u64,
+    is_source: bool,
     full_hash: [u8; 32],
     partial_root: [u8; 32],
 }
@@ -507,17 +506,11 @@ pub fn build_dispute_proof_body(
     for (_, value) in state.pulls() {
         let token_id = u32::try_from(canonical_u64(object_field(value, "tokenId")?, "tokenId")?)
             .map_err(|_| StateError::DisputeProof("pull:tokenId".into()))?;
-        let claimed_ratio = value
-            .field("claimedRatio")
-            .map(|value| canonical_u64(value, "claimedRatio"))
-            .transpose()?
-            .unwrap_or(0)
-            .min(u64::from(u16::MAX)) as u16;
+        let binding = object_field(value, "crossJurisdiction")?;
         pulls.push(Pull {
             delta_index: index_of(token_id, "pullToken")?,
             amount: canonical_bigint(object_field(value, "amount")?, "amount")?.clone(),
-            claimed_ratio,
-            deadline: canonical_u64(object_field(value, "deadline")?, "deadline")?,
+            is_source: crate::cross_j_route::text(binding, "leg") == Some("source"),
             full_hash: canonical_hex32(object_field(value, "fullHash")?, "fullHash")?,
             partial_root: canonical_hex32(object_field(value, "partialRoot")?, "partialRoot")?,
         });
@@ -779,8 +772,7 @@ fn encode_batch(
     for pull in pulls {
         pull_bytes.extend_from_slice(&word_from_u64(pull.delta_index as u64));
         pull_bytes.extend_from_slice(&words_from_movement(&pull.amount, "pullAmount")?);
-        pull_bytes.extend_from_slice(&word_from_u64(u64::from(pull.claimed_ratio)));
-        pull_bytes.extend_from_slice(&word_from_u64(pull.deadline));
+        pull_bytes.extend_from_slice(&word_from_u64(u64::from(pull.is_source)));
         pull_bytes.extend_from_slice(&pull.full_hash);
         pull_bytes.extend_from_slice(&pull.partial_root);
     }
@@ -1206,8 +1198,7 @@ mod chunk_parity_tests {
                 Pull {
                     delta_index: 0,
                     amount: BigInt::from(if index % 2 == 0 { 1 } else { -1 }),
-                    claimed_ratio: u16::from(index),
-                    deadline: 120,
+                    is_source: index % 2 == 0,
                     full_hash,
                     partial_root: [0x33; 32],
                 }

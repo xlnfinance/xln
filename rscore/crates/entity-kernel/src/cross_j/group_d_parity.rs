@@ -586,8 +586,9 @@ fn clear_without_a_source_account_matches_the_typescript_status_only() {
     }
 }
 
+/// An order has no term. Years later the user can still cancel an unfilled one, and both Pulls close.
 #[test]
-fn after_the_source_deadline_only_an_explicit_unfilled_cancel_queues_both_closes() {
+fn an_old_unfilled_order_still_cancels_both_legs() {
     let fixture: Fixture = serde_json::from_str(FIXTURE).unwrap();
     let case = |name: &str| fixture.cases.iter().find(|case| case.name == name).unwrap();
     let resting = case("orderbookSweepCrossJurisdiction");
@@ -597,8 +598,7 @@ fn after_the_source_deadline_only_an_explicit_unfilled_cancel_queues_both_closes
         let [(id, route)] = case.before.cross_jurisdiction_swaps.entries.as_slice() else {
             panic!("expected one route");
         };
-        let deadline = route["sourcePull"]["deadline"].as_u64().unwrap();
-        state.timestamp = (deadline + 1) * 1_000;
+        state.timestamp = route["createdAt"].as_u64().unwrap() + 200_000_000_000;
         let transaction = projected(
             EntityTxKind::RequestCrossJurisdictionClear,
             canonical(&serde_json::json!({"orderId": id, "cancelRemainder": true})),
@@ -641,216 +641,6 @@ fn after_the_source_deadline_only_an_explicit_unfilled_cancel_queues_both_closes
         assert_eq!(target.kind, EntityTxKind::CrossPullClose);
         assert_eq!(text(target.frame_data().unwrap(), "binary"), Some("0x"));
         assert!(commands.next().is_none());
-    }
-}
-
-#[test]
-fn a_filled_clear_and_its_proposer_stop_at_the_same_source_claim_tick() {
-    let fixture: Fixture = serde_json::from_str(FIXTURE).unwrap();
-    let case = |name: &str| fixture.cases.iter().find(|case| case.name == name).unwrap();
-    let request = case("requestCrossJurisdictionClear");
-    let command = tx(&request.tx);
-    let signer = &request.signer_id;
-    let authority = authority(signer, &request.authority_jurisdiction);
-    let mut pending = state(&request.before);
-    let views = account_views(&request.name, &pending, &command);
-    let [(id, route)] = request.before.cross_jurisdiction_swaps.entries.as_slice() else {
-        panic!("expected one route");
-    };
-    let user = route["source"]["entityId"].as_str().unwrap();
-    let deadline = route["sourcePull"]["deadline"].as_u64().unwrap();
-    let at = (deadline - 86_400) * 1_000;
-    let apply = |state: &mut EntityStateSlice, views| {
-        apply_cross_jurisdiction_entity_txs(
-            state,
-            views,
-            std::slice::from_ref(&command),
-            Some(signer),
-            &authority,
-        )
-        .unwrap()
-    };
-
-    pending.timestamp = at - 1;
-    assert_events(request, &apply(&mut pending, &views).events);
-    let live = xln_rscore_batch::ResidentCrossJMaterializationView {
-        pull_ids: views[user].pulls.keys().cloned().collect(),
-        pending_cross_pull_close_ids: Default::default(),
-        active: true,
-        disputed_with_active: false,
-    };
-    let accounts = BTreeMap::from([(user.to_owned(), live)]);
-    let propose = |now| {
-        build_proposer_materializations(
-            &pending,
-            &fixture.seed,
-            now,
-            signer,
-            &authority,
-            &accounts,
-            &Default::default(),
-            &BTreeSet::new(),
-            false,
-        )
-        .unwrap()
-    };
-    let expected = tx(&case("materializeCrossJurisdictionClear").tx);
-    let early = propose(at - 1);
-    assert_eq!(early.len(), 1);
-    assert!(early[0].frame_payload() == expected.frame_payload());
-
-    // The proposer uses the new Runtime time even when the last Entity frame is older.
-    let absent = BTreeMap::new();
-    for now in [at, at + 1, (deadline + 1) * 1_000] {
-        assert!(propose(now).is_empty());
-        for accounts in [&views, &absent] {
-            let mut current = state(&request.before);
-            current.timestamp = now;
-            let before = current.clone();
-            let result = apply(&mut current, accounts);
-            let message =
-                format!("🌉 Cross-j clear {id} ignored: the fill is claimed on the source chain");
-            assert_eq!(result.events, [EntityFrameEvent::Status { message }]);
-            assert_eq!(current, before);
-            assert!(result.outputs.is_empty());
-            assert!(result.proposal_work.is_empty());
-        }
-    }
-}
-
-#[test]
-fn late_clear_removes_the_live_remainder_before_reporting_the_source_claim() {
-    use crate::swapbook::{
-        OrderbookState, SameJOutputDelta, install_orderbook_outputs, prepare_orderbook_outputs,
-        validate_orderbook_outputs,
-    };
-
-    let fixture: Fixture = serde_json::from_str(FIXTURE).unwrap();
-    let request = fixture
-        .cases
-        .iter()
-        .find(|case| case.name == "requestCrossJurisdictionClear")
-        .unwrap();
-    let [(id, raw)] = request.before.cross_jurisdiction_swaps.entries.as_slice() else {
-        panic!("expected one partially filled route");
-    };
-    let deadline = raw["sourcePull"]["deadline"].as_u64().unwrap();
-    let at = xln_rscore_engine::cross_j_route::source_claim_at_ms(deadline);
-    let route = canonical(raw);
-    let (account_id, offer) = cross_jurisdiction_working_offer(&route).unwrap();
-    assert_eq!(offer.give_amount, BigInt::from(500));
-    assert_eq!(offer.want_amount, BigInt::from(450));
-    let key = format!("{account_id}:{id}");
-    let offer_key = (account_id.clone(), id.clone());
-    let context = crate::DeterministicContext::hlt_default();
-    let apply_book = |book: &mut OrderbookState, deltas: &[SameJOutputDelta]| {
-        let mut prepared = prepare_orderbook_outputs(
-            book,
-            deltas,
-            &context,
-            &request.before.entity_id,
-            None,
-            None,
-            &Default::default(),
-            &Default::default(),
-            0,
-        )
-        .unwrap();
-        let results = prepared
-            .take_jobs()
-            .into_iter()
-            .map(|job| job.apply(&context))
-            .collect();
-        let validated = validate_orderbook_outputs(prepared, results).unwrap();
-        let effects = install_orderbook_outputs(book, validated);
-        assert!(effects.account_txs.is_empty());
-        assert!(effects.cross_jurisdiction_fills.is_empty());
-        assert!(effects.routed_entity_outputs.is_empty());
-    };
-
-    let mut live = OrderbookState::empty(20_000);
-    apply_book(
-        &mut live,
-        &[SameJOutputDelta::Upsert {
-            account_id: account_id.clone(),
-            offer: Box::new(offer),
-        }],
-    );
-    let pair = live.pair_by_order.get(&key).expect("resting cross order");
-    assert!(live.books[pair].orders.contains_key(&key));
-    assert!(live.offers.contains_key(&offer_key));
-
-    let sweep = projected(
-        EntityTxKind::OrderbookSweepCrossJurisdiction,
-        CanonicalValue::Object(vec![("orderId".into(), string(id))]),
-    )
-    .expect("fixture");
-    let clear = tx(&request.tx);
-    let authority = authority(&request.signer_id, &request.authority_jurisdiction);
-    for now in [at, (deadline + 1) * 1_000] {
-        let mut current = state(&request.before);
-        current.timestamp = now;
-        current.orderbook = Some(live.clone());
-        let pull_id = raw["sourcePull"]["pullId"].as_str().unwrap();
-        let apply = |state: &mut EntityStateSlice, command: &CanonicalEntityTx| {
-            let views = account_views(&request.name, state, command);
-            assert!(views[&account_id].pulls.contains_key(pull_id));
-            apply_cross_jurisdiction_entity_txs(
-                state,
-                &views,
-                std::slice::from_ref(command),
-                Some(&request.signer_id),
-                &authority,
-            )
-            .unwrap()
-        };
-        let expected = [
-            EntityFrameEvent::Status {
-                message: format!("🌉 Cross-j clear {id} removed live book order"),
-            },
-            EntityFrameEvent::Status {
-                message: format!(
-                    "🌉 Cross-j clear {id} ignored: the fill is claimed on the source chain"
-                ),
-            },
-        ];
-        // The wake schedules cleanup after the target deadline. It cannot cancel a live order.
-        let mut before = current.clone();
-        let wake = apply(&mut current, &sweep);
-        assert!(wake.events.is_empty());
-        assert!(wake.proposal_work.is_empty());
-        assert!(wake.outputs.is_empty());
-        assert!(wake.orderbook_deltas.is_empty());
-        assert_eq!(
-            wakes(&current),
-            [(id.clone(), route_lifetime::end(&route).unwrap())]
-        );
-        before.crontab.clone_from(&current.crontab);
-        assert_eq!(current, before);
-
-        let result = apply(&mut current, &clear);
-        assert_eq!(result.events, expected);
-        assert_eq!(current, before);
-        assert!(result.proposal_work.is_empty());
-        assert!(result.outputs.is_empty());
-        assert_eq!(
-            result.orderbook_deltas,
-            [SameJOutputDelta::Remove {
-                account_id: account_id.clone(),
-                offer_id: id.clone(),
-            }]
-        );
-
-        let book = current.orderbook.as_mut().unwrap();
-        apply_book(book, &result.orderbook_deltas);
-        assert!(!book.offers.contains_key(&offer_key));
-        assert!(!book.resolving_offers.contains(&offer_key));
-        assert!(!book.pair_by_order.contains_key(&key));
-        assert!(book.books.values().all(|b| !b.orders.contains_key(&key)));
-
-        let replay = apply(&mut current, &clear);
-        assert!(replay.orderbook_deltas.is_empty());
-        assert_eq!(replay.events, expected[1..]);
     }
 }
 
@@ -1004,7 +794,6 @@ fn cross_quote_outside_same_j_anchor_uses_cross_admission() {
             None,
             &Default::default(),
             &Default::default(),
-            0,
         )
         .unwrap();
         let results = prepared

@@ -358,11 +358,10 @@ fn assert_opening_drained(runtime: &mut RuntimeReplica, inputs: &[Value]) {
     }
 }
 
-/// TS: 'a pair is signed until the Source deadline and refused %d s after it'. The Hub can publish
-/// the reveal before the user signs, so a later signature would pay Source and get nothing on
-/// Target (`late_open_loses` in proofs/lean/CrossJ.lean).
+/// TS: 'a pair opens for one day after its creation and is refused after it'. An old signed opening would let the Hub open
+/// the order at a price the user gave long ago. Once open, the order rests for as long as the user wants.
 #[test]
-fn a_pair_is_signed_until_the_source_deadline_and_refused_after_it() {
+fn a_pair_opens_for_one_day_and_is_refused_after_it() {
     let fixture = credit_fixture();
     // Commit height one on both Accounts before the Hub proposes the locks.
     // A refusal needs that committed state to sign again.
@@ -388,10 +387,8 @@ fn a_pair_is_signed_until_the_source_deadline_and_refused_after_it() {
         let pair = relay_openings(&mut opened, &credited.replica);
         assert_eq!(pair.len(), 2, "opening proposals: {pair:?}");
         let lock = &pair[0]["entityTxs"][0]["data"]["proposal"]["frame"]["accountTxs"][0]["data"];
-        let deadline = lock["route"]["sourcePull"]["deadline"]
-            .as_u64()
-            .expect("Source deadline");
-        let now = (deadline + late) * 1_000;
+        let created_at = lock["route"]["createdAt"].as_u64().expect("createdAt");
+        let now = created_at + 24 * 60 * 60 * 1_000 - 1 + late;
         let mut answered = run_at(credited.replica, &pair, now);
         assert_replay_matches_live(run(user().replica, &acks).replica, &answered).expect("replay");
         let answers = relay_openings(&mut answered, &opened.replica);

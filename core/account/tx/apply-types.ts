@@ -44,7 +44,7 @@ export const ACCOUNT_TX_REJECTION_CODES = {
   deltaRowLimitExceeded: 'ACCOUNT_DELTA_ROW_LIMIT_EXCEEDED',
   htlcLockCapacity: 'ACCOUNT_HTLC_LOCK_CAPACITY',
   disputeGasBudgetExceeded: 'ACCOUNT_DISPUTE_GAS_BUDGET_EXCEEDED',
-  crossJSourceExpired: 'CROSS_J_SOURCE_EXPIRED',
+  crossJOpeningLate: 'CROSS_J_OPENING_LATE',
   exposureCapacity: 'ACCOUNT_EXPOSURE_CAPACITY',
 } as const satisfies Record<string, string>;
 
@@ -104,8 +104,8 @@ export type AccountTxRejection =
       message: string;
     }>
   | Readonly<{
-      kind: 'cross_j_source_expired';
-      code: typeof ACCOUNT_TX_REJECTION_CODES.crossJSourceExpired;
+      kind: 'cross_j_opening_late';
+      code: typeof ACCOUNT_TX_REJECTION_CODES.crossJOpeningLate;
       message: string;
     }>;
 

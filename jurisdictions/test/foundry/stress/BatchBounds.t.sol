@@ -287,8 +287,7 @@ contract BatchBoundsTest is XlnFixture {
       conditions.pull[i] = ClauseEvaluator.Pull({
         deltaIndex: i + 96,
         amount: SignedAmount(false, 1),
-        claimedRatio: 0,
-        deadline: block.timestamp + DISPUTE_WINDOW_SECONDS,
+        isSource: false,
         fullHash: keccak256(abi.encode("full", i)),
         partialRoot: keccak256(abi.encode("partial", i))
       });

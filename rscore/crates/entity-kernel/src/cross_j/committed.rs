@@ -164,14 +164,6 @@ fn committed_pull_lock(
     let committed_event = EntityFrameEvent::Status {
         message: format!("🌉 Cross-j swap {order_id} committed by both Account legs"),
     };
-    // The user decides when its ACK arrives. A pair that opened too late to trade never enters the book, and its Pulls
-    // close like those of any other order: the user asks this Hub, or starts a dispute.
-    if route_lifetime::is_source_claim_due(&route, state.timestamp)? {
-        return Ok(CrossJurisdictionApplyResult {
-            events: vec![committed_event],
-            ..Default::default()
-        });
-    }
     if route_book_owner(&route) != local {
         let admission =
             super::book_owner_output(&route, EntityTxKind::AdmitCrossJurisdictionBookOrder)?;

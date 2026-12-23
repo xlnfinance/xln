@@ -65,6 +65,17 @@ install_xln() {
   mv -n "$app" "$HOME/Applications/"
   [[ ! -e "$app" ]] || fail 'Could not install the app.'
   printf 'Installed %s\n' "$dest"
+  local resources="$dest/Contents/Resources/app"
+  if [[ -x "$resources/daemon/bun" ]]; then
+    local cli
+    cli=$("$resources/daemon/bun" "$resources/native/desktop/cli.cjs") || fail 'Could not install the xln command.'
+    printf 'CLI installed at %s\n' "$cli"
+    if [[ $mode == --browser ]]; then "$cli" open; fi
+  elif [[ $mode == --browser ]]; then
+    fail 'This build has no bundled node.'
+  fi
 }
 
+mode=${1:-}
+[[ $# -le 1 && ( -z "$mode" || $mode == --browser ) ]] || fail 'Usage: install.sh [--browser]'
 install_xln

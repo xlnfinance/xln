@@ -203,6 +203,7 @@ fn queue_source_claims(
     counterparty: &str,
     body: &ProofBody,
     view: &ResidentAccountDisputeView,
+    dispute_start: u64,
 ) -> Result<(), EntityKernelError> {
     let claims = crate::cross_j::queue_source_hub_claim_registrations(
         state,
@@ -210,6 +211,7 @@ fn queue_source_claims(
         context.runtime_seed,
         body,
         clause_evaluator(view)?,
+        Some(dispute_start),
     )?;
     for SourceClaim {
         route_id,
@@ -307,13 +309,6 @@ fn dispute_started_active_value(
             )?,
         ));
     }
-    if let Some(recovery) = view
-        .dispute_prepare
-        .as_ref()
-        .and_then(|value| value.field("crossJurisdictionRecovery"))
-    {
-        fields.push(("crossJurisdictionRecovery".into(), recovery.clone()));
-    }
     fields.push(("finalizeQueued".into(), CanonicalValue::Bool(false)));
     Ok(CanonicalValue::Object(fields))
 }
@@ -386,7 +381,7 @@ fn queue_selected_counter_proof(
     let Some(proof) = select_final_proof(view, active, counterparty, &mut context.events)? else {
         return Ok(CounterAnswer::None);
     };
-    if crate::cross_j::proof_body_reveal_deadline(&proof.body, clause_evaluator(view)?)?.is_none() {
+    if !crate::cross_j::proof_body_awaits_reveals(&proof.body, clause_evaluator(view)?)? {
         return Ok(CounterAnswer::None);
     }
     assert_counter_identity(state, view, active, counterparty, &proof)?;
@@ -414,7 +409,14 @@ fn queue_selected_counter_proof(
         },
     )?;
     queue_payment_reveals(state, context, counterparty, &proof.body, view)?;
-    queue_source_claims(state, context, counterparty, &proof.body, view)?;
+    queue_source_claims(
+        state,
+        context,
+        counterparty,
+        &proof.body,
+        view,
+        active.start,
+    )?;
     push_status(
         &mut context.events,
         format!("🛡️ Locked newer state N{nonce} before dispute T"),
@@ -538,7 +540,7 @@ pub(super) fn apply_dispute_started(
     let body = started_body(event)?;
     let nonce = safe_bigint_u64(&event.nonce, "J_EVENT_DISPUTE_NONCE_INVALID")?;
     let hash = hex_word(&event.proofbody_hash, "J_EVENT_DISPUTE_PROOFBODY_HASH")?;
-    let mut value = dispute_started_active_value(event, &view, we_are_starter, hash, nonce)?;
+    let value = dispute_started_active_value(event, &view, we_are_starter, hash, nonce)?;
     let active = ActiveDispute::read(&value)?;
     sync_j_batch_nonce(state, &event.sender, event.batch_nonce, &mut context.events)?;
     let removed = retire_started_ops(state, context, &counterparty, hash, we_are_starter)?;
@@ -572,17 +574,16 @@ pub(super) fn apply_dispute_started(
         )?;
     }
     if answer != CounterAnswer::Queued {
-        if !we_are_starter {
-            let current = value.field("crossJurisdictionRecovery");
-            if let Some(recovery) =
-                crate::cross_j::target_recovery_value(state, &counterparty, &view, current)?
-            {
-                set_object_field(&mut value, "crossJurisdictionRecovery", recovery)?;
-            }
-        }
         // While a counter proof replaces it, the body the peer started with must
         // not be claimed.
-        queue_source_claims(state, context, &counterparty, &body, &view)?;
+        queue_source_claims(
+            state,
+            context,
+            &counterparty,
+            &body,
+            &view,
+            event.dispute_start_timestamp,
+        )?;
     }
     context.mutate(
         &counterparty,
@@ -773,15 +774,6 @@ pub(super) fn apply_counter_dispute_registered(
     ] {
         set_object_field(&mut active, name, value)?;
     }
-    let current = active.field("crossJurisdictionRecovery").cloned();
-    match crate::cross_j::target_recovery_value(state, &counterparty, &view, current.as_ref())? {
-        Some(recovery) => set_object_field(&mut active, "crossJurisdictionRecovery", recovery)?,
-        None => {
-            if let CanonicalValue::Object(fields) = &mut active {
-                fields.retain(|(name, _)| name != "crossJurisdictionRecovery");
-            }
-        }
-    }
     context.mutate(
         &counterparty,
         AccountEnvelopeMutation::ReplaceDisputeLifecycle {
@@ -793,7 +785,8 @@ pub(super) fn apply_counter_dispute_registered(
     if queue_payment_reveals(state, context, &counterparty, &body, &view)? > 0 {
         queue_j_broadcast(state, &mut context.outputs)?;
     }
-    queue_source_claims(state, context, &counterparty, &body, &view)?;
+    let start = crate::cross_j::dispute_start(&view).unwrap_or(0);
+    queue_source_claims(state, context, &counterparty, &body, &view, start)?;
     let peer = hex_word(&counterparty, "COUNTER_DISPUTE_COUNTERPARTY")?;
     let retired = retire_ops(state, false, false, |batch, sealed| {
         scrub_counter_disputes_superseded_by_observed(
@@ -1064,50 +1057,6 @@ fn retire_finalized_ops(
     Ok(())
 }
 
-/// A Target dispute that waits for this evidence receives it.
-fn record_target_recovery_result(
-    context: &mut JEventContext<'_>,
-    account_id: &str,
-    pull_id: &str,
-    fill_ratio: u16,
-) -> Result<(), EntityKernelError> {
-    let Some(view) = context.views.get(account_id).cloned() else {
-        return Ok(());
-    };
-    let Some(mut active) = view.active_dispute else {
-        return Ok(());
-    };
-    let Some(mut recovery) = active.field("crossJurisdictionRecovery").cloned() else {
-        return Ok(());
-    };
-    let Some(CanonicalValue::Array(required)) = recovery.field("requiredPullIds") else {
-        return Err(invalid("HASH_LADDER_RECOVERY_REQUIRED_PULL_IDS_INVALID"));
-    };
-    if !required.contains(&CanonicalValue::String(pull_id.into())) {
-        return Ok(());
-    }
-    let mut results = recovery
-        .field("resultsByPullId")
-        .cloned()
-        .ok_or_else(|| invalid("HASH_LADDER_RECOVERY_RESULTS_INVALID"))?;
-    set_object_field(
-        &mut results,
-        pull_id,
-        CanonicalValue::String(fill_ratio.to_string()),
-    )?;
-    set_object_field(&mut recovery, "resultsByPullId", results)?;
-    set_object_field(&mut active, "crossJurisdictionRecovery", recovery)?;
-    context.mutate(
-        account_id,
-        AccountEnvelopeMutation::ReplaceDisputeLifecycle {
-            status: view.status,
-            dispute_prepare: view.dispute_prepare,
-            active_dispute: Some(active),
-        },
-    );
-    Ok(())
-}
-
 pub(super) fn apply_hash_ladder_reveal_registered(
     state: &mut EntityStateSlice,
     context: &mut JEventContext<'_>,
@@ -1115,11 +1064,9 @@ pub(super) fn apply_hash_ladder_reveal_registered(
     event: &HashLadderRevealRegisteredEvent,
 ) -> Result<(), EntityKernelError> {
     let stack = crate::cross_j::own_stack(authority);
-    let raised = crate::cross_j::apply_hash_ladder_reveal_registered(state, event, &stack)?;
-    for (account_id, pull_id) in &raised {
-        record_target_recovery_result(context, account_id, pull_id, event.fill_ratio)?;
-    }
-    Ok(())
+    crate::cross_j::apply_hash_ladder_reveal_registered(state, event, &stack, |account| {
+        crate::cross_j::dispute_start(context.views.get(account)?)
+    })
 }
 
 #[cfg(test)]

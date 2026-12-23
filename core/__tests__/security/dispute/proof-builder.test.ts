@@ -62,8 +62,6 @@ describe('proof-builder dispute hash', () => {
             {
               tokenId: 1,
               amount: 1n,
-              claimedRatio: 0,
-              deadline: 120,
               fullHash: `0x${(index + 1).toString(16).padStart(64, '0')}`,
               partialRoot: `0x${(index + 101).toString(16).padStart(64, '0')}`,
               crossJurisdiction: { leg: 'target' },
@@ -288,8 +286,7 @@ describe('proof-builder dispute hash', () => {
           {
             tokenId: 2,
             amount: 23n,
-            claimedRatio: 0,
-            deadline: 120, fullHash: '0x' + '33'.repeat(32),
+            fullHash: '0x' + '33'.repeat(32),
             partialRoot: '0x' + '44'.repeat(32),
           },
         ],
@@ -351,7 +348,7 @@ describe('proof-builder dispute hash', () => {
           {
             tokenId: 3,
             amount: 23n,
-            deadline: 120, fullHash: '0x' + '33'.repeat(32),
+            fullHash: '0x' + '33'.repeat(32),
             partialRoot: '0x' + '44'.repeat(32),
           },
         ],
@@ -360,7 +357,7 @@ describe('proof-builder dispute hash', () => {
           {
             tokenId: 1,
             amount: -29n,
-            deadline: 120, fullHash: '0x' + '55'.repeat(32),
+            fullHash: '0x' + '55'.repeat(32),
             partialRoot: '0x' + '66'.repeat(32),
           },
         ],
@@ -384,7 +381,7 @@ describe('proof-builder dispute hash', () => {
     ]);
   });
 
-  test('both legs of one route encode as plain Pulls that differ by their own deadline', () => {
+  test('both legs of one route encode as plain Pulls that name their side', () => {
     const accountMachine = proofAccount({
       deltas: new Map([[1, { offdelta: 0n }]]),
       locks: new Map(),
@@ -395,8 +392,6 @@ describe('proof-builder dispute hash', () => {
           {
             tokenId: 1,
             amount: 11n,
-            claimedRatio: 0,
-            deadline: 120,
             fullHash: '0x' + '11'.repeat(32),
             partialRoot: '0x' + '22'.repeat(32),
             crossJurisdiction: {
@@ -411,8 +406,6 @@ describe('proof-builder dispute hash', () => {
           {
             tokenId: 1,
             amount: -13n,
-            claimedRatio: 0,
-            deadline: 3_720,
             fullHash: '0x' + '11'.repeat(32),
             partialRoot: '0x' + '22'.repeat(32),
             crossJurisdiction: {
@@ -428,9 +421,9 @@ describe('proof-builder dispute hash', () => {
 
     const proof = buildAccountProofBody(accountMachine, DEPOSITORY);
     const pulls = proof.runtimeProofBody.transformers[0]?.batch?.pulls ?? [];
-    // The deadline picks the registry slot, so no signed byte has to name the leg.
-    expect(pulls.map(({ amount, deadline }) => [BigInt(amount), Number(deadline)]).sort((left, right) => Number(left[1]) - Number(right[1])))
-      .toEqual([[11n, 120], [-13n, 3_720]]);
+    // The two legs share one ladder but not one window, so the signed Pull says which window it has.
+    expect(pulls.map(({ amount, isSource }) => [BigInt(amount), isSource]).sort((left, right) => Number(right[1]) - Number(left[1])))
+      .toEqual([[11n, true], [-13n, false]]);
     expect(new Set(pulls.map(({ fullHash, partialRoot }) => `${fullHash}${partialRoot}`)).size).toBe(1);
     expect(proof.proofBodyStruct.leftResponseSeconds).toBe(3_600);
     expect(proof.proofBodyStruct.rightResponseSeconds).toBe(86_400);
@@ -447,8 +440,6 @@ describe('proof-builder dispute hash', () => {
           {
             tokenId: 1,
             amount: 11n,
-            claimedRatio: 0,
-            deadline: 120,
             fullHash: `0x${'77'.repeat(32)}`,
             partialRoot: `0x${'88'.repeat(32)}`,
           },

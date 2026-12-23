@@ -18,7 +18,7 @@
 
 {#if release}
   <div class="mac-download" data-testid="macos-release">
-    <a href={release.url} download>{release.channel === 'testnet' ? 'Download Mac testnet' : 'Download for macOS'} ↓</a>
+    <a href={release.url} download>Download Xln Wallet for macOS ↓</a>
     <small>Apple silicon · {release.channel === 'testnet' ? release.sha.slice(0, 9) : 'v' + release.version}</small>
     {#if release.channel === 'testnet'}
       <small>Test funds only. No Apple Developer ID. macOS may block this app.</small>

@@ -236,8 +236,7 @@ fn route(order_id: &str) -> CanonicalValue {
 // As in cases.ts, only the lock carries the two Pulls. Stored intents have neither.
 fn opening_route(order_id: &str) -> CanonicalValue {
     let route = route(order_id);
-    let (source, target) = xln_rscore_engine::cross_j_route::absolute_deadlines(&route).unwrap();
-    let pull = |leg: &str, deadline: u64| {
+    let pull = |leg: &str| {
         let side = field(&route, leg);
         let CanonicalValue::BigInt(amount) = field(side, "amount") else {
             panic!("fixture leg amount")
@@ -247,7 +246,6 @@ fn opening_route(order_id: &str) -> CanonicalValue {
             ("tokenId", field(side, "tokenId").clone()),
             ("amount", CanonicalValue::BigInt(amount.clone())),
             ("signedAmount", CanonicalValue::BigInt(-amount)),
-            ("deadline", number(deadline)),
             (
                 "fullHash",
                 string(&repeated_hash(&format!("full:{order_id}"))),
@@ -259,8 +257,8 @@ fn opening_route(order_id: &str) -> CanonicalValue {
         ])
     };
     let pulls = [
-        ("sourcePull".into(), pull("source", source.get())),
-        ("targetPull".into(), pull("target", target.get())),
+        ("sourcePull".into(), pull("source")),
+        ("targetPull".into(), pull("target")),
     ];
     let CanonicalValue::Object(mut fields) = route else {
         panic!("fixture route")

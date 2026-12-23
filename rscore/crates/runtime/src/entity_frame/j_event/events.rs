@@ -581,14 +581,14 @@ pub(super) fn normalize_event_data(kind: &str, data: &Map<String, Value>) -> Opt
                 data,
                 &[
                     ("ladderHash", as_bytes32),
-                    ("deadline", as_int),
+                    ("raisedAt", as_int),
                     ("fillRatio", as_int),
                     ("fullSecret", as_bytes32),
                     ("reveals", bytes32_quartet),
                 ],
             )?;
             let fill_ratio = decoded["fillRatio"].as_i64()?;
-            if !(1..=0xffff).contains(&fill_ratio) || decoded["deadline"].as_i64()? <= 0 {
+            if !(1..=0xffff).contains(&fill_ratio) || decoded["raisedAt"].as_i64()? <= 0 {
                 return None;
             }
             Some(Value::Object(decoded))

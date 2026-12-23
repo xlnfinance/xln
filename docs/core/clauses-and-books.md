@@ -89,14 +89,14 @@ Symbol legend for on-chain Clause evaluation (`+` increases Left's $\Delta$, i.e
 | Symbol | Meaning |
 |---|---|
 | $D, \; t_{\text{reg}}$ | Unix-second deadline $D$ and `Depository.secretReveals[h]` timestamp $t_{\text{reg}}$ of the first reveal |
-| $\rho_{\text{rev}}, \; \rho_{\text{claimed}}$ | Highest `uint16` ratio $\rho_{\text{rev}}$ that `Depository.hashLadderReveals` accepted for this ladder by $D$, and already-folded ratio $\rho_{\text{claimed}}$ |
+| $\rho_{\text{rev}}$ | Highest `uint16` ratio in `Depository.hashLadderReveals` for this ladder. A Source Pull reads zero if the slot rose more than one day after $t_S$ |
 | $t_S, \; t_{\text{open}}, \; T_{\text{loan}}, \; T_{\text{late}}, \; t_{\text{acc}}$ | `disputeStartTimestamp` $t_S$ (seconds), and millisecond loan start, term duration, late buffer, and last accrual checkpoint |
 | $A_0, \; R_0, \; \Delta t_{\text{ms}}$ | Checkpointed accrued interest $A_0$, division remainder $R_0 < 10000 T_{\text{loan}}$, and $\Delta t_{\text{ms}} = \max(0, \min(1000 t_S, t_{\text{open}} + T_{\text{loan}} + T_{\text{late}}) - t_{\text{acc}})$ |
 
 | Clause | Token legs | Time domain | On-chain settlement shift $\vec{\delta}_k(t, w)$ | Witness source |
 |---|---|---|---|---|
 | Payment | $\pm V$ on token $i$ | Unix `s` ($D$) | $\pm V$ iff $t_{\text{reg}} \in (0, D]$ | `Depository.secretReveals[h]` (0 calldata) |
-| Pull | $\pm V$ on token $i$ | Unix `s` ($D$) | $\pm \max\!\big(0, F(V, \rho_{\text{rev}}) - F(V, \rho_{\text{claimed}})\big)$ if $\rho_{\text{rev}} > \rho_{\text{claimed}}$ | `Depository.hashLadderReveals` (0 calldata) |
+| Pull | $\pm V$ on token $i$ | Unix `s` since $t_S$ | $\pm F(V, \rho_{\text{rev}})$ | `Depository.hashLadderReveals` (0 calldata) |
 | Swap | $\mp G_{\max}$ on $i$, $\pm W_{\max}$ on $j$ | Stateless | $(\mp g, \pm w)$ iff $0 < g \le G_{\max}, \, 0 < w \le W_{\max}, \, w G_{\max} \ge g W_{\max}$ (base leg $= 100\%$ if `FoK`), else $\vec{0}$ | Counterparty `SwapFill(give, want)` (`Uint512` check) |
 | TermLoan | $\pm P$ on token $i$ | `ms` ($1000 t_S$) | $\pm\!\left(P + A_0 + \left\lfloor \frac{P \cdot \text{bps} \cdot \Delta t_{\text{ms}} + R_0}{10000 \cdot T_{\text{loan}}} \right\rfloor\right)$ | Frozen `disputeStartTimestamp` $t_S$ (0 calldata) |
 
@@ -115,15 +115,17 @@ Sender Alice derives canonical $h = \operatorname{keccak256}(\operatorname{abi.e
 ### 3.2 Orderbook: same-`J` and cross-`J` (`HashLadder`) exchange
 
 1. Same-Jurisdiction matching: Maker A signs a resting Swap Clause with Hub H (`G_max = 1 ETH, W_max = 3,000 USDC`). Crossing orders on `(H, Taker)` emit `swap_resolve` transitions satisfying the maker's limit ratio; on dispute, `ClauseEvaluator.applySwap` verifies `SwapFill(give, want)` in `Uint512`.
-2. Cross-Jurisdiction partial fills (Ethereum ↔ TRON): one single-shot `HashLadder` (`HashLadder.sol`) binds both Jurisdictions in four base-16 hash chains (on-chain reveals encode positive `uint16` fill ratios $\rho \in \{1 \dots 65535\}$, while $\rho = 0$ is the unfilled baseline). Consensus (`core/extensions/cross-j/deadlines.ts`) enforces `CROSS_J_LEG_MARGIN = 86,400 s`:
+2. Cross-Jurisdiction partial fills (Ethereum ↔ TRON): one single-shot `HashLadder` (`HashLadder.sol`) binds both Jurisdictions in four base-16 hash chains (on-chain reveals encode positive `uint16` fill ratios $\rho \in \{1 \dots 65535\}$, while $\rho = 0$ is the unfilled baseline). The order has no term. Two windows start with a dispute on its own chain (`core/extensions/cross-j/deadlines.ts`), and the user must be online for them:
 
-$$D_{\text{source}} = \lfloor \text{createdAt} / 1000 \rfloor + 259{,}200\text{ s}, \qquad D_{\text{target}} = D_{\text{source}} + 86{,}400\text{ s}$$
+$$E_{\text{source}} = S_{\text{source}} + 86{,}400\text{ s}, \qquad E_{\text{target}} = S_{\text{target}} + 259{,}200\text{ s}$$
 
-| Margin component | Typical duration | Operational note |
+The Target window is three steps of one day: the user starts Source, the hub reveals there, the user copies the ratio to Target. What one day has to cover:
+
+| Part of one step | Typical duration | Operational note |
 |---|---|---|
 | Source chain finality | `~13 min` (ETH) / `~57 s` (TRON) | Ethereum 2-epoch finalized head / native TRON solidified block (`19` of `27` SRs) |
-| Watcher observation and Target inclusion | `~1–2 min` | `Depository.registerHashLadderReveal` by the user, their watchtower or anyone ([hashladder-registry-spec.md](../hashladder-registry-spec.md)) |
-| Clock skew, full blocks, a stopped node or chain | Remainder of `24 h` | The Target beneficiary bears the expiry risk if no port lands by $D_{\text{target}}$ |
+| Observation and inclusion | `~1–2 min` | `Depository.registerHashLadderReveal` by the user's Runtime ([hashladder-registry-spec.md](../hashladder-registry-spec.md)) |
+| Clock skew, full blocks, a stopped node or chain | Remainder of `24 h` | The Target beneficiary loses if the ratio is not copied by $E_{\text{target}}$ |
 
 ```xln-trail
 trail: swap
@@ -146,7 +148,7 @@ In Lendbook ([lend.md](../lend.md)), Saver S holds a TermLoan Clause on `(S, Ban
 
 ### 4.1 Dispute clock and nonce epochs (`Court.sol`)
 
-Let $S$ denote `disputeStartTimestamp`, $T = S + W_L + W_R$ the counter-proof deadline, $W_{\text{nonStarter}} \in \{W_L, W_R\}$ the non-starter's signed response window, $D$ the last reveal deadline of a Payment or Pull on the winning state, and $\bar{t} = \max(T, D) + 1$ the reveal barrier. A proof without Payments and Pulls is *reveal-free*. An unrevealed Payment returns to its payer, and a Hub pays a forwarded one until its deadline, so nobody may finalize before $D$ has passed:
+Let $S$ denote `disputeStartTimestamp`, $T = S + W_L + W_R$ the counter-proof deadline, $W_{\text{nonStarter}} \in \{W_L, W_R\}$ the non-starter's signed response window, $D$ the last deadline of a Payment or window end of a Pull on the winning state, and $\bar{t} = \max(T, D) + 1$ the reveal barrier. A proof without Payments and Pulls is *reveal-free*. An unrevealed Payment returns to its payer, and a Hub pays a forwarded one until its deadline, so nobody may finalize before $D$ has passed:
 
 ```xln-sim
 kind: dispute-timeline
@@ -171,7 +173,7 @@ Unit harnesses may test zero response windows on `Court`; production Runtime enf
 ### 4.2 Open issues
 
 1. **Shift-only evaluator ABI ($\delta$ vs. absolute $\Delta$):** `ClauseEvaluator.applyBatch` currently receives and returns absolute `Int768[]` balances (`ondelta + offdelta`) and reads reveals from `msg.sender` via `STATICCALL`. Because every Clause computes a shift $\vec{\Delta}_{\text{out}} - \vec{\Delta}_{\text{in}}$ independent of $\vec{\Delta}_{\text{in}}$, a future `(encodedBatch, env, resolvedWitnesses) → SignedShift[]` ABI would make evaluation independent of `ondelta` and remove inner `STATICCALL`s.
-2. **Execution optionality (`SwapFill` and `HashLadder`):** `TermLoan` freezes at `disputeStartTimestamp` $t_S$ and `Payment` preimages are binary hash-locks, leaving two bounded sources of unilateral optionality on uncancelled orders: (a) in cross-J `HashLadder` swaps, the secret-holding hub holds reveal-timing/ratio discretion up to $D_{\text{source}}$ (bounded by short route `expiresAt` quotes prior to the fixed `86,400 s` Target port window), and (b) in same-J `SwapFill(give, want)`, a starter taker freezes its fill at $S$, whereas a non-starter taker holds a free-look option across $\Delta t = t_{\text{finalize}} - S$ valued near the money at $\approx 0.4 \cdot \sigma \cdot \sqrt{\Delta t} \cdot \text{notional}$ ($\sigma = 60\%$ annualized):
+2. **Execution optionality (`SwapFill` and `HashLadder`):** `TermLoan` freezes at `disputeStartTimestamp` $t_S$ and `Payment` preimages are binary hash-locks, leaving two bounded sources of unilateral optionality on uncancelled orders: (a) in cross-J `HashLadder` swaps, the hub holds an option on every resting order until the user cancels it, and in a dispute it picks the ratio within one day (accepted by the owner), and (b) in same-J `SwapFill(give, want)`, a starter taker freezes its fill at $S$, whereas a non-starter taker holds a free-look option across $\Delta t = t_{\text{finalize}} - S$ valued near the money at $\approx 0.4 \cdot \sigma \cdot \sqrt{\Delta t} \cdot \text{notional}$ ($\sigma = 60\%$ annualized):
 
 | Account pair & challenge horizon $\Delta t = t_{\text{finalize}} - S$ | Option value at $\sigma = 60\%$ annualized | Operational mitigation |
 |---|---|---|

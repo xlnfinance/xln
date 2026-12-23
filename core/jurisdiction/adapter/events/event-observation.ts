@@ -80,7 +80,7 @@ const enrichDisputeBatchNonces = (
 };
 
 const isReveal = ({ name }: JEventIngress): boolean => name === 'HashLadderRevealRegistered';
-const slotOfReveal = ({ args }: JEventIngress): string => `${args['ladderHash']}:${args['deadline']}`;
+const slotOfReveal = ({ args }: JEventIngress): string => String(args['ladderHash']);
 
 /**
  * A registry slot only rises, so its last reveal in a block says all of them. One slot can rise 65,535 times for little

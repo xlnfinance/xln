@@ -99,8 +99,6 @@ export interface JBatch {
   hashLadderRegistrations: Array<{
     fullHash: string;
     partialRoot: string;
-    /** Deadline of the Pull it pays. The registry refuses the reveal after it. */
-    deadline: number;
     witness: CrossJurisdictionRevealWitness;
   }>;
 }

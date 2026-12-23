@@ -115,34 +115,6 @@ library HankoEncoding {
     );
   }
 
-  function encodeWatchtowerStartDispute(
-    bytes32 domainSeparator,
-    uint256 chainId,
-    address contractAddress,
-    address tower,
-    bytes32 entityId,
-    bytes32 counterentity,
-    uint256 nonce,
-    bytes32 proofbodyHash,
-    bytes32 starterInitialArgumentsHash,
-    uint256 expiryWindowSeconds,
-    uint256 appointmentSequence
-  ) internal pure returns (bytes memory) {
-    return abi.encode(
-      domainSeparator,
-      chainId,
-      contractAddress,
-      tower,
-      entityId,
-      counterentity,
-      nonce,
-      proofbodyHash,
-      starterInitialArgumentsHash,
-      expiryWindowSeconds,
-      appointmentSequence
-    );
-  }
-
   function encodeEntityTransfer(
     uint256 chainId,
     address contractAddress,

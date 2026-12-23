@@ -5,8 +5,6 @@ import { applyEntityTx } from '../../../entity/tx/apply';
 import { createEmptyEnv } from '../../../runtime';
 
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
-import type { AccountEnvelopeUpdate } from '../../../account/envelope/entity-update';
-import type { AccountAuthorityEntityStageCapability } from '../../../entity/runtime-context';
 import type { EntityState } from '../../../entity/types';
 import type { JurisdictionEvent } from '../../../types/jurisdiction-events';
 
@@ -31,7 +29,6 @@ import {
   makeState,
   openWritableEntityAccounts,
   registerTestSigner,
-  registryRevealEvent,
   secret,
   prepareJEventInput,
 } from '../../helpers/cross-j';
@@ -61,7 +58,7 @@ describe('cross-jurisdiction hashledger swap', () => {
       tokenId: pull.tokenId,
       amount: pull.signedAmount,
       fullHash: pull.fullHash,
-      partialRoot: pull.partialRoot, deadline: pull.deadline,
+      partialRoot: pull.partialRoot,
       crossJurisdiction: buildCrossJurisdictionPullBinding(route, role),
       createdHeight: 1,
       createdTimestamp: state.timestamp,
@@ -90,88 +87,7 @@ describe('cross-jurisdiction hashledger swap', () => {
     return account;
   };
 
-  test('a reveal in the Target slot confirms the pending port result, whoever wrote it', async () => {
-    const env = createEmptyEnv('cross-port-confirm');
-    env.scenarioMode = true;
-    env.state.timestamp = 41_000;
-    env.quietRuntimeLogs = true;
-    const base = makeJurisdiction('Base', 8453, '21', '22');
-    const eth = makeJurisdiction('Ethereum', 1, '11', '12');
-    const sourceUser = entity('45');
-    const sourceHub = entity('46');
-    const targetHub = entity('47');
-    const targetUser = entity('48');
-    const targetSigner = registerTestSigner(env, 'cross-port-confirm', '2');
-    const state = makeState(targetUser, targetSigner, base, targetHub);
-    const route = buildPreparedCrossJurisdictionRoute(
-      {
-        orderId: 'cross-port-confirm',
-        source: {
-          jurisdiction: jref(eth),
-          entityId: sourceUser,
-          counterpartyEntityId: sourceHub,
-          tokenId: 1,
-          amount: 100n,
-        },
-        target: {
-          jurisdiction: jref(base),
-          entityId: targetHub,
-          counterpartyEntityId: targetUser,
-          tokenId: 1,
-          amount: 90n,
-        },
-        status: 'resting' as const,
-        createdAt: env.state.timestamp,
-        updatedAt: env.state.timestamp,
-      },
-      { runtimeSeed: 'test-seed', now: env.state.timestamp },
-    );
-    applyExactTestFill(route, 0x1234);
-    state.crossJurisdictionSwaps?.set(route.orderId, route);
-    const account = installActivePullRegistrationProof(state, targetHub, route, 'target');
-    account.activeDispute!.crossJurisdictionRecovery = {
-      requiredPullIds: [route.targetPull!.pullId],
-      resultsByPullId: {},
-    };
-
-    const revealEvent = registryRevealEvent(route.targetPull!, { fillRatio: 0x1234 });
-    const signed = prepareJEventInput(env, targetUser, targetSigner, {
-      blockNumber: 4,
-      blockHash: secret('9e'),
-      transactionHash: secret('9f'),
-      events: [revealEvent],
-      jurisdictionRef: jref(base),
-    });
-    const workerUpdates: AccountEnvelopeUpdate[] = [];
-    env.accountAuthorityEntityStage = {
-      recordAccountEnvelopeUpdate: (_accountId, update) => workerUpdates.push(update),
-    } as AccountAuthorityEntityStageCapability;
-    const result = await applyJEventRange(
-      state,
-      {
-        from: targetSigner,
-        event: revealEvent,
-        observedAt: env.state.timestamp,
-        blockNumber: 4,
-        blockHash: secret('9e'),
-        transactionHash: secret('9f'),
-        ...signed,
-      },
-      env,
-    );
-    expect(result.outputs).toEqual([]);
-    const recovery = result.newState.accounts.get(targetHub)?.activeDispute?.crossJurisdictionRecovery;
-    expect(recovery?.resultsByPullId).toEqual({
-      [route.targetPull!.pullId]: String(0x1234),
-    });
-    // The recovery is in the Account leaf: a worker that is not told keeps the old root.
-    expect(workerUpdates).toMatchObject([{
-      type: 'replaceDisputeLifecycle',
-      activeDispute: { crossJurisdictionRecovery: recovery },
-    }]);
-  });
-
-  test('target DisputeStarted attaches port-wait recovery and fans out sibling dispute', async () => {
+  test('target DisputeStarted fans out the sibling dispute', async () => {
     const env = createEmptyEnv('cross-target-dispute-forces-source');
     env.scenarioMode = true;
     env.state.timestamp = 50_000;
@@ -222,7 +138,7 @@ describe('cross-jurisdiction hashledger swap', () => {
       tokenId: route.targetPull!.tokenId,
       amount: route.targetPull!.signedAmount,
       fullHash: route.targetPull!.fullHash,
-      partialRoot: route.targetPull!.partialRoot, deadline: route.targetPull!.deadline,
+      partialRoot: route.targetPull!.partialRoot,
       crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'target'),
       createdHeight: 1,
       createdTimestamp: env.state.timestamp,
@@ -249,7 +165,6 @@ describe('cross-jurisdiction hashledger swap', () => {
     sealedBatch.hashLadderRegistrations.push({
       fullHash: route.targetPull!.fullHash,
       partialRoot: route.targetPull!.partialRoot,
-      deadline: route.targetPull!.deadline,
       witness: {
         fillRatio: 0x1234,
         fullSecret: secret('a1'),
@@ -332,9 +247,7 @@ describe('cross-jurisdiction hashledger swap', () => {
     expect(errors).toEqual([]);
     expect(warnings).toEqual([]);
 
-    // Local recovery stays a port-wait on the target account. Sibling fanout
-    // asks the source-user lane to start its own dispute clock so both legs
-    // can reveal/port before either chain's T expires.
+    // The user must start Source within a day, so the Source lane is asked at once.
     const fanout = result!.outputs.filter(output =>
       output.entityTxs?.some(tx => tx.type === 'crossJurisdictionForceSiblingDispute'),
     );
@@ -350,10 +263,6 @@ describe('cross-jurisdiction hashledger swap', () => {
         },
       },
     ]);
-    const recovery = result!.newState.accounts.get(targetHub)?.activeDispute?.crossJurisdictionRecovery;
-    expect(recovery?.requiredPullIds).toEqual([route.targetPull!.pullId]);
-    expect(recovery?.resultsByPullId).toEqual({});
-    expect(recovery).not.toHaveProperty('resolveByTimestamp');
     expect(result!.newState.jBatchState?.sentBatch).toBeUndefined();
     expect(result!.newState.jBatchState?.batch.disputeStarts).toEqual([]);
     // Evidence returns to the draft. Ordinary work stays a batch of its own:

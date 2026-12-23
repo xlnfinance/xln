@@ -122,7 +122,6 @@ assertFunctionAllowlist(depository, depositoryPath, [
   'reserveBalanceAt',
   'revealSecret',
   'watchtowerCounterDispute',
-  'watchtowerStartDispute',
 ]);
 
 assertFunctionAllowlist(clauseEvaluator, clauseEvaluatorPath, [
@@ -148,7 +147,6 @@ assertFunctionAllowlist(entityRegistry, entityRegistryPath, [
   'computeWatchtowerPairMinSequenceHankoHash',
   'setWatchtowerMinSequence',
   'setWatchtowerPairMinSequence',
-  'retiredBoardValidUntil',
   'cancelEntityRegistryAction',
   'computeBoardProposalCancelHash',
   'computeBoardProposalHash',
@@ -176,7 +174,6 @@ assertFunctionAllowlist(entityRegistry, entityRegistryPath, [
   'syncControlReserveToken',
   'verifyHankoSignature',
   'verifyCurrentHankoSignature',
-  'verifyHankoWithExpiry',
 ]);
 // Removed dead surface (zero production callers): resolveEntityId,
 // getGovernanceInfo, getEntityFromToken. Do not reintroduce without callers.
@@ -193,15 +190,13 @@ assertFunctionHeaderIncludes(depository, depositoryPath, 'processBatch', 'extern
 assertFunctionHeaderIncludes(depository, depositoryPath, 'registerHashLadderReveal', 'external nonReentrant');
 assertFunctionHeaderIncludes(depository, depositoryPath, 'revealSecret', 'external nonReentrant');
 assertFunctionHeaderIncludes(depository, depositoryPath, 'watchtowerCounterDispute', 'external nonReentrant');
-assertFunctionHeaderIncludes(depository, depositoryPath, 'watchtowerStartDispute', 'external nonReentrant');
 // Anyone may write a hash-ladder reveal, so the registry itself must keep a slot
-// from falling and from changing after its deadline.
-assertIncludes(depository, 'mapping (bytes32 => mapping (uint256 => HashLadderSlot)) private _hashLadderSlots;', depositoryPath);
+// from falling and must tell when it last rose.
+assertIncludes(depository, 'mapping (bytes32 => HashLadderSlot) private _hashLadderSlots;', depositoryPath);
 const reveal = getFunctionBody(hashLadderRegistry, 'registerReveal', hashLadderRegistryPath);
 for (const rule of [
-  'if (block.timestamp > registration.deadline) return false;',
-  'if (witness.fillRatio > slots[ladderHash][registration.deadline].fillRatio) {',
-  'slots[ladderHash][registration.deadline] = HashLadderSlot(witness.fillRatio, uint48(block.number));',
+  'if (witness.fillRatio <= slots[ladderHash].fillRatio) return;',
+  'slots[ladderHash] = HashLadderSlot(witness.fillRatio, uint48(block.timestamp), uint48(block.number));',
 ]) assertOccurrenceCount(reveal, rule, 1, `${hashLadderRegistryPath}:registerReveal`);
 assertFunctionHeaderIncludes(depository, depositoryPath, 'mintToReserve', 'external onlyLocalDevAdmin');
 assertFunctionHeaderIncludes(depository, depositoryPath, 'adminRegisterExternalToken', 'external onlyLocalDevAdmin nonReentrant');
@@ -259,9 +254,8 @@ assertIncludes(
   'if (!valid || recoveredEntity != entityId) revert E4();',
   `${accountPath}:registerWatchtowerCounterDispute`,
 );
-const watchtowerStartEntry = getFunctionBody(depository, 'watchtowerStartDispute', depositoryPath);
-assertIncludes(watchtowerStartEntry, 'DepositoryOps.verifyWatchtowerStartDispute(', `${depositoryPath}:watchtowerStartDispute`);
-assertIncludes(watchtowerStartEntry, 'Court.startDisputeEncoded(', `${depositoryPath}:watchtowerStartDispute`);
+// A tower answers disputes and never starts one: who starts a dispute chooses its state.
+assertNotIncludes(depository, 'watchtowerStartDispute', depositoryPath);
 
 // Historical board authority exists only for bilateral dispute evidence. Every
 // direct money/governance action must keep using the current-board verifier.
@@ -304,22 +298,10 @@ assertIncludes(
   'require(block.timestamp >= entity.activateAt, "Delay period not met");',
   `${entityRegistryPath}:activateBoard`,
 );
-// Both entry points share _verify. A rejected envelope must also clear
-// historical-board evidence so it cannot be used for a tower appointment.
-const verifyBody = getFunctionBody(hankoVerifier, '_verify', hankoVerifierPath);
+const verifyBody = getFunctionBody(hankoVerifier, 'verify', hankoVerifierPath);
 for (const guard of ['hanko.claims.length == 0', '!membersOk', 'signatureCount == 0 && memberCount == 0']) {
-  assertIncludes(verifyBody, `if (${guard}) return (bytes32(0), false, bytes32(0), 0);`, hankoVerifierPath);
+  assertIncludes(verifyBody, `if (${guard}) return (bytes32(0), false);`, hankoVerifierPath);
 }
-assertIncludes(
-  getFunctionBody(hankoVerifier, 'verifyWithExpiry', hankoVerifierPath),
-  'return _verify(entities, hankoData, hash, false);',
-  hankoVerifierPath,
-);
-assertIncludes(
-  getFunctionBody(hankoVerifier, 'verify', hankoVerifierPath),
-  '(entityId, success,,) = _verify(entities, hankoData, hash, currentOnly);',
-  hankoVerifierPath,
-);
 assertIncludes(hankoVerifier, 'if (signer == address(0)) return new address[](0);', hankoVerifierPath);
 assertIncludes(hankoVerifier, 'if (nestedIndex >= claimIndex) revert InvalidHankoClaimOrder();', hankoVerifierPath);
 assertIncludes(hankoVerifier, 'revert DuplicateHankoClaimEntity();', hankoVerifierPath);

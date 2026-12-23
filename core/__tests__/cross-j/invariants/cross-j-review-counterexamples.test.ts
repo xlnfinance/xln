@@ -15,7 +15,7 @@ import { recordCrossJurisdictionProgress } from '../../../entity/tx/handlers/cro
 import { queueSourceHubClaimRegistrationsForAccount } from '../../../entity/tx/j-events-htlc';
 import { processOrderbookCancels } from '../../../entity/tx/handlers/account/index';
 import { crossJurisdictionBookOwnerRef } from '../../../extensions/cross-j/market';
-import { crossJDeadlines, crossJSourceClaimAt } from '../../../extensions/cross-j/deadlines';
+import { crossJOpeningEnd } from '../../../extensions/cross-j/deadlines';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 import { buildAccountProofBody } from '../../../protocol/dispute/proof-builder';
 import type { AccountTx } from '../../../types/account';
@@ -254,10 +254,10 @@ test('review 4: late registration cannot resurrect a terminal route', async () =
   expect(result.accountTxs ?? []).toEqual([]);
 });
 
-test('review 5: a raw intent cannot become durable Hub work at the source claim boundary', async () => {
+test('review 5: a raw intent cannot become durable Hub work after its opening day', async () => {
   const { state, env } = context('sourceHub');
   const route = intent();
-  state.timestamp = env.state.timestamp = crossJSourceClaimAt(crossJDeadlines(route).source);
+  state.timestamp = env.state.timestamp = crossJOpeningEnd(route);
   const result = await applyEntityTx(env, state, { type: 'prepareCrossJurisdictionSwap', data: { route } });
   expect(result.newState.crossJurisdictionSwaps!.has(route.orderId)).toBe(false);
   expect(result.outputs).toEqual([]);
@@ -538,7 +538,7 @@ test('a source claim waits until the book of another Entity confirms the removal
     const route = { ...buildPreparedCrossJurisdictionRoute(order, { runtimeSeed: 'review-seed', now: 1000 }), cumulativeFillRatio: 100 };
     const pull = route.sourcePull!;
     const signed = getTestAccountForWrite(context('sourceHub').state, entity('01'));
-    putTestAccountPull(signed, pull.pullId, { ...pull, amount: pull.signedAmount, claimedRatio: 0,
+    putTestAccountPull(signed, pull.pullId, { ...pull, amount: pull.signedAmount,
       crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'source'), createdHeight: 0, createdTimestamp: 1_000 });
     const proofbody = buildAccountProofBody(signed, evaluator).proofBodyStruct;
     const { state } = context('sourceHub');
@@ -552,11 +552,11 @@ test('a cancelled order in the book of another Entity closes only after the remo
   const { state, env } = context('sourceHub');
   const route: CrossJurisdictionSwapRoute = { ...buildPreparedCrossJurisdictionRoute(
     bookedAtTarget(), { runtimeSeed: 'review-seed', now: 1000 }), status: 'resting' };
-  const end = crossJSourceClaimAt(crossJDeadlines(route).source);
-  state.timestamp = env.state.timestamp = end;
+  // Years later: an order has no term.
+  state.timestamp = env.state.timestamp = 200_000_000_000;
   const account = getTestAccountForWrite(state, entity('01'));
   const pull = route.sourcePull!;
-  putTestAccountPull(account, pull.pullId, { ...pull, amount: pull.signedAmount, claimedRatio: 0,
+  putTestAccountPull(account, pull.pullId, { ...pull, amount: pull.signedAmount,
     crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'source'), createdHeight: 0, createdTimestamp: 1_000 });
   state.crossJurisdictionSwaps!.set(route.orderId, route);
   const requested = handleRequestCrossJurisdictionClearEntityTx(env, state, {

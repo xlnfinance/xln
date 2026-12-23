@@ -862,7 +862,7 @@ export function batchAddRevealSecret(jBatchState: JBatchState, transformer: stri
 }
 
 const hashLadderRegistrationKey = (registration: HashLadderRegistration): string =>
-  `${registration.fullHash}:${registration.partialRoot}:${registration.deadline}`.toLowerCase();
+  `${registration.fullHash}:${registration.partialRoot}`.toLowerCase();
 
 /**
  * Queue a cross-j reveal for the registry, the only evidence a Pull reads on chain. One slot waits once, with its
@@ -880,7 +880,6 @@ export function batchAddHashLadderRegistration(jBatchState: JBatchState, registr
   if (jBatchState.status === 'empty') jBatchState.status = 'accumulating';
   jBatchLog.debug('hash_ladder_reveal.added', {
     fullHash: shortHash(registration.fullHash),
-    deadline: registration.deadline,
     fillRatio: registration.witness.fillRatio,
   });
 }

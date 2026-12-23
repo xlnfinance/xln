@@ -27,7 +27,6 @@ pub(crate) fn closes_at_once<'a>(
         if dispute.status == "dispute_preparing"
             || !active.observed_on_chain
             || now_ms / 1_000 >= active.timeout
-            || active.recovery.is_some()
             || active.selected_counter_nonce.is_some()
             || dispute.owner_is_left == active.started_by_left
         {
@@ -40,7 +39,7 @@ pub(crate) fn closes_at_once<'a>(
         let changes_outcome = proof.uses_counter
             && (proof.body_hash != active.initial_hash || !proof.body.transformers.is_empty());
         if changes_outcome
-            && crate::cross_j::proof_body_reveal_deadline(&proof.body, transformer)?.is_none()
+            && !crate::cross_j::proof_body_awaits_reveals(&proof.body, transformer)?
         {
             closing.insert(account.clone());
         }

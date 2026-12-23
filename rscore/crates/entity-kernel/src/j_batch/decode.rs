@@ -90,12 +90,6 @@ fn address_bytes(value: H160) -> Address {
     out
 }
 
-fn as_safe_u64(value: U256, name: &'static str) -> Result<u64, JSubmitError> {
-    if value > U256::from(JS_MAX_SAFE_INTEGER) {
-        return Err(JSubmitError::Batch(name));
-    }
-    Ok(value.low_u64())
-}
 fn as_u32(value: U256, name: &'static str) -> Result<u32, JSubmitError> {
     if value > U256::from(u32::MAX) {
         return Err(JSubmitError::Batch(name));
@@ -372,7 +366,6 @@ fn decode_reveal(mut f: Fields) -> Result<SecretReveal, JSubmitError> {
 fn decode_ladder(mut f: Fields) -> Result<HashLadderRegistration, JSubmitError> {
     let full_hash = f.word()?;
     let partial_root = f.word()?;
-    let deadline = as_safe_u64(f.uint()?, "ladder-deadline")?;
     let mut witness = Fields::new(f.next()?)?;
     let fill_ratio = as_u16(witness.uint()?, "fill-ratio")?;
     let full_secret = witness.word()?;
@@ -388,7 +381,6 @@ fn decode_ladder(mut f: Fields) -> Result<HashLadderRegistration, JSubmitError> 
     Ok(HashLadderRegistration {
         full_hash,
         partial_root,
-        deadline,
         witness: HashLadderWitness {
             fill_ratio,
             full_secret,

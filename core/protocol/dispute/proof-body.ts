@@ -99,8 +99,8 @@ export interface RuntimeSwap {
 export interface RuntimePull {
   deltaIndex: number;
   amount: bigint;
-  claimedRatio: number;
-  deadline: number;
+  /** The leg on which the user pays the Hub. The contract closes its reveal window first. */
+  isSource: boolean;
   fullHash: string;
   partialRoot: string;
 }
@@ -195,8 +195,7 @@ export const BATCH_ABI = {
       components: [
         { name: 'deltaIndex', type: 'uint256' },
         { name: 'amount', type: 'tuple', components: SIGNED_AMOUNT_ABI_COMPONENTS },
-        { name: 'claimedRatio', type: 'uint16' },
-        { name: 'deadline', type: 'uint256' },
+        { name: 'isSource', type: 'bool' },
         { name: 'fullHash', type: 'bytes32' },
         { name: 'partialRoot', type: 'bytes32' },
       ],

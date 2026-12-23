@@ -176,7 +176,6 @@ test('compact active account permits payment and preparing metadata survives Ent
   expect(account.status).toBe('dispute_preparing');
   expect(account.disputePrepare).toEqual(preparing.disputePrepare);
   expect(account.disputePrepare).not.toHaveProperty('startIntent');
-  expect(account.disputePrepare).not.toHaveProperty('crossJurisdictionRecovery');
 });
 
 test('remote projection without a live environment preserves nonzero assets for display readers', () => {

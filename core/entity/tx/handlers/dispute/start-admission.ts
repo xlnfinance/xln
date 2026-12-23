@@ -9,6 +9,7 @@ import { addMessage } from '../../../frame-events';
 import { getEntityAccountForWrite } from '../../../state/persistent-account-map';
 import { initJBatch } from '../../../../jurisdiction/machine/batch';
 import { isCrossJurisdictionTerminalStatus } from '../../../../extensions/cross-j';
+import { crossJPullWindowEnd } from '../../../../extensions/cross-j/deadlines';
 import { BATCH_ABI } from '../../../../protocol/dispute/proof-body';
 import {
   collectDisputeEvidenceReadinessIssues,
@@ -88,29 +89,25 @@ export const validateCrossJurisdictionDisputeRoute = (
 const canonicalClauses = (
   proofBody: ProofBodyStruct,
   canonicalClauseEvaluatorAddress: string,
-): { pulls: number; deadlines: number[]; payments: ProofPayment[] } => {
+): { pulls: { isSource: boolean }[]; payments: ProofPayment[] } => {
   if (!ethers.isAddress(canonicalClauseEvaluatorAddress)) {
     throw haltRuntimeFailure("DISPUTE_CLAUSE_EVALUATOR_ADDRESS_INVALID", `DISPUTE_CLAUSE_EVALUATOR_ADDRESS_INVALID:${canonicalClauseEvaluatorAddress}`);
   }
   const canonicalAddress = canonicalClauseEvaluatorAddress.toLowerCase();
-  const clauses = { pulls: 0, deadlines: [] as number[], payments: [] as ProofPayment[] };
+  const clauses = { pulls: [] as { isSource: boolean }[], payments: [] as ProofPayment[] };
   for (const [transformerIndex, transformer] of proofBody.transformers.entries()) {
     if (String(transformer.transformerAddress).toLowerCase() !== canonicalAddress) continue;
     try {
       const decoded = ABI_CODER.decode([DELTA_BATCH_PARAM], transformer.encodedBatch)[0] as {
-        pull: readonly { deadline: bigint }[];
+        pull: readonly { isSource: boolean }[];
         payment: readonly { amount: { negative: boolean }; revealedUntilTimestamp: bigint; hash: string }[];
       };
-      clauses.pulls += decoded.pull.length;
-      for (const deadline of [
-        ...decoded.pull.map(pull => pull.deadline), ...decoded.payment.map(payment => payment.revealedUntilTimestamp),
-      ]) {
-        const value = Number(deadline);
-        if (!Number.isSafeInteger(value) || value <= 0) throw new Error('REVEAL_DEADLINE_INVALID');
-        clauses.deadlines.push(value);
+      clauses.pulls.push(...decoded.pull.map(({ isSource }) => ({ isSource })));
+      for (const { amount, revealedUntilTimestamp, hash } of decoded.payment) {
+        const deadline = Number(revealedUntilTimestamp);
+        if (!Number.isSafeInteger(deadline) || deadline <= 0) throw new Error('REVEAL_DEADLINE_INVALID');
+        clauses.payments.push({ hashlock: hash.toLowerCase(), paysLeft: !amount.negative, deadline });
       }
-      clauses.payments.push(...decoded.payment.map(({ amount, revealedUntilTimestamp, hash }) =>
-        ({ hashlock: hash.toLowerCase(), paysLeft: !amount.negative, deadline: Number(revealedUntilTimestamp) })));
     } catch (error) {
       throw haltRuntimeFailure("DISPUTE_CANONICAL_DELTA_BATCH_INVALID", `DISPUTE_CANONICAL_DELTA_BATCH_INVALID:${transformerIndex}:` +
         `${error instanceof Error ? error.message : String(error)}`);
@@ -119,20 +116,38 @@ const canonicalClauses = (
   return clauses;
 };
 
+/** Whether evidence of a Payment or Pull may still arrive in a dispute over this body. */
+export const proofBodyAwaitsReveals = (proofBody: ProofBodyStruct, canonicalAddress: string): boolean => {
+  const { pulls, payments } = canonicalClauses(proofBody, canonicalAddress);
+  return pulls.length + payments.length > 0;
+};
+
 /**
  * Mirrors ClauseEvaluator.maxRevealDeadline: until then evidence of a Payment or Pull may still arrive,
- * so nobody finalizes the dispute and a newer proof must be locked on chain before T.
+ * so nobody finalizes the dispute and a newer proof must be locked on chain before T. A Payment signs its
+ * deadline, and the window of a Pull starts with the dispute.
  */
-export const proofBodyRevealDeadline = (proofBody: ProofBodyStruct, canonicalAddress: string): number | undefined => {
-  const { deadlines } = canonicalClauses(proofBody, canonicalAddress);
-  return deadlines.length > 0 ? Math.max(...deadlines) : undefined;
+export const proofBodyRevealDeadline = (
+  proofBody: ProofBodyStruct,
+  canonicalAddress: string,
+  disputeStartTimestamp: number | undefined,
+): number | undefined => {
+  const { pulls, payments } = canonicalClauses(proofBody, canonicalAddress);
+  if (pulls.length > 0 && !disputeStartTimestamp) {
+    throw haltRuntimeFailure('DISPUTE_START_TIMESTAMP_MISSING', 'DISPUTE_START_TIMESTAMP_MISSING');
+  }
+  const ends = [
+    ...payments.map(({ deadline }) => deadline),
+    ...pulls.map(({ isSource }) => crossJPullWindowEnd(isSource, disputeStartTimestamp ?? 0)),
+  ];
+  return ends.length > 0 ? Math.max(...ends) : undefined;
 };
 
 export const proofBodyPayments = (proofBody: ProofBodyStruct, canonicalAddress: string): readonly ProofPayment[] =>
   canonicalClauses(proofBody, canonicalAddress).payments;
 
 export const proofBodyHasPulls = (proofBody: ProofBodyStruct, canonicalAddress: string): boolean =>
-  canonicalClauses(proofBody, canonicalAddress).pulls > 0;
+  canonicalClauses(proofBody, canonicalAddress).pulls.length > 0;
 
 export const assertCrossJurisdictionDisputeProofHasPulls = (
   proofBody: ProofBodyStruct,

@@ -11,7 +11,6 @@ import {
   isCrossJurisdictionTerminalStatus,
   transitionCrossJurisdictionRouteStatus,
 } from '../../../extensions/cross-j/index';
-import { isCrossJSourceClaimDue } from '../../../extensions/cross-j/deadlines';
 import { crossJurisdictionBookOwnerRef } from '../../../extensions/cross-j/market';
 import { crossJurisdictionRouteOffer } from '../../../extensions/cross-j/orderbook';
 import { decodeHashLadderBinary } from '../../../protocol/htlc/hash-ladder';
@@ -85,9 +84,6 @@ const admitCommittedSourcePullToBook = (
   swapOffersCreated: SwapOfferEvent[],
 ): void => {
   addMessage(state, `🌉 Cross-j swap ${route.orderId} committed by both Account legs`);
-  // The user decides when its ACK arrives. A pair that opened too late to trade never enters the book, and its Pulls
-  // close like those of any other order: the user asks this Hub, or starts a dispute.
-  if (isCrossJSourceClaimDue(route, state.timestamp)) return;
   if (crossJurisdictionBookOwnerRef(route) === normalizeEntityRef(state.entityId)) {
     swapOffersCreated.push(crossJurisdictionRouteOffer(route));
   } else {

@@ -808,7 +808,7 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
   }
 
   /// @notice 1A: Board with 30-day boardChangeDelay cannot shorten its own rotation delay,
-  ///         while retiredBoardValidUntil and setWatchtowerPairMinSequence isolate pairs accurately.
+  ///         while setWatchtowerPairMinSequence isolates pairs accurately.
   function test_1ACommittedBoardChangeDelayAndPairMinSequence() public {
     uint32 thirtyDays = 30 days;
     bytes32[] memory members = new bytes32[](1);
@@ -856,7 +856,8 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
 
     vm.warp(proposeTs + thirtyDays);
     ep.activateBoard(entityId);
-    uint256 validUntil = ep.retiredBoardValidUntil(entityId, longHash);
+    (, bytes32 retiredHash, uint256 validUntil, , , , , , , ) = ep.entities(entityId);
+    assertEq(retiredHash, longHash);
     assertEq(validUntil, block.timestamp + 7 days);
 
     // Pair min sequence revokes only the named counterparty pair.
@@ -865,14 +866,12 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     ep.setWatchtowerPairMinSequence(entityNum, entity[0], 9, _signHanko(entityId, NEW_BOARD_PK, seqHash));
     assertEq(ep.watchtowerPairMinSequence(entityId, entity[0]), 9);
     assertEq(ep.watchtowerPairMinSequence(entityId, entity[1]), 0);
-
-    vm.warp(validUntil);
-    assertEq(ep.retiredBoardValidUntil(entityId, longHash), 0);
   }
 
-  /// @notice 2A: Delegated watchtower dispute start rescues bilateral proof before counterparty's
-  ///         retired board expires, and fails closed once expired or when current-board valid.
-  function test_2AWatchtowerStartDisputeHappyPathAndExpiryGate() public {
+  /// @notice 2A: The counterparty changes its board and goes silent. The user starts the dispute with the old
+  ///         signature inside its seven days, and finalizes after they have ended. No tower does this for the user:
+  ///         whoever starts a dispute chooses its state.
+  function test_2AOwnerDisputeOutlivesRetiredBoard() public {
     uint256 ownerNum = ep.registerNumberedEntity(_singleBoard(signer[0]));
     bytes32 ownerId = bytes32(ownerNum);
     bytes memory counterOldBoard = _singleBoard(boardSigner);
@@ -886,8 +885,8 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     ep.proposeBoard(counterId, newBoardHash, ProposerType.BOARD, _sortedSingle(_signHanko(counterId, BOARD_PK, pDigest)));
     vm.warp(block.timestamp + 1 days);
     ep.activateBoard(counterId);
-    uint256 validUntil = ep.retiredBoardValidUntil(counterId, counterOldHash);
-    assertGt(validUntil, 0);
+    (, bytes32 retiredHash, uint256 validUntil, , , , , , , ) = ep.entities(counterId);
+    assertEq(retiredHash, counterOldHash);
 
     bytes32 watchSeed = keccak256("2a.foundry.watch");
     ProofBody memory body = ProofBody({
@@ -911,7 +910,9 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
       bodyHash,
       watchSeed
     ));
-    InitialDisputeProof memory initProof = InitialDisputeProof({
+    Batch memory startBatch = XlnHanko.emptyBatch();
+    startBatch.disputeStarts = new InitialDisputeProof[](1);
+    startBatch.disputeStarts[0] = InitialDisputeProof({
       counterentity: counterId,
       nonce: 5,
       proposerIsLeft: proposerIsLeft,
@@ -923,31 +924,14 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
       starterCounterArguments: "",
       starterCounterProofCommitment: bytes32(0)
     });
-    bytes memory encodedProof = abi.encode(initProof);
-
-    address tower = signer[2];
-    bytes32 authHash = keccak256(HankoEncoding.encodeWatchtowerStartDispute(
-      dep.WATCHTOWER_START_DISPUTE_DOMAIN_SEPARATOR(),
-      block.chainid,
-      address(dep),
-      tower,
-      ownerId,
-      counterId,
-      5,
-      bodyHash,
-      keccak256(""),
-      300,
-      1
-    ));
-    bytes memory authHanko = _signHanko(ownerId, pk[0], authHash);
-
+    bytes memory encStart = abi.encode(startBatch);
+    uint256 sNonce = dep.entityNonces(ownerId) + 1;
+    bytes32 sHash = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), ownerId, encStart, sNonce);
     vm.warp(validUntil - 60);
-    vm.prank(tower);
-    assertTrue(dep.watchtowerStartDispute(ownerId, encodedProof, counterOldHash, 300, 1, authHanko));
+    dep.processBatch(ownerId, encStart, _signHanko(ownerId, pk[0], sHash), sNonce);
 
-    // Advance past validUntil and timeout; owner unilaterally finalizes even after retired board expires.
+    // The old signature is no longer valid, and the started dispute still finalizes.
     vm.warp(validUntil + 10);
-    assertEq(ep.retiredBoardValidUntil(counterId, counterOldHash), 0);
 
     Batch memory finBatch = XlnHanko.emptyBatch();
     finBatch.disputeFinalizations = new FinalDisputeProof[](1);
@@ -968,35 +952,6 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     uint256 bNonce = dep.entityNonces(ownerId) + 1;
     bytes32 bHash = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), ownerId, encFin, bNonce);
     dep.processBatch(ownerId, encFin, _signHanko(ownerId, pk[0], bHash), bNonce);
-  }
-
-  /// @notice B9: Rotating A -> B -> A within the 7-day grace window must immediately clear
-  ///         retiredBoardValidUntil(entityId, hashA) because A is the current active board again.
-  function test_boardRotationABAClearsRetiredValidUntilForReactivatedCurrentBoard() public {
-    bytes memory boardA = _singleBoard(signer[0]);
-    bytes32 hashA = ep.commitBoard(boardA);
-    bytes memory boardB = _singleBoard(signer[1]);
-    bytes32 hashB = ep.commitBoard(boardB);
-    uint256 entityNum = ep.registerNumberedEntity(boardA);
-    bytes32 entityId = bytes32(entityNum);
-
-    // Rotate A -> B.
-    uint256 pNonce1 = ep.boardActionNonces(entityId) + 1;
-    bytes32 pDigest1 = ep.computeBoardProposalHash(entityId, hashB, ProposerType.BOARD, pNonce1);
-    ep.proposeBoard(entityId, hashB, ProposerType.BOARD, _sortedSingle(_signHanko(entityId, pk[0], pDigest1)));
-    vm.warp(vm.getBlockTimestamp() + 1 days);
-    ep.activateBoard(entityId);
-    assertGt(ep.retiredBoardValidUntil(entityId, hashA), vm.getBlockTimestamp(), "A is retired after A->B");
-
-    // Rotate B -> A inside the 7-day window.
-    uint256 pNonce2 = ep.boardActionNonces(entityId) + 1;
-    bytes32 pDigest2 = ep.computeBoardProposalHash(entityId, hashA, ProposerType.BOARD, pNonce2);
-    ep.proposeBoard(entityId, hashA, ProposerType.BOARD, _sortedSingle(_signHanko(entityId, pk[1], pDigest2)));
-    vm.warp(vm.getBlockTimestamp() + 1 days);
-    ep.activateBoard(entityId);
-
-    assertEq(ep.retiredBoardValidUntil(entityId, hashA), 0, "reactivated board A is no longer retired");
-    assertGt(ep.retiredBoardValidUntil(entityId, hashB), vm.getBlockTimestamp(), "board B remains in grace window");
   }
 
   /// @notice B10: Temporarily returning circulating CONTROL shares to own Depository reserve

@@ -401,7 +401,7 @@ fn keep_last_reveals(events: &mut Vec<JurisdictionEvent>) {
     let mut seen = BTreeSet::new();
     let mut last = |event: &JurisdictionEvent| match event {
         JurisdictionEvent::HashLadderRevealRegistered(reveal) => {
-            seen.insert((reveal.ladder_hash, reveal.deadline))
+            seen.insert(reveal.ladder_hash)
         }
         _ => true,
     };
@@ -589,17 +589,13 @@ fn collect_single_event(
             })
         }
         ContractEventKind::HashLadderRevealRegistered => {
-            let words = decode_static_words(log, 2, 6)?;
-            // Anyone may write a reveal, and the event names nobody: every Entity reads it. No Pull
-            // has a deadline beyond a safe integer.
-            let Ok(deadline) = safe_uint(&words.topics[1], "deadline") else {
-                return Ok(());
-            };
-            let witness = words.hash_ladder_witness()?;
+            // Anyone may write a reveal, and the event names nobody: every Entity reads it.
+            let words = decode_static_words(log, 1, 7)?;
+            let (raised_at, witness) = words.hash_ladder_reveal()?;
             JurisdictionEvent::HashLadderRevealRegistered(HashLadderRevealRegisteredEvent {
                 metadata,
                 ladder_hash: words.topics[0],
-                deadline,
+                raised_at,
                 fill_ratio: witness.fill_ratio,
                 full_secret: witness.full_secret,
                 reveals: witness.reveals,

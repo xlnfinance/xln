@@ -1,6 +1,6 @@
 # HashLadder reveal registry
 
-Cross-Jurisdiction (`cross-j`) Pull settlement reads the `Depository` reveal registry, never a caller-supplied fill argument in dispute calldata. Jurisdiction clocks and signed `Pull` deadlines use Unix seconds; Runtime route expiries use Unix milliseconds and floor to seconds at the contract boundary.
+Cross-Jurisdiction (`cross-j`) Pull settlement reads the `Depository` reveal registry, never a caller-supplied fill argument in dispute calldata. Neither an order nor its `Pull` names a time. The only clocks start with a dispute, on the chain of that dispute, and count Unix seconds.
 
 ---
 
@@ -25,17 +25,28 @@ kind: hashladder-crossj
 
 ---
 
-## 2. Consensus deadline invariant (`CROSS_J_LEG_MARGIN = 86,400 s`)
+## 2. An order has no term, a dispute has windows
 
-Each signed `Pull` commits its absolute `deadline`, signed `amount`, `claimedRatio` and `(fullHash, partialRoot)` inside the bilateral Account `ProofBody`. From the time the user signed, `createdAt` (milliseconds), user and hub admission derive exact Unix-second deadlines (`core/extensions/cross-j/deadlines.ts`):
+Each signed `Pull` commits `amount`, `isSource` and `(fullHash, partialRoot)` inside the bilateral Account `ProofBody`. An order rests until it is removed, a partly filled one like any other. There is one way to remove it: the user asks the Hub, the Hub commands the orderbook and closes both Pulls; if the Hub is silent, the user starts a dispute. A term would only repeat this ([rejected ideas](rejected-ideas.md)).
 
-$$D_{\text{source}} = \lfloor \text{createdAt} / 1000 \rfloor + 259{,}200, \qquad D_{\text{target}} = D_{\text{source}} + 86{,}400$$
+Every window is counted from `disputeStartTimestamp` $S$ of the dispute on the same chain (`ClauseEvaluator._pullWindowEnd`, `core/extensions/cross-j/deadlines.ts`):
 
-The order itself has no expiry. There is one way to remove it: the user asks the Hub, the Hub commands the orderbook and closes both Pulls; if the Hub is silent, the user starts a dispute. If a filled order is still open at $D_{\text{source}} - 86{,}400$, the Source Hub prepares a dispute (`cross_j_source_claim` in `core/entity/scheduler/derived-deadlines.ts`), whose start batch registers the reveal on the Source chain. The start of that dispute fans out to the Target Account. From that moment nothing opens or fills the order, because the Hub may already be revealing its ratio.
+$$E_{\text{source}} = S_{\text{source}} + 86{,}400, \qquad E_{\text{target}} = S_{\text{target}} + 259{,}200$$
 
-`CROSS_J_LEG_MARGIN = 86400` (one day, the same as every dispute response window) is an immutable consensus constant pinned identically across TypeScript, Rust, and WAL replay; deriving it from mutable operator RPC polling config is forbidden because config changes would split replay on in-flight routes. The separation covers Source-chain economic finality, witness observation, Target transaction inclusion, inter-chain clock skew, and operator rebroadcast margin across Ethereum and native TRON (see the component budget in [clauses-and-books.md](core/clauses-and-books.md#32-orderbook-same-j-and-cross-j-hashladder-exchange)).
+A Source Pull counts a ratio only if the slot rose by $E_{\text{source}}$. A Target Pull counts the slot as it is, and cannot settle before $E_{\text{target}}$. Three days are three steps of one day each. The worst case for the user is a Hub that starts on Target:
 
-Bilateral cooperative `cross_pull_close` on the Source Account rejects frame timestamps where $\lfloor t_{\text{frame}} / 1000 \rfloor > D_{\text{source}}$ if it pays a fill; at $D_{\text{source}}$ itself it remains admissible. A zero-fill close moves no money and has no deadline, so an unfilled order can always release its locks. Cooperative Target closes remain ungated because they credit the Target beneficiary.
+| Step | Who | At the latest |
+|---|---|---|
+| Target dispute starts | anyone | $S_{\text{target}}$ |
+| Source dispute starts | the user's Runtime, by itself | $S_{\text{target}} + 1$ day |
+| The Hub reveals its ratio on Source | the Hub | $S_{\text{target}} + 2$ days |
+| The ratio is copied to Target | the user's Runtime, by itself | $S_{\text{target}} + 3$ days |
+
+One day is the longest that an honest transaction may take to land. It covers chain finality, clock skew, full blocks and a stopped node on Ethereum and native TRON. The windows are constants of the contract and both engines: a window read from operator configuration would split replay.
+
+**The user must be online for this.** No watchtower takes part in a cross-chain swap, neither to start a dispute nor to carry a reveal. A tower that may start a dispute can agree with the Hub, start it with an old state and give the user's money away. A tower that only carries reveals is no danger, but it cannot help a user who did not start the Source dispute, so it would be code without a purpose.
+
+One time check exists before an order opens. An opening is refused one day after the `createdAt` that the user signed (`crossJOpeningEnd`), because an old signed request would let the Hub open the order at a price from long ago, and because the secrets of a closed order are public. It says nothing about how long an open order rests.
 
 ---
 
@@ -45,60 +56,54 @@ Bilateral cooperative `cross_pull_close` on the Source Account rejects frame tim
 sequenceDiagram
   participant H as Source Hub
   participant SJ as Source Depository
-  participant C as Carrier (user, watchtower or anyone)
+  participant U as User's Runtime
   participant TJ as Target Depository
 
-  H->>SJ: processBatch(hashLadderRegistrations) <= D_source
-  SJ-->>C: HashLadderRevealRegistered(ladderHash, D_source, ρ, witness)
-  C->>TJ: registerHashLadderReveal(ladder, D_target, witness) <= D_target
-  Note over TJ: slot(ladderHash, D_target) = max(slot, ρ)
+  H->>SJ: processBatch(hashLadderRegistrations) by E_source
+  SJ-->>U: HashLadderRevealRegistered(ladderHash, raisedAt, ρ, witness)
+  U->>TJ: registerHashLadderReveal(ladder, witness) by E_target
+  Note over TJ: slot(ladderHash) = max(slot, ρ)
 ```
 
-`HashLadderRegistry.sol` keeps one storage word in each slot, where `ladderHash = keccak256(abi.encodePacked(fullHash, partialRoot))`. The word holds the ratio, which pays, and the block that raised it, which only helps carriers:
+`HashLadderRegistry.sol` keeps one storage word in each slot, where `ladderHash = keccak256(abi.encodePacked(fullHash, partialRoot))`. The word holds the ratio, the second of its last raise, and the block of that raise, which only helps the carrier find the event:
 
-$$\text{hashLadderReveals}[\text{ladderHash}][D] = \max\{\rho : \text{a valid witness for } \rho \text{ was mined at } t \le D\}$$
+$$\text{slot}[\text{ladderHash}] = \max\{\rho : \text{a valid witness for } \rho \text{ was mined}\}$$
 
-A witness opens the hub's own commitment, so it is the only authority a writer needs. There is no signature, Entity or nonce. Three rules make this safe:
+A witness opens the hub's own commitment, so it is the only authority a writer needs. There is no signature, Entity or nonce. This is safe because **a slot only rises**: a lower or equal ratio changes nothing and emits nothing, so nobody can lower a payout, and nobody can raise it above what the hub disclosed, because a higher digit needs a preimage that only the hub has.
 
-1. **A slot only rises.** A lower or equal ratio changes nothing and emits nothing, so nobody can lower a payout. Nobody can raise it above what the hub disclosed, because a higher digit needs a preimage that only the hub has.
-2. **A slot closes at its deadline.** Late evidence is never written: `Depository.registerHashLadderReveal` reverts `E12`, and `processBatch` skips a late registration so that it cannot block the other operations of that batch. The ratio is final once a Pull may settle (§4).
-3. **The deadline is part of the key.** The two legs share a ladder and differ in their deadline, so evidence for one leg never settles the other.
+A slot has no deadline. `hashLadderReveals(ladderHash, latest)` answers zero if the slot rose after `latest`, and the Source Pull asks with its own window. A Hub that raises the slot late therefore loses its whole Source claim, not only the last step. It has a full day and one ratio to disclose, so this costs an honest Hub nothing.
 
 `fillRatio == 0` reverts `E1`. An invalid witness reverts `E9`.
 
-The Source Hub publishes with its dispute start inside `processBatch`. Everyone else uses `registerHashLadderReveal`, which takes no Entity nonce and no place in an Entity batch. Three carriers bring the reveal to Target:
+The Source Hub publishes inside `processBatch`. Everyone else uses `registerHashLadderReveal`, which takes no Entity nonce and no place in an Entity batch.
 
-- **The user's Runtime** sends the Source reveal at once when it sees it, and once more after $D_{\text{source}}$ if the slot rose since (`core/runtime/registration/reveal-carrier.ts`). The user's own signer pays for the Target transaction, which goes after everything that signer has already signed or sent.
-- **A watchtower** sends the highest one after $D_{\text{source}}$ for an offline user, with no key or signature of theirs ([recovery-watchtower-protocol.md §5](recovery-watchtower-protocol.md#5-reveal-ports-for-cross-network-swaps)).
-- **Anyone else** who has the witness.
-
-Runtime and watchtower decide in the same way, and only from the two slots (`core/extensions/cross-j/reveal-port`). They compare `hashLadderReveals` of both legs, ask Source for `hashLadderRevealBlock`, take the witness from the event in that one block and send it. This needs a chain whose `block.number` is the block that carries its logs, and a node that still has them. Every v1 chain is one; Arbitrum is not. They keep no queue: after a restart, a lost transaction or a chain reorganization the slots still say what is left to do. For the same reason a hub cannot hide a reveal by publishing it before the swap opens.
-
-Before $D_{\text{source}}$ a raise is carried only when it doubles the Target ratio or adds a sixteenth of the order (`isRevealWorthCarrying`). A hub that raises its slot step by step therefore costs the user fewer than 30 transactions, and a low reveal that the hub carries to Target first does not hold back the real one.
+The user's Runtime copies the final ratio to Target (`core/runtime/registration/reveal-carrier.ts`, Rust `reveal_carry.rs`). It acts once more than two days have passed since the Target dispute started. The Source ratio is final by then, so one transaction is enough and small raises by the Hub cost the user nothing. It compares the two slots, asks Source for `hashLadderRevealBlock`, takes the witness from the event in that one block and sends it, again every 30 seconds until Target holds as much as Source. The user's own signer pays. This needs a chain whose `block.number` is the block that carries its logs, and a node that still has them. Every v1 chain is one; Arbitrum is not. No queue exists: after a restart, a lost transaction or a chain reorganization the slots still say what is left to do. For the same reason a hub cannot hide a reveal by publishing it before the swap opens.
 
 A registration by a stranger is ordinary input for Runtime. Both engines merge it into the route by maximum, and it can never halt them. Two rules keep the history of a chain the same for every validator of an Entity and small enough for one frame:
 
-- **Every Entity reads every reveal** whose deadline a Pull could have, whether or not it knows the ladder. What belongs to the common history follows from the event alone, because validators learn of a route at different moments.
+- **Every Entity reads every reveal**, whether or not it knows the ladder. What belongs to the common history follows from the event alone, because validators learn of a route at different moments.
 - **One block brings one reveal per slot**, the last and highest one. A slot can rise 65,535 times in one block, and half of these events would not fit into an Entity frame.
 
 ---
 
 ## 4. Dispute clocks and finalization (`ClauseEvaluator.applyPull`)
 
-Let $T = S + W_L + W_R$ be the active dispute timeout and $D = \max_k D_k$ be the largest `pull.deadline` or `payment.revealedUntilTimestamp` in the finalized `ProofBody`:
+Let $T = S + W_L + W_R$ be the active dispute timeout and $D$ the largest window end of a `Pull` (§2) or `payment.revealedUntilTimestamp` in the finalized `ProofBody`:
 
-1. **Reveal admissibility vs. finalization barrier:** For every `Pull`, `ClauseEvaluator.applyPull` requires `block.timestamp > max(T, pull.deadline)`, i.e., `block.timestamp >= max(T, D) + 1`. At timestamp $D$ itself, the registry still accepts evidence while finalization reverts with `RevealWindowActive(max(T, D))`, eliminating same-block miner-ordering races between a reveal at $D$ and finalization at $D$.
+1. **Reveal admissibility vs. finalization barrier:** For every `Pull`, `ClauseEvaluator.applyPull` requires `block.timestamp > max(T, E)`, where $E$ is the window end of that Pull. At timestamp $E$ itself a reveal still counts while finalization reverts with `RevealWindowActive(max(T, E))`, eliminating same-block miner-ordering races between a reveal at $E$ and finalization at $E$.
 2. **Starter post-Pull response guard (`Court._starterMinFinalizeTime`):** When the dispute starter finalizes its own initial `ProofBody` with a `Pull` or `Payment`, `Court.sol` requires `block.timestamp >= max(T, D) + 1 + W_nonStarter`, granting the non-starter an exclusive post-deadline response window so the starter cannot zero-fill peer swaps immediately at `max(T, D) + 1`. A counter-proof with a `Pull` or `Payment` must be locked via `processCounterDisputes` strictly before $T$.
-3. **Incremental payout:** With `fillRatio = hashLadderReveals[ladderHash][pull.deadline]`, if `fillRatio > pull.claimedRatio`, `applyPull` credits the signed beneficiary by:
+3. **Payout:** `applyPull` credits the signed beneficiary by
 
-$$\Delta_{\text{pull}} = \max\!\left(0,\; \left\lfloor \frac{|V| \cdot \text{fillRatio}}{65535} \right\rfloor - \left\lfloor \frac{|V| \cdot \text{claimedRatio}}{65535} \right\rfloor\right)$$
+$$\Delta_{\text{pull}} = \left\lfloor \frac{|V| \cdot \rho}{65535} \right\rfloor$$
+
+where $\rho$ is the slot, or zero for a Source Pull whose slot rose after $E_{\text{source}}$.
 
 ---
 
-## 5. Canonical boundary vector
+## 5. Example
 
-For a cross-Jurisdiction route with `expiresAt = 1_000_000 ms`:
+The Hub starts the Target dispute at $S_{\text{target}} = 1{,}000{,}000$. The user's Runtime starts the Source dispute, which lands at $S_{\text{source}} = 1{,}086{,}400$, a full day later.
 
-- Admission derives $D_{\text{source}} = 1{,}000 + 172{,}800 = 173{,}800\text{ s}$ and $D_{\text{target}} = 173{,}800 + 86{,}400 = 260{,}200\text{ s}$ (any mismatch halts with `CROSS_J_DEADLINE_ORDER`).
-- The Source reveal lands in `processBatch` at $t = 173{,}800\text{ s} \le D_{\text{source}}$ and reaches finality (`~57 s` TRON, `~780 s` Ethereum, both well within the `86,400 s` margin). A carrier lands it on Target at $t = 174{,}650\text{ s} \le D_{\text{target}}$, even while an `Entity` batch of the user is pending. Both legs settle the same ratio $\rho$.
-- If no carrier lands it by $D_{\text{target}}$, Source settles $\rho$ and Target settles `claimedRatio` (`0` when nothing was claimed before).
+- The Hub raises the Source slot at $1{,}172{,}800 = E_{\text{source}}$. It counts. One second later it would pay nothing.
+- The carrier acts from $1{,}172{,}801$, and its transaction lands by $1{,}259{,}200 = E_{\text{target}}$. Target cannot settle before $1{,}259{,}201$, so both legs pay the same ratio.
+- If the user stays offline, nobody starts the Source dispute or copies the ratio. Target settles whatever its slot holds, `0` when nothing was copied, and the Hub can still claim on Source. That is why a cross-chain swap needs its user online.

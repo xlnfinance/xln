@@ -13,75 +13,61 @@ use ethabi::ethereum_types::U256;
 use num_bigint::{BigInt, BigUint, Sign};
 use sha3::{Digest as _, Keccak256};
 use xln_rscore_protocol::hex_util::encode_hex_lower as hex;
-use xln_rscore_protocol::{CanonicalValue, UnixMs, UnixS, trim_ecmascript};
+use xln_rscore_protocol::{CanonicalValue, trim_ecmascript};
 
 /// The worst case for putting evidence on a chain. Every window in which somebody has to do it is
 /// this long. TS `RESPONSE_SECONDS`.
 pub const RESPONSE_SECONDS: u32 = 24 * 60 * 60;
-/// TS `CROSS_J_LEG_MARGIN`.
-pub const CROSS_J_LEG_MARGIN: u64 = RESPONSE_SECONDS as u64;
 /// The largest book row is ten to this power of lots. TS `MAX_ORDERBOOK_QTY_LOTS`.
 pub const MAX_BOOK_QTY_LOTS_POWER: u32 = 24;
 
-/// TS `crossJSourceClaimAt`. The last day of the source window is for the on-chain claim. With less,
-/// the Hub can lose the whole amount (`late_claim_loses` in proofs/lean/CrossJ.lean).
-/// Keep the threshold beyond the last legal Runtime tick if necessary. Clamping
-/// it to the largest safe timestamp would make that final tick fire too early.
-pub const fn source_claim_at_ms(source_deadline: u64) -> u64 {
-    source_deadline
-        .saturating_sub(CROSS_J_LEG_MARGIN)
-        .saturating_mul(1_000)
-}
+/// How long an order may take to open, and how often a route that something still names is looked at again.
+const DAY_MS: u64 = 24 * 60 * 60 * 1_000;
+/// TS `CROSS_J_ROUTE_RECHECK_MS`.
+pub const ROUTE_RECHECK_MS: u64 = DAY_MS;
 
-/// The deadlines of the Source and the Target Pull. TS `crossJDeadlines`.
+/// When a Pull of that leg takes no more evidence, in seconds. TS `crossJPullWindowEnd`.
 ///
-/// They are not order terms: an order has none. The one way to remove an order: the user asks the Hub, the Hub commands
-/// the orderbook and closes both Pulls, and if the Hub does not answer, the user starts a dispute. Why an expiry
-/// protects nobody is written in core/extensions/cross-j/deadlines.ts. The chain needs a deadline for every Pull.
-///
-/// The last day on the source chain is for the Hub's reveal, and one more day on the target chain is for the user to
-/// carry it there. A shorter last day costs the user the whole amount (`short_gap_loses` in proofs/lean/CrossJ.lean).
-pub fn absolute_deadlines(route: &CanonicalValue) -> Result<(UnixS, UnixS), String> {
-    let invalid = |_| "CROSS_J_CREATED_AT_INVALID".to_string();
-    let created_at = unsigned(route, "createdAt")
-        .filter(|created_at| *created_at > 0)
-        .filter(|created_at| {
-            created_at
-                .checked_add(4 * CROSS_J_LEG_MARGIN * 1_000)
-                .is_some_and(|end| end <= xln_rscore_protocol::JS_MAX_SAFE_INTEGER)
-        })
-        .ok_or_else(|| "CROSS_J_CREATED_AT_INVALID".to_string())?;
-    let source = UnixMs::new(created_at)
-        .map_err(invalid)?
-        .floor_seconds()
-        .checked_add_seconds(3 * CROSS_J_LEG_MARGIN)
-        .map_err(invalid)?;
-    let target = source
-        .checked_add_seconds(CROSS_J_LEG_MARGIN)
-        .map_err(invalid)?;
-    Ok((source, target))
+/// An order has no term, and its Pulls name no time. The one way to remove it: the user asks the Hub, the Hub commands
+/// the orderbook and closes both Pulls, and if the Hub does not answer, the user starts a dispute. Only a dispute runs
+/// a clock. The user must be online for it, and no watchtower takes part. Why, and what the windows are for, is written
+/// in core/extensions/cross-j/deadlines.ts and proved in proofs/lean/CrossJ.lean (`order_never_expires`,
+/// `short_source_window_loses`, `short_target_window_loses`).
+pub const fn pull_window_end(is_source: bool, dispute_start: u64) -> u64 {
+    let days = if is_source { 1 } else { 3 };
+    dispute_start.saturating_add(days * RESPONSE_SECONDS as u64)
 }
 
-/// From the source claim on, the Hub may already be revealing its ratio on chain, so the order can neither open nor
-/// fill any more. This limit belongs to the Pull. It closes nothing. TS `isCrossJSourceClaimDue`.
-pub fn is_source_claim_due(route: &CanonicalValue, now_ms: u64) -> Result<bool, String> {
-    let (source, _) = absolute_deadlines(route)?;
-    Ok(now_ms >= source_claim_at_ms(source.get()))
+/// Whether a Source reveal of that second pays nothing: the contract reads a slot that rose after the window as zero.
+/// TS `isCrossJSourceRevealLate`.
+pub fn is_source_reveal_late(dispute_start: Option<u64>, revealed_at: u64) -> bool {
+    dispute_start.is_some_and(|start| start > 0 && revealed_at > pull_window_end(true, start))
 }
 
-fn validate_deadlines(route: &CanonicalValue) -> Result<(), String> {
-    let (source, target) = absolute_deadlines(route)?;
-    let source_pull = field(route, "sourcePull");
-    let target_pull = field(route, "targetPull");
-    if source_pull.is_none() && target_pull.is_none() {
-        return Ok(());
+/// After this second the Source ratio is final, so the user pays for one copy to Target. TS `crossJCarryAfter`.
+pub const fn carry_after(target_dispute_start: u64) -> u64 {
+    pull_window_end(false, target_dispute_start).saturating_sub(RESPONSE_SECONDS as u64)
+}
+
+/// Until this moment the order can still open. It says nothing about how long an open order rests. TS
+/// `crossJOpeningEnd`.
+pub fn opening_end_ms(route: &CanonicalValue) -> Option<u64> {
+    unsigned(route, "createdAt").map(|created_at| created_at.saturating_add(DAY_MS))
+}
+
+/// TS `isCrossJOpeningLate`.
+pub fn is_opening_late(route: &CanonicalValue, now_ms: u64) -> bool {
+    opening_end_ms(route).is_some_and(|end| now_ms >= end)
+}
+
+/// Why no order created at that time can open at `now_ms`. TS `crossJOpeningTimeError`.
+pub fn opening_time_error(route: &CanonicalValue, now_ms: u64) -> Option<&'static str> {
+    if is_opening_late(route, now_ms) {
+        return Some("too late to open its Pulls");
     }
-    if source_pull.and_then(|pull| unsigned(pull, "deadline")) != Some(source.get())
-        || target_pull.and_then(|pull| unsigned(pull, "deadline")) != Some(target.get())
-    {
-        return Err("CROSS_J_DEADLINE_ORDER".into());
-    }
-    Ok(())
+    unsigned(route, "createdAt")
+        .is_some_and(|created_at| created_at > now_ms.saturating_add(DAY_MS))
+        .then_some("the order was created in the future")
 }
 
 fn object(value: &CanonicalValue) -> Option<&[(String, CanonicalValue)]> {
@@ -466,7 +452,6 @@ pub fn canonical_route(route: &CanonicalValue) -> Result<CanonicalValue, String>
             return Err("AMOUNT_NON_POSITIVE".to_string());
         }
     }
-    validate_deadlines(route)?;
     let expected = route_hash(route)?;
     if let Some(actual) = text(route, "routeHash")
         && normalized(actual) != expected
@@ -520,34 +505,23 @@ mod deadline_tests {
     }
 
     #[test]
-    fn source_claim_threshold_preserves_the_full_runtime_range() {
-        use xln_rscore_protocol::JS_MAX_SAFE_INTEGER;
+    fn a_dispute_opens_the_windows_and_only_the_opening_is_timed_by_the_order() {
+        const DAY: u64 = RESPONSE_SECONDS as u64;
+        assert_eq!(pull_window_end(true, 100), 100 + DAY);
+        assert_eq!(pull_window_end(false, 100), 100 + 3 * DAY);
+        assert_eq!(carry_after(100), 100 + 2 * DAY);
+        assert!(!is_source_reveal_late(None, u64::MAX));
+        assert!(!is_source_reveal_late(Some(100), 100 + DAY));
+        assert!(is_source_reveal_late(Some(100), 101 + DAY));
 
-        assert_eq!(source_claim_at_ms(86_401), 1_000);
-        assert_eq!(source_claim_at_ms(0), 0);
-        let created_at =
-            CanonicalNumber::try_from_u64(JS_MAX_SAFE_INTEGER - 4 * CROSS_J_LEG_MARGIN * 1_000)
-                .unwrap();
+        let created_at = CanonicalNumber::try_from_u64(2 * DAY_MS).unwrap();
         let route = CanonicalValue::Object(vec![(
             "createdAt".into(),
             CanonicalValue::Number(created_at),
         )]);
-        let (source, _) = absolute_deadlines(&route).unwrap();
-        assert_eq!(source_claim_at_ms(source.get()), 9_007_199_081_940_000);
-        assert_eq!(source_claim_at_ms(u64::MAX), u64::MAX);
-    }
-
-    #[test]
-    fn deadlines_floor_once_then_allow_one_margin_per_leg() {
-        for (ms, source, target) in [
-            (1_000, 259_201, 345_601),
-            (1_999, 259_201, 345_601),
-            (2_000, 259_202, 345_602),
-        ] {
-            let created_at = CanonicalValue::Number(CanonicalNumber::try_from_u64(ms).unwrap());
-            let route = CanonicalValue::Object(vec![("createdAt".into(), created_at)]);
-            let (actual_source, actual_target) = absolute_deadlines(&route).unwrap();
-            assert_eq!((actual_source.get(), actual_target.get()), (source, target));
-        }
+        assert!(opening_time_error(&route, DAY_MS - 1).is_some());
+        assert_eq!(opening_time_error(&route, DAY_MS), None);
+        assert_eq!(opening_time_error(&route, 3 * DAY_MS - 1), None);
+        assert!(opening_time_error(&route, 3 * DAY_MS).is_some());
     }
 }

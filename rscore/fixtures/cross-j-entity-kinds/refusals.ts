@@ -11,7 +11,7 @@ import {
   buildPreparedCrossJurisdictionRoute,
   withCanonicalCrossJurisdictionRouteHash,
 } from '../../../core/extensions/cross-j';
-import { crossJDeadlines, crossJSourceClaimAt } from '../../../core/extensions/cross-j/deadlines';
+import { crossJOpeningEnd } from '../../../core/extensions/cross-j/deadlines';
 import type { CrossJurisdictionSwapRoute } from '../../../core/types/cross-jurisdiction';
 import type { EntityTx } from '../../../core/types/entity-tx';
 import {
@@ -113,18 +113,18 @@ const cases = (): Case[] => {
   const filled = { ...remote, status, fillSeq, cumulativeFillRatio, executionSourceAmount, executionTargetAmount } as Route;
   const signer = reissued(preparedRoute(), { targetHubSignerId: SOURCE_USER_SIGNER });
   const far = resting(materialized(reissued(base, { createdAt: NOW + 86_400_000 + 1 })));
-  const claimAt = crossJSourceClaimAt(crossJDeadlines(base).source);
-  const atClaim = (value: EntityState): EntityState => Object.assign(value, { timestamp: claimAt });
+  const tooLate = crossJOpeningEnd(base);
+  const afterOpening = (value: EntityState): EntityState => Object.assign(value, { timestamp: tooLate });
   const pulls = materialized(base);
-  const earlyTarget: Route = { ...pulls, targetPull: { ...pulls.targetPull!, deadline: 1 } };
+  const otherAmount: Route = { ...pulls, targetPull: { ...pulls.targetPull!, signedAmount: pulls.targetPull!.signedAmount * 2n } };
   return [
     { name: 'materialize', initial: sourceHub(base), tx: materialize(pulls) },
     { name: 'materialize-unknown-order', initial: sourceHub(), tx: materialize(pulls) },
-    { name: 'materialize-unknown-order-early-target', initial: sourceHub(), tx: materialize(earlyTarget) },
+    { name: 'materialize-unknown-order-other-amount', initial: sourceHub(), tx: materialize(otherAmount) },
     { name: 'materialize-newer-order', initial: sourceHub(moreGive), tx: materialize(pulls) },
     { name: 'materialize-twice', initial: sourceHub(resting()), tx: materialize(pulls) },
     { name: 'materialize-retired', initial: sourceHub(retired), tx: materialize(pulls) },
-    { name: 'materialize-early-target', initial: sourceHub(base), tx: materialize(earlyTarget) },
+    { name: 'materialize-other-amount', initial: sourceHub(base), tx: materialize(otherAmount) },
     { name: 'materialize-other-pull', initial: sourceHub(base), tx: materialize(otherPull(pulls)) },
     { name: 'materialize-without-pulls', initial: sourceHub(base), tx: materialize({ ...base, status: 'target_prepared' }) },
     { name: 'materialize-not-prepared', initial: sourceHub(base), tx: materialize({ ...pulls, status: 'resting' }) },
@@ -151,7 +151,7 @@ const cases = (): Case[] => {
     { name: 'prepare-retired-other-terms', initial: sourceHub(retired), tx: prepare(moreGive) },
     { name: 'prepare-without-account', initial: state(SOURCE_HUB, SOURCE_HUB_SIGNER, OTHER), tx: prepare(base) },
     { name: 'prepare-user-with-pulls', initial: state(SOURCE_USER, SOURCE_USER_SIGNER, SOURCE_HUB), tx: prepare(preparedRoute()) },
-    { name: 'prepare-user-expired', initial: atClaim(state(SOURCE_USER, SOURCE_USER_SIGNER, SOURCE_HUB)), tx: prepare(base) },
+    { name: 'prepare-user-expired', initial: afterOpening(state(SOURCE_USER, SOURCE_USER_SIGNER, SOURCE_HUB)), tx: prepare(base) },
     { name: 'register-wrong-hash', initial: targetHub(), tx: register({ ...resting(), routeHash: OTHER }) },
     { name: 'register-no-pulls', initial: targetHub(), tx: register({ ...base, status: 'resting' }) },
     { name: 'register-elsewhere', initial: state(OTHER, SOURCE_USER_SIGNER, SOURCE_USER), tx: register(resting()) },
@@ -164,7 +164,7 @@ const cases = (): Case[] => {
     // The gate knows the user by the source id only, so another id on the target chain is booked.
     { name: 'admit-frozen-target-account', initial: frozen(targetHub(remote), TARGET_USER), tx: admit() },
     { name: 'admit-unknown-order', initial: targetHub(), tx: admit() },
-    { name: 'admit-expired', initial: atClaim(sourceHub(resting())), tx: admit() },
+    { name: 'admit-expired', initial: afterOpening(sourceHub(resting())), tx: admit() },
     { name: 'admit-after-fill', initial: targetHub(filled), tx: admit() },
     { name: 'admit-after-clear-request', initial: targetHub({ ...remote, status: 'clear_requested', updatedAt: NOW + 5 }), tx: admit() },
     { name: 'admit-after-cancel', initial: targetHub({ ...remote, status: 'cancelled', updatedAt: NOW + 5 }), tx: admit() },

@@ -1,5 +1,4 @@
 import type { EncryptedRuntimeRecoveryBundleV1, RuntimeReplica } from '@xln/core/node/api/public/runtime-module';
-import { offerRevealPorts } from '@xln/core/node/watchtower/client';
 import {
   buildDelayedLastResortAppointments,
   type LastResortEntityContext,
@@ -9,16 +8,11 @@ import {
   readOnchainWatchtowerMinSequence,
   readOnchainWatchtowerPairMinSequence,
 } from '@xln/core/node/watchtower/min-sequence';
-import { revealPortOrdersOf } from '@xln/core/node/watchtower/reveal-port';
-import { withRuntimeCommittedRead } from '@xln/core/runtime/frame/lifecycle/writer-lock';
-import { derived, writable } from 'svelte/store';
 import { isMapLike } from '#lib/utils/runtime/liveRuntimeEnv.ts';
 import { resolveRpcUrl } from './vault-helpers';
 import {
-  currentPageUrl,
   findEntityReplicaByEntityAndSigner,
   findJReplicaByName,
-  getConfiguredRecoveryTowers,
   getEntityReplicaJurisdictionName,
   getJReplicaContractAddress,
   getSignerDerivationIndex,
@@ -202,16 +196,4 @@ export async function buildDelayedLastResortAppointmentsForTower(
     uploads: built.uploads,
     failures: [...preflightFailures, ...built.failures],
   };
-}
-
-const coveredByRuntime = writable<ReadonlyMap<string, ReadonlySet<string>>>(new Map());
-
-/** The live cross-network swaps that a tower covers while this device is offline. */
-export const coveredSwapIds = derived(coveredByRuntime, all => new Set([...all.values()].flatMap(ids => [...ids])));
-
-export async function syncRevealPorts(runtime: Runtime, env: RuntimeReplica): Promise<void> {
-  const orders = await withRuntimeCommittedRead(env, () => revealPortOrdersOf(env.state.eReplicas.values()));
-  const towerUrls = getConfiguredRecoveryTowers(runtime).map(tower => tower.url);
-  const swapIds = await offerRevealPorts(orders, towerUrls, currentPageUrl());
-  coveredByRuntime.update(all => new Map(all).set(runtime.id, swapIds));
 }
