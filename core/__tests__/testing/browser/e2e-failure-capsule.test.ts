@@ -184,7 +184,7 @@ describe('isolated E2E first-failure diagnostics', () => {
     let finish = () => {};
     const stalled = new Promise<void>(resolve => { finish = resolve; });
     const server = Bun.serve({
-      port: 0,
+      hostname: '127.0.0.1', port: 0,
       async fetch(request) {
         const path = new URL(request.url).pathname;
         arrivals.add(path);

@@ -1985,7 +1985,7 @@ describe('production startup wiring', () => {
   test('orchestrator rpc proxy fails fast when upstream hangs', async () => {
     const previousTimeout = process.env['XLN_RPC_PROXY_TIMEOUT_MS'];
     const server = Bun.serve({
-      port: 0,
+      hostname: '127.0.0.1', port: 0,
       fetch: () => new Promise<Response>(() => {}),
     });
     process.env['XLN_RPC_PROXY_TIMEOUT_MS'] = '25';

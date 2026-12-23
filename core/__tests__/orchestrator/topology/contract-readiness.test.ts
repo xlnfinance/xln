@@ -59,7 +59,7 @@ test('portable contract artifacts carry bounded immutable metadata without build
 test('contract readiness checks every required address in one bounded RPC batch', async () => {
   const seenMethods: string[] = [];
   const server = Bun.serve({
-    port: 0,
+    hostname: '127.0.0.1', port: 0,
     fetch: async (request) => {
       const batch = await request.json() as Array<{ id: number; method: string; params: string[] }>;
       seenMethods.push(...batch.map((entry) => entry.method));

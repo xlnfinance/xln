@@ -214,7 +214,7 @@ test('health capability file is read without creating, changing or accepting mal
 const candidateSha = 'a'.repeat(40);
 const smokeAgainst = async (source: Record<string, unknown>, expectedSha: string): Promise<string> => {
   const server = Bun.serve({
-    port: 0,
+    hostname: '127.0.0.1', port: 0,
     fetch: request => {
       const { pathname } = new URL(request.url);
       if (pathname === '/api/debug/incidents') return Response.json({ ok: true, incidents: [] });

@@ -9,7 +9,7 @@ import type { JAdapterConfig } from '../../../jurisdiction/adapter/types';
 import { ethers } from 'ethers';
 
 const serve = (answer: (request: Request) => Response | Promise<Response>) => {
-  const server = Bun.serve({ port: 0, fetch: answer });
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: answer });
   const url = `http://127.0.0.1:${server.port}`;
   const provider = new ethers.JsonRpcProvider(url, 1, { staticNetwork: true, batchMaxCount: 1 });
   const chainIo = (mode: 'rpc' | 'tron') => createRpcChainIo(
@@ -158,7 +158,7 @@ test('a header audit wider than one proxy batch is split, never answered with 41
   const hashAt = (height: number) => ethers.zeroPadValue(ethers.toBeHex(height + 1), 32);
   const batchSizes: number[] = [];
   const server = Bun.serve({
-    port: 0,
+    hostname: '127.0.0.1', port: 0,
     fetch: async request => {
       const batch = await request.json() as Array<{ id: number; params: [string, boolean] }>;
       batchSizes.push(batch.length);
