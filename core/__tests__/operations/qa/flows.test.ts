@@ -35,7 +35,7 @@ test('a flow, a group and everything become orders, and a gap cannot be run', ()
   expect(flowOrders('pay', 'svelte')).toEqual([{ flow: 'pay', wallet: 'svelte' }]);
   expect(flowOrders('payments').length).toBeGreaterThan(flowOrders('pay').length);
   expect(new Set(flowOrders('all').map(order => order.flow)).size).toBe(FLOWS.filter(flow => flow.react.length + flow.svelte.length > 0).length);
-  expect(() => flowOrders('board-replace')).toThrow('FLOW_NOT_COVERED');
+  expect(() => flowOrders('board-replace', 'svelte')).toThrow('FLOW_NOT_COVERED');
   expect(() => flowOrders('nothing')).toThrow('FLOW_NOT_COVERED');
 });
 
@@ -139,8 +139,8 @@ test('the local server answers only its own page and refuses a gap before anythi
   for (const headers of [{}, { 'Sec-Fetch-Site': 'cross-site' }, { ...own, Host: 'qa.example' }]) {
     expect(await request(port, 'POST', '/__qa/run', headers, order)).toStartWith('HTTP/1.1 403');
   }
-  const gap = safeStringify({ orders: [{ flow: 'board-replace', wallet: 'react' }], watch: false });
-  expect(await request(port, 'POST', '/__qa/run', own, gap)).toContain('FLOW_NOT_COVERED:board-replace:react');
+  const gap = safeStringify({ orders: [{ flow: 'board-replace', wallet: 'svelte' }], watch: false });
+  expect(await request(port, 'POST', '/__qa/run', own, gap)).toContain('FLOW_NOT_COVERED:board-replace:svelte');
   expect(await request(port, 'POST', '/__qa/run', own, '{"orders":[{"flow":"../x","wallet":"react"}],"watch":false}')).toContain('FLOW_ORDER_INVALID');
   expect(readFileSync(join(root, 'index.json'), 'utf8')).toBe('{"runs":[]}');
 });

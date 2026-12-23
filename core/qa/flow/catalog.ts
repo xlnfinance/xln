@@ -376,7 +376,7 @@ export const FLOW_GROUPS: readonly FlowGroup[] = [
       'The contract then waits at least one day, and a control majority can still cancel the proposal.',
       'After the delay you activate the new board on the chain, and from then on only it signs for the company.',
       'For seven more days the signatures of the old board still prove older Account states in a dispute.',
-    ]),
+    ], { react: ['ui/tests/e2e-board-replacement.spec.ts'] }),
   ] },
   { id: 'custody', name: 'Custody exchange', flows: [
     flow('custody-login', 'Sign in to the exchange with the wallet', [
