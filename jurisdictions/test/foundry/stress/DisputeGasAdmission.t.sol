@@ -10,9 +10,6 @@ import {ClauseEvaluator} from "../../../solidity/ClauseEvaluator.sol";
 /// Real signed starts/finalizations with a hard transaction allowance, not gas estimates.
 abstract contract DisputeGasFixture is XlnFixture {
   uint256 internal constant BUDGET = 5_000_000;
-  /// Mirrors the private ClauseEvaluator.TARGET_OPEN_SECONDS: a Pull names no time, so a Target
-  /// Pull's reveal window opens with the dispute and ends three days later.
-  uint256 internal constant TARGET_OPEN_SECONDS = 3 days;
   uint256 internal budget = BUDGET;
 
   uint16 internal pullRatio = 65535;
@@ -159,9 +156,7 @@ abstract contract DisputeGasFixture is XlnFixture {
     // A Pull names no time: its window opens with the dispute, so a Target Pull holds finalization
     // until TARGET_OPEN_SECONDS after the start even past the dispute timeout. An unrevealed
     // payment keeps the dispute open for 100 seconds more.
-    uint256 hold = DISPUTE_WINDOW_SECONDS;
-    if (pulls > 0 && TARGET_OPEN_SECONDS > hold) hold = TARGET_OPEN_SECONDS;
-    vm.warp(block.timestamp + hold + (hostileStarter.length > 0 ? 101 : 1));
+    vm.warp(block.timestamp + _disputeHoldSeconds(pulls) + (hostileStarter.length > 0 ? 101 : 1));
     Batch memory finish = XlnHanko.emptyBatch();
     finish.disputeFinalizations = new FinalDisputeProof[](1);
     finish.disputeFinalizations[0] = FinalDisputeProof(entity[0], 1, 1, proposerIsLeft, hash, pb, starter, args, "", entity[0] < entity[1], false);

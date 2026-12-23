@@ -3,6 +3,7 @@ import type { RuntimeAdapterViewFrame, XLNModule } from '../../core/node/api/pub
 import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
 import { expectDollarScale } from './balance-scale';
 import { enterStack } from './stack';
+import { readAccount, setCreditLimit } from './lending/financial-evidence';
 
 test('faucet can fund twice on the same page without duplicate payments', { tag: '@functional' }, async ({ page }) => {
   test.setTimeout(50_000);
@@ -74,6 +75,25 @@ test('faucet can fund twice on the same page without duplicate payments', { tag:
   await expectDollarScale(page);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: '/tmp/xln-wallet-bars-mobile.png', fullPage: true });
+
+  // Reproduce an existing wallet with no inbound room. The disclosed grant and
+  // payment must commit separately, in order, from a single user action.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.getByTestId('account-row').first().click();
+  await expect(page).toHaveURL(/\/accounts\//);
+  const hubId = new URL(page.url()).pathname.split('/accounts/')[1];
+  if (!hubId) throw new Error('Missing faucet hub');
+  const ids = { ownerId: wallet.entityId, hubId, tokenId: 1 };
+  await setCreditLimit(page, ids, '200', '200000000');
+  await page.getByTestId('nav-home').locator('visible=true').first().click();
+  const grant = page.getByTestId('test-money-raise-limit');
+  await expect(grant).toContainText('limit to 300 USDC & receive 100');
+  expect(requests).toHaveLength(2);
+  await grant.click();
+  await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received');
+  await expect.poll(() => readAccount(page, ids)).toMatchObject({ credit: '300000000', balance: '300000000' });
+  expect(requests).toHaveLength(3);
+  expect(errors).toEqual([]);
 });
 
 test(

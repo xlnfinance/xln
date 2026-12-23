@@ -2487,11 +2487,6 @@ textarea.input.boxed {
   font-size: 12px;
   color: var(--ink-2);
 }
-.test-money-intro {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
 @media (max-width: 760px) {
   .wallet-home .wallet-account {
     padding: 12px;

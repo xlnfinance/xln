@@ -51,9 +51,6 @@
 .wallet-more nav { position: absolute; z-index: 10; right: 0; top: calc(100% + 8px); display: grid; min-width: 210px; padding: 6px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--surface); box-shadow: 0 12px 30px #0003; }
 .wallet-more nav .btn { justify-content: flex-start; min-height: 44px; padding: 8px 12px; }
 .test-money { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin: 12px 0 28px; padding: 12px 0; border-block: 1px solid var(--line); }
-.test-money-intro { display: flex; flex-direction: column; gap: 2px; }
-.test-money-label { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .07em; color: var(--ink-2); }
-.test-money-intro .note { font-size: 11px; }
 .test-money > .btn:not(.primary) { min-height: 40px; padding: 8px 12px; background: var(--surface-2); color: var(--ink); font-size: 12px; }
 .test-money > .btn.primary { min-height: 40px; padding: 8px 14px; font-size: 12px; font-weight: 600; }
 .test-money > .disclosure { border: 0; padding: 0; font-size: 11px; }

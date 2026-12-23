@@ -122,7 +122,6 @@ export function UnifiedCapacityBar({
             <span className="unified-capacity-metric" data-testid="home-send-capacity">
               Send ↗ <strong className="num" data-testid="home-available">{sendLabel}</strong>
             </span>
-            {proMode && <span className="rcpan-tag" data-testid="rcpan-xray-tag">RCPAN · Δ</span>}
             <span className="unified-capacity-metric right">
               ↙ Receive <strong className="num" data-testid="home-receive-capacity">{receiveLabel}</strong>
             </span>
@@ -173,7 +172,7 @@ export function UnifiedCapacityBar({
         <p className="note">Unused credit lets you borrow. Incoming payments share one credit limit per account.</p>
       </details>
       <div className="rcpan-security-strip" aria-label="Security posture">
-        {((token?.secured ?? wallet.usd.secured) > 0 || proMode) && (
+        {(token?.secured ?? wallet.usd.secured) > 0 && (
           <span className="sec-chip secured">
             <i className="sw c-coll" />
             {proMode ? 'Secured' : 'Backed in Jurisdiction'} <b className="num">{securedLabel}</b>
@@ -204,19 +203,14 @@ export function UnifiedCapacityBar({
           </span>
         ) : null}
         {proMode ? (
-          <>
-            <span className="sec-chip xray" data-testid="rcpan-xray-frame">
-              Frame <b className="num">#{wallet.frameHeight}</b> · {wallet.accounts.length} signed
-            </span>
-            <button
-              type="button"
-              className="sec-chip xray-btn"
-              onClick={copyProofSummary}
-              data-testid="rcpan-copy-proof"
-            >
-              Copy proof
-            </button>
-          </>
+          <button
+            type="button"
+            className="sec-chip xray-btn"
+            onClick={copyProofSummary}
+            data-testid="rcpan-copy-proof"
+          >
+            Copy proof
+          </button>
         ) : null}
       </div>
     </div>

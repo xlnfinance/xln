@@ -5,7 +5,7 @@ import type { AccountCapacityViewInput } from '@xln/core/account/capacity-plan';
 import { peekXLN } from '../runtime/xln-loader';
 import { readAccountState } from '../runtime/financial/swap';
 import { sendEntityTxs } from '../runtime/tx';
-import { formatMoney } from '../runtime/format';
+import { formatAmount, formatMoney } from '../runtime/format';
 import { catalogForDepository, getTokenMeta } from '../runtime/token-meta';
 
 type Props = {
@@ -19,6 +19,8 @@ type Props = {
   depositoryAddress?: string | undefined;
   requiredAmount: bigint;
   disabled?: boolean;
+  /** Show the exact limit without a buffer. The caller waits for committed capacity. */
+  onCreditReady?: () => Promise<void>;
 };
 
 /** A new receive intent resets to the default working credit choice, regardless of the previous risk choice. */
@@ -38,7 +40,7 @@ function ReceiveCapacityIntent(props: Props) {
   const commandReady = useApp(s => s.commandReady);
   const externalWallet = useApp(s => s.externalWallet);
   const rawCatalog = useApp(s => s.tokenCatalog);
-  const [buffer, setBuffer] = useState(true);
+  const [buffer, setBuffer] = useState(!props.onCreditReady);
   const [busy, setBusy] = useState(false);
   const [pendingLimit, setPendingLimit] = useState<bigint | null>(null);
   const [error, setError] = useState('');
@@ -107,20 +109,47 @@ function ReceiveCapacityIntent(props: Props) {
       if (!latestMeta.verified || latestMeta.decimals !== meta.decimals || latestMeta.symbol !== meta.symbol) {
         throw new Error('Token metadata changed while preparing credit limit. Review the updated limit before confirming.');
       }
+      if (props.onCreditReady && !account?.domain) throw new Error('Reconnect this account to continue.');
       const fresh = xln.planReceiveCapacity({ ...input, account });
-      if (fresh.status === 'ready') return;
+      if (fresh.status === 'ready') return props.onCreditReady?.();
       if (fresh.status !== 'credit' || fresh.requiredPeerCreditLimit !== plan.requiredPeerCreditLimit)
         throw new Error('Account capacity changed. Review the updated limit before confirming.');
       await sendEntityTxs(props.ownerEntityId, props.signerId, [...fresh.setupTxs], {
         expectedAdapter: capturedAdapter,
       });
-      setPendingLimit(fresh.requiredPeerCreditLimit);
+      if (props.onCreditReady) {
+        if (getAdapter() !== capturedAdapter || useApp.getState().activeEntityId?.toLowerCase() !== props.ownerEntityId.toLowerCase())
+          throw new Error('Wallet changed. Check the limit before trying again.');
+        await props.onCreditReady();
+      } else {
+        setPendingLimit(fresh.requiredPeerCreditLimit);
+      }
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
     } finally {
       setBusy(false);
     }
   };
+  if (props.onCreditReady) {
+    if (!tokenMetadataVerified || !chainId || !depositoryAddress) return <span role="status">Checking asset…</span>;
+    if (plan.status !== 'credit') return <span role="alert">No credit available on {props.accountLabel}.</span>;
+    const limit = formatAmount(plan.requiredPeerCreditLimit, meta.decimals, meta.decimals);
+    const amount = formatAmount(props.requiredAmount, meta.decimals, meta.decimals);
+    return (
+      <>
+        <button
+          type="button"
+          className="btn primary sm"
+          data-testid="test-money-raise-limit"
+          disabled={busy || props.disabled || !props.signerId || !commandReady}
+          onClick={() => void prepare()}
+        >
+          {busy ? 'Confirming limit…' : `Set ${props.accountLabel} limit to ${limit} ${meta.symbol} & receive ${amount}`}
+        </button>
+        {error && <span role="alert">{error}</span>}
+      </>
+    );
+  }
   return (
     <section className="receive-spectrum" aria-labelledby={`${id}-title`} data-testid="receive-spectrum">
       <div className="field-head">

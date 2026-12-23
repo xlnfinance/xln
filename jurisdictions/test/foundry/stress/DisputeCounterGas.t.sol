@@ -116,6 +116,9 @@ contract DisputeCounterGasTest is DisputeGasFixture {
         assertEq(selected.disputeCounterNonce, COUNTER_NONCE);
         assertEq(selected.disputeCounterProofbodyHash, newerHash);
 
+        // Actor 1 is the non-starter. Registering the counter near timeout through
+        // the watchtower does not restart the Target Pull window.
+        vm.warp(selected.disputeStartTimestamp + _disputeHoldSeconds(pulls) + 1);
         _finalizeCounter(initialHash, counterProposerIsLeft, newer, starter, args);
     }
 
@@ -126,7 +129,6 @@ contract DisputeCounterGasTest is DisputeGasFixture {
         bytes memory starter,
         bytes memory args
     ) private {
-        vm.warp(block.timestamp + DISPUTE_WINDOW_SECONDS + 1);
         Batch memory finish = XlnHanko.emptyBatch();
         finish.disputeFinalizations = new FinalDisputeProof[](1);
         finish.disputeFinalizations[0] = FinalDisputeProof(

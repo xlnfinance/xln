@@ -25,7 +25,7 @@ const ensureDom = (): void => {
 };
 
 ensureDom();
-const { expectedRebalanceFeeBound, faucetHub, isFaucetDeliveryConfirmed } = await import('./test-money');
+const { expectedRebalanceFeeBound, faucetHub, needsFaucetCredit, isFaucetDeliveryConfirmed } = await import('./test-money');
 
 const AMOUNT = 100_000_000n;
 const EXACT_REBALANCE_FEE = 150_000n;
@@ -51,6 +51,15 @@ test('a local opening cannot receive a faucet payment before the first hub commi
   const blocked = [pending, { ...ready, disputed: true }, { ...ready, isHub: false }];
   expect(faucetHub(blocked)).toBeUndefined();
   expect(faucetHub([...blocked, ready])).toBe(ready);
+});
+
+test('a saved zero-limit account offers an exact grant only after the opening frame settles', () => {
+  const settled = { mempoolCount: 0 };
+  expect(needsFaucetCredit(settled, 0n, AMOUNT)).toBe(true);
+  expect(needsFaucetCredit(settled, AMOUNT - 1n, AMOUNT)).toBe(true);
+  expect(needsFaucetCredit(settled, AMOUNT, AMOUNT)).toBe(false);
+  expect(needsFaucetCredit({ mempoolCount: 1 }, 0n, AMOUNT)).toBe(false);
+  expect(needsFaucetCredit({ ...settled, pendingFrame: {} }, 0n, AMOUNT)).toBe(false);
 });
 
 describe('isFaucetDeliveryConfirmed', () => {

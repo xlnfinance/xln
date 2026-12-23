@@ -6,7 +6,7 @@ import { peekXLN } from '../xln-loader';
 import { requestFaucet } from '../financial/external';
 import { accountNetBalance } from '@xln/frontend/lib/utils/ui/accountBalance';
 import { waitFor } from '../tx';
-import { formatAmount, parseAmount } from '../format';
+import { parseAmount } from '../format';
 import { CreditLimitFullError } from './credit-limit';
 import { collateralFee, counterpartyFeePolicy } from './manage';
 import { getTokenMeta, knownTokenIds } from '../token-meta';
@@ -17,6 +17,13 @@ export const offersTestMoney = (chainId: number | undefined): boolean => VALUELE
 // A local account at height zero has not yet received the hub's first acknowledgement.
 export const faucetHub = <T extends Pick<WalletView['accounts'][number], 'isHub' | 'disputed' | 'frameHeight'>>(accounts: readonly T[]) =>
   accounts.find(account => account.isHub && !account.disputed && account.frameHeight > 0);
+
+// The compact wallet view carries the queue count, while the live replica carries the queue.
+export const needsFaucetCredit = (
+  doc: { pendingFrame?: unknown; mempoolCount: number },
+  inbound: bigint,
+  amount: bigint,
+): boolean => !doc.pendingFrame && doc.mempoolCount === 0 && inbound < amount;
 
 const hasPendingFrame = (doc: AccountReplica): boolean => Boolean(doc.pendingFrame) || doc.mempool.length > 0;
 
@@ -77,7 +84,9 @@ export const expectedRebalanceFeeBound = (
   return policy ? collateralFee(policy, projectedOutPeerCredit) : 0n;
 };
 
-export async function receiveTestMoney(wallet: WalletView, onStage: (stage: string) => void): Promise<void> {
+export async function receiveTestMoney(wallet: WalletView, onStage: (stage: string) => void, creditSubmitted = false): Promise<void> {
+  if (!offersTestMoney(wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId))
+    throw new Error('Test funds are unavailable on this network.');
   const hub = faucetHub(wallet.accounts);
   if (!hub) throw new Error('Connect a hub before receiving test money.');
   const xln = peekXLN();
@@ -114,21 +123,20 @@ export async function receiveTestMoney(wallet: WalletView, onStage: (stage: stri
   // initial hub-open credit frame is still committing, wait for it before
   // reporting an insufficient limit; never raise the limit automatically.
   let plan = xln.planReceiveCapacity({ ...input, account: doc.state });
-  if (plan.status !== 'ready' && hasPendingFrame(doc)) {
-    const deadline = Date.now() + 8_000;
-    while (plan.status !== 'ready' && hasPendingFrame(doc) && Date.now() < deadline) {
-      await new Promise(resolve => setTimeout(resolve, 100));
+  if (plan.status !== 'ready' && (creditSubmitted || hasPendingFrame(doc))) {
+    // The command can be accepted before a pending frame becomes visible to a remote wallet.
+    onStage('Waiting for hub confirmation…');
+    await waitFor(async () => {
       doc = await readReplica();
       plan = xln.planReceiveCapacity({ ...input, account: doc.state });
-    }
+      return plan.status === 'ready' || (!creditSubmitted && !hasPendingFrame(doc));
+    }, 'hub credit confirmation', 15_000, 250);
+  }
+  if (plan.status !== 'ready') {
+    throw new CreditLimitFullError(hub.counterpartyId, `${hub.label} needs more capacity to receive 100 ${token.symbol}.`);
   }
   const before = snapshotFaucetAccount(xln, doc, entityId);
   const rebalanceFeeBound = expectedRebalanceFeeBound(doc, entityId, before.outPeerCredit + amount);
-  if (plan.status !== 'ready') {
-    const money = (value: bigint) => `${formatAmount(value, token.decimals, 2)} ${token.symbol}`;
-    throw new CreditLimitFullError(hub.counterpartyId,
-      `Your credit limit to ${hub.label} is too low for this faucet: you can receive ${money(plan.currentInboundCapacity)} more on a ${money(plan.currentPeerCreditLimit)} limit, and it sends ${money(amount)}. The faucet never raises it; raise the limit, then try again.`);
-  }
   const env = getEmbeddedEnv();
   if (env && !xln.getP2P(env)?.isConnected()) throw new Error('Relay disconnected. Reopen the wallet to reconnect.');
   if (requireAdapter() !== adapter || !adapter.commandReady) throw new Error('Wallet connection changed.');

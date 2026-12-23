@@ -251,7 +251,7 @@ contract BatchBoundsTest is XlnFixture {
   ///         timeout. MAX_DISPUTE_PROOF_TOKENS is 128 per proof and each
   ///         defensive finalization gets its own portable 15M transaction.
   function test_gas_disputeFinalizeWithMaxProofTokens() public {
-    _measureDefensiveFinalize(_proofBody(keccak256("seed"), 128, 0), "", "", LIVENESS_BUDGET);
+    _measureDefensiveFinalize(_proofBody(keccak256("seed"), 128, 0), "", "", 0, LIVENESS_BUDGET);
   }
 
   /// Real executable conditions plus cold, nonzero debt writes on all 128 tokens.
@@ -303,13 +303,15 @@ contract BatchBoundsTest is XlnFixture {
     // This oversized shape is still contract-valid, but Account admission now refuses
     // its 128 tokens / 82 conditions. Keep the expensive exit as characterization;
     // DisputeGasAdmissionTest checks the newly admitted frontier under hard 5M.
-    uint256 used = _measureDefensiveFinalize(pb, abi.encode(arguments), abi.encode(arguments), BLOCK_BUDGET);
+    uint256 used = _measureDefensiveFinalize(
+      pb, abi.encode(arguments), abi.encode(arguments), conditions.pull.length, BLOCK_BUDGET
+    );
     assertGt(used, 5_000_000, "oversized shape explains the need for proof admission");
   }
 
-  function _measureDefensiveFinalize(ProofBody memory pb, bytes memory starterArgs, bytes memory otherArgs, uint256 budget)
-    internal returns (uint256)
-  {
+  function _measureDefensiveFinalize(
+    ProofBody memory pb, bytes memory starterArgs, bytes memory otherArgs, uint256 targetPulls, uint256 budget
+  ) internal returns (uint256) {
     bytes32 me = entity[0];
     bytes32 other = entity[1];
     bytes32 seed = pb.watchSeed;
@@ -339,7 +341,8 @@ contract BatchBoundsTest is XlnFixture {
     console.log("disputeStart 128 tokens ok:", startedOk);
     console.log("disputeStart 128 tokens gas:", startGas);
 
-    vm.warp(block.timestamp + DISPUTE_WINDOW_SECONDS + 1);
+    assertTrue(startedOk, "max-token dispute must start");
+    vm.warp(block.timestamp + _disputeHoldSeconds(targetPulls) + 1);
 
     Batch memory fin = XlnHanko.emptyBatch();
     fin.disputeFinalizations = new FinalDisputeProof[](1);

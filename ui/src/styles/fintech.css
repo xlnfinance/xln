@@ -240,19 +240,6 @@
 	pointer-events: none;
 }
 
-.rcpan-tag {
-	font-family: var(--font-mono);
-	font-size: 10px;
-	font-weight: 600;
-	letter-spacing: 0.06em;
-	text-transform: uppercase;
-	color: var(--accent);
-	padding: 2px 8px;
-	border-radius: var(--radius-pill);
-	border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line));
-	background: var(--accent-dim);
-}
-
 .rcpan-scale {
 	position: relative;
 	display: flex;
@@ -335,8 +322,8 @@
 	font-weight: 600;
 }
 
-.sec-chip.xray { margin-left: auto; background: var(--surface); }
 .sec-chip.xray-btn {
+	margin-left: auto;
 	cursor: pointer;
 	color: var(--accent);
 	background: var(--accent-dim);

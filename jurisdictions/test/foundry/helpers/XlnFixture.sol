@@ -16,6 +16,8 @@ abstract contract XlnFixture is Test {
   uint32 internal constant RIGHT_RESPONSE_SECONDS = 50;
   uint256 internal constant DISPUTE_WINDOW_SECONDS =
     uint256(LEFT_RESPONSE_SECONDS) + uint256(RIGHT_RESPONSE_SECONDS);
+  // Mirrors ClauseEvaluator.TARGET_OPEN_SECONDS, measured from the original dispute start.
+  uint256 internal constant TARGET_OPEN_SECONDS = 3 days;
 
   Depository internal dep;
   EntityRegistry internal ep;
@@ -32,6 +34,11 @@ abstract contract XlnFixture is Test {
   uint256 internal constant TOKEN_ERC20 = 1;
 
   uint256 internal constant FOUNDATION_PK = uint256(keccak256("xln.foundation"));
+
+  function _disputeHoldSeconds(uint256 targetPulls) internal pure returns (uint256) {
+    if (targetPulls > 0 && TARGET_OPEN_SECONDS > DISPUTE_WINDOW_SECONDS) return TARGET_OPEN_SECONDS;
+    return DISPUTE_WINDOW_SECONDS;
+  }
 
   function _deployXln() internal {
     address foundationAddr = vm.addr(FOUNDATION_PK);
