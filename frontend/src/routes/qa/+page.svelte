@@ -8,7 +8,7 @@
   const local = import.meta.env.DEV && import.meta.env['VITE_QA_CONTROL'] === '1';
   const WALLET_NAMES: Readonly<Record<Wallet, string>> = { react: 'React', svelte: 'Svelte' };
   const STATUS_NAMES = {
-    failed: 'Failed', running: 'Running', waiting: 'Waiting', never: 'Never run', passed: 'Passed', uncovered: 'Not covered',
+    failed: 'Failed', running: 'Running', waiting: 'Waiting', never: 'Never run', passed: 'Passed', uncovered: 'No test yet',
   } as const;
   type Status = keyof typeof STATUS_NAMES;
 
