@@ -5,7 +5,9 @@ import { expect, test, type Page } from '@playwright/test';
 import { formatUnits } from 'ethers';
 import type { RuntimeAdapterViewFrame, RuntimeReplica, XLNModule } from '../../core/node/api/public/runtime-module';
 import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
-import { getCrossJurisdictionRouteRemainingAmounts } from '../../core/extensions/cross-j/orderbook';
+import { normalizeSwapOfferForOrderbook } from '../../core/books/swap/swap-execution';
+import { crossJurisdictionBookOwnerRef } from '../../core/extensions/cross-j/market';
+import { buildCrossJurisdictionMarketOffer, crossJurisdictionRouteOffer, getCrossJurisdictionRouteRemainingAmounts } from '../../core/extensions/cross-j/orderbook';
 import { requantizeRemainingSwapAtPriceForDimensions } from '../../core/books/swap';
 import { safeStringify } from '../../core/protocol/serialization';
 import { selectMarketMakerCrossRoutes } from '../../core/scripts/operations/hlt/cross/cross-boundary';
@@ -24,16 +26,19 @@ type CrossParties = {
 
 async function readOppositeMarket(parties: Pick<CrossParties, 'sourceHubId' | 'targetHubId'>, hubLabel: string) {
   const routes = await readMarketRoutes(parties.targetHubId, hubLabel);
-  return selectMarketMakerCrossRoutes(routes, parties.targetHubId, parties.sourceHubId).map(route => ({
-    orderId: route.orderId,
-    status: route.status,
-    venueId: route.venueId,
-    priceTicks: route.priceTicks,
-    source: route.source,
-    target: route.target,
-    cumulativeFillRatio: route.cumulativeFillRatio,
-    remaining: getCrossJurisdictionRouteRemainingAmounts(route),
-  }));
+  return selectMarketMakerCrossRoutes(routes, parties.targetHubId, parties.sourceHubId).map(route => {
+    // The book derives the limit from the original signed amounts, never the rounded remainder.
+    const offer = normalizeSwapOfferForOrderbook(crossJurisdictionRouteOffer(route), route.source.entityId);
+    const quote = buildCrossJurisdictionMarketOffer(offer, crossJurisdictionBookOwnerRef(route));
+    return {
+      orderId: route.orderId,
+      status: route.status,
+      priceTicks: quote?.priceTicks,
+      source: route.source,
+      target: route.target,
+      remaining: getCrossJurisdictionRouteRemainingAmounts(route),
+    };
+  });
 }
 
 /** Observe committed account balances and route state. No setup or financial mutation bypasses the UI. */
