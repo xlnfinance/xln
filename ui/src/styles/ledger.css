@@ -47,6 +47,8 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
 .gate-welcome #demo-description { margin:-6px 0 16px; color:var(--ink-2); font-size:13px; text-align:center; }
 .gate-link svg,.gate-options summary svg { color:var(--ink-2); flex:none; }
 .gate-options summary { list-style:none; }
+.gate-options > summary::before { content:none; }
+.gate-busy .gate-link { justify-content:center; width:auto; padding-inline:16px; }
 .gate-options summary::-webkit-details-marker { display:none; }
 .gate-options summary svg:last-child { margin-left:auto; width:14px; }
 .gate-options[open] summary svg:last-child { transform:rotate(180deg); }

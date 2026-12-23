@@ -39,7 +39,7 @@
   } from '@xln/brainvault/core';
   import { shardRequestFingerprint } from '@xln/brainvault/core/primitives/spec';
   import { acceptShard, createShardSlots, finalizeShards } from '@xln/brainvault/native/shard-collector';
-  import { assertDemoNetwork, DEMO_ACCOUNTS, isDemoNetwork } from '#lib/config/demo-accounts.ts';
+  import { DEMO_ACCOUNTS, isDemoNetwork, newTestWalletPhrase } from '#lib/config/demo-accounts.ts';
   import { fetchJurisdictions } from '#lib/stores/vault/vault-bootstrap.ts';
   import { listDefaultJurisdictionImports } from '#lib/stores/vault/vault-helpers.ts';
   import {
@@ -390,19 +390,15 @@
     if (openingTestWallet || unlockRuntimeId) return;
     openingTestWallet = true;
     derivationError = '';
-    const entropy = new Uint8Array(32);
     try {
-      assertDemoNetwork(await walletChainIds());
       if ($runtimeControllerHandle.mode !== 'embedded') throw new Error('Open test wallets in browser mode.');
-      crypto.getRandomValues(entropy);
-      mnemonic24 = await entropyToMnemonic(entropy);
+      mnemonic24 = newTestWalletPhrase(await walletChainIds());
       ethereumAddress = await deriveEthereumAddress(mnemonic24);
       createLoginType = 'demo';
       await createXlnWalletFromCurrentSeed(label, { forceFresh: true });
     } catch (error) {
       derivationError = error instanceof Error ? error.message : String(error);
     } finally {
-      entropy.fill(0);
       clearSensitiveWalletMaterial();
       createLoginType = 'manual';
       openingTestWallet = false;

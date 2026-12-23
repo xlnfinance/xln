@@ -10,7 +10,8 @@ const open = (page: Page, tab: 'home' | 'settings') =>
   page.getByTestId(`nav-${tab}`).locator('visible=true').first().click();
 
 async function createWallet(page: Page): Promise<void> {
-  await page.getByRole('button', { name: /Create a wallet/ }).click();
+  await expect(page.locator('.gate-primary')).toHaveAccessibleName('Open test wallet');
+  await page.getByRole('button', { name: 'Create a wallet with a passphrase' }).click();
   const level = page.getByTestId('create-level');
   await expect(level).toContainText('Security level · Quick');
   await expect(level).toContainText(/about \d/, { timeout: 20_000 });

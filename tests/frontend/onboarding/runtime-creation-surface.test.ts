@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { assertDemoNetwork } from '../../../frontend/src/lib/config/demo-accounts';
+import { assertDemoNetwork, newTestWalletPhrase } from '../../../frontend/src/lib/config/demo-accounts';
 
 const source = readFileSync('frontend/src/lib/components/Views/RuntimeCreation.svelte', 'utf8');
 const testnet = readFileSync('frontend/src/routes/testnet/+page.svelte', 'utf8');
@@ -23,6 +23,12 @@ test('device-unlocked test wallets reject real and unknown jurisdictions, includ
   expect(() => assertDemoNetwork([31337, 31338])).not.toThrow();
   expect(() => assertDemoNetwork([11155111])).not.toThrow();
   for (const chains of [[], [1], [31337, 1], [8453], ['31337'], [NaN]]) {
-    expect(() => assertDemoNetwork(chains)).toThrow('Test wallets require');
+    expect(() => newTestWalletPhrase(chains)).toThrow('Test wallets require');
   }
+});
+
+test('each fast test wallet gets its own 24-word phrase', () => {
+  const first = newTestWalletPhrase([31337, 31338]);
+  expect(first.split(' ')).toHaveLength(24);
+  expect(newTestWalletPhrase([31337, 31338])).not.toBe(first);
 });

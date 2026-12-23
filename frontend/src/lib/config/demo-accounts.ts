@@ -1,3 +1,4 @@
+import { Mnemonic } from 'ethers';
 import { VALUELESS_CHAIN_IDS } from '@xln/core/jurisdiction/adapter/chain-ids';
 
 /** Labels only: every test wallet gets fresh cryptographic entropy at creation. */
@@ -10,5 +11,17 @@ export const isDemoNetwork = (chainIds: readonly unknown[]): boolean =>
 export function assertDemoNetwork(chainIds: readonly unknown[]): void {
   if (!isDemoNetwork(chainIds)) {
     throw new Error('Test wallets require the local sandbox or a public testnet.');
+  }
+}
+
+// Owner policy until mainnet: default to a fresh device wallet on test networks.
+// No passphrase or BrainVault work is required. Never change how an existing wallet opens.
+export function newTestWalletPhrase(chainIds: readonly unknown[]): string {
+  assertDemoNetwork(chainIds);
+  const entropy = crypto.getRandomValues(new Uint8Array(32));
+  try {
+    return Mnemonic.fromEntropy(entropy).phrase;
+  } finally {
+    entropy.fill(0);
   }
 }

@@ -515,49 +515,31 @@ export function Gate() {
         <div className="gate-sheet">
           <div className="gate-busy fade-in">
             <p className="caps">{busyStep}</p>
-            {progress ? (
-              <>
-                <div className="gate-progress">
-                  <span style={{ width: `${Math.round((progress.completed / Math.max(1, progress.total)) * 100)}%` }} />
-                </div>
-                <p className="faint" style={{ fontSize: 12 }}>
-                  Shard {progress.completed.toLocaleString('en-US')} of {progress.total.toLocaleString('en-US')} ·{' '}
-                  {formatWait(progress.elapsedMs)} elapsed
-                  {leftMs ? ` · about ${formatWait(leftMs)} left` : ''}
-                </p>
-                <button
-                  type="button"
-                  className="btn ghost sm"
-                  onClick={() => {
-                    deriveAbort.current?.abort();
-                  }}
-                >
-                  Cancel
-                </button>
-              </>
-            ) : (
-              <>
-                <div className="gate-progress gate-progress-indeterminate">
-                  <span />
-                </div>
-                <button
-                  type="button"
-                  className="btn ghost sm"
-                  style={{ marginTop: 12 }}
-                  onClick={() => {
-                    if (deriveAbort.current) {
-                      deriveAbort.current.abort();
-                      return;
-                    }
-                    bootAbort.current?.abort();
-                    setBusyStep(null);
-                    setError('Cancelled. You can retry or switch wallets.');
-                  }}
-                >
-                  Cancel
-                </button>
-              </>
-            )}
+            <div
+              className={progress ? 'gate-progress' : 'gate-progress gate-progress-indeterminate'}
+              role="progressbar"
+              aria-label={busyStep}
+              aria-valuenow={progress?.completed}
+              aria-valuemax={progress?.total}
+            >
+              <span style={progress ? { width: Math.round((progress.completed / Math.max(1, progress.total)) * 100) + '%' } : undefined} />
+            </div>
+            {leftMs && leftMs > 0 ? <p className="faint">About {formatWait(leftMs)} left</p> : null}
+            <button
+              type="button"
+              className="gate-link"
+              onClick={() => {
+                if (deriveAbort.current) {
+                  deriveAbort.current.abort();
+                  return;
+                }
+                bootAbort.current?.abort();
+                setBusyStep(null);
+                setError('Cancelled. You can retry or switch wallets.');
+              }}
+            >
+              Cancel
+            </button>
           </div>
         </div>
       </div>

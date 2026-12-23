@@ -1,10 +1,9 @@
 import { loadHubDirectory, type HubDirectoryEntry } from '@xln/frontend/lib/utils/onboarding/hub-directory';
 import { asTokenId } from '@xln/core/protocol/units';
 import { getJurisdictionIdentityRef, sameJurisdictionIdentity } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
-import { assertDemoNetwork } from '@xln/frontend/lib/config/demo-accounts';
+import { assertDemoNetwork, newTestWalletPhrase } from '@xln/frontend/lib/config/demo-accounts';
 import { hasPasswordVault } from '@xln/frontend/lib/security/passwordVault';
 import { protectVaultSecrets } from '@xln/frontend/lib/security/vaultProtection';
-import { HDNodeWallet } from 'ethers';
 import { DEV_CHAIN_IDS } from '@xln/core/jurisdiction/adapter/chain-ids';
 import { runtimeIdForSeed } from './keys';
 import { prepareAccountRoutes } from './account-routes';
@@ -486,11 +485,9 @@ export async function openFreshTestWallet(options?: {
     if (!activeStack) {
       throw new Error('No xln network answers at this address. Open the wallet from a running stack (bun run dev, or xln.finance/ui).');
     }
-    assertDemoNetwork(activeStack.jurisdictions.map(chain => chain.chainId));
-    options?.onStep?.('Creating throwaway demo runtime');
+    options?.onStep?.('Opening your test wallet');
     mark('generateSeed');
-    const seed = HDNodeWallet.createRandom().mnemonic?.phrase;
-    if (!seed) throw new Error('MNEMONIC_GENERATION_FAILED');
+    const seed = newTestWalletPhrase(activeStack.jurisdictions.map(chain => chain.chainId));
     const id = runtimeIdForSeed(seed).toLowerCase();
     mark('protectVaultSecrets');
     const deviceProtection = await protectVaultSecrets(id, { seed }, null);
