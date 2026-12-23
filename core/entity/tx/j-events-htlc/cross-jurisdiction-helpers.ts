@@ -45,9 +45,11 @@ export const sourceAccountOf = (
   state: Pick<EntityState, 'entityId' | 'accounts'>,
   { source }: CrossJurisdictionSwapRoute,
 ): AccountReplica | undefined => {
-  const [self, user, hub] = [state.entityId, source.entityId, source.counterpartyEntityId].map(normalizeEntityRef);
+  const self = normalizeEntityRef(state.entityId);
+  const user = normalizeEntityRef(source.entityId);
+  const hub = normalizeEntityRef(source.counterpartyEntityId);
   if (self !== user && self !== hub) return undefined;
-  return state.accounts.get(self === user ? hub! : user!);
+  return state.accounts.get(self === user ? hub : user);
 };
 
 /**

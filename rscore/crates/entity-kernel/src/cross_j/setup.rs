@@ -164,6 +164,14 @@ pub(super) fn apply_prepare(
     tx: &CanonicalEntityTx,
 ) -> Result<CrossJurisdictionApplyResult, EntityKernelError> {
     let route = route(tx)?;
+    // Match the TS refusal before dispatching to the user or the Hub.
+    if field(&route, "sourcePull").is_some() != field(&route, "targetPull").is_some() {
+        let order_id = route_order_id(tx.kind, &route)?;
+        return Err(rejected(
+            tx.kind,
+            format!("CROSS_J_PREPARED_PAYLOAD_PARTIAL:{order_id}"),
+        ));
+    }
     let party = |leg, side| normalized(nested_text(&route, leg, side).unwrap_or_default());
     let local = normalized(&state.entity_id);
     let source_user = party("source", "entityId");

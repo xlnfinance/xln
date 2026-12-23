@@ -194,7 +194,7 @@ describe('cross-jurisdiction security invariants', () => {
     await expect(applyEntityTx(env, state, {
       type: 'requestCrossJurisdictionClear',
       data: { orderId: route.orderId, cancelRemainder: true },
-    })).rejects.toThrow('CROSS_J_DEADLINE_ORDER');
+    })).rejects.toThrow('CROSS_J_CLEAR_CORRUPT_ROUTE: order=cross-clear-corrupt-route pull commitments missing');
   });
 
   test('target-side prepareDispute drafts through exact hanko preflight when optional pull arguments are unavailable', async () => {

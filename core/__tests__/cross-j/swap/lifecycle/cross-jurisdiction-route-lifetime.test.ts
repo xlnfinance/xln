@@ -205,7 +205,7 @@ describe('the life of a cross-chain order in Entity state', () => {
       type: 'registerCrossJurisdictionSwap', data: { route },
     }, { mutableFrameState: true });
     expect(target.crossJurisdictionSwaps?.has('late')).toBe(false);
-    expect(readEntityFrameEventMessages(target)).toContain('❌ Cross-j swap late register blocked: the order is over');
+    expect(readEntityFrameEventMessages(target)).toContain('❌ Cross-j swap late register blocked: too late to open its Pulls');
   });
 
   test('a dispute waits for the book owner, however old the order is', () => {

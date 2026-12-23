@@ -949,7 +949,7 @@ fn a_body_the_chain_chose_and_we_never_committed_waits_for_its_holder() {
 
 #[test]
 fn an_unregistered_pull_counter_never_finalizes() {
-    let mut case = Case::new(120_000).with_pull().peer_signed(8, false);
+    let mut case = Case::new(86_402_000).with_pull().peer_signed(8, false);
     let hash = case.body_hash();
     case = case.disputed(false, 7, hash, 100);
     case.set_active("disputeStartTimestamp", number(1, "test").unwrap());

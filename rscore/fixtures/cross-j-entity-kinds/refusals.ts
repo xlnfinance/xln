@@ -135,6 +135,7 @@ const cases = (): Case[] => {
     { name: 'prepare-wrong-hash', initial: sourceHub(), tx: prepare({ ...base, routeHash: OTHER }) },
     { name: 'prepare-no-time', initial: sourceHub(), tx: prepare({ ...base, createdAt: 0 }) },
     { name: 'prepare-one-pull', initial: sourceHub(), tx: prepare({ ...base, sourcePull: preparedRoute().sourcePull! }) },
+    { name: 'prepare-target-pull-only', initial: sourceHub(), tx: prepare({ ...base, targetPull: pulls.targetPull! }) },
     { name: 'prepare-same-stack', initial: sourceHub(), tx: prepare({ ...base, target: { ...base.target, jurisdiction: base.source.jurisdiction } }) },
     { name: 'prepare-colon-order', initial: sourceHub(), tx: prepare(reissued(base, { orderId: 'a:b' })) },
     { name: 'prepare-at-target-hub', initial: targetHub(), tx: prepare(base) },

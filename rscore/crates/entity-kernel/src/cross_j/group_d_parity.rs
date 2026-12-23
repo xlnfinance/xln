@@ -619,9 +619,15 @@ fn an_old_unfilled_order_still_cancels_both_legs() {
             .get(id)
             .unwrap();
         if route["status"] == "partially_filled" {
-            assert_eq!(text(after, "status"), Some("partially_filled"));
+            // A partial fill needs the Hub proposer to reveal the amount before either leg closes.
+            assert_eq!(text(after, "status"), Some("clear_requested"));
+            assert_eq!(unsigned(after, "updatedAt"), Some(state.timestamp));
             assert!(actual.proposal_work.is_empty());
-            assert!(actual.outputs.is_empty());
+            let [wake] = actual.outputs.as_slice() else {
+                panic!("expected a single proposer wake");
+            };
+            assert_eq!(wake.entity_id, state.entity_id);
+            assert!(wake.entity_txs.is_empty());
             continue;
         }
         assert_eq!(text(after, "status"), Some("clearing"));

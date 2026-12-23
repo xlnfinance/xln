@@ -1,3 +1,4 @@
+import { createOrderbookExtState } from '../../../books/swap/types';
 import { storeCrossJurisdictionRoute } from '../../../entity/tx/handlers/cross-j/route-lifetime';
 import { expect, test } from 'bun:test';
 import { getBytes } from 'ethers';
@@ -75,8 +76,8 @@ const makeRuntime = (name: string, workers: number, env = makeEnv(`overlap-${nam
 /** The user can pay exactly `credit` on the source Account, where it is LEFT. */
 const setup = (
   workers: number, credit = AMOUNT, orderIds = ['first', 'second'],
-  { hubSeed, userSeed, cohost, targetLimit }: {
-    hubSeed?: string; userSeed?: string; cohost?: { hub: RuntimeReplica; user: RuntimeReplica }; targetLimit?: bigint;
+  { hubSeed, userSeed, cohost, targetLimit, withBook }: {
+    hubSeed?: string; userSeed?: string; cohost?: { hub: RuntimeReplica; user: RuntimeReplica }; targetLimit?: bigint; withBook?: boolean;
   } = {},
 ) => {
   const hub = makeRuntime(cohost ? 'other-hub' : 'hub', workers, cohost?.hub ?? (hubSeed ? makeEnv(hubSeed) : undefined));
@@ -106,6 +107,12 @@ const setup = (
     const state = makeState(self.id, self.signer, jurisdiction, peer.id);
     Object.assign(state, { height: 0, prevFrameHash: 'genesis' });
     state.profile.isHub = self.env === hub.env;
+    if (withBook && self === hub.source) {
+      state.orderbookExt = createOrderbookExtState({
+        entityId: self.id, name: 'source hub', minTradeSize: 0n, referenceTokenId: 1, supportedPairs: [],
+        spreadDistribution: { makerBps: 0, takerBps: 10_000, hubBps: 0, makerReferrerBps: 0, takerReferrerBps: 0 },
+      });
+    }
     const account = getTestAccountForWrite(state, peer.id);
     account.proofHeader.nextProofNonce = 1;
     if (jurisdiction === sourceJ) {
@@ -636,7 +643,7 @@ test('peer-ready keeps both replayed ACKs together across a second atomic pair',
 
 // The user chooses when its ACK of an opening arrives. The Hub must survive any moment of it.
 test('an opening acknowledged in time and delivered years later still rests in the book', async () => {
-  const { hub, user } = setup(0);
+  const { hub, user } = setup(0, AMOUNT, ['first'], { withBook: true });
   const { run, lanes, deliver, settle } = createWire(hub.env, user.env);
   await run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [] }]);
   const inside = lanes.find(({ from, to }) => from === hub.env && to === hub.env)!;
