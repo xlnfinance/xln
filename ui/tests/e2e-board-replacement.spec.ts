@@ -64,6 +64,7 @@ test(
       await complete.click();
       await expect(room.getByTestId('boardroom-seat-role')).toContainText('1 / 2 votes (quorum 1)', { timeout: 30_000 });
       await expect(pending).toHaveCount(0);
+      await expect(page.getByTestId('earlier-board')).toHaveCount(1);
       expect((await readWalletIdentity(page)).signerId.toLowerCase()).toBe(founder);
       await shot(page, '04-new-board');
 
