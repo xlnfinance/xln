@@ -296,8 +296,8 @@ export const FLOW_GROUPS: readonly FlowGroup[] = [
       react: ['ui/tests/e2e-dispute-finality.spec.ts', 'tests/e2e-dispute.spec.ts'],
       svelte: ['ui/tests/e2e-svelte-dispute-finality.spec.ts'],
     }),
-    flow('debt', 'See the debt left by a failed hub', [
-      'The hub gives your wallet credit, and you spend 150 USDC of it, so here it is you who cannot pay.',
+    flow('debt', 'See what you still owe after a dispute', [
+      'The hub gives your wallet credit, and you spend 150 USDC of it.',
       'You start a dispute on the chain, without any collateral or reserve to cover the 150 USDC.',
       'After the dispute period the contract closes the Account and records a debt of 150 USDC.',
       'Both sides read the same debt from the chain, and your wallet shows it as “You owe”.',
@@ -336,7 +336,7 @@ export const FLOW_GROUPS: readonly FlowGroup[] = [
       'You start a dispute, and the contract accepts the signed state without any help from the hub.',
       'You also send your own reserve to an outside address at once.',
       'The page server stops too, and the wallet still opens from this browser and shows the running dispute.',
-      'The collateral is paid only after the dispute period, which this test does not wait for.',
+      'The collateral is paid after the dispute period. A separate two-part test waits a real day for that.',
     ], {
       react: ['ui/tests/e2e-hub-outage-exit.spec.ts'],
     }),
