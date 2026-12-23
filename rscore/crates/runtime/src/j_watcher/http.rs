@@ -75,7 +75,7 @@ impl HttpJsonRpc {
                 })
                 .ok_or_else(|| JWatcherError::RpcResponse("QUORUM_MIN".into()))?;
             let identity = |raw: &str| -> Result<String, JWatcherError> {
-                let mut url = url::Url::parse(raw)
+                let url = url::Url::parse(raw)
                     .ok()
                     .filter(|url| {
                         matches!(url.scheme(), "https" | "http")
@@ -84,11 +84,8 @@ impl HttpJsonRpc {
                             && url.password().is_none()
                     })
                     .ok_or_else(|| JWatcherError::RpcResponse("QUORUM_URL".into()))?;
-                if matches!(url.host_str(), Some("127.0.0.1" | "[::1]")) {
-                    url.set_host(Some("localhost"))
-                        .map_err(|_| JWatcherError::RpcResponse("QUORUM_URL".into()))?;
-                }
-                Ok(url.to_string())
+                crate::j_import::rpc_endpoint_identity(url)
+                    .map_err(|_| JWatcherError::RpcResponse("QUORUM_URL".into()))
             };
             let mut seen = std::collections::BTreeSet::new();
             let mut peers = Vec::new();

@@ -3,7 +3,7 @@ import type { LogFilter } from './log-filters';
 import { ethers } from 'ethers';
 import type { JReplica } from '../../../types/jurisdiction-runtime';
 import { RpcTransportUnavailableError } from '../../../protocol/errors/j-adapter-failure';
-import { sendRpcBatch } from '../rpc-utils';
+import { sendRpcBatch, type RpcBatchSend } from '../rpc-utils';
 
 export type LogQuorum = { peers: string[]; min: number; chainId: number };
 
@@ -46,32 +46,47 @@ export const selectLogQuorum = (votes: readonly IndexedLogs[], min: number): Ind
   return winners[0].vote;
 };
 
-/** Secondary indexes vote on the exact same filter, chain and terminal block.
- * The primary still supplies headers, state and receipt proofs. */
+/** Each index must report the same chain and terminal block as the checked
+ * headers, including on a single node. Only the primary supplies receipt proofs. */
 export const discoverIndexedLogs = async (
-  primary: () => Promise<unknown>,
+  primary: RpcBatchSend,
   filters: LogFilter[],
+  chainId: number,
   tipHash: string,
   normalize: (raw: unknown) => IndexedLogs,
   quorum?: LogQuorum,
 ): Promise<IndexedLogs> => {
-  if (!quorum?.peers.length) return normalize(await primary());
   const filter = filters[0];
   if (!filter) throw new Error('J_LOG_FILTER_MISSING');
-  const readPeer = async (url: string) => {
-    const batch = await sendRpcBatch(url, [
-      { id: 1, jsonrpc: '2.0', method: 'eth_chainId', params: [] },
-      { id: 2, jsonrpc: '2.0', method: 'eth_getBlockByNumber', params: [filter.toBlock, false] },
-      ...filters.map((query, i) => ({
-        id: 3 + i, jsonrpc: '2.0' as const, method: 'eth_getLogs', params: [query],
-      })),
-    ]);
-    const block = batch.get(2)?.result as { hash?: string; number?: string } | undefined;
-    if (batch.get(1)?.result !== ethers.toQuantity(quorum.chainId) ||
-        block?.number !== filter.toBlock || block.hash?.toLowerCase() !== tipHash ||
-        [...batch.values()].some(entry => entry.error)) throw new Error('J_LOG_INDEX_CHAIN_MISMATCH');
-    return normalize(filters.map((_, i) => batch.get(3 + i)?.result));
+  const calls = [
+    { method: 'eth_chainId', params: [] },
+    { method: 'eth_getBlockByNumber', params: [filter.toBlock, false] },
+    ...filters.map(query => ({ method: 'eth_getLogs', params: [query] })),
+  ];
+  const read = async (send: RpcBatchSend) => {
+    const [chain, rawTip, ...pages] = await send(calls);
+    const tip = rawTip as { hash?: unknown; number?: unknown } | null;
+    if (chain !== ethers.toQuantity(chainId) || tip?.number !== filter.toBlock ||
+        typeof tip.hash !== 'string' || tip.hash.toLowerCase() !== tipHash) {
+      throw new RpcTransportUnavailableError('J_LOG_INDEX_CHAIN_MISMATCH');
+    }
+    try {
+      return normalize(pages);
+    } catch (cause) {
+      // An unusable index answer isn't a contradiction in authenticated receipts.
+      throw new RpcTransportUnavailableError('J_LOG_INDEX_UNAVAILABLE', { cause });
+    }
   };
-  const results = await Promise.allSettled([primary().then(normalize), ...quorum.peers.map(readPeer)]);
+  if (!quorum?.peers.length) return read(primary);
+  const peers = quorum.peers.map(url => read(async batch => {
+    const requests = batch.map((call, i) => ({ ...call, id: i + 1, jsonrpc: '2.0' as const }));
+    const answers = await sendRpcBatch(url, requests);
+    return requests.map(({ id }) => {
+      const answer = answers.get(id);
+      if (!answer || answer.error) throw new RpcTransportUnavailableError('J_LOG_INDEX_UNAVAILABLE');
+      return answer.result;
+    });
+  }));
+  const results = await Promise.allSettled([read(primary), ...peers]);
   return selectLogQuorum(results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []), quorum.min);
 };

@@ -13,6 +13,15 @@ use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex32;
 
 use crate::processor::RuntimeDurableEnvelope;
 
+/// Match rpcEndpointIdentity in TS. Compare votes by endpoint, but retain the
+/// original canonical URL for connections and replay of the import request.
+pub(crate) fn rpc_endpoint_identity(mut url: Url) -> Result<String, url::ParseError> {
+    if matches!(url.host_str(), Some("127.0.0.1" | "[::1]")) {
+        url.set_host(Some("localhost"))?;
+    }
+    Ok(url.to_string())
+}
+
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -218,6 +227,7 @@ pub(crate) fn decode_import_request(
         return Err(err(format!("RPC_COUNT_UNSUPPORTED:{}", raw_rpcs.len())));
     }
     let mut rpcs = Vec::with_capacity(raw_rpcs.len());
+    let mut endpoints = std::collections::BTreeSet::new();
     for raw in raw_rpcs {
         let source = raw.as_str().ok_or_else(|| err("RPC_STRING"))?;
         let parsed = Url::parse(source).map_err(|_| err("RPC_URL"))?;
@@ -226,12 +236,15 @@ pub(crate) fn decode_import_request(
         }
         let canonical = parsed.to_string();
         if canonical != source
-            || rpcs.contains(&canonical)
             || parsed.fragment().is_some()
             || !parsed.username().is_empty()
             || parsed.password().is_some()
         {
             return Err(err("RPC_NON_CANONICAL"));
+        }
+        let identity = rpc_endpoint_identity(parsed).map_err(|_| err("RPC_URL"))?;
+        if !endpoints.insert(identity) {
+            return Err(err("RPC_DUPLICATED"));
         }
         rpcs.push(canonical);
     }
@@ -842,6 +855,11 @@ mod tests {
             encode_import_request(&decode_import_request(&multi).unwrap()),
             multi
         );
+        for alias in ["http://127.0.0.1:8545/", "http://[::1]:8545/"] {
+            let mut duplicate = multi.clone();
+            duplicate["rpcs"][1] = json!(alias);
+            assert!(decode_import_request(&duplicate).is_err());
+        }
         multi["rpcPolicy"]["min"] = json!(3);
         assert!(decode_import_request(&multi).is_err());
         assert_eq!(

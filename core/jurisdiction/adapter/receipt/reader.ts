@@ -469,12 +469,10 @@ export const readAuthenticatedReceiptRange = async (
     const filters = watcherLogFilters(addresses, fromBlock, toBlock, profile.indexedEvents.wallet);
     const beforeTip = before.at(-1);
     if (!beforeTip) throw new Error('J_RECEIPT_EMPTY_RANGE');
-    const query = () => {
-      const calls = filters.map(filter => ({ method: 'eth_getLogs', params: [filter] }));
-      return sendBatch ? sendBatch(calls) : Promise.all(calls.map(call => send(call.method, call.params)));
-    };
+    if (profile.chainId === undefined) throw new Error('J_RECEIPT_INDEX_CHAIN_REQUIRED');
     const { keys, hits } = await discoverIndexedLogs(
-      query, filters, beforeTip.hash, raw => normalizeIndexedLogs(raw, filters, fromBlock, toBlock),
+      sendBatch ?? (calls => Promise.all(calls.map(call => send(call.method, call.params)))),
+      filters, profile.chainId, beforeTip.hash, raw => normalizeIndexedLogs(raw, filters, fromBlock, toBlock),
       profile.indexedEvents.quorum,
     );
     const heights = [...new Set([...hits, ...profile.indexedEvents.checkpoints,

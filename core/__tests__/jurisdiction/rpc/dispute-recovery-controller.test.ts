@@ -2,6 +2,7 @@ import { expect, spyOn, test } from 'bun:test';
 import { ethers } from 'ethers';
 import { sealedHeader } from '../../helpers/jurisdiction/sealed-header';
 import { Depository__factory, EntityRegistry__factory } from '../../../../jurisdictions/typechain-types';
+import { readAuthenticatedReceiptRange } from '../../../jurisdiction/adapter/receipt-root';
 import { createRpcWatcherController } from '../../../jurisdiction/adapter/rpc/watcher/rpc-watcher-controller';
 import { startWatcherFromStorageAnchor } from '../../../jurisdiction/adapter/rpc/watcher/rpc-watcher-anchor-start';
 import { runWatcherPoll } from '../../../jurisdiction/adapter/rpc/watcher/rpc-watcher-poll';
@@ -184,6 +185,29 @@ test('a j_anchor that one Entity committed and another dropped resumes full hist
     expect(events).toEqual([{ event: 'j_watch_anchor_refused', height: 42, replicas: [refusedKey] }]);
     expect(session.lastSyncedBlock).toBe(0);
     expect(getMinimumScannedSignerJHeight(f.env, f.watcher)).toBe(0);
+  } finally { await f.provider.destroy(); }
+});
+
+test('a malformed or stale single-node index retries the same range before accepting an empty page', async () => {
+  const f = setup(41);
+  f.chain.replacement = block42.hash;
+  const read = (tip: string, logs: unknown) => readAuthenticatedReceiptRange(
+    (method, params) => f.provider.send(method, params), 42, 42, [depositoryAddress],
+    { chainId: 31337, indexedEvents: { checkpoints: [] } },
+    async calls => {
+      if (!calls.some(call => call.method === 'eth_getLogs')) {
+        return Promise.all(calls.map(call => f.provider.send(call.method, call.params)));
+      }
+      expect(calls.map(call => call.method)).toEqual(['eth_chainId', 'eth_getBlockByNumber', 'eth_getLogs']);
+      return ['0x7a69', { number: '0x2a', hash: tip }, logs];
+    },
+  );
+  try {
+    for (const result of [() => read(fork42.hash, []), () => read(block42.hash, [null])]) {
+      const failure = await result().then(() => undefined, error => error);
+      expect(isTransientRpcUnavailableError(failure)).toBe(true);
+    }
+    expect((await read(block42.hash, [])).logs).toEqual([]);
   } finally { await f.provider.destroy(); }
 });
 
