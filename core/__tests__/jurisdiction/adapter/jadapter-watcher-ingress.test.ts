@@ -983,6 +983,13 @@ describe('JAdapter watcher ingress', () => {
     env.state.eReplicas.set(`${entityId}:${retiredSignerId}`, retired);
     env.state.eReplicas.set(`${entityId}:${currentSignerId}`, current);
 
+    const pending = {
+      fromBlock: 1, toBlock: 10, tipBlockHash: `0x${'10'.repeat(32)}`,
+      replicaKeys: new Set([`${entityId}:${retiredSignerId}`]),
+    };
+    expect(isWatcherJHistoryRangeDurable(env, pending)).toBe(true);
+    pending.replicaKeys.add(`${entityId}:${currentSignerId}`);
+    expect(isWatcherJHistoryRangeDurable(env, pending)).toBe(false);
     expect(isEntityReplicaRelevantToWatcher(env, retired, watcher)).toBe(false);
     expect(isEntityReplicaRelevantToWatcher(env, current, watcher)).toBe(true);
     expect(getMinimumCommittedSignerJHeight(env, watcher)).toBe(current.state.lastFinalizedJHeight);

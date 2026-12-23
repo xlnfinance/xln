@@ -18,6 +18,7 @@ import { markLocalJAuthorityRuntimeTx } from '../../../machine/registration-evid
 import {
   findWatcherJurisdictionReplica,
   getMinimumCommittedSignerJHeight,
+  isEntityReplicaRelevantToWatcher,
   requireWatcherJurisdictionReplica,
   watcherChainIdOf,
 } from './watcher-replica';
@@ -143,6 +144,9 @@ export const isWatcherJHistoryRangeDurable = (
   for (const replicaKey of range.replicaKeys) {
     const replica = env.state.eReplicas?.get(replicaKey);
     if (!replica) return false;
+    // Board rotation can retire a seat between enqueue and the WAL check.
+    // The next poll independently checks coverage for every new active seat.
+    if (!isEntityReplicaRelevantToWatcher(env, replica)) continue;
     const anchor = getEntityCertifiedJAnchor(replica.state);
     if (anchor && anchor.height > range.toBlock) {
       assertValidatorJHistoryMatchesCertifiedAnchor(replica.state, replica.jHistory);

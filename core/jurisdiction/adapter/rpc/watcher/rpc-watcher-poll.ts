@@ -2,13 +2,13 @@ import { emptyDisputeReferences, referencesThrough } from '../../../../protocol/
 import { readAuthenticatedReceiptRange } from '../../receipt-root';
 import { rebuildWatcherDisputeReferences } from './rpc-watcher-reference-recovery';
 import { getEntityCertifiedJAnchor, getValidatorJExpectedBlockHash } from '../../../machine/local-history';
+import type { JReplica } from '../../../../types/jurisdiction-runtime';
 import type { RuntimeReplica } from '../../../../runtime/types';
 import { getJScanHistory } from '../../../../runtime/mempool/j-scan-carry';
 import {
   findWatcherJurisdictionReplica,
   getMinimumCommittedSignerJHeight,
   getMinimumScannedSignerJHeight,
-  getWatcherStartBlock,
   isEntityReplicaRelevantToWatcher,
   isWatcherJHistoryRangeDurable,
   updateWatcherJurisdictionCursor,
@@ -43,25 +43,20 @@ const pauseForQuiesce = (request: PollRequest, details: Record<string, unknown>)
   });
 };
 
-const commitScannedWatcherCursor = (session: RpcWatcherSession, services: RpcWatcherServices): number => {
-  const env = session.env;
-  const currentCursor = Math.max(0, getWatcherStartBlock(env, services.depositoryAddress, services.chainId) - 1);
-  const watcherReplica = findWatcherJurisdictionReplica(env, services.depositoryAddress, services.chainId);
-  if (!watcherReplica) {
-    throw new Error(`J_WATCHER_JURISDICTION_NOT_FOUND:cursor:${services.chainId}:` + services.depositoryAddress);
-  }
-  // Empty authenticated tails are deliberately not durable Runtime progress.
-  // Only the Entity-certified common prefix may advance the WAL cursor.
-  const certifiedCursor = getMinimumCommittedSignerJHeight(env, watcherReplica);
-  const durableCandidate =
-    certifiedCursor === null ? currentCursor : Math.min(session.lastSyncedBlock, certifiedCursor);
-  // Every active seat already contributed its Entity height to the minimum.
-  // A second list of pending votes would retain retired seats indefinitely.
-  const resolvedCursor = Math.max(currentCursor, durableCandidate);
-  if (resolvedCursor > currentCursor) {
-    updateWatcherJurisdictionCursor(env, resolvedCursor, services.depositoryAddress, services.chainId, session.disputeReferences);
-  }
-  return resolvedCursor;
+// The watcher owns the live scan. Only Entity frames own finality. The WAL
+// cursor is a conservative restart point shared by all current local seats.
+const commitScannedWatcherCursor = (
+  session: RpcWatcherSession,
+  services: RpcWatcherServices,
+  watcher: JReplica,
+): void => {
+  const certified = getMinimumCommittedSignerJHeight(session.env, watcher);
+  if (certified === null) return;
+  const through = Math.min(session.lastSyncedBlock, certified);
+  if (BigInt(through) <= watcher.blockNumber) return;
+  updateWatcherJurisdictionCursor(
+    session.env, through, services.depositoryAddress, services.chainId, session.disputeReferences,
+  );
 };
 
 const waitForPendingHistory = (request: PollRequest): boolean => {
@@ -122,7 +117,7 @@ const auditCanonicalStateWhenDue = async (
 
 const resolveExpectedParent = (
   env: RuntimeReplica,
-  watcherReplica: NonNullable<ReturnType<typeof findWatcherJurisdictionReplica>>,
+  watcherReplica: JReplica,
   parentHeight: number,
 ): { hash?: string; finalized: boolean } => {
   if (parentHeight <= 0) return { finalized: false };
@@ -223,11 +218,11 @@ export const runWatcherPoll = async (request: PollRequest): Promise<void> => {
     session.lastSyncedBlock = Math.min(session.lastSyncedBlock, target);
   }
   const fromBlock = nextFromBlock();
-  const committedCursor = commitScannedWatcherCursor(session, services);
+  commitScannedWatcherCursor(session, services, watcherReplica);
   if (fromBlock > safeToBlock) {
     // The canonical audit validated the restored local frontier. Report that
     // scan without promoting the Entity-certified semantic cursor.
-    session.scanProgress = { scannedThroughHeight: Math.min(Math.max(session.lastSyncedBlock, committedCursor), safeToBlock) };
+    session.scanProgress = { scannedThroughHeight: safeToBlock };
     return;
   }
   const toBlock = resolveWatcherPollToBlock(fromBlock, safeToBlock, session.maxBlocksPerPoll);

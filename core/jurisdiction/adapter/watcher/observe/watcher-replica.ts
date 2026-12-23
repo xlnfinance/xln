@@ -47,12 +47,13 @@ const isCurrentBoardWatcherReplica = (
 export const isEntityReplicaRelevantToWatcher = (
   env: RuntimeReplica,
   replica: Pick<EntityReplica, 'signerId' | 'state'>,
-  watcher: JReplica,
+  watcher?: JReplica,
 ): boolean => {
   // A retired or observer replica may retain the complete Entity state for
   // audit/synchronization, but it no longer votes on future jurisdiction
   // prefixes and must not hold the shared watcher cursor behind the new board.
   if (!isCurrentBoardWatcherReplica(replica)) return false;
+  if (!watcher) return true;
   const jurisdiction = replica.state?.config?.jurisdiction;
   if (!jurisdiction) return (env.state.jReplicas?.size ?? 0) <= 1;
 
@@ -88,11 +89,12 @@ export const getMinimumCommittedSignerJHeight = (
 ): number | null => {
   let minimum: number | null = null;
   for (const replica of env.state.eReplicas?.values() || []) {
-    if (!isCurrentBoardWatcherReplica(replica)) continue;
-    if (watcher && !isEntityReplicaRelevantToWatcher(env, replica, watcher)) continue;
-    const height = Number(replica.state?.lastFinalizedJHeight ?? 0);
-    if (!Number.isFinite(height) || height < 0) continue;
-    minimum = minimum === null ? Math.floor(height) : Math.min(minimum, Math.floor(height));
+    if (!isEntityReplicaRelevantToWatcher(env, replica, watcher)) continue;
+    const height = replica.state.lastFinalizedJHeight;
+    if (!Number.isSafeInteger(height) || height < 0) {
+      throw new Error(`J_WATCHER_ENTITY_FINALITY_HEIGHT_INVALID:${String(height)}`);
+    }
+    minimum = minimum === null ? height : Math.min(minimum, height);
   }
   return minimum;
 };
@@ -114,8 +116,7 @@ export const getMinimumScannedSignerJHeight = (
 ): number | null => {
   let minimum: number | null = null;
   for (const [replicaKey, replica] of env.state.eReplicas) {
-    if (!isCurrentBoardWatcherReplica(replica)) continue;
-    if (watcher && !isEntityReplicaRelevantToWatcher(env, replica, watcher)) continue;
+    if (!isEntityReplicaRelevantToWatcher(env, replica, watcher)) continue;
     const height = contiguousJHeight(replica, getJScanHistory(env, replicaKey, replica));
     minimum = minimum === null ? height : Math.min(minimum, height);
   }
