@@ -6,7 +6,7 @@ import { createRpcWatcherController } from '../../../jurisdiction/adapter/rpc/wa
 import { startWatcherFromStorageAnchor } from '../../../jurisdiction/adapter/rpc/watcher/rpc-watcher-anchor-start';
 import { runWatcherPoll } from '../../../jurisdiction/adapter/rpc/watcher/rpc-watcher-poll';
 import type { RpcWatcherServices, RpcWatcherSession } from '../../../jurisdiction/adapter/rpc/watcher/rpc-watcher-types';
-import { isRpcWatcherTransientError } from '../../../jurisdiction/adapter/rpc/rpc-adapter';
+import { isTransientRpcUnavailableError } from '../../../jurisdiction/adapter/rpc-public';
 import { getMinimumScannedSignerJHeight } from '../../../jurisdiction/adapter/watcher';
 import { rewindValidatorJHistory } from '../../../jurisdiction/machine/local-history';
 import { createEntityProposalFixture } from '../../helpers/entity-proposal-fixture';
@@ -69,7 +69,7 @@ const setup = (certified: number, durable = 41) => {
       return heights.map(jHeight => ({ jHeight, jBlockHash: jHeight === 42 ? chain.replacement : localHash(jHeight) }));
     },
     sendAuthenticatedBatch: calls => Promise.all(calls.map(call => provider.send(call.method, call.params))),
-    resolveFinalityDepth: () => 0, isTransientRpcUnavailable: isRpcWatcherTransientError,
+    resolveFinalityDepth: () => 0, isTransientRpcUnavailable: isTransientRpcUnavailableError,
   };
   return { env, replica, watcher, key, reads, chain, services, controller: createRpcWatcherController(services), provider };
 };

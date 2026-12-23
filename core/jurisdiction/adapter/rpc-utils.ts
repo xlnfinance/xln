@@ -1,6 +1,6 @@
 import { ethers } from 'ethers';
 import { firstUsableContractAddress } from '../machine/contract-address';
-import { RpcTransportUnavailableError, TRANSIENT_RPC_HTTP_STATUSES } from '../../protocol/errors/j-adapter-failure';
+import { RpcTransportUnavailableError } from '../../protocol/errors/j-adapter-failure';
 
 export type RpcBatchCall = {
   method: string;
@@ -12,7 +12,7 @@ export type RpcBatchSend = (calls: readonly RpcBatchCall[]) => Promise<unknown[]
 /**
  * A JSON-RPC proxy caps how many calls one batch may carry
  * (`MAX_RPC_PROXY_BATCH_CALLS`, core/node/api/server/rpc/proxy-safety.ts) and
- * answers 413 above it, which the watcher treats as fatal. A poll reads its
+ * answers 413 above it, and the same read would never succeed. A poll reads its
  * whole block range at once, so send it as several batches instead of letting
  * the range dictate the batch size. Kept as a local constant because the
  * adapter must not import the server surface; it only has to stay at or below
@@ -72,26 +72,24 @@ export type RpcBatchResponse = {
   error?: { message?: string };
 };
 
-const decodeRpcBatchResponse = (value: unknown): RpcBatchResponse => {
+export const decodeRpcResponse = (value: unknown): RpcBatchResponse => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error('RPC_BATCH_ITEM_INVALID');
+    throw new RpcTransportUnavailableError('RPC_BATCH_ITEM_INVALID');
   }
   const item = value as Record<string, unknown>;
   const id = item['id'];
   if (id !== undefined && (!Number.isSafeInteger(id) || Number(id) < 0)) {
-    throw new Error('RPC_BATCH_ITEM_ID_INVALID');
+    throw new RpcTransportUnavailableError('RPC_BATCH_ITEM_ID_INVALID');
   }
   const error = item['error'];
   if (error !== undefined && (!error || typeof error !== 'object' || Array.isArray(error))) {
-    throw new Error('RPC_BATCH_ITEM_ERROR_INVALID');
+    throw new RpcTransportUnavailableError('RPC_BATCH_ITEM_ERROR_INVALID');
   }
-  const errorRecord =
-    error && typeof error === 'object' && !Array.isArray(error) ? (error as Record<string, unknown>) : undefined;
-  const errorMessage = typeof errorRecord?.['message'] === 'string' ? errorRecord['message'] : undefined;
+  const errorMessage = (error as { message?: unknown } | undefined)?.message;
   return {
     ...(id === undefined ? {} : { id: Number(id) }),
     ...(Object.hasOwn(item, 'result') ? { result: item['result'] } : {}),
-    ...(error === undefined ? {} : errorMessage === undefined ? { error: {} } : { error: { message: errorMessage } }),
+    ...(error === undefined ? {} : { error: typeof errorMessage === 'string' ? { message: errorMessage } : {} }),
   };
 };
 
@@ -133,26 +131,22 @@ export const sendRpcBatch = async (
     } catch (error) {
       throw transportFailure(error);
     }
-    if (!response.ok) {
-      const message = `RPC_BATCH_HTTP_${response.status}`;
-      if (TRANSIENT_RPC_HTTP_STATUSES.has(response.status)) throw new RpcTransportUnavailableError(message);
-      throw new Error(message);
-    }
+    if (!response.ok) throw new RpcTransportUnavailableError(`RPC_BATCH_HTTP_${response.status}`);
     try {
       json = await response.json();
     } catch (error) {
       if ((error as Error)?.name === 'AbortError') throw transportFailure(error);
-      throw new Error('RPC_BATCH_INVALID_RESPONSE', { cause: error });
+      throw new RpcTransportUnavailableError('RPC_BATCH_INVALID_RESPONSE', { cause: error });
     }
   } finally {
     if (timeoutHandle !== null) clearTimeout(timeoutHandle);
   }
   if (!Array.isArray(json)) {
-    throw new Error('RPC_BATCH_INVALID_RESPONSE');
+    throw new RpcTransportUnavailableError('RPC_BATCH_INVALID_RESPONSE');
   }
   const byId = new Map<number, RpcBatchResponse>();
   for (const rawItem of json) {
-    const item = decodeRpcBatchResponse(rawItem);
+    const item = decodeRpcResponse(rawItem);
     if (item.id !== undefined) {
       byId.set(item.id, item);
     }

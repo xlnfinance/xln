@@ -1,7 +1,7 @@
 import {
   JBroadcastReceiptError,
+  RpcAnswerError,
   RpcTransportUnavailableError,
-  TRANSIENT_RPC_HTTP_STATUSES,
 } from '../../../protocol/errors/j-adapter-failure';
 import { ethers, type Signer } from 'ethers';
 import { normalizeReceiptHash, parseReceiptQuantity } from '../../machine/receipt-codec';
@@ -14,6 +14,7 @@ import {
   type RpcReceipt,
 } from './rpc-boundary';
 import {
+  decodeRpcResponse,
   sendBatchInChunks,
   sendRpcBatch,
   type RpcBatchRequest,
@@ -145,11 +146,7 @@ export const parseBlockTimestamp = (raw: unknown): number => {
 
 const TRON_FETCH_TIMEOUT_MS = 10_000;
 
-/**
- * One bounded TRON HTTP round trip. Timeouts, connection failures and HTTP
- * 429/5xx are typed transport outages: the watcher retries them, where an
- * unrecognised message used to exit the process.
- */
+/** One bounded TRON HTTP round trip. */
 const fetchTronJson = async (
   config: JAdapterConfig,
   url: string,
@@ -174,17 +171,12 @@ const fetchTronJson = async (
       const timedOut = error instanceof Error && error.name === 'AbortError';
       throw new RpcTransportUnavailableError(`${label}_${timedOut ? 'TIMEOUT' : 'UNREACHABLE'}${detail}`, { cause: error });
     }
-    if (!response.ok) {
-      const message = `${label}_HTTP${detail}:${response.status}`;
-      if (TRANSIENT_RPC_HTTP_STATUSES.has(response.status)) throw new RpcTransportUnavailableError(message);
-      throw new Error(message);
-    }
+    if (!response.ok) throw new RpcTransportUnavailableError(`${label}_HTTP${detail}:${response.status}`);
     try {
       return await response.json();
     } catch (error) {
       const timedOut = error instanceof Error && error.name === 'AbortError';
-      if (timedOut) throw new RpcTransportUnavailableError(`${label}_TIMEOUT${detail}`, { cause: error });
-      throw new Error(`${label}_RESPONSE_INVALID${detail}`, { cause: error });
+      throw new RpcTransportUnavailableError(`${label}_${timedOut ? 'TIMEOUT' : 'RESPONSE_INVALID'}${detail}`, { cause: error });
     }
   } finally {
     clearTimeout(timeout);
@@ -219,29 +211,9 @@ const sendTronRpcCall = async (
     label: 'TRON_RPC',
     detail: `:${request.method}`,
   });
-  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-    throw new Error(`TRON_RPC_RESPONSE_INVALID:${request.method}`);
-  }
-  const record = payload as Record<string, unknown>;
-  const id = record['id'];
-  if (id !== undefined && (!Number.isSafeInteger(id) || Number(id) < 0)) {
-    throw new Error(`TRON_RPC_RESPONSE_INVALID:${request.method}`);
-  }
-  const error = record['error'];
-  if (error !== undefined && (!error || typeof error !== 'object' || Array.isArray(error))) {
-    throw new Error(`TRON_RPC_RESPONSE_INVALID:${request.method}`);
-  }
-  const errorRecord = error && typeof error === 'object' && !Array.isArray(error)
-    ? error as Record<string, unknown>
-    : undefined;
-  const errorMessage = typeof errorRecord?.['message'] === 'string' ? errorRecord['message'] : undefined;
-  const typedPayload: RpcBatchResponse = {
-    ...(id === undefined ? {} : { id: Number(id) }),
-    ...(Object.hasOwn(record, 'result') ? { result: record['result'] } : {}),
-    ...(error === undefined ? {} : errorMessage === undefined ? { error: {} } : { error: { message: errorMessage } }),
-  };
+  const typedPayload = decodeRpcResponse(payload);
   if (typedPayload.id !== request.id) {
-    throw new Error(`TRON_RPC_ID_MISMATCH:${request.method}:${request.id}:${String(typedPayload.id)}`);
+    throw new RpcTransportUnavailableError(`TRON_RPC_ID_MISMATCH:${request.method}:${request.id}:${String(typedPayload.id)}`);
   }
   return typedPayload;
 };
@@ -286,14 +258,14 @@ const createAuthenticatedBatchSender = (
   const responses = await sendCalls(config, batch);
   return batch.map(request => {
     const response = responses.get(request.id);
-    if (!response) throw new Error(`J_RECEIPT_BATCH_RESPONSE_MISSING:${request.id}:${request.method}`);
+    if (!response) throw new RpcTransportUnavailableError(`J_RECEIPT_BATCH_RESPONSE_MISSING:${request.id}:${request.method}`);
     if (response.error) {
-      throw new Error(
+      throw new RpcAnswerError(
         `J_RECEIPT_BATCH_CALL_FAILED:${request.id}:${request.method}:${String(response.error.message || 'unknown')}`,
       );
     }
     if (!Object.prototype.hasOwnProperty.call(response, 'result')) {
-      throw new Error(`J_RECEIPT_BATCH_RESULT_MISSING:${request.id}:${request.method}`);
+      throw new RpcTransportUnavailableError(`J_RECEIPT_BATCH_RESULT_MISSING:${request.id}:${request.method}`);
     }
     return response.result;
   });
@@ -304,7 +276,7 @@ const createHeaderReader = (
 ): RpcChainIo['readBlockHeaders'] => async heights => {
   const canonicalHeights = [...new Set(heights)].sort((left, right) => left - right);
   // The audit batch grows with authority evidence; above MAX_RPC_BATCH_CALLS
-  // the proxy answers 413, which is fatal, so split it like every range read.
+  // the proxy answers 413, so split it like every range read.
   const sendChunk: RpcBatchSend = async calls => {
     // Request id = height, unique within the deduplicated set.
     const requests: RpcBatchRequest[] = calls.map(call => ({ id: Number(call.params[0]), jsonrpc: '2.0', ...call }));
@@ -321,7 +293,7 @@ const createHeaderReader = (
       ? response.result as { hash?: unknown; number?: unknown; parentHash?: unknown }
       : null;
     if (response?.error || !block) {
-      throw new Error(`J_HISTORY_HEADER_MISSING:height=${id} error=${String(response?.error?.message || 'none')}`);
+      throw new RpcTransportUnavailableError(`J_HISTORY_HEADER_MISSING:height=${id} error=${String(response?.error?.message || 'none')}`);
     }
     const number = Number(parseReceiptQuantity(block.number, 'HEADER_BLOCK_NUMBER'));
     if (number !== id) throw new Error(`J_HISTORY_HEADER_NUMBER_MISMATCH:expected=${id}:actual=${number}`);
@@ -336,7 +308,7 @@ const createHeaderReader = (
     const child = headers[index];
     if (!parent || !child) continue;
     if (child.jHeight === parent.jHeight + 1 && child.parentHash !== parent.jBlockHash) {
-      throw new Error(
+      throw new RpcTransportUnavailableError(
         `J_HISTORY_HEADER_PARENT_MISMATCH:height=${child.jHeight}:expected=${parent.jBlockHash}:actual=${child.parentHash}`,
       );
     }

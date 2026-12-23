@@ -1,5 +1,4 @@
 import { refillSigningBoundaries } from './rpc-watcher-checkpoints';
-import { watcherLogSources } from '../../receipt/log-quorum';
 import { emptyDisputeReferences, referencesThrough } from '../../../../protocol/dispute/reference-state';
 import { readAuthenticatedReceiptRange } from '../../receipt-root';
 import { rebuildWatcherDisputeReferences } from './rpc-watcher-reference-recovery';
@@ -23,7 +22,7 @@ import {
 } from '../../watcher/observe/watcher-poll-policy';
 import { startWatcherFromStorageAnchor } from './rpc-watcher-anchor-start';
 import { auditWatcherCanonicalState } from './rpc-watcher-canonical';
-import { applyAuthenticatedWatcherRange } from './rpc-watcher-ingress';
+import { applyAuthenticatedWatcherRange, receiptProfile } from './rpc-watcher-ingress';
 import type { RpcWatcherServices, RpcWatcherSession, RpcWatcherTrace } from './rpc-watcher-types';
 
 type PollRequest = {
@@ -211,13 +210,7 @@ export const runWatcherPoll = async (request: PollRequest): Promise<void> => {
         request.trace.toBlock = to;
         return readAuthenticatedReceiptRange(
           (method, params) => services.provider.send(method, params), from, to, [services.depositoryAddress],
-          services.mode === 'tron'
-            ? { commitment: 'tron-complete-receipts', nativeRpc: { chainId: services.chainId,
-                rpcUrl: services.rpcUrl ?? '', solidifiedThroughHeight: safeHead } }
-            : {
-                commitment: 'ethereum-trie', chainId: services.chainId,
-                indexedEvents: { checkpoints: [], ...watcherLogSources(watcherReplica, services.rpcUrl) },
-              }, services.sendAuthenticatedBatch);
+          receiptProfile(services, watcherReplica, to, safeHead, { checkpoints: [] }), services.sendAuthenticatedBatch);
       },
     });
     if (!references || request.isCancelled() || isIngressPaused(session.env)) return;

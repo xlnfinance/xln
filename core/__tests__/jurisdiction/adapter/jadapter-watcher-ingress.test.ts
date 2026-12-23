@@ -49,7 +49,6 @@ import { Depository__factory } from '../../../../jurisdictions/typechain-types';
 import { encodeInt512 } from '../../../protocol/crypto/abi-money';
 import { safeStringify } from '../../../protocol/serialization';
 import { RpcTransportUnavailableError } from '../../../protocol/errors/j-adapter-failure';
-import { isRpcWatcherTransientError } from '../../../jurisdiction/adapter/rpc/rpc-adapter';
 import { createWatchedErc20TokenReader } from '../../../jurisdiction/adapter/rpc-watcher-inputs';
 import {
   canonicalJurisdictionEventsHash,
@@ -345,7 +344,7 @@ describe('JAdapter watcher ingress', () => {
       );
       expect(error).toBeInstanceOf(Error);
       expect(error.cause).toBe(failure);
-      expect(isRpcWatcherTransientError(error)).toBe(failure instanceof RpcTransportUnavailableError);
+      expect(isTransientRpcUnavailableError(error)).toBe(failure instanceof RpcTransportUnavailableError);
     }
     transportFailure = undefined;
     expect(await readWatchedTokens()).toEqual(refreshed);
@@ -479,58 +478,6 @@ describe('JAdapter watcher ingress', () => {
     expect(shouldEmitExternalWalletAllowanceDelta(tracked, tokenA, spenderA, 101)).toBe(true);
     expect(shouldEmitExternalWalletAllowanceDelta(tracked, tokenA, spenderA, 80)).toBe(false);
     expect(shouldEmitExternalWalletAllowanceDelta(tracked, tokenA, spenderB, 101)).toBe(false);
-  });
-
-  test('RPC proxy upstream timeout is transient for the watcher', () => {
-    const error = new Error(
-      'server response 502 Bad Gateway (responseBody={"error":"PROXY_UPSTREAM_TIMEOUT:5000"}, code=SERVER_ERROR)',
-    ) as Error & { code?: string; info?: unknown };
-    error.code = 'SERVER_ERROR';
-    error.info = {
-      requestUrl: 'https://localhost:20364/rpc',
-      responseStatus: '502 Bad Gateway',
-      responseBody: '{"error":"PROXY_UPSTREAM_TIMEOUT:5000","upstream":"http://localhost:20360/"}',
-    };
-
-    expect(isTransientRpcUnavailableError(error)).toBe(true);
-    expect(
-      isTransientRpcUnavailableError(
-        Object.assign(new Error('server response 500 Internal Server Error (code=SERVER_ERROR)'), {
-          code: 'SERVER_ERROR',
-          info: {
-            requestUrl: 'https://localhost:20364/rpc2',
-            responseStatus: '500 Internal Server Error',
-            responseBody: 'Internal Server Error',
-          },
-        }),
-      ),
-    ).toBe(true);
-    expect(isTransientRpcUnavailableError(new Error('RPC_BATCH_HTTP_500'))).toBe(true);
-    expect(isTransientRpcUnavailableError(new Error('RPC_BATCH_TIMEOUT:5000'))).toBe(true);
-    expect(isTransientRpcUnavailableError(new SyntaxError('Unexpected end of JSON input'))).toBe(true);
-    expect(isTransientRpcUnavailableError(new Error('J_HISTORY_HEADER_MISSING:height=34 error=none'))).toBe(true);
-    expect(isTransientRpcUnavailableError(new Error('J_HISTORY_FINALIZED_REORG:34'))).toBe(false);
-    expect(isTransientRpcUnavailableError(new Error('EXTERNAL_WALLET_BASELINE_MISSING'))).toBe(false);
-    expect(isTransientRpcUnavailableError(new Error('execution reverted: INSUFFICIENT_RESERVE'))).toBe(false);
-  });
-
-  test('RPC missing-block responses retry while malformed authority evidence remains fatal', () => {
-    // Exact Sepolia incident: the provider announced a tip before serving its header.
-    for (const message of [
-      'J_HISTORY_HEADER_MISSING:height=11904945 error=block not found with number 0xb5a7b1',
-      'J_RECEIPT_BATCH_CALL_FAILED:1:eth_getBlockByNumber:block not found with number 0x1',
-    ])
-      expect(isTransientRpcUnavailableError(new Error(message))).toBe(true);
-    for (const message of [
-      'J_HISTORY_HEADER_MISSING:height=11904945 error=invalid params',
-      'J_HISTORY_HEADER_MISSING:height=11904945 error=block not found with number 0xwrong',
-      'J_HISTORY_HEADER_NUMBER_MISMATCH:expected=11904945:actual=11904944',
-      'J_HISTORY_HEADER_PARENT_MISMATCH:height=11904945',
-      'J_HISTORY_FINALIZED_REORG:11904945',
-      'J_RECEIPT_BATCH_CALL_FAILED:1:eth_call:block not found with number 0x1',
-      'block not found with number 0xb5a7b1',
-    ])
-      expect(isTransientRpcUnavailableError(new Error(message))).toBe(false);
   });
 
   test('RPC watcher bounds historical catch-up without skipping the safe tip', () => {

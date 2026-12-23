@@ -5,7 +5,6 @@ import type { JAdapter } from '../types';
 import { safeStringify } from '../../../protocol/serialization';
 import { scheduler } from 'node:timers/promises';
 import { getLiveJAdapterEntries } from '../../../runtime/j-submit/live-jadapters';
-import { isRpcTransportUnavailable } from '../../../protocol/errors/j-adapter-failure';
 import { isTransientRpcUnavailableError } from '../rpc-public';
 
 import {
@@ -42,7 +41,7 @@ const readChainHead = async (read: () => Promise<number>): Promise<number> => {
     try {
       return await read();
     } catch (error) {
-      if (!isRpcTransportUnavailable(error) && !isTransientRpcUnavailableError(error)) throw error;
+      if (!isTransientRpcUnavailableError(error)) throw error;
       if (performance.now() + delayMs >= deadline) throw error;
       await scheduler.wait(delayMs);
     }

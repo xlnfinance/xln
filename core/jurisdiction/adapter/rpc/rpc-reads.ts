@@ -81,25 +81,11 @@ const settleInOrder = async <T>(reads: ReadonlyArray<() => Promise<T>>): Promise
   });
 };
 
-const readTokenMetadata = async <T>(tokenId: number, field: string, read: () => Promise<T>): Promise<T> => {
-  try {
-    return await read();
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    throw new TokenRegistryReadError(`TOKEN_METADATA_UNAVAILABLE:${tokenId}:${field}:${reason}`, error);
-  }
-};
-
-const readOptionalDisplayMetadata = async (
-  read: () => Promise<string>,
-  placeholder: string,
-): Promise<string> => {
-  try {
-    const trimmed = String(await read()).trim();
-    return trimmed.length > 0 ? trimmed : placeholder;
-  } catch {
-    return placeholder;
-  }
+/** The node ran the call and the contract reverted, ran out of gas or hit a bad opcode. */
+const isExecutionFailure = (error: unknown): boolean => {
+  const { code, error: answer } = error as { code?: unknown; error?: { message?: unknown } };
+  return code === 'CALL_EXCEPTION' ||
+    /revert|out of gas|opcode|invalid jump|stack/i.test(String(answer?.message ?? ''));
 };
 
 type PinnedBlockCall = Readonly<{
@@ -114,33 +100,51 @@ export const readErc20TokenInfo = async (
   externalTokenId: bigint,
   pinnedBlock?: PinnedBlockCall,
 ): Promise<JTokenInfo> => {
-  const callField = <T>(name: string) => async (): Promise<T> => {
-    if (pinnedBlock) {
-      const raw = await pinnedBlock.sendRpc('eth_call', [
-        { to: contractAddress, data: ERC20_METADATA_INTERFACE.encodeFunctionData(name) },
-        { blockHash: pinnedBlock.blockHash },
-      ]);
-      if (typeof raw !== 'string' || !raw.startsWith('0x')) {
-        throw new Error(`ERC20_BLOCK_HASH_CALL_INVALID:${name}`);
-      }
-      return ERC20_METADATA_INTERFACE.decodeFunctionResult(name, raw)[0] as T;
-    }
-    const erc20 = new ethers.Contract(contractAddress, ERC20_METADATA_INTERFACE, provider);
-    return (erc20.getFunction(name) as (...args: unknown[]) => Promise<T>)();
+  const call = async (field: string): Promise<string> => {
+    const request = { to: contractAddress, data: ERC20_METADATA_INTERFACE.encodeFunctionData(field) };
+    const raw = pinnedBlock
+      ? await pinnedBlock.sendRpc('eth_call', [request, { blockHash: pinnedBlock.blockHash }])
+      : await provider.call(request);
+    if (typeof raw !== 'string' || !raw.startsWith('0x')) throw new Error(`ERC20_CALL_INVALID:${field}`);
+    return raw;
   };
-  // Only `decimals` is consensus-critical for swap/book math; `symbol` and `name`
-  // are display-only so a broken or malicious ERC-20 returning empty/reverting
-  // display strings can never crash the jurisdiction watcher and stall disputes.
-  const [symbol, name, rawDecimals] = await settleInOrder<string | bigint>([
-    () => readOptionalDisplayMetadata(callField<string>('symbol'), `TKN-${tokenId}`),
-    () => readOptionalDisplayMetadata(callField<string>('name'), `Token #${tokenId}`),
-    () => readTokenMetadata(tokenId, 'decimals', callField<bigint>('decimals')),
-  ]);
-  const decimals = Number(rawDecimals);
+  const decode = (field: string, raw: string): unknown => ERC20_METADATA_INTERFACE.decodeFunctionResult(field, raw)[0];
+  const unavailable = (field: string, error: unknown): TokenRegistryReadError => new TokenRegistryReadError(
+    `TOKEN_METADATA_UNAVAILABLE:${tokenId}:${field}:${error instanceof Error ? error.message : String(error)}`, error,
+  );
+  // A display string, or the placeholder when the contract has none to give: no contract may stop the watcher. A
+  // failure of the node is no answer of the contract. A placeholder committed for it would contradict the real string
+  // for good. Rust `read_token_string`.
+  const readDisplayText = async (field: string, placeholder: string): Promise<string> => {
+    let raw: string;
+    try {
+      raw = await call(field);
+    } catch (error) {
+      if (isExecutionFailure(error)) return placeholder;
+      throw unavailable(field, error);
+    }
+    try {
+      return String(decode(field, raw)).trim() || placeholder;
+    } catch {
+      return placeholder;
+    }
+  };
+  const readDecimals = async (): Promise<number> => {
+    try {
+      return Number(decode('decimals', await call('decimals')));
+    } catch (error) {
+      throw unavailable('decimals', error);
+    }
+  };
+  const [symbol, name, decimals] = await settleInOrder<string | number>([
+    () => readDisplayText('symbol', `TKN-${tokenId}`),
+    () => readDisplayText('name', `Token #${tokenId}`),
+    readDecimals,
+  ]) as [string, string, number];
   if (!Number.isSafeInteger(decimals) || decimals < 0 || decimals > 255) {
     throw new TokenRegistryReadError(`TOKEN_METADATA_INVALID:${tokenId}:decimals:${String(decimals)}`);
   }
-  return { symbol: String(symbol), name: String(name), address: contractAddress, decimals, tokenId, tokenType: 0, externalTokenId };
+  return { symbol, name, address: contractAddress, decimals, tokenId, tokenType: 0, externalTokenId };
 };
 
 const buildTokenRegistryInfo = async (

@@ -1,4 +1,4 @@
-import { RpcTransportUnavailableError } from '../../../../protocol/errors/j-adapter-failure';
+import { replacedBlockError } from '../../../../protocol/errors/j-adapter-failure';
 import type { RuntimeReplica, RuntimeTx } from '../../../../runtime/types';
 import type { JReplica } from '../../../../types/jurisdiction-runtime';
 import { enqueueRuntimeInput } from '../../../../runtime/mempool/input-queue';
@@ -41,7 +41,7 @@ export const refillSigningBoundaries = async (
     const tip = history.contiguousThroughHeight;
     if (!hashes.has(tip)) return true;
     if (hashes.get(tip) !== history.blockHashes.get(tip)) {
-      throw new RpcTransportUnavailableError(`J_RECEIPT_RANGE_REORG:height=${tip}`);
+      throw replacedBlockError(null, `height=${tip}`);
     }
     for (const height of needed) {
       if (height <= replica.state.lastFinalizedJHeight || height >= tip || history.blockHashes.has(height)) continue;

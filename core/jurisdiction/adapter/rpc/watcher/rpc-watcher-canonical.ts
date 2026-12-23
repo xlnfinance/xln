@@ -6,6 +6,7 @@ import {
   getEntityCertifiedJAnchor,
   getValidatorJExpectedBlockHash,
 } from '../../../machine/local-history';
+import { RpcAnswerError } from '../../../../protocol/errors/j-adapter-failure';
 import type { EntityReplica } from '../../../../entity/types';
 import type { RuntimeReplica } from '../../../../runtime/types';
 import type { CertifiedBoardRegistryState } from '../../../../types/entity-board-registry';
@@ -58,9 +59,9 @@ type EmitWatcherDebug = (payload: Record<string, unknown>) => void;
 /**
  * The node answered that it no longer serves state at `height` (Anvil beyond its
  * prune-history window): `height` lies strictly below the head it reports. Only
- * this exact answer skips that height's storage observation; a current or
- * future height, malformed proofs, hash/root/value mismatches and every other
- * failure stay fail-stop. The history fold stays authoritative either way.
+ * this exact answer skips that height's storage observation. A malformed proof
+ * or a mismatch of a hash, a root or a value stays fail-stop. The history fold
+ * stays authoritative either way.
  */
 export const isHistoricalStateUnavailable = (error: unknown, height: number): boolean => {
   const message = new RegExp(`^BlockOutOfRangeError: block height is (\\d+) but requested was ${height}$`);
@@ -506,7 +507,8 @@ const assertEntityDebtProvenance = async (
           depository: services.depositoryAddress, authenticatedBlockHash: blockHash, entry,
         }).then(() => { proven += 1; }, error => {
           if (!(error instanceof RawTransactionsRefusedError)) throw error;
-          if (services.isTransientRpcUnavailable(error.cause)) throw error.cause;
+          // An outage is asked again. A node that answers without the method keeps its refusal.
+          if (!(error.cause instanceof RpcAnswerError) && services.isTransientRpcUnavailable(error.cause)) throw error.cause;
           refused += 1;
         });
       }

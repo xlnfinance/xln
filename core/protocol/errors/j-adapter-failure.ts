@@ -9,9 +9,9 @@ export class JBroadcastReceiptError extends Error {
 }
 
 /**
- * A transport-level outage (timeout, connection failure, HTTP 429/5xx) from a
- * request an adapter issued itself. Typed so watchers never guess from message
- * text whether TRON/RPC calls failed transiently.
+ * A node gave no usable answer: an outage, a timeout, any HTTP error, a body that is not JSON-RPC, a block that it does
+ * not serve yet or a chain tip that moved between two reads. A watcher reads the same range again. Only bytes that
+ * contradict authenticated history stop it: one bad node must not take down a Runtime that serves other chains.
  */
 export class RpcTransportUnavailableError extends Error {
   constructor(message: string, options?: { cause?: unknown }) {
@@ -20,8 +20,15 @@ export class RpcTransportUnavailableError extends Error {
   }
 }
 
+/** The node answered this one call with a JSON-RPC error. Providers throttle this way under HTTP 200. */
+export class RpcAnswerError extends RpcTransportUnavailableError {}
+
+/** The chain that a node serves replaced a block. Fatal only when an Entity already certified that block. */
+export const replacedBlockError = (finalizedCode: string | null, detail: string): Error =>
+  finalizedCode ? new Error(`${finalizedCode}:${detail}`) : new RpcTransportUnavailableError(`J_RECEIPT_RANGE_REORG:${detail}`);
+
 /** Missing hash-bound dispute bytes may become available on a later evidence read. */
-export class DisputeEvidenceUnavailableError extends Error {
+export class DisputeEvidenceUnavailableError extends RpcTransportUnavailableError {
   constructor(
     readonly code:
       | 'J_DISPUTE_EVENT_START_BLOCK_MISSING'
@@ -34,8 +41,6 @@ export class DisputeEvidenceUnavailableError extends Error {
     this.name = 'DisputeEvidenceUnavailableError';
   }
 }
-
-export const TRANSIENT_RPC_HTTP_STATUSES: ReadonlySet<number> = new Set([429, 500, 502, 503, 504]);
 
 export const isRpcTransportUnavailable = (error: unknown): boolean => {
   for (let current = error, depth = 0; current !== undefined && depth < 8; depth += 1) {

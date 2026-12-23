@@ -14,7 +14,7 @@ import {
   stageSeenLogs,
 } from '../../watcher';
 import { prepareAuthenticatedWatcherIngress } from '../../rpc-public';
-import { readAuthenticatedReceiptRange } from '../../receipt-root';
+import { readAuthenticatedReceiptRange, type ReceiptReadProfile } from '../../receipt-root';
 import { buildTrackedExternalOwners } from '../../rpc-watcher-inputs';
 import { decodeAuthenticatedWatcherEvents } from '../../rpc-watcher-events';
 import type {
@@ -25,15 +25,23 @@ import type { JEvent } from '../../types';
 
 type WatcherReplica = NonNullable<ReturnType<typeof findWatcherJurisdictionReplica>>;
 
-const requireNativeRpcUrl = (services: RpcWatcherServices): string => {
-  if (!services.rpcUrl) throw new Error('J_AUTHORITY_NATIVE_RPC_SOURCE_MISSING');
-  return services.rpcUrl;
-};
-
-const requireNativeSolidifiedHeight = (request: AuthenticatedWatcherRangeRequest): number => {
-  const height = request.nativeSolidifiedThroughHeight;
-  if (height === undefined || height < request.toBlock) throw new Error('J_AUTHORITY_NATIVE_UNSOLIDIFIED_RANGE');
-  return height;
+/** How the watcher proves one range. TRON has no receipt root, so its complete solidified receipts are read instead. */
+export const receiptProfile = (
+  services: RpcWatcherServices,
+  watcherReplica: WatcherReplica,
+  toBlock: number,
+  solidifiedThroughHeight: number | undefined,
+  indexed: Omit<NonNullable<ReceiptReadProfile['indexedEvents']>, 'quorum'>,
+): ReceiptReadProfile => {
+  const { chainId, rpcUrl, mode } = services;
+  if (mode !== 'tron') {
+    return { chainId, commitment: 'ethereum-trie', indexedEvents: { ...indexed, ...watcherLogSources(watcherReplica, rpcUrl) } };
+  }
+  if (!rpcUrl) throw new Error('J_AUTHORITY_NATIVE_RPC_SOURCE_MISSING');
+  if (solidifiedThroughHeight === undefined || solidifiedThroughHeight < toBlock) {
+    throw new Error('J_AUTHORITY_NATIVE_UNSOLIDIFIED_RANGE');
+  }
+  return { chainId, commitment: 'tron-complete-receipts', nativeRpc: { chainId, rpcUrl, solidifiedThroughHeight } };
 };
 
 export type AuthenticatedWatcherRangeRequest = {
@@ -196,22 +204,10 @@ export const applyAuthenticatedWatcherRange = async (
       entityRegistryAddress,
       ...watchedTokens.map(token => token.address),
     ],
-    {
-      chainId: request.services.chainId,
-      commitment: request.services.mode === 'tron'
-        ? 'tron-complete-receipts'
-        : 'ethereum-trie',
-      ...(request.services.mode === 'tron' ? {
-        nativeRpc: { chainId: request.services.chainId, rpcUrl: requireNativeRpcUrl(request.services),
-          solidifiedThroughHeight: requireNativeSolidifiedHeight(request) },
-      } : {
-        indexedEvents: {
-          checkpoints: [...checkpoints],
-          wallet: { tokens: watchedTokens.map(token => token.address), owners: [...trackedOwners.keys()] },
-          ...watcherLogSources(request.watcherReplica, request.services.rpcUrl),
-        },
-      }),
-    },
+    receiptProfile(request.services, request.watcherReplica, request.toBlock, request.nativeSolidifiedThroughHeight, {
+      checkpoints: [...checkpoints],
+      wallet: { tokens: watchedTokens.map(token => token.address), owners: [...trackedOwners.keys()] },
+    }),
     request.services.sendAuthenticatedBatch,
   );
   if (request.isCancelled()) return false;
@@ -254,7 +250,6 @@ export const applyAuthenticatedWatcherRange = async (
       event: 'j_watch_shutdown_poll_aborted',
       message: 'watcher cancellation observed before J-event ingress',
       chainId: request.services.chainId,
-      rpcUrl: request.services.rpcUrl,
       step: 'before-process-event-batch',
       fromBlock: request.fromBlock,
       toBlock: request.toBlock,
