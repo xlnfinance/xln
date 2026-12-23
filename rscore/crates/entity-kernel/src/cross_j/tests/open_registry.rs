@@ -121,7 +121,12 @@ fn registry_events_only_update_the_leg_matching_both_ladder_and_chain() {
         );
         observe(&mut state, stack, &other, 65_535);
         assert_eq!(stored(&state), &route);
-        observe(&mut state, "stack:3:0x3333333333333333333333333333333333333333", own, 65_535);
+        observe(
+            &mut state,
+            "stack:3:0x3333333333333333333333333333333333333333",
+            own,
+            65_535,
+        );
         assert_eq!(stored(&state), &route);
         // Both legs share one ladder. The emitting chain selects the leg.
         let (foreign, sibling) = if leg == "source" {
