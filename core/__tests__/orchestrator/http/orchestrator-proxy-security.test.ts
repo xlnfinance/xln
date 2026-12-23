@@ -147,7 +147,7 @@ describe('orchestrator proxy security', () => {
     const previousHubTimeout = process.env['XLN_HUB_API_PROXY_TIMEOUT_MS'];
     const previousFaucetTimeout = process.env['XLN_HUB_FAUCET_PROXY_TIMEOUT_MS'];
     const server = Bun.serve({
-      port: 0,
+      hostname: '127.0.0.1', port: 0,
       fetch: async () => {
         await Bun.sleep(60);
         return Response.json({ success: true });

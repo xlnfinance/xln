@@ -8,7 +8,7 @@ describe('runtime RPC proxy timeouts', () => {
     const previousTimeout = process.env['XLN_RPC_PROXY_TIMEOUT_MS'];
     const previousUpstream = process.env['RPC_UPSTREAM_URL'];
     const server = Bun.serve({
-      port: 0,
+      hostname: '127.0.0.1', port: 0,
       fetch: async () => {
         await Bun.sleep(250);
         return new Response('{}');

@@ -423,7 +423,7 @@ describe('pending import materialization failures', () => {
   test('a failing import RPC backs off and retries instead of halting the frame loop', async () => {
     let requests = 0;
     const server = Bun.serve({
-      port: 0,
+      hostname: '127.0.0.1', port: 0,
       fetch: async request => {
         requests += 1;
         const body = await request.json() as { id: number } | Array<{ id: number }>;
