@@ -31,8 +31,9 @@ export const isRpcExecutionFailure = (error: unknown): boolean => {
     code?: unknown; data?: unknown; error?: { message?: unknown }; info?: { error?: { message?: unknown } };
   };
   const message = error instanceof RpcAnswerError ? error.message : rpc.info?.error?.message ?? rpc.error?.message;
-  return (rpc.code === 'CALL_EXCEPTION' && typeof rpc.data === 'string' && rpc.data.startsWith('0x')) ||
-    /revert|out of gas|opcode|invalid jump|stack underflow|stack overflow/i.test(String(message ?? ''));
+  if (rpc.code === 'CALL_EXCEPTION' && typeof rpc.data === 'string' && rpc.data.startsWith('0x')) return true;
+  return typeof message === 'string' && !/missing revert data/i.test(message) &&
+    /revert|out of gas|opcode|invalid jump|stack underflow|stack overflow/i.test(message);
 };
 
 /** The chain that a node serves replaced a block. Fatal only when an Entity already certified that block. */

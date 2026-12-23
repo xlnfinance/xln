@@ -127,8 +127,16 @@ test('only the contract of a token can leave it without a name', async () => {
       await node.stop();
     }
   };
-  const limited = await failureOf(read({ code: -32016, message: 'over rate limit' }, '', 'call'));
-  expect(isTransientRpcUnavailableError(limited)).toBe(true);
+  for (const error of [
+    { code: 429, message: 'too many requests' },
+    { code: -32016, message: 'over rate limit' },
+    { code: -32000, message: 'missing revert data' },
+    { code: -32000, message: 'header not found' },
+  ]) {
+    const failure = await failureOf(read(error, '', 'call'));
+    expect(isTransientRpcUnavailableError(failure)).toBe(true);
+  }
+  expect(isTransientRpcUnavailableError(Object.assign(new Error('invalid bytes'), { code: 'BAD_DATA' }))).toBe(false);
   expect(await read(null)).toMatchObject({ symbol: 'USD Coin', name: 'USD Coin', decimals: 6 });
   for (const nameless of [
     read(null, '  '),

@@ -201,9 +201,19 @@ fn read_token_string(
 
 fn is_execution_failure(error: &str) -> bool {
     let error = error.to_ascii_lowercase();
-    ["revert", "out of gas", "opcode", "invalid jump", "stack"]
-        .iter()
-        .any(|reason| error.contains(reason))
+    if error.contains("missing revert data") {
+        return false;
+    }
+    [
+        "revert",
+        "out of gas",
+        "opcode",
+        "invalid jump",
+        "stack underflow",
+        "stack overflow",
+    ]
+    .iter()
+    .any(|reason| error.contains(reason))
 }
 
 fn non_fungible_metadata(
@@ -306,6 +316,7 @@ mod catalog_tests {
         }
         // A quota or a lost connection says nothing about the token and is read again.
         for error in [
+            JWatcherError::RpcResponse("missing revert data".into()),
             JWatcherError::RpcResponse("daily request count exceeded".into()),
             JWatcherError::Rpc("connection reset".into()),
         ] {
