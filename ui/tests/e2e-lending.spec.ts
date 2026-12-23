@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, flowStep, test } from './test';
 import { safeStringify } from '../../core/protocol/serialization';
 import { enterStack, fundFromHub } from './stack';
 import { readAccount, readPools } from './lending/financial-evidence';
@@ -35,12 +35,14 @@ test(
     await setBankPolicy(page, parties, { termId: '1d', savingsInterestBps: 100, loanInterestBps: 200 });
     await expect.poll(async () => (await readAccount(page, parties)).balance).toBe('100000000');
     const funded = await readAccount(page, parties);
+    await flowStep('Look at the loan terms.');
     await page.getByTestId('nav-manage').locator('visible=true').first().click();
     await page.getByTestId('manage-lend').click();
     await page.getByTestId('lend-side-borrow').click();
     await page.locator('.ux-help summary').last().click();
     await expect(page.getByText('The bank pays the loan into your balance once', { exact: false })).toBeVisible();
     await expect(page.getByTestId('receive-spectrum')).toHaveCount(0);
+    await flowStep('Lend 100 USDC to the bank for one day.');
     await page.getByTestId('lend-side-lend').click();
     await page.getByRole('button', { name: '1 day', exact: true }).click();
     await page.getByTestId('lend-amount').fill('100');
@@ -62,6 +64,7 @@ test(
     expect(offered.debt).toBe('0');
     expect(BigInt(funded.balance) - BigInt(offered.balance)).toBe(100000000n);
 
+    await flowStep('Lower the credit to the hub: there is no room for the payout.');
     // The signed savings claim remains owed independently of the Account balance.
     // Lowering the grant creates a real payout-capacity deficit, not a cancelled claim.
     await page.getByTestId('nav-home').locator('visible=true').first().click();
@@ -72,6 +75,7 @@ test(
     await creditDialog.getByRole('button', { name: 'Extend credit', exact: true }).click();
     await expect(creditDialog).toHaveCount(0);
     await expect.poll(async () => (await readAccount(page, parties)).credit).toBe('1000000');
+    await flowStep('Open the savings again.');
     await page.getByTestId('nav-manage').locator('visible=true').first().click();
     await page.getByTestId('manage-lend').click();
     const spectrum = page.getByTestId('receive-spectrum');
@@ -83,6 +87,7 @@ test(
     // 100% collateral still proves no collateral request is submitted and offers one-tap return.
     await expect(page.getByTestId('receive-spectrum-slider')).toHaveValue('100');
     await expect(spectrum.getByRole('checkbox')).toBeChecked();
+    await flowStep('Compare collateral and credit for the payout.');
     await spectrum.getByRole('button', { name: '100% collateral', exact: true }).click();
     await expect(spectrum).toContainText('This preparation submits no collateral request.');
     await expect(page.getByTestId('receive-spectrum-slider')).toHaveValue('0');
@@ -101,6 +106,7 @@ test(
     expect(chosen.closeRequests).toEqual([]);
     expect(await readPools(page, parties)).toEqual(savings);
     await expect(page.getByTestId('receive-spectrum-confirm')).toHaveText('Extend credit limit');
+    await flowStep('Agree to receive it on credit.');
     await page.getByTestId('receive-spectrum-confirm').click();
     await expect(spectrum).toHaveCount(0, { timeout: 15_000 });
     await expect(close).toBeEnabled();
@@ -121,6 +127,7 @@ test(
     console.log(
       `LENDING_READY ${safeStringify({ parties, funded, offered, savings, before, chosen, prepared, preCloseText })}`,
     );
+    await flowStep('Withdraw the savings.');
     await close.click();
     await expect
       .poll(async () => (await readPools(page, parties)).map(pool => pool.status), { timeout: 15_000 })

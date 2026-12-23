@@ -1,4 +1,4 @@
-import { expect, test, type Page, type WebSocket } from '@playwright/test';
+import { expect, test, type Page, type WebSocket } from './test';
 
 async function appearance(page: Page) {
   await page.locator('[data-testid="nav-settings"]:visible').click();

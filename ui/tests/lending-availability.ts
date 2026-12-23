@@ -1,3 +1,4 @@
+import { flowStep } from '../../tests/utils/flow/recorder.mts';
 import type { Page, TestInfo, expect as PlaywrightExpect } from '@playwright/test';
 type Expect = typeof PlaywrightExpect;
 import type { RuntimeAdapterViewFrame, RuntimeReplica, XLNModule } from '../../core/node/api/public/runtime-module';
@@ -164,6 +165,7 @@ export async function verifyLendingEntryAndPayment(
   expect(before.financial.accounts).not.toHaveLength(0);
   expect(before.financial.batch).toEqual({ draftOperations: 0, sent: false });
 
+  await flowStep('Enter a zero amount to lend and to borrow: both are refused.');
   // Current lending is visible; invalid zero amounts must never enqueue financial work.
   await page.getByTestId('nav-manage').locator('visible=true').first().click();
   await expect(page.getByTestId('manage-lend')).toContainText('Lend to a hub pool or borrow');
@@ -186,6 +188,7 @@ export async function verifyLendingEntryAndPayment(
     contentType: 'image/png',
   });
 
+  await flowStep('Prepare a payment of 25 USDC to hub H2.');
   await page.getByTestId('nav-home').locator('visible=true').first().click();
   await expect(page.getByTestId('token-net-USDC')).toHaveText('100.00');
   await page.getByTestId('home-pay').click();
@@ -206,6 +209,7 @@ export async function verifyLendingEntryAndPayment(
   const quote = { sender: BigInt(sender), recipient: BigInt(recipient), fee: BigInt(fee) };
   expect(quote.recipient).toBe(25_000_000n);
   expect(quote.sender).toBe(quote.recipient + quote.fee);
+  await flowStep('Pay and read the receipt.');
   await page.getByTestId('pay-submit').click();
   await page.getByTestId('receipt-open').click();
   const receipt = page.getByTestId('payment-receipt');
@@ -213,6 +217,7 @@ export async function verifyLendingEntryAndPayment(
   await expect(receipt.getByTestId('receipt-kicker')).toHaveText('Paid');
   await expect(receipt.getByTestId('receipt-amount')).toContainText('25.00');
   await expect(receipt.getByTestId('receipt-title')).toContainText('H2');
+  await flowStep('Check that both balances changed exactly.');
   await receipt.getByTestId('receipt-done').click();
   const committed = await readCommittedPayment(page, wallet.entityId, before.runtime.height + 1);
   expect(BigInt(committed.amount)).toBe(quote.recipient);

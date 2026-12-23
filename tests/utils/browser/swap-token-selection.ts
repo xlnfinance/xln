@@ -1,3 +1,4 @@
+import { flowStep } from '../flow/recorder.mts';
 import { expect, type Page, type TestInfo } from '../../global-setup.mts';
 import { parseUnits } from 'ethers';
 import { safeStringify } from '../../../core/protocol/serialization';
@@ -6,6 +7,7 @@ import { capturePageScreenshot } from '../e2e-screenshots';
 
 /** A selected asset changes the units of the ticket, so an old explicit quote must not survive it. */
 export async function verifySwapTokenSelection(page: Page, info: TestInfo): Promise<void> {
+  await flowStep('Get 100 test USDC.');
   await page.getByTestId('home-faucet').click();
   await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received', { timeout: 30_000 });
   await page.getByTestId('account-row').first().click();
@@ -19,6 +21,7 @@ export async function verifySwapTokenSelection(page: Page, info: TestInfo): Prom
     .toEqual({ pending: false, mempool: 0, usdc: '100000000' });
   const before = await readAccount(page, hubId);
   const ordersBefore = await readOrders(page, hubId);
+  await flowStep('Take the best price from the book.');
   await page.getByTestId('back').click();
   await page.getByTestId('home-swap').click();
   const book = page.getByTestId('orderbook').locator('visible=true').first();
@@ -30,6 +33,7 @@ export async function verifySwapTokenSelection(page: Page, info: TestInfo): Prom
   const wantPicker = page.locator('.field-row').filter({ has: want }).getByRole('button');
   const previous = { give: await give.inputValue(), want: await want.inputValue() };
   expect(parseUnits(previous.want, 18)).toBeGreaterThan(0n);
+  await flowStep('Choose another token to receive: the book follows.');
   await wantPicker.click();
   await page.getByRole('option', { name: /USDT/ }).click();
   await expect(book.locator('.bk-head .caps')).toHaveText('USDC/USDT · H1');
@@ -49,11 +53,13 @@ export async function verifySwapTokenSelection(page: Page, info: TestInfo): Prom
   await expect(give).toHaveValue(previous.give);
   await expect(want).toHaveAttribute('placeholder', '99.99');
   await expect(page.getByTestId('swap-submit')).toBeEnabled();
+  await flowStep('Reverse the pair.');
   // Preserve the original root case's USDT -> USDC orientation using the real flip action.
   await page.getByTestId('swap-flip').click();
   await expect(givePicker).toContainText('USDT');
   await expect(wantPicker).toContainText('USDC');
   await expect(book.locator('.bk-head .caps')).toHaveText('USDC/USDT · H1');
+  await flowStep('Choose another token to pay: the book follows.');
   await page.getByTestId('swap-flip').click();
   await want.fill('99.98');
   await givePicker.click();

@@ -12,6 +12,7 @@
  * and spends only from already credited offchain funds after the deposit lands.
  */
 
+import { flowStep } from './utils/flow/recorder.mts';
 import { test, expect, type Page } from './global-setup.mts';
 import { payShop } from './utils/bridge/shop';
 import { receiveInXln } from './utils/bridge/receive';
@@ -164,6 +165,7 @@ async function faucetOffchain(
   amount = '100',
   tokenId = 1,
 ): Promise<void> {
+  await flowStep('Get test money from the hub.');
   let result: FaucetAttemptResult = { ok: false, status: 0, data: { error: 'not-run' } };
 
   for (let attempt = 1; attempt <= 15; attempt += 1) {
@@ -552,6 +554,7 @@ test.describe('E2E Custody Flow', () => {
         'custody.resolve_jurisdiction',
         resolvePrimaryCustodyJurisdictionId,
       );
+      await flowStep('Start the exchange.');
       const custodySupport = await timedStep('custody.start_support', () => startCustodySupport({
         apiBaseUrl: API_BASE_URL,
         daemonPort,
@@ -575,6 +578,7 @@ test.describe('E2E Custody Flow', () => {
       const senderHubIds = custodySupport.hubIds.slice(0, 2);
       const fundingHubId = senderHubIds[1] ?? senderHubIds[0]!;
 
+      await flowStep('Open the wallet.');
       await timedStep('custody.wallet.goto_app', () => gotoApp(walletPage));
       const alice = await timedStep('custody.wallet.create_runtime', () =>
         createWalletIdentity(walletPage, 'alice', selectDemoMnemonic('alice')),
@@ -608,14 +612,17 @@ test.describe('E2E Custody Flow', () => {
         'custody.wallet.wait_usdt_out_after_faucet',
         () => waitForOffchainOutboundCapacity(walletPage, alice.entityId, fundingHubId, usdtTokenId, 30n * usdtToken.scale, 20_000),
       );
+      await flowStep('Open the exchange.');
       await timedStep('custody.open_dashboard', () => custodyPage.goto(custodyBaseUrl));
       expect((await context.request.get(custodyBaseUrl + '/api/me')).status()).toBe(401);
       await timedStep('custody.login_with_xln', () => loginWithWallet(walletPage, custodyPage));
+      await flowStep('See the deposit address and its QR code.');
       const account = await (await context.request.get(custodyBaseUrl + '/api/me')).json();
       expect(account.runtimeId).toBe(alice.runtimeId);
       await expect(custodyPage.getByRole('heading', { name: 'Deposit' })).toBeVisible({ timeout: 15_000 });
       await expect(custodyPage.locator('.deposit-qr-image').first()).toBeVisible({ timeout: 60_000 });
       await expect(custodyPage.getByRole('button', { name: /^Open XLN wallet/i })).toBeVisible({ timeout: 60_000 });
+      await flowStep('Try to withdraw money that is not there: it is refused.');
       await custodyPage.screenshot({ path: test.info().outputPath('custody-dashboard-initial.png'), fullPage: true });
 
       let browserWithdrawalRequests = 0;
@@ -668,6 +675,7 @@ test.describe('E2E Custody Flow', () => {
       ];
 
       for (const [cycleIndex, cycle] of depositCycles.entries()) {
+        await flowStep(`Deposit ${cycle.whole} of token ${cycle.tokenId} from the wallet.`);
         const knownBeforeDeposit = new Set(
           (dashboard.activity ?? [])
             .map(item => String(item.id || ''))
@@ -755,6 +763,7 @@ test.describe('E2E Custody Flow', () => {
         { whole: 4n, tokenId: usdtTokenId, scale: usdtToken.scale },
       ];
       for (const [cycleIndex, cycle] of withdrawCycles.entries()) {
+        await flowStep(`Withdraw ${cycle.whole} of token ${cycle.tokenId} to the wallet.`);
         await walletPage.bringToFront();
         await ensureRuntimeOnline(walletPage, `alice-before-withdraw-cycle-${cycleIndex + 1}`);
 
@@ -809,16 +818,19 @@ test.describe('E2E Custody Flow', () => {
           creditedBalanceMinor: readCustodyTokenMinor(dashboard, cycle.tokenId).toString(),
         });
       }
+      await flowStep('Sign out.');
       await custodyPage.locator('#logout-button').click();
       await expect(custodyPage.locator('#login-button')).toBeVisible();
       expect((await context.request.get(custodyBaseUrl + '/api/me')).status()).toBe(401);
       await loginWithWallet(walletPage, custodyPage);
+      await flowStep('The balances on the exchange are the same.');
       for (const [tokenId, balance] of custodyBalances) {
         await waitForCustodyTokenBalance(custodyPage, custodyBaseUrl, tokenId, balance);
       }
       await timedStep('shop.qr_checkout', () => payShop(walletPage, custodyPage, custodyBaseUrl));
       const capacity = async () =>
         (await readOffchainOutboundCapacity(walletPage, alice.entityId, fundingHubId, usdcToken.tokenId)).capacity;
+      await flowStep('Move money between the exchange, xln and the chain.');
       await timedStep('bridge.round_trip', () =>
         withNativeMarket(walletPage, custodyPage, custodyBaseUrl, tempRoot, async (maker, provider) => {
           await timedStep('bridge.receive_in_xln', () =>
@@ -829,7 +841,9 @@ test.describe('E2E Custody Flow', () => {
           );
         }),
       );
+      await flowStep('Check the books of the exchange.');
       await verifyLedger(join(tempRoot, 'custody.sqlite'), 'custody');
+      await flowStep('Trade on the test market of the exchange.');
       await timedStep('bridge.simulated_market', async () =>
         runBridgeSimulation(walletPage, custodyPage, await getFreePort(), tempRoot),
       );

@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, flowStep, test, type Locator, type Page } from './test';
 import { JsonRpcProvider } from 'ethers';
 import { generateLazyEntityId } from '../../core/entity/factory';
 import type { RuntimeReplica } from '../../core/runtime/types';
@@ -12,6 +12,7 @@ test.use({ trace: 'off', video: 'off', screenshot: 'off' });
 
 /** Disposable BrainVault, no seed import. One shard is the wallet's explicit test-only setting. */
 async function openBrainVault(page: Page) {
+  await flowStep('Create a wallet with a passphrase.');
   await page.goto('/');
   await expect(page.getByTestId('gate-stack')).toHaveAttribute('data-state', 'online', { timeout: 15_000 });
   await page.getByRole('button', { name: /Create a wallet/ }).click();
@@ -27,6 +28,7 @@ async function openBrainVault(page: Page) {
 }
 
 async function fundRegistration(page: Page) {
+  await flowStep('Get gas for the registration.');
   await page.getByTestId('nav-manage').locator('visible=true').first().click();
   await page.getByTestId('manage-assets').click();
   await page.getByTestId('faucet-gas').click();
@@ -122,6 +124,7 @@ test(
     await enterStack(page);
     const signer = (await readWalletIdentity(page)).signerId.toLowerCase();
     await fundRegistration(page);
+    await flowStep('Open the company lesson.');
     await page.getByTestId('wallet-tutorial').click();
     await page.getByTestId('tour-chapter').selectOption('company');
     await page.getByTestId('entity-formation').locator(':scope > summary').click();
@@ -131,20 +134,24 @@ test(
     await checklist.locator(':scope > summary').click();
     await expect(checklist).toContainText('Delaware');
     const name = `Tutorial company ${crypto.randomUUID().slice(0, 8)}`;
+    await flowStep('Name the company and register it.');
     await page.getByTestId('formation-name').fill(name);
     await page.getByTestId('formation-submit').click();
     const result = page.getByTestId('formation-result');
     await expect(result).toContainText('Entity created', { timeout: 15_000 });
     const entityId = await registeredId(page);
+    await flowStep('Switch from the personal wallet to the company.');
     await page.getByTestId('nav-home').locator('visible=true').first().click();
     await page.getByTestId('entity-switcher-trigger').click();
     const entry = page.getByTestId('entity-switcher-entity').filter({ hasText: name });
     await expect(entry).toHaveAttribute('data-entity-id', entityId);
     await entry.click();
+    await flowStep('Open the shares lesson and check the board.');
     await page.getByTestId('tour-chapter').selectOption('shares');
     await expect(page.getByTestId('board')).toContainText('1 of 1 voting weight');
     await verifyRegisteredBoard(page, entityId, [signer]);
     const boardroom = page.getByTestId('boardroom-panel');
+    await flowStep('Open the boardroom and look at the board change.');
     await page.getByTestId('charter-discuss').click();
     await expect(boardroom.getByTestId('boardroom-resolution-input')).toBeFocused();
     const rotate = boardroom.getByTestId('boardroom-toggle-rotation');
@@ -154,12 +161,14 @@ test(
     await rotate.click();
     const company = page.getByTestId('organization-identity');
     await expect(company.getByTestId('organization-name')).toHaveText(name);
+    await flowStep('Publish the public name of the company.');
     await company.locator('summary').click();
     await company.getByTestId('profile-name').fill(name + ' Studio');
     await company.getByTestId('profile-publish').click();
     await expect(company.getByTestId('organization-name')).toHaveText(name + ' Studio');
     expect((await readWalletIdentity(page)).entityId).toBe(entityId);
     await company.locator('summary').click();
+    await flowStep('Issue the control and the dividend shares.');
     await page.getByTestId('release-shares').click();
     await expect(page.getByTestId('shares-control')).toHaveText('100,000,000,000', { timeout: 20_000 })
       .catch(async (error: Error) => { throw new Error(`SHARES_NOT_ISSUED:${await releaseState(page, entityId)}`, { cause: error }); });
@@ -168,6 +177,7 @@ test(
       await expect(page.getByTestId(stock + '-circulating')).toHaveText('0 (0.00%)');
     }
     await expect(page.getByTestId('release-shares')).toBeDisabled();
+    await flowStep('See the shares on Home.');
     // The full registry, not ERC20 wallet balances, defines every screen's units.
     await page.getByTestId('nav-home').locator('visible=true').first().click();
     const number = BigInt(entityId).toString();
@@ -177,11 +187,13 @@ test(
     await page.setViewportSize({ width: 1280, height: 1100 });
     await page.getByTestId('jurisdiction-banner').scrollIntoViewIfNeeded();
     await page.screenshot({ path: '../output/tutorial-company.png' });
+    await flowStep('See the shares on the Assets screen.');
     await page.getByTestId('nav-manage').locator('visible=true').first().click();
     await page.getByTestId('manage-assets').click();
     await expect(page.getByTestId('external-wallet')).toContainText('external NFT and share balances are not shown here');
     await expect(page.getByTestId('external-wallet')).not.toContainText('EXTERNAL_WALLET_SNAPSHOT_RPC_ERROR');
     expect(consoleErrors.filter(message => message.includes('same key'))).toEqual([]);
+    await flowStep('Another person opens a wallet on the same chain.');
     // Regression: distinct ERC1155 ids at the same EP must not halt a fresh import.
     const second = await context.browser()!.newContext({ baseURL: new URL(page.url()).origin });
     try {
@@ -284,6 +296,7 @@ async function connectDevice(page: Page, phone: Page, entityId: string, name: st
 
 /** One device proposes and the other approves: the decision needs both keys. */
 async function decideTogether(proposer: Page, approver: Page, statement: string) {
+  await flowStep(`Propose and approve together: ${statement}.`);
   const room = proposer.getByTestId('boardroom-panel');
   await expect(room.getByTestId('boardroom-resolution-input')).toBeVisible({ timeout: 20_000 });
   await room.getByTestId('boardroom-resolution-input').fill(statement);
@@ -320,12 +333,14 @@ test(
       expect(mac.runtimeId).not.toBe(mobile.runtimeId);
       expect(owner).not.toBe(partner);
       await fundRegistration(page);
+      await flowStep('Both directors open the company form.');
       for (const [device, signer] of [[page, owner], [phone, partner]] as const) {
         await openOwnership(device);
         await device.getByTestId('entity-formation').locator(':scope > summary').click();
         await expect(device.getByTestId('formation-signer')).toHaveAttribute('data-signer-id', signer);
       }
       const name = `Shared company ${crypto.randomUUID().slice(0, 8)}`;
+      await flowStep('The second director fills the form on the phone.');
       // Review from the phone as well, but pay for exactly one registration.
       await phone.getByTestId('formation-name').fill(name);
       await phone.getByTestId('formation-add-signer').click();
@@ -339,6 +354,7 @@ test(
         window.innerWidth, document.documentElement.scrollWidth, form.scrollWidth - form.clientWidth,
       ])).toEqual([390, 390, 0]);
       await mobileForm.screenshot({ path: testInfo.outputPath('dual-phone.png') });
+      await flowStep('The first director adds the second seat: mistakes are refused.');
       await page.getByTestId('formation-name').fill(name);
       await page.getByTestId('formation-add-signer').click();
       const cosigner = page.getByTestId('formation-cosigner');
@@ -364,6 +380,7 @@ test(
       await form.getByLabel('Quorum threshold').fill('2');
       await expect(cosigner).toHaveValue(partner);
 
+      await flowStep('The second director signs an invitation that is then edited: it is void.');
       const join = mobileForm.getByTestId('board-join');
       await join.locator(':scope > summary').click();
       const previous = await requestApproval(page);
@@ -385,6 +402,7 @@ test(
       await verify.click();
       await expect(form.getByRole('alert')).toContainText('must hold an invited seat');
       await expect(submit).toBeDisabled();
+      await flowStep('The second director scans the new invitation and signs it.');
       await scanQr(form.getByAltText('Board request'), join);
       const freshSignature = await approveOnPhone(phone, fresh.value, name);
       await scanQr(join.getByAltText('Return this signature to the organizer'), form);
@@ -394,6 +412,7 @@ test(
       await expect(submit).toBeEnabled();
       await expect(signature).toHaveCount(0);
       await page.screenshot({ path: testInfo.outputPath('dual-review.png'), fullPage: true });
+      await flowStep('The first director registers the company.');
       await submit.click();
       await expect(page.getByTestId('formation-pending')).toContainText('Waiting for quorum', { timeout: 15_000 });
       const entityId = await registeredId(page);
@@ -401,6 +420,7 @@ test(
       expect((await readWalletIdentity(page)).entityId).toBe(mac.entityId);
       const pending = page.getByTestId('quorum-pending');
       await expect(pending).toHaveCount(0);
+      await flowStep('One director alone cannot act for the company.');
       await page.getByRole('button', { name: 'Open governance', exact: true }).click();
       await expect(page.getByTestId('board')).toContainText('2 of 2 voting weight');
       await verifyRegisteredBoard(page, entityId, [owner, partner]);
@@ -410,6 +430,7 @@ test(
       await expect(page.getByTestId('boardroom-toggle-rotation')).toBeDisabled();
       await expect(page.getByTestId('boardroom-propose-resolution')).toHaveCount(0);
       await page.screenshot({ path: testInfo.outputPath('dual-governance.png'), fullPage: true });
+      await flowStep('The company stays selected on every screen.');
       await page.getByTestId('nav-home').locator('visible=true').first().click();
       const selected = pending.getByTestId('entity-switcher-trigger');
       await expect(selected).toBeVisible();
@@ -426,6 +447,7 @@ test(
       await expect(selected).toHaveAttribute('data-entity-id', entityId);
       await expect(page.getByTestId('receive-payment-link-card')).toHaveCount(0);
       await expect(page.getByAltText('Invoice QR')).toHaveCount(0);
+      await flowStep('Return to the personal wallet.');
       await selected.click();
       await pending.locator(`[data-testid="entity-switcher-entity"][data-entity-id="${mac.entityId}"]`).click();
       await expect(page.getByTestId('home-entity-id')).toHaveText(mac.entityId);
@@ -435,14 +457,17 @@ test(
       const deposit = await phone.request.post('/api/faucet/reserve', { data: { userEntityId: entityId, tokenId: 1, amount: '1' } });
       expect(deposit.ok(), await deposit.text()).toBe(true);
       await expect.poll(() => unsignedBoardEvents(page, entityId), { timeout: 10_000 }).toContain('ReserveUpdated');
+      await flowStep('Reload: the unfinished board does not hold the personal wallet.');
       await page.reload();
       await unlock(page, mac.passphrase);
       await expect(page.getByTestId('home-entity-id')).toHaveText(mac.entityId, { timeout: 12_000 });
       expect((await readWalletIdentity(page)).runtimeId).toBe(mac.runtimeId);
       const faucet = page.getByTestId('home-faucet');
+      await flowStep('Get 100 test USDC.');
       await expect(faucet).toBeEnabled({ timeout: 7_000 });
       await faucet.click();
       await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received', { timeout: 10_000 });
+      await flowStep('Pay the second director 5 USDC by QR code.');
       await phone.getByTestId('nav-home').locator('visible=true').first().click();
       await phone.getByTestId('home-receive').click();
       await phone.getByTestId('receive-amount').fill('5');
@@ -453,11 +478,13 @@ test(
       await page.getByTestId('pay-submit').click();
       await expect(page.getByTestId('payment-notification')).toContainText('Paid 5 USDC');
       await expect(phone.getByTestId('receive-paid')).toContainText('Paid 5.00 USDC');
+      await flowStep('Open the company again.');
       await page.getByTestId('nav-home').locator('visible=true').first().click();
       await openOrganization(page, entityId);
       await expect(selected).toHaveAttribute('data-entity-id', entityId);
       expect(await unsignedBoardEvents(page, entityId)).toEqual(expect.arrayContaining(['EntityRegistered', 'ReserveUpdated']));
 
+      await flowStep('Connect the phone of the second director to the board.');
       await connectDevice(page, phone, entityId, name);
       await decideTogether(page, phone, 'Open the first hub account');
       await decideTogether(phone, page, 'Appoint an auditor');
@@ -467,6 +494,7 @@ test(
       await page.screenshot({ path: testInfo.outputPath('dual-ready.png'), fullPage: true });
       await phone.screenshot({ path: testInfo.outputPath('dual-ready-phone.png'), fullPage: true });
 
+      await flowStep('One device leaves and the other reopens.');
       // One device leaves. New chain history for the board must not hold the other wallet on reopen.
       await phone.goto('about:blank');
       const later = await page.request.post('/api/faucet/reserve', { data: { userEntityId: entityId, tokenId: 1, amount: '1' } });
@@ -476,6 +504,7 @@ test(
       await unlock(page, mac.passphrase);
       await expect(page.getByTestId('home-entity-id')).toHaveText(mac.entityId, { timeout: 12_000 });
       await expect(page.getByTestId('home-pay')).toBeEnabled({ timeout: 10_000 });
+      await flowStep('The device returns.');
       // It returns, and both sign again.
       await phone.goto('/');
       await unlock(phone, mobile.passphrase);
@@ -487,6 +516,7 @@ test(
       await decideTogether(phone, page, 'Approve the first budget');
       await expect.poll(async () => (await boardHead(phone, entityId))?.reserve).toBe('2000000');
 
+      await flowStep('Open a hub Account for the company: both approve.');
       // Off-chain money: the hub's messages reach the board's first seat, and every Account frame needs both keys.
       await page.getByTestId('nav-home').locator('visible=true').first().click();
       await page.getByTestId('home-open-account').click();
@@ -502,8 +532,10 @@ test(
       await phone.getByTestId('nav-home').locator('visible=true').first().click();
       await expect(page.getByTestId('account-row')).toHaveCount(1, { timeout: 20_000 });
       await expect(phone.getByTestId('account-row')).toHaveCount(1, { timeout: 20_000 });
+      await flowStep('The company gets 100 test USDC.');
       await page.getByTestId('home-faucet').click();
       await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received', { timeout: 20_000 });
+      await flowStep('The company pays 5 USDC: one drafts, the other approves.');
       // The company pays: one member drafts, the other approves.
       await page.getByTestId('home-pay').click();
       await page.getByTestId('pay-to').fill(mobile.entityId);

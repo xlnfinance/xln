@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, flowStep, test } from './test';
 import { localBridgeOrigin, scanBridgeQr } from './bridge';
 import { readCommittedPayment, readUsdcAccount } from './payment-evidence';
 import { enterStack, readWalletCheckpoint } from './stack';
@@ -7,10 +7,12 @@ test('Shop QR settles one wallet payment and credits the same custody order', { 
   test.setTimeout(45_000);
   const origin = localBridgeOrigin();
   const { entityId } = await enterStack(page);
+  await flowStep('Get 100 test USDC.');
   await page.getByTestId('home-faucet').click();
   await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received', { timeout: 15_000 });
   await page.getByTestId('home-pay').click();
 
+  await flowStep('Choose two coffees in the shop and check out.');
   const shop = await context.newPage();
   await shop.goto(origin + '/shop/');
   await shop.locator('[data-product="latte"]').click();
@@ -25,6 +27,7 @@ test('Shop QR settles one wallet payment and credits the same custody order', { 
   if (!order || typeof order !== 'object' || !('id' in order) || typeof order.id !== 'string') throw new Error('Missing shop order ID');
   expect(order).toMatchObject({ id: expect.stringMatching(/^inv_[a-f0-9]{32}$/), status: 'pending', amount: '4', asset: 'USDC' });
   await expect(shop.locator('#payment-status')).toHaveAttribute('data-status', 'pending');
+  await flowStep('Scan the QR code of the order.');
   await scanBridgeQr(page, shop.locator('#qr'));
   await expect(page.getByTestId('pay-invoice-banner')).toContainText('Daybreak Coffee · 2 × Oat latte');
   await expect(page.getByTestId('pay-note')).toHaveValue('Daybreak Coffee · 2 × Oat latte · ' + order.id + ' | uid:usr_daybreak_local');
@@ -35,6 +38,7 @@ test('Shop QR settles one wallet payment and credits the same custody order', { 
   const ceiling = await quote.getAttribute('data-sender-amount');
   if (!ceiling) throw new Error('Missing sender quote');
   const fromHeight = (await readWalletCheckpoint(page)).frame.height;
+  await flowStep('Pay and read the receipt.');
   await page.getByTestId('pay-submit').click();
   await expect(page.getByTestId('payment-notification')).toContainText('Paid', { timeout: 15_000 });
   await page.getByTestId('receipt-open').click();
@@ -47,6 +51,7 @@ test('Shop QR settles one wallet payment and credits the same custody order', { 
   expect((await readUsdcAccount(page, entityId)).owned).toBe(String(100_000_000n - BigInt(payment.senderAmount)));
 
   await shop.bringToFront();
+  await flowStep('The shop says the order is paid.');
   await expect(shop.locator('#payment-status')).toHaveAttribute('data-status', 'paid', { timeout: 10_000 });
   await expect(shop.locator('#receipt-id')).toHaveText(order.id);
   await expect(shop.locator('#receipt-total')).toHaveText('4.00 USDC');

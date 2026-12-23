@@ -1,3 +1,4 @@
+import { flowStep } from './utils/flow/recorder.mts';
 import type { RuntimeReplica, XLNModule, RuntimeAdapterActivityPage } from '../core/node/api/public/runtime-module';
 import type { RuntimeAdapterInspection } from '../ui/src/runtime/adapter';
 /**
@@ -626,6 +627,7 @@ test.describe('E2E Dispute Flow', () => {
     });
 
     await page.clock.install();
+    await flowStep('Open the wallet.');
     await timedStep('dispute.goto_app', () =>
       gotoSharedApp(page, { appBaseUrl: APP_BASE_URL, initTimeoutMs: INIT_TIMEOUT, settleMs: 500 }),
     );
@@ -638,6 +640,7 @@ test.describe('E2E Dispute Flow', () => {
     const accountRef = await timedStep('dispute.ensure_hub_account', () =>
       ensureHubAccountOpen(page, identity, 'manual'),
     );
+    await flowStep('Get money in the Account and on the chain.');
     await timedStep('dispute.seed_preconditions', () =>
       seedDisputePreconditions(page, accountRef.entityId, accountRef.signerId, accountRef.counterpartyId),
     );
@@ -657,6 +660,7 @@ test.describe('E2E Dispute Flow', () => {
     const batchBeforeDispute = await readJBatchSnapshot(page, accountRef.entityId, accountRef.signerId);
 
     try {
+      await flowStep('Prepare the dispute.');
       await timedStep('dispute.ui_start_dispute', () =>
         startDisputeFromManageWorkspace(page, accountRef.entityId, accountRef.signerId, accountRef.counterpartyId),
       );
@@ -679,6 +683,7 @@ test.describe('E2E Dispute Flow', () => {
     const disputeQueued = await readJBatchSnapshot(page, accountRef.entityId, accountRef.signerId);
     const disputeHistoryBeforeBroadcast = disputeQueued.batchHistoryCount;
 
+    await flowStep('Sign and send it to the chain.');
     await timedStep('dispute.broadcast_start_batch', () => broadcastPendingBatchViaUi(page, accountRef.entityId));
     await timedStep('dispute.wait_batch_history_confirmed', async () => {
       try {
@@ -718,6 +723,7 @@ test.describe('E2E Dispute Flow', () => {
       accountRef.signerId,
       accountRef.counterpartyId,
     );
+    await flowStep('See the running dispute.');
     await timedStep('dispute.wait_active_dispute', async () => {
       await expect
         .poll(
@@ -757,6 +763,7 @@ test.describe('E2E Dispute Flow', () => {
     );
 
     const finalizeBatchBefore = await readJBatchSnapshot(page, accountRef.entityId, accountRef.signerId);
+    await flowStep('Wait for the end of the dispute period.');
     await timedStep('dispute.wait_timeout_seconds', () => waitForUnixSeconds(page, disputedState.disputeTimeout, true));
     await timedStep('dispute.wait_auto_finalize_history_confirmed', async () => {
       await expect
@@ -787,6 +794,7 @@ test.describe('E2E Dispute Flow', () => {
         )
         .toBeGreaterThan(finalizeBatchBefore.batchHistoryCount);
     });
+    await flowStep('The dispute is finished: the money is back in the reserve.');
     await timedStep('dispute.wait_finalize_applied', async () => {
       await expect
         .poll(
@@ -831,6 +839,7 @@ test.describe('E2E Dispute Flow', () => {
         .toBeLessThanOrEqual(0);
     });
 
+    await flowStep('The closed Account stays visible without actions.');
     // Current React keeps the closed Account visible as evidence, with financial actions disabled.
     await timedStep('dispute.closed_account_ui', () => assertClosedAccountUi(page, accountRef.counterpartyId));
     await timedStep('dispute.confirmed_batch_released', () =>
@@ -843,6 +852,7 @@ test.describe('E2E Dispute Flow', () => {
     expect(finalSnapshot.batchHistoryCount).toBe(batchBeforeDispute.batchHistoryCount + 2);
     expect(finalSnapshot.lastBatchStatus).toBe('recorded');
     expect(finalSnapshot.lastBatchJBlock).toBeGreaterThan(0);
+    await flowStep('Reload and unlock the wallet.');
     await timedStep('dispute.reload_confirm_batch_released', () =>
       ensureNoSentBatchLatch(page, accountRef.entityId, accountRef.signerId),
     );
@@ -864,6 +874,7 @@ test.describe('E2E Dispute Flow', () => {
         { timeout: 10_000 },
       );
     });
+    await flowStep('Check that nothing changed.');
     await timedStep('dispute.reload_assert_reserve', async () => {
       await expect
         .poll(
@@ -914,13 +925,16 @@ test.describe('E2E Dispute Flow', () => {
     const accountRef = await timedStep('dispute_broadcast.ensure_hub_account', () =>
       ensureHubAccountOpen(page, identity),
     );
+    await flowStep('Get money in the Account and on the chain.');
     await timedStep('dispute_broadcast.seed_preconditions', () =>
       seedDisputePreconditions(page, accountRef.entityId, accountRef.signerId, accountRef.counterpartyId),
     );
 
+    await flowStep('Prepare the dispute.');
     await timedStep('dispute_broadcast.start_dispute', () =>
       startDisputeFromManageWorkspace(page, accountRef.entityId, accountRef.signerId, accountRef.counterpartyId),
     );
+    await flowStep('Sign and send it to the chain.');
     await timedStep('dispute_broadcast.broadcast', () => broadcastPendingBatchViaUi(page, accountRef.entityId));
 
     await timedStep('dispute_broadcast.wait_batch_history_confirmed', async () => {
@@ -950,6 +964,7 @@ test.describe('E2E Dispute Flow', () => {
         .toBeGreaterThanOrEqual(1);
     });
 
+    await flowStep('See the running dispute.');
     await timedStep('dispute_broadcast.current_disputed_entry', async () => {
       await ensureAccountWorkspaceVisible(page, accountRef.counterpartyId, accountRef.entityId);
       const row = page.locator(`[data-testid="account-row"][data-counterparty-id="${accountRef.counterpartyId}"]`);

@@ -1,9 +1,11 @@
+import { flowStep } from '../../tests/utils/flow/recorder.mts';
 import { expect, type Page } from '@playwright/test';
 import type { RuntimeReplica } from '../../core/runtime/types';
 import { deriveDelta } from '../../core/account/utils';
 
 // Credit lines are sorted by capacity. The first faucet can be WETH.
 export async function requestSvelteUsdc(page: Page): Promise<void> {
+  await flowStep('Get 100 test USDC from the hub.');
   const usdc = page.getByTestId('account-preview').locator('.delta-row-stack').filter({
     has: page.getByText('USDC', { exact: true }),
   });
@@ -28,6 +30,7 @@ export async function accountMoney(page: Page) {
 }
 
 export async function openSvelteWallet(page: Page) {
+  await flowStep('Open the Svelte test wallet and its Account with hub H1.');
   await page.goto(process.env['SVELTE_E2E_BASE_URL'] ?? 'http://localhost:8081/app');
   await page.getByRole('button', { name: 'Open test wallet', exact: true }).click();
   await expect(page.getByTestId('context-current')).toBeVisible();

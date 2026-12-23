@@ -1,5 +1,5 @@
 import { accountMoney, requestSvelteUsdc, selectLocalVaultPreset } from './svelte-wallet';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, flowStep, test, type Page } from './test';
 import { formatUnits, parseUnits } from 'ethers';
 import { deriveDelta } from '../../core/account/utils';
 import type { RuntimeReplica } from '../../core/runtime/types';
@@ -39,6 +39,7 @@ test('Svelte cross tutorial uses a visible quote and proves delivery with a pers
   test.setTimeout(60_000);
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
+  await flowStep('Open the Svelte wallet and create a wallet.');
   await page.goto('/app');
   await page.getByRole('button', { name: 'Create or restore a personal wallet', exact: true }).click();
   const name = `cross-guide-${crypto.randomUUID()}`;
@@ -49,9 +50,11 @@ test('Svelte cross tutorial uses a visible quote and proves delivery with a pers
   await page.getByRole('button', { name: 'Start', exact: true }).click();
   const sourceId = await page.getByTestId('context-current').getAttribute('data-entity-id');
   if (!sourceId) throw new Error('CROSS_TUTORIAL_SOURCE_MISSING');
+  await flowStep('Open the Accounts screen.');
   await page.getByRole('button', { name: 'Accounts', exact: true }).click();
   await requestSvelteUsdc(page);
   await expect.poll(async () => (await accountMoney(page)).owned).toBe(100_000_000n);
+  await flowStep('Open the cross-swap lesson.');
   await page.getByTestId('wallet-tutorial').click();
   await page.getByTestId('tour-chapter').selectOption('cross');
   await expect(page.getByTestId('tour')).toHaveAttribute('data-step', 'cross');
@@ -59,6 +62,7 @@ test('Svelte cross tutorial uses a visible quote and proves delivery with a pers
   await expect(targetOption).toHaveCount(1);
   const targetId = await targetOption.getAttribute('value');
   if (!targetId) throw new Error('CROSS_TUTORIAL_TARGET_MISSING');
+  await flowStep('Choose the other network, the token and 25 USDC at the market price.');
   await page.getByTestId('swap-ticket-to-network').selectOption(targetId);
   await page.getByTestId('swap-ticket-to-token').selectOption('3');
   await page.getByTestId('swap-ticket-amount').fill('25');
@@ -67,6 +71,7 @@ test('Svelte cross tutorial uses a visible quote and proves delivery with a pers
   await expect(page.getByTestId('swap-ticket-submit')).toBeEnabled();
   const quoted = parseUnits((await page.getByTestId('swap-min-net-receive').innerText()).replace(' USDT', '').trim(), 6);
   expect(quoted).toBeGreaterThan(0n);
+  await flowStep('Sign the cross-swap and wait for both networks.');
   await page.getByTestId('swap-ticket-submit').click();
   await expect.poll(async () => (await crossEvidence(page, sourceId))?.status).toBe('settled');
   const evidence = await crossEvidence(page, sourceId);
@@ -77,11 +82,14 @@ test('Svelte cross tutorial uses a visible quote and proves delivery with a pers
   expect(evidence.targetOwned).toBe(evidence.filledTarget);
   expect(evidence.filledTarget).toBeGreaterThanOrEqual(quoted);
   const row = page.getByTestId('cross-swap-order').filter({ hasText: 'Testnet → Tron' });
+  await flowStep('Read the finished row.');
   await expect(row).toHaveAttribute('data-status', 'settled');
   await expect(row.getByTestId('cross-swap-delivery')).toContainText(`${formatUnits(evidence.filledTarget, 6)} USDT`);
   await expect(page.locator('dialog[open], [aria-modal="true"]')).toHaveCount(0);
+  await flowStep('Type the next amount: the finished row stays.');
   await page.getByTestId('swap-ticket-amount').fill('12');
   await expect(page.getByTestId('swap-ticket-amount')).toBeFocused();
+  await flowStep('Open the receiving wallet.');
   await page.getByTestId('context-current').click();
   await page.getByTestId('context-entity-row').and(page.locator(`[data-entity-id="${evidence.targetEntityId}"]`)).click();
   await expect(page.getByTestId('jurisdiction-banner')).toContainText('Tron');

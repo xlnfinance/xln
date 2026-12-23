@@ -1,3 +1,4 @@
+import { flowStep } from '../flow/recorder.mts';
 import { createRequire } from 'node:module';
 import { test, expect, type Page } from '../../global-setup.mts';
 import { parseXlnInvoice } from '../../../frontend/src/lib/utils/xlnInvoice';
@@ -148,6 +149,7 @@ async function authorizePayment(wallet: Page, order: Order, payload: string, ent
 }
 
 export async function payShop(walletPage: Page, custodyPage: Page, custodyBaseUrl: string) {
+  await flowStep('Pay a shop order by QR code.');
   const dashboard = await custodyPage.request.get(new URL('/api/me', custodyBaseUrl).href);
   expect(dashboard.ok()).toBe(true);
   const { custody } = await dashboard.json();

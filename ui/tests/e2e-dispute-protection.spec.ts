@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, flowStep, test } from './test';
 import { ZeroHash, keccak256 } from 'ethers';
 import { Depository__factory } from '../../jurisdictions/typechain-types/factories/Depository.sol/Depository__factory';
 import { computeAccountKey } from '../../core/jurisdiction/adapter/events/contract-codec';
@@ -29,6 +29,7 @@ test(
       const hubId = new URL(page.url()).pathname.split('/accounts/')[1];
       if (!hubId) throw new Error('P6_HUB_ACCOUNT_MISSING');
       await fundCollateral(page, hubId);
+      await flowStep('Pay 25 USDC to hub H1.');
       await page.getByTestId('home-pay').click();
       await page.getByTestId('pay-to').fill('H1');
       await page.getByTestId('pay-amount').fill('25');
@@ -45,6 +46,7 @@ test(
       expect(healthResponse.ok).toBe(true);
       const health = (await healthResponse.json()) as { signerAddress: string; sweep: { enabled: boolean } };
       expect(health.sweep.enabled).toBe(true);
+      await flowStep('Give the backup to the tower.');
       await page.getByTestId('home-sovereignty').click();
       await page.getByTestId('watchtower-url').fill(tower);
       await page.getByTestId('watchtower-add').click();
@@ -53,6 +55,7 @@ test(
       await scope.locator('summary').click();
       await expect(scope).toContainText(hubId.toLowerCase());
       await expect(page.getByTestId('protection-state')).toContainText('No appointments verified');
+      await flowStep('Appoint the tower to answer disputes.');
       await page.getByTestId('protection-appoint').click();
       await expect(page.getByTestId('protection-state')).toContainText('2 account appointment receipts received', WAIT);
       await expect(page.getByRole('alert')).toHaveCount(0);
@@ -73,13 +76,16 @@ test(
       expect(latest.hash).not.toBe(stale.hash);
       const before = await readState(page, hubId);
       const contract = Depository__factory.connect(before.depository, provider);
+      await flowStep('Check that the tower has the newer proof.');
       await page.getByTestId('home-sovereignty').click();
       await expect(accepted.filter({ hasText: latest.hash })).toHaveCount(1, WAIT);
       await expect(accepted.filter({ hasText: stale.hash })).toHaveCount(0);
       await expect(page.getByRole('alert')).toHaveCount(0);
       const ownerNonce = await provider.getTransactionCount(before.signerId);
+      await flowStep('Close the wallet and go offline.');
       await page.close();
 
+      await flowStep('The hub starts a dispute with an old state.');
       const start = await startStaleDispute(provider, before.depository, hubId, stale);
       const key = computeAccountKey(wallet.entityId, hubId);
       const started = await contract._accounts(key);
@@ -90,6 +96,7 @@ test(
       const registrationOpens = timeout - Math.floor(window / 2);
       await provider.send('evm_setNextBlockTimestamp', [registrationOpens]);
       await provider.send('evm_mine', []);
+      await flowStep('The tower answers with the newer state.');
       await expect
         .poll(async () => (await contract._accounts(key)).disputeCounterNonce, WAIT)
         .toBe(BigInt(latest.peerNonce));
@@ -110,6 +117,7 @@ test(
       expect(registered.timestamp).toBeGreaterThanOrEqual(registrationOpens);
       expect(registered.timestamp).toBeLessThan(timeout);
 
+      await flowStep('Wait for the end of the dispute.');
       // This transfer is settled. No pending reveal extends the execution clock.
       const ownerSeconds = Number(started.disputeStartedByLeft ? started.rightResponseSeconds : started.leftResponseSeconds);
       const executionOpens = timeout + Math.ceil(ownerSeconds / 2);
@@ -136,9 +144,11 @@ test(
       expect(finalReceipt?.from.toLowerCase()).toBe(health.signerAddress.toLowerCase());
       expect(finalReceipt?.gasUsed).toBeLessThanOrEqual(5_000_000n);
 
+      await flowStep('Come back online.');
       const returned = await context.newPage();
       await returned.goto('/');
       await reopenStack(returned, wallet);
+      await flowStep('See the full money in the wallet.');
       await expect
         .poll(async () => {
           const s = await readState(returned, hubId);

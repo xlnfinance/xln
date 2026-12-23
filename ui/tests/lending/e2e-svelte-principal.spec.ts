@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, flowStep, test } from '../test';
 import { accountMoney, requestSvelteUsdc } from '../svelte-wallet';
 import { setBankPolicy } from './bank-policy';
 
@@ -6,6 +6,7 @@ import { setBankPolicy } from './bank-policy';
 test('Svelte signed savings and loan preserve exact money without leaving /app', { tag: '@functional' }, async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
+  await flowStep('Open the Svelte wallet and an Account with hub H1.');
   await page.goto(process.env['SVELTE_E2E_BASE_URL'] ?? 'http://localhost:8081/app');
   await page.getByRole('button', { name: 'Open test wallet', exact: true }).click();
   await expect(page.getByTestId('context-current')).toBeVisible();
@@ -16,6 +17,7 @@ test('Svelte signed savings and loan preserve exact money without leaving /app',
   await expect.poll(async () => (await accountMoney(page)).owned).toBe(100_000_000n);
   const ids = await accountMoney(page);
   await setBankPolicy(page, ids, { termId: '1d', savingsInterestBps: 100, loanInterestBps: 100, maxPrincipal: 2_000_000n });
+  await flowStep('Lend 5 USDC for one day.');
   await page.getByRole('button', { name: 'Lending', exact: true }).click();
   const panel = page.getByTestId('lending-panel');
   await panel.getByLabel('Term', { exact: true }).selectOption('1d');
@@ -26,6 +28,7 @@ test('Svelte signed savings and loan preserve exact money without leaving /app',
   await page.getByTestId('lending-offer-submit').click();
   await expect.poll(async () => (await accountMoney(page)).owned).toBe(95_000_000n);
   await expect(panel.getByText(/5 USDC \(#1\) · open/)).toBeVisible();
+  await flowStep('Borrow 2 USDC.');
   await panel.getByLabel('Action', { exact: true }).selectOption('borrow');
   await panel.getByLabel('Amount', { exact: true }).fill('2');
   await panel.getByLabel('Maximum rate (basis points)', { exact: true }).fill('100');
@@ -35,11 +38,13 @@ test('Svelte signed savings and loan preserve exact money without leaving /app',
   await page.getByTestId('lending-borrow-submit').click();
   await expect.poll(async () => (await accountMoney(page)).owned).toBe(97_000_000n);
   await expect(page.getByTestId('lending-repay-submit')).toBeEnabled();
+  await flowStep('Repay 1 USDC.');
   await page.getByTestId('lending-repay-amount').fill('1');
   await page.getByTestId('lending-repay-submit').click();
   await expect.poll(async () => (await accountMoney(page)).owned).toBe(96_000_000n);
   await expect(page.getByTestId('lending-loan-row')).toContainText('active');
   await expect(page.getByTestId('lending-repay-amount')).toHaveValue('');
+  await flowStep('Repay the rest.');
   await page.getByTestId('lending-repay-submit').click();
   await expect(page.getByTestId('lending-loan-row')).toContainText('repaid');
   const response = await page.request.get('/api/lending/state', { params: { hubEntityId: ids.hubId, userEntityId: ids.ownerId, tokenId: '1' } });
@@ -50,9 +55,11 @@ test('Svelte signed savings and loan preserve exact money without leaving /app',
   // The Hub can report repayment before the browser has applied the final frame.
   const afterRepayment = 97_000_000n - BigInt(state.loans[0].repaidAmount);
   await expect.poll(async () => (await accountMoney(page)).owned).toBe(afterRepayment);
+  await flowStep('Withdraw the savings.');
   await panel.getByRole('button', { name: 'Withdraw', exact: true }).click();
   await expect.poll(async () => (await accountMoney(page)).owned).toBe(afterRepayment + 5_000_000n);
   await expect(panel.getByText(/closed · withdrawal/)).toBeVisible();
+  await flowStep('Reload: the money is the same.');
   await page.reload();
   await expect(page.getByTestId('context-current')).toHaveAttribute('data-entity-id', ids.ownerId);
   await expect.poll(async () => (await accountMoney(page)).owned).toBe(afterRepayment + 5_000_000n);

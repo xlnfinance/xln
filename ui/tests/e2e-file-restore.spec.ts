@@ -1,4 +1,4 @@
-import { expect, test as base, type Page } from '@playwright/test';
+import { expect, flowStep, test as base, type Page } from './test';
 import { readFile } from 'node:fs/promises';
 import { HDNodeWallet, ZeroHash } from 'ethers';
 import { Depository__factory } from '../../jurisdictions/typechain-types/factories/Depository.sol/Depository__factory';
@@ -34,6 +34,7 @@ const test = base.extend<{ fundedBackup: FundedBackup }>({
       if (!hubId) throw new Error('Funded Account unavailable');
       await fundCollateral(page, hubId);
       const funded = await readState(page, hubId);
+      await flowStep('Download the encrypted backup file.');
       await page.getByTestId('home-sovereignty').click();
       const downloadPromise = page.waitForEvent('download');
       await page.getByTestId('evidence-export').click();
@@ -51,6 +52,7 @@ const test = base.extend<{ fundedBackup: FundedBackup }>({
       // Compare the export's exact committed barrier, not an earlier UI frame.
       const before = await readWalletCheckpoint(page, exported.bundles[0].height);
       await source.close();
+      await flowStep('Open the wallet page on a new device.');
       const restored = await target.newPage();
       await restored.clock.install();
       await restored.goto('/');
@@ -95,6 +97,7 @@ test(
     // A partial browser profile can have a durable record and no vault entry or Runtime head.
     const profile = { cookies: [], origins: [{ origin, localStorage: [], indexedDB: [database] }] };
     await context.setStorageState(profile);
+    await flowStep('Open the wallet page in a browser with unfinished data.');
     await page.goto('/');
     await chooseFile(page, other.mnemonic!.phrase);
     const submitFile = async (name: string, contents: string) => {
@@ -104,21 +107,25 @@ test(
       await page.getByRole('button', { name: 'Restore wallet', exact: true }).click();
     };
     const alert = page.getByRole('alert');
+    await flowStep('Choose an incomplete backup file: it is refused.');
     await submitFile('incomplete.json', '{');
     await expect(alert).toContainText('Choose the original encrypted backup file');
     await expect(alert).toContainText('RECOVERY_BACKUP_FILE_JSON_INVALID');
 
+    await flowStep('Choose an empty backup: it is refused.');
     await submitFile('empty.json', '{"bundles":[]}');
     await expect(alert).toContainText('This file contains no encrypted wallet backup.');
     await expect(alert).toContainText('Choose another backup');
     await expect(alert).toContainText('RECOVERY_BACKUP_FILE_EMPTY');
 
+    await flowStep('Use a phrase whose data is already here: the import stops.');
     await page.getByLabel('Recovery phrase').fill(partial.mnemonic!.phrase);
     await submitFile('incomplete.json', '{');
     await expect(alert).toContainText('already has data for this wallet');
     await expect(alert).toContainText('The import preserved your existing records.');
     await expect(alert).toContainText('new browser profile or on another device');
     await expect(page.getByRole('heading', { name: 'Set a local password' })).toHaveCount(0);
+    await flowStep('Reload: the old data is untouched.');
     await page.reload();
     const saved = await context.storageState({ indexedDB: true });
     expect(saved.origins.find(entry => entry.origin === origin)).toMatchObject({
@@ -135,6 +142,7 @@ test(
     const damaged = JSON.parse(contents);
     damaged.bundles[0].ciphertext = (damaged.bundles[0].ciphertext[0] === 'A' ? 'B' : 'A') + damaged.bundles[0].ciphertext.slice(1);
     await chooseFile(restored, wallet.phrase);
+    await flowStep('Choose a damaged backup file: it is refused.');
     await restored
       .getByTestId('restore-file')
       .setInputFiles({
@@ -146,12 +154,15 @@ test(
     await expect(restored.getByRole('alert')).toBeVisible();
     await expect(restored.getByRole('heading', { name: 'Set a local password' })).toHaveCount(0);
     await completeRestore(restored, path);
+    await flowStep('Compare every Account with its state in the backup.');
     await assertRestoredCheckpoint(fundedBackup);
+    await flowStep('Try to restore over the wallet: it is refused.');
     await restored.reload();
     await chooseFile(restored, wallet.phrase);
     await restored.getByTestId('restore-file').setInputFiles(path);
     await restored.getByRole('button', { name: 'Restore wallet', exact: true }).click();
     await expect(restored.getByRole('alert')).toContainText('already has data');
+    await flowStep('Return to the restored wallet.');
     await restored.reload();
     await reopenStack(restored, wallet);
     await assertRestoredCheckpoint(fundedBackup);
@@ -166,8 +177,10 @@ test(
     await chooseFile(restored, wallet.phrase);
     await completeRestore(restored, path);
     const after = await assertRestoredCheckpoint(fundedBackup);
+    await flowStep('Open the restored Account.');
     await restored.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`).click();
     await manageDispute(restored);
+    await flowStep('Prepare the dispute.');
     await restored.getByTestId('dispute-prepare').click();
     await restored.getByTestId('dispute-prepare-confirm').click();
     const contract = Depository__factory.connect(funded.depository, provider);
@@ -182,11 +195,13 @@ test(
     expect(startedReceipt.status).toBe(1);
     expect(startedReceipt.gasUsed).toBeLessThanOrEqual(5_000_000n);
 
+    await flowStep('Reload while the dispute runs.');
     // Reopen before advancing private time, while the relay and the wallet agree.
     await restored.reload();
     await reopenStack(restored, wallet);
     await expect(restored.getByTestId('home-pay')).toBeEnabled(WAIT);
     expect((await readState(restored, hubId)).dispute).toEqual(active);
+    await flowStep('Move the chain clock past the dispute period.');
     await restored.clock.pauseAt(await restored.evaluate(() => Date.now() + 1000));
     const deadline = active.disputeTimeout + 1;
     await provider.send('evm_setNextBlockTimestamp', [deadline]);
@@ -204,6 +219,7 @@ test(
         return [state.dispute, state.status, state.reserve, state.collateral];
       }, WAIT)
       .toEqual([null, 'disputed', AMOUNT.toString(), '0']);
+    await flowStep('Check on the chain that all the money is back in the reserve.');
     const finalChain = await chainMoney(contract, wallet.entityId, hubId);
     expect(finalChain).toMatchObject({
       reserve: AMOUNT.toString(),

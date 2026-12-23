@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, flowStep, test } from './test';
 import { deriveRuntimeRecoveryLookupKey } from '../../core/node/storage/recovery/bundle/crypto';
 import { enterStack, fundFromHub, readWalletCheckpoint } from './stack';
 
@@ -43,6 +43,7 @@ test(
       fundingResponse.then(async response => expect(response.ok(), await response.text()).toBe(true)),
     ]);
     await expect(page.getByTestId('token-net-USDC')).toHaveText('100.00');
+    await flowStep('Switch to Pro mode.');
     await page.getByTestId('mode-pro').click();
     await expect(page.getByTestId('home-risk')).toContainText('$100.00');
     await expect
@@ -55,6 +56,7 @@ test(
     const before = await readWalletCheckpoint(page);
     expect(before.accounts.length).toBeGreaterThan(0);
 
+    await flowStep('Open the protection screen: nobody watches yet.');
     await page.getByTestId('home-sovereignty').click();
     await expect(page.getByTestId('sovereignty-hero')).toBeVisible();
     await expect(page.getByTestId('sovereignty-risk')).toContainText('$100.00');
@@ -71,6 +73,7 @@ test(
     await expect(page.getByTestId('watchtower-coverage-lastresort')).toContainText(
       'No appointments verified in this session',
     );
+    await flowStep('Add a tower.');
     await page.getByTestId('watchtower-url').fill(TOWER_URL);
     await page.getByTestId('watchtower-add').click();
     await expect(page.getByTestId('sovereignty-watchtower')).toHaveAttribute('data-covered', 'yes', {
@@ -94,6 +97,7 @@ test(
         response.url().includes('watchtower-proxy') &&
         response.request().postDataJSON()?.towerMode === 'delayed_last_resort',
     );
+    await flowStep('Appoint the tower to answer disputes.');
     await page.getByTestId('protection-appoint').click();
     const accepted = await appointmentResponse;
     expect(accepted.ok()).toBe(true);
@@ -109,11 +113,13 @@ test(
       contentType: 'application/json',
     });
 
+    await flowStep('Remove the tower.');
     await page.getByTestId('watchtower-remove').click();
     await expect(page.getByTestId('watchtower-row')).toHaveCount(0);
     await expect(page.getByTestId('watchtower-state')).toHaveText(NOT_BACKED_UP);
     await expect(page.getByTestId('watchtower-mode-local')).toHaveClass(/active/);
 
+    await flowStep('Switch to Desk.');
     await page.getByRole('link', { name: 'Settings' }).first().click();
     await page.getByTestId('settings-appearance-tab').click();
     await page.getByTestId('density-desk').click();
@@ -121,11 +127,13 @@ test(
     await expect(page.getByTestId('desk')).toBeVisible();
     await expect(page.getByTestId('desk-table').locator('tbody tr')).not.toHaveCount(0);
     await expect(page.getByTestId('desk-net')).toContainText('$100.00');
+    await flowStep('Open Pay from the command palette.');
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k');
     await expect(page.getByTestId('palette')).toBeVisible();
     await page.getByTestId('palette-input').fill('pay');
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(/\/pay/);
+    await flowStep('Return to the usual look.');
     await page.getByRole('link', { name: 'Settings' }).first().click();
     await page.getByTestId('settings-appearance-tab').click();
     await page.getByTestId('density-comfort').click();

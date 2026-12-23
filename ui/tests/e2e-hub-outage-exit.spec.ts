@@ -1,5 +1,5 @@
 import { writeFileSync } from 'node:fs';
-import { expect, test } from '@playwright/test';
+import { expect, flowStep, test } from './test';
 import { safeStringify } from '../../core/protocol/serialization';
 import { Depository__factory } from '../../jurisdictions/typechain-types/factories/Depository.sol/Depository__factory';
 import { chainMoney, externalUsdc, privateChain } from './dispute-chain';
@@ -53,6 +53,7 @@ test(
       const hubId = new URL(page.url()).pathname.split('/accounts/')[1];
       if (!hubId || !/^0x[0-9a-f]{64}$/.test(hubId)) throw new Error('OUTAGE_HUB_ACCOUNT_UNAVAILABLE');
       await fundCollateral(page, hubId);
+      await flowStep('Get 100 USDC more on the chain.');
       // Control A: a separate own reserve, exited without any Account dispute.
       await page.getByTestId('nav-manage').locator('visible=true').first().click();
       await page.getByTestId('manage-assets').click();
@@ -85,6 +86,7 @@ test(
       ]);
       expect(funded.accountHeight).toBeGreaterThan(0);
 
+      await flowStep('Stop the hub, its server and the tower.');
       const targets = await outageTargets(page, hubId, apiOrigin, towerOrigin);
       evidence['targets'] = targets;
 
@@ -114,20 +116,24 @@ test(
       const secondaryRpc = process.env['XLN_UI_DISPUTE_PRIVATE_SECONDARY_RPC'];
       if (!secondaryNetwork || !secondaryRpc) throw new Error('OUTAGE_SECONDARY_RPC_MISSING');
       const rpcSwitchAt = performance.now();
+      await flowStep('Point the wallet at another chain server.');
       await page.getByTestId('nav-home').locator('visible=true').first().click();
       evidence['blockedAlert'] = await replaceRpcFromAlert(page, network, independentRpc);
       await replaceRpcFromSettings(page, secondaryNetwork, secondaryRpc);
       evidence['rpcSwitch'] = { network, independentRpc, ms: since(rpcSwitchAt), fromShutdown: since(shutdownAt) };
       save();
 
+      await flowStep('Open the Account.');
       // The user's exit click, entirely from the owning React wallet.
       await page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`).click(WAIT);
       await manageDispute(page);
       const clickAt = performance.now();
+      await flowStep('Prepare the dispute.');
       await page.getByTestId('dispute-prepare').click();
       await page.getByTestId('dispute-prepare-confirm').click();
       await page.getByTestId('nav-home').locator('visible=true').first().click();
       await expect(page.getByTestId('pending-batch')).toContainText('Dispute start', WAIT);
+      await flowStep('Sign and send it to the chain.');
       await page.getByTestId('batch-broadcast').click();
       evidence['broadcastClickMs'] = { fromShutdown: since(shutdownAt), fromExitClick: since(clickAt) };
       save();
@@ -169,6 +175,7 @@ test(
       expect(receipt.status).toBe(1);
       save();
 
+      await flowStep('Take the own reserve out to an outside address.');
       // Control A, still with every named service down: own reserve -> external address.
       const usdcBefore = await externalUsdc(contract, external, provider);
       const gasBefore = await provider.getBalance(external);
@@ -202,6 +209,7 @@ test(
       expect(await contract._reserves(wallet.entityId, 1)).toBe(0n);
       save();
 
+      await flowStep('Stop the page server and reload: the wallet opens from this browser.');
       // Over a 25 h window the owner will reopen the wallet; every named service stays down
       // and nobody serves the page itself any more.
       evidence['pageServer'] = await stopPageServer(page, baseURL!);
@@ -210,6 +218,7 @@ test(
       await page.getByRole('button', { name: 'Continue', exact: true }).click({ timeout: 30_000 });
       await page.getByLabel('Password', { exact: true }).fill(LOCAL_PASSWORD);
       await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+      await flowStep('Point the reopened wallet at another chain server.');
       const reloadAlert = await replaceRpcFromAlert(page, network, independentRpc);
       await replaceRpcFromSettings(page, secondaryNetwork, secondaryRpc);
       const reopened = await readState(page, hubId);

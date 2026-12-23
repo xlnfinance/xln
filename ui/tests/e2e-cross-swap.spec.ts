@@ -1,7 +1,7 @@
 import { expectCrossActivity } from './cross-activity';
 import { readMarketRoutes } from './cross-market';
 import { expectBilateralCommit, waitForOpeningHub } from './cross-account';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, flowStep, test, type Page } from './test';
 import { formatUnits } from 'ethers';
 import type { RuntimeAdapterViewFrame, RuntimeReplica, XLNModule } from '../../core/node/api/public/runtime-module';
 import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
@@ -244,16 +244,19 @@ for (const scenario of [
     );
     // Keep the real 300-USDC case within the public faucet's 100/request policy.
     for (let funded = 0; funded < Number(scenario.funding); funded += 100) await fundFromHub(page, '100');
+    await flowStep('Look at the hub Account.');
     await page.getByTestId('account-row').first().click();
     const sourceHubId = new URL(page.url()).pathname.split('/accounts/')[1];
     if (!sourceHubId || !/^0x[0-9a-f]{64}$/.test(sourceHubId)) throw new Error('Primary hub Account unavailable');
     await page.getByTestId('back').click();
+    await flowStep('Open the cross-swap lesson.');
     await page.getByTestId('wallet-tutorial').click();
     await page.getByTestId('tour-chapter').selectOption('cross');
     await expect(page.getByTestId('tour-result')).toContainText('source debit AND destination credit');
     // The whole-tutorial spec owns automatic chapter advancement; keep this financial inspection on Swap.
     await page.getByTestId('tour-exit').click();
     const across = page.getByRole('button', { name: 'Across networks', exact: true });
+    await flowStep('Choose the network to receive on.');
     await expect(across).toBeEnabled({ timeout: 5_000 });
     await across.click();
     const target = page.locator('.kv').filter({ hasText: 'Your other account' }).locator('select');
@@ -280,6 +283,7 @@ for (const scenario of [
       mempool: 0,
     });
     expect([baseline.source.routeCount, baseline.target.routeCount]).toEqual([0, 0]);
+    await flowStep('Enter a draft and choose the hub there.');
     await page.getByTestId('swap-give').fill('100');
     await page.getByTestId('swap-want').fill('0.03');
     const sourceHubLabel = (await page.locator('.hop.me').innerText()).trim();
@@ -320,6 +324,7 @@ for (const scenario of [
     expect(take.effectiveGive).toBeLessThan(maker.remaining.targetRemaining);
     expect(take.effectiveWant).toBeGreaterThan(0n);
     expect(take.effectiveWant).toBeLessThan(maker.remaining.sourceRemaining);
+    await flowStep('Enter the exact amounts of the live offer.');
     await page.getByTestId('swap-want').locator('..').getByRole('button').click();
     await expect(page.getByRole('option', { name: new RegExp(`^${receiveToken.symbol}`) })).toBeVisible({
       timeout: 5_000,
@@ -341,6 +346,7 @@ for (const scenario of [
     const needsCredit = BigInt(baseline.target.incoming) < take.effectiveWant;
     expect(needsCredit).toBe(false);
     const feeDisclosure = page.getByTestId('swap-receive-fees');
+    await flowStep('Read the fee of the receiving Account.');
     const tariff = feeDisclosure.getByTestId('swap-rebalance-tariff');
     const tariffText = `${sourceHubLabel} collateral tariff: 0.1 ${receiveToken.symbol} base + 0 ${receiveToken.symbol} gas + 0.01%`;
     await expect(tariff).toContainText(tariffText);
@@ -379,6 +385,7 @@ for (const scenario of [
     expect(before.source.debt).toBe('0');
     expect(before.target).toEqual(baseline.target);
     expect([before.source.routeCount, before.target.routeCount]).toEqual([0, 0]);
+    await flowStep('Sign the cross-swap.');
     await submit.click();
     await expect(page.getByTestId('swap-give')).toHaveValue('', { timeout: 15_000 });
     // A fresh unsent draft should still disclose the same committed tariff.
@@ -388,6 +395,7 @@ for (const scenario of [
     await expect(tariff).toContainText(tariffText);
     await expect(tariff).toHaveAttribute('data-policy-version', String(disclosedPolicyVersion));
     let observedProgress = '';
+    await flowStep('Wait until both networks hold the exact result.');
     await expect
       .poll(
         async () => {
@@ -505,6 +513,7 @@ for (const scenario of [
         tokenId: receiveTokenId,
       }),
     ]);
+    await flowStep('Open the receiving Account and its collateral settings.');
     // Open the actual receiving Account only after proving the trade. Filling a
     // new draft must not send it, and navigation makes no draft-preservation claim.
     await page.getByTestId('swap-give').fill('1');
@@ -539,6 +548,7 @@ for (const scenario of [
       expect(lock!.pullId).toBeTruthy();
       expect(close!.pullId).toBe(lock!.pullId);
     }
+    await flowStep('Reload the page.');
     await page.reload({ waitUntil: 'domcontentloaded' });
     await reopenStack(page, wallet);
     const recoveredHistory = await readCrossRecoveryProof(
@@ -548,6 +558,7 @@ for (const scenario of [
       recoveryBefore.frame.height,
     );
     expect(recoveredHistory).toEqual(recoveryBefore);
+    await flowStep('Check that money, debts and the trade are the same.');
     await expect
       .poll(
         async () => {
@@ -580,6 +591,7 @@ for (const scenario of [
     expect(recoveryCurrent.accounts.map(account => account.executions)).toEqual(
       recoveryBefore.accounts.map(account => account.executions),
     );
+    await flowStep('Find the cross-swap in Activity.');
     const activity = await expectCrossActivity(page, {
       entityId: sourceEntityId,
       orderId: completedRoute.orderId,

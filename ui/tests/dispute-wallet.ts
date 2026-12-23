@@ -1,3 +1,4 @@
+import { flowStep } from '../../tests/utils/flow/recorder.mts';
 import { expect, type Page, type Request } from '@playwright/test';
 import type { RuntimeAdapterViewFrame, RuntimeReplica, XLNModule } from '../../core/node/api/public/runtime-module';
 import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
@@ -191,6 +192,7 @@ export async function faucet(page: Page, kind: 'gas' | 'reserve', amount: string
 }
 
 export async function fundCollateral(page: Page, hubId: string): Promise<void> {
+  await flowStep('Get gas and 100 USDC on the chain and lock it as collateral in the Account.');
   await page.getByTestId('nav-manage').locator('visible=true').first().click();
   await page.getByTestId('manage-assets').click();
   await faucet(page, 'gas', '0.1');
@@ -213,11 +215,13 @@ export async function fundCollateral(page: Page, hubId: string): Promise<void> {
 }
 
 export async function manageDispute(page: Page): Promise<void> {
+  await flowStep('Open the dispute settings of the Account.');
   await page.getByTestId('account-manage').click();
   await page.getByTestId('manage-tab-dispute').click();
 }
 
 export async function broadcast(page: Page, operation: string): Promise<void> {
+  await flowStep(`Sign and send to the chain: ${operation}.`);
   await page.getByTestId('nav-home').locator('visible=true').first().click();
   await expect(page.getByTestId('pending-batch')).toContainText(operation, WAIT);
   await page.getByTestId('batch-broadcast').click();
@@ -225,6 +229,7 @@ export async function broadcast(page: Page, operation: string): Promise<void> {
 }
 
 export async function finishSubmission(page: Page, hubId: string): Promise<void> {
+  await flowStep('Finish the dispute after its deadline.');
   await page.getByTestId('nav-home').locator('visible=true').first().click();
   // The canonical deadline scheduler may already have broadcast the UI request.
   // Only a remaining draft needs another user signature; receipt checks stay identical.

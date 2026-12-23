@@ -13,6 +13,7 @@ import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { setE2ETimingOrigin } from './utils/e2e-timing.mts';
+import { recordFlows } from './utils/flow/recorder.mts';
 import {
   quiesceRuntimePage,
   wrapRuntimeContextClose,
@@ -345,7 +346,7 @@ const quiesceRuntimePages = async (pages: Page[]): Promise<Error[]> => {
   );
 };
 
-export const test = base.extend({});
+export const test = recordFlows(base.extend({}));
 
 test.beforeEach(async ({ browser, context, page, request: api }, testInfo) => {
   activeTestInfo = testInfo;

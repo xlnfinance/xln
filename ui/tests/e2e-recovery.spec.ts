@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, flowStep, test } from './test';
 import { enterStack, readWalletCheckpoint, reopenStack } from './stack';
 
 test(
@@ -30,8 +30,10 @@ test(
     console.log(
       `RECOVERY_BEFORE runtime=${before.runtimeId} entity=${before.entityId} height=${before.frame.height} root=${before.frame.postStateHash}`,
     );
+    await flowStep('Reload the page.');
     await page.reload({ waitUntil: 'domcontentloaded' });
     await reopenStack(page, wallet);
+    await flowStep('Compare every Account with its state before the reload.');
     const restored = await readWalletCheckpoint(page, before.frame.height);
     expect(restored.latestHeight).toBeGreaterThanOrEqual(before.latestHeight);
     expect(restored.frame).toEqual(before.frame);

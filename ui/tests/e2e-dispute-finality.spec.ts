@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, flowStep, test } from './test';
 import { ZeroHash, keccak256 } from 'ethers';
 import { Depository__factory } from '../../jurisdictions/typechain-types/factories/Depository.sol/Depository__factory';
 import { safeStringify } from '../../core/protocol/serialization';
@@ -74,6 +74,7 @@ for (const shortfall of [false, true])
         expect(fundedChain.collateral).toBe(AMOUNT.toString());
         expect(fundedChain.ondelta).toBe(funded.ondelta);
         expect(funded.ownValue).toBe((shortfall ? 250_000_000n : AMOUNT).toString());
+        await flowStep('Open the Account.');
         if (shortfall) expect(fundedChain.peerReserve).toBe(AMOUNT.toString());
         if (shortfall) await page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`).click();
         else {
@@ -81,6 +82,7 @@ for (const shortfall of [false, true])
           await page.getByTestId('tour-chapter').selectOption('dispute');
         }
         await manageDispute(page);
+        await flowStep('Prepare the dispute.');
         await page.getByTestId('dispute-prepare').click();
         await page.getByTestId('dispute-prepare-confirm').click();
         const tokenLanes = page.locator('[data-testid^="account-lane-"]');
@@ -125,6 +127,7 @@ for (const shortfall of [false, true])
         const startedChain = await chainMoney(contract, wallet.entityId, hubId);
         expect(startedChain.disputeHash).not.toBe(ZeroHash);
         expect(startedChain.reserve).toBe(fundedChain.reserve);
+        await flowStep('Read the running dispute in the Account.');
         await page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`).click();
         await expect(page.getByTestId('account-dispute-state')).toContainText('in the Jurisdiction', WAIT);
         await expect(page.getByRole('status').filter({ hasText: 'Sending and receiving are paused' })).toHaveCount(1);
@@ -149,6 +152,7 @@ for (const shortfall of [false, true])
           body: safeStringify({ started, rejected, startedChain, acceptedWal: rejectedJournal }),
           contentType: 'application/json',
         });
+        await flowStep('Close the dialog.');
         await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click();
         // Reconnect while the relay and the private chain still share a wall clock.
         // The restored wallet must then run the deadline and submit the withdrawal.
@@ -160,6 +164,7 @@ for (const shortfall of [false, true])
             dispute: active, accountRoot: rejected.accountRoot, reserve: rejected.reserve, jNonce: rejected.jNonce,
           });
         }
+        await flowStep('Move the chain clock past the dispute period.');
         // Advance the private chain and the wallet's wall clock together.
         await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
         const deadline = active.disputeTimeout + 1;
@@ -203,6 +208,7 @@ for (const shortfall of [false, true])
             { operations: 0, sent: false, finalizations: 0 },
           ]);
         const finished = await readState(page, hubId);
+        await flowStep('Check the result on the chain.');
         const finalChain = await chainMoney(contract, wallet.entityId, hubId);
         const finalizations = await contract.queryFilter(
           contract.filters.DisputeFinalized(wallet.entityId, hubId),
@@ -299,6 +305,7 @@ for (const shortfall of [false, true])
         await expect(page.getByTestId('home-available')).toHaveText('$0.00');
         if (shortfall) await expect(page.getByTestId('home-awaiting-repayment').locator('b')).toHaveText('$50.00');
         else await expect(page.getByTestId('home-awaiting-repayment')).toHaveCount(0);
+        await flowStep('Read what is left in Pro mode.');
         await page.getByTestId('mode-pro').click();
         await expect(page.getByTestId('home-credit-limits')).toHaveCount(0);
         await expect(page.getByTestId('home-reserve').locator('strong')).toHaveText(shortfall ? '$200.00' : '$100.00');
@@ -316,6 +323,7 @@ for (const shortfall of [false, true])
           await expect(page.getByTestId('attention-dispute')).toHaveCount(0);
           await page.getByTestId('nav-home').locator('visible=true').first().click();
         }
+        await flowStep('Open the closed Account: no dispute buttons are left.');
         await page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`).click();
         await expect(page.getByTestId('account-status')).toHaveText('Closed after dispute');
         await expect(page.getByTestId('account-dispute-state')).toHaveText(
@@ -350,6 +358,7 @@ for (const shortfall of [false, true])
           }),
           contentType: 'application/json',
         });
+        await flowStep('Return to Home.');
         await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click();
         await page.getByTestId('nav-home').locator('visible=true').first().click();
         await expect(page.getByTestId('token-net-USDC')).toHaveText(netText);
@@ -358,6 +367,7 @@ for (const shortfall of [false, true])
         );
         await expect(page.getByRole('region', { name: 'Test money faucet' })).toContainText('closed after a dispute');
         const externalBefore = await externalUsdc(contract, funded.signerId, provider);
+        await flowStep('Take the money out to an outside address.');
         await page.getByTestId('home-move').click();
         await page.getByTestId('move-from-reserve').click();
         await page.getByTestId('move-to-external').click();

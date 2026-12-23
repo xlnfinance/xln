@@ -1,3 +1,4 @@
+import { flowStep } from '../../tests/utils/flow/recorder.mts';
 import type { Page, expect as PlaywrightExpect } from '@playwright/test';
 type Expect = typeof PlaywrightExpect;
 
@@ -7,6 +8,7 @@ export async function fundFromHubUi(
   amount = '100',
   token: 'USDC' | 'WETH' = 'USDC',
 ): Promise<void> {
+  await flowStep(`Get ${amount} test ${token} from the hub.`);
   await page.getByTestId('nav-manage').locator('visible=true').first().click();
   await page.getByTestId('manage-assets').click();
   await page.getByRole('button', { name: token, exact: true }).click();

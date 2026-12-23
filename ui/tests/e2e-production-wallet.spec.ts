@@ -1,4 +1,4 @@
-import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { expect, flowStep, test, type BrowserContext, type Page } from './test';
 import { chooseFile, completeRestore } from './file-restore-ui';
 import { HDNodeWallet } from 'ethers';
 import { importStackPhraseUi, LOCAL_PASSWORD } from './wallet-ui';
@@ -26,8 +26,10 @@ const entityIdentity = async (page: Page): Promise<string> => {
 };
 
 test('wallet entry and shell controls fit narrow screens', { tag: '@functional' }, async ({ page }) => {
+  await flowStep('Open the entry page.');
   await page.goto('./');
   await expect(page.getByTestId('gate-stack')).toHaveAttribute('data-state', 'online', WAIT);
+  await flowStep('Check that it fits phones and a desktop.');
   const advanced = page.getByTestId('gate-advanced').locator('summary');
   const remote = page.getByRole('button', { name: 'Connect a remote runtime' });
   for (const width of [320, 390, 430, 1280]) {
@@ -98,10 +100,12 @@ test.describe('production wallet imports, funds 100, moves reserve, pays 25 and 
     test.setTimeout(FUNCTION_TIMEOUT);
     phrase = HDNodeWallet.createRandom().mnemonic?.phrase ?? '';
     if (!phrase) throw new Error('TEST_WALLET_MNEMONIC_MISSING');
+    await flowStep('Import a recovery phrase into the release build.');
     await page.goto('./');
     await importStackPhraseUi(page, phrase);
     expect(await page.evaluate(() => '__xln' in window)).toBe(!production);
     await expect(page.locator('script[src*="/@vite/client"]')).toHaveCount(production ? 0 : 1);
+    await flowStep('Find the first hub Account.');
     await expect(page.getByTestId('account-row').first()).toBeVisible(WAIT);
     entityId = await entityIdentity(page);
     await home(page);
@@ -112,6 +116,7 @@ test.describe('production wallet imports, funds 100, moves reserve, pays 25 and 
 
   test('funds actual gas and reserve 100 from the faucet', { tag: '@functional' }, async () => {
     test.setTimeout(FUNCTION_TIMEOUT);
+    await flowStep('Get gas and 100 USDC on the chain from the faucet.');
     await assets(page);
     await expect(page.getByTestId('faucet-account-balance')).toHaveText('0.00 USDC', WAIT);
     await expect(page.getByTestId('faucet-reserve-balance')).toHaveText('0.00 USDC', WAIT);
@@ -133,6 +138,7 @@ test.describe('production wallet imports, funds 100, moves reserve, pays 25 and 
 
   test('moves reserve 100 to the bilateral Account', { tag: '@functional' }, async () => {
     test.setTimeout(FUNCTION_TIMEOUT);
+    await flowStep('Move 100 USDC from the chain to the hub Account.');
     await home(page);
     await page.getByTestId('home-move').click();
     await page.getByTestId('move-from-reserve').click();
@@ -142,6 +148,7 @@ test.describe('production wallet imports, funds 100, moves reserve, pays 25 and 
     await expect(page.getByTestId('move-now')).toBeEnabled(WAIT);
     await page.getByTestId('move-now').click();
     await expect(page.getByTestId('home-total')).toBeVisible(WAIT);
+    await flowStep('Check both balances.');
     await assets(page);
     await expect(page.getByTestId('faucet-reserve-balance')).toHaveText('0.00 USDC', WAIT);
     await expect(page.getByTestId('faucet-account-balance')).toHaveText('100.00 USDC', WAIT);
@@ -149,6 +156,7 @@ test.describe('production wallet imports, funds 100, moves reserve, pays 25 and 
 
   test('pays 25 to H2 with a quoted fee, hashlock receipt and exact balance', { tag: '@functional' }, async () => {
     test.setTimeout(FUNCTION_TIMEOUT);
+    await flowStep('Prepare a payment of 25 USDC to hub H2.');
     await home(page);
     await page.getByTestId('home-pay').click();
     await page.getByTestId('pay-to').fill('H2');
@@ -163,6 +171,7 @@ test.describe('production wallet imports, funds 100, moves reserve, pays 25 and 
     expect(fee).toBeLessThan(1_000_000n);
     const cents = (100_000_000n - senderAmount + 5_000n) / 10_000n;
     expectedBalance = `${cents / 100n}.${String(cents % 100n).padStart(2, '0')} USDC`;
+    await flowStep('Send it and read the receipt.');
     await page.getByTestId('pay-submit').click();
     await page.getByTestId('receipt-open').click();
     await expect(page.getByTestId('receipt-kicker')).toHaveText('Paid', WAIT);
@@ -176,6 +185,7 @@ test.describe('production wallet imports, funds 100, moves reserve, pays 25 and 
     await expect(proof).toHaveAttribute('title', /^0x[0-9a-f]{64} · tap to copy$/i);
     proofTitle = await proof.getAttribute('title');
     await page.getByTestId('receipt-done').click();
+    await flowStep('Check the exact balance after the fee.');
     await assets(page);
     await expect(page.getByTestId('faucet-account-balance')).toHaveText(expectedBalance, WAIT);
     await expect(page.getByTestId('faucet-reserve-balance')).toHaveText('0.00 USDC', WAIT);
@@ -183,6 +193,7 @@ test.describe('production wallet imports, funds 100, moves reserve, pays 25 and 
 
   test('opens a second hub Account with credit 50 and signed frame history', { tag: '@functional' }, async () => {
     test.setTimeout(FUNCTION_TIMEOUT);
+    await flowStep('Open an Account with a second hub and give it 50 USDC of credit.');
     await home(page);
     await page.getByTestId('home-open-account').click();
     const sheet = page.getByRole('dialog', { name: 'Open account', exact: true });
@@ -198,6 +209,7 @@ test.describe('production wallet imports, funds 100, moves reserve, pays 25 and 
     await expect(sheet.getByTestId('open-account-submit')).toBeEnabled(WAIT);
     await sheet.getByTestId('open-account-submit').click();
     await expect(sheet).toBeHidden(WAIT);
+    await flowStep('Read the signed frames of the new Account.');
     await openSecondAccount(page);
     await page.getByTestId('account-tab-frames').click();
     await expect(page.getByTestId('account-frame-row').first()).toBeVisible(WAIT);
@@ -209,10 +221,12 @@ test.describe('production wallet imports, funds 100, moves reserve, pays 25 and 
 
   test('reload and unlock preserve identity, balances and both Accounts', { tag: '@functional' }, async () => {
     test.setTimeout(FUNCTION_TIMEOUT);
+    await flowStep('Reload and unlock the wallet.');
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: 'Continue', exact: true }).click();
     await page.getByLabel('Password', { exact: true }).fill(LOCAL_PASSWORD);
     await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+    await flowStep('Check the identity, the balances and both Accounts.');
     expect(await entityIdentity(page)).toBe(entityId);
     await assets(page);
     await expect(page.getByTestId('faucet-account-balance')).toHaveText(expectedBalance, WAIT);
@@ -228,6 +242,7 @@ test.describe('production wallet imports, funds 100, moves reserve, pays 25 and 
 
   test('an encrypted file restores both signed Accounts and the post-payment balance on a fresh device', { tag: '@resilience' }, async ({ browser }, info) => {
     test.setTimeout(FUNCTION_TIMEOUT);
+    await flowStep('Save an encrypted backup file.');
     await home(page);
     const [download] = await Promise.all([
       page.waitForEvent('download'),
@@ -239,12 +254,14 @@ test.describe('production wallet imports, funds 100, moves reserve, pays 25 and 
     await expect(page.getByTestId('home-backup-state')).toContainText('Backed up');
     await context.close();
 
+    await flowStep('Open the wallet page on a new device.');
     const device = await browser.newContext();
     try {
       const restored = await device.newPage();
       await restored.goto('./');
       await chooseFile(restored, phrase);
       await completeRestore(restored, path);
+      await flowStep('Check the balances and both Accounts on the new device.');
       expect(await entityIdentity(restored)).toBe(entityId);
       await assets(restored);
       await expect(restored.getByTestId('faucet-account-balance')).toHaveText(expectedBalance, WAIT);

@@ -12,12 +12,12 @@ import {
   normalizeQaBrowserIssues,
   parseQaTimelineSteps,
   QA_RUN_MANIFEST_VERSION,
-  redactQaSecretText,
   recordQaRunHistory,
   summarizeQaBrowserIssues,
   summarizeQaFailureClasses,
   summarizeQaRunBrowserHealth,
 } from '../../../qa/report';
+import { redactQaSecretText } from '../../../qa/redact';
 import { qaRunTestCategory } from '../../../qa/test-categories';
 import type {
   QaArtifact,

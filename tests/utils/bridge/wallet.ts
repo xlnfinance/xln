@@ -1,3 +1,4 @@
+import { flowStep } from '../flow/recorder.mts';
 import { execFileSync } from 'node:child_process';
 import { closeRuntimeContext } from '../runtime/e2e-runtime-shutdown.mts';
 import { join } from 'node:path';
@@ -31,6 +32,7 @@ export async function allowAddress(wallet: Page, page: Page, address: string) {
 }
 
 export async function loginWithWallet(wallet: Page, page: Page, decision: 'approve' | 'deny' = 'approve') {
+  await flowStep('Scan the sign-in code of the exchange with the wallet.');
   await page.locator('#login-button').click();
   await openInWallet(wallet, page);
   await wallet.getByTestId('xln-login-' + decision).click();
@@ -76,6 +78,7 @@ async function trade(page: Page, amount: string, price?: string) {
 async function tradeWithNewWallet(buyer: Page) {
   const context = await buyer.context().browser()!.newContext({ ignoreHTTPSErrors: true });
   try {
+    await flowStep('The seller signs in with a new wallet.');
     const seller = await context.newPage();
     await seller.goto(buyer.url());
     await seller.locator('#login-button').click();
@@ -88,12 +91,14 @@ async function tradeWithNewWallet(buyer: Page) {
     await seller.bringToFront();
     await expect(seller.locator('#logout-button')).toBeVisible({ timeout: 15_000 });
     await expect(seller.locator('[data-asset="BTC"] .token-balance')).toHaveAttribute('data-available', '0');
+    await flowStep('The seller deposits 2 SOL and offers one of them.');
     await seller.locator('#deposit-asset').selectOption('SOL');
     await seller.locator('#deposit-amount').fill('2');
     await seller.locator('#test-deposit').click();
     await expect(seller.locator('[data-asset="SOL"] .token-balance')).toHaveAttribute('data-available', '2');
     await seller.locator('#sell').click();
     await trade(seller, '1', '0.06804');
+    await flowStep('The buyer deposits 0.25 WETH and takes the offer.');
     await buyer.bringToFront();
     await buyer.locator('#deposit-asset').selectOption('2');
     await buyer.locator('#deposit-amount').fill('0.25');
@@ -103,6 +108,7 @@ async function tradeWithNewWallet(buyer: Page) {
     await expect(buyer.locator('#asks')).toContainText('0.06804');
     await buyer.locator('#buy').click();
     await trade(buyer, '1');
+    await flowStep('Both see the trade and the new balances.');
     await expect(buyer.locator('[data-asset="SOL"] .token-balance')).toHaveAttribute('data-available', '0.999');
     await expect(buyer.locator('[data-asset="WETH"] .token-balance')).toHaveAttribute('data-available', '0.18196');
     await seller.bringToFront();

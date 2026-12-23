@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, flowStep, test } from '../test';
 import { enterStack } from '../stack';
 import { setBankPolicy } from './bank-policy';
 import { readAccount } from './financial-evidence';
@@ -11,6 +11,7 @@ test('an unapproved loan request leaves the bank serving real payments', { tag: 
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   const wallet = await enterStack(page);
+  await flowStep('Get 100 test USDC.');
   await page.getByTestId('home-faucet').click();
   await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received');
   await page.getByTestId('account-row').first().click();
@@ -46,6 +47,7 @@ test('an unapproved loan request leaves the bank serving real payments', { tag: 
   });
   expect(response.ok()).toBe(true);
   expect(await response.json()).toMatchObject({ loans: [] });
+  await flowStep('The bank refuses and still pays: get 100 USDC more.');
   // A second real faucet payment crosses the same bank after the declined request.
   await page.getByTestId('nav-home').locator('visible=true').first().click();
   await page.getByTestId('home-faucet').click();

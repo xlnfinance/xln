@@ -1,3 +1,4 @@
+import { flowStep } from '../../utils/flow/recorder.mts';
 import { safeStringify } from '../../../core/protocol/serialization';
 import { test, expect, type Page } from '../../global-setup.mts';
 import { createWalletIdentity, LOCAL_PASSWORD, waitForWalletBoot } from '../../../ui/tests/wallet-ui';
@@ -39,6 +40,7 @@ async function fundWallet(page: Page, identity: Identity, hubId: string): Promis
 }
 
 async function cancelRealOffer(page: Page, entityId: string, hubId: string): Promise<void> {
+  await flowStep('Place an order and cancel it.');
   await page.getByTestId('nav-home').locator('visible=true').first().click();
   await page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`).click();
   await page.getByRole('button', { name: 'Swap', exact: true }).click();
@@ -91,6 +93,7 @@ test(
         createWalletIdentity(page, 'alice', selectDemoMnemonic('alice')),
         createWalletIdentity(bobPage, 'bob', selectDemoMnemonic('bob')),
       ]);
+      await flowStep('Both get test money.');
       await Promise.all([fundWallet(page, alice, hubId), fundWallet(bobPage, bob, hubId)]);
       await Promise.all([idle(page, alice, hubId), idle(bobPage, bob, hubId)]);
       await expect.poll(async () => (await getPersistedRuntimeDbMeta(page)).checkpointHeight, WAIT).toBeGreaterThan(1);
@@ -106,6 +109,7 @@ test(
       expect(walBefore.latest).toBeGreaterThan(walBefore.checkpoint);
       expect(walBefore.frames.length).toBe(walBefore.latest - walBefore.checkpoint);
 
+      await flowStep('Reload and unlock the wallet.');
       await page.reload({ waitUntil: 'domcontentloaded' });
       await page.getByRole('button', { name: 'Continue', exact: true }).click();
       await page.getByLabel('Password', { exact: true }).fill(LOCAL_PASSWORD);
@@ -113,6 +117,7 @@ test(
       await waitForWalletBoot(page);
       await expect(page.getByTestId('nav-home').locator('visible=true').first()).toBeVisible();
       await idle(page, alice, hubId);
+      await flowStep('Check that nothing changed.');
       const after = await readFinancialState(page, alice.entityId, hubId);
       const walAfter = await readWalProof(page, walBefore.checkpoint, walBefore.latest);
       expect(after).toEqual(before);

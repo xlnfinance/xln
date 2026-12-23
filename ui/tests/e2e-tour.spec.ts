@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, flowStep, test, type Page } from './test';
 import { enterStack } from './stack';
 import { fundFromHubUi } from './fund-from-hub';
 
@@ -14,10 +14,12 @@ test('an incoming WETH payment does not complete the swap exercise', { tag: '@fu
   // Isolated stack. requireMarketMaker: true for a live WETH book.
   test.setTimeout(60_000);
   await enterStack(page);
+  await flowStep('Start the trading lesson.');
   await page.getByTestId('wallet-tutorial').click();
   await page.getByTestId('tour-chapter').selectOption('trade');
   await expect(page.getByTestId('tour')).toHaveAttribute('data-step', 'trade');
   await fundFromHubUi(page, expect, '0.001', 'WETH');
+  await flowStep('The payment arrives and the lesson keeps waiting for a trade.');
   await expect(page.getByTestId('token-net-WETH')).toHaveText('0.001', { timeout: 20_000 });
   // Observe several actual animation frames after the financial credit committed.
   for (let tick = 0; tick < 3; tick++) {
@@ -48,13 +50,16 @@ test('a fresh wallet finishes all six first steps on a phone', { tag: '@function
     .toMatchObject({ enabled: requirements.requireMarketMaker, ok: true });
   await enterStack(page);
   const hub = await page.getByTestId('account-row').first().locator('.t').innerText();
+  await flowStep('Start the guide.');
   await page.getByTestId('wallet-tutorial').click();
   const card = page.getByTestId('tour').locator('.tour-card');
   const height = (await card.boundingBox())!.height;
   const sameHeight = async () => expect((await card.boundingBox())!.height).toBe(height);
 
+  await flowStep('Step 1: get test money.');
   await follow(page, 'home-faucet');
   await next(page, 'pay');
+  await flowStep('Step 2: pay the hub 25 USDC.');
   await sameHeight();
   await expect(page.getByTestId('tour-hint')).toContainText(hub);
   await follow(page, 'home-pay');
@@ -65,12 +70,14 @@ test('a fresh wallet finishes all six first steps on a phone', { tag: '@function
 
   // A sent payment returns Home by itself.
   await next(page, 'request');
+  await flowStep('Step 3: request 5 USDC with a link.');
   await follow(page, 'home-receive');
   await fillGuided(page, 'receive-amount', '5');
   await follow(page, 'receive-copy-link');
 
   // A phone hides the bottom menu on these screens; the guide points at the way back instead.
   await next(page, 'trade');
+  await flowStep('Step 4: swap 20 USDC.');
   await follow(page, 'back');
   await follow(page, 'home-swap');
   await fillGuided(page, 'swap-give', '20');
@@ -79,12 +86,14 @@ test('a fresh wallet finishes all six first steps on a phone', { tag: '@function
 
   await next(page, 'history');
   await sameHeight();
+  await flowStep('Step 5: find the payment in Activity.');
   await follow(page, 'back');
   await follow(page, 'nav-activity');
   await points(page, 'activity-row');
   await page.getByTestId('activity-row').filter({ hasText: '25' }).first().getByRole('button').first().click();
 
   await next(page, 'evidence');
+  await flowStep('Step 6: save the backup file and check it.');
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await follow(page, 'nav-home');
   await follow(page, 'home-sovereignty');
@@ -94,6 +103,7 @@ test('a fresh wallet finishes all six first steps on a phone', { tag: '@function
   await points(page, 'backup-check-file');
   await page.getByTestId('backup-check-file').setInputFiles(await file.path());
   await next(page, 'finish');
+  await flowStep('Close the finished guide.');
   await sameHeight();
   await expect(page.getByTestId('tour-hint')).toContainText('You completed all 6 steps');
   await page.getByTestId('tour-collapse').click();
@@ -113,8 +123,10 @@ test(
       if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/faucet/offchain') grants++;
     });
     await enterStack(page);
+    await flowStep('Get 100 test USDC.');
     await page.getByTestId('home-faucet').click();
     await expect(page.getByTestId('test-money-status')).toContainText('100 USDC received', { timeout: 20_000 });
+    await flowStep('Start the guide: it skips the faucet and points at Pay.');
     await page.getByTestId('wallet-tutorial').click();
     await expect(page.getByTestId('tour')).toHaveAttribute('data-target', 'home-pay');
     await expect(page.getByTestId('tour-next')).toHaveCount(0);
@@ -123,10 +135,12 @@ test(
     await page.getByTestId('home-pay').scrollIntoViewIfNeeded();
     await expect(page.getByTestId('home-pay')).toBeInViewport();
     await page.screenshot({ path: 'tests/test-results/guide-mobile.png', fullPage: true });
+    await flowStep('Leave the path: the guide points the way back.');
     await page.getByTestId('home-receive').click();
     await expect(page.getByTestId('tour')).toHaveAttribute('data-target', 'back');
     await page.getByTestId('back').click();
     await expect(page.getByTestId('tour')).toHaveAttribute('data-target', 'home-pay');
+    await flowStep('Replay the guide from Settings.');
     await page.getByTestId('nav-settings').locator('visible=true').first().click();
     await page.getByTestId('tour-replay').click();
     await expect(page.getByTestId('tour')).toHaveAttribute('data-target', 'home-pay');
@@ -139,6 +153,7 @@ async function verifySettingsReplay(page: Page, width: number) {
   test.setTimeout(60_000);
   await page.setViewportSize({ width, height: 844 });
   await enterStack(page);
+  await flowStep('Replay the guide from Settings.');
   await page.getByTestId('nav-settings').locator('visible=true').first().click();
   await expect(page).toHaveURL(/\/settings$/);
   await page.getByTestId('tour-replay').click();
@@ -147,6 +162,7 @@ async function verifySettingsReplay(page: Page, width: number) {
   const guide = page.getByTestId('tour');
   await expect(guide).toHaveAttribute('data-target', 'home-faucet');
   await expectGuideInViewport(page);
+  await flowStep('Replay it once more: the guide returns to the faucet.');
   // Replaying an already active chapter must also reveal it after Settings navigation.
   await page.getByTestId('nav-settings').locator('visible=true').first().click();
   await page.getByTestId('tour-replay').click();

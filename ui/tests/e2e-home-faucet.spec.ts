@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, flowStep, test } from './test';
 import { enterStack, readWalletCheckpoint, reopenStack } from './stack';
 
 test(
@@ -7,6 +7,7 @@ test(
   async ({ page }) => {
     test.setTimeout(60_000);
     const wallet = await enterStack(page);
+    await flowStep('Wait until the new wallet is idle.');
     // Wait for onboarding, initial jurisdiction history, and empty mempools before capturing idle baseline.
     await expect(page.getByTestId('home-faucet')).toBeEnabled({ timeout: 20_000 });
     await expect
@@ -82,6 +83,7 @@ test(
       }
     }
     expect(idleAfter.accounts).toEqual(idleBefore.accounts);
+    await flowStep('Get 100 test USDC with one click.');
     await page.getByTestId('home-faucet').click();
     await expect(page.getByTestId('test-money-status')).toContainText('100 USDC received', { timeout: 30_000 });
     await expect(page).toHaveURL(/\/$/);
@@ -90,8 +92,10 @@ test(
     await expect(page.getByText('proposeAccountsNow', { exact: true })).toHaveCount(0);
     const funded = await readWalletCheckpoint(page);
     await page.screenshot({ path: 'tests/test-results/home-funded.png', fullPage: true });
+    await flowStep('Reload the page.');
     await page.reload();
     await reopenStack(page, wallet);
+    await flowStep('Check that the money is still there.');
     await expect(page.getByTestId('token-net-USDC')).toContainText('100');
     const restored = await readWalletCheckpoint(page);
     expect(restored.accounts.map(a => a.balances)).toEqual(funded.accounts.map(a => a.balances));

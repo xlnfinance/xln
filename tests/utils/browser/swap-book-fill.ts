@@ -1,3 +1,4 @@
+import { flowStep } from '../flow/recorder.mts';
 import { expectManualSwapHistory, fundManualSwapAccount, readAccountCommit } from './swap-account-evidence';
 import { expect, type Page, type TestInfo, type Request } from '../../global-setup.mts';
 import { parseUnits } from 'ethers';
@@ -22,6 +23,7 @@ export async function executeBookFill(
   side: 'ask' | 'bid',
   hubName?: string,
 ) {
+  await flowStep('Take the best price from the book and swap.');
   await page.getByTestId('home-swap').click();
   const book = page.getByTestId('orderbook').locator('visible=true').first();
   if (hubName) {

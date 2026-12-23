@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, flowStep, test } from './test';
 import type { RuntimeReplica } from '../../core/node/api/public/runtime-module';
 import { readWalletCheckpoint } from './stack';
 
@@ -14,15 +14,18 @@ test(
       if (message.type() === 'error') console.error('DEMO_BROWSER_ERROR', message.text());
     });
     console.log('DEMO_STAGE navigate');
+    await flowStep('Open the entry page.');
     await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 10_000 });
     console.log('DEMO_STAGE start');
     const startedAt = Date.now();
+    await flowStep('Open the test wallet with one click.');
     await page.getByTestId('gate-learn').click({ timeout: 10_000 });
     await expect(page.locator('input[type="password"]')).toHaveCount(0);
     console.log('DEMO_STAGE syncing');
     try {
       await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 55_000 });
       console.log('DEMO_HOME_ELAPSED_MS', Date.now() - startedAt);
+      await flowStep('Get 100 test USDC.');
       await page.getByTestId('home-faucet').click();
       await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received');
       await expect(page.getByTestId('token-net-USDC')).toContainText('100');
@@ -39,6 +42,7 @@ test(
         .toBe(true);
       const before = await readWalletCheckpoint(page);
       const balance = await page.getByTestId('home-total').innerText();
+      await flowStep('Reload: the wallet opens by itself with the same money and Accounts.');
       await page.reload({ waitUntil: 'domcontentloaded' });
       const reopenedAt = Date.now();
       await expect(page.locator('input[type="password"]')).toHaveCount(0);

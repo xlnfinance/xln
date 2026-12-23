@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, flowStep, test, type Page } from './test';
 import { enterStack, readWalletCheckpoint, reopenStack } from './stack';
 
 async function openAccount(page: Page) {
@@ -23,12 +23,15 @@ test(
       const left = entityId.toLowerCase() === account.leftEntity.toLowerCase();
       return account.balances.map(row => [row.tokenId, left ? row.rightCreditLimit : row.leftCreditLimit]);
     }, { timeout: 12_000 }).toEqual([[1, '50000000000'], [2, expect.stringMatching(/^[1-9][0-9]*$/)], [3, '50000000000']]);
+    await flowStep('Get 100 test USDC.');
     await page.getByTestId('home-faucet').click();
     await expect(page.getByTestId('test-money-status')).toContainText('100 USDC received', { timeout: 30_000 });
+    await flowStep('Open the Account and read its limits.');
     await openAccount(page);
     const wethRail = page.getByTestId('asset-ruler-WETH');
     await expect(wethRail).toHaveAccessibleName(/receive \$[1-9][\d,.]* ·/);
     const settings = page.getByRole('button', { name: 'Scale and credit lines' });
+    await flowStep('Show the limits per asset and as one sum.');
     await settings.click();
     await page.getByRole('button', { name: 'Per asset', exact: true }).click();
     await expect(wethRail).toHaveAccessibleName(/receive (?:[1-9][\d,.]*|0\.0*[1-9]\d*) ·/);
@@ -42,6 +45,7 @@ test(
     const fee = form.getByLabel('Fee below percent');
     const weth = form.getByLabel('WETH cap');
     const save = form.getByRole('button', { name: 'Save limits' });
+    await flowStep('Set the limit to 75 USD, refuse WETH and set a fee limit.');
     await edit.click();
     await expect(usd).toHaveValue('50000');
     await expect(fee).toHaveValue('0');
@@ -57,8 +61,10 @@ test(
     await expect(wethRail).toHaveAccessibleName(/receive \$0 ·/);
     await expect(page.getByTestId('account-exposure')).toContainText('$100.00');
     await expect(page.getByRole('button', { name: 'Pay', exact: true })).toBeEnabled();
+    await flowStep('Reload the page.');
     await page.reload();
     await reopenStack(page, wallet);
+    await flowStep('Check that the limits are kept.');
     await openAccount(page);
     await expect(usage).toContainText('$100 / $75');
     await edit.click();
@@ -74,6 +80,7 @@ test(
     await expect(fee).toHaveValue('0.25');
     await form.locator('summary').click();
     await expect(weth).toHaveValue('0');
+    await flowStep('Restore the usual limit.');
     await weth.fill('');
     await usd.fill('50000');
     await save.click();

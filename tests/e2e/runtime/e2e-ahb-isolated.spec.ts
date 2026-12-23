@@ -7,6 +7,7 @@
  * IndexedDB/localStorage state, not two runtimes multiplexed inside one browser page.
  */
 
+import { flowStep } from '../../utils/flow/recorder.mts';
 import { test, expect, type BrowserContext, type Page } from '../../global-setup.mts';
 import { ethers } from 'ethers';
 import type { RuntimeReplica, XLNModule } from '../../../core/node/api/public/runtime-module';
@@ -583,6 +584,7 @@ test.describe('E2E: Alice ↔ Hub ↔ Bob across isolated pages', () => {
         await connectRuntimeToHub(bobPage, bob, hubId);
 
         console.log('[E2E] fund Alice through the selected hub');
+        await flowStep('Alice gets 100 test USDC.');
         const aliceBeforeFaucet = await getRenderedOutboundForAccount(alicePage, hubId);
         await faucet(alicePage, alice.entityId, hubId);
         const aliceAfterFaucet = await waitForRenderedOutboundForAccountDelta(alicePage, hubId, aliceBeforeFaucet, 100);
@@ -593,6 +595,7 @@ test.describe('E2E: Alice ↔ Hub ↔ Bob across isolated pages', () => {
         console.log('[E2E] forward HTLC Alice -> Hub -> Bob');
         const forwardAmount = toUsdcUnits(10);
         const expectedForwardSpend = requiredInbound(forwardAmount, hubFee.feePPM, hubFee.baseFee);
+        await flowStep('Alice pays Bob.');
         const aliceBeforeForwardRaw = await outCapRaw(alicePage, alice.entityId, hubId);
         const bobBeforeForward = await getRenderedOutboundForAccount(bobPage, hubId);
         const bobForwardCursor = await getPersistedReceiptCursor(bobPage);
@@ -621,6 +624,7 @@ test.describe('E2E: Alice ↔ Hub ↔ Bob across isolated pages', () => {
           predicate: event => String(event.data?.amount || '') === forwardAmount.toString(),
         });
         assertHtlcFinalizedPayload(aliceForwardFinalizeEvent, alice.entityId, hubId, forwardAmount);
+        await flowStep('Bob sees the money.');
         const bobForwardReceiveEvent = await waitForPersistedFrameEventMatch(bobPage, {
           eventName: 'HtlcReceived',
           entityId: bob.entityId,
@@ -643,6 +647,7 @@ test.describe('E2E: Alice ↔ Hub ↔ Bob across isolated pages', () => {
         await waitForAccountIdle(alicePage, alice.entityId, hubId);
         const reverseAmount = toUsdcUnits(5);
         const expectedReverseSpend = requiredInbound(reverseAmount, hubFee.feePPM, hubFee.baseFee);
+        await flowStep('Bob pays back.');
         const bobBeforeReverseRaw = await outCapRaw(bobPage, bob.entityId, hubId);
         const aliceBeforeReverse = await getRenderedOutboundForAccount(alicePage, hubId);
         const aliceReverseCursor = await getPersistedReceiptCursor(alicePage);
@@ -671,6 +676,7 @@ test.describe('E2E: Alice ↔ Hub ↔ Bob across isolated pages', () => {
           predicate: event => String(event.data?.amount || '') === reverseAmount.toString(),
         });
         assertHtlcFinalizedPayload(bobReverseFinalizeEvent, bob.entityId, hubId, reverseAmount);
+        await flowStep('Alice sees the money.');
         const aliceReverseReceiveEvent = await waitForPersistedFrameEventMatch(alicePage, {
           eventName: 'HtlcReceived',
           entityId: alice.entityId,
@@ -826,6 +832,7 @@ test.describe('E2E: Alice ↔ Hub ↔ Bob across isolated pages', () => {
         }
 
         console.log('[E2E] capture persistence state before reload');
+        await flowStep('Both reload and unlock: the balances are the same.');
         const aliceRawBeforeReload = await outCapRaw(alicePage, alice.entityId, hubId);
         const bobRawBeforeReload = await outCapRaw(bobPage, bob.entityId, hubId);
         const aliceDbBefore = await runtimeDbMeta(alicePage);
