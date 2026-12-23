@@ -133,7 +133,6 @@ const validateStorageOrderbookHubProfile = (value: unknown, entityId: string, co
       'referenceTokenId',
       'usdQuoteAuthorityEntityId',
       'minTradeSize',
-      'supportedPairs',
     ],
     [],
     `${code}_FIELDS`,
@@ -146,9 +145,6 @@ const validateStorageOrderbookHubProfile = (value: unknown, entityId: string, co
   if (!/^0x[0-9a-f]{64}$/.test(authority)) throw new Error(`${code}_USD_AUTHORITY`);
   requireBoundaryInteger(profile['referenceTokenId'], `${code}_REFERENCE_TOKEN`, 1);
   requireStorageBigInt(profile['minTradeSize'], `${code}_MIN_TRADE`, 0n);
-  requireStorageArray(profile['supportedPairs'], `${code}_SUPPORTED_PAIRS`).forEach((pair, index) =>
-    requireStorageString(pair, `${code}_PAIR_${index}`),
-  );
   const spread = requireBoundaryRecord(profile['spreadDistribution'], `${code}_SPREAD`);
   requireExactBoundaryKeys(
     spread,

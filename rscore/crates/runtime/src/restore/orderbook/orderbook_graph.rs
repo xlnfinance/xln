@@ -434,7 +434,6 @@ mod tests {
             ("referenceTokenId", number(1)),
             ("usdQuoteAuthorityEntityId", text(&owner)),
             ("minTradeSize", CanonicalValue::BigInt(BigInt::from(0))),
-            ("supportedPairs", CanonicalValue::Array(vec![text("1/2")])),
         ]);
         Map::from_iter([
             ("orderbookHubProfile".into(), decoded(profile)),

@@ -637,7 +637,6 @@ pub fn decode_local_entity_control_tx(
                 "referenceTokenId",
                 "usdQuoteAuthorityEntityId",
                 "minTradeSize",
-                "supportedPairs",
             ];
             if entries.len() != FIELDS.len()
                 || entries
@@ -674,16 +673,6 @@ pub fn decode_local_entity_control_tx(
                 Some(CanonicalValue::BigInt(value)) => value.clone(),
                 _ => return Err(invalid(kind, "minTradeSize:BIGINT")),
             };
-            let supported_pairs = match field(entries, "supportedPairs") {
-                Some(CanonicalValue::Array(values)) => values
-                    .iter()
-                    .map(|value| match value {
-                        CanonicalValue::String(value) if !value.is_empty() => Ok(value.clone()),
-                        _ => Err(invalid(kind, "supportedPairs:STRING_ARRAY")),
-                    })
-                    .collect::<Result<Vec<_>, _>>()?,
-                _ => return Err(invalid(kind, "supportedPairs:ARRAY")),
-            };
             Ok(Some(LocalEntityControlTx::InitOrderbookExt(HubProfile {
                 entity_id: String::new(),
                 name: string(entries, "name", kind)?,
@@ -698,7 +687,6 @@ pub fn decode_local_entity_control_tx(
                     .map_err(|_| invalid(kind, "referenceTokenId:UINT32"))?,
                 usd_quote_authority_entity_id: quote_authority,
                 min_trade_size,
-                supported_pairs,
             })))
         }
         EntityTxKind::SetHubConfig => {
@@ -882,8 +870,7 @@ fn reject_negative_hub_amounts(
 /// Token 0 cannot be a quote reference and a negative minimum trade has no
 /// meaning; the TS Entity document schema and the Rust snapshot reader refuse
 /// both on every read. A spread that does not sum to 100% was silently
-/// ignored, and a duplicate supported pair was admitted but refused by
-/// restore_entity_state on the next restart. Typed reject before mutation;
+/// ignored. Typed reject before mutation;
 /// parity: TS rejectInvalidOrderbookProfile (entity/tx/handlers/system/basic.ts).
 fn reject_invalid_hub_profile(profile: &HubProfile) -> Result<(), EntityKernelError> {
     let spread = &profile.spread_distribution;
@@ -896,17 +883,6 @@ fn reject_invalid_hub_profile(profile: &HubProfile) -> Result<(), EntityKernelEr
         return Err(EntityKernelError::rejected(
             "initOrderbookExt",
             format!("ORDERBOOK_SPREAD_DISTRIBUTION_INVALID:{total}"),
-        ));
-    }
-    let mut pairs = std::collections::BTreeSet::new();
-    if let Some(pair) = profile
-        .supported_pairs
-        .iter()
-        .find(|pair| !pairs.insert(pair.as_str()))
-    {
-        return Err(EntityKernelError::rejected(
-            "initOrderbookExt",
-            format!("ORDERBOOK_SUPPORTED_PAIR_DUPLICATE:{pair}"),
         ));
     }
     if profile.reference_token_id == 0 {
@@ -2903,10 +2879,6 @@ mod tests {
                     "minTradeSize",
                     CanonicalValue::BigInt(BigInt::from(min_trade_size)),
                 ),
-                (
-                    "supportedPairs",
-                    CanonicalValue::Array(vec![CanonicalValue::String("1/2".into())]),
-                ),
             ]),
         )
         .expect("tx")
@@ -2952,7 +2924,6 @@ mod tests {
             profile.usd_quote_authority_entity_id,
             format!("0x{}", "22".repeat(32))
         );
-        assert_eq!(profile.supported_pairs, ["1/2"]);
     }
 
     /// The TS Entity document schema refuses these on every restart, so a
@@ -2985,45 +2956,36 @@ mod tests {
         assert!(state.orderbook.is_some());
     }
 
-    /// A spread below 100% was a silent no-op, and a duplicate pair was
-    /// admitted but refused by restore_entity_state on the next restart;
+    /// A spread below 100% was a silent no-op;
     /// parity: TS hub-config-admission-bounds.test.ts.
     #[test]
-    fn init_orderbook_ext_rejects_partial_spread_and_duplicate_pairs() {
-        let profile = || match decode_local_entity_control_tx(&init_orderbook_tx(1, 0))
+    fn init_orderbook_ext_rejects_a_partial_spread() {
+        let mut profile = match decode_local_entity_control_tx(&init_orderbook_tx(1, 0))
             .expect("decode")
             .expect("control")
         {
             LocalEntityControlTx::InitOrderbookExt(profile) => profile,
             _ => panic!("init orderbook"),
         };
-        let mut partial = profile();
-        partial.spread_distribution.taker_bps = 9_999;
-        let mut duplicate = profile();
-        duplicate.supported_pairs = vec!["1/2".into(), "1/2".into()];
-        for (profile, expected) in [
-            (partial, "ORDERBOOK_SPREAD_DISTRIBUTION_INVALID:9999"),
-            (duplicate, "ORDERBOOK_SUPPORTED_PAIR_DUPLICATE:1/2"),
-        ] {
-            let mut state = EntityStateSlice::empty(format!("0x{}", "11".repeat(32)), 1);
-            let before = state.clone();
-            let error = apply_local_entity_control_tx(
-                &mut state,
-                LocalEntityControlTx::InitOrderbookExt(profile),
-                &mut Vec::new(),
-                &authority(),
-                0,
-                &std::collections::BTreeMap::new(),
-            )
-            .expect_err("typed reject");
-            assert!(
-                matches!(&error, EntityKernelError::RejectedEntityTx {
-                    kind: "initOrderbookExt", detail,
-                } if detail == expected),
-                "{error}"
-            );
-            assert_eq!(state, before);
-        }
+        profile.spread_distribution.taker_bps = 9_999;
+        let mut state = EntityStateSlice::empty(format!("0x{}", "11".repeat(32)), 1);
+        let before = state.clone();
+        let error = apply_local_entity_control_tx(
+            &mut state,
+            LocalEntityControlTx::InitOrderbookExt(profile),
+            &mut Vec::new(),
+            &authority(),
+            0,
+            &std::collections::BTreeMap::new(),
+        )
+        .expect_err("typed reject");
+        assert!(
+            matches!(&error, EntityKernelError::RejectedEntityTx {
+                kind: "initOrderbookExt", detail,
+            } if detail == "ORDERBOOK_SPREAD_DISTRIBUTION_INVALID:9999"),
+            "{error}"
+        );
+        assert_eq!(state, before);
     }
 
     #[test]

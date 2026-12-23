@@ -141,7 +141,7 @@
     "canonicalEntity": {
       "accountCount": 2,
       "accountsRoot": "0x6934bf5707f3da5d10c0009810ec4c360780b92bb05f3570cf8fbacd97f979e2",
-      "root": "0x657b6f3dd5756a89da00c9ad4defceed07cb4e6824a826a96f6c175f45c90209",
+      "root": "0x6c960e76e292dac3ebd958eb88b8e99cde79cd54b4f0a98c5ea9009a58e2bacb",
       "sections": [
         {
           "digest": "0xe42125012fec9fb60563bec81442fa22cc476bcd0ec6c6448ba095a18c316f99",
@@ -180,7 +180,7 @@
           "field": "nonces"
         },
         {
-          "digest": "0x94639616d748dee1edc001084a99d49224aa3397b4208cce03b03244819177ca",
+          "digest": "0xa5b77d03444a1628a9689221704ec1a486d61fe2360ed8b45b57efa8522c9393",
           "field": "orderbookExt"
         },
         {

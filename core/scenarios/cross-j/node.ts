@@ -226,7 +226,6 @@ const enableHub = async (env: RuntimeReplica, hub: Party): Promise<void> => {
             referenceTokenId: USDC,
             usdQuoteAuthorityEntityId: hub.id,
             minTradeSize: usd(USDC, 10),
-            supportedPairs: ['1/2', '1/3', '2/3'],
           },
         },
       ],

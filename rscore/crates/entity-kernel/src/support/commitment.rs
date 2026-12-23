@@ -322,10 +322,6 @@ fn hub_profile(value: &HubProfile) -> CanonicalValue {
             text(&value.usd_quote_authority_entity_id),
         ),
         ("minTradeSize", big(&value.min_trade_size)),
-        (
-            "supportedPairs",
-            CanonicalValue::Array(value.supported_pairs.iter().map(text).collect()),
-        ),
     ])
 }
 

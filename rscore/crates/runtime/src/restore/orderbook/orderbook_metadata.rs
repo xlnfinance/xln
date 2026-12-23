@@ -66,7 +66,6 @@ fn decode_profile(value: &Value) -> Result<HubProfile, OrderbookMetadataRestoreE
             "referenceTokenId",
             "usdQuoteAuthorityEntityId",
             "minTradeSize",
-            "supportedPairs",
         ],
         "orderbookHubProfile",
     )?;
@@ -82,13 +81,6 @@ fn decode_profile(value: &Value) -> Result<HubProfile, OrderbookMetadataRestoreE
         ],
         "spreadDistribution",
     )?;
-    let supported_pairs = profile["supportedPairs"]
-        .as_array()
-        .ok_or_else(|| invalid("SUPPORTED_PAIRS"))?
-        .iter()
-        .enumerate()
-        .map(|(index, value)| text(value, &format!("supportedPairs.{index}")))
-        .collect::<Result<Vec<_>, _>>()?;
     Ok(HubProfile {
         entity_id: entity(&profile["entityId"], "hubProfile.entityId")?,
         name: text(&profile["name"], "hubProfile.name")?,
@@ -105,7 +97,6 @@ fn decode_profile(value: &Value) -> Result<HubProfile, OrderbookMetadataRestoreE
             "usdQuoteAuthorityEntityId",
         )?,
         min_trade_size: bigint(&profile["minTradeSize"], "minTradeSize")?,
-        supported_pairs,
     })
 }
 

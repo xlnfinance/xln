@@ -52,7 +52,6 @@ fn hub_with_usd_ask(state: &mut EntityStateSlice, ask: BigInt) {
             reference_token_id: 1,
             usd_quote_authority_entity_id: state.entity_id.clone(),
             min_trade_size: 0.into(),
-            supported_pairs: vec!["1/2".into()],
         },
         referrals: BTreeMap::new(),
     });

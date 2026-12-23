@@ -452,7 +452,6 @@ test('Entity consensus root binds incremental book commitments but not the deriv
         },
         referenceTokenId: 1,
         minTradeSize: 0n,
-        supportedPairs: ['1/2'],
       },
     }) satisfies NonNullable<EntityState['orderbookExt']>;
 

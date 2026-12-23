@@ -645,7 +645,6 @@ export interface HubProfile {
   /** Only this signed Entity may update volatile/USD admission references. */
   usdQuoteAuthorityEntityId: string;
   minTradeSize: bigint;      // Minimum trade size in reference token
-  supportedPairs: string[];  // e.g., ["1/2", "1/3"]
 }
 
 /**

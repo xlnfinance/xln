@@ -392,7 +392,6 @@ describe('state cloning', () => {
       referenceTokenId: 1,
       usdQuoteAuthorityEntityId: 'market-maker',
       minTradeSize: 0n,
-      supportedPairs: [firstPair, secondPair],
     });
     source.orderbookExt.books.set(firstPair, createPairBook());
     source.orderbookExt.books.set(secondPair, createPairBook());

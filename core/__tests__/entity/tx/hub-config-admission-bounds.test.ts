@@ -28,7 +28,6 @@ const orderbookExt = (
     referenceTokenId,
     usdQuoteAuthorityEntityId: entity('32'),
     minTradeSize,
-    supportedPairs: ['1/2'],
     ...overrides,
   },
 });
@@ -100,8 +99,6 @@ describe('hub settings the Entity document cannot read back are rejected at admi
       }),
       'ORDERBOOK_SPREAD_DISTRIBUTION_INVALID:9999',
     ],
-    // Admitted before, then refused by the Rust restore on the next restart.
-    ['duplicate supported pair', orderbookExt(1, 0n, { supportedPairs: ['1/2', '1/2'] }), 'ORDERBOOK_SUPPORTED_PAIR_DUPLICATE:1/2'],
     [
       'invalid quote authority',
       orderbookExt(1, 0n, { usdQuoteAuthorityEntityId: '0x1234' }),

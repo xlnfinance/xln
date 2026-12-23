@@ -302,14 +302,6 @@ const compactExternalWalletForView = (wallet: ExternalWalletState | undefined): 
     }
     : undefined;
 
-const compactHubProfileForView = (profile: StorageEntityCoreDoc['orderbookHubProfile']): StorageEntityCoreDoc['orderbookHubProfile'] | undefined =>
-  profile
-    ? {
-      ...profile,
-      supportedPairs: profile.supportedPairs.slice(0, 50),
-    }
-    : undefined;
-
 const BATCH_VIEW_OP_LIMIT = J_BATCH_CONTRACT_LIMITS.maxTotalOps;
 
 const compactProofBodyForBatchView = (proofBody: unknown): unknown => {
@@ -456,8 +448,7 @@ export const compactEntityCoreForRemote = (core: RuntimeAdapterEntityCoreDoc): R
   if (crossJurisdictionSwaps) compact.crossJurisdictionSwaps = crossJurisdictionSwaps;
   const orderbookReferrals = compactMapTail(core.orderbookReferrals, 20);
   if (orderbookReferrals) compact.orderbookReferrals = orderbookReferrals;
-  const orderbookHubProfile = compactHubProfileForView(core.orderbookHubProfile);
-  if (orderbookHubProfile) compact.orderbookHubProfile = orderbookHubProfile;
+  if (core.orderbookHubProfile) compact.orderbookHubProfile = core.orderbookHubProfile;
   if (core.hubRebalanceConfig) compact.hubRebalanceConfig = core.hubRebalanceConfig;
   return compact;
 };

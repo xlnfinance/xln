@@ -28,7 +28,6 @@ const DEFAULT_SWAP_TAKER_FEE_BPS = 1;
 const DEFAULT_REBALANCE_LIQUIDITY_FEE_BPS = 1n;
 const DEFAULT_REBALANCE_TIMEOUT_MS = 10 * 60 * 1000;
 const DEFAULT_ORDERBOOK_MIN_TRADE_SIZE = 10n * 10n ** 18n;
-const DEFAULT_ORDERBOOK_SUPPORTED_PAIRS = ['1/2', '1/3', '2/3'] as const;
 const DEFAULT_CUSTODY_CREDIT_WHOLE = 100_000_000_000n;
 const DEFAULT_CUSTODY_CREDIT_TOKEN_IDS = [1, 2, 3] as const;
 
@@ -755,7 +754,6 @@ const buildEnableRoutingEntityInput = (
               referenceTokenId: 1,
               usdQuoteAuthorityEntityId: config.usdQuoteAuthorityEntityId,
               minTradeSize: DEFAULT_ORDERBOOK_MIN_TRADE_SIZE,
-              supportedPairs: [...DEFAULT_ORDERBOOK_SUPPORTED_PAIRS],
             },
           },
         ]),

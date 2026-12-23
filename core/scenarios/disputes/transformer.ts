@@ -389,7 +389,6 @@ export async function runDisputeTransformer(runtimeReplica: RuntimeReplica): Pro
           referenceTokenId: USDC,
           usdQuoteAuthorityEntityId: alice.id,
           minTradeSize: 0n,
-          supportedPairs: ['1/2'],
         },
       }],
     }]);
@@ -460,7 +459,6 @@ export async function runDisputeTransformer(runtimeReplica: RuntimeReplica): Pro
           referenceTokenId: USDC,
           usdQuoteAuthorityEntityId: hub.id,
           minTradeSize: 0n,
-          supportedPairs: ['1/2'],
         },
       }],
     }]);

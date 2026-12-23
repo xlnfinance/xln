@@ -85,7 +85,6 @@ const profile: HubProfile = {
   referenceTokenId: 1,
   usdQuoteAuthorityEntityId: HUB,
   minTradeSize: 0n,
-  supportedPairs: ['1/2'],
 };
 
 const digest = (value: unknown): string =>

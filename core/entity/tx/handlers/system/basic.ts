@@ -284,12 +284,11 @@ export const handleProfileUpdateEntityTx = (
 // Token 0 cannot be a quote reference and a negative minimum trade has no
 // meaning; the Entity document schema refuses both on every read, so
 // committing one bricked the next restart. A spread that does not sum to 100%
-// was silently ignored, an invalid quote authority halted the Runtime, and a
-// duplicate supported pair bricked the Rust restore. Typed rejects before
-// mutation; returns the normalized quote authority.
+// was silently ignored and an invalid quote authority halted the Runtime. Typed
+// rejects before mutation; returns the normalized quote authority.
 // Parity: Rust reject_invalid_hub_profile (entity-kernel local_control.rs).
 const rejectInvalidOrderbookProfile = (data: EntityTxOf<'initOrderbookExt'>['data']): string => {
-  const { referenceTokenId, minTradeSize, spreadDistribution, supportedPairs } = data;
+  const { referenceTokenId, minTradeSize, spreadDistribution } = data;
   if (referenceTokenId < 1) {
     throw rejectFailure('ORDERBOOK_REFERENCE_TOKEN_INVALID', `ORDERBOOK_REFERENCE_TOKEN_INVALID:${referenceTokenId}`);
   }
@@ -299,13 +298,6 @@ const rejectInvalidOrderbookProfile = (data: EntityTxOf<'initOrderbookExt'>['dat
   if (!validateSpreadDistribution(spreadDistribution)) {
     const total = spreadDistributionTotal(spreadDistribution);
     throw rejectFailure('ORDERBOOK_SPREAD_DISTRIBUTION_INVALID', `ORDERBOOK_SPREAD_DISTRIBUTION_INVALID:${total}`);
-  }
-  const pairs = new Set<string>();
-  for (const pair of supportedPairs) {
-    if (pairs.has(pair)) {
-      throw rejectFailure('ORDERBOOK_SUPPORTED_PAIR_DUPLICATE', `ORDERBOOK_SUPPORTED_PAIR_DUPLICATE:${pair}`);
-    }
-    pairs.add(pair);
   }
   const usdQuoteAuthorityEntityId = normalizeEntityRef(data.usdQuoteAuthorityEntityId);
   if (!/^0x[0-9a-f]{64}$/.test(usdQuoteAuthorityEntityId)) {
@@ -331,7 +323,6 @@ export const handleInitOrderbookExtEntityTx = (
     referenceTokenId: entityTx.data.referenceTokenId,
     usdQuoteAuthorityEntityId,
     minTradeSize: entityTx.data.minTradeSize,
-    supportedPairs: [...entityTx.data.supportedPairs],
   };
 
   const newState = prepareEntityTxState(entityState, mutableFrameState);

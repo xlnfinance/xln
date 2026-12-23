@@ -505,7 +505,6 @@ describe('cross-jurisdiction hashledger swap', () => {
       referenceTokenId: 1,
       usdQuoteAuthorityEntityId: sourceHub,
       minTradeSize: 0n,
-      supportedPairs: [],
     });
     sourceHubState.orderbookExt.books.set(
       '1/2',

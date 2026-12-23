@@ -497,7 +497,6 @@ export async function swapWithOrderbook(env: RuntimeReplica): Promise<RuntimeRep
               referenceTokenId: USDC_TOKEN_ID,
               usdQuoteAuthorityEntityId: hub.id,
               minTradeSize: 0n,
-              supportedPairs: ['1/2'],
             },
           },
         ],

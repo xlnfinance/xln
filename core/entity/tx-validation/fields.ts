@@ -20,7 +20,6 @@ type EntityTxFieldKind =
   | 'nullableBigint'
   | 'record'
   | 'string'
-  | 'stringArray'
   | 'tokenId';
 
 export type EntityTxDataSchema = Readonly<{
@@ -66,9 +65,6 @@ const validateField = (
       return;
     case 'string':
       requireString(value, code);
-      return;
-    case 'stringArray':
-      requireStringArray(value, code);
       return;
     case 'tokenId':
       asTokenId(value, `${code}_DOMAIN`);

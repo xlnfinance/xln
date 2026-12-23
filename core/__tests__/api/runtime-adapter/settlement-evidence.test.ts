@@ -44,7 +44,7 @@ const makeSettlementEnv = (pending = false, orders = 1) => {
     books: new Map([[pairId, book]]), orderPairs: new Map(), pairDimensions: new Map(), referrals: new Map(),
     hubProfile: {
       entityId: leftId, name: 'Settlement hub', spreadDistribution: 'pro_rata', referenceTokenId: 1,
-      usdQuoteAuthorityEntityId: leftId, minTradeSize: 1n, supportedPairs: [pairId],
+      usdQuoteAuthorityEntityId: leftId, minTradeSize: 1n,
     },
   };
   const account = makeAccount(leftId, rightId, jurisdiction);

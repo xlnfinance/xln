@@ -1511,7 +1511,6 @@ fn cross_j_r6_h44_first_cross_book_keeps_same_j_dimensions_unchanged()
                     "referenceTokenId": 1,
                     "usdQuoteAuthorityEntityId": route["source"]["entityId"],
                     "minTradeSize": { "__xlnType": "BigInt", "value": "0" },
-                    "supportedPairs": [],
                 },
             }),
         );

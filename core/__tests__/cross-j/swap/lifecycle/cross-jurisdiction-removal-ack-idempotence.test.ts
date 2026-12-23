@@ -236,7 +236,7 @@ test('admitting and removing a cross-j order in one frame skips matching', async
   book.crossJurisdictionSwaps!.set(order.orderId, order);
   book.crossJurisdictionSwaps!.set(opposite.orderId, opposite);
   const ext = createOrderbookExtState({
-    entityId: targetHub, name: 'cross', minTradeSize: 0n, referenceTokenId: 1, supportedPairs: [],
+    entityId: targetHub, name: 'cross', minTradeSize: 0n, referenceTokenId: 1,
     spreadDistribution: { makerBps: 0, takerBps: 10_000, hubBps: 0, makerReferrerBps: 0, takerReferrerBps: 0 },
   });
   book.orderbookExt = ext;

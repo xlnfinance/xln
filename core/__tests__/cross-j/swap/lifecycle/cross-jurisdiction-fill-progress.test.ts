@@ -107,7 +107,6 @@ const bookOwnerState = (route: CrossJurisdictionSwapRoute, ownerId: string, sign
     referenceTokenId: 1,
     usdQuoteAuthorityEntityId: ownerId,
     minTradeSize: 0n,
-    supportedPairs: [meta.pairId],
   });
   replaceOrderbookPair(state.orderbookExt, meta.pairId, createBook({ bucketWidthTicks: 10_000n, maxOrders: 10_000, stpPolicy: 1 }));
   return { state, namespacedOrderId };

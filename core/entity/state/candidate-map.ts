@@ -411,7 +411,6 @@ const cloneReferral = (
 const forkHubProfile = (source: OrderbookExtState['hubProfile']): OrderbookExtState['hubProfile'] => ({
   ...source,
   spreadDistribution: { ...source.spreadDistribution },
-  supportedPairs: [...source.supportedPairs],
 });
 
 /**
@@ -440,8 +439,6 @@ const sameHubProfile = (left: HubProfile, right: HubProfile): boolean =>
   left.referenceTokenId === right.referenceTokenId &&
   left.usdQuoteAuthorityEntityId === right.usdQuoteAuthorityEntityId &&
   left.minTradeSize === right.minTradeSize &&
-  left.supportedPairs.length === right.supportedPairs.length &&
-  left.supportedPairs.every((pair, index) => pair === right.supportedPairs[index]) &&
   Object.keys(left.spreadDistribution).length === Object.keys(right.spreadDistribution).length &&
   Object.entries(left.spreadDistribution).every(
     ([key, value]) => right.spreadDistribution[key as keyof SpreadDistribution] === value,
