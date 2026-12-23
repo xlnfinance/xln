@@ -13,7 +13,7 @@ export function DiscoveryError({ error, onRetry, restart }: Props) {
       </div>
     );
   }
-  if (error === 'DEPLOY_VERSION_CHANGED_REQUIRES_RECOVERY') {
+  if (error.startsWith('DEPLOY_VERSION_CHANGED_REQUIRES_RECOVERY:')) {
     return (
       <div className="gate-reset">
         <p className="note">This wallet belongs to another network. Back it up before resetting.</p>

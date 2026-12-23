@@ -38,7 +38,7 @@ export type RetiredTestnetPreflight = Readonly<{
 const applyDeployVersionState = async (
   current: DeployVersionState | null,
   storage: Pick<Storage, 'getItem' | 'setItem'> | undefined,
-  clearRetiredState: (version: string) => Promise<void>,
+  clearRetiredState: () => Promise<void>,
   restart?: TestnetRestart,
 ): Promise<RetiredTestnetPreflight> => {
   if (!current || !storage) return { ephemeralTestnet: false, resetPerformed: false };
@@ -60,13 +60,15 @@ const applyDeployVersionState = async (
     return { ephemeralTestnet: current.ephemeralTestnet, resetPerformed: false, version: current.version };
   }
   if (action === 'require-recovery') {
-    if (!canRestartTestnet(storage, current)) throw new Error('DEPLOY_VERSION_CHANGED_REQUIRES_RECOVERY');
+    if (!canRestartTestnet(storage, current)) {
+      throw new Error(`DEPLOY_VERSION_CHANGED_REQUIRES_RECOVERY: Deploy version changed from ${storedVersion} to ${current.version}`);
+    }
     if (restart?.from !== storedVersion || restart.to !== current.version) {
       throw new TestnetRestart(storedVersion, current.version);
     }
   }
 
-  await clearRetiredState(current.version);
+  await clearRetiredState();
   storage.setItem(DEPLOY_VERSION_KEY, current.version);
   storage.setItem(DEPLOY_EPHEMERAL_KEY, '1');
   return { ephemeralTestnet: true, resetPerformed: true, version: current.version };

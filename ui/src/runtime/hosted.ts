@@ -598,8 +598,7 @@ async function runBootHostedVault(seed: string, options: HostedVaultOptions): Pr
     const signerId = runtimeId;
     const entityId = String(xln.generateLazyEntityId([signerId], 1n)).toLowerCase();
     const firstOpenKey = firstTestnetOpenKey(options.vaultId);
-    const freshTestnet = stack?.preflight?.ephemeralTestnet && stack.preflight.version
-      && localStorage.getItem(firstOpenKey) === stack.preflight.version;
+    const freshTestnet = stack?.preflight?.ephemeralTestnet && localStorage.getItem(firstOpenKey) === '1';
     if (options.requireExistingLocalState && !options.recovery && !freshTestnet) {
       if (!findReplicaState(env, entityId) || !env.state.jReplicas.size) {
         throw new Error(

@@ -104,8 +104,12 @@
     try {
       if (restartTestnet) {
         const current = await fetchCurrentDeployVersion();
-        if (current.version === restartTestnet.version && canRestartTestnet(localStorage, current)) await resetRetiredTestnetState(current.version);
-        else window.location.reload();
+        if (current.version === restartTestnet.version && canRestartTestnet(localStorage, current)) await resetRetiredTestnetState();
+        else {
+          restartTestnet = null;
+          networkCheckFailed = true;
+          retryNetworkCheck();
+        }
         return;
       }
       await resetEverything({ reason: 'loading-screen' });
@@ -408,7 +412,7 @@
     }
     if (action === 'continue') return false;
     if (action === 'reset-ephemeral-testnet') {
-      await resetRetiredTestnetState(current.version);
+      await resetRetiredTestnetState();
       return true;
     }
     if (canRestartTestnet(localStorage, current)) {
@@ -474,7 +478,7 @@
       logAppShellDiagnostic('XLN initialization failed', err);
       const message = (err as Error)?.message || 'Initialization failed';
       if (deployIsEphemeralTestnet && parseStorageSchemaMismatch(message)) {
-        await resetRetiredTestnetState(readStoredDeployVersion());
+        await resetRetiredTestnetState();
         return;
       }
       error.set(message);

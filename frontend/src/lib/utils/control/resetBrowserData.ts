@@ -115,21 +115,21 @@ async function deleteOwnedDatabases(owned: (name: string) => boolean): Promise<v
 }
 
 /** Drop the state of a retired testnet deployment; keys and preferences stay. */
-export async function clearRetiredTestnetState(version?: string): Promise<void> {
+export async function clearRetiredTestnetState(): Promise<void> {
   if (typeof window !== 'undefined') {
     broadcastHardResetRequest();
     await new Promise(resolve => setTimeout(resolve, 300));
   }
-  const vaults: unknown = version ? JSON.parse(localStorage.getItem('xln-ui-vaults') ?? '[]') : [];
+  const vaults: unknown = JSON.parse(localStorage.getItem('xln-ui-vaults') ?? '[]');
   await deleteOwnedDatabases(name => RETIRED_DEPLOYMENT_DATABASES.has(name) || RUNTIME_DATABASE.test(name));
   for (const storage of [localStorage, sessionStorage]) {
     clearStorageKeys(storage, RETIRED_DEPLOYMENT_STORAGE_KEYS, RETIRED_DEPLOYMENT_STORAGE_PREFIXES);
   }
-  // Each saved wallet may start empty once on this replacement testnet, even after a reload.
-  if (version && Array.isArray(vaults)) {
+  // One empty start per saved wallet. The catalog can change before the wallet reopens.
+  if (Array.isArray(vaults)) {
     for (const vault of vaults) {
       if (typeof vault?.id === 'string' && vault.kind !== 'remote' && vault.kind !== 'sandbox') {
-        localStorage.setItem(firstTestnetOpenKey(vault.id), version);
+        localStorage.setItem(firstTestnetOpenKey(vault.id), '1');
       }
     }
   }

@@ -24,6 +24,8 @@ const storage = (entries: Record<string, string>) => {
     get length() {
       return values.size;
     },
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
     key: (index: number) => [...values.keys()][index] ?? null,
     removeItem: (key: string) => values.delete(key),
   };
@@ -36,7 +38,7 @@ test('reset deletes only named XLN stores and preserves other applications, cach
   const local = storage({
     'xln-vaults': 'vault',
     'xln-password-vault:alice': 'secret',
-    'xln-ui-vaults': 'vault',
+    'xln-ui-vaults': '[]',
     'xln-deploy-version': 'old',
     'xln-remote-runtime-imports': 'secret',
     'other-app': 'keep',
@@ -91,7 +93,7 @@ test('a retired testnet deployment loses its state but keeps vault keys, passwor
   const retired = ['xln-runtime-command-journal-v1', runtime, 'level-js-db-default-wal'];
   const local = storage({
     'xln-vaults': 'vault',
-    'xln-ui-vaults': 'vault',
+    'xln-ui-vaults': '[]',
     'xln-password-vault:alice': 'secret',
     'xln-settings': 'prefs',
     'xln-deploy-version': 'old',

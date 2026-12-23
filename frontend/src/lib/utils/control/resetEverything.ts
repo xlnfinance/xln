@@ -24,13 +24,13 @@ export async function resetEverything(request: ResetEverythingRequest): Promise<
   if (activeResetPromise) return activeResetPromise;
   if (typeof localStorage !== 'undefined' && isStoredTestnet(
     localStorage.getItem('xln-deploy-version') ?? '', localStorage.getItem('xln-deploy-ephemeral'),
-  )) return resetRetiredTestnetState(localStorage.getItem('xln-deploy-version') ?? '');
+  )) return resetRetiredTestnetState();
   if (request.reason === 'testnet-tools') {
     const response = await fetch('/api/jurisdictions', { cache: 'no-store', signal: AbortSignal.timeout(8000) });
     if (!response.ok) throw new Error('Could not check the testnet.');
     const payload = await response.json();
     const current = { version: String(payload.deployVersion ?? ''), ephemeralTestnet: payload.ephemeralTestnet === true };
-    if (canRestartTestnet(localStorage, current)) return resetRetiredTestnetState(current.version);
+    if (canRestartTestnet(localStorage, current)) return resetRetiredTestnetState();
     window.location.replace('/app');
     return;
   }
@@ -60,10 +60,10 @@ let retiredTestnetReset: Promise<void> | null = null;
  * deployment that declares itself an ephemeral testnet reaches this path;
  * real-funds deployments keep the fail-closed recovery screen.
  */
-export function resetRetiredTestnetState(version: string): Promise<void> {
+export function resetRetiredTestnetState(): Promise<void> {
   retiredTestnetReset ??= (async () => {
     await stopCurrentRuntimeActivity();
-    await clearRetiredTestnetState(version);
+    await clearRetiredTestnetState();
     window.location.replace('/app');
   })().finally(() => { retiredTestnetReset = null; });
   return retiredTestnetReset;

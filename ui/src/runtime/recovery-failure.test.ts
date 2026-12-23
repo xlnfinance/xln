@@ -59,7 +59,7 @@ test('saved vault unlock fails closed on evicted local state and failed creation
   );
 
   expect(hostedSource).toContain('if (options.requireExistingLocalState && !options.recovery && !freshTestnet)');
-  expect(hostedSource).toContain('localStorage.getItem(firstOpenKey) === stack.preflight.version');
+  expect(hostedSource).toContain("stack?.preflight?.ephemeralTestnet && localStorage.getItem(firstOpenKey) === '1'");
   expect(hostedSource).toContain("WALLET_LOCAL_STATE_MISSING: Local wallet state was cleared on this browser.");
   expect(hostedSource).toContain('await finalizeHostedBoot({');
   expect(hostedSource).toContain("isSessionOwned: () => getEmbeddedEnv() === env && useApp.getState().adapterStatus === 'connected',");
