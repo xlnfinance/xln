@@ -221,8 +221,10 @@ export const claimCustodyStoreIdentity = (ledgerPath: string, seedPin: string): 
     if (absent && remnant !== null) {
       throw new Error(`CUSTODY_LEDGER_REMNANT:file=${remnant}: restore the ledger this file belongs to or reset the mesh`);
     }
-    removeStalePrivateNames(ledgerPath);
     if (absent) publishPinnedLedger(ledgerPath, seedPin);
+    // Before the ledger is opened: the SQLite of macOS ends with SQLITE_IOERR_VNODE when another claimant removes
+    // the private name of a ledger that is open here.
+    removeStalePrivateNames(ledgerPath);
     // The pin outlives a power loss only together with the name of the file that holds it.
     syncDirectory(directory);
     const held = refusingWritesHeldPin(ledgerPath);
