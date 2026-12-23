@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { createServer } from 'node:net';
 import { ethers, getIndexedAccountPath, HDNodeWallet, Mnemonic } from 'ethers';
 
 import { deriveSignerKeySync } from '../../../account/crypto';
@@ -9,6 +8,7 @@ import { provisionFaucetWalletFunding } from '../../../node/api/public/external-
 import { createJAdapter } from '../../../jurisdiction/adapter';
 import { verifyGetProofResponse, type GetProofResponse } from '../../../jurisdiction/adapter/rpc/state-anchor/rpc-state-proof';
 import type { JAdapter } from '../../../jurisdiction/adapter/types';
+import { reservePort } from '../../helpers/process/free-port';
 
 const FAUCET_TARGET = ethers.parseEther('1');
 const anvilDevKey = (index: number): string =>
@@ -18,17 +18,6 @@ const anvilDevKey = (index: number): string =>
 const OPERATOR_KEY = anvilDevKey(0);
 const FUNDER_KEY = anvilDevKey(9);
 const OPERATOR_ADDRESS = new ethers.Wallet(OPERATOR_KEY).address;
-
-const reservePort = (): Promise<number> =>
-  new Promise((resolve, reject) => {
-    const server = createServer();
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address();
-      if (!address || typeof address === 'string') return reject(new Error('no port'));
-      server.close(error => (error ? reject(error) : resolve(address.port)));
-    });
-  });
 
 let anvil: ChildProcess | null = null;
 let provider: ethers.JsonRpcProvider;

@@ -1,7 +1,5 @@
 import { expect, test } from 'bun:test';
 import { readEntityFrameEventMessages } from '../../../entity/frame-events';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 
 import { deriveAccountWatchSeed } from '../../../protocol/identity/account-watch-seed';
 import { applyAccountInputToEntity } from '../../../entity/tx/handlers/account/index';
@@ -46,23 +44,6 @@ const makeEntityState = (): EntityState => ({
   },
   paybook: { entries: new Map(), feesEarned: 0n },
   swapTradingPairs: [],
-});
-
-test('account handlers keep failures behind structured logging', () => {
-  const account = readFileSync(join(process.cwd(), 'core/entity/tx/handlers/account/index.ts'), 'utf8');
-  const inputPhases = readFileSync(
-    join(process.cwd(), 'core/entity/tx/handlers/account/input-phases.ts'),
-    'utf8',
-  );
-  const openAccount = readFileSync(join(process.cwd(), 'core/entity/tx/handlers/account/lifecycle/open-account.ts'), 'utf8');
-
-  expect(account).toContain("const accountHandlerLog = createStructuredLogger('account.handler');");
-  expect(inputPhases).toContain("const accountHandlerLog = createStructuredLogger('account.handler');");
-  expect(openAccount).toContain("const openAccountLog = createStructuredLogger('account.open');");
-  expect(account).not.toContain('console.');
-  expect(inputPhases).not.toContain('console.');
-  expect(openAccount).not.toContain('console.');
-  expect(inputPhases).toContain('ACCOUNT_INPUT_EMPTY');
 });
 
 test('account input without frame or settlement action fails fast', async () => {

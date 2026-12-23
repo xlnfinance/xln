@@ -636,16 +636,6 @@ async function waitForAccountIdle(
   );
 }
 
-async function fetchRelayEvents(page: Page, query: Record<string, string | number>): Promise<any[]> {
-  const apiBaseUrl = await getActiveApiBase(page);
-  const params = new URLSearchParams();
-  for (const [k, v] of Object.entries(query)) params.set(k, String(v));
-  const res = await page.request.get(`${apiBaseUrl}/api/debug/events?${params.toString()}`);
-  if (!res.ok()) return [];
-  const body = await res.json().catch(() => ({}));
-  return Array.isArray((body as any)?.events) ? (body as any).events : [];
-}
-
 async function getDebugEntities(page: Page): Promise<any[]> {
   const apiBaseUrl = await getActiveApiBase(page);
   const res = await page.request.get(`${apiBaseUrl}/api/debug/entities`);
@@ -660,42 +650,6 @@ async function getEntityRuntimeId(page: Page, entityId: string): Promise<string>
   const runtimeId = String(match?.runtimeId || '');
   expect(runtimeId.length > 0, `Missing runtime hint for entity ${entityId.slice(0, 12)}`).toBe(true);
   return runtimeId;
-}
-
-async function dumpRelaySlice(page: Page, tag: string, last = 120): Promise<void> {
-  const events = await fetchRelayEvents(page, { last });
-  const rows = events.map((ev: any) => ({
-    id: ev?.id,
-    ts: ev?.ts,
-    event: ev?.event,
-    msgType: ev?.msgType,
-    from: ev?.from,
-    to: ev?.to,
-    status: ev?.status,
-    entityId: ev?.details?.entityId,
-    txs: ev?.details?.txs,
-  }));
-  console.log(`[E2E][${tag}] relay events (last ${last}): ${JSON.stringify(rows)}`);
-}
-
-async function dumpRelayErrorSlice(page: Page, tag: string, since: number): Promise<void> {
-  const events = await fetchRelayEvents(page, {
-    last: 800,
-    event: 'debug_event',
-    since,
-  });
-  const rows = events
-    .map((ev: any) => ev?.details?.payload)
-    .filter((p: any) => p && (p.level === 'error' || p.level === 'warn'))
-    .map((p: any) => ({
-      level: p.level,
-      category: p.category,
-      message: p.message || p.eventName,
-      entityId: p.entityId,
-      runtimeId: p.runtimeId,
-      data: p.data,
-    }));
-  console.log(`[E2E][${tag}] relay debug errors/warns since=${since}: ${JSON.stringify(rows)}`);
 }
 
 /** Faucet 100 USDC into one exact bilateral hub account (with 30s timeout). */

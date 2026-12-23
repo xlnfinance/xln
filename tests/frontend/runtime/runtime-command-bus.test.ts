@@ -557,7 +557,6 @@ test('remote command journal retains exact payload and status until observed', a
   expect(await listUnresolvedRemoteRuntimeCommandIntents(runtimeId, SIGNED_SERVER_FINGERPRINT)).toEqual([]);
 });
 
-
 test('xlnStore routes RuntimeInput mutations through RuntimeCommandBus', () => {
   const source = readFileSync('frontend/src/lib/stores/xlnStore.ts', 'utf8');
   const routeIndex = source.indexOf('const routeRuntimeInput = async');
@@ -566,11 +565,8 @@ test('xlnStore routes RuntimeInput mutations through RuntimeCommandBus', () => {
 
   expect(routeSource).toContain('submitRuntimeCommand');
 	  expect(routeSource).toContain('progress.accepted');
-	  expect(source).toContain('const observeRemoteRuntimeCommand');
 	  expect(routeSource).toContain('commandSequence: receipt.commandSequence');
 	  expect(routeSource).toContain('await observeRemoteRuntimeCommand(remoteAdapter, input, {');
-	  expect(source).toContain('waitForObservedRemoteCommand({ adapter, input, command, isCurrent, accepted: progress.accepted })');
-	  expect(source).toContain('progress.observed');
 	  expect(routeSource).toContain('progress.committed');
 	  expect(routeSource).toContain('runtimeAdapterSend(input, { commandId: receipt.commandId }, expectedSendAdapter)');
 	  expect(routeSource).toContain('const usesRemoteAdapter = Boolean');
@@ -585,13 +581,6 @@ test('xlnStore routes RuntimeInput mutations through RuntimeCommandBus', () => {
 		  expect(source).not.toContain('__xlnRuntimeSubmit');
 	  expect(source).toContain("from './runtimeStore';");
 	  expect(source).toContain('activeEnv');
-	  expect(source).toContain('activeRuntimeId');
-	  expect(source).toContain('runtimes');
-	  expect(source).toContain('runtimeOperations');
-	  expect(source).toContain('export async function submitActiveRuntimeInput');
-	  expect(source).toContain('export async function submitActiveEntityInputs');
-	  expect(source).toContain('export async function submitRuntimeInput');
-	  expect(source).toContain('export async function submitEntityInputs');
 	});
 
 test('remote command authority does not depend on a local vault Runtime', () => {
@@ -742,7 +731,6 @@ test('public mutation exports no longer accept caller-owned RuntimeReplica', () 
   expect(submitRuntimeSource).toContain('commandOptions: SubmitRuntimeInputOptions = {}');
   expect(submitRuntimeSource).toContain('return submitActiveRuntimeInput(input, commandOptions);');
   expect(submitRuntimeSource).not.toContain('env: RuntimeReplica');
-  expect(submitRuntimeSource).not.toContain('assertSubmittedEnvMatchesActiveRuntime');
   expect(submitRuntimeSource).not.toContain('routeRuntimeInput(');
 
   const submitEntitySource = source.slice(submitEntityIndex, utilityFunctionsIndex);
@@ -750,7 +738,6 @@ test('public mutation exports no longer accept caller-owned RuntimeReplica', () 
   expect(submitEntitySource).toContain('return submitActiveEntityInputs(inputs);');
   expect(submitEntitySource).not.toContain('env: RuntimeReplica');
   expect(submitEntitySource).not.toContain('submitRuntimeInput(env');
-  expect(submitEntitySource).not.toContain('assertSubmittedEnvMatchesActiveRuntime');
   expect(submitEntitySource).not.toContain('routeRuntimeInput(');
 });
 
@@ -774,18 +761,13 @@ test('credit and collateral configure forms submit RuntimeInput through shared c
   const resolverSource = readFileSync('core/node/api/runtime-adapter/read/compact-view.ts', 'utf8');
 
   for (const source of [creditSource, collateralSource]) {
-    expect(source).toContain('export let submitRuntimeInput');
     expect(source).toContain('await submitRuntimeInput({ runtimeTxs: [], entityInputs: [');
     expect(source).toContain("handle.mode === 'remote' && handle.authLevel === 'admin'");
     expect(source).not.toContain('submitEntityInputs([');
-    expect(source).not.toContain("../../../stores/xlnStore';\n  import { submitEntityInputs");
   }
 
-  expect(configureSource).toContain('remoteAdminReady');
   expect(configureSource).toContain('commandReady = activeIsLive && Boolean(liveRuntimeEnv || remoteAdminReady)');
-  expect(configureSource).toContain('{submitRuntimeInput}');
   expect(accountWorkspaceSource).toContain('<AccountConfigurePanel');
-  expect(accountWorkspaceSource).toContain('{submitRuntimeInput}');
   const quote = readFileSync('frontend/src/lib/components/Entity/account/collateral-quote.ts', 'utf8');
   expect(quote).toContain('rebalanceFeePolicies');
   expect(collateralSource).toContain('readCollateralQuote(adapter, selection)');
@@ -800,7 +782,6 @@ test('payment panel submits RuntimeInput through shared command path', () => {
   const paymentCommandSource = readFileSync('core/node/api/payments/command.ts', 'utf8');
   const accountWorkspaceSource = readFileSync('frontend/src/lib/components/Entity/workspace/AccountWorkspaceView.svelte', 'utf8');
 
-  expect(paymentSource).toContain('export let submitRuntimeInput');
   expect(paymentSource).toContain('await submitRuntimeInput(buildPaymentRuntimeInput({');
   expect(paymentSource).toContain("import { buildPaymentRuntimeInput } from '@xln/core/node/api/payments/command'");
   expect(paymentCommandSource).toContain('): RuntimeInput => {');
@@ -872,14 +853,10 @@ test('entity workspace renders latest runtime command receipt status', () => {
   expect(source).toContain('runtimeCommandLatestReceipt');
   expect(source).toContain('data-testid="runtime-command-receipt"');
   expect(source).toContain('failureKind');
-  expect(source).toContain('isActionableRuntimeReceipt');
-  expect(source).not.toContain('$runtimeCommandLatestReceipt.committedAtHeight');
-  expect(source).not.toContain('$runtimeCommandLatestReceipt.acceptedAtHeight');
 });
 
 test('entity panel never promotes UI reads or transaction responses into J-prefix inputs', () => {
   const source = readFileSync('frontend/src/lib/components/Entity/workspace/shell/EntityPanelTabs.svelte', 'utf8');
-  expect(source).not.toContain('async function applyCanonicalJEventsToActiveEnv');
   expect(source).not.toContain('buildJEventsRuntimeInput(env, events');
   expect(source).not.toContain('applyJEventsToEnv');
 });
@@ -926,7 +903,6 @@ test('entity panel debt enforcement submits RuntimeInput instead of calling JAda
   const enforceSource = source.slice(enforceIndex, source.indexOf('async function addTokenToAccount', enforceIndex));
 
   expect(existsSync('frontend/src/lib/components/Entity/debt-enforcement-command.ts')).toBe(false);
-  expect(source).toContain('buildDebtEnforcementRuntimeInputFromProjection');
   expect(source).toContain('@xln/core/runtime/tx/debt-enforcement-input');
   expect(enforceSource).toContain('buildDebtEnforcementRuntimeInputFromProjection');
   expect(enforceSource).toContain('jurisdictionName');

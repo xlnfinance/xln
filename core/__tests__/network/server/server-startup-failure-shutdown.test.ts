@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { createServer } from 'node:net';
+import { reservePort } from '../../helpers/process/free-port';
 
 const children: Bun.Subprocess[] = [];
 
@@ -7,20 +7,6 @@ afterEach(() => {
   for (const child of children.splice(0)) {
     if (child.exitCode === null) child.kill('SIGKILL');
   }
-});
-
-const reservePort = (): Promise<number> => new Promise((resolve, reject) => {
-  const server = createServer();
-  server.once('error', reject);
-  server.listen(0, '127.0.0.1', () => {
-    const address = server.address();
-    if (!address || typeof address === 'string') {
-      server.close();
-      reject(new Error('TEST_SERVER_PORT_RESERVATION_FAILED'));
-      return;
-    }
-    server.close((error) => error ? reject(error) : resolve(address.port));
-  });
 });
 
 test('startup failure closes the already-bound HTTP listener and exits nonzero', async () => {

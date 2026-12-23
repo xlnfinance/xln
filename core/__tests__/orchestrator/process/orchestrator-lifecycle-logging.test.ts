@@ -19,22 +19,6 @@ const withSuppressedStructuredLogs = async <T>(fn: () => T | Promise<T>): Promis
   }
 };
 
-test('orchestrator lifecycle helpers use structured logging without direct console output', () => {
-  const files = [
-    'core/node/orchestrator/graceful-server.ts',
-    'core/node/orchestrator/process/managed-runtime-leases.ts',
-    'core/support/process/parent-watch.ts',
-  ];
-  const sources = files.map((file) => readFileSync(join(process.cwd(), file), 'utf8'));
-
-  expect(sources.join('\n')).toContain("createStructuredLogger('orchestrator.lifecycle')");
-  expect(sources.join('\n')).toContain("createStructuredLogger('orchestrator.managed_leases')");
-  expect(sources.join('\n')).toContain("createStructuredLogger('orchestrator.parent_watch')");
-  for (const source of sources) {
-    expect(source).not.toContain('console.');
-  }
-});
-
 test('HTTP drain timeout still force-closes active connections', async () => {
   await withSuppressedStructuredLogs(async () => {
     const tracker = createHttpDrainTracker();

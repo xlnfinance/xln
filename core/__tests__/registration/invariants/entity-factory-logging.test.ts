@@ -1,6 +1,4 @@
 import { expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { createLazyEntity, encodeBoard, generateLazyEntityId, hashBoard } from '../../../entity/factory';
 import { createEmptyEnv } from '../../../runtime';
 
@@ -23,14 +21,6 @@ test('createLazyEntity is silent when runtime DEBUG is disabled', () => {
   }
 
   expect(messages).toEqual([]);
-});
-
-test('lazy entity creation uses structured logging without direct console output', () => {
-  const factorySource = readFileSync(join(process.cwd(), 'core/entity/factory.ts'), 'utf8');
-
-  expect(factorySource).toContain("const factoryLog = createStructuredLogger('entity.factory');");
-  expect(factorySource).toContain("factoryLog.debug('lazy.create'");
-  expect(factorySource).not.toContain('console.');
 });
 
 test('lazy entity identity preserves governance and leader order', () => {

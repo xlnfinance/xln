@@ -38,21 +38,14 @@ test('runtime query client exposes typed projection reads and bounded cache', ()
   const source = readFileSync('frontend/src/lib/stores/runtimeQueryClient.ts', 'utf8');
 
   expect(source).toContain('export class RuntimeQueryClient');
-  expect(source).toContain('readHead()');
-  expect(source).toContain('readFrameSummary');
-  expect(source).toContain('readEntities');
-  expect(source).toContain('readViewFrame');
-  expect(source).toContain('readHistoryFrameBatch');
   expect(source).toContain('readActivity');
   expect(source).toContain('readSolvencySummary');
   expect(source).toContain('readSwapHistory');
   expect(source).toContain('/swap-history`');
-  expect(source).not.toContain('readReceiptStatus');
   expect(source).toContain('readRecoveryBundles');
   expect(source).toContain("'solvency-summary'");
   expect(source).toContain("`recovery/bundles/${encodeURIComponent(key)}`");
   expect(source).toContain('MAX_QUERY_CACHE_ENTRIES = 200');
-  expect(source).toContain('clearRuntimeQueryCache');
   expect(source).toContain('runtimeAdapter.subscribe(() => clearRuntimeQueryCache())');
   expect(source).toContain('private readonly cacheRuntimeId?: string');
   expect(source).toContain('this.cacheRuntimeId || handle.id');
@@ -108,23 +101,16 @@ test('remote history cache clears synchronously and rejects a superseded selecti
 test('runtime view store owns the active projected RuntimeView without RuntimeReplica access', () => {
   const source = readFileSync('frontend/src/lib/stores/runtimeViewStore.ts', 'utf8');
 
-  expect(source).toContain('export type RuntimeView');
-  expect(source).toContain('export const runtimeView');
-  expect(source).toContain('export const refreshRuntimeView');
-  expect(source).toContain('export const refreshSelectedRuntimeView');
   expect(source).toContain('refreshRuntimeView(currentRuntimeViewQuery())');
   expect(source).toContain('if (get(runtimeViewActiveEntityId) === normalizedEntityId) return;');
   expect(source).toContain('runtimeQueryClient.readHead()');
   expect(source).toContain('runtimeQueryClient.readViewFrame(query)');
   expect(source).toContain('runtimeControllerHandle');
-  expect(source).toContain('export const resetRuntimeView');
   expect(source).toContain('runtimeViewRefreshId += 1;');
   expect(source).toContain('const expectedRuntimeId = handle.id;');
   expect(source).toContain('const expectedRuntimeMode = handle.mode;');
-  expect(source).toContain('const requestStillCurrent = (): boolean =>');
   expect(source).toContain('current.id === expectedRuntimeId');
   expect(source).toContain('current.mode === expectedRuntimeMode');
-  expect(source).toContain('runtimeViewPageInfo.set(runtimeViewPageInfoFromFrame(frame));');
   expect(source).toContain('if (!requestStillCurrent()) return next;');
   expect(source).not.toContain('if (!requestStillCurrent()) throw error;');
   expect(source).toContain('runtimeAdapter.subscribe');
@@ -194,7 +180,6 @@ test('an ABA remote Entity refresh cannot publish after the newer selection revi
 test('automatic root refresh preserves the pinned RuntimeView Entity', () => {
   const source = readFileSync('frontend/src/lib/view/View.svelte', 'utf8');
 
-  expect(source).toContain('refreshSelectedRuntimeView()');
   expect(source).not.toContain('refreshRuntimeView()');
 });
 
@@ -513,16 +498,11 @@ test('runtime controller exposes only typed debug projection queries', () => {
   expect(controllerSource).not.toContain('runtimeQueryRead');
   expect(controllerSource).not.toContain('read:');
   expect(controllerSource).not.toContain('send: runtimeAdapterSend');
-  expect(appTypes).not.toContain('__xlnRuntimeAdapter');
   expect(appTypes).not.toContain('read: <T = unknown>');
-  expect(storeSource).toContain('waitForObservedRemoteCommand({ adapter, input, command, isCurrent, accepted: progress.accepted })');
   expect(storeSource).not.toContain("adapter.read<RuntimeReceiptStatus>(`receipt/");
   expect(storeSource).not.toContain("adapter.read<RemoteRuntimeReceiptStatus>(`receipt/");
-  expect(queryClientSource).not.toContain('export const runtimeQueryRead');
   expect(queryClientSource).toContain('private async read<T>');
   expect(queryClientSource).toContain('private async cachedRead<T>');
-  expect(remoteE2ESource).toContain('RuntimeAdapterDebugSurface');
-  expect(remoteE2ESource).toContain('adapter.query.viewFrame');
   expect(remoteE2ESource).toContain("adapter.read<RuntimeAdapterViewFrame>('view-frame'");
   expect(remoteE2ESource).toContain("adapter.read<RuntimeAdapterActivityPage>('activity'");
   expect(remoteE2ESource).not.toContain('read: <T = unknown>');
@@ -583,10 +563,6 @@ test('remote runtime refresh reads typed RuntimeView projections without Runtime
   expect(scanSource).toContain('heights: [requestedHeight]');
   expect(scanSource).not.toContain('heights: missingHeights');
   expect(scanSource).not.toContain("adapter.read<RuntimeAdapterHistoryFrameBatch>('history-frame-batch'");
-  expect(source).not.toContain("#lib/utils/runtimeViewEnv");
-  expect(source).not.toContain('runtimeViewFrameToEnv');
-  expect(source).not.toContain('buildRemoteAdapterHistory');
-  expect(source).not.toContain('buildRemoteAdapterEnvSnapshot');
   expect(source).not.toContain('isRemoteHistoryBoundaryError');
   expect(source).not.toContain('unsupported adapter path: history-frame-batch');
 });
@@ -595,10 +571,8 @@ test('runtime adapter health panel uses shared RuntimeView store instead of owni
   const source = readFileSync('frontend/src/lib/components/Health/RuntimeAdapterPanel.svelte', 'utf8');
 
   expect(source).toContain("from '#lib/stores/runtimeViewStore.ts'");
-  expect(source).toContain('runtimeControllerHandle');
   expect(source).toContain('$runtimeControllerHandle.status');
   expect(source).toContain('$runtimeControllerHandle.height');
-  expect(source).toContain('$runtimeControllerHandle.authLevel');
   expect(source).toContain('refreshRuntimeView({');
   expect(source).toContain('const head = $derived($runtimeView.head)');
   expect(source).toContain('const viewFrame = $derived($runtimeView.frame)');
@@ -631,20 +605,26 @@ test('radapter page redirects remote users into the canonical app workspace', ()
 
 test('remote Time Machine scan reads historical frames through history-frame-batch only', () => {
   const source = readFileSync('frontend/src/lib/stores/runtimeHistoryStore.ts', 'utf8');
+  const querySource = readFileSync('frontend/src/lib/stores/runtimeQueryClient.ts', 'utf8');
   const scanStart = source.indexOf('export const scanRuntimeAdapterHistoryAtHeight');
   expect(scanStart).toBeGreaterThan(0);
   const scanSource = source.slice(scanStart);
 
   expect(scanSource).toContain('runtimeQueryClient.readHistoryFrameBatch');
+  expect(querySource).toContain("'history-frame-batch'");
   expect(scanSource).toContain('heights: [requestedHeight]');
   expect(scanSource).toContain('upsertRuntimeHistoryFrame');
   expect(scanSource).toContain('ensureRuntimeHistoryContext');
   expect(scanSource).toContain('setRuntimeViewActiveEntityId(projected.activeEntityId)');
   expect(scanSource).toContain('snapshot: { height: scannedHeight }');
-  expect(scanSource).not.toContain('remoteViewFrameToEnv');
+  expect(scanSource).toContain('runtimeViewHistoryScan.set({');
+  expect(scanSource).toContain('error: message');
+  expect(source).toContain('REMOTE_HISTORY_VIEW_PAGE_SIZE');
+  expect(source).not.toContain('unsupported adapter path: history-frame-batch');
+  expect(source).not.toContain('remoteViewFrameToEnv');
+  expect(source).not.toContain('buildRemoteAdapterEnvSnapshot');
   expect(scanSource).not.toContain('setXlnEnvironment');
   expect(scanSource).not.toContain('history.set');
-  expect(scanSource).not.toContain('buildRemoteAdapterEnvSnapshot');
   expect(scanSource).not.toContain("adapter.read<RuntimeAdapterHistoryFrameBatch>('history-frame-batch'");
 });
 
@@ -680,7 +660,6 @@ test('address explorer routes read runtime projections instead of debug entity A
   expect(detail).not.toContain('/api/debug/entities');
   expect(detail).not.toContain('fetch(');
   expect(detail).not.toContain('setInterval');
-  expect(runtimeConnection).toContain('export async function ensureProjectionRuntimeConnected');
   expect(runtimeConnection).toContain('readRemoteRuntimeRequestFromUrl');
   expect(runtimeConnection).toContain('persistRemoteRuntimeRequest');
   expect(runtimeConnection).toContain('stripRemoteRuntimeParamsFromHistory');

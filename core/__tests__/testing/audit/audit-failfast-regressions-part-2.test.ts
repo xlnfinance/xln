@@ -1,12 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
-import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
-import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { scheduleHook } from '../../../entity/scheduler/hook-state';
 import { createAccountConsensusContext } from '../../../entity/account/account-consensus-context';
 import { readEntityFrameEventMessages } from '../../../entity/frame-events';
-
-
 import {
   applyAccountInput,
   proposeAccountFrame,
@@ -16,106 +12,44 @@ import {
   computeFrameHash,
   getAccountFrameStructuralError,
 } from '../../../account/consensus/frame/hash';
-
 import { computeAccountStateRoot } from '../../../account/commitment/state-root';
-
-
-
-import {
-  deriveSignerAddressSync,
-  deriveSignerKeySync,
-  registerSignerKey,
-} from '../../../account/crypto';
-
-import { deriveAccountWatchSeed } from '../../../protocol/identity/account-watch-seed';
-
 import { applyAccountTx, applyAccountTxToMutableReplica } from '../../../account/tx/apply';
-
-
-
-
-
 import { hashHtlcSecret } from '../../../protocol/htlc/utils';
-
 import { buildHashLadderProof, revealHashLadder } from '../../../protocol/htlc/hash-ladder';
-
-
-
-
 import { buildAccountProofBodyFromJurisdictions, requireAccountClauseEvaluatorAddress } from '../../../account/consensus/helpers';
-
 import { HTLC_ENFORCEMENT_RESERVE_MS } from '../../../config/constants';
-
 import { executeCrontab, initCrontab } from '../../../entity/scheduler';
 import { collectDerivedDeadlines } from '../../../entity/scheduler/derived-deadlines';
 import { HTLC_SECRET_ACK_TIMEOUT_MS } from '../../../books/pay/lifecycle';
-
-import { generateLazyEntityId } from '../../../entity/factory';
-
 import { isLeftEntity } from '../../../entity/id';
-
 import {
   applyEntityFrame,
   applyEntityInput,
 } from '../../../entity/consensus/index';
 import { materializeEntityInfraContext } from '../../../entity/consensus/proposal/infra-context';
 import { provisionTestEntityEncryptionKey } from '../../../qa/entity-creation-fixture';
-
-
 import { prepareLocallyAuthoredEntityTxs } from '../../../entity/command';
-
-
-
-
-
 import {
   computeCanonicalEntityConsensusStateHash,
   computeCanonicalEntityConsensusStateHashCold,
-  computeEntityAccountValueHash,
 } from '../../../entity/consensus/state-root';
-
-
-
 import {
   deriveCrossJurisdictionPullId,
   withCanonicalCrossJurisdictionRouteHash,
 } from '../../../extensions/cross-j/index';
-
 import { applyEntityTx } from '../../../entity/tx/apply';
 import { applyBookIntentProgram, createBookIntentProgram } from '../../../entity/books/book-intents';
-
-
-
-
-
-
-
-
-
-
-
-
 import {
   makeAccount as makePersistentAccount,
   makeState as makePersistentEntityState,
   putTestAccountDelta,
 } from '../../helpers/cross-j';
-
-
-
-
-
-
-
 import { createEmptyBatch } from '../../../jurisdiction/machine/batch';
-
-
 import {
   getStaticSwapTokenDimensions,
   ORDERBOOK_PRICE_SCALE,
   SWAP_LOT_SCALE,
 } from '../../../books/swap';
-
 import {
   createEmptyEnv,
   closeRuntimeDb,
@@ -125,48 +59,21 @@ import {
   restoreEnvFromCheckpointSnapshot,
   processRuntime,
 } from '../../../runtime';
-
-
-
-
 import { applyStorageChanges } from '../../../runtime/observability/env-events';
-
-
-
-
 import { safeStringify } from '../../../protocol/serialization';
-
-
-
-
-
 import { decodeAccountInput } from '../../../account/validation/input-validation';
 import { mergeOverlayRecordsIntoEnv } from '../../../node/storage/schema/overlay-docs';
 import { buildRuntimeRecoveryCheckpointSnapshot } from '../../../node/storage/wal/snapshot';
 import { createDefaultDelta } from '../../../account/state/delta';
-
-
 import { collectKnownProofBodyPaymentRevealSecrets } from '../../../entity/dispute-payment-reveals';
-
-
-import { resolveHankoBoardDelays } from '../../../hanko/claims';
-
 import { signEntityHashes } from '../../../hanko/signing';
 import { attachAccountDraftHankosAsEntity } from '../../../qa/account/draft';
-
-
-
-
 import { forkAccountReplicaShell } from '../../../account/state/account-replica-shell';
-
 import { QUOTE_EXPIRY_MS } from '../../../types/finance/rebalance';
-
 import type { AccountFrame, AccountInput, AccountReplica, AccountState, AccountTx } from '../../../types/account';
 import type { EntityReplica, EntityState } from '../../../entity/types';
 import type { RuntimeReplica } from '../../../runtime/types';
 import type { EntityTx } from '../../../types/entity-tx';
-
-
 import {
   accountInputFailureMessage,
   isProposedAccountFrame,
@@ -174,81 +81,14 @@ import {
 } from '../../../account/consensus/result';
 import { catalogTokenRegistry } from '../../helpers/j-replica';
 import { swapResolveTx } from '../../helpers/consensus/swap-resolve';
-
-const makeSingleSignerConfig = (): EntityState['config'] => ({
-  mode: 'proposer-based',
-  threshold: 1n,
-  validators: ['1'],
-  shares: { '1': 1n },
-  jurisdiction: {
-    name: 'AuditTestnet',
-    chainId: 31337,
-    depositoryAddress: `0x${'dd'.repeat(20)}`,
-    entityRegistryAddress: `0x${'ee'.repeat(20)}`,
-  },
-});
-
-const makeSingleSignerConfigFor = (signerId: string): EntityState['config'] => ({
-  mode: 'proposer-based',
-  threshold: 1n,
-  validators: [signerId],
-  shares: { [signerId]: 1n },
-  jurisdiction: {
-    name: 'AuditTestnet',
-    chainId: 31337,
-    depositoryAddress: `0x${'dd'.repeat(20)}`,
-    entityRegistryAddress: `0x${'ee'.repeat(20)}`,
-  },
-});
-
-const hex20 = (byte: string): string => `0x${byte.repeat(byte.length === 2 ? 20 : 40)}`;
-
-const HANKO_DELAYS = resolveHankoBoardDelays();
-
-const makeProposalAccount = (mempool: AccountTx[], leftEntity: string, rightEntity: string): AccountReplica => {
-  return {
-    state: {
-      leftEntity,
-      rightEntity,
-      domain: { chainId: 31337, depositoryAddress: `0x${'dd'.repeat(20)}` },
-      watchSeed: deriveAccountWatchSeed({
-        runtimeSeed: 'audit-failfast-test-helper',
-        entityId: leftEntity,
-        counterpartyId: rightEntity,
-      }),
-      deltas: PersistentAccountStateMap.empty('deltas'),
-      locks: PersistentAccountStateMap.empty('locks'),
-      swapOffers: PersistentAccountStateMap.empty('swapOffers'),
-      pendingJClaims: PersistentAccountStateMap.empty('pendingJClaims'),
-      lastFinalizedJHeight: 0,
-      disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-      jNonce: 0,
-      requestedRebalance: PersistentAccountStateMap.empty('requestedRebalance'),
-      requestedRebalanceFeeState: PersistentAccountStateMap.empty('requestedRebalanceFeeState'),
-    },
-    status: 'active',
-    mempool: [...mempool],
-    currentFrame: {
-      height: 0,
-      timestamp: 0,
-      jHeight: 0,
-      accountTxs: [],
-      prevFrameHash: '',
-      accountStateRoot: `0x${'00'.repeat(32)}`,
-      deltas: [],
-      stateHash: '',
-      byLeft: true,
-    },
-    currentHeight: 0,
-    rollbackCount: 0,
-    proofHeader: { fromEntity: leftEntity, toEntity: rightEntity, nextProofNonce: 0 },
-    pendingWithdrawals: PersistentAccountStateMap.empty('pendingWithdrawals'),
-    shadow: { rebalance: {
-      policy: PersistentAccountStateMap.empty('rebalanceShadowPolicy'),
-      submittedAtByToken: PersistentAccountStateMap.empty('rebalanceShadowSubmitted'),
-    } },
-  };
-};
+import {
+  attachSigningReplica as attachAuditReplica,
+  hex20,
+  makeEntityState,
+  makeProposalAccount,
+  makeSingleSignerConfigFor,
+  registerLazySigner,
+} from './audit-fixture';
 
 /**
  * Canonical proposer side. LEFT is the lexicographically lower Entity id, and
@@ -273,73 +113,11 @@ const makeIncomingAccountFrame = (
   byLeft,
 });
 
-const attachSigningReplica = (env: ReturnType<typeof createEmptyEnv>, entityId: string, signerId: string): void => {
-  const config = makeSingleSignerConfigFor(signerId);
-  const jurisdiction = config.jurisdiction!;
-  if (!env.state.jReplicas.has('__audit_test__')) {
-    env.state.jReplicas.set('__audit_test__', {
-      name: '__audit_test__',
-      chainId: jurisdiction.chainId,
-      rpcs: [],
-      contracts: {
-        depository: jurisdiction.depositoryAddress,
-        entityRegistry: jurisdiction.entityRegistryAddress,
-        account: hex20('98'),
-        clauseEvaluator: hex20('99'),
-      },
-      tokenRegistry: catalogTokenRegistry,
-      blockNumber: 0n,
-      stateRoot: null,
-      mempool: [],
-      blockDelayMs: 0,
-      lastBlockTimestamp: 0,
-      position: { x: 0, y: 0, z: 0 },
-    });
-  }
-  const state = makeEntityState(entityId);
-  state.entityEncryptionPublicKey = provisionTestEntityEncryptionKey(env, entityId).publicKey;
-  env.state.eReplicas.set(`${entityId}:${signerId}`, {
-    entityId,
-    signerId,
-    entityEncPubKey: '',
-    mempool: [],
-    isProposer: true,
-    state: { ...state, config },
-  } satisfies EntityReplica);
-};
-
-const registerLazySigner = (seed: string, signerSlot: string): { signerId: string; entityId: string } => {
-  const signerId = deriveSignerAddressSync(seed, signerSlot);
-  const privateKey = deriveSignerKeySync(seed, signerSlot);
-  registerSignerKey(seed, signerId, privateKey);
-  return {
-    signerId,
-    entityId: generateLazyEntityId([signerId], 1n).toLowerCase(),
-  };
-};
-
-const makeEntityState = (entityId: string): EntityState => createEntityFrameCandidateState({
-  entityId,
-  height: 0,
-  timestamp: 1_000,
-  nonces: new Map(),
-  proposals: new Map(),
-  config: makeSingleSignerConfig(),
-  reserves: new Map(),
-  accounts: PersistentEntityAccountMap.empty(entityId, computeEntityAccountValueHash),
-  deferredAccountProposals: new Map(),
-  lastFinalizedJHeight: 0,
-  profile: {
-    name: 'Audit Entity',
-    isHub: false,
-    avatar: '',
-    bio: '',
-    website: '',
-  },
-  paybook: { entries: new Map(), feesEarned: 0n },
-  swapTradingPairs: [],
-  crontabState: initCrontab(),
-});
+const attachSigningReplica = (env: RuntimeReplica, entityId: string, signerId: string): void =>
+  attachAuditReplica(env, entityId, signerId, {
+    state: provisionEntityState(env, makeEntityState(entityId)),
+    jReplica: { tokenRegistry: catalogTokenRegistry },
+  });
 
 const provisionEntityState = (env: RuntimeReplica, state: EntityState): EntityState => {
   state.entityEncryptionPublicKey = provisionTestEntityEncryptionKey(env, state.entityId).publicKey;

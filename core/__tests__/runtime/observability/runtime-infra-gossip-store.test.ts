@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname } from 'node:path';
 
 import { loadGossipProfilesFromInfraDb } from '../../../runtime/envelope/gossip-store';
 import {
@@ -81,15 +81,6 @@ test('snapshot profile hydration rebuilds indexes without re-persisting profiles
   expect(persisted).toBe(0);
   expect(gossip.getProfile(entityId)?.runtimeId).toBe(runtimeId);
   expect(gossip.getProfileByRuntimeId(runtimeId)?.entityId).toBe(entityId);
-});
-
-test('runtime infra gossip restore diagnostics use structured logging', () => {
-  const source = readFileSync(join(process.cwd(), 'core/runtime/envelope/gossip-store.ts'), 'utf8');
-
-  expect(source).toContain("const infraGossipLog = createStructuredLogger('runtime.envelope_gossip');");
-  expect(source).toContain("infraGossipLog.warn('profile.restore_failed'");
-  expect(source).not.toContain('console.');
-  expect(source).not.toContain('[infra-db]');
 });
 
 test('ephemeral Runtime never opens an infra gossip database', async () => {

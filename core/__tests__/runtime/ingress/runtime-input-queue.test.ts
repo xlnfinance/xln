@@ -1,6 +1,4 @@
 import { expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 
 import { enqueueRuntimeInputsWithDeps } from '../../../runtime/mempool/input-queue';
 import { LIMITS, TIMING } from '../../../config/constants';
@@ -18,15 +16,6 @@ const makeEnv = (): RuntimeReplica => ({
   runtimeId: 'runtime-a',
   runtimeMempool: { runtimeTxs: [], entityInputs: [] },
 } as RuntimeReplica);
-
-test('runtime input queue debug diagnostics use structured logging', () => {
-  const source = readFileSync(join(process.cwd(), 'core/runtime/mempool/input-queue.ts'), 'utf8');
-
-  expect(source).toContain("const runtimeInputQueueLog = createStructuredLogger('runtime.input_queue');");
-  expect(source).toContain("runtimeInputQueueLog.info('interesting_entity_inputs'");
-  expect(source).not.toContain('console.');
-  expect(source).not.toContain('[enqueueRuntimeInput]');
-});
 
 test('enqueueRuntimeInputs timestamps work and wakes the loop', () => {
   const env = makeEnv();

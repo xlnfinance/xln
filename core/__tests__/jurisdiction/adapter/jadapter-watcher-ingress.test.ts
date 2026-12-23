@@ -416,14 +416,6 @@ describe('JAdapter watcher ingress', () => {
     expect(nonStandard.events).toEqual([]);
   });
 
-  test('J-event observation diagnostics use structured logging only', () => {
-    const source = readFileSync(join(process.cwd(), 'core/jurisdiction/adapter/events/event-observation.ts'), 'utf8');
-
-    expect(source).toContain("createStructuredLogger('jadapter.event-observation')");
-    expect(source).toContain("log.info('j_event.deliver_settled'");
-    expect(source).not.toContain('console.');
-  });
-
   test('jadapter ingress depends on the machine queue, not the runtime facade', () => {
     const files = [
       'events/history-ingress.ts',

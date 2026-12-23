@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ethers } from 'ethers';
@@ -22,6 +21,7 @@ import { isTransientRpcUnavailableError } from '../../../jurisdiction/adapter/rp
 import { createLogBloomMatcher, normalizeReceiptHash, parseReceiptHex } from '../../../jurisdiction/machine/receipt-codec';
 import { ERC20Mock__factory } from '../../../../jurisdictions/typechain-types';
 import { sealedHeader } from '../../helpers/jurisdiction/sealed-header';
+import { reservePort } from '../../helpers/process/free-port';
 
 const zeroBloom = `0x${'00'.repeat(256)}`;
 
@@ -87,16 +87,6 @@ const anvilPrivateKey = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784
 let anvil: ChildProcessWithoutNullStreams | undefined;
 let anvilRoot = '';
 let provider: ethers.JsonRpcProvider;
-
-const reservePort = async (): Promise<number> => await new Promise((resolve, reject) => {
-  const server = createServer();
-  server.once('error', reject);
-  server.listen(0, '127.0.0.1', () => {
-    const address = server.address();
-    if (!address || typeof address === 'string') return reject(new Error('J_RECEIPT_TEST_PORT_MISSING'));
-    server.close((error) => error ? reject(error) : resolve(address.port));
-  });
-});
 
 beforeAll(async () => {
   const port = await reservePort();

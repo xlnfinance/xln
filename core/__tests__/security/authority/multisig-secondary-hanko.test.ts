@@ -57,30 +57,6 @@ const putCommittedAccount = (
   state.accounts = state.accounts.updated(counterpartyId, account);
 };
 
-const buildUnverifiedBoardHankoRefreshTx = (
-  sourceEntityId: string,
-  targetEntityId: string,
-  sequence: bigint = 1n,
-): EntityTx => ({
-  type: 'accountInput',
-  data: {
-    kind: 'board_hanko_refresh',
-    fromEntityId: sourceEntityId,
-    toEntityId: targetEntityId,
-    domain: {
-      chainId: 31_337,
-      depositoryAddress: `0x${'dd'.repeat(20)}`,
-    },
-    disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-    boardHankoRefresh: {
-      height: 1,
-      frameHash: digest('0'),
-      frameHanko: '0x01',
-      boardEpoch: Number(sequence),
-    },
-  },
-});
-
 const registerOnly = (env: RuntimeReplica, signerId: string) => {
   clearSignerKeys(env);
   const label = signerLabels[validators.indexOf(signerId)] ?? '4';

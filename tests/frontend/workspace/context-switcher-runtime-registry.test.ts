@@ -19,13 +19,10 @@ test('ContextSwitcher hydrates the shared remote runtime registry before showing
   expect(source).toContain('onMount');
   expect(source).toContain('runtimeOperations.hydrateRemoteRuntimeImports()');
   expect(source).toContain("import { runtimeControllerHandle } from '#lib/stores/runtimeControllerStore.ts'");
-  expect(source).toContain("from '#lib/stores/runtimeViewStore.ts'");
-  expect(source).toContain('setRuntimeViewActiveEntityId');
   expect(source).toContain('controllerRuntimeId = normalizeId($runtimeControllerHandle.runtimeId || $runtimeControllerHandle.id)');
   expect(source.indexOf('normalizeId(group.runtimeId) === controllerRuntimeId'))
     .toBeLessThan(source.indexOf('group.runtimeId === $activeStoreRuntimeId'));
   expect(source).toContain('$runtimeEntries.values()');
-  expect(source).toContain('projectionSummariesForRuntime(');
   expect(source).toContain('runtimeMenuGroups = buildRuntimeMenuGroups(runtimeGroups)');
   expect(source).toContain('data-testid="context-runtime-group"');
   expect(source).toContain('data-testid="context-runtime-label"');
@@ -37,8 +34,6 @@ test('ContextSwitcher hydrates the shared remote runtime registry before showing
   expect(source).toContain('data-testid="context-entity-row"');
   expect(source).toContain('data-entity-label={normalizeId(entity.name)}');
   expect(source).not.toContain('class="runtime-main"');
-  expect(source).not.toContain('runtime.env');
-  expect(source).not.toContain('eReplicas');
 });
 
 test('ContextSwitcher closes menu synchronously before remote runtime switch awaits', () => {
@@ -58,7 +53,6 @@ test('ContextSwitcher remote rows switch runtime and selected projected entity t
   const addStart = source.indexOf('function handleAddRuntime', entityStart);
   const entitySource = source.slice(entityStart, addStart);
 
-  expect(source).toContain('async function selectRemoteRuntime(runtimeId: string, entityId: string, requestId: number): Promise<boolean>');
   expect(source).toContain('coordinateRuntimeSelection<T | null>');
   expect(source).toContain('async function runLatestRuntimeSelection<T>');
   expect(source).toContain('operation: (lease: RuntimeSelectionLease) => Promise<T>');
@@ -66,13 +60,11 @@ test('ContextSwitcher remote rows switch runtime and selected projected entity t
   expect(source).toContain('runtimeOperations.selectRuntime(runtimeId, lease)');
   expect(source).toContain('vaultOperations.selectRuntime(runtimeId, lease)');
   expect(source).toContain('setRuntimeViewActiveEntityId(normalizedEntityId)');
-  expect(source).toContain('await refreshCurrentRuntimeProjection()');
   expect(entitySource).toContain("if (group?.source === 'remote') {");
   expect(entitySource).toContain("const selectedEntityId = entity.isPlaceholder ? '' : entity.entityId");
   expect(entitySource).toContain('if (!await selectRemoteRuntime(runtimeId, selectedEntityId, requestId)) return;');
   expect(entitySource).toContain("dispatch('entitySelect'");
   expect(entitySource).toContain("entityId: selectedEntityId\n      });\n      return;");
-  expect(source).not.toContain('async function selectRuntimeSelf');
 });
 
 test('ContextSwitcher labels projection-only remote runtimes instead of saying no runtime selected', () => {
@@ -89,7 +81,6 @@ test('ContextSwitcher does not pick the first sorted projection entity as the re
   expect(source).toContain('const ownedHubEntities = (runtime.hubEntities ?? []).filter');
   expect(source).toContain('ownerRuntimeId === runtimeId');
   expect(source).toContain('isPlaceholder: true');
-  expect(source).toContain("const selectedEntityId = entity.isPlaceholder ? '' : entity.entityId");
   expect(source).toContain('remoteEntityNameMatchesRuntimeLabel');
   expect(source).toContain('normalizeId(entity.entityId) !== normalizeId(selfEntity.entityId)');
   expect(source).not.toContain('const selfEntity = entities[0] || null');

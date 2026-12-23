@@ -1,11 +1,10 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { spawn, type ChildProcess } from 'node:child_process';
-import { createServer } from 'node:net';
+import type { ChildProcess } from 'node:child_process';
 import { ethers } from 'ethers';
 
 import { deriveSignerAddressSync, getSignerPrivateKey } from '../../../../account/crypto';
 import { generateLazyEntityId } from '../../../../entity/factory';
-import { createJAdapter, createXlnJsonRpcProvider, type JAdapter } from '../../../../jurisdiction/adapter';
+import { createJAdapter, type JAdapter } from '../../../../jurisdiction/adapter';
 import { safeStringify } from '../../../../protocol/serialization';
 import { createEmptyEnv } from '../../../../runtime';
 import { attachLiveJAdapter } from '../../../../runtime/j-submit/live-jadapters';
@@ -17,6 +16,7 @@ import {
   processJEvents,
   setScenarioStorageEnabled,
 } from '../../../../scenarios/harness/helpers';
+import { startLocalChain } from '../../../helpers/jurisdiction/local-chain';
 
 // Wallet cold import cost is the root latency: a runtime with no checkpoint
 // authenticates every header from the EntityRegistry deployment. Two fresh
@@ -30,17 +30,6 @@ const JURISDICTION_NAME = 'Cold Import Chain Age';
 const EMPTY_BLOCKS = 2_000;
 // Chain-age-independent allowance for a tip proof plus its fences.
 const HEADER_READ_GROWTH_BOUND = 256;
-
-const reservePort = (): Promise<number> =>
-  new Promise((resolve, reject) => {
-    const server = createServer();
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address();
-      if (!address || typeof address === 'string') return reject(new Error('no port'));
-      server.close(error => (error ? reject(error) : resolve(address.port)));
-    });
-  });
 
 let anvil: ChildProcess | null = null;
 let proxy: ReturnType<typeof Bun.serve> | null = null;
@@ -58,23 +47,9 @@ const countMethods = (body: string): void => {
 };
 
 beforeAll(async () => {
-  const port = await reservePort();
-  anvilUrl = `http://127.0.0.1:${port}`;
-  anvil = spawn('anvil', [
-    '--host', '127.0.0.1', '--port', String(port), '--chain-id', String(CHAIN_ID),
-    '--block-gas-limit', '60000000', '--silent',
-  ], { stdio: 'ignore' });
-  const probe = createXlnJsonRpcProvider(anvilUrl);
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      await probe.getBlockNumber();
-      break;
-    } catch (error) {
-      if (attempt > 100) throw error;
-      await Bun.sleep(50);
-    }
-  }
-  await probe.destroy();
+  const chain = await startLocalChain(CHAIN_ID);
+  anvil = chain.process;
+  anvilUrl = chain.rpcUrl;
   proxy = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,

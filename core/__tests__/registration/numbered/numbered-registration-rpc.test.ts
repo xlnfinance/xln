@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ethers } from 'ethers';
@@ -41,6 +40,7 @@ import type { JurisdictionConfig } from '../../../entity/types';
 import type { JAdapter } from '../../../jurisdiction/adapter/types';
 import type { JReplica } from '../../../types/jurisdiction-runtime';
 import { canonicalEntitySeed } from '../../../runtime/registration/entity-creation';
+import { reservePort } from '../../helpers/process/free-port';
 
 const CHAIN_ID = 31_337;
 
@@ -50,20 +50,6 @@ type ManagedAnvil = {
   root: string;
   stderr: string;
 };
-
-const reservePort = async (): Promise<number> => new Promise((resolve, reject) => {
-  const server = createServer();
-  server.once('error', reject);
-  server.listen(0, '127.0.0.1', () => {
-    const address = server.address();
-    if (!address || typeof address === 'string') {
-      server.close();
-      reject(new Error('NUMBERED_REGISTRATION_RPC_PORT_RESERVATION_FAILED'));
-      return;
-    }
-    server.close(error => error ? reject(error) : resolve(address.port));
-  });
-});
 
 const startAnvil = async (): Promise<ManagedAnvil> => {
   const port = await reservePort();

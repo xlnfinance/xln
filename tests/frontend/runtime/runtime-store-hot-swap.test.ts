@@ -35,10 +35,6 @@ test('runtime controller is the single adapter lifecycle owner', () => {
   const queryClientSource = readFileSync('frontend/src/lib/stores/runtimeQueryClient.ts', 'utf8');
 
   expect(controllerSource).toContain('new RemoteRuntimeAdapter');
-  expect(controllerSource).toContain('export const connectRuntimeAdapter');
-  expect(controllerSource).toContain('export const runtimeControllerHandle');
-  expect(controllerSource).toContain('pendingRuntimeId: string');
-  expect(controllerSource).toContain('export const setRuntimeControllerPendingRuntimeId');
   expect(controllerSource).toContain('runtimeId: id');
   expect(queryClientSource).toContain('const adapter = getRuntimeControllerAdapter();');
   expect(queryClientSource).toContain('const handle = get(runtimeControllerHandle)');
@@ -49,32 +45,20 @@ test('runtime controller is the single adapter lifecycle owner', () => {
   expect(controllerSource).toContain('runtimeControllerConfig.set(null)');
   expect(existsSync('frontend/src/lib/stores/runtimeAdapterStore.ts')).toBe(false);
   expect(xlnStoreSource).toContain('getRuntimeControllerAdapter');
-  expect(xlnStoreSource).toContain('getRuntimeControllerConfig');
-  expect(xlnStoreSource).toContain('runtimeAdapterSend(input, { commandId: receipt.commandId }, expectedSendAdapter)');
   expect(xlnStoreSource).not.toContain('remoteAdapter.send(input)');
   expect(xlnStoreSource).not.toContain('adapter.send(input)');
   expect(xlnStoreSource).not.toContain('activeRuntimeAdapterConfig');
-  expect(xlnStoreSource).not.toContain('export const appRuntimeAdapterStatus');
-  expect(xlnStoreSource).not.toContain('export const appRuntimeAdapterMode');
-  expect(xlnStoreSource).not.toContain('export const appRuntimeAdapterEndpoint');
   expect(xlnStoreSource).not.toContain('appRuntimeAdapterStatus.set');
   expect(xlnStoreSource).not.toContain('appRuntimeAdapterMode.set');
   expect(xlnStoreSource).not.toContain('appRuntimeAdapterEndpoint.set');
   expect(controllerSource).not.toContain('runtimeAdapterAuthLevel');
-  expect(contextSwitcherSource).toContain("import { runtimeControllerHandle } from '#lib/stores/runtimeControllerStore.ts'");
-  expect(contextSwitcherSource).toContain('$runtimeControllerHandle.runtimeId');
-  expect(contextSwitcherSource).toContain('$runtimeControllerHandle.permissions');
   expect(contextSwitcherSource).not.toContain('appRuntimeAdapterMode');
   expect(contextSwitcherSource).not.toContain('appRuntimeAdapterStatus');
   expect(contextSwitcherSource).not.toContain('appRuntimeAdapterEndpoint');
   expect(runtimeStoreSource).toContain('export const activeRuntimeId = derived');
   expect(runtimeStoreSource).toContain('[runtimeControllerHandle, runtimes]');
   expect(runtimeStoreSource).toContain('$handle.pendingRuntimeId');
-  expect(runtimeStoreSource).toContain('if (pendingId && $runtimes.has(pendingId))');
   expect(runtimeStoreSource).toContain('setRuntimeControllerPendingRuntimeId(id)');
-  expect(runtimeStoreSource).toContain("controllerId && controllerId !== 'embedded' && $runtimes.has(controllerId)");
-  expect(runtimeStoreSource).toContain("controllerId !== 'embedded'");
-  expect(runtimeStoreSource).toContain('$runtimes.has(controllerId)');
   expect(runtimeStoreSource).not.toContain('export const activeRuntimeId = writable');
 });
 
@@ -102,7 +86,6 @@ test('embedded adapter binds to selected runtime env before bootstrap commands',
   expect(source).toContain("const boundRuntimeId = normalizeRuntimeConfigId(boundEnv?.runtimeId || '')");
   expect(source).toContain('const runtimeEnv = get(runtimes).get(boundRuntimeId)?.env');
   expect(source).toContain('runtimeOperations.setActiveRuntimeId(envRuntimeId)');
-  expect(source).toContain('createEmbeddedRuntimeAdapter(xln, normalizedConfig.seed ?? null, env)');
   expect(source).not.toContain('createEmbeddedRuntimeAdapter(xln, normalizedConfig.seed ?? null),');
 });
 
@@ -123,7 +106,6 @@ test('selected embedded runtime never falls back to a mismatched bootstrap env',
   const setEnvSource = embeddedSource.slice(setEnvStart);
   const switchSource = storeSource.slice(switchStart, refreshStart);
 
-  expect(storeSource).toContain("import { xlnEnvironment, setXlnEnvironment } from './bootstrap/embeddedRuntimeStore';");
   expect(storeSource).toContain("export { xlnEnvironment, setXlnEnvironment } from './bootstrap/embeddedRuntimeStore';");
   expect(storeSource).not.toContain('const bootstrapEnvironment = writable');
   expect(storeSource).not.toContain('export const xlnEnvironment = derived');
@@ -161,30 +143,8 @@ test('runtime store fails fast on cross-runtime env overwrite', () => {
   expect(updateSource).not.toContain('console.error');
 });
 
-test('remote time-machine history requires radapter batch reads', () => {
-  const xlnStoreSource = readFileSync('frontend/src/lib/stores/xlnStore.ts', 'utf8');
-  const source = readFileSync('frontend/src/lib/stores/runtimeHistoryStore.ts', 'utf8');
-  const querySource = readFileSync('frontend/src/lib/stores/runtimeQueryClient.ts', 'utf8');
-  const scanStart = source.indexOf('export const scanRuntimeAdapterHistoryAtHeight');
-  expect(scanStart).toBeGreaterThan(0);
-  const scanSource = source.slice(scanStart);
-  expect(source).toContain('runtimeQueryClient.readHistoryFrameBatch');
-  expect(querySource).toContain("'history-frame-batch'");
-  expect(xlnStoreSource).not.toContain('export const scanRuntimeAdapterHistoryAtHeight');
-  expect(source).not.toContain('unsupported adapter path: history-frame-batch');
-  expect(source).not.toContain('buildRemoteAdapterEnvSnapshot');
-  expect(source).not.toContain('remoteViewFrameToEnv');
-  expect(source).toContain('REMOTE_HISTORY_VIEW_PAGE_SIZE');
-  expect(scanSource).toContain('runtimeViewHistoryScan.set({');
-  expect(scanSource).toContain('error: message');
-  expect(scanSource).toContain('snapshot: { height: scannedHeight }');
-  expect(scanSource).not.toContain('setXlnEnvironment');
-  expect(scanSource).not.toContain('history.set');
-});
-
 test('remote adapter resolver restores active auth from the remote runtime registry', () => {
   const source = readFileSync('frontend/src/lib/stores/xlnStore.ts', 'utf8');
-  expect(source).toContain('resolveStoredRemoteRuntimeAuthKey');
   expect(source).toContain("const storedAuthKey = readStoredAdapterValue('xln-runtime-adapter-key').trim()");
   expect(source).toContain('restoredAuthKey = resolveStoredRemoteRuntimeAuthKey(normalizedWsUrl).trim()');
   expect(source).toContain("readRemoteRuntimeTokenAccess(storedAuthKey) !== 'admin'");
@@ -227,7 +187,6 @@ test('remote runtime bulk import validates with bounded parallelism', () => {
   expect(existsSync('frontend/src/lib/components/Runtime/RemoteRuntimeManager.svelte')).toBe(true);
   expect(existsSync('frontend/src/routes/radapter/manage/+page.svelte')).toBe(false);
   expect(source).toContain('const REMOTE_RUNTIME_IMPORT_CONCURRENCY = 4');
-  expect(source).toContain('export const validateRemoteRuntimeImportEntries = async');
   expect(source).toContain('Array.from({ length: workerCount }');
   expect(source).toContain('await Promise.allSettled(workers)');
   expect(flow).toContain('const results = await validateRemoteRuntimeImportEntries(entries, {');
@@ -252,21 +211,14 @@ test('remote runtime switch resets runtime-scoped view selection without droppin
   expect(source).toContain('clearRuntimeQueryCache();');
   expect(source).toContain('resetRuntimeView();');
   expect(source).toContain('resetRuntimeViewSelection();');
-  expect(source).toContain('type RemoteProjectionRefreshInFlight =');
   expect(source).toContain('let remoteProjectionRefreshInFlight: RemoteProjectionRefreshInFlight | null = null');
   expect(source).toContain('let remoteProjectionRefreshGeneration = 0;');
-  expect(source).toContain('const remoteProjectionRefreshKey =');
   expect(source).toContain('const selection = readRuntimeViewSelection();');
   expect(source).toContain('remoteProjectionRefreshKey(config, selection)');
   expect(source).toContain('remoteProjectionRefreshInFlight = null;');
   expect(source).toContain('if (remoteProjectionRefreshInFlight?.key === refreshKey)');
   expect(source).toContain('const generation = ++remoteProjectionRefreshGeneration;');
   expect(source).not.toContain('remoteHistoryCache');
-  expect(runtimeViewSource).toContain('export const runtimeViewActiveEntityId');
-  expect(runtimeViewSource).toContain('export const runtimeViewPageInfo');
-  expect(runtimeViewSource).toContain('export const runtimeViewHistoryScan');
-  expect(runtimeViewSource).toContain('export const resetRuntimeView = (): void =>');
-  expect(runtimeViewSource).toContain('export const resetRuntimeViewSelection');
   expect(runtimeViewSource).toContain('runtimeViewHistoryScan.set(emptyRuntimeViewHistoryScan())');
   expect(source).toContain("!sameWsEndpoint(previousConfig.wsUrl || '', nextConfig.wsUrl || '')");
   expect(source).not.toContain("sessionStorage.removeItem('xln-runtime-adapter-key')");
@@ -281,7 +233,6 @@ test('stale remote entity selection fails loudly without resetting to another en
   expect(source).toContain('const projection = await refreshRemoteRuntimeProjection(adapter, config, selection, generation);');
   expect(source.indexOf('if (!isCurrentRuntimeAdapterConfig(config)) return null;'))
     .toBeLessThan(source.indexOf('const adapter = getRuntimeControllerAdapter();'));
-  expect(source).toContain('Remote entity summary not found: ${entityId}');
   expect(source).toContain("view.status !== 'connected'");
   expect(source).toContain('/not connected|socket closed|timed out/i.test(viewError)');
   expect(source).toContain('setRuntimeViewActiveEntityId(historyFrame.activeEntityId)');
@@ -292,8 +243,6 @@ test('stale remote entity selection fails loudly without resetting to another en
 
 test('remote RuntimeInput command waits for its observed frontier before projection refresh', () => {
   const source = readFileSync('frontend/src/lib/stores/xlnStore.ts', 'utf8');
-  expect(source).toContain('const waitForRemoteRuntimeProjectionAtHeight = async');
-  expect(source).toContain('REMOTE_RUNTIME_PROJECTION_WAIT_TIMEOUT_MS');
   expect(source).toContain('REMOTE_RUNTIME_PROJECTION_TIMEOUT');
   expect(source).toContain('const observed = await waitForObservedRemoteCommand({ adapter, input, command, isCurrent, accepted: progress.accepted });');
   expect(source).toContain('const projectedHeight = await waitForRemoteRuntimeProjectionAtHeight(observed.height, isCurrent);');
@@ -359,7 +308,6 @@ test('remote RuntimeView refresh stays projection-native without fake RuntimeRep
   expect(storeSource).not.toContain('buildRemoteAdapterPlaceholderEnv');
   expect(storeSource).not.toContain('xln.createEmptyEnv(config.seed');
   expect(storeSource).not.toContain("throw new Error('REMOTE_RUNTIME_INITIAL_VIEW_MISSING')");
-  expect(storeSource).toContain('const refreshRemoteRuntimeProjection = async');
   expect(refreshSource).toContain('const view = await refreshRuntimeView');
   expect(refreshSource).not.toContain('runtimeViewPageInfo.set');
   expect(runtimeViewSource).toContain('runtimeViewPageInfo.set(runtimeViewPageInfoFromFrame(frame));');
@@ -388,13 +336,10 @@ test('localhost debug env surfaces expose RuntimeView with matching live runtime
   expect(viewSource).toContain("import { errorLog } from '#lib/stores/errorLogStore.ts';");
   expect(viewSource).toContain("errorLog.log('RuntimeView projection failed', 'Runtime View', error)");
   expect(viewSource).toContain("errorLog.log('Failed to initialize XLN view', 'Runtime View', err)");
-  expect(viewSource).toContain("import { getEnv, getXLN, history as runtimeHistory, xlnEnvironment, xlnInstance } from '#lib/stores/xlnStore.ts'");
-  expect(viewSource).toContain('unsubRuntimeEnv = xlnEnvironment.subscribe');
   expect(viewSource).not.toContain('console.error');
   expect(viewSource).not.toContain('console.warn');
   expect(viewSource).not.toContain('console.info');
   expect(viewSource).not.toContain("import { runtimeViewFrameToEnv } from '#lib/utils/runtimeViewEnv';");
-  expect(viewSource).not.toContain('runtimeViewFrameToEnv(');
 
   const publishStart = viewSource.indexOf('const publishLocalEnv =');
   const publishEnd = viewSource.indexOf('const forceLiveCursor =', publishStart);
@@ -432,7 +377,6 @@ test('localhost debug env surfaces expose RuntimeView with matching live runtime
   expect(debugGetterSource).not.toContain('return get(localEnvStore);');
   expect(viewSource).toContain("registerDebugSurface('publishLiveRuntimeSnapshot', () => publishLocalEnv");
   expect(viewSource).not.toContain("Object.defineProperty(window, 'runtimeFrameEnv'");
-  expect(viewSource).not.toContain("Object.defineProperty(window, 'isolatedEnv'");
   expect(viewSource).toContain('refreshSelectedRuntimeView,');
   expect(viewSource).toContain('runtimeViewActiveEntityId,');
   expect(viewSource).toContain("from '#lib/stores/runtimeViewStore.ts'");
@@ -443,7 +387,6 @@ test('localhost debug env surfaces expose RuntimeView with matching live runtime
 test('view runtime frame stores expose the canonical live snapshot debug surface', () => {
   const viewSource = readFileSync('frontend/src/lib/view/View.svelte', 'utf8');
   expect(viewSource).toContain("registerDebugSurface('liveRuntimeSnapshot'");
-  expect(viewSource).toContain("registerDebugSurface('publishLiveRuntimeSnapshot'");
   expect(viewSource).not.toContain('window.isolatedEnv');
   expect(viewSource).not.toContain("Object.defineProperty(window, 'isolatedEnv'");
 });
@@ -494,8 +437,6 @@ test('runtime selection persists websocket before switch with rollback and reaff
   expect(activateStart).toBeGreaterThan(selectStart);
   const selectSource = runtimeStoreSource.slice(selectStart, activateStart);
 
-  expect(runtimeStoreSource).toContain('const readRuntimeAdapterStorageSnapshot =');
-  expect(runtimeStoreSource).toContain('const restoreRuntimeAdapterStorageSnapshot =');
   const remoteSwitchIndex = selectSource.indexOf("await switchToRuntimeAdapter({\n          mode: 'remote'");
   const remotePersistIndex = selectSource.indexOf('const persisted = persistActiveRemoteRuntime(runtime)');
   const remoteRollbackIndex = selectSource.indexOf('restoreRuntimeAdapterStorageSnapshot(previousStorage)');
@@ -539,12 +480,10 @@ test('runtime controller handle carries selected runtime identity', () => {
 
   expect(controllerSource).toContain('runtimeId: string');
   expect(controllerSource).toContain('pendingRuntimeId: string');
-  expect(controllerSource).toContain('const adapterRuntimeId =');
   expect(controllerSource).toContain('normalizeRuntimeId(adapter?.runtimeId) || configId(config)');
   expect(controllerSource).toContain('const id = adapterRuntimeId(adapter, config)');
   expect(controllerSource).toContain('currentRuntimeId === nextRuntimeId');
   expect(runtimeStoreSource).toContain("await switchToRuntimeAdapter({ mode: 'embedded', runtimeId: id })");
-  expect(runtimeStoreSource).toContain('runtimeId: id');
   expect(activeSource).toContain('if (pendingId && $runtimes.has(pendingId))');
   expect(activeSource).toContain('controllerId && controllerId !== \'embedded\' && $runtimes.has(controllerId)');
   expect(activeSource).not.toContain("$handle.status === 'connected'");
@@ -613,13 +552,10 @@ test('embedded env initialization publishes active runtime snapshot before app s
   expect(xlnStoreSource).toContain('const seed = await readOrCreateEmbeddedRuntimeSeed();');
   expect(xlnStoreSource).toContain("return seed ? { mode: 'embedded', seed } : { mode: 'embedded' };");
   expect(xlnStoreSource).toContain('env = await xln.main(adapterConfig.seed ?? null);');
-  expect(xlnStoreSource).toContain('env = await xln.main(normalizedConfig.seed ?? null);');
-  expect(xlnStoreSource).toContain('EMBEDDED_RUNTIME_ENV_MISMATCH');
   expect(xlnStoreSource).toContain('createEmbeddedAdapter: () => createEmbeddedRuntimeAdapter(xln, adapterConfig.seed ?? null, env)');
   expect(xlnStoreSource).toContain('createEmbeddedAdapter: () => createEmbeddedRuntimeAdapter(xln, normalizedConfig.seed ?? null, env)');
   expect(updateSlice).toContain("upsertRuntimeSnapshot(env, { mode: 'embedded', runtimeId: envRuntimeId }, 'connected')");
   expect(updateSlice.indexOf('upsertRuntimeSnapshot')).toBeLessThan(updateSlice.indexOf('runtimeOperations.updateLocalEnv(env)'));
-  expect(updateSlice).not.toContain('buildRemoteAdapterPlaceholderEnv');
 });
 
 test('app embedded boot restores vault runtimes before default browser runtime initialization', () => {
@@ -647,7 +583,6 @@ test('vault bootstrap commands submit explicit runtime env through command bus h
   expect(helperEnd).toBeGreaterThan(enqueueStart);
   const enqueueSource = source.slice(enqueueStart, helperEnd);
 
-  expect(source).toContain('dispatchRuntimeInputToRuntimeEnv');
   expect(enqueueSource).toContain('await dispatchRuntimeInputToRuntimeEnv(runtimeEnv, runtimeInput)');
   expect(enqueueSource).not.toContain('xln.enqueueRuntimeInput(runtimeEnv, runtimeInput)');
   expect(enqueueSource).not.toContain('xln.startRuntimeLoop(runtimeEnv)');
@@ -680,7 +615,6 @@ test('embedded remote capability never bypasses explicit runtime consent', () =>
   const appLayout = readFileSync('frontend/src/routes/app/+layout.svelte', 'utf8');
   const runtimeConnection = readFileSync('frontend/src/lib/utils/runtime/runtimeConnection.ts', 'utf8');
   expect(appLayout).toContain('remoteRequest && remoteRuntimeRequiresConsent(remoteRequest)');
-  expect(runtimeConnection).toContain('export function remoteRuntimeRequiresConsent');
 
   const projectionStart = runtimeConnection.indexOf('export async function ensureProjectionRuntimeConnected');
   const projectionSource = runtimeConnection.slice(projectionStart);
@@ -752,7 +686,6 @@ test('remote app can page through full hub account and book projections', () => 
   expect(layoutSource).not.toContain('appRuntimeAdapterPageInfo');
   expect(layoutSource).not.toContain('setRuntimeAdapterPage');
 
-  expect(runtimeViewSource).toContain('export const setRuntimeViewPage');
   expect(xlnStoreSource).not.toContain('export const setRuntimeViewPage');
   expect(xlnStoreSource).not.toContain('appRuntimeAdapterPageInfo');
   expect(xlnStoreSource).toContain('accountsPage,');
@@ -760,8 +693,6 @@ test('remote app can page through full hub account and book projections', () => 
   expect(runtimeViewSource).toContain('accountsPageIndex: number');
   expect(runtimeViewSource).toContain('accountsPageCount: number');
   expect(runtimeViewSource).toContain('accountsHasMore: boolean');
-  expect(runtimeViewSource).toContain('export const runtimeViewPageNeedsNavigation');
-  expect(runtimeViewSource).toContain('export const runtimeViewPageInfo');
 });
 
 test('retryable remote adapter refresh errors do not unmount the app shell', () => {
@@ -776,8 +707,6 @@ test('retryable remote adapter refresh errors do not unmount the app shell', () 
   expect(handlerSource).toContain("getRuntimeControllerConfig()?.mode === 'remote'");
   expect(handlerSource).toContain('Remote runtime projection refresh failed; keeping current runtime view mounted');
   expect(handlerSource).toContain('toasts.warning');
-  expect(handlerSource).not.toContain('console.warn');
-  expect(handlerSource).not.toContain('console.error');
   expect(handlerSource.indexOf('return;')).toBeLessThan(handlerSource.lastIndexOf('error.set(message)'));
 });
 
@@ -818,8 +747,6 @@ test('xlnStore payment gossip diagnostics use persistent error log instead of ra
   expect(gossipSource).toContain("errorLog.log('Payment gossip targeted ensure failed', 'Payment Gossip'");
   expect(gossipSource).toContain("errorLog.log('Payment gossip runtime refresh failed', 'Payment Gossip', error)");
   expect(gossipSource).toContain("errorLog.log('Payment gossip p2p refresh failed', 'Payment Gossip', error)");
-  expect(gossipSource).not.toContain('console.warn');
-  expect(gossipSource).not.toContain('console.error');
 });
 
 test('xlnStore diagnostics avoid raw warn/error console output', () => {

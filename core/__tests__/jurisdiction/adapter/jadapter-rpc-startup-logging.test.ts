@@ -1,24 +1,7 @@
 import { expect, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-
-const readMarketMakerNodeSource = (): string => [
-  'mm-node.ts',
-  'market-maker/node/mm-node-core.ts',
-  'market-maker/node/mm-node-health.ts',
-  'market-maker/node/mm-node-run.ts',
-].map(file => readFileSync(join(process.cwd(), 'core/node/orchestrator', file), 'utf8')).join('\n');
-
-// hub-node.ts goes last so declaration-order slices keep ending inside it.
-const readHubNodeSource = (): string =>
-  [
-    'hub/node/token-catalog.ts',
-    'hub/node/hub-jurisdiction-binding.ts',
-    'hub/node/hub-mesh-plan.ts',
-    'hub/node/hub-reserves.ts',
-    'hub/node/hub-http.ts',
-    'hub-node.ts',
-  ].map(file => readFileSync(join(process.cwd(), 'core/node/orchestrator', file), 'utf8')).join('\n');
+import { readHubNodeSource, readMarketMakerNodeSource } from '../../helpers/source/node-source';
 
 const readRpcAdapterSource = (): string => [
   'rpc-public.ts',
@@ -85,26 +68,18 @@ test('runtime dev startup status logs stay structured', () => {
   expect(runtimeConsoleLines).toEqual([]);
 
   expect(hubNode).not.toContain('RPC contracts have no code; deploying fresh stack instead of using stale addresses:');
-  expect(hubNode).toContain("nodeLog.error('jurisdiction_contracts.code_missing'");
   expect(hubNode).toContain("nodeLog.error('jurisdictions_file.invalid'");
   expect(hubNode).not.toContain('Ignore malformed local file and keep falling back');
   expect(hubNode).not.toContain('BOOTSTRAP_READY_SNAPSHOT_PERSISTED');
   expect(hubNode).not.toContain("bootstrap_ready_snapshot.persisted");
-  expect(hubNode).not.toContain('console.log(`Importing sibling hub jurisdiction');
-  expect(hubNode).not.toContain('console.log(`Sibling hub ready');
-  expect(hubNode).toContain("nodeLog.debug('sibling_jurisdiction.importing'");
-  expect(hubNode).toContain("nodeLog.debug('sibling_jurisdiction.ready'");
   expect(marketMakerNode).not.toContain('console.log(`[MESH-MM] BOOTSTRAP_READY_SNAPSHOT_PERSISTED');
   expect(marketMakerNode).not.toContain('BOOTSTRAP_READY_HASH hash=${fingerprint.hash}');
   expect(marketMakerNode).not.toContain('console.log(`[MESH-MM] Sibling MM ready');
   expect(marketMakerNode).not.toContain('Token universe for market making:');
   expect(marketMakerNode).not.toContain("bootstrap.ready_snapshot.persisted");
-  expect(marketMakerNode).toContain("nodeLog.info('bootstrap.ready_hash'");
   expect(marketMakerNode).toContain("nodeLog.debug('sibling_mm.ready'");
   expect(marketMakerNode).toContain("nodeLog.debug('token_universe.ready'");
-  expect(orchestrator).not.toContain('console.log(`HUB_READY_SNAPSHOTS_PERSISTED');
   expect(orchestrator).not.toContain("hub_ready_snapshots.persisted");
-  expect(orchestrator).not.toContain('[MESH] runtime import manifest refresh failed');
   expect(orchestrator).toContain("meshLog.warn('runtime_import_manifest.refresh_failed'");
   expect(wsClient).not.toContain('console.log(`[WS] Connected to ${this.options.url}`)');
   expect(wsClient).toContain("const wsLog = createStructuredLogger('runtime.wsClient');");

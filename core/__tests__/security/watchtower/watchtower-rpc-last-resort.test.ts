@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Contract, ContractFactory, HDNodeWallet, JsonRpcProvider, Wallet, ethers } from 'ethers';
@@ -26,6 +25,7 @@ import { hashHtlcSecret } from '../../../protocol/htlc/utils';
 import { encodeTowerCounterDisputeRemedy, runWatchtowerSweep } from '../../../node/watchtower/action';
 import { startStandaloneWatchtowerServer, type StandaloneWatchtowerServer } from '../../../node/watchtower/standalone-server';
 import type { StoredTowerActionReceipt } from '../../../node/watchtower/store';
+import { reservePort } from '../../helpers/process/free-port';
 
 const DEFAULT_HARDHAT_MNEMONIC = 'test test test test test test test test test test test junk';
 const DISPUTE_PROOF = 1;
@@ -43,25 +43,6 @@ const waitForAnvilExit = async (child: ChildProcessWithoutNullStreams, timeoutMs
     Bun.sleep(timeoutMs).then(() => false),
   ]);
 };
-
-const reserveFreePort = async (): Promise<number> => new Promise((resolve, reject) => {
-  const server = createServer();
-  server.once('error', reject);
-  server.listen(0, '127.0.0.1', () => {
-    const address = server.address();
-    server.close((error) => {
-      if (error) {
-        reject(error);
-        return;
-      }
-      if (!address || typeof address === 'string') {
-        reject(new Error('FREE_PORT_ADDRESS_UNAVAILABLE'));
-        return;
-      }
-      resolve(address.port);
-    });
-  });
-});
 
 afterEach(async () => {
   while (servers.length > 0) {
@@ -296,7 +277,7 @@ describe('watchtower rpc last-resort integration', () => {
     const tempRoot = await mkdtemp(join(tmpdir(), 'xln-watchtower-rpc-'));
     tempRoots.push(tempRoot);
 
-    const anvilPort = await reserveFreePort();
+    const anvilPort = await reservePort();
     const { rpcUrl } = await startAnvil(anvilPort, 1);
     const provider = createXlnJsonRpcProvider(rpcUrl, 31337);
     provider.pollingInterval = 100;
@@ -625,7 +606,7 @@ describe('watchtower rpc last-resort integration', () => {
     const tempRoot = await mkdtemp(join(tmpdir(), 'xln-watchtower-rpc-stale-'));
     tempRoots.push(tempRoot);
 
-    const anvilPort = await reserveFreePort();
+    const anvilPort = await reservePort();
     const { rpcUrl } = await startAnvil(anvilPort);
     const provider = createXlnJsonRpcProvider(rpcUrl, 31337);
     const nextNonce = createNonceManager(provider);

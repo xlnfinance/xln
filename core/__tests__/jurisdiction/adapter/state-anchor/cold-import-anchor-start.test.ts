@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { spawn, type ChildProcess } from 'node:child_process';
-import { createServer } from 'node:net';
+import type { ChildProcess } from 'node:child_process';
 import { ethers } from 'ethers';
 
 import { deriveSignerAddressSync, getSignerPrivateKey } from '../../../../account/crypto';
@@ -12,7 +11,7 @@ import { selectProposableEntityTxs } from '../../../../entity/consensus/proposal
 import { selectEntityProposal } from '../../../../entity/consensus/proposal/selection';
 import type { EntityReplica, EntityState } from '../../../../entity/types';
 import type { EntityTx } from '../../../../types/entity-tx';
-import { createJAdapter, createXlnJsonRpcProvider, type JAdapter } from '../../../../jurisdiction/adapter';
+import { createJAdapter, type JAdapter } from '../../../../jurisdiction/adapter';
 import {
   buildEntityProvenValuesFromFold,
   readJHistoryAnchorStartFromStorage,
@@ -30,6 +29,7 @@ import {
   setScenarioStorageEnabled,
 } from '../../../../scenarios/harness/helpers';
 import { startShortfallDispute, type DisputeParty } from '../../../fixtures/jurisdiction/real-dispute-shortfall';
+import { startLocalChain } from '../../../helpers/jurisdiction/local-chain';
 
 // Producer side of the anchor start on a real chain: a wallet Entity folded
 // from full history and an anchor start read only from storage proven under the
@@ -38,39 +38,14 @@ const CHAIN_ID = 31_337;
 const RUNTIME_SEED = 'cold-import-anchor-start';
 const JURISDICTION_NAME = 'Cold Import Anchor Start';
 
-const reservePort = (): Promise<number> =>
-  new Promise((resolve, reject) => {
-    const server = createServer();
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address();
-      if (!address || typeof address === 'string') return reject(new Error('no port'));
-      server.close(error => (error ? reject(error) : resolve(address.port)));
-    });
-  });
-
 let anvil: ChildProcess | null = null;
 let adapter: JAdapter | null = null;
 let rpcUrl = '';
 
 beforeAll(async () => {
-  const port = await reservePort();
-  rpcUrl = `http://127.0.0.1:${port}`;
-  anvil = spawn('anvil', [
-    '--host', '127.0.0.1', '--port', String(port), '--chain-id', String(CHAIN_ID),
-    '--block-gas-limit', '60000000', '--silent',
-  ], { stdio: 'ignore' });
-  const probe = createXlnJsonRpcProvider(rpcUrl);
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      await probe.getBlockNumber();
-      break;
-    } catch (error) {
-      if (attempt > 100) throw error;
-      await Bun.sleep(50);
-    }
-  }
-  await probe.destroy();
+  const chain = await startLocalChain(CHAIN_ID);
+  anvil = chain.process;
+  rpcUrl = chain.rpcUrl;
   adapter = await createJAdapter({ mode: 'rpc', chainId: CHAIN_ID, rpcUrl, watchPollMs: 100 });
   await adapter.deployStack();
 }, 60_000);

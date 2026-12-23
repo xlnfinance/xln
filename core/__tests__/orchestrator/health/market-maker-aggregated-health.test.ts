@@ -446,3 +446,16 @@ test('matching offer counts cannot override negative readiness or absent pair ev
     expect(health.hubs[0]?.depthReady).toBe(false);
   }
 });
+
+test('a ready child with a short hub ladder is not ready, and a disabled market maker is', () => {
+  const health = (mmEnabled: boolean, depthReady: boolean) => buildAggregatedMarketMakerHealth({
+    mmEnabled, marketMakerActive: true, hubEntityIds: ['hub'], expectedHubCount: 1,
+    entityId: 'mm', startupPhase: 'offers-ready',
+    marketMakerHealth: { marketMaker: { enabled: true, ok: true, entityId: 'mm', expectedOffersPerHub: 20,
+      hubs: [{ hubEntityId: 'hub', offers: 20, ready: true, depthReady: true,
+        pairs: [{ pairId: '1/2', offers: 20, ready: true, depthReady, expectedOffers: 20 }] }] } },
+  });
+  expect(health(true, true)).toMatchObject({ ok: true, failure: null });
+  expect(health(true, false)).toMatchObject({ ok: false, failure: { code: 'MARKET_MAKER_HUB_DEPTH_NOT_READY' } });
+  expect(health(false, false)).toMatchObject({ enabled: false, ok: true, failure: null });
+});

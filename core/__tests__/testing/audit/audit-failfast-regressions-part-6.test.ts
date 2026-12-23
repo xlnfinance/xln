@@ -2,205 +2,44 @@ import { applyEntityAccountEnvelopeUpdate } from "../../../entity/account-envelo
 import { rejectFrozenAccountInput } from "../../../entity/tx/handlers/account/frozen-input";
 import { DEFAULT_SPREAD_DISTRIBUTION } from '../../../books/swap/types';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
-import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
-import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { describe, expect, test } from 'bun:test';
 import { createAccountConsensusContext } from '../../../entity/account/account-consensus-context';
 import { readEntityFrameEventMessages } from '../../../entity/frame-events';
-
-
 import { proposeAccountFrame } from '../../../account/consensus/index';
-
-
-
-
-import {
-  deriveSignerAddressSync,
-  deriveSignerKeySync,
-  registerSignerKey,
-} from '../../../account/crypto';
-
-import { deriveAccountWatchSeed } from '../../../protocol/identity/account-watch-seed';
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-import { initCrontab } from '../../../entity/scheduler';
-
-import { generateLazyEntityId } from '../../../entity/factory';
-
-
-
-
-
-
-
-
-
-import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
-
-
 import {
   buildCrossJurisdictionPullBinding,
   buildCrossJurisdictionPullReveal,
   buildPreparedCrossJurisdictionRoute,
   deriveCrossJurisdictionPrivateSeed,
 } from '../../../extensions/cross-j/index';
-
-
-
 import { buildCrossJurisdictionEntityOutput } from '../../../entity/tx/j-events-htlc/cross-j-outputs';
-
-
 import { handleCrossJurisdictionFillNoticeEntityTx } from '../../../entity/tx/handlers/cross-j/fill';
-
-
 import { handleDisputeFinalize, handleDisputeStart, handlePrepareDispute } from '../../../entity/tx/handlers/dispute/index';
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 import {
   applyCommand,
   createBook,
   getBookOrder,
   type OrderbookExtState,
 } from '../../../books/swap';
-
 import { createEmptyEnv } from '../../../runtime';
-
-
-
-
-
-
-
-
-
-
-
-
 import { createDefaultDelta } from '../../../account/state/delta';
-
-
 import { buildAccountProofBody } from '../../../protocol/dispute/proof-builder';
-
-
-import { resolveHankoBoardDelays } from '../../../hanko/claims';
-
-
-
-
-
-
 import type { AccountReplica, AccountTx } from '../../../types/account';
-import type { EntityReplica, EntityState } from '../../../entity/types';
+import type { RuntimeReplica } from '../../../runtime/types';
 import type { EntityTx } from '../../../types/entity-tx';
-
-
 import {
   isProposedAccountFrame,
 } from '../../../account/consensus/result';
 import { queuedSwapCancellation } from '../../helpers/consensus/swap-resolve';
 import { putTestCrossPull } from '../../helpers/cross-j';
-
-const makeSingleSignerConfig = (): EntityState['config'] => ({
-  mode: 'proposer-based',
-  threshold: 1n,
-  validators: ['1'],
-  shares: { '1': 1n },
-  jurisdiction: {
-    name: 'AuditTestnet',
-    chainId: 31337,
-    depositoryAddress: `0x${'dd'.repeat(20)}`,
-    entityRegistryAddress: `0x${'ee'.repeat(20)}`,
-  },
-});
-
-const makeSingleSignerConfigFor = (signerId: string): EntityState['config'] => ({
-  mode: 'proposer-based',
-  threshold: 1n,
-  validators: [signerId],
-  shares: { [signerId]: 1n },
-  jurisdiction: {
-    name: 'AuditTestnet',
-    chainId: 31337,
-    depositoryAddress: `0x${'dd'.repeat(20)}`,
-    entityRegistryAddress: `0x${'ee'.repeat(20)}`,
-  },
-});
-
-const hex20 = (byte: string): string => `0x${byte.repeat(byte.length === 2 ? 20 : 40)}`;
-
-const HANKO_DELAYS = resolveHankoBoardDelays();
-
-const makeProposalAccount = (mempool: AccountTx[], leftEntity: string, rightEntity: string): AccountReplica => {
-  return {
-    state: {
-      leftEntity,
-      rightEntity,
-      domain: { chainId: 31337, depositoryAddress: `0x${'dd'.repeat(20)}` },
-      watchSeed: deriveAccountWatchSeed({
-        runtimeSeed: 'audit-failfast-test-helper',
-        entityId: leftEntity,
-        counterpartyId: rightEntity,
-      }),
-      deltas: PersistentAccountStateMap.empty('deltas'),
-      locks: PersistentAccountStateMap.empty('locks'),
-      swapOffers: PersistentAccountStateMap.empty('swapOffers'),
-      pendingJClaims: PersistentAccountStateMap.empty('pendingJClaims'),
-      lastFinalizedJHeight: 0,
-      disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-      jNonce: 0,
-      requestedRebalance: PersistentAccountStateMap.empty('requestedRebalance'),
-      requestedRebalanceFeeState: PersistentAccountStateMap.empty('requestedRebalanceFeeState'),
-    },
-    status: 'active',
-    mempool: [...mempool],
-    currentFrame: {
-      height: 0,
-      timestamp: 0,
-      jHeight: 0,
-      accountTxs: [],
-      prevFrameHash: '',
-      accountStateRoot: `0x${'00'.repeat(32)}`,
-      deltas: [],
-      stateHash: '',
-      byLeft: true,
-    },
-    currentHeight: 0,
-    rollbackCount: 0,
-    proofHeader: { fromEntity: leftEntity, toEntity: rightEntity, nextProofNonce: 0 },
-    pendingWithdrawals: PersistentAccountStateMap.empty('pendingWithdrawals'),
-    shadow: {
-      rebalance: {
-        policy: PersistentAccountStateMap.empty('rebalanceShadowPolicy'),
-        submittedAtByToken: PersistentAccountStateMap.empty('rebalanceShadowSubmitted'),
-      },
-    },
-  };
-};
+import {
+  attachSigningReplica as attachAuditReplica,
+  hex20,
+  makeEntityState,
+  makeProposalAccount,
+  makeSingleSignerConfigFor,
+  registerLazySigner,
+} from './audit-fixture';
 
 const setSyntheticPendingAccountProposal = (
   account: AccountReplica,
@@ -226,76 +65,8 @@ const setSyntheticPendingAccountProposal = (
   };
 };
 
-const attachSigningReplica = (env: ReturnType<typeof createEmptyEnv>, entityId: string, signerId: string): void => {
-  const config = makeSingleSignerConfigFor(signerId);
-  const jurisdiction = config.jurisdiction!;
-  if (!env.state.jReplicas.has('__audit_test__')) {
-    env.state.jReplicas.set('__audit_test__', {
-      name: '__audit_test__',
-      chainId: jurisdiction.chainId,
-      rpcs: [],
-      contracts: { depository: jurisdiction.depositoryAddress, entityRegistry: jurisdiction.entityRegistryAddress },
-      contracts: {
-        depository: jurisdiction.depositoryAddress,
-        entityRegistry: jurisdiction.entityRegistryAddress,
-        account: hex20('98'),
-        clauseEvaluator: hex20('99'),
-      },
-      blockNumber: 0n,
-      stateRoot: null,
-      mempool: [],
-      blockDelayMs: 0,
-      lastBlockTimestamp: 0,
-      watcherConfirmationDepth: 0,
-      position: { x: 0, y: 0, z: 0 },
-    });
-  }
-  env.state.eReplicas.set(`${entityId}:${signerId}`, {
-    entityId,
-    signerId,
-    entityEncPubKey: '',
-    mempool: [],
-    isProposer: true,
-    state: {
-      ...makeEntityState(entityId),
-      config,
-    },
-  } satisfies EntityReplica);
-};
-
-const registerLazySigner = (seed: string, signerSlot: string): { signerId: string; entityId: string } => {
-  const signerId = deriveSignerAddressSync(seed, signerSlot);
-  const privateKey = deriveSignerKeySync(seed, signerSlot);
-  registerSignerKey(seed, signerId, privateKey);
-  return {
-    signerId,
-    entityId: generateLazyEntityId([signerId], 1n).toLowerCase(),
-  };
-};
-
-const makeEntityState = (entityId: string): EntityState => createEntityFrameCandidateState({
-  entityId,
-  entityEncryptionPublicKey: `0x${'44'.repeat(32)}`,
-  height: 0,
-  timestamp: 1_000,
-  nonces: new Map(),
-  proposals: new Map(),
-  config: makeSingleSignerConfig(),
-  reserves: new Map(),
-  accounts: PersistentEntityAccountMap.empty(entityId, computeEntityAccountValueHash),
-  deferredAccountProposals: new Map(),
-  lastFinalizedJHeight: 0,
-  profile: {
-    name: 'Audit Entity',
-    isHub: false,
-    avatar: '',
-    bio: '',
-    website: '',
-  },
-  paybook: { entries: new Map(), feesEarned: 0n },
-  swapTradingPairs: [],
-  crontabState: initCrontab(),
-});
+const attachSigningReplica = (env: RuntimeReplica, entityId: string, signerId: string): void =>
+  attachAuditReplica(env, entityId, signerId, { jReplica: { watcherConfirmationDepth: 0 } });
 
 describe('audit fail-fast regressions', () => {
 
@@ -820,7 +591,6 @@ describe('audit fail-fast regressions', () => {
       inboundEntity: userId,
       createdTimestamp: hubState.timestamp,
     });
-
 
     const finalize = () => handleDisputeFinalize(
       hubState,
