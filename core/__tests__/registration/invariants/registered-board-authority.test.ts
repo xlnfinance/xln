@@ -62,7 +62,7 @@ import { buildJEventRangeData } from '../../helpers/j-history';
 import {
   blockHash, boardEvent as event, certifyEventPrefix, depositoryAddress, entityRegistryAddress,
   installEvents, jurisdiction, registeredEntityId,
-} from '../../helpers/board-activation';
+} from '../../helpers/jurisdiction/board-activation';
 import { resolveObserverCertifiedAccountCounterpartyProposer } from '../../../entity/account/account-counterparty-route';
 import {
   handleGossipProfileVerification,

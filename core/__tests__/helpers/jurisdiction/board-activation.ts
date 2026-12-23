@@ -1,26 +1,26 @@
 import { SigningKey, computeAddress } from 'ethers';
 
-import { deriveSignerKeySync, registerSignerKey } from '../../account/crypto';
-import { applyEntityInput } from '../../entity/consensus';
-import { encodeBoard, generateNumberedEntityId, hashBoard } from '../../entity/factory';
-import { commitEntityFrameCandidateState } from '../../entity/state-clone';
-import type { ConsensusConfig, EntityOutput, EntityReplica, EntityState, JurisdictionConfig } from '../../entity/types';
-import { markLocalJAuthorityRuntimeTx } from '../../jurisdiction/machine/registration-evidence';
-import { buildJHistoryRangeRuntimeInput } from '../../jurisdiction/adapter/events/history-ingress';
+import { deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
+import { applyEntityInput } from '../../../entity/consensus';
+import { encodeBoard, generateNumberedEntityId, hashBoard } from '../../../entity/factory';
+import { commitEntityFrameCandidateState } from '../../../entity/state-clone';
+import type { ConsensusConfig, EntityOutput, EntityReplica, EntityState, JurisdictionConfig } from '../../../entity/types';
+import { markLocalJAuthorityRuntimeTx } from '../../../jurisdiction/machine/registration-evidence';
+import { buildJHistoryRangeRuntimeInput } from '../../../jurisdiction/adapter/events/history-ingress';
 import {
   applyCertifiedBoardRegistryEvent,
   cacheCertifiedBoardNodes,
   getCertifiedBoardNodeStore,
-} from '../../jurisdiction/machine/board-registry';
-import { canonicalJurisdictionEventsHash, getJEventJurisdictionRef } from '../../jurisdiction/machine/event-observation';
-import { EMPTY_J_HISTORY_ROOT, foldJHistoryRoot } from '../../jurisdiction/machine/history-consensus';
-import { createEmptyEnv } from '../../runtime';
-import { applyRuntimeTx } from '../../runtime/tx/tx-handlers';
-import type { RuntimeReplica } from '../../runtime/types';
-import type { JurisdictionEvent } from '../../types/jurisdiction-events';
-import { provisionTestEntityEncryptionKey } from '../../qa/entity-creation-fixture';
-import { addr, makeState } from './cross-j';
-import { deliverBftOutputs } from './entity-proposal-fixture';
+} from '../../../jurisdiction/machine/board-registry';
+import { canonicalJurisdictionEventsHash, getJEventJurisdictionRef } from '../../../jurisdiction/machine/event-observation';
+import { EMPTY_J_HISTORY_ROOT, foldJHistoryRoot } from '../../../jurisdiction/machine/history-consensus';
+import { createEmptyEnv } from '../../../runtime';
+import { applyRuntimeTx } from '../../../runtime/tx/tx-handlers';
+import type { RuntimeReplica } from '../../../runtime/types';
+import type { JurisdictionEvent } from '../../../types/jurisdiction-events';
+import { provisionTestEntityEncryptionKey } from '../../../qa/entity-creation-fixture';
+import { addr, makeState } from '../cross-j';
+import { deliverBftOutputs } from '../entity-proposal-fixture';
 
 export const entityRegistryAddress = addr('e1');
 export const depositoryAddress = addr('d1');
@@ -36,7 +36,7 @@ export const jurisdiction = {
 export const registeredEntityId = generateNumberedEntityId(2).toLowerCase();
 export const blockHash = (byte: string): string => `0x${byte.repeat(32)}`;
 
-export const jBlockHash = (height: number): string => height < 256
+const jBlockHash = (height: number): string => height < 256
   ? blockHash(height.toString(16).padStart(2, '0'))
   : `0x${height.toString(16).padStart(64, '0')}`;
 

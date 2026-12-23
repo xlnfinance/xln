@@ -148,8 +148,8 @@ const BOARD_ABI = ['tuple(uint16,bytes32[],uint16[],uint32,uint32,uint32)'];
  */
 export const decodeBoard = (encodedBoard: string): Pick<ConsensusConfig, 'threshold' | 'validators' | 'shares'> | null => {
   try {
-    const [[threshold, members, powers]] = ethers.AbiCoder.defaultAbiCoder().decode(BOARD_ABI, encodedBoard) as unknown as
-      [[bigint, string[], bigint[]]];
+    const [decoded] = ethers.AbiCoder.defaultAbiCoder().decode(BOARD_ABI, encodedBoard);
+    const [threshold, members, powers] = decoded as [bigint, string[], bigint[]];
     const validators = members.map(member => {
       // An id below 2^64 is a numbered Entity, not an address.
       if (BigInt(member) >> 160n !== 0n || BigInt(member) < 1n << 64n) throw new Error('BOARD_MEMBER_NOT_ADDRESS');

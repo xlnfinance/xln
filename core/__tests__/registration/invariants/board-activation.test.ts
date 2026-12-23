@@ -15,7 +15,7 @@ import { closeInfraDb, restoreEnvFromCheckpointSnapshot } from '../../../runtime
 import type { RuntimeReplica } from '../../../runtime/types';
 import type { EntityTx } from '../../../types/entity-tx';
 import type { JurisdictionEvent } from '../../../types/jurisdiction-events';
-import { blockHash, boardEvent, createCompany, registeredEntityId } from '../../helpers/board-activation';
+import { blockHash, boardEvent, createCompany, registeredEntityId } from '../../helpers/jurisdiction/board-activation';
 
 type Company = ReturnType<typeof createCompany>;
 
@@ -252,18 +252,11 @@ describe('the board of a company comes from its activation on chain', () => {
     expect(a.replica.bftRound).toBeUndefined();
     await company.deliver([...fromA, ...await company.observe(company.nodes.get(company.seat('D'))!, [activation])]);
     expectBoard(company, 'A', 1, next);
-    // A signed command names its board. The Runtime drops exactly this one.
-    const stale = a.replica.mempool;
-    expect(stale).toHaveLength(1);
-    await expect(applyEntityInput(a.env, a.replica, {
-      entityId: registeredEntityId, signerId: company.seat('A'), entityTxs: [],
-    })).rejects.toMatchObject({
-      disposition: 'reject',
-      rejection: expect.stringMatching(/^ENTITY_COMMAND_BOARD_MISMATCH:/),
-      frameTx: stale[0],
-    });
-    a.replica = { ...a.replica, mempool: [] };
+    // A signed command names its board, so the next frame drops this one and takes the fresh one.
+    expect(a.replica.mempool).toHaveLength(1);
     await say(company, 'A', 'signed for the new board');
+    expect(a.replica.mempool).toEqual([]);
+    expect(a.replica.certifiedFrameHead?.frame.txs.filter(tx => tx.type === 'entityCommand')).toHaveLength(1);
     expectBoard(company, 'A', 2, next);
     expectBoard(company, 'D', 2, next);
   });
