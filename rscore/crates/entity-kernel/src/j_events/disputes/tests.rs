@@ -1,15 +1,18 @@
 use ethabi::Token;
 use num_bigint::BigInt;
+use sha3::{Digest, Keccak256};
 use xln_rscore_engine::{
     AccountTx, EntityId, HtlcResolveOutcome, HtlcResolveTx, JEventMetadata, TokenId,
 };
 
 use super::*;
 use crate::LocalEntityOutput;
+use crate::j_batch::SecretReveal;
 use crate::local_financial::dispute_fixtures::{
     TRANSFORMER, clause, draft, known_payment, messages, signed_amount,
 };
 use crate::local_financial::test_fixtures::dispute_view as base_view;
+use crate::paybook::PaybookChanges;
 
 pub(in crate::j_events) fn entity(byte: u8) -> EntityId {
     EntityId::parse(&prefixed_hex(&[byte; 32])).expect("entity")
@@ -126,13 +129,11 @@ fn payment_clause(secret: [u8; 32]) -> xln_rscore_engine::DisputeTransformerClau
     clause(vec![payment], Vec::new())
 }
 
-/// Arguments of one clause that reveal this preimage.
-fn revealing(secret: [u8; 32]) -> Vec<u8> {
-    let arguments = ethabi::encode(&[Token::Tuple(vec![
-        Token::Array(Vec::new()),
-        Token::Array(vec![Token::FixedBytes(secret.to_vec())]),
-    ])]);
-    ethabi::encode(&[Token::Array(vec![Token::Bytes(arguments)])])
+fn reveal(secret: [u8; 32]) -> SecretReveal {
+    SecretReveal {
+        transformer: TRANSFORMER,
+        secret,
+    }
 }
 
 fn payment(secret: [u8; 32], known: bool) -> crate::PaybookEntry {
@@ -483,7 +484,7 @@ fn started_with_our_proposal(
 }
 
 #[test]
-fn an_unacked_proposal_on_chain_gets_its_exit_with_every_known_preimage() {
+fn an_unacked_proposal_on_chain_gets_its_exit_and_reveals_every_known_preimage() {
     let secret = [0x61; 32];
     let body = engine_body(7, vec![payment_clause(secret)]);
     let (mut range, event) = started_with_our_proposal(&body);
@@ -492,8 +493,9 @@ fn an_unacked_proposal_on_chain_gets_its_exit_with_every_known_preimage() {
     range.started(&event).expect("certified start");
     let batch = range.batch();
     let queued = &batch.dispute_finalizations[0];
-    assert_eq!(queued.other_arguments, revealing(secret));
-    assert!(queued.starter_arguments.is_empty());
+    assert!(queued.other_arguments.is_empty() && queued.starter_arguments.is_empty());
+    assert_eq!(batch.reveal_secrets, [reveal(secret)]);
+    assert_eq!(range.outputs.len(), 1, "one broadcast request");
     assert_eq!(
         queued.final_proofbody,
         crate::proof_body_from_engine(body).unwrap()
@@ -531,78 +533,44 @@ fn an_unacked_proposal_exit_uses_the_exact_certified_body() {
     }
 }
 
+/// TS "a forwarder learns the secret from a stranger's registry reveal and is paid upstream".
 #[test]
-fn started_arguments_teach_us_the_preimage() {
+fn a_registry_reveal_by_anyone_pays_the_forwarder_upstream() {
     let secret = [0x77; 32];
-    let hashlock = payment(secret, false).hashlock;
-    let mut range = Range::new(1_000);
     let mut entry = payment(secret, false);
     entry.pending_fee = Some(BigInt::from(13));
-    range.state.paybook = crate::PaybookState::from_entries([entry], BigInt::from(0)).unwrap();
-    let mut event = started(
-        owner(),
-        3,
-        false,
-        &engine_body(7, vec![payment_clause(secret)]),
-    );
-    event.starter_initial_arguments = revealing(secret);
-    range.started(&event).expect("dispute start");
-    range
-        .paybook
-        .commit_sequential(&mut range.state)
-        .expect("commit");
-    let route = range
-        .state
-        .paybook
-        .entry(&hashlock)
-        .unwrap()
-        .expect("route");
-    assert_eq!(
-        route.secret.as_deref(),
-        Some(prefixed_hex(&secret).as_str())
-    );
-    assert!(route.secret_ack_pending);
-    assert_eq!(route.secret_ack_started_at, Some(1_000));
-    assert!(
-        !route.revealed_on_chain,
-        "dispute arguments leave no reveal record"
-    );
-    assert_eq!(range.state.paybook.fees_earned, BigInt::from(13));
-    assert!(matches!(
-        range.proposals.get(&peer()).map(Vec::as_slice),
-        Some([AccountTx::HtlcResolve(HtlcResolveTx {
-            lock_id,
-            outcome: HtlcResolveOutcome::Secret { secret: revealed },
-        })]) if lock_id == &hashlock && revealed == &prefixed_hex(&secret)
-    ));
-
-    // Arguments of a foreign transformer mean nothing to us.
-    let mut range = Range::new(1_000);
-    range.payers = vec![peer()];
-    range.view().clause_evaluator = Some([0x45; 20]);
-    range.started(&event).expect("foreign clause");
-    assert!(range.proposals.is_empty());
-}
-
-#[test]
-fn only_a_reveal_event_marks_the_secret_as_public() {
-    let secret = prefixed_hex(&[0x77; 32]);
-    for reveal in [false, true] {
-        let entry = payment([0x77; 32], true);
-        let hashlock = entry.hashlock.clone();
+    let hashlock = entry.hashlock.clone();
+    // The upstream Account needs no more than this event, also while it is in a dispute.
+    for status in ["active", "disputed"] {
         let mut range = Range::new(1_000);
-        range.state.paybook = crate::PaybookState::from_entries([entry], BigInt::from(0)).unwrap();
+        range.view().status = status.into();
+        range.state.paybook =
+            crate::PaybookState::from_entries([entry.clone()], BigInt::from(0)).unwrap();
         range
             .apply(|state, context| {
-                context.apply_known_secret(state, &hashlock, &secret, 9, reveal)
+                context.apply_known_secret(state, &hashlock, &prefixed_hex(&secret), 9)
             })
-            .expect("known secret");
+            .expect("registry reveal");
         range
             .paybook
             .commit_sequential(&mut range.state)
             .expect("commit");
-        let entry = range.state.paybook.entry(&hashlock).unwrap();
-        assert_eq!(entry.expect("route").revealed_on_chain, reveal);
+        let route = range.state.paybook.entry(&hashlock).unwrap();
+        let route = route.expect("route");
+        assert_eq!(
+            route.secret.as_deref(),
+            Some(prefixed_hex(&secret).as_str())
+        );
+        assert!(route.revealed_on_chain && route.secret_ack_pending);
+        assert_eq!(route.secret_ack_started_at, Some(1_000));
+        assert_eq!(range.state.paybook.fees_earned, BigInt::from(13));
+        assert!(matches!(
+            range.proposals.get(&peer()).map(Vec::as_slice),
+            Some([AccountTx::HtlcResolve(HtlcResolveTx {
+                lock_id,
+                outcome: HtlcResolveOutcome::Secret { secret: revealed },
+            })]) if lock_id == &hashlock && revealed == &prefixed_hex(&secret)
+        ));
     }
 }
 
@@ -612,7 +580,7 @@ fn a_public_preimage_collects_a_lock_without_a_paybook_entry() {
     let hashlock = prefixed_hex(&Keccak256::digest([0x77; 32]));
     let reveal = |range: &mut Range| {
         range
-            .apply(|state, context| context.apply_known_secret(state, &hashlock, &secret, 9, true))
+            .apply(|state, context| context.apply_known_secret(state, &hashlock, &secret, 9))
             .expect("reveal");
     };
     let mut range = Range::new(1_000);
@@ -695,6 +663,46 @@ fn a_newer_state_with_open_reveals_is_locked_before_the_deadline() {
             .to_string()
             .contains("DISPUTE_COUNTER_FINALIZE_HASH_MISMATCH")
     );
+}
+
+/// The started body has no payment. Only the newer proof does, and it pays from the registry.
+#[test]
+fn a_counter_proof_carries_the_reveals_that_its_body_needs() {
+    let secret = [0x77; 32];
+    let older = engine_body(7, Vec::new());
+    let newer = engine_body(7, vec![payment_clause(secret)]);
+    let known = || crate::PaybookState::from_entries([payment(secret, true)], BigInt::from(0));
+    // TS "the answer to a stale start carries the reveal of a payment that only the newer proof holds".
+    let mut range = counter_range_at(101_000, &newer);
+    range.state.paybook = known().unwrap();
+    range
+        .started(&started(peer(), 3, false, &older))
+        .expect("counter proof");
+    assert_eq!(range.batch().counter_disputes.len(), 1);
+    assert_eq!(range.batch().reveal_secrets, [reveal(secret)]);
+    assert_eq!(range.outputs.len(), 1);
+
+    // TS "a registered counter-proof queues the reveal of the payment it brings back".
+    let mut range = Range::new(101_000);
+    range.state.paybook = known().unwrap();
+    range
+        .started(&started(owner(), 3, false, &older))
+        .expect("our stale start");
+    assert!(range.batch().reveal_secrets.is_empty());
+    let counter = CounterDisputeRegisteredEvent {
+        metadata: metadata(10),
+        sender: peer(),
+        counterentity: owner(),
+        nonce: 4,
+        proposer_is_left: true,
+        proofbody_hash: body_hash(&newer),
+        counter_proofbody: event_body(&newer),
+    };
+    range
+        .apply(|state, context| apply_counter_dispute_registered(state, context, &counter))
+        .expect("counter");
+    assert_eq!(range.batch().reveal_secrets, [reveal(secret)]);
+    assert_eq!(range.outputs.len(), 1);
 }
 
 #[test]

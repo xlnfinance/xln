@@ -109,3 +109,7 @@ export const canProcessAccountTxForDisputeStatus = (
   // Once DisputeStarted is final, no Account transaction has a consumer.
   return false;
 };
+
+/** From local preparation until finality: only the chain can still settle this Account. */
+export const isFrozenForDispute = (account: Pick<AccountReplica, 'status' | 'activeDispute'>): boolean =>
+  Boolean(account.activeDispute) || !canProcessAccountTxForDisputeStatus(account.status);

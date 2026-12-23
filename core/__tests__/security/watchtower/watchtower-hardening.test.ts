@@ -109,6 +109,7 @@ const buildActiveDisputeSweepFixture = async (opts: {
       lastResortWindowSeconds: 30,
       appointmentSequence: opts.appointmentSequence,
       ownerAuthorizationHanko: '0xbeef',
+      paymentSecrets: [],
       latestProof: {
         counterentity: COUNTER,
         finalNonce: 4,
@@ -725,6 +726,7 @@ describe('Watchtower hardening', () => {
           lastResortWindowSeconds: 30,
           appointmentSequence: 4,
           ownerAuthorizationHanko: '0xcafebabe',
+          paymentSecrets: [],
           latestProof: {
             counterentity: COUNTER,
             finalNonce: 4,

@@ -8,7 +8,7 @@ import { openAccountProposal } from '../../../../account/consensus/dispute/polic
 import { createDefaultDelta } from '../../../../account/state/delta';
 import { createAccountConsensusContext } from '../../../../entity/account/account-consensus-context';
 import { ACCOUNT_WORK_PENDING, classifyAccountWork } from '../../../../entity/account/account-work-flags';
-import { accountAfterOwnProposal } from '../../../../entity/dispute-secret-arguments';
+import { accountAfterOwnProposal } from '../../../../entity/dispute-arguments';
 import { generateLazyEntityId } from '../../../../entity/factory';
 import { readEntityFrameEventMessages } from '../../../../entity/frame-events';
 import { initCrontab } from '../../../../entity/scheduler';

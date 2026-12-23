@@ -702,10 +702,6 @@ fn financial_view(
                 .map(|(order_id, route_hash)| (order_id.to_string(), route_hash.to_string()))
                 .collect();
             source_orders.sort();
-            let payment_hashlocks = state
-                .htlc_locks()
-                .map(|lock| lock.hashlock().as_str().to_string())
-                .collect();
             let pending = account.pending().map(|pending| &pending.frame.txs);
             let owner_is_left = replica.owner_side() == xln_rscore_engine::Side::Left;
             let pending_swap_fills = pending_swap_fills(
@@ -723,10 +719,6 @@ fn financial_view(
                     .swap_offers()
                     .map(|offer| offer.snapshot(candidate_left.clone(), candidate_right.clone()))
                     .collect();
-                let candidate_hashlocks = candidate_state
-                    .htlc_locks()
-                    .map(|lock| lock.hashlock().as_str().to_string())
-                    .collect();
                 let mempool_swap_fills = self::pending_swap_fills(
                     candidate_state,
                     owner_is_left,
@@ -740,7 +732,6 @@ fn financial_view(
                     });
                 PostPendingDisputeView {
                     proof_body: candidate_proof_body,
-                    payment_hashlocks: candidate_hashlocks,
                     swap_offers: candidate_swap_offers,
                     mempool_swap_fills,
                 }
@@ -794,7 +785,6 @@ fn financial_view(
                     .any(|tx| matches!(tx, AccountTx::SettleTransition { .. })),
                 owner_is_left: replica.owner_side() == xln_rscore_engine::Side::Left,
                 clause_evaluator,
-                payment_hashlocks,
                 pull_ids: state
                     .pull_ids()
                     .map_err(|error| BatchError::FinancialView(error.to_string()))?,
@@ -954,7 +944,6 @@ fn pending_cross_pull_close_ids(account: &AccountConsensus) -> BTreeSet<String> 
 pub struct SecretDueAccount {
     /// The Account is active and has no dispute: its peer owes the ACK.
     pub owes_ack: bool,
-    pub dispute_on_chain: bool,
     /// Committed locks by hashlock. A queued or signed-pending resolve does not
     /// release one: a withholding peer must still leave time for enforcement.
     pub timelocks: BTreeMap<String, u64>,
@@ -977,7 +966,6 @@ pub struct DisputedLendingClaim {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PostPendingDisputeView {
     pub proof_body: Result<xln_rscore_engine::DisputeProofBody, String>,
-    pub payment_hashlocks: Vec<String>,
     pub swap_offers: Vec<SwapOfferSnapshot>,
     pub mempool_swap_fills: BTreeMap<String, (BigInt, BigInt)>,
 }
@@ -1005,7 +993,6 @@ pub struct ResidentAccountDisputeView {
     pub queued_settlement: bool,
     pub owner_is_left: bool,
     pub clause_evaluator: Option<[u8; 20]>,
-    pub payment_hashlocks: Vec<String>,
     pub pull_ids: Vec<String>,
     pub pull_count: usize,
     pub swap_offers: Vec<SwapOfferSnapshot>,
@@ -1788,15 +1775,12 @@ impl ResidentConsensusEngine {
     ) -> Result<BTreeMap<AccountId, SecretDueAccount>, BatchError> {
         let read = |account: &AccountConsensus, hashlocks: Vec<String>| {
             let replica = account.replica();
-            let dispute = replica.envelope().field("activeDispute");
             let timelock = |id: String| {
                 let lock = replica.state().htlc_lock(&id)?;
                 Some((id, u64::try_from(lock.timelock()).unwrap_or(u64::MAX)))
             };
             Ok(SecretDueAccount {
-                owes_ack: active(account)? && dispute.is_none(),
-                dispute_on_chain: dispute
-                    .is_some_and(|value| value.bool_field("observedOnChain") == Some(true)),
+                owes_ack: active(account)? && replica.envelope().field("activeDispute").is_none(),
                 timelocks: hashlocks.into_iter().filter_map(timelock).collect(),
             })
         };

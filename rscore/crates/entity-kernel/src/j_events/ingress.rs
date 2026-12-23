@@ -76,21 +76,19 @@ impl JEventContext<'_> {
         self.mutations.push((counterparty.to_string(), mutation));
     }
 
-    /// The chain made this preimage public: collect the payment it unlocks. Only a
-    /// `reveal` of its own spares the next one; dispute arguments leave no such record.
+    /// The registry holds this preimage now, whoever revealed it: collect the payment it unlocks.
     pub(super) fn apply_known_secret(
         &mut self,
         state: &mut EntityStateSlice,
         hashlock: &str,
         secret: &str,
         block_number: u64,
-        reveal: bool,
     ) -> Result<(), EntityKernelError> {
         let hashlock = hashlock.to_ascii_lowercase();
         let secret = secret.to_ascii_lowercase();
         let payers = match self.paybook.entry(state, &hashlock)?.cloned() {
             Some(mut route) => {
-                route.revealed_on_chain |= reveal;
+                route.revealed_on_chain = true;
                 let payer = match route.secret {
                     Some(_) => None,
                     None => route.learn_secret(&secret, state)?,
@@ -1289,7 +1287,6 @@ pub(crate) fn apply_finalized_j_event_batches_in_frame(
                     &value.hashlock,
                     &value.secret,
                     event_block(&event),
-                    true,
                 )?,
                 JurisdictionEvent::HankoBatchProcessed(value) => apply_hanko_batch_processed(
                     state,

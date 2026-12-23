@@ -1,6 +1,5 @@
 import { haltRuntimeFailure } from "../../../protocol/errors/failure-taxonomy";
 
-import { ethers } from 'ethers';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 import type {
   AccountReplica,
@@ -28,99 +27,10 @@ import { hasInboundPayment } from '../../../books/pay/views';
 import { armPaymentSecretAckTimeout } from '../../../books/pay/lifecycle';
 import { toUnixMs, unixMsToUnixSFloor } from '../../../protocol/units';
 import { getEntityCollectionValueForWrite } from '../../state/persistent-collection-map';
-import {
-  buildCurrentDisputeArgumentPlan,
-  CLAUSE_EVALUATOR_ARGS_ABI_TYPE,
-} from '../../../protocol/dispute/arguments';
+import { buildCurrentDisputeArgumentPlan } from '../../../protocol/dispute/arguments';
 import type { BookIntentSlotWriter } from '../../books/book-intents';
 
 const jEventHtlcLog = createStructuredLogger('j.event.htlc');
-
-type DisputeTransformerArgs = {
-  secrets?: Array<string>;
-};
-
-const decodeStringArray = (value: unknown): string[] | undefined => {
-  if (!Array.isArray(value) || value.some(item => typeof item !== 'string')) return undefined;
-  return [...value];
-};
-
-type TransformerSlotRef = string | { readonly transformerAddress: ethers.AddressLike };
-
-function decodeClauseEvaluatorArgs(
-  starterInitialArgumentsRaw: unknown,
-  options?: {
-    transformers?: readonly TransformerSlotRef[];
-    canonicalClauseEvaluatorAddress?: string;
-  },
-): DisputeTransformerArgs | undefined {
-  const starterInitialArguments = String(starterInitialArgumentsRaw || '0x');
-  if (starterInitialArguments === '0x') return undefined;
-  const abiCoder = ethers.AbiCoder.defaultAbiCoder();
-  let argArray: string[];
-  try {
-    const value = abiCoder.decode(['bytes[]'], starterInitialArguments)[0];
-    const decoded = decodeStringArray(value);
-    if (!decoded) return undefined;
-    argArray = decoded;
-  } catch {
-    return undefined;
-  }
-  // When ProofBody.transformers + canonical ClauseEvaluator address are supplied,
-  // inspect every ClauseEvaluator slot (multi-batch payment proofs put later
-  // clauses in slots 1..N) while skipping subcontract slots. Without transformers,
-  // only slot 0 can safely be assumed to belong to ClauseEvaluator.
-  const evaluatorAddr = options?.canonicalClauseEvaluatorAddress?.toLowerCase();
-  const transformers = options?.transformers;
-  const indices: number[] = [];
-  if (transformers && evaluatorAddr) {
-    const count = Math.min(argArray.length, transformers.length);
-    for (let index = 0; index < count; index += 1) {
-      const entry = transformers[index];
-      const rawAddr = typeof entry === 'string' ? entry : entry?.transformerAddress;
-      if (typeof rawAddr === 'string' && rawAddr.toLowerCase() === evaluatorAddr) {
-        indices.push(index);
-      }
-    }
-  } else if (argArray.length > 0) {
-    indices.push(0);
-  }
-  const collectedSecrets: string[] = [];
-  for (const index of indices) {
-    const deltaArgs = argArray[index];
-    if (!deltaArgs || deltaArgs === '0x') continue;
-    try {
-      const decoded = abiCoder.decode(
-        [CLAUSE_EVALUATOR_ARGS_ABI_TYPE],
-        deltaArgs,
-      )[0];
-      if (typeof decoded !== 'object' || decoded === null) continue;
-      const secrets = decodeStringArray(Reflect.get(decoded, 'secrets'));
-      if (secrets) collectedSecrets.push(...secrets);
-    } catch {
-      // Optional dispute evidence is adversarial. Solidity treats malformed
-      // arguments as empty, so the observer must reach the same result.
-    }
-  }
-  return collectedSecrets.length > 0 ? { secrets: collectedSecrets } : undefined;
-}
-
-export function decodeDisputeStarterInitialSecrets(
-  starterInitialArgumentsRaw: unknown,
-  options?: {
-    transformers?: readonly TransformerSlotRef[];
-    canonicalClauseEvaluatorAddress?: string;
-  },
-): string[] {
-  const secrets = new Set<string>();
-  const decoded = decodeClauseEvaluatorArgs(starterInitialArgumentsRaw, options);
-  for (const secret of decoded?.secrets || []) {
-    if (ethers.isHexString(secret, 32)) {
-      secrets.add(String(secret).toLowerCase());
-    }
-  }
-  return Array.from(secrets);
-}
 
 export const isSourceRevealWindowExpired = (
   runtimeTimestampMs: number,
@@ -535,7 +445,6 @@ export function applyKnownHtlcSecret(
   hashlockRaw: string,
   secretRaw: string,
   blockNumber: number,
-  source: 'SecretRevealed' | 'DisputeStarted' | 'CounterDisputeRegistered' | 'DisputeFinalized',
   bookIntentSlot?: BookIntentSlotWriter,
 ): boolean {
   const hashlock = String(hashlockRaw).toLowerCase();
@@ -550,13 +459,13 @@ export function applyKnownHtlcSecret(
       addMessage(newState, `🔓 HTLC reveal observed: ${hashlock.slice(0, 10)}... | Block ${blockNumber}`);
       return true;
     }
-    jEventHtlcLog.debug('htlc.secret_unknown', { source, hashlock: shortHash(hashlock) });
+    jEventHtlcLog.debug('htlc.secret_unknown', { hashlock: shortHash(hashlock) });
     return false;
   }
 
   const writableRoute = bookIntentSlot.getPaybookEntryForWrite(newState, hashlock);
   if (!writableRoute) throw new Error(`PAYBOOK_ENTRY_WRITE_MISSING:${hashlock}`);
-  if (source === 'SecretRevealed') writableRoute.revealedOnChain = true;
+  writableRoute.revealedOnChain = true;
   if (writableRoute.secret) {
     addMessage(newState, `🔓 HTLC reveal observed: ${hashlock.slice(0, 10)}... | Block ${blockNumber}`);
     return true;

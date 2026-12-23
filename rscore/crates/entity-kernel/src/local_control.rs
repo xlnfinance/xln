@@ -1755,7 +1755,6 @@ fn broadcast(
     authority: &EntityFrameAuthority,
     events: &mut Vec<EntityFrameEvent>,
     accounts: &recovery::AccountViews,
-    paybook: &crate::paybook::PaybookChanges,
 ) -> Result<LocalEntityControlResult, EntityKernelError> {
     let owner = state.entity_id.clone();
     let timestamp = state.timestamp;
@@ -1804,17 +1803,11 @@ fn broadcast(
             BatchClass::Ordinary,
         )
     } else {
-        let Some(mut next) = next_broadcast(batch_state, state.timestamp / 1000)
+        let Some(next) = next_broadcast(batch_state, state.timestamp / 1000)
             .map_err(|error| invalid("j_broadcast", error.to_string()))?
         else {
             return Ok(result);
         };
-        crate::local_financial::refresh_broadcast_dispute_arguments(
-            &mut next.selected,
-            state,
-            paybook,
-            accounts,
-        )?;
         (
             next.selected,
             Some((next.draft, next.recovery_batches)),
@@ -2385,26 +2378,6 @@ pub fn apply_local_entity_control_tx(
     board_epoch: u64,
     accounts: &recovery::AccountViews,
 ) -> Result<LocalEntityControlResult, EntityKernelError> {
-    apply_control_with_paybook(
-        state,
-        tx,
-        events,
-        authority,
-        board_epoch,
-        accounts,
-        &crate::paybook::PaybookChanges::default(),
-    )
-}
-
-pub(crate) fn apply_control_with_paybook(
-    state: &mut EntityStateSlice,
-    tx: LocalEntityControlTx,
-    events: &mut Vec<EntityFrameEvent>,
-    authority: &EntityFrameAuthority,
-    board_epoch: u64,
-    accounts: &recovery::AccountViews,
-    paybook: &crate::paybook::PaybookChanges,
-) -> Result<LocalEntityControlResult, EntityKernelError> {
     let mut result = LocalEntityControlResult::default();
     match tx {
         LocalEntityControlTx::Chat { from, message } => {
@@ -2542,15 +2515,7 @@ pub(crate) fn apply_control_with_paybook(
             });
         }
         LocalEntityControlTx::JBroadcast { fee_overrides } => {
-            result = broadcast(
-                state,
-                fee_overrides,
-                false,
-                authority,
-                events,
-                accounts,
-                paybook,
-            )?
+            result = broadcast(state, fee_overrides, false, authority, events, accounts)?
         }
         LocalEntityControlTx::JRebroadcast { gas_bump_bps } => {
             if state
@@ -2574,7 +2539,6 @@ pub(crate) fn apply_control_with_paybook(
                 authority,
                 events,
                 accounts,
-                paybook,
             )?
         }
         LocalEntityControlTx::JAbortSentBatch {

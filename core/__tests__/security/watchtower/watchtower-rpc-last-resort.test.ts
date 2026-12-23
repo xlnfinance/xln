@@ -21,7 +21,6 @@ import {
 } from '../../../node/storage/recovery/bundle/crypto';
 import type { TowerLastResortPayloadV1, TowerAppointmentV1, TowerCounterDisputeRemedy } from '../../../node/storage/recovery/bundle/types';
 import { generateLazyEntityId } from '../../../entity/factory';
-import { encodeClauseEvaluatorArgs, wrapTransformerArgs } from '../../../protocol/dispute/arguments';
 import { BATCH_ABI } from '../../../protocol/dispute/proof-body';
 import { hashHtlcSecret } from '../../../protocol/htlc/utils';
 import { encodeTowerCounterDisputeRemedy, runWatchtowerSweep } from '../../../node/watchtower/action';
@@ -427,12 +426,13 @@ describe('watchtower rpc last-resort integration', () => {
       lastResortWindowSeconds,
       appointmentSequence,
       ownerAuthorizationHanko,
+      paymentSecrets: [secret],
       latestProof: {
         counterentity: counterparty.entityId,
         finalNonce: Number(finalNonce),
         proposerIsLeft: false,
         finalProofbody,
-        leftArguments: wrapTransformerArgs([encodeClauseEvaluatorArgs([], [secret])]),
+        leftArguments: '0x',
         rightArguments: '0x',
         sig: finalSig,
       },
@@ -735,6 +735,7 @@ describe('watchtower rpc last-resort integration', () => {
       lastResortWindowSeconds,
       appointmentSequence,
       ownerAuthorizationHanko,
+      paymentSecrets: [],
       latestProof: {
         counterentity: counterparty.entityId,
         finalNonce: Number(towerFinalNonce),

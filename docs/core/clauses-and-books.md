@@ -88,14 +88,14 @@ Symbol legend for on-chain Clause evaluation (`+` increases Left's $\Delta$, i.e
 
 | Symbol | Meaning |
 |---|---|
-| $D, \; t_{\text{reg}}, \; t_{\text{arg}}$ | Unix-second deadline $D$, `Depository.secretReveals[h]` timestamp $t_{\text{reg}}$, and dispute calldata timestamp $t_{\text{arg}}$ |
+| $D, \; t_{\text{reg}}$ | Unix-second deadline $D$ and `Depository.secretReveals[h]` timestamp $t_{\text{reg}}$ of the first reveal |
 | $\rho_{\text{rev}}, \; \rho_{\text{claimed}}$ | Highest `uint16` ratio $\rho_{\text{rev}}$ that `Depository.hashLadderReveals` accepted for this ladder by $D$, and already-folded ratio $\rho_{\text{claimed}}$ |
 | $t_S, \; t_{\text{open}}, \; T_{\text{loan}}, \; T_{\text{late}}, \; t_{\text{acc}}$ | `disputeStartTimestamp` $t_S$ (seconds), and millisecond loan start, term duration, late buffer, and last accrual checkpoint |
 | $A_0, \; R_0, \; \Delta t_{\text{ms}}$ | Checkpointed accrued interest $A_0$, division remainder $R_0 < 10000 T_{\text{loan}}$, and $\Delta t_{\text{ms}} = \max(0, \min(1000 t_S, t_{\text{open}} + T_{\text{loan}} + T_{\text{late}}) - t_{\text{acc}})$ |
 
 | Clause | Token legs | Time domain | On-chain settlement shift $\vec{\delta}_k(t, w)$ | Witness source |
 |---|---|---|---|---|
-| Payment | $\pm V$ on token $i$ | Unix `s` ($D$) | $\pm V$ iff $(t_{\text{reg}} \in (0, D]) \;\lor\; \big(t_{\text{arg}} \le D \land \exists s \in \text{secrets}: H(s) = h\big)$ | `Depository.secretReveals[h]`, else timed `secrets[]` |
+| Payment | $\pm V$ on token $i$ | Unix `s` ($D$) | $\pm V$ iff $t_{\text{reg}} \in (0, D]$ | `Depository.secretReveals[h]` (0 calldata) |
 | Pull | $\pm V$ on token $i$ | Unix `s` ($D$) | $\pm \max\!\big(0, F(V, \rho_{\text{rev}}) - F(V, \rho_{\text{claimed}})\big)$ if $\rho_{\text{rev}} > \rho_{\text{claimed}}$ | `Depository.hashLadderReveals` (0 calldata) |
 | Swap | $\mp G_{\max}$ on $i$, $\pm W_{\max}$ on $j$ | Stateless | $(\mp g, \pm w)$ iff $0 < g \le G_{\max}, \, 0 < w \le W_{\max}, \, w G_{\max} \ge g W_{\max}$ (base leg $= 100\%$ if `FoK`), else $\vec{0}$ | Counterparty `SwapFill(give, want)` (`Uint512` check) |
 | TermLoan | $\pm P$ on token $i$ | `ms` ($1000 t_S$) | $\pm\!\left(P + A_0 + \left\lfloor \frac{P \cdot \text{bps} \cdot \Delta t_{\text{ms}} + R_0}{10000 \cdot T_{\text{loan}}} \right\rfloor\right)$ | Frozen `disputeStartTimestamp` $t_S$ (0 calldata) |
@@ -165,6 +165,7 @@ Unit harnesses may test zero response windows on `Court`; production Runtime enf
 
 - **Epoch-embedded nonces (`ACCOUNT_NONCE_EPOCH_BITS = 40`):** Bits `[52..40]` store a 13-bit dispute epoch (`0..8191`) and bits `[39..0]` store a 40-bit frame counter below `JS_SAFE_NONCE_MAX = 2^53 - 1`. Finalization advances `AccountInfo.nonce` to $\min(2^{53}-1, \, ((\text{settledNonce} \gg 40) + 1) \ll 40)$, invalidating every pre-dispute frame in the settled epoch; while `Depository` supports repeated epoch advances up to `2^53 - 1`, TypeScript Runtime (`core/account/consensus/dispute/policy.ts`) marks the `AccountReplica` terminal (`disputed`) on first finalization.
 - **Counter-proof precedence (`Court._registerCounterDispute`):** A `CounterDisputeProof` (`nonce >= AccountInfo.nonce`) replaces the stored proof iff `newNonce > prevNonce`, or `newNonce == prevNonce` with `proposerIsLeft && !prevProposerIsLeft`.
+- **Payment secrets:** Whoever knows a secret that pays it publishes the secret itself, by $D$, and never depends on the peer. An Account that prepares or runs a dispute reveals at once (`core/entity/scheduler/derived-deadlines.ts`), and the reveals of the disputed body leave in the batch ahead of the start (`core/entity/dispute-payment-reveals.ts`). `SecretRevealed` reaches every Runtime, so a forwarder learns the secret from any revealer and claims from its own payer.
 - **Dual argument commitments and gas reserve:** Starter calldata ($\le 64\text{ KiB}$) freezes at $S$ for the initial proof and at most one newer counter-proof identity $H(N_{\text{counter}}, \text{proposerIsLeft}, \text{bodyHash})$; `otherArguments` belong to the non-starter at finalization. `Court._applyTransformer` reserves $\min(100{,}000 + 200{,}000\,n, \, 2{,}000{,}000)$ gas for post-evaluator settlement writes ([dispute-two-arguments-spec.md](../security/dispute-two-arguments-spec.md)).
 
 ### 4.2 Open issues

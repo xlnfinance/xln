@@ -16,10 +16,8 @@ import {
 } from '../../../../protocol/dispute/proof-builder';
 import { counterProofCommitment } from '../../../../protocol/dispute/dispute-hash';
 import { buildAccountProofBodyFromJurisdictions } from '../../../../account/consensus/helpers';
-import {
-  buildDisputeArgumentsForCurrentState,
-  type DisputeArgumentSide,
-} from '../../../dispute-arguments';
+import type { DisputeArgumentSide } from '../../../../protocol/dispute/arguments';
+import { buildDisputeArgumentsForCurrentState } from '../../../dispute-arguments';
 import { shortId } from '../../../../support/logger';
 import {
   canonicalizeProofBodyStruct,
@@ -225,14 +223,7 @@ export const buildFinalProofPayload = (
     (activeDispute.startedByLeft ? 'left' : 'right');
   const builtArguments = callerIsStarter
     ? { leftArguments: '0x', rightArguments: '0x', warnings: [] }
-    : buildDisputeArgumentsForCurrentState(
-        account,
-        state,
-        env.state,
-        counterpartyId,
-        selection.finalProofbodyHash,
-        { secretsSide: selection.callerSide },
-      );
+    : buildDisputeArgumentsForCurrentState(account, env.state, selection.finalProofbodyHash);
   reportOptionalArgumentWarnings(env, counterpartyId, builtArguments.warnings);
   const selectedCounterCommitment = selection.shouldUseCounterProof
     ? counterProofCommitment(selection.finalNonce, selection.proposerIsLeft, selection.finalProofbodyHash)

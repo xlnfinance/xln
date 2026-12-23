@@ -136,7 +136,6 @@ test('J-event reveal observes an earlier Book slot and records secret plus fee p
     hashlock,
     secret,
     12,
-    'SecretRevealed',
     program.openSlot(),
   )).toBe(true);
   expect(state.paybook).toEqual({ entries: new Map(), feesEarned: 0n });

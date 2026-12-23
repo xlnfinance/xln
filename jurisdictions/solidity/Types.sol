@@ -233,8 +233,8 @@ struct InitialDisputeProof {
   //   without the starter's cooperation. A hash-only commitment would let the
   //   starter grief by never revealing and lock the Account forever.
   // - Starter args cannot be supplied at finalize because the starter would then
-  //   choose evidence with hindsight of the counter-proof (withhold a secret,
-  //   pick a lower fill) after the bilateral clocks were already set.
+  //   choose fills with hindsight of the counter-proof after the bilateral clocks
+  //   were already set.
   // - Starter args are positional per transformer clause, so any clause change
   //   at or before a position (add, remove, reorder, requantize) invalidates
   //   the blob for the newer body. That is one reason a second blob exists.

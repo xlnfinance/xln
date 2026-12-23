@@ -57,7 +57,7 @@ Opcode scan (`build-tron` and `artifacts` identical today):
 - **Mechanism:** Currently `CLZ` count is `0`, so bytecodes match today. Future `solc` emitting `CLZ` (`0x1e`) would silently diverge EVM vs TVM. Downgrading `Court` to `shanghai` would expand 571 `PUSH0`s (+571 B) past the `24,076 B` soft gate.
 - **Canonical Fix:** Pin all 3 compilers to the same `evmVersion` and add a post-compile opcode allowlist + EIP-3860 initcode check (`EntityRegistry` is 28,727 B).
 
-### MEDIUM — NEW-2: Gas-Capped `try/catch` Argument Decoding Silently Drops Valid Fills/Secrets
+### MEDIUM — NEW-2: Gas-Capped `try/catch` Argument Decoding Silently Drops Valid Fills
 - **Locations:** `ClauseEvaluator.sol:322-328` (`25_000 + encoded.length * 10`), `Court.sol:1074-1078` (`500_000` fixed).
 - **Mechanism:** On genuinely valid 64 KiB payloads (especially TVM with dynamic energy multipliers), hitting the fixed subcall gas cap converts OOG into `_emptyArguments()` / `new bytes[](0)` instead of reverting budget failure.
 - **Canonical Fix:** Distinguish OOG from ABI decode revert and revert explicitly on decode-budget exhaustion (or remove fixed subcall cap in favor of outer `gasleft()` check).

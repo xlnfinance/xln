@@ -105,16 +105,12 @@ function encodeWrappedDisputeArguments(swapFills: readonly SwapFillInput[]): str
   return ethers.AbiCoder.defaultAbiCoder().encode(["bytes[]"], [[inner]]);
 }
 
-// Cross-j pulls take no dispute arguments: their ratio comes from the
-// Depository reveal registry, so the transformer argument tuple carries only
-// same-jurisdiction swap fills and payment secrets.
-function encodeTransformerArguments(swapFills: readonly SwapFillInput[], secrets: string[] = []): string {
+// Payments and cross-j pulls settle from the Depository reveal registries, so
+// the transformer argument tuple carries only same-jurisdiction swap fills.
+function encodeTransformerArguments(swapFills: readonly SwapFillInput[]): string {
   return ethers.AbiCoder.defaultAbiCoder().encode(
-    ["tuple(tuple(uint256 give, uint256 want)[] swapFills, bytes32[] secrets)"],
-    [{
-      swapFills: swapFills.map((fill) => ({ give: fill.give, want: fill.want })),
-      secrets,
-    }],
+    ["tuple(tuple(uint256 give, uint256 want)[] swapFills)"],
+    [{ swapFills: swapFills.map((fill) => ({ give: fill.give, want: fill.want })) }],
   );
 }
 
@@ -183,14 +179,17 @@ function applyExpectedSwapBatch(
 }
 
 describe("ClauseEvaluator", function () {
+  async function deployRevealRegistry() {
+    const registry = await (await ethers.getContractFactory("MockRevealRegistry")).deploy();
+    await registry.waitForDeployment();
+    return registry;
+  }
+
   async function deployFixture() {
     const factory = await ethers.getContractFactory("ClauseEvaluator");
     const transformer = await factory.deploy();
     await transformer.waitForDeployment();
-    const registryFactory = await ethers.getContractFactory("MockRevealRegistry");
-    const registry = await registryFactory.deploy();
-    await registry.waitForDeployment();
-    return { transformer: transformer as ClauseEvaluator, registry };
+    return { transformer: transformer as ClauseEvaluator, registry: await deployRevealRegistry() };
   }
 
   // Payments and pulls read the reveal registry at msg.sender. A direct call
@@ -201,8 +200,6 @@ describe("ClauseEvaluator", function () {
     encodedBatch: string,
     leftArguments: string,
     rightArguments: string,
-    leftArgumentsTimestamp?: number,
-    rightArgumentsTimestamp?: number,
     tokenIds: Array<bigint | number> = deltas.map((_, index) => index + 1),
   ) {
     const currentTimestamp = await time.latest();
@@ -214,8 +211,6 @@ describe("ClauseEvaluator", function () {
       encodedBatch,
       leftArguments,
       rightArguments,
-      leftArgumentsTimestamp ?? currentTimestamp,
-      rightArgumentsTimestamp ?? currentTimestamp,
       LEFT_ENTITY,
       RIGHT_ENTITY,
       disputeStartTimestamp,
@@ -232,12 +227,9 @@ describe("ClauseEvaluator", function () {
     encodedBatch: string,
     leftArguments: string,
     rightArguments: string,
-    leftArgumentsTimestamp?: number,
-    rightArgumentsTimestamp?: number,
     tokenIds: Array<bigint | number> = deltas.map((_, index) => index + 1),
   ) {
-    const registry = await (await ethers.getContractFactory("MockRevealRegistry")).deploy();
-    await registry.waitForDeployment();
+    const registry = await deployRevealRegistry();
     const currentTimestamp = await time.latest();
     const disputeStartTimestamp = Math.max(1, currentTimestamp - 3);
     return (await registry.applyBatchViaRegistry.staticCall(
@@ -247,8 +239,6 @@ describe("ClauseEvaluator", function () {
       encodedBatch,
       leftArguments,
       rightArguments,
-      leftArgumentsTimestamp ?? currentTimestamp,
-      rightArgumentsTimestamp ?? currentTimestamp,
       LEFT_ENTITY,
       RIGHT_ENTITY,
       disputeStartTimestamp,
@@ -287,8 +277,6 @@ describe("ClauseEvaluator", function () {
       encodedBatch,
       leftArguments,
       rightArguments,
-      currentTimestamp,
-      currentTimestamp,
       LEFT_ENTITY,
       RIGHT_ENTITY,
       startTs,
@@ -411,8 +399,6 @@ describe("ClauseEvaluator", function () {
         encodedBatch,
         "0x",
         "0x",
-        timestamp,
-        timestamp,
         LEFT_ENTITY,
         RIGHT_ENTITY,
         disputeStartTimestamp,
@@ -577,7 +563,7 @@ describe("ClauseEvaluator", function () {
     ).to.be.revertedWithCustomError(transformer, "PullRevealRegistryUnavailable");
   });
 
-  it("uses timestamp deadlines for payment secrets from arguments and on-chain reveals", async function () {
+  it("pays a payment only from a registry reveal recorded by its deadline", async function () {
     const { transformer, registry } = await loadFixture(deployFixture);
 
     const secretValue = ethers.encodeBytes32String("payment-secret");
@@ -594,61 +580,29 @@ describe("ClauseEvaluator", function () {
       loans: [], pull: [],
     };
     const encodedBatch = await transformer.encodeBatch(batch);
-    const leftArguments = encodeTransformerArguments([], [secretValue]);
 
-    const beforeDeadline = await applyCanonical(
-      transformer,
-      [0],
-      encodedBatch,
-      leftArguments,
-      "0x",
-      deadline,
-      deadline + 1,
-    );
-    expect(beforeDeadline[0]).to.equal(7n);
     // A registry that cannot answer is no evidence that the secret is unrevealed.
     await expect(
-      applyWithoutRegistry(transformer, [0], encodedBatch, "0x", "0x", deadline + 1, deadline + 1),
+      applyWithoutRegistry(transformer, [0], encodedBatch, "0x", "0x"),
     ).to.be.revertedWithCustomError(transformer, "PullRevealRegistryUnavailable");
     // Unrevealed, the payment holds the dispute open until its deadline has passed.
     await expect(
-      applyCanonical(transformer, [0], encodedBatch, "0x", "0x"),
+      applyViaRegistry(registry, transformer, [0], encodedBatch, "0x", "0x"),
     ).to.be.revertedWithCustomError(transformer, "RevealWindowActive");
 
     await registry.revealSecret(secretValue);
     const revealedAt = await registry.secretReveals(hash);
     expect(revealedAt > 0n).to.equal(true);
     expect(revealedAt <= BigInt(deadline)).to.equal(true);
+    expect((await applyViaRegistry(registry, transformer, [0], encodedBatch, "0x", "0x"))[0]).to.equal(7n);
 
     await time.increaseTo(deadline + 1);
-    const afterDeadline = await applyCanonical(
-      transformer,
-      [0],
-      encodedBatch,
-      leftArguments,
-      "0x",
-      deadline + 1,
-      deadline + 1,
-    );
-    expect(afterDeadline[0]).to.equal(0n);
+    expect((await applyViaRegistry(registry, transformer, [0], encodedBatch, "0x", "0x"))[0]).to.equal(7n);
 
-    const onChainReveal = (await registry.applyBatchViaRegistry.staticCall(
-      await transformer.getAddress(),
-      [encodeInt768(0n)],
-      [1],
-      encodedBatch,
-      "0x",
-      "0x",
-      deadline + 1,
-      deadline + 1,
-      LEFT_ENTITY,
-      RIGHT_ENTITY,
-      Math.max(1, deadline - 3),
-      Math.max(1, deadline - 3) + 2,
-      1,
-      1,
-    )).map(decodeInt768);
-    expect(onChainReveal[0]).to.equal(7n);
+    const lateRegistry = await deployRevealRegistry();
+    expect((await applyViaRegistry(lateRegistry, transformer, [0], encodedBatch, "0x", "0x"))[0]).to.equal(0n);
+    await lateRegistry.revealSecret(secretValue);
+    expect((await applyViaRegistry(lateRegistry, transformer, [0], encodedBatch, "0x", "0x"))[0]).to.equal(0n);
   });
 
   it("stores the first secret reveal timestamp in the reveal registry and treats exact retries as no-ops", async function () {
@@ -785,8 +739,6 @@ describe("ClauseEvaluator", function () {
       proofTransformer.encodedBatch,
       leftArguments,
       rightArguments,
-      undefined,
-      undefined,
       [...proofBody.runtimeProofBody.tokenIds],
     );
 
@@ -794,7 +746,7 @@ describe("ClauseEvaluator", function () {
   });
 
   it("matches TS timestamp-only HTLC expiry even when fast-chain jHeight exceeds revealBeforeHeight", async function () {
-    const { transformer } = await loadFixture(deployFixture);
+    const { transformer, registry } = await loadFixture(deployFixture);
     const nowSec = await time.latest();
     const deadlineSec = nowSec + 120;
     const deadlineMs = BigInt(deadlineSec) * 1000n;
@@ -870,16 +822,8 @@ describe("ClauseEvaluator", function () {
       pull: [],
       loans: [],
     });
-    const solBefore = await applyCanonical(
-      transformer,
-      [0n],
-      batch,
-      "0x",
-      encodeTransformerArguments([], [paymentSecret]),
-      deadlineSec - 60,
-      deadlineSec - 60,
-      [1],
-    );
+    await registry.revealSecret(paymentSecret);
+    const solBefore = await applyViaRegistry(registry, transformer, [0n], batch, "0x", "0x");
     expect(solBefore[0]).to.equal(tsOffdelta);
     expect(solBefore[0]).to.equal(-amount);
 
@@ -894,16 +838,9 @@ describe("ClauseEvaluator", function () {
     );
     expect(lateTs.ok).to.equal(false);
     await time.increaseTo(deadlineSec + 1);
-    const solAfter = await applyCanonical(
-      transformer,
-      [0n],
-      batch,
-      "0x",
-      encodeTransformerArguments([], [paymentSecret]),
-      deadlineSec + 1,
-      deadlineSec + 1,
-      [1],
-    );
+    const lateRegistry = await deployRevealRegistry();
+    await lateRegistry.revealSecret(paymentSecret);
+    const solAfter = await applyViaRegistry(lateRegistry, transformer, [0n], batch, "0x", "0x");
     expect(solAfter[0]).to.equal(0n);
   });
 
@@ -963,8 +900,6 @@ describe("ClauseEvaluator", function () {
       batch,
       "0x",
       encodeTransformerArguments([{ give: giveAmount, want: wantAmount }]),
-      undefined,
-      undefined,
       [1, 2],
     );
     expect([...postDispute]).to.deep.equal([0n, wantAmount]);
@@ -1081,6 +1016,7 @@ describe("ClauseEvaluator", function () {
       ethers.solidityPacked(["bytes32", "bytes32"], [pullProof.fullHash, pullProof.partialRoot]),
     );
     await registry.setReveal(ladderHash, nowSec - 1, pullRatio);
+    await registry.revealSecret(paySecret);
     const expectedPullDelta = (pullAmount * BigInt(pullRatio)) / MAX_FILL_RATIO;
     // 4) TermLoan on token 3 (right is creditor)
     const loanClock = {
@@ -1137,7 +1073,7 @@ describe("ClauseEvaluator", function () {
       [1_500n, 0n, 10_000n],
       encodedBatch,
       "0x",
-      encodeTransformerArguments([swapFill], [paySecret]),
+      encodeTransformerArguments([swapFill]),
       [1, 2, 3],
       { startTs: startSec, timeoutTs: timeoutSec },
     );
@@ -1308,8 +1244,6 @@ describe("ClauseEvaluator", function () {
         proof.proofBodyStruct.transformers[0]!.encodedBatch,
         c.makerIsLeft ? "0x" : counterpartyArg,
         c.makerIsLeft ? counterpartyArg : "0x",
-        undefined,
-        undefined,
         proof.runtimeProofBody.tokenIds,
       );
       const expectedTs1 = draftReplica.state.deltas.get(1)!.offdelta;

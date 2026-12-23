@@ -1,76 +1,42 @@
 import { ethers } from 'ethers';
-
-import type { AccountReplica } from '../types/account';
+import { BATCH_ABI, type ProofBodyStruct } from '../protocol/dispute/proof-body';
 import {
-  buildCurrentDisputeArgumentPlan,
   buildDisputeArgumentsFromState,
-  type DisputeArgumentSide,
+  encodeClauseEvaluatorArgs,
+  swapFillClaim,
+  wrapTransformerArgs,
+  type SwapFillArg,
 } from '../protocol/dispute/arguments';
+import { sanitizeOptionalDisputeArgument } from '../jurisdiction/machine/batch';
+import { haltRuntimeFailure } from '../protocol/errors/failure-taxonomy';
+import { forkAccountReplicaShell } from '../account/state/account-replica-shell';
+import { applyAccountTxToMutableReplica } from '../account/tx/apply';
+import type { AccountConsensusContext } from '../account/consensus/context';
+import { rewindOwnProposalProofCursors } from '../account/consensus/frame/commit-transition';
 import {
   buildAccountProofBodyFromJurisdictions,
   type AccountJurisdictionView,
 } from '../account/consensus/helpers';
-import type { EntityState, PaybookEntry } from './types';
+import type { AccountReplica, SwapOffer } from '../types/account';
 
-export type { DisputeArgumentSide } from '../protocol/dispute/arguments';
+const coder = ethers.AbiCoder.defaultAbiCoder();
+const batchType = ethers.ParamType.from(BATCH_ABI);
 
-const hashHtlcSecret = (secret: string): string =>
-  ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(['bytes32'], [secret])).toLowerCase();
-
-/**
- * Return only preimages committed by the exact frozen AccountState.
- *
- * Counterexample: publishing every secret ever learned from one counterparty
- * lets unrelated completed routes exhaust the jurisdiction batch cap and
- * prevent an otherwise valid dispute from closing. Frozen AccountState is the
- * authority; live Entity routes are only optional evidence for its hashlocks.
- */
-const collectKnownDisputeSecretsForState = (
-  account: AccountReplica,
-  entityState: EntityState,
-  counterpartyEntityId: string,
-): string[] => {
-  return collectKnownDisputeSecretsForHashlocks(
-    buildCurrentDisputeArgumentPlan(account).paymentHashlocks,
-    hashlock => entityState.paybook.entries.get(hashlock),
-    counterpartyEntityId,
-  );
-};
-
-export const collectKnownDisputeSecretsForHashlocks = (
-  paymentHashlocks: readonly string[],
-  readEntry: (hashlock: string) => PaybookEntry | undefined,
-  counterpartyEntityId: string,
-): string[] => {
-  const seen = new Set<string>();
-  const secrets: string[] = [];
-  // The caller supplies exact proof hashlocks. Point-read their paybook
-  // entries in transformer order; scanning the whole Entity paybook made
-  // one disputed Account O(all active payments) and
-  // could also return secrets in unrelated insertion order.
-  for (const rawHashlock of paymentHashlocks) {
-    const hashlock = rawHashlock.toLowerCase();
-    const route = readEntry(hashlock);
-    if (!route || route.hashlock.toLowerCase() !== hashlock) continue;
-    if (!route.secret || !/^0x[0-9a-fA-F]{64}$/.test(route.secret)) continue;
-    const counterparty = counterpartyEntityId.toLowerCase();
-    if (route.inboundEntity?.toLowerCase() !== counterparty && route.outboundEntity?.toLowerCase() !== counterparty) {
-      continue;
-    }
-    if (hashHtlcSecret(route.secret) !== hashlock || seen.has(route.secret)) continue;
-    seen.add(route.secret);
-    secrets.push(route.secret);
+export const decodeCanonicalDeltaBatch = (encodedBatch: ethers.BytesLike, context: string) => {
+  try {
+    return coder.decode([batchType], encodedBatch)[0];
+  } catch (error) {
+    throw haltRuntimeFailure(
+      'DISPUTE_CANONICAL_DELTA_BATCH_INVALID',
+      `${context}:${error instanceof Error ? error.message : String(error)}`,
+    );
   }
-  return secrets;
 };
 
 export const buildDisputeArgumentsForCurrentState = (
   account: AccountReplica,
-  entityState: EntityState,
   jurisdictions: AccountJurisdictionView,
-  counterpartyEntityId: string,
   proofbodyHash: string,
-  options: { secretsSide: DisputeArgumentSide | 'none' },
 ): ReturnType<typeof buildDisputeArgumentsFromState> => {
   const currentProof = buildAccountProofBodyFromJurisdictions(jurisdictions, account);
   if (currentProof.proofBodyHash.toLowerCase() !== proofbodyHash.toLowerCase()) {
@@ -78,13 +44,130 @@ export const buildDisputeArgumentsForCurrentState = (
       `DISPUTE_FROZEN_STATE_PROOF_MISMATCH:${proofbodyHash}:${currentProof.proofBodyHash}`,
     );
   }
-  return buildDisputeArgumentsFromState(
-    account,
-    options,
-    collectKnownDisputeSecretsForState(
-      account,
-      entityState,
-      counterpartyEntityId,
-    ),
-  );
+  return buildDisputeArgumentsFromState(account);
+};
+
+export type PreFreezeSwapCandidate = Readonly<{
+  offer: SwapOffer;
+  fill: SwapFillArg;
+}>;
+
+const ZERO_FILL: SwapFillArg = { give: 0n, want: 0n };
+
+/** Capture `swap_resolve` fills of uncommitted txs before the dispute freeze deletes them. */
+export const capturePreFreezeSwapFills = (
+  account: AccountReplica,
+  callerIsLeft: boolean,
+): PreFreezeSwapCandidate[] => {
+  const fills = new Map<string, SwapFillArg>();
+  const offers = account.state.swapOffers;
+  for (const tx of [...(account.pendingFrame?.accountTxs ?? []), ...(account.mempool ?? [])]) {
+    if (tx.type !== 'swap_resolve') continue;
+    const offerId = tx.data.offerId;
+    const offer = offers.get(offerId);
+    if (fills.has(offerId) || !offer || offer.makerIsLeft === callerIsLeft) continue;
+    const claim = swapFillClaim(offer, tx.data);
+    if (claim) fills.set(offerId, claim);
+  }
+  return Array.from(offers.values())
+    .filter(offer => offer.makerIsLeft !== callerIsLeft)
+    .sort((left, right) => (left.offerId < right.offerId ? -1 : left.offerId > right.offerId ? 1 : 0))
+    .map(offer => ({ offer, fill: fills.get(offer.offerId) ?? ZERO_FILL }));
+};
+
+/** The Account as our unanswered proposal leaves it: the state of the proof that proposal carries. */
+export const accountAfterOwnProposal = async (
+  account: AccountReplica,
+  context: AccountConsensusContext,
+): Promise<AccountReplica | undefined> => {
+  const pendingFrame = account.pendingFrame;
+  const pendingDispute = account.pendingAccountInput?.proposal.disputeHanko;
+  if (!pendingFrame || !pendingDispute || pendingFrame.jHeight === undefined) return undefined;
+  const candidate = forkAccountReplicaShell(account);
+  delete candidate.pendingFrame;
+  delete candidate.pendingAccountInput;
+  // We signed the proposal while the Account was active. The freeze came later and closes only new work.
+  candidate.status = 'active';
+  candidate.mempool = [...account.mempool];
+  for (const tx of pendingFrame.accountTxs) {
+    rewindOwnProposalProofCursors(candidate, tx);
+    const applied = await applyAccountTxToMutableReplica(
+      candidate, tx, pendingDispute.proposerIsLeft, pendingFrame.timestamp, pendingFrame.jHeight, false, context,
+    );
+    if (!applied.ok) return undefined;
+  }
+  return candidate;
+};
+
+/**
+ * When the counterparty started a dispute with our own unACKed `pendingFrame`,
+ * evaluate queued `account.mempool` `swap_resolve` fills against the post-pending
+ * candidate `swapOffers` (mirroring Rust `PostPendingDisputeView::mempool_swap_fills`).
+ */
+export const captureDisputeStartedPreFreezeSwapFills = async (
+  account: AccountReplica,
+  callerIsLeft: boolean,
+  ownPendingSelected: boolean,
+  context: AccountConsensusContext,
+): Promise<PreFreezeSwapCandidate[]> => {
+  if (!ownPendingSelected) {
+    return capturePreFreezeSwapFills(account, callerIsLeft);
+  }
+  const candidate = await accountAfterOwnProposal(account, context);
+  if (!candidate) return [];
+  return capturePreFreezeSwapFills(candidate, callerIsLeft);
+};
+
+/** Match pre-freeze `swap_resolve` fills against `body`'s open counterparty-owned `Swap` clauses. */
+export const buildStartedExitSwapArguments = (
+  body: ProofBodyStruct,
+  clauseEvaluator: string,
+  callerIsLeft: boolean,
+  candidates: readonly PreFreezeSwapCandidate[],
+): string => {
+  if (!candidates.some(item => item.fill.give > 0n && item.fill.want > 0n)) return '0x';
+  const used = candidates.map(() => false);
+  const evaluator = clauseEvaluator.toLowerCase();
+  let hasNonZero = false;
+  const clauses = body.transformers.map(clause => {
+    if (String(clause.transformerAddress).toLowerCase() !== evaluator) return '0x';
+    const batch = decodeCanonicalDeltaBatch(clause.encodedBatch, 'dispute.started_exit.swaps');
+    const swaps = Array.from(batch.swap as readonly {
+      flags: bigint | number;
+      addDeltaIndex: bigint;
+      addAmount: bigint;
+      subDeltaIndex: bigint;
+      subAmount: bigint;
+    }[]);
+    const ownFills: SwapFillArg[] = [];
+    for (const swap of swaps) {
+      const ownerIsLeft = (Number(swap.flags) & 1) !== 0;
+      if (ownerIsLeft === callerIsLeft) continue;
+      const giveToken = body.tokenIds[Number(swap.addDeltaIndex)];
+      const wantToken = body.tokenIds[Number(swap.subDeltaIndex)];
+      const giveAmount = BigInt(swap.addAmount);
+      const wantAmount = BigInt(swap.subAmount);
+      const matchIndex = candidates.findIndex((item, index) => (
+        !used[index]
+        && giveToken !== undefined && wantToken !== undefined
+        && item.offer.giveTokenId === Number(giveToken)
+        && item.offer.wantTokenId === Number(wantToken)
+        && item.offer.giveAmount === giveAmount
+        && item.offer.wantAmount === wantAmount
+      ));
+      if (matchIndex >= 0) {
+        used[matchIndex] = true;
+        const matched = candidates[matchIndex];
+        const fill = matched ? matched.fill : ZERO_FILL;
+        if (fill.give > 0n && fill.want > 0n) hasNonZero = true;
+        ownFills.push(fill);
+      } else {
+        ownFills.push(ZERO_FILL);
+      }
+    }
+    return encodeClauseEvaluatorArgs(ownFills);
+  });
+  return hasNonZero
+    ? sanitizeOptionalDisputeArgument(wrapTransformerArgs(clauses), 'dispute.started_exit.swaps').value
+    : '0x';
 };

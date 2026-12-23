@@ -9,7 +9,7 @@ use super::super::dispute_fixtures::{
 use super::super::test_fixtures::{account_view, dispute_view};
 use super::super::types::DisputeFinalizeEntityTx;
 use super::*;
-use crate::j_batch::{HashLadderRegistration, HashLadderWitness, SentJBatch};
+use crate::j_batch::{HashLadderRegistration, HashLadderWitness, SecretReveal, SentJBatch};
 use crate::{CanonicalEntityTx, EntityTxKind};
 
 const OWNER: &str = "0x0101010101010101010101010101010101010101010101010101010101010101";
@@ -120,7 +120,6 @@ impl Case {
         self.state.paybook =
             crate::PaybookState::from_entries([known_payment(PEER.into(), SECRET)], 0.into())
                 .expect("paybook");
-        self.view.payment_hashlocks = vec![hex(&hashlock)];
         self.with_clause(
             vec![Token::Tuple(vec![
                 Token::Uint(0.into()),
@@ -130,6 +129,43 @@ impl Case {
             ])],
             Vec::new(),
         )
+    }
+
+    /// The peer owns one resting order, and our fill of it is queued.
+    fn with_queued_fill(mut self) -> Self {
+        let mut filled = clause(Vec::new(), Vec::new());
+        filled.encoded_batch = ethabi::encode(&[Token::Tuple(vec![
+            Token::Array(Vec::new()),
+            Token::Array(vec![Token::Tuple(vec![
+                Token::Uint(0.into()),
+                Token::Uint(0.into()),
+                Token::Uint(100.into()),
+                Token::Uint(0.into()),
+                Token::Uint(200.into()),
+            ])]),
+            Token::Array(Vec::new()),
+            Token::Array(Vec::new()),
+        ])]);
+        self.view.proof_body.as_mut().unwrap().transformers = vec![filled];
+        self.view.swap_offers = vec![xln_rscore_engine::SwapOfferSnapshot {
+            offer_id: "offer".into(),
+            left_entity: OWNER.into(),
+            right_entity: PEER.into(),
+            give_token_id: 1,
+            give_token_decimals: 6,
+            give_amount: 100.into(),
+            want_token_id: 2,
+            want_token_decimals: 6,
+            want_amount: 200.into(),
+            max_fee: 0.into(),
+            min_net_receive: 0.into(),
+            price_ticks: 0.into(),
+            time_in_force: None,
+            maker_is_left: false,
+            created_height: 1,
+        }];
+        self.view.pending_swap_fills = BTreeMap::from([("offer".into(), (50.into(), 100.into()))]);
+        self
     }
 
     /// The chain shows a dispute that started with this nonce and body.
@@ -634,23 +670,34 @@ fn start_is_queued_once_across_every_batch() {
     assert!(case.mutations.is_empty() && case.batch().dispute_starts.is_empty());
 }
 
+/// TS "the secret of a payment that pays us leaves in the batch before the start".
 #[test]
-fn start_carries_the_secrets_we_know() {
+fn start_publishes_the_secrets_we_know_ahead_of_itself() {
     let mut case = Case::new(1_000)
         .with_known_payment()
         .peer_signed(1, false)
         .preparing(ready());
     case.start().expect("start");
-    let expected = ethabi::encode(&[Token::Array(vec![Token::Bytes(ethabi::encode(&[
-        Token::Tuple(vec![
-            Token::Array(Vec::new()),
-            Token::Array(vec![Token::FixedBytes(SECRET.to_vec())]),
-        ]),
-    ]))])]);
+    let batch = case.batch();
+    let reveal = SecretReveal {
+        transformer: TRANSFORMER,
+        secret: SECRET,
+    };
+    assert_eq!(batch.reveal_secrets, [reveal]);
+    assert!(batch.dispute_starts[0].starter_initial_arguments.is_empty());
+    assert_eq!(case.outputs.len(), 1, "one broadcast request");
     assert_eq!(
-        case.batch().dispute_starts[0].starter_initial_arguments,
-        expected
+        case.messages()[0],
+        "🔓 Queued 1 immediate payment reveal(s) for disputed 0202"
     );
+    let j_state = case.state.j_batch_state.as_ref().unwrap();
+    assert!(j_state.auto_broadcast_draft);
+    let next = crate::local_control::next_broadcast(j_state, 1)
+        .unwrap()
+        .expect("deadline batch");
+    assert_eq!(next.selected.reveal_secrets, batch.reveal_secrets);
+    assert!(next.selected.dispute_starts.is_empty());
+    assert_eq!(next.draft.dispute_starts, batch.dispute_starts);
 }
 
 #[test]
@@ -1069,7 +1116,7 @@ fn the_commitment_names_the_newer_proof_with_the_bytes_that_typescript_uses() {
 fn start_binds_our_arguments_to_our_strongest_newer_proof() {
     let start = |proposal: Option<(u64, bool)>, refusal: Option<(u64, bool)>, rebuilt: bool| {
         let mut case = Case::new(1_000)
-            .with_known_payment()
+            .with_queued_fill()
             .peer_signed(7, false)
             .preparing(ready());
         let signed = |(nonce, proposer_is_left), proof_body_hash| xln_rscore_engine::DisputeDraft {
@@ -1091,9 +1138,8 @@ fn start_binds_our_arguments_to_our_strongest_newer_proof() {
             } else {
                 case.view.proof_body.clone()
             },
-            payment_hashlocks: case.view.payment_hashlocks.clone(),
-            swap_offers: Vec::new(),
-            mempool_swap_fills: BTreeMap::new(),
+            swap_offers: case.view.swap_offers.clone(),
+            mempool_swap_fills: case.view.pending_swap_fills.clone(),
         });
         case.start().expect("start");
         let proof = case.batch().dispute_starts.remove(0);
@@ -1128,7 +1174,7 @@ fn start_binds_our_arguments_to_our_strongest_newer_proof() {
 /// Both argument sets share one contract limit. The initial ones stay.
 #[test]
 fn counter_arguments_that_do_not_fit_are_left_out() {
-    let mut case = Case::new(1_000).with_known_payment().peer_signed(7, false);
+    let mut case = Case::new(1_000).peer_signed(7, false);
     case.view.local_dispute = Some(xln_rscore_engine::DisputeDraft {
         hanko: None,
         hash: [0x88; 32],
@@ -1138,15 +1184,8 @@ fn counter_arguments_that_do_not_fit_are_left_out() {
     });
     let hash = case.body_hash();
     let evidence = |bytes: usize| {
-        counter_evidence(
-            &case.state,
-            &case.view,
-            PEER,
-            (7, false),
-            &hash,
-            &vec![1; bytes],
-        )
-        .expect("counter evidence")
+        counter_evidence(&case.view, (7, false), &hash, &vec![1; bytes])
+            .expect("counter evidence")
     };
     assert_eq!(
         evidence(MAX_ARGUMENT_BYTES / 2).1,

@@ -251,13 +251,6 @@ function buildHashLadderProof(
   };
 }
 
-function encodeClauseEvaluatorArguments(
-  swapFills: readonly { give: bigint; want: bigint }[] = [],
-  secrets: string[] = [],
-): string {
-  return abi.encode(['tuple(tuple(uint256 give, uint256 want)[] swapFills, bytes32[] secrets)'], [{ swapFills, secrets }]);
-}
-
 describe('Depository', () => {
   let user0: HardhatEthersSigner;
 

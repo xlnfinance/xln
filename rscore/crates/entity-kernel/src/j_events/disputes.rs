@@ -4,7 +4,6 @@
 use std::collections::BTreeMap;
 
 use ethabi::ethereum_types::U256;
-use sha3::{Digest, Keccak256};
 use xln_rscore_batch::ResidentAccountDisputeView;
 use xln_rscore_engine::{
     AccountDisputeFinality, AccountDisputeStartedFinality, CanonicalValue,
@@ -25,11 +24,9 @@ use crate::j_batch::{
     scrub_settlement_ops_for_counterparty, scrub_source_registrations, supersede_sent_batch,
 };
 use crate::local_financial::{
-    ActiveDispute, assert_counter_identity, known_payment_reveal_secrets, outranking_counter,
-    proof_digest, refresh_dispute_secret_arguments, revealed_secrets, select_final_proof,
-    started_exit_swap_arguments, submit_at,
+    ActiveDispute, assert_counter_identity, outranking_counter, proof_digest,
+    queue_known_payment_reveals, select_final_proof, started_exit_swap_arguments, submit_at,
 };
-use crate::paybook::PaybookChanges;
 use crate::{
     AccountEnvelopeMutation, EntityFrameEvent, EntityKernelError, EntityStateSlice, ScheduledHook,
     ScheduledHookKind,
@@ -181,26 +178,22 @@ fn sent_batch_owns_finality_ack(
     })
 }
 
-/// HTLC preimages in these arguments are public now: settle what they unlock.
-fn apply_argument_secrets(
+/// Queue the payment secrets that this disputed body still needs in the registry.
+fn queue_payment_reveals(
     state: &mut EntityStateSlice,
     context: &mut JEventContext<'_>,
-    arguments: &[&[u8]],
+    counterparty: &str,
     body: &ProofBody,
     view: &ResidentAccountDisputeView,
-    block_number: u64,
-) -> Result<(), EntityKernelError> {
-    for secret in revealed_secrets(arguments, body, clause_evaluator(view)?) {
-        let hashlock: [u8; 32] = Keccak256::digest(secret).into();
-        context.apply_known_secret(
-            state,
-            &prefixed_hex(&hashlock),
-            &prefixed_hex(&secret),
-            block_number,
-            false,
-        )?;
-    }
-    Ok(())
+) -> Result<usize, EntityKernelError> {
+    queue_known_payment_reveals(
+        state,
+        context.paybook,
+        &mut context.events,
+        counterparty,
+        body,
+        clause_evaluator(view)?,
+    )
 }
 
 /// Register the source reveals that this ProofBody makes claimable.
@@ -420,6 +413,7 @@ fn queue_selected_counter_proof(
             sig: proof.hanko,
         },
     )?;
+    queue_payment_reveals(state, context, counterparty, &proof.body, view)?;
     queue_source_claims(state, context, counterparty, &proof.body, view)?;
     push_status(
         &mut context.events,
@@ -443,7 +437,6 @@ struct StartedProposalExit<'a> {
 /// so accepting the started body before T would give away the difference.
 fn queue_started_proposal_exit(
     state: &mut EntityStateSlice,
-    paybook: &PaybookChanges,
     exit: StartedProposalExit<'_>,
 ) -> Result<(), EntityKernelError> {
     let StartedProposalExit {
@@ -479,9 +472,7 @@ fn queue_started_proposal_exit(
     let other_arguments = if we_are_starter {
         Vec::new()
     } else {
-        let evaluator = clause_evaluator(view)?;
-        let swap_args = started_exit_swap_arguments(body, view, evaluator, selected)?;
-        refresh_dispute_secret_arguments(body, &swap_args, state, paybook, counterparty, evaluator)?
+        started_exit_swap_arguments(body, view, clause_evaluator(view)?, selected)?
     };
     let (nonce, proposer_is_left) = active.initial_rank;
     state
@@ -552,24 +543,8 @@ pub(super) fn apply_dispute_started(
     sync_j_batch_nonce(state, &event.sender, event.batch_nonce, &mut context.events)?;
     let removed = retire_started_ops(state, context, &counterparty, hash, we_are_starter)?;
     let answer = queue_selected_counter_proof(state, context, &counterparty, &view, &active)?;
-    let block_number = event
-        .metadata
-        .block_number
-        .expect("validated event block number");
-    apply_argument_secrets(
-        state,
-        context,
-        &[
-            &event.starter_initial_arguments,
-            &event.starter_counter_arguments,
-        ],
-        &body,
-        &view,
-        block_number,
-    )?;
     queue_started_proposal_exit(
         state,
-        context.paybook,
         StartedProposalExit {
             counterparty: &counterparty,
             view: &view,
@@ -583,13 +558,9 @@ pub(super) fn apply_dispute_started(
     if removed > 0 || answer == CounterAnswer::Queued {
         queue_j_broadcast(state, &mut context.outputs)?;
     }
-    queue_known_payment_reveals(
-        state,
-        context,
-        &counterparty,
-        &body,
-        clause_evaluator(&view)?,
-    )?;
+    if queue_payment_reveals(state, context, &counterparty, &body, &view)? > 0 {
+        queue_j_broadcast(state, &mut context.outputs)?;
+    }
     if !we_are_starter {
         crate::local_financial::remove_resting_orders(
             state,
@@ -623,7 +594,10 @@ pub(super) fn apply_dispute_started(
     let fanout = crate::cross_j::queue_sibling_dispute_fanout(
         state,
         &counterparty,
-        block_number,
+        event
+            .metadata
+            .block_number
+            .expect("validated event block number"),
         &mut context.events,
     )?;
     context.outputs.extend(fanout);
@@ -637,43 +611,6 @@ pub(super) fn apply_dispute_started(
         ),
     );
     arm_dispute_deadline(state, &counterparty, if we_are_starter { 1 } else { 5_000 })
-}
-
-fn queue_known_payment_reveals(
-    state: &mut EntityStateSlice,
-    context: &mut JEventContext<'_>,
-    counterparty: &str,
-    body: &ProofBody,
-    evaluator: [u8; 20],
-) -> Result<(), EntityKernelError> {
-    let secrets = known_payment_reveal_secrets(
-        body,
-        state,
-        context.paybook,
-        counterparty,
-        evaluator,
-        state.timestamp / 1_000,
-    )?;
-    if secrets.is_empty() {
-        return Ok(());
-    }
-    let j_state = state.j_batch_state.get_or_insert_with(Default::default);
-    let before = j_state.batch.reveal_secrets.len();
-    for secret in secrets {
-        j_state.add_secret_reveal(evaluator, secret);
-    }
-    let added = j_state.batch.reveal_secrets.len() - before;
-    if added > 0 {
-        queue_j_broadcast(state, &mut context.outputs)?;
-        push_status(
-            &mut context.events,
-            format!(
-                "🔓 Queued {added} immediate payment reveal(s) for disputed {}",
-                suffix(counterparty, 4)
-            ),
-        );
-    }
-    Ok(())
 }
 
 fn retire_started_ops(
@@ -852,7 +789,6 @@ pub(super) fn apply_counter_dispute_registered(
             }
         }
     }
-    let starter_arguments = ActiveDispute::read(&active)?.starter_counter_arguments;
     context.mutate(
         &counterparty,
         AccountEnvelopeMutation::ReplaceDisputeLifecycle {
@@ -861,25 +797,9 @@ pub(super) fn apply_counter_dispute_registered(
             active_dispute: Some(active),
         },
     );
-    let block_number = event
-        .metadata
-        .block_number
-        .expect("validated event block number");
-    apply_argument_secrets(
-        state,
-        context,
-        &[&starter_arguments],
-        &body,
-        &view,
-        block_number,
-    )?;
-    queue_known_payment_reveals(
-        state,
-        context,
-        &counterparty,
-        &body,
-        clause_evaluator(&view)?,
-    )?;
+    if queue_payment_reveals(state, context, &counterparty, &body, &view)? > 0 {
+        queue_j_broadcast(state, &mut context.outputs)?;
+    }
     queue_source_claims(state, context, &counterparty, &body, &view)?;
     let peer = hex_word(&counterparty, "COUNTER_DISPUTE_COUNTERPARTY")?;
     let retired = retire_ops(state, false, false, |batch, sealed| {
@@ -1036,23 +956,6 @@ pub(super) fn apply_dispute_finalized(
         &counterparty,
         view.owner_is_left,
         &view.lending_claims,
-    )?;
-    let arguments = |value: &str| {
-        xln_rscore_protocol::hex_util::decode_hex_bytes_ascii(value).unwrap_or_default()
-    };
-    apply_argument_secrets(
-        state,
-        context,
-        &[
-            &arguments(&primary.left_arguments),
-            &arguments(&primary.right_arguments),
-        ],
-        &body,
-        &view,
-        event
-            .metadata
-            .block_number
-            .expect("validated event block number"),
     )?;
     context.mutate(
         &counterparty,

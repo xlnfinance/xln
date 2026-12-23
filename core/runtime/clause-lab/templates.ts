@@ -25,7 +25,6 @@ contract ${name} {
   function applyBatch(
     Int768[] calldata deltas, uint256[] calldata tokenIds, bytes calldata encodedBatch,
     bytes calldata leftArguments, bytes calldata rightArguments,
-    uint256 leftArgumentsTimestamp, uint256 rightArgumentsTimestamp,
     bytes32 leftEntity, bytes32 rightEntity, uint256 disputeStartTimestamp,
     uint256 disputeTimeout, uint32 leftResponseSeconds, uint32 rightResponseSeconds
   ) external view returns (Int768[] memory result) {
@@ -55,22 +54,6 @@ export const CUSTOM_CONTRACT_TEMPLATES = [
       if (beneficiaryArgs.length != 32) return result;
       uint256 flag = abi.decode(beneficiaryArgs, (uint256));
       if (flag != 1) return result;
-      move(result, tokenIds, tokenId, amount, payerIsLeft);`),
-  },
-  {
-    id: 'secret-payment', name: 'Secret payment', contractName: 'SecretPayment',
-    description: 'The beneficiary supplies a secret matching the signed hash before expiry.',
-    source: buildTemplate('SecretPayment', [...amountFields,
-      { name: 'hash', type: 'bytes32', label: 'keccak256(abi.encode(secret))' },
-      { name: 'expiry', type: 'uint256', label: 'Expiry in Unix seconds' }],
-      [{ name: 'secret', type: 'bytes32', label: 'Secret' }],
-      [{ name: 'secret', type: 'bytes32', label: 'Secret' }], `
-      (uint256 tokenId, uint256 amount, bool payerIsLeft, bytes32 hash, uint256 expiry) = abi.decode(encodedBatch, (uint256,uint256,bool,bytes32,uint256));
-      bytes calldata beneficiaryArgs = payerIsLeft ? rightArguments : leftArguments;
-      uint256 suppliedAt = payerIsLeft ? rightArgumentsTimestamp : leftArgumentsTimestamp;
-      if (beneficiaryArgs.length != 32 || suppliedAt > expiry) return result;
-      bytes32 secret = abi.decode(beneficiaryArgs, (bytes32));
-      if (keccak256(abi.encode(secret)) != hash) return result;
       move(result, tokenIds, tokenId, amount, payerIsLeft);`),
   },
 ] as const;

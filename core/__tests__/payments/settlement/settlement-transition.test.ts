@@ -27,7 +27,7 @@ import {
 import { buildSignedEntityCommand } from '../../../entity/command';
 import { signedEntityCommandTx } from '../../../entity/command/command-codec';
 import { buildCollectiveEntityProposalTx } from '../../../entity/auth/authorization';
-import { accountAfterOwnProposal } from '../../../entity/dispute-secret-arguments';
+import { accountAfterOwnProposal } from '../../../entity/dispute-arguments';
 import {
   attachHankoWitnessesToState,
   type HankoWitnessEntry,

@@ -300,7 +300,6 @@ impl AccountEnvelopeMutation {
                 view.settlement_workspace = false;
                 view.queued_settlement = false;
                 view.lending_claims.clear();
-                view.payment_hashlocks.clear();
                 view.pull_ids.clear();
                 view.pull_count = 0;
                 view.swap_offers.clear();

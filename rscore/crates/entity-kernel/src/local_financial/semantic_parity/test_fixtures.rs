@@ -49,7 +49,6 @@ pub(crate) fn dispute_view() -> xln_rscore_batch::ResidentAccountDisputeView {
         j_nonce: 0,
         owner_is_left: true,
         clause_evaluator: None,
-        payment_hashlocks: Vec::new(),
         pull_ids: Vec::new(),
         pull_count: 0,
         source_orders: Vec::new(),

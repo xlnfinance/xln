@@ -43,7 +43,7 @@ import { buildHashLadderProof, revealHashLadder } from '../../../protocol/htlc/h
 
 
 
-import { buildAccountProofBodyFromJurisdictions } from '../../../account/consensus/helpers';
+import { buildAccountProofBodyFromJurisdictions, requireAccountClauseEvaluatorAddress } from '../../../account/consensus/helpers';
 
 import { HTLC_ENFORCEMENT_RESERVE_MS } from '../../../config/constants';
 
@@ -148,7 +148,7 @@ import { buildRuntimeRecoveryCheckpointSnapshot } from '../../../node/storage/wa
 import { createDefaultDelta } from '../../../account/state/delta';
 
 
-import { buildDisputeArgumentsForCurrentState } from '../../../entity/dispute-arguments';
+import { collectKnownProofBodyPaymentRevealSecrets } from '../../../entity/dispute-payment-reveals';
 
 
 import { resolveHankoBoardDelays } from '../../../hanko/claims';
@@ -658,21 +658,13 @@ describe('audit fail-fast regressions', () => {
       },
     });
 
-    const proofbodyHash = buildAccountProofBodyFromJurisdictions(env.state, rejectedAccount).proofBodyHash;
-    const { leftArguments } = buildDisputeArgumentsForCurrentState(
-      rejectedAccount,
-      applied.newState,
-      env.state,
+    expect(collectKnownProofBodyPaymentRevealSecrets(
+      buildAccountProofBodyFromJurisdictions(env.state, rejectedAccount).proofBodyStruct,
+      key => applied.newState.paybook.entries.get(key),
       left.entityId,
-      proofbodyHash,
-      { secretsSide: 'left' },
-    );
-    const [wrapped] = ethers.AbiCoder.defaultAbiCoder().decode(['bytes[]'], leftArguments);
-    const [transformerArguments] = ethers.AbiCoder.defaultAbiCoder().decode(
-      ['tuple(tuple(uint256 give, uint256 want)[] swapFills, bytes32[] secrets)'],
-      wrapped[0],
-    );
-    expect(Array.from(transformerArguments.secrets)).toEqual([secret]);
+      requireAccountClauseEvaluatorAddress(env.state, rejectedAccount.state),
+      Math.floor(env.state.timestamp / 1_000),
+    )).toEqual([secret]);
   });
 
   test('bundled financial ACK preserves committed payment effects before disputing its signed successor', async () => {

@@ -25,8 +25,7 @@ interface ISecretRevealRegistry {
 Subcontracts - Stateless Programmable Delta Transformers
   function applyBatch(Int768[] memory deltas, uint[] memory tokenIds,
                       bytes calldata encodedBatch, bytes calldata leftArguments,
-                      bytes calldata rightArguments, uint leftArgumentsTimestamp,
-                      uint rightArgumentsTimestamp)
+                      bytes calldata rightArguments)
     -> Int768[] memory newDeltas
 
   ARCHITECTURAL INVARIANT:
@@ -42,10 +41,6 @@ contract ClauseEvaluator {
   error InvalidPullAmount();
   error InvalidLendingCovenant();
   error ArgumentDecodeGasBudgetUnavailable();
-
-  // An Account holds at most 32 payments (LIMITS.MAX_ACCOUNT_HTLC_LOCKS). Evidence
-  // frozen for one signed body may be extended once for a newer one: 32 + 32.
-  uint256 private constant MAX_CLAUSE_SECRETS = 64;
 
   struct Batch {
     Payment[] payment;
@@ -105,12 +100,10 @@ contract ClauseEvaluator {
     bytes32 partialRoot;
   }
 
-  // Dispute arguments carry only same-jurisdiction evidence. Pulls (cross-j)
-  // are deliberately absent: their settlement reads the Depository reveal
-  // registry, so no calldata can assert a cross-j swap fill.
+  // Dispute arguments carry only same-jurisdiction swap fills. Payments and Pulls
+  // settle from the Depository reveal registries, so no calldata can assert them.
   struct Arguments {
     SwapFill[] swapFills;
-    bytes32[] secrets;
   }
 
   function encodeBatch (Batch memory b) public pure returns (bytes memory) {
@@ -166,8 +159,6 @@ contract ClauseEvaluator {
     bytes calldata encodedBatch,
     bytes calldata leftArguments,
     bytes calldata rightArguments,
-    uint leftArgumentsTimestamp,
-    uint rightArgumentsTimestamp,
     bytes32 /* leftEntity */,
     bytes32 /* rightEntity */,
     uint256 disputeStartTimestamp,
@@ -181,8 +172,6 @@ contract ClauseEvaluator {
       encodedBatch,
       leftArguments,
       rightArguments,
-      leftArgumentsTimestamp,
-      rightArgumentsTimestamp,
       disputeStartTimestamp,
       disputeTimeout,
       leftResponseSeconds,
@@ -195,8 +184,6 @@ contract ClauseEvaluator {
     bytes calldata encodedBatch,
     bytes calldata leftArguments,
     bytes calldata rightArguments,
-    uint leftArgumentsTimestamp,
-    uint rightArgumentsTimestamp,
     uint256 disputeStartTimestamp,
     uint256 disputeTimeout,
     uint32 leftResponseSeconds,
@@ -210,11 +197,9 @@ contract ClauseEvaluator {
 
     Arguments memory left = _decodeArguments(leftArguments);
     Arguments memory right = _decodeArguments(rightArguments);
-    
-    bytes32[] memory leftHashes = _hashSecrets(left.secrets);
-    bytes32[] memory rightHashes = _hashSecrets(right.secrets);
+
     for (uint i = 0; i < decodedBatch.payment.length; i++) {
-      applyPayment(deltas, decodedBatch.payment[i], leftHashes, rightHashes, leftArgumentsTimestamp, rightArgumentsTimestamp);
+      applyPayment(deltas, decodedBatch.payment[i]);
     }
 
     uint leftSwaps = 0;
@@ -297,7 +282,6 @@ contract ClauseEvaluator {
 
   function _emptyArguments() private pure returns (Arguments memory args) {
     args.swapFills = new SwapFill[](0);
-    args.secrets = new bytes32[](0);
     return args;
   }
 
@@ -317,24 +301,14 @@ contract ClauseEvaluator {
     }
   }
 
-  function applyPayment(
-    Int768[] memory deltas,
-    Payment memory payment,
-    bytes32[] memory leftHashes,
-    bytes32[] memory rightHashes,
-    uint leftArgumentsTimestamp,
-    uint rightArgumentsTimestamp
-  ) private view {
+  function applyPayment(Int768[] memory deltas, Payment memory payment) private view {
     // Validate structural clause index unconditionally before evidence-dependent early return.
     if (payment.deltaIndex >= deltas.length) revert InvalidDeltaIndex();
     // Signed clause data has one representation even when its condition is
     // inactive; otherwise (negative, zero) would become evidence-dependent.
     Int768 memory amount = WideMath.expand(payment.amount);
-    // Apply amount when the hash was revealed on chain in the settling
-    // Depository's `secretReveals` registry or supplied in dispute calldata
-    // before the side-specific argument timestamp. Argument timestamps matter
-    // because the starter's evidence is frozen at disputeStart while the
-    // finalizer's evidence is fresh at finalize time.
+    // The settling Depository's `secretReveals` registry alone decides: the amount
+    // moves only if the secret was first published there by the signed deadline.
     // A registry that cannot answer is no evidence that the secret is unrevealed.
     (bool secretOk, uint256 revealedAt) = readUint256(
       msg.sender,
@@ -342,39 +316,12 @@ contract ClauseEvaluator {
       gasleft()
     );
     if (!secretOk) revert PullRevealRegistryUnavailable(msg.sender);
-    bool revealed = false;
-    if (revealedAt != 0 && revealedAt <= payment.revealedUntilTimestamp) {
-      revealed = true;
-    }
-    if (!revealed) {
-      if (leftArgumentsTimestamp <= payment.revealedUntilTimestamp && _contains(leftHashes, payment.hash)) {
-        revealed = true;
-      }
-      if (!revealed && rightArgumentsTimestamp <= payment.revealedUntilTimestamp && _contains(rightHashes, payment.hash)) {
-        revealed = true;
-      }
-    }
-    if (!revealed) {
+    if (revealedAt == 0 || revealedAt > payment.revealedUntilTimestamp) {
       if (block.timestamp <= payment.revealedUntilTimestamp) revert RevealWindowActive(payment.revealedUntilTimestamp);
       return;
     }
 
     deltas[payment.deltaIndex] = WideMath.add(deltas[payment.deltaIndex], amount);
-  }
-
-  /// @dev The adversary chooses its own list, up to 64 KiB. Hash each entry once
-  /// and ignore the excess, or 32 payments scan past the per-transaction gas cap
-  /// and the Account can never be finalized.
-  function _hashSecrets(bytes32[] memory secrets) private pure returns (bytes32[] memory hashes) {
-    hashes = new bytes32[](Math.min(secrets.length, MAX_CLAUSE_SECRETS));
-    for (uint i = 0; i < hashes.length; i++) hashes[i] = keccak256(abi.encode(secrets[i]));
-  }
-
-  function _contains(bytes32[] memory hashes, bytes32 hashlock) private pure returns (bool) {
-    for (uint i = 0; i < hashes.length; i++) {
-      if (hashes[i] == hashlock) return true;
-    }
-    return false;
   }
 
   function applySwap(Int768[] memory deltas, Swap memory swap, SwapFill memory swapFill) private pure {

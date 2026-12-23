@@ -67,6 +67,7 @@ contract DisputeIngressGasTest is DisputeGasFixture {
     start.disputeStarts = new InitialDisputeProof[](1);
     start.disputeStarts[0] = InitialDisputeProof(entity[1], 1, proposerIsLeft, hash, proof, proof.watchSeed, sig, args, "", bytes32(0));
     console.log("start total conservative gas", _submitBudget(0, start));
+    _reveal(32, 0);
     // The payments stay open for 100 seconds after the window, then the peer has its own response time.
     vm.warp(block.timestamp + DISPUTE_WINDOW_SECONDS + 101 + RIGHT_RESPONSE_SECONDS);
     Batch memory finish = XlnHanko.emptyBatch();

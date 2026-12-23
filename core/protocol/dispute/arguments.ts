@@ -16,7 +16,6 @@ export type SwapFillArg = Readonly<{
 }>;
 
 export type DisputeArgumentPlan = Readonly<{
-  paymentHashlocks: readonly string[];
   leftSwapOfferIds: readonly string[];
   rightSwapOfferIds: readonly string[];
   leftPullIds: readonly string[];
@@ -25,28 +24,17 @@ export type DisputeArgumentPlan = Readonly<{
 
 const ZERO_SWAP_FILL: SwapFillArg = { give: 0n, want: 0n };
 
-export const CLAUSE_EVALUATOR_ARGS_ABI_TYPE = 'tuple(tuple(uint256 give, uint256 want)[] swapFills, bytes32[] secrets)';
+export const CLAUSE_EVALUATOR_ARGS_ABI_TYPE = 'tuple(tuple(uint256 give, uint256 want)[] swapFills)';
 
-// Dispute arguments carry only same-jurisdiction evidence (exact swap fills,
-// payment secrets). Cross-j pulls are absent by design: their settlement reads
-// the Depository hash-ladder reveal registry, so no dispute calldata may assert
-// a cross-j fill. Keep this tuple in byte parity with
+// Dispute arguments carry only exact same-jurisdiction swap fills. Payments and
+// cross-j pulls settle from the Depository reveal registries, so no dispute
+// calldata may assert them. Keep this tuple in byte parity with
 // ClauseEvaluator.Arguments — the dispute ABI gate rejects drift.
-export const encodeClauseEvaluatorArgs = (
-  swapFills: readonly SwapFillArg[],
-  secrets: readonly string[],
-): string => {
-  const abiCoder = ethers.AbiCoder.defaultAbiCoder();
-  return abiCoder.encode(
+export const encodeClauseEvaluatorArgs = (swapFills: readonly SwapFillArg[]): string =>
+  ethers.AbiCoder.defaultAbiCoder().encode(
     [CLAUSE_EVALUATOR_ARGS_ABI_TYPE],
-    [
-      {
-        swapFills: swapFills.map(fill => ({ give: fill.give, want: fill.want })),
-        secrets,
-      },
-    ],
+    [{ swapFills: swapFills.map(fill => ({ give: fill.give, want: fill.want })) }],
   );
-};
 
 export const wrapTransformerArgs = (args: string[]): string => {
   if (args.length < 1 || args.length > J_BATCH_CONTRACT_LIMITS.maxDisputeTransformers) {
@@ -92,8 +80,8 @@ const buildPendingSwapFills = (account: AccountReplica, plan: DisputeArgumentPla
   return fills;
 };
 
-const hasArgumentData = (swapFills: readonly SwapFillArg[], secrets: readonly string[]): boolean =>
-  swapFills.some(fill => fill.give > 0n && fill.want > 0n) || secrets.length > 0;
+const hasArgumentData = (swapFills: readonly SwapFillArg[]): boolean =>
+  swapFills.some(fill => fill.give > 0n && fill.want > 0n);
 
 export function buildCurrentDisputeArgumentPlan(account: AccountReplica): DisputeArgumentPlan {
   // Dispute preparation freezes the Account before submission. Therefore the
@@ -105,9 +93,6 @@ export function buildCurrentDisputeArgumentPlan(account: AccountReplica): Disput
   // jurisdiction would burn gas and freeze runtime bookkeeping into the ABI.
   //
   // Cross-j orders have no swap row: their safety is represented by pull hash-ladders.
-  const paymentHashlocks = sortTransformerEntries((account.state.locks ?? new Map()).entries()).map(([, lock]) =>
-    String(lock.hashlock),
-  );
   const leftSwapOfferIds: string[] = [];
   const rightSwapOfferIds: string[] = [];
   for (const [offerId, offer] of sortTransformerEntries((account.state.swapOffers ?? new Map()).entries())) {
@@ -120,14 +105,10 @@ export function buildCurrentDisputeArgumentPlan(account: AccountReplica): Disput
     if (pull.amount >= 0n) leftPullIds.push(pullId);
     else rightPullIds.push(pullId);
   }
-  return { paymentHashlocks, leftSwapOfferIds, rightSwapOfferIds, leftPullIds, rightPullIds };
+  return { leftSwapOfferIds, rightSwapOfferIds, leftPullIds, rightPullIds };
 }
 
-export function buildDisputeArgumentsFromState(
-  account: AccountReplica,
-  options: { secretsSide: DisputeArgumentSide | 'none' },
-  secrets: readonly string[],
-): {
+export function buildDisputeArgumentsFromState(account: AccountReplica): {
   leftArguments: string;
   rightArguments: string;
   warnings: readonly OptionalDisputeArgumentWarning[];
@@ -136,8 +117,6 @@ export function buildDisputeArgumentsFromState(
   const swapFills = buildPendingSwapFills(account, plan);
   const leftSwapFills = plan.leftSwapOfferIds.map(offerId => swapFills.get(asOfferId(offerId)) ?? ZERO_SWAP_FILL);
   const rightSwapFills = plan.rightSwapOfferIds.map(offerId => swapFills.get(asOfferId(offerId)) ?? ZERO_SWAP_FILL);
-  const leftSecrets = options.secretsSide === 'left' ? [...secrets] : [];
-  const rightSecrets = options.secretsSide === 'right' ? [...secrets] : [];
   let leftSwapIndex = 0;
   let rightSwapIndex = 0;
   // Solidity restarts its counterparty-owned swap indexes in every clause.
@@ -151,10 +130,9 @@ export function buildDisputeArgumentsFromState(
     const rightFills = rightSwapFills.slice(rightSwapIndex, rightSwapIndex + rightCount);
     leftSwapIndex += leftCount;
     rightSwapIndex += rightCount;
-    const hasArgBatch = batch.payments.length > 0 || batch.swaps.length > 0;
     return {
-      left: hasArgBatch ? encodeClauseEvaluatorArgs(leftFills, leftSecrets) : '0x',
-      right: hasArgBatch ? encodeClauseEvaluatorArgs(rightFills, rightSecrets) : '0x',
+      left: batch.swaps.length > 0 ? encodeClauseEvaluatorArgs(leftFills) : '0x',
+      right: batch.swaps.length > 0 ? encodeClauseEvaluatorArgs(rightFills) : '0x',
     };
   });
   const wrapTrimmed = (entries: string[]): string => {
@@ -165,11 +143,11 @@ export function buildDisputeArgumentsFromState(
     return trimmed.length === 0 ? '0x' : wrapTransformerArgs(trimmed);
   };
   const left = sanitizeOptionalDisputeArgument(
-    hasArgumentData(leftSwapFills, leftSecrets) ? wrapTrimmed(argumentsByClause.map(args => args.left)) : '0x',
+    hasArgumentData(leftSwapFills) ? wrapTrimmed(argumentsByClause.map(args => args.left)) : '0x',
     'dispute.state.left',
   );
   const right = sanitizeOptionalDisputeArgument(
-    hasArgumentData(rightSwapFills, rightSecrets) ? wrapTrimmed(argumentsByClause.map(args => args.right)) : '0x',
+    hasArgumentData(rightSwapFills) ? wrapTrimmed(argumentsByClause.map(args => args.right)) : '0x',
     'dispute.state.right',
   );
   return {

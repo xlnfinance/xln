@@ -331,7 +331,7 @@ library Court {
   // The account's left/right entity ids ride every transformer call: a
   // transformer must never derive them from untrusted argument bytes.
   bytes4 private constant APPLY_TRANSFORMER_BATCH_SELECTOR =
-    bytes4(keccak256("applyBatch((int256,uint256,uint256)[],uint256[],bytes,bytes,bytes,uint256,uint256,bytes32,bytes32,uint256,uint256,uint32,uint32)"));
+    bytes4(keccak256("applyBatch((int256,uint256,uint256)[],uint256[],bytes,bytes,bytes,bytes32,bytes32,uint256,uint256,uint32,uint32)"));
   bytes4 private constant DECODE_TRANSFORMER_ARGUMENT_LIST_SELECTOR =
     bytes4(keccak256("decodeTransformerArgumentListStrict(bytes)"));
   bytes4 private constant MAX_REVEAL_DEADLINE_SELECTOR = bytes4(keccak256("maxRevealDeadline(bytes)"));
@@ -551,8 +551,6 @@ library Court {
   ) external returns (
     bytes memory leftArguments,
     bytes memory rightArguments,
-    uint256 leftArgumentsTimestamp,
-    uint256 rightArgumentsTimestamp,
     uint256 eventInitialNonce,
     bytes32 finalProofbodyHash,
     uint256 disputeStartTimestamp,
@@ -569,7 +567,6 @@ library Court {
     ) revert E10();
     bytes memory acct_key = orderedAccountKey(entityId, params.counterentity);
     AccountInfo storage account = _accounts[acct_key];
-    uint256 starterArgumentsTimestamp = block.timestamp;
     eventInitialNonce = params.initialNonce;
 
     // There is one canonical finalization path: an observed dispute followed by
@@ -608,7 +605,7 @@ library Court {
       bool senderIsCounterparty = params.startedByLeft != (entityId < params.counterentity);
       // Dynamic `otherArguments` belong exclusively to the non-starter. A
       // starter timing out its own dispute may execute signed logic, but may
-      // never impersonate the peer's live fill/secret choices. A delegated
+      // never impersonate the peer's live fill choices. A delegated
       // watchtower acts under the non-starter Entity and remains authorized.
       if (!senderIsCounterparty && params.otherArguments.length != 0) revert E2();
       bytes32 expectedStarterArgumentsCommitment;
@@ -708,19 +705,11 @@ library Court {
           account.disputeStartTimestamp
         ) != expectedStarterArgumentsCommitment
       ) revert IDepositoryDelegateErrorAbi.E9();
-      starterArgumentsTimestamp = account.disputeStartTimestamp;
       eventInitialNonce = account.nonce;
     }
 
     leftArguments = params.startedByLeft ? params.starterArguments : params.otherArguments;
     rightArguments = params.startedByLeft ? params.otherArguments : params.starterArguments;
-    leftArgumentsTimestamp = block.timestamp;
-    rightArgumentsTimestamp = block.timestamp;
-    if (params.startedByLeft) {
-      leftArgumentsTimestamp = starterArgumentsTimestamp;
-    } else {
-      rightArgumentsTimestamp = starterArgumentsTimestamp;
-    }
 
     // Capture the dispute clock BEFORE clearing. applyPull validates both the
     // lower bound (this dispute's start) and the signed role-specific upper
@@ -810,8 +799,6 @@ library Court {
     TransformerClause memory tc,
     bytes memory leftArguments,
     bytes memory rightArguments,
-    uint256 leftArgumentsTimestamp,
-    uint256 rightArgumentsTimestamp,
     bytes32 leftEntity,
     bytes32 rightEntity,
     uint256 disputeStartTimestamp,
@@ -833,8 +820,6 @@ library Court {
       tc.encodedBatch,
       leftArguments,
       rightArguments,
-      leftArgumentsTimestamp,
-      rightArgumentsTimestamp,
       leftEntity,
       rightEntity,
       disputeStartTimestamp,
@@ -908,8 +893,6 @@ library Court {
     Int768[] memory deltas,
     bytes memory leftArguments,
     bytes memory rightArguments,
-    uint256 leftArgumentsTimestamp,
-    uint256 rightArgumentsTimestamp,
     bytes32 leftEntity,
     bytes32 rightEntity,
     address argumentDecoder,
@@ -934,8 +917,6 @@ library Court {
         tc,
         i < decodedLeft.length ? decodedLeft[i] : bytes(""),
         i < decodedRight.length ? decodedRight[i] : bytes(""),
-        leftArgumentsTimestamp,
-        rightArgumentsTimestamp,
         leftEntity,
         rightEntity,
         disputeStartTimestamp,
@@ -995,8 +976,6 @@ library Court {
     ProofBody memory proofbody,
     bytes memory leftArguments,
     bytes memory rightArguments,
-    uint256 leftArgumentsTimestamp,
-    uint256 rightArgumentsTimestamp,
     bytes32 leftEntity,
     bytes32 rightEntity,
     address argumentDecoder,
@@ -1023,8 +1002,6 @@ library Court {
       deltas,
       leftArguments,
       rightArguments,
-      leftArgumentsTimestamp,
-      rightArgumentsTimestamp,
       leftEntity,
       rightEntity,
       argumentDecoder,

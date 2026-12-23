@@ -382,7 +382,7 @@ describe('Dispute entitlement: TS mirror == Depository finalization', () => {
       revealSecrets: [{ transformer: stand.clauseEvaluatorAddress, secret }],
     }));
 
-    const args = buildDisputeArgumentsFromState(account, { secretsSide: 'right' }, [secret]);
+    const args = buildDisputeArgumentsFromState(account);
     const { disputeStartMs, timeout, finalize } = await startAccountDispute(stand, pair, account, args);
     const pullDeadline = BigInt(nowSec + 600);
     const finalizeAt = (timeout > pullDeadline ? timeout : pullDeadline) + 1n;
@@ -580,14 +580,13 @@ describe('Dispute entitlement: TS mirror == Depository finalization', () => {
       };
 
       const revealer = htlcSenderIsLeft ? pair.right : pair.left;
-      const secretsSide = htlcSenderIsLeft ? 'right' : 'left';
       if (revealHtlc) {
         await submit(stand, revealer, emptyBatch({
           revealSecrets: [{ transformer: stand.clauseEvaluatorAddress, secret }],
         }));
       }
 
-      const args = buildDisputeArgumentsFromState(account, { secretsSide }, revealHtlc ? [secret] : []);
+      const args = buildDisputeArgumentsFromState(account);
       const { disputeStartMs, timeout, finalize } = await startAccountDispute(stand, pair, account, args);
       if (pastTermDeadline) {
         expect(disputeStartMs).to.be.greaterThan(covenant.openedAt + covenant.termMs + covenant.lateMs);
@@ -725,8 +724,8 @@ describe('Dispute entitlement: TS mirror == Depository finalization', () => {
 
       // Sign the pre-resolution state. Solidity must consume only the valid
       // exact fills and produce the payouts and debts from the TS transitions.
-      const starter = buildDisputeArgumentsFromState(left, { secretsSide: 'none' }, []);
-      const responder = buildDisputeArgumentsFromState(right, { secretsSide: 'none' }, []);
+      const starter = buildDisputeArgumentsFromState(left);
+      const responder = buildDisputeArgumentsFromState(right);
       expect(starter.rightArguments).to.equal('0x');
       expect(responder.leftArguments).to.equal('0x');
       const args = {

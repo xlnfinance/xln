@@ -1,10 +1,9 @@
 import {
   buildStartedExitSwapArguments,
   captureDisputeStartedPreFreezeSwapFills,
-  collectKnownProofBodyPaymentRevealSecrets,
-  refreshDisputeSecretArguments,
   type PreFreezeSwapCandidate,
-} from '../dispute-secret-arguments';
+} from '../dispute-arguments';
+import { queueKnownProofBodyPaymentReveals } from '../dispute-payment-reveals';
 import type { EntityCandidateEffect, EntityInput, EntityState, HashToSign } from '../types';
 import type { EntityRuntimeContext } from '../runtime-context';
 import type { AccountReplica, RuntimeOverlayRecord } from '../../types/account';
@@ -17,7 +16,6 @@ import { normalizeEntityRef } from '../../support/boundary-guards';
 import { getEntityAccountForWrite } from '../state/persistent-account-map';
 import { getEntityCollectionValueForWrite } from '../state/persistent-collection-map';
 import { addMessage } from '../frame-events';
-import { hashHtlcSecret } from '../../protocol/htlc/utils';
 import { FailureDispositionError, haltRuntimeFailure } from '../../protocol/errors/failure-taxonomy';
 import { cancelHook, scheduleHook } from '../scheduler';
 import {
@@ -37,7 +35,6 @@ import { requireAccountClauseEvaluatorAddress } from '../../account/consensus/he
 import {
   assertDisputeProofBodyWithinContractLimits,
   batchAddCounterDispute,
-  batchAddRevealSecret,
   cloneJBatch,
   editRecoveryBatches,
   initJBatch,
@@ -47,8 +44,6 @@ import { canonicalizeProofBodyStruct, removeDisputedAccountOrdersFromBook } from
 import { replaceDisputeRecovery } from './handlers/dispute/shared';
 import { createStructuredLogger, shortHash, shortId } from '../../support/logger';
 import {
-  applyKnownHtlcSecret,
-  decodeDisputeStarterInitialSecrets,
   planCrossJurisdictionTargetRecovery,
   queueCrossJurisdictionSiblingDisputeFanout,
   queueSourceHubClaimRegistrationsForAccount,
@@ -551,12 +546,24 @@ type DisputeStartedEventData = {
 type StartedDispute = {
   counterpartyId: string;
   weAreStarter: boolean;
-  starterInitialArguments: string;
-  starterCounterArguments: string;
   disputeTimeout: UnixS;
   counterProofQueued: boolean;
   initialProofbody: ProofBodyStruct;
   canonicalClauseEvaluatorAddress: string;
+};
+
+/** Returns how many reveals are new; the caller asks for their broadcast. */
+const queueDisputedPaymentReveals = (
+  context: FinalizedJEventContext,
+  counterpartyId: string,
+  proofbody: ProofBodyStruct,
+  clauseEvaluator: string,
+): number => {
+  const { newState, bookIntentSlot } = context;
+  return queueKnownProofBodyPaymentReveals(
+    newState, counterpartyId, proofbody, clauseEvaluator,
+    bookIntentSlot && (hashlock => bookIntentSlot.getPaybookEntry(newState, hashlock)),
+  );
 };
 
 const queueSelectedCounterProof = (
@@ -626,6 +633,7 @@ const queueSelectedCounterProof = (
     counterProofbody: selection.finalProofbody,
     sig: selection.finalizeSig,
   });
+  queueDisputedPaymentReveals(context, counterpartyId, selection.finalProofbody, clauseEvaluator);
   // The selected proof is already authenticated locally and the registry
   // write is processed after counterDisputes in the same processBatch. Queue
   // its Source evidence now: waiting for CounterDisputeRegistered would let a
@@ -787,9 +795,6 @@ const queueStartedProposalExit = (
         : Number(initialProofbody.leftResponseSeconds || 0))
     : 0;
   const submitNotBeforeTimestamp = baseSubmitAt + nonStarterGrace;
-  const swapArgs = callerIsStarter
-    ? '0x'
-    : buildStartedExitSwapArguments(initialProofbody, clauseEvaluator, callerIsLeft, preFreezeSwapFills);
   state.jBatchState.batch.disputeFinalizations.push({
     counterentity: counterpartyId,
     initialNonce: active.initialNonce,
@@ -798,15 +803,9 @@ const queueStartedProposalExit = (
     initialProofbodyHash: active.initialProofbodyHash,
     finalProofbody: initialProofbody,
     starterArguments: active.starterInitialArguments,
-    otherArguments: callerIsStarter ? '0x' : refreshDisputeSecretArguments(
-      initialProofbody,
-      swapArgs,
-      hashlock => (context.bookIntentSlot
-        ? context.bookIntentSlot.getPaybookEntry(state, hashlock)
-        : state.paybook.entries.get(hashlock)),
-      counterpartyId,
-      clauseEvaluator,
-    ),
+    otherArguments: callerIsStarter
+      ? '0x'
+      : buildStartedExitSwapArguments(initialProofbody, clauseEvaluator, callerIsLeft, preFreezeSwapFills),
     sig: '0x',
     startedByLeft: active.startedByLeft,
     cooperative: false,
@@ -872,16 +871,6 @@ const initializeStartedDispute = async (
     env.state,
     account.state,
   );
-  // Learn any preimages revealed in the starter's arguments BEFORE building
-  // started-proposal exit arguments so our finalizer carries every known secret.
-  applyDisputeArgumentSecrets(
-    context,
-    'DisputeStarted',
-    data.starterInitialArguments || '0x',
-    data.starterCounterArguments || '0x',
-    initialProofbody,
-    canonicalClauseEvaluatorAddress,
-  );
   if (outranked || ownPendingSelected) {
     queueStartedProposalExit(context, account, counterpartyId, initialProofbody, outranked, preFreezeSwapFills);
   }
@@ -894,40 +883,11 @@ const initializeStartedDispute = async (
   return {
     counterpartyId,
     weAreStarter,
-    starterInitialArguments: data.starterInitialArguments || '0x',
-    starterCounterArguments: data.starterCounterArguments || '0x',
     disputeTimeout,
     counterProofQueued,
     initialProofbody,
     canonicalClauseEvaluatorAddress,
   };
-};
-
-const applyDisputeArgumentSecrets = (
-  context: FinalizedJEventContext,
-  source: 'DisputeStarted' | 'CounterDisputeRegistered' | 'DisputeFinalized',
-  leftOrInitialArgs: unknown,
-  rightOrCounterArgs: unknown,
-  proofbody: ProofBodyStruct,
-  canonicalClauseEvaluatorAddress: string,
-): void => {
-  const options = { transformers: proofbody.transformers, canonicalClauseEvaluatorAddress };
-  const disputeSecrets = new Set([
-    ...decodeDisputeStarterInitialSecrets(leftOrInitialArgs, options),
-    ...decodeDisputeStarterInitialSecrets(rightOrCounterArgs, options),
-  ]);
-  for (const disputeSecret of disputeSecrets) {
-    applyKnownHtlcSecret(
-      context.newState,
-      context.accountTxs,
-      context.outputs,
-      hashHtlcSecret(disputeSecret),
-      disputeSecret,
-      context.blockNumber,
-      source,
-      context.bookIntentSlot,
-    );
-  }
 };
 
 const armDisputeDeadline = (state: EntityState, counterpartyId: string, delayMs: number): void => {
@@ -942,37 +902,6 @@ const armDisputeDeadline = (state: EntityState, counterpartyId: string, delayMs:
   });
 };
 
-const queueKnownProofBodyPaymentReveals = (
-  context: FinalizedJEventContext,
-  counterpartyId: string,
-  proofbody: ProofBodyStruct,
-  canonicalClauseEvaluatorAddress: string,
-): void => {
-  const state = context.newState;
-  const readEntry = (hashlock: string) => context.bookIntentSlot
-    ? context.bookIntentSlot.getPaybookEntry(state, hashlock)
-    : state.paybook.entries.get(hashlock);
-  const nowSec = unixMsToUnixSFloor(toUnixMs(Number(state.timestamp || 0)));
-  const secrets = collectKnownProofBodyPaymentRevealSecrets(
-    proofbody,
-    readEntry,
-    counterpartyId,
-    canonicalClauseEvaluatorAddress,
-    nowSec,
-  );
-  if (secrets.length === 0) return;
-  const jBatchState = (state.jBatchState ??= initJBatch());
-  const before = jBatchState.batch.revealSecrets.length;
-  for (const secret of secrets) {
-    batchAddRevealSecret(jBatchState, canonicalClauseEvaluatorAddress, secret);
-  }
-  const added = jBatchState.batch.revealSecrets.length - before;
-  if (added > 0) {
-    queueLocalJBatchBroadcast(state, context.outputs);
-    addMessage(state, `🔓 Queued ${added} immediate payment reveal(s) for disputed ${counterpartyId.slice(-4)}`);
-  }
-};
-
 const applyStartedDisputeFollowups = (
   context: FinalizedJEventContext,
   dispute: StartedDispute,
@@ -985,27 +914,14 @@ const applyStartedDisputeFollowups = (
   const {
     counterpartyId,
     weAreStarter,
-    starterInitialArguments,
-    starterCounterArguments,
     disputeTimeout,
     counterProofQueued,
     initialProofbody,
     canonicalClauseEvaluatorAddress,
   } = dispute;
-  applyDisputeArgumentSecrets(
-    context,
-    'DisputeStarted',
-    starterInitialArguments,
-    starterCounterArguments,
-    initialProofbody,
-    canonicalClauseEvaluatorAddress,
-  );
-  queueKnownProofBodyPaymentReveals(
-    context,
-    counterpartyId,
-    initialProofbody,
-    canonicalClauseEvaluatorAddress,
-  );
+  if (queueDisputedPaymentReveals(context, counterpartyId, initialProofbody, canonicalClauseEvaluatorAddress) > 0) {
+    queueLocalJBatchBroadcast(newState, outputs);
+  }
   if (!weAreStarter) {
     const disputedAccount = newState.accounts.get(counterpartyId);
     if (disputedAccount) {
@@ -1211,20 +1127,9 @@ const applyCounterDisputeRegisteredJEvent = (context: FinalizedJEventContext): v
     proofbodyHash,
   );
   const canonicalClauseEvaluatorAddress = requireAccountClauseEvaluatorAddress(context.env.state, selected.account.state);
-  applyDisputeArgumentSecrets(
-    context,
-    'CounterDisputeRegistered',
-    selected.account.activeDispute?.starterCounterArguments,
-    '0x',
-    selected.proofbody,
-    canonicalClauseEvaluatorAddress,
-  );
-  queueKnownProofBodyPaymentReveals(
-    context,
-    resolved.counterpartyId,
-    selected.proofbody,
-    canonicalClauseEvaluatorAddress,
-  );
+  if (queueDisputedPaymentReveals(
+    context, resolved.counterpartyId, selected.proofbody, canonicalClauseEvaluatorAddress,
+  ) > 0) queueLocalJBatchBroadcast(context.newState, context.outputs);
   queueSourceHubClaimRegistration(
     context,
     resolved.counterpartyId,
@@ -1262,7 +1167,6 @@ const resolveFinalizationEvidence = (
   finalProofbodyHash: string,
   evidenceList: DisputeFinalizationEvidence[],
 ): {
-  evidence: DisputeFinalizationEvidence[];
   finalizedJNonce: number;
   initialNonce: number;
 } => {
@@ -1321,7 +1225,6 @@ const resolveFinalizationEvidence = (
   }
   const eventJNonce = nextAccountNonceEpoch(settledNonce);
   return {
-    evidence,
     finalizedJNonce: Math.max(Number(account.state.jNonce ?? 0), eventJNonce),
     initialNonce,
   };
@@ -1492,14 +1395,6 @@ const applyResolvedDisputeFinality = async (
     throw new Error(`ACCOUNT_DISPUTE_FINALITY_INPUT_KIND:${accountInput.finality.kind}`);
   }
   retireDisputedLendingClaims(newState, account);
-  applyDisputeArgumentSecrets(
-    context,
-    'DisputeFinalized',
-    resolved.evidence[0]?.leftArguments,
-    resolved.evidence[0]?.rightArguments,
-    finalizedProof.proofbody,
-    canonicalClauseEvaluatorAddress,
-  );
   const accountFinality = applyEntityAccountEnvelopeUpdate(
     context.env,
     counterpartyId,

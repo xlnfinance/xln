@@ -19,7 +19,6 @@ import { computeAccountKey } from '../../jurisdiction/adapter/events/contract-co
 import { readJurisdictionsText, resolveJurisdictionsJsonPath } from '../../jurisdiction/adapter/jurisdictions-path';
 import { decodeJurisdictionsData } from '../../jurisdiction/adapter/kernel/jurisdiction-loader';
 import { proofBodyPayments, proofBodyRevealDeadline } from '../../entity/tx/handlers/dispute/start-admission';
-import { decodeDisputeStarterInitialSecrets } from '../../entity/tx/j-events-htlc';
 import { generateLazyEntityId } from '../../entity/factory';
 import { getPerfMs } from '../../support/time';
 import { createStructuredLogger } from '../../support/logger';
@@ -27,6 +26,7 @@ import { prepareSignedBatch } from '../../hanko/batch';
 import { createEmptyBatch, type HashLadderRegistration } from '../../jurisdiction/machine/batch';
 import { getJurisdictionStackId, parseJurisdictionStackIdentity, type JurisdictionStackIdentity } from '../../jurisdiction/machine/jurisdiction-stack';
 import { hashHtlcSecret } from '../../protocol/htlc/utils';
+import { LIMITS } from '../../config/constants';
 import { PROOF_BODY_ABI } from '../../protocol/dispute/proof-body';
 import { assertInt512, encodeInt512 } from '../../protocol/crypto/abi-money';
 import type {
@@ -283,6 +283,13 @@ const normalizeFinalProofbody = (
   };
 };
 
+const normalizePaymentSecrets = (value: unknown): string[] => {
+  if (!Array.isArray(value) || value.length > LIMITS.MAX_ACCOUNT_HTLC_LOCKS) {
+    throw new Error('WATCHTOWER_REMEDY_PAYMENT_SECRETS_INVALID');
+  }
+  return value.map(secret => normalizeHex32(secret, 'PAYMENT_SECRET'));
+};
+
 const normalizeFinalDisputeProof = (value: unknown): TowerFinalDisputeProof => {
   const candidate = requireBoundaryRecord(value, 'WATCHTOWER_REMEDY_FINALIZATION_INVALID');
   requireExactBoundaryKeys(
@@ -331,7 +338,7 @@ export const decodeTowerCounterDisputeRemedy = async (
     [
       'version', 'type', 'rpcUrl', 'chainId', 'depositoryAddress',
       'watchedEntityId', 'towerAddress', 'lastResortWindowSeconds',
-      'appointmentSequence', 'ownerAuthorizationHanko', 'latestProof',
+      'appointmentSequence', 'ownerAuthorizationHanko', 'paymentSecrets', 'latestProof',
     ],
     [],
     'WATCHTOWER_REMEDY_FIELDS_INVALID',
@@ -353,6 +360,7 @@ export const decodeTowerCounterDisputeRemedy = async (
       parsed['ownerAuthorizationHanko'],
       'OWNER_AUTHORIZATION_HANKO',
     ),
+    paymentSecrets: normalizePaymentSecrets(parsed['paymentSecrets']),
     latestProof: normalizeFinalDisputeProof(parsed['latestProof']),
   };
 };
@@ -1824,21 +1832,18 @@ const broadcastDirectReveals = async (
 };
 
 /**
- * A payment counts only if its secret is on chain before its deadline, and nobody finalizes before that deadline: a
- * secret that travels inside the counter-proof always arrives too late. So the tower publishes what its client knew as
- * soon as a dispute opens the appointment. It signs as an Entity of its own key, so no client authority is involved.
+ * A payment counts only if its secret is on chain by its deadline. So the tower publishes what its client knew as soon
+ * as a dispute opens the appointment. It signs as an Entity of its own key, so no client authority is involved.
  */
 const publishPaymentSecrets = async (opened: OpenAppointment): Promise<boolean> => {
   const { context, provider, depository, remedy, appointment, currentTimestamp } = opened;
-  const { finalProofbody, leftArguments, rightArguments, counterentity } = remedy.latestProof;
+  const { finalProofbody, counterentity } = remedy.latestProof;
   if (finalProofbody.transformers.length === 0) return false;
   const evaluator = await resolveClauseEvaluatorAddress(
     context, provider, depository, remedy.chainId, remedy.depositoryAddress,
   );
   const watchedIsLeft = remedy.watchedEntityId.toLowerCase() < counterentity.toLowerCase();
-  const secrets = new Map(decodeDisputeStarterInitialSecrets(watchedIsLeft ? leftArguments : rightArguments, {
-    transformers: finalProofbody.transformers, canonicalClauseEvaluatorAddress: evaluator,
-  }).map(secret => [hashHtlcSecret(secret), secret]));
+  const secrets = new Map(remedy.paymentSecrets.map(secret => [hashHtlcSecret(secret), secret]));
   const owed = proofBodyPayments(towerProofBodyForAbi(finalProofbody), evaluator).flatMap(payment => {
     if (payment.paysLeft !== watchedIsLeft || BigInt(payment.deadline) <= currentTimestamp) return [];
     const secret = secrets.get(payment.hashlock);

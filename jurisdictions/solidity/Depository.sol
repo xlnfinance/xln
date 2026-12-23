@@ -310,7 +310,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   /// @dev The authorization binds the tower, account, final signed state, window,
   ///      and appointment sequence. The watchtower is a trusted delegated agent:
   ///      dynamic `otherArguments` are intentionally not owner-Hanko-bound because
-  ///      secrets, fills, and pull evidence can change until execution. Financial
+  ///      swap fills can change until execution. Financial
   ///      authority remains capped by the signed ProofBody and its allowances.
   function computeWatchtowerCounterDisputeHash(
     address tower,
@@ -732,8 +732,6 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     (
       bytes memory leftArguments,
       bytes memory rightArguments,
-      uint256 leftArgumentsTimestamp,
-      uint256 rightArgumentsTimestamp,
       uint256 eventInitialNonce,
       bytes32 finalProofbodyHash,
       uint256 disputeStartTimestamp,
@@ -756,8 +754,6 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
       params.finalProofbody,
       leftArguments,
       rightArguments,
-      leftArgumentsTimestamp,
-      rightArgumentsTimestamp,
       disputeStartTimestamp,
       disputeTimeout,
       leftResponseSeconds,
@@ -787,8 +783,6 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     ProofBody memory proofbody,
     bytes memory leftArguments,
     bytes memory rightArguments,
-    uint256 leftArgumentsTimestamp,
-    uint256 rightArgumentsTimestamp,
     uint256 disputeStartTimestamp,
     uint256 disputeTimeout,
     uint32 leftResponseSeconds,
@@ -806,8 +800,6 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
       proofbody,
       leftArguments,
       rightArguments,
-      leftArgumentsTimestamp,
-      rightArgumentsTimestamp,
       leftAddr,
       rightAddr,
       clauseEvaluator,

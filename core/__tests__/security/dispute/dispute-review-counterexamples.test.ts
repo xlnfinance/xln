@@ -9,6 +9,8 @@ import { encodeSignedHanko } from '../../../hanko/codec';
 import { resolveHankoBoardDelays } from '../../../hanko/claims';
 import { createDisputeProofHashWithNonce } from '../../../protocol/dispute/proof-builder';
 import { generateLazyEntityId } from '../../../entity/factory';
+import { hashHtlcSecret } from '../../../protocol/htlc/utils';
+import type { AccountReplica } from '../../../types/account';
 import { handleDisputeFinalize, handleDisputeStart } from '../../../entity/tx/handlers/dispute';
 import { handleJBroadcast, nextBroadcast } from '../../../entity/tx/handlers/j-batch/j-broadcast';
 import { createEmptyBatch, encodeJBatch, initJBatch } from '../../../jurisdiction/machine/batch';
@@ -19,19 +21,20 @@ const peer = generateLazyEntityId([peerSigner.address.toLowerCase()], 1n);
 const owner = entity('01');
 const jurisdiction = makeJurisdiction('test', 31337, '21', '22');
 const peerHanko = (digest: string) => encodeSignedHanko({ digest, privateKeys: [new Uint8Array(Buffer.from(peerSigner.privateKey.slice(2), 'hex'))], placeholders: [], claims: [{ entityId: peer as `0x${string}`, entityIndexes: [0n], weights: [1n], threshold: 1n, ...resolveHankoBoardDelays() }], memberSignatures: [] });
-function setup() {
+const putPull = (account: AccountReplica) => putTestAccountPull(account, 'pull', {
+  pullId: 'pull', tokenId: 1, amount: 1n, claimedRatio: 0,
+  deadline: 99,
+  fullHash: entity('41'), partialRoot: entity('42'), createdHeight: 1, createdTimestamp: 1000,
+  crossJurisdiction: { orderId: 'order', routeHash: entity('43'), leg: 'target' },
+});
+function setup(putClause: (account: AccountReplica) => void = putPull) {
   const env = createEmptyEnv('dispute-review');
   installJurisdictions(env, jurisdiction);
   env.quietRuntimeLogs = true;
   const state = makeState(owner, addr('31'), jurisdiction, peer);
   state.timestamp = 120_000;
   const account = openWritableEntityAccounts(state).getForWrite(peer)!;
-  putTestAccountPull(account, 'pull', {
-    pullId: 'pull', tokenId: 1, amount: 1n, claimedRatio: 0,
-    deadline: 99,
-    fullHash: entity('41'), partialRoot: entity('42'), createdHeight: 1, createdTimestamp: 1000,
-    crossJurisdiction: { orderId: 'order', routeHash: entity('43'), leg: 'target' },
-  });
+  putClause(account);
   const proof = buildAccountProofBodyFromJurisdictions(env.state, account);
   account.counterpartyDisputeProofBodyHash = proof.proofBodyHash;
   account.counterpartyDisputeProofNonce = 8;
@@ -42,6 +45,22 @@ function setup() {
   account.counterpartyDisputeHash = hash;
   account.counterpartyDisputeProofHanko = peerHanko(hash);
   return { env, state, account, proof };
+}
+
+const preimage = entity('61');
+/** The peer pays us and we already know the secret. */
+function setupKnownPayment() {
+  const hashlock = hashHtlcSecret(preimage);
+  const result = setup(account => {
+    account.state.locks = account.state.locks.updated(hashlock, {
+      lockId: hashlock, hashlock, timelock: 5_000_000n, revealBeforeHeight: 1_000, amount: 10n, tokenId: 1,
+      senderIsLeft: account.state.leftEntity === peer, createdHeight: 1, createdTimestamp: 1_000,
+    });
+  });
+  result.state.paybook.entries.set(hashlock, {
+    hashlock, secret: preimage, tokenId: 1, amount: 10n, inboundEntity: peer, createdTimestamp: 1_000,
+  });
+  return result;
 }
 
 test('review 1: unregistered Pull counter-proof cannot queue finalization after timeout', async () => {
@@ -86,6 +105,21 @@ test.each([addr('31'), addr('32')])('review 3: active leader %s sends a Pull sta
   const { newState: { jBatchState } } = await handleJBroadcast(result.newState, { type: 'j_broadcast', data: {} }, env);
   expect(jBatchState!.sentBatch!.batch).toMatchObject({ disputeStarts: [{ nonce: 8 }], reserveToReserve: [] });
   expect(jBatchState!.batch).toMatchObject({ disputeStarts: [], reserveToReserve: [{ amount: 1n }] });
+  expect(jBatchState!.autoBroadcastDraft).toBe(true);
+});
+
+test('the secret of a payment that pays us leaves in the batch before the start', async () => {
+  const { env, state, account } = setupKnownPayment();
+  state.leaderState = { view: 0, activeValidatorId: addr('31'), changedAtHeight: 0 };
+  account.status = 'dispute_preparing';
+  account.disputePrepare = { startedAt: 1000, readyAfter: 1000, reason: 'test' };
+  const result = await handleDisputeStart(state, { type: 'disputeStart', data: { counterpartyEntityId: peer } }, env);
+  expect(result.outputs.flatMap(output => output.entityTxs ?? [])).toEqual([{ type: 'j_broadcast', data: {} }]);
+  const { newState: { jBatchState } } = await handleJBroadcast(result.newState, { type: 'j_broadcast', data: {} }, env);
+  expect(jBatchState!.sentBatch!.batch).toMatchObject({ revealSecrets: [{ secret: preimage }], disputeStarts: [] });
+  expect(jBatchState!.batch).toMatchObject({
+    revealSecrets: [], disputeStarts: [{ nonce: 8, starterInitialArguments: '0x', starterCounterArguments: '0x' }],
+  });
   expect(jBatchState!.autoBroadcastDraft).toBe(true);
 });
 
@@ -178,6 +212,27 @@ test('review 4: native TRON appointments are built and admitted for TronSigner s
     await store.close();
     await rm(path, { recursive: true, force: true });
   }
+});
+
+test('a tower appointment hands over the known payment secrets apart from the arguments', async () => {
+  const { buildDelayedLastResortAppointments } = await import('../../../node/watchtower/last-resort-appointment');
+  const { decodeTowerCounterDisputeRemedy } = await import('../../../node/watchtower/action');
+  const { deriveRuntimeSignerPrivateKey } = await import('../../../node/storage/recovery/bundle/seed-identity');
+  const { env, state, account } = setupKnownPayment();
+  const seed = 'test test test test test test test test test test test junk';
+  const runtimeId = new Wallet(deriveRuntimeSignerPrivateKey(seed, 0)).address.toLowerCase();
+  const { uploads, failures } = await buildDelayedLastResortAppointments({
+    runtimeId, seed, jReplicas: env.state.jReplicas, tower: { url: 'https://tower.example' }, towerSignerAddress: addr('63'),
+    encryptedBundle: {
+      version: 1, runtimeId, lookupKey: entity('61'), height: 1, createdAt: 1, bundleHash: entity('62'), iv: '0x1234', ciphertext: '0xabcd',
+    },
+  }, [{ entityId: owner, signerDerivationIndex: 0, chainId: 31337, depositoryAddress: addr('21'), rpcUrl: 'https://rpc.example', entityState: state }]);
+  expect(failures).toEqual([]);
+  const remedy = await decodeTowerCounterDisputeRemedy(
+    uploads[0]!.appointment.lastResortPayload!.encryptedRemedy, account.state.watchSeed,
+  );
+  expect(remedy.paymentSecrets).toEqual([preimage]);
+  expect(remedy.latestProof).toMatchObject({ leftArguments: '0x', rightArguments: '0x' });
 });
 
 test.each(['exact', 'nonce', 'role', 'body', 'hash'] as const)(

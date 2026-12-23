@@ -2,7 +2,7 @@ import { AbiCoder, Interface, ParamType } from 'ethers';
 import type { ClauseField } from '../../runtime/clause-lab/types';
 
 export const CUSTOM_TRANSFORMER_ABI = [
-  'function applyBatch((int256 high,uint256 middle,uint256 low)[] deltas,uint256[] tokenIds,bytes encodedBatch,bytes leftArguments,bytes rightArguments,uint256 leftArgumentsTimestamp,uint256 rightArgumentsTimestamp,bytes32 leftEntity,bytes32 rightEntity,uint256 disputeStartTimestamp,uint256 disputeTimeout,uint32 leftResponseSeconds,uint32 rightResponseSeconds) view returns ((int256 high,uint256 middle,uint256 low)[])',
+  'function applyBatch((int256 high,uint256 middle,uint256 low)[] deltas,uint256[] tokenIds,bytes encodedBatch,bytes leftArguments,bytes rightArguments,bytes32 leftEntity,bytes32 rightEntity,uint256 disputeStartTimestamp,uint256 disputeTimeout,uint32 leftResponseSeconds,uint32 rightResponseSeconds) view returns ((int256 high,uint256 middle,uint256 low)[])',
   'function paramsSchema() pure returns (string)',
   'function leftArgsSchema() pure returns (string)',
   'function rightArgsSchema() pure returns (string)',

@@ -301,7 +301,7 @@ const handleJBroadcastEntityTx: EntityTxDispatcherFor<'j_broadcast'> = async (
         }
       : { entity: entityState.entityId.slice(-4), batch: 'missing' },
   );
-  return handleJBroadcast(entityState, entityTx, env, options?.mutableFrameState, options?.bookIntentSlot);
+  return handleJBroadcast(entityState, entityTx, env, options?.mutableFrameState);
 };
 
 // Exhaustive mapped dispatch table: adding an EntityTx variant requires one

@@ -42,8 +42,6 @@ contract TransformerLivenessHarness {
     bytes calldata encodedBatch,
     bytes calldata,
     bytes calldata,
-    uint256,
-    uint256,
     bytes32,
     bytes32,
     uint256,

@@ -453,7 +453,6 @@ fn pending_reveals(state: &EntityStateSlice) -> usize {
 }
 
 fn final_dispute_proof(
-    state: &EntityStateSlice,
     counterparty: &str,
     dispute: &ResidentAccountDisputeView,
     active: &ActiveDispute,
@@ -481,7 +480,7 @@ fn final_dispute_proof(
     let other_arguments = if dispute.owner_is_left == active.started_by_left {
         Vec::new()
     } else {
-        own_arguments(state, dispute, counterparty)?
+        own_arguments(dispute)?
     };
     Ok(FinalDisputeProof {
         counterentity: entity_word(counterparty, KIND)?,
@@ -538,7 +537,7 @@ pub(crate) fn apply_finalize(
     }
     assert_counter_identity(state, dispute, &active, counterparty, &proof)?;
     let submit = submit_time(state, dispute, &active, &proof)?;
-    let mut finalization = final_dispute_proof(state, counterparty, dispute, &active, proof)?;
+    let mut finalization = final_dispute_proof(counterparty, dispute, &active, proof)?;
     match submit {
         SubmitTime::Ready(time) => finalization.submit_not_before_timestamp = time,
         SubmitTime::Wait { reason, retry_at } => {
