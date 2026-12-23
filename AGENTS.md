@@ -71,6 +71,10 @@
   commit only those paths. No WIP commits. Read-only auditors may use immutable checkouts.
 - Use `bun run gate` for ordinary work. It runs Runtime scenarios directly without a browser.
   Keep full browser E2E for the final release SHA through `bun run gate:predeploy`.
+  For subsequent releases, a test-only change may rerun just the affected browser groups
+  if the prior full run passed and the application, builds, shared fixtures, runners and
+  environment are provably identical. Record both SHAs, artifact digests, changed paths
+  and group coverage. Run the full suite if the affected set or provenance is uncertain.
   A failed required check blocks promotion.
 - Before heavy work run `bun run stand:status`. Use [the stand lock](docs/stand-ownership.md)
   with capacity one. Never disable it. Wrap unwired commands with `bun run stand:run --reason <why> -- <command>`.
