@@ -180,7 +180,7 @@ fn typescript_route_hash_vector_is_materialized_before_state_commit() {
                 .expect("authorization map")
                 .root_hash())
         ),
-        "0xf620aa9ee1073ad52ff0ebe3310b104976a2cbffe12702836b73c00ffdb00b8f"
+        "0x616aa0e213098c5157949372ee823ef9bc5ef99038b5edb8ea71e7427ae95fc5"
     );
 }
 

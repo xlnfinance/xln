@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { ensureEntityCollectionCandidate } from '../../../entity/state/persistent-collection-map';
 import { assertCrossJurisdictionSwapRoute } from '../../../extensions/cross-j/route-shape';
 import {
   buildPreparedCrossJurisdictionRoute,
@@ -52,6 +53,15 @@ test('committed cross-j routes retain exact execution amounts at the boundary', 
     expect(() => assertCrossJurisdictionSwapRoute({ ...committed, [field]: '2000000' }, 'TEST_ROUTE')).toThrow();
   }
   expect(() => assertCrossJurisdictionSwapRoute({ ...committed, executionUnknown: 1n }, 'TEST_ROUTE')).toThrow('extra=executionUnknown');
+});
+
+test('the committed intent matches the Rust authorization root', () => {
+  const intent = withCanonicalCrossJurisdictionRouteHash(route());
+  const authorizations = ensureEntityCollectionCandidate<CrossJurisdictionSwapRoute>(undefined, cloneCrossJurisdictionRoute);
+  authorizations.set(intent.orderId, cloneCrossJurisdictionRoute(intent));
+  expect(authorizations.sealCandidate().coldRootHash()).toBe(
+    '0x616aa0e213098c5157949372ee823ef9bc5ef99038b5edb8ea71e7427ae95fc5',
+  );
 });
 
 test('TS and Rust sign the same terms: the shared route hash', () => {

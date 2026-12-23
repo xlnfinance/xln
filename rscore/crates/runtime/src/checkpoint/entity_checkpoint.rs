@@ -443,7 +443,20 @@ mod tests {
 
     #[test]
     fn consensus_allowlist_matches_typescript_field_count() {
-        assert_eq!(CONSENSUS_FIELDS.len(), 35);
+        let source = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../core/entity/consensus/state-root.ts"
+        ));
+        let (_, declaration) = source
+            .split_once("const ENTITY_STATE_ROOT_FIELDS = [")
+            .unwrap();
+        let (fields, _) = declaration.split_once(']').unwrap();
+        let expected: Vec<_> = fields
+            .trim()
+            .split_terminator(',')
+            .map(|name| name.trim().trim_matches(['\'', '"']))
+            .collect();
+        assert_eq!(CONSENSUS_FIELDS, expected.as_slice());
     }
 
     #[test]

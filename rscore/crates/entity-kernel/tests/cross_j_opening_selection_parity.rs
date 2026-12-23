@@ -174,17 +174,6 @@ fn view(
     }
 }
 
-fn pull(order_id: &str, leg: &str, token: u64, amount: i64) -> CanonicalValue {
-    object([
-        ("pullId", string(&format!("{order_id}-{leg}"))),
-        ("tokenId", number(token)),
-        (
-            "signedAmount",
-            CanonicalValue::BigInt(scaled(order_id, amount).into()),
-        ),
-    ])
-}
-
 fn route(order_id: &str) -> CanonicalValue {
     let target_user = if order_id.ends_with("-other") {
         OTHER_TARGET_USER
@@ -238,12 +227,46 @@ fn route(order_id: &str) -> CanonicalValue {
                 ),
             ]),
         ),
-        ("sourcePull", pull(order_id, "source", 1, -10)),
-        ("targetPull", pull(order_id, "target", 2, -20)),
         ("status", string("intent")),
         ("createdAt", number(1_000)),
         ("updatedAt", number(1_000)),
     ])
+}
+
+// As in cases.ts, only the lock carries the two Pulls. Stored intents have neither.
+fn opening_route(order_id: &str) -> CanonicalValue {
+    let route = route(order_id);
+    let (source, target) = xln_rscore_engine::cross_j_route::absolute_deadlines(&route).unwrap();
+    let pull = |leg: &str, deadline: u64| {
+        let side = field(&route, leg);
+        let CanonicalValue::BigInt(amount) = field(side, "amount") else {
+            panic!("fixture leg amount")
+        };
+        object([
+            ("pullId", string(&format!("{order_id}-{leg}"))),
+            ("tokenId", field(side, "tokenId").clone()),
+            ("amount", CanonicalValue::BigInt(amount.clone())),
+            ("signedAmount", CanonicalValue::BigInt(-amount)),
+            ("deadline", number(deadline)),
+            (
+                "fullHash",
+                string(&repeated_hash(&format!("full:{order_id}"))),
+            ),
+            (
+                "partialRoot",
+                string(&repeated_hash(&format!("partial:{order_id}"))),
+            ),
+        ])
+    };
+    let pulls = [
+        ("sourcePull".into(), pull("source", source.get())),
+        ("targetPull".into(), pull("target", target.get())),
+    ];
+    let CanonicalValue::Object(mut fields) = route else {
+        panic!("fixture route")
+    };
+    fields.extend(pulls);
+    CanonicalValue::Object(fields)
 }
 
 fn tx(label: &str, role_name: &str) -> AccountTx {
@@ -271,7 +294,7 @@ fn tx(label: &str, role_name: &str) -> AccountTx {
     }
     assert_eq!(kind, "pull", "fixture transaction kind");
     AccountTx::CrossPullLock {
-        data: object([("leg", string(leg)), ("route", route(order_id))]),
+        data: object([("leg", string(leg)), ("route", opening_route(order_id))]),
     }
 }
 
