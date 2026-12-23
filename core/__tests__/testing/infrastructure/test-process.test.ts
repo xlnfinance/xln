@@ -52,7 +52,9 @@ test.each(['success', 'failure', 'timeout', 'exit', 'SIGINT', 'SIGTERM'] as cons
         ...(outcome === 'timeout' ? ['await new Promise(() => {});'] : []),
         ...(outcome === 'exit' ? ['process.exit(7);'] : []),
         ...(outcome === 'SIGINT' || outcome === 'SIGTERM'
-          ? [`process.kill(process.pid, '${outcome}'); await new Promise(() => {});`]
+          // A pending promise alone doesn't keep Bun alive after the leader exits.
+          // Keep the event loop running until the signal handler exits or the fixture times out.
+          ? [`process.kill(process.pid, '${outcome}'); await Bun.sleep(3_000);`]
           : []),
         '}, 2000);',
       ].join('\n'),
@@ -65,7 +67,7 @@ test.each(['success', 'failure', 'timeout', 'exit', 'SIGINT', 'SIGTERM'] as cons
         runner.once('exit', done);
       });
       const [, stderr] = await output;
-      expect(code).toBe(
+      expect(code, stderr).toBe(
         outcome === 'success'
           ? 0
           : outcome === 'exit'
