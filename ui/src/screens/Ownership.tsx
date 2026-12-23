@@ -403,7 +403,7 @@ export function Ownership() {
 												signerId={wallet.signerId}
 												disabled={busy !== null || !commandReady || !canActOnBoard}
 												busy={busy === 'activate'}
-												onComplete={() => void run('activate', 'The new board takes over once the Jurisdiction confirms it', () => completeBoardReplacement(wallet.entityId, wallet.signerId, targetId))}
+												onComplete={() => void run('activate', 'The new board takes over as soon as the chain confirms it', () => completeBoardReplacement(wallet.entityId, wallet.signerId, targetId))}
 											/>
 										) : <p className="note" data-testid="takeover-no-pending">No replacement of this board is under way.</p>}
 									</>

@@ -104,12 +104,12 @@ export function BoardroomPanel({
 
 			{!isDirector ? (
 				<p className="note" style={{ marginTop: 8 }} data-testid="boardroom-observer-note">
-					Your active signer is not on this board. You have full read-only visibility into books, reserves, and live board resolutions, without voting authority.
+					You are not on this board. You see its books and its decisions, but you cannot vote.
 				</p>
 			) : !boardReady ? (
 				<>
 					<p className="note" style={{ marginTop: 8 }} data-testid="boardroom-syncing-note">
-						{pending ? `${pending.title}. ${pending.note}` : 'Syncing registered board in Jurisdiction. Governance actions unlock once board certification commits.'}
+						{pending ? `${pending.title}. ${pending.note}` : 'The chain is confirming this board. You can vote as soon as it is confirmed.'}
 					</p>
 					{pending && creator ? <ConnectDevices entityId={entityId} seats={otherSeats} /> : null}
 				</>
@@ -131,7 +131,7 @@ export function BoardroomPanel({
 						disabled={!commandReady || !boardReady || busy !== null || !resolutionText.trim()}
 						data-testid="boardroom-propose-resolution"
 						onClick={() =>
-							void onRun('propose-resolution', 'Board resolution submitted to consensus', async () => {
+							void onRun('propose-resolution', 'The board has your proposal', async () => {
 								await submitBoardResolution(entityId, signerId, resolutionText);
 								setResolutionText('');
 							})}
@@ -144,7 +144,7 @@ export function BoardroomPanel({
 			<div style={{ marginTop: 12 }} data-testid="boardroom-proposals-list">
 				{proposals.length === 0 ? (
 					<p className="note" style={{ margin: 0 }}>
-						No open board resolutions. Passed or vetoed resolutions execute atomically in EntityState and clear from the open queue.
+						No open decisions. A decision takes effect and leaves this list as soon as enough votes agree.
 					</p>
 				) : (
 					proposals.map(proposal => (
@@ -203,7 +203,7 @@ export function BoardroomPanel({
 					signerId={signerId}
 					disabled={!isDirector || !commandReady || !boardReady || busy !== null}
 					busy={busy === 'complete-board'}
-					onComplete={() => void onRun('complete-board', 'The new board takes over once the Jurisdiction confirms it', () => completeBoardReplacement(entityId, signerId, entityId))}
+					onComplete={() => void onRun('complete-board', 'The new board takes over as soon as the chain confirms it', () => completeBoardReplacement(entityId, signerId, entityId))}
 				/>
 			) : numbered && isDirector && config ? (
 				<div style={{ marginTop: 10 }}>
