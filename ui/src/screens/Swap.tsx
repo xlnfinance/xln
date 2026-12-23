@@ -783,9 +783,8 @@ export function Swap() {
                 <details className="ux-help">
                   <summary>?</summary>
                   <p className="note">
-                    An order rests until you cancel it. If the hub stops answering, this wallet has one day to settle
-                    the order on both networks. Use Clear to settle fills, or Cancel rest to settle fills and release
-                    the remaining hold.
+                    Orders stay open until filled or canceled. Use Clear to settle fills, or Cancel rest to also
+                    release the remaining hold. Keep your node online until both networks settle.
                   </p>
                 </details>
               </div>

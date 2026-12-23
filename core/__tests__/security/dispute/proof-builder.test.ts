@@ -86,17 +86,17 @@ describe('proof-builder dispute hash', () => {
     );
 
   test('keeps every growing transformer atom inside the physical storage-row budget', () => {
-    const proof = proofWithSameJOffers(20, 21, 32);
+    const proof = proofWithSameJOffers(20, 25, 32);
     // The complete object exceeds the retired 9 KB pseudo-leaf limit, but it
     // is a Patricia graph whose actual scalar records remain independently
-    // storable. This is the exact MM + cross-j combination that wedged H3.
+    // storable. Use one more six-word Pull than fits in one atom.
     expect(encodeAccountStateValue(proof.proofBodyStruct).byteLength).toBeGreaterThan(9_000);
     const batches = proof.runtimeProofBody.transformers.flatMap(clause => ('batch' in clause ? [clause.batch] : []));
     expect(batches.map(batch => [batch.payments.length, batch.swaps.length, batch.pulls.length])).toEqual([
       [29, 0, 0],
       [3, 0, 0],
       [0, 20, 0],
-      [0, 0, 20],
+      [0, 0, 24],
       [0, 0, 1],
     ]);
     const expectedHashes = Array.from({ length: 32 }, (_, index) => `lock-${index}`)
@@ -288,6 +288,7 @@ describe('proof-builder dispute hash', () => {
             amount: 23n,
             fullHash: '0x' + '33'.repeat(32),
             partialRoot: '0x' + '44'.repeat(32),
+            crossJurisdiction: { leg: 'source' },
           },
         ],
       ]),
@@ -350,6 +351,7 @@ describe('proof-builder dispute hash', () => {
             amount: 23n,
             fullHash: '0x' + '33'.repeat(32),
             partialRoot: '0x' + '44'.repeat(32),
+            crossJurisdiction: { leg: 'source' },
           },
         ],
         [
@@ -359,6 +361,7 @@ describe('proof-builder dispute hash', () => {
             amount: -29n,
             fullHash: '0x' + '55'.repeat(32),
             partialRoot: '0x' + '66'.repeat(32),
+            crossJurisdiction: { leg: 'target' },
           },
         ],
       ]),
@@ -442,6 +445,7 @@ describe('proof-builder dispute hash', () => {
             amount: 11n,
             fullHash: `0x${'77'.repeat(32)}`,
             partialRoot: `0x${'88'.repeat(32)}`,
+            crossJurisdiction: { leg: 'source' },
           },
         ],
       ]),

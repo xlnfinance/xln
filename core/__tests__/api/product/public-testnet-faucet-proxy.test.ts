@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { safeStringify } from '../../../protocol/serialization';
 import { preparePublicTestnetOffchainFaucet } from '../../../node/api/server/faucet/public-testnet-proxy';
 
 const testnetEnv = {
@@ -23,7 +24,7 @@ const post = (endpoint = path, overrides: Record<string, unknown> = {}, origin =
       authorization: 'Bearer local-control-token',
       cookie: 'local-session=private',
     },
-    body: JSON.stringify({ ...payment, ...overrides }),
+    body: safeStringify({ ...payment, ...overrides }),
   });
 
 describe('local daemon public testnet offchain faucet', () => {

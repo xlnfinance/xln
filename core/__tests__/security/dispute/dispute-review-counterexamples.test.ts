@@ -64,10 +64,11 @@ function setupKnownPayment() {
 
 test('review 1: unregistered Pull counter-proof cannot queue finalization after timeout', async () => {
   const { env, state, account, proof } = setup();
+  state.timestamp = (100 + 3 * 86_400 + 1) * 1_000;
   account.status = 'disputed';
   account.activeDispute = {
     startedByLeft: false, initialNonce: 7, initialProposerIsLeft: true,
-    initialProofbodyHash: proof.proofBodyHash, disputeTimeout: 100, jNonce: 0,
+    initialProofbodyHash: proof.proofBodyHash, disputeStartTimestamp: 100, disputeTimeout: 172_900, jNonce: 0,
     observedOnChain: true, finalizeQueued: false, starterInitialArguments: '0x',
     starterCounterArguments: '0x', starterCounterProofCommitment: ZeroHash,
   };
@@ -329,16 +330,17 @@ test("a finalize joins the queue beside another peer's parked exit and leaves fi
   // With one slot for the whole draft, a peer's exit parked for a day held back every
   // other dispute of the Entity, or halted it.
   const { env, state, account, proof } = setup();
+  state.timestamp = (100 + 3 * 86_400 + 1) * 1_000;
   account.status = 'disputed';
   account.activeDispute = {
     startedByLeft: false, initialNonce: 7, initialProposerIsLeft: true,
-    initialProofbodyHash: proof.proofBodyHash, disputeTimeout: 100, jNonce: 0,
+    initialProofbodyHash: proof.proofBodyHash, disputeStartTimestamp: 100, disputeTimeout: 172_900, jNonce: 0,
     observedOnChain: true, finalizeQueued: false, starterInitialArguments: '0x',
     starterCounterArguments: '0x', starterCounterProofCommitment: ZeroHash,
     selectedCounterNonce: 8, selectedCounterProposerIsLeft: false, selectedCounterProofbodyHash: proof.proofBodyHash,
   };
   state.jBatchState = initJBatch();
-  state.jBatchState.batch.disputeFinalizations.push(foreignExit(proof, 100_000));
+  state.jBatchState.batch.disputeFinalizations.push(foreignExit(proof, 345_700));
   const { newState } = await handleDisputeFinalize(
     state, { type: 'disputeFinalize', data: { counterpartyEntityId: peer } }, env,
   );

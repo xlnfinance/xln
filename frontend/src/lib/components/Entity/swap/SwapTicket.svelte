@@ -334,8 +334,8 @@
     <section class="cross-j-safety-banner" data-testid="cross-j-safety-banner" aria-live="polite">
       <strong>Stay online for this cross-network swap</strong>
       <span>
-        The order rests until you cancel it. If the hub stops answering, this wallet settles on both networks by
-        itself, and nobody else can do it for you.
+        Partial fills use 65,535 steps. To release unused funds, cancel the remaining order manually.
+        Keep your node online until both networks settle.
       </span>
     </section>
   {/if}

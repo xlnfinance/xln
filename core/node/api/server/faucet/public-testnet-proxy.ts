@@ -1,3 +1,4 @@
+import { safeStringify } from '../../../../protocol/serialization';
 import { normalizeRuntimeId } from '../../../../protocol/identity/runtime-id';
 import { isLocalOperatorRequest } from '../health/redaction';
 import { fetchRpcProxyText } from '../rpc/proxy-safety';
@@ -45,7 +46,7 @@ export async function preparePublicTestnetOffchainFaucet(
     method: 'POST',
     redirect: 'error',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ userEntityId, userRuntimeId, hubEntityId, tokenId, amount }),
+    body: safeStringify({ userEntityId, userRuntimeId, hubEntityId, tokenId, amount }),
   });
 }
 

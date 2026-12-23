@@ -71,7 +71,6 @@ describe('j-batch contract limits', () => {
       batchAddHashLadderRegistration(state, {
         fullHash: secret(1_000 + index),
         partialRoot: secret(2_000 + index),
-        deadline: 100,
         witness: {
           fillRatio: 1,
           fullSecret: secret(81),
@@ -121,7 +120,6 @@ describe('j-batch contract limits', () => {
     batch.hashLadderRegistrations.push({
       fullHash: secret(98),
       partialRoot: secret(99),
-      deadline: 1_700_000_000,
       witness: {
         fillRatio: 0x1234,
         fullSecret: secret(93),

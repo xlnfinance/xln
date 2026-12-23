@@ -89,7 +89,6 @@ const makeFixture = async (): Promise<ValidationContext> => {
         amount: 5n,
         fullHash: digest('32'),
         partialRoot: digest('33'),
-        deadline: 2_000,
         createdHeight: 1,
         createdTimestamp: 1_000,
         crossJurisdiction: {
@@ -481,12 +480,12 @@ describe('persisted AccountReplica semantic boundary', () => {
     const fixture = await makeFixture();
     const restored = admit(fixture);
     expect(restored.currentHeight).toBe(1);
-    expect(restored.state.pulls?.get('pull-1')?.deadline).toBe(2_000);
+    expect(restored.state.pulls?.get('pull-1')?.crossJurisdiction.leg).toBe('source');
     expect(computeAccountStateRoot(restored.state)).toBe(restored.currentFrame.accountStateRoot);
     expect(computeAccountStateRootCold(restored.state)).toBe(restored.currentFrame.accountStateRoot);
   });
 
-  test('binds a changed Pull deadline identically in hot, cold, and hydrated roots', async () => {
+  test('binds a changed Pull cross-jurisdiction leg identically in hot, cold, and hydrated roots', async () => {
     const fixture = await makeFixture();
     const live = admit(fixture);
     const pulls = live.state.pulls;
@@ -494,22 +493,22 @@ describe('persisted AccountReplica semantic boundary', () => {
     if (!pull || !pulls) throw new Error('TEST_PULL_MISSING');
     const before = computeAccountStateRoot(live.state);
     live.state.pulls = requirePersistentAccountStateMap(pulls, 'pulls')
-      .updated('pull-1', { ...pull, deadline: 2_001 });
+      .updated('pull-1', { ...pull, crossJurisdiction: { ...pull.crossJurisdiction, leg: 'target' } });
     const hot = computeAccountStateRoot(live.state);
     expect(hot).not.toBe(before);
     expect(hot).toBe(computeAccountStateRootCold(live.state));
-    object(fixture.doc.state.pulls?.get('pull-1'))['deadline'] = 2_001;
+    object(object(fixture.doc.state.pulls?.get('pull-1'))['crossJurisdiction'])['leg'] = 'target';
     const restored = admit(fixture);
     const after = computeAccountStateRoot(restored.state);
-    expect(restored.state.pulls?.get('pull-1')?.deadline).toBe(2_001);
+    expect(restored.state.pulls?.get('pull-1')?.crossJurisdiction.leg).toBe('target');
     expect(after).toBe(hot);
     expect(after).toBe(computeAccountStateRootCold(restored.state));
   });
 
-  test('rejects an obsolete Pull without its signed deadline', async () => {
+  test('rejects an obsolete Pull carrying its retired deadline field', async () => {
     const fixture = await makeFixture();
-    delete object(fixture.doc.state.pulls?.get('pull-1'))['deadline'];
-    expect(() => admit(fixture)).toThrow('missing=deadline');
+    object(fixture.doc.state.pulls?.get('pull-1'))['deadline'] = 2_000;
+    expect(() => admit(fixture)).toThrow('extra=deadline');
   });
 
   test('accepts the signed 24-hour user clock after authoritative serialization', async () => {

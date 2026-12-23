@@ -354,19 +354,19 @@ describe('audit dispute and HTLC regressions', () => {
 
   test('GPT cross-j & R2C: empty transformers decode to undefined while closed accounts refuse R2C', async () => {
     const pull = {
-      deadline: 1_000,
+      pullId: 'source', tokenId: 1, amount: 10n,
       fullHash: entity('aa'),
       partialRoot: entity('bb'),
       signedAmount: 10n,
     };
     const emptyProof = { watchSeed: ethers.ZeroHash, offdeltas: [], transformers: [] };
-    expect(findExactSignedProofBodyPull(emptyProof, pull, auditTransformerAddress)).toBeUndefined();
+    expect(findExactSignedProofBodyPull(emptyProof, pull, 'source', auditTransformerAddress)).toBeUndefined();
     const opaqueOnly = {
       watchSeed: ethers.ZeroHash,
       offdeltas: [],
       transformers: [{ transformerAddress: addr('99'), encodedBatch: '0x' }],
     };
-    expect(() => findExactSignedProofBodyPull(opaqueOnly, pull, auditTransformerAddress)).toThrow(
+    expect(() => findExactSignedProofBodyPull(opaqueOnly, pull, 'source', auditTransformerAddress)).toThrow(
       'CROSS_J_FINAL_CLAUSE_EVALUATOR_MISSING',
     );
 

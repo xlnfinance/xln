@@ -177,7 +177,6 @@ describe('two-validator replay uses Entity-certified jurisdiction height', () =>
         amount: 1n,
         fullHash: `0x${'cd'.repeat(32)}`,
         partialRoot: `0x${'ef'.repeat(32)}`,
-        deadline: 150,
         crossJurisdiction: {
           orderId: 'order-1',
           routeHash: `0x${'12'.repeat(32)}`,
@@ -193,6 +192,7 @@ describe('two-validator replay uses Entity-certified jurisdiction height', () =>
       startedByLeft: true,
       initialProofbodyHash: proof.proofBodyHash,
       initialNonce: 1,
+      disputeStartTimestamp: 80,
       disputeTimeout: 120,
       jNonce: 0,
       starterInitialArguments: '0x',
@@ -207,18 +207,20 @@ describe('two-validator replay uses Entity-certified jurisdiction height', () =>
       data: { counterpartyEntityId: counterpartyId },
     } satisfies Extract<EntityTx, { type: 'disputeFinalize' }>;
 
-    // Court._starterMinFinalizeTime = max(120, 150) + 1 + 30 = 181. At 180s (151..180), starter must defer.
-    state.timestamp = 180_000;
+    // A Source Pull accepts evidence for one day from dispute start, then the non-starter gets 30s.
+    const submitAt = 80 + 86_400 + 1 + 30;
+    const submitMs = submitAt * 1_000;
+    state.timestamp = submitMs - 1;
     const early = await handleDisputeFinalize(state, tx, envAt(120));
     expect(early.newState.jBatchState?.batch.disputeFinalizations ?? []).toEqual([]);
-    expect(early.newState.crontabState?.hooks.get(`dispute-deadline:${counterpartyId}`)?.triggerAt).toBe(181_000);
+    expect(early.newState.crontabState?.hooks.get(`dispute-deadline:${counterpartyId}`)?.triggerAt).toBe(submitMs);
 
-    state.timestamp = 181_000;
+    state.timestamp = submitMs;
     const ready = await handleDisputeFinalize(state, tx, envAt(120));
     expect(ready.newState.jBatchState?.batch.disputeFinalizations[0])
-      .toMatchObject({ finalNonce: 1, submitNotBeforeTimestamp: 181 });
+      .toMatchObject({ finalNonce: 1, submitNotBeforeTimestamp: submitAt });
 
-    // queueStartedProposalExit on observed DisputeStarted with no activeDispute also uses 181.
+    // queueStartedProposalExit on observed DisputeStarted with no activeDispute must use the same clock.
     const exitEnv = envAt(1);
     const exitSigner = registerTestSigner(exitEnv, 'pull-exit-starter');
     const exitState = makeState(entityId, exitSigner, jurisdiction, counterpartyId);
@@ -283,9 +285,9 @@ describe('two-validator replay uses Entity-certified jurisdiction height', () =>
       exitEnv,
     );
     expect(exitResult.newState.jBatchState?.batch.disputeFinalizations[0])
-      .toMatchObject({ finalNonce: 1, submitNotBeforeTimestamp: 181 });
+      .toMatchObject({ finalNonce: 1, submitNotBeforeTimestamp: submitAt });
 
-    // Queued Pull exit must defer from disputeTimeout (120s) to submitNotBeforeTimestamp (181s) and broadcast at 181s.
+    // The timeout hook must rearm for the first legal broadcast.
     const exitHook = exitResult.newState.crontabState!.hooks.get(`dispute-deadline:${counterpartyId}`)!;
     expect(exitHook).toBeDefined();
     exitResult.newState.timestamp = 120_000;
@@ -305,9 +307,9 @@ describe('two-validator replay uses Entity-certified jurisdiction height', () =>
     );
     expect((wakeEarly.approvedEntityTxs ?? []).filter(tx => tx.type === 'j_broadcast')).toHaveLength(0);
     const rearmedHook = wakeEarly.newState.crontabState!.hooks.get(exitHook.id)!;
-    expect(rearmedHook.triggerAt).toBe(181_000);
+    expect(rearmedHook.triggerAt).toBe(submitMs);
 
-    wakeEarly.newState.timestamp = 181_000;
+    wakeEarly.newState.timestamp = submitMs;
     const wakeReady = await handleScheduledWakeEntityTx(
       exitEnv,
       createEntityFrameCandidateState(wakeEarly.newState),
@@ -316,8 +318,8 @@ describe('two-validator replay uses Entity-certified jurisdiction height', () =>
         data: {
           version: 1,
           proposerSignerId: exitSigner,
-          dueAt: 181_000,
-          jobs: [{ kind: 'hook', id: rearmedHook.id, dueAt: 181_000 }],
+          dueAt: submitMs,
+          jobs: [{ kind: 'hook', id: rearmedHook.id, dueAt: submitMs }],
         },
       },
       false,
@@ -335,8 +337,11 @@ describe('two-validator replay uses Entity-certified jurisdiction height', () =>
     expect(broadcastResult.jOutputs).toHaveLength(1);
   });
 
-  test('boundary Pull deadline near MAX_SAFE_INTEGER clamps wake target instead of halting runtime', async () => {
+  test('boundary Pull window near MAX_SAFE_INTEGER clamps wake target instead of halting runtime', async () => {
     const maxSecForMs = Math.floor(Number.MAX_SAFE_INTEGER / 1_000);
+    const start = maxSecForMs - 86_400;
+    const timeout = start + 10 + 30;
+    const timeoutMs = timeout * 1_000;
     const state = baseState();
     state.crontabState = initCrontab();
     const account = openWritableEntityAccounts(state).getForWrite(counterpartyId)!;
@@ -349,7 +354,6 @@ describe('two-validator replay uses Entity-certified jurisdiction height', () =>
         amount: 1n,
         fullHash: `0x${'cd'.repeat(32)}`,
         partialRoot: `0x${'ef'.repeat(32)}`,
-        deadline: maxSecForMs,
         crossJurisdiction: {
           orderId: 'order-boundary',
           routeHash: `0x${'12'.repeat(32)}`,
@@ -365,7 +369,8 @@ describe('two-validator replay uses Entity-certified jurisdiction height', () =>
       startedByLeft: true,
       initialProofbodyHash: proof.proofBodyHash,
       initialNonce: 1,
-      disputeTimeout: 120,
+      disputeStartTimestamp: start,
+      disputeTimeout: timeout,
       jNonce: 0,
       starterInitialArguments: '0x',
       starterCounterArguments: '0x',
@@ -379,7 +384,7 @@ describe('two-validator replay uses Entity-certified jurisdiction height', () =>
       data: { counterpartyEntityId: counterpartyId },
     } satisfies Extract<EntityTx, { type: 'disputeFinalize' }>;
 
-    state.timestamp = 120_000;
+    state.timestamp = timeoutMs;
     const early = await handleDisputeFinalize(state, tx, envAt(120));
     expect(early.newState.jBatchState?.batch.disputeFinalizations ?? []).toEqual([]);
     expect(early.newState.crontabState?.hooks.get(`dispute-deadline:${counterpartyId}`)?.triggerAt)
@@ -430,8 +435,8 @@ describe('two-validator replay uses Entity-certified jurisdiction height', () =>
         starterInitialArguments: '0x',
         starterCounterArguments: '0x',
         starterCounterProofCommitment: ZeroHash,
-        disputeStartTimestamp: 80,
-        disputeTimeout: 120,
+        disputeStartTimestamp: start,
+        disputeTimeout: timeout,
         leftResponseSeconds: 10,
         rightResponseSeconds: 30,
       },
@@ -452,7 +457,7 @@ describe('two-validator replay uses Entity-certified jurisdiction height', () =>
       .toMatchObject({ finalNonce: 1, submitNotBeforeTimestamp: maxSecForMs + 31 });
 
     const exitHook = exitResult.newState.crontabState!.hooks.get(`dispute-deadline:${counterpartyId}`)!;
-    exitResult.newState.timestamp = 120_000;
+    exitResult.newState.timestamp = timeoutMs;
     const wakeClamped = await handleScheduledWakeEntityTx(
       exitEnv,
       createEntityFrameCandidateState(exitResult.newState),
@@ -461,8 +466,8 @@ describe('two-validator replay uses Entity-certified jurisdiction height', () =>
         data: {
           version: 1,
           proposerSignerId: exitSigner,
-          dueAt: 120_000,
-          jobs: [{ kind: 'hook', id: exitHook.id, dueAt: 120_000 }],
+          dueAt: timeoutMs,
+          jobs: [{ kind: 'hook', id: exitHook.id, dueAt: timeoutMs }],
         },
       },
       false,

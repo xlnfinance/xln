@@ -153,10 +153,8 @@ export function Watchtower({ accountCount }: { accountCount: number }) {
         {backup?.label ?? 'This wallet lives in a remote runtime. This device has no copy to back up.'}
       </p>
       <p className="note" style={{ marginTop: 8 }}>
-        A tower keeps an encrypted copy of your latest signed pages. It sees a random-looking name, the size and the
-        ciphertext; the key that opens it never leaves this device. For a live cross-network swap it also gets the hash,
-        both networks and the deadline, so it can carry the hub’s proof across while you are offline. Anyone can run
-        one, including you.
+        Your watchtower stores an encrypted backup. The key stays on this device.
+        Keep your node online during cross-network swaps. The tower cannot settle them for you.
       </p>
 
       <div className="chips" style={{ marginTop: 12 }} role="radiogroup" aria-label="Recovery mode">

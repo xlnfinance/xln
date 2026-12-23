@@ -30,7 +30,7 @@ export async function hasLocalPairingDaemon(url: URL): Promise<boolean> {
 
 export function hasLocalPairingLink(url: URL): boolean {
   const fragment = launchFragment(url);
-  return LAUNCH_PARAMS.some(key => fragment.has(key) || url.searchParams.has(key));
+  return fragment.has(PAIR_PARAM) || url.searchParams.has(PAIR_PARAM);
 }
 
 export function stripLocalPairingLink(url: URL): URL {

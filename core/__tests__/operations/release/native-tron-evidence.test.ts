@@ -33,7 +33,7 @@ const fixture = () => {
   return { root, stand, output: join(root, 'manifest.json') };
 };
 
-test('native evidence pins ten allowlisted artifacts to a fresh stand and a specific Git tree', () => {
+test('native evidence pins nine allowlisted artifacts to a fresh stand and a specific Git tree', () => {
   const { root, stand, output } = fixture();
   expect(reserveNativeTronStand(root)).not.toBe(stand);
   writeFileSync(join(stand, 'node.stdout.log'), 'private diagnostic');
@@ -43,7 +43,8 @@ test('native evidence pins ten allowlisted artifacts to a fresh stand and a spec
   const manifest = JSON.parse(bytes.toString());
   expect(manifest).toMatchObject({ gitHead: source.head, gitTree: source.tree, releasePathsDirty: false });
   expect(manifest.artifacts.map((a: { path: string }) => a.path)).toEqual([...nativeTronArtifacts]);
-  expect(manifest.artifacts).toHaveLength(10);
+  expect(manifest.artifacts).toHaveLength(9);
+  expect(nativeTronArtifacts).not.toContain('reveal-port.json');
   expect(bytes.toString()).not.toContain('node.stdout.log');
   expect(bytes.toString()).not.toContain('private diagnostic');
   expect(() => verifyNativeTronEvidence(stand, evidence, source)).not.toThrow();

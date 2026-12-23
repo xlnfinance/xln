@@ -26,6 +26,9 @@ test('only a single launcher fragment on the local wallet can pair', () => {
     expect(() => readLocalPairingToken(url)).toThrow();
     expect(stripLocalPairingLink(url).href).not.toContain(pairingToken);
   }
+  for (const suffix of ['?xlnOnboarding=create', '#xlnEntity=abc', '?xlnEntity=abc#runtime=remote&ws=wss://example.com']) {
+    expect(hasLocalPairingLink(new URL('/ui/' + suffix, 'https://xln.finance'))).toBe(false);
+  }
   const invoice = new URL('/ui/#pay/an-invoice', launchOrigin);
   expect(hasLocalPairingLink(invoice)).toBe(false);
   expect(stripLocalPairingLink(invoice).href).toBe(invoice.href);

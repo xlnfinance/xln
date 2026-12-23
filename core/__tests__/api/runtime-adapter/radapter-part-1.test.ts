@@ -2823,20 +2823,21 @@ test('cross-order reads the exact old order, omitting secrets and detaching comm
     entityHeight: 7,
     orderId: 'old/swap:1',
     status: 'settled',
-    tradingEndsAt: 172_800_000,
     updatedAt: 700,
   });
   route.status = 'clearing';
   expect(result.status).toBe('settled');
 });
 
-test('cross-order trading cutoff follows the signed creation second and never changes status', async () => {
+test('cross-order reads keep open orders live past the opening window without inventing an expiry', async () => {
   const { route, read } = makeCrossOrderReadFixture();
   route.createdAt = 123_999;
   for (const status of ['resting', 'partially_filled'] as const) {
     route.status = status;
     route.updatedAt = 172_923_001;
-    expect(await read()).toMatchObject({ status, tradingEndsAt: 172_923_000 });
+    const result = await read();
+    expect(result).toMatchObject({ status, updatedAt: route.updatedAt });
+    expect(result).not.toHaveProperty('tradingEndsAt');
   }
 });
 
