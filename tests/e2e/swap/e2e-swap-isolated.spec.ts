@@ -960,8 +960,8 @@ test.describe('E2E Swap Isolated Flow', () => {
         await expect(stpOrder.locator('summary')).toContainText('Closed');
         await stpOrder.locator('summary').click();
         await expect(stpOrder.getByText(/^STP:/)).toBeVisible();
-        await expect(stpOrder.locator('[data-field="gave"]')).toHaveText('Not recorded');
-        await expect(stpOrder.locator('[data-field="received"]')).toHaveText('Not recorded');
+        await expect(stpOrder.locator('[data-field="gave"]')).toHaveAttribute('data-amount', '0');
+        await expect(stpOrder.locator('[data-field="received"]')).toHaveAttribute('data-amount', '0');
         await alicePage.screenshot({ path: testInfo.outputPath('peer-self-trade.png'), fullPage: true });
       } finally {
         await aliceContext?.close().catch(() => {});
