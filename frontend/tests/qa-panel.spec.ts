@@ -24,6 +24,7 @@ test('a published page shows every user flow and its gaps but cannot start a tes
   await expect(panel.getByRole('alert')).toHaveCount(0);
   await panel.locator('[data-flow="shares-trade"] > a').first().click();
   await expect(page.getByTestId('qa-flow')).toContainText('No browser test covers this flow');
+  await expect(page.getByTestId('qa-story').getByRole('listitem').first()).toContainText('The board releases shares from the treasury');
   await expect(panel.getByRole('button')).toHaveCount(0);
   await panel.getByRole('link', { name: 'Load tests' }).click();
   await expect(page.getByTestId('qa-recordings')).toBeVisible();
@@ -176,6 +177,18 @@ test('a person reads a failure, walks through its steps, and runs a flow to its 
       await expect(detail).toContainText('No browser test covers this flow');
       await expect(detail.getByRole('button')).toHaveCount(0);
 
+      // A flow from the end of the list, chosen on a scrolled page, still shows its title and what happens in it.
+      const story = page.getByTestId('qa-story').getByRole('listitem');
+      await row('pay').getByRole('link').first().click();
+      await expect(facts.getByRole('alert')).toBeVisible();
+      await page.evaluate(() => scrollTo(0, 400));
+      await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(100);
+      await row('custody-money').getByRole('link').first().click();
+      await expect(detail.getByRole('heading', { name: 'Deposit to the exchange, trade and withdraw' })).toBeVisible();
+      await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+      await expect(story.last()).toContainText('simulated market');
+      await expect(page.getByTestId('qa-status')).toHaveText('Never run');
+
       // On a phone the list and the flow are two screens.
       await page.setViewportSize({ width: 390, height: 844 });
       await detail.getByRole('link', { name: 'All flows' }).click();
@@ -185,6 +198,7 @@ test('a person reads a failure, walks through its steps, and runs a flow to its 
       await row('pay').getByRole('link').first().click();
       await expect(facts.getByRole('alert')).toBeVisible();
       await expect(row('pay')).toBeHidden();
+      await expect(story.first()).toBeInViewport();
       await noOverflow(page, 390);
       await page.screenshot({ path: testInfo.outputPath('qa-flow-mobile.png'), fullPage: true });
 

@@ -46,6 +46,8 @@ the run fails and its recording is deleted. Use the switch in every spec that sh
 
 Flows live in `core/qa/flow/catalog.ts`, each with the specs that prove it. `check:e2e-categories`
 fails when a browser spec is in no flow, a listed test does not exist or a title was forgotten.
+Every flow also needs three to six plain sentences: what the person does, what xln does in answer,
+what is signed or saved and when the chain is touched. The page shows them above the recording.
 
 A spec gets recorded without extra code. Specs in `ui/tests/` import `test` from `./test`, specs in
 `tests/` from `tests/global-setup.mts`. Start each step with a plain sentence:

@@ -95,8 +95,8 @@
 
   function readHash() {
     hash = location.hash;
-    // On a phone the flow replaces the list, so it starts at the top.
-    if (matchMedia('(max-width: 899px)').matches) scrollTo(0, 0);
+    // The title of the chosen flow is at the top. On a desktop the list keeps its own scroll.
+    scrollTo(0, 0);
   }
 
   onMount(() => {
@@ -186,6 +186,8 @@
           {/if}
         </p>
         {#if summary?.step && status === 'failed'}<p class="failed">{summary.step}</p>{/if}
+        <h3>What happens</h3>
+        <ol data-testid="qa-story">{#each flow.story as sentence (sentence)}<li>{sentence}</li>{/each}</ol>
         {#if flow[wallet].length === 0}
           <p>No browser test covers this flow in the {WALLET_NAMES[wallet]} wallet yet.</p>
         {:else}
@@ -246,6 +248,9 @@ bun run qa:flow {flow.id} --wallet={wallet}</pre>
   article { min-width: 0; }
   article h2 { font-size: 24px; letter-spacing: -.015em; margin-bottom: 14px; }
   article > p { margin: 12px 0; }
+  h3 { margin: 20px 0 6px; font-size: 15px; font-weight: 600; }
+  ol { max-width: 70ch; margin: 0 0 24px; padding-left: 22px; }
+  li { padding: 3px 0; }
   article > details { margin-top: 28px; font-size: 14px; color: var(--sub); }
   summary { cursor: pointer; }
   pre { font: 12px/1.6 ui-monospace, monospace; white-space: pre-wrap; }
