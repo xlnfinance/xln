@@ -3,10 +3,11 @@
  * machines committed meanwhile and the browser console errors. The QA page shows these files.
  *
  * Off unless XLN_FLOW_DIR names the run directory, so release gates run exactly the test they always ran.
+ * A spec that switches its video off is never recorded: only its steps, times and result are written.
  * A step lasts until the next one starts. `test.step('...')` and `flowStep('...')` both start a step.
  */
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename, join, relative } from 'node:path';
 import type { Browser, BrowserContext, Page, test as playwrightTest, TestInfo, TestStepInfo } from '@playwright/test';
 import type { FlowStep, FlowTest, MachineLine } from '../../../core/qa/flow/evidence';
 import { redactQaSecretText } from '../../../core/qa/redact';
@@ -15,6 +16,7 @@ import type { RuntimeAdapterFrameSummary } from '../../../core/node/api/runtime-
 import type { RuntimeAdapterActivityPage, RuntimeAdapterReadQuery } from '../../../core/node/api/runtime-adapter/types';
 
 const ROOT = process.env['XLN_FLOW_DIR'];
+const REPO = process.env['XLN_FLOW_REPO'] ?? '';
 const MAX_PICTURES = 4;
 /** The newest frames of a step are described; a longer step says how many it had. */
 const MAX_FRAMES = 12;
@@ -128,10 +130,12 @@ class FlowRecorder {
   private queue: Promise<void> = Promise.resolve();
   private finished = false;
 
-  constructor(root: string, private readonly info: TestInfo) {
+  constructor(root: string, private readonly info: TestInfo, readonly hidden: boolean) {
     const startedAt = Date.now();
     this.directory = join(root, `test-${startedAt}-${info.workerIndex}`);
-    this.record = { title: info.title, startedAt, durationMs: 0, status: 'running', steps: [], videos: [] };
+    this.record = {
+      file: relative(REPO, info.file), title: info.title, hidden, startedAt, durationMs: 0, status: 'running', steps: [], videos: [],
+    };
     mkdirSync(this.directory, { recursive: true });
     this.open('Prepare');
     this.save();
@@ -161,6 +165,7 @@ class FlowRecorder {
 
   /** A page opened before this test, by a file whose tests share one wallet, is recorded but not closed. */
   watch(context: BrowserContext, shared = false): void {
+    if (this.hidden) return;
     if (!shared) this.own.add(context);
     const add = (page: Page): void => { this.pages.set(page, { number: this.pages.size + 1, openedMs: Math.max(0, this.now) }); };
     context.pages().forEach(add);
@@ -183,7 +188,7 @@ class FlowRecorder {
 
   /** Fill the current step with what is visible now. Failing to look never changes the result of the test. */
   private async look(): Promise<void> {
-    if (this.finished) return;
+    if (this.finished || this.hidden) return;
     const startedAt = Date.now();
     const step = this.current;
     const open = [...this.pages].filter(([page]) => !page.isClosed() && page.url() !== 'about:blank').slice(-MAX_PICTURES);
@@ -240,7 +245,9 @@ class FlowRecorder {
       const passed = this.info.status === 'passed';
       const errors = this.info.errors.map(error => {
         const line = /(?:ui\/|frontend\/)?tests\/[\w./-]+:\d+/.exec(error.stack ?? '')?.[0];
-        return clean(error.message ?? error.value ?? 'Unknown error') + (line ? `\nat ${line}` : '');
+        // The text of an error quotes the screen and the typed values.
+        const text = this.hidden ? 'The error text is not kept.' : clean(error.message ?? error.value ?? 'Unknown error');
+        return text + (line ? `\nat ${line}` : '');
       });
       this.closeStep(passed ? 'passed' : 'failed', passed ? '' : errors.join('\n\n') || `The test ended as ${this.info.status}.`);
       if (this.record.steps.length === 1 && this.current.title === 'Prepare') this.current.title = this.record.title;
@@ -277,7 +284,7 @@ const observe = (browser: Browser): void => {
   const newContext = browser.newContext.bind(browser);
   browser.newContext = async options => {
     const recorder = active();
-    const context = await newContext(recorder
+    const context = await newContext(recorder && !recorder.hidden
       ? { ...options, recordVideo: { ...options?.recordVideo, dir: recorder.videoDirectory } }
       : options);
     recorder?.watch(context);
@@ -290,8 +297,8 @@ type PlaywrightTest = typeof playwrightTest;
 export const recordFlows = (base: PlaywrightTest): PlaywrightTest => {
   if (!ROOT) return base;
   const recorded = base.extend<{ flowRecorder: FlowRecorder; flowEnd: void }>({
-    flowRecorder: [async ({ browser }, use, info) => {
-      const recorder = new FlowRecorder(ROOT, info);
+    flowRecorder: [async ({ browser, video }, use, info) => {
+      const recorder = new FlowRecorder(ROOT, info, (typeof video === 'string' ? video : video.mode) === 'off');
       (globalThis as RecorderGlobal).__xlnFlowRecorder = recorder;
       observe(browser);
       for (const context of browser.contexts()) recorder.watch(context, true);

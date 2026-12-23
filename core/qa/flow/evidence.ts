@@ -26,7 +26,11 @@ export type FlowStep = {
 };
 
 export type FlowTest = {
+  /** The spec, relative to the repository. */
+  file: string;
   title: string;
+  /** The spec switched its video off: only its steps, times and result are kept. */
+  hidden: boolean;
   startedAt: number;
   durationMs: number;
   status: 'running' | 'passed' | 'failed';
@@ -102,8 +106,12 @@ const decodeStep = (value: unknown): FlowStep => {
 
 export const decodeFlowTest = (value: unknown): FlowTest => {
   const row = requireBoundaryRecord(value, code);
+  const spec = requireString(row['file'], code);
+  if (!/^(?:ui\/|frontend\/)?tests\/(?:[\w-]+\/)*[\w.-]+\.spec\.ts$/.test(spec)) throw new Error(code);
   return {
+    file: spec,
     title: requireString(row['title'], code),
+    hidden: requireBoolean(row['hidden'], code),
     startedAt: integer(row['startedAt']),
     durationMs: integer(row['durationMs']),
     status: oneOf(row['status'], ['running', 'passed', 'failed']),

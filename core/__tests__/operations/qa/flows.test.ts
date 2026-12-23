@@ -5,7 +5,7 @@ import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { catalogProblems, FLOW_GROUPS, FLOWS, OTHER_SPECS } from '../../../qa/flow/catalog';
-import { flowCommands, flowOrders } from '../../../qa/flow/control';
+import { exposedTests, flowCommands, flowOrders } from '../../../qa/flow/control';
 import { decodeFlowIndex, decodeFlowTest, EVIDENCE_PATH } from '../../../qa/flow/evidence';
 import { createQaServer } from '../../../qa/flow/serve';
 import { describeMachines } from '../../../../tests/utils/flow/recorder.mts';
@@ -56,9 +56,36 @@ test('evidence paths and records cannot leave the run directory', () => {
   for (const path of ['../index.json', 'runs/../run.json', 'runs/pay-react-1/test/../../x.jpg', 'runs/pay-react-1/test.json', 'index.json?x']) {
     expect(EVIDENCE_PATH.test(path)).toBe(false);
   }
-  const record = { title: 'Pay', startedAt: 1, durationMs: 2, status: 'passed', steps: [], videos: [{ file: '../video.webm', startMs: 0 }] };
+  const record = { file: 'ui/tests/e2e-payment.spec.ts', hidden: false, title: 'Pay', startedAt: 1, durationMs: 2, status: 'passed', steps: [], videos: [{ file: '../video.webm', startMs: 0 }] };
   expect(() => decodeFlowTest(record)).toThrow('FLOW_EVIDENCE_INVALID');
+  expect(() => decodeFlowTest({ ...record, videos: [], file: 'ui/tests/../../secret.spec.ts' })).toThrow('FLOW_EVIDENCE_INVALID');
   expect(() => decodeFlowIndex({ runs: [{ id: 'x' }] })).toThrow();
+});
+
+test('a picture of a test that switched its video off is found, whatever its record says', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'xln-hidden-'));
+  cleanup.push(() => rmSync(repo, { recursive: true }));
+  const run = join(repo, 'run');
+  const step = {
+    title: 'Type the password', startMs: 0, durationMs: 1, status: 'passed',
+    pictures: [] as string[], machines: [], consoleErrors: [] as string[], gaps: [], error: '',
+  };
+  const record = (name: string, file: string, hidden: boolean, shown: Partial<typeof step> = {}) => {
+    mkdirSync(join(run, name), { recursive: true });
+    writeFileSync(join(run, name, 'test.json'), JSON.stringify({
+      file, title: name, hidden, startedAt: 1, durationMs: 1, status: 'passed', videos: [], steps: [{ ...step, ...shown }],
+    }));
+  };
+  mkdirSync(join(repo, 'ui/tests'), { recursive: true });
+  writeFileSync(join(repo, 'ui/tests/open.spec.ts'), "test.use({ trace: 'off' });");
+  writeFileSync(join(repo, 'ui/tests/closed.spec.ts'), "test.use({ trace: 'off', video: 'off' });");
+  record('test-1-0', 'ui/tests/open.spec.ts', false, { pictures: ['test-1-0/a.jpg'] });
+  record('test-2-0', 'ui/tests/closed.spec.ts', true);
+  expect(exposedTests(repo, run)).toEqual([]);
+  record('test-3-0', 'ui/tests/closed.spec.ts', false, { pictures: ['test-3-0/a.jpg'] });
+  record('test-4-0', 'ui/tests/closed.spec.ts', true, { consoleErrors: ['secret'] });
+  writeFileSync(join(run, 'test-2-0/step-1-page-1.jpg'), 'picture');
+  expect(exposedTests(repo, run).sort()).toEqual(['test-2-0', 'test-3-0', 'test-4-0']);
 });
 
 test('machine lines count equal events and say when frames are left out', () => {

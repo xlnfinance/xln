@@ -94,7 +94,12 @@
 
   <ol bind:this={list} data-testid="qa-steps">
     {#each rows as { test, step, index: inTest }, index (`${test.startedAt}-${inTest}`)}
-      {#if inTest === 0 && run.tests.length > 1}<li class="title"><h3>{test.title}</h3></li>{/if}
+      {#if inTest === 0 && (run.tests.length > 1 || test.hidden)}
+        <li class="title">
+          <h3>{test.title}</h3>
+          {#if test.hidden}<p>There are no pictures, video or console text, because this test switches recording off: it may show credentials.</p>{/if}
+        </li>
+      {/if}
       <li>
         <button class="step" data-status={step.status} aria-expanded={index === open}
           onclick={() => { picked = index === open ? -1 : index; }}>

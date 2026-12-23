@@ -22,7 +22,9 @@ import { record } from '../../../../support/boundary-guards';
 import { shellQuote } from '../e2e-failure-capsule';
 
 const LEDGER_VERSION = 1;
-const DEFAULT_LEDGER_PATH = resolve(process.cwd(), '.logs', 'qa', 'selective-reruns.json');
+/** A run started from the QA page neither blocks nor clears the ledger of the release checks. */
+const DEFAULT_LEDGER_PATH = process.env['XLN_FLOW_RERUN_LEDGER']
+  || resolve(process.cwd(), '.logs', 'qa', 'selective-reruns.json');
 const CODE_HASH_PATTERN = /^[0-9a-f]{64}$/;
 const LOCK_RETRY_COUNT = 100;
 const LOCK_RETRY_MS = 10;

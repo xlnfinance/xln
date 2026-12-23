@@ -92,6 +92,21 @@ const alive = (pid: number): boolean => {
   }
 };
 
+const testDirectories = (directory: string): string[] => readdirSync(directory)
+  .filter(name => name.startsWith('test-') && existsSync(join(directory, name, 'test.json')));
+
+/**
+ * Recordings that show anything of a test whose spec switched its video off. The spec itself is read
+ * again here, so a mistake of the recorder cannot declare its own pictures harmless.
+ */
+export const exposedTests = (repo: string, directory: string): string[] => testDirectories(directory).filter(name => {
+  const test = decodeFlowTest(readJson(join(directory, name, 'test.json')));
+  const off = /\bvideo:\s*(?:\{\s*mode:\s*)?['"]off['"]/.test(readFileSync(join(repo, test.file), 'utf8'));
+  return (test.hidden || off) && (test.videos.length > 0
+    || readdirSync(join(directory, name)).some(file => !file.startsWith('test.json'))
+    || test.steps.some(step => step.pictures.length + step.machines.length + step.consoleErrors.length > 0));
+});
+
 export const flowEvidenceRoot = (repo: string): string => resolve(repo, '.logs/qa/flows');
 
 export class FlowControl {
@@ -179,8 +194,7 @@ export class FlowControl {
 
   private readTests(run: FlowRun, ended: boolean): FlowTest[] {
     const directory = this.directory(run.id);
-    return readdirSync(directory)
-      .filter(name => name.startsWith('test-') && existsSync(join(directory, name, 'test.json')))
+    return testDirectories(directory)
       .map(name => decodeFlowTest(readJson(join(directory, name, 'test.json'))))
       .sort((left, right) => left.startedAt - right.startedAt)
       .map(test => ended && test.status === 'running' ? {
@@ -193,24 +207,39 @@ export class FlowControl {
     run.startedAt = Date.now();
     run.status = 'running';
     const work = mkdtempSync(join(tmpdir(), 'xln-flow-'));
+    let log = '';
+    let exposed = false;
     const show = (ended: boolean): void => {
-      run.tests = this.readTests(run, ended);
+      if (!exposed && exposedTests(this.repo, this.directory(run.id)).length > 0) {
+        exposed = true;
+        this.child?.kill('SIGTERM');
+      }
+      run.tests = exposed ? [] : this.readTests(run, ended);
+      // The output of a hidden test quotes its errors, and an error quotes the screen.
+      run.log = exposed || run.tests.some(test => test.hidden)
+        ? 'The output is not kept, because a test of this flow switched its video off.' : log;
       run.durationMs = Date.now() - run.startedAt;
       const step = run.tests.flatMap(test => test.steps).findLast(item => item.status !== 'passed');
-      run.step = step?.title ?? (/\[stand-lock\] waiting[^\n]*\n$/.test(run.log)
+      run.step = step?.title ?? (/\[stand-lock\] waiting[^\n]*\n$/.test(log)
         ? 'Waiting for another job on this machine' : 'Starting the test network');
       this.save(run);
     };
     let passed = true;
     for (const command of flowCommands(run, work, watch)) {
       const timer = setInterval(() => { show(false); }, 1_000);
-      passed = await this.start(run, command).finally(() => { clearInterval(timer); });
-      if (!passed || this.stopping) break;
+      passed = await this.start(run, command, work, text => { log = redactQaSecretText(log + text).slice(-LOG_CHARS); })
+        .finally(() => { clearInterval(timer); });
+      if (!passed || exposed || this.stopping) break;
     }
     if (this.stopping) return;
     show(true);
     run.status = passed && run.tests.length > 0 && run.tests.every(test => test.status === 'passed') ? 'passed' : 'failed';
-    if (run.status === 'passed') run.step = '';
+    if (exposed) {
+      rmSync(this.directory(run.id), { recursive: true });
+      mkdirSync(this.directory(run.id));
+      run.status = 'failed';
+      run.step = 'A test that switched its video off was recorded. The recording is deleted.';
+    } else if (run.status === 'passed') run.step = '';
     else if (run.tests.every(test => test.status === 'passed')) run.step = 'The test network failed. Read the log.';
     this.save(run);
     for (const old of this.runs.filter(item => item.flow === run.flow && item.wallet === run.wallet && item.id !== run.id)) {
@@ -218,9 +247,10 @@ export class FlowControl {
     }
     this.saveIndex();
     if (run.status === 'passed') rmSync(work, { recursive: true });
+    else console.error(`[qa-flow] ${run.id} failed, its working files stay in ${work}`);
   }
 
-  private start(run: FlowRun, command: Command): Promise<boolean> {
+  private start(run: FlowRun, command: Command, work: string, output: (text: string) => void): Promise<boolean> {
     // The tests must not inherit the settings of the page server or of the caller.
     const inherited = Object.entries(process.env)
       .filter(([key]) => !/^(XLN_(?!STAND_LOCK_)|BRIDGE_|UI_E2E_|VITE_|PW_|NODE_ENV$|HEADED$)/.test(key));
@@ -230,13 +260,13 @@ export class FlowControl {
     ], {
       cwd: this.repo, stdio: ['ignore', 'pipe', 'pipe'],
       env: {
-        ...Object.fromEntries(inherited), XLN_STAND_AGENT: 'qa-panel', XLN_FLOW_DIR: this.directory(run.id), ...command.env,
+        ...Object.fromEntries(inherited), XLN_STAND_AGENT: 'qa-panel', XLN_FLOW_DIR: this.directory(run.id),
+        XLN_FLOW_REPO: this.repo, XLN_FLOW_RERUN_LEDGER: join(work, 'selective-reruns.json'), ...command.env,
       },
     });
     this.child = child;
-    const append = (chunk: Buffer): void => { run.log = redactQaSecretText(run.log + chunk.toString('utf8')).slice(-LOG_CHARS); };
-    child.stdout.on('data', append);
-    child.stderr.on('data', append);
+    child.stdout.on('data', chunk => { output(String(chunk)); });
+    child.stderr.on('data', chunk => { output(String(chunk)); });
     return new Promise((done, fail) => {
       child.once('error', fail);
       child.once('close', code => {

@@ -2,7 +2,7 @@
 
 `/qa` is the control panel of the browser tests. The left side lists what a person does with
 xln, grouped by purpose, with the last result in each wallet. The right side shows the chosen
-flow as a sequence of steps. A flow without a test is shown as "Not covered".
+flow as a sequence of steps. A flow without a test is shown as "No test yet".
 
 Each step has one sentence about what the person does, its start and duration, the pictures at
 its end and what the machines committed meanwhile. Runtime, Entity, Account and chain lines
@@ -22,6 +22,8 @@ bun run qa:flow all
 
 Runs go one at a time through the [stand lock](stand-ownership.md) and wait for other work on the
 machine. Run and watch needs a desktop session. A stopped run leaves the previous evidence in place.
+A failure here does not enter `.logs/qa/selective-reruns.json`, so it cannot block a release run,
+and a pass here does not clear that ledger.
 
 ## Boundary
 
@@ -31,8 +33,14 @@ and the financial production servers have no endpoint that starts, stops or chan
 They only hand out recorded files under `/qa-evidence/`. They do not mount `/api/qa/*`.
 
 `bun run deploy:qa` uploads the recorded flows to `/root/xln-qa-evidence/qa/flows`, outside the
-checkout that a deploy resets. Look through the pictures first: whatever a test shows becomes public.
-`deploy:qa:dry` lists the files.
+checkout that a deploy resets. `deploy:qa:dry` lists the files.
+
+## Credentials
+
+A spec that contains `video: 'off'` is never recorded. The page shows its steps, times and result, and
+says why there are no pictures. Machine lines, console text, error text and the run output are left out too.
+The control reads the spec itself and compares it with the files on disk. If such a test left a picture,
+the run fails and its recording is deleted. Use the switch in every spec that shows a real or reusable secret.
 
 ## Add a flow
 
