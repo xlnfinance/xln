@@ -235,6 +235,18 @@ fn a_frame_behind_the_free_leg_of_a_waiting_pair_waits_too() {
     let mut deferred = [false; 5];
     super::super::mempool::hold_work_behind_answers(&inputs.into(), &mut deferred);
     assert_eq!(deferred, [false, false, true, true, true]);
+
+    // The same holds with no answer in front, when only the height barrier stops one leg.
+    let mut free = legs[0].clone();
+    free[MARKER]["phase"] = json!("proposal");
+    let mut blocked = legs[1].clone();
+    blocked[MARKER]["phase"] = json!("proposal");
+    let behind = without_marker(&free);
+    let inputs =
+        [free, blocked, behind].map(|input| RuntimeEntityInput::decode(input).expect("input"));
+    let mut deferred = [false, true, false];
+    super::super::mempool::hold_work_behind_answers(&inputs.into(), &mut deferred);
+    assert_eq!(deferred, [true, true, true]);
 }
 
 /// Admission marks an ACK pair that came without its marker, so the log holds a marked pair. Live selection saw no pair and
