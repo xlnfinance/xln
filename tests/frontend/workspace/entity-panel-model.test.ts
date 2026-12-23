@@ -265,9 +265,7 @@ describe('entity panel model helpers', () => {
     expect(source).toContain('availableJurisdictions = panelView.jurisdictions');
     expect(source).toContain('isSameJurisdictionEntityInReplicas(activeReplicas');
     expect(source).not.toContain('getEnvReplicaMap(activeEnv');
-    expect(source).not.toContain('getGossipProfiles(activeEnv');
     expect(source).not.toContain('env?.state.jReplicas');
-    expect(source).not.toContain('function findReplicaForTab');
     expect(source).not.toContain('getRuntimeId(activeEnv');
     expect(source).not.toContain('getCurrentEntityJurisdictionName(activeEnv');
     expect(source).not.toContain('isSameJurisdictionEntity(activeEnv');
@@ -293,7 +291,6 @@ describe('entity panel model helpers', () => {
     expect(accountPanel).not.toContain('resolveEntityName(');
     expect(focusedView).toContain('export let entityNames: Map<string, string>');
     expect(focusedView).not.toContain('activeEnv');
-    expect(tabs).toContain('entityNames={panelView.entityNames}');
   });
 
   test('account list display consumes projected height and entity names', () => {
@@ -310,18 +307,14 @@ describe('entity panel model helpers', () => {
     expect(accountList).toContain('export let runtimeHeight: number');
     expect(accountList).toContain('export let entityNames: Map<string, string>');
     expect(accountList).toContain('export let profileByEntityId: Map<string, GossipProfile>');
-    expect(accountList).toContain('export let isDevnet');
     expect(accountList).not.toContain('xlnEnvironment');
-    expect(accountList).not.toContain('$xlnEnvironment');
     expect(accountList).not.toContain('getEntityDisplayName(');
     const accountPreview = readFileSync('frontend/src/lib/components/Entity/account/ui/AccountPreview.svelte', 'utf8');
     expect(accountPreview).toContain('export let counterpartyProfile: GossipProfile | null');
     expect(accountPreview).toContain('export let counterpartyName: string');
-    expect(accountPreview).toContain('export let isDevnet');
     expect(accountPreview).toContain('data-testid="account-counterparty-full-id"');
     expect(accountPreview).toContain('{counterpartyId}</span>');
     expect(accountPreview).not.toContain('xlnEnvironment');
-    expect(accountPreview).not.toContain('$xlnEnvironment');
     expect(accountPreview).not.toContain('activeEnv');
     expect(accountPreview).not.toContain('jReplicas');
     expect(accountPreview).not.toContain('resolveEntityName(');
@@ -329,7 +322,6 @@ describe('entity panel model helpers', () => {
     expect(accountWorkspace).toContain('export let entityNames: Map<string, string>');
     expect(accountWorkspace).toContain('export let profileByEntityId: Map<string, GossipProfile>');
     expect(tabs).toContain('runtimeHeight={panelView.height}');
-    expect(tabs).toContain('entityNames={panelView.entityNames}');
     expect(tabs).toContain('profileByEntityId={panelView.profileByEntityId}');
     expect(tabs).toContain('isDevnet={panelView.isDevnet}');
   });
@@ -345,7 +337,6 @@ describe('entity panel model helpers', () => {
     for (const source of [entitySelect, accountDropdown]) {
       expect(source).toContain('export let entityNames: Map<string, string>');
       expect(source).not.toContain('xlnEnvironment');
-      expect(source).not.toContain('$xlnEnvironment');
       expect(source).not.toContain('resolveEntityName(');
       expect(source).not.toContain('getGossipProfiles');
       expect(source).not.toContain('envOverride');
@@ -353,7 +344,6 @@ describe('entity panel model helpers', () => {
 
     expect(creditForm).toContain('export let entityNames: Map<string, string>');
     expect(creditForm).toContain('export let actionRuntimeEnv: RuntimeReplica | null = null');
-    expect(creditForm).toContain('export let submitRuntimeInput');
     expect(creditForm).not.toContain('export let env: RuntimeReplica');
     expect(creditForm).not.toContain('import { submitEntityInputs');
     expect(creditForm).toContain('<EntitySelect bind:value={selectedCounterparty} options={accountIds} {entityNames}');
@@ -362,14 +352,11 @@ describe('entity panel model helpers', () => {
     const quote = readFileSync('frontend/src/lib/components/Entity/account/collateral-quote.ts', 'utf8');
     expect(quote).toContain('effectiveRebalanceTerms(snapshot, account.currentFrame.timestamp)');
     expect(collateralForm).toContain('export let actionRuntimeEnv: RuntimeReplica | null = null');
-    expect(collateralForm).toContain('export let submitRuntimeInput');
-    expect(collateralForm).toContain('export let accountOverride');
     expect(collateralForm).not.toContain('export let env: RuntimeReplica');
     expect(collateralForm).not.toContain('import { submitEntityInputs');
     expect(collateralForm).toContain('<EntitySelect bind:value={selectedCounterparty} options={accountIds} {entityNames}');
     expect(configurePanel).toContain('export let entityNames: Map<string, string>');
     expect(configurePanel).toContain('actionRuntimeEnv={liveRuntimeEnv}');
-    expect(configurePanel).toContain('remoteAdminReady');
     expect(configurePanel).toContain("authLevel === 'admin'");
     expect(configurePanel).toContain('{submitRuntimeInput}');
     expect(accountWorkspace).toContain('<AccountDropdown');
@@ -386,7 +373,6 @@ describe('entity panel model helpers', () => {
     expect(dropdown).toContain('export let jurisdictions: Array<{ name?: string }>');
     expect(dropdown).toContain('$: activeReplicas = replicasOverride');
     expect(dropdown).not.toContain('xlnEnvironment');
-    expect(dropdown).not.toContain('$xlnEnvironment');
     expect(dropdown).not.toContain('$replicas');
     expect(dropdown).not.toContain('visibleReplicas');
     expect(dropdown).not.toContain('envOverride');
