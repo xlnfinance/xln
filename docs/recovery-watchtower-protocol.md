@@ -64,7 +64,7 @@ sequenceDiagram
 
 Whoever starts a dispute chooses the state it starts with. A tower with that right could agree with the counterparty, start with an old state and take the user's money. So the contract has no such call, and a tower only answers a dispute that is already open.
 
-When a counterparty changes its board, its old signatures stay valid for `7` days (`EntityRegistry.BOARD_GRACE_PERIOD`). The user's own Runtime handles this: it exchanges new signatures, or starts the dispute itself when the counterparty has been silent for a day. A dispute started within the seven days can be finalized after them. The user must be online once in that time. A user who is not keeps an old signature that the contract no longer accepts for a new dispute.
+When a counterparty changes its board, its old signatures stay valid for `7` days (`EntityRegistry.BOARD_GRACE_PERIOD`). The user's own Runtime handles this: it exchanges new signatures, or starts the dispute itself when the counterparty has been silent for a day. A dispute started within the seven days can be finalized after them. The user must be online at least a day before that time ends, so that the transaction still lands. A user who is not keeps an old signature that the contract no longer accepts for a new dispute.
 
 `ERC-1271` contract members are read from live contract state without a `BoardActivated` event, so a board with such members must refresh its Account proofs before it revokes a contract signer.
 
