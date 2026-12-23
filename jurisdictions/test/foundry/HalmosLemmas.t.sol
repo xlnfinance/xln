@@ -160,29 +160,23 @@ contract HalmosLemmas is Test {
 
   // ═══════════════ lemma 3: reveal slot isolation (registry) ═══════════════
 
-  /// @notice A full-fill registration writes exactly the slot (ladder, deadline)
-  ///         while the deadline is open, nothing once it has passed, and never
-  ///         the slot of another deadline.
-  function _lemma_revealSlotIsolation(bytes32 fullSecret, uint256 deadline, uint256 otherDeadline) internal {
-    vm.assume(deadline != otherDeadline);
+  /// @notice A full-fill registration changes only its own ladder, even on replay.
+  function _lemma_revealSlotIsolation(bytes32 fullSecret, bytes32 otherLadder) internal {
     bytes32 ladder = harness.ladderOf(fullSecret);
-
-    bool timely = harness.registerFull(fullSecret, deadline);
-    assertEq(timely, block.timestamp <= deadline, "reveal slot: timeliness");
-    assertEq(
-      harness.ladderRatio(ladder, deadline),
-      timely ? type(uint16).max : 0,
-      "reveal slot: written iff timely"
-    );
-    assertEq(harness.ladderRatio(ladder, otherDeadline), 0, "reveal leaked into another deadline");
+    vm.assume(ladder != otherLadder);
+    harness.registerFull(fullSecret);
+    assertEq(harness.ladderRatio(ladder), type(uint16).max);
+    harness.registerFull(fullSecret);
+    assertEq(harness.ladderRatio(ladder), type(uint16).max);
+    assertEq(harness.ladderRatio(otherLadder), 0, "reveal leaked into another ladder");
   }
 
-  function test_revealSlotIsolation_halmos(bytes32 fullSecret, uint256 deadline, uint256 otherDeadline) external {
-    _lemma_revealSlotIsolation(fullSecret, deadline, otherDeadline);
+  function test_revealSlotIsolation_halmos(bytes32 fullSecret, bytes32 otherLadder) external {
+    _lemma_revealSlotIsolation(fullSecret, otherLadder);
   }
 
-  function check_revealSlotIsolation(bytes32 fullSecret, uint256 deadline, uint256 otherDeadline) external {
-    _lemma_revealSlotIsolation(fullSecret, deadline, otherDeadline);
+  function check_revealSlotIsolation(bytes32 fullSecret, bytes32 otherLadder) external {
+    _lemma_revealSlotIsolation(fullSecret, otherLadder);
   }
 
   // ═══════════════ lemma 4: hash-ladder math ═══════════════

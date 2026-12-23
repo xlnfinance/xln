@@ -109,7 +109,7 @@ fn reveals_from_strangers_in_any_order_leave_the_highest_ratio_and_stop_nothing(
 }
 
 #[test]
-fn a_reveal_of_another_ladder_or_on_another_chain_changes_neither_leg() {
+fn registry_events_only_update_the_leg_matching_both_ladder_and_chain() {
     let route = resting();
     for (entity_id, leg, stack) in PARTIES {
         let own = field(&route, &format!("{leg}Pull")).unwrap();
@@ -121,14 +121,16 @@ fn a_reveal_of_another_ladder_or_on_another_chain_changes_neither_leg() {
         );
         observe(&mut state, stack, &other, 65_535);
         assert_eq!(stored(&state), &route);
-        // Its own slot on the sibling's chain is not its slot either.
-        let foreign = if leg == "source" {
-            TARGET_STACK
+        observe(&mut state, "stack:3:0x3333333333333333333333333333333333333333", own, 65_535);
+        assert_eq!(stored(&state), &route);
+        // Both legs share one ladder. The emitting chain selects the leg.
+        let (foreign, sibling) = if leg == "source" {
+            (TARGET_STACK, "targetRegistryFillRatio")
         } else {
-            SOURCE_STACK
+            (SOURCE_STACK, "sourceRegistryFillRatio")
         };
         observe(&mut state, foreign, own, 65_535);
-        assert_eq!(stored(&state), &route);
+        assert_eq!(stored(&state), &with(&route, sibling, count(65_535_u16)));
     }
 }
 

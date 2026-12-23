@@ -135,7 +135,7 @@ fn a_forgotten_order_cannot_open_again() {
     state.timestamp = END;
     let command = tx(kind, route("resting", true));
     let refused = apply_register(&mut state, &BTreeMap::new(), &command).expect("status");
-    let message = "❌ Cross-j swap order-1 register blocked: the order is over".into();
+    let message = "❌ Cross-j swap order-1 register blocked: too late to open its Pulls".into();
     assert_eq!(refused.events, [EntityFrameEvent::Status { message }]);
     assert!(!holds(&state));
 }

@@ -10,6 +10,9 @@ import {ClauseEvaluator} from "../../../solidity/ClauseEvaluator.sol";
 /// Real signed starts/finalizations with a hard transaction allowance, not gas estimates.
 abstract contract DisputeGasFixture is XlnFixture {
   uint256 internal constant BUDGET = 5_000_000;
+  /// Mirrors the private ClauseEvaluator.TARGET_OPEN_SECONDS: a Pull names no time, so a Target
+  /// Pull's reveal window opens with the dispute and ends three days later.
+  uint256 internal constant TARGET_OPEN_SECONDS = 3 days;
   uint256 internal budget = BUDGET;
 
   uint16 internal pullRatio = 65535;
@@ -43,9 +46,6 @@ abstract contract DisputeGasFixture is XlnFixture {
     assertLt(used, budget, "total dispute budget");
   }
 
-  /// The body and its reveal are built in one block, so both name one deadline.
-  function _pullDeadline() internal view returns (uint256) { return block.timestamp + DISPUTE_WINDOW_SECONDS; }
-
   function _ladder(uint256 index) internal view returns (bytes32 fullHash, bytes32 root, HashLadderWitness memory witness) {
     witness.fullSecret = keccak256(abi.encode(index, "full"));
     witness.fillRatio = pullRatio;
@@ -65,7 +65,7 @@ abstract contract DisputeGasFixture is XlnFixture {
     reveal.hashLadderRegistrations = new HashLadderRegistration[](pulls);
     for (uint256 i; i < pulls; i++) {
       (bytes32 fullHash, bytes32 root, HashLadderWitness memory witness) = _ladder(i);
-      reveal.hashLadderRegistrations[i] = HashLadderRegistration(fullHash, root, _pullDeadline(), witness);
+      reveal.hashLadderRegistrations[i] = HashLadderRegistration(fullHash, root, witness);
     }
     console.log("reveal total conservative gas", _submitBudget(0, reveal));
   }
@@ -106,7 +106,7 @@ abstract contract DisputeGasFixture is XlnFixture {
             b.swap[i] = ClauseEvaluator.Swap(1, i % tokens, 1, (i + 1) % tokens, 1);
           } else if (kind == 2) {
             (bytes32 fullHash, bytes32 root,) = _ladder(offset + i);
-            b.pull[i] = ClauseEvaluator.Pull(i % tokens, SignedAmount(false, 10000), 0, _pullDeadline(), fullHash, root);
+            b.pull[i] = ClauseEvaluator.Pull(i % tokens, SignedAmount(false, 10000), false, fullHash, root);
           } else {
             uint256 principal = wideSavings ? type(uint256).max / 2 : 10000;
             // Principal plus both term and late coupons remains a full-width
@@ -156,8 +156,12 @@ abstract contract DisputeGasFixture is XlnFixture {
       _hanko(1, XlnHanko.disputeProofHash(address(dep), XlnHanko.accountKey(entity[0], entity[1]), 1, proposerIsLeft, hash, pb.watchSeed)), starter, "", bytes32(0));
     console.log("start total conservative gas", _submitBudget(0, start));
     _reveal(hostileStarter.length > 0 ? 0 : payments, pulls);
-    // An unrevealed payment keeps the dispute open for 100 seconds more.
-    vm.warp(block.timestamp + DISPUTE_WINDOW_SECONDS + (hostileStarter.length > 0 ? 101 : 1));
+    // A Pull names no time: its window opens with the dispute, so a Target Pull holds finalization
+    // until TARGET_OPEN_SECONDS after the start even past the dispute timeout. An unrevealed
+    // payment keeps the dispute open for 100 seconds more.
+    uint256 hold = DISPUTE_WINDOW_SECONDS;
+    if (pulls > 0 && TARGET_OPEN_SECONDS > hold) hold = TARGET_OPEN_SECONDS;
+    vm.warp(block.timestamp + hold + (hostileStarter.length > 0 ? 101 : 1));
     Batch memory finish = XlnHanko.emptyBatch();
     finish.disputeFinalizations = new FinalDisputeProof[](1);
     finish.disputeFinalizations[0] = FinalDisputeProof(entity[0], 1, 1, proposerIsLeft, hash, pb, starter, args, "", entity[0] < entity[1], false);

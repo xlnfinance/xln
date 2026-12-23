@@ -14,7 +14,7 @@ import "../../../solidity/Types.sol";
 contract DepositoryHardeningTest is XlnFixture {
   event SecretRevealed(bytes32 indexed hashlock, bytes32 indexed revealer, bytes32 secret);
   event HashLadderRevealRegistered(
-    bytes32 indexed ladderHash, uint256 indexed deadline, uint16 fillRatio, bytes32 fullSecret, bytes32[4] reveals
+    bytes32 indexed ladderHash, uint256 raisedAt, uint16 fillRatio, bytes32 fullSecret, bytes32[4] reveals
   );
 
   uint256 private constant FIRST_TS = 1_700_000_000;
@@ -26,46 +26,41 @@ contract DepositoryHardeningTest is XlnFixture {
 
   function test_registerHashLadderReveal_permissionlessAndIdempotent() public {
     bytes32 fullSecret = keccak256("ladder-full-secret");
-    uint256 deadline = FIRST_TS + 50;
     HashLadderRegistration memory reg;
     reg.fullHash = HashLadder.hashFullSecret(fullSecret);
     reg.partialRoot = keccak256("ladder-partial-root");
-    reg.deadline = deadline;
     reg.witness.fillRatio = type(uint16).max;
     reg.witness.fullSecret = fullSecret;
     bytes32 ladderHash = keccak256(abi.encodePacked(reg.fullHash, reg.partialRoot));
 
-    vm.expectEmit(true, true, false, true, address(dep));
-    emit HashLadderRevealRegistered(ladderHash, deadline, type(uint16).max, fullSecret, reg.witness.reveals);
+    vm.expectEmit(true, false, false, true, address(dep));
+    emit HashLadderRevealRegistered(ladderHash, FIRST_TS, type(uint16).max, fullSecret, reg.witness.reveals);
     vm.prank(signer[2]);
     dep.registerHashLadderReveal(reg);
-    assertEq(dep.hashLadderReveals(ladderHash, deadline), type(uint16).max);
+    assertEq(dep.hashLadderReveals(ladderHash, FIRST_TS), type(uint16).max);
 
     // The slot names the block of that log, so a carrier finds the witness with one request.
     uint256 provedInBlock = vm.getBlockNumber();
-    assertEq(dep.hashLadderRevealBlock(ladderHash, deadline), provedInBlock);
+    assertEq(dep.hashLadderRevealBlock(ladderHash), provedInBlock);
 
     // A second carrier that lost the race succeeds without a duplicate log.
     vm.roll(provedInBlock + 7);
-    vm.warp(deadline);
+    vm.warp(FIRST_TS + 50);
     vm.recordLogs();
     vm.prank(signer[3]);
     dep.registerHashLadderReveal(reg);
     assertEq(vm.getRecordedLogs().length, 0, "duplicate reveal must not re-emit");
-    assertEq(dep.hashLadderRevealBlock(ladderHash, deadline), provedInBlock);
+    assertEq(dep.hashLadderRevealBlock(ladderHash), provedInBlock);
 
-    // Late evidence fails loudly, even when the slot already holds the ratio.
-    vm.warp(deadline + 1);
-    vm.expectRevert(Depository.E12.selector);
-    dep.registerHashLadderReveal(reg);
-    assertEq(dep.hashLadderReveals(ladderHash, deadline), type(uint16).max);
+    // Replay cannot move the timestamp used by a dispute's cutoff.
+    assertEq(dep.hashLadderReveals(ladderHash, FIRST_TS - 1), 0);
+    assertEq(dep.hashLadderReveals(ladderHash, FIRST_TS), type(uint16).max);
   }
 
   function test_registerHashLadderReveal_rejectsForgedAndEmptyWitness() public {
     HashLadderRegistration memory reg;
     reg.fullHash = HashLadder.hashFullSecret(keccak256("real-secret"));
     reg.partialRoot = keccak256("real-root");
-    reg.deadline = FIRST_TS + 50;
 
     vm.expectRevert(HashLadderRegistry.E1.selector);
     dep.registerHashLadderReveal(reg);

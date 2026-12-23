@@ -14,7 +14,6 @@ import { describe, expect, test } from 'bun:test';
 import { admitOrderbookOfferForMatching } from '../../../entity/consensus/account/orderbook-admission';
 import { normalizeSwapOfferForOrderbook } from '../../../books/swap/swap-execution';
 import { getStaticSwapTokenDimensions, SWAP_LOT_SCALE } from '../../../books/swap/types';
-import type { EntityRuntimeContext } from '../../../entity/runtime-context';
 import type { EntityState } from '../../../entity/types';
 import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import type { SwapOffer } from '../../../types/account';
@@ -44,7 +43,7 @@ const committedOffer = (overrides: Partial<SwapOffer> = {}): SwapOffer => ({
 
 const makeAdmissionState = (
   offer: SwapOffer,
-  options: Readonly<{ hold?: bigint; queuedCancel?: boolean }> = {},
+  options: Readonly<{ hold?: bigint; queuedCancel?: boolean; currentHeight?: number }> = {},
 ): EntityState => {
   const state = makeState(MAKER, addr('a1'), jurisdiction, TAKER);
   const account = makeAccount(MAKER, TAKER, jurisdiction);
@@ -65,7 +64,7 @@ const makeAdmissionState = (
       data: { offerId: offer.offerId },
     });
   }
-  account.currentHeight = 1;
+  account.currentHeight = options.currentHeight ?? 1;
   openWritableEntityAccounts(state).set(TAKER, account);
   return state;
 };
@@ -96,13 +95,10 @@ const candidateFor = (offer: SwapOffer, overrides: Record<string, unknown> = {})
     ...overrides,
   });
 
-const env = { state: { timestamp: 2_000 } } as unknown as EntityRuntimeContext;
-
 describe('orderbook admission', () => {
   test('admits a candidate that matches its committed Account offer exactly', () => {
     const offer = committedOffer();
     const admitted = admitOrderbookOfferForMatching(
-      env,
       makeAdmissionState(offer),
       candidateFor(offer),
     );
@@ -111,13 +107,23 @@ describe('orderbook admission', () => {
     expect(admitted?.priceTicks).toBe(PRICE_TICKS);
   });
 
+  test('keeps an indefinite offer admissible at any height until it is explicitly cancelled', () => {
+    const offer = committedOffer();
+    const state = makeAdmissionState(offer, { currentHeight: 1_000_000 });
+    expect(admitOrderbookOfferForMatching(state, candidateFor(offer))?.offerId).toBe(offer.offerId);
+    expect(() => admitOrderbookOfferForMatching(
+      makeAdmissionState(offer, { currentHeight: 1_000_000, queuedCancel: true }),
+      candidateFor(offer),
+    )).toThrow('ORDERBOOK_ORDER_NOT_READY');
+  });
+
   test('rejects a candidate with no committed Account offer behind it', () => {
     const offer = committedOffer();
     const state = createEntityFrameCandidateState(
       makeState(MAKER, addr('a1'), jurisdiction, TAKER),
     );
     state.accounts.set(TAKER, makeAccount(MAKER, TAKER, jurisdiction));
-    expect(() => admitOrderbookOfferForMatching(env, state, candidateFor(offer)))
+    expect(() => admitOrderbookOfferForMatching(state, candidateFor(offer)))
       .toThrow('ORDERBOOK_ORDER_NOT_COMMITTED');
   });
 
@@ -128,7 +134,6 @@ describe('orderbook admission', () => {
     );
     state.accounts.set(TAKER, makeAccount(MAKER, TAKER, jurisdiction));
     const admitted = admitOrderbookOfferForMatching(
-      env,
       state,
       candidateFor(offer, { accountOutputVerified: true }),
     );
@@ -147,7 +152,6 @@ describe('orderbook admission', () => {
     });
     state.accounts.set(TAKER, account);
     const admitted = admitOrderbookOfferForMatching(
-      env,
       state,
       candidateFor(offer, { accountOutputVerified: true }),
     );
@@ -166,7 +170,6 @@ describe('orderbook admission', () => {
   ])('rejects a candidate whose %s differs from the committed offer', (_field, override) => {
     const offer = committedOffer();
     expect(() => admitOrderbookOfferForMatching(
-      env,
       makeAdmissionState(offer),
       candidateFor(offer, override),
     )).toThrow('ORDERBOOK_ORDER_COMMITTED_MISMATCH');
@@ -175,14 +178,14 @@ describe('orderbook admission', () => {
   test('rejects an offer whose maker hold is not committed on the Account', () => {
     const offer = committedOffer();
     const state = makeAdmissionState(offer, { hold: 0n });
-    expect(() => admitOrderbookOfferForMatching(env, state, candidateFor(offer)))
+    expect(() => admitOrderbookOfferForMatching(state, candidateFor(offer)))
       .toThrow('ORDERBOOK_ORDER_HOLD_NOT_COMMITTED');
   });
 
   test('defers admission while a lifecycle tx for the offer is still queued', () => {
     const offer = committedOffer();
     const state = makeAdmissionState(offer, { queuedCancel: true });
-    expect(() => admitOrderbookOfferForMatching(env, state, candidateFor(offer)))
+    expect(() => admitOrderbookOfferForMatching(state, candidateFor(offer)))
       .toThrow('ORDERBOOK_ORDER_NOT_READY');
   });
 });

@@ -952,6 +952,7 @@ fn an_unregistered_pull_counter_never_finalizes() {
     let mut case = Case::new(120_000).with_pull().peer_signed(8, false);
     let hash = case.body_hash();
     case = case.disputed(false, 7, hash, 100);
+    case.set_active("disputeStartTimestamp", number(1, "test").unwrap());
     case.finalize().expect("wait");
     assert!(case.batch().dispute_finalizations.is_empty());
     assert!(case.mutations.is_empty(), "must not latch finalizeQueued");

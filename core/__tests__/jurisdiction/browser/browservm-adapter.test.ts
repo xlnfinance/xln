@@ -53,30 +53,33 @@ const makeReplica = (entityId: string, signerId: string): EntityReplica =>
   }) as EntityReplica;
 
 describe('BrowserVM JAdapter boundary', () => {
-  test('anyone writes a reveal while its slot is open, and the slot names the block that holds the witness', async () => {
+  test('anyone writes a reveal, and the slot names the block that holds the witness', async () => {
     const adapter = await createJAdapter({ mode: 'browservm', chainId: 31337 });
     try {
       const { depository, provider, addresses } = adapter;
       const stranger = ethers.getBytes(`0x${'51'.repeat(32)}`);
       const fullSecret = `0x${'22'.repeat(32)}`;
       const registration: HashLadderRegistration = {
-        fullHash: ethers.keccak256(fullSecret), partialRoot: ethers.ZeroHash, deadline: 1233,
+        fullHash: ethers.keccak256(fullSecret), partialRoot: ethers.ZeroHash,
         witness: { fillRatio: 65535, fullSecret,
           reveals: [ethers.ZeroHash, ethers.ZeroHash, ethers.ZeroHash, ethers.ZeroHash] },
       };
-      adapter.setBlockTimestamp!(registration.deadline * 1_000 + 999);
+      const cutoff = 1233;
+      adapter.setBlockTimestamp!(cutoff * 1_000 + 999);
       await expect(adapter.registerHashLadderReveal(stranger, { ...registration, fullHash: `0x${'55'.repeat(32)}` }))
         .rejects.toThrow('HASH_LADDER_REVEAL_FAILED');
       const txHash = await adapter.registerHashLadderReveal(stranger, registration);
-      const slot = [ladderHashForPull(registration), registration.deadline] as const;
+      const slot = [ladderHashForPull(registration), cutoff] as const;
       expect(await depository.hashLadderReveals(...slot)).toBe(65535n);
-      const block = Number(await depository.hashLadderRevealBlock(...slot));
+      const block = Number(await depository.hashLadderRevealBlock(slot[0]));
       const logs = await provider.getLogs({ address: addresses.depository, fromBlock: block, toBlock: block,
-        topics: depository.interface.encodeFilterTopics('HashLadderRevealRegistered', [...slot]) });
+        topics: depository.interface.encodeFilterTopics('HashLadderRevealRegistered', [slot[0]]) });
       expect(logs.map(log => log.transactionHash)).toEqual([txHash]);
-      adapter.setBlockTimestamp!((registration.deadline + 1) * 1_000);
-      await expect(adapter.registerHashLadderReveal(stranger, { ...registration, partialRoot: `0x${'44'.repeat(32)}` }))
-        .rejects.toThrow('HASH_LADDER_REVEAL_FAILED');
+      adapter.setBlockTimestamp!((cutoff + 1) * 1_000);
+      const next = { ...registration, partialRoot: `0x${'44'.repeat(32)}` };
+      await adapter.registerHashLadderReveal(stranger, next);
+      expect(await depository.hashLadderReveals(ladderHashForPull(next), cutoff)).toBe(0n);
+      expect(await depository.hashLadderReveals(ladderHashForPull(next), cutoff + 1)).toBe(65535n);
     } finally { await adapter.close(); }
   }, 30_000);
 

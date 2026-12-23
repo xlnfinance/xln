@@ -19,7 +19,6 @@ const FIXTURE: &str = include_str!("../../../../fixtures/cross-j-entity-kinds/gr
 struct Fixture {
     version: u64,
     canonical_source: String,
-    seed: String,
     cases: Vec<Case>,
 }
 
