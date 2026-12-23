@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
 use xln_rscore_abi::{AbiValue, BodyTuple};
@@ -13,7 +13,13 @@ use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 
 use crate::tagged_json_from_canonical_value;
 
-use super::{FinalizedJHeader, JWatcherError, JWatcherPoll};
+use super::JWatcherError;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FinalizedJHeader {
+    pub j_height: u64,
+    pub j_block_hash: [u8; 32],
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ObserveJRange {
@@ -22,11 +28,11 @@ pub struct ObserveJRange {
     pub jurisdiction_ref: String,
     pub scanned_through_height: u64,
     pub tip_block_hash: [u8; 32],
-    /// Presence is protocol-visible: TypeScript omits `headers` on an
-    /// event-only observation but preserves an explicitly supplied empty
-    /// array. Keep that distinction through decode/replay projection.
-    pub headers_present: bool,
-    pub headers: Vec<FinalizedJHeader>,
+    /// The first block of a range that the local watcher read without a gap up to `scanned_through_height`. Without
+    /// it the observation proves only the blocks that it names.
+    pub covered_from: Option<u64>,
+    /// Blocks named without an event. Absent and empty differ in the recorded bytes.
+    pub headers: Option<Vec<FinalizedJHeader>>,
     pub batches: Vec<FinalizedJEventBatch>,
 }
 
@@ -586,12 +592,14 @@ pub fn encode_observe_j_range(value: &ObserveJRange) -> Result<Value, JWatcherEr
         ),
         ("blocks".into(), Value::Array(blocks)),
     ]);
-    if value.headers_present {
+    if let Some(covered_from) = value.covered_from {
+        encoded.insert("coveredFrom".into(), Value::from(covered_from));
+    }
+    if let Some(headers) = &value.headers {
         encoded.insert(
             "headers".into(),
             Value::Array(
-                value
-                    .headers
+                headers
                     .iter()
                     .map(|header| {
                         serde_json::json!({
@@ -618,7 +626,7 @@ pub fn decode_observe_j_range(value: &Value) -> Result<ObserveJRange, JWatcherEr
             "tipBlockHash",
             "blocks",
         ],
-        &["headers"],
+        &["headers", "coveredFrom"],
         "observeJRange",
     )?;
     let entity_id = EntityId::parse(&text(&data["entityId"], "entityId")?)
@@ -634,26 +642,38 @@ pub fn decode_observe_j_range(value: &Value) -> Result<ObserveJRange, JWatcherEr
         AbiValue::Bytes(v) => v.try_into().map_err(|_| invalid("TIP_HASH"))?,
         _ => unreachable!(),
     };
-    let headers = data.get("headers").map_or(Ok(Vec::new()), |raw| {
-        array(raw, "headers")?
-            .iter()
-            .enumerate()
-            .map(|(index, raw)| {
-                let path = format!("headers[{index}]");
-                let row = object(raw, &path)?;
-                exact(row, &["jHeight", "jBlockHash"], &[], &path)?;
-                let hash = match bytes(&row["jBlockHash"], &path)? {
-                    AbiValue::Bytes(v) => v.try_into().map_err(|_| invalid("HEADER_HASH"))?,
-                    _ => unreachable!(),
-                };
-                Ok(FinalizedJHeader {
-                    j_height: u64::try_from(number(&row["jHeight"], &path)?)
-                        .map_err(|_| invalid("HEADER_HEIGHT"))?,
-                    j_block_hash: hash,
+    let covered_from = data
+        .get("coveredFrom")
+        .map(|value| {
+            u64::try_from(number(value, "coveredFrom")?)
+                .ok()
+                .filter(|from| (1..=scanned_through_height).contains(from))
+                .ok_or_else(|| invalid("COVERED_FROM"))
+        })
+        .transpose()?;
+    let headers = data
+        .get("headers")
+        .map(|raw| {
+            array(raw, "headers")?
+                .iter()
+                .enumerate()
+                .map(|(index, raw)| {
+                    let path = format!("headers[{index}]");
+                    let row = object(raw, &path)?;
+                    exact(row, &["jHeight", "jBlockHash"], &[], &path)?;
+                    let hash = match bytes(&row["jBlockHash"], &path)? {
+                        AbiValue::Bytes(v) => v.try_into().map_err(|_| invalid("HEADER_HASH"))?,
+                        _ => unreachable!(),
+                    };
+                    Ok(FinalizedJHeader {
+                        j_height: u64::try_from(number(&row["jHeight"], &path)?)
+                            .map_err(|_| invalid("HEADER_HEIGHT"))?,
+                        j_block_hash: hash,
+                    })
                 })
-            })
-            .collect::<Result<Vec<_>, JWatcherError>>()
-    })?;
+                .collect::<Result<Vec<_>, JWatcherError>>()
+        })
+        .transpose()?;
     let mut batches = Vec::new();
     for (index, raw) in array(&data["blocks"], "blocks")?.iter().enumerate() {
         let path = format!("blocks[{index}]");
@@ -729,16 +749,23 @@ pub fn decode_observe_j_range(value: &Value) -> Result<ObserveJRange, JWatcherEr
                 .map_err(|e| invalid(e.to_string()))?,
         );
     }
-    let unique = headers.iter().map(|h| h.j_height).collect::<BTreeSet<_>>();
-    if headers.len() != unique.len()
-        || headers
-            .windows(2)
-            .any(|w| w[0].j_height + 1 != w[1].j_height)
-        || headers.last().is_some_and(|h| {
-            h.j_height != scanned_through_height || h.j_block_hash != tip_block_hash
-        })
-    {
-        return Err(invalid("HEADER_RANGE"));
+    // A header may skip empty blocks, but no height may have two hashes.
+    let mut hashes = BTreeMap::from([(scanned_through_height, tip_block_hash)]);
+    let headers_and_events = headers
+        .iter()
+        .flatten()
+        .map(|header| (header.j_height, header.j_block_hash))
+        .chain(
+            batches
+                .iter()
+                .map(|batch| (batch.j_height, batch.j_block_hash)),
+        );
+    for (height, hash) in headers_and_events {
+        if !(1..=scanned_through_height).contains(&height)
+            || *hashes.entry(height).or_insert(hash) != hash
+        {
+            return Err(invalid(format!("BLOCK_HASH_CONFLICT:{height}")));
+        }
     }
     Ok(ObserveJRange {
         entity_id,
@@ -746,34 +773,10 @@ pub fn decode_observe_j_range(value: &Value) -> Result<ObserveJRange, JWatcherEr
         jurisdiction_ref,
         scanned_through_height,
         tip_block_hash,
-        headers_present: data.contains_key("headers"),
+        covered_from,
         headers,
         batches,
     })
-}
-
-pub fn observation_from_poll(
-    entity_id: EntityId,
-    signer_id: String,
-    jurisdiction_ref: String,
-    poll: JWatcherPoll,
-) -> Result<ObserveJRange, JWatcherError> {
-    let tip_block_hash = poll
-        .cursor
-        .block_hash
-        .ok_or_else(|| invalid("POLL_TIP_HASH"))?;
-    let value = ObserveJRange {
-        entity_id,
-        signer_id,
-        jurisdiction_ref,
-        scanned_through_height: poll.cursor.scanned_through,
-        tip_block_hash,
-        headers_present: !poll.headers.is_empty(),
-        headers: poll.headers,
-        batches: poll.batches,
-    };
-    decode_observe_j_range(&encode_observe_j_range(&value)?)?;
-    Ok(value)
 }
 
 #[cfg(test)]
@@ -782,32 +785,54 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn observe_range_projection_preserves_optional_headers_presence() {
-        let base = json!({
+    fn wire() -> Value {
+        json!({
             "entityId": format!("0x{}", "11".repeat(32)),
             "signerId": format!("0x{}", "22".repeat(20)),
             "jurisdictionRef": format!("stack:31337:0x{}", "33".repeat(20)),
             "scannedThroughHeight": 7,
             "tipBlockHash": format!("0x{}", "44".repeat(32)),
             "blocks": [],
-        });
-        let absent = decode_observe_j_range(&base).expect("headers absent");
-        assert!(!absent.headers_present);
-        assert!(
-            encode_observe_j_range(&absent)
-                .expect("encode absent")
-                .get("headers")
-                .is_none()
-        );
+        })
+    }
 
-        let mut explicit = base;
-        explicit["headers"] = json!([]);
-        let explicit = decode_observe_j_range(&explicit).expect("headers explicit");
-        assert!(explicit.headers_present);
-        assert_eq!(
-            encode_observe_j_range(&explicit).expect("encode explicit")["headers"],
-            json!([]),
-        );
+    #[test]
+    fn optional_fields_keep_their_recorded_bytes() {
+        let header = json!({"jHeight": 3, "jBlockHash": format!("0x{}", "55".repeat(32))});
+        for (covered_from, headers) in [
+            (None, None),
+            (Some(json!(1)), None),
+            (None, Some(json!([]))),
+            (Some(json!(7)), Some(json!([header]))),
+        ] {
+            let mut value = wire();
+            if let Some(covered_from) = covered_from {
+                value["coveredFrom"] = covered_from;
+            }
+            if let Some(headers) = headers {
+                value["headers"] = headers;
+            }
+            let decoded = decode_observe_j_range(&value).expect("observation");
+            assert_eq!(encode_observe_j_range(&decoded).expect("encoded"), value);
+        }
+    }
+
+    #[test]
+    fn a_range_starts_inside_itself_and_a_height_has_one_hash() {
+        let header = |height: u64| json!([{"jHeight": height, "jBlockHash": format!("0x{}", "55".repeat(32))}]);
+        for (field, value) in [
+            ("coveredFrom", json!(0)),
+            ("coveredFrom", json!(8)),
+            ("headers", header(0)),
+            ("headers", header(7)),
+            ("headers", header(8)),
+        ] {
+            let mut observation = wire();
+            observation[field] = value.clone();
+            assert!(
+                decode_observe_j_range(&observation).is_err(),
+                "{field}: {value}"
+            );
+        }
     }
 }

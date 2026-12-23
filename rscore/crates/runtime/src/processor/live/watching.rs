@@ -23,9 +23,8 @@ use crate::machine::{
     build_local_j_prefix_entity_input, build_pending_local_j_prefix_entity_input,
 };
 use crate::{
-    FinalizedJHeader, FinalizedWatcherCursor, HttpJsonRpc, JWatcherConfig, JWatcherPoll,
-    RewindJHistory, RuntimeEntityInput, RuntimeTx, WatchedExternalWallet, observation_from_poll,
-    poll_finalized_j_events,
+    FinalizedWatcherCursor, HttpJsonRpc, JWatcherConfig, JWatcherPoll, ObserveJRange,
+    RewindJHistory, RuntimeEntityInput, RuntimeTx, WatchedExternalWallet, poll_finalized_j_events,
 };
 
 const JBLOCK_LIVENESS_INTERVAL: u64 = 100;
@@ -61,20 +60,13 @@ pub(super) struct LiveJWatcher {
     /// The last wait after a failed read. Zero while the node answers.
     pub(super) retry_after: Duration,
     reading: Option<JoinHandle<Result<JReading, JWatcherError>>>,
-    pending_scan: Option<PendingJScan>,
+    /// The first block that was read and not yet recorded. An empty range waits for an event or for the next heartbeat.
+    unrecorded_from: Option<u64>,
     recovery: Option<Recovery>,
     /// The chain replaced blocks that were read but not certified: start again from the certified anchor.
     is_outdated: bool,
     pub(super) startup_target: u64,
     pub(super) authenticated_through: u64,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct PendingJScan {
-    base_height: u64,
-    scanned_through: u64,
-    tip_hash: [u8; 32],
-    headers: Vec<FinalizedJHeader>,
 }
 
 fn fault(reason: impl ToString) -> ResidentRuntimeServiceError {
@@ -373,27 +365,31 @@ impl ResidentRuntimeService {
         if poll.cursor == watcher.cursor {
             return Ok(None);
         }
-        let pending = extend_pending_j_scan(watcher.pending_scan.take(), &watcher.cursor, &poll)?;
+        let unrecorded_from = watcher.unrecorded_from.take();
+        let covered_from = unrecorded_from.unwrap_or(watcher.cursor.scanned_through + 1);
+        let scanned_through_height = poll.cursor.scanned_through;
+        let tip_block_hash = poll
+            .cursor
+            .block_hash
+            .ok_or_else(|| fault("POLL_TIP_HASH"))?;
         let has_semantic_batches = !poll.batches.is_empty() || !poll.registered_tokens.is_empty();
-        watcher.cursor = poll.cursor.clone();
+        watcher.cursor = poll.cursor;
         if !has_semantic_batches
-            && !j_scan_liveness_due(pending.scanned_through, entity.last_finalized_j_height)
+            && !j_scan_liveness_due(scanned_through_height, entity.last_finalized_j_height)
         {
-            watcher.pending_scan = Some(pending);
+            watcher.unrecorded_from = Some(covered_from);
             return Ok(None);
         }
-        let observation = observation_from_poll(
-            watcher.config.entity_id.clone(),
-            watcher.signer_id.clone(),
-            watcher.jurisdiction_ref.clone(),
-            JWatcherPoll {
-                registered_tokens: Vec::new(),
-                cursor: poll.cursor,
-                headers: pending.headers,
-                batches: poll.batches,
-            },
-        )
-        .map_err(fault)?;
+        let observation = ObserveJRange {
+            entity_id: watcher.config.entity_id.clone(),
+            signer_id: watcher.signer_id.clone(),
+            jurisdiction_ref: watcher.jurisdiction_ref.clone(),
+            scanned_through_height,
+            tip_block_hash,
+            covered_from: Some(covered_from),
+            headers: None,
+            batches: poll.batches,
+        };
         let prefix = build_local_j_prefix_entity_input(self.processor.replica()?, &observation)
             .map_err(fault)?;
         // Match buildRegisteredTokenCursorTx: one authenticated observation
@@ -626,7 +622,7 @@ pub(super) fn live_j_watchers(
             next_poll: Instant::now(),
             retry_after: Duration::ZERO,
             reading: None,
-            pending_scan: None,
+            unrecorded_from: None,
             is_outdated: false,
             recovery: Some(Recovery {
                 durable_height: durable_watcher_cursor_height(replica, chain_id, &depository_text)?,
@@ -788,45 +784,6 @@ fn committed_cursor_hash(
     Err(fault(format!("CURSOR_HASH_MISSING:{height}")))
 }
 
-fn extend_pending_j_scan(
-    pending: Option<PendingJScan>,
-    cursor: &FinalizedWatcherCursor,
-    poll: &JWatcherPoll,
-) -> Result<PendingJScan, ResidentRuntimeServiceError> {
-    if pending.as_ref().is_some_and(|value| {
-        value.scanned_through != cursor.scanned_through || cursor.block_hash != Some(value.tip_hash)
-    }) {
-        return Err(fault("PENDING_SCAN_CURSOR_MISMATCH"));
-    }
-    let base_height = pending
-        .as_ref()
-        .map_or(cursor.scanned_through, |value| value.base_height);
-    let mut headers = pending.map_or_else(Vec::new, |value| value.headers);
-    let expected_first = headers
-        .last()
-        .map_or(cursor.scanned_through + 1, |value| value.j_height + 1);
-    if poll.headers.first().map(|value| value.j_height) != Some(expected_first)
-        || poll
-            .headers
-            .windows(2)
-            .any(|pair| pair[0].j_height + 1 != pair[1].j_height)
-        || poll.headers.last().map(|value| value.j_height) != Some(poll.cursor.scanned_through)
-    {
-        return Err(fault("PENDING_SCAN_HEADER_RANGE"));
-    }
-    headers.extend(poll.headers.iter().cloned());
-    let tip_hash = poll
-        .cursor
-        .block_hash
-        .ok_or_else(|| fault("PENDING_SCAN_TIP_HASH"))?;
-    Ok(PendingJScan {
-        base_height,
-        scanned_through: poll.cursor.scanned_through,
-        tip_hash,
-        headers,
-    })
-}
-
 fn certified_watcher_cursor_candidate(
     transient_scanned_height: u64,
     certified_height: u64,
@@ -840,22 +797,21 @@ fn j_scan_liveness_due(scanned_through: u64, entity_base_height: u64) -> bool {
     scanned_through.saturating_sub(entity_base_height) >= JBLOCK_LIVENESS_INTERVAL
 }
 
-fn ordered_j_observation_txs(observation: &crate::j_watcher::ObserveJRange) -> Vec<RuntimeTx> {
+fn ordered_j_observation_txs(observation: &ObserveJRange) -> Vec<RuntimeTx> {
     let mut txs = observation
         .batches
         .iter()
         .map(|batch| {
-            RuntimeTx::ObserveJRange(crate::j_watcher::ObserveJRange {
+            RuntimeTx::ObserveJRange(ObserveJRange {
                 scanned_through_height: batch.j_height,
                 tip_block_hash: batch.j_block_hash,
-                headers_present: false,
-                headers: Vec::new(),
+                covered_from: None,
                 batches: vec![batch.clone()],
                 ..observation.clone()
             })
         })
         .collect::<Vec<_>>();
-    txs.push(RuntimeTx::ObserveJRange(crate::j_watcher::ObserveJRange {
+    txs.push(RuntimeTx::ObserveJRange(ObserveJRange {
         batches: Vec::new(),
         ..observation.clone()
     }));
@@ -975,61 +931,6 @@ mod tests {
         );
     }
 
-    fn watcher_poll(from: u64, through: u64) -> JWatcherPoll {
-        JWatcherPoll {
-            registered_tokens: Vec::new(),
-            cursor: FinalizedWatcherCursor {
-                dispute_references: Default::default(),
-                scanned_through: through,
-                block_hash: Some([u8::try_from(through).expect("small height"); 32]),
-            },
-            headers: (from..=through)
-                .map(|height| FinalizedJHeader {
-                    j_height: height,
-                    j_block_hash: [u8::try_from(height).expect("small height"); 32],
-                })
-                .collect(),
-            batches: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn transient_j_scan_keeps_the_complete_suffix_until_liveness_or_semantic_work() {
-        let base = FinalizedWatcherCursor::default();
-        let first_poll = watcher_poll(1, 21);
-        let first = extend_pending_j_scan(None, &base, &first_poll).expect("first suffix");
-        assert_eq!(first.base_height, 0);
-        assert_eq!(first.headers.len(), 21);
-        assert!(first.scanned_through < JBLOCK_LIVENESS_INTERVAL);
-
-        let second_cursor = first_poll.cursor.clone();
-        let second_poll = watcher_poll(22, 24);
-        let complete = extend_pending_j_scan(Some(first), &second_cursor, &second_poll)
-            .expect("complete suffix");
-        assert_eq!(complete.headers.len(), 24);
-        assert_eq!(
-            complete.headers.first().map(|header| header.j_height),
-            Some(1)
-        );
-        assert_eq!(
-            complete.headers.last().map(|header| header.j_height),
-            Some(24)
-        );
-    }
-
-    #[test]
-    fn transient_j_scan_rejects_a_suffix_gap_instead_of_advancing() {
-        let base = FinalizedWatcherCursor::default();
-        let first_poll = watcher_poll(1, 21);
-        let first = extend_pending_j_scan(None, &base, &first_poll).expect("first suffix");
-        let gap = watcher_poll(23, 24);
-        assert!(matches!(
-            extend_pending_j_scan(Some(first), &first_poll.cursor, &gap),
-            Err(ResidentRuntimeServiceError::JWatcher(reason))
-                if reason == "PENDING_SCAN_HEADER_RANGE"
-        ));
-    }
-
     #[test]
     fn rust_live_j_poll_constants_match_typescript() {
         assert_eq!(JBLOCK_LIVENESS_INTERVAL, 100);
@@ -1049,7 +950,7 @@ mod tests {
     }
 
     #[test]
-    fn semantic_j_blocks_precede_one_header_only_scan_tip_in_chain_order() {
+    fn event_blocks_precede_the_one_range_that_covers_them() {
         let batch = |height: u64| xln_rscore_entity_kernel::FinalizedJEventBatch {
             j_height: height,
             j_block_hash: [u8::try_from(height).expect("small height"); 32],
@@ -1058,20 +959,15 @@ mod tests {
             reserve_updates: Vec::new(),
             account_claims: Vec::new(),
         };
-        let observation = crate::j_watcher::ObserveJRange {
+        let observation = ObserveJRange {
             entity_id: xln_rscore_engine::EntityId::parse(&format!("0x{}", "11".repeat(32)))
                 .expect("entity id"),
             signer_id: format!("0x{}", "22".repeat(20)),
             jurisdiction_ref: format!("stack:31337:0x{}", "33".repeat(20)),
             scanned_through_height: 24,
             tip_block_hash: [24; 32],
-            headers_present: true,
-            headers: (1..=24)
-                .map(|height| FinalizedJHeader {
-                    j_height: height,
-                    j_block_hash: [u8::try_from(height).expect("small height"); 32],
-                })
-                .collect(),
+            covered_from: Some(1),
+            headers: None,
             batches: vec![batch(22), batch(24)],
         };
         let txs = ordered_j_observation_txs(&observation);
@@ -1080,8 +976,7 @@ mod tests {
             .map(|tx| match tx {
                 RuntimeTx::ObserveJRange(value) => (
                     value.scanned_through_height,
-                    value.headers_present,
-                    value.headers.len(),
+                    value.covered_from,
                     value
                         .batches
                         .iter()
@@ -1094,9 +989,9 @@ mod tests {
         assert_eq!(
             observed,
             vec![
-                (22, false, 0, vec![22]),
-                (24, false, 0, vec![24]),
-                (24, true, 24, Vec::new()),
+                (22, None, vec![22]),
+                (24, None, vec![24]),
+                (24, Some(1), Vec::new()),
             ],
         );
     }

@@ -674,7 +674,7 @@ fn decode_j_prefix_attestation(
     let attestation = row[1].as_object().ok_or_else(|| {
         RuntimeMachineError::EntityInputTransportInvalid("J_PREFIX_ATTESTATION_OBJECT".into())
     })?;
-    const FIELDS: [&str; 14] = [
+    const FIELDS: [&str; 13] = [
         "version",
         "entityId",
         "targetEntityHeight",
@@ -686,7 +686,6 @@ fn decode_j_prefix_attestation(
         "tipBlockHash",
         "eventHistoryRoot",
         "rangeHash",
-        "headers",
         "blocks",
         "signature",
     ];
@@ -756,7 +755,6 @@ fn decode_j_prefix_attestation(
         "jurisdictionRef": jurisdiction_ref,
         "scannedThroughHeight": attestation.get("scannedThroughHeight").cloned().unwrap_or(Value::Null),
         "tipBlockHash": attestation.get("tipBlockHash").cloned().unwrap_or(Value::Null),
-        "headers": attestation.get("headers").cloned().unwrap_or(Value::Null),
         "blocks": blocks,
     }))
     .map_err(|error| {

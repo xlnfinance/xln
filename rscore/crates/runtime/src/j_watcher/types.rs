@@ -93,18 +93,8 @@ pub struct FinalizedWatcherCursor {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FinalizedJHeader {
-    pub j_height: u64,
-    pub j_block_hash: [u8; 32],
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JWatcherPoll {
     pub cursor: FinalizedWatcherCursor,
-    /// Every authenticated header in the advanced range, including empty
-    /// event blocks. These bytes make the reorg anchor replayable from the
-    /// accepted Runtime WAL input instead of a storage sidecar.
-    pub headers: Vec<FinalizedJHeader>,
     pub batches: Vec<FinalizedJEventBatch>,
     /// Depository registrations authenticated in this range, for the local
     /// Runtime cursor transaction only. Never part of Entity observation.

@@ -1,18 +1,12 @@
-//! Native single-signer Entity J-prefix attestation/certificate.
-//!
-//! Exact mirror of `core/jurisdiction/machine/history/j-prefix-consensus.ts`
-//! (`buildLocalJPrefixAttestation`, `buildJPrefixCertificate`) for the H1
-//! steady-state slice: a registered, single-signer Entity with no pending
-//! local J-event range attests exactly its already-certified
-//! `jHistoryFinality` anchor (`buildCertifiedBaseClaim`) every round. A
-//! multi-validator authority or a pending local J-event range is a distinct,
-//! unported protocol path and fails loudly instead of guessing bytes.
+//! J-prefix attestation and certificate of a single-signer Entity, the same bytes as
+//! `core/jurisdiction/machine/history/j-prefix-consensus.ts`. A board of several validators
+//! is refused.
 
 use std::collections::BTreeMap;
 
 use sha3::{Digest as _, Keccak256};
 use thiserror::Error;
-use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex32;
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue, encode_canonical_consensus_bytes};
 
 use crate::{
@@ -32,8 +26,6 @@ pub enum JPrefixError {
     Authority(#[from] EntityAuthorityError),
     #[error("J_PREFIX_MULTI_VALIDATOR_UNSUPPORTED")]
     MultiValidatorUnsupported,
-    #[error("J_PREFIX_PENDING_LOCAL_EVENT_UNSUPPORTED")]
-    PendingLocalEventUnsupported,
     #[error("J_PREFIX_HISTORY_FINALITY_MISSING")]
     HistoryFinalityMissing,
     #[error("J_PREFIX_HISTORY_FINALITY_INVALID:{0}")]
@@ -66,19 +58,7 @@ pub struct JPrefixRangeClaim {
     pub tip_block_hash: String,
     pub event_history_root: String,
     pub range_hash: String,
-    pub headers: Vec<CanonicalValue>,
     pub blocks: Vec<CanonicalValue>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct JPrefixClaim {
-    jurisdiction_ref: String,
-    base_height: u64,
-    scanned_through_height: u64,
-    tip_block_hash: String,
-    event_history_root: String,
-    range_hash: String,
-    blocks: Vec<CanonicalValue>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,8 +67,7 @@ struct JPrefixAttestation {
     target_entity_height: u64,
     parent_frame_hash: String,
     validator_id: String,
-    claim: JPrefixClaim,
-    headers: Vec<CanonicalValue>,
+    claim: JPrefixRangeClaim,
     signature: String,
 }
 
@@ -98,7 +77,7 @@ fn number(value: u64) -> Result<CanonicalValue, JPrefixError> {
         .map_err(|_| JPrefixError::NumberUnsafe)
 }
 
-fn claim_canonical(claim: &JPrefixClaim) -> Result<CanonicalValue, JPrefixError> {
+fn claim_canonical(claim: &JPrefixRangeClaim) -> Result<CanonicalValue, JPrefixError> {
     Ok(CanonicalValue::Object(vec![
         (
             "jurisdictionRef".into(),
@@ -168,10 +147,6 @@ fn attestation_fields(
         (
             "rangeHash".into(),
             CanonicalValue::String(attestation.claim.range_hash.clone()),
-        ),
-        (
-            "headers".into(),
-            CanonicalValue::Array(attestation.headers.clone()),
         ),
         (
             "blocks".into(),
@@ -260,13 +235,12 @@ pub fn entity_requires_j_prefix_certificate(
     registered || j_history_finality.is_some()
 }
 
-/// Exact `buildCertifiedBaseClaim`: the only claim shape this native slice
-/// builds. `state.jHistoryFinality` is committed by native J-event
+/// Exact `buildCertifiedBaseClaim`. `state.jHistoryFinality` is committed by native J-event
 /// finalization and restored verbatim from checkpoint/WAL.
 fn build_certified_base_claim(
     state: &EntityStateSlice,
     jurisdiction: Option<&CanonicalValue>,
-) -> Result<JPrefixClaim, JPrefixError> {
+) -> Result<JPrefixRangeClaim, JPrefixError> {
     let finality = state
         .j_history_finality
         .as_ref()
@@ -297,11 +271,11 @@ fn build_certified_base_claim(
         return Err(JPrefixError::HistoryFinalityInvalid("eventHistoryRoot"));
     }
     let empty_blocks: &[CanonicalJEventBlock] = &[];
-    let range_hash = hex32(
+    let range_hash = encode_hex_prefixed(
         &canonical_j_event_range_hash(empty_blocks)
             .map_err(|error| JPrefixError::Encoding(error.to_string()))?,
     );
-    Ok(JPrefixClaim {
+    Ok(JPrefixRangeClaim {
         jurisdiction_ref: expected_ref,
         base_height: finalized_through,
         scanned_through_height: finalized_through,
@@ -316,7 +290,7 @@ fn validate_range_claim(
     state: &EntityStateSlice,
     jurisdiction: Option<&CanonicalValue>,
     range: &JPrefixRangeClaim,
-) -> Result<JPrefixClaim, JPrefixError> {
+) -> Result<JPrefixRangeClaim, JPrefixError> {
     let expected_ref = jurisdiction_ref(jurisdiction)?;
     let claimed_ref = crate::cross_j::trim_ecmascript(&range.jurisdiction_ref).to_lowercase();
     if claimed_ref != expected_ref {
@@ -336,18 +310,9 @@ fn validate_range_claim(
     {
         return Err(JPrefixError::HistoryFinalityInvalid("RANGE_HASH"));
     }
-    let expected_headers = range.scanned_through_height - range.base_height;
-    if u64::try_from(range.headers.len()).ok() != Some(expected_headers) {
-        return Err(JPrefixError::HistoryFinalityInvalid("RANGE_HEADERS"));
-    }
-    Ok(JPrefixClaim {
+    Ok(JPrefixRangeClaim {
         jurisdiction_ref: expected_ref,
-        base_height: range.base_height,
-        scanned_through_height: range.scanned_through_height,
-        tip_block_hash: range.tip_block_hash.clone(),
-        event_history_root: range.event_history_root.clone(),
-        range_hash: range.range_hash.clone(),
-        blocks: range.blocks.clone(),
+        ..range.clone()
     })
 }
 
@@ -389,7 +354,6 @@ pub fn build_required_j_prefix_certificate(
         Some(range) => validate_range_claim(post_state, jurisdiction, range)?,
         None => build_certified_base_claim(post_state, jurisdiction)?,
     };
-    let headers = range.map_or_else(Vec::new, |range| range.headers.clone());
     let parent_frame_hash =
         current_parent_frame_hash(target_entity_height - 1, prior_certified_frame_hash);
     let validator_id = crate::cross_j::trim_ecmascript(signer.signer_id()).to_lowercase();
@@ -399,7 +363,6 @@ pub fn build_required_j_prefix_certificate(
         parent_frame_hash: parent_frame_hash.clone(),
         validator_id: validator_id.clone(),
         claim: claim.clone(),
-        headers,
         signature: String::new(),
     };
     let digest = hash_attestation(&unsigned)?;
@@ -407,7 +370,7 @@ pub fn build_required_j_prefix_certificate(
         .sign_raw_digest(&digest)
         .ok_or(JPrefixError::SigningFailed)?;
     let attestation = JPrefixAttestation {
-        signature: hex65(&signature),
+        signature: encode_hex_prefixed(&signature),
         ..unsigned
     };
     let mut attestations = BTreeMap::new();
@@ -445,15 +408,6 @@ pub fn build_required_j_prefix_certificate(
     Ok(Some(certificate))
 }
 
-fn hex65(signature: &[u8; 65]) -> String {
-    let mut output = String::with_capacity(132);
-    output.push_str("0x");
-    for byte in signature {
-        output.push_str(&format!("{byte:02x}"));
-    }
-    output
-}
-
 /// Sign the exact TS `buildJEventRangeDigest` preimage without exposing the
 /// Entity private key or a generic raw-digest signing API across crates.
 #[allow(clippy::too_many_arguments)]
@@ -480,7 +434,7 @@ pub fn sign_j_event_range(
     .map_err(|error| JPrefixError::Encoding(error.to_string()))?;
     signer
         .sign_raw_digest(&digest)
-        .map(|signature| hex65(&signature))
+        .map(|signature| encode_hex_prefixed(&signature))
         .ok_or(JPrefixError::SigningFailed)
 }
 
@@ -623,13 +577,6 @@ mod tests {
             tip_block_hash: format!("0x{}", "44".repeat(32)),
             event_history_root: format!("0x{}", "55".repeat(32)),
             range_hash: format!("0x{}", "66".repeat(32)),
-            headers: vec![CanonicalValue::Object(vec![
-                ("jHeight".into(), number(1).expect("height")),
-                (
-                    "jBlockHash".into(),
-                    CanonicalValue::String(format!("0x{}", "44".repeat(32))),
-                ),
-            ])],
             blocks: Vec::new(),
         };
         let certificate = build_required_j_prefix_certificate(
@@ -678,13 +625,6 @@ mod tests {
             tip_block_hash: format!("0x{}", "44".repeat(32)),
             event_history_root: format!("0x{}", "55".repeat(32)),
             range_hash: format!("0x{}", "66".repeat(32)),
-            headers: vec![CanonicalValue::Object(vec![
-                ("jHeight".into(), number(36).expect("height")),
-                (
-                    "jBlockHash".into(),
-                    CanonicalValue::String(format!("0x{}", "44".repeat(32))),
-                ),
-            ])],
             blocks: Vec::new(),
         };
         let result = build_required_j_prefix_certificate(

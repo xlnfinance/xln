@@ -161,25 +161,6 @@ fn prepare_j_prefix_range_from_parts(
     if observation.scanned_through_height <= base_height {
         return Err(j_range_error("EMPTY_OR_STALE"));
     }
-    let expected_header_count = observation.scanned_through_height - base_height;
-    if u64::try_from(observation.headers.len()).ok() != Some(expected_header_count)
-        || observation
-            .headers
-            .iter()
-            .enumerate()
-            .any(|(index, header)| {
-                header.j_height != base_height + u64::try_from(index).unwrap_or(u64::MAX) + 1
-            })
-    {
-        return Err(j_range_error(format!(
-            "HEADER_RANGE:entity={}:base={base_height}:tip={}:headers={}:first={:?}:last={:?}",
-            state.entity_id,
-            observation.scanned_through_height,
-            observation.headers.len(),
-            observation.headers.first().map(|header| header.j_height),
-            observation.headers.last().map(|header| header.j_height),
-        )));
-    }
     let blocks = xln_rscore_entity_kernel::canonical_j_event_blocks(&observation.batches)
         .map_err(|error| j_range_error(error.to_string()))?;
     let event_history_root = xln_rscore_entity_kernel::fold_j_history_root(
@@ -206,17 +187,6 @@ fn prepare_j_prefix_range_from_parts(
         .map(crate::canonical_value_from_tagged_json)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| j_range_error(error.to_string()))?;
-    let header_values = observation
-        .headers
-        .iter()
-        .map(|header| {
-            crate::canonical_value_from_tagged_json(&serde_json::json!({
-                "jHeight": header.j_height,
-                "jBlockHash": render_word(&header.j_block_hash),
-            }))
-        })
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| j_range_error(error.to_string()))?;
     let claim = JPrefixRangeClaim {
         jurisdiction_ref: observation.jurisdiction_ref.clone(),
         base_height,
@@ -224,7 +194,6 @@ fn prepare_j_prefix_range_from_parts(
         tip_block_hash: render_word(&observation.tip_block_hash),
         event_history_root: render_word(&event_history_root),
         range_hash: render_word(&range_hash),
-        headers: header_values,
         blocks: block_values,
     };
     let data = serde_json::json!({
@@ -343,6 +312,21 @@ pub(crate) fn build_pending_local_j_prefix_entity_input(
     build_local_j_prefix_entity_input(replica, &observation)
 }
 
+/// The height up to which the local history has no gap once this range is added.
+fn covered_through(
+    contiguous: u64,
+    range: &crate::j_watcher::ObserveJRange,
+) -> Result<u64, String> {
+    match range.covered_from {
+        Some(from) if from > contiguous + 1 => Err(format!(
+            "J_HISTORY_LOCAL_RANGE_GAP:{contiguous}:{from}:{}",
+            range.scanned_through_height
+        )),
+        Some(_) => Ok(contiguous.max(range.scanned_through_height)),
+        None => Ok(contiguous),
+    }
+}
+
 fn complete_local_j_prefix_observation(
     state: &RuntimeEntityState,
     live: &RuntimeEntityReplica,
@@ -357,10 +341,12 @@ fn complete_local_j_prefix_observation(
     let history_tip = history
         .and_then(|value| value.get("contiguousThroughHeight"))
         .and_then(serde_json::Value::as_u64)
-        .unwrap_or(base_height);
-    let target = suffix.map_or(history_tip, |value| {
-        value.scanned_through_height.max(history_tip)
-    });
+        .unwrap_or(base_height)
+        .max(base_height);
+    let target = match suffix {
+        Some(range) => covered_through(history_tip, range).map_err(j_range_error)?,
+        None => history_tip,
+    };
     if target <= base_height {
         return Ok(None);
     }
@@ -373,21 +359,11 @@ fn complete_local_j_prefix_observation(
                 .map(str::to_owned)
         })
         .ok_or_else(|| j_range_error("LOCAL_JURISDICTION_MISSING"))?;
-    let mut hashes = tagged_height_map(
-        history.and_then(|value| value.get("blockHashes")),
-        "blockHashes",
-    )?;
     let mut blocks = tagged_height_map(
         history.and_then(|value| value.get("eventBlocks")),
         "eventBlocks",
     )?;
     if let Some(suffix) = suffix {
-        for header in &suffix.headers {
-            hashes.insert(
-                header.j_height,
-                serde_json::Value::String(render_word(&header.j_block_hash)),
-            );
-        }
         let encoded = crate::j_watcher::encode_observe_j_range(suffix)
             .map_err(|error| j_range_error(error.to_string()))?;
         let suffix_blocks = encoded
@@ -402,20 +378,17 @@ fn complete_local_j_prefix_observation(
             blocks.insert(height, block);
         }
     }
-    let headers = (base_height + 1..=target)
-        .map(|height| {
-            let hash = hashes
-                .get(&height)
-                .and_then(serde_json::Value::as_str)
-                .ok_or_else(|| j_range_error(format!("LOCAL_HEADER_MISSING:{height}")))?;
-            Ok(serde_json::json!({"jHeight":height,"jBlockHash":hash}))
-        })
-        .collect::<Result<Vec<_>, RuntimeMachineError>>()?;
-    let tip_block_hash = headers
-        .last()
-        .and_then(|header| header.get("jBlockHash"))
+    let tip_block_hash = match suffix.filter(|value| value.scanned_through_height == target) {
+        Some(value) => render_word(&value.tip_block_hash),
+        None => tagged_height_map(
+            history.and_then(|value| value.get("blockHashes")),
+            "blockHashes",
+        )?
+        .get(&target)
         .and_then(serde_json::Value::as_str)
-        .ok_or_else(|| j_range_error("LOCAL_TIP_MISSING"))?;
+        .ok_or_else(|| j_range_error(format!("LOCAL_TIP_MISSING:{target}")))?
+        .to_owned(),
+    };
     let blocks = blocks
         .into_iter()
         .filter_map(|(height, block)| (height > base_height && height <= target).then_some(block))
@@ -429,7 +402,6 @@ fn complete_local_j_prefix_observation(
         "jurisdictionRef": jurisdiction_ref,
         "scannedThroughHeight": target,
         "tipBlockHash": tip_block_hash,
-        "headers": headers,
         "blocks": blocks,
     });
     crate::j_watcher::decode_observe_j_range(&value)
@@ -2557,7 +2529,7 @@ fn external_entity_group_has_no_admitted_work(
         else {
             return Ok(false);
         };
-        // TS hasDueLocalJPrefixAdvance: a bare wake cannot turn headers into an Entity frame.
+        // TS hasDueLocalJPrefixAdvance: a bare wake cannot turn empty blocks into an Entity frame.
         if through > base
             && j_history_map_heights(history, "eventBlocks")
                 .map_err(decode_error)?
@@ -2828,14 +2800,8 @@ fn refresh_stale_j_prefix(
     let base = wire["baseHeight"]
         .as_u64()
         .ok_or_else(|| j_range_error("ATTESTATION_BASE"))?;
-    if observation.scanned_through_height < base
-        || observation.headers.len() as u64 != observation.scanned_through_height - base
-        || observation
-            .headers
-            .first()
-            .is_some_and(|header| header.j_height != base + 1)
-    {
-        return Err(j_range_error("ATTESTATION_HEADERS"));
+    if observation.scanned_through_height < base {
+        return Err(j_range_error("ATTESTATION_RANGE"));
     }
     let blocks = xln_rscore_entity_kernel::canonical_j_event_blocks(&observation.batches)
         .map_err(|error| j_range_error(error.to_string()))?;
@@ -5766,7 +5732,7 @@ fn record_j_observation(
             )?;
         }
     }
-    for header in &observation.headers {
+    for header in observation.headers.iter().flatten() {
         if header.j_height < base_height {
             continue;
         }
@@ -5822,6 +5788,8 @@ fn record_j_observation(
         .and_then(serde_json::Value::as_u64)
         .unwrap_or(base_height)
         .max(base_height);
+    contiguous =
+        covered_through(contiguous, observation).map_err(RuntimeMachineError::ReplicaMetadata)?;
     while contiguous < next_scanned && hashes.contains_key(&(contiguous + 1)) {
         contiguous += 1;
     }
@@ -6026,8 +5994,8 @@ mod tests {
     use xln_rscore_protocol::{CanonicalValue, encode_canonical_consensus_bytes};
 
     use crate::{
-        FinalizedJEventBatch, FinalizedJHeader, ObserveJRange, RuntimeEntityFrameContext,
-        RuntimeEntityInput, RuntimeInput, RuntimeTx,
+        FinalizedJEventBatch, ObserveJRange, RuntimeEntityFrameContext, RuntimeEntityInput,
+        RuntimeInput, RuntimeTx,
     };
 
     use super::{
@@ -6803,8 +6771,8 @@ mod tests {
             jurisdiction_ref: "stack:31337:0x2222222222222222222222222222222222222222".into(),
             scanned_through_height: 34,
             tip_block_hash: tip,
-            headers_present: true,
-            headers: vec![],
+            covered_from: None,
+            headers: None,
             batches: vec![],
         };
         assert!(super::record_j_observation(&mut state, &mut replica, &observation).unwrap());
@@ -6819,67 +6787,112 @@ mod tests {
         );
     }
 
+    /// The Entity committed another frame after this attestation was signed.
     #[test]
-    fn actual_stale_j_prefix_authenticates_before_terminal_noop() {
-        let input: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../fixtures/entity-consensus/stale-native-prefix.json"
-        ))
-        .unwrap();
+    fn a_stale_attestation_is_authenticated_and_then_ignored() {
         let mut runtime = crate::machine::tests::replica(crate::RuntimeLimits::hlt()).unwrap();
-        let (mut state, replica) = runtime
-            .take_entity_slot(
-                &crate::machine::tests::owner_bytes(),
-                &crate::machine::tests::entity_signer_id(),
-            )
+        let entity_id = crate::machine::tests::owner_bytes();
+        let signer_id = crate::machine::tests::entity_signer_id();
+        let depository = format!("0x{}", "88".repeat(20));
+        let jurisdiction_ref = format!("stack:31337:{depository}");
+        let canonical = |value| crate::canonical_value_from_tagged_json(&value).unwrap();
+        let (state, live) = runtime.entity_slot_mut(&entity_id, &signer_id).unwrap();
+        live.entity_consensus.state.authority.config.jurisdiction =
+            Some(canonical(serde_json::json!({
+                "chainId": 31_337,
+                "depositoryAddress": depository,
+                "entityRegistryAddress": format!("0x{}", "99".repeat(20)),
+                "registrationBlock": 1,
+            })));
+        state.entity.last_finalized_j_height = 20;
+        state.entity.j_history_finality = Some(canonical(serde_json::json!({
+            "jurisdictionRef": jurisdiction_ref,
+            "finalizedThroughHeight": 20,
+            "tipBlockHash": format!("0x{}", "20".repeat(32)),
+            "eventHistoryRoot": format!("0x{}", "11".repeat(32)),
+        })));
+        let observation = ObserveJRange {
+            entity_id: EntityId::parse(&super::render_word(&entity_id)).unwrap(),
+            signer_id: signer_id.clone(),
+            jurisdiction_ref: jurisdiction_ref.clone(),
+            scanned_through_height: 22,
+            tip_block_hash: [0x22; 32],
+            covered_from: Some(21),
+            headers: None,
+            batches: Vec::new(),
+        };
+        let signed = super::build_local_j_prefix_entity_input(&runtime, &observation)
+            .unwrap()
             .unwrap();
-        let wire = &input["jPrefixAttestations"]["value"][0][1];
-        state.entity.entity_id = input["entityId"].as_str().unwrap().into();
-        state.entity.height = 1;
+        let (mut state, replica) = runtime.take_entity_slot(&entity_id, &signer_id).unwrap();
+        state.entity.height += 1;
         state.entity.last_finalized_j_height = 22;
-        state.entity.j_history_finality = Some(
-            crate::canonical_value_from_tagged_json(
-                &serde_json::json!({"finalizedThroughHeight":22,
-                "tipBlockHash": wire["headers"][19]["jBlockHash"],
-                "jurisdictionRef": wire["jurisdictionRef"]}),
-            )
-            .unwrap(),
-        );
+        state.entity.j_history_finality = Some(canonical(serde_json::json!({
+            "jurisdictionRef": jurisdiction_ref,
+            "finalizedThroughHeight": 22,
+            "tipBlockHash": format!("0x{}", "22".repeat(32)),
+        })));
         let slot = EntityApplySlot { state, replica };
-        for tamper in [false, true] {
-            let mut candidate = input.clone();
-            if tamper {
-                candidate["jPrefixAttestations"]["value"][0][1]["eventHistoryRoot"] =
-                    serde_json::json!(format!("0x{}", "12".repeat(32)));
-            }
-            let decoded = RuntimeEntityInput::decode(candidate).unwrap();
+        for is_forged in [false, true] {
             let mut groups = Vec::new();
             super::push_pending_entity_input(
                 &mut groups,
                 &mut BTreeMap::new(),
-                *decoded.entity_id(),
-                decoded.signer_id().into(),
+                entity_id,
+                signer_id.clone(),
                 Vec::new(),
                 0,
             )
             .unwrap();
-            super::attach_j_prefix_attestation(&mut groups[0], decoded.j_prefix_attestation())
+            super::attach_j_prefix_attestation(&mut groups[0], signed.j_prefix_attestation())
                 .unwrap();
+            if is_forged {
+                groups[0].j_attestation_wire.as_mut().unwrap()["eventHistoryRoot"] =
+                    serde_json::json!(format!("0x{}", "12".repeat(32)));
+            }
             let result = super::refresh_stale_j_prefix(&slot, &mut groups[0]);
-            if tamper {
-                assert!(
-                    result
-                        .unwrap_err()
-                        .to_string()
-                        .contains("ATTESTATION_SIGNATURE")
-                );
-                assert!(groups[0].j_attestation_wire.is_some());
+            if is_forged {
+                let error = result.unwrap_err().to_string();
+                assert!(error.contains("ATTESTATION_SIGNATURE"), "{error}");
             } else {
                 assert!(result.unwrap());
                 assert!(groups[0].j_observation.is_none());
                 assert!(groups[0].j_attestation_wire.is_none());
             }
-            assert_eq!(slot.state.entity.last_finalized_j_height, 22);
         }
+    }
+
+    #[test]
+    fn a_range_after_a_gap_is_refused_and_one_after_the_frontier_moves_it() {
+        let mut runtime = crate::machine::tests::replica(crate::RuntimeLimits::hlt()).unwrap();
+        let entity_id = crate::machine::tests::owner_bytes();
+        let (mut state, mut replica) = runtime
+            .take_entity_slot(&entity_id, &crate::machine::tests::entity_signer_id())
+            .unwrap();
+        replica.entity_consensus.state.authority.config.jurisdiction = Some(
+            crate::canonical_value_from_tagged_json(&serde_json::json!({
+                "chainId": 31_337, "depositoryAddress": format!("0x{}", "88".repeat(20)),
+            }))
+            .unwrap(),
+        );
+        let mut observe = |covered_from: u64, through: u8| {
+            let observation = ObserveJRange {
+                entity_id: EntityId::parse(&super::render_word(&entity_id)).unwrap(),
+                signer_id: crate::machine::tests::entity_signer_id(),
+                jurisdiction_ref: format!("stack:31337:0x{}", "88".repeat(20)),
+                scanned_through_height: u64::from(through),
+                tip_block_hash: [through; 32],
+                covered_from: Some(covered_from),
+                headers: None,
+                batches: Vec::new(),
+            };
+            super::record_j_observation(&mut state, &mut replica, &observation)
+                .map(|_| replica.replica_metadata["jHistory"]["contiguousThroughHeight"].clone())
+        };
+        assert_eq!(observe(1, 40).unwrap(), 40);
+        assert_eq!(observe(30, 50).unwrap(), 50);
+        let gap = observe(52, 60).unwrap_err().to_string();
+        assert!(gap.contains("J_HISTORY_LOCAL_RANGE_GAP:50:52:60"), "{gap}");
     }
 
     #[test]
@@ -6935,11 +6948,8 @@ mod tests {
             jurisdiction_ref,
             scanned_through_height: 36,
             tip_block_hash: block_hash,
-            headers_present: true,
-            headers: vec![FinalizedJHeader {
-                j_height: 36,
-                j_block_hash: block_hash,
-            }],
+            covered_from: Some(36),
+            headers: None,
             batches: vec![FinalizedJEventBatch {
                 j_height: 36,
                 j_block_hash: block_hash,
@@ -6966,7 +6976,6 @@ mod tests {
         assert_eq!(prepared.claim.base_height, 35);
         assert_eq!(prepared.claim.scanned_through_height, 36);
         assert_eq!(prepared.claim.blocks.len(), 1);
-        assert_eq!(prepared.claim.headers.len(), 1);
         let frame_data = prepared.tx.frame_data().expect("frame projection");
         let CanonicalValue::Object(fields) = frame_data else {
             panic!("J event projection object")
@@ -7029,11 +7038,8 @@ mod tests {
             jurisdiction_ref,
             scanned_through_height: 1,
             tip_block_hash: [0x44; 32],
-            headers_present: true,
-            headers: vec![FinalizedJHeader {
-                j_height: 1,
-                j_block_hash: [0x44; 32],
-            }],
+            covered_from: Some(1),
+            headers: None,
             batches: Vec::new(),
         };
         assert_eq!(
@@ -7153,11 +7159,8 @@ mod tests {
             jurisdiction_ref: format!("stack:31337:0x{}", "88".repeat(20)),
             scanned_through_height: 1,
             tip_block_hash: block_hash,
-            headers_present: true,
-            headers: vec![FinalizedJHeader {
-                j_height: 1,
-                j_block_hash: block_hash,
-            }],
+            covered_from: Some(1),
+            headers: None,
             batches: vec![
                 xln_rscore_entity_kernel::project_finalized_j_event_batch(
                     &EntityId::parse(&super::render_word(&entity_id)).expect("entity id"),
@@ -7174,8 +7177,8 @@ mod tests {
             .expect("semantic range requires a prefix");
         let key = crate::RuntimeEntityKey::new(entity_id, &signer_id).expect("entity key");
         let event_observation = ObserveJRange {
-            headers_present: false,
-            headers: Vec::new(),
+            covered_from: None,
+            headers: None,
             ..observation.clone()
         };
         let header_observation = ObserveJRange {
@@ -7288,11 +7291,8 @@ mod tests {
             jurisdiction_ref,
             scanned_through_height: 36,
             tip_block_hash: block_hash,
-            headers_present: true,
-            headers: vec![FinalizedJHeader {
-                j_height: 36,
-                j_block_hash: block_hash,
-            }],
+            covered_from: Some(36),
+            headers: None,
             batches: vec![
                 xln_rscore_entity_kernel::project_finalized_j_event_batch(
                     &EntityId::parse(&super::render_word(&entity_id)).expect("entity id"),
@@ -7308,8 +7308,8 @@ mod tests {
             .expect("live canonical prefix input")
             .expect("required prefix certificate");
         let event_observation = ObserveJRange {
-            headers_present: false,
-            headers: Vec::new(),
+            covered_from: None,
+            headers: None,
             ..observation.clone()
         };
         let header_observation = ObserveJRange {
@@ -7656,8 +7656,8 @@ mod tests {
             jurisdiction_ref: format!("stack:31337:0x{}", "88".repeat(20)),
             scanned_through_height: 35,
             tip_block_hash: [0x35; 32],
-            headers_present: false,
-            headers: Vec::new(),
+            covered_from: None,
+            headers: None,
             batches: Vec::new(),
         };
         let (state, replica) = committed
