@@ -9,7 +9,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::thread::{Builder, JoinHandle};
-use std::time::Duration;
 
 use serde_json::json;
 use sha3::{Digest, Keccak256};
@@ -24,8 +23,6 @@ use crate::j_watcher::{
 
 const SCAN_MS: u64 = 5_000;
 const RETRY_MS: u64 = 30_000;
-/// The longest wait for one answer of a node.
-pub(crate) const RPC_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// What a carrier reads from one chain, always at its latest block.
 pub(crate) struct RevealRegistry {

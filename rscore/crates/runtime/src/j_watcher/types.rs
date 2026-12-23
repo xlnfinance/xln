@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -12,13 +12,11 @@ pub(crate) const ACCOUNT_SETTLED_TOPIC: [u8; 32] = [
     0xa1, 0xf7, 0xdf, 0xe4, 0x86, 0x63, 0xd4, 0xaf, 0x3f, 0x09, 0x74, 0xdc, 0xfc, 0xad, 0xfb, 0xdd,
 ];
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+/// What a wallet owner's committed snapshots already contain. Only later logs change it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WatchedExternalWallet {
-    pub entity_id: EntityId,
-    pub owner: [u8; 20],
-    pub watch_after_block: u64,
-    /// Token address -> (canonical token id, snapshot height).
-    pub balances: BTreeMap<[u8; 20], (u64, u64)>,
+    /// Token address -> snapshot height.
+    pub balances: BTreeMap<[u8; 20], u64>,
     /// (token address, spender) -> snapshot height.
     pub allowances: BTreeMap<([u8; 20], [u8; 20]), u64>,
 }
@@ -50,7 +48,8 @@ pub struct JWatcherConfig {
     /// Complete ERC20 registry snapshot for this poll. Advancing with a stale
     /// registry would permanently omit newly registered token logs.
     pub erc20_tokens: BTreeMap<[u8; 20], u64>,
-    pub external_wallets: Vec<WatchedExternalWallet>,
+    /// By owner.
+    pub external_wallets: BTreeMap<[u8; 20], WatchedExternalWallet>,
     pub confirmation_depth: u64,
     pub max_blocks_per_poll: u64,
     /// Entity-certified delivery fence; reference remembrance remains height-agnostic.
@@ -81,49 +80,6 @@ impl JWatcherConfig {
                 .contains_key(&self.entity_registry_address)
         {
             return Err(JWatcherError::CarrierAddressCollision);
-        }
-        if self
-            .erc20_tokens
-            .values()
-            .any(|token_id| *token_id > MAX_SAFE_INTEGER)
-        {
-            return Err(JWatcherError::WalletTokenRegistryMismatch);
-        }
-        for wallet in &self.external_wallets {
-            if wallet.entity_id != self.entity_id {
-                return Err(JWatcherError::WalletEntityMismatch);
-            }
-            if wallet.watch_after_block > MAX_SAFE_INTEGER
-                || wallet
-                    .balances
-                    .values()
-                    .any(|(_, height)| *height > MAX_SAFE_INTEGER)
-                || wallet
-                    .allowances
-                    .values()
-                    .any(|height| *height > MAX_SAFE_INTEGER)
-            {
-                return Err(JWatcherError::WalletCursor);
-            }
-            if wallet
-                .balances
-                .iter()
-                .any(|(address, (token_id, _))| self.erc20_tokens.get(address) != Some(token_id))
-                || wallet
-                    .allowances
-                    .keys()
-                    .any(|(address, _)| !self.erc20_tokens.contains_key(address))
-            {
-                return Err(JWatcherError::WalletTokenRegistryMismatch);
-            }
-        }
-        let mut wallet_owners = BTreeSet::new();
-        if self
-            .external_wallets
-            .iter()
-            .any(|wallet| !wallet_owners.insert(wallet.owner))
-        {
-            return Err(JWatcherError::DuplicateWalletOwner);
         }
         Ok(())
     }
@@ -216,16 +172,8 @@ pub enum JWatcherError {
     CarrierAddressCollision,
     #[error("J_WATCHER_WALLET_CURSOR_INVALID")]
     WalletCursor,
-    #[error("J_WATCHER_WALLET_ENTITY_MISMATCH")]
-    WalletEntityMismatch,
-    #[error("J_WATCHER_WALLET_TOKEN_REGISTRY_MISMATCH")]
-    WalletTokenRegistryMismatch,
     #[error("J_TOKEN_REGISTERED_METADATA_MISMATCH:tokenId={token_id}:address={address}")]
     TokenRegistrationMismatch { token_id: u64, address: String },
-    #[error("J_WATCHER_WALLET_OWNER_DUPLICATE")]
-    DuplicateWalletOwner,
-    #[error("J_WATCHER_SAFE_HEAD_UNDERFLOW")]
-    SafeHeadUnderflow,
     #[error("J_WATCHER_QUANTITY_INVALID:{0}")]
     Quantity(&'static str),
     #[error("J_WATCHER_SAFE_INTEGER_INVALID:{0}")]
@@ -280,4 +228,21 @@ pub enum JWatcherError {
     Cursor,
     #[error("J_WATCHER_ACCOUNT:{0}")]
     Account(String),
+}
+
+impl JWatcherError {
+    /// The node failed, fell behind or changed its mind while it was read: the same range is read again. Everything
+    /// else contradicts committed history or the contracts and stops the Runtime.
+    pub(crate) fn is_transient(&self) -> bool {
+        matches!(
+            self,
+            Self::Rpc(_)
+                | Self::RpcResponse(_)
+                | Self::BlockMissing(_)
+                | Self::ReceiptMissing(_)
+                | Self::ParentMismatch(_)
+                | Self::RangeChanged(_)
+                | Self::DisputeReferenceUnavailable(_)
+        )
+    }
 }

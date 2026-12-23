@@ -4,10 +4,14 @@ use serde_json::{Value, json};
 
 use super::types::{JWatcherError, JsonRpc};
 
-/// Blocking HTTPS JSON-RPC client for the watcher thread.
+/// The longest wait for one answer. A node that takes a request and never answers holds its caller no longer.
+const RPC_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Blocking HTTPS JSON-RPC client.
 ///
-/// The watcher is external I/O and never runs inside the deterministic reducer.
+/// It is external I/O and never runs inside the deterministic reducer.
 /// Keeping one request in flight also makes response-id binding unambiguous.
+#[derive(Clone)]
 pub struct HttpJsonRpc {
     endpoint: String,
     agent: ureq::Agent,
@@ -17,6 +21,13 @@ pub struct HttpJsonRpc {
 
 impl HttpJsonRpc {
     pub fn new(endpoint: impl Into<String>) -> Result<Self, JWatcherError> {
+        Self::with_timeout(endpoint, RPC_TIMEOUT)
+    }
+
+    pub(crate) fn with_timeout(
+        endpoint: impl Into<String>,
+        timeout: Duration,
+    ) -> Result<Self, JWatcherError> {
         let endpoint = endpoint.into();
         if !(endpoint.starts_with("http://") || endpoint.starts_with("https://")) {
             return Err(JWatcherError::Rpc("endpoint-scheme".into()));
@@ -25,14 +36,11 @@ impl HttpJsonRpc {
             endpoint,
             tron_solidity_endpoint: None,
             tron_full_endpoint: None,
-            agent: ureq::Agent::new_with_defaults(),
+            agent: ureq::Agent::config_builder()
+                .timeout_global(Some(timeout))
+                .build()
+                .into(),
         })
-    }
-    /// Without one, a node that accepts a request and never answers holds its caller forever.
-    pub(crate) fn with_timeout(mut self, timeout: Duration) -> Self {
-        let config = ureq::Agent::config_builder().timeout_global(Some(timeout));
-        self.agent = config.build().into();
-        self
     }
 
     pub(crate) fn for_committed_j(

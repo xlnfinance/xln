@@ -42,7 +42,7 @@ pub fn poll_finalized_j_events(
         .checked_add(1)
         .ok_or(JWatcherError::Cursor)?;
     if from > safe_head {
-        verify_cursor_anchor(rpc, cursor)?;
+        verify_cursor_anchor(rpc, cursor, is_certified(config, cursor))?;
         return Ok(unchanged(cursor));
     }
     let to = safe_head.min(
@@ -65,7 +65,7 @@ pub(crate) fn reconcile_recovery_frontier(
     certified: &FinalizedWatcherCursor,
     frontier: Option<(u64, [u8; 32])>,
 ) -> Result<Option<(u64, [u8; 32])>, JWatcherError> {
-    verify_cursor_anchor(rpc, certified)?;
+    verify_cursor_anchor(rpc, certified, true)?;
     let Some((height, expected)) = frontier else {
         return Ok(None);
     };
@@ -235,7 +235,7 @@ fn read_and_authenticate_range(
     let before = read_blocks(rpc, anchor, to)?;
     assert_contiguous(&before)?;
     let poll = matches!(purpose, RangePurpose::Poll);
-    assert_cursor_anchor(cursor, before.first(), poll)?;
+    assert_cursor_anchor(cursor, before.first(), poll && is_certified(config, cursor))?;
     let mut references = cursor.dispute_references.clone();
     let mut registrations = TokenRegistrations::default();
     let batches = authenticate_blocks(
@@ -799,72 +799,47 @@ fn collect_wallet_events(
         return Ok(());
     };
     let amount = bigint(&words.data[0]);
-    for wallet in &config.external_wallets {
-        let event = match kind {
-            ContractEventKind::Erc20Transfer => {
-                if first == second {
-                    continue;
+    let height = metadata.block_number.unwrap_or_default();
+    let is_later = |snapshot: Option<&u64>| snapshot.is_some_and(|snapshot| height > *snapshot);
+    let token_id =
+        i64::try_from(token_id).map_err(|_| JWatcherError::SafeInteger("walletTokenId"))?;
+    let delta = |owner| ExternalWalletDeltaEvent {
+        metadata: metadata.clone(),
+        entity_id: config.entity_id.as_hex(),
+        owner,
+        token_address,
+        token_id: Some(token_id),
+        balance_delta: None,
+        spender: None,
+        allowance: None,
+    };
+    let wallet = |owner: &[u8; 20]| config.external_wallets.get(owner);
+    match kind {
+        ContractEventKind::Erc20Transfer if first != second => {
+            for (owner, change) in [(first, -amount.clone()), (second, amount)] {
+                if is_later(wallet(&owner).and_then(|wallet| wallet.balances.get(&token_address))) {
+                    events.push(JurisdictionEvent::ExternalWalletDelta(
+                        ExternalWalletDeltaEvent {
+                            balance_delta: Some(change),
+                            ..delta(owner)
+                        },
+                    ));
                 }
-                let baseline = wallet.balances.get(&token_address);
-                let Some((tracked_token, snapshot_height)) = baseline else {
-                    continue;
-                };
-                if *tracked_token != token_id
-                    || metadata.block_number.unwrap_or_default()
-                        <= wallet.watch_after_block.max(*snapshot_height)
-                {
-                    continue;
-                }
-                let balance_delta = if wallet.owner == first {
-                    -amount.clone()
-                } else if wallet.owner == second {
-                    amount.clone()
-                } else {
-                    continue;
-                };
-                JurisdictionEvent::ExternalWalletDelta(ExternalWalletDeltaEvent {
-                    metadata: metadata.clone(),
-                    entity_id: wallet.entity_id.as_hex(),
-                    owner: wallet.owner,
-                    token_address,
-                    token_id: Some(
-                        i64::try_from(token_id)
-                            .map_err(|_| JWatcherError::SafeInteger("walletTokenId"))?,
-                    ),
-                    balance_delta: Some(balance_delta),
-                    spender: None,
-                    allowance: None,
-                })
             }
-            ContractEventKind::Erc20Approval => {
-                if wallet.owner != first {
-                    continue;
-                }
-                let Some(snapshot_height) = wallet.allowances.get(&(token_address, second)) else {
-                    continue;
-                };
-                if metadata.block_number.unwrap_or_default()
-                    <= wallet.watch_after_block.max(*snapshot_height)
-                {
-                    continue;
-                }
-                JurisdictionEvent::ExternalWalletDelta(ExternalWalletDeltaEvent {
-                    metadata: metadata.clone(),
-                    entity_id: wallet.entity_id.as_hex(),
-                    owner: wallet.owner,
-                    token_address,
-                    token_id: Some(
-                        i64::try_from(token_id)
-                            .map_err(|_| JWatcherError::SafeInteger("walletTokenId"))?,
-                    ),
-                    balance_delta: None,
-                    spender: Some(second),
-                    allowance: Some(amount.clone()),
-                })
+        }
+        ContractEventKind::Erc20Approval => {
+            let approval = (token_address, second);
+            if is_later(wallet(&first).and_then(|wallet| wallet.allowances.get(&approval))) {
+                events.push(JurisdictionEvent::ExternalWalletDelta(
+                    ExternalWalletDeltaEvent {
+                        spender: Some(second),
+                        allowance: Some(amount),
+                        ..delta(first)
+                    },
+                ));
             }
-            _ => return Err(JWatcherError::EventAbi("walletDispatch")),
-        };
-        events.push(event);
+        }
+        _ => {}
     }
     Ok(())
 }
@@ -1207,12 +1182,18 @@ fn validate_cursor(cursor: &FinalizedWatcherCursor) -> Result<(), JWatcherError>
 fn verify_cursor_anchor(
     rpc: &impl JsonRpc,
     cursor: &FinalizedWatcherCursor,
+    finalized: bool,
 ) -> Result<(), JWatcherError> {
     if cursor.scanned_through == 0 {
         return Ok(());
     }
     let block = read_block(rpc, cursor.scanned_through)?;
-    assert_cursor_anchor(cursor, Some(&block), true)
+    assert_cursor_anchor(cursor, Some(&block), finalized)
+}
+
+/// A scan runs ahead of what its Entity certified. Only a certified block may never change.
+fn is_certified(config: &JWatcherConfig, cursor: &FinalizedWatcherCursor) -> bool {
+    cursor.scanned_through <= config.last_finalized_j_height
 }
 
 fn assert_cursor_anchor(

@@ -19,13 +19,11 @@ fn address(byte: u8) -> String {
 fn a_token_log_that_only_shares_the_topic_is_skipped() {
     let mut config = config();
     config.erc20_tokens.insert(TOKEN, 1);
-    config.external_wallets = vec![WatchedExternalWallet {
-        entity_id: config.entity_id.clone(),
-        owner: [OWNER; 20],
-        watch_after_block: 0,
-        balances: [(TOKEN, (1, 0))].into(),
+    let wallet = WatchedExternalWallet {
+        balances: [(TOKEN, 0)].into(),
         allowances: [((TOKEN, [PEER; 20]), 0)].into(),
-    }];
+    };
+    config.external_wallets = [([OWNER; 20], wallet)].into();
     let amount = |value: u8| {
         let mut word = vec![0; 32];
         word[31] = value;

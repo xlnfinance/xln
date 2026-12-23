@@ -17,6 +17,9 @@ use xln_rscore_engine::AccountEnvelope;
 use xln_rscore_engine::cross_j_route::carry_after;
 use xln_rscore_entity_kernel::{EntityCanonicalCollection, RevealCarry};
 
+#[path = "watching.rs"]
+mod watching;
+
 const SEED: &str = "reveal-carrier";
 const LABEL: &str = "runtime";
 const HOME_CHAIN: u64 = 31_337;
@@ -44,6 +47,9 @@ fn directory(name: &str) -> PathBuf {
     std::env::temp_dir().join(format!("xln-{SEED}-{name}-{}", std::process::id()))
 }
 
+/// What else a test puts into the committed Entity.
+type Edit = fn(&mut crate::RuntimeEntityState, &mut crate::RuntimeEntityReplica);
+
 /// One Entity on the home chain, a Runtime that knows three chains, and the routes that this frame
 /// left. The Entity is the user of both of their legs, and its Account with the Hub is in dispute.
 fn frame(
@@ -52,6 +58,7 @@ fn frame(
     chains: [&FakeRpcServer; 3],
     routes: &[Value],
     disputed_at: Option<u64>,
+    edit: Edit,
 ) -> DurableRuntimeProcessor {
     let depository = repeat(0x88, 20);
     let entity_registry = repeat(0x12, 20);
@@ -103,6 +110,7 @@ fn frame(
     }
     let state = replica.state.e_replicas.get_mut(&key).unwrap();
     state.entity.cross_jurisdiction_swaps = Some(stored);
+    edit(state, replica.e_replicas.get_mut(&key).unwrap());
     let directory = directory(&format!("{name}-{frame}"));
     DurableRuntimeProcessor::new(
         replica,
@@ -135,6 +143,7 @@ struct User {
     routes: Vec<Value>,
     frames: usize,
     disputed_at: Option<u64>,
+    edit: Edit,
     source: FakeRpcServer,
     slow: FakeRpcServer,
     target: FakeRpcServer,
@@ -207,12 +216,14 @@ impl User {
         let target = FakeRpcServer::on_chain(HOME_CHAIN);
         let (routes, frames, disputed_at) = (Vec::new(), 0, Some(STARTED));
         let chains = [&target, &source, &slow];
-        let service = start(frame(name, frames, chains, &routes, disputed_at));
+        let edit: Edit = |_, _| {};
+        let service = start(frame(name, frames, chains, &routes, disputed_at, edit));
         Self {
             name,
             routes,
             frames,
             disputed_at,
+            edit,
             source,
             slow,
             target,
@@ -229,6 +240,7 @@ impl User {
             chains,
             &self.routes,
             self.disputed_at,
+            self.edit,
         )
     }
 
@@ -380,8 +392,8 @@ fn a_chain_that_is_silent_or_unknown_holds_up_only_its_own_orders() {
 fn a_node_that_never_answers_holds_its_caller_only_for_the_timeout() {
     let node = FakeRpcServer::on_chain(SLOW_CHAIN);
     node.silence(true);
-    let rpc = HttpJsonRpc::new(node.endpoint.as_str()).unwrap();
-    let rpc = rpc.with_timeout(Duration::from_millis(50));
+    let endpoint = node.endpoint.as_str();
+    let rpc = HttpJsonRpc::with_timeout(endpoint, Duration::from_millis(50)).unwrap();
     let started = Instant::now();
     assert!(rpc.call("eth_chainId", json!([])).is_err());
     assert!(started.elapsed() < Duration::from_secs(5));

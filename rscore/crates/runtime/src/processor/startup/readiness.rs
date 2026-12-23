@@ -2,7 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use super::{ResidentRuntimeService, ResidentRuntimeServiceError, durable_watcher_cursor_height};
+use super::watching::durable_watcher_cursor_height;
+use super::{ResidentRuntimeService, ResidentRuntimeServiceError};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct WatcherStatus {

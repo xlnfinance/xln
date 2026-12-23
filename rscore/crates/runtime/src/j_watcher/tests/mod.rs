@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -230,6 +230,29 @@ impl FakeRpcServer {
         self.is_silent.store(is_silent, Ordering::Release);
     }
 
+    /// A refusing chain answers each request with an error, like one that is over its quota.
+    pub(crate) fn refuse(&self, is_refusing: bool) {
+        self.mutate(|chain| {
+            chain.rpc_overrides.clear();
+            if is_refusing {
+                let error =
+                    json!({"error":{"code":-32005, "message":"daily request count exceeded"}});
+                chain.rpc_overrides.insert("eth_chainId".into(), error);
+            }
+        });
+    }
+
+    /// Another branch from the first block on, with this many blocks.
+    pub(crate) fn fork(&self, blocks: u8) {
+        self.mutate(|chain| {
+            chain.blocks.retain(|height, _| *height == 0);
+            chain.head = 0;
+            for block in 1..=blocks {
+                mine(chain, [0xf0 | block; 32], &[]);
+            }
+        });
+    }
+
     fn start(chain: FakeChain) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind fake rpc");
         listener
@@ -360,7 +383,8 @@ fn read_http_body(stream: &mut TcpStream) -> std::io::Result<Option<Vec<u8>>> {
 fn mine(chain: &mut FakeChain, transaction: [u8; 32], logs: &[(Vec<String>, Vec<u8>)]) {
     let parent = chain.blocks[&chain.head]["hash"].clone();
     chain.head += 1;
-    let hash = token_entry_value(&Keccak256::digest(chain.head.to_be_bytes()));
+    let place = [&chain.head.to_be_bytes()[..], &transaction].concat();
+    let hash = token_entry_value(&Keccak256::digest(place));
     let number = json!(format!("0x{:x}", chain.head));
     let transaction = token_entry_value(&transaction);
     let place = json!({"blockNumber":number, "blockHash":hash,
@@ -529,7 +553,7 @@ fn config() -> JWatcherConfig {
         entity_registry_address: [0x12; 20],
         entity_id: EntityId::parse(&hex_repeat(0xaa, 32)).expect("entity"),
         erc20_tokens: BTreeMap::new(),
-        external_wallets: Vec::new(),
+        external_wallets: BTreeMap::new(),
         confirmation_depth: 0,
         max_blocks_per_poll: 16,
         last_finalized_j_height: 0,
@@ -567,7 +591,7 @@ fn authenticated_http_range_matches_typescript_receipt_and_claim_goldens() {
 }
 
 #[test]
-fn committed_cursor_deduplicates_restart_and_detects_finalized_reorg() {
+fn committed_cursor_deduplicates_restart_and_only_a_certified_block_is_final() {
     let server = FakeRpcServer::start(fixture_chain());
     let client = HttpJsonRpc::new(&server.endpoint).expect("http client");
     let first = poll_finalized_j_events(&client, &config(), &cursor_42()).expect("first poll");
@@ -579,8 +603,15 @@ fn committed_cursor_deduplicates_restart_and_detects_finalized_reorg() {
     server.mutate(|chain| {
         chain.blocks.get_mut(&43).expect("tip")["hash"] = Value::String(hex_repeat(0xff, 32));
     });
+    let mut config = config();
+    config.last_finalized_j_height = 42;
     assert!(matches!(
-        poll_finalized_j_events(&client, &config(), &first.cursor),
+        poll_finalized_j_events(&client, &config, &first.cursor),
+        Err(JWatcherError::RangeChanged(43)),
+    ));
+    config.last_finalized_j_height = 43;
+    assert!(matches!(
+        poll_finalized_j_events(&client, &config, &first.cursor),
         Err(JWatcherError::FinalizedReorg(43)),
     ));
 }

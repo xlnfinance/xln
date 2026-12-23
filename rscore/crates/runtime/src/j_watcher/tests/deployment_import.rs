@@ -79,25 +79,33 @@ fn deployment_minus_one_import_first_poll_recovers_and_rechecks_uncertified_anch
             Box::new(crate::CanonicalEntityInfraMaterializer::new()),
         )
         .expect("deployment=3 import reads the uncertified parent hash at height 2");
+        let started = Instant::now();
+        // The configured scan boundary has no jHistory and no certificate, so its hash comes from the RPC node.
+        while service.is_recovering_j_history() {
+            assert!(
+                service
+                    .process_next(Duration::from_millis(1))
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(started.elapsed() < Duration::from_secs(8), "no recovery");
+        }
         if changed_anchor {
             server.mutate(|chain| {
                 chain.blocks.get_mut(&2).unwrap()["hash"] = json!(hex_repeat(9, 32))
             });
         }
-        // No jHistory/certificate exists at the configured scan boundary. The
-        // first recovery poll must still recheck its RPC anchor with no suffix.
-        let result = service.process_next(Duration::ZERO);
-        if changed_anchor {
-            let error = result.expect_err("changed cursor anchor must fail closed");
+        // Each later poll must check that hash again, also when there is no new block.
+        let polls = Instant::now();
+        let mut failure = None;
+        while failure.is_none() && polls.elapsed() < Duration::from_secs(3) {
+            failure = service.process_next(Duration::from_millis(1)).err();
+        }
+        assert_eq!(failure.is_some(), changed_anchor, "{failure:?}");
+        if let Some(error) = failure {
             assert!(
                 error.to_string().contains("J_WATCHER_FINALIZED_REORG:2"),
                 "{error}"
-            );
-        } else {
-            assert!(
-                result
-                    .expect("first poll accepts an unchanged deployment boundary")
-                    .is_none()
             );
         }
         service.shutdown().unwrap();

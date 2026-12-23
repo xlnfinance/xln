@@ -1,13 +1,13 @@
 //! Single-writer live Runtime service.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeSet, VecDeque};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::j_watcher::JsonRpc;
 use serde_json::Value;
 use thiserror::Error;
 
-use crate::j_submit::reveal_carrier::{self, RevealCarrier, RevealRegistry};
+use crate::j_submit::reveal_carrier::{RevealCarrier, RevealRegistry};
 use crate::j_submit::{
     DurableEntityRegistryActionAttempt, DurableGovernanceAttempt, DurableJAttempt,
     DurableJSubmitAttempt, EntityRegistryActionResultData, EntityRegistryActionResultOutcome,
@@ -20,10 +20,7 @@ use crate::transport::{
     PublicationBacklog, RuntimeTransportError,
 };
 use crate::{EntityInfraMaterializer, RuntimeEntityInput, RuntimeLiveInput};
-use crate::{
-    FinalizedJHeader, FinalizedWatcherCursor, HttpJsonRpc, JWatcherConfig, JWatcherPoll, RuntimeTx,
-    observation_from_poll, poll_finalized_j_events,
-};
+use crate::{HttpJsonRpc, RuntimeTx};
 use ethabi::ethereum_types::U256;
 use xln_rscore_batch::{AccountId, ResidentAccountStatusView};
 use xln_rscore_engine::TokenId;
@@ -33,8 +30,6 @@ use xln_rscore_entity_kernel::{RevealCarry, TIMESTAMP_DRIFT_MS};
 use super::{DurableRuntimeProcessor, DurableRuntimeProcessorError, RuntimeProcessReport};
 
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
-const JBLOCK_LIVENESS_INTERVAL: u64 = 100;
-const J_WATCHER_MAX_BLOCKS_PER_POLL: u64 = 256;
 const MAX_INBOUND_EVENTS_PER_POLL: usize = 64;
 /// TypeScript `LIMITS.MAX_PENDING_NETWORK_OUTPUTS`.
 const MAX_PENDING_NETWORK_OUTPUTS: usize = 10_000;
@@ -59,6 +54,9 @@ const OUTBOX_BACKPRESSURE_EXEMPT_TXS: [&str; 13] = [
 mod startup;
 #[path = "startup/metadata.rs"]
 mod startup_metadata;
+#[path = "live/watching.rs"]
+mod watching;
+use watching::{LiveJWatcher, capture_startup_targets, live_j_watchers};
 
 fn remaining_frame_delay(delay: Duration, started: Option<Instant>, now: Instant) -> Duration {
     started
@@ -133,71 +131,13 @@ impl DeferredPublicationTelemetry {
     }
 }
 
-struct LiveJWatcher {
-    rpc: HttpJsonRpc,
-    config: JWatcherConfig,
-    cursor: FinalizedWatcherCursor,
-    signer_id: String,
-    jurisdiction_ref: String,
-    depository_text: String,
-    poll_interval: Duration,
-    next_poll: Instant,
-    pending_scan: Option<PendingJScan>,
-    reference_recovery: Option<(u64, Option<u64>)>,
-    startup_target: u64,
-    authenticated_through: u64,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct PendingJScan {
-    base_height: u64,
-    scanned_through: u64,
-    tip_hash: [u8; 32],
-    headers: Vec<FinalizedJHeader>,
-}
-
 impl ResidentRuntimeService {
     pub fn new(
-        mut processor: DurableRuntimeProcessor,
+        processor: DurableRuntimeProcessor,
         ingress: DirectRuntimeIngress,
         materializer: Box<dyn EntityInfraMaterializer>,
     ) -> Result<Self, ResidentRuntimeServiceError> {
-        processor
-            .validate_live_token_catalogs()
-            .map_err(ResidentRuntimeServiceError::JWatcher)?;
-        let replica = processor.replica()?;
-        let durable_runtime_id = replica.durable.runtime_id();
-        if ingress.runtime_id() != durable_runtime_id {
-            return Err(ResidentRuntimeServiceError::RuntimeId {
-                durable: durable_runtime_id.into(),
-                ingress: ingress.runtime_id().into(),
-            });
-        }
-        let j_watchers = live_j_watchers(&mut processor, &BTreeSet::new())?;
-        processor.attach_inbound_sessions(ingress.sessions());
-        // A crash can happen after fsync but before the best-effort socket
-        // write. There is intentionally no transport receipt or delivered
-        // marker: replay every durable outbox row from the checkpoint floor
-        // before accepting new input and let bilateral Account consensus
-        // de-duplicate an exact resend.
-        let retried = processor.retry_publication()?;
-        let mut deferred_publication = DeferredPublicationTelemetry::default();
-        if let Some(report) = retried {
-            deferred_publication.add(report)?;
-        }
-        let mut service = Self {
-            processor,
-            ingress,
-            materializer,
-            held_inbound: VecDeque::new(),
-            pending_runtime_txs: VecDeque::new(),
-            deferred_publication,
-            j_submit_operator_key: None,
-            reveal_carrier: RevealCarrier::new(),
-            j_watchers,
-            last_live_frame_started_at: None,
-            delivery_ready: false,
-        };
+        let mut service = Self::new_without_pending_guard(processor, ingress, materializer)?;
         if !recover_pending_j_actions(service.processor.replica()?)?.is_empty() {
             return Err(ResidentRuntimeServiceError::JSubmit(
                 "PENDING_ATTEMPT_WITHOUT_OPERATOR_KEY".into(),
@@ -239,8 +179,14 @@ impl ResidentRuntimeService {
                 ingress: ingress.runtime_id().into(),
             });
         }
-        let j_watchers = live_j_watchers(&mut processor, &BTreeSet::new())?;
+        let mut j_watchers = live_j_watchers(&mut processor, &BTreeSet::new())?;
+        capture_startup_targets(&mut j_watchers)?;
         processor.attach_inbound_sessions(ingress.sessions());
+        // A crash can happen after fsync but before the best-effort socket
+        // write. There is intentionally no transport receipt or delivered
+        // marker: replay every durable outbox row from the checkpoint floor
+        // before accepting new input and let bilateral Account consensus
+        // de-duplicate an exact resend.
         let retried = processor.retry_publication()?;
         let mut deferred_publication = DeferredPublicationTelemetry::default();
         if let Some(report) = retried {
@@ -499,297 +445,6 @@ impl ResidentRuntimeService {
         self.note_live_frame(frame_started, report.is_some());
         self.refresh_startup_readiness()?;
         Ok(report)
-    }
-
-    fn poll_and_commit_j_watcher(
-        &mut self,
-    ) -> Result<Option<RuntimeProcessReport>, ResidentRuntimeServiceError> {
-        // Imported sovereign Entities join the same watcher path on their next live poll.
-        // Existing scans/cursors remain intact; never reset an in-flight authenticated range.
-        let watched = self
-            .j_watchers
-            .iter()
-            .map(|watcher| {
-                (
-                    *watcher.config.entity_id.as_bytes(),
-                    watcher.signer_id.clone(),
-                )
-            })
-            .collect();
-        self.j_watchers
-            .extend(live_j_watchers(&mut self.processor, &watched)?);
-        let count = self.j_watchers.len();
-        let mut selected = None;
-        for _ in 0..count {
-            let mut watcher = self.j_watchers.pop_front().expect("bounded watcher queue");
-            if watcher.reference_recovery.is_some() {
-                if Instant::now() < watcher.next_poll {
-                    self.j_watchers.push_back(watcher);
-                    continue;
-                }
-                let (state, local) = self
-                    .processor
-                    .replica()?
-                    .entity_slot(watcher.config.entity_id.as_bytes(), &watcher.signer_id)
-                    .ok_or_else(|| {
-                        ResidentRuntimeServiceError::JWatcher("ENTITY_SLOT_MISSING".into())
-                    })?;
-                let height = restored_entity_j_height(local.replica_metadata(), &state.entity)?;
-                let frontier = if height > watcher.cursor.scanned_through {
-                    committed_cursor_hash(local.replica_metadata(), &state.entity, height)?
-                        .map(|hash| (height, hash))
-                } else {
-                    None
-                };
-                let rewind = crate::j_watcher::reconcile_recovery_frontier(
-                    &watcher.rpc,
-                    &watcher.cursor,
-                    frontier,
-                )
-                .map_err(|error| ResidentRuntimeServiceError::JWatcher(error.to_string()))?;
-                if let Some((height, hash)) = rewind {
-                    self.pending_runtime_txs
-                        .push_back(RuntimeTx::RewindJHistory(crate::RewindJHistory {
-                            entity_id: *watcher.config.entity_id.as_bytes(),
-                            signer_id: watcher.signer_id.clone(),
-                            jurisdiction_ref: watcher.jurisdiction_ref.clone(),
-                            conflicting_height: height,
-                            conflicting_block_hash: hash,
-                        }));
-                    let report = self
-                        .process_entity_inputs_at(Vec::new(), None, wall_clock_ms()?)?
-                        .ok_or_else(|| {
-                            ResidentRuntimeServiceError::JWatcher(
-                                "REWIND_FRAME_NOT_PRODUCED".into(),
-                            )
-                        })?;
-                    self.sync_committed()?.ok_or_else(|| {
-                        ResidentRuntimeServiceError::JWatcher("FSYNC_REPORT_MISSING".into())
-                    })?;
-                    self.j_watchers.push_back(watcher);
-                    return Ok(Some(report));
-                }
-            }
-            // Retry an unfinalized page race from the certified anchor. Nothing
-            // is published until every watcher sharing this cursor has recovered.
-            if let Some((durable, start)) = watcher.reference_recovery {
-                match crate::j_watcher::recover_dispute_references(
-                    &watcher.rpc,
-                    &watcher.config,
-                    &watcher.cursor,
-                    durable,
-                    start,
-                ) {
-                    Ok(cursor) => {
-                        watcher.cursor = cursor;
-                        watcher.reference_recovery = None;
-                    }
-                    Err(crate::j_watcher::JWatcherError::RangeChanged(height)) => {
-                        eprintln!(
-                            "J_DISPUTE_REFERENCE_RETRY:{}:{height}",
-                            watcher.depository_text
-                        );
-                        watcher.next_poll = Instant::now() + watcher.poll_interval;
-                        self.j_watchers.push_back(watcher);
-                        continue;
-                    }
-                    Err(error) => {
-                        return Err(ResidentRuntimeServiceError::JWatcher(error.to_string()));
-                    }
-                }
-            }
-
-            if let Some(prefix_input) = crate::machine::build_pending_local_j_prefix_entity_input(
-                self.processor.replica()?,
-                watcher.config.entity_id.as_bytes(),
-                &watcher.signer_id,
-            )
-            .map_err(|error| ResidentRuntimeServiceError::JWatcher(error.to_string()))?
-            {
-                let report = self
-                    .process_entity_inputs_at(vec![prefix_input], None, wall_clock_ms()?)?
-                    .ok_or_else(|| {
-                        ResidentRuntimeServiceError::JWatcher(
-                            "PENDING_PREFIX_FRAME_NOT_PRODUCED".into(),
-                        )
-                    })?;
-                self.sync_committed()?.ok_or_else(|| {
-                    ResidentRuntimeServiceError::JWatcher("FSYNC_REPORT_MISSING".into())
-                })?;
-                self.j_watchers.push_back(watcher);
-                return Ok(Some(report));
-            }
-            if Instant::now() < watcher.next_poll {
-                self.j_watchers.push_back(watcher);
-                continue;
-            }
-            watcher.next_poll = Instant::now() + watcher.poll_interval;
-            let certified_height = self
-                .processor
-                .replica()?
-                .entity_slot(watcher.config.entity_id.as_bytes(), &watcher.signer_id)
-                .ok_or_else(|| ResidentRuntimeServiceError::JWatcher("ENTITY_SLOT_MISSING".into()))?
-                .0
-                .entity
-                .last_finalized_j_height;
-            watcher.config.last_finalized_j_height = certified_height;
-            let certified_height = self
-                .j_watchers
-                .iter()
-                .filter(|other| {
-                    other.config.chain_id == watcher.config.chain_id
-                        && other.config.depository_address == watcher.config.depository_address
-                })
-                .try_fold(certified_height, |minimum, other| {
-                    let state = self
-                        .processor
-                        .replica()?
-                        .entity_slot(other.config.entity_id.as_bytes(), &other.signer_id)
-                        .ok_or_else(|| {
-                            ResidentRuntimeServiceError::JWatcher("ENTITY_SLOT_MISSING".into())
-                        })?
-                        .0;
-                    Ok::<_, ResidentRuntimeServiceError>(
-                        minimum.min(state.entity.last_finalized_j_height),
-                    )
-                })?;
-            let durable_height = durable_watcher_cursor_height(
-                self.processor.replica()?,
-                watcher.config.chain_id,
-                &watcher.depository_text,
-            )?;
-            let recovery_pending = self.j_watchers.iter().any(|other| {
-                other.config.chain_id == watcher.config.chain_id
-                    && other.config.depository_address == watcher.config.depository_address
-                    && other.reference_recovery.is_some()
-            });
-            if let Some(cursor_height) = certified_watcher_cursor_candidate(
-                watcher.cursor.scanned_through,
-                certified_height,
-                durable_height,
-            )
-            .filter(|_| !recovery_pending)
-            {
-                // The shared cursor covers every served Entity. Its evidence must
-                // include all per-Entity watchers before any one advances it.
-                let mut references = watcher.cursor.dispute_references.through(cursor_height);
-                for other in &self.j_watchers {
-                    if other.config.chain_id == watcher.config.chain_id
-                        && other.config.depository_address == watcher.config.depository_address
-                    {
-                        references.merge(&other.cursor.dispute_references.through(cursor_height));
-                    }
-                }
-                self.pending_runtime_txs.push_back(watcher_cursor_tx(
-                    watcher.depository_text.clone(),
-                    watcher.config.chain_id,
-                    &FinalizedWatcherCursor {
-                        dispute_references: references,
-                        scanned_through: cursor_height,
-                        block_hash: None,
-                    },
-                ));
-                let report = self
-                    .process_entity_inputs_at(Vec::new(), None, wall_clock_ms()?)?
-                    .ok_or_else(|| {
-                        ResidentRuntimeServiceError::JWatcher(
-                            "CERTIFIED_CURSOR_FRAME_NOT_PRODUCED".into(),
-                        )
-                    })?;
-                self.sync_committed()?.ok_or_else(|| {
-                    ResidentRuntimeServiceError::JWatcher("FSYNC_REPORT_MISSING".into())
-                })?;
-                self.j_watchers.push_back(watcher);
-                return Ok(Some(report));
-            }
-            if !self.delivery_ready && watcher.authenticated_through >= watcher.startup_target {
-                self.j_watchers.push_back(watcher);
-                continue;
-            }
-            let poll = match poll_finalized_j_events(&watcher.rpc, &watcher.config, &watcher.cursor)
-            {
-                Err(crate::j_watcher::JWatcherError::DisputeReferenceUnavailable(reason)) => {
-                    eprintln!(
-                        "J_DISPUTE_REFERENCE_RETRY:{}:{reason}",
-                        watcher.depository_text
-                    );
-                    self.j_watchers.push_back(watcher);
-                    continue;
-                }
-                result => result
-                    .map_err(|error| ResidentRuntimeServiceError::JWatcher(error.to_string()))?,
-            };
-            watcher.authenticated_through = poll.cursor.scanned_through;
-            if poll.cursor == watcher.cursor {
-                self.j_watchers.push_back(watcher);
-                continue;
-            }
-            selected = Some((watcher, poll));
-            break;
-        }
-        let Some((mut watcher, poll)) = selected else {
-            return Ok(None);
-        };
-        let next_cursor = poll.cursor.clone();
-        let has_semantic_batches = !poll.batches.is_empty() || !poll.registered_tokens.is_empty();
-        let pending = extend_pending_j_scan(watcher.pending_scan.take(), &watcher.cursor, &poll)?;
-        let entity_base_height = self
-            .processor
-            .replica()?
-            .entity_slot(watcher.config.entity_id.as_bytes(), &watcher.signer_id)
-            .ok_or_else(|| ResidentRuntimeServiceError::JWatcher("ENTITY_SLOT_MISSING".into()))?
-            .0
-            .entity
-            .last_finalized_j_height;
-        let liveness_due = j_scan_liveness_due(pending.scanned_through, entity_base_height);
-        if !has_semantic_batches && !liveness_due {
-            watcher.cursor = next_cursor;
-            watcher.pending_scan = Some(pending);
-            self.j_watchers.push_back(watcher);
-            return Ok(None);
-        }
-        let observation = observation_from_poll(
-            watcher.config.entity_id.clone(),
-            watcher.signer_id.clone(),
-            watcher.jurisdiction_ref.clone(),
-            JWatcherPoll {
-                registered_tokens: Vec::new(),
-                cursor: next_cursor.clone(),
-                headers: pending.headers.clone(),
-                batches: poll.batches,
-            },
-        )
-        .map_err(|error| ResidentRuntimeServiceError::JWatcher(error.to_string()))?;
-        let prefix_input = crate::machine::build_local_j_prefix_entity_input(
-            self.processor.replica()?,
-            &observation,
-        )
-        .map_err(|error| ResidentRuntimeServiceError::JWatcher(error.to_string()))?;
-        // Match buildRegisteredTokenCursorTx: one authenticated observation
-        // per log. The separate certified cursor owns block advancement.
-        for token in poll.registered_tokens {
-            self.pending_runtime_txs
-                .push_back(RuntimeTx::AdvanceJWatcherCursor {
-                    depository_address: watcher.depository_text.clone(),
-                    chain_id: watcher.config.chain_id,
-                    block_number: 0,
-                    dispute_references: None,
-                    registered_tokens: Some(vec![token]),
-                });
-        }
-        self.pending_runtime_txs
-            .extend(ordered_j_observation_txs(&observation));
-        let report = self
-            .process_entity_inputs_at(prefix_input.into_iter().collect(), None, wall_clock_ms()?)?
-            .ok_or_else(|| {
-                ResidentRuntimeServiceError::JWatcher("RUNTIME_FRAME_NOT_PRODUCED".into())
-            })?;
-        self.sync_committed()?
-            .ok_or_else(|| ResidentRuntimeServiceError::JWatcher("FSYNC_REPORT_MISSING".into()))?;
-        watcher.cursor = next_cursor;
-        watcher.pending_scan = None;
-        self.j_watchers.push_back(watcher);
-        Ok(Some(report))
     }
 
     fn collect_inbound_until_frame_slot(
@@ -1165,7 +820,12 @@ impl ResidentRuntimeService {
                     let operator_key = self.j_submit_operator_key.ok_or_else(|| {
                         ResidentRuntimeServiceError::JSubmit("OPERATOR_KEY_MISSING".into())
                     })?;
-                    submit_committed_maintenance(self.processor.replica()?, operator_key, &intent)?;
+                    // It has no Entity result to journal, so a failed one is the operator's to
+                    // retry. TS `queueKnownFailure`: an RPC error here must not halt the Runtime.
+                    let replica = self.processor.replica()?;
+                    if let Err(error) = submit_maintenance(replica, operator_key, &intent) {
+                        eprintln!("J_MAINTENANCE_FAILED:{intent:?}:{error}");
+                    }
                 }
             }
         }
@@ -1237,7 +897,7 @@ fn due_reveal_carries(
     Ok(due)
 }
 
-/// The chain that a hash-ladder route names, with a bound on every answer.
+/// The chain that a hash-ladder route names.
 fn reveal_stack(
     replica: &crate::RuntimeReplica,
     stack: &str,
@@ -1252,7 +912,7 @@ fn reveal_stack(
     });
     let name = name.ok_or(JSubmitError::Transaction("reveal-chain-not-connected"))?;
     let (rpc, config, _) = live_submit_context(replica, name, operator_private_key)?;
-    Ok((rpc.with_timeout(reveal_carrier::RPC_TIMEOUT), config))
+    Ok((rpc, config))
 }
 
 /// The nonces that this payer has signed for its batches on this chain. The node may not know them
@@ -1346,47 +1006,36 @@ fn live_submit_context(
     ))
 }
 
-fn submit_committed_maintenance(
+fn submit_maintenance(
     replica: &crate::RuntimeReplica,
     operator_private_key: [u8; 32],
     intent: &JMaintenanceIntent,
-) -> Result<(), ResidentRuntimeServiceError> {
+) -> Result<(), JSubmitError> {
+    let (JMaintenanceIntent::MintReserves {
+        jurisdiction_name, ..
+    }
+    | JMaintenanceIntent::ActivateBoard {
+        jurisdiction_name, ..
+    }) = intent;
+    let (rpc, config, entity_registry) =
+        live_submit_context(replica, jurisdiction_name, operator_private_key)?;
+    let submitter = JSubmitter::new(&rpc, config)?;
     match intent {
         JMaintenanceIntent::MintReserves {
-            jurisdiction_name,
             entity_id,
             token_id,
             amount,
             ..
-        } => {
-            let (rpc, config, _) =
-                live_submit_context(replica, jurisdiction_name, operator_private_key)
-                    .map_err(|error| ResidentRuntimeServiceError::JSubmit(error.to_string()))?;
-            JSubmitter::new(&rpc, config)
-                .and_then(|submitter| submitter.submit_mint_reserves(entity_id, *token_id, amount))
-                .map_err(|error| ResidentRuntimeServiceError::JSubmit(error.to_string()))?;
-            Ok(())
-        }
+        } => submitter.submit_mint_reserves(entity_id, *token_id, amount)?,
         JMaintenanceIntent::ActivateBoard {
-            jurisdiction_name,
+            target_entity_id, ..
+        } => submitter.submit_activate_board(
+            entity_registry,
             target_entity_id,
-            ..
-        } => {
-            let (rpc, config, entity_registry) =
-                live_submit_context(replica, jurisdiction_name, operator_private_key)
-                    .map_err(|error| ResidentRuntimeServiceError::JSubmit(error.to_string()))?;
-            JSubmitter::new(&rpc, config)
-                .and_then(|submitter| {
-                    submitter.submit_activate_board(
-                        entity_registry,
-                        target_entity_id,
-                        &operator_private_key,
-                    )
-                })
-                .map_err(|error| ResidentRuntimeServiceError::JSubmit(error.to_string()))?;
-            Ok(())
-        }
-    }
+            &operator_private_key,
+        )?,
+    };
+    Ok(())
 }
 
 fn recover_pending_j_actions(
@@ -1411,84 +1060,6 @@ fn recover_pending_j_actions(
             .map(DurableJAttempt::Governance),
     );
     Ok(actions)
-}
-
-fn extend_pending_j_scan(
-    pending: Option<PendingJScan>,
-    cursor: &FinalizedWatcherCursor,
-    poll: &JWatcherPoll,
-) -> Result<PendingJScan, ResidentRuntimeServiceError> {
-    if pending.as_ref().is_some_and(|value| {
-        value.scanned_through != cursor.scanned_through || cursor.block_hash != Some(value.tip_hash)
-    }) {
-        return Err(ResidentRuntimeServiceError::JWatcher(
-            "PENDING_SCAN_CURSOR_MISMATCH".into(),
-        ));
-    }
-    let base_height = pending
-        .as_ref()
-        .map_or(cursor.scanned_through, |value| value.base_height);
-    let mut headers = pending.map_or_else(Vec::new, |value| value.headers);
-    let expected_first = headers
-        .last()
-        .map_or(cursor.scanned_through + 1, |value| value.j_height + 1);
-    if poll.headers.first().map(|value| value.j_height) != Some(expected_first)
-        || poll
-            .headers
-            .windows(2)
-            .any(|pair| pair[0].j_height + 1 != pair[1].j_height)
-        || poll.headers.last().map(|value| value.j_height) != Some(poll.cursor.scanned_through)
-    {
-        return Err(ResidentRuntimeServiceError::JWatcher(
-            "PENDING_SCAN_HEADER_RANGE".into(),
-        ));
-    }
-    headers.extend(poll.headers.iter().cloned());
-    let tip_hash = poll
-        .cursor
-        .block_hash
-        .ok_or_else(|| ResidentRuntimeServiceError::JWatcher("PENDING_SCAN_TIP_HASH".into()))?;
-    Ok(PendingJScan {
-        base_height,
-        scanned_through: poll.cursor.scanned_through,
-        tip_hash,
-        headers,
-    })
-}
-
-fn certified_watcher_cursor_candidate(
-    transient_scanned_height: u64,
-    certified_height: u64,
-    durable_height: u64,
-) -> Option<u64> {
-    let candidate = transient_scanned_height.min(certified_height);
-    (candidate > durable_height).then_some(candidate)
-}
-
-fn j_scan_liveness_due(scanned_through: u64, entity_base_height: u64) -> bool {
-    scanned_through.saturating_sub(entity_base_height) >= JBLOCK_LIVENESS_INTERVAL
-}
-
-fn ordered_j_observation_txs(observation: &crate::j_watcher::ObserveJRange) -> Vec<RuntimeTx> {
-    let mut txs = observation
-        .batches
-        .iter()
-        .map(|batch| {
-            RuntimeTx::ObserveJRange(crate::j_watcher::ObserveJRange {
-                scanned_through_height: batch.j_height,
-                tip_block_hash: batch.j_block_hash,
-                headers_present: false,
-                headers: Vec::new(),
-                batches: vec![batch.clone()],
-                ..observation.clone()
-            })
-        })
-        .collect::<Vec<_>>();
-    txs.push(RuntimeTx::ObserveJRange(crate::j_watcher::ObserveJRange {
-        batches: Vec::new(),
-        ..observation.clone()
-    }));
-    txs
 }
 
 /// Twin of TypeScript `runtimeInputRequiresOutboxCapacity`. Only new local
@@ -1560,21 +1131,6 @@ fn wall_clock_ms() -> Result<u64, ResidentRuntimeServiceError> {
         .ok()
         .filter(|value| *value <= MAX_SAFE_INTEGER)
         .ok_or(ResidentRuntimeServiceError::ClockUnsafe)
-}
-
-fn watcher_cursor_tx(
-    depository_address: String,
-    chain_id: u64,
-    cursor: &FinalizedWatcherCursor,
-) -> RuntimeTx {
-    RuntimeTx::AdvanceJWatcherCursor {
-        registered_tokens: None,
-        depository_address,
-        chain_id,
-        dispute_references: (cursor.dispute_references != Default::default())
-            .then(|| cursor.dispute_references.through(cursor.scanned_through)),
-        block_number: cursor.scanned_through,
-    }
 }
 
 fn resolve_live_timestamp(
@@ -2165,352 +1721,6 @@ fn submit_committed_governance_attempt(
     }
 }
 
-type WatcherDisputeStarts = BTreeMap<([u8; 32], String), Option<u64>>;
-
-// Read current Account heads once per new Entity watcher; never historical frames.
-// Only start coordinates cross the worker boundary, not Account replicas.
-fn watcher_dispute_starts(
-    processor: &mut DurableRuntimeProcessor,
-    watched: &BTreeSet<([u8; 32], String)>,
-) -> Result<WatcherDisputeStarts, ResidentRuntimeServiceError> {
-    let requests = processor
-        .replica()?
-        .state
-        .e_replicas
-        .iter()
-        .filter(|(key, _)| !watched.contains(&(key.entity_id, key.signer_id.clone())))
-        .map(|(key, state)| {
-            let ids = state
-                .entity
-                .known_accounts
-                .iter()
-                .map(|id| {
-                    xln_rscore_engine::EntityId::parse(id)
-                        .map(|id| AccountId::from_bytes(*id.as_bytes()))
-                        .map_err(|error| ResidentRuntimeServiceError::JWatcher(error.to_string()))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            Ok((key.clone(), ids))
-        })
-        .collect::<Result<Vec<_>, ResidentRuntimeServiceError>>()?;
-    let mut starts = BTreeMap::new();
-    for (key, ids) in requests {
-        let rows = processor.read_account_views(&key, ids, |account| {
-            Ok(account
-                .replica()
-                .envelope()
-                .field("activeDispute")
-                .and_then(|value| canonical_field(value, "observedBlockNumber"))
-                .cloned()
-                .unwrap_or(xln_rscore_protocol::CanonicalValue::Null))
-        })?;
-        let start = rows
-            .iter()
-            .filter_map(|(_, value)| canonical_u64(Some(value)))
-            .min();
-        starts.insert((key.entity_id, key.signer_id), start);
-    }
-    Ok(starts)
-}
-
-fn live_j_watchers(
-    processor: &mut DurableRuntimeProcessor,
-    watched: &BTreeSet<([u8; 32], String)>,
-) -> Result<VecDeque<LiveJWatcher>, ResidentRuntimeServiceError> {
-    let starts = watcher_dispute_starts(processor, watched)?;
-    let replica = processor.replica()?;
-    let mut candidates = Vec::new();
-    for (entity_key, entity_replica) in &replica.e_replicas {
-        if watched.contains(&(entity_key.entity_id, entity_key.signer_id.clone())) {
-            continue;
-        }
-        let Some(entity_state) = replica.state.e_replicas.get(entity_key) else {
-            return Err(ResidentRuntimeServiceError::JWatcher(
-                "ENTITY_STATE_MISSING".into(),
-            ));
-        };
-        if !is_current_board_watcher(entity_replica)? {
-            continue;
-        }
-        let Some(jurisdiction) = entity_replica
-            .entity_consensus
-            .state
-            .authority
-            .config
-            .jurisdiction
-            .as_ref()
-        else {
-            continue;
-        };
-        let xln_rscore_protocol::CanonicalValue::Object(fields) = jurisdiction else {
-            return Err(ResidentRuntimeServiceError::JWatcher(
-                "JURISDICTION_OBJECT".into(),
-            ));
-        };
-        let get = |name: &str| {
-            fields
-                .iter()
-                .find_map(|(key, value)| (key == name).then_some(value))
-        };
-        let chain_id = canonical_u64(get("chainId"))
-            .ok_or_else(|| ResidentRuntimeServiceError::JWatcher("CHAIN_ID_MISSING".into()))?;
-        let depository_text = canonical_text(get("depositoryAddress"))
-            .ok_or_else(|| ResidentRuntimeServiceError::JWatcher("DEPOSITORY_MISSING".into()))?;
-        let entity_registry_text =
-            canonical_text(get("entityRegistryAddress")).ok_or_else(|| {
-                ResidentRuntimeServiceError::JWatcher("ENTITY_REGISTRY_MISSING".into())
-            })?;
-        let depository_address = parse_address(&depository_text)
-            .ok_or_else(|| ResidentRuntimeServiceError::JWatcher("DEPOSITORY_INVALID".into()))?;
-        let entity_registry_address = parse_address(&entity_registry_text).ok_or_else(|| {
-            ResidentRuntimeServiceError::JWatcher("ENTITY_REGISTRY_INVALID".into())
-        })?;
-        let rows = replica
-            .durable
-            .j_replicas()
-            .as_array()
-            .ok_or_else(|| ResidentRuntimeServiceError::JWatcher("J_REPLICAS_ARRAY".into()))?;
-        let matches = rows
-            .iter()
-            .filter_map(|row| {
-                let pair = row.as_array().filter(|pair| pair.len() == 2)?;
-                let value = pair[1].as_object()?;
-                let candidate_chain = value.get("chainId").and_then(Value::as_u64)?;
-                let address = value.get("contracts")?.get("depository")?.as_str()?;
-                (candidate_chain == chain_id && address.eq_ignore_ascii_case(&depository_text))
-                    .then_some(value)
-            })
-            .collect::<Vec<_>>();
-        let [j_replica] = matches.as_slice() else {
-            return Err(ResidentRuntimeServiceError::JWatcher(
-                if matches.is_empty() {
-                    "J_REPLICA_NOT_FOUND"
-                } else {
-                    "J_REPLICA_AMBIGUOUS"
-                }
-                .into(),
-            ));
-        };
-        if !j_replica
-            .get("contracts")
-            .and_then(|value| value.get("entityRegistry"))
-            .and_then(Value::as_str)
-            .is_some_and(|address| address.eq_ignore_ascii_case(&entity_registry_text))
-        {
-            return Err(ResidentRuntimeServiceError::JWatcher(
-                "ENTITY_REGISTRY_MISMATCH".into(),
-            ));
-        }
-        let endpoint = j_replica
-            .get("rpcs")
-            .and_then(Value::as_array)
-            .and_then(|rows| rows.iter().find_map(Value::as_str))
-            .ok_or_else(|| ResidentRuntimeServiceError::JWatcher("RPC_MISSING".into()))?;
-        // Entity history owns its authenticated recovery anchor. The shared J
-        // cursor may lag a committed Entity certificate (including at the first
-        // checkpoint); clamping to it asks for a pruned historical hash and can
-        // halt recovery. Other Entities resume their own anchors independently.
-        let cursor_height =
-            committed_entity_j_height(entity_replica.replica_metadata(), &entity_state.entity)?;
-        let confirmation_depth = j_replica
-            .get("watcherConfirmationDepth")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-        let block_delay = j_replica
-            .get("blockDelayMs")
-            .and_then(Value::as_f64)
-            .filter(|value| value.is_finite() && *value >= 0.0)
-            .unwrap_or(1_000.0);
-        let rpc = HttpJsonRpc::for_committed_j(endpoint, j_replica)
-            .map_err(|error| ResidentRuntimeServiceError::JWatcher(error.to_string()))?;
-        let cursor_hash = if unobserved_deployment_boundary(
-            entity_replica.replica_metadata(),
-            &entity_state.entity,
-            j_replica
-                .get("entityRegistryDeploymentBlock")
-                .and_then(Value::as_u64),
-            cursor_height,
-        ) {
-            // This is a configured scan start, NOT certified history. Read only this
-            // exact parent header; normal polling rechecks it and authenticates all receipts.
-            crate::j_watcher::read_initial_watcher_anchor(&rpc, cursor_height)
-                .map_err(|e| ResidentRuntimeServiceError::JWatcher(e.to_string()))?
-        } else {
-            committed_cursor_hash(
-                entity_replica.replica_metadata(),
-                &entity_state.entity,
-                cursor_height,
-            )?
-        };
-        let erc20_tokens =
-            crate::j_watcher::read_erc20_token_registry(&rpc, &depository_address)
-                .map_err(|error| ResidentRuntimeServiceError::JWatcher(error.to_string()))?;
-        let external_wallets = watched_external_wallets(
-            entity_state.entity.external_wallet.as_ref(),
-            &erc20_tokens,
-            &format!("0x{}", hex::encode(entity_key.entity_id)),
-        )?;
-        candidates.push(LiveJWatcher {
-            rpc,
-            config: JWatcherConfig {
-                chain_id,
-                depository_address,
-                entity_registry_address,
-                entity_id: xln_rscore_engine::EntityId::parse(&format!(
-                    "0x{}",
-                    hex::encode(entity_key.entity_id)
-                ))
-                .map_err(|error| ResidentRuntimeServiceError::JWatcher(error.to_string()))?,
-                erc20_tokens,
-                external_wallets,
-                confirmation_depth,
-                max_blocks_per_poll: J_WATCHER_MAX_BLOCKS_PER_POLL,
-                last_finalized_j_height: entity_state.entity.last_finalized_j_height,
-                entity_registry_deployment_block: j_replica
-                    .get("entityRegistryDeploymentBlock")
-                    .and_then(Value::as_u64),
-            },
-            cursor: FinalizedWatcherCursor {
-                dispute_references: j_replica
-                    .get("disputeReferences")
-                    .map(|v| serde_json::from_value(v.clone()))
-                    .transpose()
-                    .map_err(|e| {
-                        ResidentRuntimeServiceError::JWatcher(format!(
-                            "DISPUTE_REFERENCE_RESTORE:{e}"
-                        ))
-                    })?
-                    .unwrap_or_default(),
-                scanned_through: cursor_height,
-                block_hash: cursor_hash,
-            },
-            signer_id: entity_replica.signer_id.clone(),
-            jurisdiction_ref: format!("stack:{chain_id}:{}", depository_text.to_ascii_lowercase()),
-            depository_text: depository_text.to_ascii_lowercase(),
-            poll_interval: Duration::from_millis(block_delay.ceil().min(u64::MAX as f64) as u64),
-            next_poll: Instant::now(),
-            pending_scan: None,
-            reference_recovery: Some((
-                durable_watcher_cursor_height(replica, chain_id, &depository_text)?,
-                starts
-                    .get(&(entity_key.entity_id, entity_key.signer_id.clone()))
-                    .copied()
-                    .flatten(),
-            )),
-            startup_target: 0,
-            authenticated_through: 0,
-        });
-    }
-    let mut targets = BTreeMap::new();
-    for watcher in &mut candidates {
-        let stack = (watcher.config.chain_id, watcher.config.depository_address);
-        watcher.startup_target = match targets.get(&stack) {
-            Some(target) => *target,
-            None => {
-                let target =
-                    crate::j_watcher::capture_startup_target(&watcher.rpc, &watcher.config)
-                        .map_err(|error| {
-                            ResidentRuntimeServiceError::JWatcher(error.to_string())
-                        })?;
-                targets.insert(stack, target);
-                target
-            }
-        };
-    }
-    Ok(candidates.into())
-}
-
-fn is_current_board_watcher(
-    replica: &crate::RuntimeEntityReplica,
-) -> Result<bool, ResidentRuntimeServiceError> {
-    let config = &replica.entity_consensus.state.authority.config;
-    let signer = replica.signer_id.trim();
-    let validators = config
-        .validators
-        .iter()
-        .filter(|value| value.trim().eq_ignore_ascii_case(signer))
-        .count();
-    if validators == 0 {
-        return Ok(false);
-    }
-    let shares = config
-        .shares
-        .iter()
-        .filter(|(value, _)| value.trim().eq_ignore_ascii_case(signer))
-        .map(|(_, shares)| *shares)
-        .collect::<Vec<_>>();
-    if validators != 1 || !matches!(shares.as_slice(), [share] if *share > 0) {
-        return Err(ResidentRuntimeServiceError::JWatcher(format!(
-            "CURRENT_BOARD_SIGNER_INVALID:{signer}"
-        )));
-    }
-    Ok(true)
-}
-
-fn watched_external_wallets(
-    wallet: Option<&xln_rscore_entity_kernel::ExternalWalletState>,
-    registry: &BTreeMap<[u8; 20], u64>,
-    entity_id: &str,
-) -> Result<Vec<crate::WatchedExternalWallet>, ResidentRuntimeServiceError> {
-    let Some(wallet) = wallet else {
-        return Ok(Vec::new());
-    };
-    let entity_id = xln_rscore_engine::EntityId::parse(entity_id)
-        .map_err(|error| ResidentRuntimeServiceError::JWatcher(error.to_string()))?;
-    let mut owners = BTreeMap::<[u8; 20], crate::WatchedExternalWallet>::new();
-    for (owner, value) in wallet.balances() {
-        // Native currency is committed in the same canonical wallet map but
-        // has no ERC20 Transfer topic or token-registry row. It is refreshed
-        // only by an authenticated snapshot, exactly like the TS watcher.
-        if value.token_address == [0; 20] {
-            continue;
-        }
-        let token_id = registry.get(&value.token_address).copied().ok_or_else(|| {
-            ResidentRuntimeServiceError::JWatcher(format!(
-                "WALLET_TOKEN_NOT_REGISTERED:{}",
-                hex::encode(value.token_address)
-            ))
-        })?;
-        if value.token_id.is_some_and(|value| value != token_id) {
-            return Err(ResidentRuntimeServiceError::JWatcher(format!(
-                "WALLET_TOKEN_ID_MISMATCH:{}:{token_id}",
-                hex::encode(value.token_address)
-            )));
-        }
-        owners
-            .entry(owner)
-            .or_insert_with(|| crate::WatchedExternalWallet {
-                entity_id: entity_id.clone(),
-                owner,
-                watch_after_block: 0,
-                balances: BTreeMap::new(),
-                allowances: BTreeMap::new(),
-            })
-            .balances
-            .insert(value.token_address, (token_id, value.j_height));
-    }
-    for (owner, value) in wallet.allowances() {
-        if !registry.contains_key(&value.token_address) {
-            return Err(ResidentRuntimeServiceError::JWatcher(format!(
-                "WALLET_TOKEN_NOT_REGISTERED:{}",
-                hex::encode(value.token_address)
-            )));
-        }
-        owners
-            .entry(owner)
-            .or_insert_with(|| crate::WatchedExternalWallet {
-                entity_id: entity_id.clone(),
-                owner,
-                watch_after_block: 0,
-                balances: BTreeMap::new(),
-                allowances: BTreeMap::new(),
-            })
-            .allowances
-            .insert((value.token_address, value.spender), value.j_height);
-    }
-    Ok(owners.into_values().collect())
-}
-
 fn canonical_field<'a>(
     value: &'a xln_rscore_protocol::CanonicalValue,
     name: &str,
@@ -2520,82 +1730,6 @@ fn canonical_field<'a>(
             .iter()
             .find_map(|(key, value)| (key == name).then_some(value)),
         _ => None,
-    }
-}
-
-fn committed_entity_j_height(
-    metadata: &Value,
-    state: &xln_rscore_entity_kernel::EntityStateSlice,
-) -> Result<u64, ResidentRuntimeServiceError> {
-    if restored_entity_j_height(metadata, state)? < state.last_finalized_j_height {
-        return Err(ResidentRuntimeServiceError::JWatcher(
-            "ENTITY_CURSOR_BELOW_FINALITY".into(),
-        ));
-    }
-    Ok(state.last_finalized_j_height)
-}
-
-fn restored_entity_j_height(
-    metadata: &Value,
-    state: &xln_rscore_entity_kernel::EntityStateSlice,
-) -> Result<u64, ResidentRuntimeServiceError> {
-    match metadata
-        .get("jHistory")
-        .and_then(|history| history.get("scannedThroughHeight"))
-    {
-        Some(Value::Number(value)) => value
-            .as_u64()
-            .ok_or_else(|| ResidentRuntimeServiceError::JWatcher("ENTITY_CURSOR_INVALID".into())),
-        Some(_) => Err(ResidentRuntimeServiceError::JWatcher(
-            "ENTITY_CURSOR_INVALID".into(),
-        )),
-        None => Ok(state.last_finalized_j_height),
-    }
-}
-
-fn durable_watcher_cursor_height(
-    replica: &crate::RuntimeReplica,
-    chain_id: u64,
-    depository: &str,
-) -> Result<u64, ResidentRuntimeServiceError> {
-    let rows = replica
-        .durable
-        .j_replicas()
-        .as_array()
-        .ok_or_else(|| ResidentRuntimeServiceError::JWatcher("J_REPLICAS_ARRAY".into()))?;
-    let matches = rows
-        .iter()
-        .filter_map(|row| {
-            let pair = row.as_array().filter(|pair| pair.len() == 2)?;
-            let value = pair[1].as_object()?;
-            let candidate_chain = value.get("chainId").and_then(Value::as_u64)?;
-            let candidate_depository = value.get("contracts")?.get("depository")?.as_str()?;
-            (candidate_chain == chain_id && candidate_depository.eq_ignore_ascii_case(depository))
-                .then_some(value)
-        })
-        .collect::<Vec<_>>();
-    let [j_replica] = matches.as_slice() else {
-        return Err(ResidentRuntimeServiceError::JWatcher(
-            if matches.is_empty() {
-                "J_REPLICA_NOT_FOUND"
-            } else {
-                "J_REPLICA_AMBIGUOUS"
-            }
-            .into(),
-        ));
-    };
-    match crate::canonical_value_from_tagged_json(
-        j_replica
-            .get("blockNumber")
-            .ok_or_else(|| ResidentRuntimeServiceError::JWatcher("CURSOR_MISSING".into()))?,
-    )
-    .map_err(|error| ResidentRuntimeServiceError::JWatcher(error.to_string()))?
-    {
-        xln_rscore_protocol::CanonicalValue::BigInt(value) => u64::try_from(value)
-            .map_err(|_| ResidentRuntimeServiceError::JWatcher("CURSOR_INVALID".into())),
-        _ => Err(ResidentRuntimeServiceError::JWatcher(
-            "CURSOR_INVALID".into(),
-        )),
     }
 }
 
@@ -2613,74 +1747,6 @@ fn canonical_u64(value: Option<&xln_rscore_protocol::CanonicalValue>) -> Option<
         xln_rscore_protocol::CanonicalValue::BigInt(value) => u64::try_from(value.clone()).ok(),
         _ => None,
     }
-}
-
-fn unobserved_deployment_boundary(
-    metadata: &Value,
-    state: &xln_rscore_entity_kernel::EntityStateSlice,
-    deployment: Option<u64>,
-    height: u64,
-) -> bool {
-    deployment.and_then(|value| value.checked_sub(1)) == Some(height)
-        && state.last_finalized_j_height == height
-        && state.j_history_finality.is_none()
-        && metadata.get("jHistory").is_none_or(Value::is_null)
-}
-
-fn committed_cursor_hash(
-    metadata: &Value,
-    state: &xln_rscore_entity_kernel::EntityStateSlice,
-    height: u64,
-) -> Result<Option<[u8; 32]>, ResidentRuntimeServiceError> {
-    if height == 0 {
-        return Ok(None);
-    }
-    if state.last_finalized_j_height == height
-        && let Some(finality) = state.j_history_finality.as_ref()
-    {
-        let json = crate::tagged_json_from_canonical_value(finality)
-            .map_err(|error| ResidentRuntimeServiceError::JWatcher(error.to_string()))?;
-        if let Some(hash) = json.get("tipBlockHash").and_then(Value::as_str) {
-            return parse_digest(hash).map(Some).ok_or_else(|| {
-                ResidentRuntimeServiceError::JWatcher("CURSOR_HASH_INVALID".into())
-            });
-        }
-    }
-    if let Some(history) = metadata.get("jHistory") {
-        if history.get("scannedThroughHeight").and_then(Value::as_u64) == Some(height)
-            && let Some(hash) = history.get("tipBlockHash").and_then(Value::as_str)
-        {
-            return parse_digest(hash).map(Some).ok_or_else(|| {
-                ResidentRuntimeServiceError::JWatcher("CURSOR_HASH_INVALID".into())
-            });
-        }
-        if let Some(rows) = history
-            .get("blockHashes")
-            .and_then(|value| value.get("value"))
-            .and_then(Value::as_array)
-            && let Some(hash) = rows.iter().find_map(|row| {
-                let pair = row.as_array()?;
-                (pair.first()?.as_u64() == Some(height))
-                    .then(|| pair.get(1)?.as_str())
-                    .flatten()
-            })
-        {
-            return parse_digest(hash).map(Some).ok_or_else(|| {
-                ResidentRuntimeServiceError::JWatcher("CURSOR_HASH_INVALID".into())
-            });
-        }
-    }
-    Err(ResidentRuntimeServiceError::JWatcher(format!(
-        "CURSOR_HASH_MISSING:{height}"
-    )))
-}
-
-fn parse_digest(value: &str) -> Option<[u8; 32]> {
-    let raw = value.strip_prefix("0x")?;
-    if raw.len() != 64 {
-        return None;
-    }
-    hex::decode(raw).ok()?.try_into().ok()
 }
 
 fn parse_address(value: &str) -> Option<[u8; 20]> {
@@ -3198,224 +2264,5 @@ mod tests {
             resolve_live_timestamp(30_201, 200, 200),
             Err(ResidentRuntimeServiceError::ClockAhead { .. })
         ));
-    }
-
-    #[test]
-    fn custody_import_at_deployment_minus_one_is_not_a_missing_certified_cursor() {
-        let mut state =
-            xln_rscore_entity_kernel::EntityStateSlice::empty(format!("0x{}", "11".repeat(32)), 0);
-        state.last_finalized_j_height = 2;
-        assert!(unobserved_deployment_boundary(
-            &json!({}),
-            &state,
-            Some(3),
-            2
-        ));
-        assert!(committed_cursor_hash(&json!({}), &state, 2).is_err());
-        assert!(!unobserved_deployment_boundary(
-            &json!({}),
-            &state,
-            Some(4),
-            2
-        ));
-        assert!(!unobserved_deployment_boundary(&json!({}), &state, None, 2));
-        assert!(!unobserved_deployment_boundary(
-            &json!({"jHistory":{}}),
-            &state,
-            Some(3),
-            2
-        ));
-        state.j_history_finality = Some(
-            crate::canonical_value_from_tagged_json(
-                &json!({"tipBlockHash":format!("0x{}","ab".repeat(32))}),
-            )
-            .unwrap(),
-        );
-        assert!(!unobserved_deployment_boundary(
-            &json!({}),
-            &state,
-            Some(3),
-            2
-        ));
-        assert_eq!(
-            committed_cursor_hash(&json!({}), &state, 2).unwrap(),
-            Some([0xab; 32])
-        );
-    }
-    #[test]
-    fn recovery_uses_entity_anchor_when_shared_j_cursor_lags() {
-        let hash = format!("0x{}", "3b".repeat(32));
-        let metadata = json!({"jHistory": {
-            "scannedThroughHeight": 29, "tipBlockHash": hash,
-            "blockHashes": {"__xlnType":"Map", "value":[[29, hash]]}
-        }});
-        let mut state =
-            xln_rscore_entity_kernel::EntityStateSlice::empty(format!("0x{}", "11".repeat(32)), 0);
-        state.last_finalized_j_height = 29;
-        state.j_history_finality =
-            Some(crate::canonical_value_from_tagged_json(&json!({"tipBlockHash":hash})).unwrap());
-        let height = committed_entity_j_height(&metadata, &state).unwrap();
-        assert_eq!(height, 29);
-        assert_eq!(
-            committed_cursor_hash(&metadata, &state, height).unwrap(),
-            Some([0x3b; 32])
-        );
-        // A shared cursor of 24 is not permission to invent an old hash.
-        assert!(committed_cursor_hash(&metadata, &state, 24).is_err());
-    }
-
-    #[test]
-    fn restart_recovery_target_excludes_unfinalized_local_42_above_certified_41() {
-        let metadata = json!({"jHistory": {"scannedThroughHeight": 42,
-            "tipBlockHash": format!("0x{}", "aa".repeat(32))}});
-        let mut state =
-            xln_rscore_entity_kernel::EntityStateSlice::empty(format!("0x{}", "11".repeat(32)), 0);
-        state.last_finalized_j_height = 41;
-        assert_eq!(committed_entity_j_height(&metadata, &state).unwrap(), 41);
-    }
-
-    #[test]
-    fn watcher_cursor_uses_its_chain_height_not_runtime_global_maximum() {
-        let cursor = FinalizedWatcherCursor {
-            dispute_references: Default::default(),
-            scanned_through: 73,
-            block_hash: Some([0x44; 32]),
-        };
-        assert_eq!(
-            watcher_cursor_tx("0x1111".into(), 31338, &cursor),
-            RuntimeTx::AdvanceJWatcherCursor {
-                registered_tokens: None,
-                depository_address: "0x1111".into(),
-                chain_id: 31338,
-                dispute_references: None,
-                block_number: 73,
-            }
-        );
-    }
-
-    fn watcher_poll(from: u64, through: u64) -> JWatcherPoll {
-        JWatcherPoll {
-            registered_tokens: Vec::new(),
-            cursor: FinalizedWatcherCursor {
-                dispute_references: Default::default(),
-                scanned_through: through,
-                block_hash: Some([u8::try_from(through).expect("small height"); 32]),
-            },
-            headers: (from..=through)
-                .map(|height| FinalizedJHeader {
-                    j_height: height,
-                    j_block_hash: [u8::try_from(height).expect("small height"); 32],
-                })
-                .collect(),
-            batches: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn transient_j_scan_keeps_the_complete_suffix_until_liveness_or_semantic_work() {
-        let base = FinalizedWatcherCursor::default();
-        let first_poll = watcher_poll(1, 21);
-        let first = extend_pending_j_scan(None, &base, &first_poll).expect("first suffix");
-        assert_eq!(first.base_height, 0);
-        assert_eq!(first.headers.len(), 21);
-        assert!(first.scanned_through < JBLOCK_LIVENESS_INTERVAL);
-
-        let second_cursor = first_poll.cursor.clone();
-        let second_poll = watcher_poll(22, 24);
-        let complete = extend_pending_j_scan(Some(first), &second_cursor, &second_poll)
-            .expect("complete suffix");
-        assert_eq!(complete.headers.len(), 24);
-        assert_eq!(
-            complete.headers.first().map(|header| header.j_height),
-            Some(1)
-        );
-        assert_eq!(
-            complete.headers.last().map(|header| header.j_height),
-            Some(24)
-        );
-    }
-
-    #[test]
-    fn transient_j_scan_rejects_a_suffix_gap_instead_of_advancing() {
-        let base = FinalizedWatcherCursor::default();
-        let first_poll = watcher_poll(1, 21);
-        let first = extend_pending_j_scan(None, &base, &first_poll).expect("first suffix");
-        let gap = watcher_poll(23, 24);
-        assert!(matches!(
-            extend_pending_j_scan(Some(first), &first_poll.cursor, &gap),
-            Err(ResidentRuntimeServiceError::JWatcher(reason))
-                if reason == "PENDING_SCAN_HEADER_RANGE"
-        ));
-    }
-
-    #[test]
-    fn rust_live_j_poll_constants_match_typescript() {
-        assert_eq!(JBLOCK_LIVENESS_INTERVAL, 100);
-        assert_eq!(J_WATCHER_MAX_BLOCKS_PER_POLL, 256);
-        assert!(!j_scan_liveness_due(99, 0));
-        assert!(j_scan_liveness_due(100, 0));
-        assert!(j_scan_liveness_due(101, 0));
-        assert!(!j_scan_liveness_due(149, 50));
-        assert!(j_scan_liveness_due(150, 50));
-    }
-
-    #[test]
-    fn certified_cursor_waits_for_authenticated_transient_rescan_after_restart() {
-        assert_eq!(certified_watcher_cursor_candidate(0, 120, 0), None);
-        assert_eq!(certified_watcher_cursor_candidate(120, 120, 0), Some(120),);
-        assert_eq!(certified_watcher_cursor_candidate(120, 120, 120), None);
-    }
-
-    #[test]
-    fn semantic_j_blocks_precede_one_header_only_scan_tip_in_chain_order() {
-        let batch = |height: u64| xln_rscore_entity_kernel::FinalizedJEventBatch {
-            j_height: height,
-            j_block_hash: [u8::try_from(height).expect("small height"); 32],
-            events: Vec::new(),
-            dispute_finalization_evidence: Vec::new(),
-            reserve_updates: Vec::new(),
-            account_claims: Vec::new(),
-        };
-        let observation = crate::j_watcher::ObserveJRange {
-            entity_id: xln_rscore_engine::EntityId::parse(&format!("0x{}", "11".repeat(32)))
-                .expect("entity id"),
-            signer_id: format!("0x{}", "22".repeat(20)),
-            jurisdiction_ref: format!("stack:31337:0x{}", "33".repeat(20)),
-            scanned_through_height: 24,
-            tip_block_hash: [24; 32],
-            headers_present: true,
-            headers: (1..=24)
-                .map(|height| FinalizedJHeader {
-                    j_height: height,
-                    j_block_hash: [u8::try_from(height).expect("small height"); 32],
-                })
-                .collect(),
-            batches: vec![batch(22), batch(24)],
-        };
-        let txs = ordered_j_observation_txs(&observation);
-        let observed = txs
-            .iter()
-            .map(|tx| match tx {
-                RuntimeTx::ObserveJRange(value) => (
-                    value.scanned_through_height,
-                    value.headers_present,
-                    value.headers.len(),
-                    value
-                        .batches
-                        .iter()
-                        .map(|batch| batch.j_height)
-                        .collect::<Vec<_>>(),
-                ),
-                _ => panic!("unexpected RuntimeTx"),
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(
-            observed,
-            vec![
-                (22, false, 0, vec![22]),
-                (24, false, 0, vec![24]),
-                (24, true, 24, Vec::new()),
-            ],
-        );
     }
 }
