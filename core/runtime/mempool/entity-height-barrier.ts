@@ -3,7 +3,7 @@ import type { EntityReplica } from '../../entity/types';
 import type { RuntimeReplica, RoutedEntityInput, RuntimeInput, RuntimeTx } from '../types';
 import { entityInputMergeKey } from '../../entity/consensus/input/merge';
 import { safeStringify } from '../../protocol/serialization';
-import { atomicCrossJInputCohortKey } from '../delivery/topology/entity-routing';
+import { atomicPairInputsMatch } from '../admit/entity-input-atomic';
 
 const findExactReplica = (
   env: RuntimeReplica,
@@ -154,6 +154,7 @@ const createCommitBlocker = (
 };
 
 /**
+ * Work of one sender for one Account keeps its order: behind an input that waits, everything else for that Account waits.
  * After an answered cross-market pair, everything else its sender has for the same two Accounts waits for the next Runtime frame.
  * A user answers a pair once, but its next Account frame carries the same ACK again and builds on that answer. Read in one
  * frame, the two would compete for the ACK, or the next frame would join an earlier input and overtake the pair. In the
@@ -161,48 +162,26 @@ const createCommitBlocker = (
  */
 const holdWorkBehindAnswers = (inputs: readonly RoutedEntityInput[], blocked: readonly boolean[]): readonly boolean[] => {
   const isAnswer = (input: RoutedEntityInput) => input.atomicCrossJurisdictionPair?.phase === 'ack';
-  if (!inputs.some(isAnswer)) return blocked;
   const accountsOf = (input: RoutedEntityInput) => (input.entityTxs ?? []).flatMap(tx => tx.type === 'accountInput'
     ? [[input.from ?? '', input.entityId, tx.data.fromEntityId].map(normalizeEntityRef).join(':')]
     : []);
-  // A pair waits whole, so both its Accounts wait: a later frame of the free leg's Account must not overtake that leg.
-  const units = new Map<string | number, { input: RoutedEntityInput; index: number }[]>();
-  inputs.forEach((input, index) => {
-    const key = atomicCrossJInputCohortKey(input) ?? index;
-    units.set(key, [...units.get(key) ?? [], { input, index }]);
-  });
   const held = [...blocked];
   const waiting = new Set<string>();
-  for (const unit of units.values()) {
-    const accounts = unit.flatMap(({ input }) => accountsOf(input));
-    const waits = unit.some(({ index }) => blocked[index]) || accounts.some(account => waiting.has(account));
-    if (waits || unit.some(({ input }) => isAnswer(input))) accounts.forEach(account => waiting.add(account));
-    for (const { index } of unit) held[index] = waits;
+  for (let start = 0; start < inputs.length;) {
+    const first = inputs[start];
+    if (!first) break;
+    // A pair waits whole, so both its Accounts wait: a later frame of the free leg's Account must not overtake that leg.
+    // The sender puts both legs side by side. A repeated pair further back is a pair of its own.
+    const next = inputs[start + 1];
+    const unit = atomicPairInputsMatch(first, next) ? [first, next] : [first];
+    const end = start + unit.length;
+    const accounts = unit.flatMap(accountsOf);
+    const waits = held.slice(start, end).includes(true) || accounts.some(account => waiting.has(account));
+    held.fill(waits, start, end);
+    if (waits || unit.some(isAnswer)) accounts.forEach(account => waiting.add(account));
+    start = end;
   }
   return held;
-};
-
-const partitionDurableEntityInputs = (
-  inputs: readonly RoutedEntityInput[],
-  heightBlocked: readonly boolean[],
-): { selected: RoutedEntityInput[]; deferred: RoutedEntityInput[] } => {
-  const blockedAtomicCohorts = new Set<string>();
-  inputs.forEach((input, index) => {
-    if (!heightBlocked[index]) return;
-    const cohortKey = atomicCrossJInputCohortKey(input);
-    if (cohortKey) blockedAtomicCohorts.add(cohortKey);
-  });
-  const selected: RoutedEntityInput[] = [];
-  const deferred: RoutedEntityInput[] = [];
-  inputs.forEach((input, index) => {
-    const cohortKey = atomicCrossJInputCohortKey(input);
-    if (heightBlocked[index] || (cohortKey !== null && blockedAtomicCohorts.has(cohortKey))) {
-      deferred.push(input);
-    } else {
-      selected.push(input);
-    }
-  });
-  return { selected, deferred };
 };
 
 /**
@@ -225,10 +204,9 @@ export const applyEntityHeightDurabilityBarrier = (
   // that deferred work. Plain-input lanes only defer future heights.
   const commitBlocked = createCommitBlocker(laneState, collectCertificateLanes(runtimeInput.entityInputs));
   const heightBlocked = runtimeInput.entityInputs.map(input => commitBlocked(input));
-  const { selected, deferred } = partitionDurableEntityInputs(
-    runtimeInput.entityInputs,
-    holdWorkBehindAnswers(runtimeInput.entityInputs, heightBlocked),
-  );
+  const held = holdWorkBehindAnswers(runtimeInput.entityInputs, heightBlocked);
+  const selected = runtimeInput.entityInputs.filter((_, index) => !held[index]);
+  const deferred = runtimeInput.entityInputs.filter((_, index) => held[index]);
 
   if (deferred.length === 0) return 0;
   runtimeInput.entityInputs = selected;

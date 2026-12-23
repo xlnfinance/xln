@@ -269,9 +269,6 @@ pub(super) fn hold_work_behind_answers(
 ) {
     let is_answer =
         |input: &RuntimeEntityInput| input.atomic_pair().is_some_and(|pair| pair.phase == "ack");
-    if !inputs.iter().any(is_answer) {
-        return;
-    }
     let accounts_of = |input: &RuntimeEntityInput| {
         let txs = input.canonical()["entityTxs"].as_array();
         txs.into_iter()
