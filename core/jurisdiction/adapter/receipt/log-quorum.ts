@@ -1,3 +1,4 @@
+import { safeStringify } from '../../../protocol/serialization';
 import { rpcEndpointIdentity } from '../chain-ids';
 import type { LogFilter } from './log-filters';
 import { ethers } from 'ethers';
@@ -34,7 +35,7 @@ export type IndexedLogs = { keys: string[]; hits: Set<number> };
 export const selectLogQuorum = (votes: readonly IndexedLogs[], min: number): IndexedLogs => {
   const groups = new Map<string, { count: number; vote: IndexedLogs }>();
   for (const vote of votes) {
-    const key = JSON.stringify(vote.keys);
+    const key = safeStringify(vote.keys);
     const group = groups.get(key) ?? { count: 0, vote };
     group.count++;
     groups.set(key, group);
