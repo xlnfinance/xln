@@ -43,9 +43,9 @@ use crate::unsafe_account_frame::{
 use crate::{
     AccountProposalWork, CommittedAccountTransition, CrontabExecutionContext, DeterministicContext,
     EntityFrameEvent, EntityKernelCommitments, EntityKernelError, EntityKernelOutput,
-    EntityStateSlice, FinalizedJEventBatch, HashToSign, HashType, JurisdictionScope,
-    LocalEntityFinancialTx, OrderedAccountCommit, PresignedManifest, PresignedManifestEntry,
-    ScheduledHookKind, ScheduledWake, SchedulerCommand, SchedulerError, execute_crontab,
+    EntityStateSlice, FinalizedJEventBatch, HashToSign, HashType, LocalEntityFinancialTx,
+    OrderedAccountCommit, PresignedManifest, PresignedManifestEntry, ScheduledHookKind,
+    ScheduledWake, SchedulerCommand, SchedulerError, execute_crontab,
 };
 
 fn profile_resident_round() -> bool {
@@ -1272,10 +1272,6 @@ fn ordered_commit(
     Ok(OrderedAccountCommit {
         account_id,
         domain: evidence.domain.clone(),
-        // This kernel is deliberately the same-j profile. Cross-j accounts
-        // are not imported into its known-account set and fail loudly rather
-        // than entering a compatibility bridge.
-        scope: JurisdictionScope::Same,
         committed_via_new_frame: evidence.committed_via_new_frame,
         frame_state_hash: encode_hex_prefixed(state_hash),
         inbound_position,
@@ -5871,7 +5867,6 @@ mod tests {
                 DepositoryAddress::parse(&format!("0x{}", "33".repeat(20))).expect("depository"),
             )
             .expect("domain"),
-            scope: JurisdictionScope::Same,
             committed_via_new_frame: true,
             frame_state_hash: format!("0x{}", "44".repeat(32)),
             frame_height: 2,
@@ -5904,7 +5899,6 @@ mod tests {
                 DepositoryAddress::parse(&format!("0x{}", "33".repeat(20))).unwrap(),
             )
             .unwrap(),
-            scope: JurisdictionScope::Same,
             committed_via_new_frame: true,
             frame_state_hash: format!("0x{}", "44".repeat(32)),
             frame_height: 2,
@@ -6105,7 +6099,6 @@ mod tests {
         let direct_commit = OrderedAccountCommit {
             account_id: source.clone(),
             domain: domain.clone(),
-            scope: JurisdictionScope::Same,
             committed_via_new_frame: true,
             frame_state_hash: format!("0x{}", "55".repeat(32)),
             frame_height: 2,
@@ -6171,7 +6164,6 @@ mod tests {
         let htlc_commit = OrderedAccountCommit {
             account_id: source,
             domain,
-            scope: JurisdictionScope::Same,
             committed_via_new_frame: true,
             frame_state_hash: frame_hash,
             frame_height: 3,

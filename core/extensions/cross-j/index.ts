@@ -4,7 +4,7 @@ import { haltRuntimeFailure } from '../../protocol/errors/failure-taxonomy';
 
 import { ethers } from 'ethers';
 import { isLeftEntity } from '../../entity/id';
-import type { CrossJurisdictionBookAdmission, CrossJurisdictionCloseProof, CrossJurisdictionPullBinding, CrossJurisdictionPullLeg, CrossJurisdictionRevealWitness, CrossJurisdictionSwapLeg, CrossJurisdictionSwapRoute, CrossJurisdictionSwapStatus } from '../../types/cross-jurisdiction';
+import type { CrossJurisdictionBookAdmission, CrossJurisdictionPullBinding, CrossJurisdictionPullLeg, CrossJurisdictionRevealWitness, CrossJurisdictionSwapLeg, CrossJurisdictionSwapRoute, CrossJurisdictionSwapStatus } from '../../types/cross-jurisdiction';
 import {
   buildHashLadderProof,
   revealHashLadder,
@@ -93,7 +93,7 @@ export function getCrossJurisdictionCommittedProofRatio(
   return ratio;
 }
 
-const projectFill = (total: bigint, ratio: number): bigint =>
+export const projectCrossJurisdictionFill = (total: bigint, ratio: number): bigint =>
   (total * BigInt(ratio)) / BigInt(CROSS_J_MAX_FILL_RATIO);
 
 /** The one place where a fill ratio becomes money. ClauseEvaluator.applyPull rounds the same way. */
@@ -110,8 +110,8 @@ export function getCrossJurisdictionCommittedFillAmounts(route: CrossJurisdictio
   return {
     sourceTotal,
     targetTotal,
-    filledSourceAmount: projectFill(sourceTotal, fillRatio),
-    filledTargetAmount: projectFill(targetTotal, fillRatio),
+    filledSourceAmount: projectCrossJurisdictionFill(sourceTotal, fillRatio),
+    filledTargetAmount: projectCrossJurisdictionFill(targetTotal, fillRatio),
     fillRatio,
   };
 }
@@ -132,8 +132,8 @@ export function getCrossJurisdictionExecutedAmounts(route: CrossJurisdictionSwap
 export function crossJurisdictionFillRatioAfter(route: CrossJurisdictionSwapRoute, executedTarget: bigint): number {
   const previous = getCrossJurisdictionCommittedFillAmounts(route);
   const ratio = deriveCanonicalSwapFillRatio(previous.targetTotal, executedTarget);
-  return projectFill(previous.sourceTotal, ratio) > previous.filledSourceAmount
-    && projectFill(previous.targetTotal, ratio) > previous.filledTargetAmount
+  return projectCrossJurisdictionFill(previous.sourceTotal, ratio) > previous.filledSourceAmount
+    && projectCrossJurisdictionFill(previous.targetTotal, ratio) > previous.filledTargetAmount
     ? ratio
     : previous.fillRatio;
 }
@@ -158,7 +158,7 @@ export function applyCrossJurisdictionFillProgress(
   // pays exactly that spend.
   if (
     !deriveCanonicalCrossJurisdictionMarket(route).sourceIsBase
-    && source > projectFill(BigInt(route.source.amount), cumulativeFillRatio)
+    && source > projectCrossJurisdictionFill(BigInt(route.source.amount), cumulativeFillRatio)
   ) return undefined;
   return {
     ...route,
@@ -239,93 +239,6 @@ const cloneCrossJurisdictionPullLeg = (value: CrossJurisdictionPullLeg | undefin
   };
 };
 
-export function hashCrossJurisdictionCloseBinary(binary: string): string {
-  return ethers.keccak256(String(binary || '0x') as `0x${string}`);
-}
-
-export function cloneCrossJurisdictionCloseProof(
-  proof: CrossJurisdictionCloseProof,
-): CrossJurisdictionCloseProof {
-  const fillRatio = Number(proof.fillRatio);
-  if (!Number.isSafeInteger(fillRatio) || fillRatio < 0 || fillRatio > CROSS_J_MAX_FILL_RATIO) {
-    throw haltRuntimeFailure("CROSS_J_CLOSE_PROOF_FILL_RATIO_INVALID", `CROSS_J_CLOSE_PROOF_FILL_RATIO_INVALID:${String(proof.fillRatio)}`);
-  }
-  if (
-    proof.closeMode !== 'full'
-    && proof.closeMode !== 'partial_cancel_remainder'
-    && proof.closeMode !== 'pure_cancel'
-  ) {
-    throw haltRuntimeFailure("CROSS_J_CLOSE_PROOF_MODE_INVALID", `CROSS_J_CLOSE_PROOF_MODE_INVALID:${String(proof.closeMode)}`);
-  }
-  return {
-    orderId: String(proof.orderId || ''),
-    routeHash: String(proof.routeHash || ''),
-    sourcePullId: String(proof.sourcePullId || ''),
-    targetPullId: String(proof.targetPullId || ''),
-    // Clone exact signed financial evidence. Clamping/flooring here would make
-    // the in-memory proof differ from the value authenticated at the boundary.
-    fillRatio,
-    cumulativeSourceAmount: BigInt(proof.cumulativeSourceAmount ?? 0n),
-    cumulativeTargetAmount: BigInt(proof.cumulativeTargetAmount ?? 0n),
-    binaryHash: String(proof.binaryHash || ''),
-    closeMode: proof.closeMode,
-  };
-}
-
-/** One close has one proof: both Accounts, both Hubs and every repeat must name exactly the same one. */
-export function sameCrossJurisdictionCloseProof(
-  left: CrossJurisdictionCloseProof,
-  right: CrossJurisdictionCloseProof,
-): boolean {
-  return left.orderId === right.orderId
-    && left.routeHash.toLowerCase() === right.routeHash.toLowerCase()
-    && left.sourcePullId === right.sourcePullId
-    && left.targetPullId === right.targetPullId
-    && left.fillRatio === right.fillRatio
-    && left.cumulativeSourceAmount === right.cumulativeSourceAmount
-    && left.cumulativeTargetAmount === right.cumulativeTargetAmount
-    && left.binaryHash.toLowerCase() === right.binaryHash.toLowerCase()
-    && left.closeMode === right.closeMode;
-}
-
-export function withCrossJurisdictionCloseProofProgress(
-  route: CrossJurisdictionSwapRoute,
-  proof: CrossJurisdictionCloseProof,
-  updatedAt: number,
-): CrossJurisdictionSwapRoute {
-  return { ...route, cumulativeFillRatio: proof.fillRatio, updatedAt };
-}
-
-export function buildCrossJurisdictionCloseProof(
-  route: CrossJurisdictionSwapRoute,
-  binary: string,
-): CrossJurisdictionCloseProof {
-  const canonical = withCanonicalCrossJurisdictionRouteHash(route);
-  if (!canonical.sourcePull || !canonical.targetPull) {
-    throw haltRuntimeFailure("CROSS_J_CLOSE_PROOF_PULLS_MISSING", `CROSS_J_CLOSE_PROOF_PULLS_MISSING:${canonical.orderId}`);
-  }
-  const {
-    filledSourceAmount: cumulativeSourceAmount,
-    filledTargetAmount: cumulativeTargetAmount,
-    fillRatio,
-  } = getCrossJurisdictionCommittedFillAmounts(canonical);
-  return cloneCrossJurisdictionCloseProof({
-    orderId: canonical.orderId,
-    routeHash: canonical.routeHash || deriveCrossJurisdictionRouteHash(canonical),
-    sourcePullId: canonical.sourcePull.pullId,
-    targetPullId: canonical.targetPull.pullId,
-    fillRatio,
-    cumulativeSourceAmount,
-    cumulativeTargetAmount,
-    binaryHash: hashCrossJurisdictionCloseBinary(binary),
-    closeMode: fillRatio >= CROSS_J_MAX_FILL_RATIO
-      ? 'full'
-      : fillRatio <= 0
-        ? 'pure_cancel'
-        : 'partial_cancel_remainder',
-  });
-}
-
 export function cloneCrossJurisdictionRoute(route: CrossJurisdictionSwapRoute): CrossJurisdictionSwapRoute {
   const clone: CrossJurisdictionSwapRoute = {
     orderId: String(route.orderId || ''),
@@ -356,7 +269,6 @@ export function cloneCrossJurisdictionRoute(route: CrossJurisdictionSwapRoute): 
   if (targetSignerId) clone.targetSignerId = targetSignerId;
   if (sourcePull) clone.sourcePull = sourcePull;
   if (targetPull) clone.targetPull = targetPull;
-  if (route.closeProof) clone.closeProof = cloneCrossJurisdictionCloseProof(route.closeProof);
   if (fillSeq !== undefined) clone.fillSeq = fillSeq;
   if (cumulativeFillRatio !== undefined) clone.cumulativeFillRatio = cumulativeFillRatio;
   if (executionSourceAmount !== undefined) clone.executionSourceAmount = executionSourceAmount;
@@ -367,29 +279,14 @@ export function cloneCrossJurisdictionRoute(route: CrossJurisdictionSwapRoute): 
   return clone;
 }
 
-export function cloneCrossJurisdictionPullBinding(
-  binding: CrossJurisdictionPullBinding,
-): CrossJurisdictionPullBinding {
-  const clone: CrossJurisdictionPullBinding = {
-    orderId: String(binding.orderId || ''),
-    routeHash: String(binding.routeHash || ''),
-    leg: binding.leg,
-  };
-  if (binding.status !== undefined) clone.status = requireCrossJurisdictionSwapStatus(binding.status);
-  return clone;
-}
-
+/** The same three values name the order in the Pull, in its opening and in its close. */
 export function buildCrossJurisdictionPullBinding(
   route: CrossJurisdictionSwapRoute,
   leg: CrossJurisdictionPullBinding['leg'],
 ): CrossJurisdictionPullBinding {
-  const canonical = withCanonicalCrossJurisdictionRouteHash(route);
-  return cloneCrossJurisdictionPullBinding({
-    orderId: canonical.orderId,
-    routeHash: canonical.routeHash || deriveCrossJurisdictionRouteHash(canonical),
-    leg,
-    status: canonical.status,
-  });
+  const { orderId, routeHash } = withCanonicalCrossJurisdictionRouteHash(route);
+  if (!routeHash) throw haltRuntimeFailure('CROSS_J_ROUTE_HASH_MISSING', `CROSS_J_ROUTE_HASH_MISSING:${orderId}`);
+  return { orderId, routeHash, leg };
 }
 
 export function cloneCrossJurisdictionBookAdmission(

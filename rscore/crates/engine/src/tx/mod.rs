@@ -271,8 +271,9 @@ impl AccountTx {
             }
         }
         match self {
-            Self::CrossPullLock { data } => nested(data, "crossJurisdiction"),
-            Self::CrossPullClose { data } => nested(data, "proof"),
+            Self::CrossPullLock { data } | Self::CrossPullClose { data } => {
+                nested(data, "crossJurisdiction")
+            }
             Self::SwapCancelRequest { offer_id } => Some(offer_id),
             _ => None,
         }

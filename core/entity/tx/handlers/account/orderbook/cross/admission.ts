@@ -4,9 +4,7 @@ import {
   crossJurisdictionExecutableQtyLotsForDimensions,
   forkBookState,
   getBookOrder,
-  getSwapExactQuoteLotMultipleAtPriceForDimensions,
   getSwapPairDimensions,
-  MAX_ORDERBOOK_QTY_LOTS,
 } from '../../../../../../books/swap';
 import { getSwapPairPolicyByBaseQuote } from '../../../../../../account/utils';
 import { swapKey, type CrossJurisdictionWorkingOrderbookOffer } from '../../../../../../books/swap/swap-execution';
@@ -63,25 +61,6 @@ export const prepareCrossOrderbookOffer = (
     // too) instead of a live projection halt.
     queueCrossOfferCancellation(pass, namespacedOrderId);
     return null;
-  }
-  if (qtyLots > MAX_ORDERBOOK_QTY_LOTS) {
-    return pass.rejectInvalidCrossOffer(
-      accountId,
-      rawOffer.offerId,
-      `invalid-cross-qty:${qtyLots.toString()}`,
-    );
-  }
-  const exactQuoteLots = getSwapExactQuoteLotMultipleAtPriceForDimensions(
-    baseTokenDecimals,
-    quoteTokenDecimals,
-    marketOffer.priceTicks,
-  );
-  if (qtyLots % exactQuoteLots !== 0n) {
-    return pass.rejectInvalidCrossOffer(
-      accountId,
-      rawOffer.offerId,
-      `cross-quote-lot-misaligned:${qtyLots.toString()}:${exactQuoteLots.toString()}`,
-    );
   }
   pass.crossLiveOfferMeta.set(namespacedOrderId, marketOffer);
   let committedBook = pass.bookCache.get(marketOffer.pairId);

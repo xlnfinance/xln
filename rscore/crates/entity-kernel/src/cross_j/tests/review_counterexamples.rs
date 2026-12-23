@@ -292,7 +292,6 @@ fn a_cancel_of_a_late_opening_closes_its_pulls_and_one_for_a_same_chain_offer_le
             let commit = crate::OrderedAccountCommit {
                 account_id: user.clone(),
                 domain: dispute_view().domain,
-                scope: crate::JurisdictionScope::Same,
                 committed_via_new_frame: true,
                 frame_state_hash: format!("0x{}", "44".repeat(32)),
                 frame_height: 2,
@@ -381,29 +380,31 @@ fn finalized_reveal_after_bilateral_target_close_records_evidence_without_follow
     let close = obj(vec![
         ("pullId", field(&target_pull, "pullId").unwrap().clone()),
         ("binary", string(&binary)),
-        ("proof", build_close_proof(&route, &binary, kind).unwrap()),
+        (
+            "crossJurisdiction",
+            obj(vec![
+                ("orderId", string("order-1")),
+                ("routeHash", field(&route, "routeHash").unwrap().clone()),
+                ("leg", string("target")),
+            ]),
+        ),
     ]);
     stored(&mut state, route);
-    // The target Account cannot see a misstated source amount, so the user's Entity refuses the frame.
-    for field_name in ["cumulativeSourceAmount", "cumulativeTargetAmount"] {
-        let mut misstated = close.clone();
-        let mut wrong = field(&close, "proof").unwrap().clone();
-        let amount = bigint(&wrong, field_name).unwrap() + 1;
-        set(&mut wrong, field_name, CanonicalValue::BigInt(amount)).unwrap();
-        set(&mut misstated, "proof", wrong).unwrap();
-        let before = state.clone();
-        let refused = apply_committed_account_tx_followup(
-            &mut state,
-            &hub,
-            1000,
-            &AccountTx::CrossPullClose { data: misstated },
-        );
-        assert!(matches!(
-            refused,
-            Err(EntityKernelError::RejectedEntityTx { .. })
-        ));
-        assert!(state.cross_jurisdiction_swaps == before.cross_jurisdiction_swaps);
-    }
+    // The ratio never rolls back: the user has already heard of more, so its Entity refuses the frame.
+    let mut rolled_back = close.clone();
+    set(&mut rolled_back, "binary", string("0x")).unwrap();
+    let before = state.clone();
+    let refused = apply_committed_account_tx_followup(
+        &mut state,
+        &hub,
+        1000,
+        &AccountTx::CrossPullClose { data: rolled_back },
+    );
+    assert!(matches!(
+        refused,
+        Err(EntityKernelError::RejectedEntityTx { .. })
+    ));
+    assert!(state.cross_jurisdiction_swaps == before.cross_jurisdiction_swaps);
     let closed = apply_committed_account_tx_followup(
         &mut state,
         &hub,

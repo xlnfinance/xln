@@ -45,24 +45,11 @@ export type CrossJurisdictionBookStatus =
   | 'resolving'
   | 'closed';
 
-export interface CrossJurisdictionCloseProof {
-  orderId: string;
-  routeHash: string;
-  sourcePullId: string;
-  targetPullId: string;
-  fillRatio: number;
-  cumulativeSourceAmount: bigint;
-  cumulativeTargetAmount: bigint;
-  binaryHash: string;
-  closeMode: 'full' | 'partial_cancel_remainder' | 'pure_cancel';
-}
-
 /** Opening-time binding of a pull to its route; fill progress never reaches it. */
 export interface CrossJurisdictionPullBinding {
   orderId: string;
   routeHash: string;
   leg: CrossJurisdictionBookLeg;
-  status?: CrossJurisdictionSwapStatus;
 }
 
 export interface CrossJurisdictionBookAdmission {
@@ -92,7 +79,6 @@ export interface CrossJurisdictionSwapRoute {
   sourcePull?: CrossJurisdictionPullLeg;
   targetPull?: CrossJurisdictionPullLeg;
   /** One close, one proof for both legs. A Hub keeps it from its proposal on, a user from the commit. */
-  closeProof?: CrossJurisdictionCloseProof;
   fillSeq?: number;
   /** The whole fill: both legs settle floor(total * ratio / 65535), off-chain and in a dispute. */
   cumulativeFillRatio?: number;

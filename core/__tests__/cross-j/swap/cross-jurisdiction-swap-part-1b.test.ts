@@ -618,7 +618,7 @@ describe('cross-jurisdiction hashledger swap', () => {
     const materializedClear = await applyEntityTx(env, clearResult.newState, clearMaterialization!);
     const resolveTx = materializedClear.accountTxs?.find(op => op.tx.type === 'cross_pull_close')?.tx as any;
     expect(resolveTx?.data.pullId).toBe(clearingRoute.sourcePull.pullId);
-    expect(resolveTx?.data.proof.routeHash).toBe(clearingRoute.routeHash);
+    expect(resolveTx?.data.crossJurisdiction.routeHash).toBe(clearingRoute.routeHash);
     expect(() =>
       verifyHashLadderBinary(
         {

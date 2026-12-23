@@ -374,7 +374,6 @@ pub(crate) fn apply_to_candidate(
             crate::tx::handlers::cross_j::apply_pull_lock(
                 candidate,
                 data,
-                proposer,
                 // Pull.createdHeight follows the signed frame's J clock, as
                 // does TS mutation.ts; Account height differs in R6 h43.
                 context.frame_j_height,

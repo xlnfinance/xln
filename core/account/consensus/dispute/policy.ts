@@ -24,13 +24,8 @@ const disputePolicyLog = createStructuredLogger('account.dispute-policy');
 const isAccountControlTx = (txType: string): boolean =>
   txType === 'j_event_claim';
 
-const isEvidenceBearingAccountTx = (tx: AccountTx): boolean => {
-  if (tx.type === 'cross_pull_close') return typeof tx.data.binary === 'string' && Boolean(tx.data.proof);
-  return false;
-};
-
 const isDisputeEvidenceAccountTx = (tx: AccountTx): boolean =>
-  tx.type === 'swap_resolve' || isEvidenceBearingAccountTx(tx);
+  tx.type === 'swap_resolve' || tx.type === 'cross_pull_close';
 
 /** Frozen Accounts accept only Entity-owned finality, never peer AccountInput. */
 export const acceptsExternalAccountInput = (

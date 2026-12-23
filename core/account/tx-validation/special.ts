@@ -9,26 +9,6 @@ import {
 import { validateAccountTxDataFields } from './fields';
 import { assertSettlementTokenId } from '../../protocol/settlement/operations';
 
-const validateCloseProof = (value: unknown, code: string): void => {
-  const proof = validateAccountTxDataFields(value, {
-    required: {
-      orderId: 'string', routeHash: 'string', sourcePullId: 'string',
-      targetPullId: 'string', fillRatio: 'integer', cumulativeSourceAmount: 'bigint',
-      cumulativeTargetAmount: 'bigint', binaryHash: 'string', closeMode: 'string',
-    },
-    literals: { closeMode: ['full', 'partial_cancel_remainder', 'pure_cancel'] },
-  }, code);
-  const fillRatio = proof['fillRatio'];
-  if (
-    typeof fillRatio !== 'number'
-    || !Number.isSafeInteger(fillRatio)
-    || fillRatio < 0
-    || fillRatio > 0xffff
-  ) {
-    throw new Error(`${code}_FILL_RATIO`);
-  }
-};
-
 const validateHtlcEnvelope = (value: unknown): void => {
   assertOpaqueHtlcCiphertext(value);
 };
@@ -204,14 +184,7 @@ export const validateSpecialAccountTxData = (
 ): boolean => {
   if (type === 'htlc_lock') validateHtlcLock(value, code);
   else if (type === 'htlc_resolve') validateHtlcResolve(value, code);
-  else if (type === 'cross_pull_close') {
-    const data = validateAccountTxDataFields(
-      value,
-      { required: { pullId: 'string', binary: 'string', proof: 'record' }, optional: { executionAmount: 'bigint' } },
-      code,
-    );
-    validateCloseProof(data['proof'], `${code}_PROOF`);
-  } else if (type === 'settle_transition') validateSettlementTransition(value, code);
+  else if (type === 'settle_transition') validateSettlementTransition(value, code);
   else if (type === 'j_event_claim') validateJEventClaim(value, code);
   else return false;
   return true;

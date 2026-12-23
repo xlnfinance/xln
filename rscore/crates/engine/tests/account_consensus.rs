@@ -799,13 +799,9 @@ fn swap_resolve_evidence() -> AccountTx {
     }
 }
 
-fn cross_pull_close_evidence(with_proof: bool) -> AccountTx {
-    let mut fields = vec![("binary".into(), CanonicalValue::String("0x".into()))];
-    if with_proof {
-        fields.push(("proof".into(), CanonicalValue::Object(Vec::new())));
-    }
+fn cross_pull_close_evidence() -> AccountTx {
     AccountTx::CrossPullClose {
-        data: CanonicalValue::Object(fields),
+        data: CanonicalValue::Object(vec![("binary".into(), CanonicalValue::String("0x".into()))]),
     }
 }
 
@@ -1418,8 +1414,7 @@ fn dispute_preparation_discards_pending_and_retains_only_canonical_deferred_work
                 },
                 deferred_j_claim(&left.entity_id, &right.entity_id),
                 swap_resolve_evidence(),
-                cross_pull_close_evidence(true),
-                cross_pull_close_evidence(false),
+                cross_pull_close_evidence(),
             ],
             "test",
         )
@@ -1497,7 +1492,7 @@ fn disputed_metadata_update_preserves_work_accumulated_after_initial_freeze() {
             vec![
                 payment(&left.entity_id, &right.entity_id, 25),
                 swap_resolve_evidence(),
-                cross_pull_close_evidence(true),
+                cross_pull_close_evidence(),
             ],
             "test",
         )

@@ -5,6 +5,7 @@ import {
   commitBookOverlay,
   forkBookState,
   getSwapExactQuoteLotMultipleAtPriceForDimensions,
+  getSwapPairDimensions,
   OrderbookCapacityError,
 } from '../../../../../../books/swap';
 import { createStructuredLogger, shortOrder } from '../../../../../../support/logger';
@@ -37,13 +38,7 @@ const crossExecutionQtyMultiple = (
   offer: PreparedCrossOffer,
   priceTicks: bigint,
 ): bigint => {
-  const normalized = offer.marketOffer.offer;
-  const baseTokenDecimals = offer.marketOffer.side === 1
-    ? normalized.giveTokenDecimals
-    : normalized.wantTokenDecimals;
-  const quoteTokenDecimals = offer.marketOffer.side === 1
-    ? normalized.wantTokenDecimals
-    : normalized.giveTokenDecimals;
+  const { baseTokenDecimals, quoteTokenDecimals } = getSwapPairDimensions(offer.marketOffer.side, offer.marketOffer.offer);
   return getSwapExactQuoteLotMultipleAtPriceForDimensions(
     baseTokenDecimals,
     quoteTokenDecimals,

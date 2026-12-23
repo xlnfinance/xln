@@ -2,7 +2,7 @@ import { crossJDeadlines } from '../../../extensions/cross-j/deadlines';
 import { describe, expect, test } from 'bun:test';
 
 import {
-  buildCrossJurisdictionCloseProof,
+  buildCrossJurisdictionPullBinding,
   buildCrossJurisdictionPullReveal,
   buildPreparedCrossJurisdictionRoute,
   cloneCrossJurisdictionRoute,
@@ -374,10 +374,9 @@ describe('cross-j sibling dispute fanout', () => {
     state.crossJurisdictionSwaps = PersistentEntityCollectionMap.from(new Map([[route.orderId, route]]));
     const privateSeed = deriveCrossJurisdictionPrivateSeed(runtimeSeed, route);
     const { binary } = buildCrossJurisdictionPullReveal(route, 65_535, privateSeed);
-    const proof = buildCrossJurisdictionCloseProof(route, binary);
     const materialize = () => handleMaterializeCrossJurisdictionClearEntityTx(env, state, {
       type: 'materializeCrossJurisdictionClear',
-      data: { orderId: route.orderId, proposerSignerId: parties.sourceHubSigner, binary, proof },
+      data: { orderId: route.orderId, proposerSignerId: parties.sourceHubSigner, binary },
     });
 
     getTestAccountForWrite(state, parties.sourceUser).status = 'disputed';
@@ -394,7 +393,7 @@ describe('cross-j sibling dispute fanout', () => {
 
     getTestAccountForWrite(state, parties.sourceUser).mempool.push({
       type: 'cross_pull_close',
-      data: { pullId: route.sourcePull!.pullId, binary, proof },
+      data: { pullId: route.sourcePull!.pullId, crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'source'), binary },
     });
     expect(materialize).toThrow('CROSS_J_CLEAR_MATERIALIZE_ALREADY_QUEUED');
   });

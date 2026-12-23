@@ -1192,7 +1192,6 @@ mod key_tests {
                 DepositoryAddress::parse(&format!("0x{}", "11".repeat(20))).unwrap(),
             )
             .unwrap(),
-            scope: crate::JurisdictionScope::Same,
             committed_via_new_frame: true,
             frame_state_hash: "frame".into(),
             frame_height: 1,

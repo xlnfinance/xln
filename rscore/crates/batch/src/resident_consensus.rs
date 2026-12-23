@@ -316,7 +316,7 @@ pub fn cross_j_close_order_id(tx: &AccountTx) -> Option<&str> {
     let AccountTx::CrossPullClose { data } = tx else {
         return None;
     };
-    match data.field("proof")?.field("orderId")? {
+    match data.field("crossJurisdiction")?.field("orderId")? {
         CanonicalValue::String(order_id) => Some(order_id),
         _ => None,
     }

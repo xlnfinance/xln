@@ -14,7 +14,6 @@ import { readEntityFrameEventMessages } from '../../../../entity/frame-events';
 import { applyEntityTx } from '../../../../entity/tx/apply';
 import { removeDisputedAccountOrdersFromBook } from '../../../../entity/tx/handlers/dispute';
 import {
-  buildCrossJurisdictionCloseProof,
   buildPreparedCrossJurisdictionRoute,
 } from '../../../../extensions/cross-j';
 import {
@@ -295,14 +294,7 @@ describe('the life of a cross-chain order in Entity state', () => {
     storeCrossJurisdictionRoute(source, fixture.intent('late', LATER));
     expect(await refusal(materialize(late))).toContain('CROSS_J_MATERIALIZE_INTENT_MISMATCH:late');
 
-    const pull = late.sourcePull!;
-    expect(await refusal({
-      type: 'crossPullClose',
-      data: {
-        counterpartyEntityId: sourceUser, pullId: pull.pullId, binary: '0x',
-        proof: buildCrossJurisdictionCloseProof(fixture.resting('gone'), '0x'),
-      },
-    } as EntityTx)).toContain('CROSS_J_PULL_CLOSE_ROUTE_UNKNOWN:gone');
+    expect(await refusal({ type: 'crossPullClose', data: { orderId: 'gone', binary: '0x' } })).toContain('CROSS_J_PULL_CLOSE_ROUTE_UNKNOWN:gone');
     expect(await refusal({
       type: 'crossJurisdictionForceSiblingDispute',
       data: { routeId: 'gone', observedCounterpartyEntityId: fixture.targetUser },
@@ -405,23 +397,13 @@ describe('the life of a cross-chain order in Entity state', () => {
   test('a close or a clear that names a wrong or repeated step costs only that command', async () => {
     const fixture = setup('route-lifetime-clear');
     const { env, source, sourceUser, sourceHubSigner } = fixture;
-    const forgotten = fixture.resting('forgotten');
-    const close = await applyEntityTx(env, source, {
-      type: 'crossPullClose',
-      data: {
-        counterpartyEntityId: entity('77'), pullId: forgotten.targetPull!.pullId, binary: '0x',
-        proof: buildCrossJurisdictionCloseProof(forgotten, '0x'),
-      },
-    } as EntityTx);
+    const close = await applyEntityTx(env, source, { type: 'crossPullClose', data: { orderId: 'forgotten', binary: '0x' } });
     expect(close.skippedError).toContain('CROSS_J_PULL_CLOSE_ROUTE_UNKNOWN:forgotten');
 
     const route = fixture.resting('clear');
     const clear: EntityTx = {
       type: 'materializeCrossJurisdictionClear',
-      data: {
-        orderId: 'clear', proposerSignerId: sourceHubSigner, binary: '0x',
-        proof: buildCrossJurisdictionCloseProof(route, '0x'),
-      },
+      data: { orderId: 'clear', proposerSignerId: sourceHubSigner, binary: '0x' },
     };
     putSourcePull(fixture, route);
     const filled = { ...route, status: 'clear_requested', cumulativeFillRatio: 32_768 } as const;

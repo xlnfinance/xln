@@ -103,12 +103,7 @@ describe('account mempool multiplicity', () => {
         type: 'cross_pull_close',
         data: {
           pullId: 'pull-1', binary: '0x1234',
-          proof: {
-            orderId: 'order-1', routeHash: `0x${'11'.repeat(32)}`,
-            sourcePullId: 'pull-1', targetPullId: 'pull-2', fillRatio: 1,
-            cumulativeSourceAmount: 1n, cumulativeTargetAmount: 1n,
-            binaryHash: `0x${'22'.repeat(32)}`, closeMode: 'partial_cancel_remainder',
-          },
+          crossJurisdiction: { orderId: 'order-1', routeHash: `0x${'11'.repeat(32)}`, leg: 'source' },
         },
       },
       structuredClone(PAYMENT),

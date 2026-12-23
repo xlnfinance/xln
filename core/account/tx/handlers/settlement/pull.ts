@@ -1,15 +1,14 @@
 import { toUnixMs, unixMsToUnixSFloor } from '../../../../protocol/units';
 import { accountDisputeGasCharge, disputeGasAdmissionError } from '../../../validation/dispute-gas-budget';
 import { UINT256_MAX } from '../../../../protocol/boundary/integer-ranges';
-import type { AccountState, AccountTx, PullCommitment } from '../../../../types/account';
+import type { AccountState, AccountTx } from '../../../../types/account';
 import type { AccountDraftState } from '../../../state/account-state-draft';
-import type { CrossJurisdictionPullBinding, CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
+import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
 import { deriveDelta } from '../../../utils';
 import { LIMITS, TOKENS } from '../../../../config/constants';
 import {
   buildCrossJurisdictionPullBinding,
-  cloneCrossJurisdictionPullBinding,
-  hashCrossJurisdictionCloseBinary,
+  projectCrossJurisdictionFill,
   withCanonicalCrossJurisdictionRouteHash,
 } from '../../../../extensions/cross-j/index';
 import { getJurisdictionStackId } from '../../../../jurisdiction/machine/jurisdiction-stack';
@@ -41,81 +40,6 @@ type CrossPullCloseTx = Extract<AccountTx, { type: 'cross_pull_close' }>;
 const HEX_32_RE = /^0x[0-9a-f]{64}$/;
 
 const absBigInt = (value: bigint): bigint => (value >= 0n ? value : -value);
-const crossProofMatchesBinding = (
-  binding: CrossJurisdictionPullBinding,
-  proof: CrossPullCloseTx['data']['proof'],
-  pull: PullCommitment,
-): string | null => {
-  const pullId = pull.pullId;
-  if (proof.orderId !== binding.orderId) return `order ${proof.orderId} != ${binding.orderId}`;
-  if ((proof.routeHash || '').toLowerCase() !== (binding.routeHash || '').toLowerCase()) {
-    return `routeHash ${proof.routeHash} != ${binding.routeHash}`;
-  }
-  const expectedPullId = binding.leg === 'source' ? proof.sourcePullId : proof.targetPullId;
-  if (expectedPullId !== pullId) return `${binding.leg} pull ${expectedPullId} != ${pullId}`;
-  // The ladder binds the dispute ceiling on both legs. A cooperative source
-  // buyer close can spend less at the exact book price; the target and dispute
-  // still use this ratio. No fill notice authorizes a bilateral Account close.
-  const chainProportional = (total: bigint): bigint =>
-    proof.fillRatio >= HASHLADDER_MAX_FILL_RATIO
-      ? total
-      : (total * BigInt(proof.fillRatio)) / BigInt(HASHLADDER_MAX_FILL_RATIO);
-  const expectedLegAmount = chainProportional(absBigInt(pull.amount));
-  const proofLegAmount = binding.leg === 'source' ? proof.cumulativeSourceAmount : proof.cumulativeTargetAmount;
-  if (proofLegAmount !== expectedLegAmount) {
-    return `${binding.leg} amount ${proofLegAmount} != chain-proportional ${expectedLegAmount}`;
-  }
-  return null;
-};
-
-const validateCrossPullCloseEvidence = (
-  pull: PullCommitment,
-  binding: CrossJurisdictionPullBinding,
-  tx: CrossPullCloseTx,
-): Readonly<{ ok: true; ratio: number } | { ok: false; error: string }> => {
-  const { binary, proof } = tx.data;
-  if (!Number.isSafeInteger(proof.fillRatio) || proof.fillRatio < 0 || proof.fillRatio > HASHLADDER_MAX_FILL_RATIO) {
-    return { ok: false, error: `Cross-j close proof ratio out of uint16 range: ${proof.fillRatio}` };
-  }
-  if (
-    proof.closeMode !== 'full' &&
-    proof.closeMode !== 'partial_cancel_remainder' &&
-    proof.closeMode !== 'pure_cancel'
-  ) {
-    return { ok: false, error: `Cross-j close mode invalid: ${String(proof.closeMode)}` };
-  }
-  const proofError = crossProofMatchesBinding(binding, proof, pull);
-  if (proofError) return { ok: false, error: `Cross-j close proof mismatch: ${proofError}` };
-  // The peer chooses `binary`; ethers.keccak256 threw on non-hex text and
-  // halted the Runtime. Same shape and message as Rust variable_hex_bytes.
-  if (!/^0x(?:[0-9a-fA-F]{2})*$/.test(binary)) {
-    return { ok: false, error: 'Invalid cross-j close binary' };
-  }
-  const binaryHash = hashCrossJurisdictionCloseBinary(binary);
-  if (binaryHash.toLowerCase() !== proof.binaryHash.toLowerCase()) {
-    return { ok: false, error: 'Cross-j close binary hash mismatch' };
-  }
-  let decodedRatio: number;
-  try {
-    decodedRatio = verifyHashLadderBinary(
-      {
-        fullHash: pull.fullHash,
-        partialRoot: pull.partialRoot,
-      },
-      binary,
-    ).fillRatio;
-  } catch (error) {
-    return {
-      ok: false,
-      error: `Invalid cross-j close binary: ${error instanceof Error ? error.message : String(error)}`,
-    };
-  }
-  const ratio = proof.fillRatio;
-  if (decodedRatio !== ratio) {
-    return { ok: false, error: `Cross-j close ratio mismatch: binary ${decodedRatio} != proof ${ratio}` };
-  }
-  return { ok: true, ratio };
-};
 
 const validateCrossJurisdictionPullRoute = (account: AccountState, tx: PullLockTx): string | null => {
   const binding = tx.data.crossJurisdiction;
@@ -131,7 +55,7 @@ const validateCrossJurisdictionPullRoute = (account: AccountState, tx: PullLockT
   if (safeStringify(route) !== safeStringify(supplied)) return 'Cross-j pull route is not canonical';
   const bindingError = crossJurisdictionPullBindingError(route);
   if (bindingError) return bindingError;
-  if (binding.status !== 'resting' || !isCrossJurisdictionOpeningRoute(route)) {
+  if (!isCrossJurisdictionOpeningRoute(route)) {
     return 'Cross-j pull opening must be a zero-progress resting route';
   }
   if (binding.leg !== 'source' && binding.leg !== 'target') return 'Cross-j pull binding leg invalid';
@@ -288,7 +212,7 @@ export async function handlePullLock(
     deadline: accountTx.data.deadline,
     fullHash,
     partialRoot,
-    crossJurisdiction: cloneCrossJurisdictionPullBinding(crossJurisdiction),
+    crossJurisdiction: { ...crossJurisdiction },
     createdHeight: currentHeight,
     createdTimestamp: currentTimestamp,
   });
@@ -303,47 +227,51 @@ export async function handleCrossPullClose(
   byLeft: boolean,
   currentTimestamp: number,
 ): Promise<ApplyAccountTxResult> {
-  const { pullId, proof } = accountTx.data;
+  const { pullId, binary, crossJurisdiction, executionAmount } = accountTx.data;
   const events: string[] = [];
   const pull = account.pulls?.get(pullId);
   if (!pull) {
     return accountTxValidationRejected(`Cross-j close pull missing: ${pullId.slice(0, 8)}...`, events);
   }
   const binding = pull.crossJurisdiction;
-  if (!binding) return accountTxValidationRejected(`Cross-j close requires pull binding`, events);
+  if (safeStringify(crossJurisdiction) !== safeStringify(binding)) {
+    return accountTxValidationRejected('Cross-j close binding does not match pull', events);
+  }
+  // The peer chooses `binary`, so a wrong one is this tx's refusal, never a fault. Both engines read the same shape.
+  if (!/^0x(?:[0-9a-fA-F]{2})*$/.test(binary)) return accountTxValidationRejected('Invalid cross-j close binary', events);
+  let ratio: number;
+  try {
+    ratio = verifyHashLadderBinary(pull, binary).fillRatio;
+  } catch (error) {
+    return accountTxValidationRejected(
+      `Invalid cross-j close binary: ${error instanceof Error ? error.message : String(error)}`, events);
+  }
   // A late Source signature pays the Hub after the Target port can no longer settle; one without a fill pays nobody.
   // Target closes pay the user and retain their cooperative late-close authority.
-  if (binding.leg === 'source' && proof.fillRatio > 0 && unixMsToUnixSFloor(toUnixMs(currentTimestamp)) > pull.deadline) {
+  if (binding.leg === 'source' && ratio > 0 && unixMsToUnixSFloor(toUnixMs(currentTimestamp)) > pull.deadline) {
     return sourceExpired(events);
-  }
-  const evidence = validateCrossPullCloseEvidence(pull, binding, accountTx);
-  if (!evidence.ok) return accountTxValidationRejected(evidence.error, events);
-  const ratio = evidence.ratio;
-
-  const executionAmount = accountTx.data.executionAmount;
-  if (executionAmount !== undefined) {
-    if (binding.leg !== 'source' || executionAmount <= 0n || executionAmount > proof.cumulativeSourceAmount) {
-      return accountTxValidationRejected('Cross-j cooperative execution amount invalid', events);
-    }
   }
 
   const beneficiaryIsLeft = pull.amount > 0n;
   // Cross-j close economics are authored by the Hub Runtime as one exact
   // source+target cohort. The source Hub is the source-pull beneficiary; the
   // target Hub is the target-pull payer. Letting the target User (beneficiary)
-  // propose its own close would let it choose cumulative settlement amounts
-  // that the target pull commitment alone does not bind.
+  // propose its own close would let it close one leg without the other.
   const authorizedHubIsLeft = binding.leg === 'source' ? beneficiaryIsLeft : !beneficiaryIsLeft;
   if (byLeft !== authorizedHubIsLeft) {
     return accountTxValidationRejected(`Only the ${binding.leg} Hub can close cross-j pull`, events);
   }
 
-  const delta = createDeltaDraft(account, pull.tokenId);
-
   const absAmount = absBigInt(pull.amount);
-  // Release the full hold; transfer the exact spend when supplied, otherwise the ladder amount.
-  // The Hub can only reduce its own source claim, so the smaller amount needs no proof.
-  const applied = executionAmount ?? (binding.leg === 'source' ? proof.cumulativeSourceAmount : proof.cumulativeTargetAmount);
+  // The chain pays a dispute by the same rule. The Hub can only reduce its own source claim,
+  // so the smaller exact spend of a buyer's order needs no proof.
+  const ladderAmount = projectCrossJurisdictionFill(absAmount, ratio);
+  if (executionAmount !== undefined
+    && (binding.leg !== 'source' || executionAmount <= 0n || executionAmount > ladderAmount)) {
+    return accountTxValidationRejected('Cross-j cooperative execution amount invalid', events);
+  }
+  const applied = executionAmount ?? ladderAmount;
+  const delta = createDeltaDraft(account, pull.tokenId);
   const payerIsLeft = !beneficiaryIsLeft;
   const holdError = releaseHold(
     delta,

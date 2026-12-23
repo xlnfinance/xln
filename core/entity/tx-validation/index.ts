@@ -153,27 +153,13 @@ const validateCrossJClearMaterialization = (value: unknown, code: string): void 
   const data = requireBoundaryRecord(value, code);
   requireExactBoundaryKeys(
     data,
-    ['proposerSignerId', 'orderId', 'binary', 'proof'],
+    ['proposerSignerId', 'orderId', 'binary'],
     [],
     `${code}_FIELDS`,
   );
   requireString(data['proposerSignerId'], `${code}_PROPOSER_SIGNER`);
   requireString(data['orderId'], `${code}_ORDER_ID`);
   requireString(data['binary'], `${code}_BINARY`);
-  const proof = requireBoundaryRecord(data['proof'], `${code}_PROOF`);
-  requireExactBoundaryKeys(proof, [
-    'orderId', 'routeHash', 'sourcePullId', 'targetPullId', 'fillRatio',
-    'cumulativeSourceAmount', 'cumulativeTargetAmount', 'binaryHash', 'closeMode',
-  ], [], `${code}_PROOF_FIELDS`);
-  for (const field of ['orderId', 'routeHash', 'sourcePullId', 'targetPullId', 'binaryHash']) {
-    requireString(proof[field], `${code}_PROOF_${field.toUpperCase()}`);
-  }
-  requireBoundaryInteger(proof['fillRatio'], `${code}_PROOF_FILL_RATIO`);
-  requireBigInt(proof['cumulativeSourceAmount'], `${code}_PROOF_SOURCE_AMOUNT`, 0n);
-  requireBigInt(proof['cumulativeTargetAmount'], `${code}_PROOF_TARGET_AMOUNT`, 0n);
-  if (!['full', 'partial_cancel_remainder', 'pure_cancel'].includes(String(proof['closeMode']))) {
-    throw new Error(`${code}_PROOF_CLOSE_MODE`);
-  }
 };
 
 const J_ANCHOR_BOARD_RECORD_KEYS = [

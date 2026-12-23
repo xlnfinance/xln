@@ -368,24 +368,6 @@ fn an_intent_states_opening_terms_only() {
                 .collect(),
         )
     };
-    let close_proof = |ratio: u64| {
-        object(vec![
-            ("orderId", string("order-1")),
-            ("routeHash", string("0x01")),
-            ("sourcePullId", string("0x01")),
-            ("targetPullId", string("0x01")),
-            (
-                "fillRatio",
-                CanonicalValue::Number(
-                    xln_rscore_protocol::CanonicalNumber::try_from_u64(ratio).expect("number"),
-                ),
-            ),
-            ("cumulativeSourceAmount", amount()),
-            ("cumulativeTargetAmount", amount()),
-            ("binaryHash", string("0x01")),
-            ("closeMode", string("pure_cancel")),
-        ])
-    };
     let reveal = || {
         object(vec![
             ("fillRatio", one()),
@@ -398,7 +380,6 @@ fn an_intent_states_opening_terms_only() {
         ("cumulativeFillRatio", one()),
         ("executionSourceAmount", amount()),
         ("executionTargetAmount", amount()),
-        ("closeProof", close_proof(1)),
         ("sourceRegistryFillRatio", one()),
         ("targetRegistryFillRatio", one()),
         ("sourceReveal", reveal()),
@@ -409,13 +390,6 @@ fn an_intent_states_opening_terms_only() {
         put(&mut supplied, "status", string("settled"));
         assert_eq!(check(&supplied), Ok(()));
     }
-    let mut settled = canonical.clone();
-    put(&mut settled, "status", string("settled"));
-    put(&mut settled, "closeProof", close_proof(65_535));
-    assert_eq!(check(&settled), Ok(()));
-    put(&mut settled, "closeProof", close_proof(65_536));
-    assert_eq!(check(&settled), code("CLOSE_RATIO"));
-
     let address = format!("0x{}", "ab".repeat(20));
     let leg = |jurisdiction: String| {
         let mut supplied = canonical.clone();

@@ -65,7 +65,7 @@ test('malformed and non-canonical cross-j Pull routes are the same typed rejecti
     'Cross-j pull route invalid: CROSS_J_ROUTE_HASH_MISMATCH:order-1',
     'Cross-j pull route invalid: CROSS_J_SWAP_OFFER_ROUTE_FIELDS:missing=updatedAt:extra=none',
     'Cross-j pull route invalid: CROSS_J_SWAP_OFFER_ROUTE_FIELDS:missing=none:extra=unknownField',
-    'Cross-j pull route invalid: CROSS_J_SWAP_OFFER_ROUTE_SOURCE_DISPUTE_LEFT:-1',
+    'Cross-j pull route invalid: CROSS_J_SWAP_OFFER_ROUTE_createdAt:-1',
   ]);
   expect(actual.cases.every(testCase => testCase.rejectionCode === 'ACCOUNT_TX_VALIDATION')).toBe(true);
 });

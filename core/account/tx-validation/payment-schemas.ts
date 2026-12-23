@@ -39,6 +39,10 @@ export const ACCOUNT_TX_PAYMENT_SCHEMAS = {
       crossJurisdiction: 'record', crossJurisdictionRoute: 'record',
     },
   },
+  cross_pull_close: {
+    required: { pullId: 'string', crossJurisdiction: 'record', binary: 'string' },
+    optional: { executionAmount: 'bigint' },
+  },
   swap_offer: {
     required: {
       offerId: 'string', giveTokenId: 'tokenId', giveTokenDecimals: 'integer', giveAmount: 'bigint',

@@ -5,7 +5,7 @@
       "name": "source-zero-close",
       "steps": [
         {
-          "accountStateRoot": "0x6191b83965b37c9d60a04d94fb3885ef4677190317cece07a5993bb5d09c4757",
+          "accountStateRoot": "0xdd2009dc12e10f03a3002289acc48d2bf309e44075f90422e0357e87eceb8922",
           "byLeft": false,
           "deltasRoot": "0x6bdafbe1dd9a921110495267bf6d39c7678c703638e072bae03384797e82fd0a",
           "events": [
@@ -17,7 +17,7 @@
           "offdelta": "0",
           "outputCount": 0,
           "pullCount": 1,
-          "pullsRoot": "0x46215af489e63b9877a575999b739c7c218e3c1e5d6f5a42f52392e60e773825",
+          "pullsRoot": "0x6050bc3bc2b1d8fa94c8e9c39f84994fe1578906ad2a04827d4f27a0213311c1",
           "rightHold": "0",
           "timestamp": 1000,
           "txType": "cross_pull_lock"
@@ -46,7 +46,7 @@
       "name": "target-lock",
       "steps": [
         {
-          "accountStateRoot": "0xce638bf9e165e2ed89338c162e733ff7af0bf7b23f0be9233867eeae799d28bd",
+          "accountStateRoot": "0x048d19a6aa4c242007fcb36044cfd0245761b8108fa3d2f998b9ecb0a644f744",
           "byLeft": true,
           "deltasRoot": "0x2754bf107c15fdd67bec8479769500467c9e71032e982067b02cd13d1429c705",
           "events": [
@@ -58,7 +58,7 @@
           "offdelta": "0",
           "outputCount": 0,
           "pullCount": 1,
-          "pullsRoot": "0xdab4f512afd499a1f80667c144f7bd0f0151d542d46a22a678ad45d281a25a92",
+          "pullsRoot": "0xe37fb8f7c34fce93180960a4fd80b5f8be366d9b68af2a29fde5568d348a0f6f",
           "rightHold": "0",
           "timestamp": 1000,
           "txType": "cross_pull_lock"
@@ -69,7 +69,7 @@
       "name": "source-buyer-price-improvement",
       "steps": [
         {
-          "accountStateRoot": "0x4b461c70329d7e82edb733301cfa9012b2f2599f91e7ae5fabb230b3d5ceeab6",
+          "accountStateRoot": "0x0ce1d89618b845344415eb93302ce2c1049f92af96a9e0d6945be1c060355cf3",
           "byLeft": false,
           "deltasRoot": "0x113801f89e2a0a44d3d69e2cb70d6f161fd58b14ff4143efdfef9e3f6d79751c",
           "events": [
@@ -81,7 +81,7 @@
           "offdelta": "0",
           "outputCount": 0,
           "pullCount": 1,
-          "pullsRoot": "0xa41a705716d668b42eb98047eed401122023f48d14eded46f6ed11b9e0b298ef",
+          "pullsRoot": "0x3126cb816f80cf7db1ce8034b58ec11f0c353a2fcba85a13bcd3ce68e33c3fd1",
           "rightHold": "0",
           "timestamp": 1000,
           "txType": "cross_pull_lock"
@@ -111,26 +111,14 @@
     "buyerSourceClose": {
       "data": {
         "binary": "0xc0905680f6df4d5bfabc2b9111514b718a7020feabd5d02fc4777f8a44ce68af",
+        "crossJurisdiction": {
+          "leg": "source",
+          "orderId": "buyer-order",
+          "routeHash": "0xd82221a55f7b60bd6c0b59168e5aa244a9388ed346f1c83999b0cb82cb82af8d"
+        },
         "executionAmount": {
           "__xlnType": "BigInt",
           "value": "75000000"
-        },
-        "proof": {
-          "binaryHash": "0xa3c3c4f675ea38fe23b3fc4c82650f7a49c5cf4fb19ca891482224ab66d15595",
-          "closeMode": "full",
-          "cumulativeSourceAmount": {
-            "__xlnType": "BigInt",
-            "value": "78000000"
-          },
-          "cumulativeTargetAmount": {
-            "__xlnType": "BigInt",
-            "value": "30000000000000000"
-          },
-          "fillRatio": 65535,
-          "orderId": "buyer-order",
-          "routeHash": "0xd82221a55f7b60bd6c0b59168e5aa244a9388ed346f1c83999b0cb82cb82af8d",
-          "sourcePullId": "0x1f81cd4f884156baa372fe189267321d7dd3acd9e419a71a3b433713a634a5b5",
-          "targetPullId": "0xa6cf3a5526adbcc8f1604a2512519b873d997bfe664cff7758d7ad74b45af0ec"
         },
         "pullId": "0x1f81cd4f884156baa372fe189267321d7dd3acd9e419a71a3b433713a634a5b5"
       },
@@ -145,8 +133,7 @@
         "crossJurisdiction": {
           "leg": "source",
           "orderId": "buyer-order",
-          "routeHash": "0xd82221a55f7b60bd6c0b59168e5aa244a9388ed346f1c83999b0cb82cb82af8d",
-          "status": "resting"
+          "routeHash": "0xd82221a55f7b60bd6c0b59168e5aa244a9388ed346f1c83999b0cb82cb82af8d"
         },
         "crossJurisdictionRoute": {
           "createdAt": 1000,
@@ -220,22 +207,10 @@
     "sourceClose": {
       "data": {
         "binary": "0x",
-        "proof": {
-          "binaryHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
-          "closeMode": "pure_cancel",
-          "cumulativeSourceAmount": {
-            "__xlnType": "BigInt",
-            "value": "0"
-          },
-          "cumulativeTargetAmount": {
-            "__xlnType": "BigInt",
-            "value": "0"
-          },
-          "fillRatio": 0,
+        "crossJurisdiction": {
+          "leg": "source",
           "orderId": "order-1",
-          "routeHash": "0x88c1497be6f4af35fc321dde6dc63e96bafadd28f291188599de751aa5952189",
-          "sourcePullId": "0xd9de9e8d96686586bbcb1735c1527c8f480c57abada52039531f49348ccef9f6",
-          "targetPullId": "0x580c1e315e4d6eb6f1be1ee0e5c1638a7aea0e86e2f629455a9af145e60d1d10"
+          "routeHash": "0x88c1497be6f4af35fc321dde6dc63e96bafadd28f291188599de751aa5952189"
         },
         "pullId": "0xd9de9e8d96686586bbcb1735c1527c8f480c57abada52039531f49348ccef9f6"
       },
@@ -250,8 +225,7 @@
         "crossJurisdiction": {
           "leg": "source",
           "orderId": "order-1",
-          "routeHash": "0x88c1497be6f4af35fc321dde6dc63e96bafadd28f291188599de751aa5952189",
-          "status": "resting"
+          "routeHash": "0x88c1497be6f4af35fc321dde6dc63e96bafadd28f291188599de751aa5952189"
         },
         "crossJurisdictionRoute": {
           "createdAt": 1000,
@@ -331,8 +305,7 @@
         "crossJurisdiction": {
           "leg": "target",
           "orderId": "order-1",
-          "routeHash": "0x88c1497be6f4af35fc321dde6dc63e96bafadd28f291188599de751aa5952189",
-          "status": "resting"
+          "routeHash": "0x88c1497be6f4af35fc321dde6dc63e96bafadd28f291188599de751aa5952189"
         },
         "crossJurisdictionRoute": {
           "createdAt": 1000,

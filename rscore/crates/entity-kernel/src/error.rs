@@ -4,8 +4,6 @@ use thiserror::Error;
 pub enum EntityKernelError {
     #[error("ENTITY_BOARD_HANDOVER_INVALID:{detail}")]
     BoardHandoverInvalid { detail: String },
-    #[error("ENTITY_KERNEL_CROSS_J_UNSUPPORTED:{account_id}")]
-    CrossJurisdictionUnsupported { account_id: String },
     #[error("ENTITY_J_EVENT_INGRESS_TX_UNSUPPORTED:{kind}")]
     UnsupportedJEventIngress { kind: &'static str },
     #[error("ENTITY_J_EVENT_INVALID:{detail}")]

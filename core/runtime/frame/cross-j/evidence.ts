@@ -98,7 +98,7 @@ export const summarizeAtomicCrossJAccountInput = (
     const proposal = accountInputProposal(tx.data);
     const crossPulls =
       proposal?.frame.accountTxs.flatMap(accountTx => {
-        if (accountTx.type !== 'cross_pull_lock' || !accountTx.data.crossJurisdiction) return [];
+        if (accountTx.type !== 'cross_pull_lock') return [];
         return [{
           leg: accountTx.data.crossJurisdiction.leg,
           orderId: accountTx.data.crossJurisdiction.orderId,
@@ -121,8 +121,7 @@ export const recordRejectedAtomicCrossJInputs = (
   code:
     | 'CROSS_J_ACCOUNT_PAIR_STRUCTURAL_MISMATCH'
     | 'CROSS_J_ACCOUNT_PAIR_PROTOCOL_REJECTED'
-    | 'CROSS_J_ACCOUNT_PAIR_NOT_COMMITTED'
-    | 'CROSS_J_INCOMPLETE_COHORT_DROPPED',
+    | 'CROSS_J_ACCOUNT_PAIR_NOT_COMMITTED',
   summary: string,
   severity: 'warning' | 'critical' = 'warning',
 ): void => {

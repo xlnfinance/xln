@@ -1523,12 +1523,7 @@ describe('audit fail-fast regressions', () => {
           data: {
             pullId: 'source-pull',
             binary: '0x1234',
-            proof: {
-              orderId: 'cross-invalid-binary', routeHash: `0x${'ee'.repeat(32)}`,
-              sourcePullId: 'source-pull', targetPullId: 'target-pull', fillRatio: 1,
-              cumulativeSourceAmount: 1n, cumulativeTargetAmount: 1n,
-              binaryHash: `0x${'ff'.repeat(32)}`, closeMode: 'partial_cancel_remainder',
-            },
+            crossJurisdiction: { orderId: 'cross-invalid-binary', routeHash: `0x${'ee'.repeat(32)}`, leg: 'source' },
           },
         },
         [],

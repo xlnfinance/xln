@@ -7,7 +7,7 @@ import { ENTITY_TX_TYPES } from '../../entity/tx/processing/catalog';
 import { validateEntityTx } from '../../entity/tx-validation';
 import { decodeBinaryPayload, encodeBinaryPayload } from '../../protocol/serialization/binary-codec';
 import { safeStringify } from '../../protocol/serialization';
-import type { CrossJurisdictionCloseProof, CrossJurisdictionSwapRoute } from '../../types/cross-jurisdiction';
+import type { CrossJurisdictionSwapRoute } from '../../types/cross-jurisdiction';
 import type { EntityTx } from '../../types/entity-tx';
 
 /**
@@ -24,11 +24,6 @@ const SIGNER = `0x${'44'.repeat(20)}`;
 // Canonical placeholder: non-zero low-s scalars with recovery byte 1.
 const SIGNATURE = `0x${'55'.repeat(64)}01`;
 
-const proof: CrossJurisdictionCloseProof = {
-  orderId: 'order-1', routeHash: H, sourcePullId: 'source-pull', targetPullId: 'target-pull',
-  fillRatio: 65_535, cumulativeSourceAmount: 5n, cumulativeTargetAmount: 7n,
-  binaryHash: H2, closeMode: 'full',
-};
 const route: CrossJurisdictionSwapRoute = {
   orderId: 'order-1',
   source: { jurisdiction: `stack:1:${ADDRESS}`, entityId: A, counterpartyEntityId: B, tokenId: 1, amount: 5n },
@@ -52,7 +47,7 @@ const CASES = [
   { type: 'crossJurisdictionBookOrderRemoved', data: { orderId: 'order-1', sourceEntityId: A, sourceAccountId: B, route, removedAt: 100, reason: 'done' } },
   { type: 'crossJurisdictionFillNotice', data: { orderId: 'order-1', routeHash: H, fillSeq: 1, cumulativeExecutionSourceAmount: 5n, cumulativeExecutionTargetAmount: 7n, cancelRemainder: false } },
   { type: 'crossJurisdictionForceSiblingDispute', data: { routeId: 'route-1', observedCounterpartyEntityId: B } },
-  { type: 'crossPullClose', data: { counterpartyEntityId: B, pullId: 'pull-1', binary: '0x01', proof } },
+  { type: 'crossPullClose', data: { orderId: 'order-1', binary: '0x01' } },
   { type: 'directPayment', data: { targetEntityId: B, tokenId: 1, amount: 5n, route: [A, B], description: 'pay', deliveryMode: 'direct' } },
   { type: 'disputeFinalize', data: { counterpartyEntityId: B, description: 'finalize' } },
   { type: 'disputeStart', data: { counterpartyEntityId: B, crossJurisdictionRouteId: 'route-1', starterInitialArguments: '0x', description: 'start' } },
@@ -109,7 +104,7 @@ const CASES = [
   { type: 'requestCollateral', data: { counterpartyEntityId: B, tokenId: 1, amount: 5n, feeTokenId: 1, feeAmount: 1n, policyVersion: 1 } },
   { type: 'requestCredit', data: { counterpartyEntityId: B, tokenId: 1, amount: 5n, requestId: 'credit-0123456789abcdef' } },
   { type: 'requestCrossJurisdictionClear', data: { orderId: 'order-1', cancelRemainder: false } },
-  { type: 'materializeCrossJurisdictionClear', data: { proposerSignerId: 'owner', orderId: 'order-1', binary: '0x01', proof } },
+  { type: 'materializeCrossJurisdictionClear', data: { proposerSignerId: 'owner', orderId: 'order-1', binary: '0x01' } },
   { type: 'materializeCrossJurisdictionSwap', data: { proposerSignerId: 'owner', route } },
   { type: 'resolveHtlcLock', data: { counterpartyEntityId: B, lockId: 'lock-1', secret: H, description: 'resolve' } },
   { type: 'runtimeOutput', data: { protocol: 'cross-j', sourceEntityId: A, sourceSignerId: 'owner', targetEntityId: B, entityTxs: [{ type: 'crossJurisdictionForceSiblingDispute', data: { routeId: 'route-1', observedCounterpartyEntityId: B } }] } },
@@ -168,7 +163,7 @@ if (Bun.env['RSCORE_GENERATE_ENTITY_TX_WIRE'] === '1') {
       }
     }
     expect(counts).toEqual({
-      counterpartyEntityId: 17, 'directPayment.targetEntityId': 1, 'directPayment.route': 1,
+      counterpartyEntityId: 16, 'directPayment.targetEntityId': 1, 'directPayment.route': 1,
       'r2c.counterpartyId': 1, 'r2c.receivingEntityId': 1, 'r2e.receivingEntity': 1, 'r2r.toEntityId': 1,
     });
     const trusted = {

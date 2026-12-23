@@ -21,7 +21,6 @@ const ACCOUNT_TX_SIMPLE_SCHEMAS = {
 
 type SimpleAccountTxType = keyof typeof ACCOUNT_TX_SIMPLE_SCHEMAS;
 type SpecialAccountTxType =
-  | 'cross_pull_close'
   | 'htlc_lock'
   | 'htlc_resolve'
   | 'j_event_claim'

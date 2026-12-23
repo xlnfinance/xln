@@ -42,8 +42,7 @@
         "crossJurisdiction": {
           "leg": "source",
           "orderId": "order-1",
-          "routeHash": "0x88c1497be6f4af35fc321dde6dc63e96bafadd28f291188599de751aa5952189",
-          "status": "resting"
+          "routeHash": "0x88c1497be6f4af35fc321dde6dc63e96bafadd28f291188599de751aa5952189"
         },
         "crossJurisdictionRoute": {
           "createdAt": 1000,
@@ -123,8 +122,7 @@
         "crossJurisdiction": {
           "leg": "source",
           "orderId": "order-1",
-          "routeHash": "0x88c1497be6f4af35fc321dde6dc63e96bafadd28f291188599de751aa5952189",
-          "status": "resting"
+          "routeHash": "0x88c1497be6f4af35fc321dde6dc63e96bafadd28f291188599de751aa5952189"
         },
         "crossJurisdictionRoute": {
           "createdAt": 1000,
@@ -205,8 +203,7 @@
         "crossJurisdiction": {
           "leg": "source",
           "orderId": "order-1",
-          "routeHash": "0x88c1497be6f4af35fc321dde6dc63e96bafadd28f291188599de751aa5952189",
-          "status": "resting"
+          "routeHash": "0x88c1497be6f4af35fc321dde6dc63e96bafadd28f291188599de751aa5952189"
         },
         "crossJurisdictionRoute": {
           "createdAt": -1,
@@ -286,8 +283,7 @@
         "crossJurisdiction": {
           "leg": "source",
           "orderId": "order-1",
-          "routeHash": "0x88c1497be6f4af35fc321dde6dc63e96bafadd28f291188599de751aa5952189",
-          "status": "resting"
+          "routeHash": "0x88c1497be6f4af35fc321dde6dc63e96bafadd28f291188599de751aa5952189"
         },
         "crossJurisdictionRoute": {
           "createdAt": 1000,
@@ -366,8 +362,7 @@
         "crossJurisdiction": {
           "leg": "source",
           "orderId": "order-1",
-          "routeHash": "0x88c1497be6f4af35fc321dde6dc63e96bafadd28f291188599de751aa5952189",
-          "status": "resting"
+          "routeHash": "0x88c1497be6f4af35fc321dde6dc63e96bafadd28f291188599de751aa5952189"
         },
         "crossJurisdictionRoute": {
           "createdAt": 1000,

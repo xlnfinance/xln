@@ -150,10 +150,7 @@ pub(crate) const SCHEMAS: &[(&str, &str)] = &[
         "resolveHtlcLock",
         "counterpartyEntityId:entityId lockId:string secret:string description?:string",
     ),
-    (
-        "crossPullClose",
-        "counterpartyEntityId:entityId pullId:string binary:string proof:record",
-    ),
+    ("crossPullClose", "orderId:string binary:string"),
     (
         "requestCollateral",
         "counterpartyEntityId:entityId tokenId:tokenId amount:bigint feeAmount:bigint policyVersion:integer feeTokenId?:tokenId",
@@ -179,7 +176,7 @@ pub(crate) const SCHEMAS: &[(&str, &str)] = &[
     ),
     (
         "materializeCrossJurisdictionClear",
-        "proposerSignerId:string orderId:string binary:string proof:record",
+        "proposerSignerId:string orderId:string binary:string",
     ),
     (
         "crossJurisdictionFillNotice",

@@ -5,7 +5,6 @@ import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { getEntityCollectionValueForWrite } from '../../../entity/state/persistent-collection-map';
 import { createEmptyEnv } from '../../../runtime';
 import {
-  buildCrossJurisdictionCloseProof,
   buildCrossJurisdictionPullReveal,
   buildPreparedCrossJurisdictionRoute,
   cloneCrossJurisdictionRoute,
@@ -67,7 +66,6 @@ describe('crossPullClose sealed Patricia leaf', () => {
     };
     const privateSeed = deriveCrossJurisdictionPrivateSeed(env.runtimeSeed!, route);
     const reveal = buildCrossJurisdictionPullReveal(route, fillRatio, privateSeed);
-    const proof = buildCrossJurisdictionCloseProof(route, reveal.binary);
     targetState.crossJurisdictionSwaps?.set(route.orderId, cloneCrossJurisdictionRoute(route));
 
     const candidate = createEntityFrameCandidateState(targetState);
@@ -77,19 +75,14 @@ describe('crossPullClose sealed Patricia leaf', () => {
 
     const result = await applyEntityTx(env, targetState, {
       type: 'crossPullClose',
-      data: {
-        counterpartyEntityId: targetUser,
-        pullId: route.targetPull!.pullId,
-        binary: reveal.binary,
-        proof,
-      },
+      data: { orderId: route.orderId, binary: reveal.binary },
     });
 
     expect(result.skippedError).toBeUndefined();
     expect(result.accountTxs?.map(op => op.tx.type)).toEqual(['cross_pull_close']);
     const written = result.newState.crossJurisdictionSwaps?.get(route.orderId);
     expect(written?.status).toBe('clearing');
-    expect(written?.closeProof?.fillRatio).toBe(fillRatio);
+    expect(written?.cumulativeFillRatio).toBe(fillRatio);
     expect(Object.isFrozen(written)).toBe(false);
   });
 

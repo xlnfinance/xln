@@ -42,7 +42,7 @@ export const storeCrossJurisdictionRoute = (state: EntityState, route: CrossJuri
 const accountTxNamesOrder = (tx: AccountTx, orderId: string): boolean => {
   switch (tx.type) {
     case 'cross_pull_lock': return tx.data.crossJurisdiction.orderId === orderId;
-    case 'cross_pull_close': return tx.data.proof.orderId === orderId;
+    case 'cross_pull_close': return tx.data.crossJurisdiction.orderId === orderId;
     case 'swap_cancel_request': return tx.data.offerId === orderId;
     default: return false;
   }

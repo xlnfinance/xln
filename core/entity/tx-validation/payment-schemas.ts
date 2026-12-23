@@ -14,7 +14,7 @@ export const ENTITY_TX_PAYMENT_SCHEMAS = {
     optional: { description: 'string' },
   },
   crossPullClose: {
-    required: { counterpartyEntityId: 'entityId', pullId: 'string', binary: 'string', proof: 'record' },
+    required: { orderId: 'string', binary: 'string' },
   },
   requestCollateral: {
     required: {

@@ -290,23 +290,14 @@ fn close(order_id: &str, leg: &str) -> AccountTx {
             ("pullId", string(&format!("{order_id}-{leg}"))),
             ("binary", string("0x")),
             (
-                "proof",
+                "crossJurisdiction",
                 object([
                     ("orderId", string(order_id)),
                     (
                         "routeHash",
                         string(&repeated_hash(&format!("route:{order_id}"))),
                     ),
-                    ("sourcePullId", string(&format!("{order_id}-source"))),
-                    ("targetPullId", string(&format!("{order_id}-target"))),
-                    ("fillRatio", number(0)),
-                    ("cumulativeSourceAmount", CanonicalValue::BigInt(0.into())),
-                    ("cumulativeTargetAmount", CanonicalValue::BigInt(0.into())),
-                    (
-                        "binaryHash",
-                        string(&repeated_hash(&format!("binary:{order_id}"))),
-                    ),
-                    ("closeMode", string("pure_cancel")),
+                    ("leg", string(leg)),
                 ]),
             ),
         ]),

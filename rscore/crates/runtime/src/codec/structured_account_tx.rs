@@ -62,33 +62,18 @@ pub(super) fn cross_pull_lock(value: &Value, index: u64, path: &str) -> Checked 
 }
 
 pub(super) fn cross_pull_close(value: &Value, index: u64, path: &str) -> Checked {
-    let required = [("pullId", Text), ("binary", Text), ("proof", Record)];
+    let required = [
+        ("pullId", Text),
+        ("binary", Text),
+        ("crossJurisdiction", Record),
+    ];
     exact(
         value,
         &required,
         &[("executionAmount", Amount)],
         index,
         path,
-    )?;
-    let path = format!("{path}.proof");
-    let required = [
-        ("orderId", Text),
-        ("routeHash", Text),
-        ("sourcePullId", Text),
-        ("targetPullId", Text),
-        ("fillRatio", Integer),
-        ("cumulativeSourceAmount", Amount),
-        ("cumulativeTargetAmount", Amount),
-        ("binaryHash", Text),
-        ("closeMode", Text),
-    ];
-    let proof = &value["proof"];
-    exact(proof, &required, &[], index, &path)?;
-    u16_value(&proof["fillRatio"], index, &format!("{path}.fillRatio"))?;
-    match proof["closeMode"].as_str() {
-        Some("full" | "partial_cancel_remainder" | "pure_cancel") => Ok(()),
-        _ => Err(invalid(index, path, "CLOSE_MODE_INVALID")),
-    }
+    )
 }
 
 pub(super) fn settle_transition(value: &Value, index: u64, path: &str) -> Checked {

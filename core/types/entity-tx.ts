@@ -2,7 +2,7 @@ import type { JurisdictionEventData } from './jurisdiction-events';
 import type { JHistoryAnchorClaimData } from '../jurisdiction/machine/j-event-range-validation';
 import type { JHistoryAnchorValues } from '../jurisdiction/machine/state-anchor/proven-values-root';
 import type { AccountInput, AccountState, AccountStateDomain, SettlementOp } from './account';
-import type { CrossJurisdictionCloseProof, CrossJurisdictionSwapRoute } from './cross-jurisdiction';
+import type { CrossJurisdictionSwapRoute } from './cross-jurisdiction';
 import type { LendingTermId } from './finance/lending';
 import type { ProposalAction } from '../entity/types';
 import type { PaymentDeliveryMode } from './finance/payment';
@@ -261,13 +261,11 @@ type EntityTxPayload =
       };
     }
   | {
-      /** Source Hub to Target Hub only: close the Target leg with the same proof. */
+      /** Source Hub to Target Hub only: close the Target leg with the same ladder opening. */
       type: 'crossPullClose';
       data: {
-        counterpartyEntityId: string;
-        pullId: string;
+        orderId: string;
         binary: string;
-        proof: CrossJurisdictionCloseProof;
       };
     }
   | {
@@ -325,13 +323,12 @@ type EntityTxPayload =
       };
     }
   | {
-      /** Source-hub default proposer reveals only the committed fill; validators verify the public proof. */
+      /** Source-hub default proposer reveals only the committed fill; validators verify the ladder opening. */
       type: 'materializeCrossJurisdictionClear';
       data: {
         proposerSignerId: string;
         orderId: string;
         binary: string;
-        proof: CrossJurisdictionCloseProof;
       };
     }
   | {

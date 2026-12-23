@@ -583,7 +583,7 @@ fn clear_without_a_source_account_matches_the_typescript_status_only() {
             .unwrap();
             let message = match (filled, cancel) {
                 (false, false) => format!("🌉 Cross-j clear {id} ignored: no pending fill"),
-                (false, true) => format!("🌉 Cross-j clear {id} waiting for source close proof"),
+                (false, true) => format!("🌉 Cross-j clear {id} waiting for the source close"),
                 (true, _) => {
                     format!("❌ Cross-j clear {id} blocked: no source account with {user}")
                 }
@@ -644,15 +644,14 @@ fn after_the_source_deadline_only_an_explicit_unfilled_cancel_queues_both_closes
         let [AccountTx::CrossPullClose { data }] = source.txs.as_slice() else {
             panic!("expected one source close");
         };
-        let proof = field(data, "proof").unwrap();
-        assert_eq!(unsigned(proof, "fillRatio"), Some(0));
-        assert_eq!(text(proof, "closeMode"), Some("pure_cancel"));
+        assert_eq!(text(data, "binary"), Some("0x"));
+        assert!(field(data, "executionAmount").is_none());
         let mut commands = actual.outputs.iter().flat_map(|output| &output.entity_txs);
         let Some(LocalEntityOutputTx::Projected(target)) = commands.next() else {
             panic!("expected the paired target close");
         };
         assert_eq!(target.kind, EntityTxKind::CrossPullClose);
-        assert_eq!(field(target.frame_data().unwrap(), "proof"), Some(proof));
+        assert_eq!(text(target.frame_data().unwrap(), "binary"), Some("0x"));
         assert!(commands.next().is_none());
     }
 }

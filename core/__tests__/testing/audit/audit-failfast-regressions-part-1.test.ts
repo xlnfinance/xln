@@ -112,7 +112,7 @@ import {
   resolveObserverCertifiedBoardRecord,
 } from '../../../jurisdiction/machine/board-registry';
 
-import { SWAP_LOT_SCALE } from '../../../books/swap';
+import { getSwapLotScale, SWAP_LOT_SCALE } from '../../../books/swap/types';
 
 import { mergeOverlayRecordsIntoEnv } from '../../../node/storage/schema/overlay-docs';
 import {
@@ -1983,6 +1983,13 @@ describe('audit fail-fast regressions', () => {
     } satisfies CrossJurisdictionSwapRoute;
 
     expect(crossJurisdictionOrderTermsError(route)).toBeNull();
+    // A row larger than the book can hold is refused before any Pull, or the Hub would stop on it.
+    const atLots = (lots: bigint): CrossJurisdictionSwapRoute => {
+      const amount = lots * getSwapLotScale(route.target.tokenId);
+      return { ...route, source: { ...route.source, amount }, target: { ...route.target, amount } };
+    };
+    expect(crossJurisdictionOrderTermsError(atLots(10n ** 24n))).toBeNull();
+    expect(crossJurisdictionOrderTermsError(atLots(10n ** 24n + 1n))).toContain('Order too large for the book');
     expect(bookedCrossOrder(route)).toMatchObject({
       side: 0, baseAmount: route.target.amount, quoteAmount: route.source.amount, priceTicks: 20_000n,
     });

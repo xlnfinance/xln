@@ -166,7 +166,7 @@ fn every_typescript_entity_tx_decodes_and_reencodes_byte_identically() {
 #[test]
 fn every_command_names_its_entities_by_the_canonical_id() {
     for (field, only, count) in [
-        ("counterpartyEntityId", None, 17),
+        ("counterpartyEntityId", None, 16),
         ("targetEntityId", Some("directPayment"), 1),
         ("route", Some("directPayment"), 1),
         ("counterpartyId", Some("r2c"), 1),

@@ -37,14 +37,6 @@ import { createPreparedOutputGraph, type PreparedOutputGraph } from './prepared-
 export const MAX_PENDING_NETWORK_OUTPUTS = LIMITS.MAX_PENDING_NETWORK_OUTPUTS;
 const pendingOutboxLog = createStructuredLogger('runtime.outbox');
 
-export const isCrossJAdmissionSourceProposal = (output: RoutedEntityInput): boolean =>
-  getEffectiveEntityInputTxs(output).some(tx => {
-    if (tx.type !== 'accountInput') return false;
-    return accountInputProposal(tx.data)?.frame.accountTxs.some(
-      accountTx => accountTx.type === 'cross_pull_lock' && accountTx.data.crossJurisdiction.leg === 'source',
-    ) === true;
-  });
-
 const isCrossJAdmissionProposal = (output: RoutedEntityInput): boolean =>
   getEffectiveEntityInputTxs(output).some(tx => {
     if (tx.type !== 'accountInput') return false;
@@ -52,8 +44,7 @@ const isCrossJAdmissionProposal = (output: RoutedEntityInput): boolean =>
     return Boolean(
       proposal?.frame.accountTxs.some(
         accountTx =>
-          (accountTx.type === 'cross_pull_lock' && accountTx.data.crossJurisdiction) ||
-          accountTx.type === 'cross_pull_close',
+          accountTx.type === 'cross_pull_lock' || accountTx.type === 'cross_pull_close',
       ),
     );
   });
@@ -81,7 +72,7 @@ export const summarizeAccountEnvelopeOutputs = (outputs: readonly RoutedEntityIn
           proposalStateHash: proposal?.frame.stateHash ?? null,
           crossPulls:
             proposal?.frame.accountTxs.flatMap(accountTx =>
-              accountTx.type === 'cross_pull_lock' && accountTx.data.crossJurisdiction
+              accountTx.type === 'cross_pull_lock'
                 ? [
                     {
                       leg: accountTx.data.crossJurisdiction.leg,

@@ -6,7 +6,7 @@ use xln_rscore_protocol::CanonicalValue;
 mod objects;
 mod primitives;
 
-use objects::{close_proof, leg, pull, reveal_witness};
+use objects::{leg, pull, reveal_witness};
 use primitives::{bigint, get, identity, integer, literal, shape};
 const REQUIRED: &[&str] = &[
     "orderId",
@@ -24,7 +24,6 @@ const OPTIONAL: &[&str] = &[
     "targetSignerId",
     "sourcePull",
     "targetPull",
-    "closeProof",
     "fillSeq",
     "cumulativeFillRatio",
     "executionSourceAmount",
@@ -48,7 +47,6 @@ pub(crate) const PROGRESS: &[&str] = &[
     "cumulativeFillRatio",
     "executionSourceAmount",
     "executionTargetAmount",
-    "closeProof",
     "sourceRegistryFillRatio",
     "targetRegistryFillRatio",
     "sourceReveal",
@@ -116,7 +114,6 @@ pub fn validate(value: &CanonicalValue) -> Result<(), String> {
     let nested: &[(&str, &str, Validator)] = &[
         ("sourcePull", "SOURCE_PULL", pull),
         ("targetPull", "TARGET_PULL", pull),
-        ("closeProof", "CLOSE", close_proof),
         ("sourceReveal", "SOURCE_REVEAL", reveal_witness),
     ];
     for (key, suffix, validate) in nested {

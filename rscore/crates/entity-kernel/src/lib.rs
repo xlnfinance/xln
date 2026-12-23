@@ -215,7 +215,7 @@ pub use types::{
     DeterministicContext, EntityCanonicalCollection, EntityJOutput, EntityKernelCommitments,
     EntityKernelOutput, EntityKernelResult, EntityProfile, EntityReferral,
     EntityRegistryGovernanceIntent, EntityStateSlice, EntitySwapPair, HtlcPreparedBinding,
-    HtlcPreparedOutcome, HubProfile, JurisdictionScope, KnownAccounts, OrderbookConsensusMetadata,
+    HtlcPreparedOutcome, HubProfile, KnownAccounts, OrderbookConsensusMetadata,
     OrderedAccountCommit, OriginatedHtlcDeliveryMode, PaybookEntry, PaybookState,
     PreparedHtlcEntry, PreparedOriginatedHtlcPayment, SpreadDistribution,
 };

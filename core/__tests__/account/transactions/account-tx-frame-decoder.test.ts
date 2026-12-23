@@ -60,28 +60,11 @@ describe('signed Account frame transaction decoder', () => {
 
   });
 
-  test('rejects cross-j close ratios outside the canonical uint16 domain', () => {
-    const closeTx = (fillRatio: number) => ({
-      type: 'cross_pull_close',
-      data: {
-        pullId: 'pull-1',
-        binary: '0x',
-        proof: {
-          orderId: 'order-1',
-          routeHash: hash,
-          sourcePullId: 'source-pull',
-          targetPullId: 'target-pull',
-          fillRatio,
-          cumulativeSourceAmount: 0n,
-          cumulativeTargetAmount: 0n,
-          binaryHash: hash,
-          closeMode: 'pure_cancel',
-        },
-      },
-    });
-    expect(() => decodeTx(closeTx(-1))).toThrow('ACCOUNT_TX_DATA_PROOF_FILLRATIO');
-    expect(() => decodeTx(closeTx(65_536))).toThrow('ACCOUNT_TX_DATA_PROOF_FILL_RATIO');
-    expect(decodeTx(closeTx(65_535)).type).toBe('cross_pull_close');
+  test('a cross-j close names its order and carries nothing beside the ladder opening', () => {
+    const data = { pullId: 'pull-1', crossJurisdiction: { orderId: 'order-1', routeHash: hash, leg: 'source' }, binary: '0x' };
+    expect(decodeTx({ type: 'cross_pull_close', data }).type).toBe('cross_pull_close');
+    expect(() => decodeTx({ type: 'cross_pull_close', data: { ...data, proof: {} } })).toThrow('ACCOUNT_TX_DATA');
+    expect(() => decodeTx({ type: 'cross_pull_close', data: { pullId: 'pull-1', binary: '0x' } })).toThrow('ACCOUNT_TX_DATA');
   });
 
   test('accepts representative financial, lending, HTLC, and settlement variants', () => {

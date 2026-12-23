@@ -91,7 +91,10 @@ test('an opening counts queued openings, and one that lost its capacity holds ba
   addReplica(env, state, addr('32'));
   addReplica(env, target, addr('33'));
   const consensus = createAccountConsensusContext(env);
-  const funded = state.accounts.get(entity('01'))!.state.deltas.get(1)!;
+  // Exhaust the account with one order that fits in the book.
+  const sourceAccount = getTestAccountForWrite(state, entity('01'));
+  const funded = { ...sourceAccount.state.deltas.get(1)!, leftCreditLimit: 1_000_000_000n, rightCreditLimit: 1_000_000_000n };
+  putTestAccountDelta(sourceAccount, funded);
   const amount = deriveDelta(funded, true).outCapacity;
   const register = async (hub: typeof state, peer: string, orderId: string) => {
     const { source, target: payout, ...rest } = intent();

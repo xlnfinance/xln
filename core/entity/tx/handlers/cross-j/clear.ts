@@ -4,13 +4,11 @@ import { haltRuntimeFailure, rejectFailure } from "../../../../protocol/errors/f
 import { deterministicEntityTimestamp } from '../../../../books/swap/cross-j/orderbook';
 import {
   CROSS_J_MAX_FILL_RATIO,
-  buildCrossJurisdictionCloseProof,
+  buildCrossJurisdictionPullBinding,
   getCrossJurisdictionCommittedFillAmounts,
   isCrossJurisdictionTerminalStatus,
-  sameCrossJurisdictionCloseProof,
   transitionCrossJurisdictionRouteStatus,
   withCanonicalCrossJurisdictionRouteHash,
-  cloneCrossJurisdictionCloseProof,
   cooperativeCrossJurisdictionSourceSpend,
 } from '../../../../extensions/cross-j/index';
 import { decodeHashLadderBinary, verifyHashLadderBinary } from '../../../../protocol/htlc/hash-ladder';
@@ -18,7 +16,7 @@ import { removeBookOrderById } from '../../../../books/swap/cross-j';
 import { prepareEntityTxState } from '../../../state-clone';
 import { getEntityCollectionValueForWrite } from '../../../state/persistent-collection-map';
 import { addMessage } from '../../../frame-events';
-import type { CrossJurisdictionCloseProof, CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
+import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
 import type { EntityInput, EntityState } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
 import type { EntityTx } from '../../../../types/entity-tx';
@@ -116,13 +114,12 @@ const requestPureCancel = (
     addMessage(newState, `🌉 Cross-j clear ${orderId} ignored: no pending fill`);
     return { newState, outputs, accountTxs };
   }
-  const proof = buildCrossJurisdictionCloseProof(route, '0x');
   const sourcePull = route.sourcePull;
   if (!accountId || !sourcePull || !account?.state.pulls?.has(sourcePull.pullId)) {
-    addMessage(newState, `🌉 Cross-j clear ${orderId} waiting for source close proof`);
+    addMessage(newState, `🌉 Cross-j clear ${orderId} waiting for the source close`);
     return { newState, outputs, accountTxs };
   }
-  accountTxs.push(...queuePairedClose(env, newState, outputs, route, accountId, '0x', proof));
+  accountTxs.push(...queuePairedClose(env, newState, outputs, route, accountId, '0x'));
   addMessage(newState, `🌉 Cross-j clear ${orderId} queued atomic Hub pure-cancel close`);
   return { newState, outputs, accountTxs };
 };
@@ -252,9 +249,8 @@ const validateClearMaterialization = (
 ): Readonly<{
   accountId: string;
   fillRatio: number;
-  proof: CrossJurisdictionClearMaterializationTx['data']['proof'];
 }> => {
-  const { orderId, binary, proof } = entityTx.data;
+  const { orderId, binary } = entityTx.data;
   const expectedProposer = normalizeEntityRef(state.config.validators[0] || '');
   const claimedProposer = normalizeEntityRef(entityTx.data.proposerSignerId);
   if (!expectedProposer || claimedProposer !== expectedProposer) {
@@ -276,20 +272,13 @@ const validateClearMaterialization = (
   if (fillRatio <= 0) throw rejectFailure("CROSS_J_CLEAR_MATERIALIZE_FILL_MISSING", `CROSS_J_CLEAR_MATERIALIZE_FILL_MISSING:${orderId}`);
   let decodedRatio: number;
   try {
-    decodedRatio = verifyHashLadderBinary({
-      fullHash: route.sourcePull.fullHash,
-      partialRoot: route.sourcePull.partialRoot,
-    }, binary).fillRatio;
+    decodedRatio = verifyHashLadderBinary(route.sourcePull, binary).fillRatio;
   } catch (error) {
     throw rejectFailure("CROSS_J_CLEAR_MATERIALIZE_BINARY_INVALID", `CROSS_J_CLEAR_MATERIALIZE_BINARY_INVALID:${orderId}:` +
         `${error instanceof Error ? error.message : String(error)}`);
   }
   if (decodedRatio !== fillRatio) {
     throw rejectFailure("CROSS_J_CLEAR_MATERIALIZE_RATIO_MISMATCH", `CROSS_J_CLEAR_MATERIALIZE_RATIO_MISMATCH:${orderId}:${decodedRatio}:${fillRatio}`);
-  }
-  const expectedProof = buildCrossJurisdictionCloseProof(route, binary);
-  if (!sameCrossJurisdictionCloseProof(proof, expectedProof)) {
-    throw rejectFailure("CROSS_J_CLEAR_MATERIALIZE_PROOF_MISMATCH", `CROSS_J_CLEAR_MATERIALIZE_PROOF_MISMATCH:${orderId}`);
   }
   const accountId = findAccountKey(state, route.source.entityId);
   const account = accountId ? state.accounts.get(accountId) : undefined;
@@ -299,11 +288,11 @@ const validateClearMaterialization = (
   if (accountHasCrossPullCloseQueued(account, route.sourcePull.pullId)) {
     throw rejectFailure("CROSS_J_CLEAR_MATERIALIZE_ALREADY_QUEUED", `CROSS_J_CLEAR_MATERIALIZE_ALREADY_QUEUED:${orderId}`);
   }
-  return { accountId, fillRatio, proof: expectedProof };
+  return { accountId, fillRatio };
 };
 
 /**
- * Close both legs with one proof: the Source leg on our own Account, the Target leg through the Target Hub.
+ * Close both legs with one ladder opening: the Source leg on our own Account, the Target leg through the Target Hub.
  * Both proposals leave in one Runtime frame, and the user commits the two closes together or neither.
  */
 const queuePairedClose = (
@@ -313,32 +302,29 @@ const queuePairedClose = (
   route: CrossJurisdictionSwapRoute,
   accountId: string,
   binary: string,
-  proof: CrossJurisdictionCloseProof,
 ): AccountTxTarget[] => {
-  const { sourcePull, targetPull } = route;
-  if (!sourcePull || !targetPull) {
+  const { sourcePull } = route;
+  if (!sourcePull) {
     throw haltRuntimeFailure('CROSS_J_CLEAR_PULLS_MISSING', `CROSS_J_CLEAR_PULLS_MISSING:${route.orderId}`);
   }
-  route.closeProof = cloneCrossJurisdictionCloseProof(proof);
   transitionCrossJurisdictionRouteStatus(route, 'clearing', deterministicEntityTimestamp(state, env));
   state.crossJurisdictionSwaps?.set(route.orderId, route);
   outputs.push(buildCrossJurisdictionEntityOutput(route.target.entityId, route.targetHubSignerId, [{
     type: 'crossPullClose',
-    data: {
-      counterpartyEntityId: route.target.counterpartyEntityId,
-      pullId: targetPull.pullId,
-      binary,
-      proof,
-    },
+    data: { orderId: route.orderId, binary },
   }]));
   const signerId = state.config.validators[0];
   if (signerId) outputs.push({ entityId: state.entityId, signerId, entityTxs: [] });
-  const executionAmount = cooperativeCrossJurisdictionSourceSpend(route, proof.cumulativeSourceAmount);
+  const executionAmount = cooperativeCrossJurisdictionSourceSpend(
+    route, getCrossJurisdictionCommittedFillAmounts(route).filledSourceAmount);
   return [{
     accountId,
     tx: {
       type: 'cross_pull_close',
-      data: { pullId: sourcePull.pullId, binary, proof,
+      data: {
+        pullId: sourcePull.pullId,
+        crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'source'),
+        binary,
         ...(executionAmount !== undefined ? { executionAmount } : {}),
       },
     },
@@ -348,7 +334,7 @@ const queuePairedClose = (
 /**
  * Apply only proposer-authored public reveal bytes. The private ladder seed is
  * deliberately absent from deterministic replay; every validator verifies the
- * exact binary and proof against the already-committed source pull hashes.
+ * exact binary against the already-committed source pull hashes.
  */
 export const handleMaterializeCrossJurisdictionClearEntityTx = (
   env: EntityRuntimeContext,
@@ -359,7 +345,7 @@ export const handleMaterializeCrossJurisdictionClearEntityTx = (
   const { orderId, binary } = entityTx.data;
   const newState = prepareEntityTxState(entityState, mutableFrameState);
   const outputs: EntityInput[] = [];
-  const { accountId, fillRatio, proof } = validateClearMaterialization(newState, entityTx);
+  const { accountId, fillRatio } = validateClearMaterialization(newState, entityTx);
   const account = newState.accounts.get(accountId);
   // Only a chain can use the reveal of an Account that is no longer active.
   if (account && (account.status ?? 'active') !== 'active') {
@@ -381,7 +367,7 @@ export const handleMaterializeCrossJurisdictionClearEntityTx = (
       `CROSS_J_CLEAR_MATERIALIZE_ROUTE_FORK_MISSING:${orderId}`,
     );
   }
-  const accountTxs = queuePairedClose(env, newState, outputs, route, accountId, binary, proof);
+  const accountTxs = queuePairedClose(env, newState, outputs, route, accountId, binary);
   addMessage(
     newState,
     `🌉 Cross-j clear ${orderId} queued atomic Hub source+target close ratio=${fillRatio}/${CROSS_J_MAX_FILL_RATIO}`,

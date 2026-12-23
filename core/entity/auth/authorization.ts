@@ -374,15 +374,9 @@ const assertRuntimeBookLifecycleAuthority = (
 ): boolean => {
   switch (tx.type) {
     case 'crossPullClose': {
-      const route = requireSemanticRoute(currentState, tx.data.proof.orderId);
+      const route = requireSemanticRoute(currentState, tx.data.orderId);
       assertSemanticSource(tx.type, source, [route.source.counterpartyEntityId]);
       assertSemanticTarget(tx.type, target, route.target.entityId);
-      if (normalizeEntityRef(tx.data.counterpartyEntityId) !== normalizeEntityRef(route.target.counterpartyEntityId)) {
-        throw new RuntimeOutputAuthorityError(
-          `RUNTIME_OUTPUT_CROSS_PULL_COUNTERPARTY_MISMATCH:` +
-            `${tx.data.counterpartyEntityId}:${route.target.counterpartyEntityId}`,
-        );
-      }
       return true;
     }
     case 'removeCrossJurisdictionBookOrder': {
@@ -532,9 +526,8 @@ const runtimeOutputRouteId = (tx: EntityTx): string | undefined => {
   switch (tx.type) {
     case 'crossJurisdictionFillNotice':
     case 'removeCrossJurisdictionBookOrder':
-      return tx.data.orderId;
     case 'crossPullClose':
-      return tx.data.proof.orderId;
+      return tx.data.orderId;
     case 'crossJurisdictionForceSiblingDispute':
       return tx.data.routeId;
     default:

@@ -1189,10 +1189,10 @@
         "accounts": [
           {
             "accountId": "0x3131313131313131313131313131313131313131313131313131313131313131",
-            "accountStateRoot": "0x662e7e2f3a927b048890a8bc061ba817382d035be3178ea1d5e328174b384cce",
+            "accountStateRoot": "0xebd37dee36e50d9e7f5cb779a1388891a29ff349761c5800590b0dd4ef66b490",
             "activeDispute": null,
             "disputePrepare": null,
-            "entityLeaf": "0x6d5444e8c208fc6ea0f5dbcc87267f649bec556390b230d15275368c5bb6064c",
+            "entityLeaf": "0xd224aee0a6a3ea051569f08c9216733c749aba61d863e76f50fbf9ba3fe48af5",
             "status": "active"
           }
         ],
@@ -1385,10 +1385,10 @@
         "accounts": [
           {
             "accountId": "0x3131313131313131313131313131313131313131313131313131313131313131",
-            "accountStateRoot": "0x662e7e2f3a927b048890a8bc061ba817382d035be3178ea1d5e328174b384cce",
+            "accountStateRoot": "0xebd37dee36e50d9e7f5cb779a1388891a29ff349761c5800590b0dd4ef66b490",
             "activeDispute": null,
             "disputePrepare": null,
-            "entityLeaf": "0x6d5444e8c208fc6ea0f5dbcc87267f649bec556390b230d15275368c5bb6064c",
+            "entityLeaf": "0xd224aee0a6a3ea051569f08c9216733c749aba61d863e76f50fbf9ba3fe48af5",
             "status": "active"
           }
         ],
@@ -2181,10 +2181,10 @@
         "accounts": [
           {
             "accountId": "0x3131313131313131313131313131313131313131313131313131313131313131",
-            "accountStateRoot": "0xe3fd7296c0c7d3ad477ff4f6bcf749a9a67a081877fe3478288dcc7d8d34b72a",
+            "accountStateRoot": "0x4d354dedb049d5c8e0b183f22adc5dc3e446aa92f9f01e2a7678a3302a3d6282",
             "activeDispute": null,
             "disputePrepare": null,
-            "entityLeaf": "0x4673284f63ee43187131f44b4d0954f88c65595468dcb766eafd7f44a8bcdefe",
+            "entityLeaf": "0x8c43750be6387d5286f665a39f0c638e158118d9f4fcf750efc98ea44127a856",
             "status": "active"
           }
         ],
@@ -2294,10 +2294,10 @@
         "accounts": [
           {
             "accountId": "0x3131313131313131313131313131313131313131313131313131313131313131",
-            "accountStateRoot": "0xe3fd7296c0c7d3ad477ff4f6bcf749a9a67a081877fe3478288dcc7d8d34b72a",
+            "accountStateRoot": "0x4d354dedb049d5c8e0b183f22adc5dc3e446aa92f9f01e2a7678a3302a3d6282",
             "activeDispute": null,
             "disputePrepare": null,
-            "entityLeaf": "0x4673284f63ee43187131f44b4d0954f88c65595468dcb766eafd7f44a8bcdefe",
+            "entityLeaf": "0x8c43750be6387d5286f665a39f0c638e158118d9f4fcf750efc98ea44127a856",
             "status": "active"
           }
         ],
@@ -2457,10 +2457,10 @@
         "accounts": [
           {
             "accountId": "0x3131313131313131313131313131313131313131313131313131313131313131",
-            "accountStateRoot": "0xe3fd7296c0c7d3ad477ff4f6bcf749a9a67a081877fe3478288dcc7d8d34b72a",
+            "accountStateRoot": "0x4d354dedb049d5c8e0b183f22adc5dc3e446aa92f9f01e2a7678a3302a3d6282",
             "activeDispute": null,
             "disputePrepare": null,
-            "entityLeaf": "0x4673284f63ee43187131f44b4d0954f88c65595468dcb766eafd7f44a8bcdefe",
+            "entityLeaf": "0x8c43750be6387d5286f665a39f0c638e158118d9f4fcf750efc98ea44127a856",
             "status": "active"
           }
         ],
@@ -2570,10 +2570,10 @@
         "accounts": [
           {
             "accountId": "0x3131313131313131313131313131313131313131313131313131313131313131",
-            "accountStateRoot": "0xe3fd7296c0c7d3ad477ff4f6bcf749a9a67a081877fe3478288dcc7d8d34b72a",
+            "accountStateRoot": "0x4d354dedb049d5c8e0b183f22adc5dc3e446aa92f9f01e2a7678a3302a3d6282",
             "activeDispute": null,
             "disputePrepare": null,
-            "entityLeaf": "0x4673284f63ee43187131f44b4d0954f88c65595468dcb766eafd7f44a8bcdefe",
+            "entityLeaf": "0x8c43750be6387d5286f665a39f0c638e158118d9f4fcf750efc98ea44127a856",
             "status": "active"
           }
         ],
@@ -2713,10 +2713,10 @@
         "accounts": [
           {
             "accountId": "0x3131313131313131313131313131313131313131313131313131313131313131",
-            "accountStateRoot": "0xe3fd7296c0c7d3ad477ff4f6bcf749a9a67a081877fe3478288dcc7d8d34b72a",
+            "accountStateRoot": "0x4d354dedb049d5c8e0b183f22adc5dc3e446aa92f9f01e2a7678a3302a3d6282",
             "activeDispute": null,
             "disputePrepare": null,
-            "entityLeaf": "0x4673284f63ee43187131f44b4d0954f88c65595468dcb766eafd7f44a8bcdefe",
+            "entityLeaf": "0x8c43750be6387d5286f665a39f0c638e158118d9f4fcf750efc98ea44127a856",
             "status": "active"
           }
         ],
@@ -2733,23 +2733,6 @@
             [
               "cross-j-group-d-order",
               {
-                "closeProof": {
-                  "binaryHash": "0x8d27fba70ad42dd1e1a0462ef116f2321af876be28523e99a5bf9214fa3bedad",
-                  "closeMode": "partial_cancel_remainder",
-                  "cumulativeSourceAmount": {
-                    "__xlnType": "BigInt",
-                    "value": "500"
-                  },
-                  "cumulativeTargetAmount": {
-                    "__xlnType": "BigInt",
-                    "value": "450"
-                  },
-                  "fillRatio": 32768,
-                  "orderId": "cross-j-group-d-order",
-                  "routeHash": "0xaf1d9bec8a90d3bd6b7020769fa2ea14cb146d148adf4a90cd50905e77f87f93",
-                  "sourcePullId": "0x2cc97cbf8bf1d5366f66007ce624877a3340a7465be20fadd8899de1ce871392",
-                  "targetPullId": "0xb1809ee69d7fc43109ff4f3cf5dea11cbd9a7d67deb6a69a374e7761e6407f83"
-                },
                 "createdAt": 10000,
                 "cumulativeFillRatio": 32768,
                 "executionSourceAmount": {
@@ -2822,7 +2805,7 @@
               }
             ]
           ],
-          "root": "0xaf3311ec56807393a2ac333a8300341a4ae3d654ca7912b9a02665793a881452"
+          "root": "0x601b88fb25ff330ec2f75661e04fd84a8c5748d60da77f05a47cf3465abc5c2e"
         },
         "crossJurisdictionWakes": [],
         "entityId": "0x4141414141414141414141414141414141414141414141414141414141414141",
@@ -2843,10 +2826,10 @@
         "accounts": [
           {
             "accountId": "0x3131313131313131313131313131313131313131313131313131313131313131",
-            "accountStateRoot": "0xe3fd7296c0c7d3ad477ff4f6bcf749a9a67a081877fe3478288dcc7d8d34b72a",
+            "accountStateRoot": "0x4d354dedb049d5c8e0b183f22adc5dc3e446aa92f9f01e2a7678a3302a3d6282",
             "activeDispute": null,
             "disputePrepare": null,
-            "entityLeaf": "0x4673284f63ee43187131f44b4d0954f88c65595468dcb766eafd7f44a8bcdefe",
+            "entityLeaf": "0x8c43750be6387d5286f665a39f0c638e158118d9f4fcf750efc98ea44127a856",
             "status": "active"
           }
         ],
@@ -2947,7 +2930,7 @@
       "digests": {
         "effects": "0x6aeb3711a6e584f27436be90f5d6ae39e38d053d3d6daefbd360f3ee9d860626",
         "events": "0x9a789c369a975670236cf31f743e587397258692cb967ea23df718595b9a1299",
-        "outbox": "0x7b221bf1c9be1ad2a7214c7e92a1bd6e261b2fa4a6dd600d8903ab33de7baddb"
+        "outbox": "0xf42872255d2150529d4aa7f32c82f86a95b69198b68b78eaa262ec19e62a21dc"
       },
       "effects": {
         "candidateEffects": [],
@@ -2968,28 +2951,16 @@
             "tx": {
               "data": {
                 "binary": "0x8000f5eef1e61fc7ef67f7bca414563cd590ff782e22367c1e6ec03daf94f308a866d0d730c7832ef640f7fa1cf102d54077afc659346a22871e603136917f6419f5745c0db560f1abb96fcfc16bd928464f7697976f3a71fa7838d6a36ba9f10436c8818955996a19af422ac1be4feaa2660b3d957b73b257d4ad76ce4550959df4",
-                "proof": {
-                  "binaryHash": "0x8d27fba70ad42dd1e1a0462ef116f2321af876be28523e99a5bf9214fa3bedad",
-                  "closeMode": "partial_cancel_remainder",
-                  "cumulativeSourceAmount": {
-                    "__xlnType": "BigInt",
-                    "value": "500"
-                  },
-                  "cumulativeTargetAmount": {
-                    "__xlnType": "BigInt",
-                    "value": "450"
-                  },
-                  "fillRatio": 32768,
+                "crossJurisdiction": {
+                  "leg": "source",
                   "orderId": "cross-j-group-d-order",
-                  "routeHash": "0xaf1d9bec8a90d3bd6b7020769fa2ea14cb146d148adf4a90cd50905e77f87f93",
-                  "sourcePullId": "0x2cc97cbf8bf1d5366f66007ce624877a3340a7465be20fadd8899de1ce871392",
-                  "targetPullId": "0xb1809ee69d7fc43109ff4f3cf5dea11cbd9a7d67deb6a69a374e7761e6407f83"
+                  "routeHash": "0xaf1d9bec8a90d3bd6b7020769fa2ea14cb146d148adf4a90cd50905e77f87f93"
                 },
                 "pullId": "0x2cc97cbf8bf1d5366f66007ce624877a3340a7465be20fadd8899de1ce871392"
               },
               "type": "cross_pull_close"
             },
-            "txDigest": "0x2585ca0f63728b0b3aac5c475fcf3181b29a8d04aef0d3371ebd377a138f48c6"
+            "txDigest": "0xbf9438cc5f2109bbcb7dd0983f219989371125975a02d08a73546515ead5a931"
           }
         ],
         "hashesToSign": [],
@@ -3001,29 +2972,11 @@
                 "tx": {
                   "data": {
                     "binary": "0x8000f5eef1e61fc7ef67f7bca414563cd590ff782e22367c1e6ec03daf94f308a866d0d730c7832ef640f7fa1cf102d54077afc659346a22871e603136917f6419f5745c0db560f1abb96fcfc16bd928464f7697976f3a71fa7838d6a36ba9f10436c8818955996a19af422ac1be4feaa2660b3d957b73b257d4ad76ce4550959df4",
-                    "counterpartyEntityId": "0x3232323232323232323232323232323232323232323232323232323232323232",
-                    "proof": {
-                      "binaryHash": "0x8d27fba70ad42dd1e1a0462ef116f2321af876be28523e99a5bf9214fa3bedad",
-                      "closeMode": "partial_cancel_remainder",
-                      "cumulativeSourceAmount": {
-                        "__xlnType": "BigInt",
-                        "value": "500"
-                      },
-                      "cumulativeTargetAmount": {
-                        "__xlnType": "BigInt",
-                        "value": "450"
-                      },
-                      "fillRatio": 32768,
-                      "orderId": "cross-j-group-d-order",
-                      "routeHash": "0xaf1d9bec8a90d3bd6b7020769fa2ea14cb146d148adf4a90cd50905e77f87f93",
-                      "sourcePullId": "0x2cc97cbf8bf1d5366f66007ce624877a3340a7465be20fadd8899de1ce871392",
-                      "targetPullId": "0xb1809ee69d7fc43109ff4f3cf5dea11cbd9a7d67deb6a69a374e7761e6407f83"
-                    },
-                    "pullId": "0xb1809ee69d7fc43109ff4f3cf5dea11cbd9a7d67deb6a69a374e7761e6407f83"
+                    "orderId": "cross-j-group-d-order"
                   },
                   "type": "crossPullClose"
                 },
-                "txDigest": "0x950ba9b0e6c8addf856e3fd9239cbda6a205a69486e961486b9e4b4b0f9b8156"
+                "txDigest": "0xa6f753f813d8b8355c85c5ab87be611aa6224b81fc859cca0f93f427f387c991"
               }
             ],
             "signerId": "0x6262626262626262626262626262626262626262"
@@ -3040,23 +2993,6 @@
         "data": {
           "binary": "0x8000f5eef1e61fc7ef67f7bca414563cd590ff782e22367c1e6ec03daf94f308a866d0d730c7832ef640f7fa1cf102d54077afc659346a22871e603136917f6419f5745c0db560f1abb96fcfc16bd928464f7697976f3a71fa7838d6a36ba9f10436c8818955996a19af422ac1be4feaa2660b3d957b73b257d4ad76ce4550959df4",
           "orderId": "cross-j-group-d-order",
-          "proof": {
-            "binaryHash": "0x8d27fba70ad42dd1e1a0462ef116f2321af876be28523e99a5bf9214fa3bedad",
-            "closeMode": "partial_cancel_remainder",
-            "cumulativeSourceAmount": {
-              "__xlnType": "BigInt",
-              "value": "500"
-            },
-            "cumulativeTargetAmount": {
-              "__xlnType": "BigInt",
-              "value": "450"
-            },
-            "fillRatio": 32768,
-            "orderId": "cross-j-group-d-order",
-            "routeHash": "0xaf1d9bec8a90d3bd6b7020769fa2ea14cb146d148adf4a90cd50905e77f87f93",
-            "sourcePullId": "0x2cc97cbf8bf1d5366f66007ce624877a3340a7465be20fadd8899de1ce871392",
-            "targetPullId": "0xb1809ee69d7fc43109ff4f3cf5dea11cbd9a7d67deb6a69a374e7761e6407f83"
-          },
           "proposerSignerId": "0x6161616161616161616161616161616161616161"
         },
         "type": "materializeCrossJurisdictionClear"
@@ -3067,10 +3003,10 @@
         "accounts": [
           {
             "accountId": "0x3232323232323232323232323232323232323232323232323232323232323232",
-            "accountStateRoot": "0xadf5f4bfe2a5c6126f008c0889744ea4caab93a9667f9ef9ce3c6e2b725411ad",
+            "accountStateRoot": "0xac60c67b80cb1df79f00d915d623c4f2a287ba37a04a8ade5e92a83a326a5622",
             "activeDispute": null,
             "disputePrepare": null,
-            "entityLeaf": "0x54b6a323bf62337685999a39734dbd114b9d4c73f310f94b206474228a6f7105",
+            "entityLeaf": "0x1f56ab4a728e19de7995d802937033ad0d4b52f052fd445e5e1e7994f5c145c4",
             "status": "active"
           }
         ],
@@ -3087,23 +3023,6 @@
             [
               "cross-j-group-d-order",
               {
-                "closeProof": {
-                  "binaryHash": "0x8d27fba70ad42dd1e1a0462ef116f2321af876be28523e99a5bf9214fa3bedad",
-                  "closeMode": "partial_cancel_remainder",
-                  "cumulativeSourceAmount": {
-                    "__xlnType": "BigInt",
-                    "value": "500"
-                  },
-                  "cumulativeTargetAmount": {
-                    "__xlnType": "BigInt",
-                    "value": "450"
-                  },
-                  "fillRatio": 32768,
-                  "orderId": "cross-j-group-d-order",
-                  "routeHash": "0xaf1d9bec8a90d3bd6b7020769fa2ea14cb146d148adf4a90cd50905e77f87f93",
-                  "sourcePullId": "0x2cc97cbf8bf1d5366f66007ce624877a3340a7465be20fadd8899de1ce871392",
-                  "targetPullId": "0xb1809ee69d7fc43109ff4f3cf5dea11cbd9a7d67deb6a69a374e7761e6407f83"
-                },
                 "createdAt": 10000,
                 "cumulativeFillRatio": 32768,
                 "orderId": "cross-j-group-d-order",
@@ -3167,7 +3086,7 @@
               }
             ]
           ],
-          "root": "0x98c9138e22681ce4ffe387666c3dd48dca02bb5e7964ae27f601e44cba4fcf4c"
+          "root": "0x77af655e5ecb5ae37e4e586d06915644d452340d12e9de08ea88d9f29bc45182"
         },
         "crossJurisdictionWakes": [],
         "entityId": "0x4242424242424242424242424242424242424242424242424242424242424242",
@@ -3188,10 +3107,10 @@
         "accounts": [
           {
             "accountId": "0x3232323232323232323232323232323232323232323232323232323232323232",
-            "accountStateRoot": "0xadf5f4bfe2a5c6126f008c0889744ea4caab93a9667f9ef9ce3c6e2b725411ad",
+            "accountStateRoot": "0xac60c67b80cb1df79f00d915d623c4f2a287ba37a04a8ade5e92a83a326a5622",
             "activeDispute": null,
             "disputePrepare": null,
-            "entityLeaf": "0x54b6a323bf62337685999a39734dbd114b9d4c73f310f94b206474228a6f7105",
+            "entityLeaf": "0x1f56ab4a728e19de7995d802937033ad0d4b52f052fd445e5e1e7994f5c145c4",
             "status": "active"
           }
         ],
@@ -3282,7 +3201,7 @@
       "digests": {
         "effects": "0x6aeb3711a6e584f27436be90f5d6ae39e38d053d3d6daefbd360f3ee9d860626",
         "events": "0x4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-        "outbox": "0xef651db90c51d1aaf9621a3cd83085cbce4a528921ea054ef5ecd66e6489e4aa"
+        "outbox": "0xa47ef6e5d76e2d9c9e3501b0518b030147a29b7aedc2a19c224971f55c53cce5"
       },
       "effects": {
         "candidateEffects": [],
@@ -3298,28 +3217,16 @@
             "tx": {
               "data": {
                 "binary": "0x8000f5eef1e61fc7ef67f7bca414563cd590ff782e22367c1e6ec03daf94f308a866d0d730c7832ef640f7fa1cf102d54077afc659346a22871e603136917f6419f5745c0db560f1abb96fcfc16bd928464f7697976f3a71fa7838d6a36ba9f10436c8818955996a19af422ac1be4feaa2660b3d957b73b257d4ad76ce4550959df4",
-                "proof": {
-                  "binaryHash": "0x8d27fba70ad42dd1e1a0462ef116f2321af876be28523e99a5bf9214fa3bedad",
-                  "closeMode": "partial_cancel_remainder",
-                  "cumulativeSourceAmount": {
-                    "__xlnType": "BigInt",
-                    "value": "500"
-                  },
-                  "cumulativeTargetAmount": {
-                    "__xlnType": "BigInt",
-                    "value": "450"
-                  },
-                  "fillRatio": 32768,
+                "crossJurisdiction": {
+                  "leg": "target",
                   "orderId": "cross-j-group-d-order",
-                  "routeHash": "0xaf1d9bec8a90d3bd6b7020769fa2ea14cb146d148adf4a90cd50905e77f87f93",
-                  "sourcePullId": "0x2cc97cbf8bf1d5366f66007ce624877a3340a7465be20fadd8899de1ce871392",
-                  "targetPullId": "0xb1809ee69d7fc43109ff4f3cf5dea11cbd9a7d67deb6a69a374e7761e6407f83"
+                  "routeHash": "0xaf1d9bec8a90d3bd6b7020769fa2ea14cb146d148adf4a90cd50905e77f87f93"
                 },
                 "pullId": "0xb1809ee69d7fc43109ff4f3cf5dea11cbd9a7d67deb6a69a374e7761e6407f83"
               },
               "type": "cross_pull_close"
             },
-            "txDigest": "0x65d18164b13837ace76de03cdeca2c698105c6d69d2abfb4df8d9b73622e0f02"
+            "txDigest": "0xf4df7d405645bc9ae603a7e010aa284bf9b5d725cac5e0813d474608fe98e34c"
           }
         ],
         "hashesToSign": [],
@@ -3335,25 +3242,7 @@
       "tx": {
         "data": {
           "binary": "0x8000f5eef1e61fc7ef67f7bca414563cd590ff782e22367c1e6ec03daf94f308a866d0d730c7832ef640f7fa1cf102d54077afc659346a22871e603136917f6419f5745c0db560f1abb96fcfc16bd928464f7697976f3a71fa7838d6a36ba9f10436c8818955996a19af422ac1be4feaa2660b3d957b73b257d4ad76ce4550959df4",
-          "counterpartyEntityId": "0x3232323232323232323232323232323232323232323232323232323232323232",
-          "proof": {
-            "binaryHash": "0x8d27fba70ad42dd1e1a0462ef116f2321af876be28523e99a5bf9214fa3bedad",
-            "closeMode": "partial_cancel_remainder",
-            "cumulativeSourceAmount": {
-              "__xlnType": "BigInt",
-              "value": "500"
-            },
-            "cumulativeTargetAmount": {
-              "__xlnType": "BigInt",
-              "value": "450"
-            },
-            "fillRatio": 32768,
-            "orderId": "cross-j-group-d-order",
-            "routeHash": "0xaf1d9bec8a90d3bd6b7020769fa2ea14cb146d148adf4a90cd50905e77f87f93",
-            "sourcePullId": "0x2cc97cbf8bf1d5366f66007ce624877a3340a7465be20fadd8899de1ce871392",
-            "targetPullId": "0xb1809ee69d7fc43109ff4f3cf5dea11cbd9a7d67deb6a69a374e7761e6407f83"
-          },
-          "pullId": "0xb1809ee69d7fc43109ff4f3cf5dea11cbd9a7d67deb6a69a374e7761e6407f83"
+          "orderId": "cross-j-group-d-order"
         },
         "type": "crossPullClose"
       }
@@ -3363,10 +3252,10 @@
         "accounts": [
           {
             "accountId": "0x3131313131313131313131313131313131313131313131313131313131313131",
-            "accountStateRoot": "0x80b12100b913f1f12a5b08b07fb6510283711b8615465ee27781d97067a09910",
+            "accountStateRoot": "0x4d354dedb049d5c8e0b183f22adc5dc3e446aa92f9f01e2a7678a3302a3d6282",
             "activeDispute": null,
             "disputePrepare": null,
-            "entityLeaf": "0xe70d3a98a02788885f2a7689d439fe6a17e9fc6f9d67824d5d8bce5303db4b57",
+            "entityLeaf": "0x8c43750be6387d5286f665a39f0c638e158118d9f4fcf750efc98ea44127a856",
             "status": "active"
           }
         ],
@@ -3471,10 +3360,10 @@
         "accounts": [
           {
             "accountId": "0x3131313131313131313131313131313131313131313131313131313131313131",
-            "accountStateRoot": "0x80b12100b913f1f12a5b08b07fb6510283711b8615465ee27781d97067a09910",
+            "accountStateRoot": "0x4d354dedb049d5c8e0b183f22adc5dc3e446aa92f9f01e2a7678a3302a3d6282",
             "activeDispute": null,
             "disputePrepare": null,
-            "entityLeaf": "0xe70d3a98a02788885f2a7689d439fe6a17e9fc6f9d67824d5d8bce5303db4b57",
+            "entityLeaf": "0x8c43750be6387d5286f665a39f0c638e158118d9f4fcf750efc98ea44127a856",
             "status": "active"
           }
         ],
@@ -3766,7 +3655,7 @@
         "accounts": [
           {
             "accountId": "0x4141414141414141414141414141414141414141414141414141414141414141",
-            "accountStateRoot": "0xd03a62129abab8202ab062a49ac8fcb6d02b9e00bf7e9d523410a360b4be135d",
+            "accountStateRoot": "0x4d354dedb049d5c8e0b183f22adc5dc3e446aa92f9f01e2a7678a3302a3d6282",
             "activeDispute": null,
             "disputePrepare": {
               "readyAfter": 10000,
@@ -3777,7 +3666,7 @@
               },
               "startedAt": 10000
             },
-            "entityLeaf": "0xc09acb68d68ea47f079d64023baeafa11b470b01def78839076848c0c39c96ab",
+            "entityLeaf": "0xfad9cfc49249dc738a947584e4fc86d0c15eaee39a84e3bccafab1a55f103786",
             "status": "dispute_preparing"
           }
         ],
@@ -3877,10 +3766,10 @@
         "accounts": [
           {
             "accountId": "0x4141414141414141414141414141414141414141414141414141414141414141",
-            "accountStateRoot": "0xd03a62129abab8202ab062a49ac8fcb6d02b9e00bf7e9d523410a360b4be135d",
+            "accountStateRoot": "0x4d354dedb049d5c8e0b183f22adc5dc3e446aa92f9f01e2a7678a3302a3d6282",
             "activeDispute": null,
             "disputePrepare": null,
-            "entityLeaf": "0x7a79d576f56e78942dd4740637a4837b892d0b0253d98fa20918a91c8d0495f1",
+            "entityLeaf": "0x5f70350780caddb08f936f63d9e025525751374a9075a7e89ff59ea5d457162f",
             "status": "active"
           }
         ],

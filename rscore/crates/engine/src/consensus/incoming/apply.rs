@@ -2129,104 +2129,7 @@ mod rc10_credit_tests {
     #[test]
     fn unsolicited_cross_j_credit_tx_above_cap_is_rejected_without_refusal_proof() {
         let mut pair = make_pair(0, 0, Vec::new());
-        let source_deadline = 1 + 3 * crate::cross_j_route::CROSS_J_LEG_MARGIN;
-        let target_deadline = source_deadline + crate::cross_j_route::CROSS_J_LEG_MARGIN;
-        let full_hash = format!("0x{}", hex::encode(Keccak256::digest([0xbb; 32])));
-        let partial_root = format!("0x{}", "cc".repeat(32));
-        let amount = BigInt::from(150);
-        let mut route = crate::cross_j_route::canonical_route(&obj(vec![
-            ("orderId", text("order-1")),
-            (
-                "source",
-                obj(vec![
-                    (
-                        "jurisdiction",
-                        text(format!("stack:31337:0x{}", "88".repeat(20))),
-                    ),
-                    ("entityId", text(pair.left_entity.as_hex())),
-                    ("counterpartyEntityId", text(pair.right_entity.as_hex())),
-                    ("tokenId", num(1)),
-                    ("amount", CanonicalValue::BigInt(amount.clone())),
-                ]),
-            ),
-            (
-                "target",
-                obj(vec![
-                    (
-                        "jurisdiction",
-                        text(format!("stack:31338:0x{}", "77".repeat(20))),
-                    ),
-                    ("entityId", text(format!("0x{}", "33".repeat(32)))),
-                    (
-                        "counterpartyEntityId",
-                        text(format!("0x{}", "44".repeat(32))),
-                    ),
-                    ("tokenId", num(2)),
-                    ("amount", CanonicalValue::BigInt(TARGET_LOT.into())),
-                ]),
-            ),
-            (
-                "sourcePull",
-                obj(vec![
-                    ("pullId", text("pull-1")),
-                    ("deadline", num(source_deadline)),
-                    ("tokenId", num(1)),
-                    ("amount", CanonicalValue::BigInt(amount.clone())),
-                    ("signedAmount", CanonicalValue::BigInt(-amount.clone())),
-                    ("fullHash", text(full_hash.clone())),
-                    ("partialRoot", text(partial_root.clone())),
-                ]),
-            ),
-            (
-                "targetPull",
-                obj(vec![
-                    ("pullId", text("pull-2")),
-                    ("deadline", num(target_deadline)),
-                    ("tokenId", num(2)),
-                    ("amount", CanonicalValue::BigInt(TARGET_LOT.into())),
-                    ("signedAmount", CanonicalValue::BigInt((-TARGET_LOT).into())),
-                    ("fullHash", text(full_hash.clone())),
-                    ("partialRoot", text(partial_root.clone())),
-                ]),
-            ),
-            ("status", text("resting")),
-            ("createdAt", num(1_000)),
-            ("updatedAt", num(1_000)),
-        ]))
-        .expect("canonical route");
-        let route_hash = crate::cross_j_route::text(&route, "routeHash")
-            .expect("routeHash")
-            .to_owned();
-        if let CanonicalValue::Object(entries) = &mut route {
-            for (name, leg) in [("sourcePull", "source"), ("targetPull", "target")] {
-                if let CanonicalValue::Object(pull) =
-                    &mut entries.iter_mut().find(|(k, _)| k == name).unwrap().1
-                {
-                    pull.iter_mut().find(|(k, _)| k == "pullId").unwrap().1 =
-                        text(pull_id(&route_hash, leg));
-                }
-            }
-        }
-        let lock = AccountTx::CrossPullLock {
-            data: obj(vec![
-                ("pullId", text(pull_id(&route_hash, "source"))),
-                ("deadline", num(source_deadline)),
-                ("tokenId", num(1)),
-                ("amount", CanonicalValue::BigInt(-amount)),
-                ("fullHash", text(full_hash)),
-                ("partialRoot", text(partial_root)),
-                (
-                    "crossJurisdiction",
-                    obj(vec![
-                        ("orderId", text("order-1")),
-                        ("routeHash", text(route_hash)),
-                        ("leg", text("source")),
-                        ("status", text("resting")),
-                    ]),
-                ),
-                ("crossJurisdictionRoute", route),
-            ]),
-        };
+        let lock = make_cross_j_lock(&pair.left_entity, &pair.right_entity);
         assert!(super::super::deadline::is_non_evictable_cross_j_credit_tx(
             &lock
         ));
@@ -2479,7 +2382,6 @@ mod rc10_credit_tests {
                         ("orderId", text("order-1")),
                         ("routeHash", text(route_hash)),
                         ("leg", text("source")),
-                        ("status", text("resting")),
                     ]),
                 ),
                 ("crossJurisdictionRoute", route),

@@ -4,6 +4,7 @@ use std::fmt;
 
 use num_bigint::{BigInt, Sign};
 use sha2::{Digest as _, Sha256};
+use xln_rscore_engine::cross_j_route::MAX_BOOK_QTY_LOTS_POWER;
 use xln_rscore_protocol::PersistentRadixMap;
 use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 
@@ -15,7 +16,6 @@ pub(crate) const BOOK_PRICE_PAGE_CAPACITY: usize = 16;
 const MAX_BOOK_PRICE_KEY_BYTES: usize = 255;
 const MAX_BOOK_PAGE_ORDER_ID_BYTES: usize = 323;
 const MAX_BOOK_PAGE_OWNER_ID_BYTES: usize = 66;
-const MAX_BOOK_PAGE_QTY_LOTS_POWER: u32 = 24;
 
 /// Exact persisted slot. A flat order list is insufficient because removals
 /// leave committed holes and moving a live order changes the page root.
@@ -229,7 +229,7 @@ fn restore_page(
     {
         return Err(page_error("BOOK_PAGE_COUNTER_INVALID"));
     }
-    let maximum_qty = BigInt::from(10_u8).pow(MAX_BOOK_PAGE_QTY_LOTS_POWER);
+    let maximum_qty = BigInt::from(10_u8).pow(MAX_BOOK_QTY_LOTS_POWER);
     let mut slots = std::array::from_fn(|_| None);
     let mut live = Vec::with_capacity(snapshot.live_count);
     let mut total = BigInt::from(0);

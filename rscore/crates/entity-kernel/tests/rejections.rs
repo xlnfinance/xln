@@ -17,10 +17,10 @@ use xln_rscore_engine::{
 use xln_rscore_entity_kernel::{
     AdmittedLocalEntityTx, ConsensusMode, DeterministicContext, DirectPaymentEntityTx,
     EntityConsensusConfig, EntityFrameAuthority, EntityFrameEvent, EntityKernelError,
-    EntityKernelOutput, EntityLeaderState, EntityStateSlice, JurisdictionScope,
-    LocalEntityControlTx, LocalEntityFinancialTx, LocalEntityTx, ProfileUpdate,
-    ResidentEntityError, ResidentEntityOperation, ResidentEntityRequest, ResidentEntityResult,
-    apply_entity_kernel, apply_resident_entity_round,
+    EntityKernelOutput, EntityLeaderState, EntityStateSlice, LocalEntityControlTx,
+    LocalEntityFinancialTx, LocalEntityTx, ProfileUpdate, ResidentEntityError,
+    ResidentEntityOperation, ResidentEntityRequest, ResidentEntityResult, apply_entity_kernel,
+    apply_resident_entity_round,
 };
 
 const SEED: &str = "0x7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a";
@@ -76,26 +76,6 @@ fn state_only_transactions_are_inert_but_cross_j_fails_loudly() {
         assert!(applied.outputs.is_empty());
         assert!(applied.proposal_work.is_empty());
     }
-
-    let mut cross = commit(
-        MAKER,
-        0x62,
-        1,
-        AccountTx::AddDelta { token_id: token(1) },
-        Vec::new(),
-    );
-    cross.scope = JurisdictionScope::Cross;
-    assert_eq!(
-        apply_entity_kernel(
-            state,
-            &[cross],
-            &DeterministicContext::hlt_default(),
-            &Default::default()
-        ),
-        Err(EntityKernelError::CrossJurisdictionUnsupported {
-            account_id: MAKER.to_string(),
-        })
-    );
 }
 
 // ---------------------------------------------------------------------------

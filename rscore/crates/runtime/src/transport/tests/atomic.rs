@@ -200,8 +200,8 @@ fn native_cross_h85_interleaved_close_wal_matches_ts_atomic_groups() {
         assert_eq!(envelope.value["entityInputs"], json!(expected_inputs));
     }
     let mut conflicting = original.clone();
-    conflicting[3]["entityTxs"][0]["data"]["proposal"]["frame"]["accountTxs"][0]["data"]["proof"]
-        ["binaryHash"] = json!("0x01");
+    conflicting[3]["entityTxs"][0]["data"]["proposal"]["frame"]["accountTxs"][0]["data"]["binary"] =
+        json!("0x01");
     // Rows 0 and 3 are one pair, rows 1 and 2 the other: the second one still leaves.
     assert_eq!(sent_and_held(source, &original[..3]), (1, vec![0]));
     assert_eq!(sent_and_held(source, &conflicting), (1, vec![0, 3]));

@@ -122,17 +122,12 @@ test('route identities are visible ASCII, so both engines trim and fold them ali
   }
 });
 
-const closeProof = {
-  orderId: 'order-1', routeHash: HASH, sourcePullId: HASH, targetPullId: HASH, fillRatio: 1,
-  cumulativeSourceAmount: 1n, cumulativeTargetAmount: 1n, binaryHash: HASH, closeMode: 'pure_cancel' as const,
-};
 const reveal = { fillRatio: 1, fullSecret: HASH, reveals: [HASH, HASH, HASH, HASH] as [string, string, string, string] };
 
 test('an intent states opening terms only', () => {
   // The route hash covers none of these, so a sender could otherwise claim progress that nobody made.
   const progress = {
     fillSeq: 0, cumulativeFillRatio: 1, executionSourceAmount: 1n, executionTargetAmount: 1n,
-    closeProof,
     sourceRegistryFillRatio: 1, targetRegistryFillRatio: 1, sourceReveal: reveal,
   };
   for (const [field, value] of Object.entries(progress)) {
@@ -140,14 +135,6 @@ test('an intent states opening terms only', () => {
     expect(() => assertCrossJurisdictionSwapRoute(supplied, 'TEST_ROUTE')).toThrow(`TEST_ROUTE_INTENT_${field}`);
     expect(() => assertCrossJurisdictionSwapRoute({ ...supplied, status: 'settled' }, 'TEST_ROUTE')).not.toThrow();
   }
-});
-
-test('a close proof ratio above the protocol maximum is refused at the boundary', () => {
-  const settled = (fillRatio: number) => ({
-    ...complete(), status: 'settled' as const, closeProof: { ...closeProof, fillRatio },
-  });
-  expect(() => assertCrossJurisdictionSwapRoute(settled(65_535), 'TEST_ROUTE')).not.toThrow();
-  expect(() => assertCrossJurisdictionSwapRoute(settled(65_536), 'TEST_ROUTE')).toThrow('TEST_ROUTE_CLOSE_RATIO');
 });
 
 test('a leg names its stack in one spelling', () => {

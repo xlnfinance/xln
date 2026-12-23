@@ -483,8 +483,7 @@ const cancelNine = async (delay: number, freshHubSeed?: string) => {
   for (const { proposal: { frame: packet } } of packets) {
     expect(packet.timestamp).toBe(at);
     expect(packet.accountTxs.map(tx =>
-      tx.type === 'cross_pull_close' && tx.data.proof.fillRatio === 0 && tx.data.proof.closeMode === 'pure_cancel'
-        ? tx.data.proof.orderId : null,
+      tx.type === 'cross_pull_close' && tx.data.binary === '0x' ? tx.data.crossJurisdiction.orderId : null,
     ).sort()).toEqual(orders);
   }
   return { hub, user, orders, lanes, outbound, at, run, deliver, settle };
@@ -1076,8 +1075,8 @@ test('a replayed ancestor opening pair with a mutated amount still raises a stru
   expect(committedPulls(user)).toEqual([[], []]);
 });
 
-// Per-field adversarial control (close): real committed orderId/routeHash with mutated close proof fillRatio.
-test('a replayed ancestor close pair with a mutated close proof still raises a structural mismatch incident', async () => {
+// Per-field adversarial control (close): real committed orderId/routeHash with another ladder opening.
+test('a replayed ancestor close pair with a mutated ladder opening still raises a structural mismatch incident', async () => {
   const { hub, user, run, settle, outbound } = await closeInFlight(async () => []);
   const envelopes = dispatch(outbound);
   const pair = envelopes.find(e => e.atomicCrossJurisdictionPair?.phase === 'proposal')!;
@@ -1095,7 +1094,7 @@ test('a replayed ancestor close pair with a mutated close proof still raises a s
     for (const tx of copy.entityTxs ?? []) {
       if (tx.type !== 'accountInput' || tx.data.kind !== 'ack_frame') continue;
       for (const accountTx of tx.data.proposal.frame.accountTxs) {
-        if (accountTx.type === 'cross_pull_close') accountTx.data.proof.fillRatio += 1;
+        if (accountTx.type === 'cross_pull_close') accountTx.data.binary = `0x${'00'.repeat(32)}`;
       }
     }
     await resignHubProposal(hub, copy);
@@ -1108,30 +1107,30 @@ test('a replayed ancestor close pair with a mutated close proof still raises a s
   expect(committedPulls(user)).toEqual([[], []]);
 });
 
-// Each Account checks only its own leg, so the hub can sign two equal proofs that misstate the other one.
-test('a first close pair that misstates one leg is refused whole and the user keeps running', async () => {
-  for (const field of ['cumulativeSourceAmount', 'cumulativeTargetAmount'] as const) {
-    const { hub, user, run, outbound } = await closeInFlight(async () => []);
-    const envelopes = dispatch(outbound);
-    const pair = envelopes.find(e => e.atomicCrossJurisdictionPair?.phase === 'proposal')!;
-    const before = committedPulls(user);
-    const misstated = await Promise.all(receive(outbound, pair).map(async input => {
-      const copy = structuredClone(input);
-      for (const tx of copy.entityTxs ?? []) {
-        if (tx.type !== 'accountInput' || tx.data.kind !== 'ack_frame') continue;
-        for (const accountTx of tx.data.proposal.frame.accountTxs) {
-          if (accountTx.type === 'cross_pull_close') accountTx.data.proof[field] += 1n;
+// Each Account checks only its own leg, so one refused leg must keep the other one out too.
+test('a first close pair that overpays one leg is refused whole and the user keeps running', async () => {
+  const { hub, user, run, outbound } = await closeInFlight(async () => []);
+  const envelopes = dispatch(outbound);
+  const pair = envelopes.find(e => e.atomicCrossJurisdictionPair?.phase === 'proposal')!;
+  const before = committedPulls(user);
+  const overpaid = await Promise.all(receive(outbound, pair).map(async input => {
+    const copy = structuredClone(input);
+    for (const tx of copy.entityTxs ?? []) {
+      if (tx.type !== 'accountInput' || tx.data.kind !== 'ack_frame') continue;
+      for (const accountTx of tx.data.proposal.frame.accountTxs) {
+        if (accountTx.type === 'cross_pull_close' && accountTx.data.crossJurisdiction.leg === 'source') {
+          accountTx.data.executionAmount = 1n;
         }
       }
-      await resignHubProposal(hub, copy);
-      return copy;
-    }));
-    await run(user.env, misstated);
-    expect(committedPulls(user)).toEqual(before);
-    await run(user.env, [
-      { entityId: user.source.id, signerId: user.source.signer, entityTxs: [extendCredit(hub.source.id, AMOUNT + 10n)] },
-    ]);
-  }
+    }
+    await resignHubProposal(hub, copy);
+    return copy;
+  }));
+  await run(user.env, overpaid);
+  expect(committedPulls(user)).toEqual(before);
+  await run(user.env, [
+    { entityId: user.source.id, signerId: user.source.signer, entityTxs: [extendCredit(hub.source.id, AMOUNT + 10n)] },
+  ]);
 });
 
 // Cryptographic adversarial control: valid committed tx subset wrapped in a bad Hanko signature.

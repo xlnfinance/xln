@@ -25,8 +25,7 @@ use crate::swapbook::{
 use crate::types::{AccountProposalWork, TargetedAccountTx};
 use crate::{
     DeterministicContext, EntityFrameEvent, EntityKernelError, EntityKernelOutput,
-    EntityKernelResult, EntityStateSlice, JurisdictionScope, OrderedAccountCommit,
-    SchedulerCommand,
+    EntityKernelResult, EntityStateSlice, OrderedAccountCommit, SchedulerCommand,
 };
 use crate::{
     LocalEntityOutput, LocalEntityTx, apply_cross_jurisdiction_entity_txs, authorize_runtime_output,
@@ -697,11 +696,6 @@ fn validate_commit(
     state: &EntityStateSlice,
     commit: &OrderedAccountCommit,
 ) -> Result<(), EntityKernelError> {
-    if commit.scope == JurisdictionScope::Cross {
-        return Err(EntityKernelError::CrossJurisdictionUnsupported {
-            account_id: commit.account_id.clone(),
-        });
-    }
     if !state.known_accounts.contains(&commit.account_id) {
         return Err(EntityKernelError::AccountMissing {
             account_id: commit.account_id.clone(),
@@ -1510,7 +1504,6 @@ mod htlc_timeout_tests {
                 DepositoryAddress::parse(&format!("0x{}", "88".repeat(20))).expect("depository"),
             )
             .expect("domain"),
-            scope: JurisdictionScope::Same,
             committed_via_new_frame: false,
             frame_state_hash: format!("0x{}", "55".repeat(32)),
             frame_height: 2,

@@ -24,13 +24,10 @@ import { forkAccountReplicaShell } from '../../../account/state/account-replica-
 import { classifyCommittedSwapCancels } from '../../../entity/tx/handlers/account/committed-input';
 
 import {
-  buildCrossJurisdictionCloseProof,
   buildCrossJurisdictionPullBinding,
   buildCrossJurisdictionPullReveal,
   buildPreparedCrossJurisdictionRoute,
   deriveCrossJurisdictionPrivateSeed,
-  hashCrossJurisdictionCloseBinary,
-  cloneCrossJurisdictionCloseProof,
   cloneCrossJurisdictionRoute,
 } from '../../../extensions/cross-j/index';
 
@@ -46,7 +43,6 @@ import {
   makeState,
   getTestAccountForWrite,
   putTestAccountDelta,
-  putTestAccountPull,
   putTestCrossPull,
 } from '../../helpers/cross-j';
 
@@ -76,29 +72,6 @@ const makeLocalCrossJRoutingDeps = (): RuntimeEntityRoutingDeps => ({
 });
 
 describe('cross-jurisdiction hashledger swap', () => {
-  test('close-proof cloning rejects non-canonical ratio and mode instead of rewriting evidence', () => {
-    const valid = {
-      orderId: 'clone-proof',
-      routeHash: `0x${'11'.repeat(32)}`,
-      sourcePullId: 'source-pull',
-      targetPullId: 'target-pull',
-      fillRatio: 1,
-      cumulativeSourceAmount: 1n,
-      cumulativeTargetAmount: 1n,
-      binaryHash: `0x${'22'.repeat(32)}`,
-      closeMode: 'partial_cancel_remainder' as const,
-    };
-    expect(cloneCrossJurisdictionCloseProof(valid)).toEqual(valid);
-    expect(() => cloneCrossJurisdictionCloseProof({ ...valid, fillRatio: 65_536 }))
-      .toThrow('CROSS_J_CLOSE_PROOF_FILL_RATIO_INVALID');
-    expect(() => cloneCrossJurisdictionCloseProof({ ...valid, fillRatio: 1.5 }))
-      .toThrow('CROSS_J_CLOSE_PROOF_FILL_RATIO_INVALID');
-    expect(() => cloneCrossJurisdictionCloseProof({
-      ...valid,
-      closeMode: 'invalid_cancel' as never,
-    })).toThrow('CROSS_J_CLOSE_PROOF_MODE_INVALID');
-  });
-
   const makeTargetDisputeRouteSelectionFixture = (scenario: string) => {
     const env = createEmptyEnv(scenario);
     env.scenarioMode = true;
@@ -288,7 +261,7 @@ describe('cross-jurisdiction hashledger swap', () => {
     expect(materialized.accountTxs?.map(op => op.tx.type)).toEqual(['cross_pull_close']);
     expect(materialized.accountTxs?.[0]?.accountId).toBe(sourceUser);
     expect((materialized.accountTxs?.[0]?.tx as any).data.binary).toMatch(/^0x/);
-    expect((materialized.accountTxs?.[0]?.tx as any).data.proof.fillRatio).toBe(32_768);
+    expect((materialized.accountTxs?.[0]?.tx as any).data.binary).toMatch(/^0x8000/);
     const targetCloseOutput = materialized.outputs.find(output => output.entityId === targetHub);
     expect(targetCloseOutput).toMatchObject({
       entityId: targetHub,
@@ -324,10 +297,6 @@ describe('cross-jurisdiction hashledger swap', () => {
       data: {
         ...validClose.data,
         binary: '0x00',
-        proof: {
-          ...validClose.data.proof,
-          binaryHash: hashCrossJurisdictionCloseBinary('0x00'),
-        },
       },
     };
     invalidProposalAccount.mempool = [invalidClose];
@@ -368,99 +337,6 @@ describe('cross-jurisdiction hashledger swap', () => {
     expect(sourcePullPayerIsLeft ? releasedDelta.leftHold : releasedDelta.rightHold).toBe(0n);
   });
 
-  test('target cross_pull_close rejects a lower reveal binary than the proof it carries', async () => {
-    const env = createEmptyEnv('cross-close-lower-ratio-reject');
-    env.state.timestamp = 10_000;
-    env.quietRuntimeLogs = true;
-    const eth = makeJurisdiction('Ethereum', 1, '11', '12');
-    const base = makeJurisdiction('Base', 8453, '21', '22');
-    const sourceUser = entity('86');
-    const sourceHub = entity('87');
-    const targetHub = entity('88');
-    const targetUser = entity('89');
-    const prepared = buildPreparedCrossJurisdictionRoute(
-      {
-        orderId: 'cross-close-lower-ratio-reject',
-        source: {
-          jurisdiction: jref(eth),
-          entityId: sourceUser,
-          counterpartyEntityId: sourceHub,
-          tokenId: 1,
-          amount: 1_000n,
-        },
-        target: {
-          jurisdiction: jref(base),
-          entityId: targetHub,
-          counterpartyEntityId: targetUser,
-          tokenId: 1,
-          amount: 900n,
-        },
-        status: 'resting',
-        createdAt: env.state.timestamp,
-        updatedAt: env.state.timestamp,
-      },
-      { runtimeSeed: env.runtimeSeed, now: env.state.timestamp },
-    );
-    const highRatio = 0x8000;
-    const lowRatio = 0x4000;
-    const highRoute = {
-      ...prepared,
-      status: 'clearing' as const,
-      fillSeq: 1,
-      cumulativeFillRatio: highRatio,
-    };
-    const lowRoute = {
-      ...highRoute,
-      cumulativeFillRatio: lowRatio,
-    };
-    const privateSeed = deriveCrossJurisdictionPrivateSeed(env.runtimeSeed!, highRoute);
-    const highBinary = buildCrossJurisdictionPullReveal(highRoute, highRatio, privateSeed).binary;
-    const lowBinary = buildCrossJurisdictionPullReveal(lowRoute, lowRatio, privateSeed).binary;
-    const highProof = buildCrossJurisdictionCloseProof(highRoute, highBinary);
-    const account = makeAccount(targetUser, targetHub);
-    const targetDelta = {
-      ...(account.state.deltas.get(highRoute.targetPull!.tokenId) ?? createDefaultDelta(highRoute.targetPull!.tokenId)),
-    };
-    const targetAbsAmount =
-      highRoute.targetPull!.signedAmount >= 0n
-        ? highRoute.targetPull!.signedAmount
-        : -highRoute.targetPull!.signedAmount;
-    if (highRoute.targetPull!.signedAmount > 0n) targetDelta.rightHold = targetAbsAmount;
-    else targetDelta.leftHold = targetAbsAmount;
-    putTestAccountDelta(account, targetDelta);
-    account.state.pulls = PersistentAccountStateMap.fromEntries('pulls', [
-      [
-        highRoute.targetPull!.pullId,
-        {
-          pullId: highRoute.targetPull!.pullId,
-          tokenId: highRoute.targetPull!.tokenId,
-          amount: highRoute.targetPull!.signedAmount,
-          claimedRatio: 0,
-          fullHash: highRoute.targetPull!.fullHash,
-          partialRoot: highRoute.targetPull!.partialRoot, deadline: highRoute.targetPull!.deadline,
-          crossJurisdiction: buildCrossJurisdictionPullBinding(highRoute, 'target'),
-          createdHeight: 0,
-          createdTimestamp: env.state.timestamp,
-        },
-      ],
-    ]);
-    const byTargetUser = targetUser.toLowerCase() < targetHub.toLowerCase();
-
-    const lowerBinaryResult = await applyAccountTx(
-      account,
-      {
-        type: 'cross_pull_close',
-        data: { pullId: highRoute.targetPull!.pullId, binary: lowBinary, proof: highProof },
-      },
-      byTargetUser,
-      env.state.timestamp,
-      2,
-    );
-    expect(lowerBinaryResult.ok).toBe(false);
-    expect(lowerBinaryResult.ok ? undefined : lowerBinaryResult.rejection.message).toContain('binary');
-    expect(account.state.pulls?.has(highRoute.targetPull!.pullId)).toBe(true);
-  });
-
   test('target cross_pull_close rejects user-authored economics before target binding has fill progress', async () => {
     const env = createEmptyEnv('cross-close-forged-target-economics');
     env.state.timestamp = 10_000;
@@ -498,17 +374,10 @@ describe('cross-jurisdiction hashledger swap', () => {
       },
     );
     const fillRatio = 0x8000;
-    const filledRoute = {
-      ...prepared,
-      status: 'clearing' as const,
-      cumulativeFillRatio: fillRatio,
-    };
     const privateSeed = deriveCrossJurisdictionPrivateSeed(env.runtimeSeed!, prepared);
     const binary = buildCrossJurisdictionPullReveal(prepared, fillRatio, privateSeed).binary;
-    // The proof is economically consistent (chain-proportional for the
-    // revealed ratio), so the rejection must come from the authorization gate:
+    // The binary opens the ladder of this Pull, so the rejection must come from the authorization gate:
     // a close authored by the user side is never accepted, whatever it pays.
-    const forgedProof = buildCrossJurisdictionCloseProof(filledRoute, binary);
     const account = makeAccount(targetUser, targetHub);
     const targetPull = prepared.targetPull!;
     const targetDelta = { ...(account.state.deltas.get(targetPull.tokenId) ?? createDefaultDelta(targetPull.tokenId)) };
@@ -539,8 +408,8 @@ describe('cross-jurisdiction hashledger swap', () => {
         type: 'cross_pull_close',
         data: {
           pullId: targetPull.pullId,
+          crossJurisdiction: buildCrossJurisdictionPullBinding(prepared, 'target'),
           binary,
-          proof: forgedProof,
         },
       },
       targetUser.toLowerCase() < targetHub.toLowerCase(),
@@ -554,7 +423,7 @@ describe('cross-jurisdiction hashledger swap', () => {
     expect(account.state.pulls?.has(targetPull.pullId)).toBe(true);
   });
 
-  test('source cross_pull_close cannot invent fill progress or a cumulative debit', async () => {
+  test('source cross_pull_close pays no more than its ladder opens', async () => {
     const env = createEmptyEnv('cross-close-forged-source-economics');
     env.state.timestamp = 10_000;
     env.quietRuntimeLogs = true;
@@ -590,11 +459,6 @@ describe('cross-jurisdiction hashledger swap', () => {
     const fillRatio = 0x8000;
     const privateSeed = deriveCrossJurisdictionPrivateSeed(env.runtimeSeed!, prepared);
     const binary = buildCrossJurisdictionPullReveal(prepared, fillRatio, privateSeed).binary;
-    const honestProof = buildCrossJurisdictionCloseProof({
-      ...prepared,
-      status: 'clearing',
-      cumulativeFillRatio: fillRatio,
-    }, binary);
     const account = makeAccount(sourceUser, sourceHub);
     const sourcePull = prepared.sourcePull!;
     const delta = { ...(account.state.deltas.get(sourcePull.tokenId) ?? createDefaultDelta(sourcePull.tokenId)) };
@@ -615,69 +479,38 @@ describe('cross-jurisdiction hashledger swap', () => {
         createdTimestamp: env.state.timestamp,
       }],
     ]);
-    const initialRoot = computeAccountStateRoot(account.state);
-    const uncommittedResult = await applyAccountTx(
-      account,
-      {
-        type: 'cross_pull_close',
-        data: {
-          pullId: sourcePull.pullId,
-          binary,
-          proof: { ...honestProof, cumulativeSourceAmount: 999n },
-        },
-      },
+    const root = computeAccountStateRoot(account.state);
+    const binding = buildCrossJurisdictionPullBinding(prepared, 'source');
+    const close = (data: Partial<Extract<AccountTx, { type: 'cross_pull_close' }>['data']>, on = account) => applyAccountTx(
+      on,
+      { type: 'cross_pull_close', data: { pullId: sourcePull.pullId, crossJurisdiction: binding, binary, ...data } },
       sourceHub.toLowerCase() < sourceUser.toLowerCase(),
       env.state.timestamp,
       1,
     );
+    // 0x8000 of 65535 opens 500 of the 1000 units in this Pull.
+    for (const [data, refusal] of [
+      [{ executionAmount: 501n }, 'execution amount invalid'],
+      [{ executionAmount: 0n }, 'execution amount invalid'],
+      [{ crossJurisdiction: { ...binding, orderId: 'another-order' } }, 'binding does not match pull'],
+      [{ binary: `0x${'00'.repeat(32)}` }, 'HASHLADDER_BINARY_VERIFY_FAILED'],
+    ] as const) {
+      const refused = await close(data);
+      expect(refused.ok).toBe(false);
+      expect(refused.ok ? undefined : refused.rejection.message).toContain(refusal);
+      expect(computeAccountStateRoot(account.state)).toBe(root);
+      expect(account.state.pulls?.has(sourcePull.pullId)).toBe(true);
+    }
 
-    expect(uncommittedResult.ok).toBe(false);
-    expect(uncommittedResult.ok ? undefined : uncommittedResult.rejection.message).toContain('chain-proportional');
-    expect(computeAccountStateRoot(account.state)).toBe(initialRoot);
-    expect(account.state.pulls?.has(sourcePull.pullId)).toBe(true);
-
-    const committedAccount = forkAccountReplicaShell(account);
-    const committedPull = committedAccount.state.pulls!.get(sourcePull.pullId)!;
-    putTestAccountPull(committedAccount, sourcePull.pullId, {
-      ...committedPull,
-      crossJurisdiction: {
-        ...committedPull.crossJurisdiction!,
-        status: 'clearing',
-        cumulativeFillRatio: fillRatio,
-      },
-    });
-    const committedRoot = computeAccountStateRoot(committedAccount.state);
-    const forgedAmountResult = await applyAccountTx(
-      committedAccount,
-      {
-        type: 'cross_pull_close',
-        data: {
-          pullId: sourcePull.pullId,
-          binary,
-          proof: { ...honestProof, cumulativeSourceAmount: 999n },
-        },
-      },
-      sourceHub.toLowerCase() < sourceUser.toLowerCase(),
-      env.state.timestamp,
-      2,
-    );
-
-    expect(forgedAmountResult.ok).toBe(false);
-    expect(forgedAmountResult.ok ? undefined : forgedAmountResult.rejection.message).toContain('source amount 999 != chain-proportional 500');
-    expect(computeAccountStateRoot(committedAccount.state)).toBe(committedRoot);
-
-    const canonicalAmountResult = await applyAccountTx(
-      committedAccount,
-      {
-        type: 'cross_pull_close',
-        data: { pullId: sourcePull.pullId, binary, proof: honestProof },
-      },
-      sourceHub.toLowerCase() < sourceUser.toLowerCase(),
-      env.state.timestamp,
-      3,
-    );
-    expect(canonicalAmountResult.ok, canonicalAmountResult.ok ? undefined : canonicalAmountResult.rejection.message).toBe(true);
-    expect(committedAccount.state.pulls?.has(sourcePull.pullId)).toBe(false);
+    for (const [data, paid] of [[{}, 500n], [{ executionAmount: 499n }, 499n]] as const) {
+      const closing = forkAccountReplicaShell(account);
+      const before = closing.state.deltas.get(sourcePull.tokenId)!.offdelta;
+      const closed = await close(data, closing);
+      expect(closed.ok, closed.ok ? undefined : closed.rejection.message).toBe(true);
+      expect(closing.state.pulls?.has(sourcePull.pullId)).toBe(false);
+      const moved = closing.state.deltas.get(sourcePull.tokenId)!.offdelta - before;
+      expect(moved < 0n ? -moved : moved).toBe(paid);
+    }
   });
 
   test('source user routes cross-j clear through the source Account', async () => {

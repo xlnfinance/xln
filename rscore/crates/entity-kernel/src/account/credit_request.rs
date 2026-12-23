@@ -125,7 +125,6 @@ mod tests {
     use xln_rscore_engine::{AccountDomain, DepositoryAddress};
 
     use super::*;
-    use crate::JurisdictionScope;
 
     const HUB: &str = "0x1010101010101010101010101010101010101010101010101010101010101010";
     const USER: &str = "0x3030303030303030303030303030303030303030303030303030303030303030";
@@ -152,7 +151,6 @@ mod tests {
                 DepositoryAddress::parse(&format!("0x{}", "88".repeat(20))).expect("depository"),
             )
             .expect("domain"),
-            scope: JurisdictionScope::Same,
             committed_via_new_frame: via_new_frame,
             frame_state_hash: format!("0x{}", "55".repeat(32)),
             frame_height: 2,

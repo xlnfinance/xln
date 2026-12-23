@@ -20,6 +20,8 @@ use xln_rscore_protocol::{CanonicalValue, UnixMs, UnixS, trim_ecmascript};
 pub const RESPONSE_SECONDS: u32 = 24 * 60 * 60;
 /// TS `CROSS_J_LEG_MARGIN`.
 pub const CROSS_J_LEG_MARGIN: u64 = RESPONSE_SECONDS as u64;
+/// The largest book row is ten to this power of lots. TS `MAX_ORDERBOOK_QTY_LOTS`.
+pub const MAX_BOOK_QTY_LOTS_POWER: u32 = 24;
 
 /// TS `crossJSourceClaimAt`. The last day of the source window is for the on-chain claim. With less,
 /// the Hub can lose the whole amount (`late_claim_loses` in proofs/lean/CrossJ.lean).
@@ -273,6 +275,13 @@ pub fn order_terms_error(route: &CanonicalValue) -> Result<Option<String>, Strin
             "Cross-j base amount must align to lot size ({lot} base units)"
         )));
     }
+    // The book holds no larger row, and a committed order that it cannot hold would stop the Hub.
+    let max_lots = BigInt::from(10_u8).pow(MAX_BOOK_QTY_LOTS_POWER);
+    if &base_amount / &lot > max_lots {
+        return Ok(Some(format!(
+            "Order too large for the book ({max_lots} lots)"
+        )));
+    }
     let (quote_amount, quote_decimals) = terms(quote)?;
     let numerator = quote_amount * token_scale(base_decimals) * BigInt::from(ORDERBOOK_PRICE_SCALE);
     let denominator = base_amount * token_scale(quote_decimals);
@@ -464,6 +473,41 @@ pub fn canonical_route(route: &CanonicalValue) -> Result<CanonicalValue, String>
 mod deadline_tests {
     use super::*;
     use xln_rscore_protocol::CanonicalNumber;
+
+    #[test]
+    fn an_order_larger_than_a_book_row_is_refused_before_any_pull() {
+        let object = |fields: Vec<(&str, CanonicalValue)>| {
+            CanonicalValue::Object(fields.into_iter().map(|(k, v)| (k.into(), v)).collect())
+        };
+        let leg = |chain: u32, amount: BigInt| {
+            object(vec![
+                (
+                    "jurisdiction",
+                    CanonicalValue::String(format!("stack:{chain}:0x{}", "11".repeat(20))),
+                ),
+                (
+                    "tokenId",
+                    CanonicalValue::Number(CanonicalNumber::from_u32(1)),
+                ),
+                ("amount", CanonicalValue::BigInt(amount)),
+            ])
+        };
+        let decimals = xln_rscore_protocol::canonical_token_decimals(1).expect("token");
+        let lot = crate::swap::market::lot_scale(decimals);
+        let max = BigInt::from(10_u8).pow(MAX_BOOK_QTY_LOTS_POWER);
+        let order = |lots: BigInt| {
+            object(vec![
+                ("orderId", CanonicalValue::String("large".into())),
+                ("source", leg(1, &lots * &lot)),
+                ("target", leg(2, lots * &lot)),
+            ])
+        };
+        assert_eq!(order_terms_error(&order(max.clone())), Ok(None));
+        assert_eq!(
+            order_terms_error(&order(&max + 1)),
+            Ok(Some(format!("Order too large for the book ({max} lots)")))
+        );
+    }
 
     #[test]
     fn source_claim_threshold_preserves_the_full_runtime_range() {

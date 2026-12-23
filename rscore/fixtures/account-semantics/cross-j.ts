@@ -3,7 +3,6 @@ import { createDefaultDelta } from '../../../core/account/state/delta';
 import { PersistentAccountStateMap } from '../../../core/account/state/persistent-state-map';
 import { applyAccountTxToMutableReplica } from '../../../core/account/tx/apply';
 import {
-  buildCrossJurisdictionCloseProof,
   buildCrossJurisdictionPullBinding,
   buildCrossJurisdictionPullReveal,
   buildPreparedCrossJurisdictionRoute,
@@ -98,8 +97,8 @@ export const inputs = (prepared: CrossJurisdictionSwapRoute): Pick<CrossJInputs,
       type: 'cross_pull_close',
       data: {
         pullId: sourcePull.pullId,
+        crossJurisdiction: sourceLock.data.crossJurisdiction,
         binary: '0x',
-        proof: buildCrossJurisdictionCloseProof(prepared, '0x'),
       },
     },
   };
@@ -183,15 +182,12 @@ export const executeCrossJAccountSemanticVector = async () => {
   const buyerBase = inputs(buyer);
   const buyerSeed = deriveCrossJurisdictionPrivateSeed('cross-j-account-semantic-v1', buyer);
   const buyerBinary = buildCrossJurisdictionPullReveal(buyer, 65_535, buyerSeed).binary;
-  const buyerProof = buildCrossJurisdictionCloseProof({
-    ...buyer, status: 'clearing', cumulativeFillRatio: 65_535,
-  }, buyerBinary);
   const txs: CrossJInputs = {
     ...inputs(prepared),
     buyerSourceLock: buyerBase.sourceLock,
     buyerSourceClose: { type: 'cross_pull_close', data: {
-      pullId: buyer.sourcePull!.pullId, binary: buyerBinary,
-      proof: buyerProof, executionAmount: 75_000_000n,
+      pullId: buyer.sourcePull!.pullId, crossJurisdiction: buildCrossJurisdictionPullBinding(buyer, 'source'),
+      binary: buyerBinary, executionAmount: 75_000_000n,
     } },
   };
   const sourceClose = makeAccount(SOURCE_USER, SOURCE_HUB, 1, 31_337, address('88'));

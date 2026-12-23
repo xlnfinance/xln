@@ -353,7 +353,6 @@ fn a_clear_that_names_a_wrong_or_repeated_step_costs_only_itself() {
                 ("orderId", string("order-1")),
                 ("proposerSignerId", string("source-hub-signer")),
                 ("binary", string(binary)),
-                ("proof", obj(vec![])),
             ]),
         )
         .expect("clear")

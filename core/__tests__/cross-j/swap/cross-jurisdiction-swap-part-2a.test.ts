@@ -14,10 +14,8 @@ import {
   buildCrossJurisdictionPullReveal,
   buildPreparedCrossJurisdictionRoute,
   deriveCrossJurisdictionPrivateSeed,
-  hashCrossJurisdictionCloseBinary,
   withCanonicalCrossJurisdictionRouteHash,
   getCrossJurisdictionCommittedFillAmounts,
-  withCrossJurisdictionCloseProofProgress,
 } from '../../../extensions/cross-j/index';
 
 import { type RuntimeEntityRoutingDeps } from '../../../runtime/delivery/topology/entity-routing';
@@ -168,24 +166,17 @@ describe('cross-jurisdiction hashledger swap', () => {
     const binary = buildCrossJurisdictionPullReveal(route, 65_535, privateSeed).binary;
     // A valid 100% reveal on a resting route is the settlement authority, not
     // an "invented fill": the hub holding the seed may legally close at 100%.
-    // What stays rejected is a close whose amounts deviate from the
-    // chain-proportional formula the dispute path would apply at this ratio.
-    const forgedProof = {
-      orderId: route.orderId,
-      routeHash: route.routeHash!,
-      sourcePullId: route.sourcePull!.pullId,
-      targetPullId: route.targetPull!.pullId,
-      fillRatio: 65_535,
-      cumulativeSourceAmount: route.source.amount - 1n,
-      cumulativeTargetAmount: route.target.amount,
-      binaryHash: hashCrossJurisdictionCloseBinary(binary),
-      closeMode: 'full' as const,
-    };
+    // What stays rejected is a close that pays more than the dispute path would at this ratio.
     const result = await applyAccountTx(
       account,
       {
         type: 'cross_pull_close',
-        data: { pullId: route.sourcePull!.pullId, binary, proof: forgedProof },
+        data: {
+          pullId: route.sourcePull!.pullId,
+          crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'source'),
+          binary,
+          executionAmount: route.source.amount + 1n,
+        },
       },
       route.sourcePull!.signedAmount > 0n,
       2_000,
@@ -193,7 +184,7 @@ describe('cross-jurisdiction hashledger swap', () => {
     );
 
     expect(result.ok).toBe(false);
-    expect(result.ok ? undefined : result.rejection.message).toContain('chain-proportional');
+    expect(result.ok ? undefined : result.rejection.message).toContain('execution amount invalid');
     expect(account.state.deltas.get(route.source.tokenId)!.offdelta).toBe(before);
 
     const forgedOpeningBinding = buildCrossJurisdictionPullBinding(route, 'source');
@@ -388,26 +379,14 @@ describe('cross-jurisdiction hashledger swap', () => {
    * source offer deleted while its pulls stayed bound until expiry.
    */
 
-  test('a close proof moves the mirror to its ratio, and the ratio alone names both amounts', () => {
+  test('the ratio of a close alone names both amounts', () => {
     const route = {
       orderId: 'cross-close-progress',
       source: { amount: 40_000_000_000_000_000n },
       target: { amount: 100_000_000_000_000_000_000n },
-      cumulativeFillRatio: 8_192,
+      cumulativeFillRatio: 16_384,
     } as CrossJurisdictionSwapRoute;
-    const closed = withCrossJurisdictionCloseProofProgress(route, {
-      orderId: route.orderId,
-      routeHash: `0x${'11'.repeat(32)}`,
-      sourcePullId: `0x${'22'.repeat(32)}`,
-      targetPullId: `0x${'33'.repeat(32)}`,
-      fillRatio: 16_384,
-      cumulativeSourceAmount: 10_000_152_590_218_966n,
-      cumulativeTargetAmount: 25_000_381_475_547_417_410n,
-      binaryHash: `0x${'44'.repeat(32)}`,
-      closeMode: 'partial_cancel_remainder',
-    }, 3_000);
-    expect(closed).toMatchObject({ cumulativeFillRatio: 16_384, updatedAt: 3_000 });
-    expect(getCrossJurisdictionCommittedFillAmounts(closed)).toMatchObject({
+    expect(getCrossJurisdictionCommittedFillAmounts(route)).toMatchObject({
       filledSourceAmount: 10_000_152_590_218_966n,
       filledTargetAmount: 25_000_381_475_547_417_410n,
     });

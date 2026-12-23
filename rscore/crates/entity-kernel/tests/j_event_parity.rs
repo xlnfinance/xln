@@ -15,11 +15,11 @@ use xln_rscore_entity_kernel::{
     CommittedAccountTransition, ConsensusMode, DeterministicContext, EMPTY_J_HISTORY_ROOT,
     EntityConsensusConfig, EntityFrameAuthority, EntityFrameEvent, EntityKernelError,
     EntityKernelOutput, EntityLeaderState, EntityStateSlice, FinalizedJEventBatch, JClaimIngress,
-    JHistoryStorageAnchor, JReserveUpdate, JurisdictionScope, LocalAccountFinancialView,
-    OrderedAccountCommit, apply_entity_kernel, apply_finalized_j_event_batches,
-    canonical_j_event_blocks, canonical_j_event_range_hash, capture_entity_state,
-    compute_entity_owned_sections, fold_j_history_root, j_event_range_digest,
-    j_history_anchor_claim_digest, j_history_anchor_root, restore_entity_state,
+    JHistoryStorageAnchor, JReserveUpdate, LocalAccountFinancialView, OrderedAccountCommit,
+    apply_entity_kernel, apply_finalized_j_event_batches, canonical_j_event_blocks,
+    canonical_j_event_range_hash, capture_entity_state, compute_entity_owned_sections,
+    fold_j_history_root, j_event_range_digest, j_history_anchor_claim_digest,
+    j_history_anchor_root, restore_entity_state,
 };
 
 fn entity(byte: u8) -> EntityId {
@@ -597,7 +597,6 @@ fn committed_bilateral_finality_projects_the_exact_runtime_event() {
         &[OrderedAccountCommit {
             account_id: peer.as_hex(),
             domain,
-            scope: JurisdictionScope::Same,
             committed_via_new_frame: true,
             frame_state_hash: format!("0x{}", "55".repeat(32)),
             frame_height: 1,

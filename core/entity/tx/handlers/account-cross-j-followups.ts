@@ -2,7 +2,7 @@ import { haltRuntimeFailure, rejectFailure } from "../../../protocol/errors/fail
 import { normalizeEntityRef } from '../account-key';
 import { crossJurisdictionPullRole } from '../j-events-htlc/cross-jurisdiction-helpers';
 import type { AccountTx, RuntimeOverlayRecord } from '../../../types/account';
-import type { CrossJurisdictionCloseProof, CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
+import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 import type { EntityInput, EntityOutput, EntityState } from '../../types';
 import type { EntityRuntimeContext } from '../../runtime-context';
 import type { EntityTx } from '../../../types/entity-tx';
@@ -11,13 +11,9 @@ import {
   CROSS_J_MAX_FILL_RATIO,
   applyCrossJurisdictionFillProgress,
   getCrossJurisdictionCommittedProofRatio,
-  getCrossJurisdictionCommittedFillAmounts,
   getCrossJurisdictionExecutedAmounts,
   isCrossJurisdictionTerminalStatus,
-  sameCrossJurisdictionCloseProof,
   transitionCrossJurisdictionRouteStatus,
-  withCrossJurisdictionCloseProofProgress,
-  cloneCrossJurisdictionCloseProof,
 } from '../../../extensions/cross-j/index';
 import { isCrossJSourceClaimDue } from '../../../extensions/cross-j/deadlines';
 import { crossJurisdictionBookOwnerRef } from '../../../extensions/cross-j/market';
@@ -53,13 +49,11 @@ import type { SwapOfferEvent } from './account';
 const crossJFollowupLog = createStructuredLogger('crossj.followup');
 
 /** True when the route is already closed. The same close may come again, another one may not. */
-const isTerminalPullReplay = (
-  route: CrossJurisdictionSwapRoute,
-  proof: CrossJurisdictionCloseProof,
-): boolean => {
+const isTerminalPullReplay = (route: CrossJurisdictionSwapRoute, fillRatio: number): boolean => {
   if (!isCrossJurisdictionTerminalStatus(route.status)) return false;
-  if (!route.closeProof || !sameCrossJurisdictionCloseProof(route.closeProof, proof)) {
-    throw haltRuntimeFailure("CROSS_J_TERMINAL_PULL_REPLAY_MISMATCH", `CROSS_J_TERMINAL_PULL_REPLAY_MISMATCH: route=${route.orderId} ratio=${proof.fillRatio}`);
+  const closed = getCrossJurisdictionCommittedProofRatio(route);
+  if (closed !== fillRatio) {
+    throw haltRuntimeFailure("CROSS_J_TERMINAL_PULL_REPLAY_MISMATCH", `CROSS_J_TERMINAL_PULL_REPLAY_MISMATCH: route=${route.orderId} ratio=${fillRatio} closed=${closed}`);
   }
   return true;
 };
@@ -69,34 +63,16 @@ const assertCrossPullCloseAllowed = (
   fillRatio: number,
   leg: 'source' | 'target',
   hubCommitted: boolean,
-  proof: CrossJurisdictionCloseProof,
 ): void => {
-  // Each Account checks only its own leg of the proof. A user hears the other leg's terms from the Hub,
-  // so wrong ones refuse both closes. A Hub wrote its own close, and there they are a broken invariant.
-  const refuse = (code: string, detail: string): Error => hubCommitted
-    ? haltRuntimeFailure(code, `${code}: ${detail}`)
-    : rejectFailure(code, `${code}: ${detail}`);
-  // The proof must name this route (Rust PROOF_MISMATCH).
-  if (
-    proof.orderId !== route.orderId ||
-    normalizeEntityRef(proof.routeHash) !== normalizeEntityRef(route.routeHash || '') ||
-    proof.sourcePullId !== route.sourcePull?.pullId ||
-    proof.targetPullId !== route.targetPull?.pullId
-  ) {
-    throw refuse('CROSS_J_PULL_CLOSE_PROOF_MISMATCH', `route=${route.orderId}`);
-  }
-  // ONE economics rule (TS = Rust): both cumulative amounts are the proof
-  // ratio projected onto the route totals, and the ratio never rolls back
-  // below what this mirror already recorded.
-  const { filledSourceAmount, filledTargetAmount } = getCrossJurisdictionCommittedFillAmounts({
-    ...route, cumulativeFillRatio: fillRatio,
-  });
-  if (proof.cumulativeSourceAmount !== filledSourceAmount || proof.cumulativeTargetAmount !== filledTargetAmount) {
-    throw refuse('CROSS_J_PULL_CLOSE_ECONOMICS_MISMATCH', `route=${route.orderId} ratio=${fillRatio}`);
-  }
+  // The Account has verified the ladder opening against the committed Pull, so only progress is left to judge:
+  // the ratio never rolls back below what this mirror already recorded. A user hears it from the Hub and refuses
+  // both closes. A Hub wrote its own close, and there it is a broken invariant.
   const committedRatio = getCrossJurisdictionCommittedProofRatio(route);
   if (fillRatio < committedRatio) {
-    throw refuse('CROSS_J_PULL_CLOSE_ROLLBACK', `route=${route.orderId} ratio=${fillRatio} informed=${committedRatio}`);
+    const detail = `CROSS_J_PULL_CLOSE_ROLLBACK: route=${route.orderId} ratio=${fillRatio} informed=${committedRatio}`;
+    throw hubCommitted
+      ? haltRuntimeFailure('CROSS_J_PULL_CLOSE_ROLLBACK', detail)
+      : rejectFailure('CROSS_J_PULL_CLOSE_ROLLBACK', detail);
   }
   // Only a hub mirror must already be in the clearing states: the hub authored
   // the clear. A user's mirror learns everything from the close itself.
@@ -267,13 +243,6 @@ const queueBookAdmissionOnCommittedPull = (
   return true;
 };
 
-const requireCrossPullCloseFillRatio = (fillRatio: number): number => {
-  if (!Number.isSafeInteger(fillRatio) || fillRatio < 0 || fillRatio > CROSS_J_MAX_FILL_RATIO) {
-    throw haltRuntimeFailure("CROSS_J_CLOSE_PROOF_RATIO_INVALID", `CROSS_J_CLOSE_PROOF_RATIO_INVALID:${fillRatio}`);
-  }
-  return fillRatio;
-};
-
 const claimWritableCrossJRoute = (
   state: EntityState,
   orderId: string,
@@ -291,22 +260,6 @@ const claimWritableCrossJRoute = (
   return route;
 };
 
-const applyCrossPullCloseProgress = (
-  state: EntityState,
-  orderId: string,
-  proof: CrossJurisdictionCloseProof,
-  fillRatio: number,
-): { writable: CrossJurisdictionSwapRoute; terminal: ReturnType<typeof transitionTargetLegTerminal> } => {
-  // Both mirrors project the same committed Account proof after the caller
-  // validates its route binding, economics, and Hub authorship.
-  const writable = claimWritableCrossJRoute(state, orderId);
-  Object.assign(writable, withCrossJurisdictionCloseProofProgress(writable, proof, state.timestamp));
-  writable.closeProof = cloneCrossJurisdictionCloseProof(proof);
-  const terminal = transitionTargetLegTerminal(writable, state.timestamp, fillRatio);
-  armCrossJurisdictionRoute(state, writable);
-  return { writable, terminal };
-};
-
 const applyCrossPullCloseFollowup = (
   env: EntityRuntimeContext,
   newState: EntityState,
@@ -315,24 +268,23 @@ const applyCrossPullCloseFollowup = (
   outputs: EntityInput[],
   storageChanges: RuntimeOverlayRecord[],
 ): boolean => {
-  const { proof, pullId, binary } = accountTx.data;
-  const fillRatio = requireCrossPullCloseFillRatio(proof.fillRatio);
-  const decoded = decodeHashLadderBinary(binary);
-  if (decoded.fillRatio !== fillRatio) {
-    throw haltRuntimeFailure("CROSS_J_CLOSE_BINARY_RATIO_MISMATCH", `CROSS_J_CLOSE_BINARY_RATIO_MISMATCH: pull=${accountTx.data.pullId} binary=${decoded.fillRatio} proof=${fillRatio}`);
-  }
-  const route = newState.crossJurisdictionSwaps?.get(proof.orderId);
+  const { pullId, binary, crossJurisdiction: { orderId } } = accountTx.data;
+  const { fillRatio } = decodeHashLadderBinary(binary);
+  const route = newState.crossJurisdictionSwaps?.get(orderId);
   const role = route && crossJurisdictionPullRole(route, pullId, newState.entityId, counterpartyId);
-  if (!route || !role || (role.leg === 'source' && role.localIsHub && !route.targetPull?.pullId)) {
-    throw haltRuntimeFailure('CROSS_J_PULL_CLOSE_ROUTE_MISSING', `CROSS_J_PULL_CLOSE_ROUTE_MISSING: pull=${pullId} order=${proof.orderId}`);
+  if (!route || !role) {
+    throw haltRuntimeFailure('CROSS_J_PULL_CLOSE_ROUTE_MISSING', `CROSS_J_PULL_CLOSE_ROUTE_MISSING: pull=${pullId} order=${orderId}`);
   }
   const sourceHub = role.leg === 'source' && role.localIsHub;
-  if (isTerminalPullReplay(route, proof)) {
+  if (isTerminalPullReplay(route, fillRatio)) {
     if (sourceHub) removeOrRouteCrossJurisdictionBookOrder(env, newState, route, outputs, 'settled', storageChanges);
     return true;
   }
-  assertCrossPullCloseAllowed(route, fillRatio, role.leg, role.localIsHub, proof);
-  const { writable, terminal } = applyCrossPullCloseProgress(newState, route.orderId, proof, fillRatio);
+  assertCrossPullCloseAllowed(route, fillRatio, role.leg, role.localIsHub);
+  const writable = claimWritableCrossJRoute(newState, orderId);
+  writable.cumulativeFillRatio = fillRatio;
+  const terminal = transitionTargetLegTerminal(writable, newState.timestamp, fillRatio);
+  armCrossJurisdictionRoute(newState, writable);
   if (sourceHub) removeOrRouteCrossJurisdictionBookOrder(env, newState, writable, outputs, terminal, storageChanges);
   crossJFollowupLog.debug(role.leg === 'source' ? 'pull.close.source_hub_committed' : 'pull.close.settled', {
     route: shortOrder(writable.orderId, 12),

@@ -2,6 +2,7 @@ import { haltRuntimeFailure } from "../../protocol/errors/failure-taxonomy";
 
 import type { CrossJurisdictionSwapRoute } from '../../types/cross-jurisdiction';
 import { getTokenInfo, isLiquidSwapToken } from '../../account/utils';
+import { MAX_ORDERBOOK_QTY_LOTS } from '../../books/swap/core';
 import { isCanonicalOfferId, SWAP_OFFER_ID_REJECTION } from '../../books/swap/swap-keys';
 import { computePriceTicksForBaseQuote, getSwapLotScaleForDecimals } from '../../books/swap/types';
 import { parseJurisdictionStackIdentity } from '../../jurisdiction/machine/jurisdiction-stack';
@@ -135,6 +136,8 @@ export const crossJurisdictionOrderTermsError = (route: CrossJurisdictionSwapRou
   const lotScale = getSwapLotScaleForDecimals(getTokenInfo(base.tokenId).decimals);
   if (base.amount < lotScale) return `Order too small for lot size (${lotScale} base units)`;
   if (base.amount % lotScale !== 0n) return `Cross-j base amount must align to lot size (${lotScale} base units)`;
+  // The book holds no larger row, and a committed order that it cannot hold would stop the Hub.
+  if (base.amount / lotScale > MAX_ORDERBOOK_QTY_LOTS) return `Order too large for the book (${MAX_ORDERBOOK_QTY_LOTS} lots)`;
   return computePriceTicksForBaseQuote(sourceIsBase ? 1 : 0, base.tokenId, quote.tokenId, base.amount, quote.amount) > 0n
     ? null
     : 'Invalid cross-j price ratio or order too small after canonical quantization';

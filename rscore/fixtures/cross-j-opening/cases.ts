@@ -152,18 +152,8 @@ const txFor = (label: CrossJOpeningTxLabel, role: CrossJOpeningRole): AccountTx 
       type: 'cross_pull_close',
       data: {
         pullId: `${orderId}-${roleLeg(role)}`,
+        crossJurisdiction: { orderId, routeHash: crossRoute.routeHash!, leg: roleLeg(role) },
         binary: '0x',
-        proof: {
-          orderId,
-          routeHash: crossRoute.routeHash!,
-          sourcePullId: `${orderId}-source`,
-          targetPullId: `${orderId}-target`,
-          fillRatio: 0,
-          cumulativeSourceAmount: 0n,
-          cumulativeTargetAmount: 0n,
-          binaryHash: orderByte(`binary:${orderId}`),
-          closeMode: 'pure_cancel',
-        },
       },
     };
   }
@@ -184,7 +174,7 @@ const txFor = (label: CrossJOpeningTxLabel, role: CrossJOpeningRole): AccountTx 
 
 const labelFor = (tx: AccountTx): CrossJOpeningTxLabel => {
   if (tx.type === 'cross_pull_lock') return `pull:${tx.data.crossJurisdiction.orderId}`;
-  if (tx.type === 'cross_pull_close') return `close:${tx.data.proof.orderId}`;
+  if (tx.type === 'cross_pull_close') return `close:${tx.data.crossJurisdiction.orderId}`;
   return tx.type === 'settle_transition' ? 'submit' : 'ordinary';
 };
 

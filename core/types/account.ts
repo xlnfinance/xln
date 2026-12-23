@@ -1,4 +1,4 @@
-import type { CrossJurisdictionCloseProof, CrossJurisdictionPullBinding, CrossJurisdictionSwapRoute } from './cross-jurisdiction';
+import type { CrossJurisdictionPullBinding, CrossJurisdictionSwapRoute } from './cross-jurisdiction';
 import type { HankoString } from './hanko';
 import type { JurisdictionEvent } from './jurisdiction-events';
 import type { PaymentDeliveryMode } from './finance/payment';
@@ -857,9 +857,11 @@ export type AccountTx =
       type: 'cross_pull_close';
       data: {
         pullId: string;
+        /** The binding of the committed Pull. It names the order, and the two legs of one close share it. */
+        crossJurisdiction: CrossJurisdictionPullBinding;
+        /** The ladder opening. It alone fixes the ratio, and the ratio fixes both amounts. */
         binary: string;
-        proof: CrossJurisdictionCloseProof;
-        /** Cooperative source-leg spend; dispute still uses the signed proof ratio. */
+        /** Cooperative source-leg spend; a dispute still pays by the ratio. */
         executionAmount?: bigint;
       };
     }

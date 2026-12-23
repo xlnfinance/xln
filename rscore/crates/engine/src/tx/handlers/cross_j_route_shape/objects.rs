@@ -1,6 +1,6 @@
 use xln_rscore_protocol::CanonicalValue;
 
-use super::primitives::{bigint, get, integer, literal, shape, stack, string};
+use super::primitives::{bigint, get, integer, shape, stack, string};
 
 pub(super) fn leg(value: Option<&CanonicalValue>, code: &str) -> Result<(), String> {
     let fields = shape(
@@ -51,54 +51,6 @@ pub(super) fn pull(value: Option<&CanonicalValue>, code: &str) -> Result<(), Str
         get(fields, "signedAmount"),
         &format!("{code}_SIGNED_AMOUNT"),
         None,
-    )
-}
-
-pub(super) fn close_proof(value: Option<&CanonicalValue>, code: &str) -> Result<(), String> {
-    let fields = shape(
-        value,
-        &[
-            "orderId",
-            "routeHash",
-            "sourcePullId",
-            "targetPullId",
-            "fillRatio",
-            "cumulativeSourceAmount",
-            "cumulativeTargetAmount",
-            "binaryHash",
-            "closeMode",
-        ],
-        &[],
-        code,
-    )?;
-    for key in [
-        "orderId",
-        "routeHash",
-        "sourcePullId",
-        "targetPullId",
-        "binaryHash",
-    ] {
-        string(get(fields, key), &format!("{code}_{key}"))?;
-    }
-    integer(get(fields, "fillRatio"), &format!("{code}_RATIO"), 0)?;
-    if matches!(get(fields, "fillRatio"), Some(CanonicalValue::Number(ratio)) if ratio.as_str().parse::<u16>().is_err())
-    {
-        return Err(format!("{code}_RATIO"));
-    }
-    bigint(
-        get(fields, "cumulativeSourceAmount"),
-        &format!("{code}_SOURCE"),
-        Some(0),
-    )?;
-    bigint(
-        get(fields, "cumulativeTargetAmount"),
-        &format!("{code}_TARGET"),
-        Some(0),
-    )?;
-    literal(
-        get(fields, "closeMode"),
-        &["full", "partial_cancel_remainder", "pure_cancel"],
-        &format!("{code}_MODE"),
     )
 }
 

@@ -1049,7 +1049,6 @@ describe('audit fail-fast regressions', () => {
             orderId: 'order-1',
             routeHash: `0x${'51'.repeat(32)}`,
             leg: 'source',
-            status: 'clearing',
           },
           createdHeight: 0,
           createdTimestamp: 0,
@@ -1063,17 +1062,7 @@ describe('audit fail-fast regressions', () => {
         data: {
           pullId: 'pull-1',
           binary: reveal.binary,
-          proof: {
-            orderId: 'order-1',
-            routeHash: `0x${'51'.repeat(32)}`,
-            sourcePullId: 'pull-1',
-            targetPullId: 'pull-2',
-            fillRatio: reveal.fillRatio,
-            cumulativeSourceAmount: 50n,
-            cumulativeTargetAmount: 50n,
-            binaryHash: `0x${'52'.repeat(32)}`,
-            closeMode: 'partial_cancel_remainder',
-          },
+          crossJurisdiction: { orderId: 'order-1', routeHash: `0x${'51'.repeat(32)}`, leg: 'source' },
         },
       },
       false,
@@ -1582,17 +1571,7 @@ describe('audit fail-fast regressions', () => {
           data: {
             pullId: 'target-pull',
             binary: '0x1234',
-            proof: {
-              orderId: 'cross-pull-propose-failfast',
-              routeHash: `0x${'cc'.repeat(32)}`,
-              sourcePullId: 'source-pull',
-              targetPullId: 'target-pull',
-              fillRatio: 1,
-              cumulativeSourceAmount: 1n,
-              cumulativeTargetAmount: 1n,
-              binaryHash: `0x${'dd'.repeat(32)}`,
-              closeMode: 'partial_cancel_remainder',
-            },
+            crossJurisdiction: { orderId: 'cross-pull-propose-failfast', routeHash: `0x${'cc'.repeat(32)}`, leg: 'target' },
           },
         },
       ],
@@ -1614,7 +1593,6 @@ describe('audit fail-fast regressions', () => {
             orderId: 'cross-pull-propose-failfast',
             routeHash: `0x${'cc'.repeat(32)}`,
             leg: 'target',
-            status: 'clearing',
           },
           createdHeight: 0,
           createdTimestamp: 1,
@@ -1625,11 +1603,9 @@ describe('audit fail-fast regressions', () => {
     // (82e34b604) builds the proof body before any tx and requires it.
     account.state.deltas = PersistentAccountStateMap.fromEntries('deltas', [[1, createDefaultDelta(1)]]);
 
-    // The close proof claims a cumulative target amount the chain-proportional
-    // settlement at `fillRatio` would never pay. `proposeAccountFrame` must
-    // fail the Entity candidate instead of silently dropping the tx.
+    // A truncated opening must fail the candidate and leave its close in the queue.
     await expect(proposeAccountFrame(createAccountConsensusContext(env), account, env.state.timestamp)).rejects.toThrow(
-      /CROSS_J_PULL_CLOSE_PROPOSAL_FAILED: pull=target-pull error=Cross-j close proof mismatch/,
+      /CROSS_J_PULL_CLOSE_PROPOSAL_FAILED: pull=target-pull error=Invalid cross-j close binary: HASHLADDER_BINARY_INVALID_LENGTH:2/,
     );
     expect(account.mempool).toHaveLength(1);
   });

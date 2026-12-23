@@ -3,7 +3,6 @@ import { compareStableText } from '../../protocol/serialization';
 import { LIMITS } from '../../config/constants';
 
 import {
-  buildCrossJurisdictionCloseProof,
   buildCrossJurisdictionPullReveal,
   buildPreparedCrossJurisdictionRoute,
   getCrossJurisdictionCommittedFillAmounts,
@@ -154,7 +153,7 @@ const accountOf = (state: EntityState, counterpartyId: string): AccountReplica |
 const freeOpeningPlaces = (account: AccountReplica, uncommitted: readonly AccountTx[]): number => {
   let places = LIMITS.MAX_ACCOUNT_CROSS_J_SWAP_OFFERS;
   for (const pull of account.state.pulls?.values() ?? []) if (pull.crossJurisdiction) places -= 1;
-  for (const tx of uncommitted) if (tx.type === 'cross_pull_lock' && tx.data.crossJurisdiction) places -= 1;
+  for (const tx of uncommitted) if (tx.type === 'cross_pull_lock') places -= 1;
   return places;
 };
 
@@ -180,7 +179,7 @@ const openingStillFits = (account: AccountReplica, openingTxs: readonly AccountT
 
 // Order ids are exact: two that differ only in letter case are two orders, never one cohort.
 const crossJOpeningOrderId = (tx: AccountTx): string | undefined => {
-  if (tx.type === 'cross_pull_lock' && tx.data.crossJurisdiction) {
+  if (tx.type === 'cross_pull_lock') {
     const { orderId } = tx.data.crossJurisdiction;
     if (!orderId) throw haltRuntimeFailure("CROSS_J_OPENING_ORDER_ID_REQUIRED", 'CROSS_J_OPENING_ORDER_ID_REQUIRED');
     return orderId;
@@ -189,7 +188,7 @@ const crossJOpeningOrderId = (tx: AccountTx): string | undefined => {
 };
 
 const closeOrderId = (tx: AccountTx): string | undefined =>
-  tx.type === 'cross_pull_close' ? tx.data.proof.orderId : undefined;
+  tx.type === 'cross_pull_close' ? tx.data.crossJurisdiction.orderId : undefined;
 
 const sameOrders = (left: ReadonlySet<string>, right: ReadonlySet<string>): boolean =>
   left.size === right.size && [...left].every(orderId => right.has(orderId));
@@ -208,7 +207,7 @@ const crossJLegs = (state: EntityState, txs: readonly AccountTx[]): CrossJLegs[]
   for (const tx of txs) {
     const orderId = crossJOpeningOrderId(tx) ?? closeOrderId(tx);
     const route = tx.type === 'cross_pull_lock' ? tx.data.crossJurisdictionRoute
-      : tx.type === 'cross_pull_close' ? state.crossJurisdictionSwaps?.get(tx.data.proof.orderId) : undefined;
+      : tx.type === 'cross_pull_close' ? state.crossJurisdictionSwaps?.get(tx.data.crossJurisdiction.orderId) : undefined;
     if (orderId === undefined || !route) continue;
     const sibling = pairedCrossJSiblingAccount(state.entityId, route);
     if (!sibling.entityId || !sibling.signerId || !sibling.accountId) {
@@ -479,7 +478,6 @@ export const appendDefaultProposerCrossJMaterializations = (
         proposerSignerId: replica.signerId,
         orderId: route.orderId,
         binary: reveal.binary,
-        proof: buildCrossJurisdictionCloseProof(route, reveal.binary),
       },
     });
     pending.add(`clear:${route.orderId}`);

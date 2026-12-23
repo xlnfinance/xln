@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test';
 
 import {
   cloneCrossJurisdictionBookAdmission,
-  cloneCrossJurisdictionPullBinding,
   cloneCrossJurisdictionRoute,
 } from '../../../extensions/cross-j';
 import { CROSS_JURISDICTION_SWAP_STATUSES } from '../../../types/hash-coverage/cross-j-nested';
@@ -46,7 +45,7 @@ describe('cross-j lifecycle status validation', () => {
     expect(() => cloneCrossJurisdictionRoute(missing)).toThrow('CROSS_J_ROUTE_STATUS_INVALID:undefined');
   });
 
-  test('book admission and pull binding reject unknown statuses without mutation', () => {
+  test('book admission rejects an unknown status without mutation', () => {
     const admission = {
       orderId: 'book-1',
       routeHash: `0x${'55'.repeat(32)}`,
@@ -59,15 +58,5 @@ describe('cross-j lifecycle status validation', () => {
     expect(() => cloneCrossJurisdictionBookAdmission(admission as never))
       .toThrow('CROSS_J_BOOK_STATUS_INVALID:queued');
     expect(admission.status).toBe('queued');
-
-    const binding = {
-      orderId: 'order-status',
-      routeHash: `0x${'55'.repeat(32)}`,
-      leg: 'source' as const,
-      status: 'claimed',
-    };
-    expect(() => cloneCrossJurisdictionPullBinding(binding as never))
-      .toThrow('CROSS_J_ROUTE_STATUS_INVALID:claimed');
-    expect(binding.status).toBe('claimed');
   });
 });

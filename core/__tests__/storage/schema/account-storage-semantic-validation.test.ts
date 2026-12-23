@@ -96,7 +96,6 @@ const makeFixture = async (): Promise<ValidationContext> => {
           orderId: 'cross-storage-1',
           routeHash: digest('34'),
           leg: 'source',
-          status: 'resting',
         },
       },
     ],

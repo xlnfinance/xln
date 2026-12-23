@@ -52,22 +52,7 @@ const route: CrossJurisdictionSwapRoute = {
 
 const closeTx = (): EntityTx => ({
   type: 'crossPullClose',
-  data: {
-    counterpartyEntityId: TARGET_HUB,
-    pullId: 'target-pull',
-    binary: '0x01',
-    proof: {
-      orderId: route.orderId,
-      routeHash: `0x${'44'.repeat(32)}`,
-      sourcePullId: 'source-pull',
-      targetPullId: 'target-pull',
-      fillRatio: 65_535,
-      cumulativeSourceAmount: 10n,
-      cumulativeTargetAmount: 20n,
-      binaryHash: `0x${'55'.repeat(32)}`,
-      closeMode: 'full',
-    },
-  },
+  data: { orderId: route.orderId, binary: '0x01' },
 });
 
 const inputWith = (tx: EntityTx) => ({ entityTxs: [tx] });

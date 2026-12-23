@@ -2840,26 +2840,15 @@ test('cross-order trading cutoff follows the signed creation second and never ch
   }
 });
 
-test('cross-order does not promote positive fill, stored close proofs, or an uncommitted close proposal', async () => {
+test('cross-order does not promote positive fill or an uncommitted close proposal', async () => {
   const { replica, route, read } = makeCrossOrderReadFixture();
   route.status = 'clearing';
-  const proof = {
-    orderId: route.orderId,
-    routeHash: `0x${'11'.repeat(32)}`,
-    sourcePullId: 'source',
-    targetPullId: 'target',
-    fillRatio: 32768,
-    cumulativeSourceAmount: 25_000_000n,
-    cumulativeTargetAmount: 1_000_000_000_000_000_000n,
-    binaryHash: `0x${'22'.repeat(32)}`,
-    closeMode: 'partial_cancel_remainder' as const,
-  };
-  route.closeProof = proof;
+  const crossJurisdiction = { orderId: route.orderId, routeHash: `0x${'11'.repeat(32)}`, leg: 'source' as const };
   const account = replica.state.accounts.get(counterpartyId)!;
   account.pendingFrame = {
     ...account.currentFrame,
     height: account.currentHeight + 1,
-    accountTxs: [{ type: 'cross_pull_close', data: { pullId: 'source', binary: '0x', proof } }],
+    accountTxs: [{ type: 'cross_pull_close', data: { pullId: 'source', crossJurisdiction, binary: '0x' } }],
   };
   expect((await read()).status).toBe('clearing');
   expect(route.cumulativeFillRatio).toBe(32768);

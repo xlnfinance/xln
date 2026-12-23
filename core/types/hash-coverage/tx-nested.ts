@@ -36,7 +36,7 @@ export const HASHABLE_ACCOUNT_TX_DATA_FIELDS = {
     'pullId', 'tokenId', 'amount', 'fullHash', 'partialRoot', 'deadline',
     'crossJurisdiction', 'crossJurisdictionRoute',
   ],
-  cross_pull_close: ['pullId', 'binary', 'proof', 'executionAmount'],
+  cross_pull_close: ['pullId', 'crossJurisdiction', 'binary', 'executionAmount'],
   swap_offer: [
     'offerId', 'giveTokenId', 'giveTokenDecimals', 'giveAmount',
     'wantTokenId', 'wantTokenDecimals', 'wantAmount', 'maxFee',

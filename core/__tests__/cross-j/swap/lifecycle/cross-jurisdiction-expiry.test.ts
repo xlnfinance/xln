@@ -114,7 +114,11 @@ test('only an explicit cancel closes an unfilled pair at the source claim bounda
       targetHub,
       {
         type: 'cross_pull_close' as const,
-        data: { pullId: targetClose.data.pullId, binary: targetClose.data.binary, proof: targetClose.data.proof },
+        data: {
+          pullId: route.targetPull!.pullId,
+          crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'target'),
+          binary: targetClose.data.binary,
+        },
       },
     ],
   ] as const;

@@ -272,7 +272,7 @@ export const classifyCommittedSwapCancels = (
       futureScopeByOffer.set(tx.data.offerId, true);
     } else if (tx.type === 'cross_pull_close') {
       // A same-frame close retires the cross-j order after its cancel request.
-      futureScopeByOffer.set(tx.data.proof.orderId, false);
+      futureScopeByOffer.set(tx.data.crossJurisdiction.orderId, false);
     }
   }
   return sameJurisdictionByIndex;

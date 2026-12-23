@@ -234,22 +234,10 @@
           "tx": {
             "data": {
               "binary": "0x",
-              "proof": {
-                "binaryHash": "0xabababababababababababababababababababababababababababababababab",
-                "closeMode": "full",
-                "cumulativeSourceAmount": {
-                  "__xlnType": "BigInt",
-                  "value": "1"
-                },
-                "cumulativeTargetAmount": {
-                  "__xlnType": "BigInt",
-                  "value": "1"
-                },
-                "fillRatio": 1,
+              "crossJurisdiction": {
+                "leg": "source",
                 "orderId": "order",
-                "routeHash": "0xabababababababababababababababababababababababababababababababab",
-                "sourcePullId": "never-existed",
-                "targetPullId": "target"
+                "routeHash": "0xabababababababababababababababababababababababababababababababab"
               },
               "pullId": "never-existed"
             },

@@ -134,10 +134,9 @@ export type CrossCloseSnapshot = {
   height: number;
   stateHash: string;
   pullId: string;
-  fillRatio: number;
-  closeMode: 'full' | 'partial_cancel_remainder' | 'pure_cancel';
-  cumulativeSourceAmount: string;
-  cumulativeTargetAmount: string;
+  binary: string;
+  sourceAmount: string;
+  targetAmount: string;
 };
 
 export function getPrimaryHubId(health: E2EHealthResponse): string {

@@ -141,7 +141,7 @@ describe('peer Account input is a typed reject, never a Runtime halt', () => {
     data: {
       pullId: pull.pullId, deadline: pull.deadline, tokenId: 1, amount: pull.signedAmount,
       fullHash: pull.fullHash, partialRoot: pull.partialRoot,
-      crossJurisdiction: { leg: 'source', orderId: 'order-1', routeHash: `0x${'ee'.repeat(32)}`, status: 'resting' },
+      crossJurisdiction: { leg: 'source', orderId: 'order-1', routeHash: `0x${'ee'.repeat(32)}` },
       crossJurisdictionRoute: route as never,
     },
   });

@@ -365,14 +365,7 @@ fn materialize(
     }
     if let Some(route) = &offer.cross_jurisdiction {
         let market = crate::cross_j::cross_jurisdiction_market(route)?;
-        let materialized = project_cross_remainder(account_id, offer, &market)?;
-        let exact = exact_quote_lot_multiple(market.dimensions, &market.price_ticks)?;
-        if &materialized.qty_lots % exact != BigInt::from(0) {
-            return Err(EntityKernelError::SwapRejected {
-                code: "cross-quote-lot-misaligned",
-            });
-        }
-        return Ok(materialized);
+        return project_cross_remainder(account_id, offer, &market);
     }
     let (_, _, pair_id) = canonical_pair(offer.give_token_id, offer.want_token_id);
     let side = side_for(offer.give_token_id, offer.want_token_id);

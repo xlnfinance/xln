@@ -12,7 +12,6 @@ import { createDefaultDelta } from '../../../../account/state/delta';
 import { PersistentAccountStateMap } from '../../../../account/state/persistent-state-map';
 import { createEmptyEnv } from '../../../../runtime';
 import {
-  buildCrossJurisdictionCloseProof,
   buildCrossJurisdictionPullBinding,
   buildCrossJurisdictionPullReveal,
   buildPreparedCrossJurisdictionRoute,
@@ -361,11 +360,6 @@ describe('cross-j ratio-only fill progress', () => {
     const fillRatio = 0x8000;
     const privateSeed = deriveCrossJurisdictionPrivateSeed(env.runtimeSeed!, prepared);
     const binary = buildCrossJurisdictionPullReveal(prepared, fillRatio, privateSeed).binary;
-    const proof = buildCrossJurisdictionCloseProof({
-      ...prepared,
-      status: 'clearing',
-      cumulativeFillRatio: fillRatio,
-    }, binary);
     const account = makeAccount(sourceUser, sourceHub);
     const sourcePull = prepared.sourcePull!;
     const delta = { ...(account.state.deltas.get(sourcePull.tokenId) ?? createDefaultDelta(sourcePull.tokenId)) };
@@ -389,7 +383,7 @@ describe('cross-j ratio-only fill progress', () => {
 
     const result = await applyAccountTx(
       account,
-      { type: 'cross_pull_close', data: { pullId: sourcePull.pullId, binary, proof } },
+      { type: 'cross_pull_close', data: { pullId: sourcePull.pullId, crossJurisdiction: buildCrossJurisdictionPullBinding(prepared, 'source'), binary } },
       sourceHub.toLowerCase() < sourceUser.toLowerCase(),
       NOW,
       1,
@@ -407,11 +401,6 @@ describe('cross-j ratio-only fill progress', () => {
     const privateSeed = deriveCrossJurisdictionPrivateSeed(env.runtimeSeed!, prepared);
     const binary = buildCrossJurisdictionPullReveal(prepared, fillRatio, privateSeed).binary;
     const filledSource = (SOURCE_TOTAL * BigInt(fillRatio)) / 65_535n;
-    const proof = buildCrossJurisdictionCloseProof({
-      ...prepared,
-      status: 'clearing',
-      cumulativeFillRatio: fillRatio,
-    }, binary);
     // The user never sees fill progress: its mirror still says resting.
     const state = makeState(sourceUser, addr('b1'), eth, sourceHub);
     state.timestamp = NOW;
@@ -421,7 +410,7 @@ describe('cross-j ratio-only fill progress', () => {
       env,
       state,
       sourceHub,
-      { type: 'cross_pull_close', data: { pullId: prepared.sourcePull!.pullId, binary, proof } },
+      { type: 'cross_pull_close', data: { pullId: prepared.sourcePull!.pullId, crossJurisdiction: buildCrossJurisdictionPullBinding(prepared, 'source'), binary } },
       outputs,
     );
     expect(handled).toBe(true);

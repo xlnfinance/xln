@@ -10,7 +10,7 @@ use xln_rscore_engine::{
 };
 use xln_rscore_entity_kernel::{
     CommittedAccountTransition, EntityProfile, EntityReferral, EntityStateSlice, HubProfile,
-    JurisdictionScope, OrderbookConsensusMetadata, OrderedAccountCommit, SpreadDistribution,
+    OrderbookConsensusMetadata, OrderedAccountCommit, SpreadDistribution,
 };
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
@@ -212,7 +212,6 @@ pub fn commit(
     OrderedAccountCommit {
         account_id: account_id.to_string(),
         domain: domain(),
-        scope: JurisdictionScope::Same,
         committed_via_new_frame: true,
         frame_state_hash: format!("0x{}", format!("{frame_byte:02x}").repeat(32)),
         frame_height,

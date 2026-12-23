@@ -13,7 +13,7 @@ import {
 const REQUIRED = ['orderId', 'source', 'target', 'status', 'createdAt', 'updatedAt'] as const;
 const OPTIONAL = [
   'routeHash', 'sourceSignerId', 'sourceHubSignerId', 'targetHubSignerId', 'targetSignerId', 'sourcePull', 'targetPull',
-  'closeProof', 'fillSeq', 'cumulativeFillRatio',
+  'fillSeq', 'cumulativeFillRatio',
   'executionSourceAmount', 'executionTargetAmount',
   'sourceRegistryFillRatio', 'targetRegistryFillRatio', 'sourceReveal',
 ] as const;
@@ -30,7 +30,6 @@ const bigintFields = ['executionSourceAmount', 'executionTargetAmount'] as const
 // so a sender could otherwise claim progress that nobody made.
 const CROSS_J_ROUTE_PROGRESS_FIELDS = [
   'fillSeq', 'cumulativeFillRatio', 'executionSourceAmount', 'executionTargetAmount',
-  'closeProof',
   'sourceRegistryFillRatio', 'targetRegistryFillRatio', 'sourceReveal',
 ] as const;
 
@@ -84,21 +83,6 @@ const validatePull = (value: unknown, code: string): void => {
   requireBigInt(pull['signedAmount'], `${code}_SIGNED_AMOUNT`);
 };
 
-const validateCloseProof = (value: unknown, code: string): void => {
-  const proof = requireBoundaryRecord(value, code);
-  requireExactBoundaryKeys(proof, [
-    'orderId', 'routeHash', 'sourcePullId', 'targetPullId', 'fillRatio',
-    'cumulativeSourceAmount', 'cumulativeTargetAmount', 'binaryHash', 'closeMode',
-  ], [], `${code}_FIELDS`);
-  for (const field of ['orderId', 'routeHash', 'sourcePullId', 'targetPullId', 'binaryHash']) {
-    requireString(proof[field], `${code}_${field}`);
-  }
-  if (requireBoundaryInteger(proof['fillRatio'], `${code}_RATIO`, 0) > 0xffff) throw new Error(`${code}_RATIO`);
-  requireBigInt(proof['cumulativeSourceAmount'], `${code}_SOURCE`, 0n);
-  requireBigInt(proof['cumulativeTargetAmount'], `${code}_TARGET`, 0n);
-  requireLiteral(proof['closeMode'], ['full', 'partial_cancel_remainder', 'pure_cancel'], `${code}_MODE`);
-};
-
 const validateRevealWitness = (value: unknown, code: string): void => {
   const reveal = requireBoundaryRecord(value, code);
   requireExactBoundaryKeys(reveal, ['fillRatio', 'fullSecret', 'reveals'], [], `${code}_FIELDS`);
@@ -126,7 +110,6 @@ export function assertCrossJurisdictionSwapRoute(
   validateLeg(route['target'], `${code}_TARGET`);
   if (route['sourcePull'] !== undefined) validatePull(route['sourcePull'], `${code}_SOURCE_PULL`);
   if (route['targetPull'] !== undefined) validatePull(route['targetPull'], `${code}_TARGET_PULL`);
-  if (route['closeProof'] !== undefined) validateCloseProof(route['closeProof'], `${code}_CLOSE`);
   if (route['sourceReveal'] !== undefined) validateRevealWitness(route['sourceReveal'], `${code}_SOURCE_REVEAL`);
   requireLiteral(route['status'], [
     'intent', 'target_prepared', 'resting', 'partially_filled', 'clear_requested',

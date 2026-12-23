@@ -23,7 +23,6 @@ import {
   buildPendingNetworkOutputs,
   buildRoutingDeliveryResult,
   groupAtomicCrossJAdmissionOutputs,
-  isCrossJAdmissionSourceProposal,
   mergeRoutedEntityOutput,
   pruneSettledOutputs,
   summarizeAccountEnvelopeOutputs,
@@ -564,7 +563,7 @@ export const dispatchEntityOutputs = (
         targetRuntimeId: group.targetRuntimeId,
         transport: deps.ensureRuntimeInfrastructure(env).directEntityInputsDispatch ? 'direct-server' : 'p2p-client',
       });
-      if (group.atomic || sendable.some(isCrossJAdmissionSourceProposal)) {
+      if (group.atomic) {
         routeLog.info('crossj.admission_envelope_dispatch', {
           atomic: group.atomic,
           targetRuntimeId: group.targetRuntimeId,

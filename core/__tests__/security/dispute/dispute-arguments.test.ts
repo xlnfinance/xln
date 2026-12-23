@@ -394,25 +394,14 @@ describe('frozen AccountState dispute arguments', () => {
         orderId: 'order',
         routeHash: `0x${'12'.repeat(32)}`,
         leg: 'source',
-        status: 'resting',
       },
       createdHeight: 1,
       createdTimestamp: 1,
     });
-    const closeProof = {
-      orderId: 'order',
-      routeHash: `0x${'12'.repeat(32)}`,
-      sourcePullId: 'pull',
-      targetPullId: 'target',
-      fillRatio: 1,
-      cumulativeSourceAmount: 1n,
-      cumulativeTargetAmount: 1n,
-      binaryHash: `0x${'34'.repeat(32)}`,
-      closeMode: 'partial_cancel_remainder' as const,
-    };
+    const crossJurisdiction = { orderId: 'order', routeHash: `0x${'12'.repeat(32)}`, leg: 'source' as const };
     account.mempool = [
-      { type: 'cross_pull_close', data: { pullId: 'pull', binary: '0x1234', proof: closeProof } },
-      { type: 'cross_pull_close', data: { pullId: 'pull', binary: '0x5678', proof: closeProof } },
+      { type: 'cross_pull_close', data: { pullId: 'pull', crossJurisdiction, binary: '0x1234' } },
+      { type: 'cross_pull_close', data: { pullId: 'pull', crossJurisdiction, binary: '0x5678' } },
     ];
 
     const args = buildDisputeArgumentsFromState(account);

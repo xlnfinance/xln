@@ -12,11 +12,10 @@ use crate::swapbook::SameJOutputDelta;
 use crate::{EntityFrameEvent, EntityKernelError, EntityStateSlice, EntityTxKind};
 
 use super::{
-    CrossJurisdictionApplyResult, apply_close_proof_fields, bigint, canonical_bool,
-    close_binary_hash, close_proofs_match, collection, committed_fill, executed_amounts, field,
-    fill_ratio_after, nested_text, normalized, number, project_fill, projected, required_bigint,
-    route_book_owner, route_hash_matches, route_lifetime, route_signer, routed, routed_for_route,
-    set, string, terminal_route, text, unsigned,
+    CrossJurisdictionApplyResult, bigint, canonical_bool, collection, committed_fill,
+    executed_amounts, field, fill_ratio_after, nested_text, normalized, number, project_fill,
+    projected, required_bigint, route_book_owner, route_hash_matches, route_lifetime, route_signer,
+    routed, routed_for_route, set, string, terminal_route, text, unsigned,
 };
 
 const MAX_FILL_RATIO: u64 = 65_535;
@@ -290,8 +289,8 @@ fn committed_pull_close(
     let kind = "cross_pull_close";
     let pull_id = required_text(data, "pullId", kind)?;
     let binary = text(data, "binary").ok_or_else(|| committed_invalid(kind, "BINARY:MISSING"))?;
-    let proof = required_field(data, "proof", kind)?;
-    let order_id = required_text(proof, "orderId", kind)?.to_string();
+    let binding = required_field(data, "crossJurisdiction", kind)?;
+    let order_id = required_text(binding, "orderId", kind)?.to_string();
     let mut route = state
         .cross_jurisdiction_swaps
         .as_ref()
@@ -303,45 +302,14 @@ fn committed_pull_close(
     let (leg, source_hub_committed) = pull_role(&route, &local, &counterparty, pull_id)?;
     let target_hub_committed =
         nested_text(&route, "target", "entityId").is_some_and(|value| normalized(value) == local);
-    // Each Account checks only its own leg of the proof. A user hears the other leg's terms from the Hub,
-    // so wrong ones refuse both closes. A Hub wrote its own close, and there they are a broken invariant.
-    let refuse = |detail: String| {
-        if source_hub_committed || target_hub_committed {
-            committed_invalid(kind, detail)
-        } else {
-            EntityKernelError::RejectedEntityTx { kind, detail }
-        }
-    };
-    // The Account layer verified the reveal against this commitment; the
+    // The Account layer verified the ladder opening against this Pull; the
     // mirror only decodes the carried ratio (TS `decodeHashLadderBinary`).
     let ratio = xln_rscore_engine::decode_hash_ladder_ratio(binary)
         .map_err(|detail| committed_invalid(kind, detail))?;
-    if unsigned(proof, "fillRatio") != Some(ratio)
-        || text(proof, "routeHash").map(normalized) != text(&route, "routeHash").map(normalized)
-        || text(proof, "sourcePullId")
-            != field(&route, "sourcePull").and_then(|pull| text(pull, "pullId"))
-        || text(proof, "targetPullId")
-            != field(&route, "targetPull").and_then(|pull| text(pull, "pullId"))
-        || text(proof, "binaryHash").map(normalized)
-            != Some(normalized(&close_binary_hash(
-                binary,
-                EntityTxKind::CrossPullClose,
-            )?))
-    {
-        return Err(refuse(format!("PROOF_MISMATCH:{order_id}")));
-    }
-    // ONE economics rule (TS = Rust): both cumulative amounts are the proof
-    // ratio projected onto the route totals; the ratio never rolls back.
     let (committed_ratio, _, _) = committed_fill(&route, EntityTxKind::CrossPullClose)?;
-    let (source, target) = project_fill(&route, ratio, EntityTxKind::CrossPullClose)?;
-    if ratio < committed_ratio
-        || bigint(proof, "cumulativeSourceAmount") != Some(source)
-        || bigint(proof, "cumulativeTargetAmount") != Some(target)
-    {
-        return Err(refuse(format!("ECONOMICS_MISMATCH:{order_id}")));
-    }
     if terminal_route(&route) {
-        if !field(&route, "closeProof").is_some_and(|stored| close_proofs_match(stored, proof)) {
+        // The same close may come again, another one may not.
+        if ratio != committed_ratio {
             return Err(committed_invalid(
                 kind,
                 format!("TERMINAL_REPLAY_MISMATCH:{order_id}"),
@@ -352,6 +320,16 @@ fn committed_pull_close(
         } else {
             Ok(Default::default())
         };
+    }
+    // The ratio never rolls back. A user hears it from the Hub and refuses both
+    // closes. A Hub wrote its own close, and there it is a broken invariant.
+    if ratio < committed_ratio {
+        let detail = format!("PULL_CLOSE_ROLLBACK:{order_id}:{ratio}:{committed_ratio}");
+        return Err(if source_hub_committed || target_hub_committed {
+            committed_invalid(kind, detail)
+        } else {
+            EntityKernelError::RejectedEntityTx { kind, detail }
+        });
     }
     // Only a hub mirror must already be in the clearing states (the hub
     // authored the clear); a user's mirror learns everything from the close.
@@ -371,8 +349,11 @@ fn committed_pull_close(
             ));
         }
     }
-    apply_close_proof_fields(&mut route, proof, EntityTxKind::CrossPullClose)?;
-    set(&mut route, "closeProof", proof.clone())?;
+    set(
+        &mut route,
+        "cumulativeFillRatio",
+        number(ratio, EntityTxKind::CrossPullClose, "FILL_RATIO")?,
+    )?;
     let terminal = if ratio > 0 { "settled" } else { "cancelled" };
     set(&mut route, "status", string(terminal))?;
     set(

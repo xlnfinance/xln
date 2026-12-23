@@ -12,12 +12,6 @@ use crate::lendbook::LendingState;
 use crate::scheduler::CrontabState;
 use crate::swapbook::{OrderbookState, PairPolicy};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum JurisdictionScope {
-    Same,
-    Cross,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommittedAccountTransition {
     pub tx: AccountTx,
@@ -28,7 +22,6 @@ pub struct CommittedAccountTransition {
 pub struct OrderedAccountCommit {
     pub account_id: String,
     pub domain: AccountDomain,
-    pub scope: JurisdictionScope,
     pub committed_via_new_frame: bool,
     pub frame_state_hash: String,
     pub frame_height: u64,

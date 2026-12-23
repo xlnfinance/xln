@@ -9,7 +9,6 @@ import { applyEntityTx } from '../../../core/entity/tx/apply';
 import { validateEntityTx } from '../../../core/entity/tx-validation';
 import type { EntityState } from '../../../core/entity/types';
 import {
-  buildCrossJurisdictionCloseProof,
   buildPreparedCrossJurisdictionRoute,
   withCanonicalCrossJurisdictionRouteHash,
 } from '../../../core/extensions/cross-j';
@@ -57,13 +56,6 @@ const removed = (route: Route, fields: { orderId?: string; sourceEntityId?: stri
 });
 const clear = (orderId: string): EntityTx =>
   ({ type: 'requestCrossJurisdictionClear', data: { orderId, cancelRemainder: true } });
-const close = (route: Route): EntityTx => ({
-  type: 'crossPullClose',
-  data: {
-    counterpartyEntityId: TARGET_USER, pullId: route.targetPull!.pullId, binary: '0x',
-    proof: buildCrossJurisdictionCloseProof(route, '0x'),
-  },
-});
 const materialize = (route: Route): EntityTx =>
   ({ type: 'materializeCrossJurisdictionSwap', data: { proposerSignerId: SOURCE_HUB_SIGNER, route } });
 
@@ -146,7 +138,7 @@ const cases = (): Case[] => {
     { name: 'materialize-without-account', initial: state(SOURCE_HUB, SOURCE_HUB_SIGNER, OTHER, base), tx: materialize(pulls) },
     { name: 'register-too-far', initial: targetHub(), tx: register(far) },
     { name: 'admit-too-far', initial: sourceHub(), tx: admit(far) },
-    { name: 'close-unknown-order', initial: targetHub(), tx: close(resting()) },
+    { name: 'close-unknown-order', initial: sourceHub(), tx: { type: 'crossPullClose', data: { orderId: resting().orderId, binary: '0x' } } },
     { name: 'prepare-wrong-hash', initial: sourceHub(), tx: prepare({ ...base, routeHash: OTHER }) },
     { name: 'prepare-no-time', initial: sourceHub(), tx: prepare({ ...base, createdAt: 0 }) },
     { name: 'prepare-one-pull', initial: sourceHub(), tx: prepare({ ...base, sourcePull: preparedRoute().sourcePull! }) },

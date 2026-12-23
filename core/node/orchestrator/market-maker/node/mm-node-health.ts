@@ -559,7 +559,6 @@ const selectEligibleCrossOfferSpecs = (
       if (!targetAccount || String(targetAccount.status || 'active') !== 'active') return false;
       if (!isAccountWriteLaneIdle(targetAccount)) return false;
       return (
-        !hasCrossRouteRegistered(env, route.source.counterpartyEntityId, route.orderId) &&
         !getPendingCrossRequestOrderIds(route.source.entityId).has(route.orderId) &&
         hasPairMutualCredit(
           env,

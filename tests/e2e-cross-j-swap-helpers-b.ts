@@ -870,30 +870,31 @@ export async function readCrossCloseSnapshots(
       const frames = await api.readPersistedAccountFrameHistory(env, owner, cp, height, {
         maxAccountHeight: height,
       });
-      const pullIds = new Set(
+      const routes = new Map(
         frames.flatMap(frame =>
           frame.accountTxs.flatMap(tx =>
-            tx.type === 'cross_pull_lock' && tx.data.crossJurisdictionRoute.orderId === orderId ? [tx.data.pullId] : [],
+            tx.type === 'cross_pull_lock' && tx.data.crossJurisdictionRoute.orderId === orderId
+              ? [[tx.data.pullId, tx.data.crossJurisdictionRoute] as const]
+              : [],
           ),
         ),
       );
       return frames.flatMap(frame =>
         frame.accountTxs.flatMap(tx => {
-          if (tx.type !== 'cross_pull_close' || !pullIds.has(tx.data.pullId)) return [];
-          const proof = tx.data.proof;
-          if (proof.orderId !== orderId || ![proof.sourcePullId, proof.targetPullId].includes(tx.data.pullId)) {
-            throw new Error(`CROSS_CLOSE_PROOF_IDENTITY_MISMATCH:${orderId}:${tx.data.pullId}`);
+          const route = tx.type === 'cross_pull_close' ? routes.get(tx.data.pullId) : undefined;
+          if (tx.type !== 'cross_pull_close' || !route) return [];
+          if (tx.data.crossJurisdiction.orderId !== orderId) {
+            throw new Error(`CROSS_CLOSE_IDENTITY_MISMATCH:${orderId}:${tx.data.pullId}`);
           }
           return [
             {
-              orderId: proof.orderId,
+              orderId,
               height: frame.height,
               stateHash: frame.stateHash,
               pullId: tx.data.pullId,
-              fillRatio: proof.fillRatio,
-              closeMode: proof.closeMode,
-              cumulativeSourceAmount: proof.cumulativeSourceAmount.toString(),
-              cumulativeTargetAmount: proof.cumulativeTargetAmount.toString(),
+              binary: tx.data.binary,
+              sourceAmount: route.source.amount.toString(),
+              targetAmount: route.target.amount.toString(),
             },
           ];
         }),

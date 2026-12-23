@@ -176,6 +176,15 @@ describe('the order a wallet sends for its swap', () => {
     expect(covered(entity('5b'), route())).toBe(0);
     expect(covered(entity('5e'), route())).toBe(0);
     expect(covered(user, { ...route(), status: 'settled' })).toBe(0);
-    expect(covered(user, route(START + MAX_REVEAL_PORT_SECONDS))).toBe(0);
+    // Moving creation and both deadlines together never changes the coverage interval.
+    expect(covered(user, route(START + MAX_REVEAL_PORT_SECONDS))).toBe(1);
+    const atLimit = START + MAX_REVEAL_PORT_SECONDS;
+    const withDeadline = (sourceDeadline: number) => ({
+      ...route(),
+      sourcePull: pull('source', sourceDeadline),
+      targetPull: pull('target', revealPortDeadline({ sourceDeadline })),
+    });
+    expect(covered(user, withDeadline(atLimit))).toBe(1);
+    expect(covered(user, withDeadline(atLimit + 1))).toBe(0);
   });
 });

@@ -212,11 +212,8 @@ const peerTransactions = ({ left, right }: Parties): readonly AccountTx[] => {
       type: 'cross_pull_close',
       data: {
         pullId: 'never-existed',
+        crossJurisdiction: { orderId: 'order', routeHash: HASHLOCK, leg: 'source' },
         binary: '0x',
-        proof: {
-          orderId: 'order', routeHash: HASHLOCK, sourcePullId: 'never-existed', targetPullId: 'target', fillRatio: 1,
-          cumulativeSourceAmount: 1n, cumulativeTargetAmount: 1n, binaryHash: HASHLOCK, closeMode: 'full',
-        },
       },
     },
   ];

@@ -240,7 +240,6 @@ export const crossJOutcomeReady = (
     const account = getAccountReplica(env, actor, peer);
     if (!account || !isAccountWriteLaneIdle(account)) return false;
     const delta = account.state.deltas.get(tokenId);
-    const proof = route.closeProof;
     assert(
       actor === (localPays ? payer : receiver) && !!first.routeHash && route.routeHash === first.routeHash &&
       route.source.tokenId === sourceToken && route.target.tokenId === targetToken &&
@@ -248,12 +247,8 @@ export const crossJOutcomeReady = (
       `${label} ${leg} signed route and exact amounts`, env,
     );
     assert(
-      proof?.orderId === orderId && proof.routeHash === route.routeHash &&
-      proof.closeMode === (paid ? 'full' : 'pure_cancel') &&
-      proof.fillRatio === (paid ? CROSS_J_MAX_FILL_RATIO : 0) &&
-      proof.cumulativeSourceAmount === (paid ? sourceAmount : 0n) &&
-      proof.cumulativeTargetAmount === (paid ? targetAmount : 0n),
-      `${label} ${leg} close proof`, env,
+      route.cumulativeFillRatio === (paid ? CROSS_J_MAX_FILL_RATIO : 0),
+      `${label} ${leg} close ratio`, env,
     );
     const movement = deriveTransferOffdeltaChange(isLeftEntity(payer, receiver), paid ? amount : 0n);
     assert(

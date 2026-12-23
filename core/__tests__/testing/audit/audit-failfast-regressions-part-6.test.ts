@@ -49,18 +49,14 @@ import { generateLazyEntityId } from '../../../entity/factory';
 
 import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
 
-import {
-  findCrossJurisdictionBookAdmissionForAck,
-} from '../../../books/swap/cross-j/orderbook';
-
 import { openCrossJurisdictionBookAdmission } from '../../../extensions/cross-j/orderbook';
 
 import {
   buildCrossJurisdictionPullBinding,
-  buildCrossJurisdictionCloseProof,
   buildCrossJurisdictionPullReveal,
   buildPreparedCrossJurisdictionRoute,
   deriveCrossJurisdictionPrivateSeed,
+  withCanonicalCrossJurisdictionRouteHash,
 } from '../../../extensions/cross-j/index';
 
 
@@ -91,7 +87,6 @@ import {
   applyCommand,
   createBook,
   getBookOrder,
-  SWAP_LOT_SCALE,
   type OrderbookExtState,
 } from '../../../books/swap';
 
@@ -306,62 +301,6 @@ const makeEntityState = (entityId: string): EntityState => createEntityFrameCand
 
 describe('audit fail-fast regressions', () => {
 
-  test('cross-j fill ack admission secondary index requires matching route hash', () => {
-    const env = createEmptyEnv('cross-fill-ack-admission-regression');
-    env.state.timestamp = 10_000;
-    const sourceHub = `0x${'20'.repeat(32)}`;
-    const sourceUser = `0x${'31'.repeat(32)}`;
-    const targetHub = `0x${'32'.repeat(32)}`;
-    const targetUser = `0x${'33'.repeat(32)}`;
-    const orderId = 'source-admission-regression';
-    const route = buildPreparedCrossJurisdictionRoute(
-      {
-        orderId,
-        sourceSignerId: 'source-user-signer',
-        sourceHubSignerId: 'source-hub-signer',
-        targetHubSignerId: 'target-hub-signer',
-        targetSignerId: 'target-user-signer',
-        source: {
-          jurisdiction: 'base',
-          entityId: sourceUser,
-          counterpartyEntityId: sourceHub,
-          tokenId: 2,
-          amount: 10n * SWAP_LOT_SCALE,
-        },
-        target: {
-          jurisdiction: 'tron',
-          entityId: targetHub,
-          counterpartyEntityId: targetUser,
-          tokenId: 1,
-          amount: 25_000n * SWAP_LOT_SCALE,
-        },
-        status: 'resting',
-        createdAt: env.state.timestamp,
-        updatedAt: env.state.timestamp,
-      },
-      { runtimeSeed: 'cross-fill-ack-admission-regression', now: env.state.timestamp },
-    );
-    const state = makeEntityState(targetHub);
-    const routeHash = route.routeHash || 'route-hash';
-    const admission = {
-      orderId,
-      routeHash,
-      sourceEntityId: sourceUser,
-      bookOwnerEntityId: targetHub,
-      status: 'admitted' as const,
-      route,
-      updatedAt: env.state.timestamp,
-    };
-    state.crossJurisdictionBookAdmissions = new Map([[`${sourceUser.toLowerCase()}:${orderId}`, admission]]);
-
-    expect(findCrossJurisdictionBookAdmissionForAck(state, sourceUser, orderId)).toBe(admission);
-    expect(findCrossJurisdictionBookAdmissionForAck(state, sourceUser, orderId, `0x${'ff'.repeat(32)}`)).toBeNull();
-    expect(findCrossJurisdictionBookAdmissionForAck(state, sourceUser, orderId, routeHash)).toBe(admission);
-    expect(findCrossJurisdictionBookAdmissionForAck(state, targetHub, orderId)).toBeNull();
-    expect(findCrossJurisdictionBookAdmissionForAck(state, targetHub, orderId, `0x${'ff'.repeat(32)}`)).toBeNull();
-    expect(findCrossJurisdictionBookAdmissionForAck(state, targetHub, orderId, routeHash)).toBe(admission);
-  });
-
   test('committed cross-j output is independent of Runtime topology', () => {
     const target = `0x${'ab'.repeat(32)}`;
     const committedSigner = `0x${'cd'.repeat(20)}`;
@@ -496,7 +435,7 @@ describe('audit fail-fast regressions', () => {
       ],
     });
 
-    const afterAck = await handleCrossJurisdictionBookOrderRemovedEntityTx(env, result.newState, {
+    const ack: Extract<EntityTx, { type: 'crossJurisdictionBookOrderRemoved' }> = {
       type: 'crossJurisdictionBookOrderRemoved',
       data: {
         orderId: offerId,
@@ -508,7 +447,18 @@ describe('audit fail-fast regressions', () => {
         removedAt: env.state.timestamp,
         reason: 'account_dispute_prepare',
       },
-    });
+    };
+    // A reused order id alone cannot release a dispute waiting on another route.
+    const { routeHash: _hash, ...terms } = route;
+    const other = withCanonicalCrossJurisdictionRouteHash({ ...terms, createdAt: terms.createdAt + 1 });
+    await expect(handleCrossJurisdictionBookOrderRemovedEntityTx(env, result.newState, {
+      ...ack, data: { ...ack.data, route: other },
+    })).rejects.toThrow('CROSS_J_BOOK_REMOVAL_ACK_ROUTE_HASH_MISMATCH');
+    await expect(handleCrossJurisdictionBookOrderRemovedEntityTx(env, result.newState, {
+      ...ack, data: { ...ack.data, sourceEntityId: targetHub },
+    })).rejects.toThrow('CROSS_J_BOOK_REMOVAL_ACK_ROUTE_MISMATCH');
+    expect(result.newState.accounts.get(sourceUser)?.disputePrepare?.pendingOrderbookRemovalIds).toEqual([offerId]);
+    const afterAck = await handleCrossJurisdictionBookOrderRemovedEntityTx(env, result.newState, ack);
     expect(afterAck.newState.crossJurisdictionSwaps?.get(offerId)).toMatchObject({
       status: 'clear_requested', fillSeq: 2, cumulativeFillRatio: 32_768,
       executionSourceAmount: 500n, executionTargetAmount: 1_000n,
@@ -775,7 +725,7 @@ describe('audit fail-fast regressions', () => {
       data: {
         pullId: route.sourcePull!.pullId,
         binary,
-        proof: buildCrossJurisdictionCloseProof(route, binary),
+        crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'source'),
       },
     };
     const account = makeProposalAccount([closeTx], hubId, userId);

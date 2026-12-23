@@ -2350,28 +2350,6 @@ fn canonical_entity_tx_value(
     ]))
 }
 
-fn assert_cross_j_register_pulls(
-    tx: &CanonicalEntityTx,
-    stage: &'static str,
-) -> Result<(), RuntimeMachineError> {
-    if tx.kind != EntityTxKind::RegisterCrossJurisdictionSwap {
-        return Ok(());
-    }
-    let route = match tx.frame_data() {
-        Some(CanonicalValue::Object(data)) => data
-            .iter()
-            .find_map(|(field, value)| (field == "route").then_some(value)),
-        _ => None,
-    };
-    let has_pull = |name: &str| matches!(route, Some(CanonicalValue::Object(fields)) if fields.iter().any(|(field, _)| field == name));
-    if !has_pull("sourcePull") || !has_pull("targetPull") {
-        return Err(RuntimeMachineError::EntityStateMap(format!(
-            "RUNTIME_CROSS_J_REGISTER_PULLS_LOST:{stage}"
-        )));
-    }
-    Ok(())
-}
-
 fn immediate_cross_j_group(
     command: ImmediateCrossJCommand,
 ) -> Result<PendingEntityGroup, RuntimeMachineError> {
@@ -2407,9 +2385,6 @@ fn immediate_cross_j_group(
             "RUNTIME_CROSS_J_WRAPPER_DECODE_FAILED".into(),
         ));
     };
-    for tx in &decoded.entity_txs {
-        assert_cross_j_register_pulls(tx, "WRAPPER_DECODE")?;
-    }
     Ok(PendingEntityGroup {
         entity_id: command.target.entity_id,
         signer_id: command.target.signer_id,
@@ -2476,9 +2451,6 @@ fn collect_immediate_cross_j_commands(
                 )),
             })
             .collect::<Result<Vec<_>, _>>()?;
-        for tx in &entity_txs {
-            assert_cross_j_register_pulls(tx, "ENTITY_OUTPUT")?;
-        }
         if let Some(position) = positions.get(&target).copied() {
             commands[position].entity_txs.extend(entity_txs);
         } else {

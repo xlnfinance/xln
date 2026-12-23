@@ -67,38 +67,11 @@ fn local_admission_identity(tx: &AccountTx) -> Result<Option<Vec<u8>>, StateErro
         .map_err(|error| StateError::AccountStateRoot(error.to_string()))
 }
 
-fn is_truthy_canonical_value(value: &CanonicalValue) -> bool {
-    match value {
-        CanonicalValue::Null => false,
-        CanonicalValue::Bool(value) => *value,
-        CanonicalValue::Number(value) => value.as_str() != "0" && value.as_str() != "-0",
-        CanonicalValue::BigInt(value) => value != &0.into(),
-        CanonicalValue::String(value) => !value.is_empty(),
-        CanonicalValue::Array(_)
-        | CanonicalValue::Map(_)
-        | CanonicalValue::Set(_)
-        | CanonicalValue::Object(_) => true,
-    }
-}
-
 fn is_dispute_evidence_tx(tx: &AccountTx) -> bool {
-    match tx {
-        AccountTx::SwapResolve { .. } => true,
-        AccountTx::CrossPullClose { data } => {
-            let CanonicalValue::Object(fields) = data else {
-                return false;
-            };
-            let has_binary = fields.iter().any(|(name, value)| {
-                name == "binary" && matches!(value, CanonicalValue::String(_))
-            });
-            let has_proof = fields
-                .iter()
-                .find_map(|(name, value)| (name == "proof").then_some(value))
-                .is_some_and(is_truthy_canonical_value);
-            has_binary && has_proof
-        }
-        _ => false,
-    }
+    matches!(
+        tx,
+        AccountTx::SwapResolve { .. } | AccountTx::CrossPullClose { .. }
+    )
 }
 
 /// FX-3 (proofs/fixes.md, decision D4): one enqueue row rejected at

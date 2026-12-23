@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 /// The cross-market work of one Account frame, read from its wire transactions.
 pub(crate) struct CrossFrame<'a> {
@@ -19,29 +19,21 @@ pub(crate) struct CrossFrame<'a> {
 impl<'a> CrossFrame<'a> {
     /// `None` for a frame without cross-market work.
     pub(crate) fn read(txs: &'a [Value], phase: &str) -> Option<Self> {
-        let data = |kind: &'static str, keep: &dyn Fn(&Value) -> bool| {
+        let legs = |kind: &'static str, leg: &str| {
             txs.iter()
                 .filter(|tx| tx["type"] == kind)
                 .map(|tx| &tx["data"])
-                .filter(|data| keep(data))
+                .filter(|data| data["crossJurisdiction"]["leg"] == leg)
                 .collect::<Vec<_>>()
         };
-        let pulls = |leg: &str| {
-            data("cross_pull_lock", &|pull| {
-                pull["crossJurisdiction"]["leg"] == leg
-            })
-        };
-        let closes = |leg: &str| {
-            data("cross_pull_close", &|close| {
-                close["pullId"] == close["proof"][format!("{leg}PullId")]
-            })
-        };
+        let pulls = |leg| legs("cross_pull_lock", leg);
+        let closes = |leg| legs("cross_pull_close", leg);
         let (source_pulls, target_pulls) = (pulls("source"), pulls("target"));
         let (source_closes, target_closes) = (closes("source"), closes("target"));
         let mut keys = source_pulls
             .iter()
             .chain(&target_pulls)
-            .map(|data| format!("open\0{}", open_key(data)))
+            .map(|data| open_key(data))
             .chain(
                 source_closes
                     .iter()
@@ -79,42 +71,22 @@ pub(crate) fn lower_text(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_ascii_lowercase()
 }
 
-fn open_key(data: &Value) -> String {
+fn order_key(data: &Value) -> String {
+    let binding = &data["crossJurisdiction"];
     format!(
         "{}\0{}",
-        data["crossJurisdiction"]["orderId"]
-            .as_str()
-            .unwrap_or_default()
-            .trim(),
-        lower_text(&data["crossJurisdiction"]["routeHash"]).trim()
+        binding["orderId"].as_str().unwrap_or_default().trim(),
+        lower_text(&binding["routeHash"]).trim()
     )
 }
 
+fn open_key(data: &Value) -> String {
+    format!("open\0{}", order_key(data))
+}
+
 fn close_key(data: &Value) -> String {
-    let proof = &data["proof"];
-    let mut key = Map::from_iter([
-        ("operation".into(), Value::String("close".into())),
-        ("binary".into(), data["binary"].clone()),
-    ]);
-    for field in [
-        "orderId",
-        "routeHash",
-        "sourcePullId",
-        "targetPullId",
-        "fillRatio",
-        "cumulativeSourceAmount",
-        "cumulativeTargetAmount",
-        "binaryHash",
-        "closeMode",
-    ] {
-        let value = if matches!(field, "routeHash" | "binaryHash") {
-            Value::String(lower_text(&proof[field]))
-        } else {
-            proof[field].clone()
-        };
-        key.insert(field.into(), value);
-    }
-    Value::Object(key).to_string()
+    let binary = data["binary"].as_str().unwrap_or_default();
+    format!("close\0{}\0{binary}", order_key(data))
 }
 
 fn paired_pulls(source: &[&Value], target: &[&Value]) -> bool {
@@ -138,16 +110,12 @@ fn paired_pulls(source: &[&Value], target: &[&Value]) -> bool {
 }
 
 fn paired_closes(source: &[&Value], target: &[&Value]) -> bool {
+    let target_keys = target
+        .iter()
+        .map(|data| close_key(data))
+        .collect::<Vec<_>>();
     source.len() == target.len()
-        && source.iter().all(|left| {
-            let matches = target
-                .iter()
-                .filter(|right| close_key(left) == close_key(right))
-                .collect::<Vec<_>>();
-            let [right] = matches.as_slice() else {
-                return false;
-            };
-            left["pullId"] == left["proof"]["sourcePullId"]
-                && right["pullId"] == right["proof"]["targetPullId"]
-        })
+        && source
+            .iter()
+            .all(|data| target_keys.contains(&close_key(data)))
 }

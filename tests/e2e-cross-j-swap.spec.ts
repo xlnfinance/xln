@@ -1499,15 +1499,12 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
         const bobFullResolve = await timedStep('cross_j_swap.full.bob_price_improvement', () =>
           waitForCrossCloseSnapshot(bobPage, bobRpc2.entityId, targetHubId, bobFullOrderId),
         );
-        expect(bobFullResolve.fillRatio, 'Bob close consumes the full signed target ratio').toBe(65_535);
+        expect(bobFullResolve.binary, 'the full ladder secret closes the whole order').toMatch(/^0x[0-9a-f]{64}$/);
         expect(bobFullResolve.orderId, 'signed close belongs to Bob’s exact full order').toBe(bobFullOrderId);
-        expect(bobFullResolve.closeMode, 'full fill closes the order without an explicit remainder cancel').toBe(
-          'full',
-        );
-        expect(bobFullResolve.cumulativeSourceAmount, 'The route retains the signed 78 USDC dispute ceiling').toBe(
+        expect(bobFullResolve.sourceAmount, 'The route retains the signed 78 USDC dispute ceiling').toBe(
           tokenAmount(USDC, 78n).toString(),
         );
-        expect(bobFullResolve.cumulativeTargetAmount, 'Bob receives exactly the committed 0.03 WETH target').toBe(
+        expect(bobFullResolve.targetAmount, 'Bob receives exactly the committed 0.03 WETH target').toBe(
           (tokenAmount(WETH, 3n) / 100n).toString(),
         );
         const bobFullAfter = await readCrossState(bobPage, bobRpc2, targetHubId);

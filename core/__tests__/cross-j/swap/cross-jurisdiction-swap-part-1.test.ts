@@ -43,7 +43,6 @@ import { collectReplicaMempoolWakeInputs } from '../../../runtime/mempool/work';
 import { safeStringify } from '../../../protocol/serialization';
 
 import {
-  buildCrossJurisdictionCloseProof,
   buildCrossJurisdictionPullBinding,
   buildPreparedCrossJurisdictionRoute,
   withCanonicalCrossJurisdictionRouteHash,
@@ -415,14 +414,13 @@ describe('cross-jurisdiction hashledger swap', () => {
       },
       { runtimeSeed: env.runtimeSeed, now: env.state.timestamp },
     );
-    const proof = buildCrossJurisdictionCloseProof(route, '0x');
     const closeInput = (
       entityId: string,
       signerId: string,
       fromEntityId: string,
       pullId: string,
       account: ReturnType<typeof makeAccount>,
-      txProof = proof,
+      binary = '0x',
     ): RoutedEntityInput => ({
       entityId,
       signerId,
@@ -448,7 +446,11 @@ describe('cross-jurisdiction hashledger swap', () => {
                 accountTxs: [
                   {
                     type: 'cross_pull_close',
-                    data: { pullId, binary: '0x', proof: txProof },
+                    data: {
+                      pullId,
+                      crossJurisdiction: buildCrossJurisdictionPullBinding(route, entityId === sourceUser ? 'source' : 'target'),
+                      binary,
+                    },
                   },
                 ],
               },
@@ -486,7 +488,7 @@ describe('cross-jurisdiction hashledger swap', () => {
       targetHub,
       route.targetPull!.pullId,
       makeAccount(targetUser, targetHub, targetJ),
-      { ...proof, cumulativeTargetAmount: proof.cumulativeTargetAmount + 1n },
+      `0x${'00'.repeat(32)}`,
     );
     expect(selectPotentialCrossJAccountInputPairs([sourceInput, mismatchedTarget])).toEqual([]);
     expect(selectMatchedCrossJAccountInputPairs(env, [sourceInput, mismatchedTarget]).inputs).toEqual([]);

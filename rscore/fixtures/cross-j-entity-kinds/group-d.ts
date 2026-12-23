@@ -315,7 +315,7 @@ export const executeCrossJEntityKindsGroupD = async () => {
     .flatMap(output => output.entityTxs ?? [])
     .find(tx => tx.type === 'crossPullClose');
   if (!targetClose || targetClose.type !== 'crossPullClose') throw new Error('GROUP_D_TARGET_CLOSE_MISSING');
-  // Target learns the fill from the proof alone, using its own resting order.
+  // Target learns the fill from the binary alone, using its own resting order.
   const resting: CrossJurisdictionSwapRoute = { ...preparedRoute(), status: 'resting' };
   const targetState = state(TARGET_HUB, TARGET_HUB_SIGNER, TARGET_USER, resting);
   addPull(targetState, TARGET_USER, resting, 'target');

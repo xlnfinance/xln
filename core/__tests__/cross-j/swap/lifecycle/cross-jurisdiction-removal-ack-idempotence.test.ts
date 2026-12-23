@@ -8,7 +8,6 @@ import { applyEntityTx } from '../../../../entity/tx/apply';
 import { applyAccountTxToMutableReplica } from '../../../../account/tx/apply';
 import { createDefaultDelta } from '../../../../account/state/delta';
 import {
-  buildCrossJurisdictionCloseProof,
   buildCrossJurisdictionPullBinding,
   buildPreparedCrossJurisdictionRoute,
   isCrossJurisdictionTerminalStatus,
@@ -113,7 +112,7 @@ test('remote removal ack after close/retirement is an exact idempotent no-op', a
     data: {
       pullId: sourcePull.pullId,
       binary: '0x',
-      proof: buildCrossJurisdictionCloseProof(clearingRoute, '0x'),
+      crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'source'),
     },
   };
   const closed = await applyAccountTxToMutableReplica(
