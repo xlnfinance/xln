@@ -1,4 +1,4 @@
-import { expect, test, type Page, type WebSocket } from '@playwright/test';
+import { expect, flowStep, test, type Page, type WebSocket } from './test';
 import { formatUnits, parseUnits } from 'ethers';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { deriveSwapFillPolicyFee } from '../../core/account/swap/swap-net-authorization';
@@ -91,11 +91,13 @@ async function swapAndLock(page: Page, screenshot: string) {
   // The selected test hub opens WETH alongside USDC ($50k at the opening reference).
   expect(before.wethCredit).toBe(parseUnits('20', 18).toString());
   expect(before.wethCapacity).toBe(before.wethCredit);
+  await flowStep('Open Swap and wait for the live order book.');
   await page.getByTestId('back').click();
   await page.getByTestId('home-swap').click();
   const book = page.getByTestId('orderbook').locator('visible=true').first();
   await expect(book).toHaveAttribute('data-status', 'live', { timeout: 15_000 });
   const hubFee = page.getByTestId('swap-hub-fee');
+  await flowStep('Take the best price from the book.');
   await ticketAtBestLevel(page, 'ask');
   const feeBps = Number(await hubFee.getAttribute('data-fee-bps'));
   await expect(hubFee).toContainText(`${feeBps / 100}%`);
@@ -143,6 +145,7 @@ async function swapAndLock(page: Page, screenshot: string) {
   const validGive = await giveInput.inputValue();
   const limit = page.getByTestId('swap-limit-price');
   const bestPrice = await limit.inputValue();
+  await flowStep('Edit the price and the amount: mistakes are refused.');
   await limit.fill('2500.5');
   await giveInput.fill('10');
   await expect(submit).toBeDisabled();
@@ -164,6 +167,7 @@ async function swapAndLock(page: Page, screenshot: string) {
     expect(rejected.pending).toBe(false);
     expect(rejected.mempool).toBe(0);
   }
+  await flowStep('Enter a valid amount.');
   await giveInput.fill(validGive);
   await expect(submit).toBeEnabled();
   await submit.dblclick();
@@ -192,6 +196,7 @@ async function swapAndLock(page: Page, screenshot: string) {
   console.log(
     `SWAP_COMMITTED accountHeight=${after.height} usdcDebit=${debit} wethReceived=${received} permanentWethCredit=${after.wethCredit} root=${after.root}`,
   );
+  await flowStep('Find the swap in the history.');
   await page.getByTestId('nav-activity').first().click();
   await page.getByRole('button', { name: 'Swaps', exact: true }).click();
   const history = page.getByTestId('swap-history-order');
@@ -223,6 +228,7 @@ async function swapAndLock(page: Page, screenshot: string) {
     ),
   );
   console.log('SWAP_HISTORY_MS', Date.now() - started, 'fee', String(fee));
+  await flowStep('Read the exact balances on Home.');
   await page.getByTestId('nav-home').first().click();
   expect(marketSockets.length).toBeGreaterThan(0);
   await expect.poll(() => marketSockets.every(socket => socket.isClosed())).toBe(true);
@@ -237,6 +243,7 @@ async function swapAndLock(page: Page, screenshot: string) {
   await expect(page.getByTestId('home-send-capacity')).toContainText('WETH');
   await mkdir(directory, { recursive: true });
   await page.screenshot({ path: `${directory}/${screenshot}.png`, fullPage: true, animations: 'disabled' });
+  await flowStep('Reload: the wallet locks.');
   await page.reload();
   await expect(page.getByRole('button', { name: 'Continue', exact: true })).toBeVisible();
   expect(pageErrors).toEqual([]);
@@ -275,6 +282,7 @@ test(
   { tag: '@functional' },
   async ({ page: original, browser, baseURL }) => {
     test.setTimeout(90_000);
+    await flowStep('Swap once and lock the wallet.');
     const { wallet, evidence } = await swapAndLock(original, 'weth-before-recovery');
     const storageState = await original.context().storageState({ indexedDB: true });
     await original.close();
@@ -288,6 +296,7 @@ test(
     });
     const started = Date.now();
     try {
+      await flowStep('Open the wallet again in a new window.');
       await page.goto('/');
       await reopenStack(page, wallet);
       await expect(page.getByTestId('home-swap')).toBeEnabled();
@@ -296,6 +305,7 @@ test(
       expect(restored).toEqual(evidence.after);
       await expect(page.getByTestId('token-net-USDC')).toHaveText(formatUnits(BigInt(evidence.after.usdc), 6));
       await expect(page.getByTestId('token-net-WETH')).toHaveText(formatUnits(BigInt(evidence.after.weth), 18));
+      await flowStep('Check the balances and the credit.');
       await expectDollarScale(page);
       await expectSharedCredit(page, evidence.hubId);
       await page.screenshot({ path: '/tmp/xln-home-mixed-desktop.png', fullPage: true });
@@ -307,6 +317,7 @@ test(
       await page.setViewportSize({ width: 1280, height: 860 });
       const recoveredOrders = await readOrders(page, evidence.hubId);
       expect(recoveredOrders).toEqual(evidence.orders);
+      await flowStep('Check that the history has the swap once.');
       await page.getByTestId('nav-activity').first().click();
       await page.getByRole('button', { name: 'Swaps', exact: true }).click();
       const history = page.getByTestId('swap-history-order');
@@ -331,6 +342,7 @@ test(
 
 test('Home opens each swap in the requested network mode', { tag: '@functional' }, async ({ page }) => {
   await enterStack(page);
+  await flowStep('Open a cross-swap from Home in Pro mode.');
   await page.getByTestId('mode-pro').click();
   await page.getByRole('button', { name: 'Cross-Jurisdiction Swap', exact: true }).click();
   const screen = page.getByTestId('swap-screen');
@@ -338,9 +350,11 @@ test('Home opens each swap in the requested network mode', { tag: '@functional' 
   await expect(page.getByTestId('swap-cross-mode')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByText('Your other account', { exact: true })).toBeVisible();
 
+  await flowStep('Switch to one network.');
   await page.getByRole('button', { name: 'Same network', exact: true }).click();
   await expect(screen).toHaveAttribute('data-route-mode', 'same');
   await expect(page.getByText('Your other account', { exact: true })).toBeHidden();
+  await flowStep('Open a normal swap from Home.');
   await page.getByTestId('back').click();
   await page.getByTestId('home-swap').click();
   await expect(screen).toHaveAttribute('data-route-mode', 'same');

@@ -29,6 +29,31 @@ const withLedger = (run: (path: string) => void): void => {
 };
 
 describe('selective rerun ledger', () => {
+  test('a failure started from the QA page stays out of the ledger that blocks release runs', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'xln-page-rerun-'));
+    try {
+      const module = resolve('core/scripts/e2e/harness/selective-rerun/ledger.ts');
+      const entry = { kind: 'e2e', target: 'tests/a.spec.ts::b', failedCodeHash: CODE_HASH, failedAt: 'now', reason: 'x' };
+      const fail = (env: Record<string, string>) => {
+        const { XLN_FLOW_RERUN_LEDGER: _own, ...inherited } = process.env;
+        const child = spawnSync(process.execPath, ['--no-env-file', '-e',
+          `import { recordSelectiveRerunFailure } from ${JSON.stringify(module)}; recordSelectiveRerunFailure(${JSON.stringify(entry)});`,
+        ], { cwd, env: { ...inherited, ...env }, encoding: 'utf8' });
+        expect(child.stderr).toBe('');
+        expect(child.status).toBe(0);
+      };
+      const release = join(cwd, '.logs/qa/selective-reruns.json');
+      const page = join(cwd, 'page.json');
+      fail({ XLN_FLOW_RERUN_LEDGER: page });
+      expect(readSelectiveRerunLedger(page).unresolved.length).toBe(1);
+      expect(readSelectiveRerunLedger(release).unresolved).toEqual([]);
+      fail({});
+      expect(readSelectiveRerunLedger(release).unresolved.length).toBe(1);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   test('wallet reruns use the owning UI and preserve the exact title', () => {
     const title = "user's wallet pays $5";
     for (const [file, ui] of [['e2e-file-restore.spec.ts', 'react'], ['lending/e2e-svelte-principal.spec.ts', 'svelte']] as const) {

@@ -1,3 +1,4 @@
+import { flowStep } from '../../utils/flow/recorder.mts';
 import { test, expect, type Page } from '../../global-setup.mts';
 import { Wallet } from 'ethers';
 import { API_BASE_URL, APP_BASE_URL, getHealth } from '../../utils/e2e-baseline';
@@ -100,10 +101,12 @@ test.describe('E2E User Journey', () => {
         if (!id || !/^0x[0-9a-f]{64}$/.test(id)) throw new Error(`ONBOARDING_HUB_UNAVAILABLE:${name}`);
         return { name, id };
       });
+      await flowStep('See the first Account.');
       // Current React opens one discovered account. Additional counterparties require
       // explicit user intent; the retired Svelte auto-join preference is not restored.
       await expect(page.getByTestId('account-row')).toHaveCount(1);
       for (const [index, hub] of hubs.slice(1).entries()) {
+        await flowStep(`Open an Account with ${hub.name} and set its credit limit.`);
         await page.getByRole('button', { name: 'Connect another account', exact: true }).click();
         const sheet = page.getByRole('dialog', { name: 'Open account', exact: true });
         await sheet.getByTestId('open-account-target').fill(hub.id);
@@ -130,6 +133,7 @@ test.describe('E2E User Journey', () => {
         await sheet.getByRole('button', { name: 'Propose account', exact: true }).click();
         await expect(page.getByTestId('account-row')).toHaveCount(index + 2);
       }
+      await flowStep('Check the three Accounts.');
       await expectDeliveryDrained(page, expect);
       const accounts = await Promise.all(hubs.map(async hub => ({ hub, account: await readAccount(page, hub.id) })));
       for (const { account } of accounts) {
@@ -142,6 +146,7 @@ test.describe('E2E User Journey', () => {
         expect(account.offers).toBe(0);
         for (const hold of account.holds) expect(hold).toMatchObject({ outgoing: '0', incoming: '0' });
       }
+      await flowStep('Open Swap.');
       await page.getByTestId('home-swap').click();
       await expect(page.getByRole('button', { name: 'Same network', exact: true })).toHaveClass('active');
       await expect(page.getByTestId('swap-cross-mode')).toHaveAttribute('aria-pressed', 'false');
@@ -161,6 +166,7 @@ test.describe('E2E User Journey', () => {
     async ({ page }, info) => {
       await gotoApp(page);
       const wallet = await createWalletIdentity(page, 'journey-faucet', randomMnemonic());
+      await flowStep('Open the first Account.');
       await expect(page.getByTestId('account-row')).toHaveCount(1);
       await page.getByTestId('account-row').click();
       const hubId = new URL(page.url()).pathname.split('/accounts/')[1];
@@ -168,6 +174,7 @@ test.describe('E2E User Journey', () => {
       await expectDeliveryDrained(page, expect);
       const before = await readAccount(page, hubId);
       const persistedBefore = await getPersistedReceiptCursor(page);
+      await flowStep('Get 100 test USDC.');
       await page.getByTestId('back').click();
       const responsePromise = page.waitForResponse(
         response =>
@@ -187,6 +194,7 @@ test.describe('E2E User Journey', () => {
       expect(BigInt(funded.usdcSpendable) - BigInt(before.usdcSpendable)).toBe(100_000_000n);
       expect(funded.height).toBeGreaterThan(before.height);
       expect(funded.root).not.toBe(before.root);
+      await flowStep('The chain makes an empty block: nothing changes in the wallet.');
       const persistedAfter = await getPersistedReceiptCursor(page);
       expect(persistedAfter.nextHeight).toBeGreaterThan(persistedBefore.nextHeight);
       await expect

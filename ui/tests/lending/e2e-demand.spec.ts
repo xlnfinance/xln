@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, flowStep, test } from '../test';
 import { enterStack, reopenStack, readWalletCheckpoint } from '../stack';
 import { readAccount, readPools, setCreditLimit } from './financial-evidence';
 import { setBankPolicy } from './bank-policy';
@@ -14,6 +14,7 @@ test(
       if (message.type() === 'error') errors.push(message.text());
     });
     const wallet = await enterStack(page);
+    await flowStep('Get 100 test USDC.');
     await page.getByTestId('home-faucet').click();
     await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received');
     await page.getByTestId('account-row').first().click();
@@ -22,6 +23,7 @@ test(
     const ids = { ownerId: wallet.entityId, hubId, tokenId: 1 };
     await setCreditLimit(page, ids, '100', '100000000');
     await setBankPolicy(page, ids, { termId: 'demand', savingsInterestBps: 500, loanInterestBps: 0 });
+    await flowStep('Lend 5 USDC with withdrawal on demand.');
     await page.getByTestId('nav-manage').locator('visible=true').first().click();
     await page.getByTestId('manage-lend').click();
     await expect(page.getByRole('button', { name: 'On demand', exact: true })).toHaveClass(/active/);
@@ -37,9 +39,11 @@ test(
     await expect(page.getByText(/On demand · 2.00% per year · open/)).toBeVisible();
     await expect.poll(async () => (await readAccount(page, ids)).balance).toBe('95000000');
     const before = await readAccount(page, ids);
+    await flowStep('Reload the page.');
     await page.reload();
     await reopenStack(page, wallet);
     await expect.poll(async () => (await readAccount(page, ids)).balance).toBe(before.balance);
+    await flowStep('Withdraw the savings.');
     await page.getByTestId('nav-manage').locator('visible=true').first().click();
     await page.getByTestId('manage-lend').click();
     await expect(page.getByText(/On demand · 2.00% per year · open/)).toBeVisible();

@@ -1,3 +1,4 @@
+import { flowStep } from '../../utils/flow/recorder.mts';
 import type { RuntimeAdapterStatus, RuntimeReplica } from '../../../core/node/api/public/runtime-module';
 import type { VaultMeta } from '../../../ui/src/runtime/store';
 import { createWalletIdentity } from '../../../ui/tests/wallet-ui';
@@ -34,6 +35,7 @@ async function expectVaultMetadata(
   mnemonic: string,
   count: number,
 ): Promise<void> {
+  await flowStep('Check that it is the expected wallet.');
   const saved = await page.evaluate(() => {
     const debug = (window as TestWindow).__xln;
     if (!debug) throw new Error('CURRENT_WALLET_DIAGNOSTICS_MISSING');
@@ -68,6 +70,7 @@ async function expectVaultMetadata(
 }
 
 async function deriveBrainvaultInUi(page: Page, name: string, passphrase: string, shards: number): Promise<void> {
+  await flowStep(`Create a wallet from the name ${name} and a password.`);
   await expect(page.locator('[data-testid="gate-stack"][data-state="online"]')).toBeVisible();
   await page.getByRole('button', { name: /Create a wallet/ }).click();
   await page.getByLabel('Name', { exact: true }).fill(name);
@@ -235,6 +238,7 @@ test.describe('brainvault parity', () => {
       await expect.poll(() => readCurrentHubIds(page)).toHaveLength(3);
       const hubs = await readCurrentHubIds(page);
       for (const hub of hubs) await connectRuntimeToHub(page, identity, hub);
+      await flowStep('Publish a public profile.');
       await page.locator('[data-testid="nav-settings"]:visible').click();
       await page.getByTestId('profile-name').fill('standalone live profile');
       await page.getByLabel('Website', { exact: true }).fill('https://example.com/standalone');
@@ -250,6 +254,7 @@ test.describe('brainvault parity', () => {
       expect(canonical.replicaKey).toBe(`${canonical.entityId}:${canonical.signerId}`);
       expect(canonical.height).toBeGreaterThan(0);
       expect(canonical.accountIds).toEqual(hubs);
+      await flowStep('Reload and unlock with the password.');
       const advertised = await readAdvertisedHubIds(page);
       expect(canonical.accountIds.every(id => advertised.includes(id))).toBe(true);
       // Only this exact recipient's transient reload disconnect may retain routing outputs.
@@ -278,6 +283,7 @@ test.describe('brainvault parity', () => {
     async ({ page }) => {
       await gotoApp(page, { appBaseUrl: APP_BASE_URL });
       const old = await createWalletIdentity(page, 'alice', selectDemoMnemonic('alice'));
+      await flowStep('Lock the wallet.');
       await page.locator('[data-testid="nav-settings"]:visible').click();
       await page.getByRole('button', { name: 'Lock', exact: true }).click();
       const oracle = await deriveBrainvaultOracle('embedded add runtime', 'ced-add-runtime-42', 1);

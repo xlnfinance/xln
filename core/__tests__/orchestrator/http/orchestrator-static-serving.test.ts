@@ -75,3 +75,23 @@ test('configured current wallet build is authoritative and missing builds fail l
     else process.env['XLN_UI_BUILD_DIR'] = previous;
   }
 });
+test('a deployed server hands out recorded test runs and can never start one', async () => {
+  const serve = build();
+  const root = mkdtempSync(join(tmpdir(), 'xln-qa-evidence-')); roots.push(root);
+  mkdirSync(join(root, 'qa/flows'), { recursive: true });
+  writeFileSync(join(root, 'qa/flows/index.json'), '{"runs":[]}');
+  writeFileSync(join(root, 'qa/private.json'), 'secret');
+  const previous = process.env['QA_EVIDENCE_ROOT'];
+  process.env['QA_EVIDENCE_ROOT'] = root;
+  try {
+    expect(await (await serve('/qa-evidence/index.json'))?.text()).toBe('{"runs":[]}');
+    expect((await serve('/qa-evidence/runs/missing/run.json'))?.status).toBe(404);
+    expect((await serve('/qa-evidence/%2e%2e/private.json'))?.status).toBe(403);
+    for (const path of ['/__qa/run', '/__qa/stop', '/qa-evidence/index.json']) expect(await serve(path, 'POST')).toBeNull();
+  } finally {
+    if (previous === undefined) delete process.env['QA_EVIDENCE_ROOT'];
+    else process.env['QA_EVIDENCE_ROOT'] = previous;
+  }
+  const deployed = ['core/node/orchestrator/orchestrator.ts', 'core/node/api/server/index.ts', 'core/node/api/server/static-assets.ts'];
+  for (const file of deployed) expect(readFileSync(file, 'utf8')).not.toContain('qa/flow/');
+});

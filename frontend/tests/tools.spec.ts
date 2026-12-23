@@ -52,7 +52,7 @@ test('Tools keeps diagnostics out of wallet navigation on desktop and mobile', {
     await page.setViewportSize({ width: 360, height: 800 });
     await expect(bar.getByRole('link', { name: 'Tools' })).toBeInViewport();
     await page.locator('.directory a[href="/qa"]').click();
-    await expect(page.getByTestId('qa-recordings')).toBeVisible();
+    await expect(page.getByTestId('qa-panel')).toBeVisible();
     await bar.getByRole('link', { name: 'Tools' }).click();
     await expect(page.locator('#network')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);

@@ -1,15 +1,19 @@
-import { expect, test } from '@playwright/test';
+import { expect, flowStep, test } from './test';
 
 test('the primary wallet retains funding, journal filters and Pro tools in Ledger', { tag: '@functional' }, async ({ page }, info) => {
   await page.setViewportSize({ width: 1366, height: 960 });
+  await flowStep('Open the entry page on a laptop.');
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Open your wallet' })).toBeVisible();
   await expect(page.getByRole('heading', { level: 1, name: /XLN\s*Wallet/i })).toBeVisible();
   await page.screenshot({ path: info.outputPath('entrance.png'), animations: 'disabled' });
+  await flowStep('Open the test wallet.');
   await page.getByTestId('gate-learn').click();
   await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 30_000 });
+  await flowStep('Get 100 test USDC.');
   await page.getByTestId('home-faucet').click();
   await expect(page.getByTestId('home-total')).toHaveText('$100.00', { timeout: 30_000 });
+  await flowStep('Filter the journal by received and sent.');
   const journal = page.getByRole('region', { name: 'Transaction journal' });
   const received = journal.getByRole('button', { name: 'Received', exact: true });
   await received.click();
@@ -18,10 +22,12 @@ test('the primary wallet retains funding, journal filters and Pro tools in Ledge
   await journal.getByRole('button', { name: 'Sent', exact: true }).click();
   await expect(journal.getByText(/100(?:\.0+)?\s*USDC/i)).toHaveCount(0);
   await journal.getByRole('button', { name: 'All', exact: true }).click();
+  await flowStep('Switch to Pro mode and back.');
   await page.getByTestId('mode-pro').click();
   await expect(page.getByTestId('pro-flow-inspector')).toBeVisible();
   await page.getByTestId('mode-simple').click();
   await page.screenshot({ path: info.outputPath('overview.png'), fullPage: true, animations: 'disabled' });
+  await flowStep('Choose the light appearance.');
   await page.getByTestId('nav-settings').locator('visible=true').first().click();
   await page.getByTestId('settings-appearance-tab').click();
   await expect(page.getByTestId('density-comfort')).toHaveAttribute('aria-pressed', 'true');
@@ -31,6 +37,7 @@ test('the primary wallet retains funding, journal filters and Pro tools in Ledge
   await expect(page.getByTestId('home-total')).toHaveText('$100.00');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   await page.screenshot({ path: info.outputPath('light.png'), fullPage: true, animations: 'disabled' });
+  await flowStep('Look at the wallet on a phone.');
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByTestId('home-pay')).toBeEnabled();
   await expect(page.getByTestId('home-open-account')).toBeVisible();
@@ -43,6 +50,7 @@ test('the primary wallet retains funding, journal filters and Pro tools in Ledge
   await expect(page.getByTestId('web-security-banner')).toHaveCount(1);
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
   await page.screenshot({ path: info.outputPath('phone.png'), animations: 'disabled' });
+  await flowStep('Open Activity, Home and Pay on the phone.');
   await activity.click();
   await expect(page).toHaveURL(/\/activity$/);
   await tabs.getByTestId('nav-home').click();

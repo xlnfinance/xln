@@ -1,3 +1,4 @@
+import { flowStep } from '../../../tests/utils/flow/recorder.mts';
 import { expect, type Page } from '@playwright/test';
 
 /** Signs the reviewed loan; the receipt opens once the request left the wallet. */
@@ -10,6 +11,7 @@ export async function confirmLoan(page: Page): Promise<void> {
 
 /** `rate` is the highest percent per term the borrower accepts. */
 export async function submitLoanRequest(page: Page, termLabel: string, rate: string): Promise<void> {
+  await flowStep(`Ask the bank for a loan at ${rate} percent.`);
   await page.getByTestId('nav-manage').locator('visible=true').first().click();
   await page.getByTestId('manage-lend').click();
   await page.getByTestId('lend-side-borrow').click();

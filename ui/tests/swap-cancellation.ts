@@ -1,3 +1,4 @@
+import { flowStep } from '../../tests/utils/flow/recorder.mts';
 import type { Page, TestInfo, expect as PlaywrightExpect } from '@playwright/test';
 type Expect = typeof PlaywrightExpect;
 import { formatUnits, parseUnits } from 'ethers';
@@ -14,12 +15,14 @@ export async function verifyRestingSwapCancellation(
 ): Promise<void> {
   await page.setViewportSize({ width: 390, height: 844 });
   const reopen = await enter();
+  await flowStep('Get 100 test USDC.');
   await page.getByTestId('home-faucet').click();
   await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received');
   await page.getByTestId('account-row').first().click();
   const hubId = new URL(page.url()).pathname.split('/accounts/')[1];
   if (!hubId || !/^0x[0-9a-f]{64}$/.test(hubId)) throw new Error('Expected fresh wallet hub Account');
   await page.getByTestId('back').click();
+  await flowStep('Open Swap and wait for the live order book.');
   await page.getByTestId('home-swap').click();
   const book = page.getByTestId('orderbook').locator('visible=true').first();
   await expect(book).toHaveAttribute('data-status', 'live', { timeout: 15_000 });
@@ -30,6 +33,7 @@ export async function verifyRestingSwapCancellation(
   const quotedWant = parseUnits(await want.inputValue(), 18);
   expect(quotedGive).toBeGreaterThan(0n);
   expect(quotedWant).toBeGreaterThan(0n);
+  await flowStep('Ask for a better price than the book offers.');
   // Request 10% more base than the best ask offers: the buy limit rests below it.
   const requested = (quotedWant * 25_000_000n * 11n) / (quotedGive * 10n);
   await give.fill('25');
@@ -58,6 +62,7 @@ export async function verifyRestingSwapCancellation(
   expect(before.wethCredit).toBe(parseUnits('20', 18).toString());
   expect(before.wethCapacity).toBe(before.wethCredit);
   expect(BigInt(prepared.want)).toBeLessThanOrEqual(BigInt(before.wethCapacity));
+  await flowStep('Place the order: it waits and holds the money.');
   await page.getByTestId('swap-submit').click();
   await expect
     .poll(
@@ -86,6 +91,7 @@ export async function verifyRestingSwapCancellation(
   await page.getByTestId('back').click();
   await expect(page.getByTestId('home-total')).toBeVisible();
   await expectDeliveryDrained(page, expect);
+  await flowStep('Reload: the order still waits.');
   await page.reload({ waitUntil: 'domcontentloaded' });
   await reopen();
   expect(await readAccount(page, hubId)).toEqual(resting);
@@ -93,6 +99,7 @@ export async function verifyRestingSwapCancellation(
   await page.getByTestId('home-swap').click();
   const cancel = page.getByRole('button', { name: 'Cancel', exact: true });
   await expect(cancel).toHaveCount(1);
+  await flowStep('Cancel the order: the money is free again.');
   await cancel.click();
   await expect
     .poll(
@@ -125,10 +132,12 @@ export async function verifyRestingSwapCancellation(
   expect(cancelResolution.comment).toBe('cancel_request');
   await expect(cancel).toHaveCount(0);
   await page.getByTestId('back').click();
+  await flowStep('Find the cancelled order in Activity.');
   await expectCancellationHistory(page, hubId, expect);
   await page.getByTestId('nav-home').locator('visible=true').first().click();
   await expect(page.getByTestId('home-total')).toBeVisible();
   await expectDeliveryDrained(page, expect);
+  await flowStep('Reload: the order stays cancelled.');
   await page.reload({ waitUntil: 'domcontentloaded' });
   await reopen();
   expect(await readAccount(page, hubId)).toEqual(canceled);

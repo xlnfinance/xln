@@ -1,3 +1,4 @@
+import { flowStep } from '../../flow/recorder.mts';
 import { execFileSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { test as base, expect, type Page, type TestInfo } from '../../../global-setup.mts';
@@ -70,6 +71,7 @@ export async function verifyRelaySilence(
   phase: 'initial' | 'live' = 'initial',
 ): Promise<void> {
   if (!transport) throw new Error('MARKET_TRANSPORT_FIXTURE_MISSING');
+  await flowStep('Get 100 test USDC.');
   await page.getByTestId('home-faucet').click();
   await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received');
   await page.getByTestId('account-row').first().click();
@@ -77,6 +79,7 @@ export async function verifyRelaySilence(
   if (!hubId || !/^0x[0-9a-f]{64}$/.test(hubId)) throw new Error('SILENCE_ACCOUNT_MISSING');
   await page.getByTestId('back').click();
   await expectDeliveryDrained(page, expect);
+  await flowStep('Stop the relay: the book must say that it has no answer.');
   const before = await readAccount(page, hubId);
   const orders = await readOrders(page, hubId);
   const owner = await requireOwnedRelay(page);
@@ -134,6 +137,7 @@ export async function verifyRelaySilence(
     transport.resume();
   }
   expect(await requireOwnedRelay(page)).toEqual(owner);
+  await flowStep('The relay works again: the book returns.');
   await expect(book).toHaveAttribute('data-status', 'live');
   await expect(book.getByTestId('book-row-ask')).toHaveCount(10);
   await expect(book.getByTestId('book-row-bid')).toHaveCount(10);

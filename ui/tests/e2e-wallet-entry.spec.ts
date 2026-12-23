@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, flowStep, test, type Page } from './test';
 import { HDNodeWallet } from 'ethers';
 
 const PASSPHRASE = 'Disposable wallet entry E2E 2026!';
@@ -11,6 +11,7 @@ const open = (page: Page, tab: 'home' | 'settings') =>
 
 async function createWallet(page: Page): Promise<void> {
   await expect(page.locator('.gate-primary')).toHaveAccessibleName('Open test wallet');
+  await flowStep('Choose a name and a passphrase.');
   await page.getByRole('button', { name: 'Create a wallet with a passphrase' }).click();
   const level = page.getByTestId('create-level');
   await expect(level).toContainText('Security level · Quick');
@@ -21,11 +22,13 @@ async function createWallet(page: Page): Promise<void> {
   await expect(create).toBeDisabled();
   await page.getByLabel('Passphrase', { exact: true }).fill(PASSPHRASE);
   await expect(create).toBeEnabled();
+  await flowStep('Start creating the wallet and cancel.');
   // Cancelling before the first progress update must also stop the derivation.
   await create.click();
   await page.getByTestId('gate-busy').getByRole('button', { name: 'Cancel' }).click();
   await expect(create).toBeEnabled();
   await expect(page.getByText('Cancelled. You can retry or switch wallets.')).toHaveCount(0);
+  await flowStep('Create the wallet with one shard.');
   await page.getByTestId('create-advanced').locator('summary').click();
   await page.getByLabel('Exact shards', { exact: true }).fill('1');
   await expect(page.getByTestId('create-wallet')).toContainText('Do not put money in this wallet');
@@ -34,9 +37,11 @@ async function createWallet(page: Page): Promise<void> {
 }
 
 test('a testnet schema change discards the old demo once even with identical contracts', { tag: '@functional' }, async ({ page }) => {
+  await flowStep('Open the entry page.');
   await page.goto('/?gate=1');
   const online = () => expect(page.getByTestId('gate-stack')).toHaveAttribute('data-state', 'online', { timeout: 15_000 });
   await online();
+  await flowStep('Leave data of an older testnet in this browser.');
   const schema = await page.evaluate(() => {
     const saved = localStorage.getItem('xln-testnet-storage-schema');
     localStorage.setItem('xln-testnet-storage-schema', '7');
@@ -46,6 +51,7 @@ test('a testnet schema change discards the old demo once even with identical con
     return saved;
   });
   expect(Number(schema)).toBeGreaterThan(7);
+  await flowStep('Reload: the old demo is gone and the wallet starts clean.');
   await page.reload();
   // The cleanup reloads the page. Read storage only once the new document is online.
   await online();
@@ -53,6 +59,7 @@ test('a testnet schema change discards the old demo once even with identical con
   await expect(page.locator('html')).toHaveAttribute('data-accent', 'mono');
   await expect(page.getByRole('button', { name: 'Continue' })).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem('xln-ui-vaults'))).toBeNull();
+  await flowStep('Change a setting and reload: it stays.');
   await page.evaluate(() => localStorage.setItem('xln-ui-density', 'compact'));
   await page.reload();
   await online();
@@ -62,11 +69,14 @@ test('a testnet schema change discards the old demo once even with identical con
 test('one click starts the new testnet without a confirmation or a second reset', { tag: '@functional' }, async ({ page }) => {
   const dialogs: string[] = [];
   page.on('dialog', async dialog => { dialogs.push(dialog.message()); await dialog.dismiss(); });
+  await flowStep('Open the entry page.');
   await page.goto('/');
   const online = () => expect(page.getByTestId('gate-stack')).toHaveAttribute('data-state', 'online', { timeout: 15_000 });
   await online();
+  await flowStep('Open the test wallet with one click.');
   await page.getByTestId('gate-learn').click();
   await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 30_000 });
+  await flowStep('Leave settings of a retired testnet in this browser.');
   const vault = await page.evaluate(() => {
     localStorage.setItem('xln-deploy-version', 'v1-6eb6741a11d6');
     localStorage.removeItem('xln-deploy-ephemeral');
@@ -76,6 +86,7 @@ test('one click starts the new testnet without a confirmation or a second reset'
     return localStorage.getItem('xln-ui-active-vault');
   });
   expect(vault).toBeTruthy();
+  await flowStep('Return to the entry page and reset the testnet.');
   await page.goto('/?gate=1');
   const reset = page.getByRole('button', { name: 'Reset testnet' });
   await expect(reset).toBeVisible();
@@ -86,9 +97,11 @@ test('one click starts the new testnet without a confirmation or a second reset'
   expect(await page.evaluate(() => localStorage.getItem('xln-time-state'))).toBeNull();
   await expect(page.locator('html')).toHaveAttribute('data-accent', 'mono');
   expect(await page.evaluate(() => localStorage.getItem('xln-ui-active-vault'))).toBeNull();
+  await flowStep('Open the entry page again.');
   await page.goto('/');
   await online();
   await expect(page.getByRole('button', { name: 'Continue' })).toHaveCount(0);
+  await flowStep('Open the saved wallet.');
   await page.getByText('Saved wallets', { exact: false }).click();
   await page.locator('.gate-wallet-row').first().click();
   await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 30_000 });
@@ -99,15 +112,18 @@ test('one click starts the new testnet without a confirmation or a second reset'
 
 test('a new wallet shows its level, its missing backup and its own passphrase', { tag: '@functional' }, async ({ page }) => {
   test.setTimeout(90_000);
+  await flowStep('Open the entry page.');
   await page.goto('/');
   await expect(page.getByTestId('gate-stack')).toHaveAttribute('data-state', 'online', { timeout: 15_000 });
   await createWallet(page);
   await expect(page.getByRole('button', { name: NOT_BACKED_UP })).toBeVisible();
   await expect(page.getByTestId('mode-simple')).toHaveAttribute('aria-pressed', 'true');
 
+  await flowStep('Look at the security level in Settings.');
   await open(page, 'settings');
   await expect(page.getByTestId('vault-level')).toContainText('1 shard');
   await expect(page.getByTestId('profile-publish')).toBeEnabled();
+  await flowStep('Reveal the recovery phrase: a wrong passphrase is refused, the right one shows it.');
   await page.getByRole('button', { name: 'Reveal recovery phrase', exact: true }).click();
   await page.getByTestId('reveal-secret').fill('not the passphrase');
   await page.getByTestId('reveal-submit').click();
@@ -117,10 +133,12 @@ test('a new wallet shows its level, its missing backup and its own passphrase', 
   await page.getByTestId('reveal-submit').click();
   await expect(page.getByTestId('reveal-words')).toHaveText(/^(\w+ ){11,23}\w+$/);
   await page.keyboard.press('Escape');
+  await flowStep('Lock the wallet and come back to its passphrase.');
   await page.getByTestId('settings-lock').click();
   await page.getByRole('button', { name: 'Continue', exact: true }).click();
   await expect(page.getByLabel('Passphrase', { exact: true })).toBeVisible();
 
+  await flowStep('Open the test wallet beside it.');
   // Another wallet starts at its own Home, not on the page the first one left open.
   await page.reload();
   await expect(page).toHaveURL(/\/settings$/);
@@ -128,6 +146,7 @@ test('a new wallet shows its level, its missing backup and its own passphrase', 
   await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 55_000 });
   await expect(page).toHaveURL(/\/$/);
 
+  await flowStep('Download the backup file.');
   // Only a saved file or a tower receipt turns the one backup state.
   await page.getByRole('button', { name: NOT_BACKED_UP }).click();
   const download = page.waitForEvent('download');
@@ -135,11 +154,13 @@ test('a new wallet shows its level, its missing backup and its own passphrase', 
   const file = await download;
   const check = page.getByTestId('backup-check-file');
   await expect(page.getByTestId('backup-notice')).toContainText(NOT_BACKED_UP);
+  await flowStep('Check a damaged backup file: it is refused.');
   const bytes = await readFile(await file.path());
   bytes[bytes.length - 1] ^= 1;
   await check.setInputFiles({ name: file.suggestedFilename(), mimeType: 'application/json', buffer: bytes });
   await expect(page.getByTestId('backup-notice').getByRole('alert')).toContainText('exact backup file');
   await expect(page.getByTestId('backup-notice')).toContainText(NOT_BACKED_UP);
+  await flowStep('Check the real backup file: the wallet is backed up.');
   await check.setInputFiles(await file.path());
   await expect(page.getByTestId('backup-notice')).toContainText('Backed up just now · File');
   await open(page, 'settings');
@@ -148,13 +169,16 @@ test('a new wallet shows its level, its missing backup and its own passphrase', 
 });
 
 test('restoring from words says what is missing and keeps tower failures beside the address', { tag: '@functional' }, async ({ page }) => {
+  await flowStep('Open the entry page.');
   await page.goto('/');
   await expect(page.getByTestId('gate-stack')).toHaveAttribute('data-state', 'online', { timeout: 15_000 });
+  await flowStep('Choose to restore from a recovery phrase.');
   await page.getByRole('button', { name: /Restore a wallet/ }).click();
   await expect(page.getByTestId('restore-keys-only')).toContainText('These words restore your keys. Restoring balances also requires a backup');
   await page.locator('textarea').fill(HDNodeWallet.createRandom().mnemonic!.phrase);
   await page.getByTestId('restore-from-tower').check();
   await expect(page.getByTestId('restore-keys-only')).toHaveCount(0);
+  await flowStep('Ask a tower with a wrong address and one that does not answer.');
   const restore = page.getByRole('button', { name: 'Restore wallet', exact: true });
   for (const [address, sentence] of [
     ['not an address', 'A tower address starts with https://'],

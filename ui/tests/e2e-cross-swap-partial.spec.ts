@@ -6,7 +6,7 @@
  * public book, and "Cancel rest" closes the order: both legs settle at the
  * hub's committed fill, the remainder returns, and no hold or pull is left.
  */
-import { expect, test, type Page } from '@playwright/test';
+import { expect, flowStep, test, type Page } from './test';
 import { formatUnits } from 'ethers';
 import type { RuntimeAdapterViewFrame, RuntimeReplica, XLNModule } from '../../core/node/api/public/runtime-module';
 import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
@@ -152,6 +152,7 @@ async function readBook(page: Page, apiUrl: string, hubId: string, pairId: strin
 
 /** Receive WETH from the hub over a credit line the wallet grants first. */
 async function faucetWeth(page: Page, hubId: string, amount: string, severalHubs: boolean) {
+  await flowStep(`Get ${amount} test WETH.`);
   await page.getByTestId('nav-manage').locator('visible=true').first().click();
   await page.getByTestId('manage-assets').click();
   if (severalHubs) await page.getByTestId('faucet-hub').selectOption(hubId);
@@ -179,6 +180,7 @@ test(
       if (message.type() === 'error') consoleErrors.push(message.text());
     });
     const started = Date.now();
+    await flowStep('Read the public offers of both networks.');
     const { routes, pairId } = await stackIds(page);
     // The first hub, then Tron stablecoin, whose book still bids for Testnet WETH.
     const candidates = routes.flatMap(route => RECEIVE_TOKENS.map(receive => ({ ...route, receive })));
@@ -230,6 +232,7 @@ test(
       .poll(async () => BigInt((await readLeg(page, source)).owned) >= take.effectiveGive, { timeout: 20_000 })
       .toBe(true);
 
+    await flowStep('Open Swap across networks.');
     await page.getByTestId('nav-home').locator('visible=true').first().click();
     await page.getByTestId('home-swap').click();
     if (!opened) await page.locator('.chips').getByRole('button', { name: hubName, exact: true }).click();
@@ -254,6 +257,7 @@ test(
     const needsTargetCredit = take.effectiveWant > effectiveOpeningCapacity;
     const givePicker = page.getByTestId('swap-give').locator('..').getByRole('button').first();
     const wantPicker = page.getByTestId('swap-want').locator('..').getByRole('button').first();
+    await flowStep('Choose WETH to sell and the token to receive.');
     // Cross Flip reverses both jurisdictions and owners. This scenario keeps
     // its funded source leg and changes only the asset being sold.
     await givePicker.click();
@@ -265,6 +269,7 @@ test(
     }
     await expect(wantPicker).toContainText(receive.symbol);
     expect((await readWalletCheckpoint(page)).entityId).toBe(wallet.entityId);
+    await flowStep('Choose the hub there and enter more than the offer holds.');
     await expect(targetOwner).toHaveValue(targetEntityId);
     await page.locator('.kv').filter({ hasText: 'Hub there' }).locator('select').selectOption(targetHubId);
     await page.getByTestId('swap-give').fill(formatUnits(take.effectiveGive, 18));
@@ -291,6 +296,7 @@ test(
     expect(hubsBeforeSubmit).toEqual([openingHubId]);
     expect(await readLeg(page, openingLeg)).toEqual(opening);
     console.log('CROSS_PARTIAL_READY_MS', Date.now() - started);
+    await flowStep('Sign the cross-swap: a part fills, the rest waits.');
     await page.getByTestId('swap-submit').click();
 
     const row = page.getByTestId('cross-order-row');
@@ -328,6 +334,7 @@ test(
     expect(targetBefore.inCapacity).toBe((needsTargetCredit ? take.effectiveWant : effectiveOpeningCapacity).toString());
     expect(targetBefore.holds).toBe('0');
     expect(targetBefore.routes).toEqual([]);
+    await flowStep('Check that the rest waits in the book.');
     // The hub consumed the whole bid; the wallet's remainder rests in its book.
     let remainderLots = 0n;
     await expect
@@ -354,6 +361,7 @@ test(
     expect(sourceOpen.maxRebalanceFeeBps).toBe(0);
     expect(targetOpen.maxRebalanceFeeBps).toBe(0);
 
+    await flowStep('Cancel the rest.');
     // Cancel the rest: the hub closes the order at its committed fill.
     await row.getByTestId('cross-order-cancel-clear').click();
     await expect
@@ -375,6 +383,7 @@ test(
         { status: 'settled', holds: '0', pulls: 0, pending: false, mempool: 0 },
       ]);
     await expect(page.getByTestId('cross-order-row')).toHaveCount(0);
+    await flowStep('Check the exact amounts on both networks.');
     // The remainder was cancelled. Removing a row cannot establish a full fill.
     await expect(page.getByText(/settled in [0-9.]+s/i)).toHaveCount(0);
     const book = await readBook(page, apiUrl, sourceHubId, pairId(receive.tokenId));

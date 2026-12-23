@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, flowStep, test } from '../test';
 import { enterStack } from '../stack';
 import { readBankOwnerConnection } from './bank-policy';
 import { readAccount } from './financial-evidence';
@@ -10,6 +10,7 @@ test(
   async ({ page, browser }) => {
     test.setTimeout(60_000);
     const wallet = await enterStack(page);
+    await flowStep('The borrower gets 100 test USDC.');
     await page.getByTestId('home-faucet').click();
     await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received');
     await page.getByTestId('account-row').first().click();
@@ -30,6 +31,7 @@ test(
     page.on('pageerror', cause => errors.push(cause.message));
     officer.on('pageerror', cause => errors.push(cause.message));
     try {
+      await flowStep('The bank officer connects to the Runtime of the hub.');
       await officer.goto(new URL('/', page.url()).href);
       await officer.getByTestId('gate-advanced').locator('summary').click();
       await officer.getByRole('button', { name: 'Connect a remote runtime', exact: true }).click();
@@ -41,11 +43,13 @@ test(
         .filter({ hasText: hubId.slice(0, 18) })
         .click();
       await expect(officer.getByTestId('home-total')).toBeVisible();
+      await flowStep('The officer opens the bank administration.');
       await officer.getByTestId('nav-manage').locator('visible=true').first().click();
       await officer.getByTestId('manage-lend').click();
       await officer.getByRole('button', { name: '1 day', exact: true }).click();
       await officer.getByText('Bank administration', { exact: true }).click();
       await officer.getByTestId('bank-borrower').selectOption(wallet.entityId);
+      await flowStep('The officer publishes the rates.');
       await officer.getByTestId('bank-savings-rate').fill('100');
       await officer.getByTestId('bank-loan-rate').fill('200');
       await officer.getByTestId('bank-late-hours').fill('12');
@@ -54,6 +58,7 @@ test(
       await expect(officer.getByTestId('bank-committed-rates')).toContainText(
         'Late interest ends 12 hours after maturity',
       );
+      await flowStep('The officer approves the borrower for 2 USDC.');
       await officer.getByTestId('bank-facility-principal').fill('2');
       await officer.getByTestId('bank-approve').click();
       await expect(officer.getByTestId('bank-committed-facility')).toContainText('Principal cap: 2 USDC');
@@ -61,11 +66,13 @@ test(
       await expect.poll(readPolicy).toMatchObject({
         facilities: expect.arrayContaining([expect.objectContaining({ ...facility, maxPrincipal: '2000000' })]),
       });
+      await flowStep('The officer withdraws the approval.');
       await officer.getByTestId('bank-revoke').click();
       await expect(officer.getByTestId('bank-committed-facility')).toContainText('New draws revoked');
       await expect.poll(readPolicy).toMatchObject({
         facilities: expect.arrayContaining([expect.objectContaining({ ...facility, maxPrincipal: '0' })]),
       });
+      await flowStep('The borrower opens the loan screen.');
       await page.getByTestId('nav-manage').locator('visible=true').first().click();
       await page.getByTestId('manage-lend').click();
       await page.getByRole('button', { name: '1 day', exact: true }).click();
@@ -81,6 +88,7 @@ test(
           return { balance: account.balance, pending: account.pending, mempool: account.mempool };
         })
         .toEqual({ balance: '100000000', pending: false, mempool: 0 });
+      await flowStep('The officer stops all lending, even with wrong text in the form.');
       for (const field of ['bank-valid-hours', 'bank-late-hours', 'bank-savings-rate', 'bank-loan-rate']) {
         await officer.getByTestId(field).fill('invalid');
       }

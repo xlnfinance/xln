@@ -1,3 +1,4 @@
+import { flowStep } from '../../utils/flow/recorder.mts';
 import { expect, test, type Page } from '../../global-setup.mts';
 import { ensureE2EBaseline } from '../../utils/e2e-baseline';
 import { connectBookAccounts } from '../../utils/browser/swap-book-switch';
@@ -33,8 +34,10 @@ test(
     test.setTimeout(300_000);
     await ensureE2EBaseline(page, { requireHubMesh: true, requireMarketMaker: true, minHubCount: 3 });
     const identity = await openHubWallet(page, 'three-book-trader');
+    await flowStep('Open Accounts with three hubs.');
     const hubs = await connectBookAccounts(page);
     expect(new Set(hubs.map(h => h.id)).size).toBe(3);
+    await flowStep('Get test money in each.');
     for (const hub of hubs.slice(1)) await fundSelectedAccount(page, hub.id);
     await expectDeliveryDrained(page, expect);
     const before = await Promise.all(hubs.map(h => snapshot(page, h.id)));

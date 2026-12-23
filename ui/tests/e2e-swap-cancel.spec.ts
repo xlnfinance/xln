@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './test';
 import { enterStack, reopenStack } from './stack';
 import { verifyRestingSwapCancellation } from './swap-cancellation';
 

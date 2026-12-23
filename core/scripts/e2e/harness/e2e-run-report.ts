@@ -11,22 +11,22 @@ import {
   deriveQaTestHandle,
   normalizeQaBrowserIssues,
   parseQaTimelineSteps,
-  QA_RUN_MANIFEST_VERSION,
-  redactQaSecretText,
   recordQaRunHistory,
   summarizeQaBrowserIssues,
   summarizeQaFailureClasses,
   summarizeQaRunBrowserHealth,
 } from '../../../qa/report';
+import { redactQaSecretText } from '../../../qa/redact';
 import { qaRunTestCategory } from '../../../qa/test-categories';
-import type {
-  QaArtifact,
-  QaArtifactKind,
-  QaBrowserIssue,
-  QaRunManifest,
-  QaSlowStep,
-  QaTestCategory,
-} from '../../../qa/types';
+import {
+  QA_RUN_MANIFEST_VERSION,
+  type QaArtifact,
+  type QaArtifactKind,
+  type QaBrowserIssue,
+  type QaRunManifest,
+  type QaSlowStep,
+  type QaTestCategory,
+} from '../../../qa/report-types';
 import { assertQaCandidateIdentity, buildQaCandidateIdentity } from '../../../qa/candidate';
 import { compareStableText } from '../../../protocol/serialization';
 import { tailLog } from './e2e-fatal-log-monitor';

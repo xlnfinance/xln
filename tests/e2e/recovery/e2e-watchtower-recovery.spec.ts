@@ -1,3 +1,4 @@
+import { flowStep } from '../../utils/flow/recorder.mts';
 import type { RuntimeReplica, XLNModule } from '../../../core/node/api/public/runtime-module';
 /**
  * E2E recovery coverage for standalone watchtower backups.
@@ -358,6 +359,7 @@ test.describe('watchtower runtime recovery', () => {
         proxy.searchParams.set('path', '/healthz');
         const proxyResponse = await page.request.get(proxy.toString());
         expect(proxyResponse.ok(), `TOWER_PROXY_HEALTH:${await proxyResponse.text()}`).toBe(true);
+        await flowStep('Create a wallet that saves its backup to the tower.');
         await gotoApp(page, { appBaseUrl: APP_BASE_URL, initTimeoutMs: 60_000, settleMs: 500 });
 
         const passphrase = randomBrainvaultPassphrase();
@@ -377,6 +379,7 @@ test.describe('watchtower runtime recovery', () => {
         const runtimeSeed = brainvault.mnemonic24;
 
         const lookupKey = deriveRuntimeRecoveryLookupKey(runtime.runtimeId, runtimeSeed);
+        await flowStep('Get test money.');
         const initial = await waitForCommittedPrimaryLocalAccountState(page, baselineHubId);
         const initialBalance = await getRenderedOutboundForAccount(page, baselineHubId);
         await faucetOffchain(page, runtime.entityId, baselineHubId);
@@ -393,6 +396,7 @@ test.describe('watchtower runtime recovery', () => {
         mark('account-committed');
         expect(preWipe.accountExists, 'pre-wipe local account must exist').toBe(true);
         expect(preWipe.hubId, 'pre-wipe local account must resolve a hub id').toBeTruthy();
+        await flowStep('Wait until the tower has the newest backup.');
         const receipt = await waitForWatchtowerReceipt(tower.baseUrl, lookupKey, preWipe.runtimeHeight);
         expect(
           receipt.height,
@@ -401,12 +405,14 @@ test.describe('watchtower runtime recovery', () => {
         mark('backup-receipt');
         expect(receipt.storedBytes, 'watchtower backup must store encrypted runtime bytes').toBeGreaterThan(0);
 
+        await flowStep('Erase the device.');
         await closeRuntimeContext(context);
         mark('old-profile-closed');
         context = await browser.newContext({ ignoreHTTPSErrors: true });
         expect((await context.storageState()).origins).toEqual([]);
         page = await context.newPage();
         captureRecoveryPageErrors(page);
+        await flowStep('Restore the wallet from the tower.');
         await gotoApp(page, { appBaseUrl: APP_BASE_URL, initTimeoutMs: 60_000, settleMs: 500 });
 
         const restored = await withTimeout(
@@ -446,6 +452,7 @@ test.describe('watchtower runtime recovery', () => {
         expect(after.runtimeHeight, 'restored runtime height must be non-zero after tower recovery').toBeGreaterThan(0);
 
         const hubId = preWipe.hubId;
+        await flowStep('Open another wallet to pay to.');
         await waitForRuntimeOnline(page, 'restored sender');
         await connectRuntimeToHub(page, restored, hubId, { requireOnline: false });
 
@@ -467,6 +474,7 @@ test.describe('watchtower runtime recovery', () => {
           waitForReceiveReadyGossipProfiles(recipientPage, [restored.entityId, recipient.entityId, hubId], hubId),
         ]);
 
+        await flowStep('Get test money in the restored wallet.');
         const senderBeforeFaucet = await getRenderedOutboundForAccount(page, hubId);
         const senderCommittedBeforeFaucet = await readLocalHubAccountState(page, hubId);
         await faucetOffchain(page, restored.entityId, hubId);
@@ -494,6 +502,7 @@ test.describe('watchtower runtime recovery', () => {
         const quotedSenderAmount = await page.getByTestId('pay-quote').getAttribute('data-sender-amount');
         if (!quotedSenderAmount) throw new Error('RECOVERY_PAYMENT_QUOTE_MISSING');
         const beforePayment = await readLocalHubAccountState(page, hubId);
+        await flowStep('Pay.');
         await expect(page.getByTestId('pay-submit')).toBeEnabled();
         await page.getByTestId('pay-submit').click();
 
@@ -542,6 +551,7 @@ test.describe('watchtower runtime recovery', () => {
         );
         expect(recipientAfterPayment - recipientBeforePayment).toBe(3);
         mark('post-restore-payment-committed');
+        await flowStep('Close the restored wallet and open it again.');
         await closeRuntimePage(page);
         const reopenedSenderPage = await context.newPage();
         await reopenedSenderPage.goto(`${APP_BASE_URL}/ui/`, { waitUntil: 'domcontentloaded' });

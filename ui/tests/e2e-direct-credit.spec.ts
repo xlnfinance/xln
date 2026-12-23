@@ -5,7 +5,7 @@
  * 3. Alice pays Bob 20 USDC directly over that credit line (zero routing fee, zero hub intermediary).
  * 4. Both sides verify exact bilateral balances (-20 USDC / +20 USDC), Desk MML exposure ($10.00 = 0.5 * $20 unsecured), and survive reload.
  */
-import { expect, test, type Page } from '@playwright/test';
+import { expect, flowStep, test, type Page } from './test';
 import type { RuntimeAdapterViewFrame, RuntimeReplica, XLNModule } from '../../core/node/api/public/runtime-module';
 import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
 import { enterStack, reopenStack, type StackWallet } from './stack';
@@ -129,6 +129,7 @@ test(
       const [alice, bob] = await Promise.all([enterStack(a), enterStack(b)]);
       expect(alice.entityId).not.toBe(bob.entityId);
 
+      await flowStep('The seller opens an Account with the buyer and gives 50 USDC of credit.');
       // Bob opens a direct bilateral Account with Alice and extends a 50 USDC credit line.
       await b.getByRole('button', { name: 'Connect another account', exact: true }).click();
       await b.getByTestId('open-account-target').fill(alice.entityId);
@@ -177,6 +178,7 @@ test(
           mempool: 0,
         });
 
+      await flowStep('The buyer pays 20 USDC from the credit.');
       // Alice pays Bob 20 USDC directly over the credit line (0 routing fee).
       await expect(a.getByTestId('home-available')).toHaveText('$50.00', WAIT);
       await expect(a.getByTestId('home-credit')).toHaveText('$50.00');
@@ -189,10 +191,12 @@ test(
       await expect(quote).toHaveAttribute('data-fee-amount', '0');
       await expect(quote).toHaveAttribute('data-sender-amount', '20000000');
       await a.getByTestId('pay-submit').click();
+      await flowStep('The buyer reads the receipt.');
       await a.getByTestId('receipt-open').click();
       await expect(a.getByTestId('receipt-kicker')).toHaveText('Paid', WAIT);
       await a.getByTestId('receipt-done').click();
 
+      await flowStep('Compare both sides of the Account.');
       // Both peers must retain the exact money, authority and settled state after reload.
       const aliceAfterPayment = {
         signed: '-20000000',
@@ -222,12 +226,14 @@ test(
         ...WAIT, message: 'Bob sees the settled 20 USDC balance after payment',
       }).toEqual(bobAfterPayment);
 
+      await flowStep('The seller sees the exposure in Desk.');
       // Check Desk MML exposure ($10.00 = 0.5 * $20 unsecured commercial obligation).
       await b.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k');
       await b.getByTestId('palette-input').fill('desk');
       await b.getByRole('option', { name: 'Desk dense console', exact: true }).click();
       await expect(b.getByTestId('desk-revenue')).toContainText('$10.00', WAIT);
 
+      await flowStep('Both reload and unlock.');
       // Reload both wallets and confirm the direct commercial obligation persists.
       await Promise.all([a.reload(), b.reload()]);
       await Promise.all([reopenStack(a, alice), reopenStack(b, bob)]);

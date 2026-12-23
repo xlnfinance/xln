@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, flowStep, test, type Page } from './test';
 import { parseUnits } from 'ethers';
 import type { RuntimeAdapterViewFrame, XLNModule } from '../../core/node/api/public/runtime-module';
 import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
@@ -107,14 +107,17 @@ test(
     const pageErrors: string[] = [];
     page.on('pageerror', error => pageErrors.push(error.message));
     const wallet = await enterStack(page);
+    await flowStep('Switch to Pro mode.');
     // The secured and at-risk split is a Pro detail of Home.
     await page.getByTestId('mode-pro').click();
 
+    await flowStep('Get 100 test USDC: the hub owes it without collateral.');
     await page.getByTestId('home-faucet').click();
     await expect(page.getByTestId('test-money-status')).toContainText('100 USDC received', { timeout: 30_000 });
     await expect.poll(() => homeUsd(page, 'home-risk')).toBe(100);
     expect(await homeUsd(page, 'home-secured')).toBe(0);
 
+    await flowStep('Open the Account.');
     const hubId = await openHubAccount(page);
     const before = await settled(page, hubId);
     expect(before.collateral).toBe('0');
@@ -124,6 +127,7 @@ test(
     const policy = before.policy!;
     await expect(page.getByTestId('account-exposure')).toContainText('$100.00');
 
+    await flowStep('Choose to cover the whole promise.');
     await page.getByTestId('account-cover').click();
     await expect(page.getByTestId('manage-tab-collateral')).toHaveAttribute('aria-selected', 'true');
     await page.getByTestId('collateral-cover-promise').click();
@@ -138,6 +142,7 @@ test(
     console.log(`COLLATERAL_REQUEST ${safeStringify({ gross: gross.toString(), fee: fee.toString(), policy })}`);
     const request = page.getByTestId('collateral-request');
     const confirm = page.getByTestId('collateral-confirm');
+    await flowStep('Read the price, change the amount and return to the full one.');
     await request.click();
     await expect(confirm).toBeEnabled();
     expect(parseUnits(await page.getByTestId('collateral-fee').innerText(), 6)).toBe(fee);
@@ -155,6 +160,7 @@ test(
     expect(await readHubLane(page, hubId)).toMatchObject({
       offdelta: before.offdelta, requestedCollateral: '0', pending: false, mempool: 0,
     });
+    await flowStep('Confirm: the hub locks the collateral on the chain.');
     await confirm.click();
     await expect(page.getByTestId('account-inspector')).toHaveCount(0, { timeout: 15_000 });
 
@@ -191,6 +197,7 @@ test(
     await expect(page.getByTestId('account-exposure')).toContainText('$0.00');
     await expect(page.getByTestId('account-cover')).toHaveCount(0);
 
+    await flowStep('See the money move from at risk to secured on Home.');
     await page.getByTestId('nav-home').locator('visible=true').first().click();
     // Poll secured first so we never observe the unhydrated 0/0 Home render frame.
     await expect.poll(() => homeUsd(page, 'home-secured'), { timeout: 15_000 }).toBeGreaterThan(99);
@@ -198,8 +205,10 @@ test(
     const secured = await homeUsd(page, 'home-secured');
     expect(Math.abs(secured - usd(covered.signed))).toBeLessThan(0.006);
 
+    await flowStep('Reload the page.');
     await page.reload();
     await reopenStack(page, wallet);
+    await flowStep('Check that it is still secured.');
     await expect.poll(() => homeUsd(page, 'home-secured'), { timeout: 30_000 }).toBe(secured);
     expect(await homeUsd(page, 'home-risk')).toBe(0);
     const restored = await readHubLane(page, hubId);
@@ -230,10 +239,12 @@ test(
     const pageErrors: string[] = [];
     page.on('pageerror', error => pageErrors.push(error.message));
     const wallet = await enterStack(page);
+    await flowStep('Open the Account.');
     const hubId = await openHubAccount(page);
     const before = await settled(page, hubId);
     expect(before.theirCreditToUs).toBe('0');
 
+    await flowStep('Ask the hub for 50 USDC of credit.');
     await page.getByTestId('account-manage').click();
     await page.getByTestId('manage-tab-credit').click();
     await expect(page.getByTestId('manage-tab-credit')).toHaveAttribute('aria-selected', 'true');
@@ -266,8 +277,10 @@ test(
     await expect(laneRow(page, 'Their credit line to you')).toHaveText('0.00');
     expect(httpCreditCalls, 'credit requests never use an HTTP endpoint').toEqual([]);
 
+    await flowStep('Reload the page.');
     await page.reload();
     await reopenStack(page, wallet);
+    await flowStep('Check that the request is kept.');
     await openHubAccount(page);
     await expect(laneRow(page, 'Their credit line to you')).toHaveText('0.00', { timeout: 30_000 });
     expect((await readHubLane(page, hubId)).theirCreditToUs).toBe('0');

@@ -1,3 +1,4 @@
+import { flowStep } from './flow/recorder.mts';
 import type { RuntimeReplica, XLNModule } from '../../core/node/api/public/runtime-module';
 import { expect, type Page } from '@playwright/test';
 import { getTokenInfo } from '../../core/account/utils';
@@ -580,6 +581,7 @@ export async function connectRuntimeToHubWithCredit(
   tokenIds: readonly number[] = [1],
   options: ConnectRuntimeOptions = {},
 ): Promise<void> {
+  await flowStep('Open an Account with the hub.');
   if (options.requireOnline !== false) {
     await ensureRuntimeOnline(page, 'connect-runtime-to-hub');
   } else {

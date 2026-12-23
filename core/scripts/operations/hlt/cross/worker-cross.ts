@@ -17,7 +17,6 @@ import {
 } from '../../../../node/orchestrator/mesh/mesh-jurisdictions';
 import { readMeshSeedOverrides, resolveMeshRuntimeSeed } from '../../../../node/orchestrator/mesh/mesh-seeds';
 import { decodeCrossLoadReport, selectMarketMakerCrossRoutes } from './cross-boundary';
-import { publishHltDashboardPerfFromWorkDir, publishHltDashboardReport } from '../../../../qa/hlt/hlt-dashboard';
 import { decodeLoadFrame } from '../boundary/worker-boundary';
 import {
   directoryBytes,
@@ -456,8 +455,6 @@ export const runCrossProductionSwapLoad = async (args: WorkerArgs): Promise<void
       loadDurableAfter: decodeLoadFrame(await readWithRateLimitRetry<unknown>(load, 'frame/latest')),
     });
     persistReport(join(args.workDir, 'production-cross-swap-load-report.json'), report, decodeCrossLoadReport);
-    publishHltDashboardReport('cross', report);
-    publishHltDashboardPerfFromWorkDir(args.workDir);
     console.log(safeStringify(report));
 
   } finally {

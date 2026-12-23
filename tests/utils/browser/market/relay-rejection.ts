@@ -1,3 +1,4 @@
+import { flowStep } from '../../flow/recorder.mts';
 import WebSocket from 'ws';
 import { expect, type Page, type TestInfo } from '../../../global-setup.mts';
 import { API_BASE_URL } from '../../e2e-baseline';
@@ -59,6 +60,7 @@ function subscribe(socket: WebSocket, hubId: string, id: string): Promise<void> 
 /** Exercise actual local relay admission, preserving the wallet's signed Account and orders. */
 export async function verifyRelayRejection(page: Page, info: TestInfo): Promise<void> {
   const owner = await requireOwnedRelay(page);
+  await flowStep('Get 100 test USDC.');
   await page.getByTestId('home-faucet').click();
   await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received');
   await page.getByTestId('account-row').first().click();
@@ -66,6 +68,7 @@ export async function verifyRelayRejection(page: Page, info: TestInfo): Promise<
   if (!hubId || !/^0x[0-9a-f]{64}$/.test(hubId)) throw new Error('RELAY_ACCOUNT_MISSING');
   await page.getByTestId('back').click();
   await expectDeliveryDrained(page, expect);
+  await flowStep('Fill the relay with subscribers: the book must say that it is refused.');
   const before = await readAccount(page, hubId);
   const orders = await readOrders(page, hubId);
   const limit = await subscriptionLimit(page);
@@ -112,6 +115,7 @@ export async function verifyRelayRejection(page: Page, info: TestInfo): Promise<
   } finally {
     for (const socket of sockets) socket.close();
   }
+  await flowStep('The relay has room again: the book returns.');
   await expect.poll(async () => (await subscriptionLimit(page)).total).toBe(0);
   await page.getByTestId('nav-home').locator('visible=true').first().click();
   await page.getByTestId('home-swap').click();

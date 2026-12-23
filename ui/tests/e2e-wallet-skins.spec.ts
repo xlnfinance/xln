@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, flowStep, test, type Locator, type Page } from './test';
 import { openSvelteWallet } from './svelte-wallet';
 
 const svelte = process.env['XLN_LOCAL_PROD_SMOKE_WALLET_UI'] === 'svelte';
@@ -24,6 +24,7 @@ async function checkOrder(items: Locator) {
 }
 
 async function install(page: Page) {
+  await flowStep('Open the skin editor.');
   await page.getByTestId('wallet-skins').click();
   const editor = dialog(page);
   await page.setViewportSize({ width: 360, height: 760 });
@@ -32,6 +33,7 @@ async function install(page: Page) {
   await editor.getByRole('textbox', { name: 'Skin name' }).fill('Morning');
   await expect(editor.getByTestId('skin-source')).toHaveValue(/Morning/);
   const rows = editor.getByRole('button', { name: 'rows', exact: true });
+  await flowStep('Try another layout and order without saving.');
   await rows.click();
   await expect(rows).toBeFocused();
   const preview = editor.getByTestId('skin-preview');
@@ -44,6 +46,7 @@ async function install(page: Page) {
   await editor.screenshot({ path: test.info().outputPath('phone.png'), animations: 'disabled' });
   await page.keyboard.press('Escape');
   expect(await installed(page)).toBeNull();
+  await flowStep('Paste a skin that asks for more than a look: it is refused.');
   await page.getByTestId('wallet-skins').click();
   await editor.getByTestId('skin-json').click();
   const source = editor.getByTestId('skin-source');
@@ -52,6 +55,7 @@ async function install(page: Page) {
   await expect(editor.getByTestId('skin-error')).toBeVisible();
   await expect(apply).toBeDisabled();
   expect(await installed(page)).toBeNull();
+  await flowStep('Paste a valid skin, download it and load the file.');
   await source.fill(JSON.stringify(skin));
   await checkOrder(editor.getByTestId('skin-preview').locator('[data-flow]'));
   expect(await installed(page)).toBeNull();
@@ -70,6 +74,7 @@ async function install(page: Page) {
   await expect(apply).toBeEnabled();
   expect(JSON.parse(await source.inputValue())).toEqual(skin);
   expect(await installed(page)).toBeNull();
+  await flowStep('Apply the skin.');
   await apply.click();
   await expect(editor).toBeHidden();
   expect(JSON.parse((await installed(page)) ?? 'null')).toEqual(skin);
@@ -78,6 +83,7 @@ async function install(page: Page) {
 async function checkDestinations(page: Page, shell: string) {
   const home = page.url();
   const buttons = grid(page).locator('button[data-flow]');
+  await flowStep(`Check the order of the actions in ${shell}.`);
   await expect(grid(page)).toHaveAttribute('data-layout', skin.layout, { timeout: 20_000 });
   await expect(grid(page)).toHaveAttribute('data-accent', skin.accent);
   await checkOrder(buttons);
@@ -93,6 +99,7 @@ async function checkDestinations(page: Page, shell: string) {
   }
   expect(await grid(page).evaluate(e => e.scrollWidth <= e.clientWidth)).toBe(true);
   await grid(page).screenshot({ path: test.info().outputPath(`${shell}-actions.png`), animations: 'disabled' });
+  await flowStep(`Open every action in ${shell}.`);
   for (const [action, targets] of Object.entries(screens)) {
     const button = grid(page).locator(`button[data-flow="${action}"]`);
     await expect(button).toHaveAccessibleName(
@@ -117,6 +124,7 @@ test(
   async ({ page }) => {
     test.setTimeout(60_000);
     const errors: string[] = [];
+    await flowStep('Open the test wallet.');
     page.on('pageerror', error => errors.push(error.message));
     if (svelte) {
       await page.goto('/');
@@ -144,12 +152,14 @@ test(
     else await nav(page, 'home').click();
     await checkDestinations(page, svelte ? 'svelte' : 'react');
     if (!svelte) {
+      await flowStep('Switch to Desk.');
       await nav(page, 'settings').click();
       await page.getByTestId('settings-appearance-tab').click();
       await page.getByTestId('density-desk').click();
       await nav(page, 'home').click();
       await expect(page.getByTestId('desk')).toBeVisible();
       await checkDestinations(page, 'desk');
+      await flowStep('Switch to Compact.');
       await nav(page, 'settings').click();
       await page.getByTestId('settings-appearance-tab').click();
       await page.getByTestId('density-compact').click();
@@ -160,6 +170,7 @@ test(
       await nav(page, 'settings').click();
       await page.getByTestId('settings-appearance-tab').click();
     }
+    await flowStep('Reset the skin.');
     await page.getByTestId('wallet-skins').click();
     await dialog(page).getByTestId('skin-reset').click();
     await expect(dialog(page)).toBeHidden();
@@ -172,6 +183,7 @@ test(
       ).toBeVisible();
     }
     await expect(grid(page)).toHaveCount(0);
+    await flowStep('Break the saved skin: the standard buttons stay.');
     // A broken saved preference must leave both the standard controls and Reset reachable.
     await page.evaluate(() => localStorage.setItem('xln-wallet-skin', '{"version":99}'));
     await page.reload();
@@ -184,6 +196,7 @@ test(
       await page.getByTestId('settings-appearance-tab').click();
     }
     await expect(grid(page)).toHaveCount(0);
+    await flowStep('Reset the broken skin.');
     await page.getByTestId('wallet-skins').click();
     await dialog(page).getByTestId('skin-reset').click();
     expect(await installed(page)).toBeNull();
@@ -195,11 +208,14 @@ test(
 if (!svelte)
   test('funded phone keeps balances and tile actions above the tab bar', { tag: '@functional' }, async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 760 });
+    await flowStep('Open the test wallet on a phone.');
     await page.goto('/');
     await page.getByTestId('gate-learn').click();
+    await flowStep('Get 100 test USDC.');
     await page.getByTestId('home-faucet').click();
     await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received', { timeout: 15_000 });
     for (const preset of ['Default', 'Everyday', 'Guided']) {
+      await flowStep(`Choose the ${preset} skin and check that nothing is under the tab bar.`);
       if (preset !== 'Default') {
         await nav(page, 'settings').click();
         await page.getByTestId('settings-appearance-tab').click();

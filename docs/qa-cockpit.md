@@ -1,14 +1,81 @@
 # qa cockpit
 
-QA tooling browses development evidence: run history, per-run artifacts, screenshots,
-performance measurements and failure triage. All execution belongs to the development
-stand. The financial production servers do not mount `/api/qa/*`.
+`/qa` is the control panel of the browser tests. The left side lists what a person does with
+xln, grouped by purpose, with the last result in each wallet. The right side shows the chosen
+flow as a sequence of steps. A flow without a test is shown as "No test yet".
 
-## Short local runs
+Each step has one sentence about what the person does, its start and duration, the pictures at
+its end and what the machines committed meanwhile. Runtime, Entity, Account and chain lines
+open into the raw facts. A failed step opens by itself with the error, the last picture and
+the browser console. Arrow keys move through the steps and the video follows them.
 
-Open `/tools` for network status, health, QA recordings and review history. The default
-`/qa` view reads local diagnostic JSON and plays local WebM or MP4 video. It makes no QA API
-requests. The existing `/qa?view=cockpit`, `/qa/hlt` and `/runs` controls need a separate QA API.
+## Run
+
+`bun run qa` serves [the page](http://127.0.0.1:4183/qa) on loopback with its buttons: Run for
+a flow, a group or everything, Run and watch for a visible browser, and Stop. The same from a terminal:
+
+```
+bun run qa:flow pay                    # one flow, both wallets
+bun run qa:flow payments --wallet=react
+bun run qa:flow all
+```
+
+Runs go one at a time through the [stand lock](stand-ownership.md) and wait for other work on the
+machine. Run and watch needs a desktop session. A stopped run leaves the previous evidence in place.
+A failure here does not enter `.logs/qa/selective-reruns.json`, so it cannot block a release run,
+and a pass here does not clear that ledger.
+
+## Boundary
+
+Only `bun run qa` and `bun run qa:flow` can start tests. The page server accepts requests from
+its own page on `127.0.0.1` and nothing else. A build contains neither the buttons nor the server,
+and the financial production servers have no endpoint that starts, stops or changes a test.
+They only hand out recorded files under `/qa-evidence/`. They do not mount `/api/qa/*`.
+
+`bun run deploy:qa` uploads the recorded flows to `/root/xln-qa-evidence/qa/flows`, outside the
+checkout that a deploy resets. `deploy:qa:dry` lists the files.
+
+## Credentials
+
+A spec that contains `video: 'off'` is never recorded. The page shows its steps, times and result, and
+says why there are no pictures. Machine lines, console text, error text and the run output are left out too.
+The control reads the spec itself and compares it with the files on disk. If such a test left a picture,
+the run fails and its recording is deleted. Use the switch in every spec that shows a real or reusable secret.
+
+## Add a flow
+
+Flows live in `core/qa/flow/catalog.ts`, each with the specs that prove it. `check:e2e-categories`
+fails when a browser spec is in no flow, a listed test does not exist or a title was forgotten.
+Every flow also needs three to six plain sentences: what the person does, what xln does in answer,
+what is signed or saved and when the chain is touched. The page shows them above the recording.
+
+A spec gets recorded without extra code. Specs in `ui/tests/` import `test` from `./test`, specs in
+`tests/` from `tests/global-setup.mts`. Start each step with a plain sentence:
+
+```ts
+await flowStep('Enter the amount and confirm the payment');
+```
+
+A step lasts until the next sentence. `test.step` starts one too. The recorder is off unless the
+control sets `XLN_FLOW_DIR`, so release gates run without it. Machine lines need a build with
+diagnostics. The plain release build has none, and those flows show pictures only.
+
+| Path | Purpose |
+| --- | --- |
+| `core/qa/flow/catalog.ts` | Flows and their specs |
+| `core/qa/flow/control.ts` | Queue, commands and evidence of a run |
+| `core/qa/flow/serve.ts` | Loopback endpoints of the page |
+| `tests/utils/flow/recorder.mts` | Recording of steps, pictures, videos and machines |
+| `.logs/qa/flows/index.json` | Newest run of each flow and wallet |
+| `.logs/qa/flows/runs/<id>/` | `run.json` with its pictures and videos |
+
+The release runner keeps its own history in `.logs/qa-history.sqlite` for performance
+comparison. Its data model is `core/qa/report.ts`. The page does not read it.
+
+## Load tests
+
+`/qa/load` shows short Rust load recordings. On the local server it reads the last 50 from
+`.logs/qa/hlt/probes/`. In a build it opens JSON files chosen by the reader.
 
 With a fresh release build of `rscore/target/release/xlnrs`, run `bun run qa:probe 2`.
 Use `bun run qa:probe 4` to exercise the 32-offer window. Each run uses a fresh local
@@ -25,13 +92,8 @@ second the first 850 ms window normally groups nine orders. After settlement
 the remaining 31 fit within the 32-offer limit. A late ACK can still exhaust
 the window. Count failed runs and compare repetitions of the same preset.
 
-The command prints the temporary work directory and stores a compact JSON recording
-in `.logs/qa/hlt/probes/`. Keep the work directory private. It includes synthetic test
+The command prints the temporary work directory. Keep it private: it includes synthetic test
 material for replay. Only the compact recording belongs in the viewer.
-
-Run `bun run qa:recordings` and open [the local dashboard](http://127.0.0.1:4183/qa)
-to load up to 50 recent recordings. Use Refresh after a run. The local reader is enabled
-only on the explicit loopback development server. Normal builds use file selection.
 
 The chart shows cumulative hub matches. Only a completed receipt supplies the final
 bilateral count. The average includes drain and readback, with a floor of the offered
@@ -58,47 +120,3 @@ offline, starts the dev daemon, writes a command, checks recovery after restart
 and opens an isolated second dev store. The first RPC connection must succeed
 as soon as the daemon reports readiness. The distribution workflow uses
 `release:launcher:verify` to cover both the public testnet and dev mode.
-
-## Where
-
-- Recordings and cockpit route: `frontend/src/routes/qa/+page.svelte`
-- Run drill-down: `frontend/src/routes/runs/+page.svelte` (QA API required)
-- API client: `frontend/src/lib/qa/apiClient.ts`
-- Local recordings use `core/qa/hlt/probe-record.ts`. The E2E data model, database and scanners live in `core/qa/report.ts`.
-
-## Storage layout
-
-Defined in `core/qa/report.ts`. Roots derive from `QA_EVIDENCE_ROOT` (default `./.logs`; prod = `/root/xln-qa-evidence`, set by `scripts/operations/start-server.sh` via checkout-path detection so it lives **outside** the git checkout that `bun run deploy` hard-resets):
-
-- `QA_LOGS_ROOT` = `$QA_EVIDENCE_ROOT/e2e-parallel/<runId>/` — per-run artifacts (videos, traces, shard logs, screenshots)
-- `QA_HISTORY_DB_PATH` = `$QA_EVIDENCE_ROOT/qa-history.sqlite` — the run index behind the runs list
-- `QA_STORY_SCREENSHOTS_ROOT` = `tests/e2e/screenshots/` — curated UI gallery, **tracked in git**, ships with the code deploy (not via the evidence upload)
-
-## API surface (`/api/qa/*`)
-
-`runs` (history list) · `run` + `run/perf` (one run detail + perf) · `artifact?runId=&path=` (serves a file from a run dir; videos/traces/logs) · `stories` + `story-image?source=&path=` (gallery: `e2e-screenshots` from the tracked root, `qa-run` from run dirs) · `catalog` · `history` (+ `history/backfill`) · `retention` · `restart` / `restart/abort` / `restart-audit` (admin). These describe the standalone tooling handler, not endpoints on the financial host.
-
-When a dedicated QA handler is hosted, read-only routes and authenticated maintenance
-follow `core/qa/api.ts`. It is intentionally absent from financial production startup.
-Only mutating maintenance actions require `XLN_QA_ADMIN_TOKEN`; supplying an invalid
-token fails instead of silently downgrading access.
-
-## UI sections
-
-Evidence Summary · Evidence Playlist + Artifacts Below Playback · Application Screens (curated gallery) · All Test Surfaces · Deterministic Scenarios · Canonical Ledger · Failure Inbox (triage by failure class) · Browser Health · Benchmarks · Maintenance (backfill / retention / restart).
-
-## Generate + publish evidence
-
-1. Run e2e locally to produce artifacts under `.logs/e2e-parallel/<runId>/` and append to the history DB:
-   - `bun run test:e2e:full` (full suite, `video=retain-on-failure`)
-   - `bun run test:e2e:release` (release gate)
-   - For green-pass videos use `--video=on` (passing tests retain no video under `retain-on-failure`).
-2. Publish to prod, decoupled from code deploy:
-   - `bun run deploy:qa` (latest run + history DB), or `deploy:qa --run <id>` / `--latest N` / `--db-only` / `--dry-run`
-   - Script: `scripts/deployment/deploy-qa-evidence.sh` (rsync over ssh to `/root/xln-qa-evidence`).
-
-## Notes
-
-- Evidence survives `bun run deploy:fresh` because the prod root is outside the `/root/xln` checkout.
-- Curated screenshots deploy with code; videos/run artifacts deploy with `deploy:qa`.
-- Videos exist only for **failed** runs under `retain-on-failure`.

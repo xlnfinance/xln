@@ -8,6 +8,7 @@
  * restore the same state after reload via snapshot + WAL replay.
  */
 
+import { flowStep } from '../../utils/flow/recorder.mts';
 import { test, expect, type Page } from '../../global-setup.mts';
 import { ethers } from 'ethers';
 import type { RuntimeReplica } from '../../../core/runtime/types';
@@ -840,6 +841,7 @@ test.describe('E2E: Alice ↔ Hub ↔ Bob', () => {
 
         await screenshot(alicePage, '04-alice-connected');
 
+        await flowStep('Alice gets 100 test USDC.');
         // ── 5. Faucet Alice ──────────────────────────────────────────
         console.log('[E2E] 5. Faucet Alice');
         const a0 = await outCap(alicePage, alice.entityId, hubId);
@@ -853,6 +855,7 @@ test.describe('E2E: Alice ↔ Hub ↔ Bob', () => {
         expect(a1, 'Faucet should increase Alice OUT').toBeGreaterThan(a0);
         await screenshot(alicePage, '05-alice-after-faucet');
 
+        await flowStep('Alice pays Bob 10 USDC through the hub.');
         // ── 6. Alice → Hub → Bob (10 USDC via HTLC) ─────────────────
         const payAmount = toUsdcUnits(10);
         const hubFee = await getHubFeeConfig(alicePage, hubId);
@@ -911,6 +914,7 @@ test.describe('E2E: Alice ↔ Hub ↔ Bob', () => {
         expect(alicePaid, 'Alice should pay at least quoted sender amount').toBeGreaterThanOrEqual(aliceMinSpend);
         await screenshot(alicePage, '06a-alice-after-send');
 
+        await flowStep('Bob sees the money.');
         // Bob: receiver gets amount minus fee
         await waitForActiveRuntime(bobPage, bobRuntimeId, 'switch-bob-forward-verify');
         await assertP2PSingletonAndWsHealth(bobPage, 'switch-bob-forward-verify');
@@ -947,6 +951,7 @@ test.describe('E2E: Alice ↔ Hub ↔ Bob', () => {
 
         console.log('[E2E] ✅ Forward HTLC verified (fee on sender)');
 
+        await flowStep('Bob pays 5 USDC back.');
         // ── 7. Reverse: Bob → Hub → Alice (5 USDC) ────────────────────
         const reverseAmount = toUsdcUnits(5);
         const reverseSenderSpend = requiredInbound(reverseAmount, hubFee.feePPM, hubFee.baseFee);
@@ -1015,6 +1020,7 @@ test.describe('E2E: Alice ↔ Hub ↔ Bob', () => {
         expect(bobPaid, 'Bob should pay at least quoted sender amount').toBeGreaterThanOrEqual(bobMinSpend);
         await screenshot(bobPage, '07a-bob-after-reverse-send');
 
+        await flowStep('Alice sees the money.');
         // Alice: receiver gets amount minus fee
         await waitForActiveRuntime(alicePage, aliceRuntimeId, 'switch-alice-reverse-verify');
         await assertP2PSingletonAndWsHealth(alicePage, 'switch-alice-reverse-verify');
@@ -1039,6 +1045,7 @@ test.describe('E2E: Alice ↔ Hub ↔ Bob', () => {
 
         console.log('[E2E] ✅ Reverse HTLC verified (fee on sender)');
 
+        await flowStep('Alice pays Bob again.');
         // ── 8. Second forward payment (state accumulates) ─────────────
         const pay2Amount = toUsdcUnits(3);
         const pay2SenderSpend = requiredInbound(pay2Amount, hubFee.feePPM, hubFee.baseFee);
@@ -1119,6 +1126,7 @@ test.describe('E2E: Alice ↔ Hub ↔ Bob', () => {
 
         console.log('[E2E] ✅ Overspend rejected');
 
+        await flowStep('Alice pays themselves through several hubs.');
         // ── Summary ───────────────────────────────────────────────────
         console.log('[E2E] 10. Self-pay obfuscated loop route');
         console.log(`[E2E] Hubs selected: ${cycleHubs.map(h => h.slice(0, 10)).join(', ')}`);
@@ -1206,6 +1214,7 @@ test.describe('E2E: Alice ↔ Hub ↔ Bob', () => {
         expect(debugCheck.ok, `Debug endpoint must be reachable: ${JSON.stringify(debugCheck)}`).toBe(true);
         expect(debugCheck.count, 'Debug timeline should contain events').toBeGreaterThan(0);
 
+        await flowStep('Both reload and unlock: the balances are the same.');
         // Reload hard-assert: payment balances must survive runtime restore.
         const aliceBeforeReload = await outCap(alicePage, alice.entityId, hubId);
         await waitForActiveRuntime(bobPage, bobRuntimeId, 'switch-bob-before-reload');

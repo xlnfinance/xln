@@ -1,3 +1,4 @@
+import { flowStep } from '../../tests/utils/flow/recorder.mts';
 import type { Expect, Page } from '@playwright/test';
 import type { RuntimeAdapterViewFrame, RuntimeReplica, XLNModule } from '../../core/node/api/public/runtime-module';
 import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
@@ -95,6 +96,7 @@ export async function fundThroughAssets(page: Page, kind: 'erc20' | 'reserve', e
   expect(before.external).toBe('0');
   expect(before.reserve).toBe('0');
   expect(before.batch).toEqual({ draftOperations: 0, sent: false });
+  await flowStep('Get gas and 100 USDC on the chain from the faucet.');
   await page.getByTestId('nav-manage').locator('visible=true').first().click();
   await page.getByTestId('manage-assets').click();
   await expect(page.getByTestId('faucets')).toBeVisible();
@@ -119,6 +121,7 @@ export async function fundThroughAssets(page: Page, kind: 'erc20' | 'reserve', e
 }
 
 export async function openMove(page: Page, from: 'external' | 'reserve', to: 'external' | 'reserve'): Promise<void> {
+  await flowStep(`Choose a move from ${from} to ${to}.`);
   await page.getByTestId('nav-home').locator('visible=true').first().click();
   await page.getByTestId('home-move').click();
   await page.getByTestId(`move-from-${from}`).click();
@@ -127,6 +130,7 @@ export async function openMove(page: Page, from: 'external' | 'reserve', to: 'ex
 
 /** The review names amount and address before the signature; Done leaves the receipt for Home. */
 export async function confirmWithdrawal(page: Page): Promise<void> {
+  await flowStep('Review and confirm the withdrawal.');
   await page.getByTestId('move-now').click();
   await page.getByTestId('withdraw-confirm').click();
   await page.getByTestId('withdraw-done').click();

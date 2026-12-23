@@ -1,3 +1,4 @@
+import { flowStep } from '../../utils/flow/recorder.mts';
 import { allowBrowserIssue, expect, test, type Page } from '../../global-setup.mts';
 import { Interface, JsonRpcProvider, parseUnits } from 'ethers';
 import { safeStringify } from '../../../core/protocol/serialization';
@@ -190,6 +191,7 @@ test(
       const contract = Depository__factory.connect(before.depository, provider);
       expect(before.reserve).toBe('0');
 
+      await flowStep('Open the Svelte test wallet and its Account with hub H1.');
       await page.goto(new URL('/app', APP_BASE_URL).href);
       await page.getByRole('button', { name: 'Open test wallet', exact: true }).click();
       const alice = await page.getByTestId('context-current').getAttribute('data-entity-id');
@@ -199,12 +201,14 @@ test(
       await expect(page.getByTestId('account-preview').first()).toBeVisible();
       await page.getByTestId('tab-assets').click();
       const asset = page.getByTestId('asset-faucet-symbol');
+      await flowStep('Get gas and 100 USDC on the chain.');
       await asset.selectOption('ETH');
       await page.getByTestId('external-faucet-ETH').click();
       await asset.selectOption('USDC');
       await page.getByTestId('reserve-faucet-USDC').click();
       const reserve = page.getByTestId('reserve-balance-USDC');
       await expect(reserve).toHaveAttribute('data-raw-amount', '100000000', WAIT);
+      await flowStep('Move 8 USDC into the Account.');
       await page.getByTestId('asset-tab-move').click();
       await page.getByTestId('move-source-reserve').click();
       await page.getByTestId('move-target-account').click();
@@ -216,6 +220,7 @@ test(
       const accountKey = computeAccountKey(alice, h1);
       expect((await contract._collaterals(accountKey, 1)).collateral).toBe(8_000_000n);
 
+      await flowStep('Move 7 USDC from the Account to the reserve of another person.');
       await page.getByTestId('move-source-account').click();
       await page.getByTestId('move-target-reserve').click();
       const recipient = page.getByTestId('move-reserve-recipient-picker');
@@ -227,6 +232,7 @@ test(
       await expect(broadcast).toBeEnabled(WAIT);
       expect(await contract._reserves(bob.entityId, 1)).toBe(0n);
       await broadcast.click();
+      await flowStep('The other person sees 7 USDC.');
       await expect.poll(async () => (await readRoutes(bobPage)).reserve, WAIT).toBe('7000000');
       expect(await contract._reserves(bob.entityId, 1)).toBe(7_000_000n);
       expect(await contract._reserves(alice, 1)).toBe(92_000_000n);
@@ -267,7 +273,9 @@ for (const group of ['reserve-and-own-account', 'remote-and-external', 'round-tr
         await timedStep('move.connect_hubs', () =>
           Promise.all([connectRuntimeToHub(page, alice, h1), connectRuntimeToHub(bobPage, bob, h2)]),
         );
+        await flowStep('Check that no token may be taken without a permission.');
         await timedStep('move.fresh_allowances', () => assertFreshAllowances(page));
+        await flowStep('Get gas and test money in every place.');
         await timedStep('move.seed_wallet', () => seedMoveWallet(page));
         const readPair = async () => {
           // Independent owners can be observed together; each owner's reads
@@ -320,6 +328,7 @@ for (const group of ['reserve-and-own-account', 'remote-and-external', 'round-tr
           targetFirst = false,
         ) =>
           timedStep(`move.${name}`, async () => {
+            await flowStep(`Move ${amount} USDC: ${from} to ${to}${remote ? ' of another person' : ''}.`);
             console.log(`MOVE_ROUTE_START ${name}`);
             const before = await readPair();
             const fromBlock = await provider.getBlockNumber();

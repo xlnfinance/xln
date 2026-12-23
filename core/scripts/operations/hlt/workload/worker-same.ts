@@ -34,7 +34,6 @@ import {
   submitPreparedParallelSameLoad,
   type PreparedParallelSameLoad,
 } from './worker-same-lanes';
-import { publishHltDashboardPerfFromWorkDir, publishHltDashboardReport } from '../../../../qa/hlt/hlt-dashboard';
 import {
   connectRuntime,
   disconnectRuntimeControl,
@@ -415,8 +414,6 @@ const runTypescriptSameProductionSwapLoad = async (args: WorkerArgs, target: num
       environment: collectHltEnvironmentManifest({ engine: 'ts', requireAccountWorkers: true }),
     });
     persistReport(join(args.workDir, 'production-swap-load-report.json'), report);
-    publishHltDashboardReport('swap', report);
-    publishHltDashboardPerfFromWorkDir(args.workDir);
     if (target !== undefined) {
       assertSettledSwapTarget(report, target, laneRuntimes.map(lane => lane.child.proc.pid));
     }

@@ -1,3 +1,4 @@
+import { flowStep } from '../../utils/flow/recorder.mts';
 import { expect, test } from '../../global-setup.mts';
 import { safeStringify } from '../../../core/protocol/serialization';
 import { createWalletIdentity } from '../../../ui/tests/wallet-ui';
@@ -25,6 +26,7 @@ test('creates QR in Receive and scans it into Pay', { tag: '@functional' }, asyn
       createWalletIdentity(bobPage, 'bob', selectDemoMnemonic('bob')),
     ]);
     await Promise.all([connectRuntimeToHub(page, alice, hubId), connectRuntimeToHub(bobPage, bob, hubId)]);
+    await flowStep('The payer gets 100 test USDC.');
     const initial = await readFinancialState(page, alice.entityId, hubId);
     const response = await page.request.post(`${API_BASE_URL}/api/faucet/offchain`, {
       data: {
@@ -44,6 +46,7 @@ test('creates QR in Receive and scans it into Pay', { tag: '@functional' }, asyn
       readFinancialState(bobPage, bob.entityId, hubId),
     ]);
 
+    await flowStep('The payee asks for 7 USDC and gets a QR code.');
     await bobPage.getByTestId('nav-home').locator('visible=true').first().click();
     await bobPage.getByTestId('home-receive').click();
     await bobPage.getByTestId('receive-amount').fill('7');
@@ -56,6 +59,7 @@ test('creates QR in Receive and scans it into Pay', { tag: '@functional' }, asyn
     const qrPath = testInfo.outputPath('invoice-qr.png');
     await qr.screenshot({ path: qrPath });
     await testInfo.attach('invoice-qr', { path: qrPath, contentType: 'image/png' });
+    await flowStep('The payer scans the QR code.');
     await page.getByTestId('nav-home').locator('visible=true').first().click();
     await page.getByTestId('home-pay').click();
     await page.getByTestId('pay-scan').click();
@@ -73,6 +77,7 @@ test('creates QR in Receive and scans it into Pay', { tag: '@functional' }, asyn
       getPersistedReceiptCursor(page),
       getPersistedReceiptCursor(bobPage),
     ]);
+    await flowStep('The payer pays.');
     await expect(page.getByTestId('pay-submit')).toBeEnabled();
     await page.getByTestId('pay-submit').click();
     const [sent, received] = await Promise.all([
@@ -91,6 +96,7 @@ test('creates QR in Receive and scans it into Pay', { tag: '@functional' }, asyn
         timeoutMs: 15_000,
       }),
     ]);
+    await flowStep('Check the money on both sides.');
     const payment = await readCommittedPayment(page, alice.entityId, senderCursor.nextHeight);
     expect(payment.amount).toBe('7000000');
     expect(BigInt(payment.senderAmount)).toBe(7_000_000n + BigInt(payment.fee));

@@ -1,3 +1,4 @@
+import { flowStep } from '../../../tests/utils/flow/recorder.mts';
 import { expect, type Page } from '@playwright/test';
 import type { RuntimeAdapterViewFrame, RuntimeReplica, XLNModule } from '../../../core/node/api/public/runtime-module';
 import type { RuntimeAdapter } from '../../../core/node/api/runtime-adapter/types';
@@ -129,6 +130,7 @@ export async function readPools(page: Page, ids: Parties) {
  * consent first pin it to what the faucet already used.
  */
 export async function setCreditLimit(page: Page, parties: Parties, amount: string, raw: string): Promise<void> {
+  await flowStep(`Set the credit limit of the hub to ${amount} USDC.`);
   await page.getByRole('button', { name: 'Extend credit', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Extend credit', exact: true });
   await dialog.locator('input').fill(amount);

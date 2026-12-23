@@ -4,7 +4,7 @@ const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8',
   '.map': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
-  '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2',
+  '.jpg': 'image/jpeg', '.webm': 'video/webm', '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2',
   '.txt': 'text/plain; charset=utf-8', '.wasm': 'application/wasm',
 };
 
@@ -41,6 +41,12 @@ export const serveStaticApp = async (
   if (decoded === '/ui' || decoded === '/ui2') {
     const target = new URL(request.url); target.pathname = decoded + '/';
     return Response.redirect(target, 308);
+  }
+  // Recorded test runs, uploaded by deploy:qa. Reading them is all this server can do with tests.
+  if (decoded.startsWith('/qa-evidence/')) {
+    const evidence = resolve(process.env['QA_EVIDENCE_ROOT'] || '.logs', 'qa/flows');
+    return await serveFile(evidence, decoded.slice('/qa-evidence/'.length), request.method === 'HEAD')
+      ?? new Response('Evidence not found', { status: 404 });
   }
   const prefix = decoded.startsWith('/ui2/') ? '/ui2/' : decoded.startsWith('/ui/') ? '/ui/' : '/';
   const wallet = prefix !== '/';

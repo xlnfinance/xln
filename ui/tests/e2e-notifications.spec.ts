@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, flowStep, test, type Page } from './test';
 import { enterStack } from './stack';
 import { readUsdcAccount } from './payment-evidence';
 import type { RuntimeReplica } from '../../core/runtime/types';
@@ -45,14 +45,19 @@ for (const width of [1280, 390]) test(`${svelte ? 'Svelte' : 'React'} payment no
   const errors: string[] = [];
   for (const page of [sender, recipient]) page.on('pageerror', error => errors.push(error.message));
   try {
+    await flowStep('The sender opens a wallet.');
     const senderId = await createWallet(sender);
+    await flowStep('The payee opens a wallet.');
     const recipientId = await createWallet(recipient);
+    await flowStep('The sender gets 100 test USDC.');
     if (svelte) await sender.getByRole('button', { name: 'Faucet', exact: true }).first().click();
     else await sender.getByTestId('home-faucet').click();
     await expect.poll(() => balance(sender, senderId)).toBe('100000000');
+    await flowStep('The payee starts typing a payment of their own.');
     await openPay(recipient);
     await amountInput(recipient).fill('7.25');
     await amountInput(recipient).focus();
+    await flowStep('The sender pays 1 USDC.');
     await openPay(sender);
     if (svelte) {
       await sender.locator('#payment-invoice-input').fill(recipientId);
@@ -64,6 +69,7 @@ for (const width of [1280, 390]) test(`${svelte ? 'Svelte' : 'React'} payment no
       await amountInput(sender).fill('1');
       await sender.getByTestId('pay-submit').click();
     }
+    await flowStep('The payee sees a notice and keeps typing.');
     await expect(recipient.getByTestId('payment-notification')).toContainText('Received', { timeout: 15_000 });
     await expect(recipient.getByTestId('payment-notification')).toContainText('1');
     await expect.poll(() => balance(recipient, recipientId)).toBe('1000000');
@@ -76,6 +82,7 @@ for (const width of [1280, 390]) test(`${svelte ? 'Svelte' : 'React'} payment no
     await expect(amountInput(recipient)).toHaveValue('7.251');
     expect(await recipient.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await recipient.screenshot({ path: info.outputPath('notification-keeps-draft.png'), fullPage: true });
+    await flowStep('The payee opens the receipt and returns to the unfinished payment.');
     await recipient.getByTestId('receipt-open').click();
     await expect(recipient.getByTestId('payment-receipt')).toBeVisible();
     await expect(recipient.locator(svelte ? '.receipt-kicker' : '[data-testid="receipt-kicker"]')).toContainText('Received');

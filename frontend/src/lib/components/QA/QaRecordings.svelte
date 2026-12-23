@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { decodeHltProbe, PROBE_FILE_BYTES, type HltProbe } from '@xln/core/qa/hlt/probe';
 
-  const local = import.meta.env.DEV && import.meta.env['VITE_QA_RECORDINGS'] === '1';
+  const local = import.meta.env.DEV && import.meta.env['VITE_QA_CONTROL'] === '1';
   const fmt = (n: number) => n.toLocaleString('en-US');
   const time = (n: number) => (n / 1_000).toFixed(3) + ' s';
   const stamp = (n: number) => new Date(n).toLocaleString('en-GB', {
@@ -21,7 +21,6 @@
   let playing = $state(false);
   let busy = $state(false);
   let error = $state('');
-  let video = $state('');
   const run = $derived(rows[selected]);
   const sample = $derived(run?.samples[tick]);
   const last = $derived(run?.samples.at(-1));
@@ -88,24 +87,16 @@
     return () => clearTimeout(timer);
   });
 
-  function setVideo(file?: File) {
-    if (video) URL.revokeObjectURL(video);
-    video = file ? URL.createObjectURL(file) : '';
-  }
   onMount(() => {
     if (local) void refresh();
-    return () => setVideo();
   });
 </script>
 
 <main class="recordings" data-testid="qa-recordings">
   <header>
-    <div>
-      <div class="kicker">XLN / QUALITY ASSURANCE</div>
-      <h1>Run recordings</h1>
-    </div>
+    <h1>Load tests</h1>
     <nav>
-      <a href="/tools">All tools</a>
+      <a href="/qa">User flows</a>
       {#if local}<button disabled={busy} onclick={refresh}>Refresh</button>{/if}
       <label class="action">Open JSON
         <input data-testid="qa-import" disabled={busy} type="file" accept=".json" multiple onchange={e => openFiles(e.currentTarget)} />
@@ -153,7 +144,7 @@
             <div class="spread"><h3>Hub matches</h3><span>{time(sample.ms)}</span></div>
             <svg viewBox="0 0 800 160" role="img" aria-label="Cumulative hub matches by telemetry sample">
               <path d="M0 10H800 M0 80H800 M0 150H800" stroke="#38383d" />
-              <polyline points={trace} stroke="#dbb369" fill="none" stroke-linejoin="round" stroke-width="3" />
+              <polyline points={trace} stroke="#f4f3ef" fill="none" stroke-linejoin="round" stroke-width="3" />
               <path d={'M' + x + ' 0V160'} stroke="#faf5e8" stroke-dasharray="4 4"/>
               <circle cx={x} cy={y} r="6" fill="#faf5e8" />
             </svg>
@@ -177,27 +168,14 @@
       <p>Select JSON files from <code>.logs/qa/hlt/probes</code> to review matches and settlement. Files stay in this tab.</p>
     </section>
   {/if}
-  <section>
-    <div class="spread"><h2>E2E video</h2>
-      <label class="action">Open video
-        <input type="file" accept="video/webm,video/mp4" onchange={e => setVideo(e.currentTarget.files?.[0])} />
-      </label>
-    </div>
-    {#if video}
-      <video src={video} controls muted playsinline><track kind="captions" /></video>
-      <button onclick={() => setVideo()}>Close video</button>
-    {:else}
-      <p>Review a local Playwright WebM or MP4 recording alongside the selected run.</p>
-    {/if}
-  </section>
 </main>
 
 <style>
   .recordings {
-    --gold: #e8be78;
-    --line: #303238;
-    --sub: #a6a8b1;
-    --mint: #7edcb4;
+    --line: #26272c;
+    --sub: #a1a1a8;
+    --ok: #32d074;
+    --bad: #ff6b60;
     color: #f4f3ef;
     background: #0d0e11;
     font: 15px/1.5 system-ui, sans-serif;
@@ -210,7 +188,7 @@
   header, .spread, nav, .intro, .player { display:flex; align-items:center; gap: 12px; flex-wrap:wrap; }
   header, .spread, .intro { justify-content: space-between; }
   header { margin-bottom: 26px; }
-  h1 { font-size: clamp(30px, 4vw, 42px); line-height:1.15; margin-top: 7px; letter-spacing: -.04em; }
+  h1 { font-size: 28px; margin: 0; letter-spacing: -.02em; }
   h2 { font-size: 23px; letter-spacing: -.025em; }
   h3, h2, p { margin: 0; }
   h3 { font-size: 16px; }
@@ -219,7 +197,6 @@
   p { margin-top: 8px; }
   a { font-size:14px; text-decoration:none; padding: 8px 2px; }
   a:hover { color: white; }
-  .kicker { color:var(--gold); font-weight:650; letter-spacing:.16em; font-size:11px; }
   button, .action {
     border-radius: 8px;
     border: 1px solid #41434c;
@@ -229,26 +206,24 @@
     font: 600 14px/1.4 system-ui;
     cursor:pointer;
   }
-  .action { position:relative; background:var(--gold); border-color: transparent; color:#201912; }
+  .action { position:relative; background:#f4f3ef; border-color: transparent; color:#111; }
   button:hover, .action:hover { filter: brightness(1.12); }
   .action:focus-within, button:focus-visible, a:focus-visible { outline:2px solid #faf5e8; outline-offset:3px; }
   .action input { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
   .intro { font-size:14px; padding:14px 0; border-top:1px solid var(--line); }
   .intro span:first-child { color:#f4f3ef; font-weight:600; }
-  .layout { display:grid; grid-template-columns: 304px minmax(0,1fr); gap:16px; align-items:start; }
-  aside, article, section { background:#17181d; border:1px solid var(--line); border-radius:14px; min-width:0; padding:clamp(14px, 2.5vw, 28px); }
-  section { margin-top:16px; }
-  aside { padding:15px; }
+  .layout { display:grid; grid-template-columns: 304px minmax(0,1fr); gap:48px; align-items:start; }
+  aside, article { min-width:0; }
   aside > .spread { padding: 4px 2px 14px; }
   .history { display:grid; gap:6px; max-height:480px; overflow-y:auto; }
   .history button { background:transparent; font-weight:400; padding:10px 12px; border-color:transparent; }
   .history button:hover { background:#22242b; }
-  .history button[aria-pressed="true"] { background:#2e2922; border-color:#957443; }
+  .history button[aria-pressed="true"] { background:#26272d; }
   .history button .spread + .spread { margin-top:6px; }
   .history button:focus-visible { outline-offset:-3px; }
-  b, article h2 { color:var(--mint); }
-  [role="alert"], .warning { padding:15px; margin:18px 0; border-radius:8px; color:#ffb5a4; background:#392322; }
-  .fail { color:#ff9a85; }
+  b, article h2 { color:var(--ok); }
+  [role="alert"], .warning { padding:15px; margin:18px 0; border-radius:8px; color:var(--bad); background:#1a1b20; }
+  .fail { color:var(--bad); }
   .stats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin:24px 0 12px; font-size:14px; }
   .stats strong { display:block; font-weight:550; letter-spacing:-.04em; color:#fff; font-size:clamp(21px,2vw,29px); }
   .chart { border-top:1px solid var(--line); margin-top:22px; padding-top:18px; }
@@ -256,9 +231,8 @@
   .chart small { display:block; margin-top:6px; }
   .player { margin: 8px 0 18px; flex-wrap:nowrap; }
   .player button { width:78px; }
-  .player input { flex:1; min-width:32px; accent-color:var(--gold); }
+  .player input { flex:1; min-width:32px; accent-color:#f4f3ef; }
   .player span { font-size:13px; }
-  video { display:block; width:100%; max-height:70vh; margin:14px 0; background:black; }
   @media (max-width:860px) {
     .layout { grid-template-columns:1fr; }
     .history { max-height:186px; }

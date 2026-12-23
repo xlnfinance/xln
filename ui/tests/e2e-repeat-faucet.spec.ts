@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, flowStep, test } from './test';
 import type { RuntimeAdapterViewFrame, XLNModule } from '../../core/node/api/public/runtime-module';
 import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
 import { expectDollarScale } from './balance-scale';
@@ -16,6 +16,7 @@ test('faucet can fund twice on the same page without duplicate payments', { tag:
   const wallet = await enterStack(page);
   const faucet = page.getByTestId('home-faucet');
   for (const count of [1, 2]) {
+    await flowStep(`Double click the faucet, round ${count}: 100 USDC arrives once.`);
     await expect(faucet).toBeEnabled();
     // A double click must still submit one payment, including after prior success.
     await faucet.dblclick();
@@ -46,6 +47,7 @@ test('faucet can fund twice on the same page without duplicate payments', { tag:
       // The faucet is a plain payment over the default 50,000-USDC line; it never raises the limit.
       .toEqual({ owned: String(count * 100_000_000), credit: '50000000000', pending: false, mempool: 0 });
     expect(requests).toHaveLength(count);
+    await flowStep('Read the balance split in Pro mode.');
     await page.getByTestId('mode-pro').click();
     await expect(page.getByTestId('home-balance-breakdown')).toBeVisible();
     await expect(page.getByTestId('home-secured')).toHaveText('Collateral-backed$0.00');
@@ -76,6 +78,7 @@ test('faucet can fund twice on the same page without duplicate payments', { tag:
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: '/tmp/xln-wallet-bars-mobile.png', fullPage: true });
 
+  await flowStep('Lower the credit limit of the hub to the money already received.');
   // Reproduce an existing wallet with no inbound room. The disclosed grant and
   // payment must commit separately, in order, from a single user action.
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -89,6 +92,7 @@ test('faucet can fund twice on the same page without duplicate payments', { tag:
   const grant = page.getByTestId('test-money-raise-limit');
   await expect(grant).toContainText('limit to 300 USDC & receive 100');
   expect(requests).toHaveLength(2);
+  await flowStep('Allow 100 USDC more and receive it with one click.');
   await grant.click();
   await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received');
   await expect.poll(() => readAccount(page, ids)).toMatchObject({ credit: '300000000', balance: '300000000' });
@@ -121,6 +125,7 @@ test(
     const wallet = await enterStack(page);
     const faucet = page.getByTestId('home-faucet');
     for (const clickCount of [1, 2, 3, 4, 5]) {
+      await flowStep(`Ask for 100 USDC, time ${clickCount} of 5.`);
       await expect(faucet).toBeEnabled({ timeout: 45_000 });
       await expect(faucet).toHaveText('Get 100 test USDC');
       await faucet.click();
@@ -128,6 +133,7 @@ test(
       console.log('FIVE_CLICK_FAUCET_CONFIRMED', clickCount);
     }
 
+    await flowStep('Check the total after five payments.');
     await expect(faucet).toBeEnabled();
     await expect(faucet).toHaveText('Get 100 test USDC');
     await expect

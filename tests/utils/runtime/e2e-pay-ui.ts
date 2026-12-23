@@ -1,3 +1,4 @@
+import { flowStep } from '../flow/recorder.mts';
 import { expect, type Page } from '@playwright/test';
 import { ethers } from 'ethers';
 import { getTokenInfo } from '../../../core/account/utils';
@@ -62,6 +63,7 @@ export async function chooseVisibleRoute(page: Page, routeEntityIds: string[]): 
 }
 
 export async function prepareUiPayment(page: Page, intent: UiPaymentIntent): Promise<PreparedUiPayment> {
+  await flowStep('Enter the recipient and the amount.');
   await openPayWorkspace(page);
   await fillUiPaymentIntent(page, intent.recipientEntityId, intent.amount, intent.tokenId);
   const fee = await chooseVisibleRoute(page, intent.routeEntityIds);
@@ -84,6 +86,7 @@ export async function expectUiPaymentNoRoute(
   page: Page,
   intent: Omit<UiPaymentIntent, 'routeEntityIds'> & { senderEntityId: string },
 ): Promise<void> {
+  await flowStep('Try to pay more than there is: no route is offered.');
   await openPayWorkspace(page);
   await fillUiPaymentIntent(page, intent.recipientEntityId, intent.amount, intent.tokenId);
 
