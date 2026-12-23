@@ -1,17 +1,20 @@
 import { expect, test } from 'bun:test';
-import { hasLocalPairingLink, readLocalPairingManifest, readLocalPairingToken, stripLocalPairingLink } from './local-pairing';
+import { isLocalWalletOrigin, hasLocalPairingLink, readLocalPairingManifest, readLocalPairingToken, stripLocalPairingLink } from './local-pairing';
 
 const launchOrigin = 'http://localhost:8080';
 const pairingToken = 'a'.repeat(43);
 const launch = new URL(`/ui/#xlnPair=${pairingToken}`, launchOrigin);
 
 test('only a single launcher fragment on the local wallet can pair', () => {
+  expect(isLocalWalletOrigin(new URL('/ui/pay', launch))).toBe(true);
+  expect(isLocalWalletOrigin(new URL('/ui-other', launch))).toBe(false);
   expect(hasLocalPairingLink(launch)).toBe(true);
   expect(readLocalPairingToken(launch)).toBe(pairingToken);
   expect(stripLocalPairingLink(launch).href).toBe(`${launchOrigin}/ui/`);
 
   for (const href of [
     `https://xln.finance/ui/#xlnPair=${pairingToken}`,
+    `${launchOrigin}/ui/pay#xlnPair=${pairingToken}`,
     `${launchOrigin}/app#xlnPair=${pairingToken}`,
     `${launchOrigin}/ui/?xlnPair=${pairingToken}`,
     `${launch.href}&xlnPair=${pairingToken}`,

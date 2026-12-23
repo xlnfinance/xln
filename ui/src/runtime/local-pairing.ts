@@ -9,7 +9,7 @@ const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 const launchFragment = (url: URL): URLSearchParams => new URLSearchParams(url.hash.slice(1));
 
 export function isLocalWalletOrigin(url: URL): boolean {
-  return url.protocol === 'http:' && LOOPBACK_HOSTS.has(url.hostname) && url.pathname === '/ui/';
+  return url.protocol === 'http:' && LOOPBACK_HOSTS.has(url.hostname) && (url.pathname === '/ui' || url.pathname.startsWith('/ui/'));
 }
 
 export async function hasLocalPairingDaemon(url: URL): Promise<boolean> {
@@ -45,7 +45,7 @@ export function stripLocalPairingLink(url: URL): URL {
 }
 
 export function readLocalPairingToken(url: URL): string {
-  if (!isLocalWalletOrigin(url)) {
+  if (!isLocalWalletOrigin(url) || url.pathname !== '/ui/') {
     throw new Error('Open the wallet from the local xlnfinance launcher to pair it.');
   }
   const fragment = launchFragment(url);
