@@ -213,7 +213,7 @@ fn decode_metadata(value: &AbiValue) -> Result<Option<OrderbookConsensusMetadata
         return Ok(None);
     }
     let row = exact(tuple(value)?, 2, "orderbookMetadata")?;
-    let profile = exact(tuple(&row[0])?, 7, "hubProfile")?;
+    let profile = exact(tuple(&row[0])?, 6, "hubProfile")?;
     let spread = exact(tuple(&profile[2])?, 5, "spreadDistribution")?;
     let hub_profile = HubProfile {
         entity_id: hex_fixed(&profile[0], "hubEntityId", 32)?,
@@ -228,7 +228,6 @@ fn decode_metadata(value: &AbiValue) -> Result<Option<OrderbookConsensusMetadata
         reference_token_id: bounded_u32(&profile[3], "referenceTokenId")?,
         usd_quote_authority_entity_id: hex_fixed(&profile[4], "usdQuoteAuthority", 32)?,
         min_trade_size: bigint(&profile[5], "minTradeSize")?,
-        supported_pairs: text_list(&profile[6])?,
     };
     let mut referrals = BTreeMap::new();
     for value in tuple(&row[1])? {

@@ -164,7 +164,7 @@ export const createCompany = (seed: string, firstThreshold: bigint, firstSeats: 
   const activate = (
     previous: ConsensusConfig,
     next: ConsensusConfig,
-    options: { height?: number; logIndex?: number; boardEpoch?: number } = {},
+    options: { height?: number; logIndex?: number; boardEpoch?: number; previousBoardValidUntil?: number } = {},
   ): JurisdictionEvent => boardEvent('BoardActivated', boardHash(next), {
     height: 3,
     previousBoardHash: boardHash(previous),

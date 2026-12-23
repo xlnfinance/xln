@@ -81,6 +81,10 @@ An Entity consensus frame never combines a counterparty board-activation observa
 
 The board of an Entity changes only by its own `BoardActivated` events. The frame that finalizes the activation holds exactly that J range, takes the board from the event bytes, whose hash must equal the new board hash, and is certified by the new board. Everything else waits in the mempool for the next frame. The consensus mode and the jurisdiction stay. If the Runtime cannot represent the activated board, this Entity stops producing frames until a later activation; the Runtime and its other Entities continue.
 
+A seat that voted to commit a frame signs for no other board at that height. The vote ends one day after its board was replaced, checked with each page that the watcher records: the other old seats may be gone or hostile, and the new board may need this seat. One day is the time every honest seat has to send a frame that did commit.
+
+One limit is accepted. If the old board certifies a frame in the seconds before its own watchers show the activation, and no seat of the new board gets that frame, the new board certifies the activation at the same height. No rule removes this without giving the outgoing board a veto, and shareholders replace a board exactly when it must have none. The loss is bounded: the old board signed those payments itself, a peer can prove them in a dispute for seven days, and the new board learns the result from the chain.
+
 ---
 
 ## 7. Zero automatic unsecured hub credit (`CREDIT_REQUEST_CAP_USD = 0n`)

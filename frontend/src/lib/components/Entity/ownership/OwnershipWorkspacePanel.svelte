@@ -176,7 +176,7 @@ const completeReplacement = (targetEntityId: string): Promise<void> =>
       signerId: resolveEntitySigner(entityId, "board-activate"),
       targetEntityId: toEntityId(targetEntityId),
     })]);
-    toasts.info("The new board takes over once the Jurisdiction confirms it");
+    toasts.info("The new board takes over as soon as the chain confirms it");
   });
 
 const releaseTreasuryShares = async (): Promise<void> => {

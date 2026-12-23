@@ -195,6 +195,24 @@ test('changed books are refused one message at a time and nothing of them stays'
   expect(c.replica.state.height).toBe(3);
 });
 
+test('a board that comes back takes the books that the board between signed', async () => {
+  const company = await openCompany('came-back');
+  const between = company.board(1n, { D: 1n });
+  const first = company.activate(company.firstBoard, between, { height: 5 });
+  const back = company.activate(between, company.firstBoard, { height: 6, boardEpoch: 2 });
+  const d = await company.join('D', 0, [first]);
+  d.env.state.timestamp += 60_000;
+  await company.ask(d);
+  await say(company, 'D', 'signed by the board between');
+  expect(d.replica.state.height).toBe(2);
+  await company.observe(d, [back], 7);
+  for (const label of 'ABC') await company.observe(nodeOf(company, label), [first, back], 7);
+  const answer = await answerOf(company, 'D', 'A', 0);
+  await receive(company, 'A', answer);
+  expect(replicaOf(company, 'A').state.height).toBe(2);
+  expect(replicaOf(company, 'A').state.config).toEqual(between);
+});
+
 test('a seat whose network shows another board refuses the books', async () => {
   const company = await openCompany('other-board');
   await signFrames(company, 3);

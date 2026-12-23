@@ -165,7 +165,6 @@ pub fn orderbook_metadata() -> OrderbookConsensusMetadata {
             reference_token_id: 1,
             usd_quote_authority_entity_id: HUB.to_string(),
             min_trade_size: BigInt::from(0),
-            supported_pairs: vec!["1/2".to_string()],
         },
         referrals: std::collections::BTreeMap::<String, EntityReferral>::new(),
     }

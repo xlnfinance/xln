@@ -620,7 +620,6 @@ pub struct HubProfile {
     pub reference_token_id: u32,
     pub usd_quote_authority_entity_id: String,
     pub min_trade_size: BigInt,
-    pub supported_pairs: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

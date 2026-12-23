@@ -141,7 +141,6 @@ test('storage boundary rejects malformed committed orderbook pair dimensions', (
     referenceTokenId: 1,
     usdQuoteAuthorityEntityId: entityId,
     minTradeSize: 1n,
-    supportedPairs: ['1/2'],
   });
   state.orderbookExt.pairDimensions.set('1/2', {
     baseTokenDecimals: 18,

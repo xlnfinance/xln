@@ -1024,7 +1024,7 @@ describe('production swap load evidence', () => {
         makerReferrerBps: 0, takerReferrerBps: 0,
       },
       referenceTokenId: 1, usdQuoteAuthorityEntityId: entityId,
-      minTradeSize: 10_000_001n, supportedPairs: ['1/2'],
+      minTradeSize: 10_000_001n,
     });
     const core = compactEntityCoreForRemote(projectEntityCoreDoc(state));
     expect(decodeHubMinTradeSize(core)).toBe(10_000_001n);

@@ -90,7 +90,6 @@ describe('unified real financial economy simulation', () => {
             referenceTokenId: USDC,
             usdQuoteAuthorityEntityId: hub1.id,
             minTradeSize: 0n,
-            supportedPairs: ['1/2'],
           },
         }]);
 

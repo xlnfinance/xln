@@ -143,7 +143,6 @@ const crossed = async (spareCredit?: (ask: SwapOffer) => bigint) => {
     minTradeSize: 0n,
     spreadDistribution: DEFAULT_SPREAD_DISTRIBUTION,
     referenceTokenId: 2,
-    supportedPairs: ['1/2'],
   });
   before.orderbookExt = ext;
   const accounts = openWritableEntityAccounts(before);

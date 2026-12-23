@@ -286,14 +286,6 @@ fn validate_metadata(
     {
         return Err(invalid("HUB_PROFILE_VALUE"));
     }
-    let mut pairs = BTreeSet::new();
-    if profile
-        .supported_pairs
-        .iter()
-        .any(|pair| pair.is_empty() || !pairs.insert(pair))
-    {
-        return Err(invalid("HUB_PROFILE_PAIRS"));
-    }
     for (
         key,
         EntityReferral {

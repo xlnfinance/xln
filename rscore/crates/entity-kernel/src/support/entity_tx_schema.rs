@@ -119,7 +119,7 @@ pub(crate) const SCHEMAS: &[(&str, &str)] = &[
     ),
     (
         "initOrderbookExt",
-        "name:string spreadDistribution:record referenceTokenId:tokenId usdQuoteAuthorityEntityId:string minTradeSize:bigint supportedPairs:stringArray",
+        "name:string spreadDistribution:record referenceTokenId:tokenId usdQuoteAuthorityEntityId:string minTradeSize:bigint",
     ),
     ("mintReserves", "tokenId:tokenId amount:bigint"),
     (

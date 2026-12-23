@@ -205,7 +205,6 @@ export const enableHubs = async (
                 referenceTokenId: 1,
                 usdQuoteAuthorityEntityId: hub.entityId,
                 minTradeSize: HUB_DEFAULT_MIN_TRADE_SIZE,
-                supportedPairs: ['1/2'],
               },
             },
           ],

@@ -20,11 +20,11 @@ test('a published page shows every user flow and its gaps but cannot start a tes
   await page.goto('/qa');
   const panel = page.getByTestId('qa-panel');
   await expect(panel.locator('[data-group]')).toHaveCount(10);
-  await expect(panel.locator('[data-flow="board-replace"] [data-wallet="react"]')).toContainText('No test yet');
   await expect(panel.locator('[data-flow="board-replace"] [data-wallet="svelte"]')).toContainText('No test yet');
   await expect(panel.locator('[data-flow="pay"] [data-wallet="react"]')).toHaveAttribute('data-status', 'never');
   await expect(panel.getByRole('alert')).toHaveCount(0);
   await panel.locator('[data-flow="board-replace"] > a').first().click();
+  await page.getByTestId('qa-flow').getByRole('link', { name: 'Svelte' }).click();
   await expect(page.getByTestId('qa-flow')).toContainText('No browser test covers this flow');
   await expect(page.getByTestId('qa-story').getByRole('listitem').first()).toContainText('The board proposes its successor');
   await expect(panel.getByRole('button')).toHaveCount(0);
@@ -176,6 +176,7 @@ test('a person reads a failure, walks through its steps, and runs a flow to its 
       await detail.getByRole('link', { name: 'Svelte' }).click();
       await expect(page.getByTestId('qa-status')).toHaveText('Never run');
       await row('board-replace').getByRole('link').first().click();
+      await detail.getByRole('link', { name: 'Svelte' }).click();
       await expect(detail).toContainText('No browser test covers this flow');
       await expect(detail.getByRole('button')).toHaveCount(0);
 

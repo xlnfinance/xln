@@ -6,9 +6,11 @@ import {
   getActivatedFrameConfig,
   getNextAuthority,
 } from '../../../entity/consensus/authority/board-activation';
+import { validateFrameJRange } from '../../../entity/consensus/j-prefix/prefix-round';
+import type { ApplyEntityInputContext } from '../../../entity/consensus/input/types';
 import { prepareEntityInputIngress } from '../../../entity/consensus/input/ingress';
 import { encodeBoard, hashBoard } from '../../../entity/factory';
-import type { ConsensusConfig, EntityOutput } from '../../../entity/types';
+import type { ConsensusConfig, EntityFrame, EntityOutput } from '../../../entity/types';
 import { buildRuntimeRecoveryCheckpointSnapshot } from '../../../node/storage/wal/snapshot';
 import { FailureDispositionError } from '../../../protocol/errors/failure-taxonomy';
 import { closeInfraDb, restoreEnvFromCheckpointSnapshot } from '../../../runtime';
@@ -338,8 +340,13 @@ describe('the board of a company comes from its activation on chain', () => {
     expect(getNextAuthority(held.env, held.replica).activationHeight).toBeNull();
     for (const seat of 'ABC') expectBoard(company, seat, 0, company.firstBoard);
 
+    // A second replacement does not start the day again.
+    const last = company.board(3n, { A: 2n, B: 1n, C: 1n });
+    const second = company.activate(next, last, {
+      height: 6, boardEpoch: 2, previousBoardValidUntil: (activatedAt + 8 * DAY) / 1_000,
+    });
     setTime(activatedAt + DAY - 1);
-    await company.observe(held, [], 6);
+    for (const seat of 'ABC') await company.observe(company.nodes.get(company.seat(seat))!, [activation, second]);
     expect(held.replica.lockedQC?.height).toBe(1);
 
     setTime(activatedAt + DAY);
@@ -356,7 +363,63 @@ describe('the board of a company comes from its activation on chain', () => {
       bftMessage: { kind: 'sync' as const, signerId: company.seat(label), ask: true as const },
     }));
     await company.deliver(ask);
-    for (const seat of 'ABC') expectBoard(company, seat, 1, next);
+    for (const seat of 'ABC') expectBoard(company, seat, 1, last);
+  });
+
+  /** What the seat answers to this frame before it looks at the votes in it. */
+  const judge = (company: Company, label: string, frame: EntityFrame) => {
+    const { env, replica } = company.nodes.get(company.seat(label))!;
+    const context = { env, workingReplica: replica } as ApplyEntityInputContext;
+    return validateFrameJRange(context, frame, frame.leader.proposerSignerId, 'PROPOSAL')?.outcome;
+  };
+
+  test('a seat that voted to commit a frame of the old board accepts no frame of the new one', async () => {
+    const company = createCompany('activation-lock-other-board', 2n, { A: 1n, B: 1n, C: 1n });
+    const next = company.board(2n, { D: 1n, E: 1n, A: 1n, B: 1n, C: 1n });
+    const opening = [];
+    for (const label of 'ABC') opening.push(...await company.observe(company.open(label), [], 4));
+    await company.deliver(opening);
+    const a = company.nodes.get(company.seat('A'))!;
+    const command = await applyEntityInput(a.env, a.replica, {
+      entityId: registeredEntityId,
+      signerId: company.seat('A'),
+      entityTxs: [chat(company.seat('A'), 'signed for the old board')],
+    });
+    a.replica = command.workingReplica;
+    const label = await deliverUntilLocked(company, 'ABC', command.outputs);
+
+    const activation = company.activate(company.firstBoard, next, { height: 5 });
+    const held = company.nodes.get(company.seat(label))!;
+    await company.observe(held, [activation]);
+    const locked = held.replica;
+    const votes = [];
+    for (const seat of 'DE') votes.push(...await company.observe(company.open(seat), [activation]));
+    await company.deliver(votes);
+    const frame = replicaOf(company, 'D').certifiedFrameHead!.frame;
+    expect(replicaOf(company, 'D').state.config).toEqual(next);
+    // Until the new board has committed its frame, this seat holds to its vote.
+    held.replica = locked;
+    expect(judge(company, label, frame)).toEqual({ kind: 'rejected', code: 'PROPOSAL_OTHER_BOARD' });
+  });
+
+  test('a seat waits for a later board and refuses an earlier one, also when the first board came back', async () => {
+    const company = createCompany('activation-order', 2n, { A: 1n, B: 1n });
+    const middle = company.board(1n, { C: 1n });
+    const last = company.board(1n, { D: 1n });
+    const first = company.activate(company.firstBoard, middle);
+    const a = company.open('A');
+    const b = company.open('B');
+    const c = company.open('C');
+    const d = company.open('D');
+    await company.observe(c, [first]);
+    await company.observe(d, [first, company.activate(middle, last, { height: 5, boardEpoch: 2 })]);
+    await company.observe(b, [first]);
+    expect(judge(company, 'B', d.replica.certifiedFrameHead!.frame)?.kind).toBe('deferred');
+    const votes = await company.observe(a, [first, company.activate(middle, company.firstBoard, { height: 5, boardEpoch: 2 })]);
+    expect(judge(company, 'A', c.replica.certifiedFrameHead!.frame)).toEqual({ kind: 'rejected', code: 'PROPOSAL_OTHER_BOARD' });
+    const vote = votes.find(output => output.signerId === company.seat('B') && output.jPrefixAttestations)!;
+    const answer = await applyEntityInput(b.env, b.replica, vote);
+    expect(answer.outcome).toEqual({ kind: 'deferred', reason: 'J_PREFIX_ACTIVATION_WAIT' });
   });
 
   /** C has voted to commit frame 1 of the old board and was off for a day. A and B have that frame. */

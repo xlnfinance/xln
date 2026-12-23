@@ -33,7 +33,6 @@ const hubProfile = {
   referenceTokenId: 1,
   usdQuoteAuthorityEntityId: `0x${'22'.repeat(32)}`,
   minTradeSize: 0n,
-  supportedPairs: ['1/2'],
 };
 
 const accept = (book: BookState, command: OrderCmd): BookState =>

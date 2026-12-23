@@ -151,7 +151,7 @@ const fixture = async () => {
   const bid = install(b, buyer.id, nextBid);
   const ext = createOrderbookExtState({
     entityId: hub.id, name: 'Hub', usdQuoteAuthorityEntityId: hub.id, minTradeSize: 0n,
-    spreadDistribution: DEFAULT_SPREAD_DISTRIBUTION, referenceTokenId: 2, supportedPairs: [pairId],
+    spreadDistribution: DEFAULT_SPREAD_DISTRIBUTION, referenceTokenId: 2,
   });
   state.orderbookExt = ext;
   const accounts = openWritableEntityAccounts(state);

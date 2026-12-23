@@ -31,7 +31,6 @@ export const makeOrderbookExt = (books: Map<string, BookState>): OrderbookExtSta
     spreadDistribution: DEFAULT_SPREAD_DISTRIBUTION,
     referenceTokenId: 1,
     minTradeSize: 0n,
-    supportedPairs: Array.from(books.keys()),
   },
 });
 

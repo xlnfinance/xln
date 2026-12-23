@@ -140,7 +140,7 @@ export const ENTITY_TX_OPERATION_SCHEMAS = {
   initOrderbookExt: {
     required: {
       name: 'string', spreadDistribution: 'record', referenceTokenId: 'tokenId',
-      usdQuoteAuthorityEntityId: 'string', minTradeSize: 'bigint', supportedPairs: 'stringArray',
+      usdQuoteAuthorityEntityId: 'string', minTradeSize: 'bigint',
     },
   },
   mintReserves: { required: { tokenId: 'tokenId', amount: 'bigint' } },

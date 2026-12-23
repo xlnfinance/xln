@@ -292,7 +292,7 @@ const makeHubState = (entityId: string, height: number, timestamp: number): Enti
 
 const seedBooks = (state: EntityState, count: number): void => {
   if (count <= 0) return;
-  const supportedPairs = Array.from({ length: count }, (_, index) => `1/${index + 2}`);
+  const pairIds = Array.from({ length: count }, (_, index) => `1/${index + 2}`);
   const ext = createOrderbookExtState({
     entityId: state.entityId,
     name: state.profile.name,
@@ -300,9 +300,8 @@ const seedBooks = (state: EntityState, count: number): void => {
     referenceTokenId: 1,
     usdQuoteAuthorityEntityId: state.entityId,
     minTradeSize: 1n,
-    supportedPairs,
   });
-  for (const pairId of supportedPairs) {
+  for (const pairId of pairIds) {
     ext.books.set(
       pairId,
       createBook({
@@ -313,7 +312,7 @@ const seedBooks = (state: EntityState, count: number): void => {
     );
   }
   state.orderbookExt = ext;
-  state.swapTradingPairs = supportedPairs.map(pairId => {
+  state.swapTradingPairs = pairIds.map(pairId => {
     const [baseTokenId, quoteTokenId] = pairId.split('/').map(value => Number(value));
     return {
       pairId,

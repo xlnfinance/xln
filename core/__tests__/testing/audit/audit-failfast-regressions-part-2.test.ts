@@ -1538,7 +1538,6 @@ describe('audit fail-fast regressions', () => {
           takerReferrerBps: 0,
         },
         referenceTokenId: 1,
-        supportedPairs: ['1/2'],
       },
     };
 

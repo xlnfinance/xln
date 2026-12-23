@@ -79,19 +79,6 @@ const getFrameJPrefixValidationError = (
   }
 };
 
-/** This validator's watcher already shows a later board than the one that certifies the frame. */
-const isFrameOfReplacedBoard = (
-  env: EntityRuntimeContext,
-  replica: EntityReplica,
-  frame: EntityFrame,
-): boolean => {
-  const next = getNextAuthority(env, replica);
-  if (next.stalled) return true;
-  if (next.activationHeight === null) return false;
-  const frameBoard = getFrameAuthorityState(env, replica.state, frame.txs, frame.height).config;
-  return computeAuthorityBoardHash(env, frameBoard) !== computeAuthorityBoardHash(env, next.replica.state.config);
-};
-
 /**
  * Judge a frame's J evidence against this validator's own watcher.
  *
@@ -108,8 +95,9 @@ export const validateFrameJRange = (
   stage: 'PROPOSAL' | 'RELAY' | 'COMMIT',
 ): ApplyEntityInputResult | null => {
   const { env, workingReplica } = context;
-  if (stage !== 'COMMIT' && isFrameOfReplacedBoard(env, workingReplica, frame)) {
-    return rejectEntityConsensusInput(context, `${stage}_BOARD_REPLACED`);
+  const blocks = frame.txs.flatMap(tx => tx.type === 'j_event' ? tx.data.blocks : []);
+  if (stage !== 'COMMIT' && isFrameOfOtherBoard(env, workingReplica, blocks)) {
+    return rejectEntityConsensusInput(context, `${stage}_OTHER_BOARD`);
   }
   const rangeError = getReplicaJRangeValidationError(env, workingReplica, frame.txs, expectedProposerId);
   const prefixError = rangeError ? null : getFrameJPrefixValidationError(env, workingReplica, frame);
@@ -380,5 +368,4 @@ import {
 } from '../input/types';
 import { entityLog } from '../entity-log';
 import { FailureDispositionError, retryFailure } from '../../../protocol/errors/failure-taxonomy';
-import { computeAuthorityBoardHash } from '../leader/bft-votes';
-import { getFrameAuthorityState, getNextAuthority } from '../authority/board-activation';
+import { getFrameAuthorityState, getNextAuthority, isFrameOfOtherBoard } from '../authority/board-activation';

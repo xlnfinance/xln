@@ -19,7 +19,6 @@ import { fetchLoopback } from '../server/loopback-fetch';
 import { requireHubBootstrapOwners } from './bootstrap-health-validation';
 import {
   HUB_DEFAULT_MIN_TRADE_SIZE,
-  HUB_DEFAULT_SUPPORTED_PAIRS,
   getBootstrapCreditAmount,
 } from '../mesh/mesh-common';
 import {
@@ -243,7 +242,6 @@ const configureNativeH1Entity = async (
                   referenceTokenId: 1,
                   usdQuoteAuthorityEntityId: quoteAuthority.entityId,
                   minTradeSize: HUB_DEFAULT_MIN_TRADE_SIZE,
-                  supportedPairs: [...HUB_DEFAULT_SUPPORTED_PAIRS],
                 },
               },
             ],

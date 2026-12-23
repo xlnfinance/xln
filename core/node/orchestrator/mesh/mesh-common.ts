@@ -25,7 +25,6 @@ export const getBootstrapCreditAmount = (
 ): bigint => getBootstrapTokenAmount(tokenId, decimals);
 
 export const HUB_MESH_CREDIT_AMOUNT = getBootstrapCreditAmount(HUB_MESH_TOKEN_ID);
-export const HUB_DEFAULT_SUPPORTED_PAIRS = ['1/2', '1/3', '2/3'] as const;
 export const HUB_DEFAULT_MIN_TRADE_SIZE = 10n * 10n ** BigInt(getTokenInfo(HUB_MESH_TOKEN_ID).decimals);
 
 export type MarketMakerIdentityLabelPlan = Readonly<{

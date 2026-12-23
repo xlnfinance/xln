@@ -167,7 +167,6 @@ const simpleCases = async () => Promise.all([
     referenceTokenId: 1,
     usdQuoteAuthorityEntityId: QUOTE,
     minTradeSize: 10n,
-    supportedPairs: ['1/2'],
   } }),
   applyCase('setHubConfig', { type: 'setHubConfig', data: {
     hubName: 'H1', matchingStrategy: 'fee', policyVersion: 2, routingFeePPM: 7,

@@ -71,7 +71,6 @@ const capCase = (name: string, tokenId: number, amount: bigint, usdAsk?: bigint)
       referenceTokenId: 1,
       usdQuoteAuthorityEntityId: SOURCE_HUB,
       minTradeSize: 0n,
-      supportedPairs: ['1/2'],
     });
     const book = createBook({ bucketWidthTicks: 10_000n, maxOrders: 100, stpPolicy: 1 });
     ext.books.set('1/2', recordAcceptedUsdAskPrice(book, usdAsk));

@@ -37,17 +37,12 @@ import {
 } from '../runtime/financial/ownership-activation';
 
 const SHARE_DECIMALS = asTokenDecimals(0);
-const ZERO_HASH_RE = /^0x0+$/;
-const formatUnix = (seconds: bigint): string => seconds > 0n ? new Date(Number(seconds) * 1000).toLocaleString() : '—';
-
-function graceSlotLabel(hash: string, validUntil: bigint, nowUnix: bigint): string {
-	if (ZERO_HASH_RE.test(hash)) return 'empty';
-	const state = validUntil > nowUnix ? `active until ${formatUnix(validUntil)}` : 'expired';
-	return `${shortId(hash, 8, 4)} · ${state}`;
-}
-
 function CorporatePassportCard({ passport, canDiscuss }: { passport: CorporatePassport; canDiscuss: boolean }) {
 	const ctrl = passport.controlCapTable;
+	const earlierBoards = [
+		{ hash: passport.previousBoardHash, until: passport.previousBoardValidUntil },
+		{ hash: passport.previousBoardHash2, until: passport.previousBoardValidUntil2 },
+	].filter(board => board.until > passport.currentUnix);
 	const div = passport.dividendCapTable;
 	return (
 		<div className="card" data-testid="corporate-passport" style={{ marginTop: 14 }}>
@@ -97,14 +92,14 @@ function CorporatePassportCard({ passport, canDiscuss }: { passport: CorporatePa
 				<button type="button" className="btn ghost" data-testid="charter-discuss" onClick={() => document.getElementById('board-resolution')?.focus()}>
 					Discuss a charter change
 				</button>
-				<p className="note">A resolution records the board’s decision. Registry rules stay in effect. A <a href="https://delcode.delaware.gov/title8/c001/sc08/index.html#242" target="_blank" rel="noreferrer">Delaware amendment</a> needs a separate legal process.</p>
+				<p className="note" style={{ marginTop: 8 }}>A resolution records the board’s decision. Registry rules stay in effect. A <a href="https://delcode.delaware.gov/title8/c001/sc08/index.html#242" target="_blank" rel="noreferrer">Delaware amendment</a> needs a separate legal process.</p>
 			</>}
-			<div className="kv">
-				<span className="k">Earlier boards, valid in disputes</span>
-				<span className="v mono" style={{ fontWeight: 400 }}>
-					1: {graceSlotLabel(passport.previousBoardHash, passport.previousBoardValidUntil, passport.currentUnix)} · 2: {graceSlotLabel(passport.previousBoardHash2, passport.previousBoardValidUntil2, passport.currentUnix)}
-				</span>
-			</div>
+			{earlierBoards.map(({ hash, until }) => (
+				<div className="kv" key={hash} data-testid="earlier-board">
+					<span className="k">Earlier board <span className="mono">{shortId(hash, 8, 4)}</span></span>
+					<span className="v" style={{ fontWeight: 400 }}>valid in disputes until {new Date(Number(until) * 1000).toLocaleString()}</span>
+				</div>
+			))}
 		</div>
 	);
 }
@@ -402,7 +397,7 @@ export function Ownership() {
 												signerId={wallet.signerId}
 												disabled={busy !== null || !commandReady || !canActOnBoard}
 												busy={busy === 'activate'}
-												onComplete={() => void run('activate', 'The new board takes over once the Jurisdiction confirms it', () => completeBoardReplacement(wallet.entityId, wallet.signerId, targetId))}
+												onComplete={() => void run('activate', 'The new board takes over as soon as the chain confirms it', () => completeBoardReplacement(wallet.entityId, wallet.signerId, targetId))}
 											/>
 										) : <p className="note" data-testid="takeover-no-pending">No replacement of this board is under way.</p>}
 									</>

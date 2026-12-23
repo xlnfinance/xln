@@ -125,7 +125,7 @@ describe('audit fail-fast regressions', () => {
       referrals: new Map(),
       pairDimensions: new Map(),
       hubProfile: { entityId: hubId, name: 'Audit Hub', spreadDistribution: DEFAULT_SPREAD_DISTRIBUTION,
-        referenceTokenId: 1, usdQuoteAuthorityEntityId: hubId, minTradeSize: 0n, supportedPairs: [pairId] },
+        referenceTokenId: 1, usdQuoteAuthorityEntityId: hubId, minTradeSize: 0n },
     } satisfies OrderbookExtState;
 
     const result = await handlePrepareDispute(
@@ -263,7 +263,7 @@ describe('audit fail-fast regressions', () => {
       referrals: new Map(),
       pairDimensions: new Map(),
       hubProfile: { entityId: hubId, name: 'Audit Hub', spreadDistribution: DEFAULT_SPREAD_DISTRIBUTION,
-        referenceTokenId: 1, usdQuoteAuthorityEntityId: hubId, minTradeSize: 0n, supportedPairs: [pairId] },
+        referenceTokenId: 1, usdQuoteAuthorityEntityId: hubId, minTradeSize: 0n },
     } satisfies OrderbookExtState;
 
     const result = await handlePrepareDispute(
