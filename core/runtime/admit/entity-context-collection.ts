@@ -12,7 +12,7 @@ export type EntityInputCommitShape = {
   hashPrecommitFrame?: { height?: number } | null;
   jPrefixAttestations?: Map<string, { targetEntityHeight: number }> | null;
   leaderTimeoutVote?: { targetHeight: number } | null;
-  bftMessage?: { kind: 'vote' | 'qc' | 'sync'; vote?: { height?: number; view?: number }; qc?: { height?: number; view?: number } } | null;
+  bftMessage?: { kind: 'vote' | 'qc' | 'sync' | 'synced'; vote?: { height?: number; view?: number }; qc?: { height?: number; view?: number } } | null;
 };
 
 const originId = (value: unknown, empty: string): string => {

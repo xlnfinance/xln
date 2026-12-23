@@ -37,14 +37,21 @@ The creator derives a separate initial encryption seed for each new numbered reg
 
 ### Connecting the other devices
 
-After registration the creator opens Connect devices and shows one [invitation](../../core/runtime/registration/entity-creation/board-invitation.ts) per seat. It is signed by the creator and carries the initial Entity secret sealed to the Runtime that the invited signer published for itself. That device rebuilds the board from its own certified chain evidence, compares it with the signed digest, opens the secret and checks the derived public key. It then joins at Entity height 0. No other secret leaves the creator's device.
+A member opens Connect devices and shows one [invitation](../../core/runtime/registration/entity-creation/board-invitation.ts) per seat. Before the first frame that member must be the creator. Later any member may invite a device that was lost or a seat of a new board. The invitation is signed by the member and carries the Entity secret sealed to the Runtime that the invited signer published for itself. That device compares the board with its own certified chain evidence, so only a seat of the board that is active on the chain can join. No other secret leaves the member's device.
+
+### Books of a seat that is behind
+
+A seat [asks the other seats](../../core/entity/consensus/authority/member-sync.ts) for what it missed. One missing frame is replayed. For more, a member sends the [books](../../core/entity/consensus/authority/board-books.ts): the Entity state at the last certified frame. The receiver recomputes the state root, checks the frame against the board that its own chain evidence names and never goes to a lower height. A part of the state that no signature covers makes it refuse the books.
+
+A seat that joined, came back from a backup or ended a held vote signs nothing until it has asked every other seat. It waits one minute for silent seats, then goes on with those that answered if they can sign together. A frame known only to an absent member cannot be found this way.
+
+A member of the old board must stay online until the new directors have the books. If all old members refuse, nobody else can supply them.
 
 Limits on testnet:
 
-- Connect every device before the board signs its first frame. A device cannot join later, because Entity state is not transferred between Runtimes.
 - The invited wallet must have existed when the registration block was mined. A newer wallet has no local evidence of that registration and refuses the invitation.
 - A 2-of-2 board stops while either device is away. The other Entities of that wallet keep working.
-- A board with spare seats goes on without an absent device, but a device that misses two frames cannot catch up and stops voting.
+- A board with spare seats goes on without an absent device. That device catches up when it returns.
 - Counterparties reach a board through its first seat. While that device is away, incoming Account messages wait for it.
 - The invitation exposes the Entity secret to whoever holds the invited wallet's keys. Every member can read what the organization receives.
 - The passphrase alone does not restore an organization. Save a new encrypted wallet backup after joining.

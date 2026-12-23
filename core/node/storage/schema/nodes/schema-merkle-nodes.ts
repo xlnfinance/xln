@@ -17,7 +17,7 @@ const validatePatriciaBranch = (node: Record<string, unknown>, version: number, 
   requireStorageHash(node['right'], `${code}_RIGHT`);
 };
 
-const validateCertifiedBoardNodeValue = (value: unknown): CertifiedBoardPatriciaNode => {
+export const validateCertifiedBoardNodeValue = (value: unknown): CertifiedBoardPatriciaNode => {
   const code = 'STORAGE_CERTIFIED_BOARD_NODE_INVALID';
   const node = requireBoundaryRecord(value, code);
   if (node['type'] === 'branch') {

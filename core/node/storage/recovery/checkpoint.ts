@@ -9,6 +9,7 @@ import type { RuntimeReplica } from '../../../runtime/types';
 import { normalizeDbNamespace } from '../runtime-dbs';
 import {
   hydratePersistedEntityReplicaSnapshot,
+  projectPortableEntityState,
   restoreDurableRuntimeSnapshot,
   type PersistedEntityReplicaSnapshot,
 } from '../wal/snapshot';
@@ -26,6 +27,9 @@ import {
   validateStorageEntityCoreDocValue,
 } from '../schema/schema-state-docs';
 import { decodePortableBook } from '../schema/book/portable';
+import { validateCertifiedBoardNodeValue } from '../schema/nodes/schema-merkle-nodes';
+import { decodeBinaryPayload, encodeBinaryPayload } from '../../../protocol/serialization/binary-codec';
+import type { EntityBooksCodec } from '../../../entity/consensus/authority/board-books';
 import {
   requireBoundaryRecord,
   requireExactBoundaryKeys,
@@ -82,6 +86,21 @@ const hydrateCheckpointEntityState = (value: unknown, context: string): EntitySt
     accounts,
     books,
   });
+};
+
+/** One Entity in the format of the backup above, for another seat of its board. */
+export const entityBooksCodec: EntityBooksCodec = {
+  encode: (state, accounts, boardNodes) =>
+    encodeBinaryPayload({ state: projectPortableEntityState(state, accounts), boardNodes }),
+  decode: snapshot => {
+    const books = requireBoundaryRecord(decodeBinaryPayload(snapshot), 'ENTITY_BOOKS');
+    requireExactBoundaryKeys(books, ['state', 'boardNodes'], [], 'ENTITY_BOOKS_FIELDS');
+    return {
+      state: hydrateCheckpointEntityState(books['state'], 'ENTITY_BOOKS_STATE'),
+      boardNodes: new Map([...requireStorageMap(books['boardNodes'], 'ENTITY_BOOKS_BOARD_NODES')]
+        .map(([hash, node]) => [String(hash), validateCertifiedBoardNodeValue(node)] as const)),
+    };
+  },
 };
 
 const requireCheckpointEntries = (

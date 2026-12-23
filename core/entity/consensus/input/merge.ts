@@ -166,7 +166,9 @@ export const entityInputMergeKey = (input: EntityConsensusInput): string => {
       const v = msg.vote;
       return `${base}:bft-vote:${v.phase}:${v.height}:${v.view}:${v.voterId.toLowerCase()}:${v.frameHash.toLowerCase()}`;
     }
-    if (msg.kind === 'sync') return `${base}:bft-sync:${msg.signerId.toLowerCase()}`;
+    if (msg.kind === 'sync' || msg.kind === 'synced') {
+      return `${base}:bft-${msg.kind}:${msg.signerId.toLowerCase()}:${'height' in msg ? msg.height : 'ask'}`;
+    }
     const q = msg.qc;
     return `${base}:bft-qc:${q.phase}:${q.height}:${q.view}:${q.frameHash.toLowerCase()}`;
   }

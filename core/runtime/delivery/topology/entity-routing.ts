@@ -1635,9 +1635,9 @@ const validateInboundP2PEntityInput = (
     }, context);
   }
 
-  // A seat may ask only for itself, and only its own order to ask stays on its device.
-  const sync = input.bftMessage?.kind === 'sync' ? input.bftMessage : undefined;
-  if (sync && (sync.ask || resolveBoardSeatRuntimeId(env, sync.signerId) !== normalizeRuntimeId(from))) {
+  // A seat asks and answers only for itself, and its own order to ask stays on its device.
+  const sync = input.bftMessage?.kind === 'sync' || input.bftMessage?.kind === 'synced' ? input.bftMessage : undefined;
+  if (sync && ('ask' in sync || resolveBoardSeatRuntimeId(env, sync.signerId) !== normalizeRuntimeId(from))) {
     return rejectUnavailableInboundTarget(env, input, 'INBOUND_BOARD_SYNC_SEAT_MISMATCH', {
       fromRuntimeId: from,
       entityId: input.entityId,

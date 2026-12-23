@@ -345,13 +345,79 @@ describe('the board of a company comes from its activation on chain', () => {
     setTime(activatedAt + DAY);
     const late = await company.observe(held, [], 7);
     expect(held.replica.lockedQC).toBeUndefined();
+    expect(held.replica.memberSync).toBeDefined();
+    await company.deliver(late);
+    // Nobody has the frame that it waited for, and every other seat says so.
+    await company.ask(held);
+    expect(held.replica.memberSync).toBeUndefined();
     const ask = [...'ABC'].filter(seat => seat !== label).map(seat => ({
       entityId: registeredEntityId,
       signerId: company.seat(seat),
       bftMessage: { kind: 'sync' as const, signerId: company.seat(label), ask: true as const },
     }));
-    await company.deliver([...late, ...ask]);
+    await company.deliver(ask);
     for (const seat of 'ABC') expectBoard(company, seat, 1, next);
+  });
+
+  /** C has voted to commit frame 1 of the old board and was off for a day. A and B have that frame. */
+  const missCommittedFrame = async (seed: string) => {
+    const DAY = 24 * 60 * 60 * 1_000;
+    const activatedAt = 1_700_000_000_000;
+    const company = createCompany(seed, 2n, { A: 1n, B: 1n, C: 1n });
+    const next = company.board(1n, { C: 1n });
+    const nodeC = () => company.nodes.get(company.seat('C'))!;
+    const opening = [];
+    for (const label of 'ABC') opening.push(...await company.observe(company.open(label), [], 4));
+    for (const { env } of company.nodes.values()) env.state.timestamp = activatedAt;
+    await company.deliver(opening);
+    const a = company.nodes.get(company.seat('A'))!;
+    const command = await applyEntityInput(a.env, a.replica, {
+      entityId: registeredEntityId,
+      signerId: company.seat('A'),
+      entityTxs: [chat(company.seat('A'), 'signed for the old board')],
+    });
+    a.replica = command.workingReplica;
+    await company.deliver(command.outputs, {
+      lost: ({ signerId }) => signerId === company.seat('C') && replicaOf(company, 'C').lockedQC !== undefined,
+    });
+    expect(replicaOf(company, 'C').lockedQC?.height).toBe(1);
+    for (const label of 'AB') expectBoard(company, label, 1, company.firstBoard);
+    expectBoard(company, 'C', 0, company.firstBoard);
+
+    nodeC().env.state.eReplicas.set(`${registeredEntityId}:${company.seat('C')}`, replicaOf(company, 'C'));
+    await restart(company, 'C');
+    expect(replicaOf(company, 'C').lockedQC?.height).toBe(1);
+    const c = nodeC();
+    for (const { env } of company.nodes.values()) env.state.timestamp = activatedAt + DAY;
+    const activation = company.activate(company.firstBoard, next, { height: 5 });
+    const outputs = await company.observe(c, [activation], 7);
+    expect(c.replica.lockedQC).toBeUndefined();
+    // The first page of its watcher ends the vote. The new board of this seat alone could sign at once.
+    expect(outputs).toEqual([]);
+    expectBoard(company, 'C', 0, company.firstBoard);
+    return { activatedAt, activation, c, company, next, now: activatedAt + DAY };
+  };
+
+  test('a seat whose vote ended while it was off takes the frame it voted for before it signs for the new board', async () => {
+    const { activation, c, company, next } = await missCommittedFrame('activation-lock-away');
+    for (const label of 'AB') await company.observe(company.nodes.get(company.seat(label))!, [activation], 7);
+    const committed = replicaOf(company, 'A').certifiedFrameHead!.frame.hash;
+    await company.ask(c);
+    expect(c.replica.memberSync).toBeUndefined();
+    expectBoard(company, 'C', 2, next);
+    expect(c.replica.certifiedFrameHead?.frame.parentFrameHash).toBe(committed);
+  });
+
+  test('members that stay silent cannot hold that seat for longer than one more minute', async () => {
+    const { c, company, next, now } = await missCommittedFrame('activation-lock-silent');
+    await company.ask(c, { lost: ({ signerId }) => signerId !== company.seat('C') });
+    expectBoard(company, 'C', 0, company.firstBoard);
+    c.env.state.timestamp = now + 59_999;
+    expect(c.replica.memberSync?.askedAt).toBe(now);
+    c.env.state.timestamp = now + 60_000;
+    await company.ask(c, { lost: ({ signerId }) => signerId !== company.seat('C') });
+    expect(c.replica.memberSync).toBeUndefined();
+    expectBoard(company, 'C', 1, next);
   });
 
   test('a replaced seat refuses a local Cross-swap command instead of stopping its Runtime', async () => {

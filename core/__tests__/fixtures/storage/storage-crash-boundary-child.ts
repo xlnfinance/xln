@@ -1,3 +1,4 @@
+import { collectBoardHashes } from '../../../entity/consensus/authority/account-envelopes';
 import {
   createEmptyEnv,
   enqueueRuntimeInput,
@@ -230,7 +231,7 @@ const certifyNextFrame = async (
     state.entityId,
     height,
     hash,
-    applied.collectedHashes ?? [],
+    collectBoardHashes(postStateWithoutHead, hash, applied.collectedHashes),
   );
   const collectedSigs = new Map([signerA, signerB].map(signerId => [
     signerId,

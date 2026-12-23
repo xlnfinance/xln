@@ -52,7 +52,7 @@ const signLocalTimeoutVote = async (
 ): Promise<EntityLeaderTimeoutVote | null> => {
   const { env, entityInput, workingReplica } = context;
   const voterId = incoming.voterId.toLowerCase();
-  if (voterId !== workingReplica.signerId.toLowerCase() || incoming.signature) {
+  if (voterId !== workingReplica.signerId.toLowerCase() || incoming.signature || workingReplica.memberSync) {
     return null;
   }
   const vote = {

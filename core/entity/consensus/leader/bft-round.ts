@@ -5,14 +5,12 @@ import { shortHash, shortId } from '../../../support/logger';
 import { cloneIsolatedProposedEntityFrame } from '../../state/input-clone';
 import type {
   ConsensusConfig,
-  EntityBftMessage,
   EntityBftPhase,
   EntityBftQC,
   EntityBftRoundState,
   EntityBftVote,
   EntityCandidate,
   EntityFrame,
-  EntityOutput,
   EntityReplica,
 } from '../../types';
 import { finalizeCommitNotification } from '../commit/finalization';
@@ -420,6 +418,11 @@ const bufferOutOfOrderVote = (
   }
   const parentFrameHash = getPrevFrameHash(workingReplica.state);
   const knownConfig = sameBoard ? workingReplica.state.config : matchesIncoming ? incomingBoard : null;
+  // Another seat returns a vote of this very seat, which lost its replica: that vote still binds it.
+  if (knownConfig && normalizeEntityRef(vote.voterId) === normalizeEntityRef(workingReplica.signerId) &&
+    !recordLocalBftVote(workingReplica, vote.phase, vote.height, vote.view, vote.frameHash)) {
+    return rejectEntityConsensusInput(context, 'BFT_VOTE_EQUIVOCATION');
+  }
   const rawExisting = workingReplica.bftRound?.height === vote.height ? [...(workingReplica.bftRound.bufferedVotes ?? [])] : [];
   // Prune forged unverified entries for a now-known board before equivocation/capacity checks.
   const existing = knownConfig
@@ -594,8 +597,7 @@ export const handleEntityBftMessage = async (
   context: ApplyEntityInputContext,
 ): Promise<ApplyEntityInputResult | null> => {
   const message = context.entityInput.bftMessage;
-  if (!message) return null;
-  if (message.kind === 'sync') return syncBoardSeat(context, message);
+  if (!message || message.kind === 'sync' || message.kind === 'synced') return null;
   const { workingReplica } = context;
   const payload = message.kind === 'vote' ? message.vote : message.qc;
   if (normalizeEntityRef(payload.entityId) !== normalizeEntityRef(workingReplica.state.entityId)) {
@@ -620,95 +622,39 @@ export const handleEntityBftMessage = async (
     : handleIncomingBftQC(context, message.qc);
 };
 
-/** Everything this seat has signed in the open round, sent again to the named seats. */
-const sendRoundProgress = (
+/** Everything that these seats have signed in the open round, sent again to the named recipients. */
+export const sendRoundProgress = (
   context: ApplyEntityInputContext,
   frame: EntityFrame,
   round: EntityBftRoundState,
-  validators: readonly string[],
+  signers: readonly string[],
+  recipients: readonly string[],
 ): void => {
-  const { workingReplica } = context;
-  const localId = normalizeEntityRef(workingReplica.signerId);
-  const prepareSig = round.prepareVotes.get(localId);
-  if (prepareSig) {
-    broadcastBftMessage(context, validators, {
-      kind: 'vote',
-      vote: {
-        ...buildEntityBftVoteBody('prepare', workingReplica.state.entityId, round.boardHash, frame.parentFrameHash, frame.height, round.view, frame.hash),
-        voterId: localId,
-        signature: prepareSig,
-      },
-    });
-  }
-  if (round.prepareQC) broadcastBftMessage(context, validators, { kind: 'qc', qc: cloneEntityBftQC(round.prepareQC) });
-  const commitSig = round.commitVotes.get(localId);
-  if (commitSig) {
-    broadcastBftMessage(context, validators, {
-      kind: 'vote',
-      vote: {
-        ...buildEntityBftVoteBody('commit', workingReplica.state.entityId, round.boardHash, frame.parentFrameHash, frame.height, round.view, frame.hash),
-        voterId: localId,
-        signature: commitSig,
-      },
-    });
-  }
-  if (round.commitQC) broadcastBftMessage(context, validators, { kind: 'qc', qc: cloneEntityBftQC(round.commitQC) });
-  const localHankos = frame.collectedSigs?.get(localId);
+  const { entityId } = context.workingReplica.state;
+  const sendVotes = (phase: EntityBftPhase, votes: ReadonlyMap<string, string>): void => {
+    for (const signer of signers) {
+      const voterId = normalizeEntityRef(signer);
+      const signature = votes.get(voterId);
+      if (!signature) continue;
+      const body = buildEntityBftVoteBody(phase, entityId, round.boardHash, frame.parentFrameHash, frame.height, round.view, frame.hash);
+      broadcastBftMessage(context, recipients, { kind: 'vote', vote: { ...body, voterId, signature } });
+    }
+  };
+  sendVotes('prepare', round.prepareVotes);
+  if (round.prepareQC) broadcastBftMessage(context, recipients, { kind: 'qc', qc: cloneEntityBftQC(round.prepareQC) });
+  sendVotes('commit', round.commitVotes);
+  if (round.commitQC) broadcastBftMessage(context, recipients, { kind: 'qc', qc: cloneEntityBftQC(round.commitQC) });
+  const localHankos = frame.collectedSigs?.get(normalizeEntityRef(context.workingReplica.signerId));
   if (round.hankoReleased && localHankos) {
-    publishPostDecisionPrecommits(context, frame, localHankos, validators);
+    publishPostDecisionPrecommits(context, frame, localHankos, recipients);
   }
 };
 
-const activeRoundFor = (replica: EntityReplica, frame: EntityFrame): EntityBftRoundState | null => {
+export const activeRoundFor = (replica: EntityReplica, frame: EntityFrame): EntityBftRoundState | null => {
   const round = replica.bftRound;
   return round?.height === frame.height && normalizeEntityRef(round.frameHash) === normalizeEntityRef(frame.hash)
     ? round
     : null;
-};
-
-/**
- * Devices of one board come and go, and a relay loses what it cannot deliver. When a seat
- * becomes reachable, each side sends what it still holds for the other: its last certified
- * frame, which the other may have missed by exactly one, and its own part of the open height.
- * Queued commands need nothing here: admission forwards them to the leader on every input.
- * Every message here was signed before and is checked again by its receiver.
- */
-const syncBoardSeat = (
-  context: ApplyEntityInputContext,
-  { signerId, ask }: Extract<EntityBftMessage, { kind: 'sync' }>,
-): ApplyEntityInputResult => {
-  const { entityOutbox, workingReplica } = context;
-  const { entityId, proposal, state } = workingReplica;
-  const seat = normalizeEntityRef(signerId);
-  const local = normalizeEntityRef(workingReplica.signerId);
-  const knownSeat = [state, getNextAuthority(context.env, workingReplica).replica.state].some(({ config }) =>
-    config.validators.some(validator => normalizeEntityRef(validator) === seat));
-  if (seat === local || !knownSeat) {
-    return noopEntityConsensusInput(context, 'BOARD_SYNC_SEAT_UNKNOWN');
-  }
-  const send = (payload: Omit<EntityOutput, 'entityId' | 'signerId'>): void => {
-    entityOutbox.push({ entityId, signerId, ...payload } as EntityOutput);
-  };
-  if (workingReplica.certifiedFrameHead) {
-    send({ proposedFrame: cloneIsolatedProposedEntityFrame(workingReplica.certifiedFrameHead.frame) });
-  }
-  const attestation = workingReplica.jPrefixRound?.targetEntityHeight === state.height + 1
-    ? workingReplica.jPrefixRound.attestations.get(local)
-    : undefined;
-  if (attestation) send({ jPrefixAttestations: new Map([[local, attestation]]) });
-  const timeoutVote = workingReplica.leaderVotes?.get(local);
-  if (timeoutVote?.targetHeight === state.height + 1) send({ leaderTimeoutVote: timeoutVote });
-  if (proposal && effectiveProposalPrepareSigner(proposal) === local) {
-    const opened = cloneIsolatedProposedEntityFrame(proposal);
-    delete opened.hankos;
-    delete opened.commitQC;
-    opened.collectedSigs = new Map();
-    send({ proposedFrame: opened });
-  }
-  const round = proposal ? activeRoundFor(workingReplica, proposal) : null;
-  if (proposal && round) sendRoundProgress(context, proposal, round, [signerId]);
-  if (ask) send({ bftMessage: { kind: 'sync', signerId: workingReplica.signerId } });
-  return commitEntityConsensusInput(context);
 };
 
 export const reemitActiveBftProgress = async (
@@ -718,7 +664,7 @@ export const reemitActiveBftProgress = async (
 ): Promise<ApplyEntityInputResult | null> => {
   const round = activeRoundFor(context.workingReplica, frame);
   if (!round) return null;
-  sendRoundProgress(context, frame, round, execution.state.config.validators);
+  sendRoundProgress(context, frame, round, [context.workingReplica.signerId], execution.state.config.validators);
   const finalized = await tryFinalizeMultiSignerCommit(context, frame, execution);
   if (finalized) return finalized;
   return context.entityOutbox.length > 0

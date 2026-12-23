@@ -1,3 +1,4 @@
+import { collectBoardHashes } from '../../../entity/consensus/authority/account-envelopes';
 import { describe, expect, spyOn, test } from 'bun:test';
 import { createAccountConsensusContext } from '../../../entity/account/account-consensus-context';
 import { attachAccountDraftHankosAsEntity } from '../../../qa/account/draft';
@@ -145,7 +146,7 @@ describe('audit fail-fast regressions', () => {
       entityId,
       1,
       frameHash,
-      collectedHashes,
+      collectBoardHashes(committedState, frameHash, collectedHashes),
     );
     const stateRoot = computeCanonicalEntityConsensusStateHash(committedState);
     const authorityRoot = computeEntityFrameAuthorityRoot(

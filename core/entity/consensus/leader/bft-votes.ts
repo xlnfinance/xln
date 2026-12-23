@@ -1,5 +1,6 @@
 import { signAccountFrame, verifyAccountSignature } from '../../../account/crypto';
 import { LIMITS } from '../../../config/constants';
+import { requireBoundaryInteger, requireExactBoundaryKeys } from '../../../protocol/boundary-validation';
 import {
   FinancialDataCorruptionError,
   validateMapInstance,
@@ -202,25 +203,47 @@ export const validateEntityBftQCShape = (
   }
 };
 
-export const validateEntityBftMessageShape = (value: unknown, context: string): void => {
+/** Everything but the frame of an answer, which the caller checks like any other frame. */
+export const validateEntityBftMessageShape = (value: unknown, context: string): Record<string, unknown> => {
   const msg = validateObject(value, context);
   const kind = validateString(msg['kind'], `${context}.kind`);
   if (kind === 'vote') {
     validateEntityBftVoteShape(msg['vote'], `${context}.vote`);
-    return;
+    return msg;
   }
   if (kind === 'qc') {
     validateEntityBftQCShape(msg['qc'], `${context}.qc`);
-    return;
+    return msg;
   }
   if (kind === 'sync') {
     validateString(msg['signerId'], `${context}.signerId`);
-    if (msg['ask'] !== undefined && msg['ask'] !== true) {
-      throw new FinancialDataCorruptionError(`${context}.ask must be true or absent`);
+    if (msg['ask'] === true) requireExactBoundaryKeys(msg, ['kind', 'signerId', 'ask'], [], `${context}_FIELDS`);
+    else {
+      requireExactBoundaryKeys(msg, ['kind', 'signerId', 'height'], [], `${context}_FIELDS`);
+      requireBoundaryInteger(msg['height'], `${context}_HEIGHT`);
     }
-    return;
+    return msg;
   }
-  throw new FinancialDataCorruptionError(`${context}.kind must be vote, qc or sync`);
+  if (kind === 'synced') {
+    requireExactBoundaryKeys(msg, ['kind', 'signerId', 'height'], ['frame', 'books'], `${context}_FIELDS`);
+    validateString(msg['signerId'], `${context}.signerId`);
+    requireBoundaryInteger(msg['height'], `${context}_HEIGHT`);
+    if (msg['books'] === undefined) return msg;
+    const books = validateObject(msg['books'], `${context}.books`);
+    requireExactBoundaryKeys(books, ['snapshot', 'hankos'], ['accountEnvelopesSignature'], `${context}_BOOKS_FIELDS`);
+    if (msg['frame'] === undefined || !(books['snapshot'] instanceof Uint8Array)) {
+      throw new FinancialDataCorruptionError(`${context}.books must have a snapshot and come with their frame`);
+    }
+    for (const [hash, hanko] of validateMapInstance(books['hankos'], `${context}.books.hankos`)) {
+      validateString(hash, `${context}.books.hankos.key`);
+      validateString(hanko, `${context}.books.hankos.value`);
+    }
+    if (books['accountEnvelopesSignature'] !== undefined) {
+      validateString(books['accountEnvelopesSignature'], `${context}.books.accountEnvelopesSignature`);
+    }
+    return msg;
+  }
+  throw new FinancialDataCorruptionError(`${context}.kind must be vote, qc, sync or synced`);
 };
 
 export const cloneEntityBftVote = (vote: EntityBftVote): EntityBftVote => ({ ...vote });
@@ -239,7 +262,9 @@ export const projectCommittedLockedQC = (
 
 export const cloneEntityBftMessage = (message: EntityBftMessage): EntityBftMessage => {
   if (message.kind === 'vote') return { kind: 'vote', vote: cloneEntityBftVote(message.vote) };
-  return message.kind === 'qc' ? { kind: 'qc', qc: cloneEntityBftQC(message.qc) } : { ...message };
+  if (message.kind === 'qc') return { kind: 'qc', qc: cloneEntityBftQC(message.qc) };
+  // Nothing changes a certified frame or packed books, so an answer shares both.
+  return { ...message };
 };
 
 export const cloneEntityBftRoundState = (round: EntityBftRoundState): EntityBftRoundState => ({

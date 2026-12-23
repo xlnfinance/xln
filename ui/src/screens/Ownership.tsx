@@ -399,7 +399,6 @@ export function Ownership() {
 										{status.pendingBoard ? (
 											<PendingBoardCard
 												pending={status.pendingBoard}
-												currentValidators={status.currentValidators}
 												signerId={wallet.signerId}
 												disabled={busy !== null || !commandReady || !canActOnBoard}
 												busy={busy === 'activate'}
@@ -428,7 +427,6 @@ export function Ownership() {
 								{customTakeoverOpen && targetId ? (
 									<BoardDraftEditor
 										title="New board"
-										currentValidators={status?.currentValidators}
 										submitLabel={busy === 'propose-custom' ? 'Proposing…' : 'Propose this board'}
 										submitTestId="takeover-propose-custom"
 										directors={takeoverDirectors}

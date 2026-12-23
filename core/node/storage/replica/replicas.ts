@@ -227,6 +227,7 @@ export const buildStorageLiveReplicaMetaCommitment = (env: RuntimeReplica): {
         ...(replica.bftVotedViews && replica.bftVotedViews.height > replica.state.height
           ? { bftVotedViews: replica.bftVotedViews }
           : {}),
+        ...(replica.memberSync ? { memberSync: replica.memberSync } : {}),
         ...(committedJPrefixRound
           ? { jPrefixRound: committedJPrefixRound }
           : {}),

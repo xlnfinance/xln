@@ -1,4 +1,5 @@
 import { calculateQuorumPower } from '../../../entity/consensus/config-validation';
+import { getOtherSeats } from '../../../entity/consensus/authority/member-sync';
 import { generateLazyEntityId } from '../../../entity/factory';
 import { normalizeRuntimeId } from '../../../protocol/identity/runtime-id';
 import type { EntityReplica } from '../../../entity/types';
@@ -29,9 +30,9 @@ export const resolveBoardSeatRuntimeId = (env: RuntimeReplica, signerId: string)
 const isLocalSeat = (env: RuntimeReplica, entityId: string, signerId: string): boolean =>
   env.state.eReplicas.has(`${normalize(entityId)}:${normalize(signerId)}`);
 
-/** Seats of this replica's board that live on other devices. */
-export const remoteBoardSeats = (env: RuntimeReplica, { entityId, state }: EntityReplica): string[] =>
-  state.config.validators.map(normalize).filter(signerId => !isLocalSeat(env, entityId, signerId));
+/** Seats that live on other devices, of this replica's board and of the boards that its watcher saw after it. */
+export const remoteBoardSeats = (env: RuntimeReplica, replica: EntityReplica): string[] =>
+  getOtherSeats(env, replica).filter(signerId => !isLocalSeat(env, replica.entityId, signerId));
 
 /** Profiles that route this replica's messages to the other devices of its board. */
 export const remoteBoardSeatEntityIds = (env: RuntimeReplica, replica: EntityReplica): string[] =>

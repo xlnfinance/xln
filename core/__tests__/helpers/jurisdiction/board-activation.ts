@@ -248,5 +248,18 @@ export const createCompany = (seed: string, firstThreshold: bigint, firstSeats: 
   };
   const deliver = (outputs: readonly EntityOutput[], options?: Parameters<typeof deliverBftOutputs>[2]) =>
     deliverBftOutputs(nodes, outputs, options);
-  return { activate, board, boardHash, deliver, firstBoard, nodes, observe, open, seat };
+  /** The device asks every other seat, as its Runtime does when the seat is held, and all answers arrive. */
+  const ask = async (node: Node, options?: Parameters<typeof deliverBftOutputs>[2]) => {
+    const { signerId } = node.replica;
+    return deliver([{ entityId: registeredEntityId, signerId, bftMessage: { kind: 'sync', signerId, ask: true } }], options);
+  };
+  /** A device without books of its own takes a seat: a new director, or one who lost the device. */
+  const join = async (label: string, signsFrom: number, events: readonly JurisdictionEvent[], through?: number): Promise<Node> => {
+    const node = open(label);
+    node.env.state.timestamp = Math.max(...[...nodes.values()].map(({ env }) => env.state.timestamp));
+    node.replica.memberSync = { signsFrom, answers: new Map() };
+    await observe(node, events, through);
+    return node;
+  };
+  return { activate, ask, board, boardHash, deliver, firstBoard, join, nodes, observe, open, seat };
 };

@@ -302,6 +302,11 @@ export type RuntimeTx =
         entitySeed: string;
         profileName?: string;
         position?: { x: number; y: number; z: number; jurisdiction?: string };
+        /**
+         * Set for a seat that joins a board by invitation: certified height of the inviter. The seat signs nothing
+         * before it has the books at that height or above (entity/consensus/authority/member-sync.ts).
+         */
+        signsFrom?: number;
       };
     }
   | {

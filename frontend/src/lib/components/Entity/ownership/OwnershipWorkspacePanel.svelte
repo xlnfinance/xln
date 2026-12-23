@@ -164,7 +164,6 @@ const proposeTakeover = (targetEntityId: string): Promise<void> =>
       signerId: proposerSignerId,
       targetEntityId: targetId,
       board: { threshold: 1n, validators: [newDirector], shares: { [newDirector]: 1n } },
-      currentValidators: target.state.config.validators,
       actionNonce: BigInt(await jadapter.entityRegistry.controlActionNonces(targetId)) + 1n,
     })]);
     toasts.info("The new board is proposed");
@@ -221,10 +220,8 @@ const releaseTreasuryShares = async (): Promise<void> => {
   takeoverTargets={takeoverTargets}
   bind:takeoverTargetId
   {signerId}
-  currentValidators={replica.state.config.validators}
   {pendingBoard}
   {targetPendingBoard}
-  targetValidators={activeReplicas && takeoverTargetId ? requireTakeoverTarget(takeoverTargetId).state.config.validators : []}
   onReleaseShares={releaseTreasuryShares}
   onRefreshTakeover={refreshTakeover}
   onProposeTakeover={proposeTakeover}

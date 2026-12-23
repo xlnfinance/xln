@@ -117,7 +117,7 @@ const validateImportReplica = (tx: Record<string, unknown>, code: string): void 
   requireExactBoundaryKeys(
     data,
     ['config', 'isProposer', 'entitySeed'],
-    ['profileName', 'position'],
+    ['profileName', 'position', 'signsFrom'],
     `${code}_DATA_FIELDS`,
   );
   validateConsensusConfig(data['config'], `${code}_DATA_CONFIG`);
@@ -128,6 +128,7 @@ const validateImportReplica = (tx: Record<string, unknown>, code: string): void 
   }
   if (data['profileName'] !== undefined) requireString(data['profileName'], `${code}_DATA_PROFILE`);
   if (data['position'] !== undefined) validateEntityPosition(data['position'], `${code}_DATA_POSITION`);
+  if (data['signsFrom'] !== undefined) requireBoundaryInteger(data['signsFrom'], `${code}_DATA_SIGNS_FROM`);
 };
 
 const validateJSubmitIdentity = (data: Record<string, unknown>, code: string): void => {

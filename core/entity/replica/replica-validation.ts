@@ -6,6 +6,7 @@ import {
   validateObject,
   validateString,
 } from '../../protocol/boundary/validation-primitives';
+import { requireBoundaryInteger, requireExactBoundaryKeys } from '../../protocol/boundary-validation';
 import type { EntityReplica } from '../types';
 import {
   validateEntityLeaderCertificate,
@@ -142,6 +143,18 @@ const validateEntityBftVotedViews = (value: unknown, context: string): void => {
   }
 };
 
+const validateMemberSync = (value: unknown, context: string): void => {
+  const sync = validateObject(value, context);
+  const code = `${context}_INVALID`;
+  requireExactBoundaryKeys(sync, ['signsFrom', 'answers'], ['askedAt'], code);
+  requireBoundaryInteger(sync['signsFrom'], code);
+  if (sync['askedAt'] !== undefined) requireBoundaryInteger(sync['askedAt'], code);
+  for (const [seat, height] of validateMapInstance(sync['answers'], `${context}.answers`)) {
+    validateString(seat, `${context}.answers.key`);
+    requireBoundaryInteger(height, code);
+  }
+};
+
 const validateLeaderConsensus = (
   replica: Record<string, unknown>,
   context: string,
@@ -196,6 +209,7 @@ const validateLeaderConsensus = (
   if (replica['bftVotedViews'] !== undefined) {
     validateEntityBftVotedViews(replica['bftVotedViews'], `${context}.bftVotedViews`);
   }
+  if (replica['memberSync'] !== undefined) validateMemberSync(replica['memberSync'], `${context}.memberSync`);
   if (replica['lastConsensusProgressAt'] === undefined) return;
   const progressAt = validateNumber(
     replica['lastConsensusProgressAt'],

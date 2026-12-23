@@ -21,6 +21,8 @@ import {
 import { calculateQuorumPower } from '../../entity/consensus/config-validation';
 import { cloneEntityBftQC } from '../../entity/consensus/leader/bft-votes';
 import { getNextAuthority } from '../../entity/consensus/authority/board-activation';
+import { getMemberSyncDueAt } from '../../entity/consensus/authority/member-sync';
+import { boardSyncInput } from '../delivery/topology/board-sync';
 
 type DeadlineEntry = {
   dueAt: number;
@@ -173,6 +175,7 @@ const pendingLeaderTimeout = (
 };
 
 const nextReplicaDeadline = (env: RuntimeReplica, replica: EntityReplica): number | null => {
+  if (replica.memberSync) return getMemberSyncDueAt(replica);
   const leaderTimeout = pendingLeaderTimeout(env, replica)?.dueAt ?? Infinity;
   const { replica: authorityReplica } = getNextAuthority(env, replica);
   if (!isReplicaProposalLeader(authorityReplica)) return Number.isFinite(leaderTimeout) ? leaderTimeout : null;
@@ -285,7 +288,8 @@ export const createDueScheduledWakeInputs = (env: RuntimeReplica, now: number): 
 
   const inputs: EntityInput[] = [];
   const queued = new Set((env.runtimeMempool?.entityInputs ?? [])
-    .filter(input => input.leaderTimeoutVote || input.entityTxs?.some(tx => tx.type === 'scheduledWake'))
+    .filter(input => input.leaderTimeoutVote || (input.bftMessage?.kind === 'sync' && 'ask' in input.bftMessage) ||
+      input.entityTxs?.some(tx => tx.type === 'scheduledWake'))
     .map(input => replicaKey(input.entityId, input.signerId)));
   for (const replica of env.state.eReplicas.values()) {
     if (replica.mempool.some(tx => tx.type === 'scheduledWake')) {
@@ -303,6 +307,12 @@ export const createDueScheduledWakeInputs = (env: RuntimeReplica, now: number): 
     const replica = index.replicas.get(key);
     if (!replica || queued.has(key)) {
       index.consumed.push(entry);
+      continue;
+    }
+    if (replica.memberSync) {
+      inputs.push(boardSyncInput(replica.entityId, replica.signerId, replica.signerId));
+      index.consumed.push(entry);
+      queued.add(key);
       continue;
     }
     const leaderTimeout = pendingLeaderTimeout(env, replica);

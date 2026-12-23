@@ -11,7 +11,7 @@ import { verifyCanonicalReceiptProof, type AuthenticatedRpcLog } from '../receip
 
 import type { CertifiedRegistrationEvidence, JReplica } from '../../../types/jurisdiction-runtime';
 import type { RuntimeReplica, RuntimeTx } from '../../../runtime/types';
-import { getCertifiedBoardStackKey } from '../board-registry';
+import { getCertifiedBoardStackKey, resolveStackCertifiedRegisteredBoardRecord } from '../board-registry';
 
 const FOUNDATION_ENTITY_ID = ethers.toBeHex(1n, 32).toLowerCase();
 const ZERO_BYTES32 = `0x${'00'.repeat(32)}`;
@@ -70,6 +70,17 @@ const evidenceBody = (
 
 export const registrationEvidenceKey = (stackKey: string, entityId: string): string =>
   `${bytes32(stackKey, 'STACK_KEY')}:${bytes32(entityId, 'ENTITY_ID')}`;
+
+/** Hashes of the active board of a registered Entity and of the board before it, as this Runtime saw them on the chain. */
+export const getChainBoardHashes = (
+  env: RuntimeReplica,
+  entityId: string,
+  evidence: Pick<CertifiedRegistrationEvidence, 'boardHash'>,
+  jurisdiction: Parameters<typeof resolveStackCertifiedRegisteredBoardRecord>[2],
+): string[] => {
+  const record = resolveStackCertifiedRegisteredBoardRecord(env, entityId, jurisdiction);
+  return record ? [record.boardHash, record.previousBoardHash] : [evidence.boardHash.toLowerCase()];
+};
 
 const buildRegistrationEvidenceRawLogDigest = (
   value: Pick<

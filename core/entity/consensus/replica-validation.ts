@@ -71,7 +71,8 @@ export const validateEntityInputPayload = (input: Record<string, unknown>, conte
     validateEntityLeaderVote(input['leaderTimeoutVote'], `${context}.leaderTimeoutVote`);
   }
   if (input['bftMessage'] !== undefined) {
-    validateEntityBftMessageShape(input['bftMessage'], `${context}.bftMessage`);
+    const message = validateEntityBftMessageShape(input['bftMessage'], `${context}.bftMessage`);
+    if (message['frame'] !== undefined) validateProposedEntityFrame(message['frame'], `${context}.bftMessage.frame`);
   }
 };
 

@@ -72,6 +72,8 @@ export type AccountAuthorityEntityStageProvider = Readonly<{
   installCommittedAccountHankos?(
     input: AccountAuthorityCommittedHankosRequest & Readonly<{ ownerSignerId: string }>,
   ): Promise<void>;
+  /** Drop what the workers hold of this replica. The next frame loads its Accounts again. */
+  forgetAccounts?(owner: Readonly<{ entityId: string; signerId: string }>): Promise<void>;
   hasMatchingAccountsRoot?(
     ownerEntityId: string,
     ownerSignerId: string,

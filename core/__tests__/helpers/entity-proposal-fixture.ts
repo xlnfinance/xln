@@ -23,6 +23,7 @@ import {
   hashEntityBftVoteBody,
 } from '../../entity/consensus/leader/bft-votes';
 import { createEmptyEnv } from '../../runtime';
+import { entityBooksCodec } from '../../node/storage/recovery/checkpoint';
 import { hexlify } from 'ethers';
 
 const defaultSignerLabels = ['1', '2', '3'] as const;
@@ -167,7 +168,12 @@ export const createEntityProposalFixture = (
 export const deliverBftOutputs = async (
   nodes: ReadonlyMap<string, { env: RuntimeReplica; replica: EntityReplica }>,
   initialOutputs: readonly EntityOutput[],
-  options: { maxSteps?: number; stopOnOutput?: (output: EntityOutput) => boolean } = {},
+  options: {
+    maxSteps?: number;
+    stopOnOutput?: (output: EntityOutput) => boolean;
+    /** What never reaches its seat. */
+    lost?: (output: EntityOutput) => boolean;
+  } = {},
 ) => {
   const queue: EntityOutput[] = [...initialOutputs];
   const allOutputs: EntityOutput[] = [];
@@ -178,11 +184,11 @@ export const deliverBftOutputs = async (
     const next = queue.shift()!;
     allOutputs.push(next);
     if (options.stopOnOutput?.(next)) break;
-    if (!next.signerId) continue;
+    if (!next.signerId || options.lost?.(next)) continue;
     const target = nodes.get(next.signerId.toLowerCase());
     if (!target) continue;
     steps += 1;
-    const res = await applyEntityInput(target.env, target.replica, structuredClone(next) as EntityInput);
+    const res = await applyEntityInput(target.env, target.replica, structuredClone(next) as EntityInput, { booksCodec: entityBooksCodec });
     target.replica = res.workingReplica;
     results.push(res);
     queue.push(...res.outputs);

@@ -6,6 +6,7 @@
 import { storageFailure } from '../../../protocol/errors/failure-taxonomy';
 import { cloneEntityBftQC, cloneEntityBftVotedViews, projectCommittedLockedQC } from '../../../entity/consensus/leader/bft-votes';
 import type { EntityReplica, EntityState } from '../../../entity/types';
+import type { AccountReplica } from '../../../types/account';
 import type { RuntimeReplica, EnvSnapshot, RoutedEntityInput, RuntimeInput } from '../../../runtime/types';
 import type { FrameLogEntry } from '../../../types/logging';
 import type { JReplica } from '../../../types/jurisdiction-runtime';
@@ -25,9 +26,12 @@ import { projectPortableBook } from '../schema/book/portable';
 import { decodeBrowserVmSerializedState } from '../../../jurisdiction/adapter/browservm/browservm-state';
 import { canonicalizeBinaryPayload } from '../../../protocol/serialization/binary-codec';
 
-const projectPortableEntityState = (state: EntityState): Record<string, unknown> => {
+export const projectPortableEntityState = (
+  state: EntityState,
+  stateAccounts: Iterable<readonly [string, AccountReplica]> = state.accounts,
+): Record<string, unknown> => {
   const accounts = new Map<string, ReturnType<typeof projectPortableAccountDoc>>();
-  for (const [counterpartyId, account] of state.accounts) {
+  for (const [counterpartyId, account] of stateAccounts) {
     accounts.set(counterpartyId, projectPortableAccountDoc(account));
   }
   const books = new Map<string, ReturnType<typeof projectPortableBook>>();
@@ -124,6 +128,7 @@ export const buildCanonicalEntityReplicaSnapshot = (
     ...(replica.bftVotedViews && replica.bftVotedViews.height > replica.state.height
       ? { bftVotedViews: cloneEntityBftVotedViews(replica.bftVotedViews) }
       : {}),
+    ...(replica.memberSync ? { memberSync: replica.memberSync } : {}),
   };
 };
 
@@ -158,6 +163,7 @@ export const hydratePersistedEntityReplicaSnapshot = (
   ...(snapshot.bftVotedViews && snapshot.bftVotedViews.height > snapshot.state.height
     ? { bftVotedViews: cloneEntityBftVotedViews(snapshot.bftVotedViews) }
     : {}),
+  ...(snapshot.memberSync ? { memberSync: snapshot.memberSync } : {}),
 });
 
 export const buildCanonicalJReplicaSnapshot = (jr: JReplica): JReplica => ({

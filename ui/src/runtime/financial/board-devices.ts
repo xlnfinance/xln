@@ -22,6 +22,12 @@ async function localWallet(): Promise<{ env: RuntimeReplica; xln: Awaited<Return
   return { env, xln: await getXLN() };
 }
 
+/** Seats of the active board that sign on other devices. Only the wallet's own host can invite them. */
+export async function listOtherBoardDevices(entityId: string): Promise<string[]> {
+  const env = getEmbeddedEnv();
+  return env ? (await getXLN()).listInvitableBoardSeats(env, entityId) : [];
+}
+
 /** Seal the organization's secret to the device that holds `seatSignerId`. */
 export async function inviteBoardDevice(entityId: string, seatSignerId: string): Promise<string> {
   const { env, xln } = await localWallet();
@@ -34,7 +40,7 @@ export async function reviewDeviceInvitation(text: string): Promise<ReviewedBoar
   return xln.reviewBoardInvitation(env, text);
 }
 
-/** Join, then ask every other seat for what it already holds. */
+/** Join. The Runtime then asks every other seat for what it already holds. */
 export async function joinBoardDevice(text: string): Promise<ReviewedBoardInvitation> {
   const expectedAdapter = getAdapter() ?? undefined;
   const { env, xln } = await localWallet();

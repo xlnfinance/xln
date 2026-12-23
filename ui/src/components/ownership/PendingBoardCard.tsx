@@ -1,15 +1,11 @@
-import { seatsThatCanSign, type PendingBoard } from '@xln/frontend/lib/components/Entity/ownership/ownership-flow';
+import type { PendingBoard } from '@xln/frontend/lib/components/Entity/ownership/ownership-flow';
 import { CopyId } from '../CopyId';
 
 const when = (seconds: bigint): string => new Date(Number(seconds) * 1000).toLocaleString();
 
-/** Note next to a seat whose person cannot sign yet. */
-export const SEAT_WITHOUT_DEVICE = 'New director: this person’s device cannot take part yet.';
-
 /** A board replacement that the Jurisdiction has accepted: who, how many votes, when, and the button that completes it. */
-export function PendingBoardCard({ pending, currentValidators, signerId, disabled, busy, onComplete }: {
+export function PendingBoardCard({ pending, signerId, disabled, busy, onComplete }: {
 	pending: PendingBoard;
-	currentValidators: readonly string[];
 	signerId: string;
 	disabled: boolean;
 	busy: boolean;
@@ -17,7 +13,6 @@ export function PendingBoardCard({ pending, currentValidators, signerId, disable
 }) {
 	const { board } = pending;
 	const due = pending.now >= pending.readyAt;
-	const signing = board ? seatsThatCanSign(board, currentValidators) : null;
 	return (
 		<div data-testid="pending-board" style={{ marginTop: 12, paddingTop: 12, borderTop: '1px solid var(--line-2)' }}>
 			<strong>A new board has been chosen</strong>
@@ -30,7 +25,6 @@ export function PendingBoardCard({ pending, currentValidators, signerId, disable
 								<CopyId value={seat} label="Director" /> · votes {(board.shares[seat] ?? 0n).toString()}
 							</span>
 						</div>
-						{signing?.waiting.includes(seat) ? <p className="note" style={{ margin: 0 }}>{SEAT_WITHOUT_DEVICE}</p> : null}
 					</div>
 				))}
 				<div className="kv">
@@ -39,6 +33,7 @@ export function PendingBoardCard({ pending, currentValidators, signerId, disable
 						{board.threshold.toString()} of {board.validators.reduce((sum, seat) => sum + (board.shares[seat] ?? 0n), 0n).toString()}
 					</span>
 				</div>
+				<p className="note">A member of the old board must stay online until the new directors have the company’s books.</p>
 			</> : (
 				<p className="note">Somebody on this board is not an ordinary signer, so no wallet can run it. If it takes effect, the company stops until another board replaces it.</p>
 			)}
@@ -46,10 +41,7 @@ export function PendingBoardCard({ pending, currentValidators, signerId, disable
 				<span className="k">Can take effect</span>
 				<span className="v">{due ? 'now' : when(pending.readyAt)}</span>
 			</div>
-			{signing && !signing.enough ? (
-				<p className="note">The directors who can take part do not have enough votes on this board, so completing the replacement would stop the company.</p>
-			) : null}
-			<button type="button" className="btn" style={{ marginTop: 8 }} disabled={disabled || busy || !due || !signing?.enough} onClick={onComplete} data-testid="pending-board-complete">
+			<button type="button" className="btn" style={{ marginTop: 8 }} disabled={disabled || busy || !due || !board} onClick={onComplete} data-testid="pending-board-complete">
 				{busy ? 'Completing…' : due ? 'Complete the replacement' : 'Waiting for the date above'}
 			</button>
 		</div>

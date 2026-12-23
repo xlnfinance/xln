@@ -3,6 +3,7 @@ import type { RuntimeReplica } from '../../../../runtime/types';
 import type { CheckpointRestoreOptions, DecodedCheckpointSnapshot } from '../checkpoint';
 import type { Profile } from '../../../../entity/profile';
 import type { PersistedFrameJournal } from '../../types';
+import { enqueueRestoredBoardSync } from '../../../../runtime/delivery/topology/board-sync';
 import { assertRuntimeRecoveryBundleAuthenticity } from './index';
 import type { RuntimeRecoveryBundleV1 } from './types';
 import { restoreRecoveryCheckpointOutbox } from './checkpoint-frame';
@@ -149,7 +150,10 @@ export const restoreRuntimeFromBundles = async (
         `RECOVERY_BUNDLE_TARGET_HEIGHT_MISMATCH:expected=${candidate.height}:actual=${env.state.height}`,
       );
     }
-    if (!options.readOnly) await deps.activateRestoredRuntime(env, gossipProfiles);
+    if (!options.readOnly) {
+      await deps.activateRestoredRuntime(env, gossipProfiles);
+      enqueueRestoredBoardSync(env);
+    }
   } catch (error) {
     if (options.readOnly) throw error;
     await deps.failAfterCleanup(env, error);

@@ -1,3 +1,4 @@
+import { collectBoardHashes } from '../../../../entity/consensus/authority/account-envelopes';
 import { describe, expect, test } from 'bun:test';
 import { PersistentEntityAccountMap } from '../../../../entity/state/persistent-account-map';
 import { createEntityFrameCandidateState } from '../../../../entity/state-clone';
@@ -541,7 +542,8 @@ describe('entity leader policy', () => {
       certificate,
       replay.events,
     );
-    const hashesToSign = buildEntityHashesToSign(base.entityId, 1, preparedHash, replay.collectedHashes);
+    const hashesToSign = buildEntityHashesToSign(
+      base.entityId, 1, preparedHash, collectBoardHashes(preparedState, preparedHash, replay.collectedHashes));
     const prepared: EntityFrame = {
       height: 1,
       parentFrameHash: 'genesis',
@@ -721,7 +723,7 @@ describe('entity leader policy', () => {
       base.entityId,
       1,
       preparedHash,
-      preparedResult.collectedHashes,
+      collectBoardHashes(preparedState, preparedHash, preparedResult.collectedHashes),
     );
     const prepared: EntityFrame = {
       height: 1,
@@ -831,7 +833,7 @@ describe('entity leader policy', () => {
       base.entityId,
       1,
       conflictingHash,
-      conflictingResult.collectedHashes,
+      collectBoardHashes(conflictingState, conflictingHash, conflictingResult.collectedHashes),
     );
     const conflictingPrepared: EntityFrame = {
       height: 1,
@@ -1330,7 +1332,7 @@ describe('entity leader policy', () => {
       undefined,
       prepResult.events,
     );
-    const f0Manifest = buildEntityHashesToSign(base.entityId, 1, f0Hash, prepResult.collectedHashes);
+    const f0Manifest = buildEntityHashesToSign(base.entityId, 1, f0Hash, collectBoardHashes(prepState, f0Hash, prepResult.collectedHashes));
     const f0Locked: EntityFrame = {
       height: 1,
       parentFrameHash: 'genesis',
@@ -1595,7 +1597,7 @@ describe('entity leader policy', () => {
       return [signerId, vote] as const;
     }));
     const cert1 = buildEntityLeaderCertificate(body1, timeoutVotes);
-    const hashesToSign = buildEntityHashesToSign(entityId, 1, frameHash, replayed.collectedHashes);
+    const hashesToSign = buildEntityHashesToSign(entityId, 1, frameHash, collectBoardHashes(frameState, frameHash, replayed.collectedHashes));
     const collectedSigs = new Map(
       [v2, v3, v1].map(signerId => [
         signerId,

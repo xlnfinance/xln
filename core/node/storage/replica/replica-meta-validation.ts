@@ -27,6 +27,7 @@ const STORAGE_REPLICA_META_KEYS = new Set<string>([
   'entityRegistryActionSubmitState',
   'lockedQC',
   'bftVotedViews',
+  'memberSync',
 ]);
 
 export const validateStorageReplicaMeta = (

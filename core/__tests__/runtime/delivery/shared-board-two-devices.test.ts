@@ -3,14 +3,18 @@ import * as xln from '../../../runtime';
 import { generateLazyEntityId } from '../../../entity/factory';
 import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';
 import { computeCanonicalEntityConsensusStateHash } from '../../../entity/consensus/state-root';
-import { boardSyncInput, enqueuePeerReadyBoardSync } from '../../../runtime/delivery/topology/board-sync';
+import { boardSyncInput, enqueuePeerReadyBoardSync, enqueueRestoredBoardSync } from '../../../runtime/delivery/topology/board-sync';
 import { getEntityLeaderTimeoutMs } from '../../../entity/consensus/leader';
 import { defaultAccountDisputeConfig } from '../../../account/config/dispute-config';
 import { boardNetwork, closeDevices, connect, createDevice, type Device } from '../../helpers/consensus/board-devices';
+import { openBoardBooks, packBoardBooks } from '../../../entity/consensus/authority/board-books';
+import { entityBooksCodec } from '../../../node/storage/recovery/checkpoint';
+import { decodeBinaryPayload, encodeBinaryPayload } from '../../../protocol/serialization/binary-codec';
+import type { AccountReplica } from '../../../types/account';
 import type { EntityTx } from '../../../types/entity-tx';
 import type { RoutedEntityInput } from '../../../runtime/types';
 
-const importBoard = async (device: Device, validators: string[], threshold: bigint): Promise<string> => {
+const importBoard = async (device: Device, validators: string[], threshold: bigint, signsFrom?: number): Promise<string> => {
   const entityId = generateLazyEntityId(validators, threshold).toLowerCase();
   xln.enqueueRuntimeInput(device.env, {
     runtimeTxs: [createTestEntityImportRuntimeTx(device.env, {
@@ -18,13 +22,14 @@ const importBoard = async (device: Device, validators: string[], threshold: bigi
       signerId: device.signer,
       data: {
         isProposer: validators[0] === device.signer,
+        ...(signsFrom === undefined ? {} : { signsFrom }),
         config: {
           mode: 'proposer-based', threshold, validators,
           shares: Object.fromEntries(validators.map(signer => [signer, 1n])), jurisdiction: boardNetwork,
         },
       },
     })],
-    entityInputs: validators.filter(seat => seat !== device.signer).map(seat => boardSyncInput(entityId, device.signer, seat)),
+    entityInputs: signsFrom !== undefined ? [] : validators.filter(seat => seat !== device.signer).map(seat => boardSyncInput(entityId, device.signer, seat)),
   });
   await xln.processRuntime(device.env, []);
   return entityId;
@@ -237,7 +242,7 @@ test('only the device of a seat may ask for that seat, and nobody may give it or
       sourceRuntimeId: from.env.runtimeId!, sourceRuntimeHeight: 1, sourceRuntimeTimestamp: Date.now(),
       entityInputs: [{
         entityId: company, signerId: desktop.signer, runtimeId: desktop.env.runtimeId!,
-        bftMessage: { kind: 'sync', signerId: phone.signer, ...(ask ? { ask } : {}) },
+        bftMessage: { kind: 'sync', signerId: phone.signer, ...(ask ? { ask } : { height: 0 }) },
       }],
     }, Date.now(), { envelopeSourceVerified: true });
     return desktop.env.runtimeMempool!.entityInputs.length;
@@ -263,3 +268,102 @@ test('both wallets may be closed and reopened between any two signatures', async
     expectSame(devices, company, 2);
   }
 }, 120_000);
+
+/** Two of three seats sign while the third is away: a company with an Account and three or more frames. */
+const signWithoutBackup = async () => {
+  const [desktop, phone, backup] = ['desktop', 'phone', 'backup'].map(createDevice) as [Device, Device, Device];
+  const devices = [desktop, phone, backup];
+  connect(devices);
+  const board = devices.map(device => device.signer);
+  const company = await importBoard(desktop, board, 2n);
+  await importBoard(phone, board, 2n);
+  backup.online = false;
+  await importBoard(desktop, [desktop.signer], 1n);
+  await submit(desktop, company, { type: 'openAccount', data: {
+    targetEntityId: desktop.personal, disputeConfig: defaultAccountDisputeConfig(), tokenId: 1, creditAmount: 1_000n,
+  } });
+  await settle(devices);
+  await approve(phone, company);
+  await settle(devices);
+  const { height } = replica(desktop, company).state;
+  expect(height).toBeGreaterThanOrEqual(3);
+  expectSame([desktop, phone], company, height);
+  return { backup, board, company, desktop, devices, height, phone };
+};
+
+const signOneMore = async (starter: Device, second: Device, devices: readonly Device[], company: string) => {
+  const from = replica(starter, company).state.height;
+  await propose(starter, company, `Decision after ${from}`);
+  await settle(devices);
+  await approve(second, company);
+  await settle(devices);
+  expect(replica(starter, company).state.height).toBeGreaterThan(from);
+  expectSame([starter, second], company, replica(starter, company).state.height);
+};
+
+test('a device that missed several frames gets the books, keeps them after a restart and signs', async () => {
+  const { backup, board, company, desktop, devices, height, phone } = await signWithoutBackup();
+  await importBoard(backup, board, 2n);
+  goOnline(backup, [desktop, phone]);
+  await settle(devices);
+  expectSame(devices, company, height);
+  const { state, certifiedFrameHead } = replica(backup, company);
+  const digest = computeCanonicalEntityConsensusStateHash(state);
+  await restart(backup);
+  expect(computeCanonicalEntityConsensusStateHash(replica(backup, company).state)).toBe(digest);
+  expect(replica(backup, company).state.accounts.get(desktop.personal)).toEqual(state.accounts.get(desktop.personal));
+  expect(replica(backup, company).certifiedFrameHead?.frame.hash).toBe(certifiedFrameHead!.frame.hash);
+  connect(devices);
+  phone.online = false;
+  goOnline(backup, [desktop]);
+  await settle(devices);
+  await signOneMore(desktop, backup, devices, company);
+}, 60_000);
+
+test('an invited device signs nothing before it has the books, also when it restarts first', async () => {
+  const { backup, board, company, desktop, devices, height, phone } = await signWithoutBackup();
+  await importBoard(backup, board, 2n, height);
+  expect(replica(backup, company).memberSync).toMatchObject({ signsFrom: height });
+  await restart(backup);
+  expect(replica(backup, company).memberSync).toMatchObject({ signsFrom: height });
+  expect(replica(backup, company).state.height).toBe(0);
+  connect(devices);
+  goOnline(backup, [desktop, phone]);
+  await settle(devices);
+  expectSame(devices, company, height);
+  expect(replica(backup, company).memberSync).toBeUndefined();
+}, 60_000);
+
+test('a wallet that comes back from a backup asks before it signs', async () => {
+  const { desktop, phone, company } = await openBoard();
+  await settle([desktop, phone]);
+  desktop.online = false;
+  enqueueRestoredBoardSync(phone.env);
+  await propose(phone, company, 'Too early');
+  expect(replica(phone, company).memberSync).toBeDefined();
+  expect(replica(phone, company).bftVotedViews).toBeUndefined();
+  goOnline(desktop, [phone]);
+  await settle([desktop, phone]);
+  expect(replica(phone, company).memberSync).toBeUndefined();
+  expectSame([desktop, phone], company, 1);
+}, 60_000);
+
+test('Account parts that no state root covers must match what the board signed', async () => {
+  const { company, desktop, phone } = await signWithoutBackup();
+  const giver = replica(desktop, company);
+  const link = giver.certifiedFrameHead!;
+  const books = (await packBoardBooks(desktop.env, entityBooksCodec, giver, link))!;
+  const receiver = { ...replica(phone, company) };
+  const open = (change: (account: AccountReplica) => void) => {
+    const raw = decodeBinaryPayload(books.snapshot) as { state: { accounts: Map<string, AccountReplica> } };
+    change(raw.state.accounts.get(desktop.personal)!);
+    return openBoardBooks(phone.env, entityBooksCodec, receiver, receiver.state.config, link.frame,
+      { ...books, snapshot: encodeBinaryPayload(raw) });
+  };
+  expect(open(() => undefined).kind).toBe('opened');
+  expect(() => open(account => { account.mempool.push({ type: 'add_delta', data: { tokenId: 9 } }); })).toThrow('BOARD_BOOKS_ACCOUNT_ENVELOPES_MISMATCH');
+  expect(() => open(account => { account.rollbackCount += 1; })).toThrow('BOARD_BOOKS_ACCOUNT_ENVELOPES_MISMATCH');
+  expect(() => open(account => { account.currentFrameHanko = link.frame.hankos![0]!; })).toThrow('BOARD_BOOKS_ACCOUNT_REFUSED:currentFrameHanko');
+  expect(() => open(account => { delete account.currentDisputeProofHanko; })).toThrow('BOARD_BOOKS_ACCOUNT_REFUSED:currentDisputeProofHanko');
+  expect(() => open(account => { account.currentFrame = { ...account.currentFrame, timestamp: 5 }; })).toThrow('FRAME_HASH');
+}, 60_000);

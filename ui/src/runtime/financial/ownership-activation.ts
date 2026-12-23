@@ -4,8 +4,6 @@ export type TakeoverStatus = {
 	targetEntityId: string;
 	currentBoardHash: string;
 	pendingBoard: PendingBoard | null;
-	/** People who sit on the target board now. */
-	currentValidators: readonly string[];
 	externalCirculating: bigint;
 	votingShareBps: number;
 };

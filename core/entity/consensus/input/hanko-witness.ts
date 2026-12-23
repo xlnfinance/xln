@@ -86,7 +86,7 @@ export const pruneHankoWitnessToReachableState = (
 };
 
 export const isWitnessHashType = (type: HashType): type is HankoWitnessEntry['type'] =>
-  type !== 'entityFrame' && type !== 'entityOutput';
+  type !== 'entityFrame' && type !== 'entityOutput' && type !== 'accountEnvelopes';
 
 const getTypedWitness = (
   witness: Map<string, HankoWitnessEntry>,

@@ -15,6 +15,7 @@ import { countOp } from '../../../support/performance/op-counters';
 import { hasProposableAccount } from '../account/work-index';
 import { isCanonicalEntityFrameDigest } from '../frame';
 import {
+  commitEntityConsensusInput,
   deferEntityConsensusInput,
   noopEntityConsensusInput,
   rejectEntityConsensusInput,
@@ -44,6 +45,8 @@ import {
   startEntityProposalIfReady,
 } from '../proposal/start';
 import { getFrameAuthorityState } from '../authority/board-activation';
+import type { EntityBooksCodec } from '../authority/board-books';
+import { handleMemberSync, holdForMissedFrames } from '../authority/member-sync';
 
 export type { EntityInputOutcome } from './types';
 
@@ -71,6 +74,7 @@ async function handleCommitNotification(context: ApplyEntityInputContext): Promi
     return rejectEntityConsensusInput(context, 'COMMIT_DIGEST_NON_CANONICAL');
   }
   if (proposedFrame.height > workingReplica.state.height + 1) {
+    if (holdForMissedFrames(context, proposedFrame)) return commitEntityConsensusInput(context);
     return deferEntityConsensusInput(context, 'COMMIT_CATCH_UP_STATE_WAIT');
   }
   if (proposedFrame.height < workingReplica.state.height) {
@@ -286,6 +290,8 @@ const processProposalAndPrecommitLanes = async (
   if (commitNotificationResult) return commitNotificationResult;
 
   markRuntimeEntityPhase(env, 'apply.entity.bft-message');
+  const memberSyncResult = await handleMemberSync(phaseContext);
+  if (memberSyncResult) return memberSyncResult;
   const bftMessageResult = await handleEntityBftMessage(phaseContext);
   if (bftMessageResult) return bftMessageResult;
   return null;
@@ -306,6 +312,8 @@ export const applyEntityInput = async (
      * end of the frame, so N plain inputs become one Entity frame (R → E → A).
      */
     deferProposal?: boolean;
+    /** Runtime owns the backup format in which the seats of one board hand over their books. */
+    booksCodec?: EntityBooksCodec;
   } = {},
 ): Promise<ApplyEntityInputResult> => {
   const profile = createEntityConsensusProfile();
@@ -322,6 +330,7 @@ export const applyEntityInput = async (
   );
   if (!ingress.accepted) return ingress.result;
   const phaseContext = ingress.context;
+  if (options.booksCodec) phaseContext.booksCodec = options.booksCodec;
   entityInput = phaseContext.entityInput;
   const requiredEntityTx = requiredAtomicAccountTx(entityInput, options.requiredEntityTxIndex);
   const { entityOutbox, workingReplica } = phaseContext;

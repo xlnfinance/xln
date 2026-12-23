@@ -186,6 +186,7 @@ const buildReplicaMetaProjection = (
     'bftVotedViews',
     replica.bftVotedViews && replica.bftVotedViews.height > state.height ? replica.bftVotedViews : undefined,
   ),
+  ...withDefinedProperty('memberSync', replica.memberSync),
 });
 
 export const projectReplicaMeta = (

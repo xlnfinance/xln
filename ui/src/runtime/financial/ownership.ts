@@ -195,7 +195,6 @@ export async function readTakeoverStatus(entityId: string, signerId: string, tar
 		targetEntityId: normalize(targetId),
 		currentBoardHash: normalize(entity.currentBoardHash),
 		pendingBoard,
-		currentValidators: replica.state.config.validators,
 		externalCirculating: capTable.externalCirculating,
 		votingShareBps: majority.votingShareBps,
 	};
@@ -217,7 +216,6 @@ export async function proposeBoard(entityId: string, signerId: string, targetEnt
 			signerId,
 			targetEntityId: targetId,
 			board,
-			currentValidators: replica.state.config.validators,
 			actionNonce: BigInt(usedNonce) + 1n,
 		})],
 	} as RuntimeInput);

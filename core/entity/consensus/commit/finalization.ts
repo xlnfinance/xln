@@ -270,7 +270,7 @@ const installCommittedState = (
   }
 };
 
-const clearCommittedRoundEnvelope = (
+export const clearCommittedRoundEnvelope = (
   workingReplica: EntityReplica,
   frame: EntityFrame,
 ): void => {

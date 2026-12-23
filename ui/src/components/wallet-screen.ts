@@ -22,6 +22,6 @@ export function boardDeviceStatus(height: number | undefined, creator = false) {
   }
   return {
     title: 'Local board height 0',
-    note: 'This device has no signed board frames yet. Keep both wallets open. If the board has already signed, ask the organizer to compare heights before funding it.',
+    note: 'This device has no signed board frames yet. Keep both wallets open: it receives everything the board has signed from another member.',
   };
 }

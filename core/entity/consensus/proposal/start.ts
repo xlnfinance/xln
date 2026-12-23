@@ -69,6 +69,7 @@ import { assertHtlcPreparedInfraContext, startInboundLayerPriming } from '../../
 import { requireEntityEncryptionPrivateKey } from '../../auth/crypto';
 import { assertEntityInfraContextAuthority } from '../frame/infra-context-validation';
 import { proposalNeedsHtlcInfra, recordFailedEntityProposal, repeatFailedEntityProposal } from './infra-context';
+import { collectBoardHashes } from '../authority/account-envelopes';
 import { getActivatedFrameConfig, getFrameAuthorityState, getNextAuthority } from '../authority/board-activation';
 import { finalizeCommitNotification } from '../commit/finalization';
 import { MalformedEntityFrameInputError } from '../../tx/processing/invariant-errors';
@@ -174,7 +175,7 @@ const replayPreparedFrameForRelay = async (
     replica.entityId,
     frame.height,
     replayedHash,
-    applied.collectedHashes ?? [],
+    collectBoardHashes(state, replayedHash, applied.collectedHashes),
   );
   const mismatch = getEntityHashManifestMismatch(hashesToSign, frame.hashesToSign);
   if (mismatch) throw new Error(`ENTITY_PREPARED_MANIFEST_MISMATCH:${mismatch}`);
@@ -287,6 +288,7 @@ export const relayPreparedFrameIfReady = async (
 };
 
 const shouldStartProposal = (
+  env: EntityRuntimeContext,
   replica: EntityReplica,
   selection: EntityProposalSelection,
   localCanPropose: boolean,
@@ -296,6 +298,11 @@ const shouldStartProposal = (
     replica.pendingLeaderCertificate.targetHeight === replica.state.height + 1 &&
     !replica.pendingLeaderCertificate.preparedFrameHash,
   );
+  // This seat led this view before it lost its replica, and another seat returned the vote. That seat also returns
+  // the frame: a second frame in the same view would be equivocation.
+  const voted = replica.bftVotedViews;
+  const view = getReplicaProposalLeader(getNextAuthority(env, replica).replica).view;
+  if (voted?.height === replica.state.height + 1 && voted.prepare.has(view)) return false;
   return (
     localCanPropose &&
     (selection.proposalTxs.length > 0 ||
@@ -636,7 +643,7 @@ const certifyEntityProposal = async (
     workingReplica.state.entityId,
     height,
     frameHash,
-    applied.collectedHashes ?? [],
+    collectBoardHashes(state, frameHash, applied.collectedHashes),
   );
   profile.checkpoint('hashManifest');
   const leaderBody: EntityFrame['leader'] = {
@@ -818,7 +825,7 @@ export const startEntityProposalIfReady = async (
   profile: ProposalProfile,
 ): Promise<ApplyEntityInputResult | null> => {
   const { workingReplica } = context;
-  if (!shouldStartProposal(workingReplica, selection, localCanPropose)) return null;
+  if (!shouldStartProposal(context.env, workingReplica, selection, localCanPropose)) return null;
   entityLog.debug('proposal.auto_start', {
     mempool: selection.proposalTxs.length,
     txs: selection.proposalTxs.map(tx => tx.type),

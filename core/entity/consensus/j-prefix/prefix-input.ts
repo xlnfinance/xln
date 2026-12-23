@@ -68,7 +68,7 @@ const verifyAttestationRound = (
   if (!disposition) throw new Error('J_PREFIX_TEMPORAL_DISPOSITION_MISSING');
   if (disposition === 'current') {
     const boards = new Set([...incoming.values()].map(vote => classifyVoteBoard(env, next, workingReplica.state, vote)));
-    return boards.has('later') ? 'later' : boards.has('earlier') || next.stalled ? 'earlier' : disposition;
+    return boards.has('later') ? 'later' : boards.has('earlier') || (next.stalled && !next.syncing) ? 'earlier' : disposition;
   }
   // Stale votes are terminal no-ops for Entity state, but they still affect
   // durable delivery bookkeeping. Authenticate them against retained board

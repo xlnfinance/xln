@@ -9,6 +9,7 @@ import type { EntityRuntimeContext } from '../../runtime-context';
 import type { JInput } from '../../../jurisdiction/machine/input';
 import type { RuntimeOverlayRecord } from '../../../types/account';
 import type { EntityInfraContext } from '../../../types/entity/infra-context';
+import type { EntityBooksCodec } from '../authority/board-books';
 
 /**
  * Entity-facing view of one Runtime-routed input.
@@ -45,6 +46,8 @@ export type ApplyEntityInputResult = {
   canonicalAppliedInput?: EntityInput;
   /** Exact Entity frame context produced or accepted by this input. */
   entityContext?: EntityInfraContext;
+  /** The books of another seat replaced the whole state: no frame was applied here. */
+  booksInstalled?: true;
 };
 
 export type ApplyEntityInputContext = {
@@ -67,6 +70,8 @@ export type ApplyEntityInputContext = {
   usePersistedReplayContext: boolean;
   canonicalAppliedInput?: EntityInput;
   entityContext?: EntityInfraContext;
+  booksCodec?: EntityBooksCodec;
+  booksInstalled?: true;
   /** Pool Hanko recovery for the proposal candidates, started at proposal start. */
   hankoPriming?: Promise<number> | null;
 };
@@ -85,6 +90,7 @@ export const commitEntityConsensusInput = (
     ? { canonicalAppliedInput: context.canonicalAppliedInput }
     : {}),
   ...(context.entityContext ? { entityContext: context.entityContext } : {}),
+  ...(context.booksInstalled ? { booksInstalled: context.booksInstalled } : {}),
 });
 
 export const noopEntityConsensusInput = (

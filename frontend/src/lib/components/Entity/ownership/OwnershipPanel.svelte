@@ -20,9 +20,7 @@
   export let takeoverTargets: readonly { entityId: string; name: string }[] = [];
   export let takeoverTargetId = '';
   export let signerId = '';
-  export let currentValidators: readonly string[] = [];
   export let pendingBoard: PendingBoard | null = null;
-  export let targetValidators: readonly string[] = [];
   /** Undefined until the target has been checked. */
   export let targetPendingBoard: PendingBoard | null | undefined = undefined;
   export let onReleaseShares: () => void | Promise<void> = () => undefined;
@@ -52,7 +50,7 @@
   </header>
 
   {#if pendingBoard}
-    <PendingBoardCard pending={pendingBoard} {currentValidators} {signerId} disabled={busy || !activeIsLive} onComplete={() => onCompleteReplacement(entityId)} />
+    <PendingBoardCard pending={pendingBoard} {signerId} disabled={busy || !activeIsLive} onComplete={() => onCompleteReplacement(entityId)} />
   {/if}
 
   {#if sharesInReserve}
@@ -123,7 +121,7 @@
         ><RefreshCw size={14} /> Refresh</button>
       </div>
       {#if targetPendingBoard}
-        <PendingBoardCard pending={targetPendingBoard} currentValidators={targetValidators} {signerId} disabled={busy || !activeIsLive} onComplete={() => onCompleteReplacement(takeoverTargetId)} />
+        <PendingBoardCard pending={targetPendingBoard} {signerId} disabled={busy || !activeIsLive} onComplete={() => onCompleteReplacement(takeoverTargetId)} />
       {:else if targetPendingBoard === null}
         <p class="hint">No replacement of this board is under way.</p>
       {/if}

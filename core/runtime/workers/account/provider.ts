@@ -474,6 +474,7 @@ export class TsAccountWorkerAuthority {
       executeEntityBooksBatch: input => this.#executeBooks(input),
       executeAccountOutboundBatch: batch => this.#executeOutbound(batch),
       installCommittedAccountHankos: request => this.#installCommittedAccountHankos(request),
+      forgetAccounts: owner => this.#forgetAccounts(owner),
       hasMatchingAccountsRoot: (ownerEntityId, ownerSignerId, expectedAccountsRoot) =>
         this.#hasMatchingAccountsRoot(ownerEntityId, ownerSignerId, expectedAccountsRoot),
     };
@@ -503,6 +504,13 @@ export class TsAccountWorkerAuthority {
       throw new Error(`TS_ACCOUNT_WORKER_PROVIDER_BOOK_COORDINATOR_MISSING:${ownerReplicaKey}`);
     }
     await coordinator.applyBookIntents(input.request.entityState, input.request.slots);
+  }
+
+  async #forgetAccounts({ entityId, signerId }: Readonly<{ entityId: string; signerId: string }>): Promise<void> {
+    const ownerReplicaKey = entityReplicaKey(entityId, signerId);
+    const coordinator = await this.#coordinators.get(ownerReplicaKey);
+    coordinator?.close();
+    this.#coordinators.delete(ownerReplicaKey);
   }
 
   async #hasMatchingAccountsRoot(

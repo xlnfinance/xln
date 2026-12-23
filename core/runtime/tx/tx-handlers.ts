@@ -49,6 +49,7 @@ import {
   assertCertifiedRegistrationEvidence,
   computeRegistrationEvidenceClaimHash,
   freezeCertifiedRegistrationEvidence,
+  getChainBoardHashes,
   registrationEvidenceKey,
 } from '../../jurisdiction/machine/registration-evidence';
 import {
@@ -334,6 +335,7 @@ const resolveImportCheckpointState = (
   entityId: string,
   signerId: string,
   config: EntityState['config'],
+  signsFrom?: number,
 ): EntityState => {
   // Live Runtime memory keeps only the latest certified Entity endpoint. The
   // complete certificate history is an inspection/replay concern stored in the
@@ -342,6 +344,8 @@ const resolveImportCheckpointState = (
   // already-certified local endpoint that the next Runtime checkpoint uses.
   const selected = buildRuntimeCheckpointHeadPlan(env).lookup.get(entityId);
   if (!selected) throw new Error(`IMPORT_REPLICA_CERTIFIED_CHECKPOINT_MISSING:${entityId}`);
+  // A seat that joins by invitation signs nothing yet, so another seat of this Runtime is a good start for it.
+  if (signsFrom !== undefined) return selected.state;
   if (!selected.state.config.validators.some(validator => (
     String(validator).toLowerCase() === signerId
   ))) {
@@ -464,7 +468,8 @@ const buildCheckpointReplica = (
   // replicas. Each validator's future proposal uses its own path-copy overlay;
   // duplicating the complete accounts/orderbook tree here is both unnecessary
   // and O(total Entity state).
-  const state = resolveImportCheckpointState(env, identity.entityId, identity.signerId, config);
+  const state = resolveImportCheckpointState(
+    env, identity.entityId, identity.signerId, config, runtimeTx.data.signsFrom);
   if (state.entityEncryptionPublicKey !== deriveImportedEntityEncryptionKeys(runtimeTx, identity.entityId).publicKey) {
     throw new Error(`IMPORT_REPLICA_ENTITY_ENCRYPTION_PUBLIC_KEY_MISMATCH:${identity.entityId}`);
   }
@@ -562,13 +567,13 @@ const assertNumberedReplicaImportAuthority = (
   env: RuntimeReplica,
   entityId: string,
   signerId: string,
-  config: EntityState['config'],
-  isProposer: boolean,
+  { config, isProposer, signsFrom }: ImportReplicaRuntimeTx['data'],
 ): void => {
   const boardIndex = config.validators.findIndex(
     validator => validator.toLowerCase() === signerId,
   );
-  if (boardIndex < 0) throw new Error(`IMPORT_REPLICA_SIGNER_NOT_ON_BOARD:${signerId}`);
+  // A seat of a later board starts from the board before it, and signs nothing until it has the books.
+  if (boardIndex < 0 && signsFrom === undefined) throw new Error(`IMPORT_REPLICA_SIGNER_NOT_ON_BOARD:${signerId}`);
   if (isProposer !== (boardIndex === 0)) {
     throw new Error(`IMPORT_REPLICA_PROPOSER_FLAG_INVALID:${entityId}:${signerId}`);
   }
@@ -586,7 +591,10 @@ const assertNumberedReplicaImportAuthority = (
   );
   if (!evidence) throw new Error(`NUMBERED_REPLICA_REGISTRATION_EVIDENCE_MISSING:${entityId}`);
   const boardHash = hashBoard(encodeBoard(config, env)).toLowerCase();
-  if (evidence.boardHash.toLowerCase() !== boardHash) {
+  const known = signsFrom === undefined
+    ? [evidence.boardHash.toLowerCase()]
+    : getChainBoardHashes(env, entityId, evidence, jurisdiction);
+  if (!known.includes(boardHash)) {
     throw new Error(`NUMBERED_REPLICA_REGISTRATION_BOARD_MISMATCH:${entityId}`);
   }
 };
@@ -610,8 +618,7 @@ const importReplicaRuntimeTx = (env: RuntimeReplica, runtimeTx: ImportReplicaRun
     env,
     identity.entityId,
     identity.signerId,
-    config,
-    runtimeTx.data.isProposer,
+    { ...runtimeTx.data, config },
   );
   const siblings = Array.from(env.state.eReplicas.values()).filter(replica =>
     String(replica.entityId || replica.state.entityId).toLowerCase() === identity.entityId);
@@ -632,6 +639,10 @@ const importReplicaRuntimeTx = (env: RuntimeReplica, runtimeTx: ImportReplicaRun
     throw new Error(`ENTITY_ENCRYPTION_SEED_CONFLICT:entity=${identity.entityId}`);
   }
   const finishImport = (entityId: string): string => {
+    const imported = env.state.eReplicas.get(identity.replicaKey);
+    if (imported && !existing && runtimeTx.data.signsFrom !== undefined) {
+      imported.memberSync = { signsFrom: runtimeTx.data.signsFrom, answers: new Map() };
+    }
     provisionEntityEncryptionKey(env, identity.entityId, encryptionKeys.privateKey);
     env.infrastructure ??= {};
     env.infrastructure.entityEncryptionSeeds ??= new Map();

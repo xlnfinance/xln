@@ -8,7 +8,6 @@ import {
   buildEntityShareReleaseInput,
   getEntityShareExternalTokenIds,
   projectEntityShareTokens,
-  seatsThatCanSign,
 } from '../src/lib/components/Entity/ownership/ownership-flow';
 import {
   buildEntityPanelHashRouteFromState,
@@ -52,7 +51,7 @@ const signerId = '0x1111111111111111111111111111111111111111';
 const targetEntityId = toEntityId(`0x${'0'.repeat(63)}2`);
 const newcomer = '0x3333333333333333333333333333333333333333';
 const board = { threshold: 1n, validators: [signerId, newcomer], shares: { [signerId]: 1n, [newcomer]: 1n } };
-const proposal = { entityId, signerId, targetEntityId, board, currentValidators: [signerId], actionNonce: 4n };
+const proposal = { entityId, signerId, targetEntityId, board, actionNonce: 4n };
 assert.deepEqual(buildBoardProposalInput(proposal).entityTxs, [{
   type: 'entityRegistryProposeControlBoard',
   data: { targetEntityId, board, actionNonce: 4n, authority: 'control' },
@@ -61,8 +60,6 @@ assert.deepEqual(buildBoardProposalInput({ ...proposal, targetEntityId: entityId
   type: 'entityRegistryProposeControlBoard',
   data: { targetEntityId: entityId, board, actionNonce: 4n, authority: 'board' },
 }]);
-assert.deepEqual(seatsThatCanSign(board, [signerId]), { waiting: [newcomer], enough: true });
-assert.throws(() => buildBoardProposalInput({ ...proposal, board: { ...board, threshold: 2n } }), /not have enough votes/);
 assert.deepEqual(buildBoardActivationInput({ entityId, signerId, targetEntityId }), {
   entityId, signerId, entityTxs: [{ type: 'entityRegistryActivateBoard', data: { targetEntityId } }],
 });
@@ -74,4 +71,4 @@ assert.equal(buildEntityPanelHashRouteFromState({
   accountWorkspaceTab: 'open',
   settingsSubview: 'wallet',
 }), 'ownership');
-console.info('OWNERSHIP_FLOW_CHECK_OK cases=10');
+console.info('OWNERSHIP_FLOW_CHECK_OK cases=8');

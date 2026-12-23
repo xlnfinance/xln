@@ -1,3 +1,4 @@
+import { collectBoardHashes } from '../../../entity/consensus/authority/account-envelopes';
 import { refillSigningBoundaries } from '../../../jurisdiction/adapter/rpc/watcher/rpc-watcher-checkpoints';
 import { requireRuntimeMempool } from '../../../runtime/mempool/input-queue';
 import { describe, expect, test } from 'bun:test';
@@ -209,7 +210,7 @@ const buildOrdinaryProposal = async (
     undefined,
     replay.events,
   );
-  const hashesToSign = buildEntityHashesToSign(entityId, postState.height, hash, []);
+  const hashesToSign = buildEntityHashesToSign(entityId, postState.height, hash, collectBoardHashes(postState, hash));
   const prepareSignature = signAccountFrame(
     env,
     proposerSignerId,
@@ -1581,10 +1582,11 @@ describe('validator J-prefix consensus', () => {
     }
     // A seat that missed the vote asks for it. Nobody outside the board gets an answer.
     const sync = (seat: string) => applyEntityInput(env, woken.workingReplica, {
-      entityId, signerId: signers[0]!, bftMessage: { kind: 'sync', signerId: seat },
+      entityId, signerId: signers[0]!, bftMessage: { kind: 'sync', signerId: seat, height: 0 },
     });
     const answer = (await sync(signers[1]!)).outputs;
-    expect(answer.map(output => output.signerId)).toEqual([signers[1]]);
+    expect(answer.map(output => output.signerId)).toEqual([signers[1], signers[1]]);
+    expect(answer[1]?.bftMessage).toEqual({ kind: 'synced', signerId: signers[0]!, height: 0 });
     expect(answer[0]?.jPrefixAttestations?.get(signers[0]!)?.scannedThroughHeight).toBe(11);
     expect((await sync(`0x${'66'.repeat(20)}`)).outputs).toEqual([]);
     expect((await sync(signers[0]!)).outputs).toEqual([]);

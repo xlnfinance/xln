@@ -226,6 +226,7 @@ export type StorageReplicaMeta = {
   entityRegistryActionSubmitState?: EntityReplica['entityRegistryActionSubmitState'];
   lockedQC?: EntityReplica['lockedQC'];
   bftVotedViews?: EntityReplica['bftVotedViews'];
+  memberSync?: EntityReplica['memberSync'];
 };
 
 type AssertNoUnclassifiedPersistenceKeys<T extends never> = T;

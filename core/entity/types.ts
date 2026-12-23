@@ -101,10 +101,38 @@ export type EntityBftMessage =
   | { kind: 'vote'; vote: EntityBftVote }
   | { kind: 'qc'; qc: EntityBftQC }
   /**
-   * Bring the named seat up to date. With `ask` it is this device's own order to ask
-   * that seat for the same in return; only the order without it ever crosses the network.
+   * This device's own order to ask that seat. It never crosses the network. When it names its own seat, the order is
+   * to ask every other one and to sign nothing before they have answered.
    */
-  | { kind: 'sync'; signerId: string; ask?: true };
+  | { kind: 'sync'; signerId: string; ask: true }
+  /** Seat `signerId` asks for what it missed. `height` is that of its last certified frame. */
+  | { kind: 'sync'; signerId: string; height: number }
+  /**
+   * The answer of seat `signerId`, sent after everything else it holds for the asking seat. `height` is that of its
+   * last certified frame. An asking seat that is behind gets that frame; one that is behind by more than one frame
+   * and sits on the latest board gets the books with it.
+   */
+  | { kind: 'synced'; signerId: string; height: number; frame?: EntityFrame; books?: EntityBooks };
+
+/** The whole Entity right after its last certified frame, for a seat that cannot replay the frames before it. */
+export type EntityBooks = {
+  /** Canonical snapshot and the nodes of its board registry, in the format of the encrypted wallet backup. */
+  snapshot: Uint8Array;
+  /** Own Hankos that a transaction in flight or the public profile still needs, by the hash they sign. */
+  hankos: Map<string, HankoString>;
+  /** A board of one seat signs the Account envelopes only here (authority/account-envelopes.ts). */
+  accountEnvelopesSignature?: string;
+};
+
+/** This seat signs nothing until the other seats have told it their last certified frame (authority/member-sync.ts). */
+export type MemberSync = {
+  /** Highest certified height that is known to exist. */
+  signsFrom: number;
+  /** When this seat last asked. Absent until it asks the board that its watcher shows now. */
+  askedAt?: number;
+  /** Certified height that each other seat reported since then. */
+  answers: Map<string, number>;
+};
 
 export interface EntityBftRoundState {
   height: number;
@@ -423,7 +451,8 @@ export type HashType =
   | 'settlement'
   | 'profile'
   | 'jBatch'
-  | 'entityRegistryAction';
+  | 'entityRegistryAction'
+  | 'accountEnvelopes';
 
 
 /** Hash with type info for entity-level signing */
@@ -578,6 +607,8 @@ export interface EntityReplica {
   commitQC?: EntityBftQC;
   /** Per-(height, view, phase) signed vote fence preventing cross-branch equivocation (RAM-only). */
   bftVotedViews?: EntityBftVotedViews;
+  /** Present while this seat may not sign. */
+  memberSync?: MemberSync;
   /** One validator-local speculative frame; commits never trust proposer-supplied post-state. */
   candidate?: EntityCandidate;
   /** Current finalized certificate only; older frames are available only while retained in the Runtime WAL. */

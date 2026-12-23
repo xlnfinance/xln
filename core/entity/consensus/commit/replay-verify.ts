@@ -1,5 +1,6 @@
 import { logError } from '../../../support/logger';
 import type { EntityCandidate, EntityFrame, EntityState } from '../../types';
+import { collectBoardHashes } from '../authority/account-envelopes';
 import { getFrameAuthorityState } from '../authority/board-activation';
 import { copyProposableAccounts } from '../account/touched-accounts';
 import { entityLog } from '../entity-log';
@@ -157,7 +158,7 @@ export const verifyReplayedEntityFrame = async (
     workingReplica.state.entityId,
     frame.height,
     verifiedHash,
-    collectedHashes,
+    collectBoardHashes(state, verifiedHash, collectedHashes),
   );
   return {
     accepted: true,

@@ -111,7 +111,6 @@ export function BoardroomPanel({
 					<p className="note" style={{ marginTop: 8 }} data-testid="boardroom-syncing-note">
 						{pending ? `${pending.title}. ${pending.note}` : 'Syncing registered board in Jurisdiction. Governance actions unlock once board certification commits.'}
 					</p>
-					{pending && creator ? <ConnectDevices entityId={entityId} seats={otherSeats} /> : null}
 				</>
 			) : (
 				<div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 8, marginTop: 10 }}>
@@ -140,6 +139,8 @@ export function BoardroomPanel({
 					</button>
 				</div>
 			)}
+
+			{isDirector && (boardReady || (pending && creator)) ? <ConnectDevices entityId={entityId} board={core} started={boardReady} /> : null}
 
 			<div style={{ marginTop: 12 }} data-testid="boardroom-proposals-list">
 				{proposals.length === 0 ? (
@@ -199,7 +200,6 @@ export function BoardroomPanel({
 			{pendingBoard && config ? (
 				<PendingBoardCard
 					pending={pendingBoard}
-					currentValidators={config.validators}
 					signerId={signerId}
 					disabled={!isDirector || !commandReady || !boardReady || busy !== null}
 					busy={busy === 'complete-board'}
@@ -213,7 +213,6 @@ export function BoardroomPanel({
 					{rotationOpen && boardReady ? (
 						<BoardDraftEditor
 							title="New board"
-							currentValidators={config.validators}
 							submitLabel={busy === 'rotate-board' ? 'Proposing…' : 'Propose this board'}
 							submitTestId="boardroom-rotate-board"
 							directors={directors}

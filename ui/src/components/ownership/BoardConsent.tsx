@@ -11,6 +11,7 @@ import {
   inviteBoardDevice,
   isDeviceInvitation,
   joinBoardDevice,
+  listOtherBoardDevices,
   reviewDeviceInvitation,
   type ReviewedBoardInvitation,
 } from '../../runtime/financial/board-devices';
@@ -63,7 +64,7 @@ function ScanInput({
         <textarea
           className="input boxed mono"
           rows={2}
-          maxLength={4096}
+          maxLength={8192}
           data-testid={id}
           value={value}
           placeholder="Paste or scan"
@@ -115,8 +116,23 @@ function BoardMembers({
   );
 }
 
-/** The creator's side: one sealed invitation for each device that is not connected yet. */
-export function ConnectDevices({ entityId, seats }: { entityId: string; seats: readonly string[] }) {
+/**
+ * A member's side: one sealed invitation for each other seat of the active board. After the first joint signature it
+ * serves a director who lost a device and a director who joined later, so it stays closed until somebody needs it.
+ */
+export function ConnectDevices({ entityId, board, started }: { entityId: string; board: unknown; started: boolean }) {
+  const [seats, setSeats] = useState<readonly string[]>([]);
+  // `board` changes with every new state of the organization, and the active board may have changed with it.
+  useEffect(() => {
+    let current = true;
+    listOtherBoardDevices(entityId).then(
+      next => current && setSeats(next),
+      (cause: unknown) => current && setError(message(cause)),
+    );
+    return () => {
+      current = false;
+    };
+  }, [entityId, board]);
   const [invitation, setInvitation] = useState<{ seat: string; value: string }>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
@@ -132,12 +148,13 @@ export function ConnectDevices({ entityId, seats }: { entityId: string; seats: r
       setBusy('');
     }
   }
+  if (seats.length === 0 && !error) return null;
   return (
-    <div className="board-review" data-testid="board-connect">
-      <b>Connect the other {seats.length === 1 ? 'device' : 'devices'}</b>
+    <details className="board-review" data-testid="board-connect" open={!started}>
+      <summary>Connect the other {seats.length === 1 ? 'device' : 'devices'}</summary>
       <p className="note">
         Each device signs with its own wallet and needs the organization’s key once. The invitation opens on that device
-        only. Connect every device before the board signs for the first time.
+        only. Keep this wallet open until the other device has the organization’s books.
       </p>
       {seats.map(seat => (
         <div key={seat} className="board-review">
@@ -164,7 +181,7 @@ export function ConnectDevices({ entityId, seats }: { entityId: string; seats: r
         </div>
       ))}
       <Failure error={error} />
-    </div>
+    </details>
   );
 }
 

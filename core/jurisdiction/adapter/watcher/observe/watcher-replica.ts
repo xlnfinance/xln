@@ -30,8 +30,10 @@ export const needsSigningBoundaries = (replica: EntityReplica): boolean =>
   replica.state.config.validators.length > 1;
 
 const isCurrentBoardWatcherReplica = (
-  replica: Pick<EntityReplica, 'signerId' | 'state'>,
+  replica: Pick<EntityReplica, 'signerId' | 'state' | 'memberSync'>,
 ): boolean => {
+  // Its board may be one that only this watcher can show it.
+  if (replica.memberSync) return true;
   const signerId = normalizedLabel(replica.signerId);
   const validatorMatches = replica.state.config.validators.filter(
     validator => normalizedLabel(validator) === signerId,
@@ -51,7 +53,7 @@ const isCurrentBoardWatcherReplica = (
 
 export const isEntityReplicaRelevantToWatcher = (
   env: RuntimeReplica,
-  replica: Pick<EntityReplica, 'signerId' | 'state'>,
+  replica: Pick<EntityReplica, 'signerId' | 'state' | 'memberSync'>,
   watcher?: JReplica,
 ): boolean => {
   // A retired or observer replica may retain the complete Entity state for

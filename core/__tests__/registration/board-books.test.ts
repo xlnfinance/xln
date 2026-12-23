@@ -1,0 +1,255 @@
+import { afterEach, expect, test } from 'bun:test';
+
+import { applyEntityInput } from '../../entity/consensus';
+import { computeCanonicalEntityConsensusStateHash } from '../../entity/consensus/state-root';
+import type { EntityBftMessage, EntityOutput } from '../../entity/types';
+import { entityBooksCodec } from '../../node/storage/recovery/checkpoint';
+import { decodeBinaryPayload, encodeBinaryPayload } from '../../protocol/serialization/binary-codec';
+import { closeInfraDb } from '../../runtime';
+import { createCompany, registeredEntityId as entityId } from '../helpers/jurisdiction/board-activation';
+
+type Company = ReturnType<typeof createCompany>;
+type Synced = Extract<EntityBftMessage, { kind: 'synced' }>;
+
+const companies: Company[] = [];
+afterEach(async () => {
+  for (const { nodes } of companies.splice(0)) for (const { env } of nodes.values()) await closeInfraDb(env);
+});
+
+const nodeOf = (company: Company, label: string) => company.nodes.get(company.seat(label))!;
+const replicaOf = (company: Company, label: string) => nodeOf(company, label).replica;
+
+const command = async (company: Company, label: string, message: string) => {
+  const node = nodeOf(company, label);
+  const signerId = company.seat(label);
+  return applyEntityInput(node.env, node.replica, {
+    entityId, signerId, entityTxs: [{ type: 'chat', data: { from: signerId, message } }],
+  });
+};
+const say = async (company: Company, label: string, message: string): Promise<void> => {
+  const result = await command(company, label, message);
+  nodeOf(company, label).replica = result.workingReplica;
+  await company.deliver(result.outputs);
+};
+
+/** A 2-of-3 company whose seats have all read the network up to block 4 and signed nothing yet. */
+const openCompany = async (seed: string, labels = 'ABC'): Promise<Company> => {
+  const company = createCompany(`books:${seed}`, 2n, { A: 1n, B: 1n, C: 1n });
+  companies.push(company);
+  const opening = [];
+  for (const label of labels) opening.push(...await company.observe(company.open(label), [], 4));
+  await company.deliver(opening);
+  return company;
+};
+
+const signFrames = async (company: Company, count: number): Promise<void> => {
+  for (let index = 1; index <= count; index++) await say(company, 'A', `frame ${index}`);
+};
+
+const expectSame = (company: Company, labels: string, height: number): void => {
+  const replicas = [...labels].map(label => replicaOf(company, label));
+  expect(replicas.map(({ state }) => state.height)).toEqual(replicas.map(() => height));
+  expect(new Set(replicas.map(({ state }) => computeCanonicalEntityConsensusStateHash(state))).size).toBe(1);
+  expect(new Set(replicas.map(({ certifiedFrameHead }) => certifiedFrameHead?.frame.hash)).size).toBe(1);
+  expect(replicas.map(({ memberSync }) => memberSync)).toEqual(replicas.map(() => undefined));
+};
+
+/** What `from` answers to seat `to`, which says that its last frame is at `height`. */
+const answerOf = async (company: Company, from: string, to: string, height: number): Promise<Synced> => {
+  const node = nodeOf(company, from);
+  const { outputs } = await applyEntityInput(node.env, node.replica, {
+    entityId, signerId: company.seat(from), bftMessage: { kind: 'sync', signerId: company.seat(to), height },
+  }, { booksCodec: entityBooksCodec });
+  const message = outputs.find(({ bftMessage }) => bftMessage?.kind === 'synced')?.bftMessage;
+  if (message?.kind !== 'synced') throw new Error('TEST_ANSWER_REQUIRED');
+  return message;
+};
+
+const receive = async (company: Company, label: string, bftMessage: EntityBftMessage) => {
+  const node = nodeOf(company, label);
+  const result = await applyEntityInput(node.env, node.replica, structuredClone({
+    entityId, signerId: company.seat(label), bftMessage,
+  }), { booksCodec: entityBooksCodec });
+  node.replica = result.workingReplica;
+  return result;
+};
+
+const votesOf = (company: Company, label: string, outputs: readonly EntityOutput[]) => outputs.flatMap(({ bftMessage }) =>
+  bftMessage?.kind === 'vote' && bftMessage.vote.voterId.toLowerCase() === company.seat(label) ? [bftMessage.vote] : []);
+
+test('a seat that missed three frames gets the books and signs the next frame', async () => {
+  const company = await openCompany('behind');
+  const away = nodeOf(company, 'C');
+  company.nodes.delete(company.seat('C'));
+  await signFrames(company, 3);
+  expect(away.replica.state.height).toBe(0);
+  company.nodes.set(company.seat('C'), away);
+  await company.ask(away);
+  expectSame(company, 'ABC', 3);
+  // B is gone now, so the company goes on only if C signs.
+  company.nodes.delete(company.seat('B'));
+  await say(company, 'A', 'signed by A and C');
+  expectSame(company, 'AC', 4);
+});
+
+test('a finished frame with a gap before it makes the seat ask for the books', async () => {
+  const company = await openCompany('gap');
+  const away = nodeOf(company, 'C');
+  company.nodes.delete(company.seat('C'));
+  await signFrames(company, 2);
+  company.nodes.set(company.seat('C'), away);
+  await company.deliver([{ entityId, signerId: company.seat('C'), proposedFrame: replicaOf(company, 'A').certifiedFrameHead!.frame }]);
+  expect(away.replica.memberSync).toMatchObject({ signsFrom: 2 });
+  await company.ask(away);
+  expectSame(company, 'ABC', 2);
+});
+
+test('a seat that lost its device signs again only with the books, and the company needs its signature', async () => {
+  const company = await openCompany('lost', 'AC');
+  await signFrames(company, 3);
+  expectSame(company, 'AC', 3);
+  await closeInfraDb(nodeOf(company, 'C').env);
+  const c = await company.join('C', 3, [], 4);
+  await company.ask(c);
+  // B never answers. The seat has the books, but it still waits one minute for B.
+  expect(c.replica.state.height).toBe(3);
+  expect(c.replica.memberSync).toBeDefined();
+  c.env.state.timestamp += 60_000;
+  await company.ask(c);
+  expectSame(company, 'AC', 3);
+  await say(company, 'A', 'both seats sign');
+  expectSame(company, 'AC', 4);
+});
+
+test('a new board takes over with the books from a member of the old one', async () => {
+  const company = await openCompany('new-board');
+  await signFrames(company, 3);
+  const next = company.board(2n, { D: 1n, E: 1n });
+  const activation = company.activate(company.firstBoard, next, { height: 5 });
+  for (const label of 'ABC') await company.observe(nodeOf(company, label), [activation]);
+  // One old member is enough.
+  for (const label of 'BC') company.nodes.delete(company.seat(label));
+  const seats = [];
+  for (const label of 'DE') seats.push(await company.join(label, 3, [activation]));
+  for (const seat of seats) await company.ask(seat);
+  for (const seat of seats) {
+    // B and C never answer.
+    seat.env.state.timestamp += 60_000;
+    await company.ask(seat);
+  }
+  expectSame(company, 'DE', 4);
+  expect(replicaOf(company, 'D').state.config).toEqual(next);
+  expect([...replicaOf(company, 'D').certifiedFrameHead!.frame.collectedSigs!.keys()].sort())
+    .toEqual([company.seat('D'), company.seat('E')].sort());
+  // A replaced member that is behind gets nothing from the new board.
+  const { outputs } = await receive(company, 'D', { kind: 'sync', signerId: company.seat('B'), height: 0 });
+  expect(outputs).toEqual([]);
+});
+
+test('books never lower a seat, and only a seat of the active board gets them', async () => {
+  const company = await openCompany('old');
+  await signFrames(company, 2);
+  const old = await answerOf(company, 'A', 'C', 0);
+  expect(old.books).toBeDefined();
+  await say(company, 'A', 'one more');
+  const { certifiedFrameHead } = replicaOf(company, 'C');
+  expect((await receive(company, 'C', old)).outcome).toMatchObject({ kind: 'noop' });
+  expect(replicaOf(company, 'C').state.height).toBe(3);
+  expect(replicaOf(company, 'C').certifiedFrameHead).toEqual(certifiedFrameHead!);
+
+  const activation = company.activate(company.firstBoard, company.board(1n, { D: 1n }), { height: 5 });
+  await company.observe(nodeOf(company, 'A'), [activation]);
+  expect((await answerOf(company, 'A', 'C', 0)).books).toBeUndefined();
+  expect((await answerOf(company, 'A', 'D', 0)).books).toBeDefined();
+});
+
+test('changed books are refused one message at a time and nothing of them stays', async () => {
+  const company = await openCompany('tampered');
+  await signFrames(company, 3);
+  const honest = await answerOf(company, 'A', 'C', 0);
+  const books = honest.books!;
+  const c = await company.join('C', 3, [], 4);
+  const repack = (change: (state: Record<string, unknown>) => void): Uint8Array => {
+    const raw = decodeBinaryPayload(books.snapshot) as { state: Record<string, unknown> };
+    change(raw.state);
+    return encodeBinaryPayload(raw);
+  };
+  const other = { ...honest.frame!, stateRoot: `0x${'11'.repeat(32)}` };
+  const changed: Synced[] = [
+    { ...honest, books: { ...books, snapshot: books.snapshot.slice(0, -7) } },
+    { ...honest, books: { ...books, snapshot: new Uint8Array([1, 2, 3]) } },
+    { ...honest, books: { ...books, snapshot: repack(state => { state['messages'] = []; }) } },
+    { ...honest, books: { ...books, snapshot: repack(state => { state['height'] = 2; }) } },
+    { ...honest, books: { ...books, snapshot: repack(state => { state['config'] = { ...state['config'] as object, threshold: 1n }; }) } },
+    { ...honest, books: { ...books, hankos: new Map([[`0x${'22'.repeat(32)}`, honest.frame!.hankos![0]!]]) } },
+    { ...honest, frame: other },
+  ];
+  const before = computeCanonicalEntityConsensusStateHash(c.replica.state);
+  for (const [index, message] of changed.entries()) {
+    expect([index, (await receive(company, 'C', message)).outcome])
+      .toMatchObject([index, { kind: 'rejected', code: 'BOARD_BOOKS_REFUSED' }]);
+    expect(computeCanonicalEntityConsensusStateHash(c.replica.state)).toBe(before);
+    expect(c.replica.certifiedFrameHead).toBeUndefined();
+  }
+  await receive(company, 'C', honest);
+  expect(c.replica.state.height).toBe(3);
+});
+
+test('a seat whose network shows another board refuses the books', async () => {
+  const company = await openCompany('other-board');
+  await signFrames(company, 3);
+  const [first, second] = [company.board(1n, { D: 1n }), company.board(1n, { E: 1n })];
+  const activations = [
+    company.activate(company.firstBoard, first, { height: 5 }),
+    company.activate(first, second, { height: 6, boardEpoch: 2 }),
+  ];
+  // The member that serves has seen only the first change.
+  await company.observe(nodeOf(company, 'A'), activations.slice(0, 1));
+  const answer = await answerOf(company, 'A', 'D', 0);
+  expect(answer.books).toBeDefined();
+  const e = await company.join('E', 0, activations);
+  await receive(company, 'E', { ...answer, signerId: company.seat('D') });
+  expect(e.replica.state.height).toBe(0);
+  expect(e.replica.certifiedFrameHead).toBeUndefined();
+});
+
+test('a seat that lost its device never contradicts a vote it gave before', async () => {
+  const company = await openCompany('double-sign');
+  // A makes one proposal, forgets it and makes another one in the same view.
+  const [firstA, firstB] = [replicaOf(company, 'A'), replicaOf(company, 'B')];
+  const proposeToC = async (message: string): Promise<EntityOutput> => {
+    nodeOf(company, 'A').replica = firstA;
+    nodeOf(company, 'B').replica = firstB;
+    const isForC = ({ signerId, proposedFrame }: EntityOutput) => Boolean(proposedFrame) && signerId === company.seat('C');
+    const result = await command(company, 'A', message);
+    nodeOf(company, 'A').replica = result.workingReplica;
+    const { allOutputs } = await company.deliver(result.outputs, { stopOnOutput: isForC });
+    const proposal = allOutputs.find(isForC);
+    if (!proposal) throw new Error('TEST_PROPOSAL_REQUIRED');
+    return proposal;
+  };
+  const conflicting = await proposeToC('another proposal');
+  const proposal = await proposeToC('the first proposal');
+  expect(conflicting.proposedFrame!.hash).not.toBe(proposal.proposedFrame!.hash);
+  const voted = await company.deliver([proposal], { stopOnOutput: ({ bftMessage }) => bftMessage?.kind === 'vote' });
+  const [vote] = votesOf(company, 'C', voted.allOutputs);
+  expect(vote).toBeDefined();
+  // Only A heard the vote. Then the device is gone.
+  await company.deliver([{ entityId, signerId: company.seat('A'), bftMessage: { kind: 'vote', vote: vote! } }], {
+    lost: ({ signerId }) => signerId !== company.seat('A'),
+  });
+  await closeInfraDb(nodeOf(company, 'C').env);
+  const c = await company.join('C', 0, [], 4);
+
+  const early = await company.deliver([conflicting], { lost: ({ signerId }) => signerId !== company.seat('C') });
+  expect(votesOf(company, 'C', early.allOutputs)).toEqual([]);
+  const synced = await company.ask(c);
+  const late = await company.deliver([conflicting]);
+  for (const later of votesOf(company, 'C', [...synced.allOutputs, ...late.allOutputs])) {
+    if (later.height === vote!.height && later.view === vote!.view && later.phase === vote!.phase) {
+      expect(later.frameHash).toBe(vote!.frameHash);
+    }
+  }
+  expectSame(company, 'ABC', 1);
+  expect(c.replica.certifiedFrameHead?.frame.hash).toBe(vote!.frameHash);
+});

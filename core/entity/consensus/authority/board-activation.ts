@@ -111,8 +111,10 @@ export type NextAuthority = Readonly<{
   replica: EntityReplica;
   /** J height of the activation which the next frame must finalize, when it replaces the board. */
   activationHeight: number | null;
-  /** The chain activated a board that this Runtime cannot represent: no frame may follow. */
+  /** This seat signs nothing: the chain activated a board that this Runtime cannot represent, or the seat still syncs. */
   stalled: boolean;
+  /** The seat still syncs. The board is known, so what other seats sign for it is recorded. */
+  syncing?: true;
 }>;
 
 export const isLeaderCertificateValid = (
@@ -146,12 +148,28 @@ const getOpenActivations = ({ jHistory: history, state }: EntityReplica): { even
 };
 
 /**
+ * Boards whose frames prove something to this seat, by its own watcher alone: the latest one and, while no frame
+ * here finalized it, the one right before it. None when this Runtime cannot represent the latest.
+ */
+export const getObservedBoards = (env: EntityRuntimeContext, replica: EntityReplica): ConsensusConfig[] => {
+  const events = getOpenActivations(replica).map(({ event }) => event);
+  // An invited seat starts from a board that a later event of its own history activated.
+  const current = configHash(env, replica.state.config);
+  const open = events.slice(events.findLastIndex(({ data }) => data.newBoardHash.toLowerCase() === current) + 1);
+  if (open.length === 0) return [replica.state.config];
+  const latest = resolveActivatedBoard(env, replica.state, open);
+  if (typeof latest === 'string') return [];
+  const previous = open.length === 1 ? replica.state.config : resolveActivatedBoard(env, replica.state, open.slice(0, -1));
+  return typeof previous === 'string' ? [latest] : [latest, previous];
+};
+
+/**
  * The incoming board takes over as soon as this validator's own watcher shows
  * its activation, before any frame finalizes it: the replaced board may no
  * longer exist. Every incoming seat attests exactly through the activation
  * height, so seats whose watchers stopped at different heights still agree.
  */
-export const getNextAuthority = (env: EntityRuntimeContext, replica: EntityReplica): NextAuthority => {
+const resolveNextAuthority = (env: EntityRuntimeContext, replica: EntityReplica): NextAuthority => {
   const { jHistory: history, state } = replica;
   const reachable = getOpenActivations(replica);
   const held = getHeldQC(replica);
@@ -190,6 +208,12 @@ export const getNextAuthority = (env: EntityRuntimeContext, replica: EntityRepli
   }
 };
 
+/** A seat that still asks the others for their last frame signs nothing, whatever board is next. */
+export const getNextAuthority = (env: EntityRuntimeContext, replica: EntityReplica): NextAuthority => {
+  const next = resolveNextAuthority(env, replica);
+  return replica.memberSync ? { ...next, stalled: true, ...(next.stalled ? {} : { syncing: true }) } : next;
+};
+
 /** The registry keeps the previous board valid for seven days: this many of them are left when a held vote ends. */
 const GRACE_LEFT_WHEN_VOTE_ENDS_MS = 6 * 24 * 60 * 60 * 1_000;
 
@@ -211,7 +235,7 @@ const hasHeldVoteEnded = (env: EntityRuntimeContext, replica: EntityReplica, hel
 export const isRestoredLockValid = (env: EntityRuntimeContext, replica: EntityReplica): boolean => {
   const { lockedQC: lock, state } = replica;
   if (!lock || lock.height <= state.height) return true;
-  const { replica: { state: { config } }, stalled } = getNextAuthority(env, replica);
+  const { replica: { state: { config } }, stalled } = resolveNextAuthority(env, replica);
   return lock.phase === 'prepare' &&
     lock.entityId.toLowerCase() === state.entityId.toLowerCase() &&
     lock.height === state.height + 1 &&
@@ -222,6 +246,9 @@ export const isRestoredLockValid = (env: EntityRuntimeContext, replica: EntityRe
 /**
  * Votes and proposals of the replaced board end with it. The seat signs afresh
  * for the incoming board, whose hash every one of its votes carries.
+ *
+ * A vote to commit that ends by the clock is different: its frame may exist, and this seat may have been away for
+ * the whole day. It asks the other seats first, so an honest one still hands that frame over.
  */
 export const recordReplicaJHistory = (
   env: EntityRuntimeContext,
@@ -247,5 +274,12 @@ export const recordReplicaJHistory = (
   delete replica.pendingLeaderCertificate;
   delete replica.localLeaderTimeoutView;
   delete replica.jPrefixRound;
+  if (held) {
+    replica.memberSync = { signsFrom: replica.state.height, answers: new Map() };
+  } else if (replica.memberSync) {
+    // The seats to ask changed with the board.
+    const { askedAt: _askedAt, ...sync } = replica.memberSync;
+    replica.memberSync = sync;
+  }
   replica.lastConsensusProgressAt = env.state.timestamp;
 };

@@ -139,22 +139,6 @@ export const readPendingBoard = async (
   };
 };
 
-/**
- * Temporary, delete it once a new director's device receives the company's books:
- * until then only people on the current board can sign.
- */
-export const seatsThatCanSign = (
-  board: BoardSeats,
-  currentValidators: readonly string[],
-): Readonly<{ waiting: readonly string[]; enough: boolean }> => {
-  const current = new Set(currentValidators.map(validator => validator.toLowerCase()));
-  const waiting = board.validators.filter(validator => !current.has(validator.toLowerCase()));
-  const power = board.validators
-    .filter(validator => !waiting.includes(validator))
-    .reduce((sum, validator) => sum + (board.shares[validator] ?? 0n), 0n);
-  return { waiting, enough: power >= board.threshold };
-};
-
 const requireSignerId = (value: string): string => {
   const signerId = value.trim().toLowerCase();
   if (!/^0x[0-9a-f]{40}$/.test(signerId)) {
@@ -169,7 +153,6 @@ export const buildBoardProposalInput = (input: Readonly<{
   signerId: string;
   targetEntityId: EntityId;
   board: BoardSeats;
-  currentValidators: readonly string[];
   actionNonce: bigint;
 }>): RoutedEntityInput => {
   const signerId = requireSignerId(input.signerId);
@@ -177,9 +160,6 @@ export const buildBoardProposalInput = (input: Readonly<{
   const targetEntityId = toEntityId(input.targetEntityId);
   if (typeof input.actionNonce !== 'bigint' || input.actionNonce <= 0n) {
     throw new Error(`BOARD_PROPOSAL_ACTION_NONCE_INVALID:${String(input.actionNonce)}`);
-  }
-  if (!seatsThatCanSign(input.board, input.currentValidators).enough) {
-    throw new Error('This board could not decide anything yet: devices of new directors cannot take part, and the current directors on it do not have enough votes.');
   }
   return {
     entityId,

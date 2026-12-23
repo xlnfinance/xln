@@ -118,11 +118,15 @@ test('the invited device refuses everything the organizer did not sign', async (
   refused(phone, change(text, { name: 'Another company' }), 'SIGNATURE_INVALID');
   refused(phone, change(text, { secret: ownBox }), 'SIGNATURE_INVALID');
   refused(phone, change(text, { signature: signDigest(stranger.env, stranger.signer, `0x${'77'.repeat(32)}`) }), 'SIGNATURE_INVALID');
-  refused(phone, change(text, { threshold: 1 }), 'BOARD_MISMATCH');
-  refused(phone, change(text, { members: [{ name: stranger.signer, weight: 1 }, { name: phone.signer, weight: 1 }] }), 'BOARD_MISMATCH');
+  refused(phone, change(text, { height: 3 }), 'SIGNATURE_INVALID');
+  const [board] = JSON.parse(text).boards;
+  refused(phone, change(text, { boards: [{ ...board, threshold: 1 }] }), 'BOARD_MISMATCH');
+  refused(phone, change(text, { boards: [{ ...board, members: [{ name: stranger.signer, weight: 1 }, { name: phone.signer, weight: 1 }] }] }), 'BOARD_MISMATCH');
+  refused(phone, change(text, { boards: [board, board] }), 'BOARD_MISMATCH');
   refused(phone, change(text, { stackKey: `0x${'ab'.repeat(32)}` }), 'NETWORK_UNKNOWN');
-  for (const broken of ['', 'null', '[]', '{', change(text, { extra: 1 }), change(text, { seat: 0 }), change(text, { seat: 9 }),
-    change(text, { name: 'evil‮eman' }), change(text, { secret: '0x' }), `${text}${' '.repeat(5_000)}`]) refused(phone, broken, 'INVALID');
+  for (const broken of ['', 'null', '[]', '{', change(text, { extra: 1 }), change(text, { seat: 0 }), change(text, { inviter: 9 }), change(text, { boards: [] }),
+    change(text, { boards: [{ threshold: 1 }] }), change(text, { height: -1 }),
+    change(text, { name: 'evil‮eman' }), change(text, { secret: '0x' }), `${text}${' '.repeat(9_000)}`]) refused(phone, broken, 'INVALID');
   // The same registration block is part of the genesis both devices must share.
   observeRegistration(phone, company, [desktop, phone], 8);
   refused(phone, text, 'SIGNATURE_INVALID');
@@ -143,11 +147,11 @@ test('a member of two boards never accepts the secret of one under the name of t
   refused(phone, safeStringify(forged), 'SECRET_INVALID');
 });
 
-test('the organizer never hands over a personal seed, a started board or an unknown device', async () => {
+test('no member hands over a personal seed, or anything to an unknown device', async () => {
   const personalSeed = await register(desktop, [desktop, phone], 42, xln.canonicalEntitySeed(desktop.seed));
   expect(() => createBoardInvitation(desktop.env, personalSeed, phone.signer)).toThrow('BOARD_INVITATION_SECRET_NOT_SHAREABLE');
   const company = await register(desktop, [desktop, phone], 43);
-  expect(() => createBoardInvitation(phone.env, company, desktop.signer)).toThrow('BOARD_INVITATION_CREATOR_ONLY');
+  expect(() => createBoardInvitation(phone.env, company, desktop.signer)).toThrow('BOARD_INVITATION_MEMBER_ONLY');
   expect(() => createBoardInvitation(desktop.env, company, desktop.signer)).toThrow('BOARD_INVITATION_SEAT_UNKNOWN');
   expect(() => createBoardInvitation(desktop.env, company, stranger.signer)).toThrow('BOARD_INVITATION_SEAT_UNKNOWN');
   // The secret is sealed only to a Runtime that this very signer named.
@@ -156,6 +160,22 @@ test('the organizer never hands over a personal seed, a started board or an unkn
   expect(() => createBoardInvitation(desktop.env, company, phone.signer)).toThrow('BOARD_INVITATION_DEVICE_UNKNOWN');
   routes.delete(phone.personal);
   expect(() => createBoardInvitation(desktop.env, company, phone.signer)).toThrow('BOARD_INVITATION_DEVICE_UNKNOWN');
-  replica(desktop, company).state.height = 1;
-  expect(() => createBoardInvitation(desktop.env, company, phone.signer)).toThrow('BOARD_INVITATION_BOARD_STARTED');
+});
+
+test('after the first frame any member may invite, before it only the creator', async () => {
+  const board = [desktop, phone, stranger];
+  const company = await register(desktop, board, 42);
+  observeRegistration(phone, company, board);
+  xln.enqueueRuntimeInput(phone.env, reviewBoardInvitation(phone.env, createBoardInvitation(desktop.env, company, phone.signer)).input);
+  await xln.processRuntime(phone.env, []);
+  expect(() => createBoardInvitation(phone.env, company, stranger.signer)).toThrow('BOARD_INVITATION_CREATOR_ONLY');
+  replica(phone, company).state.height = 1;
+  const text = createBoardInvitation(phone.env, company, stranger.signer);
+  observeRegistration(stranger, company, board);
+  const review = reviewBoardInvitation(stranger.env, text);
+  expect(review.peerEntityIds).toEqual([desktop.personal, phone.personal]);
+  xln.enqueueRuntimeInput(stranger.env, review.input);
+  await xln.processRuntime(stranger.env, []);
+  // The device has no books yet, so it signs nothing.
+  expect(replica(stranger, company).memberSync).toMatchObject({ signsFrom: 1 });
 });

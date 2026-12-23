@@ -11,6 +11,7 @@ import { assertRuntimeActivityViewEmpty, resetRuntimeActivityViewAtFloor } from 
 import { validateRuntimeRecording } from './recording';
 import { assertRuntimeRecoveryBundleAuthenticity } from './index';
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../../account/crypto';
+import { enqueueRestoredBoardSync } from '../../../../runtime/delivery/topology/board-sync';
 import { clearRuntimeFrameEvents } from '../../../../runtime/observability/env-events';
 import type { RuntimeRecording } from './types';
 
@@ -166,5 +167,6 @@ export const restoreRuntimeFromRecording = async (
   // The disposable activity view is absent on a fresh device. Start it at the
   // imported WAL tip so the first live frame appends at H+1 without a gap.
   await resetRuntimeActivityViewAtFloor(restored, recording.targetHeight);
+  enqueueRestoredBoardSync(restored);
   return restored;
 };
