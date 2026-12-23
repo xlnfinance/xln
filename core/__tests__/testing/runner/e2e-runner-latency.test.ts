@@ -18,7 +18,7 @@ afterEach(() => {
 
 test('server readiness exits immediately when the shard is aborted', async () => {
   const server = Bun.serve({
-    port: 0,
+    hostname: '127.0.0.1', port: 0,
     fetch: () => Response.json({
       timestamp: Date.now(),
       reset: { inProgress: true },
@@ -98,8 +98,8 @@ test('listener parser maps one batched lsof response by port', () => {
 });
 
 test('batched listener reader finds two live ports in one snapshot', () => {
-  const first = Bun.serve({ port: 0, fetch: () => new Response('ok') });
-  const second = Bun.serve({ port: 0, fetch: () => new Response('ok') });
+  const first = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('ok') });
+  const second = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('ok') });
   servers.push(first, second);
   expect(readLocalTestListeningPortPids([first.port, second.port])).toEqual(new Map([
     [first.port, [process.pid]],
@@ -108,13 +108,13 @@ test('batched listener reader finds two live ports in one snapshot', () => {
 });
 
 test('port preflight refuses to signal a foreign listener', async () => {
-  const reservation = Bun.serve({ port: 0, fetch: () => new Response('reserved') });
+  const reservation = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('reserved') });
   const port = reservation.port;
   reservation.stop(true);
   const child = Bun.spawn([
     process.execPath,
     '-e',
-    `Bun.serve({port:${port},fetch:()=>new Response('foreign')});setInterval(()=>{},1000);`,
+    `Bun.serve({hostname:'127.0.0.1',port:${port},fetch:()=>new Response('foreign')});setInterval(()=>{},1000);`,
   ], { stdout: 'ignore', stderr: 'pipe' });
   try {
     const deadline = Date.now() + 2_000;

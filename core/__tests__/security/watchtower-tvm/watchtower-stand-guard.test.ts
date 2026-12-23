@@ -143,7 +143,7 @@ test('funds can only reach an address this drill derived', () => {
 
 test('the real flow exits on a false target before it touches the target, funds anything or creates state', async () => {
   const hits: string[] = [];
-  const canary = Bun.serve({ port: 0, fetch: request => { hits.push(request.url); return Response.json({ result: `0x${CHAIN_ID.toString(16)}` }); } });
+  const canary = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: request => { hits.push(request.url); return Response.json({ result: `0x${CHAIN_ID.toString(16)}` }); } });
   try {
     const url = `http://127.0.0.1:${canary.port}`;
     const dir = await writeStand({ chain: { defaultRpc: `${url}/jsonrpc`, defaultFullHost: url, defaultSolidityHost: url } });

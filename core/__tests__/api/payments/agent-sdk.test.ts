@@ -373,7 +373,7 @@ describe('agent-sdk A2A and paid Qwen inference parity', () => {
 
     let upstreamCalls = 0;
     const qwenUpstream = Bun.serve({
-      port: 0,
+      hostname: '127.0.0.1', port: 0,
       async fetch(req) {
         upstreamCalls += 1;
         const body = (await req.json()) as { model: string; messages: Array<{ content: string }> };
@@ -388,7 +388,7 @@ describe('agent-sdk A2A and paid Qwen inference parity', () => {
     const orders = new Map<string, ReturnType<typeof service.issueOrder>>();
     const fulfilled = new Map<string, unknown>();
     const paidProxy = Bun.serve({
-      port: 0,
+      hostname: '127.0.0.1', port: 0,
       async fetch(request) {
         const orderId = request.headers.get('x-order-id')?.trim() ?? '';
         if (orderId.length < 16 || orderId.length > 128) {
