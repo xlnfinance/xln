@@ -13,8 +13,7 @@ import { proposeAccountFrame } from '../../../account/consensus/proposal/propose
 import { forkAccountReplicaShell } from '../../../account/state/account-replica-shell';
 import { deriveSwapNetAuthorization } from '../../../account/swap/swap-net-authorization';
 import { deriveDelta, isLeftEntity } from '../../../account/utils';
-import { DEFAULT_SPREAD_DISTRIBUTION } from '../../../books/swap/types';
-import { getStaticSwapTokenDimensions } from '../../../books/swap/types';
+import { DEFAULT_SPREAD_DISTRIBUTION, getStaticSwapTokenDimensions } from '../../../books/swap/types';
 import { createAccountConsensusContext } from '../../../entity/account/account-consensus-context';
 import { loadStartProof, resolveStoredDisputeStartNonce } from '../../../entity/tx/handlers/dispute/start-evidence';
 import { prepareSignedBatch } from '../../../hanko/batch';

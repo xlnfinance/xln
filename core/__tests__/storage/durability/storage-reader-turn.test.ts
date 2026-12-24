@@ -24,6 +24,7 @@ import {
 import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
 import { generateLazyEntityId } from '../../../entity/factory';
+import { safeStringify } from '../../../protocol/serialization';
 import type { JurisdictionConfig } from '../../../entity/types';
 import type { JReplica } from '../../../types/jurisdiction-runtime';
 import type { RuntimeReplica } from '../../../runtime/types';
@@ -188,7 +189,7 @@ test('the lock of another living process still stops a read and a commit at once
   const now = Date.now();
   writeFileSync(
     lockPath,
-    JSON.stringify({ owner: 'other', pid: process.ppid, acquiredAt: now, expiresAt: now + 60_000 }),
+    safeStringify({ owner: 'other', pid: process.ppid, acquiredAt: now, expiresAt: now + 60_000 }),
   );
   await expect(withStorageConsistentRead(env, 'read', async () => {})).rejects.toThrow('STORAGE_WRITER_LOCK_HELD');
   await expect(withRetainedStorageWriterLock(env, async () => {})).rejects.toThrow('STORAGE_WRITER_LOCK_HELD');
