@@ -341,55 +341,53 @@ const serializeActivity = (activity: ActivityRecord[]) => {
 };
 
 const buildDashboardPayload = (session: SessionRecord) =>
-  store.db
-    .transaction(() => {
-      const account = bridge.dashboard(session.userId);
-      const balances = store.getBalances(session.userId);
-      const balanceByToken = new Map(balances.map(entry => [entry.tokenId, entry]));
-      const tokenRows = TOKENS.map(token => {
-        const balance = balanceByToken.get(token.tokenId);
-        const amountMinor = balance?.amountMinor ?? 0n;
-        return {
-          tokenId: token.tokenId,
-          symbol: token.symbol,
-          name: token.name,
-          decimals: token.decimals,
-          accent: token.accent,
-          amountMinor: amountMinor.toString(),
-          amountDisplay: formatAmount(token.tokenId, amountMinor),
-        };
-      });
-      const headline = tokenRows[0]!;
-
+  bridge.exchange.snapshot(() => {
+    const account = bridge.dashboard(session.userId);
+    const balances = store.getBalances(session.userId);
+    const balanceByToken = new Map(balances.map(entry => [entry.tokenId, entry]));
+    const tokenRows = TOKENS.map(token => {
+      const balance = balanceByToken.get(token.tokenId);
+      const amountMinor = balance?.amountMinor ?? 0n;
       return {
-        ...account,
-        delivery: !simulation && session.entityId ? { entityId: session.entityId, bankDemo } : null,
-        session: {
-          userId: session.userId,
-          createdAt: session.createdAt,
-          lastSeenAt: session.lastSeenAt,
-        },
-        custody: {
-          entityId: CUSTODY_ENTITY_ID,
-          name: CUSTODY_NAME,
-          signerId: CUSTODY_SIGNER_ID ?? null,
-          walletUrl: WALLET_URL,
-          jurisdictionId: CUSTODY_JURISDICTION || null,
-          connected: daemon.isConnected(),
-          lastSyncOkAt: lastSyncOkAt || null,
-          lastSyncError: lastSyncError ? 'JOURNAL_UNAVAILABLE' : null,
-        },
-        headlineBalance: {
-          tokenId: headline.tokenId,
-          symbol: headline.symbol,
-          amountMinor: headline.amountMinor,
-          amountDisplay: headline.amountDisplay,
-        },
-        tokens: tokenRows,
-        activity: serializeActivity(store.getRecentActivity(session.userId, 24)),
+        tokenId: token.tokenId,
+        symbol: token.symbol,
+        name: token.name,
+        decimals: token.decimals,
+        accent: token.accent,
+        amountMinor: amountMinor.toString(),
+        amountDisplay: formatAmount(token.tokenId, amountMinor),
       };
-    })
-    .immediate();
+    });
+    const headline = tokenRows[0]!;
+
+    return {
+      ...account,
+      delivery: !simulation && session.entityId ? { entityId: session.entityId, bankDemo } : null,
+      session: {
+        userId: session.userId,
+        createdAt: session.createdAt,
+        lastSeenAt: session.lastSeenAt,
+      },
+      custody: {
+        entityId: CUSTODY_ENTITY_ID,
+        name: CUSTODY_NAME,
+        signerId: CUSTODY_SIGNER_ID ?? null,
+        walletUrl: WALLET_URL,
+        jurisdictionId: CUSTODY_JURISDICTION || null,
+        connected: daemon.isConnected(),
+        lastSyncOkAt: lastSyncOkAt || null,
+        lastSyncError: lastSyncError ? 'JOURNAL_UNAVAILABLE' : null,
+      },
+      headlineBalance: {
+        tokenId: headline.tokenId,
+        symbol: headline.symbol,
+        amountMinor: headline.amountMinor,
+        amountDisplay: headline.amountDisplay,
+      },
+      tokens: tokenRows,
+      activity: serializeActivity(store.getRecentActivity(session.userId, 24)),
+    };
+  });
 
 const readJournal = async () => {
   try {

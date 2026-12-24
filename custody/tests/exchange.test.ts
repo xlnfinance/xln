@@ -8,6 +8,7 @@ import { CustodyStore } from '../store';
 import { Exchange, FEE_ACCOUNT, type OrderInput } from '../exchange/exchange';
 import { Listing } from '../bridge/listing';
 import { ASSETS, atoms, getAsset, MARKETS, units } from '../bridge/markets';
+import { plansOf } from './fund-ledger';
 
 const pair = 'BTC-USDC';
 let dir: string;
@@ -371,4 +372,33 @@ describe('custody exchange controls', () => {
     expect(exchange.book(pair).asks).toEqual([{ price: '100', amount: '0.065' }]);
     conservation();
   });
+});
+
+test('an open page reads its history by an index, from one snapshot, while another connection writes', () => {
+  const owner = store.openWalletSession('0x' + 'd'.repeat(40), 'reader').userId;
+  fund(owner, 'BTC', '1');
+  const { id } = exchange.place(owner, order('sell', '0.01', '100'));
+  const writer = new Database(path, { strict: true });
+  db.run('PRAGMA busy_timeout=0');
+  try {
+    writer.run('BEGIN IMMEDIATE');
+    writer.run("UPDATE balances SET amount_minor='7' WHERE user_id=?", [owner]);
+    const read = () => exchange.account(owner).orders.map(row => [row.id, row.status]);
+    // A page does not wait for a writer, and what the writer commits meanwhile does not mix into the answer.
+    const seen = exchange.snapshot(() => {
+      const before = read();
+      writer.run('COMMIT');
+      // An order that ends now is closed by the next sweep: a write here would lose against the other writer.
+      writer.run('UPDATE exchange_orders SET expires_at=1 WHERE id=?', [id]);
+      return [before, read()];
+    });
+    expect(seen).toEqual([[[id, 'open']], [[id, 'open']]]);
+    expect(exchange.snapshot(read)).toEqual([[id, 'expired']]);
+  } finally {
+    writer.close();
+  }
+  const plans = plansOf(store.db, () => store.getRecentActivity(owner, 24));
+  expect(plans.filter(step => /SCAN|TEMP B-TREE/.test(step))).toEqual([]);
+  expect(plans.join()).toContain('withdrawals_by_time');
+  expect(plans.join()).toContain('deposits_by_time');
 });

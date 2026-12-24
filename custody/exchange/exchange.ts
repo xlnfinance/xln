@@ -267,8 +267,17 @@ export class Exchange {
     return total;
   }
 
-  account(userId: string): { orders: Order[]; fills: Fill[]; held: Record<string, string> } {
+  /**
+   * Everything that `read` returns belongs to one moment, and no writer waits for it. Such a read must not write: that
+   * fails when another connection wrote first. So overdue orders are closed before it, and `account` leaves them alone.
+   */
+  snapshot<T>(read: () => T): T {
     this.expireOverdue();
+    return this.db.transaction(read).deferred();
+  }
+
+  account(userId: string): { orders: Order[]; fills: Fill[]; held: Record<string, string> } {
+    if (!this.db.inTransaction) this.expireOverdue();
     return this.tx.read(() => {
       const open = this.open(userId);
       const history = this.db

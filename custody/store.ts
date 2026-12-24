@@ -241,6 +241,7 @@ export class CustodyStore {
           (SELECT coalesce(max(credit_seq), 0) + 1 FROM deposits WHERE user_id = NEW.user_id)
           WHERE event_key = NEW.event_key;
       END;
+      CREATE INDEX IF NOT EXISTS deposits_by_time ON deposits(user_id, created_at, event_key);
       CREATE INDEX IF NOT EXISTS deposit_waiting
         ON deposits(token_id, length(amount_minor), amount_minor) WHERE credited = 0;
       CREATE INDEX IF NOT EXISTS deposits_unclaimed_tagged
@@ -274,6 +275,7 @@ export class CustodyStore {
         ON withdrawals(command_sequence) WHERE hashlock IS NOT NULL AND command_sequence IS NOT NULL;
       CREATE INDEX IF NOT EXISTS withdrawal_command ON withdrawals(command_sequence);
       CREATE UNIQUE INDEX IF NOT EXISTS withdrawal_hashlock ON withdrawals(hashlock);
+      CREATE INDEX IF NOT EXISTS withdrawals_by_time ON withdrawals(user_id, created_at);
       CREATE INDEX IF NOT EXISTS withdrawal_submitting
         ON withdrawals(command_sequence, created_at, id) WHERE status = 'submitting';
 
