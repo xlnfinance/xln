@@ -137,7 +137,7 @@ export function LendingClose({
             ? 'Asking…'
             : available < pool.closeAmount
               ? `Request withdrawal of ${formatCloseAmount(pool.closeAmount)}`
-              : `Close & receive ${formatCloseAmount(pool.closeAmount)}`}
+              : `Close and receive ${formatCloseAmount(pool.closeAmount)}`}
         </button>
       ) : null}
     </div>

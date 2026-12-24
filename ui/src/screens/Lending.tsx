@@ -254,10 +254,14 @@ export function Lending() {
 				title="Lending"
 				parent={HOME}
 				actions={
-					<details className="ux-help">
-						<summary>?</summary>
-						<p className="note">{walletHelp['lendingBalance']}</p>
-					</details>
+					<div className="segc" role="tablist">
+						<button type="button" role="tab" aria-selected={side === 'lend'} className={side === 'lend' ? 'active' : ''} onClick={() => setSide('lend')} data-testid="lend-side-lend">
+							Lend
+						</button>
+						<button type="button" role="tab" aria-selected={side === 'borrow'} className={side === 'borrow' ? 'active' : ''} onClick={() => setSide('borrow')} data-testid="lend-side-borrow">
+							Borrow
+						</button>
+					</div>
 				}
 			/>
 			<BankRequests wallet={wallet} />
@@ -265,9 +269,9 @@ export function Lending() {
 			{loanSheet === 'review' && loanTerms && <LoanReview terms={loanTerms} meta={meta} notice={creditDecision} busy={busy} onConfirm={() => void submit()} onClose={() => setLoanSheet('closed')} />}
 			{loanSheet === 'sent' && openRequest && requestStatus && <LoanReceipt loan={myLoans.find(loan => loan.requestId === openRequest.id && loan.status !== 'opening')} meta={meta} hubLabel={bankName}
 				status={requestStatus} onClose={() => setLoanSheet('closed')} />}
-			<div className="two-col">
-				<div>
-					{hub && <BankAnswers requests={state?.requests} kind="loan" bank={hub.label} catalog={tokenCatalog} stands={stands} />}
+			{hub && <BankAnswers requests={state?.requests} kind="loan" bank={hub.label} catalog={tokenCatalog} stands={stands} />}
+			<div className="form-page">
+				<div className="card form">
 					{hubs.length === 0 ? (
 						<p className="note">Lending runs through a hub. Open an account with one first.</p>
 					) : (
@@ -282,14 +286,6 @@ export function Lending() {
 									<Picker label="Token" choices={hubTokens} value={tokenId} onChange={setTokenId} testId="lend-token" />
 								</div>
 							</div>
-							<div className="segc" style={{ marginBottom: 14 }} role="tablist">
-								<button type="button" role="tab" aria-selected={side === 'lend'} className={side === 'lend' ? 'active' : ''} onClick={() => setSide('lend')} data-testid="lend-side-lend">
-									Lend
-								</button>
-								<button type="button" role="tab" aria-selected={side === 'borrow'} className={side === 'borrow' ? 'active' : ''} onClick={() => setSide('borrow')} data-testid="lend-side-borrow">
-									Borrow
-								</button>
-							</div>
 							<div className="field">
 								<div className="field-head">
 									<span className="field-label">{side === 'lend' ? 'Amount to lend' : 'Amount to borrow'}</span>
@@ -297,7 +293,6 @@ export function Lending() {
 										<button
 											type="button"
 											className="btn quiet num"
-											style={{ fontSize: 12 }}
 											onClick={() => setAmountText(amountInputText(saveable, meta.decimals))}
 											data-testid="lend-max"
 										>
@@ -363,7 +358,7 @@ export function Lending() {
 							</button>
 							{creditDecision && <p role="status" data-testid="credit-officer-decision">{creditDecision}</p>}
 							{requestId && requestStatus && !keptRequest(state, requestId) && <p role="status" data-testid="lending-request-status">{requestStatus}</p>}
-							<p className="note" style={{ marginTop: 10 }}>
+							<p className="note">
 								{side === 'lend'
 									? termId === 'demand'
 										? 'Withdraw at any time with the simple interest earned so far. A signed rate holds for up to 1 year; both sides must be online to renew it.'
@@ -373,42 +368,11 @@ export function Lending() {
 						</>
 					)}
 				</div>
-				<div className="aside">
-					<div className="card" data-testid="lending-state" data-ready={state !== null ? 'yes' : 'no'}>
-						<div className="sect" style={{ marginTop: 0 }}>
-							<h3 className="caps">{hub ? `${hub.label} pool` : 'Pool'}</h3>
-							<button type="button" className="more" onClick={() => void refresh()} disabled={loading}>
-								Refresh
-							</button>
-						</div>
-						{stateError ? (
-							<div className="note" role="status" style={{ color: 'var(--debt)' }} data-testid="lending-state-error">
-								{stateError.includes('HTTP API') ? 'This hub does not publish its pool here.' : <ErrorText message={stateError} />}
-								{state && snapshot && <p>What you see is the last answer of the bank, from {new Date(snapshot.at).toLocaleTimeString()}.</p>}
-							</div>
-						) : null}
-						{state ? (
-							<>
-								<div className="kv">
-									<span className="k">Saved here</span>
-									<span className="v num">{formatPoolTotal(state.totals.savingsPrincipal)}</span>
-								</div>
-								<div className="kv">
-									<span className="k">Lent out</span>
-									<span className="v num">{formatPoolTotal(state.totals.loanPrincipal)}</span>
-								</div>
-								<div className="kv">
-									<span className="k">Lent out, not in default</span>
-									<span className="v num">{formatPoolTotal(state.totals.activePrincipal)}</span>
-								</div>
-							</>
-						) : stateError ? null : loading ? <Loading rows={2} label="Reading the pool…" /> : (
-							<p className="note">This hub has published no pool yet.</p>
-						)}
-					</div>
+				<div className="form-side">
 					{signedPositions.length > 0 && (
-						<div className="card" data-testid="lending-signed-positions">
-							<h3 className="caps">Signed in your account</h3>
+						<section data-testid="lending-signed-positions">
+							<div className="sect"><h3>Signed in your account</h3></div>
+							<div className="card">
 							{signedPositions.map(row => (
 								<p key={row.id}>
 									{row.saved ? 'You saved' : 'You borrowed'} {formatPoolTotal(row.principal)} {displaySymbol}
@@ -416,11 +380,13 @@ export function Lending() {
 								</p>
 							))}
 							<p className="note">Both sides signed this, so it holds while the bank does not answer. You can withdraw or repay here when it answers again.</p>
-						</div>
+							</div>
+						</section>
 					)}
 					{myPools.length > 0 ? (
-						<div className="card">
-							<h3 className="caps">Your offers</h3>
+						<section>
+							<div className="sect"><h3>Your offers</h3></div>
+							<div className="card orders">
 							{myPools.map(pool => (
 								<div key={pool.positionId} className="row">
 									<span className="rt">
@@ -431,11 +397,13 @@ export function Lending() {
 									<LendingClose pool={pool} wallet={wallet} onSubmitted={() => void refresh()} />
 								</div>
 							))}
-						</div>
+							</div>
+						</section>
 					) : null}
 					{myLoans.length > 0 ? (
-						<div className="card">
-							<h3 className="caps">Your loans</h3>
+						<section>
+							<div className="sect"><h3>Your loans</h3></div>
+							<div className="card orders">
 							{myLoans.map(loan => (
 								<div key={loan.loanId} className="row">
 									<span className="rt">
@@ -445,8 +413,47 @@ export function Lending() {
 									<LendingRepay loan={loan} wallet={wallet} onSubmitted={() => void refresh()} />
 								</div>
 							))}
-						</div>
+							</div>
+						</section>
 					) : null}
+					<section data-testid="lending-state" data-ready={state !== null ? 'yes' : 'no'}>
+						<div className="sect">
+							<h3>{hub ? `Money at ${hub.label}` : 'Money at the hub'}</h3>
+							<button type="button" className="btn" onClick={() => void refresh()} disabled={loading}>
+								Refresh
+							</button>
+						</div>
+						<div className="card figures">
+						{stateError ? (
+							<div className="note" role="status" data-testid="lending-state-error">
+								{stateError.includes('HTTP API') ? 'This hub does not publish its pool here.' : <ErrorText message={stateError} />}
+								{state && snapshot && <p>What you see is the last answer of the bank, from {new Date(snapshot.at).toLocaleTimeString()}.</p>}
+							</div>
+						) : null}
+						{state ? (
+							<>
+								<div>
+									<span>Saved here</span>
+									<span>{formatPoolTotal(state.totals.savingsPrincipal)}</span>
+								</div>
+								<div>
+									<span>Lent out</span>
+									<span>{formatPoolTotal(state.totals.loanPrincipal)}</span>
+								</div>
+								<div>
+									<span>Lent out, not in default</span>
+									<span>{formatPoolTotal(state.totals.activePrincipal)}</span>
+								</div>
+							</>
+						) : stateError ? null : loading ? <Loading rows={2} label="Reading the pool…" /> : (
+							<p className="note">This hub has published no pool yet.</p>
+						)}
+						</div>
+						<details className="disclosure">
+							<summary>How lending counts in your total</summary>
+							<p className="note">{walletHelp['lendingBalance']}</p>
+						</details>
+					</section>
 				</div>
 			</div>
 		</div>
