@@ -1,9 +1,9 @@
 import { createStructuredLogger } from '../../../support/logger';
 
 /** How long a commit waits for one read. Closing a Runtime gives its loop 10 s, so this must stay below that. */
-export const STORAGE_READ_GRACE_MS = 8_000;
+const STORAGE_READ_GRACE_MS = 8_000;
 /** How long a read waits for one and the same holder of the turn. */
-export const STORAGE_READ_WAIT_MS = 30_000;
+const STORAGE_READ_WAIT_MS = 30_000;
 
 export type LocalTurnLimits = { readGraceMs?: number; readWaitMs?: number };
 

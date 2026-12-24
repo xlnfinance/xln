@@ -13,7 +13,7 @@ import type { RuntimeReplica } from '../../../runtime/types';
 import type { AccountReplica, AccountTx } from '../../../types/account';
 
 export const TEST_CLAUSE_EVALUATOR = addr('d1');
-export const TEST_ACCOUNT_CONTRACT = addr('c1');
+const TEST_ACCOUNT_CONTRACT = addr('c1');
 
 export const transition = (data: Record<string, unknown>): AccountTx => ({
   type: 'settle_transition',
