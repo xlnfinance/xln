@@ -164,8 +164,9 @@ for (const shortfall of [false, true])
           body: safeStringify({ started, rejected, startedChain, acceptedWal: rejectedJournal }),
           contentType: 'application/json',
         });
-        await flowStep('Close the dialog.');
-        await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click();
+        await flowStep('Close the dispute part of Manage.');
+        await page.getByTestId('manage-tab-dispute').click();
+        await expect(page.getByTestId('dispute-finalize')).toHaveCount(0);
         // Reconnect while the relay and the private chain still share a wall clock.
         // The restored wallet must then run the deadline and submit the withdrawal.
         if (shortfall) {
@@ -371,7 +372,8 @@ for (const shortfall of [false, true])
           contentType: 'application/json',
         });
         await flowStep('Return to Home.');
-        await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click();
+        await page.getByTestId('manage-tab-dispute').click();
+        await expect(page.getByTestId('dispute-closed')).toHaveCount(0);
         await page.getByTestId('nav-home').locator('visible=true').first().click();
         await expect(page.getByTestId('token-net-USDC')).toHaveText(netText);
         await expect(page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`)).toContainText(

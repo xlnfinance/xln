@@ -113,7 +113,10 @@ test(
     await save.click();
     await expect(form).toHaveCount(0);
     await page.getByTestId('account-extend-credit').click();
+    // The line is 50,100 now: a smaller one lowers it, which the cap allows.
     await inspector.locator('input').fill('201');
+    await expect(extend).toBeEnabled();
+    await inspector.locator('input').fill('50101');
     await expect(inspector.getByTestId('credit-over-cap')).toContainText('is 200.00 USDC');
     await expect(extend).toBeDisabled();
   },
