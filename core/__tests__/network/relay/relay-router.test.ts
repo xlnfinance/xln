@@ -302,6 +302,30 @@ test('closing a sender removes only its outgoing waits and preserves its own wai
   expect(store.missedRelayTargets.size).toBe(0);
 });
 
+test('a sender hears that the recipient is back in a new session: the old one may have died with its message', async () => {
+  const store = createRelayStore('test');
+  const [a, b] = [{ readyState: 1, send: () => 1 }, { readyState: 1, send: () => 1 }];
+  const ready: RuntimeWsMessage[] = [];
+  const config = {
+    store,
+    send: (_ws: unknown, raw: Uint8Array) => {
+      const message = deserializeWsMessage(raw);
+      if (message.type === 'peer_ready') ready.push(message);
+      return 1;
+    },
+  };
+  await relayRoute(config, a, signedHello(RUNTIME_A, SEED_A, KEY_A));
+  await relayRoute(config, b, signedHello(RUNTIME_B, SEED_B, KEY_B, '2'));
+  // The socket takes the bytes, but the browser behind it is already dead.
+  await relayRoute(config, a, missedInput(RUNTIME_A, RUNTIME_B));
+  expect(ready).toEqual([]);
+  forgetRelaySocketRuntimeId(store, b);
+  await relayRoute(config, { ...b }, signedHello(RUNTIME_B, SEED_B, KEY_B, '2'));
+  expect(ready).toEqual([{ type: 'peer_ready', from: RUNTIME_B, to: RUNTIME_A }]);
+  forgetRelaySocketRuntimeId(store, a);
+  expect(store.missedRelayTargets.size).toBe(0);
+});
+
 test('a late close preserves waits owned by the replacement socket', async () => {
   const store = createRelayStore('test');
   const config = { store, send: () => 1 };

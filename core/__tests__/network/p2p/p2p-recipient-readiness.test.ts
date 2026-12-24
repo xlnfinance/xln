@@ -20,6 +20,8 @@ import {
   signRuntimeEntityInputsEnvelope,
 } from '../../../runtime/admit/entity-input-envelope-auth';
 import type { RuntimeEntityInputsEnvelope } from '../../../runtime/types';
+import { createParty, local, putAccount, START } from '../../helpers/consensus/entity-net';
+import { installJurisdictions, makeAccount } from '../../helpers/cross-j';
 
 const waitFor = async (predicate: () => boolean): Promise<void> => {
   for (let attempt = 0; attempt < 400 && !predicate(); attempt += 1) await Bun.sleep(5);
@@ -373,6 +375,68 @@ test('heartbeat profile refresh does not re-fire readiness for an unchanged deli
     ]);
   } finally {
     await p2p.closeAndWait();
+    relay.close();
+  }
+});
+
+test('a restarted wallet finds the person who owes it an answer and sends its signed frame again', async () => {
+  const sourceSeed = 'restart-unanswered-source';
+  const targetSeed = 'restart-unanswered-target';
+  const source = createEmptyEnv(sourceSeed, 1);
+  source.runtimeId = deriveSignerAddressSync(sourceSeed, '1').toLowerCase();
+  const targetRuntimeId = deriveSignerAddressSync(targetSeed, '1').toLowerCase();
+  const profile = certifySingleSignerProfileFixture(
+    buildCryptographicProfileFixture({
+      entityId: deriveSingleSignerFixtureEntityId(targetSeed),
+      signingSeed: targetSeed,
+      name: 'person without a hub',
+      isHub: false,
+      runtimeId: targetRuntimeId,
+      runtimeEncPubKey: pubKeyToHex(deriveEncryptionKeyPair(targetSeed).publicKey),
+    }),
+    targetSeed,
+  );
+  const owner = createParty(source, '1');
+  owner.replica.state.profile.name = 'restarted wallet';
+  const { jurisdiction } = owner.replica.state.config;
+  if (!jurisdiction) throw new Error('TEST_JURISDICTION_MISSING');
+  installJurisdictions(source, jurisdiction);
+  const peer = { ...owner, id: profile.entityId.toLowerCase() };
+  putAccount(owner, peer, makeAccount(owner.id, peer.id, jurisdiction));
+  // The frame left in the session that ended, so the restored outbox is empty and only the Account still holds it.
+  expect(await local(source, owner, [{ type: 'extendCredit', data: {
+    counterpartyEntityId: peer.id, tokenId: 1, amount: 200n,
+  } }], START + 1)).toHaveLength(1);
+  source.state.eReplicas.set(`${owner.id}:${owner.signer}`, owner.replica);
+  source.pendingNetworkOutputs = [];
+  source.gossip.setProfiles?.([profile]);
+  source.runtimeMempool = { runtimeTxs: [], entityInputs: [] };
+
+  const relay = startStandaloneRelayServer({ host: '127.0.0.1', port: 0, serverId: 'restart-unanswered-test' });
+  const relayUrl = `ws://127.0.0.1:${relay.server.port}/`;
+  const person = new RuntimeWsClient({
+    url: relayUrl,
+    helloAudience: canonicalizeRuntimeWsAudience(relayUrl),
+    runtimeId: targetRuntimeId,
+    signerId: '1',
+    seed: targetSeed,
+    encryptionKeyPair: deriveEncryptionKeyPair(targetSeed),
+  });
+  try {
+    await person.connect();
+    await waitFor(() => person.isOpen());
+    expect(person.sendGossipAnnounce(targetRuntimeId, { profiles: [profile], jurisdictions: [] })).toBe(true);
+    await waitFor(() => relay.store.gossipProfiles.has(peer.id));
+    const sender = startP2P(source, { relayUrls: [relayUrl], signerId: '1' });
+    if (!sender) throw new Error('TEST_P2P_MISSING');
+    const markers = () => (source.runtimeMempool?.entityInputs ?? []).flatMap(input => input.entityTxs ?? [])
+      .flatMap(tx => tx.type === 'proposeAccountsNow' ? [tx.data.counterparties] : []);
+    await waitFor(() => markers().length > 0);
+    expect(markers()).toEqual([[peer.id]]);
+    expect(sender.canDeliver(targetRuntimeId)).toBe(true);
+  } finally {
+    await Promise.all([stopP2PAndWait(source), person.closeAndWait()]);
+    await closeInfraDb(source);
     relay.close();
   }
 });
