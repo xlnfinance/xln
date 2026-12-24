@@ -1,42 +1,49 @@
 const REDACTED = '[REDACTED]';
 
-const SENSITIVE_KEYS = new Set([
-  'authkey',
-  'authorization',
-  'bearertoken',
-  'ciphertext',
-  'encryptedpayload',
-  'finalarguments',
-  'hanko',
-  'hankodata',
-  'initialarguments',
-  'input',
-  'mnemonic',
-  'privatekey',
-  'privkey',
-  'rawinput',
-  'rawpayload',
-  'runtimeseed',
-  'seed',
-  'secret',
-  'signature',
-  'signatures',
-  'token',
-  'watchseed',
+/** Names of values that open something. `XLN_QA_ADMIN_TOKEN`, `admin-token` and `adminToken` are one name. */
+export const CREDENTIAL_NAME_PATTERN = String.raw`(?:[A-Za-z0-9]+_)*(?:` + [
+  'authorization', 'pass(?:word|phrase)', 'mnemonic', 'secret', '(?:api|auth|private|priv)[ _-]?key',
+  '(?:(?:admin|access|refresh|read|bearer)[ _-]?)?token', '(?:(?:runtime|watch|(?:radapter[ _-]?)?auth)[ _-]?)?seed',
+].join('|') + ')';
+
+/** `https://user:pass@host` and `https://token@host`: whatever stands before the host is a credential. */
+export const redactUrlCredentials = (value: string): string =>
+  value.replace(/(:\/\/)[^\s/?#@"']+@/g, `$1${REDACTED}@`);
+
+const NAME = String.raw`(?:${CREDENTIAL_NAME_PATTERN}|hanko(?:[ _-]?data)?|ciphertext|signature)`;
+const SENSITIVE_NAME = new RegExp(`^${NAME}$`, 'i');
+const SENSITIVE_PAYLOAD_KEYS = new Set([
+  'encryptedpayload', 'finalarguments', 'initialarguments', 'input', 'rawinput', 'rawpayload', 'signatures',
 ]);
+const isSensitiveKey = (key: string): boolean =>
+  SENSITIVE_NAME.test(key) || SENSITIVE_PAYLOAD_KEYS.has(key.toLowerCase().replace(/[^a-z0-9]/g, ''));
 
-const normalizedKey = (value: string): string => value.toLowerCase().replace(/[^a-z0-9]/g, '');
+/**
+ * JSON inside a string, also when it was quoted twice: the value goes, the text stays readable.
+ * A peer may choose the text, so every repetition that can fail is bounded.
+ */
+export const jsonFieldRedactor = (namePattern: string): ((value: string) => string) => {
+  const field = new RegExp(
+    String.raw`(\\{0,7}["'])(${namePattern})\1(\s{0,9}:\s{0,9})` +
+      String.raw`(?:(\\{0,7}["'])(?:(?!\4)(?:\\.|[^\\]))*\4|\[[^\]]{0,4096}\]|[^\s,;{}[\]]+)`,
+    'gi',
+  );
+  return value => value.replace(field, (_match, quote: string, name: string, colon: string) =>
+    `${quote}${name}${quote}${colon}${quote}${REDACTED}${quote}`);
+};
+const redactJsonFields = jsonFieldRedactor(NAME);
+const PLAIN_FIELD = new RegExp(
+  String.raw`\b(${NAME})\s*[:=]\s*(?:"[^"]*"|'[^']*'|(?:(?:basic|bearer)\s+)?[^\s,;]+)`,
+  'gi',
+);
 
-const redactText = (value: string): string => value
+const redactText = (value: string): string => redactJsonFields(redactUrlCredentials(value))
   .replace(/\bxlnra1\.[A-Za-z0-9._-]+/g, REDACTED)
   .replace(/\b(Bearer\s+)[^\s"',;]+/gi, `$1${REDACTED}`)
-  .replace(
-    /\b(mnemonic|private[ _-]?key|priv[ _-]?key|runtime[ _-]?seed|watch[ _-]?seed|seed|auth[ _-]?key|authorization|bearer[ _-]?token|token|hanko(?:[ _-]?data)?|ciphertext|secret|signature)\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi,
-    `$1=${REDACTED}`,
-  );
+  .replace(PLAIN_FIELD, `$1=${REDACTED}`);
 
 export const redactTelemetryValue = (value: unknown, key = '', depth = 0): unknown => {
-  if (SENSITIVE_KEYS.has(normalizedKey(key))) return REDACTED;
+  if (isSensitiveKey(key)) return REDACTED;
   if (typeof value === 'string') return redactText(value);
   if (
     value === null ||
