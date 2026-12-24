@@ -222,6 +222,7 @@ const reactWalletE2eUnits: GateStep[][] = (
       'e2e-bridge-login.spec.ts,e2e-bridge-shop.spec.ts,e2e-recovery.spec.ts',
       'bridge',
     ],
+    ['React network switch E2E', 'e2e-network-switch.spec.ts', 'network-switch'],
     ['React appearance and skins E2E', 'e2e-appearance.spec.ts,e2e-wallet-skins.spec.ts', 'appearance'],
     ['React journal and every screen E2E', 'e2e-ledger-home.spec.ts,e2e-visual-pipeline.spec.ts', 'screens'],
   ] as const
