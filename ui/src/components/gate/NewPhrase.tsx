@@ -39,7 +39,7 @@ export function NewPhrase({ phrase, onProved, onBack }: { phrase: string; onProv
             </label>
           ))}
           {check.wrong !== null && (
-            <p className="note st-dispute" role="alert">
+            <p className="note issue" role="alert">
               Word {check.wrong + 1} is different. Check your paper, or go back to see the words again.
             </p>
           )}

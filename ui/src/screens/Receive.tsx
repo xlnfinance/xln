@@ -107,7 +107,7 @@ export function Receive() {
 					<p className="receive-payee" data-testid="receive-payee">
 						Pays <b>{wallet.name || 'this wallet'}</b> <span className="hash" title={entityId}>{shortId(entityId)}</span>
 					</p>
-					{error ? <p role="alert" style={{ color: 'var(--dispute)' }}>{error}</p> : <PaidNotice meta={meta} />}
+					{error ? <p role="alert" className="issue">{error}</p> : <PaidNotice meta={meta} />}
 					<div className="qr receive-qr">{qr ? <img src={qr} alt="Invoice QR" /> : null}</div>
 					<button type="button" className="btn primary" style={{ width: '100%' }} disabled={!link} onClick={() => void shareLink()} data-testid="receive-copy-link" data-href={link}>
 						<Icon name="link" size={14} /> Copy payment link

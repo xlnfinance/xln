@@ -52,10 +52,10 @@
   background: var(--ink-3);
 }
 .guide-toggle[data-presence='ready'] .guide-presence {
-  background: var(--coll);
+  background: var(--accent);
 }
 .guide-toggle[data-presence='offline'] .guide-presence {
-  background: var(--debt);
+  background: var(--ink-3);
 }
 .guide-toggle[data-presence='thinking'] .guide-presence {
   background: var(--accent);
@@ -185,7 +185,7 @@
 }
 .guide-error {
   padding: 8px 12px;
-  color: var(--debt);
+  color: var(--ink);
   font-size: 12px;
   overflow-wrap: anywhere;
 }

@@ -102,7 +102,6 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
   .ledger-page-title { flex-wrap:wrap; }
   .ledger-mast time { display:none; }
 }
-.ledger-content .jurisdiction-banner { margin:10px 0 0; border-radius:4px; }
 .ledger-faucet { margin-top:14px; font-size:13px; color:var(--ledger-muted); }
 .ledger-faucet summary { cursor:pointer; padding:7px 0; width:fit-content; }
 
@@ -139,7 +138,7 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
 .ledger-app .ledger-content { max-width: 1440px; padding: 0 clamp(20px, 4vw, 64px) 44px; }
 .ledger-app .screen { margin-inline: auto; min-width: 0; }
 .ledger-app .wallet-home { max-width: none; padding-inline: 0; }
-.ledger-app .ledger-content :is(.web-sec-banner, .jurisdiction-banner, .test-money, .wallet-overview,
+.ledger-app .ledger-content :is(.test-money, .wallet-overview,
   .rcpan-panel, .side-box, .resources, .pro-toggle, .panel-foot, .sec-chip, .icon-btn, .resource-ic) {
   background: none;
   border: 0;
@@ -147,19 +146,20 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
   box-shadow: none;
   backdrop-filter: none;
 }
-.ledger-app .web-sec-banner { padding: 8px 0; margin: 0; }
 .ledger-app .jurisdiction-banner {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
   gap: 8px 22px;
   padding: 8px 0;
-  margin: 0;
   font-size: 13px;
 }
-.ledger-app .jurisdiction-heading { flex: 1; }
-.ledger-app .jurisdiction-stack { margin: 0; }
-.ledger-app .jurisdiction-banner [data-testid='wallet-tutorial'] { border: 0; background: none; padding: 0; box-shadow: none; }
+.ledger-app .jurisdiction-heading { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.jurisdiction-heading button { margin-left: auto; }
+.jurisdiction-stack { font-size: 12px; }
+.jurisdiction-stack summary { cursor: pointer; }
+.jurisdiction-stack p { margin: 6px 0; }
+.jurisdiction-stack code { overflow-wrap: anywhere; user-select: all; }
 .ledger-app .wallet-home .page-head { margin-bottom: 20px; }
 .ledger-app .entity-switch .avatar { display: none; }
 .ledger-app .entity-switch .n {

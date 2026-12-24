@@ -37,7 +37,7 @@ export function WorkLevels({ work, draft, onDraft, roundMs }: Props) {
         {work && roundMs !== 'unknown' && <span className="muted" aria-live="polite"> · {waitLabel(work, roundMs)}</span>}
       </summary>
       <p className="note">Higher levels take longer to unlock. Restore with the original level.</p>
-      {!work && <p className="note st-dispute" role="alert">Use at least 1 shard and a multiplier from 1 to 7.</p>}
+      {!work && <p className="note issue" role="alert">Use at least 1 shard and a multiplier from 1 to 7.</p>}
       <div className="gate-factors">
         {WORK_PRESETS.map(preset => (
           <button

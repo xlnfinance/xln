@@ -23,7 +23,7 @@ const needsGas = (error: string): boolean =>
 
 export function FormationError({ error, chainId }: { error: string; chainId: number }) {
   return (
-    <div className="note st-dispute" role="alert">
+    <div className="note issue" role="alert">
       <ErrorText message={error} />
       {needsGas(error) ? <Link to="/assets">Add {nativeGasAsset(chainId).symbol} for gas in Manage → Assets</Link> : null}
     </div>
@@ -292,7 +292,7 @@ function BoardForm({
             </div>
 
             {!valid && (directors.length > 1 && directors.slice(1).some(s => s.address.trim()) || directors.length === 1) && (
-              <p className="note st-dispute" role="alert">
+              <p className="note issue" role="alert">
                 {board}
               </p>
             )}
@@ -306,7 +306,7 @@ function BoardForm({
             <BoardQuorumDonut directors={directors} thresholdText={quorum} />
             <Charter />
             {directors.length > 1 && (
-              <p className="note st-dispute">
+              <p className="note issue">
                 Testnet only. After registration, connect every signer’s device before the board signs for the first time.
               </p>
             )}

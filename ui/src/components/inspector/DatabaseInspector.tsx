@@ -195,7 +195,7 @@ export function DatabaseInspector() {
           <div>
             <span className="caps">Security</span>
             {activeIncidents === null ? <strong>Unavailable</strong> : (
-              <strong style={{ color: activeIncidents > 0 ? 'var(--dispute)' : 'var(--coll)' }}>
+              <strong>
                 {activeIncidents > 0 ? `${activeIncidents} active` : 'clear'}
               </strong>
             )}
@@ -237,7 +237,7 @@ export function DatabaseInspector() {
           <h3 className="caps">IndexedDB / LevelDB Inspector</h3>
           <button type="button" className="btn sm ghost" disabled={busy} onClick={() => void discoverDbs()}>Rescan DBs</button>
         </div>
-        {error ? <p role="alert" className="note" style={{ color: 'var(--dispute)' }}>{error}</p> : null}
+        {error ? <p role="alert" className="note issue">{error}</p> : null}
         <div className="inspector-toolbar">
           <div className="segc" role="group" aria-label="Database filter">
             {(['all', 'core', 'infra'] as const).map(entry => (

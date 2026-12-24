@@ -51,7 +51,7 @@ export function NetworkNotice() {
   }, [state]);
   if (state === 'online' || !ready) return null;
   return (
-    <aside className="runtime-command-gate" data-testid="network-notice" data-state={state} role="status">
+    <aside className="notice runtime-command-gate" data-testid="network-notice" data-state={state} role="status">
       <strong>{TEXT[state].title}</strong>
       <span>{TEXT[state].detail}</span>
     </aside>

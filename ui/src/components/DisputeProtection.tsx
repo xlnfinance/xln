@@ -40,11 +40,11 @@ export function DisputeProtection({ towers, seed }: { towers: string[]; seed: st
         {busy ? 'Appointing…' : receipts.length ? 'Update account protection' : towers.length === 0 ? 'Appoint dispute protection · add a tower first' : 'Appoint dispute protection'}
       </button>
       {errors.length ? (
-        <div className="note st-dispute" role="alert">
+        <div className="note issue" role="alert">
           <ErrorText message={errors.join(' · ')} />
         </div>
       ) : null}
-      {receipts.some(row => !row.automaticResponseEnabled) && <p className="note st-dispute" role="alert">Automatic dispute response is disabled on an appointed tower. Keep your wallet online.</p>}
+      {receipts.some(row => !row.automaticResponseEnabled) && <p className="note issue" role="alert">Automatic dispute response is disabled on an appointed tower. Keep your wallet online.</p>}
       {receipts.map(row => (
         <details key={`${row.url}:${row.receipt.lookupKey}`} style={{ marginTop: 12 }}>
           <summary>

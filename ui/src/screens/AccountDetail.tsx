@@ -268,7 +268,7 @@ export function AccountDetail() {
 								</details>
 							</div>
 							{meta.verified !== true ? (
-								<p className="note" role="alert" style={{ color: 'var(--debt)' }}>
+								<p className="note issue" role="alert">
 									Token metadata unavailable from active Depository. Reload assets before signing.
 								</p>
 							) : null}
@@ -292,7 +292,7 @@ export function AccountDetail() {
 						</div>
 						<div className="kv" style={{ marginBottom: 10 }}>
 							<span className="k">Settlement</span>
-							<span className="v st-settled">Instant · $0 fee</span>
+							<span className="v">Instant · $0 fee</span>
 						</div>
 						<button type="button" className="btn primary" style={{ width: '100%' }} disabled={paymentsFrozen || submitting || !commandReady || meta.verified !== true || !creditText.trim() || overOwnCap} onClick={() => void extendCredit()}>
 							{submitting ? 'Extending…' : 'Extend credit'}

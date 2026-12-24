@@ -24,7 +24,7 @@ export function UnansweredNotice({ accounts, onClose }: {
     !disputed && doc.pendingFrame && Date.now() - doc.pendingFrame.timestamp > NO_ANSWER_MS);
   if (silent.length === 0) return null;
   return (
-    <section className="note" role="status" aria-label="No answer from a hub" data-testid="unanswered-notice">
+    <section className="notice" role="status" aria-label="No answer from a hub" data-testid="unanswered-notice">
       {silent.map(({ counterpartyId, label }) => (
         <div key={counterpartyId}>
           <p>

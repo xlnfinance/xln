@@ -192,7 +192,7 @@ export function Desk() {
                           </span>
                         ) : null}
                       </td>
-                      <td className={`num ${token.signed > 0n ? 'st-settled' : token.signed < 0n ? 'st-pending' : ''}`}>
+                      <td className={`num${token.signed < 0n ? ' st-pending' : ''}`}>
                         {formatSigned(token.signed, getTokenMeta(token.tokenId).decimals)}
                       </td>
                       <td className="num" style={{ color: 'var(--coll)' }}>

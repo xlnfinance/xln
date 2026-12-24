@@ -89,7 +89,7 @@ function ScanInput({
 
 const Failure = ({ error }: { error: string }) =>
   error ? (
-    <div className="note st-dispute" role="alert">
+    <div className="note issue" role="alert">
       <ErrorText message={error} />
     </div>
   ) : null;

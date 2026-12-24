@@ -156,7 +156,7 @@ export function PostQuantumShield() {
       ) : deriving ? (
         <p className="note" style={{ marginTop: 8 }}>Deriving post-quantum identity…</p>
       ) : deriveError ? (
-        <p className="note st-dispute" style={{ marginTop: 8 }}>{deriveError}</p>
+        <p className="note issue" style={{ marginTop: 8 }}>{deriveError}</p>
       ) : summary ? (
         <>
           <div className="kv" style={{ marginTop: 8 }}>
@@ -190,7 +190,7 @@ export function PostQuantumShield() {
 
           {result ? (
             <p
-              className={`note ${result.ok ? 'st-settled' : 'st-dispute'}`}
+              className={`note${result.ok ? '' : ' issue'}`}
               style={{ marginTop: 10 }}
               data-testid="pq-verify-result"
             >

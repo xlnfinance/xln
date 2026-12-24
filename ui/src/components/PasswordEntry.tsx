@@ -88,7 +88,7 @@ export function PasswordEntry({ status, id, name, seed, secretName = 'Password',
             minLength={seed ? 8 : undefined}
             disabled={busy}
           />
-          {error && <div className="note st-dispute" role="alert"><OpenFailure message={error} /></div>}
+          {error && <div className="note issue" role="alert"><OpenFailure message={error} /></div>}
           <button type="submit" className="btn primary" disabled={busy || !password}>
             {busy ? status || 'Opening…' : seed ? 'Save and open' : 'Unlock'}
           </button>

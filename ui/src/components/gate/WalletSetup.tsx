@@ -201,7 +201,7 @@ export function WalletSetup({ restarted, stack, suggestedCollateral, answers, on
         </label>
       </section>
 
-      {problem && <p className="note st-dispute" data-testid="setup-problem">{problem}</p>}
+      {problem && <p className="note issue" data-testid="setup-problem">{problem}</p>}
       <div className="gate-form-actions">
         <button type="button" className="btn quiet" onClick={onBack}>Back</button>
         <button type="submit" className="btn primary" disabled={!accepted || Boolean(problem)} data-testid="setup-open">

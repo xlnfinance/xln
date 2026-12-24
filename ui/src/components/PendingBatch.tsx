@@ -158,10 +158,10 @@ export function PendingBatch({ wallet, compact = false }: { wallet: WalletView; 
 				)}
 			</div>
 			{open ? <BatchItems items={items} /> : null}
-			{warning && <p role="alert" className="note st-dispute">{warning}</p>}
+			{warning && <p role="alert" className="note issue">{warning}</p>}
 			{replaced ? (
 				<div data-testid="batch-replaced">
-					<p role="alert" className="note st-dispute">
+					<p role="alert" className="note issue">
 						The network carried out another batch of this wallet instead of this one, most likely sent from another device. This one can no
 						longer arrive, so none of it was done, and new batches wait until you decide. Look in Activity first. If the other batch already did
 						all that is listed here, remove this one. If it already moved a part of this money, remove this one too and send only the rest,

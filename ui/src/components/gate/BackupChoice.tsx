@@ -49,5 +49,5 @@ export function BackupChoice({ enabled, address, error, onToggle, onAddress }: P
 const reveal = (node: HTMLElement | null): void => node?.scrollIntoView({ block: 'center' });
 
 export function TowerError({ error }: { error: string }) {
-  return error ? <p ref={reveal} className="note st-dispute" role="alert" data-testid="tower-error">{error}</p> : null;
+  return error ? <p ref={reveal} className="note issue" role="alert" data-testid="tower-error">{error}</p> : null;
 }

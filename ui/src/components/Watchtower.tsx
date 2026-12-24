@@ -151,7 +151,7 @@ export function Watchtower({ accountCount }: { accountCount: number }) {
     <div className="card" data-testid="sovereignty-watchtower" data-covered={covered ? 'yes' : 'no'}>
       <h3 className="caps">Watchtower</h3>
       <p
-        className={`note ${backup?.state === 'current' && !coverage.some(row => row.error) ? 'st-settled' : 'st-pending'}`}
+        className={`note${backup?.state === 'current' && !coverage.some(row => row.error) ? '' : ' issue'}`}
         data-testid="watchtower-state"
       >
         {backup?.label ?? 'This wallet lives in a remote runtime. This device has no copy to back up.'}
@@ -249,7 +249,7 @@ export function Watchtower({ accountCount }: { accountCount: number }) {
       </div>
 
       {error ? (
-        <div className="note st-dispute" role="alert" data-testid="watchtower-error">
+        <div className="note issue" role="alert" data-testid="watchtower-error">
           <ErrorText message={error} />
         </div>
       ) : null}
@@ -259,7 +259,7 @@ export function Watchtower({ accountCount }: { accountCount: number }) {
       </h3>
       <div className="kv" data-testid="watchtower-coverage-backup">
         <span className="k">Copy your towers hold now</span>
-        <span className={`v ${covered ? 'st-settled' : 'st-pending'}`}>
+        <span className="v">
           {covered ? `frame #${Math.max(...protecting.map(row => row.height)).toLocaleString('en-US')}` : 'none'}
         </span>
       </div>

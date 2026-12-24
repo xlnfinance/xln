@@ -374,8 +374,8 @@ export function Assets() {
             </div>
             {faucetNotice ? (
               <p
-                className="note"
-                style={{ overflowWrap: 'anywhere', color: faucetNotice.kind === 'error' ? 'var(--debt)' : undefined }}
+                className={`note${faucetNotice.kind === 'error' ? ' issue' : ''}`}
+                style={{ overflowWrap: 'anywhere' }}
                 role={faucetNotice.kind === 'error' ? 'alert' : 'status'}
                 data-testid="faucet-status"
               >
@@ -414,7 +414,7 @@ export function DebtRows({
         <span className="k">
           {group.direction === 'out' ? 'You owe' : 'Owed to you'} · {meta.symbol}
         </span>
-        <span className={`v num ${group.direction === 'out' ? 'st-pending' : 'st-settled'}`}>
+        <span className={`v num${group.direction === 'out' ? ' st-pending' : ''}`}>
           {formatMoney(group.outstanding, meta.decimals)}
         </span>
       </div>

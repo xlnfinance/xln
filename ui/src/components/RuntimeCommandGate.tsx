@@ -59,14 +59,14 @@ export function RuntimeCommandGate() {
   const halted = reason === 'HALTED_REQUIRES_OPERATOR';
   if (reason === ACCESS_ENDED) {
     return (
-      <aside className="runtime-command-gate" data-testid="runtime-command-gate" role="status">
+      <aside className="notice runtime-command-gate" data-testid="runtime-command-gate" role="status">
         <strong>Open the wallet again</strong>
         <span data-testid="runtime-command-gate-reason">{accessEndedSentence()}</span>
       </aside>
     );
   }
   return (
-    <aside className="runtime-command-gate" data-testid="runtime-command-gate" role="status">
+    <aside className="notice runtime-command-gate" data-testid="runtime-command-gate" role="status">
       <strong>{syncing ? 'Payments on this network are paused' : 'Runtime paused · financial actions disabled'}</strong>
       <span data-testid="runtime-command-gate-reason">
         {halted ? haltSentence()

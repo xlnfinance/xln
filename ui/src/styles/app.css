@@ -1146,8 +1146,8 @@ textarea.input.boxed {
 	width: 18px;
 	height: 18px;
 	border-radius: 50%;
-	background: var(--coll-dim);
-	color: var(--coll);
+	background: var(--surface-3);
+	color: var(--ink);
 	display: grid;
 	place-items: center;
 	flex: none;
@@ -1412,12 +1412,11 @@ textarea.input.boxed {
 	width: 56px;
 	height: 56px;
 	border-radius: 50%;
-	background: var(--coll-dim);
-	color: var(--coll);
+	background: var(--accent-dim);
+	color: var(--accent);
 	display: grid;
 	place-items: center;
 	margin: 0 auto 14px;
-	box-shadow: 0 0 0 8px color-mix(in srgb, var(--coll) 12%, transparent);
 	animation: rcpt-pop 420ms cubic-bezier(0.2, 0.9, 0.25, 1.15);
 }
 
@@ -1437,9 +1436,8 @@ textarea.input.boxed {
 }
 
 .rcpt .ok.bad {
-	background: var(--dispute-dim);
-	color: var(--dispute);
-	box-shadow: none;
+	background: var(--surface-3);
+	color: var(--ink);
 }
 
 .rcpt .a {
@@ -1513,21 +1511,6 @@ textarea.input.boxed {
 	border: 2px solid var(--ink-3);
 }
 
-.tl .ev.done::before {
-	background: var(--coll);
-	border-color: var(--coll);
-}
-
-.tl .ev.now::before {
-	border-color: var(--hold);
-	animation: pulse 1.4s infinite;
-}
-
-.tl .ev.bad::before {
-	background: var(--dispute);
-	border-color: var(--dispute);
-}
-
 .tl .ev .t {
 	font-size: 13.5px;
 	font-weight: 500;
@@ -1564,21 +1547,11 @@ textarea.input.boxed {
 	color: var(--ink-2);
 	flex: none;
 }
-
-.ev-ic.in {
-	color: var(--coll);
-}
 .ev-ic.out {
 	color: var(--ink);
 }
-.ev-ic.swap {
-	color: var(--hold);
-}
 .ev-ic.account {
 	color: var(--accent-2);
-}
-.ev-ic.reserve {
-	color: var(--debt);
 }
 
 .row.sel {
@@ -1703,8 +1676,7 @@ textarea.input.boxed {
 .toast button { pointer-events: auto; flex-shrink: 0; }
 
 .toast-danger {
-	border-color: color-mix(in srgb, var(--dispute) 40%, transparent);
-	color: var(--dispute);
+	font-weight: 500;
 }
 
 .toast-speed {
@@ -1756,15 +1728,7 @@ textarea.input.boxed {
 }
 
 .gate-error {
-	color: var(--dispute);
-	font-size: 13px;
-	max-width: 52ch;
-	overflow-wrap: anywhere;
 	white-space: pre-wrap;
-}
-
-.gate-error p {
-	margin: 0 0 8px;
 }
 
 .gate-cards {
@@ -2150,18 +2114,9 @@ textarea.input.boxed {
 	gap: 8px;
 	flex-wrap: wrap;
 	margin-top: 8px;
-	padding: 8px 12px;
-	border-radius: 10px;
-	background: color-mix(in srgb, var(--coll) 8%, var(--surface-2));
-	border: 1px solid color-mix(in srgb, var(--coll) 26%, transparent);
-	font-size: 12.5px;
 }
 
 .pay-qr-tag {
-	display: inline-flex;
-	align-items: center;
-	gap: 5px;
-	color: var(--coll);
 	font-weight: 600;
 }
 
@@ -2334,8 +2289,7 @@ textarea.input.boxed {
 	padding: 18px;
 	border: 1px solid var(--line-2);
 	border-radius: var(--radius-l);
-	background: linear-gradient(130deg, color-mix(in srgb, var(--coll) 7%, var(--surface)), color-mix(in srgb, var(--risk) 6%, var(--surface)));
-	box-shadow: inset 0 1px 0 color-mix(in srgb, var(--ink) 9%, transparent);
+	background: var(--surface);
 }
 .receive-spectrum .field-head { flex-wrap: wrap; gap: 6px; }
 .receive-spectrum .note { margin: 10px 0; }
@@ -2362,7 +2316,6 @@ textarea.input.boxed {
 .spectrum-buffer input { min-width: 18px; min-height: 18px; accent-color: var(--risk); }
 .receive-spectrum .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-
 /* The dispute action reads as the serious, unilateral step it is. */
 [data-testid='account-dispute'] {
 	border-color: color-mix(in srgb, var(--dispute) 55%, transparent);
@@ -2371,7 +2324,6 @@ textarea.input.boxed {
 [data-testid='account-dispute']:hover {
 	background: color-mix(in srgb, var(--dispute) 12%, transparent);
 }
-
 
 /* Paper: receipts, the sovereignty page and payment requests print as clean documents. */
 @media print {
@@ -2528,13 +2480,4 @@ textarea.input.boxed {
   flex-direction: column;
   align-items: center;
   justify-content: flex-start;
-}
-.main > .jurisdiction-banner {
-  width: calc(100% - 40px);
-  max-width: 1032px;
-}
-@media (max-width: 600px) {
-  .main > .jurisdiction-banner {
-    width: calc(100% - 24px);
-  }
 }

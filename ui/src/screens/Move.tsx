@@ -455,14 +455,14 @@ export function Move() {
 						</div>
 					) : null}
 					{controlStays && ownShares?.passport ? (
-						<p className="note" role="alert" data-testid="move-control-stays">
+						<p className="notice" role="alert" data-testid="move-control-stays">
 							Others hold control shares of your organization, so the network lets its own go only to its reserve or to its treasury{' '}
 							<CopyId value={ownShares.passport.treasury} label="Treasury address" />.
 						</p>
 					) : addsToken ? (
 						<p className="note">Your account with {displayEntityName(wallet.names, intent.targetHubId)} does not hold {meta.symbol} yet. Add it once, then send. No chain transaction, no fee.</p>
 					) : (amountText || from === 'external') && (nowIssue || draftIssue) ? (
-						<p className="note" style={{ color: nowIssue ? 'var(--dispute)' : 'var(--ink-2)' }}>{nowIssue ?? draftIssue}</p>
+						<p className={`note${nowIssue ? ' issue' : ''}`}>{nowIssue ?? draftIssue}</p>
 					) : null}
 					{awaiting ? <p className="note"><Link to={`/accounts/${sourceAccountId}`} data-testid="move-open-settlement">Open the settlement</Link></p> : null}
 

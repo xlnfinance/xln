@@ -56,7 +56,7 @@ export function CreateWallet({ draft, onDraft, defaultShards, restoring, onSubmi
       </label>
       <p className="note">Save your name, passphrase and level for recovery.</p>
       <WorkLevels work={work} draft={draft} onDraft={onDraft} roundMs={roundMs} />
-      {work?.doNotFund && <p className="note st-dispute">Test only. Do not put money in this wallet.</p>}
+      {work?.doNotFund && <p className="note issue">Test only. Do not put money in this wallet.</p>}
       {children}
       <div className="gate-form-actions">
         <button type="button" className="btn quiet" onClick={onBack}>

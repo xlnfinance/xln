@@ -38,7 +38,7 @@ export function GasNoticeView({ read, entityId, chainId, network, paidBy, why, o
   return (
     <>
       {short ? (
-        <p className="note st-dispute" role="alert" data-testid="gas-warning">
+        <p className="note issue" role="alert" data-testid="gas-warning">
           {native === 0n
             ? `You have no ${gas.symbol} on ${place}. Every transaction there costs a network fee in ${gas.symbol}, so yours will wait until you add about ${formatFee(needed, gas)}.`
             : `You have ${formatAmount(native, gas.decimals, 6)} ${gas.symbol} on ${place}. The network fee can take up to ${formatFee(needed, gas)}, so add at least ${formatFee(needed - native, gas)}.`}{' '}
@@ -61,7 +61,7 @@ export function GasNoticeView({ read, entityId, chainId, network, paidBy, why, o
         </div>
       ) : null}
       {failure ? (
-        <div className="note st-dispute" role="alert" data-testid="batch-failure">
+        <div className="note issue" role="alert" data-testid="batch-failure">
           {failure.final
             ? `The network refused this batch at ${formatMoment(failure.failedAt)}, so none of it was done. Nothing sends it again by itself.`
             : failure.refused
@@ -71,7 +71,7 @@ export function GasNoticeView({ read, entityId, chainId, network, paidBy, why, o
         </div>
       ) : null}
       {(short || failure) && data?.deadline ? (
-        <p className="note st-dispute" data-testid="gas-deadline">{deadlineText(data.deadline)}</p>
+        <p className="note issue" data-testid="gas-deadline">{deadlineText(data.deadline)}</p>
       ) : null}
     </>
   );
@@ -106,7 +106,7 @@ export function CrossSwapGas({ wallet, entityIds }: { wallet: WalletView; entity
 export function FailedSwapClaimView({ claim, network }: { claim: JGasCheck['failedReveals'][number]; network: string }) {
   const until = formatMoment(claim.deadline);
   return (
-    <div className="note st-dispute" role="alert" data-testid="cross-claim-failed">
+    <div className="note issue" role="alert" data-testid="cross-claim-failed">
       Your wallet could not bring the result of this swap to {network} yet.{' '}
       {claim.deadline > Date.now()
         ? `It must arrive there before ${until}, or you are not paid there. Keep the wallet open and online: it tries again by itself.`

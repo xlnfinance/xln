@@ -3,7 +3,6 @@ import { useApp } from '../runtime/store';
 import { setTourActive, useTour } from '../tour/progress';
 import { chainSyncText } from '../runtime/chain-catchup';
 import type { WalletView } from '../runtime/views';
-import '@xln/frontend/lib/utils/identity/jurisdiction-theme.css';
 
 export function JurisdictionBanner({ wallet }: { wallet: WalletView }) {
   const touring = useTour(s => s.active);

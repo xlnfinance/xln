@@ -476,7 +476,7 @@ export function Pay() {
 									{activeHandle && handleResolution?.verified ? 'Verified handle' : 'Ready'}
 								</span>
 							) : !lookedUp ? (
-								<span className="st-pending">Looking for {activeHandle}…</span>
+								<span>Looking for {activeHandle}…</span>
 							) : null}
 						</div>
 						<div className="picker" onBlur={event => {
@@ -560,7 +560,7 @@ export function Pay() {
 							const stampLabel = (handleResolution?.verified ? activeHandle : wallet.names.get(target)) || activeHandle || displayEntityName(wallet.names, target);
 							const stampInitial = stampLabel.replace(/^@/, '').slice(0, 1).toUpperCase() || '?';
 							return (
-								<div className="recipient-stamp fade-in" data-testid="pay-recipient-stamp">
+								<div className="recipient-stamp" data-testid="pay-recipient-stamp">
 									<span className="recipient-stamp-seal" aria-hidden="true">{stampInitial}</span>
 									<div className="recipient-stamp-body">
 										<div className="recipient-stamp-head">
@@ -593,7 +593,7 @@ export function Pay() {
 							);
 						})() : null}
 						{invoice && validTarget ? (
-							<div className="pay-qr-banner fade-in" data-testid="pay-invoice-banner">
+							<div className="notice pay-qr-banner fade-in" data-testid="pay-invoice-banner">
 								<span className="pay-qr-tag">
 									<Icon name="qr" size={13} />
 									{checkout && / · inv_[0-9a-f]{32}$/.test(invoice.description)
@@ -614,7 +614,7 @@ export function Pay() {
 								<span>Recurring schedule requested (signs one payment now)</span>
 							</div>
 						) : null}
-						{invoiceError ? <span role="alert" style={{ color: 'var(--dispute)', fontSize: 13 }}>{invoiceError}</span> : null}
+						{invoiceError ? <span role="alert" className="note issue">{invoiceError}</span> : null}
 					</div>
 
 					{recents.length > 0 && !validTarget && (

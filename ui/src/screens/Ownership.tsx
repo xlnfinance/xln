@@ -329,7 +329,7 @@ export function Ownership() {
 						<div className="card" data-testid="shares">
 							<h3 className="caps">Shares</h3>
 							{sharesError ? (
-								<div className="note" style={{ color: 'var(--debt)' }}>
+								<div className="note issue">
 									{sharesError.includes('LOCAL_RUNTIME') ? 'Share balances are read from the Jurisdiction by a local runtime only.' : <ErrorText message={sharesError} />}
 								</div>
 							) : null}
@@ -384,7 +384,7 @@ export function Ownership() {
 				<div className="aside">
 					<div className="card" data-testid="takeover">
 						<h3 className="caps">Shareholder control</h3>
-						{ownHeld?.error ? <div className="note st-dispute" role="alert">This wallet could not read which shares it holds. <ErrorText message={ownHeld.error} /></div> : null}
+						{ownHeld?.error ? <div className="note issue" role="alert">This wallet could not read which shares it holds. <ErrorText message={ownHeld.error} /></div> : null}
 						{targets.length === 0 ? (
 							<p className="note" style={{ marginTop: 8 }}>
 								No organization to show. One appears here when this wallet holds its CONTROL shares in the reserve, or when your signer is on its board.
@@ -422,7 +422,7 @@ export function Ownership() {
 											<div
 												style={{
 													width: `${Math.min(100, statusVotingBps / 100)}%`,
-													background: statusVotingBps > 5_000 ? 'var(--coll)' : statusVotingBps >= SCHEDULE_13D_ACTIVIST_BPS ? 'var(--accent)' : 'var(--line-2)',
+													background: statusVotingBps >= SCHEDULE_13D_ACTIVIST_BPS ? 'var(--accent)' : 'var(--line-2)',
 												}}
 												title={`Coalition ${formatBps(statusVotingBps)}`}
 											/>
@@ -480,7 +480,7 @@ export function Ownership() {
 									/>
 								) : null}
 								{unprepared.length > 0 ? (
-									<p className="note st-dispute" role="alert" data-testid="takeover-unprepared">
+									<p className="note issue" role="alert" data-testid="takeover-unprepared">
 										Your wallet does not know whether {unprepared.map(signer => shortId(signer, 10, 6)).join(', ')} {unprepared.length === 1 ? 'has' : 'have'} the full state of this organization. A new board without it cannot sign until a device of the old board sends it. It is safer when the present board makes them observers first.
 									</p>
 								) : null}

@@ -713,7 +713,7 @@ export function Gate() {
     return (
       <div className="gate">
         <div className="gate-sheet">
-          {error ? <div className="gate-error" role="alert"><OpenFailure message={error} /></div> : null}
+          {error ? <div className="notice gate-error" role="alert"><OpenFailure message={error} /></div> : null}
           <WalletSetup
             restarted={setup.restarted}
             stack={setup.stack}
@@ -778,7 +778,7 @@ export function Gate() {
         ))}
 
         {error && error !== discoveryError ? (
-          <div className="gate-error" role="alert">
+          <div className="notice gate-error" role="alert">
             <OpenFailure message={error} />
           </div>
         ) : null}

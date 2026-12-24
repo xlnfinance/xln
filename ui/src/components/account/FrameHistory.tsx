@@ -6,7 +6,7 @@ export function FrameHistory({ entityId, counterpartyId }: { entityId: string; c
 	const read = useAdapterRead<AccountFrame[]>(path, { limit: 25 });
 	const frames = [...(read.data ?? [])].reverse();
 
-	if (read.error) return <p className="note" style={{ color: 'var(--dispute)' }}>{read.error}</p>;
+	if (read.error) return <p className="note issue" role="alert">{read.error}</p>;
 	if (read.loading && frames.length === 0) return <p className="note">Reading the signed pages…</p>;
 	if (frames.length === 0) return <p className="note">No page has been co-signed on this account yet.</p>;
 

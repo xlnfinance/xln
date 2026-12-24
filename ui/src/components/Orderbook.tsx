@@ -30,7 +30,7 @@ function Row({
       data-testid={`book-row-${side}`}
       title={`${level.orders} ${level.orders === 1 ? 'order' : 'orders'} · total ${formatMoney(level.total, baseMeta.decimals, 4)} ${baseMeta.symbol}`}
     >
-      <span className={`bk-price num ${side === 'bid' ? 'st-settled' : 'st-dispute'}`}>
+      <span className="bk-price num">
         {formatPrice(level.priceTicks)}
       </span>
       <span className="bk-size num">{formatMoney(level.size, baseMeta.decimals, 4)}</span>

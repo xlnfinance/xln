@@ -119,7 +119,7 @@ export function GraphInspector() {
           </label>
           <span className="note num">{nodes.length} entities · {edges.length} accounts · {merged?.jMachines.length ?? 0} jurisdictions</span>
         </div>
-        {error ? <p role="alert" className="note" style={{ color: 'var(--dispute)' }}>{error}</p> : null}
+        {error ? <p role="alert" className="note issue">{error}</p> : null}
         <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} className="inspector-graph-svg" role="img" aria-label="Network topology graph">
           {edges.map(edge => {
             const left = nodeMap.get(edge.selected.leftEntityId);
@@ -149,8 +149,8 @@ export function GraphInspector() {
                   cx={node.x}
                   cy={node.y}
                   r={node.isHub ? 18 : 12}
-                  fill={node.isHub ? 'var(--accent)' : 'var(--coll)'}
-                  stroke={active ? 'var(--ink)' : node.desynced ? 'var(--dispute)' : 'transparent'}
+                  fill={node.isHub ? 'var(--accent)' : 'var(--slate)'}
+                  stroke={active ? 'var(--ink)' : node.desynced ? 'var(--risk)' : 'transparent'}
                   strokeWidth={active ? 2.5 : 1.5}
                 />
                 <text x={node.x} y={node.y + (node.isHub ? 32 : 26)} textAnchor="middle" fill="var(--ink)" fontSize="11">

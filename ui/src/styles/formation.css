@@ -177,7 +177,6 @@
 .board-transfer img { width: min(100%, 340px); height: auto; border-radius: 10px; margin-inline: auto; }
 .board-review .hash, .board-invite .hash { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
 .board-review textarea, .board-invite textarea { min-width: 0; font-size: 12px; }
-.formation-outcome > .st-dispute { color: var(--ink); border-left: 3px solid var(--debt); padding-left: 10px; }
 
 .organization { overflow-wrap: anywhere; }
 .organization h2 { margin: 10px 0; font-size: 24px; }

@@ -44,14 +44,14 @@ export function ClearOldData({ wallets }: { wallets: readonly VaultMeta[] }) {
           <strong>Kept:</strong> your wallets with their names, keys and passwords. Each one starts empty on the new network.
         </p>
         {unsaved.length > 0 && (
-          <p className="note st-dispute" data-testid="clear-unsaved">No backup yet: {unsaved.join(', ')}.</p>
+          <p className="note issue" data-testid="clear-unsaved">No backup yet: {unsaved.join(', ')}.</p>
         )}
         <label className="field">
           <span className="field-label">Type {RESET_CONFIRMATION}</span>
           <input className="input" value={typed} onChange={event => setTyped(event.target.value)}
             autoComplete="off" autoCapitalize="characters" spellCheck={false} />
         </label>
-        {error && <div className="note st-dispute" role="alert"><ErrorText message={error} /></div>}
+        {error && <div className="note issue" role="alert"><ErrorText message={error} /></div>}
         <button type="submit" className="btn danger" disabled={busy || typed !== RESET_CONFIRMATION}>
           {busy ? 'Clearing…' : 'Clear the old data'}
         </button>

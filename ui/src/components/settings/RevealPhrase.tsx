@@ -68,7 +68,7 @@ function ConfirmSecret({ vault, onConfirmed }: { vault: VaultMeta; onConfirmed: 
         <span className="field-label">Enter your {secretName} to see the words</span>
         <input className="input" type="password" autoComplete="current-password" value={secret} onChange={event => setSecret(event.target.value)} disabled={busy} data-testid="reveal-secret" />
       </label>
-      {error && <div className="note st-dispute" role="alert"><ErrorText message={error} /></div>}
+      {error && <div className="note issue" role="alert"><ErrorText message={error} /></div>}
       <button type="submit" className="btn" disabled={busy || !secret} data-testid="reveal-submit">
         <Icon name="eye" size={14} /> {busy ? 'Checking…' : 'Show the words'}
       </button>

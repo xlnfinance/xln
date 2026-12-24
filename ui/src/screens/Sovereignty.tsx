@@ -188,13 +188,13 @@ export function Sovereignty() {
 						</div>
 						<div className="kv">
 							<span className="k">Accounts co-signed</span>
-							<span className={`v num ${cosigned === safety.length ? 'st-settled' : 'st-pending'}`}>
+							<span className="v num">
 								{cosigned} of {safety.length}
 							</span>
 						</div>
 						<div className="kv">
 							<span className="k">Can dispute without asking</span>
-							<span className={`v num ${alone === safety.length ? 'st-settled' : 'st-pending'}`}>
+							<span className="v num">
 								{alone} of {safety.length}
 							</span>
 						</div>
@@ -274,7 +274,7 @@ export function Sovereignty() {
 										</span>
 									</span>
 									<span className="r">
-										<span className={`v num ${entry.riskUsd > 0 ? 'st-inflight' : 'st-settled'}`}>{entry.riskUsd > 0 ? `${formatUsd(entry.riskUsd)} at risk` : 'nothing at risk'}</span>
+										<span className={`v num${entry.riskUsd > 0 ? ' st-risk' : ''}`}>{entry.riskUsd > 0 ? `${formatUsd(entry.riskUsd)} at risk` : 'nothing at risk'}</span>
 										<span className="u num">{entry.owedUsd > 0 ? `you owe ${formatUsd(entry.owedUsd)}` : entry.securedUsd > 0 ? `${formatUsd(entry.securedUsd)} secured` : ''}</span>
 									</span>
 								</span>

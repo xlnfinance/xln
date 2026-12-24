@@ -10,7 +10,7 @@ export function CreditLimitNotice({ wallet }: { wallet: WalletView }) {
   const full = fullCreditLimits(wallet.accounts);
   if (full.length === 0) return null;
   return (
-    <section className="note" role="status" aria-label="Credit limit full" data-testid="credit-limit-full">
+    <section className="notice" role="status" aria-label="Credit limit full" data-testid="credit-limit-full">
       {full.map(line => {
         const meta = getTokenMeta(line.tokenId);
         return (

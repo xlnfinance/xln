@@ -178,7 +178,7 @@ export function ClausesPanel({ account }: { account: AccountView }) {
 				</div>
 				<div className="kv">
 					<span className="k">Happy-path Jurisdiction gas</span>
-					<span className="v num st-settled">0 gas (off-chain settlement)</span>
+					<span className="v num">0 gas (off-chain settlement)</span>
 				</div>
 			</div> : <p role="alert">{preview.error}</p>}
 		</div>

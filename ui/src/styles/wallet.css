@@ -935,8 +935,6 @@ button.crumb:hover {
 	margin: 4px 0 16px;
 }
 
-
-
 /* ---------- wallet access ---------- */
 
 .gate-sheet {
@@ -1208,11 +1206,11 @@ details[open] > summary::before {
 }
 
 .bk-depth.bid {
-	background: var(--reserve);
+	background: var(--ink-3);
 }
 
 .bk-depth.ask {
-	background: var(--dispute);
+	background: var(--ink-3);
 }
 
 .desk-frame {
@@ -1257,7 +1255,6 @@ details[open] > summary::before {
 	background: var(--line);
 }
 
-
 /* Desk: the lane table takes the full width; recent activity and the book share the row below. */
 .desk-stack {
 	display: flex;
@@ -1269,41 +1266,6 @@ details[open] > summary::before {
 .desk-stack .desk-grid {
 	grid-template-columns: minmax(0, 1fr) 360px;
 	gap: 16px;
-}
-
-/* A standing warning at the top of a screen: institutional navy, one line of action. */
-.notice {
-	display: flex;
-	align-items: flex-start;
-	gap: 10px;
-	margin: 0 0 20px;
-	padding: 12px 14px;
-	border-radius: 12px;
-	background: var(--debt-dim);
-	box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--debt) 28%, transparent);
-	font-size: 13px;
-	line-height: 1.5;
-	color: var(--ink);
-}
-
-.notice > svg {
-	color: var(--debt);
-	margin-top: 2px;
-}
-
-.notice strong {
-	color: var(--debt);
-}
-
-/* A fact, not a warning. */
-.notice.calm {
-	background: var(--surface-2);
-	box-shadow: inset 0 0 0 1px var(--line);
-}
-
-.notice.calm > svg,
-.notice.calm strong {
-	color: inherit;
 }
 
 .error-text details {

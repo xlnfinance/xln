@@ -297,17 +297,17 @@ export function ManageSheet({
             <p className="note" role="status">Waiting for verified asset and hub fee terms.</p>
           ) : null}
           {pendingRequest > 0n ? (
-            <p className="note" role="status" style={{ color: 'var(--debt)' }}>
+            <p className="note issue" role="status">
               {`Pending hub deposit: ${formatExactMoney(pendingRequest, meta.decimals)} ${meta.symbol} is not final on the network yet. If the hub cannot lock the money in time, it returns the fee.`}
             </p>
           ) : null}
           {feeExceedsCapacity ? (
-            <p className="note" role="alert" style={{ color: 'var(--risk)' }}>
+            <p className="note issue" role="alert">
               {`Upfront fee exceeds available capacity (${formatExactMoney(outCapacity, meta.decimals)} ${meta.symbol}).`}
             </p>
           ) : null}
           {excess > 0n && amount > 0n ? (
-            <p className="note" style={{ color: 'var(--debt)' }}>
+            <p className="note issue">
               {formatExactMoney(excess, meta.decimals)} {meta.symbol} waits until they owe more (fee still charged now).
             </p>
           ) : null}

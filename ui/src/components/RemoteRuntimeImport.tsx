@@ -69,7 +69,7 @@ export function RemoteRuntimeImport({
           Load the runtime list from {window.location.host}. Review the endpoints before authorizing connections.
         </p>
         {error && (
-          <div role="alert" className="gate-error">
+          <div role="alert" className="notice gate-error">
             <ErrorText message={error} />
           </div>
         )}

@@ -135,8 +135,8 @@ export function ReplicaInspector() {
                 {bytecode.map(row => (
                   <div key={row.name} className="kv">
                     <span className="k">{row.name} · <code className="mono">{shortId(row.address)}</code></span>
-                    <span className="v mono" style={{ color: row.error || (row.bytes ?? 0) > 24_576 ? 'var(--dispute)' : 'var(--coll)' }}>
-                      {row.error || `${(row.bytes ?? 0).toLocaleString()} / 24,576 B`}
+                    <span className="v mono">
+                      {row.error || `${(row.bytes ?? 0).toLocaleString()} / 24,576 B${(row.bytes ?? 0) > 24_576 ? ' · too large to deploy' : ''}`}
                     </span>
                   </div>
                 ))}

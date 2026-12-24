@@ -13,14 +13,6 @@
 		var(--bg);
 }
 
-/* Keep catchup / jurisdiction banners cleanly in document flow so they never occlude cards. */
-.jurisdiction-banner {
-	position: relative;
-	z-index: 2;
-	margin-bottom: 14px;
-	border-radius: var(--radius-l);
-}
-
 /* Institutional balance sheet hero card */
 .panel.wallet-overview {
 	border: 1px solid var(--line-2);
@@ -311,13 +303,10 @@
 }
 
 .sec-chip b { color: var(--ink); font-weight: 600; }
-.sec-chip.secured { border-color: color-mix(in srgb, var(--coll) 34%, var(--line)); }
-.sec-chip.risk { border-color: color-mix(in srgb, var(--risk) 38%, var(--line)); color: var(--ink); }
-.sec-chip.debt { border-color: color-mix(in srgb, var(--debt) 38%, var(--line)); color: var(--ink); }
-.sec-chip.hold { border-color: color-mix(in srgb, var(--hold) 40%, var(--line)); color: var(--hold); }
+.sec-chip.risk { color: var(--ink); }
+.sec-chip.debt { color: var(--ink); }
+.sec-chip.hold { color: var(--hold); }
 .sec-chip.dispute {
-	border-color: color-mix(in srgb, var(--dispute) 55%, var(--line));
-	background: var(--dispute-dim);
 	color: var(--dispute);
 	font-weight: 600;
 }
@@ -365,14 +354,6 @@
 	border-radius: 12px;
 	padding: 12px 14px;
 	background: var(--surface);
-}
-
-.recovery-coverage-card.tone-protected .side-box {
-	border-color: color-mix(in srgb, var(--coll) 36%, var(--line-2));
-}
-
-.recovery-coverage-card.tone-danger .side-box {
-	border-color: color-mix(in srgb, var(--dispute) 50%, var(--line-2));
 }
 
 .recovery-coverage-head {
@@ -556,13 +537,9 @@
 }
 .what-if-strip {
 	margin-top: 8px;
-	padding: 6px 10px;
-	border-radius: 8px;
-	border: 1px dashed color-mix(in srgb, var(--accent) 55%, var(--line-2));
-	background: color-mix(in srgb, var(--accent-dim) 45%, transparent);
 	font-size: 12px;
 	font-variant-numeric: tabular-nums;
-	color: var(--display);
+	color: var(--ink);
 }
 .anatomy-cell.interactive {
 	cursor: pointer;
@@ -669,9 +646,8 @@
 	margin-top: 8px;
 	padding: 9px 11px;
 	border-radius: var(--radius-m);
-	border: 1px solid color-mix(in srgb, var(--coll) 30%, var(--line-2));
+	border: 1px solid var(--line-2);
 	background: var(--surface);
-	box-shadow: var(--shadow-card);
 }
 .recipient-stamp-seal {
 	width: 30px;
@@ -682,9 +658,8 @@
 	place-items: center;
 	font-size: 13px;
 	font-weight: 700;
-	color: var(--coll);
-	background: var(--coll-dim);
-	box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--coll) 48%, transparent);
+	color: var(--ink-2);
+	background: var(--surface-3);
 }
 .recipient-stamp-body {
 	flex: 1;
@@ -713,8 +688,8 @@
 	gap: 3px;
 	padding: 1px 6px;
 	border-radius: var(--radius-pill);
-	background: var(--coll-dim);
-	color: var(--coll);
+	background: var(--surface-3);
+	color: var(--ink-2);
 	font-size: 10.5px;
 	font-weight: 600;
 	flex: none;

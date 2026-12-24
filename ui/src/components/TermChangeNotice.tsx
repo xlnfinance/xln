@@ -44,7 +44,7 @@ export function TermChangeNotice({
   });
   if (notices.length === 0) return null;
   return (
-    <section className="note" role="status" aria-label="Bank term changes" data-testid="term-change-notice">
+    <section className="notice" role="status" aria-label="Bank term changes" data-testid="term-change-notice">
       {notices.map(({ account, key, changes, effectiveAt }) => (
         <div key={key}>
           {changes.map(([term, from, to, unit]) => (

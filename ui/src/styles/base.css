@@ -165,6 +165,9 @@ button.hash.copy:hover {
 .st-settled {
 	color: var(--coll);
 }
+.st-risk {
+	color: var(--risk);
+}
 .st-inflight {
 	color: var(--hold);
 }
@@ -259,4 +262,30 @@ p.state {
 }
 .skip-link:focus {
   top: 12px;
+}
+
+/* What a person must read before going on: an outage, a refusal, a deadline. The words carry the state, not a color. */
+.notice {
+	padding: 12px 16px;
+	border: 1px solid var(--line-2);
+	border-radius: var(--radius-m);
+	background: var(--surface-solid);
+	color: var(--ink);
+	font-size: 13px;
+	line-height: 1.5;
+	text-align: left;
+	overflow-wrap: anywhere;
+}
+.app .ledger-content > .notice,
+.wallet-home > .notice {
+	margin-bottom: 16px;
+}
+.notice p + p,
+.notice .btn {
+	margin-top: 8px;
+}
+/* A failure or a warning beside the thing it is about. Red is kept for disputes and debt. */
+.issue {
+	color: var(--ink);
+	font-weight: 500;
 }

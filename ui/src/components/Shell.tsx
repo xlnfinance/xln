@@ -9,7 +9,6 @@ import { Palette } from './Palette';
 import { JurisdictionBanner } from './JurisdictionBanner';
 import { ProtectionNotice } from './ProtectionNotice';
 import { WebSecurityBanner } from './WebSecurityBanner';
-import { getJurisdictionBadgeInfo } from '@xln/frontend/lib/utils/identity/jurisdictionBadge';
 import { Tour } from './Tour';
 import { Guide } from './guide/Guide';
 import { useExternalWalletSync } from '../runtime/financial/external';
@@ -155,13 +154,7 @@ export function Shell({ children }: { children: ReactNode }) {
   );
 
   return (
-    <div
-      className="app ledger-app jurisdiction-surface"
-      data-jurisdiction={
-        getJurisdictionBadgeInfo(wallet.jurisdiction, network?.chainId)
-          ?.className ?? 'generic'
-      }
-    >
+    <div className="app ledger-app">
       <Palette />
       <LedgerLayout navigation={
         <nav className="ledger-primary" aria-label="Primary">

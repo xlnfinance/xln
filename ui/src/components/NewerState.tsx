@@ -131,7 +131,7 @@ export function LoadNewerState() {
             )}
           </div>
         )}
-        {error && <div className="note st-dispute" role="alert"><ErrorText message={error} /></div>}
+        {error && <div className="note issue" role="alert"><ErrorText message={error} /></div>}
       </div>
     </>
   );
@@ -162,7 +162,7 @@ export function ReplacingState() {
                   if (chosen) void run(() => file.check(chosen));
                 }} />
             </label>
-            {error && <div className="note st-dispute" role="alert"><ErrorText message={error} /></div>}
+            {error && <div className="note issue" role="alert"><ErrorText message={error} /></div>}
             <button type="button" className="btn" onClick={file.download}>Save the file again</button>
             <button type="button" className="btn quiet" onClick={file.keep}>Go on with the state on this device</button>
           </div>

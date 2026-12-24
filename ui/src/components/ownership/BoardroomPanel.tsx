@@ -179,8 +179,8 @@ export function BoardroomPanel({
 								<span className="mono faint" style={{ fontSize: 11 }}>{shortId(proposal.id, 6, 4)}</span>
 							</div>
 							<div aria-label="Proposal vote tally bar" style={{ display: 'flex', height: 6, borderRadius: 3, overflow: 'hidden', background: 'rgba(255,255,255,0.08)', margin: '6px 0' }}>
-								<div style={{ width: `${proposal.yesPct}%`, background: 'var(--coll)' }} title={`Yes ${proposal.yesWeight.toString()}`} />
-								<div style={{ width: `${proposal.noPct}%`, background: 'var(--debt)' }} title={`No ${proposal.noWeight.toString()}`} />
+								<div style={{ width: `${proposal.yesPct}%`, background: 'var(--accent)' }} title={`Yes ${proposal.yesWeight.toString()}`} />
+								<div style={{ width: `${proposal.noPct}%`, background: 'var(--ink-3)' }} title={`No ${proposal.noWeight.toString()}`} />
 								<div style={{ width: `${proposal.abstainPct}%`, background: 'var(--line-2)' }} title={`Abstain ${proposal.abstainWeight.toString()}`} />
 							</div>
 							<div className="num faint" style={{ fontSize: 12 }}>

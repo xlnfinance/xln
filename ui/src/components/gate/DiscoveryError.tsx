@@ -22,7 +22,7 @@ export function DiscoveryError({ error, onRetry, restart, networkChanged }: Prop
     );
   }
   return (
-    <div className="gate-error" role="alert">
+    <div className="notice gate-error" role="alert">
       <ErrorText message={error} />
       <button type="button" className="btn" onClick={onRetry}>Retry</button>
     </div>

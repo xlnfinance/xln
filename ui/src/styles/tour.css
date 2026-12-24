@@ -75,11 +75,11 @@
 .tour-card .btn.quiet.sm:hover { background: rgba(255, 255, 255, 0.16); }
 
 .tutorial-target {
-  outline: 2px solid var(--jurisdiction-color, var(--accent));
+  outline: 2px solid var(--accent);
   outline-offset: 3px;
   box-shadow:
-    0 0 0 5px color-mix(in srgb, var(--jurisdiction-color, var(--accent)) 22%, transparent),
-    0 0 18px color-mix(in srgb, var(--jurisdiction-color, var(--accent)) 35%, transparent);
+    0 0 0 5px color-mix(in srgb, var(--accent) 22%, transparent),
+    0 0 18px color-mix(in srgb, var(--accent) 35%, transparent);
   scroll-margin-top: 24px;
   animation: tutorial-target-glow 2s ease-in-out infinite;
 }
@@ -87,13 +87,13 @@
 @keyframes tutorial-target-glow {
   0%, 100% {
     box-shadow:
-      0 0 0 5px color-mix(in srgb, var(--jurisdiction-color, var(--accent)) 22%, transparent),
-      0 0 16px color-mix(in srgb, var(--jurisdiction-color, var(--accent)) 32%, transparent);
+      0 0 0 5px color-mix(in srgb, var(--accent) 22%, transparent),
+      0 0 16px color-mix(in srgb, var(--accent) 32%, transparent);
   }
   50% {
     box-shadow:
-      0 0 0 8px color-mix(in srgb, var(--jurisdiction-color, var(--accent)) 10%, transparent),
-      0 0 24px color-mix(in srgb, var(--jurisdiction-color, var(--accent)) 46%, transparent);
+      0 0 0 8px color-mix(in srgb, var(--accent) 10%, transparent),
+      0 0 24px color-mix(in srgb, var(--accent) 46%, transparent);
   }
 }
 

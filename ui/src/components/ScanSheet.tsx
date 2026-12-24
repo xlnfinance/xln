@@ -139,7 +139,7 @@ export function ScanSheet({ onDecode, onClose }: { onDecode: (value: string) => 
 			</div>
 			{status ? <p className="note">{status}</p> : null}
 			{error ? (
-				<p role="status" style={{ color: 'var(--dispute)', fontSize: 13 }}>{error}</p>
+				<p role="status" className="note issue">{error}</p>
 			) : null}
 			<label className="btn quiet sm" style={{ marginTop: 8, display: 'inline-block', cursor: 'pointer' }} data-testid="scan-upload">
 				Upload a QR image

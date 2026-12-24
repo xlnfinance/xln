@@ -31,7 +31,7 @@ export function BankRequestsNotice({ wallet }: { wallet: WalletView }) {
   const waiting = wallet.frame?.activeEntity?.core.lendingRequests?.length ?? 0;
   if (waiting === 0) return null;
   return (
-    <section className="note" role="status" aria-label="Requests from borrowers" data-testid="bank-requests-notice">
+    <section className="notice" role="status" aria-label="Requests from borrowers" data-testid="bank-requests-notice">
       Borrowers wait for your answer: {waiting === OPEN_REQUESTS_SHOWN ? `${waiting} or more` : waiting}.{' '}
       <button type="button" className="btn sm" onClick={() => navigate('/lend')}>See the requests</button>
     </section>
