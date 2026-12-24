@@ -56,6 +56,10 @@ export type NetworkStepMotion = {
   jFinalized: number;
 };
 
+/** Something of this step happened on the chain or was sent to it. */
+export const reachedChain = (motion: NetworkStepMotion | null): boolean =>
+  Boolean(motion && (motion.jFinalized > 0 || motion.pulses.length > 0 || motion.jSubmissions.length > 0));
+
 export type NetworkStepMotionInput = {
   key: string;
   /** Null for the first step of a timeline: there is nothing to compare against. */

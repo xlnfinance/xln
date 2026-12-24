@@ -28,6 +28,7 @@ import { deserializeTaggedJson, serializeTaggedJson } from '@xln/core/protocol/s
 import { normalizeRuntimeTimelineIndex, type RuntimeTimelineIndex } from './runtimeGraphTimeline';
 import { isUnknownRecord, rejectExtraKeys } from '#lib/utils/boundary/index.ts';
 import { decodeNetworkMachineCue, type NetworkMachineCue } from '../networkMachine';
+import { stillHeights } from './moneyPicture';
 
 const INDEX_PAGE_SIZE = 250;
 const INDEX_SCAN_LIMIT = 2_000;
@@ -38,6 +39,8 @@ const GRAPH_FRAME_LIMIT = 500;
 export type NetworkTimelineSource = {
   readonly runtimeId: string;
   readonly cues?: NetworkMachineCue[];
+  /** A recording knows which of its frames change nothing on the table. */
+  still?(): ReadonlySet<number>;
   readIndex(): Promise<RuntimeTimelineIndex>;
   readGraphFrame(height: number): Promise<RuntimeAdapterGraphFrame>;
   /** Activity events inside [fromHeight, toHeight], ascending by height then id. */
@@ -185,10 +188,12 @@ export const trailNetworkTimelineSource = (trail: NetworkTrail): NetworkTimeline
   if (!runtimeId) throw new Error('NETWORK_TIMELINE_RUNTIME_ID_REQUIRED');
   const index = normalizeRuntimeTimelineIndex(trail.index);
   const activity = [...(trail.activity ?? [])].sort(compareActivity);
+  let still: ReadonlySet<number> | null = null;
 
   return {
     runtimeId,
     cues: trail.cues ?? [],
+    still: () => still ??= stillHeights({ runtimeId, index, frames: trail.frames, activity }),
     readIndex: async () => index,
     readGraphFrame: async (height: number) => {
       const target = requireHeight(height, 'NETWORK_TIMELINE_FRAME_HEIGHT_INVALID');

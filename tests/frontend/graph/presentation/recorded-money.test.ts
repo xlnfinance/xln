@@ -13,10 +13,11 @@ import { materializeRuntimeGraphReplicas } from '../../../../frontend/src/lib/ne
 import { DEMO_STORY } from '../../../../frontend/src/lib/network3d/timeline/demoStory';
 import { leadSentence } from '../../../../frontend/src/lib/network3d/timeline/networkCaption';
 import { accountsOfStep, resolveNetworkCueFocus } from '../../../../frontend/src/lib/network3d/timeline/networkCueFocus';
+import { changedAccounts } from '../../../../frontend/src/lib/network3d/timeline/moneyPicture';
 import { parseNetworkTrail, trailNetworkTimelineSource } from '../../../../frontend/src/lib/network3d/timeline/networkTimelineSource';
 import { accountsOf } from '../../../../frontend/src/lib/network3d/timeline/presentationStage';
 import { moneyScale, stageUnit } from '../../../../frontend/src/lib/view/panels/graph3d/graph3d-stage';
-import { changedAccounts, interpolateGraphReplicas } from '../../../../frontend/src/lib/view/panels/graph3d/presentation/graph3d-tween';
+import { interpolateGraphReplicas } from '../../../../frontend/src/lib/view/panels/graph3d/presentation/graph3d-tween';
 import { reserveBlocks } from '../../../../frontend/src/lib/view/panels/graph3d/table/graph3d-depository';
 import { layOutTable, tablePieces, type Table } from '../../../../frontend/src/lib/view/panels/graph3d/table/graph3d-table';
 
@@ -42,7 +43,7 @@ const draw = (graph: ReturnType<typeof mergeRuntimeGraphProjections>, replicas: 
 
 const openChapter = async (slug: string, lens: RuntimeGraphCanonicity = 'height') => {
   const source = trailNetworkTimelineSource(parseNetworkTrail(readFileSync(`frontend/static/demo-trails/${slug}.json`, 'utf8')));
-  const machine = presentationNetworkMachine(compileNetworkMachine([await source.readIndex()], { ...DEFAULT_NETWORK_MACHINE_CONFIG, cues: source.cues ?? [] }));
+  const machine = presentationNetworkMachine(compileNetworkMachine([await source.readIndex()], { ...DEFAULT_NETWORK_MACHINE_CONFIG, cues: source.cues ?? [] }), source.still!());
   return Promise.all(machine.steps.map(async (step) => {
     const frame = await source.readGraphFrame(step.event.height);
     const graph = mergeRuntimeGraphProjections([projectRuntimeGraphFrame(frame, { runtimeId: step.activeRuntimeId, adapterKind: 'browser' })], lens);
@@ -177,6 +178,22 @@ describe('the first payment on the table', () => {
 });
 
 describe('one step, one story', () => {
+  test('every step of a story brings new words or changes the table, and no change is folded away', async () => {
+    for (const { trail } of DEMO_STORY) {
+      const source = trailNetworkTimelineSource(parseNetworkTrail(readFileSync(`frontend/static/demo-trails/${trail}.json`, 'utf8')));
+      const still = source.still!();
+      const all = presentationNetworkMachine(compileNetworkMachine([await source.readIndex()], { ...DEFAULT_NETWORK_MACHINE_CONFIG, cues: source.cues ?? [] }), new Set()).steps;
+      const story = await openChapter(trail);
+      story.slice(1).forEach(({ step, cue }, index) => {
+        expect(!still.has(step.event.height) || cue !== story[index]!.cue, `${trail} h${step.event.height}`).toBe(true);
+      });
+      const told = new Set(story.map(({ step }) => step.event.height));
+      const folded = all.filter(({ event }) => !told.has(event.height));
+      expect(folded.length, trail).toBeGreaterThan(0);
+      expect(folded.every(({ event }) => still.has(event.height)), trail).toBe(true);
+    }
+  });
+
   test('the words under Details read the copy of the account that is on the table, through every lens', async () => {
     for (const lens of ['height', 'timestamp', 'left', 'right', 'hub'] as const) {
       for (const { frames, graph, step } of await openChapter('ahb', lens)) {

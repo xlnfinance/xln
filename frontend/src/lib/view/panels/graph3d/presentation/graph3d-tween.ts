@@ -6,6 +6,8 @@
 
 import * as THREE from 'three';
 import type { Delta } from '@xln/core/node/api/public/runtime-module';
+import { holderOf } from '#lib/network3d/timeline/moneyPicture.ts';
+import { canonicalAccountId } from '#lib/network3d/timeline/networkCueFocus.ts';
 import type { GraphAccountViewLike, GraphReplicaLike } from '../graph3d-helpers';
 
 const smoothstep = (rawT: number): number => {
@@ -86,10 +88,6 @@ function interpolateDebts(fromState: unknown, toState: unknown, easedT: number):
   });
 }
 
-const holderOf = (key: string, replica: GraphReplicaLike): string => String(replica.entityId || key.split(':')[0] || '').toLowerCase();
-
-const accountKey = (holder: string, peer: string): string => [holder, peer.toLowerCase()].sort().join(':');
-
 export function interpolateGraphReplicas(
   fromMap: ReadonlyMap<string, GraphReplicaLike>,
   toMap: ReadonlyMap<string, GraphReplicaLike>,
@@ -99,14 +97,14 @@ export function interpolateGraphReplicas(
   const fromByBank = new Map([...fromMap].map(([key, replica]) => [holderOf(key, replica), replica]));
   // An account may be read from the other bank's copy on the next step; it is still the same account.
   const fromAccounts = new Map([...fromByBank].flatMap(([holder, replica]) => (
-    [...(replica.state?.accounts ?? [])].map(([peer, account]): [string, GraphAccountViewLike] => [accountKey(holder, peer), account])
+    [...(replica.state?.accounts ?? [])].map(([peer, account]): [string, GraphAccountViewLike] => [canonicalAccountId(holder, peer), account])
   )));
   return new Map([...toMap].map(([key, target]): [string, GraphReplicaLike] => {
     const holder = holderOf(key, target);
     const source = fromByBank.get(holder);
     if (!source || !target.state) return [key, target];
     const accounts = new Map([...(target.state.accounts ?? [])].map(([peer, account]): [string, GraphAccountViewLike] => (
-      [peer, interpolateAccount(fromAccounts.get(accountKey(holder, peer)), account, easedT)]
+      [peer, interpolateAccount(fromAccounts.get(canonicalAccountId(holder, peer)), account, easedT)]
     )));
     const reserves = interpolateReserves(
       source.state?.reserves as ReadonlyMap<string, bigint> | undefined,
@@ -116,34 +114,6 @@ export function interpolateGraphReplicas(
     const debts = interpolateDebts(source.state, target.state, easedT);
     return [key, { ...target, state: { ...target.state, accounts, ...(reserves ? { reserves } : {}), ...(debts ? { debts } : {}) } }];
   }));
-}
-
-const inText = (value: unknown): string => JSON.stringify(value, (_, part: unknown) => (typeof part === 'bigint' ? String(part) : part));
-
-/** Everything about an account that its bar shows. */
-const accountMoney = (account: GraphAccountViewLike): unknown[] => [
-  Boolean(account.activeDispute),
-  [...account.state.deltas].map(([tokenId, { collateral, ondelta, offdelta, leftCreditLimit, rightCreditLimit, leftHold, rightHold }]) => (
-    [tokenId, collateral, ondelta + offdelta, leftCreditLimit, rightCreditLimit, leftHold, rightHold]
-  )),
-];
-
-/** Everything about the money that the table shows. Equal pictures need no motion. */
-export const moneyPicture = (replicas: ReadonlyMap<string, GraphReplicaLike>): string => inText([...replicas].map(([key, replica]) => [
-  holderOf(key, replica),
-  replica.state?.reserves instanceof Map ? [...replica.state.reserves] : replica.state?.reserves,
-  [...(replica.state?.accounts ?? [])].map(([peer, account]) => [peer, accountMoney(account)]),
-  (replica.state as { debts?: unknown } | null | undefined)?.debts,
-]));
-
-/** Ids of the accounts whose bars differ between two frames. */
-export function changedAccounts(before: ReadonlyMap<string, GraphReplicaLike>, after: ReadonlyMap<string, GraphReplicaLike>): string[] {
-  const picturesOf = (replicas: ReadonlyMap<string, GraphReplicaLike>): Map<string, string> => new Map([...replicas].flatMap(([key, replica]) => (
-    [...(replica.state?.accounts ?? [])].map(([peer, account]): [string, string] => [accountKey(holderOf(key, replica), peer), inText(accountMoney(account))])
-  )));
-  if (before.size === 0) return [];
-  const old = picturesOf(before);
-  return [...picturesOf(after)].filter(([id, picture]) => old.get(id) !== picture).map(([id]) => id);
 }
 
 export type StageScaleRuler = { label: string; widthPx: number };

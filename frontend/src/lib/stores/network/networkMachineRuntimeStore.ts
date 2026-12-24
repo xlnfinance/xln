@@ -96,10 +96,10 @@ export const assertNetworkMachineIsLive = (
 };
 
 /** A presentation plays the condensed story by default, or all raw R-frames when toggled in-place. */
-const compileCurrent = (indexes: RuntimeTimelineIndex[]): NetworkMachine => {
+const compileCurrent = (indexes: RuntimeTimelineIndex[], sources = [...activeSources.values()]): NetworkMachine => {
   const machine = compileNetworkMachine(indexes, get(networkMachineConfig));
   const presentation = get(networkMachinePresentation);
-  return presentation && !presentation.rawFrames ? presentationNetworkMachine(machine) : machine;
+  return presentation && !presentation.rawFrames ? presentationNetworkMachine(machine, stillFrames(sources)) : machine;
 };
 
 let refreshRequestId = 0;
@@ -110,6 +110,10 @@ let selectionRequestId = 0;
  * here, which is why the timeline, the graph and the captions need no mode switch.
  */
 const activeSources = new Map<string, NetworkTimelineSource>();
+
+/** Only a recording that plays alone is condensed: several live runtimes share no frame heights. */
+const stillFrames = ([source, ...others]: readonly NetworkTimelineSource[]): ReadonlySet<number> =>
+  (others.length === 0 ? source?.still?.() : undefined) ?? new Set();
 
 const setSources = (sources: NetworkTimelineSource[]): void => {
   activeSources.clear();
@@ -150,7 +154,7 @@ export const networkMachineRuntimeOperations = {
         sources.push(source);
         indexes.push(await source.readIndex());
       }
-      const machine = compileCurrent(indexes);
+      const machine = compileCurrent(indexes, sources);
       if (requestId !== refreshRequestId) return machine;
       setSources(sources);
       networkMachineRuntime.set({ ...emptyState(), indexes, machine });
@@ -169,7 +173,7 @@ export const networkMachineRuntimeOperations = {
       const source = trailNetworkTimelineSource(trail);
       installSourceCues(source);
       const indexes = [await source.readIndex()];
-      const machine = compileCurrent(indexes);
+      const machine = compileCurrent(indexes, [source]);
       if (requestId !== refreshRequestId) return machine;
       setSources([source]);
       networkMachineRuntime.set({ ...emptyState(), indexes, machine });
@@ -208,7 +212,7 @@ export const networkMachineRuntimeOperations = {
       const source = scenarioNetworkTimelineSource(runtimeId, recording.frames, recording.narration);
       installSourceCues(source);
       const indexes = [await source.readIndex()];
-      const machine = compileCurrent(indexes);
+      const machine = compileCurrent(indexes, [source]);
       if (requestId !== refreshRequestId) return machine;
       setSources([source]);
       networkMachineRuntime.set({ ...emptyState(), indexes, machine });

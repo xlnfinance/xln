@@ -68,7 +68,7 @@ describe('narration about an applied state', () => {
     ]);
     const full = await machineFor(trail);
     expect(full.steps).toHaveLength(5);
-    const presented = presentationNetworkMachine(full);
+    const presented = presentationNetworkMachine(full, new Set());
     expect(presented.steps.map((step) => [step.index, step.event.height])).toEqual([[0, 2], [1, 3], [2, 4]]);
     expect(activeNetworkMachineCue(presented.steps[0]!.cues)?.title).toBe('Starting point');
   });

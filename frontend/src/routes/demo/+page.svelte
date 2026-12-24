@@ -5,6 +5,7 @@
    */
   import { onMount } from 'svelte';
   import { DEMO_STORY, demoChapterHref } from '#lib/network3d/timeline/demoStory.ts';
+  import { stillHeights } from '#lib/network3d/timeline/moneyPicture.ts';
   import { fetchDemoNetworkTrail, type NetworkTrail } from '#lib/network3d/timeline/networkTimelineSource.ts';
   import { compileNetworkMachine, DEFAULT_NETWORK_MACHINE_CONFIG, presentationNetworkMachine } from '#lib/network3d/networkMachine.ts';
 
@@ -14,7 +15,7 @@
   let loadErrors = $state<Record<string, string>>({});
 
   const presentationSteps = (trail: NetworkTrail): number =>
-    presentationNetworkMachine(compileNetworkMachine([trail.index], { ...DEFAULT_NETWORK_MACHINE_CONFIG, cues: trail.cues ?? [] })).steps.length;
+    presentationNetworkMachine(compileNetworkMachine([trail.index], { ...DEFAULT_NETWORK_MACHINE_CONFIG, cues: trail.cues ?? [] }), stillHeights(trail)).steps.length;
 
   const duration = (steps: number): string => {
     const seconds = Math.round((steps * STEP_MS_AT_1X) / 1_000);

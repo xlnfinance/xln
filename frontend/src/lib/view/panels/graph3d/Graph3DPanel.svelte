@@ -22,8 +22,9 @@ import { networkMachineRuntime, networkMachineRuntimeOperations } from "#lib/sto
 import { networkMachineDemo, networkMachinePresentation, presentationWindow } from "#lib/stores/network/networkMachineDemoStore.ts";
 import { fetchDemoNetworkTrail } from "#lib/network3d/timeline/networkTimelineSource.ts";
 import { DEMO_STORY, demoChapterHref } from "#lib/network3d/timeline/demoStory.ts";
+import { changedAccounts, moneyPicture } from "#lib/network3d/timeline/moneyPicture.ts";
 import { activeNetworkMachineCue } from "#lib/network3d/networkMachine.ts";
-import { deriveNetworkStepMotion, type NetworkStepMotion } from "#lib/network3d/timeline/networkStepMotion.ts";
+import { deriveNetworkStepMotion, reachedChain, type NetworkStepMotion } from "#lib/network3d/timeline/networkStepMotion.ts";
 import { accountsOfStep, canonicalAccountId, resolveNetworkCueFocus } from "#lib/network3d/timeline/networkCueFocus.ts";
 import { mergeRuntimeGraphProjections, requireActionableGraphNodeRuntimeId, type MergedRuntimeGraph, type RuntimeGraphCanonicity, type RuntimeGraphProjection } from "#lib/network3d/runtimeGraphProjection.ts";
 import { materializeRuntimeGraphReplicas } from "#lib/network3d/runtimeGraphRender.ts";
@@ -51,7 +52,7 @@ import { PieceTable, pieceIdOf } from "./table/graph3d-pieces";
 import { keepBanksApart } from "./table/graph3d-spacing";
 import type { GraphEntityData, GraphEntityProfile, GraphRendererMode, GraphXLNRuntime } from "./graph3d-types";
 import { LENS_DEGREES, TABLE_UP, advanceCameraTween, aimAtWindow, currentCameraShot, frameTable, sameShot, shotFromCameraCue, tableSide, viewDirection, type CameraShot, type CameraTween, type Subject } from "./presentation/graph3d-director";
-import { changedAccounts, computeStageScaleRuler, interpolateGraphReplicas, moneyPicture, type StageScaleRuler } from "./presentation/graph3d-tween";
+import { computeStageScaleRuler, interpolateGraphReplicas, type StageScaleRuler } from "./presentation/graph3d-tween";
 import { buildRuntimeGraphProjections } from "./graph3d-runtime-projections";
 import { collectGraphTokenIds } from "./graph3d-actions";
 import { MONEY_SIDE, NODE_RADIUS, moneyScale, stageType, stageUnit } from "./graph3d-stage";
@@ -915,7 +916,6 @@ function currentStepMotion(): NetworkStepMotion | null {
   }
   return liveMotion.motion;
 }
-const reachedChain = (motion: NetworkStepMotion | null): boolean => Boolean(motion && (motion.jFinalized > 0 || motion.pulses.length > 0 || motion.jSubmissions.length > 0));
 /** The frames of the step before, seen through the same lens. */
 function replicasBefore(): Replicas {
   const { previousFrames } = $networkMachineRuntime;

@@ -264,9 +264,10 @@ const cueBeatsAt = (cues: readonly NetworkMachineCue[], event: RuntimeTimelineFr
 /**
  * Presentation: the steps between the last condensing cue and the first ending cue. The
  * condensing cue summarises the setup frames before it, so the audience starts at the state
- * the story is about; an ending cue closes the story before later test frames.
+ * the story is about; an ending cue closes the story before later test frames. A `still` frame
+ * changes nothing on the table, so under the caption of the step before it is no step of its own.
  */
-export const presentationNetworkMachine = (machine: NetworkMachine): NetworkMachine => {
+export const presentationNetworkMachine = (machine: NetworkMachine, still: ReadonlySet<number>): NetworkMachine => {
   let start = 0;
   let end = machine.steps.length;
   machine.steps.forEach((step, index) => {
@@ -275,9 +276,11 @@ export const presentationNetworkMachine = (machine: NetworkMachine): NetworkMach
     if (cue.condensePrior === true) start = index;
     if (cue.endsPresentation === true && end === machine.steps.length) end = index + 1;
   });
-  if (start === 0 && end === machine.steps.length) return machine;
-  if (end <= start) throw new Error(`NETWORK_MACHINE_PRESENTATION_RANGE_INVALID:${start}:${end}`);
-  return { ...machine, steps: machine.steps.slice(start, end).map((step, index) => ({ ...step, index })) };
+  if (machine.steps.length > 0 && end <= start) throw new Error(`NETWORK_MACHINE_PRESENTATION_RANGE_INVALID:${start}:${end}`);
+  const story = machine.steps.slice(start, end).filter((step, index, steps) => (
+    index === 0 || !still.has(step.event.height) || activeNetworkMachineCue(step.cues) !== activeNetworkMachineCue(steps[index - 1]!.cues)
+  ));
+  return { ...machine, steps: story.map((step, index) => ({ ...step, index })) };
 };
 
 export const parseNetworkMachineConfig = (value: string): NetworkMachineConfig => {
