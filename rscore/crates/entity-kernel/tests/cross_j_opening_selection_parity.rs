@@ -383,7 +383,7 @@ fn rust_selector_matches_every_typescript_cross_j_opening_vector() {
         fixture.canonical_source,
         "TypeScript selectCrossJOpeningAccountProposalTxs"
     );
-    assert_eq!(fixture.cases.len(), 35);
+    assert_eq!(fixture.cases.len(), 36);
 
     for case in fixture.cases {
         let local = role(&case.local_role);

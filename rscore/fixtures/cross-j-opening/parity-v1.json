@@ -250,10 +250,15 @@
     },
     {
       "expected": {
-        "kind": "wait",
-        "selected": [],
-        "selectedTxDigests": [],
-        "work": false
+        "frameHash": "0xf0c64f809490dd346502de8ca85aee7d050a1ee1ff096ac30e1ad451b2b508c1",
+        "kind": "selected",
+        "selected": [
+          "pull:a-big"
+        ],
+        "selectedTxDigests": [
+          "0x8e0a1c253ffbd906824cc736818f17acc459b3d4ec56366fc42eb88c8bff0988"
+        ],
+        "work": true
       },
       "localMempool": [
         "pull:a-big",
@@ -261,11 +266,29 @@
       ],
       "localRole": "source-hub",
       "localRoom": 999,
-      "name": "sibling-pending-without-local-room-waits",
+      "name": "a-lock-without-room-waits-for-no-frozen-sibling",
       "siblingMempool": [
         "pull:b"
       ],
       "siblingPending": [
+        "pull:a-big"
+      ]
+    },
+    {
+      "expected": {
+        "kind": "ordinary",
+        "selected": [],
+        "selectedTxDigests": [],
+        "work": true
+      },
+      "localMempool": [
+        "pull:a-big",
+        "ordinary"
+      ],
+      "localRole": "source-hub",
+      "localRoom": 999,
+      "name": "a-lock-without-room-is-ordinary-work",
+      "siblingMempool": [
         "pull:a-big"
       ]
     },
@@ -282,15 +305,12 @@
         "work": true
       },
       "localMempool": [
-        "pull:a-big",
+        "pull:a",
         "ordinary"
       ],
       "localRole": "source-hub",
-      "localRoom": 999,
       "name": "waiting-opening-lets-other-work-go",
-      "siblingMempool": [
-        "pull:a-big"
-      ]
+      "siblingMempool": []
     },
     {
       "expected": {
@@ -637,13 +657,15 @@
     },
     {
       "expected": {
-        "frameHash": "0x45eb5d3e0e9c35f6830ee7b54a601345244bfd96073616b77a1423c5e65801fe",
+        "frameHash": "0x2e15cc949fb44ff95adb60bc55fe0a0e2601f929ea66a86f0c62a465543afa1a",
         "kind": "selected",
         "selected": [
-          "ordinary"
+          "ordinary",
+          "pull:b-big"
         ],
         "selectedTxDigests": [
-          "0xaf0d6f8ab8b825c0ec06b490feb45304ab21f6f3609c321adf5cb8bb22aab402"
+          "0xaf0d6f8ab8b825c0ec06b490feb45304ab21f6f3609c321adf5cb8bb22aab402",
+          "0xf8dd0e8efeda6873ea0ab51699916cdee508a1978c666cae109b39fe19b547c1"
         ],
         "work": true
       },
@@ -664,12 +686,14 @@
     },
     {
       "expected": {
-        "frameHash": "0xb66cde2227214f53fd98348e5bae202a59317c900975976f76b9bdb2b015df9a",
+        "frameHash": "0xb606f1606d3b632f6499e3bfad111dc13b0d220e63679703e69927b3a6b479c7",
         "kind": "selected",
         "selected": [
+          "pull:b-big",
           "close:a"
         ],
         "selectedTxDigests": [
+          "0xf8dd0e8efeda6873ea0ab51699916cdee508a1978c666cae109b39fe19b547c1",
           "0x9dde323bbcbc397a1220b7214cb5029d477a5c8e46e03b4f76dd43649bd8e63d"
         ],
         "work": true
@@ -681,7 +705,7 @@
       ],
       "localRole": "source-hub",
       "localRoom": 999,
-      "name": "a-close-frees-the-room-a-waiting-opening-needs",
+      "name": "a-lock-without-room-waits-for-no-close",
       "siblingMempool": [
         "pull:b-big",
         "close:c"

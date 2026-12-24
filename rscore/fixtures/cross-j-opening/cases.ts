@@ -317,7 +317,7 @@ export const CROSS_J_OPENING_VECTOR_SPECS: readonly CrossJOpeningVectorSpec[] = 
     siblingRoom: 2_000,
   },
   {
-    name: 'sibling-pending-without-local-room-waits',
+    name: 'a-lock-without-room-waits-for-no-frozen-sibling',
     localRole: 'source-hub',
     localMempool: ['pull:a-big', 'pull:b'],
     siblingMempool: ['pull:b'],
@@ -325,11 +325,17 @@ export const CROSS_J_OPENING_VECTOR_SPECS: readonly CrossJOpeningVectorSpec[] = 
     localRoom: 999,
   },
   {
-    name: 'waiting-opening-lets-other-work-go',
+    name: 'a-lock-without-room-is-ordinary-work',
     localRole: 'source-hub',
     localMempool: ['pull:a-big', 'ordinary'],
     siblingMempool: ['pull:a-big'],
     localRoom: 999,
+  },
+  {
+    name: 'waiting-opening-lets-other-work-go',
+    localRole: 'source-hub',
+    localMempool: ['pull:a', 'ordinary'],
+    siblingMempool: [],
   },
   {
     name: 'settlement-submission-goes-before-the-opening-it-freezes',
@@ -442,7 +448,7 @@ export const CROSS_J_OPENING_VECTOR_SPECS: readonly CrossJOpeningVectorSpec[] = 
     localRoom: 999,
   },
   {
-    name: 'a-close-frees-the-room-a-waiting-opening-needs',
+    name: 'a-lock-without-room-waits-for-no-close',
     localRole: 'source-hub',
     localMempool: ['pull:b-big', 'close:a', 'close:c'],
     siblingMempool: ['pull:b-big', 'close:c'],
