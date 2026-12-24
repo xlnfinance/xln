@@ -1,11 +1,12 @@
+import type { ReactNode } from 'react';
 import { requestBatchSpeedUp } from '../runtime/financial/batch-fees';
 import { requireAdapter } from '../runtime/adapter';
 import { BatchFeeWarning } from './BatchFeeWarning';
 import { GasNoticeView } from './GasNotice';
-import { useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import { useChainRead, useSubmission } from '../runtime/hooks';
 import type { JBatch, JFeeQuote, JGasCheck } from '@xln/core/node/api/public/runtime-module';
-import { Icon } from './Icons';
+import { Icon, type IconName } from './Icons';
 import { useApp } from '../runtime/store';
 import { sendEntityTxs } from '../runtime/tx';
 import { formatFee, formatMoney } from '../runtime/format';
@@ -15,79 +16,140 @@ import { nativeGasAsset, reservePreview, reserveWarning } from '../runtime/finan
 import { displayEntityName, type WalletView } from '../runtime/views';
 import { releaseFundingDrafts } from '../runtime/financial/funding-submission';
 
-type Item = { key: string; title: string; detail: string };
+/** One operation: what it is, with whom, and line by line what it does and with how much. */
+type Item = { key: string; icon: IconName; title: string; lines: Array<{ note: string; amount?: string }> };
 
-const normalizeId = (value: unknown): String => String(value || '').trim().toLowerCase();
+const normalizeId = (value: unknown): string => String(value || '').trim().toLowerCase();
 /** A reserve-to-wallet recipient is an address left-padded to 32 bytes; the signer must see the address itself. */
 const walletAddress = (value: unknown): string => {
-	const hex = String(normalizeId(value));
+	const hex = normalizeId(value);
 	return hex.length === 66 && /^0x0{24}/.test(hex) ? `0x${hex.slice(26)}` : hex;
 };
 
-/** One line per queued on-chain operation, in the order the Depository applies them. */
-export function batchItems(batch: JBatch, self: string, names: Map<string, string>): Item[] {
+/** Every queued operation, in the order in which the contract carries it out. */
+export function batchItems(batch: JBatch, { entityId: self, names, accounts }: Pick<WalletView, 'entityId' | 'names' | 'accounts'>): Item[] {
 	const money = (tokenId: number, amount: bigint): string => {
 		const meta = getTokenMeta(tokenId);
-		return `${formatMoney(amount, meta.decimals)} ${meta.symbol}`;
+		return `${formatMoney(amount < 0n ? -amount : amount, meta.decimals)} ${meta.symbol}`;
 	};
 	const who = (id: unknown): string => displayEntityName(names, String(id || ''));
+	/** What the last balance that both sides signed says about an account. */
+	const balance = (id: unknown): Item['lines'] =>
+		(accounts.find(account => account.counterpartyId === normalizeId(id))?.tokens ?? []).filter(token => token.signed !== 0n)
+			.map(token => ({ note: token.signed > 0n ? 'Your balance there' : 'You owe there', amount: money(token.tokenId, token.signed) }));
 	const items: Item[] = [];
-	(batch.externalTokenToReserve ?? []).forEach((op, index) =>
-		items.push({ key: `e2r-${index}`, title: 'Jurisdiction → Reserve', detail: `${money(op.internalTokenId, op.amount)} to ${normalizeId(op.entity) === self || !op.entity ? 'you' : who(op.entity)}` }),
-	);
-	(batch.reserveToReserve ?? []).forEach((op, index) =>
-		items.push({ key: `r2r-${index}`, title: normalizeId(op.receivingEntity) === self ? 'Reserve ← Reserve' : 'Reserve → Reserve', detail: `${money(op.tokenId, op.amount)} to ${who(op.receivingEntity)}` }),
-	);
-	(batch.collateralToReserve ?? []).forEach((op, index) =>
-		items.push({ key: `c2r-${index}`, title: 'Account → Reserve', detail: `${money(op.tokenId, op.amount)} from ${who(op.counterparty)}` }),
-	);
+	(batch.externalTokenToReserve ?? []).forEach((op, index) => items.push({
+		key: `e2r-${index}`, icon: 'receive',
+		title: normalizeId(op.entity) === self || !op.entity ? 'Deposit to your reserve' : `Deposit to the reserve of ${who(op.entity)}`,
+		lines: [{ note: 'From your address on the network', amount: money(op.internalTokenId, op.amount) }],
+	}));
+	(batch.reserveToReserve ?? []).forEach((op, index) => items.push({
+		key: `r2r-${index}`, icon: 'pay', title: `Payment to ${who(op.receivingEntity)}`,
+		// A shortened id can be imitated, so without a name the whole one is shown.
+		lines: [{ note: `From your reserve to ${names.has(normalizeId(op.receivingEntity)) ? 'theirs' : op.receivingEntity}`, amount: money(op.tokenId, op.amount) }],
+	}));
+	(batch.collateralToReserve ?? []).forEach((op, index) => items.push({
+		key: `c2r-${index}`, icon: 'receive', title: `Move out of your account with ${who(op.counterparty)}`,
+		lines: [{ note: 'To your reserve', amount: money(op.tokenId, op.amount) }],
+	}));
 	(batch.settlements ?? []).forEach((op, index) => {
-		const other = normalizeId(op.leftEntity) === self ? op.rightEntity : op.leftEntity;
-		items.push({ key: `settle-${index}`, title: 'Settlement', detail: `with ${who(other)} · ${op.diffs?.length ?? 0} ${op.diffs?.length === 1 ? 'token' : 'tokens'}` });
+		const isLeft = normalizeId(op.leftEntity) === self;
+		const other = who(isLeft ? op.rightEntity : op.leftEntity);
+		items.push({
+			key: `settle-${index}`, icon: 'swap', title: `Settlement with ${other}`,
+			lines: [
+				...op.diffs.flatMap(({ tokenId, leftDiff, rightDiff, collateralDiff, ondeltaDiff }) => {
+					const [own, theirs, share] = isLeft ? [leftDiff, rightDiff, ondeltaDiff] : [rightDiff, leftDiff, collateralDiff - ondeltaDiff];
+					// Money that only changes its place leaves what a side owns as it was. The rest is a payment.
+					const paid = own + share;
+					return ([
+						[own, own > 0n ? 'From the account to your reserve' : 'From your reserve into the account'],
+						[theirs, theirs > 0n ? `From the account to the reserve of ${other}` : `From the reserve of ${other} into the account`],
+						[paid, paid > 0n ? `${other} pays you` : `You pay ${other}`],
+					] as const).filter(([amount]) => amount !== 0n).map(([amount, note]) => ({ note, amount: money(tokenId, amount) }));
+				}),
+				...(op.forgiveDebts ?? []).map(debt => ({
+					note: `${debt.leftIsDebtor === isLeft ? `${other} forgives your debt` : `You forgive the debt of ${other}`} in ${getTokenMeta(debt.tokenId).symbol}`,
+				})),
+			],
+		});
 	});
+	(batch.disputeStarts ?? []).forEach((op, index) => items.push({
+		key: `ds-${index}`, icon: 'shield', title: `Dispute start with ${who(op.counterentity)}`,
+		lines: [{ note: `The network gets the last balance you both signed. Then ${who(op.counterentity)} has time to answer.` }, ...balance(op.counterentity)],
+	}));
+	(batch.counterDisputes ?? []).forEach((op, index) => items.push({
+		key: `cd-${index}`, icon: 'shield', title: `Dispute answer to ${who(op.counterentity)}`,
+		lines: [{ note: 'The network gets a newer balance you both signed, and then pays by that one.' }, ...balance(op.counterentity)],
+	}));
+	(batch.revealSecrets ?? []).forEach((_, index) => items.push({
+		key: `rs-${index}`, icon: 'lock', title: 'Claim a locked payment', lines: [{ note: 'The network gets the secret that unlocks it.' }],
+	}));
+	(batch.hashLadderRegistrations ?? []).forEach((_, index) => items.push({
+		key: `hl-${index}`, icon: 'swap', title: 'Cross-network swap', lines: [{ note: 'The network gets the proof of how much was swapped.' }],
+	}));
+	(batch.disputeFinalizations ?? []).forEach((op, index) => items.push({
+		key: `df-${index}`, icon: 'shield', title: `Dispute end with ${who(op.counterentity)}`,
+		lines: [{ note: 'The collateral is paid out, then the reserve of the side that owes. What is still missing becomes a debt.' }, ...balance(op.counterentity)],
+	}));
 	(batch.reserveToCollateral ?? []).forEach((op, index) => {
-		for (const pair of op.pairs ?? []) items.push({ key: `r2c-${index}-${pair.entity}`, title: 'Reserve → Account', detail: `${money(op.tokenId, pair.amount)} with ${who(pair.entity)}` });
+		for (const pair of op.pairs ?? []) items.push({
+			key: `r2c-${index}-${pair.entity}`, icon: 'arrow',
+			title: `Move into ${normalizeId(op.receivingEntity) === self ? 'your account' : `the account of ${who(op.receivingEntity)}`} with ${who(pair.entity)}`,
+			lines: [{ note: 'From your reserve, as collateral', amount: money(op.tokenId, pair.amount) }],
+		});
 	});
-	(batch.reserveToExternalToken ?? []).forEach((op, index) =>
-		items.push({ key: `r2e-${index}`, title: 'Reserve → Jurisdiction', detail: `${money(op.tokenId, op.amount)} to ${walletAddress(op.receivingEntity)}` }),
-	);
-	(batch.disputeStarts ?? []).forEach((op, index) => items.push({ key: `ds-${index}`, title: 'Dispute start', detail: `against ${who(op.counterentity)}` }));
-	(batch.counterDisputes ?? []).forEach((op, index) => items.push({ key: `cd-${index}`, title: 'Dispute answer', detail: `to ${who(op.counterentity)}` }));
-	(batch.disputeFinalizations ?? []).forEach((op, index) => items.push({ key: `df-${index}`, title: 'Dispute end', detail: `with ${who(op.counterentity)}` }));
-	(batch.revealSecrets ?? []).forEach((_, index) => items.push({ key: `rs-${index}`, title: 'Claim a locked payment', detail: 'on the network' }));
-	(batch.hashLadderRegistrations ?? []).forEach((_, index) => items.push({ key: `hl-${index}`, title: 'Cross-network swap', detail: 'recorded on the network' }));
+	(batch.reserveToExternalToken ?? []).forEach((op, index) => items.push({
+		key: `r2e-${index}`, icon: 'pay', title: 'Withdrawal',
+		lines: [{ note: `From your reserve to ${walletAddress(op.receivingEntity)}`, amount: money(op.tokenId, op.amount) }],
+	}));
 	return items;
 }
 
-function BatchItems({ items }: { items: Item[] }) {
+/** The same operations as one sentence, for a proposal that a board votes on. */
+export const batchWords = (...batch: Parameters<typeof batchItems>): string =>
+	batchItems(...batch).map(({ title, lines }) => `${title} (${lines.map(({ note, amount }) => (amount ? `${note}: ${amount}` : note)).join(' ')})`).join('; ');
+
+/** One side of the queue: what still waits for the signature, or what is on its way. `acts` is a batch that only the person can move on. */
+function BatchCard({ title, note, count, batch, wallet, acts, children }: {
+	title: string; note: ReactNode; count: number; batch: JBatch; wallet: WalletView; acts: boolean; children: ReactNode;
+}) {
 	return (
-		<div>
-			{items.map(item => (
-				<div key={item.key} className="kv">
-					<span className="k">{item.title}</span>
-					<span className="v" style={{ fontWeight: 400, overflowWrap: 'anywhere' }}>
-						{item.detail}
-					</span>
+		<section className={`card batch${acts ? ' acts' : ''}`}>
+			<header>
+				<Icon name={acts ? 'sign' : 'activity'} size={18} />
+				<div>
+					<h3>{title} <span>{count} {count === 1 ? 'operation' : 'operations'}</span></h3>
+					{note}
 				</div>
-			))}
-		</div>
+			</header>
+			<ul>
+				{batchItems(batch, wallet).map(item => (
+					<li key={item.key}>
+						<Icon name={item.icon} size={16} />
+						<div>
+							<b>{item.title}</b>
+							{item.lines.map(({ note: what, amount }, index) => <p key={index}><span>{what}</span>{amount ? <strong className="num">{amount}</strong> : null}</p>)}
+						</div>
+					</li>
+				))}
+			</ul>
+			{children}
+		</section>
 	);
 }
 
 type Action = 'clear' | 'broadcast' | 'rebroadcast' | 'sign-again' | 'remove-sent';
 
-/**
- * The entity's queued on-chain batch. A draft waits for "Sign & send"; a sent
- * batch waits for the chain.
- */
-export function PendingBatch({ wallet, compact = false }: { wallet: WalletView; compact?: boolean }) {
+/** The queued on-chain batches: the one on its way first, because the one that waits for the signature goes out after it. */
+export function PendingBatch({ wallet }: { wallet: WalletView }) {
+	const { pathname } = useLocation();
 	const toast = useApp(s => s.toast);
-	const [expanded, setExpanded] = useState(!compact);
 	const commandReady = useApp(s => s.commandReady);
 	const { busy, submit } = useSubmission<Action>();
 	const state = wallet.frame?.activeEntity?.core?.jBatchState;
 	const pending = buildPendingBatchState(state);
-	const { mode, previewBatch: batch, count, sentCount } = pending;
+	const { mode, draftCount, sentCount } = pending;
 	const clearBlocked = Boolean(state?.sentBatch) || (state?.recoveryBatches?.length ?? 0) > 0;
 	// The network took another batch in place of this one, so it can never arrive. Only a person can tell whether that
 	// batch did the same work, and until then everything else waits.
@@ -97,16 +159,13 @@ export function PendingBatch({ wallet, compact = false }: { wallet: WalletView; 
 	// The network said no, for good or at every attempt, so only the person can go on: sign it again or take it away.
 	const failure = gasRead.data?.failure;
 	const refused = sentCount > 0 && Boolean(failure?.final || failure?.refused);
-	if (!mode || !batch) return null;
+	if (!mode || !state) return null;
+	const { batch: draft, sentBatch } = state;
 	const chainId = wallet.frame?.activeEntity?.core?.config?.jurisdiction?.chainId;
 	const speedUpCost = feeRead.data ? formatFee(BigInt(feeRead.data.ceilingFeeWei), nativeGasAsset(chainId)) : '';
 	const warning = mode === 'draft' ? reserveWarning(reservePreview(wallet)) : null;
 	const canSign = commandReady && canBroadcastPendingBatch(pending, warning);
-	const items = batchItems(batch, wallet.entityId, wallet.names);
-	// Signing a withdrawal is final: its amount and address are never folded away.
-	const withdraws = mode === 'draft' && batch.reserveToExternalToken.length > 0;
-	const open = withdraws || expanded;
-	const holdsDispute = [batch.disputeStarts, batch.counterDisputes, batch.disputeFinalizations, batch.revealSecrets, batch.hashLadderRegistrations]
+	const holdsDispute = [draft.disputeStarts, draft.counterDisputes, draft.disputeFinalizations, draft.revealSecrets, draft.hashLadderRegistrations]
 		.some(steps => steps.length > 0);
 
 	const run = async (action: Action): Promise<void> => {
@@ -140,74 +199,58 @@ export function PendingBatch({ wallet, compact = false }: { wallet: WalletView; 
 		});
 	};
 
+	const gas = replaced ? null : <GasNoticeView read={gasRead} entityId={wallet.entityId} chainId={chainId} network={wallet.jurisdiction} paidBy="batch" />;
 	return (
-		<div className="card batch" data-testid="pending-batch" data-mode={mode}>
-			<div className="sect" style={{ marginTop: 0 }}>
-				<h3 className="caps">
-					{mode === 'draft' ? 'Batch to sign' : replaced ? 'Batch not carried out' : 'Batch sent'} · {count}
-					{!open ? (
-						<span className="faint" style={{ textTransform: 'none', letterSpacing: 0, marginLeft: 8 }}>
-							{Array.from(new Set(items.map(item => item.title))).slice(0, 3).join(' · ')}
-						</span>
-					) : null}
-				</h3>
-				{withdraws ? null : (
-					<button type="button" className="more" onClick={() => setExpanded(value => !value)}>
-						{open ? 'Hide' : 'Show'}
-					</button>
-				)}
-			</div>
-			{open ? <BatchItems items={items} /> : null}
-			{warning && <p role="alert" className="note issue">{warning}</p>}
-			{replaced ? (
-				<div data-testid="batch-replaced">
-					<p role="alert" className="note issue">
-						The network carried out another batch of this wallet instead of this one, most likely sent from another device. This one can no
-						longer arrive, so none of it was done, and new batches wait until you decide. Look in Activity first. If the other batch already did
-						all that is listed here, remove this one. If it already moved a part of this money, remove this one too and send only the rest,
-						because signing it again would move that part twice. Otherwise sign it again.
-					</p>
-					{mode === 'draft' || !open ? <BatchItems items={batchItems(replaced.batch, wallet.entityId, wallet.names)} /> : null}
-				</div>
-			) : (
-				<GasNoticeView read={gasRead} entityId={wallet.entityId} chainId={chainId} network={wallet.jurisdiction} paidBy="batch" />
-			)}
-			{replaced || refused ? (
-				<div className="actions" style={{ marginTop: 12 }}>
-					<button type="button" className="btn primary" disabled={busy !== null || !commandReady} onClick={() => void run('sign-again')} data-testid="batch-sign-again">
-						{busy === 'sign-again' ? 'Signing…' : 'Sign again'}
-					</button>
-					<button type="button" className="btn ghost" disabled={busy !== null || !commandReady} onClick={() => void run('remove-sent')} data-testid="batch-remove-sent">
-						{busy === 'remove-sent' ? 'Removing…' : 'Remove'}
-					</button>
-				</div>
+		<div className="batches" data-testid="pending-batch" data-mode={mode}>
+			{sentCount > 0 && sentBatch ? (
+				<BatchCard title={replaced || refused ? 'Batch not carried out' : 'Batch sent'} count={sentCount} batch={sentBatch.batch} wallet={wallet} acts={Boolean(replaced || refused)}
+					note={replaced || refused ? null : <p>Waiting for the network to confirm. Re-send only if it stalls.</p>}>
+					{replaced ? (
+						<p role="alert" className="note issue" data-testid="batch-replaced">
+							The network carried out another batch of this wallet instead of this one, most likely sent from another device. This one can no
+							longer arrive, so none of it was done, and new batches wait until you decide. Look in Activity first. If the other batch already did
+							all that is listed here, remove this one. If it already moved a part of this money, remove this one too and send only the rest,
+							because signing it again would move that part twice. Otherwise sign it again.
+						</p>
+					) : gas}
+					<BatchFeeWarning read={feeRead} />
+					<div className="batch-actions">
+						{replaced || refused ? (
+							<>
+								<button type="button" className="btn primary" disabled={busy !== null || !commandReady} onClick={() => void run('sign-again')} data-testid="batch-sign-again">
+									{busy === 'sign-again' ? 'Signing…' : 'Sign again'}
+								</button>
+								<button type="button" className="btn ghost" disabled={busy !== null || !commandReady} onClick={() => void run('remove-sent')} data-testid="batch-remove-sent">
+									{busy === 'remove-sent' ? 'Removing…' : 'Remove'}
+								</button>
+							</>
+						) : (
+							<button type="button" className="btn ghost" disabled={busy !== null || !commandReady || feeRead.loading || Boolean(feeRead.error)} onClick={() => void run('rebroadcast')}>
+								{busy === 'rebroadcast' ? 'Signing…' : feeRead.data ? `Speed up · up to ${speedUpCost}` : 'Re-send'}
+							</button>
+						)}
+					</div>
+				</BatchCard>
 			) : null}
-			{sentCount > 0 ? <BatchFeeWarning read={feeRead} /> : null}
-			<div className="actions" style={{ marginTop: 12 }}>
-				{mode === 'draft' ? (
-					<>
+			{draftCount > 0 ? (
+				<BatchCard title="Batch not sent yet" count={draftCount} batch={draft} wallet={wallet} acts
+					note={<p>Nothing here has reached the network yet. When you sign, all of it goes out in one transaction. Until then you can add more.</p>}>
+					{warning ? <p role="alert" className="note issue">{warning}</p> : null}
+					{sentCount > 0 ? null : gas}
+					<div className="batch-actions">
 						<button type="button" className="btn primary" disabled={busy !== null || !canSign} onClick={() => void run('broadcast')} data-testid="batch-broadcast">
 							<Icon name="check" size={15} />
 							{busy === 'broadcast' ? 'Signing…' : 'Sign & send'}
 						</button>
+						{pathname === '/move' ? null : <Link className="btn ghost" to="/move" data-testid="batch-add"><Icon name="plus" size={15} />Add an operation</Link>}
 						<button type="button" className="btn ghost" disabled={busy !== null || clearBlocked || !commandReady} onClick={() => void run('clear')}>
 							Clear
 						</button>
-					</>
-				) : null}
-				{/* A stalled sent batch blocks the draft behind it, so its fee control stays even while a draft waits. */}
-				{sentCount > 0 && !replaced && !refused ? (
-					<button type="button" className="btn ghost" disabled={busy !== null || !commandReady || feeRead.loading || Boolean(feeRead.error)} onClick={() => void run('rebroadcast')}>
-						{busy === 'rebroadcast' ? 'Signing…' : feeRead.data ? `Speed up · up to ${speedUpCost}` : 'Re-send'}
-					</button>
-				) : null}
-			</div>
-			{mode === 'draft' || !(replaced || refused) ? (
-				<p className="note" style={{ marginTop: 8 }}>
-					{mode === 'draft'
-						? `These go out together in one transaction. Nothing moves until you sign${withdraws ? '; a withdrawal cannot be undone' : ''}.${holdsDispute ? ' Clear removes everything except the steps of an open dispute.' : ''}`
-						: 'Waiting for the network to confirm. Re-send only if it stalls.'}
-				</p>
+					</div>
+					{sentCount > 0 ? <p className="note">You can sign or clear this batch once the other one is confirmed.</p> : null}
+					{draft.reserveToExternalToken.length > 0 ? <p className="note">A withdrawal cannot be undone.</p> : null}
+					{holdsDispute ? <p className="note">Clear removes everything except the steps of an open dispute.</p> : null}
+				</BatchCard>
 			) : null}
 		</div>
 	);

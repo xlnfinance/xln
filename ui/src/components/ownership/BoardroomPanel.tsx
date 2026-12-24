@@ -17,7 +17,7 @@ import { shortId } from '../../runtime/format';
 import { useApp } from '../../runtime/store';
 import type { WalletView } from '../../runtime/views';
 import { ErrorText } from '../ErrorText';
-import { batchItems } from '../PendingBatch';
+import { batchWords } from '../PendingBatch';
 import { ConnectDevices } from './BoardConsent';
 import { boardDeviceStatus } from '../wallet-screen';
 import { BoardDraftEditor } from './BoardDraftEditor';
@@ -65,10 +65,10 @@ export function BoardroomPanel({
 	busy,
 	onRun,
 }: BoardroomPanelProps) {
-	const { entityId, signerId, names } = wallet;
+	const { entityId, signerId } = wallet;
 	const tokenCatalog = useApp(s => s.tokenCatalog);
 	const batch = wallet.frame?.activeEntity?.core?.jBatchState?.batch;
-	const prepared = batch ? batchItems(batch, entityId, names).map(({ title, detail }) => `${title}, ${detail}`).join('; ') : '';
+	const prepared = batch ? batchWords(batch, wallet) : '';
 	const config = core?.config;
 	const proposals = projectBoardroomProposals(core?.proposals, config, signerId, draftWords({ ...wallet, stack: jurisdictionRef(wallet.frame) }, tokenCatalog, prepared));
 	const me = normalize(signerId);

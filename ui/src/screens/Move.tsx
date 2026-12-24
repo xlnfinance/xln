@@ -470,7 +470,7 @@ export function Move() {
 					{batchWaits ? null : (
 						<GasNotice entityId={wallet.entityId} chainId={chainId} network={wallet.jurisdiction} paidBy={from === 'external' ? 'signer' : 'batch'} />
 					)}
-					<PendingBatch wallet={wallet} compact />
+					<PendingBatch wallet={wallet} />
 				</div>
 
 				<div className="aside">

@@ -63,6 +63,9 @@
 	--hold-dim: rgba(14, 107, 138, 0.16);
 	--dispute: #b4233b;
 	--dispute-dim: rgba(180, 35, 59, 0.1);
+	/* Yellow says that a batch waits for the person. Nothing else in the wallet may use it. */
+	--batch: #ffcc00;
+	--batch-ink: #1a1600;
 	--btn-ink: #ffffff;
 	--scrim: rgba(10, 16, 26, 0.36);
 	--shadow-card:
@@ -115,6 +118,7 @@
 	--hold-dim: rgba(56, 169, 214, 0.22);
 	--dispute: #e55b70;
 	--dispute-dim: rgba(229, 91, 112, 0.17);
+	--batch: #ffd60a;
 	--btn-ink: #ffffff;
 	--scrim: rgba(3, 6, 11, 0.68);
 	--shadow-card:

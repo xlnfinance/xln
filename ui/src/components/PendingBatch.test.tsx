@@ -2,6 +2,8 @@ import { expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { createEmptyBatch } from '@xln/core/jurisdiction/machine/batch';
+import { asTokenDecimals } from '@xln/core/account/tx/units';
+import { asTokenId } from '@xln/core/protocol/units';
 import type { JGasCheck } from '@xln/core/node/api/public/runtime-module';
 import type { WalletView } from '../runtime/views';
 
@@ -20,10 +22,15 @@ const installBrowser = (): void => {
 test('a stuck sent batch can be re-sent while a new draft waits behind it', async () => {
   installBrowser();
   const { PendingBatch, batchItems } = await import('./PendingBatch');
+  const { useApp } = await import('../runtime/store');
+  useApp.setState({ tokenCatalog: [
+    { tokenId: asTokenId(1), symbol: 'USDC', name: 'USD Coin', decimals: asTokenDecimals(6) },
+    { tokenId: asTokenId(3), symbol: 'USDT', name: 'Tether USD', decimals: asTokenDecimals(6) },
+  ] });
   const batch = { ...createEmptyBatch(), revealSecrets: [{ transformer: '0x', secret: '0x' }] };
   const render = (jBatchState: unknown) =>
     renderToStaticMarkup(
-      <PendingBatch compact wallet={{ entityId: '0x11', signerId: '0x22', names: new Map(), frame: { activeEntity: { core: { jBatchState } } } } as unknown as WalletView} />,
+      <MemoryRouter><PendingBatch wallet={{ entityId: '0x11', signerId: '0x22', names: new Map(), frame: { activeEntity: { core: { jBatchState } } } } as unknown as WalletView} /></MemoryRouter>,
     );
   const both = render({ batch, sentBatch: { batch } });
   expect(both).toContain('Re-send');
@@ -53,11 +60,19 @@ test('a stuck sent batch can be re-sent while a new draft waits behind it', asyn
     disputeFinalizations: [{ counterentity: third }],
   } as unknown as Parameters<typeof batchItems>[0];
   const names = new Map([[first, 'Hub 1'], [second, 'Hub 2']]);
-  expect(batchItems(disputes, '0x44', names).map(({ title, detail }) => [title, detail])).toEqual([
-    ['Dispute start', 'against Hub 1'],
-    ['Dispute answer', 'to Hub 2'],
-    ['Dispute end', 'with 0x333333…3333'],
-  ]);
+  const self = `0x${'44'.repeat(32)}`;
+  const accounts = [{ counterpartyId: first, tokens: [{ tokenId: 1, signed: 5_000_000n }, { tokenId: 3, signed: -2_000_000n }] }] as unknown as WalletView['accounts'];
+  const wallet = { entityId: self, names, accounts };
+  const [start, answer, end] = batchItems(disputes, wallet);
+  expect([start?.title, answer?.title, end?.title]).toEqual(['Dispute start with Hub 1', 'Dispute answer to Hub 2', 'Dispute end with 0x333333…3333']);
+  expect(start?.lines.slice(1)).toEqual([{ note: 'Your balance there', amount: '5.00 USDC' }, { note: 'You owe there', amount: '2.00 USDT' }]);
+  // Both sides read the same settlement: money that changes its place, and a payment inside it.
+  const settlement = (leftEntity: string, rightEntity: string) => ({
+    ...createEmptyBatch(),
+    settlements: [{ leftEntity, rightEntity, sig: '0x', nonce: 1, forgiveDebts: [], diffs: [{ tokenId: 1, leftDiff: 3_000_000n, rightDiff: 0n, collateralDiff: -3_000_000n, ondeltaDiff: -5_000_000n }] }],
+  });
+  expect(batchItems(settlement(self, first), wallet)[0]?.lines).toEqual([{ note: 'From the account to your reserve', amount: '3.00 USDC' }, { note: 'You pay Hub 1', amount: '2.00 USDC' }]);
+  expect(batchItems(settlement(first, self), wallet)[0]?.lines).toEqual([{ note: 'From the account to the reserve of Hub 1', amount: '3.00 USDC' }, { note: 'Hub 1 pays you', amount: '2.00 USDC' }]);
 });
 
 test('a missing fee names the coin of the network, the amount, the reason and the dispute deadline', async () => {

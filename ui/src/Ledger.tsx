@@ -54,7 +54,7 @@ export function CompactOverview() {
   return <div className="screen ledger-dashboard" data-testid="compact-overview">
     <EntitySwitcher name={wallet.name} status={null} />
     <header className="ledger-page-title"><h1>Wallet overview</h1><Link to="/activity">Activity <ArrowUpRight size={15} /></Link></header>
-    <PendingBatch wallet={wallet} compact />
+    <PendingBatch wallet={wallet} />
     <div className="ledger-money-grid">
       <section className="ledger-liquidity" aria-label="Payment capacity">
         <div className="ledger-engraving" aria-hidden="true" />

@@ -142,7 +142,7 @@ export function Desk() {
 
       <div className="desk-stack">
         <div className="desk-stack">
-          <PendingBatch wallet={wallet} compact />
+          <PendingBatch wallet={wallet} />
           <div className="card" style={{ padding: 0, overflowX: 'auto' }}>
             <table className="desk-table" data-testid="desk-table">
               <thead>

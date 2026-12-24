@@ -2416,3 +2416,97 @@ textarea.input.boxed {
   align-items: center;
   justify-content: flex-start;
 }
+
+/* ---------- the batch: operations that wait for one signature, or for the network ---------- */
+
+.batches {
+	display: grid;
+	gap: 16px;
+}
+.batch > header {
+	display: grid;
+	grid-template-columns: 36px minmax(0, 1fr);
+	gap: 12px;
+}
+.batch > header > svg {
+	box-sizing: border-box;
+	width: 36px;
+	height: 36px;
+	padding: 9px;
+	border-radius: var(--radius-s);
+	background: var(--surface-3);
+}
+.batch h3 {
+	font-size: 15px;
+	font-weight: 650;
+}
+.batch h3 > span {
+	margin-left: 6px;
+	color: var(--ink-2);
+	font-weight: 400;
+}
+.batch header p {
+	margin-top: 2px;
+	color: var(--ink-2);
+	font-size: 13px;
+}
+.batch ul {
+	margin: 12px 0;
+	padding: 0;
+	list-style: none;
+}
+.batch li {
+	display: grid;
+	grid-template-columns: 36px minmax(0, 1fr);
+	gap: 12px;
+	padding: 12px 0;
+	border-top: 1px solid var(--line);
+}
+.batch li > svg {
+	margin: 2px auto 0;
+	color: var(--ink-2);
+}
+.batch li b {
+	font-size: 14px;
+	font-weight: 500;
+}
+.batch li p {
+	display: flex;
+	justify-content: space-between;
+	gap: 16px;
+	margin-top: 2px;
+	color: var(--ink-2);
+	font-size: 13px;
+}
+.batch li p > span {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.batch li p > strong {
+	flex: none;
+	color: var(--ink);
+	font-size: 14px;
+	font-weight: 600;
+}
+.batch-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-top: 12px;
+}
+.batch-actions > .btn {
+	width: auto;
+	padding-inline: 20px;
+}
+.batch-actions + .note {
+	margin-top: 12px;
+}
+.app .card.batch.acts {
+	border: 1px solid color-mix(in srgb, var(--batch) 65%, transparent);
+	background: color-mix(in srgb, var(--batch) 9%, var(--surface-solid));
+}
+.batch.acts > header > svg,
+.app .batch.acts .btn.primary:not(:disabled) {
+	background: var(--batch);
+	color: var(--batch-ink);
+}

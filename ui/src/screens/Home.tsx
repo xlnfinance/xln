@@ -88,7 +88,7 @@ export function Home() {
       <div className="ledger-money-grid">
         <div className="stack">
           {/* Money that waits for the network, or that the network refused, is read together with the balance. */}
-          <PendingBatch wallet={wallet} compact />
+          <PendingBatch wallet={wallet} />
           <BalancePanel
             wallet={wallet}
             lending={lending}
