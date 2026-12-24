@@ -180,7 +180,7 @@ export async function executeBookFill(
     const history = historyRows.filter({ has: page.getByTitle(`${order.offerId} · tap to copy`, { exact: true }) });
     await expect(history).toHaveCount(1);
     await expect(history.locator('summary')).toContainText('Closed');
-    await expect(history.locator('summary')).toContainText('1 execution');
+    await expect(history.locator('summary')).toContainText('1 trade');
     await history.locator('summary').click();
     await expect(history.locator('[data-field="gave"]')).toHaveAttribute(
       'data-amount',

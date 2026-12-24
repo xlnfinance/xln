@@ -1410,7 +1410,7 @@ test.describe('E2E Swap Isolated Flow', () => {
         await choose(history.getByTestId('swap-history-account'), hubId);
         const order = history.getByTestId('swap-history-order');
         await expect(order).toHaveCount(1);
-        await expect(order.locator('summary')).toContainText('Closed · 2 executions');
+        await expect(order.locator('summary')).toContainText('Closed · 2 trades');
         await order.locator('summary').click();
         for (const fill of closed) {
           await expect(order.locator(`[data-field="gave"][data-amount="${fill.giveAmount}"]`)).toBeVisible();
@@ -1692,7 +1692,7 @@ test.describe('E2E Swap Isolated Flow', () => {
           const orders = history.getByTestId('swap-history-order');
           await expect(orders).toHaveCount(2);
           for (const order of await orders.all()) {
-            await expect(order.locator('summary')).toContainText('Closed · 1 execution');
+            await expect(order.locator('summary')).toContainText('Closed · 1 trade');
             await order.locator('summary').click();
           }
           for (const [give, want] of peer.amounts) {
