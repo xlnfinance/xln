@@ -67,7 +67,7 @@ const reachableHankoTypes = (state: EntityState): Map<string, HankoWitnessEntry[
 
 /**
  * Null when this device cannot prove the state: only the one seat that certified the frame can still sign the Accounts.
- * That seat may be a replaced one: the frame that brings in the next sole director is the last one of the director before.
+ * That seat may be a replaced one: the next sole director takes the state from the director before.
  */
 export const packFullState = async (
   env: EntityRuntimeContext,

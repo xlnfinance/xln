@@ -326,10 +326,17 @@ test('a replaced sole director hands the company over to the next one, who did n
   await company.observe(nodeOf(company, 'A'), [activation]);
   await company.ask(await company.join('D', 0, [activation]));
   await company.askAll();
-  expectSame(company, 'D', nodeOf(company, 'A').replica.state.height);
+  // D goes on from the last frame of A. A frame that brings in a board is signed by that board, so D signs this one.
+  const { certifiedFrameHead: last, state: { height } } = replicaOf(company, 'A');
+  const { certifiedFrameHead: first, memberSync, state } = replicaOf(company, 'D');
+  expect(height).toBe(2);
+  expect(state.height).toBe(height + 1);
+  expect(first!.frame.parentFrameHash).toBe(last!.frame.hash);
+  expect([...first!.frame.collectedSigs!.keys()]).toEqual([company.seat('D')]);
+  expect(state.config).toEqual(next);
+  expect(memberSync).toBeUndefined();
   await company.say('D', 'the next director signs alone');
-  expect(replicaOf(company, 'D').state.config).toEqual(next);
-  expect(replicaOf(company, 'D').state.height).toBe(nodeOf(company, 'A').replica.state.height + 1);
+  expect(replicaOf(company, 'D').state.height).toBe(height + 2);
 });
 
 test('a proven frame holds the seat also when its state is refused', async () => {
