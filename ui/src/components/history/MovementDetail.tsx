@@ -11,9 +11,17 @@ import { Identicon } from '../Identicon';
 const feeLine = ({ fee, kind, direction, events }: Movement): string | null => {
 	if (fee) return fee.amount === 0n ? 'Free' : `${formatExactMoney(fee.amount, getTokenMeta(fee.tokenId).decimals)} ${getTokenMeta(fee.tokenId).symbol}`;
 	if (kind === 'payment' && direction === 'in') return null;
-	// Only a command of the person makes a transaction of the person. Whoever sent money here paid for it.
-	if (kind === 'onchain') return events.some(event => event.source === 'runtime_input') ? 'Network fee, paid from your own address' : null;
+	// Only a command of the person makes a transaction of the person; a direct transfer has no record in the Runtime at
+	// all. Whatever the chain reported on its own was paid for by somebody else.
+	if (kind === 'onchain') return events.every(event => event.source === 'runtime_input') ? 'Network fee, paid from your own address' : null;
 	return kind === 'payment' || kind === 'swap' ? 'Not recorded' : null;
+};
+
+/** The chain names the account that money came into, never who sent it. */
+const partyLabel = ({ kind, hopOnly, direction, events }: Movement): string => {
+	if (kind === 'payment' && hopOnly) return 'Through';
+	if (direction === 'out') return 'To';
+	return direction === 'in' && !events.some(event => event.rawType === 'AccountReceived') ? 'From' : 'With';
 };
 
 /** Frames and hashes prove the record; only Pro shows them. The copied and downloaded record always carries them. */
@@ -74,7 +82,7 @@ export function MovementDetail({ movement, names, entityId }: { movement: Moveme
 			<div>
 				{movement.counterpartyId ? (
 					<div className="kv">
-						<span className="k">{movement.kind === 'payment' && movement.hopOnly ? 'Through' : movement.direction === 'out' ? 'To' : movement.direction === 'in' && movement.kind !== 'onchain' ? 'From' : 'With'}</span>
+						<span className="k">{partyLabel(movement)}</span>
 						<span className="v">
 							<Identicon id={movement.counterpartyId} size="line" /> {displayEntityName(names, movement.counterpartyId)} <CopyId value={movement.counterpartyId} label="Entity id" head={8} tail={4} />
 						</span>
