@@ -431,7 +431,8 @@ export const compactEntityCoreForRemote = (core: RuntimeAdapterEntityCoreDoc): R
     profile: core.profile,
     config: core.config,
     nonces: compactMapTail(core.nonces, 100) ?? new Map(),
-    proposals: new Map(Array.from(core.proposals.entries()).slice(-20)),
+    // Every one waits for a director's vote. A director has one at a time, so there are never more than board members.
+    proposals: new Map(core.proposals),
     reserves: compactMapHead(core.reserves, 100) ?? new Map(),
     lastFinalizedJHeight: core.lastFinalizedJHeight,
     paybook: {

@@ -57,6 +57,7 @@ import type {
   RuntimeInput,
 } from '../../../runtime/types';
 
+import type { Proposal } from '../../../entity/types';
 import { DEFAULT_SPREAD_DISTRIBUTION } from '../../../books/swap/types';
 
 import { createGossipLayer } from '../../../node/network/p2p/gossip';
@@ -2720,6 +2721,23 @@ test('cross-order reads the exact old order, omitting secrets and detaching comm
   });
   route.status = 'clearing';
   expect(result.status).toBe('settled');
+});
+
+test('the wallet view carries every decision that waits for the board', async () => {
+  const { env, replica } = makeCrossOrderReadFixture();
+  const pending = (index: number): Proposal => ({
+    id: `p${index}`,
+    proposer: `director-${index}`,
+    boardHash: `0x${'1'.repeat(64)}`,
+    boardEpoch: 0,
+    action: { type: 'collective_message', data: { message: `decision ${index}` } },
+    actionHash: `0x${'2'.repeat(64)}`,
+    votes: new Map(),
+    created: index,
+  });
+  replica.state.proposals = new Map(Array.from({ length: 30 }, (_, index) => [`p${index}`, pending(index)]));
+  const core = await resolveRuntimeAdapterRead<{ proposals: Map<string, Proposal> }>({ env }, `entity/${entityId}`);
+  expect([...core.proposals.keys()]).toEqual([...replica.state.proposals.keys()]);
 });
 
 test('the wallet view carries an old open order behind many newer finished ones, and cuts what a hub serves', async () => {
