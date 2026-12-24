@@ -19,6 +19,7 @@ import {
   createChainCatchupProbe,
   isChainCatchupCancelled,
   networkFault,
+  networksToOpen,
   openAfterChainCatchup,
   openEachNetwork,
   type ChainSyncView,
@@ -387,6 +388,10 @@ test('a registration that a reload interrupted goes on when its own network open
   ensureRuntimeInfrastructure(env).numberedRegistrationIntents = new Map(
     [cafe, bakery].map(record => [record.request.intentId, record]),
   );
+  const elsewhere = paid('0c', 'Base');
+  env.infrastructure!.numberedRegistrationIntents!.set(elsewhere.request.intentId, elsewhere);
+  expect(networksToOpen(env)).toEqual(['Ethereum', 'Tron', 'Base']);
+  env.infrastructure!.numberedRegistrationIntents!.delete(elsewhere.request.intentId);
   const resumed: unknown[] = [];
   env.error = (_category, _message, data) => { resumed.push(data?.['intentId']); };
   const back = Promise.withResolvers<void>();

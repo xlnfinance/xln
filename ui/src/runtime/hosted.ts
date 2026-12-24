@@ -16,6 +16,7 @@ import {
   CHAIN_CATCHUP_POLL_MS,
   createChainCatchupProbe,
   isChainCatchupCancelled,
+  networksToOpen,
   openEachNetwork,
 } from './chain-catchup';
 import { DEFAULT_ACCOUNT_TOKEN_IDS } from '@xln/core/account/config/defaults';
@@ -419,7 +420,7 @@ export async function resumeWalletChainCatchup(
     useApp.getState().setChainSync([]);
     xln.setRuntimeDeliveryReady(env, false);
     const networkOf = (entityId: string): string => findReplicaState(env, entityId)?.state.config.jurisdiction?.name ?? '';
-    const names = [...new Set(Array.from(env.state.eReplicas.values(), owner => owner.state.config.jurisdiction?.name ?? ''))];
+    const names = networksToOpen(env);
     if (!names.length) throw new Error('WALLET_CHAIN_OWNERS_MISSING');
     // A lock or a replacement session detaches this env; its catch-up then ends silently.
     await openEachNetwork(xln, env, names, owns, {

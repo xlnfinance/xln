@@ -213,6 +213,16 @@ export type NetworkOpening = Readonly<{
 }>;
 
 /**
+ * The networks of the own Entities, and those where a company is paid for but not registered yet: its network may hold
+ * no Entity of this wallet, and only an open network can finish the registration.
+ */
+export const networksToOpen = (env: RuntimeReplica): string[] => [...new Set([
+  ...Array.from(env.state.eReplicas.values(), owner => owner.state.config.jurisdiction?.name ?? ''),
+  ...Array.from(env.infrastructure?.numberedRegistrationIntents?.values() ?? [], record =>
+    record.status === 'pending' ? record.request.entities[0]?.config.jurisdiction?.name ?? '' : []).flat(),
+])];
+
+/**
  * Every network opens by itself: the first one that caught up opens the fence, and the Entities of
  * the others stay behind it until their own network has caught up too. A silent network is shown
  * and asked again, so a dead node or a halted chain holds back nothing but itself. A failure of
