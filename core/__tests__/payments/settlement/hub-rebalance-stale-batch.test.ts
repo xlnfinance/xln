@@ -599,11 +599,17 @@ test('a leftover request wakes the hub only while a tick can still move it', () 
     account.state.requestedRebalance = requirePersistentAccountStateMap(
       account.state.requestedRebalance, 'requestedRebalance',
     ).updated(tokenId, 500n);
+    account.state.requestedRebalanceFeeState = account.state.requestedRebalanceFeeState.updated(tokenId, {
+      requestId: 'leftover', feeTokenId: tokenId, feePaidUpfront: 1n, requestedAmount: 500n,
+      policyVersion: 1, requestedAt: 1, requestedByLeft: false,
+    });
+    account.state.deltas = account.state.deltas.updated(tokenId, { ...account.state.deltas.get(tokenId)!, offdelta: -500n });
     if (submittedAt > 0) account.shadow.rebalance.submittedAtByToken = requirePersistentAccountStateMap(
       account.shadow.rebalance.submittedAtByToken, 'rebalanceShadowSubmitted',
     ).updated(tokenId, submittedAt);
     const state = makeHubState(1_000_000, 0);
     state.jBatchState = undefined;
+    state.reserves.set(tokenId, 500n);
     state.accounts = state.accounts.updated(userId, account);
     state.crontabState = initCrontab();
     return collectDueScheduledWakeJobs(state, 1_000_000, true).length > 0;

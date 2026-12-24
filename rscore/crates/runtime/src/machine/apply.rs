@@ -37,7 +37,7 @@ use crate::{
 
 use super::inbound_genesis::{attach_inbound_genesis_policies, derive_policy};
 use super::scheduled_input::decode_recorded_scheduled_wake;
-use super::types::{EntityPendingWork, FailedEntityProposal};
+use super::types::{EntityPendingWork, FailedEntityProposal, RebalanceWake};
 use super::{
     AccountCommitEvidence, AccountCommitSource, AppliedRuntimeFrame, AppliedRuntimeInput,
     RuntimeApplyPhaseProfile, RuntimeApplyResult, RuntimeEntityFrameContext, RuntimeEntityInput,
@@ -973,6 +973,31 @@ fn validate_selected_context(
     Ok(())
 }
 
+/// The live loop asks every few milliseconds, and only the next certified frame changes the answer.
+fn hub_rebalance_work_at(
+    state: &RuntimeEntityState,
+    replica: &mut RuntimeEntityReplica,
+) -> Result<Option<u64>, RuntimeMachineError> {
+    let head = replica.entity_consensus.certified_frame_head.as_ref();
+    let frame_hash = head.map(|link| &link.frame.hash);
+    if let Some(known) = &replica.rebalance_wake
+        && frame_hash == Some(&known.entity_frame_hash)
+    {
+        return Ok(known.work_at);
+    }
+    let accounts = &mut replica.accounts;
+    let work_at = xln_rscore_entity_kernel::hub_rebalance_waits_until(
+        &state.entity,
+        &replica.entity_consensus.state.authority,
+        || accounts.selected_rebalance_tick_views(state.accounts_root),
+    )?;
+    replica.rebalance_wake = frame_hash.map(|hash| RebalanceWake {
+        entity_frame_hash: hash.clone(),
+        work_at,
+    });
+    Ok(work_at)
+}
+
 fn internal_wake(
     state: &RuntimeEntityState,
     replica: &mut RuntimeEntityReplica,
@@ -980,12 +1005,7 @@ fn internal_wake(
     account_mempool: bool,
 ) -> Result<Option<RuntimeWake>, RuntimeMachineError> {
     let entity_mempool = !replica.entity_mempool.is_empty();
-    let rebalance_from =
-        xln_rscore_entity_kernel::hub_rebalance_waits_until(&state.entity, || {
-            replica
-                .accounts
-                .selected_needs_rebalance_tick(state.accounts_root)
-        })?;
+    let rebalance_from = hub_rebalance_work_at(state, replica)?;
     let derived = derived_wake_jobs(state, replica, frame.timestamp)?;
     let scheduled =
         scheduled_wake_from_state(state, &replica.signer_id, frame, rebalance_from, derived)?;
@@ -7411,6 +7431,36 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_wake_question_is_asked_once_for_each_certified_frame() {
+        let (runtime, input) = ordered_observation_fixture();
+        let mut runtime = super::apply_runtime_live(
+            runtime,
+            crate::RuntimeLiveInput {
+                runtime_txs: input.runtime_txs,
+                entity_inputs: input.entity_inputs,
+                timestamp: input.frame.timestamp,
+            },
+            &mut crate::CanonicalEntityInfraMaterializer::new(),
+        )
+        .expect("first frame")
+        .replica;
+        let owner = crate::machine::tests::owner_bytes();
+        let signer = crate::machine::tests::entity_signer_id();
+        let (state, live) = runtime.entity_slot_mut(&owner, &signer).expect("slot");
+        assert_eq!(super::hub_rebalance_work_at(state, live).unwrap(), None);
+        state.entity.hub_rebalance_config = Some(CanonicalValue::Object(Vec::new()));
+        state.entity.j_batch_state = Some(xln_rscore_entity_kernel::JBatchState {
+            recovery_batches: vec![Default::default()],
+            ..Default::default()
+        });
+        // A state changes only by a certified frame, so the same head is not read again.
+        assert_eq!(super::hub_rebalance_work_at(state, live).unwrap(), None);
+        let head = &mut live.entity_consensus.certified_frame_head;
+        head.as_mut().expect("head").frame.hash = "next".into();
+        assert_eq!(super::hub_rebalance_work_at(state, live).unwrap(), Some(0));
     }
 
     #[test]

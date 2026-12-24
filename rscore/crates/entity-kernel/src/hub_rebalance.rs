@@ -2,19 +2,24 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ethabi::ethereum_types::U256;
 use num_bigint::{BigInt, Sign};
+use xln_rscore_batch::{
+    AccountId, BatchError, ResidentHubRebalanceAccountView, ResidentHubRebalanceFeeState,
+};
 use xln_rscore_engine::{
     ACCOUNT_MEMPOOL_SIZE, AccountTx, Delta, RebalanceRefundReason, Side, TokenId,
 };
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
 use crate::j_batch::{
     JBatchState, SentJBatch, draft_free_reserves, has_reserve_to_collateral_room,
     scheduled_batch_room,
 };
+use crate::local_control::{CollateralDraft, scheduled_collateral_draft};
 use crate::{
-    AccountEnvelopeMutation, AccountProposalWork, CanonicalEntityTx, EntityKernelError,
-    EntityKernelOutput, EntityStateSlice, EntityTokenUsdAnchors, EntityTxKind, LocalEntityOutput,
-    LocalEntityOutputTx,
+    AccountEnvelopeMutation, AccountProposalWork, CanonicalEntityTx, EntityFrameAuthority,
+    EntityKernelError, EntityKernelOutput, EntityStateSlice, EntityTokenUsdAnchors, EntityTxKind,
+    LocalEntityOutput, LocalEntityOutputTx, ResidentEntityError,
 };
 
 /// Above the normal 12-block finality of Ethereum, so a batch that is only waiting for its blocks is left alone.
@@ -51,6 +56,54 @@ pub(crate) struct HubRebalanceAccountView {
     pub(crate) deltas: BTreeMap<TokenId, Delta>,
 }
 
+impl HubRebalanceAccountView {
+    pub(crate) fn new(
+        account_id: String,
+        view: ResidentHubRebalanceAccountView,
+    ) -> Result<Self, EntityKernelError> {
+        let fee = |fee: ResidentHubRebalanceFeeState| HubRebalanceFeeState {
+            request_id: fee.request_id,
+            fee_paid_upfront: fee.fee_paid_upfront,
+            requested_amount: fee.requested_amount,
+            requested_by_left: fee.requested_by_left,
+            policy_version: fee.policy_version,
+            requested_at: fee.requested_at,
+            refund: fee.refund,
+            refunded_amount: fee.refunded_amount,
+        };
+        let submitted_at_by_token = view
+            .submitted_at_by_token
+            .into_iter()
+            .map(|(token_id, submitted_at)| {
+                TokenId::new(token_id)
+                    .map(|token_id| (token_id, submitted_at))
+                    .map_err(|error| EntityKernelError::local("hubRebalance", error.to_string()))
+            })
+            .collect::<Result<_, EntityKernelError>>()?;
+        Ok(Self {
+            account_id,
+            owner_side: view.owner_side,
+            pending_frame: view.pending_frame,
+            settlement_transition_pending: view.settlement_transition_pending,
+            queued_refunds: view.queued_refunds,
+            mempool_headroom: view.mempool_headroom,
+            settlement_workspace: view.settlement_workspace,
+            requested_rebalance: view.requested_rebalance.into_iter().collect(),
+            fee_state: view
+                .requested_fee_state
+                .into_iter()
+                .map(|(token_id, state)| (token_id, fee(state)))
+                .collect(),
+            submitted_at_by_token,
+            deltas: view
+                .deltas
+                .into_iter()
+                .map(|delta| (delta.token_id(), delta))
+                .collect(),
+        })
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct HubRebalanceResult {
     pub(crate) outputs: Vec<LocalEntityOutput>,
@@ -73,6 +126,24 @@ struct R2cTarget {
     amount: BigInt,
     requested_at: u64,
     fee_paid_upfront: BigInt,
+}
+
+struct RequestRefund {
+    due_at: u64,
+    account_id: String,
+    token_id: TokenId,
+    request_id: String,
+    amount: BigInt,
+}
+
+#[derive(Default)]
+struct R2cScan {
+    funded: Vec<R2cTarget>,
+    /// Refunds whose time has come.
+    refunds: Vec<AccountProposalWork>,
+    /// The time of the first refund, come or not.
+    refund_at: Option<u64>,
+    effects: Vec<EntityKernelOutput>,
 }
 
 #[derive(Clone, Debug)]
@@ -134,14 +205,15 @@ fn stale_at(batch_state: &JBatchState, sent: &SentJBatch) -> u64 {
     sent_at + SENT_BATCH_STALE_MS + 1
 }
 
-/// When the Hub's periodic task has work again, if it has any (TS `crontabTaskDueAt` and
-/// `crontabTaskHasPendingWork`). A batch in flight blocks all batch work, and a committed Account
-/// frame kicks the task itself: until the batch is stale, polling would only sign one empty Entity
-/// frame per second.
+/// When the Hub's periodic task has work again, if it has any (TS `hubTaskWorkAt`). A batch in
+/// flight blocks all batch work, and a committed Account frame kicks the task itself: until the
+/// batch is stale, polling would only sign one empty Entity frame per second.
 pub fn hub_rebalance_waits_until(
     state: &EntityStateSlice,
-    has_account_work: impl FnOnce() -> Result<bool, xln_rscore_batch::BatchError>,
-) -> Result<Option<u64>, xln_rscore_batch::BatchError> {
+    authority: &EntityFrameAuthority,
+    account_views: impl FnOnce()
+        -> Result<Vec<(AccountId, ResidentHubRebalanceAccountView)>, BatchError>,
+) -> Result<Option<u64>, ResidentEntityError> {
     let batch_state = state.j_batch_state.as_ref();
     if let Some((lane, sent)) = batch_state.and_then(|lane| Some((lane, lane.sent_batch.as_ref()?)))
     {
@@ -154,7 +226,48 @@ pub fn hub_rebalance_waits_until(
     if batch_state.is_some_and(|lane| !lane.recovery_batches.is_empty()) {
         return Ok(Some(0));
     }
-    Ok(has_account_work()?.then_some(0))
+    let views = account_views()?
+        .into_iter()
+        .map(|(account_id, view)| {
+            HubRebalanceAccountView::new(encode_hex_prefixed(account_id.as_bytes()), view)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if views.is_empty() {
+        return Ok(None);
+    }
+    let usd_anchors = EntityTokenUsdAnchors::from_authority(Some(authority))
+        .map_err(|error| EntityKernelError::output(error.to_string()))?;
+    Ok(rebalance_work_at(state, &views, &usd_anchors)?)
+}
+
+/// The first moment at which a tick moves something in these Accounts (TS `hubRebalanceWorkAt`):
+/// 0 is now, None is never while this state stands.
+///
+/// INVARIANT: a wake finds work, because this asks the handler's own functions. A request that only
+/// the peer, the chain or a new reserve can move gives None: waking for it signs one empty Entity
+/// frame per second, for ever. Each of those events commits another Entity state, and Runtime then
+/// asks again.
+fn rebalance_work_at(
+    state: &EntityStateSlice,
+    views: &[HubRebalanceAccountView],
+    usd_anchors: &EntityTokenUsdAnchors,
+) -> Result<Option<u64>, EntityKernelError> {
+    let found = collect_r2c_targets(state, views, config(state)?, usd_anchors)?;
+    for target in &found.funded {
+        // A refused target leaves the draft as it is, so the first admitted one is judged by this draft too.
+        if !matches!(admit_deposit(state, target)?, DepositAdmission::Refused) {
+            return Ok(Some(0));
+        }
+    }
+    let empty = JBatchState::default();
+    let lane = state.j_batch_state.as_ref().unwrap_or(&empty);
+    let room = scheduled_batch_room(&lane.batch);
+    let (plans, executable, waits_for_room) =
+        collect_c2r(state, views, true, room, usd_anchors, &mut Vec::new())?;
+    if !plans.is_empty() || !executable.is_empty() || waits_for_room {
+        return Ok(Some(0));
+    }
+    Ok(found.refund_at)
 }
 
 /// A reverted batch leaves no event, and nothing else goes on chain while it counts as in flight: not even the answer
@@ -338,12 +451,11 @@ fn refund_timeout_ms(state: &EntityStateSlice) -> Result<Option<u64>, EntityKern
 
 /// docs/rebalance.md 3.2: a hub that cannot lock the money in time gives the whole prepaid fee back.
 /// The full refund also ends the request, so the next debt can ask again.
-fn refund_overdue_request(
+fn refund_of_request(
     state: &EntityStateSlice,
     view: &HubRebalanceAccountView,
     token_id: TokenId,
-    effects: &mut Vec<EntityKernelOutput>,
-) -> Result<Option<AccountProposalWork>, EntityKernelError> {
+) -> Result<Option<RequestRefund>, EntityKernelError> {
     let fee = view.fee_state.get(&token_id);
     let (Some(fee), Some(delta)) = (fee, view.deltas.get(&token_id)) else {
         return Err(EntityKernelError::local(
@@ -358,9 +470,6 @@ fn refund_overdue_request(
     let Some(timeout_ms) = refund_timeout_ms(state)? else {
         return Ok(None);
     };
-    if state.timestamp < fee.requested_at.saturating_add(timeout_ms) {
-        return Ok(None);
-    }
     // A hub is also a customer of another hub, and nobody refunds its own request.
     if fee.requested_by_left == (view.owner_side == Side::Left) {
         return Ok(None);
@@ -378,36 +487,61 @@ fn refund_overdue_request(
     if view.mempool_headroom < ACCOUNT_MEMPOOL_SIZE / 2 {
         return Ok(None);
     }
-    effects.push(diagnostic(
-        state,
-        2,
-        "ok",
-        "request_refund_queued",
-        vec![
-            (
-                "counterpartyId".into(),
-                CanonicalValue::String(view.account_id.clone()),
-            ),
-            (
-                "tokenId".into(),
-                CanonicalValue::Number(CanonicalNumber::from_u32(u32::from(token_id.get()))),
-            ),
-            (
-                "requestId".into(),
-                CanonicalValue::String(fee.request_id.clone()),
-            ),
-            ("amount".into(), CanonicalValue::String(amount.to_string())),
-        ],
-    ));
-    Ok(Some(AccountProposalWork {
+    Ok(Some(RequestRefund {
+        due_at: fee.requested_at.saturating_add(timeout_ms),
         account_id: view.account_id.clone(),
-        txs: vec![AccountTx::RebalanceRefund {
-            request_id: fee.request_id.clone(),
-            request_token_id: token_id,
-            amount,
-            reason: RebalanceRefundReason::Timeout,
-        }],
+        token_id,
+        request_id: fee.request_id.clone(),
+        amount,
     }))
+}
+
+impl RequestRefund {
+    fn queue(self, state: &EntityStateSlice, found: &mut R2cScan) {
+        found.refund_at = Some(
+            found
+                .refund_at
+                .map_or(self.due_at, |due_at| due_at.min(self.due_at)),
+        );
+        if state.timestamp < self.due_at {
+            return;
+        }
+        found.effects.push(diagnostic(
+            state,
+            2,
+            "ok",
+            "request_refund_queued",
+            vec![
+                (
+                    "counterpartyId".into(),
+                    CanonicalValue::String(self.account_id.clone()),
+                ),
+                (
+                    "tokenId".into(),
+                    CanonicalValue::Number(CanonicalNumber::from_u32(u32::from(
+                        self.token_id.get(),
+                    ))),
+                ),
+                (
+                    "requestId".into(),
+                    CanonicalValue::String(self.request_id.clone()),
+                ),
+                (
+                    "amount".into(),
+                    CanonicalValue::String(self.amount.to_string()),
+                ),
+            ],
+        ));
+        found.refunds.push(AccountProposalWork {
+            account_id: self.account_id,
+            txs: vec![AccountTx::RebalanceRefund {
+                request_id: self.request_id,
+                request_token_id: self.token_id,
+                amount: self.amount,
+                reason: RebalanceRefundReason::Timeout,
+            }],
+        });
+    }
 }
 
 fn collect_r2c_targets(
@@ -415,9 +549,8 @@ fn collect_r2c_targets(
     views: &[HubRebalanceAccountView],
     strategy: MatchingStrategy,
     usd_anchors: &EntityTokenUsdAnchors,
-    effects: &mut Vec<EntityKernelOutput>,
-    refunds: &mut Vec<AccountProposalWork>,
-) -> Result<Vec<R2cTarget>, EntityKernelError> {
+) -> Result<R2cScan, EntityKernelError> {
+    let mut found = R2cScan::default();
     let mut targets = Vec::new();
     for view in views {
         for (token_id, requested_raw) in &view.requested_rebalance {
@@ -435,7 +568,7 @@ fn collect_r2c_targets(
                 )
             })?;
             if fee.refund {
-                effects.push(diagnostic(
+                found.effects.push(diagnostic(
                     state,
                     2,
                     "blocked",
@@ -489,7 +622,7 @@ fn collect_r2c_targets(
             // anchored token; a request in an unanchored token waits for a
             // manual deposit (TS validateR2CRequestPolicy).
             if usd_anchors.get(u32::from(token_id.get())).is_none() {
-                effects.push(diagnostic(
+                found.effects.push(diagnostic(
                     state,
                     2,
                     "blocked",
@@ -513,7 +646,7 @@ fn collect_r2c_targets(
             // transferred the fee. Repricing after announcement strands a
             // paid request; fulfillment must honor that committed admission.
             let Some(delta) = view.deltas.get(token_id) else {
-                effects.push(diagnostic(
+                found.effects.push(diagnostic(
                     state,
                     2,
                     "error",
@@ -541,7 +674,7 @@ fn collect_r2c_targets(
                 },
             );
             if uncollateralized <= BigInt::from(0_u8) {
-                effects.push(diagnostic(
+                found.effects.push(diagnostic(
                     state,
                     2,
                     "blocked",
@@ -571,6 +704,9 @@ fn collect_r2c_targets(
             });
         }
     }
+    if targets.is_empty() {
+        return Ok(found);
+    }
     targets.sort_by(|left, right| match strategy {
         MatchingStrategy::Amount => right
             .amount
@@ -592,9 +728,8 @@ fn collect_r2c_targets(
         &draft.unwrap_or_default(),
         state.out_debts_by_token.as_ref(),
     )?;
-    let mut funded = Vec::new();
     for mut target in targets {
-        if funded.len() == HUB_MAX_R2C_PER_TICK {
+        if found.funded.len() == HUB_MAX_R2C_PER_TICK {
             break;
         }
         let reserve = reserves
@@ -603,7 +738,7 @@ fn collect_r2c_targets(
             .unwrap_or_default();
         let amount = target.amount.clone().min(reserve.clone());
         if amount <= BigInt::from(0_u8) {
-            effects.push(diagnostic(
+            found.effects.push(diagnostic(
                 state,
                 2,
                 "blocked",
@@ -629,19 +764,42 @@ fn collect_r2c_targets(
                 .iter()
                 .find(|view| view.account_id == target.account_id)
                 .expect("a target comes from its view");
-            refunds.extend(refund_overdue_request(
-                state,
-                view,
-                target.token_id,
-                effects,
-            )?);
+            if let Some(refund) = refund_of_request(state, view, target.token_id)? {
+                refund.queue(state, &mut found);
+            }
             continue;
         }
         reserves.insert(target.token_id.get(), reserve - &amount);
         target.amount = amount;
-        funded.push(target);
+        found.funded.push(target);
     }
-    Ok(funded)
+    Ok(found)
+}
+
+enum DepositAdmission {
+    Fits(Box<CollateralDraft>),
+    WaitsForRoom,
+    Refused,
+}
+
+/// Whether a funded target enters the draft. What does not stays requested (TS `admitDeposit`).
+fn admit_deposit(
+    state: &EntityStateSlice,
+    target: &R2cTarget,
+) -> Result<DepositAdmission, EntityKernelError> {
+    let receiving = fixed_entity_id(&state.entity_id)?;
+    let counterparty = fixed_entity_id(&target.account_id)?;
+    let token_id = u64::from(target.token_id.get());
+    if state.j_batch_state.as_ref().is_some_and(|lane| {
+        !has_reserve_to_collateral_room(&lane.batch, receiving, counterparty, U256::from(token_id))
+    }) {
+        return Ok(DepositAdmission::WaitsForRoom);
+    }
+    let amount = positive_u256(&target.amount)?;
+    let draft = scheduled_collateral_draft(state, receiving, counterparty, token_id, amount)?;
+    Ok(draft.map_or(DepositAdmission::Refused, |draft| {
+        DepositAdmission::Fits(Box::new(draft))
+    }))
 }
 
 fn workspace_fields(value: &CanonicalValue) -> Option<&[(String, CanonicalValue)]> {
@@ -848,44 +1006,24 @@ pub(crate) fn apply_hub_rebalance(
     // A recovered batch leaves first and spends reserve that the draft cannot see.
     let can_fund = can_touch_batch && lane.recovery_batches.is_empty();
     let mut envelope_mutations = Vec::new();
-    let mut effects = Vec::new();
-    let mut refunds = Vec::new();
-    let targets = collect_r2c_targets(
-        state,
-        views,
-        strategy,
-        usd_anchors,
-        &mut effects,
-        &mut refunds,
-    )?;
+    let R2cScan {
+        funded: targets,
+        refunds,
+        mut effects,
+        ..
+    } = collect_r2c_targets(state, views, strategy, usd_anchors)?;
     let mut queued_r2c = 0_usize;
     let mut waits_for_room = false;
     if can_fund {
-        let receiving = fixed_entity_id(&state.entity_id)?;
         for target in targets {
             let account_id = target.account_id.clone();
-            let counterparty = fixed_entity_id(&target.account_id)?;
-            let token_id = u64::from(target.token_id.get());
-            // A target that the draft has no room or no free reserve for stays requested and waits for a later tick.
-            if state.j_batch_state.as_ref().is_some_and(|lane| {
-                !has_reserve_to_collateral_room(
-                    &lane.batch,
-                    receiving,
-                    counterparty,
-                    U256::from(token_id),
-                )
-            }) {
-                waits_for_room = true;
-                continue;
-            }
-            if !crate::local_control::try_queue_reserve_to_collateral(
-                state,
-                receiving,
-                counterparty,
-                token_id,
-                positive_u256(&target.amount)?,
-            )? {
-                continue;
+            match admit_deposit(state, &target)? {
+                DepositAdmission::Fits(draft) => draft.queue(state)?,
+                DepositAdmission::WaitsForRoom => {
+                    waits_for_room = true;
+                    continue;
+                }
+                DepositAdmission::Refused => continue,
             }
             envelope_mutations.push((
                 target.account_id,
@@ -1216,17 +1354,13 @@ mod tests {
         let mut state = hub_state(100);
         state.reserves.insert(1, BigInt::from(600_u64));
         let views = [r2c_view(0x22, 400, 1), r2c_view(0x33, 900, 2)];
-        let mut effects = Vec::new();
 
-        let targets = collect_r2c_targets(
-            &state,
-            &views,
-            MatchingStrategy::Amount,
-            &catalog_anchors(),
-            &mut effects,
-            &mut Vec::new(),
-        )
-        .expect("targets");
+        let R2cScan {
+            funded: targets,
+            effects,
+            ..
+        } = collect_r2c_targets(&state, &views, MatchingStrategy::Amount, &catalog_anchors())
+            .expect("targets");
 
         assert_eq!(targets.len(), 1);
         assert_eq!(targets[0].account_id, format!("0x{}", "33".repeat(32)));
@@ -1337,17 +1471,13 @@ mod tests {
         let mut state = hub_state(100);
         state.reserves.insert(77, BigInt::from(600_u64));
         let views = [r2c_view_for_token(77, 0x22, 400, 1)];
-        let mut effects = Vec::new();
 
-        let targets = collect_r2c_targets(
-            &state,
-            &views,
-            MatchingStrategy::Amount,
-            &catalog_anchors(),
-            &mut effects,
-            &mut Vec::new(),
-        )
-        .expect("targets");
+        let R2cScan {
+            funded: targets,
+            effects,
+            ..
+        } = collect_r2c_targets(&state, &views, MatchingStrategy::Amount, &catalog_anchors())
+            .expect("targets");
 
         assert!(targets.is_empty());
         assert_eq!(
@@ -1361,14 +1491,15 @@ mod tests {
         let mut state = hub_state(100);
         let token = TokenId::new(1).expect("token");
         state.reserves.insert(1, BigInt::from(1_000_000_u64));
-        let mut effects = Vec::new();
-        let targets = collect_r2c_targets(
+        let R2cScan {
+            funded: targets,
+            mut effects,
+            ..
+        } = collect_r2c_targets(
             &state,
             &[r2c_view(0x22, 400, 1)],
             MatchingStrategy::Amount,
             &EntityTokenUsdAnchors::empty(),
-            &mut effects,
-            &mut Vec::new(),
         )
         .expect("targets");
         assert!(targets.is_empty());
@@ -1585,6 +1716,143 @@ mod tests {
         ready
     }
 
+    /// A deposit into the Account 0x22 that waits in the draft with the money it spends.
+    fn drafted_deposit(
+        token_id: U256,
+        amount: U256,
+    ) -> (
+        crate::j_batch::ExternalTokenToReserve,
+        crate::j_batch::ReserveToCollateral,
+    ) {
+        let credit = crate::j_batch::ExternalTokenToReserve {
+            entity: [0x11; 32],
+            contract_address: [0x22; 20],
+            external_token_id: U256::zero(),
+            token_type: 0,
+            internal_token_id: token_id,
+            amount,
+        };
+        let collateral = crate::j_batch::ReserveToCollateral {
+            token_id,
+            receiving_entity: [0x11; 32],
+            pairs: vec![crate::j_batch::EntityAmount {
+                entity: [0x22; 32],
+                amount,
+            }],
+        };
+        (credit, collateral)
+    }
+
+    fn decimal(row: &serde_json::Value, name: &str, default: i64) -> BigInt {
+        row[name].as_str().map_or_else(
+            || BigInt::from(default),
+            |text| text.parse().expect("decimal"),
+        )
+    }
+
+    fn vector_view(row: &serde_json::Value, token: TokenId) -> HubRebalanceAccountView {
+        let request = &row["request"];
+        let asked = request.is_object();
+        let mut view = r2c_view_for_token(u32::from(token.get()), 0x22, 400, 1_000);
+        if row["settlement"].is_string() {
+            view.settlement_workspace = ready_c2r_view().settlement_workspace;
+        }
+        if row["queueFull"] == true {
+            view.mempool_headroom = 0;
+        }
+        view.deltas.clear();
+        if row["row"] != false {
+            let zero = || BigInt::from(0_u8);
+            let delta = Delta::new(
+                token,
+                decimal(row, "collateral", 0),
+                zero(),
+                -decimal(row, "debt", if asked { 400 } else { 0 }),
+                decimal(row, "credit", 1_000),
+                zero(),
+                zero(),
+                zero(),
+                zero(),
+                zero(),
+            );
+            view.deltas.insert(token, delta.expect("delta"));
+        }
+        if !asked {
+            view.requested_rebalance.clear();
+            view.fee_state.clear();
+            return view;
+        }
+        let left = decimal(request, "left", 400);
+        view.requested_rebalance.insert(token, left);
+        let fee = view.fee_state.get_mut(&token).expect("fee");
+        fee.fee_paid_upfront = decimal(request, "fee", 5);
+        fee.requested_at = request["requestedAt"].as_u64().unwrap_or(1_000);
+        fee.requested_by_left = request["byHub"] == true;
+        fee.refund = request["refunded"].is_string();
+        if request["submitted"] == true {
+            view.submitted_at_by_token.insert(token, 5);
+        }
+        if request["refundQueued"] == true {
+            view.queued_refunds.insert(token);
+        }
+        view
+    }
+
+    // Parity: "one hour of a hub with %s signs no frame without work" (TS), over the same vectors.
+    #[test]
+    fn a_hub_wakes_only_for_work_that_a_tick_can_move() {
+        let vectors: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../core/__tests__/rscore/hub-rebalance-wake-vectors.json"
+        ))
+        .expect("vectors");
+        let now = vectors["timestamp"].as_u64().expect("timestamp");
+        let timeout = vectors["refundTimeoutMs"].as_u64().expect("timeout");
+        for row in vectors["cases"].as_array().expect("cases") {
+            let name = row["name"].as_str().expect("name");
+            let token_id = u16::try_from(row["token"].as_u64().unwrap_or(1)).expect("token");
+            let token = TokenId::new(u32::from(token_id)).expect("token");
+            let mut state = hub_state(now);
+            let Some(CanonicalValue::Object(fields)) = state.hub_rebalance_config.as_mut() else {
+                panic!("config")
+            };
+            fields.push(("rebalanceTimeoutMs".into(), number_u64(timeout).unwrap()));
+            state
+                .reserves
+                .insert(token.get(), decimal(row, "reserve", 0));
+            let view = vector_view(row, token);
+            let mut lane = JBatchState::default();
+            let word = |name| positive_u256(&decimal(row, name, 0)).expect("word");
+            if row["spent"].is_string() {
+                let transfer = crate::j_batch::ReserveToReserve {
+                    receiving_entity: [0x77; 32],
+                    token_id: U256::from(token_id),
+                    amount: word("spent"),
+                };
+                lane.batch.reserve_to_reserve.push(transfer);
+            }
+            if row["drafted"].is_string() {
+                let (credit, collateral) = drafted_deposit(U256::from(token_id), word("drafted"));
+                lane.batch.external_token_to_reserve.push(credit);
+                lane.batch.reserve_to_collateral.push(collateral);
+            }
+            state.j_batch_state = Some(lane);
+            if row["settlement"] == "intended" {
+                let intent = (view.account_id.clone(), CanonicalValue::Null);
+                state.settlement_continuations =
+                    Some(crate::EntityCanonicalCollection::from_entries([intent]).expect("intent"));
+            }
+            let views = [view];
+            let work_at = rebalance_work_at(&state, &views, &catalog_anchors()).expect(name);
+            assert_eq!(work_at, row["workAt"].as_u64(), "{name}");
+            // The answer is the one of the handler, not a second opinion.
+            state.timestamp = work_at.map_or(now + 3_600_000, |at| at.max(now + 1_000));
+            let tick = apply_hub_rebalance(&mut state, &views, &catalog_anchors(), false);
+            let tick = tick.expect(name);
+            let moved = tick.outputs.len() + tick.refunds.len() + tick.envelope_mutations.len() > 0;
+            assert_eq!(moved, work_at.is_some(), "{name}");
+        }
+    }
+
     // Parity: "a deposit past one uint256 waits and an intended settlement is left alone" (TS).
     #[test]
     fn a_deposit_past_one_uint256_waits_and_an_intended_settlement_is_left_alone() {
@@ -1598,23 +1866,8 @@ mod tests {
             state.reserves.insert(1, BigInt::from(1_u8));
             let mut lane = JBatchState::default();
             if drafted > U256::zero() {
-                let deposit = crate::j_batch::ExternalTokenToReserve {
-                    entity: [0x11; 32],
-                    contract_address: [0x22; 20],
-                    external_token_id: U256::zero(),
-                    token_type: 0,
-                    internal_token_id: U256::from(1_u8),
-                    amount: drafted,
-                };
-                lane.batch.external_token_to_reserve.push(deposit);
-                let collateral = crate::j_batch::ReserveToCollateral {
-                    token_id: U256::from(1_u8),
-                    receiving_entity: [0x11; 32],
-                    pairs: vec![crate::j_batch::EntityAmount {
-                        entity: [0x22; 32],
-                        amount: drafted,
-                    }],
-                };
+                let (credit, collateral) = drafted_deposit(U256::from(1_u8), drafted);
+                lane.batch.external_token_to_reserve.push(credit);
                 lane.batch.reserve_to_collateral.push(collateral);
             }
             state.j_batch_state = Some(lane);

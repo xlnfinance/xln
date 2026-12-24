@@ -6,7 +6,6 @@
  */
 export { toEntityId } from '../../../protocol/identity';
 
-export { entityNeedsPeriodicWake } from '../../../runtime/mempool/wake';
 export * from './public-utilities';
 export { planReceiveCapacity, readAccountCapacity, planAccountFunding } from '../../../account/capacity-plan';
 export type {

@@ -20,11 +20,13 @@ export type AccountWorkFlag =
 
 export type AccountWorkMask = number & { readonly __brand: 'AccountWorkMask' };
 
+const catalogSlotAnchor: EntityTokenUsdAnchors = tokenId =>
+  hasTokenUsdRate(tokenId) ? requireCatalogAnchor(tokenId) : { kind: 'unanchored', tokenId };
+
 const hasWithdrawalWork = (
   ownerEntityId: string,
   counterpartyId: string,
   account: AccountReplica,
-  anchorOf: EntityTokenUsdAnchors,
 ): boolean => {
   if (account.pendingFrame || hasPendingSettlementTransition(account)) return false;
   const workspace = account.state.settlementWorkspace;
@@ -47,32 +49,12 @@ const hasWithdrawalWork = (
     if (availableCollateral <= 0n) continue;
     // INVARIANT: only an anchored token has a USD soft limit to exceed. The
     // hub never withdraws collateral of an unanchored token on its own.
-    const anchor = anchorOf(tokenId);
+    const anchor = catalogSlotAnchor(tokenId);
     if (anchor.kind !== 'anchored') continue;
     if (availableCollateral > getDefaultRebalancePolicy(anchor).r2cRequestSoftLimit) return true;
   }
   return false;
 };
-
-/**
- * Work a periodic tick can still move. A submitted request waits for the chain, and a disputed
- * Account keeps its request for ever: polling for either signs one empty Entity frame per second.
- */
-export const accountNeedsRebalanceTick = (
-  ownerEntityId: string,
-  counterpartyId: string,
-  account: AccountReplica,
-  anchorOf: EntityTokenUsdAnchors,
-): boolean => {
-  if ((account.status ?? 'active') !== 'active') return false;
-  const submitted = account.shadow.rebalance.submittedAtByToken;
-  return [...account.state.requestedRebalance]
-    .some(([tokenId, amount]) => amount > 0n && (submitted.get(tokenId) ?? 0) === 0)
-    || hasWithdrawalWork(ownerEntityId, counterpartyId, account, anchorOf);
-};
-
-const catalogSlotAnchor: EntityTokenUsdAnchors = tokenId =>
-  hasTokenUsdRate(tokenId) ? requireCatalogAnchor(tokenId) : { kind: 'unanchored', tokenId };
 
 /**
  * Deterministic projection of one committed Account leaf.
@@ -91,13 +73,13 @@ export const classifyAccountWork = (
   // Money that waits for a payee may wait for ever. It must neither rotate a leader nor keep a node from stopping.
   if (hasQueuedWork(account)) mask |= ACCOUNT_WORK_QUEUED;
   if (openAccountProposal(account)) mask |= ACCOUNT_WORK_PENDING;
-  // The flag also decides certified rebalance kicks, so it stays wider than accountNeedsRebalanceTick.
+  // The flag also decides certified rebalance kicks, so it stays wider than hubRebalanceWorkAt.
   // A leaf projection has no Entity config in reach, so it indexes by the catalog row of the
   // token id. This only selects which Accounts the tick looks at; the tick and the handler
   // decide by the committed reference rows. It covers every row today (each sits on a catalog
   // slot with the same decimals and rate); a row outside the catalog would not be indexed.
   if ([...account.state.requestedRebalance.values()].some(amount => amount > 0n)
-    || hasWithdrawalWork(ownerEntityId, counterpartyId, account, catalogSlotAnchor)) mask |= ACCOUNT_WORK_REBALANCE;
+    || hasWithdrawalWork(ownerEntityId, counterpartyId, account)) mask |= ACCOUNT_WORK_REBALANCE;
   return mask as AccountWorkMask;
 };
 

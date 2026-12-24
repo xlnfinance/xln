@@ -1,0 +1,28 @@
+{
+  "note": "When a tick can move the work of one Account of a Hub (left side). Request: 400 asked at 1000 for a fee of 5; workAt 0 is now, null never.",
+  "timestamp": 1000000,
+  "refundTimeoutMs": 600000,
+  "cases": [
+    {"name": "a reserve that covers the request", "reserve": "1000", "request": {}, "workAt": 0},
+    {"name": "a token without a reference rate", "token": 9, "reserve": "1000", "request": {}, "workAt": null},
+    {"name": "no row for the token", "reserve": "1000", "request": {}, "row": false, "workAt": null},
+    {"name": "a debt that is already repaid", "reserve": "1000", "request": {}, "debt": "0", "workAt": null},
+    {"name": "a refund that waits for the peer", "reserve": "1000", "request": {"refundQueued": true}, "workAt": null},
+    {"name": "a refund that has begun", "reserve": "1000", "request": {"refunded": "1"}, "workAt": null},
+    {"name": "a deposit that waits for the chain", "reserve": "1000", "request": {"submitted": true}, "workAt": null},
+    {"name": "a request of the hub itself without a debt", "reserve": "1000", "request": {"byHub": true}, "debt": "0", "workAt": null},
+    {"name": "a deposit that the draft refuses", "reserve": "1", "request": {}, "drafted": "115792089237316195423570985008687907853269984665640564039457584007913129639935", "workAt": null},
+    {"name": "no reserve before the refund deadline", "reserve": "0", "request": {"requestedAt": 500000}, "workAt": 1100000},
+    {"name": "a reserve that the draft spends before the refund deadline", "reserve": "1000", "spent": "1000", "request": {"requestedAt": 500000}, "workAt": 1100000},
+    {"name": "no reserve after the refund deadline", "reserve": "0", "request": {"requestedAt": 1000}, "workAt": 601000},
+    {"name": "no reserve and a request without a fee", "reserve": "0", "request": {"fee": "0"}, "workAt": null},
+    {"name": "no reserve and a part already deposited", "reserve": "0", "request": {"left": "100"}, "workAt": null},
+    {"name": "no reserve for a request of the hub itself", "reserve": "0", "request": {"byHub": true}, "workAt": null},
+    {"name": "no reserve and no capacity for the refund", "reserve": "0", "request": {}, "credit": "400", "workAt": null},
+    {"name": "no reserve and no place for the refund", "reserve": "0", "request": {}, "queueFull": true, "workAt": null},
+    {"name": "collateral above the soft limit", "reserve": "0", "debt": "-600000000", "collateral": "1000000000", "workAt": 0},
+    {"name": "collateral below the soft limit", "reserve": "0", "debt": "-400000000", "collateral": "1000000000", "workAt": null},
+    {"name": "a signed withdrawal", "reserve": "0", "settlement": "ready", "workAt": 0},
+    {"name": "a signed withdrawal that its intent executes", "reserve": "0", "settlement": "intended", "workAt": null}
+  ]
+}

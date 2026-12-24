@@ -1063,6 +1063,14 @@ pub struct RuntimeEntityReplica {
     /// budget. The admitting RuntimeInputs live in WAL; replay rebuilds this
     /// RAM-only FIFO, so it is never rooted or checkpointed.
     pub(crate) entity_mempool: VecDeque<EntityPendingWork>,
+    /// The last answer about the Hub's task. RAM only.
+    pub(crate) rebalance_wake: Option<RebalanceWake>,
+}
+
+/// When the Hub's task has work in the state that one certified Entity frame committed.
+pub(crate) struct RebalanceWake {
+    pub(crate) entity_frame_hash: String,
+    pub(crate) work_at: Option<u64>,
 }
 
 /// One live Runtime owning a path-keyed cohort of Entity replicas.
@@ -1166,6 +1174,7 @@ impl RuntimeEntityReplica {
             replica_metadata,
             last_materialized_height: runtime_height,
             entity_mempool: VecDeque::new(),
+            rebalance_wake: None,
         })
     }
 

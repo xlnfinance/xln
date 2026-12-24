@@ -1,7 +1,7 @@
 import type { EntityInput, EntityLeaderTimeoutVote, EntityLeaderTimeoutVoteBody, EntityReplica, EntityState } from '../../entity/types';
 import type { RuntimeReplica } from '../types';
 import type { EntityTx } from '../../types/entity-tx';
-import { crontabTaskDueAt, crontabTaskHasPendingWork } from '../../entity/scheduler';
+import { crontabTaskDueAt } from '../../entity/scheduler';
 import { collectDerivedDeadlines, earliestDerivedDeadline } from '../../entity/scheduler/derived-deadlines';
 import {
   MAX_SCHEDULED_WAKE_DIAGNOSTIC_JOBS,
@@ -114,13 +114,6 @@ const getIndex = (env: RuntimeReplica): DeadlineIndex => {
   return index;
 };
 
-export const entityNeedsPeriodicWake = (replica: EntityReplica): boolean => {
-  for (const method of replica.state.crontabState?.tasks.keys() ?? []) {
-    if (crontabTaskHasPendingWork(replica.state, method)) return true;
-  }
-  return false;
-};
-
 export const collectDueScheduledWakeJobs = (
   state: EntityState,
   now: number,
@@ -134,11 +127,7 @@ export const collectDueScheduledWakeJobs = (
   if (includePeriodicTasks) {
     for (const task of state.crontabState?.tasks?.values() ?? []) {
       const dueAt = crontabTaskDueAt(state, task);
-      if (
-        task.enabled &&
-        crontabTaskHasPendingWork(state, task.method) &&
-        dueAt <= now
-      ) jobs.push({ kind: 'task', id: task.method, dueAt });
+      if (dueAt !== null && dueAt <= now) jobs.push({ kind: 'task', id: task.method, dueAt });
     }
   }
   return jobs.sort((left, right) =>
@@ -186,12 +175,8 @@ const nextReplicaDeadline = (env: RuntimeReplica, replica: EntityReplica): numbe
   for (const hook of authorityReplica.state.crontabState?.hooks?.values() ?? []) {
     next = Math.min(next, hook.triggerAt);
   }
-  if (entityNeedsPeriodicWake(authorityReplica)) {
-    for (const task of authorityReplica.state.crontabState?.tasks?.values() ?? []) {
-      if (!task.enabled) continue;
-      if (!crontabTaskHasPendingWork(authorityReplica.state, task.method)) continue;
-      next = Math.min(next, crontabTaskDueAt(authorityReplica.state, task));
-    }
+  for (const task of authorityReplica.state.crontabState?.tasks?.values() ?? []) {
+    next = Math.min(next, crontabTaskDueAt(authorityReplica.state, task) ?? Infinity);
   }
   return Number.isFinite(next) ? next : null;
 };
@@ -355,7 +340,7 @@ export const createDueScheduledWakeInputs = (env: RuntimeReplica, now: number): 
     }
     // Jobs are advisory diagnostics. Execution recomputes and drains the full
     // canonical due set from EntityState at frame timestamp.
-    const jobs = collectDueScheduledWakeJobs(replica.state, now, entityNeedsPeriodicWake(replica))
+    const jobs = collectDueScheduledWakeJobs(replica.state, now, true)
       .slice(0, MAX_SCHEDULED_WAKE_DIAGNOSTIC_JOBS);
     const firstJob = jobs[0];
     if (!firstJob) {

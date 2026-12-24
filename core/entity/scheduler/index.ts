@@ -59,12 +59,9 @@ import type {
 } from './types';
 import { TIMING } from '../../config/constants';
 import { createStructuredLogger, shortId } from '../../support/logger';
-import { SENT_BATCH_STALE_MS, hubRebalanceHandler } from './rebalance';
+import { SENT_BATCH_STALE_MS, hubRebalanceHandler, hubRebalanceWorkAt } from './rebalance';
 import { processDueHooks } from './due-hooks';
 import { collectDerivedDeadlines, compareDeadlines, type DerivedDeadline } from './derived-deadlines';
-import { accountNeedsRebalanceTick } from '../account/account-work-flags';
-import { entityTokenUsdAnchors } from '../../jurisdiction/machine/jurisdiction-runtime';
-import { getRebalanceAccountIds } from '../consensus/account/work-index';
 import { PersistentEntityCollectionMap } from '../state/persistent-collection-map';
 import { cancelHook } from './hook-state';
 
@@ -98,17 +95,22 @@ const createTaskState = (
   params,
 });
 
-export const crontabTaskDueAt = (
-  state: EntityState,
-  task: Pick<CrontabTaskState, 'intervalMs' | 'lastRun'>,
-): number => {
-  const dueAt = task.lastRun + task.intervalMs;
+const hubTaskWorkAt = (state: EntityState): number | null => {
   const batch = state.jBatchState;
-  if (!batch?.sentBatch) return dueAt;
+  if (!batch?.sentBatch) return hubRebalanceWorkAt(state);
+  if (batch.sentBatch.terminalFailure !== undefined) return null;
   // A batch in flight blocks all batch work, and a committed Account frame kicks the task itself.
   // Until the batch is stale, polling would only sign one empty Entity frame per second.
-  const sentAt = batch.sentBatch.lastSubmittedAt || batch.lastBroadcast || 0;
-  return Math.max(dueAt, sentAt + SENT_BATCH_STALE_MS + 1);
+  return (batch.sentBatch.lastSubmittedAt || batch.lastBroadcast || 0) + SENT_BATCH_STALE_MS + 1;
+};
+
+/** When the periodic task runs next; null while its handler can neither change state nor emit output. */
+export const crontabTaskDueAt = (
+  state: EntityState,
+  task: Pick<CrontabTaskState, 'intervalMs' | 'lastRun' | 'enabled'>,
+): number | null => {
+  const workAt = task.enabled ? hubTaskWorkAt(state) : null;
+  return workAt === null ? null : Math.max(task.lastRun + task.intervalMs, workAt);
 };
 
 /**
@@ -125,24 +127,6 @@ export function initCrontab(): CrontabState {
     hooks: PersistentEntityCollectionMap.empty<ScheduledHook>(),
   };
 }
-
-/** Only schedule periodic consensus work when its handler can change state or emit output. */
-export const crontabTaskHasPendingWork = (
-  state: EntityState,
-  method: CrontabTaskMethod,
-): boolean => {
-  void method;
-  const batch = state.jBatchState;
-  if (batch?.sentBatch) return batch.sentBatch.terminalFailure === undefined;
-  if (!state.hubRebalanceConfig) return false;
-  if (batch?.recoveryBatches?.length) return true;
-  const anchorOf = entityTokenUsdAnchors(state.config.jurisdiction);
-  for (const accountId of getRebalanceAccountIds(state)) {
-    const account = state.accounts.get(accountId);
-    if (account && accountNeedsRebalanceTick(state.entityId, accountId, account, anchorOf)) return true;
-  }
-  return false;
-};
 
 const CRONTAB_TASK_HANDLERS: Record<CrontabTaskMethod, CrontabTaskHandler> = {
   hubRebalance: hubRebalanceHandler,

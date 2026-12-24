@@ -853,9 +853,10 @@ fn rebalance_work_index_follows_restore_candidate_abort_and_promotion() {
         .expect("replacement candidate");
     let candidate_root = engine.accounts_root();
     assert!(
-        !engine
-            .selected_needs_rebalance_tick(candidate_root)
+        engine
+            .selected_rebalance_tick_views(candidate_root)
             .expect("selected candidate index")
+            .is_empty()
     );
 
     // The next inbound selects/promotes that exact candidate root before any
@@ -956,7 +957,7 @@ fn rebalance_pair(
     (payer, payee, pair)
 }
 
-/// A leftover request wakes the Hub only while a tick can still move it.
+/// The Entity kernel looks at a leftover request only while a tick may still move it.
 #[test]
 fn a_collateral_request_needs_a_tick_until_it_is_submitted_or_disputed() {
     use xln_rscore_batch::AccountEnvelopeUpdate::{
@@ -981,7 +982,10 @@ fn a_collateral_request_needs_a_tick_until_it_is_submitted_or_disputed() {
         request.envelope_updates = vec![(pair.payee_account, updates)];
         let outbound = payee.entity_outbound(request);
         let root = outbound.expect("envelope update").accounts_root;
-        assert_eq!(payee.selected_needs_rebalance_tick(root), Ok(needs_tick));
+        let views = payee
+            .selected_rebalance_tick_views(root)
+            .expect("tick views");
+        assert_eq!(!views.is_empty(), needs_tick);
         assert_eq!(payee.has_rebalance_work(), Ok(true));
     }
 }

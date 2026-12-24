@@ -22,7 +22,6 @@ import {
   assertScheduledWakeTxAuthorized,
   collectDueScheduledWakeJobs,
   createDueScheduledWakeInputs,
-  entityNeedsPeriodicWake,
   getNextScheduledWakeTimestamp,
   rebuildScheduledWakeIndex,
   refreshScheduledWakeIndex,
@@ -38,7 +37,6 @@ import { buildLocalEntityProfile } from '../../../node/network/p2p/gossip/helper
 import { computeProfileHash } from '../../../entity/profile/profile-signing';
 import { makeAccount } from '../../helpers/cross-j';
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
-import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
 import { hubRebalanceTaskAlreadyRanAtTimestamp } from '../../../entity/tx/handlers/account/committed-input';
 
@@ -149,28 +147,9 @@ describe('runtime scheduled wake', () => {
     const account = makeAccount(id, counterparty);
     account.pendingFrame = { ...account.currentFrame, height: 1, timestamp: 0, accountTxs: [] };
     state.accounts = accountsWith(state, counterparty, account);
-    const replica = makeReplica(state, proposer, true);
 
-    expect(entityNeedsPeriodicWake(replica)).toBe(false);
     expect(collectDueScheduledWakeJobs(state, HUB_REBALANCE_INTERVAL_MS, true)).toEqual([]);
     expect(collectDueScheduledWakeJobs(state, 1_000_000, false)).toEqual([]);
-  });
-
-  test('real rebalance demand still activates the one-second hub task', () => {
-    const id = entityId('22');
-    const proposer = signerId('32');
-    const counterparty = entityId('23');
-    const state = makeState(id, proposer, 0);
-    state.hubRebalanceConfig = {} as never;
-    const account = makeAccount(id, counterparty);
-    account.state.requestedRebalance = PersistentAccountStateMap.fromEntries('requestedRebalance', [[1, 1n]]);
-    state.accounts = accountsWith(state, counterparty, account);
-    const replica = makeReplica(state, proposer, true);
-
-    expect(entityNeedsPeriodicWake(replica)).toBe(true);
-    expect(collectDueScheduledWakeJobs(state, HUB_REBALANCE_INTERVAL_MS, true)).toEqual([
-      { kind: 'task', id: 'hubRebalance', dueAt: HUB_REBALANCE_INTERVAL_MS },
-    ]);
   });
 
   test('does not rearm a same-timestamp rebalance kick after the task already ran', () => {

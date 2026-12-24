@@ -2,7 +2,6 @@ import type { RuntimeReplica, RoutedEntityInput, RuntimeInput, RuntimeTx } from 
 import type { JInput } from '../../jurisdiction/machine/input';
 import {
   createDueScheduledWakeInputs,
-  entityNeedsPeriodicWake,
   getNextScheduledWakeTimestamp,
 } from './scheduled-wake';
 import {
@@ -33,8 +32,6 @@ export type RuntimeWakeDeps = {
  * Generic bilateral work does not create wall-clock wakeups. Hooks, chain
  * submissions and governance have their own explicit deadlines.
  */
-export { entityNeedsPeriodicWake };
-
 export const hasDueEntityHooksWithDeps = (env: RuntimeReplica, deps: RuntimeWakeDeps): boolean => {
   const dueAt = getNextScheduledWakeTimestamp(env);
   const jDueAt = getNextJSubmitRetryTimestamp(env);

@@ -868,7 +868,8 @@ fn run_with_dead_chain(hub: bool, quarantined: bool) -> (usize, Vec<u64>, Vec<u6
     let (mut wakes, mut aborts, mut broadcasts) = (0, Vec::new(), Vec::new());
     for second in 1..=5 * STALE_WINDOW + 5 {
         let now = START + second * 1_000;
-        let from = crate::hub_rebalance_waits_until(&state, || Ok(false)).expect("wait");
+        let from = crate::hub_rebalance_waits_until(&state, &authority(), || Ok(Vec::new()))
+            .expect("wait");
         let due = crate::collect_due_scheduled_wake_jobs(&crontab, now, from).expect("jobs");
         if due.is_empty() {
             continue;

@@ -1476,23 +1476,20 @@ fn require_funded_account(
     Ok(())
 }
 
-/// Returns false and leaves the draft alone when the reserve does not cover it together with this deposit.
-pub(crate) fn try_queue_reserve_to_collateral(
-    state: &mut EntityStateSlice,
+/// None when the reserve does not cover the draft together with this deposit.
+pub(crate) fn scheduled_collateral_draft(
+    state: &EntityStateSlice,
     receiving_entity: [u8; 32],
     counterparty: [u8; 32],
     token_id: u64,
     amount: U256,
-) -> Result<bool, EntityKernelError> {
-    let draft = match CollateralDraft::new(state, receiving_entity, counterparty, token_id, amount)
-    {
-        Ok((draft, None)) => draft,
+) -> Result<Option<CollateralDraft>, EntityKernelError> {
+    match CollateralDraft::new(state, receiving_entity, counterparty, token_id, amount) {
+        Ok((draft, None)) => Ok(Some(draft)),
         // Nobody sent this deposit, so a sum past one uint256 is only a request that waits.
-        Ok(_) | Err(EntityKernelError::RejectedEntityTx { .. }) => return Ok(false),
-        Err(error) => return Err(error),
-    };
-    draft.queue(state)?;
-    Ok(true)
+        Ok(_) | Err(EntityKernelError::RejectedEntityTx { .. }) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 fn require_room(batch: &JBatch, kind: &'static str) -> Result<(), EntityKernelError> {
@@ -3802,7 +3799,9 @@ mod tests {
             state.reserves.insert(token, BigInt::from(1_000));
         }
         let mut fund = |token, peer| {
-            try_queue_reserve_to_collateral(&mut state, [0x11; 32], word(peer), token, U256::one())
+            scheduled_collateral_draft(&state, [0x11; 32], word(peer), token, U256::one())?
+                .expect("the reserve covers it")
+                .queue(&mut state)
         };
         for token in 1..=4 {
             for peer in 0..64 {

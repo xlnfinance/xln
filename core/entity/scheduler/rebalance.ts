@@ -22,6 +22,7 @@ import {
   hasReserveToCollateralRoom,
   initJBatch,
   scheduledBatchRoom,
+  type JBatchState,
 } from '../../jurisdiction/machine/batch';
 import { depositFitsPair, getReserveCandidateIssue } from '../tx/handlers/j-batch/j-batch-reserve-admission';
 import { hasPendingSettlementTransition } from '../../account/tx/handlers/settlement/transition';
@@ -43,18 +44,32 @@ const HUB_MAX_C2R_PER_TICK = 10;
 
 type RebalanceDebug = (payload: Record<string, unknown>) => void;
 
-type RebalanceRun = {
-  env: EntityRuntimeContext;
+type RequestRefund = {
+  counterpartyId: string;
+  tokenId: number;
+  requestId: string;
+  amount: bigint;
+  dueAt: number;
+};
+
+/** One look at the Accounts. The handler reports what it finds and acts on it; the wake question only looks. */
+type RebalanceScan = {
+  state: EntityState;
   anchorOf: EntityTokenUsdAnchors;
-  replica: EntityTransitionContext;
+  strategy: ReturnType<typeof normalizeRebalanceMatchingStrategy>;
+  hubId: string;
+  debug: RebalanceDebug;
+  warn: (message: string) => void;
+  refund: (refund: RequestRefund) => void;
+};
+
+type RebalanceRun = RebalanceScan & {
+  env: EntityRuntimeContext;
   execution: CrontabExecutionContext;
   outputs: EntityInput[];
   localEntityTxs: EntityTx[];
   signerId: string;
   now: number;
-  strategy: ReturnType<typeof normalizeRebalanceMatchingStrategy>;
-  hubId: string;
-  debug: RebalanceDebug;
 };
 
 type R2CTarget = {
@@ -76,35 +91,49 @@ const compareBigDesc = (left: bigint, right: bigint): number =>
 const compareBigAsc = (left: bigint, right: bigint): number =>
   left === right ? 0 : left < right ? -1 : 1;
 
+const createRebalanceScan = (
+  state: EntityState,
+  sinks: Pick<RebalanceScan, 'debug' | 'warn' | 'refund'>,
+): RebalanceScan => {
+  const config = state.hubRebalanceConfig;
+  if (!config) throw new Error('HUB_REBALANCE_CONFIG_MISSING');
+  return {
+    ...sinks,
+    state,
+    anchorOf: entityTokenUsdAnchors(state.config.jurisdiction),
+    strategy: normalizeRebalanceMatchingStrategy(config.matchingStrategy),
+    hubId: state.entityId,
+  };
+};
+
 const createRebalanceRun = (
   env: EntityRuntimeContext,
-  replica: EntityTransitionContext,
+  { state }: EntityTransitionContext,
   execution: CrontabExecutionContext,
 ): RebalanceRun => {
-  const config = replica.state.hubRebalanceConfig;
-  if (!config) throw new Error('HUB_REBALANCE_CONFIG_MISSING');
-  const hubId = replica.entityId;
+  const hubId = state.entityId;
   const debug: RebalanceDebug = payload => {
     (execution.candidateEffects ??= []).push({
       kind: 'debug',
       payload: { level: 'info', code: 'REB_STEP', hubId, ...payload },
     });
   };
+  const now = state.timestamp;
   return {
+    ...createRebalanceScan(state, {
+      debug,
+      warn: message => console.warn(message),
+      refund: refund => queueDueRefund(execution, debug, now, refund),
+    }),
     env,
-    anchorOf: entityTokenUsdAnchors(replica.state.config.jurisdiction),
-    replica,
     execution,
     outputs: [],
     localEntityTxs: [],
     // A deterministic self-output targets the committed Entity leader. Looking
     // at Runtime replicas or private keys here would make validator replay
     // depend on local topology instead of the signed Entity authority.
-    signerId: getEntityLeaderState(replica.state).activeValidatorId,
-    now: replica.state.timestamp,
-    strategy: normalizeRebalanceMatchingStrategy(config.matchingStrategy),
-    hubId,
-    debug,
+    signerId: getEntityLeaderState(state).activeValidatorId,
+    now,
   };
 };
 
@@ -124,44 +153,54 @@ const hasQueuedRefund = (account: AccountReplica, tokenId: number): boolean =>
  * docs/rebalance.md 3.2: a hub that cannot lock the money in time gives the whole prepaid fee back.
  * The full refund also ends the request, so the next debt can ask again.
  */
-const refundOverdueRequest = (run: RebalanceRun, counterpartyId: string, tokenId: number): void => {
-  const account = run.replica.state.accounts.get(counterpartyId);
+const refundOfRequest = (run: RebalanceScan, counterpartyId: string, tokenId: number): RequestRefund | null => {
+  const account = run.state.accounts.get(counterpartyId);
   const feeState = account?.state.requestedRebalanceFeeState.get(tokenId);
   const delta = account?.state.deltas.get(tokenId);
   if (!account || !feeState || !delta) throw new Error(`REBALANCE_TARGET_STATE_CHANGED:${counterpartyId}:${tokenId}`);
   const hubIsLeft = isLeftEntity(run.hubId, counterpartyId);
-  const timeoutMs = run.replica.state.hubRebalanceConfig?.rebalanceTimeoutMs;
-  if (timeoutMs === undefined || run.now < feeState.requestedAt + timeoutMs) return;
+  const timeoutMs = run.state.hubRebalanceConfig?.rebalanceTimeoutMs;
+  if (timeoutMs === undefined) return null;
   // A hub is also a customer of another hub, and nobody refunds its own request.
-  if (feeState.requestedByLeft === hubIsLeft) return;
+  if (feeState.requestedByLeft === hubIsLeft) return null;
   // A request that got a part of its deposit used the fee, and its rest goes on waiting.
-  if (account.state.requestedRebalance.get(tokenId) !== feeState.requestedAmount) return;
+  if (account.state.requestedRebalance.get(tokenId) !== feeState.requestedAmount) return null;
   const amount = feeState.feePaidUpfront;
   // The fee is paid in the token of the request. Without capacity the refund waits for a later tick.
-  if (amount <= 0n || deriveDelta(delta, hubIsLeft).outCapacity < amount) return;
+  if (amount <= 0n || deriveDelta(delta, hubIsLeft).outCapacity < amount) return null;
   // A silent peer can fill the mempool, and one transaction too many fails the whole wake of the hub.
-  if (accountMempoolHeadroom(account) < LIMITS.ACCOUNT_MEMPOOL_SIZE / 2) return;
-  if (!run.execution.accountTxs) throw new Error('SCHEDULED_WAKE_ACCOUNT_TX_SINK_REQUIRED');
-  run.execution.accountTxs.push({
+  if (accountMempoolHeadroom(account) < LIMITS.ACCOUNT_MEMPOOL_SIZE / 2) return null;
+  return { counterpartyId, tokenId, requestId: feeState.requestId, amount, dueAt: feeState.requestedAt + timeoutMs };
+};
+
+const queueDueRefund = (
+  execution: CrontabExecutionContext,
+  debug: RebalanceDebug,
+  now: number,
+  { counterpartyId, tokenId, requestId, amount, dueAt }: RequestRefund,
+): void => {
+  if (now < dueAt) return;
+  if (!execution.accountTxs) throw new Error('SCHEDULED_WAKE_ACCOUNT_TX_SINK_REQUIRED');
+  execution.accountTxs.push({
     accountId: counterpartyId,
     tx: {
       type: 'rebalance_refund',
-      data: { requestId: feeState.requestId, requestTokenId: asTokenId(tokenId), amount, reason: 'timeout' },
+      data: { requestId, requestTokenId: asTokenId(tokenId), amount, reason: 'timeout' },
     },
   });
-  run.debug({
+  debug({
     step: 2,
     status: 'ok',
     event: 'request_refund_queued',
     counterpartyId,
     tokenId,
-    requestId: feeState.requestId,
+    requestId,
     amount: String(amount),
   });
 };
 
 const validateR2CRequestPolicy = (
-  run: RebalanceRun,
+  run: RebalanceScan,
   account: AccountReplica,
   counterpartyId: string,
   tokenId: number,
@@ -195,7 +234,7 @@ const validateR2CRequestPolicy = (
   // INVARIANT: the hub deposits collateral on its own only for an anchored
   // token; a request in an unanchored token waits for a manual deposit.
   if (run.anchorOf(asTokenId(tokenId)).kind !== 'anchored') {
-    console.warn(
+    run.warn(
       `⏸️ R→C request pending (token has no reference rate, manual action required): ` +
       `token=${tokenId} cp=${counterpartyId.slice(-4)}`,
     );
@@ -215,7 +254,7 @@ const validateR2CRequestPolicy = (
 };
 
 const evaluateR2CRequest = (
-  run: RebalanceRun,
+  run: RebalanceScan,
   account: AccountReplica,
   counterpartyId: string,
   tokenId: number,
@@ -231,7 +270,7 @@ const evaluateR2CRequest = (
   if (!request) return null;
   const delta = account.state.deltas.get(tokenId);
   if (!delta) {
-    console.warn(
+    run.warn(
       `⚠️ R→C request ignored (missing delta): token=${tokenId} cp=${counterpartyId.slice(-4)}`,
     );
     run.debug({
@@ -269,14 +308,14 @@ const evaluateR2CRequest = (
 };
 
 const fundR2CTarget = (
-  run: RebalanceRun,
+  run: RebalanceScan,
   target: R2CTarget,
   effectiveReserves: Map<number, bigint>,
 ): R2CTarget | null => {
   const reserve = effectiveReserves.get(target.tokenId) ?? 0n;
   const amount = target.amount > reserve ? reserve : target.amount;
   if (amount <= 0n) {
-    console.warn(
+    run.warn(
       `⚠️ R→C request pending but skipped (zero reserve): token=${target.tokenId} ` +
       `cp=${target.counterpartyId.slice(-4)} requested=${target.amount}`,
     );
@@ -288,16 +327,17 @@ const fundR2CTarget = (
       tokenId: target.tokenId,
       requestedAmount: String(target.amount),
     });
-    refundOverdueRequest(run, target.counterpartyId, target.tokenId);
+    const refund = refundOfRequest(run, target.counterpartyId, target.tokenId);
+    if (refund) run.refund(refund);
     return null;
   }
   effectiveReserves.set(target.tokenId, reserve - amount);
   return { ...target, amount };
 };
 
-const collectR2CTargets = (run: RebalanceRun): R2CTarget[] => {
+const collectR2CTargets = (run: RebalanceScan): R2CTarget[] => {
   const targets: R2CTarget[] = [];
-  for (const [counterpartyId, account] of rebalanceAccounts(run.replica.state)) {
+  for (const [counterpartyId, account] of rebalanceAccounts(run.state)) {
     for (const [tokenId, amount] of account.state.requestedRebalance ?? []) {
       const target = evaluateR2CRequest(
         run,
@@ -309,6 +349,7 @@ const collectR2CTargets = (run: RebalanceRun): R2CTarget[] => {
       if (target) targets.push(target);
     }
   }
+  if (targets.length === 0) return targets;
   if (run.strategy === 'amount') {
     targets.sort((left, right) =>
       compareBigDesc(left.amount, right.amount) ||
@@ -322,7 +363,7 @@ const collectR2CTargets = (run: RebalanceRun): R2CTarget[] => {
       compareBigAsc(BigInt(left.requestedAt), BigInt(right.requestedAt)) ||
       compareBigDesc(left.amount, right.amount));
   }
-  const { entityId, reserves, jBatchState, outDebtsByToken } = run.replica.state;
+  const { entityId, reserves, jBatchState, outDebtsByToken } = run.state;
   const effectiveReserves = draftFreeReserves(entityId, reserves, jBatchState?.batch, outDebtsByToken);
   const funded: R2CTarget[] = [];
   let scanned = 0;
@@ -333,12 +374,32 @@ const collectR2CTargets = (run: RebalanceRun): R2CTarget[] => {
     if (target) funded.push(target);
   }
   if (scanned < targets.length) {
-    console.warn(
+    run.warn(
       `⚠️ Hub rebalance: capped R→C targets this tick ` +
       `${HUB_MAX_R2C_PER_TICK}/${targets.length}`,
     );
   }
   return funded;
+};
+
+/** Whether a funded target enters the draft of `batchState`. What does not stays requested. */
+const admitDeposit = (
+  run: RebalanceScan,
+  batchState: JBatchState,
+  target: R2CTarget,
+): 'fits' | 'waits_for_room' | 'refused' => {
+  if (!hasReserveToCollateralRoom(batchState.batch, run.hubId, target.counterpartyId, target.tokenId)) {
+    return 'waits_for_room';
+  }
+  const deposit = {
+    receivingEntity: run.hubId,
+    counterparty: target.counterpartyId,
+    tokenId: target.tokenId,
+    amount: target.amount,
+  };
+  return depositFitsPair(batchState.batch, deposit) &&
+    !getReserveCandidateIssue({ ...run.state, jBatchState: batchState }, { type: 'reserveToCollateral', ...deposit })
+    ? 'fits' : 'refused';
 };
 
 type QueuedR2C = { queued: number; waitsForRoom: boolean };
@@ -348,7 +409,7 @@ const queueR2CTargets = (
   targets: readonly R2CTarget[],
   canTouchBatch: boolean,
 ): QueuedR2C => {
-  const current = run.replica.state.jBatchState;
+  const current = run.state.jBatchState;
   if (!current) throw new Error('HUB_REBALANCE_JBATCH_STATE_MISSING');
   // A recovered batch leaves first and spends reserve that the draft cannot see.
   if (!canTouchBatch || (current.recoveryBatches?.length ?? 0) > 0) {
@@ -358,7 +419,7 @@ const queueR2CTargets = (
     return { queued: 0, waitsForRoom: false };
   }
   for (const target of targets) {
-    const account = run.replica.state.accounts.get(target.counterpartyId);
+    const account = run.state.accounts.get(target.counterpartyId);
     if (!account?.state.requestedRebalanceFeeState?.has(target.tokenId)) {
       throw new Error(
         `REBALANCE_TARGET_STATE_CHANGED:${target.counterpartyId}:${target.tokenId}`,
@@ -371,24 +432,12 @@ const queueR2CTargets = (
   };
 
   // Build the R→C draft away from live Entity state: a malformed target must reject this Entity frame.
-  // A target that the draft has no room or no free reserve for stays requested and waits for a later tick.
   const queued: R2CTarget[] = [];
   let waitsForRoom = false;
   for (const target of targets) {
-    if (!hasReserveToCollateralRoom(candidate.batch, run.hubId, target.counterpartyId, target.tokenId)) {
-      waitsForRoom = true;
-      continue;
-    }
-    const deposit = {
-      receivingEntity: run.hubId,
-      counterparty: target.counterpartyId,
-      tokenId: target.tokenId,
-      amount: target.amount,
-    };
-    if (
-      !depositFitsPair(candidate.batch, deposit) ||
-      getReserveCandidateIssue({ ...run.replica.state, jBatchState: candidate }, { type: 'reserveToCollateral', ...deposit })
-    ) continue;
+    const admission = admitDeposit(run, candidate, target);
+    if (admission === 'waits_for_room') waitsForRoom = true;
+    if (admission !== 'fits') continue;
     queued.push(target);
     batchAddReserveToCollateral(
       candidate,
@@ -402,7 +451,7 @@ const queueR2CTargets = (
   current.status = candidate.status;
 
   for (const target of queued) {
-    const writableAccount = getEntityAccountForWrite(run.replica.state.accounts, target.counterpartyId);
+    const writableAccount = getEntityAccountForWrite(run.state.accounts, target.counterpartyId);
     if (!writableAccount) throw new Error(`REBALANCE_TARGET_ACCOUNT_MISSING:${target.counterpartyId}`);
     // The marker is hashed Account envelope state, so it moves through the
     // Account stage instead of being written here.
@@ -433,7 +482,7 @@ const queueR2CTargets = (
 };
 
 const collectC2RAccountWork = (
-  run: RebalanceRun,
+  run: RebalanceScan,
   counterpartyId: string,
   account: AccountReplica,
   canTouchBatch: boolean,
@@ -447,7 +496,7 @@ const collectC2RAccountWork = (
     const executable =
       canTouchBatch &&
       // The signed intent executes its settlement together with what depends on it.
-      !run.replica.state.settlementContinuations?.has(counterpartyId) &&
+      !run.state.settlementContinuations?.has(counterpartyId) &&
       workspace.lastModifiedByLeft === hubIsLeft &&
       workspace.ops.length > 0 &&
       workspace.ops.every(op => op.type === 'c2r') &&
@@ -502,26 +551,26 @@ const collectC2RAccountWork = (
 };
 
 const collectC2RWork = (
-  run: RebalanceRun,
+  run: RebalanceScan,
   canTouchBatch: boolean,
   room: number,
 ): { plans: C2RPlan[]; executable: string[]; waitsForRoom: boolean } => {
   const plans: C2RPlan[] = [];
   const executable: string[] = [];
-  for (const [counterpartyId, account] of rebalanceAccounts(run.replica.state)) {
+  for (const [counterpartyId, account] of rebalanceAccounts(run.state)) {
     const work = collectC2RAccountWork(run, counterpartyId, account, canTouchBatch);
     if (work.plan) plans.push(work.plan);
     if (work.executable) executable.push(counterpartyId);
   }
   plans.sort((left, right) => compareBigDesc(left.totalAmount, right.totalAmount));
   if (plans.length > HUB_MAX_C2R_PER_TICK) {
-    console.warn(
+    run.warn(
       `⚠️ Hub rebalance: capped C→R proposals this tick ` +
       `${HUB_MAX_C2R_PER_TICK}/${plans.length}`,
     );
   }
   if (executable.length > HUB_MAX_C2R_PER_TICK) {
-    console.warn(
+    run.warn(
       `⚠️ Hub rebalance: capped C→R executes this tick ` +
       `${HUB_MAX_C2R_PER_TICK}/${executable.length}`,
     );
@@ -588,11 +637,11 @@ const queueRebalanceBroadcast = (
 ): void => {
   // An aborted batch is the only copy of requests whose submitted marker forbids a new draft.
   // Nothing else sends it again, so waiting for unrelated work would strand it.
-  const recovered = run.replica.state.jBatchState?.recoveryBatches?.length ?? 0;
+  const recovered = run.state.jBatchState?.recoveryBatches?.length ?? 0;
   // Work that found no room waits for the draft, so the draft leaves.
   const hasBatchWork = queuedR2C > 0 || queuedC2RExec > 0 || recovered > 0 || waitsForRoom;
   if (!hasBatchWork) return;
-  const sentPending = Boolean(run.replica.state.jBatchState?.sentBatch);
+  const sentPending = Boolean(run.state.jBatchState?.sentBatch);
   const shouldBroadcast =
     canTouchBatch &&
     !sentPending &&
@@ -649,6 +698,30 @@ const withdrawStaleBatch = (state: EntityState): EntityInput | null => {
     signerId: getEntityLeaderState(state).activeValidatorId,
     entityTxs: [{ type: 'j_abort_sent_batch', data: { reason: 'no chain event', requeueToCurrent: true } }],
   };
+};
+
+/**
+ * The first moment at which a tick moves something: 0 is now, null is never while this state stands.
+ *
+ * INVARIANT: a wake finds work, because this asks the handler's own functions. A request that only the peer, the
+ * chain or a new reserve can move gives null: waking for it signs one empty Entity frame per second, for ever.
+ * Each of those events commits another Entity state, and the wake index then asks again.
+ */
+export const hubRebalanceWorkAt = (state: EntityState): number | null => {
+  if (!state.hubRebalanceConfig) return null;
+  const batchState = state.jBatchState ?? initJBatch();
+  if (batchState.recoveryBatches?.length) return 0;
+  if (getRebalanceAccountIds(state).size === 0) return null;
+  let refundAt: number | null = null;
+  const scan = createRebalanceScan(state, {
+    debug: () => {},
+    warn: () => {},
+    refund: ({ dueAt }) => { refundAt = Math.min(refundAt ?? dueAt, dueAt); },
+  });
+  // A refused target leaves the draft as it is, so the first admitted one is judged by this draft too.
+  if (collectR2CTargets(scan).some(target => admitDeposit(scan, batchState, target) !== 'refused')) return 0;
+  const c2r = collectC2RWork(scan, true, scheduledBatchRoom(batchState.batch));
+  return c2r.plans.length > 0 || c2r.executable.length > 0 || c2r.waitsForRoom ? 0 : refundAt;
 };
 
 export async function hubRebalanceHandler(

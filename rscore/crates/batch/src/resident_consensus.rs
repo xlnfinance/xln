@@ -1649,82 +1649,17 @@ impl ResidentConsensusEngine {
                 .into_iter()
                 .map(|account_id| (account_id, ()))
                 .collect(),
-            |account_id, account, _, ()| {
-                let state = account.replica().state();
-                let queued = account
-                    .mempool()
-                    .iter()
-                    .chain(
-                        account
-                            .pending()
-                            .into_iter()
-                            .flat_map(|pending| pending.frame.txs.iter()),
-                    )
-                    .collect::<Vec<_>>();
-                let settlement_transition_pending = queued
-                    .iter()
-                    .any(|tx| matches!(tx, AccountTx::SettleTransition { .. }));
-                let queued_refunds = queued
-                    .iter()
-                    .filter_map(|tx| match tx {
-                        AccountTx::RebalanceRefund {
-                            request_token_id, ..
-                        } => Some(*request_token_id),
-                        _ => None,
-                    })
-                    .collect();
-                let requested_rebalance = state
-                    .requested_rebalance_entries()
-                    .map_err(|error| state_error(account_id, &error))?;
-                let requested_fee_state = state
-                    .requested_rebalance_fee_entries()
-                    .map_err(|error| state_error(account_id, &error))?
-                    .into_iter()
-                    .map(|(token_id, fee)| {
-                        (
-                            token_id,
-                            ResidentHubRebalanceFeeState {
-                                request_id: fee.request_id,
-                                fee_paid_upfront: fee.fee_paid_upfront,
-                                requested_amount: fee.requested_amount,
-                                requested_by_left: fee.requested_by_left,
-                                policy_version: fee.policy_version,
-                                requested_at: fee.requested_at,
-                                refund: fee.refund.is_some(),
-                                refunded_amount: fee
-                                    .refund
-                                    .as_ref()
-                                    .map(|refund| refund.refunded_amount.clone()),
-                            },
-                        )
-                    })
-                    .collect();
-                Ok(ResidentHubRebalanceAccountView {
-                    active: crate::consensus::active(account)?,
-                    pending_frame: account.pending().is_some(),
-                    settlement_transition_pending,
-                    queued_refunds,
-                    mempool_headroom: ACCOUNT_MEMPOOL_SIZE.saturating_sub(queued.len()),
-                    settlement_workspace: state.settlement_workspace().cloned(),
-                    requested_rebalance,
-                    requested_fee_state,
-                    submitted_at_by_token: account
-                        .replica()
-                        .envelope()
-                        .rebalance_shadow_submitted_rows(),
-                    deltas: state.deltas().cloned().collect(),
-                    owner_side: account.replica().owner_side(),
-                })
-            },
+            |account_id, account, _, ()| hub_rebalance_view(account_id, account),
         )
     }
 
-    /// Whether a periodic tick can move an Account of the committed root that the parent Runtime
-    /// selected, read before it derives an on-demand scheduled wake.
-    pub fn selected_needs_rebalance_tick(
-        &self,
+    /// The Accounts of the committed root that the parent Runtime selected whose work may need a
+    /// periodic tick, read before it derives an on-demand scheduled wake. The Entity kernel decides
+    /// with its reserves and rates; a disputed or fully submitted Account needs no look.
+    pub fn selected_rebalance_tick_views(
+        &mut self,
         expected_accounts_root: [u8; 32],
-    ) -> Result<bool, BatchError> {
+    ) -> Result<Vec<(AccountId, ResidentHubRebalanceAccountView)>, BatchError> {
         let selected = if self
             .forest
             .expected_uses_candidate(expected_accounts_root)?
@@ -1735,11 +1670,20 @@ impl ResidentConsensusEngine {
         } else {
             &self.base_rebalance_work
         };
-        Ok(selected.values().any(|work| *work == RebalanceWork::Tick))
+        let accounts = selected
+            .iter()
+            .filter(|(_, work)| **work == RebalanceWork::Tick)
+            .map(|(account_id, _)| (*account_id, ()))
+            .collect();
+        self.forest.read_selected(
+            expected_accounts_root,
+            accounts,
+            |account_id, account, ()| hub_rebalance_view(account_id, account),
+        )
     }
 
     /// TS `collectDerivedDeadlines` over Account locks, on the same base or
-    /// candidate view `selected_needs_rebalance_tick` uses: the earliest committed
+    /// candidate view `selected_rebalance_tick_views` uses: the earliest committed
     /// HTLC timelock and every lock due at or before `now`, in (timelock,
     /// lockId) order. Coordinator-local; no worker round-trip.
     pub fn selected_htlc_deadlines(
@@ -3786,6 +3730,78 @@ fn public_pinned_from_entries(
         .filter(|(_, account, _)| account_public_pinned(account))
         .map(|(account_id, _, _)| *account_id)
         .collect()
+}
+
+/// The facts by which a Hub decides about one Account; the wake question and the tick read the same ones.
+fn hub_rebalance_view(
+    account_id: AccountId,
+    account: &AccountConsensus,
+) -> Result<ResidentHubRebalanceAccountView, BatchError> {
+    let state = account.replica().state();
+    let queued = account
+        .mempool()
+        .iter()
+        .chain(
+            account
+                .pending()
+                .into_iter()
+                .flat_map(|pending| pending.frame.txs.iter()),
+        )
+        .collect::<Vec<_>>();
+    let settlement_transition_pending = queued
+        .iter()
+        .any(|tx| matches!(tx, AccountTx::SettleTransition { .. }));
+    let queued_refunds = queued
+        .iter()
+        .filter_map(|tx| match tx {
+            AccountTx::RebalanceRefund {
+                request_token_id, ..
+            } => Some(*request_token_id),
+            _ => None,
+        })
+        .collect();
+    let requested_rebalance = state
+        .requested_rebalance_entries()
+        .map_err(|error| state_error(account_id, &error))?;
+    let requested_fee_state = state
+        .requested_rebalance_fee_entries()
+        .map_err(|error| state_error(account_id, &error))?
+        .into_iter()
+        .map(|(token_id, fee)| {
+            (
+                token_id,
+                ResidentHubRebalanceFeeState {
+                    request_id: fee.request_id,
+                    fee_paid_upfront: fee.fee_paid_upfront,
+                    requested_amount: fee.requested_amount,
+                    requested_by_left: fee.requested_by_left,
+                    policy_version: fee.policy_version,
+                    requested_at: fee.requested_at,
+                    refund: fee.refund.is_some(),
+                    refunded_amount: fee
+                        .refund
+                        .as_ref()
+                        .map(|refund| refund.refunded_amount.clone()),
+                },
+            )
+        })
+        .collect();
+    Ok(ResidentHubRebalanceAccountView {
+        active: crate::consensus::active(account)?,
+        pending_frame: account.pending().is_some(),
+        settlement_transition_pending,
+        queued_refunds,
+        mempool_headroom: ACCOUNT_MEMPOOL_SIZE.saturating_sub(queued.len()),
+        settlement_workspace: state.settlement_workspace().cloned(),
+        requested_rebalance,
+        requested_fee_state,
+        submitted_at_by_token: account
+            .replica()
+            .envelope()
+            .rebalance_shadow_submitted_rows(),
+        deltas: state.deltas().cloned().collect(),
+        owner_side: account.replica().owner_side(),
+    })
 }
 
 fn rebalance_work_from_entries(

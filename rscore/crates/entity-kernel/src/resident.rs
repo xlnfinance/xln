@@ -4248,52 +4248,7 @@ fn apply_resident_entity_round_core_attempt(
                 changed.copied().unwrap_or(view.active)
             })
             .map(|(account_id, view)| {
-                Ok(crate::hub_rebalance::HubRebalanceAccountView {
-                    account_id: account_text(account_id),
-                    owner_side: view.owner_side,
-                    pending_frame: view.pending_frame,
-                    settlement_transition_pending: view.settlement_transition_pending,
-                    queued_refunds: view.queued_refunds,
-                    mempool_headroom: view.mempool_headroom,
-                    settlement_workspace: view.settlement_workspace,
-                    requested_rebalance: view.requested_rebalance.into_iter().collect(),
-                    fee_state: view
-                        .requested_fee_state
-                        .into_iter()
-                        .map(|(token_id, fee)| {
-                            (
-                                token_id,
-                                crate::hub_rebalance::HubRebalanceFeeState {
-                                    request_id: fee.request_id,
-                                    fee_paid_upfront: fee.fee_paid_upfront,
-                                    requested_amount: fee.requested_amount,
-                                    requested_by_left: fee.requested_by_left,
-                                    policy_version: fee.policy_version,
-                                    requested_at: fee.requested_at,
-                                    refund: fee.refund,
-                                    refunded_amount: fee.refunded_amount,
-                                },
-                            )
-                        })
-                        .collect(),
-                    submitted_at_by_token: view
-                        .submitted_at_by_token
-                        .into_iter()
-                        .map(|(token_id, submitted_at)| {
-                            Ok((
-                                xln_rscore_engine::TokenId::new(token_id).map_err(|error| {
-                                    EntityKernelError::local("hubRebalance", error.to_string())
-                                })?,
-                                submitted_at,
-                            ))
-                        })
-                        .collect::<Result<_, EntityKernelError>>()?,
-                    deltas: view
-                        .deltas
-                        .into_iter()
-                        .map(|delta| (delta.token_id(), delta))
-                        .collect(),
-                })
+                crate::hub_rebalance::HubRebalanceAccountView::new(account_text(account_id), view)
             })
             .collect::<Result<Vec<_>, EntityKernelError>>()?;
         let usd_anchors =

@@ -21,7 +21,6 @@ import {
   closeInfraDb,
   closeRuntimeDb,
   enqueueRuntimeInput,
-  entityNeedsPeriodicWake,
   hasRuntimeWork,
   processRuntime,
   registerRuntimeFrameCommitCallback,
@@ -36,7 +35,7 @@ import type { RuntimeReplica } from '../../../runtime/types';
 import type { JurisdictionEvent } from '../../../types/jurisdiction-events';
 import { getPerfMs, getWallClockMs } from '../../../support/time';
 import { attachLiveJAdapter } from '../../../runtime/j-submit/live-jadapters';
-import { rebuildScheduledWakeIndex } from '../../../runtime/mempool/scheduled-wake';
+import { collectDueScheduledWakeJobs, rebuildScheduledWakeIndex } from '../../../runtime/mempool/scheduled-wake';
 import { waitForPromiseBeforeTimeout } from '../../../runtime/loop/loop-drain';
 import { createJAdapter, type JAdapter } from '../../../jurisdiction/adapter';
 import { PersistentEntityCollectionMap } from '../../../entity/state/persistent-collection-map';
@@ -987,7 +986,7 @@ describe('runtime ingress timestamp', () => {
       computeEntityAccountValueHash,
     );
 
-    expect(entityNeedsPeriodicWake(replica)).toBe(false);
+    expect(collectDueScheduledWakeJobs(replica.state, replica.state.timestamp + 3_600_000, true)).toEqual([]);
   });
 
   test('default runtime cadence commits consecutive queued frames without a delay gate', async () => {

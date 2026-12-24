@@ -1534,7 +1534,7 @@ pub(crate) enum RebalanceWork {
     /// A submitted request waits for the chain, and a disputed Account keeps its request for ever:
     /// polling for either signs one empty Entity frame per second.
     Waiting,
-    /// A periodic tick can still move it (TS `accountNeedsRebalanceTick`).
+    /// A periodic tick may still move it; the Entity kernel asks its own reserves and rates.
     Tick,
 }
 
@@ -1618,8 +1618,8 @@ fn has_withdrawal_work(account: &AccountConsensus) -> Result<bool, BatchError> {
             continue;
         }
         // Leaf-only coarse index (TS `classifyAccountWork` `catalogSlotAnchor`):
-        // no Entity config is in reach here. The hub tick and handler decide by
-        // the Entity's committed `usdReferenceTokens`.
+        // no Entity config is in reach here. The wake question and the handler
+        // decide by the Entity's committed `usdReferenceTokens`.
         let Some(anchor) = xln_rscore_protocol::catalog_token_anchor(u32::from(token_id.get()))
         else {
             continue;
