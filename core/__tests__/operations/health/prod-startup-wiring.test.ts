@@ -824,6 +824,10 @@ describe('production startup wiring', () => {
     expect(serverJurisdictions).not.toContain('existingArrakis');
     expect(serverJurisdictions).toContain('name: displayName');
     expect(standaloneServer).toContain('const jurisdictionName = serverJurisdictionName(');
+    // A restored store can hold an unsent output. The first tick of the loop sends it and halts without a network.
+    const networkStart = standaloneServer.indexOf('    startP2P(env, {');
+    expect(networkStart).toBeGreaterThan(0);
+    expect(networkStart).toBeLessThan(standaloneServer.indexOf('    startRuntimeLoop(env, {'));
     expect(standaloneServer).toContain('env.state.jReplicas.set(registration.name, {');
     expect(standaloneServer).toContain('name: registration.name,');
     expect(standaloneServer).not.toContain('name: jDisplayName,');

@@ -1512,6 +1512,11 @@ async function startXlnServer(opts: Partial<XlnServerOptions> = {}): Promise<voi
     env.infrastructure = env.infrastructure ?? {};
     // A person who runs his own node keeps it open and reads there what happened.
     if (process.env['XLN_MANAGED_PARENT_PID']) exitWhenRuntimeHalts(env);
+    // Relay WS can receive early hello/gossip traffic during bootstrap.
+    configureServerRelayRouter(env, bound);
+    // The network starts before the loop. A restored store can hold an output that was signed and not sent before the
+    // stop, and the first tick of the loop sends it. Without a network that is a fatal fault, again at every start.
+    startP2P(env, { relayUrls: [bound.internalRelayUrl], gossipPollMs: 250, gossipSet: 'hubs' });
     // A daemon hosting many entities must not disappear into one long
     // synchronous frame: bounded frames keep the event loop accepting sockets
     // and answering control calls between them (same knob as hub-node).
@@ -1554,35 +1559,15 @@ async function startXlnServer(opts: Partial<XlnServerOptions> = {}): Promise<voi
     // J-event watching belongs to the unified runtime loop. The server should
     // wire jReplicas only; startRuntimeLoop() owns startJurisdictionWatchers().
 
-    // Relay WS can receive early hello/gossip traffic during bootstrap.
-    configureServerRelayRouter(env, bound);
-
     serverBootPhase = 'bootstrap';
-    let hubEntityIds: string[];
     if (SKIP_SERVER_BOOTSTRAP) {
       serverLog.info('bootstrap.skip');
       relayStore.activeHubEntityIds = [];
       stopMarketMakerLoop();
-      hubEntityIds = [];
     } else {
       throw new Error('SHARED_HUB_BOOTSTRAP_REMOVED: use core/node/orchestrator/orchestrator.ts');
     }
 
-    // Start P2P overlay after WS /relay is actually listening.
-    // Plain daemons stay connected even before they own a routing entity;
-    // routing capability is an entity-level setting announced later.
-    const advertisedEntityIds = [
-      ...hubEntityIds,
-      ...(marketMakerState.entityId ? [marketMakerState.entityId.toLowerCase()] : []),
-    ];
-    startP2P(env, {
-      relayUrls: [bound.internalRelayUrl],
-      ...(advertisedEntityIds.length > 0 ? { advertiseEntityIds: advertisedEntityIds } : {}),
-      gossipPollMs: 250,
-      // Hub-hosting daemons keep the full relay view; plain user daemons only
-      // pull hubs and fetch counterparties / route chains on demand.
-      gossipSet: hubEntityIds.length > 0 ? 'default' : 'hubs',
-    });
     serverBootPhase = 'ready';
     serverBootCompletedAt = Date.now();
   } catch (error) {
