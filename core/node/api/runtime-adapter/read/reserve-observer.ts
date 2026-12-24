@@ -11,7 +11,7 @@
 import { toQuantity } from 'ethers';
 import { accountStateDomainFromJurisdiction, sameAccountStateDomain } from '../../../../account/commitment/state-root';
 import type { ConsensusConfig, EntityState } from '../../../../entity/types';
-import { ANCESTOR_STEP, proveAncestor, type ProvenAncestors } from '../../../../jurisdiction/adapter/receipt/ancestors';
+import { ANCESTOR_STEP, createAncestorWalk, type AncestorWalk } from '../../../../jurisdiction/adapter/receipt/ancestors';
 import { readAuthenticatedReceiptRange } from '../../../../jurisdiction/adapter/receipt/reader';
 import { batchOpCount, computeBatchHankoHash, decodeJBatch } from '../../../../jurisdiction/machine/batch';
 import { createCertifiedBoardProof, getCertifiedBoardNodeStore } from '../../../../jurisdiction/machine/board-registry';
@@ -105,6 +105,27 @@ export const parseConfiguredHubIds = (raw?: string): ReadonlySet<string> | null 
   return new Set(ids);
 };
 
+/** Everybody that has an Account with this Entity on its own `(chainId, depositoryAddress)`. Accounts are never removed. */
+function stackCounterparties(state: EntityState): { expected: AccountStateDomain; peers: string[] } {
+  const jurisdiction = state.config.jurisdiction;
+  if (!jurisdiction) throw new RuntimeAdapterError('E_BAD_QUERY', 'reserve observer requires entity jurisdiction');
+  const expected: AccountStateDomain = {
+    chainId: requireJurisdictionChainId(jurisdiction.chainId),
+    depositoryAddress: jurisdiction.depositoryAddress.toLowerCase(),
+  };
+  const peers: string[] = [];
+  for (const [peerId, account] of state.accounts.entries()) {
+    const domain = (account as { state?: { domain?: AccountStateDomain } } | undefined)?.state?.domain;
+    if (!domain) continue;
+    try {
+      if (sameAccountStateDomain(domain, expected)) peers.push(peerId.toLowerCase());
+    } catch {
+      continue;
+    }
+  }
+  return { expected, peers };
+}
+
 /**
  * Returns only counterparties sharing the exact `(chainId, depositoryAddress)` domain that are
  * authorized Hubs there. Peer-gossiped `isHub` claims are never trusted: local replicas require
@@ -116,22 +137,9 @@ function resolveAuthorizedHubEntityIds(
   state: EntityState,
   configuredHubIds: ReadonlySet<string> | null = null,
 ): string[] {
-  const jurisdiction = state.config.jurisdiction;
-  if (!jurisdiction) throw new RuntimeAdapterError('E_BAD_QUERY', 'reserve observer requires entity jurisdiction');
-  const expected: AccountStateDomain = {
-    chainId: requireJurisdictionChainId(jurisdiction.chainId),
-    depositoryAddress: jurisdiction.depositoryAddress.toLowerCase(),
-  };
+  const { expected, peers } = stackCounterparties(state);
   const hubs: string[] = [];
-  for (const [rawPeerId, account] of state.accounts.entries()) {
-    const peerId = rawPeerId.toLowerCase();
-    const domain = (account as { state?: { domain?: AccountStateDomain } } | undefined)?.state?.domain;
-    if (!domain) continue;
-    try {
-      if (!sameAccountStateDomain(domain, expected)) continue;
-    } catch {
-      continue;
-    }
+  for (const peerId of peers) {
     const localPeer = findReplica(ctx.env, peerId);
     if (localPeer) {
       if (
@@ -150,22 +158,22 @@ function resolveAuthorizedHubEntityIds(
   return hubs;
 }
 
-/** Survives between the pages of one catch-up. Empty while the scan follows the tip. */
-const provenAncestors = new WeakMap<RuntimeAdapterResolveContext['env'], Map<string, ProvenAncestors>>();
+/** What one Entity has proven between the pages of a catch-up. Empty while its scan follows the tip. */
+const ancestorWalks = new WeakMap<RuntimeAdapterResolveContext['env'], Map<string, AncestorWalk>>();
 
-const ancestorsOf = (env: RuntimeAdapterResolveContext['env'], stack: string): ProvenAncestors => {
-  const stacks = provenAncestors.get(env) ?? new Map<string, ProvenAncestors>();
-  provenAncestors.set(env, stacks);
-  const proven = stacks.get(stack) ?? new Map<number, string>();
-  stacks.set(stack, proven);
-  return proven;
+const ancestorWalkOf = (env: RuntimeAdapterResolveContext['env'], key: string): AncestorWalk => {
+  const walks = ancestorWalks.get(env) ?? new Map<string, AncestorWalk>();
+  ancestorWalks.set(env, walks);
+  const walk = walks.get(key) ?? createAncestorWalk();
+  walks.set(key, walk);
+  return walk;
 };
 
 type PageAnchor = RuntimeAdapterReservePage['anchor'];
 
 /** The block that proves one page: the finalized tip, or an older ancestor when the tip is too far away. */
 const choosePageAnchor = async (
-  proven: ProvenAncestors,
+  walk: AncestorWalk,
   send: (method: string, params: unknown[]) => Promise<unknown>,
   tip: PageAnchor,
   startHeight: number,
@@ -173,21 +181,14 @@ const choosePageAnchor = async (
   chainId: number,
 ): Promise<PageAnchor | null> => {
   if (tip.height - startHeight <= MAX_PROOF_DESCENDANTS) {
-    proven.clear();
+    walk.reset();
     return tip;
   }
-  for (const height of proven.keys()) if (height < startHeight) proven.delete(height);
   // Rounding up adds less than one step, so the anchor stays within the 256 blocks that a proof may span.
   const last = startHeight + Math.min(limit, MAX_PROOF_DESCENDANTS - ANCESTOR_STEP) - 1;
   const height = Math.ceil(last / ANCESTOR_STEP) * ANCESTOR_STEP;
-  if (![...proven.keys()].some(known => known >= height)) proven.set(tip.height, tip.blockHash);
-  try {
-    const blockHash = await proveAncestor(send, proven, height, chainId);
-    return blockHash ? { height, blockHash } : null;
-  } catch (error) {
-    proven.clear();
-    throw error;
-  }
+  const blockHash = await walk.prove(send, tip, height, startHeight, chainId);
+  return blockHash ? { height, blockHash } : null;
 };
 
 /** Detached committed-read snapshot for reserve verification with finality anchor, authorized Hubs, and optional payer proof. */
@@ -239,12 +240,14 @@ export async function readReservePage(
   if (!Number.isSafeInteger(rawFrom) || rawFrom < 0) throw new RuntimeAdapterError('E_BAD_QUERY', 'reserve page fromHeight invalid');
   const limit = readBoundedLimit(query?.limit, 64);
   const observerQuery = query?.hubIds !== undefined ? { hubIds: query.hubIds } : undefined;
-  const { observer, send } = await withRuntimeCommittedRead(ctx.env, () => {
+  const { observer, send, peers } = await withRuntimeCommittedRead(ctx.env, () => {
     const snap = readReserveObserver(ctx, entityId, observerQuery);
+    const replica = findReplica(ctx.env, entityId);
     const live = snap.config.jurisdiction ? ctx.env.infrastructure?.liveJAdapters?.get(snap.config.jurisdiction.name) : undefined;
     const rpc = live?.provider as { send?: (method: string, params: unknown[]) => Promise<unknown> } | undefined;
     return {
       observer: detachRuntimeAdapterPayload(snap),
+      peers: new Set(replica ? stackCounterparties(replica.state).peers : []),
       send: typeof rpc?.send === 'function' ? rpc.send.bind(rpc) : null,
     };
   });
@@ -262,8 +265,8 @@ export async function readReservePage(
   const startHeight = rawFrom === 0 ? 1 : rawFrom;
   const chainId = requireJurisdictionChainId(observer.config.jurisdiction.chainId);
   const depository = observer.config.jurisdiction.depositoryAddress.toLowerCase();
-  const proven = ancestorsOf(ctx.env, `${chainId}:${depository}`);
-  const anchor = await choosePageAnchor(proven, send, tip, startHeight, limit, chainId);
+  const walk = ancestorWalkOf(ctx.env, `${observer.entityId}:${chainId}:${depository}`);
+  const anchor = await choosePageAnchor(walk, send, tip, startHeight, limit, chainId);
   // The walk down to this page is longer than one request may read. An empty page keeps the cursor where it is.
   if (!anchor) return { observer, anchor: tip, fromHeight: startHeight, toHeight: startHeight - 1, items: [] };
 
@@ -272,7 +275,7 @@ export async function readReservePage(
   const range = await readAuthenticatedReceiptRange(send, startHeight, tipHeight, [depository], { chainId });
   const rangeTip = range.headers.at(-1);
   if (!rangeTip || rangeTip.jHeight !== tipHeight || rangeTip.jBlockHash.toLowerCase() !== tipHash) {
-    proven.clear();
+    walk.reset();
     throw new RuntimeAdapterError('E_INTERNAL', 'RESERVE_TIP_ANCHOR_MISMATCH');
   }
   const expectedHash = new Map(range.headers.map(h => [h.jHeight, h.jBlockHash.toLowerCase()]));
@@ -289,7 +292,6 @@ export async function readReservePage(
     return compactHeader;
   };
 
-  const allowedHubs = new Set(observer.hubEntityIds.map(id => id.toLowerCase()));
   const target = observer.entityId.toLowerCase();
   const items: RuntimeAdapterReservePageItem[] = [];
   for (const log of range.logs) {
@@ -343,11 +345,12 @@ export async function readReservePage(
     if (reserve) {
       if (reserve.amount <= 0n) continue;
     } else if (collateral) {
+      // Custody decides which hubs count. It has to see a payment through one that is no longer on its list.
       const firstPair = collateral.pairs[0];
       if (
         collateral.pairs.length !== 1 ||
         firstPair === undefined ||
-        !allowedHubs.has(firstPair.entity.toLowerCase())
+        !peers.has(firstPair.entity.toLowerCase())
       ) {
         continue;
       }

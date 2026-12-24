@@ -515,7 +515,11 @@ const syncReserveDeposits = async (): Promise<ReserveSync> => {
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       if (/^CUSTODY_RESERVE_(BATCH_SIZE|BATCH_HASH|BATCH_ENCODING|SINGLE_OPERATION_REQUIRED|RECIPIENT|ASSET|AMOUNT|COLLATERAL_PAIR)$/.test(reason)) {
-        custodyLog.warn('reserve.item_rejected', { reason });
+        // The hubs that count are those of CUSTODY_HUB_IDS now. The money of a refused payment stays on chain in custody's
+        // Account with that hub: put the hub back on the list and send the proof to /api/reserve-deposit.
+        custodyLog.warn('reserve.item_rejected', {
+          reason, payer: batch.issuer, nonce: String(batch.nonce), height: batch.height,
+        });
         continue;
       }
       throw error;
