@@ -390,7 +390,7 @@ export function Ownership() {
 									<>
 										<div className="kv">
 											<span className="k">Your position</span>
-											<span className="v" data-testid="takeover-seat-role">
+											<span className="v" data-testid="takeover-seat-role" data-value={seatRole ?? undefined}>
 												{seatRole === 'majority'
 													? 'More than half of CONTROL'
 													: seatRole === 'activist'
@@ -430,7 +430,7 @@ export function Ownership() {
 								) : null}
 								{customTakeoverOpen ? null : <p className="note" style={{ marginTop: 8 }}>{BOARD_CHANGE_IS_FINAL}</p>}
 								<div style={{ display: 'grid', gap: 8, marginTop: 10 }}>
-									<button type="button" className="btn ghost" disabled={!targetId || busy !== null} onClick={() => void run('status', 'This is its newest state', refreshTakeover)}>
+									<button type="button" className="btn ghost" data-testid="takeover-check" disabled={!targetId || busy !== null} onClick={() => void run('status', 'This is its newest state', refreshTakeover)}>
 										{busy === 'status' ? 'Reading…' : 'Read its state again'}
 									</button>
 									<button

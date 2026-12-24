@@ -173,7 +173,7 @@ export function BoardForm({
           </p>
         )}
         {result.imported && (
-          <button type="button" className="btn primary" onClick={() => switchActiveEntity(result.entityId)}>
+          <button type="button" className="btn primary" data-testid="formation-open" onClick={() => switchActiveEntity(result.entityId)}>
             Open governance
           </button>
         )}
@@ -284,6 +284,7 @@ export function BoardForm({
                     inputMode="numeric"
                     className="input boxed num formation-weight-input"
                     aria-label="Votes needed"
+                    data-testid="formation-quorum"
                     value={quorum}
                     onChange={event => {
                       setQuorum(event.target.value);

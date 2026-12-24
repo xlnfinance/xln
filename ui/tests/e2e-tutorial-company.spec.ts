@@ -6,7 +6,7 @@ import { EntityRegistry__factory } from '../../jurisdictions/typechain-types/fac
 import { scanBridgeQr } from './bridge';
 import { boardHead, fundRegistration, openOwnership, registeredId } from './company-wallet';
 import { enterStack } from './stack';
-import { choose, chooseFirstHub, completeWalletSetup, readWalletIdentity, toggleTutorial, openSection } from './wallet-ui';
+import { choose, chooseFirstHub, completeWalletSetup, readWalletIdentity, openSection } from './wallet-ui';
 
 // Keep disposable vault credentials, QR signatures and raw approvals out of failure artifacts.
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
@@ -92,7 +92,7 @@ const releaseState = (page: Page, entityId: string): Promise<string> => page.eva
 }, entityId);
 
 test(
-  'company lesson registers a real Entity, releases both share classes, then another wallet can open',
+  'a person registers a real Entity, releases both share classes, then another wallet can open',
   { tag: '@functional' },
   async ({ page, context }) => {
     test.setTimeout(60_000);
@@ -101,9 +101,7 @@ test(
     await enterStack(page);
     const signer = (await readWalletIdentity(page)).signerId.toLowerCase();
     await fundRegistration(page);
-    await flowStep('Open the company lesson.');
-    await toggleTutorial(page);
-    await choose(page.getByTestId('tour-chapter'), 'company');
+    await openOwnership(page);
     await page.getByTestId('entity-formation').locator(':scope > summary').click();
     await expect(page.getByTestId('formation-board-donut')).toContainText('1 / 1');
     await verifyCharter(page, 'entity-formation');
@@ -123,8 +121,8 @@ test(
     const entry = page.getByTestId('entity-switcher-entity').filter({ hasText: name });
     await expect(entry).toHaveAttribute('data-value', entityId);
     await entry.click();
-    await flowStep('Open the shares lesson and check the board.');
-    await choose(page.getByTestId('tour-chapter'), 'shares');
+    await flowStep('Check the board.');
+    await openOwnership(page);
     await expect(page.getByTestId('board')).toContainText('1 of 1 votes');
     await verifyRegisteredBoard(page, entityId, [signer]);
     const boardroom = page.getByTestId('boardroom-panel');
@@ -163,7 +161,7 @@ test(
     await expect(page.getByTestId('token-row-?')).toHaveCount(0);
     await page.setViewportSize({ width: 1280, height: 1100 });
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
-    await page.screenshot({ path: '../output/tutorial-company.png' });
+    await page.screenshot({ path: '../output/company-shares.png' });
     await flowStep('See the shares on the Assets screen.');
     await openSection(page, 'assets');
     await expect(page.getByTestId('external-wallet')).toContainText('shares and NFTs in this address are not shown');

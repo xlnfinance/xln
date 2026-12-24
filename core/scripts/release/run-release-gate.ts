@@ -209,8 +209,9 @@ const reactWalletE2eUnits: GateStep[][] = (
       'e2e-wallet-entry.spec.ts,e2e-demo-sync.spec.ts,e2e-tutorial-company.spec.ts,e2e-company-shares.spec.ts',
       'ownership',
     ],
-    // These two move the clock of their stand by days, so each has a stand of its own.
+    // Two of these move the clock of their stand by days, and one sets the terms of its bank, so each has a stand of its own.
     ['React basic tutorial E2E', 'e2e-tutorial-basic.spec.ts', 'tutorial-basic'],
+    ['React advanced tutorial E2E', 'e2e-tutorial-advanced.spec.ts', 'tutorial-advanced'],
     ['React board replacement E2E', 'e2e-board-replacement.spec.ts', 'board-replacement'],
     [
       'React home faucet and move E2E',

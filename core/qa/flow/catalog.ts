@@ -75,6 +75,12 @@ export const FLOW_GROUPS: readonly FlowGroup[] = [
       'You try a dispute as a picture, then start a real one, sign it in the J-batch and see the money in your Reserve.',
       'A step ends only after the wallet has recorded its result, and a reload brings you back to the same step.',
     ], ['ui/tests/e2e-tutorial-basic.spec.ts']),
+    flow('tour-advanced', 'Learn lending and companies with the tutorial', [
+      'You lend to the bank, take the money back, borrow and repay, and every step ends on a signed position.',
+      'You register a company with a second signer, issue its shares and take control shares for yourself.',
+      'The company sells shares in the order book, you buy some, and the network counts your votes.',
+      'You open an Account with a second hub, set a credit limit, move and withdraw money, and check a backup file.',
+    ], ['ui/tests/e2e-tutorial-advanced.spec.ts']),
     flow('look', 'Change how the wallet looks', [
       'You change colors, layout or the order of the buttons, and the wallet saves the choice in this browser.',
       'You paste a skin, and the wallet refuses it if it asks for more than a look.',
@@ -302,7 +308,7 @@ export const FLOW_GROUPS: readonly FlowGroup[] = [
       'You switch to the company, and its board signs its public name.',
       'You release the shares, and a second transaction moves 100 billion control and 100 billion dividend shares into its reserve.',
       'The wallet shows both kinds of shares after it has seen the block.',
-    ], ['ui/tests/e2e-tutorial-company.spec.ts::company lesson registers a real Entity, releases both share classes, then another wallet can open']),
+    ], ['ui/tests/e2e-tutorial-company.spec.ts::a person registers a real Entity, releases both share classes, then another wallet can open']),
     flow('board', 'Run a company with two directors', [
       'The first director shows a code, and the second one scans it on a phone and signs with their own key.',
       'If the form changes later, the old signature is void, and the company is registered on the chain only with a new one.',

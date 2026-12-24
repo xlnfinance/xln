@@ -93,6 +93,14 @@ export async function companiesHeld(entityId: string, signerId: string, reserves
 
 export type TakeoverTarget = { entityId: string; name: string; director: boolean };
 
+export { ENTITY_SHARE_SUPPLY };
+
+/** The other sides of the open Accounts of an Entity that this device runs, also while another one is on the screen. */
+export const openAccountsOf = (entityId: string): string[] => {
+	const replica = [...getEmbeddedEnv()?.state.eReplicas.values() ?? []].find(entry => normalize(entry.entityId) === normalize(entityId));
+	return [...replica?.state.accounts ?? []].filter(([, account]) => account.status === 'active' && !account.activeDispute).map(([other]) => normalize(other));
+};
+
 /** Whose board this wallet can have replaced: the organizations it holds shares of, and those that our signer directs. */
 export function takeoverTargets(entityId: string, signerId: string, names: Map<string, string>, held: readonly string[]): TakeoverTarget[] {
 	const env = getEmbeddedEnv();
