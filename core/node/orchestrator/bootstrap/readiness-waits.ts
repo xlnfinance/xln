@@ -2,7 +2,7 @@ import { scheduler } from 'node:timers/promises';
 import { errorMessage } from '../../../support/boundary-guards';
 import { compareStableText, safeStringify } from '../../../protocol/serialization';
 import { requireBoundaryRecord } from '../../../protocol/boundary-validation';
-import type { AggregatedHealth, Args, HubChild, MarketMakerChild, ResetState } from '../orchestrator-types';
+import type { AggregatedHealth, Args, HubChild, MarketMakerChild } from '../orchestrator-types';
 import {
   HUB_BASELINE_TIMEOUT_MS,
   HUB_BASELINE_STALL_TIMEOUT_MS,
@@ -19,7 +19,6 @@ import {
   resolvePrimaryHubJurisdiction,
   type OrchestratorJurisdictionsConfig,
 } from '../j-select/jurisdictions';
-import { shouldAbortMarketMakerSpawn } from '../market-maker/node/mm-recovery-spawn';
 import { evaluateHubBaselineDeadlines, type HubBaselineProgressState } from '../hub/hub-baseline-progress';
 import { createBaselineWaitReporter, openDirectHubPairCount } from '../health/orchestrator-health-support';
 
@@ -28,18 +27,12 @@ type ReadinessWaitDeps = Readonly<{
   jurisdictionsConfig: OrchestratorJurisdictionsConfig;
   hubChildren: readonly HubChild[];
   marketMakerChild: MarketMakerChild;
-  resetState: Pick<ResetState, 'inProgress'>;
-  marketMakerReadyRestartLimit: number;
-  marketMakerRestartFencingGraceMs: number;
   pollHubHealth(child: HubChild): Promise<void>;
   pollAllHubHealth(): Promise<void>;
   pollMarketMakerHealth(): Promise<void>;
   computeAggregatedHealth(): AggregatedHealth;
   enrichMarketMakerFromHubSnapshots(health: AggregatedHealth): Promise<AggregatedHealth>;
   getExitedHubChild(): HubChild | null;
-  spawnMarketMaker(): Promise<void>;
-  isFatalOrchestratorShutdownStarted(): boolean;
-  isOrchestratorShutdownStarted(): boolean;
 }>;
 
 const reportBaselineWait = createBaselineWaitReporter(HUB_BASELINE_STATUS_LOG_INTERVAL_MS);
@@ -129,27 +122,27 @@ const waitForHubBaseline = async (deps: ReadinessWaitDeps): Promise<void> => {
   }
 };
 
+// Twice the stall limit of the MM itself: once for its idle watchdog and once for
+// a frame in work. Only an MM that is frozen or halted, or quotes that never reach
+// the public books, stand still for longer.
+const MARKET_MAKER_READY_IDLE_LIMIT_MS = 2 * MARKET_MAKER_BOOTSTRAP_STALL_TIMEOUT_MS;
+
+/**
+ * Keep the reset open until the exchange has its full depth. The MM is a customer
+ * of the Hubs: whatever happens to it, the reset ends, payments go on and health
+ * says that the quotes are missing. Its supervised restart brings them back.
+ */
 const waitForMarketMakerReady = async (deps: ReadinessWaitDeps): Promise<void> => {
   const {
     args,
     marketMakerChild,
-    resetState,
-    marketMakerReadyRestartLimit,
-    marketMakerRestartFencingGraceMs,
     pollMarketMakerHealth,
     computeAggregatedHealth,
     enrichMarketMakerFromHubSnapshots,
     getExitedHubChild,
-    spawnMarketMaker,
-    isFatalOrchestratorShutdownStarted,
-    isOrchestratorShutdownStarted,
   } = deps;
-  let restartAttempts = 0;
-  let publicDepthSignature = '';
-  let publicDepthLastProgressAt = Date.now();
-  // The MM child owns the progress-aware bootstrap watchdog. A second absolute
-  // deadline here used to kill healthy bootstraps that were still advancing,
-  // discard their in-memory work, and restart the same phase from zero.
+  let progressSignature = '';
+  let lastProgressAt = Date.now();
   while (true) {
     await pollMarketMakerHealth();
     const internalHealth = computeAggregatedHealth();
@@ -163,46 +156,18 @@ const waitForMarketMakerReady = async (deps: ReadinessWaitDeps): Promise<void> =
         `stderr=${safeStringify(exitedHub.recentStderr.slice(-8))}`,
       );
     }
-    if (marketMakerChild.exitCode !== null || marketMakerChild.exitSignal !== null) {
-      // Supervised recovery already owns the respawn; do not race a second spawn.
-      if (marketMakerChild.recoveryInProgress) {
-        await scheduler.wait(250);
-        continue;
-      }
-      if (restartAttempts < marketMakerReadyRestartLimit) {
-        restartAttempts += 1;
-        console.warn(
-          `[MESH] restarting MM during readiness attempt=${restartAttempts}/${marketMakerReadyRestartLimit} ` +
-          `code=${String(marketMakerChild.exitCode)} signal=${String(marketMakerChild.exitSignal)} ` +
-          `phase=${String(marketMakerChild.lastStartupPhase)}`,
-        );
-        // A crashed writer may leave a valid lease behind until its fencing TTL
-        // expires. Reusing the namespace sooner would correctly fail closed and
-        // waste the retry, so wait out the lease before spawning its successor.
-        await scheduler.wait(marketMakerRestartFencingGraceMs);
-        if (shouldAbortMarketMakerSpawn({
-          fatalShutdown: isFatalOrchestratorShutdownStarted(),
-          orchestratorShutdown: isOrchestratorShutdownStarted(),
-          resetInProgress: resetState.inProgress,
-        })) {
-          return;
-        }
-        await spawnMarketMaker();
-        await scheduler.wait(500);
-        continue;
-      }
-      throw new Error(
-        `MM_EXITED_EARLY code=${String(marketMakerChild.exitCode)} signal=${String(marketMakerChild.exitSignal)} phase=${String(marketMakerChild.lastStartupPhase)} marketMaker=${safeStringify(health.marketMaker)}`,
+    if (!marketMakerChild.proc || marketMakerChild.exitCode !== null || marketMakerChild.exitSignal !== null) {
+      console.warn(
+        `[MESH] reset ends without quotes: MM is not running code=${String(marketMakerChild.exitCode)} ` +
+        `signal=${String(marketMakerChild.exitSignal)} phase=${String(marketMakerChild.lastStartupPhase)}`,
       );
-    }
-    if (
-      !args.mmEnabled ||
-      health.marketMaker.ok
-    ) {
       return;
     }
-    if (internalHealth.marketMaker.ok) {
-      const publicDepth = {
+    if (!args.mmEnabled || health.marketMaker.ok) return;
+    // Until the MM calls itself ready, each committed frame is progress: the MM itself
+    // ends a start that goes in circles. Afterwards only the public depth counts.
+    const nextSignature = safeStringify(internalHealth.marketMaker.ok
+      ? {
         hubs: health.marketMaker.hubs.map(hub => ({
           hubEntityId: hub.hubEntityId,
           pairs: hub.pairs.map(pair => ({
@@ -220,18 +185,18 @@ const waitForMarketMakerReady = async (deps: ReadinessWaitDeps): Promise<void> =
             asks: pair.askOffers ?? 0,
           })),
         })),
-      };
-      const nextSignature = safeStringify(publicDepth);
-      const now = Date.now();
-      if (nextSignature !== publicDepthSignature) {
-        publicDepthSignature = nextSignature;
-        publicDepthLastProgressAt = now;
-      } else if (now - publicDepthLastProgressAt >= MARKET_MAKER_BOOTSTRAP_STALL_TIMEOUT_MS) {
-        throw new Error(
-          `MARKET_MAKER_PUBLICATION_STALLED:idleMs=${now - publicDepthLastProgressAt}:` +
-          `depth=${nextSignature}:health=${safeStringify(health.marketMaker)}`,
-        );
       }
+      : { startupPhase: marketMakerChild.lastStartupPhase, height: marketMakerChild.lastHealth?.height ?? null });
+    const now = Date.now();
+    if (nextSignature !== progressSignature) {
+      progressSignature = nextSignature;
+      lastProgressAt = now;
+    } else if (now - lastProgressAt >= MARKET_MAKER_READY_IDLE_LIMIT_MS) {
+      console.warn(
+        `[MESH] reset ends without full quotes: MM stands still idleMs=${now - lastProgressAt} ` +
+        `progress=${nextSignature} health=${safeStringify(health.marketMaker)}`,
+      );
+      return;
     }
     await scheduler.wait(250);
   }

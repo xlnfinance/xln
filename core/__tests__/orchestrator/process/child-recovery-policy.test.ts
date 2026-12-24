@@ -28,6 +28,30 @@ describe('managed child recovery policy', () => {
     expect(decision).toMatchObject({ action: 'fail-stop', count: 1, backoffMs: 0 });
   });
 
+  test('no failure of the market maker stops the Hubs: it is started again, later once it repeats', () => {
+    const failRepeatedly = (reason: string, times: number) => {
+      let counts: ChildFailureHistory = {};
+      return Array.from({ length: times }, () => {
+        const decision = decideChildFailure(counts, { ...crash(reason), role: 'market-maker', name: 'MM' });
+        counts = decision.counts;
+        return [decision.action, decision.count, decision.backoffMs];
+      });
+    };
+
+    expect(failRepeatedly('MARKET_MAKER_BOOTSTRAP_STALLED:phase=bootstrap-cross:idleMs=60001', 5)).toEqual([
+      ['recover', 1, 2_000],
+      ['recover', 2, 4_000],
+      ['recover', 3, 60_000],
+      ['recover', 4, 60_000],
+      ['recover', 5, 60_000],
+    ]);
+    expect(failRepeatedly('[ERROR][runtime] loop.error {"message":"JOURNAL_HASH_MISMATCH"}', 3)).toEqual([
+      ['recover', 1, 0],
+      ['recover', 2, 0],
+      ['recover', 3, 60_000],
+    ]);
+  });
+
   test('immediately recovers Runtime-loop fatals but fail-stops an identical crash loop', () => {
     const first = decideChildFailure(
       {},
@@ -204,13 +228,13 @@ describe('managed child recovery policy', () => {
     const base: ChildFailureReceipt = {
       schema: 'xln-child-failure-v1',
       recordedAt: '2026-07-18T12:00:00.000Z',
-      role: 'market-maker',
-      name: 'MM',
+      role: 'hub',
+      name: 'H1',
       pid: 42,
       code: 1,
       signal: null,
-      reason: 'MARKET_MAKER_BOOTSTRAP_STALLED',
-      reasonCode: 'MARKET_MAKER_BOOTSTRAP_STALLED',
+      reason: 'MESH_BOOTSTRAP_STALLED',
+      reasonCode: 'MESH_BOOTSTRAP_STALLED',
       fingerprint: 'fatal',
       identicalFailureCount: 1,
       action: 'fail-stop',
@@ -232,11 +256,10 @@ describe('managed child recovery policy', () => {
         {
           ...base,
           recordedAt: '2026-07-18T12:00:01.000Z',
-          role: 'hub',
-          name: 'H1',
-          signal: 'SIGINT',
-          reason: 'H1_TRANSIENT_EXIT',
-          reasonCode: 'H1_TRANSIENT_EXIT',
+          role: 'market-maker',
+          name: 'MM',
+          reason: 'MARKET_MAKER_BOOTSTRAP_STALLED',
+          reasonCode: 'MARKET_MAKER_BOOTSTRAP_STALLED',
           fingerprint: 'recover',
           action: 'recover',
           backoffMs: 2_000,
@@ -246,8 +269,8 @@ describe('managed child recovery policy', () => {
 
       expect(readFileSync(fatal.latestPath, 'utf8')).toBe(fatalPayload);
       expect(readdirSync(root).sort()).toEqual([
-        '20260718T120000000Z-MM-fatal.json',
-        '20260718T120001000Z-H1-recover.json',
+        '20260718T120000000Z-H1-fatal.json',
+        '20260718T120001000Z-MM-recover.json',
         'last-fatal.json',
       ]);
     } finally {

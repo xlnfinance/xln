@@ -5,6 +5,10 @@ const MAX_IDENTICAL_CHILD_FAILURES = 3;
 // Identical crashes further apart each ended in recovered service and must not
 // accumulate into a fail-stop of the whole production orchestrator.
 const IDENTICAL_CHILD_FAILURE_WINDOW_MS = 60 * 60_000;
+// The market maker is a customer of the Hubs, not a part of them. Without it the
+// exchange has no quotes, but payments go on, so no failure of it may stop the
+// orchestrator. It is always started again, after this pause once it repeats.
+const MARKET_MAKER_REPEATED_FAILURE_PAUSE_MS = 60_000;
 
 /** Failure times (ms) inside the window, per failure fingerprint. */
 export type ChildFailureHistory = Readonly<Record<string, readonly number[]>>;
@@ -107,15 +111,19 @@ export const decideChildFailure = (
   const recent = recentFailureHistory(counts, nowMs);
   const failureTimes = [...(recent[fingerprint] ?? []), nowMs];
   const count = failureTimes.length;
-  const terminalBootstrapFailure = isTerminalBootstrapFailureReasonCode(reasonCode);
+  const marketMaker = observation.role === 'market-maker';
+  const repeated = count >= MAX_IDENTICAL_CHILD_FAILURES;
+  const terminalBootstrapFailure = !marketMaker && isTerminalBootstrapFailureReasonCode(reasonCode);
   const runtimeLoopFatal = isRuntimeLoopFatalReason(observation.reason);
   return {
     // A Runtime fatal must exit the broken child, but the first occurrence is
     // not evidence that the durable checkpoint is poisoned. Recover it
     // immediately; only an identical crash loop inside the window exhausts
-    // the bounded budget.
-    action: terminalBootstrapFailure || count >= MAX_IDENTICAL_CHILD_FAILURES ? 'fail-stop' : 'recover',
-    backoffMs: terminalBootstrapFailure || runtimeLoopFatal ? 0 : Math.min(10_000, count * 2_000),
+    // the bounded budget of a Hub.
+    action: !marketMaker && (terminalBootstrapFailure || repeated) ? 'fail-stop' : 'recover',
+    backoffMs: marketMaker && repeated
+      ? MARKET_MAKER_REPEATED_FAILURE_PAUSE_MS
+      : terminalBootstrapFailure || runtimeLoopFatal ? 0 : Math.min(10_000, count * 2_000),
     count,
     fingerprint,
     reasonCode,

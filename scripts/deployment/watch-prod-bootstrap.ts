@@ -24,7 +24,7 @@ type BootstrapHealth = {
   failures?: Array<Record<string, unknown>>;
   hubMesh?: { ok?: unknown };
   hubs?: BootstrapHub[];
-  marketMaker?: { ok?: unknown; startupPhase?: unknown };
+  marketMaker?: { failure?: { code?: unknown } | null; ok?: unknown; startupPhase?: unknown };
   reset?: Record<string, unknown>;
   system?: { relay?: unknown; runtime?: unknown };
   systemOk?: unknown;
@@ -82,6 +82,11 @@ export const findProductionBootstrapFatal = (
 ): string | null => {
   if (health.reset?.['hasError'] === true || finiteNumber(health.reset?.['failedAt']) !== null) {
     return 'PROD_BOOTSTRAP_RESET_FAILED';
+  }
+  // The Hubs do not need the market maker, so the reset also ends when it failed. A release does need its quotes.
+  if (finiteNumber(health.reset?.['completedAt']) !== null &&
+    health.marketMaker?.failure?.code === 'MARKET_MAKER_CHILD_INACTIVE') {
+    return 'PROD_BOOTSTRAP_MARKET_MAKER_DOWN';
   }
   const fatalFailure = health.failures?.find((failure) => failure['fatal'] === true);
   if (fatalFailure) return `PROD_BOOTSTRAP_FATAL_SIGNAL:${String(fatalFailure['code'] || 'unknown')}`;

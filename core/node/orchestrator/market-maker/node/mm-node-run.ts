@@ -46,6 +46,8 @@ import { requiresLocalNodeOperator } from '../../../api/server/control/node-http
 import { resolveRuntimeAdminControl } from '../../../api/server/control/runtime-admin';
 import { computeCanonicalStateHashFromEnv } from '../../../storage/canonical-hash';
 import type { RuntimeEntityInputsEnvelope, RuntimeReplica } from '../../../../runtime/types';
+import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
+import { isCrossJOpeningLate } from '../../../../extensions/cross-j/deadlines';
 import {
   handleDirectDeliveryFailure,
   handleDirectSessionClose,
@@ -95,7 +97,6 @@ import {
   MARKET_MAKER_BOOTSTRAP_LOOP_MS,
   MARKET_MAKER_BOOTSTRAP_START_DELAY_MS,
   MARKET_MAKER_CONNECTIVITY_MAX_TXS_PER_TICK,
-  MARKET_MAKER_CROSS_GENERATION_MS,
   MARKET_MAKER_HEALTH_REFRESH_MS,
   MARKET_MAKER_MAX_ENTITY_INPUTS_PER_RUNTIME_FRAME,
   MARKET_MAKER_MAX_ENTITY_TXS_PER_RUNTIME_FRAME,
@@ -112,8 +113,10 @@ import {
   type SameQuoteJob,
   apiUrl,
   buildLocalMarketMakerSignerLabels,
+  buildMarketMakerCrossOfferSpecs,
   buildMarketMakerOfferSpecs,
   buildMarketMakerTokenIdsByContext,
+  cancelMarketMakerCrossOrders,
   configureMarketMakerRuntimeLogging,
   countCommittedMarketMakerOffersForHub,
   countMarketMakerCrossJurisdictions,
@@ -125,10 +128,12 @@ import {
   ensureMarketMakerProfiles,
   getMarketMakerRuntimeBacklogSnapshot,
   getMarketMakerTokenIds,
+  hasCrossRouteRegistered,
   hasMarketMakerAccountBacklog,
   hasMarketMakerRuntimeBacklog,
   importJurisdictionIfNeeded,
   isSameQuoteJobDepthReady,
+  listUnwantedMarketMakerCrossOrders,
   maintainMarketMakerQuotes,
   marketMakerContextKey,
   marketMakerHubDirectRoutesOpen,
@@ -1750,7 +1755,8 @@ const createMarketMakerQuoteReadModel = (deps: MarketMakerQuoteReadModelDeps) =>
 type MarketMakerQuoteEngineState = {
   inFlight: boolean;
   steadyCrossCursor: number;
-  bootstrapCrossBatchEndsAt: number | null;
+  /** The cross-network quotes the start phase sent last. */
+  bootstrapCrossBatch: readonly CrossJurisdictionSwapRoute[];
 };
 
 type MarketMakerQuoteEngineDeps = {
@@ -1830,16 +1836,36 @@ type SelectedCrossQuoteInput = {
   shouldContinue: () => boolean;
 };
 
+/**
+ * Unwanted quotes hold the places that the missing ones need, and a Hub looks for a free place only when an order
+ * arrives. So they go first. Returns whether some of them are still open.
+ */
+const clearUnwantedCrossQuotes = (env: RuntimeReplica, job: CrossQuoteJob): boolean => {
+  const unwanted = listUnwantedMarketMakerCrossOrders(env, job.sourceContext, buildMarketMakerCrossOfferSpecs(
+    env,
+    job.sourceContext,
+    job.targetContext,
+    job.sourceHubs,
+    job.targetHubs,
+    job.sourceTokenIds,
+    job.targetTokenIds,
+    job.jurisdictionCount,
+  ));
+  cancelMarketMakerCrossOrders(env, job.sourceContext, unwanted);
+  return unwanted.length > 0;
+};
+
 export const submitMarketMakerBootstrapCrossQuotes = async (
   input: Pick<SelectedCrossQuoteInput, 'state' | 'selected' | 'shouldContinue'> & { deps: Pick<MarketMakerQuoteEngineDeps, 'env'> },
 ): Promise<boolean> => {
-  // The same generation is submitted once. When a new UTC day starts during bootstrap, the next generation must still
-  // enter canonical admission. The steady pass then asks the Hubs to cancel the orders of the old day.
-  if (
-    input.state.bootstrapCrossBatchEndsAt !== null &&
-    input.deps.env.state.timestamp < input.state.bootstrapCrossBatchEndsAt
-  ) return false;
-  const routesById = new Map<string, ReturnType<typeof planMarketMakerBootstrapCrossQuoteRoutes>[number]>();
+  // A batch is submitted once. The next one follows when every quote of it has opened or, sent before midnight, can
+  // open no more: only then is it known which quotes are missing. A customer may have taken one in the meantime.
+  if (input.state.bootstrapCrossBatch.some(route =>
+    !isCrossJOpeningLate(route, input.deps.env.state.timestamp) &&
+    !hasCrossRouteRegistered(input.deps.env, route.source.entityId, route.orderId))) return false;
+  const waitsForPlaces = input.selected.map(({ job }) => clearUnwantedCrossQuotes(input.deps.env, job));
+  if (waitsForPlaces.includes(true)) return true;
+  const routesById = new Map<string, CrossJurisdictionSwapRoute>();
   for (const { job } of input.selected) {
     const routes = planMarketMakerBootstrapCrossQuoteRoutes(
       input.deps.env,
@@ -1866,14 +1892,14 @@ export const submitMarketMakerBootstrapCrossQuotes = async (
   // One canonical cross-J RuntimeInput. Runtime keeps each target/source
   // cohort adjacent and atomically promotes every cohort in this R-frame.
   await submitCrossJurisdictionIntents(input.deps.env, routes);
-  input.state.bootstrapCrossBatchEndsAt = Math.min(...routes.map(route => route.createdAt)) + MARKET_MAKER_CROSS_GENERATION_MS;
+  input.state.bootstrapCrossBatch = routes;
   return true;
 };
 
 const maintainSelectedCrossQuotes = async (input: SelectedCrossQuoteInput): Promise<boolean> => {
   if (input.mode === 'bootstrap') {
-    // The bootstrap cross batch is submitted once per quote generation, so it
-    // waits for every selected Hub route instead of freezing a partial batch.
+    // A bootstrap cross batch is submitted once, so it waits for every
+    // selected Hub route instead of freezing a partial batch.
     const hubEntityIds = input.selected.flatMap(({ job }) =>
       [...job.sourceHubs, ...job.targetHubs].map(hub => hub.entityId));
     if (!marketMakerHubDirectRoutesOpen(input.deps.env, hubEntityIds)) {
@@ -2279,7 +2305,7 @@ const createMarketMakerQuoteLifecycle = (
   const quoteEngineState: MarketMakerQuoteEngineState = {
     inFlight: false,
     steadyCrossCursor: 0,
-    bootstrapCrossBatchEndsAt: null,
+    bootstrapCrossBatch: [],
   };
   const quoteEngineDeps: MarketMakerQuoteEngineDeps = {
     env,

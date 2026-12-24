@@ -23,8 +23,12 @@ import { attachManagedChildFatalIpc, type ManagedChildFatalReport } from '../man
 import { createManagedRuntimeLeaseManager } from '../managed-runtime-leases';
 import { safeStringify } from '../../../../protocol/serialization';
 import type { ManagedPeerIdentity } from '../../market-maker/identity-resolver';
+import { errorMessage } from '../../../../support/boundary-guards';
+import { createStructuredLogger } from '../../../../support/logger';
 
 type LeaseManager = ReturnType<typeof createManagedRuntimeLeaseManager>;
+
+const meshLog = createStructuredLogger('mesh.orchestrator');
 
 type MarketMakerSpawnerDeps = {
   args: Pick<Args, 'host' | 'publicWsBaseUrl' | 'rpcUrl' | 'localGrowth'>;
@@ -153,6 +157,9 @@ export const createMarketMakerSpawner = (deps: MarketMakerSpawnerDeps) => async 
     }),
   });
   child.proc = proc;
+  // A failed spawn or a lost IPC channel arrives as this event. Without a listener
+  // it is an uncaught exception, which ends the orchestrator and every Hub.
+  proc.on('error', error => meshLog.warn('child.process_error', { child: child.name, error: errorMessage(error) }));
   if (!proc.pid) throw new Error('MM_SPAWN_FAILED_NO_PID');
   attachManagedChildFatalIpc(proc, report => deps.persistManagedChildFatalReport(child, report));
   attachMarketMakerProcess(proc, spec, deps);

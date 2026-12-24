@@ -401,12 +401,19 @@ describe('production startup wiring', () => {
 
     const orchestrator = readOrchestratorSource();
     expect(orchestrator).toContain('const MARKET_MAKER_RESTART_FENCING_GRACE_MS = STORAGE_WRITER_LOCK_TTL_MS + 1_000;');
-    expect(orchestrator).toContain('marketMakerRestartFencingGraceMs: MARKET_MAKER_RESTART_FENCING_GRACE_MS,');
-    const restartLog = orchestrator.indexOf('[MESH] restarting MM during readiness');
-    const restartGrace = orchestrator.indexOf('await scheduler.wait(marketMakerRestartFencingGraceMs);', restartLog);
-    const restartSpawn = orchestrator.indexOf('await spawnMarketMaker();', restartGrace);
-    expect(restartGrace).toBeGreaterThan(restartLog);
-    expect(restartSpawn).toBeGreaterThan(restartGrace);
+    expect(orchestrator).toContain('fencingGraceMs: MARKET_MAKER_RESTART_FENCING_GRACE_MS,');
+    expect(readMarketMakerNodeModule('market-maker/node/mm-recovery-spawn.ts')).toContain(
+      '}, deps.backoffMs + deps.fencingGraceMs);',
+    );
+    // The first start of a reset is supervised as well: a failure of it must not fail the reset and stop the Hubs.
+    expect(orchestrator).toContain('await startMarketMaker(marketMakerStartDeps());');
+    const failureHandler = extractSourceBlock(
+      orchestrator,
+      'const handleUnexpectedMarketMakerFailure = (',
+      'const buildSecondaryRpcArgs =',
+    );
+    expect(failureHandler).not.toContain('failFastUnexpectedChildExit');
+    expect(failureHandler).toContain('scheduleMarketMakerRecoverySpawn({');
   });
 
   test('deploy starts and checks the production Tron chain', () => {
@@ -1308,7 +1315,7 @@ describe('production startup wiring', () => {
     expect(quotePipeline).toContain('job.targetHubs,');
     expect(quotePipeline).toContain("if (input.mode === 'bootstrap') {");
     expect(quotePipeline).toContain('await submitCrossJurisdictionIntents(input.deps.env, routes);');
-    expect(quotePipeline).toContain('input.state.bootstrapCrossBatchEndsAt = Math.min(...routes.map(route => route.createdAt)) + MARKET_MAKER_CROSS_GENERATION_MS;');
+    expect(quotePipeline).toContain('input.state.bootstrapCrossBatch = routes;');
   });
 
   test('frontend command submission never starts or directly drives the runtime loop', () => {

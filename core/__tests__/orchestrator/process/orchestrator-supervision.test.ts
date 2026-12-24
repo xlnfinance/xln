@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
-import { expect, test } from 'bun:test';
-import type { spawn } from 'node:child_process';
+import { expect, setSystemTime, test } from 'bun:test';
+import type { ChildProcess, spawn } from 'node:child_process';
 
 import {
   createManagedRuntimeLeaseManager,
@@ -14,7 +14,14 @@ import {
   readManagedProcessTable,
   type ManagedProcessOps,
 } from '../../../node/orchestrator/process/managed-runtime-leases';
-import type { ManagedRuntimeSpec } from '../../../node/orchestrator/orchestrator-types';
+import { createReadinessWaits } from '../../../node/orchestrator/bootstrap/readiness-waits';
+import {
+  scheduleMarketMakerRecoverySpawn,
+  startMarketMaker,
+  type MarketMakerStartDeps,
+} from '../../../node/orchestrator/market-maker/node/mm-recovery-spawn';
+import { MARKET_MAKER_BOOTSTRAP_STALL_TIMEOUT_MS } from '../../../node/orchestrator/orchestrator-config';
+import type { HubChild, ManagedRuntimeSpec, MarketMakerChild } from '../../../node/orchestrator/orchestrator-types';
 import { closeRelayClientsForReset } from '../../../node/network/relay/reset';
 import { createRelayStore } from '../../../node/network/relay/store';
 import { safeStringify } from '../../../protocol/serialization';
@@ -206,4 +213,96 @@ test('relay reset retains and reports a socket that cannot be terminated', () =>
     .toThrow('RELAY_RESET_CLIENT_CLOSE_FAILED:runtime-b');
   expect(store.missedRelayTargets.get('target')).toEqual(new Set(['runtime-b']));
   expect(store.clients.has('runtime-b')).toBe(true);
+});
+
+const marketMakerStart = (overrides: Partial<MarketMakerStartDeps> = {}) => {
+  const marketMakerChild = { proc: null, restartTimer: null } as unknown as MarketMakerChild;
+  const failures: string[] = [];
+  let starts = 0;
+  const deps: MarketMakerStartDeps = {
+    marketMakerChild,
+    shouldAbortSpawn: () => false,
+    spawnMarketMaker: async () => {
+      starts += 1;
+      marketMakerChild.proc = { pid: 7 } as ChildProcess;
+    },
+    waitForMarketMakerSelfReady: async () => {},
+    rememberControlledStop: () => {},
+    stopProcess: async () => {},
+    onSpawnFailed: reason => { failures.push(reason); },
+    ...overrides,
+  };
+  return { deps, failures, marketMakerChild, starts: () => starts };
+};
+
+test('a market maker that cannot start is reported, never thrown, even when its process does not stop', async () => {
+  const { deps, failures, marketMakerChild } = marketMakerStart({
+    waitForMarketMakerSelfReady: async () => { throw new Error('MM_SELF_READY_TIMEOUT'); },
+    stopProcess: async () => { throw new Error('CHILD_STOP_TIMEOUT pid=7'); },
+  });
+  expect(await startMarketMaker(deps)).toBe(false);
+  expect(failures).toEqual(['MM_SELF_READY_TIMEOUT; CHILD_STOP_TIMEOUT pid=7']);
+  expect(marketMakerChild.proc).toBeNull();
+});
+
+test('a market maker start that a reset replaced leaves the process of the reset alone', async () => {
+  let replaced = false;
+  const { deps, failures, marketMakerChild, starts } = marketMakerStart({
+    shouldAbortSpawn: () => replaced,
+    waitForMarketMakerSelfReady: async () => {
+      replaced = true;
+      throw new Error('MM_SELF_READY_EXITED_EARLY');
+    },
+  });
+  expect(await startMarketMaker(deps)).toBe(false);
+  expect(failures).toEqual([]);
+  expect(marketMakerChild.proc?.pid).toBe(7);
+  expect(await startMarketMaker(deps)).toBe(false);
+  expect(starts()).toBe(1);
+});
+
+test('two failures of the market maker plan one next start', async () => {
+  const { deps, marketMakerChild, starts } = marketMakerStart();
+  await new Promise<void>(resolve => {
+    const next = { ...deps, fencingGraceMs: 0, backoffMs: 0, onSpawned: resolve };
+    scheduleMarketMakerRecoverySpawn(next);
+    scheduleMarketMakerRecoverySpawn(next);
+  });
+  // A second start would be due before this timer.
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(starts()).toBe(1);
+  expect(marketMakerChild.restartTimer).toBeNull();
+});
+
+test('a reset ends without a market maker that stands still or is down, but not without a Hub', async () => {
+  const startedAt = Date.now();
+  const marketMakerChild = {
+    proc: { pid: 7 }, exitCode: null, exitSignal: null, lastStartupPhase: 'bootstrap-cross', lastHealth: { height: 3 },
+  } as unknown as MarketMakerChild;
+  let exitedHub: HubChild | null = null;
+  let polls = 0;
+  const { waitForMarketMakerReady } = createReadinessWaits({
+    args: { mmEnabled: true },
+    marketMakerChild,
+    pollMarketMakerHealth: async () => {
+      polls += 1;
+      setSystemTime(startedAt + polls * MARKET_MAKER_BOOTSTRAP_STALL_TIMEOUT_MS);
+    },
+    computeAggregatedHealth: () => ({ marketMaker: { ok: false } }),
+    getExitedHubChild: () => exitedHub,
+  } as unknown as Parameters<typeof createReadinessWaits>[0]);
+  try {
+    // One poll sees the last progress. Two more bring the market maker past its own limit for a stalled start.
+    await waitForMarketMakerReady();
+    expect(polls).toBe(3);
+
+    marketMakerChild.exitCode = 1;
+    await waitForMarketMakerReady();
+    expect(polls).toBe(4);
+
+    exitedHub = { name: 'H2', exitCode: 1, recentStderr: [] } as unknown as HubChild;
+    await expect(waitForMarketMakerReady()).rejects.toThrow('HUB_EXITED_DURING_MM_READY name=H2 code=1');
+  } finally {
+    setSystemTime();
+  }
 });

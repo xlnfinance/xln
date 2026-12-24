@@ -46,7 +46,7 @@ collectCommittedMarketMakerOfferIds,
 collectOfferIdsForAccount,
 MAX_OPEN_ORDERS_PER_ACCOUNT,
 deriveMarketMakerCrossOffersPerDirectedRoute,
-cancelOutdatedMarketMakerCrossOrders,
+cancelMarketMakerCrossOrders,
 collectPendingCrossRequestOrderIds,
 countCommittedMarketMakerOffersForHub,
 countMarketMakerCrossJurisdictions,
@@ -68,6 +68,7 @@ hasMarketMakerCrossOffer,
 hasMarketMakerRuntimeBacklog,
 hubRoleName,
 listMarketMakerQuotablePairs,
+listUnwantedMarketMakerCrossOrders,
 normalizeEntityRef,
 normalizePositiveTokenIds,
 sameJurisdiction,
@@ -826,9 +827,10 @@ export const maintainMarketMakerCrossQuotes = async (
   const routedTargetHubs = targetHubs.filter(profile => routedHubEntityIds.has(profile.entityId));
   if (routedSourceHubs.length === 0 || !shouldContinue()) return false;
   // Cancellation travels through the source account even when no new quotes are possible.
-  if (cancelOutdatedMarketMakerCrossOrders(
-    env, sourceContext, routedSourceHubs.map(hub => hub.entityId), maxNewOffersTotal,
-  )) return true;
+  const unwanted = listUnwantedMarketMakerCrossOrders(env, sourceContext, buildMarketMakerCrossOfferSpecs(
+    env, sourceContext, targetContext, routedSourceHubs, targetHubs, sourceTokenIds, targetTokenIds, jurisdictionCount,
+  ));
+  if (cancelMarketMakerCrossOrders(env, sourceContext, unwanted)) return true;
   const maintenanceContext: CrossQuoteMaintenanceContext = {
     env,
     sourceContext,

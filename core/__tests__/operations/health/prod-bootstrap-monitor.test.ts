@@ -68,6 +68,17 @@ describe('production bootstrap monitor', () => {
     }));
   });
 
+  test('ends the wait of a deploy when the reset finished without the market maker', () => {
+    const down = {
+      ...healthy(),
+      systemOk: false,
+      marketMaker: { ok: false, startupPhase: 'bootstrap-cross', failure: { code: 'MARKET_MAKER_CHILD_INACTIVE' } },
+    };
+    const beforeItsStart = { ...down, reset: { ...down.reset, completedAt: null, inProgress: true } };
+    expect(findProductionBootstrapFatal(beforeItsStart, 1_000)).toBeNull();
+    expect(findProductionBootstrapFatal(down, 1_000)).toBe('PROD_BOOTSTRAP_MARKET_MAKER_DOWN');
+  });
+
   test('leaves local step timing diagnostic because the parent owns the causal deadline', () => {
     const health = healthy();
     health.systemOk = false;

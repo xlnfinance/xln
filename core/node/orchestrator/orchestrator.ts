@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { scheduler } from 'node:timers/promises';
 import { safeStringify } from '../../protocol/serialization';
 import { REMOTE_RUNTIME } from '../../config/constants';
-import { readBooleanEnv, readNonNegativeIntegerEnv, readPositiveIntegerEnv } from '../../config/environment';
+import { readBooleanEnv, readPositiveIntegerEnv } from '../../config/environment';
 import { errorMessage, isRecord } from '../../support/boundary-guards';
 import { createStructuredLogger, registerStructuredLogSink } from '../../support/logger';
 import { createHubSpawner } from './process/spawn/hub';
@@ -99,7 +99,11 @@ import {
   readManagedProcessTable,
   type ManagedProcessTableEntry,
 } from './process/managed-runtime-leases';
-import { scheduleMarketMakerRecoverySpawn, shouldAbortMarketMakerSpawn } from './market-maker/node/mm-recovery-spawn';
+import {
+  scheduleMarketMakerRecoverySpawn,
+  startMarketMaker,
+  type MarketMakerStartDeps,
+} from './market-maker/node/mm-recovery-spawn';
 import { buildPrometheusMetrics } from './prometheus';
 import { deriveResetHealthOk } from './health/health-model';
 import {
@@ -152,7 +156,6 @@ import {
   decideChildFailure,
   type ChildFailureObservation,
 } from './process/child-recovery-policy';
-import { buildRuntimeHealthFailures } from '../../protocol/errors/failure-taxonomy';
 import { STORAGE_WRITER_LOCK_TTL_MS } from '../storage/runtime-dbs';
 import { buildCrossLoadStartupSignerLabels, deriveManagedSignerInventory, deriveMeshChildSeed, readMeshSeedOverrides, requireMeshRootSeed, resolveMeshRuntimeSeed, withCustodySeedFile } from './mesh/mesh-seeds';
 import {
@@ -162,6 +165,7 @@ import {
 } from './process/reset-coordinator';
 import { completeResetStartup } from './process/reset-startup';
 import {
+  buildHealthFailures,
   createHealthRecomputer,
   resolveCurrentCapabilityHealth,
 } from './health/orchestrator-health-support';
@@ -219,7 +223,6 @@ const MARKET_MAKER_FULL_HEALTH_TIMEOUT_MS = Math.max(
   CHILD_HEALTH_TIMEOUT_MS,
   readPositiveIntegerEnv('XLN_MARKET_MAKER_FULL_HEALTH_TIMEOUT_MS', 60_000),
 );
-const marketMakerReadyRestartLimit = readNonNegativeIntegerEnv('XLN_MARKET_MAKER_READY_RESTARTS', 2);
 const MARKET_MAKER_RESTART_FENCING_GRACE_MS = STORAGE_WRITER_LOCK_TTL_MS + 1_000;
 const relayUrl = args.relayUrl;
 // There is one relay store/process. These are only its explicitly authenticated
@@ -402,7 +405,6 @@ const marketMakerChild: MarketMakerChild = {
   exitSignal: null,
   restartTimer: null,
   restartCount: 0,
-  recoveryInProgress: false,
   failureCounts: {},
   lastHealth: null,
   lastInfo: null,
@@ -492,7 +494,8 @@ const warnBootstrapTailRead = (message: string, path: string, error: unknown): v
 };
 
 const stopProcess = async (proc: ChildProcess | null): Promise<void> => {
-  if (!proc || proc.exitCode !== null || proc.signalCode !== null) return;
+  // Without a pid the process never started, so there is no exit to wait for.
+  if (!proc?.pid || proc.exitCode !== null || proc.signalCode !== null) return;
   proc.kill('SIGTERM');
   const deadline = Date.now() + CHILD_GRACEFUL_SHUTDOWN_MS;
   while (proc.exitCode === null && proc.signalCode === null && Date.now() < deadline) {
@@ -754,10 +757,15 @@ const marketMakerPoller = createMarketMakerChildPoller({
 });
 
 const pollMarketMakerHealth = async (): Promise<void> => {
-  await marketMakerPoller.pollHealth();
-  if (marketMakerChild.lastHealth) {
-    syncManagedRuntimeSecurityTelemetry(marketMakerChild.name, marketMakerChild.lastHealth);
-    observeManagedRuntimeHalt(marketMakerChild, marketMakerChild.lastHealth);
+  try {
+    await marketMakerPoller.pollHealth();
+    if (marketMakerChild.lastHealth) {
+      syncManagedRuntimeSecurityTelemetry(marketMakerChild.name, marketMakerChild.lastHealth);
+      observeManagedRuntimeHalt(marketMakerChild, marketMakerChild.lastHealth);
+    }
+  } catch (error) {
+    // As for a Hub, a wrong answer is recorded. Thrown from here it would fail a reset of the whole stack.
+    recordFetchFailure(`http://${args.host}:${marketMakerChild.apiPort}/api/health`, 'payload', errorMessage(error));
   }
 };
 const fetchMarketMakerFullHealthForResponse = marketMakerPoller.fetchFullHealthForResponse;
@@ -968,90 +976,71 @@ const handleUnexpectedHubFailure = (
   }, decision.backoffMs);
 };
 
+/** What one start of the MM needs. A newer reset stops this MM and starts its own. */
+const marketMakerStartDeps = (): MarketMakerStartDeps => {
+  const resetStartedAt = resetState.startedAt;
+  return {
+    marketMakerChild,
+    shouldAbortSpawn: () => fatalOrchestratorShutdownStarted || orchestratorShutdownStarted ||
+      resetState.startedAt !== resetStartedAt,
+    spawnMarketMaker,
+    waitForMarketMakerSelfReady,
+    rememberControlledStop,
+    stopProcess,
+    onSpawnFailed: reason => handleUnexpectedMarketMakerFailure({
+      role: 'market-maker',
+      name: marketMakerChild.name,
+      code: null,
+      signal: null,
+      reason: `MM_START_FAILED:${reason}`,
+    }),
+  };
+};
+
+/** Keep the failure and start the MM again. No failure of it ends this process: the Hubs would stop with it. */
 const handleUnexpectedMarketMakerFailure = (
   observation: ChildFailureObservation,
 ): void => {
   if (fatalOrchestratorShutdownStarted) return;
   const decision = decideChildFailure(marketMakerChild.failureCounts, observation);
   marketMakerChild.failureCounts = decision.counts;
-  let receiptPath: string;
+  let receiptPath: string | null = null;
   try {
-    receiptPath = persistManagedChildFailure(
-      marketMakerChild,
-      observation,
-      decision,
-      resetState.inProgress && decision.action === 'recover' ? 'recover' : undefined,
-    );
-  } catch (error) {
-    const diagnosticError = errorMessage(error);
-    meshLog.error('child.failure_receipt_write_failed', {
-      child: marketMakerChild.name,
-      error: diagnosticError,
-      originalFailure: observation.reason,
-    });
-    failFastUnexpectedChildExit(`MM diagnostics persistence failed: ${diagnosticError}`);
-    return;
-  }
-  meshLog.error('child.unexpected_exit', {
-    child: marketMakerChild.name,
-    code: observation.code,
-    signal: observation.signal,
-    reasonCode: decision.reasonCode,
-    fingerprint: decision.fingerprint,
-    identicalFailureCount: decision.count,
-    action: decision.action,
-    receiptPath,
-  });
-  pushManagedChildIncident(
-    marketMakerChild,
-    decision.reasonCode,
-    observation.reason,
-    {
+    receiptPath = persistManagedChildFailure(marketMakerChild, observation, decision);
+    const details = {
       code: observation.code,
       signal: observation.signal,
       fingerprint: decision.fingerprint,
       identicalFailureCount: decision.count,
       action: decision.action,
       receiptPath,
-    },
-  );
-  if (decision.action === 'fail-stop') {
-    failFastUnexpectedChildExit(
-      `MM repeated ${decision.reasonCode} ${decision.count} times; receipt=${receiptPath}`,
-    );
-    return;
+    };
+    meshLog.error('child.unexpected_exit', {
+      child: marketMakerChild.name,
+      reasonCode: decision.reasonCode,
+      ...details,
+    });
+    pushManagedChildIncident(marketMakerChild, decision.reasonCode, observation.reason, details);
+  } catch (error) {
+    // The receipt, an error line and the incident all go to the disk. A warning goes to the console
+    // alone, so it still reports the failure when the disk takes nothing.
+    meshLog.warn('child.failure_receipt_write_failed', {
+      child: marketMakerChild.name,
+      error: errorMessage(error),
+      originalFailure: observation.reason,
+    });
   }
-  // Reset owns MM lifecycle — do not race a supervised respawn into stopAllChildren.
-  if (resetState.inProgress) return;
 
   scheduleMarketMakerRecoverySpawn({
-    marketMakerChild,
+    ...marketMakerStartDeps(),
     fencingGraceMs: MARKET_MAKER_RESTART_FENCING_GRACE_MS,
     backoffMs: decision.backoffMs,
-    shouldAbortSpawn: () => shouldAbortMarketMakerSpawn({
-      fatalShutdown: fatalOrchestratorShutdownStarted,
-      orchestratorShutdown: orchestratorShutdownStarted,
-      resetInProgress: resetState.inProgress,
-    }),
-    spawnMarketMaker,
-    waitForMarketMakerSelfReady,
-    rememberControlledStop: (proc) => rememberControlledStop(proc ?? null),
-    stopProcess: async (proc) => stopProcess(proc ?? null),
     onSpawned: () => {
       meshLog.info('child.respawned_from_checkpoint', {
         child: marketMakerChild.name,
         fingerprint: decision.fingerprint,
         identicalFailureCount: decision.count,
         receiptPath,
-      });
-    },
-    onSpawnFailed: (error) => {
-      handleUnexpectedMarketMakerFailure({
-        role: 'market-maker',
-        name: marketMakerChild.name,
-        code: null,
-        signal: null,
-        reason: `MM_RECOVERY_SPAWN_FAILED:${errorMessage(error)}`,
       });
     },
   });
@@ -1145,7 +1134,6 @@ const stopAllChildren = async (options: StopAllChildrenOptions = {}): Promise<st
     child.recoveryInProgress = false;
   }
   clearChildRestartTimer(marketMakerChild);
-  marketMakerChild.recoveryInProgress = false;
   const ownedLiveChildren = hubChildren.filter((child) =>
     child.proc && child.proc.exitCode === null && child.proc.signalCode === null
   );
@@ -1154,6 +1142,8 @@ const stopAllChildren = async (options: StopAllChildrenOptions = {}): Promise<st
     marketMakerChild.proc.signalCode === null
     ? marketMakerChild
     : null;
+  // Its exit is wanted from here on. One during the quiesce rounds must not plan a new start.
+  if (ownedLiveMarketMaker) rememberControlledStop(ownedLiveMarketMaker.proc);
   const quiesceRounds = options.quiesceRounds ?? 2;
   const quiesceTimeoutMs = options.quiesceTimeoutMs ?? CHILD_RESET_QUIESCE_TIMEOUT_MS;
   const quiescePauseMs = options.quiescePauseMs ?? 150;
@@ -1182,7 +1172,6 @@ const stopAllChildren = async (options: StopAllChildrenOptions = {}): Promise<st
   custodySupport = null;
 
   for (const proc of hubProcs) rememberControlledStop(proc);
-  rememberControlledStop(mmProc);
 
   await Promise.all([
     ...hubProcs.map((proc) => stopProcess(proc)),
@@ -1303,11 +1292,7 @@ const computeAggregatedHealth = (options: {
     bootstrapReserveTargetsMet,
     chainWorkOk: hubChildren.every(child => !child.lastHealth?.stuckChainWork?.length),
   });
-  const failures = buildRuntimeHealthFailures(degraded).map(failure =>
-    failure.code === 'MARKET_MAKER_NOT_READY' && aggregatedMarketMakerHealth.failure
-      ? aggregatedMarketMakerHealth.failure
-      : failure
-  );
+  const failures = buildHealthFailures(degraded, aggregatedMarketMakerHealth);
   const sourceHeights = [
     ...hubChildren.map(child => Number(child.lastHealth?.height || 0)),
     Number(marketMakerHealth?.height || 0),
@@ -1499,18 +1484,12 @@ const {
   jurisdictionsConfig,
   hubChildren,
   marketMakerChild,
-  resetState,
-  marketMakerReadyRestartLimit,
-  marketMakerRestartFencingGraceMs: MARKET_MAKER_RESTART_FENCING_GRACE_MS,
   pollHubHealth,
   pollAllHubHealth,
   pollMarketMakerHealth,
   computeAggregatedHealth,
   enrichMarketMakerFromHubSnapshots,
   getExitedHubChild,
-  spawnMarketMaker,
-  isFatalOrchestratorShutdownStarted: () => fatalOrchestratorShutdownStarted,
-  isOrchestratorShutdownStarted: () => orchestratorShutdownStarted,
 });
 
 /** Clear and redeploy the disposable chains, or keep every saved byte of a preserved testnet. */
@@ -1629,7 +1608,7 @@ const runReset = async (options: OrchestratorResetOptions = configuredResetOptio
       if (!shouldStartMarketMaker) return;
       const marketMakerStartedAt = startTiming('reset_market_maker');
       try {
-        await spawnMarketMaker();
+        await startMarketMaker(marketMakerStartDeps());
         await waitForMarketMakerReady();
       } finally {
         finishTiming('reset_market_maker', marketMakerStartedAt);

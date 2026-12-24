@@ -39,6 +39,13 @@ export const resolveCurrentCapabilityHealth = (
   return resolveResetCapabilityHealth(resetOptions, { marketMakerOnline, custodyOnline });
 };
 
+/** One failure for each degraded part. The market maker names its own reason. */
+export const buildHealthFailures = (
+  degraded: string[],
+  marketMaker: AggregatedHealth['marketMaker'],
+): AggregatedHealth['failures'] => buildRuntimeHealthFailures(degraded).map(failure =>
+  failure.code === 'MARKET_MAKER_NOT_READY' && marketMaker.failure ? marketMaker.failure : failure);
+
 export const createHealthRecomputer = (
   warnCrossOnly: (details: Record<string, unknown>) => void,
 ) => (
@@ -81,7 +88,7 @@ export const createHealthRecomputer = (
     ...health,
     systemOk,
     degraded,
-    failures: buildRuntimeHealthFailures(degraded),
+    failures: buildHealthFailures(degraded, marketMaker),
     marketMaker,
   };
 };

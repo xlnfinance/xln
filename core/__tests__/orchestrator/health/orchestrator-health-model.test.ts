@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 
 import { deriveHubRuntimeHealth, deriveResetHealthOk } from '../../../node/orchestrator/health/health-model';
 import { deriveAggregatedSystemStatus } from '../../../node/orchestrator/health/aggregated-health-projections';
+import { buildAggregatedMarketMakerHealth } from '../../../node/orchestrator/market-maker/health/market-maker-aggregated-health';
 import {
   createHealthRecomputer,
   resolveCurrentCapabilityHealth,
@@ -74,6 +75,11 @@ test('operational reserves keep live health ready below bootstrap targets, but e
     chainWorkOk: true,
   };
   expect(deriveAggregatedSystemStatus(ready)).toEqual({ coreOk: true, systemOk: true, degraded: [] });
+  expect(deriveAggregatedSystemStatus({ ...ready, marketMakerOk: false })).toEqual({
+    coreOk: true,
+    systemOk: false,
+    degraded: ['marketMaker'],
+  });
   expect(deriveAggregatedSystemStatus({ ...ready, bootstrapReservesOk: false })).toEqual({
     coreOk: true,
     systemOk: false,
@@ -116,6 +122,24 @@ test('a disabled market maker does not degrade recomputed health', () => {
 
   const enabled = recompute(health, { ...disabledMarketMaker, enabled: true });
   expect(enabled.degraded).toEqual(['marketMakerSameChain', 'marketMakerCross']);
+
+  // Without a market maker the Hubs stay healthy for payments, and the failure says that the quotes are missing.
+  const down = recompute(health, buildAggregatedMarketMakerHealth({
+    mmEnabled: true,
+    marketMakerActive: false,
+    marketMakerHealth: null,
+    hubEntityIds: [`0x${'11'.repeat(32)}`],
+    expectedHubCount: 1,
+    entityId: null,
+    startupPhase: 'offers-ready',
+  }));
+  expect(down.coreOk).toBe(true);
+  expect(down.systemOk).toBe(false);
+  expect(down.failures[0]).toMatchObject({
+    code: 'MARKET_MAKER_CHILD_INACTIVE',
+    message: 'The exchange has no live quotes: the market maker is not running. Payments do not need it.',
+    fatal: false,
+  });
 });
 
 test('a signal-killed custody child is not reported online', () => {

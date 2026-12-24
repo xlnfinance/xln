@@ -71,15 +71,22 @@ const resolveMarketMakerFailure = ({
 }: ResolveMarketMakerFailureParams): RuntimeFailureSignal | null => {
   if (!mmEnabled) return null;
   if (!marketMakerActive) {
-    return classifyRuntimeMarketMakerFailure('MARKET_MAKER_CHILD_INACTIVE', 'market-maker child process is not active');
+    return classifyRuntimeMarketMakerFailure(
+      'MARKET_MAKER_CHILD_INACTIVE',
+      'The exchange has no live quotes: the market maker is not running. Payments do not need it.',
+    );
   }
   if (!marketMakerHealth?.marketMaker) {
-    return classifyRuntimeMarketMakerFailure('MARKET_MAKER_HEALTH_MISSING', 'market-maker health payload is missing');
+    return classifyRuntimeMarketMakerFailure(
+      'MARKET_MAKER_HEALTH_MISSING',
+      'The exchange has no live quotes: the market maker does not answer yet. Payments do not need it.',
+    );
   }
   if (startupPhase !== 'offers-ready') {
     return classifyRuntimeMarketMakerFailure(
       'MARKET_MAKER_STARTUP_PHASE_NOT_READY',
-      `market-maker startup phase is ${startupPhase || 'unknown'}`,
+      `The quotes are not complete: the market maker is starting (${startupPhase || 'unknown'}). ` +
+        'Payments do not need it.',
     );
   }
   if (!childReady) {

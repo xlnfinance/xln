@@ -687,11 +687,11 @@ describe('production startup wiring', () => {
     );
     expect(waitForHubSelfReady).toContain('idleMs >= HUB_BASELINE_TIMEOUT_MS');
     expect(waitForHubSelfReady).not.toContain('idleMs >= HUB_BASELINE_STALL_TIMEOUT_MS');
-    expect(
-      waitForMarketMakerReady.indexOf(
-        'if (marketMakerChild.exitCode !== null || marketMakerChild.exitSignal !== null)',
-      ),
-    ).toBeLessThan(waitForMarketMakerReady.indexOf('health.marketMaker.ok'));
+    const deadMarketMakerCheck = waitForMarketMakerReadyBody.indexOf(
+      'if (!marketMakerChild.proc || marketMakerChild.exitCode !== null || marketMakerChild.exitSignal !== null)',
+    );
+    expect(deadMarketMakerCheck).toBeGreaterThan(0);
+    expect(deadMarketMakerCheck).toBeLessThan(waitForMarketMakerReadyBody.indexOf('|| health.marketMaker.ok'));
     const snapshotEnrichment = readFileSync(
       join(repoRoot, 'core/node/orchestrator/market-maker/health/market-maker-public-health.ts'),
       'utf8',
@@ -1039,7 +1039,7 @@ describe('production startup wiring', () => {
     expect(mmNode).toContain('if (state.phase === previousPhase) return;');
     expect(mmNode).toContain('rebuildCachedHealthResponseJson();');
     expect(mmNode).toContain("state.phase = 'bootstrap-cross';");
-    expect(mmNode).toContain('input.state.bootstrapCrossBatchEndsAt = Math.min(...routes.map(route => route.createdAt)) + MARKET_MAKER_CROSS_GENERATION_MS;');
+    expect(mmNode).toContain('input.state.bootstrapCrossBatch = routes;');
     expect(mmNode).not.toContain('bootstrapCrossCursor');
     expect(mmNode).toContain("if (mode === 'steady') state.steadyCrossCursor = selection.nextCursor;");
     expect(mmNode).not.toContain('deferredBootstrapCrossInputs');

@@ -135,6 +135,7 @@
     marketMaker?: {
       enabled?: boolean;
       ok?: boolean;
+      failure?: { code?: string } | null;
       entityId?: string | null;
       startupPhase?: string | null;
       expectedOffersPerHub?: number;
@@ -297,6 +298,7 @@
     'route-defer',
     'deferred',
   ];
+  const NO_QUOTES = 'The exchange has no live quotes now. Payments do not need them.';
 
   function formatUptime(ms: number | null): string {
     if (ms === null || ms === undefined) return 'N/A';
@@ -562,6 +564,15 @@
     if (typeof data.systemOk !== 'boolean' || typeof data.coreOk !== 'boolean') {
       return makeQaSeveritySignal({ severity: 'UNKNOWN', reason: 'Core/system checks unavailable', since: data.timestamp, owner: 'health', evidence });
     }
+    if (data.coreOk && data.degraded?.length && data.degraded.every((part) => part.startsWith('marketMaker'))) {
+      return makeQaSeveritySignal({
+        severity: 'DEGRADED',
+        reason: hasQuotes(data) ? 'The exchange does not have all its quotes yet. Payments do not need them.' : NO_QUOTES,
+        since: data.timestamp,
+        owner: 'health',
+        evidence,
+      });
+    }
     if (data.systemOk !== true || data.coreOk !== true) {
       return makeQaSeveritySignal({
         severity: 'FAIL',
@@ -613,9 +624,16 @@
     return Array.from(edges.values()).sort((a, b) => b.count - a.count || b.lastTs - a.lastTs);
   }
 
+  /** Without a running market maker nobody stands behind a quote, whatever its last known phase says. */
+  function hasQuotes(data: HealthData): boolean {
+    const code = data.marketMaker?.failure?.code;
+    return code !== 'MARKET_MAKER_CHILD_INACTIVE' && code !== 'MARKET_MAKER_HEALTH_MISSING';
+  }
+
   function buildTestnetGates(data: HealthData | null, rpcHealthy: boolean | null): TestnetGate[] {
     if (!data) return [];
     const marketMakerEnabled = data.marketMaker?.enabled === true;
+    const quotesMissing = marketMakerEnabled && !hasQuotes(data);
     const custodyEnabled = data.custody?.enabled === true;
     const crossApplicable = data.marketMaker?.cross?.applicable !== false;
     return [
@@ -657,8 +675,10 @@
       {
         ...gateSeverity('health.market-maker', marketMakerEnabled ? data.marketMaker?.ok ?? null : true, marketMakerEnabled ? 'Market maker enabled gate' : 'Market maker disabled', data.timestamp),
         label: 'Market Maker',
-        value: marketMakerEnabled ? (data.marketMaker?.startupPhase || 'enabled') : 'disabled',
-        detail: marketMakerEnabled ? `${data.marketMaker?.hubs?.filter((hub) => hub.ready).length ?? 0}/${data.marketMaker?.hubs?.length ?? 0} hubs ready` : 'not required',
+        value: quotesMissing ? 'no quotes' : marketMakerEnabled ? (data.marketMaker?.startupPhase || 'enabled') : 'disabled',
+        detail: quotesMissing
+          ? NO_QUOTES
+          : marketMakerEnabled ? `${data.marketMaker?.hubs?.filter((hub) => hub.ready).length ?? 0}/${data.marketMaker?.hubs?.length ?? 0} hubs ready` : 'not required',
         ok: marketMakerEnabled ? data.marketMaker?.ok ?? null : true,
       },
       {
@@ -924,7 +944,7 @@
         <article class="arch-node" class:ok={health.marketMaker?.ok !== false} class:bad={health.marketMaker?.ok === false}>
           <span>MM</span>
           <strong>Market maker</strong>
-          <small>{health.marketMaker?.enabled ? health.marketMaker?.startupPhase ?? 'enabled' : 'disabled'}</small>
+          <small>{!health.marketMaker?.enabled ? 'disabled' : hasQuotes(health) ? health.marketMaker?.startupPhase ?? 'enabled' : 'no quotes'}</small>
         </article>
       </div>
     </section>

@@ -17,7 +17,7 @@ Every failure must be classified before any patch:
 
 - `build`: stale preview assets, missing selectors, wrong generated frontend bundle
 - `runner`: bad `pw-files` or `pw-grep`, wrong shard targeting, port collision
-- `boot`: stack never becomes healthy, `MM_EXITED_EARLY`, API health timeout
+- `boot`: stack never becomes healthy, `child.unexpected_exit`, API health timeout
 - `runtime`: bad state transition, wrong balances, wrong orderbook, nonce drift
 - `ui`: selector drift, modal drift, wrong tab state, stale render
 - `contract`: ABI mismatch, event mismatch, on-chain revert
@@ -77,13 +77,13 @@ Example: orderbook fill completed, order moved to `Closed/Filled`, but test stil
 
 ## Boot Failure Protocol
 
-If `health=0` or `MM_EXITED_EARLY`:
+If `health=0` or `child.unexpected_exit`:
 
 1. Search the shard log for the first runtime error, not the last one.
 2. Search for:
 
 ```bash
-rg -n "MM_EXITED_EARLY|initial reset failed|Too many open swap offers|revert|throw|FAILED" <log>
+rg -n "child.unexpected_exit|reset ends without|reset.initial_failed|Too many open swap offers|revert|throw|FAILED" <log>
 ```
 
 3. If the failure is in setup/reset, debug setup code first, not the product UI.
@@ -161,7 +161,7 @@ Do not skip straight from local patch to full suite without the narrow rerun.
 - stale preview bundle after frontend changes
 - `pw-files` rewriting into bad `file:line` targets
 - duplicate top-level isolated runners sharing port ranges
-- `MM_EXITED_EARLY` during market-maker reset
+- `reset ends without quotes`: the market maker failed during the reset. The hubs run, the exchange has no quotes
 - direct frontend jurisdiction bypasses
 - receipt-driven event delivery bypassing watcher flow
 - optional UX surfaces used as canonical test assertions

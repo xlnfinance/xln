@@ -21,14 +21,14 @@ import {
   getMarketMakerHealth as getRuntimeMarketMakerHealth,
 } from '../../../node/orchestrator/market-maker/node/mm-node-health';
 import {
-  MARKET_MAKER_CROSS_GENERATION_MS,
-  cancelOutdatedMarketMakerCrossOrders,
   MARKET_MAKER_LEVELS_PER_SIDE,
   buildMarketMakerCrossOfferSpecs,
   buildMarketMakerOfferSpecs,
+  cancelMarketMakerCrossOrders,
   deriveMarketMakerCrossLevelPriceTicks,
   hasFinalizedMarketMakerCrossOffer,
   listMarketMakerQuotablePairs,
+  listUnwantedMarketMakerCrossOrders,
   readVisibleHubProfiles,
   resolvedArgs as marketMakerArgs,
   type MarketMakerEntityContext,
@@ -876,7 +876,7 @@ test('runtime market maker health stays red until every byte-budgeted cross mark
   )).toBe(true);
 });
 
-test('market maker cross order identity is stable within one daily quote generation', () => {
+test('a cross quote that is not open yet keeps one identity for its UTC day', () => {
   const { env, contexts, visibleHubs } = buildBootstrapTopology();
   const sourceContext = contexts[0]!;
   const targetContext = contexts[1]!;
@@ -903,7 +903,7 @@ test('market maker cross order identity is stable within one daily quote generat
     .toEqual(first.map(spec => spec.crossJurisdiction));
   expect(retry.map(spec => [spec.offerId, spec.crossJurisdiction?.routeHash]))
     .toEqual(first.map(spec => [spec.offerId, spec.crossJurisdiction?.routeHash]));
-  expect(first.every(spec => spec.crossJurisdiction!.createdAt === firstEnd - MARKET_MAKER_CROSS_GENERATION_MS)).toBe(true);
+  expect(first.every(spec => spec.crossJurisdiction!.createdAt === Date.UTC(2026, 8, 30))).toBe(true);
   expect(first.every(spec => /^mmx-[0-9a-f]{6}-[0-9a-f]{6}-\d+-\d+-[0-9a-f]{64}-sell-\d+$/.test(spec.offerId)))
     .toBe(true);
 
@@ -943,7 +943,7 @@ test('market maker cross order identity is stable within one daily quote generat
     .not.toEqual(nextGeneration.map(spec => spec.crossJurisdiction?.routeHash));
 });
 
-test('a routed source alone cancels old maker quotes without opening new ones', () => {
+test('an open quote of an earlier day stays, and the maker cancels only what another quote replaces', () => {
   const { env, contexts, visibleHubs } = buildBootstrapTopology();
   const source = contexts[0]!;
   const target = contexts[1]!;
@@ -951,36 +951,53 @@ test('a routed source alone cancels old maker quotes without opening new ones', 
   const tokens = [1, 2, 3];
   env.infrastructure.lifecyclePhase = 'running';
   env.scenarioMode = true;
-  const account = makeAccount(source.entityId, hub.entityId);
-  addReplica(env, source.entityId, source.signerId, new Map([[hub.entityId, account]]));
+  addReplica(env, source.entityId, source.signerId, new Map([[hub.entityId, makeAccount(source.entityId, hub.entityId)]]));
   addReplica(env, target.entityId, target.signerId);
   const build = () => buildMarketMakerCrossOfferSpecs(
     env, source, target, [hub], [visibleHubs[1]!], tokens, tokens, 2,
   );
   env.state.timestamp = Date.UTC(2026, 9, 1) - 1;
-  const old = build();
-  const resting = { ...old[0]!.crossJurisdiction!, status: 'resting' as const };
-  const partial = { ...old[1]!.crossJurisdiction!, status: 'partially_filled' as const, cumulativeFillRatio: 1 };
-  const manual = { ...resting, orderId: 'manual-order' };
-  manual.routeHash = deriveCrossJurisdictionRouteHash(manual);
-  env.state.timestamp += 1;
-  const current = { ...build()[0]!.crossJurisdiction!, status: 'resting' as const };
+  const quoted = build().map(spec => spec.crossJurisdiction!);
+  const order = (
+    route: CrossJurisdictionSwapRoute,
+    changes: Partial<CrossJurisdictionSwapRoute>,
+  ): CrossJurisdictionSwapRoute => {
+    const { routeHash: _quoted, ...terms } = { ...route, status: 'resting' as const, ...changes };
+    return { ...terms, routeHash: deriveCrossJurisdictionRouteHash(terms) };
+  };
+  const secondOnItsLevel = (route: CrossJurisdictionSwapRoute): string =>
+    route.orderId.replace(/-[0-9a-f]{64}-/, `-${'f'.repeat(64)}-`);
+  const resting = order(quoted[0]!, {});
+  const partial = order(quoted[1]!, { status: 'partially_filled', cumulativeFillRatio: 1 });
+  const repriced = order(quoted[2]!, { target: { ...quoted[2]!.target, amount: quoted[2]!.target.amount + 1n } });
+  const twice = order(quoted[0]!, { orderId: secondOnItsLevel(quoted[0]!) });
+  const closing = order(quoted[1]!, { orderId: secondOnItsLevel(quoted[1]!), status: 'clear_requested' });
+  const manual = order(quoted[0]!, { orderId: 'manual-order' });
   const replica = env.state.eReplicas.get(`${source.entityId}:${source.signerId}`)!;
-  const orders = (...routes: CrossJurisdictionSwapRoute[]) =>
-    PersistentEntityCollectionMap.from(new Map(routes.map(route => [route.orderId, route])));
-  replica.state.crossJurisdictionSwaps = orders(resting, partial, current, manual);
-  const maintain = () => cancelOutdatedMarketMakerCrossOrders(env, source, [hub.entityId], 2);
-  expect(maintain()).toBe(true);
+  replica.state.crossJurisdictionSwaps = PersistentEntityCollectionMap.from(new Map(
+    [resting, partial, repriced, twice, closing, manual].map(route => [route.orderId, route])));
+
+  env.state.timestamp += 1;
+  const wanted = build();
+  expect(wanted.map(spec => spec.crossJurisdiction!).filter(route => route.createdAt < env.state.timestamp))
+    .toEqual([quoted[0]!, quoted[1]!]);
+  expect(wanted).toHaveLength(quoted.length);
+
+  const unwanted = listUnwantedMarketMakerCrossOrders(env, source, wanted);
+  expect(unwanted.map(route => route.orderId))
+    .toEqual([repriced, twice, closing].map(route => route.orderId).sort());
+  expect(cancelMarketMakerCrossOrders(env, source, unwanted)).toBe(true);
   expect(env.runtimeMempool!.entityInputs).toHaveLength(1);
-  const input = env.runtimeMempool!.entityInputs[0]!;
-  expect(input).toMatchObject({ entityId: source.entityId, signerId: source.signerId });
-  expect(input.entityTxs).toEqual([resting.orderId, partial.orderId].sort().map(orderId => ({
-    type: 'requestCrossJurisdictionClear', data: { orderId, cancelRemainder: true },
-  })));
+  expect(env.runtimeMempool!.entityInputs[0]).toMatchObject({ entityId: source.entityId, signerId: source.signerId });
+  expect(env.runtimeMempool!.entityInputs[0]!.entityTxs).toEqual(
+    [repriced, twice].map(route => route.orderId).sort().map(orderId => ({
+      type: 'requestCrossJurisdictionClear', data: { orderId, cancelRemainder: true },
+    })));
   env.runtimeMempool!.entityInputs = [];
-  replica.state.crossJurisdictionSwaps = orders(current, manual);
-  expect(maintain()).toBe(false);
+  expect(cancelMarketMakerCrossOrders(env, source, [closing])).toBe(false);
   expect(env.runtimeMempool!.entityInputs).toEqual([]);
+  // Without a wanted quote for a Hub pair nothing says that its open quotes are wrong.
+  expect(listUnwantedMarketMakerCrossOrders(env, source, [])).toEqual([]);
 });
 
 test('market maker advances only the cross quote slot that committed a close', () => {
@@ -1054,17 +1071,21 @@ test('market maker does not reuse a terminal cross route after bounded close his
   expect(build().map(spec => spec.offerId)).toEqual(replenished.map(spec => spec.offerId));
 });
 
-/** A quote route has no Pull material yet, so the committed source Pull only carries its binding. */
-const commitCrossOrder = (account: AccountReplica, route: CrossJurisdictionSwapRoute): void => {
+/** A quote route has no Pull material yet, so the committed Pull only carries its binding. */
+const commitCrossOrder = (
+  account: AccountReplica,
+  route: CrossJurisdictionSwapRoute,
+  leg: 'source' | 'target' = 'source',
+): void => {
   const pullId = `pull-${route.orderId}`;
+  const { entityId, counterpartyEntityId, tokenId, amount } = route[leg];
   putTestAccountPull(account, pullId, {
     pullId,
-    tokenId: route.source.tokenId,
-    amount: signedCrossJurisdictionAmountForBeneficiary(
-      route.source.counterpartyEntityId, route.source.entityId, route.source.amount),
+    tokenId,
+    amount: signedCrossJurisdictionAmountForBeneficiary(counterpartyEntityId, entityId, amount),
     fullHash: `0x${'01'.repeat(32)}`,
     partialRoot: `0x${'02'.repeat(32)}`,
-    crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'source'),
+    crossJurisdiction: buildCrossJurisdictionPullBinding(route, leg),
     createdHeight: 1,
     createdTimestamp: 1,
   });
@@ -1213,13 +1234,11 @@ test('market maker bootstrap fingerprint is stable across repeated and shuffled 
   expect(withPairShard.hash).not.toBe(first.hash);
 });
 
-
-test('bootstrap cross quotes enqueue exactly once again after the submitted UTC generation expires', async () => {
+/** Both directions of one Hub, with its Accounts ready for the start phase of the maker. */
+const buildBootstrapCrossStart = () => {
   const { env, contexts, visibleHubs } = buildBootstrapTopology();
   env.infrastructure.lifecyclePhase = 'running';
   env.scenarioMode = true;
-  const [sourceContext, targetContext] = contexts;
-  const [sourceHub, targetHub] = visibleHubs;
   const usdcToken = {
     tokenId: 1,
     tokenType: 1,
@@ -1230,6 +1249,7 @@ test('bootstrap cross quotes enqueue exactly once again after the submitted UTC 
     decimals: 6,
   };
   for (const [index, context] of contexts.entries()) {
+    const hub = visibleHubs[index]!;
     context.signerId = registerTestSigner(env, 'mm-bootstrap-midnight', String(index + 1));
     env.infrastructure.verifiedProfileRoutes!.get(context.entityId)!.runtimeSignerId = context.signerId;
     env.state.jReplicas.set(context.jurisdictionName, {
@@ -1238,20 +1258,118 @@ test('bootstrap cross quotes enqueue exactly once again after the submitted UTC 
       contracts: { depository: context.depositoryAddress },
       tokenRegistry: [usdcToken],
     } as never);
+    addReplica(env, context.entityId, context.signerId,
+      new Map([[hub.entityId, makeAccount(context.entityId, hub.entityId)]]));
   }
-  addReplica(env, sourceContext!.entityId, sourceContext!.signerId,
-    new Map([[sourceHub!.entityId, makeAccount(sourceContext!.entityId, sourceHub!.entityId)]]));
-  addReplica(env, targetContext!.entityId, targetContext!.signerId,
-    new Map([[targetHub!.entityId, makeAccount(targetContext!.entityId, targetHub!.entityId)]]));
-  const state = { inFlight: false, steadyCrossCursor: 0, bootstrapCrossBatchEndsAt: null as number | null };
+  const job = (from: number, to: number) => ({
+    sourceContext: contexts[from]!, targetContext: contexts[to]!,
+    sourceHubs: [visibleHubs[from]!], targetHubs: [visibleHubs[to]!], sourceTokenIds: [1], targetTokenIds: [1],
+    jurisdictionCount: 2,
+  });
+  const state = {
+    inFlight: false, steadyCrossCursor: 0, bootstrapCrossBatch: [] as readonly CrossJurisdictionSwapRoute[],
+  };
   const input = {
     deps: { env }, state, shouldContinue: () => true,
-    selected: [{ index: 0, job: {
-      sourceContext: sourceContext!, targetContext: targetContext!,
-      sourceHubs: [sourceHub!], targetHubs: [targetHub!], sourceTokenIds: [1], targetTokenIds: [1],
-      jurisdictionCount: 2,
-    } }],
+    selected: [{ index: 0, job: job(0, 1) }, { index: 1, job: job(1, 0) }],
   };
+  const depth = () => buildMarketMakerCrossHealth(
+    env, contexts, visibleHubs, new Map(contexts.map(context => [context.entityId, [1]])));
+  return { env, state, input, depth };
+};
+
+const storeMakerOrders = (env: RuntimeReplica, routes: readonly CrossJurisdictionSwapRoute[]): void => {
+  for (const { entityId, state } of env.state.eReplicas.values()) {
+    const own = routes.filter(({ source, target }) => [source.entityId, target.counterpartyEntityId].includes(entityId));
+    state.crossJurisdictionSwaps = PersistentEntityCollectionMap.from(new Map<string, CrossJurisdictionSwapRoute>([
+      ...state.crossJurisdictionSwaps ?? [],
+      ...own.map(route => [route.orderId, route] as const),
+    ]));
+  }
+};
+
+/** What both Accounts of the maker hold once the Hub has opened these orders. */
+const openMakerOrders = (env: RuntimeReplica, routes: readonly CrossJurisdictionSwapRoute[]): void => {
+  const accountOf = (owner: string, hub: string): AccountReplica => requireDefined(
+    [...env.state.eReplicas.values()].find(({ entityId }) => entityId === owner)?.state.accounts.get(hub), 'MM_ACCOUNT');
+  for (const route of routes) {
+    commitCrossOrder(accountOf(route.source.entityId, route.source.counterpartyEntityId), route, 'source');
+    commitCrossOrder(accountOf(route.target.counterpartyEntityId, route.target.entityId), route, 'target');
+  }
+  storeMakerOrders(env, routes.map(route => ({ ...route, status: 'resting' as const })));
+};
+
+test('a maker restored on a later day with a full set of quotes has full depth and sends nothing', async () => {
+  const { env, state, input, depth } = buildBootstrapCrossStart();
+  const midnight = Date.UTC(2026, 9, 1);
+  env.state.timestamp = midnight - 12 * 60 * 60_000;
+  expect(await submitMarketMakerBootstrapCrossQuotes(input)).toBe(true);
+  expect(state.bootstrapCrossBatch).toHaveLength(LIMITS.MAX_ACCOUNT_CROSS_J_SWAP_OFFERS);
+  expect(depth().ok).toBe(false);
+  openMakerOrders(env, state.bootstrapCrossBatch);
+  const full = depth();
+  expect(full.ok).toBe(true);
+  expect(full.routes.map(route => route.offers)).toEqual([9, 9]);
+
+  // The day changes under open quotes, then the maker starts again five minutes and three days later.
+  for (const now of [midnight, midnight + 5 * 60_000, midnight + 3 * 24 * 60 * 60_000]) {
+    env.runtimeMempool!.entityInputs = [];
+    state.bootstrapCrossBatch = [];
+    env.state.timestamp = now;
+    expect(depth()).toEqual(full);
+    expect(await submitMarketMakerBootstrapCrossQuotes(input)).toBe(false);
+    expect(env.runtimeMempool!.entityInputs).toEqual([]);
+  }
+});
+
+test('a restart in the middle of the change of the day sends only the missing quotes', async () => {
+  const { env, state, input, depth } = buildBootstrapCrossStart();
+  const midnight = Date.UTC(2026, 9, 1);
+  const level = ({ orderId }: CrossJurisdictionSwapRoute): string => orderId.replace(/-[0-9a-f]{64}-/, '-');
+  env.state.timestamp = midnight - 4_000;
+  expect(await submitMarketMakerBootstrapCrossQuotes(input)).toBe(true);
+  // Before the stop one quote did not open, a customer took another one, and one level opened twice.
+  const unopened = requireDefined(state.bootstrapCrossBatch[0], 'UNOPENED');
+  const taken = requireDefined(state.bootstrapCrossBatch[1], 'TAKEN');
+  const open = state.bootstrapCrossBatch.slice(2);
+  const { routeHash: _quoted, ...terms } = requireDefined(open[0], 'OPEN');
+  const second = { ...terms, orderId: terms.orderId.replace(/-[0-9a-f]{64}-/, `-${'f'.repeat(64)}-`) };
+  const twice = { ...second, routeHash: deriveCrossJurisdictionRouteHash(second) };
+  openMakerOrders(env, open);
+  storeMakerOrders(env, [
+    { ...taken, status: 'settled', updatedAt: midnight - 1_000 },
+    { ...twice, status: 'resting' },
+  ]);
+
+  env.runtimeMempool!.entityInputs = [];
+  state.bootstrapCrossBatch = [];
+  env.state.timestamp = midnight + 5 * 60_000;
+  expect(await submitMarketMakerBootstrapCrossQuotes(input)).toBe(true);
+  expect(env.runtimeMempool!.entityInputs.flatMap(({ entityTxs }) => entityTxs ?? [])).toEqual([
+    { type: 'requestCrossJurisdictionClear', data: { orderId: twice.orderId, cancelRemainder: true } },
+  ]);
+  // Its place is not free yet, so the missing quotes wait and the Hub is not asked again.
+  env.runtimeMempool!.entityInputs = [];
+  storeMakerOrders(env, [{ ...twice, status: 'clear_requested' }]);
+  expect(await submitMarketMakerBootstrapCrossQuotes(input)).toBe(true);
+  expect(env.runtimeMempool!.entityInputs).toEqual([]);
+
+  storeMakerOrders(env, [{ ...twice, status: 'cancelled' }]);
+  expect(await submitMarketMakerBootstrapCrossQuotes(input)).toBe(true);
+  expect(state.bootstrapCrossBatch.map(level).sort()).toEqual([unopened, taken].map(level).sort());
+  expect(state.bootstrapCrossBatch.every(route => route.createdAt === midnight)).toBe(true);
+  expect(depth().ok).toBe(false);
+
+  env.runtimeMempool!.entityInputs = [];
+  openMakerOrders(env, state.bootstrapCrossBatch);
+  expect(depth().ok).toBe(true);
+  expect(await submitMarketMakerBootstrapCrossQuotes(input)).toBe(false);
+  expect(env.runtimeMempool!.entityInputs).toEqual([]);
+});
+
+test('a bootstrap batch is sent once, and again only when its quotes can open no more', async () => {
+  const { env, state, input: bothWays } = buildBootstrapCrossStart();
+  const input = { ...bothWays, selected: bothWays.selected.slice(0, 1) };
   const midnight = Date.UTC(2026, 9, 1);
   env.state.timestamp = midnight - 4_000;
   expect(await submitMarketMakerBootstrapCrossQuotes(input)).toBe(true);
@@ -1259,8 +1377,8 @@ test('bootstrap cross quotes enqueue exactly once again after the submitted UTC 
   expect(oldInputs).toHaveLength(2);
   const oldRoutes = oldInputs[0]!.entityTxs!.map(tx => (tx.data as { route: { orderId: string; createdAt: number } }).route);
   expect(oldRoutes.length).toBeGreaterThan(0);
-  expect(oldRoutes.every(route => route.createdAt === midnight - MARKET_MAKER_CROSS_GENERATION_MS)).toBe(true);
-  expect(state.bootstrapCrossBatchEndsAt).toBe(midnight);
+  expect(oldRoutes.every(route => route.createdAt === Date.UTC(2026, 8, 30))).toBe(true);
+  expect(state.bootstrapCrossBatch.map(route => route.orderId)).toEqual(oldRoutes.map(route => route.orderId));
   expect(await submitMarketMakerBootstrapCrossQuotes(input)).toBe(false);
   expect(env.runtimeMempool!.entityInputs).toEqual(oldInputs);
   // The production caller waits for canonical Account cancel/ACK quiescence.

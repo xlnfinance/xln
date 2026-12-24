@@ -25,7 +25,7 @@ const captureRuntimeLog = (relayStore: ReturnType<typeof createRelayStore>) => {
   const marketMakerChild: MarketMakerChild = {
     name: 'MM', seed: '', authSeed: '', signerLabel: 'mm-1', apiPort: 0, publicPort: 0, dbPath: '',
     proc: null, startedAt: null, exitedAt: null, exitCode: null, exitSignal: null, restartTimer: null,
-    restartCount: 0, recoveryInProgress: false, failureCounts: {}, lastStartupPhase: null,
+    restartCount: 0, failureCounts: {}, lastStartupPhase: null,
     lastHealth: { runtimeId: 'runtime-1' }, lastInfo: null, recentStdout: [], recentStderr: [],
   };
   const records = createChildFailureRecords({

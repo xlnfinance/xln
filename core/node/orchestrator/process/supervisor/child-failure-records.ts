@@ -235,8 +235,7 @@ export const createChildFailureRecords = (deps: ChildFailureRecordDeps) => ({
     child: RecoverableChild,
     observation: ChildFailureObservation,
     decision: ChildFailureDecision,
-    action?: ChildFailureReceipt['action'],
-  ): string => persistManagedChildFailure(deps, child, observation, decision, action),
+  ): string => persistManagedChildFailure(deps, child, observation, decision),
   pushManagedChildIncident: (
     child: RecoverableChild,
     code: string,

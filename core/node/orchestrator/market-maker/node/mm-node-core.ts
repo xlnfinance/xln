@@ -1361,27 +1361,16 @@ const buildMarketMakerCrossRouteBase = (
   updatedAt: createdAt,
 });
 
-const latestCommittedCrossOfferGeneration = (
-  env: RuntimeReplica,
-  sourceEntityId: string,
-  offerSlotPrefix: string,
-  offerSlotSuffix: string,
-): number => {
-  let generation = 0;
-  const sourceReplica = getEntityReplicaById(env, sourceEntityId);
-  for (const [offerId, route] of sourceReplica?.state.crossJurisdictionSwaps ?? []) {
-    if (
-      isCrossJurisdictionTerminalStatus(route.status) &&
-      offerId.startsWith(offerSlotPrefix) &&
-      offerId.endsWith(offerSlotSuffix)
-    ) {
-      generation = Math.max(generation, route.updatedAt);
-    }
-  }
-  return generation;
-};
+const isOpenCrossOrder = ({ status }: CrossJurisdictionSwapRoute): boolean =>
+  status === 'resting' || status === 'partially_filled';
 
-type CrossOfferSlot = Readonly<{ prefix: string; suffix: string; draftId: string }>;
+/** One quote level, with the orders this maker has open on it. */
+type CrossOfferSlot = Readonly<{
+  prefix: string;
+  suffix: string;
+  draftId: string;
+  open: readonly CrossJurisdictionSwapRoute[];
+}>;
 
 const buildCrossOfferSlot = (
   env: RuntimeReplica,
@@ -1394,8 +1383,15 @@ const buildCrossOfferSlot = (
 ): CrossOfferSlot => {
   const prefix = `mmx-${sourceHubSuffix}-${targetHubSuffix}-${sourceTokenId}-${targetTokenId}-`;
   const suffix = `-sell-${levelId}`;
-  const generation = latestCommittedCrossOfferGeneration(env, sourceEntityId, prefix, suffix);
-  return { prefix, suffix, draftId: `${prefix}generation-${generation}${suffix}` };
+  let generation = 0;
+  const open: CrossJurisdictionSwapRoute[] = [];
+  for (const [orderId, route] of getEntityReplicaById(env, sourceEntityId)?.state.crossJurisdictionSwaps ?? []) {
+    if (!orderId.startsWith(prefix) || !orderId.endsWith(suffix)) continue;
+    if (isCrossJurisdictionTerminalStatus(route.status)) generation = Math.max(generation, route.updatedAt);
+    else if (isOpenCrossOrder(route)) open.push(route);
+  }
+  open.sort((left, right) => compareStableText(left.orderId, right.orderId));
+  return { prefix, suffix, draftId: `${prefix}generation-${generation}${suffix}`, open };
 };
 
 const finalizeCrossOfferRoute = (
@@ -1403,9 +1399,14 @@ const finalizeCrossOfferRoute = (
   slot: CrossOfferSlot,
 ): Readonly<{ offerId: string; route: CrossJurisdictionSwapRoute }> => {
   if (!draftRoute.routeHash) throw new Error(`MARKET_MAKER_CROSS_FINGERPRINT_MISSING:${slot.draftId}`);
+  const { routeHash: _draftRouteHash, ...draftTerms } = draftRoute;
+  // An order has no term: whatever its day, an open quote with the terms of this level is the quote of this level.
+  for (const { orderId, createdAt, routeHash } of slot.open) {
+    const route = withCanonicalCrossJurisdictionRouteHash({ ...draftTerms, orderId, createdAt, updatedAt: createdAt });
+    if (route.routeHash === routeHash) return { offerId: orderId, route };
+  }
   const fingerprint = keccak256(toUtf8Bytes(safeStringify(draftRoute))).slice(2).toLowerCase();
   const offerId = `${slot.prefix}${fingerprint}${slot.suffix}`;
-  const { routeHash: _draftRouteHash, ...draftTerms } = draftRoute;
   return { offerId, route: withCanonicalCrossJurisdictionRouteHash({ ...draftTerms, orderId: offerId }) };
 };
 
@@ -1421,43 +1422,57 @@ const finalizeCrossOfferRoute = (
 export const marketMakerCrossJurisdictionEnabled = (): boolean =>
   readBooleanEnv('XLN_MM_CROSS_J', true);
 
-/** How often this maker replaces its cross-market quotes. Its own policy: the protocol gives an order no term. */
-export const MARKET_MAKER_CROSS_GENERATION_MS = 24 * 60 * 60 * 1_000;
-
-// The first generation also needs a positive creation time on clocks starting at the Unix epoch.
-export const marketMakerCrossGenerationStart = (now: number): number =>
-  Math.max(1, now - now % MARKET_MAKER_CROSS_GENERATION_MS);
+const DAY_MS = 24 * 60 * 60 * 1_000;
 
 /**
- * Live quotes of an earlier day. Nothing closes an order by itself, so the maker cancels them like any other user: it
- * asks the Hub, and the Hub removes them from the book and closes both Pulls.
+ * The creation time of a quote that is not open yet. A Hub opens an order only within a day of its creation, and a
+ * retry must repeat the same bytes, so the day it starts in is enough. An open quote keeps its own time for good.
  */
-export const cancelOutdatedMarketMakerCrossOrders = (
+const marketMakerCrossCreatedAt = (now: number): number => Math.max(1, now - now % DAY_MS);
+
+const crossHubPair = ({ source, target }: CrossJurisdictionSwapRoute): string =>
+  `${normalizeEntityRef(source.counterpartyEntityId)}:${normalizeEntityRef(target.entityId)}`;
+
+/**
+ * Quotes of this maker that still hold a place in its Accounts, though `wanted` has another one for their level: a
+ * release changed the terms, or a level opened twice because the day changed on the way. A Hub pair without any wanted
+ * quote is only not known yet, so its quotes stay.
+ */
+export const listUnwantedMarketMakerCrossOrders = (
   env: RuntimeReplica,
-  { entityId, signerId }: MarketMakerEntityContext,
-  sourceHubEntityIds: readonly string[],
-  limit: number,
-): boolean => {
-  const generationStartedAt = marketMakerCrossGenerationStart(requireMarketMakerQuoteTimestamp(env));
-  const hubs = new Set(sourceHubEntityIds.map(normalizeEntityRef));
-  const source = normalizeEntityRef(entityId);
-  const stale = [...getEntityReplicaById(env, entityId)?.state.crossJurisdictionSwaps?.values() ?? []]
+  { entityId }: MarketMakerEntityContext,
+  wanted: readonly MarketMakerOfferSpec[],
+): CrossJurisdictionSwapRoute[] => {
+  const wantedRoutes = wanted.flatMap(({ crossJurisdiction }) => crossJurisdiction ? [crossJurisdiction] : []);
+  const wantedIds = new Set(wantedRoutes.map(({ orderId }) => orderId));
+  const hubPairs = new Set(wantedRoutes.map(crossHubPair));
+  return [...getEntityReplicaById(env, entityId)?.state.crossJurisdictionSwaps?.values() ?? []]
     .filter(route =>
       route.orderId.startsWith('mmx-')
-      && route.createdAt < generationStartedAt
-      && (route.status === 'resting' || route.status === 'partially_filled')
-      && normalizeEntityRef(route.source.entityId) === source
-      && hubs.has(normalizeEntityRef(route.source.counterpartyEntityId)))
-    .map(route => route.orderId)
-    .sort(compareStableText)
-    .slice(0, Math.max(1, limit));
-  if (!stale.length) return false;
+      && !wantedIds.has(route.orderId)
+      && !isCrossJurisdictionTerminalStatus(route.status)
+      && normalizeEntityRef(route.source.entityId) === normalizeEntityRef(entityId)
+      && hubPairs.has(crossHubPair(route)))
+    .sort((left, right) => compareStableText(left.orderId, right.orderId));
+};
+
+/**
+ * Nothing closes an order by itself, so the maker cancels like any other user: it asks the Hub, and the Hub removes the
+ * order from the book and closes both Pulls. Returns whether there was anything left to ask for.
+ */
+export const cancelMarketMakerCrossOrders = (
+  env: RuntimeReplica,
+  { entityId, signerId }: MarketMakerEntityContext,
+  orders: readonly CrossJurisdictionSwapRoute[],
+): boolean => {
+  const open = orders.filter(isOpenCrossOrder);
+  if (!open.length) return false;
   enqueueRuntimeInput(env, {
     runtimeTxs: [],
     entityInputs: [{
       entityId,
       signerId,
-      entityTxs: stale.map(orderId => ({
+      entityTxs: open.map(({ orderId }) => ({
         type: 'requestCrossJurisdictionClear' as const,
         data: { orderId, cancelRemainder: true },
       })),
@@ -1485,10 +1500,8 @@ export const buildMarketMakerCrossOfferSpecs = (
   const specs: MarketMakerOfferSpec[] = [];
   const crossPairs = buildMarketMakerCrossTokenPairs(sourceTokenIds, targetTokenIds);
   const targetByBaseName = new Map(targetHubs.map(hub => [hubRoleName(hub), hub] as const));
-  const now = requireMarketMakerQuoteTimestamp(env);
-  // One creation time per day gives transport retries stable terms. Any changed
-  // economic term receives a different fingerprinted order identity.
-  const generationStartedAt = marketMakerCrossGenerationStart(now);
+  // Any changed economic term receives a different fingerprinted order identity.
+  const createdAt = marketMakerCrossCreatedAt(requireMarketMakerQuoteTimestamp(env));
 
   for (const sourceHub of sourceHubs) {
     const targetHub = targetByBaseName.get(hubRoleName(sourceHub));
@@ -1500,7 +1513,7 @@ export const buildMarketMakerCrossOfferSpecs = (
       targetContext,
       sourceHub,
       targetHub,
-      generationStartedAt,
+      createdAt,
     );
     const hubSpecStart = specs.length;
     for (const pair of crossPairs) {
