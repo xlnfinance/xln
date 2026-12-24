@@ -14,6 +14,8 @@ export type HubDirectoryEntry = {
   /** Optional public testnet measurements. Never input to routing or accounting. */
   links?: readonly unknown[];
   routing?: { peers: number; reachable: number; outCapacity: string; recommended: boolean };
+  /** Published by the hub in its own profile. Display only; a signed profile decides what is paid. */
+  routingFeePPM?: number;
 };
 
 type PublicHubResponse = {
@@ -38,7 +40,7 @@ export const decodePublicHubResponse = (value: unknown): PublicHubResponse => {
   if (payload['ok'] !== true || !Array.isArray(payload['hubs'])) throw new Error('PUBLIC_HUB_RESPONSE_SHAPE_INVALID');
   const hubs = payload['hubs'].map((value) => {
     const hub = requireUnknownRecord(value, 'PUBLIC_HUB_INVALID');
-    rejectExtraKeys(hub, ['entityId', 'runtimeId', 'name', 'bio', 'website', 'wsUrl', 'publicAccounts', 'metadata', 'lastUpdated', 'online', 'roleSource', 'routing', 'links'], 'PUBLIC_HUB_EXTRA_FIELD');
+    rejectExtraKeys(hub, ['entityId', 'runtimeId', 'name', 'bio', 'website', 'wsUrl', 'publicAccounts', 'metadata', 'lastUpdated', 'online', 'roleSource', 'routing', 'routingFeePPM', 'links'], 'PUBLIC_HUB_EXTRA_FIELD');
     const metadata = requireUnknownRecord(hub['metadata'], 'PUBLIC_HUB_METADATA_INVALID');
     rejectExtraKeys(metadata, ['isHub', 'jurisdiction'], 'PUBLIC_HUB_METADATA_EXTRA_FIELD');
     if (metadata['isHub'] !== true || (hub['roleSource'] !== 'operator-config' && hub['roleSource'] !== 'verified-gossip-profile')) throw new Error('PUBLIC_HUB_AUTHORITY_INVALID');
@@ -86,6 +88,7 @@ export function parseHubDirectory(payload: unknown): HubDirectoryEntry[] {
     const jur = record(meta) && record(meta['jurisdiction']) ? meta['jurisdiction'] : {};
     const online = raw['online'] === true;
     const routing = readRouting(raw['routing'], online);
+    const fee = raw['routingFeePPM'];
     hubs.push({
       entityId, online,
       operator: raw['roleSource'] === 'operator-config',
@@ -95,6 +98,7 @@ export function parseHubDirectory(payload: unknown): HubDirectoryEntry[] {
       ...(typeof jur['depositoryAddress'] === 'string' && /^0x[0-9a-f]{40}$/i.test(jur['depositoryAddress'])
         ? { depositoryAddress: jur['depositoryAddress'] } : {}),
       ...(routing ? { routing } : {}),
+      ...(typeof fee === 'number' && Number.isFinite(fee) && fee >= 0 ? { routingFeePPM: fee } : {}),
       ...(online && raw['roleSource'] === 'operator-config' && Array.isArray(raw['links']) ? { links: raw['links'] } : {}),
     });
   }

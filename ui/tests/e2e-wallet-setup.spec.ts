@@ -7,7 +7,7 @@ import { expect, flowStep, test, type Locator, type Page } from './test';
 import type { RuntimeReplica } from '../../core/node/api/public/runtime-module';
 import { wholeUsdToTokenAmount } from '../../core/jurisdiction/machine/config/usd-reference-rate';
 import { asTokenId } from '../../core/protocol/units';
-import { BOOT_TIMEOUT, LOCAL_PASSWORD, completeWalletSetup } from './wallet-ui';
+import { BOOT_TIMEOUT, LOCAL_PASSWORD, completeWalletSetup, setupHubs } from './wallet-ui';
 
 type DebugWindow = Window & {
   __xln?: { env(): RuntimeReplica | null; store: { getState(): { openingFirstHub: string[] } } };
@@ -24,7 +24,8 @@ async function askForTestWallet(page: Page): Promise<Locator> {
   return form;
 }
 
-const markedHub = (form: Locator): Locator => form.locator('[data-testid="setup-hub"]:checked');
+/** Marks or unmarks what is marked now, in the open list. */
+const unmark = (page: Page) => async (rows: Locator): Promise<void> => rows.and(page.locator('[aria-selected="true"]')).click();
 
 /** The Entities of the open wallet, home network first, once every chosen Account had its chance to open. */
 async function readOpened(page: Page) {
@@ -67,10 +68,10 @@ test('nothing opens before the rules are accepted, and neither Back nor an error
   await flowStep('Ask for a test wallet.');
   await page.goto('/');
   const form = await askForTestWallet(page);
-  await expect(markedHub(form)).toHaveCount(1);
   // The suggestion follows live links, so it can be any hub of the stand. The person takes another one.
-  const suggested = await markedHub(form).getAttribute('data-site-hub');
-  const otherHub = form.locator(`[data-site-hub="${suggested === 'H2' ? 'H1' : 'H2'}"]`);
+  const { names: suggested } = await setupHubs(page);
+  expect(suggested).toHaveLength(1);
+  const otherHub = suggested[0] === 'H2' ? 'H1' : 'H2';
   const name = form.getByTestId('setup-name');
   const secondNetwork = form.getByTestId('setup-network').nth(1);
   const soft = form.getByTestId('setup-softLimitUsd');
@@ -84,8 +85,10 @@ test('nothing opens before the rules are accepted, and neither Back nor an error
 
   await flowStep('Answer everything except the rules.');
   await name.fill('Mira');
-  await markedHub(form).uncheck();
-  await otherHub.check();
+  await setupHubs(page, async rows => {
+    await unmark(page)(rows);
+    await rows.and(page.locator(`[data-site-hub="${otherHub}"]`)).click();
+  });
   await secondNetwork.uncheck();
   await form.getByText('Limits', { exact: true }).click();
   await soft.fill('900');
@@ -103,8 +106,7 @@ test('nothing opens before the rules are accepted, and neither Back nor an error
   await expect(open).toBeDisabled();
   const expectAnswers = async () => {
     await expect(name).toHaveValue('Mira');
-    await expect(markedHub(form)).toHaveCount(1);
-    await expect(otherHub).toBeChecked();
+    expect((await setupHubs(page)).names).toEqual([otherHub]);
     await expect(secondNetwork).not.toBeChecked();
     await expect(soft).toHaveValue('900');
     await expect(fee).toHaveValue('20');
@@ -181,7 +183,7 @@ test('an imported wallet opens under its typed name without a hub and with a bac
   await expect(form.getByTestId('setup-name')).toHaveValue('Mira again');
 
   await flowStep('Choose no hub, and a backup tower.');
-  await markedHub(form).uncheck();
+  await setupHubs(page, unmark(page));
   await expect(form.getByTestId('setup-hub-result')).toContainText('No account opens now.');
   await completeWalletSetup(page, { keepHubs: true, towerUrl: tower });
   await page.getByLabel('Password', { exact: true }).fill(LOCAL_PASSWORD);

@@ -29,6 +29,22 @@ export async function choose(picker: Locator, row: string | RegExp): Promise<voi
   await picker.and(shown).waitFor();
 }
 
+/**
+ * Open the hub list of the setup form, change its marks if asked, and close it.
+ * Returns the site names and the Entities of the marked rows.
+ */
+export async function setupHubs(page: Page, change?: (rows: Locator) => Promise<void>): Promise<{ names: (string | null)[]; ids: string[] }> {
+  await page.getByTestId('setup-hubs-picker').click();
+  const rows = page.getByTestId('setup-hub');
+  await change?.(rows);
+  const marked = await rows.and(page.locator('[aria-selected="true"]')).evaluateAll(found => found.map(row => {
+    const { siteHub, hubIds } = (row as HTMLElement).dataset;
+    return { name: siteHub ?? null, ids: hubIds!.split(' ') };
+  }));
+  await page.getByTestId('setup-hubs-done').click();
+  return { names: marked.map(row => row.name), ids: marked.flatMap(row => row.ids) };
+}
+
 /** Take the first hub that the sheet "Open account" offers. The bank in the corner of the mark tells a hub from a person. */
 export async function chooseFirstHub(sheet: Locator): Promise<void> {
   await sheet.getByTestId('open-account-choice').click();
@@ -70,12 +86,11 @@ export async function completeWalletSetup(page: Page, answers: WalletSetupAnswer
   const form = page.getByTestId('wallet-setup');
   await form.waitFor({ state: 'visible', timeout: 30_000 });
   const { hub = 'H1', keepHubs, firstNetworkOnly, manualCollateral, towerUrl } = answers;
-  const marked = form.locator('[data-testid="setup-hub"]:checked');
-  if (!keepHubs) {
-    while ((await marked.count()) > 0) await marked.first().uncheck();
-    await form.locator(`[data-site-hub="${hub}"], [data-hub-ids~="${hub}"]`).check();
-  }
-  const hubIds = await marked.evaluateAll(boxes => boxes.flatMap(box => (box as HTMLElement).dataset['hubIds']!.split(' ')));
+  const { ids: hubIds } = await setupHubs(page, keepHubs ? undefined : async rows => {
+    const marked = rows.and(page.locator('[aria-selected="true"]'));
+    while ((await marked.count()) > 0) await marked.first().click();
+    await rows.and(page.locator(`[data-site-hub="${hub}"], [data-hub-ids~="${hub}"]`)).click();
+  });
   if (firstNetworkOnly) for (const network of (await form.getByTestId('setup-network').all()).slice(1)) await network.uncheck();
   if (manualCollateral) await form.getByTestId('setup-auto-collateral').uncheck();
   if (towerUrl) {

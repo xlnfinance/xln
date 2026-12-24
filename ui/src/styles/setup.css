@@ -10,19 +10,11 @@
 
 .setup-name { display: flex; align-items: center; gap: 12px; }
 
-.setup-hub input, .setup-networks input, .setup-rules input { flex: none; width: 17px; height: 17px; margin: 0; accent-color: var(--accent-fill); }
-.setup-hubs { display: flex; flex-direction: column; gap: 10px; }
-.setup-hub, .setup-networks label { cursor: pointer; transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease); }
-.setup-hub, .setup-rules { border-radius: 12px; }
-.setup-hub { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; }
-.setup-hub:hover:not(.offline) { border-color: var(--ink-3); }
-.setup-hub.chosen, .setup-networks label.chosen { border-color: var(--accent); background: var(--accent-dim); }
-.setup-hub.offline { cursor: default; border-style: dashed; }
-.setup-hub.offline strong { color: var(--ink-2); }
-.setup-hub input { margin-top: 2px; }
-.setup-hub span { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
-.setup-hub strong { font-size: 14.5px; font-weight: 600; }
-.setup-hub small, .setup-switch small { font-size: 13px; line-height: 1.45; color: var(--ink-2); }
+.setup-networks input, .setup-rules input { flex: none; width: 17px; height: 17px; margin: 0; accent-color: var(--accent-fill); }
+.setup-networks label { cursor: pointer; transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease); }
+.setup-rules { border-radius: 12px; }
+.setup-networks label.chosen { border-color: var(--accent); background: var(--accent-dim); }
+.setup-switch small { font-size: 13px; line-height: 1.45; color: var(--ink-2); }
 
 .setup-networks { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .setup-networks label {

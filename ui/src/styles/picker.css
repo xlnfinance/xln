@@ -338,6 +338,11 @@
 	font-size: 15px;
 }
 
+/* A choice of several is made by what each one offers, so its facts are read whole. */
+.picker-panel[data-multiple] .picker-note {
+	white-space: normal;
+}
+
 .picker-note {
 	color: var(--ink-2);
 	font-size: 12.5px;

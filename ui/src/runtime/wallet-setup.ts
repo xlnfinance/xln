@@ -65,6 +65,12 @@ export const suggestedNetworks = (stack: Pick<Stack, 'jurisdictions'>): string[]
 
 export const hubOnline = (choice: HubChoice): boolean => choice.hubs.some(hub => hub.online);
 
+/** The fee that the hub published for its home network, or that it published none. */
+export const hubFeeText = (choice: HubChoice): string => {
+  const fee = (choice.hubs.find(hub => hub.online) ?? choice.hubs[0])?.routingFeePPM;
+  return fee === undefined ? 'Fee not published' : `${fee / 10_000}% per payment`;
+};
+
 /** The hub that the form marks first. A stranger's hub is never marked for the person. */
 export const suggestedHub = (choices: readonly HubChoice[]): HubChoice | undefined => {
   const own = choices.filter(choice => choice.operator && hubOnline(choice));

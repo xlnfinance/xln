@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
-import { NetworkMark } from '../Marks';
-import { Picker } from '../Picker';
+import { EntityMark, NetworkMark } from '../Marks';
+import { Picker, type Choice } from '../Picker';
 import { DEFAULT_MAX_REBALANCE_FEE_BPS } from '@xln/core/account/credit-policy/types';
 import { wholeUsdToAnchoredAmount } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
 import { isDemoNetwork } from '@xln/frontend/lib/config/demo-accounts';
@@ -10,6 +10,7 @@ import { stackMoney } from '../../runtime/money-asset';
 import {
   chosenHubIds,
   hubChoices,
+  hubFeeText,
   hubOnline,
   keepProtection,
   missingAccounts,
@@ -54,22 +55,26 @@ function hubFacts(choice: HubChoice): string {
     ? `Reaches ${routing.reachable} other ${routing.reachable === 1 ? 'hub' : 'hubs'}, ${routing.peers} directly.`
     : 'No links to other hubs yet.';
   const credit = `May owe you up to ${usd(openingCreditUsd(choice))} in one account.`;
-  return [choice.operator ? 'Run by this site.' : '', reach, credit].filter(Boolean).join(' ');
+  const owner = choice.operator ? 'Run by this site.' : 'Run by other people: this site does not know who.';
+  return [owner, reach, credit].filter(Boolean).join(' ');
 }
 
-function HubRow({ choice, checked, onToggle }: { choice: HubChoice; checked: boolean; onToggle: () => void }) {
-  const online = hubOnline(choice);
-  return (
-    <label className={`setup-hub${checked ? ' chosen' : ''}${online ? '' : ' offline'}`}>
-      <input type="checkbox" checked={checked} disabled={!online} onChange={onToggle}
-        data-testid="setup-hub" data-site-hub={choice.operator ? choice.name : undefined} data-hub-ids={choice.hubs.map(hub => hub.entityId).join(' ')} />
-      <span>
-        <strong>{choice.operator ? choice.name : `${choice.name} · ${choice.key.slice(-8)}`}</strong>
-        <small>{hubFacts(choice)}</small>
-      </span>
-    </label>
-  );
-}
+const hubName = (choice: HubChoice): string => (choice.operator ? choice.name : `${choice.name} · ${choice.key.slice(-8)}`);
+
+/** Every hub that this site knows, as one row of the list. Anyone can run one, so a row says whose it is. */
+const hubRows = (choices: readonly HubChoice[]): Choice<string>[] => choices.map(choice => {
+  const ids = choice.hubs.map(hub => hub.entityId).join(' ');
+  return {
+    id: choice.key,
+    mark: <EntityMark id={choice.hubs[0]!.entityId} hub />,
+    name: hubName(choice),
+    note: hubFacts(choice),
+    fact: hubFeeText(choice),
+    find: ids,
+    refused: hubOnline(choice) ? undefined : 'Offline now',
+    data: { 'data-site-hub': choice.operator ? choice.name : undefined, 'data-hub-ids': ids },
+  };
+});
 
 /**
  * The one step between a new key and an open wallet: name, hubs, protection, backup, rules.
@@ -86,8 +91,6 @@ export function WalletSetup({ restarted, stack, suggestedCollateral, answers, on
   const more = stack.jurisdictions.filter(chain => !listed.includes(chain));
 
   const chosen = (choice: HubChoice): boolean => hubs.has(choice.key) && hubOnline(choice);
-  const own = choices.filter(choice => choice.operator);
-  const others = choices.filter(choice => !choice.operator);
   const hubIds = chosenHubIds(stack, hubs, networks);
   const problem = setupProblem(name, collateral);
   const automatic = collateral.mode === 'autopilot';
@@ -111,10 +114,6 @@ export function WalletSetup({ restarted, stack, suggestedCollateral, answers, on
         onChange={event => onAnswer({ collateral: { ...collateral, [key]: Number(event.target.value.replace(/\D/g, '')) } })} />
     </label>
   );
-  const row = (choice: HubChoice) => (
-    <HubRow key={choice.key} choice={choice} checked={chosen(choice)} onToggle={() => onAnswer({ hubs: toggled(hubs, choice.key) })} />
-  );
-
   return (
     <form className="gate-form wallet-setup fade-in" data-testid="wallet-setup"
       onSubmit={event => {
@@ -139,14 +138,15 @@ export function WalletSetup({ restarted, stack, suggestedCollateral, answers, on
       <section>
         <h3>Your hub</h3>
         <p className="note">A hub carries your payments and swaps. Choose one or more, or none and add one later.</p>
-        {own.map(row)}
-        {others.length > 0 && (
-          <details className="disclosure">
-            <summary>Hubs run by other people</summary>
-            <p className="note">This site does not know who runs them.</p>
-            <div className="setup-hubs">{others.map(row)}</div>
-          </details>
-        )}
+        <Picker label="Your hubs" testId="setup-hubs-picker" optionTestId="setup-hub" placeholder="No hub" empty="No hub is known here."
+          value={null} values={new Set(choices.filter(chosen).map(choice => choice.key))} choices={hubRows(choices)}
+          onChange={key => onAnswer({ hubs: toggled(hubs, key) })}
+          foot={close => <button type="button" className="btn primary sm" onClick={close} data-testid="setup-hubs-done">Done</button>} />
+        {choices.filter(chosen).map(choice => (
+          <p key={choice.key} className="note" data-testid="setup-hub-chosen">
+            <strong>{hubName(choice)}</strong> · {hubFeeText(choice)}. {hubFacts(choice)}
+          </p>
+        ))}
         {stack.jurisdictions.length > 1 && choices.some(chosen) && (
           <div className="setup-networks" role="group" aria-label="Networks for your accounts">
             <span className="field-label">Open an account on</span>

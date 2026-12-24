@@ -36,6 +36,8 @@ export type PublicHubDiscoveryHub = {
     outCapacity: string;
     recommended: boolean;
   };
+  /** The share of a payment that this hub takes to route it, from its own signed profile. Display only. */
+  routingFeePPM?: number;
   /** Who says this Entity is a Hub: this site's operator, or only its own signed profile. */
   roleSource: 'operator-config' | 'verified-gossip-profile';
 };
@@ -146,9 +148,12 @@ const attachOfflineHubRouting = (
     return Boolean(expectedRuntime && normalizeRuntimeId(profile.runtimeId) === expectedRuntime);
   });
   const reach = hubReach(profiles, online, HUB_MESH_TOKEN_ID, operatorIds);
+  const fees = new Map(profiles.map(profile => [String(profile.entityId).trim().toLowerCase(), profile.metadata.routingFeePPM]));
   for (const hub of hubsByKey.values()) {
     const id = hub.entityId.trim().toLowerCase();
     if (operatorIds.has(id) && hub.roleSource !== 'operator-config') continue;
+    const fee = fees.get(id);
+    if (typeof fee === 'number' && Number.isFinite(fee) && fee >= 0) hub.routingFeePPM = fee;
     const facts = reach.get(id);
     if (facts) hub.routing = {
       tokenId: HUB_MESH_TOKEN_ID, peers: facts.peers, reachable: facts.reachable,

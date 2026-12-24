@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { expect, flowStep, test, type Page } from './test';
-import { completeWalletSetup } from './wallet-ui';
+import { completeWalletSetup, setupHubs } from './wallet-ui';
 import { HDNodeWallet } from 'ethers';
 
 const PASSPHRASE = 'Disposable wallet entry E2E 2026!';
@@ -17,7 +17,7 @@ async function openTestWalletWithoutHub(page: Page, name: string): Promise<strin
   await flowStep('Open a test wallet without a hub.');
   await page.getByTestId('gate-learn').click();
   await page.getByTestId('setup-name').fill(name);
-  await page.locator('[data-testid="setup-hub"]:checked').uncheck();
+  await setupHubs(page, async rows => rows.and(page.locator('[aria-selected="true"]')).click());
   await completeWalletSetup(page, { keepHubs: true });
   await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 30_000 });
   return (await page.evaluate(() => localStorage.getItem('xln-ui-active-vault')))!;

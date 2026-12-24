@@ -13,6 +13,7 @@ import { publicLocalHubHealth } from '../../../node/api/server/health/redaction'
 import type { HubChild, MarketMakerChild } from '../../../node/orchestrator/orchestrator-types';
 import { createRelayStore } from '../../../node/network/relay/store';
 import type { Profile } from '../../../entity/profile';
+import { decodePublicHubResponse, parseHubDirectory } from '../../../../frontend/src/lib/utils/onboarding/hub-directory';
 
 const RUNTIME_ID = '0x' + '11'.repeat(20);
 const TESTNET_HUB_ID = '0x' + 'aa'.repeat(32);
@@ -178,6 +179,27 @@ describe('public discovery', () => {
       expect(hub.routing?.recommended).not.toBe(true);
       expect(hub.publicAccounts).toEqual([]);
     }
+  });
+
+  test('the wallet directory carries the routing fee that each hub published for itself', () => {
+    const relayStore = createRelayStore('fees');
+    const publish = (entityId: string, runtimeId: string, routingFeePPM: number) => relayStore.gossipProfiles.set(entityId, {
+      profile: {
+        entityId, runtimeId, name: 'H1', lastUpdated: 1,
+        metadata: { isHub: true, routingFeePPM, jurisdiction: { name: 'Testnet', chainId: 31337, depositoryAddress: '0x' + '12'.repeat(20) } },
+      } as unknown as Profile,
+      timestamp: 1, seq: 1,
+    });
+    publish(TESTNET_HUB_ID, RUNTIME_ID, 25);
+    // Another runtime that names an operator hub does not speak for it.
+    publish(TRON_HUB_ID, '0x' + '99'.repeat(20), 900);
+    const { hubs } = buildPublicHubDiscoveryPayload({
+      hubChildren: [makeHubChild()], relayStore, defaultJurisdiction: null, includeOffline: true,
+    });
+    const own = hubs.filter(hub => hub.roleSource === 'operator-config');
+    expect(own.map(hub => [hub.entityId, hub.routingFeePPM])).toEqual([[TESTNET_HUB_ID, 25], [TRON_HUB_ID, undefined]]);
+    expect(parseHubDirectory({ hubs: own }).map(hub => hub.routingFeePPM)).toEqual([25, undefined]);
+    expect(decodePublicHubResponse({ ok: true, count: hubs.length, serverTime: 1, hubs }).hubs).toHaveLength(hubs.length);
   });
 
   test('a stranger named to sort first is listed after the operator hubs and under its own authority', () => {

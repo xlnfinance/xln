@@ -39,6 +39,18 @@ test('one possible value is shown without a list, two always open one', () => {
   expect(several).not.toContain('role="option"');
 });
 
+test('a list with several choices says what is marked and stays a list even with one row', () => {
+  const rows = [choice('a', 'H1'), choice('b', 'H2')];
+  const render = (choices: Choice<string>[], values: string[]): string => renderToStaticMarkup(
+    <Picker label="Your hubs" testId="hubs" placeholder="No hub" value={null} values={new Set(values)} choices={choices} onChange={() => {}} />);
+  const both = render(rows, ['a', 'b']);
+  expect(both).toContain('aria-label="H1, H2, Your hubs"');
+  expect(both).toContain('data-value="a b"');
+  expect(render(rows, [])).toContain('No hub');
+  // The only row can still be unmarked, so it opens.
+  expect(render([rows[0]!], ['a'])).toContain('<button');
+});
+
 test('only the first token of a name carries the known sign, a later one keeps its letters', async () => {
   const g = globalThis as Record<string, unknown>;
   g['__XLN_UI_DIAGNOSTICS__'] ??= false;

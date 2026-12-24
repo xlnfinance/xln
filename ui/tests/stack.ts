@@ -72,10 +72,11 @@ export async function firstHubChoices(page: Page): Promise<string[]> {
   await page.goto('/');
   await page.getByTestId('gate-learn').click();
   const pinned = pinnedFirstHub();
-  const offered = page.locator(`[data-testid="setup-hub"][data-site-hub${pinned ? `="${pinned}"` : ''}]:enabled`);
+  const offered = page.locator(`[data-testid="setup-hub"][data-site-hub${pinned ? `="${pinned}"` : ''}]:not([aria-disabled])`);
+  await page.getByTestId('setup-hubs-picker').click({ timeout: 30_000 });
   await expect(offered.first()).toBeVisible({ timeout: 30_000 });
   if (process.env['XLN_LOCAL_PROD_SMOKE_GROWTH'] === '1') {
-    await expect(page.locator('.setup-hub').filter({ has: offered }).first()).toContainText('Reaches 2 other hubs, 2 directly.');
+    await expect(offered.first()).toContainText('Reaches 2 other hubs, 2 directly.');
   }
   return offered.evaluateAll(boxes => boxes.map(box => (box as HTMLElement).dataset['hubIds']!.split(' ')[0]!));
 }

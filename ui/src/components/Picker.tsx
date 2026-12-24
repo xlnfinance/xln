@@ -14,6 +14,8 @@ export type Choice<Id extends string | number> = {
   find?: string | undefined;
   /** Why it cannot be chosen now. The row stays in the list and says so. */
   refused?: string | undefined;
+  /** What else a test or a script reads on the row. */
+  data?: Readonly<Record<`data-${string}`, string | undefined>> | undefined;
 };
 
 /** Every word must occur somewhere. The name that begins with the query comes first, then names with every word. */
@@ -48,6 +50,7 @@ const Option = memo(function Option({ choice, domId, index, chosen, active, test
       data-index={index}
       data-value={choice.id}
       data-testid={testId}
+      {...choice.data}
     >
       {choice.mark}
       <span className="picker-text">
@@ -73,13 +76,18 @@ const rowOf = (event: SyntheticEvent): number =>
  * outside, and gives the focus back to the button.
  */
 export function Picker<Id extends string | number>({
-  label, choices, value, onChange, onOpenChange, testId, optionTestId = testId && `${testId}-option`,
+  label, choices, value, values, onChange, onOpenChange, testId, optionTestId = testId && `${testId}-option`,
   compact = false, chip, face, className, disabled = false, placeholder = 'Choose', empty = 'Nothing to choose from yet.', foot,
 }: {
   /** What is chosen, for a screen reader and for the title of the sheet on a phone. */
   label: string;
   choices: readonly Choice<Id>[];
   value: Id | null;
+  /**
+   * Given, the list takes several choices: a press marks or unmarks a row and the list stays open. `onChange` names the
+   * row that was pressed, and `value` is not used.
+   */
+  values?: ReadonlySet<Id> | undefined;
   onChange: (id: Id) => void;
   /** For rows that are read only while a person looks at them. */
   onOpenChange?: (open: boolean) => void;
@@ -108,7 +116,10 @@ export function Picker<Id extends string | number>({
   // A list of a thousand opens as fast as one of ten: only what can be seen is drawn, and scrolling draws more.
   const [reached, setReached] = useState(0);
   const drawn = Math.max(reached, active) + SCREEN_OF_ROWS;
-  const chosen = choices.find(choice => choice.id === value);
+  const isChosen = (id: Id): boolean => values ? values.has(id) : id === value;
+  const marked = choices.filter(choice => isChosen(choice.id));
+  const chosen = marked[0];
+  const chosenName = marked.map(choice => choice.name).join(', ') || undefined;
   const optionId = (index: number): string => `${uid}-${index}`;
   const close = (): void => panel.current?.hidePopover();
 
@@ -149,6 +160,7 @@ export function Picker<Id extends string | number>({
 
   const pick = (choice: Choice<Id> | undefined): void => {
     if (!choice || choice.refused) return;
+    if (values) return onChange(choice.id);
     close();
     if (choice.id !== value) onChange(choice.id);
   };
@@ -169,20 +181,20 @@ export function Picker<Id extends string | number>({
   const shown = face ?? (
     <>
       {chosen?.mark}
-      <span className="picker-name" data-empty={chosen ? undefined : true}>{chosen?.name ?? placeholder}</span>
+      <span className="picker-name" data-empty={chosen ? undefined : true}>{chosenName ?? placeholder}</span>
       {compact ? chip && <span className="picker-chip">{chip}</span>
-        : chosen?.fact ? <span className="picker-fact num">{chosen.fact}</span>
+        : values ? null : chosen?.fact ? <span className="picker-fact num">{chosen.fact}</span>
         : chosen?.note && <span className="picker-note">{chosen.note}</span>}
     </>
   );
   const shape = {
     className: className ?? `picker${compact ? ' compact' : ''}`,
-    'aria-label': `${[chosen?.name ?? placeholder, chip].filter(Boolean).join(' ')}, ${label}`,
+    'aria-label': `${[chosenName ?? placeholder, chip].filter(Boolean).join(' ')}, ${label}`,
     'data-testid': testId,
-    'data-value': value ?? '',
+    'data-value': values ? marked.map(choice => choice.id).join(' ') : value ?? '',
   };
   // Nothing to choose between: the value is shown, and nothing promises a list.
-  if (!face && !foot && (choices.length === 0 || (choices.length === 1 && chosen))) return <div role="group" {...shape}>{shown}</div>;
+  if (!face && !foot && !values && (choices.length === 0 || (choices.length === 1 && chosen))) return <div role="group" {...shape}>{shown}</div>;
   return (
     <>
       <button
@@ -208,6 +220,7 @@ export function Picker<Id extends string | number>({
         ref={panel}
         id={`${uid}-panel`}
         className="picker-panel"
+        data-multiple={values ? true : undefined}
         popover="auto"
         onBeforeToggle={event => {
           if (event.newState !== 'open') return;
@@ -215,7 +228,7 @@ export function Picker<Id extends string | number>({
           flushSync(() => {
             setQuery('');
             setReached(0);
-            setActive(Math.max(0, choices.findIndex(choice => choice.id === value)));
+            setActive(Math.max(0, choices.findIndex(choice => isChosen(choice.id))));
             setOpen(true);
             onOpenChange?.(true);
           });
@@ -259,6 +272,7 @@ export function Picker<Id extends string | number>({
               id={`${uid}-list`}
               role="listbox"
               aria-label={label}
+              aria-multiselectable={values ? true : undefined}
               onClick={event => pick(rows[rowOf(event)])}
               onScroll={({ currentTarget: list }) => {
                 if (list.scrollTop + 2 * list.clientHeight > list.scrollHeight && drawn < rows.length) setReached(drawn);
@@ -266,7 +280,7 @@ export function Picker<Id extends string | number>({
               onPointerMove={event => { const row = rowOf(event); if (row >= 0) setActive(row); }}
             >
               {rows.slice(0, drawn).map((choice, index) => (
-                <Option key={choice.id} choice={choice} domId={optionId(index)} index={index} chosen={choice.id === value} active={index === active} testId={optionTestId} />
+                <Option key={choice.id} choice={choice} domId={optionId(index)} index={index} chosen={isChosen(choice.id)} active={index === active} testId={optionTestId} />
               ))}
               {rows.length === 0 ? <p className="picker-none" role="status">{query.trim() ? `Nothing found for “${query.trim()}”` : empty}</p> : null}
             </div>
