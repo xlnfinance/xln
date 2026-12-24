@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { ethers } from 'ethers';
 
 import { refusedStackReason } from '../../../../packages/npm/xlnfinance/lib/retired-store.js';
+import { safeStringify } from '../../../protocol/serialization';
 import { createJAdapter, createXlnJsonRpcProvider, type JAdapter } from '../../../jurisdiction/adapter';
 import { DEFAULT_PRIVATE_KEY } from '../../../jurisdiction/adapter/kernel/factory';
 import { assertPublishedChain, assertPublishedContractStack } from '../../../node/api/server/rpc/stack-probe';
@@ -56,7 +57,7 @@ const network = (contracts: JAdapter['addresses'], chainId = 31337) => ({
 const startNode = async (published: ReturnType<typeof network> | null) => {
   const dir = mkdtempSync(join(root, 'node-'));
   const jurisdictions = join(dir, 'jurisdictions.json');
-  writeFileSync(jurisdictions, JSON.stringify(published ?? template));
+  writeFileSync(jurisdictions, safeStringify(published ?? template));
   const port = await reservePort();
   const child = Bun.spawn([process.execPath, join(REPOSITORY, 'core/node/api/server/index.ts'), '--host', '127.0.0.1', '--port', String(port)], {
     cwd: dir,
