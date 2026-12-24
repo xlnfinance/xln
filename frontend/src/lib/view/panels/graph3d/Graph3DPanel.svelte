@@ -1019,6 +1019,7 @@ function tableWords(): Parameters<typeof tableLabels>[1] {
       ? about(`account:${account}`)
       : mergedRuntimeGraph.accounts.length <= 4 || account.split(":").includes(selectedGraphEntityId) || (selectedConnectionPair !== null && canonicalAccountId(...selectedConnectionPair) === account)),
     reserveAmounts: !recorded || chainIsSubject(),
+    everyPart: !presentMode || Boolean(stage?.subject),
   };
 }
 // ---------------------------------------------------------------------------------------

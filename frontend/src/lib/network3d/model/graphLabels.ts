@@ -76,6 +76,9 @@ const DISPLACEMENTS = Array.from({ length: 26 }, (_, index) => index * 4).flatMa
   Array.from({ length: 41 }, (_, index) => index * 8 - 160).map((along) => ({ along, out }))
 )).sort((a, b) => Math.abs(a.along) + a.out * 2 - Math.abs(b.along) - b.out * 2);
 
+/** So far along its piece a label still stands beside its own part of it. */
+const NEAR = 48;
+
 const overlaps = (a: Rect, b: Rect, margin: number): boolean => (
   a.left < b.right + margin && b.left < a.right + margin && a.top < b.bottom + margin && b.top < a.bottom + margin
 );
@@ -132,12 +135,21 @@ export function placeLabels(labels: readonly SizedLabel[], view: LabelView, crow
     const reachable = sides.flatMap((away) => FARTHEST.map(rectFor(away))).reduce(around);
     // A piece that the edge of the picture cuts through its name goes without one.
     if (onPiece && !inside(rectFor(side)({ along: 0, out: 0 }), view.window)) continue;
-    // Words on their own piece only keep off other words.
-    const blockers = [...[...placed.values()].map(({ rect }) => ({ rect, pale: false })), ...(onPiece ? [] : solids.filter(({ id }) => id !== label.solid))]
+    // Words on their own piece only keep off other words. Beside it they may touch it, but not wander over it.
+    const foreign = [...[...placed.values()].map(({ rect }) => ({ rect, pale: false })), ...(onPiece ? [] : solids.filter(({ id }) => id !== label.solid))]
       .filter(({ rect }) => overlaps(reachable, rect, 2));
-    const freeOf = (blocked: ReadonlyArray<{ rect: Rect }>): Rect | undefined => sides.flatMap((away) => (onPiece ? [{ along: 0, out: 0 }] : DISPLACEMENTS).map(rectFor(away)))
-      .find((candidate) => inside(candidate, view.window) && !blocked.some(({ rect }) => overlaps(candidate, rect, 2)));
-    const rect = freeOf(blockers) ?? freeOf(blockers.filter(({ pale }) => !pale));
+    const own = solids.filter(({ id }) => id === label.solid);
+    const freeOf = (blockers: ReadonlyArray<{ rect: Rect }>): Rect | undefined => {
+      for (const away of sides) {
+        for (const shift of onPiece ? [{ along: 0, out: 0 }] : DISPLACEMENTS) {
+          const candidate = rectFor(away)(shift);
+          const wandered = !onPiece && (away !== side || Math.abs(shift.along) > NEAR);
+          if (inside(candidate, view.window) && ![...blockers, ...(wandered ? own : [])].some(({ rect }) => overlaps(candidate, rect, 2))) return candidate;
+        }
+      }
+      return undefined;
+    };
+    const rect = freeOf(foreign) ?? freeOf(foreign.filter(({ pale }) => !pale));
     if (rect) placed.set(label.id, { rect, at });
     else crowdedOut.add(label.id);
   }

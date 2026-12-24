@@ -213,6 +213,8 @@ export type TableWords = GraphWords & {
   /** Accounts whose amounts are written out. */
   speaks(account: string): boolean;
   reserveAmounts: boolean;
+  /** A presentation writes out unused credit only where it shows one account alone. */
+  everyPart: boolean;
 };
 
 export function tableLabels({ state, accounts, debts, depositories }: Table, words: TableWords): GraphLabel[] {
@@ -228,7 +230,7 @@ export function tableLabels({ state, accounts, debts, depositories }: Table, wor
         anchor: bank.position.clone().add(new THREE.Vector3(0, 0, (MONEY_SIDE * state.unit) / 2)), clear: radius, place: 'front', bothSides: true, on: true, along: new THREE.Vector3(1, 0, 0), rank: 0, solid: bankPiece(bank.id),
       };
     }),
-    ...accounts.filter((layout) => words.speaks(canonicalAccountId(layout.left.id, layout.right.id))).flatMap((layout) => accountLabels(layout, words, state.subject !== null)),
+    ...accounts.filter((layout) => words.speaks(canonicalAccountId(layout.left.id, layout.right.id))).flatMap((layout) => accountLabels(layout, words, words.everyPart)),
     // Without words like every piece that the step leaves alone, but never pale.
     ...debts.filter((debt) => words.reserveAmounts || words.speaks(canonicalAccountId(debt.debtorId, debt.creditorId))).map((debt) => debtLabel(debt, words)),
     ...depositories.flatMap((depository) => depositoryLabels(depository, {

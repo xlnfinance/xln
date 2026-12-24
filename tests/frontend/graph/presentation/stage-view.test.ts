@@ -129,6 +129,17 @@ describe('the words on the model', () => {
     expect([...crowdedOut]).toEqual(['word']);
   });
 
+  test('words that move away from their place do not wander over their own piece', () => {
+    // Regression: "unused credit 10,000" was written across the green money of the same account.
+    const flat = (id: string, x: number, y: number, size: number): GraphSolid => ({ id, corners: corners(x, y, size).map((corner) => corner.setZ(0)) });
+    const own = flat('mine', 0, 14, 13);
+    const word = [label('word', 0, { clear: 0, bothSides: true, solid: 'mine' })];
+    const rect = placeLabels(word, view({ solids: [own, flat('front', 0, -31, 30)] })).get('word')?.rect;
+    const seen = own.corners.map((corner) => onScreen(corner, cameraAt(shot)));
+    const around = { left: Math.min(...seen.map(({ x }) => x)), right: Math.max(...seen.map(({ x }) => x)), top: Math.min(...seen.map(({ y }) => y)), bottom: Math.max(...seen.map(({ y }) => y)) };
+    expect(rect === undefined || !touch(rect, around)).toBe(true);
+  });
+
   test('a name stands on its piece when it fits, and before it when it does not', () => {
     const wide = placeLabels([label('bank', 0, { on: true, clear: 12 })], view()).get('bank')!;
     expect((wide.rect.top + wide.rect.bottom) / 2).toBeCloseTo(wide.at.y, 0);

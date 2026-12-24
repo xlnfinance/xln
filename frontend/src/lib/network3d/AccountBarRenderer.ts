@@ -172,15 +172,15 @@ function partWords(part: PlacedPart, left: string, right: string, words: GraphWo
   return [{ text: part.side === 'left' ? `${right} owes ${left}` : `${left} owes ${right}`, tone: 'quiet' }, amount];
 }
 
-/** `near`: the account is seen alone. From afar its unused credit goes without words, unless the account holds nothing else. */
-export function accountLabels(layout: AccountLayout, words: GraphWords, near: boolean): GraphLabel[] {
+/** `everyPart` writes out all of the account; otherwise its unused credit goes without words, unless the account holds nothing else. */
+export function accountLabels(layout: AccountLayout, words: GraphWords, everyPart: boolean): GraphLabel[] {
   const { left, right, distance, settings: { side, disputed } } = layout;
   const isRoom = ({ kind, held }: PlacedPart): boolean => kind === 'credit' && !held;
   const holdsNothing = layout.parts.every(isRoom);
-  const spoken = near || holdsNothing ? layout.parts : layout.parts.filter((part) => !isRoom(part));
-  /** From afar the same room on both sides is one amount, written once at the line between them. */
+  const spoken = everyPart || holdsNothing ? layout.parts : layout.parts.filter((part) => !isRoom(part));
+  /** The same room on both sides is then one amount, written once at the line between them. */
   const twinOf = (part: PlacedPart): PlacedPart | undefined => (
-    near || !isRoom(part) ? undefined : layout.parts.find((other) => other !== part && other.tokenId === part.tokenId && other.amount === part.amount)
+    everyPart || !isRoom(part) ? undefined : layout.parts.find((other) => other !== part && isRoom(other) && other.tokenId === part.tokenId && other.amount === part.amount)
   );
   const cage = cageSize(layout);
   const frame = new THREE.Object3D();
