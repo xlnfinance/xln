@@ -13,10 +13,9 @@ import {
   selectCompetingFinalization,
 } from '../../../jurisdiction/adapter/rpc/write/rpc-submission';
 import { preflightProcessBatch, simulationFailure } from '../../../jurisdiction/adapter/rpc/write/rpc-batch-preflight';
-import { classifyJAdapterFailure } from '../../../protocol/errors/j-adapter-failure';
 import { createRpcReceiptReaders } from '../../../jurisdiction/adapter/rpc/rpc-receipts';
 import type { RpcBatchSend } from '../../../jurisdiction/adapter/rpc-utils';
-import { RpcAnswerError } from '../../../protocol/errors/j-adapter-failure';
+import { RpcAnswerError, classifyJAdapterFailure } from '../../../protocol/errors/j-adapter-failure';
 import { parseBlockTimestamp } from '../../../jurisdiction/adapter/rpc/rpc-chain-io';
 import type { RpcContractStack } from '../../../jurisdiction/adapter/rpc/rpc-contract-stack';
 import type { JSubmitResult } from '../../../jurisdiction/adapter/types';
