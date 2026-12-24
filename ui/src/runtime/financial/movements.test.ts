@@ -338,6 +338,24 @@ test('money that somebody sent over the chain is a row with its amount and its t
   expect(shown([received(own)])).toMatchObject([{ ...money, title: 'Added to account', amount: 8n, txHash: own }]);
 });
 
+test('a dispute is a row for its start, its answer and its payout, with the amount and the time', () => {
+  const record = (stage: string, more: Record<string, unknown>): Parameters<typeof rowsOf>[1][number] =>
+    ({ logs: [['DisputeRecord', { entityId: me, counterpartyId: hubId, stage, byUs: true, txHash: `0x${'dd'.repeat(32)}`, ...more }]] });
+  const usdc = (amount: bigint) => ({ tokenId: 1, amount });
+  const rows = rowsOf(me, [
+    record('started', usdc(700n)), record('answered', { byUs: false, ...usdc(-5n) }), record('finished', usdc(690n)), record('finished', usdc(-5n)), record('finished', {}),
+  ]);
+  expect(rows.map(row => [row.title, row.direction, row.amount, row.state, row.timestamp])).toEqual([
+    ['Dispute finished', 'neutral', null, 'done', 500],
+    ['Paid in a dispute', 'out', 5n, 'done', 400],
+    ['Paid out by a dispute', 'in', 690n, 'done', 300],
+    ['The other side answered the dispute', 'neutral', 5n, 'you owe', 200],
+    ['Dispute started', 'neutral', 700n, 'your claim', 100],
+  ]);
+  for (const row of rows) expect(row).toMatchObject({ kind: 'onchain', counterpartyId: hubId, technical: false, txHash: `0x${'dd'.repeat(32)}` });
+  expect(rowsOf(bob, [record('started', usdc(700n))])).toEqual([]);
+});
+
 test('collateral that a person asked for is one row with its fee, from the request to the transaction', () => {
   const asked = { entityId: me, counterpartyId: hubId, requestId: 'rebalance:left:1:4', tokenId: 1, amount: 700n, feeAmount: 3n };
   const { feeAmount: _, ...locked } = { ...asked, txHash: `0x${'dd'.repeat(32)}` };

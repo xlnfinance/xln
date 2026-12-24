@@ -793,6 +793,38 @@ const eventFromPaymentInDoubt = (
   rawType: 'PaymentInDoubt',
 });
 
+const DISPUTE_TITLES: Record<string, readonly [byUs: string, byThem: string]> = {
+  started: ['Dispute started', 'The other side started a dispute'],
+  answered: ['Dispute answered', 'The other side answered the dispute'],
+};
+
+/** A sum below zero is one that this side owes at the start, or that its reserve paid at the end. */
+const eventFromDispute = (
+  journal: PersistedActivityJournal,
+  index: number,
+  data: RawRecord,
+  entityId: string,
+): RuntimeActivityEvent => {
+  const recorded = bigintText(data['amount']);
+  const owed = recorded?.startsWith('-') ?? false;
+  const titles = DISPUTE_TITLES[String(data['stage'])];
+  return makeEvent(journal, index, {
+    kind: 'onchain',
+    type: 'j_event',
+    source: 'runtime_log',
+    direction: titles || !recorded ? 'neutral' : owed ? 'out' : 'in',
+    title: titles?.[data['byUs'] === true ? 0 : 1] ?? (!recorded ? 'Dispute finished' : owed ? 'Paid in a dispute' : 'Paid out by a dispute'),
+    subtitle: `${recorded ?? '0'} token ${numberValue(data['tokenId']) ?? '?'}`,
+    status: !titles ? 'done' : !recorded ? 'recorded' : owed ? 'you owe' : 'your claim',
+    entityId,
+    counterpartyId: normalizeId(data['counterpartyId']),
+    tokenId: numberValue(data['tokenId']),
+    amount: recorded?.replace('-', ''),
+    txHash: textValue(data['txHash']),
+    rawType: 'DisputeRecord',
+  });
+};
+
 /** How a command of this Entity ended. Null when the record belongs to another Entity of the same Runtime. */
 const eventFromOutcome = (
   journal: PersistedActivityJournal,
@@ -805,6 +837,7 @@ const eventFromOutcome = (
   if (viewedEntityId && viewedEntityId !== entityId) return null;
   if (message === 'CrossSwapClosed') return eventFromCrossSwapClose(journal, index, data, entityId);
   if (message === 'PaymentInDoubt') return eventFromPaymentInDoubt(journal, index, data, entityId);
+  if (message === 'DisputeRecord') return eventFromDispute(journal, index, data, entityId);
   if (message === 'LendingSettled') return eventFromLending(journal, index, data, entityId);
   const chainMoney = eventFromChainMoney(journal, index, message, data, entityId);
   if (chainMoney) return chainMoney;
@@ -840,7 +873,7 @@ const eventFromOutcome = (
   });
 };
 
-const OUTCOME_EVENTS = new Set(['PaymentSent', 'PaymentFailed', 'CommandRefused', 'CrossSwapClosed', 'LendingSettled', 'PaymentInDoubt', ...Object.keys(CHAIN_MONEY)]);
+const OUTCOME_EVENTS = new Set(['PaymentSent', 'PaymentFailed', 'CommandRefused', 'CrossSwapClosed', 'LendingSettled', 'PaymentInDoubt', 'DisputeRecord', ...Object.keys(CHAIN_MONEY)]);
 
 const eventFromLog = (
   journal: PersistedActivityJournal,

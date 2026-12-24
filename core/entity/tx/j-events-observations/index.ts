@@ -38,7 +38,7 @@ const namesReserveGrowth = (state: EntityState, tokenId: number, other: Jurisdic
 
 /** The contract reports every payment by its own balance, and a debt payment right after its balance (Court.enforceDebts).
  * So a gift of the same size in the same transaction is still told apart by its place. */
-const isDebtPayment = (tokenId: number, amount: bigint, txHash: string | undefined, next: JurisdictionEvent | undefined): boolean =>
+export const isDebtPayment = (tokenId: number, amount: bigint, txHash: string | undefined, next: JurisdictionEvent | undefined): boolean =>
   next?.type === 'DebtEnforced' && next.transactionHash === txHash
   && next.data.tokenId === tokenId && BigInt(next.data.amountPaid) === amount;
 

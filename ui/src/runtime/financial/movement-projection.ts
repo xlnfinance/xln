@@ -134,7 +134,7 @@ function swapTitle(event: RuntimeActivityEvent): string | null {
 
 function moneyTitle(event: RuntimeActivityEvent, kind: MovementKind): string | null {
 	if (event.status === 'refused') return refusedTitle(event.rawType);
-	if (kind === 'lending' || CHAIN_MONEY.has(event.rawType) || COLLATERAL_DETAIL.has(event.rawType)) return String(event.title);
+	if (kind === 'lending' || event.rawType === 'DisputeRecord' || CHAIN_MONEY.has(event.rawType) || COLLATERAL_DETAIL.has(event.rawType)) return String(event.title);
 	if (kind === 'swap') return swapTitle(event);
 	return MONEY_TITLES[event.rawType] ?? null;
 }
@@ -259,7 +259,7 @@ function singleMovement(event: RuntimeActivityEvent, kind: Exclude<MovementKind,
 	const { tone, state } = event.status === 'refused' ? { tone: 'failed' as MovementTone, state: 'refused' }
 		: kind === 'swap' ? swapTone(event)
 		: kind === 'settlement' ? settlementTone(event)
-			: kind === 'lending' || CHAIN_MONEY.has(event.rawType) || event.rawType === 'CollateralLocked' ? { tone: 'settled' as MovementTone, state: 'done' }
+			: kind === 'lending' || event.status === 'done' || CHAIN_MONEY.has(event.rawType) || event.rawType === 'CollateralLocked' ? { tone: 'settled' as MovementTone, state: 'done' }
 			: event.rawType === 'CollateralRequested' ? { tone: 'inflight' as MovementTone, state: 'waiting for the hub' }
 				: { tone: 'neutral' as MovementTone, state: String(event.status || 'updated') };
 	const direction = event.direction === 'in' || event.direction === 'out' ? event.direction : 'neutral';

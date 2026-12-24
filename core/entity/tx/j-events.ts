@@ -1,4 +1,5 @@
 import { paymentsInDoubt } from './processing/committed-outcomes';
+import { createDisputeRecorder } from './j-events-observations/dispute-record';
 import {
   buildStartedExitSwapArguments,
   captureDisputeStartedPreFreezeSwapFills,
@@ -266,6 +267,7 @@ const applyJRangeBlocks = async (
     storageChanges: [],
     certifiedPrefixRoot: finalizedJHistoryRoot(entityState),
   };
+  const disputeRecords = createDisputeRecorder();
   for (const block of range.blocks) {
     applied.certifiedPrefixRoot = foldJHistoryRoot(applied.certifiedPrefixRoot, [{
       jurisdictionRef,
@@ -287,7 +289,7 @@ const applyJRangeBlocks = async (
       && String(ev.data.batchHash).toLowerCase() === pendingSent.batchHash.toLowerCase(),
     ));
     for (const event of block.events) {
-      candidateEffects.push(...reserveReceivedEvents(state, event, block.events));
+      candidateEffects.push(...reserveReceivedEvents(state, event, block.events), ...disputeRecords(state, event, block.events));
       const result = await applyFinalizedJEvent(
         state,
         event,

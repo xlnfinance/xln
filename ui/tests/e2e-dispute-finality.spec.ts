@@ -384,6 +384,15 @@ for (const shortfall of [false, true])
         await expect(page.getByTestId('open-account-existing')).toContainText('closed after a dispute');
         await expect(page.getByTestId('open-account-submit')).toBeDisabled();
         await page.getByTestId('sheet-close').click();
+        await flowStep('Activity tells the dispute: its start with the claim, and its payout.');
+        await page.getByTestId('nav-activity').locator('visible=true').first().click();
+        const history = page.locator('.activity-table');
+        for (const [title, amount] of [['Dispute started', shortfall ? '250.00' : '100.00'], ['Paid out by a dispute', `+${netText}`]] as const) {
+          const row = history.getByRole('button').filter({ hasText: title });
+          await expect(row).toHaveCount(1, WAIT);
+          await expect(row).toContainText(`${amount} USDC`);
+        }
+        await page.getByTestId('nav-home').locator('visible=true').first().click();
         const openDebt = shortfall ? 30_000_000n : 0n;
         if (shortfall) {
           await flowStep('Collect the unpaid part of the claim from the hub.');
