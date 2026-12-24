@@ -92,6 +92,10 @@ export function Lending() {
 	const depositoryAddress = hub?.doc.state.domain.depositoryAddress ?? wallet.frame?.activeEntity?.core?.config.jurisdiction?.depositoryAddress;
 	const chainId = hub?.doc.state.domain.chainId ?? wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId;
 	const tokenCatalog = catalogForDepository(externalWallet, rawCatalog, depositoryAddress, chainId);
+	// The names of the assets come with the first balance read. A later read that fails takes nothing off the screen,
+	// and a wallet that only watches never reads them.
+	const [namesReadFor, setNamesReadFor] = useState('');
+	if (namesReadFor !== wallet.entityId && (externalWallet || !wallet.signerId)) setNamesReadFor(wallet.entityId);
 	const meta = getTokenMeta(tokenId, tokenCatalog);
 	const tokenMetadataVerified = meta.verified === true;
 	const displaySymbol = tokenMetadataVerified ? meta.symbol : `Token #${tokenId}`;
@@ -254,7 +258,7 @@ export function Lending() {
 			{loanSheet === 'review' && loanTerms && <LoanReview terms={loanTerms} meta={meta} notice={creditDecision} busy={busy} onConfirm={() => void submit()} onClose={() => setLoanSheet('closed')} />}
 			{loanSheet === 'sent' && openRequest && requestStatus && <LoanReceipt loan={myLoans.find(loan => loan.requestId === openRequest.id && loan.status !== 'opening')} meta={meta} hubLabel={hub?.label ?? 'the bank'}
 				status={requestStatus} onClose={() => setLoanSheet('closed')} />}
-			<div className="two-col">
+			{hubs.length > 0 && namesReadFor !== wallet.entityId ? <Loading rows={4} label="Reading the currencies of the network…" /> : <div className="two-col">
 				<div>
 					{hub && <BankAnswers requests={state?.requests} kind="loan" bank={hub.label} catalog={tokenCatalog} stands={stands} />}
 					{hubs.length === 0 ? (
@@ -451,7 +455,7 @@ export function Lending() {
 						</div>
 					) : null}
 				</div>
-			</div>
+			</div>}
 		</div>
 	);
 }
