@@ -65,9 +65,6 @@ const reachableHankoTypes = (state: EntityState): Map<string, HankoWitnessEntry[
   ]);
 };
 
-/** Several seats may ask, and ask again, about one frame. Its books never change, so they are encoded once. */
-const packedBooks = new WeakMap<CertifiedEntityFrameLink, EntityBooks>();
-
 /** Null when this seat cannot prove the books: it is not the one seat that certified them. */
 export const packBoardBooks = async (
   env: EntityRuntimeContext,
@@ -75,8 +72,6 @@ export const packBoardBooks = async (
   replica: EntityReplica,
   link: CertifiedEntityFrameLink,
 ): Promise<EntityBooks | null> => {
-  const packed = packedBooks.get(link);
-  if (packed) return packed;
   const { state, signerId } = replica;
   const oneSeat = isSingleSignerBoard(state.config);
   if (oneSeat && state.config.validators[0]?.toLowerCase() !== signerId.toLowerCase()) return null;
@@ -85,7 +80,7 @@ export const packBoardBooks = async (
     const witness = replica.hankoWitness?.get(hash);
     if (witness) hankos.set(hash, witness.hanko);
   }
-  const books: EntityBooks = {
+  return {
     snapshot: codec.encode(
       state,
       [...state.accounts].map(([accountId, account]) => [accountId, withoutUncoveredBodies(account)] as const),
@@ -96,8 +91,6 @@ export const packBoardBooks = async (
       ? { accountEnvelopesSignature: await signAccountFrame(env, signerId, computeAccountEnvelopesHash(state, link.frame.hash)) }
       : {}),
   };
-  packedBooks.set(link, books);
-  return books;
 };
 
 /** The observed board that certified this frame, or null when none of them did. */
