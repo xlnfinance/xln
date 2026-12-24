@@ -7,50 +7,44 @@ import { decodeJurisdictionsData } from '../../core/jurisdiction/adapter/kernel/
 import { configuredNativeServerJurisdiction } from '../../core/node/api/server/native-jurisdiction';
 import { assertStorageSchemaVersion, STORAGE_SCHEMA_VERSION } from '../../core/node/storage/keys';
 import { isMacRelease } from '../../frontend/src/lib/install/macos-release';
-import { INSTALL_CHANNELS, SECURITY_TRADEOFF_SURFACES } from '../../frontend/src/lib/install/platforms';
+import { launcherCommands, SECURITY_TRADEOFF_SURFACES } from '../../frontend/src/lib/install/platforms';
+import { readTestnetRelease } from '../../frontend/src/lib/install/testnet-release';
 import { testnetChainAnswers } from '../../packages/npm/xlnfinance/lib/api.js';
 import { isRetiredTestnetStore, setRetiredStoreAside } from '../../packages/npm/xlnfinance/lib/retired-store.js';
 
 const REPOSITORY = resolve(import.meta.dir, '../..');
 
-describe('install channel manifest', () => {
-	test('lists all five cards in display order and leads self-hosted options with the CLI', () => {
-		expect(INSTALL_CHANNELS.map(({ group, id }) => [group, id])).toEqual([
-			['native', 'desktop'],
-			['native', 'mobile'],
-			['native', 'extension'],
-			['sovereign', 'cli'],
-			['sovereign', 'web'],
-		]);
+describe('install page', () => {
+	const sha = 'd'.repeat(40);
+	const file = { sha256: 'e'.repeat(64), bytes: 21_000_000 };
+
+	test('offers only the published files of one commit, and always from the addresses of xln', () => {
+		expect(readTestnetRelease({ sha, files: { launcher: file, linux: { ...file, url: 'https://example.com/x' } } })).toEqual({
+			launcher: { ...file, url: `https://github.com/xlnfinance/xln/releases/download/testnet-${sha.slice(0, 9)}/xlnfinance.tgz` },
+			linux: { ...file, url: `https://github.com/xlnfinance/xln/releases/download/testnet-${sha.slice(0, 9)}/xln-wallet-linux-x64.tar.gz` },
+		});
 	});
 
-	test('recommends the local npm launcher and explains its control and persistence', () => {
-		const cli = INSTALL_CHANNELS.find(channel => channel.id === 'cli');
-		expect(cli?.label).toBe('Recommended');
-		expect(cli?.command).toBe('bunx --bun xlnfinance');
-		expect(cli?.href).toBe('https://www.npmjs.com/package/xlnfinance');
-		expect(cli?.summary).toContain('127.0.0.1:8080');
-		expect(cli?.benefit).toContain('Keeps running after you close the browser');
-		expect(cli?.tradeoff).toContain('After a restart of the computer you start it again');
-
-		const [first] = SECURITY_TRADEOFF_SURFACES;
-		expect(first?.id).toBe('cli');
-		expect(first?.codeIntegrity.tier).toBe('high');
-		expect(first?.codeIntegrity.badge).toBe('Full Control');
+	test('shows every file as not published without a complete record', () => {
+		for (const record of [
+			null, {}, { sha }, { sha: 'main', files: { launcher: file } }, { sha, files: { launcher: { ...file, sha256: 'x' } } },
+			{ sha, files: { launcher: { ...file, bytes: 0 } } }, { sha, files: { other: file } },
+		]) expect(readTestnetRelease(record)).toEqual({});
+		expect(readTestnetRelease(JSON.parse(readFileSync(join(REPOSITORY, 'frontend/static/testnet-release.json'), 'utf8')))).toEqual({});
 	});
 
-	test('states the fundamental web risk and links the wallet', () => {
-		const web = INSTALL_CHANNELS.find(channel => channel.id === 'web');
-		expect(web?.tradeoff).toContain('fundamental');
-		expect(web?.href).toBe('/ui/');
+	test('npx brings Bun along, because Bun runs the node', () => {
+		expect(launcherCommands('https://x/y.tgz')).toEqual({
+			bunx: 'bunx --bun https://x/y.tgz',
+			npx: 'npx --yes -p bun -p https://x/y.tgz xlnfinance',
+		});
 	});
 
-	test('identifies the Chrome extension and its distribution options', () => {
-		const extension = INSTALL_CHANNELS.find(channel => channel.id === 'extension');
-		expect(extension?.label).toBe('Chrome');
-		expect(extension?.platforms).toEqual(['Chromium / Brave']);
-		expect(extension?.tradeoff).toContain('Developer mode');
-		expect(extension?.tradeoff).toContain('Chrome Web Store');
+	test('compares the console first and gives the web version no better than a limited mark', () => {
+		expect(SECURITY_TRADEOFF_SURFACES[0]?.id).toBe('cli');
+		const web = SECURITY_TRADEOFF_SURFACES.find(surface => surface.id === 'web');
+		expect([web?.codeIntegrity, web?.keyCustody, web?.liveness, web?.verification].map(metric => metric?.tier))
+			.toEqual(['limited', 'limited', 'limited', 'limited']);
 	});
 });
 

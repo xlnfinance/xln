@@ -1,0 +1,248 @@
+/* The colours, distances and type of the wallet (ui/src/styles/tokens.css) for the landing and install pages. */
+html[data-site] {
+  --bg: #f4f4f5;
+  --card: #ffffff;
+  --press: #e7e7ea;
+  --well: #f4f4f5;
+  --line: #e4e4e7;
+  --ink: #151517;
+  --ink-2: #545459;
+  --ink-3: #66666b;
+  --display: #0c0c0e;
+  --button: #0c0c0e;
+  --button-ink: #ffffff;
+  --own: #0c7a50;
+  --promise: #5b4bb7;
+  --owe: #1c3557;
+  --room: #c9c9ce;
+  --tick: rgb(255 255 255 / 0.92);
+  --warn: #8a4b00;
+  --warn-bg: #fdf0dc;
+  color-scheme: light;
+  scroll-behavior: smooth;
+  scroll-padding-top: 84px;
+}
+
+html[data-site='dark'] {
+  --bg: #161616;
+  --card: #202020;
+  --press: #303030;
+  --well: #161616;
+  --line: #333333;
+  --ink: #f5f5f5;
+  --ink-2: #b4b4b4;
+  --ink-3: #999999;
+  --display: #fafafa;
+  --button: #fafafa;
+  --button-ink: #0c0c0e;
+  --own: #37b483;
+  --promise: #9b8cf2;
+  --owe: #6890c4;
+  --room: #4a4a4a;
+  --tick: rgb(22 22 22 / 0.92);
+  --warn: #f3bd73;
+  --warn-bg: #35291a;
+  color-scheme: dark;
+}
+
+html[data-site] body {
+  overflow: visible;
+  overflow-x: clip;
+  background: var(--bg);
+}
+
+.site {
+  min-height: 100dvh;
+  background: var(--bg);
+  color: var(--ink);
+  font: 400 16px/1.55 -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.site a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.site p a,
+.site li a.site-link {
+  text-decoration: underline;
+  text-decoration-color: var(--room);
+  text-underline-offset: 3px;
+}
+
+.site p a:hover,
+.site li a.site-link:hover {
+  text-decoration-color: currentColor;
+}
+
+.site strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.site h1,
+.site h2,
+.site h3,
+.site p,
+.site ol,
+.site ul {
+  margin: 0;
+}
+
+.site h1,
+.site h2 {
+  color: var(--display);
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  line-height: 1.08;
+  text-wrap: balance;
+}
+
+.site h1 {
+  font-size: clamp(34px, 4.7vw, 60px);
+}
+
+.site h2 {
+  font-size: clamp(27px, 3vw, 38px);
+}
+
+.site h3 {
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+}
+
+.site code {
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}
+
+.site :is(a, button, summary):focus-visible {
+  outline: 2px solid var(--promise);
+  outline-offset: 2px;
+}
+
+.site-wide {
+  width: min(1240px, 100% - 64px);
+  margin-inline: auto;
+}
+
+.site-card {
+  border-radius: 16px;
+  background: var(--card);
+}
+
+.site .site-button,
+.site .site-quiet {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 10px;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.site .site-button {
+  background: var(--button);
+  color: var(--button-ink);
+}
+
+.site .site-quiet {
+  background: var(--press);
+  color: var(--ink);
+}
+
+.site .site-button:hover,
+.site .site-quiet:hover {
+  filter: brightness(0.92);
+}
+
+.site-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.site-icon:hover {
+  background: var(--press);
+  color: var(--ink);
+}
+
+.site-skip {
+  position: absolute;
+  top: -60px;
+  left: 16px;
+  z-index: 20;
+  padding: 10px 16px;
+  border-radius: 8px;
+  background: var(--card);
+}
+
+.site-skip:focus {
+  top: 12px;
+}
+
+/* Questions that open: a plus at the right end, turned into a cross. */
+.site-questions details {
+  border-top: 1px solid var(--line);
+}
+
+.site-questions details:last-child {
+  border-bottom: 1px solid var(--line);
+}
+
+.site-questions summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 20px 0;
+  font-size: 18px;
+  font-weight: 600;
+  list-style: none;
+  cursor: pointer;
+}
+
+.site-questions summary::-webkit-details-marker {
+  display: none;
+}
+
+.site-questions summary::after {
+  content: '+';
+  color: var(--ink-3);
+  font-size: 26px;
+  font-weight: 300;
+  line-height: 1;
+}
+
+.site-questions details[open] > summary::after {
+  transform: rotate(45deg);
+}
+
+@media (max-width: 640px) {
+  .site-wide {
+    width: calc(100% - 40px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-site] {
+    scroll-behavior: auto;
+  }
+}

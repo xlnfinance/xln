@@ -4,7 +4,6 @@
 	import { page } from '$app/state';
 	import Topbar from '#lib/components/Topbar.svelte';
 	import Toast from '#lib/components/Toast.svelte';
-	import XlnMascot from '#lib/components/XlnMascot/XlnMascot.svelte';
 	import { initializeNativeShell } from '#lib/native/capacitor.ts';
 	import { installRangeSliderProgress } from '#lib/utils/rangeSliderProgress.ts';
 	import '#lib/styles/apple-glass.css';
@@ -28,9 +27,7 @@
 		return params.get('embed') === '1' || params.has('e');
 	})());
 
-	// Landing page gets transparent topbar
-	let isLandingPage = $derived(page.url.pathname === '/');
-	let isEditorialRoute = $derived(page.url.pathname === '/' || page.url.pathname === '/docs' || page.url.pathname.startsWith('/docs/'));
+	let isEditorialRoute = $derived(page.url.pathname === '/docs' || page.url.pathname.startsWith('/docs/'));
 
 	type ChromeMode = 'site' | 'app' | 'hidden';
 
@@ -47,7 +44,7 @@
 </script>
 
 {#if showTopbar}
-	<Topbar variant={isLandingPage ? 'transparent' : 'default'} />
+	<Topbar />
 {/if}
 
 {#if chromeMode === 'site'}
@@ -60,7 +57,9 @@
 
 <Toast />
 {#if showXlnMascot}
-	<XlnMascot />
+	{#await import('#lib/components/XlnMascot/XlnMascot.svelte') then { default: XlnMascot }}
+		<XlnMascot />
+	{/await}
 {/if}
 
 <style>

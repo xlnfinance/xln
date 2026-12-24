@@ -3,15 +3,9 @@
   import { locale, LOCALES, type Locale } from '#lib/i18n/index.ts';
   import Dropdown from '#lib/components/UI/Dropdown.svelte';
 
-  interface Props {
-    variant?: 'default' | 'transparent';
-  }
-
-  let { variant = 'default' }: Props = $props();
-
   // Highlight current page
   let currentPath = $derived(String(page.url.pathname));
-  let isEditorialSite = $derived(variant === 'transparent' || currentPath === '/docs' || currentPath.startsWith('/docs/'));
+  let isEditorialSite = $derived(currentPath === '/docs' || currentPath.startsWith('/docs/'));
 
   const toolRoutes = ['/tools', '/health', '/status', '/market-cap', '/rcpan', '/stack', '/qa', '/releases', '/testnet', '/roadmap'];
   const inTools = $derived(toolRoutes.some(route => currentPath === route || currentPath.startsWith(route + '/')));
@@ -23,7 +17,7 @@
   }
 </script>
 
-<nav class="topbar" class:transparent={variant === 'transparent'} class:editorial={isEditorialSite}>
+<nav class="topbar" class:editorial={isEditorialSite}>
   <div class="topbar-inner" class:editorial-inner={isEditorialSite}>
   <div class="topbar-left">
     <a href="/" class="topbar-logo" aria-label="XLN home">
@@ -112,16 +106,6 @@
     position: sticky;
     top: 0;
     z-index: 1000;
-  }
-
-  .topbar.transparent {
-    background: color-mix(
-      in srgb,
-      var(--theme-glass-bg, rgba(17, 25, 40, 0.75)) calc(100% - 14% * var(--xln-glass)),
-      transparent
-    );
-    backdrop-filter: blur(var(--blur-lg));
-    -webkit-backdrop-filter: blur(var(--blur-lg));
   }
 
   .topbar-inner {

@@ -20,7 +20,7 @@
     <div>
       <span class="section-kicker">Testnet · Test funds only</span>
       <h2>Choose how you approve payments</h2>
-      <p>Use your total worth in USD as a guide. These amounts are recommendations only. XLN places no balance limit on your choice. Test recovery before relying on any setup.</p>
+      <p>Use your total worth in USD as a guide. These amounts are recommendations only. xln places no balance limit on your choice. Test recovery before relying on any setup.</p>
     </div>
     <div class="choices">
       <div>
@@ -29,7 +29,7 @@
       </div>
       <div>
         <h3>Desktop</h3>
-        <p>Run the same wallet locally. On Mac, hide the window to keep receiving while XLN is unlocked, online and awake. A registered organization can also use a single signer (1 of 1).</p>
+        <p>Run the same wallet locally. On Mac, hide the window to keep receiving while xln is unlocked, online and awake. A registered organization can also use a single signer (1 of 1).</p>
       </div>
       <div>
         <h3>Two devices</h3>
@@ -46,7 +46,7 @@
       <div class="section-icon"><ShieldCheck size={18} /></div>
       <div>
         <span class="section-kicker">Compare</span>
-        <h2 id="security-matrix-title">Security Tradeoffs</h2>
+        <h2 id="security-matrix-title">Security tradeoffs</h2>
         <p>
           Compare where the code runs, who holds the keys and what stays online.
         </p>
@@ -125,8 +125,9 @@
 
 <style>
   .tradeoffs {
-    width: min(1240px, calc(100% - 48px));
-    margin: 0 auto 28px;
+    width: min(1240px, calc(100% - 64px));
+    margin: 0 auto;
+    padding: clamp(64px, 7vw, 104px) 0 48px;
   }
 
   .guide {
@@ -142,12 +143,12 @@
 
   .choices h3 {
     margin: 0 0 6px;
-    color: #a3e635;
+    color: var(--own);
     font-size: 15px;
   }
 
   .guide p {
-    color: #c0c0c5;
+    color: var(--ink-2);
   }
 
   .matrix-row {
@@ -162,9 +163,9 @@
     flex-direction: column;
     gap: 14px;
     padding: 24px;
-    border: 1px solid rgba(255, 255, 255, 0.065);
+    border: 1px solid var(--line);
     border-radius: 16px;
-    background: #141414;
+    background: var(--card);
   }
 
   .section-icon {
@@ -173,23 +174,23 @@
     width: 36px;
     height: 36px;
     border-radius: 10px;
-    color: #a3e635;
-    background: rgba(163, 230, 53, 0.1);
-    border: 1px solid rgba(163, 230, 53, 0.22);
+    color: var(--own);
+    background: var(--press);
+    border: 1px solid var(--press);
   }
 
   .section-kicker {
     display: block;
     margin-bottom: 6px;
-    color: #a3e635;
-    font: 600 11px/1.2 ui-monospace, monospace;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
+    color: var(--own);
+    font-weight: 600;
+    font-size: 14px;
+    line-height: 1.2;
   }
 
   .section-label-card h2 {
     margin: 0 0 8px;
-    color: #f5f5f5;
+    color: var(--ink);
     font-size: 20px;
     font-weight: 560;
     letter-spacing: -0.03em;
@@ -197,8 +198,8 @@
 
   .section-label-card p {
     margin: 0;
-    color: #8e8e93;
-    font-size: 13px;
+    color: var(--ink-2);
+    font-size: 14px;
     line-height: 1.5;
   }
 
@@ -208,9 +209,9 @@
     gap: 8px;
     margin-top: auto;
     padding-top: 14px;
-    border-top: 1px solid rgba(255, 255, 255, 0.06);
-    color: #a1a1aa;
-    font-size: 11px;
+    border-top: 1px solid var(--line);
+    color: var(--ink-2);
+    font-size: 14px;
   }
 
   .tier-legend span {
@@ -220,9 +221,9 @@
   }
 
   .matrix-shell {
-    border: 1px solid rgba(255, 255, 255, 0.065);
+    border: 1px solid var(--line);
     border-radius: 16px;
-    background: #141414;
+    background: var(--card);
     overflow: hidden;
   }
 
@@ -235,16 +236,16 @@
   }
 
   .matrix-header {
-    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
-    background: rgba(255, 255, 255, 0.02);
-    color: #71717a;
-    font: 600 10px/1.2 ui-monospace, monospace;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
+    border-bottom: 1px solid var(--line);
+    background: transparent;
+    color: var(--ink-2);
+    font-weight: 600;
+    font-size: 14px;
+    line-height: 1.2;
   }
 
   .matrix-line {
-    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    border-bottom: 1px solid var(--line);
     align-items: start;
   }
 
@@ -254,7 +255,7 @@
 
   .surface-col a {
     display: inline-block;
-    color: #f5f5f5;
+    color: var(--ink);
     font-size: 14px;
     font-weight: 580;
     text-decoration: none;
@@ -262,20 +263,22 @@
   }
 
   .surface-col a:hover {
-    color: #a3e635;
+    color: var(--own);
   }
 
   .surface-col span {
     display: block;
     margin-top: 4px;
-    color: #71717a;
-    font: 500 11px/1.35 ui-monospace, monospace;
+    color: var(--ink-2);
+    font-weight: 500;
+    font-size: 14px;
+    line-height: 1.35;
   }
 
   .metric-cell p {
     margin: 7px 0 0;
-    color: #8e8e93;
-    font-size: 12px;
+    color: var(--ink-2);
+    font-size: 14px;
     line-height: 1.45;
   }
 
@@ -285,26 +288,27 @@
     gap: 6px;
     padding: 3px 8px;
     border-radius: 999px;
-    font: 600 10px/1.2 ui-monospace, monospace;
-    letter-spacing: 0.02em;
+    font-weight: 600;
+    font-size: 14px;
+    line-height: 1.2;
   }
 
   .tier-high {
-    color: #bef264;
-    background: rgba(163, 230, 53, 0.12);
-    border: 1px solid rgba(163, 230, 53, 0.25);
+    color: var(--own);
+    background: var(--press);
+    border: 1px solid var(--press);
   }
 
   .tier-medium {
-    color: #fcd34d;
-    background: rgba(251, 191, 36, 0.11);
-    border: 1px solid rgba(251, 191, 36, 0.24);
+    color: var(--ink-2);
+    background: var(--press);
+    border: 1px solid var(--press);
   }
 
   .tier-limited {
-    color: #fda4af;
-    background: rgba(251, 113, 133, 0.11);
-    border: 1px solid rgba(251, 113, 133, 0.24);
+    color: var(--warn);
+    background: var(--press);
+    border: 1px solid var(--press);
   }
 
   .dot {
@@ -315,15 +319,15 @@
   }
 
   .dot-high {
-    background: #a3e635;
+    background: var(--own);
   }
 
   .dot-medium {
-    background: #fbbf24;
+    background: var(--ink-3);
   }
 
   .dot-limited {
-    background: #fb7185;
+    background: var(--warn);
   }
 
   .matrix-mobile {
@@ -344,7 +348,7 @@
 
   @media (max-width: 780px) {
     .tradeoffs {
-      width: min(100% - 24px, 1240px);
+      width: calc(100% - 40px);
     }
 
     .matrix-desktop {
@@ -357,7 +361,7 @@
 
     .mobile-surface-card {
       padding: 18px;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+      border-bottom: 1px solid var(--line);
     }
 
     .mobile-surface-card:last-child {
@@ -366,15 +370,17 @@
 
     .mobile-surface-card strong {
       display: block;
-      color: #f5f5f5;
+      color: var(--ink);
       font-size: 15px;
     }
 
     .mobile-surface-card header span {
       display: block;
       margin-top: 2px;
-      color: #71717a;
-      font: 500 11px/1.3 ui-monospace, monospace;
+      color: var(--ink-2);
+      font-weight: 500;
+    font-size: 14px;
+    line-height: 1.3;
     }
 
     .mobile-metrics {
@@ -388,15 +394,15 @@
       justify-content: space-between;
       align-items: center;
       gap: 8px;
-      color: #a1a1aa;
-      font-size: 11px;
+      color: var(--ink-2);
+      font-size: 14px;
       font-weight: 600;
     }
 
     .mobile-metrics dd {
       margin: 5px 0 0;
-      color: #8e8e93;
-      font-size: 12px;
+      color: var(--ink-2);
+      font-size: 14px;
       line-height: 1.45;
     }
   }

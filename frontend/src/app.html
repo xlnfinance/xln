@@ -53,7 +53,7 @@
 		<link rel="icon" type="image/png" sizes="512x512" href="/android-chrome-512x512.png">
 		<link rel="manifest" href="/site.webmanifest">
 
-		<script src="/route-mode.js"></script>
+		<script src="/route-mode.js?2"></script>
 
 		%sveltekit.head%
 	</head>
@@ -99,6 +99,8 @@
 				color: var(--theme-text-primary, #e4e4e7);
 				transition: background 140ms ease, color 140ms ease;
 			}
+			html[data-site], html[data-site] body { background: #f4f4f5; color: #151517; transition: none; }
+			html[data-site='dark'], html[data-site='dark'] body { background: #161616; color: #f5f5f5; }
 			html.xln-user-mode,
 			html[data-xln-route-mode='app'] {
 				height: auto;

@@ -12,7 +12,7 @@ test('wallet origin ships no third-party executable code and enforces hashed scr
 
   expect(appHtml).not.toMatch(/<script[^>]+src=["']https?:\/\//i);
   expect(appHtml).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/i);
-  expect(appHtml).toContain('<script src="/route-mode.js"></script>');
+  expect(appHtml).toContain('<script src="/route-mode.js?2"></script>');
   expect(routeMode).toContain("setAttribute('data-xln-route-mode'");
   expect(appHtml).not.toContain('plausible.io');
   expect(css).not.toContain('fonts.googleapis.com');

@@ -1,20 +1,3 @@
-export type InstallChannelId = 'cli' | 'web' | 'desktop' | 'mobile' | 'extension';
-
-export type InstallChannel = Readonly<{
-  id: InstallChannelId;
-  group: 'native' | 'sovereign';
-  title: string;
-  label: string;
-  summary: string;
-  platforms: readonly string[];
-  benefit: string;
-  tradeoff: string;
-  href: string;
-  action: string;
-  supportsQr?: boolean;
-  command?: string;
-}>;
-
 export type TradeoffTier = 'high' | 'medium' | 'limited';
 
 export type TradeoffMetric = Readonly<{
@@ -34,19 +17,25 @@ export type SecuritySurfaceRow = Readonly<{
   verification: TradeoffMetric;
 }>;
 
-export const LOCAL_RUNTIME_COMMAND = 'bunx --bun xlnfinance';
-export const AIRGAPPED_DERIVE_COMMAND = 'bunx --bun xlnfinance --derive-cli';
-export const DEFAULT_RELEASE_VERSION = 'v0.1.31';
+export const MAC_INSTALL_COMMAND = 'curl -fsSL https://xln.finance/install.sh | bash';
+export type LauncherId = 'bunx' | 'npx' | 'curl';
 
-export const GITHUB_RELEASES_URL = 'https://github.com/xlnfinance/xln/releases/latest';
-export const NPM_PACKAGE_URL = 'https://www.npmjs.com/package/xlnfinance';
+/** The node package comes from the release of its exact commit. Bun runs it, so npx brings Bun along. */
+export const launcherCommands = (url: string): Readonly<Record<Exclude<LauncherId, 'curl'>, string>> => ({
+  bunx: `bunx --bun ${url}`,
+  npx: `npx --yes -p bun -p ${url} xlnfinance`,
+});
+/** Derives the wallet's keys in the terminal, so that no browser ever holds the passphrase. */
+export const deriveCommand = (url: string): string => `${launcherCommands(url).bunx} --derive-cli`;
+
+export const GITHUB_RELEASES_URL = 'https://github.com/xlnfinance/xln/releases';
 
 export const MOBILE_QR_TARGETS = [
   {
     id: 'install',
-    label: 'Install Hub',
+    label: 'Install page',
     url: 'https://xln.finance/install',
-    note: 'Open this install hub directly on your phone for APK / TestFlight links.',
+    note: 'Open this page on your phone.',
   },
   {
     id: 'wallet',
@@ -56,68 +45,21 @@ export const MOBILE_QR_TARGETS = [
   },
 ] as const;
 
-export const INSTALL_CHANNELS: readonly InstallChannel[] = [
-  {
-    id: 'desktop',
-    group: 'native',
-    title: 'Desktop',
-    label: 'macOS',
-    summary: 'Install the Apple silicon app from a verified download when available.',
-    platforms: ['Apple silicon'],
-    benefit: 'On Mac, the unlocked app can receive payments from the menu bar.',
-    tradeoff: 'Quitting XLN, losing connectivity or putting the Mac to sleep interrupts live receipt.',
-    href: '/install#desktop',
-    action: 'Check availability',
-  },
+/** Beside the three ways that InstallOptions.svelte offers. No build of these fits the current testnet yet. */
+export const MORE_CHANNELS = [
   {
     id: 'mobile',
-    group: 'native',
-    title: 'Mobile',
-    label: 'iOS · Android',
-    summary: 'Full xln wallet packaged for iPhone, iPad, and Android.',
-    platforms: ['iOS TestFlight', 'Android APK'],
-    benefit: 'Biometric OS protection, push dispute alerts, and native payment links.',
-    tradeoff: 'iOS ships through TestFlight; Android through a signed APK or Google Play.',
-    href: GITHUB_RELEASES_URL,
-    action: 'Download',
-    supportsQr: true,
+    title: 'iPhone, iPad and Android',
+    summary: 'The full xln wallet as an application for the phone.',
+    benefit: 'Biometric protection of the system, push alerts about disputes and payment links.',
+    tradeoff: 'iOS will come through TestFlight, Android as a signed APK or through Google Play.',
   },
   {
     id: 'extension',
-    group: 'native',
-    title: 'Browser Extension',
-    label: 'Chrome',
-    summary: 'Pinned Chrome extension with strict CSP and zero website permissions.',
-    platforms: ['Chromium / Brave'],
-    benefit: 'Isolated from web pages with zero arbitrary host permissions.',
-    tradeoff: 'Unsigned builds use Developer mode; auto-updates require Chrome Web Store.',
-    href: GITHUB_RELEASES_URL,
-    action: 'Download',
-  },
-  {
-    id: 'cli',
-    group: 'sovereign',
-    title: 'CLI / Local Server',
-    label: 'Recommended',
-    summary: 'One command starts a persistent background node on 127.0.0.1:8080.',
-    platforms: ['macOS', 'Windows', 'Linux'],
-    benefit: 'Keeps running after you close the browser and guards your channels.',
-    tradeoff: 'Requires Bun and a terminal. After a restart of the computer you start it again.',
-    href: NPM_PACKAGE_URL,
-    action: 'Package details',
-    command: LOCAL_RUNTIME_COMMAND,
-  },
-  {
-    id: 'web',
-    group: 'sovereign',
-    title: 'Web Wallet',
-    label: 'Instant',
-    summary: 'Open immediately in any browser with nothing to install.',
-    platforms: ['Any modern browser'],
-    benefit: 'Fastest way to try xln on any device.',
-    tradeoff: 'The server can replace the code you receive. This is fundamental and cannot be fixed.',
-    href: '/ui/',
-    action: 'Open Wallet',
+    title: 'Chrome extension',
+    summary: 'For Chrome and Brave, with fixed code and no access to the sites you visit.',
+    benefit: 'Remote scripts cannot run in it. The code changes only with a new version.',
+    tradeoff: 'Until it is in the Chrome Web Store, you load it in Developer mode and update it yourself.',
   },
 ] as const;
 
@@ -126,7 +68,7 @@ export const SECURITY_TRADEOFF_SURFACES: readonly SecuritySurfaceRow[] = [
     id: 'cli',
     name: 'CLI Daemon / Server',
     subtitle: 'Self-managed uptime',
-    href: NPM_PACKAGE_URL,
+    href: '#console',
     codeIntegrity: {
       tier: 'high',
       badge: 'Full Control',
@@ -169,16 +111,16 @@ export const SECURITY_TRADEOFF_SURFACES: readonly SecuritySurfaceRow[] = [
       detail: 'Check background access on each device. On Mac, keep the wallet unlocked to receive.',
     },
     verification: {
-      tier: 'high',
-      badge: 'Check signatures',
-      detail: 'Verify published signatures and checksums. Local test builds can be unsigned.',
+      tier: 'medium',
+      badge: 'Check the checksum',
+      detail: 'Test builds have no developer signature. Compare the checksum shown beside the download.',
     },
   },
   {
     id: 'extension',
     name: 'Chrome Extension',
     subtitle: 'Good daily balance',
-    href: GITHUB_RELEASES_URL,
+    href: '#extension',
     codeIntegrity: {
       tier: 'medium',
       badge: 'Pinned Bundle',

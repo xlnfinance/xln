@@ -1,327 +1,147 @@
 <script lang="ts">
-  import MacDownload from '#lib/install/MacDownload.svelte';
-  import { onDestroy, onMount } from 'svelte';
-  import {
-    ArrowDown,
-    ArrowRight,
-    ArrowUpRight,
-    Check,
-    Copy,
-    Globe2,
-    KeyRound,
-    Laptop,
-    Puzzle,
-    QrCode,
-    Smartphone,
-    Terminal,
-  } from 'lucide-svelte';
-  import {
-    AIRGAPPED_DERIVE_COMMAND,
-    DEFAULT_RELEASE_VERSION,
-    GITHUB_RELEASES_URL,
-    INSTALL_CHANNELS,
-    LOCAL_RUNTIME_COMMAND,
-    type InstallChannel,
-  } from '#lib/install/platforms.ts';
+  import { KeyRound, Puzzle, QrCode, Smartphone } from 'lucide-svelte';
+  import SiteFooter from '#lib/components/Landing/SiteFooter.svelte';
+  import SiteHeader from '#lib/components/Landing/SiteHeader.svelte';
+  import InstallOptions from '#lib/install/InstallOptions.svelte';
+  import { deriveCommand, GITHUB_RELEASES_URL, MORE_CHANNELS } from '#lib/install/platforms.ts';
   import QrInstallModal from '#lib/install/QrInstallModal.svelte';
   import SecurityTradeoffs from '#lib/install/SecurityTradeoffs.svelte';
-  import './install-page.css';
+  import type { TestnetRelease } from '#lib/install/testnet-release.ts';
 
-  let releaseTag = $state(DEFAULT_RELEASE_VERSION);
-  let copiedTarget = $state<'primary' | 'cli' | 'derive' | null>(null);
+  let release = $state<TestnetRelease>({});
   let qrModalOpen = $state(false);
-  let copyTimer: ReturnType<typeof setTimeout> | undefined;
-
-  const nativeChannels = INSTALL_CHANNELS.filter((item) => item.group === 'native');
-  const sovereignChannels = INSTALL_CHANNELS.filter((item) => item.group === 'sovereign');
-
-  const copyCommand = async (target: 'primary' | 'cli' | 'derive', text: string): Promise<void> => {
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      // Clipboard may be unavailable in restricted or headless contexts.
-    }
-    copiedTarget = target;
-    clearTimeout(copyTimer);
-    copyTimer = setTimeout(() => {
-      copiedTarget = null;
-    }, 1400);
-  };
-
-  onMount(async () => {
-    try {
-      const response = await fetch('/docs-catalog/releases/manifest.json');
-      if (!response.ok) return;
-      const manifest = (await response.json()) as { latest?: unknown };
-      if (typeof manifest?.latest === 'string' && manifest.latest.trim()) {
-        releaseTag = `v${manifest.latest.trim().replace(/^v/i, '')}`;
-      }
-    } catch {
-      // Retain pinned default version if static catalog is omitted.
-    }
-  });
-
-  onDestroy(() => clearTimeout(copyTimer));
-
-  const actionIcon = (channel: InstallChannel): 'down' | 'right' | 'upRight' => {
-    if (channel.action === 'Download') return 'down';
-    if (channel.href.startsWith('http')) return 'upRight';
-    return 'right';
-  };
 </script>
 
 <svelte:head>
-  <title>Install xln finance</title>
-  <meta
-    name="description"
-    content="Check app availability, compare wallet options — or open immediately in your browser with clear security tradeoffs."
-  />
+  <title>Install xln</title>
+  <meta name="description" content="Install the xln testnet from the console or as a desktop application, or open it in the browser. What each way protects, side by side." />
 </svelte:head>
 
-<main class="install-page">
-  <header class="topbar-shell">
-    <nav class="install-nav" aria-label="Install navigation">
-      <div class="nav-brand">
-        <a class="wordmark" href="/">xln</a>
-        <a class="version-pill" href="/releases" title="Foundation Hanko verified manifest">
-          {releaseTag}
-        </a>
-      </div>
+<div class="site install" lang="en">
+  <SiteHeader />
+  <main id="content">
+    <section class="site-wide">
+      <h1>Download xln</h1>
+      <p class="lede">Testnet only. Use test funds and a new wallet. <a href="#wallet-guide">Compare convenience and security</a></p>
+      <InstallOptions bind:release />
+    </section>
 
-      <div class="nav-links">
-        <a href="/install" class="nav-link active">Install</a>
-        <a href="/releases" class="nav-link">Releases</a>
-        <a href="/docs" class="nav-link">Docs</a>
-        <a
-          href="https://github.com/xlnfinance/xln"
-          class="nav-link nav-hide-sm"
-          target="_blank"
-          rel="noreferrer"
-        >
-          GitHub <ArrowUpRight size={13} />
-        </a>
-        <a href="/ui/" class="nav-cta">
-          Open Wallet <ArrowRight size={13} />
-        </a>
-      </div>
-    </nav>
-  </header>
-
-  <section class="hero">
-    <div class="hero-copy">
-      <p class="eyebrow">xln · {releaseTag}</p>
-      <h1>Download <em>xln</em></h1>
-      <p class="lede">
-        Testnet only. Use test funds and a new wallet. Start in a browser or run XLN locally.
-        <a class="guide-link" href="#wallet-guide">Compare convenience and security ↓</a>
-      </p>
-    </div>
-
-    <div class="hero-terminal">
-      <div class="command" data-testid="install-primary-command">
-        <div><span>$</span><code>{LOCAL_RUNTIME_COMMAND}</code></div>
-        <button
-          type="button"
-          onclick={() => copyCommand('primary', LOCAL_RUNTIME_COMMAND)}
-          aria-label="Copy install command"
-        >
-          {#if copiedTarget === 'primary'}<Check size={16} />{:else}<Copy size={16} />{/if}
-        </button>
-      </div>
-      <div class="runtime-flow" aria-label="Local connection architecture">
-        <span>browser UI</span>
-        <i>↔</i>
-        <span>127.0.0.1:8080</span>
-        <i>↔</i>
-        <strong>local xln app &amp; watchtower</strong>
-      </div>
-    </div>
-  </section>
-
-  <section class="bento-stack" aria-labelledby="channels-title">
-    <h2 id="channels-title" class="sr-only">All install options</h2>
-
-    <div class="bento-row">
-      <aside class="section-label-card">
-        <div class="section-icon"><Laptop size={18} /></div>
-        <div>
-          <span class="section-kicker">Apps</span>
-          <h3>Desktop, Mobile &amp; Extension</h3>
-          <p>
-            Installed apps bundle wallet code locally. Check the build and its source before installing.
-          </p>
-        </div>
-        <a class="section-meta-link" href="/releases">
-          Signed releases <ArrowUpRight size={12} />
-        </a>
-      </aside>
-
-      {#each nativeChannels as channel}
-        <article class="bento-card" id={channel.id} data-testid={`install-channel-${channel.id}`}>
-          <div class="card-top">
-            <div class="icon" aria-hidden="true">
-              {#if channel.id === 'desktop'}<Laptop size={19} />{/if}
-              {#if channel.id === 'mobile'}<Smartphone size={19} />{/if}
-              {#if channel.id === 'extension'}<Puzzle size={19} />{/if}
+    <section class="site-wide" aria-labelledby="more-title">
+      <h2 id="more-title">Phone, extension and offline keys</h2>
+      <div class="more">
+        {#each MORE_CHANNELS as channel}
+          <article class="site-card" id={channel.id} data-testid={`install-channel-${channel.id}`}>
+            {#if channel.id === 'mobile'}<Smartphone size={22} />{:else}<Puzzle size={22} />{/if}
+            <h3>{channel.title} <small>soon</small></h3>
+            <p>{channel.summary}</p>
+            <p>{channel.benefit}</p>
+            <p>{channel.tradeoff}</p>
+            <div class="actions">
+              {#if channel.id === 'mobile'}
+                <button type="button" class="site-quiet" onclick={() => { qrModalOpen = true; }}><QrCode size={16} /> Web wallet by QR code</button>
+              {/if}
+              <a class="site-link" href={GITHUB_RELEASES_URL} target="_blank" rel="noreferrer">Older builds on GitHub</a>
             </div>
-            <span class="badge">{channel.label}</span>
-          </div>
-
-          <h4>{channel.title}</h4>
-          <p class="summary">{channel.summary}</p>
-          <div class="platforms">{channel.platforms.join(' · ')}</div>
-
-          <dl class="card-points">
-            <div><dt>+</dt><dd>{channel.benefit}</dd></div>
-            <div class="tradeoff"><dt>−</dt><dd>{channel.tradeoff}</dd></div>
-          </dl>
-
-          <div class="card-actions">
-            {#if channel.id === 'desktop'}
-              <MacDownload />
-            {:else}
-              <a
-                class="card-cta"
-                href={channel.href}
-                target={channel.href.startsWith('http') ? '_blank' : undefined}
-                rel="noreferrer"
-              >
-                {channel.action}
-                {#if actionIcon(channel) === 'down'}<ArrowDown size={14} />
-                {:else if actionIcon(channel) === 'upRight'}<ArrowUpRight size={14} />
-                {:else}<ArrowRight size={14} />{/if}
-              </a>
-            {/if}
-            {#if channel.supportsQr}
-              <button
-                type="button"
-                class="qr-btn"
-                onclick={() => {
-                  qrModalOpen = true;
-                }}
-              >
-                <QrCode size={14} /> QR Code
-              </button>
-            {/if}
+          </article>
+        {/each}
+        <article class="site-card" data-testid="install-sovereign-ops">
+          <KeyRound size={22} />
+          <h3>Offline keys and watchtower {#if !release.launcher}<small>soon</small>{/if}</h3>
+          <p>Create your keys in the console, outside the browser, or run a watchtower on a server you maintain.</p>
+          {#if release.launcher}<code>{deriveCommand(release.launcher.url)}</code>{/if}
+          <p>A connected, funded watchtower can respond to disputes while your wallet is offline.</p>
+          <p>You look after the server and check the release checksums.</p>
+          <div class="actions">
+            <a class="site-quiet" href="/releases">Verify checksums</a>
           </div>
         </article>
-      {/each}
-    </div>
+      </div>
+    </section>
 
-    <div class="bento-row">
-      <aside class="section-label-card">
-        <div class="section-icon"><Terminal size={18} /></div>
-        <div>
-          <span class="section-kicker">Web &amp; Self-Hosted</span>
-          <h3>Browser, CLI &amp; Server</h3>
-          <p>
-            Start in one click online, run a persistent local node, or keep keys completely offline.
-          </p>
-        </div>
-        <a class="section-meta-link" href="/ui/">
-          Launch Web Wallet <ArrowRight size={12} />
-        </a>
-      </aside>
+    <SecurityTradeoffs />
+  </main>
+  <SiteFooter />
+</div>
 
-      {#each sovereignChannels as channel}
-        <article
-          class="bento-card"
-          class:primary={channel.id === 'cli'}
-          data-testid={`install-channel-${channel.id}`}
-        >
-          <div class="card-top">
-            <div class="icon" aria-hidden="true">
-              {#if channel.id === 'cli'}<Terminal size={19} />{/if}
-              {#if channel.id === 'web'}<Globe2 size={19} />{/if}
-            </div>
-            <span class="badge" class:badge-sage={channel.id === 'cli'}>{channel.label}</span>
-          </div>
+<QrInstallModal open={qrModalOpen} onClose={() => { qrModalOpen = false; }} />
 
-          <h4>{channel.title}</h4>
-          <p class="summary">{channel.summary}</p>
-          <div class="platforms">{channel.platforms.join(' · ')}</div>
+<style>
+  section {
+    padding-top: clamp(28px, 4.5vw, 60px);
+  }
 
-          {#if channel.command}
-            <button
-              class="mini-command"
-              type="button"
-              onclick={() => copyCommand('cli', channel.command ?? LOCAL_RUNTIME_COMMAND)}
-              aria-label="Copy local runtime command"
-            >
-              <code>{channel.command}</code>
-              {#if copiedTarget === 'cli'}<Check size={14} />{:else}<Copy size={14} />{/if}
-            </button>
-          {/if}
+  section + section {
+    padding-top: clamp(64px, 7vw, 104px);
+  }
 
-          <dl class="card-points">
-            <div><dt>+</dt><dd>{channel.benefit}</dd></div>
-            <div class="tradeoff"><dt>−</dt><dd>{channel.tradeoff}</dd></div>
-          </dl>
+  .lede {
+    margin: 14px 0 32px;
+    color: var(--ink-2);
+    font-size: 17px;
+  }
 
-          <div class="card-actions">
-            <a
-              class="card-cta"
-              href={channel.href}
-              target={channel.href.startsWith('http') ? '_blank' : undefined}
-              rel="noreferrer"
-            >
-              {channel.action}
-              {#if actionIcon(channel) === 'upRight'}<ArrowUpRight size={14} />
-              {:else}<ArrowRight size={14} />{/if}
-            </a>
-          </div>
-        </article>
-      {/each}
+  h2 {
+    margin-bottom: 28px;
+  }
 
-      <article class="bento-card" data-testid="install-sovereign-ops">
-        <div class="card-top">
-          <div class="icon" aria-hidden="true"><KeyRound size={19} /></div>
-          <span class="badge">Offline &amp; Server</span>
-        </div>
+  .more {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+  }
 
-        <h4>Offline Keys &amp; Watchtower</h4>
-        <p class="summary">
-          Generate keys offline or run a watchtower on a server you maintain.
-        </p>
-        <div class="platforms">cli · server · xlnd</div>
+  article {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 24px;
+    scroll-margin-top: 84px;
+  }
 
-        <button
-          class="mini-command"
-          type="button"
-          onclick={() => copyCommand('derive', AIRGAPPED_DERIVE_COMMAND)}
-          aria-label="Copy offline key derivation command"
-        >
-          <code>{AIRGAPPED_DERIVE_COMMAND}</code>
-          {#if copiedTarget === 'derive'}<Check size={14} />{:else}<Copy size={14} />{/if}
-        </button>
+  h3 {
+    margin-top: 6px;
+  }
 
-        <dl class="card-points">
-          <div><dt>+</dt><dd>A connected, funded watchtower can respond to disputes while your wallet is offline.</dd></div>
-          <div class="tradeoff"><dt>−</dt><dd>You manage server uptime and release checksum verification.</dd></div>
-        </dl>
+  small {
+    margin-left: 4px;
+    color: var(--ink-3);
+    font-size: 14px;
+    font-weight: 400;
+  }
 
-        <div class="card-actions">
-          <a class="card-cta" href="/releases">
-            Verify Checksums <ArrowRight size={14} />
-          </a>
-          <a class="secondary-cta" href={GITHUB_RELEASES_URL} target="_blank" rel="noreferrer">
-            GitHub Releases <ArrowUpRight size={13} />
-          </a>
-        </div>
-      </article>
-    </div>
-  </section>
+  article p {
+    color: var(--ink-2);
+    font-size: 15px;
+  }
 
-  <SecurityTradeoffs />
+  article code {
+    padding: 12px;
+    border-radius: 10px;
+    background: var(--well);
+    font-size: 14px;
+    overflow-wrap: anywhere;
+    user-select: all;
+  }
 
-  <footer class="install-footer">
-    <span>xln finance · open source · AGPL-3.0</span>
-    <div class="footer-links">
-      <a href="/releases">Verified Releases</a>
-      <a href={GITHUB_RELEASES_URL} target="_blank" rel="noreferrer">GitHub Releases</a>
-      <a href="https://github.com/xlnfinance/xln" target="_blank" rel="noreferrer">Source</a>
-    </div>
-  </footer>
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px 16px;
+    margin-top: auto;
+    padding-top: 10px;
+    font-size: 15px;
+  }
 
-  <QrInstallModal open={qrModalOpen} onClose={() => { qrModalOpen = false; }} />
-</main>
+  .actions .site-link {
+    color: var(--ink-2);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  @media (max-width: 900px) {
+    .more {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

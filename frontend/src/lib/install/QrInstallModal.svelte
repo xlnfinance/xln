@@ -77,7 +77,7 @@
     >
       <header>
         <div>
-          <span class="qr-eyebrow">Mobile Quick Launch</span>
+          <span class="qr-eyebrow">On your phone</span>
           <h3 id="qr-modal-title">Scan on phone</h3>
         </div>
         <button type="button" class="qr-close" onclick={onClose} aria-label="Close QR dialog">
@@ -136,11 +136,11 @@
   .qr-dialog {
     width: min(100%, 380px);
     padding: 22px;
-    border: 1px solid rgba(255, 255, 255, 0.12);
+    border: 1px solid var(--line);
     border-radius: 18px;
-    background: #141414;
+    background: var(--card);
     box-shadow: 0 28px 80px rgba(0, 0, 0, 0.65);
-    color: #f5f5f5;
+    color: var(--ink);
   }
 
   header {
@@ -152,10 +152,10 @@
 
   .qr-eyebrow {
     display: block;
-    color: #a3e635;
-    font: 600 10px/1.2 ui-monospace, monospace;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
+    color: var(--own);
+    font-weight: 600;
+    font-size: 14px;
+    line-height: 1.2;
   }
 
   h3 {
@@ -170,10 +170,10 @@
     place-items: center;
     width: 32px;
     height: 32px;
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    border: 1px solid var(--line);
     border-radius: 9px;
-    color: #a1a1aa;
-    background: #1b1b1d;
+    color: var(--ink-2);
+    background: var(--well);
     cursor: pointer;
   }
 
@@ -184,24 +184,24 @@
     margin-top: 16px;
     padding: 4px;
     border-radius: 11px;
-    background: #0c0c0d;
-    border: 1px solid rgba(255, 255, 255, 0.06);
+    background: var(--well);
+    border: 1px solid var(--line);
   }
 
   .qr-tabs button {
     padding: 8px 10px;
     border: 0;
     border-radius: 8px;
-    color: #8e8e93;
+    color: var(--ink-2);
     background: transparent;
-    font-size: 12px;
+    font-size: 14px;
     font-weight: 560;
     cursor: pointer;
   }
 
   .qr-tabs button.selected {
-    color: #0a0a0a;
-    background: #a3e635;
+    color: var(--button-ink);
+    background: var(--button);
   }
 
   .qr-frame {
@@ -225,13 +225,14 @@
     display: grid;
     place-items: center;
     color: #52525b;
-    font: 500 12px ui-monospace, monospace;
+    font-weight: 500;
+    font-size: 14px;
   }
 
   .qr-note {
     margin: 0;
-    color: #8e8e93;
-    font-size: 12px;
+    color: var(--ink-2);
+    font-size: 14px;
     line-height: 1.45;
     text-align: center;
   }
@@ -244,13 +245,15 @@
     margin-top: 14px;
     padding: 9px 12px;
     border-radius: 10px;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    background: #0b0b0c;
+    border: 1px solid var(--line);
+    background: var(--well);
   }
 
   .qr-url-row code {
-    color: #e4e4e7;
-    font: 500 12px/1.3 ui-monospace, monospace;
+    color: var(--ink);
+    font-weight: 500;
+    font-size: 14px;
+    line-height: 1.3;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -264,8 +267,8 @@
     height: 28px;
     border: 0;
     border-radius: 7px;
-    color: #0a0a0a;
-    background: #a3e635;
+    color: var(--button-ink);
+    background: var(--button);
     cursor: pointer;
   }
 </style>
