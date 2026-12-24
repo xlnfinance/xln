@@ -1,5 +1,6 @@
 import { toEntityId } from '../../../../protocol/identity';
 import { evaluateAccountCreditorPolicy } from '../../../../account/credit-policy';
+import { getMemberSyncDueAt } from '../../../../entity/consensus/authority/member-sync';
 import type { EntityReplica } from '../../../../entity/types';
 
 import type { StorageHead } from '../../../storage/types';
@@ -168,6 +169,8 @@ export const projectViewFrame = async (
   if (query?.booksPage !== undefined) storedQuery.booksPage = query.booksPage;
   const stored = await loadViewPageForHeight(ctx, activeEntityId, height, isCurrentHeight, storedQuery);
   const liveReplica = isCurrentHeight ? findReplica(ctx.env, activeEntityId) : undefined;
+  // A seat that lost its place on the board is held too, but it asks nobody any more.
+  const asksOtherSeats = liveReplica != null && getMemberSyncDueAt(ctx.env, liveReplica) !== null;
   const compactStored = compactViewPageForRemote(
     activeEntityId,
     stored,
@@ -190,7 +193,7 @@ export const projectViewFrame = async (
     activeEntityId,
     activeEntity: {
       summary,
-      core: { ...compactStored.core, ...(liveReplica?.memberSync ? { asksOtherSeats: true } : {}) },
+      core: { ...compactStored.core, ...(asksOtherSeats ? { asksOtherSeats } : {}) },
       accounts: compactStored.accounts,
       books: compactStored.books,
     },

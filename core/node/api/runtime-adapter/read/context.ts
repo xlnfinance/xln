@@ -31,7 +31,7 @@ import type {
 export type RuntimeAdapterEntityCoreDoc = StorageEntityCoreDoc & {
   signerId?: string;
   isProposer?: boolean;
-  /** View-only: this seat asks the other seats for missed frames and signs nothing yet (memberSync of the live replica). */
+  /** View-only: this seat asks the other seats for missed frames and signs nothing yet (member-sync.ts). */
   asksOtherSeats?: boolean;
   /** View-only: full active Paybook size. The compact map is a tail sample. */
   paybookOpen?: number;
