@@ -35,7 +35,7 @@ function mine(amount: string): CreditRequest {
   throw new Error('TEST_PROOF_EXHAUSTED');
 }
 
-test('HTTP officer submits authenticated approval, real runtime funds it, and denies over-limit and replay after restart', async () => {
+test('HTTP officer submits authenticated approvals one after another, real runtime funds them, and denies over-limit and replay after restart', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'xln-credit-integration-'));
   const previousAuth = process.env['XLN_RADAPTER_AUTH_SEED'];
   process.env['XLN_RADAPTER_AUTH_SEED'] = 'credit-officer-integration-auth-strong-seed';
@@ -53,6 +53,14 @@ test('HTTP officer submits authenticated approval, real runtime funds it, and de
       maxRequestBodySize: 4096,
       fetch: request => creditOfficerHttp(officer, new Set([bank.entityId]))(request),
     });
+  // The Hub is silent on the second command until the officer sends it again.
+  let commands = 0;
+  const sentAgain = Promise.withResolvers<void>();
+  const silentHub = async (): Promise<void> => {
+    commands += 1;
+    if (commands === 2) await sentAgain.promise;
+    if (commands === 3) sentAgain.resolve();
+  };
   const proof = mine('1000');
   const post = async (body: unknown) => {
     const response = await fetch(`http://127.0.0.1:${http?.port}/api/credit-officer/approve`, {
@@ -63,7 +71,7 @@ test('HTTP officer submits authenticated approval, real runtime funds it, and de
     return response.json();
   };
   try {
-    rpc = startOfficerRpc(env);
+    rpc = startOfficerRpc(env, silentHub);
     http = startHttp();
     env.state.timestamp = Date.now();
     await command(env, bank, {
@@ -93,6 +101,7 @@ test('HTTP officer submits authenticated approval, real runtime funds it, and de
       wsUrl: `ws://127.0.0.1:${rpc.port}/rpc`,
       runtimeId: env.runtimeId,
       authKey,
+      requestTimeoutMs: 3_000,
     });
     expect(adapter.commandReady).toBe(true);
     expect(await post(proof)).toMatchObject({ success: true, approved: true, reason: 'APPROVAL_SUBMITTED' });
@@ -118,6 +127,24 @@ test('HTTP officer submits authenticated approval, real runtime funds it, and de
         row => row.borrowerEntityId === saver.entityId && row.status === 'active',
       ),
     ).toBe(true);
+    // No answer to this command comes in time. Sent again it counts once, and the next commands go on after it.
+    expect(await post(mine('10000000'))).toMatchObject({ success: true, approved: true });
+    await processRuntime(env);
+    await converge(env, 40);
+    // Two requests in the same moment: the second waits until the approval of the first is on disk.
+    // Each approval replaces the one before it, so the same day never counts one facility twice.
+    const both = [post(mine('30000000')), post(mine('40000000'))];
+    expect(await Promise.race(both)).toMatchObject({ success: true, approved: true });
+    await processRuntime(env);
+    await converge(env, 40);
+    expect(await Promise.all(both)).toMatchObject([{ approved: true }, { approved: true }]);
+    await processRuntime(env);
+    await converge(env, 40);
+    const renewed = [...(replica(env, bank).state.lending?.facilities?.values() ?? [])].find(
+      row => row.borrowerEntityId === saver.entityId,
+    );
+    // The facility covers the open loan of 1000 and the new money.
+    expect([30_001_000n, 40_001_000n]).toContain(renewed?.maxPrincipal ?? 0n);
     ledger.close();
     ledger = new CreditLedger(join(dir, 'officer.sqlite'));
     officer = new CreditOfficer(ledger, new Map([[bank.entityId, adapter]]));

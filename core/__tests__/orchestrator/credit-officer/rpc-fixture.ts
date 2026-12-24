@@ -9,8 +9,9 @@ import {
 } from '../../../runtime';
 import type { RuntimeReplica } from '../../../runtime/types';
 
-/** Real authenticated RPC handler and real WAL readers; no modelled responses. */
-export function startOfficerRpc(env: RuntimeReplica) {
+/** Real authenticated RPC handler and real WAL readers; no modelled responses.
+ * `beforeCommand` lets a test hold a command back, as a busy Hub does. */
+export function startOfficerRpc(env: RuntimeReplica, beforeCommand: () => Promise<void>) {
   return Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
@@ -20,7 +21,9 @@ export function startOfficerRpc(env: RuntimeReplica) {
     },
     websocket: {
       async message(ws, raw) {
-        await handleRuntimeAdapterMessage(ws, decodeRuntimeAdapterRequest(raw), env, {
+        const request = decodeRuntimeAdapterRequest(raw);
+        if (request.op === 'send') await beforeCommand();
+        await handleRuntimeAdapterMessage(ws, request, env, {
           enqueueRuntimeInput,
           validateRuntimeInputAdmission,
           loadEntityState: loadEntityStateFromStorageDb,

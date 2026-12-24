@@ -5,6 +5,9 @@ use xln_rscore_engine::{
     lending::{MAX_CLOCK, YEAR_MS, term_ms},
 };
 
+/// Nobody publishes the default offer a second time, so it stands until the bank changes or withdraws it.
+const DEFAULT_OFFER_MS: u64 = 100 * YEAR_MS;
+
 /// Bootstrap emits authenticated governance commands; defaults never grant a facility.
 pub fn build_default_bank_terms_txs(
     domain: &AccountDomain,
@@ -17,7 +20,7 @@ pub fn build_default_bank_terms_txs(
     let expires = xln_rscore_protocol::CanonicalValue::Number(
         xln_rscore_protocol::CanonicalNumber::parse_js_canonical(&format!(
             "{:.0}",
-            now as f64 + YEAR_MS as f64
+            now as f64 + DEFAULT_OFFER_MS as f64
         ))
         .map_err(|e| err(e.to_string()))?,
     );

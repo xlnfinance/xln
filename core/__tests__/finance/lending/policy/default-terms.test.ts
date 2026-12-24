@@ -36,7 +36,7 @@ test('default bank terms cover every token and term through the canonical policy
   expect(terms.size).toBe(12);
   validateLendingPolicies(state.lending as unknown as Record<string, unknown>);
   for (const value of terms.values()) {
-    expect(value.expiresAt).toBe(state.timestamp + LENDING_YEAR_MS);
+    expect(value.expiresAt).toBe(state.timestamp + 100 * LENDING_YEAR_MS);
     if (value.termId === 'demand') expect(value.loanInterestBps).toBe(0);
     else expect(value.loanInterestBps).toBeGreaterThan(value.savingsInterestBps);
   }
@@ -44,6 +44,8 @@ test('default bank terms cover every token and term through the canonical policy
   expect(bankSavingsAdmissionError(state, account, fund('demand', 300), state.timestamp)).toBeUndefined();
   expect(bankSavingsAdmissionError(state, account, fund('1m', 30), state.timestamp)).toBeUndefined();
   expect(bankSavingsAdmissionError(state, account, fund('demand', 301), state.timestamp)).toBe('LENDING_SAVINGS_RATE_NOT_APPROVED');
+  // The bank publishes this offer once. It still stands years later.
+  expect(bankSavingsAdmissionError(state, account, fund('demand', 300), state.timestamp + 5 * LENDING_YEAR_MS)).toBeUndefined();
 });
 
 test('withdrawn terms (expired now) stop new savings', () => {

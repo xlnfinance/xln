@@ -2,7 +2,7 @@ import type { RuntimeAdapter } from '../../api/runtime-adapter/types';
 import type { readLendingEvidence } from '../../api/runtime-adapter/read/lending-evidence';
 import type { AccountFrame } from '../../../types/account';
 import type { LendingBankTerms, LendingFacility, LendingLoan } from '../../../types/finance/lending';
-import { creditUsd, type CreditFacts } from './policy';
+import { creditFacilityKey, creditUsd, type CreditFacts } from './policy';
 import type { CreditRequest } from './proof';
 import type { CreditLedger } from './ledger';
 
@@ -31,8 +31,47 @@ export async function readCreditEvidence(adapter: RuntimeAdapter, r: CreditReque
       row.depositoryAddress === account.state.domain.depositoryAddress,
   );
   if (!terms || terms.expiresAt <= now) throw new Error('BANK_TERMS_UNAVAILABLE');
-  const facts = creditFacts(account, book, committedFrames, now, r, firstSeenAt);
-  return { signerId, atHeight, jNonce: account.state.jNonce, accountRoot: account.currentFrame.accountStateRoot, firstSeenAt, facts, terms };
+  const drawn = book.loans
+    .filter(row => row.status !== 'repaid' && creditFacilityKey(row) === creditFacilityKey(r))
+    .reduce((sum, row) => sum + row.principalAmount, 0n);
+  // Open loans are drawn from the facility too, so it has to cover them and the new one.
+  const maxPrincipal = drawn + BigInt(r.amount);
+  // The sum is read first: a reservation of another process after it makes the ledger refuse the decision.
+  const spentUsd = ledger.spent(r);
+  const facts = creditFacts(account, book, committedFrames, now, r, firstSeenAt, ledger.facilities(r));
+  return { signerId, maxPrincipal, spentUsd, atHeight, jNonce: account.state.jNonce, accountRoot: account.currentFrame.accountStateRoot, firstSeenAt, facts, terms };
+}
+
+/** Loans are drawn from the facility of their asset and term, and today's reservation is the approval of that same
+ * facility. So the three are one exposure and the largest counts, never the sum. For the asset and term asked for,
+ * the new facility covers the open loans and the request; only what an earlier approval exceeds it by is added. */
+function creditExposureUsd(
+  book: CreditBook,
+  now: number,
+  request: CreditRequest,
+  reservedUsd: ReadonlyMap<string, bigint>,
+): bigint {
+  const approvedUsd = new Map(reservedUsd);
+  for (const row of book.facilities) {
+    if (row.expiresAt <= now || row.maxPrincipal <= 0n) continue;
+    const usd = creditUsd(row.tokenId, row.maxPrincipal);
+    if (usd > (approvedUsd.get(creditFacilityKey(row)) ?? 0n)) approvedUsd.set(creditFacilityKey(row), usd);
+  }
+  const drawnUsd = new Map<string, bigint>();
+  for (const row of book.loans) {
+    if (row.status === 'repaid' || row.principalAmount <= 0n) continue;
+    const key = creditFacilityKey(row);
+    drawnUsd.set(key, (drawnUsd.get(key) ?? 0n) + creditUsd(row.tokenId, row.principalAmount));
+  }
+  const requested = creditFacilityKey(request);
+  const requestUsd = creditUsd(request.tokenId, BigInt(request.amount));
+  let exposureUsd = 0n;
+  for (const key of new Set([...approvedUsd.keys(), ...drawnUsd.keys()])) {
+    const approved = (approvedUsd.get(key) ?? 0n) - (key === requested ? requestUsd : 0n);
+    const drawn = drawnUsd.get(key) ?? 0n;
+    exposureUsd += approved > drawn ? approved : drawn;
+  }
+  return exposureUsd;
 }
 
 function creditFacts(
@@ -42,6 +81,7 @@ function creditFacts(
   now: number,
   request: CreditRequest,
   firstSeenAt: number,
+  reservedUsd: ReadonlyMap<string, bigint>,
 ): CreditFacts {
   let volumeUsd = 0n;
   for (const frame of frames)
@@ -61,18 +101,11 @@ function creditFacts(
       volumeUsd += creditUsd(tx.data.tokenId, tx.data.amount);
     }
   const loans = book.loans;
-  const exposureUsd =
-    book.facilities
-      .filter(row => row.expiresAt > now)
-      .reduce((sum, row) => sum + (row.maxPrincipal > 0n ? creditUsd(row.tokenId, row.maxPrincipal) : 0n), 0n) +
-    loans
-      .filter(row => row.status !== 'repaid' && row.principalAmount > 0n)
-      .reduce((sum, row) => sum + creditUsd(row.tokenId, row.principalAmount), 0n);
   return {
     chainId: account.state.domain.chainId,
     ageDays: Math.max(0, Math.floor((now - firstSeenAt) / 86_400_000)),
     volumeUsd,
-    exposureUsd,
+    exposureUsd: creditExposureUsd(book, now, request, reservedUsd),
     repaid: loans.filter(row => row.status === 'repaid' && row.updatedAt <= row.dueAt).length,
     epochChanged: account.state.jNonce !== 0,
     adverse:

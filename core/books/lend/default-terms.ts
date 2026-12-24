@@ -18,12 +18,14 @@ const DEFAULT_BANK_RATES: Readonly<Record<LendingTermId, DefaultRates>> = {
   '1m': { savingsInterestBps: 30, loanInterestBps: 60 },
 };
 const DEFAULT_TERM_IDS: readonly LendingTermId[] = ['demand', '1h', '1d', '1m'];
+/** Nobody publishes the default offer a second time, so it stands until the bank changes or withdraws it. */
+const DEFAULT_OFFER_MS = 100 * LENDING_YEAR_MS;
 
 /**
  * The `lendingSetTerms` commands a hub publishes once at bootstrap through its
  * own authenticated Entity governance. Terms carry rates only, never amounts;
  * borrowing still requires a separate per-borrower `lendingApprove`.
- * Each offer stays valid for one year from `now` (the Runtime clock).
+ * Each offer is dated a hundred years from `now` (the Runtime clock).
  */
 export const buildDefaultBankTermsTxs = (
   domain: AccountStateDomain,
@@ -31,7 +33,7 @@ export const buildDefaultBankTermsTxs = (
   now: number,
 ): EntityTx[] => {
   if (!Number.isSafeInteger(now) || now <= 0) throw new Error(`DEFAULT_BANK_TERMS_CLOCK_INVALID:${now}`);
-  const expiresAt = now + LENDING_YEAR_MS;
+  const expiresAt = now + DEFAULT_OFFER_MS;
   return tokenIds.flatMap(tokenId => DEFAULT_TERM_IDS.map((termId): EntityTx => ({
     type: 'lendingSetTerms',
     data: {

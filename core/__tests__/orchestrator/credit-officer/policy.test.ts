@@ -9,7 +9,7 @@ import {
   scoreCredit,
   type CreditFacts,
 } from '../../../node/orchestrator/credit-officer/policy';
-import { CreditLedger } from '../../../node/orchestrator/credit-officer/ledger';
+import { CreditLedger, type CreditReservation } from '../../../node/orchestrator/credit-officer/ledger';
 import {
   creditDay,
   decodeCreditRequest,
@@ -95,15 +95,19 @@ test('proof binds hub, borrower, UTC day, token, amount and term', () => {
 test('proof replay and allowance reservations survive database reopen and competing connections', () => {
   const dir = mkdtempSync(join(tmpdir(), 'xln-credit-ledger-'));
   let ledger = new CreditLedger(join(dir, 'ledger.sqlite'));
+  const small: CreditReservation = { approved: true, usd: 1n, facilityUsd: 1n, spentUsd: 50_000_000n };
   try {
-    ledger.record(request, 50_000_000n, true, { request });
+    ledger.record(request, { approved: true, usd: 50_000_000n, facilityUsd: 60_000_000n, spentUsd: 0n }, { request });
     ledger.close();
     ledger = new CreditLedger(join(dir, 'ledger.sqlite'));
     expect(ledger.spent(request)).toBe(50_000_000n);
-    expect(() => ledger.record(request, 1n, true, {})).toThrow('PROOF_REUSED');
+    expect(ledger.facilities(request)).toEqual(new Map([['1:1d', 60_000_000n]]));
+    expect(() => ledger.record(request, small, {})).toThrow('PROOF_REUSED');
     const competitor = new CreditLedger(join(dir, 'ledger.sqlite'));
     try {
-      expect(() => competitor.record({ ...request, nonce: '1' }, 1n, true, {}, 50_000_000n)).toThrow('DAILY_LIMIT');
+      expect(() => competitor.record({ ...request, nonce: '1' }, { ...small, spentUsd: 0n }, {})).toThrow('OFFICER_BUSY');
+      competitor.record({ ...request, nonce: '1' }, small, {});
+      expect(ledger.spent(request)).toBe(50_000_001n);
     } finally {
       competitor.close();
     }

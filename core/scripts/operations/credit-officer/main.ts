@@ -28,6 +28,8 @@ const server = Bun.serve({
   hostname: '127.0.0.1',
   port,
   maxRequestBodySize: 4096,
+  // A request waits for the ones before it. Bun cuts a silent connection after 10 seconds, the proxy waits for 25.
+  idleTimeout: 30,
   fetch: creditOfficerHttp(new CreditOfficer(ledger, adapters), new Set(adapters.keys())),
 });
 console.log(`CREDIT_OFFICER_READY port=${server.port} hubs=${adapters.size}`);

@@ -20,8 +20,12 @@ export type CreditFacts = {
   repaid: number;
   adverse: boolean;
   epochChanged: boolean;
+  /** What the borrower may owe besides this request once it is approved. */
   exposureUsd: bigint;
 };
+
+/** An asset and a term have one facility: a new approval replaces the old one. */
+export const creditFacilityKey = (row: { tokenId: number; termId: string }): string => `${row.tokenId}:${row.termId}`;
 
 /** Round exposure UP: splitting requests must never erase a fractional micro-dollar. */
 export function creditUsd(tokenId: number, amount: bigint): bigint {

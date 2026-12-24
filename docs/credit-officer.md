@@ -16,6 +16,10 @@ $50 base, $100 after 7 days/$100 settled outbound volume/1 on-time repayment,
 $500 after 30 days/$1,000 volume/3 repayments. Borrower exposure and daily
 facility issuance are capped at $500. Daily issuance is an approval budget;
 the existing facility remains revolving, not a cap on gross payment turnover.
+An asset and a term have one facility. Its open loans, its committed cap and
+today's reservation are one exposure, so the largest counts, never the sum. A new
+approval replaces the old one and covers the open loans plus the requested amount.
+Requests to one hub wait for each other; none is refused because another is running.
 
 All values use integer USD micros and the canonical committed token catalog.
 Exposure rounds up. One committed runtime read binds bank authority, the
@@ -37,8 +41,9 @@ ambiguous submissions retain their reservation. Financial recovery is still
 owned solely by the hub's checkpoint/WAL and authenticated command frontier.
 The service logs evidence and submission/denial separately. It fails closed
 on unavailable reads, expired capability, storage errors or command failure.
-Restart the orchestrator to mint a new 24-hour officer capability after expiry.
-Officer startup failures are reported and trigger bounded officer-only cleanup; approval requests return HTTP 503 while hubs keep running.
+The orchestrator starts the officer with a new 24-hour capability one hour before the old one ends.
+An officer that exits or fails to start is reported, cleaned up within two seconds without touching a hub, and started again after five; until then approval requests return HTTP 503 while hubs keep running.
+A command without an answer is sent again unchanged for up to 20 seconds; the hub takes it only once.
 Testnet accepts limits per address and advance mining of daily proofs; neither establishes unique borrower identity.
 
 Tests: `bun test core/__tests__/orchestrator/credit-officer`.
