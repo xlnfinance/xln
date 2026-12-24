@@ -8,6 +8,7 @@ import { Toasts } from './Toasts';
 import { Palette } from './Palette';
 import { JurisdictionBanner } from './JurisdictionBanner';
 import { ProtectionNotice } from './ProtectionNotice';
+import { TowerNotices } from './NewerState';
 import { WebSecurityBanner } from './WebSecurityBanner';
 import { Tour } from './Tour';
 import { Guide } from './guide/Guide';
@@ -114,6 +115,8 @@ export function Shell({ children }: { children: ReactNode }) {
     <>
       <WebSecurityBanner chainId={network?.chainId} />
       {config && <JurisdictionBanner wallet={wallet} />}
+      {/* The balance below is an old one and a payment from it is not answered, so this stands before both. */}
+      <TowerNotices />
       <ProtectionNotice />
       {config && board && <BoardNotice wallet={wallet} board={board} />}
       {/* Asset refresh must not remount the guide and replay its chapter navigation. */}

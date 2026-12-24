@@ -10,7 +10,6 @@ import { useApp } from '../runtime/store';
 import { timeAgo } from '../runtime/format';
 import { announceRecoveryChange, backUpToTowers, RECOVERY_CHANGED } from '../runtime/backup-records';
 import { useBackupState, useTowerFindings } from '../runtime/backup-state';
-import { TowerNotices } from './NewerState';
 import {
   defaultTowerUrl,
   normalizeTowerUrl,
@@ -156,7 +155,6 @@ export function Watchtower({ accountCount }: { accountCount: number }) {
       >
         {backup?.label ?? 'This wallet runs on another machine. This device has no copy to back up.'}
       </p>
-      <TowerNotices />
       <p className="note" style={{ marginTop: 8 }}>
         A watchtower keeps an encrypted backup. The key stays on this device.
         Keep this wallet open during a swap across networks: a tower cannot finish it for you.

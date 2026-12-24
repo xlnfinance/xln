@@ -57,7 +57,7 @@ export function TowerNotices() {
   return (
     <>
       {findings.map(finding => (
-        <div key={finding.url} className="note" role="alert" data-testid="tower-notice" data-state={finding.state}>
+        <section key={finding.url} className="notice" role="alert" data-testid="tower-notice" data-state={finding.state}>
           <p>{findingText(finding)}</p>
           {finding.state === 'newer' && (
             <button type="button" className="btn primary sm" disabled={busy} onClick={() => void load(finding.url)}>
@@ -65,7 +65,7 @@ export function TowerNotices() {
             </button>
           )}
           {error && <ErrorText message={error} />}
-        </div>
+        </section>
       ))}
     </>
   );

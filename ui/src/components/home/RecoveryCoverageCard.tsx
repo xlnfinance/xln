@@ -6,7 +6,6 @@ import { getEmbeddedEnv } from '../../runtime/adapter';
 import { RECOVERY_CHANGED } from '../../runtime/backup-records';
 import { useBackupFile } from '../../runtime/backup-file';
 import { useBackupState, type BackupState } from '../../runtime/backup-state';
-import { TowerNotices } from '../NewerState';
 import { peekXLN } from '../../runtime/xln-loader';
 import { useApp } from '../../runtime/store';
 import { activeTowers, readTowerCoverage, recoveryLookupKey, type TowerCoverage } from '../../runtime/recovery';
@@ -82,7 +81,6 @@ export function RecoveryCoverageCard({ wallet, disputedCount }: { wallet: Pick<W
             backup brings your balance back then.
           </p>
         )}
-        <TowerNotices />
         {backup.state === 'current' ? null : (
           <button
             type="button"
