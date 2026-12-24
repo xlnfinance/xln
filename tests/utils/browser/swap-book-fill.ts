@@ -8,6 +8,19 @@ import { readAccount, readOrders, expectDeliveryDrained, readTicket, ticketAtBes
 import { choose } from '../../../ui/tests/wallet-ui';
 import { API_BASE_URL } from '../e2e-baseline';
 
+/** Notes every set of new order notices from now on, so a notice that a fill replaces at once is not missed. */
+const watchOrderNotices = (page: Page) => page.evaluateHandle(() => {
+  const rows = () => [...document.querySelectorAll('.toasts > .toast')];
+  const earlier = new Set(rows());
+  const seen: string[][] = [];
+  const observer = new MutationObserver(() => {
+    const shown = rows().filter(row => !earlier.has(row)).map(row => row.textContent ?? '').filter(text => /\border\b/i.test(text));
+    if (shown.length > 0 && shown.join('\n') !== seen.at(-1)?.join('\n')) seen.push(shown);
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+  return { seen, stop: () => observer.disconnect() };
+});
+
 /** One actual book click must bind the ticket, signed fill, balances and both Account owners. */
 export async function verifyBookFill(page: Page, info: TestInfo, entityId: string, side: 'ask' | 'bid') {
   const funded = await fundManualSwapAccount(page, side === 'bid');
@@ -76,10 +89,8 @@ export async function executeBookFill(
   };
   page.on('request', onRequest);
   try {
-    await expect(page.getByRole('status').filter({ hasText: 'Order placed:' })).toHaveCount(0);
+    const notices = await watchOrderNotices(page);
     await submit.click();
-    await expect(page.getByRole('status').filter({ hasText: 'Order placed:' })).toHaveCount(1);
-    const placedMs = Date.now() - started;
     let after = before;
     await expect
       .poll(
@@ -98,6 +109,11 @@ export async function executeBookFill(
       )
       .toEqual({ received: true, pending: false, mempool: 0, offers: 0, holdsZero: true });
     const closedMs = Date.now() - started;
+    // The order may wait on screen first. Its one notice ends as the fill with its receipt, and never stands beside it.
+    await expect.poll(() => notices.evaluate(({ seen }) => seen.at(-1)?.at(-1) ?? '')).toMatch(/^Order filled: .+Receipt/);
+    const orderNotices = await notices.evaluate(({ seen, stop }) => (stop(), seen));
+    for (const shown of orderNotices) expect(shown).toHaveLength(1);
+    for (const [waiting] of orderNotices.slice(0, -1)) expect(waiting).toMatch(/^Order placed: /);
     const orders = await readOrders(page, hubId);
     expect(orders.items).toHaveLength(priorOrders.items.length + 1);
     expect(orders.items.filter(order => priorIds.has(order.offerId))).toEqual(priorOrders.items);
@@ -209,7 +225,7 @@ export async function executeBookFill(
         orders,
         synchronizedAccount: synchronized.account,
         tokens,
-        placedMs,
+        orderNotices,
         closedMs,
         idleStartMs,
         idleEndMs,
