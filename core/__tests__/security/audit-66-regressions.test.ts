@@ -135,6 +135,12 @@ describe('Audit 66-item closing regressions', () => {
     await expect(
       decryptRuntimeRecoveryBundle({ ...encrypted, compression: 'brotli' as never }, TEST_MNEMONIC),
     ).rejects.toThrow('RECOVERY_BUNDLE_COMPRESSION_UNSUPPORTED');
+    // One changed digit, and a text that is no hex any more: the person must read the same reason for both.
+    const { ciphertext } = encrypted;
+    for (const damaged of [`${ciphertext.slice(0, -1)}${ciphertext.endsWith('0') ? '1' : '0'}`, ciphertext.slice(1)]) {
+      await expect(decryptRuntimeRecoveryBundle({ ...encrypted, ciphertext: damaged }, TEST_MNEMONIC))
+        .rejects.toThrow('RECOVERY_BUNDLE_DAMAGED');
+    }
 
     // delayed_last_resort action lookup key propagates through buildRuntimeRecoveryCandidate.
     const actionKey = deriveRuntimeRecoveryActionLookupKey(runtimeId, TEST_MNEMONIC, entityHex(0x01), entityHex(0x02));

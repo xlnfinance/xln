@@ -254,7 +254,8 @@ export function Gate() {
     try {
       await work(controller.signal);
     } catch (workError) {
-      const message = workError instanceof Error ? workError.message : String(workError);
+      // Some errors of the browser have a name and no text. None of them may end the work without a word.
+      const message = workError instanceof Error ? workError.message || workError.name : String(workError);
       if (controller.signal.aborted && !message.includes('rollback failed')) return;
       setError(message);
       setBusyStep(null);

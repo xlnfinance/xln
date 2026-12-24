@@ -42,6 +42,13 @@ test('a refused swap says what to do', () => {
   ] as const) expect(walletErrorParts(raw)).toEqual({ sentence, details: raw });
 });
 
+test('a backup that does not open says why and what to do', () => {
+  expect(walletErrorParts('RECOVERY_BUNDLE_DAMAGED').sentence)
+    .toBe('This backup is damaged and does not open. Choose another copy of the file, or restore from your backup tower.');
+  expect(walletErrorParts('RECOVERY_BUNDLE_TRUSTED_RUNTIME_ID_MISMATCH:derived=0x11:encrypted=0x22').sentence)
+    .toBe('This backup belongs to another wallet. Check your name, passphrase and level, or your words, or choose another file.');
+});
+
 test('a missing network fee names the coin of every network', () => {
   for (const raw of ['insufficient funds for gas * price + value', 'missing revert data (action="estimateGas", data=null)'])
     expect(walletErrorParts(raw).sentence).toContain('ETH, or TRX on Tron');

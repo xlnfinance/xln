@@ -71,14 +71,25 @@ const sealAesGcm = async (keyBytes: Uint8Array, plaintext: Uint8Array): Promise<
   return { iv: ethers.hexlify(iv), ciphertext: ethers.hexlify(new Uint8Array(ciphertext)) };
 };
 
-const openAesGcm = async (keyBytes: Uint8Array, sealed: SealedBytes, ivCode: string): Promise<Uint8Array> => {
+const openAesGcm = async (
+  keyBytes: Uint8Array,
+  sealed: SealedBytes,
+  ivCode: string,
+  damagedCode: string,
+): Promise<Uint8Array> => {
   const iv = ethers.getBytes(sealed.iv);
   if (iv.byteLength !== AES_GCM_IV_BYTES) throw new Error(`${ivCode}:${iv.byteLength}`);
-  return new Uint8Array(await crypto.subtle.decrypt(
-    { name: 'AES-GCM', iv: toOwnedArrayBuffer(iv) },
-    await importAesGcmKey(keyBytes),
-    toOwnedArrayBuffer(ethers.getBytes(sealed.ciphertext)),
-  ));
+  const key = await importAesGcmKey(keyBytes);
+  try {
+    return new Uint8Array(await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: toOwnedArrayBuffer(iv) },
+      key,
+      toOwnedArrayBuffer(ethers.getBytes(sealed.ciphertext)),
+    ));
+  } catch (cause) {
+    // A browser refuses changed bytes with an error that has no text.
+    throw new Error(damagedCode, { cause });
+  }
 };
 
 const gzipBytes = async (bytes: Uint8Array): Promise<Uint8Array> => {
@@ -168,6 +179,7 @@ export const decryptTowerPayloadWithWatchSeed = async (
     deriveTowerWatchSeedPayloadAesKeyBytes(watchSeed),
     { iv: parsed['iv'], ciphertext: parsed['ciphertext'] },
     'TOWER_PAYLOAD_IV_LENGTH_INVALID',
+    'TOWER_PAYLOAD_DAMAGED',
   ));
 };
 
@@ -292,6 +304,7 @@ export const decryptRuntimeRecoveryBundle = async (
     deriveAesKeyBytes(trustedRuntimeId, runtimeSeed),
     encrypted,
     'RECOVERY_BUNDLE_IV_LENGTH_INVALID',
+    'RECOVERY_BUNDLE_DAMAGED',
   );
   let validated: RuntimeRecoveryBundleV1;
   try {
