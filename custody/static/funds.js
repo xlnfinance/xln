@@ -49,9 +49,9 @@ function paymentIntent(value) {
 // The pasted intent prefills the form once. Explicit edits remain authoritative.
 export function xlnWithdrawal(address, amount, tokenId) {
   const { entity: to, user } = paymentIntent(address) ?? {};
-  if (!to) throw new Error('Enter a valid XLN invoice or destination entity id');
+  if (!to) throw new Error('Enter a valid xln invoice or wallet address');
   // A shared account finds its customer by this reference, and a withdrawal cannot carry it.
-  if (user) throw new Error('This invoice credits a customer of a shared account. Pay it from your XLN wallet.');
+  if (user) throw new Error('This invoice credits a customer of a shared account. Pay it from your wallet.');
   return { targetEntityId: to, amount, tokenId };
 }
 
@@ -69,13 +69,13 @@ function invoiceMarkup(me, tokenId, amount, walletUrl) {
   return (
     '<div class="invoice">' +
     qr(href) +
-    '<div><p class="note">Scan in XLN or open your wallet. Credit follows confirmed payment.</p>' +
+    '<div><p class="note">Scan with your wallet or open it here. Credit follows confirmed payment.</p>' +
     '<div class="deposit-invoice-string">' +
     esc(invoice) +
     '</div></div></div>' +
     '<div class="actions"><button type="button" class="primary" data-open-wallet-href="' +
     esc(href) +
-    '">Open XLN wallet</button>' +
+    '">Open wallet</button>' +
     '<button type="button" class="soft" data-copy-invoice="' +
     esc(invoice) +
     '">Copy invoice</button></div>'
@@ -190,7 +190,7 @@ export function createFunds(state, refresh, askWallet) {
     text('withdraw-network', sim() ? 'Simulation' : asset.network);
     text(
       'target-label',
-      xln ? 'XLN payment address or invoice' : sim() ? 'Test destination' : asset.network + ' address',
+      xln ? 'Wallet address or invoice' : sim() ? 'Test destination' : asset.network + ' address',
     );
     // The login shared the wallet's own payment address, so the usual destination needs no pasting.
     const own = state.me?.delivery?.entityId;

@@ -621,7 +621,7 @@ test.describe('E2E Custody Flow', () => {
       expect(account.runtimeId).toBe(alice.runtimeId);
       await expect(custodyPage.getByRole('heading', { name: 'Deposit' })).toBeVisible({ timeout: 15_000 });
       await expect(custodyPage.locator('.deposit-qr-image').first()).toBeVisible({ timeout: 60_000 });
-      await expect(custodyPage.getByRole('button', { name: /^Open XLN wallet/i })).toBeVisible({ timeout: 60_000 });
+      await expect(custodyPage.getByRole('button', { name: /^Open wallet/i })).toBeVisible({ timeout: 60_000 });
       await flowStep('Try to withdraw money that is not there: it is refused.');
       await custodyPage.screenshot({ path: test.info().outputPath('custody-dashboard-initial.png'), fullPage: true });
 

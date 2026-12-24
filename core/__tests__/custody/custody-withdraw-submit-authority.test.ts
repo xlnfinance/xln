@@ -12,5 +12,5 @@ test('the reviewed token and visible amount override pasted invoice defaults', (
       tokenId: 1,
     });
   }
-  expect(() => xlnWithdrawal('invalid', '0.35', 1)).toThrow('Enter a valid XLN invoice');
+  expect(() => xlnWithdrawal('invalid', '0.35', 1)).toThrow('Enter a valid xln invoice');
 });

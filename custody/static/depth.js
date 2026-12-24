@@ -8,7 +8,7 @@ const priceAt = (level, pair) => (level ? px(level.price, pair) : '—');
 
 export function renderPair(pair) {
   text('pair', pair.base.symbol + ' / ' + pair.quote.symbol);
-  document.title = pair.base.symbol + '/' + pair.quote.symbol + ' · XLN Bridge';
+  document.title = pair.base.symbol + '/' + pair.quote.symbol + ' · xln Bridge';
   byId('pair-icon').innerHTML = mark(pair.base.symbol);
   each('[data-base]', node => {
     node.textContent = pair.base.symbol;
@@ -68,7 +68,7 @@ function renderDepth({ bids, asks }, pair) {
     '<svg role="img" aria-label="' +
     heading +
     '" viewBox="0 0 480 192" preserveAspectRatio="none">' +
-    '<path d="M0 11H480 M0 55H480 M0 100H480 M0 144H480 M0 188H480 M120 11V188 M240 11V188 M360 11V188" stroke="#dfe5e2" stroke-dasharray="3 4"/>' +
+    '<path d="M0 11H480 M0 55H480 M0 100H480 M0 144H480 M0 188H480 M120 11V188 M240 11V188 M360 11V188" stroke="#e4e4e7" stroke-dasharray="3 4"/>' +
     plot(bids, 'bid', x, y) +
     plot(asks, 'ask', x, y) +
     '</svg>' +

@@ -62,7 +62,7 @@ export function createTicket(state, refresh, login, fund) {
     );
     review.classList.toggle('sell-action', !buy && Boolean(me));
     review.disabled = submitting || (Boolean(me) && !state.ready);
-    review.textContent = me ? 'Review ' + form.side + ' · ' + pair.base.symbol : 'Connect XLN to trade';
+    review.textContent = me ? 'Review ' + form.side + ' · ' + pair.base.symbol : 'Connect wallet to trade';
     text('order-error', '');
     let rows = [
       ['Required balance', '—'],

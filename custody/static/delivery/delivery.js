@@ -21,7 +21,7 @@ const statuses = {
   submitting: 'Submitting delivery',
   sent: 'Sent · awaiting settlement',
   bank_pending: 'Waiting for test operator',
-  finalized: 'Delivered to XLN',
+  finalized: 'Delivered to your wallet',
   failed: 'Delivery failed',
   expired: 'Quote expired',
   review: 'Held for reconciliation',
@@ -46,23 +46,23 @@ function explanation(record) {
     case 'bank_pending':
       return 'Give this request ID to the local test operator. No funds move until the operator approves this sandbox credit.';
     case 'sent':
-      return 'The payment is on its way to your XLN wallet. You can close this window and check back here.';
+      return 'The payment is on its way to your wallet. You can close this window and check back here.';
     case 'submitting':
       return 'Your request is being processed. You can close this window and check back here.';
     case 'finalized':
-      return 'The XLN transfer is complete. Check the destination above in your wallet.';
+      return 'The transfer is complete. Check your wallet.';
     case 'failed':
-      return 'XLN delivery failed. After a successful conversion, the proceeds remain in your custody balance.';
+      return 'Delivery to your wallet failed. After a successful conversion, the proceeds remain in your custody balance.';
     case 'review':
       return 'Your reserve is held in custody until reconciliation. Do not submit this request again. Reopen this panel to check for an update.';
     case 'expired':
       return 'Review a new quote to continue.';
     default:
       if (record.asset === record.source)
-        return 'Transfer to the XLN address you approved at login. Route fees are included.';
+        return 'Transfer to the wallet address you approved at login. Route fees are included.';
       return bank
         ? 'Local bank sandbox only. A separate test operator must approve this request. No real money is involved.'
-        : 'This converts your custody balance and sends the proceeds to your XLN wallet. If delivery fails after conversion, the proceeds stay in custody.';
+        : 'This converts your custody balance and sends the proceeds to your wallet. If delivery fails after conversion, the proceeds stay in custody.';
   }
 }
 
@@ -129,7 +129,7 @@ export function createDelivery(state, refresh, fund) {
       const quoteSymbol = source.value === 'USD' ? 'USDC' : from?.rail === 'xln' ? from.symbol : null;
       const destinations = choices.filter(row => row.rail === 'xln' && (!quoteSymbol || row.symbol === quoteSymbol));
       const wanted = asset.value || 'USDC';
-      asset.replaceChildren(...destinations.map(row => new Option(row.symbol + ' · XLN', row.symbol)));
+      asset.replaceChildren(...destinations.map(row => new Option(row.symbol + ' · wallet', row.symbol)));
       if (destinations.some(row => row.symbol === wanted)) asset.value = wanted;
       optionsKey = JSON.stringify([sources, choices.map(row => row.symbol), source.value]);
     }
@@ -153,7 +153,7 @@ export function createDelivery(state, refresh, fund) {
         : bank
           ? 'Local bank sandbox · 1 test USD = 1 USDC before fees. A test operator must approve the request. No real funds.'
           : source.value === asset.value
-            ? 'The XLN route fee comes out of this amount. Select Max to send your available balance.'
+            ? 'The network route fee comes out of this amount. Select Max to send your available balance.'
             : 'Pay from your custody balance. ' +
               (market ? 'Order step ' + format(market.lot, source.value) + '. ' : '') +
               'Review the rate and fees before confirming.',
@@ -185,7 +185,7 @@ export function createDelivery(state, refresh, fund) {
     warn('');
     show('receive-form', true);
     show('receive-review', false);
-    text('receive-title', 'Withdraw to XLN wallet');
+    text('receive-title', 'Withdraw to your wallet');
     syncForm();
   }
 
@@ -217,8 +217,8 @@ export function createDelivery(state, refresh, fund) {
     warn(editable && submissionError ? submissionError : '');
     show('receive-form', false);
     show('receive-review', true);
-    text('receive-title', quoted ? 'Review delivery' : 'XLN delivery');
-    text('receive-caption', record.status === 'finalized' ? 'Received in XLN' : 'XLN amount after fees');
+    text('receive-title', quoted ? 'Review delivery' : 'Delivery to your wallet');
+    text('receive-caption', record.status === 'finalized' ? 'Received in your wallet' : 'Amount after fees');
     text('receive-net', format(record.net, unit));
     status.dataset.status = record.status;
     text('receive-status', statuses[record.status]);
@@ -235,7 +235,7 @@ export function createDelivery(state, refresh, fund) {
             ['Before fees', format(record.gross, unit)],
             ['Trading fee', format(record.tradeFee, unit)],
           ]),
-      ['XLN route fee', format(record.routeFee, unit)],
+      ['Route fee', format(record.routeFee, unit)],
     ];
     const decimals = state.config.assets.find(row => row.symbol === unit)?.decimals;
     if (decimals != null) {
@@ -249,7 +249,7 @@ export function createDelivery(state, refresh, fund) {
     show('receive-edit', editable);
     show('receive-done', !editable);
     text('receive-done', tracking ? 'Close' : 'Done');
-    text('receive-confirm', bank ? 'Request test credit' : direct ? 'Send to XLN' : 'Convert and send');
+    text('receive-confirm', bank ? 'Request test credit' : direct ? 'Send to wallet' : 'Convert and send');
     if (quoted) {
       tick();
       expiry = setInterval(tick, 1000);
@@ -381,7 +381,7 @@ export function createDelivery(state, refresh, fund) {
         trigger.dataset.pending = 'true';
         show('receive-form', false);
         show('receive-review', false);
-        text('receive-title', 'Checking XLN delivery…');
+        text('receive-title', 'Checking the delivery…');
         warn('');
         dialog.showModal();
         follow();

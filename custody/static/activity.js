@@ -190,7 +190,7 @@ export function createHistory(state, refresh, fund) {
       fills: () => fills(me),
       transfers: () => transfers(me),
     };
-    const next = me ? pages[tab]() : empty('Log in with your XLN wallet to view account activity.');
+    const next = me ? pages[tab]() : empty('Log in with your wallet to view account activity.');
     if (next === rendered) return;
     rendered = next;
     node.innerHTML = next;

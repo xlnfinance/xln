@@ -50,7 +50,7 @@ export function parseXlnLoginLink(
   const local = (host: string) => ['localhost', '127.0.0.1', '[::1]'].includes(host);
   const loopback = local(wallet.hostname) && local(url.hostname) && url.protocol === wallet.protocol;
   if (bridge !== url.origin || (!loopback && (url.protocol !== 'https:' || bridge !== allowed))) {
-    throw new Error('This site is not an approved XLN Bridge.');
+    throw new Error('This site is not an approved xln Bridge.');
   }
   return { bridge, id };
 }

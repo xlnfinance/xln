@@ -10,7 +10,7 @@
   content: "";
   top: -3px;
   right: -3px;
-  border: 2px solid #e1ede6;
+  border: 2px solid #ececee;
   background: #f5aa35;
   width: 9px;
   height: 9px;
@@ -26,7 +26,7 @@
   display: grid;
   gap: 12px;
   padding: 16px;
-  background: #f5f8f5;
+  background: #f4f4f5;
   border: 1px solid var(--rule);
   border-radius: 14px;
 }
@@ -67,7 +67,7 @@
   justify-items: center;
   gap: 6px;
   border-radius: 14px;
-  background: #e8f6ef;
+  background: #e4f0eb;
   color: var(--accent);
   padding: 17px;
   text-align: center;
@@ -80,7 +80,7 @@
   line-height: 1.22;
   overflow-wrap: anywhere;
   max-width: 100%;
-  color: #133e32;
+  color: #151517;
 }
 #receive-status {
   background: #ffffffcc;

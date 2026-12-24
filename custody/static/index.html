@@ -3,8 +3,8 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>XLN Bridge · Spot exchange</title>
-    <meta name="description" content="Trade native coins against XLN assets through one custodial spot order book." />
+    <title>xln Bridge · Spot exchange</title>
+    <meta name="description" content="Buy and sell BTC, SOL and ten more coins against USDC, USDT and WETH. A test network with test money." />
     <link rel="stylesheet" href="/styles.css" />
     <link rel="stylesheet" href="/delivery/delivery.css" />
     <link rel="stylesheet" href="/delivery/payout.css" />
@@ -13,22 +13,22 @@
   <body>
     <header>
       <div class="wrap top">
-        <a class="brand" href="#trade" aria-label="XLN Bridge home">
-          <svg viewBox="0 0 36 36" fill="none" aria-hidden="true">
-            <rect width="36" height="36" rx="10" fill="#143d34" />
-            <path d="M6 26 18 6l12 20H6Zm4-7h16m-12-6h8" stroke="#bcffe1" stroke-width="2" stroke-linejoin="round" />
+        <a class="brand" href="#trade" aria-label="xln Bridge home">
+          <svg viewBox="-20 -20 140 140" fill="#fff" aria-hidden="true">
+            <rect x="-20" y="-20" width="140" height="140" rx="32" fill="#101012" />
+            <path fill-rule="evenodd" d="M50 5 100 92H0ZM50 19 41 35H59ZM37 42 27 60H73L63 42ZM23 67 13 85H87L77 67Z" />
           </svg>
-          <strong>XLN</strong> Bridge
+          <strong>xln</strong> Bridge
         </a>
         <nav aria-label="Exchange">
           <a href="#trade">Trade</a>
           <a href="#activity">Activity</a>
           <a href="#funds">Funds</a>
           <a href="/shop/" id="shop-link" hidden>Demo shop</a>
-          <a id="swap-link" rel="noopener noreferrer" target="_blank" hidden>XLN swaps ↗</a>
+          <a id="swap-link" rel="noopener noreferrer" target="_blank" hidden>Swap in the wallet ↗</a>
         </nav>
         <div class="right">
-          <button class="primary" id="login-button" data-login disabled>Login with XLN</button>
+          <button class="primary" id="login-button" data-login disabled>Log in with your wallet</button>
           <a id="profile" class="soft" href="#funds" hidden></a>
           <button class="quiet" id="logout-button" hidden>Log out</button>
         </div>
@@ -41,7 +41,7 @@
         <svg aria-hidden="true" viewBox="0 0 20 20" width="17" height="17" fill="none">
           <path d="M10 2v10m-4-4 4 4 4-4M3 12v4a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
-        Withdraw to XLN wallet
+        Withdraw to your wallet
       </button>
       <button class="soft" id="send-chain" type="button" aria-haspopup="dialog" aria-controls="payout-dialog" hidden>
         <svg aria-hidden="true" viewBox="0 0 20 20" width="17" height="17" fill="none">
@@ -183,15 +183,15 @@
       <section id="funds" aria-label="Custody funding">
         <div class="pane placeholder" id="funds-gate">
           <strong>Access your custody balance</strong>
-          <p>Connect your XLN wallet to deposit, place orders and withdraw.</p>
-          <button class="primary" data-login disabled>Connect XLN wallet</button>
+          <p>Connect your wallet to deposit, place orders and withdraw.</p>
+          <button class="primary" data-login disabled>Connect wallet</button>
         </div>
         <section class="pane funding" id="deposit-panel" hidden>
           <div class="panel-head">
             <h2>Deposit</h2>
             <small id="deposit-network"></small>
           </div>
-          <p class="note">The exchange holds your deposits. Withdraw to your XLN wallet to control those funds yourself.</p>
+          <p class="note">The exchange holds your deposits. Withdraw to your wallet to control those funds yourself.</p>
           <form id="deposit-form">
             <label>Asset<select id="deposit-asset" name="depositTokenId"></select></label>
             <label id="deposit-input"
@@ -245,13 +245,13 @@
         </section>
       </section>
       <footer>
-        <strong>XLN Bridge</strong
+        <strong>xln Bridge</strong
         ><span>Custodial spot trading. Network deposits and withdrawals require confirmation.</span>
       </footer>
     </main>
     <dialog id="receive-dialog" aria-labelledby="receive-title">
       <div class="panel-head">
-        <h2 id="receive-title">Withdraw to XLN wallet</h2>
+        <h2 id="receive-title">Withdraw to your wallet</h2>
         <button class="close" data-close aria-label="Close">×</button>
       </div>
       <form id="receive-form" autocomplete="off">
@@ -270,7 +270,7 @@
           </div>
         </div>
         <div class="receive-leg">
-          <label>Receive in your XLN wallet<select id="receive-asset"></select></label>
+          <label>Receive in your wallet<select id="receive-asset"></select></label>
           <div class="row small"><span>Destination</span><strong id="receive-target"></strong></div>
         </div>
         <div id="receive-info" class="note"></div>
@@ -285,7 +285,7 @@
         </div>
         <div id="receive-details"></div>
         <div class="receive-address">
-          <small>XLN destination entity</small>
+          <small>Your wallet address</small>
           <code id="receive-entity"></code>
         </div>
         <div class="receive-address" id="receive-reference" hidden>
@@ -309,7 +309,7 @@
       <form id="payout-form" autocomplete="off">
         <div class="receive-leg">
           <div class="row small">
-            <span>Pay from custody · XLN</span>
+            <span>Pay from your exchange balance</span>
             <button type="button" class="link" id="payout-deposit">Deposit USDC</button>
           </div>
           <div class="row">
@@ -378,7 +378,7 @@
     </dialog>
     <dialog id="login" aria-labelledby="login-title">
       <div class="panel-head">
-        <h2 id="login-title">Login with XLN</h2>
+        <h2 id="login-title">Log in with your wallet</h2>
         <button class="close" data-close aria-label="Close">×</button>
       </div>
       <p class="note">The exchange holds your deposits. Signing in does not transfer funds.</p>

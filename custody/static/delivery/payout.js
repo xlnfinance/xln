@@ -100,7 +100,7 @@ export function createPayout(state, refresh, fund, askWallet) {
       ? choices.some(online) ? 'This network is offline. Select another network to continue.' : 'Bitcoin and Solana withdrawals are offline. Check back when a network is available.'
       : 'Buy with your available USDC. The trading fee and the network fee come out of the purchase. The review shows both.');
     let issue = '';
-    if (enabled && !funded) issue = 'Deposit USDC from XLN to fund this purchase.';
+    if (enabled && !funded) issue = 'Deposit USDC from your wallet to fund this purchase.';
     else if (enabled && amount.value.trim()) {
       const { decimals } = token(symbol);
       try {

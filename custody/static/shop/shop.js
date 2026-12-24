@@ -81,8 +81,8 @@ function renderBasket() {
     text('checkout', 'Continue payment');
     text('pay-note', 'You already have an invoice for this order.');
   } else {
-    text('checkout', shop.available ? 'Pay with XLN' : 'Checkout offline');
-    text('pay-note', 'Scan a QR code or open your XLN wallet.');
+    text('checkout', shop.available ? 'Pay with xln' : 'Checkout offline');
+    text('pay-note', 'Scan a QR code or open your wallet.');
   }
 }
 
@@ -113,7 +113,7 @@ function setStatus(status, label) {
 function tick() {
   const seconds = Math.max(0, Math.ceil((order.expiresAt - Date.now()) / 1000));
   const time = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
-  text('expires', 'Scan with XLN · ' + time + ' remaining');
+  text('expires', 'Scan with your wallet · ' + time + ' remaining');
   // Only the server decides whether a payment arrived.
   show('instructions', seconds > 0);
   setStatus('pending', seconds ? 'Awaiting payment' : 'Pending · checking expiry…');
@@ -271,7 +271,7 @@ async function loadShop() {
   try {
     shop = await request('');
     if (!shop.products.length || shop.asset !== 'USDC') throw new Error('The menu is unavailable.');
-    document.title = shop.name + ' · XLN';
+    document.title = shop.name + ' · xln';
     document.querySelectorAll('[data-cafe]').forEach(node => { node.textContent = shop.name; });
     document.querySelectorAll('[data-network]').forEach(node => {
       node.textContent = shop.network;

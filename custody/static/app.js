@@ -178,7 +178,7 @@ byId('market-results').onclick = event => {
 
 const LOGIN_ERRORS = {
   XLN_LOGIN_BROWSER_REQUIRED: 'This login was started in another browser. Never share its code with anyone.',
-  XLN_LOGIN_CODE_INVALID: 'Wrong code. Check the code in your XLN app.',
+  XLN_LOGIN_CODE_INVALID: 'Wrong code. Check the code in your wallet.',
   XLN_LOGIN_EXPIRED: 'Login request expired.',
 };
 
@@ -194,7 +194,7 @@ async function finishLogin(id, code) {
 
 function askLoginCode(id) {
   byId('login-content').innerHTML =
-    '<form id="login-confirm"><label for="login-code">Enter the code shown in your XLN app</label>' +
+    '<form id="login-confirm"><label for="login-code">Enter the code shown in your wallet</label>' +
     '<input id="login-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required>' +
     '<button class="primary">Log in</button></form>' +
     '<p class="error" id="login-error" role="alert"></p><p class="note" id="login-status"></p>';
@@ -235,8 +235,8 @@ async function askWallet(destination) {
   const attempt = ++loginAttempt;
   const active = () => loginDialog.open && attempt === loginAttempt;
   const content = byId('login-content');
-  text('login-title', destination ? 'Allow this address' : 'Login with XLN');
-  content.textContent = 'Connecting to XLN…';
+  text('login-title', destination ? 'Allow this address' : 'Log in with your wallet');
+  content.textContent = 'Connecting to your wallet…';
   // An address that is already allowed needs no window at all.
   if (!destination && !loginDialog.open) loginDialog.showModal();
   try {
@@ -249,12 +249,12 @@ async function askWallet(destination) {
     content.innerHTML =
       (destination
         ? '<p>Your wallet must allow every new address once. Compare it there before you approve.</p>'
-        : '<p>In your XLN wallet, choose Pay → Scan QR, or open the app below. Check the site before approving.</p>') +
-      '<img class="login-qr" width="212" height="212" alt="Scan with your XLN wallet">' +
+        : '<p>In your wallet, choose Pay → Scan QR, or open the app below. Check the site before approving.</p>') +
+      '<img class="login-qr" width="212" height="212" alt="Scan with your wallet">' +
       '<strong>' +
       esc(destination ? destination.address : location.host) +
       '</strong>' +
-      '<a id="wallet-link" class="primary" target="_blank" rel="noopener noreferrer">Open XLN app ↗</a>' +
+      '<a id="wallet-link" class="primary" target="_blank" rel="noopener noreferrer">Open wallet ↗</a>' +
       '<p class="note" id="login-status"></p>';
     byId('wallet-link').href = href;
     content.querySelector('img').src = '/api/qr?data=' + encodeURIComponent(href);
@@ -278,7 +278,7 @@ async function askWallet(destination) {
       if (status === 'pending' || status === 'approved') continue;
       if (!destination) await refresh();
       if (!active()) return false;
-      throw new Error(status === 'denied' ? 'Denied in your XLN wallet.' : 'The request expired.');
+      throw new Error(status === 'denied' ? 'Denied in your wallet.' : 'The request expired.');
     }
   } catch (error) {
     if (destination && !loginDialog.open) throw error;
@@ -324,7 +324,11 @@ async function boot() {
     text('mode', sim ? 'Simulation' : testnet ? 'Testnet' : 'Custody');
     text(
       'mode-note',
-      sim ? 'Test balances only. No real deposits or withdrawals.' : 'Orders settle to your custody balance.',
+      sim
+        ? 'Test balances only. No real deposits or withdrawals.'
+        : testnet
+          ? 'Prices follow the market, orders are placed by a test market maker.'
+          : 'Orders settle to your custody balance.',
     );
     show('environment', true);
     show('shop-link', config.shop);

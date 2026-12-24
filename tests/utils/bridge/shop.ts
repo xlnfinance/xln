@@ -180,7 +180,7 @@ export async function payShop(walletPage: Page, custodyPage: Page, custodyBaseUr
     await shop.setViewportSize(desktop);
     await capture(shop, 'shop-receipt-desktop');
     await shop.reload({ waitUntil: 'domcontentloaded' });
-    await expect(shop.locator('#checkout')).toHaveText('Pay with XLN');
+    await expect(shop.locator('#checkout')).toHaveText('Pay with xln');
     await expect(shop.locator('#checkout-dialog')).toBeHidden();
     const receipt = await shop.request.get(new URL('/api/shop/orders?id=' + order.id, custodyBaseUrl).href);
     expect(receipt.ok()).toBe(true);

@@ -29,7 +29,7 @@ test('Bridge QR requires wallet consent and preserves the draft payment', { tag:
     expect((await bridge.request.get(origin + '/api/me')).status()).toBe(401);
     if (decision === 'deny') {
       await bridge.bringToFront();
-      await expect(bridge.locator('#login .error')).toHaveText('Denied in your XLN wallet.');
+      await expect(bridge.locator('#login .error')).toHaveText('Denied in your wallet.');
       await bridge.locator('#login [data-close]').click();
     } else {
       const [returned] = await Promise.all([

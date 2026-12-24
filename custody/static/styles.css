@@ -1,16 +1,16 @@
-/* XLN Bridge */
+/* xln Bridge */
 :root {
   color-scheme: light;
-  --ink: #172924;
-  --muted: #63736e;
-  --rule: #e1e7e2;
+  --ink: #151517;
+  --muted: #66666b;
+  --rule: #ececee;
   --paper: #fff;
-  --soft: #f3f6f3;
-  --accent: #00674e;
-  --bid: #007859;
-  --ask: #bc433d;
-  --mint: #dff6ec;
-  --rose: #ffebe6;
+  --soft: #f4f4f5;
+  --accent: #0c5c3e;
+  --bid: #0c7a50;
+  --ask: #b4233b;
+  --mint: #e4f0eb;
+  --rose: #fbe9ec;
   --pad: 20px;
   --gap: 14px;
   font:
@@ -20,7 +20,7 @@
     sans-serif;
   font-variant-numeric: tabular-nums;
   color: var(--ink);
-  background: #f4f5f1;
+  background: #f4f4f5;
   scroll-padding-top: 52px;
 }
 * {
@@ -85,7 +85,7 @@ select {
   touch-action: manipulation;
 }
 :focus-visible {
-  outline: 3px solid #459a8f;
+  outline: 3px solid #0c5c3e66;
   outline-offset: 2px;
 }
 a,
@@ -161,13 +161,13 @@ dt {
   color: white;
 }
 .primary:not(:disabled):hover {
-  background: #004d3a;
+  background: #084730;
 }
 .primary.sell-action {
   background: var(--ask);
 }
 .primary.sell-action:not(:disabled):hover {
-  background: #9b352e;
+  background: #8f1a2e;
 }
 .quiet,
 .soft {
@@ -249,8 +249,9 @@ nav a:hover {
   align-items: center;
   justify-content: center;
   gap: 10px;
-  background: #e1ede6;
-  color: #2f5141;
+  background: #fff;
+  border-block: 1px solid var(--rule);
+  color: var(--muted);
   font-size: 12px;
   padding: 7px 15px;
 }
@@ -259,12 +260,11 @@ nav a:hover {
   color: #755217;
 }
 #mode {
-  letter-spacing: 0.075em;
-  font-size: 11px;
-  text-transform: uppercase;
+  color: var(--ink);
+  font-weight: 600;
 }
 #mode-note {
-  border-left: 1px solid #25392736;
+  border-left: 1px solid #d8d8dc;
   padding-left: 10px;
 }
 main {
@@ -273,9 +273,8 @@ main {
 .pane {
   min-width: 0;
   background: var(--paper);
-  border: 1px solid #dce3dd;
-  box-shadow: 0 2px 4px #16382903;
-  border-radius: 15px;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
   padding: var(--pad);
 }
 .ticker {
@@ -364,7 +363,7 @@ main {
   height: 27px;
   border-radius: 50%;
   color: white;
-  background: #203b36;
+  background: #3f3f46;
   font:
     670 17px/1 -apple-system,
     BlinkMacSystemFont,
@@ -424,9 +423,6 @@ main {
   display: flex;
   flex-direction: column;
 }
-.chart {
-  background: linear-gradient(170deg, #fff, #fcfdfa);
-}
 #chart {
   flex: 1;
   display: flex;
@@ -443,10 +439,10 @@ main {
   margin-block: 4px;
 }
 #chart .ask {
-  color: #e26557;
+  color: var(--ask);
 }
 #chart .bid {
-  color: #049b75;
+  color: var(--bid);
 }
 .depth-cap {
   color: var(--muted);
@@ -523,7 +519,7 @@ main {
   max-height: 31px;
 }
 .level:hover {
-  background: #f4f7f5;
+  background: var(--soft);
 }
 .level svg {
   position: absolute;
@@ -552,11 +548,11 @@ main {
   height: 5px;
   margin: 12px 0 5px;
   border-radius: 9px;
-  background: #e86b5d;
+  background: #d9798a;
   overflow: hidden;
 }
 #ratio-bar {
-  background: #009573;
+  background: #4f9d7e;
   height: 100%;
 }
 
@@ -629,7 +625,7 @@ form {
 }
 .toggle button[aria-pressed='true'] {
   background: #fff;
-  box-shadow: 0 1px 5px #0b250f1c;
+  box-shadow: 0 1px 5px #1212141f;
 }
 #buy[aria-pressed='true'] {
   color: var(--bid);
@@ -647,10 +643,10 @@ input:not([type='checkbox']),
 select,
 .input {
   display: block;
-  border: 1px solid #d6dfd9;
+  border: 1px solid #dcdce0;
   border-radius: 9px;
   width: 100%;
-  background: #fafbf9;
+  background: #fff;
   padding: 11px;
   font-size: 14px;
 }
@@ -662,7 +658,7 @@ select,
   gap: 8px;
 }
 input::placeholder {
-  color: #85908b;
+  color: #8a8a90;
   font-weight: 420;
 }
 .input input:not([type='checkbox']) {
@@ -682,9 +678,9 @@ input::placeholder {
 input:not([type='checkbox']):focus,
 select:focus,
 .input:focus-within {
-  border-color: #258b6d;
+  border-color: var(--accent);
   outline: none;
-  box-shadow: 0 0 0 3px #05936816;
+  box-shadow: 0 0 0 3px #0c5c3e1c;
 }
 .input input:not([type='checkbox']):focus {
   box-shadow: none;
@@ -789,7 +785,7 @@ th {
   border-bottom: 1px solid var(--rule);
 }
 td {
-  border-bottom: 1px solid #ecf0ec;
+  border-bottom: 1px solid var(--rule);
 }
 tr:last-child td {
   border: none;
@@ -804,7 +800,7 @@ td:last-child {
   padding-right: 0;
 }
 tbody tr:hover {
-  background: #fbfcf9;
+  background: #fafafb;
 }
 .side,
 .status {
@@ -884,7 +880,7 @@ dialog {
   color: inherit;
   border: none;
   border-radius: 18px;
-  box-shadow: 0 24px 80px #00170d30;
+  box-shadow: 0 24px 80px #12121433;
   width: min(434px, 95vw);
   max-width: none;
   max-height: 92dvh;
@@ -892,7 +888,7 @@ dialog {
   overscroll-behavior: contain;
 }
 dialog::backdrop {
-  background: #09211b62;
+  background: #12121466;
   backdrop-filter: blur(4px);
 }
 dialog .panel-head {
@@ -1001,9 +997,9 @@ details .row {
   transform: translateX(-50%);
   max-width: 90%;
   width: max-content;
-  background: #152e27;
+  background: #151517;
   color: #fff;
-  box-shadow: 0 5px 20px #092a1a24;
+  box-shadow: 0 5px 20px #12121429;
   pointer-events: none;
 }
 .notice {
