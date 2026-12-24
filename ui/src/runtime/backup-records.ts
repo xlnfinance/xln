@@ -77,6 +77,10 @@ export const towerFindings = (vaultId: string | null): Array<TowerFinding & { ur
 /** The height of the copy that this tower confirmed last. */
 export const backedUpHeight = (vaultId: string, url: string): number | undefined => readAll()[vaultId]?.towers[url]?.height;
 
+/** The tower whose confirmed copy of this wallet is as new as `height`. */
+export const towerWithState = (vaultId: string, height: number): string | undefined =>
+  activeTowers(vaultId).find(url => !findings.has(findingKey(vaultId, url)) && (backedUpHeight(vaultId, url) ?? -1) >= height);
+
 /** Upload to each tower and remember every answer; the caller still reports each refusal. */
 export async function backUpToTowers(
   vaultId: string, xln: XLNModule, env: RuntimeReplica, seed: string, towers: string[],

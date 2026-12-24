@@ -104,7 +104,7 @@ export function GateWelcome({ onMode, onUnlock, onLearn, testNetwork, realNetwor
           <button type="button" className="gate-link" onClick={() => onMode('create')}>
             <Icon name="plus" />Create a wallet
           </button>
-          <button type="button" className="gate-link" onClick={() => onMode('import')}>
+          <button type="button" className="gate-link" onClick={() => onMode('import')} data-testid="gate-restore">
             <Icon name="download" />Restore a wallet
           </button>
           <details className="gate-options gate-extra" data-testid="gate-advanced">

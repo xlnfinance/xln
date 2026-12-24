@@ -7,7 +7,8 @@ import type { TourContext } from '../tour/step';
 prepareDom();
 
 const screen = (shown: string[], changes: Partial<TourContext> = {}): TourContext => ({
-  wallet: wallet(), pathname: '/', openingHub: false, events: [], before: 0n, gas: 1n,
+  wallet: wallet(), pathname: '/', openingHub: false, events: [], before: 0n, gas: 1n, note: undefined, passed: () => false,
+  vault: { kind: 'mnemonic', towers: 0, backsUp: false, safeAt: undefined },
   dom: { has: id => shown.includes(id), value: () => '', text: () => '', expanded: () => false, pressed: () => false, ready: () => true },
   ...changes,
 });
@@ -43,7 +44,7 @@ test('the place is kept for each wallet, and one Skip leaves the whole dispute',
     useApp.setState({ activeVaultId: 'one' });
     progress.openTourStep(basic, 'start');
     progress.leaveTourStep(basic, 'start', false);
-    expect(at()).toBe(progress.FINISH);
+    expect(at()).toBe('details');
     progress.openTourStep(basic, 'start');
     progress.leaveTourStep(basic, 'start', true);
     expect(at()).toBe('sign');

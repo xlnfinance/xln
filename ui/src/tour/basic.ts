@@ -2,6 +2,7 @@ import { accountSafety, formatDuration } from '../runtime/financial/sovereignty'
 import { formatUsd } from '../runtime/format';
 import type { AccountView, WalletView } from '../runtime/views';
 import { empty, fromHome, happened, hubAccount, hubName, money, sum, wayTo, type Guidance, type TourContext, type TourStep } from './step';
+import { RESTORE_STEPS } from './restore-steps';
 import { inRow } from './target';
 
 const collateralOf = (wallet: WalletView): bigint =>
@@ -268,4 +269,5 @@ export const BASIC_STEPS: [TourStep, ...TourStep[]] = [
     },
     more: () => 'The Reserve is your own balance in the contract. Use Move to put it into an Account with another hub and pay with it, or to send it to an outside address. The old Account stays closed.',
   },
+  ...RESTORE_STEPS,
 ];

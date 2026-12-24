@@ -80,6 +80,7 @@ export function PasswordEntry({ status, id, name, seed, secretName = 'Password',
           <input
             className="input boxed"
             id="wallet-password"
+            data-testid="wallet-password"
             type="password"
             autoComplete={seed ? 'new-password' : 'current-password'}
             value={password}
@@ -89,7 +90,7 @@ export function PasswordEntry({ status, id, name, seed, secretName = 'Password',
             disabled={busy}
           />
           {error && <div className="note issue" role="alert"><OpenFailure message={error} /></div>}
-          <button type="submit" className="btn primary" disabled={busy || !password}>
+          <button type="submit" className="btn primary" data-testid="password-submit" disabled={busy || !password}>
             {busy ? status || 'Opening…' : seed ? 'Save and open' : 'Unlock'}
           </button>
           <button type="button" className="btn quiet" onClick={onBack} disabled={busy}>

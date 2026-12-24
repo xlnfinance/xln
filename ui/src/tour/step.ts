@@ -1,6 +1,8 @@
 import { walletMoney } from '../runtime/money-asset';
 import { getTokenMeta } from '../runtime/token-meta';
+import type { VaultKind } from '../runtime/store';
 import type { AccountView, WalletView } from '../runtime/views';
+import type { WalletNote } from './wallet-note';
 
 /** One committed record of this wallet, from the same journal as its receipts. */
 export type TourEvent = { height: number; name: string; data: Record<string, unknown> };
@@ -16,6 +18,10 @@ export type TourContext = {
   before: bigint;
   /** The coin for network fees in the person's own address; null while it is unknown. */
   gas: bigint | null;
+  /** The key of this wallet on this device; null after the person has forgotten it. `safeAt` names a watchtower with the newest state. */
+  vault: { kind: VaultKind; towers: number; backsUp: boolean; safeAt: string | undefined } | null;
+  note: WalletNote | undefined;
+  passed(step: string): boolean;
   dom: { has(id: string): boolean; value(id: string): string; text(id: string): string; expanded(id: string): boolean; pressed(id: string): boolean; ready(id: string): boolean };
 };
 
@@ -27,6 +33,8 @@ export type Guidance = {
   waiting?: string;
   /** The light only shows where to look: the person has nothing to press and waits. */
   look?: true;
+  /** The words of Next where going on is a statement of the person. */
+  confirm?: string;
 };
 
 export type TourStep = {
@@ -47,6 +55,8 @@ export type TourStep = {
   hurdle?(ctx: TourContext): string;
   /** Skipping one step of a group skips the rest of it: they make no sense alone. */
   group?: string;
+  /** The state of the wallet is noted while this step is open, for a later comparison. */
+  keepsNote?: true;
 };
 
 export type Tutorial = { id: 'basic' | 'advanced'; title: string; note: string; steps: readonly [TourStep, ...TourStep[]] };

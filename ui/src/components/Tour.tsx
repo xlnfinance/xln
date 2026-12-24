@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation } from 'react-router-dom';
-import { useApp } from '../runtime/store';
+import { towerWithState } from '../runtime/backup-records';
+import { readRecovery } from '../runtime/recovery';
+import { useApp, type VaultMeta } from '../runtime/store';
 import { useWallet, type WalletView } from '../runtime/views';
 import { placeBeside, placeBubble, type Box } from '../tour/place';
 import {
-  activeTutorial, chooseTutorial, FINISH, leaveTourStep, markTourStep, openTourStep, placeIn, setTourActive, setTourCollapsed, useTour, useTourProgress,
+  activeTutorial, chooseTutorial, FINISH, keepTourNote, leaveTourStep, markTourStep, openTourStep, placeIn, setTourActive, setTourCollapsed, useAwayVault, useTour, useTourProgress,
   type Place,
 } from '../tour/progress';
 import type { Guidance, TourContext, TourStep, Tutorial } from '../tour/step';
 import { selectorOf } from '../tour/target';
 import { TUTORIALS } from '../tour/tutorials';
+import { noteOf, type WalletNote } from '../tour/wallet-note';
 import { useTourEvents } from '../tour/use-events';
 import { Icon } from './Icons';
 import { Picker } from './Picker';
@@ -41,15 +44,21 @@ export function Tour() {
   const place = placeIn(progress, tutorial);
   const step = tutorial.steps.find(entry => entry.id === place.step);
   if (!step) return <Finished tutorial={tutorial} place={place} />;
-  return <Step key={step.id} tutorial={tutorial} step={step} place={place} wallet={wallet} collapsed={collapsed} />;
+  return <Step key={step.id} tutorial={tutorial} step={step} place={place} note={progress.note} wallet={wallet} collapsed={collapsed} />;
 }
 
-function Step({ tutorial, step, place, wallet, collapsed }: { tutorial: Tutorial; step: TourStep; place: Place; wallet: WalletView; collapsed: boolean }) {
+/** The entrance has no wallet to teach, except the one that the person has just forgotten to bring it back. */
+export function EntranceTour() {
+  return useAwayVault() ? <Tour /> : null;
+}
+
+function Step({ tutorial, step, place, note, wallet, collapsed }: { tutorial: Tutorial; step: TourStep; place: Place; note: WalletNote | undefined; wallet: WalletView; collapsed: boolean }) {
   const { pathname } = useLocation();
   const [, tick] = useState(0);
   const height = useApp(s => s.height);
   const openingHub = useApp(s => s.openingFirstHub.includes(wallet.entityId));
   const gas = useApp(s => s.externalWallet?.native ?? null);
+  const vault = useApp(s => s.vaults.find(entry => entry.id === s.activeVaultId));
   const { mark } = place;
   // Forms and sheets live outside React's view of the tutorial.
   useEffect(() => {
@@ -61,13 +70,16 @@ function Step({ tutorial, step, place, wallet, collapsed }: { tutorial: Tutorial
     if (loaded && !mark) markTourStep(tutorial, { height, value: String(step.measure?.(wallet) ?? 0n) });
   }, [loaded, mark, tutorial, step, wallet, height]);
   const { events, error } = useTourEvents(wallet.entityId, step.id, mark?.height ?? null);
-  const ctx: TourContext = { wallet, pathname, openingHub, events, before: BigInt(mark?.value ?? 0), gas, dom };
-  const completed = loaded && mark !== undefined && (step.done?.(ctx) ?? false);
+  const ctx: TourContext = { wallet, pathname, openingHub, events, before: BigInt(mark?.value ?? 0), gas, dom, note, passed: id => place.done.includes(id), vault: vault ? backupOf(vault, height) : null };
+  const completed = (loaded || !vault) && mark !== undefined && (step.done?.(ctx) ?? false);
   useEffect(() => {
     if (completed) leaveTourStep(tutorial, step.id, true, step.result?.(ctx) ?? '');
   });
 
   const hurdle = step.hurdle?.(ctx) ?? '';
+  useEffect(() => {
+    if (step.keepsNote && loaded && vault && !hurdle && ctx.vault?.safeAt) keepTourNote(noteOf(wallet, vault, ctx.vault.safeAt));
+  });
   const guidance: Guidance = hurdle ? { target: '', text: hurdle, waiting: 'This step cannot be done now' } : reachable(step.guide(ctx));
   const at = tutorial.steps.indexOf(step);
   const back = tutorial.steps[at - 1];
@@ -91,11 +103,16 @@ function Step({ tutorial, step, place, wallet, collapsed }: { tutorial: Tutorial
         {back ? <button type="button" className="btn quiet sm" data-testid="tour-back" onClick={() => openTourStep(tutorial, back.id)}>Back</button> : null}
         {guidance.waiting
           ? <button type="button" className="btn quiet sm" data-testid="tour-skip" onClick={() => leaveTourStep(tutorial, step.id, false)}>Skip</button>
-          : <button type="button" className="btn primary sm" data-testid="tour-next" onClick={() => leaveTourStep(tutorial, step.id, true)}>Next</button>}
+          : <button type="button" className="btn primary sm" data-testid="tour-next" onClick={() => leaveTourStep(tutorial, step.id, true)}>{guidance.confirm ?? 'Next'}</button>}
       </div>
       {guidance.target ? <button type="button" className="tour-jump" onClick={() => focusControl(guidance.target)}>Go to the highlighted control</button> : null}
     </Overlay>
   );
+}
+
+function backupOf(vault: VaultMeta, height: number): NonNullable<TourContext['vault']> {
+  const { mode, towers } = readRecovery(vault.id);
+  return { kind: vault.kind, towers: towers.length, backsUp: mode === 'tower', safeAt: towerWithState(vault.id, height) };
 }
 
 /** A sheet that belongs to another step covers the control: the way there is to close it. */

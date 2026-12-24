@@ -57,7 +57,7 @@ export function Vault() {
           </button>
         )}
         {seed && (
-          <button type="button" className="btn ghost sm" onClick={() => setRevealing(true)}>
+          <button type="button" className="btn ghost sm" onClick={() => setRevealing(true)} data-testid="vault-reveal">
             <Icon name="eye" size={14} /> Reveal recovery phrase
           </button>
         )}
@@ -129,7 +129,7 @@ export function ForgetVault() {
             This removes its key and its data from this device. Save your recovery phrase and a backup first; you need both
             to get your balances back.
           </p>
-          <button type="button" className="btn danger" onClick={() => void forget()}>
+          <button type="button" className="btn danger" onClick={() => void forget()} data-testid="vault-forget-confirm">
             I saved my recovery details · Forget wallet
           </button>
         </Sheet>

@@ -1,5 +1,6 @@
 import { flowStep } from '../../tests/utils/flow/recorder.mts';
 import { expect, type Locator, type Page } from '@playwright/test';
+import { LOCAL_PASSWORD, readWalletCheckpoint, type StackWallet } from './stack';
 import { selectorOf } from '../src/tour/target';
 
 type Seen = { step: string; act: string; target: string; text: string };
@@ -19,11 +20,11 @@ const apart = async (page: Page, control: Locator): Promise<boolean> => {
 };
 
 /** Does to the highlighted control what the words say, and knows nothing else about the wallet. */
-async function obey(page: Page, { target, text }: Seen): Promise<void> {
+async function obey(page: Page, { target, text }: Seen, secrets: Record<string, string>): Promise<void> {
   const control = page.locator(selectorOf(target)).locator('visible=true').first();
   // The bubble moves to a new control within two frames.
   await expect.poll(() => apart(page, control), { message: `the bubble covers ${target}` }).toBe(true);
-  const typed = /(?:Enter|Type) (\d+(?:\.\d+)?|.+?)(?:\.| and )/.exec(text)?.[1];
+  const typed = secrets[target] ?? /(?:Enter|Type) (\d+(?:\.\d+)?|.+?)(?:\.| and )/.exec(text)?.[1];
   if (await control.evaluate(node => node.matches('input, textarea'))) {
     if (!typed) throw new Error(`The tutorial points at a field and does not say what to type: ${text}`);
     await control.click();
@@ -37,9 +38,10 @@ async function obey(page: Page, { target, text }: Seen): Promise<void> {
 
 /**
  * A person who presses exactly what the tutorial highlights and nothing else, until it stands at `until`.
+ * `secrets` is what only this person knows, by the field that asks for it.
  * `meanwhile` is what happens outside this wallet, keyed by the control that was just pressed or by the step that waits.
  */
-export async function followTutorial(page: Page, until: string, meanwhile: Record<string, () => Promise<void>> = {}): Promise<void> {
+export async function followTutorial(page: Page, until: string, meanwhile: Record<string, () => Promise<void>> = {}, secrets: Record<string, string> = {}): Promise<void> {
   const happened = new Set<string>();
   const outside = async (key: string): Promise<void> => {
     if (!meanwhile[key] || happened.has(key)) return;
@@ -65,7 +67,7 @@ export async function followTutorial(page: Page, until: string, meanwhile: Recor
     since = Date.now();
     await flowStep(`${seen.step}: ${seen.text}`);
     if (seen.act === 'read') await page.getByTestId('tour-next').click();
-    else if (seen.act === 'press') { await obey(page, seen); await outside(seen.target); }
+    else if (seen.act === 'press') { await obey(page, seen, secrets); await outside(seen.target); }
     else await outside(seen.step);
   }
 }
@@ -76,3 +78,21 @@ export const startTutorial = async (page: Page, tutorial: 'basic' | 'advanced'):
   await page.locator('[data-testid="wallet-tutorial"]:visible').click();
   await page.getByTestId(`tour-start-${tutorial}`).click();
 };
+
+/** The chapter that forgets the wallet and brings it back, on a wallet that stands at its first step. */
+export async function forgetAndRestore(page: Page, wallet: StackWallet): Promise<void> {
+  await followTutorial(page, 'wipe');
+  const before = await readWalletCheckpoint(page);
+  await followTutorial(page, 'restore');
+  await flowStep('The device holds nothing of the wallet any more.');
+  await expect(page.getByTestId('gate-restore')).toBeVisible();
+  expect(await page.evaluate(async id => ({
+    listed: (localStorage.getItem('xln-ui-vaults') ?? '').includes(id),
+    databases: (await indexedDB.databases()).filter(({ name }) => name?.includes(id.toLowerCase())).length,
+  }), wallet.vaultId)).toEqual({ listed: false, databases: 0 });
+  await followTutorial(page, 'finish', {}, { 'gate-phrase': wallet.phrase, 'wallet-password': LOCAL_PASSWORD });
+  await expect(page.getByTestId('tour-result')).toContainText('Your wallet is back');
+  const after = await readWalletCheckpoint(page);
+  expect({ entityId: after.entityId, runtimeId: after.runtimeId, accounts: after.accounts })
+    .toEqual({ entityId: before.entityId, runtimeId: before.runtimeId, accounts: before.accounts });
+}

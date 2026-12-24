@@ -44,6 +44,7 @@ export function WorkLevels({ work, draft, onDraft, roundMs }: Props) {
           <button
             key={preset.shardCount}
             type="button"
+            data-testid={`create-level-${preset.shardCount}`}
             className={`gate-factor${work?.shardCount === preset.shardCount ? ' active' : ''}`}
             aria-pressed={work?.shardCount === preset.shardCount}
             onClick={() => onDraft({ shards: String(preset.shardCount) })}

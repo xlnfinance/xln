@@ -212,7 +212,7 @@ export function Watchtower({ accountCount, onCovered }: { accountCount: number; 
         <div className="field-head">
           <span className="field-label">Add a tower</span>
           {config.towers.length === 0 && defaultTowerUrl() ? (
-            <button type="button" className="more" onClick={() => setDraftUrl(defaultTowerUrl())}>
+            <button type="button" className="more" onClick={() => setDraftUrl(defaultTowerUrl())} data-testid="watchtower-default">
               Use default tower
             </button>
           ) : null}

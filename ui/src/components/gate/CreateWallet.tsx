@@ -42,13 +42,14 @@ export function CreateWallet({ draft, onDraft, defaultShards, restoring, onNode,
     >
       <label className="field">
         <span className="field-label">Name</span>
-        <input className="input" value={draft.name} onChange={event => onDraft({ name: event.target.value })} placeholder="alice" autoFocus />
+        <input className="input" data-testid="gate-name" value={draft.name} onChange={event => onDraft({ name: event.target.value })} placeholder="alice" autoFocus />
       </label>
       {/* Owner decision: ask once. Repeating the passphrase clutters the form without verifying recovery. */}
       <label className="field">
         <span className="field-label">Passphrase</span>
         <input
           className="input"
+          data-testid="gate-passphrase"
           type="password"
           autoComplete={restoring ? 'current-password' : 'new-password'}
           value={draft.passphrase}
@@ -64,7 +65,7 @@ export function CreateWallet({ draft, onDraft, defaultShards, restoring, onNode,
         {!onNode && <button type="button" className="btn quiet" onClick={onBack}>
           Back
         </button>}
-        <button type="submit" className="btn primary" disabled={!ready}>
+        <button type="submit" className="btn primary" data-testid="gate-submit" disabled={!ready}>
           {restoring ? 'Restore wallet' : 'Create wallet'}
         </button>
       </div>

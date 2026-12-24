@@ -13,6 +13,7 @@ import { useApp } from './runtime/store';
 import { startPaymentTerminal } from './runtime/financial/receipts';
 import { CompactOverview, LedgerEntrance } from './Ledger';
 import { Gate } from './screens/Gate';
+import { EntranceTour } from './components/Tour';
 import { invoiceLink } from './screens/invoice-checkout';
 import { stripRemoteRuntimeLink } from '../../frontend/src/lib/utils/runtime/remoteRuntimeLink';
 import { Loading } from './components/Loading';
@@ -139,7 +140,7 @@ function WalletApp() {
   if (!connected || replacing) {
     return (
       <>
-        {replacing ? <ReplacingState /> : <LedgerEntrance><Gate /></LedgerEntrance>}
+        {replacing ? <ReplacingState /> : <LedgerEntrance><Gate /><EntranceTour /></LedgerEntrance>}
         <Toasts />
       </>
     );

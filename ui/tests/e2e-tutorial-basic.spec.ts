@@ -3,14 +3,14 @@ import { Depository__factory } from '../../jurisdictions/typechain-types/factori
 import { chainMoney, passDisputeDeadline, privateChain } from './dispute-chain';
 import { readState, WAIT } from './dispute-wallet';
 import { enterStack, fundFromHub, reopenStack } from './stack';
-import { followTutorial, startTutorial } from './tour-person';
+import { followTutorial, forgetAndRestore, startTutorial } from './tour-person';
 
 const SIZES = [{ name: 'computer', width: 1440, height: 900 }, { name: 'phone', width: 390, height: 844 }];
 const USDC = 1_000_000n;
 
 for (const { name, ...viewport } of SIZES)
   test(`the basic tutorial leads a new person to the end on a ${name}`, { tag: '@functional' }, async ({ page, baseURL, browser }) => {
-    test.setTimeout(180_000);
+    test.setTimeout(240_000);
     // The isolated runner reads this declaration to start the market maker for this test.
     const requirements = { requireMarketMaker: true };
     await expect.poll(async () => (await (await page.request.get('/api/health')).json()).marketMaker, { timeout: 30_000 })
@@ -82,7 +82,9 @@ for (const { name, ...viewport } of SIZES)
       expect(BigInt(paid.reserve) - reserveBefore).toBeGreaterThanOrEqual(BigInt(secured.collateral));
       expect((await chainMoney(contract, wallet.entityId, hubId)).reserve).toBe(paid.reserve);
 
-      await followTutorial(page, 'finish');
+      await followTutorial(page, 'details');
+      await forgetAndRestore(page, wallet);
+      expect((await readState(page, hubId)).reserve).toBe(paid.reserve);
       await expect(page.getByTestId('tour')).toContainText('You did it all', WAIT);
       await page.getByTestId('tour-close').click();
       await expect(page.getByTestId('tour')).toHaveCount(0);
@@ -92,3 +94,22 @@ for (const { name, ...viewport } of SIZES)
       provider.destroy();
     }
   });
+
+test('the last chapter forgets a wallet with an open Account and brings its whole balance back', { tag: '@functional' }, async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const wallet = await enterStack(page);
+  await fundFromHub(page);
+  await startTutorial(page, 'basic');
+  await flowStep('Go straight to the chapter from the list of steps.');
+  await page.getByTestId('tour-steps').click();
+  await page.locator('[role="option"][data-value="details"]').click();
+  await forgetAndRestore(page, wallet);
+  await flowStep('The wallet still pays after the restore.');
+  await page.getByTestId('tour-close').click();
+  await page.getByTestId('nav-home').locator('visible=true').first().click();
+  await page.getByTestId('home-pay').click();
+  await page.getByTestId('pay-to').fill('H2');
+  await page.getByTestId('pay-amount').fill('1');
+  await expect(page.getByTestId('pay-submit')).toBeEnabled({ timeout: 20_000 });
+});

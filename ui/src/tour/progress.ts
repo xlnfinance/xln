@@ -3,11 +3,12 @@ import { isRecord } from '@xln/core/support/boundary-guards';
 import { useApp } from '../runtime/store';
 import { TUTORIALS, tutorialOf } from './tutorials';
 import type { Tutorial } from './step';
+import { isWalletNote, type WalletNote } from './wallet-note';
 
 /** What the wallet had when the step was opened. It is kept, so that a reload in the middle of a step loses nothing. */
 type Mark = { height: number; value: string };
 export type Place = { step: string; done: string[]; result: string; mark?: Mark | undefined };
-type Progress = { active: boolean; tutorial: Tutorial['id'] | null; places: Partial<Record<Tutorial['id'], Place>> };
+type Progress = { active: boolean; tutorial: Tutorial['id'] | null; places: Partial<Record<Tutorial['id'], Place>>; note?: WalletNote | undefined };
 
 const KEY = 'xln-ui-tutorial';
 const START: Progress = { active: false, tutorial: null, places: {} };
@@ -18,7 +19,7 @@ const isPlace = (value: unknown): value is Place =>
   (value['mark'] === undefined || (isRecord(value['mark']) && Number.isSafeInteger(value['mark']['height']) && /^-?\d+$/.test(String(value['mark']['value']))));
 const isProgress = (value: unknown): value is Progress =>
   isRecord(value) && typeof value['active'] === 'boolean' && (value['tutorial'] === null || TUTORIALS.some(({ id }) => id === value['tutorial'])) &&
-  isRecord(value['places']) && Object.values(value['places']).every(isPlace);
+  isRecord(value['places']) && Object.values(value['places']).every(isPlace) && (value['note'] === undefined || isWalletNote(value['note']));
 /** Unknown progress starts the tutorial over: help must never keep a wallet closed. */
 function readWallets(): Record<string, Progress> {
   try {
@@ -32,20 +33,33 @@ function readWallets(): Record<string, Progress> {
 /** Every wallet has its own place in both tutorials. */
 export const useTour = create<{ collapsed: boolean; wallets: Record<string, Progress> }>(() => ({ collapsed: false, wallets: readWallets() }));
 
-const progressNow = (): Progress => useTour.getState().wallets[useApp.getState().activeVaultId ?? ''] ?? START;
+/** The wallet that the person has forgotten here to bring it back. Its place in the tutorial must outlive it. */
+const awayVault = (wallets: Record<string, Progress>, { activeVaultId, vaults }: Pick<ReturnType<typeof useApp.getState>, 'activeVaultId' | 'vaults'>): string | null =>
+  activeVaultId ? null : Object.keys(wallets).find(id => {
+    const { active, note, places } = wallets[id]!;
+    return active && note && ['wipe', 'restore'].includes(places.basic?.step ?? '') && !vaults.some(vault => vault.id === id);
+  }) ?? null;
+export function useAwayVault(): string | null {
+  const activeVaultId = useApp(s => s.activeVaultId);
+  const vaults = useApp(s => s.vaults);
+  return awayVault(useTour(s => s.wallets), { activeVaultId, vaults });
+}
+const vaultNow = (): string | null => useApp.getState().activeVaultId ?? awayVault(useTour.getState().wallets, useApp.getState());
+const progressNow = (): Progress => useTour.getState().wallets[vaultNow() ?? ''] ?? START;
 export function useTourProgress(): Progress {
-  const vaultId = useApp(s => s.activeVaultId) ?? '';
+  const away = useAwayVault();
+  const vaultId = useApp(s => s.activeVaultId) ?? away ?? '';
   return useTour(s => s.wallets[vaultId]) ?? START;
 }
 export const placeIn = (progress: Progress, tutorial: Tutorial): Place =>
   progress.places[tutorial.id] ?? { step: tutorial.steps[0].id, done: [], result: '' };
 
-function save(change: Partial<Progress>): void {
-  const vaultId = useApp.getState().activeVaultId;
+function save(change: Partial<Progress>, collapsed = false): void {
+  const vaultId = vaultNow();
   if (!vaultId) return;
   const wallets = { ...useTour.getState().wallets, [vaultId]: { ...progressNow(), ...change } };
   localStorage.setItem(KEY, JSON.stringify(wallets));
-  useTour.setState({ wallets, collapsed: false });
+  useTour.setState({ wallets, collapsed });
 }
 const savePlace = (tutorial: Tutorial, place: Place): void =>
   save({ active: true, tutorial: tutorial.id, places: { ...progressNow().places, [tutorial.id]: place } });
@@ -61,6 +75,10 @@ export const openTourStep = (tutorial: Tutorial, step: string): void =>
 export const markTourStep = (tutorial: Tutorial, mark: Mark): void =>
   savePlace(tutorial, { ...placeIn(progressNow(), tutorial), mark });
 
+export const keepTourNote = (note: WalletNote): void => {
+  if (JSON.stringify(note) !== JSON.stringify(progressNow().note)) save({ note }, useTour.getState().collapsed);
+};
+
 export const FINISH = 'finish';
 /** After a step comes the next one that is still open. A skipped group is skipped as a whole. */
 export function leaveTourStep(tutorial: Tutorial, step: string, completed: boolean, result = ''): void {
@@ -70,6 +88,7 @@ export function leaveTourStep(tutorial: Tutorial, step: string, completed: boole
   const done = completed && !before.includes(step) ? [...before, step] : before;
   const next = tutorial.steps.slice(at + 1).find(entry => !done.includes(entry.id) && (!group || entry.group !== group));
   savePlace(tutorial, { step: next?.id ?? FINISH, done, result });
+  if (next?.id !== 'restore' && progressNow().note) save({ note: undefined });
 }
 
 export const activeTutorial = (progress: Progress): Tutorial | null => progress.tutorial ? tutorialOf(progress.tutorial) : null;

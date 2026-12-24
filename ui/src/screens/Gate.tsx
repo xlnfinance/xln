@@ -905,7 +905,7 @@ export function Gate() {
         ))}
 
         {error && error !== discoveryError ? (
-          <div className="notice gate-error" role="alert">
+          <div className="notice gate-error" role="alert" data-testid="gate-error">
             <OpenFailure message={error} />
           </div>
         ) : null}
@@ -918,10 +918,10 @@ export function Gate() {
         {stack && !emptyNode && (mode === 'create' || mode === 'import') && <BrowserSafety demo={testNetwork} />}
         {!failure?.restart && !emptyNode && (mode === 'create' || mode === 'import') && (
           <div className="segc" role="group" aria-label="What opens your wallet">
-            <button type="button" className={byWords ? '' : 'active'} aria-pressed={!byWords} onClick={() => chooseSecret(false)}>
+            <button type="button" data-testid="gate-by-passphrase" className={byWords ? '' : 'active'} aria-pressed={!byWords} onClick={() => chooseSecret(false)}>
               Passphrase
             </button>
-            <button type="button" className={byWords ? 'active' : ''} aria-pressed={byWords} onClick={() => chooseSecret(true)}>
+            <button type="button" data-testid="gate-by-words" className={byWords ? 'active' : ''} aria-pressed={byWords} onClick={() => chooseSecret(true)}>
               {restoring || mode === 'import' ? 'Recovery phrase' : '24 words'}
             </button>
           </div>
@@ -965,6 +965,7 @@ export function Gate() {
               <textarea
                 className="input boxed"
                 rows={3}
+                data-testid="gate-phrase"
                 value={phrase}
                 onChange={e => setPhrase(e.target.value)}
                 placeholder="words separated by spaces"
@@ -980,7 +981,7 @@ export function Gate() {
               <button type="button" className="btn quiet" onClick={leaveStep}>
                 Back
               </button>
-              <button type="submit" className="btn" disabled={phrase.trim().split(/\s+/).length < 12}>
+              <button type="submit" className="btn" data-testid="gate-submit" disabled={phrase.trim().split(/\s+/).length < 12}>
                 {restore ? 'Restore wallet' : 'Restore keys'}
               </button>
             </div>
