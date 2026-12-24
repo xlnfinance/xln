@@ -27,7 +27,7 @@ export const walkRecord = (
   const passed = exitCode === 0 && tests.length > 0 && tests.every(test => test.status === 'passed');
   const stopped = tests.flatMap(test => test.steps).findLast(step => step.status !== 'passed')?.title;
   return {
-    ...source, id: `walk-${source.startedAt}`, flow: 'live-walk', wallet: 'react', status: passed ? 'passed' : 'failed',
+    ...source, id: `walk-${source.startedAt}`, flow: 'live-walk', status: passed ? 'passed' : 'failed',
     durationMs: Date.now() - source.startedAt, tests, log: keepLog(log),
     step: passed ? '' : stopped ?? (tests.length > 0 ? 'Close the browser.' : 'Open the browser.'),
   };

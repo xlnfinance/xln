@@ -40,7 +40,7 @@ const genesisFor = (receiver: string, sender: string, own: number, other: number
     disputeConfig: receiverIsLeft
       ? { leftResponseSeconds: own, rightResponseSeconds: other }
       : { leftResponseSeconds: other, rightResponseSeconds: own },
-    proposal: { frame: { height: 1 } },
+    proposal: { frame: { height: 1, accountTxs: [] } },
   } as unknown as AccountInput;
 };
 const genesisInput = (own: number, other: number): AccountInput => genesisFor(owner, peer, own, other);

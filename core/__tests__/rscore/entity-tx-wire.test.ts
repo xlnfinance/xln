@@ -143,10 +143,10 @@ if (Bun.env['RSCORE_GENERATE_ENTITY_TX_WIRE'] === '1') {
     await Bun.write(VECTORS, `${safeStringify(rows, 2)}\n`);
   });
 } else describe('EntityTx wire', () => {
-  test('production TypeScript admission covers exactly the canonical 66-kind catalog', () => {
+  test('production TypeScript admission covers exactly the canonical 67-kind catalog', () => {
     expect(validatedCases().map(tx => tx.type)).toEqual([...ENTITY_TX_TYPES]);
     expect(vectors().map(row => row.name)).toEqual([...ENTITY_TX_TYPES]);
-    expect(new Set(ENTITY_TX_TYPES).size).toBe(66);
+    expect(new Set(ENTITY_TX_TYPES).size).toBe(67);
   });
   // The same rule and count: every_command_names_its_entities_by_the_canonical_id (Rust).
   test('every command names its entities by the canonical id', () => {

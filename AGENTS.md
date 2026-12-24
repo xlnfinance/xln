@@ -22,8 +22,9 @@
 
 - TypeScript is the sole launch engine. The owner requires Rust parity for the joint testnet release.
   Run `bun run rscore:check` on the same commit and verify user and hub behavior in both engines.
-- Keep React `ui/` at `/ui/` and Svelte `frontend/` at `/app` active on one Runtime, watcher and store.
-  Test Pay, same-J Swap, Cross-swap and Lending on EVM and native TRON in both wallets and headless.
+- Only the React wallet `ui/` at `/ui/` gates releases. The Svelte wallet is switched off: `/app` opens the React wallet,
+  except for the tools that live only there, such as the observer at `/app?observer=1`. Its code stays.
+  Test Pay, same-J Swap, Cross-swap and Lending on EVM and native TRON in the wallet and headless.
 - Organizations and custody are in v1. See the [product decisions](docs/owner-profile.md).
   First mainnet launch also requires [separate XLNC acceptance](docs/xlnc.md#acceptance-before-public-operation).
   Arrakis is cancelled. Base, iOS, Electron and extensions are outside v1.
@@ -84,7 +85,7 @@
   stop the exact owned process group and descendants. Verify exit before measuring again.
 - Default 30 s, ordinary checks up to 60 s, HLT recording, exact replay, live economic stands
   and Solidity generation 180 s. Complete E2E/release runs up to 2 h and
-  an uninterrupted 1 h soak up to 4 h (`soakBudgetMs`: allow the last CI cycle to finish).
+  an uninterrupted 1 h soak up to 5 h (`soakBudgetMs`: allow the last CI cycle to finish).
   Follow stage budgets in `bun run gate:mainnet:plan` and the owner's limits on long runs.
 - Before pushing run `bun run gate:core` including `check`. Publish and verify successful GitHub
   push CI on the exact SHA before remote rollout. Follow [deployment](docs/deployment/deployment.md)

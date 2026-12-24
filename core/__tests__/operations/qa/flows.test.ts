@@ -172,7 +172,7 @@ test('a walk that passed, failed, was cut off or never opened a browser leaves a
   const now = walkSource.startedAt;
 
   const passed = walkRecord(recordedWalk(join(root, 'passed'), 'passed'), walkSource, { exitCode: 0, log: '1 passed' });
-  expect(passed).toMatchObject({ id: `walk-${now}`, flow: 'live-walk', wallet: 'react', status: 'passed', step: '' });
+  expect(passed).toMatchObject({ id: `walk-${now}`, flow: 'live-walk', status: 'passed', step: '' });
   expect(describeLastWalk(passed, now + 2 * HOUR)).toEqual({ ok: true, text: `${said}passed.` });
   // A good record that nobody replaces is no good news.
   expect(describeLastWalk(passed, now + 2 * HOUR + 1)).toEqual({ ok: false, text: `No new walk for more than two hours. ${said}passed.` });

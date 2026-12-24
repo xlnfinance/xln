@@ -58,7 +58,7 @@ const inputRow = (input: AccountInput, operationIndex: number): InputRow => {
     ? [0, ackWire, [
         [frame.height, frame.timestamp, frame.jHeight, frame.accountTxs.map(accountTxWire), frame.prevFrameHash, word(frame.accountStateRoot), word(frame.stateHash)],
         hanko(proposal.frameHanko), disputeWire(proposal.disputeHanko),
-      ]]
+      ], input.kind === 'ack_frame' ? input.openingRefusal ?? null : null]
     : [1, ackWire];
   return [operationIndex, word(input.fromEntityId), [
     word(input.fromEntityId), word(input.toEntityId),

@@ -107,8 +107,8 @@ test('relay sinceSeq cursor returns exactly what was stored after the cursor, re
 
 test('relay sequence pages cannot skip profiles beyond one batch', async () => {
   const { createRelayStore, getProfileBatchPage, storeVerifiedGossipProfile } = await import('../../../node/network/relay/store');
-  const store = createRelayStore('0x' + '1'.repeat(40));
   const count = 1_005;
+  const store = createRelayStore('0x' + '1'.repeat(40), { maxGossipProfilesPerRuntime: count });
   for (let index = 0; index < count; index += 1) {
     const entityId = `0x${index.toString(16).padStart(64, '0')}`;
     storeVerifiedGossipProfile(store, { ...routedProfile(entityId, false, []), lastUpdated: index + 1 });

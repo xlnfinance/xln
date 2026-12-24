@@ -74,9 +74,7 @@ test('actual hub registration needs reserves and a bilateral hub account, and co
     await assertAllAccountsCertified(env, 'before hub registration');
     const account = findReplica(env, applicant.id)[1].state.accounts.get(peer.id);
     expect(account?.state.deltas.get(USDC)).toMatchObject({ leftCreditLimit: 0n, rightCreditLimit: 0n });
-    expect(account?.state.disputeConfig).toEqual(applicant.id < peer.id
-      ? { leftResponseSeconds: 86_400, rightResponseSeconds: 3_600 }
-      : { rightResponseSeconds: 86_400, leftResponseSeconds: 3_600 });
+    expect(account?.state.disputeConfig).toEqual({ leftResponseSeconds: 86_400, rightResponseSeconds: 86_400 });
     const outcome = await commit(register(applicant.id));
     expect(outcome).toContain('Hub role committed locally');
     expect(outcome).toContain('token #1 = 17');

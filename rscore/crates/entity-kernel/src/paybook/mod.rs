@@ -266,7 +266,7 @@ pub fn locks_of_reveals(
         let entry = state.paybook.entry(&hashlock)?;
         let Some(peer) = entry
             .and_then(|entry| entry.inbound_entity.as_deref())
-            .filter(|peer| state.known_accounts.contains(*peer))
+            .filter(|peer| state.known_accounts.contains(peer))
         else {
             continue;
         };

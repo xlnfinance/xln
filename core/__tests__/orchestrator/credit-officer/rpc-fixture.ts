@@ -11,7 +11,7 @@ import type { RuntimeReplica } from '../../../runtime/types';
 
 /** Real authenticated RPC handler and real WAL readers; no modelled responses.
  * `beforeCommand` lets a test hold a command back, as a busy Hub does. */
-export function startOfficerRpc(env: RuntimeReplica, beforeCommand: () => Promise<void>) {
+export function startOfficerRpc(env: RuntimeReplica, beforeCommand: () => Promise<void> = async () => {}) {
   return Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
