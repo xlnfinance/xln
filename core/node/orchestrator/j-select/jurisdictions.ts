@@ -6,7 +6,7 @@ import { createJAdapter } from '../../../jurisdiction/adapter';
 import type { JAdapter, JTokenInfo } from '../../../jurisdiction/adapter/types';
 import { resolveJurisdictionsJsonPath } from '../../../jurisdiction/adapter/jurisdictions-path';
 import { computeJurisdictionsNetworkVersion } from '../../../jurisdiction/adapter/kernel/jurisdictions-version';
-import { decodeJurisdictionTransport, encodeUsdReferenceTokensRecord } from '../../../jurisdiction/adapter/kernel/jurisdiction-loader';
+import { decodeJurisdictionTransport, decodeNetworkStatus, encodeUsdReferenceTokensRecord } from '../../../jurisdiction/adapter/kernel/jurisdiction-loader';
 import { devCatalogUsdReferenceTokens } from '../../../jurisdiction/machine/config/usd-reference-rate';
 import { DEV_CHAIN_IDS, isTronChainId, VALUELESS_CHAIN_IDS } from '../../../jurisdiction/adapter/chain-ids';
 import { isLoopbackUrl, normalizeLoopbackUrl, toPublicRpcUrl } from '../../network/p2p/loopback-url';
@@ -77,6 +77,7 @@ const decodeHubJurisdictionEntry = (value: unknown, code: string): HubJurisdicti
     ...(chainId === undefined ? {} : { chainId: Number(chainId) }),
     ...(deploymentBlock === undefined ? {} : { entityRegistryDeploymentBlock: Number(deploymentBlock) }),
     ...(rpc === undefined ? {} : { rpc }),
+    ...(entry['status'] === undefined ? {} : { status: decodeNetworkStatus(entry['status'], `${code}_STATUS`) }),
     ...(contracts === undefined ? {} : { contracts }),
   };
 };
@@ -688,7 +689,7 @@ const assertPublicActiveRpcDeploymentMetadata = (
   key: string,
   jurisdiction: HubJurisdictionEntry,
 ): void => {
-  const status = String(jurisdiction['status'] ?? 'active').trim().toLowerCase();
+  const status = jurisdiction['status'] ?? 'active';
   const hasRpc = String(jurisdiction.rpc ?? '').trim().length > 0;
   const hasConfiguredContract = Object.values(jurisdiction.contracts ?? {})
     .some((value) => String(value ?? '').trim().length > 0);
@@ -781,7 +782,7 @@ export const isolateEphemeralJurisdictions = (
   if (!primary) throw new Error('EPHEMERAL_PRIMARY_JURISDICTION_UNRESOLVED');
   for (const [key, jurisdiction] of Object.entries(payload.jurisdictions ?? {})) {
     if (key === primary.key || config.rpcUrls[rpcSlotOf(jurisdiction.rpc, config.rpcUrls) ?? 0]) continue;
-    if (String(jurisdiction['status'] ?? 'active').trim().toLowerCase() === 'active') {
+    if ((jurisdiction['status'] ?? 'active') === 'active') {
       jurisdiction['status'] = 'pending';
     }
   }

@@ -10,6 +10,7 @@ import { safeStringify } from '../../../protocol/serialization';
 
 import type { JAdapter } from '../../../jurisdiction/adapter/types';
 import { getLiveJAdapter } from '../../../runtime/j-submit/live-jadapters';
+import { decodeJurisdictionsData } from '../../../jurisdiction/adapter/kernel/jurisdiction-loader';
 import { normalizeJurisdictionImportRequest } from '../../../runtime/j-submit/jurisdiction-import-request';
 import { findMissingRpcContractCode } from '../../../node/orchestrator/bootstrap/contract-readiness';
 import {
@@ -671,6 +672,10 @@ test('the shipped lists hold the second network before the first deploy, so a re
       const { jurisdictions } = JSON.parse(await readFile(config.shardJurisdictionsPath, 'utf8'));
       expect(Object.values(jurisdictions).filter(entry => (entry as { rpc: string }).rpc === '/rpc2')).toHaveLength(1);
       expect(jurisdictions['tron'].rpc).toBe('/rpc2');
+      // The hubs read the same file through the loader, which must take the state as the orchestrator does.
+      const written = JSON.parse(await readFile(process.env['XLN_JURISDICTIONS_PATH'], 'utf8'));
+      written.jurisdictions.tron.status = ' Active ';
+      expect(decodeJurisdictionsData(written).jurisdictions['tron']?.status).toBe('active');
     }
   } finally {
     if (saved === undefined) delete process.env['XLN_JURISDICTIONS_PATH'];
@@ -696,6 +701,13 @@ test('a restart with kept state reads the list of the previous release and names
     // An entry without a state is a running one, as for every other reader of the list.
     await keep({ arrakis, tron });
     expect(hasSecondaryJurisdictions(config)).toBe(true);
+    await keep({ arrakis, tron: { ...tron, status: ' Active ' } });
+    expect(hasSecondaryJurisdictions(config)).toBe(true);
+    await keep({ arrakis, tron: { ...tron, status: 'Pending' } });
+    expect(hasSecondaryJurisdictions(config)).toBe(false);
+    // A number written as text would slip past every comparison of chains, so it never gets that far.
+    await keep({ arrakis, tron: { ...tron, chainId: '31338' } });
+    expect(() => hasSecondaryJurisdictions(config)).toThrow('_FIELDS_INVALID');
     // Nothing writes an entry into a kept list, so waiting for it could only end in a timeout without a reason.
     await keep({ arrakis });
     expect(() => hasSecondaryJurisdictions(config)).toThrow('RPC2_JURISDICTION_NOT_CONFIGURED');

@@ -188,6 +188,10 @@ export const encodeUsdReferenceTokensRecord = (
     address: row.address,
   }]));
 
+/** People write this file, so " Active " means the same as "active" to every reader. */
+export const decodeNetworkStatus = (value: unknown, code: string): string =>
+  requireString(value, code).trim().toLowerCase();
+
 const decodeJurisdiction = (
   value: unknown,
   code: string,
@@ -261,7 +265,7 @@ const decodeJurisdiction = (
     contracts: decodedContracts,
     explorer: requireText(entry['explorer'], `${code}_EXPLORER`),
     currency: requireString(entry['currency'], `${code}_CURRENCY`),
-    status: requireString(entry['status'], `${code}_STATUS`),
+    status: decodeNetworkStatus(entry['status'], `${code}_STATUS`),
     ...(entry['logo'] === undefined ? {} : { logo: decodeNetworkLogo(entry['logo'], `${code}_LOGO`) }),
     ...(entry['tokens'] === undefined
       ? {}
