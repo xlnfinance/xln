@@ -76,10 +76,10 @@ test('a fresh wallet finishes all six first steps on a phone', { tag: '@function
   await fillGuided(page, 'receive-amount', '5');
   await follow(page, 'receive-copy-link');
 
-  // A phone hides the bottom menu on these screens; the guide points at the way back instead.
+  // The menu at the bottom stays on every screen of a phone, so the guide points at it and not at the way back.
   await next(page, 'trade');
   await flowStep('Step 4: swap 20 USDC.');
-  await follow(page, 'back');
+  await follow(page, 'nav-home');
   await follow(page, 'home-swap');
   await fillGuided(page, 'swap-give', '20');
   await expect(page.getByTestId('swap-submit')).toBeEnabled({ timeout: 15_000 });
@@ -88,7 +88,6 @@ test('a fresh wallet finishes all six first steps on a phone', { tag: '@function
   await next(page, 'history');
   await sameHeight();
   await flowStep('Step 5: find the payment in Activity.');
-  await follow(page, 'back');
   await follow(page, 'nav-activity');
   await points(page, 'activity-row');
   await page.getByTestId('activity-row').filter({ hasText: '25' }).first().getByRole('button').first().click();
@@ -96,8 +95,7 @@ test('a fresh wallet finishes all six first steps on a phone', { tag: '@function
   await next(page, 'evidence');
   await flowStep('Step 6: save the backup file and check it.');
   await page.getByRole('button', { name: 'Close', exact: true }).click();
-  await follow(page, 'nav-home');
-  await follow(page, 'home-sovereignty');
+  await follow(page, 'nav-sovereignty');
   await points(page, 'evidence-export');
   const [file] = await Promise.all([page.waitForEvent('download'), page.getByTestId('evidence-export').click()]);
   expect(file.suggestedFilename()).not.toBe('');
