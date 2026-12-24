@@ -86,7 +86,7 @@ export function AccountCard({ wallet, account, sums, shows, elsewhere }: {
   const to = `/accounts/${account.counterpartyId}`;
   const picture = <Identicon id={account.counterpartyId} size="row" />;
   const tag = account.isHub ? <span className="hold-tag">hub</span> : null;
-  const sub = <>{account.disputed ? <Icon name="shield" size={12} /> : null}{accountState(account)}</>;
+  const sub = <>{account.disputed ? <Icon name="shield" size={12} /> : <i className="hold-state" aria-hidden="true" />}{accountState(account)}</>;
   const own = accountPosition(account, catalog);
   const limit = account.creditorPolicy?.usdCreditLimitMinor ?? null;
   const rows = tokensOf(account, claims, shows);
