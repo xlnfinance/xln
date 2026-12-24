@@ -19,6 +19,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildIosRuntime } from './build-ios-runtime';
 import { copyDesktopDaemon } from './desktop-daemon';
+import { packExtension, packForStore, PUBLIC_SITE, zipExtension } from './extension';
+import { assertCheckEnvironment } from '../../tools/checks/check-environment';
 import { runtimeDigest } from '../../ui/tools/offline-copy';
 
 type Platform = 'ios' | 'android' | 'desktop' | 'extension';
@@ -59,7 +61,7 @@ Targets:
   ios        Build/sync Capacitor iOS
   android    Build/sync Capacitor Android
   desktop    Prepare Electron shell; --open launches it
-  extension  Prepare browser companion extension in native/extension/dist
+  extension  Build the Chrome extension from the sources into native/extension/dist
   all        mobile + desktop + extension
 
 Flags:
@@ -818,40 +820,40 @@ function prepareDesktop(flags: Set<string>): NativeArtifact[] {
 	return artifacts;
 }
 
+/** One command from the sources to a folder that Chrome loads. The same commit gives the same bytes on every machine. */
 function prepareExtension(flags: Set<string>): NativeArtifact[] {
-	const sourceDir = path.join(NATIVE_DIR, 'extension');
-	const distDir = path.join(sourceDir, 'dist');
-	rmSync(distDir, { recursive: true, force: true });
-	mkdirSync(distDir, { recursive: true });
-
-	copyFileSync(path.join(sourceDir, 'manifest.json'), path.join(distDir, 'manifest.json'));
-	copyFileSync(path.join(sourceDir, 'extension-service-worker.js'), path.join(distDir, 'extension-service-worker.js'));
-	copyFileSync(path.join(sourceDir, 'extension-security.js'), path.join(distDir, 'extension-security.js'));
-
-	const iconSource = path.join(BUILD_DIR, 'android-chrome-192x192.png');
-	if (existsSync(iconSource)) {
-		copyFileSync(iconSource, path.join(distDir, 'icon-128.png'));
+	const wallet = path.join(DIST_DIR, 'extension-wallet');
+	if (!flags.has('--no-build')) {
+		assertCheckEnvironment();
+		// Files of an older build, and variables of this shell that a build writes into its code, would change the checksum.
+		rmSync(wallet, { recursive: true, force: true });
+		const machine = Object.fromEntries(['PATH', 'HOME', 'TMPDIR'].map(name => [name, process.env[name]]));
+		// The React wallet compiles shared code of frontend/, whose install step writes the settings of its compiler.
+		for (const dir of [ROOT, FRONTEND, path.join(ROOT, 'ui')]) run('bun', ['install', '--frozen-lockfile'], dir);
+		run('bun', ['run', 'build'], path.join(ROOT, 'ui'), {
+			...machine, NODE_ENV: 'production', XLN_UI_BASE: '/ui/', XLN_UI_STACK_ORIGIN: '', XLN_UI_DIAGNOSTICS: '0',
+			XLN_UI_BUILD_DIR: wallet, XLN_UI_RUNTIME_BUNDLE_DIR: path.join(ROOT, 'ui/public'),
+		});
 	}
-
-	cpSync(BUILD_DIR, distDir, {
-		recursive: true,
-		filter: source => source === BUILD_DIR || !source.includes(`${path.sep}.DS_Store`),
-	});
-	copyFileSync(path.join(sourceDir, 'manifest.json'), path.join(distDir, 'manifest.json'));
-	copyFileSync(path.join(sourceDir, 'extension-service-worker.js'), path.join(distDir, 'extension-service-worker.js'));
-	copyFileSync(path.join(sourceDir, 'extension-security.js'), path.join(distDir, 'extension-security.js'));
-	pruneGeneratedNoise(distDir);
-	const artifacts: NativeArtifact[] = [
-		{ target: 'extension', kind: 'chrome-extension-unpacked', status: 'built', path: distDir },
-	];
+	const shell = path.join(NATIVE_DIR, 'extension');
+	const folder = path.join(shell, 'dist');
+	const checksum = packExtension({ shell, wallet, out: folder, site: PUBLIC_SITE });
+	const { version, commit } = JSON.parse(readFileSync(path.join(folder, 'ui/release.json'), 'utf8'));
+	const artifacts: NativeArtifact[] = [{ target: 'extension', kind: 'chrome-extension-unpacked', status: 'built', path: folder }];
+	console.log(`\nVersion   ${version}\nCommit    ${commit}\nChecksum  ${checksum}\nFolder    ${folder}`);
 	if (flags.has('--package')) {
-		const zipPath = path.join(DIST_DIR, `chrome/xln-finance-chrome-${packageJsonVersion()}.zip`);
-		mkdirSync(path.dirname(zipPath), { recursive: true });
-		rmSync(zipPath, { force: true });
-		run('zip', ['-q', '-r', zipPath, '.'], distDir);
-		artifacts.push({ target: 'extension', kind: 'chrome-extension-zip', status: 'built', path: zipPath });
+		const store = path.join(DIST_DIR, 'web-store/files');
+		console.log(`Store     ${packForStore(folder, store)}`);
+		for (const [kind, dir, archive] of [
+			['chrome-extension-zip', folder, `chrome/xln-finance-chrome-${version}.zip`],
+			['chrome-web-store-zip', store, `web-store/xln-web-store-${version}.zip`],
+		] as const) {
+			const file = path.join(DIST_DIR, archive);
+			console.log(`${zipExtension(dir, file)}  ${file}`);
+			artifacts.push({ target: 'extension', kind, status: 'built', path: file });
+		}
 	}
-	console.log('\nChrome extension ready: native/extension/dist');
+	console.log('\nLoad it: chrome://extensions, Developer mode, Load unpacked, choose the folder.');
 	return artifacts;
 }
 
@@ -881,8 +883,11 @@ async function main(): Promise<void> {
 	assertNativeToolingAvailable(targets, flags);
 	assertNativeReleaseCredentials(targets, flags);
 	const artifacts: NativeArtifact[] = [];
-	artifacts.push(...ensureFrontendBuild(flags));
-	sanitizeNativeWebBuild();
+	// The extension carries only the React wallet.
+	if (targets.some(target => target !== 'extension')) {
+		artifacts.push(...ensureFrontendBuild(flags));
+		sanitizeNativeWebBuild();
+	}
 
 	for (const target of targets) {
 		if (target === 'ios' || target === 'android') {

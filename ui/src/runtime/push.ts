@@ -19,12 +19,14 @@ import {
 } from '@xln/frontend/lib/utils/recovery/pushWakeRecords';
 import type { PushWakeRegistrationRecord } from '@xln/frontend/lib/utils/recovery/pushWakeTypes';
 import { getEmbeddedEnv } from './adapter';
+import { getExtension } from './extension';
 import { derivePrivateKey, runtimeIdForSeed } from './keys';
 import { towerHealth } from './recovery';
 
 export { readPushWakeRegistrationRecords };
 const pushPublicKey = (): string => String(import.meta.env['VITE_XLN_WEB_PUSH_PUBLIC_KEY'] || '').trim();
-export const pushDeviceAvailable = (): boolean => canRequestPushWakeDeviceToken(pushPublicKey());
+/** Chrome lets no page of an extension register the push worker. The hidden page of the extension receives instead. */
+export const pushDeviceAvailable = (): boolean => !getExtension() && canRequestPushWakeDeviceToken(pushPublicKey());
 
 const PUSH_REQUEST_TIMEOUT_MS = 10_000;
 

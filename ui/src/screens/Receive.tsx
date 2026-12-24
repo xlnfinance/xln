@@ -23,7 +23,8 @@ import { jurisdictionRef } from '../runtime/financial/swap';
 import { useStartToken, getTokenMeta, knownTokenIds } from '../runtime/token-meta';
 import { useWallet } from '../runtime/views';
 import { getDesktopBridge } from '../runtime/desktop';
-import { DESKTOP_WALLET_PAYMENT_HINT, WALLET_PAYMENT_HINT } from './invoice-checkout';
+import { getExtension } from '../runtime/extension';
+import { DESKTOP_WALLET_PAYMENT_HINT, EXTENSION_PAYMENT_HINT, WALLET_PAYMENT_HINT } from './invoice-checkout';
 
 type Meta = ReturnType<typeof getTokenMeta>;
 
@@ -119,7 +120,7 @@ export function Receive() {
 						<input className="input mono" readOnly aria-label="Payment link, copy it by hand" value={link} onFocus={event => event.currentTarget.select()} data-testid="receive-link-text" />
 					) : null}
 					<p className="note" style={{ marginTop: 10 }}>
-						Ask the payer to scan this QR code or open the link. {getDesktopBridge() ? DESKTOP_WALLET_PAYMENT_HINT : WALLET_PAYMENT_HINT}
+						Ask the payer to scan this QR code or open the link. {getExtension() ? EXTENSION_PAYMENT_HINT : getDesktopBridge() ? DESKTOP_WALLET_PAYMENT_HINT : WALLET_PAYMENT_HINT}
 					</p>
 				</div>
 

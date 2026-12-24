@@ -6,6 +6,7 @@ import { chainSyncText } from '../runtime/chain-catchup';
 import { useApp } from '../runtime/store';
 import type { WalletView } from '../runtime/views';
 import { getEmbeddedEnv } from '../runtime/adapter';
+import { getExtension } from '../runtime/extension';
 import { useServedEntities } from '../runtime/entities';
 import { isNumbered } from '../runtime/financial/ownership';
 import { openNetwork } from '../runtime/hosted';
@@ -15,9 +16,12 @@ import { Loading } from './Loading';
 import { NetworkMark } from './Marks';
 import { Picker } from './Picker';
 
+/** Other extensions read the pages of a site. They cannot read the desktop app or the pages of our extension. */
+const isWebPage = (): boolean => !('xlnDesktop' in window) && !getExtension();
+
 /** What a person must know before a key enters this page. The desktop app has no browser around it. */
 export function BrowserSafety({ demo }: { demo: boolean }) {
-  if ('xlnDesktop' in window) return null;
+  if ('xlnDesktop' in window || (!demo && !isWebPage())) return null;
   return (
     <p className="note" data-testid="web-security-banner">
       {demo ? (
@@ -31,7 +35,7 @@ export function BrowserSafety({ demo }: { demo: boolean }) {
 
 /** Under the name of the wallet on every screen, so nobody takes test money for real money. */
 export const moneyKind = (chainId?: number): string | null =>
-  chainId === undefined ? null : isDemoNetwork([chainId]) ? 'Test money' : 'xlnDesktop' in window ? null : 'Web preview';
+  chainId === undefined ? null : isDemoNetwork([chainId]) ? 'Test money' : isWebPage() ? 'Web preview' : null;
 
 /** The one place for the network: it chooses whose balances, Accounts and activity the wallet shows, and names the contracts. */
 export function NetworkMenu({ wallet }: { wallet: WalletView }) {

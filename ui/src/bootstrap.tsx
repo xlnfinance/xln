@@ -3,6 +3,8 @@ import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import App from './App';
 import { PageFailure } from './components/PageFailure';
+import { getExtension } from './runtime/extension';
+import { handOverOpenWallet, receiveWhileClosed } from './runtime/standby';
 import { followStoredVaults } from './runtime/store';
 import { installBrowserErrorTelemetry } from '@xln/frontend/lib/debug/browser-telemetry';
 import './styles/tokens.css';
@@ -34,7 +36,7 @@ export function mountWallet(basename = import.meta.env.BASE_URL): void {
   // Account proofs live only in this browser: ask it not to evict them, and keep the page that can
   // use them, so the owner can leave even when nobody serves this address any more. Defer registration
   // until after first load so it never competes with warmXLN() or Opening a wallet for bandwidth.
-  if (import.meta.env.PROD && 'serviceWorker' in navigator && window.location.protocol !== 'chrome-extension:') {
+  if (import.meta.env.PROD && 'serviceWorker' in navigator && !getExtension()) {
     void navigator.storage.persist();
     const registerOfflineCopy = () => {
       navigator.serviceWorker
@@ -52,15 +54,23 @@ export function mountWallet(basename = import.meta.env.BASE_URL): void {
     else window.addEventListener('load', () => window.setTimeout(scheduleOfflineCopy, 8_000), { once: true });
   }
 
-  createRoot(root).render(
-    <StrictMode>
-      <BrowserRouter basename={basename}>
-        <PageFailure>
-          <App />
-        </PageFailure>
-      </BrowserRouter>
-    </StrictMode>,
-  );
+  const show = (): (() => void) => {
+    const wallet = createRoot(root);
+    wallet.render(
+      <StrictMode>
+        <BrowserRouter basename={basename}>
+          <PageFailure>
+            <App />
+          </PageFailure>
+        </BrowserRouter>
+      </StrictMode>,
+    );
+    return () => wallet.unmount();
+  };
+  const extension = getExtension();
+  if (extension?.hidden) return void receiveWhileClosed(extension, show);
+  if (extension) handOverOpenWallet();
+  show();
 }
 
 if ('xlnDesktop' in window) document.documentElement.dataset['desktop'] = 'true';

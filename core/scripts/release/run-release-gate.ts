@@ -109,7 +109,7 @@ const RUNTIME_CORE_TESTS = [
   'core/__tests__/security/watchtower/watchtower-tron-submission.test.ts',
   'core/__tests__/security/policy/terminal-resource-bounds.test.ts',
   'native/__tests__/desktop-security.test.ts',
-  'native/__tests__/extension-security.test.ts',
+  'native/__tests__/extension.test.ts',
   'native/__tests__/capacitor-config.test.ts',
   'native/__tests__/native-build-options.test.ts',
   'native/__tests__/native-deeplink.test.ts',
@@ -224,6 +224,8 @@ const reactWalletE2eUnits: GateStep[][] = (
       'e2e-bridge-login.spec.ts,e2e-bridge-shop.spec.ts,e2e-recovery.spec.ts',
       'bridge',
     ],
+    // Builds the package and starts Chrome with it twice.
+    ['Chrome extension E2E', 'e2e-extension.spec.ts', 'extension'],
     ['React network switch E2E', 'e2e-network-switch.spec.ts', 'network-switch'],
     ['React appearance and skins E2E', 'e2e-appearance.spec.ts,e2e-wallet-skins.spec.ts', 'appearance'],
     ['React journal and every screen E2E', 'e2e-ledger-home.spec.ts,e2e-visual-pipeline.spec.ts', 'screens'],

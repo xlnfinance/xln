@@ -24,7 +24,9 @@ type CommandOutcomeEventName = typeof COMMAND_OUTCOME_EVENT_NAMES[number];
 
 export type DesktopPaymentBridge = {
   setUnreadCount: (count: number) => void;
-  onWalletFocus: (listener: (focused: boolean) => void) => () => void;
+  onWalletFocus?: (listener: (focused: boolean) => void) => () => void;
+  /** The last frame that its owner had on screen. Without it the count starts at the newest frame. */
+  seenThrough?: (runtimeId: string) => number | undefined;
 };
 
 export type PaymentTerminalLog = {
@@ -68,7 +70,10 @@ export type PaymentTerminalReadRequest = {
   toHeight: number;
 };
 
-const desktopBridge = () => (globalThis as { xlnDesktop?: DesktopPaymentBridge }).xlnDesktop;
+let counter: DesktopPaymentBridge | undefined;
+/** The hidden page of the Chrome extension counts new payments as the desktop app does. */
+export const countPaymentsWith = (bridge: DesktopPaymentBridge): void => { counter = bridge; };
+const desktopBridge = () => counter ?? (globalThis as { xlnDesktop?: DesktopPaymentBridge }).xlnDesktop;
 
 // Browsers need only the selected wallet's receipts, including on older remote nodes.
 export async function readTerminalPage(
@@ -189,7 +194,7 @@ class PaymentTerminalMonitor {
 
   constructor(private readonly deps: PaymentTerminalMonitorDeps) {
     this.desktop = deps.desktop ?? desktopBridge();
-    this.unsubscribeFocus = this.desktop?.onWalletFocus(focused => {
+    this.unsubscribeFocus = this.desktop?.onWalletFocus?.(focused => {
       this.focused = focused;
       if (focused && this.feed) this.publish(this.feed.markRead());
     });
@@ -212,7 +217,7 @@ class PaymentTerminalMonitor {
     const key = `${runtimeId}:${entityId}`;
     const replaced = key === this.activeKey && !this.cursorStore.has(key);
     if (this.desktop && (runtimeId !== this.activeRuntimeId || !this.feed || replaced)) {
-      this.feed = new RuntimeNotificationFeed(height);
+      this.feed = new RuntimeNotificationFeed(Math.min(height, this.desktop.seenThrough?.(runtimeId) ?? height));
       this.publish(0);
     } else if (this.feed && height < this.feed.through) {
       this.publish(this.feed.advance(height, []));

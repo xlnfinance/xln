@@ -1,29 +1,19 @@
 {
   "manifest_version": 3,
-  "name": "xln finance",
+  "name": "xln wallet",
   "short_name": "xln",
   "version": "0.1.31",
-  "description": "The complete xln wallet, packaged for Chrome.",
-  "action": {
-    "default_title": "Open xln",
-    "default_icon": "icon-128.png"
-  },
-  "icons": {
-    "16": "icon-128.png",
-    "32": "icon-128.png",
-    "48": "icon-128.png",
-    "128": "icon-128.png"
-  },
-  "background": {
-    "service_worker": "extension-service-worker.js",
-    "type": "module"
-  },
-  "permissions": ["notifications", "storage"],
-  "host_permissions": [],
+  "description": "The xln wallet in the side panel of the browser. Test network only.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtoyYjr5VXalV5EaPTQDASfBA97W7DccPUyazKcjImZMHK1o1XRqh836f/uyvE5hcBs2QBLyOJJq21iDo1XtCkNKT3avqzulQ5NO8+oR7oF6LzHDE6rU23sd1DXfTUQVslxsF9y4SO9YjTiU+JhmxqCB4szRwS14cc7U3oA9kWMk7a+Mh7x9IXzNsnuQw8HoNXIaBKFqbpzh+HSrPjc1v6khfZYSLSucOBnzuXunAzjo3/iY22YmJy9UTz1tXhVXHRelXrVRTi92lc9RIucNQMFGvk0qj20rw8abU44LBZ+fh0C8duX8EflsfZH2BgVsaJyEw9JPJvUsiCF6Gby/l1wIDAQAB",
+  "minimum_chrome_version": "116",
+  "action": { "default_title": "Open xln" },
+  "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },
+  "background": { "service_worker": "service-worker.js" },
+  "side_panel": { "default_path": "ui/index.html?panel" },
+  "options_ui": { "page": "ui/index.html", "open_in_tab": true },
+  "permissions": ["alarms", "offscreen", "sidePanel", "unlimitedStorage"],
+  "externally_connectable": { "matches": ["https://xln.finance/*"] },
   "content_security_policy": {
-    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; connect-src 'self' https: wss: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*"
-  },
-  "externally_connectable": {
-    "matches": ["https://xln.finance/*", "http://localhost/*", "http://127.0.0.1/*"]
+    "extension_pages": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self' https: wss: http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*"
   }
 }

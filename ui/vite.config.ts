@@ -2,7 +2,9 @@ import { defineConfig, type Plugin, type ViteDevServer } from 'vite';
 import react from '@vitejs/plugin-react';
 import { ledgerDevEntry } from './tools/ledger-dev.ts';
 import { hostedWalletPreview } from './tools/hosted-wallet-preview.ts';
+import { XLN_EXTENSION_ORIGIN } from '../core/support/site-origin.ts';
 import { offlineCopy, runtimeDigest } from './tools/offline-copy.ts';
+import { releaseRecord } from './tools/release-record.ts';
 import { createReadStream, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -85,13 +87,13 @@ export default defineConfig(({ command, mode }) => {
 			__XLN_RUNTIME_DIGEST__: JSON.stringify(runtimeVersion),
 			'process.env.NODE_ENV': JSON.stringify(process.env['NODE_ENV'] ?? 'development'),
 		},
-		plugins: [react(), ...(walletArtifactDir ? [hostedWalletPreview(walletArtifactDir)] : []), ...(mode === 'ui2' || mode === 'ios' ? [] : [ledgerDevEntry()]), ...(runtimeDir ? [sharedRuntimeBundle(runtimeDir, base)] : []), ...(runtimeVersion ? [offlineCopy(bundleDir, runtimeVersion)] : [])],
+		plugins: [react(), ...(walletArtifactDir ? [hostedWalletPreview(walletArtifactDir)] : []), ...(mode === 'ui2' || mode === 'ios' ? [] : [ledgerDevEntry()]), ...(runtimeDir ? [sharedRuntimeBundle(runtimeDir, base)] : []), ...(runtimeVersion ? [offlineCopy(bundleDir, runtimeVersion), releaseRecord()] : [])],
 		server: {
 			port: 5183,
 			strictPort: true,
 			// Packaged iOS code has a stable custom origin. Keep Vite's loopback origins
-			// and permit this origin's preflight before the existing API/RPC proxy.
-			cors: { origin: [/^https?:\/\/(?:(?:[^:]+\.)?localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/, 'xln://localhost'] },
+			// and permit this origin's preflight, and that of the Chrome extension, before the existing API/RPC proxy.
+			cors: { origin: [/^https?:\/\/(?:(?:[^:]+\.)?localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/, 'xln://localhost', XLN_EXTENSION_ORIGIN] },
 			...(stackOrigin
 				? {
 						proxy: {

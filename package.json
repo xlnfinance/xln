@@ -198,6 +198,7 @@
     "native:desktop": "bun scripts/native/build-platforms.ts desktop --open",
     "native:desktop:smoke": "bun scripts/native/build-platforms.ts desktop --smoke",
     "native:extension": "bun scripts/native/build-platforms.ts extension",
+    "native:extension:package": "bun scripts/native/build-platforms.ts extension --package",
     "deploy": "./scripts/deployment/deploy-platform.sh",
     "deploy:chains:testnet": "cd jurisdictions && bun scripts/deploy-chain-matrix.cjs --profile=testnet --write-jurisdictions",
     "deploy:chains:mainnet": "cd jurisdictions && bun scripts/deploy-chain-matrix.cjs --profile=mainnet --write-jurisdictions",

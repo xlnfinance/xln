@@ -129,6 +129,13 @@ export const FLOW_GROUPS: readonly FlowGroup[] = [
       'A small notice appears, but it does not take the cursor or change what you typed.',
       'You open the receipt, close it and continue the unfinished payment.',
     ], ['ui/tests/e2e-notifications.spec.ts']),
+    flow('extension', 'Receive with the wallet closed in Chrome', [
+      'You load the xln extension, and its panel runs the same wallet as the site.',
+      'You close the panel, and a hidden page of the extension takes the wallet over.',
+      'Another person pays you: the hidden page signs with the hub, and the icon counts the payment.',
+      'You open the wallet again, and it takes itself back, so it never runs twice.',
+      'After a restart of Chrome a wallet without a password receives before you open it.',
+    ], ['ui/tests/e2e-extension.spec.ts']),
     flow('move', 'Move money between the chain and the hub', [
       'You choose where the money is now and where it goes: a chain address, a reserve in the contract or a hub Account.',
       'The wallet refuses an amount that is not there, and asks first for permission to take a token from your chain address.',

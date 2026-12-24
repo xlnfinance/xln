@@ -9,12 +9,14 @@ import { Profile } from '../components/settings/Profile';
 import { ForgetVault, Vault } from '../components/settings/Vault';
 import { LockButton } from '../components/settings/LockButton';
 import { LoadNewerState } from '../components/NewerState';
+import { ExtensionSettings } from '../components/settings/ExtensionSettings';
 import { Consensus } from '../components/settings/Consensus';
 import { StackManager } from '../components/settings/StackManager';
 import { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { peekXLN } from '../runtime/xln-loader';
 import { getAdapter, getEmbeddedEnv } from '../runtime/adapter';
+import { getExtension } from '../runtime/extension';
 import { useApp } from '../runtime/store';
 
 const TOOLS = [['/desk', 'Trading desk'], ['/inspector', 'Inspector'], ['/manage/clauses', 'Clause lab']] as const;
@@ -104,7 +106,7 @@ export function SettingsScreen() {
             <LoadNewerState />
             <div className="setting">
               <div className="t">Where the wallet runs</div>
-              <span className="muted">{adapter ? (adapter.mode === 'remote' ? 'on another machine' : 'in this browser') : '—'}</span>
+              <span className="muted">{adapter ? (adapter.mode === 'remote' ? 'on another machine' : getExtension() ? 'in the Chrome extension' : 'in this browser') : '—'}</span>
             </div>
             <div className="setting">
               <div className="t">Newest state</div>
@@ -122,6 +124,7 @@ export function SettingsScreen() {
               <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{diagnostics}</pre>
             </details>
           </Part>
+          <ExtensionSettings />
           <Part title="Tutorial"><TutorialSettings /></Part>
           <Part title="Tools" note="For experts.">
             {TOOLS.map(([to, label]) => (

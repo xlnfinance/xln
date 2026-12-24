@@ -8,6 +8,8 @@ export const WALLET_PAYMENT_HINT =
   'Keep both wallets online and unlocked until the payment arrives.';
 export const DESKTOP_WALLET_PAYMENT_HINT =
   'Keep both wallets online and unlocked until the payment arrives. On Mac, you can hide the window while xln runs in the menu bar.';
+export const EXTENSION_PAYMENT_HINT =
+  'Keep both wallets online and unlocked until the payment arrives. You can close this wallet, but keep Chrome running.';
 
 /** `/#pay/<invoice>` is the canonical wallet link. */
 export const invoiceLink = (hash: string, href: string): string | null =>

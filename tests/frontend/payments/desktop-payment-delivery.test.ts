@@ -135,3 +135,22 @@ test('a late page cannot notify after rollback or hide a replacement at the same
   monitor.stop();
   expect(focuses.size).toBe(0);
 });
+
+test('a count that starts late includes the payments above the last frame that its owner saw', async () => {
+  const counts: number[] = [];
+  const read: number[] = [];
+  const monitor = createPaymentTerminalMonitor({
+    desktop: { setUnreadCount: count => counts.push(count), seenThrough: runtimeId => runtimeId === 'mine' ? 5 : undefined },
+    readPage: async ({ fromHeight, toHeight }) => {
+      read.push(fromHeight);
+      return { scannedThroughHeight: toHeight, receipts: [], incoming: [{ height: 5, count: 1 }, { height: 7, count: 2 }] };
+    },
+    onEvent: () => undefined,
+    onError: error => { throw error; },
+  });
+  monitor.observe({ runtimeId: 'mine', entityId: alice, height: 9, connected: true });
+  await Bun.sleep(1);
+  expect(read).toEqual([6]);
+  expect(counts).toEqual([0, 2]);
+  monitor.stop();
+});

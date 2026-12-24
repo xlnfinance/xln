@@ -1,7 +1,7 @@
 import { writable } from 'svelte/store';
 import { parseJsonUnknown, requireUnknownRecord } from '../boundary/index.ts';
 
-const ACTIVE_TAB_WEB_LOCK_NAME = 'xln-active-runtime';
+export const ACTIVE_TAB_WEB_LOCK_NAME = 'xln-active-runtime';
 const ACTIVE_TAB_CHANNEL_NAME = 'xln-active-tab-lock';
 const ACTIVE_TAB_ID_KEY = 'xln-tab-id';
 const ACTIVE_TAB_OWNED_KEY = 'xln-active-tab-owned';

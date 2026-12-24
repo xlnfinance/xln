@@ -57,6 +57,7 @@ import { connectRemote, disconnectAdapter, getAdapter, requireAdapter } from '..
 import { OPEN_AGAIN, consumeLocalPairingLink, hasLocalPairingDaemon, hasLocalPairingLink, isLocalWalletOrigin, readLaunchStage, stripLocalPairingLink } from '../runtime/local-pairing';
 import type { RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
 import { Loading } from '../components/Loading';
+import { OpenInExtension } from '../components/OpenInExtension';
 import { BrowserSafety } from '../components/NetworkMenu';
 import { applyNodeSetup, deriveNodeOwner, onNodeNetwork, readNodeOwner } from '../runtime/node-owner';
 
@@ -878,6 +879,7 @@ export function Gate() {
             </button>
           </div>
         )}
+        <OpenInExtension />
         {!isPairing && (discoveryError ? (
           <div data-testid="gate-stack" data-state="error">
             <DiscoveryError
