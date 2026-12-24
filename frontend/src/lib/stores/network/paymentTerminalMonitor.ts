@@ -25,8 +25,6 @@ type CommandOutcomeEventName = typeof COMMAND_OUTCOME_EVENT_NAMES[number];
 export type DesktopPaymentBridge = {
   setUnreadCount: (count: number) => void;
   onWalletFocus?: (listener: (focused: boolean) => void) => () => void;
-  /** The last frame that its owner had on screen. Without it the count starts at the newest frame. */
-  seenThrough?: (runtimeId: string) => number | undefined;
 };
 
 export type PaymentTerminalLog = {
@@ -71,7 +69,7 @@ export type PaymentTerminalReadRequest = {
 };
 
 let counter: DesktopPaymentBridge | undefined;
-/** The hidden page of the Chrome extension counts new payments as the desktop app does. */
+/** The hidden page of the Chrome extension counts as the desktop app does: for the Entity of every network, not only the selected one. */
 export const countPaymentsWith = (bridge: DesktopPaymentBridge): void => { counter = bridge; };
 const desktopBridge = () => counter ?? (globalThis as { xlnDesktop?: DesktopPaymentBridge }).xlnDesktop;
 
@@ -217,7 +215,7 @@ class PaymentTerminalMonitor {
     const key = `${runtimeId}:${entityId}`;
     const replaced = key === this.activeKey && !this.cursorStore.has(key);
     if (this.desktop && (runtimeId !== this.activeRuntimeId || !this.feed || replaced)) {
-      this.feed = new RuntimeNotificationFeed(Math.min(height, this.desktop.seenThrough?.(runtimeId) ?? height));
+      this.feed = new RuntimeNotificationFeed(height);
       this.publish(0);
     } else if (this.feed && height < this.feed.through) {
       this.publish(this.feed.advance(height, []));

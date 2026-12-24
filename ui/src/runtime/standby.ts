@@ -17,8 +17,6 @@ type OpenWallet = { vaultId: string; seed: string } | null;
 const WHO = 'who';
 
 const CHANNEL = 'xln-standby';
-/** `<wallet> <height>`: the last frame that a window had on screen. Payments above it are new to the owner. */
-const SEEN_KEY = 'xln-extension-seen';
 /** Held by a window from its first attempt to open a wallet, so nobody opens it behind its back while that fails. */
 const WINDOW_LOCK = 'xln-window';
 const LOOK_MS = 2_000;
@@ -39,9 +37,6 @@ export function handOverOpenWallet(): void {
       inCharge = true;
       void navigator.locks.request(WINDOW_LOCK, { mode: 'shared' }, () => new Promise<never>(() => {}));
     }
-    // A wallet that closes goes back to height 0, which its owner has not seen.
-    const moved = state.height !== before.height || state.sessionSeeds !== before.sessionSeeds;
-    if (moved && state.height > 0 && ownsActiveTabLock() && openWallet()) localStorage.setItem(SEEN_KEY, `${state.activeVaultId} ${state.height}`);
     if (state.sessionSeeds === before.sessionSeeds && state.activeVaultId === before.activeVaultId) return;
     channel.postMessage(openWallet());
   });
@@ -87,13 +82,7 @@ export async function receiveWhileClosed(extension: XlnExtension, show: () => ()
   const channel = new BroadcastChannel(CHANNEL);
   channel.onmessage = (event: MessageEvent<OpenWallet>) => { said = event.data; };
   channel.postMessage(WHO);
-  countPaymentsWith({
-    setUnreadCount: extension.setUnreadCount,
-    seenThrough: runtimeId => {
-      const [vaultId, height] = localStorage.getItem(SEEN_KEY)?.split(' ') ?? [];
-      return vaultId === runtimeId ? Number(height) : undefined;
-    },
-  });
+  countPaymentsWith(extension);
   for (let retryMs = FIRST_RETRY_MS;;) {
     await windowsClosed();
     try {
