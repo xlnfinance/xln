@@ -182,6 +182,7 @@ import {
 import { nativeH1PeerRoutes } from './process/spawn/native-h1';
 import { createNativeH1Bootstrap } from './bootstrap/native-h1-bootstrap';
 import { createReadinessWaits } from './bootstrap/readiness-waits';
+import { readChildFailureHistory } from './process/child-failure-diagnostics';
 import { createChildFailureRecords } from './process/supervisor/child-failure-records';
 import { reserveRelayUpgrade, sendRelayPayload } from '../network/relay/admission';
 import { createOrchestratorAdmission } from './server/http-admission';
@@ -245,6 +246,7 @@ const resolveRelayUpgradeData = (
 const shardJurisdictionsPath = args.attached?.recordPath ?? join(args.dbRoot, 'jurisdictions.json');
 const controlPlaneDir = join(args.dbRoot, '.control-plane');
 const childDiagnosticsDir = join(controlPlaneDir, 'diagnostics');
+const recentChildFailures = readChildFailureHistory(childDiagnosticsDir);
 const debugIncidentJournalPath = String(
   process.env['XLN_DEBUG_INCIDENT_JOURNAL_PATH'] || `${args.dbRoot}.debug-incidents.jsonl`,
 ).trim();
@@ -370,7 +372,7 @@ const hubChildren: HubChild[] = HUB_NAMES.map((name, index) => {
     restartTimer: null,
     restartCount: 0,
     recoveryInProgress: false,
-    failureCounts: {},
+    failureCounts: recentChildFailures,
     lastHealth: null,
     lastInfo: null,
     recentStdout: [],
@@ -407,7 +409,7 @@ const marketMakerChild: MarketMakerChild = {
   exitSignal: null,
   restartTimer: null,
   restartCount: 0,
-  failureCounts: {},
+  failureCounts: recentChildFailures,
   lastHealth: null,
   lastInfo: null,
   lastStartupPhase: null,

@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   persistChildFailureReceipt,
+  readChildFailureHistory,
   type ChildFailureReceipt,
 } from '../../../node/orchestrator/process/child-failure-diagnostics';
 import {
@@ -217,7 +218,9 @@ describe('managed child recovery policy', () => {
     try {
       const paths = persistChildFailureReceipt(root, receipt, 'unit');
       expect(readFileSync(paths.receiptPath, 'utf8')).toBe(readFileSync(paths.latestPath, 'utf8'));
-      expect(readdirSync(root).sort()).toEqual(['20260718T120000000Z-H2-unit.json', 'last-fatal.json']);
+      expect(readdirSync(root).sort()).toEqual([
+        '20260718T120000000Z-H2-unit.json', 'failure-counts.json', 'last-fatal.json',
+      ]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -271,12 +274,72 @@ describe('managed child recovery policy', () => {
       expect(readdirSync(root).sort()).toEqual([
         '20260718T120000000Z-H1-fatal.json',
         '20260718T120001000Z-MM-recover.json',
+        'failure-counts.json',
         'last-fatal.json',
       ]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });
+});
+
+describe('receipts of a crash loop', () => {
+  const start = Date.parse('2026-07-18T12:00:00.000Z');
+  const withRoot = (run: (root: string) => void): void => {
+    const root = mkdtempSync(join(tmpdir(), 'xln-crash-loop-'));
+    try {
+      run(root);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  };
+  /** One start of the orchestrator: it knows only what the directory says, then sees its hub fail. */
+  const failAfterStart = (root: string, reason: string, at: number, uniqueId: string) => {
+    const observation = crash(reason);
+    const decision = decideChildFailure(readChildFailureHistory(root), observation, at);
+    persistChildFailureReceipt(root, {
+      ...observation, schema: 'xln-child-failure-v1', recordedAt: new Date(at).toISOString(), pid: 42,
+      reasonCode: decision.reasonCode, fingerprint: decision.fingerprint, identicalFailureCount: decision.count,
+      action: decision.action, backoffMs: decision.backoffMs, startedAt: at, exitedAt: at, reset: null,
+      codeFingerprint: null, lastHealth: null, lastInfo: null, recentStdout: [], recentStderr: [],
+    }, uniqueId);
+    return decision;
+  };
+  const receiptsOf = (root: string, suffix: string): string[] =>
+    readdirSync(root).filter(name => name.endsWith(`${suffix}.json`)).sort();
+
+  test('keep the first and the last 20 of each cause and the whole count', () => withRoot(root => {
+    for (let index = 0; index < 100; index += 1) {
+      failAfterStart(root, 'JOURNAL_HASH_MISMATCH', start + index * 1_000, `${index}-loop`);
+    }
+    const other = failAfterStart(root, 'MESH_PEER_TIMEOUT', start, 'other');
+    const looped = decideChildFailure({}, crash('JOURNAL_HASH_MISMATCH'), start);
+
+    expect(receiptsOf(root, '-loop').map(name => Number(name.split('-').at(-2)))).toEqual([
+      0, ...Array.from({ length: 20 }, (_, index) => 80 + index),
+    ]);
+    expect(receiptsOf(root, '-other')).toHaveLength(1);
+    const counts = JSON.parse(readFileSync(join(root, 'failure-counts.json'), 'utf8')) as Record<string, unknown>;
+    expect(counts[looped.fingerprint]).toMatchObject({
+      name: 'H2', reasonCode: 'JOURNAL_HASH_MISMATCH', count: 100, firstAt: start,
+    });
+    expect(counts[other.fingerprint]).toMatchObject({ count: 1 });
+  }));
+
+  test('the third equal failure in an hour stops, also when each came after a new start', () => withRoot(root => {
+    const actions = [0, 1, 2].map(index =>
+      failAfterStart(root, 'JOURNAL_HASH_MISMATCH', start + index * 60_000, String(index)).action);
+    expect(actions).toEqual(['recover', 'recover', 'fail-stop']);
+    expect(failAfterStart(root, 'JOURNAL_HASH_MISMATCH', start + 3 * 60 * 60_000, 'later').action).toBe('recover');
+  }));
+
+  test('a damaged counter file hides no failure and holds up no start', () => withRoot(root => {
+    writeFileSync(join(root, 'failure-counts.json'), '{');
+    expect(readChildFailureHistory(root)).toEqual({});
+    failAfterStart(root, 'JOURNAL_HASH_MISMATCH', start, 'after');
+    expect(receiptsOf(root, '-after')).toHaveLength(1);
+    expect(Object.values(readChildFailureHistory(root))).toEqual([[start]]);
+  }));
 });
 
 test('native J lifecycle progress cannot replace the actual SIGKILL cause or hide a fatal', () => {
