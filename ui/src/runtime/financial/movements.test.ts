@@ -365,6 +365,17 @@ test('a refused order and an order closed by the hub are rows with their reason'
   }]);
 });
 
+test('a swap of one account is no row of another account on the same device', () => {
+  const fill = { type: 'swap_resolve', data: {
+    offerId: 'o1', giveTokenId: 1, wantTokenId: 2, expectedRestingGiveAmount: 150n, giveAmount: 150n, wantAmount: 59n, feeAmount: 0n, cancelRemainder: true,
+  } };
+  const frames = [{ txs: [{ type: 'accountInput', data: {
+    fromEntityId: hubId, toEntityId: me, proposal: { frame: { stateHash: '0xf9', accountTxs: [fill] } },
+  } }] }];
+  expect(rowsOf(me, frames)).toMatchObject([{ title: 'Swapped', tone: 'settled', amount: 150n, quoteAmount: 59n }]);
+  expect(rowsOf(bob, frames)).toEqual([]);
+});
+
 test('an order that closes without a trade is named by the order and by what is free again', () => {
   const place = { type: 'placeSwapOffer', data: {
     counterpartyEntityId: hubId, offerId: 'o7', giveTokenId: 1, giveAmount: 60n, wantTokenId: 2, wantAmount: 25n,
