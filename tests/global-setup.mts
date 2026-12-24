@@ -401,7 +401,7 @@ test.afterEach(async ({ request: api }, testInfo) => {
       secondaryErrors.push(...await quiesceRuntimePages(pages));
     } finally {
       if (id) {
-        expectedBrowserIssuesByTestId.delete(id);
+        // Playwright closes the page after this hook, so its last messages still need the rules of this test.
         expectedDebugIncidentsByTestId.delete(id);
         browserIssuesByTestId.delete(id);
         incidentCursorByTestId.delete(id);

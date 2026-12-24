@@ -12,7 +12,7 @@ import type { RuntimeReplica, XLNModule } from '../../../core/node/api/public/ru
  *    state from the watchtower instead of booting as a fresh empty wallet.
  */
 
-import { expect, test, type BrowserContext, type Page } from '../../global-setup.mts';
+import { allowBrowserIssue, expect, test, type BrowserContext, type Page } from '../../global-setup.mts';
 
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -410,6 +410,9 @@ test.describe('watchtower runtime recovery', () => {
         page = await context.newPage();
         captureRecoveryPageErrors(page);
         await flowStep('Restore the wallet from the tower.');
+        // A restored wallet names no copy in its first upload. The tower refuses it, and the wallet compares before it replaces.
+        allowBrowserIssue({ type: 'http', method: 'PUT', status: 400, url: 'path=%2Fapi%2Ftower%2Fappointment' });
+        allowBrowserIssue({ type: 'console', message: 'the server responded with a status of 400' });
         await gotoApp(page, { appBaseUrl: APP_BASE_URL, initTimeoutMs: 60_000, settleMs: 500 });
 
         const restored = await withTimeout(
