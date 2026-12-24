@@ -409,9 +409,8 @@ test('a LEFT user with its own frame in flight ignores the stale frame of RIGHT'
   const pending = safeStringify(accountOf(user, hub));
   expect(await deliver(net, sent, LATE)).toEqual([]);
   expect(safeStringify(accountOf(user, hub))).toBe(pending);
-  // Activity takes its rows from received frames, so the user must learn that nothing in this one happened.
-  expect(user.events.filter(({ eventName }) => eventName === 'AccountFrameNotCommitted').map(({ data }) => data['accountFrameHash']))
-    .toEqual(frames(sent).map(frame => frame.stateHash));
+  expect(user.events.filter(({ eventName }) => eventName === 'AccountFrameReceived').map(({ data }) => data['accountFrameHash']))
+    .not.toContain(frames(sent)[0]!.stateHash);
   await settle(net, delayed, LATE + 1);
   expect(balance(user, hub)).toBe(before - 5n);
   expectConverged(net);
@@ -821,12 +820,12 @@ describe.each(SIDES)('local USD credit-policy refusal and repayment for a $side 
         restart(user, hub);
       }
       const sent = await pay(net, user, hub, 1n, START + 3);
-      // Before the answer the frame looks like money that came.
-      expect(activityOf({ ...hub, events: [] }, sent)).toEqual([['direct_payment', '1']]);
+      const known = activityOf(hub, sent);
+      expect(known).toContainEqual(['direct_payment', `${collateral + debt}`]);
       const refused = await deliver(net, sent, START + 4);
       expect(refusals(refused)).toHaveLength(1);
-      expect(activityOf(hub, sent)).toEqual([]);
       expect(await deliver(net, sent, START + 5)).toEqual(refused);
+      expect(activityOf(hub, sent)).toEqual(known);
       expect(accountOf(hub, user).currentFrame.stateHash).toBe(paid.stateHash);
       // Repeated refusal + withdrawal must evict the over-cap intent without re-queueing
       // (RIGHT retries once in case LEFT answered an earlier nonce via isBelowRefusal).
@@ -838,6 +837,7 @@ describe.each(SIDES)('local USD credit-policy refusal and repayment for a $side 
       const repayment = await pay(net, hub, user, debt, START + 7);
       await settle(net, repayment, START + 7);
       await settle(net, repayment, START + 8);
+      expect(activityOf(user, repayment).filter(([, amount]) => amount === `${debt}`)).toEqual([['direct_payment', `${debt}`]]);
       expect(position().inOwnCredit).toBe(0n);
       expect([balance(user, hub), balance(hub, user)]).toEqual([afterCollateral, -afterCollateral]);
       expect(heights(net)).toEqual([paid.height + 1, paid.height + 1]);
@@ -859,11 +859,11 @@ describe.each(SIDES)('local USD credit-policy refusal and repayment for a $side 
       data: { counterpartyEntityId: user.id, usdCreditLimitMinor: 0n, tokenHardLimits: { 1: 1_000n } },
     }], START + 2), START + 2);
     const locked = await propose(net, user, hub, [await lockTx([user, hub], TIMELOCK, 1n)], START + 3);
-    expect(activityOf({ ...hub, events: [] }, locked)).toEqual([['htlc_lock', '1']]);
+    const known = activityOf(hub, locked);
     const refused = await deliver(net, locked, START + 4);
     expect(refusals(refused)).toHaveLength(1);
     // The payee would otherwise wait for ever for a payment that its own limit refused.
-    expect(activityOf(hub, locked)).toEqual([]);
+    expect(activityOf(hub, locked)).toEqual(known);
     await settle(net, refused, START + 5);
     expect(accountOf(user, hub).pendingFrame).toBeUndefined();
     expect(accountOf(user, hub).mempool).toEqual([]);

@@ -7,18 +7,18 @@ const bob = `0x${'bb'.repeat(32)}`;
 const hub = `0x${'cc'.repeat(32)}`;
 
 describe('runtime activity history', () => {
-  /** One record of the journal with a frame that the hub proposed to `owner`. */
-  const received = (owner: string, accountTxs: unknown[], options: { hash?: string; height?: number; lost?: boolean } = {}) => ({
+  /** One record of the journal: the hub proposed a frame to `owner`, and `owner` committed it unless it is `refused`. */
+  const received = (owner: string, accountTxs: unknown[], options: { height?: number; refused?: boolean } = {}) => ({
     height: options.height ?? 7,
     timestamp: 1_700_000_000_000 + (options.height ?? 7),
     runtimeInput: {
       runtimeTxs: [],
       entityInputs: [{ entityId: owner, signerId: owner, entityTxs: [{ type: 'accountInput', data: {
-        fromEntityId: hub, toEntityId: owner, proposal: { frame: { height: 3, stateHash: options.hash ?? '0xf1', accountTxs } },
+        fromEntityId: hub, toEntityId: owner, proposal: { frame: { height: 3, stateHash: '0xf1', accountTxs } },
       } }] }],
     },
-    logs: options.lost ? [{ id: 1, timestamp: 1, level: 'info', category: 'account', message: 'AccountFrameNotCommitted',
-      data: { entityId: owner, counterpartyId: hub, accountFrameHash: options.hash ?? '0xf1' } }] : [],
+    logs: options.refused ? [] : [{ id: 1, timestamp: 1, level: 'info', category: 'system', message: 'AccountFrameReceived',
+      data: { entityId: owner, counterpartyId: hub, accountFrameHash: '0xf1', accountTxs } }],
   }) as unknown as Parameters<typeof buildRuntimeActivityEvents>[0];
   const paid = (owner: string) => ({
     type: 'direct_payment', data: { tokenId: 1, amount: 100n, route: [owner], fromEntityId: hub, toEntityId: owner, deliveryMode: 'direct' },
@@ -28,12 +28,8 @@ describe('runtime activity history', () => {
     expect(buildRuntimeActivityEvents(received(alice, [paid(alice)]), { entityId: alice })).toMatchObject([
       { title: 'Payment received', direction: 'in', amount: '100', counterpartyId: hub },
     ]);
-    expect(buildRuntimeActivityEvents(received(alice, [paid(alice)], { lost: true }), { entityId: alice })).toEqual([]);
-    // A company with several directors decides in a later record than the one that took the frame.
-    const lost = new Set<string>();
-    const later = received(alice, [], { lost: true, height: 8 });
-    expect(buildRuntimeActivityEvents(later, { entityId: alice }, lost)).toEqual([]);
-    expect(buildRuntimeActivityEvents(received(alice, [paid(alice)]), { entityId: alice }, lost)).toEqual([]);
+    // No page of the history needs another page to know it: the refused copy says nothing, whenever the decision came.
+    expect(buildRuntimeActivityEvents(received(alice, [paid(alice)], { refused: true }), { entityId: alice })).toEqual([]);
   });
 
   test('a direct payment without a note names the payer, never the text that the Entity signs in place of a note', () => {
@@ -348,56 +344,20 @@ describe('runtime activity history', () => {
     }]);
   });
 
-  test('expands accountInput frame transactions into payment history', () => {
-    const events = buildRuntimeActivityEvents({
-      height: 25,
-      timestamp: 1_700_000_035_000,
-      runtimeInput: {
-        runtimeTxs: [],
-        entityInputs: [{
-          entityId: alice,
-          signerId: alice,
-          entityTxs: [{
-            type: 'accountInput',
-            data: {
-              kind: 'ack_frame',
-              fromEntityId: alice,
-              toEntityId: hub,
-              proposal: {
-                frame: {
-                  height: 4,
-                timestamp: 1_700_000_035_000,
-                jHeight: 9,
-                prevFrameHash: '0xprev',
-                stateHash: '0xstate',
-                accountTxs: [{
-                  type: 'htlc_lock',
-                  data: {
-                    lockId: 'lock-1',
-                    hashlock: '0xhash',
-                    timelock: 1_700_000_045_000n,
-                    revealBeforeHeight: 44,
-                    amount: 7n * 10n ** 18n,
-                    tokenId: 1,
-                  },
-                }],
-                  deltas: [],
-                },
-                frameHanko: '0xhanko',
-              },
-            },
-          }],
-        }],
+  test('expands the transactions of a committed frame into payment history', () => {
+    const events = buildRuntimeActivityEvents(received(alice, [{
+      type: 'htlc_lock',
+      data: {
+        lockId: 'lock-1', hashlock: '0xhash', timelock: 1_700_000_045_000n, revealBeforeHeight: 44, amount: 7n * 10n ** 18n, tokenId: 1,
       },
-      logs: [],
-    } as any, { entityId: alice, types: ['payment'] });
+    }], { height: 25 }), { entityId: alice, types: ['payment'] });
 
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({
       kind: 'offchain',
       type: 'payment',
-      direction: 'out',
-      title: 'Payment sent',
+      direction: 'in',
+      title: 'Payment received',
       status: 'locked',
       amount: '7000000000000000000',
       tokenId: 1,
@@ -407,50 +367,13 @@ describe('runtime activity history', () => {
   });
 
   test('names a swap fill by its executed amounts net of the want-token fee, resting tokens and account counterparty', () => {
-    const events = buildRuntimeActivityEvents({
-      height: 26,
-      timestamp: 1_700_000_036_000,
-      runtimeInput: {
-        runtimeTxs: [],
-        entityInputs: [{
-          entityId: alice,
-          signerId: alice,
-          entityTxs: [{
-            type: 'accountInput',
-            data: {
-              kind: 'ack_frame',
-              fromEntityId: hub,
-              toEntityId: alice,
-              proposal: {
-                frame: {
-                  height: 5,
-                  timestamp: 1_700_000_036_000,
-                  jHeight: 9,
-                  prevFrameHash: '0xprev',
-                  stateHash: '0xstate',
-                  accountTxs: [{
-                    type: 'swap_resolve',
-                    data: {
-                      offerId: 'swap-1',
-                      giveTokenId: 1,
-                      wantTokenId: 2,
-                      expectedRestingGiveAmount: 29_995_998n,
-                      giveAmount: 29_995_998n,
-                      wantAmount: 11_996_000_000_000_000n,
-                      feeAmount: 1_196_000_000_000n,
-                      cancelRemainder: true,
-                    },
-                  }],
-                  deltas: [],
-                },
-                frameHanko: '0xhanko',
-              },
-            },
-          }],
-        }],
+    const events = buildRuntimeActivityEvents(received(alice, [{
+      type: 'swap_resolve',
+      data: {
+        offerId: 'swap-1', giveTokenId: 1, wantTokenId: 2, expectedRestingGiveAmount: 29_995_998n, giveAmount: 29_995_998n,
+        wantAmount: 11_996_000_000_000_000n, feeAmount: 1_196_000_000_000n, cancelRemainder: true,
       },
-      logs: [],
-    } as any, { entityId: alice, types: ['swap'] });
+    }], { height: 26 }), { entityId: alice, types: ['swap'] });
 
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({

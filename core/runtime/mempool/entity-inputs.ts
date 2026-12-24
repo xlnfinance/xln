@@ -21,7 +21,6 @@ import { isProposalDeferrableEntityInput } from '../../entity/consensus/input/co
 import { resolveEntityInputReplica } from '../admit/entity-input-admission.ts';
 import { MalformedEntityFrameInputError } from '../../entity/tx/processing/invariant-errors';
 import { commandRefusedEvents } from '../../entity/tx/processing/command-refusal';
-import { uncommittedFrameEvents } from '../../entity/tx/processing/committed-outcomes';
 import { AccountFrameRejectionError } from '../../entity/tx/handlers/account/input-phases';
 import type { EntityTx } from '../../types/entity-tx';
 import type { RejectedEntityIngressEvidence } from '../frame/intake/discard';
@@ -103,9 +102,7 @@ const evictRejectedProposalTx = (
     rejection: cause.rejection,
   });
   replica.mempool = replica.mempool.filter(tx => tx !== refusedTx);
-  const facts = refusedTx.type === 'entityCommand' ? commandRefusedEvents(entityId, refusedTx, cause.rejection)
-    : refusedTx.type === 'accountInput' ? uncommittedFrameEvents(entityId, refusedTx.data)
-      : [];
+  const facts = refusedTx.type === 'entityCommand' ? commandRefusedEvents(entityId, refusedTx, cause.rejection) : [];
   for (const fact of facts) env.emit(fact.eventName, fact.data);
   if (cause instanceof AccountFrameRejectionError) {
     // A counterparty's Account frame is peer evidence even when it reached

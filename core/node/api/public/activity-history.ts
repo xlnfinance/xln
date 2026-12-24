@@ -598,25 +598,23 @@ const eventFromAccountFrameTx = (
   }
 };
 
-const eventsFromAccountInput = (
+/** The rows of one Account frame that the other side proposed and this Entity committed. */
+const eventsFromReceivedFrame = (
   journal: PersistedActivityJournal,
   startIndex: number,
-  inputEntityId: string,
   data: RawRecord,
   viewedEntityId: string,
-  uncommitted: ReadonlySet<string>,
 ): RuntimeActivityEvent[] => {
+  const entityId = normalizeId(data['entityId']);
   // Another Entity of this Runtime has its own records of what it did.
-  if (viewedEntityId && viewedEntityId !== inputEntityId) return [];
-  const frame = recordValue(recordValue(data['proposal'])['frame']);
-  const frameHash = normalizeId(frame['stateHash']);
-  if (uncommitted.has(frameHash)) return [];
-  const accountTxs = Array.isArray(frame['accountTxs']) ? frame['accountTxs'] as RawRecord[] : [];
-  return accountTxs.map((accountTx, offset) => {
-    const event = eventFromAccountFrameTx(journal, startIndex + offset, inputEntityId, data, accountTx, viewedEntityId);
-    // A frame can come twice and commits once, so its rows are named by the frame.
-    return frameHash ? { ...event, id: `${frameHash}:${offset}` } : event;
-  });
+  if (viewedEntityId && viewedEntityId !== entityId) return [];
+  const parties = { fromEntityId: data['counterpartyId'], toEntityId: entityId };
+  const accountTxs = Array.isArray(data['accountTxs']) ? data['accountTxs'] as RawRecord[] : [];
+  // Each validator of a company on this device commits the frame, so its rows are named by the frame.
+  return accountTxs.map((accountTx, offset) => ({
+    ...eventFromAccountFrameTx(journal, startIndex + offset, entityId, parties, accountTx, viewedEntityId),
+    id: `${normalizeId(data['accountFrameHash'])}:${offset}`,
+  }));
 };
 
 const eventFromEntityTx = (
@@ -632,6 +630,7 @@ const eventFromEntityTx = (
     return null;
   }
   switch (txType) {
+    // A received frame is no fact yet: its rows come from the commit.
     case 'accountInput':
       return null;
     case 'directPayment':
@@ -815,7 +814,6 @@ const eventFromOutcome = (
 };
 
 const OUTCOME_EVENTS = new Set(['PaymentSent', 'PaymentFailed', 'CommandRefused', 'CrossSwapClosed', 'LendingSettled', ...Object.keys(CHAIN_MONEY)]);
-const FRAME_NOT_COMMITTED = 'AccountFrameNotCommitted';
 
 const eventFromLog = (
   journal: PersistedActivityJournal,
@@ -827,7 +825,6 @@ const eventFromLog = (
     return null;
   }
   const message = String(log.message || 'Runtime event');
-  if (message === FRAME_NOT_COMMITTED) return null;
   const data = recordValue(log.data);
   if (OUTCOME_EVENTS.has(message)) return eventFromOutcome(journal, index, message, data, viewedEntityId);
   const sourceEntityId = normalizeId(data['fromEntity'] ?? data['debtor'] ?? data['entityId'] ?? log.entityId);
@@ -896,12 +893,7 @@ const eventFromLog = (
 export const buildRuntimeActivityEvents = (
   journal: PersistedActivityJournal,
   filters: RuntimeActivityFilters = {},
-  /** Shared by one scan from newest to oldest: a company decides on a frame in a later record than the one that took it. */
-  uncommitted: Set<string> = new Set(),
 ): RuntimeActivityEvent[] => {
-  for (const log of journal.logs ?? []) {
-    if (log.message === FRAME_NOT_COMMITTED) uncommitted.add(normalizeId(recordValue(log.data)['accountFrameHash']));
-  }
   const viewedEntityId = normalizeId(filters.entityId);
   const events: RuntimeActivityEvent[] = [];
   let index = 0;
@@ -909,21 +901,6 @@ export const buildRuntimeActivityEvents = (
   for (const entityInput of input?.entityInputs ?? []) {
     const inputEntityId = normalizeId(entityInput?.entityId);
     for (const tx of entityInput?.entityTxs ?? []) {
-      if (String((tx as RawRecord)?.['type'] || '') === 'accountInput') {
-        const accountEvents = eventsFromAccountInput(
-          journal,
-          index,
-          inputEntityId,
-          recordValue((tx as RawRecord)?.['data']),
-          viewedEntityId,
-          uncommitted,
-        );
-        index += accountEvents.length || 1;
-        for (const event of accountEvents) {
-          if (eventMatchesFilters(event, filters)) events.push(event);
-        }
-        continue;
-      }
       const event = eventFromEntityTx(journal, index++, inputEntityId, tx as RawRecord, viewedEntityId);
       if (event && eventMatchesFilters(event, filters)) events.push(event);
     }
@@ -944,6 +921,12 @@ export const buildRuntimeActivityEvents = (
     if (eventMatchesFilters(event, filters)) events.push(event);
   }
   for (const log of journal.logs ?? []) {
+    if (log.message === 'AccountFrameReceived') {
+      const rows = eventsFromReceivedFrame(journal, index, recordValue(log.data), viewedEntityId);
+      index += rows.length;
+      events.push(...rows.filter(event => eventMatchesFilters(event, filters)));
+      continue;
+    }
     const event = eventFromLog(journal, index++, log, viewedEntityId);
     if (event && eventMatchesFilters(event, filters)) events.push(event);
   }

@@ -23,7 +23,6 @@ import {
   type AccountInputPhaseContext,
   type PreparedAccountConsensusRun,
 } from './input-phases';
-import { uncommittedFrameEvents } from '../../processing/committed-outcomes';
 import { applyAccountInput } from '../../../../account/consensus';
 import {
   buildAccountHandlerResult,
@@ -232,7 +231,6 @@ const prepareAccountInputToEntity = (
     if (stagePrepared) {
       throw new AccountFrameRejectionError(`ACCOUNT_AUTHORITY_PREPARED_INPUT_FROZEN:${counterpartyId}`);
     }
-    effects.candidateEffects.push(...uncommittedFrameEvents(state.entityId, input));
     return { kind: 'terminal', result: buildAccountHandlerResult(state, effects) };
   }
   if (authorityScope !== undefined && !stagePrepared) {

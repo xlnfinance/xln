@@ -216,10 +216,8 @@ test('a returned deposit fee is a money row that says what happened', () => {
   const user = `0x${'11'.repeat(32)}`;
   const hub = `0x${'22'.repeat(32)}`;
   const accountTxs = [{ type: 'rebalance_refund', data: { requestId: 'request', requestTokenId: 1, amount: 5n, reason: 'timeout' } }];
-  const runtimeInput = { runtimeTxs: [], entityInputs: [{ entityId: user, entityTxs: [
-    { type: 'accountInput', data: { fromEntityId: hub, toEntityId: user, proposal: { frame: { accountTxs } } } },
-  ] }] };
-  const journal = { height: 7, timestamp: 700, logs: [], runtimeInput } as unknown as Parameters<typeof buildRuntimeActivityEvents>[0];
+  const journal = { height: 7, timestamp: 700, logs: [{ id: 1, timestamp: 700, level: 'info' as const, category: 'system' as const,
+    message: 'AccountFrameReceived', data: { entityId: user, counterpartyId: hub, accountFrameHash: '0xf1', accountTxs } }] };
   const [row] = walletMovements(buildRuntimeActivityEvents(journal, { entityId: user }), user, [hub]);
   expect(row).toMatchObject({ title: 'Deposit fee returned', direction: 'in', amount: 5n, tokenId: 1, technical: false, state: 'returned' });
   expect(row?.detail).toContain('gave the fee back');
@@ -268,6 +266,9 @@ test('a direct transfer is a row with its transaction, on the one page that cove
 const me = `0x${'11'.repeat(32)}`;
 const hubId = `0x${'22'.repeat(32)}`;
 const bob = `0x${'33'.repeat(32)}`;
+/** The record of a frame that the hub proposed and `me` committed. */
+const committed = (accountFrameHash: string, accountTx: unknown): [string, Record<string, unknown>] =>
+  ['AccountFrameReceived', { entityId: me, counterpartyId: hubId, accountFrameHash, accountTxs: [accountTx] }];
 /** The wallet's rows for one Entity from frames as the journal keeps them, newest first. */
 const rowsOf = (self: string, frames: Array<{ txs?: unknown[]; logs?: Array<[string, Record<string, unknown>]> }>) =>
   walletMovements(
@@ -338,8 +339,7 @@ test('collateral that a person asked for is one row with its fee, from the reque
   expect(rows[0]!.detail).not.toContain('rebalance:');
   expect(rowsOf(bob, [request])).toEqual([]);
   const refund = { type: 'rebalance_refund', data: { requestId: asked.requestId, requestTokenId: 1, amount: 3n, reason: 'timeout' } };
-  const returned = { type: 'accountInput', data: { fromEntityId: hubId, toEntityId: me, proposal: { frame: { stateHash: '0xf2', accountTxs: [refund] } } } };
-  expect(rowsOf(me, [request, { txs: [returned] }])).toMatchObject([{ title: 'Deposit fee returned', direction: 'in', amount: 3n, state: 'returned' }]);
+  expect(rowsOf(me, [request, { logs: [committed('0xf2', refund)] }])).toMatchObject([{ title: 'Deposit fee returned', direction: 'in', amount: 3n, state: 'returned' }]);
 });
 
 test('money that leaves an account for another person is sent, and money that only changes its place is moved', () => {
@@ -376,23 +376,19 @@ test('a swap of one account is no row of another account on the same device', ()
   const fill = { type: 'swap_resolve', data: {
     offerId: 'o1', giveTokenId: 1, wantTokenId: 2, expectedRestingGiveAmount: 150n, giveAmount: 150n, wantAmount: 59n, feeAmount: 0n, cancelRemainder: true,
   } };
-  const frames = [{ txs: [{ type: 'accountInput', data: {
-    fromEntityId: hubId, toEntityId: me, proposal: { frame: { stateHash: '0xf9', accountTxs: [fill] } },
-  } }] }];
+  const frames = [{ logs: [committed('0xf9', fill)] }];
   expect(rowsOf(me, frames)).toMatchObject([{ title: 'Swapped', tone: 'settled', amount: 150n, quoteAmount: 59n }]);
   expect(rowsOf(bob, frames)).toEqual([]);
 });
 
 test('an order that closes without a trade is named by the order and by what is free again', () => {
-  const place = { type: 'placeSwapOffer', data: {
+  const place = { txs: [{ type: 'placeSwapOffer', data: {
     counterpartyEntityId: hubId, offerId: 'o7', giveTokenId: 1, giveAmount: 60n, wantTokenId: 2, wantAmount: 25n,
-  } };
-  const close = (expectedRestingGiveAmount: bigint, comment = 'cancel_request') => ({ type: 'accountInput', data: {
-    fromEntityId: hubId, toEntityId: me, proposal: { frame: { stateHash: '0xf7', accountTxs: [{ type: 'swap_resolve', data: {
-      offerId: 'o7', giveTokenId: 1, wantTokenId: 2, expectedRestingGiveAmount, giveAmount: 0n, wantAmount: 0n, feeAmount: 0n, cancelRemainder: true, comment,
-    } }] } },
-  } });
-  const shown = (...txs: unknown[]) => rowsOf(me, txs.map(tx => ({ txs: [tx] }))).filter(row => !row.technical);
+  } }] };
+  const close = (expectedRestingGiveAmount: bigint, comment = 'cancel_request') => ({ logs: [committed('0xf7', { type: 'swap_resolve', data: {
+    offerId: 'o7', giveTokenId: 1, wantTokenId: 2, expectedRestingGiveAmount, giveAmount: 0n, wantAmount: 0n, feeAmount: 0n, cancelRemainder: true, comment,
+  } })] });
+  const shown = (...frames: Parameters<typeof rowsOf>[1]) => rowsOf(me, frames).filter(row => !row.technical);
   expect(shown(place, close(60n))).toMatchObject([
     { title: 'Order cancelled, nothing traded', state: 'closed', tokenId: 1, amount: 60n, quoteTokenId: 2, quoteAmount: 25n },
   ]);

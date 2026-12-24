@@ -9,7 +9,7 @@ import { hashHtlcSecret } from '../../../../protocol/htlc/utils';
 import type { AccountTxTarget } from './orderbook/queue';
 import { applyCommittedLendingFollowup } from '../../../../books/lend/committed';
 import { applyCommittedCreditRequestFollowup } from './credit-request';
-import { collateralRequestedEvents, committedOutcomeEvents } from '../../processing/committed-outcomes';
+import { collateralRequestedEvents, committedOutcomeEvents, receivedFrameEvents } from '../../processing/committed-outcomes';
 import type { BookIntentSlotWriter } from '../../../books/book-intents';
 import {
   hasInboundPayment,
@@ -131,6 +131,7 @@ export function applyCommittedAccountFrameFollowups(
     });
   }
 
+  candidateEffects.push(...receivedFrameEvents(newState.entityId, counterpartyId, committedFrame, proposerIsLeft));
   for (const accountTx of committedFrame.accountTxs) {
     if (HEAVY_LOGS) accountFollowupLog.debug('frame.tx', { type: accountTx.type });
     candidateEffects.push(

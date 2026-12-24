@@ -1,5 +1,4 @@
-import type { AccountFrame, AccountInput, AccountTx } from '../../../types/account';
-import { accountInputProposal } from '../../../account/consensus/flush';
+import type { AccountFrame, AccountTx } from '../../../types/account';
 import { collateralRequestId } from '../../../account/tx/handlers/rebalance/request-collateral';
 import type { EntityCandidateEffect, EntityState } from '../../types';
 import { isLeftEntity } from '../../../protocol/identity/entity-id';
@@ -39,17 +38,29 @@ const orderOutcome = (
 };
 
 /**
- * The journal makes its rows from received frames, and a received frame is no fact yet: this side may refuse it, or its
- * own frame may win. The record of the frame that did not commit takes those rows away.
+ * What the other side brought into the Account: the history makes its rows from this event. A received frame is no fact
+ * yet, because this side may refuse it now and commit it later, or its own frame may win.
  */
-export const uncommittedFrameEvents = (entityId: string, input: AccountInput): RuntimeEvent[] => {
-  const frame = accountInputProposal(input)?.frame;
-  return frame ? [{
-    kind: 'runtimeEvent',
-    eventName: 'AccountFrameNotCommitted',
-    data: { entityId, counterpartyId: input.fromEntityId, accountFrameHash: frame.stateHash },
-  }] : [];
-};
+export const receivedFrameEvents = (
+  entityId: string,
+  counterpartyId: string,
+  { stateHash: accountFrameHash, accountTxs }: AccountFrame,
+  proposerIsLeft: boolean,
+): RuntimeEvent[] => isLeftEntity(entityId, counterpartyId) === proposerIsLeft ? [] : [{
+  kind: 'runtimeEvent',
+  eventName: 'AccountFrameReceived',
+  data: {
+    entityId,
+    counterpartyId,
+    accountFrameHash,
+    // The onion of a lock is the bulk of a frame and says nothing to a person.
+    accountTxs: accountTxs.map(tx => {
+      if (tx.type !== 'htlc_lock') return tx;
+      const { envelope: _onion, ...data } = tx.data;
+      return { type: tx.type, data };
+    }),
+  },
+}];
 
 /** The wallet may ask for collateral by itself, so the person must learn the fee. A request that the frame skipped took none. */
 export const collateralRequestedEvents = (

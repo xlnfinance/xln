@@ -239,6 +239,8 @@ export const activityEventsFromSnapshot = (
   height: integer(snapshot.state.height),
   timestamp: integer(snapshot.state.timestamp),
   ...(snapshot.runtimeInput ? { runtimeInput: snapshot.runtimeInput } : {}),
+  // The trail shows what was asked for and what the Accounts committed, not the notes of the engine.
+  logs: (snapshot.logs ?? []).filter(({ message }) => message === 'AccountFrameReceived'),
 }).map((event) => ({ ...event, runtimeId: normalizeId(runtimeId) }));
 
 const ENTITY_ID_PATTERN = /^0x[0-9a-f]{64}$/;
