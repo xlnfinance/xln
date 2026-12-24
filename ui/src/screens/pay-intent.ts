@@ -2,6 +2,13 @@ import type { ParsedXlnInvoice } from '$lib/utils/xlnInvoice';
 import { isFullEntityId } from '../../../frontend/src/lib/components/Entity/workspace/entity-panel-options';
 import { normalizeXlnHandle, type HandleResolution } from '../runtime/handles';
 
+/** Only a hub or a direct Account with the person can be the first hop. Without one no smaller amount helps. */
+export const needsHub = (
+  accounts: readonly { counterpartyId: string; isHub: boolean; disputed: boolean }[],
+  target: string,
+): boolean => !accounts.some(account =>
+  !account.disputed && (account.isHub || !target || account.counterpartyId === target));
+
 /** Names are discovery hints, never the identity of a picked recipient. */
 export function resolvePayRecipient(
   text: string,

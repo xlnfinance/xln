@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { resolvePayRecipient, invoiceNote, assertInvoiceJurisdiction } from './pay-intent';
+import { resolvePayRecipient, invoiceNote, assertInvoiceJurisdiction, needsHub } from './pay-intent';
 import { fixedCheckout, invoiceRoutes, routeKey, routeSelection, WALLET_PAYMENT_HINT } from './invoice-checkout';
 import { PaymentRoutes, useRouteTimings } from './PaymentRoutes';
 import { normalizeXlnHandle, resolveXlnHandle, type HandleResolution } from '../runtime/handles';
@@ -17,6 +17,7 @@ import { HoldConfirmButton } from '../components/HoldConfirmButton';
 import { ScanSheet } from '../components/ScanSheet';
 import { TokenIcon, TokenPicker } from '../components/TokenPicker';
 import { PaymentTopUp } from '../components/PaymentTopUp';
+import { OpenAccountSheet } from '../components/home/OpenAccountSheet';
 import { loadStackJurisdictions } from '../runtime/hosted';
 import { resolveSiteBase } from '../runtime/http';
 import { nativeInvoiceJurisdictionKeys } from '../native/payment-request';
@@ -85,6 +86,7 @@ export function Pay() {
 	const [largeArmed, setLargeArmed] = useState(false);
 	const [vpn, setVpn] = useState(false);
 	const [scanning, setScanning] = useState(false);
+	const [choosingHub, setChoosingHub] = useState(false);
 	const [invoiceViaScan, setInvoiceViaScan] = useState(false);
 	const quoteSeq = useRef(0);
 	const submissionStarted = useRef(false);
@@ -711,7 +713,14 @@ export function Pay() {
 							routes={usable} timings={timings} selected={selected} manual={Boolean(manualPath)}
 							manualUnavailable={manualUnavailable} onSelect={setManualPath} decimals={meta.decimals}
 							symbol={meta.symbol} nameOf={nameOf} instant={deliveryMode === 'instant'} sending={sending} />
-						{!usable.length && (quoting && !amountError && validTarget && parsedAmount && !routeError ? <Loading rows={2} label="Finding routes…" /> : (
+						{networkKnown && needsHub(wallet.accounts, target) ? (
+							<p className="note pay-empty" role="status">
+								To pay other people you first need an account with a hub.{' '}
+								<button type="button" className="btn sm" onClick={() => setChoosingHub(true)} data-testid="pay-choose-hub">
+									Choose a hub
+								</button>
+							</p>
+						) : !usable.length && (quoting && !amountError && validTarget && parsedAmount && !routeError ? <Loading rows={2} label="Finding routes…" /> : (
 							<p className="note pay-empty" role="status">
 								{amountError ? 'Correct the amount to compare routes.'
 									: !validTarget || !parsedAmount ? 'Enter a recipient and amount to compare routes.'
@@ -781,6 +790,7 @@ export function Pay() {
 
 			{demo && vpn && <DemoVpn onClose={() => setVpn(false)} />}
 			{scanning && <ScanSheet onClose={() => setScanning(false)} onDecode={onScan} />}
+			{choosingHub && <OpenAccountSheet wallet={wallet} onClose={() => setChoosingHub(false)} />}
 		</div>
 	);
 }

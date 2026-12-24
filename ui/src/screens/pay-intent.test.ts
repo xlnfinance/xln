@@ -12,7 +12,7 @@ import {
   resolveXlnHandle,
   type SignedHandleDirectoryRecord,
 } from '../runtime/handles';
-import { invoiceNote, resolvePayRecipient } from './pay-intent';
+import { invoiceNote, needsHub, resolvePayRecipient } from './pay-intent';
 
 const first = `0x${'1'.repeat(64)}`;
 const second = `0x${'2'.repeat(64)}`;
@@ -20,6 +20,18 @@ const known = [
   { entityId: first, label: 'Alice' },
   { entityId: second, label: 'Alice' },
 ];
+
+test('a payment needs an open Account with a hub, or a direct one with the person', () => {
+  const hub = { counterpartyId: first, isHub: true, disputed: false };
+  const friend = { counterpartyId: second, isHub: false, disputed: false };
+  expect(needsHub([], first)).toBe(true);
+  expect(needsHub([], '')).toBe(true);
+  expect(needsHub([{ ...hub, disputed: true }], second)).toBe(true);
+  expect(needsHub([friend], first)).toBe(true);
+  expect(needsHub([friend], second)).toBe(false);
+  expect(needsHub([friend], '')).toBe(false);
+  expect(needsHub([hub], second)).toBe(false);
+});
 
 async function signDirectoryRecord(
   signer: ReturnType<typeof Wallet.createRandom>,
