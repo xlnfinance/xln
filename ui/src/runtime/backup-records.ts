@@ -77,6 +77,9 @@ export const towerFindings = (vaultId: string | null): Array<TowerFinding & { ur
 /** The height of the copy that this tower confirmed last. */
 export const backedUpHeight = (vaultId: string, url: string): number | undefined => readAll()[vaultId]?.towers[url]?.height;
 
+/** A saved file counts only after this device has read it back. */
+export const hasBackupFile = (vaultId: string): boolean => readAll()[vaultId]?.verifiedFile !== undefined;
+
 /** The tower whose confirmed copy of this wallet is as new as `height`. */
 export const towerWithState = (vaultId: string, height: number): string | undefined =>
   activeTowers(vaultId).find(url => !findings.has(findingKey(vaultId, url)) && (backedUpHeight(vaultId, url) ?? -1) >= height);

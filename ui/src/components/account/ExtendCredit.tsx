@@ -106,7 +106,7 @@ export function ExtendCredit({ account, wallet, initialTokenId, onLimits, onSent
       <label className="field">
         <span className="field-label">New limit without collateral</span>
         <span className="field-row">
-          <input className="input big" placeholder="0.00" inputMode="decimal" value={text} onChange={event => setText(event.target.value)} autoFocus />
+          <input className="input big" placeholder="0.00" inputMode="decimal" value={text} onChange={event => setText(event.target.value)} autoFocus data-testid="extend-credit-amount" />
           <span className="muted">{meta.symbol}</span>
         </span>
       </label>

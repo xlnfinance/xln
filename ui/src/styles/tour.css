@@ -25,10 +25,25 @@
   background: var(--surface-solid);
   color: var(--ink);
   box-shadow: 0 18px 50px rgba(12, 12, 16, 0.24);
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  overflow: hidden;
 }
-.tour.small { width: auto; padding: 0; border: 0; background: none; box-shadow: none; }
+/* The title and the buttons always stay on the screen. Only the words between them scroll. */
+.tour:popover-open { display: flex; flex-direction: column; }
+.tour > * { flex: none; }
+.tour > .tour-scroll { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.tour-kept {
+  position: fixed;
+  inset: auto 24px 24px auto;
+  max-width: 372px;
+  margin: 0;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-solid);
+  color: var(--ink);
+  font-size: 14px;
+  box-shadow: 0 18px 50px rgba(12, 12, 16, 0.24);
+}
 
 .tour-head { display: flex; align-items: flex-start; gap: 4px; }
 .tour-head > div { flex: 1; min-width: 0; }
@@ -68,13 +83,9 @@
 .tour-choice:hover { border-color: var(--accent); }
 .tour-choice b { font-size: 16px; }
 
-/* Only for the keyboard: a person who sees the light presses the control itself. */
-.tour-jump { position: absolute; opacity: 0; pointer-events: none; }
-.tour-jump:focus-visible { position: static; margin-top: 10px; opacity: 1; pointer-events: auto; }
-
 @media (max-width: 840px) {
-  .tour { width: calc(100vw - 16px); padding: 14px; }
-  .tour.small { width: auto; padding: 0; }
+  .tour { width: calc(100vw - 16px); padding: 12px 14px; }
+  .tour-kept { inset: auto 8px 92px 8px; max-width: none; }
   .tour-actions .btn { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {

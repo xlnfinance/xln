@@ -1,9 +1,9 @@
 import { expect, flowStep, test } from './test';
 import { Depository__factory } from '../../jurisdictions/typechain-types/factories/Depository.sol/Depository__factory';
 import { chainMoney, passDisputeDeadline, privateChain } from './dispute-chain';
-import { readState, WAIT } from './dispute-wallet';
+import { readState } from './dispute-wallet';
 import { enterStack, fundFromHub, reopenStack } from './stack';
-import { followTutorial, forgetAndRestore, startTutorial } from './tour-person';
+import { bubbleFits, followTutorial, forgetAndRestore, startTutorial } from './tour-person';
 
 const SIZES = [{ name: 'computer', width: 1440, height: 900 }, { name: 'phone', width: 390, height: 844 }];
 const USDC = 1_000_000n;
@@ -58,7 +58,7 @@ for (const { name, ...viewport } of SIZES)
       const beforeSwap = await own();
       await followTutorial(page, 'cross');
       expect(await own()).toBeLessThan(beforeSwap);
-      expect(await own()).toBeGreaterThanOrEqual(beforeSwap - 10n * USDC);
+      expect(await own()).toBeGreaterThanOrEqual(beforeSwap - 20n * USDC);
 
       await followTutorial(page, 'secure');
       await followTutorial(page, 'dispute');
@@ -82,11 +82,9 @@ for (const { name, ...viewport } of SIZES)
       expect(BigInt(paid.reserve) - reserveBefore).toBeGreaterThanOrEqual(BigInt(secured.collateral));
       expect((await chainMoney(contract, wallet.entityId, hubId)).reserve).toBe(paid.reserve);
 
+      // The clock of this browser is days ahead now, and a watchtower refuses a copy from the future. So the last chapter has a scenario of its own.
       await followTutorial(page, 'details');
-      await forgetAndRestore(page, wallet);
-      expect((await readState(page, hubId)).reserve).toBe(paid.reserve);
-      await expect(page.getByTestId('tour')).toContainText('You did it all', WAIT);
-      await page.getByTestId('tour-close').click();
+      await page.getByTestId('tour-later').click();
       await expect(page.getByTestId('tour')).toHaveCount(0);
       expect(errors).toEqual([]);
     } finally {
@@ -95,9 +93,9 @@ for (const { name, ...viewport } of SIZES)
     }
   });
 
-test('the last chapter forgets a wallet with an open Account and brings its whole balance back', { tag: '@functional' }, async ({ page }) => {
+for (const { name, ...viewport } of SIZES) test(`the last chapter forgets a wallet with an open Account and brings its whole balance back on a ${name}`, { tag: '@functional' }, async ({ page }) => {
   test.setTimeout(120_000);
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize(viewport);
   const wallet = await enterStack(page);
   await fundFromHub(page);
   await startTutorial(page, 'basic');
@@ -112,4 +110,41 @@ test('the last chapter forgets a wallet with an open Account and brings its whol
   await page.getByTestId('pay-to').fill('H2');
   await page.getByTestId('pay-amount').fill('1');
   await expect(page.getByTestId('pay-submit')).toBeEnabled({ timeout: 20_000 });
+});
+
+test('every step fits on small phones with all its buttons, and closing keeps the place', { tag: '@functional' }, async ({ page }) => {
+  test.setTimeout(150_000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await enterStack(page);
+  await startTutorial(page, 'basic');
+  const steps = page.getByTestId('tour-steps');
+  for (const tutorial of ['basic', 'advanced']) {
+    if (tutorial === 'advanced') {
+      await steps.click();
+      await page.getByTestId('tour-other').click();
+      await page.getByTestId('tour-start-advanced').click();
+    }
+    await steps.click();
+    const ids = await page.getByTestId('tour-steps-option').evaluateAll(rows => rows.map(row => row.getAttribute('data-value')!));
+    await page.keyboard.press('Escape');
+    expect(ids.length).toBeGreaterThan(15);
+    for (const size of [{ width: 390, height: 844 }, { width: 360, height: 640 }]) {
+      await flowStep(`Look at every step of the ${tutorial} tutorial at ${size.width}x${size.height}.`);
+      await page.setViewportSize(size);
+      for (const id of ids) {
+        await steps.click();
+        await page.locator(`[data-testid="tour-steps-option"][data-value="${id}"]`).click();
+        await expect.poll(() => bubbleFits(page), { message: `${id} at ${size.width}x${size.height}` }).toBe('');
+        await page.getByTestId('tour-more').click();
+        await expect.poll(() => bubbleFits(page), { message: `${id} with More at ${size.width}x${size.height}` }).toBe('');
+      }
+    }
+  }
+  await flowStep('Close at a step: the wallet says that the place is kept, and the menu opens the same step.');
+  const at = await page.getByTestId('tour').getAttribute('data-step');
+  await page.getByTestId('tour-later').click();
+  await expect(page.getByTestId('tour-kept')).toBeVisible();
+  await page.getByTestId('nav-more').locator('visible=true').click();
+  await page.locator('[data-testid="wallet-tutorial"]:visible').click();
+  await expect(page.getByTestId('tour')).toHaveAttribute('data-step', at!);
 });

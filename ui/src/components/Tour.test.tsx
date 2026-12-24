@@ -8,7 +8,7 @@ prepareDom();
 
 const screen = (shown: string[], changes: Partial<TourContext> = {}): TourContext => ({
   wallet: wallet(), pathname: '/', openingHub: false, events: [], before: 0n, gas: 1n, note: undefined, passed: () => false,
-  vault: { kind: 'mnemonic', towers: 0, backsUp: false, safeAt: undefined },
+  vault: { kind: 'mnemonic', towers: 0, backsUp: false, safeAt: undefined, hasFile: false },
   dom: { has: id => shown.includes(id), value: () => '', text: () => '', expanded: () => false, pressed: () => false, ready: () => true },
   ...changes,
 });
@@ -50,6 +50,27 @@ test('the place is kept for each wallet, and one Skip leaves the whole dispute',
     expect(at()).toBe('sign');
     useApp.setState({ activeVaultId: 'two' });
     expect(at()).toBeUndefined();
+  } finally {
+    useApp.setState({ activeVaultId: before });
+  }
+});
+
+test('closing keeps the step and says so once, but not at the end', async () => {
+  const { useApp } = await import('../runtime/store');
+  const progress = await import('../tour/progress');
+  const { tutorialOf } = await import('../tour/tutorials');
+  const before = useApp.getState().activeVaultId;
+  const step = () => progress.useTour.getState().wallets['three']?.places.basic?.step;
+  try {
+    useApp.setState({ activeVaultId: 'three' });
+    progress.openTourStep(tutorialOf('basic'), 'swap');
+    progress.setTourActive(false);
+    expect([step(), progress.useTour.getState().kept > 0]).toEqual(['swap', true]);
+    progress.setTourActive(true);
+    expect([step(), progress.useTour.getState().kept]).toEqual(['swap', 0]);
+    progress.openTourStep(tutorialOf('basic'), progress.FINISH);
+    progress.setTourActive(false);
+    expect(progress.useTour.getState().kept).toBe(0);
   } finally {
     useApp.setState({ activeVaultId: before });
   }

@@ -8,39 +8,40 @@ const secret = (ctx: TourContext): string => byPassphrase(ctx) ? 'name, passphra
 const accounts = (count: number): string => `${count} ${count === 1 ? 'Account' : 'Accounts'}`;
 
 function details(ctx: TourContext): Guidance {
-  if (ctx.dom.has('reveal-words')) return { target: 'reveal-words', text: 'Write these words down on paper now. Whoever has them has your money.', confirm: 'I wrote them down' };
-  if (ctx.dom.has('reveal-confirm')) return { target: 'reveal-confirm', text: 'Make sure that nobody looks at your screen, then press.', waiting: 'Waiting for the words' };
+  if (ctx.dom.has('reveal-words')) return { target: 'reveal-words', text: 'Write these words down on paper now. Whoever has them has your money. Go on with Next only when they are on paper.' };
+  if (ctx.dom.has('reveal-confirm')) return { target: 'reveal-confirm', text: 'Make sure that nobody looks at your screen. Then show the words yourself.', waiting: 'Waiting for the words' };
   if (ctx.dom.has('reveal-secret')) return empty(ctx, 'reveal-secret')
     ? { target: 'reveal-secret', text: 'Type your password.', waiting: 'Waiting for your password' }
-    : { target: 'reveal-submit', text: 'Press here to see the words.', waiting: 'Waiting for the words' };
+    : { target: 'reveal-submit', text: 'Now show the words yourself with this button.', waiting: 'Waiting for the words' };
   const way = wayTo(ctx, '/settings');
   if (way) return { ...way, waiting: 'Waiting for you to open Settings' };
   return byPassphrase(ctx)
-    ? { target: 'vault-level', text: 'This wallet opens with three things: your name, your passphrase and this level. Do you know all three?', confirm: 'I know all three' }
-    : { target: 'vault-reveal', text: 'This wallet opens with its recovery phrase. Press here to see the words. Do you have them on paper already?', confirm: 'I have them' };
+    ? { target: 'vault-level', text: 'This wallet opens with three things: your name, your passphrase and this level. Go on with Next only if you know all three.' }
+    : { target: 'vault-reveal', text: 'This wallet opens with its recovery phrase. This button shows the words. Go on with Next only if you have them on paper.' };
 }
 
 function tower(ctx: TourContext): Guidance {
   const waiting = 'Waiting for the watchtower to confirm your newest state';
   const way = wayTo(ctx, '/sovereignty');
   if (way) return { ...way, text: `A watchtower keeps a locked copy of your wallet. ${way.text}`, waiting };
-  if (ctx.dom.has('watchtower-error')) return { target: 'watchtower-error', text: 'The watchtower did not take the copy. It says here why.', waiting, look: true };
   if (ctx.vault?.towers === 0) {
+    if (ctx.dom.has('watchtower-error')) return { target: 'watchtower-url', text: 'This address did not work. The wallet says below why. Correct it, then press Add yourself.', waiting };
     if (!empty(ctx, 'watchtower-url')) return ctx.dom.ready('watchtower-add')
-      ? { target: 'watchtower-add', text: 'Press Add. Your wallet sends its first copy there.', waiting }
+      ? { target: 'watchtower-add', text: 'Check the address and press Add yourself. Then your wallet sends its first copy there.', waiting }
       : { target: '', text: 'Your wallet talks to the watchtower. This takes a few seconds.', waiting };
     return ctx.dom.has('watchtower-default')
-      ? { target: 'watchtower-default', text: 'Press here to take the watchtower of this site.', waiting }
+      ? { target: 'watchtower-default', text: 'This button of the wallet enters the watchtower of this site. You can also type another address above.', waiting }
       : { target: 'watchtower-url', text: 'Type the address of your watchtower.', waiting };
   }
-  if (!ctx.vault?.backsUp) return { target: 'watchtower-mode-tower', text: 'Turn the copy to your watchtower on.', waiting };
+  if (ctx.dom.has('watchtower-error')) return { target: 'watchtower-error', text: 'The watchtower did not take the copy. The wallet says here why.', waiting, look: true };
+  if (!ctx.vault?.backsUp) return { target: 'watchtower-mode-tower', text: 'Choose this option yourself, so that your wallet sends its copy to the watchtower.', waiting };
   return { target: 'watchtower-state', text: 'Your wallet sends its newest state. This takes a few seconds.', waiting, look: true };
 }
 
 function wipe(ctx: TourContext): Guidance {
   const waiting = 'Waiting for you to forget the wallet';
-  if (ctx.dom.has('vault-forget-confirm')) return { target: 'vault-forget-confirm', text: `Do you have your ${secret(ctx)}? Then press. This device forgets the wallet.`, waiting };
-  return { ...(wayTo(ctx, '/settings') ?? { target: 'vault-forget', text: 'Press Forget. It deletes the wallet from this device only. Your money stays in your Accounts.' }), waiting };
+  if (ctx.dom.has('vault-forget-confirm')) return { target: 'vault-forget-confirm', text: `This device will forget the wallet. If you have your ${secret(ctx)}, confirm it yourself.`, waiting };
+  return { ...(wayTo(ctx, '/settings') ?? { target: 'vault-forget', text: 'Forget deletes the wallet from this device only. Your money stays in your Accounts. If you want to try it, press Forget yourself.' }), waiting };
 }
 
 function restore(ctx: TourContext): Guidance {
@@ -52,11 +53,11 @@ function restore(ctx: TourContext): Guidance {
     text: `Your wallet is open. The tutorial compares it with the one before: ${accounts(Object.keys(note.accounts).length)} and ${formatUsd(note.usd)} then, ${accounts(ctx.wallet.accounts.length)} and ${formatUsd(keptUsd(ctx.wallet))} now.`,
   };
   const at = (target: string, text: string): Guidance => ({ target, text, waiting });
-  if (ctx.dom.has('gate-restore')) return at('gate-restore', 'The wallet is gone from this device. Press Restore a wallet.');
+  if (ctx.dom.has('gate-restore')) return at('gate-restore', 'The wallet is gone from this device. Open Restore a wallet.');
   if (ctx.dom.has('gate-busy')) return at('', 'The watchtower sends the locked copy. Your device opens it and checks it. This can take a minute.');
   if (ctx.dom.has('wallet-password')) {
     if (empty(ctx, 'wallet-password')) return at('wallet-password', 'Type a password of at least 8 characters. It protects the wallet on this device.');
-    return ctx.dom.ready('password-submit') ? at('password-submit', 'Press Save and open.') : at('', 'The wallet opens. This can take a minute.');
+    return ctx.dom.ready('password-submit') ? at('password-submit', 'Now press Save and open yourself.') : at('', 'The wallet opens. This can take a minute.');
   }
   if (ctx.dom.has('copy-choice')) return { ...at('copy-choice', 'More than one copy exists. Restore the newest one.'), look: true };
   if (ctx.dom.has('gate-error')) return { ...at('gate-error', 'It says here what is wrong. Correct it below, then press Restore wallet again.'), look: true };
@@ -73,9 +74,9 @@ function restore(ctx: TourContext): Guidance {
       return at(level.multiplier === 1 && ctx.dom.has(preset) ? preset : 'create-advanced', `Set the level that you had: ${workLabel(level)}.`);
     }
   }
-  if (!ctx.dom.has('restore-tower-url')) return at(ctx.dom.has('restore-source') ? 'restore-source' : 'restore-from-tower', 'Say that a backup tower has your copy.');
+  if (!ctx.dom.has('restore-tower-url')) return at(ctx.dom.has('restore-source') ? 'restore-source' : 'restore-from-tower', 'Choose here that a backup tower has your copy.');
   if (ctx.dom.value('restore-tower-url').trim() !== note.tower) return at('restore-tower-url', `Your copy is at another address. Type ${note.tower}`);
-  return at('gate-submit', 'Press Restore wallet.');
+  return at('gate-submit', 'Check what you typed. Then press Restore wallet yourself.');
 }
 
 const newestIsSafe = (ctx: TourContext): boolean => Boolean(ctx.vault?.safeAt);

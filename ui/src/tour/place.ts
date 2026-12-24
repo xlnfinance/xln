@@ -1,12 +1,14 @@
 export type Box = { left: number; top: number; width: number; height: number };
 type Size = { width: number; height: number };
-export type Placed = { left: number; top: number; maxHeight: number };
+export type Placed = { left: number; top: number; maxHeight: number; width?: number };
 
 /** Between the highlighted control and the bubble, and between the bubble and the edge of the screen. */
 const GAP = 14;
 const EDGE = 8;
-/** Three lines and the buttons. */
-const READABLE = 130;
+/** The title, one line and the buttons. The words above the buttons scroll. */
+const READABLE = 150;
+/** A bubble in the side column still has room for its three buttons. */
+const NARROW = 250;
 /** Below this width a bubble beside a control would leave no room for its words. */
 const PHONE = 840;
 
@@ -23,7 +25,7 @@ export function placeBubble(target: Box | null, bubble: Size, view: Box): Placed
     const maxHeight = view.height - 2 * EDGE;
     return {
       left: within(right - bubble.width - 24, view.left + EDGE, right - bubble.width - EDGE),
-      top: bottom - Math.min(bubble.height, maxHeight) - (view.width < PHONE ? 96 : 24),
+      top: bottom - Math.min(bubble.height, maxHeight) - (view.width < PHONE ? EDGE : 24),
       maxHeight,
     };
   }
@@ -46,12 +48,42 @@ export function placeBubble(target: Box | null, bubble: Size, view: Box): Placed
   return { ...side.at(Math.min(bubble.height, maxHeight)), maxHeight };
 }
 
-/** Beside an open sheet, so that the person can read all of it. Null where the screen is too narrow for both. */
-export function placeBeside(sheet: Box, bubble: Size, view: Box): Placed | null {
-  const right = sheet.left + sheet.width + GAP;
-  const left = sheet.left - GAP - bubble.width;
-  const at = right + bubble.width + EDGE <= view.left + view.width ? right : left >= view.left + EDGE ? left : null;
-  if (at === null) return null;
+/** The free room above or below a control. A phone scrolls the control until one of them holds the whole bubble. */
+export const roomAt = (target: Box, view: Box): number =>
+  Math.max(target.top - view.top, view.top + view.height - target.top - target.height) - GAP - EDGE;
+
+const apart = (a: Box, b: Box, gap: number): boolean =>
+  a.left >= b.left + b.width + gap || b.left >= a.left + a.width + gap || a.top >= b.top + b.height + gap || b.top >= a.top + a.height + gap;
+/** Fine enough to find the gap between two cards. */
+const GRID = 12;
+
+/**
+ * The free spot nearest to the control: over no card, no words and no menu, because the person learns from all of them.
+ * A bubble that already stands in a free spot stays there, so it does not jump from field to field. Null where nothing is free.
+ */
+export function placeFree(target: Box, taken: Box[], bubble: Size, view: Box, now: { left: number; top: number } | null): Placed | null {
+  const free = (left: number, top: number): boolean => {
+    const box = { left, top, ...bubble };
+    return apart(box, target, GAP) && taken.every(other => apart(box, other, EDGE));
+  };
+  const right = view.left + view.width - bubble.width - EDGE;
+  const bottom = view.top + view.height - bubble.height - EDGE;
   const maxHeight = view.height - 2 * EDGE;
-  return { left: at, top: within(sheet.top, view.top + EDGE, view.top + view.height - Math.min(bubble.height, maxHeight) - EDGE), maxHeight };
+  if (now && now.left <= right && now.top <= bottom && free(now.left, now.top)) return { ...now, maxHeight };
+  let best: Placed | null = null;
+  let shortest = Infinity;
+  for (let left = view.left + EDGE; left <= right; left += GRID) for (let top = view.top + EDGE; top <= bottom; top += GRID) {
+    const way = Math.hypot(left + bubble.width / 2 - target.left - target.width / 2, top + bubble.height / 2 - target.top - target.height / 2);
+    if (way < shortest && free(left, top)) { shortest = way; best = { left, top, maxHeight }; }
+  }
+  return best;
+}
+
+/** Over the menu, at the height of the control, where a form and what belongs to it fill the page. Null where the menu is too narrow. */
+export function placeOverMenu(target: Box, page: Box, bubble: Size, view: Box): Placed | null {
+  const width = Math.min(bubble.width, page.left - GAP - view.left - EDGE);
+  if (width < NARROW) return null;
+  const maxHeight = view.height - 2 * EDGE;
+  const height = Math.min(bubble.height, maxHeight);
+  return { left: view.left + EDGE, width, top: within(target.top + target.height / 2 - height / 2, view.top + EDGE, view.top + view.height - height - EDGE), maxHeight };
 }

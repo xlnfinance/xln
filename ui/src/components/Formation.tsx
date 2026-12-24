@@ -378,7 +378,7 @@ export function Formation() {
   const registry = chain?.contracts?.entityRegistry;
   return (
     <details className="card formation" data-testid="entity-formation" open={Boolean(asked) || undefined}>
-      <summary>
+      <summary data-testid="formation-open-form">
         Create an organization
       </summary>
       <p className="note">

@@ -16,7 +16,7 @@ const holding = (height: number, root: string, reserve = 7n) => wallet({
 });
 const vault = { id: 'v', name: 'Main', kind: 'mnemonic' as const, createdAt: 1 };
 const note = noteOf(holding(5, '0xaa'), vault, 'https://tower.example');
-const open = { kind: 'mnemonic' as const, towers: 1, backsUp: true, safeAt: 'https://tower.example' };
+const open = { kind: 'mnemonic' as const, towers: 1, backsUp: true, safeAt: 'https://tower.example', hasFile: false };
 const screen = (fields: Record<string, string>, changes: Partial<TourContext> = {}): TourContext => ({
   wallet: wallet(), pathname: '/settings', openingHub: false, events: [], before: 0n, gas: 0n, vault: open, note: undefined, passed: () => true,
   dom: { has: id => id in fields, value: id => fields[id] ?? '', text: id => fields[id] ?? '', expanded: () => false, pressed: () => false, ready: () => true },

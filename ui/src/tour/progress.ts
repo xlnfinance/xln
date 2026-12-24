@@ -31,7 +31,7 @@ function readWallets(): Record<string, Progress> {
 }
 
 /** Every wallet has its own place in both tutorials. */
-export const useTour = create<{ collapsed: boolean; wallets: Record<string, Progress> }>(() => ({ collapsed: false, wallets: readWallets() }));
+export const useTour = create<{ wallets: Record<string, Progress>; kept: number }>(() => ({ wallets: readWallets(), kept: 0 }));
 
 /** The wallet that the person has forgotten here to bring it back. Its place in the tutorial must outlive it. */
 const awayVault = (wallets: Record<string, Progress>, { activeVaultId, vaults }: Pick<ReturnType<typeof useApp.getState>, 'activeVaultId' | 'vaults'>): string | null =>
@@ -54,18 +54,23 @@ export function useTourProgress(): Progress {
 export const placeIn = (progress: Progress, tutorial: Tutorial): Place =>
   progress.places[tutorial.id] ?? { step: tutorial.steps[0].id, done: [], result: '' };
 
-function save(change: Partial<Progress>, collapsed = false): void {
+function save(change: Partial<Progress>): void {
   const vaultId = vaultNow();
   if (!vaultId) return;
   const wallets = { ...useTour.getState().wallets, [vaultId]: { ...progressNow(), ...change } };
   localStorage.setItem(KEY, JSON.stringify(wallets));
-  useTour.setState({ wallets, collapsed });
+  useTour.setState({ wallets });
 }
 const savePlace = (tutorial: Tutorial, place: Place): void =>
   save({ active: true, tutorial: tutorial.id, places: { ...progressNow().places, [tutorial.id]: place } });
 
-export const setTourActive = (active: boolean): void => save({ active });
-export const setTourCollapsed = (collapsed: boolean): void => useTour.setState({ collapsed });
+/** Closing keeps the place, and `kept` lets the wallet say so once. At the end there is no place to go back to. */
+export function setTourActive(active: boolean): void {
+  const { tutorial, places } = progressNow();
+  save({ active });
+  useTour.setState({ kept: !active && tutorial && places[tutorial]?.step !== FINISH ? Date.now() : 0 });
+}
+export const forgetKept = (): void => useTour.setState({ kept: 0 });
 /** Shows the choice between the tutorials again; the place in each of them stays. */
 export const chooseTutorial = (tutorial: Tutorial['id'] | null): void => save({ active: true, tutorial });
 export const restartTutorial = (tutorial: Tutorial): void => savePlace(tutorial, { step: tutorial.steps[0].id, done: [], result: '' });
@@ -76,7 +81,7 @@ export const markTourStep = (tutorial: Tutorial, mark: Mark): void =>
   savePlace(tutorial, { ...placeIn(progressNow(), tutorial), mark });
 
 export const keepTourNote = (note: WalletNote): void => {
-  if (JSON.stringify(note) !== JSON.stringify(progressNow().note)) save({ note }, useTour.getState().collapsed);
+  if (JSON.stringify(note) !== JSON.stringify(progressNow().note)) save({ note });
 };
 
 export const FINISH = 'finish';
