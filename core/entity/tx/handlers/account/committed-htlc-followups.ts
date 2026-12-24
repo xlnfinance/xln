@@ -20,12 +20,17 @@ import { createStructuredLogger } from '../../../../support/logger';
 import type { AccountTxTarget } from './orderbook/queue';
 import { MalformedEntityFrameInputError } from '../../processing/invariant-errors';
 import type { EntityInfraContext } from '../../../../types/entity/infra-context';
-import { preparedHtlcBindingKey, type PreparedHtlcEntry } from '../../../../types/entity/htlc-infra-context';
+import {
+  isHtlcRefusalReason,
+  preparedHtlcBindingKey,
+  type PreparedHtlcEntry,
+} from '../../../../types/entity/htlc-infra-context';
 import { LIMITS, resolveHtlcTimingProfile } from '../../../../config/constants';
 import { haltRuntimeFailure } from '../../../../protocol/errors/failure-taxonomy';
 import { hasInboundPayment } from '../../../../books/pay/views';
 import { countOp } from '../../../../support/performance/op-counters';
 import { sameAccountStateDomain } from '../../../../account/commitment/state-root';
+import type { AccountFailedHtlcLock } from '../../../../account/consensus/types';
 import type { BookIntentSlotWriter } from '../../../books/book-intents';
 
 const accountFollowupLog = createStructuredLogger('account.followup');
@@ -285,7 +290,10 @@ export function applyDirectPaymentForwardFollowups(
   }
 }
 
-export function applyHtlcTimeoutFollowups(ctx: HtlcFollowupContext, timedOutHashlocks: string[]): void {
+export function applyHtlcTimeoutFollowups(
+  ctx: HtlcFollowupContext,
+  timedOutHashlocks: readonly AccountFailedHtlcLock[],
+): void {
   const { state, newState, accountTxs, candidateEffects } = ctx;
   if (timedOutHashlocks.length === 0) return;
   const bookIntentSlot = ctx.bookIntentSlot;
@@ -295,15 +303,19 @@ export function applyHtlcTimeoutFollowups(ctx: HtlcFollowupContext, timedOutHash
   // locked toward us on any Account, so the failure must also come from the
   // route's own outbound Account before it may unwind the upstream lock.
   const counterparty = ctx.input.fromEntityId.toLowerCase();
-  for (const timedOutHashlock of timedOutHashlocks) {
+  for (const { hashlock: timedOutHashlock, reason: written } of timedOutHashlocks) {
     const route = bookIntentSlot.getPaybookEntry(newState, timedOutHashlock);
     if (!route || route.outboundEntity?.toLowerCase() !== counterparty) continue;
+    // The peer can write any text into its release, so only a known refusal is repeated. `timeout` never goes
+    // upstream: there it would claim that the upstream lock, which lives longer, has expired as well.
+    const repeated = isHtlcRefusalReason(written) || (written === 'timeout' && !hasInboundPayment(route));
+    const reason = repeated ? written : 'downstream_error';
     if (hasInboundPayment(route)) {
       accountTxs.push({
         accountId: route.inboundEntity,
         tx: {
           type: 'htlc_resolve',
-          data: { lockId: timedOutHashlock, outcome: 'error', reason: 'downstream_error' },
+          data: { lockId: timedOutHashlock, outcome: 'error', reason },
         },
       });
     } else {
@@ -313,7 +325,7 @@ export function applyHtlcTimeoutFollowups(ctx: HtlcFollowupContext, timedOutHash
         data: {
           hashlock: timedOutHashlock,
           lockId: timedOutHashlock,
-          reason: 'timeout',
+          reason,
           entityId: state.entityId,
           ...(route.description ? { description: route.description } : {}),
         },

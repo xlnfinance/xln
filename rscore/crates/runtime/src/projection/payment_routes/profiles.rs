@@ -29,7 +29,7 @@ fn fee(profile: &Value, out: &BigInt, inbound: &BigInt) -> Result<(u32, BigInt),
         directional_fee_ppm(
             ppm,
             &PreparedAccountView {
-                online: true,
+                online: Some(true),
                 out_capacity: out.clone(),
                 in_capacity: inbound.clone(),
                 available_out_capacity: None,

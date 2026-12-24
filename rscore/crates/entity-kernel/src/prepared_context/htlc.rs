@@ -31,7 +31,8 @@ const DIRECTIONAL_UTIL_CAP_PPM: u64 = 500_000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PreparedAccountView {
-    pub online: bool,
+    /// None: this Runtime knows no route to the Entity.
+    pub online: Option<bool>,
     pub out_capacity: BigInt,
     pub in_capacity: BigInt,
     pub available_out_capacity: Option<BigInt>,
@@ -597,7 +598,14 @@ fn materialize_decrypted_one(
                 let Some(account) = env.accounts.get(&key) else {
                     return Ok(reject(input.binding, "next_hop_account_missing"));
                 };
-                if !account.online {
+                // The signed time tells the deliveries apart: only a 24 hour payment
+                // may wait for a closed wallet.
+                let instant = env.entity_timestamp + env.payment.margins.max_instant_window_ms();
+                let reachable = match account.online {
+                    Some(online) => online || input.binding.timelock > BigInt::from(instant),
+                    None => false,
+                };
+                if !reachable {
                     return Ok(reject(input.binding, "next_hop_offline"));
                 }
                 let paybook_key = (
@@ -970,7 +978,7 @@ mod tests {
             (
                 (next_hop.clone(), 7),
                 PreparedAccountView {
-                    online: true,
+                    online: Some(true),
                     out_capacity: BigInt::from(1_000),
                     in_capacity: BigInt::from(0),
                     available_out_capacity: None,
@@ -980,7 +988,7 @@ mod tests {
             (
                 (next_hop, 8),
                 PreparedAccountView {
-                    online: true,
+                    online: Some(true),
                     out_capacity: BigInt::from(0),
                     in_capacity: BigInt::from(0),
                     available_out_capacity: None,
@@ -1019,6 +1027,61 @@ mod tests {
     }
 
     #[test]
+    fn only_a_24_hour_lock_waits_for_a_closed_wallet() {
+        let next_hop = format!("0x{}", "88".repeat(32));
+        // 100 hops of 10 s, the reserve of 30 s and one more hop after the Entity time of 1 ms.
+        let instant = 1_040_001_u64;
+        for (online, timelock, refusal) in [
+            (Some(true), instant, None),
+            (Some(false), instant, Some("next_hop_offline")),
+            (Some(false), instant + 1, None),
+            (None, instant + 1, Some("next_hop_offline")),
+        ] {
+            let mut binding = golden_binding();
+            binding.timelock = BigInt::from(timelock);
+            let inner_envelope =
+                OpaqueHtlcCiphertext::from_packed(vec![1_u8; 48]).expect("inner envelope");
+            let rows = materialize_decrypted_htlc_entries(
+                vec![DecryptedHtlcMaterializeInput {
+                    binding,
+                    layer: DecryptedHtlcLayer::Decoded(DecodedOnionLayer::Forward {
+                        next_hop: next_hop.clone(),
+                        inner_envelope,
+                        forward_amount: BigInt::from(100),
+                    }),
+                }],
+                &HtlcMaterializeEnvironment {
+                    payment: super::super::PaymentTiming::local(Some(10_000)),
+                    entity_encryption_public_key: [0; 32],
+                    entity_encryption_private_key: [0; 32],
+                    entity_timestamp: 1,
+                    last_finalized_j_height: 1,
+                    routing_fee_ppm: 1,
+                    routing_base_fee: BigInt::from(0),
+                    accounts: BTreeMap::from([(
+                        (next_hop.clone(), 7),
+                        PreparedAccountView {
+                            online,
+                            out_capacity: BigInt::from(1_000),
+                            in_capacity: BigInt::from(0),
+                            available_out_capacity: None,
+                            unclamped_available_out_capacity: None,
+                        },
+                    )]),
+                    pre_input_reservations: BTreeMap::new(),
+                    existing_paybook_obligations: BTreeMap::new(),
+                },
+            )
+            .expect("materialize one lock");
+            let reason = match &rows[0].outcome {
+                HtlcPreparedOutcome::Reject { reason } => Some(reason.as_str()),
+                _ => None,
+            };
+            assert_eq!(reason, refusal, "online={online:?} timelock={timelock}");
+        }
+    }
+
+    #[test]
     fn forward_batch_reserves_available_capacity_without_double_counting_duplicates() {
         let next_hop = format!("0x{}", "88".repeat(32));
         let inner_envelope = OpaqueHtlcCiphertext::from_packed(vec![0x55; 48]).expect("inner");
@@ -1044,7 +1107,7 @@ mod tests {
         let accounts = BTreeMap::from([(
             (next_hop, 7),
             PreparedAccountView {
-                online: true,
+                online: Some(true),
                 out_capacity: BigInt::from(1_000),
                 in_capacity: BigInt::from(0),
                 available_out_capacity: Some(BigInt::from(100)),
@@ -1102,7 +1165,7 @@ mod tests {
             let accounts = BTreeMap::from([(
                 (peer_t.clone(), 1),
                 PreparedAccountView {
-                    online: true,
+                    online: Some(true),
                     out_capacity: BigInt::from(100_000),
                     in_capacity: BigInt::from(0),
                     available_out_capacity: Some(BigInt::from(100_000)),
@@ -1197,7 +1260,7 @@ mod tests {
         let accounts = BTreeMap::from([(
             (next_hop.clone(), 7),
             PreparedAccountView {
-                online: true,
+                online: Some(true),
                 out_capacity: BigInt::from(100),
                 in_capacity: BigInt::from(0),
                 // 60 is already accounted for by the existing paybook obligation, leaving 40.
@@ -1276,7 +1339,7 @@ mod tests {
                     accounts: BTreeMap::from([(
                         (next_hop.clone(), 7),
                         PreparedAccountView {
-                            online: true,
+                            online: Some(true),
                             out_capacity: BigInt::from(out_capacity),
                             in_capacity: BigInt::from(0),
                             available_out_capacity: Some(BigInt::from(available)),

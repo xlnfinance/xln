@@ -98,13 +98,18 @@ test.describe('wallet UI payment', () => {
     await faucet.click();
     await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received', { timeout: 20_000 });
     const before = await readUsdcAccount(page, wallet.entityId);
-    await flowStep('Enter wrong amounts: Pay stays disabled.');
+    await flowStep('Enter wrong amounts: Pay stays disabled and says why.');
     await page.getByTestId('home-pay').click();
     await page.getByTestId('pay-to').fill('H2');
     const submit = page.getByTestId('pay-submit');
-    for (const amount of ['', '0', '-1', 'invalid', '101']) {
+    const format = 'Enter a positive amount and use a dot for decimals, such as 1.5';
+    for (const [amount, reason] of [
+      ['', null], ['0', 'Amount must be greater than zero'], ['1.0000001', 'Amount supports at most 6 decimal places'],
+      ['1,5', format], ['-1', format], ['invalid', format], ['101', null],
+    ] as const) {
       await page.getByTestId('pay-amount').fill(amount);
       await expect(submit, `invalid or unfunded payment ${amount}`).toBeDisabled();
+      await expect(page.getByTestId('pay-amount-error')).toHaveText(reason ? [reason] : []);
     }
     await flowStep('Enter an unknown recipient: Pay stays disabled.');
     await page.getByTestId('pay-amount').fill(PAYMENT_AMOUNT);
@@ -295,11 +300,12 @@ test.describe('wallet UI payment', () => {
 });
 
 test('a stranger pays from the shared link and the payee screen says Paid', { tag: '@functional' }, async ({ page, browser, baseURL }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(180_000);
   const other = await browser.newContext({ baseURL, viewport: { width: 375, height: 812 } });
   try {
     const payee = await other.newPage();
-    const { entityId } = await enterStack(payee);
+    const payeeWallet = await enterStack(payee);
+    const { entityId } = payeeWallet;
     await flowStep('The payee asks for 7 USDC and gets a link and a QR code.');
     await payee.getByTestId('home-receive').click();
     const openQr = await payee.getByRole('img', { name: 'Invoice QR', exact: true }).screenshot();
@@ -355,6 +361,46 @@ test('a stranger pays from the shared link and the payee screen says Paid', { ta
     await flowStep('The payee opens the receipt.');
     await payee.getByTestId('receive-receipt').click();
     await expect(payee.getByTestId('receipt-kicker')).toHaveText('Received');
+
+    const payer = (await readWalletCheckpoint(page)).entityId;
+    const money = async (wallet: Page, owner: string) => {
+      const { owned, held, pending, mempool } = await readUsdcAccount(wallet, owner);
+      return { owned, held, pending, mempool };
+    };
+    const pay = async (delivery: RegExp) => {
+      await page.getByTestId('home-pay').click();
+      await page.getByTestId('pay-to').fill(entityId);
+      await page.getByTestId('pay-amount').fill('5');
+      await page.getByRole('radio', { name: delivery }).check();
+      await expect(page.getByTestId('pay-submit')).toBeEnabled({ timeout: CONSENSUS_TIMEOUT });
+      await page.getByTestId('pay-submit').click();
+    };
+    await flowStep('The payee closes the wallet: an Instant payment is refused and the money is free again.');
+    await payee.close();
+    await expect.poll(() => money(page, payer), { timeout: CONSENSUS_TIMEOUT })
+      .toMatchObject({ held: '0', pending: false, mempool: 0 });
+    const before = await money(page, payer);
+    await pay(/Instant/);
+    const refused = page.locator('.toast-danger[role="alert"]').filter({ hasText: 'Payment failed' });
+    await expect(refused).toContainText('The recipient is offline or cannot be reached. The money stays with you.', {
+      timeout: CONSENSUS_TIMEOUT,
+    });
+    await refused.getByRole('button', { name: 'Dismiss notification' }).click();
+    await expect(page.getByTestId('activity-row').filter({ hasText: 'Payment failed' })).toContainText('The recipient is offline');
+    await expect.poll(() => money(page, payer), { timeout: CONSENSUS_TIMEOUT }).toEqual(before);
+    await flowStep('An Async payment waits at the hub until the payee opens the wallet again.');
+    await expect(page.getByTestId('payment-notification')).toHaveCount(0, { timeout: 20_000 });
+    await pay(/Async/);
+    await expect(page.getByTestId('activity-row').filter({ hasText: 'Payment pending' })).toBeVisible({ timeout: CONSENSUS_TIMEOUT });
+    await expect.poll(async () => (await money(page, payer)).held, { timeout: CONSENSUS_TIMEOUT }).not.toBe('0');
+    const returned = await other.newPage();
+    await returned.goto('/');
+    await reopenStack(returned, payeeWallet);
+    await openCommittedReceipt(page);
+    await expect(page.getByTestId('receipt-kicker')).toHaveText('Paid');
+    await expect.poll(() => money(returned, entityId), { timeout: CONSENSUS_TIMEOUT })
+      .toEqual({ owned: '12000000', held: '0', pending: false, mempool: 0 });
+    await expect.poll(async () => (await money(page, payer)).held, { timeout: CONSENSUS_TIMEOUT }).toBe('0');
   } finally { await other.close(); }
 });
 

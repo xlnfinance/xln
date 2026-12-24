@@ -2,7 +2,7 @@ import { observeTourPayment } from '../../tour/observations';
 import { useReceipts } from './receipt-state';
 import { settlementRefusedDetail } from './movement-batch';
 import { routeTimings } from './route-timings';
-import { PAYMENT_FAILED_DETAIL } from './movement-projection';
+import { paymentFailedDetail } from './movement-projection';
 import {
 	createPaymentTerminalMonitor,
 	readTerminalPage,
@@ -57,7 +57,7 @@ export function startPaymentTerminal(): () => void {
 			routeTimings.terminal(event);
 			observeTourPayment(event);
 			if (event.name === 'HtlcFailed') {
-				useApp.getState().toast(`Payment failed. ${PAYMENT_FAILED_DETAIL}`, 'danger');
+				useApp.getState().toast(`Payment failed. ${paymentFailedDetail(event.data['reason'])}`, 'danger');
 				return;
 			}
 			useReceipts.getState().show(event);

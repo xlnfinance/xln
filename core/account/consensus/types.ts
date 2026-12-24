@@ -82,7 +82,8 @@ export type HandleAccountInputApplied = Readonly<AccountConsensusOkEffects & {
   admittedAccountTxCount?: number;
   admissionRejections?: readonly AccountAdmissionRejection[];
   response?: AccountInput;
-  timedOutHashlocks?: string[];
+  /** Locks this Entity sent and the peer released, each with the reason written in its resolve. */
+  timedOutHashlocks?: AccountFailedHtlcLock[];
   committedFrames?: AccountCommittedFrame[];
   /** The peer refused our pending frame, so this input removed it. */
   pendingFrameWithdrawn?: true;

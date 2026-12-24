@@ -23,13 +23,14 @@ import { applyAccountTx } from '../../tx/apply';
 import { isLocallySentHtlcFailure } from '../../tx/apply-result';
 import type { AccountConsensusContext } from '../context';
 import type { HtlcEnforcementClock } from '../../htlc-deadline';
+import type { AccountFailedHtlcLock } from '../types';
 import { assertLiveCommitMatchesFrame } from '../incoming/commit-root';
 import { timePerfPhase } from '../../../support/performance/profile';
 
 export type CommittedAccountFrameTransition = Readonly<{
   accountStateRoot: StateHash;
   candidateEffects: readonly AccountOutput[];
-  timedOutHashlocks: readonly string[];
+  timedOutHashlocks: readonly AccountFailedHtlcLock[];
 }>;
 
 type CommitAccountFrameTransitionOptions = Readonly<{
@@ -98,7 +99,7 @@ export const commitAccountFrameTransition = async (
   );
   const draft = accountTransitionView(owner);
   const candidateEffects: AccountOutput[] = [];
-  const timedOutHashlocks: string[] = [];
+  const timedOutHashlocks: AccountFailedHtlcLock[] = [];
   const jHeight = frame.jHeight ?? account.state.lastFinalizedJHeight ?? 0;
 
   try {
@@ -130,7 +131,7 @@ export const commitAccountFrameTransition = async (
         }
         candidateEffects.push(...(result.candidateEffects ?? []));
         if (result.outcome === 'htlc_error' && isLocallySentHtlcFailure(account, result)) {
-          timedOutHashlocks.push(result.hashlock);
+          timedOutHashlocks.push({ hashlock: result.hashlock, reason: result.reason ?? 'unknown' });
         }
       }
     });

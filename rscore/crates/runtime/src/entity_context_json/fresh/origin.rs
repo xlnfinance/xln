@@ -268,12 +268,12 @@ pub(super) fn materialize(
             Err(error) => return Err(error),
         };
         selected.extend(payment.route.iter().cloned());
-        assertions.insert(
-            payment.next_hop_entity_id.clone(),
-            routes
-                .is_paybook_peer_online(&payment.next_hop_entity_id, sessions)
-                .map_err(invalid)?,
-        );
+        if let Some(online) = routes
+            .is_paybook_peer_online(&payment.next_hop_entity_id, sessions)
+            .map_err(invalid)?
+        {
+            assertions.insert(payment.next_hop_entity_id.clone(), online);
+        }
         if payments.insert(payment.tx_hash.clone(), payment).is_some() {
             return Err(invalid("TX_DUPLICATE"));
         }

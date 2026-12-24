@@ -44,6 +44,7 @@ import { getAccountInputEnvelopeError } from '../input';
 import type {
   AccountCommittedFrame,
   AccountConsensusHashToSign,
+  AccountFailedHtlcLock,
   AccountSwapOfferCreated,
   HandleAccountInputResult,
 } from './types';
@@ -111,7 +112,7 @@ type IncomingFrameValidation = {
   swapOffersCreated: AccountSwapOfferCreated[];
   swapCancelRequests: AccountSwapCancelRequest[];
   swapOffersCancelled: AccountSwapCancelRequest[];
-  timedOutHashlocks: string[];
+  timedOutHashlocks: AccountFailedHtlcLock[];
 };
 
 type IncomingFrameValidationResult =
@@ -166,7 +167,9 @@ const collectIncomingOkOutcome = (
       replay.revealedSecrets.push({ secret: result.secret, hashlock: result.hashlock });
       return;
     case 'htlc_error':
-      if (isLocallySentHtlcFailure(account, result)) replay.timedOutHashlocks.push(result.hashlock);
+      if (isLocallySentHtlcFailure(account, result)) {
+        replay.timedOutHashlocks.push({ hashlock: result.hashlock, reason: result.reason ?? 'unknown' });
+      }
       return;
     case 'swap_offer_created':
       replay.swapOffersCreated.push(result.swapOfferCreated);
@@ -536,7 +539,7 @@ async function commitIncomingFrameOnRealState(
   events: string[],
   committedFrames: AccountCommittedFrame[],
   securityContext: AccountInputSecurityContext,
-  timedOutHashlocks: string[],
+  timedOutHashlocks: AccountFailedHtlcLock[],
   candidateEffects: AccountOutput[],
 ): Promise<void> {
   const { counterparty: cpForCommitLog } = getAccountPerspective(account.state, ourEntityId);
@@ -736,7 +739,7 @@ function buildIncomingFrameReturnPayload(
   validation: IncomingFrameValidation,
   ackDisputeHash: string | undefined,
   events: string[],
-  timedOutHashlocks: string[],
+  timedOutHashlocks: AccountFailedHtlcLock[],
   committedFrames: AccountCommittedFrame[],
 ): HandleAccountInputResult {
   const hashesToSign: AccountConsensusHashToSign[] = [
@@ -783,7 +786,7 @@ async function buildAckResponseForIncomingFrame(
   proposerIsLeft: boolean,
   validation: IncomingFrameValidation,
   events: string[],
-  timedOutHashlocks: string[],
+  timedOutHashlocks: AccountFailedHtlcLock[],
   committedFrames: AccountCommittedFrame[],
 ): Promise<HandleAccountInputResult> {
   const material = buildIncomingAckFrameMaterial(
@@ -863,7 +866,7 @@ async function handleIncomingAccountFrame(
   normalizedInputHeight: number | undefined,
   validatedCounterpartyDisputeHanko: ValidatedCounterpartyDisputeHanko | undefined,
   events: string[],
-  timedOutHashlocks: string[],
+  timedOutHashlocks: AccountFailedHtlcLock[],
   committedFrames: AccountCommittedFrame[],
   securityContext: AccountInputSecurityContext,
   candidateEffects: AccountOutput[],
@@ -956,7 +959,7 @@ type AccountInputSession = {
   normalizedInputHeight: number;
   replay: ReturnType<typeof classifyAccountInputReplay>;
   events: string[];
-  timedOutHashlocks: string[];
+  timedOutHashlocks: AccountFailedHtlcLock[];
   committedFrames: AccountCommittedFrame[];
   candidateEffects: AccountOutput[];
 };

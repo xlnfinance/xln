@@ -48,6 +48,7 @@ export async function readUsdcAccount(page: Page, entityId: string) {
     const derived = xln.deriveDelta(delta, owner === account.state.leftEntity);
     return {
       owned: (derived.outCollateral + derived.outPeerCredit - derived.inOwnCredit).toString(),
+      held: derived.outTotalHold.toString(),
       root: account.currentFrame.accountStateRoot,
       height: account.currentHeight,
       pending: Boolean(account.pendingFrame),

@@ -65,6 +65,20 @@ pub enum HtlcPreparedOutcome {
     },
 }
 
+impl HtlcPreparedOutcome {
+    /// Why a hub refuses a lock. A peer can write any text, so a hub repeats
+    /// only these words to the payer (TS `isHtlcRefusalReason`).
+    pub const REFUSAL_REASONS: &'static [&'static str] = &[
+        "ciphertext_invalid",
+        "decrypt_failed",
+        "next_hop_account_missing",
+        "next_hop_offline",
+        "insufficient_capacity",
+        "fee_below_policy",
+        "deadline_unsafe",
+    ];
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PreparedHtlcEntry {
     pub binding: HtlcPreparedBinding,

@@ -29,7 +29,7 @@ export const tokenAmountInputErrorMessage = (error: unknown): string => {
   const message = error instanceof Error ? error.message : String(error || '');
   const precision = /^TOKEN_AMOUNT_PRECISION_EXCEEDED:\d+:(\d+)$/.exec(message);
   if (precision?.[1]) return `Amount supports at most ${precision[1]} decimal places`;
-  if (message === 'TOKEN_AMOUNT_FORMAT_INVALID') return 'Enter a positive decimal amount';
+  if (message === 'TOKEN_AMOUNT_FORMAT_INVALID') return 'Enter a positive amount and use a dot for decimals, such as 1.5';
   if (message === 'TOKEN_AMOUNT_NOT_POSITIVE') return 'Amount must be greater than zero';
   if (message === 'TOKEN_AMOUNT_UINT256_OVERFLOW') return 'Amount is too large';
   if (message.startsWith('TOKEN_AMOUNT_DECIMALS_INVALID:')) return 'Token precision is unavailable';

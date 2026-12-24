@@ -350,6 +350,8 @@ const getReplicaSignerId = (replicaKey: string): string => {
 // Relay push handles normal updates; exact cache misses use bounded on-demand
 // requests. This slow reconciliation only repairs missed push notifications.
 const GOSSIP_POLL_MS = 60_000;
+/** An open wallet dials a restarted hub again within this time: two of its slowest polls. */
+const WALLET_RETURN_MS = 2 * GOSSIP_POLL_MS;
 // A busy entity re-certifies its routing profile (live capacities) on every
 // commit; each announcement costs every peer a full Hanko verification. New
 // entities still announce immediately (`announceProfilesForEntitiesNow`);
@@ -465,6 +467,10 @@ export class RuntimeP2P {
   private pendingProfilePrefetchIds = new Set<string>();
   private profilePrefetchTimer: ReturnType<typeof setTimeout> | null = null;
   private lastHeartbeatAnnounceAt = 0;
+  /** From then on a wallet without a session at the own server is closed. */
+  private walletsReturnUntil = Infinity;
+  /** Wallets that left the own server before that. */
+  private readonly departedWallets = new Set<string>();
   private backgroundIoPaused = false;
   private closing = false;
   private closed = false;
@@ -821,15 +827,32 @@ export class RuntimeP2P {
     return rows.sort((left, right) => compareStableText(left.runtimeId, right.runtimeId));
   }
 
-  /** Snapshot unverified transport liveness for proposer-owned frame context. */
+  /** The session of a wallet with the own server opened or ended. */
+  noteWalletSession(runtimeId: string, open: boolean): void {
+    if (open || Date.now() > this.walletsReturnUntil) this.departedWallets.delete(runtimeId);
+    else this.departedWallets.add(runtimeId);
+  }
+
+  /**
+   * Snapshot unverified transport liveness for proposer-owned frame context.
+   * The own relay link says nothing about a wallet. A Runtime with a server reaches a wallet only by the
+   * session that the wallet opened, and the owner of the server adds the open sessions to this answer.
+   * So a wallet without one is closed, except for the time in which open wallets return after a start.
+   * Entities of this Runtime need no session, and the send itself dials another hub. Without a server
+   * nothing tells a closed wallet from an open one.
+   */
   observeOnlineEntityIds(entityIds: readonly string[]): ReadonlySet<string> {
     const online = new Set<string>();
     const relayOpen = this.clients.some(client => client.isOpen());
+    const walletsReturned = Boolean(this.env.infrastructure?.directEntityInputsDispatch)
+      && Date.now() > this.walletsReturnUntil;
     for (const rawEntityId of entityIds) {
       const entityId = normalizeId(rawEntityId);
       const route = this.verifiedProfileRoutes.get(entityId);
       if (!route) continue;
-      if (this.directClients.get(route.runtimeId)?.isOpen() || relayOpen) online.add(entityId);
+      const closed = route.runtimeId !== this.runtimeId && !this.hasDirectPeerEndpoint(route.runtimeId)
+        && (walletsReturned || this.departedWallets.has(route.runtimeId));
+      if (this.directClients.get(route.runtimeId)?.isOpen() || (relayOpen && !closed)) online.add(entityId);
     }
     return online;
   }
@@ -1033,6 +1056,8 @@ export class RuntimeP2P {
   setReady(ready: boolean): void {
     if (typeof ready !== 'boolean') throw new Error('P2P_READINESS_INVALID');
     this.localReady = ready;
+    // A start can take minutes. Open wallets return only when it is over.
+    if (ready) this.walletsReturnUntil = Math.min(this.walletsReturnUntil, Date.now() + WALLET_RETURN_MS);
     for (const [runtimeId, client] of Array.from(this.directClients.entries())) {
       try {
         client.setReady(ready);

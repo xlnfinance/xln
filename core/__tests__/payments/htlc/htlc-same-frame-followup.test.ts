@@ -8,6 +8,7 @@ import { applyBookIntentProgram, createBookIntentProgram, type BookIntentProgram
 import type { EntityState, PaybookEntry } from '../../../entity/types';
 import { handleHtlcResolve } from '../../../account/tx/handlers/htlc/resolve';
 import { isLocallySentHtlcFailure } from '../../../account/tx/apply-result';
+import type { AccountFailedHtlcLock } from '../../../account/consensus/types';
 import { isLeftEntity } from '../../../protocol/identity/entity-id';
 import { hashHtlcSecret } from '../../../protocol/htlc/utils';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
@@ -66,7 +67,7 @@ const applyLock = (fixture: ReturnType<typeof setup>, committedViaNewFrame = tru
  * through the real resolve handler, then report the committed failure exactly
  * as Account consensus does: only a lock the hub itself sent is a timeout.
  */
-const commitHubRejection = async (hub: string, peer: string, rejection: unknown): Promise<string[]> => {
+const commitHubRejection = async (hub: string, peer: string, rejection: unknown): Promise<AccountFailedHtlcLock[]> => {
   const hubIsLeft = isLeftEntity(hub, peer);
   const locks = PersistentAccountStateMap.fromEntries('locks', [[hashlock, {
     lockId: hashlock, hashlock, tokenId: 1, amount: 10n, timelock: 100_000n,
@@ -80,7 +81,8 @@ const commitHubRejection = async (hub: string, peer: string, rejection: unknown)
   const result = await handleHtlcResolve(draft as never, rejection as never, hubIsLeft, 1, 1);
   if (!result.ok || result.outcome !== 'htlc_error') throw new Error('HUB_REJECTION_DID_NOT_COMMIT');
   expect(result.senderIsLeft).toBe(!hubIsLeft);
-  return isLocallySentHtlcFailure({ proofHeader: { fromEntity: hub, toEntity: peer } }, result) ? [result.hashlock] : [];
+  return isLocallySentHtlcFailure({ proofHeader: { fromEntity: hub, toEntity: peer } }, result)
+    ? [{ hashlock: result.hashlock, reason: result.reason ?? 'unknown' }] : [];
 };
 
 const secretResolve = (accountId: string) => ({
@@ -266,19 +268,30 @@ describe('same-frame incoming HTLC followup', () => {
     expect(state.paybook.entries.has(hashlock)).toBe(false);
   });
 
-  test('downstream timeout terminates its payment and queues one upstream failure across replay', () => {
-    const state = paymentState([[hashlock, { hashlock, inboundEntity: id('1'), outboundEntity: id('3'), createdTimestamp: 1 }]]);
-    const program = createBookIntentProgram();
-    const accountTxs: Array<{ accountId: string; tx: unknown }> = [];
-    const context = { state, newState: state, input: { fromEntityId: id('3') }, accountTxs, candidateEffects: [] };
-    applyHtlcTimeoutFollowups({ ...context, bookIntentSlot: program.openSlot() } as never, [hashlock]);
-    applyHtlcTimeoutFollowups({ ...context, bookIntentSlot: program.openSlot() } as never, [hashlock]);
-    applyBookIntentProgram(state, program);
-    expect(accountTxs).toEqual([{
-      accountId: id('1'), tx: { type: 'htlc_resolve', data: { lockId: hashlock, outcome: 'error', reason: 'downstream_error' } },
-    }]);
-    expect(state.paybook.entries.has(hashlock)).toBe(false);
-    expect(context.candidateEffects).toEqual([]);
+  test('a released lock ends its payment once across replay and repeats only a known reason', () => {
+    const release = (entry: PaybookEntry, reason: string) => {
+      const state = paymentState([[hashlock, entry]]);
+      const program = createBookIntentProgram();
+      const context = { state, newState: state, input: { fromEntityId: id('3') }, accountTxs: [], candidateEffects: [] };
+      applyHtlcTimeoutFollowups({ ...context, bookIntentSlot: program.openSlot() } as never, [{ hashlock, reason }]);
+      applyHtlcTimeoutFollowups({ ...context, bookIntentSlot: program.openSlot() } as never, [{ hashlock, reason }]);
+      applyBookIntentProgram(state, program);
+      expect(state.paybook.entries.has(hashlock)).toBe(false);
+      return [context.accountTxs, context.candidateEffects] as unknown[];
+    };
+    for (const [written, upstream, payer] of [
+      ['next_hop_offline', 'next_hop_offline', 'next_hop_offline'],
+      // The upstream lock lives longer and would refuse this word: "Lock not expired yet".
+      ['timeout', 'downstream_error', 'timeout'],
+      ['x'.repeat(100_000), 'downstream_error', 'downstream_error'],
+    ] as const) {
+      expect(release({ hashlock, inboundEntity: id('1'), outboundEntity: id('3'), createdTimestamp: 1 }, written)).toEqual([[{
+        accountId: id('1'), tx: { type: 'htlc_resolve', data: { lockId: hashlock, outcome: 'error', reason: upstream } },
+      }], []]);
+      expect(release({ hashlock, originated: true, outboundEntity: id('3'), createdTimestamp: 1 }, written)).toEqual([[], [{
+        kind: 'runtimeEvent', eventName: 'HtlcFailed', data: { hashlock, lockId: hashlock, reason: payer, entityId: id('2') },
+      }]]);
+    }
   });
   for (const [label, colliding] of [['third peer', id('a')], ['route inbound peer', id('1')]] as const) {
     test(`committed collision rejection from the ${label} never unwinds the existing route`, async () => {
@@ -303,7 +316,8 @@ describe('same-frame incoming HTLC followup', () => {
       const context = { state: first.state, newState: first.state, input: { fromEntityId: colliding }, accountTxs, candidateEffects };
       // Bound by counterparty too: even a reported hashlock from a non-outbound
       // Account must not touch the route.
-      applyHtlcTimeoutFollowups({ ...context, bookIntentSlot: program.openSlot() } as never, [hashlock]);
+      applyHtlcTimeoutFollowups({ ...context, bookIntentSlot: program.openSlot() } as never,
+        [{ hashlock, reason: 'next_hop_offline' }]);
       applyBookIntentProgram(first.state, program);
       expect(accountTxs).toEqual([]);
       expect(candidateEffects).toEqual([]);
@@ -320,7 +334,8 @@ describe('same-frame incoming HTLC followup', () => {
     const program = createBookIntentProgram();
     const candidateEffects: unknown[] = [];
     const context = { state, newState: state, input: { fromEntityId: id('a') }, accountTxs: [], candidateEffects };
-    applyHtlcTimeoutFollowups({ ...context, bookIntentSlot: program.openSlot() } as never, [hashlock]);
+    applyHtlcTimeoutFollowups({ ...context, bookIntentSlot: program.openSlot() } as never,
+      [{ hashlock, reason: 'next_hop_offline' }]);
     applyBookIntentProgram(state, program);
     expect(candidateEffects).toEqual([]);
     expect(state.paybook.entries.has(hashlock)).toBe(true);

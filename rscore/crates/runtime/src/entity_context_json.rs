@@ -591,16 +591,7 @@ fn reject_outcome(
 ) -> Result<HtlcPreparedOutcome, EntityContextJsonError> {
     exact_keys(row, &["kind", "reason"], &[], path)?;
     let reason = nonempty_text(required(row, "reason", path)?, &format!("{path}.reason"))?;
-    const REASONS: &[&str] = &[
-        "ciphertext_invalid",
-        "decrypt_failed",
-        "next_hop_account_missing",
-        "next_hop_offline",
-        "insufficient_capacity",
-        "fee_below_policy",
-        "deadline_unsafe",
-    ];
-    if !REASONS.contains(&reason) {
+    if !HtlcPreparedOutcome::REFUSAL_REASONS.contains(&reason) {
         return Err(EntityContextJsonError::InvalidValue(format!(
             "{path}.reason"
         )));

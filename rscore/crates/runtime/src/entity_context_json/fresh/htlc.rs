@@ -377,13 +377,15 @@ pub(super) fn materialize_inbound_htlc_context(
             continue;
         };
         active_by_entity.insert(entity_id.clone(), *active);
-        let online = reachability
+        if let Some(online) = reachability
             .0
             .is_paybook_peer_online(entity_id, &reachability.1)
             .map_err(|error| {
                 FreshEntityContextError::HtlcInfrastructureInvalid(error.to_string())
-            })?;
-        assertions.insert(entity_id.clone(), online);
+            })?
+        {
+            assertions.insert(entity_id.clone(), online);
+        }
         for token_id in tokens {
             let token = TokenId::new(u32::from(*token_id)).map_err(|error| {
                 FreshEntityContextError::HtlcInfrastructureInvalid(error.to_string())
@@ -463,7 +465,7 @@ pub(super) fn materialize_inbound_htlc_context(
     }
     let mut accounts = BTreeMap::new();
     for (key, (in_capacity, out_capacity)) in raw_by_hop_token {
-        let online = assertions.get(&key.0).copied().unwrap_or(false);
+        let online = assertions.get(&key.0).copied();
         let available = available_by_hop_token
             .remove(&key)
             .unwrap_or_else(|| out_capacity.clone());

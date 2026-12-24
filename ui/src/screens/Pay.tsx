@@ -6,7 +6,7 @@ import { normalizeXlnHandle, resolveXlnHandle, type HandleResolution } from '../
 import { HOME, PageHead } from '../components/PageHead';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import type { PaymentDeliveryMode } from '@xln/core/node/api/public/runtime-module';
-import { parseXlnInvoice, type ParsedXlnInvoice } from '$lib/utils/xlnInvoice';
+import { parseXlnInvoice, readInvoiceAmount, type ParsedXlnInvoice } from '$lib/utils/xlnInvoice';
 import { DemoVpn } from '../components/DemoVpn';
 import { offersTestMoney } from '../runtime/financial/test-money';
 import { PaymentServices, hasPaymentServices } from '../components/PaymentServices';
@@ -242,6 +242,9 @@ export function Pay() {
 		: '';
 
 	const parsedAmount = signableAmount(amountText, meta);
+	// The words of the Receive screen for an amount that cannot be paid; a fixed invoice has its own.
+	const amountError = parsedAmount === null && meta.verified && !checkout
+		? readInvoiceAmount(amountText, meta.decimals).error : null;
 
 	// PaymentPanel semantics: the largest single-account capacity, since one route uses one first hop.
 	const capacity = useMemo(() => new Map(wallet.accounts
@@ -618,7 +621,7 @@ export function Pay() {
 							</button>}
 						</div>
 						<div className="field-row">
-							<input className="input big" aria-label="Amount" readOnly={checkout} placeholder="0.00" inputMode="decimal" value={amountText} onChange={event => setAmountText(event.target.value)} data-testid="pay-amount" />
+							<input className="input big" aria-label="Amount" aria-invalid={Boolean(amountError)} readOnly={checkout} placeholder="0.00" inputMode="decimal" value={amountText} onChange={event => setAmountText(event.target.value)} data-testid="pay-amount" />
 							{checkout ? <span className="pill"><TokenIcon tokenId={tokenId} />{meta.symbol}</span> : <TokenPicker
 								tokenId={tokenId}
 								onChange={id => {
@@ -635,9 +638,9 @@ export function Pay() {
 							{meta.verified ? 'The invoice amount is invalid for this asset.' : `Waiting for the ${checkout ? 'invoice ' : ''}asset on this network.`}
 						</p>
 					)}
-					{amountText.trim().startsWith('-') && (
-						<p role="alert" style={{ color: 'var(--dispute)', fontSize: 13 }}>
-							Enter a positive amount.
+					{amountError && (
+						<p role="alert" data-testid="pay-amount-error" style={{ color: 'var(--dispute)', fontSize: 13 }}>
+							{amountError}
 						</p>
 					)}
 					{!checkout && (
@@ -688,7 +691,8 @@ export function Pay() {
 							symbol={meta.symbol} nameOf={nameOf} instant={deliveryMode === 'instant'} sending={sending} />
 						{!usable.length && (
 							<p className="note pay-empty" role="status">
-								{!validTarget || !parsedAmount ? 'Enter a recipient and amount to compare routes.'
+								{amountError ? 'Correct the amount to compare routes.'
+									: !validTarget || !parsedAmount ? 'Enter a recipient and amount to compare routes.'
 									: routeError || (quoting ? 'Finding routes…'
 										: routes?.length && !eligible.length ? 'No route matches this delivery method. Choose another method.'
 											: 'No route has enough available balance and credit for this payment.')}

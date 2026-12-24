@@ -158,7 +158,7 @@ test('timeout stages the description in its event before deleting the Paybook en
       watchSeed: account.state.watchSeed, domain: account.state.domain },
     account, outputs: [], accountTxs: [], candidateEffects, bookIntentSlot: program.openSlot(),
   };
-  applyHtlcTimeoutFollowups(context, [hashlock]);
+  applyHtlcTimeoutFollowups(context, [{ hashlock, reason: 'timeout' }]);
   expect(candidateEffects).toMatchObject([{
     kind: 'runtimeEvent', eventName: 'HtlcFailed', data: { description: 'timeout note', hashlock },
   }]);
@@ -168,7 +168,7 @@ test('timeout stages the description in its event before deleting the Paybook en
   expect(state.paybook.entries.size).toBe(0);
   publishEntityCandidateEffects(env, replica, candidateEffects);
   expect(readRuntimeFrameEvents(env).find(entry => entry.message === 'HtlcFailed')?.data?.description).toBe('timeout note');
-  applyHtlcTimeoutFollowups({ ...context, bookIntentSlot: createBookIntentProgram().openSlot() }, [hashlock]);
+  applyHtlcTimeoutFollowups({ ...context, bookIntentSlot: createBookIntentProgram().openSlot() }, [{ hashlock, reason: 'timeout' }]);
   expect(candidateEffects).toHaveLength(1);
 });
 

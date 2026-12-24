@@ -16,7 +16,7 @@ import { removeCommittedTxsFromMempool } from '../../../protocol/state/tx-multis
 import { getPerfMs } from '../../../support/time';
 import { HEAVY_LOGS } from '../../../support/debug-flags';
 import { createStructuredLogger, shortId } from '../../../support/logger';
-import type { ProposeAccountFrameResult } from '../types';
+import type { AccountFailedHtlcLock, ProposeAccountFrameResult } from '../types';
 import { proposeAccountFrameIdle, proposeAccountFrameRejected } from '../result';
 import { cumulativeMarksToPhases } from '../../../support/performance/profile';
 import { isRuntimePerfProfileEnabled, readRuntimePerfSlowMs } from '../../../support/performance/runtime-flags';
@@ -113,7 +113,7 @@ const rememberProposalForAck = (
   newFrame: AccountFrame,
   validation: {
     candidateEffects: AccountOutput[];
-    timedOutHashlocks: string[];
+    timedOutHashlocks: AccountFailedHtlcLock[];
   },
 ): void => {
   if (!preparedCommitCoversTxs(newFrame.accountTxs)) return;

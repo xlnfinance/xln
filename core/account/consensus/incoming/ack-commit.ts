@@ -11,7 +11,7 @@ import {
   storeCounterpartyDisputeHanko,
   type ValidatedCounterpartyDisputeHanko,
 } from '../dispute/hanko';
-import type { AccountCommittedFrame, HandleAccountInputResult } from '../types';
+import type { AccountCommittedFrame, AccountFailedHtlcLock, HandleAccountInputResult } from '../types';
 import { accountInputApplied, rejectAccountInput } from '../result';
 import { commitAccountFrameTransition } from '../frame/commit-transition';
 import { preparedCommitKey, takePreparedProposalCommit } from '../proposal/prepared-commit';
@@ -329,7 +329,7 @@ const applyPendingFrameTransactions = async (
   context: AccountConsensusContext,
   account: AccountReplica,
   pendingFrame: AccountFrame,
-  timedOutHashlocks: string[],
+  timedOutHashlocks: AccountFailedHtlcLock[],
   candidateEffects: AccountOutput[],
   frameHash: string,
 ): Promise<void> => {
@@ -444,7 +444,7 @@ export const handlePendingAckFrame = async (
   ackHeight: number | undefined,
   validatedDisputeHanko: ValidatedCounterpartyDisputeHanko | undefined,
   events: string[],
-  timedOutHashlocks: string[],
+  timedOutHashlocks: AccountFailedHtlcLock[],
   committedFrames: AccountCommittedFrame[],
   securityContext: AccountInputSecurityContext,
   candidateEffects: AccountOutput[],

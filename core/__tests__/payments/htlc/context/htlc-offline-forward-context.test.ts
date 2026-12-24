@@ -11,6 +11,8 @@ import {
 import { openWritableEntityAccounts, entity, makeAccount, makeJurisdiction, makeState, secret } from '../../../helpers/cross-j';
 import { createOnionEnvelopes } from '../../../../protocol/htlc/codec/envelope';
 import { hashHtlcSecret } from '../../../../protocol/htlc/utils';
+import { maxInstantWindowMs } from '../../../../account/htlc-deadline';
+import { ASYNC_PAYMENT_EXPIRY_MS } from '../../../../types/finance/payment';
 import type { EntityTx } from '../../../../types/entity-tx';
 import { LIMITS } from '../../../../config/constants';
 import { MalformedEntityFrameInputError } from '../../../../entity/tx/processing/invariant-errors';
@@ -22,7 +24,7 @@ import {
 const x25519Public = (privateKey: string): string => hexlify(x25519.getPublicKey(getBytes(privateKey)));
 
 describe('offline HTLC forwarding from committed Entity context', () => {
-  test('rejects before outbound lock creation and queues the upstream error in the same Entity frame', async () => {
+  test('refuses an Instant payment to a closed wallet in the same Entity frame and lets a 24 hour payment wait', async () => {
     const source = entity('11');
     const hub = entity('22');
     const target = entity('33');
@@ -46,82 +48,95 @@ describe('offline HTLC forwarding from committed Entity context', () => {
     const domain = { chainId: jurisdiction.chainId, depositoryAddress: jurisdiction.depositoryAddress };
     const amount = 10n;
     const forwardAmount = 9n;
-    const timelock = 100_000n;
     const revealBeforeHeight = 100;
-    const envelope = await createOnionEnvelopes(
-      [source, hub, target],
-      preimage,
-      publicKeys,
-      [domain, domain],
-      new Map([[hub, forwardAmount]]),
-      undefined,
-      state.timestamp,
-      { hashlock, tokenId: 1, senderLockAmount: amount, timelock, revealBeforeHeight, blockTimeMs: 1_000 },
-      () => sourcePrivateKey,
-    );
-    const lock = {
-      type: 'htlc_lock' as const,
-      data: {
-        lockId: hashlock,
-        hashlock,
-        tokenId: 1,
-        amount,
-        timelock,
-        revealBeforeHeight,
-        envelope,
-      },
+    // One hub frame decides about a lock with this much time left; the validator repeats it from the committed facts.
+    const decide = async (timeLeftMs: number, targetOnline: boolean | undefined) => {
+      const timelock = BigInt(state.timestamp + timeLeftMs);
+      const envelope = await createOnionEnvelopes(
+        [source, hub, target],
+        preimage,
+        publicKeys,
+        [domain, domain],
+        new Map([[hub, forwardAmount]]),
+        undefined,
+        state.timestamp,
+        { hashlock, tokenId: 1, senderLockAmount: amount, timelock, revealBeforeHeight, blockTimeMs: 1_000 },
+        () => sourcePrivateKey,
+      );
+      const lock = {
+        type: 'htlc_lock' as const,
+        data: {
+          lockId: hashlock,
+          hashlock,
+          tokenId: 1,
+          amount,
+          timelock,
+          revealBeforeHeight,
+          envelope,
+        },
+      };
+      const frame = {
+        height: 1,
+        timestamp: state.timestamp,
+        jHeight: 0,
+        accountTxs: [lock],
+        prevFrameHash: '',
+        accountStateRoot: secret('91'),
+        stateHash: secret('92'),
+      };
+      const accountInput = {
+        type: 'accountInput',
+        data: {
+          kind: 'ack_frame',
+          fromEntityId: source,
+          toEntityId: hub,
+          domain,
+          disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
+          proposal: { frame, frameHanko: secret('93') },
+        },
+      } satisfies EntityTx;
+      const prepared = await materializeHtlcPreparedInfraContext({
+        state,
+        proposalTxs: [accountInput],
+        entityEncryptionPublicKey: state.entityEncryptionPublicKey,
+        entityEncryptionPrivateKey: hubPrivateKey,
+        isEntityOnline: entityId => entityId === target ? targetOnline : true,
+        profiles: [],
+        parentFrameHash: state.prevFrameHash,
+        height: state.height + 1,
+        resolveRoute: async () => { throw new Error('test route resolver must not run'); },
+      });
+      expect(prepared.entries).toHaveLength(1);
+      const committedContext = {
+        version: 1 as const,
+        proposerReplicaId: `${hub}:${signerId}`,
+        entityId: hub,
+        proposerSignerId: signerId,
+        parentFrameHash: state.prevFrameHash,
+        height: state.height + 1,
+        gossipProfiles: [],
+        peerAssertions: targetOnline === undefined ? [] : [{ entityId: target, online: targetOnline }],
+        htlc: prepared,
+      };
+      await expect(assertHtlcPreparedInfraContext({
+        state,
+        proposalTxs: [accountInput],
+        context: committedContext,
+        entityEncryptionPrivateKey: hubPrivateKey,
+      })).resolves.toBeUndefined();
+      return { lock, frame, accountInput, prepared, committedContext };
     };
-    const frame = {
-      height: 1,
-      timestamp: state.timestamp,
-      jHeight: 0,
-      accountTxs: [lock],
-      prevFrameHash: '',
-      accountStateRoot: secret('91'),
-      stateHash: secret('92'),
-    };
-    const accountInput = {
-      type: 'accountInput',
-      data: {
-        kind: 'ack_frame',
-        fromEntityId: source,
-        toEntityId: hub,
-        domain,
-        disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-        proposal: { frame, frameHanko: secret('93') },
-      },
-    } satisfies EntityTx;
-    const prepared = await materializeHtlcPreparedInfraContext({
-      state,
-      proposalTxs: [accountInput],
-      entityEncryptionPublicKey: state.entityEncryptionPublicKey,
-      entityEncryptionPrivateKey: hubPrivateKey,
-      isEntityOnline: entityId => entityId !== target,
-      profiles: [],
-      parentFrameHash: state.prevFrameHash,
-      height: state.height + 1,
-      resolveRoute: async () => { throw new Error('test route resolver must not run'); },
-    });
-    expect(prepared.entries).toHaveLength(1);
-    expect(prepared.entries[0]?.outcome).toEqual({ kind: 'reject', reason: 'next_hop_offline' });
 
-    const committedContext = {
-      version: 1 as const,
-      proposerReplicaId: `${hub}:${signerId}`,
-      entityId: hub,
-      proposerSignerId: signerId,
-      parentFrameHash: state.prevFrameHash,
-      height: state.height + 1,
-      gossipProfiles: [],
-      peerAssertions: [{ entityId: target, online: false }],
-      htlc: prepared,
-    };
-    await expect(assertHtlcPreparedInfraContext({
-      state,
-      proposalTxs: [accountInput],
-      context: committedContext,
-      entityEncryptionPrivateKey: hubPrivateKey,
-    })).resolves.toBeUndefined();
+    // A 24 hour payment waits for the closed wallet, but never for a peer without a known route.
+    const longestInstantMs = maxInstantWindowMs(jurisdiction.chainId);
+    expect((await decide(longestInstantMs, true)).prepared.entries[0]?.outcome.kind).toBe('forward');
+    expect((await decide(longestInstantMs + 1, false)).prepared.entries[0]?.outcome.kind).toBe('forward');
+    expect((await decide(ASYNC_PAYMENT_EXPIRY_MS, false)).prepared.entries[0]?.outcome.kind).toBe('forward');
+    expect((await decide(ASYNC_PAYMENT_EXPIRY_MS, undefined)).prepared.entries[0]?.outcome)
+      .toEqual({ kind: 'reject', reason: 'next_hop_offline' });
+
+    const { lock, frame, accountInput, prepared, committedContext } = await decide(longestInstantMs, false);
+    expect(prepared.entries[0]?.outcome).toEqual({ kind: 'reject', reason: 'next_hop_offline' });
 
     const accountTxs: Array<{ accountId: string; tx: unknown }> = [];
     const preparedEntry = prepared.entries[0];

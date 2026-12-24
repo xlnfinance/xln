@@ -32,9 +32,15 @@ impl HtlcTiming {
         }
     }
 
+    /// The most time that an Instant payment can still have.
+    /// A 24 hour payment keeps more at every hop.
+    pub const fn max_instant_window_ms(self) -> u64 {
+        100 * self.hop_delta_ms + self.reserve_ms + self.hop_delta_ms
+    }
+
     /// The longest route a signed lock may still have in front of it.
     pub const fn max_horizon_ms(self) -> u64 {
-        86_400_000 + 100 * self.hop_delta_ms + self.reserve_ms + self.hop_delta_ms
+        86_400_000 + self.max_instant_window_ms()
     }
 }
 

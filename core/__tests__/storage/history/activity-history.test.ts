@@ -224,7 +224,7 @@ describe('runtime activity history', () => {
         category: 'entity',
         message,
         entityId: alice,
-        data: { entityId: alice, fromEntity: alice, toEntity: hub, amount: '7', tokenId: 1 },
+        data: { entityId: alice, fromEntity: alice, toEntity: hub, amount: '7', tokenId: 1, reason: 'next_hop_offline' },
       }],
     } as any, { entityId: alice, types: ['payment'] });
 
@@ -232,7 +232,7 @@ describe('runtime activity history', () => {
       source: 'runtime_log', title: 'Payment started', status: 'started', amount: '7',
     }]);
     expect(activity('HtlcFailed')).toMatchObject([{
-      source: 'runtime_log', title: 'Payment failed', status: 'failed', amount: '7',
+      source: 'runtime_log', title: 'Payment failed', status: 'failed', amount: '7', reason: 'next_hop_offline',
     }]);
   });
 

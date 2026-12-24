@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, setSystemTime, test } from 'bun:test';
 import type { ServerWebSocket } from 'bun';
 
 import { createEmptyEnv, startP2P } from '../../../runtime';
@@ -26,6 +26,7 @@ import type { RuntimeEntityInputsEnvelope } from '../../../runtime/types';
 
 const HUB_SEED = 'hub-peer-failure-policy-server';
 const PEER_SEED = 'hub-peer-failure-policy-peer';
+const ABSENT_SEED = 'hub-peer-failure-policy-absent';
 const HUB_ID = deriveSignerAddressSync(HUB_SEED, '1').toLowerCase();
 const PEER_ID = deriveSignerAddressSync(PEER_SEED, '1').toLowerCase();
 type NativeSocket = ServerWebSocket<{ type: 'direct-runtime' }>;
@@ -266,23 +267,28 @@ test('hub retains its direct user route across reload even while an authenticate
   const h = await connectHub({ relayUrls: [`ws://127.0.0.1:${relay.server.port}`] });
   h.p2p.connect();
   await waitFor(() => h.p2p.isConnected());
-  await h.p2p.admitSharedProfiles([
+  await h.p2p.admitSharedProfiles([PEER_SEED, ABSENT_SEED].map(seed =>
     certifySingleSignerProfileFixture(
       buildCryptographicProfileFixture({
-        entityId: deriveSingleSignerFixtureEntityId(PEER_SEED),
-        signingSeed: PEER_SEED,
+        entityId: deriveSingleSignerFixtureEntityId(seed),
+        signingSeed: seed,
         name: 'reload user',
         isHub: false,
-        runtimeId: PEER_ID,
-        runtimeEncPubKey: pubKeyToHex(deriveEncryptionKeyPair(PEER_SEED).publicKey),
+        runtimeId: deriveSignerAddressSync(seed, '1').toLowerCase(),
+        runtimeEncPubKey: pubKeyToHex(deriveEncryptionKeyPair(seed).publicKey),
       }),
-      PEER_SEED,
+      seed,
     ),
-  ]);
+  ));
   const infrastructure = ensureRuntimeInfrastructure(h.env);
   const dispatch = infrastructure.directEntityInputsDispatch;
   const canDeliver = infrastructure.canDeliverEntityInputs;
   if (!dispatch || !canDeliver) throw new Error('HUB_DIRECT_DISPATCH_MISSING');
+  const peerEntityId = deriveSingleSignerFixtureEntityId(PEER_SEED);
+  const absentEntityId = deriveSingleSignerFixtureEntityId(ABSENT_SEED);
+  const online = () => [...infrastructure.observeOnlineEntityIds?.([peerEntityId, absentEntityId]) ?? []];
+  // Until open wallets had time to return after the start, one that was not here yet counts as online.
+  expect(online()).toEqual([peerEntityId, absentEntityId]);
   const envelope = hubOutput();
   expect(dispatch(PEER_ID, envelope, 900).outcome).toBe('delivered');
   await waitFor(() => h.received.length === 1);
@@ -293,6 +299,8 @@ test('hub retains its direct user route across reload even while an authenticate
   // different route: its disconnected inbound user socket cannot become relay.
   expect(h.p2p.canDeliver(PEER_ID)).toBe(true);
   expect(canDeliver(PEER_ID)).toBe(false);
+  // The open relay link of the hub does not make a closed wallet online.
+  expect(online()).toEqual([absentEntityId]);
   expect(dispatch(PEER_ID, envelope, 900)).toMatchObject({
     outcome: 'deferred',
     code: 'ROUTE_DIRECT_SESSION_NOT_READY',
@@ -323,6 +331,12 @@ test('hub retains its direct user route across reload even while an authenticate
   await again.connect();
   await waitFor(() => canDeliver(PEER_ID));
   expect(readiness).toContain(true);
+  setSystemTime(new Date(Date.now() + 120_001));
+  try {
+    expect(online()).toEqual([peerEntityId]);
+  } finally {
+    setSystemTime();
+  }
   expect(dispatch(PEER_ID, envelope, 900).outcome).toBe('delivered');
   await waitFor(() => h.received.length === 2);
   expect(h.received[1]).toEqual(envelope);

@@ -1595,7 +1595,7 @@ describe('audit fail-fast regressions', () => {
 
     const accepted = await applyAccountInput(createAccountConsensusContext(env), rightAccount, hankoAttachedLeftProposal);
     expect(accepted.ok).toBe(true);
-    expect(accepted.timedOutHashlocks).toEqual([collisionHashlock]);
+    expect(accepted.timedOutHashlocks).toEqual([{ hashlock: collisionHashlock, reason: 'timeout' }]);
     expect(rightAccount.currentHeight).toBe(1);
     // Account apply only commits the winning frame and restores the losing
     // intent. The Entity's one final proposableAccounts pass owns creation of

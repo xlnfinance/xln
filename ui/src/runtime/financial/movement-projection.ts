@@ -114,14 +114,31 @@ function moneyTitle(event: RuntimeActivityEvent, kind: MovementKind): string | n
 	return MONEY_TITLES[event.rawType] ?? null;
 }
 
-/** A failed payment released its lock, so the one thing the payer must know is that the money is back. */
-export const PAYMENT_FAILED_DETAIL = 'It did not reach the recipient, who may be offline. The money stays with you.';
+/** Why a payment came back and what the payer can do now. A reason without an entry gets no guess. */
+const PAYMENT_FAILURES = new Map<unknown, { why: string; now: string }>([
+	['next_hop_offline', {
+		why: 'The recipient is offline or cannot be reached.',
+		now: 'Async and Trusted delivery also work while the recipient is offline.',
+	}],
+	['insufficient_capacity', { why: 'A hub on the way cannot carry this amount now.', now: 'Try a smaller amount or another route.' }],
+	['next_hop_account_missing', { why: 'This route no longer leads to the recipient.', now: 'Choose another route.' }],
+	['fee_below_policy', { why: 'A hub on the way now asks a higher fee.', now: 'Pay again to see the new fee.' }],
+	['deadline_unsafe', { why: 'Too little time was left to pass it on safely.', now: 'Pay again.' }],
+	['timeout', { why: 'It did not arrive in time.', now: 'Pay again.' }],
+]);
+
+/** A failed payment released its lock, so every text also says that the money is back. */
+export function paymentFailedDetail(reason: unknown): string {
+	const failure = PAYMENT_FAILURES.get(reason);
+	return `${failure?.why ?? 'It did not reach the recipient.'} The money stays with you.${failure ? ` ${failure.now}` : ''}`;
+}
 
 function paymentTone(events: RuntimeActivityEvent[], settled: RuntimeActivityEvent | undefined):
 	{ tone: MovementTone; state: string; detail: string; evidence?: RuntimeActivityEvent } {
 	const failed = events.find(event => /fail|reject|error|timeout/.test(String(event.status || '').toLowerCase()));
 	if (failed) {
-		return { tone: 'failed', state: 'failed', detail: PAYMENT_FAILED_DETAIL, evidence: failed };
+		const reason = events.find(event => event.reason)?.reason;
+		return { tone: 'failed', state: 'failed', detail: paymentFailedDetail(reason), evidence: failed };
 	}
 	if (settled) return { tone: 'settled', state: 'settled', detail: '', evidence: settled };
 	return { tone: 'inflight', state: 'in flight', detail: '' };

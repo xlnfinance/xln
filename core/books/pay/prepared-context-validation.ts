@@ -1,4 +1,6 @@
-import type { HtlcPreparedInfraContext, PreparedHtlcEntry } from '../../types/entity/htlc-infra-context';
+import {
+  isHtlcRefusalReason, type HtlcPreparedInfraContext, type PreparedHtlcEntry,
+} from '../../types/entity/htlc-infra-context';
 import { assertOpaqueHtlcCiphertext } from '../../protocol/htlc/multi-recipient';
 import { cloneIsolatedProtocolValue } from '../../protocol/state/isolated-value-clone';
 import { LIMITS, TOKENS } from '../../config/constants';
@@ -77,10 +79,7 @@ const validatePreparedEntries = (context: HtlcPreparedInfraContext): void => {
       }
     } else if (entry.outcome.kind === 'reject') {
       if (Object.keys(entry.outcome).sort().join(',') !== 'kind,reason') throw new Error('HTLC_PREPARED_REJECT_FIELDS_INVALID');
-      if (!new Set([
-        'ciphertext_invalid', 'decrypt_failed', 'next_hop_account_missing', 'next_hop_offline',
-        'insufficient_capacity', 'fee_below_policy', 'deadline_unsafe',
-      ]).has(entry.outcome.reason)) throw new Error('HTLC_PREPARED_REJECT_REASON_INVALID');
+      if (!isHtlcRefusalReason(entry.outcome.reason)) throw new Error('HTLC_PREPARED_REJECT_REASON_INVALID');
     } else throw new Error('HTLC_PREPARED_OUTCOME_INVALID');
   }
 };

@@ -38,7 +38,7 @@ export type ProposalTransactionEffects = {
   failedLendingDisbursements: AccountFailedLendingDisbursement[];
   /** Commit-time effects of the validated txs, kept for the prepared ACK commit. */
   candidateEffects: AccountOutput[];
-  timedOutHashlocks: string[];
+  timedOutHashlocks: AccountFailedHtlcLock[];
 };
 
 export type ValidatedProposalTransactions = ProposalTransactionEffects & {
@@ -167,7 +167,9 @@ const collectSuccessfulTransaction = (
   }
   switch (result.outcome) {
     case 'htlc_error':
-      if (isLocallySentHtlcFailure(account, result)) effects.timedOutHashlocks.push(result.hashlock);
+      if (isLocallySentHtlcFailure(account, result)) {
+        effects.timedOutHashlocks.push({ hashlock: result.hashlock, reason: result.reason ?? 'unknown' });
+      }
       return;
     case 'applied':
     case 'htlc_secret':

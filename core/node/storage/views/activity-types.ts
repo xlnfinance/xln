@@ -53,6 +53,8 @@ export type RuntimeActivityEvent = {
   feeAmount?: string | undefined;
   /** The payer's own words for a payment. */
   note?: string | undefined;
+  /** Why a command was refused or an order was closed, as the engine wrote it. */
+  reason?: string | undefined;
   /** Chain transaction that carried the observed event. */
   txHash?: string | undefined;
   rawType: string;

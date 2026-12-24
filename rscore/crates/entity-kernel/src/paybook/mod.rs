@@ -1135,7 +1135,10 @@ pub(crate) fn timed_out_followup(
     output: &AccountOutput,
     effects: &mut PaybookEffects<'_>,
 ) -> Result<(), EntityKernelError> {
-    let AccountOutput::HtlcError { hashlock, .. } = output else {
+    let AccountOutput::HtlcError {
+        hashlock, reason, ..
+    } = output
+    else {
         return Err(EntityKernelError::output("HTLC_ERROR_OUTPUT_KIND"));
     };
     // The hashlock alone does not name the route's lock (TS
@@ -1151,14 +1154,22 @@ pub(crate) fn timed_out_followup(
     let Some(route) = terminate_route_in_frame(state, paybook, hashlock)? else {
         return Ok(());
     };
+    // The peer can write any text into its release, so only a known refusal is
+    // repeated. `timeout` never goes upstream: there it would claim that the
+    // upstream lock, which lives longer, has expired as well.
+    let reason = match reason.as_deref().unwrap_or("unknown") {
+        "timeout" if route.inbound_entity.is_none() => "timeout",
+        known if HtlcPreparedOutcome::REFUSAL_REASONS.contains(&known) => known,
+        _ => "downstream_error",
+    };
     if let Some(account) = &route.inbound_entity {
-        queue_error(effects, account, hashlock, "downstream_error".to_string());
+        queue_error(effects, account, hashlock, reason.to_string());
     } else {
         effects.outputs.push(EntityKernelOutput::HtlcFailed {
             entity_id: state.entity_id.clone(),
             hashlock: hashlock.clone(),
             lock_id: Some(hashlock.clone()),
-            reason: "timeout".to_string(),
+            reason: reason.to_string(),
             description: route.description,
         });
     }

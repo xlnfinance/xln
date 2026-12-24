@@ -1,6 +1,6 @@
 import { hashHtlcSecret } from '../../protocol/htlc/utils';
 import { paymentRevealHeightDeltaBlocks } from '../../types/finance/payment';
-import { maxHtlcHorizonMs } from '../../account/htlc-deadline';
+import { maxHtlcHorizonMs, maxInstantWindowMs } from '../../account/htlc-deadline';
 
 import { MalformedEntityFrameInputError } from '../../entity/tx/processing/invariant-errors';
 import { deriveDelta } from '../../account/utils';
@@ -52,7 +52,8 @@ export type MaterializeHtlcPreparedContextInput = Readonly<{
   proposalTxs: readonly EntityTx[];
   entityEncryptionPublicKey: string;
   entityEncryptionPrivateKey: string;
-  isEntityOnline(entityId: string): boolean;
+  /** Undefined: this Runtime knows no route to the Entity. */
+  isEntityOnline(entityId: string): boolean | undefined;
   profiles: readonly Profile[];
   parentFrameHash: string;
   height: number;
@@ -262,7 +263,11 @@ const materializeForwardOutcome = (
   const accountKey = findAccountKey(input.state, nextHopEntityId);
   const account = accountKey === null ? undefined : input.state.accounts.get(accountKey);
   if (!account) return reject(binding, 'next_hop_account_missing');
-  if (!input.isEntityOnline(nextHopEntityId)) return reject(binding, 'next_hop_offline');
+  // The signed time tells the deliveries apart: only a 24 hour payment may wait for a closed wallet.
+  const online = input.isEntityOnline(nextHopEntityId);
+  const waitsForReceiver = binding.timelock >
+    BigInt(input.state.timestamp) + BigInt(maxInstantWindowMs(input.state.config.jurisdiction?.chainId));
+  if (online === undefined || (!online && !waitsForReceiver)) return reject(binding, 'next_hop_offline');
   const delta = account.state.deltas.get(binding.tokenId);
   const forwardAmount = BigInt(envelope.forwardAmount);
   if (!delta) return reject(binding, 'insufficient_capacity');
@@ -638,7 +643,7 @@ export const assertHtlcPreparedInfraContext = async (
     proposalTxs: effectiveProposalTxs,
     entityEncryptionPublicKey: input.state.entityEncryptionPublicKey,
     entityEncryptionPrivateKey: input.entityEncryptionPrivateKey,
-    isEntityOnline: entityId => online.get(entityId) === true,
+    isEntityOnline: entityId => online.get(entityId),
     profiles: input.context.gossipProfiles,
     parentFrameHash: input.context.parentFrameHash,
     height: input.context.height,

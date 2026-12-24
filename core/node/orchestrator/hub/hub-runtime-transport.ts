@@ -267,6 +267,7 @@ export const createHubDirectRuntimeRoute = (
   route.setReady(isIngressReady());
   // Offline -> online edge only (see core/runtime/mempool/propose-accounts-now.ts).
   route.onDeliveryReadyChange((peerRuntimeId, ready) => {
+    env.infrastructure?.p2p?.noteWalletSession(peerRuntimeId, ready);
     enqueuePeerReadyProposeAccountsNow(env, peerRuntimeId, ready);
     requestRuntimeLoopWake(env);
   });

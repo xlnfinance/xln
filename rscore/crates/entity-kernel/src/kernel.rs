@@ -1583,16 +1583,43 @@ mod htlc_timeout_tests {
 
     #[test]
     fn downstream_failure_of_the_hub_lock_still_unwinds_upstream() {
-        let mut state = forwarding_hub();
-        // HUB is left of OUTBOUND and sent the routed lock.
-        let (timed_out, account_txs, _) = run(
-            &mut state,
-            error_commit(OUTBOUND, Side::Left, "no_capacity"),
-        );
-        assert_eq!(timed_out.len(), 1);
-        assert_eq!(account_txs.len(), 1);
-        assert_eq!(account_txs[0].0, INBOUND);
-        assert!(!route_live(&state));
+        for (written, upstream, payer) in [
+            ("next_hop_offline", "next_hop_offline", "next_hop_offline"),
+            // The upstream lock lives longer and would refuse this word.
+            ("timeout", "downstream_error", "timeout"),
+            ("no_capacity", "downstream_error", "downstream_error"),
+        ] {
+            let mut state = forwarding_hub();
+            let mut payment = state.paybook.entry(HASHLOCK).unwrap().unwrap().clone();
+            // HUB is left of OUTBOUND and sent the routed lock.
+            let (timed_out, account_txs, outputs) =
+                run(&mut state, error_commit(OUTBOUND, Side::Left, written));
+            assert_eq!(timed_out.len(), 1);
+            assert_eq!(account_txs.len(), 1);
+            assert_eq!(account_txs[0].0, INBOUND);
+            assert!(matches!(
+                &account_txs[0].1,
+                AccountTx::HtlcResolve(HtlcResolveTx {
+                    outcome: HtlcResolveOutcome::Error { reason: Some(reason) },
+                    ..
+                }) if reason == upstream
+            ));
+            assert!(outputs.is_empty());
+            assert!(!route_live(&state));
+
+            payment.originated = true;
+            payment.inbound_entity = None;
+            payment.pending_fee = None;
+            state.paybook = PaybookState::from_entries([payment], BigInt::from(0)).unwrap();
+            let (_, account_txs, outputs) =
+                run(&mut state, error_commit(OUTBOUND, Side::Left, written));
+            assert!(account_txs.is_empty());
+            assert!(matches!(
+                &outputs[..],
+                [EntityKernelOutput::HtlcFailed { reason, .. }] if reason == payer
+            ));
+            assert!(!route_live(&state));
+        }
     }
 
     /// TS/Rust parity for the hub policy fan-out on a stack with a late-listed

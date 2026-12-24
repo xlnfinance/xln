@@ -36,7 +36,8 @@ type InfraProfile = import('../../profile').Profile;
 type OnlineObservation = Readonly<{
   observed: Map<string, boolean>;
   missing: Set<string>;
-  isOnline(peerEntityId: string): boolean;
+  /** Undefined without a profile: no route is known, so nothing can wait for this peer either. */
+  isOnline(peerEntityId: string): boolean | undefined;
 }>;
 
 const entityTxNeedsHtlcInfra = (tx: EntityTx): boolean =>
@@ -122,7 +123,7 @@ const createOnlineObservation = (
       if (existing !== undefined) return existing;
       if (!hasProfile(canonical)) {
         missing.add(canonical);
-        return false;
+        return undefined;
       }
       const online = observeOnlineEntityIds([canonical]).has(canonical);
       observed.set(canonical, online);
@@ -233,10 +234,9 @@ const materializeFreshEntityInfraContext = async (
     gossipProfiles.length !== selected.routeEntityIds.size ||
     new Set(gossipProfiles.map(profile => profile.entityId)).size !== gossipProfiles.length
   ) throw new Error('ENTITY_INFRA_PROFILE_SET_INCOMPLETE');
-  const peerAssertions = [...online.observed.keys()].sort(compareStableText).map(peerEntityId => ({
-    entityId: peerEntityId,
-    online: online.observed.get(peerEntityId) ?? online.isOnline(peerEntityId),
-  }));
+  const peerAssertions = [...online.observed]
+    .sort(([left], [right]) => compareStableText(left, right))
+    .map(([peerEntityId, isOnline]) => ({ entityId: peerEntityId, online: isOnline }));
   return timePerfPhase('entity.infraMaterialize.validate', () => validateEntityInfraContext({
     version: 1,
     proposerReplicaId: `${entityId}:${proposerSignerId}`,

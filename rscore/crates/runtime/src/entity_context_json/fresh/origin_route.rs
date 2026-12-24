@@ -120,7 +120,7 @@ pub(super) fn required_inbound(
     let ppm = directional_fee_ppm(
         fee as u32,
         &PreparedAccountView {
-            online: true,
+            online: Some(true),
             out_capacity,
             in_capacity,
             available_out_capacity: None,

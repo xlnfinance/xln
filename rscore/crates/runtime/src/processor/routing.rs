@@ -251,22 +251,23 @@ impl EntityRouteTable {
 
     /// Paybook liveness is a transient Entity-preprocessing fact. Operator
     /// routes are explicit live routes; authenticated Profile routes are live
-    /// only while their exact Runtime socket remains open.
+    /// only while their exact Runtime socket remains open. None without a
+    /// route: nothing can wait for such a peer either.
     pub(crate) fn is_paybook_peer_online(
         &self,
         entity_id: &str,
         sessions: &InboundSessionTable,
-    ) -> Result<bool, RuntimeTransportError> {
+    ) -> Result<Option<bool>, RuntimeTransportError> {
         let Ok(entity_id) = normalized_entity_id(entity_id) else {
-            return Ok(false);
+            return Ok(None);
         };
         let Some(route) = self.by_entity.get(&entity_id) else {
-            return Ok(false);
+            return Ok(None);
         };
         if route.last_updated.is_none() {
-            return Ok(true);
+            return Ok(Some(true));
         }
-        sessions.has_open(&route.runtime_id)
+        sessions.has_open(&route.runtime_id).map(Some)
     }
 
     pub fn authenticated_profiles(&self) -> Vec<Value> {
@@ -837,10 +838,11 @@ mod tests {
             (runtime("55"), "0xbb".into())
         );
         // Recovered routes are dynamic: the peer is offline without a session.
-        assert!(
-            !routes
+        assert_eq!(
+            routes
                 .is_paybook_peer_online(&peer, &InboundSessionTable::default())
-                .expect("recovered route liveness")
+                .expect("recovered route liveness"),
+            Some(false)
         );
         // An operator route is never displaced by an older durable row.
         routes
@@ -1004,20 +1006,23 @@ mod tests {
             })
             .expect("dynamic route");
         let sessions = InboundSessionTable::default();
-        assert!(
+        assert_eq!(
             routes
                 .is_paybook_peer_online(&operator_entity, &sessions)
-                .expect("operator route")
+                .expect("operator route"),
+            Some(true)
         );
-        assert!(
-            !routes
+        assert_eq!(
+            routes
                 .is_paybook_peer_online(&dynamic_entity, &sessions)
-                .expect("closed dynamic route")
+                .expect("closed dynamic route"),
+            Some(false)
         );
-        assert!(
-            !routes
+        assert_eq!(
+            routes
                 .is_paybook_peer_online(&entity("55"), &sessions)
-                .expect("missing route")
+                .expect("missing route"),
+            None
         );
     }
 

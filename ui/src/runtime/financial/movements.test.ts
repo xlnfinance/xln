@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { RuntimeActivityEvent } from '@xln/core/node/api/public/runtime-module';
 import { buildRuntimeActivityEvents } from '@xln/core/node/api/public/activity-history';
-import { PAYMENT_FAILED_DETAIL, walletMovements } from './movement-projection';
+import { walletMovements } from './movement-projection';
 import { asTokenDecimals } from '@xln/core/account/tx/units';
 import { asTokenId } from '@xln/core/protocol/units';
 import { movementsCsv } from './movements-csv';
@@ -133,11 +133,19 @@ test('an inbound receipt cannot settle a forwarded payment or the sending leg of
   });
 });
 
-test('failure supplies the state and evidence frame even in the presence of a terminal receipt', () => {
+test('failure supplies the state, the reason and the evidence frame even in the presence of a terminal receipt', () => {
   const failed = htlcEvent({ rawType: 'HtlcFailed', status: 'failed', subtitle: 'deadline', height: 8, timestamp: 800 });
-  expect(walletMovements([htlcEvent({}), failed], 'self', ['hub'])[0]).toMatchObject({
-    tone: 'failed', state: 'failed', detail: PAYMENT_FAILED_DETAIL, height: 8, timestamp: 800,
+  const row = (reason?: string) => walletMovements([htlcEvent({}), { ...failed, reason }], 'self', ['hub'])[0];
+  expect(row('next_hop_offline')).toMatchObject({
+    tone: 'failed', state: 'failed', height: 8, timestamp: 800,
+    detail: 'The recipient is offline or cannot be reached. The money stays with you. Async and Trusted delivery also work while the recipient is offline.',
   });
+  expect(row('insufficient_capacity')?.detail).toBe(
+    'A hub on the way cannot carry this amount now. The money stays with you. Try a smaller amount or another route.');
+  // Only the hub's word is evidence: without a known one the text does not blame the recipient.
+  for (const unknown of [undefined, 'downstream_error', 'constructor']) {
+    expect(row(unknown)?.detail).toBe('It did not reach the recipient. The money stays with you.');
+  }
 });
 
 test('a withdrawal is one money row that follows its batch to the chain transaction', () => {

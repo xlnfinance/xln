@@ -723,6 +723,7 @@ const eventFromLog = (
     hash: typeof data['hashlock'] === 'string' ? data['hashlock'] : undefined,
     ...personNote(data['description']),
     ...(message === 'HtlcInitiated' ? { feeTokenId: numberValue(data['tokenId']), feeAmount: bigintText(data['fee']) } : {}),
+    ...(message === 'HtlcFailed' && typeof data['reason'] === 'string' ? { reason: data['reason'] } : {}),
     ...(typeof data['txHash'] === 'string' ? { txHash: data['txHash'] } : {}),
     rawType: observedJEvent || message,
   });

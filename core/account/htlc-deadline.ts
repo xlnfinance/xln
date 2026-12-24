@@ -1,10 +1,13 @@
 import { ASYNC_PAYMENT_EXPIRY_MS } from '../types/finance/payment';
 import { HTLC, resolveHtlcTimingProfile } from '../config/constants';
 
-export const maxHtlcHorizonMs = (chainId?: number): number => {
+/** The most time that an Instant payment can still have. A 24 hour payment keeps more at every hop. */
+export const maxInstantWindowMs = (chainId?: number): number => {
   const { minTimelockDeltaMs, enforcementReserveMs } = resolveHtlcTimingProfile(chainId);
-  return ASYNC_PAYMENT_EXPIRY_MS + HTLC.MAX_HOPS * minTimelockDeltaMs + enforcementReserveMs + minTimelockDeltaMs;
+  return HTLC.MAX_HOPS * minTimelockDeltaMs + enforcementReserveMs + minTimelockDeltaMs;
 };
+
+export const maxHtlcHorizonMs = (chainId?: number): number => ASYNC_PAYMENT_EXPIRY_MS + maxInstantWindowMs(chainId);
 
 export type HtlcEnforcementClock = Readonly<{
   timestamp: number;
