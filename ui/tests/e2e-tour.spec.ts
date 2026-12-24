@@ -136,8 +136,11 @@ test(
     await page.screenshot({ path: 'tests/test-results/guide-mobile.png', fullPage: true });
     await flowStep('Leave the path: the guide points the way back.');
     await page.getByTestId('home-receive').click();
-    await expect(page.getByTestId('tour')).toHaveAttribute('data-target', 'back');
-    await page.getByTestId('back').click();
+    await expect(page.getByTestId('tour')).toHaveAttribute('data-target', 'nav-home');
+    const steps = (await page.getByTestId('tour-chapter').boundingBox())!;
+    const previous = (await page.getByRole('button', { name: 'Previous step', exact: true }).boundingBox())!;
+    expect(steps.x + steps.width).toBeLessThanOrEqual(previous.x);
+    await page.getByTestId('nav-home').locator('visible=true').click();
     await expect(page.getByTestId('tour')).toHaveAttribute('data-target', 'home-pay');
     await flowStep('Replay the guide from Settings.');
     await openSection(page, 'settings');
