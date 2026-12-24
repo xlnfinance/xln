@@ -8,6 +8,8 @@ import type { PendingBoard } from '@xln/frontend/lib/components/Entity/ownership
 
 export type TourContext = {
   wallet: WalletView;
+  /** The hub chosen with the wallet is still being connected. */
+  openingHub: boolean;
   pathname: string;
   tradePlaced: boolean;
   tradeFilled: boolean;

@@ -32,6 +32,7 @@ function useTourContext(step: TourStep, wallet: WalletView, stepsDone: number): 
   const trade = useTradeCompletion(step.id === 'trade', wallet.entityId);
   const observations = useTourObservations();
   const officer = useCreditOfficerStatus(true);
+  const openingHub = useApp(s => s.openingFirstHub.includes(wallet.entityId));
   const start = useRef<TourBaseline | null>(null);
   start.current = tourBaseline(start.current, step.id, wallet);
   const before = start.current?.step === step.id ? start.current.wallet : undefined;
@@ -43,7 +44,7 @@ function useTourContext(step: TourStep, wallet: WalletView, stepsDone: number): 
     if (before) pruneTourPayments(before.frameHeight);
   }, [before]);
   const ctx = {
-    wallet, before, pathname, dom, stepsDone,
+    wallet, openingHub, before, pathname, dom, stepsDone,
     runtimeId: getAdapter()?.runtimeId ?? '',
     tradePlaced: trade.placed,
     tradeFilled: trade.filled,
