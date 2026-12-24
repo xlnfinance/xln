@@ -1240,11 +1240,14 @@ prove_custody_identity() {
 
 # The stack that serves is ended only after the next start is known to find its own ledger and enough free disk: a
 # rollout that would leave Custody refused at its claim, or the server refused at its disk check, stops here with every
-# process still running. A reset deletes that ledger.
+# process still running. A reset deletes that ledger and the stores that may be what fills the disk, so it is asked for
+# the space only after that.
 end_production_stack() {
   local rdb_root="${XLN_RDB_ROOT:-${XLN_STATE_ROOT:-/var/lib/xln}/rdb}"
-  xln_require_free_disk deploy / "$rdb_root" "${XLN_JDB_ROOT:-${XLN_STATE_ROOT:-/var/lib/xln}/jdb}" || return 1
-  if [ "$RESET_PRODUCTION_MESH" != "1" ]; then prove_custody_identity || return 1; fi
+  if [ "$RESET_PRODUCTION_MESH" != "1" ]; then
+    xln_require_free_disk deploy / "$rdb_root" "${XLN_JDB_ROOT:-${XLN_STATE_ROOT:-/var/lib/xln}/jdb}" || return 1
+    prove_custody_identity || return 1
+  fi
   end_production_services "$1"
 }
 
@@ -1369,6 +1372,7 @@ run_local_deploy() {
         run_or_fail_deploy "another process holds a chain port" xln_wait_ports_released deploy 60 "${PRODUCTION_CHAIN_PORTS[@]}"
         rm -rf "$XLN_RDB_ROOT/core/prod-main" "$XLN_RDB_ROOT/core/prod-mesh" "$XLN_RDB_ROOT/custody/prod" "$XLN_RDB_ROOT/custody-tmp" "$XLN_RDB_ROOT/watchtower/prod-main" "$XLN_RDB_ROOT/watchtower/push-main"
         rm -f "$XLN_JDB_ROOT/anvil-state.json" "$XLN_JDB_ROOT/anvil2-state.json"
+        run_or_fail_deploy "the disk is too full to start again, even without the old stores" xln_require_free_disk deploy / "$XLN_RDB_ROOT" "$XLN_JDB_ROOT"
         install -d -m 700 "$XLN_RDB_ROOT/core"
         rm -f "$XLN_RDB_ROOT/core/.mesh-reset-once" "$XLN_RDB_ROOT/core/.mesh-reset-once.claimed"
         install -m 600 /dev/null "$XLN_RDB_ROOT/core/.mesh-reset-once"
@@ -1484,8 +1488,9 @@ if [ -n "$REMOTE_HOST" ]; then
     exit 1
   fi
   # The checkout and the web files change before the host runs its own script; a full disk must refuse before that.
+  # A reset may be what frees the disk: see end_production_stack.
   remote_disk_check=""
-  if [ "$FRONTEND_ONLY" = "0" ] && [ "$RPC_PROXY_ONLY" = "0" ]; then
+  if [ "$FRONTEND_ONLY" = "0" ] && [ "$RPC_PROXY_ONLY" = "0" ] && [ "$RESET_PRODUCTION_MESH" = "0" ]; then
     remote_disk_check="$(declare -f xln_require_free_disk)
 xln_require_free_disk deploy /"
   fi

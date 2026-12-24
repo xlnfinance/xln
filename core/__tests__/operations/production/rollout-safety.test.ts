@@ -469,9 +469,9 @@ test('a rollout asks for the disk space of the next start before the host change
   // The store volume is the short one; the system volume has space.
   stub(dir, 'df', 'echo Filesystem; echo "$*" | grep -q "$XLN_RDB_ROOT" && echo "/dev/b 9 9 $STORE_FREE 9% /b"; echo "/dev/a 9 9 9999999 9% /"');
   const functions = deployFunctions('prove_custody_identity', 'end_pm2_process', 'end_production_services', 'end_production_stack');
-  const end = (free: number) => startLibrary('source "$FUNCTIONS"; PRODUCTION_SERVICE_PORTS=(1); end_production_stack 30', {
+  const end = (free: number, reset = '0') => startLibrary('source "$FUNCTIONS"; PRODUCTION_SERVICE_PORTS=(1); end_production_stack 30', {
     FUNCTIONS: functions, CALLS: calls, PATH: `${dir}:${process.env['PATH']}`, XLN_START_BUN: process.execPath,
-    XLN_RDB_ROOT: join(dir, 'rdb'), RESET_PRODUCTION_MESH: '1', STORE_FREE: String(free),
+    XLN_RDB_ROOT: join(dir, 'rdb'), RESET_PRODUCTION_MESH: reset, STORE_FREE: String(free),
   });
   const low = end(5 * 1024 * 1024 - 1);
   expect(low.code).not.toBe(0);
@@ -480,9 +480,18 @@ test('a rollout asks for the disk space of the next start before the host change
   const enough = end(5 * 1024 * 1024);
   expect(enough.code, enough.stderr).toBe(0);
   expect(readFileSync(calls, 'utf8')).toStartWith('delete xln-server\n');
+  // The stores that a reset deletes can be what fills the disk, so it is asked after that and before it starts anything.
+  writeFileSync(calls, '');
+  const reset = end(1, '1');
+  expect(reset.code, reset.stderr).toBe(0);
+  expect(readFileSync(calls, 'utf8')).toStartWith('delete xln-server\n');
+  const resetSteps = ['"$XLN_RDB_ROOT/watchtower/push-main"', 'xln_require_free_disk deploy / "$XLN_RDB_ROOT" "$XLN_JDB_ROOT"', '"failed to create the chain keys"']
+    .map(step => deploy.indexOf(step));
+  expect(resetSteps[0]).toBeGreaterThan(0);
+  expect(resetSteps).toEqual([...resetSteps].sort((left, right) => left - right));
 
   // Web files and the checkout change before the host runs its own script, so the first question comes earlier.
-  for (const [name, asks] of [['deploy:prod', true], ['deploy:prod:runtime', true], ['deploy:prod:reset-mesh', true], ['deploy:prod:frontend', false]] as const) {
+  for (const [name, asks] of [['deploy:prod', true], ['deploy:prod:runtime', true], ['deploy:prod:reset-mesh', false], ['deploy:prod:frontend', false]] as const) {
     const host = runDeploy(packageScriptArgs(name)).calls.find(call => call.startsWith('ssh root@xln.finance '))!;
     const question = host.indexOf('\nxln_require_free_disk deploy /\n');
     expect(question > 0, name).toBe(asks);
