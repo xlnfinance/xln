@@ -1,3 +1,4 @@
+import { safeStringify } from '../../protocol/serialization';
 import { errorMessage } from '../../support/boundary-guards';
 import type { SerialLock } from '../../support/locks/serial-lock';
 import type { createStructuredLogger } from '../../support/logger';
@@ -171,7 +172,7 @@ export const startIntervalSweep = (options: IntervalSweepOptions): IntervalSweep
       await options.prune();
     }
     const outcome = await options.run();
-    const repeated = repeats.next('sweep', JSON.stringify([outcome.itemErrors, outcome.fields]));
+    const repeated = repeats.next('sweep', safeStringify([outcome.itemErrors, outcome.fields]));
     if (repeated !== null && Object.values(outcome.fields).some(value => value > 0)) {
       if (outcome.itemErrors > 0) log.warn(events.complete, { ...outcome.fields, repeated });
       else log.info(events.complete, { ...outcome.fields, repeated });
