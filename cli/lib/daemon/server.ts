@@ -5,7 +5,7 @@ import { dirname } from 'node:path';
 import type { CliSession } from '../session';
 import { formatAccountsPanel } from '../accounts';
 import { listDiscoverableHubs, openHubAccount, formatHubList } from '../actions/open-account';
-import { buildReceiveInvoice, sendPayment, type DeliveryMode } from '../actions/pay';
+import { buildReceiveInvoice, parseDeliveryMode, sendPayment } from '../actions/pay';
 import { placeSwap } from '../actions/swap';
 import { executeMove } from '../actions/move';
 import { executeLending } from '../actions/lending';
@@ -70,7 +70,7 @@ const handleRequest = async (
           to: req.to,
           amount: BigInt(req.amount),
           tokenId: req.tokenId ?? 1,
-          mode: (req.mode as DeliveryMode) || 'direct',
+          mode: parseDeliveryMode(req.mode ?? 'direct'),
           hub: req.hub,
           description: req.description,
           }),

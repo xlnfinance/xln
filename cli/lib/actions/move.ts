@@ -3,7 +3,14 @@ import type { EntityTx } from '../../../core/types/entity-tx';
 import type { CliSession } from '../session';
 import { submitAndWait } from '../session';
 
-export type MoveKind = 'r2c' | 'r2r' | 'r2e';
+const MOVE_KINDS = ['r2c', 'r2r', 'r2e'] as const;
+export type MoveKind = (typeof MOVE_KINDS)[number];
+
+export const parseMoveKind = (value: string): MoveKind => {
+  const kind = MOVE_KINDS.find(known => known === value);
+  if (!kind) throw new Error(`Unknown move: ${value || 'none'}. Use ${MOVE_KINDS.join('|')}`);
+  return kind;
+};
 
 export const buildMoveInput = (input: {
   entityId: string;
@@ -66,8 +73,8 @@ export const executeMove = async (
     kind: MoveKind;
     tokenId: number;
     amount: bigint;
-    counterpartyId?: string;
-    to?: string;
+    counterpartyId?: string | undefined;
+    to?: string | undefined;
   },
 ): Promise<number> => {
   const input = buildMoveInput({

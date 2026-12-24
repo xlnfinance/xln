@@ -6,7 +6,14 @@ import { findAccount } from '../accounts';
 import { ensureCliProfiles } from '../profile-barrier';
 import { quoteHtlcPaymentRoute } from '../../../core/runtime.ts';
 
-export type DeliveryMode = 'direct' | 'trusted' | 'instant' | 'async';
+const DELIVERY_MODES = ['direct', 'trusted', 'instant', 'async'] as const;
+export type DeliveryMode = (typeof DELIVERY_MODES)[number];
+
+export const parseDeliveryMode = (value: string): DeliveryMode => {
+  const mode = DELIVERY_MODES.find(known => known === value);
+  if (!mode) throw new Error(`Unknown payment mode: ${value}. Use ${DELIVERY_MODES.join('|')}`);
+  return mode;
+};
 
 /** Resolve a simple route: direct bilateral, else via a single known hub counterparty. */
 export const resolveSimpleRoute = (
@@ -50,8 +57,8 @@ export const sendPayment = async (
     amount: bigint;
     tokenId: number;
     mode: DeliveryMode;
-    hub?: string;
-    description?: string;
+    hub?: string | undefined;
+    description?: string | undefined;
   },
 ): Promise<number> => {
   if (args.mode === 'instant' || args.mode === 'async') await readChainBeforePaying(session.env, session.jurisdictionName);

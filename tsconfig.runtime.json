@@ -4,6 +4,7 @@
     "noFallthroughCasesInSwitch": true
   },
   "include": [
+    "cli/**/*.ts",
     "core/**/*.ts",
     "custody/**/*.ts",
     "playwright.config.ts",
@@ -11,6 +12,7 @@
   ],
   "exclude": [
     "node_modules",
+    "cli/**/__tests__/**",
     "core/**/__tests__/**",
     "tests/**/*.spec.ts",
     "frontend/**",

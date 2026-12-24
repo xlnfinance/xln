@@ -3,7 +3,14 @@ import { fetchLendingState } from '../api';
 import type { CliSession } from '../session';
 import { submitAndWait } from '../session';
 
-export type LendingOp = 'offer' | 'borrow' | 'repay';
+const LENDING_OPS = ['offer', 'borrow', 'repay'] as const;
+export type LendingOp = (typeof LENDING_OPS)[number];
+
+export const parseLendingOp = (value: string): LendingOp => {
+  const op = LENDING_OPS.find(known => known === value);
+  if (!op) throw new Error(`Unknown lending command: ${value || 'none'}. Use ${LENDING_OPS.join('|')}|state`);
+  return op;
+};
 
 export const buildLendingInput = (input: {
   entityId: string;

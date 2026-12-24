@@ -5,10 +5,10 @@ import { headerLine, shortId } from '../lib/presentation/format';
 import { paint } from '../lib/presentation/theme';
 import { saveSettings, type BarStyle } from '../lib/settings';
 import { listDiscoverableHubs, formatHubList, openHubAccount } from '../lib/actions/open-account';
-import { buildReceiveInvoice, sendPayment, type DeliveryMode } from '../lib/actions/pay';
+import { buildReceiveInvoice, parseDeliveryMode, sendPayment } from '../lib/actions/pay';
 import { placeSwap } from '../lib/actions/swap';
-import { executeMove } from '../lib/actions/move';
-import { executeLending, readLendingState } from '../lib/actions/lending';
+import { executeMove, parseMoveKind } from '../lib/actions/move';
+import { executeLending, parseLendingOp, readLendingState } from '../lib/actions/lending';
 import { parseHumanAmount } from '../lib/presentation/format';
 
 type Tab =
@@ -124,8 +124,7 @@ export const runTui = async (session: CliSession): Promise<void> => {
         }
         const amountRaw = await question(rl, 'amount: ');
         const tokenId = Number((await question(rl, 'token id [1]: ')) || '1');
-        const mode = ((await question(rl, 'mode direct|trusted|instant|async [direct]: ')) ||
-          'direct') as DeliveryMode;
+        const modeRaw = (await question(rl, 'mode direct|trusted|instant|async [direct]: ')) || 'direct';
         const hub = await question(rl, 'hub (optional gateway): ');
         try {
           const amount = parseHumanAmount(amountRaw, tokenId);
@@ -133,7 +132,7 @@ export const runTui = async (session: CliSession): Promise<void> => {
             to,
             amount,
             tokenId,
-            mode,
+            mode: parseDeliveryMode(modeRaw),
             hub: hub || undefined,
           });
           status = `Payment queued → ${to}`;
@@ -190,7 +189,7 @@ export const runTui = async (session: CliSession): Promise<void> => {
         const to = kind !== 'r2c' ? await question(rl, 'to: ') : undefined;
         try {
           await executeMove(session, {
-            kind: kind as 'r2c' | 'r2r' | 'r2e',
+            kind: parseMoveKind(kind),
             amount: parseHumanAmount(amountRaw, tokenId),
             tokenId,
             counterpartyId,
@@ -219,7 +218,7 @@ export const runTui = async (session: CliSession): Promise<void> => {
           } else {
             const amountRaw = await question(rl, 'amount: ');
             await executeLending(session, {
-              op: op as 'offer' | 'borrow' | 'repay',
+              op: parseLendingOp(op),
               hubEntityId: hub,
               amount: parseHumanAmount(amountRaw, tokenId),
               tokenId,

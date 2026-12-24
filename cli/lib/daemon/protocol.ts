@@ -14,8 +14,8 @@ export type DaemonOperation =
       amount: string;
       tokenId?: number;
       mode?: string;
-      hub?: string;
-      description?: string;
+      hub?: string | undefined;
+      description?: string | undefined;
     }
   | {
       op: 'swap';
@@ -30,8 +30,8 @@ export type DaemonOperation =
       kind: 'r2c' | 'r2r' | 'r2e';
       amount: string;
       tokenId?: number;
-      counterpartyId?: string;
-      to?: string;
+      counterpartyId?: string | undefined;
+      to?: string | undefined;
     }
   | {
       op: 'lend';
@@ -67,7 +67,9 @@ export const encodeMessage = (value: unknown): Buffer => {
 export const createFrameDecoder = () => {
   let buffer = Buffer.alloc(0);
   return {
-    push(chunk: Buffer): unknown[] {
+    /** A socket hands out text only after setEncoding, and a cut character would break the frame. */
+    push(chunk: Buffer | string): unknown[] {
+      if (typeof chunk === 'string') throw new Error('DAEMON_FRAME_NOT_BYTES');
       buffer = Buffer.concat([buffer, chunk]);
       const messages: unknown[] = [];
       while (buffer.length >= 4) {

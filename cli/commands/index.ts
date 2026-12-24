@@ -12,10 +12,10 @@ import { ask } from '../lib/prompt';
 import { closeSession, openSession, logSessionBanner } from '../lib/session';
 import { formatAccountsPanel } from '../lib/accounts';
 import { listDiscoverableHubs, formatHubList, openHubAccount } from '../lib/actions/open-account';
-import { buildReceiveInvoice, sendPayment, type DeliveryMode } from '../lib/actions/pay';
+import { buildReceiveInvoice, parseDeliveryMode, sendPayment } from '../lib/actions/pay';
 import { placeSwap } from '../lib/actions/swap';
-import { executeMove, type MoveKind } from '../lib/actions/move';
-import { executeLending, readLendingState, type LendingOp } from '../lib/actions/lending';
+import { executeMove, parseMoveKind } from '../lib/actions/move';
+import { executeLending, parseLendingOp, readLendingState } from '../lib/actions/lending';
 import { callDaemon, daemonSocketExists } from '../lib/daemon/client';
 import { startDaemonServer } from '../lib/daemon/server';
 import { runTui } from '../tui/app';
@@ -164,7 +164,7 @@ export const runCli = async (argv: string[]): Promise<number> => {
       if (!to || !amountRaw) throw new Error('Usage: xln pay <to> <amount> [--token 1] [--mode direct]');
       const tokenId = flagNumber(flags, 'token', 1);
       const amount = parseHumanAmount(amountRaw, tokenId);
-      const mode = (flagString(flags, 'mode') || 'direct') as DeliveryMode;
+      const mode = parseDeliveryMode(flagString(flags, 'mode') || 'direct');
       const hub = flagString(flags, 'hub');
       const description = flagString(flags, 'description') || flagString(flags, 'memo');
       await runViaDaemonOrLocal(
@@ -225,10 +225,7 @@ export const runCli = async (argv: string[]): Promise<number> => {
       return 0;
     }
     case 'move': {
-      const kind = (positionals[0] || '') as MoveKind;
-      if (!['r2c', 'r2r', 'r2e'].includes(kind)) {
-        throw new Error('Usage: xln move r2c|r2r|r2e --amount <amt> [--token 1] [--counterparty id|--to id]');
-      }
+      const kind = parseMoveKind(positionals[0] || '');
       const tokenId = flagNumber(flags, 'token', 1);
       const amountRaw = flagString(flags, 'amount') || positionals[1];
       if (!amountRaw) throw new Error('move requires --amount');
@@ -249,19 +246,17 @@ export const runCli = async (argv: string[]): Promise<number> => {
     }
     case 'lend':
     case 'lending': {
-      const lendOp = (positionals[0] || '') as LendingOp;
-      if (!['offer', 'borrow', 'repay', 'state'].includes(lendOp)) {
-        throw new Error('Usage: xln lend offer|borrow|repay|state --hub <id> --amount <amt> [--token 1]');
-      }
+      const lendCommand = positionals[0] || '';
       const hub = flagString(flags, 'hub') || positionals[1];
       if (!hub) throw new Error('lend requires --hub');
       const tokenId = flagNumber(flags, 'token', 1);
-      if (lendOp === 'state') {
+      if (lendCommand === 'state') {
         await withSession(flags, async session => {
           console.log(JSON.stringify(await readLendingState(session, hub, tokenId), null, 2));
         });
         return 0;
       }
+      const lendOp = parseLendingOp(lendCommand);
       const amountRaw = flagString(flags, 'amount') || positionals[2];
       if (!amountRaw) throw new Error('lend requires --amount');
       const amount = parseHumanAmount(amountRaw, tokenId);
