@@ -33,6 +33,10 @@ const EXTERNAL_RUNTIME_CONSUMERS: Readonly<Record<string, readonly ExternalRunti
     consumer: 'frontend/src/lib/components/Entity/payments/runtime/payment-route-quote.ts',
     specifier: '@xln/core/node/api/payments/command',
   }],
+  'core/pathfinding/fees.ts': [{
+    consumer: 'frontend/src/lib/components/Entity/payment-routing.ts',
+    specifier: '@xln/core/pathfinding/fees',
+  }],
   'core/account/credit-policy/types.ts': [{
     consumer: 'ui/src/components/rcpan/CreditPolicy.tsx',
     specifier: '@xln/core/account/credit-policy/types',

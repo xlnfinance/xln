@@ -19,7 +19,7 @@ import { getLiveJAdapter } from '../live-jadapters';
  * `units` is the gas of the next transaction, `later` that of each one which follows it from the same queue, at the price
  * of its own moment. `tip` is null where the network has one price for everybody. Nothing above `highest` is signed.
  */
-export type GasPrice = { units: bigint; later: bigint[]; perUnit: bigint; tip: bigint | null; highest: bigint | null };
+type GasPrice = { units: bigint; later: bigint[]; perUnit: bigint; tip: bigint | null; highest: bigint | null };
 
 /** What a person has to know before signing chain work, and why signed work does not arrive. Amounts are in wei, on TRON in sun. */
 export type JGasCheck = {
