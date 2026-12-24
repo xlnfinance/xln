@@ -276,7 +276,7 @@ fn a_waiting_limit_change_leaves_the_signed_peer_limit() {
     );
 }
 
-/// The bank frees the loan of a refused draw, but not of a second copy of a good one.
+/// The bank frees the loan of a refused draw, but not of one that is already claimed. An equal copy is never queued.
 #[test]
 fn a_refused_draw_is_reported_unless_its_loan_is_signed_or_claimed() {
     let context = AccountExecutionContext::new(TIMESTAMP, TIMESTAMP, 100, 0, 100);
@@ -331,7 +331,7 @@ fn a_refused_draw_is_reported_unless_its_loan_is_signed_or_claimed() {
             .expect("draw window");
         let row = &result.proposals[0];
         assert_eq!(row.proposed.is_some(), !claimed);
-        assert_eq!(row.dropped.len(), if claimed { 3 } else { 2 });
+        assert_eq!(row.dropped.len(), if claimed { 2 } else { 1 });
         assert_eq!(row.refused_lending_draws, [refused], "claimed={claimed}");
     }
 }

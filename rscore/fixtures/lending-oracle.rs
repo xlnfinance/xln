@@ -17,6 +17,8 @@ pub fn lending_oracle(name: &str) -> &'static serde_json::Value {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let output = std::process::Command::new("bun")
             .current_dir(root)
+            // Only the oracle may reach stdout.
+            .env("XLN_LOG_LEVEL", "error")
             .args(if name == "entity-kernel/lending-tokens" {
                 vec![
                     "rscore/fixtures/entity-kernel/lending.ts".to_owned(),
