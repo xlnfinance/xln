@@ -46,7 +46,8 @@ const modelShare = async (page: Page): Promise<number> => {
     const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
     const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
     const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-    const context = canvas.getContext('2d');
+    // It is read twice, and the browser warns about a canvas that does not say so.
+    const context = canvas.getContext('2d', { willReadFrequently: true });
     if (!context) throw new Error('EMBED_DEMO_SAMPLE_CONTEXT_UNAVAILABLE');
     const header = document.querySelector('[data-testid="presentation-narration"] header');
     if (!header) throw new Error('EMBED_DEMO_HEADER_MISSING');

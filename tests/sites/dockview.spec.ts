@@ -57,9 +57,8 @@ const visibleGraphEntityPoint = async (page: Page, entityId: string): Promise<{ 
   throw new Error(`GRAPH_ENTITY_NOT_VISIBLE_AFTER_ZOOM:${entityId}`);
 };
 
-/** The camera glides on after a zoom, so the point is taken once it stays; then one double click must do. */
-const openGraphEntity = async (page: Page, entityId: string): Promise<void> => {
-  await activateDockPanel(page, 'graph3d');
+/** The camera glides on after a zoom and follows banks that new money pushes apart, so the point is taken once it stays. */
+const restingGraphEntityPoint = async (page: Page, entityId: string): Promise<{ x: number; y: number }> => {
   let point = await visibleGraphEntityPoint(page, entityId);
   await expect
     .poll(
@@ -74,6 +73,13 @@ const openGraphEntity = async (page: Page, entityId: string): Promise<void> => {
       { timeout: 60_000, intervals: [0] },
     )
     .toBeLessThan(1);
+  return point;
+};
+
+/** One double click must do. */
+const openGraphEntity = async (page: Page, entityId: string): Promise<void> => {
+  await activateDockPanel(page, 'graph3d');
+  const point = await restingGraphEntityPoint(page, entityId);
   await page.mouse.dblclick(point.x, point.y);
   await expect
     .poll(() => page.evaluate(() => (window as any).__dockview_instance.activePanel?.id), { timeout: 90_000 })
@@ -309,7 +315,8 @@ test.describe('dockview', () => {
       );
       expect(firstNode?.screen, 'H1 must have a clickable projected graph position').toBeTruthy();
       const panelsBefore = await page.evaluate(() => (window as any).__dockview_instance.panels.length);
-      await page.mouse.click(firstNode!.screen!.x, firstNode!.screen!.y);
+      const resting = await restingGraphEntityPoint(page, firstNode!.entityId);
+      await page.mouse.click(resting.x, resting.y);
       await expect
         .poll(
           async () => (await graphSnapshot(page)).nodes.find(node => node.entityId === firstNode!.entityId)?.selected,
