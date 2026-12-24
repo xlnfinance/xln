@@ -17,6 +17,7 @@ import '@xln/frontend/lib/wallet-shells/skin.css';
 import './styles/ledger.css';
 import './styles/parts.css';
 import './styles/picker.css';
+import './styles/form.css';
 
 export function mountWallet(basename = import.meta.env.BASE_URL): void {
   document.documentElement.dataset['walletShell'] = 'react';

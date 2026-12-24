@@ -46,7 +46,6 @@ const QUOTE_RETRY_MS = 1_000;
 const QUOTE_RETRY_MAX_MS = 30_000;
 const INVOICE_REFRESH_MS = 15_000;
 
-const deliveryIcons = { instant: 'bolt', async: 'activity', direct: 'link', trusted: 'bank' } as const;
 
 const looksLikeInvoice = (text: string): boolean => {
 	const value = text.trim();
@@ -80,7 +79,6 @@ export function Pay() {
 	const tokenId = namedTokenId ?? selectedTokenId;
 	const [deliveryMode, setDeliveryMode] = useAnswer<PaymentDeliveryMode>('pay.deliveryMode', paymentMode(params.get('mode')));
 	const [description, setDescription] = useAnswer('pay.description', params.get('desc') ?? '');
-	const [noteOpen, setNoteOpen] = useAnswer('pay.noteOpen', Boolean(params.get('desc')));
 	const discovery = useApp(s => s.routeDiscovery);
 	const setDiscovery = useApp(s => s.setRouteDiscovery);
 	const local = discovery === 'local';
@@ -125,7 +123,6 @@ export function Pay() {
 		setInvoice(null);
 		setInvoiceViaScan(false);
 		setDescription(manualDescription.current);
-		setNoteOpen(Boolean(manualDescription.current));
 		setInvoiceError(null);
 	}, []);
 
@@ -166,7 +163,6 @@ export function Pay() {
 			wholeBalance.current = false;
 			setAmountText(parsed.amount);
 			setDescription(note.description);
-			setNoteOpen(Boolean(note.description) || note.locked);
 			return true;
 		} catch (error) {
 			if (seq !== invoiceSeq.current) return false;
@@ -448,6 +444,11 @@ export function Pay() {
 	const testnet = offersTestMoney(wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId);
 	const demo = testWallet && testnet;
 	const showServices = !query && !validTarget && !invoice && (demo || hasPaymentServices);
+	const seeking = quoting && !amountError && validTarget && Boolean(parsedAmount) && !routeError;
+	const refusal = manualUnavailable ? 'Your selected route is unavailable. Choose another route before paying.'
+		: usable.length || seeking || amountError || !validTarget || !parsedAmount ? ''
+		: routeError || (routes?.length && !eligible.length ? 'No route matches this delivery method. Choose another method.'
+			: 'No route has enough available balance and credit for this payment.');
 	const nameOf = (id: string): string => (id === self ? 'You' : displayEntityName(wallet.names, id));
 
 	return (
@@ -463,30 +464,8 @@ export function Pay() {
 				}
 			/>
 
-			<div className="pay-grid">
-				<div className="pay-source">
-					<div className="pay-heading">
-						<h3>Find routes</h3>
-						<div className="pay-switch" role="group" aria-label="Route search">
-							<button type="button" data-testid="pay-source-relay" disabled={sending} aria-pressed={!local} onClick={() => setDiscovery('relay')}>
-								<Icon name="accounts" size={14} /> My relay
-							</button>
-							<button type="button" data-testid="pay-source-local" disabled={sending || !embedded} aria-pressed={local} onClick={() => setDiscovery('local')}>
-								<Icon name="eyeOff" size={14} /> Local
-							</button>
-						</div>
-					</div>
-					<p className="note">
-						{selfPayment ? 'Payments to yourself use the profiles already known to your wallet.'
-							: !embedded ? 'The wallet you are connected to does this search. A local search needs a wallet on this device.'
-							: local ? 'Search saved profiles on this device. Refresh downloads a shared list. Sending uses the network.'
-								: 'Your relay can see the recipient and amount while finding routes.'}
-					</p>
-					{local && embedded && <button className="btn quiet sm" type="button" data-testid="pay-refresh-profiles" onClick={refreshProfiles} disabled={sending || refreshing}>
-						<Icon name="refresh" size={13} /> {refreshing ? 'Refreshing…' : 'Refresh profiles without a recipient'}
-					</button>}
-				</div>
-				<div className="stack pay-form">
+			<div className="form-page">
+				<div className="card form pay-form">
 					<div className="field">
 						<div className="field-head">
 							<span>Pay to</span>
@@ -562,7 +541,7 @@ export function Pay() {
 							)}
 						</div>
 						{ambiguous ? (
-							<span role="alert" style={{ color: 'var(--dispute)', fontSize: 12.5 }} data-testid="pay-recipient-ambiguous">
+							<span role="alert" data-testid="pay-recipient-ambiguous">
 								{activeHandle
 									? `Multiple profiles claim ${activeHandle}. Pick a recipient by entity ID.`
 									: 'Several entities share this name. Pick a recipient by entity ID.'}
@@ -571,7 +550,7 @@ export function Pay() {
 						{local && activeHandle && !validTarget ? (
 							<span className="note" role="status">Local search cannot verify a handle. Choose a saved profile by ID or paste the recipient’s ID.</span>
 						) : unknownName ? (
-							<span role="status" style={{ color: 'var(--dispute)', fontSize: 13 }} data-testid="pay-handle-unresolved">
+							<span role="status" data-testid="pay-handle-unresolved">
 								No wallet found for “{unknownName}”. Ask for their payment link or ID.
 							</span>
 						) : null}
@@ -649,11 +628,11 @@ export function Pay() {
 					<div className="field">
 						<div className="field-head">
 							<span>Amount</span>
-							{!checkout && <button type="button" className="btn quiet num" style={{ fontSize: 12 }} disabled={payMax <= 0n} onClick={() => {
+							{!checkout && <button type="button" className="btn quiet num" disabled={payMax <= 0n} onClick={() => {
 								wholeBalance.current = true;
 								setAmountText(amountInputText(payMax, meta.decimals));
 							}}>
-								First hop up to {formatLimit(payMax, meta.decimals)}
+								Up to {formatLimit(payMax, meta.decimals)}
 							</button>}
 						</div>
 						<div className="field-row">
@@ -679,7 +658,7 @@ export function Pay() {
 						</p>
 					)}
 					{amountError && (
-						<p role="alert" data-testid="pay-amount-error" style={{ color: 'var(--dispute)', fontSize: 13 }}>
+						<p role="alert" data-testid="pay-amount-error">
 							{amountError}
 						</p>
 					)}
@@ -694,11 +673,9 @@ export function Pay() {
 										<label key={option.value} className="pay-method">
 											<input type="radio" name="delivery" value={option.value} checked={active}
 												disabled={sending || (!available && !active)} onChange={() => setDeliveryMode(option.value)} />
-											<Icon name={deliveryIcons[option.value]} size={18} />
 											<span><strong>{option.label}</strong>
 												<small>{available ? option.description : 'No matching route'}</small>
 											</span>
-											<span className="pay-check">{active && <Icon name="check" size={12} />}</span>
 										</label>
 									);
 								})}
@@ -710,48 +687,31 @@ export function Pay() {
 							The recipient has 24 hours to collect. Then your wallet has to confirm within two minutes, so keep it open until the payment is complete. If it is closed, the hub closes your Account with it through the network. The rest of your money is safe and is paid out to you there.
 						</p>
 					)}
-					{!checkout && <button type="button" className="btn quiet" style={{ alignSelf: 'flex-start' }} onClick={() => setNoteOpen(value => !value)}>
-						{noteOpen ? 'Note' : 'Add a note'} <Icon name={noteOpen ? 'chevronDown' : 'chevronRight'} size={13} />
-					</button>}
 					{checkout ? (
 						<label className="field">
-							<span className="caps">Payment reference</span>
+							<span className="field-label">Payment reference</span>
 							<textarea className="input" rows={3} style={{ height: 'auto', resize: 'none', overflowWrap: 'anywhere' }}
 								readOnly disabled value={description} data-testid="pay-note" />
 						</label>
-					) : noteOpen && (
-						<div className="field fade-in">
-							<input className="input" value={description} disabled={descriptionLocked} onChange={event => {
+					) : (
+						<div className="field">
+							<label className="field-label" htmlFor="pay-note">Note</label>
+							<input id="pay-note" className="input" value={description} disabled={descriptionLocked} onChange={event => {
 								manualDescription.current = event.target.value;
 								setDescription(event.target.value);
 							}} placeholder="What is this for?" data-testid="pay-note" />
 						</div>
 					)}
-				</div>
-				<div className="pay-review">
-					<div className="card pay-routes">
-						<PaymentRoutes testStack={testnet ? invoiceIdentity : ''} tokenId={tokenId} local={local} revision={revision}
-							routes={usable} timings={timings} selected={selected} manual={Boolean(manualPath)}
-							manualUnavailable={manualUnavailable} onSelect={setManualPath} decimals={meta.decimals}
-							symbol={meta.symbol} nameOf={nameOf} instant={deliveryMode === 'instant'} sending={sending} />
-						{hubMissing ? (
-							<p className="note pay-empty" role="status">
-								{openingHub ? 'Connecting your hub account…' : <>
-									To pay other people you first need an account with a hub.{' '}
-									<button type="button" className="btn sm" onClick={() => setChoosingHub(true)} data-testid="pay-choose-hub">
-										Choose a hub
-									</button>
-								</>}
-							</p>
-						) : !usable.length && (quoting && !amountError && validTarget && parsedAmount && !routeError ? <Loading rows={2} label="Finding routes…" /> : (
-							<p className="note pay-empty" role="status">
-								{amountError ? 'Correct the amount to compare routes.'
-									: !validTarget || !parsedAmount ? 'Enter a recipient and amount to compare routes.'
-									: routeError || (routes?.length && !eligible.length ? 'No route matches this delivery method. Choose another method.'
-										: 'No route has enough available balance and credit for this payment.')}
-							</p>
-						))}
-					</div>
+					{hubMissing ? (
+						<p className="note" role="status">
+							{openingHub ? 'Connecting your hub account…' : <>
+								To pay other people you first need an account with a hub.{' '}
+								<button type="button" className="btn sm" onClick={() => setChoosingHub(true)} data-testid="pay-choose-hub">
+									Choose a hub
+								</button>
+							</>}
+						</p>
+					) : refusal && <p className="note" role="status">{refusal}</p>}
 					{modeError && <p role="alert" className="note">{modeError}</p>}
 					{validTarget && parsedAmount && !quoting && !enoughCapacity && !manualUnavailable && !(routes?.length && !eligible.length) ? (
 						<PaymentTopUp
@@ -760,21 +720,6 @@ export function Pay() {
 							requiredAmount={chosen?.senderAmount ?? parsedAmount} routeAccount={hopAccount}
 						/>
 					) : null}
-					{chosen && (
-						<div className="pay-total" data-testid="pay-quote" data-route-path={chosen.path.join(',')}
-							data-latency-ms={timing?.ms ?? ''} data-latency-samples={timing?.samples ?? 0}
-							data-sender-amount={chosen.senderAmount.toString()} data-recipient-amount={chosen.recipientAmount.toString()} data-fee-amount={chosen.totalFee.toString()}>
-							<div><span>Recipient gets</span><span>{exact(chosen.recipientAmount)}</span></div>
-							<div><span>Route fee</span><span>{exact(chosen.totalFee)}</span></div>
-							<div><strong>You pay</strong><strong>{exact(chosen.senderAmount)}</strong></div>
-							{deliveryMode === 'trusted' && <p className="note" data-testid="pay-trusted-hub">
-								{nameOf(chosen.path[1] ?? target)} holds the money until the receiver is online. Its fee is {exact(chosen.totalFee)}.
-							</p>}
-							{hopToken && hopToken.signed < chosen.senderAmount && <p className="note">
-								This payment uses your credit line with {nameOf(chosen.path[1] ?? target)}.
-							</p>}
-						</div>
-					)}
 					{isLargePay && chosen && parsedAmount ? (
 						<HoldConfirmButton
 							key={`${chosenPath}:${chosen.senderAmount}:${description}`}
@@ -811,6 +756,54 @@ export function Pay() {
 							{sending ? 'Sending…' : payLabel}
 						</button>
 					)}
+				</div>
+				<div className="form-side">
+					<section>
+						<div className="sect"><h3>You pay</h3></div>
+						<div className="card figures" {...(chosen ? {
+							'data-testid': 'pay-quote', 'data-route-path': chosen.path.join(','),
+							'data-latency-ms': timing?.ms ?? '', 'data-latency-samples': timing?.samples ?? 0,
+							'data-sender-amount': chosen.senderAmount.toString(), 'data-recipient-amount': chosen.recipientAmount.toString(),
+							'data-fee-amount': chosen.totalFee.toString(),
+						} : {})}>
+							<div><span>{validTarget ? nameOf(target) : 'Recipient'} gets</span><span>{chosen ? exact(chosen.recipientAmount) : '–'}</span></div>
+							<div><span>Route fee</span><span>{chosen ? exact(chosen.totalFee) : '–'}</span></div>
+							<div><span>You pay</span><span>{chosen ? exact(chosen.senderAmount) : '–'}</span></div>
+							{chosen && deliveryMode === 'trusted' && <p className="note" data-testid="pay-trusted-hub">
+								{nameOf(chosen.path[1] ?? target)} holds the money until the receiver is online. Its fee is {exact(chosen.totalFee)}.
+							</p>}
+							{chosen && hopToken && hopToken.signed < chosen.senderAmount && <p className="note">
+								This payment uses your credit line with {nameOf(chosen.path[1] ?? target)}.
+							</p>}
+						</div>
+					</section>
+					<section>
+						<div className="sect">
+							<h3>Route</h3>
+							<div className="pay-switch" role="group" aria-label="Route search">
+								<button type="button" data-testid="pay-source-relay" disabled={sending} aria-pressed={!local} onClick={() => setDiscovery('relay')}>My relay</button>
+								<button type="button" data-testid="pay-source-local" disabled={sending || !embedded} aria-pressed={local} onClick={() => setDiscovery('local')}>Local</button>
+							</div>
+						</div>
+						<div className="card pay-routes">
+							<PaymentRoutes testStack={testnet ? invoiceIdentity : ''} tokenId={tokenId} local={local} revision={revision}
+								routes={usable} timings={timings} selected={selected} manual={Boolean(manualPath)}
+								onSelect={setManualPath} decimals={meta.decimals}
+								symbol={meta.symbol} nameOf={nameOf} instant={deliveryMode === 'instant'} sending={sending} />
+							{!usable.length && (seeking ? <Loading rows={2} label="Finding routes…" /> : (
+								<p className="note">{refusal ? 'No route yet.' : 'Enter a recipient and amount to compare routes.'}</p>
+							))}
+						</div>
+						<p className="note">
+							{selfPayment ? 'Payments to yourself use the profiles already known to your wallet.'
+								: !embedded ? 'The wallet you are connected to does this search. A local search needs a wallet on this device.'
+								: local ? 'Search saved profiles on this device. Refresh downloads a shared list. Sending uses the network.'
+									: 'Your relay can see the recipient and amount while finding routes.'}
+						</p>
+						{local && embedded && <button className="btn quiet sm" type="button" data-testid="pay-refresh-profiles" onClick={refreshProfiles} disabled={sending || refreshing}>
+							<Icon name="refresh" size={13} /> {refreshing ? 'Refreshing…' : 'Refresh profiles without a recipient'}
+						</button>}
+					</section>
 				</div>
 			</div>
 

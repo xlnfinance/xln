@@ -130,7 +130,7 @@ test.describe('wallet UI payment', () => {
     await page.getByTestId('pay-to').fill('H2');
     await expect(submit).toBeEnabled({ timeout: CONSENSUS_TIMEOUT });
     await flowStep('Pay the whole balance: the amount leaves room for the fee of the hub.');
-    await page.getByRole('button', { name: /^First hop up to/ }).click();
+    await page.getByRole('button', { name: /^Up to/ }).click();
     await expect(submit).toBeEnabled({ timeout: CONSENSUS_TIMEOUT });
     const whole = page.getByTestId('pay-quote');
     await expect(whole).toHaveAttribute('data-fee-amount', /^[1-9]/);

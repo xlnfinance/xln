@@ -745,9 +745,7 @@ async function sendRoutedHtlcPayment(
     tokenId: USDC_TOKEN_ID,
     routeEntityIds: route,
   });
-  const note = page.getByTestId('pay-note');
-  if (!(await note.isVisible())) await page.getByRole('button', { name: 'Add a note', exact: true }).click();
-  await note.fill(description);
+  await page.getByTestId('pay-note').fill(description);
   const quote = page.getByTestId('pay-quote');
   const senderAmount = await quote.getAttribute('data-sender-amount');
   const recipientAmount = await quote.getAttribute('data-recipient-amount');

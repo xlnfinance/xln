@@ -80,7 +80,6 @@ type Props = {
   timings: ReadonlyMap<string, RouteTiming>;
   selected: PaymentRouteQuote | undefined;
   manual: boolean;
-  manualUnavailable: boolean;
   onSelect: (path: string | null) => void;
   decimals: TokenDecimals;
   symbol: string;
@@ -90,7 +89,7 @@ type Props = {
 };
 
 export function PaymentRoutes({
-  routes, timings, selected, manual, manualUnavailable, onSelect, decimals, symbol, nameOf, instant, sending,
+  routes, timings, selected, manual, onSelect, decimals, symbol, nameOf, instant, sending,
   testStack, tokenId, local, revision,
 }: Props) {
   const samples = useHubSamples(testStack, tokenId, decimals, local, revision);
@@ -99,21 +98,17 @@ export function PaymentRoutes({
   const fastest = instant && routes[0] && timings.has(routeKey(routes[0]));
   return (
     <section aria-label="Payment routes" className="pay-paths" data-testid="pay-route-options">
-      <div className="pay-heading">
-        <h3>Routes</h3>
+      {(manual || routes.length > 0) && <div className="pay-heading">
         {manual ? (
           <button className="btn quiet sm" type="button" disabled={sending} onClick={() => onSelect(null)} data-testid="pay-route-auto">
             Use automatic
           </button>
-        ) : routes.length > 0 && (
+        ) : (
           <span className="note" data-testid="pay-route-auto">
             {fastest ? 'Auto · Fastest measured' : 'Auto · Lowest fee'}
           </span>
         )}
-      </div>
-      {manualUnavailable && (
-        <p className="note" role="alert">Your selected route is unavailable. Choose another route before paying.</p>
-      )}
+      </div>}
       {routes.map((route, index) => {
         const key = routeKey(route);
         const duration = instant ? timings.get(key) : undefined;
@@ -124,13 +119,13 @@ export function PaymentRoutes({
             type="button" disabled={sending} aria-pressed={active}
             className={'route-card' + (active ? ' active' : '')} onClick={() => onSelect(key)}>
             <span className="pay-path">
-              <span className="pay-check">{active && <Icon name="check" size={12} />}</span>
               {route.path.map((hop, i) => (
                 <span className="pay-stop" key={hop + i}>
                   {i > 0 && <Icon name="arrow" size={14} />}
                   <span title={hop} className="identity"><Identicon id={hop} size="line" />{nameOf(hop)}</span>
                 </span>
               ))}
+              {active && <Icon name="check" size={16} />}
             </span>
             {route.hops.map(({ from, to }) => {
               const sample = samples.get(from + '>' + to);
