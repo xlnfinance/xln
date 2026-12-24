@@ -2,6 +2,7 @@ import { expect, spyOn, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import type { WalletView } from '../runtime/views';
+import { prepareDom } from '../testing/dom';
 import { owner, wallet } from '../tour/fixtures';
 import { boardDeviceStatus } from './wallet-screen';
 
@@ -15,18 +16,6 @@ test('an invitation never implies the device has caught up to the board', () => 
   expect(ready.title).toBe('This device has the full state');
   expect(ready.note).toContain('signed frame 7');
 });
-
-const prepareDom = (): void => {
-  const g = globalThis as Record<string, unknown>;
-  g['__XLN_UI_DIAGNOSTICS__'] ??= false;
-  g['document'] ??= { querySelectorAll: () => [],
-    documentElement: { dataset: {}, style: { setProperty: () => {}, removeProperty: () => {} } },
-    head: { appendChild: () => {} },
-    querySelector: () => null,
-    createElement: () => ({ rel: '', href: '' }),
-  };
-  g['localStorage'] ??= { getItem: () => null, setItem: () => {}, removeItem: () => {} };
-};
 
 /** The shell around one screen, as the first paint shows it. */
 const openShell = async () => {

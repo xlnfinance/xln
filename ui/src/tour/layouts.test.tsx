@@ -3,18 +3,11 @@ import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import type { AccountView, WalletView } from '../runtime/views';
+import { prepareDom } from '../testing/dom';
 import { account, context, owner, step, wallet } from './fixtures';
 import { FIRST_STEPS } from './first-steps';
 
-const g = globalThis as Record<string, unknown>;
-g['__XLN_UI_DIAGNOSTICS__'] ??= false;
-g['document'] ??= { querySelectorAll: () => [],
-  documentElement: { dataset: {}, style: { setProperty: () => {}, removeProperty: () => {} } },
-  head: { appendChild: () => {} },
-  querySelector: () => null,
-  createElement: () => ({ rel: '', href: '' }),
-};
-g['localStorage'] ??= { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+prepareDom();
 
 const network = { depositoryAddress: `0x${'dd'.repeat(20)}`, chainId: 31337 };
 const core = {

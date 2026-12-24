@@ -1,18 +1,10 @@
 import { afterAll, expect, spyOn, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
+import { prepareDom } from '../testing/dom';
 import { owner, wallet } from '../tour/fixtures';
 
-const g = globalThis as Record<string, unknown>;
-g['__XLN_UI_DIAGNOSTICS__'] ??= false;
-g['document'] ??= {
-	documentElement: { dataset: {}, style: { setProperty: () => {}, removeProperty: () => {} } },
-	head: { appendChild: () => {} },
-	querySelector: () => null,
-	createElement: () => ({ rel: '', href: '' }),
-};
-(g['document'] as { querySelectorAll?: unknown }).querySelectorAll ??= () => [];
-g['localStorage'] ??= { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+prepareDom();
 
 const { useApp } = await import('../runtime/store');
 const { useTour } = await import('../tour/progress');

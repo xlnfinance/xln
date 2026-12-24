@@ -2,17 +2,11 @@ import { expect, spyOn, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import type { Movement } from '../runtime/financial/movements';
+import { prepareDom } from '../testing/dom';
 import { context, done, owner, wallet } from '../tour/fixtures';
 
 const g = globalThis as Record<string, unknown>;
-g['__XLN_UI_DIAGNOSTICS__'] ??= false;
-g['document'] ??= { querySelectorAll: () => [],
-	documentElement: { dataset: {}, style: { setProperty: () => {}, removeProperty: () => {} } },
-	head: { appendChild: () => {} },
-	querySelector: () => null,
-	createElement: () => ({ rel: '', href: '' }),
-};
-g['localStorage'] ??= { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+prepareDom();
 
 const movement = (id: string): Movement => ({
 	id, kind: 'payment', title: 'Payment', state: 'settled', tone: 'settled', direction: 'out', technical: false,
