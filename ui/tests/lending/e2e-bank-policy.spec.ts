@@ -87,7 +87,8 @@ test(
       await expect(page.getByTestId('lending-needs-own-money')).toContainText('You need 20.00 USDC more');
       await expect(page.getByTestId('lend-submit')).toBeDisabled();
       await submitLoanRequest(page, '1 day', '2');
-      await expect(page.getByTestId('lending-request-status')).toContainText('No loan was funded');
+      await expect(page.getByTestId('bank-answer')).toHaveAttribute('data-status', 'open');
+      await expect(page.getByTestId('lending-request-status')).toHaveCount(0);
       await expect.poll(readPolicy).toMatchObject({ loans: [] });
       await expect
         .poll(async () => {

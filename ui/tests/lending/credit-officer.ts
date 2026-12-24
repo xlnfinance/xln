@@ -37,9 +37,6 @@ export async function borrowThroughOfficer(page: Page, ids: Parties, expect: Exp
   const decision = await response.json();
   expect(decision).toMatchObject({ success: true, approved: true, reason: 'APPROVAL_SUBMITTED' });
   await expectCommittedFacility(page, ids, proof, decision.expiresAt, expect);
-  await expect(page.getByTestId('credit-officer-decision')).toContainText('The bank has not approved this amount yet', {
-    timeout: 30_000,
-  });
   await expect(page.getByTestId('lending-request-status')).toContainText('Loan active', { timeout: 30_000 });
   await expect(page.getByTestId('loan-receipt')).toContainText('Borrowed2 USDC');
   await page.getByTestId('loan-done').click();

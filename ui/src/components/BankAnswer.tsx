@@ -26,6 +26,38 @@ const answerText = ({ termId, status, reason }: LendingRequest, amount: string, 
     : `${bank} approved ${what}, but that approval has ended. You owe nothing for it. Ask again if you still need the loan.`;
 };
 
+/** The answer of the bank to one request. */
+export const bankAnswerText = (request: LendingRequest, bank: string, catalog: readonly TokenCatalogEntry[], stands: boolean): string => {
+  const meta = getTokenMeta(request.tokenId, catalog);
+  const amount = meta.verified === true
+    ? `${formatAmount(request.amount, meta.decimals, meta.decimals)} ${meta.symbol}`
+    : `${request.amount.toString()} base units (Token #${request.tokenId})`;
+  return answerText(request, amount, bank, stands);
+};
+
+/** A request that the bank keeps. The core calls it "not-funded" also while a person at the bank still reads it. */
+export const keptRequest = (state: LendingState | null, requestId: string): LendingRequest | undefined =>
+  state?.requests?.find(request => request.requestId === requestId);
+
+/** What became of a loan request that was just sent. The answer of the bank, once there is one, is the only answer. */
+export const loanRequestText = (
+  state: LendingState | null,
+  request: { id: string; expiresAt: number },
+  bankAnswers: boolean,
+  answer: (request: LendingRequest) => string,
+): string => {
+  const kept = keptRequest(state, request.id);
+  if (kept) return answer(kept);
+  if (!state || state.requestId !== request.id || state.requestStatus === null || state.requestStatus === 'unseen') {
+    if (!bankAnswers) return 'The bank does not answer right now, so the result of your request is not known yet. Do not send it again.';
+    return Date.now() < request.expiresAt ? 'Waiting for the bank to process your request.'
+      : 'The bank did not see your request in time, so it has expired. You owe nothing. You can ask again.';
+  }
+  if (state.requestStatus === 'not-funded') return 'No loan was funded. The bank must approve the amount and have the money available. You owe nothing.';
+  if (state.requestStatus === 'opening') return 'The bank is paying out your loan…';
+  return `Loan ${state.requestStatus}. It is listed under Your loans.`;
+};
+
 /** What this wallet asked the bank for and what the bank answered. */
 export function BankAnswers({ requests, kind, bank, catalog, stands }: {
   requests: readonly LendingRequest[] | undefined;
@@ -36,17 +68,11 @@ export function BankAnswers({ requests, kind, bank, catalog, stands }: {
   stands: (request: LendingRequest) => boolean;
 }) {
   const own = (requests ?? []).filter(request => (request.termId === 'credit') === (kind === 'credit'));
-  return <>{own.map(request => {
-    const meta = getTokenMeta(request.tokenId, catalog);
-    const amount = meta.verified === true
-      ? `${formatAmount(request.amount, meta.decimals, meta.decimals)} ${meta.symbol}`
-      : `${request.amount.toString()} base units (Token #${request.tokenId})`;
-    return (
-      <p key={request.requestId} className="note" role="status" data-testid="bank-answer" data-status={request.status}>
-        {answerText(request, amount, bank, stands(request))}
-      </p>
-    );
-  })}</>;
+  return <>{own.map(request => (
+    <p key={request.requestId} className="note" role="status" data-testid="bank-answer" data-status={request.status}>
+      {bankAnswerText(request, bank, catalog, stands(request))}
+    </p>
+  ))}</>;
 }
 
 /** The answer to a credit request. The bank commits it without this Account, so it is read from the bank itself. */

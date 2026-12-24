@@ -40,7 +40,8 @@ test('an unapproved loan request leaves the bank serving real payments', { tag: 
       }, ids),
     )
     .toBe(1);
-  await expect(page.getByTestId('lending-request-status')).toContainText('No loan was funded');
+  await expect(page.getByTestId('bank-answer')).toHaveAttribute('data-status', 'open');
+  await expect(page.getByTestId('lending-request-status')).toHaveCount(0);
   expect((await readAccount(page, ids)).balance).toBe('100000000');
   const response = await page.request.get('/api/lending/state', {
     params: { hubEntityId: hubId, userEntityId: wallet.entityId },

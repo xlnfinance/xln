@@ -5,7 +5,8 @@ import { asTokenId } from '@xln/core/protocol/units';
 import type { EntityTx } from '@xln/core/types/entity-tx';
 import type { LendingRequest } from '@xln/core/types/finance/lending';
 import { creditApprovalTx, loanApprovalTx } from '../runtime/financial/bank-approval';
-import { BankAnswers } from './BankAnswer';
+import type { LendingState } from '../runtime/financial/lending';
+import { BankAnswers, bankAnswerText, loanRequestText } from './BankAnswer';
 
 const BANK = `0x${'11'.repeat(32)}`;
 const BORROWER = `0x${'22'.repeat(32)}`;
@@ -69,4 +70,20 @@ test('an approval that ended or a line that is lower now is not shown as money t
   expect(text(credit, false)).toContain('but your line is lower now');
   expect(text(loan, true)).toContain('Ask for the loan again to receive it.');
   expect(text(loan, false)).toContain('but that approval has ended. You owe nothing for it.');
+});
+
+test('a request that the bank keeps has one answer in the window and on the page', () => {
+  const catalog = [{ tokenId: asTokenId(1), symbol: 'USDC', name: 'Dollar', decimals: asTokenDecimals(6) }];
+  const loan = { ...asked, requestId: 'borrow-2222222222222222', termId: '1d' as const, amount: 2_000_000n };
+  const sent = { id: loan.requestId, expiresAt: Date.now() + 60_000 };
+  const words = (request: LendingRequest): string => bankAnswerText(request, 'H1', catalog, true);
+  // The core calls every request without a payout "not-funded", also one that a person at the bank still reads.
+  const state = (requests: LendingRequest[]) =>
+    ({ requestId: sent.id, requestStatus: 'not-funded', requests }) as unknown as LendingState;
+  const open = loanRequestText(state([loan]), sent, true, words);
+  expect(open).toBe('You asked H1 for a loan of 2 USDC for 1 day. A person at the bank decides. Until then nothing changes and you owe nothing.');
+  const refused = loanRequestText(state([{ ...loan, status: 'refused', reason: 'Save with us first.' }]), sent, true, words);
+  expect(refused).toContain('H1 refused a loan of 2 USDC for 1 day. Reason: Save with us first.');
+  // An older request of the same person says nothing about this one.
+  expect(loanRequestText(state([{ ...loan, requestId: 'borrow-3333333333333333' }]), sent, true, words)).toContain('No loan was funded');
 });

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LENDING_TERM_MS } from '@xln/core/books/lend/state';
+import type { LendingRequest } from '@xln/core/types/finance/lending';
 import { HOME, PageHead } from '../components/PageHead';
-import { BankAnswers } from '../components/BankAnswer';
+import { BankAnswers, bankAnswerText, keptRequest, loanRequestText } from '../components/BankAnswer';
 import { BankRequests } from '../components/BankRequests';
 import { LendingPositionSummary } from '../components/LendingPositionSummary';
 import { TokenIcon } from '../components/TokenPicker';
@@ -40,17 +41,6 @@ import {
 import { Loading } from '../components/Loading';
 
 const RATE_INPUT = /^(100|\d{0,2}(\.\d{0,2})?)$/;
-
-const requestText = (state: LendingState | null, requestId: string, expiresAt: number, bankAnswers: boolean): string => {
-	if (!state || state.requestId !== requestId || state.requestStatus === null || state.requestStatus === 'unseen') {
-		if (!bankAnswers) return 'The bank does not answer right now, so the result of your request is not known yet. Do not send it again.';
-		return Date.now() < expiresAt ? 'Waiting for the bank to process your request.'
-			: 'The bank did not see your request in time, so it has expired. You owe nothing. You can ask again.';
-	}
-	if (state.requestStatus === 'not-funded') return 'No loan was funded. The bank must approve the amount and have the money available. You owe nothing.';
-	if (state.requestStatus === 'opening') return 'The bank is paying out your loan…';
-	return `Loan ${state.requestStatus}. It is listed under Your loans.`;
-};
 
 const BROWSER_LENDING_SUBMIT_DEPS: LendingSubmitDeps = {
 	getAdapter,
@@ -210,6 +200,8 @@ export function Lending() {
 			if (tx.type === 'lendingBorrow') {
 				setSubmittedRequest({ id: tx.data.requestId, owner: wallet.entityId, hub: hubId, token: tokenId, expiresAt: tx.data.expiresAt });
 				setLoanSheet('sent');
+				// From here the bank speaks about this request, not the check before it.
+				setCreditDecision('');
 			} else if (deposit) {
 				const sum = `${formatMoney(amount, meta.decimals)} ${meta.symbol}`;
 				const result = deposit.status === 'saved' ? `Saved ${sum} with ${hub.label}.`
@@ -232,6 +224,11 @@ export function Lending() {
 	const myLoans = state?.loans.filter(loan => loan.borrowerEntityId.toLowerCase() === wallet.entityId) ?? [];
 	const myPools = state?.savings.filter(pool => pool.lenderEntityId.toLowerCase() === wallet.entityId) ?? [];
 	const signedPositions = hub && !state && stateError ? signedLendingPositions(hub, tokenId) : [];
+	const stands = (request: LendingRequest): boolean => hub !== null && request.termId !== 'credit' &&
+		hasBorrowingFacility(state, { entityId: wallet.entityId, tokenId: request.tokenId, termId: request.termId, hubJNonce: hub.doc.state.jNonce }, request.amount, Date.now());
+	const requestStatus = openRequest && hub
+		? loanRequestText(state, openRequest, !stateError, request => bankAnswerText(request, hub.label, tokenCatalog, stands(request)))
+		: null;
 	const needsApproval = side === 'borrow' && state && hub && borrowPreview?.ok &&
 		!hasBorrowingFacility(
 			state,
@@ -255,12 +252,11 @@ export function Lending() {
 			<BankRequests wallet={wallet} />
 			{wallet.frame?.activeEntity?.core.profile?.isHub === true && <BankLendingPolicy wallet={wallet} />}
 			{loanSheet === 'review' && loanTerms && <LoanReview terms={loanTerms} meta={meta} notice={creditDecision} busy={busy} onConfirm={() => void submit()} onClose={() => setLoanSheet('closed')} />}
-			{loanSheet === 'sent' && openRequest && <LoanReceipt loan={myLoans.find(loan => loan.requestId === openRequest.id && loan.status !== 'opening')} meta={meta} hubLabel={hub?.label ?? 'the bank'}
-				status={requestText(state, openRequest.id, openRequest.expiresAt, !stateError)} onClose={() => setLoanSheet('closed')} />}
+			{loanSheet === 'sent' && openRequest && requestStatus && <LoanReceipt loan={myLoans.find(loan => loan.requestId === openRequest.id && loan.status !== 'opening')} meta={meta} hubLabel={hub?.label ?? 'the bank'}
+				status={requestStatus} onClose={() => setLoanSheet('closed')} />}
 			<div className="two-col">
 				<div>
-					{hub && <BankAnswers requests={state?.requests} kind="loan" bank={hub.label} catalog={tokenCatalog} stands={request => request.termId !== 'credit' &&
-						hasBorrowingFacility(state, { entityId: wallet.entityId, tokenId: request.tokenId, termId: request.termId, hubJNonce: hub.doc.state.jNonce }, request.amount, Date.now())} />}
+					{hub && <BankAnswers requests={state?.requests} kind="loan" bank={hub.label} catalog={tokenCatalog} stands={stands} />}
 					{hubs.length === 0 ? (
 						<p className="note">Lending runs through a hub. Open an account with one first.</p>
 					) : (
@@ -369,7 +365,7 @@ export function Lending() {
 								{busy ? 'Sending…' : side === 'lend' ? 'Save with this bank' : 'Review loan'}
 							</button>
 							{creditDecision && <p role="status" data-testid="credit-officer-decision">{creditDecision}</p>}
-							{openRequest && <p role="status" data-testid="lending-request-status">{requestText(state, openRequest.id, openRequest.expiresAt, !stateError)}</p>}
+							{requestId && requestStatus && !keptRequest(state, requestId) && <p role="status" data-testid="lending-request-status">{requestStatus}</p>}
 							<p className="note" style={{ marginTop: 10 }}>
 								{side === 'lend'
 									? termId === 'demand'
