@@ -40,7 +40,8 @@ export function Assets() {
   const [awaitedDebts, setAwaitedDebts] = useState<readonly string[]>([]);
   const [faucetAmount, setFaucetAmount] = useState('100');
   const [pickedFaucetToken, setFaucetTokenId] = useState<number | null>(null);
-  const faucetTokenId: number = pickedFaucetToken ?? knownTokenIds(useApp(s => s.tokenCatalog))[0] ?? 0;
+  const tokenCatalog = useApp(s => s.tokenCatalog);
+  const faucetTokenId: number = pickedFaucetToken ?? knownTokenIds(tokenCatalog)[0] ?? 0;
   const [faucetNotice, setFaucetNotice] = useState<{ kind: 'pending' | 'accepted' | 'error'; text: string } | null>(
     null,
   );

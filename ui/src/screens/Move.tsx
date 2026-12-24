@@ -72,7 +72,8 @@ export function Move() {
 	const [from, setFrom] = useAnswer<MoveEndpoint>('move.from', isPlace(params.get('from')) ? params.get('from') as MoveEndpoint : 'reserve');
 	const [to, setTo] = useAnswer<MoveEndpoint>('move.to', isPlace(params.get('to')) ? params.get('to') as MoveEndpoint : 'account');
 	const [pickedToken, setTokenId] = useAnswer<number | null>('move.tokenId', Number(params.get('token')) || null);
-	const tokenId: number = pickedToken ?? knownTokenIds(useApp(s => s.tokenCatalog))[0] ?? 0;
+	const tokenCatalog = useApp(s => s.tokenCatalog);
+	const tokenId: number = pickedToken ?? knownTokenIds(tokenCatalog)[0] ?? 0;
 	const [amountText, setAmountText] = useAnswer('move.amountText', params.get('amount') ?? '');
 	const [sourceAccountId, setSourceAccountId] = useAnswer('move.sourceAccountId', params.get('account')?.toLowerCase() ?? '');
 	const [targetHubId, setTargetHubId] = useAnswer('move.targetHubId', params.get('account')?.toLowerCase() ?? '');
