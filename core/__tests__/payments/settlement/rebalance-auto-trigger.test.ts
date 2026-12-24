@@ -5,12 +5,11 @@ import {
   requirePersistentAccountStateMap,
 } from '../../../account/state/persistent-state-map';
 import { applyAccountTxToMutableReplica } from '../../../account/tx/apply';
-import { checkAutoRebalance } from '../../../account/tx/handlers/rebalance/request-collateral';
+import { checkAutoRebalance, rebalanceFeeFor } from '../../../account/tx/handlers/rebalance/request-collateral';
 import { createWorkerConsensusContext, type TsAccountWorkerState } from '../../../runtime/workers/account/worker-state';
 import { makeAccount } from '../../helpers/cross-j';
-import { applyCommittedAccountFrameFollowups } from '../../../entity/tx/handlers/account/committed-frame-followups';
-import type { EntityCandidateEffect, EntityState } from '../../../entity/types';
-import type { AccountFrame } from '../../../types/account';
+import { accountOf, balance, hubPolicy, openNet, type Party, propose, settle, START } from '../../helpers/consensus/entity-net';
+import type { AccountTx } from '../../../types/account';
 
 const userId = `0x${'11'.repeat(32)}`;
 const hubId = `0x${'ff'.repeat(32)}`;
@@ -115,31 +114,29 @@ test('TS Account worker preserves the committed collateral-request event', async
   }]);
 });
 
-test('who asked for collateral learns the fee and the sum once, and the hub that got the fee has no such record', async () => {
-  const account = accountAtExposure(500n);
-  const [tx] = checkAutoRebalance(account, userId, hubId, 1000);
-  if (!tx) throw new Error('AUTO_REBALANCE_TX_MISSING');
-  const frame = (height: number) => ({ ...account.currentFrame, height, accountTxs: [tx, tx] }) as AccountFrame;
-  const recorded = (entityId: string, counterpartyId: string, height: number) => {
-    const effects: EntityCandidateEffect[] = [];
-    const state = { entityId, accounts: new Map([[counterpartyId, account]]) } as unknown as EntityState;
-    applyCommittedAccountFrameFollowups(state, counterpartyId, frame(height), true, [], undefined, effects);
-    return effects.filter(effect => effect.kind === 'runtimeEvent' && effect.eventName === 'CollateralRequested');
-  };
-  const height = account.currentHeight + 1;
+test.each([
+  { side: 'RIGHT', userIsLeft: false }, { side: 'LEFT', userIsLeft: true },
+])('a $side user who asked for collateral learns the fee and the sum once, and the hub that got the fee has no such record', async ({ userIsLeft }) => {
+  const net = await openNet(userIsLeft);
+  const { hub, user } = net;
+  await settle(net, await hubPolicy(net, 1n, START), START);
+  const policy = accountOf(user, hub).state.rebalanceFeePolicies!.get(1)![userIsLeft ? 'right' : 'left']!;
+  const amount = 1_000_000n;
+  const feeAmount = rebalanceFeeFor(policy, amount);
+  expect(feeAmount).toBeGreaterThan(0n);
+  const ask: AccountTx = { type: 'request_collateral', data: { tokenId: 1, amount, feeTokenId: 1, feeAmount, policyVersion: policy.policyVersion } };
+  const before = balance(user, hub);
   // The second request of the same frame is skipped, so the person asked once.
-  for (const each of [tx, tx]) expect((await applyAccountTxToMutableReplica(account, each, true, 1_000, 0)).ok).toBe(true);
-  expect(recorded(userId, hubId, height)).toEqual([{
-    kind: 'runtimeEvent',
-    eventName: 'CollateralRequested',
-    data: {
-      entityId: userId, counterpartyId: hubId, requestId: `rebalance:left:1:${height}`, tokenId: 1, amount: 499n, feeAmount: 1n,
-    },
-  }]);
-  expect(recorded(hubId, userId, height)).toEqual([]);
+  await settle(net, await propose(net, user, hub, [ask, ask], START + 1), START + 1);
+  const height = accountOf(user, hub).currentHeight;
   // The next frame repeats the request while the first one is open: it takes no fee and is no second record.
-  expect((await applyAccountTxToMutableReplica(account, tx, true, 1_001, 0)).ok).toBe(true);
-  expect(recorded(userId, hubId, height + 1)).toEqual([]);
+  await settle(net, await propose(net, user, hub, [ask], START + 2), START + 2);
+  expect([accountOf(user, hub).currentHeight, balance(user, hub)]).toEqual([height + 1, before - feeAmount]);
+  const recorded = ({ events }: Party) => events.flatMap(({ eventName, data }) => eventName === 'CollateralRequested' ? [data] : []);
+  expect(recorded(user)).toEqual([{
+    entityId: user.id, counterpartyId: hub.id, requestId: `rebalance:${userIsLeft ? 'left' : 'right'}:1:${height}`, tokenId: 1, amount: amount - feeAmount, feeAmount,
+  }]);
+  expect(recorded(hub)).toEqual([]);
 });
 
 test('TS Account worker does not emit a committed receipt for collateral-request no-ops', async () => {
