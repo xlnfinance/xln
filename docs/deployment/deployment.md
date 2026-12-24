@@ -459,7 +459,8 @@ export USE_ANVIL=true
   `custody_entity` row in one transaction, before the Custody daemon exists. A seed that derives another entity stops
   with `CUSTODY_IDENTITY_MISMATCH`, a ledger with any row and no pin with `CUSTODY_LEDGER_UNPINNED`, a pin of another
   shape with `CUSTODY_LEDGER_PIN_MALFORMED`, a `-wal`, `-shm` or `-journal` file whose ledger is gone with
-  `CUSTODY_LEDGER_REMNANT`. Only `deploy:prod:reset-mesh` deletes the ledger
+  `CUSTODY_LEDGER_REMNANT`. Such a refusal keeps only the exchange down: the hubs run, health stays red and the start
+  is tried again every minute. Only `deploy:prod:reset-mesh` deletes the ledger
 - before a rollout ends the serving stack it asks the claim program (`custody/identity/claim.ts --check`) whether the
   seed files the next start will read make the entity the ledger holds; a forgotten, swapped or damaged
   `custody.seed` stops it with `ROLLOUT_CUSTODY_IDENTITY_UNPROVEN` and every process still running

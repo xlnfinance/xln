@@ -15,6 +15,7 @@ import { XlnLogin } from './login/xln-login';
 import { DEFAULT_TOKENS } from '../core/jurisdiction/machine/config/default-tokens';
 import { deriveRuntimeAdapterCapabilityToken } from '../core/node/api/runtime-adapter/security/auth';
 import { RuntimeAdapterError } from '../core/node/api/runtime-adapter/errors';
+import { isLocalOperatorRequest } from '../core/node/api/server/health/redaction';
 import { createStructuredLogger } from '../core/support/logger';
 import { deserializeTaggedJson, serializeTaggedJson } from '../core/protocol/serialization';
 import { readInheritedChildSecrets, resolveChildSecret } from '../core/support/process/child-secrets';
@@ -88,6 +89,8 @@ const CUSTODY_NAME = String(process.env['CUSTODY_PROFILE_NAME'] || 'Custody').tr
 const CUSTODY_JURISDICTION = String(
   process.env['CUSTODY_JURISDICTION_ID'] || process.env['CUSTODY_JURISDICTION'] || '',
 ).trim();
+/** What people read. The id above is what invoices and the ledger carry. */
+const CUSTODY_NETWORK_NAME = String(process.env['CUSTODY_JURISDICTION_NAME'] || '').trim() || CUSTODY_JURISDICTION;
 const CUSTODY_ENTITY_ID = String(process.env['CUSTODY_ENTITY_ID'] || '')
   .trim()
   .toLowerCase();
@@ -183,6 +186,7 @@ const shop =
         walletUrl: WALLET_URL,
         entity: CUSTODY_ENTITY_ID,
         jurisdiction: CUSTODY_JURISDICTION,
+        network: CUSTODY_NETWORK_NAME,
         merchant: merchant
           ? (store.db
               .query<{ user_id: string }, [string]>('SELECT user_id FROM wallet_owners WHERE runtime_id=?')
@@ -574,6 +578,9 @@ const syncJournal = async (): Promise<void> => {
   }
 };
 
+/** The daemon answered a moment ago with frames that continue this ledger. */
+const journalFresh = (): boolean => !journal.stopped && lastSyncOkAt > 0 && Date.now() - lastSyncOkAt < 30_000;
+
 const scheduleJournalSync = (delayMs: number): void => {
   if (syncTimer) clearTimeout(syncTimer);
   syncTimer = setTimeout(() => {
@@ -867,7 +874,7 @@ async function submitOrQuote(req: Request, session: SessionRecord, quoteOnly: bo
     const selectedRoute = routeQuote.routes[0];
     if (!selectedRoute) {
       return json(
-        { ok: false, error: `No route found from ${CUSTODY_ENTITY_ID} to ${targetEntityId}` },
+        { ok: false, error: 'NO_FUNDED_ROUTE' },
         { status: 502 },
       );
     }
@@ -1063,8 +1070,7 @@ const server = Bun.serve({
       return html(Bun.file(new URL('./shop/index.html', staticDir)));
     if (shop && /^\/shop\/[a-z-]+\.(css|js|svg)$/.test(pathname)) return asset('.' + pathname);
     if (shop && (pathname === '/api/shop' || pathname.startsWith('/api/shop/'))) {
-      const fresh = !!lastSyncOkAt && Date.now() - lastSyncOkAt < 30000;
-      const available = !simulation && daemon.isConnected() && fresh && !journal.stopped;
+      const available = !simulation && daemon.isConnected() && journalFresh();
       try {
         if (req.method === 'GET' && pathname === '/api/shop') return json(shop.catalog(available));
         if (req.method === 'GET' && pathname === '/api/shop/orders')
@@ -1132,8 +1138,10 @@ const server = Bun.serve({
 
     if (req.method === 'GET' && pathname === '/api/health')
       return json({
-        ok: true,
+        // The page also answers while the exchange takes no new work, so an answer alone proves nothing.
+        ok: simulation || (journalFresh() && lastSyncError === null),
         mode: config.mode,
+        ...(isLocalOperatorRequest(req, directAddress) ? { waiting: bridge.rails.waiting() } : {}),
         custody: {
           entityId: CUSTODY_ENTITY_ID,
           connected: daemon.isConnected(),
@@ -1232,7 +1240,8 @@ const server = Bun.serve({
     }
 
     const session = login.session(req);
-    if (req.method === 'GET' && pathname === '/api/session' && !session) return json(null);
+    if (req.method === 'GET' && pathname === '/api/session' && !session)
+      return json(login.replaced(req) ? { replaced: true } : null);
     if (!session || !store.runtimeId(session.userId)) return json({ error: 'LOGIN_REQUIRED' }, { status: 401 });
     if (req.method === 'GET' && (pathname === '/api/me' || pathname === '/api/session'))
       return json(buildDashboardPayload(session));

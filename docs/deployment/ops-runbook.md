@@ -9,7 +9,7 @@ network. Revision audited against code: `ba8c7614d` (static read; no deploy, tra
 ## Health Endpoints
 
 - `GET /api/health`: JSON readiness. Local loopback callers receive full diagnostics; public callers receive redacted status.
-- `GET /api/metrics`: Prometheus text metrics derived from the same health object, with the same redaction. Per-child, hub restart, tracked-storage, `xln_disk_free_bytes` and external-client metrics are operator-only: scrape them from loopback on the host or with the daemon bearer.
+- `GET /api/metrics`: Prometheus text metrics derived from the same health object, with the same redaction. Per-child, hub restart, tracked-storage, `xln_disk_free_bytes`, external-client and `xln_custody_*` waiting metrics are operator-only: scrape them from loopback on the host or with the daemon bearer.
 
 Quick checks:
 
@@ -592,6 +592,13 @@ real-clock disputes on controlled EVM and native TRON chains (todo.md blockers 1
 - Page when any `xln_chain_head_stalled{chain=...} == 1`: no deposit, withdrawal or dispute of that chain is seen.
 - Page when `xln_degraded_count > 0` for 15 minutes. A batch that its chain does not confirm shows only here.
 - Page when `xln_hub_mesh_ok == 0` for 5 minutes.
+- Page when `xln_custody_ok == 0` for 5 minutes. The exchange starts again by itself after a crash or a halt, with a
+  pause of one minute once the same failure repeats. The hubs keep running. `custody.unexpected_stop` in the log of
+  `xln-server` names the reason.
+- Warn when `xln_custody_unassigned_receipts`, `xln_custody_held_deposits` or `xln_custody_withdrawals_in_review` stays
+  above 0 for 10 minutes: money at the exchange waits for its operator. `bun custody/operator.ts unmatched` lists the
+  receipts. The same numbers are in `custody.waiting` of the operator's health answer, and they are absent when the
+  exchange does not answer.
 - Warn when `xln_process_rss_bytes` grows by more than 25% in 30 minutes.
 - Warn when any `xln_storage_scan_truncated == 1`; increase scan budget before trusting tracked byte deltas.
 

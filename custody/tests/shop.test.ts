@@ -17,7 +17,7 @@ beforeEach(() => {
   setSystemTime(now);
   store = new CustodyStore(':memory:');
   merchant = store.openWalletSession('0x' + 'e'.repeat(40), 'merchant-fixture').userId;
-  shop = new Shop(store, { walletUrl, entity, jurisdiction, merchant });
+  shop = new Shop(store, { walletUrl, entity, jurisdiction, network: 'Ethereum Sepolia', merchant });
 });
 afterEach(() => {
   store.close();
@@ -41,9 +41,9 @@ function receipt(invoiceId: string, index = 1) {
 
 describe('shop checkout', () => {
   test('the quoted invoice matches the merchant, exact price, asset and selected jurisdiction', () => {
-    expect(shop.catalog(true).available).toBe(true);
+    expect(shop.catalog(true)).toMatchObject({ available: true, network: 'Ethereum Sepolia' });
     expect(shop.catalog(false).available).toBe(false);
-    const offline = new Shop(store, { walletUrl, entity, jurisdiction, merchant: '' });
+    const offline = new Shop(store, { walletUrl, entity, jurisdiction, network: 'Ethereum Sepolia', merchant: '' });
     expect(offline.catalog(true).available).toBe(false);
     expect(() => offline.checkout(cart)).toThrow('SHOP_OFFLINE');
     const order = shop.checkout({ ...cart, amount: '0.01', asset: 'WETH' });

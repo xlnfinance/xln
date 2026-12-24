@@ -539,8 +539,7 @@ describe('production startup wiring', () => {
     expect(baseline).toContain('E2E baseline was not ready and automatic reset is disabled');
     expect(radapterRemote).toContain('allowAutoReset: false');
     expect(orchestrator).toContain('const health = await buildAggregatedHealthResponse();');
-    expect(orchestrator).toContain('const custodyBootstrapPending = custodySupport === null;');
-    expect(orchestrator).toContain('custodyBootstrapPending,');
+    expect(orchestrator).toContain('? readCustodyServiceHealth(await fetchJson(`${custody.custodyBaseUrl}/api/health`, 1_500))');
     expect(orchestrator).toContain('if (!readiness.ok) {');
     expect(runtimeImportHttp).toContain("url.searchParams.get('allowPartial') === '1'");
     expect(runtimeImportHttp).toContain('&& operatorAuthorized;');
@@ -1238,11 +1237,9 @@ describe('production startup wiring', () => {
     const buildHealth = orchestrator.slice(buildHealthStart, buildHealthEnd);
     expect(buildHealth).toContain('includeMarketSnapshots?: boolean;');
     expect(buildHealth).toContain('marketMakerHealthOverride?: MarketMakerHealthPayload | null | undefined;');
-    expect(buildHealth).toContain('const baseHealth = computeAggregatedHealth({');
+    expect(buildHealth).toContain('const health = computeAggregatedHealth({');
     expect(buildHealth).toContain('marketMakerHealthOverride: options.marketMakerHealthOverride,');
-    expect(buildHealth).toContain('const health = options.includeMarketSnapshots');
-    expect(buildHealth).toContain('? await enrichMarketMakerFromHubSnapshots(baseHealth)');
-    expect(buildHealth).toContain(': baseHealth;');
+    expect(buildHealth).toContain('return options.includeMarketSnapshots ? await enrichMarketMakerFromHubSnapshots(health) : health;');
     expect(orchestrator).not.toContain('[MESH] market snapshot enrichment unavailable');
 
     const fullHealthRouteStart = orchestrator.indexOf('const handleHealthRequest = async (');

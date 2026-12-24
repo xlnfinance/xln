@@ -161,6 +161,9 @@ export async function payShop(walletPage: Page, custodyPage: Page, custodyBaseUr
   try {
     await shop.setViewportSize(desktop);
     await shop.goto(new URL('/shop/', custodyBaseUrl).href, { waitUntil: 'domcontentloaded' });
+    const { network } = await (await shop.request.get(new URL('/api/shop', custodyBaseUrl).href)).json();
+    expect(network).toBeTruthy();
+    await expect(shop.locator('header [data-network]')).toHaveText(network);
     const { order, payload } = await orderTwoLattes(shop);
     const draft = await shop.evaluate(() => sessionStorage.getItem('daybreak.pending'));
     expect(draft).toBeTruthy();
@@ -171,6 +174,7 @@ export async function payShop(walletPage: Page, custodyPage: Page, custodyBaseUr
     await expect(shop.locator('#receipt-item')).toHaveText('2 × Oat latte');
     await expect(shop.locator('#receipt-total')).toHaveText(total);
     await expect(shop.locator('#receipt-id')).toHaveText(order.id);
+    await expect(shop.locator('#receipt [data-network]')).toHaveText(network);
     await expect(shop.locator('#qr')).toBeHidden();
     await capture(shop, 'shop-receipt-mobile-390');
     await shop.setViewportSize(desktop);

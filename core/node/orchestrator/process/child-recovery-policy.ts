@@ -14,7 +14,7 @@ const MARKET_MAKER_REPEATED_FAILURE_PAUSE_MS = 60_000;
 export type ChildFailureHistory = Readonly<Record<string, readonly number[]>>;
 
 export type ChildFailureObservation = {
-  role: 'hub' | 'market-maker' | 'orchestrator';
+  role: 'hub' | 'market-maker' | 'orchestrator' | 'custody';
   name: string;
   code: number | null;
   signal: NodeJS.Signals | null;

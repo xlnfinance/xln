@@ -1,4 +1,4 @@
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -21,7 +21,9 @@ import {
   type MarketMakerStartDeps,
 } from '../../../node/orchestrator/market-maker/node/mm-recovery-spawn';
 import { MARKET_MAKER_BOOTSTRAP_STALL_TIMEOUT_MS } from '../../../node/orchestrator/orchestrator-config';
-import type { HubChild, ManagedRuntimeSpec, MarketMakerChild } from '../../../node/orchestrator/orchestrator-types';
+import type { CustodySupportState, HubChild, ManagedRuntimeSpec, MarketMakerChild } from '../../../node/orchestrator/orchestrator-types';
+import { hasManagedChildExited, spawnBunChild } from '../../../node/orchestrator/bootstrap/custody-bootstrap';
+import { createCustodySupervisor } from '../../../node/orchestrator/process/supervisor/custody-supervisor';
 import { closeRelayClientsForReset } from '../../../node/network/relay/reset';
 import { createRelayStore } from '../../../node/network/relay/store';
 import { safeStringify } from '../../../protocol/serialization';
@@ -305,4 +307,71 @@ test('a reset ends without a market maker that stands still or is down, but not 
   } finally {
     setSystemTime();
   }
+});
+
+/** The two processes of the exchange. SIGUSR2 ends one the way a halted Runtime ends. */
+const startExchangeChildren = async (): Promise<CustodySupportState> => {
+  const code = [
+    "process.on('SIGUSR2', () => { console.error('[ERROR][runtime] loop.error {}'); process.exit(1); });",
+    'setInterval(() => {}, 1_000);',
+    "console.log('ready');",
+  ].join('');
+  const [daemonChild, custodyChild] = [
+    spawnBunChild('custody-daemon', ['-e', code], {}),
+    spawnBunChild('custody-service', ['-e', code], {}),
+  ];
+  await Promise.all([daemonChild, custodyChild].map(child => once(child.proc.stdout, 'data')));
+  return { daemonChild, custodyChild } as unknown as CustodySupportState;
+};
+
+test('an exchange whose daemon dies is started again as a whole, also when the next start fails', async () => {
+  const restarted = Promise.withResolvers<void>();
+  const supervisor = createCustodySupervisor(() => restarted.resolve());
+  const started: CustodySupportState[] = [];
+  let attempts = 0;
+  await supervisor.start(async () => {
+    attempts += 1;
+    if (attempts === 2) throw new Error('RUNTIME_LOOP_ERROR');
+    const support = await startExchangeChildren();
+    started.push(support);
+    return support;
+  });
+  const first = started[0]!;
+  expect(supervisor.support()).toBe(first);
+  const serviceEnded = once(first.custodyChild.proc, 'exit');
+  first.daemonChild.proc.kill('SIGUSR2');
+  await serviceEnded;
+  expect(supervisor.support()).toBeNull();
+  await restarted.promise;
+  const second = started[1]!;
+  expect(attempts).toBe(3);
+  expect(supervisor.support()).toBe(second);
+  await supervisor.stop();
+  expect(supervisor.support()).toBeNull();
+  expect([second.daemonChild, second.custodyChild].map(hasManagedChildExited)).toEqual([true, true]);
+  expect(attempts).toBe(3);
+}, 20_000);
+
+test('an exchange that never starts neither fails the start of the hubs nor delays their stop', async () => {
+  const third = Promise.withResolvers<void>();
+  const supervisor = createCustodySupervisor(() => {});
+  let attempts = 0;
+  await supervisor.start(async () => {
+    attempts += 1;
+    if (attempts === 3) third.resolve();
+    throw new Error('RUNTIME_LOOP_ERROR');
+  });
+  await third.promise;
+  expect(supervisor.support()).toBeNull();
+  await supervisor.stop();
+  // A start that still waits for its hubs is called off, and nothing tries again.
+  const waiting = Promise.withResolvers<void>();
+  const starting = supervisor.start(signal => new Promise((_, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    waiting.resolve();
+  }));
+  await waiting.promise;
+  await supervisor.stop();
+  await starting;
+  expect(attempts).toBe(3);
 });

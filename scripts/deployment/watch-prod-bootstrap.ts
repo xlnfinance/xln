@@ -20,7 +20,7 @@ type BootstrapHealth = {
   bootstrapReserves?: { ok?: unknown };
   bootstrapTimeline?: { stages?: Array<Record<string, unknown>> };
   coreOk?: unknown;
-  custody?: { ok?: unknown };
+  custody?: { enabled?: unknown; entityId?: unknown; ok?: unknown };
   failures?: Array<Record<string, unknown>>;
   hubMesh?: { ok?: unknown };
   hubs?: BootstrapHub[];
@@ -99,6 +99,13 @@ export const findProductionBootstrapFatal = (
       const signal = String(hub.exitSignal || '');
       return `PROD_BOOTSTRAP_HUB_EXITED:${name}:code=${String(hub.exitCode)}${signal ? `:signal=${signal}` : ''}`;
     }
+  }
+
+  // The hubs do not need the exchange, so the reset also ends when the exchange did not start. A release does need it.
+  // An exchange that runs has an entity, also while it still reads its journal and is not green yet.
+  if (finiteNumber(health.reset?.['completedAt']) !== null &&
+    health.custody?.enabled === true && health.custody.entityId === null) {
+    return 'PROD_BOOTSTRAP_CUSTODY_DOWN';
   }
 
   for (const stage of health.bootstrapTimeline?.stages ?? []) {

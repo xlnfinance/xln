@@ -84,6 +84,40 @@ async function review(page: Page, source: Quote['source'], account: Account): Pr
   return q;
 }
 
+/** Another order takes the balance between the quote and its confirmation, so the exchange refuses. */
+async function keepRefusal(page: Page, base: string) {
+  const post = async (path: string, data: object) => {
+    const response = await page.request.post(base + path, {
+      headers: { origin: base, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' },
+      data,
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+    return response.json();
+  };
+  const { order } = await post('/api/orders', {
+    clientOrderId: randomUUID(),
+    market: nativeTrade.symbol + '-USDC',
+    side: 'sell',
+    amount: nativeTrade.amount,
+    price: String(Number(nativeTrade.price) * 2),
+    postOnly: true,
+    timeInForce: 'GTC',
+  });
+  const checked = page.waitForResponse(
+    r => new URL(r.url()).pathname === '/api/delivery' && r.request().method() === 'GET',
+  );
+  await page.locator('#receive-confirm').click();
+  expect((await (await checked).json()).status).toBe('quoted');
+  // The page has now drawn the request again. The reason is still there, and the same request can be repeated.
+  await expect(page.locator('#receive-edit')).toBeVisible();
+  await expect(page.locator('#receive-error')).toContainText('Your available balance does not cover this amount.');
+  await expect(page.locator('#receive-confirm')).toBeVisible();
+  await post('/api/cancel', { id: order.id });
+  await page.locator('#receive-edit').click();
+  await expect(page.locator('#receive-error')).toBeEmpty();
+  await page.locator('#receive-dialog [data-close]').first().click();
+}
+
 function assertPosted(before: Account, after: Account, q: Quote, orderId: string | null) {
   const rows = after.activity.filter(item => item.id === 'wd_' + q.id);
   expect(after.activity.filter(item => item.kind === 'withdrawal')).toHaveLength(
@@ -153,6 +187,10 @@ export async function receiveInXln(
     const initial = BigInt(await capacity());
     const before = await me();
     expect(before.delivery).toMatchObject({ bankDemo: true, entityId: expect.stringMatching(/^0x[0-9a-f]{64}$/i) });
+    if (source === nativeTrade.symbol) {
+      await review(page, source, before);
+      await keepRefusal(page, base);
+    }
     const quote = await review(page, source, before);
     const { id } = quote;
     const submitted = await submit(page, '#receive-confirm', '/api/delivery');

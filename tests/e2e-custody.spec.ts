@@ -634,7 +634,7 @@ test.describe('E2E Custody Flow', () => {
       await custodyPage.locator('input[name="amount"]').fill('1');
       await custodyPage.locator('input[name="targetEntityId"]').fill(alice.entityId);
       await custodyPage.getByRole('button', { name: /^Withdraw$/i }).click();
-      await expect(custodyPage.getByText('Insufficient custody balance', { exact: true })).toBeVisible({ timeout: 15_000 });
+      await expect(custodyPage.getByText('Your available balance does not cover this amount.')).toBeVisible({ timeout: 15_000 });
       expect(browserWithdrawalRequests, 'displayed zero balance must reject before browser POST').toBe(0);
 
       // Send this the way the dashboard would. Without same-origin headers the
@@ -818,6 +818,21 @@ test.describe('E2E Custody Flow', () => {
           creditedBalanceMinor: readCustodyTokenMinor(dashboard, cycle.tokenId).toString(),
         });
       }
+      await flowStep('Sign in on a second device: the first one is signed out and says why.');
+      const second = await context.browser()!.newContext({ ignoreHTTPSErrors: true });
+      try {
+        const secondPage = await second.newPage();
+        await secondPage.goto(custodyBaseUrl);
+        await loginWithWallet(walletPage, secondPage);
+        await expect(secondPage.locator('#signed-out')).toBeHidden();
+        await custodyPage.bringToFront();
+        await expect(custodyPage.locator('#signed-out')).toContainText('on another device', { timeout: 15_000 });
+        await expect(custodyPage.locator('#login-button')).toBeVisible();
+      } finally {
+        await second.close();
+      }
+      await loginWithWallet(walletPage, custodyPage);
+      await expect(custodyPage.locator('#signed-out')).toBeHidden();
       await flowStep('Sign out.');
       await custodyPage.locator('#logout-button').click();
       await expect(custodyPage.locator('#login-button')).toBeVisible();

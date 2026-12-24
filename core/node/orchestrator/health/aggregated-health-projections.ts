@@ -1,8 +1,10 @@
 import { normalizeRuntimeId } from '../../network/p2p/auth/runtime-id';
 import { compareStableText } from '../../../protocol/serialization';
 import { deriveHubRuntimeHealth } from './health-model';
+import { isRecord } from '../../../support/boundary-guards';
 import type {
   AggregatedHealth,
+  CustodyWaiting,
   HubChild,
   MarketMakerChild,
   MarketMakerHealthPayload,
@@ -224,13 +226,29 @@ export const buildAggregatedCustodyHealth = (
   entityId: string | null,
   daemonPort: number,
   servicePort: number,
+  waiting?: CustodyWaiting,
 ): AggregatedHealth['custody'] => ({
   enabled,
   ok,
   entityId,
   daemonPort: enabled ? daemonPort : null,
   servicePort: enabled ? servicePort : null,
+  ...(waiting ? { waiting } : {}),
 });
+
+export type CustodyServiceHealth = { ok: boolean; waiting?: CustodyWaiting };
+
+const isCount = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+
+/** Reads the health answer of the exchange's service. Without a readable answer the exchange counts as down. */
+export const readCustodyServiceHealth = (answer: Record<string, unknown> | null): CustodyServiceHealth => {
+  const waiting = answer?.['waiting'];
+  if (!answer || !isRecord(waiting)) return { ok: false };
+  const { unassignedReceipts, heldDeposits, withdrawalsInReview } = waiting;
+  if (!isCount(unassignedReceipts) || !isCount(heldDeposits) || !isCount(withdrawalsInReview)) return { ok: false };
+  return { ok: answer['ok'] === true, waiting: { unassignedReceipts, heldDeposits, withdrawalsInReview } };
+};
 
 export const buildAggregatedBootstrapReserveHealth = (
   ok: boolean,

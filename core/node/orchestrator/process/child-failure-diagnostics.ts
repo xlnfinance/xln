@@ -5,7 +5,7 @@ import { writeDurableFileSync } from '../../../support/durable-file-sync';
 export type ChildFailureReceipt = {
   schema: 'xln-child-failure-v1';
   recordedAt: string;
-  role: 'hub' | 'market-maker' | 'orchestrator';
+  role: 'hub' | 'market-maker' | 'orchestrator' | 'custody';
   name: string;
   pid: number | null;
   code: number | null;

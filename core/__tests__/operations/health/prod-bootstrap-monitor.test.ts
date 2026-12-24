@@ -117,6 +117,15 @@ describe('production bootstrap monitor', () => {
     expect(findProductionBootstrapFatal(health, 700_000)).toBeNull();
   });
 
+  test('ends the wait of a deploy when the reset finished and the exchange did not start', () => {
+    const down = { ...healthy(), systemOk: false, custody: { enabled: true, ok: false, entityId: null } };
+    const beforeItsStart = { ...down, reset: { ...down.reset, completedAt: null, inProgress: true } };
+    expect(findProductionBootstrapFatal(beforeItsStart, 1_000)).toBeNull();
+    expect(findProductionBootstrapFatal(down, 1_000)).toBe('PROD_BOOTSTRAP_CUSTODY_DOWN');
+    const readingItsJournal = { ...down, custody: { enabled: true, ok: false, entityId: `0x${'11'.repeat(32)}` } };
+    expect(findProductionBootstrapFatal(readingItsJournal, 1_000)).toBeNull();
+  });
+
   test('latches a deploy-scoped child fatal across a later green restart', () => {
     const deployStartedAt = Date.parse('2026-07-18T15:00:00.000Z');
     const receipt = {

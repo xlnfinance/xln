@@ -23,7 +23,11 @@ const health = {
   },
   hubMesh: { ok: true, direct: { openLinkCount: 2 } },
   marketMaker: { ok: true },
-  custody: { enabled: false, ok: false },
+  custody: {
+    enabled: true,
+    ok: false,
+    waiting: { unassignedReceipts: 2, heldDeposits: 1, withdrawalsInReview: 4 },
+  },
   bootstrapReserves: { ok: true, targetMet: true },
   hubs: [{ name: 'H1', online: true, selfRelayPresence: true, restartCount: 3 }],
   stalledChains: [1],
@@ -41,6 +45,9 @@ const OPERATOR_ONLY = [
   'xln_hub_restart_total',
   'xln_storage_tracked_bytes',
   'xln_storage_scan_truncated',
+  'xln_custody_unassigned_receipts 2',
+  'xln_custody_held_deposits 1',
+  'xln_custody_withdrawals_in_review 4',
 ];
 
 describe('orchestrator Prometheus metrics', () => {
@@ -62,6 +69,7 @@ describe('orchestrator Prometheus metrics', () => {
     expect(metrics).toContain('xln_orchestrator_stage_ms{stage="reset"} 1');
     for (const name of OPERATOR_ONLY) expect(metrics).not.toContain(name);
     expect(metrics).not.toContain('h1-db');
+    expect(metrics).not.toContain('xln_custody_unassigned_receipts');
   });
 
   test('an operator gets the full diagnostics', () => {

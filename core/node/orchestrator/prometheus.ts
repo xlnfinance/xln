@@ -64,6 +64,11 @@ const operatorMetricLines = (health: AggregatedHealth): string[] => [
     prometheusLine('xln_child_online', child.online, { role: child.role, name: child.name }),
     prometheusLine('xln_child_restart_total', child.restartCount, { role: child.role, name: child.name }),
   ]),
+  ...(health.custody.waiting ? [
+    prometheusLine('xln_custody_unassigned_receipts', health.custody.waiting.unassignedReceipts),
+    prometheusLine('xln_custody_held_deposits', health.custody.waiting.heldDeposits),
+    prometheusLine('xln_custody_withdrawals_in_review', health.custody.waiting.withdrawalsInReview),
+  ] : []),
   ...health.hubs.map(hub => prometheusLine('xln_hub_restart_total', hub.restartCount, { name: hub.name })),
   ...(health.tower ? [prometheusLine('xln_tower_restart_total', health.tower.restartCount)] : []),
   ...health.storage.tracked.flatMap(tracked => {

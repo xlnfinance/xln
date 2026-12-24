@@ -118,7 +118,7 @@ describe('Login with XLN', () => {
   });
 
   test('the active receiving entity is part of wallet consent and follows only the resulting session', async () => {
-    const { start, poll, finish, decision, approve, me, proof } = fixture();
+    const { start, poll, finish, decision, approve, me, proof, login, call } = fixture();
     const first = '0x' + '1'.repeat(64);
     const second = '0x' + '2'.repeat(64);
     const open = async (entityId: string, other: string) => {
@@ -139,11 +139,16 @@ describe('Login with XLN', () => {
     const current = await open(second, first);
     expect(me(previous)).toBeNull();
     expect(me(current)?.userId).toBe(userId);
+    // The first browser learns why it is signed out. An own logout needs no explanation.
+    const replaced = (cookie: string) => login.replaced(new Request(origin + '/api/session', { headers: { cookie } }));
+    expect([replaced(previous), replaced(current), replaced('')]).toEqual([true, false, false]);
     const { request, pending } = await start();
     const code = await approve(await proof(request));
     const next = cookieFor(await finish(request.id, code, pending), '__Host-xln_bridge_31415');
     expect(me(next)?.userId).toBe(userId);
     expect(me(next)?.entityId).toBeUndefined();
+    await call('/api/logout', {}, next);
+    expect([me(next), replaced(next)]).toEqual([null, false]);
   });
 
   test('a session alone cannot allow a withdrawal address: only the wallet that owns the account can', async () => {

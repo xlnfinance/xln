@@ -2,11 +2,13 @@ import {
   api,
   byId,
   decimal,
+  explain,
   group,
   list,
   lockDialog,
   money,
   notify,
+  refused,
   short,
   show,
   symbolBalance,
@@ -82,6 +84,7 @@ export function createDelivery(state, refresh, fund) {
   let tracking;
   let timer;
   let expiry;
+  let submissionError;
   let busy = false;
   let generation = 0;
 
@@ -177,7 +180,7 @@ export function createDelivery(state, refresh, fund) {
   function edit() {
     clearTimeout(timer);
     clearInterval(expiry);
-    record = null;
+    record = submissionError = null;
     track(null);
     warn('');
     show('receive-form', true);
@@ -206,10 +209,12 @@ export function createDelivery(state, refresh, fund) {
     clearInterval(expiry);
     track(pending.has(record.status) ? record.id : null);
     const quoted = record.status === 'quoted';
+    const editable = quoted || record.status === 'expired';
     const bank = record.source === 'USD';
     const direct = record.source === record.asset;
     const unit = record.asset;
-    warn('');
+    // The next check of a refused request only says that nothing was sent. The reason must stay on the screen.
+    warn(editable && submissionError ? submissionError : '');
     show('receive-form', false);
     show('receive-review', true);
     text('receive-title', quoted ? 'Review delivery' : 'XLN delivery');
@@ -241,8 +246,8 @@ export function createDelivery(state, refresh, fund) {
     byId('receive-details').innerHTML = list(rows);
     text('receive-message', explanation(record));
     show('receive-confirm', quoted);
-    show('receive-edit', quoted || record.status === 'expired');
-    show('receive-done', !quoted && record.status !== 'expired');
+    show('receive-edit', editable);
+    show('receive-done', !editable);
     text('receive-done', tracking ? 'Close' : 'Done');
     text('receive-confirm', bank ? 'Request test credit' : direct ? 'Send to XLN' : 'Convert and send');
     if (quoted) {
@@ -270,9 +275,10 @@ export function createDelivery(state, refresh, fund) {
       if (current !== generation) return;
       if (!submit && error.status === 404) {
         edit();
-        warn(error.message);
+        warn(explain(error));
       } else {
-        warn(error.message + ' Checking delivery status…');
+        if (submit && refused(error)) submissionError = explain(error);
+        warn(explain(error) + ' Checking delivery status…');
       }
     } finally {
       if (current === generation) {
@@ -293,7 +299,7 @@ export function createDelivery(state, refresh, fund) {
       const result = await api('delivery/quote', input);
       if (current === generation) display(result);
     } catch (error) {
-      if (current === generation) warn(error.message);
+      if (current === generation) warn(explain(error));
     } finally {
       if (current === generation) setBusy(false);
     }
@@ -303,6 +309,8 @@ export function createDelivery(state, refresh, fund) {
     if (busy || tracking || record?.status !== 'quoted' || !owner) return;
     if (Date.now() >= record.expiresAt) return tick();
     clearInterval(expiry);
+    submissionError = null;
+    warn('');
     setBusy(true);
     track(record.id);
     show('receive-edit', false);
@@ -359,7 +367,7 @@ export function createDelivery(state, refresh, fund) {
       clearInterval(expiry);
       dialog.close();
       setBusy(false);
-      record = tracking = optionsKey = selection = null;
+      record = tracking = optionsKey = selection = submissionError = null;
       source.replaceChildren();
       asset.replaceChildren();
       amount.value = '';

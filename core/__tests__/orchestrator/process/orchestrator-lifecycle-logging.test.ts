@@ -64,7 +64,28 @@ test('managed custody children terminate when their spawning process is replaced
 
   expect(bootstrap).toContain("XLN_MANAGED_PARENT_PID: String(process.pid)");
   expect(daemon).toMatch(/startParentLivenessWatch\(\s*'runtime-server'/);
+  expect(daemon).toContain("if (process.env['XLN_MANAGED_PARENT_PID']) exitWhenRuntimeHalts(env);");
   expect(custody).toMatch(/startParentLivenessWatch\(\s*'custody-service'/);
+});
+
+test('a managed daemon whose Runtime halts reports the cause and ends, so that it can be started again', async () => {
+  const code = [
+    "import { createEmptyEnv } from './core/runtime.ts';",
+    "import { haltRuntimeRequiresOperator } from './core/runtime/replica/lifecycle.ts';",
+    "import { exitWhenRuntimeHalts } from './core/node/api/server/exit-on-halt.ts';",
+    "const env = createEmptyEnv('managed-daemon-halt');",
+    'exitWhenRuntimeHalts(env);',
+    'setInterval(() => {}, 1_000);',
+    "haltRuntimeRequiresOperator(env, new Error('TEST_STORAGE_HALT'));",
+    "console.error('REPORT_AFTER_HALT');",
+  ].join('');
+  const child = spawn(process.execPath, ['-e', code], { stdio: ['ignore', 'ignore', 'pipe'] });
+  let stderr = '';
+  child.stderr.on('data', chunk => { stderr += String(chunk); });
+  const exitCode = await new Promise<number | null>(resolve => child.once('close', resolve));
+  expect(exitCode).toBe(1);
+  expect(stderr).toContain('TEST_STORAGE_HALT');
+  expect(stderr).toContain('REPORT_AFTER_HALT');
 });
 
 /** Starts the fixture and resolves with the pid its child printed. */

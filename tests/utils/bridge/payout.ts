@@ -1,3 +1,4 @@
+import { parseUnits } from 'ethers';
 import { expect, test, type Page } from '../../global-setup.mts';
 import { fundUsdc, nativeTrade, type Payee } from './native';
 import { allowAddress } from './wallet';
@@ -101,6 +102,10 @@ export async function payOutToChain(
   await expect(page.locator('#payout-target')).toHaveText(payee.destination);
   await expect(page.locator('#payout-net')).toHaveText(net + ' ' + symbol);
   await expect(page.locator('#payout-cost')).toHaveText('5 USDC');
+  // The purchase pays both fees, and the review names each of them once.
+  expect(parseUnits(net, 9) + parseUnits(fee, 9) + parseUnits(q.networkFee, 9)).toBe(parseUnits(amount, 9));
+  await expect(page.locator('#payout-review dt').filter({ hasText: 'Network fee' })).toHaveCount(1);
+  await expect(page.locator('#payout-network-fee')).toHaveText(q.networkFee + ' ' + symbol);
   await capture(page, 'quote');
   const reserved = await submit(page, '#payout-confirm', '/api/payout');
   expect(reserved).toMatchObject({

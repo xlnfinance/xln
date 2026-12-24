@@ -20,7 +20,8 @@ import { deriveSignerAddressSync } from '../../account/crypto';
 import { deriveAnvilDevPrivateKey } from './support/anvil-dev-accounts';
 import { canonicalHubEngine } from './process/hub-engine-plan';
 import { requestChildQuiesce } from './process/node-runtime-quiesce';
-import { startCustodySupport, stopManagedChild } from './bootstrap/custody-bootstrap';
+import { startCustodySupport } from './bootstrap/custody-bootstrap';
+import { createCustodySupervisor } from './process/supervisor/custody-supervisor';
 import { CUSTODY_SIGNER_LABEL } from '../../../custody/identity/pin';
 import {
   clearDebugTimeline,
@@ -70,7 +71,6 @@ import {
 } from './hub/operator-access';
 import {
   type AggregatedHealth,
-  type CustodySupportState,
   type HubChild,
   type HubHealthPayload,
   type ManagedRuntimeSpec,
@@ -109,6 +109,8 @@ import { deriveResetHealthOk } from './health/health-model';
 import {
   buildAggregatedBootstrapReserveHealth,
   buildAggregatedCustodyHealth,
+  readCustodyServiceHealth,
+  type CustodyServiceHealth,
   buildAggregatedHubHealth,
   buildAggregatedHubMeshHealth,
   buildAggregatedRelayHealth,
@@ -413,7 +415,12 @@ const marketMakerChild: MarketMakerChild = {
   recentStderr: [],
 };
 
-let custodySupport: CustodySupportState | null = null;
+// Every start of the exchange makes a new sign-in key, so an import link made before it no longer opens the daemon.
+const custodySupervisor = createCustodySupervisor(() => {
+  void publishRuntimeImportManifest().catch(error => {
+    meshLog.warn('runtime_import_manifest.refresh_failed', { error: errorMessage(error) });
+  });
+});
 
 const orchestratorOperatorTokenPath = process.env['XLN_ORCHESTRATOR_OPERATOR_TOKEN_PATH']?.trim()
   || join(args.dbRoot, 'operator-token');
@@ -1169,16 +1176,13 @@ const stopAllChildren = async (options: StopAllChildrenOptions = {}): Promise<st
   marketMakerChild.lastHealth = null;
   marketMakerChild.lastInfo = null;
   marketMakerChild.lastStartupPhase = null;
-  const currentCustody = custodySupport;
-  custodySupport = null;
 
   for (const proc of hubProcs) rememberControlledStop(proc);
 
   await Promise.all([
     ...hubProcs.map((proc) => stopProcess(proc)),
     stopProcess(mmProc),
-    currentCustody ? stopManagedChild(currentCustody.custodyChild) : Promise.resolve(),
-    currentCustody ? stopManagedChild(currentCustody.daemonChild) : Promise.resolve(),
+    custodySupervisor.stop(),
   ]);
   for (const child of hubChildren) managedRuntimeLeases.removeLease(managedSpecForHub(child));
   managedRuntimeLeases.removeLease(managedSpecForMarketMaker());
@@ -1237,15 +1241,19 @@ const readNewestHeight = (marketMakerHeight: number | undefined): number | null 
 
 const resolveCurrentCapabilityHealthForMesh = () => resolveCurrentCapabilityHealth(
   marketMakerChild,
-  custodySupport,
+  custodySupervisor.support(),
   activeResetOptions,
   pendingResetOptions,
   resetState.inProgress,
 );
 
-const computeAggregatedHealth = (options: {
+type AggregatedHealthInput = {
   marketMakerHealthOverride?: MarketMakerHealthPayload | null | undefined;
-} = {}): AggregatedHealth => {
+  /** What the exchange says about itself. Without it only its two processes are judged. */
+  custodyService?: CustodyServiceHealth | undefined;
+};
+
+const computeAggregatedHealth = (options: AggregatedHealthInput = {}): AggregatedHealth => {
   const storage = getStorageHealthSnapshotSync();
   const marketMakerHealth = normalizeMarketMakerHealthPayload(options.marketMakerHealthOverride ?? marketMakerChild.lastHealth);
   const normalizedRelayClientIds = Array.from(relayStore.clients.keys())
@@ -1295,7 +1303,7 @@ const computeAggregatedHealth = (options: {
     hubsOnline &&
     hubIds.length === HUB_NAMES.length &&
     areHubChildrenReady(hubChildren);
-  const custodyOk = capabilityHealth.custodyOk;
+  const custodyOk = capabilityHealth.custodyOk && options.custodyService?.ok !== false;
   const bootstrapReservesOk =
     reserveEntities.length >= HUB_NAMES.length &&
     reserveEntities.every((entity) => entity.ready);
@@ -1323,7 +1331,7 @@ const computeAggregatedHealth = (options: {
     hubsOnline,
     hubMeshOk,
     directOpenLinks: directLinkMap.size,
-    capabilities: capabilityHealth,
+    capabilities: { ...capabilityHealth, custodyOk },
     marketMakerActive,
     marketMaker: aggregatedMarketMakerHealth,
     marketMakerStartupPhase: mmStartupPhase,
@@ -1345,9 +1353,10 @@ const computeAggregatedHealth = (options: {
   const custody = buildAggregatedCustodyHealth(
     capabilityHealth.custodyEnabled,
     custodyOk,
-    custodySupport?.identity.entityId ?? null,
+    custodySupervisor.support()?.identity.entityId ?? null,
     args.custodyDaemonPort,
     args.custodyPort,
+    options.custodyService?.waiting,
   );
   const bootstrapReserves = buildAggregatedBootstrapReserveHealth(
     bootstrapReservesOk,
@@ -1430,44 +1439,15 @@ const buildAggregatedHealthResponse = async (
     marketMakerHealthOverride?: MarketMakerHealthPayload | null | undefined;
   } = {},
 ): Promise<AggregatedHealth> => {
-  const baseHealth = computeAggregatedHealth({
+  // Two living processes do not make a working exchange: only the service knows whether it still reads its journal.
+  const custody = custodySupervisor.support();
+  const health = computeAggregatedHealth({
     marketMakerHealthOverride: options.marketMakerHealthOverride,
+    custodyService: custody
+      ? readCustodyServiceHealth(await fetchJson(`${custody.custodyBaseUrl}/api/health`, 1_500))
+      : undefined,
   });
-  const health = options.includeMarketSnapshots
-    ? await enrichMarketMakerFromHubSnapshots(baseHealth)
-    : baseHealth;
-  if (!health.custody.enabled || health.custody.ok || !health.custody.servicePort) {
-    return health;
-  }
-
-  const custodyBootstrapPending = custodySupport === null;
-  const liveCustody =
-    await fetchJson(
-      `https://127.0.0.1:${health.custody.servicePort}/api/health`,
-      1_500,
-      custodyBootstrapPending,
-    )
-    ?? await fetchJson(
-      `http://127.0.0.1:${health.custody.servicePort}/api/health`,
-      1_500,
-      custodyBootstrapPending,
-    );
-  const custodyRecord = liveCustody && isRecord(liveCustody['custody']) ? liveCustody['custody'] : null;
-  const rawEntityId = custodyRecord?.['entityId'];
-  const liveEntityId = typeof rawEntityId === 'string' ? rawEntityId.trim() : '';
-  if (!liveEntityId) {
-    return health;
-  }
-
-  const nextHealth = {
-    ...health,
-    custody: {
-      ...health.custody,
-      ok: true,
-      entityId: liveEntityId,
-    },
-  };
-  return recomputeHealthWithMarketMaker(nextHealth, nextHealth.marketMaker);
+  return options.includeMarketSnapshots ? await enrichMarketMakerFromHubSnapshots(health) : health;
 };
 
 const {
@@ -1487,7 +1467,7 @@ const {
   hubChildren,
   marketMakerChild,
   getActiveResetOptions: () => activeResetOptions,
-  getCustodySupport: () => custodySupport,
+  getCustodySupport: custodySupervisor.support,
   buildAggregatedHealthResponse,
   warnRefreshFailed: error => {
     meshLog.warn('runtime_import_manifest.refresh_failed', { error: errorMessage(error) });
@@ -1639,12 +1619,12 @@ const runReset = async (options: OrchestratorResetOptions = configuredResetOptio
     const startConfiguredCustody = async (): Promise<void> => {
       if (!args.custodyEnabled || !options.enableCustody) return;
       const custodyStartedAt = startTiming('reset_custody');
-      try {
+      const startExchange = async (signal: AbortSignal) => {
         const primaryJurisdiction = resolvePrimaryHubJurisdiction(jurisdictionsConfig);
         if (!primaryJurisdiction?.key) {
           throw new Error('CUSTODY_PRIMARY_JURISDICTION_MISSING');
         }
-        custodySupport = await startCustodySupport({
+        return await startCustodySupport({
           apiBaseUrl: `http://${args.host}:${args.port}`,
           daemonPort: args.custodyDaemonPort,
           custodyPort: args.custodyPort,
@@ -1660,13 +1640,13 @@ const runReset = async (options: OrchestratorResetOptions = configuredResetOptio
               ? buildCrossLoadStartupSignerLabels(readPositiveIntegerEnv('XLN_LOCAL_PROD_SMOKE_SWAP_LOAD_SWAPS', 1)) : []),
           profileName: 'Custody',
           jurisdictionId: primaryJurisdiction.key,
-        });
-      } catch (error) {
-        meshLog.error('custody.bootstrap_failed', { error: errorMessage(error) });
+        }, signal);
+      };
+      await custodySupervisor.start(signal => startExchange(signal).catch(error => {
+        if (!signal.aborted) meshLog.error('custody.bootstrap_failed', { error: errorMessage(error) });
         throw error;
-      } finally {
-        finishTiming('reset_custody', custodyStartedAt);
-      }
+      }));
+      finishTiming('reset_custody', custodyStartedAt);
     };
 
     await completeResetStartup({ h1, host: args.host, shouldStartMarketMaker, preserveState, waitForMesh,

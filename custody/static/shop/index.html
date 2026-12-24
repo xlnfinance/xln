@@ -13,7 +13,7 @@
   <header>
     <div class="wrap bar">
       <h1><img src="/shop/mark.svg" alt="" width="60" height="60"><span data-cafe>Daybreak Coffee</span></h1>
-      <span class="badge">Local testnet</span>
+      <span class="badge" data-network hidden></span>
     </div>
   </header>
   <main class="wrap">
@@ -83,7 +83,7 @@
 
   <dialog id="checkout-dialog" aria-labelledby="merchant">
     <div class="row dialog-bar">
-      <span class="badge">Local testnet</span>
+      <span class="badge" data-network hidden></span>
       <button type="button" id="close" aria-label="Close checkout">×</button>
     </div>
     <div class="checkout-body">
@@ -126,7 +126,7 @@
           <code id="receipt-id"></code>
         </div>
         <p class="thanks">Thank you!</p>
-        <p class="hint">This was a local testnet payment.</p>
+        <p class="hint">This payment was made on <span data-network hidden></span>.</p>
         <button class="primary" id="new-order" type="button">Start a new order</button>
       </section>
     </div>

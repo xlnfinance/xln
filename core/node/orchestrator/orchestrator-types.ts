@@ -507,6 +507,8 @@ export type AggregatedHealth = {
     entityId: string | null;
     daemonPort: number | null;
     servicePort: number | null;
+    /** Absent when the service of the exchange gave no answer: unknown is not zero. */
+    waiting?: CustodyWaiting;
   };
   bootstrapReserves: {
     ok: boolean;
@@ -581,6 +583,16 @@ export type MarketMakerChild = {
   lastStartupPhase: string | null;
   recentStdout: string[];
   recentStderr: string[];
+};
+
+/** Money at the exchange that waits for a decision of its operator. */
+export type CustodyWaiting = {
+  /** Receipts that no user of the exchange can be matched with. */
+  unassignedReceipts: number;
+  /** Final deposits of a known user that are not credited: paused, or below the minimum. */
+  heldDeposits: number;
+  /** Withdrawals whose payment has an unknown result. Their funds stay reserved. */
+  withdrawalsInReview: number;
 };
 
 export type CustodySupportState = {

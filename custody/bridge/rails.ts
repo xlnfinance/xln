@@ -440,6 +440,21 @@ export class Rails {
       .concat(this.store.unassignedDeposits());
   }
 
+  /** How much waits for an operator, on both rails: the numbers his alarm watches. */
+  waiting() {
+    return this.db
+      .query<{ unassignedReceipts: number; heldDeposits: number; withdrawalsInReview: number }, []>(
+        `SELECT
+          (SELECT COUNT(*) FROM bridge_unmatched)
+            + (SELECT COUNT(*) FROM deposits WHERE credited=0 AND user_id IS NULL) AS unassignedReceipts,
+          (SELECT COUNT(*) FROM bridge_transfers WHERE status='held')
+            + (SELECT COUNT(*) FROM deposits WHERE credited=0 AND user_id IS NOT NULL) AS heldDeposits,
+          (SELECT COUNT(*) FROM withdrawals WHERE status='failed' AND hashlock IS NULL
+            AND command_sequence IS NOT NULL) AS withdrawalsInReview`,
+      )
+      .get()!;
+  }
+
   /** Operator decision for a final payment without an owner, for example a missing memo or reference. */
   assign(id: string, owner: string) {
     // A native id is a JSON list. Every other id names a deposit of the XLN journal.

@@ -112,6 +112,9 @@ export async function api(path, body) {
   return payload;
 }
 
+/** The service answered and did nothing. After any other failure the request may still be under way. */
+export const refused = error => error.status < 500 || error.message === 'JOURNAL_STOPPED';
+
 /** These refuse one attempt before the service looks the request up. An earlier attempt may still have worked. */
 const NO_ANSWER = [401, 403, 429];
 
@@ -144,26 +147,50 @@ export function note(id, message, failed = false) {
 }
 
 const MESSAGES = {
+  BANK_DEMO_UNAVAILABLE: 'The test bank cannot take this request. Enter dollars with at most two decimals.',
   BELOW_MINIMUM_WITHDRAWAL: 'The amount is below the minimum withdrawal.',
   DAILY_WITHDRAWAL_LIMIT: 'This exceeds the limit for 24 hours. Reduce the amount or try later.',
   DEPOSITS_PAUSED: 'Deposits of this asset are paused.',
   FEE_CHANGED_REVIEW_AGAIN: 'The network fee changed. Close this window and review the withdrawal again.',
   FEE_INCREASED_REVIEW_AGAIN: 'The route fee increased. Close this window and review the withdrawal again.',
-  INVALID_DESTINATION: 'This address cannot receive this withdrawal.',
-  JOURNAL_STOPPED: 'Only cancelling orders works until an operator has checked the service.',
+  INSUFFICIENT_BOOK_DEPTH: 'There are too few orders in the book for this amount. Try a smaller amount.',
+  'Insufficient custody balance': 'Your available balance does not cover this amount. Reduce it or deposit more.',
+  INVALID_DELIVERY: 'The exchange does not know this request. Check Activity before you send again.',
+  INVALID_DESTINATION: 'This address cannot receive this withdrawal. Check it for the selected network.',
+  INVALID_NETWORK_REFERENCE: 'Enter a single receiving address.',
+  INVALID_PAYOUT: 'The exchange does not know this request. Check Activity before you send again.',
+  JOURNAL_STOPPED:
+    'Only cancelling orders works until an operator has checked the service. Your balance is safe. Try again later.',
+  LOGIN_REQUIRED: 'You are signed out. Sign in again to continue.',
+  LOGIN_WITH_RECEIVING_WALLET: 'Sign in again from the wallet that should receive the money.',
   MARKET_CANCEL_ONLY: 'This market is closing. Orders can only be cancelled.',
   MARKET_LIMIT_ONLY: 'Only limit orders are accepted right now.',
   MARKET_NOT_OPEN: 'Trading in this market has not started.',
+  MARKET_OFFLINE: 'This market is offline. Try again when it reopens.',
   MARKET_POST_ONLY: 'Only post-only orders are accepted before the opening.',
+  NATIVE_NETWORK_CHANGED: 'The network changed. Check the address and request a new quote.',
   NATIVE_NETWORK_DISABLED: 'This network is unavailable right now. Your balance is safe.',
+  NETWORK_UNAVAILABLE: 'The network is unavailable right now. Your balance is safe. Try again shortly.',
+  NO_FUNDED_ROUTE:
+    'No payment route to this wallet can carry this amount right now. Nothing was sent. Try a smaller amount or try later.',
   ORDER_BELOW_MINIMUM: 'The order value is below the minimum.',
+  PRICE_CHANGED_REVIEW_AGAIN: 'The market price changed. Edit to review a fresh quote.',
   PRICE_OUTSIDE_BAND: 'This price is too far from the market. Check it for a typing mistake.',
+  QUOTE_EXPIRED: 'This quote expired. Edit to review a fresh quote.',
+  REQUEST_FAILED: 'The exchange could not finish this request. Check Activity, then try again.',
   TOO_MANY_OPEN_ORDERS: 'Too many open orders. Cancel some first.',
   TOO_MANY_REQUESTS: 'Too many requests. Wait a few seconds.',
   TRANSFER_IN_REVIEW: 'Funds are held for reconciliation. Check Activity before making another withdrawal.',
   WITHDRAWAL_ADDRESS_NOT_APPROVED: 'Allow this address in your XLN wallet first.',
   WITHDRAWALS_PAUSED: 'Withdrawals of this asset are paused.',
 };
-export const explain = error => (Object.hasOwn(MESSAGES, error.message) ? MESSAGES[error.message] : error.message);
+
+/** `own` holds the words that one screen needs instead of the shared ones. */
+export function explain(error, own = {}) {
+  const words = { ...MESSAGES, ...own };
+  // The ledger names the asset after its refusal: "Insufficient custody balance: BTC".
+  const code = error.message.split(': ')[0];
+  return Object.hasOwn(words, code) ? words[code] : error.message;
+}
 
 export const empty = message => '<div class="empty">' + esc(message) + '</div>';

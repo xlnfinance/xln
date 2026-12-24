@@ -141,6 +141,8 @@ export class CustodyStore {
   private readonly maxSessions: number;
   private readonly depositListeners = new Map<string, Set<() => void>>();
   private readonly sessionLogoutListeners = new Map<string, Set<() => void>>();
+  /** Sessions that ended because the same wallet signed in again, and when. Only an explanation, so never stored. */
+  private readonly replacedSessions = new Map<string, number>();
   private readonly pendingDepositWakeUsers = new Set<string>();
   private depositWakeScheduled = false;
   readonly requireReserveCutover: boolean;
@@ -359,6 +361,7 @@ export class CustodyStore {
         return created;
       })
       .immediate();
+    this.rememberReplaced(evictedTokens);
     this.notifySessionsDeleted(evictedTokens);
     return session;
   }
@@ -438,6 +441,20 @@ export class CustodyStore {
       if (!listeners) continue;
       for (const listener of [...listeners]) listener();
     }
+  }
+
+  private rememberReplaced(tokens: readonly string[]): void {
+    const at = now();
+    for (const token of tokens) this.replacedSessions.set(token, at);
+    // The map keeps the order of the sign-ins. A replaced cookie lives no longer than its session would have.
+    for (const [token, replacedAt] of this.replacedSessions) {
+      if (replacedAt + SESSION_SECONDS * 1000 > at && this.replacedSessions.size <= this.maxSessions) break;
+      this.replacedSessions.delete(token);
+    }
+  }
+
+  sessionReplaced(token: string): boolean {
+    return this.replacedSessions.has(token);
   }
 
   deleteSession(token: string): void {

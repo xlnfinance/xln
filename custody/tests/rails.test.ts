@@ -97,6 +97,7 @@ describe('Native transfer reconciliation', () => {
     expect(rails.unmatched()).toHaveLength(1);
     expect(rails.listing.asset(getAsset('BTC'))).toMatchObject({ deposits: false, withdrawals: false });
     expect(rails.listing.asset(getAsset('XRP'))).toMatchObject({ deposits: true, withdrawals: true });
+    expect(rails.waiting()).toEqual({ unassignedReceipts: 1, heldDeposits: 1, withdrawalsInReview: 0 });
     // The first, uncontested amount waits for the operator instead of being credited or lost.
     expect(available()).toBe(0n);
     rails.listing.change('BTC', { deposits: true }, { actor: 'operator', note: 'checked on chain' });

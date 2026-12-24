@@ -37,6 +37,7 @@ import { createJAdapter, createXlnJsonRpcProvider, type JAdapter } from '../../.
 import type { JAdapterConfig } from '../../../jurisdiction/adapter/types';
 import { createMarketMakerServerState, resetMarketMakerServerState } from './health/market-maker';
 import { serveStaticApp } from './static-assets';
+import { exitWhenRuntimeHalts } from './exit-on-halt';
 import { hasDaemonControlAuth, parseTaggedControlBody, requireDaemonControlAuth } from './control/auth';
 import { resolveSocketPeerAddress } from './health/redaction';
 import { listLocalControlEntities } from './control/entities';
@@ -1537,6 +1538,8 @@ async function startXlnServer(opts: Partial<XlnServerOptions> = {}): Promise<voi
     // route directory. Installing directEntityInputsDispatch here previously
     // made custody search for H1 in its own server map and fail after commit.
     env.infrastructure = env.infrastructure ?? {};
+    // A person who runs his own node keeps it open and reads there what happened.
+    if (process.env['XLN_MANAGED_PARENT_PID']) exitWhenRuntimeHalts(env);
     // A daemon hosting many entities must not disappear into one long
     // synchronous frame: bounded frames keep the event loop accepting sockets
     // and answering control calls between them (same knob as hub-node).

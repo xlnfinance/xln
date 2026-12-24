@@ -63,7 +63,14 @@ test('while the journal cannot be followed the service takes no new work, says w
     }
     throw new Error('The service did not start');
   };
-  expect(await health()).toMatchObject({ ok: true, custody: { stopped: 'CUSTODY_JOURNAL_NOT_READ_YET' } });
+  expect(await health()).toMatchObject({
+    ok: false,
+    waiting: { unassignedReceipts: 0, heldDeposits: 0, withdrawalsInReview: 0 },
+    custody: { stopped: 'CUSTODY_JOURNAL_NOT_READ_YET' },
+  });
+  // The web server in front of the exchange names its visitor. What waits for the operator is not for him.
+  const visitor = await fetch(origin + '/api/health', { headers: { 'x-real-ip': '192.0.2.1' } });
+  expect(await visitor.json()).not.toHaveProperty('waiting');
   const headers = { origin, 'content-type': 'application/json', cookie: `xln_bridge_${port}=${cookie}` };
   const post = async (name: string) => {
     const response = await fetch(`${origin}/api/${name}`, { method: 'POST', headers, body: '{}' });

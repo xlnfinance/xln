@@ -1,4 +1,4 @@
-import { api, byId, decimal, group, lockDialog, money, notify, show, symbolBalance, text } from '../shared.js';
+import { api, byId, decimal, explain, group, lockDialog, money, notify, refused, show, symbolBalance, text } from '../shared.js';
 
 const supported = ['BTC', 'SOL'];
 const active = new Set(['reserved', 'sent']);
@@ -13,18 +13,9 @@ const statuses = {
 const format = (value, unit = 'USDC') => group(value) + ' ' + unit;
 const warn = message => text('payout-error', message);
 const issues = {
-  INVALID_NETWORK_REFERENCE: 'Enter a single receiving address.',
-  INVALID_DESTINATION: 'Check the destination address for the selected network.',
-  NATIVE_NETWORK_CHANGED: 'The network changed. Check the address and request a new quote.',
-  MARKET_OFFLINE: 'This market is offline. Try again when it reopens.',
-  NETWORK_UNAVAILABLE: 'The network is unavailable. Try again shortly.',
-  NATIVE_NETWORK_DISABLED: 'Withdrawals are offline for this network.',
   INSUFFICIENT_BOOK_DEPTH: 'There are too few sell orders to fill this purchase. Try a smaller amount.',
-  PRICE_CHANGED_REVIEW_AGAIN: 'The market price changed. Edit to review a fresh quote.',
-  QUOTE_EXPIRED: 'This quote expired. Edit to review a fresh quote.',
   'Insufficient custody balance': 'Your available USDC cannot cover the maximum reserve. Reduce the amount or deposit USDC.',
 };
-const explain = error => Object.hasOwn(issues, error.message) ? issues[error.message] : error.message;
 
 function explanation({ symbol, status }) {
   switch (status) {
@@ -107,7 +98,7 @@ export function createPayout(state, refresh, fund, askWallet) {
     amount.disabled = address.disabled = !enabled;
     text('payout-hint', !enabled
       ? choices.some(online) ? 'This network is offline. Select another network to continue.' : 'Bitcoin and Solana withdrawals are offline. Check back when a network is available.'
-      : 'Buy with your available USDC. The trading fee comes out of the purchase. The operator pays the network fee.');
+      : 'Buy with your available USDC. The trading fee and the network fee come out of the purchase. The review shows both.');
     let issue = '';
     if (enabled && !funded) issue = 'Deposit USDC from XLN to fund this purchase.';
     else if (enabled && amount.value.trim()) {
@@ -155,7 +146,7 @@ export function createPayout(state, refresh, fund, askWallet) {
     text('payout-status', 'Quote valid for ' + seconds + 's');
     text('payout-message', !enabled ? 'Network unavailable. Edit to request a new price.'
       : !funded ? 'Your balance no longer covers the maximum debit. Edit to deposit USDC.' : explanation(record));
-    confirm.disabled = busy || !enabled || !funded || Boolean(submissionError);
+    confirm.disabled = busy || !enabled || !funded || submissionError?.status === 400;
   }
 
   function display(next) {
@@ -169,7 +160,7 @@ export function createPayout(state, refresh, fund, askWallet) {
     const spent = !editable && record.spent != null;
     tracking = active.has(record.status) ? record.id : null;
     clearInterval(expiry);
-    warn(quoted && submissionError ? submissionError : '');
+    warn(editable && submissionError ? explain(submissionError, issues) : '');
     text('payout-title', editable ? 'Review withdrawal' : 'Chain withdrawal');
     show('payout-form', false);
     show('payout-review', true);
@@ -196,7 +187,7 @@ export function createPayout(state, refresh, fund, askWallet) {
     text('payout-tx', record.txId || '');
     text('payout-message', explanation(record));
     show('payout-edit', editable);
-    show('payout-confirm', quoted && !submissionError);
+    show('payout-confirm', quoted && submissionError?.status !== 400);
     show('payout-done', !editable);
     text('payout-done', tracking ? 'Close' : 'Done');
     if (editable) {
@@ -229,8 +220,8 @@ export function createPayout(state, refresh, fund, askWallet) {
         edit();
         warn('The saved request could not be found. Check transfer history before submitting again.');
       } else {
-        if (submit && error.status === 400) submissionError = explain(error);
-        warn(explain(error) + ' Checking the original request…');
+        if (submit && refused(error)) submissionError = error;
+        warn(explain(error, issues) + ' Checking the original request…');
       }
     } finally {
       if (current === generation) {
@@ -259,7 +250,7 @@ export function createPayout(state, refresh, fund, askWallet) {
         money(result.amount, decimals) !== money(input.amount, decimals)) throw new Error('The quote does not match the requested purchase.');
       display(result);
     } catch (error) {
-      if (current === generation) warn(explain(error));
+      if (current === generation) warn(explain(error, issues));
     } finally {
       if (current === generation) {
         setBusy(false);
@@ -276,6 +267,8 @@ export function createPayout(state, refresh, fund, askWallet) {
     tracking = record.id;
     remember(tracking);
     clearInterval(expiry);
+    submissionError = null;
+    warn('');
     setBusy(true);
     show('payout-confirm', false);
     show('payout-edit', false);

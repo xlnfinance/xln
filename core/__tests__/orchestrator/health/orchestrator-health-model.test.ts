@@ -1,7 +1,10 @@
 import { expect, test } from 'bun:test';
 
 import { deriveHubRuntimeHealth, deriveResetHealthOk } from '../../../node/orchestrator/health/health-model';
-import { deriveAggregatedSystemStatus } from '../../../node/orchestrator/health/aggregated-health-projections';
+import {
+  deriveAggregatedSystemStatus,
+  readCustodyServiceHealth,
+} from '../../../node/orchestrator/health/aggregated-health-projections';
 import { buildAggregatedMarketMakerHealth } from '../../../node/orchestrator/market-maker/health/market-maker-aggregated-health';
 import {
   createHealthRecomputer,
@@ -164,4 +167,13 @@ test('a signal-killed custody child is not reported online', () => {
 
   expect(resolveCurrentCapabilityHealth(marketMaker, custody(null), options, null, false).custodyOk).toBe(true);
   expect(resolveCurrentCapabilityHealth(marketMaker, custody('SIGKILL'), options, null, false).custodyOk).toBe(false);
+});
+
+test('the exchange is healthy only when its own service says so in full', () => {
+  const waiting = { unassignedReceipts: 1, heldDeposits: 0, withdrawalsInReview: 2 };
+  expect(readCustodyServiceHealth({ ok: true, waiting })).toEqual({ ok: true, waiting });
+  expect(readCustodyServiceHealth({ ok: false, waiting })).toEqual({ ok: false, waiting });
+  expect(readCustodyServiceHealth({ ok: true })).toEqual({ ok: false });
+  expect(readCustodyServiceHealth({ ok: true, waiting: { ...waiting, heldDeposits: '0' } })).toEqual({ ok: false });
+  expect(readCustodyServiceHealth(null)).toEqual({ ok: false });
 });

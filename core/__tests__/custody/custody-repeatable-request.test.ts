@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { repeatable } from '../../../custody/static/shared.js';
+import { explain, repeatable } from '../../../custody/static/shared.js';
 import { xlnWithdrawal } from '../../../custody/static/funds.js';
 
 const realFetch = globalThis.fetch;
@@ -49,6 +49,16 @@ test('a refused request is over, so the next one is new', async () => {
   await page('first').catch(() => null);
   await page('second').catch(() => null);
   expect(sent.map(body => body.id)).toEqual(['first', 'second']);
+});
+
+test('a refusal is explained in plain words, also when the ledger names the asset', () => {
+  const code = 'Insufficient custody balance';
+  const words = 'Your available balance does not cover this amount. Reduce it or deposit more.';
+  expect([code, code + ': BTC'].map(message => explain(new Error(message)))).toEqual([words, words]);
+  expect(explain(new Error(code + ': USDC'), { [code]: 'Deposit USDC.' })).toBe('Deposit USDC.');
+  // This one already says how much is missing.
+  const total = code + ' after fees: need 5 USDC total';
+  expect(explain(new Error(total))).toBe(total);
 });
 
 test('an invoice that needs a customer reference is refused, because a withdrawal cannot carry it', () => {

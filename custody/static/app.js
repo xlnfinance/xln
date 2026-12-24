@@ -95,7 +95,9 @@ async function refresh() {
       renderBook(state.book, pair, Boolean(data && pair.enabled), state.config.mode === 'simulation');
       lastBook = key;
     }
-    renderAccount(user.status === 'fulfilled' ? user.value : state.me);
+    const replaced = user.status === 'fulfilled' ? user.value?.replaced === true : !byId('signed-out').hidden;
+    show('signed-out', replaced);
+    renderAccount(user.status === 'rejected' ? state.me : replaced ? null : user.value);
     show('load-error', failures.length > 0);
     text('load-error', failures.join(' · '));
   } catch (error) {

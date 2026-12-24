@@ -111,6 +111,12 @@ export class XlnLogin {
     return token ? this.store.getSessionByToken(token) : null;
   }
 
+  /** This browser was signed in until the same wallet signed in somewhere else. */
+  replaced(req: Request): boolean {
+    const token = readCookie(req, this.sessionName);
+    return token !== null && this.store.sessionReplaced(token);
+  }
+
   private cancelPending(req: Request): void {
     const previous = readCookie(req, this.pendingName);
     const at = Date.now();

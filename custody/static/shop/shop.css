@@ -46,6 +46,7 @@ header { border-bottom: 1px solid var(--line); }
   font-size: 12px;
   white-space: nowrap;
 }
+.badge[hidden] { display: none; }
 .badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #c85321; }
 main { padding: clamp(20px, 3vw, 46px) 0; }
 #loading { padding: 10vh 0; text-align: center; }

@@ -52,6 +52,11 @@
     </div>
     <main class="wrap" id="trade">
       <div id="load-error" class="notice" role="alert" hidden></div>
+      <div id="signed-out" class="notice" role="status" hidden>
+        Your wallet signed in to the exchange on another device or browser, so this one was signed out. Your balance
+        and your open orders are unchanged. Sign in here to continue. If the other sign-in was not yours, do it now:
+        it ends the other session.
+      </div>
       <section class="ticker pane" aria-label="Market overview">
         <h1>
           <button id="market-trigger" aria-haspopup="dialog" disabled>
@@ -344,7 +349,6 @@
           <div><dt>Limit price</dt><dd id="payout-price"></dd></div>
           <div><dt>Trading fee</dt><dd id="payout-fee"></dd></div>
           <div><dt>Network fee</dt><dd id="payout-network-fee"></dd></div>
-          <div><dt>Network fee</dt><dd>Paid by operator</dd></div>
           <div><dt>Quoted cost</dt><dd id="payout-cost"></dd></div>
           <div><dt>Maximum reserve</dt><dd id="payout-max-cost"></dd></div>
           <div id="payout-actual" hidden><dt>USDC spent</dt><dd id="payout-spent"></dd></div>

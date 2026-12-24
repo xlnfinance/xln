@@ -25,7 +25,7 @@ type Row = {
   created: number;
   expires: number;
 };
-type Context = { walletUrl: string; entity: string; jurisdiction: string; merchant: string };
+type Context = { walletUrl: string; entity: string; jurisdiction: string; network: string; merchant: string };
 export class Shop {
   constructor(
     private store: CustodyStore,
@@ -39,6 +39,7 @@ export class Shop {
   catalog(connected: boolean) {
     return {
       name: 'Daybreak Coffee',
+      network: this.cfg.network,
       products,
       asset: asset.symbol,
       walletUrl: this.cfg.walletUrl,

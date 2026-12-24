@@ -86,7 +86,7 @@ test('worse fill inside limit rolls back trade and reservation even with existin
   expect(bridge.exchange.book('BTC-USDC').bids[0]?.amount).toBe('0.0002');
 });
 test('one external reference can only spend one funded payment', async () => {
-  const { store, user, delivery, provider } = env();
+  const { store, bridge, user, delivery, provider } = env();
   const usd = { source: 'USD', asset: 'USDC', amount: '0.50' };
   const a = await delivery.quote(user, usd),
     b = await delivery.quote(user, usd);
@@ -108,6 +108,7 @@ test('one external reference can only spend one funded payment', async () => {
   store.setWithdrawalCommandSequence(w.id, w.commandId, 1);
   store.failWithdrawalById({ id: w.id, updatedAt: Date.now(), restoreBalance: false, error: 'await settlement' });
   expect(delivery.status(user, a.id).status).toBe('review');
+  expect(bridge.rails.waiting()).toEqual({ unassignedReceipts: 0, heldDeposits: 0, withdrawalsInReview: 1 });
   expect(store.getBalanceAmount(user.userId, 1)).toBe(0n);
 });
 

@@ -273,6 +273,10 @@ async function loadShop() {
     if (!shop.products.length || shop.asset !== 'USDC') throw new Error('The menu is unavailable.');
     document.title = shop.name + ' · XLN';
     document.querySelectorAll('[data-cafe]').forEach(node => { node.textContent = shop.name; });
+    document.querySelectorAll('[data-network]').forEach(node => {
+      node.textContent = shop.network;
+      node.hidden = false;
+    });
     selected = shop.products[0];
     restore();
     renderMenu();

@@ -283,6 +283,8 @@ export const spawnBunChild = (
 
   proc.stdout.on('data', chunk => pushLines(chunk, stdoutLines));
   proc.stderr.on('data', chunk => pushLines(chunk, stderrLines));
+  // Without a listener a failed spawn or signal would end the process that owns this child, and the hubs with it.
+  proc.on('error', error => stderrLines.push(`${name} process error: ${error.message}`));
 
   const startupSecretsWritten = startupSecrets
     ? writeInheritedChildSecrets(proc, startupSecrets)
@@ -780,6 +782,7 @@ export const buildCustodyServiceLaunch = (
   auth: CustodyDaemonAuth,
   useHttps: boolean,
   hubIds: readonly string[] = [],
+  networkName = '',
 ): CustodyChildLaunch => ({
   args: ['custody/server.ts'],
   env: {
@@ -798,6 +801,7 @@ export const buildCustodyServiceLaunch = (
     CUSTODY_ENTITY_ID: identity.entityId,
     CUSTODY_SIGNER_ID: identity.signerId,
     CUSTODY_JURISDICTION_ID: options.jurisdictionId,
+    ...(networkName ? { CUSTODY_JURISDICTION_NAME: networkName } : {}),
     CUSTODY_DB_PATH: `${options.dbRoot}/custody.sqlite`,
   },
   secrets: {
@@ -821,8 +825,25 @@ export const buildSetupCustodyArgs = (
   '--gossip-poll-ms', '250',
 ];
 
+/** Waits for one step of a start, or rejects at once when the start is called off. The step ends with its child. */
+const unlessCalledOff = async <T>(signal: AbortSignal, step: Promise<T>): Promise<T> => {
+  let onAbort = (): void => undefined;
+  const calledOff = new Promise<never>((_, reject) => {
+    onAbort = () => reject(signal.reason);
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([calledOff, step]);
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
+};
+
+/** An aborted `signal` ends a start that is still waiting, and the children it has already made. */
 export const startCustodySupport = async (
   input: StartCustodySupportOptions,
+  signal: AbortSignal = new AbortController().signal,
 ): Promise<StartedCustodySupport> => {
   let daemonChild: ManagedChild | null = null;
   let custodyChild: ManagedChild | null = null;
@@ -851,30 +872,36 @@ export const startCustodySupport = async (
     const daemonAuthKey = deriveDaemonAdminKey();
     const daemonAuth = { seed: daemonAuthSeed, audience: daemonAuthAudience };
     const daemonLaunch = buildCustodyDaemonLaunch(options, shardJurisdictionsPath, daemonAuth);
+    signal.throwIfAborted();
     daemonChild = spawnBunChild('custody-daemon', daemonLaunch.args, daemonLaunch.env, daemonLaunch.secrets);
-    const [, hubIds] = await Promise.all([
+    const [, hubIds] = await unlessCalledOff(signal, Promise.all([
       waitForHttpReady(`http://127.0.0.1:${options.daemonPort}/api/health`, daemonChild, DEFAULT_CHILD_READY_TIMEOUT_MS, isDaemonHealthReady),
       discoverHubIds(options.apiBaseUrl, 3, 30_000, jurisdictionTarget),
-    ]);
-    const controlResult = await runDaemonControl(
+    ]));
+    const controlResult = await unlessCalledOff(signal, runDaemonControl(
       buildSetupCustodyArgs(options, `http://127.0.0.1:${options.daemonPort}`, hubIds),
       {
         USE_ANVIL: 'true',
       },
       { seed: options.seed, authKey: daemonAuthKey },
-    );
+    ));
 
     if (!controlResult.ok) {
       throw new Error('setup-custody returned ok=false');
     }
 
     const identity = controlResult.result;
-    await waitForCustodyRouteableState(options.apiBaseUrl, identity.entityId, hubIds);
+    await unlessCalledOff(signal, waitForCustodyRouteableState(options.apiBaseUrl, identity.entityId, hubIds));
     const custodyHttps = resolveCustodyServiceHttps();
 
-    const serviceLaunch = buildCustodyServiceLaunch(options, identity, daemonAuth, custodyHttps, hubIds);
+    const serviceLaunch = buildCustodyServiceLaunch(
+      options, identity, daemonAuth, custodyHttps, hubIds, jurisdictionTarget.name,
+    );
     custodyChild = spawnBunChild('custody-service', serviceLaunch.args, serviceLaunch.env, serviceLaunch.secrets);
-    const custodyReadyUrl = await waitForCustodyServiceReady(options.custodyPort, custodyChild, custodyHttps);
+    const custodyReadyUrl = await unlessCalledOff(
+      signal,
+      waitForCustodyServiceReady(options.custodyPort, custodyChild, custodyHttps),
+    );
     const custodyBaseUrl = new URL(custodyReadyUrl).origin;
 
     return {
