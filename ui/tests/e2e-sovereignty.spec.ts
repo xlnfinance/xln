@@ -1,4 +1,4 @@
-import { expect, flowStep, test } from './test';
+import { expect, flowStep, test, type Page } from './test';
 import { deriveRuntimeRecoveryLookupKey } from '../../core/node/storage/recovery/bundle/crypto';
 import { enterStack, fundFromHub, readWalletCheckpoint } from './stack';
 
@@ -23,6 +23,27 @@ async function towerHolds(lookupKey: string): Promise<{ available: boolean; heig
     height: Number(payload.latestReceipt?.height ?? 0),
     storedBytes: Number(payload.latestReceipt?.storedBytes ?? 0),
   };
+}
+
+/** Its two buttons stand in one row of their own size and keep off the sentence beside or above them. */
+async function expectBackupNoticeInOrder(page: Page): Promise<void> {
+  const notice = page.getByTestId('backup-notice');
+  const boxOf = async (part: ReturnType<Page['locator']>) => {
+    const box = await part.boundingBox();
+    if (!box) throw new Error('BACKUP_NOTICE_PART_NOT_SHOWN');
+    return box;
+  };
+  const buttons = notice.locator('button.btn');
+  await expect(buttons).toHaveCount(2);
+  const [frame, words, first, second] = await Promise.all(
+    [notice, notice.locator('strong').locator('..'), buttons.first(), buttons.last()].map(boxOf),
+  );
+  expect([second!.y, second!.height], 'the buttons share one row').toEqual([first!.y, first!.height]);
+  expect(second!.x, 'the buttons do not touch').toBeGreaterThanOrEqual(first!.x + first!.width + 8);
+  expect(second!.x + second!.width, 'the buttons stay inside the notice').toBeLessThanOrEqual(frame!.x + frame!.width);
+  const beside = first!.x - (words!.x + words!.width);
+  const below = first!.y - (words!.y + words!.height);
+  expect(Math.max(beside, below), 'the sentence keeps its distance from the buttons').toBeGreaterThanOrEqual(12);
 }
 
 const NOT_BACKED_UP = 'Not backed up: your balance is on this device only';
@@ -73,6 +94,13 @@ test(
     await expect(page.getByTestId('watchtower-coverage-lastresort')).toContainText(
       'No tower protects an account yet',
     );
+    const usual = page.viewportSize();
+    if (!usual) throw new Error('VIEWPORT_MISSING');
+    for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+      await page.setViewportSize(size);
+      await expectBackupNoticeInOrder(page);
+    }
+    await page.setViewportSize(usual);
     await flowStep('Add a tower.');
     await page.getByTestId('watchtower-url').fill(TOWER_URL);
     await page.getByTestId('watchtower-add').click();
