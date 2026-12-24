@@ -211,6 +211,7 @@ export const buildRuntimeJurisdictionsJson = async (env?: RuntimeReplica | null)
         status: 'active',
         chainId: Number(replica.chainId || 31337),
         entityRegistryDeploymentBlock,
+        ...(configured?.['tokens'] ? { tokens: configured['tokens'] } : {}),
         rpc: toPublicRpcUrl(String(process.env['PUBLIC_RPC'] || replica.rpcs?.[0] || '/rpc')),
         contracts: {
           account,

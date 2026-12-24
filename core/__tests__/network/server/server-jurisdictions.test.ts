@@ -155,7 +155,8 @@ describe('server jurisdiction writer', () => {
   const config = { name: 'Native TVM', chainId: 2414086651, blockTimeMs: 3000,
     rpc: 'http://127.0.0.1:18545/jsonrpc', mode: 'tron', tronFullHost: 'http://127.0.0.1:19090',
     tronSolidityHost: 'http://127.0.0.1:19091', status: 'active', explorer: '', currency: 'TRX',
-    entityRegistryDeploymentBlock: 12, contracts };
+    entityRegistryDeploymentBlock: 12, contracts,
+    tokens: { USDT: { symbol: 'USDT', decimals: 6, tokenId: 1, address: `0x${'55'.repeat(20)}` } } };
   const defaults = { timeout: 10000, retryAttempts: 3, gasLimit: 10000000 };
   withJurisdictionsPath({ version: '1', lastUpdated: '2026-10-07', defaults, jurisdictions: { native: config } });
   const env = { activeJurisdiction: 'Native TVM', state: { jReplicas: new Map([['Native TVM', {
@@ -163,7 +164,8 @@ describe('server jurisdiction writer', () => {
     entityRegistryDeploymentBlock: 12, rpcs: [config.rpc] }]]) } };
   const result = JSON.parse(String(await buildRuntimeJurisdictionsJson(env as never)));
   expect(Object.values(result.jurisdictions)[0]).toMatchObject({ mode: 'tron', blockTimeMs: 3000,
-    tronFullHost: config.tronFullHost, tronSolidityHost: config.tronSolidityHost, currency: 'TRX', explorer: '' });
+    tronFullHost: config.tronFullHost, tronSolidityHost: config.tronSolidityHost, currency: 'TRX', explorer: '',
+    tokens: config.tokens });
   expect(result.defaults).toEqual(defaults);
   const { publicNativeTransports } = await import('../../../node/api/server/rpc/tron-proxy');
   const publicResult = JSON.parse(publicNativeTransports(safeStringify(result)));

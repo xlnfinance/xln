@@ -1,6 +1,6 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { safeStringify } from '../../../protocol/serialization';
-import { preparePublicTestnetOffchainFaucet } from '../../../node/api/server/faucet/public-testnet-proxy';
+import { maybeHandlePublicTestnetHubs, preparePublicTestnetOffchainFaucet } from '../../../node/api/server/faucet/public-testnet-proxy';
 
 const testnetEnv = {
   XLN_PUBLIC_TESTNET_FAUCET_PROXY: '1',
@@ -76,5 +76,37 @@ describe('local daemon public testnet offchain faucet', () => {
     expect((tooLarge as Response).status).toBe(413);
     const noHub = await preparePublicTestnetOffchainFaucet(post(path, { hubEntityId: undefined }), '127.0.0.1', testnetEnv);
     expect((noHub as Response).status).toBe(400);
+  });
+});
+
+describe('hubs of a local testnet node', () => {
+  const ask = (query = '', origin?: string) =>
+    new Request(`http://localhost:8080/api/hubs${query}`, { headers: origin ? { origin } : {} });
+
+  test('come from the site, which alone knows its own hubs and who is online', async () => {
+    const listed = { ok: true, count: 1, hubs: [{ name: 'H1', online: true, roleSource: 'operator-config' }] };
+    const asked: string[] = [];
+    let answer = () => Response.json(listed);
+    // The site itself is outside of this test, so only its answer is given here.
+    const site = spyOn(globalThis, 'fetch').mockImplementation((async (url: string) => {
+      asked.push(url);
+      return answer();
+    }) as unknown as typeof fetch);
+    try {
+      const response = await maybeHandlePublicTestnetHubs(ask('?includeOffline=1&target=https://example.test'), '127.0.0.1', testnetEnv);
+      expect(await response!.json()).toEqual(listed);
+      expect((await maybeHandlePublicTestnetHubs(ask(), '127.0.0.1', testnetEnv))!.status).toBe(200);
+      expect(asked).toEqual(['https://xln.finance/api/hubs?includeOffline=1', 'https://xln.finance/api/hubs']);
+      answer = () => new Response('<html>', { headers: { 'content-type': 'text/html' } });
+      expect((await maybeHandlePublicTestnetHubs(ask(), '127.0.0.1', testnetEnv))!.status).toBe(502);
+      asked.length = 0;
+      expect((await maybeHandlePublicTestnetHubs(ask('', 'https://example.test'), '127.0.0.1', testnetEnv))!.status).toBe(403);
+      expect((await maybeHandlePublicTestnetHubs(ask(), '192.0.2.1', testnetEnv))!.status).toBe(403);
+      expect(await maybeHandlePublicTestnetHubs(ask(), '127.0.0.1', { ...testnetEnv, XLN_LOCAL_SIMULATION: 'true' })).toBeNull();
+      expect(await maybeHandlePublicTestnetHubs(ask(), '127.0.0.1', {})).toBeNull();
+      expect(asked).toEqual([]);
+    } finally {
+      site.mockRestore();
+    }
   });
 });
