@@ -65,7 +65,7 @@ test(
     await goHome(page);
     await page.getByTestId('test-money-choose-hub').click();
     await shot(page, '03-open-account');
-    await page.getByRole('button', { name: /^H1 hub/ }).click();
+    await choose(page.getByTestId('open-account-choice'), /^H1\b/);
     await page.getByTestId('open-account-submit').click();
     await expect(page.getByTestId('account-row').first()).toBeVisible({ timeout: 20_000 });
     await shot(page, '04-company-home');
