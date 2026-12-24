@@ -52,6 +52,8 @@ import {
   readSwapAccount,
   submitSwapPlan,
 } from '../runtime/financial/swap';
+import { noticeOrderWaits } from '../runtime/financial/order-notice';
+import { orderNoticeKey } from '../runtime/financial/outcomes';
 import { PRICE_DECIMALS, amountInputText, formatMoment, formatMoney, formatLimit, parseAmount } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
 import { useEntityCore, useWallet, type AccountView } from '../runtime/views';
@@ -539,7 +541,10 @@ export function Swap() {
       }
       await submitSwapPlan(plan);
       const deal = `${amountInputText(prepared.effectiveGive, giveMeta.decimals)} ${giveMeta.symbol} for ${amountInputText(prepared.effectiveWant, wantMeta.decimals)} ${wantMeta.symbol}`;
-      toast(`${mode === 'cross' ? 'Cross-network swap submitted' : 'Order placed'}: ${deal}. It waits until it is filled.`);
+      noticeOrderWaits(
+        plan.mode === 'cross' ? plan.crossJurisdictionIntent.orderId : plan.offerId,
+        `${mode === 'cross' ? 'Cross-network swap submitted' : 'Order placed'}: ${deal}. It waits until it is filled.`,
+      );
       setGiveText('');
       setWantText('');
     } catch (error) {
@@ -561,7 +566,7 @@ export function Swap() {
         { type: 'proposeCancelSwap', data: { counterpartyEntityId: offerCounterpartyId, offerId } },
       ]);
       useCancelRequests.getState().ask(offerId);
-      toast('Cancellation requested', 'info', `order:${offerId}`);
+      toast('Cancellation requested', 'info', orderNoticeKey(offerId));
     } catch (error) {
       toast(error instanceof Error ? error.message : String(error), 'danger');
     } finally {

@@ -95,6 +95,9 @@ export const closeReasonText = (reason: string | undefined): string =>
 
 export const cancelledByOwner = (reason: string | undefined): boolean => reason === 'cancel_request';
 
+/** One order has one notice on screen: what happens to it later takes the place of what was said before. */
+export const orderNoticeKey = (orderId: unknown): string => `order:${String(orderId)}`;
+
 type OutcomeNotice = { text: string; kind: 'info' | 'danger'; key: string };
 
 type Money = (tokenId: unknown, amount: unknown) => string;
@@ -104,7 +107,7 @@ const isZero = (amount: unknown): boolean => String(amount) === '0';
 const orderNotice = ({ name, data }: CommandOutcomeEvent, money: Money): OutcomeNotice | null => {
   // A hub reads the same events for the orders of its users.
   if (data['makerEntityId'] !== data['entityId']) return null;
-  const key = `order:${String(data['offerId'])}`;
+  const key = orderNoticeKey(data['offerId']);
   const reason = typeof data['reason'] === 'string' ? data['reason'] : undefined;
   const left = isZero(data['remainingGiveAmount']) ? '' : money(data['giveTokenId'], data['remainingGiveAmount']);
   if (name === 'SwapClosed') {
@@ -129,7 +132,7 @@ const crossNotice = ({ data }: CommandOutcomeEvent, money: Money): OutcomeNotice
     : paid
       ? `Swap across networks finished. You paid ${money(data['sourceTokenId'], data['sourceAmount'])} here. What you bought is in your account on the other network.`
       : `Swap across networks finished. You received ${money(data['targetTokenId'], data['targetAmount'])} here.`;
-  return { key: `order:${String(data['orderId'])}`, kind: 'info', text };
+  return { key: orderNoticeKey(data['orderId']), kind: 'info', text };
 };
 
 /** One notice for each command that ended, or null when nobody waits for it. */

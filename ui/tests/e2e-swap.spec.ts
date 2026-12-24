@@ -171,6 +171,7 @@ async function swapAndLock(page: Page, screenshot: string) {
   await expect(swapReceipt.getByTestId('receipt-kicker')).toHaveText('Swapped');
   await expect(swapReceipt.getByTestId('receipt-amount')).toHaveText(/^[\d.,]+ WETH$/);
   await expect(swapReceipt).toContainText(/USDC for 1 WETH/);
+  await expect(page.getByText(/^Order placed/)).toHaveCount(0);
   await swapReceipt.getByTestId('receipt-done').click();
   await expect(swapReceipt).toHaveCount(0);
   await expect
