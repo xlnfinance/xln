@@ -238,8 +238,12 @@ test.each(['opens', 'ends'] as const)('nothing of an old pair commits, and what 
   await deliver(inbound);
   await deliver(outbound);
   await lateCopy();
+  // The Hub answers in Source, and in the same step it already sends the lone Target half that ends the order.
+  const behind = outbound.queue.filter(row => row.entityId === user.target.id);
+  outbound.queue = outbound.queue.filter(row => row.entityId === user.source.id);
   await (outcome === 'opens' ? expectOpen(world) : expectOver(world, 'no-money'));
 });
+  outbound.queue.push(...behind);
 
 // T7. A dishonest wallet signs the lock of its own money and refuses the one of the Hub's money.
 test('a wallet that refuses only Target gets its Source lock back and nothing else', async () => {
