@@ -416,7 +416,7 @@ test(
       await expect(page.getByAltText('Invoice QR')).toHaveCount(0);
       await flowStep('Return to the personal wallet.');
       await selected.click();
-      await pending.locator(`[data-testid="entity-switcher-entity"][data-value="${mac.entityId}"]`).click();
+      await page.locator(`[data-testid="entity-switcher-entity"][data-value="${mac.entityId}"]`).click();
       await expect(page.getByTestId('home-entity-id')).toHaveText(mac.entityId);
       await expect(page.getByTestId('home-receive')).toBeEnabled();
       await expect(pending).toHaveCount(0);
