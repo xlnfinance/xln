@@ -337,6 +337,8 @@ export async function appointProtection(
       : { selected: entities, ended: [] };
     part.ended.push(...ended);
     if (!selected.length) return;
+    // It still takes the proofs and can use them once its operator has helped, with fee money for example.
+    if (!health.answersDisputes) part.errors.push(`${url}: this tower says that it cannot answer a dispute now`);
     encrypted ??= encryptTip(xln, env, seed);
     const encryptedBundle = await encrypted;
     if (!encryptedBundle) throw new Error('No committed state to protect yet.');

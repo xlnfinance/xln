@@ -20,9 +20,9 @@ export function ProtectionNotice() {
         {retrying.length > 0 && (
           <>
             <p>
-              <strong>Your watchtower may not have your newest account proofs.</strong> A tower or a network does not answer.
-              Your money is safe while this wallet is open, because it answers disputes itself. It tries again by itself. Keep
-              it open until this message disappears.
+              <strong>Your watchtower may not answer a dispute for you now.</strong> A tower or a network does not answer, or a
+              tower lacks money for the fee. Keep this wallet open until this message disappears. It tries again by itself, and
+              it answers disputes itself on every network that answers.
             </p>
             <details>
               <summary>Details</summary>
