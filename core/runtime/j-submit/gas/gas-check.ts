@@ -79,7 +79,7 @@ const gasOfEach = ({ jBatchState, timestamp }: EntityState): bigint[] => {
   const units: bigint[] = [];
   for (;;) {
     // An exit that is not due yet leaves too, only later.
-    const next = nextBroadcast(queue, Math.floor(timestamp / 1000)) ?? nextBroadcast(queue, Number.MAX_SAFE_INTEGER);
+    const next = nextBroadcast(queue, Math.floor(timestamp / 1000), false) ?? nextBroadcast(queue, Number.MAX_SAFE_INTEGER, false);
     if (!next) return [...sent, ...units];
     units.push(gasUnitsOf([next.selected]));
     queue = { batch: next.draft, recoveryBatches: next.recoveryBatches, ...(next.batchClass === 'dispute' ? { ordinaryNext: true } : {}) };

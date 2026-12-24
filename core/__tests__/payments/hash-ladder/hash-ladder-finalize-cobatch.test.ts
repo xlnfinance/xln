@@ -135,7 +135,7 @@ describe('hash-ladder / dispute batch ordering', () => {
     batchAddHashLadderRegistration(state, registration());
     state.batch.disputeFinalizations.push({ counterentity: counterparty } as never);
 
-    const { selected, draft: remainder } = nextBroadcast(state, 1_000_000)!;
+    const { selected, draft: remainder } = nextBroadcast(state, 1_000_000, false)!;
     expect(selected.hashLadderRegistrations).toHaveLength(1);
     expect(selected.disputeFinalizations).toHaveLength(0);
     expect(remainder.hashLadderRegistrations).toHaveLength(0);

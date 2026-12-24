@@ -346,7 +346,7 @@ test("a finalize joins the queue beside another peer's parked exit and leaves fi
     state, { type: 'disputeFinalize', data: { counterpartyEntityId: peer } }, env,
   );
   expect(newState.accounts.get(peer)!.activeDispute!.finalizeQueued).toBe(true);
-  const { selected, draft: remainder } = nextBroadcast(newState.jBatchState!, Math.floor(state.timestamp / 1000))!;
+  const { selected, draft: remainder } = nextBroadcast(newState.jBatchState!, Math.floor(state.timestamp / 1000), false)!;
   expect(selected.disputeFinalizations.map(exit => exit.counterentity)).toEqual([peer]);
   expect(remainder.disputeFinalizations.map(exit => exit.counterentity)).toEqual([entity('77')]);
 });

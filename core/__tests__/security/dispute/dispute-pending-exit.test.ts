@@ -201,11 +201,11 @@ test('timed queued exit stays mutable before T while other work can broadcast', 
   // Same exact ABI vector is pinned by the Rust Entity ingress regression.
   expect(keccak256(encodeJBatch(batch))).toBe('0xcfc1ff3f5dcbf3cdcb576ef1de18e32e18122c5e7cb19d997482dfc4b2b32fa1');
   batch.reserveToReserve.push({ receivingEntity: `0x${'44'.repeat(32)}`, tokenId: 1, amount: 1n });
-  const early = nextBroadcast({ batch }, 129)!;
+  const early = nextBroadcast({ batch }, 129, false)!;
   expect(early.selected.disputeFinalizations).toHaveLength(0);
   expect(early.selected.reserveToReserve).toHaveLength(1);
   expect(early.draft.disputeFinalizations).toEqual([exit]);
-  const ready = nextBroadcast({ batch: early.draft }, 130)!;
+  const ready = nextBroadcast({ batch: early.draft }, 130, false)!;
   expect(ready.selected.disputeFinalizations).toEqual([exit]);
   expect(ready.draft.disputeFinalizations).toHaveLength(0);
 });
