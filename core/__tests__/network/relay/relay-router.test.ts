@@ -6,12 +6,15 @@ import { verifyProfileSignature } from '../../../entity/profile/profile-signing'
 import { DaemonControlClient } from '../../../node/orchestrator/daemon-control';
 import { verifyDuringHubStartup } from '../../../node/orchestrator/hub/node/profile-verifier';
 import type { Profile } from '../../../entity/profile';
+import { reserveRelayUpgrade, type RelaySlot } from '../../../node/network/relay/admission';
+import { gossipReadFloor } from '../../../node/network/relay/read-budget';
 import { forgetRelaySocketRuntimeId } from '../../../node/network/relay/router';
 import { createHelloChallengeRegistry } from '../../../node/network/p2p/auth/hello-challenge';
 import { handleSharedRelayMessage, handleSharedRelayPong } from '../../../node/network/relay/ws-handler';
 import { routeRelayMessage } from './route-relay-message';
 import {
   createRelayStore,
+  storeVerifiedGossipProfile,
   storeVerifiedJurisdictionAnnouncement,
 } from '../../../node/network/relay/store';
 import { deserializeWsMessage, hashHelloMessage, hashRuntimeWsFrame, type RuntimeWsMessage } from '../../../node/network/p2p/ws-protocol';
@@ -42,7 +45,7 @@ const ENTITY_C = deriveSingleSignerFixtureEntityId(SEED_C, '3');
 let helloNonceCounter = 0;
 const makeHelloNonce = (): string => `nonce_${helloNonceCounter++}`;
 
-type FakeWs = { label: string; readyState?: number; close?: (code?: number, reason?: string) => void };
+type FakeWs = { label: string; data?: { relaySlot?: RelaySlot }; readyState?: number; close?: (code?: number, reason?: string) => void };
 
 const helloAuth = (runtimeId: string, seed: string, key: string, signerId = '1') => {
   const timestamp = Date.now();
@@ -345,6 +348,100 @@ test('a late close preserves waits owned by the replacement socket', async () =>
   expect(store.missedRelayTargets.get(RUNTIME_B)).toEqual(new Set([RUNTIME_A]));
   forgetRelaySocketRuntimeId(store, next);
   expect(store.missedRelayTargets.size).toBe(0);
+});
+
+describe('the price of a gossip read', () => {
+  const fillDirectory = (store: ReturnType<typeof createRelayStore>, count: number): string[] => {
+    const template = buildProfile(ENTITY_B, RUNTIME_B, KEY_B);
+    const ids = Array.from({ length: count }, (_, index) => `0x${(index + 1).toString(16).padStart(64, '0')}`);
+    for (const [index, entityId] of ids.entries()) {
+      // The first one lists all others, as a hub does, so that a lookup of one id can return a full page.
+      storeVerifiedGossipProfile(store, { ...template, entityId, publicAccounts: index === 0 ? ids.slice(1) : [] });
+    }
+    return ids;
+  };
+  const openReader = (store = createRelayStore(SERVER_RUNTIME_ID)) => {
+    let answered = 0;
+    let refused = 0;
+    const config = {
+      store,
+      send: (_ws: FakeWs, raw: Uint8Array) => {
+        // Pages are megabytes: only small frames are decoded here.
+        const message = raw.byteLength > 20_000 ? null : deserializeWsMessage(raw);
+        if (!message || message.type === 'gossip_response') answered += 1;
+        else if (message.error === 'GOSSIP_REQUEST_RATE_LIMITED') refused += 1;
+      },
+    };
+    const connect = async (peer: string | null) => {
+      const slot = peer === null ? undefined : reserveRelayUpgrade(store, new Request('http://relay.test/relay'), peer);
+      if (slot instanceof Response) throw new Error('TEST_RELAY_SLOT_REFUSED');
+      const ws: FakeWs = { label: peer ?? 'reader', readyState: 1, ...(slot ? { data: { relaySlot: slot } } : {}) };
+      await relayRoute(config, ws, signedHello(RUNTIME_A, SEED_A, KEY_A));
+      return {
+        ask: (payload: Record<string, unknown>) => relayRoute(config, ws, {
+          type: 'gossip_request', id: 'read', from: RUNTIME_A, fromEncryptionPubKey: KEY_A, to: SERVER_RUNTIME_ID, payload,
+        }),
+        announce: () => relayRoute(config, ws, {
+          type: 'gossip_announce', id: 'own', from: RUNTIME_A, fromEncryptionPubKey: KEY_A,
+          payload: { profiles: [buildProfile(ENTITY_A, RUNTIME_A, KEY_A)], jurisdictions: [] },
+        }),
+        close: () => { forgetRelaySocketRuntimeId(store, ws); slot?.release(); },
+      };
+    };
+    return { store, connect, seen: () => ({ answered, refused }) };
+  };
+
+  test.each([
+    ['a page of the directory', () => ({ set: 'default', sinceSeq: 0 })],
+    ['the neighbours of one id', (ids: string[]) => ({ ids: [ids[0]], depth: 2 })],
+  ] as const)('%s costs what it returns, and a spent budget is refused before the work', async (_name, request) => {
+    const relay = openReader();
+    const ids = fillDirectory(relay.store, 500);
+    const socket = await relay.connect(null);
+    // 60,000 profiles a minute are 120 pages of 500. Announcing has its own budget: a long read never ends a session.
+    for (let page = 0; page < 125; page += 1) await socket.ask(request(ids));
+    expect(relay.seen().answered).toBeGreaterThan(100);
+    expect(relay.seen().answered).toBeLessThanOrEqual(120);
+    expect(relay.seen().answered + relay.seen().refused).toBe(125);
+    await socket.announce();
+    expect(relay.store.gossipProfiles.has(ENTITY_A)).toBe(true);
+  }, 20_000);
+
+  test('a read that returns nothing still costs what it looks at', () => {
+    const directory = { gossipSeq: 50_000, gossipProfiles: { size: 50_000 } as ReturnType<typeof createRelayStore>['gossipProfiles'] };
+    expect(gossipReadFloor({ set: 'hubs', sinceSeq: 50_000 }, directory)).toBe(20);
+    expect(gossipReadFloor({ set: 'hubs', sinceSeq: 0 }, directory)).toBe(120);
+    expect(gossipReadFloor({ ids: [ENTITY_A] }, directory)).toBe(20);
+    for (const scan of [{ prefix: '0xffff' }, { ids: [], limit: 256 }, { ids: [ENTITY_A], set: 'default' as const }]) {
+      expect(gossipReadFloor(scan, directory)).toBe(1_200);
+    }
+  });
+
+  test('a first read of a directory above 10,000 profiles fits into one minute', async () => {
+    const relay = openReader();
+    fillDirectory(relay.store, 500);
+    const socket = await relay.connect(null);
+    for (let page = 0; page < 100; page += 1) await socket.ask({ set: 'default', sinceSeq: 0 });
+    expect(relay.seen()).toEqual({ answered: 100, refused: 0 });
+  }, 20_000);
+
+  test('a new socket brings no new budget to an address, and spends nothing of another one', async () => {
+    const relay = openReader();
+    const route = { routeTo: { source: ENTITY_A, target: ENTITY_B } };
+    const spend = async (peer: string) => {
+      const before = relay.seen().answered;
+      const socket = await relay.connect(peer);
+      for (let index = 0; index < 60; index += 1) await socket.ask(route);
+      socket.close();
+      return relay.seen().answered - before;
+    };
+    const stranger: number[] = [];
+    for (let reconnect = 0; reconnect < 6; reconnect += 1) stranger.push(await spend('203.0.113.9'));
+    expect(stranger).toEqual([50, 50, 50, 50, 0, 0]);
+    expect(await spend('198.51.100.7')).toBe(50);
+    // The services of the operator share one loopback address.
+    for (let reconnect = 0; reconnect < 6; reconnect += 1) expect(await spend('127.0.0.1')).toBe(50);
+  });
 });
 
 describe('relay-router gossip fanout', () => {

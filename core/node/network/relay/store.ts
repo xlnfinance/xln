@@ -13,7 +13,7 @@ import { normalizeRuntimeFailureCode } from '../../../protocol/errors/failure-ta
 import { isDeliveryDelivered, type DeliveryResult } from '../../../protocol/payments/delivery-result';
 import {
   DEFAULT_GOSSIP_BATCH_LIMIT,
-  selectProfileBatch,
+  selectFromDirectory,
   createRouteGraphCache,
   type RouteGraphCache,
   type GossipProfileBatchRequest,
@@ -98,6 +98,7 @@ export type RelayStore = {
   missedRelayTargets: Map<string, Set<string>>;
   maxGossipProfiles: number;
   maxGossipProfilesPerRuntime: number;
+  /** In the order of `seq`: a stored update moves to the end, so a page is read without a copy or a sort. */
   gossipProfiles: Map<string, { profile: Profile; timestamp: number; seq: number }>;
   /** Monotonic receipt sequence; every stored profile update takes the next value. */
   gossipSeq: number;
@@ -484,6 +485,7 @@ export const storeVerifiedGossipProfile = (store: RelayStore, profile: Profile):
     return false;
   }
   store.gossipSeq += 1;
+  store.gossipProfiles.delete(entityId);
   store.gossipProfiles.set(entityId, { profile: canonicalProfile, timestamp: newTs, seq: store.gossipSeq });
   store.gossipProfilesSnapshot = undefined;
   return true;
@@ -540,8 +542,8 @@ export const getProfileBatchPage = (
   const explicitLookup = request.ids !== undefined || request.routeTo !== undefined || request.prefix !== undefined;
   if (explicitLookup) {
     return {
-      profiles: selectProfileBatch(
-        getAllGossipProfiles(store),
+      profiles: selectFromDirectory(
+        { all: () => getAllGossipProfiles(store), get: entityId => store.gossipProfiles.get(entityId)?.profile },
         request,
         DEFAULT_GOSSIP_BATCH_LIMIT,
         store.routeGraphCache,
@@ -557,10 +559,9 @@ export const getProfileBatchPage = (
   const hubsOnly = request.set === 'hubs';
   const profiles: Profile[] = [];
   let cursor = sinceSeq;
-  const entries = Array.from(store.gossipProfiles.values())
-    .filter(entry => entry.seq > sinceSeq)
-    .sort((left, right) => left.seq - right.seq);
-  for (const entry of entries) {
+  if (sinceSeq === store.gossipSeq) return { profiles, cursor, hasMore: false };
+  for (const entry of store.gossipProfiles.values()) {
+    if (entry.seq <= sinceSeq) continue;
     cursor = entry.seq;
     if (!hubsOnly || entry.profile.metadata.isHub === true) profiles.push(entry.profile);
     if (profiles.length >= limit) break;

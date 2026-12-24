@@ -105,6 +105,26 @@ test('relay sinceSeq cursor returns exactly what was stored after the cursor, re
   });
 });
 
+test('a page follows the order of receipt when an old profile is announced again, and an id is found without the rest', async () => {
+  const { createRelayStore, getProfileBatchPage, storeVerifiedGossipProfile } = await import('../../../node/network/relay/store');
+  const store = createRelayStore('0x' + '1'.repeat(40));
+  for (const id of [ALICE, BOB, CAROL]) storeVerifiedGossipProfile(store, routedProfile(id, id === CAROL, []));
+  storeVerifiedGossipProfile(store, { ...routedProfile(ALICE, false, []), lastUpdated: 2 });
+  expect(getProfileBatchPage(store, { ids: [BOB.toUpperCase().replace('0X', '0x')] }).profiles.map(p => p.entityId)).toEqual([BOB]);
+  expect(store.gossipProfilesSnapshot).toBeUndefined();
+  const pages: string[][] = [];
+  for (let cursor = 0, more = true; more;) {
+    const page = getProfileBatchPage(store, { set: 'default', sinceSeq: cursor, limit: 1 });
+    pages.push(page.profiles.map(p => p.entityId));
+    cursor = page.cursor!;
+    more = page.hasMore!;
+  }
+  expect(pages).toEqual([[BOB], [CAROL], [ALICE]]);
+  expect(getProfileBatchPage(store, { set: 'hubs', sinceSeq: 0 })).toMatchObject({
+    profiles: [{ entityId: CAROL }], cursor: store.gossipSeq, hasMore: false,
+  });
+});
+
 test('relay sequence pages cannot skip profiles beyond one batch', async () => {
   const { createRelayStore, getProfileBatchPage, storeVerifiedGossipProfile } = await import('../../../node/network/relay/store');
   const count = 1_005;

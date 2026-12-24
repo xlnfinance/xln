@@ -4,6 +4,7 @@ import { resolveRequestClientIp } from '../../api/server/network/relay-direct';
 import { createFrameBudget } from '../p2p/direct-admission';
 import { MAX_WS_PREAUTH_MESSAGE_BYTES, resolveRuntimeWsMaxMessageBytes } from '../p2p/ws-protocol';
 import type { WebSocketSendResult } from '../websocket-send-result';
+import { createAddressReadBudgets, type ReadBudget } from './read-budget';
 import type { RelayStore } from './store';
 
 const MiB = 1024 * 1024;
@@ -17,6 +18,7 @@ const createPool = () => {
     hello: createFrameBudget(8_192, 32 * MiB, 8_192, 16 * MiB),
     market: createFrameBudget(512, 32 * MiB, 2_048, 16 * MiB),
     verified: createFrameBudget(16_384, 2 * maxPayload, 32_768, 128 * MiB),
+    reads: createAddressReadBudgets(),
     maxPayload,
     buffered: 0,
     waiters: new Map<RelaySlot, () => void>(),
@@ -37,6 +39,8 @@ export class RelaySlot {
     private readonly freeSocket: () => void,
     private readonly freePending: (() => void) | undefined,
     private readonly deadline: number,
+    /** Shared by all sockets of one remote address; the operator's own services have none. */
+    readonly addressReads: ReadBudget | undefined,
   ) {
     this.peer = createFrameBudget(256, pool.maxPayload, 2_048, 32 * MiB);
   }
@@ -141,7 +145,7 @@ export const reserveRelayUpgrade = (
     release?.();
     return new Response('Relay busy', { status: 429, headers: { 'Retry-After': '1' } });
   }
-  return new RelaySlot(pool, release, pending, now + HELLO_MS);
+  return new RelaySlot(pool, release, pending, now + HELLO_MS, local ? undefined : pool.reads(ip));
 };
 
 export type RelayFlow = {

@@ -109,6 +109,12 @@ export const encodeRouteToRequest = (routeTo: GossipRouteToRequest): Record<stri
   ...(routeTo.maxRoutes === undefined ? {} : { maxRoutes: routeTo.maxRoutes }),
 });
 
+/** `get` takes a lowercase entityId. A lookup by id never asks for `all`. */
+export type ProfileDirectory = {
+  all: () => readonly Profile[];
+  get: (entityId: string) => Profile | undefined;
+};
+
 export type RouteGraphCache = {
   get: (tokenId: number, profiles: readonly Profile[]) => NetworkGraph | undefined;
   set: (tokenId: number, profiles: readonly Profile[], graph: NetworkGraph) => void;
@@ -121,19 +127,17 @@ export type RouteGraphCache = {
  * lookups per rebuild.
  */
 const selectRouteProfiles = (
-  profiles: readonly Profile[],
+  directory: ProfileDirectory,
   routeTo: GossipRouteToRequest,
   graphCache?: RouteGraphCache,
 ): Profile[] => {
   const tokenId = routeTo.tokenId ?? 1;
-  const profilesByEntityId = new Map(
-    profiles.map(profile => [normalizeEntityId(profile.entityId), profile] as const),
-  );
-  const source = profilesByEntityId.get(routeTo.source);
-  const target = profilesByEntityId.get(routeTo.target);
+  const source = directory.get(routeTo.source);
+  const target = directory.get(routeTo.target);
   const selected = new Map<string, Profile>();
   if (target) selected.set(routeTo.target, target);
   if (!source || !target) return Array.from(selected.values());
+  const profiles = directory.all();
   let graph = graphCache?.get(tokenId, profiles);
   if (!graph) {
     graph = buildNetworkGraph(new Map(profiles.map(profile => [profile.entityId, profile] as const)), tokenId);
@@ -150,7 +154,7 @@ const selectRouteProfiles = (
     for (const entityId of route.path) {
       const normalized = normalizeEntityId(entityId);
       if (normalized === routeTo.source) continue;
-      const profile = profilesByEntityId.get(normalized);
+      const profile = directory.get(normalized);
       if (profile) selected.set(normalized, profile);
     }
   }
@@ -243,6 +247,18 @@ export const selectProfileBatch = (
   defaultLimit: number = DEFAULT_GOSSIP_BATCH_LIMIT,
   graphCache?: RouteGraphCache,
 ): Profile[] => {
+  const byId = new Map(profiles.map(profile => [normalizeEntityId(profile.entityId), profile] as const));
+  return selectFromDirectory(
+    { all: () => profiles, get: entityId => byId.get(entityId) }, request, defaultLimit, graphCache,
+  );
+};
+
+export const selectFromDirectory = (
+  directory: ProfileDirectory,
+  request: GossipProfileBatchRequest = {},
+  defaultLimit: number = DEFAULT_GOSSIP_BATCH_LIMIT,
+  graphCache?: RouteGraphCache,
+): Profile[] => {
   const maxBatchSize = Math.max(1, Math.floor(defaultLimit));
   const explicitMatches = new Map<string, Profile>();
   const setMatches = new Map<string, Profile>();
@@ -262,11 +278,8 @@ export const selectProfileBatch = (
     ? Math.min(maxBatchSize, Math.max(1, Math.floor(request.limit)))
     : maxBatchSize;
 
-  const profilesByEntityId = new Map(
-    profiles.map(profile => [normalizeEntityId(profile.entityId), profile] as const),
-  );
   for (const entityId of ids) {
-    const profile = profilesByEntityId.get(entityId);
+    const profile = directory.get(entityId);
     if (profile) {
       explicitMatches.set(entityId, profile);
     }
@@ -281,7 +294,7 @@ export const selectProfileBatch = (
       for (const peerId of profile.publicAccounts) {
         const normalizedPeerId = normalizeEntityId(peerId);
         if (explicitMatches.has(normalizedPeerId)) continue;
-        const peer = profilesByEntityId.get(normalizedPeerId);
+        const peer = directory.get(normalizedPeerId);
         if (!peer) continue;
         explicitMatches.set(normalizedPeerId, peer);
         next.push(peer);
@@ -298,7 +311,8 @@ export const selectProfileBatch = (
     const pageLimit = typeof request.limit === 'number' && Number.isFinite(request.limit)
       ? Math.min(maxBatchSize, Math.max(1, Math.floor(request.limit)))
       : Math.min(maxBatchSize, DEFAULT_GOSSIP_PREFIX_LIMIT);
-    prefixMatches.push(...Array.from(profilesByEntityId.entries())
+    prefixMatches.push(...directory.all()
+      .map(profile => [normalizeEntityId(profile.entityId), profile] as const)
       .filter(([entityId]) => entityId.startsWith(prefix) && entityId > after)
       .sort(([left], [right]) => compareStableText(left, right))
       .slice(0, pageLimit)
@@ -307,12 +321,12 @@ export const selectProfileBatch = (
 
   let setProfiles: Profile[] = [];
   if (set === 'hubs') {
-    setProfiles = [...profiles]
+    setProfiles = directory.all()
       .filter(isHubProfile)
       .sort(sortProfilesForBatch)
       .slice(0, boundedLimit);
   } else if (set === 'default') {
-    setProfiles = [...profiles]
+    setProfiles = [...directory.all()]
       .sort(sortProfilesForBatch)
       .slice(0, boundedLimit);
   }
@@ -324,7 +338,7 @@ export const selectProfileBatch = (
 
   const routeMatches = new Map<string, Profile>();
   if (routeTo !== undefined) {
-    for (const profile of selectRouteProfiles(profiles, routeTo, graphCache)) {
+    for (const profile of selectRouteProfiles(directory, routeTo, graphCache)) {
       routeMatches.set(normalizeEntityId(profile.entityId), profile);
     }
   }

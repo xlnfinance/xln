@@ -18,6 +18,7 @@ import {
   registerClient,
   unregisterClient,
 } from './store';
+import { createReadBudgets, GOSSIP_READS_PER_SOCKET, gossipReadFloor, type ReadBudget } from './read-budget';
 import { parseProfile, type Profile } from '../../../entity/profile';
 import { verifyProfileSignature, type ProfileVerifyResult } from '../../../entity/profile/profile-signing';
 import { verifyHelloAuth, verifyRuntimeWsFrameAuth } from '../p2p/auth/hello-auth';
@@ -43,6 +44,7 @@ type RelaySocketSession = ProbedSession & {
   runtimeId?: string;
   auth?: HelloChallengeBinding & { encryptionPubKey: string; lastAuthTimestamp: number };
   gossipBudget?: { windowStartedAt: number; profileCount: number };
+  gossipReads?: ReadBudget;
   duplicateClosing?: true;
   /** One durable incident per socket: a peer must not fill the journal with bad frames. */
   parseIncidentPersisted?: true;
@@ -159,6 +161,7 @@ export const forgetRelaySocketRuntimeId = (store: RelayStore, ws: RelaySocketLik
   delete session.runtimeId;
   delete session.auth;
   delete session.gossipBudget;
+  delete session.gossipReads;
   return runtimeId && unregisterClient(store, runtimeId, ws) ? runtimeId : null;
 };
 
@@ -199,6 +202,13 @@ const consumeGossipBudget = (ws: RelaySocketLike, profileCount: number, now = Da
   budget.profileCount += profileCount;
   session.gossipBudget = budget;
   return true;
+};
+
+/** Reads never touch the announce budget: overdrawing that one ends the session. */
+const gossipReadBudgets = (ws: RelaySocketLike): ReadBudget[] => {
+  const own = relaySocketSession(ws).gossipReads ??= createReadBudgets(GOSSIP_READS_PER_SOCKET)('socket');
+  const shared = ws.data?.relaySlot?.addressReads;
+  return shared ? [own, shared] : [own];
 };
 
 // ---------------------------------------------------------------------------
@@ -538,8 +548,10 @@ const handleSimpleRelayMessage = (context: RelayRouteContext): boolean => {
   const { config, ws, payload, type, from, to, id, traceId } = context;
   if (type === 'gossip_request') {
     const request = decodeGossipProfileBatchRequest(payload);
-    const requestCost = request.routeTo ? 200 : Math.max(1, request.ids?.length ?? 1);
-    if (!consumeGossipBudget(ws, requestCost)) {
+    const requestCost = gossipReadFloor(request, config.store);
+    const budgets = gossipReadBudgets(ws);
+    const now = Date.now();
+    if (!budgets.every(budget => budget.admits(requestCost, now))) {
       rejectFrame(context, {
         reason: 'GOSSIP_REQUEST_RATE_LIMITED',
         details: { requestCost },
@@ -550,6 +562,8 @@ const handleSimpleRelayMessage = (context: RelayRouteContext): boolean => {
     const page = getProfileBatchPage(config.store, request);
     const { profiles } = page;
     const jurisdictions = request.includeJurisdictions === true ? getAllGossipJurisdictions(config.store) : [];
+    const price = Math.max(requestCost, profiles.length + jurisdictions.length);
+    for (const budget of budgets) budget.charge(price, now);
     pushDebugEvent(config.store, {
       event: 'gossip_request',
       from,
