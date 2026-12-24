@@ -4,7 +4,11 @@ import { entityTxOpensAccount } from './open-account-match';
 import { asTokenDecimals } from '@xln/core/account/tx/units';
 import { asTokenId } from '@xln/core/protocol/units';
 import { signableAmount } from '../format';
+import { hubOpeningTxs } from '../hosted';
+import { collateralPolicyAmounts } from './collateral-policy';
 import { buildVerifiedHubOpeningTxs, openingAssetScope, resolveOpeningUsdCreditLimitMinor } from './hub-opening';
+import { DEFAULT_ACCOUNT_TOKEN_IDS } from '@xln/core/account/config/defaults';
+import { defaultAccountDisputeConfig } from '@xln/core/account/config/dispute-config';
 import { DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR } from '@xln/core/account/credit-policy/types';
 
 const hub = `0x${'ab'.repeat(32)}`;
@@ -78,9 +82,37 @@ test.each([
     primaryTokenId: asTokenId(1),
     primaryCreditAmount: amount,
     extendMultiAssetDefaults: scope.useDefaults,
+    otherAssetLimits: null,
     disputeConfig: { leftResponseSeconds: 3600, rightResponseSeconds: 86400 },
   });
   expect(txs.some(tx => tx.type === 'extendCredit')).toBe(expected);
   // Automatic collateral is on unless the caller turns it off.
   expect(txs.at(-1)).toMatchObject({ type: 'setAccountCreditPolicy', data: { maxRebalanceFeeBps: 50 } });
+});
+
+test('an Account opened by hand signs the saved limits for every main currency, as the setup of a wallet does', () => {
+  const collateral = { mode: 'autopilot', softLimitUsd: 900, hardLimitUsd: 9_000, maxFeeUsd: 20 } as const;
+  const primary = asTokenId(1);
+  const byHand = buildVerifiedHubOpeningTxs({
+    hubEntityId: hub,
+    primaryTokenId: primary,
+    primaryCreditAmount: 50_000_000_000n,
+    extendMultiAssetDefaults: true,
+    disputeConfig: defaultAccountDisputeConfig(),
+    rebalancePolicy: collateralPolicyAmounts(collateral, primary),
+    otherAssetLimits: collateral,
+  });
+  const others = DEFAULT_ACCOUNT_TOKEN_IDS.filter(id => id !== primary);
+  expect(others.length).toBeGreaterThan(0);
+  expect(byHand.filter(tx => tx.type === 'setRebalancePolicy')).toEqual(others.map(tokenId => ({
+    type: 'setRebalancePolicy',
+    data: { counterpartyEntityId: hub, tokenId, ...collateralPolicyAmounts(collateral, asTokenId(tokenId)) },
+  })));
+  const atSetup = hubOpeningTxs(
+    { collateral } as Parameters<typeof hubOpeningTxs>[0],
+    { entityId: hub, operator: true } as Parameters<typeof hubOpeningTxs>[1],
+    { kind: 'anchored', tokenId: primary, decimals: 6, usdMicros: 1_000_000n } as unknown as Parameters<typeof hubOpeningTxs>[2],
+  );
+  expect(atSetup.map(tx => tx.type)).toEqual(byHand.map(tx => tx.type));
+  expect(atSetup.filter(tx => tx.type === 'setRebalancePolicy')).toEqual(byHand.filter(tx => tx.type === 'setRebalancePolicy'));
 });

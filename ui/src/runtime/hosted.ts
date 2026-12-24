@@ -18,7 +18,6 @@ import {
   networksToOpen,
   openEachNetwork,
 } from './chain-catchup';
-import { DEFAULT_ACCOUNT_TOKEN_IDS } from '@xln/core/account/config/defaults';
 import { DEFAULT_MAX_REBALANCE_FEE_BPS, USD_CREDIT_MINOR_DECIMALS } from '@xln/core/account/credit-policy/types';
 import { wholeUsdToAnchoredAmount, type AnchoredToken } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
 import { moneyAsset } from './money-asset';
@@ -334,7 +333,7 @@ export async function openChosenHubAccounts(
 export function hubOpeningTxs(setup: WalletSetup, hub: StackHub, money: AnchoredToken): EntityTx[] {
   const automatic = setup.collateral.mode === 'autopilot';
   const creditUsd = BigInt(openingCreditUsd(hub));
-  const txs = buildVerifiedHubOpeningTxs({
+  return buildVerifiedHubOpeningTxs({
     hubEntityId: hub.entityId,
     primaryTokenId: money.tokenId,
     primaryCreditAmount: wholeUsdToAnchoredAmount(money, creditUsd),
@@ -342,17 +341,9 @@ export function hubOpeningTxs(setup: WalletSetup, hub: StackHub, money: Anchored
     extendMultiAssetDefaults: hub.operator,
     disputeConfig: defaultAccountDisputeConfig(),
     rebalancePolicy: automatic ? collateralPolicyAmounts(setup.collateral, money.tokenId) : null,
+    otherAssetLimits: automatic ? setup.collateral : null,
     maxRebalanceFeeBps: automatic ? DEFAULT_MAX_REBALANCE_FEE_BPS : 0,
   });
-  // The opening signs limits for its first asset only. The person typed them for every asset.
-  if (automatic && hub.operator) {
-    for (const tokenId of DEFAULT_ACCOUNT_TOKEN_IDS) {
-      if (tokenId === money.tokenId) continue;
-      const limits = collateralPolicyAmounts(setup.collateral, tokenId);
-      txs.push({ type: 'setRebalancePolicy', data: { counterpartyEntityId: hub.entityId, tokenId, ...limits } });
-    }
-  }
-  return txs;
 }
 
 async function openHubAccount(

@@ -4,6 +4,7 @@ import { DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR, DEFAULT_MAX_REBALANCE_FEE_BPS } fro
 import type { EntityTx } from '@xln/core/node/api/public/runtime-module';
 import { asTokenId, type TokenId } from '@xln/core/protocol/units';
 import { getHubOpeningCredit } from '@xln/frontend/lib/utils/onboarding/onboardingPreferences';
+import { collateralPolicyAmounts, type CollateralLimitsUsd } from './collateral-policy';
 
 // One decision drives both the checkbox and the opening batch. Formatting
 // differences such as trailing zeros must never change the assets granted.
@@ -23,6 +24,8 @@ export type VerifiedHubOpeningParams = Readonly<{
     hardLimit: bigint;
     maxAcceptableFee: bigint;
   } | null;
+  /** `openAccount` signs limits for the primary asset only; every other default asset takes these. */
+  otherAssetLimits: CollateralLimitsUsd | null;
   usdCreditLimitMinor?: bigint | null;
   maxRebalanceFeeBps?: number;
 }>;
@@ -93,5 +96,12 @@ export function buildVerifiedHubOpeningTxs(params: VerifiedHubOpeningParams): En
       maxRebalanceFeeBps,
     },
   });
+  if (params.extendMultiAssetDefaults && params.otherAssetLimits && maxRebalanceFeeBps > 0) {
+    for (const tokenId of DEFAULT_ACCOUNT_TOKEN_IDS) {
+      if (tokenId === params.primaryTokenId) continue;
+      const limits = collateralPolicyAmounts(params.otherAssetLimits, asTokenId(tokenId));
+      txs.push({ type: 'setRebalancePolicy', data: { counterpartyEntityId: hubEntityId, tokenId, ...limits } });
+    }
+  }
   return txs;
 }
