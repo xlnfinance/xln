@@ -8,6 +8,8 @@
   import ComparisonTable from '../comparison/ComparisonTable.svelte';
   import { AGE, ECONOMY, UNPROTECTED } from '../account/economy.ts';
   import Entries from '../account/Entries.svelte';
+  import StepDrawing from '../account/StepDrawing.svelte';
+  import DisputeScene from '../dispute/DisputeScene.svelte';
   import Formulas from './Formulas.svelte';
   import SiteFooter from '../SiteFooter.svelte';
   import SiteHeader from '../SiteHeader.svelte';
@@ -61,12 +63,15 @@
       </div>
     </section>
 
+    <DisputeScene />
+
     <section class="block site-wide" aria-labelledby="steps-title">
       <h2 id="steps-title">Keep the account. Add three things.</h2>
       <ol class="steps">
         {#each STEPS as step}
           <li>
             <AccountBar {...step.bar} label={step.label} />
+            <StepDrawing step={step.name} own={'own' in step.bar ? step.bar.own : 0} />
             <small>{step.caption}</small>
             <h3>{step.name}</h3>
             <p>{step.text}</p>
