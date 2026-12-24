@@ -2,8 +2,8 @@ import { useMemo } from 'react';
 import { hashToAvatar } from '@xln/core/presentation/identity-display';
 import '../styles/identicon.css';
 
-/** A name inside a line of text, a row of a list, and the title of a page. No other size exists. */
-const SIZES = { line: 20, row: 32, title: 40 } as const;
+/** A name inside a line of text, a chosen value in a field, a row of a list, and the title of a page. No other size exists. */
+const SIZES = { line: 20, field: 24, row: 32, title: 40 } as const;
 
 /**
  * The picture of a person, a company, a hub, a signer or an own wallet. It is drawn from the id alone, by the function

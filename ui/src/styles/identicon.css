@@ -1,19 +1,18 @@
-/* The shapes reach into the corners of a square, so they stand inside the circle and are never cut. The disc is light in
-   both themes, because the colours of the drawing are made for a light ground. */
+/* The drawing is square, so it takes 76 % of the circle and no corner is cut. */
+:root { --picture: #f4f4f5; }
+:root[data-theme='dark'] { --picture: #ffffff; }
 .identicon {
 	display: inline-block;
 	flex: none;
 	box-sizing: border-box;
+	padding: 2.4px;
 	border-radius: 50%;
-	background: #f1f1f3;
-	object-fit: contain;
+	background: var(--picture);
 	vertical-align: middle;
 }
-.identicon[data-size='line'] { width: 20px; height: 20px; padding: 1px; }
-.identicon[data-size='row'] { width: 32px; height: 32px; padding: 2px; }
-.identicon[data-size='title'] { width: 40px; height: 40px; padding: 3px; }
-/* The disc must still be seen on white paper. */
-:root[data-theme='light'] .identicon { background: #ececef; }
+.identicon[data-size='field'] { padding: 2.9px; }
+.identicon[data-size='row'] { padding: 3.8px; }
+.identicon[data-size='title'] { padding: 4.8px; }
 
 /* A name with its picture in a running line: the middle of the picture is the middle of the first line of the name. */
 .identity { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
