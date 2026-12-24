@@ -36,6 +36,21 @@ test('the company form comes back as it was typed, until the wallet is locked', 
   expect(page()).not.toContain('Corner Bakery');
 });
 
+test('a founder who can decide alone is told so before anybody signs, and is not refused', () => {
+  const form = (quorum: string) => {
+    useApp.getState().keepFormationDraft({
+      network: 'Testnet', signerId: me, name: 'Corner Bakery', quorum, approval: null,
+      directors: [{ address: me, weight: '1' }, { address: `0x${'33'.repeat(20)}`, weight: '1' }],
+    });
+    return page();
+  };
+  const alone = form('1');
+  expect(alone).toContain('Raise the votes needed if every payment should have a second signature.');
+  expect(alone).toContain('data-testid="formation-request"');
+  expect(form('2')).not.toContain('formation-sole-control');
+  useApp.getState().keepFormationDraft(null);
+});
+
 test('a paid registration is named until the network confirms it', () => {
   const pending = {
     status: 'pending', request: { intentId: '0x0a', entities: [{ name: 'Corner Bakery' }] },

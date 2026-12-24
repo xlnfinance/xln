@@ -3,6 +3,7 @@ import { confirmBoardSeat, type BoardApproval } from '../../runtime/financial/fo
 import {
   createBoardConsent,
   parseBoardConsent,
+  soleControl,
   verifyBoardConsent,
   type BoardConsentContext,
   type BoardConsentDraft,
@@ -314,6 +315,7 @@ export function JoinBoard({ context, network }: { context: BoardConsentContext; 
     }
   }
   const reviewed = request;
+  const alone = request && soleControl(request, context.signerId);
   async function approve() {
     if (!reviewed || busy) return;
     setBusy(true);
@@ -329,47 +331,50 @@ export function JoinBoard({ context, network }: { context: BoardConsentContext; 
   return (
     <details className="board-invite" data-testid="board-join">
       <summary>Join an organization on this device</summary>
-      <ScanInput
-        title="Board invitation"
-        id="board-invite"
-        value={input}
-        onChange={value => {
-          setInput(value);
-          setError('');
-          setResponse(undefined);
-        }}
-      />
-      <Failure error={invalid} />
-      {joining && <JoinDevice key={input} text={input} />}
-      {request && (
-        <div className="board-review">
-          <b>
-            {request.name} · {network} · Chain {request.chainId}
-          </b>
-          <span>
-            Registry <CopyId value={request.registry} label="Registry" />
-          </span>
-          <BoardMembers members={request.members} signerId={context.signerId} threshold={request.threshold} />
-          <p className="note">
-            Check the name and every seat with the organizer. You only agree to this seat on the test network. You allow no
-            payment, no access to your wallet and no legal filing.
-          </p>
-          {response?.source === input ? (
-            <Transfer value={response.value} title="Return this signature to the organizer" id="board-signature" />
-          ) : (
-            <button
-              className="btn primary"
-              type="button"
-              data-testid="board-consent-sign"
-              disabled={busy}
-              onClick={() => void approve()}
-            >
-              Confirm my seat
-            </button>
-          )}
-        </div>
-      )}
-      <Failure error={error} />
+      <div className="board-review">
+        <ScanInput
+          title="Board invitation"
+          id="board-invite"
+          value={input}
+          onChange={value => {
+            setInput(value);
+            setError('');
+            setResponse(undefined);
+          }}
+        />
+        <Failure error={invalid} />
+        {joining && <JoinDevice key={input} text={input} />}
+        {request && (
+          <div className="board-review">
+            <b>
+              {request.name} · {network} · Chain {request.chainId}
+            </b>
+            <span>
+              Registry <CopyId value={request.registry} label="Registry" />
+            </span>
+            <BoardMembers members={request.members} signerId={context.signerId} threshold={request.threshold} />
+            {alone && <p className="note" data-testid="board-sole-control">{alone}</p>}
+            <p className="note">
+              Check the name and every seat with the organizer. You only agree to this seat on the test network. You allow no
+              payment, no access to your wallet and no legal filing.
+            </p>
+            {response?.source === input ? (
+              <Transfer value={response.value} title="Return this signature to the organizer" id="board-signature" />
+            ) : (
+              <button
+                className="btn primary"
+                type="button"
+                data-testid="board-consent-sign"
+                disabled={busy}
+                onClick={() => void approve()}
+              >
+                Confirm my seat
+              </button>
+            )}
+          </div>
+        )}
+        <Failure error={error} />
+      </div>
     </details>
   );
 }

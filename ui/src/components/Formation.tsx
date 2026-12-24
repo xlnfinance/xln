@@ -3,14 +3,15 @@ import { Link, useLocation } from 'react-router-dom';
 import { getEmbeddedEnv } from '../runtime/adapter';
 import { useApp } from '../runtime/store';
 import { useWallet } from '../runtime/views';
-import { formEntity, parseFormationBoard, type BoardApproval } from '../runtime/financial/formation';
+import { formEntity, type BoardApproval } from '../runtime/financial/formation';
 import { nativeGasAsset } from '../runtime/financial/move';
 import { walletSignerOn } from '../runtime/wallet-signers';
 import { switchActiveEntity } from '../runtime/entities';
 import type { NumberedRegistrationRecord } from '@xln/core/runtime/types';
 import { withPerfWatchdog } from '../runtime/perf-watchdog';
 import { isDemoNetwork } from '../../../frontend/src/lib/config/demo-accounts';
-import { MAX_BOARD_DIRECTORS, type BoardDirectorDraft } from '../runtime/financial/boardroom';
+import { soleControl } from '../runtime/financial/board-consent';
+import { MAX_BOARD_DIRECTORS, parseFormationBoard, type BoardDirectorDraft } from '../runtime/financial/boardroom-view';
 import { isTronChainId } from '@xln/core/jurisdiction/adapter/chain-ids';
 import { InviteBoard, JoinBoard } from './ownership/BoardConsent';
 import { BoardQuorumDonut } from './ownership/BoardQuorumDonut';
@@ -106,6 +107,7 @@ export function BoardForm({
     }
   })();
   const valid = typeof board !== 'string';
+  const alone = valid ? soleControl(board, signerId) : null;
   const waiting = valid && board.threshold > (board.members[0]?.weight ?? 0);
   const hasConsent = directors.length === 1 || approval?.signatures.length === directors.length - 1;
   const ready = hasConsent && valid && name.trim() && signerId && commandReady && !busy && !result;
@@ -321,6 +323,11 @@ export function BoardForm({
                 {board}
               </p>
             )}
+            {alone && (
+              <p className="note" role="status" data-testid="formation-sole-control">
+                {alone} Raise the votes needed if every payment should have a second signature.
+              </p>
+            )}
           </section>
 
           <div className="formation-outcome">
@@ -332,7 +339,7 @@ export function BoardForm({
             <Charter />
             {directors.length > 1 && (
               <p className="note issue">
-                Only on a test network. After you register, connect the device of every signer: the board cannot sign before that.
+                Only on a test network. After you register, connect the device of every signer{waiting ? ': the board cannot sign before that' : ''}.
               </p>
             )}
             {valid && directors.length > 1 && name.trim() && (

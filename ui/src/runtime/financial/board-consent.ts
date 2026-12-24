@@ -12,9 +12,10 @@ import { isBoardName } from '@xln/core/runtime/registration/entity-creation/cryp
 import {
   assertFormationNetwork,
   MAX_BOARD_DIRECTORS,
-  parseFormationBoard as parseSeats,
+  parseFormationBoard,
   type BoardDirectorDraft,
 } from './boardroom-view';
+import { shortId } from '../format';
 
 const ACTION = 'XLN_TESTNET_BOARD_SEAT_ONLY';
 const VERSION = 1;
@@ -42,14 +43,20 @@ function address(value: string): string {
   return value.toLowerCase();
 }
 
-/** Consent to register is not a connected replica. A founder must not open shared funds alone. */
-export function parseFormationBoard(signerId: string, directors: readonly BoardDirectorDraft[], thresholdText: string) {
-  const board = parseSeats(signerId, directors, thresholdText);
-  const creator = board.members[0];
-  if (board.members.length > 1 && creator && creator.weight >= board.threshold) {
-    throw new Error('A shared board must require a second signer. Raise the threshold or reduce your voting weight.');
-  }
-  return board;
+/**
+ * The votes needed are the choice of the owner, so a member who reaches them alone is allowed. Everybody reads it before
+ * they sign. Null when each decision takes two signatures, or when the board is one person anyway.
+ */
+export function soleControl({ members, threshold }: Pick<BoardConsentRequest, 'members' | 'threshold'>, signerId: string): string | null {
+  if (members.length < 2) return null;
+  const isSelf = ({ name }: { name: string }): boolean => name === signerId.toLowerCase();
+  const sole = members.filter(({ weight }) => weight >= threshold);
+  const first = sole.find(isSelf) ?? sole[0];
+  if (!first) return null;
+  const others = sole.filter(member => member !== first);
+  const [other] = others;
+  const also = !other ? '' : others.length === 1 ? `, and so can ${shortId(other.name)}` : `, and so can each of ${others.length} other signers`;
+  return `${isSelf(first) ? 'You' : shortId(first.name)} alone can move this company's money${also}.`;
 }
 
 function boardDetails(draft: BoardConsentDraft) {

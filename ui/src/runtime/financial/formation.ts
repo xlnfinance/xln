@@ -1,15 +1,14 @@
 import { Wallet } from 'ethers';
 import { deriveInitialBoardSeed } from '@xln/core/runtime/registration/entity-creation/crypto';
-import { assertBoardConsents, parseFormationBoard, signBoardConsent, type BoardConsentRequest } from './board-consent';
+import { assertBoardConsents, signBoardConsent, type BoardConsentRequest } from './board-consent';
 import { WalletCommandsPausedError } from '../commands';
-import { assertFormationNetwork, type BoardDirectorDraft } from './boardroom-view';
+import { assertFormationNetwork, parseFormationBoard, type BoardDirectorDraft } from './boardroom-view';
 import { isTronChainId } from '@xln/core/node/api/public/runtime-module';
 import { getAdapter, getEmbeddedEnv, requireAdapter } from '../adapter';
 import { getXLN } from '../xln-loader';
 import { useApp } from '../store';
 import { derivePrivateKey, runtimeIdForSeed, walletSignerIndex } from '../keys';
 
-export { parseFormationBoard };
 export type BoardApproval = { request: BoardConsentRequest; signatures: string[] };
 export type FormationForm = {
   network: string;

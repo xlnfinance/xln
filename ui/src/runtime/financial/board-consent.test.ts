@@ -4,12 +4,13 @@ import { deriveInitialBoardSeed } from '@xln/core/runtime/registration/entity-cr
 import {
   assertBoardConsents,
   createBoardConsent,
-  parseFormationBoard,
   parseBoardConsent,
+  soleControl,
   signBoardConsent,
   verifyBoardConsent,
   type BoardConsentDraft,
 } from './board-consent';
+import { shortId } from '../format';
 
 const mac = Wallet.createRandom();
 const phone = Wallet.createRandom();
@@ -174,16 +175,32 @@ describe('Testnet board seat consent', () => {
     }
   });
 
-  test('rejects a shared board that can start with the creator alone, before invitation and before registration', () => {
-    const request = createBoardConsent(draft);
-    expect(() => parseFormationBoard(mac.address, directors, '1')).toThrow(/second signer/);
-    expect(() => createBoardConsent({ ...draft, thresholdText: '1' })).toThrow(/second signer/);
-    expect(() => parseBoardConsent(JSON.stringify({ ...request, threshold: 1 }), device)).toThrow(/second signer/);
-    expect(() => assertBoardConsents(request, { ...draft, thresholdText: '1' }, [])).toThrow(/second signer/);
-    expect(parseFormationBoard(mac.address, directors.slice(0, 1), '1').threshold).toBe(1);
+  test('the owner may let one signer decide alone, and everybody reads it before they sign', async () => {
+    const guests = [phone, Wallet.createRandom(), Wallet.createRandom()];
+    const short = (wallet: { address: string }) => shortId(wallet.address.toLowerCase());
+    const form = async (invited: typeof guests, thresholdText: string, weights: string[] = []) => {
+      const seats = [mac, ...invited].map(({ address }, index) => ({ address, weight: weights[index] ?? '1' }));
+      const next = { ...draft, directors: seats, thresholdText };
+      const request = createBoardConsent(next);
+      const signatures = await Promise.all(invited.map(guest => {
+        const context = { ...network, signerId: guest.address };
+        return signBoardConsent(parseBoardConsent(JSON.stringify(request), context), context, guest);
+      }));
+      expect(() => assertBoardConsents(request, next, signatures)).not.toThrow();
+      return { creator: soleControl(request, mac.address), guest: soleControl(request, phone.address) };
+    };
+    expect(await form([phone], '1')).toEqual({
+      creator: `You alone can move this company's money, and so can ${short(phone)}.`,
+      guest: `You alone can move this company's money, and so can ${short(mac)}.`,
+    });
+    expect((await form(guests, '1')).creator).toBe("You alone can move this company's money, and so can each of 3 other signers.");
+    expect((await form([phone], '2', ['2', '1'])).creator).toBe("You alone can move this company's money.");
+    expect((await form([phone], '2', ['1', '2'])).creator).toBe(`${short(phone)} alone can move this company's money.`);
+    expect(await form([phone], '2')).toEqual({ creator: null, guest: null });
+    expect(soleControl({ members: [{ name: mac.address.toLowerCase(), weight: 1 }], threshold: 1 }, mac.address)).toBeNull();
   });
 
-  test('weighted boards require each other seat exactly once and cannot grant the creator sole control', async () => {
+  test('weighted boards require each other seat exactly once', async () => {
     const third = Wallet.createRandom();
     const proposer = { address: mac.address, weight: '3' };
     const weighted = {
@@ -191,7 +208,6 @@ describe('Testnet board seat consent', () => {
       directors: [proposer, { address: phone.address, weight: '1' }, { address: third.address, weight: '1' }],
       thresholdText: '4',
     };
-    expect(() => createBoardConsent({ ...weighted, thresholdText: '3' })).toThrow(/second signer/);
     const request = createBoardConsent(weighted);
     const a = await signBoardConsent(request, device, phone);
     const b = await signBoardConsent(request, { ...device, signerId: third.address }, third);

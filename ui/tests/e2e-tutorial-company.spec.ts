@@ -342,6 +342,11 @@ test(
       await expect(form.getByLabel('Director 2 address')).toHaveValue(partner);
       await expect(form.getByLabel('Votes needed')).toHaveValue('2');
       await expect(form.getByTestId('formation-board-donut')).toContainText('2 / 2');
+      const sole = form.getByTestId('formation-sole-control');
+      await expect(sole).toHaveCount(0);
+      await form.getByLabel('Votes needed').fill('1');
+      await expect(sole).toContainText('You alone can move this company\'s money');
+      await expect(request).toBeEnabled();
       await form.getByLabel('Votes needed').fill('3');
       await expect(request).toHaveCount(0);
       await expect(submit).toBeDisabled();
