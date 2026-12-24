@@ -2297,14 +2297,7 @@ const runShard = async (
   return result;
 };
 
-async function main(): Promise<void> {
-  if (process.argv.slice(2).some(arg => arg === '--help' || arg === '-h')) {
-    console.log(ISOLATED_E2E_RUNNER_USAGE);
-    return;
-  }
-  assertCheckEnvironment();
-  canonicalHubEngine('H1');
-  const args = parseArgs();
+async function main(args: CliArgs): Promise<void> {
   const exactRequestedTarget = args.pwFiles.length === 1 && /^.+\.spec\.ts::.+$/.test(args.pwFiles[0] ?? '');
   assertE2ESelectionMayStart(args.pwFiles);
   // Artifact retention changes only deletion policy. Every top-level run must
@@ -2697,26 +2690,30 @@ async function main(): Promise<void> {
   }
 }
 
-if (import.meta.main) {
-  // Printing usage starts nothing, so it must not take the machine-wide lock
-  // (which also resolves a git common dir and therefore cannot run outside a
-  // checkout). `main` answers --help before parsing anything else.
-  const usageOnly = process.argv.slice(2).some(arg => arg === '--help' || arg === '-h');
-  if (!usageOnly) assertCheckEnvironment();
+const start = async (): Promise<void> => {
+  // Usage and a refused command start nothing, so both answer before the wait for the machine-wide lock.
+  if (process.argv.slice(2).some(arg => arg === '--help' || arg === '-h')) {
+    console.log(ISOLATED_E2E_RUNNER_USAGE);
+    return;
+  }
+  assertCheckEnvironment();
+  canonicalHubEngine('H1');
+  const args = parseArgs();
   // One machine, several agent worktrees: a browser batch and an HLT stand
   // must not share 32 cores, or both results are noise. See tools/stand-lock.ts.
-  const standLock =
-    usageOnly || process.env[STAND_LOCK_DISABLE_ENV] === '1' || process.env[STAND_LOCK_TOKEN_ENV]
-      ? null
-      : await acquireStandLock({
-          reason: 'e2e-parallel-isolated',
-          waitMs: Number(process.env['XLN_STAND_LOCK_WAIT_MS'] || '1800000'),
-        });
-  if (standLock) {
+  if (process.env[STAND_LOCK_DISABLE_ENV] !== '1' && !process.env[STAND_LOCK_TOKEN_ENV]) {
+    const standLock = await acquireStandLock({
+      reason: 'e2e-parallel-isolated',
+      waitMs: Number(process.env['XLN_STAND_LOCK_WAIT_MS'] || '1800000'),
+    });
     process.env[STAND_LOCK_TOKEN_ENV] = standLock.token;
     process.on('exit', () => releaseStandLock(standLock));
   }
-  main().catch(err => {
+  await main(args);
+};
+
+if (import.meta.main) {
+  start().catch(err => {
     console.error('E2E isolated parallel runner failed:', (err as Error).message);
     process.exit(1);
   });

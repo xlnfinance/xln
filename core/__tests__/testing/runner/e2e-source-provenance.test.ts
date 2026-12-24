@@ -40,14 +40,18 @@ test('TS provenance binds bytes despite identical size and mtime', () => {
   }
 });
 
-test('ordinary E2E rejects retired engines before arguments, cleanup or build', () => {
+test('ordinary E2E rejects retired engines before the stand lock, cleanup or build', () => {
   for (const engine of ['rust', 'ts']) {
     // This forbidden flag stops before cleanup even if engine validation regresses.
     const result = spawnSync(
       process.execPath,
       ['core/scripts/e2e/runners/run-e2e-parallel-isolated.ts', '--base-port=1'],
       {
-        env: { ...process.env, XLN_HLT_ENGINE: engine, XLN_RSCORE_BINARY: '/missing/native' },
+        // Whoever reaches the machine-wide lock with this slot count fails with another error.
+        env: {
+          ...process.env, XLN_HLT_ENGINE: engine, XLN_RSCORE_BINARY: '/missing/native',
+          XLN_STAND_LOCK_SLOTS: '0', XLN_STAND_LOCK_TOKEN: undefined, XLN_STAND_LOCK_DISABLED: undefined,
+        },
         encoding: 'utf8',
         timeout: 10_000,
       },
