@@ -1,6 +1,9 @@
 //! Compact graph DTO from the current committed Runtime and its account read heads.
+use std::collections::BTreeMap;
+
+use num_bigint::BigInt;
 use serde_json::{Value, json};
-use xln_rscore_engine::{AccountConsensus, StateError, canonical_tx_value};
+use xln_rscore_engine::{AccountConsensus, AccountTx, StateError, canonical_tx_value};
 use xln_rscore_protocol::CanonicalValue;
 use xln_rscore_runtime::{ResidentRuntimeService, tagged_json_from_canonical_value};
 
@@ -15,7 +18,7 @@ fn select(value: &Value, fields: &[&str]) -> Value {
             .collect(),
     )
 }
-fn activities(txs: &[xln_rscore_engine::AccountTx]) -> Result<Value, StateError> {
+fn activities(txs: &[AccountTx]) -> Result<Value, StateError> {
     let rows = txs
         .iter()
         .skip(txs.len().saturating_sub(2))
@@ -29,6 +32,34 @@ fn activities(txs: &[xln_rscore_engine::AccountTx]) -> Result<Value, StateError>
             );
             row["type"] = wire["type"].clone();
             Ok(row)
+        })
+        .collect::<Result<Vec<_>, StateError>>()?;
+    Ok(Value::Array(rows))
+}
+/// Trusted payments that this Entity took and has not passed on, one sum per token.
+/// Parity target: `owedToPayee` (core/account/consensus/held-forward.ts).
+fn owed(txs: &[AccountTx]) -> Result<Value, StateError> {
+    let mut sums = BTreeMap::new();
+    for tx in txs.iter().filter(|tx| tx.is_held_trusted_forward()) {
+        let AccountTx::DirectPayment {
+            token_id,
+            amount,
+            to_entity_id,
+            ..
+        } = tx
+        else {
+            continue;
+        };
+        sums.entry(token_id.get())
+            .or_insert_with(|| (to_entity_id, BigInt::from(0)))
+            .1 += amount;
+    }
+    let rows = sums
+        .into_iter()
+        .map(|(token_id, (payee, amount))| {
+            let amount = tagged_json_from_canonical_value(&CanonicalValue::BigInt(amount))
+                .map_err(|e| StateError::Envelope(e.to_string()))?;
+            Ok(json!({"toEntityId": payee, "tokenId": token_id, "amount": amount}))
         })
         .collect::<Result<Vec<_>, StateError>>()?;
     Ok(Value::Array(rows))
@@ -66,6 +97,7 @@ fn account(account: &AccountConsensus) -> Result<CanonicalValue, StateError> {
         .map_err(|e| StateError::Envelope(e.to_string()))?;
     result["mempool"] = activities(account.mempool())?;
     result["mempoolCount"] = json!(account.mempool().len());
+    result["owed"] = owed(account.mempool())?;
     result["currentFrame"] = wire["currentFrame"].clone();
     result["currentFrame"]["accountTxCount"] =
         json!(account.current().map_or(0, |f| f.frame.txs.len()));
@@ -257,4 +289,41 @@ fn append_endpoints(
             .cmp(&b["summary"]["entityId"].as_str())
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use xln_rscore_engine::{DeliveryMode, TokenId};
+
+    #[test]
+    fn the_operator_reads_one_sum_per_token_of_what_the_hub_still_owes() {
+        let payment = |token: u32, amount: u32, gateway: &str| AccountTx::DirectPayment {
+            token_id: TokenId::new(token).expect("token"),
+            amount: amount.into(),
+            forward_amount: None,
+            route: vec!["payee".into()],
+            description: None,
+            from_entity_id: "hub".into(),
+            to_entity_id: "payee".into(),
+            delivery_mode: DeliveryMode::Trusted,
+            trusted_gateway_entity_id: Some(gateway.into()),
+        };
+        let queue = [
+            payment(2, 5, "hub"),
+            payment(1, 500, "hub"),
+            payment(1, 7, "payee"),
+            payment(1, 20, "hub"),
+        ];
+        let sum = |amount: u32| {
+            tagged_json_from_canonical_value(&CanonicalValue::BigInt(amount.into())).expect("sum")
+        };
+        assert_eq!(
+            owed(&queue).expect("owed"),
+            json!([
+                {"toEntityId": "payee", "tokenId": 1, "amount": sum(520)},
+                {"toEntityId": "payee", "tokenId": 2, "amount": sum(5)},
+            ])
+        );
+    }
 }

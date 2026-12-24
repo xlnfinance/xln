@@ -6,9 +6,10 @@ import { describe, expect, test } from 'bun:test';
 
 import { LIMITS } from '../../../../config/constants';
 import { classifyAccountWork } from '../../../../entity/account/account-work-flags';
+import { applyAccountEnvelopeUpdate, type AccountEnvelopeUpdate } from '../../../../account/envelope/entity-update';
 import { deriveDelta } from '../../../../account/utils';
 import {
-  accountOf, balance, deliver, expectActive, join, local, openNet, pay, putAccount, resend, restart, settle, START,
+  accountOf, balance, deliver, expectActive, join, local, openNet, pay, putAccount, resend, restart, settle, START, storedAccount,
   type Net, type Party, type Sent,
 } from '../../../helpers/consensus/entity-net';
 
@@ -115,6 +116,33 @@ test.each([{ userIsLeft: true }, { userIsLeft: false }])('a payee that refuses m
   await settle(net, await pay(net, user, hub, 5_000n, START + 5), START + 5);
   expect([balance(user, hub), held(net)]).toEqual([before[1] - 4_500n, []]);
   expectActive(net);
+});
+
+test.each([{ userIsLeft: true }, { userIsLeft: false }])('the hub still owes the money after a dispute with the payee and a restart: %p', async ({ userIsLeft }) => {
+  const net = await openNet(userIsLeft);
+  const { hub, user, payer } = net;
+  await settle(net, await pay(net, hub, user, room(hub, user), START + 1), START + 1);
+  await settle(net, await trusted(net, 500n, START + 2), START + 2);
+  const paid = balance(payer, hub);
+  const stage = (update: AccountEnvelopeUpdate): void => {
+    // A copy of its own, as a restarted hub reads it.
+    const account = storedAccount(hub, user);
+    applyAccountEnvelopeUpdate(account, update);
+    putAccount(hub, user, account);
+    restart(hub, user);
+    expect(held(net)).toEqual([500n]);
+    expect(classifyAccountWork(hub.id, user.id, accountOf(hub, user))).toBe(0 as never);
+  };
+  stage({ type: 'replaceDisputeLifecycle', status: 'dispute_preparing' });
+  stage({ type: 'replaceDisputeLifecycle', status: 'disputed' });
+  stage({ type: 'applyDisputeFinality', finality: { kind: 'dispute_finalized', finalizedJNonce: 9, finalizedTokenIds: [1] } });
+  // The dispute left the credit line, so there is room on paper. A closed Account sends nothing all the same.
+  expect(room(hub, user)).toBeGreaterThan(500n);
+  expect(await resend(net, START + 3)).toEqual([]);
+  expect([balance(payer, hub), held(net)]).toEqual([paid, [500n]]);
+  // A payment that comes now is refused, so its payer keeps the money.
+  await settle(net, await trusted(net, 70n, START + 4), START + 4);
+  expect([balance(payer, hub), held(net)]).toEqual([paid, [500n]]);
 });
 
 test('a full list refuses the next Trusted payment without loss, and the payer goes on', async () => {

@@ -2,6 +2,7 @@ import { haltRuntimeFailure } from "../../../protocol/errors/failure-taxonomy";
 
 import type { AccountReplica, AccountTx } from '../../../types/account';
 import { prependUniqueMempoolTxs } from '../helpers';
+import { isHeldTrustedForward } from '../held-forward';
 import { createStructuredLogger } from '../../../support/logger';
 
 const disputePolicyLog = createStructuredLogger('account.dispute-policy');
@@ -46,7 +47,8 @@ export const openAccountProposal = (
  * answer the start with it, so the start still has to bind our arguments to that exact proof.
  */
 export const freezeAccountForDisputePreparation = (account: AccountReplica): void => {
-  account.mempool = account.mempool.filter(tx => isAccountControlTx(tx.type) || isDisputeEvidenceAccountTx(tx));
+  account.mempool = account.mempool.filter(tx =>
+    isAccountControlTx(tx.type) || isDisputeEvidenceAccountTx(tx) || isHeldTrustedForward(tx));
   disputePolicyLog.info('prepare', {
     leftEntity: account.state.leftEntity,
     rightEntity: account.state.rightEntity,
@@ -55,14 +57,21 @@ export const freezeAccountForDisputePreparation = (account: AccountReplica): voi
   });
 };
 
-/** On-chain finality owns the economics from here, so the proposal and every J claim are gone. */
+/**
+ * On-chain finality owns the economics from here, so the proposal and every J claim are gone.
+ *
+ * What the hub took for the payee without a lock stays queued as the record of what it owes. The closed Account never
+ * sends it. A held payment inside the unanswered proposal is in doubt: the payee has our signature on it and may win
+ * the dispute with it. It is not recorded as owed, because the state cannot prove that the winning proof lacks it.
+ */
 export const freezeDisputedAccount = (
   account: AccountReplica,
   retainOptionalEvidence: boolean,
 ): void => {
   const retained = (txs: readonly AccountTx[] | undefined): AccountTx[] =>
     retainOptionalEvidence ? (txs ?? []).filter(isDisputeEvidenceAccountTx) : [];
-  account.mempool = retained(account.mempool);
+  const owed = account.mempool.filter(isHeldTrustedForward);
+  account.mempool = [...retained(account.mempool), ...owed];
   // A locally proposed frame is not mutually signed state, but a unilateral
   // resolve inside it is still valid transformer evidence.
   prependUniqueMempoolTxs(account, retained(account.pendingFrame?.accountTxs));

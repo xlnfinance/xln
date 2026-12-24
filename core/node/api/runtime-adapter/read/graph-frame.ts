@@ -1,3 +1,4 @@
+import { owedToPayee } from '../../../../account/consensus/held-forward';
 import { toEntityId, toRuntimeId } from '../../../../protocol/identity';
 import type { AccountTx } from '../../../../types/account';
 
@@ -63,6 +64,8 @@ type RuntimeAdapterGraphAccount = {
   status: StorageAccountDoc['status'];
   mempool: RuntimeAdapterGraphAccountActivity[];
   mempoolCount: number;
+  /** Trusted payments that this Entity took and has not passed on. After a dispute it still owes them. */
+  owed: ReturnType<typeof owedToPayee>;
   currentFrame: RuntimeAdapterGraphAccountFrame;
   deltas: NativeMapView<StorageAccountDoc['state']['deltas']>;
   currentHeight: number;
@@ -153,6 +156,7 @@ const projectGraphAccount = (doc: StorageAccountDoc): RuntimeAdapterGraphAccount
   status: doc.status,
   mempool: projectGraphAccountActivities(doc.mempool),
   mempoolCount: doc.mempool.length,
+  owed: owedToPayee(doc.mempool),
   currentFrame: projectGraphAccountFrame(doc.currentFrame),
   deltas: new Map(doc.state.deltas),
   currentHeight: doc.currentHeight,

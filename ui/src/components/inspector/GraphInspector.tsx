@@ -193,6 +193,12 @@ export function GraphInspector() {
           <h3 className="caps">Account · {shortId(selectedAccount.selected.leftEntityId)} ↔ {shortId(selectedAccount.selected.rightEntityId)}</h3>
           <div className="kv"><span className="k">Pages</span><span className="v num">A{selectedAccount.selected.height}</span></div>
           <div className="kv"><span className="k">Waiting to be signed</span><span className="v num">{selectedAccount.selected.account.mempool.length}</span></div>
+          {selectedAccount.selected.account.owed.map(({ toEntityId, tokenId, amount }) => (
+            <div key={`owed-${tokenId}`} className="kv" data-testid={`graph-owed-${tokenId}`}>
+              <span className="k">Held for {shortId(toEntityId)}, not passed on</span>
+              <span className="v mono">{amount.toString()} of token #{tokenId}</span>
+            </div>
+          ))}
           <div className="kv"><span className="k">Dispute</span><span className="v">{selectedAccount.selected.account.activeDispute ? `open (ends at ${selectedAccount.selected.account.activeDispute.disputeTimeout})` : 'none'}</span></div>
           {deltas.map(([tokenId, delta]) => (
             <div key={tokenId} className="kv">

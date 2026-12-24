@@ -39,7 +39,8 @@ export const payeeRefusedLast = (account: AccountReplica): boolean => {
 /** Nothing can move this leg before the Account changes, so it is no work: waking for it would sign empty frames. */
 export const heldForwardWaits = (account: AccountReplica, tx: AccountTx): boolean => {
   if (tx.type !== 'direct_payment' || !isHeldTrustedForward(tx)) return false;
-  if (payeeRefusedLast(account)) return true;
+  // A dispute closes the Account for good. The payment stays as the record of what the hub owes.
+  if ((account.status ?? 'active') !== 'active' || payeeRefusedLast(account)) return true;
   const delta = account.state.deltas.get(tx.data.tokenId);
   const { fromEntity, toEntity } = account.proofHeader;
   return !delta || tx.data.amount > deriveDelta(delta, isLeftEntity(fromEntity, toEntity)).outCapacity;
@@ -48,6 +49,17 @@ export const heldForwardWaits = (account: AccountReplica, tx: AccountTx): boolea
 /** Whether anything but waiting money is queued. A held payment must not stop other work of the Account. */
 export const hasQueuedWork = (account: AccountReplica): boolean =>
   account.mempool.some(tx => !heldForwardWaits(account, tx));
+
+/** What the hub holds for the payee of this Account, one sum per token. The hub's operator reads it. */
+export const owedToPayee = (txs: readonly AccountTx[]): { toEntityId: string; tokenId: number; amount: bigint }[] => {
+  const sums = new Map<number, { toEntityId: string; tokenId: number; amount: bigint }>();
+  for (const tx of txs) {
+    if (tx.type !== 'direct_payment' || !isHeldTrustedForward(tx)) continue;
+    const { tokenId, amount, toEntityId } = tx.data;
+    sums.set(tokenId, { toEntityId, tokenId, amount: amount + (sums.get(tokenId)?.amount ?? 0n) });
+  }
+  return [...sums.values()].sort((left, right) => left.tokenId - right.tokenId);
+};
 
 /** Trusted payments that this hub may still take for the payee of this Account. */
 export const heldForwardRoom = (account: AccountReplica): number => LIMITS.MAX_HELD_TRUSTED_PAYMENTS

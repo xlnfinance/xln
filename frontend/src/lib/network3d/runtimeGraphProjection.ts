@@ -8,6 +8,8 @@ import type {
   RuntimeAdapterGraphFrame,
   RuntimeAdapterViewFrame,
 } from '@xln/core/node/api/public/runtime-module';
+import type { AccountTx } from '@xln/core/types/account';
+import { owedToPayee } from '@xln/core/account/consensus/held-forward';
 
 export type RuntimeGraphAdapterKind = 'browser' | 'remote';
 export type RuntimeGraphCanonicity = 'timestamp' | 'height' | 'left' | 'right' | 'hub';
@@ -56,6 +58,7 @@ export type RuntimeGraphAccountView = {
   };
   status?: unknown;
   mempool: unknown[];
+  owed: ReturnType<typeof owedToPayee>;
   currentFrame?: { height: number; accountStateRoot?: unknown; stateHash?: unknown; accountTxs?: unknown[] };
   pendingFrame?: { height: number; accountStateRoot?: unknown; stateHash?: unknown; accountTxs?: unknown[] };
   currentHeight: number;
@@ -186,10 +189,15 @@ const projectGraphAccountView = (account: unknown): RuntimeGraphAccountView => {
   const pendingFrame = envelope['pendingFrame'] === undefined
     ? undefined
     : record(envelope['pendingFrame'], 'RUNTIME_GRAPH_ACCOUNT_FRAME_INVALID');
+  const mempool = Array.isArray(envelope['mempool']) ? envelope['mempool'] : [];
   return {
     state: { leftEntity, rightEntity, deltas: new Map(deltaEntries) },
     ...('status' in envelope ? { status: envelope['status'] } : {}),
-    mempool: Array.isArray(envelope['mempool']) ? envelope['mempool'] : [],
+    mempool,
+    // The wire projection samples the queue, so it brings the sums.
+    owed: Array.isArray(envelope['owed'])
+      ? envelope['owed'] as RuntimeGraphAccountView['owed']
+      : owedToPayee(mempool as AccountTx[]),
     ...(currentFrame ? { currentFrame: { ...currentFrame, height: integer(currentFrame['height']) } } : {}),
     ...(pendingFrame ? { pendingFrame: { ...pendingFrame, height: integer(pendingFrame['height']) } } : {}),
     currentHeight: integer(envelope['currentHeight'] ?? currentFrame?.['height']),

@@ -19,6 +19,8 @@ import {
   proposeAccountFrameMessage,
 } from '../../../account/consensus/result';
 import { queuedSwapCancellation } from '../../helpers/consensus/swap-resolve';
+import { hasQueuedWork, owedToPayee } from '../../../account/consensus/held-forward';
+import VECTORS from '../../rscore/disputed-queue-vectors.json';
 
 const accountContext = () =>
   createAccountConsensusContext(createEmptyEnv('account-local-tx-admission'));
@@ -141,6 +143,35 @@ describe('account mempool multiplicity', () => {
 
     expect(account.pendingFrame).toBeUndefined();
     expect(account.mempool).toEqual([]);
+  });
+
+  // The Rust engine reads the same vectors: crates/engine/tests/account_consensus.rs.
+  test('money that a hub holds for the payee stays queued through the whole dispute', () => {
+    const [hub, payee] = ['0xsender', '0xrecipient'];
+    const work = (label: string): AccountTx => {
+      const [kind, value = ''] = label.split(':');
+      if (kind === 'claim') return { type: 'j_event_claim', data: { jHeight: 3, jBlockHash: `0x${'33'.repeat(32)}`, events: [] } };
+      if (kind === 'evidence') return queuedSwapCancellation(value);
+      const data = { ...PAYMENT.data, amount: BigInt(value) };
+      if (kind === 'held') return { type: 'direct_payment', data: { ...data, deliveryMode: 'trusted', trustedGatewayEntityId: hub } };
+      if (kind === 'payer-leg') return { type: 'direct_payment', data: { ...data, deliveryMode: 'trusted', trustedGatewayEntityId: payee } };
+      return { type: 'direct_payment', data };
+    };
+    const account = accountWithPending(PAYMENT);
+    account.pendingFrame!.accountTxs = VECTORS.signedUnanswered.map(work);
+    account.mempool = VECTORS.queued.map(work);
+
+    account.status = 'dispute_preparing';
+    freezeAccountForDisputePreparation(account);
+    expect(account.mempool).toEqual(VECTORS.kept.dispute_preparing.map(work));
+    account.status = 'disputed';
+    freezeDisputedAccount(account, true);
+    expect(account.mempool).toEqual(VECTORS.kept.dispute_started.map(work));
+    freezeDisputedAccount(account, false);
+    expect(account.mempool).toEqual(VECTORS.kept.dispute_finalized.map(work));
+    expect(owedToPayee(account.mempool)).toEqual([{ toEntityId: payee, tokenId: 1, amount: 1_020n }]);
+    // It can go nowhere, so it is no work: a node that waited for it would never stop.
+    expect(hasQueuedWork(account)).toBe(false);
   });
 
   test('direct proposal cannot consume deferred work from a preparing Account', async () => {

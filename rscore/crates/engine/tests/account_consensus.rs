@@ -1443,6 +1443,90 @@ fn dispute_preparation_discards_pending_and_retains_only_canonical_deferred_work
     );
 }
 
+/// The TypeScript engine reads the same vectors: account-local-tx-admission.test.ts.
+#[test]
+fn money_that_a_hub_holds_for_the_payee_stays_queued_through_the_whole_dispute() {
+    let vectors: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../core/__tests__/rscore/disputed-queue-vectors.json"
+    ))
+    .expect("vectors");
+    let (mut hub, payee) = parties();
+    let (hub_id, payee_id) = (hub.entity_id.clone(), payee.entity_id.clone());
+    let work = |label: &str| {
+        let (kind, value) = label.split_once(':').unwrap_or((label, ""));
+        if kind == "claim" {
+            return deferred_j_claim(&hub_id, &payee_id);
+        }
+        if kind == "evidence" {
+            let mut evidence = swap_resolve_evidence();
+            let AccountTx::SwapResolve { offer_id, .. } = &mut evidence else {
+                unreachable!()
+            };
+            *offer_id = value.into();
+            return evidence;
+        }
+        let mut tx = payment(&hub_id, &payee_id, value.parse().expect("amount"));
+        let AccountTx::DirectPayment {
+            delivery_mode,
+            trusted_gateway_entity_id,
+            ..
+        } = &mut tx
+        else {
+            unreachable!()
+        };
+        let gateway = match kind {
+            "held" => Some(&hub_id),
+            "payer-leg" => Some(&payee_id),
+            _ => None,
+        };
+        if let Some(gateway) = gateway {
+            *delivery_mode = DeliveryMode::Trusted;
+            *trusted_gateway_entity_id = Some(gateway.to_string());
+        }
+        tx
+    };
+    let list = |value: &serde_json::Value| -> Vec<AccountTx> {
+        value
+            .as_array()
+            .expect("list")
+            .iter()
+            .map(|label| work(label.as_str().expect("label")))
+            .collect()
+    };
+    hub.account
+        .admit_txs(list(&vectors["queued"]), "test")
+        .expect("admit queue");
+    hub.account
+        .replace_entity_dispute_lifecycle(
+            "dispute_preparing",
+            Some(CanonicalValue::Object(Vec::new())),
+            None,
+        )
+        .expect("prepare");
+    assert_eq!(
+        hub.account.mempool(),
+        list(&vectors["kept"]["dispute_preparing"])
+    );
+    hub.account
+        .apply_entity_dispute_finality(AccountDisputeFinality {
+            finalized_j_nonce: 9,
+            finalized_token_ids: vec![TokenId::new(1).expect("token")],
+        })
+        .expect("finality");
+    let owed = list(&vectors["kept"]["dispute_finalized"]);
+    assert_eq!(hub.account.mempool(), owed);
+    // It can go nowhere, so it is no work.
+    assert!(owed.iter().all(|tx| hub.account.held_forward_waits(tx)));
+    let restored = AccountConsensus::restore_from_certified_entity_checkpoint(
+        hub.account.replica().clone(),
+        hub.account.consensus_snapshot(),
+        &market(),
+        hub.account.entity_account_leaf().expect("leaf"),
+    )
+    .expect("restart");
+    assert_eq!(restored.mempool(), owed);
+}
+
 #[test]
 fn direct_disputed_transition_freezes_zero_cooldown_prepare_without_retaining_work() {
     let (mut left, right) = parties();

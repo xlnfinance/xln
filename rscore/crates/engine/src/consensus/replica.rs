@@ -441,11 +441,17 @@ impl AccountConsensus {
     /// Our unanswered proposal stays through the preparation. The peer may hold our signature for
     /// it and answer the start with it, so the start still has to bind our arguments to that proof.
     fn freeze_for_dispute_preparation(&mut self) {
-        self.mempool
-            .retain(|tx| matches!(tx, AccountTx::JEventClaim(_)) || is_dispute_evidence_tx(tx));
+        self.mempool.retain(|tx| {
+            matches!(tx, AccountTx::JEventClaim(_))
+                || is_dispute_evidence_tx(tx)
+                || tx.is_held_trusted_forward()
+        });
     }
 
     /// On-chain finality owns the economics from here, so the proposal and every J claim are gone.
+    /// What the hub took for the payee without a lock stays queued as the record of what it owes.
+    /// A held payment inside the unanswered proposal is in doubt: the payee may win with it.
+    /// Parity target: `freezeDisputedAccount` (core/account/consensus/dispute/policy.ts).
     fn freeze_disputed(&mut self, retain_optional_evidence: bool) -> Result<(), StateError> {
         let retain = |tx: &AccountTx| retain_optional_evidence && is_dispute_evidence_tx(tx);
         let pending = self
@@ -456,7 +462,12 @@ impl AccountConsensus {
             .filter(|tx| retain(tx))
             .cloned()
             .collect::<Vec<_>>();
-        self.mempool.retain(&retain);
+        let (owed, mut queued): (Vec<_>, Vec<_>) = std::mem::take(&mut self.mempool)
+            .into_iter()
+            .partition(AccountTx::is_held_trusted_forward);
+        queued.retain(&retain);
+        queued.extend(owed);
+        self.mempool = queued;
         for tx in pending.into_iter().rev() {
             if !self.mempool.contains(&tx) {
                 self.mempool.insert(0, tx);
@@ -1477,7 +1488,8 @@ impl AccountConsensus {
             return false;
         };
         tx.is_held_trusted_forward()
-            && (self.payee_refused_last()
+            && (!self.accepts_external_input()
+                || self.payee_refused_last()
                 || self.replica.state().delta(*token_id).is_none_or(|delta| {
                     *amount > delta.perspective(self.replica.owner_side()).out_capacity
                 }))

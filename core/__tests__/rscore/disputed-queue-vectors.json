@@ -1,0 +1,36 @@
+{
+  "queued": [
+    "claim",
+    "payment:1",
+    "evidence:queued",
+    "held:500",
+    "payer-leg:7",
+    "held:500",
+    "held:20"
+  ],
+  "signedUnanswered": [
+    "evidence:signed",
+    "held:900"
+  ],
+  "kept": {
+    "dispute_preparing": [
+      "claim",
+      "evidence:queued",
+      "held:500",
+      "held:500",
+      "held:20"
+    ],
+    "dispute_started": [
+      "evidence:signed",
+      "evidence:queued",
+      "held:500",
+      "held:500",
+      "held:20"
+    ],
+    "dispute_finalized": [
+      "held:500",
+      "held:500",
+      "held:20"
+    ]
+  }
+}
