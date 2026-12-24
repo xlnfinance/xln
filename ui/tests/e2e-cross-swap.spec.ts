@@ -12,7 +12,7 @@ import { requantizeRemainingSwapAtPriceForDimensions } from '../../core/books/sw
 import { safeStringify } from '../../core/protocol/serialization';
 import { selectMarketMakerCrossRoutes } from '../../core/scripts/operations/hlt/cross/cross-boundary';
 import { enterStack, fundFromHub, reopenStack } from './stack';
-import { toggleTutorial } from './wallet-ui';
+import { choose, toggleTutorial } from './wallet-ui';
 
 type DebugWindow = Window & {
   __xln?: { env: () => RuntimeReplica | null; adapter: () => RuntimeAdapter | null; xln: () => Promise<XLNModule> };
@@ -260,10 +260,10 @@ for (const scenario of [
     await flowStep('Choose the network to receive on.');
     await expect(across).toBeEnabled({ timeout: 5_000 });
     await across.click();
-    const target = page.locator('.kv').filter({ hasText: 'Your other account' }).locator('select');
+    const target = page.getByTestId('swap-other-account');
     await expect(target).toBeVisible();
     expect(new Set(setup.owners.map(owner => owner.jurisdiction))).toEqual(new Set(setup.networks));
-    const targetEntityId = await target.inputValue();
+    const targetEntityId = (await target.getAttribute('data-value'))!;
     expect(targetEntityId).not.toBe(sourceEntityId);
     const targetHubId = await waitForOpeningHub(page, targetEntityId, scenario.receiveTokenId);
     const parties = {
@@ -288,9 +288,7 @@ for (const scenario of [
     await page.getByTestId('swap-give').fill('100');
     await page.getByTestId('swap-want').fill('0.03');
     const sourceHubLabel = (await page.locator('.hop.me').innerText()).trim();
-    const targetHub = page.locator('.kv').filter({ hasText: 'Hub there' }).locator('select');
-    await targetHub.selectOption({ label: sourceHubLabel });
-    await expect(targetHub).toHaveValue(targetHubId);
+    await choose(page.getByTestId('swap-target-hub'), targetHubId);
     const market = await readOppositeMarket({ sourceHubId, targetHubId }, sourceHubLabel);
     console.log(`CROSS_OPPOSITE_MARKET ${safeStringify(market)}`);
     const maker = market.find(

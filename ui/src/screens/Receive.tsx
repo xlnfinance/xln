@@ -12,7 +12,7 @@ import { getAdapter } from '../runtime/adapter';
 import { HOME, PageHead } from '../components/PageHead';
 import { CopyId } from '../components/CopyId';
 import { Icon } from '../components/Icons';
-import { tokenChoices } from '../components/choices';
+import { accountChoices, tokenChoices } from '../components/choices';
 import { Picker } from '../components/Picker';
 import { ReceiveCapacity } from '../components/ReceiveCapacity';
 import { useApp } from '../runtime/store';
@@ -77,7 +77,7 @@ export function Receive() {
 	const qr = useQrCode(link);
 	const accounts = wallet.accounts.filter(account => !account.disputed);
 	const hub = accounts.find(account => account.counterpartyId === accountId) ?? accounts[0];
-	const roomFor = (id: number): bigint => hub?.tokens.find(token => token.tokenId === id)?.derived.inCapacity ?? 0n;
+	const roomFor = (id: number, account = hub): bigint => account?.tokens.find(token => token.tokenId === id)?.derived.inCapacity ?? 0n;
 	const receivable = roomFor(tokenId);
 	const tokens = tokenChoices(knownTokenIds(), undefined, (id, { decimals, verified }) => verified ? { fact: `up to ${formatMoney(roomFor(id), decimals)}` } : {});
 
@@ -132,12 +132,16 @@ export function Receive() {
 						<span className="field-label">Note · optional</span>
 						<input className="input" value={description} onChange={event => setDescription(event.target.value)} placeholder="What is this for?" data-testid="receive-note" />
 					</label>
-					{accounts.length > 1 ? <label className="field">
+					{accounts.length > 1 ? <div className="field">
 						<span className="field-label">Receive through</span>
-						<select className="input" value={hub?.counterpartyId ?? ''} onChange={event => setAccountId(event.target.value)} data-testid="receive-account">
-							{accounts.map(account => <option key={account.counterpartyId} value={account.counterpartyId}>{account.label}</option>)}
-						</select>
-					</label> : null}
+						<Picker
+							label="Receive through"
+							testId="receive-account"
+							choices={accountChoices(accounts, account => ({ fact: `up to ${formatMoney(roomFor(tokenId, account), meta.decimals)} ${meta.symbol}` }))}
+							value={hub?.counterpartyId ?? null}
+							onChange={setAccountId}
+						/>
+					</div> : null}
 					<p className="note">
 						{hub
 							? `You can receive up to ${formatMoney(receivable, meta.decimals)} ${meta.symbol} through ${hub.label} right now.`

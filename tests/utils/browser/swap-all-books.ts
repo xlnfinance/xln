@@ -6,6 +6,7 @@ import { decodeMarketWireResponse, encodeMarketWireMessage } from '../../../core
 import type { RelayMarketSnapshotPayload } from '../../../core/node/network/relay/market/aggregate';
 import { safeStringify } from '../../../core/protocol/serialization';
 import { readAccount, readOrders } from '../../../ui/tests/swap-evidence';
+import { choose } from '../../../ui/tests/wallet-ui';
 import { connectBookAccounts } from './swap-book-switch';
 import { capturePageScreenshot } from '../e2e-screenshots';
 
@@ -102,7 +103,7 @@ export async function verifyAllBooks(page: Page, info: TestInfo): Promise<void> 
   const book = page.getByTestId('orderbook').locator('visible=true').first();
   const observed = [];
   for (const hub of hubs) {
-    await page.getByRole('button', { name: hub.name, exact: true }).click();
+    await choose(page.getByTestId('swap-hub'), hub.id);
     for (const pair of pairs) {
       await selectPair(page, pair);
       await expect(book.locator('.bk-head .caps')).toHaveText(`${pair.base.symbol}/${pair.quote.symbol} · ${hub.name}`);

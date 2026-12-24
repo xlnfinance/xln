@@ -1221,8 +1221,8 @@ export async function selectCounterpartyInSwap(page: Page, hubId: string): Promi
     if (!profile?.name) throw new Error(`HUB_PROFILE_NAME_MISSING:${hubId}`);
     return profile.name;
   }, hubId);
-  const choice = page.locator('.chips').getByRole('button', { name: label, exact: true });
-  if (await choice.isVisible()) await choice.click();
+  const hub = page.getByTestId('swap-hub');
+  if (await hub.isVisible()) await choose(hub, hubId.toLowerCase());
   await expect(page.getByRole('button', { name: new RegExp(`^Up to .* with ${escapeRegex(label)}$`) })).toBeVisible();
 }
 
@@ -1270,8 +1270,5 @@ export async function readOrderbookRowCounts(page: Page): Promise<{ asks: number
 
 export async function selectCrossRoute(page: Page, targetEntityId: string): Promise<void> {
   await page.getByTestId('swap-cross-mode').click();
-  const routeSelect = page.locator('.kv').filter({ hasText: 'Your other account' }).locator('select');
-  await expect(routeSelect).toBeVisible();
-  await routeSelect.selectOption(targetEntityId.toLowerCase());
-  await expect(routeSelect).toHaveValue(targetEntityId.toLowerCase());
+  await choose(page.getByTestId('swap-other-account'), targetEntityId.toLowerCase());
 }

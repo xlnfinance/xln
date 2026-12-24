@@ -6,7 +6,7 @@ import type { RuntimeAdapterViewFrame, RuntimeReplica, XLNModule } from '../../.
 import type { RuntimeAdapter } from '../../../core/node/api/runtime-adapter/types';
 import { Depository__factory } from '../../../jurisdictions/typechain-types/factories/Depository.sol/Depository__factory';
 import { computeAccountKey } from '../../../core/jurisdiction/adapter/events/contract-codec';
-import { createWalletIdentity, openSection } from '../../../ui/tests/wallet-ui';
+import { choose, createWalletIdentity, openSection } from '../../../ui/tests/wallet-ui';
 import { exerciseAssetFaucets } from '../../../ui/tests/assets-faucet';
 import { clickFaucet, openMove, readRoutes } from '../../../ui/tests/move-wallet';
 import { fundFromHubUi } from '../../../ui/tests/fund-from-hub';
@@ -349,7 +349,7 @@ for (const group of ['reserve-and-own-account', 'remote-and-external', 'round-tr
                 ];
             for (const [side, place] of order) await page.getByTestId(`move-${side}-${place}`).click();
             await page.getByTestId('move-amount').fill(amount);
-            if (from === 'account') await page.getByTestId('move-source-account').selectOption(h1);
+            if (from === 'account') await choose(page.getByTestId('move-source-account'), h1);
             if (remote && (to === 'account' || to === 'reserve')) {
               const summary = page.getByTestId('move-recipient-summary');
               await summary.click();
@@ -361,15 +361,10 @@ for (const group of ['reserve-and-own-account', 'remote-and-external', 'round-tr
             }
             if (to === 'account') {
               if (remote) {
-                await expect(page.getByTestId('move-target-hub')).toHaveValue('');
+                await expect(page.getByTestId('move-target-hub')).toHaveAttribute('data-value', '');
                 await expect(page.getByTestId('move-draft')).toBeDisabled();
               }
-              const choices = await page
-                .getByTestId('move-target-hub')
-                .locator('option')
-                .evaluateAll(rows => rows.map(row => row.getAttribute('value')));
-              expect(choices, `recipient Account ${recipientHub} must be selectable`).toContain(recipientHub);
-              await page.getByTestId('move-target-hub').selectOption(recipientHub);
+              await choose(page.getByTestId('move-target-hub'), recipientHub);
             }
             if (to === 'external') await page.getByTestId('move-external-recipient').fill(recipient.signerId);
             if (from === 'external') {

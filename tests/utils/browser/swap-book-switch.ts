@@ -3,6 +3,7 @@ import { expect, type Page, type TestInfo } from '../../global-setup.mts';
 import { getHealth } from '../e2e-baseline';
 import type { RuntimeAdapterViewFrame } from '../../../core/node/api/public/runtime-module';
 import { type DebugWindow, readAccount, readOrders, ticketAtBestLevel } from '../../../ui/tests/swap-evidence';
+import { choose } from '../../../ui/tests/wallet-ui';
 import { capturePageScreenshot } from '../e2e-screenshots';
 import { safeStringify } from '../../../core/protocol/serialization';
 
@@ -99,7 +100,7 @@ export async function verifyBookSwitching(page: Page, info: TestInfo): Promise<v
   await flowStep('Switch to the other hubs: each shows its own book.');
   for (const hub of hubs.slice(1)) {
     await observeSwitch(page, info, `WETH/USDC · ${hub.name}`, () =>
-      page.getByRole('button', { name: hub.name, exact: true }).click(),
+      choose(page.getByTestId('swap-hub'), hub.id),
     );
   }
   const picker = page

@@ -9,7 +9,7 @@ import { Icon } from '../components/Icons';
 import { GasNotice } from '../components/GasNotice';
 import { PendingBatch } from '../components/PendingBatch';
 import { UnknownEntityNote, WithdrawSheet } from '../components/WithdrawSheet';
-import { tokenChoices } from '../components/choices';
+import { accountChoices, entityChoice, tokenChoices } from '../components/choices';
 import { Picker } from '../components/Picker';
 import { useApp } from '../runtime/store';
 import { useSubmission } from '../runtime/hooks';
@@ -365,29 +365,32 @@ export function Move() {
 					{from === 'account' ? (
 						<div className="field">
 							<span className="field-label">From your account with</span>
-							<select className="input" value={sourceAccountId} onChange={event => setSourceAccountId(event.target.value)} data-testid="move-source-account">
-								{accounts.map(account => (
-									<option key={account.counterpartyId} value={account.counterpartyId}>
-										{account.label}
-									</option>
-								))}
-							</select>
+							<Picker
+								label="From your account with"
+								testId="move-source-account"
+								choices={accountChoices(accounts, ({ counterpartyId }) => ({
+									fact: `${formatMoney(availableAt('account', wallet, tokenId, counterpartyId, external, to, preview), meta.decimals)} ${meta.symbol}`,
+								}))}
+								value={sourceAccountId || null}
+								onChange={setSourceAccountId}
+								empty="You have no account yet."
+							/>
 						</div>
 					) : null}
 					{to === 'account' ? (
-						<>
-							<div className="field">
-								<span className="field-label">Into an account with</span>
-								<select className="input" disabled={Boolean(funding)} value={targetHubId} onChange={event => setTargetHubId(event.target.value)} data-testid="move-target-hub">
-									<option value="">Choose an account</option>
-									{targetAccounts.map(account => (
-										<option key={account.counterpartyId} value={account.counterpartyId}>
-											{account.label}
-										</option>
-									))}
-								</select>
-							</div>
-						</>
+						<div className="field">
+							<span className="field-label">Into an account with</span>
+							<Picker
+								label="Into an account with"
+								testId="move-target-hub"
+								disabled={Boolean(funding)}
+								choices={targetAccounts.map(({ counterpartyId, label }) =>
+									entityChoice({ entityId: counterpartyId, label, isHub: wallet.hubs.has(counterpartyId) }))}
+								value={intent.targetHubId || null}
+								onChange={setTargetHubId}
+								placeholder="Choose an account"
+							/>
+						</div>
 					) : null}
 					{to === 'reserve' || (to === 'account' && !funding) ? (
 						<details key={to} className="disclosure" style={{ marginBottom: 10 }}>

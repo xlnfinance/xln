@@ -2,7 +2,7 @@ import { flowStep } from '../../tests/utils/flow/recorder.mts';
 import { expect, type Page, type Request } from '@playwright/test';
 import type { RuntimeAdapterViewFrame, RuntimeReplica, XLNModule } from '../../core/node/api/public/runtime-module';
 import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
-import { openSection } from './wallet-ui';
+import { choose, openSection } from './wallet-ui';
 
 type DebugWindow = Window & {
   __xln?: {
@@ -202,7 +202,7 @@ export async function fundCollateral(page: Page, hubId: string): Promise<void> {
   await page.getByTestId('home-move').click();
   await page.getByTestId('move-from-reserve').click();
   await page.getByTestId('move-to-account').click();
-  await page.getByTestId('move-target-hub').selectOption(hubId);
+  await choose(page.getByTestId('move-target-hub'), hubId);
   await page.getByTestId('move-amount').fill('100');
   await page.getByTestId('move-now').click();
   await expect(page.getByTestId('home-total')).toBeVisible(WAIT);

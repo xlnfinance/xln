@@ -85,11 +85,10 @@ async function captureSwap(page: Page, snap: Capture): Promise<void> {
   await page.getByTestId('home-swap').click();
   await expect(page.getByTestId('swap-give')).toBeVisible(READY);
   await expect(page.getByTestId('back')).toBeInViewport({ ratio: 1 });
-  await page.locator('.chips').getByRole('button', { name: 'H1', exact: true }).click();
+  await choose(page.getByTestId('swap-hub'), /^H1\b/);
   await expectBook(page, 'H1');
   await snap('swap-base', 'Swap', 'Same-network ticket with live bid and ask depth from H1.');
-  await page.locator('.chips').getByRole('button', { name: 'H2', exact: true }).click();
-  await expect(page.locator('.chips button.active')).toHaveText('H2');
+  await choose(page.getByTestId('swap-hub'), /^H2\b/);
   await expectBook(page, 'H2');
   await snap('swap-hub-selected', 'Swap', 'H2 selected; live bid and ask depth observed.');
   await choose(page.getByTestId('swap-give-token'), /^USDT/);
@@ -98,12 +97,8 @@ async function captureSwap(page: Page, snap: Capture): Promise<void> {
   await snap('swap-token-selected', 'Swap', 'USDT selected with live market depth.');
   await page.getByTestId('swap-cross-mode').click();
   await expect(page.getByTestId('swap-cross-mode')).toHaveAttribute('aria-pressed', 'true');
-  const destination = page.locator('.kv').filter({ hasText: 'Your other account' }).locator('select');
-  await expect(destination).toBeVisible();
-  await expect(destination).toHaveValue(/^0x[0-9a-f]{64}$/);
-  const targetHub = page.locator('.kv').filter({ hasText: 'Hub there' }).locator('select');
-  await targetHub.selectOption({ label: 'H2' });
-  await expect(targetHub.locator('option:checked')).toHaveText('H2');
+  await expect(page.getByTestId('swap-other-account')).toHaveAttribute('data-value', /^0x[0-9a-f]{64}$/);
+  await choose(page.getByTestId('swap-target-hub'), /^H2\b/);
   await expect(page.getByTestId('cross-swap-safety')).toBeVisible();
   await snap('swap-route-selected', 'Swap', 'Destination network account and H2 selected; no trade submitted.');
   await page.getByTestId('back').click();

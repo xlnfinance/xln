@@ -27,7 +27,7 @@ import { useSwapTokenCatalog } from '../runtime/financial/swap-assets/catalog';
 import { projectSwapTargetAccount } from '../runtime/financial/swap-assets/metadata';
 import { gossipProfile } from '../runtime/financial/roles';
 import { Icon } from '../components/Icons';
-import { tokenChoices } from '../components/choices';
+import { accountChoices, entityChoice, tokenChoices } from '../components/choices';
 import { Picker } from '../components/Picker';
 import { CrossSwapGas } from '../components/GasNotice';
 import { ManualSwapRoutes } from '../components/ManualSwapRoutes';
@@ -796,23 +796,22 @@ export function Swap() {
           </div>
 
           {hubs.length > 1 && (
-            <div className="chips">
-              {hubs.map(account => (
-                <button
-                  key={account.counterpartyId}
-                  type="button"
-                  className={hub?.counterpartyId === account.counterpartyId ? 'active' : ''}
-                  onClick={() => setHubId(account.counterpartyId)}
-                >
-                  {account.label}
-                </button>
-              ))}
+            <div className="field">
+              <span className="field-label">Hub</span>
+              <Picker
+                label="Hub"
+                testId="swap-hub"
+                choices={accountChoices(hubs, account => giveMeta.verified
+                  ? { fact: `${formatLimit(spendableAt(account, giveTokenId), giveMeta.decimals)} ${giveMeta.symbol}` } : {})}
+                value={hub?.counterpartyId ?? null}
+                onChange={setHubId}
+              />
             </div>
           )}
 
           {mode === 'cross' && (
-            <div className="card tight">
-              <div className="field-head" data-testid="cross-swap-safety" style={{ marginBottom: 8 }}>
+            <div className="card tight" style={{ display: 'grid', gap: 8 }}>
+              <div className="field-head" data-testid="cross-swap-safety">
                 <span className="note" style={{ margin: 0 }}>
                   Stay online until the swap ends. No watchtower can settle it for you
                 </span>
@@ -826,39 +825,36 @@ export function Swap() {
                 </details>
               </div>
               <CrossSwapGas wallet={wallet} entityIds={formEntities} />
-              <div className="kv">
-                <span className="k">Your other account</span>
-                <span className="v">
-                  <select
-                    className="input"
-                    style={{ width: 'auto', textAlign: 'right' }}
-                    value={targetEntity ? normalizeId(targetEntity.entityId) : ''}
-                    onChange={event => setTargetEntityId(event.target.value)}
-                  >
-                    {otherEntities.map(summary => (
-                      <option key={summary.entityId} value={normalizeId(summary.entityId)}>
-                        {summary.label || summary.entityId.slice(0, 10)} · {summary.jurisdiction?.name || 'unknown'}
-                      </option>
-                    ))}
-                  </select>
-                </span>
+            </div>
+          )}
+          {mode === 'cross' && (
+            <div className="picker-pair">
+              <div className="field">
+                <span className="field-label">Your other account</span>
+                <Picker
+                  label="Your other account"
+                  testId="swap-other-account"
+                  choices={otherEntities.map(({ entityId, label, jurisdiction }) => entityChoice(
+                    { entityId: normalizeId(entityId), label: label || entityId.slice(0, 10), jurisdiction: jurisdiction?.name },
+                    { fact: jurisdiction?.name || 'Network unknown' },
+                  ))}
+                  value={targetEntity ? normalizeId(targetEntity.entityId) : null}
+                  onChange={setTargetEntityId}
+                  placeholder="No account there"
+                />
               </div>
-              <div className="kv">
-                <span className="k">Hub there</span>
-                <span className="v">
-                  <select
-                    className="input"
-                    style={{ width: 'auto', textAlign: 'right' }}
-                    value={targetHub ? normalizeId(targetHub.entityId) : ''}
-                    onChange={event => setTargetHubId(event.target.value)}
-                  >
-                    {targetHubs.map(summary => (
-                      <option key={summary.entityId} value={normalizeId(summary.entityId)}>
-                        {summary.label || summary.entityId.slice(0, 10)}
-                      </option>
-                    ))}
-                  </select>
-                </span>
+              <div className="field">
+                <span className="field-label">Hub there</span>
+                <Picker
+                  label="Hub there"
+                  testId="swap-target-hub"
+                  choices={targetHubs.map(({ entityId, label }) => entityChoice(
+                    { entityId: normalizeId(entityId), label: label || entityId.slice(0, 10), isHub: true },
+                  ))}
+                  value={targetHub ? normalizeId(targetHub.entityId) : null}
+                  onChange={setTargetHubId}
+                  placeholder="No hub there"
+                />
               </div>
             </div>
           )}

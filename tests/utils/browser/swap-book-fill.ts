@@ -5,6 +5,7 @@ import { parseUnits } from 'ethers';
 import { safeStringify } from '../../../core/protocol/serialization';
 import { deriveSwapFillPolicyFee } from '../../../core/account/swap/swap-net-authorization';
 import { readAccount, readOrders, expectDeliveryDrained, readTicket, ticketAtBestLevel, type DebugWindow } from '../../../ui/tests/swap-evidence';
+import { choose } from '../../../ui/tests/wallet-ui';
 import { API_BASE_URL } from '../e2e-baseline';
 
 /** One actual book click must bind the ticket, signed fill, balances and both Account owners. */
@@ -27,7 +28,7 @@ export async function executeBookFill(
   await page.getByTestId('home-swap').click();
   const book = page.getByTestId('orderbook').locator('visible=true').first();
   if (hubName) {
-    await page.getByRole('button', { name: hubName, exact: true }).click();
+    await choose(page.getByTestId('swap-hub'), hubId);
     await expect(book.locator('.bk-head .caps')).toHaveText(`WETH/USDC · ${hubName}`);
   }
   await expect(book).toHaveAttribute('data-status', 'live');

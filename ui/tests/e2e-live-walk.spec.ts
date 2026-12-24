@@ -106,7 +106,7 @@ async function swapAcross(page: Page, from: string, to: string, asset: Asset, am
   await openNetwork(page, from);
   await page.getByTestId('home-swap').click();
   await page.getByRole('button', { name: 'Across networks', exact: true }).click();
-  await page.locator('.kv').filter({ hasText: 'Your other account' }).locator('select').selectOption(to);
+  await choose(page.getByTestId('swap-other-account'), to);
   await chooseAsset(page, 'swap-give', asset);
   await chooseAsset(page, 'swap-want', asset);
   if (amount) await page.getByTestId('swap-give').fill(amount);
