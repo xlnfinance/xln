@@ -483,15 +483,13 @@ export function Move() {
 								</div>
 							))}
 						</div>
-						<p className="note" style={{ marginTop: 12 }}>
-							{directTransfer
-								? 'One direct transfer inside this jurisdiction, signed by you.'
-								: from === 'account'
+						{from === 'account' || to === 'account' ? (
+							<p className="note" style={{ marginTop: 12 }}>
+								{from === 'account'
 									? 'The hub signs the release first; the jurisdiction transfer follows.'
-									: to === 'account'
-										? 'Your money is locked in the Depository as backing for this account, and you can spend it instantly.'
-										: 'One Depository transaction, signed by you.'}
-						</p>
+									: 'Your money is locked in the Depository as backing for this account, and you can spend it instantly.'}
+							</p>
+						) : null}
 					</div>
 					{from === 'external' && external.length === 0 ? (
 						<div className="card">

@@ -59,7 +59,6 @@ function CorporatePassportCard({ passport, canDiscuss }: { passport: CorporatePa
 
 			<div className="kv" style={{ marginTop: 10 }}>
 				<span className="k">CONTROL share distribution</span>
-				<span className="v num">{formatBps(ctrl.circulatingBps)} circulating</span>
 			</div>
 			<div
 				aria-label="CONTROL cap table distribution"
@@ -268,10 +267,6 @@ export function Ownership() {
 							<span className="v" style={{ fontWeight: 400 }}>
 								<CopyId value={wallet.entityId} label="Entity id" />
 							</span>
-						</div>
-						<div className="kv">
-							<span className="k">Kind</span>
-							<span className="v">{numbered ? 'Registered on the EntityRegistry' : 'Self-issued (its id is the hash of its board)'}</span>
 						</div>
 						<div className="kv">
 							<span className="k">Threshold</span>

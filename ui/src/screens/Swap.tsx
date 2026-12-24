@@ -560,7 +560,6 @@ export function Swap() {
   const crossOrders = liveCrossOrders(wallet.frame?.activeEntity?.core, wallet.entityId);
   const formEntities = mode === 'cross' && targetEntity ? [wallet.entityId, targetEntity.entityId].map(normalizeId) : [];
   const waitingRows = waiting.filter(order => !order.ended || !hiddenOrders.includes(order.orderId));
-  const liveCount = crossOrders.length + waiting.filter(order => !order.ended).length;
   const conduitStatus =
     mode === 'cross' && prepared
       ? `${wallet.jurisdiction || 'Source'} → ${targetEntity?.jurisdiction?.name || 'Target'} · atomic`
@@ -907,20 +906,18 @@ export function Swap() {
                   </span>
                 </div>
               )}
-              <div className="kv">
-                <span className="k">Route</span>
-                <span className="hops">
-                  <span className="hop">{wallet.jurisdiction || 'here'}</span>
-                  <Icon name="arrow" size={12} />
-                  <span className="hop me">{hub?.label ?? 'hub'}</span>
-                  {mode === 'cross' && targetEntity ? (
-                    <>
-                      <Icon name="arrow" size={12} />
-                      <span className="hop">{targetEntity.jurisdiction?.name || 'there'}</span>
-                    </>
-                  ) : null}
-                </span>
-              </div>
+              {mode === 'cross' && targetEntity ? (
+                <div className="kv">
+                  <span className="k">Route</span>
+                  <span className="hops">
+                    <span className="hop">{wallet.jurisdiction || 'here'}</span>
+                    <Icon name="arrow" size={12} />
+                    <span className="hop me">{hub?.label ?? 'hub'}</span>
+                    <Icon name="arrow" size={12} />
+                    <span className="hop">{targetEntity.jurisdiction?.name || 'there'}</span>
+                  </span>
+                </div>
+              ) : null}
               <div className="kv">
                 <span className="k">Settlement</span>
                 <span className="v" style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
@@ -1082,9 +1079,6 @@ export function Swap() {
               <h3 className="caps">Your account with {hub.label}</h3>
               <DeltaBar derived={giveToken.derived} tokenId={giveTokenId} />
               <DeltaCaption derived={giveToken.derived} format={value => formatLimit(value, giveMeta.decimals)} />
-              <p className="note" style={{ marginTop: 12 }}>
-                The order rests on this account: when it fills, your balance with the hub changes at once, without a Jurisdiction transaction.
-              </p>
             </div>
           ) : null}
 
@@ -1114,7 +1108,6 @@ export function Swap() {
             <div data-testid="cross-orders">
               <div className="sect">
                 <h3 className="caps">Cross-network orders</h3>
-                <span className="more">{liveCount}</span>
               </div>
               <CrossSwapGas
                 wallet={wallet}
@@ -1145,11 +1138,8 @@ export function Swap() {
             <div data-testid="own-orders">
               <div className="sect">
                 <h3 className="caps">Your open orders</h3>
-                <span className="more">{mine.length}</span>
+                <Link className="more" to="/activity">Filled orders</Link>
               </div>
-              <p className="note" style={{ padding: '2px 0 8px' }}>
-                A filled order leaves this list. What it traded at is on <Link to="/activity">Activity</Link>.
-              </p>
               {mine.map(order => (
                 <OwnOrderRow
                   key={`${order.counterpartyId}-${order.offerId}`}
@@ -1214,8 +1204,7 @@ export function Swap() {
                 <div className="ev">
                   <div className="t">Clear</div>
                   <div className="s">
-                    A shared secret links both legs. Stay online until the order closes. The traded part is then paid on
-                    both networks, and the rest is free again.
+                    When the order closes, the traded part is paid on both networks and the rest is free again.
                   </div>
                 </div>
               </div>

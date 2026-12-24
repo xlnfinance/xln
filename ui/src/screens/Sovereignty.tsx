@@ -81,7 +81,7 @@ export function Sovereignty() {
 						<span>
 							<strong>{backup.state === 'none' && document.querySelector('[data-testid="sovereignty-watchtower"]')?.getAttribute('data-covered') === 'yes' ? 'Tower ready · awaiting backup' : backup.label}.</strong>
 							{backup.state === 'behind' ? ' Newer changes are on this device only.' : ''}
-							{backup.state === 'none' ? ' Keep the encrypted file and your recovery details to restore balances on another device.' : ''}
+							{backup.state === 'none' ? ' Your keys alone do not bring back the balances of your accounts.' : ''}
 						</span>
 					</span>
 					<span style={{ display: 'inline-flex', gap: 8, flexWrap: 'wrap' }}>

@@ -271,7 +271,6 @@ export function Lending() {
 									{hubs.map(account => (
 										<button key={account.counterpartyId} type="button" className={`mode-card${hubId === account.counterpartyId ? ' active' : ''}`} onClick={() => setHubId(account.counterpartyId)}>
 											<span className="t">{account.label}</span>
-											<span className="s">Bank</span>
 										</button>
 									))}
 								</div>
@@ -371,23 +370,13 @@ export function Lending() {
 							</button>
 							{creditDecision && <p role="status" data-testid="credit-officer-decision">{creditDecision}</p>}
 							{openRequest && <p role="status" data-testid="lending-request-status">{requestText(state, openRequest.id, openRequest.expiresAt, !stateError)}</p>}
-							<div className="field-head" style={{ marginTop: 10 }}>
-								<span className="note" style={{ margin: 0 }}>
-									{side === 'lend'
-										? termId === 'demand' ? 'Withdraw any time · simple interest up to 1 yr' : 'Principal + fixed return at maturity'
-										: 'The bank must approve you · interest counts only for the time used'}
-								</span>
-								<details className="ux-help">
-									<summary>?</summary>
-									<p className="note">
-										{side === 'lend'
-											? termId === 'demand'
-												? 'Withdraw at any time with the interest earned so far. Each signed rate covers up to 1 year; renewal needs both sides online.'
-												: 'Withdraw early and you get your money back without the interest of this term.'
-											: 'The bank pays the loan into your balance once. Your credit limit stays the same.'}
-									</p>
-								</details>
-							</div>
+							<p className="note" style={{ marginTop: 10 }}>
+								{side === 'lend'
+									? termId === 'demand'
+										? 'Withdraw at any time with the simple interest earned so far. Each signed rate covers up to 1 year; renewal needs both sides online.'
+										: 'At maturity you get your money and a fixed return. Withdraw earlier and you get your money without the interest of this term.'
+									: 'The bank must approve you. Interest counts only for the time used. The bank pays the loan into your balance once; your credit limit stays the same.'}
+							</p>
 						</>
 					)}
 				</div>
@@ -421,7 +410,7 @@ export function Lending() {
 								</div>
 							</>
 						) : stateError ? null : loading ? <Loading rows={2} label="Reading the pool…" /> : (
-							<p className="note">This hub has published no pool yet, so there is nothing to lend into or borrow from.</p>
+							<p className="note">This hub has published no pool yet.</p>
 						)}
 					</div>
 					{signedPositions.length > 0 && (

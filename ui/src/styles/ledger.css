@@ -10,7 +10,6 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
 .ledger-brand,.ledger-mast nav,.ledger-page-title,.ledger-money-actions,.ledger-assets header,.ledger-assets footer,.ledger-journal header,.ledger-filters,.ledger-journal-link { display:flex; align-items:center; }
 .ledger-mast a,.ledger-journal a,.ledger-assets a,.ledger-page-title a { color:inherit; }
 .ledger-brand { gap:9px; text-decoration:none; color:var(--ledger-ink); }
-.ledger-mast time { color:var(--ledger-muted); font-size:12px; font-variant-numeric:tabular-nums; }
 .ledger-mast nav { gap:24px; }
 .ledger-mast nav a,.ledger-page-title>a,.ledger-assets a,.ledger-journal-link { display:inline-flex; align-items:center; gap:7px; font-weight:600; text-decoration:none; }
 .ledger-mast nav a { font-size:14px; min-height:44px; border-bottom:2px solid transparent; }
@@ -88,7 +87,6 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
 .ledger-journal-link { margin-top:14px; min-height:40px; }
 @media (max-width:740px) {
   .ledger-mast { height:auto; min-height:65px; flex-wrap:wrap; gap:0 15px; padding:13px 20px; }
-  .ledger-mast time { font-size:11px; }
   .ledger-mast nav { order:3; flex-basis:100%; justify-content:space-between; margin-top:6px; gap:8px; }
   .ledger-content { padding:16px 18px 44px; }
   .ledger-page-title { align-items:flex-end; margin:24px 0 18px; }
@@ -99,7 +97,6 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
 }
 @media (max-width:370px) {
   .ledger-page-title { flex-wrap:wrap; }
-  .ledger-mast time { display:none; }
 }
 .ledger-faucet { margin-top:14px; font-size:13px; color:var(--ledger-muted); }
 .ledger-faucet summary { cursor:pointer; padding:7px 0; width:fit-content; }
@@ -187,7 +184,6 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
   white-space: normal;
 }
 .ledger-app .test-money > .btn.primary:enabled:hover { opacity: .88; }
-.ledger-app .test-money > .disclosure { color: var(--ink-2); font-size: 13px; }
 .ledger-app .test-money > [role] { flex-basis: 100%; margin: 0; padding: 0; line-height: 1.45; }
 .ledger-app .test-money > [role=status] { color: var(--ink); background: none; }
 .ledger-money-grid > * { min-width: 0; }

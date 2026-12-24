@@ -65,8 +65,6 @@ export function SwapHistory({ entityId, accountIds, names }: { entityId: string;
   const [chosen, setChosen] = useState('');
   const accountId = accountIds.includes(chosen) ? chosen : accountIds[0];
   return <section aria-label="Swap history">
-    <h2>Swaps</h2>
-    <p className="note">Executed amounts, fees and cancellations.</p>
     {accountId ? <>
       <label className="field">Account<select className="input" value={accountId} onChange={event => setChosen(event.target.value)}>
         {accountIds.map(id => <option key={id} value={id}>{displayEntityName(names, id)}</option>)}

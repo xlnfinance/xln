@@ -236,7 +236,7 @@ export function Assets() {
           {offersTestMoney(chainId) ? <div className="card" id="faucets" data-testid="faucets" style={{ scrollMarginTop: 20 }}>
             <h3 className="caps">Test network funds</h3>
             <p className="note" style={{ marginTop: 8 }}>
-              Receive test funds to try payments and swaps. These tokens have no monetary value.
+              These tokens have no monetary value.
             </p>
             <div className="kv">
               <span className="k">Account · {faucetHub?.label ?? 'no hub'}</span>

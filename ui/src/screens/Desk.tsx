@@ -67,11 +67,10 @@ export function Desk() {
   return (
     <div className="screen fade-in" data-testid="desk">
       <PageHead
-        eyebrow={`Desk${wallet.jurisdiction ? ` · ${wallet.jurisdiction}` : ''}`}
         title={<EntitySwitcher name={wallet.name} status={null} />}
         sub={
           <span className="num">
-            <span className="kbd">⌘K</span> jump{proMode ? ` · frame #${wallet.frameHeight.toLocaleString('en-US')}` : ''} · 1 px = $
+            Desk · <span className="kbd">⌘K</span> jump{proMode ? ` · frame #${wallet.frameHeight.toLocaleString('en-US')}` : ''} · 1 px = $
             {usdPerPx.toLocaleString('en-US')}
           </span>
         }

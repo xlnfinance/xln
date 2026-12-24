@@ -252,7 +252,7 @@ export function TutorialSettings() {
       <div className="setting">
         <div>
           <div className="t">More lessons</div>
-          <div className="s">Savings, loans, networks, companies and disputes. You control every wallet action.</div>
+          <div className="s">Savings, loans, networks, companies and disputes.</div>
         </div>
         <span className="chips tour-chapters">
           {MORE_LESSONS.map(entry => (

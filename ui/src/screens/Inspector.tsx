@@ -16,8 +16,6 @@ export function Inspector() {
       <PageHead
         title="Pro Inspector"
         parent={MANAGE}
-        eyebrow="Diagnostics & Observer"
-        sub="Network topology graph, IndexedDB / WAL binary inspector, replicas, and bytecode headroom."
         actions={
           <button type="button" className="btn quiet sm" onClick={() => navigate('/settings#consensus')}>
             Consensus

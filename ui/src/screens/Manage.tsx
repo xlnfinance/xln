@@ -42,11 +42,7 @@ export function Manage() {
 
 	return (
 		<div className="screen fade-in">
-			<PageHead
-				title="Manage"
-				eyebrow={`Wallet${wallet.jurisdiction ? ` · ${wallet.jurisdiction}` : ''}`}
-				sub="Keys, collateral, jurisdiction funds and everything that is not a payment."
-			/>
+			<PageHead title="Manage" />
 			<PendingBatch wallet={wallet} />
 			{hasAttention ? (
 				<div className="card" data-testid="attention" style={{ marginBottom: 16 }}>

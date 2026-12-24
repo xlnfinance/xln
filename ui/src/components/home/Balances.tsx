@@ -178,15 +178,14 @@ export function TokenRow({
                         {account.isHub ? <span className="chip hub">Payment hub</span> : null}
                         {wallet.jurisdiction ? <span className="faint">· {wallet.jurisdiction}</span> : null}
                       </span>
-                      <span className="s">
-                        {token.signed < 0n ? 'Your debt on this account' : 'Your balance on this account'}
-                      </span>
+                      {token.signed < 0n ? <span className="s">Your debt on this account</span> : null}
                     </span>
                     <span className="r">
                       <span className="v num">
                         {money(token.signed)} {meta.symbol}
                       </span>
                     </span>
+                    <Icon name="chevronRight" size={16} />
                   </div>
                   <AccountBalance
                     closed={account.dispute === 'closed'} disputed={account.disputed} token={token}
@@ -209,7 +208,7 @@ export function AccountRow({ account, onClick }: { account: AccountView; onClick
     ? 'Dispute in progress'
     : account.settlement !== 'none'
       ? 'Settlement in progress'
-      : 'Payment connection';
+      : null;
   return (
     <Row
       testId="account-row"

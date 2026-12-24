@@ -60,7 +60,7 @@ export function SettingsScreen() {
   };
   return (
     <div className="screen fade-in">
-      <PageHead title="Settings" eyebrow="Wallet" actions={<LockButton />} />
+      <PageHead title="Settings" actions={<LockButton />} />
       <div className="ledger-filters settings-sections" role="group" aria-label="Settings sections">
         {['General', 'Appearance', 'Consensus'].map(label => {
           const id = label.toLowerCase();

@@ -13,7 +13,7 @@ import { activeTowers, readTowerCoverage, recoveryLookupKey, type TowerCoverage 
 import type { WalletView } from '../../runtime/views';
 
 const MEANING: Record<BackupState['state'], string> = {
-  none: 'Keep the encrypted file and your recovery details to restore balances on another device.',
+  none: 'Your keys alone do not bring back the balances of your accounts.',
   behind: 'Newer changes are on this device only until the next backup.',
   current: 'On another device it brings back your account balances.',
 };

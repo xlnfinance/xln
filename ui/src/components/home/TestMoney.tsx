@@ -101,10 +101,7 @@ export function TestMoney({ wallet }: { wallet: WalletView }) {
         </button>
       )}
       {hub && (
-        <details className="disclosure">
-          <summary>Test funds only</summary>
-          <p className="note">{hub.label} sends 100 test {symbol} over your credit line. No real value.</p>
-        </details>
+        <p className="note">From {hub.label}, over your credit line. No real value.</p>
       )}
       {done && (
         <span role="status" data-testid="test-money-status">

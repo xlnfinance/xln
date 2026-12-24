@@ -118,7 +118,7 @@ export function BalancePanel({
           </>
         ) : wallet.error ? <p className="hero-label" role="status">Balance unavailable</p> : <Loading size="amount" label="Loading balance…" />}
         {loaded && places.accounts && <LendingNote claims={[...lending].filter(([id]) => !token || id === token.tokenId)} money={token ? money : null} />}
-        {loaded && !commandReady && (
+        {loaded && !commandReady && commandReadyReason !== 'HALTED_REQUIRES_OPERATOR' && (
           <p className="note" role="status">
             {adapterStatus === 'disconnected' || commandReadyReason === 'adapter-disconnected' || commandReadyReason === ACCESS_ENDED
               ? 'Wallet connection stopped. Reopen the wallet to continue.'

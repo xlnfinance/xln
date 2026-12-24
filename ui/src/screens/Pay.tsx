@@ -76,7 +76,7 @@ export function Pay() {
 	const embedded = getAdapter()?.mode === 'embedded';
 	const [refreshing, setRefreshing] = useState(false);
 	const [revision, setRevision] = useState(0);
-	const [quote, setQuote] = useState<{ key: string; routes: PaymentRouteQuote[]; at: Date } | null>(null);
+	const [quote, setQuote] = useState<{ key: string; routes: PaymentRouteQuote[] } | null>(null);
 	const [fundingAccount, setFundingAccount] = useState('');
 	const [manualPath, setManualPath] = useState<string | null>(null);
 	const [routeError, setRouteError] = useState<string | null>(null);
@@ -315,7 +315,7 @@ export function Pay() {
 						return;
 					}
 					setRouteError(null);
-					setQuote({ key: quoteKey, routes: found, at: new Date() });
+					setQuote({ key: quoteKey, routes: found });
 					discoveringInvoice = false;
 					setQuoting(false);
 					retryDelayMs = QUOTE_RETRY_MS;
@@ -719,9 +719,6 @@ export function Pay() {
 										: 'No route has enough available balance and credit for this payment.')}
 							</p>
 						))}
-						{routes && quote && usable.length > 0 && (
-							<p className="note pay-stamp">Quoted {quote.at.toLocaleTimeString()} · Capacity can change.</p>
-						)}
 					</div>
 					{modeError && <p role="alert" className="note">{modeError}</p>}
 					{validTarget && parsedAmount && !quoting && !enoughCapacity && !manualUnavailable && !(routes?.length && !eligible.length) ? (

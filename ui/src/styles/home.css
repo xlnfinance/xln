@@ -52,9 +52,6 @@
 .test-money { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin: 12px 0 28px; padding: 12px 0; border-block: 1px solid var(--line); }
 .test-money > .btn:not(.primary) { min-height: 40px; padding: 8px 12px; background: var(--surface-2); color: var(--ink); font-size: 12px; }
 .test-money > .btn.primary { min-height: 40px; padding: 8px 14px; font-size: 12px; font-weight: 600; }
-.test-money > .disclosure { border: 0; padding: 0; font-size: 11px; }
-.test-money > .disclosure > summary { min-height: 40px; align-content: center; }
-.test-money .disclosure[open] { flex-basis: 100%; }
 .test-money > [role] { flex-basis: 100%; font-size: 12px; }
 .wallet-sections { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 32px; margin-top: 28px; }
 .wallet-sections > section { min-width: 0; }
@@ -76,7 +73,6 @@
 .account-limits { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; border-top: 1px solid var(--line); margin-top: 14px; padding-top: 12px; }
 .account-limits > span { font-size: 12px; color: var(--ink-2); }
 .account-limits strong { display: block; margin-top: 4px; color: var(--ink); font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
-.account-link { display: block; margin-top: 14px; font-size: 12px; color: var(--ink-2); }
 @media (max-width: 760px) {
   .wallet-finances { grid-template-columns: minmax(0, 1fr); }
   .wallet-finances > section { padding: 18px; }

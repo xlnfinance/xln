@@ -39,7 +39,6 @@ test(
     await page.getByTestId('nav-manage').locator('visible=true').first().click();
     await page.getByTestId('manage-lend').click();
     await page.getByTestId('lend-side-borrow').click();
-    await page.locator('.ux-help summary').last().click();
     await expect(page.getByText('The bank pays the loan into your balance once', { exact: false })).toBeVisible();
     await expect(page.getByTestId('receive-spectrum')).toHaveCount(0);
     await flowStep('Lend 100 USDC to the bank for one day.');

@@ -106,15 +106,12 @@ function EntityActivity({ entityId }: { entityId: string | null }) {
 		<div className="screen fade-in">
 			<PageHead
 				title="Activity"
-				eyebrow={`Wallet${wallet.jurisdiction ? ` · ${wallet.jurisdiction}` : ''}`}
 				sub={
-					filter === 'swaps' ? null : today.count > 0 ? (
+					filter !== 'swaps' && today.count > 0 ? (
 						<span className="num" data-testid="activity-today">
 							Payments today on this page · in {formatUsd(today.received)} · out {formatUsd(today.sent)}
 						</span>
-					) : loading ? null : (
-						`${movements.length} ${movements.length === 1 ? 'movement' : 'movements'} on this page`
-					)
+					) : null
 				}
 				actions={
 					filter !== 'swaps' && movements.length > 0 ? (
@@ -199,11 +196,11 @@ function EntityActivity({ entityId }: { entityId: string | null }) {
 							>
 								Earlier records
 							</button>
-							<span className="faint" style={{ fontSize: 12, marginLeft: 12 }}>
-								{searching
-									? `Searching the ${movements.length.toLocaleString('en-US')} movements on this page.`
-									: `Showing the ${movements.length.toLocaleString('en-US')} movements on this page.`}
-							</span>
+							{searching ? (
+								<span className="faint" style={{ fontSize: 12, marginLeft: 12 }}>
+									Searching the {movements.length.toLocaleString('en-US')} movements on this page.
+								</span>
+							) : null}
 						</div>
 					)}
 					{error && <HistoryError message={error} retry={refresh} />}

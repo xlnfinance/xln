@@ -157,7 +157,7 @@ export function ManageAccountsCard({ wallet }: { wallet: WalletView }) {
 			<div className="chips" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 10 }}>
 				{FILTER_LABELS.map(item => (
 					<button key={item.key} type="button" className={filter === item.key ? 'active' : ''} onClick={() => setFilter(item.key)}>
-						{item.label} {counts[item.key] > 0 ? `(${counts[item.key]})` : ''}
+						{item.label} {item.key !== 'all' && counts[item.key] > 0 ? `(${counts[item.key]})` : ''}
 					</button>
 				))}
 			</div>

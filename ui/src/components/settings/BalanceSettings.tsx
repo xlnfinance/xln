@@ -66,7 +66,7 @@ export function BalanceSettings() {
           <div>
             <div className="t">What one pixel of bar is worth</div>
             <div className="s">
-              Every bar in the wallet is drawn to this one scale, so amounts stay comparable at a glance.
+              Every bar in the wallet uses this one scale.
               {scaleMode === 'auto'
                 ? ' Auto follows your largest balance; pick a value to pin it.'
                 : ' Pinned; choose Auto to follow your largest balance.'}

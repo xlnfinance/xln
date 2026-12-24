@@ -14,7 +14,7 @@ export function Row({
 }: {
   lead?: ReactNode;
   title: ReactNode;
-  note: ReactNode;
+  note?: ReactNode;
   value?: ReactNode;
   children?: ReactNode;
   onOpen: () => void;
@@ -27,7 +27,7 @@ export function Row({
         {lead}
         <span className="tx">
           <span className="t">{title}</span>
-          <span className="s">{note}</span>
+          {note ? <span className="s">{note}</span> : null}
         </span>
         {value ? <span className="r">{value}</span> : null}
         <Icon name="chevronRight" size={16} />

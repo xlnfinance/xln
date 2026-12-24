@@ -271,10 +271,6 @@
 .sec-chip.risk { color: var(--ink); }
 .sec-chip.debt { color: var(--ink); }
 .sec-chip.hold { color: var(--hold); }
-.sec-chip.dispute {
-	color: var(--dispute);
-	font-weight: 600;
-}
 
 .sec-chip.xray-btn {
 	margin-left: auto;

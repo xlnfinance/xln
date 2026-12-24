@@ -2397,12 +2397,6 @@ textarea.input.boxed {
   font-weight: 500;
   overflow-wrap: anywhere;
 }
-.account-link {
-  display: block;
-  margin-top: 14px;
-  font-size: 12px;
-  color: var(--ink-2);
-}
 @media (max-width: 760px) {
   .wallet-home .wallet-account {
     padding: 12px;

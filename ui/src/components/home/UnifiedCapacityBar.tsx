@@ -15,7 +15,6 @@ type RcpanTotals = Readonly<{
   inCollUsd: number;
   inRoomUsd: number;
   holdUsd: number;
-  disputedCount: number;
 }>;
 
 const summarizeRcpan = (wallet: WalletView, tokenId: number | undefined): RcpanTotals => {
@@ -24,13 +23,9 @@ const summarizeRcpan = (wallet: WalletView, tokenId: number | undefined): RcpanT
   let outRiskUsd = 0;
   const inbound = receiveUsdBreakdown(wallet.accounts, usdOf, tokenId);
   let holdUsd = 0;
-  let disputedCount = 0;
 
   for (const account of wallet.accounts) {
-    if (account.disputed) {
-      if (account.dispute !== 'closed' && (tokenId === undefined || account.tokens.some(t => t.tokenId === tokenId))) disputedCount++;
-      continue;
-    }
+    if (account.disputed) continue;
     for (const entry of account.tokens) {
       if (tokenId !== undefined && entry.tokenId !== tokenId) continue;
       const d = entry.derived;
@@ -51,7 +46,6 @@ const summarizeRcpan = (wallet: WalletView, tokenId: number | undefined): RcpanT
     outCollUsd,
     outRiskUsd,
     holdUsd,
-    disputedCount,
   };
 };
 
@@ -194,12 +188,6 @@ export function UnifiedCapacityBar({
           <span className="sec-chip hold">
             <i className="sw c-hold" />
             {proMode ? 'HTLC in flight' : 'In flight'} <b className="num">{formatUsd(rcpan.holdUsd)}</b>
-          </span>
-        ) : null}
-        {rcpan.disputedCount > 0 ? (
-          <span className="sec-chip dispute" role="status">
-            <i className="sw c-dispute" />
-            {rcpan.disputedCount} disputed
           </span>
         ) : null}
         {proMode ? (

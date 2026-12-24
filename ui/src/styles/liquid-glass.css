@@ -364,7 +364,6 @@
 	.wallet-home .page-head { gap: 6px; margin-bottom: 10px; }
 	.wallet-home .page-head .entity-switch { gap: 6px; padding-right: 0; font-size: 20px; }
 	.wallet-home .test-money { gap: 0 8px; padding: 10px 12px 2px; margin: 0 0 12px; }
-	.wallet-home .test-money .disclosure { min-width: 45%; }
 	.wallet-home .test-money > [role='status'] { padding: 3px 6px; }
 	.wallet-home .panel.wallet-overview .panel-card { padding: 14px 12px; }
 	.wallet-home .panel-head-row { gap: 6px; }

@@ -17,13 +17,10 @@ import { getTokenMeta } from './runtime/token-meta';
 import { USER_ACTIVITY_TYPES, useMovements } from './runtime/financial/movements';
 import { Loading } from './components/Loading';
 
-const dateLabel = () => new Intl.DateTimeFormat('en', { month: 'long', day: 'numeric', year: 'numeric' }).format(new Date());
-
 function Masthead({ navigation }: { navigation?: ReactNode }) {
   return <header className="ledger-mast">
     <Link className="ledger-brand" to="/" aria-label="XLN"><Logo size={32} /></Link>
     {navigation}
-    <time>{dateLabel()}</time>
   </header>;
 }
 

@@ -160,7 +160,7 @@ export function Orderbook({
         </>
       )}
       <p className="note" style={{ marginTop: 10 }}>
-        Tap a price to use it as your limit. Prices move in steps of {formatMoney(1n, PRICE_DECIMALS, 4)} {quoteMeta.symbol}.
+        Tap a price to use it as your limit. Price step {formatMoney(1n, PRICE_DECIMALS, 4)} {quoteMeta.symbol}.
       </p>
     </div>
   );

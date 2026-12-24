@@ -29,11 +29,11 @@ export function ConnectedAccounts({ wallet, onConnect }: { wallet: WalletView; o
 export function HomeAside({ wallet }: { wallet: WalletView }) {
   const navigate = useNavigate();
   const disputedCount = wallet.accounts.filter(hasOpenDispute).length;
-  const resources: Array<{ to: string; icon: IconName; title: string; hint: string }> = [
-    { to: '/sovereignty', icon: 'shield', title: 'Security & Watchtower', hint: 'Keys, proofs, disputes' },
-    { to: '/lend', icon: 'bank', title: 'Lending & Savings', hint: 'Hub facilities & term loans' },
-    { to: '/assets', icon: 'wallet', title: 'Assets & Reserve', hint: 'Jurisdiction deposits & withdrawals' },
-    { to: '/ownership', icon: 'accounts', title: 'Ownership', hint: 'Board, shares, governance' },
+  const resources: Array<{ to: string; icon: IconName; title: string }> = [
+    { to: '/sovereignty', icon: 'shield', title: 'Security & Watchtower' },
+    { to: '/lend', icon: 'bank', title: 'Lending & Savings' },
+    { to: '/assets', icon: 'wallet', title: 'Assets & Reserve' },
+    { to: '/ownership', icon: 'accounts', title: 'Ownership' },
   ];
 
   return (
@@ -48,10 +48,7 @@ export function HomeAside({ wallet }: { wallet: WalletView }) {
               <span className="resource-ic">
                 <Icon name={resource.icon} size={15} />
               </span>
-              <span>
-                {resource.title}
-                <span className="s">{resource.hint}</span>
-              </span>
+              {resource.title}
             </button>
           ))}
         </div>

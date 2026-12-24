@@ -317,3 +317,5 @@ button.hash.copy:hover {
 .loading.page > span {
 	top: 40px;
 }
+
+.card > .note + .btn { margin-top: 12px; }

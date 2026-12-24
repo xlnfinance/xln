@@ -74,7 +74,6 @@ export function AccountBalance({
           {proMode ? 'HTLC in flight' : 'On the way'}: {money(d.outTotalHold)} {symbol} out · {money(d.inTotalHold)} {symbol} in
         </p>
       )}
-      <span className="account-link">Manage limits &amp; safety →</span>
     </div>
   );
 }

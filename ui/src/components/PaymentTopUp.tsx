@@ -100,8 +100,7 @@ export function PaymentTopUp({
 		);
 	};
 	return (
-		<div className="card tight" data-testid="pay-topup">
-			<b>Top up for this payment</b>
+		<div className="card" data-testid="pay-topup">
 			{!routeAccount && accounts.length > 1 ? (
 				<label className="field">
 					Into your account with
@@ -124,9 +123,7 @@ export function PaymentTopUp({
 					? quoteError
 					: `Move ${formatMoney(plan.requiredDeposit, meta.decimals, meta.decimals)} ${meta.symbol} from ${source === 'reserve' ? 'your reserve' : 'your jurisdiction balance'} into ${account.label}.`}
 			</p>}
-			<p className="note">
-				Includes the current routing fee. You will review the live route and fee again before paying.
-			</p>
+			<p className="note">Includes the current routing fee. You confirm the payment after this.</p>
 			<button
 				type="button"
 				className="btn"
