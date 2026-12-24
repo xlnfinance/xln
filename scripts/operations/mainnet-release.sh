@@ -55,7 +55,9 @@ printf '%s\n' "$release" > ../healthy
 if [ "$(cat ../previous 2>/dev/null)" = "$release" ]; then rm ../previous; fi
 if [ -n "$EXPECTED_DEPLOY_SHA" ]; then
   for folder in "$releases"/*/; do
-    grep -qs "^$(basename "$folder") " ../healthy ../previous || git worktree remove --force "${folder%/}"
+    # The release is healthy by now: a folder that Git does not know must not turn it into a failed one.
+    grep -qs "^$(basename "$folder") " ../healthy ../previous || git worktree remove --force "${folder%/}" ||
+      echo "DEPLOY_MAINNET_FOLDER_LEFT:$folder" >&2
   done
 fi
 echo "DEPLOY_MAINNET_RELEASE $release"
