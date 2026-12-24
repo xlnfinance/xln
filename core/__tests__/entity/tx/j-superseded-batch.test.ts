@@ -12,6 +12,7 @@ import type { EntityRuntimeContext } from '../../../entity/runtime-context';
 import { readStuckChainWork } from '../../../node/orchestrator/mesh/mesh-common';
 import { requirePersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { installJurisdictions, makeAccount, openWritableEntityAccounts } from '../../helpers/cross-j';
+import vectors from '../../rscore/admission-domain-vectors.json';
 
 const entityId = `0x${'c5'.repeat(32)}`;
 const receivingEntity = `0x${'f5'.repeat(32)}`;
@@ -71,7 +72,9 @@ test('a broadcast signs only fees that a restart can read back, as Rust does', a
   const { newState, jOutputs } = await broadcastWith(feeOverrides);
   expect(newState.jBatchState!.sentBatch!.feeOverrides).toEqual(feeOverrides);
   expect(jOutputs![0]!.jTxs[0]!.data).toMatchObject({ feeOverrides });
-  for (const wrong of [{ gasPrice: '1' }, { maxFeePerGasWei: '' }, { gasBumpBps: -1 }, { gasBumpBps: '5' }]) {
+  await broadcastWith({ gasBumpBps: vectors.gasBumpBps.accepted });
+  for (const wrong of [{ gasPrice: '1' }, { maxFeePerGasWei: '' }, { gasBumpBps: -1 }, { gasBumpBps: '5' },
+    { gasBumpBps: Number(vectors.gasBumpBps.refused) }]) {
     await expect(broadcastWith(wrong)).rejects.toThrow('J_BROADCAST_FEES');
   }
 });

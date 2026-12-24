@@ -1,3 +1,4 @@
 {
-  "htlcLockTokenZero": "Invalid tokenId: 0"
+  "htlcLockTokenZero": "Invalid tokenId: 0",
+  "gasBumpBps": { "accepted": 9007199254740991, "refused": "9007199254740992" }
 }

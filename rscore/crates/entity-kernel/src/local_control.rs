@@ -248,7 +248,8 @@ fn safe_u64(
 ) -> Result<u64, EntityKernelError> {
     match field(entries, name) {
         None => Ok(default),
-        Some(CanonicalValue::Number(value)) => value
+        // A canonical number may exceed 2^53-1, but the committed state holds safe integers only.
+        Some(CanonicalValue::Number(value)) if value.is_safe_integer() => value
             .as_str()
             .parse()
             .map_err(|_| invalid(kind, format!("{name}:SAFE_UINT"))),
@@ -3894,7 +3895,18 @@ mod tests {
                 automatic: false,
             })
         );
+        let vectors: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../core/__tests__/rscore/admission-domain-vectors.json"
+        ))
+        .expect("shared vectors");
+        let bump = |value: String| {
+            CanonicalValue::Number(CanonicalNumber::parse_js_canonical(&value).expect("number"))
+        };
+        let accepted = bump(vectors["gasBumpBps"]["accepted"].to_string());
+        assert!(decoded(vec![("gasBumpBps", accepted)]).is_ok());
+        let refused = vectors["gasBumpBps"]["refused"].as_str().expect("text");
         for wrong in [
+            ("gasBumpBps", bump(refused.into())),
             ("gasPrice", text("1")),
             ("maxFeePerGasWei", text("")),
             ("gasBumpBps", number(-1)),
