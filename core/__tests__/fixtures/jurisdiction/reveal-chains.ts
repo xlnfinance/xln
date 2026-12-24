@@ -62,7 +62,8 @@ export const closeRevealChain = async ({ process: child, provider, adapter }: Re
 
 export const jurisdictionOf = ({ adapter: { chainId, addresses }, rpcUrl }: RevealChain): JurisdictionConfig => ({
   name: `Chain ${chainId}`, address: rpcUrl, chainId, blockTimeMs: 1_000,
-  depositoryAddress: addresses.depository, entityRegistryAddress: addresses.entityRegistry,
+  // An Account keeps this address in lower case, and a peer accepts no other spelling.
+  depositoryAddress: addresses.depository.toLowerCase(), entityRegistryAddress: addresses.entityRegistry,
 });
 
 export const fund = ({ provider }: RevealChain, address: string, wei = 10n ** 18n): Promise<unknown> =>

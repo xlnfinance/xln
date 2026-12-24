@@ -459,9 +459,8 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
       const result = materializeResult(expected);
       this.refused.judge(expected.input, () => {
         if (!isRefusedWhole(result)) return;
-        const refusal = refusedAccountInput(expected.accountId, result);
-        refusal.frameTx = request.entityTxs.find(tx => tx.type === 'accountInput' && tx.data === expected.input);
-        throw refusal;
+        const frameTx = request.entityTxs.find(tx => tx.type === 'accountInput' && tx.data === expected.input);
+        throw Object.assign(refusedAccountInput(expected.accountId, result), { frameTx });
       });
       return result;
     });
