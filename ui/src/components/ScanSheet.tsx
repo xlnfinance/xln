@@ -8,6 +8,24 @@ type BarcodeDetectorCtor = new (options?: { formats?: string[] }) => BarcodeDete
 const getBarcodeDetector = (): BarcodeDetectorCtor | null =>
 	(window as typeof window & { BarcodeDetector?: BarcodeDetectorCtor }).BarcodeDetector ?? null;
 
+/** The largest canvas side that every phone browser still draws. */
+const MAX_CANVAS_SIDE = 4096;
+
+type Pixels = Pick<ImageData, 'data' | 'width' | 'height'>;
+
+/**
+ * A device invitation has about 930 characters. On a screen of normal density one of its squares is under three
+ * pixels wide, which jsQR often misses. The same picture at double size is read.
+ */
+export function readQrPicture(longSide: number, pixelsAt: (scale: number) => Pixels): string | null {
+	for (const scale of longSide * 2 <= MAX_CANVAS_SIDE ? [1, 2] : [1]) {
+		const { data, width, height } = pixelsAt(scale);
+		const text = jsQR(data, width, height, { inversionAttempts: 'attemptBoth' })?.data?.trim();
+		if (text) return text;
+	}
+	return null;
+}
+
 /** Read a QR out of an image file, the same two-step detection the camera uses. */
 async function decodeImageFile(file: File): Promise<string | null> {
 	const bitmap = await createImageBitmap(file);
@@ -19,13 +37,14 @@ async function decodeImageFile(file: File): Promise<string | null> {
 			if (raw) return raw;
 		}
 		const canvas = document.createElement('canvas');
-		canvas.width = bitmap.width;
-		canvas.height = bitmap.height;
 		const context = canvas.getContext('2d', { willReadFrequently: true });
 		if (!context) return null;
-		context.drawImage(bitmap, 0, 0);
-		const image = context.getImageData(0, 0, canvas.width, canvas.height);
-		return jsQR(image.data, image.width, image.height, { inversionAttempts: 'attemptBoth' })?.data?.trim() || null;
+		return readQrPicture(Math.max(bitmap.width, bitmap.height), scale => {
+			canvas.width = bitmap.width * scale;
+			canvas.height = bitmap.height * scale;
+			context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+			return context.getImageData(0, 0, canvas.width, canvas.height);
+		});
 	} finally {
 		bitmap.close();
 	}
