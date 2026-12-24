@@ -129,6 +129,7 @@
     <div>
       <p class="eyebrow">xln engineering ledger</p>
       <h1>Releases</h1>
+      <p class="scope">Packages signed by the Foundation. The test network runs newer builds: <a href="/agentic/">see what changed</a>.</p>
     </div>
     {#if selectedRelease}
       <div class="release-identity">
@@ -223,6 +224,8 @@
   .releases-shell { min-height: 100vh; background: #090b0a; color: #e7ece9; }
   .release-header, .metrics-band, .release-layout { width: min(1440px, calc(100% - 40px)); margin-inline: auto; }
   .release-header { min-height: 150px; display: flex; align-items: end; justify-content: space-between; gap: 24px; padding: 36px 0 28px; border-bottom: 1px solid #26312b; }
+  .scope { margin: 8px 0 0; color: #a6aea9; font-size: 14px; }
+  .scope a { color: inherit; }
   .eyebrow { margin: 0 0 8px; color: #71d59b; font: 600 12px/1.2 'SF Mono', monospace; text-transform: uppercase; }
   h1 { margin: 0; font-size: 42px; line-height: 1; letter-spacing: 0; }
   .release-identity { display: grid; justify-items: end; gap: 6px; font-family: 'SF Mono', monospace; }

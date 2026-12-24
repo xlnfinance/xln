@@ -64,5 +64,6 @@ test('Releases reads the published files and verifies the Foundation signature',
   async ({ page }, testInfo) => {
     await page.goto('/releases');
     await expect(page.getByText('Foundation code root verified')).toBeVisible();
+    await expect(page.getByRole('link', { name: 'see what changed' })).toHaveAttribute('href', '/agentic/');
     await page.screenshot({ path: testInfo.outputPath('releases.png'), fullPage: true });
   });
