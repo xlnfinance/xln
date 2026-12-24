@@ -69,7 +69,8 @@ class TsAccountWorkerThread {
     const location = Reflect.get(globalThis, 'location') as { origin?: unknown } | undefined;
     const workerUrl = typeof location?.origin === 'string'
       ? new URL(import.meta.url.replace(/runtime(?=[^/]*$)/, 'account-worker'))
-      : new URL(import.meta.url.endsWith('.ts') ? '../worker.ts' : './account-worker.js', import.meta.url);
+      : import.meta.url.endsWith('.ts') ? new URL('../worker.ts', import.meta.url)
+        : new URL('./account-worker.js', import.meta.url);
     this.#worker = new Worker(workerUrl, { type: 'module' });
     this.#worker.onmessage = (event: MessageEvent<unknown>) => {
       try {
