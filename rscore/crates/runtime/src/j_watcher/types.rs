@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::sync::atomic::AtomicU64;
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -22,7 +23,12 @@ pub struct WatchedExternalWallet {
 }
 
 pub trait JsonRpc {
-    fn log_quorum(&self) -> Option<(&[String], usize)> {
+    fn log_quorum(&self) -> Option<(&[super::HttpJsonRpc], usize)> {
+        None
+    }
+    /// The widest range of blocks that this node answers in one `eth_getLogs`, learned while its client lives. Nodes
+    /// allow from 50 blocks to a whole chain and announce it nowhere, so each is first asked for everything at once.
+    fn log_page_blocks(&self) -> Option<&AtomicU64> {
         None
     }
     /// Native receipt trust is selected from the committed JReplica policy.
@@ -155,6 +161,9 @@ pub enum JWatcherError {
     Rpc(String),
     #[error("J_WATCHER_RPC_RESPONSE:{0}")]
     RpcResponse(String),
+    /// The node answered, and its answer is a JSON-RPC error.
+    #[error("J_WATCHER_RPC_REFUSED:{0}")]
+    RpcRefused(String),
     #[error("J_WATCHER_CHAIN_ID_INVALID:{0}")]
     ChainId(u64),
     #[error("J_WATCHER_CHAIN_ID_MISMATCH:expected={expected}:actual={actual}")]
@@ -231,6 +240,7 @@ impl JWatcherError {
             self,
             Self::Rpc(_)
                 | Self::RpcResponse(_)
+                | Self::RpcRefused(_)
                 | Self::BlockMissing(_)
                 | Self::ReceiptMissing(_)
                 | Self::ParentMismatch(_)

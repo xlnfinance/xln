@@ -186,7 +186,7 @@ fn read_token_string(
     placeholder: String,
 ) -> Result<String, JWatcherError> {
     let value = match call_token(rpc, address, ethabi::short_signature(method, &[]).to_vec()) {
-        Err(JWatcherError::RpcResponse(error)) if is_execution_failure(&error) => Value::Null,
+        Err(JWatcherError::RpcRefused(error)) if is_execution_failure(&error) => Value::Null,
         value => value?,
     };
     let text = value
@@ -286,8 +286,8 @@ mod catalog_tests {
         fn call(&self, _: &str, _: Value) -> Result<Value, JWatcherError> {
             match &self.0 {
                 Ok(value) => Ok(value.clone()),
-                Err(JWatcherError::RpcResponse(reason)) => {
-                    Err(JWatcherError::RpcResponse(reason.clone()))
+                Err(JWatcherError::RpcRefused(reason)) => {
+                    Err(JWatcherError::RpcRefused(reason.clone()))
                 }
                 Err(error) => Err(JWatcherError::Rpc(error.to_string())),
             }
@@ -310,14 +310,14 @@ mod catalog_tests {
             Ok(json!(format!("0x{}", "4d".repeat(32)))),
             Ok(json!("0x")),
             word("  "),
-            Err(JWatcherError::RpcResponse("execution reverted".into())),
+            Err(JWatcherError::RpcRefused("execution reverted".into())),
         ] {
             assert_eq!(read(answer), Ok("TKN-3".into()));
         }
         // A quota or a lost connection says nothing about the token and is read again.
         for error in [
-            JWatcherError::RpcResponse("missing revert data".into()),
-            JWatcherError::RpcResponse("daily request count exceeded".into()),
+            JWatcherError::RpcRefused("missing revert data".into()),
+            JWatcherError::RpcRefused("daily request count exceeded".into()),
             JWatcherError::Rpc("connection reset".into()),
         ] {
             assert_eq!(read(Err(error)), Err(true));

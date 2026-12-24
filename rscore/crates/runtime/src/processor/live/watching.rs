@@ -16,19 +16,21 @@ use super::{
     parse_word, wall_clock_ms,
 };
 use crate::j_watcher::{
-    DisputeReferences, JWatcherError, capture_startup_target, read_initial_watcher_anchor,
-    reconcile_recovery_frontier, recover_dispute_references,
+    DisputeReferences, JWatcherError, JsonRpc, MAX_SAFE_INTEGER, capture_startup_target,
+    poll_j_range, read_initial_watcher_anchor, reconcile_recovery_frontier,
+    recover_dispute_references,
 };
 use crate::machine::{
     build_local_j_prefix_entity_input, build_pending_local_j_prefix_entity_input,
 };
 use crate::{
     FinalizedWatcherCursor, HttpJsonRpc, JWatcherConfig, JWatcherPoll, ObserveJRange,
-    RewindJHistory, RuntimeEntityInput, RuntimeTx, WatchedExternalWallet, poll_finalized_j_events,
+    RewindJHistory, RuntimeEntityInput, RuntimeTx, WatchedExternalWallet,
 };
 
 const JBLOCK_LIVENESS_INTERVAL: u64 = 100;
-const J_WATCHER_MAX_BLOCKS_PER_POLL: u64 = 256;
+/// A TRON node proves no receipts, so each block of its range is read whole. On EVM one poll asks for the whole gap.
+const J_WATCHER_TRON_MAX_BLOCKS_PER_POLL: u64 = 256;
 /// TS `nextWatcherRpcBackoffMs`.
 const MIN_RETRY: Duration = Duration::from_secs(1);
 const MAX_RETRY: Duration = Duration::from_secs(30);
@@ -59,7 +61,8 @@ pub(super) struct LiveJWatcher {
     pub(super) next_poll: Instant,
     /// The last wait after a failed read. Zero while the node answers.
     pub(super) retry_after: Duration,
-    reading: Option<JoinHandle<Result<JReading, JWatcherError>>>,
+    /// Ends with the number of blocks that it asked for.
+    reading: Option<JoinHandle<(u64, Result<JReading, JWatcherError>)>>,
     /// The first block that was read and not yet recorded. An empty range waits for an event or for the next heartbeat.
     unrecorded_from: Option<u64>,
     recovery: Option<Recovery>,
@@ -97,16 +100,18 @@ impl LiveJWatcher {
         &mut self,
         read: impl FnOnce(
             HttpJsonRpc,
-            JWatcherConfig,
+            &mut JWatcherConfig,
             FinalizedWatcherCursor,
         ) -> Result<JReading, JWatcherError>
         + Send
         + 'static,
     ) {
-        let (rpc, config, cursor) = (self.rpc.clone(), self.config.clone(), self.cursor.clone());
-        let reader = Builder::new()
-            .name("xln-j-reader".into())
-            .spawn(move || read(rpc, config, cursor));
+        let (rpc, mut config, cursor) =
+            (self.rpc.clone(), self.config.clone(), self.cursor.clone());
+        let reader = Builder::new().name("xln-j-reader".into()).spawn(move || {
+            let reading = read(rpc, &mut config, cursor);
+            (config.max_blocks_per_poll, reading)
+        });
         match reader {
             Ok(reader) => self.reading = Some(reader),
             Err(error) => self.retry_later(&JWatcherError::Rpc(error.to_string())),
@@ -118,14 +123,27 @@ impl LiveJWatcher {
         let Some(reader) = self.reading.take_if(|reader| reader.is_finished()) else {
             return Ok(None);
         };
-        match reader.join().map_err(|_| fault("READER_PANICKED"))? {
+        let (asked, reading) = reader.join().map_err(|_| fault("READER_PANICKED"))?;
+        match reading {
             Ok(reading) => {
                 self.retry_after = Duration::ZERO;
-                let window = &mut self.config.max_blocks_per_poll;
-                *window = (*window * 2).min(J_WATCHER_MAX_BLOCKS_PER_POLL);
+                let covered = match &reading {
+                    JReading::Polled(poll) => {
+                        poll.cursor.scanned_through - self.cursor.scanned_through
+                    }
+                    _ => 0,
+                };
+                // The logs behind the end of a cut step are listed again by the next one. Its size bounds how many.
+                let window = if (1..asked).contains(&covered) {
+                    covered
+                } else {
+                    self.config.max_blocks_per_poll
+                };
+                self.config.max_blocks_per_poll = (window * 2).min(max_blocks_per_poll(&self.rpc));
                 Ok(Some(reading))
             }
             Err(error) if error.is_transient() => {
+                self.config.max_blocks_per_poll = asked;
                 self.retry_later(&error);
                 Ok(None)
             }
@@ -143,6 +161,14 @@ impl LiveJWatcher {
         self.retry_after = (self.retry_after * 2).clamp(MIN_RETRY, MAX_RETRY);
         self.next_poll = Instant::now() + self.retry_after;
         eprintln!("J_WATCHER_RETRY:{}:{error}", self.jurisdiction_ref);
+    }
+}
+
+fn max_blocks_per_poll(rpc: &HttpJsonRpc) -> u64 {
+    if rpc.tron_rpc_attested() {
+        J_WATCHER_TRON_MAX_BLOCKS_PER_POLL
+    } else {
+        MAX_SAFE_INTEGER
     }
 }
 
@@ -281,7 +307,7 @@ impl ResidentRuntimeService {
                 None
             };
             watcher.start_reading(move |rpc, config, certified| {
-                recover(&rpc, &config, certified, restored, recovery)
+                recover(&rpc, config, certified, restored, recovery)
             });
             return Ok(None);
         }
@@ -305,7 +331,7 @@ impl ResidentRuntimeService {
         watcher.config.last_finalized_j_height = finalized;
         watcher.config.external_wallets = wallets;
         watcher.start_reading(|rpc, config, cursor| {
-            poll_finalized_j_events(&rpc, &config, &cursor).map(JReading::Polled)
+            poll_j_range(&rpc, config, &cursor).map(JReading::Polled)
         });
         Ok(None)
     }
@@ -587,7 +613,6 @@ pub(super) fn live_j_watchers(
             committed_cursor_hash(metadata, &entity_state.entity, cursor_height)?
         };
         candidates.push(LiveJWatcher {
-            rpc,
             config: JWatcherConfig {
                 chain_id,
                 depository_address,
@@ -601,10 +626,11 @@ pub(super) fn live_j_watchers(
                 erc20_tokens: BTreeMap::new(),
                 external_wallets: BTreeMap::new(),
                 confirmation_depth,
-                max_blocks_per_poll: J_WATCHER_MAX_BLOCKS_PER_POLL,
+                max_blocks_per_poll: max_blocks_per_poll(&rpc),
                 last_finalized_j_height: entity_state.entity.last_finalized_j_height,
                 entity_registry_deployment_block: deployment,
             },
+            rpc,
             cursor: FinalizedWatcherCursor {
                 dispute_references: j_replica
                     .get("disputeReferences")
@@ -934,7 +960,6 @@ mod tests {
     #[test]
     fn rust_live_j_poll_constants_match_typescript() {
         assert_eq!(JBLOCK_LIVENESS_INTERVAL, 100);
-        assert_eq!(J_WATCHER_MAX_BLOCKS_PER_POLL, 256);
         assert!(!j_scan_liveness_due(99, 0));
         assert!(j_scan_liveness_due(100, 0));
         assert!(j_scan_liveness_due(101, 0));

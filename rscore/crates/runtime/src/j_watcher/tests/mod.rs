@@ -23,6 +23,7 @@ mod hash_ladder;
 mod reveal_chain;
 mod token_registrations;
 mod wallet;
+mod wide_steps;
 
 // Current Depository ABI: ondelta is Int512(high, low). Receipt root below
 // is independently encoded by the TS canonical receipt codec, not Rust.
@@ -322,6 +323,10 @@ fn handle_connection(mut stream: TcpStream, state: &Arc<Mutex<FakeChain>>) -> st
     };
     let payload: Value = serde_json::from_slice(&request).expect("fake rpc request json");
     let result = rpc_result(&mut state.lock().expect("fake chain lock"), &payload);
+    let status = result
+        .get("httpStatus")
+        .and_then(Value::as_u64)
+        .unwrap_or(200);
     let response = if let Some(error) = result.get("error") {
         json!({"jsonrpc":"2.0","id":1,"error":error})
     } else {
@@ -330,7 +335,7 @@ fn handle_connection(mut stream: TcpStream, state: &Arc<Mutex<FakeChain>>) -> st
     .to_string();
     write!(
         stream,
-        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        "HTTP/1.1 {status} Answer\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
         response.len(),
         response,
     )?;

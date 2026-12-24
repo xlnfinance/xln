@@ -504,16 +504,23 @@ fn actual_bytecode_emitted_logs_round_trip_and_restore() {
 }
 
 #[test]
-fn missing_reference_uses_only_bounded_pages_from_recorded_start() {
+fn missing_reference_uses_only_pages_that_the_node_allows_from_recorded_start() {
     use super::super::{DisputeReferences, types::JsonRpc};
-    struct Pages(std::cell::RefCell<Vec<(u64, u64)>>);
+    use std::sync::{Mutex, atomic::AtomicU64};
+    struct Pages(Mutex<Vec<(u64, u64)>>, AtomicU64);
     impl JsonRpc for Pages {
+        fn log_page_blocks(&self) -> Option<&AtomicU64> {
+            Some(&self.1)
+        }
         fn call(&self, method: &str, params: Value) -> Result<Value, JWatcherError> {
             assert_eq!(method, "eth_getLogs");
             let from = super::super::receipt::safe_u64(&params[0]["fromBlock"], "from")?;
             let to = super::super::receipt::safe_u64(&params[0]["toBlock"], "to")?;
-            assert!(from >= 700 && to - from < 256);
-            self.0.borrow_mut().push((from, to));
+            assert!(from >= 700 && to <= 1000);
+            if to - from >= 200 {
+                return Err(JWatcherError::RpcRefused("200 block range".into()));
+            }
+            self.0.lock().unwrap().push((from, to));
             Ok(json!([]))
         }
     }
@@ -536,18 +543,23 @@ fn missing_reference_uses_only_bounded_pages_from_recorded_start() {
     counter["blockNumber"] = json!(1000);
     let (_, receipts) = block_with(&tx, vec![counter]);
     let mut state = DisputeReferences::default();
-    let rpc = Pages(Default::default());
+    let rpc = Pages(
+        Default::default(),
+        AtomicU64::new(super::super::types::MAX_SAFE_INTEGER),
+    );
     assert!(matches!(
         super::super::dispute_reference::refill(&rpc, &config(), &receipts, &mut state),
         Err(JWatcherError::DisputeReferenceUnavailable(
             "start-block-missing"
         ))
     ));
-    assert!(rpc.0.borrow().is_empty());
+    assert!(rpc.0.lock().unwrap().is_empty());
     state
         .start_blocks
         .insert(format!("{}:{}", hex(&LOCAL), hex(&PEER)), 700);
     super::super::dispute_reference::refill(&rpc, &config(), &receipts, &mut state)
         .expect("bounded refill");
-    assert_eq!(*rpc.0.borrow(), vec![(700, 899), (900, 1000)]);
+    let mut pages = rpc.0.lock().unwrap().clone();
+    pages.sort_unstable();
+    assert_eq!(pages, vec![(700, 849), (850, 999), (1000, 1000)]);
 }

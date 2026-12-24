@@ -28,7 +28,8 @@ fn a_node_that_fails_is_asked_again_and_no_block_is_lost() {
     user.target.refuse(true);
     user.turn_until(|watcher| !watcher.retry_after.is_zero());
     assert_eq!(user.watcher().cursor.scanned_through, 0);
-    assert_eq!(user.watcher().config.max_blocks_per_poll, 128);
+    let window = user.watcher().config.max_blocks_per_poll;
+    assert_eq!(window, crate::j_watcher::MAX_SAFE_INTEGER / 2);
     user.target.refuse(false);
     user.watcher().next_poll = Instant::now();
     user.turn_until(|watcher| watcher.cursor.scanned_through == 1);

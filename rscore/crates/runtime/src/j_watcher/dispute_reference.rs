@@ -3,14 +3,12 @@ use super::abi::{
     COUNTER_DISPUTE_REGISTERED_TOPIC, ContractEventKind, DISPUTE_STARTED_TOPIC,
     decode_dispute_started, decode_dynamic_log, event_kind, hex, token_bytes, token_word,
 };
+use super::log_pages::read_log_pages;
 use super::receipt::{fixed_hex, parse_hex, safe_u64};
 use super::types::{JWatcherConfig, JWatcherError, JsonRpc, RpcLog, RpcReceipt};
 use serde::{Deserialize, Serialize};
 use sha3::{Digest, Keccak256};
 use std::collections::BTreeMap;
-
-/// Public Base Sepolia refuses a wider `eth_getLogs` range.
-const LOG_PAGE_BLOCKS: usize = 200;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -273,7 +271,7 @@ pub(super) fn starter_arguments(
 // Fresh storage anchors may precede our observation of an open dispute. Use
 // its recorded start, otherwise the committed stack deployment; never genesis.
 pub(super) fn refill(
-    rpc: &impl JsonRpc,
+    rpc: &(impl JsonRpc + Sync),
     config: &JWatcherConfig,
     receipts: &[RpcReceipt],
     state: &mut DisputeReferences,
@@ -300,7 +298,7 @@ pub(super) fn refill(
         if end <= config.last_finalized_j_height {
             continue;
         }
-        let start = state
+        let mut from = state
             .start_blocks
             .get(&pair(log)?)
             .copied()
@@ -308,14 +306,17 @@ pub(super) fn refill(
             .ok_or(JWatcherError::DisputeReferenceUnavailable(
                 "start-block-missing",
             ))?;
-        for from in (start..=end).step_by(LOG_PAGE_BLOCKS) {
-            let response = rpc.call("eth_getLogs",serde_json::json!([{
-                "address":hex(&config.depository_address),"fromBlock":format!("0x{from:x}"),"toBlock":format!("0x{:x}",end.min(from+LOG_PAGE_BLOCKS as u64-1)),
-                "topics":[[DISPUTE_STARTED_TOPIC,COUNTER_DISPUTE_REGISTERED_TOPIC],[log.topics[1],log.topics[2]],[log.topics[1],log.topics[2]]]
-            }]))?;
-            let sources: Vec<RpcLog> = serde_json::from_value(response)
-                .map_err(|e| JWatcherError::RpcResponse(e.to_string()))?;
-            for source in sources {
+        while from <= end {
+            let (through, pages) = read_log_pages(rpc, from, end, |from, to| {
+                let response = rpc.call("eth_getLogs", serde_json::json!([{
+                    "address":hex(&config.depository_address),"fromBlock":format!("0x{from:x}"),"toBlock":format!("0x{to:x}"),
+                    "topics":[[DISPUTE_STARTED_TOPIC,COUNTER_DISPUTE_REGISTERED_TOPIC],[log.topics[1],log.topics[2]],[log.topics[1],log.topics[2]]]
+                }]))?;
+                serde_json::from_value::<Vec<RpcLog>>(response)
+                    .map_err(|e| JWatcherError::RpcResponse(e.to_string()))
+            })?;
+            from = through + 1;
+            for source in pages.into_iter().flatten() {
                 if source.removed != Some(true)
                     && source.address.eq_ignore_ascii_case(&log.address)
                     && pair(&source)? == pair(log)?

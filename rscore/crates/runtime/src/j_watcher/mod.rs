@@ -13,6 +13,8 @@ mod abi;
 mod dispute_reference;
 pub use dispute_reference::DisputeReferences;
 mod http;
+#[path = "read/log_pages.rs"]
+mod log_pages;
 mod observation;
 mod receipt;
 #[path = "read/token_registrations.rs"]
@@ -32,14 +34,14 @@ pub use observation::{
 };
 pub(crate) use receipt::safe_u64;
 pub(crate) use token_registry::{read_erc20_token_registry, validate_live_catalogs};
-pub(crate) use types::RpcLog;
 pub use types::{
     FinalizedWatcherCursor, JWatcherConfig, JWatcherError, JWatcherPoll, JsonRpc,
     WatchedExternalWallet,
 };
+pub(crate) use types::{MAX_SAFE_INTEGER, RpcLog};
 pub use watcher::poll_finalized_j_events;
 pub(crate) use watcher::{
-    capture_startup_target, read_initial_watcher_anchor, reconcile_recovery_frontier,
+    capture_startup_target, poll_j_range, read_initial_watcher_anchor, reconcile_recovery_frontier,
     recover_dispute_references,
 };
 pub use xln_rscore_entity_kernel::{FinalizedJEventBatch, JClaimIngress, JReserveUpdate};

@@ -1,0 +1,259 @@
+//! Quiet blocks cost nothing: one poll reads the whole gap, in pages as wide as the node allows.
+use std::collections::BTreeSet;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+use serde_json::{Value, json};
+
+use super::super::log_pages::MAX_LOG_PAGES;
+use super::super::types::*;
+use super::super::watcher::{poll_j_range, select_index};
+use super::super::{HttpJsonRpc, poll_finalized_j_events, receipt};
+use super::{EVENT_DATA, FakeRpcServer, config, hex_repeat, merge};
+
+const EMPTY_ROOT: &str = "0x56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421";
+
+/// A chain of any length that makes its blocks on demand and answers no range of logs wider than its limit.
+struct WideChain {
+    head: u64,
+    events: BTreeSet<u64>,
+    limit: u64,
+    page_blocks: AtomicU64,
+    calls: AtomicUsize,
+    refused: AtomicUsize,
+    pages: Mutex<Vec<(u64, u64)>>,
+}
+
+fn hash(height: u64) -> String {
+    format!("0x{:064x}", u128::from(height) + 1)
+}
+
+fn transaction(height: u64) -> String {
+    format!("0x{:064x}", (1_u128 << 100) + u128::from(height))
+}
+
+fn mined(height: u64) -> Value {
+    let place = json!({"blockNumber":format!("0x{height:x}"), "blockHash":hash(height),
+        "transactionHash":transaction(height), "transactionIndex":"0x0"});
+    let topic = format!("0x{}", hex::encode(ACCOUNT_SETTLED_TOPIC));
+    let mut log = place.clone();
+    merge(
+        &mut log,
+        json!({"address":hex_repeat(0x11, 20), "topics":[topic], "data":EVENT_DATA, "logIndex":"0x0"}),
+    );
+    let mut receipt = place;
+    merge(
+        &mut receipt,
+        json!({"type":"0x2", "status":"0x1", "cumulativeGasUsed":"0x5208",
+            "logsBloom":hex_repeat(0, 256), "logs":[log]}),
+    );
+    receipt
+}
+
+impl WideChain {
+    fn new(blocks: u64, events: impl IntoIterator<Item = u64>, limit: u64) -> Self {
+        Self {
+            head: start().scanned_through + blocks,
+            events: events.into_iter().collect(),
+            limit,
+            page_blocks: AtomicU64::new(MAX_SAFE_INTEGER),
+            calls: AtomicUsize::new(0),
+            refused: AtomicUsize::new(0),
+            pages: Mutex::default(),
+        }
+    }
+
+    fn block(&self, height: u64) -> Value {
+        let (transactions, root) = if self.events.contains(&height) {
+            let receipt = serde_json::from_value(mined(height)).expect("receipt");
+            let encoded = receipt::encode_receipt(&receipt).expect("receipt wire");
+            let root = triehash::ordered_trie_root::<keccak_hasher::KeccakHasher, _>([encoded]);
+            (
+                vec![transaction(height)],
+                format!("0x{}", hex::encode(root)),
+            )
+        } else {
+            (vec![], EMPTY_ROOT.to_string())
+        };
+        json!({"number":format!("0x{height:x}"), "hash":hash(height), "parentHash":hash(height - 1),
+            "receiptsRoot":root, "transactions":transactions})
+    }
+
+    /// Polls until the head is covered and returns the heights with events of each poll.
+    fn catch_up(&self) -> Vec<Vec<u64>> {
+        let mut cursor = start();
+        let mut steps = Vec::new();
+        while cursor.scanned_through < self.head {
+            let poll = poll_finalized_j_events(self, &wide(), &cursor).expect("poll");
+            assert!(poll.cursor.scanned_through > cursor.scanned_through);
+            steps.push(poll.batches.iter().map(|batch| batch.j_height).collect());
+            cursor = poll.cursor;
+        }
+        steps
+    }
+}
+
+impl JsonRpc for WideChain {
+    fn log_page_blocks(&self) -> Option<&AtomicU64> {
+        Some(&self.page_blocks)
+    }
+    fn call(&self, method: &str, params: Value) -> Result<Value, JWatcherError> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        let height = |value: &Value| receipt::safe_u64(value, "height");
+        match method {
+            "eth_chainId" => Ok(json!("0x7a69")),
+            "eth_blockNumber" => Ok(json!(format!("0x{:x}", self.head))),
+            "eth_call" => Ok(json!(format!("0x{:064x}", 0))),
+            "eth_getBlockByNumber" => Ok(self.block(height(&params[0])?)),
+            "eth_getTransactionReceipt" => {
+                let hash = params[0].as_str().expect("transaction hash");
+                let low = u64::from_str_radix(&hash[hash.len() - 16..], 16).expect("height");
+                Ok(mined(low))
+            }
+            "eth_getLogs" => {
+                let filter = &params[0];
+                let (from, to) = (height(&filter["fromBlock"])?, height(&filter["toBlock"])?);
+                if to - from >= self.limit {
+                    self.refused.fetch_add(1, Ordering::Relaxed);
+                    let reason = format!("limited to a {} range", self.limit);
+                    return Err(JWatcherError::RpcRefused(reason));
+                }
+                self.pages.lock().unwrap().push((from, to));
+                let logs = self.events.range(from..=to);
+                Ok(logs.map(|at| mined(*at)["logs"][0].clone()).collect())
+            }
+            _ => panic!("unexpected {method}"),
+        }
+    }
+}
+
+fn wide() -> JWatcherConfig {
+    JWatcherConfig {
+        max_blocks_per_poll: MAX_SAFE_INTEGER,
+        ..config()
+    }
+}
+
+fn start() -> FinalizedWatcherCursor {
+    let mut block_hash = [0; 32];
+    block_hash[31] = 43;
+    FinalizedWatcherCursor {
+        dispute_references: Default::default(),
+        scanned_through: 42,
+        block_hash: Some(block_hash),
+    }
+}
+
+#[test]
+fn a_million_quiet_blocks_are_one_poll() {
+    let events = [1_000, 2_000, 500_000, 999_000, 1_000_000];
+    let chain = WideChain::new(1_000_000, events, u64::MAX);
+    assert_eq!(chain.catch_up(), [events.to_vec()]);
+    assert_eq!(*chain.pages.lock().unwrap(), [(43, 1_000_042)]);
+    // Chain, head, token registry, tip and logs, then 6 headers, 5 receipts and 7 headers again.
+    assert_eq!(chain.calls.load(Ordering::Relaxed), 23);
+}
+
+#[test]
+fn a_narrow_limit_is_found_once_and_no_block_is_left_out() {
+    let events = [43, 5_000, 10_042];
+    let chain = WideChain::new(10_000, events, 50);
+    let steps = chain.catch_up();
+    assert_eq!(steps.concat(), events);
+    // 10,000 halved eight times is 39, the first width below the limit.
+    assert_eq!(chain.page_blocks.load(Ordering::Relaxed), 39);
+    assert_eq!(steps.len(), 10_000_usize.div_ceil(39 * MAX_LOG_PAGES));
+    // Besides these, only the last page of a step tries a wider one.
+    assert!(chain.refused.load(Ordering::Relaxed) <= 8 + steps.len());
+    let mut pages = chain.pages.lock().unwrap().clone();
+    pages.sort_unstable();
+    assert_eq!((pages[0].0, pages[pages.len() - 1].1), (43, 10_042));
+    assert!(pages.windows(2).all(|pair| pair[0].1 + 1 == pair[1].0));
+}
+
+#[test]
+fn a_crowded_gap_is_cut_into_bounded_polls_and_loses_none() {
+    let events = (0..2_000).map(|event| 100 + event * 7).collect::<Vec<_>>();
+    let chain = WideChain::new(20_000, events.clone(), u64::MAX);
+    let steps = chain.catch_up();
+    assert_eq!(steps.len(), 8);
+    assert!(steps.iter().all(|step| step.len() <= 256));
+    assert_eq!(steps.concat(), events);
+}
+
+#[test]
+fn a_node_that_refuses_one_block_fails_the_poll_and_leaves_no_width() {
+    let chain = WideChain::new(1_000, [], 0);
+    let mut config = wide();
+    assert!(matches!(
+        poll_j_range(&chain, &mut config, &start()),
+        Err(JWatcherError::RpcRefused(_))
+    ));
+    assert_eq!(chain.refused.load(Ordering::Relaxed), 10);
+    assert_eq!(chain.page_blocks.load(Ordering::Relaxed), MAX_SAFE_INTEGER);
+    // The next failure halves what this one asked for.
+    assert_eq!(config.max_blocks_per_poll, 1_000);
+}
+
+#[test]
+fn an_index_that_disagrees_with_the_receipts_fails_the_poll() {
+    struct OtherLogs(WideChain);
+    impl JsonRpc for OtherLogs {
+        fn call(&self, method: &str, params: Value) -> Result<Value, JWatcherError> {
+            let mut answer = self.0.call(method, params)?;
+            if method == "eth_getLogs" {
+                answer[0]["logIndex"] = json!("0x1");
+            }
+            Ok(answer)
+        }
+    }
+    let chain = OtherLogs(WideChain::new(1_000, [500], u64::MAX));
+    let poll = poll_finalized_j_events(&chain, &wide(), &start());
+    assert!(matches!(poll, Err(JWatcherError::Rpc(reason)) if reason == "LOG_INDEX_MISMATCH"));
+}
+
+#[test]
+fn indexes_that_reach_differently_far_agree_as_far_as_enough_of_them_reach() {
+    let vote = |through: u64, heights: &[u64]| {
+        let logs = heights.iter().map(|height| {
+            let log = serde_json::from_value(mined(*height)["logs"][0].clone()).expect("log");
+            (*height, vec![log])
+        });
+        (through, logs.collect())
+    };
+    let far = || vote(1_000, &[7, 900]);
+    // Two that reach far are not held back by a narrow one, whether it agrees or omits a log.
+    for narrow in [vote(50, &[7]), vote(50, &[])] {
+        assert_eq!(select_index(vec![far(), far(), narrow], 2).unwrap(), far());
+    }
+    // One that reaches far has its second vote only as far as the narrow one reaches.
+    let narrow = || vote(50, &[7]);
+    assert_eq!(select_index(vec![far(), narrow()], 2).unwrap(), narrow());
+    assert_eq!(select_index(vec![far(), narrow()], 1).unwrap(), far());
+    // A contradiction over shared blocks is a split and never a win for the wider index.
+    for min in [1, 2] {
+        assert!(select_index(vec![far(), vote(50, &[])], min).is_err());
+    }
+}
+
+#[test]
+fn a_refusal_under_http_400_is_an_answer_and_a_throttle_is_an_outage() {
+    let server = FakeRpcServer::idle();
+    let client = HttpJsonRpc::new(server.endpoint.as_str()).expect("client");
+    let read = |status: u64| {
+        // Observed at a public Arbitrum node for a range of 101 blocks.
+        let error =
+            json!({"code":35, "message":"ranges over 100 blocks are not supported on free plan"});
+        server.mutate(|chain| {
+            let answer = json!({"httpStatus":status, "error":error});
+            chain.rpc_overrides.insert("eth_getLogs".into(), answer);
+        });
+        client.call("eth_getLogs", json!([{}]))
+    };
+    for status in [200, 400] {
+        assert!(matches!(read(status), Err(JWatcherError::RpcRefused(_))));
+    }
+    for status in [429, 503] {
+        assert!(matches!(read(status), Err(JWatcherError::Rpc(_))));
+    }
+}

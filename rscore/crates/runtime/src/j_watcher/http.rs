@@ -1,8 +1,9 @@
+use std::sync::{Arc, atomic::AtomicU64};
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::types::{JWatcherError, JsonRpc};
+use super::types::{JWatcherError, JsonRpc, MAX_SAFE_INTEGER};
 
 /// The longest wait for one answer. A node that takes a request and never answers holds its caller no longer.
 const RPC_TIMEOUT: Duration = Duration::from_secs(10);
@@ -10,11 +11,12 @@ const RPC_TIMEOUT: Duration = Duration::from_secs(10);
 /// Blocking HTTPS JSON-RPC client.
 ///
 /// It is external I/O and never runs inside the deterministic reducer.
-/// Keeping one request in flight also makes response-id binding unambiguous.
+/// Each connection carries one request at a time, which makes response-id binding unambiguous.
 #[derive(Clone)]
 pub struct HttpJsonRpc {
     endpoint: String,
-    log_quorum: Option<(Vec<String>, usize)>,
+    log_quorum: Option<(Vec<HttpJsonRpc>, usize)>,
+    log_page_blocks: Arc<AtomicU64>,
     agent: ureq::Agent,
     tron_solidity_endpoint: Option<String>,
     tron_full_endpoint: Option<String>,
@@ -36,6 +38,7 @@ impl HttpJsonRpc {
         Ok(Self {
             endpoint,
             log_quorum: None,
+            log_page_blocks: Arc::new(AtomicU64::new(MAX_SAFE_INTEGER)),
             tron_solidity_endpoint: None,
             tron_full_endpoint: None,
             agent: ureq::Agent::config_builder()
@@ -101,7 +104,7 @@ impl HttpJsonRpc {
                     return Err(JWatcherError::RpcResponse("QUORUM_DUPLICATE".into()));
                 }
                 if index > 0 {
-                    peers.push(url.to_owned());
+                    peers.push(Self::new(url)?);
                 }
             }
             rpc.log_quorum = Some((peers, min));
@@ -135,10 +138,13 @@ impl HttpJsonRpc {
 }
 
 impl JsonRpc for HttpJsonRpc {
-    fn log_quorum(&self) -> Option<(&[String], usize)> {
+    fn log_quorum(&self) -> Option<(&[HttpJsonRpc], usize)> {
         self.log_quorum
             .as_ref()
-            .map(|(urls, min)| (urls.as_slice(), *min))
+            .map(|(peers, min)| (peers.as_slice(), *min))
+    }
+    fn log_page_blocks(&self) -> Option<&AtomicU64> {
+        Some(&self.log_page_blocks)
     }
     fn tron_rpc_attested(&self) -> bool {
         self.tron_solidity_endpoint.is_some()
@@ -195,8 +201,16 @@ impl JsonRpc for HttpJsonRpc {
         let mut response = self
             .agent
             .post(&self.endpoint)
+            .config()
+            .http_status_as_error(false)
+            .build()
             .send_json(&request)
             .map_err(|error| JWatcherError::Rpc(error.to_string()))?;
+        // Some nodes refuse a call under this status with a JSON-RPC error. Any other failure is an outage.
+        let status = response.status().as_u16();
+        if !response.status().is_success() && status != 400 {
+            return Err(JWatcherError::Rpc(format!("HTTP_{status}")));
+        }
         let value: Value = response
             .body_mut()
             .read_json()
@@ -215,7 +229,7 @@ fn decode_response(value: Value) -> Result<Value, JWatcherError> {
         return Err(JWatcherError::RpcResponse("envelope".into()));
     }
     if let Some(error) = object.get("error") {
-        return Err(JWatcherError::RpcResponse(error.to_string()));
+        return Err(JWatcherError::RpcRefused(error.to_string()));
     }
     object
         .get("result")

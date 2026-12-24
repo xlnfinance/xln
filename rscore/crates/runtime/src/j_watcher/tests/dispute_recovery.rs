@@ -1,17 +1,18 @@
 use super::super::{DisputeReferences, types::*, watcher};
 use super::{config, hex_repeat};
 use serde_json::{Value, json};
-use std::cell::RefCell;
+use std::sync::Mutex;
 
 struct ReceiptChain {
     blocks: std::collections::BTreeMap<u64, Value>,
     receipts: std::collections::BTreeMap<String, Value>,
-    reads: RefCell<Vec<(String, Value)>>,
+    reads: Mutex<Vec<(String, Value)>>,
 }
 impl JsonRpc for ReceiptChain {
     fn call(&self, method: &str, params: Value) -> Result<Value, JWatcherError> {
         self.reads
-            .borrow_mut()
+            .lock()
+            .unwrap()
             .push((method.into(), params.clone()));
         match method {
             "eth_getLogs" => Ok(super::indexed_logs(self.receipts.values(), &params[0])),
@@ -97,7 +98,8 @@ fn crash_after_entity_certificate_before_shared_cursor_reauthenticates_start() {
     assert!(
         chain
             .reads
-            .borrow()
+            .lock()
+            .unwrap()
             .iter()
             .any(|(method, params)| method == "eth_getLogs"
                 && params[0]["fromBlock"] == "0x2a"
@@ -126,7 +128,8 @@ fn crash_after_entity_certificate_before_shared_cursor_reauthenticates_start() {
     assert!(
         chain
             .reads
-            .borrow()
+            .lock()
+            .unwrap()
             .iter()
             .any(|(method, params)| method == "eth_getTransactionReceipt"
                 && params[0] == hex_repeat(42, 32))
@@ -155,14 +158,14 @@ fn finalized_height_rescan_never_resolves_hash_only_disputes() {
 
 #[test]
 fn fresh_import_uses_deployment_floor_for_missing_start() {
-    struct Pages(RefCell<Vec<(u64, u64)>>, Value);
+    struct Pages(Mutex<Vec<(u64, u64)>>, Value);
     impl JsonRpc for Pages {
         fn call(&self, method: &str, params: Value) -> Result<Value, JWatcherError> {
             assert_eq!(method, "eth_getLogs");
             let from = super::super::receipt::safe_u64(&params[0]["fromBlock"], "from")?;
             let to = super::super::receipt::safe_u64(&params[0]["toBlock"], "to")?;
-            self.0.borrow_mut().push((from, to));
-            Ok(if from == 900 {
+            self.0.lock().unwrap().push((from, to));
+            Ok(if (from..=to).contains(&960) {
                 json!([self.1])
             } else {
                 json!([])
@@ -180,7 +183,7 @@ fn fresh_import_uses_deployment_floor_for_missing_start() {
     let rpc = Pages(Default::default(), start);
     let mut state = DisputeReferences::default();
     super::super::dispute_reference::refill(&rpc, &cfg, &receipts, &mut state).unwrap();
-    assert_eq!(*rpc.0.borrow(), vec![(700, 899), (900, 1000)]);
+    assert_eq!(*rpc.0.lock().unwrap(), vec![(700, 1000)]);
     let mut block: RpcBlock = serde_json::from_value(chain.blocks[&43].clone()).unwrap();
     block.number = json!(1000);
     assert!(
@@ -237,7 +240,8 @@ fn fresh_anchor_without_referenced_starts_never_reads_deployment_receipts() {
     assert_eq!(
         chain
             .reads
-            .borrow()
+            .lock()
+            .unwrap()
             .iter()
             .filter(|(method, _)| method == "eth_getTransactionReceipt")
             .count(),
@@ -246,7 +250,8 @@ fn fresh_anchor_without_referenced_starts_never_reads_deployment_receipts() {
     assert_eq!(
         chain
             .reads
-            .borrow()
+            .lock()
+            .unwrap()
             .iter()
             .filter(|(method, _)| method == "eth_getBlockByNumber")
             .count(),
@@ -269,7 +274,8 @@ fn restart_reconciles_private_42_before_receipts_and_certified_42_fails_closed()
     assert_eq!(
         chain
             .reads
-            .borrow()
+            .lock()
+            .unwrap()
             .iter()
             .filter(|(method, _)| method == "eth_getTransactionReceipt")
             .count(),
@@ -294,7 +300,7 @@ fn restart_reconciles_private_42_before_receipts_and_certified_42_fails_closed()
 #[test]
 fn intermediate_recovery_page_link_does_not_claim_finality() {
     struct PageRace {
-        boundary_reads: RefCell<u32>,
+        boundary_reads: Mutex<u32>,
     }
     impl JsonRpc for PageRace {
         fn call(&self, method: &str, params: Value) -> Result<Value, JWatcherError> {
@@ -307,9 +313,9 @@ fn intermediate_recovery_page_link_does_not_claim_finality() {
             assert_eq!(method, "eth_getBlockByNumber");
             let height = super::super::receipt::safe_u64(&params[0], "height")?;
             if height == 297 {
-                *self.boundary_reads.borrow_mut() += 1;
+                *self.boundary_reads.lock().unwrap() += 1;
             }
-            let changed = *self.boundary_reads.borrow() > 2;
+            let changed = *self.boundary_reads.lock().unwrap() > 2;
             let hash = if changed && height == 297 {
                 99
             } else {
@@ -327,9 +333,10 @@ fn intermediate_recovery_page_link_does_not_claim_finality() {
         }
     }
     let chain = PageRace {
-        boundary_reads: RefCell::new(0),
+        boundary_reads: Mutex::new(0),
     };
     let mut cfg = config();
+    cfg.max_blocks_per_poll = 256;
     cfg.last_finalized_j_height = 298;
     let anchor = FinalizedWatcherCursor {
         scanned_through: 298,
@@ -366,7 +373,8 @@ fn referenced_start_bounds_recovery_even_with_zero_shared_cursor() {
     assert!(
         chain
             .reads
-            .borrow()
+            .lock()
+            .unwrap()
             .iter()
             .filter(|(method, _)| method == "eth_getBlockByNumber")
             .all(

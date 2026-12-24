@@ -6,6 +6,7 @@ use super::abi::{
     decode_dynamic_log, decode_static_words, entity_word_value, event_kind, hex, into_event,
     require_current_depository_money_abi, safe_uint, token_bool, token_bytes, token_word, uint512,
 };
+use super::log_pages::{max_log_step_blocks, read_in_parallel, read_log_pages};
 use super::receipt::{block_height, fixed_hex, safe_u64, validate_block, validate_receipts};
 use super::token_registrations::TokenRegistrations;
 use super::types::{
@@ -25,9 +26,23 @@ use xln_rscore_entity_kernel::{
     FinalizedJEventBatch, j_batch::ProofBody as JBatchProofBody, project_finalized_j_event_batch,
 };
 
+/// One poll becomes one Runtime frame, so what it carries is bounded by blocks with events and not by its length. The
+/// rest of the list is dropped with the step, and with it the end that a node with a silent limit may have cut off.
+const MAX_EVENT_BLOCKS_PER_STEP: usize = 256;
+
 pub fn poll_finalized_j_events(
-    rpc: &impl JsonRpc,
+    rpc: &(impl JsonRpc + Sync),
     config: &JWatcherConfig,
+    cursor: &FinalizedWatcherCursor,
+) -> Result<JWatcherPoll, JWatcherError> {
+    poll_j_range(rpc, &mut config.clone(), cursor)
+}
+
+/// Leaves in `config` how many blocks were really asked for, also when the read fails: a failure has to halve that,
+/// and not a window of which the gap is a small part.
+pub(crate) fn poll_j_range(
+    rpc: &(impl JsonRpc + Sync),
+    config: &mut JWatcherConfig,
     cursor: &FinalizedWatcherCursor,
 ) -> Result<JWatcherPoll, JWatcherError> {
     config.validate()?;
@@ -45,17 +60,15 @@ pub fn poll_finalized_j_events(
         verify_cursor_anchor(rpc, cursor, is_certified(config, cursor))?;
         return Ok(unchanged(cursor));
     }
-    let to = safe_head.min(
-        from.checked_add(config.max_blocks_per_poll - 1)
-            .ok_or(JWatcherError::Cursor)?,
-    );
+    let window = config.max_blocks_per_poll.min(max_log_step_blocks(rpc));
+    let to = safe_head.min(from.checked_add(window - 1).ok_or(JWatcherError::Cursor)?);
+    config.max_blocks_per_poll = to - from + 1;
     // Resolve the current registry after fixing the range, as the TS watcher
     // does. A token registered within this range must already be in its filter;
     // a failed read returns before any receipt or cursor can be committed.
-    let mut config = config.clone();
     config.erc20_tokens = super::read_erc20_token_registry(rpc, &config.depository_address)?;
     config.validate()?;
-    read_and_authenticate_range(rpc, &config, cursor, from, to, RangePurpose::Poll)
+    read_and_authenticate_range(rpc, config, cursor, from, to, RangePurpose::Poll)
 }
 
 /// Audit the certified anchor first, then the restored private suffix. The
@@ -81,7 +94,7 @@ pub(crate) fn reconcile_recovery_frontier(
 /// anchor before returning any cache or publishing a cursor. Old events are
 /// remembered but never resolved/delivered, including hash-only finalizations.
 pub(crate) fn recover_dispute_references(
-    rpc: &impl JsonRpc,
+    rpc: &(impl JsonRpc + Sync),
     config: &JWatcherConfig,
     anchor: &FinalizedWatcherCursor,
     durable_height: u64,
@@ -99,9 +112,8 @@ pub(crate) fn recover_dispute_references(
     let mut result = anchor.clone();
     result.dispute_references = result.dispute_references.through(anchor.scanned_through);
     // A fresh storage anchor with no referenced active starts reads zero receipt
-    // blocks. Otherwise N = max(0, anchor - max(durable+1, earliest_start) + 1),
-    // P = ceil(N/256): <= 2(N+P)+2 header reads and all transactions' receipts
-    // in those N blocks; reconciliation adds at most two header reads.
+    // blocks. Otherwise only the blocks with events between the durable cursor or
+    // the earliest start and the anchor are read, in the steps of a normal poll.
     // The deployment floor is used only by lazy hash-bound reference refill.
     let Some(start) = earliest_start else {
         return Ok(result);
@@ -120,13 +132,14 @@ pub(crate) fn recover_dispute_references(
         block_hash: read_initial_watcher_anchor(rpc, from - 1)?,
         dispute_references: result.dispute_references,
     };
-    for start in (from..=anchor.scanned_through).step_by(256) {
+    while cursor.scanned_through < anchor.scanned_through {
+        let to = cursor.scanned_through + config.max_blocks_per_poll;
         cursor = read_and_authenticate_range(
             rpc,
             &recovery_config,
             &cursor,
-            start,
-            anchor.scanned_through.min(start + 255),
+            cursor.scanned_through + 1,
+            anchor.scanned_through.min(to),
             RangePurpose::RecoverDisputes,
         )?
         .cursor;
@@ -211,44 +224,77 @@ fn read_receipt(rpc: &impl JsonRpc, tx_hash: &str) -> Result<RpcReceipt, JWatche
 
 type Index = BTreeMap<u64, Vec<RpcLog>>;
 
+/// What the index reports, and the last block that it covered.
 fn voted_index(
-    rpc: &impl JsonRpc,
+    rpc: &(impl JsonRpc + Sync),
     config: &JWatcherConfig,
     from: u64,
     to: u64,
     tip: &RpcBlock,
-) -> Result<Index, JWatcherError> {
+) -> Result<(u64, Index), JWatcherError> {
     let Some((peers, min)) = rpc.log_quorum() else {
         return event_index(rpc, config, from, to);
     };
-    let peer_vote = |url: &String| {
-        let peer = super::HttpJsonRpc::new(url.clone())?;
-        assert_chain_id(&peer, config.chain_id)?;
-        super::receipt::assert_same_block(tip, &read_block(&peer, to)?)?;
-        event_index(&peer, config, from, to)
+    let peer_vote = |peer: &super::HttpJsonRpc| {
+        assert_chain_id(peer, config.chain_id)?;
+        super::receipt::assert_same_block(tip, &read_block(peer, to)?)?;
+        event_index(peer, config, from, to)
     };
-    let mut groups = BTreeMap::new();
     let primary = std::iter::once(event_index(rpc, config, from, to));
-    for vote in primary.chain(peers.iter().map(peer_vote)).flatten() {
-        let keys = vote
-            .values()
+    select_index(
+        primary
+            .chain(peers.iter().map(peer_vote))
             .flatten()
-            .map(super::tron::log_key)
-            .collect::<Result<Vec<_>, _>>();
-        if let Ok(mut keys) = keys {
-            keys.sort();
-            let (_, count) = groups.entry(keys).or_insert((vote, 0_usize));
-            *count += 1;
+            .collect(),
+        min,
+    )
+}
+
+/// The nodes' limits differ, so their votes end at different blocks. Votes are compared at each of these ends: two
+/// answers with enough votes at any of them are a split, and the widest agreed answer wins. A node with a narrow limit
+/// neither hides its objection nor holds back the nodes that reach further. TS `selectLogQuorum`.
+pub(super) fn select_index(
+    votes: Vec<(u64, Index)>,
+    min: usize,
+) -> Result<(u64, Index), JWatcherError> {
+    let unavailable = || JWatcherError::Rpc("LOG_QUORUM_UNAVAILABLE".into());
+    let ends = votes.iter().map(|(through, _)| *through);
+    let mut agreed = None;
+    for through in ends.collect::<BTreeSet<_>>() {
+        let mut groups = BTreeMap::<_, (usize, usize)>::new();
+        for (position, (_, index)) in votes.iter().enumerate().filter(|(_, v)| v.0 >= through) {
+            let logs = index.range(..=through).flat_map(|(_, logs)| logs);
+            let keys = logs
+                .map(super::tron::log_key)
+                .collect::<Result<BTreeSet<_>, _>>()?;
+            groups.entry(keys).or_insert((position, 0)).1 += 1;
+        }
+        let mut winners = groups.into_values().filter(|(_, count)| *count >= min);
+        match (winners.next(), winners.next()) {
+            (Some(_), Some(_)) => return Err(unavailable()),
+            (Some((position, _)), None) => agreed = Some((through, position)),
+            _ => {}
         }
     }
-    let mut winners = groups.into_values().filter(|(_, count)| *count >= min);
-    match (winners.next(), winners.next()) {
-        (Some((vote, _)), None) => Ok(vote),
-        _ => Err(JWatcherError::Rpc("LOG_QUORUM_UNAVAILABLE".into())),
-    }
+    let (through, position) = agreed.ok_or_else(unavailable)?;
+    let mut votes = votes;
+    let (_, mut index) = votes.swap_remove(position);
+    index.retain(|height, _| *height <= through);
+    Ok((through, index))
 }
 
 fn event_index(
+    rpc: &(impl JsonRpc + Sync),
+    config: &JWatcherConfig,
+    from: u64,
+    to: u64,
+) -> Result<(u64, Index), JWatcherError> {
+    let (through, pages) =
+        read_log_pages(rpc, from, to, |from, to| event_page(rpc, config, from, to))?;
+    Ok((through, pages.into_iter().flatten().collect()))
+}
+
+fn event_page(
     rpc: &impl JsonRpc,
     config: &JWatcherConfig,
     from: u64,
@@ -348,8 +394,9 @@ enum RangePurpose {
     RecoverDisputes,
 }
 
+/// The range may end below `to`: the cursor of the result is what it covered.
 fn read_and_authenticate_range(
-    rpc: &impl JsonRpc,
+    rpc: &(impl JsonRpc + Sync),
     config: &JWatcherConfig,
     cursor: &FinalizedWatcherCursor,
     from: u64,
@@ -358,21 +405,32 @@ fn read_and_authenticate_range(
 ) -> Result<JWatcherPoll, JWatcherError> {
     let anchor = range_anchor(from);
     let fence = read_block(rpc, to)?;
-    let index = if rpc.tron_rpc_attested() {
-        None
+    let (through, index) = if rpc.tron_rpc_attested() {
+        (to, None)
     } else {
-        Some(voted_index(rpc, config, from, to, &fence)?)
+        let (reached, mut index) = voted_index(rpc, config, from, to, &fence)?;
+        // The quiet blocks before the next event are known to be quiet and belong to this step.
+        let next_event = index.keys().nth(MAX_EVENT_BLOCKS_PER_STEP);
+        let through = next_event.map_or(reached, |height| height - 1);
+        index.retain(|height, _| *height <= through);
+        (through, Some(index))
     };
+    // The queried tip stays in the fence even when the step ends below it: it binds the lists of logs to one chain.
     let heights = match &index {
         None => (anchor..=to).collect::<BTreeSet<_>>(),
-        Some(events) => events.keys().copied().chain([anchor, to]).collect(),
+        Some(events) => events
+            .keys()
+            .copied()
+            .chain([anchor, through, to])
+            .collect(),
     };
-    let mut before = Vec::new();
-    for &height in &heights {
-        if height < to {
-            before.push(read_block(rpc, height)?);
-        }
-    }
+    let heights = heights.into_iter().collect::<Vec<_>>();
+    let read_blocks = |heights: &[u64]| {
+        read_in_parallel(rpc, heights, |height| read_block(rpc, *height))?
+            .into_iter()
+            .collect::<Result<Vec<_>, _>>()
+    };
+    let mut before = read_blocks(&heights[..heights.partition_point(|height| *height < to)])?;
     before.push(fence);
     let poll = matches!(purpose, RangePurpose::Poll);
     assert_cursor_anchor(cursor, before.first(), poll && is_certified(config, cursor))?;
@@ -392,16 +450,14 @@ fn read_and_authenticate_range(
         &mut references,
         poll.then_some(&mut registrations),
     )?;
-    let after = heights
-        .into_iter()
-        .map(|height| read_block(rpc, height))
-        .collect::<Result<Vec<_>, _>>()?;
-    assert_exact_range(&before, &after)?;
-    let tip = before.last().ok_or(JWatcherError::BlockMissing(to))?;
+    assert_exact_range(&before, &read_blocks(&heights)?)?;
+    let tip = before
+        .get(heights.partition_point(|height| *height < through))
+        .ok_or(JWatcherError::BlockMissing(through))?;
     Ok(JWatcherPoll {
         cursor: FinalizedWatcherCursor {
             dispute_references: references,
-            scanned_through: to,
+            scanned_through: through,
             block_hash: Some(fixed_hex::<32>(&tip.hash, "tipHash")?),
         },
         batches,
@@ -410,7 +466,7 @@ fn read_and_authenticate_range(
 }
 
 fn authenticate_blocks(
-    rpc: &impl JsonRpc,
+    rpc: &(impl JsonRpc + Sync),
     config: &JWatcherConfig,
     blocks: &[RpcBlock],
     index: Option<&Index>,

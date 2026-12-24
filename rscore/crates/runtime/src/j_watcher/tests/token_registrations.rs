@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ethabi::ethereum_types::{H160, U256};
 use ethabi::{ParamType, Token};
@@ -11,7 +11,7 @@ use super::{
 
 struct RegistryRpc {
     chain: FakeChain,
-    reads: Cell<usize>,
+    reads: AtomicUsize,
 }
 
 fn encoded(tokens: &[Token]) -> Value {
@@ -36,7 +36,7 @@ impl JsonRpc for RegistryRpc {
                 panic!("unexpected token call");
             }
             if data == &selector("getTokensLength") {
-                self.reads.set(self.reads.get() + 1);
+                self.reads.fetch_add(1, Ordering::Relaxed);
             }
         }
         Ok(rpc_result(
@@ -101,7 +101,7 @@ fn registry_rpc(logs: Vec<Value>) -> RegistryRpc {
     chain.blocks.get_mut(&43).unwrap()["receiptsRoot"] = token_entry_value(root.as_ref());
     RegistryRpc {
         chain,
-        reads: Cell::new(0),
+        reads: AtomicUsize::new(0),
     }
 }
 
@@ -113,7 +113,11 @@ fn one_authenticated_poll_projects_only_registered_rows_and_preserves_full_width
         registration(3, 0, 0x22, U256::zero()),
     ]);
     let poll = poll_finalized_j_events(&rpc, &config(), &cursor_42()).unwrap();
-    assert_eq!(rpc.reads.get(), 2, "one filter and one metadata snapshot");
+    assert_eq!(
+        rpc.reads.load(Ordering::Relaxed),
+        2,
+        "one filter and one metadata snapshot"
+    );
     assert_eq!(poll.cursor.scanned_through, 43);
     assert!(poll.batches.is_empty());
     let rows = &poll.registered_tokens;
@@ -129,7 +133,7 @@ fn one_authenticated_poll_projects_only_registered_rows_and_preserves_full_width
     assert_eq!(rows[2].name, "USD Coin");
     let next = poll_finalized_j_events(&rpc, &config(), &poll.cursor).unwrap();
     assert!(next.registered_tokens.is_empty());
-    assert_eq!(rpc.reads.get(), 2);
+    assert_eq!(rpc.reads.load(Ordering::Relaxed), 2);
 }
 
 #[test]
@@ -146,7 +150,7 @@ fn runtime_keeps_authenticated_log_order_and_multiplicity() {
         .map(|row| row.token_id)
         .collect();
     assert_eq!(ids, [2, 1, 2]);
-    assert_eq!(rpc.reads.get(), 2);
+    assert_eq!(rpc.reads.load(Ordering::Relaxed), 2);
 }
 
 #[test]
@@ -167,7 +171,7 @@ fn foreign_or_unauthenticated_logs_cannot_trigger_catalog_reads() {
     let rpc = registry_rpc(vec![foreign]);
     let poll = poll_finalized_j_events(&rpc, &config(), &cursor_42()).unwrap();
     assert!(poll.registered_tokens.is_empty());
-    assert_eq!(rpc.reads.get(), 1);
+    assert_eq!(rpc.reads.load(Ordering::Relaxed), 1);
 
     let mut rpc = registry_rpc(vec![registration(1, 2, 0x12, 9.into())]);
     rpc.chain.blocks.get_mut(&43).unwrap()["receiptsRoot"] = json!(hex_repeat(0x55, 32));
@@ -175,7 +179,7 @@ fn foreign_or_unauthenticated_logs_cannot_trigger_catalog_reads() {
         poll_finalized_j_events(&rpc, &config(), &cursor_42()),
         Err(JWatcherError::ReceiptRootMismatch)
     ));
-    assert_eq!(rpc.reads.get(), 1);
+    assert_eq!(rpc.reads.load(Ordering::Relaxed), 1);
 }
 
 #[test]
@@ -203,5 +207,5 @@ fn malformed_authenticated_registration_fails_before_metadata_read() {
         poll_finalized_j_events(&rpc, &config(), &cursor_42()),
         Err(JWatcherError::Hex("eventData"))
     ));
-    assert_eq!(rpc.reads.get(), 1);
+    assert_eq!(rpc.reads.load(Ordering::Relaxed), 1);
 }
