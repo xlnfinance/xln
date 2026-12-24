@@ -1,3 +1,4 @@
+import { Icon } from '../Icons';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { formatMoment, formatUsd, timeAgo } from '../../runtime/format';
@@ -141,7 +142,7 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 								{expires ? (
 									<p className="note" role="status" style={{ marginBottom: 12 }} data-testid="dispute-leaves-at-once">
 										A payment or a swap here has a deadline. If your wallet holds its proof, the dispute is sent at once, without waiting for
-										your signature on the J-batch page, and the rest of your J-batch goes out after it.
+										your signature on the J-batch page.
 									</p>
 								) : null}
 								{!safety.canDisputeAlone ? (
@@ -153,7 +154,7 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 								{!confirmDispute ? (
 									<HoldConfirmButton
 										holdMs={900}
-										className="btn danger"
+										className="btn"
 										disabled={busy || !safety.canDisputeAlone}
 										testId="dispute-prepare"
 										holdingLabel="Keep holding to freeze this account…"
@@ -168,11 +169,12 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 										}}
 										onQuickClick={() => setConfirmDispute(true)}
 									>
+										<Icon name="shield" size={16} />
 										Dispute this account…
 									</HoldConfirmButton>
 								) : (
 									<div className="actions">
-										<button type="button" className="btn danger" disabled={busy || !commandReady || !safety.canDisputeAlone} onClick={() => void run('Account frozen. The dispute joins your J-batch.', async () => { await send([buildPrepareDisputeTx(counterpartyId)]); })} data-testid="dispute-prepare-confirm">
+										<button type="button" className="btn primary danger" disabled={busy || !commandReady || !safety.canDisputeAlone} onClick={() => void run('Account frozen. The dispute joins your J-batch.', async () => { await send([buildPrepareDisputeTx(counterpartyId)]); })} data-testid="dispute-prepare-confirm">
 											{busy ? 'Freezing…' : 'Freeze and dispute'}
 										</button>
 										<button type="button" className="btn ghost" disabled={busy} onClick={() => setConfirmDispute(false)}>

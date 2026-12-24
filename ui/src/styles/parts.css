@@ -251,9 +251,6 @@
 	background: var(--accent-fill);
 	opacity: 0.88;
 }
-.btn:is(.danger, [data-testid='account-dispute']) {
-	color: var(--dispute);
-}
 .btn.primary.danger {
 	background: #b4233b;
 	color: #fff;

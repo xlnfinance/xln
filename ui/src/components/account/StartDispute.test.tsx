@@ -48,7 +48,7 @@ const render = async (shown: AccountView, gas = enoughGas, core: object = {}): P
   } as unknown as WalletView;
   return renderToStaticMarkup(<MemoryRouter><StartDisputeCard wallet={wallet} gas={gas} now={NOW} onOpen={() => {}} /></MemoryRouter>);
 };
-const button = (html: string) => html.match(/<button[^>]*data-testid="dispute-open"[^>]*>([^<]*)</);
+const button = (html: string) => html.match(/<button[^>]*data-testid="dispute-open"[^>]*>(?:<svg.*?<\/svg>)?([^<]*)</);
 
 test('a row says what is at stake, who signed, how long each side has, and offers the button', async () => {
   const html = await render(account());

@@ -1,3 +1,4 @@
+import { Icon } from '../Icons';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type { JGasCheck } from '@xln/core/node/api/public/runtime-module';
@@ -92,7 +93,8 @@ function AccountRow({ account, wallet, gas, now, onOpen }: { account: AccountVie
         </span>
       ))}
       {safety.disputePhase === 'closed' ? null : (
-        <button type="button" className={running ? 'btn' : 'btn danger'} onClick={onOpen} data-testid="dispute-open">
+        <button type="button" className="btn" onClick={onOpen} data-testid="dispute-open">
+          <Icon name="shield" size={16} />
           {running ? 'Open the dispute' : 'Start a dispute'}
         </button>
       )}
