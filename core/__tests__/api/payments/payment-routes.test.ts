@@ -97,6 +97,25 @@ test('a wallet pays its whole balance although it publishes only two digits of i
   expect(whole?.path).toEqual(path);
   expect(BigInt(whole?.senderAmount ?? 0)).toBeLessThanOrEqual(balance);
   await expect(quote(balance)).rejects.toThrow('no payment route');
+
+  // A wallet starts with "My relay". That search sees only the rounded number and still has to name the payee.
+  env.gossip = createGossipLayer();
+  env.gossip.announce(signedProfile(payer, published));
+  env.gossip.announce(signedProfile(hub, balance * 10n));
+  replica.state.profile.name = payer;
+  const relay = startStandaloneRelayServer({ host: '127.0.0.1', port: 0, serverId: 'payment-whole-balance-test' });
+  try {
+    for (const seed of [hub, payee]) {
+      expect(storeVerifiedGossipProfile(relay.store, signedProfile(seed, balance * 10n))).toBe(true);
+    }
+    startP2P(env, { relayUrls: [`ws://127.0.0.1:${relay.server.port}/`], signerId: '1', gossipPollMs: 60_000 });
+    const asked = () => relay.store.debugEvents.some(event => event.event === 'gossip_request');
+    for (let attempt = 0; attempt < 400 && !asked(); attempt += 1) await Bun.sleep(5);
+    expect((await quote(balance - fee, { discovery: 'relay' }))?.path).toEqual(path);
+  } finally {
+    await stopP2PAndWait(env);
+    relay.close();
+  }
 });
 
 test('self-payment searches the wallet graph even when relay discovery is selected', async () => {
