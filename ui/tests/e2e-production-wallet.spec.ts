@@ -1,7 +1,7 @@
 import { expect, flowStep, test, type BrowserContext, type Page } from './test';
 import { chooseFile, completeRestore } from './file-restore-ui';
 import { HDNodeWallet } from 'ethers';
-import { choose, importStackPhraseUi, LOCAL_PASSWORD, openSection } from './wallet-ui';
+import { choose, chooseFirstHub, importStackPhraseUi, LOCAL_PASSWORD, openSection } from './wallet-ui';
 
 const WAIT = { timeout: 15_000 };
 // Every main function below gets its own bound; none may borrow time from another.
@@ -196,11 +196,7 @@ test.describe('production wallet imports, funds 100, moves reserve, pays 25 and 
     await home(page);
     await page.getByTestId('home-open-account').click();
     const sheet = page.getByRole('dialog', { name: 'Open account', exact: true });
-    await sheet
-      .locator('.picker-option')
-      .filter({ has: page.locator('.chip.hub') })
-      .first()
-      .click();
+    await chooseFirstHub(sheet);
     secondHub = await sheet.getByTestId('open-account-target').inputValue();
     expect(secondHub).toMatch(/^0x[0-9a-f]{64}$/);
     expect(secondHub).not.toBe(hub);

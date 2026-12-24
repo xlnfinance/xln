@@ -32,23 +32,27 @@ export function PaymentServices({ onDemoVpn }: { onDemoVpn?: (() => void) | unde
 		<div role="group" aria-label="Services">
 			<div className="caps pay-subhead">Services</div>
 			{onDemoVpn && (
-				<button type="button" className="picker-option" data-testid="pay-service-vpn"
+				<button type="button" className="picker-row" data-testid="pay-service-vpn"
 					onMouseDown={event => event.preventDefault()} onClick={onDemoVpn}>
-					<span className="t">VPN <span className="badge">Demo</span></span>
-					<span className="hash">1 test USDC · Simulation only</span>
+					<span className="picker-text">
+						<span className="picker-name">VPN <span className="badge">Demo</span></span>
+						<span className="picker-note">1 test USDC · Simulation only</span>
+					</span>
 				</button>
 			)}
 			{services.map(({ id, label, host, href }) => (
 				<button
 					key={id}
 					type="button"
-					className="picker-option"
+					className="picker-row"
 					data-testid={`pay-service-${id}`}
 					onMouseDown={event => event.preventDefault()}
 					onClick={() => window.open(href, '_blank', 'noopener,noreferrer')}
 				>
-					<span className="t">{label} <Icon name="pay" size={14} /></span>
-					<span className="hash">{host} · New tab</span>
+					<span className="picker-text">
+						<span className="picker-name">{label} <Icon name="pay" size={14} /></span>
+						<span className="picker-note">{host} · New tab</span>
+					</span>
 				</button>
 			))}
 		</div>

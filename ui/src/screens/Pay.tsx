@@ -16,6 +16,7 @@ import { Icon } from '../components/Icons';
 import { HoldConfirmButton } from '../components/HoldConfirmButton';
 import { ScanSheet } from '../components/ScanSheet';
 import { tokenChoices } from '../components/choices';
+import { EntityMark } from '../components/Marks';
 import { Picker } from '../components/Picker';
 import { PaymentTopUp } from '../components/PaymentTopUp';
 import { OpenAccountSheet } from '../components/home/OpenAccountSheet';
@@ -486,7 +487,7 @@ export function Pay() {
 								<span>Looking for {activeHandle}…</span>
 							) : null}
 						</div>
-						<div className="picker-suggest" onBlur={event => {
+						<div onBlur={event => {
 							if (!event.currentTarget.contains(event.relatedTarget)) setToFocused(false);
 						}} onKeyDown={event => {
 							if (event.key === 'Escape') setToFocused(false);
@@ -528,7 +529,7 @@ export function Pay() {
 										<button
 											key={entry.entityId}
 											type="button"
-											className="picker-option"
+											className="picker-row"
 											data-testid={`pay-suggestion-${entry.label || entry.entityId}`}
 											onMouseDown={event => event.preventDefault()}
 											onClick={() => {
@@ -539,12 +540,11 @@ export function Pay() {
 												setToFocused(false);
 											}}
 										>
-											<span className="t">
-												<Identicon id={entry.entityId} size="line" />
-												{entry.label || 'No name'}
-												{entry.isHub ? <span className="chip hub">hub</span> : null}
+											<EntityMark id={entry.entityId} hub={entry.isHub} />
+											<span className="picker-text">
+												<span className="picker-name">{entry.label || 'No name'}</span>
+												<span className="picker-note">{shortId(entry.entityId, 10, 6)}</span>
 											</span>
-											<span className="hash">{shortId(entry.entityId, 10, 6)}</span>
 										</button>
 									))}
 								</div>

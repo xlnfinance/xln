@@ -6,7 +6,7 @@ import { EntityRegistry__factory } from '../../jurisdictions/typechain-types/fac
 import { scanBridgeQr } from './bridge';
 import { boardHead, fundRegistration, openOwnership, registeredId } from './company-wallet';
 import { enterStack } from './stack';
-import { choose, completeWalletSetup, readWalletIdentity, toggleTutorial, openSection } from './wallet-ui';
+import { choose, chooseFirstHub, completeWalletSetup, readWalletIdentity, toggleTutorial, openSection } from './wallet-ui';
 
 // Keep disposable vault credentials, QR signatures and raw approvals out of failure artifacts.
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
@@ -489,7 +489,7 @@ test(
       await page.getByTestId('nav-home').locator('visible=true').first().click();
       await page.getByTestId('home-open-account').click();
       const sheet = page.getByRole('dialog', { name: 'Open account', exact: true });
-      await sheet.locator('.picker-option').filter({ has: page.locator('.chip.hub') }).first().click();
+      await chooseFirstHub(sheet);
       await sheet.getByTestId('open-account-credit').fill('500');
       await sheet.getByTestId('open-account-submit').click();
       await expect(sheet).toBeHidden({ timeout: 15_000 });

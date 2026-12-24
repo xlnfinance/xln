@@ -29,6 +29,12 @@ export async function choose(picker: Locator, row: string | RegExp): Promise<voi
   await picker.and(shown).waitFor();
 }
 
+/** Take the first hub that the sheet "Open account" offers. The bank in the corner of the mark tells a hub from a person. */
+export async function chooseFirstHub(sheet: Locator): Promise<void> {
+  await sheet.getByTestId('open-account-choice').click();
+  await sheet.getByTestId('open-account-choice-option').filter({ has: sheet.page().locator('.mark-corner') }).first().click();
+}
+
 /** What a test answers in the setup form. Everything left out stays as the form suggests it, except the hub. */
 export type WalletSetupAnswers = Readonly<{
   /**

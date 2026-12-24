@@ -19,7 +19,7 @@ import { defaultAccountDisputeConfig } from '@xln/core/account/config/dispute-co
 import { gossipProfile, knownHubRole } from '../../runtime/financial/roles';
 import { automaticCollateralNote, collateralPolicyInputs, expectedHubFee } from '../../runtime/financial/collateral-policy';
 import { hasDollarRate } from '../../runtime/financial/prices';
-import { formatMoney, parseAmount, shortId, amountInputText, signableAmount } from '../../runtime/format';
+import { formatMoney, parseAmount, amountInputText, signableAmount } from '../../runtime/format';
 import { getTokenMeta } from '../../runtime/token-meta';
 import type { AccountView, WalletView } from '../../runtime/views';
 import type { RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
@@ -29,8 +29,9 @@ import { resolveSiteBase } from '../../runtime/http';
 import { accountOpenedOrPending } from '../../runtime/hosted';
 import { prepareAccountRoutes } from '../../runtime/account-routes';
 import { getXLN } from '../../runtime/xln-loader';
+import { entityChoice } from '../choices';
 import { Loading } from '../Loading';
-import { Identicon } from '../Identicon';
+import { Picker, type Choice } from '../Picker';
 
 /** Why a counterparty this wallet already has an Account with cannot be opened. */
 export function existingAccountNote(account: Pick<AccountView, 'label' | 'disputed' | 'dispute'>): string {
@@ -45,6 +46,45 @@ export function existingAccountNote(account: Pick<AccountView, 'label' | 'disput
     return `Your account with ${account.label} is in a dispute. Open it from Home to follow the dispute, or choose another hub or person.`;
   }
   return `You already have an account with ${account.label}. Open it from Home.`;
+}
+
+/** Routing fee, swap fee and jurisdiction, straight off the signed profile. */
+const counterpartyTerms = (id: string): string => {
+  const metadata = gossipProfile(id)?.metadata;
+  if (!metadata) return 'fees not published yet';
+  const parts: string[] = [];
+  if (Number.isFinite(metadata.routingFeePPM))
+    parts.push(`${metadata.routingFeePPM / 10_000}% fee to route a payment`);
+  if (Number.isSafeInteger(metadata.swapTakerFeeBps))
+    parts.push(`${Number(metadata.swapTakerFeeBps) / 100}% fee per swap`);
+  const jurisdiction = String(metadata.jurisdiction?.name || '').trim();
+  if (jurisdiction) parts.push(`on ${jurisdiction}`);
+  return parts.length > 0 ? parts.join(' · ') : 'fees not published yet';
+};
+
+/** Everybody on this network with whom an Account can be opened, the hubs of this site first. */
+export function accountCandidates(wallet: WalletView, hubs: ReadonlyMap<string, HubDirectoryEntry>): Choice<string>[] {
+  const jurisdiction = wallet.frame?.activeEntity?.core.config.jurisdiction;
+  const existing = new Map(wallet.accounts.map(account => [account.counterpartyId, account]));
+  const known = wallet.summaries
+    .filter(summary => sameJurisdictionIdentity(jurisdiction, summary.jurisdiction))
+    .map(summary => summary.entityId.toLowerCase());
+  return [...new Set([...hubs.keys(), ...known])]
+    // A closed Account stays in the list with its reason: a counterparty that only disappears looks like a fault.
+    .filter(id => id && id !== wallet.entityId && (!existing.has(id) || existing.get(id)?.dispute === 'closed'))
+    .sort(
+      (a, b) =>
+        Number(existing.has(a)) - Number(existing.has(b)) ||
+        Number(hubs.get(a)?.online === false) - Number(hubs.get(b)?.online === false),
+    )
+    .map(id => {
+      const hub = hubs.get(id);
+      const terms = existing.has(id) ? 'Closed after a dispute, cannot be opened again' : counterpartyTerms(id);
+      return entityChoice(
+        { entityId: id, label: hub?.name || wallet.names.get(id) || 'No name', isHub: hub !== undefined || wallet.hubs.has(id) },
+        { note: hub ? `${hubDirectoryLabel(hub)} · ${terms}` : terms, refused: hub?.online === false ? 'This hub is offline' : undefined },
+      );
+    });
 }
 
 export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onClose: () => void }) {
@@ -113,21 +153,6 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
         { softLimit, maxFee, maxFeeBps: DEFAULT_MAX_REBALANCE_FEE_BPS },
         amount => `${formatMoney(amount, meta.decimals)} ${meta.symbol}`,
       );
-  const candidates = [
-    ...new Set([
-      ...hubs.keys(),
-      ...wallet.summaries
-        .filter(summary => sameJurisdictionIdentity(jurisdiction, summary.jurisdiction))
-        .map(summary => summary.entityId.toLowerCase()),
-    ]),
-  ]
-    // A closed Account stays in the list with its reason: a counterparty that only disappears looks like a fault.
-    .filter(id => id && id !== wallet.entityId && (!existing.has(id) || existing.get(id)?.dispute === 'closed'))
-    .sort(
-      (a, b) =>
-        Number(existing.has(a)) - Number(existing.has(b)) ||
-        Number(hubs.get(a)?.online === false) - Number(hubs.get(b)?.online === false),
-    );
   const expectsHub = hubs.has(targetId) || wallet.hubs.has(targetId);
   const offline = hubs.get(targetId)?.online === false;
   const compatibleTarget = sameJurisdictionIdentity(jurisdiction, target?.jurisdiction);
@@ -243,20 +268,6 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
     setTypedCredit(null);
   };
 
-  /** Routing fee, swap fee and jurisdiction, straight off the signed profile. */
-  const counterpartyTerms = (id: string): string => {
-    const metadata = gossipProfile(id)?.metadata;
-    if (!metadata) return 'fees not published yet';
-    const parts: string[] = [];
-    if (Number.isFinite(metadata.routingFeePPM))
-      parts.push(`${metadata.routingFeePPM / 10_000}% fee to route a payment`);
-    if (Number.isSafeInteger(metadata.swapTakerFeeBps))
-      parts.push(`${Number(metadata.swapTakerFeeBps) / 100}% fee per swap`);
-    const jurisdiction = String(metadata.jurisdiction?.name || '').trim();
-    if (jurisdiction) parts.push(`on ${jurisdiction}`);
-    return parts.length > 0 ? parts.join(' · ') : 'fees not published yet';
-  };
-
   return (
     <Sheet title="Open account" onClose={onClose}>
       <div className="field">
@@ -266,33 +277,21 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
             Hub availability unknown. Showing local profiles.
           </span>
         )}
-        {candidates.map(id => {
-          const hub = hubs.get(id);
-          return (
-            <button
-              key={id}
-              type="button"
-              className={`picker-option${targetId === id ? ' active' : ''}`}
-              style={{ padding: '10px 10px' }}
-              disabled={hub?.online === false || busy !== null}
-              onClick={() => chooseTarget(id)}
-            >
-              <span className="t">
-                <Identicon id={id} size="line" />
-                {hub?.name || wallet.names.get(id) || 'No name'}
-                {hub || wallet.hubs.has(id) ? <span className="chip hub">hub</span> : null}
-              </span>
-              <span className="hash">{shortId(id, 10, 6)}</span>
-              {hub && <span className="s">{hubDirectoryLabel(hub)}</span>}
-              <span className="s">
-                {existing.has(id) ? 'Closed after a dispute, cannot be opened again' : counterpartyTerms(id)}
-              </span>
-            </button>
-          );
-        })}
+        <Picker
+          label="Hub or person"
+          testId="open-account-choice"
+          choices={accountCandidates(wallet, hubs)}
+          value={targetId || null}
+          onChange={chooseTarget}
+          disabled={busy !== null}
+          placeholder="Choose a hub or a person"
+        />
         {directory === null && <Loading label="Checking hub availability…" />}
+      </div>
+      <div className="field">
         <input
           className="input mono"
+          aria-label="Entity ID"
           placeholder="or paste an entity id, 0x…"
           value={targetId}
           disabled={busy !== null}

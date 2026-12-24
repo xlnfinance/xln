@@ -178,6 +178,7 @@
 }
 
 .picker.boxed > .picker-name {
+	padding-left: 4px;
 	font-size: 13px;
 }
 
@@ -191,45 +192,17 @@
 
 /* A field that a person types into, with what the wallet knows under it. */
 .field:has(.picker-menu) {
-	z-index: 30;
-}
-
-.picker-suggest {
 	position: relative;
+	z-index: 30;
 }
 
 .picker-menu {
 	position: absolute;
-	inset: calc(100% + 6px) auto auto 0;
+	inset: calc(100% + 8px) 0 auto;
 	z-index: 40;
-	min-width: 100%;
-	max-height: 320px;
+	max-height: 340px;
 	padding: 6px;
 	overflow: auto;
-}
-
-.picker-option {
-	display: flex;
-	flex-direction: column;
-	gap: 2px;
-	width: 100%;
-	min-width: 0;
-	padding: 9px 10px;
-	border-radius: 12px;
-	text-align: left;
-}
-
-.picker-option:hover,
-.picker-option.active {
-	background: color-mix(in srgb, var(--ink) 7%, transparent);
-}
-
-.picker-option .t {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	font-size: 14px;
-	font-weight: 600;
 }
 
 .picker-panel {
@@ -317,6 +290,8 @@
 	cursor: pointer;
 	content-visibility: auto;
 	contain-intrinsic-size: auto 54px;
+	width: 100%;
+	text-align: left;
 }
 
 .picker-row[data-active] {
@@ -350,11 +325,10 @@
 }
 
 .picker-note {
-	overflow: hidden;
 	color: var(--ink-2);
 	font-size: 12.5px;
-	text-overflow: ellipsis;
-	white-space: nowrap;
+	line-height: 1.35;
+	overflow-wrap: anywhere;
 }
 
 .picker-tick {
