@@ -3,6 +3,7 @@ import { encodeBoard, hashBoard } from '@xln/core/entity/factory';
 import {
 	assertBoardChanges,
 	canInitiateControlCampaign,
+	companiesOfControlShares,
 	classifyShareholderRole,
 	computeCapTable,
 	computeCirculatingMajority,
@@ -61,6 +62,17 @@ describe('DGCL §160(c) / Irish CA s.109 Cap Table & circulating majority', () =
 		expect(formatDelaySeconds(86_400n)).toBe('1d');
 		expect(formatDelaySeconds(864_000n)).toBe('10d');
 		expect(formatDelaySeconds(90_000n)).toBe('1d 1h');
+	});
+
+	test('a holder of CONTROL shares finds the organization without a seat on its board', () => {
+		const registry = '0xAb00000000000000000000000000000000000000';
+		const share = (tokenId: number, externalTokenId: bigint, address = registry, tokenType: 0 | 2 = 2) => ({ tokenId, externalTokenId, address, tokenType });
+		const tokens = [
+			share(1, 0n, '0xcc00000000000000000000000000000000000000', 0), share(5, 7n), share(6, 7n | (1n << 255n)), share(7, 8n),
+			share(8, 9n, '0xdd00000000000000000000000000000000000000'),
+		];
+		const reserves = new Map([[1, 100n], [5, 1n], [6, 50n], [7, 0n], [8, 3n]]);
+		expect(companiesOfControlShares(tokens, registry.toLowerCase(), reserves)).toEqual([`0x${'7'.padStart(64, '0')}`]);
 	});
 
 	test('enforces Schedule 13D 5.00% threshold for §228 campaign initiation', () => {

@@ -1,8 +1,8 @@
 import { sendRuntimeInput } from '../commands';
 /**
  * Entity ownership on the EntityRegistry: share tokens (control + dividend),
- * treasury release, and a CONTROL takeover of another entity this signer
- * validates. Same builders as the SvelteKit ownership workspace.
+ * treasury release, and the replacement of a board by the holders of CONTROL.
+ * Same builders as the SvelteKit ownership workspace.
  */
 import type { RuntimeAdapterViewFrame, RuntimeInput } from '@xln/core/node/api/public/runtime-module';
 import { entityTreasuryAddress } from '@xln/core/entity/factory';
@@ -21,6 +21,7 @@ import { getXLN, peekXLN } from '../xln-loader';
 import { hostedJAdapter } from './move';
 import {
 	assertBoardChanges,
+	companiesOfControlShares,
 	computeCapTable,
 	computeCirculatingMajority,
 	type CorporatePassport,
@@ -83,37 +84,34 @@ export async function releaseShares(entityId: string, signerId: string, deposito
 	await sendRuntimeInput({ runtimeTxs: [], entityInputs: [input] } as RuntimeInput);
 }
 
-export type TakeoverTarget = { entityId: string; name: string };
+/** The organizations whose CONTROL shares stand in the reserve of this Entity. Only a reserve votes. */
+export async function companiesHeld(entityId: string, signerId: string, reserves: ReadonlyMap<number, bigint>): Promise<string[]> {
+	const jadapter = await hostedJAdapter(entityId, signerId);
+	const own = normalize(entityId);
+	return companiesOfControlShares(await jadapter.getTokenRegistry(), jadapter.addresses.entityRegistry, reserves).filter(company => company !== own);
+}
 
-/** Other entities in this runtime whose board lists our signer: the only takeover candidates. */
-export function takeoverTargets(entityId: string, signerId: string, names: Map<string, string>): TakeoverTarget[] {
+export type TakeoverTarget = { entityId: string; name: string; director: boolean };
+
+/** Whose board this wallet can have replaced: the organizations it holds shares of, and those that our signer directs. */
+export function takeoverTargets(entityId: string, signerId: string, names: Map<string, string>, held: readonly string[]): TakeoverTarget[] {
 	const env = getEmbeddedEnv();
 	if (!env) return [];
 	const self = normalize(entityId);
 	const signer = normalize(signerId);
 	const selfReplica = Array.from(env.state.eReplicas?.values?.() ?? []).find(replica => normalize(replica.state?.entityId) === self);
 	const provider = normalize(selfReplica?.state?.config?.jurisdiction?.entityRegistryAddress);
-	const out = new Map<string, TakeoverTarget>();
+	const nameOf = (company: string): string => names.get(company) || `Organization #${BigInt(company)}`;
+	const out = new Map<string, TakeoverTarget>(held.map(company => [company, { entityId: company, name: nameOf(company), director: false }]));
 	for (const replica of env.state.eReplicas?.values?.() ?? []) {
 		const candidate = normalize(replica.state?.entityId);
 		// Only a registered organization has shares, so only its board can change by a vote of shareholders.
 		if (!candidate || !isNumbered(candidate) || candidate === self || normalize(replica.signerId) !== signer) continue;
 		if (!replica.state?.config?.validators?.some(validator => normalize(validator) === signer)) continue;
 		if (!provider || normalize(replica.state?.config?.jurisdiction?.entityRegistryAddress) !== provider) continue;
-		out.set(candidate, { entityId: candidate, name: names.get(candidate) || candidate });
+		out.set(candidate, { entityId: candidate, name: nameOf(candidate), director: true });
 	}
 	return Array.from(out.values()).sort((left, right) => left.name.localeCompare(right.name));
-}
-
-function requireTarget(targetEntityId: string, signerId: string) {
-	const env = getEmbeddedEnv();
-	if (!env) throw new Error('Replacing a board needs a local runtime');
-	const target = normalize(targetEntityId);
-	const signer = normalize(signerId);
-	const replica = Array.from(env.state.eReplicas?.values?.() ?? []).find(candidate => normalize(candidate.state?.entityId) === target && normalize(candidate.signerId) === signer);
-	if (!replica) throw new Error(`No replica of ${target.slice(0, 10)}… for this signer`);
-	if (!replica.state.config.validators.some(validator => normalize(validator) === signer)) throw new Error('Our signer is not on that board');
-	return replica;
 }
 
 /** Read full on-chain Corporate Passport + DGCL §160(c) Cap Table for a numbered entity. */
@@ -164,14 +162,13 @@ export async function readCorporatePassport(entityId: string, signerId: string):
 
 export async function readTakeoverStatus(entityId: string, signerId: string, targetEntityId: string): Promise<TakeoverStatus & { controlMajority: boolean }> {
 	const xln = await getXLN();
-	const replica = requireTarget(targetEntityId, signerId);
-	const targetId = replica.state.entityId;
+	const targetId = xln.toEntityId(targetEntityId);
 	const targetNum = BigInt(targetId);
 	const treasury = entityTreasuryAddress(targetNum);
 	const jadapter = await hostedJAdapter(entityId, signerId);
 	const [entity, pendingBoard, tokenIds, latestBlock, registry] = await Promise.all([
 		jadapter.entityRegistry.entities(targetId),
-		readPendingBoard(jadapter, xln.toEntityId(targetId)),
+		readPendingBoard(jadapter, targetId),
 		jadapter.entityRegistry.getTokenIds(targetNum),
 		jadapter.provider.getBlock('latest'),
 		jadapter.getTokenRegistry(),
@@ -204,8 +201,7 @@ export async function readTakeoverStatus(entityId: string, signerId: string, tar
 /** The company's own board replaces itself; the board of another company falls to a majority of its CONTROL shares. */
 export async function proposeBoard(entityId: string, signerId: string, targetEntityId: string, board: BoardSeats): Promise<void> {
 	const xln = await getXLN();
-	const replica = requireTarget(targetEntityId, signerId);
-	const targetId = xln.toEntityId(replica.state.entityId);
+	const targetId = xln.toEntityId(targetEntityId);
 	const { entityRegistry } = await hostedJAdapter(entityId, signerId);
 	assertBoardChanges(board, (await entityRegistry.entities(targetId)).currentBoardHash);
 	const usedNonce = normalize(entityId) === normalize(targetId)

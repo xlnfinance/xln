@@ -1,5 +1,6 @@
 import { encodeBoard, hashBoard } from '@xln/core/entity/factory';
-import type { BoardSeats, PendingBoard } from '@xln/frontend/lib/components/Entity/ownership/ownership-flow';
+import type { JTokenInfo } from '@xln/core/jurisdiction/adapter/types';
+import { ENTITY_DIVIDEND_TOKEN_FLAG, type BoardSeats, type PendingBoard } from '@xln/frontend/lib/components/Entity/ownership/ownership-flow';
 
 /** The registry cancels a proposal only for a stronger vote than the one that made it, so a board cannot cancel its own. */
 export const BOARD_CHANGE_IS_FINAL =
@@ -10,6 +11,19 @@ export function assertBoardChanges(board: BoardSeats, currentBoardHash: string):
 	if (hashBoard(encodeBoard({ mode: 'proposer-based', ...board })) === currentBoardHash.toLowerCase()) {
 		throw new Error('The organization already has exactly this board. Change a person, the votes or their order first.');
 	}
+}
+
+/** Shares are tokens of the registry itself, and the number of a CONTROL token is the number of its organization. */
+export function companiesOfControlShares(
+	tokens: readonly Pick<JTokenInfo, 'tokenId' | 'tokenType' | 'address' | 'externalTokenId'>[],
+	entityRegistry: string,
+	reserves: ReadonlyMap<number, bigint>,
+): string[] {
+	const registry = entityRegistry.toLowerCase();
+	return tokens
+		.filter(token => token.tokenType === 2 && token.address.toLowerCase() === registry
+			&& token.externalTokenId < ENTITY_DIVIDEND_TOKEN_FLAG && (reserves.get(token.tokenId) ?? 0n) > 0n)
+		.map(token => `0x${token.externalTokenId.toString(16).padStart(64, '0')}`);
 }
 
 export type TakeoverStatus = {

@@ -29,10 +29,10 @@ async function chooseMarket(page: Page, pay: string, receive: string) {
 }
 
 test(
-  'a company sells its control shares on the exchange and another person buys them',
+  'a company sells its control shares on the exchange, and the buyer of the majority can replace its board',
   { tag: '@functional' },
   async ({ page, browser, baseURL }) => {
-    test.setTimeout(120_000);
+    test.setTimeout(200_000);
     if (!baseURL) throw new Error('COMPANY_SHARES_URL_MISSING');
     await enterStack(page);
     await fundRegistration(page);
@@ -113,6 +113,36 @@ test(
       await expect(page.getByTestId('token-net-USDC')).toHaveText('50.00', { timeout: 20_000 });
       await expect(page.getByTestId('home-gas')).toContainText('ETH');
       await shot(page, '12-company-paid');
+
+      await flowStep('The buyer takes the shares into the own reserve, where they vote.');
+      await fundRegistration(buyer);
+      await goHome(buyer);
+      await buyer.getByTestId('home-move').click();
+      const owned = buyer.locator('.picker').first();
+      await owned.locator('button.pill').click();
+      await owned.getByRole('option').filter({ hasText: share }).click();
+      await buyer.getByTestId('move-from-account').click();
+      await buyer.getByTestId('move-to-reserve').click();
+      await buyer.getByTestId('move-amount').fill('400000');
+      await buyer.getByTestId('move-now').click();
+      await shot(buyer, '13-to-reserve');
+
+      await flowStep('Without a seat on the board the buyer finds the company and proposes a new board.');
+      await openOwnership(buyer);
+      const company = buyer.locator(`[data-testid="takeover-target"][data-entity-id="${entityId}"]`);
+      await expect(company).toBeVisible({ timeout: 45_000 });
+      await company.click();
+      const check = buyer.getByRole('button', { name: 'Check the target' });
+      await check.click();
+      await expect(buyer.getByTestId('takeover-seat-role')).toHaveText('Majority >50% CONTROL', { timeout: 20_000 });
+      await expect(buyer.getByTestId('takeover-unprepared')).toBeVisible();
+      await expect(buyer.getByTestId('takeover-no-pending')).toBeVisible();
+      await buyer.getByTestId('takeover-propose').click();
+      await expect(async () => {
+        await check.click();
+        await expect(buyer.getByTestId('takeover-no-pending')).toHaveCount(0, { timeout: 3_000 });
+      }).toPass({ timeout: 45_000 });
+      await shot(buyer, '14-board-proposed');
     } finally {
       await context.close();
     }

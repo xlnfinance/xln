@@ -20,6 +20,7 @@ import {
 	releaseShares,
 	releaseState,
 	shareTokens,
+	companiesHeld,
 	takeoverTargets,
 	type CorporatePassport,
 	type EntityShareTokenProjection,
@@ -110,7 +111,7 @@ function CorporatePassportCard({ passport, canDiscuss }: { passport: CorporatePa
 /**
  * Who owns this entity: its CONTROL and DIVIDEND share tokens on the
  * EntityRegistry, the treasury release that moves them into the Depository,
- * and a takeover of another entity this signer already validates.
+ * and the replacement of another organization's board by its shareholders.
  */
 export function Ownership() {
 	const entityId = useApp(s => s.activeEntityId);
@@ -139,12 +140,15 @@ export function Ownership() {
 	const previousStatus = useRef<TakeoverStatus | null>(null);
 	const sharesRequestId = useRef(0);
 	const status = takeoverStatus?.targetEntityId === targetId ? takeoverStatus : null;
-	const targets = takeoverTargets(wallet.entityId, wallet.signerId, wallet.names);
+	const [held, setHeld] = useState<{ owner: string; companies: readonly string[]; error: string }>({ owner: '', companies: [], error: '' });
+	const ownHeld = held.owner === wallet.entityId ? held : null;
+	const targets = takeoverTargets(wallet.entityId, wallet.signerId, wallet.names, ownHeld?.companies ?? []);
+	const targetIsDirector = targets.some(company => company.director && company.entityId === targetId);
 	// The registry elects anybody. A person who may lack the full state gets a warning here, never a refusal.
-	const target = useViewFrame(targetId || null).data?.activeEntity?.core;
+	const target = useViewFrame(targetIsDirector ? targetId : null).data?.activeEntity?.core;
 	const prepared = target && !target.leftBoard ? membersWithFullState(target) : [];
 	const proposed = customTakeoverOpen ? takeoverDirectors.map(director => director.address.trim().toLowerCase()) : [wallet.signerId];
-	const unprepared = target ? proposed.filter(address => /^0x[0-9a-f]{40}$/.test(address) && !prepared.includes(address)) : [];
+	const unprepared = targetId && (target || !targetIsDirector) ? proposed.filter(address => /^0x[0-9a-f]{40}$/.test(address) && !prepared.includes(address)) : [];
 	const validators = core?.config?.validators ?? [];
 	const onBoard = boardReady && !core?.leftBoard && validators.some(validator => validator.toLowerCase() === wallet.signerId);
 	const threshold = core?.config?.threshold ?? 0n;
@@ -178,6 +182,17 @@ export function Ownership() {
 	useEffect(() => {
 		void refreshShares();
 	}, [refreshShares, height]);
+	const reserves = core?.reserves;
+	useEffect(() => {
+		if (!reserves?.size || !wallet.entityId || !wallet.signerId) return;
+		let current = true;
+		const owner = wallet.entityId;
+		void companiesHeld(owner, wallet.signerId, reserves).then(
+			companies => { if (current) setHeld({ owner, companies, error: '' }); },
+			error => { if (current) setHeld({ owner, companies: [], error: error instanceof Error ? error.message : String(error) }); },
+		);
+		return () => { current = false; };
+	}, [reserves, wallet.entityId, wallet.signerId]);
 	const waitingForBoard = Boolean(passport?.pendingBoard && passport.pendingBoard.now < passport.pendingBoard.readyAt);
 	useEffect(() => {
 		if (!waitingForBoard) return;
@@ -195,7 +210,6 @@ export function Ownership() {
 	}, [wallet.entityId, wallet.signerId]);
 
 	const statusVotingBps = status?.votingShareBps ?? 0;
-	const targetIsDirector = Boolean(targetId);
 	const seatRole = status ? classifyShareholderRole(statusVotingBps, targetIsDirector) : null;
 	const canInitiateCampaign = status ? canInitiateControlCampaign(statusVotingBps, targetIsDirector) : true;
 
@@ -370,9 +384,10 @@ export function Ownership() {
 				<div className="aside">
 					<div className="card" data-testid="takeover">
 						<h3 className="caps">Shareholder control</h3>
+						{ownHeld?.error ? <div className="note st-dispute" role="alert">This wallet could not read which shares it holds. <ErrorText message={ownHeld.error} /></div> : null}
 						{targets.length === 0 ? (
 							<p className="note" style={{ marginTop: 8 }}>
-								Nothing to take over: no other entity in this runtime lists your signer on its board.
+								No organization to show. One appears here when this wallet holds its CONTROL shares in the reserve, or when your signer is on its board.
 							</p>
 						) : (
 							<>
@@ -380,7 +395,7 @@ export function Ownership() {
 									<span className="field-label">Target</span>
 									<div className="mode-grid">
 										{targets.map(target => (
-											<button key={target.entityId} type="button" className={`mode-card${targetId === target.entityId ? ' active' : ''}`} onClick={() => { setTargetId(target.entityId); setStatus(null); useTourObservations.setState({ takeover: undefined }); }}>
+											<button key={target.entityId} type="button" data-testid="takeover-target" data-entity-id={target.entityId} className={`mode-card${targetId === target.entityId ? ' active' : ''}`} onClick={() => { setTargetId(target.entityId); setStatus(null); useTourObservations.setState({ takeover: undefined }); }}>
 												<span className="t">{target.name}</span>
 												<span className="s">{shortId(target.entityId, 8, 4)}</span>
 											</button>
