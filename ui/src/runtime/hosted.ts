@@ -304,8 +304,15 @@ export async function openChosenHubAccounts(
   const chosen = hubsToOpen(env, stack, setup, entityId, signerId);
   if (!chosen.length || !(await relayConnected(xln, env, owns))) return;
   for (const hub of chosen) {
-    if (hub.online) await openHubAccount(xln, env, setup, hub, entityId, signerId, owns);
-    else useApp.getState().toast(`${hub.name} is offline. Open the account from Home once it is online.`, 'danger');
+    if (!hub.online) useApp.getState().toast(`${hub.name} is offline. Open the account from Home once it is online.`, 'danger');
+    else try {
+      await openHubAccount(xln, env, setup, hub, entityId, signerId, owns);
+    } catch (error) {
+      if (!owns() || isChainCatchupCancelled(error)) throw error;
+      // It stays in the saved choice, so the next start asks it again. The other hubs do not wait for it.
+      useApp.getState().toast(`The account with ${hub.name} did not open. ${error instanceof Error ? error.message : String(error)}`, 'danger');
+      continue;
+    }
     settleChosenHub(env, hub.entityId);
   }
 }
