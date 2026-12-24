@@ -155,5 +155,6 @@ test('the asset caps name the token that the dollar limit does not count', () =>
     }),
   );
   expect(html.split('Not counted in your dollar limit')).toHaveLength(2);
-  expect(html.indexOf('Not counted in your dollar limit')).toBeGreaterThan(html.indexOf('WETH cap'));
+  expect(html).toContain('WETH limit');
+  expect(html.indexOf('Not counted in your dollar limit')).toBeGreaterThan(html.indexOf('WETH limit'));
 });

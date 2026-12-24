@@ -44,7 +44,7 @@ test(
     const form = page.getByTestId('account-credit-form');
     const usd = form.getByLabel('Account limit in USD');
     const fee = form.getByLabel('Fee below percent');
-    const weth = form.getByLabel('WETH cap');
+    const weth = form.getByLabel('WETH limit');
     const save = form.getByRole('button', { name: 'Save limits' });
     await flowStep('Set the limit to 75 USD, refuse WETH and set a fee limit.');
     await edit.click();
@@ -100,7 +100,7 @@ test(
     await flowStep('A line above the own cap is explained before it is sent.');
     await edit.click();
     await form.locator('summary').click();
-    await form.getByLabel('USDC cap').fill('200');
+    await form.getByLabel('USDC limit').fill('200');
     await save.click();
     await expect(form).toHaveCount(0);
     await page.getByTestId('account-extend-credit').click();
