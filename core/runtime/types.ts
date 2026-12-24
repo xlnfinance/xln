@@ -737,7 +737,7 @@ interface RuntimeInfrastructure {
   pendingCommittedJOutbox?: JInput[];
   /**
    * Inbound entity inputs admitted behind the j-catchup fence: their count is charged
-   * against mempool capacity; released in arrival order when it opens.
+   * against mempool capacity; released in arrival order when it opens, after the questions of held seats.
    */
   fencedInboundEntityInputs?: {
     count: number;

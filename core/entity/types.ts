@@ -102,9 +102,10 @@ export type EntityBftMessage =
   | { kind: 'qc'; qc: EntityBftQC }
   /**
    * This device's own order to ask that seat. It never crosses the network. When it names its own seat, the order is
-   * to ask every other one and to sign nothing before they have answered.
+   * to ask every other one and to sign nothing before they have answered. 'opened' is that order from a Runtime that
+   * was closed or fenced: the minute of the last question starts again.
    */
-  | { kind: 'sync'; signerId: string; ask: true }
+  | { kind: 'sync'; signerId: string; ask: true | 'opened' }
   /** Seat `signerId` asks for what it missed. `height` is that of its last certified frame, `askedAt` names the question. */
   | { kind: 'sync'; signerId: string; height: number; askedAt: number }
   /**

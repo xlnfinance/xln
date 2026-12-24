@@ -90,7 +90,7 @@ A seat [is held](../core/entity/consensus/authority/member-sync.ts) when its rep
 1. A hold starts after an invitation or a restored backup, when the watcher shows another board and when a frame above the own height is proven. A seat that was alone on its board asks too: its wallet may come from a backup that is older than the new board. A seat that loses its place while its vote to commit is open is not held by that change: it can only finish that frame, and the new board may need a member that is locked to it.
 2. Only a proof raises the height that a held seat needs, and nothing lowers it. A board with several seats proves a frame by its commit certificate, a one-seat board by its signature of the frame hash. The board must be one that the own watcher shows. A frame that is proven holds the seat also when the books that came with it are refused.
 3. Only answers to the last question count, and the votes that a seat lost reach it before the answer that releases it.
-4. The hold ends when the seat has the highest proven frame and every other seat has answered, or after one minute when those that answered can sign with it.
+4. The hold ends when the seat has the highest proven frame and every other seat has answered, or after one minute when those that answered can sign with it. The minute counts only while this Runtime runs and its delivery is open: a load from storage and each opening of the catch-up fence ask again.
 
 Silence and unproven claims therefore cost one minute at most. A proven frame whose only holder keeps the books holds the seat until somebody hands them over.
 

@@ -1,3 +1,4 @@
+import { enqueueOpenedBoardSync } from '../delivery/topology/board-sync';
 import { assertTypeScriptAccountExecution } from '../config/account-execution';
 import { createStructuredLogger } from '../../support/logger';
 import type { TrustedJurisdictionRpcBinding } from './j-adapter-restore';
@@ -47,6 +48,7 @@ export const loadLiveRuntimeFromDB = async (
 
     await deps.rehydrate(env, options?.trustedJurisdictionRpcBindings, options?.tolerateUnreachableJurisdictions);
     deps.registerCommittedSingleSignerWallets(env);
+    enqueueOpenedBoardSync(env);
     // Keep the WAL-proven flat outbox. Runtime republishes it through the same
     // writer when recipients become ready; no separate recovery queue exists.
     return env;

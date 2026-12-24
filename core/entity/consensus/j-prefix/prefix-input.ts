@@ -68,6 +68,7 @@ const verifyAttestationRound = (
   if (!disposition) throw new Error('J_PREFIX_TEMPORAL_DISPOSITION_MISSING');
   if (disposition === 'current') {
     const boards = new Set([...incoming.values()].map(vote => classifyVoteBoard(env, next, workingReplica.state, vote)));
+    // A held seat may be stalled for a second reason, which is not looked at: it signs nothing until its hold ends.
     return boards.has('later') ? 'later' : boards.has('earlier') || (next.stalled && !workingReplica.memberSync) ? 'earlier' : disposition;
   }
   // Stale votes are terminal no-ops for Entity state, but they still affect

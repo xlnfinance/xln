@@ -213,11 +213,16 @@ const endHold = async (context: ApplyEntityInputContext): Promise<boolean> => {
   return true;
 };
 
-const askForMissedFrames = async (context: ApplyEntityInputContext, seat: string): Promise<ApplyEntityInputResult> => {
+const askForMissedFrames = async (
+  context: ApplyEntityInputContext,
+  seat: string,
+  ask: true | 'opened',
+): Promise<ApplyEntityInputResult> => {
   const { env, workingReplica } = context;
   const now = env.state.timestamp;
   if (seat === normalizeEntityRef(workingReplica.signerId)) {
-    if (await endHold(context)) return commitEntityConsensusInput(context);
+    // Nobody could answer while this Runtime was closed, so that time is no part of the minute.
+    if (ask !== 'opened' && await endHold(context)) return commitEntityConsensusInput(context);
     const signsFrom = workingReplica.memberSync?.signsFrom ?? workingReplica.state.height;
     const others = getOtherSeats(env, workingReplica);
     // With nobody to ask, the question stays open. A restored Runtime runs no due wake before its watchers have read
@@ -284,7 +289,7 @@ const applySync = async (
     return noopEntityConsensusInput(context, 'BOARD_SYNC_SEAT_UNKNOWN');
   }
   if (message.kind === 'synced') return takeAnswer(context, seat, message);
-  if ('ask' in message) return askForMissedFrames(context, seat);
+  if ('ask' in message) return askForMissedFrames(context, seat, message.ask);
   await answerSeat(context, seat, message);
   return commitEntityConsensusInput(context);
 };

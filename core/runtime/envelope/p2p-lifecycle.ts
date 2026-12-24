@@ -22,7 +22,7 @@ import { notifyRuntimeStateChanged } from '../frame/notifications';
 import { requestRuntimeLoopWake } from '../mempool/input-queue';
 import { enqueuePeerReadyProposeAccountsNow } from '../mempool/propose-accounts-now';
 import { collectBoardsBehindChain } from '../j-submit/j-submit-state';
-import { enqueuePeerReadyBoardSync } from '../delivery/topology/board-sync';
+import { enqueueOpenedBoardSync, enqueuePeerReadyBoardSync } from '../delivery/topology/board-sync';
 import { remoteBoardSeatEntityIds } from '../delivery/topology/board-seat';
 
 export type { P2PConfig } from '../../node/network/p2p/p2p';
@@ -89,7 +89,12 @@ const prepareCommittedPeerRoutes = (env: RuntimeReplica): void => {
 export const setRuntimeDeliveryReady = (env: RuntimeReplica, ready: boolean): void => {
   const state = ensureRuntimeInfrastructure(env);
   if (!ready) delete state.boardsBehindChain;
-  else if (state.entityInputsReady === false) state.boardsBehindChain = collectBoardsBehindChain(env);
+  else if (state.entityInputsReady === false) {
+    state.boardsBehindChain = collectBoardsBehindChain(env);
+    const { count, entries } = state.fencedInboundEntityInputs ?? { count: 0, entries: [] };
+    // First in the queue, before any due wake can end a hold.
+    state.fencedInboundEntityInputs = { count, entries: [{ count: 0, enqueue: () => enqueueOpenedBoardSync(env) }, ...entries] };
+  }
   state.entityInputsReady = ready;
   // Delivery opens only once every held inbound entity input reached the mempool.
   let deliverable = ready;
