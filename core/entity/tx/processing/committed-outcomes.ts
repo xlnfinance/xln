@@ -47,17 +47,15 @@ export const paymentsInDoubt = (
   entityId: string,
   counterpartyId: string,
   { pendingFrame }: AccountReplica,
-): RuntimeEvent[] => (pendingFrame?.accountTxs ?? []).flatMap(tx => tx.type === 'direct_payment' && isHeldTrustedForward(tx) ? [{
-  kind: 'runtimeEvent' as const,
-  eventName: 'PaymentInDoubt',
-  data: {
-    entityId,
-    counterpartyId,
-    tokenId: tx.data.tokenId,
-    amount: tx.data.amount,
-    accountFrameHash: pendingFrame!.stateHash,
-  },
-}] : []);
+): RuntimeEvent[] => {
+  if (!pendingFrame) return [];
+  const { accountTxs, stateHash: accountFrameHash } = pendingFrame;
+  return accountTxs.flatMap(tx => tx.type === 'direct_payment' && isHeldTrustedForward(tx) ? [{
+    kind: 'runtimeEvent' as const,
+    eventName: 'PaymentInDoubt',
+    data: { entityId, counterpartyId, tokenId: tx.data.tokenId, amount: tx.data.amount, accountFrameHash },
+  }] : []);
+};
 
 /**
  * What the other side brought into the Account: the history makes its rows from this event. A received frame is no fact

@@ -79,7 +79,7 @@ export const refusedAccountFrames = (
 ): ReadonlyMap<AccountInput, string> => {
   const refused = new Map<AccountInput, string>();
   const opened = new Set<string>();
-  const taken = new Map<string, number>();
+  let taken = new Map<string, number>();
   for (const input of inputs) {
     const frame = accountInputProposal(input)?.frame;
     if (!frame?.accountTxs.some(tx => tx.type === 'lending_fund' || isTrustedPayerLeg(tx))) continue;
@@ -87,15 +87,15 @@ export const refusedAccountFrames = (
     const account = entityState.accounts.get(input.fromEntityId.toLowerCase());
     if (!account || frame.height <= account.currentHeight) continue;
     const effectiveTime = Math.max(entityState.timestamp, frame.timestamp);
-    const payees: string[] = [];
+    // The places of this frame count only if the bank countersigns it.
+    const asked = new Map(taken);
     const positions: string[] = [];
     let reason: string | undefined;
     for (const tx of frame.accountTxs) {
-      if (tx.type === 'direct_payment' && isTrustedPayerLeg(tx) && tx.data.route.length === 2) {
-        const payee = tx.data.route[1]!.toLowerCase();
-        reason = trustedPaymentAdmissionError(entityState, payee, tx.data, taken);
+      const next = tx.type === 'direct_payment' ? tx.data.route[1] : undefined;
+      if (tx.type === 'direct_payment' && next !== undefined && tx.data.route.length === 2 && isTrustedPayerLeg(tx)) {
+        reason = trustedPaymentAdmissionError(entityState, next.toLowerCase(), tx.data, asked);
         if (reason) break;
-        payees.push(payee);
       }
       if (tx.type !== 'lending_fund' || tx.data.hubEntityId !== entityState.entityId) continue;
       reason = opened.has(tx.data.positionId)
@@ -105,10 +105,12 @@ export const refusedAccountFrames = (
       opened.add(tx.data.positionId);
       positions.push(tx.data.positionId);
     }
-    if (!reason) continue;
+    if (!reason) {
+      taken = asked;
+      continue;
+    }
     refused.set(input, reason);
     // Nothing of a refused frame commits, so the next payer or saver finds the places that it asked for free.
-    for (const payee of payees) taken.set(payee, taken.get(payee)! - 1);
     for (const position of positions) opened.delete(position);
   }
   return refused;
