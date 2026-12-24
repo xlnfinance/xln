@@ -86,18 +86,24 @@ impl CertifiedBoardAuthorityResolver for CertifiedBoardAuthorityView<'_> {
 
 /// The registered board of one Entity on the network that its profile names,
 /// over every local Entity. Registries all count from 1, so the same id in
-/// another registry is another company and never answers.
+/// another registry is another company and never answers. Local Entities read
+/// the chain at their own pace: the registry counts one epoch per activation, so
+/// the highest epoch is the board of now and only two boards of it conflict.
 pub(crate) fn current_authority_on_stack<'a>(
     boards: impl Iterator<Item = CertifiedBoardAuthorityView<'a>>,
     stack_key: Option<[u8; 32]>,
     entity_id: &[u8; 32],
 ) -> Result<Option<CertifiedBoardAuthority>, String> {
-    let mut authority = None;
+    let mut authority: Option<CertifiedBoardAuthority> = None;
     for candidate in boards
         .filter(|view| view.stack_key() == stack_key)
         .filter_map(|view| view.current_authority(entity_id))
     {
-        if authority.is_some_and(|current| current != candidate) {
+        let known_epoch = authority.map(|current| current.board_epoch);
+        if known_epoch > Some(candidate.board_epoch) {
+            continue;
+        }
+        if known_epoch == Some(candidate.board_epoch) && authority != Some(candidate) {
             return Err(format!(
                 "RRS_PROFILE_ROUTE_AUTHORITY_CONFLICT:{}",
                 hex::encode(entity_id)
@@ -114,13 +120,21 @@ mod tests {
     use xln_rscore_entity_kernel::CertifiedBoardSource;
 
     fn registry(stack_key: [u8; 32], board_hash: [u8; 32]) -> CertifiedBoardState {
+        registry_at(stack_key, board_hash, 0)
+    }
+
+    fn registry_at(
+        stack_key: [u8; 32],
+        board_hash: [u8; 32],
+        board_epoch: u64,
+    ) -> CertifiedBoardState {
         let mut state = CertifiedBoardState::empty(stack_key);
         state
             .put(CertifiedBoardRecord {
                 stack_key,
                 entity_id: company(),
                 board_hash,
-                board_epoch: 0,
+                board_epoch,
                 previous_board_hash: [0; 32],
                 previous_board_valid_until: 0,
                 previous_board_hash_2: [0; 32],
@@ -154,6 +168,22 @@ mod tests {
         assert_eq!(board(Some([0xb2; 32])), Ok(Some([0x22; 32])));
         assert_eq!(board(Some([0xc3; 32])), Ok(None));
         assert_eq!(board(None), Ok(None));
+    }
+
+    #[test]
+    fn a_local_entity_that_reads_the_chain_late_is_no_conflict() {
+        let late = registry_at([0xa1; 32], [0x11; 32], 1);
+        let current = registry_at([0xa1; 32], [0x22; 32], 2);
+        for states in [[&late, &current], [&current, &late]] {
+            let views = states
+                .into_iter()
+                .map(|state| CertifiedBoardAuthorityView::new(Some(state)));
+            let found = current_authority_on_stack(views, Some([0xa1; 32]), &company());
+            assert_eq!(
+                found.map(|authority| authority.map(|board| board.registered_board_hash)),
+                Ok(Some([0x22; 32]))
+            );
+        }
     }
 
     #[test]
