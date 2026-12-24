@@ -16,6 +16,7 @@ import {
   type ReviewedBoardInvitation,
 } from '../../runtime/financial/board-devices';
 import { switchActiveEntity, useServedEntities } from '../../runtime/entities';
+import { useApp } from '../../runtime/store';
 import { boardDeviceStatus } from '../wallet-screen';
 import { ErrorText } from '../ErrorText';
 import { ScanSheet } from '../ScanSheet';
@@ -215,16 +216,24 @@ function JoinDevice({ text }: { text: string }) {
   const status = boardDeviceStatus(local?.height);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const reviewed = review !== undefined;
+  const height = useApp(state => state.height);
+  // A new organization can be younger than what this device has read from its network. Every new state asks again.
   useEffect(() => {
+    if (reviewed) return;
     let current = true;
     reviewDeviceInvitation(text).then(
-      next => current && setReview(next),
+      next => {
+        if (!current) return;
+        setReview(next);
+        setError('');
+      },
       (cause: unknown) => current && setError(message(cause)),
     );
     return () => {
       current = false;
     };
-  }, [text]);
+  }, [text, height, reviewed]);
   async function join() {
     setBusy(true);
     setError('');
