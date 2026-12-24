@@ -44,7 +44,7 @@ type Work = 'open' | 'credit' | 'wake' | 'sourceCredit' | 'propose' | 'approve' 
   | 'pairReply' | 'clearFirst' | 'clearSecond'
   | 'transfer' | 'broadcast' | 'abortForTwoTransfers'
   | 'profile' | 'resend' | 'targetPaysAll' | 'targetReply' | 'targetDispute'
-  | 'forgedSavings' | 'forgedLock' | 'contradictoryLocks' | 'forgedLockAndPayment' | 'forgedNine' | 'forgedBurst' | 'badPaymentAndCredit';
+  | 'forgedSavings' | 'forgedLock' | 'contradictoryLocks' | 'forgedLockAndPayment' | 'forgedNine' | 'forgedBurst' | 'forgedCancelAndPayment' | 'forgedRivals' | 'forgedLater' | 'badPaymentAndCredit';
 type Frame = Readonly<{ scans?: Partial<Record<Hub, Scan>>; work: readonly Work[] }>;
 type Case = Readonly<{
   name: string;
@@ -118,6 +118,12 @@ const CASES: readonly Case[] = [
   { name: 'a reveal on chain marks its payment', frames: [{ work: ['userPay'] }, { scans: { source: 'reveal' }, work: ['profile'] }] },
   { name: 'a forged payment frame is refused beside honest work', frames: [{ work: ['forgedLock', 'sourceCredit'] }, { work: ['reply'] }] },
   { name: 'nine forged frames of one peer leave in one flush', frames: [{ work: ['forgedNine'] }, wake] },
+  { name: 'an ACK and the next frame of one Account', frames: [{ work: ['sourceCredit'] }, { work: ['reply', 'userCredit'] }] },
+  { name: 'an ACK and the next frame before forged ones', frames: [{ work: ['sourceCredit'] }, { work: ['reply', 'userCredit', 'forgedLater'] }] },
+  { name: 'an ACK and the next frame after forged ones', frames: [{ work: ['sourceCredit'] }, { work: ['forgedBurst', 'forgedRivals', 'reply', 'userCredit'] }] },
+  { name: 'forged frames between an ACK and the next frame', frames: [{ work: ['sourceCredit'] }, { work: ['reply', 'forgedRivals', 'forgedLater', 'userCredit'] }] },
+  { name: 'a payment through the Hub, then honest work', throughSource: true, frames: [{ work: ['userPayThrough'] }, { work: ['sourceCredit'] }] },
+  { name: 'a cancel that must wait for the recipient, beside a forged payment', throughSource: true, frames: [{ work: ['userPayThrough'] }, { work: ['forgedCancelAndPayment', 'sourceCredit'] }] },
   { name: 'a burst of forged frames is refused beside honest work', frames: [{ work: ['forgedBurst', 'sourceCredit'] }, { work: ['reply'] }] },
   { name: 'two contradictory payment frames are refused beside honest work', frames: [{ work: ['contradictoryLocks', 'sourceCredit'] }, { work: ['reply'] }] },
   { name: 'a refused frame without a payment leaves the record of one with a payment alone', frames: [{ work: ['forgedLockAndPayment'] }, { work: ['sourceCredit'] }] },
@@ -317,6 +323,21 @@ const buildWork = (hub: FixtureRuntime, user: FixtureRuntime, targetUser: string
       } })];
       case 'forgedLock': return [forgedInput(hub, sourceUser, forgedLock(10n))];
       case 'forgedNine': return [forgedInput(hub, sourceUser, ...Array.from({ length: 9 }, (_, index) => forgedPayment(BigInt(index + 1))))];
+      // The height of the next honest frame, and one that nobody has reached.
+      case 'forgedRivals':
+      case 'forgedLater': {
+        const forged = forgedInput(hub, sourceUser, ...Array.from({ length: 8 }, (_, index) => forgedPayment(BigInt(index + 1))));
+        for (const tx of forged.entityTxs!) {
+          if (tx.type !== 'accountInput' || tx.data.kind !== 'ack_frame') throw new Error('FORGED_FRAME_KIND');
+          tx.data.proposal.frame.height += kind === 'forgedRivals' ? 1 : 2;
+          tx.data.proposal.frame.prevFrameHash = word('forged-parent');
+        }
+        return [forged];
+      }
+      // The Hub refuses the cancel before any worker runs it, and the payment after.
+      case 'forgedCancelAndPayment': return [forgedInput(hub, sourceUser, { type: 'htlc_resolve', data: {
+        lockId: hashHtlcSecret(PAYMENT_SECRET), outcome: 'error', reason: 'timeout',
+      } }, forgedPayment(1n))];
       case 'forgedBurst': return [forgedBurst(hub, sourceUser, 40)];
       case 'contradictoryLocks': return [forgedInput(hub, sourceUser, forgedLock(10n), forgedLock(11n))];
       case 'forgedLockAndPayment': return [forgedInput(hub, sourceUser, forgedLock(10n), forgedPayment(1n))];

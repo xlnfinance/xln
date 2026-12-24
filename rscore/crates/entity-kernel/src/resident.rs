@@ -443,19 +443,25 @@ fn rejected_inbound_verdict(verdict: &AccountInputVerdict) -> Option<(&'static s
 /// each of them let one customer hold the Hub with a burst of bad frames.
 /// A faulted transition leaves the same way: its Account never changed, and a
 /// peer must not be able to stop the Hub with one input.
+/// The rows `refused` beforehand leave with them, as in TS.
 fn refuse_rejected_inbound_input(
     rows: &[xln_rscore_batch::AccountInputResult],
+    refused: &BTreeMap<u64, String>,
 ) -> Result<(), ResidentEntityError> {
-    let mut refused = rows.iter().enumerate().filter_map(|(index, row)| {
+    let mut rejected = rows.iter().enumerate().filter_map(|(index, row)| {
         rejected_inbound_verdict(&row.verdict).map(|refusal| (index, refusal))
     });
-    let Some((row_index, (verdict, reason))) = refused.next() else {
+    let Some((row_index, (verdict, reason))) = rejected.next() else {
         return Ok(());
     };
     Err(ResidentEntityError::InboundAdmissionRejected {
         row_index,
         detail: format!("{verdict}:{reason}"),
-        with_rows: refused.map(|(index, _)| index).collect(),
+        with_rows: rejected
+            .map(|(index, _)| Ok(index))
+            .chain(refused.keys().map(|row| usize::try_from(*row)))
+            .collect::<Result<_, _>>()
+            .map_err(|_| ResidentEntityError::OperationPlan("ACCOUNT_INDEX_OVERFLOW".into()))?,
     })
 }
 
@@ -4035,6 +4041,7 @@ fn apply_resident_entity_round_core_attempt(
         }) => {
             let mut with_rows = operation_indices
                 .into_iter()
+                .chain(refused.keys().copied())
                 .map(usize::try_from)
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|_| ResidentEntityError::OperationPlan("ACCOUNT_INDEX_OVERFLOW".into()))?;
@@ -4046,7 +4053,7 @@ fn apply_resident_entity_round_core_attempt(
         }
         inbound => inbound?,
     };
-    refuse_rejected_inbound_input(&inbound.applied)?;
+    refuse_rejected_inbound_input(&inbound.applied, &refused)?;
     fn collect_stage1_outbound_locks(
         account_id: AccountId,
         verdict: &AccountInputVerdict,

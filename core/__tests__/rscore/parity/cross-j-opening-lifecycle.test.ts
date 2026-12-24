@@ -37,11 +37,19 @@ test('derived work and due J ranges take the stored frames', async () => {
   const actual = await executeJRangeVector();
   expect(`${safeStringify(actual, 2)}\n`).toBe(fixture('j-range-v1.json'));
   // Forged frames leave no byte behind: the honest work commits the frame that it commits alone.
-  const committed = (name: string) => {
-    const { entityFrames, canonicalRuntimeStateHash, outbox } = actual.cases.find(row => row.name === name)!.frames[0]!;
+  const committed = (name: string, frame = 0) => {
+    const { entityFrames, canonicalRuntimeStateHash, outbox } = actual.cases.find(row => row.name === name)!.frames[frame]!;
     return { entityFrames, canonicalRuntimeStateHash, outbox };
   };
   expect(committed('a burst of forged frames is refused beside honest work')).toEqual(committed('a lost frame is sent again'));
+  // The next frame is good only after the ACK in front of it. It stays, wherever the forged ones stand.
+  const pair = committed('an ACK and the next frame of one Account', 1);
+  expect(pair.entityFrames[0]?.txTypes).toEqual(['accountInput', 'accountInput']);
+  for (const name of ['an ACK and the next frame before forged ones', 'an ACK and the next frame after forged ones', 'forged frames between an ACK and the next frame']) {
+    expect(committed(name, 1)).toEqual(pair);
+  }
+  expect(committed('a cancel that must wait for the recipient, beside a forged payment', 1))
+    .toEqual(committed('a payment through the Hub, then honest work', 1));
 }, 60_000);
 
 const FIXTURES = join(import.meta.dir, '../../../../rscore/fixtures/cross-j-entity-kinds');
