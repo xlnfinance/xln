@@ -65,7 +65,6 @@
   and shared budget](docs/agent-workflow.md). Never redeem usage resets without explicit approval.
 - Never bypass safety, frozen, usage or budget denials by changing sessions or models.
 - Run Codex Security scans only when named explicitly. An ordinary audit, review or check does not qualify.
-  External audit sign-off is optional.
 
 ## Integration and verification
 

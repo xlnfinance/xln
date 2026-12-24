@@ -410,7 +410,7 @@ Release requires:
 - funds, determinism, persistence, and authority invariants at 100%;
 - P0/P1 = 0;
 - every open P2 explicitly accepted with owner and expiry;
-- internal review of the exact release diff; external review only when requested;
+- review of the exact release diff;
 - release, topology, restart, package, and user-path evidence green.
 
 Public contract deployment additionally requires 100% current coverage for
@@ -422,9 +422,7 @@ the exact candidate satisfies this gate.
 For xln, the current [release scope](../AGENTS.md#release-scope) and
 [evidence coverage](improvement-loop.md) govern launch. Mainnet still requires
 current public-chain exits, recovery, operational evidence, no unresolved
-high-impact defects, and approval of the exact release package. The owner
-withdrew mandatory external auditor signoff; internal review must not be
-presented as external assurance.
+high-impact defects, and approval of the exact release package.
 
 The existing `audit:gate:ideal` profile is an optional historical diagnostic,
 not a promise of perfection or an additional launch gate. Reviewer scores and
@@ -511,7 +509,7 @@ One release epoch has one scope, one writer, and one immutable candidate:
 6. Prove every fix with its recorded exact commands: L1 then L2, followed by
    `bun run check`. Create a candidate commit only when the mutable worktree has
    no unexplained changes.
-7. When the owner requests an external quorum, pin its independent auditors from different model families to the
+7. When the owner requests a model quorum, pin its reviewers from different model families to the
    exact candidate SHA and invariant question. The primary adjudicates concrete
    claims against the code and trust model; scores and votes do not close a
    finding. Any semantic fix creates a new candidate and invalidates affected

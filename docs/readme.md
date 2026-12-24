@@ -70,7 +70,7 @@ flowchart LR
 
 - [consensus-invariants.md](consensus-invariants.md) — Normative bilateral consensus invariants (`byLeft`, asset admission, `HashLadder` authority, zero automatic credit)
 - [security/dispute-two-arguments-spec.md](security/dispute-two-arguments-spec.md) — Dual starter-argument dispute commitments and four-regime finalization floors
-- [security/frozen-core.md](security/frozen-core.md), [security/external-audit-brief.md](security/external-audit-brief.md), and [security-bounty.md](security-bounty.md) — Frozen-core verification, external audit brief, and Attack-the-Hub bounty scope
+- [security/frozen-core.md](security/frozen-core.md), [security/review-brief.md](security/review-brief.md), and [security-bounty.md](security-bounty.md) — Frozen-core verification, security review brief, and Attack-the-Hub bounty scope
 - [fints.md](fints.md) and [fintech-type-safety-protocol.md](fintech-type-safety-protocol.md) — Normative TypeScript state-machine and boundary validation standards
 - [debug.md](debug.md) and [deployment/ops-runbook.md](deployment/ops-runbook.md) — Consensus frame diffing and production operations runbook
 - [status.md](status.md), [mainnet.md](mainnet.md), and [mainnet-acceptance-gate.md](mainnet-acceptance-gate.md) — Engineering status and binary mainnet acceptance criteria

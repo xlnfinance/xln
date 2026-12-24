@@ -242,7 +242,7 @@ const CORE_FILES = {
     'fintech-type-safety-protocol.md', // Type-safety rules for money-moving code
     'core/jea-machines.md',            // J-machine semantics and on-chain settlement role
     'security/dispute-two-arguments-spec.md', // Dispute/evidence proof model
-    'security/external-audit-brief.md', // Audit brief and current security framing
+    'security/review-brief.md', // Review brief and current security framing
   ],
   swapUi: [
     // Included in default llms.txt because swap UX bugs often come from UI/runtime mismatch
@@ -421,7 +421,7 @@ const CROSS_FILES = {
     'core/jea-machines.md',
     'recovery-watchtower-protocol.md',
     'security/dispute-two-arguments-spec.md',
-    'security/external-audit-brief.md',
+    'security/review-brief.md',
   ],
   swapUi: [
     'src/lib/components/Entity/swap/SwapPanel.svelte',
@@ -1436,7 +1436,7 @@ xln/
     fintech-type-safety-protocol.md     ${fileSizes['docs/fintech-type-safety-protocol.md'] || '?'} lines - Type-safety rules for money-moving code
     core/jea-machines.md                ${fileSizes['docs/core/jea-machines.md'] || '?'} lines - J-machine semantics
     security/dispute-two-arguments-spec.md ${fileSizes['docs/security/dispute-two-arguments-spec.md'] || '?'} lines - Dispute evidence model
-    security/external-audit-brief.md    ${fileSizes['docs/security/external-audit-brief.md'] || '?'} lines - External audit brief
+    security/review-brief.md            ${fileSizes['docs/security/review-brief.md'] || '?'} lines - Security review brief
 
   frontend swap core/
     src/lib/components/Entity/swap/SwapPanel.svelte ${fileSizes['frontend/src/lib/components/Entity/swap/SwapPanel.svelte'] || '?'} lines - Swap UI/state machine

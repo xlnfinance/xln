@@ -6,11 +6,9 @@ This file defines the release bar for real user funds. It is narrower than
 `todo.md`: the TODO explains what is active now; this file explains what must
 be true before mainnet is acceptable.
 
-Owner decision, 2026-10-10: an external auditor is not a required launch gate.
-Codex performs and documents the engineering review; this is not independent
-external audit evidence. Exact financial assertions, security regression gates,
-recovery, native-chain verification and deployment/rollback evidence remain
-required. The owner signs mainnet deployment transactions himself.
+Exact financial assertions, security regression gates, recovery, native-chain
+verification and deployment/rollback evidence are required. The owner signs
+mainnet deployment transactions himself.
 
 For the current capped public-testnet / pre-mainnet launch loop, use the strict
 acceptance prompt and evidence loop in
@@ -183,11 +181,9 @@ bun run security:swap-cancel-canonical
 bun run security:audit-pack
 ```
 
-Optional external review brief: [docs/security/external-audit-brief.md](security/external-audit-brief.md)
+Review brief: [docs/security/review-brief.md](security/review-brief.md)
 
-The audit pack command must stay green. Per the owner's 2026-10-10 decision,
-external audit sign-off is optional and does not block launch. Internal review
-must not be described as independent external assurance.
+The audit pack command must stay green.
 
 ## Things That Are Mainnet-Relevant But Not First-Launch Gates
 
@@ -210,5 +206,5 @@ Keep these files aligned before launch:
 - [watchtower-services.md](watchtower-services.md)
 - [deployment/ops-runbook.md](deployment/ops-runbook.md)
 - [deployment/deployment.md](deployment/deployment.md)
-- [docs/security/external-audit-brief.md](security/external-audit-brief.md)
+- [docs/security/review-brief.md](security/review-brief.md)
 - [mainnet-acceptance-gate.md](mainnet-acceptance-gate.md)

@@ -41,5 +41,4 @@ bun run stand:run --reason entitlement-and-governance --timeout-ms 60000 -- sh -
 
 Record the printed entitlement seed, cases and mismatch count. Compare the
 [Foundry voting tests](../../jurisdictions/test/foundry/governance/EntityGovernanceAdversarial.t.sol)
-with the checkpoint logic before signing the [audit report](external-audit-brief.md).
-A passing source check or test run alone supplies no independent sign-off.
+with the checkpoint logic before signing the [review report](review-brief.md).

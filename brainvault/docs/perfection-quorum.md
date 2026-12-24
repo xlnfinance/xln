@@ -264,8 +264,7 @@ parallel load. Freeze the entire benchmark contract and output digest.
 
 ### Publishing social proof as certification
 
-Model reviews can show diligence, but they are not a formal security audit.
-Label them advisory and make reproducible evidence more prominent than quotes.
+Label model reviews advisory and make reproducible evidence more prominent than quotes.
 
 ### Hiding unavailable boundaries
 

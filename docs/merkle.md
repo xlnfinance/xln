@@ -237,9 +237,9 @@ Use the all-memory variant when the goal is to measure runtime heap/GC behavior 
 bun run bench:radapter:hub1m:allmem
 ```
 
-## Audit Checklist
+## Review Checklist
 
-Ask an auditor to verify:
+Verify:
 
 1. `StorageEntityHashDoc` has no `cells[]` or hidden cache fields.
 2. `core/storage/hashes.ts` has one hot path: persisted root/branch/leaf editor.

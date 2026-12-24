@@ -86,7 +86,7 @@ evidence never authorizes real-funds activation.
 6. Optional pre-mainnet ABI polish (owner sign-off if doing one final contract redeploy): relax
    `Court.sol` counter-dispute `ResponseSeconds` equality and drop dead ABI fields (`cooperative`,
    `starterCounterArguments`).
-7. Record any independent contract/runtime audit findings and resolve confirmed blockers. External sign-off is optional.
+7. Record contract/runtime review findings and resolve confirmed blockers.
 
 ## Post-launch v1.1 (not Mainnet v1 blockers)
 

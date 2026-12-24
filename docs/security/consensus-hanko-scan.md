@@ -2,7 +2,7 @@
 
 ## Manual review for authorized reviewers
 
-Use the clean candidate from the [audit brief](external-audit-brief.md).
+Use the clean candidate from the [review brief](review-brief.md).
 Record the SHA, exact command, result and evidence for each row. The source
 check verifies selected code paths. A reviewer must also trace a signed frame
 and explain why a retry or a rejected input cannot change a balance twice.

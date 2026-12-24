@@ -122,7 +122,6 @@ Combines:
 
 ### Phase 3: Mainnet (Q4 2026 - 2027)
 - Multi-chain (Ethereum L1, Polygon, Arbitrum, Optimism)
-- Professional audits
 - Target: 1000 entities, $100M/month volume
 
 ## Market Strategy

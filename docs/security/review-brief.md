@@ -1,4 +1,4 @@
-# XLN External Security Audit Brief
+# XLN Security Review Brief
 
 Review the candidate that will run in production. Use local test keys for the
 two review packets. Never include private keys, seeds for live wallets, or
@@ -153,10 +153,8 @@ operational evidence for restart/load stability, not unit-test substitutes.
 
 - Real mainnet RPC endpoints, operator/tower funding, gas policy, incident
   drills, and alert thresholds must be explicit before uncapped launch.
-- Independent external audit is required before real user funds, even when all
-  internal gates are green.
 
-## Auditor Deliverables
+## Reviewer Deliverables
 
 The final report must include:
 

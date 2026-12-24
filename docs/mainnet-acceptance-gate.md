@@ -11,7 +11,7 @@ Financial, signer-authority and recovery gates remain mandatory. Existing
 `capped-testnet` command names identify the operator gate; they no longer promise or
 require a monetary cap.
 
-Independent external audit sign-off is optional. Required engineering reviews of sensitive
+Required engineering reviews of sensitive
 changes follow [AGENTS.md](../AGENTS.md#review-and-external-models). See [mainnet.md](mainnet.md)
 for real-funds activation. Each capability needs cooperative and unilateral recovery evidence.
 
@@ -26,7 +26,6 @@ lab behavior only. Record the operator handovers, voted gas change and independe
 | Launch scope | Pay, same-J Swap, Cross-swap and Lending on EVM and native TRON in the React wallet, plus organizations and custody |
 | Value cap | None at protocol level; each creditor accepts its own bilateral risk |
 | Soak | Not required. `bun run soak:capped-testnet` runs one hour on request |
-| External audit | Optional. The release candidate must pass its engineering and security gates. |
 | Topology | One official tower and three hubs |
 | Exception rule | P0/P1 never ship; P2 only with explicit owner sign-off; P3 with an issue |
 | Recovery SLA | Restore path completes in less than 60 seconds after seed entry or local backup upload. `ui/tests/e2e-tower-restore.spec.ts` measures it from the last typed word to a wallet that can pay |

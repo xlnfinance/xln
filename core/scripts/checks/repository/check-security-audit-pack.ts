@@ -59,18 +59,18 @@ runScan('canonical identity scan', 'core/scripts/checks/consensus/check-canonica
 runScan('canonical fill scan', 'core/scripts/checks/consensus/check-canonical-fill-scan.ts');
 runScan('swap cancel canonical scan', 'core/scripts/checks/consensus/check-swap-cancel-canonical-scan.ts');
 
-const auditBriefPath = 'docs/security/external-audit-brief.md';
-const auditBrief = readText(auditBriefPath);
+const reviewBriefPath = 'docs/security/review-brief.md';
+const reviewBrief = readText(reviewBriefPath);
 for (const heading of [
-  '# XLN External Security Audit Brief',
+  '# XLN Security Review Brief',
   '## Scope',
   '## Main Invariants',
   '## Required Commands',
   '## High-Risk Files',
   '## Known Non-Goals',
-  '## Auditor Deliverables',
+  '## Reviewer Deliverables',
 ]) {
-  assertIncludes(auditBrief, heading, auditBriefPath);
+  assertIncludes(reviewBrief, heading, reviewBriefPath);
 }
 for (const command of [
   'bun run security:contract-governance',
@@ -91,14 +91,14 @@ for (const command of [
   'bun run soak:release',
   'bun run prod:health',
 ]) {
-  assertIncludes(auditBrief, command, auditBriefPath);
+  assertIncludes(reviewBrief, command, reviewBriefPath);
 }
 for (const marker of [
   'Hub lending pools',
   'User-facing Lending coverage',
   'Multihop is a manual route recommendation only',
 ]) {
-  assertIncludes(auditBrief, marker, auditBriefPath);
+  assertIncludes(reviewBrief, marker, reviewBriefPath);
 }
 
 const mainnetPath = 'docs/mainnet.md';
@@ -108,7 +108,7 @@ for (const marker of [
   'bun run test:rpc-settlement',
   'bun run soak:release',
   'bun run gate:mainnet',
-  'docs/security/external-audit-brief.md',
+  'docs/security/review-brief.md',
   'bun run prod:health',
   'direct same-chain and direct cross-j swaps are the executable swap surface',
 ]) {
@@ -127,7 +127,7 @@ const todoPath = 'todo.md';
 const todo = readText(todoPath);
 for (const marker of [
   'bun run gate:mainnet',
-  'independent contract/runtime audit',
+  'contract/runtime review findings',
 ]) {
   assertIncludes(todo, marker, todoPath);
 }
