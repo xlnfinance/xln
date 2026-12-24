@@ -23,25 +23,6 @@
 .pay-grid .note { line-height: 1.45; margin: 0; color: var(--ink-2); }
 .pay-source .note { margin-top: 8px; }
 .pay-source > button { margin-top: 8px; }
-.pay-switch {
-	display: inline-flex;
-	border-radius: 24px;
-	padding: 3px;
-	background: var(--surface-2);
-	box-shadow: inset 0 0 0 1px var(--line);
-}
-.pay-switch button {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	padding: 7px 12px;
-	border-radius: 20px;
-	color: var(--ink-2);
-	font-size: 13px;
-	font-weight: 550;
-}
-.pay-switch button[aria-pressed=true] { background: var(--ink); color: var(--surface-solid); }
-.pay-switch button:disabled { opacity: .55; }
 .pay-delivery { min-width: 0; border: 0; margin: 6px 0 0; padding: 0; }
 .pay-methods { margin-top: 12px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .pay-method {
@@ -116,5 +97,4 @@
 	.pay-method { align-items: flex-start; flex-direction: column; gap: 8px; padding: 12px; }
 	.pay-method .pay-check { position: absolute; top: 12px; right: 12px; }
 	.pay-grid .pay-routes { padding: 14px; }
-	.pay-switch button { padding: 7px 10px; }
 }

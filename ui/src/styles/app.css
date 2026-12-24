@@ -1056,40 +1056,6 @@ textarea.input.boxed {
 	font-weight: 600;
 }
 
-.segc {
-	display: inline-flex;
-	background: var(--surface-2);
-	border: 1px solid var(--line);
-	border-radius: 8px;
-	padding: 2px;
-}
-
-.segc button {
-	height: 24px;
-	padding: 0 10px;
-	border-radius: 6px;
-	font-size: 12px;
-	color: var(--ink-2);
-	white-space: nowrap;
-}
-
-.segc button.active {
-	background: var(--surface);
-	color: var(--ink);
-	font-weight: 600;
-	box-shadow: var(--shadow-card);
-}
-
-:root[data-theme='light'] .segc {
-	background: var(--surface-2);
-	border-color: transparent;
-}
-
-:root[data-theme='light'] .segc button.active {
-	background: var(--surface);
-	box-shadow: 0 1px 2px rgba(20, 23, 30, 0.12);
-}
-
 .hops {
 	display: flex;
 	align-items: center;
@@ -1143,92 +1109,6 @@ textarea.input.boxed {
 	color: var(--ink-3);
 }
 
-/* ---------- buttons ---------- */
-
-.btn {
-	height: 44px;
-	border-radius: 8px;
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	gap: 8px;
-	font-weight: 600;
-	font-size: 14.5px;
-	/* Neutral by default: the accent is reserved for the one action that moves money (.primary). */
-	background: var(--surface);
-	box-shadow: 0 0 0 1px var(--line-2), 0 1px 1px rgba(0, 0, 0, 0.04);
-	color: var(--ink);
-	width: 100%;
-	transition:
-		background var(--dur-fast) var(--ease),
-		box-shadow var(--dur-fast) var(--ease),
-		opacity var(--dur-fast) var(--ease);
-	white-space: nowrap;
-}
-
-.btn:hover:not(:disabled) {
-	background: var(--surface-2);
-}
-
-.btn.primary {
-	background: var(--accent-fill);
-	color: var(--btn-ink);
-	box-shadow:
-		inset 0 1px 0 rgba(255, 255, 255, 0.14),
-		0 1px 1px rgba(0, 0, 0, 0.12),
-		0 2px 5px color-mix(in srgb, var(--accent-fill) 30%, transparent);
-}
-
-.btn.primary:hover:not(:disabled) {
-	background: var(--accent-fill);
-	filter: brightness(1.07);
-}
-
-/* Disabled is grey, never a faded accent that still looks pressable. */
-.btn.primary:disabled,
-.actions.pills .btn.primary:disabled {
-	background: var(--surface-3);
-	color: var(--ink-3);
-	box-shadow: none;
-	opacity: 1;
-}
-
-.btn.ghost {
-	background: var(--surface-2);
-	box-shadow: none;
-	color: var(--ink);
-}
-
-.btn.sm {
-	height: 34px;
-	font-size: 13px;
-	border-radius: 8px;
-	width: auto;
-	padding: 0 14px;
-}
-
-.btn.quiet {
-	background: none;
-	box-shadow: none;
-	color: var(--accent);
-	height: auto;
-	width: auto;
-	font-size: 13px;
-	font-weight: 500;
-	padding: 2px 0;
-}
-
-.btn.quiet:hover:not(:disabled) {
-	background: none;
-	color: var(--accent-2);
-}
-
-.btn.danger {
-	background: var(--dispute-dim);
-	box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dispute) 30%, transparent);
-	color: var(--dispute);
-}
-
 /* A row of equal flow buttons. */
 .actions {
 	display: grid;
@@ -1242,34 +1122,6 @@ textarea.input.boxed {
 	display: flex;
 	flex-wrap: wrap;
 	margin: 18px 0 6px;
-}
-
-.actions.pills .btn {
-	width: auto;
-	height: 34px;
-	padding: 0 14px 0 12px;
-	gap: 7px;
-	border-radius: var(--radius-pill);
-	font-size: 13.5px;
-	font-weight: 600;
-	/* Tinted with the ink itself, so a pill reads on white, grey or navy surfaces alike. */
-	background: color-mix(in srgb, var(--ink) 7%, transparent);
-	box-shadow: none;
-	color: var(--ink);
-}
-
-.actions.pills .btn:hover:not(:disabled) {
-	background: color-mix(in srgb, var(--ink) 11%, transparent);
-}
-
-.actions.pills .btn.primary {
-	background: var(--accent-fill);
-	color: var(--btn-ink);
-	box-shadow: 0 1px 1px rgba(0, 0, 0, 0.12), 0 2px 5px color-mix(in srgb, var(--accent-fill) 30%, transparent);
-}
-
-.actions.pills .btn.primary:hover:not(:disabled) {
-	background: var(--accent-fill);
 }
 
 /* ---------- sheet / modal ---------- */
@@ -1741,11 +1593,6 @@ textarea.input.boxed {
 	justify-content: flex-end;
 	align-items: center;
 	margin-top: 6px;
-}
-
-.gate-form-actions .btn {
-	width: auto;
-	padding: 0 22px;
 }
 
 .gate-factors {
@@ -2484,16 +2331,11 @@ textarea.input.boxed {
 	gap: 8px;
 	margin-top: 12px;
 }
-.batch-actions > .btn {
-	width: auto;
-	padding-inline: 20px;
-}
 .batch-actions + .note {
 	margin-top: 12px;
 }
 .app .card.batch.acts {
-	border: 1px solid color-mix(in srgb, var(--batch) 65%, transparent);
-	background: color-mix(in srgb, var(--batch) 9%, var(--surface-solid));
+	background: color-mix(in srgb, var(--batch) 13%, var(--surface-solid));
 }
 .batch.acts > header > svg,
 .app .batch.acts .btn.primary:not(:disabled) {

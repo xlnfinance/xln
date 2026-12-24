@@ -13,23 +13,6 @@
 		var(--bg);
 }
 
-/* Institutional balance sheet hero card */
-.panel.wallet-overview {
-	border: 1px solid var(--line-2);
-	border-radius: 16px;
-	background: var(--surface);
-	padding: 0;
-	box-shadow: var(--shadow-lift);
-	overflow: hidden;
-}
-
-.panel.wallet-overview .panel-card {
-	background: var(--surface);
-	border-radius: 0;
-	box-shadow: none;
-	padding: 24px 26px 20px;
-}
-
 .panel-head-row {
 	display: flex;
 	align-items: center;
@@ -109,33 +92,6 @@
 /* Tactile institutional action bar */
 .wallet-actions {
 	margin-top: 18px;
-}
-
-.wallet-actions > .btn {
-	border-radius: var(--radius-m);
-	font-weight: 600;
-	transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
-}
-
-.wallet-actions > .btn:not(.primary) {
-	background: var(--surface-2);
-	border: 1px solid var(--line-2);
-}
-
-.wallet-actions > .btn:not(.primary):hover:not(:disabled) {
-	border-color: color-mix(in srgb, var(--accent) 45%, var(--line-2));
-	background: var(--surface-3);
-}
-
-.wallet-actions > .btn.primary {
-	background: var(--accent-fill);
-	color: var(--btn-ink);
-	border: 1px solid transparent;
-	box-shadow: 0 1px 2px rgba(15, 23, 32, 0.16);
-}
-
-.wallet-actions > .btn.primary:hover:not(:disabled) {
-	background: var(--accent-2);
 }
 
 /* Institutional RCPAN Bilateral Scale */
@@ -281,34 +237,6 @@
 }
 .sec-chip.xray-btn:hover { border-color: var(--accent); }
 
-/* Segmented Simple | Pro toggle */
-.pro-toggle {
-	display: inline-flex;
-	align-items: center;
-	padding: 2px;
-	border: 1px solid var(--line-2);
-	border-radius: var(--radius-pill);
-	background: var(--surface-2);
-	gap: 2px;
-}
-
-.pro-toggle button {
-	border: 0;
-	background: transparent;
-	color: var(--ink-2);
-	font-size: 11px;
-	font-weight: 600;
-	padding: 5px 11px;
-	border-radius: var(--radius-pill);
-	cursor: pointer;
-	transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
-}
-
-.pro-toggle button.active {
-	background: var(--accent-fill);
-	color: var(--btn-ink);
-}
-
 /* Watchtower & Protection Card */
 .recovery-coverage-card .side-box {
 	border: 1px solid var(--line-2);
@@ -391,14 +319,6 @@
 	text-transform: uppercase;
 	color: var(--ink-3);
 }
-.shell-switcher-pills {
-	display: inline-flex;
-	padding: 2px;
-	border-radius: var(--radius-pill);
-	border: 1px solid var(--line-2);
-	background: var(--surface-2);
-	gap: 2px;
-}
 .shell-pill {
 	border: 0;
 	background: transparent;
@@ -411,8 +331,6 @@
 }
 .shell-pill.active { background: var(--surface); color: var(--accent); box-shadow: var(--shadow-card); }
 .shell-pill:hover:not(.active) { color: var(--ink); }
-/* Both wallets stay one tap away, but the choice never competes with the money on the page. */
-.shell-switcher.compact .shell-switcher-pills { border: 0; background: none; box-shadow: none; }
 .shell-switcher.compact .shell-pill { padding: 4px 6px; font-weight: 500; color: var(--ink-3); }
 .shell-switcher.compact .shell-pill.active { background: none; box-shadow: none; color: var(--ink-2); }
 

@@ -123,13 +123,6 @@ button.crumb:hover {
 	min-width: 0;
 }
 
-.dash-aside {
-	display: flex;
-	flex-direction: column;
-	gap: 32px;
-	min-width: 0;
-}
-
 @media (max-width: 1100px) {
 	.dash {
 		grid-template-columns: minmax(0, 1fr);
@@ -267,11 +260,6 @@ button.crumb:hover {
 
 .testmode .note {
 	color: var(--ink-2);
-}
-
-.testmode > .btn {
-	margin-left: auto;
-	background: var(--surface);
 }
 
 .testmode > .more {
@@ -656,11 +644,6 @@ button.crumb:hover {
 	font-weight: 500;
 }
 
-.side-box > .btn.quiet {
-	margin: 4px 16px 14px;
-	align-self: flex-start;
-}
-
 .resources {
 	display: flex;
 	flex-direction: column;
@@ -751,15 +734,6 @@ button.crumb:hover {
 		font-size: 38px;
 	}
 
-	.panel-card .actions .btn {
-		flex: 1 1 auto;
-		justify-content: center;
-	}
-
-	.testmode > .btn {
-		margin-left: 0;
-	}
-
 	.panel-foot .dot {
 		display: none;
 	}
@@ -805,55 +779,6 @@ button.crumb:hover {
 	height: 18px;
 	width: 2px;
 	background: var(--display);
-}
-
-/* ---------- door grid (Manage) ---------- */
-
-.doors {
-	display: grid;
-	grid-template-columns: repeat(auto-fill, minmax(188px, 1fr));
-	gap: 12px;
-}
-
-.door {
-	display: flex;
-	flex-direction: column;
-	align-items: flex-start;
-	gap: 10px;
-	padding: 16px;
-	border: 1px solid var(--line-2);
-	border-radius: var(--radius-m);
-	background: var(--surface);
-
-	text-align: left;
-	transition:
-		box-shadow var(--dur-fast) var(--ease),
-		transform var(--dur-fast) var(--ease);
-}
-
-.door:hover {
-	background: var(--surface-3);
-}
-
-.door .resource-ic {
-	width: 32px;
-	height: 32px;
-	color: var(--accent);
-	background: var(--accent-dim);
-	box-shadow: none;
-}
-
-.door .t {
-	font-size: 14.5px;
-	font-weight: 650;
-	color: var(--display);
-}
-
-.door .s {
-	margin-top: 2px;
-	font-size: 12.5px;
-	color: var(--ink-2);
-	line-height: 1.4;
 }
 
 .account-links {
@@ -1041,13 +966,6 @@ details[open] > summary::before {
 	flex-wrap: nowrap;
 }
 
-.field-row > .btn {
-	width: auto;
-	flex: none;
-	height: 38px;
-	padding: 0 14px;
-}
-
 @media (max-width: 760px) {
 	/* Long tab strips hint that they scroll. */
 	.tabs {
@@ -1055,29 +973,9 @@ details[open] > summary::before {
 		mask-image: linear-gradient(90deg, #000 85%, transparent);
 	}
 
-	/* Doors become compact rows so the money summary stays near the top. */
-	.doors {
-		grid-template-columns: minmax(0, 1fr);
-		gap: 8px;
-	}
-
-	.door {
-		flex-direction: row;
-		align-items: center;
-		padding: 12px 14px;
-	}
-
-	.door .s {
-		font-size: 12px;
-	}
-
 	.panel-card .actions.pills {
 		display: grid;
 		grid-template-columns: repeat(3, minmax(0, 1fr));
-	}
-
-	.panel-card .actions.pills .btn {
-		padding: 0 8px;
 	}
 
 	.testmode .note {
@@ -1219,14 +1117,6 @@ details[open] > summary::before {
 	width: 100%;
 }
 
-.segc[role='tablist'] button {
-	height: 30px;
-}
-
-.segc {
-	align-self: flex-start;
-}
-
 /* S6: card heads align with their right-hand link. */
 .sect > h3,
 .sect > h2 {
@@ -1236,17 +1126,6 @@ details[open] > summary::before {
 /* S7 grid: option tiles never leave a lone orphan on a wide row. */
 .mode-grid {
 	grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-}
-
-/* S11: secondary actions inside cards are quieter than the primary. */
-.card .btn:not(.primary):not(.quiet):not(.sm):not(.danger) {
-	height: 40px;
-	background: var(--surface-2);
-	box-shadow: none;
-}
-
-.card .btn:not(.primary):not(.quiet):not(.sm):not(.danger):hover:not(:disabled) {
-	background: var(--surface-3);
 }
 
 .panel-amount .display .dec {
@@ -1278,26 +1157,11 @@ details[open] > summary::before {
 	border-style: solid;
 }
 
-@media (min-width: 761px) {
-	.doors {
-		grid-template-columns: repeat(3, minmax(0, 1fr));
-	}
-}
-
 @media (max-width: 760px) {
 	/* Mobile Home: six actions in a balanced 3x2 institutional dock. */
 	.panel-card .actions.pills {
 		grid-template-columns: repeat(3, minmax(0, 1fr));
 		gap: 6px;
-	}
-
-	.panel-card .actions.pills .btn {
-		flex-direction: column;
-		height: auto;
-		padding: 10px 0 8px;
-		gap: 4px;
-		font-size: 11.5px;
-		border-radius: 12px;
 	}
 
 	/* Move: three compact place tiles per row; hints live on desktop. */
@@ -1312,11 +1176,6 @@ details[open] > summary::before {
 	/* Settings must not widen the page. */
 	.setting {
 		flex-wrap: wrap;
-	}
-
-	.setting > .segc {
-		max-width: 100%;
-		overflow-x: auto;
 	}
 
 	.chips.tour-chapters {
@@ -1401,14 +1260,6 @@ details[open] > summary::before {
 	margin-top: 8px;
 }
 
-/* A disabled text action reads as unavailable, with its reason in the label, not as broken text. */
-.btn.quiet:disabled,
-.btn.ghost:disabled {
-	color: var(--ink-3);
-	cursor: not-allowed;
-	opacity: 1;
-}
-
 /* Settings is one continuous list of rows: rows keep their own dividers, no extra rhythm between them. */
 .two-col > .flat-col {
 	gap: 0;
@@ -1443,8 +1294,4 @@ details[open] > summary::before {
 	grid-auto-columns: 1fr;
 	width: 100%;
 	margin-top: 12px;
-}
-
-.segc.spectrum-presets button {
-	height: 30px;
 }

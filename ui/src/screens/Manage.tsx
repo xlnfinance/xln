@@ -91,17 +91,10 @@ export function Manage() {
 					) : null}
 				</div>
 			) : null}
-			<div className="doors">
+			<div className="card">
 				{doors.map(door => (
-					<button key={door.to} type="button" className="door" onClick={() => navigate(door.to)} data-testid={door.testId}>
-						<span className="resource-ic">
-							<Icon name={door.icon} size={16} />
-						</span>
-						<span>
-							<span className="t">{door.title}</span>
-							<span className="s" style={{ display: 'block' }}>{door.hint}</span>
-						</span>
-					</button>
+					<Row key={door.to} onOpen={() => navigate(door.to)} testId={door.testId} title={door.title} note={door.hint}
+						lead={<span className="resource-ic"><Icon name={door.icon} size={16} /></span>} />
 				))}
 			</div>
 			<div className="two-col">

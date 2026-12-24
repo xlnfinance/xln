@@ -23,6 +23,7 @@ test('a stuck sent batch can be re-sent while a new draft waits behind it', asyn
   installBrowser();
   const { PendingBatch, batchItems } = await import('./PendingBatch');
   const { useApp } = await import('../runtime/store');
+  const { tokenCatalog } = useApp.getState();
   useApp.setState({ tokenCatalog: [
     { tokenId: asTokenId(1), symbol: 'USDC', name: 'USD Coin', decimals: asTokenDecimals(6) },
     { tokenId: asTokenId(3), symbol: 'USDT', name: 'Tether USD', decimals: asTokenDecimals(6) },
@@ -73,6 +74,7 @@ test('a stuck sent batch can be re-sent while a new draft waits behind it', asyn
   });
   expect(batchItems(settlement(self, first), wallet)[0]?.lines).toEqual([{ note: 'From the account to your reserve', amount: '3.00 USDC' }, { note: 'You pay Hub 1', amount: '2.00 USDC' }]);
   expect(batchItems(settlement(first, self), wallet)[0]?.lines).toEqual([{ note: 'From the account to the reserve of Hub 1', amount: '3.00 USDC' }, { note: 'Hub 1 pays you', amount: '2.00 USDC' }]);
+  useApp.setState({ tokenCatalog });
 });
 
 test('a missing fee names the coin of the network, the amount, the reason and the dispute deadline', async () => {

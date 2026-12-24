@@ -138,21 +138,6 @@
 	padding: 0;
 }
 
-.panel.wallet-overview {
-	border-radius: 28px;
-	border: 1px solid var(--glass-border, var(--line-2));
-	background: var(--glass-pane);
-	box-shadow: var(--shadow-lift);
-	overflow: hidden;
-}
-
-.panel.wallet-overview .panel-card {
-	background: transparent;
-	border: 0;
-	box-shadow: none;
-	padding: 26px 28px 22px;
-}
-
 .panel.wallet-overview .panel-foot {
 	background: color-mix(in srgb, var(--surface-2) calc(100% - 28% * var(--xln-glass)), transparent);
 	border-top: 1px solid var(--line);
@@ -166,7 +151,7 @@
 .side-box,
 .id-box {
 	border-radius: var(--radius-m);
-	border: 1px solid var(--line-2);
+	border: 0;
 	background: var(--glass-card);
 	box-shadow: none;
 }
@@ -327,88 +312,10 @@
 	border-color: color-mix(in srgb, var(--accent) 26%, var(--glass-border, var(--line)));
 }
 
-/* Tactile Apple Capsule Buttons */
-.btn {
-	border-radius: var(--radius-pill);
-	min-height: 44px;
-	height: 44px;
-	padding: 0 18px;
-	border: 1px solid var(--line);
-	background: var(--surface-2);
-	box-shadow:
-		inset 0 1px 0 var(--glass-highlight, transparent),
-		0 2px 6px rgba(15, 23, 42, 0.05);
-	transition:
-		transform var(--dur-fast) var(--ease),
-		background var(--dur-fast) var(--ease),
-		box-shadow var(--dur-fast) var(--ease),
-		border-color var(--dur-fast) var(--ease);
-}
-
-.btn:hover:not(:disabled) {
-	transform: translateY(-0.5px);
-	background: var(--surface);
-	border-color: var(--line-2);
-}
-
-.btn:active:not(:disabled) {
-	transform: scale(0.985);
-}
-
-.btn.primary {
-	border-color: transparent;
-	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
-}
-
-.btn.primary:disabled,
-.actions.pills .btn.primary:disabled {
-	border-color: var(--line);
-	background: var(--surface-2);
-	color: var(--ink-3);
-	box-shadow: none;
-	filter: none;
-}
-
-.btn.sm {
-	height: 36px;
-	min-height: 36px;
-	padding: 0 15px;
-	border-radius: var(--radius-pill);
-}
-
-.btn.quiet {
-	border: 0;
-	background: transparent;
-	box-shadow: none;
-	min-height: 32px;
-	height: auto;
-	padding: 4px 8px;
-}
-
-.btn.ghost {
-	border: 1px solid var(--line);
-	background: var(--surface-2);
-	box-shadow: inset 0 1px 0 var(--glass-highlight, transparent);
-}
-
-/* Segmented Glass Capsules & Inputs */
-.segc,
-.pro-toggle,
-.shell-switcher-pills {
-	border-radius: var(--radius-pill);
-	padding: 3px;
-	background: var(--surface-2);
-	border: 1px solid var(--line);
-	box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.05);
-}
-
-.segc button,
-.pro-toggle button,
 .shell-pill {
 	border-radius: var(--radius-pill);
 }
 
-.segc button.active,
 .shell-pill.active {
 	background: var(--surface);
 	box-shadow:
