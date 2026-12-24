@@ -92,7 +92,13 @@ describe('production startup wiring', () => {
     // A refused request adds no byte to a log: no access line, and a level that the error log leaves out.
     const [edge, zones] = ['edge-server', 'edge-zones'].map(name => readFileSync(join(repoRoot, `scripts/deployment/nginx/${name}.conf`), 'utf8'));
     expect(zones).toContain('map $status $xln_logged {\n    default 1;\n    429 0;\n}');
-    for (const line of ['access_log /var/log/nginx/access.log combined if=$xln_logged;', 'limit_req_status 429;', 'limit_conn_status 429;', 'limit_req_log_level warn;', 'limit_conn_log_level warn;']) {
+    // A served request adds a bounded line: whatever its sender wrote is cut, and the unbounded name of basic auth is left out.
+    const format = zones.match(/log_format xln_cut '([^']*)'/)?.[1];
+    expect(format?.match(/\$\w+/g)).toEqual(['$remote_addr', '$time_local', '$xln_log_request', '$status', '$body_bytes_sent', '$xln_log_referer', '$xln_log_agent']);
+    for (const [from, name, length] of [['request', 'request', 256], ['http_referer', 'referer', 128], ['http_user_agent', 'agent', 128]]) {
+      expect(zones).toContain(`map $${from} $xln_log_${name} {\n    default "-";\n    "~^(?<xln_${name}_head>.{1,${length}})" $xln_${name}_head;\n}`);
+    }
+    for (const line of ['log_not_found off;', 'access_log /var/log/nginx/access.log xln_cut if=$xln_logged;', 'limit_req_status 429;', 'limit_conn_status 429;', 'limit_req_log_level warn;', 'limit_conn_log_level warn;']) {
       expect(edge).toContain(line);
     }
     const direct = readFileSync(join(repoRoot, 'scripts/deployment/nginx/direct-ports.conf'), 'utf8');

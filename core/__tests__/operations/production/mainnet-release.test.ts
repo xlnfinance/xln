@@ -252,10 +252,10 @@ test('the log limits are written once, and a host that refuses them is named bef
   expect(readFileSync(join(home, 'etc/systemd/journald.conf.d/xln-limits.conf'), 'utf8')).toStartWith('[Journal]\nSystemMaxUse=200M\n');
   expect(readFileSync(join(home, 'etc/xln/nginx-logrotate.conf'), 'utf8')).toBe(rotation);
   expect(rotation).toContain('size 100M');
-  const hourly = join(home, 'etc/cron.hourly/xln-nginx-logrotate');
-  expect(readFileSync(hourly, 'utf8')).toContain('/etc/xln/nginx-logrotate.conf');
-  // run-parts skips a file that cannot be executed.
-  expect(statSync(hourly).mode & 0o777).toBe(0o755);
+  const minutely = join(home, 'etc/cron.d/xln-nginx-logrotate');
+  expect(readFileSync(minutely, 'utf8')).toMatch(/^\* \* \* \* \* root \/usr\/sbin\/logrotate .* \/etc\/xln\/nginx-logrotate\.conf\n$/);
+  // The operator without root has to read what root wrote, or every rollout would ask for root again.
+  expect(statSync(minutely).mode & 0o777).toBe(0o644);
   expect(first.calls).toContain('systemctl restart systemd-journald');
   expect(first.calls).toContain('pm2 set pm2-logrotate:max_size 20M');
   expect(run().calls).not.toContain('systemctl restart systemd-journald');

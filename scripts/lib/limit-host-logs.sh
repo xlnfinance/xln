@@ -32,10 +32,8 @@ journalctl --vacuum-size=200M || true
 
 # The daily rotation of the system has no size limit. This one has its own state file, so neither disturbs the other.
 write_limit xln/nginx-logrotate.conf "$(cat scripts/deployment/nginx/logrotate.conf)" || true
-if write_limit cron.hourly/xln-nginx-logrotate '#!/bin/sh
-exec /usr/sbin/logrotate --state /var/lib/logrotate/xln-nginx.status /etc/xln/nginx-logrotate.conf'; then
-  chmod 755 "$etc/cron.hourly/xln-nginx-logrotate"
-fi
+write_limit cron.d/xln-nginx-logrotate \
+  '* * * * * root /usr/sbin/logrotate --state /var/lib/logrotate/xln-nginx.status /etc/xln/nginx-logrotate.conf' || true
 
 if command -v pm2 >/dev/null 2>&1; then
   if ! pm2 ls --no-color 2>/dev/null | grep -q 'pm2-logrotate'; then
