@@ -57,6 +57,9 @@ section > .hold-card:last-child { margin-bottom: 0; }
 .balance-frame { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap-mark); }
 .ledger-app .balance-frame .btn { width: auto; margin-left: auto; }
 
+.credit-share { display: block; height: 8px; border-radius: 3px; overflow: hidden; background: var(--surface-3); }
+.credit-share i { display: block; height: 100%; }
+
 /* The journal of Home: rows edge to edge in one card, and the way to all of them as the last row. */
 .ledger-app .wallet-home .ledger-journal { margin: calc(var(--gap-group) - var(--gap-block)) 0 0; padding: 0; background: none; }
 .ledger-app .wallet-home .ledger-journal .dtable { border-radius: var(--radius-m) var(--radius-m) 0 0; background: var(--surface); padding: 0 var(--edge); }

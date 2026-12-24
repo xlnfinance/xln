@@ -11,7 +11,7 @@ import type { AccountView, PlaceRow, WalletView } from '../../runtime/views';
 import { Icon } from '../Icons';
 import { Identicon } from '../Identicon';
 import { CoinMark, TokenMark } from '../Marks';
-import { accountPosition, addPositions, cappedPosition, cashPosition, claimPosition, coinPosition, tokenPosition, usdText } from '../rcpan/position';
+import { accountPosition, addPositions, cappedPosition, cashPosition, claimLine, claimPosition, coinPosition, tokenPosition, usdText } from '../rcpan/position';
 import { creditNotes, ValueHead, VisualValue } from '../value/VisualValue';
 import { rowMoney, tokenMoney } from './money';
 import '../../styles/holdings.css';
@@ -41,6 +41,10 @@ const accountState = (account: AccountView): string =>
       : account.settlement !== 'none' ? 'Settlement in progress'
         : 'Open';
 
+/** Savings and loans are inside the figures of a row, so the row says how much of them they are. */
+const claimNotes = (savings: string | null, loan: string | null): string[] =>
+  [savings ? `Money at risk includes ${savings} of savings.` : '', loan ? `What you owe includes a loan of ${loan}.` : ''].filter(Boolean);
+
 function TokenRows({ account, shows }: { account: AccountView; shows: (tokenId: number) => boolean }) {
   const catalog = useApp(s => s.tokenCatalog);
   const lending = walletLendingBalance({ accounts: [account] });
@@ -59,9 +63,12 @@ function TokenRows({ account, shows }: { account: AccountView; shows: (tokenId: 
           name={nameOf(tokenId)} picture={<TokenMark tokenId={tokenId} size={LOGO} />}
           value={rowMoney(tokenId)((token?.signed ?? 0n) + lent)}
           position={parts.length > 0 ? addPositions(parts) : null}
-          native={token ? { position: cappedPosition(token, account.disputed, account.creditorPolicy ?? null), format: value => `${money(value)} ${symbol}` } : undefined}
+          native={{
+            position: addPositions([...(token ? [cappedPosition(token, account.disputed, account.creditorPolicy ?? null)] : []), claimLine(lent)]),
+            format: value => `${money(value)} ${symbol}`,
+          }}
           remember={`${account.counterpartyId}:${tokenId}`}
-          notes={lent === 0n ? [] : [`${lent > 0n ? 'Savings' : 'Loan'} ${money(lent > 0n ? lent : -lent)} ${symbol}`]}
+          notes={claimNotes(lent > 0n ? `${money(lent)} ${symbol}` : null, lent < 0n ? `${money(-lent)} ${symbol}` : null)}
         />
       </div>
     );
@@ -73,7 +80,8 @@ function AccountCard({ account, sums, jurisdiction, shows }: {
 }) {
   const catalog = useApp(s => s.tokenCatalog);
   const claims = walletLendingBalance({ accounts: [account] });
-  const lending = claimsUsd(claims);
+  const saved = claimsUsd([...claims].filter(([, amount]) => amount > 0n));
+  const borrowed = claimsUsd([...claims].filter(([, amount]) => amount < 0n));
   const to = `/accounts/${account.counterpartyId}`;
   const picture = <Identicon id={account.counterpartyId} size="row" />;
   const tag = account.isHub ? <span className="hold-tag">hub</span> : null;
@@ -85,14 +93,14 @@ function AccountCard({ account, sums, jurisdiction, shows }: {
       {sums ? (
         <VisualValue
           size="account" name={account.label} picture={picture} tag={tag} sub={sub}
-          value={formatUsd(account.tokens.reduce((sum, token) => sum + usdOf(token.tokenId, token.signed), 0) + lending)}
+          value={formatUsd(account.tokens.reduce((sum, token) => sum + usdOf(token.tokenId, token.signed), 0) + saved + borrowed)}
           position={addPositions([own, ...[...claims].flatMap(([id, amount]) => claimPosition(id, amount, catalog) ?? [])])}
           remember={account.counterpartyId}
           notes={[
             ...(account.dispute === 'closed' ? ['This Account closed for good after a dispute. Connect another one to pay and receive.']
               : creditNotes(account.label, own, usdText, limit === null ? null : formatUsdMinor(limit))),
             ...(account.disputed && account.dispute !== 'closed' ? ['This Account is frozen by a dispute. No payment can pass through it.'] : []),
-            ...(lending === 0 ? [] : [`${lending > 0 ? 'Savings' : 'Loan'} ${formatUsd(Math.abs(lending))}`]),
+            ...claimNotes(saved > 0 ? formatUsd(saved) : null, borrowed < 0 ? formatUsd(-borrowed) : null),
             `${account.isHub ? 'Payment hub' : 'Account'}${jurisdiction ? ` · ${jurisdiction}` : ''}`,
           ]}
           actions={<Link className="btn" to={to} data-testid="account-open">Open {account.label}</Link>}

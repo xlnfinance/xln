@@ -85,3 +85,31 @@ test('every line is closed until the person opens it, and one legend stands on t
   for (const words of ['may owe', 'Can send', 'At risk']) expect(text(html)).not.toContain(words);
   expect(html.match(/data-testid="value-legend"/g)).toHaveLength(1);
 });
+
+test('every number of the total is the sum of the rows under it', async () => {
+  await prepare();
+  const { walletTokenTotals } = await import('../../runtime/financial/token-totals');
+  const { usdOf } = await import('../../runtime/financial/prices');
+  const { BalanceCard } = await import('./BalanceCard');
+  const { peerLimitUsd } = await import('./CreditDetails');
+  const { reserves, onchain } = wallet;
+  const totals = walletTokenTotals({ onchain, reserves, accounts, jurisdiction: 'Testnet', debtTotals: { incoming: new Map(), outgoing: new Map() } });
+  const usd = (key: 'secured' | 'risk' | 'owed' | 'reserve' | 'onchain') => totals.reduce((sum, row) => sum + usdOf(row.tokenId, row[key]), 0);
+  // The coin for fees is a row too, and the real wallet counts it in what is on-chain.
+  const gas = Number((await render(true)).match(/data-testid="home-gas".*?aria-label="[^"]*Secured \$([\d.,]+)/s)![1]);
+  const whole = { ...wallet, totals, usd: { ...wallet.usd, secured: usd('secured'), risk: usd('risk'), owed: -usd('owed'), reserve: usd('reserve'), onchain: usd('onchain') + gas } } as WalletView;
+  const { walletLendingBalance } = await import('../../runtime/financial/lending-balance');
+  const top = text(renderToStaticMarkup(<MemoryRouter><BalanceCard wallet={whole} token={undefined} lending={walletLendingBalance(whole)} totals={totals} /></MemoryRouter>));
+  const rows = await render(true);
+  for (const name of ['Secured', 'At risk', 'You owe']) {
+    const parts = [...rows.matchAll(new RegExp(`${name} \\$([\\d.,]+?)(?=[."]?(?: |"))`, 'g'))].map(match => Number(match[1]!.replaceAll(',', '')));
+    expect(parts.length, name).toBeGreaterThan(0);
+    const total = Number(top.match(new RegExp(`${name} \\$([\\d.,]+)`))![1]!.replaceAll(',', ''));
+    expect(total, name).toBeCloseTo(parts.reduce((sum, part) => sum + part, 0), 2);
+  }
+  expect(top).toContain('with $25.00 of savings');
+  expect(top).toContain('with $100.00 of loans');
+  // One limit for all tokens of an Account is counted once.
+  const [first] = accounts;
+  expect(peerLimitUsd({ tokens: [...first!.tokens, ...first!.tokens], creditorPolicy: { ...first!.creditorPolicy, tokens: [{ tokenId: 1, usdMinor: 0n }] } as never })).toBe(1000);
+});

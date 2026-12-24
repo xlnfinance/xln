@@ -124,9 +124,12 @@ export function coinPosition(coin: { symbol: string; decimals: number }, amount:
 }
 
 /** Savings are a promise of the bank, a loan is a debt. Both change the total, and no token line holds them. */
+export const claimLine = (amount: bigint): Position => (amount < 0n ? loose(-amount, 3) : loose(amount, 2));
+
+/** The same in dollars. */
 export function claimPosition(tokenId: number, amount: bigint, catalog: Catalog): Position | null {
   const weight = usdWeight(tokenId, catalog);
-  return weight > 0n ? scaled(amount < 0n ? loose(-amount, 3) : loose(amount, 2), weight) : null;
+  return weight > 0n ? scaled(claimLine(amount), weight) : null;
 }
 
 /** One token of an Account in dollars, or null when no price is known. */

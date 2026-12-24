@@ -50,6 +50,11 @@ export function BalanceCard({ wallet, token, totals, lending }: {
   const loans = claims.filter(([, value]) => value < 0n);
   const owedToken = token ? -token.owed - loans.reduce((sum, [, value]) => sum + value, 0n) : undefined;
   const owedUsd = token ? usdOf(token.tokenId, owedToken ?? 0n) : wallet.usd.owed - claimsUsd(loans);
+  // Savings are owed by the bank with nothing behind them, so the rows count them at risk and the total does too.
+  const savings = claims.filter(([, value]) => value > 0n);
+  const savedText = savings.length > 0 ? exact(token && savings.reduce((sum, [, value]) => sum + value, 0n), claimsUsd(savings)) : null;
+  const loanText = loans.length > 0 ? exact(token && -loans.reduce((sum, [, value]) => sum + value, 0n), -claimsUsd(loans)) : null;
+  const riskText = exact(token && savings.reduce((sum, [, value]) => sum + value, token.risk), wallet.usd.risk + claimsUsd(savings));
   const part = (key: 'secured' | 'onchain' | 'reserve'): boolean => places[key === 'secured' ? 'accounts' : key];
   // Money in the reserve and in the own address depends on nobody, so it counts as secured like collateral.
   const safe = (['secured', 'reserve', 'onchain'] as const).filter(part);
@@ -96,8 +101,8 @@ export function BalanceCard({ wallet, token, totals, lending }: {
         <div className="balance-state">
           <p className="balance-legend">
             <span><i className="sw c-coll" />Secured <strong className="num" data-testid="home-safe">{safeText}</strong></span>
-            {places.accounts ? <span data-testid="home-risk"><i className="sw c-risk" />At risk <strong className="num">{exact(token?.risk, wallet.usd.risk)}</strong></span> : null}
-            {places.accounts && owedUsd > 0 ? <span><i className="sw c-debt" />You owe <strong className="num">{exact(owedToken, owedUsd)}</strong></span> : null}
+            {places.accounts ? <span data-testid="home-risk"><i className="sw c-risk" />At risk <strong className="num">{riskText}</strong>{savedText ? ` with ${savedText} of savings` : null}</span> : null}
+            {places.accounts && owedUsd > 0 ? <span><i className="sw c-debt" />You owe <strong className="num">{exact(owedToken, owedUsd)}</strong>{loanText ? ` with ${loanText} of loans` : null}</span> : null}
             {places.accounts && holdUsd > 0 ? <span><i className="sw c-hold" />{pro ? 'HTLC in flight' : 'In flight'} <strong className="num">{formatUsd(holdUsd)}</strong></span> : null}
             {places.reserve && figures.pending > 0 ? <span><i className="sw c-pend" />Depositing <strong className="num">{amount('pending')}</strong></span> : null}
           </p>

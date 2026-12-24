@@ -9,7 +9,6 @@
 .wallet-finances > section { min-width: 0; padding: 22px; }
 .wallet-breakdown > .bw { margin: 20px 0; }
 .wallet-breakdown > .bw .bar { height: 18px; }
-.wallet-credit { border-left: 1px solid var(--line); }
 .wallet-credit .field-head { margin: 0; }
 .credit-line { margin-top: 18px; }
 .credit-line-head { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; margin-bottom: 10px; }
@@ -59,7 +58,6 @@
 @media (max-width: 760px) {
   .wallet-finances { grid-template-columns: minmax(0, 1fr); }
   .wallet-finances > section { padding: 18px; }
-  .wallet-credit { border-left: 0; border-top: 1px solid var(--line); }
   .wallet-home .wallet-account { padding: 12px; }
   .wallet-account .rt .tx, .wallet-account .rt .r { flex-basis: 100%; text-align: left; white-space: normal; }
 }
