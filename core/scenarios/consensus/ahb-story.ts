@@ -91,7 +91,7 @@ export const AHB_SETUP = {
   },
   summary: {
     title: 'Starting point: three banks, two accounts',
-    what: 'On a local test chain, Alice, Hub and Bob are registered on the Depository with test balances: Hub 5,000,000 · Alice 2,500,000 · Bob 2,500,000 USDC. Alice and Bob each have one bilateral account with Hub, still empty.',
+    what: 'Each bank keeps its reserve in the Depository, a contract on a chain; Alice and Bob each have an account with Hub, still empty. This is a local test chain with test balances: Hub 5,000,000 · Alice 2,500,000 · Bob 2,500,000 USDC.',
     why: 'Reserves sit on the Depository and belong to each bank. An account is a record both banks sign; its balance changes off-chain, frame by frame.',
     tradfiParallel: 'Two respondent banks with one correspondent, Hub — but each relationship is one jointly signed record, not two ledgers to reconcile.',
     keyMetrics: ['Reserves: 10,000,000 USDC', 'Accounts: 2', 'Collateral: 0 USDC'],
@@ -124,7 +124,7 @@ export const AHB_ACCOUNTS = {
   }),
   creditLine: (limit: bigint): StoryEntry => ({
     title: `Bob gives Hub a ${usdc(limit)} credit line`,
-    what: `Bob sets a ${usdc(limit)} limit on what Hub may owe him in their account. Nothing is deposited; Bob and Hub both sign the new limit.`,
+    what: 'It is the most that Hub may owe him in their account; nothing is deposited. Bob and Hub both sign the new limit.',
     why: `Only the receiving bank sets this limit, and it can lower it at any time: a lower limit blocks new exposure but never erases debt already incurred. The most Hub can ever owe Bob unsecured is Bob's own limit. Intraday credit here comes from the receiving bank, not from the central bank.`,
     tradfiParallel: 'A bilateral credit limit on a correspondent, set by the bank that carries the risk.',
     keyMetrics: [`Credit, Bob → Hub: ${usdc(limit)}`, `Hub may owe Bob: up to ${usdc(limit)}`],
@@ -132,34 +132,60 @@ export const AHB_ACCOUNTS = {
 };
 
 export const AHB_PAYMENTS = {
+  // The first payment is told one committed frame at a time: each entry speaks about the state
+  // its own frame leaves behind, so the words and the accounts change together.
   first: (amount: bigint, senderLock: bigint): StoryEntry => ({
-    title: `Payment 1 of 2: Alice → Hub → Bob, ${usdc(amount)}`,
-    what: `Alice pays Bob ${usdc(amount)} through Hub. She proposes the first hop, a new frame of her account with Hub, and signs it. She sends ${usdc(senderLock)}: the payment plus a ${usdc(senderLock - amount)} routing fee for Hub.`,
+    title: `Alice pays Bob ${usdc(amount)}`,
+    what: `They have no account with each other, so the payment goes through Hub. Alice proposes the first hop, a new frame of her account with Hub, and signs it. She sends ${usdc(senderLock)}: the payment plus a ${usdc(senderLock - amount)} routing fee for Hub.`,
     why: 'Two accounts change, Alice–Hub and Hub–Bob, each by a frame both of its banks sign. Nothing is sent to the chain.',
     tradfiParallel: "A payment through one correspondent. Alice's leg is covered by her collateral; Bob's leg is a claim on Hub within the credit line Bob granted.",
   }),
+  held: (amount: bigint, senderLock: bigint): StoryEntry => ({
+    title: "Alice's money goes on hold",
+    what: `The payment and Hub's fee of ${usdc(senderLock - amount)} wait in her account until Bob is paid. Hub co-signs Alice's frame. If the payment does not reach Bob in time, the hold ends and the money is Alice's again.`,
+    why: 'Hub can pass the payment on because the money it will collect is already set aside, inside Alice\'s collateral.',
+    tradfiParallel: 'Funds blocked on the payer\'s account until the payee is paid.',
+  }),
   forward: {
-    title: 'Hub forwards the payment to Bob',
-    what: "Hub co-signs Alice's frame and proposes the matching frame in its account with Bob.",
+    title: 'Hub passes the payment on to Bob',
+    what: "The payment goes on hold for Bob too, within the credit he gave Hub. Hub proposes the matching frame in its account with Bob; Bob signs it and answers with the secret that releases both holds.",
     why: 'Hub passes the payment on only against the payment it already holds from Alice.',
     tradfiParallel: 'A correspondent paying out against cover it has received.',
   },
+  paid: {
+    title: 'Bob is paid',
+    what: "Hub now owes him the money, within the credit line he chose; no collateral covers it yet. Hub signs the frame that Bob's secret completes and passes the same secret on to Alice.",
+    why: 'The payment is final between Hub and Bob: both have signed it, and neither can take it back alone.',
+    tradfiParallel: 'A credit to the payee on the correspondent\'s books: a claim on the correspondent itself.',
+  },
+  collected: {
+    title: 'Hub collects the money on hold',
+    what: "The money moves to Hub's side of Alice's account and stays secured by collateral. Alice signs the frame that ends the hold: Hub receives exactly what was set aside, the payment and its fee.",
+    why: 'The secret that paid Bob is what lets Hub collect, so either both accounts change or neither does.',
+    tradfiParallel: 'The correspondent takes the cover once the payout is made.',
+  },
+  bothSigned: {
+    title: 'Both banks hold the same copy',
+    what: 'Every account is kept twice, once by each bank, and now the two copies match. Each copy carries the signatures of both banks.',
+    why: 'Either bank can bring its latest signed copy to the Depository on its own, without asking the other.',
+    tradfiParallel: 'Nostro and vostro books that agree after every payment, with no reconciliation at the end of the day.',
+  },
   firstDone: (amount: bigint, senderLock: bigint): StoryEntry => ({
-    title: 'Payment 1 complete',
-    what: `Hub now owes Bob ${usdc(amount)} in their account. Alice has paid Hub ${usdc(senderLock)} in hers, inside her collateral.`,
+    title: 'Paid without touching the chain',
+    what: `Two accounts changed; the Depository holds exactly what it held before. Hub now owes Bob ${usdc(amount)} in their account. Alice has paid Hub ${usdc(senderLock)} in hers, inside her collateral.`,
     why: "Alice's leg is covered by her collateral. Bob's leg is an unsecured claim on Hub, inside the credit line he chose.",
     tradfiParallel: 'A correspondent payment: covered on one side, a credit exposure on the other.',
     keyMetrics: [`Alice paid Hub, collateralised: ${usdc(senderLock)}`, `Hub owes Bob, unsecured: ${usdc(amount)}`],
   }),
   firstFinality: (amount: bigint): StoryEntry => ({
-    title: 'How final is payment 1?',
+    title: 'How final is this payment?',
     what: FINALITY_MODEL,
     why: 'Bilateral finality is immediate. Settlement in the asset is bounded by collateral until the next on-chain settlement.',
     tradfiParallel: 'In an RTGS a payment settles in the settlement asset at once. Here the banks choose how much of each exposure is collateralised.',
     badges: finalityBadges(`Enforceable at the Depository up to the account's collateral: Alice's leg in full; Bob's ${usdc(amount)} is an unsecured claim on Hub.`),
   }),
   second: (amount: bigint): StoryEntry => ({
-    title: `Payment 2 of 2: another ${usdc(amount)}`,
+    title: `Alice pays Bob another ${usdc(amount)}`,
     what: `Same route, same rules: Alice pays Bob another ${usdc(amount)} through Hub.`,
     why: 'A payment costs a few signatures per account, not an on-chain transaction.',
     tradfiParallel: 'Repeated correspondent payments with no booking in the settlement system per payment.',

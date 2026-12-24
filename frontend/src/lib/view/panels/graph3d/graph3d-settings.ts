@@ -28,7 +28,8 @@ export type BirdViewSettingsInput = Omit<BirdViewSettings, 'camera'> & {
 
 export type BirdViewSettingsStorage = Pick<Storage, 'getItem' | 'setItem'>;
 
-export const BIRD_VIEW_SETTINGS_STORAGE_KEY = 'xln-bird-view-settings';
+/** A camera saved under the earlier key looked at a network whose y axis pointed up. */
+export const BIRD_VIEW_SETTINGS_STORAGE_KEY = 'xln-graph-table-settings';
 
 export const DEFAULT_BIRD_VIEW_SETTINGS: BirdViewSettings = {
   barsMode: 'close',

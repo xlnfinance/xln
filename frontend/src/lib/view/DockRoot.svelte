@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { PAPER_STYLE } from '#lib/network3d/model/graphPalette.ts';
   import { onMount, onDestroy, mount, unmount } from 'svelte';
   import { writable, type Writable } from 'svelte/store';
   import { DockviewComponent } from 'dockview';
@@ -22,7 +23,6 @@
   import { panelBridge, type EntityOpenAction } from './utils/panelBridge';
   import { errorLog } from '#lib/stores/errorLogStore.ts';
   import { settings } from '#lib/stores/settingsStore.ts';
-  import { networkMachinePresentation } from '#lib/stores/network/networkMachineDemoStore.ts';
   import { refreshRuntimeView } from '#lib/stores/runtimeViewStore.ts';
   import { runtimeControllerHandle } from '#lib/stores/runtimeControllerStore.ts';
   import { appStateOperations } from '#lib/stores/appStateStore.ts';
@@ -555,7 +555,7 @@
   class="view-wrapper"
   class:embed-mode={embedMode}
   class:present-mode={presentMode}
-  class:narration-collapsed={$networkMachinePresentation?.narrationCollapsed === true}
+  style={presentMode ? PAPER_STYLE : undefined}
 >
   {#if !embedMode}
     <button
@@ -660,24 +660,12 @@
     height: 54px;
   }
 
-  /* Presentation stage: full-bleed 3D canvas underneath floating Apple Liquid Glass panels. */
+  /* A presentation is the model on its paper, edge to edge, with its own words and controls. */
   .view-wrapper.present-mode {
-    --xln-present-narration-width: clamp(368px, 27.5vw, 416px);
-    background: #03050a;
-  }
-
-  .view-wrapper.present-mode.narration-collapsed {
-    --xln-present-narration-width: 0px;
-  }
-
-  .view-wrapper.present-mode .view-container {
-    margin-left: 0;
-    width: 100%;
+    background: var(--paper);
   }
 
   .view-wrapper.present-mode .time-machine-bar {
-    margin-left: 0;
-    width: 100%;
     height: 0;
     border-top: 0;
     backdrop-filter: none;
@@ -686,19 +674,6 @@
 
   .view-wrapper.present-mode .view-container.with-timemachine {
     height: 100dvh;
-  }
-
-  @media (max-width: 900px) {
-    .view-wrapper.present-mode {
-      --xln-present-narration-width: 0px;
-    }
-
-    .view-wrapper.present-mode .view-container,
-    .view-wrapper.present-mode .view-container.with-timemachine {
-      flex: 0 0 54dvh;
-      height: 54dvh;
-      max-height: 54dvh;
-    }
   }
 
   :global(.dockview-theme-dark .dv-tab) {

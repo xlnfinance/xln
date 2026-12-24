@@ -1,8 +1,7 @@
 /**
  * What a presentation states about the step on screen, derived from its graph frames:
  * the Depository ledger (reserves and account collateral, with the change since the R-frame
- * before), which bar legend entries are actually visible, and amounts formatted for a
- * projector. Pure, so the card, the ledger and the stage can never disagree.
+ * before), which bar legend entries are actually visible, and exact amounts.
  */
 
 import type { Delta, RuntimeAdapterGraphFrame } from '@xln/core/node/api/public/runtime-module';
@@ -23,9 +22,9 @@ export type LedgerRow = {
 export type DepositoryLedger = { reserves: LedgerRow[]; collateral: LedgerRow[]; debts: LedgerRow[] };
 
 type GraphEntity = RuntimeAdapterGraphFrame['entities'][number];
-type GraphAccount = GraphEntity['accounts']['items'][number];
+export type GraphAccount = GraphEntity['accounts']['items'][number];
 
-const entitiesOf = (frames: ReadonlyMap<string, RuntimeAdapterGraphFrame>): GraphEntity[] =>
+export const entitiesOf = (frames: ReadonlyMap<string, RuntimeAdapterGraphFrame>): GraphEntity[] =>
   Array.from(frames.values()).flatMap((frame) => frame.entities);
 
 const stageX = (entity: GraphEntity): number => {
@@ -41,7 +40,7 @@ const reserveEntries = (entity: GraphEntity): Array<[number, bigint]> =>
   Array.from((entity.core?.reserves ?? new Map()) as Map<number | string, bigint>, ([tokenId, amount]) => [Number(tokenId), BigInt(amount)]);
 
 /** Each bilateral account once, seen from its left entity when that copy exists. */
-const accountsOf = (frames: ReadonlyMap<string, RuntimeAdapterGraphFrame>): Map<string, GraphAccount> => {
+export const accountsOf = (frames: ReadonlyMap<string, RuntimeAdapterGraphFrame>): Map<string, GraphAccount> => {
   const accounts = new Map<string, GraphAccount>();
   for (const entity of entitiesOf(frames)) {
     for (const account of entity.accounts.items) {
@@ -117,7 +116,7 @@ export const reservesByEntity = (frames: ReadonlyMap<string, RuntimeAdapterGraph
     reserveEntries(entity).find(([candidate]) => candidate === tokenId)?.[1] ?? 0n,
   ]));
 
-export type LegendKey = 'collateral' | 'creditInUse' | 'creditRoom' | 'netPosition' | 'dispute' | 'onchainDebt';
+export type LegendKey = 'collateral' | 'creditInUse' | 'creditRoom' | 'onHold' | 'netPosition' | 'dispute' | 'onchainDebt';
 
 type DeltaView = {
   collateral: bigint;
@@ -158,52 +157,6 @@ export type RcpanAccountView = Readonly<{
   totalCapacity: bigint;
 }>;
 
-/** Live bilateral RCPAN breakdown for every active account on stage (canonical deriveDelta). */
-export const presentationRcpanAccounts = (
-  frames: ReadonlyMap<string, RuntimeAdapterGraphFrame>,
-  derive: (delta: Delta, isLeft: boolean) => DeltaView,
-): RcpanAccountView[] => {
-  const order = new Map(orderedEntities(frames).map((entity, index) => [entity.summary.entityId, index]));
-  const labels = new Map(entitiesOf(frames).map((entity) => [entity.summary.entityId, entity.summary.label]));
-  const rows: Array<RcpanAccountView & { rank: number }> = [];
-  for (const [key, account] of accountsOf(frames)) {
-    const leftLabel = labels.get(account.leftEntity) ?? account.leftEntity.slice(0, 8);
-    const rightLabel = labels.get(account.rightEntity) ?? account.rightEntity.slice(0, 8);
-    const rank = Math.min(order.get(account.leftEntity) ?? 0, order.get(account.rightEntity) ?? 0);
-    for (const [tokenId, delta] of Array.from(account.deltas as Map<number, Delta>).sort(([a], [b]) => a - b)) {
-      const view = derive(delta, true);
-      if (view.totalCapacity === 0n && delta.collateral === 0n && delta.ondelta === 0n && delta.offdelta === 0n) continue;
-      rows.push({
-        key: `${key}:${tokenId}`,
-        leftLabel,
-        rightLabel,
-        tokenId,
-        height: Number(account.currentHeight ?? 0),
-        activeDispute: Boolean(account.activeDispute),
-        collateral: BigInt(delta.collateral),
-        ondelta: BigInt(delta.ondelta),
-        offdelta: BigInt(delta.offdelta),
-        delta: BigInt(delta.ondelta) + BigInt(delta.offdelta),
-        leftCreditLimit: BigInt(delta.leftCreditLimit),
-        rightCreditLimit: BigInt(delta.rightCreditLimit),
-        outCollateral: view.outCollateral,
-        inCollateral: view.inCollateral,
-        outPeerCredit: view.outPeerCredit,
-        inOwnCredit: view.inOwnCredit,
-        outOwnCredit: view.outOwnCredit,
-        inPeerCredit: view.inPeerCredit,
-        outCapacity: view.outCapacity,
-        inCapacity: view.inCapacity,
-        totalCapacity: view.totalCapacity,
-        rank,
-      });
-    }
-  }
-  return rows
-    .sort((left, right) => left.rank - right.rank || left.leftLabel.localeCompare(right.leftLabel) || left.tokenId - right.tokenId)
-    .map(({ rank: _rank, ...row }) => row);
-};
-
 /** The legend entries the stage is drawing right now; an absent element has no key. */
 export const presentationLegendKeys = (
   frames: ReadonlyMap<string, RuntimeAdapterGraphFrame>,
@@ -221,6 +174,7 @@ export const presentationLegendKeys = (
       if (view.collateral > 0n) keys.add('collateral');
       if (view.inOwnCredit > 0n || view.outPeerCredit > 0n) keys.add('creditInUse');
       if (view.ownCreditLimit + view.peerCreditLimit > view.inOwnCredit + view.outPeerCredit) keys.add('creditRoom');
+      if (delta.leftHold > 0n || delta.rightHold > 0n) keys.add('onHold');
       if (view.totalCapacity > 0n) keys.add('netPosition');
     }
   }
@@ -229,7 +183,7 @@ export const presentationLegendKeys = (
 
 const groupThousands = (value: bigint): string => value.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 
-/** Exact amount for the ledger: every digit the chain holds, decimals trimmed. */
+/** Exact amount: every digit the chain holds, trailing zeros trimmed. */
 export const formatLedgerAmount = (amount: bigint, token: PresentationToken): string => {
   const scale = 10n ** BigInt(token.decimals);
   const absolute = amount < 0n ? -amount : amount;
@@ -237,35 +191,11 @@ export const formatLedgerAmount = (amount: bigint, token: PresentationToken): st
   return `${amount < 0n ? '−' : ''}${groupThousands(absolute / scale)}${fraction ? `.${fraction}` : ''}`;
 };
 
-const trimDecimals = (text: string): string => (text.includes('.') ? text.replace(/\.?0+$/, '') : text);
-
-/**
- * Stage amount: short enough for a label, never hiding a change a viewer must see. Below
- * 10,000 every unit shows (950 stays 950, 1,000 stays 1,000); thousands round to 0.1K
- * (12.5K) and millions to thousands (4.96M, 2.0M). The ledger shows every digit.
- */
-export const formatStageAmount = (amount: bigint, decimals: number): string => {
-  const sign = amount < 0n ? '−' : '';
-  const value = Math.abs(Number(amount)) / 10 ** decimals;
-  if (value >= 999_950) {
-    const text = trimDecimals((value / 1_000_000).toFixed(3));
-    return `${sign}${text.includes('.') ? text : `${text}.0`}M`;
-  }
-  if (value >= 9_999.5) return `${sign}${trimDecimals((value / 1_000).toFixed(1))}K`;
-  const rounded = trimDecimals(value.toFixed(2));
-  const [whole, fraction] = rounded.split('.');
-  return `${sign}${groupThousands(BigInt(whole!))}${fraction ? `.${fraction}` : ''}`;
-};
-
-/** A signed change for a flash chip: "+200K", "−50". */
-export const formatStageChange = (change: bigint, decimals: number): string =>
-  `${change > 0n ? '+' : ''}${formatStageAmount(change, decimals)}`;
-
 export type ReplicaAccountSource = Readonly<{
   state?: {
     accounts?: Map<string, {
       state: { deltas: Map<number, Delta> };
-      currentFrame?: { height?: number };
+      currentHeight?: number;
       activeDispute?: unknown;
     }> | null;
   } | null;
@@ -305,7 +235,7 @@ export const rcpanAccountsFromReplicas = (
           leftLabel,
           rightLabel,
           tokenId,
-          height: Number(account.currentFrame?.height ?? 0),
+          height: Number(account.currentHeight ?? 0),
           activeDispute: Boolean(account.activeDispute),
           collateral: BigInt(delta.collateral),
           ondelta: BigInt(delta.ondelta),

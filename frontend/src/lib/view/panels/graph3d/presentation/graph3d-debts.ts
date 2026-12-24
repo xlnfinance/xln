@@ -1,20 +1,16 @@
 /**
- * 3D rendering of unpaid obligations queued on-chain in Depository.sol (`entity.state.debts`).
+ * Unpaid obligations queued on-chain in Depository.sol (`entity.state.debts`).
  *
- * When an unsecured account claim finalizes against an empty bank reserve, off-chain delta
- * settles to zero and the unpaid balance enters the debtor's on-chain FIFO debt queue.
- * Rendering each queued debt at the exact same linear dollar scale (`remaining * barScale`)
- * keeps every unpaid dollar physically visible on stage until reserve inflows pay it down.
+ * When an unsecured claim is settled against an empty reserve, the account goes to zero and
+ * the unpaid rest enters the debtor's first-come queue. It is drawn as a solid red block on
+ * the same money scale, beside the account it came from, until reserve inflows pay it down.
  */
 
 import * as THREE from 'three';
-import { ONCHAIN_DEBT_COLOR, type BarEndpoint } from '#lib/network3d/AccountBarRenderer.ts';
-import {
-  createAccountAnnotation,
-  resolveAnnotationAnchor,
-  type AccountAnnotationContext,
-  type AnnotationLine,
-} from '#lib/network3d/timeline/accountAnnotation.ts';
+import { layAlong, outwardPlace, type BarEndpoint, type GraphWords } from '#lib/network3d/AccountBarRenderer.ts';
+import type { GraphLabel, GraphSolid } from '#lib/network3d/model/graphLabels.ts';
+import { GRAPH_PALETTE } from '#lib/network3d/model/graphPalette.ts';
+import { solidBlocks } from '#lib/network3d/model/modelParts.ts';
 import type { GraphReplicaLike } from '../graph3d-helpers';
 
 export type RawDebtEntry = {
@@ -72,90 +68,66 @@ export function collectGraphDebtEdges(replicas: ReadonlyMap<string, GraphReplica
   return [...byKey.values()].sort((a, b) => a.firstQueueIndex - b.firstQueueIndex || a.tokenId - b.tokenId);
 }
 
-function perpendicularOffset(direction: THREE.Vector3, amount: number): THREE.Vector3 {
-  let perp = new THREE.Vector3().crossVectors(direction, new THREE.Vector3(0, 0, 1));
-  if (perp.lengthSq() < 1e-4) perp = new THREE.Vector3().crossVectors(direction, new THREE.Vector3(0, 1, 0));
-  return perp.normalize().multiplyScalar(amount);
-}
+/** A debt on the table: a red block beside the account of its two banks. */
+export type GraphDebt = AggregatedDebtEdge & { id: string; picture: string; debtor: BarEndpoint; creditor: BarEndpoint; length: number; side: number };
 
-function createDebtCylinder(length: number, radius: number, center: THREE.Vector3, axis: THREE.Vector3): THREE.Group {
-  const group = new THREE.Group();
-  const body = new THREE.Mesh(
-    new THREE.CylinderGeometry(radius, radius, length, 24),
-    new THREE.MeshStandardMaterial({
-      color: ONCHAIN_DEBT_COLOR,
-      roughness: 0.36,
-      metalness: 0.14,
-      emissive: new THREE.Color(ONCHAIN_DEBT_COLOR).multiplyScalar(0.5),
-    }),
-  );
-  body.position.copy(center);
-  body.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), axis);
-  group.add(body);
-  const ringCount = Math.min(5, Math.max(2, Math.floor(length / (radius * 4.5)) + 1));
-  for (let idx = 0; idx < ringCount; idx += 1) {
-    const ratio = ringCount === 1 ? 0 : idx / (ringCount - 1) - 0.5;
-    const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(radius * 1.18, radius * 0.09, 10, 28),
-      new THREE.MeshBasicMaterial({ color: 0xfca5a5, transparent: true, opacity: 0.82 }),
-    );
-    ring.position.copy(center).add(axis.clone().multiplyScalar(ratio * length * 0.84));
-    ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), axis);
-    group.add(ring);
-  }
-  return group;
-}
-
-function buildSingleDebtGroup(
-  debtor: BarEndpoint,
-  creditor: BarEndpoint,
-  edge: AggregatedDebtEdge,
-  radius: number,
-  barScale: number,
-  annotation?: AccountAnnotationContext | null,
-): THREE.Group | null {
-  const length = Number(edge.remaining) * barScale;
-  if (length <= 0.02) return null;
-  const axis = new THREE.Vector3().subVectors(creditor.position, debtor.position).normalize();
-  const center = debtor.position.clone().lerp(creditor.position, 0.5).add(perpendicularOffset(axis, radius * 3.0));
-  const debtGroup = createDebtCylinder(length, radius, center, axis);
-  debtGroup.name = 'xln-onchain-debt-bar';
-  if (annotation) {
-    const sym = annotation.symbolOf(edge.tokenId);
-    const amt = annotation.formatAmount(edge.tokenId, edge.remaining);
-    const text = `${annotation.labelFor(debtor.id)} owes ${annotation.labelFor(creditor.id)} ${amt}${sym !== 'USDC' ? ` ${sym}` : ''} · queued #${edge.firstQueueIndex + 1}`;
-    const lines: AnnotationLine[] = [{ text, tone: 'debt' }];
-    const anchor = resolveAnnotationAnchor(debtor.position, creditor.position, radius * 1.4, annotation.lineHeight, 1, Math.max(2.8, text.length * 0.56), annotation.networkCenter);
-    debtGroup.add(createAccountAnnotation(lines, anchor, annotation.lineHeight));
-  }
-  return debtGroup;
-}
-
-export function buildGraphDebtVisuals(options: {
-  graphWorld: THREE.Group;
-  entities: readonly BarEndpoint[];
+export function placeGraphDebts(options: {
+  banks: readonly BarEndpoint[];
   replicas: ReadonlyMap<string, GraphReplicaLike>;
-  barRadiusScale: number;
-  capacityScale: ReadonlyMap<number, number> | null;
-  portfolioScale: number;
-  getTokenDecimals(tokenId: number): number;
-  annotation?: AccountAnnotationContext | null;
-}): THREE.Group[] {
-  const edges = collectGraphDebtEdges(options.replicas);
-  if (edges.length === 0) return [];
-  const entityById = new Map(options.entities.map((entity) => [entity.id.toLowerCase(), entity]));
-  const radius = 0.2 * options.barRadiusScale * 0.8;
-  const groups: THREE.Group[] = [];
-  for (const edge of edges) {
-    const debtor = entityById.get(edge.debtorId);
-    const creditor = entityById.get(edge.creditorId);
-    if (!debtor || !creditor) continue;
-    const decimals = options.getTokenDecimals(edge.tokenId);
-    const barScale = options.capacityScale ? options.capacityScale.get(edge.tokenId) ?? 0 : (0.00001 / 10 ** decimals) * (options.portfolioScale / 5000);
-    const group = buildSingleDebtGroup(debtor, creditor, edge, radius, barScale, options.annotation);
-    if (!group) continue;
-    options.graphWorld.add(group);
-    groups.push(group);
-  }
-  return groups;
+  side: number;
+  lengthPerMinor: ReadonlyMap<number, number>;
+}): GraphDebt[] {
+  const { side } = options;
+  const bankById = new Map(options.banks.map((bank) => [bank.id, bank]));
+  return collectGraphDebtEdges(options.replicas).flatMap((edge): GraphDebt[] => {
+    const debtor = bankById.get(edge.debtorId);
+    const creditor = bankById.get(edge.creditorId);
+    const length = Number(edge.remaining) * (options.lengthPerMinor.get(edge.tokenId) ?? 0);
+    if (!debtor || !creditor || length <= 0.02) return [];
+    return [{
+      ...edge, debtor, creditor, length, side,
+      id: `${edge.debtorId}:${edge.creditorId}:${edge.tokenId}`,
+      picture: JSON.stringify([debtor.position, creditor.position, length, side]),
+    }];
+  });
+}
+
+const debtFrame = ({ debtor, creditor, side }: GraphDebt): { frame: THREE.Group; along: THREE.Vector3; at: THREE.Vector3 } => {
+  const frame = new THREE.Group();
+  const along = layAlong(frame, debtor.position, creditor.position);
+  return { frame, along, at: new THREE.Vector3(debtor.position.distanceTo(creditor.position) / 2, side * 1.9, 0) };
+};
+
+export function drawDebt(debt: GraphDebt): THREE.Object3D {
+  const { frame, at } = debtFrame(debt);
+  frame.name = 'xln-onchain-debt';
+  const block = solidBlocks({ length: debt.length, depth: debt.side, height: debt.side }, [new THREE.Vector3()], GRAPH_PALETTE.debt);
+  block.position.copy(at);
+  frame.add(block);
+  return frame;
+}
+
+const solidId = ({ id }: GraphDebt): string => `debt:${id}`;
+
+/** The block of a debt, which words about anything else keep off. */
+export function debtSolid(debt: GraphDebt): GraphSolid {
+  const { frame, at } = debtFrame(debt);
+  return {
+    id: solidId(debt),
+    corners: [-0.5, 0.5].flatMap((x) => [-0.5, 0.5].flatMap((y) => [-0.5, 0.5].map((z) => (
+      new THREE.Vector3(x * debt.length, y * debt.side, z * debt.side).add(at).applyMatrix4(frame.matrix)
+    )))),
+  };
+}
+
+export function debtLabel(debt: GraphDebt, words: GraphWords): GraphLabel {
+  const { frame, along, at } = debtFrame(debt);
+  return {
+    id: solidId(debt), solid: solidId(debt),
+    lines: [
+      { text: `${words.nameOf(debt.debtorId)}'s debt to ${words.nameOf(debt.creditorId)}`, tone: 'debt' },
+      { text: words.amount(debt.tokenId, debt.remaining), tone: 'debt', strong: true },
+    ],
+    anchor: at.clone().applyMatrix4(frame.matrix), clear: debt.side * 0.88, place: outwardPlace(frame, at.y), along, rank: 1,
+  };
 }

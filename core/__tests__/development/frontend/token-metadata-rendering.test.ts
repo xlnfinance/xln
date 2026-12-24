@@ -13,10 +13,8 @@ import {
   tokenAmountToUsdMicros,
 } from '../../../../frontend/src/lib/components/Rcpan/microscope/model/microscope-tokens';
 import type { SwapBookEntry } from '../../../entity/types';
-import {
-  formatGraphEntityReserveBalances,
-  formatGraphReserveBadge,
-} from '../../../../frontend/src/lib/view/panels/graph3d/graph3d-helpers';
+import { formatLedgerAmount } from '../../../../frontend/src/lib/network3d/timeline/presentationStage';
+import { formatGraphEntityReserveBalances } from '../../../../frontend/src/lib/view/panels/graph3d/graph3d-helpers';
 
 describe('rendered token metadata is exact', () => {
   test('jurisdiction catalog decimals win for a custom token', () => {
@@ -84,7 +82,7 @@ describe('rendered token metadata is exact', () => {
   });
 
   test('3D labels render the selected custom token at its exact precision', () => {
-    expect(formatGraphReserveBadge(100_000_000n, 8, 'C8')).toBe(' 1 C8');
+    expect(formatLedgerAmount(123_456_789n, { symbol: 'C8', decimals: 8 })).toBe('1.23456789');
     expect(formatGraphEntityReserveBalances({
       reserves: new Map([[9, 123_456_789n]]),
       selectedTokenId: 9,

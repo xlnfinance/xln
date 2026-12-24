@@ -1,12 +1,11 @@
 /**
- * Pure derivations turning a NetworkMachine timeline into a YouTube-style state-machine explainer:
- * 1. Beat markers along the scrubber (chapters where authored cues begin, classified by tone).
- * 2. Exact R → E → A / J state-machine transition summary for the selected step (0-gas off-chain
- *    bilateral transitions vs L1 Depository settlements, disputes and FIFO debt enforcement).
+ * What the Details of a step say about the state machine, derived from its timeline:
+ * 1. Beat markers along the scrubber: the steps where an authored cue begins, by tone.
+ * 2. What kind of transition the step was, between whom, and whether it touched the chain.
  */
 
 import { activeNetworkMachineCue, type NetworkMachineStep } from '../networkMachine';
-import type { NetworkStepMotion } from './networkStepMotion';
+import type { NetworkMotionKind, NetworkStepMotion } from './networkStepMotion';
 import type { DepositoryLedger } from './presentationStage';
 
 export type BeatCategory = 'setup' | 'payment' | 'collateral' | 'dispute' | 'debt';
@@ -24,16 +23,15 @@ export type StateMachineStepBadge = Readonly<{
   chainLabel: string;
   transitionLabel: string;
   actorsLabel: string;
-  syncLabel: string;
-  desynchronized: boolean;
 }>;
 
-function classifyBeatText(title: string, what: string): BeatCategory {
-  const hay = `${title} ${what}`.toLowerCase();
-  if (/debt|queue|first-come|insolven/.test(hay)) return 'debt';
-  if (/dispute|exits|challenge|window|stops responding|silent|expired|timeout/.test(hay)) return 'dispute';
-  if (/collateral|rebalanc|settle|capital|recovers|made whole|refund/.test(hay)) return 'collateral';
-  if (/pay|credit|swap|order|fill|lock|secret|hash|forward/.test(hay)) return 'payment';
+/** By the title alone: it says what the step is, while the text below it may only mention a dispute or a debt. */
+function categoryOf(title: string): BeatCategory {
+  const words = title.toLowerCase();
+  if (/debt|queue|first-come|insolven/.test(words)) return 'debt';
+  if (/dispute|exits|challenge|window|freez|frozen|stops responding|silent|expired|timeout/.test(words)) return 'dispute';
+  if (/collateral|rebalanc|settle|capital|recovers|made whole|refund/.test(words)) return 'collateral';
+  if (/pay|paid|credit|swap|order|fill|lock|secret|hash|forward/.test(words)) return 'payment';
   return 'setup';
 }
 
@@ -51,7 +49,7 @@ export function deriveTimelineBeatMarkers(steps: readonly NetworkMachineStep[]):
       stepIndex: idx,
       pct: (idx / denom) * 100,
       title: cue.title,
-      category: classifyBeatText(cue.title, cue.what ?? cue.subtitle ?? ''),
+      category: categoryOf(cue.title),
     });
   }
   return markers;
@@ -83,35 +81,39 @@ function ledgerMoved(ledger: DepositoryLedger | null): { reserves: boolean; coll
   };
 }
 
-function inferTransitionLabel(motion: NetworkStepMotion | null, moved: ReturnType<typeof ledgerMoved>, cueTitle: string): string {
-  if (moved.debts) return 'FIFO Debt Queue Settlement';
-  if (moved.collateral && moved.reserves) return 'Collateral Rebalance';
-  if (moved.reserves) return 'Depository Reserve Settlement';
-  const kinds = new Set((motion?.flows ?? []).map((flow) => flow.kind));
-  if (/dispute|challenge|exits/i.test(cueTitle)) return 'Unilateral Dispute State';
-  if (kinds.has('swap')) return 'Signed Orderbook Swap';
-  if (kinds.has('htlc_lock')) return 'Hash-Locked Conditional Hold';
-  if (kinds.has('htlc_resolve')) return 'Preimage Reveal & Settlement';
-  if (kinds.has('settlement') || kinds.has('j_claim')) return 'On-Chain Settlement Claim';
-  if (kinds.has('payment')) return 'Bilateral Δ Reallocation';
-  if (kinds.has('credit')) return 'Credit Limit Policy Update';
-  if ((motion?.jFinalized ?? 0) > 0) return 'Jurisdiction Block Finalized';
-  if ((motion?.jSubmissions.length ?? 0) > 0) return 'Depository Tx Submitted';
-  if (kinds.has('ack')) return 'Co-Signed Frame ACK';
-  return 'Committed State Snapshot';
-}
+/** What an entry that one bank signs and sends to the other is about. */
+const ENTRY_LABELS: ReadonlyArray<[NetworkMotionKind, string]> = [
+  ['swap', 'Swap order signed'],
+  ['htlc_lock', 'Payment put on hold'],
+  ['htlc_resolve', 'Secret shown, which releases the money on hold'],
+  ['settlement', 'On-chain settlement being agreed'],
+  ['j_claim', 'On-chain result entered in the account'],
+  ['payment', 'Payment signed'],
+  ['credit', 'Credit limit changed'],
+];
 
-function collectActorNames(motion: NetworkStepMotion | null, labelFor: (id: string) => string): string {
-  if (!motion) return '';
-  const ids: string[] = [];
-  for (const flow of motion.flows) {
-    if (!ids.includes(flow.fromEntityId)) ids.push(flow.fromEntityId);
-    if (!ids.includes(flow.toEntityId)) ids.push(flow.toEntityId);
-  }
-  for (const sub of motion.jSubmissions) {
-    if (!ids.includes(sub)) ids.push(sub);
-  }
-  return ids.slice(0, 3).map((id) => labelFor(id) || id.slice(0, 6)).join(' → ');
+/** What the step was, and who sent the entry to whom. An arrow follows the entry, not the money. */
+function describeTransition(
+  motion: NetworkStepMotion | null,
+  moved: ReturnType<typeof ledgerMoved>,
+  cueTitle: string,
+  nameOf: (entityId: string) => string,
+): Pick<StateMachineStepBadge, 'transitionLabel' | 'actorsLabel'> {
+  const flows = motion?.flows ?? [];
+  const sent = (transitionLabel: string, kind: NetworkMotionKind) => ({
+    transitionLabel,
+    actorsLabel: flows.filter((flow) => flow.kind === kind).map((flow) => `${nameOf(flow.fromEntityId)} → ${nameOf(flow.toEntityId)}`).join(', '),
+  });
+  if (moved.debts) return { transitionLabel: 'Debts in the Depository changed', actorsLabel: '' };
+  if (moved.collateral && moved.reserves) return { transitionLabel: 'Money moved between a reserve and an account', actorsLabel: '' };
+  if (moved.reserves) return { transitionLabel: 'Reserves moved in the Depository', actorsLabel: '' };
+  if (/dispute|challenge|exits/i.test(cueTitle)) return { transitionLabel: 'Dispute under way', actorsLabel: '' };
+  const entry = ENTRY_LABELS.find(([kind]) => flows.some((flow) => flow.kind === kind));
+  if (entry) return sent(entry[1], entry[0]);
+  if ((motion?.jFinalized ?? 0) > 0) return { transitionLabel: 'Block final', actorsLabel: '' };
+  if (motion && motion.jSubmissions.length > 0) return { transitionLabel: 'Transaction sent to the Depository', actorsLabel: motion.jSubmissions.map(nameOf).join(', ') };
+  if (flows.some((flow) => flow.kind === 'ack')) return sent('Entry confirmed by the other bank', 'ack');
+  return { transitionLabel: 'Nothing moved', actorsLabel: '' };
 }
 
 export function deriveStepStateMachineBadge(options: {
@@ -119,30 +121,26 @@ export function deriveStepStateMachineBadge(options: {
   motion: NetworkStepMotion | null;
   ledger: DepositoryLedger | null;
   sourceCount: number;
-  desyncCount: number;
   labelFor: (entityId: string) => string;
 }): StateMachineStepBadge | null {
-  const { step, motion, ledger, sourceCount, desyncCount, labelFor } = options;
+  const { step, motion, ledger, sourceCount, labelFor } = options;
   if (!step) return null;
   const moved = ledgerMoved(ledger);
   const cueTitle = activeNetworkMachineCue(step.cues)?.title ?? '';
   const cueL1 = /dispute filed|challenge window opens|finalization submitted|settles on-chain|credited on the depository|join the depository/i.test(cueTitle);
   const onchain = moved.reserves || moved.collateral || moved.debts || (motion?.jFinalized ?? 0) > 0 || (motion?.jSubmissions.length ?? 0) > 0 || cueL1;
-  const runtimeTag = sourceCount > 1 ? `${sourceCount} Runtimes · R#${step.event.height}` : `R#${step.event.height}`;
+  const runtimeTag = sourceCount > 1 ? `${sourceCount} runtimes, frame R#${step.event.height}` : `Frame R#${step.event.height}`;
   const chainLabel = onchain
     ? /dispute|challenge|finalization/i.test(cueTitle)
-      ? 'L1 Depository · Dispute'
+      ? 'On-chain: dispute in the Depository'
       : (motion?.jFinalized ?? 0) > 0 || moved.reserves || moved.collateral || moved.debts
-        ? 'L1 Depository · Final'
-        : 'L1 Depository · Tx'
-    : '0 Gas · Off-chain A-Frame';
+        ? 'On-chain: final in the Depository'
+        : 'On-chain: sent to the Depository'
+    : 'Off-chain: between the two banks, no gas';
   return {
     runtimeTag,
     chainMode: onchain ? 'onchain' : 'offchain',
     chainLabel,
-    transitionLabel: inferTransitionLabel(motion, moved, cueTitle),
-    actorsLabel: collectActorNames(motion, labelFor),
-    syncLabel: desyncCount > 0 ? `${desyncCount} Desync` : 'Synced',
-    desynchronized: desyncCount > 0,
+    ...describeTransition(motion, moved, cueTitle, (entityId) => labelFor(entityId) || entityId.slice(0, 6)),
   };
 }

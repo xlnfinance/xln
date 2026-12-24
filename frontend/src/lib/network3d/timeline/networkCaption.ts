@@ -130,6 +130,9 @@ export type NetworkCaptionStep = {
 
 const text = (value: unknown): string => String(value ?? '').trim();
 
+/** The one sentence that stands on the stage; a narration's other sentences are under Details. */
+export const leadSentence = (narration: string): string => /^.*?[.!?](?=\s+\p{Lu}|\s*$)/su.exec(narration)?.[0] ?? narration;
+
 /** Events of one runtime at one height, ordered the way the runtime recorded them. */
 export const activityForStep = (
   events: readonly RuntimeActivityEvent[],

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { PAPER_STYLE } from '#lib/network3d/model/graphPalette.ts';
   import { onMount } from 'svelte';
   import { DEMO_STORY } from '#lib/network3d/timeline/demoStory.ts';
   import { isUnknownRecord } from '#lib/utils/boundary/index.ts';
@@ -237,7 +238,7 @@
       </div>
     </header>
 
-    <div class="stage-viewport">
+    <div class="stage-viewport" style={PAPER_STYLE}>
       {#if iframeReady}
         <iframe
           bind:this={iframeEl}
@@ -403,14 +404,7 @@
     flex: 1;
     min-height: 0;
     position: relative;
-    background: #0b0b0d;
-  }
-
-  .docs-floating-stage.is-dock .stage-viewport iframe {
-    width: 225%;
-    height: 225%;
-    transform: scale(0.4444);
-    transform-origin: 0 0;
+    background: var(--paper);
   }
 
   .stage-viewport iframe {

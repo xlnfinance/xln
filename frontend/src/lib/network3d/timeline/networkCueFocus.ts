@@ -15,10 +15,7 @@ export type NetworkCueFocus = {
   entityIds: ReadonlySet<string>;
   /** Canonical `left:right` account ids, left being the lexicographically lower entity. */
   accountIds: ReadonlySet<string>;
-  /**
-   * The cue named parties but no account (an on-chain submission, a reserve top-up): their
-   * accounts and counterparties stay lit, since the account is what the step is about.
-   */
+  /** The cue named parties but no account (a summary, a reserve top-up): what lies between them is lit. */
   includeEntityAccounts: boolean;
 };
 
@@ -54,4 +51,15 @@ export const resolveNetworkCueFocus = (
   ]);
   const key = `${cue.id}|${[...entityIds].sort().join(',')}|${[...accountIds].sort().join(',')}`;
   return { key, entityIds, accountIds, includeEntityAccounts: namedAccounts.length === 0 };
+};
+
+/**
+ * The accounts a step is about: those whose money it `changed`, or else those its cue names.
+ * A cue about banks is about every account between them, or about their accounts when it names one bank.
+ */
+export const accountsOfStep = (focus: NetworkCueFocus, changed: readonly string[], known: readonly string[]): ReadonlySet<string> => {
+  if (!focus.includeEntityAccounts) return new Set(changed.length > 0 ? changed : focus.accountIds);
+  const isNamed = (bank: string): boolean => focus.entityIds.has(bank);
+  const between = known.filter((id) => id.split(':').every(isNamed));
+  return new Set([...changed, ...(between.length > 0 ? between : known.filter((id) => id.split(':').some(isNamed)))]);
 };

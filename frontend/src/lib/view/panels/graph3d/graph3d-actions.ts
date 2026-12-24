@@ -1,5 +1,4 @@
 import type { GraphPaymentJob } from './graph3d-types';
-import { graphReserveValue } from './graph3d-helpers';
 import { parseTokenAmountInput } from '../../../components/Entity/assets/token-amount-input';
 import type { GraphReplicaLike } from './graph3d-helpers';
 
@@ -49,28 +48,4 @@ export function collectGraphTokenIds(replicas: Map<string, GraphReplicaLike>): n
     }
   }
   return [...tokenIds].sort((left, right) => left - right);
-}
-
-export function calculateGraphEntityRadius(reserveValueUsd: number): number {
-  if (reserveValueUsd <= 0) return 0.4;
-  const ratio = Math.max(1, reserveValueUsd / 500_000);
-  return Math.max(0.5, Math.min(0.5 * Math.pow(ratio, 0.6), 2.7));
-}
-
-export function getGraphEntitySizeForToken(options: {
-  replicas: Map<string, GraphReplicaLike>;
-  entityId: string;
-  tokenId: number;
-  tokenDecimals: number;
-  sizeMultiplier: number;
-}): number {
-  const displayScale = 1.6 * options.sizeMultiplier;
-  for (const [key, replica] of options.replicas) {
-    if ((key.split(':')[0] || key) !== options.entityId) continue;
-    if (!replica?.state?.reserves) return 0.4 * displayScale;
-    const reserve = graphReserveValue(replica.state.reserves, String(options.tokenId));
-    const reserveValueUsd = Number(reserve) / 10 ** options.tokenDecimals;
-    return calculateGraphEntityRadius(reserveValueUsd) * displayScale;
-  }
-  return 0.4 * displayScale;
 }

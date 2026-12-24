@@ -15,8 +15,10 @@ Panel workspace behind `/app` (dev mode) and `/embed`. Entry point is `View.svel
 │   └── NetworkMachineTimeline.svelte
 │
 ├── panels/                     # One file per dock panel
-│   ├── Graph3DPanel.svelte     # 3D network view (three.js)
-│   ├── graph3d-*.ts            # Graph3D helpers: visuals, renderer, actions, settings, types
+│   ├── graph3d/                # 3D network view (three.js): the network as a scale model on a table
+│   │   ├── Graph3DPanel.svelte # Scene, pointer, VR; which frame is on the table
+│   │   ├── table/              # What stands on it: banks, accounts, debts, the Depository
+│   │   └── presentation/       # Camera, motion between two frames, the figures of a step
 │   ├── ArchitectPanel.svelte   # Dev lab (lazy-loaded)
 │   ├── JurisdictionPanel.svelte, SettingsPanel.svelte, ConsolePanel.svelte,
 │   ├── RuntimeIOPanel.svelte, GossipPanel.svelte, SolvencyPanel.svelte, …
@@ -27,7 +29,8 @@ Panel workspace behind `/app` (dev mode) and `/embed`. Entry point is `View.svel
 ```
 
 `network3d/` (sibling directory) holds the pure, testable layer: runtime→graph projection,
-force layout, frame cache, account bar geometry, gesture state. It has no Svelte imports.
+force layout, frame cache, gesture state, and in `model/` the materials, parts and words of the
+scale model. It has no Svelte imports.
 
 ## Key decisions
 
@@ -46,7 +49,7 @@ force layout, frame cache, account bar geometry, gesture state. It has no Svelte
 | --------------------------------- | ---------------------- | -------------------------------------------------------------- |
 | `xln-workspace-layout`            | DockRoot               | Dockview grid                                                  |
 | `xln-view-settings`               | SettingsPanel          | Grid/camera/entity/perf settings, replayed to Graph3D on mount |
-| `xln-bird-view-settings`          | Graph3DPanel           | Camera pose, bars mode, selected token                         |
+| `xln-graph-table-settings`        | Graph3DPanel           | Camera pose, bars mode, selected token                         |
 | `xln-graph-position-overrides-v1` | graphPositionOverrides | Manually dragged entity positions                              |
 
 ## Testing

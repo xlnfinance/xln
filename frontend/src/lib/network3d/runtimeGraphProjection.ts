@@ -524,3 +524,28 @@ export const mergeRuntimeGraphProjections = (
   }).sort((left, right) => left.jMachineId.localeCompare(right.jMachineId));
   return { scope, canonicity, sources: included.map((item) => item.source), nodes, accounts, jMachines };
 };
+
+/**
+ * The frames with one copy of every account: the copy `graph` selected, which is the one on the
+ * model. Words read from these frames cannot disagree with the picture.
+ */
+export const framesAsSelected = (
+  frames: ReadonlyMap<string, RuntimeAdapterGraphFrame>,
+  graph: MergedRuntimeGraph,
+): Map<string, RuntimeAdapterGraphFrame> => {
+  const keyOf = (runtimeId: string, observer: string, left: string, right: string): string => [runtimeId, observer, left, right].map(id).join(':');
+  const selected = new Map(graph.accounts.map(({ selected: copy }) => [keyOf(copy.runtimeId, copy.observerEntityId, copy.leftEntityId, copy.rightEntityId), copy.account]));
+  return new Map(Array.from(frames, ([runtimeId, frame]) => [runtimeId, {
+    ...frame,
+    entities: frame.entities.map((entity) => ({
+      ...entity,
+      accounts: {
+        ...entity.accounts,
+        items: entity.accounts.items.flatMap((account) => {
+          const copy = selected.get(keyOf(runtimeId, entity.summary.entityId, account.leftEntity, account.rightEntity));
+          return copy ? [{ ...account, ...(copy.activeDispute ? { activeDispute: copy.activeDispute } : {}) }] : [];
+        }),
+      },
+    })),
+  }]));
+};

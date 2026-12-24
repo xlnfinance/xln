@@ -1,26 +1,19 @@
 import type * as THREE from 'three';
 import type { XLNModule } from '@xln/core/node/api/public/runtime-module';
 
-export type GraphXLNRuntime = Pick<
-  XLNModule,
-  'deriveDelta' | 'getTokenInfo' | 'getEntityShortId' | 'classifyBilateralState' | 'getAccountBarVisual'
->;
+export type GraphXLNRuntime = Pick<XLNModule, 'deriveDelta' | 'getTokenInfo' | 'getEntityShortId'>;
 
 export type GraphRendererMode = 'webgl' | 'webgpu';
 
+/** A bank on the table. */
 export type GraphEntityData = {
   id: string;
   position: THREE.Vector3;
-  mesh: THREE.Mesh;
-  label?: THREE.Sprite;
-  profile?: GraphEntityProfile;
-  isHub?: boolean;
-  lastActivity?: number;
+  profile: GraphEntityProfile;
+  /** A central bank stands on a plinth. */
+  isFed: boolean;
   isPinned?: boolean;
-  isHovered?: boolean;
   isDragging?: boolean;
-  activityRing?: THREE.Mesh | null;
-  mempoolIndicator?: THREE.Sprite;
 };
 
 export type GraphEntityProfile = {
@@ -56,21 +49,6 @@ export type GraphTransactionLike = {
       settlements?: Array<{ diffs?: Array<{ collateralDiff: bigint | number }> }>;
     };
   };
-};
-
-export type GraphFrameActivity = {
-  activeEntities: Set<string>;
-  incomingFlows: Map<string, string[]>;
-  outgoingFlows: Map<string, string[]>;
-};
-
-export type GraphConnectionData = {
-  from: string;
-  to: string;
-  line: THREE.Line;
-  progressBars?: THREE.Group | undefined;
-  /** One entry per observed account side (0..2). See createAccountMempoolBoxes. */
-  mempoolBoxes: THREE.Group[];
 };
 
 export type GraphPaymentJob = {

@@ -1,1103 +1,369 @@
 <script lang="ts">
   /**
-   * Apple Liquid Glass explainer card + YouTube-grade state-machine timeline dock.
-   *
-   * Renders every economic step as an explicit R → E → A / J state-machine transition:
-   * left glass card explains the active beat and live RCPAN balance bounds; bottom glass dock
-   * provides a chapter-segmented YouTube scrubber with colored beat ticks and transport.
+   * The words around the model. On the paper: one title, one sentence and the transport.
+   * Behind the Details switch: everything else a presenter may be asked about.
    */
-  import type { NetworkCaption } from '#lib/network3d/timeline/networkCaption.ts';
-  import type { NetworkMachinePresentation } from '#lib/stores/network/networkMachineDemoStore.ts';
-  import type { LegendKey, RcpanAccountView, TokenLookup } from '#lib/network3d/timeline/presentationStage.ts';
-  import {
-    adjacentBeatStep,
-    type StateMachineStepBadge,
-    type TimelineBeatMarker,
-  } from '#lib/network3d/timeline/stateMachineExplainer.ts';
+  import { onMount } from 'svelte';
+  import { ChevronLeft, ChevronRight, Pause, Play, SkipBack, SkipForward } from 'lucide-svelte';
+  import { leadSentence, type NetworkCaption } from '#lib/network3d/timeline/networkCaption.ts';
+  import { presentationWindow, type NetworkMachinePresentation } from '#lib/stores/network/networkMachineDemoStore.ts';
+  import type { DepositoryLedger as Ledger, LegendKey, RcpanAccountView, TokenLookup } from '#lib/network3d/timeline/presentationStage.ts';
+  import { adjacentBeatStep, type StateMachineStepBadge, type TimelineBeatMarker } from '#lib/network3d/timeline/stateMachineExplainer.ts';
   import { DEMO_STORY, demoChapterHref } from '#lib/network3d/timeline/demoStory.ts';
-  import { BAR_COLORS, DELTA_MARKER_COLOR, DISPUTE_SLEEVE_COLOR, ONCHAIN_DEBT_COLOR } from '#lib/network3d/AccountBarRenderer.ts';
+  import type { RuntimeGraphCanonicity } from '#lib/network3d/runtimeGraphProjection.ts';
+  import { FLAT_MONEY, PAPER_STYLE } from '#lib/network3d/model/graphPalette.ts';
   import type { StepStateDiffChip } from '../panels/graph3d/presentation/stepStateDiff';
+  import DepositoryLedger from './DepositoryLedger.svelte';
   import RcpanAccountPanel from './RcpanAccountPanel.svelte';
 
+  export let presentation: NetworkMachinePresentation;
   export let caption: NetworkCaption | null;
-  export let demoTitle: string;
-  export let chapter: NetworkMachinePresentation['chapter'] | null = null;
   export let stepIndex: number;
   export let stepCount: number;
-  export let playing = false;
-  export let speed = 1;
-  export let legendKeys: ReadonlySet<LegendKey> = new Set();
-  export let rcpanAccounts: readonly RcpanAccountView[] = [];
-  export let beatMarkers: readonly TimelineBeatMarker[] = [];
-  export let stateMachineBadge: StateMachineStepBadge | null = null;
-  export let stepDiffs: readonly StepStateDiffChip[] = [];
-  export let collapsed = false;
-  export let rawFrames = false;
-  export let tokenOf: TokenLookup | null = null;
-  export let seek: (index: number) => void = () => {};
-  export let onPrev: () => void = () => {};
-  export let onNext: () => void = () => {};
-  export let onTogglePlay: () => void = () => {};
-  export let onCycleSpeed: () => void = () => {};
-  export let onToggleCollapse: () => void = () => {};
-  export let onToggleRawFrames: () => void = () => {};
+  export let playing: boolean;
+  export let speed: number;
+  export let legendKeys: ReadonlySet<LegendKey>;
+  export let rcpanAccounts: readonly RcpanAccountView[];
+  export let ledger: Ledger | null;
+  export let beatMarkers: readonly TimelineBeatMarker[];
+  export let stateMachineBadge: StateMachineStepBadge | null;
+  export let stepDiffs: readonly StepStateDiffChip[];
+  /** Runtimes on stage, and accounts whose two copies differ at this step. */
+  export let sourceCount: number;
+  export let unconfirmedAccounts: number;
+  /** Names of the networks the recording was made on. */
+  export let chains: readonly string[];
+  export let tokenOf: TokenLookup | null;
+  export let seek: (index: number) => void;
+  export let onPrev: () => void;
+  export let onNext: () => void;
+  export let onTogglePlay: () => void;
+  export let onCycleSpeed: () => void;
+  export let onToggleRawFrames: () => void;
+  export let present: (change: Partial<NetworkMachinePresentation>) => void;
 
+  const LEGEND: ReadonlyArray<{ key: LegendKey; label: string }> = [
+    { key: 'collateral', label: 'Collateral: money locked in the Depository for this account' },
+    { key: 'creditInUse', label: 'Credit in use: owed, with no collateral behind it' },
+    { key: 'creditRoom', label: 'Unused credit: how much more may be owed' },
+    { key: 'onHold', label: 'Raised: on hold until the payment completes or fails' },
+    { key: 'netPosition', label: 'Δ, the marker: each bank owns what is on its side' },
+    { key: 'dispute', label: 'Account in dispute' },
+    { key: 'onchainDebt', label: 'Unpaid debt, queued in the Depository' },
+  ];
+  const LENSES: ReadonlyArray<{ id: RuntimeGraphCanonicity; label: string }> = [
+    { id: 'height', label: 'Newest signed' }, { id: 'timestamp', label: 'Last to act' },
+    { id: 'hub', label: 'Hub' }, { id: 'left', label: 'Left bank' }, { id: 'right', label: 'Right bank' },
+  ];
+
+  let stage: HTMLDivElement;
   let hoveredBeat: TimelineBeatMarker | null = null;
 
-  $: what = caption ? (caption.what || caption.subtitle) : '';
-  $: lead = caption?.source === 'cue' && caption.subtitle && caption.subtitle !== what ? caption.subtitle : '';
-  $: why = caption ? (caption.why || caption.mechanic) : '';
+  $: what = caption ? caption.what || caption.subtitle : '';
+  $: sentence = caption ? leadSentence(caption.subtitle || what) : 'Press → to step, Space to play.';
+  $: more = what.startsWith(sentence) ? what.slice(sentence.length).trim() : what;
+  $: why = caption ? caption.why || caption.mechanic : '';
+  $: recordedOn = chains.length > 0 ? `Recorded on: ${chains.join(', ')}` : '';
+  $: chapter = presentation.chapter;
   $: atEnd = stepCount > 0 && stepIndex === stepCount - 1;
-  $: metrics = (caption?.keyMetrics ?? []).slice(0, 3).map(splitMetric);
-  $: prevBeat = adjacentBeatStep(beatMarkers, stepIndex, -1);
-  $: nextBeat = adjacentBeatStep(beatMarkers, stepIndex, 1);
-  $: activeBeatOrdinal = beatMarkers.filter((b) => b.stepIndex <= stepIndex).length;
+  $: scene = beatMarkers.filter((beat) => beat.stepIndex <= stepIndex).length;
+  $: previousScene = adjacentBeatStep(beatMarkers, stepIndex, -1);
+  $: nextScene = adjacentBeatStep(beatMarkers, stepIndex, 1);
+  $: legend = LEGEND.filter((entry) => legendKeys.has(entry.key));
 
-  function splitMetric(metric: string): { label: string; value: string } {
+  const splitMetric = (metric: string): { label: string; value: string } => {
     const separator = metric.indexOf(': ');
     return separator > 0 ? { label: metric.slice(0, separator), value: metric.slice(separator + 2) } : { label: '', value: metric };
-  }
+  };
 
-  const hex = (color: number): string => `#${color.toString(16).padStart(6, '0')}`;
-  const LEGEND: ReadonlyArray<{ key: LegendKey; label: string; color: string; kind: string }> = [
-    { key: 'collateral', label: 'Collateral (on-chain)', color: hex(BAR_COLORS.secured), kind: 'solid' },
-    { key: 'creditInUse', label: 'Unsecured credit', color: hex(BAR_COLORS.unsecured), kind: 'solid' },
-    { key: 'onchainDebt', label: 'Queued L1 debt', color: hex(ONCHAIN_DEBT_COLOR), kind: 'debt' },
-    { key: 'creditRoom', label: 'Credit room', color: hex(BAR_COLORS.availableCredit), kind: 'room' },
-    { key: 'netPosition', label: 'Net Δ', color: hex(DELTA_MARKER_COLOR), kind: 'delta' },
-    { key: 'dispute', label: 'Open dispute', color: hex(DISPUTE_SLEEVE_COLOR), kind: 'sleeve' },
-  ];
-  $: legend = LEGEND.filter((entry) => legendKeys.has(entry.key));
-  const TONE_MARK: Record<string, string> = { done: '✓', bounded: '≤', outside: '§' };
+  // The free part of the stage, which the camera frames and the labels stay inside.
+  onMount(() => {
+    const measure = (): void => {
+      const { left, top, right, bottom } = stage.getBoundingClientRect();
+      presentationWindow.set({ left, top, right, bottom });
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(stage);
+    return () => {
+      observer.disconnect();
+      presentationWindow.set(null);
+    };
+  });
 </script>
 
-{#if collapsed}
-  <div class="collapsed-pill" data-testid="presentation-collapsed-pill">
-    <a class="brand" href="/demo" data-sveltekit-reload title="All demos">xln</a>
-    <button type="button" class="mode-link expand" on:click={onToggleCollapse} title="Expand narration explainer card">
-      Explain ›
-    </button>
-    <span class="collapsed-step">{stepIndex >= 0 ? `Step ${stepIndex + 1}/${stepCount}` : `${stepCount} steps`}</span>
-    {#if caption}<span class="collapsed-title">{caption.title}</span>{/if}
-  </div>
-{/if}
-
-<aside
-  class="narration"
-  class:collapsed
+<div
+  class="presentation"
+  class:compact={presentation.compact}
+  style={PAPER_STYLE}
   data-testid="presentation-narration"
   data-caption-source={caption?.source ?? 'none'}
-  style={caption?.accent ? `--accent:${caption.accent}` : ''}
 >
-  <header class="top-row">
+  <header>
     <a class="brand" href="/demo" data-sveltekit-reload title="All demos">xln</a>
-    <span class="demo">{demoTitle}</span>
-    <button type="button" class="mode-link" on:click={onToggleCollapse} title="Collapse narration card for full-screen 3D stage">Hide ‹</button>
+    <span class="chapter">{presentation.title}</span>
+    <span class="part">
+      {#if chapter}<span data-testid="presentation-part">Part {chapter.index + 1} of {chapter.count}</span>{/if}
+      {#if recordedOn}<span data-testid="presentation-chains">{recordedOn}</span>{/if}
+    </span>
+    <button
+      type="button"
+      class="plain"
+      aria-expanded={presentation.detailsOpen === true}
+      data-testid="presentation-details-toggle"
+      on:click={() => present({ detailsOpen: !presentation.detailsOpen })}
+    >Details</button>
   </header>
 
-  {#if chapter}
-    <div class="chapter-strip">
-      <nav class="chapters-nav" aria-label="Story chapters">
-        {#each DEMO_STORY as item, idx}
-          <a
-            class="chapter-pill"
-            class:active={idx === chapter.index}
-            href={demoChapterHref(item.trail)}
-            data-sveltekit-reload
-            title={`${idx + 1}. ${item.title}`}
-          >{idx + 1}</a>
-        {/each}
-      </nav>
-      <span class="part" data-testid="presentation-part">Part {chapter.index + 1} of {chapter.count}</span>
-    </div>
-  {/if}
+  <div class="stage" bind:this={stage}></div>
 
-  <div class="step-line">
-    <span class="step" data-testid="presentation-step">
-      {stepIndex >= 0 ? `Step ${stepIndex + 1} of ${stepCount}` : `${stepCount} steps`}
-    </span>
-    {#if beatMarkers.length > 0 && activeBeatOrdinal > 0}
-      <span class="beat-count">Scene {activeBeatOrdinal}/{beatMarkers.length}</span>
-    {/if}
-  </div>
+  <section class="caption" aria-live="polite">
+    <h1>{caption?.title ?? 'Ready'}</h1>
+    <p>{presentation.compact ? recordedOn : sentence}</p>
+  </section>
 
-  {#if stateMachineBadge}
-    <div class="sm-strip" class:onchain={stateMachineBadge.chainMode === 'onchain'} data-testid="presentation-state-machine">
-      <span class="sm-pill mono">{stateMachineBadge.runtimeTag}</span>
-      <span class="sm-pill chain" class:onchain={stateMachineBadge.chainMode === 'onchain'}>
-        {stateMachineBadge.chainLabel}
-      </span>
-      <span class="sm-transition">
-        {stateMachineBadge.transitionLabel}{#if stateMachineBadge.actorsLabel} · <em>{stateMachineBadge.actorsLabel}</em>{/if}
-      </span>
-    </div>
-  {/if}
-
-  {#if stepDiffs.length > 0}
-    {#key stepIndex}
-      <ul class="diff-strip" data-testid="presentation-step-diffs" aria-label="Per-step state changes">
-        {#each stepDiffs as chip (chip.key)}
-          <li class={`diff-chip ${chip.tone}`} data-diff-layer={chip.layer}>
-            <span class="diff-layer">{chip.layer}</span>
-            <span class="diff-target">{chip.target}</span>
-            <strong class="diff-val">{chip.deltaText}</strong>
-          </li>
-        {/each}
-      </ul>
-    {/key}
-  {/if}
-
-  <div class="scroll-body">
-    {#if caption}
-      {#key `${stepIndex}:${caption.title}`}
-        <div class="body">
-          <h1>{caption.title}{#if caption.extraCount > 0}<em>+{caption.extraCount} more</em>{/if}</h1>
-          {#if lead}<p class="lead">{lead}</p>{/if}
-          {#if what}<p class="what">{what}</p>{/if}
-          {#if caption.badges && caption.badges.length > 0}
-            <ol class="ladder" data-testid="presentation-badges" aria-label="Finality">
-              {#each caption.badges as badge}
-                <li class={`rung ${badge.tone}`}>
-                  <span class="rung-head"><i aria-hidden="true">{TONE_MARK[badge.tone]}</i>{badge.label}</span>
-                  <span class="rung-detail">{badge.detail}</span>
-                </li>
-              {/each}
-            </ol>
-          {/if}
-          {#if metrics.length > 0}
-            <ul class="metrics" aria-label="Key metrics" data-testid="presentation-metrics">
-              {#each metrics as metric}
-                <li><strong>{metric.value}</strong>{#if metric.label}<span>{metric.label}</span>{/if}</li>
-              {/each}
-            </ul>
-          {/if}
-          {#if why}
-            <section class="glass-note">
-              <h2>State-Machine Mechanic</h2>
-              <p>{why}</p>
-            </section>
-          {/if}
-          {#if caption.tradfiParallel}
-            <section class="glass-note tradfi">
-              <h2>In Banking Terms</h2>
-              <p>{caption.tradfiParallel}</p>
-            </section>
-          {/if}
-          {#if tokenOf && rcpanAccounts.length > 0}
-            <RcpanAccountPanel accounts={rcpanAccounts} {tokenOf} compactTabs={true} />
-          {/if}
-        </div>
-      {/key}
-    {:else}
-      <div class="body">
-        <h1>Ready</h1>
-        <p class="what">Press <kbd>→</kbd> to step through the state machine, or <kbd>Space</kbd> to play.</p>
-      </div>
-    {/if}
-  </div>
-</aside>
-
-<div class="yt-dock" aria-label="State machine timeline controls">
-  <div class="yt-top">
-    {#if legend.length > 0}
-      <ul class="legend" data-testid="presentation-legend" aria-label="Account bar legend">
-        {#each legend as entry}
-          <li data-legend={entry.key}><i class={`swatch ${entry.kind}`} style={`--swatch:${entry.color}`}></i>{entry.label}</li>
-        {/each}
-      </ul>
-    {:else}
-      <span class="legend-placeholder">XLNomics · Deterministic R → E → A State Machine</span>
-    {/if}
-
-    {#if hoveredBeat}
-      <div class="beat-preview">
-        <span class={`beat-dot ${hoveredBeat.category}`}></span>
-        <strong>Step {hoveredBeat.stepIndex + 1}</strong> · {hoveredBeat.title}
-      </div>
-    {:else if collapsed && stepDiffs.length > 0}
-      <ul class="diff-strip inline" aria-label="Active frame state diffs">
-        {#each stepDiffs.slice(0, 3) as chip (chip.key)}
-          <li class={`diff-chip ${chip.tone}`}>
-            <span class="diff-layer">{chip.layer}</span>
-            <span class="diff-target">{chip.target}</span>
-            <strong class="diff-val">{chip.deltaText}</strong>
-          </li>
-        {/each}
-      </ul>
-    {/if}
-  </div>
-
-  <div class="scrubber-track-wrap">
-    <div class="beat-markers" aria-hidden="true">
-      {#each beatMarkers as marker (marker.stepIndex)}
+  <nav aria-label="Playback">
+    <button type="button" class="step-back" on:click={onPrev} disabled={stepIndex <= 0} aria-label="Previous step"><ChevronLeft size={20} /></button>
+    <button type="button" class="play" on:click={onTogglePlay} disabled={stepCount === 0} aria-label={playing ? 'Pause' : 'Play'}>
+      {#if playing}<Pause size={18} fill="currentColor" strokeWidth={0} />{:else}<Play size={18} fill="currentColor" strokeWidth={0} />{/if}
+    </button>
+    <button type="button" class="step-on" on:click={onNext} disabled={stepCount === 0} aria-label="Next step"><ChevronRight size={20} /></button>
+    <div class="track" style={`--at:${stepCount > 1 && stepIndex > 0 ? stepIndex / (stepCount - 1) : 0}`}>
+      {#each beatMarkers as beat (beat.stepIndex)}
         <button
           type="button"
-          class={`beat-tick ${marker.category}`}
-          class:passed={marker.stepIndex <= stepIndex}
-          style={`left:${marker.pct}%`}
+          class={`beat ${beat.category}`}
+          class:passed={beat.stepIndex < stepIndex}
+          class:current={beat.stepIndex === stepIndex}
+          style={`--at:${beat.pct / 100}`}
           tabindex="-1"
-          title={`Step ${marker.stepIndex + 1}: ${marker.title}`}
-          on:mouseenter={() => { hoveredBeat = marker; }}
-          on:mouseleave={() => { if (hoveredBeat === marker) hoveredBeat = null; }}
-          on:click={() => seek(marker.stepIndex)}
+          aria-label={`Step ${beat.stepIndex + 1}: ${beat.title}`}
+          on:mouseenter={() => { hoveredBeat = beat; }}
+          on:mouseleave={() => { hoveredBeat = null; }}
+          on:click={() => seek(beat.stepIndex)}
         ></button>
       {/each}
+      {#if hoveredBeat}<span class="beat-title" style={`--at:${hoveredBeat.pct / 100}`}>{hoveredBeat.title}</span>{/if}
+      <input
+        type="range"
+        min="0"
+        max={Math.max(0, stepCount - 1)}
+        value={Math.max(0, stepIndex)}
+        aria-label="Presentation step"
+        data-testid="presentation-scrubber"
+        on:input={(event) => seek(Number(event.currentTarget.value))}
+      />
     </div>
-    <input
-      class="progress"
-      type="range"
-      min="0"
-      max={Math.max(0, stepCount - 1)}
-      value={Math.max(0, stepIndex)}
-      aria-label="Presentation step"
-      data-testid="presentation-scrubber"
-      style={`--progress:${stepCount > 1 && stepIndex >= 0 ? (stepIndex / (stepCount - 1)) * 100 : 0}%`}
-      on:input={(event) => seek(Number(event.currentTarget.value))}
-    />
-  </div>
+    <span class="step" data-testid="presentation-step">{stepIndex >= 0 ? `Step ${stepIndex + 1} of ${stepCount}` : `${stepCount} steps`}</span>
+    {#if atEnd && chapter}
+      <a class="next" href={chapter.next?.href ?? '/demo'} data-sveltekit-reload data-testid="presentation-next">
+        {chapter.next ? `Next: ${chapter.next.title}` : 'All chapters'}
+      </a>
+    {/if}
+  </nav>
 
-  <div class="yt-controls">
-    <div class="transport">
-      <button
-        type="button"
-        class="tbtn icon-pill"
-        on:click={() => { if (prevBeat !== null) seek(prevBeat); }}
-        disabled={prevBeat === null}
-        title="Previous scene beat"
-      >⏮ Scene</button>
-      <button type="button" class="tbtn" on:click={onPrev} disabled={stepIndex <= 0} aria-label="Previous step">‹ Frame</button>
-      <button type="button" class="tbtn primary" on:click={onTogglePlay} disabled={stepCount === 0} aria-label={playing ? 'Pause' : 'Play'}>
-        {playing ? '❚❚ Pause' : '▶ Play'}
-      </button>
-      <button type="button" class="tbtn" on:click={onNext} disabled={stepCount === 0} aria-label="Next step">Frame ›</button>
-      <button
-        type="button"
-        class="tbtn icon-pill"
-        on:click={() => { if (nextBeat !== null) seek(nextBeat); }}
-        disabled={nextBeat === null}
-        title="Next scene beat"
-      >Scene ⏭</button>
-      <button type="button" class="tbtn speed" on:click={onCycleSpeed} aria-label="Playback speed">{speed}×</button>
-      <button
-        type="button"
-        class="tbtn density-pill"
-        class:raw={rawFrames}
-        on:click={onToggleRawFrames}
-        data-testid="presentation-density-toggle"
-        title={rawFrames ? 'Showing every raw R-frame — click for condensed Story scenes' : 'Showing Story scenes — click to inspect every raw R-frame'}
-      >{rawFrames ? 'All R-Frames' : 'Story'}</button>
-    </div>
-
-    <div class="yt-right">
-      {#if atEnd && chapter?.next}
-        <a class="up-next-pill" href={chapter.next.href} data-sveltekit-reload data-testid="presentation-next">
-          <span>Up next: {chapter.next.title}</span> <span aria-hidden="true">→</span>
-        </a>
-      {:else if atEnd && chapter}
-        <a class="up-next-pill" href="/demo" data-sveltekit-reload data-testid="presentation-next">
-          <span>All episodes</span> <span aria-hidden="true">→</span>
-        </a>
-      {:else}
-        <div class="keys"><kbd>←</kbd><kbd>→</kbd> frame <span class="sep">·</span> <kbd>Space</kbd> {playing ? 'pause' : 'play'}</div>
+  {#if presentation.detailsOpen}
+    <aside data-testid="presentation-details" aria-label="Details">
+      {#if caption}
+        <section>
+          <h2>This step</h2>
+          {#if more}<p>{more}</p>{/if}
+          {#if caption.extraCount > 0}<p>{caption.extraCount} more {caption.extraCount === 1 ? 'event' : 'events'} in the same step.</p>{/if}
+          {#if caption.badges && caption.badges.length > 0}
+            <dl class="rows" data-testid="presentation-badges" aria-label="How final it is">
+              {#each caption.badges as badge}<div class="finality"><dt>{badge.label}</dt><dd>{badge.detail}</dd></div>{/each}
+            </dl>
+          {/if}
+          {#if caption.keyMetrics && caption.keyMetrics.length > 0}
+            <dl class="rows" data-testid="presentation-metrics" aria-label="Key figures">
+              {#each caption.keyMetrics.map(splitMetric) as metric}<div><dt>{metric.label}</dt><dd>{metric.value}</dd></div>{/each}
+            </dl>
+          {/if}
+        </section>
+        {#if why}<section><h2>Why it works</h2><p>{why}</p></section>{/if}
+        {#if caption.tradfiParallel}<section><h2>In banking terms</h2><p>{caption.tradfiParallel}</p></section>{/if}
       {/if}
-    </div>
-  </div>
+
+      <section>
+        <h2>What changed</h2>
+        {#if stateMachineBadge}
+          <p data-testid="presentation-state-machine">
+            {stateMachineBadge.transitionLabel}{stateMachineBadge.actorsLabel ? `: ${stateMachineBadge.actorsLabel}` : ''}.
+            {stateMachineBadge.chainLabel}. {stateMachineBadge.runtimeTag}.
+          </p>
+        {/if}
+        {#if stepDiffs.length > 0}
+          <dl class="rows" data-testid="presentation-step-diffs">
+            {#each stepDiffs as change (change.key)}
+              <div data-change={change.kind}><dt>{change.target} <small>{change.kind}</small></dt><dd class:secured={change.tone === 'secured'} class:debt={change.tone === 'debt'}>{change.text}</dd></div>
+            {/each}
+          </dl>
+        {/if}
+      </section>
+
+      {#if tokenOf && rcpanAccounts.length > 0}<RcpanAccountPanel accounts={rcpanAccounts} {tokenOf} compactTabs />{/if}
+      {#if tokenOf && ledger}<DepositoryLedger {ledger} {tokenOf} />{/if}
+
+      <section data-testid="graph-observer-lens">
+        <h2>Whose copy is on the table</h2>
+        <p>
+          Every account is kept twice, once by each bank.
+          {#if unconfirmedAccounts === 0}Both copies agree at this step.{:else}
+            {unconfirmedAccounts === 1 ? 'One account differs' : `${unconfirmedAccounts} accounts differ`} at this step ({unconfirmedAccounts} desync):
+            one bank has signed the next entry and the other has not confirmed it yet. That is normal while money is on its way.
+          {/if}
+          {#if sourceCount > 1}{sourceCount} runtimes are on stage.{/if}
+        </p>
+        <div class="choices" role="group" aria-label="Whose copy is shown">
+          {#each LENSES as lens}
+            <button type="button" class="plain" aria-pressed={presentation.lens === lens.id} on:click={() => present({ lens: lens.id })}>{lens.label}</button>
+          {/each}
+        </div>
+      </section>
+
+      {#if legend.length > 0}
+        <section>
+          <h2>How to read the model</h2>
+          <ul class="legend" data-testid="presentation-legend">
+            {#each legend as entry}<li data-legend={entry.key}><i class:marker={entry.key === 'netPosition'} style={FLAT_MONEY[entry.key]}></i>{entry.label}</li>{/each}
+          </ul>
+        </section>
+      {/if}
+
+      <section>
+        <h2>Playback</h2>
+        {#if scene > 0}<p>Scene {scene} of {beatMarkers.length}. Keys: ← → step, Space {playing ? 'pauses' : 'plays'}, Home and End jump, D opens Details.</p>{/if}
+        <div class="choices">
+          <button type="button" class="plain" disabled={previousScene === null} on:click={() => { if (previousScene !== null) seek(previousScene); }}><SkipBack size={14} /> Scene</button>
+          <button type="button" class="plain" disabled={nextScene === null} on:click={() => { if (nextScene !== null) seek(nextScene); }}>Scene <SkipForward size={14} /></button>
+          <button type="button" class="plain" aria-label="Playback speed" on:click={onCycleSpeed}>{speed}× speed</button>
+          <button type="button" class="plain" aria-pressed={presentation.rawFrames === true} data-testid="presentation-density-toggle" on:click={onToggleRawFrames}>Every recorded frame</button>
+        </div>
+      </section>
+
+      {#if chapter}
+        <section>
+          <h2>Chapters</h2>
+          <ol class="chapters">
+            {#each DEMO_STORY as item, index}
+              <li><a href={demoChapterHref(item.trail)} data-sveltekit-reload aria-current={index === chapter.index ? 'page' : undefined}>{item.title}</a></li>
+            {/each}
+          </ol>
+        </section>
+      {/if}
+    </aside>
+  {/if}
 </div>
 
 <style>
-  .narration {
-    --accent: #34d399;
+  .presentation {
     position: fixed;
-    top: 14px;
-    left: 14px;
-    bottom: 14px;
-    width: var(--xln-present-narration-width, 400px);
-    box-sizing: border-box;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 18px 20px 16px;
-    border-radius: 22px;
-    overflow: hidden;
+    inset: 0;
     z-index: 25;
-    background: linear-gradient(165deg, rgba(20, 28, 46, 0.72) 0%, rgba(7, 11, 20, 0.8) 100%);
-    border: 1px solid rgba(255, 255, 255, 0.15);
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.24),
-      inset 0 0 0 0.5px rgba(255, 255, 255, 0.08),
-      0 24px 64px rgba(0, 0, 0, 0.62);
-    backdrop-filter: blur(32px) saturate(180%);
-    -webkit-backdrop-filter: blur(32px) saturate(180%);
-    color: #ecf2fa;
-    font-family: Inter, 'Helvetica Neue', Arial, sans-serif;
-  }
-
-  .narration.collapsed {
-    display: none;
-  }
-
-  .collapsed-pill {
-    position: fixed;
-    top: 14px;
-    left: 16px;
-    z-index: 26;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    max-width: min(520px, calc(100vw - 420px));
-    padding: 6px 12px;
-    border-radius: 999px;
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    background: linear-gradient(160deg, rgba(20, 28, 46, 0.74) 0%, rgba(7, 11, 20, 0.84) 100%);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 14px 36px rgba(0, 0, 0, 0.5);
-    backdrop-filter: blur(28px) saturate(180%);
-    -webkit-backdrop-filter: blur(28px) saturate(180%);
-    color: #ecf2fa;
-    font-family: Inter, 'Helvetica Neue', Arial, sans-serif;
-  }
-
-  .collapsed-step {
-    color: #34d399;
-    font: 700 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
-    white-space: nowrap;
-  }
-
-  .collapsed-title {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: #d6e2f0;
-    font-size: 12.5px;
-    font-weight: 600;
-  }
-
-  .top-row {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-  }
-
-  .brand {
-    font: 800 20px/1 Inter, 'Helvetica Neue', Arial, sans-serif;
-    letter-spacing: -0.025em;
-    color: #ffffff;
-    text-decoration: none;
-  }
-
-  .demo {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: #93a8c2;
-    font-size: 11.5px;
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-  }
-
-  .mode-link {
-    padding: 4px 10px;
-    border-radius: 999px;
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    background: rgba(255, 255, 255, 0.07);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
-    color: #d8e6f5;
-    font: 600 11px/1.1 ui-monospace, SFMono-Regular, Menlo, monospace;
-    text-decoration: none;
-    white-space: nowrap;
-    cursor: pointer;
-  }
-
-  .mode-link.expand {
-    border-color: rgba(52, 211, 153, 0.5);
-    background: rgba(52, 211, 153, 0.16);
-    color: #ffffff;
-  }
-
-  .mode-link:hover {
-    border-color: rgba(74, 222, 128, 0.5);
-    color: #ffffff;
-  }
-
-  .chapter-strip {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-  }
-
-  .chapters-nav {
-    flex: 1;
-    display: flex;
-    gap: 4px;
-  }
-
-  .chapter-pill {
-    flex: 1;
     display: grid;
-    place-items: center;
-    height: 24px;
-    border-radius: 999px;
-    border: 1px solid rgba(255, 255, 255, 0.11);
-    background: rgba(255, 255, 255, 0.04);
-    color: #93a8c2;
-    font: 700 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
-    text-decoration: none;
-    transition: all 140ms ease;
-  }
-
-  .chapter-pill:hover {
-    border-color: rgba(255, 255, 255, 0.28);
-    color: #ffffff;
-  }
-
-  .chapter-pill.active {
-    border-color: rgba(52, 211, 153, 0.65);
-    background: rgba(52, 211, 153, 0.2);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
-    color: #ffffff;
-  }
-
-  .part {
-    color: #889eb8;
-    font: 600 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-    white-space: nowrap;
-  }
-
-  .step-line {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-
-  .step {
-    color: var(--accent);
-    font: 700 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-  }
-
-  .beat-count {
-    color: #7d93ad;
-    font: 600 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
-  }
-
-  .sm-strip {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 5px;
-    padding: 7px 9px;
-    border-radius: 12px;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    background: rgba(255, 255, 255, 0.04);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
-  }
-
-  .sm-strip.onchain {
-    border-color: rgba(52, 211, 153, 0.34);
-    background: rgba(16, 185, 129, 0.09);
-  }
-
-  .sm-pill {
-    padding: 2px 7px;
-    border-radius: 999px;
-    font: 700 10px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace;
-    letter-spacing: 0.04em;
-    white-space: nowrap;
-  }
-
-  .sm-pill.mono {
-    background: rgba(255, 255, 255, 0.08);
-    color: #dbe7f4;
-  }
-
-  .sm-pill.chain {
-    background: rgba(56, 189, 248, 0.15);
-    border: 1px solid rgba(56, 189, 248, 0.32);
-    color: #7dd3fc;
-  }
-
-  .sm-pill.chain.onchain {
-    background: rgba(34, 197, 94, 0.2);
-    border-color: rgba(74, 222, 128, 0.45);
-    color: #86efac;
-  }
-
-  .sm-transition {
-    font-size: 11.5px;
-    font-weight: 600;
-    color: #dce7f5;
-  }
-
-  .sm-transition em {
-    font-style: normal;
-    color: #93a8c2;
-  }
-
-  .diff-strip {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 5px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-    animation: narration-in 220ms ease-out;
-  }
-
-  .diff-strip.inline {
-    flex-wrap: nowrap;
-    overflow: hidden;
-  }
-
-  .diff-chip {
-    --chip: #38bdf8;
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    max-width: 100%;
-    padding: 3px 8px 3px 6px;
-    border-radius: 999px;
-    border: 1px solid color-mix(in srgb, var(--chip) 46%, rgba(255, 255, 255, 0.12));
-    background: color-mix(in srgb, var(--chip) 13%, rgba(12, 18, 32, 0.58));
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
-    font: 600 10.5px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
-    color: #e6eff9;
-    white-space: nowrap;
-  }
-
-  .diff-chip.collateral { --chip: #34d399; }
-  .diff-chip.payment { --chip: #38bdf8; }
-  .diff-chip.risk { --chip: #fb7185; }
-  .diff-chip.dispute { --chip: #fbbf24; }
-  .diff-chip.debt { --chip: #f87171; }
-  .diff-chip.policy { --chip: #94a3b8; }
-
-  .diff-layer {
-    padding: 1px 5px;
-    border-radius: 999px;
-    background: color-mix(in srgb, var(--chip) 26%, transparent);
-    color: var(--chip);
-    font-size: 9.5px;
-    font-weight: 800;
-    letter-spacing: 0.03em;
-  }
-
-  .diff-target {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    color: #c8d7e8;
-  }
-
-  .diff-val {
-    color: #ffffff;
-    font-weight: 800;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .scroll-body {
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow-y: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding-right: 2px;
-  }
-
-  .body {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    animation: narration-in 280ms ease-out;
-  }
-
-  h1 {
-    margin: 0;
-    font-size: clamp(19px, 1.68vw, 24px);
-    line-height: 1.18;
-    font-weight: 740;
-    letter-spacing: -0.018em;
-    color: #ffffff;
-  }
-
-  h1 em {
-    margin-left: 8px;
-    font-size: 0.55em;
-    font-style: normal;
-    font-weight: 600;
-    color: #8ca2bc;
-    vertical-align: middle;
-  }
-
-  .lead {
-    margin: 0;
-    color: var(--accent);
-    font-size: 14px;
-    line-height: 1.38;
-    font-weight: 600;
-  }
-
-  .what {
-    margin: 0;
-    color: #d6e1ee;
-    font-size: 14px;
-    line-height: 1.48;
-  }
-
-  .glass-note {
-    padding: 9px 12px;
-    border-radius: 13px;
-    background: rgba(255, 255, 255, 0.045);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
-  }
-
-  .glass-note.tradfi {
-    background: rgba(251, 191, 36, 0.06);
-    border-color: rgba(251, 191, 36, 0.18);
-  }
-
-  h2 {
-    margin: 0 0 3px;
-    color: #8cb0d4;
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 0.11em;
-    text-transform: uppercase;
-  }
-
-  .glass-note.tradfi h2 {
-    color: #f6c453;
-  }
-
-  .glass-note p {
-    margin: 0;
-    color: #dce6f2;
-    font-size: 13px;
-    line-height: 1.44;
-  }
-
-  .metrics {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
-    gap: 7px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-
-  .metrics li {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    padding: 8px 10px;
-    border-radius: 12px;
-    background: rgba(52, 211, 153, 0.08);
-    border: 1px solid rgba(52, 211, 153, 0.22);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
-  }
-
-  .metrics strong {
-    color: #ffffff;
-    font-size: clamp(14px, 1.1vw, 17px);
-    line-height: 1.15;
-    font-weight: 740;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .metrics span {
-    color: #9cb5cc;
-    font-size: 10.5px;
-    line-height: 1.25;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-  }
-
-  .ladder {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 7px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-
-  .rung {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding: 9px 10px;
-    border-radius: 12px;
-    border: 1px solid color-mix(in srgb, var(--rung) 55%, transparent);
-    background: color-mix(in srgb, var(--rung) 11%, transparent);
-  }
-
-  .rung.done { --rung: #34d399; }
-  .rung.bounded { --rung: #f5b942; }
-  .rung.outside { --rung: #94a3b8; }
-
-  .rung-head {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    color: #ffffff;
-    font-size: 13px;
-    font-weight: 700;
-  }
-
-  .rung-head i {
-    display: grid;
-    place-items: center;
-    width: 18px;
-    height: 18px;
-    border-radius: 50%;
-    background: var(--rung);
-    color: #041018;
-    font-style: normal;
-    font-size: 11px;
-    font-weight: 800;
-  }
-
-  .rung-detail {
-    color: #d3dde9;
-    font-size: 11.5px;
-    line-height: 1.35;
-  }
-
-  /* Floating YouTube Explainer Scrubber Dock */
-  .yt-dock {
-    --accent: #34d399;
-    position: fixed;
-    left: calc(var(--xln-present-narration-width, 400px) + 28px);
-    right: 16px;
-    bottom: 14px;
-    z-index: 25;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 11px 16px 12px;
-    border-radius: 20px;
-    background: linear-gradient(165deg, rgba(20, 28, 46, 0.7) 0%, rgba(7, 11, 20, 0.8) 100%);
-    border: 1px solid rgba(255, 255, 255, 0.15);
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.22),
-      0 20px 50px rgba(0, 0, 0, 0.58);
-    backdrop-filter: blur(30px) saturate(180%);
-    -webkit-backdrop-filter: blur(30px) saturate(180%);
-    color: #e8eef6;
-    font-family: Inter, 'Helvetica Neue', Arial, sans-serif;
-  }
-
-  .yt-top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    min-height: 18px;
-  }
-
-  .legend-placeholder {
-    color: #7d93ad;
-    font: 600 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
-    letter-spacing: 0.04em;
-  }
-
-  .legend {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 5px 14px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-    color: #cdd9e7;
-    font-size: 12px;
-    font-weight: 500;
-  }
-
-  .legend li {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-
-  .swatch {
-    display: inline-block;
-    width: 16px;
-    height: 6px;
-    border-radius: 999px;
-    background: var(--swatch);
-  }
-
-  .swatch.debt {
-    background: repeating-linear-gradient(90deg, var(--swatch) 0 4px, #fca5a5 4px 6px);
-  }
-
-  .swatch.sleeve {
-    background: color-mix(in srgb, var(--swatch) 28%, transparent);
-    border: 1.5px solid var(--swatch);
-    box-sizing: border-box;
-  }
-
-  .swatch.room {
-    background: color-mix(in srgb, var(--swatch) 38%, transparent);
-  }
-
-  .swatch.delta {
-    width: 2.5px;
-    height: 12px;
-    border-radius: 1px;
-    box-shadow: 0 0 6px var(--swatch);
-  }
-
-  .beat-preview {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    max-width: 52%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    padding: 2px 9px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.08);
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    font-size: 11.5px;
-    color: #e8eef6;
-  }
-
-  .scrubber-track-wrap {
-    position: relative;
-    height: 18px;
-    display: flex;
-    align-items: center;
-  }
-
-  .beat-markers {
-    position: absolute;
-    left: 6px;
-    right: 6px;
-    top: 0;
-    bottom: 0;
+    grid-template: 'header details' auto 'stage details' minmax(0, 1fr) 'caption details' auto 'nav details' auto / minmax(0, 1fr) auto;
+    color: var(--ink);
+    font: 400 15px/1.5 Inter, 'Helvetica Neue', Arial, sans-serif;
     pointer-events: none;
   }
+  header, nav, aside { pointer-events: auto; }
+  /* The model may run out of the picture, never under the words. */
+  header, .caption, nav { background: var(--paper); }
+  header { grid-area: header; display: flex; align-items: baseline; gap: 14px; padding: 18px 28px 10px; }
+  .brand { color: inherit; font-size: 20px; font-weight: 750; letter-spacing: -0.02em; text-decoration: none; }
+  .chapter { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .part { display: flex; gap: 14px; color: var(--quiet); white-space: nowrap; }
+  header button { margin-left: auto; }
+  .stage { grid-area: stage; min-width: 0; min-height: 0; }
 
-  .beat-tick {
+  /* Room for the longest caption is always kept, so the model never shifts between steps. */
+  .caption { grid-area: caption; box-sizing: border-box; min-height: clamp(112px, 9.2vw, 180px); padding: 10px 28px 0; }
+  h1 { margin: 0; font-size: clamp(24px, 2.05vw, 40px); font-weight: 650; line-height: 1.2; letter-spacing: -0.015em; text-wrap: balance; }
+  .caption p { max-width: 74ch; margin: 6px 0 0; font-size: clamp(16px, 1.25vw, 24px); line-height: 1.42; text-wrap: pretty; }
+
+  nav { grid-area: nav; display: flex; align-items: center; gap: 6px; padding: 0 28px 20px; }
+  nav > button {
+    display: grid; flex: none; width: 40px; height: 40px; place-items: center; padding: 0;
+    border: 0; border-radius: 50%; background: none; color: inherit; cursor: pointer;
+  }
+  nav > button:hover:not(:disabled) { background: rgba(31, 33, 36, 0.08); }
+  nav > .play, nav > .play:hover:not(:disabled) { background: var(--ink); color: var(--model); }
+  button:disabled { opacity: 0.35; cursor: default; }
+  .track { --thumb: 14px; position: relative; flex: 1; min-width: 40px; height: 40px; margin: 0 14px; }
+  /* A thumb travels its own width less than the track; dots and the line follow its middle. */
+  .track, .beat, .beat-title { --along: calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--at)); }
+  .track input {
+    --xln-slider-hit-height: 40px; --xln-slider-track-height: 2px; --xln-slider-thumb-size: var(--thumb); --xln-slider-progress: var(--along);
+    --xln-slider-fill: var(--ink); --xln-slider-track: var(--rail);
     position: absolute;
-    top: 50%;
-    width: 7px;
-    height: 7px;
-    padding: 0;
-    transform: translate(-50%, -50%);
-    border-radius: 50%;
-    border: 1px solid rgba(3, 5, 10, 0.85);
-    background: #94a3b8;
-    cursor: pointer;
-    pointer-events: auto;
-    z-index: 3;
-    transition: transform 120ms ease, box-shadow 120ms ease;
+  }
+  .track input::-webkit-slider-thumb { border-radius: 50%; background: var(--ink); box-shadow: none; }
+  .track input::-moz-range-thumb { border-radius: 50%; background: var(--ink); box-shadow: none; }
+  .beat { position: absolute; z-index: 1; top: 16px; left: var(--along); width: 8px; height: 8px; margin-left: -4px; padding: 0; border: 2px solid var(--rail); border-radius: 50%; background: var(--paper); cursor: pointer; }
+  .beat.passed { border-color: var(--ink); }
+  .beat.dispute, .beat.debt { border-color: var(--debt); }
+  .beat.current { visibility: hidden; }
+  .beat-title { position: absolute; bottom: 34px; left: var(--along); transform: translateX(-50%); padding: 4px 8px; border-radius: 4px; background: var(--ink); color: var(--model); font-size: 14px; white-space: nowrap; }
+  .step { color: var(--quiet); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .next { margin-left: 14px; color: inherit; font-weight: 600; text-underline-offset: 3px; }
+
+  .plain {
+    display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 0 12px;
+    border: 1px solid var(--rail); border-radius: 6px; background: var(--model); color: inherit; font: inherit; cursor: pointer;
+  }
+  .plain:hover:not(:disabled) { border-color: var(--ink); }
+  .plain[aria-pressed='true'], .plain[aria-expanded='true'] { border-color: var(--ink); background: var(--ink); color: var(--model); }
+
+  aside {
+    grid-area: details; position: relative; box-sizing: border-box; width: clamp(360px, 29vw, 460px); padding: 22px 24px 28px;
+    overflow-y: auto; border-left: 1px solid var(--rail); background: var(--model);
+  }
+  aside > :global(* + *) { margin-top: 22px; }
+  aside h2, aside :global(.sheet h2) { margin: 0 0 6px; font-size: 16px; font-weight: 650; }
+  aside p { margin: 0 0 8px; }
+  .rows { margin: 0; }
+  .rows > div { display: flex; justify-content: space-between; gap: 14px; padding: 5px 0; border-top: 1px solid #e4e0d8; }
+  .rows > .finality { display: block; }
+  .finality dt { font-weight: 600; }
+  .finality dd { margin: 0; text-align: left; }
+  dt small { margin-left: 4px; color: var(--quiet); font-size: 13px; }
+  dd { margin: 0; font-variant-numeric: tabular-nums; text-align: right; }
+  dd.secured { color: var(--securedText); }
+  dd.debt { color: var(--debtText); }
+  .choices { display: flex; flex-wrap: wrap; gap: 6px; }
+  .legend { margin: 0; padding: 0; list-style: none; }
+  .legend li { display: grid; grid-template-columns: 34px 1fr; align-items: center; gap: 12px; padding: 4px 0; }
+  .legend i { height: 14px; }
+  .legend i.marker { width: 4px; height: 18px; justify-self: center; }
+  .chapters { margin: 0; padding-left: 22px; }
+  .chapters a { color: inherit; text-underline-offset: 3px; }
+  .chapters a[aria-current] { font-weight: 650; text-decoration: none; }
+
+  @media (max-width: 700px) {
+    .presentation { grid-template: 'header' auto 'stage' minmax(0, 1fr) 'caption' auto 'details' auto 'nav' auto / minmax(0, 1fr); }
+    header { display: grid; grid-template: 'brand chapter button' auto 'part part button' auto / auto minmax(0, 1fr) auto; align-items: center; gap: 0 9px; padding: 10px 16px 8px; font-size: 14px; }
+    header button { grid-area: button; }
+    .brand { font-size: 18px; }
+    .part { grid-area: part; gap: 9px; font-size: 13px; }
+    .caption { min-height: 134px; padding: 8px 16px 4px; }
+    h1 { font-size: 21px; }
+    .caption p { font-size: 16px; }
+    nav { flex-wrap: wrap; gap: 2px; padding: 0 10px calc(8px + env(safe-area-inset-bottom)); }
+    .track { order: -1; flex-basis: 100%; height: 28px; margin: 0 8px; }
+    .track input { --xln-slider-hit-height: 28px; }
+    .beat { top: 11px; width: 6px; height: 6px; margin-left: -3px; border-width: 1.5px; }
+    .beat-title { bottom: 24px; }
+    .step { margin-left: auto; padding-right: 6px; font-size: 14px; }
+    aside { width: auto; height: 46dvh; border-top: 1px solid var(--rail); border-left: 0; padding: 14px 16px 20px; }
+    .next { position: absolute; right: 16px; bottom: calc(52px + env(safe-area-inset-bottom)); padding: 2px 0; background: var(--paper); }
   }
 
-  .beat-tick:hover {
-    transform: translate(-50%, -50%) scale(1.65);
-  }
-
-  .beat-tick.collateral, .beat-dot.collateral { background: #4ade80; }
-  .beat-tick.payment, .beat-dot.payment { background: #38bdf8; }
-  .beat-tick.dispute, .beat-dot.dispute { background: #fbbf24; }
-  .beat-tick.debt, .beat-dot.debt { background: #f87171; }
-  .beat-tick.setup, .beat-dot.setup { background: #cbd5e1; }
-
-  .beat-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    flex-shrink: 0;
-  }
-
-  .progress {
-    position: relative;
-    z-index: 2;
-    width: 100%;
-    height: 16px;
-    margin: 0;
-    appearance: none;
-    background: linear-gradient(90deg, #34d399 var(--progress), rgba(255, 255, 255, 0.16) var(--progress)) center / 100% 5px no-repeat;
-    border-radius: 999px;
-    cursor: pointer;
-  }
-
-  .progress::-webkit-slider-thumb {
-    appearance: none;
-    width: 14px;
-    height: 14px;
-    border-radius: 50%;
-    background: #ffffff;
-    border: 2px solid #34d399;
-    box-shadow: 0 0 12px rgba(52, 211, 153, 0.7);
-  }
-
-  .progress::-moz-range-thumb {
-    width: 14px;
-    height: 14px;
-    border-radius: 50%;
-    background: #ffffff;
-    border: 2px solid #34d399;
-  }
-
-  .yt-controls {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-  }
-
-  .transport {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-
-  .tbtn {
-    height: 30px;
-    padding: 0 11px;
-    border-radius: 999px;
-    border: 1px solid rgba(255, 255, 255, 0.13);
-    background: rgba(255, 255, 255, 0.055);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
-    color: #e4edf7;
-    font: 600 12px/1 Inter, 'Helvetica Neue', Arial, sans-serif;
-    cursor: pointer;
-    white-space: nowrap;
-    transition: all 140ms ease;
-  }
-
-  .tbtn.icon-pill {
-    color: #a9bdd4;
-    font-size: 11.5px;
-  }
-
-  .tbtn:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.12);
-    border-color: rgba(255, 255, 255, 0.28);
-    color: #ffffff;
-  }
-
-  .tbtn:disabled {
-    opacity: 0.32;
-    cursor: default;
-  }
-
-  .tbtn.primary {
-    padding: 0 16px;
-    border-color: rgba(52, 211, 153, 0.65);
-    background: linear-gradient(180deg, rgba(52, 211, 153, 0.3) 0%, rgba(16, 185, 129, 0.22) 100%);
-    color: #ffffff;
-    font-weight: 700;
-  }
-
-  .tbtn.speed {
-    min-width: 44px;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  }
-
-  .tbtn.density-pill {
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 11px;
-    color: #b8cbe0;
-  }
-
-  .tbtn.density-pill.raw {
-    border-color: rgba(56, 189, 248, 0.55);
-    background: rgba(56, 189, 248, 0.18);
-    color: #e0f2fe;
-  }
-
-  .yt-right {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-  }
-
-  .up-next-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    padding: 6px 14px;
-    border-radius: 999px;
-    background: linear-gradient(180deg, #34d399 0%, #10b981 100%);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 8px 24px rgba(16, 185, 129, 0.32);
-    color: #02180e;
-    font-size: 12.5px;
-    font-weight: 750;
-    text-decoration: none;
-    white-space: nowrap;
-    cursor: pointer;
-  }
-
-  .up-next-pill:hover {
-    filter: brightness(1.07);
-  }
-
-  .keys {
-    color: #849bb5;
-    font-size: 12px;
-    white-space: nowrap;
-  }
-
-  .sep {
-    margin: 0 4px;
-  }
-
-  kbd {
-    display: inline-block;
-    min-width: 17px;
-    margin: 0 2px;
-    padding: 2px 5px;
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    border-bottom-width: 2px;
-    border-radius: 5px;
-    background: rgba(255, 255, 255, 0.07);
-    color: #d8e4f2;
-    font: 600 11px/1.1 ui-monospace, SFMono-Regular, Menlo, monospace;
-    text-align: center;
-  }
-
-  @keyframes narration-in {
-    from { opacity: 0; transform: translateY(4px); }
-    to { opacity: 1; transform: none; }
-  }
-
-  @media (max-width: 900px) {
-    .narration {
-      top: auto;
-      left: 8px;
-      right: 8px;
-      bottom: 106px;
-      width: auto;
-      height: 36dvh;
-      padding: 12px 14px;
-      border-radius: 18px;
-    }
-
-    .yt-dock {
-      left: 8px;
-      right: 8px;
-      bottom: 8px;
-      padding: 9px 12px;
-      border-radius: 16px;
-    }
-
-    .tbtn.icon-pill, .keys {
-      display: none;
-    }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .body { animation: none; }
-  }
+  /* In a page of the docs: the scene, its title, where it was recorded and one button. */
+  .compact { grid-template: 'stage stage' minmax(0, 1fr) 'nav caption' auto / auto minmax(0, 1fr); align-items: center; }
+  .compact .stage { align-self: stretch; }
+  .compact header, .compact .step-back, .compact .step-on, .compact .track, .compact .step, .compact .next, .compact aside { display: none; }
+  .compact nav { padding: 0 0 5px 6px; }
+  .compact nav > button { width: 26px; height: 26px; }
+  .compact .caption { align-self: stretch; min-height: 0; padding: 2px 8px 4px 6px; }
+  .compact h1 { overflow: hidden; font-size: 13px; letter-spacing: 0; text-overflow: ellipsis; white-space: nowrap; }
+  .compact .caption p { margin: 0; color: var(--quiet); font-size: 12px; line-height: 1.25; }
 </style>

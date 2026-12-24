@@ -13,8 +13,8 @@ export const SETTLEMENT_ASSET =
 
 /** The three-layer finality model. */
 export const FINALITY_MODEL =
-  "Irrevocable between the two banks once both sign, and enforceable on-chain up to the account's collateral; " +
-  'above that it is an unsecured claim. Settlement in the asset happens when collateral covers it or it moves on-chain; ' +
+  "Irrevocable between the two banks once both sign; the chain enforces it only up to the account's collateral. " +
+  'Above that it is an unsecured claim. Settlement in the asset happens when collateral covers it or it moves on-chain; ' +
   'legal finality depends on system designation.';
 
 /** Hash-locked payments are conditional payments, not payment-versus-payment. */

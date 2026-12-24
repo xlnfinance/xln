@@ -703,6 +703,7 @@ export async function ahb(env: RuntimeReplica): Promise<void> {
       }]
     }]);
     // Tick 2: Hub receives proposal, validates, ACKs back
+    announce(env, AHB_ACCOUNTS.creditLine(bobCreditAmount));
     await process(env);
     // Tick 3: Bob receives ACK, commits frame
     await process(env);
@@ -725,7 +726,6 @@ export async function ahb(env: RuntimeReplica): Promise<void> {
     // Verify bilateral sync
     assertBilateralSync(env, bob.id, hub.id, USDC_TOKEN_ID, 'Frame 9 - Bob Credit Extension');
 
-    tell(env, AHB_ACCOUNTS.creditLine(bobCreditAmount));
     await process(env);
 
     // ============================================================================
@@ -769,25 +769,24 @@ export async function ahb(env: RuntimeReplica): Promise<void> {
       }]
     }]);
 
+    // Every frame below is one step of the payment, announced as what that frame leaves behind.
+    announce(env, AHB_PAYMENTS.held(payment1, senderLock1));
     await process(env);
 
-    // Frame 11: Hub + Alice process (Hub forwards to Bob, Alice gets ACK)
-    console.log('🏃 FRAME 11: Hub forwards, Alice commits');
     announce(env, AHB_PAYMENTS.forward);
     await process(env);
 
+    announce(env, AHB_PAYMENTS.paid);
     await process(env);
 
-    // Frame 12: Bob ACKs Hub
-    console.log('🏃 FRAME 12: Bob ACKs Hub');
+    announce(env, AHB_PAYMENTS.collected);
     await process(env);
 
-    // Frame 13: Hub commits H-B (receives Bob's ACK)
-    console.log('🏃 FRAME 13: Hub commits H-B');
+    announce(env, AHB_PAYMENTS.bothSigned);
     await process(env);
 
     // How many frames an HTLC settlement takes is a property of the payment
-    // path - the secret still travels back B->H->A after frame 13 - so an
+    // path - the secret travels back B->H->A after the lock reaches Bob - so an
     // assertion about settled balances must wait for quiescence rather than
     // re-count frames here. The ordering assertions further down deliberately
     // do not drain: they are about what has NOT happened yet.

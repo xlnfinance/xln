@@ -11,6 +11,9 @@ import { capturePageScreenshot } from '../../../utils/e2e-screenshots';
 
 const TRAILS = ['ahb', 'lock-ahb', 'swap', 'settle', 'dispute-lifecycle', 'bank-default'] as const;
 
+/** The emptiest chapter fills over twice as much of its stage with banks, bars and the Depository. */
+const MODEL_SHARE = 0.05;
+
 const narration = (page: Page) => page.getByTestId('presentation-narration');
 
 const currentStep = async (page: Page): Promise<number> => {
@@ -23,12 +26,21 @@ const currentStep = async (page: Page): Promise<number> => {
 const narrationTitle = async (page: Page): Promise<string> =>
   ((await narration(page).locator('h1').textContent()) ?? '').trim();
 
+/** Everything beyond one title and one sentence is behind this switch. */
+const openDetails = async (page: Page): Promise<void> => {
+  await expect(page.getByTestId('presentation-details')).toHaveCount(0);
+  await page.getByTestId('presentation-details-toggle').click();
+  await expect(page.getByTestId('presentation-details')).toBeVisible();
+};
+
 /**
- * Share of stage pixels brighter than the navy background. The WebGL canvas is read from a
- * composited screenshot, so it does not depend on preserveDrawingBuffer.
+ * Share of the free stage that is not bare paper. No caption lies over this part of the canvas,
+ * and it is read from a composited screenshot, so it does not depend on preserveDrawingBuffer.
  */
-const litStageShare = async (page: Page): Promise<number> => {
-  const png = await page.locator('.graph3d-panel canvas').first().screenshot();
+const modelShare = async (page: Page): Promise<number> => {
+  const clip = await narration(page).locator('.stage').boundingBox();
+  if (!clip) throw new Error('EMBED_DEMO_STAGE_MISSING');
+  const png = await page.screenshot({ clip });
   return page.evaluate(async (base64) => {
     // Decoded from bytes, not fetched: the page's CSP rightly refuses data: connections.
     const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
@@ -36,16 +48,32 @@ const litStageShare = async (page: Page): Promise<number> => {
     const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
     const context = canvas.getContext('2d');
     if (!context) throw new Error('EMBED_DEMO_SAMPLE_CONTEXT_UNAVAILABLE');
+    const header = document.querySelector('[data-testid="presentation-narration"] header');
+    if (!header) throw new Error('EMBED_DEMO_HEADER_MISSING');
+    context.fillStyle = getComputedStyle(header).backgroundColor;
+    context.fillRect(0, 0, 1, 1);
+    const paper = context.getImageData(0, 0, 1, 1).data;
     context.drawImage(bitmap, 0, 0);
     const { data } = context.getImageData(0, 0, bitmap.width, bitmap.height);
-    let lit = 0;
+    let model = 0;
     let sampled = 0;
     for (let index = 0; index < data.length; index += 4 * 53) {
       sampled += 1;
-      if (data[index]! + data[index + 1]! + data[index + 2]! > 150) lit += 1;
+      const difference = [0, 1, 2].reduce((sum, channel) => sum + Math.abs(data[index + channel]! - paper[channel]!), 0);
+      if (difference > 30) model += 1;
     }
-    return lit / sampled;
+    return model / sampled;
   }, png.toString('base64'));
+};
+
+/** Goes to the first step whose title matches, one key press at a time. */
+const advanceTo = async (page: Page, pattern: RegExp): Promise<void> => {
+  for (let press = 0; press < 60 && !pattern.test(await narrationTitle(page)); press += 1) {
+    const step = await currentStep(page);
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(() => currentStep(page), { timeout: 10_000 }).toBe(step + 1);
+  }
+  expect(await narrationTitle(page)).toMatch(pattern);
 };
 
 const openPresentation = async (page: Page, trail: string): Promise<void> => {
@@ -61,8 +89,11 @@ test.describe('presenter demo', () => {
       await timedStep(`embed_demo.${trail}.open`, async () => openPresentation(page, trail));
       await capturePageScreenshot(page, test.info(), `${trail}-1-open.png`, { fullPage: false });
       await expect(page.getByTestId('presentation-part')).toContainText(`Part ${TRAILS.indexOf(trail) + 1} of ${TRAILS.length}`);
-      // The Depository's own balances are on stage from the first step.
+      // The Depository's own balances are one click away from the first step.
+      await openDetails(page);
       await expect(page.getByTestId('depository-ledger')).toBeVisible({ timeout: 15_000 });
+      await page.keyboard.press('d');
+      await expect(page.getByTestId('presentation-details')).toHaveCount(0);
       // The duplicate dock strip is not drawn in a presentation; the card carries the controls.
       await expect(page.getByTestId('network-machine-scrubber')).toBeHidden();
 
@@ -80,8 +111,8 @@ test.describe('presenter demo', () => {
 
       // The stage is drawn, not a blank canvas.
       await expect
-        .poll(() => litStageShare(page), { timeout: 15_000, message: 'stage should render banks and bars' })
-        .toBeGreaterThan(0.004);
+        .poll(() => modelShare(page), { timeout: 15_000, message: 'stage should render banks and bars' })
+        .toBeGreaterThan(MODEL_SHARE);
 
       // Space plays, Space again pauses.
       const beforePlay = await currentStep(page);
@@ -92,8 +123,9 @@ test.describe('presenter demo', () => {
       await page.waitForTimeout(2_500);
       expect(await currentStep(page)).toBeLessThanOrEqual(paused + 1);
 
-      // The last step offers what comes next in the story, with a legend for what is drawn.
+      // The last step offers what comes next in the story; Details hold a legend for what is drawn.
       await page.keyboard.press('End');
+      await openDetails(page);
       await expect(page.getByTestId('presentation-legend').locator('li').first()).toBeVisible({ timeout: 10_000 });
       const next = page.getByTestId('presentation-next');
       await expect(next).toBeVisible({ timeout: 10_000 });
@@ -106,17 +138,10 @@ test.describe('presenter demo', () => {
   test('a failed bank\'s debts stand in a first-come queue on the Depository ledger', { tag: '@functional' }, async ({ page }) => {
     test.setTimeout(120_000);
     await timedStep('embed_demo.bank_default_queue.open', async () => openPresentation(page, 'bank-default'));
+    await openDetails(page);
     const ledger = page.getByTestId('depository-ledger');
-    const advanceTo = async (pattern: RegExp): Promise<void> => {
-      for (let press = 0; press < 60 && !pattern.test(await narrationTitle(page)); press += 1) {
-        const step = await currentStep(page);
-        await page.keyboard.press('ArrowRight');
-        await expect.poll(() => currentStep(page), { timeout: 10_000 }).toBe(step + 1);
-      }
-      expect(await narrationTitle(page)).toMatch(pattern);
-    };
     // Two unsecured claims queue oldest-first while Hub's reserve is empty.
-    await advanceTo(/^Bob's claim becomes Hub's debt/);
+    await advanceTo(page, /^Bob's claim becomes Hub's debt/);
     await expect(ledger).toContainText('Debts, first-come queue');
     const debts = ledger.locator('li[data-ledger-row^="debt:"]');
     await expect(debts).toHaveCount(2);
@@ -124,7 +149,7 @@ test.describe('presenter demo', () => {
     await expect(debts.nth(1)).toContainText('Hub owes Bob');
     await capturePageScreenshot(page, test.info(), 'bank-default-queue.png', { fullPage: false });
     // Enforcement pays the head of the queue in full before the next claim.
-    await advanceTo(/^The queue is paid first-come/);
+    await advanceTo(page, /^The queue is paid first-come/);
     await expect(debts).toHaveCount(1);
     await expect(debts.first()).toContainText('Hub owes Bob');
     await capturePageScreenshot(page, test.info(), 'bank-default-enforced.png', { fullPage: false });
@@ -140,6 +165,7 @@ test.describe('presenter demo', () => {
     await timedStep('embed_demo.ahb_finality.open', async () => openPresentation(page, 'ahb'));
     // The setup is condensed: the presentation opens on the starting point it summarises.
     await expect(narration(page).locator('h1')).toHaveText(/^Starting point/);
+    await openDetails(page);
     let found = false;
     for (let press = 0; press < 40 && !found; press += 1) {
       await page.keyboard.press('ArrowRight');
@@ -147,9 +173,34 @@ test.describe('presenter demo', () => {
       found = await page.getByTestId('presentation-badges').isVisible();
     }
     expect(found, 'a finality ladder should appear within the first payment').toBe(true);
-    await expect(page.getByTestId('presentation-badges').locator('li')).toHaveText([/^.?Bilateral/, /^.?On-chain/, /^.?Legal/]);
-    // The narration speaks for itself: no per-frame runtime line under an authored step.
-    await expect(page.getByTestId('presentation-observed')).toHaveCount(0);
+    await expect(page.getByTestId('presentation-badges').locator('dt')).toHaveText([/^Bilateral/, /^On-chain/, /^Legal/]);
+    // The narration speaks for itself: an authored step, not a description of the runtime frame.
+    await expect(narration(page)).toHaveAttribute('data-caption-source', 'cue');
+  });
+
+  test('money moves between two steps and the stage comes to rest', { tag: '@functional' }, async ({ page }) => {
+    test.setTimeout(120_000);
+    await timedStep('embed_demo.ahb_motion.open', async () => openPresentation(page, 'ahb'));
+    await advanceTo(page, /^Hub passes the payment on to Bob/);
+    const moving = () => page.locator('.graph3d-panel canvas').evaluate((canvas) => (
+      (canvas as HTMLCanvasElement & { xlnGraphSnapshot: { moving: boolean } }).xlnGraphSnapshot.moving
+    ));
+    await expect.poll(moving, { timeout: 10_000 }).toBe(false);
+    // The payment is resolved in the account that is already on stage: only its money moves.
+    const moved = page.evaluate(() => new Promise<boolean>((resolve) => {
+      const canvas = document.querySelector('.graph3d-panel canvas') as HTMLCanvasElement & { xlnGraphSnapshot: { moving: boolean } };
+      const until = performance.now() + 10_000;
+      const look = (now: number): void => {
+        if (canvas.xlnGraphSnapshot.moving) resolve(true);
+        else if (now > until) resolve(false);
+        else requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+    }));
+    await page.keyboard.press('ArrowRight');
+    await expect(narration(page).locator('h1')).toHaveText('Bob is paid');
+    expect(await moved, 'the step should move money on the table').toBe(true);
+    await expect.poll(moving, { timeout: 10_000 }).toBe(false);
   });
 
   test('lobby lists every chapter and its links open the presentation', { tag: '@functional' }, async ({ page }) => {

@@ -11,7 +11,8 @@
    *   /embed?scenario=ahb&speed=2    playback speed
    *   /embed?trail=ahb               replay the shipped trail /demo-trails/ahb.json offline
    *   /embed#trail=<encoded>         replay a recorded trail — no runtime, no scenario run
-   *   ...&present=1                  presentation mode: graph-dominant, narration card, keys
+   *   ...&present=1                  presentation mode: the model, one sentence, presenter keys
+   *   ...&compact=1                  a small frame inside a page: the model and its title
    *
    * The hash form is what makes a demo portable: it never reaches a server, and it carries
    * the frames themselves, so the same URL renders the same network anywhere.
@@ -30,14 +31,13 @@
 
   let embedMode = true;
   let scenarioError = $state('');
-  let isCompact = $state(false);
 
   let scenario = $derived(page.url.searchParams.get('scenario')?.trim() ?? '');
   let trailName = $derived(page.url.searchParams.get('trail')?.trim() ?? '');
   let encodedHashTrail = $derived(new URLSearchParams(page.url.hash.replace(/^#/, '')).get('trail')?.trim() ?? '');
   let autoplay = $derived(page.url.searchParams.get('autoplay') === '1');
   let speed = $derived(Number(page.url.searchParams.get('speed') || 1) || 1);
-  // Unified canonical 3D player: any demo/scenario/trail opens the Liquid Glass stage unless ?present=0 is explicit.
+  // Any demo, scenario or trail opens as a presentation unless ?present=0 is explicit.
   let presentMode = $derived(
     page.url.searchParams.get('present') === '0'
       ? false
@@ -55,26 +55,20 @@
     };
     const encodedTrail = trailFromHash(page.url.hash);
 
-    const compactInit = page.url.searchParams.get('compact') === '1';
-    isCompact = compactInit;
-
-    const applyPresentationForTrail = (slug: string, compactFlag: boolean): void => {
-      const pos = presentMode && slug ? demoChapterPosition(slug) : null;
-      networkMachinePresentation.set(
-        !presentMode
-          ? null
-          : pos
-            ? {
-                title: pos.chapter.title,
-                narrationCollapsed: compactFlag,
-                chapter: {
-                  index: pos.index,
-                  count: pos.count,
-                  next: pos.next ? { title: pos.next.title, href: demoChapterHref(pos.next.trail) } : null,
-                },
-              }
-            : { title: slug || demoTitle, narrationCollapsed: compactFlag },
-      );
+    const openPresentation = (slug: string, compact: boolean): void => {
+      const position = slug ? demoChapterPosition(slug) : null;
+      networkMachinePresentation.set(!presentMode ? null : {
+        title: position?.chapter.title ?? (slug || demoTitle),
+        compact,
+        lens: 'height',
+        ...(position ? {
+          chapter: {
+            index: position.index,
+            count: position.count,
+            next: position.next ? { title: position.next.title, href: demoChapterHref(position.next.trail) } : null,
+          },
+        } : {}),
+      });
     };
 
     const handleHostMessage = (event: MessageEvent): void => {
@@ -83,19 +77,13 @@
       if (!isUnknownRecord(data)) return;
       const rec = data;
       if (rec['type'] === 'xln:embed-mode' && typeof rec['compact'] === 'boolean') {
-        const nextCompact = rec['compact'];
-        isCompact = nextCompact;
-        networkMachinePresentation.update((cur) =>
-          cur ? { ...cur, narrationCollapsed: nextCompact } : cur,
-        );
+        const compact = rec['compact'];
+        networkMachinePresentation.update((current) => current && { ...current, compact });
       } else if (rec['type'] === 'xln:load-trail' && typeof rec['trail'] === 'string') {
         const nextTrail = rec['trail'].trim();
         if (!nextTrail) return;
-        const shouldPlay = rec['autoplay'] === true;
-        const nextCompact = typeof rec['compact'] === 'boolean' ? rec['compact'] : isCompact;
-        isCompact = nextCompact;
-        networkMachineDemo.set({ autoplay: shouldPlay, speed });
-        applyPresentationForTrail(nextTrail, nextCompact);
+        networkMachineDemo.set({ autoplay: rec['autoplay'] === true, speed });
+        openPresentation(nextTrail, rec['compact'] === true);
         void fetchDemoNetworkTrail(nextTrail)
           .then((trail) => networkMachineRuntimeOperations.loadTrail(trail))
           .catch(fail);
@@ -112,15 +100,14 @@
     networkMachineDemo.set({ autoplay, speed });
 
     // A story chapter is named by the story and offers the next chapter at its last step.
-    const position = presentMode && trailName ? demoChapterPosition(trailName) : null;
-    applyPresentationForTrail(trailName, compactInit);
+    openPresentation(trailName, page.url.searchParams.get('compact') === '1');
 
     // Outside the story the catalog names the scenario; an unknown trail keeps its slug.
-    if (presentMode && !position) {
+    if (presentMode && !demoChapterPosition(trailName)) {
       void getXLN()
         .then((xln) => {
           const name = xln.getScenario(demoTitle)?.name;
-          if (name) networkMachinePresentation.set({ title: name });
+          if (name) networkMachinePresentation.update((current) => current && { ...current, title: name });
         })
         .catch(fail);
     }
@@ -151,14 +138,12 @@
   <div class="scenario-error" role="alert" data-testid="embed-scenario-error">{scenarioError}</div>
 {/if}
 
-<div class="embed-host" class:compact-embed={isCompact}>
-  <View
-    layout="default"
-    networkMode="simnet"
-    {embedMode}
-    {presentMode}
-  />
-</div>
+<View
+  layout="default"
+  networkMode="simnet"
+  {embedMode}
+  {presentMode}
+/>
 
 <style>
   :global(body) {
@@ -167,14 +152,6 @@
 
   /* Hide mode toggle in embed */
   :global(.mode-toggle) {
-    display: none !important;
-  }
-
-  .embed-host.compact-embed :global([data-testid='presentation-collapsed-pill']),
-  .embed-host.compact-embed :global(.top-left-hud),
-  .embed-host.compact-embed :global(.depository-ledger),
-  .embed-host.compact-embed :global(.scale-ruler),
-  .embed-host.compact-embed :global(.top-right-hud) {
     display: none !important;
   }
 

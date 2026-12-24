@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
 import {
-  buildGraphAvailableRoutes,
   findGraphJReplica,
   findGraphReplicaByEntityId,
   formatGraphDualConnectionAccountInfo,
@@ -12,10 +11,8 @@ import {
   formatGraphEntityShortNameFromReplicas,
   formatGraphFinancialAmount,
   formatGraphMempoolTxLabel,
-  formatGraphReserveBadge,
   getGraphEntityNameFromGossip,
   getGraphSignerIdForEntity,
-  graphEntityHasReserves,
   graphJReplicaHeight,
   graphReserveValue,
   graphReserveValues,
@@ -82,12 +79,10 @@ describe('graph3d helpers', () => {
     }, getUsdcDecimals, 12)).toBe('#12 PAYMENT: 7→8 5,000,000');
   });
 
-  test('formats graph financial amounts and reserve badges', () => {
+  test('formats graph financial amounts', () => {
     expect(formatGraphFinancialAmount(0n, USDC_DECIMALS)).toBe('0');
     expect(formatGraphFinancialAmount(1_234_567n, USDC_DECIMALS)).toBe('1.2345');
     expect(formatGraphFinancialAmount(-2_000_000n, USDC_DECIMALS)).toBe('-2');
-    expect(formatGraphReserveBadge(2_500_000n * 10n ** 6n, USDC_DECIMALS, 'USDC')).toBe(' 2.5M USDC');
-    expect(formatGraphReserveBadge(25_000n * 10n ** 6n, USDC_DECIMALS, 'USDC')).toBe(' 25K USDC');
   });
 
   test('formats entity reserve tooltip lines', () => {
@@ -206,60 +201,14 @@ describe('graph3d helpers', () => {
     });
   });
 
-  test('extracts graph gossip names, signer ids, reserve presence, and payment routes', () => {
-    const replicas = new Map([
-      ['alice:signer-a', {
-        state: {
-          reserves: new Map<string, bigint>([['1', 1n]]),
-          accounts: new Map([['hub', {}]]),
-        },
-      }],
-      ['hub:signer-h', {
-        state: {
-          reserves: new Map<string, bigint>([['1', 0n]]),
-          accounts: new Map([['bob', {}], ['alice', {}]]),
-        },
-      }],
-      ['bob:signer-b', {
-        state: {
-          accounts: new Map([['alice', {}]]),
-        },
-      }],
-    ]);
+  test('extracts graph gossip names and signer ids', () => {
+    const replicas = new Map([['alice:signer-a', { state: { accounts: new Map([['hub', {}]]) } }]]);
 
     expect(getGraphEntityNameFromGossip({
       getProfiles: () => [{ entityId: 'alice', name: 'Alice Bank' }],
     }, 'alice')).toBe('Alice Bank');
     expect(getGraphSignerIdForEntity(replicas, 'alice')).toBe('signer-a');
     expect(getGraphSignerIdForEntity(replicas, 'missing')).toBe('missing');
-    expect(graphEntityHasReserves(replicas, 'alice')).toBe(true);
-    expect(graphEntityHasReserves(replicas, 'hub')).toBe(false);
-    expect(buildGraphAvailableRoutes({
-      replicas,
-      from: 'alice',
-      to: 'bob',
-      getEntityShortName: (id) => id.toUpperCase(),
-    })).toEqual([
-      {
-        from: 'alice',
-        to: 'bob',
-        path: ['alice', 'hub', 'bob'],
-        type: 'multihop',
-        description: 'ALICE → HUB → BOB',
-        cost: 2,
-        hops: 2,
-      },
-    ]);
-    expect(buildGraphAvailableRoutes({
-      replicas,
-      from: 'alice',
-      to: 'hub',
-      getEntityShortName: (id) => id.toUpperCase(),
-    })[0]).toMatchObject({
-      path: ['alice', 'hub'],
-      type: 'direct',
-      description: 'Direct: ALICE → HUB',
-    });
   });
 
   test('parses scenario timeline sections for the graph overlay', () => {

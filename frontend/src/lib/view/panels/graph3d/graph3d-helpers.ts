@@ -36,16 +36,6 @@ export type GraphGossipLike = {
   profiles?: Array<{ entityId?: string; name?: string }> | Map<string, { entityId?: string; name?: string }>;
 } | null | undefined;
 
-export type GraphPaymentRoute = {
-  from: string;
-  to: string;
-  path: string[];
-  type: 'direct' | 'multihop';
-  description: string;
-  cost: number;
-  hops: number;
-};
-
 export type GraphScenarioStep = {
   timestamp: number;
   title: string;
@@ -98,17 +88,6 @@ const FED_NAMES = new Map([
   ['rbi', 'Reserve Bank of India'],
   ['cbr', 'Central Bank of Russia'],
   ['bundesbank', 'Bundesbank']
-]);
-const FED_FLAGS = new Map([
-  ['federal_reserve', ''],
-  ['ecb', ''],
-  ['boc', ''],
-  ['boj', ''],
-  ['boe', ''],
-  ['snb', ''],
-  ['rbi', ''],
-  ['cbr', ''],
-  ['bundesbank', '']
 ]);
 const AHB_NAMES: Map<string, string> = new Map([
   ['2', 'Alice'],
@@ -197,18 +176,6 @@ export function formatGraphFinancialAmount(amount: bigint, decimals: number): st
   return `${isNegative ? '-' : ''}${wholePart.toLocaleString()}.${formatted}`;
 }
 
-export function formatGraphReserveBadge(amount: bigint, decimals: number, symbol: string): string {
-  const reserveValue = Number(amount) / 10 ** decimals;
-  const suffix = ` ${symbol}`;
-  if (reserveValue >= 1000000) {
-    const millions = reserveValue / 1000000;
-    return ` ${millions % 1 === 0 ? millions.toFixed(0) : millions.toFixed(1)}M${suffix}`;
-  }
-  if (reserveValue >= 1000) return ` ${(reserveValue / 1000).toFixed(0)}K${suffix}`;
-  if (reserveValue > 0) return ` ${reserveValue.toFixed(0)}${suffix}`;
-  return ` 0 ${symbol}`;
-}
-
 export function formatGraphEntityReserveBalances(input: {
   reserves: ReserveMapLike;
   selectedTokenId: number;
@@ -229,14 +196,6 @@ export function formatGraphEntityReserveBalances(input: {
     balanceLines.push(`${marker}${input.getTokenSymbol(tokenId)}: ${formattedAmount}`);
   }
   return balanceLines.join('\n') || '  No token reserves';
-}
-
-export function getGraphEntityFlag(signerId: string | null | undefined): string {
-  const normalized = String(signerId || '').toLowerCase();
-  for (const [key, flag] of FED_FLAGS) {
-    if (normalized.includes(key)) return flag;
-  }
-  return '';
 }
 
 export function formatGraphEntityShortName(input: {
@@ -266,7 +225,7 @@ export function formatGraphEntityShortName(input: {
 }
 
 export function findGraphReplicaByEntityId(
-  replicas: Map<string, GraphReplicaLike>,
+  replicas: ReadonlyMap<string, GraphReplicaLike>,
   entityId: string,
 ): GraphReplicaLike | null {
   for (const [key, replica] of replicas.entries()) {
@@ -288,15 +247,6 @@ export function getGraphSignerIdForEntity(replicas: Map<string, GraphReplicaLike
     if (key.startsWith(`${entityId}:`)) return key.slice(entityId.length + 1);
   }
   return entityId;
-}
-
-export function graphEntityHasReserves(replicas: Map<string, GraphReplicaLike>, entityId: string): boolean {
-  const replica = findGraphReplicaByEntityId(replicas, entityId);
-  if (!replica) return false;
-  for (const amount of graphReserveValues(replica.state?.reserves)) {
-    if (amount > 0n) return true;
-  }
-  return false;
 }
 
 export function formatGraphEntityBalanceInfo(input: {
@@ -326,60 +276,6 @@ export function formatGraphEntityShortNameFromReplicas(input: {
     runtimeShortId: input.getEntityShortId(input.entityId),
     signerId: replica?.signerId,
   });
-}
-
-export function buildGraphAvailableRoutes(input: {
-  replicas: Map<string, GraphReplicaLike>;
-  from: string;
-  to: string;
-  getEntityShortName: (entityId: string) => string;
-  maxHops?: number;
-}): GraphPaymentRoute[] {
-  const routes: GraphPaymentRoute[] = [];
-  const fromReplica = findGraphReplicaByEntityId(input.replicas, input.from);
-  if (fromReplica?.state?.accounts?.has(input.to)) {
-    routes.push({
-      from: input.from,
-      to: input.to,
-      path: [input.from, input.to],
-      type: 'direct',
-      description: `Direct: ${input.getEntityShortName(input.from)} → ${input.getEntityShortName(input.to)}`,
-      cost: 0,
-      hops: 1,
-    });
-  }
-
-  const queue: Array<{ current: string; path: string[] }> = [{ current: input.from, path: [input.from] }];
-  const visited = new Set<string>([input.from]);
-  const maxHops = input.maxHops ?? 10;
-  while (queue.length > 0) {
-    const item = queue.shift();
-    if (!item) break;
-    const { current, path } = item;
-    if (path.length > maxHops) continue;
-    const currentReplica = findGraphReplicaByEntityId(input.replicas, current);
-    if (!currentReplica?.state?.accounts) continue;
-    for (const [neighbor] of currentReplica.state.accounts.entries()) {
-      const neighborStr = String(neighbor);
-      if (neighborStr === input.to && path.length > 1) {
-        const fullPath = [...path, input.to];
-        routes.push({
-          from: input.from,
-          to: input.to,
-          path: fullPath,
-          type: 'multihop',
-          description: fullPath.map((id) => input.getEntityShortName(id)).join(' → '),
-          cost: fullPath.length - 1,
-          hops: fullPath.length - 1,
-        });
-      } else if (!visited.has(neighborStr) && neighborStr !== input.to) {
-        visited.add(neighborStr);
-        queue.push({ current: neighborStr, path: [...path, neighborStr] });
-      }
-    }
-  }
-
-  return routes.sort((a, b) => a.hops - b.hops);
 }
 
 export function formatGraphDualConnectionAccountInfo(input: {

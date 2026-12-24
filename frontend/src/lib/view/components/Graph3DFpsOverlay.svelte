@@ -3,7 +3,6 @@
   export let frameTime = 0;
   export let entityCount = 0;
   export let connectionCount = 0;
-  export let particleCount = 0;
   export let barsMode: 'close' | 'spread' = 'close';
   export let onToggleBars: () => void = () => {};
 </script>
@@ -32,11 +31,6 @@
   <div class="network-stat">
     <span class="stat-label">Connections</span>
     <span class="stat-value">{connectionCount}</span>
-  </div>
-
-  <div class="network-stat">
-    <span class="stat-label">Particles</span>
-    <span class="stat-value">{particleCount}</span>
   </div>
 
   <button

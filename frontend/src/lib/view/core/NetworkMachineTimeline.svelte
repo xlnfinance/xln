@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import { get } from 'svelte/store';
-  import { networkMachineDemo, networkMachinePresentation } from '#lib/stores/network/networkMachineDemoStore.ts';
+  import { networkMachineDemo, networkMachinePresentation, type NetworkMachinePresentation } from '#lib/stores/network/networkMachineDemoStore.ts';
   import { Pause, Play, RefreshCw, SkipBack, SkipForward } from 'lucide-svelte';
   import { networkMachineConfig, networkMachineOperations } from '#lib/stores/network/networkMachineStore.ts';
   import {
@@ -14,12 +14,11 @@
   import { runtimes } from '#lib/stores/runtimeStore.ts';
   import FrameSubtitle from '#lib/components/TimeMachine/FrameSubtitle.svelte';
   import PresentationNarration from './PresentationNarration.svelte';
-  import DepositoryLedger from './DepositoryLedger.svelte';
-  import { depositoryLedger, presentationLegendKeys, presentationRcpanAccounts, type LegendKey } from '#lib/network3d/timeline/presentationStage.ts';
+  import { depositoryLedger, presentationLegendKeys, rcpanAccountsFromReplicas, type LegendKey } from '#lib/network3d/timeline/presentationStage.ts';
   import { deriveStepStateMachineBadge, deriveTimelineBeatMarkers } from '#lib/network3d/timeline/stateMachineExplainer.ts';
   import { deriveStepStateDiffs } from '../panels/graph3d/presentation/stepStateDiff';
-  import { runtimeGraphCanonicity } from '#lib/stores/network/runtimeGraphControlStore.ts';
-  import { mergeRuntimeGraphProjections, projectRuntimeGraphFrame } from '#lib/network3d/runtimeGraphProjection.ts';
+  import { materializeRuntimeGraphReplicas } from '#lib/network3d/runtimeGraphRender.ts';
+  import { framesAsSelected, mergeRuntimeGraphProjections, projectRuntimeGraphFrame, type MergedRuntimeGraph } from '#lib/network3d/runtimeGraphProjection.ts';
 
   let playing = false;
   let playbackInterval: number | null = null;
@@ -56,42 +55,43 @@
       )
     : null;
   $: progress = steps.length > 1 && selectedIndex >= 0 ? (selectedIndex / (steps.length - 1)) * 100 : 0;
-  // Presentation stage facts, read from the frames on screen.
-  $: ledger = $networkMachinePresentation && selected
-    ? depositoryLedger($networkMachineRuntime.frames, $networkMachineRuntime.previousFrames)
-    : null;
-  $: legendKeys = $networkMachinePresentation && selected && $xlnFunctions.isReady
-    ? presentationLegendKeys($networkMachineRuntime.frames, (delta, isLeft) => $xlnFunctions.deriveDelta(delta, isLeft))
-    : new Set<LegendKey>();
-  $: rcpanAccounts = $networkMachinePresentation && selected && $xlnFunctions.isReady
-    ? presentationRcpanAccounts($networkMachineRuntime.frames, (delta, isLeft) => $xlnFunctions.deriveDelta(delta, isLeft))
-    : [];
   $: beatMarkers = deriveTimelineBeatMarkers(steps);
-  $: presentationDesyncCount = (() => {
-    if ($networkMachineRuntime.frames.size === 0) return 0;
-    const projections = Array.from($networkMachineRuntime.frames, ([runtimeId, frame]) => projectRuntimeGraphFrame(frame, { runtimeId, adapterKind: 'browser' }));
-    const merged = mergeRuntimeGraphProjections(projections, $runtimeGraphCanonicity);
-    return merged.nodes.filter((n) => n.desynchronized).length + merged.accounts.filter((a) => a.desynchronized).length;
-  })();
+  const networkOf = (frames: typeof $networkMachineRuntime.frames, lens: NetworkMachinePresentation['lens']): MergedRuntimeGraph => mergeRuntimeGraphProjections(
+    Array.from(frames, ([runtimeId, frame]) => projectRuntimeGraphFrame(frame, { runtimeId, adapterKind: 'browser' })), lens,
+  );
+  // The model shows one copy of every account; whatever Details says is read from the same copies.
+  $: lens = $networkMachinePresentation?.lens;
+  $: network = lens ? networkOf($networkMachineRuntime.frames, lens) : null;
+  $: frames = network ? framesAsSelected($networkMachineRuntime.frames, network) : $networkMachineRuntime.frames;
+  $: previousFrames = lens ? framesAsSelected($networkMachineRuntime.previousFrames, networkOf($networkMachineRuntime.previousFrames, lens)) : $networkMachineRuntime.previousFrames;
+  $: ledger = selected ? depositoryLedger(frames, previousFrames) : null;
+  $: legendKeys = network && selected && $xlnFunctions.isReady
+    ? presentationLegendKeys(frames, (delta, isLeft) => $xlnFunctions.deriveDelta(delta, isLeft))
+    : new Set<LegendKey>();
+  $: rcpanAccounts = network && selected && $xlnFunctions.isReady
+    ? rcpanAccountsFromReplicas(
+        materializeRuntimeGraphReplicas(network),
+        (delta, isLeft) => $xlnFunctions.deriveDelta(delta, isLeft),
+        (entityId) => labelByEntityId.get(entityId) ?? entityId.slice(0, 8),
+      )
+    : [];
+  // Accounts whose two copies differ: one bank has signed what the other has not confirmed yet.
+  $: unconfirmedAccounts = network?.accounts.filter((account) => account.desynchronized).length ?? 0;
+  // "Local test chain · Depository" is a Depository on the local test chain.
+  $: chains = [...new Set((network?.jMachines ?? []).map(({ selected }) => selected.name.split(' · ')[0] ?? selected.name))];
   $: stateMachineBadge = deriveStepStateMachineBadge({
     step: selected ?? null,
     motion: $networkMachineRuntime.motion,
-    ledger: selected ? depositoryLedger($networkMachineRuntime.frames, $networkMachineRuntime.previousFrames) : null,
+    ledger,
     sourceCount: $networkMachineRuntime.indexes.length,
-    desyncCount: presentationDesyncCount,
     labelFor: (entityId: string): string => labelByEntityId.get(entityId.toLowerCase()) ?? '',
   });
   const tokenOf = (tokenId: number) => {
     const info = $xlnFunctions.getTokenInfo(tokenId);
     return { symbol: info.symbol, decimals: info.decimals };
   };
-  $: stepDiffs = $networkMachinePresentation && selected && $xlnFunctions.isReady
-    ? deriveStepStateDiffs(
-        $networkMachineRuntime.frames,
-        $networkMachineRuntime.previousFrames,
-        tokenOf,
-        (delta, isLeft) => $xlnFunctions.deriveDelta(delta, isLeft),
-      )
+  $: stepDiffs = network && selected && $xlnFunctions.isReady
+    ? deriveStepStateDiffs(frames, previousFrames, tokenOf, (delta, isLeft) => $xlnFunctions.deriveDelta(delta, isLeft))
     : [];
 
   const errorMessage = (error: unknown): string => error instanceof Error ? error.message : String(error || 'NetworkMachine failed');
@@ -165,10 +165,8 @@
     }
   }
 
-  function togglePresentationCollapse(): void {
-    const current = get(networkMachinePresentation);
-    if (!current) return;
-    networkMachinePresentation.set({ ...current, narrationCollapsed: !current.narrationCollapsed });
+  function present(change: Partial<NetworkMachinePresentation>): void {
+    networkMachinePresentation.update((current) => current && { ...current, ...change });
   }
 
   function togglePresentationRawFrames(): void {
@@ -176,7 +174,7 @@
     if (!current) return;
     stopPlayback();
     const activeHeight = selected?.event.height ?? null;
-    networkMachinePresentation.set({ ...current, rawFrames: !current.rawFrames });
+    present({ rawFrames: !current.rawFrames });
     const recompiled = networkMachineRuntimeOperations.recompile();
     if (recompiled.steps.length === 0) return;
     const matchIdx = activeHeight !== null
@@ -244,7 +242,7 @@
     return target.isContentEditable || ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName);
   }
 
-  /** Presenter keys: ←/→ step, Space plays or pauses, Home/End jump to either end. */
+  /** Presenter keys: ←/→ step, Space plays or pauses, Home/End jump to either end, D opens Details. */
   function handlePresentationKey(event: KeyboardEvent): void {
     if (!$networkMachinePresentation || event.metaKey || event.ctrlKey || event.altKey || isTypingTarget(event.target)) return;
     const actions: Record<string, () => void> = {
@@ -253,8 +251,10 @@
       ' ': togglePlayback,
       Home: () => { stopPlayback(); if (steps.length > 0) void selectStep(0); },
       End: () => { stopPlayback(); if (steps.length > 0) void selectStep(steps.length - 1); },
+      d: () => present({ detailsOpen: !$networkMachinePresentation?.detailsOpen }),
+      Escape: () => present({ detailsOpen: false }),
     };
-    const action = actions[event.key];
+    const action = actions[event.key.length === 1 ? event.key.toLowerCase() : event.key];
     if (!action) return;
     event.preventDefault();
     action();
@@ -345,30 +345,30 @@
 </div>
 {#if $networkMachinePresentation}
   <PresentationNarration
+    presentation={$networkMachinePresentation}
     {caption}
-    demoTitle={$networkMachinePresentation.title}
-    chapter={$networkMachinePresentation.chapter ?? null}
     stepIndex={selectedIndex}
     stepCount={steps.length}
     {playing}
     {speed}
     {legendKeys}
     {rcpanAccounts}
+    {ledger}
     {beatMarkers}
     {stateMachineBadge}
     {stepDiffs}
-    collapsed={$networkMachinePresentation.narrationCollapsed === true}
-    rawFrames={$networkMachinePresentation.rawFrames === true}
+    {unconfirmedAccounts}
+    {chains}
+    sourceCount={$networkMachineRuntime.indexes.length}
     tokenOf={$xlnFunctions.isReady ? tokenOf : null}
     seek={(index) => { stopPlayback(); void selectStep(index); }}
     onPrev={() => stepBy(-1)}
     onNext={() => stepBy(1)}
     onTogglePlay={togglePlayback}
     onCycleSpeed={cycleSpeed}
-    onToggleCollapse={togglePresentationCollapse}
     onToggleRawFrames={togglePresentationRawFrames}
+    {present}
   />
-  {#if ledger && $xlnFunctions.isReady}<DepositoryLedger {ledger} {tokenOf} stepIndex={selectedIndex} collapsed={$networkMachinePresentation.narrationCollapsed === true} />{/if}
 {:else}
   <FrameSubtitle subtitle={caption?.source === 'cue' ? caption : undefined} visible={selected !== null} />
 {/if}

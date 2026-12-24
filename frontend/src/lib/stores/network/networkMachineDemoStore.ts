@@ -1,4 +1,6 @@
 import { writable } from 'svelte/store';
+import type { StageWindow } from '#lib/network3d/model/graphLabels.ts';
+import type { RuntimeGraphCanonicity } from '#lib/network3d/runtimeGraphProjection.ts';
 
 /**
  * Playback intent for an embedded demo.
@@ -32,21 +34,27 @@ export const normalizeDemo = (value: Partial<NetworkMachineDemo>): NetworkMachin
 const demo = writable<NetworkMachineDemo>(NETWORK_MACHINE_DEMO_IDLE);
 
 /**
- * Presentation mode (`/embed?...&present=1`): the graph dominates, narration is a large card,
- * the keyboard drives playback and the renderer trades frame rate for image quality.
- * Null when not presenting; the title names the demo on the narration card.
+ * Presentation mode (`/embed?...&present=1`): the model fills the stage with one title and one
+ * sentence below it, and the keyboard drives playback. Null when not presenting.
  */
 export type NetworkMachinePresentation = {
   title: string;
   /** Set when the trail is a chapter of the presenter's story: its place and what follows. */
   chapter?: { index: number; count: number; next: { title: string; href: string } | null };
-  /** Collapses the left narration card in-place so the 3D stage fills the full viewport. */
-  narrationCollapsed?: boolean;
+  /** Everything beyond the title and one sentence is one switch away. */
+  detailsOpen?: boolean;
+  /** A small frame inside a page (the docs): the scene and its title, no controls. */
+  compact?: boolean;
+  /** Whose copy of an account is on the table; the newest signed one unless the presenter asks. */
+  lens: RuntimeGraphCanonicity;
   /** Shows every raw R-frame instead of condensing setup frames into Story beats. */
   rawFrames?: boolean;
 };
 
 export const networkMachinePresentation = writable<NetworkMachinePresentation | null>(null);
+
+/** The part of the presentation that no caption, control or drawer covers, in CSS pixels. */
+export const presentationWindow = writable<StageWindow | null>(null);
 
 export const networkMachineDemo = {
   subscribe: demo.subscribe,
