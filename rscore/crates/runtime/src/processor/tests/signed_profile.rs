@@ -219,6 +219,11 @@ fn pinned_account_profile_signs_domain_and_private_floored_liquidity() {
         .unwrap(),
     );
     let account = AccountConsensus::new(account);
+    let mut disputed = account.clone();
+    disputed
+        .replace_entity_dispute_lifecycle("disputed", None, None)
+        .unwrap();
+    assert_eq!(project_account(&disputed).unwrap(), CanonicalValue::Null);
     let row = project_account(&account).unwrap();
     let state = account.replica().state();
     let side = state.identity().side_of(account.replica().owner()).unwrap();

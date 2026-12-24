@@ -134,6 +134,8 @@ export type LendingState = {
 	hubEntityId: string;
 	savings: LendingSavings[];
 	requestId: string | null;
+	/** How far the clock of the bank is ahead of this device. */
+	bankAheadMs: number;
 	loans: LendingLoan[];
 	terms: LendingBankTerms[];
 	facilities: LendingFacility[];
@@ -199,6 +201,7 @@ export function decodeLendingState(
     throw new Error('Invalid borrower request status');
   return {
     requestId,
+    bankAheadMs: clock(result['now'], 1) - Date.now(),
     requestStatus,
     hubEntityId: String(result['hubEntityId'] || input.hubEntityId),
     terms: result['terms'].map(decodeLendingBankTerms),
@@ -280,12 +283,15 @@ export function buildLendingOfferTx(input: { hubEntityId: string; tokenId: numbe
 	};
 }
 
+/** The bank refuses a loan request that is older than this. */
+export const BORROW_REQUEST_MS = 5 * 60_000;
+
 export function buildLendingBorrowTx(input: { hubEntityId: string; tokenId: number; amount: bigint; termId: TermId; maxInterestBps: number; maxLateMs: number }): EntityTx {
 	return {
 		type: 'lendingBorrow',
 		data: {
 			requestId: newIntentId('borrow'),
-			expiresAt: Date.now() + 5 * 60_000,
+			expiresAt: Date.now() + BORROW_REQUEST_MS,
 			maxLateMs: input.maxLateMs,
 			hubEntityId: input.hubEntityId,
 			tokenId: input.tokenId,

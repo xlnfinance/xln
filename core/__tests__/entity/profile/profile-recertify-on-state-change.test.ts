@@ -147,5 +147,9 @@ test('gossip profile Hanko recertifies at genesis and when the advertised descri
   putTestAccountDelta(account, { ...zero, collateral: 2_000n });
   expect(buildEntityProfileDescriptor(recertified.state).accounts).toHaveLength(1);
   expect(snapshot()).not.toEqual(empty);
+  // A dispute closes the Account for good, so payers must stop to route through it at once.
+  account.status = 'disputed';
+  expect(buildEntityProfileDescriptor(recertified.state).accounts).toHaveLength(0);
+  expect(snapshot()).toEqual(empty);
   p2p.close();
 });

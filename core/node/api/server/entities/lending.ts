@@ -1,6 +1,7 @@
 import type { RuntimeReplica } from '../../../../runtime/types';
 import { summarizeLendingState } from '../../../../books/lend/state';
 import { safeStringify } from '../../../../protocol/serialization';
+import { getWallClockMs } from '../../../../support/time';
 import { isEntityId32 } from '../utils';
 import { getEntityReplicaById } from './lookup';
 
@@ -57,6 +58,8 @@ export const handleLendingStateRequest = async (input: {
     success: true,
     hubEntityId,
     requestId,
+    // A device with a slow clock asks for a loan that has already expired here.
+    now: getWallClockMs(),
     ...bigintFieldsToStrings(summary) as Record<string, unknown>,
   }), { headers });
 };

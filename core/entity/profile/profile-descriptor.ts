@@ -1,4 +1,5 @@
 import { keccakBytesHash } from '../../protocol/crypto/keccak-text';
+import { canProcessAccountTxForDisputeStatus } from '../../account/consensus/dispute/policy';
 import { deriveDelta } from '../../account/utils';
 import { getAccountPerspective } from '../../account/state/perspective';
 import type { EntityState } from '../types';
@@ -142,6 +143,8 @@ const buildProfileAccounts = (state: EntityState): {
   for (const [counterpartyId, account] of state.accounts.entries()) {
     // Only the owner's explicit pin permits a public advertisement.
     if (account.publicPinned !== true) continue;
+    // An Account in a dispute carries no payment, and after the dispute it stays closed.
+    if (!canProcessAccountTxForDisputeStatus(account.status)) continue;
     const ranked = rankedLiquidProfileCapacities(state, account);
     const [first] = ranked;
     if (!first) continue;

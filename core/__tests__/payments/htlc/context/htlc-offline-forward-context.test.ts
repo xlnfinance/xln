@@ -286,7 +286,7 @@ test('fixpay-3 final recovery evidence must hash to the committed lock before it
 });
 
 // `staged` locks of the same Account frame are not in the next-hop mempool yet; they take its last slots.
-test.each([0, 1])('htlc forwarding rejects with next_hop_busy before Paybook mutation when next-hop mempool is full, staged=%i', async staged => {
+test.each([0, 1])('htlc forwarding rejects with next_hop_busy before Paybook mutation when next-hop mempool is full, and at once when the next hop is in a dispute, staged=%i', async staged => {
   const source = entity('11');
   const hub = entity('22');
   const target = entity('33');
@@ -337,7 +337,7 @@ test.each([0, 1])('htlc forwarding rejects with next_hop_busy before Paybook mut
       proposal: { frame, frameHanko: secret('93') },
     },
   } satisfies EntityTx;
-  const prepared = await materializeHtlcPreparedInfraContext({
+  const materialize = () => materializeHtlcPreparedInfraContext({
     state,
     proposalTxs: [accountInput],
     entityEncryptionPublicKey: state.entityEncryptionPublicKey,
@@ -348,6 +348,13 @@ test.each([0, 1])('htlc forwarding rejects with next_hop_busy before Paybook mut
     height: state.height + 1,
     resolveRoute: async () => { throw new Error('test route resolver must not run'); },
   });
+  // A dispute drops every new lock, so a forward would leave the payer waiting for the deadline.
+  openWritableEntityAccounts(state).set(target, { ...targetAccount, status: 'disputed' });
+  expect((await materialize()).entries.map(entry => entry.outcome)).toEqual([
+    { kind: 'reject', reason: 'next_hop_account_missing' },
+  ]);
+  openWritableEntityAccounts(state).set(target, targetAccount);
+  const prepared = await materialize();
   expect(prepared.entries).toHaveLength(1);
   expect(prepared.entries[0]?.outcome.kind).toBe('forward');
 

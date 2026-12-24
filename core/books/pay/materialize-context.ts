@@ -261,7 +261,9 @@ const materializeForwardOutcome = (
 ): PreparedHtlcEntry => {
   const nextHopEntityId = envelope.nextHop.toLowerCase();
   const accountKey = findAccountKey(input.state, nextHopEntityId);
-  const account = accountKey === null ? undefined : input.state.accounts.get(accountKey);
+  const known = accountKey === null ? undefined : input.state.accounts.get(accountKey);
+  // An Account in a dispute takes no new lock. Without a refusal the payer waits for the deadline to get the money back.
+  const account = known && canProcessAccountTxForDisputeStatus(known.status) ? known : undefined;
   if (!account) return reject(binding, 'next_hop_account_missing');
   // The signed time tells the deliveries apart: only a 24 hour payment may wait for a closed wallet.
   const online = input.isEntityOnline(nextHopEntityId);

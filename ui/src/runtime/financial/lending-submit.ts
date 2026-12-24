@@ -10,6 +10,7 @@ import type { getJson, postJson } from '../http';
 import type { TokenCatalogEntry, TokenMeta } from '../token-meta';
 import type { sendEntityTxs, waitFor } from '../tx';
 import {
+  BORROW_REQUEST_MS,
   bankOfferFor,
   buildLendingBorrowTx,
   buildLendingOfferTx,
@@ -312,6 +313,13 @@ async function runSubmitLendingOrder(
     tx.type === 'lendingBorrow'
       ? await ensureCreditFacility(params, amount, capturedAdapter, capturedApiBase, capturedEntityId, deps)
       : params.state;
+  // One minute stays for the way to the bank. Such a request would come back as a refused loan without a reason.
+  const bankAheadMs = tx.type === 'lendingBorrow' ? latestCommittedState?.bankAheadMs ?? 0 : 0;
+  if (bankAheadMs > BORROW_REQUEST_MS - 60_000) {
+    throw new Error(
+      `The clock of this device is ${Math.round(bankAheadMs / 60_000)} minutes behind the bank, so the bank would refuse the request as expired. Nothing was sent. Set the date and time of the device to automatic, then ask again.`,
+    );
+  }
 
   assertSessionCurrent(deps, capturedAdapter, capturedApiBase, capturedEntityId);
   const liveAccount = await deps.readAccountState(params.entityId, params.hubId, capturedAdapter);

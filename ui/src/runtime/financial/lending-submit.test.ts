@@ -64,6 +64,7 @@ function makeFixture(chainId = 31337) {
         loans: [],
         terms: [bankTerms],
         facilities: [],
+        bankAheadMs: 0,
         requestStatus: null,
         totals: { savingsPrincipal: 0n, loanPrincipal: 0n, activePrincipal: 0n },
       };
@@ -100,6 +101,7 @@ function makeFixture(chainId = 31337) {
       loans: [],
       terms: [bankTerms],
       facilities: [],
+      bankAheadMs: 0,
       requestStatus: null,
       totals: { savingsPrincipal: 0n, loanPrincipal: 0n, activePrincipal: 0n },
     },
@@ -374,6 +376,7 @@ describe('submitLendingOrder cross-runtime and domain guards', () => {
         loans: [],
         terms: [fx.params.bankTerms],
         facilities: [],
+        bankAheadMs: 0,
         requestStatus: null,
         totals: { savingsPrincipal: 0n, loanPrincipal: 0n, activePrincipal: 0n },
       };
@@ -396,5 +399,16 @@ describe('submitLendingOrder cross-runtime and domain guards', () => {
     expect(result.tx.type).toBe('lendingBorrow');
     expect(fx.sendCalls).toHaveLength(1);
     expect(fx.sendCalls[0]?.expectedAdapter).toBe(fx.adapterA);
+  });
+
+  test('a device whose clock is too far behind the bank is told so before a loan request leaves', async () => {
+    const fx = makeFixture(31337);
+    const bank = await fx.deps.fetchLendingState({ hubEntityId: HUB_ID, userEntityId: ENTITY_ID, tokenId: 1 });
+    fx.deps.fetchLendingState = async () => ({ ...bank, bankAheadMs: 7 * 60_000 });
+    await expect(submitLendingOrder(fx.params, fx.deps)).rejects.toThrow('7 minutes behind the bank');
+    expect(fx.sendCalls).toHaveLength(0);
+    fx.deps.fetchLendingState = async () => ({ ...bank, bankAheadMs: 3 * 60_000 });
+    await submitLendingOrder(fx.params, fx.deps);
+    expect(fx.sendCalls).toHaveLength(1);
   });
 });

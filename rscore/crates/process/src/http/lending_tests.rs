@@ -5,7 +5,8 @@ fn entity(byte: &str) -> String {
 #[test]
 fn empty_lending_api_has_canonical_zero_totals() {
     let query = LendingStateQuery::parse(&format!("/?hubEntityId={}", entity("11"))).unwrap();
-    let value = lending_state_response(None, &query, 1000, &Default::default()).unwrap();
+    let value = lending_state_response(None, &query, 1000, 2000, &Default::default()).unwrap();
+    assert_eq!(value["now"], 2000);
     assert_eq!(value["success"], true);
     assert_eq!(value["totals"]["savingsPrincipalAmount"], "0");
     assert_eq!(value["savings"], serde_json::json!([]));

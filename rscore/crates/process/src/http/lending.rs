@@ -74,6 +74,7 @@ pub fn lending_state_response(
     state: Option<&LendingState>,
     query: &LendingStateQuery,
     timestamp: u64,
+    now: u64,
     accounts: &std::collections::BTreeMap<String, xln_rscore_engine::lending::LendingAccountView>,
 ) -> Result<Value, String> {
     let summary = xln_rscore_entity_kernel::summarize_lending_state(
@@ -88,6 +89,8 @@ pub fn lending_state_response(
     let mut result = json_value(&summary)?;
     result["success"] = Value::Bool(true);
     result["hubEntityId"] = Value::String(query.hub_entity_id_text.clone());
+    // A device with a slow clock asks for a loan that has already expired here.
+    result["now"] = Value::from(now);
     result["requestId"] = query.request_id.clone().map_or(Value::Null, Value::String);
     Ok(result)
 }

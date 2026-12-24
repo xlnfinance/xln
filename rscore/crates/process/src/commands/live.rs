@@ -1530,6 +1530,7 @@ pub(crate) fn run(args: Vec<String>) -> Result<(), String> {
                             lending.as_ref(),
                             &query,
                             timestamp,
+                            wall_clock_ms()?,
                             &accounts,
                         )
                         .map(Some)

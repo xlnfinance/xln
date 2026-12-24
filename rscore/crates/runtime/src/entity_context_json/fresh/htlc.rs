@@ -373,7 +373,10 @@ pub(super) fn materialize_inbound_htlc_context(
     let mut assertions = BTreeMap::<String, bool>::new();
     let mut existing_paybook_obligations = BTreeMap::<(String, u16, String), BigInt>::new();
     for (entity_id, tokens) in &requested {
-        let Some((active, capacities, committed_locks)) = views.get(&account_id(entity_id)?) else {
+        // An Account in a dispute takes no new lock, so for a forward it is missing.
+        let Some((active @ true, capacities, committed_locks)) =
+            views.get(&account_id(entity_id)?)
+        else {
             continue;
         };
         active_by_entity.insert(entity_id.clone(), *active);

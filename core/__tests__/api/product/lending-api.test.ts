@@ -25,9 +25,12 @@ describe('lending API boundary', () => {
       },
     } as unknown as RuntimeReplica;
     const request = new Request(`http://xln.local/api/lending/state?hubEntityId=${HUB}&userEntityId=${USER}&tokenId=1`);
+    const askedAt = Date.now();
     const response = await handleLendingStateRequest({ req: request, env, headers: {}, activeHubEntityIds: [HUB] });
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ success: true, hubEntityId: HUB, savings: [], loans: [] });
+    const body = await response.json();
+    expect(body).toMatchObject({ success: true, hubEntityId: HUB, savings: [], loans: [] });
+    expect(body.now).toBeGreaterThanOrEqual(askedAt);
   });
 
   test('unauthenticated POST mutation routes are absent', () => {

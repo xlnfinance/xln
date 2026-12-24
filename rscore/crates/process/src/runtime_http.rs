@@ -1196,6 +1196,7 @@ mod tests {
                         None,
                         &query,
                         0,
+                        1,
                         &Default::default(),
                     )
                     .map(Some),

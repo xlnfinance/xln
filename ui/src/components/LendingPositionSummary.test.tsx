@@ -7,7 +7,7 @@ import { asTokenId } from '../../../core/protocol/units';
 
 const hub = `0x${'22'.repeat(32)}`;
 const state: LendingState = {
-  hubEntityId: hub, requestId: null, requestStatus: null, terms: [], facilities: [],
+  hubEntityId: hub, requestId: null, requestStatus: null, bankAheadMs: 0, terms: [], facilities: [],
   totals: { savingsPrincipal: 100_000_000n, loanPrincipal: 100_000_000n, activePrincipal: 100_000_000n },
   savings: [{ positionId: 'lend-1111111111111111', hubEntityId: hub, lenderEntityId: `0x${'11'.repeat(32)}`,
     tokenId: 1, principalAmount: 100_000_000n, closeAmount: 101_000_000n, matured: true,

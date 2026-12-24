@@ -68,6 +68,10 @@ pub fn project_account(account: &AccountConsensus) -> Result<CanonicalValue, Sta
     {
         return Ok(CanonicalValue::Null);
     }
+    // An Account in a dispute carries no payment, and after the dispute it stays closed.
+    if !account.accepts_external_input() {
+        return Ok(CanonicalValue::Null);
+    }
     let state = replica.state();
     let identity = state.identity();
     let side = identity

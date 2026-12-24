@@ -129,6 +129,16 @@ test.describe('wallet UI payment', () => {
     expect(await readUsdcAccount(page, wallet.entityId)).toEqual(before);
     await page.getByTestId('pay-to').fill('H2');
     await expect(submit).toBeEnabled({ timeout: CONSENSUS_TIMEOUT });
+    await flowStep('Pay the whole balance: the amount leaves room for the fee of the hub.');
+    await page.getByRole('button', { name: /^First hop up to/ }).click();
+    await expect(submit).toBeEnabled({ timeout: CONSENSUS_TIMEOUT });
+    const whole = page.getByTestId('pay-quote');
+    await expect(whole).toHaveAttribute('data-fee-amount', /^[1-9]/);
+    expect(BigInt(await whole.getAttribute('data-sender-amount') ?? '0')).toBeLessThanOrEqual(BigInt(before.owned));
+    await flowStep('Choose Async: the screen says that the wallet has to stay open.');
+    await expect(page.getByTestId('pay-async-note')).toHaveCount(0);
+    await page.getByRole('radio', { name: /Async/ }).check();
+    await expect(page.getByTestId('pay-async-note')).toContainText('keep it open until the payment is complete');
     expect(await readUsdcAccount(page, wallet.entityId)).toEqual(before);
     expect(await readPaymentStarts(page, wallet.entityId)).toHaveLength(0);
   });

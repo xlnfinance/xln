@@ -86,6 +86,8 @@ export function Pay() {
 	const [invoiceViaScan, setInvoiceViaScan] = useState(false);
 	const quoteSeq = useRef(0);
 	const submissionStarted = useRef(false);
+	/** The amount came from the "First hop up to" button, so the route fee has to fit into it. */
+	const wholeBalance = useRef(false);
 
 	const meta = getTokenMeta(tokenId, useApp(s => s.tokenCatalog));
 	const self = wallet.entityId;
@@ -146,6 +148,7 @@ export function Pay() {
 				setPickedEntityId(null);
 			}
 			if (parsed.tokenId) setTokenId(parsed.tokenId);
+			wholeBalance.current = false;
 			setAmountText(parsed.amount);
 			setDescription(note.description);
 			setNoteOpen(Boolean(note.description) || note.locked);
@@ -251,7 +254,8 @@ export function Pay() {
 		.filter(account => !account.disputed)
 		.map(account => [account.counterpartyId, account.tokens.find(token => token.tokenId === tokenId)?.derived.outCapacity ?? 0n] as const)),
 		[wallet.accounts, tokenId]);
-	const payMax = [...capacity.values()].reduce((max, value) => value > max ? value : max, 0n);
+	const [largestAccount, payMax] = [...capacity].reduce<readonly [string, bigint]>(
+		(best, entry) => entry[1] > best[1] ? entry : best, ['', 0n]);
 	const capacityVersion = [...capacity].join('|');
 	const quoteKey = [self, target, tokenId, parsedAmount, discovery, invoiceIdentity, revision].join(':');
 	const routes = quote?.key === quoteKey ? quote.routes : null;
@@ -294,9 +298,20 @@ export function Pay() {
 				timer = setTimeout(attempt, QUOTE_RETRY_MS);
 				return;
 			}
-			quotePaymentRoutes({ sourceEntityId: self, targetEntityId: target, tokenId, amount: parsedAmount, discovery })
+			// The whole balance and a fee on top never fit. A search from this Account skips its limit and names the fee.
+			const fitFee = wholeBalance.current && parsedAmount === payMax;
+			quotePaymentRoutes({
+				sourceEntityId: self, targetEntityId: target, tokenId, amount: parsedAmount, discovery,
+				...(fitFee ? { fundingAccountId: largestAccount } : {}),
+			})
 				.then(found => {
 					if (seq !== quoteSeq.current) return;
+					const fee = fitFee ? found[0]?.totalFee ?? 0n : 0n;
+					if (fee > 0n && fee < parsedAmount) {
+						wholeBalance.current = false;
+						setAmountText(amountInputText(parsedAmount - fee, meta.decimals));
+						return;
+					}
 					setRouteError(null);
 					setQuote({ key: quoteKey, routes: found, at: new Date() });
 					discoveringInvoice = false;
@@ -344,7 +359,7 @@ export function Pay() {
 			clearTimeout(timer);
 			quoteSeq.current += 1;
 		};
-	}, [self, target, validTarget, parsedAmount, tokenId, capacityVersion, invoice, discovery, local, quoteKey]);
+	}, [self, target, validTarget, parsedAmount, tokenId, capacityVersion, invoice, discovery, local, quoteKey, largestAccount, payMax, meta.decimals]);
 
 	const eligible = useMemo(() => routes ? eligibleRoutes(routes, deliveryMode) : [], [routes, deliveryMode]);
 	const timings = useRouteTimings(eligible, deliveryMode === 'instant' ? invoiceIdentity : '', tokenId);
@@ -616,12 +631,18 @@ export function Pay() {
 					<div className="field">
 						<div className="field-head">
 							<span>Amount</span>
-							{!checkout && <button type="button" className="btn quiet num" style={{ fontSize: 12 }} disabled={payMax <= 0n} onClick={() => setAmountText(amountInputText(payMax, meta.decimals))}>
+							{!checkout && <button type="button" className="btn quiet num" style={{ fontSize: 12 }} disabled={payMax <= 0n} onClick={() => {
+								wholeBalance.current = true;
+								setAmountText(amountInputText(payMax, meta.decimals));
+							}}>
 								First hop up to {formatLimit(payMax, meta.decimals)}
 							</button>}
 						</div>
 						<div className="field-row">
-							<input className="input big" aria-label="Amount" aria-invalid={Boolean(amountError)} readOnly={checkout} placeholder="0.00" inputMode="decimal" value={amountText} onChange={event => setAmountText(event.target.value)} data-testid="pay-amount" />
+							<input className="input big" aria-label="Amount" aria-invalid={Boolean(amountError)} readOnly={checkout} placeholder="0.00" inputMode="decimal" value={amountText} onChange={event => {
+								wholeBalance.current = false;
+								setAmountText(event.target.value);
+							}} data-testid="pay-amount" />
 							{checkout ? <span className="pill"><TokenIcon tokenId={tokenId} />{meta.symbol}</span> : <TokenPicker
 								tokenId={tokenId}
 								onChange={id => {
@@ -664,6 +685,11 @@ export function Pay() {
 								})}
 							</div>
 						</fieldset>
+					)}
+					{deliveryMode === 'async' && (
+						<p className="note" data-testid="pay-async-note">
+							The recipient has 24 hours to collect. Then your wallet has to confirm within two minutes, so keep it open until the payment is complete. If it is closed, the hub closes your Account with it through the network. The rest of your money is safe and is paid out to you there.
+						</p>
 					)}
 					{!checkout && <button type="button" className="btn quiet" style={{ alignSelf: 'flex-start' }} onClick={() => setNoteOpen(value => !value)}>
 						{noteOpen ? 'Note' : 'Add a note'} <Icon name={noteOpen ? 'chevronDown' : 'chevronRight'} size={13} />

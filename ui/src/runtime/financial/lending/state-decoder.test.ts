@@ -7,6 +7,7 @@ const response = () => ({
   hubEntityId,
   requestId: null,
   requestStatus: null,
+  now: 1,
   savings: [],
   loans: [],
   terms: [],
@@ -16,6 +17,8 @@ const response = () => ({
 
 test('current lending response preserves exact monetary units beyond Number precision', () => {
   const state = decodeLendingState(response(), { hubEntityId });
+  expect(state.bankAheadMs).toBeLessThan(0);
+  expect(() => decodeLendingState({ ...response(), now: undefined }, { hubEntityId })).toThrow('Invalid loan clock');
   expect(state.totals).toEqual({ savingsPrincipal: 900719925474099312345n, loanPrincipal: 0n, activePrincipal: 0n });
 });
 
