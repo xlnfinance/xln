@@ -62,7 +62,8 @@ export const freezeAccountForDisputePreparation = (account: AccountReplica): voi
  *
  * What the hub took for the payee without a lock stays queued as the record of what it owes. The closed Account never
  * sends it. A held payment inside the unanswered proposal is in doubt: the payee has our signature on it and may win
- * the dispute with it. It is not recorded as owed, because the state cannot prove that the winning proof lacks it.
+ * the dispute with it. It is not recorded as owed, because the state cannot prove that the winning proof lacks it;
+ * the history of the hub names it (`paymentsInDoubt`).
  */
 export const freezeDisputedAccount = (
   account: AccountReplica,

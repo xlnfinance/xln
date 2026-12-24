@@ -1,3 +1,4 @@
+import { paymentsInDoubt } from './processing/committed-outcomes';
 import {
   buildStartedExitSwapArguments,
   captureDisputeStartedPreFreezeSwapFills,
@@ -815,6 +816,7 @@ const queueStartedProposalExit = (
 const initializeStartedDispute = async (
   context: FinalizedJEventContext,
   data: DisputeStartedEventData,
+  candidateEffects: EntityCandidateEffect[],
 ): Promise<StartedDispute | null> => {
   const { newState, env, dirtyAccounts } = context;
   const { sender, counterentity, proofbodyHash } = data;
@@ -845,6 +847,7 @@ const initializeStartedDispute = async (
       account, callerIsLeft, ownPendingSelected, context.accountConsensusContext,
     );
   const disputeTimeout = toUnixS(Number(data.disputeTimeout));
+  candidateEffects.push(...paymentsInDoubt(newState.entityId, counterpartyId, account));
   await applyStartedDisputeAccountInput(context, account, entityIdNorm, senderStr, counterpartyId, data);
 
   syncJBatchEntityNonceFromEvent(newState, senderStr, entityIdNorm, data.batchNonce);
@@ -947,9 +950,12 @@ const applyStartedDisputeFollowups = (
   armDisputeDeadline(newState, counterpartyId, weAreStarter ? 1 : 5000);
 };
 
-async function applyDisputeStartedJEvent(context: FinalizedJEventContext): Promise<void> {
+async function applyDisputeStartedJEvent(
+  context: FinalizedJEventContext,
+  candidateEffects: EntityCandidateEffect[],
+): Promise<void> {
   const data = context.event.data as DisputeStartedEventData;
-  const dispute = await initializeStartedDispute(context, data);
+  const dispute = await initializeStartedDispute(context, data, candidateEffects);
   if (dispute) applyStartedDisputeFollowups(context, dispute);
 }
 
@@ -1580,7 +1586,7 @@ const dispatchFinalizedJEvent = async (
       applyDebtJEvent(context);
       return;
     case 'DisputeStarted':
-      await applyDisputeStartedJEvent(context);
+      await applyDisputeStartedJEvent(context, candidateEffects);
       return;
     case 'CounterDisputeRegistered':
       applyCounterDisputeRegisteredJEvent(context);

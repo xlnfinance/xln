@@ -771,6 +771,28 @@ const commandType = (txType: string): ActivityType => {
   return type === 'system' ? 'account' : type;
 };
 
+/** A payment that this hub held for the payee when their dispute began; the final proof of the dispute decides it. */
+const eventFromPaymentInDoubt = (
+  journal: PersistedActivityJournal,
+  index: number,
+  data: RawRecord,
+  entityId: string,
+): RuntimeActivityEvent => makeEvent(journal, index, {
+  kind: 'offchain',
+  type: 'account',
+  source: 'runtime_log',
+  direction: 'out',
+  title: 'Payment in doubt',
+  subtitle: 'May be paid by the dispute, check the final proof',
+  status: 'in doubt',
+  entityId,
+  counterpartyId: normalizeId(data['counterpartyId']),
+  tokenId: numberValue(data['tokenId']),
+  amount: bigintText(data['amount']),
+  hash: textValue(data['accountFrameHash']),
+  rawType: 'PaymentInDoubt',
+});
+
 /** How a command of this Entity ended. Null when the record belongs to another Entity of the same Runtime. */
 const eventFromOutcome = (
   journal: PersistedActivityJournal,
@@ -782,6 +804,7 @@ const eventFromOutcome = (
   const entityId = normalizeId(data['entityId']);
   if (viewedEntityId && viewedEntityId !== entityId) return null;
   if (message === 'CrossSwapClosed') return eventFromCrossSwapClose(journal, index, data, entityId);
+  if (message === 'PaymentInDoubt') return eventFromPaymentInDoubt(journal, index, data, entityId);
   if (message === 'LendingSettled') return eventFromLending(journal, index, data, entityId);
   const chainMoney = eventFromChainMoney(journal, index, message, data, entityId);
   if (chainMoney) return chainMoney;
@@ -817,7 +840,7 @@ const eventFromOutcome = (
   });
 };
 
-const OUTCOME_EVENTS = new Set(['PaymentSent', 'PaymentFailed', 'CommandRefused', 'CrossSwapClosed', 'LendingSettled', ...Object.keys(CHAIN_MONEY)]);
+const OUTCOME_EVENTS = new Set(['PaymentSent', 'PaymentFailed', 'CommandRefused', 'CrossSwapClosed', 'LendingSettled', 'PaymentInDoubt', ...Object.keys(CHAIN_MONEY)]);
 
 const eventFromLog = (
   journal: PersistedActivityJournal,

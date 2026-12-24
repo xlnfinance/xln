@@ -108,12 +108,16 @@ const COLLATERAL_DETAIL = new Map([
 	['rebalance_refund', 'The hub had no money to lock on the network in time, so it gave the fee back. The balance of this account is not locked there yet. The wallet or you can ask again later.'],
 ]);
 
+/** A hub held this payment for the payee when their dispute began. */
+const IN_DOUBT = 'This payment was on its way to them when the dispute began. The dispute may pay it: check the final proof before you pay it by hand.';
+
 /** Records that are money or the opening of an account; every other record is technical. */
 const MONEY_TITLES: Record<string, string> = {
 	openAccount: 'Account opened',
 	DebtCreated: 'Debt recorded',
 	DebtEnforced: 'Debt repaid',
 	DebtForgiven: 'Debt forgiven',
+	PaymentInDoubt: 'Payment in doubt',
 };
 
 /** A signature moves nothing yet, so only the close of an order across networks is called a swap. */
@@ -260,7 +264,7 @@ function singleMovement(event: RuntimeActivityEvent, kind: Exclude<MovementKind,
 				: { tone: 'neutral' as MovementTone, state: String(event.status || 'updated') };
 	const direction = event.direction === 'in' || event.direction === 'out' ? event.direction : 'neutral';
 	const money = moneyTitle(event, kind);
-	const collateral = COLLATERAL_DETAIL.get(event.rawType);
+	const explained = event.rawType === 'PaymentInDoubt' ? `${IN_DOUBT} Frame ${event.hash}` : COLLATERAL_DETAIL.get(event.rawType);
 	return {
 		id: event.id,
 		kind,
@@ -286,7 +290,7 @@ function singleMovement(event: RuntimeActivityEvent, kind: Exclude<MovementKind,
 		timestamp: event.timestamp,
 		hash: normalizeId(event.hash) || null,
 		events: [event],
-		...(collateral ? { detail: collateral } : {}),
+		...(explained ? { detail: explained } : {}),
 	};
 }
 
@@ -389,7 +393,7 @@ export function walletMovements(
 		if (kind !== 'payment') {
 			// Structured frame entries only; raw runtime log lines duplicate them under internal names. The end of a
 			// refused command, of a loan or a saving and of an order across networks has no other record.
-			const logged = event.status === 'refused' ? refusedTitle(rawType) !== null : rawType === 'CrossSwapClosed' || kind === 'lending';
+			const logged = event.status === 'refused' ? refusedTitle(rawType) !== null : rawType === 'CrossSwapClosed' || rawType === 'PaymentInDoubt' || kind === 'lending';
 			if ((kind !== 'onchain' && event.source !== 'runtime_input' && !logged) || PLUMBING_TYPES.has(rawType)) continue;
 			const key = recordKey(event);
 			const single = singleMovement(namedClose(event, orders), kind);

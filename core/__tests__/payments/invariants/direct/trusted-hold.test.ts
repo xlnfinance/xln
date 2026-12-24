@@ -183,6 +183,21 @@ test('a payment held behind a signed settlement is no work until the settlement 
   expect(balance(payer, hub)).toBeLessThan(0n);
 });
 
+test.each([{ userIsLeft: true }, { userIsLeft: false }])('the hub reads once which payment the dispute left in doubt: %p', async ({ userIsLeft }) => {
+  const net = await openNet(userIsLeft);
+  const { hub, user } = net;
+  const answers = await deliver(net, await trusted(net, 500n, START + 1), START + 1);
+  await settle(net, answers.filter(({ to }) => to !== user.id), START + 1);
+  const accountFrameHash = accountOf(hub, user).pendingFrame!.stateHash;
+  const start = { type: 'prepareDispute' as const, data: { counterpartyEntityId: user.id } };
+  await local(net.env, hub, [start], START + 2);
+  expect(accountOf(hub, user)).toMatchObject({ status: 'disputed', mempool: [] });
+  await local(net.env, hub, [start], START + 3);
+  expect(told(hub, 'PaymentInDoubt')).toEqual([
+    { entityId: hub.id, counterpartyId: user.id, tokenId: 1, amount: 500n, accountFrameHash },
+  ]);
+});
+
 test('a full list refuses the next Trusted payment without loss, and the payer goes on', async () => {
   for (const userIsLeft of [true, false]) {
     const net = await openNet(userIsLeft);

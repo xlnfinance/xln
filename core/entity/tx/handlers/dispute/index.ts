@@ -27,7 +27,7 @@ import { normalizeEntityRef } from '../../account-key';
 import { buildCrossJurisdictionBookRemovalOutput } from '../../j-events-htlc/cross-j-outputs';
 import { liveSourceOrderRoute } from '../../j-events-htlc/cross-jurisdiction-helpers';
 import { collectDisputeEvidenceReadinessIssues } from './shared';
-import { handleDisputeStart } from './start';
+import { handleDisputeStart, type DisputeStartResult } from './start';
 import { validateCrossJurisdictionDisputeRoute } from './start-admission';
 import { requirePeerDisputeHanko } from './start-evidence';
 
@@ -113,7 +113,7 @@ export const draftPreparedDisputeStartIfReady = async (
   env: EntityRuntimeContext,
   storageChanges: RuntimeOverlayRecord[] = [],
   mutableFrameState = false,
-): Promise<{ newState: EntityState; outputs: EntityInput[] }> => {
+): Promise<DisputeStartResult> => {
   const visible = entityState.accounts.get(counterpartyEntityId);
   if (!visible || (visible.status ?? 'active') !== 'dispute_preparing') {
     return { newState: entityState, outputs: [] };
@@ -149,7 +149,7 @@ const finishDisputePreparation = async (
   outputs: EntityInput[],
   env: EntityRuntimeContext,
   storageChanges: RuntimeOverlayRecord[],
-): Promise<{ newState: EntityState; outputs: EntityInput[] }> => {
+): Promise<DisputeStartResult> => {
   const issues = collectDisputeEvidenceReadinessIssues(state, account);
   addMessage(
     state,
@@ -167,10 +167,7 @@ const finishDisputePreparation = async (
     storageChanges,
     true,
   );
-  return {
-    newState: drafted.newState,
-    outputs: [...outputs, ...drafted.outputs],
-  };
+  return { ...drafted, outputs: [...outputs, ...drafted.outputs] };
 };
 
 export const handlePrepareDispute = async (
@@ -179,7 +176,7 @@ export const handlePrepareDispute = async (
   env: EntityRuntimeContext,
   storageChanges: RuntimeOverlayRecord[] = [],
   mutableFrameState = false,
-): Promise<{ newState: EntityState; outputs: EntityInput[] }> => {
+): Promise<DisputeStartResult> => {
   const counterpartyEntityId = entityTx.data.counterpartyEntityId;
   const description = entityTx.data.description ?? 'prepare-dispute';
   const newState = prepareEntityTxState(entityState, mutableFrameState);

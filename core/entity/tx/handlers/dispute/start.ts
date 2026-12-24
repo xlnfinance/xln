@@ -1,6 +1,6 @@
 import { automaticBroadcast } from '../j-batch/automatic-broadcast';
 import type { AccountReplica, RuntimeOverlayRecord } from '../../../../types/account';
-import type { EntityInput, EntityState } from '../../../types';
+import type { EntityCandidateEffect, EntityInput, EntityState } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
 import type { EntityTx } from '../../../../types/entity-tx';
 import { prepareEntityTxState } from '../../../state-clone';
@@ -30,6 +30,9 @@ import { verifyStartHanko } from './start-hanko';
 import { requireAccountClauseEvaluatorAddress } from '../../../../account/consensus/helpers';
 import { queueKnownProofBodyPaymentReveals } from '../../../dispute-payment-reveals';
 import { queueSourceHubClaimRegistrationsForAccount } from '../../j-events-htlc';
+import { paymentsInDoubt } from '../../processing/committed-outcomes';
+
+export type DisputeStartResult = { newState: EntityState; outputs: EntityInput[]; candidateEffects?: EntityCandidateEffect[] };
 
 type StartTx = Extract<EntityTx, { type: 'disputeStart' }>;
 
@@ -162,7 +165,7 @@ export const handleDisputeStart = async (
   env: EntityRuntimeContext,
   _storageChanges: RuntimeOverlayRecord[] = [],
   mutableFrameState = false,
-): Promise<{ newState: EntityState; outputs: EntityInput[] }> => {
+): Promise<DisputeStartResult> => {
   validateCrossJurisdictionDisputeRoute(
     entityState, entityTx.data.counterpartyEntityId, entityTx.data.crossJurisdictionRouteId,
   );
@@ -204,6 +207,7 @@ export const handleDisputeStart = async (
   if (!(await verifyStartHanko(entityState, newState, account, counterpartyId, evidence, env))) {
     return { newState, outputs };
   }
+  const candidateEffects = paymentsInDoubt(newState.entityId, counterpartyId, account);
   queueDisputeStart(
     env,
     entityState,
@@ -227,5 +231,5 @@ export const handleDisputeStart = async (
     newState,
     `⚔️ Dispute started vs ${counterpartyId.slice(-4)} ${description ? `(${description})` : ''} - account frozen, use jBroadcast to commit`,
   );
-  return { newState, outputs };
+  return { newState, outputs, candidateEffects };
 };

@@ -236,6 +236,15 @@ test('protocol records are technical; money keeps its fee and note', () => {
   expect(rows.find(row => row.title === 'Sent')).toMatchObject({ fee: { tokenId: 1, amount: 40n }, note: 'Coffee' });
 });
 
+test('a hub reads which payment a dispute left in doubt, and what to check', () => {
+  const frame = `0x${'ef'.repeat(32)}`;
+  expect(rowsOf(me, [{ logs: [['PaymentInDoubt',
+    { entityId: me, counterpartyId: hubId, tokenId: 1, amount: 500n, accountFrameHash: frame }]] }])).toMatchObject([{
+    title: 'Payment in doubt', direction: 'out', counterpartyId: hubId, tokenId: 1, amount: 500n, state: 'in doubt', technical: false,
+    detail: expect.stringMatching(new RegExp(`check the final proof.*${frame}`)),
+  }]);
+});
+
 test('a loan is a row for the payout and one for each repayment, in the amounts that moved', () => {
   const settled = (txType: string, amount: bigint) => ({ txs: [], logs: [['LendingSettled',
     { entityId: me, counterpartyId: hubId, txType, orderId: 'loan', tokenId: 1, amount }] as [string, Record<string, unknown>]] });

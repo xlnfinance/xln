@@ -1,4 +1,5 @@
-import type { AccountFrame, AccountTx } from '../../../types/account';
+import { isHeldTrustedForward } from '../../../account/consensus/held-forward';
+import type { AccountFrame, AccountReplica, AccountTx } from '../../../types/account';
 import { collateralRequestId } from '../../../account/tx/handlers/rebalance/request-collateral';
 import type { EntityCandidateEffect, EntityState } from '../../types';
 import { isLeftEntity } from '../../../protocol/identity/entity-id';
@@ -36,6 +37,27 @@ const orderOutcome = (
     },
   };
 };
+
+/**
+ * Read before a dispute freezes the Account, which drops the unanswered proposal. The hub held these payments for the
+ * payee, who may win the dispute with that proposal or without it. The committed state cannot tell, so the history
+ * names each one and the operator settles it by the final proof.
+ */
+export const paymentsInDoubt = (
+  entityId: string,
+  counterpartyId: string,
+  { pendingFrame }: AccountReplica,
+): RuntimeEvent[] => (pendingFrame?.accountTxs ?? []).flatMap(tx => tx.type === 'direct_payment' && isHeldTrustedForward(tx) ? [{
+  kind: 'runtimeEvent' as const,
+  eventName: 'PaymentInDoubt',
+  data: {
+    entityId,
+    counterpartyId,
+    tokenId: tx.data.tokenId,
+    amount: tx.data.amount,
+    accountFrameHash: pendingFrame!.stateHash,
+  },
+}] : []);
 
 /**
  * What the other side brought into the Account: the history makes its rows from this event. A received frame is no fact

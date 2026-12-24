@@ -24,6 +24,7 @@ import { findAccountKey, normalizeEntityRef } from '../../account-key';
 import { buildCrossJurisdictionFillNoticeOutput } from '../../j-events-htlc/cross-j-outputs';
 import type { ApplyEntityTxOptions } from '../../apply';
 import { draftPreparedDisputeStartIfReady } from '../dispute';
+import type { DisputeStartResult } from '../dispute/start';
 import { updateBookOrderForProgress } from './book-order';
 
 type CrossJurisdictionFillNoticeTx = Extract<EntityTx, { type: 'crossJurisdictionFillNotice' }>;
@@ -117,7 +118,7 @@ export const handleCrossJurisdictionFillNoticeEntityTx = async (
   entityState: EntityState,
   entityTx: CrossJurisdictionFillNoticeTx,
   options?: ApplyEntityTxOptions,
-): Promise<{ newState: EntityState; outputs: EntityInput[] }> => {
+): Promise<DisputeStartResult> => {
   const { orderId, fillSeq, cancelRemainder = false } = entityTx.data;
   const newState = prepareEntityTxState(entityState, options?.mutableFrameState);
   const outputs: EntityInput[] = [];
@@ -137,5 +138,5 @@ export const handleCrossJurisdictionFillNoticeEntityTx = async (
   applyEntityAccountEnvelopeUpdate(env, accountId, account, { type: 'confirmDisputeBookRemoval', orderId });
   addMessage(newState, `🌉 Cross-j dispute book removal confirmed ${orderId}`);
   const drafted = await draftPreparedDisputeStartIfReady(newState, accountId, env, options?.storageChanges, true);
-  return { newState: drafted.newState, outputs: [...outputs, ...drafted.outputs] };
+  return { ...drafted, outputs: [...outputs, ...drafted.outputs] };
 };
