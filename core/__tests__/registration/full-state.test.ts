@@ -317,6 +317,21 @@ test('the only frame of a founder counts at its own height, and the second direc
   expectSame(company, 'AD', d.replica.state.height);
 });
 
+test('a replaced sole director hands the company over to the next one, who did not follow it before', async () => {
+  const company = createCompany('full-state:next-sole-director', 1n, { A: 1n });
+  await company.observe(company.open('A'), [], 4);
+  await signFrames(company, 2);
+  const next = company.board(1n, { D: 1n });
+  const activation = company.activate(company.firstBoard, next, { height: 5 });
+  await company.observe(nodeOf(company, 'A'), [activation]);
+  await company.ask(await company.join('D', 0, [activation]));
+  await company.askAll();
+  expectSame(company, 'D', nodeOf(company, 'A').replica.state.height);
+  await company.say('D', 'the next director signs alone');
+  expect(replicaOf(company, 'D').state.config).toEqual(next);
+  expect(replicaOf(company, 'D').state.height).toBe(nodeOf(company, 'A').replica.state.height + 1);
+});
+
 test('a proven frame holds the seat also when its state is refused', async () => {
   const company = await openCompany('refused-state');
   await signFrames(company, 3);

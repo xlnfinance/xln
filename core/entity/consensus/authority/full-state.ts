@@ -65,7 +65,10 @@ const reachableHankoTypes = (state: EntityState): Map<string, HankoWitnessEntry[
   ]);
 };
 
-/** Null when this device cannot prove the state: only the one seat that certified the frame can still sign the Accounts. */
+/**
+ * Null when this device cannot prove the state: only the one seat that certified the frame can still sign the Accounts.
+ * That seat may be a replaced one: the frame that brings in the next sole director is the last one of the director before.
+ */
 export const packFullState = async (
   env: EntityRuntimeContext,
   codec: FullStateCodec,
@@ -74,7 +77,7 @@ export const packFullState = async (
 ): Promise<EntityFullState | null> => {
   const { state, signerId } = replica;
   const signedWithFrame = isFollowedFrame(link.frame);
-  if (!signedWithFrame && state.config.validators[0]?.toLowerCase() !== signerId.toLowerCase()) return null;
+  if (!signedWithFrame && !link.frame.collectedSigs?.has(signerId.toLowerCase())) return null;
   const hankos = new Map<string, HankoString>();
   for (const hash of reachableHankoTypes(state).keys()) {
     const witness = replica.hankoWitness?.get(hash);
