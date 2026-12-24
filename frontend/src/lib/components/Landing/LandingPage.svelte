@@ -9,11 +9,15 @@
   import SiteFooter from './SiteFooter.svelte';
   import SiteHeader from './SiteHeader.svelte';
   import Term from './Term.svelte';
+  import type { SiteTheme } from './theme.ts';
+  import WalletShot from './WalletShot.svelte';
   import { DOORS, LOAD, STEPS } from './story.ts';
+
+  let theme = $state<SiteTheme>('light');
 </script>
 
 <div class="site front" lang="en">
-  <SiteHeader />
+  <SiteHeader bind:theme />
 
   <main id="content">
     <section class="hero" aria-labelledby="title">
@@ -31,6 +35,7 @@
         <AccountField />
         <figcaption class="site-wide">Every bar is an Account, and none waits for another. <Term of="collateralized" /> <Term of="unsecured" /> <span><b class="owe"></b>Owed</span></figcaption>
       </figure>
+      <div class="site-wide wallet"><WalletShot {theme} /></div>
       <dl class="facts site-wide">
         <div><dt>No global limit</dt><dd>Accounts work in parallel. A chain is needed only to fund them, to rebalance and to settle a dispute. Each hub has a limit of its own.</dd></div>
         <div><dt>{LOAD.rate}</dt><dd>{LOAD.conditions}</dd></div>

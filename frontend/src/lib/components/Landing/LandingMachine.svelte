@@ -8,6 +8,8 @@
   import SiteFooter from './SiteFooter.svelte';
   import SiteHeader from './SiteHeader.svelte';
   import Term from './Term.svelte';
+  import type { SiteTheme } from './theme.ts';
+  import WalletShot from './WalletShot.svelte';
   import { DOORS, LOAD, STEPS } from './story.ts';
 
   const STAGES = [
@@ -18,10 +20,11 @@
   ];
   let stage = $state(2);
   const now = $derived(STAGES[stage] ?? STAGES[0]!);
+  let theme = $state<SiteTheme>('light');
 </script>
 
 <div class="site front machine" lang="en">
-  <SiteHeader />
+  <SiteHeader bind:theme />
 
   <main id="content">
     <section class="open site-wide" aria-labelledby="title">
@@ -49,6 +52,8 @@
         </div>
       </div>
     </section>
+
+    <div class="site-wide wallet"><WalletShot {theme} /></div>
 
     <section class="block site-wide" aria-labelledby="world-title">
       <h2 id="world-title">The world already runs on accounts</h2>

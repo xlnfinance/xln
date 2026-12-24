@@ -31,7 +31,7 @@
   font-size: 16px;
 }
 
-.front .hero figure {
+.front .hero > figure {
   margin: clamp(40px, 5vw, 72px) 0 0;
   padding-inline: 16px;
 }
@@ -55,6 +55,11 @@
 }
 
 .front b.owe { background: var(--owe); }
+
+/* The wallet stands directly below the first screen, on both designs. */
+.front .wallet {
+  margin-top: clamp(48px, 6vw, 88px);
+}
 
 .front .facts {
   display: grid;
@@ -245,7 +250,7 @@
     flex: 1 1 100%;
   }
 
-  .front .hero figure {
+  .front .hero > figure {
     padding-inline: 0;
   }
 

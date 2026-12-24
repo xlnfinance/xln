@@ -85,6 +85,7 @@ test.describe('Install surface', () => {
       const issues = trackBrowserIssues(page);
       await page.goto(path, { waitUntil: 'networkidle' });
       await expect(page.locator('[data-testid^="install-"]')).toHaveCount(0);
+      await expect(page.getByRole('img', { name: /^Home of the xln wallet/ })).toBeVisible();
       // The price of the green answers stands beside the table, on every variant of the page.
       await expect(page.getByTestId('comparison')).toBeVisible();
       await expect(page.getByTestId('comparison-costs').locator('dt')).toHaveCount(5);
