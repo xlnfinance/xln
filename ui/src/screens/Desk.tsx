@@ -123,7 +123,7 @@ export function Desk() {
         <div className="card">
           <div className="k"><MoneyTerm word="unsecured" /></div>
           <div className="v num" style={{ color: 'var(--risk)' }}>
-            {formatUsd(wallet.usd.risk)}
+            {formatUsd(position.unsecured)}
           </div>
         </div>
         <div className="card">
@@ -230,7 +230,7 @@ export function Desk() {
                     {formatUsd(wallet.usd.secured)}
                   </td>
                   <td className="num" style={{ color: 'var(--risk)' }}>
-                    {formatUsd(wallet.usd.risk)}
+                    {formatUsd(position.unsecured)}
                   </td>
                   <td className="num" style={{ color: 'var(--debt)' }}>
                     {formatUsd(position.owed)}

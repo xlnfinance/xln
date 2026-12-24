@@ -30,16 +30,20 @@ export function signedLendingPositions(
   });
 }
 
-/** Desk and Manage show the whole wallet, including signed loans and savings. */
+/**
+ * Desk and Manage show the whole wallet, including signed loans and savings. A bank owes savings with nothing
+ * behind them, so they are unsecured, as on Home: network, unsecured and owed money add up to the total.
+ */
 export function walletPositionUsd(
-  wallet: LendingWallet & { usd: Pick<WalletView['usd'], 'net' | 'owed'> },
+  wallet: LendingWallet & { usd: Pick<WalletView['usd'], 'net' | 'owed' | 'risk'> },
   usdOf: (tokenId: number, amount: bigint) => number,
 ) {
-  let { net, owed } = wallet.usd;
+  let { net, owed, risk: unsecured } = wallet.usd;
   for (const [tokenId, amount] of walletLendingBalance(wallet)) {
     const value = usdOf(tokenId, amount);
     net += value;
     if (amount < 0n) owed -= value;
+    else unsecured += value;
   }
-  return { net, owed };
+  return { net, owed, unsecured };
 }

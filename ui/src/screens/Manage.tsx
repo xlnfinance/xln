@@ -93,7 +93,7 @@ export function Manage() {
 				<h3 className="caps">Where your money stands</h3>
 				<div className="kv"><span className="k">{partial ? 'Partial balance' : 'Total'}</span><span className="v num">{formatUsd(position.net)}</span></div>
 				<div className="kv"><span className="k"><MoneyTerm word="network" /></span><span className="v num" style={{ color: 'var(--coll)' }}>{formatUsd(wallet.usd.onchain + wallet.usd.reserve + wallet.usd.secured)}</span></div>
-				<div className="kv"><span className="k"><MoneyTerm word="unsecured" /></span><span className="v num" style={{ color: 'var(--risk)' }}>{formatUsd(wallet.usd.risk)}</span></div>
+				<div className="kv"><span className="k"><MoneyTerm word="unsecured" /></span><span className="v num" style={{ color: 'var(--risk)' }}>{formatUsd(position.unsecured)}</span></div>
 				<div className="kv"><span className="k">You owe</span><span className="v num">{formatUsd(position.owed)}</span></div>
 			</div>
 			{opening ? <OpenAccountSheet wallet={wallet} onClose={() => setOpening(false)} /> : null}

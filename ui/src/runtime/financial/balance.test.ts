@@ -137,12 +137,13 @@ describe('wallet ownership from the canonical Account perspective', () => {
 });
 
 
-test('Desk and Manage count signed savings and loan liabilities once on either side', () => {
+// Home counts the same savings as Unsecured (BalanceCard).
+test('Desk and Manage count signed savings as unsecured and loan liabilities once on either side', () => {
   const doc = { lendingBalances: new Map([[1, 2_020_000n]]) };
-  const usd = { net: 102, owed: 1 };
+  const usd = { net: 102, owed: 1, risk: 5 };
   const price = (id: number, amount: bigint) => getAssetValueUsd(amount, getTokenInfo(id));
-  expect(walletPositionUsd({ usd, accounts: [{ doc, isLeft: false }] }, price)).toEqual({ net: 99.98, owed: 3.02 });
-  expect(walletPositionUsd({ usd, accounts: [{ doc, isLeft: true }] }, price)).toEqual({ net: 104.02, owed: 1 });
+  expect(walletPositionUsd({ usd, accounts: [{ doc, isLeft: false }] }, price)).toEqual({ net: 99.98, owed: 3.02, unsecured: 5 });
+  expect(walletPositionUsd({ usd, accounts: [{ doc, isLeft: true }] }, price)).toEqual({ net: 104.02, owed: 1, unsecured: 7.02 });
 });
 
 test('the signed Account alone lists the savings and loans of this side, without the bank', () => {
