@@ -58,11 +58,9 @@ export function Sovereignty() {
 	const keysWhere =
 		vault?.kind === 'brainvault'
 			? 'Your exact name, passphrase and level recreate these keys on any device. Your account balances come back only from a backup.'
-			: vault?.kind === 'mnemonic'
-				? 'Your recovery phrase recreates these keys on any device. Your account balances come back only from a backup.'
-				: vault?.kind === 'remote'
-					? `Held by the runtime at ${vault.remote?.wsUrl ?? '—'}. This device only reads and, with an admin key, instructs.`
-					: 'A throwaway demo key kept in this browser. Test money only.';
+			: vault?.kind === 'remote'
+				? `Held by the runtime at ${vault.remote?.wsUrl ?? '—'}. This device only reads and, with an admin key, instructs.`
+				: 'Your recovery phrase recreates these keys on any device. You find it in Settings. Your account balances come back only from a backup.';
 
 	const backupFile = useBackupFile(wallet);
 

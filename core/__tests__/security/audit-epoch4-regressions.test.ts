@@ -344,19 +344,20 @@ describe('Mainnet audit epoch-4 security regressions (Lending, Relay, Watchtower
     expect(res.rejection.message).toContain('feeTokenId 2 must match tariff token 1');
   });
 
-  test('watchtower getLatest returns receipt matching the selected highest snapshot, not a later lower-height slot', async () => {
+  test('watchtower getLatest returns the snapshot accepted last with its own receipt', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'xln-tower-latest-receipt-'));
     const store = createWatchtowerStore({ dbPath: dir, towerId: 'test-tower', maxBundlesPerLookupKey: 8 });
     try {
       const runtimeId = `0x${'aa'.repeat(20)}`;
       const lookupKey = `0x${'bb'.repeat(32)}`;
-      const mkBackup = (slot: number, height: number, signedAt: number, hashByte: string) => ({
+      const mkBackup = (slot: number, height: number, signedAt: number, hashByte: string, replaces = ethers.ZeroHash) => ({
         type: 'tower_appointment' as const,
         version: 1 as const,
         lookupKey,
         runtimeId,
         slot,
         towerMode: 'blind_backup' as const,
+        replaces,
         bundle: {
           version: 1 as const,
           lookupKey,
@@ -371,12 +372,12 @@ describe('Mainnet audit epoch-4 security regressions (Lending, Relay, Watchtower
         ownerProof: { signer: runtimeId, signedAt, signature: `0x${'00'.repeat(65)}` },
       });
       await store.upsertAppointment(mkBackup(0, 100, 1000, '11'));
-      await store.upsertAppointment(mkBackup(1, 90, 2000, '22'));
+      await store.upsertAppointment(mkBackup(1, 90, 2000, '22', `0x${'11'.repeat(32)}`));
       const latest = await store.getLatest(lookupKey);
       expect(latest).not.toBeNull();
-      expect(latest?.bundle.height).toBe(100);
-      expect(latest?.receipt.height).toBe(100);
-      expect(latest?.receipt.bundleHash).toBe(`0x${'11'.repeat(32)}`);
+      expect(latest?.bundle.height).toBe(90);
+      expect(latest?.receipt.height).toBe(90);
+      expect(latest?.receipt.bundleHash).toBe(`0x${'22'.repeat(32)}`);
     } finally {
       await store.close();
       rmSync(dir, { recursive: true, force: true });

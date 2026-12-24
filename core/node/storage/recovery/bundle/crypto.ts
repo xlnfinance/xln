@@ -209,8 +209,9 @@ export const buildTowerAppointmentOwnerMessage = (
   bundle: EncryptedRuntimeRecoveryBundleV1,
   signedAt: number,
   lastResortPayload?: TowerLastResortPayloadV1 | null,
+  replaces?: string,
 ): string =>
-  `${TOWER_APPOINTMENT_DOMAIN}|${String(runtimeId).toLowerCase()}|${towerMode}|${lookupKey}|${Math.max(0, Math.floor(Number(slot || 0)))}|${computeEncryptedRuntimeRecoveryEnvelopeHash(bundle)}|${Math.max(0, Math.floor(Number(signedAt || 0)))}|${computeTowerLastResortPayloadDigest(lastResortPayload)}`;
+  `${TOWER_APPOINTMENT_DOMAIN}|${String(runtimeId).toLowerCase()}|${towerMode}|${lookupKey}|${Math.max(0, Math.floor(Number(slot || 0)))}|${computeEncryptedRuntimeRecoveryEnvelopeHash(bundle)}|${Math.max(0, Math.floor(Number(signedAt || 0)))}|${computeTowerLastResortPayloadDigest(lastResortPayload)}|${String(replaces || '').toLowerCase()}`;
 
 /**
  * Canonical tower-signed receipt preimage shared by both watchtower store
@@ -292,11 +293,17 @@ export const decryptRuntimeRecoveryBundle = async (
     encrypted,
     'RECOVERY_BUNDLE_IV_LENGTH_INVALID',
   );
-  const plaintext = encrypted.compression === 'gzip'
-    ? await gunzipBytes(encryptedPlaintext)
-    : encryptedPlaintext;
-  const parsed = deserializeTaggedJson(decoder.decode(plaintext));
-  const validated = assertRuntimeRecoveryBundleAuthenticity(parsed, runtimeSeed, trustedRuntimeId);
+  let validated: RuntimeRecoveryBundleV1;
+  try {
+    const plaintext = encrypted.compression === 'gzip'
+      ? await gunzipBytes(encryptedPlaintext)
+      : encryptedPlaintext;
+    const parsed = deserializeTaggedJson(decoder.decode(plaintext));
+    validated = assertRuntimeRecoveryBundleAuthenticity(parsed, runtimeSeed, trustedRuntimeId);
+  } catch (cause) {
+    // Only the owner's key opens this, so the owner's wallet wrote it: another version of the app, not a stranger.
+    throw new Error(`RECOVERY_BUNDLE_UNREADABLE:${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+  }
   const bundleHash = computeRuntimeRecoveryBundleHash(validated);
   if (bundleHash !== encrypted.bundleHash) {
     throw new Error(`RECOVERY_BUNDLE_HASH_MISMATCH: expected=${encrypted.bundleHash} actual=${bundleHash}`);

@@ -85,7 +85,7 @@ describe('React wallet retired-testnet reset parity', () => {
       'v1-31337_f259',
       'v1-31337_f259e8f54187.',
     ]) {
-      const storage = makeMemoryStorage({ 'xln-deploy-version': previous });
+      const storage = makeMemoryStorage({ 'xln-deploy-version': previous, 'xln-ui-vaults': 'saved' });
       await expect(reconcileRetiredTestnetPayload(current, PUBLIC, {
         storage, clearRetiredState: async () => { throw new Error('unexpected reset'); },
       })).rejects.toThrow('DEPLOY_VERSION_CHANGED_REQUIRES_RECOVERY');
@@ -93,8 +93,22 @@ describe('React wallet retired-testnet reset parity', () => {
     }
   });
 
+  test('a testnet that becomes a network with real money is cleared once by itself, and never the other way round', async () => {
+    const storage = makeMemoryStorage({ 'xln-deploy-version': 'testnet-v1', 'xln-deploy-ephemeral': '1', 'xln-ui-vaults': 'saved' });
+    let cleared = 0;
+    const visit = (deployVersion: string, ephemeralTestnet: boolean) => reconcileRetiredTestnetPayload(
+      { deployVersion, ephemeralTestnet }, PUBLIC, { storage, clearRetiredState: async () => { cleared += 1; } },
+    );
+    expect(await visit('mainnet-v1', false)).toEqual({ ephemeralTestnet: false, resetPerformed: true, version: 'mainnet-v1' });
+    expect(storage.getItem('xln-deploy-ephemeral')).toBe('0');
+    expect(storage.getItem('xln-ui-vaults')).toBe('saved');
+    expect((await visit('mainnet-v1', false)).resetPerformed).toBe(false);
+    await expect(visit('testnet-v2', true)).rejects.toThrow('DEPLOY_VERSION_CHANGED_REQUIRES_RECOVERY');
+    expect(cleared).toBe(1);
+  });
+
   test('never auto-resets real-funds deployments when deployVersion changes or new payload flips ephemeralTestnet', async () => {
-    const storage = makeMemoryStorage({ 'xln-deploy-version': 'mainnet-v1', 'xln-deploy-ephemeral': '0' });
+    const storage = makeMemoryStorage({ 'xln-deploy-version': 'mainnet-v1', 'xln-deploy-ephemeral': '0', 'xln-ui-vaults': 'saved' });
     let cleared = 0;
     await expect(
       reconcileRetiredTestnetPayload({ deployVersion: 'mainnet-v2', ephemeralTestnet: false }, PUBLIC, {
@@ -109,6 +123,23 @@ describe('React wallet retired-testnet reset parity', () => {
     expect(cleared).toBe(0);
     expect(storage.getItem('xln-deploy-version')).toBe('mainnet-v1');
     expect(storage.getItem('xln-deploy-ephemeral')).toBe('0');
+  });
+
+  test('a browser without a saved wallet follows any new network without a question, and only once', async () => {
+    for (const ephemeralTestnet of [false, true]) {
+      for (const wallets of ['', '[]']) {
+        const storage = makeMemoryStorage({ 'xln-deploy-version': 'mainnet-v1', 'xln-deploy-ephemeral': '0' });
+        if (wallets) storage.setItem('xln-ui-vaults', wallets);
+        const visit = () => reconcileRetiredTestnetPayload({ deployVersion: 'v1-31337_aaaaaaaaaaaa', ephemeralTestnet, storageSchemaVersion: 10 }, PUBLIC, {
+          storage, clearRetiredState: async () => { storage.removeItem('xln-deploy-version'); },
+        });
+        expect(await visit()).toEqual({ ephemeralTestnet, resetPerformed: true, version: 'v1-31337_aaaaaaaaaaaa' });
+        expect(storage.getItem('xln-deploy-ephemeral')).toBe(ephemeralTestnet ? '1' : '0');
+        // The wallet that is made now must survive the next visit.
+        storage.setItem('xln-ui-vaults', 'saved');
+        expect((await visit()).resetPerformed).toBe(false);
+      }
+    }
   });
 
   test('old short ID on a disposable testnet restarts on one click and preserves wallets', async () => {

@@ -4,7 +4,7 @@ import { HDNodeWallet, ZeroHash } from 'ethers';
 import { Depository__factory } from '../../jurisdictions/typechain-types/factories/Depository.sol/Depository__factory';
 import { chooseFile, completeRestore } from './file-restore-ui';
 import { formatMoment } from '../src/runtime/format';
-import { enterStack, readWalletCheckpoint, reopenStack, type StackWallet } from './stack';
+import { enterStack, importStackPhraseUi, readWalletCheckpoint, reopenStack, type StackWallet } from './stack';
 import { AMOUNT, WAIT, broadcast, finishSubmission, fundCollateral, manageDispute, readState, replayDispute } from './dispute-wallet';
 import { chainMoney, privateChain } from './dispute-chain';
 
@@ -20,8 +20,8 @@ type FundedBackup = {
 };
 
 // Each test exports its own funded wallet and stops its original Runtime.
-// Integrity/overwrite and financial exit are separate real recovery paths;
-// neither shares a live wallet or relaxes the 60-second per-test budget.
+// Integrity/overwrite and financial exit are separate real recovery paths,
+// so they never share a live wallet.
 const test = base.extend<{ fundedBackup: FundedBackup }>({
   fundedBackup: async ({ browser, baseURL }, use, info) => {
     const provider = privateChain(baseURL);
@@ -122,9 +122,8 @@ test(
     await flowStep('Use a phrase whose data is already here: the import stops.');
     await page.getByLabel('Recovery phrase').fill(partial.mnemonic!.phrase);
     await submitFile('incomplete.json', '{');
-    await expect(alert).toContainText('already has data for this wallet');
-    await expect(alert).toContainText('The import preserved your existing records.');
-    await expect(alert).toContainText('new browser profile or on another device');
+    await expect(alert).toContainText('This browser already holds this wallet.');
+    await expect(alert).toContainText('choose Settings, Backups, Load a newer state');
     await expect(page.getByRole('heading', { name: 'Set a local password' })).toHaveCount(0);
     await flowStep('Reload: the old data is untouched.');
     await page.reload();
@@ -135,11 +134,32 @@ test(
   },
 );
 
+/** The hub already has an Account with these keys, so it never answers the first frame of a new one. */
+const expectUnanswered = (page: Page) =>
+  expect(async () => {
+    const { accounts } = await readWalletCheckpoint(page);
+    expect(accounts.map(({ height, pending }) => ({ height, pending }))).toEqual([{ height: 0, pending: true }]);
+  }).toPass({ timeout: 30_000 });
+
+const offerInSettings = async (page: Page, path: string): Promise<void> => {
+  await page.getByTestId('nav-settings').locator('visible=true').first().click();
+  await page.getByTestId('newer-state-file').setInputFiles(path);
+};
+
+/** Agrees to load the newer copy. Returns the file of the present state, which its owner has to show next. */
+async function loadNewerCopy(page: Page, path: string): Promise<string> {
+  await offerInSettings(page, path);
+  const downloading = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Load the newer state', exact: true }).click({ timeout: 15_000 });
+  return (await downloading).path();
+}
+
 test(
-  'a downloaded backup rejects corruption and refuses to overwrite restored signed Accounts',
+  'a downloaded backup rejects corruption and replaces only a state that is behind it, after a file of that state is shown',
   { tag: '@resilience' },
   async ({ fundedBackup }) => {
-    const { restored, wallet, path, contents } = fundedBackup;
+    test.setTimeout(100_000);
+    const { restored, wallet, hubId, path, contents } = fundedBackup;
     const damaged = JSON.parse(contents);
     damaged.bundles[0].ciphertext = (damaged.bundles[0].ciphertext[0] === 'A' ? 'B' : 'A') + damaged.bundles[0].ciphertext.slice(1);
     await chooseFile(restored, wallet.phrase);
@@ -154,18 +174,39 @@ test(
     await restored.getByRole('button', { name: 'Restore wallet', exact: true }).click();
     await expect(restored.getByRole('alert')).toBeVisible();
     await expect(restored.getByRole('heading', { name: 'Set a local password' })).toHaveCount(0);
-    await completeRestore(restored, path);
-    await flowStep('Compare every Account with its state in the backup.');
-    await assertRestoredCheckpoint(fundedBackup);
-    await flowStep('Try to restore over the wallet: it is refused.');
+    await flowStep('Open the same words without the backup: the wallet is empty, and its hub does not answer.');
+    await restored.reload();
+    await importStackPhraseUi(restored, wallet.phrase, { hub: hubId });
+    await expect(restored.getByTestId('home-total')).toBeVisible();
+    await expectUnanswered(restored);
+    await flowStep('Try to restore over the wallet: it is refused, and the refusal names the way.');
     await restored.reload();
     await chooseFile(restored, wallet.phrase);
     await restored.getByTestId('restore-file').setInputFiles(path);
     await restored.getByRole('button', { name: 'Restore wallet', exact: true }).click();
-    await expect(restored.getByRole('alert')).toContainText('already has data');
-    await flowStep('Return to the restored wallet.');
+    await expect(restored.getByRole('alert')).toContainText('choose Settings, Backups, Load a newer state');
     await restored.reload();
     await reopenStack(restored, wallet);
+
+    await flowStep('Load the backup in Settings, then keep the present state: nothing is replaced.');
+    await loadNewerCopy(restored, path);
+    const question = restored.getByTestId('newer-state-file-check');
+    await restored.getByTestId('newer-state-saved').setInputFiles(path);
+    await expect(question.getByRole('alert')).toContainText('exact backup file');
+    await question.getByRole('button', { name: 'Go on with the state on this device', exact: true }).click();
+    await expect(restored.getByText('Nothing changed. This wallet goes on from its own state.')).toBeVisible(WAIT);
+    await expectUnanswered(restored);
+
+    await flowStep('Load it again and show the saved file: every Account is back as in the backup.');
+    const present = await loadNewerCopy(restored, path);
+    await restored.getByTestId('newer-state-saved').setInputFiles(present);
+    await expect(restored.getByText('The newer state is loaded.')).toBeVisible(WAIT);
+    await assertRestoredCheckpoint(fundedBackup);
+    await flowStep('Offer both files once more: this device is as new or newer, so nothing changes.');
+    for (const file of [path, present]) {
+      await offerInSettings(restored, file);
+      await expect(restored.getByTestId('newer-state-answer')).toHaveText('Your state here is as new or newer. Nothing changed.', WAIT);
+    }
     await assertRestoredCheckpoint(fundedBackup);
   },
 );

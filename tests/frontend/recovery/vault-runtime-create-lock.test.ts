@@ -84,7 +84,7 @@ describe('vault runtime creation lock', () => {
     const stopP2P = functionSource.indexOf(
       'await xln.stopP2PAndWait(env, RUNTIME_P2P_SHUTDOWN_TIMEOUT_MS);',
     );
-    const drainWork = functionSource.indexOf('await xln.waitForRuntimeWorkDrained(env, 30_000);');
+    const drainWork = functionSource.indexOf('await xln.waitForRuntimeWorkDrained(env, 30_000, 250, options);');
     const pausePersistence = functionSource.indexOf('env.infrastructure.persistencePaused = true;');
     const quiescePersistence = functionSource.indexOf('env.infrastructure.persistenceQuiescing = true;');
     const stopLoop = functionSource.indexOf('await xln.stopRuntimeLoopAndWait(env, 30_000);');
@@ -178,7 +178,7 @@ describe('vault runtime creation lock', () => {
     expect(store).toContain('await vaultOperations.lockExpiredRuntimeLeases();');
     expect(panel).toContain("useApp(s => s.adapterStatus === 'connected' && !s.booting && Boolean(s.activeEntityId))");
     expect(panel).toContain('const connected = useWalletConnected();');
-    expect(panel).toContain('if (!connected)');
+    expect(panel).toContain('if (!connected || replacing)');
     expect(panel).toContain('<Gate />');
     expect(adapter).toContain('useApp.getState().lockAll();');
     expect(adapter).toContain('env.runtimeSeed = undefined;');

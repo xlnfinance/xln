@@ -2,18 +2,27 @@ import type { RuntimeReplica, XLNModule } from '@xln/core/node/api/public/runtim
 import { runtimeQuiesceWorkSummary } from '../stores/vault/vault-lifecycle-helpers';
 import { RUNTIME_P2P_SHUTDOWN_TIMEOUT_MS } from '../stores/vault/vault-recovery';
 
-export async function closeRuntimeSession(env: RuntimeReplica, xln: XLNModule): Promise<void> {
-  await suspendRuntimeActivity(env, xln);
+/** `parkPeerFrames`: do not wait for a peer that has not answered a signed frame. The frame stays in the WAL. */
+export type CloseOptions = { parkPeerFrames?: boolean };
 
-  if (typeof xln.closeRuntimeDb === 'function') {
-    await xln.closeRuntimeDb(env);
-  }
-  if (typeof xln.closeInfraDb === 'function') {
-    await xln.closeInfraDb(env);
+/** `atRest` reads the drained state: nothing changes any more, and the databases are still open. */
+export async function closeRuntimeSession<T>(
+  env: RuntimeReplica, xln: XLNModule, atRest?: () => Promise<T>, options: CloseOptions = {},
+): Promise<T | undefined> {
+  await suspendRuntimeActivity(env, xln, options);
+  try {
+    return await atRest?.();
+  } finally {
+    if (typeof xln.closeRuntimeDb === 'function') {
+      await xln.closeRuntimeDb(env);
+    }
+    if (typeof xln.closeInfraDb === 'function') {
+      await xln.closeInfraDb(env);
+    }
   }
 }
 
-export async function suspendRuntimeActivity(env: RuntimeReplica, xln: XLNModule): Promise<void> {
+export async function suspendRuntimeActivity(env: RuntimeReplica, xln: XLNModule, options: CloseOptions = {}): Promise<void> {
   const failures: string[] = [];
 
   // Stop new chain observations, but keep peer replies admissible while accepted
@@ -32,7 +41,7 @@ export async function suspendRuntimeActivity(env: RuntimeReplica, xln: XLNModule
   // Runtime finishes nothing more: its last committed frame is already durable.
   if (!env.infrastructure?.halted) {
     try {
-      const drained = await xln.waitForRuntimeWorkDrained(env, 30_000);
+      const drained = await xln.waitForRuntimeWorkDrained(env, 30_000, 250, options);
       if (!drained) failures.push('runtime_work:drain_timeout');
     } catch (error) {
       failures.push(`runtime_work:${error instanceof Error ? error.message : String(error)}`);

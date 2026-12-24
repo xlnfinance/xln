@@ -15,10 +15,12 @@ export const FLOW_GROUPS: readonly FlowGroup[] = [
   { id: 'start', name: 'Start and restore a wallet', flows: [
     flow('create', 'Create a wallet', [
       'You choose a name and a passphrase, and this browser computes your keys without sending them anywhere.',
+      'Or it shows you 24 random words once, and opens only after you type three of them back from your paper.',
       'The wallet starts its own Runtime and saves its state in this browser, without touching the chain.',
       'It shows “Not backed up” until you download the encrypted backup file and it has checked that very file.',
       'It refuses a damaged backup file, and shows the recovery phrase only after the right passphrase.',
-    ], ['ui/tests/e2e-wallet-entry.spec.ts', 'ui/tests/e2e-wallet-setup.spec.ts']),
+      'If the site moves to another network, you save a backup first, then clear the old data yourself, and your keys stay.',
+    ], ['ui/tests/e2e-wallet-entry.spec.ts', 'ui/tests/e2e-wallet-setup.spec.ts', 'ui/tests/e2e-recovery-words.spec.ts']),
     flow('reopen', 'Close the wallet and open it again', [
       'You have test money in an Account with a hub, and you reload the page.',
       'The Runtime reads its last saved state from this browser and replays the frames saved after it.',
@@ -43,7 +45,8 @@ export const FLOW_GROUPS: readonly FlowGroup[] = [
     flow('restore-file', 'Restore a wallet from a backup file', [
       'You download the encrypted backup file and open the wallet page on a new device.',
       'The wallet asks for the file and your phrase, and refuses a damaged file before it saves anything.',
-      'The Accounts come back as you and the hub signed them, and data already on a device is never overwritten.',
+      'The Accounts come back as you and the hub signed them.',
+      'A device that already has this wallet takes the file only when it is newer, and only after you saved its present state.',
       'The restored wallet starts a dispute on the chain with these signatures.',
       'After the dispute period the contract returns the full collateral to your reserve.',
     ], ['ui/tests/e2e-file-restore.spec.ts']),
@@ -259,10 +262,11 @@ export const FLOW_GROUPS: readonly FlowGroup[] = [
     flow('tower-restore', 'Restore a lost device from the tower', [
       'You choose a tower, and the wallet sends it encrypted backups that it cannot read.',
       'You lose the device, open the wallet page on a new one and enter your secret and the address of the tower.',
-      'The tower returns its newest copy, and the wallet checks it and never saves it over an existing wallet.',
+      'The tower returns its newest copy, and the wallet checks it before it saves anything.',
       'The Accounts are back in the same signed state, without a chain transaction.',
       'You pay from the restored wallet, and the hub accepts it as the same one.',
-    ], ['ui/tests/e2e-tower-restore.spec.ts', 'tests/e2e/recovery/e2e-watchtower-recovery.spec.ts']),
+      'If you find the first device again, it says that it is behind, and takes the newer state only after you saved its own.',
+    ], ['ui/tests/e2e-tower-restore.spec.ts', 'ui/tests/e2e-recovery-words.spec.ts', 'tests/e2e/recovery/e2e-watchtower-recovery.spec.ts']),
     flow('tower-protects', 'The tower answers a dishonest hub while you are offline', [
       'You appoint a tower to answer disputes, and it keeps the newest state signed by you and the hub.',
       'You receive more money, the newer state goes to the tower without a click, and you go offline.',

@@ -6,6 +6,7 @@ import { BalanceSettings, ScalePreview } from '../components/settings/BalanceSet
 import { Profile } from '../components/settings/Profile';
 import { ForgetVault, Vault } from '../components/settings/Vault';
 import { LockButton } from '../components/settings/LockButton';
+import { LoadNewerState } from '../components/NewerState';
 import { Consensus } from '../components/settings/Consensus';
 import { StackManager } from '../components/settings/StackManager';
 import { useState } from 'react';
@@ -99,6 +100,7 @@ export function SettingsScreen() {
             <Profile />
             <TutorialSettings />
             <Vault />
+            <LoadNewerState />
             <div className="sect">
               <h3 className="caps">Runtime &amp; Network</h3>
             </div>

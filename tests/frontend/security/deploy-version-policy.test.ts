@@ -14,8 +14,9 @@ describe('deploy version policy', () => {
     expect(isDisposableLocalTestnet(true, 'xln.finance')).toBe(false);
     expect(isDisposableLocalTestnet(true, 'localhost.example.com')).toBe(false);
   });
-  test('fresh testnet deploy resets incompatible local state only when prior state was also ephemeral', () => {
+  test('a test network is cleared by itself, also when a network with real money takes its place', () => {
     expect(resolveDeployVersionAction('old', 'new', true, true)).toBe('reset-ephemeral-testnet');
+    expect(resolveDeployVersionAction('old', 'new', false, true)).toBe('reset-ephemeral-testnet');
   });
 
   test('mainnet or unknown prior deploy remains fail-closed even if new catalog says ephemeral', () => {
@@ -25,7 +26,6 @@ describe('deploy version policy', () => {
 
   test('mainnet mismatch remains fail-closed', () => {
     expect(resolveDeployVersionAction('old', 'new', false, false)).toBe('require-recovery');
-    expect(resolveDeployVersionAction('old', 'new', false, true)).toBe('require-recovery');
   });
 
   test('only other contracts retire saved state; settings and new chains do not', () => {

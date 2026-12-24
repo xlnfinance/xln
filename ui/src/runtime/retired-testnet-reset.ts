@@ -11,7 +11,7 @@ export type DeployVersionState = Readonly<{
 }>;
 
 type RetiredTestnetDeps = Readonly<{
-  clearRetiredState?: (schemaChanged?: boolean) => Promise<void>;
+  clearRetiredState?: () => Promise<void>;
   storage?: Pick<Storage, 'getItem' | 'setItem'>;
 }>;
 
@@ -40,15 +40,14 @@ export type RetiredTestnetPreflight = Readonly<{
 const applyDeployVersionState = async (
   current: DeployVersionState | null,
   storage: Pick<Storage, 'getItem' | 'setItem'> | undefined,
-  clearRetiredState: (schemaChanged?: boolean) => Promise<void>,
+  clearRetiredState: () => Promise<void>,
   restart?: TestnetRestart,
 ): Promise<RetiredTestnetPreflight> => {
   if (!current || !storage) return { ephemeralTestnet: false, resetPerformed: false };
 
-  const schemaChanged = testnetSchemaChanged(storage, current);
   const storedVersion = String(storage.getItem(DEPLOY_VERSION_KEY) || '').trim();
   const storedEphemeral = isStoredTestnet(storedVersion, storage.getItem(DEPLOY_EPHEMERAL_KEY));
-  const action = schemaChanged ? 'reset-ephemeral-testnet' : resolveDeployVersionAction(
+  const action = testnetSchemaChanged(storage, current) ? 'reset-ephemeral-testnet' : resolveDeployVersionAction(
     storedVersion,
     current.version,
     current.ephemeralTestnet,
@@ -62,7 +61,8 @@ const applyDeployVersionState = async (
   if (action === 'continue') {
     return { ephemeralTestnet: current.ephemeralTestnet, resetPerformed: false, version: current.version };
   }
-  if (action === 'require-recovery') {
+  // Without a saved wallet there is nothing to recover, so nobody is asked.
+  if (action === 'require-recovery' && !['[]', null].includes(storage.getItem('xln-ui-vaults'))) {
     if (!canRestartTestnet(storage, current)) {
       throw new Error(`DEPLOY_VERSION_CHANGED_REQUIRES_RECOVERY: Deploy version changed from ${storedVersion} to ${current.version}`);
     }
@@ -71,15 +71,15 @@ const applyDeployVersionState = async (
     }
   }
 
-  await clearRetiredState(schemaChanged);
+  await clearRetiredState();
   // Commit the schema with the catalog after cleanup so a contract reset cannot trigger a second reset.
   const schema = current.storageSchemaVersion;
   if (typeof schema === 'number' && Number.isSafeInteger(schema) && schema > 0) {
     storage.setItem('xln-testnet-storage-schema', String(schema));
   }
   storage.setItem(DEPLOY_VERSION_KEY, current.version);
-  storage.setItem(DEPLOY_EPHEMERAL_KEY, '1');
-  return { ephemeralTestnet: true, resetPerformed: true, version: current.version };
+  storage.setItem(DEPLOY_EPHEMERAL_KEY, current.ephemeralTestnet ? '1' : '0');
+  return { ephemeralTestnet: current.ephemeralTestnet, resetPerformed: true, version: current.version };
 };
 
 export class TestnetRestart extends Error {
@@ -91,8 +91,8 @@ export class TestnetRestart extends Error {
 /**
  * Compare the network this server names with the one this browser last used, once per discovery.
  * A retired valueless testnet loses its local state and keeps its keys (owner 2026-11-14). A real
- * network never resets by itself: it fails here, and a wallet saved on this device still opens
- * from its own state, because its money stays in the contracts it signed for.
+ * network never resets a saved wallet by itself: it fails here, and the wallet still opens from its
+ * own state, because its money stays in the contracts it signed for, until its owner clears it.
  */
 export async function reconcileRetiredTestnetPayload(
   payload: unknown,

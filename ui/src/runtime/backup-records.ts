@@ -1,5 +1,7 @@
 import { isRecord } from '@xln/core/support/boundary-guards';
-import { activeTowers, backupToTowers, type BackupResult } from './recovery';
+import type { RuntimeReplica, XLNModule } from '@xln/core/node/api/public/runtime-module';
+import { ZeroHash } from 'ethers';
+import { activeTowers, backupToTowers, type BackupResult, type TowerFinding } from './recovery';
 
 /**
  * The one answer to "is this wallet backed up?". Only two facts count: a
@@ -8,16 +10,20 @@ import { activeTowers, backupToTowers, type BackupResult } from './recovery';
  */
 export type BackupRecord = { at: number; height: number };
 type VerifiedBackup = BackupRecord & { source: 'file' | 'tower' };
-type VaultBackups = { verifiedFile?: BackupRecord; towers: Record<string, BackupRecord> };
+/** `hash` names the confirmed copy. The next backup replaces that one and no other. */
+type TowerBackup = BackupRecord & { hash: string };
+type VaultBackups = { verifiedFile?: BackupRecord; towers: Record<string, TowerBackup> };
 
 const KEY = 'xln-ui-backups';
 export const RECOVERY_CHANGED = 'xln-recovery-updated';
 
 const isBackup = (value: unknown): value is BackupRecord =>
   isRecord(value) && Number.isSafeInteger(value['at']) && Number.isSafeInteger(value['height']);
+const isTowerBackup = (value: unknown): value is TowerBackup =>
+  isRecord(value) && typeof value['hash'] === 'string' && isBackup(value);
 const isVaultBackups = (value: unknown): value is VaultBackups =>
   isRecord(value) && (value['verifiedFile'] === undefined || isBackup(value['verifiedFile'])) &&
-  isRecord(value['towers']) && Object.values(value['towers']).every(isBackup);
+  isRecord(value['towers']) && Object.values(value['towers']).every(isTowerBackup);
 const isBackupsByVault = (value: unknown): value is Record<string, VaultBackups> =>
   isRecord(value) && Object.values(value).every(isVaultBackups);
 
@@ -38,20 +44,50 @@ export const announceRecoveryChange = (): void => void window.dispatchEvent(new 
 export const recordFileBackup = (vaultId: string, height: number): void =>
   write(vaultId, backups => ({ ...backups, verifiedFile: { at: Date.now(), height } }));
 
-export const recordTowerBackup = (vaultId: string, url: string, height: number): void =>
-  write(vaultId, backups => ({ ...backups, towers: { ...backups.towers, [url]: { at: Date.now(), height } } }));
+export const recordTowerBackup = (vaultId: string, url: string, height: number, hash: string): void =>
+  write(vaultId, backups => ({ ...backups, towers: { ...backups.towers, [url]: { at: Date.now(), height, hash } } }));
 
-/** Upload to each tower and remember every verified receipt; the caller still reports each refusal. */
-export async function backUpToTowers(vaultId: string, ...upload: Parameters<typeof backupToTowers>): Promise<BackupResult[]> {
-  const results = await backupToTowers(...upload);
-  for (const { url, receipt } of results) {
-    if (receipt) recordTowerBackup(vaultId, url, receipt.height);
+/** What the last comparison with a tower found. It is made again right after every opening, so it is not stored. */
+const findings = new Map<string, TowerFinding>();
+const findingKey = (vaultId: string, url: string): string => `${vaultId} ${url}`;
+
+/** Towers that keep another copy than the state of this device, with the reason. */
+export const towerFindings = (vaultId: string | null): Array<TowerFinding & { url: string }> =>
+  vaultId ? activeTowers(vaultId).flatMap(url => {
+    const finding = findings.get(findingKey(vaultId, url));
+    return finding ? [{ ...finding, url }] : [];
+  }) : [];
+
+/** The height of the copy that this tower confirmed last. */
+export const backedUpHeight = (vaultId: string, url: string): number | undefined => readAll()[vaultId]?.towers[url]?.height;
+
+/** Upload to each tower and remember every answer; the caller still reports each refusal. */
+export async function backUpToTowers(
+  vaultId: string, xln: XLNModule, env: RuntimeReplica, seed: string, towers: string[],
+): Promise<BackupResult[]> {
+  const known = readAll()[vaultId]?.towers ?? {};
+  // A state below its own last copy did not grow out of it: a crash can take back the newest changes of this device.
+  const results = await backupToTowers(xln, env, seed, towers, (url, height) => {
+    const copy = known[url];
+    return copy && copy.height <= height ? copy.hash : ZeroHash;
+  });
+  for (const { url, receipt, finding, error } of results) {
+    // Without an answer the last comparison still stands.
+    if (error !== null) continue;
+    if (finding) findings.set(findingKey(vaultId, url), finding);
+    else findings.delete(findingKey(vaultId, url));
+    if (receipt) recordTowerBackup(vaultId, url, receipt.height, receipt.bundleHash);
   }
+  if (results.some(result => result.finding)) announceRecoveryChange();
   return results;
 }
 
-/** A forgotten wallet starts over: an old file belongs to a timeline this device no longer has. */
+/**
+ * The state on this device did not grow out of any earlier backup: the wallet was forgotten, starts empty, or was
+ * restored. Its next backup names no copy, so the tower's copy is compared before it is replaced.
+ */
 export function forgetBackups(vaultId: string): void {
+  for (const key of findings.keys()) if (key.startsWith(findingKey(vaultId, ''))) findings.delete(key);
   const { [vaultId]: _forgotten, ...rest } = readAll();
   localStorage.setItem(KEY, JSON.stringify(rest));
 }
@@ -60,7 +96,11 @@ export function forgetBackups(vaultId: string): void {
 export function latestBackup(vaultId: string | null): VerifiedBackup | null {
   if (!vaultId) return null;
   const { verifiedFile, towers } = readAll()[vaultId] ?? { towers: {} };
-  const held = activeTowers(vaultId).flatMap(url => towers[url] ?? []);
+  // A tower that keeps another copy has a backup of this device only when that copy is ahead of it everywhere.
+  const held: BackupRecord[] = activeTowers(vaultId).flatMap(url => {
+    const finding = findings.get(findingKey(vaultId, url));
+    return finding && finding.state !== 'newer' ? [] : (towers[url] ?? []);
+  });
   if (verifiedFile) held.push(verifiedFile);
   const [latest] = held.sort((left, right) => right.height - left.height || right.at - left.at);
   if (!latest) return null;

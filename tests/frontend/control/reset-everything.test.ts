@@ -3,7 +3,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   clearBrowserRuntimeData,
+  clearReplacedNetwork,
   clearRetiredTestnetState,
+  clearWalletState,
   RESET_CONFIRMATION,
   RESET_WARNING,
 } from '../../../frontend/src/lib/utils/control/resetBrowserData';
@@ -31,6 +33,16 @@ const storage = (entries: Record<string, string>) => {
   };
 };
 
+const databases = (names: string[], deleted: string[]) => ({
+  databases: async () => names.map(name => ({ name })),
+  deleteDatabase: (name: string) => {
+    const request: Record<string, unknown> = {};
+    deleted.push(name);
+    queueMicrotask(() => (request['onsuccess'] as () => void)());
+    return request;
+  },
+});
+
 test('reset deletes only named XLN stores and preserves other applications, caches and workers', async () => {
   const runtime = `level-js-db-0x${'1'.repeat(40)}-storage-current`;
   const owned = ['xln-vault-keys-v1', 'xln-runtime-command-journal-v1', runtime, 'level-js-db-default-wal'];
@@ -50,15 +62,7 @@ test('reset deletes only named XLN stores and preserves other applications, cach
   const restore = [
     replaceGlobal('localStorage', local),
     replaceGlobal('sessionStorage', session),
-    replaceGlobal('indexedDB', {
-      databases: async () => [...owned, ...unrelated].map(name => ({ name })),
-      deleteDatabase: (name: string) => {
-        const request: Record<string, unknown> = {};
-        deleted.push(name);
-        queueMicrotask(() => (request['onsuccess'] as () => void)());
-        return request;
-      },
-    }),
+    replaceGlobal('indexedDB', databases([...owned, ...unrelated], deleted)),
     replaceGlobal('caches', {
       keys: async () => {
         untouched.push('cache');
@@ -105,15 +109,7 @@ test('a retired testnet deployment clears preferences but keeps vault keys and p
   const restore = [
     replaceGlobal('localStorage', local),
     replaceGlobal('sessionStorage', storage({ 'xln-runtime-adapter-key': 'secret' })),
-    replaceGlobal('indexedDB', {
-      databases: async () => ['xln-vault-keys-v1', ...retired, 'other-app'].map(name => ({ name })),
-      deleteDatabase: (name: string) => {
-        const request: Record<string, unknown> = {};
-        deleted.push(name);
-        queueMicrotask(() => (request['onsuccess'] as () => void)());
-        return request;
-      },
-    }),
+    replaceGlobal('indexedDB', databases(['xln-vault-keys-v1', ...retired, 'other-app'], deleted)),
   ];
   try {
     await clearRetiredTestnetState();
@@ -123,6 +119,61 @@ test('a retired testnet deployment clears preferences but keeps vault keys and p
       'xln-ui-vaults',
       'xln-password-vault:alice',
       'other-app',
+    ]);
+  } finally {
+    restore.reverse().forEach(restoreGlobal => restoreGlobal());
+  }
+});
+
+test('the state of one wallet is deleted alone: its keys, its records and the other wallets stay', async () => {
+  const alice = `0x${'a1'.repeat(20)}`;
+  const own = ['storage-current', 'storage-previous', 'wal', 'infra', 'history-views'].map(store => `level-js-db-${alice}-${store}`);
+  const others = ['xln-vault-keys-v1', `level-js-db-0x${'b2'.repeat(20)}-wal`, 'level-js-db-default-wal'];
+  const local = storage({ 'xln-ui-vaults': `[{"id":"${alice}"}]`, [`xln-password-vault:${alice}`]: 'secret' });
+  const before = [...local.values];
+  const deleted: string[] = [];
+  const restore = [
+    replaceGlobal('localStorage', local),
+    replaceGlobal('indexedDB', databases([...others, ...own], deleted)),
+  ];
+  try {
+    await clearWalletState(`0x${'A1'.repeat(20)}`);
+    expect(deleted).toEqual(own);
+    expect([...local.values]).toEqual(before);
+  } finally {
+    restore.reverse().forEach(restoreGlobal => restoreGlobal());
+  }
+});
+
+test('a replaced network is cleared only by the typed words, and each saved wallet keeps its key for one empty start', async () => {
+  const runtime = `level-js-db-0x${'1'.repeat(40)}-wal`;
+  const wallets = JSON.stringify([{ id: 'alice', kind: 'mnemonic' }, { id: 'far', kind: 'remote' }]);
+  const local = storage({
+    'xln-ui-vaults': wallets,
+    'xln-password-vault:alice': 'secret',
+    'xln-ui-backups': 'backups of the replaced network',
+    'xln-deploy-version': 'mainnet-v1',
+    'xln-deploy-ephemeral': '0',
+  });
+  const deleted: string[] = [];
+  const restore = [
+    replaceGlobal('localStorage', local),
+    replaceGlobal('sessionStorage', storage({})),
+    replaceGlobal('indexedDB', databases(['xln-vault-keys-v1', runtime], deleted)),
+  ];
+  try {
+    const before = [...local.values];
+    for (const typed of ['', 'delete xln data', 'DELETE XLN DATA ']) {
+      await expect(clearReplacedNetwork(typed)).rejects.toThrow('RESET_CONFIRMATION_REQUIRED');
+    }
+    expect(deleted).toEqual([]);
+    expect([...local.values]).toEqual(before);
+    await clearReplacedNetwork(RESET_CONFIRMATION);
+    expect(deleted).toEqual([runtime]);
+    expect([...local.values]).toEqual([
+      ['xln-ui-vaults', wallets],
+      ['xln-password-vault:alice', 'secret'],
+      ['xln-first-testnet-open:alice', '1'],
     ]);
   } finally {
     restore.reverse().forEach(restoreGlobal => restoreGlobal());

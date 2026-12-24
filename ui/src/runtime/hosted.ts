@@ -24,6 +24,8 @@ import { collateralPolicyAmounts } from './financial/collateral-policy';
 import { openingCreditUsd, startsEmpty, type WalletSetup } from './wallet-setup';
 import { sendRuntimeInput } from './commands';
 import { getXLN, peekXLN } from './xln-loader';
+import { forgetBackups } from './backup-records';
+import { fromEndedTestnet } from './recovery';
 import { finalizeHostedBoot, rollbackFailedBoot } from './boot-transaction';
 import type { RuntimeRecoveryCandidate } from './restore';
 import { connectEmbedded, getEmbeddedEnv, lockEmbeddedRuntime, requireAdapter } from './adapter';
@@ -241,9 +243,39 @@ export type HostedVaultOptions = {
   setup?: WalletSetup;
 } & (
   | { stack: Stack; runtimeId?: string }
-  /** Offline unlock requires the identity of an existing local wallet, never a new empty wallet. */
-  | { stack: null; runtimeId: string; recovery?: never }
+  /** Without its network a wallet opens only from a state that it has: here, or in the backup. Never a new empty one. */
+  | { stack: null; runtimeId: string }
 );
+
+/** The network that the open wallet was started with. */
+let openStack: Stack | null = null;
+
+/** The wallet that was open a moment ago, from its own state or from a newer copy of it. */
+export const reopenVault = (vault: VaultMeta, seed: string, recovery?: RuntimeRecoveryCandidate): Promise<void> =>
+  bootHostedVault(seed, {
+    runtimeId: vault.id,
+    vaultId: vault.id,
+    vaultName: vault.name,
+    kind: vault.kind,
+    selfLabel: vault.name,
+    stack: openStack,
+    ...(recovery ? { recovery } : { requireExistingLocalState: true }),
+  });
+
+export function assertNetworkGoesOn(recovery: RuntimeRecoveryCandidate, stack: Stack | null = openStack): void {
+  if (stack && fromEndedTestnet(recovery, stack.jurisdictions))
+    throw new Error('This backup belongs to a test network that has ended. Its test money ended with it. Open the wallet without this backup to start on the new network.');
+}
+
+/** A hub that was asked once leaves the saved choice: from then on its owner opens the Account from Home. */
+function settleChosenHub(env: RuntimeReplica, hubId: string): void {
+  const app = useApp.getState();
+  const vault = app.vaults.find(entry => entry.id === env.runtimeId?.toLowerCase());
+  if (!vault?.setup) return;
+  const { setup, ...rest } = vault;
+  const hubIds = setup.hubIds.filter(id => id !== hubId);
+  app.addVault(hubIds.length ? { ...rest, setup: { ...setup, hubIds } } : rest);
+}
 
 /** The chosen hubs on this Entity's network that it has no Account with yet. */
 function hubsToOpen(env: RuntimeReplica, stack: Stack, setup: WalletSetup, entityId: string, signerId: string): StackHub[] {
@@ -274,6 +306,7 @@ export async function openChosenHubAccounts(
   for (const hub of chosen) {
     if (hub.online) await openHubAccount(xln, env, setup, hub, entityId, signerId, owns);
     else useApp.getState().toast(`${hub.name} is offline. Open the account from Home once it is online.`, 'danger');
+    settleChosenHub(env, hub.entityId);
   }
 }
 
@@ -552,14 +585,19 @@ async function runBootHostedVault(seed: string, options: HostedVaultOptions): Pr
   };
   const { stack } = options;
   if (options.kind === 'test' && stack) assertDemoNetwork(stack.jurisdictions.map(chain => chain.chainId));
+  if (options.recovery) assertNetworkGoesOn(options.recovery, stack);
   const step = (text: string): void => {
     assertNotAborted();
     mark(text);
     options.onStep?.(text);
   };
   const appBeforeBoot = useApp.getState();
-  const createdNewVault = !appBeforeBoot.vaults.some(v => v.id === options.vaultId);
+  const savedVault = appBeforeBoot.vaults.find(v => v.id === options.vaultId);
+  const createdNewVault = !savedVault;
+  // The page may have closed before the chosen hubs were asked. A restored wallet has its Accounts already.
+  const setup = options.recovery ? undefined : (options.setup ?? savedVault?.setup);
   let ownershipLostAtFinalize = false;
+  openStack = stack;
   useApp.getState().setBooting(true);
   try {
     assertNotAborted();
@@ -599,9 +637,12 @@ async function runBootHostedVault(seed: string, options: HostedVaultOptions): Pr
     assertNotAborted();
     const env = getEmbeddedEnv();
     if (!env) throw new Error('EMBEDDED_ENV_MISSING');
+    const startedEmpty = env.state.eReplicas.size === 0;
+    if (options.recovery || startedEmpty) forgetBackups(options.vaultId);
     const signerId = runtimeId;
     const entityId = String(xln.generateLazyEntityId([signerId], 1n)).toLowerCase();
     const freshTestnet = await startsEmpty(options.vaultId, () => stack);
+    const firstStart = createdNewVault || freshTestnet || startedEmpty;
     if (options.requireExistingLocalState && !options.recovery && !freshTestnet) {
       if (!findReplicaState(env, entityId) || !env.state.jReplicas.size) {
         throw new Error(
@@ -669,7 +710,7 @@ async function runBootHostedVault(seed: string, options: HostedVaultOptions): Pr
         .filter(item => !findReplicaState(env, item.entityId));
       const firstMissingEntity = missingEntities[0];
       // A retry finds the Entities of its own failed first boot, and still has to open their chosen Accounts.
-      if (!options.recovery) newOwners = createdNewVault || freshTestnet ? stack.jurisdictions.map(chainOwner) : missingEntities;
+      if (setup) newOwners = firstStart || savedVault?.setup ? stack.jurisdictions.map(chainOwner) : missingEntities;
       if (firstMissingEntity) {
         step(
           missingEntities.length === 1
@@ -712,7 +753,7 @@ async function runBootHostedVault(seed: string, options: HostedVaultOptions): Pr
       }
     }
     step('Ready');
-    void resumeWalletChainCatchup(env, stack, newOwners, options.setup);
+    void resumeWalletChainCatchup(env, stack, newOwners, setup);
 
     clearManualGateFlag();
     const finalized = await finalizeHostedBoot({
@@ -724,7 +765,11 @@ async function runBootHostedVault(seed: string, options: HostedVaultOptions): Pr
         if (freshTestnet) localStorage.removeItem(firstTestnetOpenKey(options.vaultId));
         app.unlockSeed(options.vaultId, seed);
         const opened = useApp.getState().vaults.find(vault => vault.id === options.vaultId);
-        if (opened && options.brainvault) app.addVault({ ...opened, brainvault: options.brainvault });
+        if (opened) app.addVault({
+          ...opened,
+          ...(options.brainvault ? { brainvault: options.brainvault } : {}),
+          ...(setup && firstStart ? { setup } : {}),
+        });
       },
       clearSignerKeys: () => peekXLN()?.clearSignerKeys(seed),
       lockAll: () => useApp.getState().lockAll(),

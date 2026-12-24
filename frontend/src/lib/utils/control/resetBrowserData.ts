@@ -59,6 +59,7 @@ const STORAGE_KEYS = new Set([
   ...RETIRED_DEPLOYMENT_STORAGE_KEYS,
   'xln-vaults',
   'xln-ui-vaults',
+  'xln-ui-vaults-damaged',
   'xln-embedded-runtime-seed-v1',
   'xln-runtime-adapter-access',
   'xln-runtime-adapter-key',
@@ -119,40 +120,16 @@ async function deleteOwnedDatabases(owned: (name: string) => boolean): Promise<v
   await Promise.all(databases.flatMap(({ name }) => (name && owned(name) ? [deleteIndexedDb(name)] : [])));
 }
 
-// A schema reset discards disposable demo identities in both shells. Never delete imported keys.
-async function discardDemoWallets(): Promise<void> {
-  const { deleteVaultDeviceKey } = await import('../../security/vaultProtection');
-  const wallets = JSON.parse(localStorage.getItem('xln-ui-vaults') ?? '[]');
-  if (Array.isArray(wallets)) {
-    for (const wallet of wallets) {
-      if (wallet?.kind === 'test' && wallet.deviceProtection) {
-        await deleteVaultDeviceKey(wallet.id, wallet.deviceProtection);
-      }
-    }
-    const saved = wallets.filter(wallet => wallet?.kind !== 'test');
-    if (saved.length) localStorage.setItem('xln-ui-vaults', JSON.stringify(saved));
-    else localStorage.removeItem('xln-ui-vaults');
-  }
-  const classic = JSON.parse(localStorage.getItem('xln-vaults') ?? 'null');
-  if (!classic?.runtimes) return;
-  for (const id of Object.keys(classic.runtimes)) {
-    const runtime = classic.runtimes[id];
-    if (runtime?.loginType !== 'demo') continue;
-    if (runtime.protectedSecrets) await deleteVaultDeviceKey(id, runtime.protectedSecrets);
-    delete classic.runtimes[id];
-  }
-  classic.activeRuntimeId = null;
-  if (Object.keys(classic.runtimes).length) localStorage.setItem('xln-vaults', JSON.stringify(classic));
-  else localStorage.removeItem('xln-vaults');
-}
+/** The state of one wallet on this device. Its keys, password and name stay. */
+export const clearWalletState = (runtimeId: string): Promise<void> =>
+  deleteOwnedDatabases(name => RUNTIME_DATABASE.test(name) && name.startsWith(`level-js-db-${runtimeId.toLowerCase()}-`));
 
-export async function clearRetiredTestnetState(schemaChanged = false): Promise<void> {
+export async function clearRetiredTestnetState(): Promise<void> {
   if (typeof window !== 'undefined') {
     broadcastHardResetRequest();
     await new Promise(resolve => setTimeout(resolve, 300));
   }
   await deleteOwnedDatabases(name => RETIRED_DEPLOYMENT_DATABASES.has(name) || RUNTIME_DATABASE.test(name));
-  if (schemaChanged) await discardDemoWallets();
   const vaults: unknown = JSON.parse(localStorage.getItem('xln-ui-vaults') ?? '[]');
   for (const storage of [localStorage, sessionStorage]) {
     clearStorageKeys(storage, RETIRED_DEPLOYMENT_STORAGE_KEYS, RETIRED_DEPLOYMENT_STORAGE_PREFIXES);
@@ -165,6 +142,15 @@ export async function clearRetiredTestnetState(schemaChanged = false): Promise<v
       }
     }
   }
+}
+
+/**
+ * A network with real money never clears by itself. Its owner does it, with the same typed words as the full reset,
+ * but keys, passwords and wallet names stay: each saved wallet then starts empty once, as after a testnet reset.
+ */
+export async function clearReplacedNetwork(confirmation: string): Promise<void> {
+  if (confirmation !== RESET_CONFIRMATION) throw new Error('RESET_CONFIRMATION_REQUIRED');
+  await clearRetiredTestnetState();
 }
 
 export async function clearBrowserRuntimeData(confirmation: string): Promise<void> {

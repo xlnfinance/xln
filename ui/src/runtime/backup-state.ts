@@ -1,5 +1,5 @@
 import { useEffect, useReducer, useSyncExternalStore } from 'react';
-import { latestBackup, RECOVERY_CHANGED } from './backup-records';
+import { latestBackup, RECOVERY_CHANGED, towerFindings } from './backup-records';
 import { timeAgo } from './format';
 import { useApp } from './store';
 
@@ -11,6 +11,14 @@ const subscribe = (changed: () => void): (() => void) => {
 const MINUTE_MS = 60_000;
 /** `behind`: newer wallet state exists on this device only. */
 export type BackupState = { label: string; state: 'none' | 'behind' | 'current' };
+
+/** Towers that keep another copy than this device has. The answer follows the newest comparison. */
+export function useTowerFindings(): ReturnType<typeof towerFindings> {
+  const vaultId = useApp(s => s.activeVaultId);
+  const version = (): string => JSON.stringify(towerFindings(vaultId));
+  useSyncExternalStore(subscribe, version, version);
+  return towerFindings(vaultId);
+}
 
 /** Null for a wallet whose keys and state live in another runtime: this device has nothing to back up. */
 export function useBackupState(): BackupState | null {

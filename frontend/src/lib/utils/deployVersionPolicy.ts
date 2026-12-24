@@ -69,5 +69,6 @@ export const resolveDeployVersionAction = (
   if (!storedVersion) return 'persist-current';
   if (storedVersion === currentVersion) return 'continue';
   if (ephemeralTestnet === storedEphemeralTestnet && keepsContractsOf(storedVersion, currentVersion)) return 'persist-current';
-  return ephemeralTestnet && storedEphemeralTestnet ? 'reset-ephemeral-testnet' : 'require-recovery';
+  // What a test network left behind has no value, whatever comes after it. Only its own saved mark says that it was one.
+  return storedEphemeralTestnet ? 'reset-ephemeral-testnet' : 'require-recovery';
 };

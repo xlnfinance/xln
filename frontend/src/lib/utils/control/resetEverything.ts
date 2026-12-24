@@ -60,10 +60,10 @@ let retiredTestnetReset: Promise<void> | null = null;
  * deployment that declares itself an ephemeral testnet reaches this path;
  * real-funds deployments keep the fail-closed recovery screen.
  */
-export function resetRetiredTestnetState(schemaChanged = false): Promise<void> {
+export function resetRetiredTestnetState(): Promise<void> {
   retiredTestnetReset ??= (async () => {
     await stopCurrentRuntimeActivity();
-    await clearRetiredTestnetState(schemaChanged);
+    await clearRetiredTestnetState();
     window.location.replace('/ui/');
   })().finally(() => { retiredTestnetReset = null; });
   return retiredTestnetReset;

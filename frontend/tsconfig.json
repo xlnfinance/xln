@@ -5,6 +5,7 @@
 	"compilerOptions": {
 		"paths": {
 			"@xln/core/*": ["../core/*"],
+			"@xln/frontend/*": ["./src/*"],
 			"@xln/brainvault/*": ["../brainvault/src/*"]
 		},
 		"allowJs": true,

@@ -9,7 +9,8 @@ import { peekXLN } from '../runtime/xln-loader';
 import { useApp } from '../runtime/store';
 import { timeAgo } from '../runtime/format';
 import { announceRecoveryChange, backUpToTowers, RECOVERY_CHANGED } from '../runtime/backup-records';
-import { useBackupState } from '../runtime/backup-state';
+import { useBackupState, useTowerFindings } from '../runtime/backup-state';
+import { TowerNotices } from './NewerState';
 import {
   defaultTowerUrl,
   normalizeTowerUrl,
@@ -31,6 +32,7 @@ export function Watchtower({ accountCount }: { accountCount: number }) {
   const seed = activeVaultId ? sessionSeeds[activeVaultId] : undefined;
 
   const backup = useBackupState();
+  const findings = useTowerFindings();
   const [config, setConfig] = useState(() => readRecovery(activeVaultId));
   const [draftUrl, setDraftUrl] = useState('');
   const [coverage, setCoverage] = useState<TowerCoverage[]>([]);
@@ -73,7 +75,8 @@ export function Watchtower({ accountCount }: { accountCount: number }) {
     return () => window.removeEventListener(RECOVERY_CHANGED, updated);
   }, [config.towers, refresh]);
 
-  const protecting = coverage.filter(row => row.protecting);
+  const keepsOther = (url: string): boolean => findings.some(finding => finding.url === url);
+  const protecting = coverage.filter(row => row.protecting && !keepsOther(row.url));
   const covered = config.mode === 'tower' && protecting.length > 0;
 
   const changeConfig = (vaultId: string, next: RecoveryConfig): RecoveryConfig => {
@@ -84,9 +87,10 @@ export function Watchtower({ accountCount }: { accountCount: number }) {
   };
   const upload = async (vaultId: string, towers: string[]): Promise<boolean> => {
     if (!xln || !env || !seed) return false;
-    const refused = (await backUpToTowers(vaultId, xln, env, seed, towers)).filter(row => row.error);
+    const results = await backUpToTowers(vaultId, xln, env, seed, towers);
+    const refused = results.filter(row => row.error);
     if (refused.length > 0) setError(refused.map(row => `${row.url}: ${row.error}`).join(' · '));
-    return refused.length === 0;
+    return refused.length === 0 && results.every(row => !row.finding);
   };
 
   const setMode = async (mode: RecoveryMode): Promise<void> => {
@@ -152,6 +156,7 @@ export function Watchtower({ accountCount }: { accountCount: number }) {
       >
         {backup?.label ?? 'This wallet lives in a remote runtime. This device has no copy to back up.'}
       </p>
+      <TowerNotices />
       <p className="note" style={{ marginTop: 8 }}>
         Your watchtower stores an encrypted backup. The key stays on this device.
         Keep your node online during cross-network swaps. The tower cannot settle them for you.
@@ -186,6 +191,8 @@ export function Watchtower({ accountCount }: { accountCount: number }) {
                 <span className="s">
                   {row?.error
                     ? <ErrorText message={row.error} />
+                    : keepsOther(url)
+                      ? 'keeps another copy, not the one of this device'
                     : row?.protecting
                       ? `holding your frame #${row.height.toLocaleString('en-US')} · ${Math.max(1, Math.round(row.storedBytes / 1024)).toLocaleString('en-US')} KB${row.storedAt > 0 ? ` · ${timeAgo(row.storedAt)}` : ''}`
                       : 'nothing stored yet'}

@@ -6,13 +6,15 @@ import {
 } from '../../../frontend/src/lib/utils/runtime/remoteRuntimeLink';
 import { unprotectVaultSecrets } from '../../../frontend/src/lib/security/vaultProtection';
 import { isInactiveTabStandby } from '../../../frontend/src/lib/utils/control/activeTabLock';
-import { isDemoNetwork } from '../../../frontend/src/lib/config/demo-accounts';
+import { isDemoNetwork, newRecoveryPhrase } from '../../../frontend/src/lib/config/demo-accounts';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ErrorText } from '../components/ErrorText';
 import { BackupChoice } from '../components/gate/BackupChoice';
+import { CopyChoice, type CopyAnswer, type CopyQuestion } from '../components/gate/CopyChoice';
 import { CreateWallet, EMPTY_DRAFT, type WalletDraft } from '../components/gate/CreateWallet';
 import type { TestnetRestart } from '../runtime/retired-testnet-reset';
 import { DiscoveryError } from '../components/gate/DiscoveryError';
+import { NewPhrase } from '../components/gate/NewPhrase';
+import { OpenFailure } from '../components/gate/OpenFailure';
 import { WalletSetup } from '../components/gate/WalletSetup';
 import { PasswordEntry } from '../components/PasswordEntry';
 import { hasPasswordVault, savePasswordVault } from '../../../frontend/src/lib/security/passwordVault';
@@ -20,8 +22,10 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../components/Icons';
 import { GateWelcome } from '../components/GateWelcome';
 import { RestoreChoice } from '../components/RestoreChoice';
-import { discoverFileRestore, discoverTowerRestore } from '../runtime/restore';
-import { defaultTowerUrl, normalizeTowerUrl, saveRecovery, towerHealth } from '../runtime/recovery';
+import { compareWithCopy } from '@xln/core/node/storage/recovery/bundle/compare';
+import { askTower, discoverFileRestore, discoverTowerRestore, type RuntimeRecoveryCandidate } from '../runtime/restore';
+import { hasLocalWalletData } from '../runtime/local-wallet-data';
+import { activeTowers, defaultTowerUrl, fromEndedTestnet, normalizeTowerUrl, saveRecovery, towerHealth } from '../runtime/recovery';
 import { useApp, type VaultMeta } from '../runtime/store';
 import {
   bootHostedVault,
@@ -96,10 +100,16 @@ export function Gate() {
   const [stack, setStack] = useState<Stack | null | undefined>(undefined);
   const [failure, setFailure] = useState<Awaited<ReturnType<typeof settleStackDiscovery>> | null>(null);
   const discoveryError = failure?.error;
+  const networkChanged = Boolean(discoveryError?.startsWith('DEPLOY_VERSION_CHANGED_REQUIRES_RECOVERY:'));
   const [retry, setRetry] = useState<{ restart: TestnetRestart | undefined } | null>(null);
   const discoveryRef = useRef<{ startedAt: number; result: ReturnType<typeof settleStackDiscovery> } | null>(null);
   const discover = (restart?: TestnetRestart): ReturnType<typeof settleStackDiscovery> => {
-    const result = settleStackDiscovery(detectStack(undefined, restart));
+    const result = settleStackDiscovery(detectStack(undefined, restart)).then(found => {
+      if (!found.stack?.preflight?.resetPerformed) return found;
+      // This page still shows the settings and wallets of the cleared network. Nothing goes on before it is loaded again.
+      window.location.reload();
+      return new Promise<never>(() => {});
+    });
     discoveryRef.current = { startedAt: Date.now(), result };
     return result;
   };
@@ -113,11 +123,6 @@ export function Gate() {
     const probe = !retry && discoveryRef.current ? discoveryRef.current.result : discover(retry?.restart);
     void probe.then(result => {
       if (!alive) return;
-      if (result.stack?.preflight?.resetPerformed) {
-        // Settings and the signed-in profile were loaded before network discovery.
-        window.location.reload();
-        return;
-      }
       setStack(result.stack);
       if (result.error) setFailure(result);
     });
@@ -128,6 +133,7 @@ export function Gate() {
 
   const switchMode = (next: GateMode): void => {
     setError(null);
+    setNewWords('');
     setMode(next);
   };
 
@@ -142,11 +148,11 @@ export function Gate() {
     const known = discoveryRef.current;
     return known && Date.now() - known.startedAt < 60_000 ? known.result : discover();
   };
-  /** Without its network only a wallet already saved on this device opens, from its own state. */
+  /** Without its network a wallet opens only from a state that it has: on this device, or in its backup. */
   const networkFor = async (vaultId: string, signal?: AbortSignal) => {
     const { stack: current, error: reason } = await resolveCurrentStack(signal);
     if (current) return { stack: current };
-    if (restoring || !vaults.some(vault => vault.id === vaultId)) throw new Error(reason ?? NO_STACK);
+    if (!restoring && !vaults.some(vault => vault.id === vaultId)) throw new Error(reason ?? NO_STACK);
     return { stack: null, runtimeId: vaultId };
   };
   const [busyStep, setBusyStep] = useState<string | null>(() => {
@@ -161,11 +167,14 @@ export function Gate() {
   const autoResumedRef = useRef(false);
 
   /** A wallet without state opens nothing until its owner has answered the setup form. */
-  const [setup, setSetup] = useState<{ wallet: EmptyWallet; stack: Stack; collateral: CollateralChoice } | null>(null);
+  const [setup, setSetup] = useState<{ wallet: EmptyWallet; restarted: boolean; stack: Stack; collateral: CollateralChoice } | null>(null);
   const [answers, setAnswers] = useState<SetupAnswers>({ suggestedName: '', name: '' });
+  const [question, setQuestion] = useState<CopyQuestion | null>(null);
   const [draft, setDraft] = useState<WalletDraft>(EMPTY_DRAFT);
   const editDraft = (patch: Partial<WalletDraft>): void => setDraft(current => ({ ...current, ...patch }));
   const [phrase, setPhrase] = useState('');
+  /** The phrase of a new wallet, in memory only, until the wallet opens or its owner leaves this step. */
+  const [newWords, setNewWords] = useState('');
   const [restore, setRestore] = useState(false);
   const restoring = restore && !setup;
   const [restoreSource, setRestoreSource] = useState<'tower' | 'file'>('tower');
@@ -252,14 +261,50 @@ export function Gate() {
     }
   };
 
-  const recoveryFor = async (seed: string, signal: AbortSignal) => {
-    if (!restoring) return undefined;
-    show('Finding and verifying your encrypted backup', signal);
-    if (restoreSource === 'file') {
-      if (!restoreFile) throw new Error('Choose your encrypted backup file.');
-      return discoverFileRestore(seed, restoreFile);
+  /** Going back is an answer too: it ends the whole action. */
+  const askAboutCopies = (copies: RuntimeRecoveryCandidate[], doubt: string | null, signal: AbortSignal): Promise<CopyAnswer> =>
+    new Promise((resolve, reject) => {
+      signal.addEventListener('abort', () => {
+        setQuestion(null);
+        reject(signal.reason);
+      }, { once: true });
+      setBusyStep(null);
+      setQuestion({
+        copies,
+        doubt,
+        answer: choice => {
+          setQuestion(null);
+          setBusyStep('Preparing your wallet');
+          resolve(choice);
+        },
+      });
+    });
+  /**
+   * The copy that this wallet opens from; none for its own data here and for an empty start. The same keys may
+   * already have a wallet with money, so the tower is asked before anything empty is created or an old file is taken.
+   */
+  const recoveryFor = async (seed: string, signal: AbortSignal): Promise<RuntimeRecoveryCandidate | undefined> => {
+    if (restoring) show('Finding and verifying your encrypted backup', signal);
+    if (restoresFromTower) return discoverTowerRestore(seed, towerUrl, signal);
+    const vaultId = runtimeIdForSeed(seed).toLowerCase();
+    // New words have no backup yet, and data on this device is the wallet itself.
+    if (!restoring && (seed === newWords || (await hasLocalWalletData(vaultId)))) return undefined;
+    if (restoring && !restoreFile) throw new Error('Choose your encrypted backup file.');
+    const file = restoring && restoreFile ? await discoverFileRestore(seed, restoreFile) : undefined;
+    const address = usesTower ? towerUrl : (activeTowers(vaultId)[0] ?? defaultTowerUrl());
+    const { stack: current } = await resolveCurrentStack(signal);
+    while (address) {
+      show('Asking the tower for earlier backups', signal);
+      const held = await askTower(seed, address, signal);
+      const copy = held.state === 'copy' ? held.copy : undefined;
+      // Nobody can go on from the copy of an ended test network, and a file that is as new or newer needs no other copy.
+      const useless = copy && ((current && fromEndedTestnet(copy, current.jurisdictions))
+        || (file && compareWithCopy(copy.tipBundle, file.tipBundle) === 'covered'));
+      if (held.state === 'none' || useless) break;
+      const choice = await askAboutCopies([copy, file].flatMap(found => found ?? []), 'reason' in held ? held.reason : null, signal);
+      if (choice !== 'again') return choice === 'empty' ? undefined : choice;
     }
-    return discoverTowerRestore(seed, towerUrl);
+    return file;
   };
   const restoresFromTower = restoring && restoreSource === 'tower';
   // Opening a saved wallet asks nothing about backups, so it changes nothing about them either.
@@ -293,13 +338,13 @@ export function Gate() {
   const testNetwork = useMemo(() => isDemoNetwork(stack?.jurisdictions.map(chain => chain.chainId) ?? []), [stack]);
 
   /** Ask before any long work, so an unanswered question never waits behind a derivation. */
-  const askSetup = async (wallet: EmptyWallet, suggestedName: string, signal: AbortSignal): Promise<void> => {
+  const askSetup = async (wallet: EmptyWallet, suggestedName: string, signal: AbortSignal, restarted = false): Promise<void> => {
     const { stack: current, error: reason } = await resolveCurrentStack(signal);
     if (!current) throw new Error(reason ?? NO_STACK);
     const collateral = await suggestedCollateral(current);
     signal.throwIfAborted();
     setAnswers(known => known.suggestedName === suggestedName ? known : { ...known, suggestedName, name: suggestedName });
-    setSetup({ wallet, stack: current, collateral });
+    setSetup({ wallet, restarted, stack: current, collateral });
     setBusyStep(null);
   };
 
@@ -316,7 +361,7 @@ export function Gate() {
     void run(async signal => {
       if (!(await towerAnswers(signal))) return;
       signal.throwIfAborted();
-      if (wallet.kind === 'import') return choosePassword(wallet.seed, choice);
+      if (wallet.kind === 'import') return choosePassword(wallet.seed, choice, await recoveryFor(wallet.seed, signal));
       if (wallet.kind === 'saved') return openSaved(wallet.vault, choice);
       const { stack: activeStack } = await resolveCurrentStack(signal);
       if (!activeStack) throw new Error(NO_STACK);
@@ -334,7 +379,7 @@ export function Gate() {
     const saved = savedAs(draft.name);
     void run(async signal => {
       if (saved && !(await wasReset(saved, signal))) return deriveVault(work);
-      return askSetup({ kind: 'create', work }, draft.name.slice(0, 32), signal);
+      return askSetup({ kind: 'create', work }, draft.name.slice(0, 32), signal, Boolean(saved));
     });
   };
 
@@ -379,7 +424,8 @@ export function Gate() {
       // for fast daily unlock without tying sovereignty to centralized passkey providers.
       await bootHostedVault(result.mnemonic, {
         ...vaultOptions,
-        ...(network.stack && recovery ? { ...network, recovery } : network),
+        ...network,
+        ...(recovery ? { recovery } : {}),
         afterOpen: async isSessionOwned => {
           await savePasswordVault(vaultId, result.mnemonic, passphrase, isSessionOwned);
         },
@@ -396,7 +442,8 @@ export function Gate() {
       if (!isValidMnemonic(seed)) throw new Error('These words are not a valid recovery phrase. Check their spelling and order.');
       const vaultId = runtimeIdForSeed(seed).toLowerCase();
       const saved = vaults.find(vault => vault.id === vaultId);
-      if (!restoring && (!saved || (await wasReset(saved, signal)))) return askSetup({ kind: 'import', seed }, saved?.name ?? 'Main', signal);
+      if (!restoring && (!saved || (await wasReset(saved, signal))))
+        return askSetup({ kind: 'import', seed }, saved?.name ?? 'Main', signal, Boolean(saved));
       if (!(await towerAnswers(signal))) return;
       await networkFor(vaultId, signal);
       const recovery = await recoveryFor(seed, signal);
@@ -422,7 +469,8 @@ export function Gate() {
           selfLabel: name,
           onStep: setBusyStep,
           ...(choice ? { setup: choice } : {}),
-          ...(network.stack && recovery ? { ...network, recovery } : network),
+          ...network,
+          ...(recovery ? { recovery } : {}),
           ...(afterOpen ? { afterOpen } : {}),
         });
         rememberTower(vaultId);
@@ -464,7 +512,7 @@ export function Gate() {
     void run(async signal => {
       // Without its key on this device a wallet begins with its passphrase or phrase, and is asked after that.
       const keyIsHere = hasPasswordVault(vault.id) || (vault.kind === 'test' && Boolean(vault.deviceProtection));
-      if (keyIsHere && (await wasReset(vault, signal))) return askSetup({ kind: 'saved', vault }, vault.name, signal);
+      if (keyIsHere && (await wasReset(vault, signal))) return askSetup({ kind: 'saved', vault }, vault.name, signal, true);
       openSaved(vault);
     });
   };
@@ -591,6 +639,8 @@ export function Gate() {
       />
     );
 
+  if (question) return <CopyChoice {...question} onBack={() => action.current?.abort()} />;
+
   // Continue may precede discovery; use this render's validated stack when opening,
   // never the value captured when the password screen was first selected.
   if (passwordEntry)
@@ -660,9 +710,9 @@ export function Gate() {
     return (
       <div className="gate">
         <div className="gate-sheet">
-          {error ? <div className="gate-error" role="alert"><ErrorText message={error} /></div> : null}
+          {error ? <div className="gate-error" role="alert"><OpenFailure message={error} /></div> : null}
           <WalletSetup
-            restarted={setup.wallet.kind === 'saved'}
+            restarted={setup.restarted}
             stack={setup.stack}
             suggestedCollateral={setup.collateral}
             answers={answers}
@@ -707,6 +757,7 @@ export function Gate() {
                 setRetry({ restart: failure?.restart });
               }}
               restart={Boolean(failure?.restart)}
+              networkChanged={networkChanged}
             />
           </div>
         ) : (
@@ -725,15 +776,34 @@ export function Gate() {
 
         {error && error !== discoveryError ? (
           <div className="gate-error" role="alert">
-            <ErrorText message={error} />
+            <OpenFailure message={error} />
           </div>
         ) : null}
 
         {!failure?.restart && mode === 'landing' && (
-          <GateWelcome onMode={switchMode} onUnlock={unlockVault} onLearn={learn} testNetwork={testNetwork} />
+          <GateWelcome onMode={switchMode} onUnlock={unlockVault} onLearn={learn} testNetwork={testNetwork}
+            realNetwork={Boolean(stack) && !testNetwork} networkChanged={networkChanged} />
         )}
 
         {!failure?.restart && mode === 'create' && (
+          <div className="segc" role="group" aria-label="What opens your wallet">
+            <button type="button" className={newWords ? '' : 'active'} aria-pressed={!newWords} onClick={() => setNewWords('')}>
+              Passphrase
+            </button>
+            <button type="button" className={newWords ? 'active' : ''} aria-pressed={Boolean(newWords)}
+              onClick={() => newWords || setNewWords(newRecoveryPhrase())}>
+              24 words
+            </button>
+          </div>
+        )}
+        {!failure?.restart && mode === 'create' && newWords && (
+          <NewPhrase
+            phrase={newWords}
+            onProved={() => void run(signal => askSetup({ kind: 'import', seed: newWords }, 'Main', signal))}
+            onBack={() => switchMode('landing')}
+          />
+        )}
+        {!failure?.restart && mode === 'create' && !newWords && (
           <CreateWallet
             draft={draft}
             onDraft={editDraft}
@@ -763,6 +833,10 @@ export function Gate() {
                 onChange={e => setPhrase(e.target.value)}
                 placeholder="words separated by spaces"
                 autoFocus
+                autoComplete="off"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
               />
             </label>
             {restoreChoice('words')}

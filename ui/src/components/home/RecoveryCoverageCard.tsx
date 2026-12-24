@@ -6,7 +6,8 @@ import { Icon } from '../Icons';
 import { getEmbeddedEnv } from '../../runtime/adapter';
 import { RECOVERY_CHANGED } from '../../runtime/backup-records';
 import { useBackupFile } from '../../runtime/backup-file';
-import { useBackupState, type BackupState } from '../../runtime/backup-state';
+import { useBackupState, useTowerFindings, type BackupState } from '../../runtime/backup-state';
+import { TowerNotices } from '../NewerState';
 import { peekXLN } from '../../runtime/xln-loader';
 import { useApp } from '../../runtime/store';
 import { activeTowers, readTowerCoverage, recoveryLookupKey, type TowerCoverage } from '../../runtime/recovery';
@@ -58,9 +59,10 @@ export function RecoveryCoverageCard({ wallet, disputedCount }: { wallet: Pick<W
   const backup = useBackupState();
   const silent = useSilentTowers();
   const kept = useKeptByBrowser();
+  const findings = useTowerFindings();
   const backupFile = useBackupFile(wallet);
   if (!backup) return null;
-  const tone = disputedCount > 0 ? 'danger' : backup.state === 'current' && silent.length === 0 ? 'protected' : 'warn';
+  const tone = disputedCount > 0 ? 'danger' : backup.state === 'current' && silent.length + findings.length === 0 ? 'protected' : 'warn';
   return (
     <section
       className={`side-card recovery-coverage-card tone-${tone}`}
@@ -85,6 +87,7 @@ export function RecoveryCoverageCard({ wallet, disputedCount }: { wallet: Pick<W
             backup brings your balance back then.
           </p>
         )}
+        <TowerNotices />
         {backup.state === 'current' ? null : (
           <button
             type="button"

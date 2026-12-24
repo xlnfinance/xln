@@ -162,7 +162,8 @@ export const restoreRuntimeFromRecording = async (
   if (errors.length > 1) throw new AggregateError(errors, 'RECOVERY_IMPORT_AND_CLEANUP_FAILED');
   // Sparse WAL needs its cumulative overlay rebuilt by the normal loader.
   // Resuming the detached tip directly would lose changes at materialization.
-  const restored = await deps.loadEnvFromDB(recording.runtimeId, runtimeSeed);
+  // The state is complete without an answer from its chains; they are read later, as after every start.
+  const restored = await deps.loadEnvFromDB(recording.runtimeId, runtimeSeed, { tolerateUnreachableJurisdictions: true });
   if (!restored || restored.state.height !== recording.targetHeight) throw new Error('RECOVERY_IMPORT_REOPEN_TIP_MISMATCH');
   // The disposable activity view is absent on a fresh device. Start it at the
   // imported WAL tip so the first live frame appends at H+1 without a gap.

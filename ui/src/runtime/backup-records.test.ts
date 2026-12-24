@@ -1,4 +1,17 @@
 import { afterAll, beforeEach, expect, test } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { HDNodeWallet, Wallet } from 'ethers';
+import * as core from '@xln/core/runtime';
+import type { XLNModule } from '@xln/core/node/api/public/runtime-module';
+import { clearSignerKeys, prewarmNumericSigners } from '@xln/core/account/crypto';
+import { generateLazyEntityId } from '@xln/core/entity/factory';
+import type { EntityTx } from '@xln/core/types/entity-tx';
+import { deriveJurisdictionSignerIndex } from '@xln/core/jurisdiction/machine/config/signer-derivation';
+import { startStandaloneWatchtowerServer } from '@xln/core/node/watchtower/standalone-server';
+import { createTestEntityImportRuntimeTx } from '@xln/core/qa/entity-creation-fixture';
+import { createTestJReplica } from '@xln/core/__tests__/helpers/j-replica';
 
 const stored = new Map<string, string>();
 const previous = { storage: Object.getOwnPropertyDescriptor(globalThis, 'localStorage'), window: Object.getOwnPropertyDescriptor(globalThis, 'window') };
@@ -6,7 +19,9 @@ Object.defineProperty(globalThis, 'localStorage', {
   configurable: true,
   value: { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => void stored.set(key, value) },
 });
-Object.defineProperty(globalThis, 'window', { configurable: true, value: new EventTarget() });
+// A page served by the tower asks it directly, as xln.finance does.
+const page = Object.assign(new EventTarget(), { location: { href: '' } });
+Object.defineProperty(globalThis, 'window', { configurable: true, value: page });
 afterAll(() => {
   for (const [key, descriptor] of [['localStorage', previous.storage], ['window', previous.window]] as const) {
     if (descriptor) Object.defineProperty(globalThis, key, descriptor);
@@ -16,13 +31,14 @@ afterAll(() => {
 beforeEach(() => stored.clear());
 
 const TOWER = 'https://tower.example';
+const HASH = `0x${'ab'.repeat(32)}`;
 const load = async () => ({ ...(await import('./backup-records')), ...(await import('./recovery')) });
 
 test('a configured tower is no backup until its receipt, and a verified file counts immediately', async () => {
   const { latestBackup, recordFileBackup, recordTowerBackup, saveRecovery } = await load();
   saveRecovery('vault', { mode: 'tower', towers: [TOWER] });
   expect(latestBackup('vault')).toBeNull();
-  recordTowerBackup('vault', TOWER, 7);
+  recordTowerBackup('vault', TOWER, 7, HASH);
   expect(latestBackup('vault')).toEqual({ at: expect.any(Number), height: 7, source: 'tower' });
   expect(latestBackup('other')).toBeNull();
   recordFileBackup('other', 3);
@@ -32,7 +48,7 @@ test('a configured tower is no backup until its receipt, and a verified file cou
 test('a tower this wallet stopped using, and a forgotten wallet, no longer count as backed up', async () => {
   const { forgetBackups, latestBackup, recordFileBackup, recordTowerBackup, saveRecovery } = await load();
   saveRecovery('vault', { mode: 'tower', towers: [TOWER] });
-  recordTowerBackup('vault', TOWER, 7);
+  recordTowerBackup('vault', TOWER, 7, HASH);
   saveRecovery('vault', { mode: 'local', towers: [TOWER] });
   expect(latestBackup('vault')).toBeNull();
   recordFileBackup('vault', 5);
@@ -43,7 +59,7 @@ test('a tower this wallet stopped using, and a forgotten wallet, no longer count
 
 test('a download request is not a copy, and confirming an older file cannot hide a newer receipt', async () => {
   const { latestBackup, recordFileBackup, saveRecovery } = await load();
-  stored.set('xln-ui-backups', JSON.stringify({ vault: { file: { height: 12, at: 1 }, towers: { [TOWER]: { height: 10, at: 2 } } } }));
+  stored.set('xln-ui-backups', JSON.stringify({ vault: { file: { height: 12, at: 1 }, towers: { [TOWER]: { height: 10, at: 2, hash: HASH } } } }));
   expect(latestBackup('vault')).toBeNull();
   saveRecovery('vault', { mode: 'tower', towers: [TOWER] });
   recordFileBackup('vault', 7);
@@ -56,8 +72,150 @@ test('at the same height the last confirmation determines the source, without ex
   const { latestBackup, saveRecovery } = await load();
   saveRecovery('vault', { mode: 'tower', towers: [TOWER] });
   for (const at of [1, 3]) {
-    const vault = { verifiedFile: { height: 9, at }, towers: { [TOWER]: { height: 9, at: 2 } } };
+    const vault = { verifiedFile: { height: 9, at }, towers: { [TOWER]: { height: 9, at: 2, hash: HASH } } };
     stored.set('xln-ui-backups', JSON.stringify({ vault }));
     expect(latestBackup('vault')).toEqual({ height: 9, at: Math.max(at, 2), source: at > 2 ? 'file' : 'tower' });
   }
 });
+
+const xln = core as unknown as XLNModule;
+const CHAIN = {
+  name: 'Backup',
+  address: 'browservm://Backup',
+  chainId: 31337,
+  depositoryAddress: '0x000000000000000000000000000000000000dEaD',
+  entityRegistryAddress: '0x000000000000000000000000000000000000bEEF',
+  accountDisputeFloorSeconds: 10,
+};
+
+/** One device with these keys. With an Account, the two Entities of the wallet sign every state of it. */
+async function openDevice(seed: string, name: string, withAccount: boolean) {
+  const env = core.createEmptyEnv(seed, 1);
+  env.dbNamespace = `${env.runtimeId}-${name}-${process.pid}`;
+  env.quietRuntimeLogs = true;
+  env.state.jReplicas.set(CHAIN.name, createTestJReplica({
+    name: CHAIN.name,
+    chainId: CHAIN.chainId,
+    contracts: {
+      depository: CHAIN.depositoryAddress,
+      entityRegistry: CHAIN.entityRegistryAddress,
+      account: '0x000000000000000000000000000000000000ac01',
+      clauseEvaluator: '0x000000000000000000000000000000000000de17',
+    },
+  }));
+  const labels = ['1', String(deriveJurisdictionSignerIndex(CHAIN.name) + 1)];
+  const [owner, partner] = prewarmNumericSigners(seed, labels)
+    .map(signerId => ({ signerId, entityId: generateLazyEntityId([signerId], 1n).toLowerCase() }));
+  if (!owner || !partner) throw new Error('SIGNER_FIXTURE_MISSING');
+  core.enqueueRuntimeInput(env, {
+    runtimeTxs: (withAccount ? [owner, partner] : [owner]).map(({ entityId, signerId }) => createTestEntityImportRuntimeTx(env, {
+      entityId,
+      signerId,
+      data: {
+        isProposer: true,
+        config: { mode: 'proposer-based', threshold: 1n, validators: [signerId], shares: { [signerId]: 1n }, jurisdiction: CHAIN },
+      },
+    })),
+    entityInputs: [],
+  });
+  await core.processRuntime(env, []);
+  const accountHeight = (): number => {
+    const account = env.state.eReplicas.get(`${owner.entityId}:${owner.signerId}`)?.state.accounts.get(partner.entityId);
+    return account && !account.pendingFrame ? account.currentHeight : 0;
+  };
+  const send = async (...entityTxs: EntityTx[]): Promise<void> => {
+    core.enqueueRuntimeInput(env, { runtimeTxs: [], entityInputs: [{ ...owner, entityTxs }] });
+    await core.processRuntime(env, []);
+  };
+  /** Both sides sign the next state of the Account. */
+  const sign = async (...entityTxs: EntityTx[]): Promise<void> => {
+    const before = accountHeight();
+    await send(...entityTxs);
+    for (let step = 0; step < 24 && accountHeight() <= before; step += 1) await core.processRuntime(env, []);
+    expect(accountHeight()).toBeGreaterThan(before);
+  };
+  if (withAccount) await sign({
+    type: 'openAccount',
+    data: {
+      targetEntityId: partner.entityId, creditAmount: 1_000n, tokenId: 1,
+      disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
+    },
+  });
+  return {
+    env,
+    pay: (amount: bigint) => sign({ type: 'extendCredit', data: { counterpartyEntityId: partner.entityId, tokenId: 1, amount } }),
+    idle: (label: string) => send({ type: 'profile-update', data: { profile: { entityId: owner.entityId, name: label } } }),
+    close: async () => {
+      await core.closeRuntimeDb(env);
+      await core.closeInfraDb(env);
+    },
+  };
+}
+
+test('no wallet replaces a copy at a tower that is ahead of it, and the wallet that is ahead always gets through', async () => {
+  const { backUpToTowers, forgetBackups, latestBackup, recordTowerBackup, recoveryLookupKey, saveRecovery, towerFindings } = await load();
+  const seed = HDNodeWallet.createRandom().mnemonic!.phrase;
+  const root = mkdtempSync(join(tmpdir(), 'xln-wallet-tower-'));
+  const towerPrivateKey = Wallet.createRandom().privateKey;
+  const startTower = (name: string, port = 0) =>
+    startStandaloneWatchtowerServer({ host: '127.0.0.1', port, towerId: name, towerPrivateKey, dbPath: join(root, `${name}.level`) });
+  let tower = startTower('first');
+  const { port } = tower.server;
+  const url = `http://127.0.0.1:${port}`;
+  page.location.href = `${url}/`;
+  saveRecovery('vault', { mode: 'tower', towers: [url] });
+  const backUp = async (device: Awaited<ReturnType<typeof openDevice>>) => {
+    const [result] = await backUpToTowers('vault', xln, device.env, seed, [url]);
+    if (!result) throw new Error('Nothing was sent to the tower.');
+    return result;
+  };
+  const devices: Awaited<ReturnType<typeof openDevice>>[] = [];
+  const open = async (name: string, withAccount: boolean) => {
+    const device = await openDevice(seed, name, withAccount);
+    devices.push(device);
+    return device;
+  };
+  try {
+    const used = await open('used', true);
+    const first = await backUp(used);
+    expect(first).toMatchObject({ error: null, finding: null, receipt: { height: used.env.state.height } });
+    const heldHash = async () => (await tower.store.getLatest(recoveryLookupKey(xln, used.env.runtimeId!, seed)))?.bundle.bundleHash;
+
+    // A state below its own last copy, as after a crash, does not name that copy.
+    const empty = await open('empty', false);
+    expect(empty.env.state.height).toBeLessThan(used.env.state.height);
+    expect(await backUp(empty)).toMatchObject({ error: null, receipt: null, finding: { state: 'newer' } });
+
+    // A device that opened the same keys as a new wallet knows no copy, and its own height grows past the used one.
+    forgetBackups('vault');
+    while (empty.env.state.height <= used.env.state.height) await empty.idle(`Empty ${empty.env.state.height}`);
+    expect(await backUp(empty)).toMatchObject({ error: null, receipt: null, finding: { state: 'newer' } });
+    expect(towerFindings('vault')).toEqual([{ state: 'newer', createdAt: expect.any(Number), url }]);
+    expect(latestBackup('vault')).toBeNull();
+    expect(await heldHash()).toBe(first.receipt!.bundleHash);
+
+    // The used device names a copy that the tower does not hold: an answer was lost, or the tower lost its last hour.
+    recordTowerBackup('vault', url, first.receipt!.height, HASH);
+    await used.pay(2_000n);
+    const second = await backUp(used);
+    expect(second).toMatchObject({ error: null, finding: null, receipt: { height: used.env.state.height } });
+    expect(towerFindings('vault')).toEqual([]);
+    expect(await heldHash()).toBe(second.receipt!.bundleHash);
+
+    // The tower lost everything. The next backup is a first one there.
+    await tower.close();
+    tower = startTower('second', port);
+    await used.pay(3_000n);
+    expect(await backUp(used)).toMatchObject({ error: null, finding: null, receipt: { height: used.env.state.height } });
+
+    // A silent tower changes nothing but this error.
+    await tower.close();
+    expect(await backUp(used)).toMatchObject({ error: expect.any(String), finding: null, receipt: null });
+    expect(latestBackup('vault')).toMatchObject({ height: used.env.state.height, source: 'tower' });
+  } finally {
+    await tower.close();
+    for (const device of devices) await device.close();
+    clearSignerKeys(seed);
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 60_000);

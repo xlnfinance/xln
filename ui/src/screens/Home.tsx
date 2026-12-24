@@ -21,6 +21,7 @@ import { useWallet } from '../runtime/views';
 import { LedgerJournal } from '../Ledger';
 import { TermChangeNotice } from '../components/TermChangeNotice';
 import { BankRequestsNotice } from '../components/BankRequests';
+import { UnansweredNotice } from '../components/UnansweredNotice';
 
 export function Home() {
   const entityId = useApp(s => s.activeEntityId);
@@ -45,6 +46,7 @@ export function Home() {
       <CreditLimitNotice wallet={wallet} />
       <TermChangeNotice accounts={wallet.accounts} />
       <BankRequestsNotice wallet={wallet} />
+      <UnansweredNotice accounts={wallet.accounts} />
       <header className="page-head">
         <EntitySwitcher name={wallet.name} status={null} />
         <div className="page-actions">

@@ -4,7 +4,7 @@ import { hasPasswordVault, removePasswordVault } from '#lib/security/passwordVau
 import { derived, get, writable } from 'svelte/store';
 import { parseJsonUnknown } from '#lib/utils/boundary/index.ts';
 
-import { Wallet } from 'ethers';
+import { Wallet, ZeroHash } from 'ethers';
 
 import type {
   RuntimeReplica,
@@ -66,6 +66,7 @@ import { isVaultAuthorityLeaseExpired } from '../../security/vault-authority-lea
 import { lockRuntimeCommandJournal } from '../commands/runtimeCommandJournalKeyring';
 
 import { deriveJurisdictionSignerIndex } from '../../../../../core/jurisdiction/machine/config/signer-derivation';
+import { normalizeTowerBaseUrl } from '@xln/core/node/storage/recovery/discovery';
 import { verifyTowerReceipt } from '../../../../../core/node/watchtower/client';
 import { withRuntimeCommittedRead } from '../../../../../core/runtime/frame/lifecycle/writer-lock';
 
@@ -193,6 +194,14 @@ export async function restoreRuntimeEnvFromRecoveryCandidate(
     );
   }
   applyRecoveryBundleMetadata(runtime, candidate.metadataBundle);
+  // This wallet now continues the restored copy and no other one.
+  if (runtime.recovery) {
+    runtime.recovery = {
+      ...runtime.recovery,
+      lastTowerReceipts: candidate.receipt
+        ? [summarizeRuntimeRecoveryTowerReceipt({ url: candidate.towerUrl ?? '' }, candidate.receipt)] : [],
+    };
+  }
   await registerRuntimeSignerKeys(runtime, xln);
   const existingEntry = get(runtimes).get(runtimeId);
   const existingEnv = existingEntry?.env ? (unwrapLiveRuntimeEnv(existingEntry.env) ?? existingEntry.env) : null;
@@ -565,28 +574,35 @@ async function uploadRuntimeRecoverySnapshot(
   }
 
   const signedAt = Date.now();
-  const message = xln.buildTowerAppointmentOwnerMessage(
-    normalizedRuntimeId,
-    'blind_backup',
-    encrypted.lookupKey,
-    backupSlot,
-    encrypted,
-    signedAt,
-    undefined,
-  );
-  const signature = await new Wallet(derivePrivateKey(runtime.seed, 0)).signMessage(message);
-  const appointment: TowerAppointmentV1 = {
-    type: 'tower_appointment',
-    version: 1,
-    towerMode: 'blind_backup',
-    lookupKey: encrypted.lookupKey,
-    slot: backupSlot,
-    bundle: encrypted,
-    ownerProof: {
-      runtimeId: normalizedRuntimeId,
+  // Each tower replaces only the copy that it confirmed to this wallet last.
+  const appointmentFor = async (towerUrl: string): Promise<TowerAppointmentV1> => {
+    const replaces = runtime.recovery?.lastTowerReceipts?.find(receipt =>
+      receipt.towerUrl === normalizeTowerBaseUrl(towerUrl) && receipt.towerMode === 'blind_backup')?.bundleHash ?? ZeroHash;
+    const message = xln.buildTowerAppointmentOwnerMessage(
+      normalizedRuntimeId,
+      'blind_backup',
+      encrypted.lookupKey,
+      backupSlot,
+      encrypted,
       signedAt,
-      signature,
-    },
+      undefined,
+      replaces,
+    );
+    const signature = await new Wallet(derivePrivateKey(runtime.seed, 0)).signMessage(message);
+    return {
+      type: 'tower_appointment',
+      version: 1,
+      towerMode: 'blind_backup',
+      lookupKey: encrypted.lookupKey,
+      slot: backupSlot,
+      bundle: encrypted,
+      replaces,
+      ownerProof: {
+        runtimeId: normalizedRuntimeId,
+        signedAt,
+        signature,
+      },
+    };
   };
 
   const minSuccessfulTowers = Math.max(1, Math.floor(Number(runtime.recovery?.minSuccessfulTowers ?? 1)));
@@ -616,6 +632,7 @@ async function uploadRuntimeRecoverySnapshot(
   for (const tower of towers) {
     try {
       const info = await fetchTowerServerInfo(tower.url);
+      const appointment = await appointmentFor(tower.url);
       const { response, payload } = await putAppointment(tower.url, appointment);
       if (!response.ok || !payload.ok) {
         const errorText = String(payload.error || `HTTP_${response.status}`);

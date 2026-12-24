@@ -1,3 +1,4 @@
+import { ZeroHash } from 'ethers';
 import { CodedError } from '../../../protocol/errors/coded-error';
 import { assertWatchtowerSubmissionSupported } from '../submission-support';
 import {
@@ -30,14 +31,6 @@ import type { LastResortTowerAppointment, StoredLookupDoc, WatchtowerStoreContex
 import { decodeStoredLookupDoc, decodeWatchtowerStoredValue } from './decode';
 
 const towerModeOf = (appointment: TowerAppointmentV1): TowerModeV1 => normalizeTowerModeV1(appointment.towerMode);
-
-export class WatchtowerAppointmentNotRetainedError extends Error {
-  readonly code = 'TOWER_APPOINTMENT_NOT_RETAINED';
-  constructor() {
-    super('TOWER_APPOINTMENT_NOT_RETAINED');
-    this.name = 'WatchtowerAppointmentNotRetainedError';
-  }
-}
 
 const slotOf = (appointment: TowerAppointmentV1): number => Math.max(0, Math.floor(Number(appointment.slot ?? 0)));
 
@@ -85,6 +78,29 @@ const retainAppointmentBundles = (
   return [...pinned, ...bundles.filter(entry => !pinned.includes(entry))].slice(0, limit);
 };
 
+type StoredBackup = StoredLookupDoc['bundles'][number];
+
+/**
+ * The copy that a restore returns: the one accepted last, with the snapshot that its journal tail extends. Its
+ * height says nothing about its worth, because the log of an empty wallet grows by itself too.
+ */
+const newestBackup = (bundles: readonly StoredBackup[]): { snapshot: StoredBackup; tip: StoredBackup } | null => {
+  const backups = bundles.filter(entry => entry.towerMode === 'blind_backup');
+  const snapshot = backups.find(entry => entry.bundle.kind !== 'journal_tail');
+  if (!snapshot) return null;
+  const tail = backups.find(entry => entry.bundle.kind === 'journal_tail' && entry.slot === snapshot.slot &&
+    entry.bundle.baseRuntimeHeight === snapshot.bundle.height);
+  return { snapshot, tip: tail ?? snapshot };
+};
+
+/** An upload covers only the copy that it names, so the backup of another device is never lost to this one. */
+const assertReplacesNewestBackup = (held: StoredLookupDoc, appointment: TowerAppointmentV1): void => {
+  const newest = (newestBackup(held.bundles)?.tip.bundle.bundleHash ?? ZeroHash).toLowerCase();
+  if (appointment.replaces?.toLowerCase() !== newest) {
+    throw new CodedError('TOWER_BACKUP_NOT_NEWEST', `TOWER_BACKUP_NOT_NEWEST:${newest}`);
+  }
+};
+
 const validateAppointmentMode = (appointment: TowerAppointmentV1, towerMode: TowerModeV1): void => {
   if (towerMode === 'blind_backup' && appointment.lastResortPayload) {
     throw new Error('TOWER_BACKUP_LAST_RESORT_PAYLOAD_FORBIDDEN');
@@ -104,6 +120,8 @@ const prepareAppointment = async (
   context: WatchtowerStoreContext,
   appointment: TowerAppointmentV1,
   existing: StoredLookupDoc,
+  /** What the tower keeps before this upload. Both parts of an archive replace that one copy. */
+  held: StoredLookupDoc = existing,
 ): Promise<StoredLookupDoc> => {
   const lookupKey = normalizeLookupKey(appointment.lookupKey);
   const towerMode = towerModeOf(appointment);
@@ -115,60 +133,59 @@ const prepareAppointment = async (
   if (existing.runtimeId && existing.runtimeId !== runtimeId) {
     throw new Error(`TOWER_LOOKUP_RUNTIME_ID_MISMATCH:${existing.runtimeId}:${runtimeId}`);
   }
+  if (towerMode === 'blind_backup') assertReplacesNewestBackup(held, appointment);
   const sequence = Math.max(0, ...existing.receipts.map(receipt => receipt.sequence || 0)) + 1;
   const ownerSignedAt = Math.max(0, Math.floor(Number(appointment.ownerProof.signedAt || 0)));
   const lastResortPayloadDigest = computeTowerLastResortPayloadDigest(appointment.lastResortPayload);
   const encryptedEnvelopeHash = computeEncryptedRuntimeRecoveryEnvelopeHash(appointment.bundle);
-  const sameSlotEntries = existing.bundles.filter(
-    entry =>
-      entry.slot === slot
-      && entry.towerMode === towerMode
-      && (entry.bundle.kind ?? 'snapshot') === (appointment.bundle.kind ?? 'snapshot'),
-  );
-  const latestSameSlot = sameSlotEntries.reduce<(typeof sameSlotEntries)[number] | undefined>(
-    (latest, entry) => {
-      if (!latest) return entry;
-      const entryHeight = Math.max(0, Math.floor(Number(entry.bundle.height || 0)));
-      const latestHeight = Math.max(0, Math.floor(Number(latest.bundle.height || 0)));
-      if (entryHeight !== latestHeight) return entryHeight > latestHeight ? entry : latest;
-      return entry.ownerSignedAt > latest.ownerSignedAt ? entry : latest;
-    },
-    undefined,
-  );
-  const incomingHeight = Math.max(0, Math.floor(Number(appointment.bundle.height || 0)));
-  const existingHeight = latestSameSlot
-    ? Math.max(0, Math.floor(Number(latestSameSlot.bundle.height || 0)))
-    : -1;
-  if (
-    latestSameSlot
-    && (incomingHeight < existingHeight
-      || (incomingHeight === existingHeight && latestSameSlot.ownerSignedAt > ownerSignedAt))
-  ) {
-    throw new Error('TOWER_APPOINTMENT_STALE');
-  }
-  if (
-    towerMode === 'delayed_last_resort'
-    && latestSameSlot?.lastResortPayload
-    && appointment.lastResortPayload
-  ) {
-    const existingProofNonce = Math.max(0, Math.floor(Number(latestSameSlot.lastResortPayload.proofNonce || 0)));
-    const incomingProofNonce = Math.max(0, Math.floor(Number(appointment.lastResortPayload.proofNonce || 0)));
-    const existingSeq = Math.max(0, Math.floor(Number(latestSameSlot.lastResortPayload.appointmentSequence || 0)));
-    const incomingSeq = Math.max(0, Math.floor(Number(appointment.lastResortPayload.appointmentSequence || 0)));
-    if (incomingProofNonce < existingProofNonce || incomingSeq < existingSeq) {
-      throw new Error('TOWER_APPOINTMENT_PROOF_STALE');
+  if (towerMode === 'delayed_last_resort') {
+    const sameSlotEntries = existing.bundles.filter(
+      entry =>
+        entry.slot === slot
+        && entry.towerMode === towerMode
+        && (entry.bundle.kind ?? 'snapshot') === (appointment.bundle.kind ?? 'snapshot'),
+    );
+    const latestSameSlot = sameSlotEntries.reduce<(typeof sameSlotEntries)[number] | undefined>(
+      (latest, entry) => {
+        if (!latest) return entry;
+        const entryHeight = Math.max(0, Math.floor(Number(entry.bundle.height || 0)));
+        const latestHeight = Math.max(0, Math.floor(Number(latest.bundle.height || 0)));
+        if (entryHeight !== latestHeight) return entryHeight > latestHeight ? entry : latest;
+        return entry.ownerSignedAt > latest.ownerSignedAt ? entry : latest;
+      },
+      undefined,
+    );
+    const incomingHeight = Math.max(0, Math.floor(Number(appointment.bundle.height || 0)));
+    const existingHeight = latestSameSlot
+      ? Math.max(0, Math.floor(Number(latestSameSlot.bundle.height || 0)))
+      : -1;
+    if (
+      latestSameSlot
+      && (incomingHeight < existingHeight
+        || (incomingHeight === existingHeight && latestSameSlot.ownerSignedAt > ownerSignedAt))
+    ) {
+      throw new Error('TOWER_APPOINTMENT_STALE');
     }
-  }
-  if (
-    latestSameSlot
-    && incomingHeight === existingHeight
-    && latestSameSlot.ownerSignedAt === ownerSignedAt
-    && (
-      latestSameSlot.encryptedEnvelopeHash !== encryptedEnvelopeHash
-      || latestSameSlot.lastResortPayloadDigest !== lastResortPayloadDigest
-    )
-  ) {
-    throw new Error('TOWER_APPOINTMENT_REPLAY_MISMATCH');
+    if (latestSameSlot?.lastResortPayload && appointment.lastResortPayload) {
+      const existingProofNonce = Math.max(0, Math.floor(Number(latestSameSlot.lastResortPayload.proofNonce || 0)));
+      const incomingProofNonce = Math.max(0, Math.floor(Number(appointment.lastResortPayload.proofNonce || 0)));
+      const existingSeq = Math.max(0, Math.floor(Number(latestSameSlot.lastResortPayload.appointmentSequence || 0)));
+      const incomingSeq = Math.max(0, Math.floor(Number(appointment.lastResortPayload.appointmentSequence || 0)));
+      if (incomingProofNonce < existingProofNonce || incomingSeq < existingSeq) {
+        throw new Error('TOWER_APPOINTMENT_PROOF_STALE');
+      }
+    }
+    if (
+      latestSameSlot
+      && incomingHeight === existingHeight
+      && latestSameSlot.ownerSignedAt === ownerSignedAt
+      && (
+        latestSameSlot.encryptedEnvelopeHash !== encryptedEnvelopeHash
+        || latestSameSlot.lastResortPayloadDigest !== lastResortPayloadDigest
+      )
+    ) {
+      throw new Error('TOWER_APPOINTMENT_REPLAY_MISMATCH');
+    }
   }
   const candidate = {
     slot,
@@ -179,15 +196,21 @@ const prepareAppointment = async (
     lastResortPayloadDigest,
     ...(appointment.lastResortPayload ? { lastResortPayload: structuredClone(appointment.lastResortPayload) } : {}),
   };
-  const sortedBundles = sortStoredBundles([
+  const nextEntries = [
     candidate,
+    // A tail keeps the snapshot that it extends. A snapshot retires its whole slot, with the tail of the copy before.
     ...existing.bundles.filter(entry =>
       entry.slot !== slot
       || entry.towerMode !== towerMode
-      || (entry.bundle.kind ?? 'snapshot') !== (appointment.bundle.kind ?? 'snapshot')),
-  ]);
-  const nextBundles = retainAppointmentBundles(sortedBundles, towerMode, context.maxBundlesPerLookupKey);
-  if (!nextBundles.includes(candidate)) throw new WatchtowerAppointmentNotRetainedError();
+      || (appointment.bundle.kind === 'journal_tail' && entry.bundle.kind !== 'journal_tail')),
+  ];
+  const nextBundles = retainAppointmentBundles(
+    // Backups stay in the order in which they were accepted.
+    towerMode === 'blind_backup' ? nextEntries : sortStoredBundles(nextEntries),
+    towerMode,
+    context.maxBundlesPerLookupKey,
+  );
+  if (!nextBundles.includes(candidate)) throw new CodedError('TOWER_APPOINTMENT_NOT_RETAINED');
   const nextDoc: StoredLookupDoc = {
     lookupKey,
     runtimeId,
@@ -268,13 +291,14 @@ export const upsertRecoveryArchive = async (
       tail.bundle.baseRuntimeHeight !== snapshot.bundle.height || tail.bundle.height <= snapshot.bundle.height)
     throw new Error('TOWER_ARCHIVE_PAIR_INVALID');
   const key = normalizeLookupKey(snapshot.lookupKey);
-  let doc = await readLookup(context, key) ?? emptyStoredDoc(key);
-  for (const appointment of appointments) doc = await prepareAppointment(context, appointment, doc);
+  const held = await readLookup(context, key) ?? emptyStoredDoc(key);
+  let doc = held;
+  for (const appointment of appointments) doc = await prepareAppointment(context, appointment, doc, held);
   for (const appointment of appointments) {
     if (!doc.bundles.some(entry => entry.encryptedEnvelopeHash === computeEncryptedRuntimeRecoveryEnvelopeHash(appointment.bundle)))
       throw new Error('TOWER_ARCHIVE_PAIR_NOT_RETAINED');
   }
-  // Signature, stale/replay, retention and quota failures leave the prior complete
+  // Signature, replaced-copy, retention and quota failures leave the prior complete
   // document intact. The blind tower binds visible identity/base metadata; the
   // recipient additionally authenticates and matches the encrypted checkpoint hash.
   await writeLookup(context, doc);
@@ -293,65 +317,20 @@ export const getLatest = async (
 } | null> => {
   const existing = await readLookup(context, lookupKey);
   if (!existing || existing.receipts.length === 0 || existing.bundles.length === 0) return null;
-  const sorted = sortStoredBundles([...existing.bundles]);
-  const snapshots = sorted.filter(entry => entry.towerMode === 'blind_backup' && entry.bundle.kind !== 'journal_tail');
-  const journalTails = sorted.filter(
-    entry => entry.towerMode === 'blind_backup' && entry.bundle.kind === 'journal_tail',
-  );
-  const candidates = snapshots
-    .map(snapshot => {
-      const tail = journalTails.find(
-        entry =>
-          entry.slot === snapshot.slot &&
-          entry.bundle.baseRuntimeHeight === snapshot.bundle.height &&
-          entry.bundle.height >= snapshot.bundle.height,
-      );
-      return { snapshot, tail, height: tail?.bundle.height ?? snapshot.bundle.height };
-    })
-    .sort((left, right) =>
-      right.height !== left.height
-        ? right.height - left.height
-        : right.snapshot.bundle.height - left.snapshot.bundle.height,
-    );
-  const best = candidates[0];
-  if (!best) return null;
-  // Return every candidate slot at max height (deduplicated by bundleHash) so
-  // client-side recovery detects conflicting signed tips at the same height
-  // instead of silently trusting slot 0.
-  const seenHashes = new Set<string>();
-  const bundles: EncryptedRuntimeRecoveryBundleV1[] = [];
-  const pushUnique = (bundle: EncryptedRuntimeRecoveryBundleV1): void => {
-    if (seenHashes.has(bundle.bundleHash)) return;
-    seenHashes.add(bundle.bundleHash);
-    bundles.push(bundle);
-  };
-  for (const candidate of candidates) {
-    if (candidate.height !== best.height) break;
-    pushUnique(candidate.snapshot.bundle);
-    if (candidate.tail) pushUnique(candidate.tail.bundle);
-  }
-  const selected = best.tail ?? best.snapshot;
-  const selectedTip = best.tail ? best.tail.bundle : best.snapshot.bundle;
+  const newest = newestBackup(existing.bundles);
+  if (!newest) return null;
+  const { snapshot, tip } = newest;
   // Only return a receipt cryptographically bound to the exact bundleHash of
   // either the selected tip or its base snapshot (never a stale slot receipt).
-  const matchingReceipt =
-    existing.receipts.find(
-      receipt =>
-        receipt.towerMode === 'blind_backup' &&
-        receipt.slot === selected.slot &&
-        receipt.bundleHash === selected.bundle.bundleHash,
-    ) ??
-    existing.receipts.find(
-      receipt =>
-        receipt.towerMode === 'blind_backup' &&
-        receipt.slot === best.snapshot.slot &&
-        receipt.bundleHash === best.snapshot.bundle.bundleHash,
-    );
-  if (!matchingReceipt) return null;
+  const receiptOf = ({ slot, bundle }: StoredBackup): TowerReceiptV1 | undefined =>
+    existing.receipts.find(receipt =>
+      receipt.towerMode === 'blind_backup' && receipt.slot === slot && receipt.bundleHash === bundle.bundleHash);
+  const receipt = receiptOf(tip) ?? receiptOf(snapshot);
+  if (!receipt) return null;
   return {
-    receipt: matchingReceipt,
-    bundle: selectedTip,
-    bundles,
+    receipt,
+    bundle: tip.bundle,
+    bundles: tip === snapshot ? [snapshot.bundle] : [snapshot.bundle, tip.bundle],
   };
 };
 

@@ -1,6 +1,7 @@
 import { Icon } from '../Icons';
 import { lockEmbeddedRuntime } from '../../runtime/adapter';
 import { opensWithoutPassword, setManualGateFlag } from '../../runtime/hosted';
+import { lastBackup } from '../../runtime/recovery-sync';
 import { useApp } from '../../runtime/store';
 
 export function LockButton() {
@@ -8,7 +9,7 @@ export function LockButton() {
   const toast = useApp(s => s.toast);
   const lock = (): void => {
     setManualGateFlag();
-    void lockEmbeddedRuntime().catch(error => toast(error instanceof Error ? error.message : String(error), 'danger'));
+    void lockEmbeddedRuntime(lastBackup()).catch(error => toast(error instanceof Error ? error.message : String(error), 'danger'));
   };
   return (
     <button type="button" className="btn" onClick={lock} data-testid="settings-lock">

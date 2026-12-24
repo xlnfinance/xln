@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { enforceApiBodyLimit, WATCHTOWER_PROXY_BODY_MAX_BYTES } from '../../../node/api/server/http-body-limit';
 import { handleWatchtowerProxy } from '../../../node/api/server/rpc/watchtower-proxy';
-import { Wallet, hexlify, keccak256, toUtf8Bytes } from 'ethers';
+import { Wallet, ZeroHash, hexlify, keccak256, toUtf8Bytes } from 'ethers';
 
 import { deriveSignerKeySync } from '../../../account/crypto';
 import { generateLazyEntityId } from '../../../entity/factory';
@@ -123,6 +123,7 @@ const createRuntimeAppointment = async (runtimeSeed = 'watchtower-http-seed', la
       encrypted,
       signedAt,
       undefined,
+      ZeroHash,
     ),
   );
   const appointment: TowerAppointmentV1 = {
@@ -132,6 +133,7 @@ const createRuntimeAppointment = async (runtimeSeed = 'watchtower-http-seed', la
     lookupKey: encrypted.lookupKey,
     slot: 0,
     bundle: encrypted,
+    replaces: ZeroHash,
     ownerProof: {
       runtimeId,
       signedAt,
@@ -287,6 +289,14 @@ describe('standalone watchtower service', () => {
       expect(healthPayload.sweep?.enabled).toBe(false);
     }
 
+    const { replaces: _unnamed, ...silent } = appointment;
+    const unnamedCopy = await fetch(`${base}/api/tower/appointment`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: serializeTaggedJson(silent),
+    });
+    await expect(unnamedCopy.text()).resolves.toContain('TOWER_BACKUP_REPLACES_INVALID');
+
     const put = await fetch(`${base}/api/tower/appointment`, {
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
@@ -313,6 +323,7 @@ describe('standalone watchtower service', () => {
       alteredBundle,
       appointment.ownerProof.signedAt,
       appointment.lastResortPayload,
+      appointment.replaces,
     ));
     const ambiguousRetry = await fetch(`${base}/api/tower/appointment`, {
       method: 'PUT',
@@ -323,7 +334,7 @@ describe('standalone watchtower service', () => {
         ownerProof: { ...appointment.ownerProof, signature: alteredSignature },
       }),
     });
-    await expect(ambiguousRetry.text()).resolves.toContain('TOWER_APPOINTMENT_REPLAY_MISMATCH');
+    await expect(ambiguousRetry.text()).resolves.toContain(`TOWER_BACKUP_NOT_NEWEST:${encrypted.bundleHash}`);
 
     const unrelatedWallet = Wallet.createRandom();
     const unrelatedRuntimeId = unrelatedWallet.address.toLowerCase();
@@ -338,6 +349,7 @@ describe('standalone watchtower service', () => {
         conflictingBundle,
         signedAt,
         undefined,
+        ZeroHash,
       ),
     );
     const conflictingPut = await fetch(`${base}/api/tower/appointment`, {
@@ -396,6 +408,7 @@ describe('standalone watchtower service', () => {
       appointment.bundle,
       appointment.ownerProof.signedAt,
       appointment.lastResortPayload,
+      appointment.replaces,
     ));
     const body = JSON.stringify(appointment);
     expect(Buffer.byteLength(body, 'utf8')).toBeGreaterThan(1024 * 1024);
@@ -487,7 +500,7 @@ describe('standalone watchtower service', () => {
       const runtimeId = Wallet.createRandom().address.toLowerCase();
       const lookupKey = keccak256(toUtf8Bytes(`tower:expiry:${label}`));
       return {
-        type: 'tower_appointment', version: 1, towerMode: 'blind_backup', lookupKey, slot: 0,
+        type: 'tower_appointment', version: 1, towerMode: 'blind_backup', lookupKey, slot: 0, replaces: ZeroHash,
         bundle: {
           version: 1, runtimeId, lookupKey, height: 1, createdAt: now,
           bundleHash: keccak256(toUtf8Bytes(`bundle:${label}`)), iv: '0x1234', ciphertext: '0xabcd',
@@ -506,6 +519,7 @@ describe('standalone watchtower service', () => {
       now += ttl / 2;
       await store.upsertAppointment({
         ...refreshed,
+        replaces: refreshed.bundle.bundleHash,
         bundle: { ...refreshed.bundle, height: 2 },
         ownerProof: { ...refreshed.ownerProof, signedAt: now },
       });

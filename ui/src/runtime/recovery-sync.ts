@@ -1,8 +1,9 @@
 import { useEffect } from 'react';
+import type { RuntimeReplica } from '@xln/core/node/api/public/runtime-module';
 import { getEmbeddedEnv } from './adapter';
 import { getDesktopBridge } from './desktop';
 import { checkProtectionScope, stopProtection, syncProtection } from './protection-session';
-import { announceRecoveryChange, backUpToTowers, RECOVERY_CHANGED } from './backup-records';
+import { announceRecoveryChange, backedUpHeight, backUpToTowers, RECOVERY_CHANGED } from './backup-records';
 import { activeTowers, encryptTip } from './recovery';
 import { useApp } from './store';
 import { peekXLN } from './xln-loader';
@@ -30,19 +31,18 @@ export function useRecoverySync(): void {
 		if (!vaultId || !seed) return;
 		let stopped = false;
 		let timer: ReturnType<typeof setTimeout>;
-		let savedTowerKey = '';
+		/** The height that each tower has answered for, with a receipt or with a copy that it keeps instead. */
+		const answered = new Map<string, number>();
 		let savedDesktopHeight = 0;
 		let lastError = '';
 		const sync = async (): Promise<void> => {
 			try {
-				const towers = activeTowers(vaultId);
 				const height = useApp.getState().height;
-				const towerKey = `${height}:${towers.join(',')}`;
+				const towers = activeTowers(vaultId).filter(url => answered.get(url) !== height);
 				const desktop = getDesktopBridge();
 				const xln = peekXLN();
 				const env = getEmbeddedEnv();
 				if (xln && env && height > 0) {
-					const needsTower = towers.length > 0 && towerKey !== savedTowerKey;
 					const needsDesktop = Boolean(desktop?.saveRecoveryBundle) && height > savedDesktopHeight;
 					const errors: string[] = [];
 					if (needsDesktop && desktop?.saveRecoveryBundle) {
@@ -61,12 +61,12 @@ export function useRecoverySync(): void {
 							errors.push(desktopErr instanceof Error ? desktopErr.message : String(desktopErr));
 						}
 					}
-					if (needsTower) {
+					if (towers.length > 0) {
 						try {
-							const results = await backUpToTowers(vaultId, xln, env, seed, towers);
-							const towerErrors = results.filter(row => row.error).map(row => `${row.url}: ${row.error}`);
-							if (towerErrors.length) throw new Error(towerErrors.join(' · '));
-							savedTowerKey = towerKey;
+							for (const { url, error } of await backUpToTowers(vaultId, xln, env, seed, towers)) {
+								if (error === null) answered.set(url, height);
+								else errors.push(`${url}: ${error}`);
+							}
 						} catch (towerErr) {
 							errors.push(towerErr instanceof Error ? towerErr.message : String(towerErr));
 						}
@@ -88,4 +88,29 @@ export function useRecoverySync(): void {
 			clearTimeout(timer);
 		};
 	}, [vaultId, seed]);
+}
+
+/** A silent tower may not keep a locked wallet from opening again. */
+const LAST_BACKUP_MS = 5_000;
+
+/**
+ * The changes since the last automatic backup would reach a tower only at the next opening of this wallet, here and
+ * nowhere else. So the lock sends them once nothing moves any more, just before the databases close.
+ */
+export function lastBackup(): ((env: RuntimeReplica) => Promise<void>) | undefined {
+	const { activeVaultId: vaultId, sessionSeeds, toast } = useApp.getState();
+	const seed = vaultId ? sessionSeeds[vaultId] : undefined;
+	const xln = peekXLN();
+	if (!vaultId || !seed || !xln) return undefined;
+	return async env => {
+		const towers = activeTowers(vaultId).filter(url => backedUpHeight(vaultId, url) !== env.state.height);
+		if (!towers.length) return;
+		const silence = new Promise<string>(resolve => setTimeout(resolve, LAST_BACKUP_MS, 'The tower did not answer in time.'));
+		const sent = backUpToTowers(vaultId, xln, env, seed, towers).then(
+			results => results.flatMap(row => row.error ?? []).join(' · '),
+			(cause: unknown) => cause instanceof Error ? cause.message : String(cause),
+		);
+		const failure = await Promise.race([sent, silence]);
+		if (failure) toast(`Your last changes are not backed up yet. They are safe on this device. ${failure}`, 'danger', 'automatic-backup');
+	};
 }

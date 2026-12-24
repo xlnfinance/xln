@@ -52,21 +52,18 @@ afterAll(() => {
   else Reflect.deleteProperty(globalThis, 'localStorage');
 });
 
-test('a saved wallet is asked again only for its one empty start after a testnet reset', async () => {
-  const on = (ephemeralTestnet: boolean): Stack => ({ ...stackWith(h1), preflight: { ephemeralTestnet, resetPerformed: false } });
+test('a saved wallet is asked again only for its one empty start after its network was cleared here', async () => {
   let lookups = 0;
-  const testnet = () => { lookups += 1; return on(true); };
+  const network = () => { lookups += 1; return stackWith(h1); };
   // A wallet with state does not even wait for the network.
-  expect(await startsEmpty('wallet', testnet)).toBe(false);
+  expect(await startsEmpty('wallet', network)).toBe(false);
   expect(lookups).toBe(0);
 
   stored.set(firstTestnetOpenKey('wallet'), '1');
-  expect(await startsEmpty('wallet', testnet)).toBe(true);
-  expect(await startsEmpty('wallet', async () => on(true))).toBe(true);
-  expect(await startsEmpty('other', testnet)).toBe(false);
-  // Real money never starts over, and without a network a wallet opens only from its own state.
-  expect(await startsEmpty('wallet', () => on(false))).toBe(false);
-  expect(await startsEmpty('wallet', () => stackWith(h1))).toBe(false);
+  expect(await startsEmpty('wallet', network)).toBe(true);
+  expect(await startsEmpty('wallet', async () => stackWith(h1))).toBe(true);
+  expect(await startsEmpty('other', network)).toBe(false);
+  // Without a network a wallet opens only from its own state.
   expect(await startsEmpty('wallet', () => null)).toBe(false);
 });
 

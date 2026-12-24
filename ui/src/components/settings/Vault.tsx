@@ -9,6 +9,7 @@ import { forgetBackups } from '../../runtime/backup-records';
 import { forgetProtection } from '../../runtime/protection-session';
 import { setManualGateFlag } from '../../runtime/hosted';
 import { hasPasswordVault } from '../../../../frontend/src/lib/security/passwordVault';
+import { clearWalletState } from '../../../../frontend/src/lib/utils/control/resetBrowserData';
 import { hashToAvatar } from '@xln/core/presentation/identity-display';
 import { PasswordEntry } from '../PasswordEntry';
 import { NodeVault } from './NodeVault';
@@ -106,7 +107,7 @@ export function ForgetVault() {
   const forget = async (): Promise<void> => {
     setManualGateFlag();
     try {
-      await lockEmbeddedRuntime();
+      await lockEmbeddedRuntime(async () => () => clearWalletState(vault.id));
       await removeVault(vault.id);
       forgetBackups(vault.id);
       forgetProtection(vault.id);
@@ -120,7 +121,7 @@ export function ForgetVault() {
     <div className="setting first" style={{ marginTop: 40 }}>
       <div>
         <div className="t">Forget this wallet</div>
-        <div className="s">Removes its key from this device. Only your recovery details and a backup bring it back.</div>
+        <div className="s">Removes its key and its data from this device. Only your recovery details and a backup bring it back.</div>
       </div>
       <button type="button" className="btn danger sm" onClick={() => setAsking(true)} data-testid="vault-forget">
         <Icon name="trash" size={14} /> Forget
@@ -128,8 +129,8 @@ export function ForgetVault() {
       {asking && (
         <Sheet title="Forget this wallet?" onClose={() => setAsking(false)}>
           <p className="note">
-            This removes its key from this device. Save your recovery phrase and a backup first; you need both to get your
-            balances back.
+            This removes its key and its data from this device. Save your recovery phrase and a backup first; you need both
+            to get your balances back.
           </p>
           <button type="button" className="btn danger" onClick={() => void forget()}>
             I saved my recovery details · Forget wallet

@@ -6,6 +6,7 @@ import { Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { Shell } from './components/Shell';
 import { Toasts } from './components/Toasts';
 import { PaymentReceiptSheet } from './components/PaymentReceipt';
+import { ReplacingState } from './components/NewerState';
 import { getDesktopBridge } from './runtime/desktop';
 import { useApp } from './runtime/store';
 import { startPaymentTerminal } from './runtime/financial/receipts';
@@ -70,6 +71,7 @@ function HomeOrDesk() {
 }
 
 export default function App() {
+  if (useApp(s => s.vaultsDamaged)) throw new Error('VAULT_REGISTRY_INVALID');
   return (
     <>
       <RuntimeCommandGate />
@@ -97,6 +99,7 @@ function BridgeConsent() {
 
 function WalletApp() {
   const connected = useWalletConnected();
+  const replacing = useApp(s => s.replacing !== null);
   useHomeOnWalletChange(connected);
   useInvoiceDeepLink(connected);
 
@@ -113,10 +116,10 @@ function WalletApp() {
   // The monitor pauses while disconnected and retains its delivered cursor.
   useEffect(startPaymentTerminal, []);
 
-  if (!connected) {
+  if (!connected || replacing) {
     return (
       <>
-        <LedgerEntrance><Gate /></LedgerEntrance>
+        {replacing ? <ReplacingState /> : <LedgerEntrance><Gate /></LedgerEntrance>}
         <Toasts />
       </>
     );

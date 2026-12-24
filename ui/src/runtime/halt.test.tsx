@@ -59,6 +59,19 @@ test('a close that cannot drain keeps its work summary out of the message', asyn
   }
 }, 15_000);
 
+test('a wallet that goes on from a newer copy does not wait for a hub that never answers it', async () => {
+  const { seed, env } = wallet();
+  try {
+    const height = await session.closeRuntimeSession(
+      env, { ...xln, waitForRuntimeWorkDrained: async (_env, _timeoutMs, _quietMs, options) => options?.parkPeerFrames === true },
+      async () => env.state.height, { parkPeerFrames: true },
+    );
+    expect(height).toBe(0);
+  } finally {
+    clearSignerKeys(seed);
+  }
+}, 15_000);
+
 test('a halt, an ended access, a failed lock and a refused registration read as sentences', async () => {
   const adapter = await import('./adapter');
   const { haltSentence, WalletCommandsPausedError } = await import('./commands');

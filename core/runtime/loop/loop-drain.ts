@@ -47,11 +47,13 @@ const waitForProcessingCycle = async (env: RuntimeReplica, remaining: number): P
 export type RuntimeDrainOptions = {
   allowPersistencePaused?: boolean;
   /**
-   * Durable node shutdown only. A stopping node refuses inbound input, so the
+   * Durable node shutdown. A stopping node refuses inbound input, so the
    * answer to a signed Account frame cannot arrive any more, and waiting for it
    * would end every stop of a busy Hub without a checkpoint. The frame is in the
    * Runtime WAL; after the restart it is sent again and answered like after a
-   * crash. A wallet lock keeps its transport open and never sets this.
+   * crash. A wallet lock keeps its transport open and never sets this. Only a
+   * wallet that is about to go on from a newer copy of itself does: a Hub that is
+   * further than this device never answers its frames.
    */
   parkPeerFrames?: boolean;
 };

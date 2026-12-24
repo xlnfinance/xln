@@ -9,10 +9,13 @@
  * the wallet-local parts: which towers the person picked and the HTTP call.
  *
  */
+import { compareWithCopy } from '@xln/core/node/storage/recovery/bundle/compare';
 import { buildTowerRequestUrl } from '@xln/core/node/storage/recovery/discovery/tower-http';
+import type { RuntimeRecoveryCandidate } from '@xln/core/node/storage/recovery/discovery/types';
 import { verifyTowerReceipt } from '@xln/core/node/watchtower/client';
 import type {
   EncryptedRuntimeRecoveryBundleV1,
+  RuntimeRecoveryBundleV1,
   RuntimeReplica,
   TowerAppointmentV1,
   TowerReceiptV1,
@@ -20,9 +23,11 @@ import type {
 } from '@xln/core/node/api/public/runtime-module';
 import type { RuntimeRecoverySignerV1 } from '@xln/core/node/storage/recovery/bundle/types';
 import { withRuntimeCommittedRead } from '@xln/core/runtime/frame/lifecycle/writer-lock';
-import { Wallet } from 'ethers';
+import { isDemoNetwork } from '@xln/frontend/lib/config/demo-accounts';
+import { Wallet, ZeroHash } from 'ethers';
 import { derivePrivateKey, walletSignerIndex } from './keys';
 import { requireBackupCapacity, requireBackupTransportCapacity } from './backup-size';
+import { recoveryDiscoveryError } from './recovery-failure';
 
 /** `tower`: an encrypted copy leaves this device. `local`: nothing does. */
 export type RecoveryMode = 'tower' | 'local';
@@ -240,16 +245,13 @@ export function recoverySigners(env: RuntimeReplica, seed: string): RuntimeRecov
 }
 
 /**
- * One encrypted snapshot of the runtime at its committed tip, taken under the
+ * One signed snapshot of the runtime at its committed tip, taken under the
  * Runtime's own committed-read lease so the checkpoint and its journal frame
- * belong to the same height.
+ * belong to the same height. The frame is read back from disk: a backup never
+ * runs ahead of what this device would open after a crash.
  */
-export async function encryptTip(
-  xln: XLNModule,
-  env: RuntimeReplica,
-  seed: string,
-): Promise<EncryptedRuntimeRecoveryBundleV1 | null> {
-  const bundle = await withRuntimeCommittedRead(env, async () => {
+export function snapshotTip(xln: XLNModule, env: RuntimeReplica, seed: string): Promise<RuntimeRecoveryBundleV1 | null> {
+  return withRuntimeCommittedRead(env, async () => {
     const height = Math.max(0, Math.floor(Number(env.state.height || 0)));
     if (height <= 0 || env.state.eReplicas.size === 0) return null;
     const frame = await xln.readPersistedFrameJournal(env, height);
@@ -261,7 +263,52 @@ export async function encryptTip(
       frames: [frame],
     });
   });
-  return bundle ? await xln.encryptRuntimeRecoveryBundle(bundle, seed) : null;
+}
+
+export async function encryptTip(
+  xln: XLNModule,
+  env: RuntimeReplica,
+  seed: string,
+): Promise<EncryptedRuntimeRecoveryBundleV1 | null> {
+  const bundle = await snapshotTip(xln, env, seed);
+  return bundle ? xln.encryptRuntimeRecoveryBundle(bundle, seed) : null;
+}
+
+/** What a tower keeps for these keys. Only `none` proves that there is nothing. */
+export type HeldCopy =
+  | { state: 'copy'; copy: RuntimeRecoveryCandidate }
+  /** `newer-app`: opens with these keys, but not in this version. `broken`: not from the owner of these keys. */
+  | { state: 'none' | 'silent' | 'newer-app' | 'broken'; reason: string };
+
+export const discoverAtTower = (xln: XLNModule, seed: string, url: string, signal?: AbortSignal) =>
+  xln.discoverRuntimeRecoveryCandidates(seed, { towers: [{ url }], crypto: xln, pageUrl: window.location.href, signal });
+
+export async function copyAtTower(xln: XLNModule, seed: string, url: string, signal?: AbortSignal): Promise<HeldCopy> {
+  const result = await discoverAtTower(xln, seed, url, signal);
+  const copy = result.candidates[0];
+  if (copy) return { state: 'copy', copy };
+  const reason = recoveryDiscoveryError(result).message;
+  const { failures } = result;
+  if (failures.length > 0 && failures.every(failure => failure.category === 'ExpectedEmpty')) return { state: 'none', reason };
+  if (failures.some(failure => failure.code === 'RECOVERY_BUNDLE_UNREADABLE')) return { state: 'newer-app', reason };
+  return { state: failures.some(failure => failure.category === 'Contradiction') ? 'broken' : 'silent', reason };
+}
+
+type Chain = { name: string; chainId?: number; contracts?: { depository?: string } };
+
+/**
+ * A test network that was started again has other contracts, so the Accounts of the earlier one exist nowhere. A network
+ * with real money keeps its old contracts, and an old copy may still be the way to the money in them.
+ */
+export function fromEndedTestnet({ metadataBundle }: RuntimeRecoveryCandidate, chains: readonly Chain[]): boolean {
+  const saved = metadataBundle.checkpoint?.['jReplicas'];
+  if (!Array.isArray(saved)) return false;
+  const old = (saved as Array<[string, Chain]>).map(([, chain]) => chain);
+  if (![old, chains].every(network => isDemoNetwork(network.map(chain => chain.chainId)))) return false;
+  return old.some(({ name, chainId, contracts }) => {
+    const now = chains.find(chain => chain.chainId === chainId || chain.name === name)?.contracts?.depository?.toLowerCase();
+    return Boolean(now && contracts?.depository && now !== contracts.depository.toLowerCase());
+  });
 }
 
 /** The appointment a tower verifies: the ciphertext plus the owner's signature over its envelope. */
@@ -270,8 +317,9 @@ async function buildBackupAppointment(
   runtimeId: string,
   seed: string,
   encrypted: EncryptedRuntimeRecoveryBundleV1,
-  signedAt: number,
+  replaces: string,
 ): Promise<TowerAppointmentV1> {
+  const signedAt = Date.now();
   const message = xln.buildTowerAppointmentOwnerMessage(
     runtimeId,
     'blind_backup',
@@ -280,6 +328,7 @@ async function buildBackupAppointment(
     encrypted,
     signedAt,
     undefined,
+    replaces,
   );
   const signature = await new Wallet(derivePrivateKey(seed, 0)).signMessage(message);
   return {
@@ -289,17 +338,42 @@ async function buildBackupAppointment(
     lookupKey: encrypted.lookupKey,
     slot: 0,
     bundle: encrypted,
+    replaces,
     ownerProof: { runtimeId, signedAt, signature },
   };
 }
 
-export type BackupResult = { url: string; receipt: TowerReceiptV1 | null; error: string | null };
+/** Why a tower keeps its own copy instead of the state of this device. */
+export type TowerFinding =
+  /** Another device went on, alone (`newer`) or while this one did too (`split`). The copy was made at `createdAt`. */
+  | { state: 'newer' | 'split'; createdAt: number }
+  | { state: 'newer-app' | 'broken' };
 
-/**
- * Send the latest committed recovery snapshot to each tower. Returns one row per
- * tower so the screen can show exactly which of them accepted it; a tower that
- * refuses is reported, never swallowed.
- */
+/** When a copy was made, as a person reads it. */
+export const madeOn = ({ createdAt }: { createdAt: number }): string =>
+  new Date(createdAt).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
+
+/** What happened, where the money is, and what to do now. */
+export function findingText(finding: TowerFinding): string {
+  switch (finding.state) {
+    case 'newer':
+      return `This wallet was used on another device on ${madeOn(finding)}. The backup tower keeps that newer state, and this device does not have it yet. Load it before you pay from here.`;
+    case 'split':
+      return `This wallet was used on two devices at the same time. Each of them has changes that the other one does not have. Both states are kept: this one here, and the other one, of ${madeOn(finding)}, at the backup tower. Save a backup file of this device now.`;
+    case 'newer-app':
+      return 'A newer version of this app wrote the copy at the backup tower. This device is not backed up there. Update the app, or save a backup file.';
+    case 'broken':
+      return 'The backup tower returned a copy that does not belong to this wallet. This device is not backed up there. Save a backup file, or add another tower.';
+  }
+}
+
+export type BackupResult = {
+  url: string;
+  receipt: TowerReceiptV1 | null;
+  finding: TowerFinding | null;
+  error: string | null;
+};
+
 export function assertBackupTowerReceipt(
   raw: unknown,
   expected: { height: number; bundleHash: string },
@@ -324,52 +398,93 @@ export function assertBackupTowerReceipt(
   return raw as TowerReceiptV1;
 }
 
+/** Null when the tower's newest copy is not the one that `replaces` names. It then keeps what it has. */
+async function putBackup(
+  xln: XLNModule,
+  seed: string,
+  url: string,
+  encrypted: EncryptedRuntimeRecoveryBundleV1,
+  replaces: string,
+): Promise<TowerReceiptV1 | null> {
+  const appointment = await buildBackupAppointment(xln, encrypted.runtimeId, seed, encrypted, replaces);
+  const body = JSON.stringify(appointment);
+  const health = await towerHealth(url);
+  requireBackupCapacity(new TextEncoder().encode(JSON.stringify(encrypted)).byteLength, health.maxStoredBytesPerLookupKey);
+  requireBackupTransportCapacity(new TextEncoder().encode(body).byteLength, health.maxAppointmentBytes);
+  const { response, payload } = await withFetchTimeout(
+    towerRequestUrl(url, '/api/tower/appointment'),
+    {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body,
+    },
+    async (res, signal) => ({
+      response: res,
+      payload: asRecord(
+        await res.json().catch((err: unknown) => {
+          if (signal.aborted) throw err;
+          throw new Error(`Recovery service returned an invalid response (HTTP ${res.status}).`);
+        }),
+      ),
+    }),
+  );
+  const refusal = String(payload['error'] || `HTTP_${response.status}`);
+  if (refusal.startsWith('TOWER_BACKUP_NOT_NEWEST')) return null;
+  if (!response.ok || payload['ok'] !== true) throw new Error(refusal);
+  assertBackupTowerReceipt(payload['receipt'], { height: encrypted.height, bundleHash: encrypted.bundleHash });
+  return verifyTowerReceipt(payload['receipt'], appointment, health.signerAddress);
+}
+
+/**
+ * The tower holds a copy that this wallet did not name. It is replaced only by a state that is behind it nowhere, and
+ * the state that was compared is exactly the state that is sent.
+ */
+async function replaceHeldCopy(
+  xln: XLNModule,
+  env: RuntimeReplica,
+  seed: string,
+  url: string,
+): Promise<TowerReceiptV1 | TowerFinding> {
+  const held = await copyAtTower(xln, seed, url);
+  if (held.state === 'silent') throw new Error(held.reason);
+  if (held.state === 'newer-app' || held.state === 'broken') return { state: held.state };
+  const here = await snapshotTip(xln, env, seed);
+  if (!here) throw new Error('RECOVERY_TIP_MISSING');
+  let replaces = ZeroHash;
+  if (held.state === 'copy') {
+    // Nobody can go on from the copy of an ended test network, so it would only block every backup of this one.
+    const standing = fromEndedTestnet(held.copy, [...env.state.jReplicas.values()]) ? 'covered' : compareWithCopy(held.copy.tipBundle, here);
+    if (standing !== 'covered') return { state: standing, createdAt: held.copy.createdAt };
+    replaces = held.copy.encryptedBundles.at(-1)?.bundleHash ?? ZeroHash;
+  }
+  // A tower that refuses its own newest copy, too, keeps no backup of this device, whatever its reason is.
+  return (await putBackup(xln, seed, url, await xln.encryptRuntimeRecoveryBundle(here, seed), replaces)) ?? { state: 'broken' };
+}
+
+/**
+ * Send the latest committed recovery snapshot to each tower. `replaces` names the copy that this state grew out of,
+ * per tower. Returns one row per tower, so the screen can show exactly which of them accepted it; a tower that
+ * keeps another copy, or refuses, is reported, never swallowed.
+ */
 export async function backupToTowers(
   xln: XLNModule,
   env: RuntimeReplica,
   seed: string,
   towers: string[],
+  replaces: (url: string, height: number) => string,
 ): Promise<BackupResult[]> {
   if (towers.length === 0) return [];
   const encrypted = await encryptTip(xln, env, seed);
   if (!encrypted) return [];
-  const signedAt = Date.now();
-  const appointment = await buildBackupAppointment(xln, encrypted.runtimeId, seed, encrypted, signedAt);
-  const body = JSON.stringify(appointment);
-  const bundleBytes = new TextEncoder().encode(JSON.stringify(encrypted)).byteLength;
   return Promise.all(
-    towers.map(async url => {
+    towers.map(async (url): Promise<BackupResult> => {
+      const row = { url, receipt: null, finding: null, error: null };
       try {
-        const health = await towerHealth(url);
-        requireBackupCapacity(bundleBytes, health.maxStoredBytesPerLookupKey);
-        requireBackupTransportCapacity(new TextEncoder().encode(body).byteLength, health.maxAppointmentBytes);
-        const { response, payload } = await withFetchTimeout(
-          towerRequestUrl(url, '/api/tower/appointment'),
-          {
-            method: 'PUT',
-            headers: { 'content-type': 'application/json' },
-            body,
-          },
-          async (res, signal) => ({
-            response: res,
-            payload: asRecord(
-              await res.json().catch((err: unknown) => {
-                if (signal.aborted) throw err;
-                throw new Error(`Recovery service returned an invalid response (HTTP ${res.status}).`);
-              }),
-            ),
-          }),
-        );
-        if (!response.ok || payload['ok'] !== true)
-          throw new Error(String(payload['error'] || `HTTP_${response.status}`));
-        assertBackupTowerReceipt(payload['receipt'], {
-          height: encrypted.height,
-          bundleHash: encrypted.bundleHash,
-        });
-        const receipt = verifyTowerReceipt(payload['receipt'], appointment, health.signerAddress);
-        return { url, receipt, error: null };
+        const answer = (await putBackup(xln, seed, url, encrypted, replaces(url, encrypted.height)))
+          ?? (await replaceHeldCopy(xln, env, seed, url));
+        return 'state' in answer ? { ...row, finding: answer } : { ...row, receipt: answer };
       } catch (error) {
-        return { url, receipt: null, error: error instanceof Error ? error.message : String(error) };
+        return { ...row, error: error instanceof Error ? error.message : String(error) };
       }
     }),
   );

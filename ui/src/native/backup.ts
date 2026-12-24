@@ -2,7 +2,8 @@ import { getEmbeddedEnv } from '../runtime/adapter';
 import { useApp } from '../runtime/store';
 import { getXLN } from '../runtime/xln-loader';
 import { resolveApiBase } from '../runtime/http';
-import { backupToTowers, saveRecovery } from '../runtime/recovery';
+import { findingText, saveRecovery } from '../runtime/recovery';
+import { backUpToTowers } from '../runtime/backup-records';
 import { nativeRecoveryUrl } from './recovery-address';
 import { recoveryDiscoveryError } from '../runtime/recovery-failure';
 
@@ -27,8 +28,9 @@ export async function nativeBackup(upload: boolean, consent: unknown) {
   const xln = await getXLN();
   let uploadedHeight = 0;
   if (upload) {
-    const [result] = await backupToTowers(xln, env, seed, [url]);
-    if (!result || result.error || !result.receipt) throw new Error(result?.error ?? 'The recovery service did not confirm storage.');
+    const [result] = await backUpToTowers(vaultId, xln, env, seed, [url]);
+    if (result?.finding) throw new Error(findingText(result.finding));
+    if (!result?.receipt) throw new Error(result?.error ?? 'The recovery service did not confirm storage.');
     uploadedHeight = result.receipt.height;
   }
   const found = await xln.discoverRuntimeRecoveryCandidates(seed, {

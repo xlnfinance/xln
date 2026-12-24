@@ -107,7 +107,7 @@ const decodeTowerAppointmentEnvelope = (value: unknown): TowerAppointmentV1 => {
   requireExactBoundaryKeys(
     appointment,
     ['type', 'version', 'lookupKey', 'bundle', 'ownerProof'],
-    ['towerMode', 'slot', 'lastResortPayload'],
+    ['towerMode', 'slot', 'lastResortPayload', 'replaces'],
     'TOWER_APPOINTMENT_FIELDS_INVALID',
   );
   if (appointment['type'] !== 'tower_appointment' || appointment['version'] !== 1) {
@@ -286,7 +286,10 @@ const verifyTowerAppointment = (
   }
   if (towerMode === 'delayed_last_resort') {
     verifyLastResortPayload(appointment.lastResortPayload, assertActionRpcUrl);
+    if (appointment.replaces !== undefined) throw new Error('TOWER_LAST_RESORT_REPLACES_FORBIDDEN');
   }
+  // A backup that does not say which copy it replaces could cover a better one.
+  const replaces = towerMode === 'blind_backup' ? normalizeBytes32(appointment.replaces, 'BACKUP_REPLACES') : undefined;
   const message = buildTowerAppointmentOwnerMessage(
     runtimeId,
     towerMode,
@@ -295,6 +298,7 @@ const verifyTowerAppointment = (
     appointment.bundle,
     signedAt,
     appointment.lastResortPayload,
+    replaces,
   );
   const recovered = ethers.verifyMessage(message, String(appointment.ownerProof?.signature || '')).toLowerCase();
   if (recovered !== runtimeId) {
@@ -305,6 +309,7 @@ const verifyTowerAppointment = (
     towerMode,
     lookupKey,
     slot,
+    ...(replaces === undefined ? {} : { replaces }),
     ownerProof: {
       ...appointment.ownerProof,
       runtimeId,

@@ -162,6 +162,8 @@ export type TowerAppointmentV1 = {
   lookupKey: string;
   slot?: number;
   bundle: EncryptedRuntimeRecoveryBundleV1;
+  /** Required for a backup, refused elsewhere: the bundle hash of the copy that it replaces at this tower, or the zero hash. */
+  replaces?: string;
   lastResortPayload?: TowerLastResortPayloadV1;
   ownerProof: TowerAppointmentOwnerProofV1;
 };

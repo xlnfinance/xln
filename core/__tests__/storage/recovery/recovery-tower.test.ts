@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Level } from 'level';
-import { Wallet, getBytes, hexlify } from 'ethers';
+import { Wallet, ZeroHash, getBytes, hexlify } from 'ethers';
 
 import { serializeTaggedJson, deserializeTaggedJson, safeStringify } from '../../../protocol/serialization';
 import {
@@ -26,7 +26,8 @@ import {
   deriveRuntimeRecoveryLookupKey,
   encryptRuntimeRecoveryBundle,
 } from '../../../node/storage/recovery/bundle/crypto';
-import type { TowerAppointmentV1 } from '../../../node/storage/recovery/bundle/types';
+import { compareWithCopy, type CopyStanding } from '../../../node/storage/recovery/bundle/compare';
+import type { RuntimeRecoveryBundleV1, TowerAppointmentV1 } from '../../../node/storage/recovery/bundle/types';
 import { computeCanonicalStateHashFromEnv } from '../../../node/storage/canonical-hash';
 import { resolveDbPath } from '../../../node/storage/runtime-db-path';
 import { buildRuntimeCheckpointSnapshot } from '../../../node/storage/wal/snapshot';
@@ -777,6 +778,47 @@ describe('runtime recovery tower', () => {
     expect(computeCanonicalStateHashFromEnv(restored)).toBe(computeCanonicalStateHashFromEnv(env));
   });
 
+  test('only a state that is behind a copy nowhere may replace it', () => {
+    type Signed = { height: number; sent?: string };
+    type Shape = Record<string, { height?: number; directors?: number; vote?: string; accounts?: Record<string, Signed> }>;
+    const state = (entities: Shape) => ({
+      checkpoint: {
+        eReplicas: Object.entries(entities).map(([key, { height = 1, directors = 1, vote, accounts = {} }]) => [key, {
+          state: {
+            core: { height, config: { validators: Array.from({ length: directors }, (_, index) => `director-${index}`) } },
+            accounts: new Map(Object.entries(accounts).map(([id, account]) => [id, {
+              currentHeight: account.height, ...(account.sent ? { pendingFrame: { stateHash: account.sent } } : {}),
+            }])),
+          },
+          ...(vote ? { bftVotedViews: { height, prepare: new Map([[0, vote]]), commit: new Map() } } : {}),
+        }]),
+      },
+    }) as unknown as RuntimeRecoveryBundleV1;
+    const wallet = (accounts: Record<string, Signed>, height = 1): Shape => ({ me: { height, accounts } });
+    const board = (height: number, vote?: string): Shape => ({ firm: { height, directors: 3, ...(vote ? { vote } : {}) } });
+    const cases: Array<[name: string, copy: Shape, here: Shape, standing: CopyStanding]> = [
+      ['equal', wallet({ hub: { height: 5 } }), wallet({ hub: { height: 5 } }), 'covered'],
+      ['this device went on', wallet({ hub: { height: 5 } }), wallet({ hub: { height: 6 } }), 'covered'],
+      ['another device went on', wallet({ hub: { height: 6 } }), wallet({ hub: { height: 5 } }), 'newer'],
+      ['each went on', wallet({ hub: { height: 6 }, shop: { height: 2 } }), wallet({ hub: { height: 5 }, shop: { height: 3 } }), 'split'],
+      ['an Account is missing here', wallet({ hub: { height: 5 }, shop: { height: 1 } }), wallet({ hub: { height: 5 } }), 'newer'],
+      ['an Account is missing in the copy', wallet({ hub: { height: 5 } }), wallet({ hub: { height: 5 }, shop: { height: 1 } }), 'covered'],
+      ['an Entity is missing here', { ...wallet({}), ...board(1) }, wallet({}), 'newer'],
+      ['an Entity is missing in the copy', wallet({}), { ...wallet({}), ...board(1) }, 'covered'],
+      ['the own height grew by idling only', wallet({ hub: { height: 5 } }, 3), wallet({}, 90), 'newer'],
+      ['the copy only idled longer', wallet({ hub: { height: 5 } }, 90), wallet({ hub: { height: 5 } }, 3), 'covered'],
+      ['only the copy can repeat a payment', wallet({ hub: { height: 5, sent: 'a' } }), wallet({ hub: { height: 5 } }), 'newer'],
+      ['only this device can repeat a payment', wallet({ hub: { height: 5 } }), wallet({ hub: { height: 5, sent: 'a' } }), 'covered'],
+      ['two different payments after one state', wallet({ hub: { height: 5, sent: 'a' } }), wallet({ hub: { height: 5, sent: 'b' } }), 'split'],
+      ['the hub took the payment of this device', wallet({ hub: { height: 5, sent: 'a' } }), wallet({ hub: { height: 6 } }), 'covered'],
+      ['the directors signed more', board(8), board(7), 'newer'],
+      ['a vote of this director is missing here', board(7, 'a'), board(7), 'newer'],
+    ];
+    for (const [name, copy, here, standing] of cases) {
+      expect({ name, standing: compareWithCopy(state(copy), state(here)) }).toEqual({ name, standing });
+    }
+  });
+
   test('tower stores blind backup appointments and serves restore payloads', async () => {
     const { env, runtimeSeed, runtimeId, entityId, wallet, jurisdiction } = await buildRuntimeEnv();
     const bundle = buildRuntimeRecoveryBundle(env, {
@@ -810,6 +852,7 @@ describe('runtime recovery tower', () => {
         encrypted,
         signedAt,
         undefined,
+        ZeroHash,
       ),
     );
 
@@ -820,6 +863,7 @@ describe('runtime recovery tower', () => {
       lookupKey: encrypted.lookupKey,
       slot: 0,
       bundle: encrypted,
+      replaces: ZeroHash,
       ownerProof: {
         runtimeId,
         signedAt,
@@ -906,34 +950,35 @@ describe('runtime recovery tower', () => {
     const recording = await buildPersistedRuntimeRecording(env, { signers });
     expect(recording.bundles).toHaveLength(2);
     const signedAt = Date.now();
-    const appointments = await Promise.all(
-      recording.bundles.map(async bundle => {
-        const encrypted = await encryptRuntimeRecoveryBundle(bundle, runtimeSeed);
-        return {
-          type: 'tower_appointment' as const,
-          version: 1 as const,
-          towerMode: 'blind_backup' as const,
-          lookupKey: encrypted.lookupKey,
-          slot: 0,
-          bundle: encrypted,
-          ownerProof: {
+    const sealed = await Promise.all(recording.bundles.map(bundle => encryptRuntimeRecoveryBundle(bundle, runtimeSeed)));
+    const appoint = async (encrypted: (typeof sealed)[number], replaces: string) => ({
+      type: 'tower_appointment' as const,
+      version: 1 as const,
+      towerMode: 'blind_backup' as const,
+      lookupKey: encrypted.lookupKey,
+      slot: 0,
+      bundle: encrypted,
+      replaces,
+      ownerProof: {
+        runtimeId,
+        signedAt,
+        signature: await wallet.signMessage(
+          buildTowerAppointmentOwnerMessage(
             runtimeId,
+            'blind_backup',
+            encrypted.lookupKey,
+            0,
+            encrypted,
             signedAt,
-            signature: await wallet.signMessage(
-              buildTowerAppointmentOwnerMessage(
-                runtimeId,
-                'blind_backup',
-                encrypted.lookupKey,
-                0,
-                encrypted,
-                signedAt,
-                undefined,
-              ),
-            ),
-          },
-        };
-      }),
-    );
+            undefined,
+            replaces,
+          ),
+        ),
+      },
+    });
+    const first = await appoint(sealed[0]!, ZeroHash);
+    // Both parts of an archive replace the one copy that the tower kept before it.
+    const appointments = await Promise.all(sealed.map(encrypted => appoint(encrypted, sealed[0]!.bundleHash)));
     const dbPath = join(process.cwd(), '.tmp-tests', 'archive-' + Date.now() + '-' + runtimeCounter);
     const store = createWatchtowerStore({ dbPath });
     const submit = (body: unknown) =>
@@ -943,7 +988,7 @@ describe('runtime recovery tower', () => {
       );
     const key = appointments[0]!.lookupKey;
     try {
-      expect((await submit(appointments[0])).status).toBe(200);
+      expect((await submit(first)).status).toBe(200);
       const prior = await store.getLatest(key);
       expect(prior!.bundle.height).toBe(initial.targetHeight);
       const badSignature = structuredClone(appointments);
@@ -961,15 +1006,11 @@ describe('runtime recovery tower', () => {
       expect(computeCanonicalStateHashFromEnv(restored)).toBe(computeCanonicalStateHashFromEnv(env));
       expect((await submit([...appointments].reverse())).status).toBe(400);
       expect(await store.getLatest(key)).toEqual(published);
-      // First preparation succeeds; the second conflicts at the same signed time.
+      // First preparation succeeds; the second names a copy that is no longer the newest.
       // No prepared snapshot/receipt may leak into the stored lookup document.
-      const conflicting = [...appointments];
-      conflicting[1] = {
-        ...conflicting[1]!,
-        bundle: await encryptRuntimeRecoveryBundle(recording.bundles[1]!, runtimeSeed),
-      };
-      await expect(store.upsertRecoveryArchive([conflicting[0]!, conflicting[1]!])).rejects.toThrow(
-        'TOWER_APPOINTMENT_REPLAY_MISMATCH',
+      const tip = published!.bundle.bundleHash;
+      await expect(store.upsertRecoveryArchive([await appoint(sealed[0]!, tip), appointments[1]!])).rejects.toThrow(
+        `TOWER_BACKUP_NOT_NEWEST:${tip}`,
       );
       expect(await store.getLatest(key)).toEqual(published);
     } finally {
@@ -992,7 +1033,7 @@ describe('runtime recovery tower', () => {
         limited,
       );
     try {
-      expect((await putLimited(appointments[0])).status).toBe(200);
+      expect((await putLimited(first)).status).toBe(200);
       const prior = await limited.getLatest(key);
       const rejected = await putLimited(appointments);
       expect(rejected.status).toBe(413);

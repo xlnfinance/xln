@@ -113,6 +113,7 @@ const createBackupAppointment = async () => {
       encrypted,
       signedAt,
       undefined,
+      ethers.ZeroHash,
     ),
   );
   const appointment: TowerAppointmentV1 = {
@@ -122,6 +123,7 @@ const createBackupAppointment = async () => {
     lookupKey: encrypted.lookupKey,
     slot: 0,
     bundle: encrypted,
+    replaces: ethers.ZeroHash,
     ownerProof: {
       runtimeId,
       signedAt,

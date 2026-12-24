@@ -79,6 +79,7 @@ bun core/node/watchtower/standalone-server.ts \
 ```
 
 - **Defaults:** port `9100`, `3` retained backup slots per lookup key (clamped `2..8`), `4 MiB` byte quota per lookup key, `12`-month receipt retention.
+- **Order of backups:** An upload names the copy that it replaces, and the tower takes it only over its newest copy ([protocol §2](recovery-watchtower-protocol.md#2-cryptographic-separation-of-backup-and-rescue-payloads)). It refuses an upload without that name, so deploy the tower and the wallets together.
 - **Strict RPC URL allowlist:** Appointments declare their watched `(chainId, depositoryAddress, rpcUrl)`. Both appointment admission (`PUT /api/tower/appointment`) and sweep execution normalize `rpcUrl` and reject any origin absent from `XLN_WATCHTOWER_ALLOWED_RPC_URLS` (preventing SSRF against internal host endpoints). Operators must allowlist every exact public RPC URL advertised to client wallets across EVM and native TRON Jurisdictions.
 
 ---

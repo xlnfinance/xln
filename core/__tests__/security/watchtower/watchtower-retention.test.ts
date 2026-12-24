@@ -6,17 +6,20 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { keccak256, toUtf8Bytes, Wallet } from 'ethers';
+import { keccak256, toUtf8Bytes, Wallet, ZeroHash } from 'ethers';
 import type { TowerAppointmentV1 } from '../../../node/storage/recovery/bundle/types';
 import { createWatchtowerStore } from '../../../node/watchtower/store';
 import {
   createWatchtowerStoreContext, closeWatchtowerStore, readLookup, lookupKeyFor, deleteExpiredLookups,
 } from '../../../node/watchtower/store/db';
-import { upsertAppointment, WatchtowerAppointmentNotRetainedError } from '../../../node/watchtower/store/appointments';
+import { upsertAppointment } from '../../../node/watchtower/store/appointments';
 
 const owner = new Wallet(`0x${'11'.repeat(32)}`);
 const lookupKey = keccak256(toUtf8Bytes('retention-regression'));
-const appointment = async (height: number, slot: number, signedAt: number): Promise<TowerAppointmentV1> => {
+const hashOf = (height: number): string => keccak256(toUtf8Bytes(`bundle:${height}`));
+const appointment = async (
+  height: number, slot: number, signedAt: number, replaces = ZeroHash,
+): Promise<TowerAppointmentV1> => {
   const runtimeId = owner.address.toLowerCase();
   const bundle: TowerAppointmentV1['bundle'] = {
     version: 1,
@@ -24,12 +27,12 @@ const appointment = async (height: number, slot: number, signedAt: number): Prom
     lookupKey,
     height,
     createdAt: signedAt,
-    bundleHash: keccak256(toUtf8Bytes(`bundle:${height}`)),
+    bundleHash: hashOf(height),
     iv: '0x1234',
     ciphertext: '0xabcd',
   };
   const signature = await owner.signMessage(
-    buildTowerAppointmentOwnerMessage(runtimeId, 'blind_backup', lookupKey, slot, bundle, signedAt, undefined),
+    buildTowerAppointmentOwnerMessage(runtimeId, 'blind_backup', lookupKey, slot, bundle, signedAt, undefined, replaces),
   );
   return {
     type: 'tower_appointment',
@@ -38,25 +41,26 @@ const appointment = async (height: number, slot: number, signedAt: number): Prom
     lookupKey,
     slot,
     bundle,
+    replaces,
     ownerProof: { runtimeId, signedAt, signature },
   };
 };
 
-test('tower refuses an excluded low-height appointment without replacing the signed receipt', async () => {
+test('a backup replaces only the copy that it names, whatever the heights are', async () => {
   const root = mkdtempSync(join(tmpdir(), 'xln-tower-retention-'));
   const store = createWatchtowerStore({ dbPath: join(root, 'db'), maxBundlesPerLookupKey: 2 });
   try {
-    await store.upsertAppointment(await appointment(20, 0, 100));
-    const latest = await store.upsertAppointment(await appointment(30, 1, 101));
-    await expect(store.upsertAppointment(await appointment(10, 2, 102))).rejects.toBeInstanceOf(
-      WatchtowerAppointmentNotRetainedError,
-    );
-    expect(await store.getLatestReceipt(lookupKey)).toEqual(latest);
-    expect((await store.getLatest(lookupKey))!.bundles.map(bundle => bundle.height)).toEqual([30]);
-    await expect(store.upsertAppointment(await appointment(40, 2, 103))).resolves.toMatchObject({
-      height: 40,
-      sequence: 3,
-    });
+    const wallet = await store.upsertAppointment(await appointment(20, 0, 100));
+    // An empty wallet with the same keys has counted far past the real one.
+    for (const [slot, replaces] of [[0, ZeroHash], [1, ZeroHash], [0, hashOf(19)]] as const) {
+      await expect(store.upsertAppointment(await appointment(5_000, slot, 200, replaces)))
+        .rejects.toThrow(`TOWER_BACKUP_NOT_NEWEST:${hashOf(20)}`);
+    }
+    expect(await store.getLatest(lookupKey)).toMatchObject({ receipt: wallet, bundles: [{ height: 20 }] });
+    // Whoever names the newest copy made it or has read it. A lower height is then no reason to refuse.
+    const other = await store.upsertAppointment(await appointment(12, 1, 99, hashOf(20)));
+    expect(await store.getLatest(lookupKey)).toMatchObject({ receipt: other, bundles: [{ height: 12 }] });
+    await expect(store.upsertAppointment(await appointment(21, 0, 201, hashOf(20)))).rejects.toThrow(hashOf(12));
   } finally {
     await store.close();
     rmSync(root, { recursive: true, force: true });
@@ -78,7 +82,7 @@ for (const [oldTtl, newTtl] of [
       store = createWatchtowerStore({ dbPath, receiptTtlMs: newTtl, now: () => now });
       if (oldTtl > newTtl) {
         now += 1_000;
-        const shorter = await store.upsertAppointment(await appointment(2, 1, now));
+        const shorter = await store.upsertAppointment(await appointment(2, 1, now, hashOf(1)));
         now = shorter.expiresAt + 1;
         expect(await store.pruneExpired()).toEqual({ deleted: 0 });
       }
@@ -153,11 +157,11 @@ test('short-TTL tail rollover pins the snapshot receipt beyond the newest-N limi
     context = createWatchtowerStoreContext({ dbPath, maxBundlesPerLookupKey: 3, receiptTtlMs: 60_000, now: () => now });
     for (let height = 2; height <= 8; height++) {
       now += 1_000;
-      const tail = await appointment(height, 0, now);
+      const tail = await appointment(height, 0, now, hashOf(height - 1));
       tail.bundle.kind = 'journal_tail';
       tail.bundle.baseRuntimeHeight = 1;
       tail.ownerProof.signature = await owner.signMessage(buildTowerAppointmentOwnerMessage(
-        owner.address.toLowerCase(), 'blind_backup', lookupKey, 0, tail.bundle, now, undefined));
+        owner.address.toLowerCase(), 'blind_backup', lookupKey, 0, tail.bundle, now, undefined, tail.replaces));
       await upsertAppointment(context, tail);
     }
     const doc = (await readLookup(context, lookupKey))!;
@@ -171,21 +175,6 @@ test('short-TTL tail rollover pins the snapshot receipt beyond the newest-N limi
     context = createWatchtowerStoreContext({ dbPath, now: () => now });
     expect(await deleteExpiredLookups(context, snapshot.expiresAt!)).toBe(0);
     expect(await deleteExpiredLookups(context, snapshot.expiresAt! + 1)).toBe(1);
-  } finally {
-    await closeWatchtowerStore(context);
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('same-slot blind backup rejects lower bundle height even with a newer signature timestamp', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'xln-tower-height-monotonic-'));
-  const context = createWatchtowerStoreContext({ dbPath: join(root, 'db'), now: () => 2_000_000 });
-  try {
-    await upsertAppointment(context, await appointment(12, 0, 1_000));
-    await expect(upsertAppointment(context, await appointment(8, 0, 2_000))).rejects.toThrow('TOWER_APPOINTMENT_STALE');
-    const doc = (await readLookup(context, lookupKey))!;
-    expect(doc.bundles).toHaveLength(1);
-    expect(doc.bundles[0]!.bundle.height).toBe(12);
   } finally {
     await closeWatchtowerStore(context);
     rmSync(root, { recursive: true, force: true });

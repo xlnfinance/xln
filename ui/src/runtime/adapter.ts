@@ -1,6 +1,6 @@
 import { retainOperatorDiagnosticsAuthority } from '@xln/frontend/lib/debug/operator-target';
 import { adoptActiveTabLock, initializeActiveTabLock } from '../../../frontend/src/lib/utils/control/activeTabLock';
-import { closeRuntimeSession } from '../../../frontend/src/lib/security/runtimeSession';
+import { closeRuntimeSession, type CloseOptions } from '../../../frontend/src/lib/security/runtimeSession';
 import type {
   RuntimeAdapter,
   RuntimeAdapterConfig,
@@ -113,12 +113,18 @@ export function disconnectAdapter(): void {
   });
 }
 
+/**
+ * Reads the wallet when nothing in it moves any more, before its databases close. It reports its own failure. What it
+ * returns runs once they are closed, while no other tab can open this wallet yet.
+ */
+type AtRest = (env: RuntimeReplica) => Promise<(() => Promise<void>) | void>;
+
 /** Stop accepted work before revoking the in-memory signing authority. */
-export function lockEmbeddedRuntime(): Promise<void> {
+export function lockEmbeddedRuntime(atRest?: AtRest, options?: CloseOptions): Promise<void> {
   // Keep a failed close rejected until reload; adopting this lease again must
   // never bypass a Runtime that failed to quiesce.
   if (!closing)
-    closing = closeAndLockRuntime().then(
+    closing = closeAndLockRuntime(atRest, options).then(
       () => {
         closing = null;
       },
@@ -133,7 +139,7 @@ export function lockEmbeddedRuntime(): Promise<void> {
   return closing;
 }
 
-async function closeAndLockRuntime(): Promise<void> {
+async function closeAndLockRuntime(atRest?: AtRest, options?: CloseOptions): Promise<void> {
   const env = currentEnv;
   const seed = env?.runtimeSeed;
   disconnectAdapter();
@@ -141,7 +147,8 @@ async function closeAndLockRuntime(): Promise<void> {
   if (env) {
     const xln = await getXLN();
     try {
-      await closeRuntimeSession(env, xln);
+      const onceClosed = await closeRuntimeSession(env, xln, atRest && (() => atRest(env)), options);
+      if (onceClosed) await onceClosed();
     } finally {
       if (seed) xln.clearSignerKeys(seed);
       env.runtimeSeed = undefined;
@@ -152,6 +159,12 @@ async function closeAndLockRuntime(): Promise<void> {
   releaseOwnership?.();
   releaseOwnership = null;
 }
+
+/** A chain with other contracts says nothing about the data here. Every other refusal comes from the data itself. */
+const refusedState = (runtimeId: string, cause: unknown): unknown => {
+  const message = cause instanceof Error ? cause.message : String(cause);
+  return message.startsWith('RESTORE_JADAPTER') ? cause : new Error(`WALLET_DATA_UNREADABLE:${runtimeId}: ${message}`, { cause });
+};
 
 /** `runtimeId` is the caller's already-derived numeric signer 1 address for `seed`. */
 export async function connectEmbedded(
@@ -182,6 +195,8 @@ export async function connectEmbedded(
                 jCatchupFence: true,
                 tolerateUnreachableJurisdictions: true,
                 prepareLocalSigners: (target, input) => prepareWalletSignerKeys(xln, seed, target, input),
+              }).catch((cause: unknown) => {
+                throw refusedState(runtimeId, cause);
               }),
         );
         installHostedLivenessObserver(env);

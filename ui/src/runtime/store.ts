@@ -6,14 +6,12 @@ import { niceUsdPerPx } from './bar-scale';
 import { hasPasswordVault, removePasswordVault } from '../../../frontend/src/lib/security/passwordVault';
 import { registerPerfAppSnapshotReader } from './perf-app-snapshot';
 import { create } from 'zustand';
-import {
-  DEFAULT_XLN_MASCOT_DOCK,
-  normalizeXlnMascotDock,
-} from '@xln/frontend/lib/components/XlnMascot/mascot-geometry';
+import { normalizeXlnMascotDock } from '@xln/frontend/lib/components/XlnMascot/mascot-geometry';
 import type { XlnMascotDockPlacement } from '@xln/frontend/lib/types/ui';
 import type { RuntimeAdapterStatus } from '@xln/core/node/api/public/runtime-module';
 import type { ExternalWallet } from './financial/external';
 import type { TokenCatalogEntry } from './token-meta';
+import type { WalletSetup } from './wallet-setup';
 import { applyDesign, readDesign, saveDesign, type DesignPrefs } from './design';
 
 export type ThemeName = 'dark' | 'light';
@@ -32,6 +30,8 @@ export type VaultMeta = {
   brainvault?: { shardCount: number; multiplier: number };
   deviceProtection?: ProtectedVaultSecrets;
   remote?: { wsUrl: string };
+  /** What its owner chose at the start, with the hubs that were not asked yet. The next start goes on with it. */
+  setup?: WalletSetup;
 };
 
 export type Toast = {
@@ -111,10 +111,18 @@ const USD_PER_PX_DEFAULT = 10;
 const getStoredItem = (key: string): string | null =>
   typeof localStorage === 'undefined' ? null : localStorage.getItem(key);
 
+/** A damaged value reads as none. Page settings then start from their defaults: they must never keep a wallet closed. */
+function storedJson(key: string): unknown {
+  try {
+    return JSON.parse(getStoredItem(key) ?? 'null');
+  } catch {
+    return null;
+  }
+}
+
 function readStoredVaults(): VaultMeta[] {
-  const raw = getStoredItem(VAULTS_KEY);
-  if (raw === null) return [];
-  const parsed: unknown = JSON.parse(raw);
+  if (getStoredItem(VAULTS_KEY) === null) return [];
+  const parsed = storedJson(VAULTS_KEY);
   if (!Array.isArray(parsed) || !parsed.every(entry => {
     const v = entry as Partial<VaultMeta> | null;
     return v && typeof v.id === 'string' && v.id.length > 0 && typeof v.name === 'string'
@@ -124,34 +132,33 @@ function readStoredVaults(): VaultMeta[] {
   return parsed;
 }
 
-function persistVaults(vaults: VaultMeta[]): void {
-  readStoredVaults();
+/** Another tab may have changed the list since this page read it, so a change applies to what is stored now. */
+function changeStoredVaults(change: (vaults: VaultMeta[]) => VaultMeta[]): VaultMeta[] {
+  const vaults = change(readStoredVaults());
   localStorage.setItem(VAULTS_KEY, JSON.stringify(vaults));
+  return vaults;
 }
 
-function readGuideDock(): XlnMascotDockPlacement {
-  const raw = getStoredItem(GUIDE_DOCK_KEY);
-  if (raw === null) return { ...DEFAULT_XLN_MASCOT_DOCK };
-  const value: unknown = JSON.parse(raw);
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    Array.isArray(value) ||
-    Object.keys(value).length !== 3 ||
-    !('version' in value) ||
-    value.version !== 1 ||
-    !('side' in value) ||
-    !['left', 'right', 'top', 'bottom'].some(side => side === value.side) ||
-    !('offsetRatio' in value) ||
-    typeof value.offsetRatio !== 'number' ||
-    !Number.isFinite(value.offsetRatio) ||
-    value.offsetRatio < 0 ||
-    value.offsetRatio > 1
-  ) {
-    throw new Error('Unsupported xln guide placement. Reset this device preference.');
+/** A damaged list must never look like a browser without wallets: App shows the failure instead. */
+function loadVaults(): Pick<AppState, 'vaults' | 'vaultsDamaged'> {
+  try {
+    return { vaults: readStoredVaults(), vaultsDamaged: false };
+  } catch {
+    return { vaults: [], vaultsDamaged: true };
   }
-  return normalizeXlnMascotDock(value);
 }
+
+/** Its text stays in this browser, because it can hold the only key of a test wallet. */
+export function setDamagedVaultsAside(): void {
+  localStorage.setItem(`${VAULTS_KEY}-damaged`, getStoredItem(VAULTS_KEY) ?? '');
+  localStorage.removeItem(VAULTS_KEY);
+}
+
+/** A wallet saved or removed in another tab appears here too. */
+export const followStoredVaults = (): void =>
+  window.addEventListener('storage', ({ key }) => {
+    if (key === VAULTS_KEY || key === null) useApp.setState(loadVaults());
+  });
 
 function readInitialTheme(): ThemeName {
   const stored = getStoredItem(THEME_KEY);
@@ -212,6 +219,12 @@ function readHidden(key: string): string[] {
 
 let toastSeq = 0;
 
+/** `file` asks for the backup of the present state: only its owner can say that the download arrived. */
+type ReplacingView = {
+  step: string;
+  file?: { name: string; download: () => void; check: (file: File) => Promise<void>; keep: () => void };
+};
+
 type AppState = {
   showXlnMascot: boolean;
   setShowXlnMascot: (visible: boolean) => void;
@@ -254,6 +267,7 @@ type AppState = {
   hideOrder: (orderId: string) => void;
 
   vaults: VaultMeta[];
+  vaultsDamaged: boolean;
   activeVaultId: string | null;
   addVault: (vault: VaultMeta) => void;
   finishPasswordEnrollment: (id: string) => Promise<void>;
@@ -276,6 +290,8 @@ type AppState = {
   openingFirstHub: readonly string[];
   setOpeningFirstHub: (entityIds: readonly string[]) => void;
   operatorRuntimeId: string;
+  /** The open wallet is closed for a moment, to go on from a newer copy of itself. It opens again by itself. */
+  replacing: ReplacingView | null;
   /** True while an embedded runtime is booting or seeding: keep the gate up. */
   booting: boolean;
   setBooting: (booting: boolean) => void;
@@ -318,7 +334,7 @@ export const useApp = create<AppState>((set, get) => ({
     localStorage.setItem(GUIDE_VISIBLE_KEY, String(visible));
     set({ showXlnMascot: visible });
   },
-  xlnMascotDock: readGuideDock(),
+  xlnMascotDock: normalizeXlnMascotDock(storedJson(GUIDE_DOCK_KEY)),
   setXlnMascotDock: dock => {
     localStorage.setItem(GUIDE_DOCK_KEY, JSON.stringify(dock));
     set({ xlnMascotDock: dock });
@@ -398,13 +414,9 @@ export const useApp = create<AppState>((set, get) => ({
     set({ hiddenOrders });
   },
 
-  vaults: readStoredVaults(),
+  ...loadVaults(),
   activeVaultId: getStoredItem(ACTIVE_VAULT_KEY),
-  addVault: vault => {
-    const vaults = [...get().vaults.filter(v => v.id !== vault.id), vault];
-    persistVaults(vaults);
-    set({ vaults });
-  },
+  addVault: vault => set({ vaults: changeStoredVaults(vaults => [...vaults.filter(v => v.id !== vault.id), vault]) }),
   finishPasswordEnrollment: async id => {
     if (!hasPasswordVault(id)) {
       throw new Error('Encrypted wallet must be saved before removing device access.');
@@ -424,8 +436,7 @@ export const useApp = create<AppState>((set, get) => ({
     if (!options?.preservePasswordVault) {
       removePasswordVault(id);
     }
-    const vaults = get().vaults.filter(v => v.id !== id);
-    persistVaults(vaults);
+    const vaults = changeStoredVaults(stored => stored.filter(v => v.id !== id));
     const sessionSeeds = { ...get().sessionSeeds };
     delete sessionSeeds[id];
     set({ vaults, sessionSeeds });
@@ -453,6 +464,7 @@ export const useApp = create<AppState>((set, get) => ({
   openingFirstHub: [],
   setOpeningFirstHub: openingFirstHub => set({ openingFirstHub }),
   operatorRuntimeId: '',
+  replacing: null,
   booting: false,
   setBooting: booting => set({ booting }),
   setAdapterState: state =>

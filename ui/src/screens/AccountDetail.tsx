@@ -5,6 +5,7 @@ import { OutsideUsdLimit } from '../components/OutsideUsdLimit';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { TermChangeNotice } from '../components/TermChangeNotice';
+import { UnansweredNotice } from '../components/UnansweredNotice';
 import { CopyId } from '../components/CopyId';
 import { HOME, PageHead } from '../components/PageHead';
 import { Icon } from '../components/Icons';
@@ -138,6 +139,7 @@ export function AccountDetail() {
 	return (
 		<div className="screen fade-in">
 			{account ? <TermChangeNotice accounts={[account]} onClose={() => { setExtending(false); setManaging('dispute'); }} /> : null}
+			{account ? <UnansweredNotice accounts={[account]} onClose={() => { setExtending(false); setManaging('dispute'); }} /> : null}
 			<PageHead
 				parent={HOME}
 				title={

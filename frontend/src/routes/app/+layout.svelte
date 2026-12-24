@@ -407,7 +407,7 @@
     const storedEphemeral = readStoredDeployEphemeral();
     deployIsEphemeralTestnet = current.ephemeralTestnet && (!storedVersion || storedEphemeral);
     if (testnetSchemaChanged(localStorage, current)) {
-      await resetRetiredTestnetState(true);
+      await resetRetiredTestnetState();
       return true;
     }
     const action = resolveDeployVersionAction(

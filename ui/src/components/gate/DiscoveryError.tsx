@@ -1,8 +1,9 @@
+import { walletErrorParts } from '@xln/frontend/lib/utils/ui/walletError';
 import { ErrorText } from '../ErrorText';
 
-type Props = { error: string; onRetry: () => void; restart: boolean };
+type Props = { error: string; onRetry: () => void; restart: boolean; networkChanged: boolean };
 
-export function DiscoveryError({ error, onRetry, restart }: Props) {
+export function DiscoveryError({ error, onRetry, restart, networkChanged }: Props) {
   if (restart) {
     return (
       <div className="gate-reset">
@@ -13,11 +14,10 @@ export function DiscoveryError({ error, onRetry, restart }: Props) {
       </div>
     );
   }
-  if (error.startsWith('DEPLOY_VERSION_CHANGED_REQUIRES_RECOVERY:')) {
+  if (networkChanged) {
     return (
       <div className="gate-reset">
-        <p className="note">This wallet belongs to another network. Back it up before resetting.</p>
-        <a className="btn" href="/app?observer=1">Manage local data</a>
+        <p className="muted" role="status">{walletErrorParts(error).sentence}</p>
       </div>
     );
   }

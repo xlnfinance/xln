@@ -26,7 +26,9 @@ test('a tower outage does not blame the BrainVault credentials', () => {
 });
 
 test('only expected-empty answers establish that no copy was found', () => {
-  expect(explain('TOWER_BUNDLE_NOT_FOUND')).toBe('No verified backup could be restored.');
+  const missing = explain('TOWER_BUNDLE_NOT_FOUND');
+  expect(missing).toStartWith('This tower has no backup for exactly these keys.');
+  expect(missing).toContain('passphrase and level');
   expect(explain('TOWER_BUNDLE_NOT_FOUND', 'HTTP_503')).toStartWith('The recovery service is unavailable.');
 });
 

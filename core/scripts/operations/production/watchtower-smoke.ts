@@ -3,7 +3,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { Wallet, hexlify } from 'ethers';
+import { Wallet, ZeroHash, hexlify } from 'ethers';
 
 import { deriveSignerKeySync } from '../../../account/crypto';
 import { generateLazyEntityId } from '../../../entity/factory';
@@ -109,6 +109,7 @@ const createBackupAppointment = async () => {
       encrypted,
       signedAt,
       undefined,
+      ZeroHash,
     ),
   );
   const appointment: TowerAppointmentV1 = {
@@ -118,6 +119,7 @@ const createBackupAppointment = async () => {
     lookupKey: encrypted.lookupKey,
     slot: 0,
     bundle: encrypted,
+    replaces: ZeroHash,
     ownerProof: {
       runtimeId,
       signedAt,

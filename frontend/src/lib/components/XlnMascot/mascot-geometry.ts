@@ -57,7 +57,7 @@ export function resolveMascotViewport(
 export function normalizeXlnMascotDock(value: unknown): XlnMascotDockPlacement {
   if (!value || typeof value !== 'object') return { ...DEFAULT_XLN_MASCOT_DOCK };
   const candidate = value as Partial<XlnMascotDockPlacement>;
-  if (candidate.version !== 1 || !DOCK_SIDES.includes(candidate.side as XlnMascotDockSide)) {
+  if (candidate.version !== 1 || !DOCK_SIDES.includes(candidate.side as XlnMascotDockSide) || !Number.isFinite(candidate.offsetRatio)) {
     return { ...DEFAULT_XLN_MASCOT_DOCK };
   }
   return {

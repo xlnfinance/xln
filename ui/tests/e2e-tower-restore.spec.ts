@@ -131,7 +131,7 @@ test('tower backup restores funded Account proofs, refuses overwrite and continu
 		await flowStep('Try to restore over the wallet: it is refused.');
 		await restoredPage.goto('/');
 		await restore();
-		await expect(restoredPage.getByRole('alert')).toContainText('already has data', { timeout: 5000 });
+		await expect(restoredPage.getByRole('alert')).toContainText('This browser already holds this wallet.', { timeout: 5000 });
 		await expect(restoredPage.getByRole('heading', { name: 'Set a local password' })).toHaveCount(0);
 		await flowStep('Return to the restored wallet.');
 		await restoredPage.reload();

@@ -17,8 +17,12 @@ const isProgressByWallet = (value: unknown): value is Record<string, Progress> =
   isRecord(value) && Object.values(value).every(isProgress);
 /** Unknown progress starts the guide over: help text must never keep a wallet closed. */
 const readWallets = (): Record<string, Progress> => {
-  const stored: unknown = JSON.parse(localStorage.getItem(KEY) ?? '{}');
-  return isProgressByWallet(stored) ? stored : {};
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(KEY) ?? '{}');
+    return isProgressByWallet(stored) ? stored : {};
+  } catch {
+    return {};
+  }
 };
 
 export const useTour = create<{ active: boolean; collapsed: boolean; wallets: Record<string, Progress> }>(() => ({

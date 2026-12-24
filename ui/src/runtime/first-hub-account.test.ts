@@ -1,4 +1,5 @@
 import { afterAll, expect, mock, spyOn, test } from 'bun:test';
+import type { VaultMeta } from './store';
 import type { WalletSetup } from './wallet-setup';
 
 // Bun shares one module registry across test files and a mock.module cannot be
@@ -7,8 +8,16 @@ import type { WalletSetup } from './wallet-setup';
 // no Bun test can use the real ones. Every other dependency is the real
 // module, spied on, with the spy restored when this file ends.
 const shown: string[] = [];
+let saved: VaultMeta | null = null;
 mock.module('./store', () => ({
-  useApp: { getState: () => ({ toast: (text: string) => shown.push(text), setChainSync: () => {} }) },
+  useApp: {
+    getState: () => ({
+      toast: (text: string) => shown.push(text),
+      setChainSync: () => {},
+      vaults: saved ? [saved] : [],
+      addVault: (vault: VaultMeta) => { saved = vault; },
+    }),
+  },
 }));
 type Sent = { entityInputs: Array<{ entityTxs: Array<{ type: string; data: Record<string, unknown> }> }> };
 const sends: Sent[] = [];
@@ -39,7 +48,7 @@ const roles = await import('./financial/roles');
 const hubRole = spyOn(roles, 'knownHubRole').mockImplementation(() => true);
 afterAll(() => hubRole.mockRestore());
 
-const { accountOpenedOrPending, accountReady, openChosenHubAccounts } = await import('./hosted');
+const { accountOpenedOrPending, accountReady, assertNetworkGoesOn, openChosenHubAccounts } = await import('./hosted');
 const { isChainCatchupCancelled } = await import('./chain-catchup');
 
 type Xln = Parameters<typeof openChosenHubAccounts>[0];
@@ -174,6 +183,38 @@ test('a chosen hub that went offline is named and never replaced', async () => {
   expect(await attempt(xlnWith(() => true), env, stackWith(offline, other), setup, () => true)).toBeNull();
   expect(sends).toEqual([]);
   expect(shown).toEqual(['H1 is offline. Open the account from Home once it is online.']);
+});
+
+test('a hub that was asked leaves the saved choice, and the next start goes on with the others', async () => {
+  const runtimeId = `0x${'aa'.repeat(20)}`;
+  const own = { ...env, runtimeId } as unknown as Env;
+  const wallet: VaultMeta = { id: runtimeId, name: 'Alice', kind: 'brainvault', createdAt: 1 };
+  const choice = { ...setup, hubIds: [hubId, strangerId] };
+  saved = { ...wallet, setup: choice };
+  // The page closes while the second hub is asked.
+  let session = true;
+  const hubs = [{ ...ownHub, online: false }, stranger] as const;
+  const ended = await attempt(xlnWith(() => true), own, stackWith(...hubs), choice, () => session, () => { session = false; });
+  expect(isChainCatchupCancelled(ended)).toBe(true);
+  expect(saved).toEqual({ ...wallet, setup: { ...choice, hubIds: [strangerId] } });
+  hubRole.mockImplementationOnce(() => false);
+  expect(await attempt(xlnWith(() => true), own, stackWith(...hubs), saved.setup!, () => true)).toBeNull();
+  expect(shown).toHaveLength(1);
+  expect(saved).toEqual(wallet);
+  saved = null;
+});
+
+test('a backup of an ended test network is refused, and a real network never makes a backup useless', () => {
+  type Copy = Parameters<typeof assertNetworkGoesOn>[0];
+  const chain = (chainId: number, digit: string) => ({ name: 'Home', chainId, contracts: { depository: `0x${digit.repeat(40)}` } });
+  const copyOf = (saved: ReturnType<typeof chain>) => ({ metadataBundle: { checkpoint: { jReplicas: [[saved.name, saved]] } } }) as unknown as Copy;
+  const on = (now: ReturnType<typeof chain>) => ({ jurisdictions: [now] }) as unknown as Stack;
+  expect(() => assertNetworkGoesOn(copyOf(chain(31337, 'a')), on(chain(31337, 'b')))).toThrow('This backup belongs to a test network that has ended.');
+  assertNetworkGoesOn(copyOf(chain(31337, 'a')), on(chain(31337, 'a')));
+  // The same name on a test site says nothing about real money: neither side may be a real network.
+  assertNetworkGoesOn(copyOf(chain(1, 'a')), on(chain(31337, 'b')));
+  assertNetworkGoesOn(copyOf(chain(31337, 'a')), on(chain(1, 'b')));
+  assertNetworkGoesOn(copyOf(chain(1, 'a')), on(chain(1, 'b')));
 });
 
 test('a session replaced during the hub handshake cannot send a proposal', async () => {

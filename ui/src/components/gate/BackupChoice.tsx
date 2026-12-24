@@ -17,7 +17,7 @@ export function BackupChoice({ enabled, address, error, onToggle, onAddress }: P
           <strong>Back up my balance</strong>
           <small>
             {enabled
-              ? 'An encrypted copy goes to a backup tower, a server that keeps it for you. Only your recovery phrase or passphrase opens it.'
+              ? 'An encrypted copy goes to a backup tower, a server that keeps it for you. Only your recovery phrase or passphrase opens it. You find the phrase in Settings.'
               : 'Your balance is kept on this device only, until you save a backup yourself.'}
           </small>
         </span>

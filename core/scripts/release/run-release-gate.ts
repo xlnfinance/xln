@@ -196,7 +196,7 @@ const reactWalletE2eUnits: GateStep[][] = (
     ['React file recovery E2E', 'e2e-file-restore.spec.ts', 'file-recovery'],
     [
       'React wallet setup and tower recovery E2E',
-      'e2e-tower-restore.spec.ts,e2e-sovereignty.spec.ts,e2e-wallet-setup.spec.ts',
+      'e2e-tower-restore.spec.ts,e2e-sovereignty.spec.ts,e2e-wallet-setup.spec.ts,e2e-recovery-words.spec.ts',
       'recovery',
     ],
     [

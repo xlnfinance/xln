@@ -14,14 +14,19 @@ export function assertDemoNetwork(chainIds: readonly unknown[]): void {
   }
 }
 
-// Owner policy until mainnet: default to a fresh device wallet on test networks.
-// No passphrase or BrainVault work is required. Never change how an existing wallet opens.
-export function newTestWalletPhrase(chainIds: readonly unknown[]): string {
-  assertDemoNetwork(chainIds);
+/** 24 random words. They are the whole wallet, so nothing but its owner and the encrypted vault may keep them. */
+export function newRecoveryPhrase(): string {
   const entropy = crypto.getRandomValues(new Uint8Array(32));
   try {
     return Mnemonic.fromEntropy(entropy).phrase;
   } finally {
     entropy.fill(0);
   }
+}
+
+// Owner policy until mainnet: default to a fresh device wallet on test networks.
+// No passphrase or BrainVault work is required. Never change how an existing wallet opens.
+export function newTestWalletPhrase(chainIds: readonly unknown[]): string {
+  assertDemoNetwork(chainIds);
+  return newRecoveryPhrase();
 }

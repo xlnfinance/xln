@@ -21,7 +21,7 @@ import {
 import '../../styles/setup.css';
 
 type Props = {
-  /** A saved wallet that a testnet reset emptied. */
+  /** A saved wallet whose old network was cleared here. */
   restarted: boolean;
   stack: Stack;
   suggestedCollateral: CollateralChoice;
@@ -114,7 +114,7 @@ export function WalletSetup({ restarted, stack, suggestedCollateral, answers, on
       <header>
         <h2>Set up your wallet</h2>
         <p>
-          {restarted && 'The test network was reset, so this wallet starts empty. Its keys are the same. '}
+          {restarted && `${testNetwork ? 'The test network was reset' : 'The network has changed'}, so this wallet starts empty. Its keys are the same. `}
           Nothing opens until you press the button below.
         </p>
       </header>

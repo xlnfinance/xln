@@ -218,13 +218,14 @@ test('a non-ephemeral or unknown prior deploy is never wiped even if the new cat
   }
 });
 
-test('a changed testnet schema clears both demos once and keeps independent credentials', async () => {
+test('a changed testnet schema clears the old state once and keeps every saved wallet for one empty start', async () => {
   const version = 'v1-31337_aaaaaaaaaaaa';
+  const retiredApp = JSON.stringify({ activeRuntimeId: 'demo', runtimes: { demo: { loginType: 'demo' } } });
   const local = storage({
     'xln-deploy-version': version,
     'xln-deploy-ephemeral': '1',
     'xln-ui-vaults': wallets,
-    'xln-vaults': JSON.stringify({ activeRuntimeId: 'demo', runtimes: { demo: { loginType: 'demo' } } }),
+    'xln-vaults': retiredApp,
     'xln-ui-active-vault': 'alice',
     'xln-ui-design': 'old',
     'xln-password-vault:bob': 'keep',
@@ -242,8 +243,9 @@ test('a changed testnet schema clears both demos once and keeps independent cred
     expect((await discover(10)).resetPerformed).toBe(true);
     expect(local.getItem('xln-ui-active-vault')).toBeNull();
     expect(local.getItem('xln-ui-design')).toBeNull();
-    expect(local.getItem('xln-vaults')).toBeNull();
-    expect(JSON.parse(local.getItem('xln-ui-vaults')!)).toEqual([{ id: 'bob', kind: 'brainvault' }]);
+    expect(local.getItem('xln-vaults')).toBe(retiredApp);
+    expect(local.getItem('xln-ui-vaults')).toBe(wallets);
+    for (const id of ['alice', 'bob']) expect(local.getItem(`xln-first-testnet-open:${id}`)).toBe('1');
     expect(local.getItem('xln-password-vault:bob')).toBe('keep');
     expect(local.getItem('unrelated')).toBe('keep');
     expect((await discover(10)).resetPerformed).toBe(false);
@@ -251,7 +253,6 @@ test('a changed testnet schema clears both demos once and keeps independent cred
     expect((await discover(10)).resetPerformed).toBe(false);
     expect(local.getItem('xln-ui-density')).toBe('compact');
     const replacement = { deployVersion: 'v1-31337_bbbbbbbbbbbb', ephemeralTestnet: true, storageSchemaVersion: 10 };
-    local.setItem('xln-ui-vaults', wallets);
     expect((await reconcileRetiredDeployVersion(replacement, publicTestnet)).resetPerformed).toBe(true);
     expect((await reconcileRetiredDeployVersion(replacement, publicTestnet)).resetPerformed).toBe(false);
     expect(local.getItem('xln-ui-vaults')).toBe(wallets);

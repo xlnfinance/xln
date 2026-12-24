@@ -31,11 +31,12 @@ export type SetupAnswers = {
 };
 
 /**
- * A testnet reset keeps a saved wallet with its keys and deletes its state, so its next start is empty,
- * like the start of a new wallet. The other saved wallets do not wait for the network here.
+ * Clearing the state of a replaced network keeps a saved wallet with its keys, so its next start is empty, like the start
+ * of a new wallet. A testnet clears by itself, a network with real money only when its owner says so. The other saved
+ * wallets do not wait for the network here, and without a network a wallet opens only from its own state.
  */
 export const startsEmpty = async (vaultId: string, network: () => Stack | null | Promise<Stack | null>): Promise<boolean> =>
-  localStorage.getItem(firstTestnetOpenKey(vaultId)) === '1' && (await network())?.preflight?.ephemeralTestnet === true;
+  localStorage.getItem(firstTestnetOpenKey(vaultId)) === '1' && (await network()) !== null;
 
 /** One hub as a person sees it. The site's own hub runs one Entity per network under one name; `hubs` has them home network first. */
 export type HubChoice = { key: string; name: string; operator: boolean; hubs: StackHub[] };

@@ -2,7 +2,7 @@ import { observeTourRestore } from '../tour/observations';
 import type { RuntimeRecoveryCandidate } from '@xln/core/node/storage/recovery/discovery/types';
 import type { XLNModule, RuntimeReplica } from '@xln/core/node/api/public/runtime-module';
 import { runtimeIdForSeed } from './keys';
-import { defaultTowerUrl, normalizeTowerUrl } from './recovery';
+import { copyAtTower, defaultTowerUrl, discoverAtTower, normalizeTowerUrl, type HeldCopy } from './recovery';
 import { getXLN } from './xln-loader';
 import { recoveryDiscoveryError } from './recovery-failure';
 import { hasLocalWalletData } from './local-wallet-data';
@@ -18,21 +18,20 @@ export async function discoverFileRestore(seed: string, file: File): Promise<Run
 export async function discoverTowerRestore(seed: string, address: string, signal?: AbortSignal): Promise<RuntimeRecoveryCandidate> {
 	signal?.throwIfAborted();
 	await requireFreshDevice(runtimeIdForSeed(seed).toLowerCase());
-	const url = normalizeTowerUrl(address || defaultTowerUrl());
-	if (!url) throw new Error('Enter the address of the tower holding your backup.');
-	const xln = await getXLN();
-	const result = await xln.discoverRuntimeRecoveryCandidates(seed, {
-		towers: [{ url }], crypto: xln, pageUrl: window.location.href, signal,
-	});
+	const result = await discoverAtTower(await getXLN(), seed, normalizeTowerUrl(address || defaultTowerUrl()), signal);
 	const candidate = result.candidates[0];
 	if (!candidate) throw recoveryDiscoveryError(result);
 	return candidate;
 }
 
-/** Any existing record blocks recovery, including incomplete local data. */
+/** What the tower at this address keeps for these keys. */
+export const askTower = async (seed: string, address: string, signal?: AbortSignal): Promise<HeldCopy> =>
+	copyAtTower(await getXLN(), seed, normalizeTowerUrl(address), signal);
+
+/** Any existing record blocks recovery here. Only the open wallet can say whether a copy is newer than it. */
 async function requireFreshDevice(runtimeId: string): Promise<void> {
 	if (await hasLocalWalletData(runtimeId)) {
-		throw new Error('This browser profile already has data for this wallet. The import preserved your existing records. Restore the backup in a new browser profile or on another device with no local data for this wallet.');
+		throw new Error('This browser already holds this wallet. Open it without a restore, then choose Settings, Backups, Load a newer state.');
 	}
 }
 

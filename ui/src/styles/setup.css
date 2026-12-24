@@ -42,3 +42,10 @@
 .setup-rules .check-row { margin-top: 4px; font-size: 14px; font-weight: 500; cursor: pointer; }
 
 .wallet-setup .gate-form-actions .btn.primary { flex: 1; min-height: 48px; }
+
+/* The first step of a new wallet: a passphrase of its owner, or 24 random words to write down. */
+.ledger-access .segc { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; width: 100%; }
+.ledger-access .segc button { height: 38px; font-size: 14px; }
+.phrase-words { columns: 92px 3; column-gap: 8px; margin: 0; padding: 12px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--surface-2); }
+.phrase-words li { margin-left: 24px; padding: 4px 0; font-size: 14px; font-weight: 500; }
+.phrase-words li::marker { font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; color: var(--ink-2); }
