@@ -353,7 +353,7 @@ for (const group of ['reserve-and-own-account', 'remote-and-external', 'round-tr
             if (remote && (to === 'account' || to === 'reserve')) {
               const summary = page.getByTestId('move-recipient-summary');
               await summary.click();
-              const recipientInput = page.getByRole('combobox', { name: /Recipient entity ID/ });
+              const recipientInput = page.getByRole('textbox', { name: /Recipient entity ID/ });
               await recipientInput.fill(recipient.entityId);
               await summary.click();
               await expect(recipientInput).toBeHidden();

@@ -410,6 +410,7 @@ export function Move() {
 								<input
 									className="input"
 									placeholder="0x… entity id"
+									aria-label="Recipient entity ID, leave empty for yourself"
 									data-testid="move-recipient-entity"
 									value={to === 'reserve' ? reserveRecipientId : targetEntityId}
 									onChange={event => {
