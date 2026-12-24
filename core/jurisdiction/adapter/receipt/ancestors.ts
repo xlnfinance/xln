@@ -55,7 +55,7 @@ const descend = async (
   return height === target ? hash : null;
 };
 
-/** At most 1,024 near and 1,024 far hashes stay, however long the gap is. What is dropped is walked again later. */
+/** At most 1,024 near and 1,024 far hashes stay of one descent, however long the gap is. What is dropped is walked again later. */
 const forget = ({ tip, stops }: Descent, from: number): void => {
   for (const height of stops.keys()) if (height < from) stops.delete(height);
   let lowest = Infinity;
@@ -81,7 +81,7 @@ export const createAncestorWalk = () => {
   let link: Descent | null = null;
   let turn: Promise<unknown> = Promise.resolve();
 
-  const reset = (): void => {
+  const forgetAll = (): void => {
     known = null;
     link = null;
   };
@@ -95,7 +95,10 @@ export const createAncestorWalk = () => {
       }
       const base = known.tip;
       const hash = await descend(send, link, base.height, chainId, budget);
-      if (hash === null) return null;
+      if (hash === null) {
+        forget(link, 0);
+        return null;
+      }
       if (hash !== base.blockHash) {
         link = null;
         return (known = startDescent(tip));
@@ -118,7 +121,7 @@ export const createAncestorWalk = () => {
       return hash;
     } catch (error) {
       // A node that is down or slow must not cost a long walk. A wrong hash means that its chain is another one.
-      if (isMismatch(error)) reset();
+      if (isMismatch(error)) forgetAll();
       throw error;
     }
   };
@@ -133,7 +136,10 @@ export const createAncestorWalk = () => {
       turn = answer.catch(() => {});
       return answer;
     },
-    reset,
+    /** Takes its turn too: a request that is under way still stands on what is remembered. */
+    reset: (): void => {
+      turn = turn.then(forgetAll);
+    },
     remembered: (): number => (known?.stops.size ?? 0) + (link?.stops.size ?? 0),
   };
 };

@@ -18,6 +18,7 @@ import { createCertifiedBoardProof, getCertifiedBoardNodeStore } from '../../../
 import { requireJurisdictionChainId } from '../../../../jurisdiction/machine/jurisdiction-stack';
 import type { CanonicalReceiptMptProof } from '../../../../jurisdiction/machine/receipt-codec';
 import { toEntityId } from '../../../../protocol/identity';
+import { ensureRuntimeInfrastructure } from '../../../../runtime/envelope/replica-envelope';
 import { withRuntimeCommittedRead } from '../../../../runtime/frame/lifecycle/writer-lock';
 import type { AccountStateDomain } from '../../../../types/account';
 import type { CertifiedBoardProof, CertifiedBoardRegistryState } from '../../../../types/entity-board-registry';
@@ -158,12 +159,8 @@ function resolveAuthorizedHubEntityIds(
   return hubs;
 }
 
-/** What one Entity has proven between the pages of a catch-up. Empty while its scan follows the tip. */
-const ancestorWalks = new WeakMap<RuntimeAdapterResolveContext['env'], Map<string, AncestorWalk>>();
-
 const ancestorWalkOf = (env: RuntimeAdapterResolveContext['env'], key: string): AncestorWalk => {
-  const walks = ancestorWalks.get(env) ?? new Map<string, AncestorWalk>();
-  ancestorWalks.set(env, walks);
+  const walks = (ensureRuntimeInfrastructure(env).reserveScanAncestors ??= new Map());
   const walk = walks.get(key) ?? createAncestorWalk();
   walks.set(key, walk);
   return walk;

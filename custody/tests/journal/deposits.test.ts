@@ -92,19 +92,25 @@ test('the operator gives a receipt without a user to its owner exactly once', ()
 
 test('a receipt whose tag is not the one locked at the end of its note waits for the operator on this rail too', () => {
   // The signed on-chain rail refuses the same notes (attribution.test.ts). To pick one of two names is to guess an owner.
-  const doubtful = [`uid:${user} | uid:${other}`, `Lunch uid:${user}`, `Lunch | uid:${user} thanks`, `Lunch | uid:${user}.b`];
+  const doubtful = [
+    `uid:${user} | uid:${other}`,
+    `Lunch uid:${user}`,
+    `Lunch | uid:${user} thanks`,
+    `Lunch | uid:${user}.b`,
+    ` | uid:${user}`,
+  ];
   page(...doubtful.map(note => receive(note)));
   const waiting = operate(bridge.rails, ['unmatched']) as { id: string; reason: string }[];
   expect(waiting.map(row => row.reason)).toEqual(doubtful.map(() => 'DEPOSIT_OWNER_MISSING'));
   expect([balance(), balance(other)]).toEqual([0n, 0n]);
-  expect(audit()).toMatchObject({ unassignedDeposits: '20', deposits: '0' });
+  expect(audit()).toMatchObject({ unassignedDeposits: '25', deposits: '0' });
   for (const row of waiting) operate(bridge.rails, ['assign', row.id, user]);
   page();
-  expect(balance()).toBe(20_000_000n);
-  expect(audit()).toMatchObject({ unassignedDeposits: '0', deposits: '20', total: '20' });
+  expect(balance()).toBe(25_000_000n);
+  expect(audit()).toMatchObject({ unassignedDeposits: '0', deposits: '25', total: '25' });
   // Every note that a wallet writes for an invoice still finds its customer without a person.
   page(receive(`Coffee · INV-7 | uid:${user}`), receive('uid:' + user));
-  expect(balance()).toBe(30_000_000n);
+  expect(balance()).toBe(35_000_000n);
 });
 
 test('receipts too large for one message are read in smaller pages instead of stopping the service for good', () => {

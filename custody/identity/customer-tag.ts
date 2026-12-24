@@ -10,6 +10,8 @@ export function customerOf(description: string): string | null {
   const match = TAG.exec(description);
   if (!match?.[1]) return null;
   const note = description.slice(0, match.index);
-  const doubtful = note.length > MAX_NOTE_LENGTH || note.trim() !== note || /(?:^|[ |])uid:|[\r\n\t]|  /i.test(note);
+  // The whole text as well: in " | uid:alice" the note is empty and looks clean, but no wallet writes that.
+  const padded = note.trim() !== note || description.trim() !== description;
+  const doubtful = padded || note.length > MAX_NOTE_LENGTH || /(?:^|[ |])uid:|[\r\n\t]|  /i.test(note);
   return doubtful ? null : match[1];
 }

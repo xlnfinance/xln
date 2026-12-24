@@ -533,6 +533,8 @@ interface RuntimeInfrastructure {
    * force every hash/snapshot path to remember an exclusion list.
    */
   liveJAdapters?: Map<string, import('../jurisdiction/adapter/types').JAdapter>;
+  /** What each Entity has proven between the pages of a reserve scan. Empty while the scan follows the tip. */
+  reserveScanAncestors?: Map<string, import('../jurisdiction/adapter/receipt/ancestors').AncestorWalk>;
   /** Process-local transport overrides by jurisdiction identity; retained when adapters are recreated. */
   trustedJurisdictionRpcUrls?: ReadonlyMap<string, string>;
   /** Process-local native TRON host overrides paired with trustedJurisdictionRpcUrls. */

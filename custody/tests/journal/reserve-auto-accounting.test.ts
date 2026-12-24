@@ -3317,7 +3317,43 @@ test('a long gap keeps a fixed number of hashes and is crossed page by page', as
   }
   expect(largest).toBeLessThanOrEqual(2 * 1_024 + 20);
   expect(reads).toBeLessThanOrEqual(2 * length);
+
+  // The finalized tip jumps far ahead of what is remembered: the link to it is bounded while it is still under way.
+  const jump = createAncestorWalk();
+  while (!(await jump.prove(send, { height: 1_000, blockHash: String(headers[1_000]!['hash']) }, 64, 1, chainId)));
+  let hash: string | null = null;
+  largest = 0;
+  reads = 0;
+  while (!hash) {
+    hash = await jump.prove(send, tip, 64, 1, chainId);
+    largest = Math.max(largest, jump.remembered());
+  }
+  expect(hash).toBe(String(headers[64]!['hash']));
+  expect(largest).toBeLessThanOrEqual(2 * 1_024 + 20);
+  expect(reads).toBeLessThanOrEqual(length);
 }, 180_000);
+
+test('a scan that reaches the tip waits for its turn before it forgets what another request still walks on', async () => {
+  const { send, block } = await headerChain(1_500, id('reset-parent'));
+  const walk = createAncestorWalk();
+  while (!(await walk.prove(send, block(1_000), 64, 1, chainId)));
+  let open = () => {};
+  const gate = new Promise<void>(resolve => (open = resolve));
+  let asked = () => {};
+  const started = new Promise<void>(resolve => (asked = resolve));
+  const slow: RpcSend = async (method, params) => {
+    asked();
+    await gate;
+    return send(method, params);
+  };
+  const answer = walk.prove(slow, block(1_500), 64, 1, chainId);
+  await started;
+  walk.reset();
+  open();
+  expect(await answer).toBe(block(64).blockHash);
+  await walk.prove(send, block(1_500), 1_472, 1_409, chainId);
+  expect(walk.remembered()).toBe(2);
+});
 
 test('a deposit in the anchor block belongs to the next page only', async () => {
   const batch = encodeJBatch(single('r2r'));
