@@ -5,6 +5,8 @@ import { withRuntimeCommittedRead } from '@xln/core/runtime/frame/lifecycle/writ
 import { getEmbeddedEnv } from '../../runtime/adapter';
 import { useApp } from '../../runtime/store';
 import { shortId } from '../../runtime/format';
+import { NetworkMark } from '../Marks';
+import { Picker } from '../Picker';
 
 type BytecodeRow = { name: string; address: string; bytes: number | null; error: string };
 type SolvencyRow = { key: string; reserves: bigint; collateral: bigint; delta: bigint };
@@ -115,9 +117,15 @@ export function ReplicaInspector() {
         <div className="sect" style={{ marginTop: 0 }}>
           <h3 className="caps">Network and contracts</h3>
           <span className="actions" style={{ marginTop: 0 }}>
-            <select className="input" value={activeJ?.name ?? ''} onChange={event => setSelectedJ(event.target.value)}>
-              {jMachines.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}
-            </select>
+            <Picker
+              compact
+              label="Network"
+              testId="inspector-network"
+              choices={jMachines.map(({ name }) => ({ id: name, mark: <NetworkMark name={name} size={28} />, name }))}
+              value={activeJ?.name ?? null}
+              onChange={setSelectedJ}
+              placeholder="No network"
+            />
             <button type="button" className="btn sm" disabled={busy || !activeJ} onClick={() => void inspectBytecode()}>
               {busy ? 'Reading…' : 'Check the size of the contracts'}
             </button>

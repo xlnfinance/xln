@@ -222,7 +222,7 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
 .page-failure p { color:var(--ink-2); font-size:15px; }
 /* A finger needs 44 px. A button grows; a word in a line keeps its size and answers on a larger area around it. */
 @media (max-width: 840px) {
-  :is(.ledger-app, .ledger-access) :is(.btn, .pill, .icon-btn, .segc button, .chips button, .tabs button, .pay-switch button, .ledger-filters button, .pro-toggle button, .input, .entity-switch, .mode-card, .ledger-journal-link) { min-height: 44px; }
+  :is(.ledger-app, .ledger-access) :is(.btn, .icon-btn, .segc button, .chips button, .tabs button, .pay-switch button, .ledger-filters button, .pro-toggle button, .input, .entity-switch, .mode-card, .ledger-journal-link) { min-height: 44px; }
   .ledger-app .icon-btn { min-width: 44px; }
   .field .input:not(.boxed) { margin-block: -6px; }
   :is(.crumb, .more, .hash.copy, .recipient-stamp-clear, .panel-foot > button, .flip button, details > summary) { position: relative; }

@@ -309,21 +309,13 @@
 
 /* ---------- field ---------- */
 
-:is(.input.boxed, .pill, .card .field .input:not(.big)) {
+:is(.input.boxed, .card .field .input:not(.big)) {
 	min-height: var(--press);
 	padding: var(--s2) var(--s3);
 	border: 0;
 	border-radius: var(--radius-s);
 	background-color: var(--surface-3);
 	font-size: 14px;
-}
-.pill {
-	display: inline-flex;
-	flex: none;
-	align-items: center;
-	gap: var(--gap-mark);
-	font-weight: 600;
-	white-space: nowrap;
 }
 .input.boxed:focus {
 	outline: 2px solid var(--ink);
