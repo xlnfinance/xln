@@ -281,3 +281,23 @@ test('reconciliation checks every fill and ties the withdrawal destination to th
   store.db.run("UPDATE bridge_transfers SET address='different' WHERE id=?", [accepted.transferId]);
   expect(() => reconcile(store.db)).toThrow('PAYOUT_TRANSFER_MISMATCH');
 });
+
+test('a quote that nobody used leaves the ledger a minute after its end, and still answers that it expired', async () => {
+  const { store, rails, payouts, owner } = await env();
+  const start = Date.now();
+  const first = await payouts.quote(owner, input);
+  try {
+    for (let i = 1; i < 1_000; i++) {
+      setSystemTime(start + i * 1_000);
+      await rails.sync();
+      await payouts.quote(owner, input);
+    }
+    const { n } = store.db.query<{ n: number }, []>('SELECT COUNT(*) AS n FROM payouts').get()!;
+    expect(n).toBeLessThanOrEqual(92);
+    for (const ask of [() => payouts.status(owner, first.id), () => payouts.confirm(owner, first.id)])
+      expect(ask).toThrow('QUOTE_EXPIRED');
+    expect(() => payouts.status(owner, 'po_unknown')).toThrow('INVALID_PAYOUT');
+  } finally {
+    setSystemTime();
+  }
+});

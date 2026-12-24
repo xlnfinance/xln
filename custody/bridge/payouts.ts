@@ -81,7 +81,7 @@ export class Payouts {
       maxCost: units(maxCost, quote),
       expiresAt: now + 30_000,
     };
-    this.store.db.run('DELETE FROM payouts WHERE transfer_id IS NULL AND expires<?', [now - 86400000]);
+    this.store.db.run('DELETE FROM payouts WHERE transfer_id IS NULL AND expires<?', [now - 60_000]);
     this.store.db.run('INSERT INTO payouts(id,owner,quote,expires) VALUES(?,?,?,?)', [
       q.id,
       owner,
@@ -101,7 +101,8 @@ export class Payouts {
       WHERE p.owner=? AND p.id=?`,
       )
       .get(owner, id);
-    if (!row) throw Error('INVALID_PAYOUT');
+    // Only a quote that bought nothing is ever deleted, a minute after its end.
+    if (!row) throw Error(/^po_[0-9a-f]{32}$/.test(id) ? 'QUOTE_EXPIRED' : 'INVALID_PAYOUT');
     const { quote, ...view } = row;
     const q = JSON.parse(quote) as PayoutQuote;
     if (row.transferId && !row.status) throw Error('PAYOUT_TRANSFER_MISSING');

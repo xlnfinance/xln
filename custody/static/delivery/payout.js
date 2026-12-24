@@ -216,9 +216,10 @@ export function createPayout(state, refresh, fund, askWallet) {
       if (current === generation) display(result);
     } catch (error) {
       if (current !== generation) return;
-      if (!submit && error.status === 404) {
+      const expired = error.message === 'QUOTE_EXPIRED';
+      if (!submit && (expired || error.status === 404)) {
         edit();
-        warn('The saved request could not be found. Check transfer history before submitting again.');
+        warn(expired ? explain(error, issues) : 'The saved request could not be found. Check transfer history before submitting again.');
       } else {
         if (submit && refused(error)) submissionError = error;
         warn(explain(error, issues) + ' Checking the original request…');
