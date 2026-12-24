@@ -8,11 +8,13 @@ import { Toasts } from './components/Toasts';
 import { PaymentReceiptSheet } from './components/PaymentReceipt';
 import { ReplacingState } from './components/NewerState';
 import { getDesktopBridge } from './runtime/desktop';
+import { stripLocalPairingLink } from './runtime/local-pairing';
 import { useApp } from './runtime/store';
 import { startPaymentTerminal } from './runtime/financial/receipts';
 import { CompactOverview, LedgerEntrance } from './Ledger';
 import { Gate } from './screens/Gate';
 import { invoiceLinkAfterGate } from './screens/invoice-checkout';
+import { stripRemoteRuntimeLink } from '../../frontend/src/lib/utils/runtime/remoteRuntimeLink';
 
 const Home = lazy(() => import('./screens/Home').then(m => ({ default: m.Home })));
 const AccountDetail = lazy(() => import('./screens/AccountDetail').then(m => ({ default: m.AccountDetail })));
@@ -41,6 +43,21 @@ function useInvoiceDeepLink(connected: boolean): void {
     pending.current = connected ? null : invoice;
     if (connected && invoice) navigate('/pay', { replace: true, state: { invoice } });
   }, [connected, hash, navigate]);
+}
+
+/**
+ * Only the entrance reads a link to a node or to a list of nodes, and it reads the address once. Opened in a tab that
+ * already shows a wallet, such a link changes nothing but the hash, so the page starts again.
+ */
+function useEntranceLinks(): void {
+  useEffect(() => {
+    const open = (): void => {
+      const url = new URL(window.location.href);
+      if (stripRemoteRuntimeLink(stripLocalPairingLink(url)).href !== url.href) window.location.reload();
+    };
+    window.addEventListener('hashchange', open);
+    return () => window.removeEventListener('hashchange', open);
+  }, []);
 }
 
 /** An open page belongs to the wallet that opened it; another wallet starts at its own Home. Links in the hash still apply. */
@@ -102,6 +119,7 @@ function WalletApp() {
   const replacing = useApp(s => s.replacing !== null);
   useHomeOnWalletChange(connected);
   useInvoiceDeepLink(connected);
+  useEntranceLinks();
 
   // Tray actions are navigation only. A locked wallet must finish its normal login first.
   const navigate = useNavigate();
