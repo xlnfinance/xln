@@ -8,6 +8,7 @@ import { configuredNativeServerJurisdiction } from '../../core/node/api/server/n
 import { assertStorageSchemaVersion, STORAGE_SCHEMA_VERSION } from '../../core/node/storage/keys';
 import { isMacRelease } from '../../frontend/src/lib/install/macos-release';
 import { launcherCommands, SECURITY_TRADEOFF_SURFACES } from '../../frontend/src/lib/install/platforms';
+import { launcherCommand } from '../../packages/npm/xlnfinance/lib/command.js';
 import { readTestnetRelease } from '../../frontend/src/lib/install/testnet-release';
 import { testnetChainAnswers } from '../../packages/npm/xlnfinance/lib/api.js';
 import { isRetiredTestnetStore, setRetiredStoreAside } from '../../packages/npm/xlnfinance/lib/retired-store.js';
@@ -35,9 +36,18 @@ describe('install page', () => {
 
 	test('npx brings Bun along, because Bun runs the node', () => {
 		expect(launcherCommands('https://x/y.tgz')).toEqual({
-			bunx: 'bunx --bun https://x/y.tgz',
+			bunx: 'bunx --bun xlnfinance@https://x/y.tgz',
 			npx: 'npx --yes -p bun -p https://x/y.tgz xlnfinance',
 		});
+	});
+
+	test('the launcher names the way in which it was started, not the package on npm', () => {
+		const url = 'https://x/y.tgz';
+		expect(launcherCommand({ url, userAgent: 'bun/1.4.3 npm/? node/v24.3.0 linux x64' })).toBe(launcherCommands(url).bunx);
+		expect(launcherCommand({ url, userAgent: 'npm/10.9.9 node/v22.24.0 linux x64 workspaces/false' })).toBe(launcherCommands(url).npx);
+		expect(launcherCommand({ userAgent: 'npm/10.9.9' })).toBe('npx --yes -p bun -p xlnfinance xlnfinance');
+		expect(launcherCommand({})).toBe('bunx --bun xlnfinance');
+		expect(launcherCommand({ url, desktop: true })).toBe('xln');
 	});
 
 	test('compares the console first and gives the web version no better than a limited mark', () => {
@@ -154,6 +164,7 @@ test('the launcher names a node that ended, replaces an older version and tells 
 		writeFileSync(join(node, 'dist/launcher-client.js'),
 			'export const BRAINVAULT_V1_SPEC_ID = "", HUB_USAGE = "", parseHubCommand = null, RemoteRuntimeAdapter = null, runHubCommand = null;');
 
+		writeFileSync(join(node, 'dist/source.json'), '{}');
 		writeFileSync(join(node, 'dist/server.js'), 'console.error("SERVER_CANNOT_START"); process.exit(1);');
 		const failed = xln('daemon', '--dev');
 		expect(failed.status).toBe(1);

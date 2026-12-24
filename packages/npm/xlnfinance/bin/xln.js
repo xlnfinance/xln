@@ -14,6 +14,7 @@ import {
   waitForDaemon,
   waitForDaemonStop,
 } from '../lib/api.js';
+import { launcherCommand } from '../lib/command.js';
 import { ask } from '../lib/prompt.js';
 import { BRAINVAULT_V1_SPEC_ID, HUB_USAGE, parseHubCommand, RemoteRuntimeAdapter, runHubCommand } from '../dist/launcher-client.js';
 import { launchDaemon, openSystemBrowser, stopDaemonProcess } from '../lib/process.js';
@@ -27,13 +28,18 @@ import {
   readDaemonMetadata,
   readOrCreateSecret,
 } from '../lib/state.js';
+import source from '../dist/source.json' with { type: 'json' };
 import packageJson from '../package.json' with { type: 'json' };
 
 const VERSION = String(packageJson.version);
 const WALLET = `http://localhost:${PORT}/ui/`;
 const SETUP = `http://localhost:${PORT}/app?setup=1`;
 const PORT_IN_USE = `PORT_${PORT}_IS_NOT_XLNFINANCE`;
-const COMMAND = packageJson.xlnDesktop ? 'xln' : 'bunx --bun xlnfinance';
+const COMMAND = launcherCommand({
+  desktop: packageJson.xlnDesktop,
+  url: source.url,
+  userAgent: process.env.npm_config_user_agent,
+});
 const RESTART_NOTE = 'After a restart of this computer start it again. While it is stopped, it receives no payments '
   + 'and does not watch its Accounts.';
 

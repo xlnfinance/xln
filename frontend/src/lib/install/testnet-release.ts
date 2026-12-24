@@ -12,6 +12,9 @@ export const RELEASE_FILES = {
 export type ReleaseFile = Readonly<{ url: string; sha256: string; bytes: number }>;
 export type TestnetRelease = Readonly<Partial<Record<keyof typeof RELEASE_FILES, ReleaseFile>>>;
 
+export const testnetFileUrl = (sha: string, id: keyof typeof RELEASE_FILES): string =>
+  `https://github.com/xlnfinance/xln/releases/download/testnet-${sha.slice(0, 9)}/${RELEASE_FILES[id]}`;
+
 /** The page builds every address itself, so a wrong record cannot send a person to another site. */
 export function readTestnetRelease(value: unknown): TestnetRelease {
   if (!value || typeof value !== 'object') return {};
@@ -24,7 +27,7 @@ export function readTestnetRelease(value: unknown): TestnetRelease {
     const { sha256, bytes } = file as Record<string, unknown>;
     if (typeof sha256 !== 'string' || !/^[\da-f]{64}$/.test(sha256) || !Number.isSafeInteger(bytes) || Number(bytes) <= 0) continue;
     release[id] = {
-      url: `https://github.com/xlnfinance/xln/releases/download/testnet-${sha.slice(0, 9)}/${RELEASE_FILES[id]}`,
+      url: testnetFileUrl(sha, id),
       sha256,
       bytes: Number(bytes),
     };

@@ -18,6 +18,7 @@ import { spawnSync } from 'node:child_process';
 import { RemoteRuntimeAdapter } from '../../core/node/api/runtime-adapter/remote';
 import { BRAINVAULT_V1_SPEC_ID } from '../../brainvault/src/core/primitives/spec';
 import { buildHostedWallet } from '../native/build-platforms';
+import { testnetFileUrl } from '../../frontend/src/lib/install/testnet-release';
 import { runtimeDigest } from '../../ui/tools/offline-copy';
 
 const ROOT = resolve(import.meta.dir, '../..');
@@ -29,6 +30,8 @@ const FRONTEND_BUILD = join(ROOT, 'frontend/build');
 const UI_DIR = join(DIST_DIR, 'ui');
 const skipBuild = process.argv.includes('--skip-build');
 const shouldPack = process.argv.includes('--pack');
+/** Packs the file of a GitHub release of this commit instead of the npm package. */
+const forGitHub = process.argv.includes('--github');
 const localSmoke = process.argv.includes('--local-smoke');
 const shouldSmoke = localSmoke || process.argv.includes('--smoke');
 if (localSmoke && process.argv.includes('--smoke')) throw new Error('XLNFINANCE_SMOKE_MODE_CONFLICT');
@@ -145,6 +148,8 @@ const buildPackage = (): void => {
     `--outfile=${join(DIST_DIR, 'launcher-client.js')}`,
   ]);
   assertPortableServerBundle();
+  const commit = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).stdout.trim();
+  writeFileSync(join(DIST_DIR, 'source.json'), JSON.stringify(forGitHub ? { url: testnetFileUrl(commit, 'launcher') } : {}));
   cpSync(FRONTEND_BUILD, APP_DIR, {
     recursive: true,
     filter: includeLauncherAppAsset,

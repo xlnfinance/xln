@@ -22,7 +22,7 @@ export type LauncherId = 'bunx' | 'npx' | 'curl';
 
 /** The node package comes from the release of its exact commit. Bun runs it, so npx brings Bun along. */
 export const launcherCommands = (url: string): Readonly<Record<Exclude<LauncherId, 'curl'>, string>> => ({
-  bunx: `bunx --bun ${url}`,
+  bunx: `bunx --bun xlnfinance@${url}`,
   npx: `npx --yes -p bun -p ${url} xlnfinance`,
 });
 

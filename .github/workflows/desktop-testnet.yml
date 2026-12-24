@@ -80,6 +80,17 @@ jobs:
             curl -fsS --max-time 10 'http://127.0.0.1:8080/app?observer=1' | cmp - ../frontend/build/app.html
           )
           echo "archive=$archive" >> "$GITHUB_OUTPUT"
+      - name: Pack the console launcher
+        if: runner.os == 'Linux'
+        run: bun scripts/release/build-xlnfinance-package.ts --skip-build --pack --github
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: runner.os == 'Linux'
+        with:
+          name: xlnfinance-launcher-${{ github.sha }}
+          path: packages/npm/xlnfinance/xlnfinance-*.tgz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: xln-wallet-test-${{ matrix.host }}-${{ github.sha }}
