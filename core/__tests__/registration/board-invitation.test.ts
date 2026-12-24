@@ -118,14 +118,14 @@ test('the invited device refuses everything the organizer did not sign', async (
   refused(phone, change(text, { name: 'Another company' }), 'SIGNATURE_INVALID');
   refused(phone, change(text, { secret: ownBox }), 'SIGNATURE_INVALID');
   refused(phone, change(text, { signature: signDigest(stranger.env, stranger.signer, `0x${'77'.repeat(32)}`) }), 'SIGNATURE_INVALID');
-  refused(phone, change(text, { height: 3 }), 'SIGNATURE_INVALID');
+  refused(phone, change(text, { signed: true }), 'SIGNATURE_INVALID');
   const [board] = JSON.parse(text).boards;
   refused(phone, change(text, { boards: [{ ...board, threshold: 1 }] }), 'BOARD_MISMATCH');
   refused(phone, change(text, { boards: [{ ...board, members: [{ name: stranger.signer, weight: 1 }, { name: phone.signer, weight: 1 }] }] }), 'BOARD_MISMATCH');
   refused(phone, change(text, { boards: [board, board] }), 'BOARD_MISMATCH');
   refused(phone, change(text, { stackKey: `0x${'ab'.repeat(32)}` }), 'NETWORK_UNKNOWN');
   for (const broken of ['', 'null', '[]', '{', change(text, { extra: 1 }), change(text, { seat: 0 }), change(text, { inviter: 9 }), change(text, { boards: [] }),
-    change(text, { boards: [{ threshold: 1 }] }), change(text, { height: -1 }),
+    change(text, { boards: [{ threshold: 1 }] }), change(text, { signed: 1 }),
     change(text, { name: 'evil‮eman' }), change(text, { secret: '0x' }), `${text}${' '.repeat(9_000)}`]) refused(phone, broken, 'INVALID');
   // The same registration block is part of the genesis both devices must share.
   observeRegistration(phone, company, [desktop, phone], 8);
@@ -178,4 +178,24 @@ test('after the first frame any member may invite, before it only the creator', 
   await xln.processRuntime(stranger.env, []);
   // The device has no books yet, so it signs nothing.
   expect(replica(stranger, company).memberSync).toMatchObject({ signsFrom: 1 });
+});
+
+test('only a seat of the board can invite', async () => {
+  const company = await register(desktop, [desktop, phone], 42);
+  replica(desktop, company).state.height = 1;
+  const { digestBoardInvitation } = await import('../../runtime/registration/entity-creation/board-invitation');
+  const forged = { ...JSON.parse(createBoardInvitation(desktop.env, company, phone.signer)), inviter: stranger.signer };
+  forged.signature = signDigest(stranger.env, stranger.signer, digestBoardInvitation(forged, boardConfig(stranger, [desktop, phone], 7)));
+  observeRegistration(phone, company, [desktop, phone]);
+  refused(phone, safeStringify(forged), 'SIGNATURE_INVALID');
+});
+
+test('no height that an inviter claims holds the new seat', async () => {
+  const company = await register(desktop, [desktop, phone], 42);
+  replica(desktop, company).state.height = Number.MAX_SAFE_INTEGER;
+  observeRegistration(phone, company, [desktop, phone]);
+  xln.enqueueRuntimeInput(phone.env, reviewBoardInvitation(phone.env, createBoardInvitation(desktop.env, company, phone.signer)).input);
+  await xln.processRuntime(phone.env, []);
+  // The company has signed frames, so the seat waits for one, whatever its height is.
+  expect(replica(phone, company).memberSync).toMatchObject({ signsFrom: 1 });
 });

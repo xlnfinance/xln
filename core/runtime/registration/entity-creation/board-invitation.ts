@@ -7,7 +7,8 @@
  *
  * The books are not in the invitation. The invited device asks the other seats for them and signs nothing before it
  * has them (entity/consensus/authority/member-sync.ts). A false secret cannot pass that check. Only before the first
- * frame nothing certifies the secret, so there the creator of the board must be the one who invites.
+ * frame nothing certifies the secret, so there the creator of the board must be the one who invites. The invitation
+ * says only whether there is a first frame: its height would be the word of one member, and only a frame proves it.
  */
 import { safeStringify } from '../../../protocol/serialization';
 import { encodeCanonicalConsensusBytes } from '../../../protocol/serialization/binary-codec';
@@ -28,7 +29,7 @@ import type { ConsensusConfig, EntityReplica } from '../../../entity/types';
 import type { RuntimeInput, RuntimeReplica } from '../../types';
 
 const MAX_CHARS = 8192;
-const FIELDS = ['stackKey', 'entityId', 'name', 'boards', 'height', 'inviter', 'seat', 'secret', 'signature'] as const;
+const FIELDS = ['stackKey', 'entityId', 'name', 'boards', 'signed', 'inviter', 'seat', 'secret', 'signature'] as const;
 
 type Member = Readonly<{ name: string; weight: number }>;
 type Board = Readonly<{ members: readonly Member[]; threshold: number }>;
@@ -38,8 +39,8 @@ type BoardInvitation = Readonly<{
   name: string;
   /** The active board and, while it has not signed a frame yet, the one before it. */
   boards: readonly Board[];
-  /** Height of the inviter's last frame. */
-  height: number;
+  /** Has the board signed a frame? Then the invited seat needs one before it signs. */
+  signed: boolean;
   inviter: string;
   seat: string;
   secret: string;
@@ -61,7 +62,7 @@ export type ReviewedBoardInvitation = Readonly<{
 const refuse = (code: string, sentence: string): Error => new Error(`BOARD_INVITATION_${code}: ${sentence}`);
 
 export const digestBoardInvitation = (
-  { stackKey, entityId, name, boards, height, inviter, seat, secret }: Omit<BoardInvitation, 'signature'>,
+  { stackKey, entityId, name, boards, signed, inviter, seat, secret }: Omit<BoardInvitation, 'signature'>,
   config: ConsensusConfig,
 ): string => keccakBytesHash(encodeCanonicalConsensusBytes({
   domain: 'xln.board-invitation',
@@ -69,7 +70,7 @@ export const digestBoardInvitation = (
   entityId,
   name,
   boards,
-  height,
+  signed,
   inviter,
   seat,
   secret,
@@ -127,7 +128,7 @@ export const createBoardInvitation = (env: RuntimeReplica, boardId: string, seat
     entityId,
     name: profile.name,
     boards: observed.map(describeBoard),
-    height,
+    signed: height > 0,
     inviter: signerId,
     seat,
     secret: hexlify(encryptPayload({ entityId, seed: getBytes(seed) }, hexToPubKey(route.runtimeEncPubKey))),
@@ -166,17 +167,17 @@ const parseInvitation = (text: string): BoardInvitation => {
     !hasExactly(value, FIELDS) ||
     !isHex(value.stackKey, 32) || !isHex(value.entityId, 32) || !isHex(value.secret) || !isHex(value.signature, 65) ||
     !isHex(value.inviter, 20) || !isHex(value.seat, 20) || !isBoardName(value.name) ||
-    typeof value.height !== 'number' || !Number.isSafeInteger(value.height) || value.height < 0 ||
+    typeof value.signed !== 'boolean' ||
     !Array.isArray(value.boards) || value.boards.length < 1 || value.boards.length > 2 || !value.boards.every(isBoard)
   ) throw invalid;
-  const { stackKey, entityId, name, boards, height, inviter, seat, secret, signature } = value;
-  return { stackKey, entityId, name, boards, height, inviter, seat, secret, signature };
+  const { stackKey, entityId, name, boards, signed, inviter, seat, secret, signature } = value;
+  return { stackKey, entityId, name, boards, signed, inviter, seat, secret, signature };
 };
 
 /** The invited side: nothing from the invitation is trusted before the chain and the inviter vouch for it. */
 export const reviewBoardInvitation = (env: RuntimeReplica, text: string): ReviewedBoardInvitation => {
   const invitation = parseInvitation(text);
-  const { stackKey, entityId, name, boards, height, inviter, seat } = invitation;
+  const { stackKey, entityId, name, boards, signed, inviter, seat } = invitation;
   if (!env.runtimeSeed || !env.state.eReplicas.has(`${boardSeatEntityId(seat)}:${seat}`)) {
     throw refuse('OTHER_DEVICE', 'This invitation is for another device.');
   }
@@ -204,11 +205,11 @@ export const reviewBoardInvitation = (env: RuntimeReplica, text: string): Review
     configs.some((board, index) => hashBoard(encodeBoard(board, env)).toLowerCase() !== chain[index])) {
     throw refuse('BOARD_MISMATCH', 'This device does not see this board on the network. Wait for the network to sync, then ask for a new invitation.');
   }
-  if ((height === 0 && inviter !== config.validators[0]) ||
+  const others = [...new Set(configs.flatMap(({ validators }) => validators))].filter(member => member !== seat);
+  if (!others.includes(inviter) || (!signed && inviter !== config.validators[0]) ||
     !verifyAccountSignature(env, inviter, digestBoardInvitation(invitation, config), invitation.signature)) {
     throw refuse('SIGNATURE_INVALID', 'The organizer did not sign this invitation, or the two devices use different network settings.');
   }
-  const others = [...new Set(configs.flatMap(({ validators }) => validators))].filter(member => member !== seat);
   return {
     entityId, name, jurisdiction: jurisdiction.name, members: active.members, threshold: active.threshold, signerId: seat,
     peerEntityIds: others.flatMap(member => boardSeatEntityId(member) ?? []),
@@ -217,7 +218,7 @@ export const reviewBoardInvitation = (env: RuntimeReplica, text: string): Review
         entityId,
         signerId: seat,
         entitySeed: openSecret(env.runtimeSeed, invitation),
-        data: { config, isProposer: config.validators[0] === seat, profileName: name, signsFrom: height },
+        data: { config, isProposer: config.validators[0] === seat, profileName: name, signsFrom: signed ? 1 : 0 },
       })],
       entityInputs: [],
     },
