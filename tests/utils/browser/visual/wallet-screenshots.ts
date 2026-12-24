@@ -160,7 +160,7 @@ export async function captureReactWalletScreens(
   if (!firstHub) throw new Error('VISUAL_HUB_FIXTURE_EMPTY');
   await captureAccount(page, firstHub, snap);
   await captureActions(page, snap);
-  await page.getByRole('link', { name: 'Settings', exact: true }).locator('visible=true').first().click();
+  await openSection(page, 'settings');
   await page.getByTestId('settings-appearance-tab').click();
   await expect(page.getByTestId('design-sample')).toBeVisible(READY);
   await snap('settings', 'Settings', 'Wallet appearance controls and live preview.');
