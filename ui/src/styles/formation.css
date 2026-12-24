@@ -40,12 +40,14 @@
   gap: 8px;
   align-items: center;
 }
+/* Neither the word nor the address breaks inside: on a narrow phone the address takes the next line. */
 .formation-self-seat {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 0 8px;
   min-width: 0;
-  padding: 9px 12px;
+  padding: 9px 0 9px 12px;
   border-radius: 12px;
   background: var(--surface-1, var(--bg));
   font-size: 13px;
