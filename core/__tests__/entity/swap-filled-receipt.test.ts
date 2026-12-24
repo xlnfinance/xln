@@ -29,6 +29,12 @@ test('committed exact fills emit scoped receipt however small the share', () => 
   const effects: EntityCandidateEffect[] = [];
   applyCommittedAccountFrameFollowups(state(), hub, filled, false, [], undefined, effects);
   expect(effects).toEqual([
+    // The history makes the row of the frame from this record.
+    {
+      kind: 'runtimeEvent',
+      eventName: 'AccountFrameReceived',
+      data: { entityId: maker, counterpartyId: hub, accountFrameHash: filled.stateHash, accountTxs: filled.accountTxs },
+    },
     {
       kind: 'runtimeEvent',
       eventName: 'SwapFilled',
@@ -55,7 +61,7 @@ test('a close without execution is told with its reason and never as a fill', ()
   const closed = frame(swapResolveTx(offer, { cancelRemainder: true, comment: 'post-only-reject:no fill' }));
   const effects: EntityCandidateEffect[] = [];
   applyCommittedAccountFrameFollowups(state(), hub, closed, false, [], undefined, effects);
-  expect(effects).toEqual([
+  expect(effects.slice(1)).toEqual([
     {
       kind: 'runtimeEvent',
       eventName: 'SwapClosed',
