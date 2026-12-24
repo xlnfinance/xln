@@ -615,11 +615,9 @@ export class RuntimeP2P {
         if (this.closing || this.closed || !this.clients.includes(client)) return;
         this.markSessionOpen(relayRedialKey(url));
         this.requestSeedGossip('full');
-        // Committed work can precede relay authentication, and the seed page lists hubs only. A stored profile
-        // names no verified route, so a person is asked for by name after every start.
-        const unrouted = this.missingCommittedPeerProfiles();
-        this.scheduleProfilePrefetch(unrouted);
-        this.requestProfileIds(client, unrouted.filter(id => this.getProfileByEntity(id)?.metadata.isHub === false));
+        // A restored outbox can precede relay authentication. Targeted non-hub
+        // profiles need not be in the full seed page.
+        this.scheduleProfilePrefetch(this.missingCommittedPeerProfiles());
         this.announceLocalProfiles(true);
         const notifiedRelayPeers = new Set<string>();
         for (const route of this.verifiedProfileRoutes.values()) {
@@ -1236,8 +1234,8 @@ export class RuntimeP2P {
       .map(output => normalizeId(output.entityId));
     const replicas = [...this.env.state.eReplicas.values()];
     const seats = replicas.flatMap(replica => remoteBoardSeatEntityIds(this.env, replica));
-    // An Account may wait for an answer with an empty outbox: its frame left before the restart. The verified route
-    // raises the edge that sends the frame again, so without it both sides would wait forever.
+    // An Account may wait for an answer with an empty outbox: its frame left before the restart. A verified route
+    // raises the edge that sends the frame again, and a profile restored from the disk names no verified route.
     const peers = replicas.flatMap(replica => [...replica.state.accounts.keys()].map(normalizeId));
     return uniqueTransportValues([...ids, ...seats, ...peers]).filter(id => !this.verifiedProfileRoutes.has(id));
   }
