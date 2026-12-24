@@ -374,7 +374,7 @@ export function ManageSheet({
             style={{ width: '100%' }}
             disabled={account.disputed || busy || !commandReady || meta.verified !== true || !creditText.trim()}
             onClick={() =>
-              void run('Credit requested. The answer of the bank appears on this tab', async () => {
+              void run('Credit requested. The answer of the bank appears under Manage, Credit', async () => {
                 if (meta.verified !== true) throw new Error('The network has not confirmed this currency yet. Try again in a moment.');
                 const value = parseAmount(creditText, meta.decimals);
                 if (value <= 0n) throw new Error('Enter an amount above zero.');

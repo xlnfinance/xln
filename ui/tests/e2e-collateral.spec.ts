@@ -257,6 +257,7 @@ test(
       if (new URL(request.url()).pathname.startsWith('/api/credit')) httpCreditCalls.push(request.url());
     });
     await page.getByTestId('credit-request').click();
+    await expect(page.getByText('The answer of the bank appears under Manage, Credit')).toBeVisible();
     await expect(page.getByTestId('credit-request')).toHaveCount(0, { timeout: 15_000 });
 
     await expect
