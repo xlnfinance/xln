@@ -18,7 +18,7 @@ import { ENV_REPLAY_MODE_KEY, writeRuntimeMetadata } from '../../../runtime/repl
 import { computeCanonicalStateHashFromEnv } from '../../../node/storage/canonical-hash';
 import { deriveEntityEncryptionPrivateKey } from '../../../runtime/registration/entity-creation/crypto';
 import { signRuntimeEntityInputsEnvelope } from '../../../runtime/admit/entity-input-envelope-auth';
-import { validateInboundP2PEntityInputsEnvelope } from '../../../runtime/delivery/topology/entity-routing';
+import { restoreOutboundAckPairs, validateInboundP2PEntityInputsEnvelope } from '../../../runtime/delivery/topology/entity-routing';
 import { dispatchEntityOutputs } from '../../../runtime/delivery/dispatch';
 import { validateDeliverableEntityInput } from '../../../runtime/delivery/topology/routing-validation';
 import { createRuntimeRoutingApi } from '../../../runtime/loop/loop-routing';
@@ -214,7 +214,9 @@ export const createWire = (
     if (next.length > 0) await run(env, next);
   };
   const deliver = async (lane: Lane): Promise<boolean> => {
-    const units = groupAtomicCrossJAdmissionOutputs(buildPendingNetworkOutputs(pruneSettledOutputs(lane.from, lane.queue)));
+    const outputs = buildPendingNetworkOutputs(pruneSettledOutputs(lane.from, lane.queue)).map(row => validateDeliverableEntityInput(row));
+    restoreOutboundAckPairs(lane.from, outputs);
+    const units = groupAtomicCrossJAdmissionOutputs<RoutedEntityInput>(outputs);
     const ready = units.filter(unit => unit.complete);
     lane.queue = units.filter(unit => !unit.complete).flatMap(unit => unit.outputs);
     for (const leg of lane.queue) enqueueSiblingLegResend(lane.from, leg);
