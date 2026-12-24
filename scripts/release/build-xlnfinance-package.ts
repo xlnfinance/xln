@@ -67,6 +67,10 @@ const assertPortableServerBundle = (): void => {
   const launcherClient = join(DIST_DIR, 'launcher-client.js');
   const custodyWorker = join(DIST_DIR, 'brainvault-custody-native.js');
   const stackWorker = join(DIST_DIR, 'stack-manager-native.js');
+  // Without it the node stops for good at its first Account.
+  const accountWorker = join(DIST_DIR, 'account-worker.js');
+  if (!statSync(accountWorker).isFile()) throw new Error('XLNFINANCE_ACCOUNT_WORKER_MISSING');
+  if (readFileSync(accountWorker, 'utf8').includes(ROOT)) throw new Error('XLNFINANCE_ACCOUNT_WORKER_BUILD_PATH');
   if (!statSync(stackWorker).isFile()) throw new Error('XLNFINANCE_STACK_MANAGER_WORKER_MISSING');
   if (readFileSync(stackWorker, 'utf8').includes(ROOT)) throw new Error('XLNFINANCE_STACK_MANAGER_WORKER_BUILD_PATH');
   if (!statSync(custodyWorker).isFile()) throw new Error('XLNFINANCE_CUSTODY_WORKER_MISSING');
@@ -113,6 +117,16 @@ const buildPackage = (): void => {
     '--external=secp256k1',
     '--external=solc',
     `--outfile=${join(DIST_DIR, 'server.js')}`,
+  ]);
+  run('bun', [
+    'build',
+    'core/runtime/workers/account/worker.ts',
+    '--target=bun',
+    '--external=classic-level',
+    '--external=@node-rs/argon2',
+    '--external=msgpackr-extract',
+    '--external=secp256k1',
+    `--outfile=${join(DIST_DIR, 'account-worker.js')}`,
   ]);
   run('bun', [
     'build',

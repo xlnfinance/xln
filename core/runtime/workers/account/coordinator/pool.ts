@@ -62,13 +62,14 @@ class TsAccountWorkerThread {
 
   constructor(slot: number) {
     this.#slot = slot;
-    // Bun resolves the source module beside the parent directory. A browser loads
+    // Bun resolves the source module beside the parent directory. The installed
+    // server is one bundle, and its worker is released beside it. A browser loads
     // the separately bundled worker that was released beside this bundle, under
     // the same name and version; module workers accept shadow instrumentation's import.meta.
     const location = Reflect.get(globalThis, 'location') as { origin?: unknown } | undefined;
     const workerUrl = typeof location?.origin === 'string'
       ? new URL(import.meta.url.replace(/runtime(?=[^/]*$)/, 'account-worker'))
-      : new URL('../worker.ts', import.meta.url);
+      : new URL(import.meta.url.endsWith('.ts') ? '../worker.ts' : './account-worker.js', import.meta.url);
     this.#worker = new Worker(workerUrl, { type: 'module' });
     this.#worker.onmessage = (event: MessageEvent<unknown>) => {
       try {
