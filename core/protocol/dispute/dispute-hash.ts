@@ -14,29 +14,23 @@ export const disputeArgumentCommitment = (
   [value, startedByLeft, disputeStartTimestamp],
 ));
 
-/** `Court._counterProofCommitment`: the one newer proof that the starter's counter arguments fit. */
-export const counterProofCommitment = (
-  nonce: number,
-  proposerIsLeft: boolean,
-  proofBodyHash: string,
-): string => ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(
-  ['uint256', 'bool', 'bytes32'],
-  [nonce, proposerIsLeft, proofBodyHash],
-));
-
-/** `Court._counterStarterArgumentsCommitment`: the only starter arguments that the chain takes with this final proof. */
+/**
+ * `Court._counterStarterArgumentsCommitment`: the only starter arguments that the chain takes with this final body.
+ * The initial body takes the initial arguments, the named counter body takes the counter arguments, any other body
+ * takes none.
+ */
 export const starterArgumentsFor = (
   dispute: Readonly<{
     initialProofbodyHash: string;
     starterInitialArguments: string;
     starterCounterArguments: string;
-    starterCounterProofCommitment: string;
+    starterCounterProofbodyHash: string;
   }>,
-  final: Readonly<{ nonce: number; proposerIsLeft: boolean; proofBodyHash: string }>,
+  finalProofbodyHash: string,
 ): string => {
-  if (final.proofBodyHash.toLowerCase() === dispute.initialProofbodyHash.toLowerCase()) return dispute.starterInitialArguments;
-  const commitment = counterProofCommitment(final.nonce, final.proposerIsLeft, final.proofBodyHash);
-  return commitment === dispute.starterCounterProofCommitment.toLowerCase() ? dispute.starterCounterArguments : '0x';
+  const body = finalProofbodyHash.toLowerCase();
+  if (body === dispute.initialProofbodyHash.toLowerCase()) return dispute.starterInitialArguments;
+  return body === dispute.starterCounterProofbodyHash.toLowerCase() ? dispute.starterCounterArguments : '0x';
 };
 
 export const encodeDisputeHash = (
@@ -50,7 +44,7 @@ export const encodeDisputeHash = (
   disputeStartTimestamp: bigint,
   starterInitialArgumentsCommitment: string,
   starterCounterArgumentsCommitment: string,
-  starterCounterProofCommitment: string,
+  starterCounterProofbodyHash: string,
   counterNonce: bigint,
   counterProofbodyHash: string,
   counterProposerIsLeft: boolean,
@@ -68,7 +62,7 @@ export const encodeDisputeHash = (
       disputeStartTimestamp,
       starterInitialArgumentsCommitment,
       starterCounterArgumentsCommitment,
-      starterCounterProofCommitment,
+      starterCounterProofbodyHash,
       counterNonce,
       counterProofbodyHash,
       counterProposerIsLeft,

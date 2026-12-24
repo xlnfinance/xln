@@ -79,7 +79,7 @@ describe('cross-jurisdiction hashledger swap', () => {
       jNonce: 0,
       starterInitialArguments: '0x',
       starterCounterArguments: '0x',
-        starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+        starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
       observedOnChain: true,
       observedBlockNumber: 1,
       finalizeQueued: false,
@@ -160,7 +160,7 @@ describe('cross-jurisdiction hashledger swap', () => {
       sig: '0x',
       starterInitialArguments: '0x',
       starterCounterArguments: '0x',
-      starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+      starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
     });
     sealedBatch.hashLadderRegistrations.push({
       fullHash: route.targetPull!.fullHash,
@@ -199,7 +199,7 @@ describe('cross-jurisdiction hashledger swap', () => {
         initialProofbody: structuredClone(targetProof.proofBodyStruct),
         starterInitialArguments: '0x',
         starterCounterArguments: '0x',
-        starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+        starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
         disputeTimeout: 1700000020,
         disputeStartTimestamp: 1700000000,
         leftResponseSeconds: 10,

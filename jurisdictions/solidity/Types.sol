@@ -106,10 +106,10 @@ struct AccountInfo {
   bool disputeCounterProposerIsLeft;
   bytes32 starterInitialArgumentsCommitment;
   bytes32 starterCounterArgumentsCommitment;
-  // Commits the only newer signed branch whose starter-owned positional
-  // arguments were supplied at dispute start. Without this binding, a
-  // non-starter could pair those arguments with a different historical proof.
-  bytes32 starterCounterProofCommitment;
+  // The one other body whose starter arguments were supplied at dispute start,
+  // or zero. Without it a non-starter could pair those positional arguments
+  // with a different historical body.
+  bytes32 starterCounterProofbodyHash;
   bool disputeStartedByLeft;
 }
 
@@ -223,10 +223,9 @@ struct InitialDisputeProof {
   // counter args for N+1. Reusing initial args would underclaim; rebuilding
   // live args would let deleted/reordered off-chain state drift into old proof.
   bytes starterCounterArguments;
-  // Exact identity commitment of the one newer branch paired with
-  // starterCounterArguments: H(nonce, proposerIsLeft, proofbodyHash).
-  // bytes32(0) means no counter branch was admitted at dispute start.
-  bytes32 starterCounterProofCommitment;
+  // Hash of the one other body that starterCounterArguments fit, under any
+  // signed nonce. bytes32(0) means that the starter named none.
+  bytes32 starterCounterProofbodyHash;
   //
   // Why the starter's evidence is frozen at start and cannot be improved later:
   // - Starter args must be public at start so the NON-starter can finalize at T
@@ -239,7 +238,7 @@ struct InitialDisputeProof {
   //   at or before a position (add, remove, reorder, requantize) invalidates
   //   the blob for the newer body. That is one reason a second blob exists.
   // - The other reason is binding, not indexing: the second blob is tied to ONE
-  //   exact newer body via starterCounterProofCommitment, and every other
+  //   exact newer body via starterCounterProofbodyHash, and every other
   //   newer body the non-starter may select receives empty starter evidence
   //   (Court._counterStarterArgumentsCommitment). The starter thus cannot
   //   pre-load evidence for bodies it did not name at start.

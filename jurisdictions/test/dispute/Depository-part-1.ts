@@ -301,7 +301,7 @@ describe('Depository', () => {
             sig: signEntityHash(right.entityId, startHash, right.privateKey),
             starterInitialArguments: leftArguments,
             starterCounterArguments: '0x',
-        starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+        starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
           },
         ],
       }),
@@ -1032,7 +1032,7 @@ describe('Depository', () => {
         sig: '0x',
         starterInitialArguments: '0x',
         starterCounterArguments: '0x',
-        starterCounterProofCommitment: ethers.ZeroHash,
+        starterCounterProofbodyHash: ethers.ZeroHash,
       }],
     }));
     await expectUnsafeBatch(emptyBatch({
@@ -1307,7 +1307,7 @@ describe('Depository', () => {
           sig: startSig,
           starterInitialArguments: '0x',
           starterCounterArguments: '0x',
-        starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+        starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
         },
       ],
     });
@@ -1626,7 +1626,7 @@ describe('Depository', () => {
       sig: startSig,
       starterInitialArguments,
       starterCounterArguments: '0x',
-        starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+        starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
     };
     const startBatch = emptyBatch({ disputeStarts: [disputeStart] });
     const start = await signDepositoryBatch(depository, left.entityId, left.privateKey, startBatch);
@@ -1833,7 +1833,7 @@ describe('Depository', () => {
       sig: startSig,
       starterInitialArguments: '0x',
       starterCounterArguments: '0x',
-        starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+        starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
     };
     const start = await signDepositoryBatch(
       depository,
@@ -1902,10 +1902,7 @@ describe('Depository', () => {
       const initialNonce = 1n;
       const initialProofbody = proofBody([], []);
       const initialProofbodyHash = proofBodyHash(initialProofbody);
-      const starterCounterProofCommitment = ethers.keccak256(abi.encode(
-        ['uint256', 'bool', 'bytes32'],
-        [2n, false, proofBodyHash(counterProofbody)],
-      ));
+      const starterCounterProofbodyHash = proofBodyHash(counterProofbody);
       const acctKey = await accountKeyFor(depository, left.entityId, right.entityId);
       const startHash = await disputeProofHash(depository, acctKey, initialNonce, initialProofbodyHash);
       const startSig = signEntityHash(right.entityId, startHash, right.privateKey);
@@ -1920,7 +1917,7 @@ describe('Depository', () => {
             sig: startSig,
             starterInitialArguments,
             starterCounterArguments,
-            starterCounterProofCommitment,
+            starterCounterProofbodyHash,
           },
         ],
       });
@@ -2139,7 +2136,7 @@ describe('Depository', () => {
           sig: startSig,
           starterInitialArguments,
           starterCounterArguments: '0x',
-        starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+        starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
         },
       ],
     });
@@ -2206,7 +2203,7 @@ describe('Depository', () => {
             sig: signEntityHash(right.entityId, startHash, right.privateKey),
             starterInitialArguments,
             starterCounterArguments,
-            starterCounterProofCommitment: ethers.ZeroHash,
+            starterCounterProofbodyHash: ethers.ZeroHash,
           },
         ],
       }),
@@ -2287,7 +2284,7 @@ describe('Depository', () => {
             sig: signEntityHash(right.entityId, startHash, right.privateKey),
             starterInitialArguments: '0x',
             starterCounterArguments: '0x',
-        starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+        starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
           },
         ],
       }),
@@ -2719,7 +2716,7 @@ describe('Depository', () => {
               sig: signEntityHash(right.entityId, startHash, right.privateKey),
               starterInitialArguments: '0x',
               starterCounterArguments: '0x',
-              starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+              starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
             },
           ],
         }),
@@ -2845,7 +2842,7 @@ describe('Depository', () => {
           sig: startSig,
           starterInitialArguments,
           starterCounterArguments: '0x',
-        starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+        starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
         },
       ],
     });

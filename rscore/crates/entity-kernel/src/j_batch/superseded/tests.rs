@@ -147,7 +147,7 @@ fn a_secret_never_shares_a_batch_with_a_start_that_may_revert() {
             sig: Vec::new(),
             starter_initial_arguments: Vec::new(),
             starter_counter_arguments: Vec::new(),
-            starter_counter_proof_commitment: [0; 32],
+            starter_counter_proofbody_hash: [0; 32],
         });
     lane(&mut state).batch = mixed.clone();
     let evidence = broadcast(&mut state);

@@ -484,7 +484,7 @@ describe('EntityRegistry board rotation grace', function () {
         sig,
         starterInitialArguments: '0x',
         starterCounterArguments: '0x',
-        starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+        starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
       }],
     });
     const oldStart = await signOuterBatch(
@@ -522,7 +522,7 @@ describe('EntityRegistry board rotation grace', function () {
           sig: buildSingleSignerHanko(peer, historicalStartHash, peerKey),
           starterInitialArguments: '0x',
           starterCounterArguments: '0x',
-        starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+        starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
         }],
       }),
       1n,
@@ -616,7 +616,7 @@ describe('EntityRegistry board rotation grace', function () {
         ),
         starterInitialArguments: '0x',
         starterCounterArguments: '0x',
-        starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+        starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
       }],
     }));
     const startBatchHash = await computeDepositoryBatchHash(depository, counterentity, startBatch, 1n);

@@ -81,7 +81,7 @@ export async function startStaleDispute(
     sig: stale.sig,
     starterInitialArguments: '0x',
     starterCounterArguments: '0x',
-    starterCounterProofCommitment: ZeroHash,
+    starterCounterProofbodyHash: ZeroHash,
   });
   const encoded = encodeJBatch(batch);
   const nonce = (await contract.entityNonces(hubId)) + 1n;

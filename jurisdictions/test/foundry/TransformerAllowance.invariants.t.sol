@@ -243,7 +243,7 @@ contract TransformerAllowanceInvariants is XlnFixture {
       sig: _hanko(right, startH),
       starterInitialArguments: "",
       starterCounterArguments: "",
-      starterCounterProofCommitment: bytes32(0)
+      starterCounterProofbodyHash: bytes32(0)
     });
     assertTrue(_submit(left, start), "fault control: dispute start failed");
     assertTrue(_disputeHashOf(left, right) != bytes32(0), "fault control: dispute not live");

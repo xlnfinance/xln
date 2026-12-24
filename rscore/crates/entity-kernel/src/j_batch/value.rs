@@ -268,8 +268,8 @@ pub fn canonical_j_batch(value: &JBatch) -> Result<CanonicalValue, JBatchError> 
                         text(hex(&op.starter_counter_arguments)),
                     ),
                     (
-                        "starterCounterProofCommitment",
-                        text(hex(&op.starter_counter_proof_commitment)),
+                        "starterCounterProofbodyHash",
+                        text(hex(&op.starter_counter_proofbody_hash)),
                     ),
                 ]))
             })?,
@@ -917,7 +917,7 @@ fn decode_batch_at(value: &CanonicalValue, context: &str) -> Result<JBatch, JBat
                     "sig",
                     "starterInitialArguments",
                     "starterCounterArguments",
-                    "starterCounterProofCommitment",
+                    "starterCounterProofbodyHash",
                 ],
                 &[],
             )?;
@@ -931,10 +931,7 @@ fn decode_batch_at(value: &CanonicalValue, context: &str) -> Result<JBatch, JBat
                 sig: bytes(x.get("sig")?, c)?,
                 starter_initial_arguments: bytes(x.get("starterInitialArguments")?, c)?,
                 starter_counter_arguments: bytes(x.get("starterCounterArguments")?, c)?,
-                starter_counter_proof_commitment: fixed(
-                    x.get("starterCounterProofCommitment")?,
-                    c,
-                )?,
+                starter_counter_proofbody_hash: fixed(x.get("starterCounterProofbodyHash")?, c)?,
             })
         })?,
         counter_disputes: decode_vec(

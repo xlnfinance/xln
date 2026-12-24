@@ -769,7 +769,7 @@ export namespace DisputeStartedEvent {
     watchSeed: BytesLike,
     starterInitialArguments: BytesLike,
     starterCounterArguments: BytesLike,
-    starterCounterProofCommitment: BytesLike,
+    starterCounterProofbodyHash: BytesLike,
     disputeTimeout: BigNumberish,
     disputeStartTimestamp: BigNumberish,
     leftResponseSeconds: BigNumberish,
@@ -785,7 +785,7 @@ export namespace DisputeStartedEvent {
     watchSeed: string,
     starterInitialArguments: string,
     starterCounterArguments: string,
-    starterCounterProofCommitment: string,
+    starterCounterProofbodyHash: string,
     disputeTimeout: bigint,
     disputeStartTimestamp: bigint,
     leftResponseSeconds: bigint,
@@ -801,7 +801,7 @@ export namespace DisputeStartedEvent {
     watchSeed: string;
     starterInitialArguments: string;
     starterCounterArguments: string;
-    starterCounterProofCommitment: string;
+    starterCounterProofbodyHash: string;
     disputeTimeout: bigint;
     disputeStartTimestamp: bigint;
     leftResponseSeconds: bigint;
@@ -1076,7 +1076,7 @@ export interface Depository extends BaseContract {
         disputeCounterProposerIsLeft: boolean;
         starterInitialArgumentsCommitment: string;
         starterCounterArgumentsCommitment: string;
-        starterCounterProofCommitment: string;
+        starterCounterProofbodyHash: string;
         disputeStartedByLeft: boolean;
       }
     ],
@@ -1309,7 +1309,7 @@ export interface Depository extends BaseContract {
         disputeCounterProposerIsLeft: boolean;
         starterInitialArgumentsCommitment: string;
         starterCounterArgumentsCommitment: string;
-        starterCounterProofCommitment: string;
+        starterCounterProofbodyHash: string;
         disputeStartedByLeft: boolean;
       }
     ],

@@ -355,7 +355,7 @@ mod tests {
                 "sender":entity("11"),"counterentity":entity("22"),"nonce":"7",
                 "proposerIsLeft":true,"proofbodyHash":hash,"watchSeed":hash,
                 "starterInitialArguments":"0x","starterCounterArguments":"0x",
-                "starterCounterProofCommitment":hash,"initialProofbody":proof,
+                "starterCounterProofbodyHash":hash,"initialProofbody":proof,
                 "disputeTimeout":130,"disputeStartTimestamp":100,
                 "leftResponseSeconds":10,"rightResponseSeconds":20
             }},

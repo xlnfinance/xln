@@ -288,7 +288,7 @@ fn decode_start(mut f: Fields) -> Result<InitialDisputeProof, JSubmitError> {
         sig: f.bytes()?,
         starter_initial_arguments: f.bytes()?,
         starter_counter_arguments: f.bytes()?,
-        starter_counter_proof_commitment: f.word()?,
+        starter_counter_proofbody_hash: f.word()?,
     };
     f.done()?;
     Ok(v)

@@ -70,7 +70,7 @@ fn queued_batch(count: usize) -> JBatchState {
             },
             starter_initial_arguments: vec![],
             starter_counter_arguments: vec![],
-            starter_counter_proof_commitment: [0; 32],
+            starter_counter_proofbody_hash: [0; 32],
         })
         .collect();
     state

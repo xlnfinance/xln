@@ -531,7 +531,7 @@ type DisputeStartedEventData = {
   proofbodyHash: string;
   starterInitialArguments: string;
   starterCounterArguments: string;
-  starterCounterProofCommitment: string;
+  starterCounterProofbodyHash: string;
   initialProofbody: ProofBodyStruct;
   watchSeed?: unknown;
   batchNonce?: number;
@@ -741,7 +741,7 @@ const applyStartedDisputeAccountInput = async (
     jNonce,
     starterInitialArguments: data.starterInitialArguments || '0x',
     starterCounterArguments: data.starterCounterArguments || '0x',
-    starterCounterProofCommitment: data.starterCounterProofCommitment,
+    starterCounterProofbodyHash: data.starterCounterProofbodyHash,
     observedBlockNumber: Number(context.blockNumber || 0),
     ...(data.batchNonce !== undefined ? { batchNonce: data.batchNonce } : {}),
   });

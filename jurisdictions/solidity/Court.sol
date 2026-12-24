@@ -47,7 +47,7 @@ library Court {
     bytes32 watchSeed,
     bytes starterInitialArguments,
     bytes starterCounterArguments,
-    bytes32 starterCounterProofCommitment,
+    bytes32 starterCounterProofbodyHash,
     uint256 disputeTimeout,
     uint256 disputeStartTimestamp,
     uint32 leftResponseSeconds,
@@ -353,7 +353,7 @@ library Court {
     uint256 disputeStartTimestamp,
     bytes32 starterInitialArgumentsCommitment,
     bytes32 starterCounterArgumentsCommitment,
-    bytes32 starterCounterProofCommitment,
+    bytes32 starterCounterProofbodyHash,
     uint256 counterNonce,
     bytes32 counterProofbodyHash,
     bool counterProposerIsLeft
@@ -369,7 +369,7 @@ library Court {
       disputeStartTimestamp,
       starterInitialArgumentsCommitment,
       starterCounterArgumentsCommitment,
-      starterCounterProofCommitment,
+      starterCounterProofbodyHash,
       counterNonce,
       counterProofbodyHash,
       counterProposerIsLeft
@@ -384,33 +384,16 @@ library Court {
     return keccak256(abi.encode(arguments, startedByLeft, disputeStartTimestamp));
   }
 
-  function _counterProofCommitment(
-    uint256 counterNonce,
-    bool counterProposerIsLeft,
-    bytes32 counterProofbodyHash
-  ) internal pure returns (bytes32) {
-    return keccak256(abi.encode(counterNonce, counterProposerIsLeft, counterProofbodyHash));
-  }
-
   function _counterStarterArgumentsCommitment(
     AccountInfo storage account,
-    uint256 counterNonce,
-    bool counterProposerIsLeft,
     bytes32 counterProofbodyHash
   ) private view returns (bytes32) {
-    // INVARIANT: the body the dispute started with always settles with the starter's initial arguments,
-    // whichever signed nonce carries it. A Hub acknowledges every order with a newer proof of the same body,
-    // and a maker who answered with it would otherwise erase the fill that the Hub has already paid for.
+    // INVARIANT: starter arguments belong to a proof body, never to a nonce: the initial body takes the
+    // initial arguments, the named counter body takes the counter arguments, any other body takes none.
+    // A maker who answered with another signature of the same body would otherwise erase a fill that the
+    // Hub has already paid for, and arguments for an unnamed body would let the starter veto or mispair it.
     if (counterProofbodyHash == account.disputeInitialProofbodyHash) return account.starterInitialArgumentsCommitment;
-    // The starter can precommit positional evidence for exactly one known
-    // newer body, but must never gain veto power over another valid newer
-    // bilateral proof. A different selected body therefore receives empty
-    // starter-side evidence instead of mismatched positional arguments.
-    return _counterProofCommitment(
-      counterNonce,
-      counterProposerIsLeft,
-      counterProofbodyHash
-    ) == account.starterCounterProofCommitment
+    return counterProofbodyHash == account.starterCounterProofbodyHash
       ? account.starterCounterArgumentsCommitment
       : _argumentCommitment("", account.disputeStartedByLeft, account.disputeStartTimestamp);
   }
@@ -596,7 +579,7 @@ library Court {
         account.disputeStartTimestamp,
         account.starterInitialArgumentsCommitment,
         account.starterCounterArgumentsCommitment,
-        account.starterCounterProofCommitment,
+        account.starterCounterProofbodyHash,
         account.disputeCounterNonce,
         account.disputeCounterProofbodyHash,
         account.disputeCounterProposerIsLeft
@@ -644,12 +627,7 @@ library Court {
         // `sig` is deliberately ignored here: one watchtower transaction can
         // land on either side of T and must carry it for pre-T registration,
         // while the post-T selected path has already authenticated it.
-        expectedStarterArgumentsCommitment = _counterStarterArgumentsCommitment(
-          account,
-          params.finalNonce,
-          params.proposerIsLeft,
-          finalProofbodyHash
-        );
+        expectedStarterArgumentsCommitment = _counterStarterArgumentsCommitment(account, finalProofbodyHash);
       } else if (params.sig.length > 0) {
         // The starter necessarily holds older counterparty signatures. Letting
         // the starter submit one here would turn any stale N+1 into an immediate
@@ -676,12 +654,7 @@ library Court {
         // before T; accepting it for the first time at T would recreate the
         // exact miner-ordering race this lock exists to remove.
         if (_proofBodyMaxRevealDeadline(account, params.finalProofbody, canonicalClauseEvaluator) != 0) revert E2();
-        expectedStarterArgumentsCommitment = _counterStarterArgumentsCommitment(
-          account,
-          params.finalNonce,
-          params.proposerIsLeft,
-          finalProofbodyHash
-        );
+        expectedStarterArgumentsCommitment = _counterStarterArgumentsCommitment(account, finalProofbodyHash);
       } else {
         if (params.finalNonce != account.nonce) revert E2();
         if (params.proposerIsLeft != account.disputeInitialProposerIsLeft) {
@@ -737,7 +710,7 @@ library Court {
     account.disputeCounterProposerIsLeft = false;
     account.starterInitialArgumentsCommitment = bytes32(0);
     account.starterCounterArgumentsCommitment = bytes32(0);
-    account.starterCounterProofCommitment = bytes32(0);
+    account.starterCounterProofbodyHash = bytes32(0);
     account.disputeStartedByLeft = false;
   }
 
@@ -1450,7 +1423,7 @@ library Court {
       account.disputeStartTimestamp,
       account.starterInitialArgumentsCommitment,
       account.starterCounterArgumentsCommitment,
-      account.starterCounterProofCommitment,
+      account.starterCounterProofbodyHash,
       params.counterNonce,
       bodyHash,
       params.proposerIsLeft
@@ -1765,7 +1738,7 @@ library Court {
       startTimestamp,
       initialArgumentsCommitment,
       counterArgumentsCommitment,
-      params.starterCounterProofCommitment,
+      params.starterCounterProofbodyHash,
       0,
       bytes32(0),
       false
@@ -1782,7 +1755,7 @@ library Court {
     _accounts[acct_key].disputeCounterProposerIsLeft = false;
     _accounts[acct_key].starterInitialArgumentsCommitment = initialArgumentsCommitment;
     _accounts[acct_key].starterCounterArgumentsCommitment = counterArgumentsCommitment;
-    _accounts[acct_key].starterCounterProofCommitment = params.starterCounterProofCommitment;
+    _accounts[acct_key].starterCounterProofbodyHash = params.starterCounterProofbodyHash;
     _accounts[acct_key].disputeStartedByLeft = startedByLeft;
 
     // SET nonce = signedNonce (any settlement signed at ≤ this nonce is now dead)
@@ -1802,7 +1775,7 @@ library Court {
       params.initialProofbody.watchSeed,
       params.starterInitialArguments,
       params.starterCounterArguments,
-      params.starterCounterProofCommitment,
+      params.starterCounterProofbodyHash,
       timeout,
       startTimestamp,
       params.initialProofbody.leftResponseSeconds,

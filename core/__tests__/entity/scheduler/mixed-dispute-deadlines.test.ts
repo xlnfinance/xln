@@ -50,7 +50,7 @@ async function runMixedWake(queuedStarts: number, hookAt = 1000, ackAt = 1000, {
     counterentity: entity((0x10 + i).toString(16)), nonce: 1, proposerIsLeft: true,
     proofbodyHash: proof.proofBodyHash, initialProofbody: proof.proofBodyStruct,
     watchSeed: proof.proofBodyStruct.watchSeed, sig: '0x', starterInitialArguments: '0x',
-    starterCounterArguments: '0x', starterCounterProofCommitment: entity('00'),
+    starterCounterArguments: '0x', starterCounterProofbodyHash: entity('00'),
   });
   if (finalize) {
     const account = openWritableEntityAccounts(makeState(owner, signer, jurisdiction, finalizePeer)).getForWrite(finalizePeer)!;

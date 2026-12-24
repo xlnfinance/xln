@@ -313,7 +313,7 @@ try {
     sig: disputeSignature,
     starterInitialArguments: '0x',
     starterCounterArguments: '0x',
-    starterCounterProofCommitment: ethers.ZeroHash,
+    starterCounterProofbodyHash: ethers.ZeroHash,
   });
   const disputeStartReceipt = await sendBatch(disputeStart);
   const startedAccount = await depository._accounts(accountKey);

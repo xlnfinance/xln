@@ -64,7 +64,7 @@ export const buildStartAndAccept = (input: StartAndAcceptInput): { start: JBatch
     sig: buildSingleSignerHanko(debtor.entityId, startHash, debtor.wallet.privateKey),
     starterInitialArguments: '0x',
     starterCounterArguments: '0x',
-    starterCounterProofCommitment: ethers.ZeroHash,
+    starterCounterProofbodyHash: ethers.ZeroHash,
   });
   const accept = createEmptyBatch();
   accept.disputeFinalizations.push({
@@ -175,7 +175,7 @@ export const startShortfallDispute = async (
     sig: buildSingleSignerHanko(debtor.entityId, startHash, debtor.wallet.privateKey),
     starterInitialArguments: '0x',
     starterCounterArguments: '0x',
-    starterCounterProofCommitment: ethers.ZeroHash,
+    starterCounterProofbodyHash: ethers.ZeroHash,
   });
   const creditorNonce = BigInt(await jAdapter.depository.entityNonces(creditor.entityId));
   const signedStart = prepareSignedBatch(start, creditor.entityId, creditor.wallet.privateKey, BigInt(chainId), depository, creditorNonce);

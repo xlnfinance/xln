@@ -127,7 +127,7 @@ test('one certified AccountSettled then DisputeStarted range cannot requeue a te
         initialProofbody: proof.proofBodyStruct,
         starterInitialArguments: '0x',
         starterCounterArguments: '0x',
-        starterCounterProofCommitment: `0x${'00'.repeat(32)}`,
+        starterCounterProofbodyHash: `0x${'00'.repeat(32)}`,
         disputeStartTimestamp: 100,
         disputeTimeout: 120,
         leftResponseSeconds: 10,

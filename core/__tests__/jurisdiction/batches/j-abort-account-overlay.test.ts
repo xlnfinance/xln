@@ -107,7 +107,7 @@ test.each(['abort', 'clear'])('no command drops the queued steps of an open disp
     start: {
       counterentity: peer, nonce: 5, proposerIsLeft: true, proofbodyHash: exit!.initialProofbodyHash,
       initialProofbody: exit!.finalProofbody, watchSeed: exit!.finalProofbody.watchSeed, sig: '0x',
-      starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofCommitment: `0x${'00'.repeat(32)}`,
+      starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofbodyHash: `0x${'00'.repeat(32)}`,
     },
     answer: {
       counterentity: peer, initialNonce: 5, initialProofbodyHash: exit!.initialProofbodyHash, counterNonce: 6,

@@ -204,7 +204,7 @@ describe('a Runtime carries the reveals of its own users to the second chain', (
     await observe(2, { type: 'DisputeStarted', data: {
       sender: entity('01'), counterentity: entity('02'), nonce: '1', proposerIsLeft: true,
       proofbodyHash, initialProofbody: proofBodyStruct, watchSeed: account.state.watchSeed,
-      starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofCommitment: secret('00'),
+      starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofbodyHash: secret('00'),
       disputeStartTimestamp: now / 1_000, disputeTimeout: now / 1_000 + 90_000, ...clock,
     } });
     await apply(broadcast);

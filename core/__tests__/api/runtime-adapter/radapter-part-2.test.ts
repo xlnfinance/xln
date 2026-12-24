@@ -430,7 +430,7 @@ test('runtime adapter preserves dispute preparation, observed finality and clear
     initialProposerIsLeft: false,
     disputeTimeout: 0,
     jNonce: 0,
-    starterCounterProofCommitment: counterCommitment,
+    starterCounterProofbodyHash: counterCommitment,
     observedOnChain: false,
     observedBlockNumber: 0,
     batchNonce: 0,
@@ -455,7 +455,7 @@ test('runtime adapter preserves dispute preparation, observed finality and clear
     jNonce: 3,
     starterInitialArguments: proofArguments,
     starterCounterArguments: proofArguments,
-    starterCounterProofCommitment: counterCommitment,
+    starterCounterProofbodyHash: counterCommitment,
     observedBlockNumber: 77,
     batchNonce: 2,
   });

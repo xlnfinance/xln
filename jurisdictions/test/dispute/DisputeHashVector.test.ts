@@ -40,7 +40,7 @@ describe('dispute hash Solidity↔TS vector', function () {
       counterentity: counterparty.entityId, nonce, proposerIsLeft, proofbodyHash,
       initialProofbody: proofbody, watchSeed: WATCH_SEED,
       sig: buildSingleSignerHanko(counterparty.entityId, startHash, counterparty.privateKey),
-      starterInitialArguments, starterCounterArguments: '0x', starterCounterProofCommitment: ethers.ZeroHash,
+      starterInitialArguments, starterCounterArguments: '0x', starterCounterProofbodyHash: ethers.ZeroHash,
     }] }));
     const block = await ethers.provider.getBlock(receipt.blockNumber);
     if (!block) throw new Error(`Missing dispute start block ${receipt.blockNumber}`);

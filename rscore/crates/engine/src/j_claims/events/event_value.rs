@@ -157,8 +157,8 @@ pub(crate) fn canonical_event_data_value(
                     bytes(&value.starter_counter_arguments),
                 ),
                 (
-                    "starterCounterProofCommitment",
-                    hash(&value.starter_counter_proof_commitment),
+                    "starterCounterProofbodyHash",
+                    hash(&value.starter_counter_proofbody_hash),
                 ),
                 ("initialProofbody", proof_body(&value.initial_proofbody)?),
                 ("disputeTimeout", u64_number(value.dispute_timeout)?),

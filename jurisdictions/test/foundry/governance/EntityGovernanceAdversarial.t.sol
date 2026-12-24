@@ -925,7 +925,7 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
       sig: _signHanko(counterId, BOARD_PK, proofDigest),
       starterInitialArguments: "",
       starterCounterArguments: "",
-      starterCounterProofCommitment: bytes32(0)
+      starterCounterProofbodyHash: bytes32(0)
     });
     bytes memory encStart = abi.encode(startBatch);
     uint256 sNonce = dep.entityNonces(ownerId) + 1;

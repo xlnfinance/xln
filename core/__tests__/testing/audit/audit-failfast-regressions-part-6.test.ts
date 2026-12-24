@@ -601,7 +601,7 @@ describe('audit fail-fast regressions', () => {
         disputeStartTimestamp: 1700000000, disputeTimeout: 1700000020,
         leftResponseSeconds: 10, rightResponseSeconds: 10, jNonce: 1,
         starterInitialArguments: "0x", starterCounterArguments: "0x",
-        starterCounterProofCommitment: "0x" + "00".repeat(32), observedBlockNumber: 1,
+        starterCounterProofbodyHash: "0x" + "00".repeat(32), observedBlockNumber: 1,
       },
     });
     expect(account.status).toBe("disputed");

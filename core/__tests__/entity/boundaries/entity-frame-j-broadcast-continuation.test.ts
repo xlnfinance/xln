@@ -84,7 +84,7 @@ describe('Entity-frame j_broadcast continuation ownership', () => {
       sig: '0x1234',
       starterInitialArguments: '0x',
       starterCounterArguments: '0x',
-        starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+        starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
     });
     batchState.batch.hashLadderRegistrations.push({
       fullHash: secret('67'),

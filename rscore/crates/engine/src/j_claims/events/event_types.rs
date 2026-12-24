@@ -201,7 +201,7 @@ pub struct DisputeStartedEvent {
     pub watch_seed: [u8; 32],
     pub starter_initial_arguments: Vec<u8>,
     pub starter_counter_arguments: Vec<u8>,
-    pub starter_counter_proof_commitment: [u8; 32],
+    pub starter_counter_proofbody_hash: [u8; 32],
     pub initial_proofbody: ProofBody,
     pub dispute_timeout: u64,
     pub dispute_start_timestamp: u64,

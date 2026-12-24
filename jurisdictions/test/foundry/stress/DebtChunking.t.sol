@@ -65,7 +65,7 @@ contract DebtChunkingTest is XlnFixture {
       )),
       starterInitialArguments: "",
       starterCounterArguments: "",
-      starterCounterProofCommitment: bytes32(0)
+      starterCounterProofbodyHash: bytes32(0)
     });
     assertTrue(_submit(0, start), "dispute start failed");
     (, uint256 disputeTimeout, , , , , , , , , , , , , ) =

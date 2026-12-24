@@ -335,7 +335,7 @@ contract BatchBoundsTest is XlnFixture {
       ),
       starterInitialArguments: starterArgs,
       starterCounterArguments: "",
-      starterCounterProofCommitment: bytes32(0)
+      starterCounterProofbodyHash: bytes32(0)
     });
     (bool startedOk, uint256 startGas,) = _rawSubmit(0, start);
     console.log("disputeStart 128 tokens ok:", startedOk);

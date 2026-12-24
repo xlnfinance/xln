@@ -114,7 +114,7 @@ const queueDisputeStart = (
     sig: evidence.counterpartyHanko,
     starterInitialArguments: evidence.starterInitialArguments,
     starterCounterArguments: evidence.starterCounterArguments,
-    starterCounterProofCommitment: evidence.starterCounterProofCommitment,
+    starterCounterProofbodyHash: evidence.starterCounterProofbodyHash,
   });
   applyEntityAccountEnvelopeUpdate(env, tx.data.counterpartyEntityId, account, {
     type: 'replaceDisputeLifecycle',
@@ -133,7 +133,7 @@ const queueDisputeStart = (
       jNonce: evidence.jNonce,
       starterInitialArguments: evidence.starterInitialArguments,
       starterCounterArguments: evidence.starterCounterArguments,
-      starterCounterProofCommitment: evidence.starterCounterProofCommitment,
+      starterCounterProofbodyHash: evidence.starterCounterProofbodyHash,
       observedOnChain: false,
       finalizeQueued: false,
     },

@@ -66,7 +66,7 @@ export interface JBatch {
     sig: string;
     starterInitialArguments: string;
     starterCounterArguments: string;
-    starterCounterProofCommitment: string;
+    starterCounterProofbodyHash: string;
   }>;
   counterDisputes: Array<{
     counterentity: string;

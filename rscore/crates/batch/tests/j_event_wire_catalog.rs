@@ -173,7 +173,7 @@ fn catalog() -> Vec<JurisdictionEvent> {
             watch_seed: b32(5),
             starter_initial_arguments: vec![0x12, 0x34],
             starter_counter_arguments: vec![0xab, 0xcd],
-            starter_counter_proof_commitment: b32(33),
+            starter_counter_proofbody_hash: b32(33),
             initial_proofbody: proof(),
             dispute_timeout: 109,
             dispute_start_timestamp: 100,
@@ -244,7 +244,7 @@ fn all_eighteen_events_round_trip_and_match_typescript_hash() {
     // Action names (EntityRegistryActionExecuted/Cancelled) are part of the key.
     assert_eq!(
         hex_bytes(&canonical_events_hash(&events).expect("events hash")),
-        "0x0817d4bfd0c5ebcee7dcd244468ffade72bdb1273715a9acfac9a1c419533d3f",
+        "0x9e13220ba0ec627084598d6a46e18e4cdd2cabadb6f70e11bea902bcc4851bbb",
     );
 }
 

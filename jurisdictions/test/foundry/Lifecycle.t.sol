@@ -644,7 +644,7 @@ contract LifecycleTest is XlnFixture {
     start.disputeStarts[0] = InitialDisputeProof({
       counterentity: entity[right], nonce: nonce, proposerIsLeft: false, proofbodyHash: hash,
       initialProofbody: proof, watchSeed: proof.watchSeed, sig: _hanko(right, signedHash),
-      starterInitialArguments: "", starterCounterArguments: "", starterCounterProofCommitment: bytes32(0)
+      starterInitialArguments: "", starterCounterArguments: "", starterCounterProofbodyHash: bytes32(0)
     });
     assertTrue(_submit(left, start), "right signs the exact wide-offset proof");
   }
@@ -717,7 +717,7 @@ contract LifecycleTest is XlnFixture {
     start.disputeStarts[0] = InitialDisputeProof({
       counterentity: other, nonce: nonce, proposerIsLeft: proposerIsLeft, proofbodyHash: pbHash,
       initialProofbody: pb, watchSeed: seed, sig: _hanko(1, h),
-      starterInitialArguments: "", starterCounterArguments: "", starterCounterProofCommitment: bytes32(0)
+      starterInitialArguments: "", starterCounterArguments: "", starterCounterProofbodyHash: bytes32(0)
     });
     assertTrue(_submit(0, start));
     assertTrue(_disputeHashOf(me, other) != bytes32(0), "full-width proof must start dispute");
@@ -761,7 +761,7 @@ contract LifecycleTest is XlnFixture {
       sig: _hanko(cp, h),
       starterInitialArguments: "",
       starterCounterArguments: "",
-      starterCounterProofCommitment: bytes32(0)
+      starterCounterProofbodyHash: bytes32(0)
     });
     assertTrue(_submit(starter, b));
   }
@@ -850,7 +850,7 @@ contract LifecycleTest is XlnFixture {
       counterentity: other, nonce: nonce2, proposerIsLeft: proposerIsLeft, proofbodyHash: pbHash2,
       initialProofbody: pb, watchSeed: seed2, sig: _hanko(1, h),
       starterInitialArguments: "", starterCounterArguments: "",
-      starterCounterProofCommitment: bytes32(0)
+      starterCounterProofbodyHash: bytes32(0)
     });
 
     bytes memory encoded = abi.encode(b);
@@ -1177,7 +1177,7 @@ contract LifecycleTest is XlnFixture {
       sig: _hanko(1, dh),
       starterInitialArguments: "",
       starterCounterArguments: "",
-      starterCounterProofCommitment: bytes32(0)
+      starterCounterProofbodyHash: bytes32(0)
     });
     assertTrue(_submit(0, bDisp), "disputeStart at reserved boundary must succeed");
   }
@@ -1265,7 +1265,7 @@ contract LifecycleTest is XlnFixture {
       sig: _hanko(rightIdx, dh),
       starterInitialArguments: "",
       starterCounterArguments: "",
-      starterCounterProofCommitment: bytes32(0)
+      starterCounterProofbodyHash: bytes32(0)
     });
     assertTrue(_submit(leftIdx, startBatch));
 
@@ -1343,7 +1343,7 @@ contract LifecycleTest is XlnFixture {
       sig: _hanko(r2, dh2),
       starterInitialArguments: "",
       starterCounterArguments: "",
-      starterCounterProofCommitment: bytes32(0)
+      starterCounterProofbodyHash: bytes32(0)
     });
     assertTrue(_submit(l2, start2));
 

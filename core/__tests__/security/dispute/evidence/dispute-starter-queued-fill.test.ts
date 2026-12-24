@@ -19,7 +19,7 @@ import { buildSingleSignerHanko, prepareSignedBatch } from '../../../../hanko/ba
 import { signEntityHashes } from '../../../../hanko/signing';
 import { createJAdapter } from '../../../../jurisdiction/adapter';
 import { createEmptyBatch } from '../../../../jurisdiction/machine/batch';
-import { counterProofCommitment, starterArgumentsFor } from '../../../../protocol/dispute/dispute-hash';
+import { starterArgumentsFor } from '../../../../protocol/dispute/dispute-hash';
 import { createDisputeProofHashWithNonce } from '../../../../protocol/dispute/proof-builder';
 import { decodeValidatedBuffer, encodeBuffer } from '../../../../node/storage/codec/codec';
 import { hydrateAccountDocFromStorage, projectPortableAccountDoc } from '../../../../node/storage/read/projections';
@@ -156,8 +156,8 @@ test.each<[number, Fill, 'with' | 'without']>([
     const answered = createDisputeProofHashWithNonce(account.state,
       next ? sent.proofBodyHash : signedN.proofBodyHash, domain, answer, proposerIsLeft);
     expect(answered).toBe({ 7: hashN, 8: ackHash, 9: sent.hash, 10: refusalHash }[answer]!);
-    expect(start.starterCounterProofCommitment).toBe(
-      fill === 'inside the frame' || !newBody ? ZeroHash : counterProofCommitment(9, true, sent.proofBodyHash));
+    expect(start.starterCounterProofbodyHash).toBe(
+      fill === 'inside the frame' || !newBody ? ZeroHash : sent.proofBodyHash);
     const exit = createEmptyBatch();
     exit.disputeFinalizations.push({
       counterentity: hub.id, initialNonce: 7, finalNonce: answer, proposerIsLeft,
@@ -178,20 +178,14 @@ test.each<[number, Fill, 'with' | 'without']>([
   } finally { await adapter.close(); }
 });
 
-// `commitment(8, true, [0x5a; 32])` in rscore/crates/entity-kernel/src/local_financial/dispute/tests.rs.
-test('names the newer proof with the bytes that the court and Rust use', () => {
-  expect(counterProofCommitment(8, true, `0x${'5a'.repeat(32)}`))
-    .toBe('0x195bf090dfde5fc204584c1e7aa364c2df8a6c300fa58913ae4b8a3e7bca1cfd');
-});
-
 // The Court test and Rust read the same file.
-test.each(vectors.cases)('$name takes $takes', ({ final, bound, takes }) => {
-  const hashOf = (body: string): string => `0x${(body === 'initial' ? '01' : '02').repeat(32)}`;
+test.each(vectors.cases)('$name takes $takes', ({ final, named, takes }) => {
+  const hashOf = (body: string): string => `0x${{ initial: '01', newer: '02', third: '03' }[body]!.repeat(32)}`;
   expect(starterArgumentsFor({
     initialProofbodyHash: hashOf(vectors.started.body),
     starterInitialArguments: '0x11',
-    starterCounterArguments: bound ? '0x22' : '0x',
-    starterCounterProofCommitment: bound ? counterProofCommitment(bound.nonce, bound.proposerIsLeft, hashOf(bound.body)) : ZeroHash,
-  }, { nonce: final.nonce, proposerIsLeft: final.proposerIsLeft, proofBodyHash: hashOf(final.body) }))
+    starterCounterArguments: named ? '0x22' : '0x',
+    starterCounterProofbodyHash: named ? hashOf(named) : ZeroHash,
+  }, hashOf(final.body)))
     .toBe({ initial: '0x11', counter: '0x22', none: '0x' }[takes]!);
 });

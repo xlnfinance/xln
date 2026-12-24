@@ -77,7 +77,7 @@ type RuntimeAdapterAccountStateDoc = Omit<
 type AccountRebalanceShadow = StorageAccountDoc['shadow']['rebalance'];
 type RuntimeAdapterActiveDispute = Pick<NonNullable<StorageAccountDoc['activeDispute']>,
   | 'startedByLeft' | 'initialProofbodyHash' | 'initialNonce' | 'initialProposerIsLeft'
-  | 'disputeTimeout' | 'disputeStartTimestamp' | 'jNonce' | 'starterCounterProofCommitment'
+  | 'disputeTimeout' | 'disputeStartTimestamp' | 'jNonce' | 'starterCounterProofbodyHash'
   | 'observedOnChain' | 'observedBlockNumber' | 'batchNonce' | 'selectedCounterNonce'
   | 'selectedCounterProofbodyHash' | 'selectedCounterProposerIsLeft' | 'finalizeQueued'
 >;
@@ -192,7 +192,7 @@ const compactActiveDisputeForView = (
   initialProposerIsLeft: dispute.initialProposerIsLeft,
   disputeTimeout: dispute.disputeTimeout,
   jNonce: dispute.jNonce,
-  starterCounterProofCommitment: dispute.starterCounterProofCommitment,
+  starterCounterProofbodyHash: dispute.starterCounterProofbodyHash,
   ...withDefinedProp('disputeStartTimestamp', dispute.disputeStartTimestamp),
   ...withDefinedProp('observedOnChain', dispute.observedOnChain),
   ...withDefinedProp('observedBlockNumber', dispute.observedBlockNumber),

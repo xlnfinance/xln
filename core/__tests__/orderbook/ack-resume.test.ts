@@ -248,7 +248,7 @@ test('signed ACK skips a disputed bid and the next incoming ask retires it witho
     jNonce: 1,
     starterInitialArguments: '0x',
     starterCounterArguments: '0x',
-    starterCounterProofCommitment: '0x' + '00'.repeat(32),
+    starterCounterProofbodyHash: '0x' + '00'.repeat(32),
     observedBlockNumber: 1,
   });
 

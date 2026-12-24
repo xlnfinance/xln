@@ -223,7 +223,7 @@ const buildActiveDisputeSweepFixture = async (opts: {
         disputeCounterProposerIsLeft: false,
         starterInitialArgumentsCommitment: initialArgsCommit,
         starterCounterArgumentsCommitment: counterArgsCommit,
-        starterCounterProofCommitment: ZeroHash,
+        starterCounterProofbodyHash: ZeroHash,
         disputeStartedByLeft: startedByLeft,
       }),
       watchtowerCounterDispute: Object.assign(async (...args: unknown[]) => {

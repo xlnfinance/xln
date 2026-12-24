@@ -158,7 +158,7 @@ describe('dispute ondelta liveness', function () {
         sig: innerHanko,
         starterInitialArguments: '0x',
         starterCounterArguments: '0x',
-        starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+        starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
       }],
     }));
 
@@ -230,7 +230,7 @@ describe('dispute ondelta liveness', function () {
           sig: innerHanko,
           starterInitialArguments: '0x',
           starterCounterArguments: '0x',
-          starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+          starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
         }],
       }));
       return { tx, proofbody, proofbodyHash };
@@ -320,7 +320,7 @@ describe('dispute ondelta liveness', function () {
         sig: dispute.innerHanko,
         starterInitialArguments: '0x',
         starterCounterArguments: '0x',
-        starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+        starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
       })),
     }));
     for (const dispute of disputes) {
@@ -411,7 +411,7 @@ describe('dispute ondelta liveness', function () {
         sig: innerHanko,
         starterInitialArguments: '0x',
         starterCounterArguments: '0x',
-        starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+        starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
       }],
     }));
     await advancePastTimeout(depository, debtor.entityId, creditor.entityId);
@@ -469,7 +469,7 @@ describe('dispute ondelta liveness', function () {
           sig: buildSingleSignerHanko(creditor.entityId, innerHash, creditor.privateKey),
           starterInitialArguments: '0x',
           starterCounterArguments: '0x',
-        starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+        starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
         }],
       }));
       await advancePastTimeout(depository, debtor.entityId, creditor.entityId);

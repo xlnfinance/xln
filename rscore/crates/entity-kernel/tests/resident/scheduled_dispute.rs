@@ -55,7 +55,7 @@ fn run_due_dispute(
                     CanonicalValue::String("0x".into()),
                 ),
                 (
-                    "starterCounterProofCommitment".into(),
+                    "starterCounterProofbodyHash".into(),
                     CanonicalValue::String(format!("0x{}", "00".repeat(32))),
                 ),
             ])),

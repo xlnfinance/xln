@@ -258,7 +258,7 @@ export type InitialDisputeProofStruct = {
   sig: BytesLike;
   starterInitialArguments: BytesLike;
   starterCounterArguments: BytesLike;
-  starterCounterProofCommitment: BytesLike;
+  starterCounterProofbodyHash: BytesLike;
 };
 
 export type InitialDisputeProofStructOutput = [
@@ -271,7 +271,7 @@ export type InitialDisputeProofStructOutput = [
   sig: string,
   starterInitialArguments: string,
   starterCounterArguments: string,
-  starterCounterProofCommitment: string
+  starterCounterProofbodyHash: string
 ] & {
   counterentity: string;
   nonce: bigint;
@@ -282,7 +282,7 @@ export type InitialDisputeProofStructOutput = [
   sig: string;
   starterInitialArguments: string;
   starterCounterArguments: string;
-  starterCounterProofCommitment: string;
+  starterCounterProofbodyHash: string;
 };
 
 export type CounterDisputeProofStruct = {

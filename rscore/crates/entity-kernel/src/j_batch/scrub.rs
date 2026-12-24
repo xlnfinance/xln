@@ -474,7 +474,7 @@ mod tests {
                     sig: Vec::new(),
                     starter_initial_arguments: Vec::new(),
                     starter_counter_arguments: Vec::new(),
-                    starter_counter_proof_commitment: [0; 32],
+                    starter_counter_proofbody_hash: [0; 32],
                 })
                 .collect(),
             ..JBatch::default()

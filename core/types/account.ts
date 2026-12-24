@@ -281,8 +281,8 @@ export interface AccountReplica {
     disputeStartTimestamp?: number;   // Unix start; role deadlines derive from signed Account config
     jNonce: number;             // On-chain nonce at dispute start (replaces initialCooperativeNonce + onChainCooperativeNonce)
     starterInitialArguments: string;  // Starter-side args for initial proof
-    starterCounterArguments: string;  // Starter-side args for the one known newer proof, or 0x
-    starterCounterProofCommitment: string; // H(nonce, proposer role, ProofBody hash) for that exact newer proof
+    starterCounterArguments: string;  // Starter-side args for the one named other body, or 0x
+    starterCounterProofbodyHash: string; // Hash of that body, or zero
     observedOnChain?: boolean;        // false for local placeholder, true after DisputeStarted J-event
     observedBlockNumber?: number;     // J block where DisputeStarted was observed (watcher metadata only)
     batchNonce?: number;              // Hanko batch nonce observed with DisputeStarted when available
@@ -427,7 +427,7 @@ export type AccountFinality = AccountInputEnvelope & {
         jNonce: number;
         starterInitialArguments: string;
         starterCounterArguments: string;
-        starterCounterProofCommitment: string;
+        starterCounterProofbodyHash: string;
         observedBlockNumber: number;
         batchNonce?: number;
       }

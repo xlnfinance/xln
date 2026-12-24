@@ -552,7 +552,7 @@ const _abi = [
       {
         indexed: false,
         internalType: "bytes32",
-        name: "starterCounterProofCommitment",
+        name: "starterCounterProofbodyHash",
         type: "bytes32",
       },
       {
@@ -949,7 +949,7 @@ const _abi = [
       },
       {
         internalType: "bytes32",
-        name: "starterCounterProofCommitment",
+        name: "starterCounterProofbodyHash",
         type: "bytes32",
       },
       {

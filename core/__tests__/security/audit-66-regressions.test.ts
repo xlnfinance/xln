@@ -747,7 +747,7 @@ describe('Audit 66-item closing regressions', () => {
     const pendingArgs = await buildStarterArguments(state, withPending, right, initial, undefined, env);
     expect(pendingArgs).toEqual(cleanArgs);
     expect(pendingArgs.starterCounterArguments).toBe('0x');
-    expect(pendingArgs.starterCounterProofCommitment).toBe(ethers.ZeroHash);
+    expect(pendingArgs.starterCounterProofbodyHash).toBe(ethers.ZeroHash);
   });
 
   test('RC3 rewindJHistory fails closed on conflicting signed jPrefixRound and preserves non-conflicting own attestation', async () => {

@@ -153,7 +153,7 @@ test('a deposit that lost one Account to a dispute is not paid again to the othe
   const aborted = await abort(env, sent);
   openWritableEntityAccounts(aborted).getForWrite(disputed)!.activeDispute = {
     startedByLeft: true, initialNonce: 1, initialProposerIsLeft: true, initialProofbodyHash: zero, disputeTimeout: 0,
-    jNonce: 0, observedOnChain: false, starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofCommitment: zero,
+    jNonce: 0, observedOnChain: false, starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofbodyHash: zero,
   };
   const again = await broadcast(env, aborted);
   expect(again.jBatchState!.sentBatch!.batch.reserveToCollateral[0]!.pairs).toEqual([{ entity: healthy, amount: 5n }]);
@@ -207,7 +207,7 @@ const body = { watchSeed: zero, leftResponseSeconds: 10, rightResponseSeconds: 1
 const peers = [receivingEntity, `0x${'f6'.repeat(32)}`];
 const starts = (): JBatch['disputeStarts'] => peers.map(counterentity => ({
   counterentity, nonce: 1, proposerIsLeft: true, proofbodyHash: zero, watchSeed: zero, sig: '0x',
-  initialProofbody: body, starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofCommitment: zero,
+  initialProofbody: body, starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofbodyHash: zero,
 }));
 const exits = (): JBatch['disputeFinalizations'] => peers.map(counterentity => ({
   counterentity, initialNonce: 1, finalNonce: 1, proposerIsLeft: true, initialProofbodyHash: zero, finalProofbody: body,
@@ -266,7 +266,7 @@ test('an answer past its deadline and operations on a disputed Account leave the
   frozen.status = 'disputed';
   frozen.activeDispute = {
     startedByLeft: false, initialNonce: 1, initialProposerIsLeft: true, initialProofbodyHash: zero, disputeTimeout: 1_000,
-    jNonce: 0, observedOnChain: true, starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofCommitment: zero,
+    jNonce: 0, observedOnChain: true, starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofbodyHash: zero,
   };
   frozen.shadow.rebalance.submittedAtByToken = requirePersistentAccountStateMap(
     frozen.shadow.rebalance.submittedAtByToken, 'rebalanceShadowSubmitted').updated(1, 900);

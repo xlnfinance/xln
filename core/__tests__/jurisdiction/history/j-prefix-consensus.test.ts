@@ -123,7 +123,7 @@ const disputeStarted = (): JurisdictionEvent => ({
     watchSeed: `0x${'96'.repeat(32)}`,
     starterInitialArguments: '0x',
     starterCounterArguments: '0x',
-        starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+        starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
     disputeTimeout: 1_700_000_020,
     disputeStartTimestamp: 1_700_000_000,
     leftResponseSeconds: 10,

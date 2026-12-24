@@ -535,7 +535,7 @@
         {
           "indexed": false,
           "internalType": "bytes32",
-          "name": "starterCounterProofCommitment",
+          "name": "starterCounterProofbodyHash",
           "type": "bytes32"
         },
         {
@@ -932,7 +932,7 @@
         },
         {
           "internalType": "bytes32",
-          "name": "starterCounterProofCommitment",
+          "name": "starterCounterProofbodyHash",
           "type": "bytes32"
         },
         {
@@ -2142,7 +2142,7 @@
     }
   },
   "immutableReferences": {
-    "21534": [
+    "21497": [
       {
         "length": 32,
         "start": 1289
@@ -2196,7 +2196,7 @@
         "start": 21162
       }
     ],
-    "21536": [
+    "21499": [
       {
         "length": 32,
         "start": 954
@@ -2218,7 +2218,7 @@
         "start": 19493
       }
     ],
-    "21586": [
+    "21549": [
       {
         "length": 32,
         "start": 17906
@@ -2226,5 +2226,5 @@
     ]
   },
   "inputSourceName": "project/solidity/Depository.sol",
-  "buildInfoId": "solc-0_8_37-84de350fd80565cf1424a7c324db8c2079ce22d3"
+  "buildInfoId": "solc-0_8_37-b0791ee10b76c4ddcf5eb2b54451fb99c12b377f"
 }

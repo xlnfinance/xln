@@ -177,7 +177,7 @@ export const disputeAndFinalize = async (stand: Stand, pair: Pair, items: readon
     counterentity: pair.right.entityId, nonce: 1n, proposerIsLeft: false, proofbodyHash,
     initialProofbody: proofbody, watchSeed: WATCH_SEED,
     sig: buildSingleSignerHanko(pair.right.entityId, startHash, pair.right.privateKey),
-    starterInitialArguments: NO_ARGUMENTS, starterCounterArguments: '0x', starterCounterProofCommitment: ethers.ZeroHash,
+    starterInitialArguments: NO_ARGUMENTS, starterCounterArguments: '0x', starterCounterProofbodyHash: ethers.ZeroHash,
   }] }));
   const timeout = (await stand.target._accounts(pair.accountKey)).disputeTimeout;
   await networkHelpers.time.increaseTo(Number(timeout + 1n));

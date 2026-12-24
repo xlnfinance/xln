@@ -11,7 +11,6 @@ import {
   type OptionalDisputeArgumentWarning,
 } from '../../../../jurisdiction/machine/batch';
 import { hashProofBodyStruct } from '../../../../protocol/dispute/proof-builder';
-import { counterProofCommitment } from '../../../../protocol/dispute/dispute-hash';
 import { beatsDisputeProof } from '../../../../account/consensus/dispute/hanko';
 import { accountAfterOwnProposal, buildDisputeArgumentsForCurrentState } from '../../../dispute-arguments';
 import { createAccountConsensusContext } from '../../../account/account-consensus-context';
@@ -37,7 +36,7 @@ export type StartEvidence = {
   jNonce: number;
   starterInitialArguments: string;
   starterCounterArguments: string;
-  starterCounterProofCommitment: string;
+  starterCounterProofbodyHash: string;
 };
 
 export const resolveStoredDisputeStartNonce = (
@@ -86,7 +85,7 @@ export const loadStartProof = (
   | 'jNonce'
   | 'starterInitialArguments'
   | 'starterCounterArguments'
-  | 'starterCounterProofCommitment'
+  | 'starterCounterProofbodyHash'
 > | null => {
   const counterpartyHanko = requirePeerDisputeHanko(state, account, counterpartyId);
   if (!counterpartyHanko) return null;
@@ -172,18 +171,19 @@ export const resolveStartNonce = (
   return { signedNonce, nonceSource, jNonce };
 };
 
-type CounterEvidence = Readonly<{ rawArguments: string; commitment: string; warnings: readonly OptionalDisputeArgumentWarning[] }>;
+type CounterEvidence = Readonly<{ rawArguments: string; proofBodyHash: string; warnings: readonly OptionalDisputeArgumentWarning[] }>;
 
 /**
  * INVARIANT: the peer may answer our start with a newer proof that only we signed, and our fills must
  * survive every such answer.
  *
  * An ACK or a refusal signs the committed body again, and for that body the chain takes our initial
- * arguments. Our unanswered proposal is the only other body the peer can hold, so the one commitment
- * the chain takes is for it.
+ * arguments. Our unanswered proposal is the only other body the peer can hold: a proposal goes away
+ * only through an ACK, a winning LEFT frame or a refusal, and each leaves us a peer proof that beats it.
+ * So the one other body that the chain lets us name is that of the proposal.
  *
  * Counterexample: the Hub fills Bob's order while its frame waits for Bob's ACK and pays the taker.
- * Bob stays silent and answers the Hub's start with that frame. Without this commitment the chain
+ * Bob stays silent and answers the Hub's start with that frame. Unless the start names that body the chain
  * takes empty Hub arguments and Bob keeps the tokens he sold.
  */
 const buildCounterEvidence = async (
@@ -215,7 +215,7 @@ const buildCounterEvidence = async (
   const built = buildDisputeArgumentsForCurrentState(next, env.state, proofBodyHash);
   return {
     rawArguments: starterIsLeft ? built.leftArguments : built.rightArguments,
-    commitment: counterProofCommitment(nonce, proposerIsLeft, proofBodyHash),
+    proofBodyHash,
     warnings: built.warnings,
   };
 };
@@ -231,7 +231,7 @@ export const buildStarterArguments = async (
   StartEvidence,
   | 'starterInitialArguments'
   | 'starterCounterArguments'
-  | 'starterCounterProofCommitment'
+  | 'starterCounterProofbodyHash'
 >> => {
   const starterIsLeft = account.state.leftEntity === state.entityId;
   const initial = buildDisputeArgumentsForCurrentState(account, env.state, initialProof.proofBodyHash);
@@ -259,6 +259,6 @@ export const buildStarterArguments = async (
   return {
     starterInitialArguments: sanitized.initial,
     starterCounterArguments: sanitized.counter,
-    starterCounterProofCommitment: counter && sanitized.counter !== '0x' ? counter.commitment : ethers.ZeroHash,
+    starterCounterProofbodyHash: counter && sanitized.counter !== '0x' ? counter.proofBodyHash : ethers.ZeroHash,
   };
 };

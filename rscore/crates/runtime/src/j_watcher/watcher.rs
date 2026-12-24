@@ -1180,7 +1180,7 @@ fn decode_dispute_started_event(
             watch_seed: decoded.watch_seed,
             starter_initial_arguments: decoded.starter_initial_arguments,
             starter_counter_arguments: decoded.starter_counter_arguments,
-            starter_counter_proof_commitment: decoded.starter_counter_proof_commitment,
+            starter_counter_proofbody_hash: decoded.starter_counter_proofbody_hash,
             initial_proofbody: proof_body(&body),
             dispute_timeout: decoded.dispute_timeout,
             dispute_start_timestamp: decoded.dispute_start_timestamp,

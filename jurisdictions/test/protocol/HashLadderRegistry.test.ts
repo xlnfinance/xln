@@ -282,7 +282,7 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
           sig: counterpartySig,
           starterInitialArguments: '0x',
           starterCounterArguments: '0x',
-        starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+        starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
         },
       ],
       ...(options.registerWithStart ? { hashLadderRegistrations: [registration] } : {}),
@@ -877,7 +877,7 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
           sig: counterpartySig,
           starterInitialArguments: '0x',
           starterCounterArguments: '0x',
-        starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+        starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
         },
       ],
     });

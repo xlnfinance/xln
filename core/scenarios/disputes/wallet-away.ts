@@ -214,7 +214,7 @@ export async function walletAway(runtimeReplica: RuntimeReplica): Promise<Runtim
       sig: proof.counterpartyHanko,
       starterInitialArguments: '0x',
       starterCounterArguments: '0x',
-      starterCounterProofCommitment: ZeroHash,
+      starterCounterProofbodyHash: ZeroHash,
     };
   };
   const startStaleDisputes = async (disputeStarts: DisputeStart[]): Promise<void> => {

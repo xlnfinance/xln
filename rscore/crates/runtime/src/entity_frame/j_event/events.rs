@@ -514,7 +514,7 @@ pub(super) fn normalize_event_data(kind: &str, data: &Map<String, Value>) -> Opt
                     ("watchSeed", as_bytes32),
                     ("starterInitialArguments", as_hex_bytes),
                     ("starterCounterArguments", as_hex_bytes),
-                    ("starterCounterProofCommitment", as_bytes32),
+                    ("starterCounterProofbodyHash", as_bytes32),
                     ("initialProofbody", as_proof_body),
                     ("disputeTimeout", as_int),
                     ("disputeStartTimestamp", as_int),

@@ -209,7 +209,7 @@ test.each([
         sender: hubStarts ? hub.id : user.id, counterentity: hubStarts ? user.id : hub.id,
         nonce: String(account.counterpartyDisputeProofNonce), proposerIsLeft: account.counterpartyDisputeProofProposerIsLeft!,
         proofbodyHash: proofBodyHash, initialProofbody: body, watchSeed: body.watchSeed,
-        starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofCommitment: `0x${'00'.repeat(32)}`,
+        starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofbodyHash: `0x${'00'.repeat(32)}`,
         disputeStartTimestamp: 100, disputeTimeout: 100 + left + right, leftResponseSeconds: left, rightResponseSeconds: right,
       } } as JurisdictionEvent,
     }, env, effects);

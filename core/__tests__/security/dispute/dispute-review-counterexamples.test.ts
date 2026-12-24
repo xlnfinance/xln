@@ -70,7 +70,7 @@ test('review 1: unregistered Pull counter-proof cannot queue finalization after 
     startedByLeft: false, initialNonce: 7, initialProposerIsLeft: true,
     initialProofbodyHash: proof.proofBodyHash, disputeStartTimestamp: 100, disputeTimeout: 172_900, jNonce: 0,
     observedOnChain: true, finalizeQueued: false, starterInitialArguments: '0x',
-    starterCounterArguments: '0x', starterCounterProofCommitment: ZeroHash,
+    starterCounterArguments: '0x', starterCounterProofbodyHash: ZeroHash,
   };
   const result = await handleDisputeFinalize(state, {
     type: 'disputeFinalize', data: { counterpartyEntityId: peer },
@@ -271,7 +271,7 @@ test.each(['exact', 'nonce', 'role', 'body', 'hash'] as const)(
     sender: peer, counterentity: owner, nonce: '8', proposerIsLeft: true,
     proofbodyHash: pending.proofBodyHash, initialProofbody: body,
     watchSeed: body.watchSeed, starterInitialArguments: '0x', starterCounterArguments: '0x',
-    starterCounterProofCommitment: ZeroHash, disputeStartTimestamp: 100,
+    starterCounterProofbodyHash: ZeroHash, disputeStartTimestamp: 100,
     disputeTimeout: 100 + Number(body.leftResponseSeconds) + Number(body.rightResponseSeconds),
     leftResponseSeconds: Number(body.leftResponseSeconds), rightResponseSeconds: Number(body.rightResponseSeconds),
   } };
@@ -337,7 +337,7 @@ test("a finalize joins the queue beside another peer's parked exit and leaves fi
     startedByLeft: false, initialNonce: 7, initialProposerIsLeft: true,
     initialProofbodyHash: proof.proofBodyHash, disputeStartTimestamp: 100, disputeTimeout: 172_900, jNonce: 0,
     observedOnChain: true, finalizeQueued: false, starterInitialArguments: '0x',
-    starterCounterArguments: '0x', starterCounterProofCommitment: ZeroHash,
+    starterCounterArguments: '0x', starterCounterProofbodyHash: ZeroHash,
     selectedCounterNonce: 8, selectedCounterProposerIsLeft: false, selectedCounterProofbodyHash: proof.proofBodyHash,
   };
   state.jBatchState = initJBatch();

@@ -62,7 +62,7 @@ const resetRuntimeStorage = async (env: ReturnType<typeof xln.createEmptyEnv>): 
   tempRoots.push(...paths);
 };
 const disputeStartedInterface = new Interface([
-  'event DisputeStarted(bytes32 indexed sender, bytes32 indexed counterentity, uint256 indexed nonce, bool proposerIsLeft, bytes32 proofbodyHash, bytes32 watchSeed, bytes starterInitialArguments, bytes starterCounterArguments, bytes32 starterCounterProofCommitment, uint256 disputeTimeout, uint256 disputeStartTimestamp, uint32 leftResponseSeconds, uint32 rightResponseSeconds, bytes proofbody)',
+  'event DisputeStarted(bytes32 indexed sender, bytes32 indexed counterentity, uint256 indexed nonce, bool proposerIsLeft, bytes32 proofbodyHash, bytes32 watchSeed, bytes starterInitialArguments, bytes starterCounterArguments, bytes32 starterCounterProofbodyHash, uint256 disputeTimeout, uint256 disputeStartTimestamp, uint32 leftResponseSeconds, uint32 rightResponseSeconds, bytes proofbody)',
 ]);
 const abiCoder = AbiCoder.defaultAbiCoder();
 // The frozen counterparty proof is the one the canonical builder rebuilds from
@@ -206,7 +206,7 @@ const encodeDisputeHash = (
   disputeStartTimestamp: bigint,
   starterInitialArguments: string,
   starterCounterArguments: string,
-  starterCounterProofCommitment = `0x${'00'.repeat(32)}`,
+  starterCounterProofbodyHash = `0x${'00'.repeat(32)}`,
 ): string => {
   const starterInitialArgumentsCommitment = keccak256(abiCoder.encode(
     ['bytes', 'bool', 'uint256'],
@@ -229,7 +229,7 @@ const encodeDisputeHash = (
       disputeStartTimestamp,
       starterInitialArgumentsCommitment,
       starterCounterArgumentsCommitment,
-      starterCounterProofCommitment,
+      starterCounterProofbodyHash,
       0n,
       `0x${'00'.repeat(32)}`,
       false,
@@ -746,7 +746,7 @@ describe('watchtower recovery full flow', () => {
           disputeCounterProposerIsLeft: false,
           starterInitialArgumentsCommitment,
           starterCounterArgumentsCommitment,
-          starterCounterProofCommitment: `0x${'00'.repeat(32)}`,
+          starterCounterProofbodyHash: `0x${'00'.repeat(32)}`,
           disputeStartedByLeft: startedByLeft,
         }),
         watchtowerCounterDispute: async () => ({

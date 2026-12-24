@@ -130,7 +130,7 @@ describe('audit dispute and HTLC regressions', () => {
         startedByLeft: stage !== 'their start observed', initialNonce: 1, initialProposerIsLeft: false, jNonce: 0,
         initialProofbodyHash: buildAccountProofBody(account, auditTransformerAddress).proofBodyHash,
         disputeTimeout: 2_000, disputeStartTimestamp: 500, observedOnChain: stage !== 'our start queued', observedBlockNumber: 1,
-        starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofCommitment: ethers.ZeroHash,
+        starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofbodyHash: ethers.ZeroHash,
       };
     }
     const learn = (key: string, value: string) => state.paybook.entries.set(key, {
@@ -333,7 +333,7 @@ describe('audit dispute and HTLC regressions', () => {
           initialProofbody: stale.proofBodyStruct,
           starterInitialArguments: '0x',
           starterCounterArguments: '0x',
-          starterCounterProofCommitment: ethers.ZeroHash,
+          starterCounterProofbodyHash: ethers.ZeroHash,
           disputeTimeout: '140',
           disputeStartTimestamp: '120',
           leftResponseSeconds: '10',
@@ -414,7 +414,7 @@ describe('audit dispute and HTLC regressions', () => {
       observedBlockNumber: 1,
       starterInitialArguments: '0x',
       starterCounterArguments: '0x',
-      starterCounterProofCommitment: ethers.ZeroHash,
+      starterCounterProofbodyHash: ethers.ZeroHash,
     };
     scheduleHook(state.crontabState, {
       id: `dispute-deadline:${auditPeerId}`,
@@ -462,7 +462,7 @@ describe('audit dispute and HTLC regressions', () => {
       observedBlockNumber: 1,
       starterInitialArguments: '0x',
       starterCounterArguments: '0x',
-      starterCounterProofCommitment: ethers.ZeroHash,
+      starterCounterProofbodyHash: ethers.ZeroHash,
     };
     scheduleHook(state.crontabState, {
       id: `dispute-deadline:${auditPeerId}`,
@@ -518,7 +518,7 @@ describe('audit dispute and HTLC regressions', () => {
           initialProofbody: initialProof.proofBodyStruct,
           starterInitialArguments: '0x',
           starterCounterArguments: '0x',
-          starterCounterProofCommitment: ethers.ZeroHash,
+          starterCounterProofbodyHash: ethers.ZeroHash,
           disputeTimeout: '140',
           disputeStartTimestamp: '120',
           leftResponseSeconds: '10',

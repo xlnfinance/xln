@@ -99,7 +99,7 @@ describe('signed term claims on the production Depository', function () {
         counterentity: debtor.entityId, nonce: 1n, proposerIsLeft: debtorIsLeft,
         proofbodyHash: proof.proofBodyHash, initialProofbody: proof.proofBodyStruct,
         watchSeed: account.state.watchSeed, sig: bankSignature,
-        starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofCommitment: ethers.ZeroHash,
+        starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofbodyHash: ethers.ZeroHash,
       }] }));
       const timeout = (await stand.target._accounts(pair.accountKey)).disputeTimeout;
       // Advancing EVM time tests the deterministic settlement rule; this is not

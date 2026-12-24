@@ -259,7 +259,7 @@ pub(crate) fn batch_token(batch: &JBatch) -> Result<Token, JSubmitError> {
                         Token::Bytes(v.sig.clone()),
                         Token::Bytes(v.starter_initial_arguments.clone()),
                         Token::Bytes(v.starter_counter_arguments.clone()),
-                        fixed(&v.starter_counter_proof_commitment),
+                        fixed(&v.starter_counter_proofbody_hash),
                     ]))
                 })
                 .collect::<Result<Vec<_>, _>>()?,

@@ -344,7 +344,7 @@ describe('watchtower rpc last-resort integration', () => {
       sig: startSig,
       starterInitialArguments,
       starterCounterArguments,
-      starterCounterProofCommitment: ethers.ZeroHash,
+      starterCounterProofbodyHash: ethers.ZeroHash,
     });
     const disputeStartSigned = await signDepositoryBatch(
       depository,
@@ -681,7 +681,7 @@ describe('watchtower rpc last-resort integration', () => {
       sig: startSig,
       starterInitialArguments,
       starterCounterArguments,
-      starterCounterProofCommitment: ethers.ZeroHash,
+      starterCounterProofbodyHash: ethers.ZeroHash,
     });
     const disputeStartSigned = await signDepositoryBatch(
       depository,

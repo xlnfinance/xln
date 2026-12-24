@@ -318,7 +318,7 @@ const externalDispute = async () => {
     counterentity: hub.id, nonce, proposerIsLeft,
     proofbodyHash: proof.proofBodyHash, initialProofbody: proof.proofBodyStruct,
     watchSeed: b.state.watchSeed, sig: buildSingleSignerHanko(hub.id, hash, hub.key),
-    starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofCommitment: '0x' + '00'.repeat(32),
+    starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofbodyHash: '0x' + '00'.repeat(32),
   });
   const batchNonce = await adapter.depository.entityNonces(buyer.id);
   const start = prepareSignedBatch(batch, buyer.id, buyer.key, BigInt(chainId), adapter.addresses.depository, batchNonce);

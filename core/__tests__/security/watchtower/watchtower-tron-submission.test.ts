@@ -52,7 +52,7 @@ const encodeDisputeHash = (params: {
   disputeStartTimestamp: bigint;
   starterInitialArgumentsCommitment: string;
   starterCounterArgumentsCommitment: string;
-  starterCounterProofCommitment: string;
+  starterCounterProofbodyHash: string;
 }): string => ethers.keccak256(
   ethers.solidityPacked(
     ['uint256', 'bool', 'bool', 'uint256', 'uint32', 'uint32', 'bytes32', 'uint256', 'bytes32', 'bytes32', 'bytes32', 'uint256', 'bytes32', 'bool'],
@@ -67,7 +67,7 @@ const encodeDisputeHash = (params: {
       params.disputeStartTimestamp,
       params.starterInitialArgumentsCommitment,
       params.starterCounterArgumentsCommitment,
-      params.starterCounterProofCommitment,
+      params.starterCounterProofbodyHash,
       0n,
       ethers.ZeroHash,
       false,
@@ -254,7 +254,7 @@ describe('native TRON watchtower submission', () => {
         disputeStartTimestamp: startTs,
         starterInitialArgumentsCommitment: initialArgCommit,
         starterCounterArgumentsCommitment: initialArgCommit,
-        starterCounterProofCommitment: ethers.ZeroHash,
+        starterCounterProofbodyHash: ethers.ZeroHash,
       });
 
       const eventFragment = DEPOSITORY_INTERFACE.getEvent('DisputeStarted')!;
@@ -315,7 +315,7 @@ describe('native TRON watchtower submission', () => {
             disputeCounterProposerIsLeft: false,
             starterInitialArgumentsCommitment: initialArgCommit,
             starterCounterArgumentsCommitment: initialArgCommit,
-            starterCounterProofCommitment: ethers.ZeroHash,
+            starterCounterProofbodyHash: ethers.ZeroHash,
             disputeStartedByLeft: false,
           }),
           watchtowerCounterDispute: async (entityId, finalization, _window, sequence) => {

@@ -285,8 +285,8 @@ fn dispute_started_active_value(
             CanonicalValue::String(prefixed_hex(&event.starter_counter_arguments)),
         ),
         (
-            "starterCounterProofCommitment".into(),
-            CanonicalValue::String(prefixed_hex(&event.starter_counter_proof_commitment)),
+            "starterCounterProofbodyHash".into(),
+            CanonicalValue::String(prefixed_hex(&event.starter_counter_proofbody_hash)),
         ),
         ("observedOnChain".into(), CanonicalValue::Bool(true)),
         (

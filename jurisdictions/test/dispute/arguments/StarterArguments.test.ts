@@ -3,7 +3,6 @@ import hre from 'hardhat';
 import vectors from '../../../../core/__tests__/rscore/starter-arguments-vectors.json' with { type: 'json' };
 import { encodeInt512, decodeUint768 } from '../../../../core/protocol/crypto/abi-money.ts';
 import { encodeClauseEvaluatorArgs, wrapTransformerArgs, type SwapFillArg } from '../../../../core/protocol/dispute/arguments.ts';
-import { counterProofCommitment } from '../../../../core/protocol/dispute/dispute-hash.ts';
 import { BATCH_ABI, PROOF_BODY_ABI } from '../../../../core/protocol/dispute/proof-body.ts';
 import { hashDisputeProofHankoPayload } from '../../../../core/hanko/onchain-domain.ts';
 import { buildSingleSignerHanko, emptyBatch, listReserveTokensThrough } from '../../helpers/hanko.ts';
@@ -60,7 +59,7 @@ const isStartedProof = (proof: Proof): boolean =>
   proof.nonce === vectors.started.nonce && proof.proposerIsLeft === vectors.started.proposerIsLeft;
 
 type Setup = Readonly<{
-  group: number; starterIsLeft: boolean; closer: Closer; final: Proof; bound: Proof | null;
+  group: number; starterIsLeft: boolean; closer: Closer; final: Proof; named: string | null;
   fills: readonly SwapFillArg[]; takes: string;
 }>;
 
@@ -77,24 +76,23 @@ const settle = async (stand: Stand, setup: Setup) => {
     initial: makeBody(stand, !setup.starterIsLeft, setup.fills.length, usdc(30_000n)),
     // One more USDC was paid in the newer state.
     newer: makeBody(stand, !setup.starterIsLeft, setup.fills.length, usdc(30_001n)),
+    third: makeBody(stand, !setup.starterIsLeft, setup.fills.length, usdc(30_002n)),
   };
-  const bodyOf = (proof: Proof) => bodies[proof.body as keyof typeof bodies];
+  const bodyOf = (name: string) => bodies[name as keyof typeof bodies];
   const started: Proof = vectors.started;
   const initialHash = hashBody(bodies.initial);
   const filled = setup.fills.some(fill => fill.give > 0n);
   const initialArguments = filled ? encodeFills(setup.fills) : '0x';
-  const counterArguments = setup.bound ? encodeFills(setup.fills.map(() => COUNTER_FILL)) : '0x';
+  const counterArguments = setup.named ? encodeFills(setup.fills.map(() => COUNTER_FILL)) : '0x';
   await submit(stand, starter, emptyBatch({ disputeStarts: [{
     counterentity: maker.entityId, nonce: BigInt(started.nonce), proposerIsLeft: started.proposerIsLeft,
     proofbodyHash: initialHash, initialProofbody: bodies.initial, watchSeed: WATCH_SEED,
     sig: signedBy(stand, accountKey, maker, started, initialHash),
     starterInitialArguments: initialArguments,
     starterCounterArguments: counterArguments,
-    starterCounterProofCommitment: setup.bound
-      ? counterProofCommitment(setup.bound.nonce, setup.bound.proposerIsLeft, hashBody(bodyOf(setup.bound)))
-      : ethers.ZeroHash,
+    starterCounterProofbodyHash: setup.named ? hashBody(bodyOf(setup.named)) : ethers.ZeroHash,
   }] }));
-  const finalBody = bodyOf(setup.final);
+  const finalBody = bodyOf(setup.final.body);
   const starterSignature = signedBy(stand, accountKey, starter, setup.final, hashBody(finalBody));
   const registered = setup.closer.endsWith('after registration');
   if (registered) {
@@ -146,9 +144,9 @@ describe('arguments of the dispute starter', function () {
     for (const row of vectors.cases) {
       for (const closer of closersOf(row.final)) {
         it(`${starterIsLeft ? 'LEFT' : 'RIGHT'} started, ${closer}: ${row.name} takes ${row.takes}`, async () => {
-          const paid = row.final.body === 'newer' ? usdc(1n) : 0n;
+          const paid = { initial: 0n, newer: usdc(1n), third: usdc(2n) }[row.final.body]!;
           const expected = { initial: FILL, counter: COUNTER_FILL, none: NO_FILL }[row.takes]!;
-          expect(await settle(stand, { group: group++, starterIsLeft, closer, final: row.final, bound: row.bound, fills: [FILL], takes: row.takes }))
+          expect(await settle(stand, { group: group++, starterIsLeft, closer, final: row.final, named: row.named, fills: [FILL], takes: row.takes }))
             .to.deep.equal({ usdc: usdc(30_000n) + paid + expected.want, weth: weth(10n) + expected.give });
         });
       }
@@ -160,7 +158,7 @@ describe('arguments of the dispute starter', function () {
       it(`${starterIsLeft ? 'LEFT' : 'RIGHT'} started: the same body settles ${name}`, async () => {
         const final = { body: 'initial', nonce: 8, proposerIsLeft: true };
         for (const closer of closersOf(final)) {
-          expect(await settle(stand, { group: group++, starterIsLeft, closer, final, bound: null, fills, takes: 'initial' })).to.deep.equal(expected);
+          expect(await settle(stand, { group: group++, starterIsLeft, closer, final, named: null, fills, takes: 'initial' })).to.deep.equal(expected);
         }
       });
     }

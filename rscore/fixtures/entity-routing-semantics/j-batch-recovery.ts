@@ -91,7 +91,7 @@ const prepare = ({ batch, placement, fees = { gasBumpBps: 250 } }: Case): Entity
     jNonce: 1,
     starterInitialArguments: '0x',
     starterCounterArguments: '0x',
-    starterCounterProofCommitment: entity('00'),
+    starterCounterProofbodyHash: entity('00'),
     finalizeQueued: true,
   };
   if (placement === 'none') return state;

@@ -148,7 +148,7 @@ const setupStaleDispute = async (adapter: JAdapter): Promise<{ finalBodyHash: st
     sig: staleSig,
     starterInitialArguments: '0x',
     starterCounterArguments: '0x',
-    starterCounterProofCommitment: ZeroHash,
+    starterCounterProofbodyHash: ZeroHash,
   });
   await relay(adapter, counterparty, start);
   const final = drillProofBody([0n], BigInt(TOKEN_ID));

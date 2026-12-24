@@ -95,7 +95,7 @@ test.each(['none', 'ingress', 'seal'] as const)('review 2: Alice exits certified
       counterentity: alice.id, nonce: 8, proposerIsLeft: true,
       proofbodyHash: pending.proofBodyHash, initialProofbody: body, watchSeed: body.watchSeed.toString(),
       sig: buildSingleSignerHanko(alice.id, pending.hash, alice.wallet.privateKey),
-      starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofCommitment: ZeroHash,
+      starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofbodyHash: ZeroHash,
     });
     const signedStart = prepareSignedBatch(start, bob.id, bob.wallet.privateKey, 31337n, adapter.addresses.depository, secretAt === 'none' ? 0n : 1n);
     const vm = adapter.getBrowserVM()!;

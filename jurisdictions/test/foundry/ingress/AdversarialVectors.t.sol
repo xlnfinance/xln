@@ -184,7 +184,7 @@ contract AdversarialVectorsTest is XlnFixture {
       sig: _hanko(creditorIdx, XlnHanko.disputeProofHash(address(dep), key, 1, entity[creditorIdx] < entity[debtorIdx], pbHash, pb.watchSeed)),
       starterInitialArguments: "",
       starterCounterArguments: "",
-      starterCounterProofCommitment: bytes32(0)
+      starterCounterProofbodyHash: bytes32(0)
     });
     assertTrue(_submit(debtorIdx, start));
 
@@ -239,7 +239,7 @@ contract AdversarialVectorsTest is XlnFixture {
       sig: _hanko(1, XlnHanko.disputeProofHash(address(dep), key, 1, proposerIsLeft, pbHash, pb.watchSeed)),
       starterInitialArguments: "",
       starterCounterArguments: "",
-      starterCounterProofCommitment: bytes32(0)
+      starterCounterProofbodyHash: bytes32(0)
     });
     assertTrue(_submit(0, start));
 

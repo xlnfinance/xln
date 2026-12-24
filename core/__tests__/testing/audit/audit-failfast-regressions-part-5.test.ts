@@ -411,7 +411,7 @@ describe('audit fail-fast regressions', () => {
         startedByLeft: true,
         starterInitialArguments: '0x',
         starterCounterArguments: '0x',
-        starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+        starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
         sig: '0x',
       },
     ];
@@ -716,7 +716,7 @@ describe('audit fail-fast regressions', () => {
       jNonce: 0,
       starterInitialArguments: '0x',
       starterCounterArguments: '0x',
-        starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+        starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
       observedOnChain: false,
       finalizeQueued: false,
     };
@@ -783,12 +783,7 @@ describe('audit fail-fast regressions', () => {
       jNonce: 0,
       starterInitialArguments: '0x1111',
       starterCounterArguments: '0x2222',
-      starterCounterProofCommitment: ethers.keccak256(
-        ethers.AbiCoder.defaultAbiCoder().encode(
-          ['uint256', 'bool', 'bytes32'],
-          [2, true, counterProof.proofBodyHash],
-        ),
-      ),
+      starterCounterProofbodyHash: counterProof.proofBodyHash,
       observedOnChain: true,
       finalizeQueued: false,
     };

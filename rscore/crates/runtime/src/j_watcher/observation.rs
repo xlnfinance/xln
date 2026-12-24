@@ -414,7 +414,7 @@ fn event_abi(value: &Value, path: &str) -> Result<AbiValue, JWatcherError> {
             b("watchSeed")?,
             b("starterInitialArguments")?,
             b("starterCounterArguments")?,
-            b("starterCounterProofCommitment")?,
+            b("starterCounterProofbodyHash")?,
             proof_body(field(data, "initialProofbody", path)?, path)?,
             n("disputeTimeout")?,
             n("disputeStartTimestamp")?,

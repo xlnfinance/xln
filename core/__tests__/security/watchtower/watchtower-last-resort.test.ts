@@ -18,10 +18,10 @@ import type { TowerAppointmentV1 } from '../../../node/storage/recovery/bundle/t
 
 const makeLookupKey = (label: string): string => keccak256(toUtf8Bytes(label));
 const disputeStartedInterface = new Interface([
-  'event DisputeStarted(bytes32 indexed sender, bytes32 indexed counterentity, uint256 indexed nonce, bool proposerIsLeft, bytes32 proofbodyHash, bytes32 watchSeed, bytes starterInitialArguments, bytes starterCounterArguments, bytes32 starterCounterProofCommitment, uint256 disputeTimeout, uint256 disputeStartTimestamp, uint32 leftResponseSeconds, uint32 rightResponseSeconds, bytes proofbody)',
+  'event DisputeStarted(bytes32 indexed sender, bytes32 indexed counterentity, uint256 indexed nonce, bool proposerIsLeft, bytes32 proofbodyHash, bytes32 watchSeed, bytes starterInitialArguments, bytes starterCounterArguments, bytes32 starterCounterProofbodyHash, uint256 disputeTimeout, uint256 disputeStartTimestamp, uint32 leftResponseSeconds, uint32 rightResponseSeconds, bytes proofbody)',
 ]);
 const abiCoder = AbiCoder.defaultAbiCoder();
-const emptyCounterProofCommitment = `0x${'00'.repeat(32)}`;
+const noCounterBody = `0x${'00'.repeat(32)}`;
 const proofBodyParam = ParamType.from(
   'tuple(bytes32 watchSeed,uint32 leftResponseSeconds,uint32 rightResponseSeconds,tuple(int256 high,uint256 low)[] offdeltas,uint256[] tokenIds,tuple(address transformerAddress,bytes encodedBatch,tuple(uint256 deltaIndex,uint256 rightAllowance,uint256 leftAllowance)[] allowances)[] transformers)',
 );
@@ -64,7 +64,7 @@ const encodeDisputeHash = (
   disputeStartTimestamp: bigint,
   starterInitialArguments: string,
   starterCounterArguments: string,
-  starterCounterProofCommitment = emptyCounterProofCommitment,
+  starterCounterProofbodyHash = noCounterBody,
   counterNonce = 0n,
   counterProofbodyHash = `0x${'00'.repeat(32)}`,
   counterProposerIsLeft = false,
@@ -82,7 +82,7 @@ const encodeDisputeHash = (
       disputeStartTimestamp,
       keccak256(abiCoder.encode(['bytes', 'bool', 'uint256'], [starterInitialArguments, startedByLeft, disputeStartTimestamp])),
       keccak256(abiCoder.encode(['bytes', 'bool', 'uint256'], [starterCounterArguments, startedByLeft, disputeStartTimestamp])),
-      starterCounterProofCommitment,
+      starterCounterProofbodyHash,
       counterNonce,
       counterProofbodyHash,
       counterProposerIsLeft,
@@ -287,7 +287,7 @@ describe('watchtower delayed last-resort sweep', () => {
   });
 
   test.each([
-    ['another body takes the arguments bound to it', false],
+    ['the named other body takes the counter arguments', false],
     ['the started body under a newer nonce takes the initial arguments', true],
   ])('submits a delayed counter-dispute and records an action receipt: %s', async (_name, sameBody) => {
     const runtimeWallet = Wallet.createRandom();
@@ -302,10 +302,7 @@ describe('watchtower delayed last-resort sweep', () => {
     const finalProofbody = makeProofBody(watchSeed);
     const finalProofbodyHash = proofBodyHashOf(finalProofbody);
     const initialProofbodyHash = sameBody ? finalProofbodyHash : `0x${'cc'.repeat(32)}`;
-    const starterCounterProofCommitment = keccak256(abiCoder.encode(
-      ['uint256', 'bool', 'bytes32'],
-      [2n, false, finalProofbodyHash],
-    ));
+    const starterCounterProofbodyHash = finalProofbodyHash;
     const disputeStartTimestamp = 90n;
     const initialArgumentsCommitment = keccak256(abiCoder.encode(
       ['bytes', 'bool', 'uint256'],
@@ -326,7 +323,7 @@ describe('watchtower delayed last-resort sweep', () => {
       disputeStartTimestamp,
       starterInitialArguments,
       starterCounterArguments,
-      starterCounterProofCommitment,
+      starterCounterProofbodyHash,
     );
     const queriedFromBlocks: number[] = [];
     const queriedToBlocks: number[] = [];
@@ -443,7 +440,7 @@ describe('watchtower delayed last-resort sweep', () => {
               watchSeed,
               starterInitialArguments,
               starterCounterArguments,
-              starterCounterProofCommitment,
+              starterCounterProofbodyHash,
               100n,
               disputeStartTimestamp,
               4,
@@ -463,7 +460,7 @@ describe('watchtower delayed last-resort sweep', () => {
           disputeHash: onChainCounter
             ? encodeDisputeHash(
                 1, true, true, 100n, 4n, 6n, initialProofbodyHash, disputeStartTimestamp,
-                starterInitialArguments, starterCounterArguments, starterCounterProofCommitment,
+                starterInitialArguments, starterCounterArguments, starterCounterProofbodyHash,
                 onChainCounter.nonce, onChainCounterBodyHash, onChainCounter.proposerIsLeft,
               )
             : disputeHash,
@@ -478,7 +475,7 @@ describe('watchtower delayed last-resort sweep', () => {
           disputeCounterProposerIsLeft: onChainCounter?.proposerIsLeft ?? false,
           starterInitialArgumentsCommitment: initialArgumentsCommitment,
           starterCounterArgumentsCommitment: counterArgumentsCommitment,
-          starterCounterProofCommitment,
+          starterCounterProofbodyHash,
           disputeStartedByLeft: true,
         }),
         watchtowerCounterDispute: async (_entityId, finalization) => {
@@ -639,7 +636,7 @@ describe('watchtower delayed last-resort sweep', () => {
           disputeCounterProposerIsLeft: false,
           starterInitialArgumentsCommitment: `0x${'77'.repeat(32)}`,
           starterCounterArgumentsCommitment: `0x${'66'.repeat(32)}`,
-          starterCounterProofCommitment: emptyCounterProofCommitment,
+          starterCounterProofbodyHash: noCounterBody,
           disputeStartedByLeft: true,
         }),
         watchtowerCounterDispute: async () => {
@@ -877,7 +874,7 @@ describe('watchtower delayed last-resort sweep', () => {
               watchSeed,
               '0x',
               '0x',
-              emptyCounterProofCommitment,
+              noCounterBody,
               100n,
               disputeStartTimestamp,
               4,
@@ -904,7 +901,7 @@ describe('watchtower delayed last-resort sweep', () => {
           disputeCounterProposerIsLeft: false,
           starterInitialArgumentsCommitment: emptyArgumentsCommitment,
           starterCounterArgumentsCommitment: emptyArgumentsCommitment,
-          starterCounterProofCommitment: emptyCounterProofCommitment,
+          starterCounterProofbodyHash: noCounterBody,
           disputeStartedByLeft: true,
         }),
         watchtowerCounterDispute: async () => {
@@ -1071,12 +1068,12 @@ const activeDisputeScenario = async (towerWallet: { address: string }, lookupKey
     disputeCounterProposerIsLeft: false,
     starterInitialArgumentsCommitment: emptyArguments,
     starterCounterArgumentsCommitment: emptyArguments,
-    starterCounterProofCommitment: emptyCounterProofCommitment,
+    starterCounterProofbodyHash: noCounterBody,
     disputeStartedByLeft: true,
   };
   const disputeLog = disputeStartedInterface.encodeEventLog(disputeStartedInterface.getEvent('DisputeStarted'), [
     watchedEntityId, counterentity, 1n, true, initialProofbodyHash, watchSeed, '0x', '0x',
-    emptyCounterProofCommitment, 100n, disputeStartTimestamp, 4, 6, '0x',
+    noCounterBody, 100n, disputeStartTimestamp, 4, 6, '0x',
   ]);
   return { appointment, account, disputeLog };
 };
@@ -1288,12 +1285,12 @@ const runRevealPair = async (
       disputeCounterProposerIsLeft: false,
       starterInitialArgumentsCommitment: emptyArguments,
       starterCounterArgumentsCommitment: emptyArguments,
-      starterCounterProofCommitment: emptyCounterProofCommitment,
+      starterCounterProofbodyHash: noCounterBody,
       disputeStartedByLeft: true,
     };
     const disputeLog = disputeStartedInterface.encodeEventLog(disputeStartedInterface.getEvent('DisputeStarted'), [
       watchedEntityId, counterentity, 1n, true, initialProofbodyHash, watchSeed, '0x', '0x',
-      emptyCounterProofCommitment, 100n, disputeStartTimestamp, 4, 6, '0x',
+      noCounterBody, 100n, disputeStartTimestamp, 4, 6, '0x',
     ]);
     return { appointment, account, disputeLog };
   };
@@ -1596,12 +1593,12 @@ test('RC11: payment reveal recovers from a nonce gap by re-broadcasting at conti
     disputeCounterProposerIsLeft: false,
     starterInitialArgumentsCommitment: emptyArguments,
     starterCounterArgumentsCommitment: emptyArguments,
-    starterCounterProofCommitment: emptyCounterProofCommitment,
+    starterCounterProofbodyHash: noCounterBody,
     disputeStartedByLeft: true,
   };
   const disputeLog = disputeStartedInterface.encodeEventLog(disputeStartedInterface.getEvent('DisputeStarted'), [
     watchedEntityId, counterentity, 1n, true, initialProofbodyHash, watchSeed, '0x', '0x',
-    emptyCounterProofCommitment, 100n, disputeStartTimestamp, 4, 6, '0x',
+    noCounterBody, 100n, disputeStartTimestamp, 4, 6, '0x',
   ]);
   const submittedNonces: bigint[] = [];
   const sweepResult = await runWatchtowerSweep(store, {

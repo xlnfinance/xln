@@ -502,7 +502,7 @@ describe('cross-jurisdiction hashledger swap', () => {
       sig: '0x',
       starterInitialArguments: '0x',
       starterCounterArguments: '0x',
-      starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+      starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
     });
     const disputeStartedEvent: JurisdictionEvent = {
       type: 'DisputeStarted',
@@ -515,7 +515,7 @@ describe('cross-jurisdiction hashledger swap', () => {
         initialProofbody: proofbodyWithEvaluator,
         starterInitialArguments: '0x',
         starterCounterArguments: '0x',
-        starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+        starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
         disputeTimeout: 1700000020,
         disputeStartTimestamp: 1700000000,
         leftResponseSeconds: 10,
@@ -645,7 +645,7 @@ describe('cross-jurisdiction hashledger swap', () => {
         initialProofbody: initialProof.proofBodyStruct,
         starterInitialArguments: '0x',
         starterCounterArguments: '0x',
-        starterCounterProofCommitment: ethers.ZeroHash,
+        starterCounterProofbodyHash: ethers.ZeroHash,
         disputeTimeout: startSec + 90_000,
         disputeStartTimestamp: startSec,
         leftResponseSeconds: account.state.disputeConfig.leftResponseSeconds,
@@ -740,7 +740,7 @@ describe('cross-jurisdiction hashledger swap', () => {
     ownStart.jBatchState!.sentBatch!.batch.disputeStarts.push({
       counterentity: sourceUser, nonce: 2, proposerIsLeft: counterProposerIsLeft, proofbodyHash: counterProof.proofBodyHash,
       initialProofbody: counterProof.proofBodyStruct, watchSeed: account.state.watchSeed, sig: '0x',
-      starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofCommitment: ethers.ZeroHash,
+      starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofbodyHash: ethers.ZeroHash,
     });
     const raced = await applyJEventRange(ownStart, {
       from: sourceHubSigner, event: disputeStartedEvent, observedAt: env.state.timestamp,
@@ -859,7 +859,7 @@ describe('cross-jurisdiction hashledger swap', () => {
     await observe(2, startSec, { type: 'DisputeStarted', data: {
       sender: sourceUser, counterentity: sourceHub, nonce: '1', proposerIsLeft: true,
       proofbodyHash, initialProofbody: proofBodyStruct, watchSeed: account.state.watchSeed,
-      starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofCommitment: ethers.ZeroHash,
+      starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofbodyHash: ethers.ZeroHash,
       disputeStartTimestamp: startSec, disputeTimeout: startSec + 90_000, ...clock,
     } });
     await expect(broadcast()).rejects.toThrow('SENT_BATCH_PENDING');
@@ -945,7 +945,7 @@ describe('cross-jurisdiction hashledger swap', () => {
         rightArguments: '0x',
         starterInitialArguments: '0x',
         starterCounterArguments: '0x',
-        starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+        starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
       },
     ];
     const finalizedEvent: JurisdictionEvent = {

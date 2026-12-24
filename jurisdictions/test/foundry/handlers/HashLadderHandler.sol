@@ -194,7 +194,7 @@ contract HashLadderHandler is CommonBase, StdCheats, StdUtils {
       sig: _hanko(cp, h),
       starterInitialArguments: "",
       starterCounterArguments: "",
-      starterCounterProofCommitment: bytes32(0)
+      starterCounterProofbodyHash: bytes32(0)
     });
 
     if (_submit(from, b)) {

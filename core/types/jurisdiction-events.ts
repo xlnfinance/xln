@@ -198,7 +198,7 @@ export type JurisdictionEvent =
         watchSeed: string;
         starterInitialArguments: string;
         starterCounterArguments: string;
-        starterCounterProofCommitment: string;
+        starterCounterProofbodyHash: string;
         initialProofbody: ProofBodyStruct;
         disputeTimeout: number;
         disputeStartTimestamp: number;

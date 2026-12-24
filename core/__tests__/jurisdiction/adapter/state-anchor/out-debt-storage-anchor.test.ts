@@ -197,7 +197,7 @@ test('a real dispute shortfall debt: history fold equals hash-bound queue, aggre
     sig: buildSingleSignerHanko(left.entityId, startHash, left.wallet.privateKey),
     starterInitialArguments: '0x',
     starterCounterArguments: '0x',
-    starterCounterProofCommitment: ethers.ZeroHash,
+    starterCounterProofbodyHash: ethers.ZeroHash,
   });
   const signedStart = prepareSignedBatch(start, right.entityId, right.wallet.privateKey, BigInt(CHAIN_ID), depository, 0n);
   await jAdapter.processBatch(right.entityId, signedStart.encodedBatch, signedStart.hankoData, signedStart.nextNonce);

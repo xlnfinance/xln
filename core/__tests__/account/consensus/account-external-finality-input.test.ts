@@ -145,7 +145,7 @@ test('DisputeStarted freezes the Account with the on-chain dispute clock', () =>
     jNonce: 9,
     starterInitialArguments: '0x1234',
     starterCounterArguments: '0x5678',
-    starterCounterProofCommitment: `0x${'00'.repeat(32)}`,
+    starterCounterProofbodyHash: `0x${'00'.repeat(32)}`,
     observedBlockNumber: 100,
     batchNonce: 3,
   });
@@ -164,7 +164,7 @@ test('DisputeStarted freezes the Account with the on-chain dispute clock', () =>
     jNonce: 9,
     starterInitialArguments: '0x1234',
     starterCounterArguments: '0x5678',
-    starterCounterProofCommitment: `0x${'00'.repeat(32)}`,
+    starterCounterProofbodyHash: `0x${'00'.repeat(32)}`,
     observedOnChain: true,
     observedBlockNumber: 100,
     batchNonce: 3,
@@ -190,7 +190,7 @@ test('invalid DisputeStarted finality leaves Account byte-identical', () => {
     jNonce: 1,
     starterInitialArguments: '0x',
     starterCounterArguments: '0x',
-    starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+    starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
     observedBlockNumber: 100,
   });
 
@@ -219,7 +219,7 @@ test('zero-window DisputeStarted accepts the exact same-second deadline', () => 
     jNonce: 1,
     starterInitialArguments: '0x',
     starterCounterArguments: '0x',
-    starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+    starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
     observedBlockNumber: 100,
   });
 

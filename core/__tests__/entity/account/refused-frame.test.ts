@@ -187,7 +187,7 @@ describe.each(SIDES)('a stale frame sent to a $side user', ({ userIsLeft }) => {
     account.activeDispute = {
       startedByLeft: !userIsLeft, initialNonce: started.nonce, initialProposerIsLeft: userIsLeft, initialProofbodyHash: started.body, jNonce: 0,
       disputeTimeout: LATE + DAY, disputeStartTimestamp: LATE, starterInitialArguments: '0x', starterCounterArguments: '0x',
-      starterCounterProofCommitment: `0x${'00'.repeat(32)}`, observedOnChain: true, finalizeQueued: false,
+      starterCounterProofbodyHash: `0x${'00'.repeat(32)}`, observedOnChain: true, finalizeQueued: false,
     };
     const { state } = user.replica;
     expect(selectFinalProof(state, state, account, hub.id, env)).toMatchObject({
@@ -966,7 +966,7 @@ describe.each(SIDES)('a Hub that serves from an older copy of its store, with a 
       startedByLeft: !userIsLeft, initialNonce: copy.counterpartyDisputeProofNonce!,
       initialProposerIsLeft: copy.counterpartyDisputeProofProposerIsLeft!, initialProofbodyHash: copy.counterpartyDisputeProofBodyHash!,
       jNonce: 0, disputeTimeout: now + DAY, disputeStartTimestamp: now, starterInitialArguments: '0x', starterCounterArguments: '0x',
-      starterCounterProofCommitment: `0x${'00'.repeat(32)}`, observedOnChain: true, finalizeQueued: false,
+      starterCounterProofbodyHash: `0x${'00'.repeat(32)}`, observedOnChain: true, finalizeQueued: false,
     };
     const { state } = user.replica;
     expect(selectFinalProof(state, state, account, hub.id, env)).toMatchObject({

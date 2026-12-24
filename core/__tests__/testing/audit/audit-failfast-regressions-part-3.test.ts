@@ -285,7 +285,7 @@ describe('audit fail-fast regressions', () => {
       jNonce: 7,
       starterInitialArguments: '0x',
       starterCounterArguments: '0x',
-      starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+      starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
       finalizeQueued: true,
     };
     state.accounts.set(counterpartyId, account);

@@ -190,7 +190,7 @@ fn started(
         watch_seed: body.watch_seed,
         starter_initial_arguments: Vec::new(),
         starter_counter_arguments: Vec::new(),
-        starter_counter_proof_commitment: [0; 32],
+        starter_counter_proofbody_hash: [0; 32],
         initial_proofbody: event_body(body),
         dispute_timeout: 130,
         dispute_start_timestamp: 100,
@@ -217,7 +217,7 @@ fn start_proof(hash: [u8; 32]) -> crate::j_batch::InitialDisputeProof {
         sig: vec![1],
         starter_initial_arguments: Vec::new(),
         starter_counter_arguments: Vec::new(),
-        starter_counter_proof_commitment: [0; 32],
+        starter_counter_proofbody_hash: [0; 32],
     }
 }
 

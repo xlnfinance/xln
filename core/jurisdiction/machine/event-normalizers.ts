@@ -89,7 +89,7 @@ const disputeStarted = defineEventNormalizer('DisputeStarted', data => {
     watchSeed: normalizeBytes32,
     starterInitialArguments: normalizeHexBytes,
     starterCounterArguments: normalizeHexBytes,
-    starterCounterProofCommitment: normalizeBytes32,
+    starterCounterProofbodyHash: normalizeBytes32,
     initialProofbody: normalizeProofBody,
     disputeTimeout: normalizeInt,
     disputeStartTimestamp: normalizeInt,

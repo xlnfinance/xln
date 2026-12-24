@@ -1,5 +1,5 @@
 {
-  "comment": "Which arguments of the dispute starter a final proof takes. Read by the Court test, TypeScript and Rust.",
+  "comment": "Which arguments of the dispute starter a final proof takes: the initial body takes the initial ones, the named counter body the counter ones, any other body none. Read by the Court test, TypeScript and Rust.",
   "started": {
     "body": "initial",
     "nonce": 7,
@@ -13,7 +13,7 @@
         "nonce": 7,
         "proposerIsLeft": false
       },
-      "bound": null,
+      "named": null,
       "takes": "initial"
     },
     {
@@ -23,7 +23,7 @@
         "nonce": 8,
         "proposerIsLeft": true
       },
-      "bound": null,
+      "named": null,
       "takes": "initial"
     },
     {
@@ -33,87 +33,77 @@
         "nonce": 7,
         "proposerIsLeft": true
       },
-      "bound": null,
+      "named": null,
       "takes": "initial"
     },
     {
-      "name": "the same body while our newer proposal is bound",
+      "name": "the same body while our newer proposal is named",
       "final": {
         "body": "initial",
         "nonce": 8,
         "proposerIsLeft": true
       },
-      "bound": {
-        "body": "newer",
-        "nonce": 9,
-        "proposerIsLeft": false
-      },
+      "named": "newer",
       "takes": "initial"
     },
     {
-      "name": "the same body even when it is bound itself",
+      "name": "the same body even when it is named itself",
       "final": {
         "body": "initial",
         "nonce": 8,
         "proposerIsLeft": true
       },
-      "bound": {
-        "body": "initial",
-        "nonce": 8,
-        "proposerIsLeft": true
-      },
+      "named": "initial",
       "takes": "initial"
     },
     {
-      "name": "the bound newer body",
+      "name": "the named newer body",
       "final": {
         "body": "newer",
         "nonce": 9,
         "proposerIsLeft": false
       },
-      "bound": {
-        "body": "newer",
-        "nonce": 9,
-        "proposerIsLeft": false
-      },
+      "named": "newer",
       "takes": "counter"
     },
     {
-      "name": "the bound newer body under another nonce",
+      "name": "the named newer body under another nonce",
       "final": {
         "body": "newer",
         "nonce": 10,
         "proposerIsLeft": false
       },
-      "bound": {
-        "body": "newer",
-        "nonce": 9,
-        "proposerIsLeft": false
-      },
-      "takes": "none"
+      "named": "newer",
+      "takes": "counter"
     },
     {
-      "name": "the bound newer body from the other proposer",
+      "name": "the named newer body from the other proposer",
       "final": {
         "body": "newer",
         "nonce": 9,
         "proposerIsLeft": true
       },
-      "bound": {
-        "body": "newer",
-        "nonce": 9,
-        "proposerIsLeft": false
-      },
-      "takes": "none"
+      "named": "newer",
+      "takes": "counter"
     },
     {
-      "name": "a newer body that nobody bound",
+      "name": "a newer body that nobody named",
       "final": {
         "body": "newer",
         "nonce": 9,
         "proposerIsLeft": false
       },
-      "bound": null,
+      "named": null,
+      "takes": "none"
+    },
+    {
+      "name": "a third body while our proposal is named",
+      "final": {
+        "body": "third",
+        "nonce": 10,
+        "proposerIsLeft": true
+      },
+      "named": "newer",
       "takes": "none"
     }
   ]

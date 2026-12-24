@@ -387,7 +387,7 @@ pub fn account_view(account: &AccountConsensus) -> Result<V, StateError> {
                         "initialProposerIsLeft",
                         "disputeTimeout",
                         "jNonce",
-                        "starterCounterProofCommitment",
+                        "starterCounterProofbodyHash",
                         "disputeStartTimestamp",
                         "observedOnChain",
                         "observedBlockNumber",

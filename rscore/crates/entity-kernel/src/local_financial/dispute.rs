@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 
 use ethabi::ethereum_types::U256;
-use sha3::{Digest, Keccak256};
 use xln_rscore_batch::ResidentAccountDisputeView;
 use xln_rscore_protocol::hex_util::{
     decode_canonical_hex_bytes, decode_hex_bytes_ascii, encode_hex_prefixed as hex,
@@ -291,8 +290,8 @@ fn active_dispute_value(
             text(&proof.starter_counter_arguments),
         ),
         (
-            "starterCounterProofCommitment".into(),
-            text(&proof.starter_counter_proof_commitment),
+            "starterCounterProofbodyHash".into(),
+            text(&proof.starter_counter_proofbody_hash),
         ),
         ("observedOnChain".into(), CanonicalValue::Bool(false)),
         ("finalizeQueued".into(), CanonicalValue::Bool(false)),
@@ -434,8 +433,8 @@ fn start_hanko_is_valid(
     .is_ok())
 }
 
-/// Our arguments for our unanswered proposal, and the commitment that names it. The peer may answer
-/// our start with it, and without the commitment the chain takes no arguments of ours. An ACK or a
+/// Our arguments for our unanswered proposal, and the hash of its body. The peer may answer our start
+/// with it, and unless the start names that body the chain takes no arguments of ours. An ACK or a
 /// refusal signs the committed body again, and for that body the chain takes the initial arguments.
 /// TS `buildCounterEvidence`.
 fn counter_evidence(
@@ -466,23 +465,7 @@ fn counter_evidence(
     if arguments.is_empty() || initial_arguments.len() + arguments.len() > MAX_ARGUMENT_BYTES {
         return Ok(NONE);
     }
-    Ok((
-        arguments,
-        counter_proof_commitment(rank, &draft.proof_body_hash),
-    ))
-}
-
-/// `Court._counterProofCommitment`: the one newer proof that the starter's counter arguments fit.
-fn counter_proof_commitment(
-    (nonce, proposer_is_left): (u64, bool),
-    body_hash: &[u8; 32],
-) -> [u8; 32] {
-    Keccak256::digest(ethabi::encode(&[
-        ethabi::Token::Uint(nonce.into()),
-        ethabi::Token::Bool(proposer_is_left),
-        ethabi::Token::FixedBytes(body_hash.to_vec()),
-    ]))
-    .into()
+    Ok((arguments, draft.proof_body_hash))
 }
 
 /// TS `handleDisputeStart`. The preparation paths call it with the view that
@@ -570,7 +553,7 @@ pub(super) fn start(
         Some(value) => sanitized(decode_hex_bytes_ascii(value).unwrap_or_default()),
         None => own_arguments(dispute)?,
     };
-    let (starter_counter_arguments, starter_counter_proof_commitment) = counter_evidence(
+    let (starter_counter_arguments, starter_counter_proofbody_hash) = counter_evidence(
         dispute,
         (stored.nonce, stored.proposer_is_left),
         &body_hash,
@@ -586,7 +569,7 @@ pub(super) fn start(
         sig: hanko,
         starter_initial_arguments,
         starter_counter_arguments,
-        starter_counter_proof_commitment,
+        starter_counter_proofbody_hash,
     };
     if !start_hanko_is_valid(
         state,

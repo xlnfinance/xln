@@ -90,7 +90,7 @@ try {
       sig: text(stale['sig']),
       starterInitialArguments: '0x',
       starterCounterArguments: '0x',
-      starterCounterProofCommitment: ZeroHash,
+      starterCounterProofbodyHash: ZeroHash,
     });
     const block = await provider.getBlock('latest');
     if (!block) throw Error('PUBLIC_P6_BLOCK_MISSING');
@@ -162,7 +162,7 @@ try {
       started.args.watchSeed !== submitted.watchSeed ||
       started.args.starterInitialArguments !== submitted.starterInitialArguments ||
       started.args.starterCounterArguments !== submitted.starterCounterArguments ||
-      started.args.starterCounterProofCommitment !== submitted.starterCounterProofCommitment
+      started.args.starterCounterProofbodyHash !== submitted.starterCounterProofbodyHash
     )
       throw Error('PUBLIC_P6_START_RECEIPT_MISMATCH');
     const timestamp = Number(started.args.disputeStartTimestamp);

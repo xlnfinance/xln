@@ -223,11 +223,7 @@ export const buildFinalProofPayload = (
     ? { leftArguments: '0x', rightArguments: '0x', warnings: [] }
     : buildDisputeArgumentsForCurrentState(account, env.state, selection.finalProofbodyHash);
   reportOptionalArgumentWarnings(env, counterpartyId, builtArguments.warnings);
-  const starterArguments = starterArgumentsFor(activeDispute, {
-    nonce: selection.finalNonce,
-    proposerIsLeft: selection.proposerIsLeft,
-    proofBodyHash: selection.finalProofbodyHash,
-  });
+  const starterArguments = starterArgumentsFor(activeDispute, selection.finalProofbodyHash);
   const otherArguments = callerIsStarter
     ? '0x'
     : activeDispute.startedByLeft

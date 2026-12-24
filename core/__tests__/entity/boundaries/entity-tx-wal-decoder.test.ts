@@ -81,7 +81,7 @@ describe('persisted EntityTx decoder', () => {
       type: 'disputeStart',
       data: {
         counterpartyEntityId: counterpartyId,
-        starterCounterProofCommitment: hash,
+        starterCounterProofbodyHash: hash,
       },
     }, 'WAL_DISPUTE_START')).toThrow('WAL_DISPUTE_START_DATA_FIELDS');
   });

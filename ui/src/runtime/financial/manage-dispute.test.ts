@@ -16,7 +16,7 @@ const placeholder: NonNullable<DisputeDoc['activeDispute']> = {
   initialProposerIsLeft: true,
   disputeTimeout: 0,
   jNonce: 0,
-  starterCounterProofCommitment: `0x${'00'.repeat(32)}`,
+  starterCounterProofbodyHash: `0x${'00'.repeat(32)}`,
   observedOnChain: false,
   finalizeQueued: false,
 };

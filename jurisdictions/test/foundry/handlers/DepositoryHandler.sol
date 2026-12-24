@@ -599,7 +599,7 @@ contract DepositoryHandler is CommonBase, StdCheats, StdUtils {
       sig: _hanko(cp, h),
       starterInitialArguments: "",
       starterCounterArguments: "",
-      starterCounterProofCommitment: bytes32(0)
+      starterCounterProofbodyHash: bytes32(0)
     });
 
     uint256 pi = pairIndex(from, cp);
@@ -772,7 +772,7 @@ contract DepositoryHandler is CommonBase, StdCheats, StdUtils {
       sig: _hanko(cp, XlnHanko.disputeProofHash(address(dep), key, nonce, proposerIsLeft, pbHash, watchSeed)),
       starterInitialArguments: "",
       starterCounterArguments: "",
-      starterCounterProofCommitment: bytes32(0)
+      starterCounterProofbodyHash: bytes32(0)
     });
     if (!_submit(from, start)) return;
     _bump("disputeStart");

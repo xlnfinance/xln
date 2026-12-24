@@ -387,7 +387,7 @@ describe('Depository', () => {
             sig: signEntityHash(right.entityId, startHash, right.privateKey),
             starterInitialArguments: leftArguments,
             starterCounterArguments: '0x',
-        starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+        starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
           },
         ],
       }),
@@ -442,7 +442,7 @@ describe('Depository', () => {
         counterentity: owner.entityId, nonce: 1n, proposerIsLeft: !startedByLeft,
         proofbodyHash: initialProofbodyHash, initialProofbody, watchSeed: TEST_WATCH_SEED,
         sig: signEntityHash(owner.entityId, initialHash, owner.privateKey),
-        starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofCommitment: ethers.ZeroHash,
+        starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofbodyHash: ethers.ZeroHash,
       }],
     }));
     await depository.connect(starter.signer).processBatch(start.entityId, start.encodedBatch, start.hankoData, start.nonce);
@@ -570,7 +570,7 @@ describe('Depository', () => {
           sig: startSig,
           starterInitialArguments,
           starterCounterArguments: '0x',
-        starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+        starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
         },
       ],
     });
@@ -693,7 +693,7 @@ describe('Depository', () => {
         sig: signEntityHash(left.entityId, startHash, left.privateKey),
         starterInitialArguments: '0x',
         starterCounterArguments: '0x',
-        starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+        starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
       }],
     }));
     await depository.connect(right.signer).processBatch(start.entityId, start.encodedBatch, start.hankoData, start.nonce);
@@ -842,7 +842,7 @@ describe('Depository', () => {
           sig: startSig,
           starterInitialArguments: '0x',
           starterCounterArguments: '0x',
-        starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+        starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
         },
       ],
     });
@@ -960,7 +960,7 @@ describe('Depository', () => {
           sig: startSig,
           starterInitialArguments,
           starterCounterArguments: '0x',
-        starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+        starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
         },
       ],
     });
@@ -1135,7 +1135,7 @@ describe('Depository', () => {
           sig: startSig,
           starterInitialArguments,
           starterCounterArguments: '0x',
-        starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+        starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
         },
       ],
     });
@@ -1198,7 +1198,7 @@ describe('Depository', () => {
       const startBatch = emptyBatch({
         disputeStarts: [{
           counterentity: right.entityId, nonce, proofbodyHash: bodyHash, initialProofbody: body, watchSeed: TEST_WATCH_SEED, sig,
-          starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofCommitment: ethers.ZeroHash,
+          starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofbodyHash: ethers.ZeroHash,
         }],
       });
       const start = await signDepositoryBatch(depository, left.entityId, left.privateKey, startBatch);
@@ -1447,7 +1447,7 @@ describe('Depository', () => {
         sig: signEntityHash(right.entityId, startHash, right.privateKey),
         starterInitialArguments: '0x',
         starterCounterArguments: '0x',
-        starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+        starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
       }],
     }));
     await depository.connect(left.signer).processBatch(start.entityId, start.encodedBatch, start.hankoData, start.nonce);
@@ -1610,7 +1610,7 @@ describe('Depository', () => {
             sig: signEntityHash(right.entityId, innerHash, right.privateKey),
             starterInitialArguments: '0x',
             starterCounterArguments: '0x',
-            starterCounterProofCommitment: ethers.ZeroHash,
+            starterCounterProofbodyHash: ethers.ZeroHash,
           },
         ],
       }),

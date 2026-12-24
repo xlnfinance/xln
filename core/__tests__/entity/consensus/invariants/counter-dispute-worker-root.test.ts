@@ -50,7 +50,7 @@ async function counterRoot(workers: number, pendingStart = false) {
       disputeStartTimestamp: 1_700_000_000,
       starterInitialArguments: '0x',
       starterCounterArguments: '0x',
-      starterCounterProofCommitment: `0x${'00'.repeat(32)}`,
+      starterCounterProofbodyHash: `0x${'00'.repeat(32)}`,
       observedOnChain: true,
       finalizeQueued: true,
     };
@@ -84,7 +84,7 @@ async function counterRoot(workers: number, pendingStart = false) {
         offdeltas: proof.proofBodyStruct.offdeltas.map(value => encodeInt512(decodeInt512(value) - 1n)),
       },
       watchSeed: account.state.watchSeed,
-      starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofCommitment: ZeroHash,
+      starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofbodyHash: ZeroHash,
       disputeStartTimestamp: 1_700_000_000, disputeTimeout: 1_700_000_020,
       leftResponseSeconds: 10, rightResponseSeconds: 10,
     } };

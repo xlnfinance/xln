@@ -65,7 +65,7 @@ const buildBatch = (ops: Ops): JBatch => ({
   })),
   disputeStarts: (ops.starts ?? []).map(byte => ({
     counterentity: entity(byte), nonce: 1, proposerIsLeft: true, proofbodyHash: entity('55'), watchSeed: entity('66'), sig: '0x66',
-    initialProofbody: EMPTY_BODY, starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofCommitment: entity('00'),
+    initialProofbody: EMPTY_BODY, starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofbodyHash: entity('00'),
   })),
   disputeFinalizations: [...(ops.waitingExits ?? []).map(byte => exit(byte, NOT_DUE)), ...(ops.dueExits ?? []).map(byte => exit(byte))],
   reserveToCollateral: ops.deposits?.length
@@ -111,7 +111,7 @@ export const executeBroadcastOrderVectors = async () => Promise.all(cases.map(as
     account.status = 'disputed';
     account.activeDispute = {
       startedByLeft: true, initialProofbodyHash: entity('55'), initialNonce: 1, initialProposerIsLeft: true, disputeTimeout,
-      jNonce: 5, starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofCommitment: entity('00'),
+      jNonce: 5, starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofbodyHash: entity('00'),
     };
   }
   state.jBatchState = {

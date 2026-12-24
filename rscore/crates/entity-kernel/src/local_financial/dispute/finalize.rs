@@ -14,9 +14,9 @@ use super::super::types::{
     AccountEnvelopeMutation, DisputeFinalizeEntityTx, LocalAccountFinancialView,
 };
 use super::{
-    ZERO_WORD, any_batch, bytes, clause_evaluator, committed_body, counter_proof_commitment,
-    entity_word, invalid, last4, note_sent_batch, object, parenthesized, proof_digest,
-    push_broadcast, readiness_issues, schedule_deadline, set_object_field, status, view, word,
+    ZERO_WORD, any_batch, bytes, clause_evaluator, committed_body, entity_word, invalid, last4,
+    note_sent_batch, object, parenthesized, proof_digest, push_broadcast, readiness_issues,
+    schedule_deadline, set_object_field, status, view, word,
 };
 use crate::j_batch::{FinalDisputeProof, JBatchState, ProofBody};
 use crate::{EntityFrameEvent, EntityKernelError, EntityStateSlice, LocalEntityOutput};
@@ -38,7 +38,7 @@ pub(crate) struct ActiveDispute {
     selected_counter: Option<(bool, [u8; 32])>,
     starter_initial_arguments: Vec<u8>,
     pub(crate) starter_counter_arguments: Vec<u8>,
-    starter_counter_commitment: [u8; 32],
+    starter_counter_proofbody_hash: [u8; 32],
 }
 
 impl ActiveDispute {
@@ -75,16 +75,18 @@ impl ActiveDispute {
             selected_counter: selected_role.zip(hash("selectedCounterProofbodyHash")?),
             starter_initial_arguments: arguments("starterInitialArguments")?,
             starter_counter_arguments: arguments("starterCounterArguments")?,
-            starter_counter_commitment: hash("starterCounterProofCommitment")?.unwrap_or(ZERO_WORD),
+            starter_counter_proofbody_hash: hash("starterCounterProofbodyHash")?
+                .unwrap_or(ZERO_WORD),
         })
     }
 
-    /// The only starter arguments that the chain takes with this final proof
+    /// The only starter arguments that the chain takes with this final body: the initial body takes
+    /// the initial arguments, the named counter body takes the counter arguments, any other none
     /// (`Court._counterStarterArgumentsCommitment`, TS `starterArgumentsFor`).
-    pub(super) fn starter_arguments_for(&self, rank: (u64, bool), body_hash: &[u8; 32]) -> Vec<u8> {
+    pub(super) fn starter_arguments_for(&self, body_hash: &[u8; 32]) -> Vec<u8> {
         if *body_hash == self.initial_hash {
             self.starter_initial_arguments.clone()
-        } else if counter_proof_commitment(rank, body_hash) == self.starter_counter_commitment {
+        } else if *body_hash == self.starter_counter_proofbody_hash {
             self.starter_counter_arguments.clone()
         } else {
             Vec::new()
@@ -419,7 +421,7 @@ fn final_dispute_proof(
     proof: FinalProof,
 ) -> Result<FinalDisputeProof, EntityKernelError> {
     let (nonce, proposer_is_left) = proof.rank;
-    let starter_arguments = active.starter_arguments_for(proof.rank, &proof.body_hash);
+    let starter_arguments = active.starter_arguments_for(&proof.body_hash);
     let other_arguments = if dispute.owner_is_left == active.started_by_left {
         Vec::new()
     } else {

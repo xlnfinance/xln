@@ -206,7 +206,7 @@ describe('canonical account state root', () => {
       jNonce: 1,
       starterInitialArguments: '0x',
       starterCounterArguments: '0x',
-        starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+        starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
     };
     expect(computeAccountStateRoot(disputed.state)).toBe(bilateralRoot);
     expect(computeEntityAccountValueHash(disputed)).not.toBe(overlayRoot);

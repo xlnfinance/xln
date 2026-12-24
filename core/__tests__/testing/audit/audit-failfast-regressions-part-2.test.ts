@@ -1773,7 +1773,7 @@ describe('audit fail-fast regressions', () => {
       sig: '0x1234',
       starterInitialArguments: '0x',
       starterCounterArguments: '0x',
-        starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
+        starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
     });
     const finalizationCounterparties = Array.from(
       { length: 8 },

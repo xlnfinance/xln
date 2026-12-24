@@ -357,7 +357,7 @@ fn start_wire_rejects_a_counter_commitment_override() {
                 CanonicalValue::String(PEER.into()),
             ),
             (
-                "starterCounterProofCommitment".into(),
+                "starterCounterProofbodyHash".into(),
                 CanonicalValue::String(format!("0x{}", "11".repeat(32))),
             ),
         ]),
@@ -1107,16 +1107,6 @@ fn a_payment_that_may_still_be_revealed_holds_the_dispute_open() {
     }
 }
 
-/// `Court._counterProofCommitment`.
-/// The same bytes as `counterProofCommitment` in `dispute-starter-queued-fill.test.ts`.
-#[test]
-fn the_commitment_names_the_newer_proof_with_the_bytes_that_typescript_uses() {
-    assert_eq!(
-        hex(&counter_proof_commitment((8, true), &[0x5a; 32])),
-        "0x195bf090dfde5fc204584c1e7aa364c2df8a6c300fa58913ae4b8a3e7bca1cfd"
-    );
-}
-
 /// Which starter arguments a final proof takes. The Court test and TypeScript read the same file.
 #[test]
 fn a_final_proof_takes_the_starter_arguments_that_the_court_expects() {
@@ -1124,36 +1114,29 @@ fn a_final_proof_takes_the_starter_arguments_that_the_court_expects() {
         "../../../../../../core/__tests__/rscore/starter-arguments-vectors.json"
     ))
     .expect("vectors");
-    let proof = |value: &serde_json::Value| {
-        let hash = match value["body"].as_str().expect("body") {
-            "initial" => [1; 32],
-            "newer" => [2; 32],
-            other => panic!("unknown body {other}"),
-        };
-        let rank = (
-            value["nonce"].as_u64().expect("nonce"),
-            value["proposerIsLeft"].as_bool().expect("proposer"),
-        );
-        (rank, hash)
+    let body = |value: &serde_json::Value| match value.as_str().expect("body") {
+        "initial" => [1; 32],
+        "newer" => [2; 32],
+        "third" => [3; 32],
+        other => panic!("unknown body {other}"),
     };
+    let started = &vectors["started"];
     let cases = vectors["cases"].as_array().expect("cases");
     assert!(!cases.is_empty());
     for case in cases {
-        let (started, initial_hash) = proof(&vectors["started"]);
-        let mut row = Case::new(0).disputed(true, started.0, initial_hash, 100);
+        let nonce = started["nonce"].as_u64().expect("nonce");
+        let mut row = Case::new(0).disputed(true, nonce, body(&started["body"]), 100);
         let text = |value: &str| CanonicalValue::String(value.into());
         row.set_active("starterInitialArguments", text("0x11"));
-        if !case["bound"].is_null() {
-            let (rank, hash) = proof(&case["bound"]);
+        if !case["named"].is_null() {
             row.set_active("starterCounterArguments", text("0x22"));
             row.set_active(
-                "starterCounterProofCommitment",
-                text(&hex(&counter_proof_commitment(rank, &hash))),
+                "starterCounterProofbodyHash",
+                text(&hex(&body(&case["named"]))),
             );
         }
         let active = finalize::ActiveDispute::read(row.view.active_dispute.as_ref().unwrap())
             .expect("active dispute");
-        let (rank, hash) = proof(&case["final"]);
         let expected: &[u8] = match case["takes"].as_str().expect("takes") {
             "initial" => &[0x11],
             "counter" => &[0x22],
@@ -1161,7 +1144,7 @@ fn a_final_proof_takes_the_starter_arguments_that_the_court_expects() {
             other => panic!("unknown arguments {other}"),
         };
         assert_eq!(
-            active.starter_arguments_for(rank, &hash),
+            active.starter_arguments_for(&body(&case["final"]["body"])),
             expected,
             "{}",
             case["name"]
@@ -1195,24 +1178,21 @@ fn start_binds_our_arguments_to_our_unanswered_proposal() {
         case.start().expect("start");
         let proof = case.batch().dispute_starts.remove(0);
         assert!(!proof.starter_initial_arguments.is_empty());
-        let bound = proof.starter_counter_proof_commitment;
+        let bound = proof.starter_counter_proofbody_hash;
         let expected = if bound == ZERO_WORD {
             Vec::new()
         } else {
             proof.starter_initial_arguments
         };
         assert_eq!(proof.starter_counter_arguments, expected);
-        (
-            bound,
-            counter_proof_commitment((nonce, proposer_is_left), &next_hash),
-        )
+        (bound, next_hash)
     };
     let (bound, expected) = start(8, true, false, true);
     assert_eq!(bound, expected);
     // At one nonce the left proposer wins, as in the court.
     let (bound, expected) = start(7, true, false, true);
     assert_eq!(bound, expected);
-    // The chain takes the initial arguments for the committed body, so the one commitment is not spent on it.
+    // The chain takes the initial arguments for the committed body, so the start does not name it.
     assert_eq!(start(8, true, true, true).0, ZERO_WORD);
     // It does not outrank the peer's proof, or it cannot be rebuilt.
     assert_eq!(start(7, false, false, true).0, ZERO_WORD);
@@ -1249,9 +1229,6 @@ fn counter_arguments_that_do_not_fit_are_left_out() {
             .expect("counter evidence")
     };
     let room = MAX_ARGUMENT_BYTES - own.len();
-    assert_eq!(
-        evidence(room),
-        (own, counter_proof_commitment((8, true), &hash))
-    );
+    assert_eq!(evidence(room), (own, hash));
     assert_eq!(evidence(room + 1), (Vec::new(), ZERO_WORD));
 }

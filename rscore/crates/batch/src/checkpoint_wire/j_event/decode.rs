@@ -235,7 +235,7 @@ fn decode_dispute_started(fields: &[AbiValue]) -> Result<JurisdictionEvent, JEve
         watch_seed: fixed(&row[7], "WATCH_SEED")?,
         starter_initial_arguments: raw_bytes(&row[8], "STARTER_INITIAL_ARGUMENTS")?,
         starter_counter_arguments: raw_bytes(&row[9], "STARTER_COUNTER_ARGUMENTS")?,
-        starter_counter_proof_commitment: fixed(&row[10], "COUNTER_PROOF_COMMITMENT")?,
+        starter_counter_proofbody_hash: fixed(&row[10], "COUNTER_PROOF_COMMITMENT")?,
         initial_proofbody: proof_body(&row[11])?,
         dispute_timeout: u64_value(&row[12], "DISPUTE_TIMEOUT")?,
         dispute_start_timestamp: u64_value(&row[13], "DISPUTE_START_TIMESTAMP")?,

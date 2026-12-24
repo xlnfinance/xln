@@ -445,7 +445,7 @@ type WatchtowerDepositoryContract = {
     disputeCounterProposerIsLeft: boolean;
     starterInitialArgumentsCommitment: string;
     starterCounterArgumentsCommitment: string;
-    starterCounterProofCommitment: string;
+    starterCounterProofbodyHash: string;
     disputeStartedByLeft: boolean;
   }>;
   // The one dispute call of a tower: it answers a dispute and never starts one. Whoever starts a dispute chooses its state,
@@ -658,7 +658,7 @@ type ActiveDisputeContext = {
   watchSeed: string;
   starterInitialArguments: string;
   starterCounterArguments: string;
-  starterCounterProofCommitment: string;
+  starterCounterProofbodyHash: string;
   startedByLeft: boolean;
   initialProposerIsLeft: boolean;
 };
@@ -677,7 +677,7 @@ type OnchainDisputeAccount = {
   disputeCounterProposerIsLeft: boolean;
   starterInitialArgumentsCommitment: string;
   starterCounterArgumentsCommitment: string;
-  starterCounterProofCommitment: string;
+  starterCounterProofbodyHash: string;
   disputeStartedByLeft: boolean;
 };
 
@@ -785,7 +785,7 @@ const findActiveDisputeContext = async (
         const watchSeed = normalizeHex32(parsed.args[5], 'EVENT_WATCH_SEED');
         const starterInitialArguments = String(parsed.args[6] || '0x');
         const starterCounterArguments = String(parsed.args[7] || '0x');
-        const starterCounterProofCommitment = String(parsed.args[8]).toLowerCase();
+        const starterCounterProofbodyHash = String(parsed.args[8]).toLowerCase();
         const eventDisputeTimeout = BigInt(parsed.args[9]);
         const eventDisputeStartTimestamp = BigInt(parsed.args[10]);
         const eventLeftResponseSeconds = BigInt(parsed.args[11]);
@@ -815,7 +815,7 @@ const findActiveDisputeContext = async (
         if (
           initialCommitment.toLowerCase() !== account.starterInitialArgumentsCommitment.toLowerCase() ||
           counterCommitment.toLowerCase() !== account.starterCounterArgumentsCommitment.toLowerCase()
-          || starterCounterProofCommitment !== account.starterCounterProofCommitment.toLowerCase()
+          || starterCounterProofbodyHash !== account.starterCounterProofbodyHash.toLowerCase()
         ) continue;
         if (encodeDisputeHash(
           initialNonce,
@@ -828,7 +828,7 @@ const findActiveDisputeContext = async (
           disputeStartTimestamp,
           initialCommitment,
           counterCommitment,
-          account.starterCounterProofCommitment,
+          account.starterCounterProofbodyHash,
           account.disputeCounterNonce,
           account.disputeCounterProofbodyHash,
           account.disputeCounterProposerIsLeft,
@@ -841,7 +841,7 @@ const findActiveDisputeContext = async (
           watchSeed,
           starterInitialArguments,
           starterCounterArguments,
-          starterCounterProofCommitment,
+          starterCounterProofbodyHash,
           startedByLeft,
           initialProposerIsLeft,
         });
@@ -1622,11 +1622,7 @@ const submitCounterDisputeTx = async (opened: OpenAppointment): Promise<void> =>
   const otherArguments = disputeContext.startedByLeft
     ? remedy.latestProof.rightArguments
     : remedy.latestProof.leftArguments;
-  const starterArguments = starterArgumentsFor(disputeContext, {
-    nonce: remedy.latestProof.finalNonce,
-    proposerIsLeft: remedy.latestProof.proposerIsLeft,
-    proofBodyHash: computeProofBodyHash(remedy.latestProof.finalProofbody),
-  });
+  const starterArguments = starterArgumentsFor(disputeContext, computeProofBodyHash(remedy.latestProof.finalProofbody));
   const finalizationArg = {
     counterentity: remedy.latestProof.counterentity,
     initialNonce: disputeContext.initialNonce,

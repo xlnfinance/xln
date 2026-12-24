@@ -93,7 +93,7 @@ const frameFor = (account: AccountDoc): RuntimeAdapterViewFrame => {
 
 const placeholder: Dispute = {
   startedByLeft: true, initialProofbodyHash: HASH, initialNonce: 5, initialProposerIsLeft: true,
-  disputeTimeout: 0, jNonce: 4, starterCounterProofCommitment: HASH,
+  disputeTimeout: 0, jNonce: 4, starterCounterProofbodyHash: HASH,
   observedOnChain: false, observedBlockNumber: 0, batchNonce: 2, finalizeQueued: false,
 };
 

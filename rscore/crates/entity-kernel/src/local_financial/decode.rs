@@ -416,7 +416,7 @@ fn prepare_dispute(tx: &CanonicalEntityTx) -> Result<LocalEntityFinancialTx, Ent
 fn dispute_start(tx: &CanonicalEntityTx) -> Result<LocalEntityFinancialTx, EntityKernelError> {
     const KIND: &str = "disputeStart";
     let data = object(frame_data(tx, KIND)?, KIND)?;
-    // `starterCounterProofCommitment` is derived from an already signed newer
+    // `starterCounterProofbodyHash` is derived from an already signed newer
     // proof. Accepting it here would authorize a value absent from the peer
     // Hanko and fork TS admission from native execution.
     exact_fields(

@@ -190,7 +190,7 @@ export function validateJBatch(value: unknown, code: string): asserts value is J
     sig: string,
     starterInitialArguments: string,
     starterCounterArguments: string,
-    starterCounterProofCommitment: string,
+    starterCounterProofbodyHash: string,
   });
   validateRecordArray(batch['counterDisputes'], `${code}_COUNTER_DISPUTES`, {
     counterentity: string,

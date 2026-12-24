@@ -106,7 +106,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     bytes32 watchSeed,
     bytes starterInitialArguments,
     bytes starterCounterArguments,
-    bytes32 starterCounterProofCommitment,
+    bytes32 starterCounterProofbodyHash,
     uint256 disputeTimeout,
     uint256 disputeStartTimestamp,
     uint32 leftResponseSeconds,

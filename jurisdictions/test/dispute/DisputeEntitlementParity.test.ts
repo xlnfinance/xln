@@ -188,7 +188,7 @@ const startAccountDispute = async (
       sig: buildSingleSignerHanko(pair.right.entityId, startHash, pair.right.privateKey),
       starterInitialArguments: args.leftArguments,
       starterCounterArguments: '0x',
-      starterCounterProofCommitment: ethers.ZeroHash,
+      starterCounterProofbodyHash: ethers.ZeroHash,
     }],
   }));
 
@@ -858,7 +858,7 @@ describe('Dispute entitlement: TS mirror == Depository finalization', () => {
         sig: buildSingleSignerHanko(pair.left.entityId, rightStartDigest, pair.left.privateKey),
         starterInitialArguments: abi.encode(['bytes[]'], [[]]),
         starterCounterArguments: '0x',
-        starterCounterProofCommitment: ethers.ZeroHash,
+        starterCounterProofbodyHash: ethers.ZeroHash,
       }],
     }));
     const batch = initJBatch();

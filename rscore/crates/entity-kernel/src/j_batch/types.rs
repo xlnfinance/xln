@@ -183,7 +183,7 @@ pub struct InitialDisputeProof {
     pub sig: Vec<u8>,
     pub starter_initial_arguments: Vec<u8>,
     pub starter_counter_arguments: Vec<u8>,
-    pub starter_counter_proof_commitment: Word,
+    pub starter_counter_proofbody_hash: Word,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

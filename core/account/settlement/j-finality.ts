@@ -87,7 +87,7 @@ export const applyAccountDisputeStarted = (
     jNonce: finality.jNonce,
     starterInitialArguments: finality.starterInitialArguments,
     starterCounterArguments: finality.starterCounterArguments,
-    starterCounterProofCommitment: finality.starterCounterProofCommitment,
+    starterCounterProofbodyHash: finality.starterCounterProofbodyHash,
     observedOnChain: true,
     observedBlockNumber: finality.observedBlockNumber,
     ...(finality.batchNonce !== undefined
