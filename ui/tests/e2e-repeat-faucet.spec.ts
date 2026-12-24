@@ -52,7 +52,7 @@ test('faucet can fund twice on the same page without duplicate payments', { tag:
     await page.getByTestId('mode-pro').click();
     await expect(page.getByTestId('home-balance-breakdown')).toBeVisible();
     await expect(page.getByTestId('home-secured')).toHaveText('Collateral-backed$0.00');
-    await expect(page.getByTestId('home-risk')).toHaveText(`At risk$${count * 100}.00`);
+    await expect(page.getByTestId('home-risk')).toHaveText(`At risk $${count * 100}.00`);
     // A line is closed until a press opens it, and it stays open.
     if (count === 1) {
       await page.getByTestId('account-row').first().locator('.vv-press').first().click();
@@ -168,7 +168,7 @@ test(
       )
       .toEqual({ unsecured: '0', allCollateral: true, feeUnderCap: true, pending: false, mempool: 0 });
     await page.getByTestId('mode-pro').click();
-    await expect(page.getByTestId('home-risk')).toHaveText('At risk$0.00');
+    await expect(page.getByTestId('home-risk')).toHaveText('At risk $0.00');
 
     expect(requests).toHaveLength(5);
     expect(consensusWarnings).toEqual([]);
