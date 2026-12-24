@@ -50,11 +50,11 @@ import { paymentReviewHref, readPaymentFunding } from '../runtime/financial/paym
 import { batchFundsAccount, claimFundingSubmission, fundingSubmissionKey, releaseFundingSubmission, useFundingSubmission } from '../runtime/financial/funding-submission';
 
 const PLACE_LABEL: Record<MoveEndpoint, { title: string; hint: Record<'from' | 'to', string> }> = {
-	external: { title: 'Jurisdiction', hint: { from: 'In your own address', to: 'Any address on the network' } },
-	reserve: { title: 'Reserve', hint: { from: 'Held for you in the XLN contract', to: 'Held for you in the XLN contract' } },
+	external: { title: 'External on-chain', hint: { from: 'In your own address', to: 'Any address on the network' } },
+	reserve: { title: 'Reserve', hint: { from: 'Held for you in the xln contract', to: 'Held for you in the xln contract' } },
 	account: { title: 'Account', hint: { from: 'With a hub, backed by collateral', to: 'With a hub, for instant payments' } },
 };
-/** All nine transitions across Jurisdiction, Reserve and Account are offered. */
+/** All nine transitions across External on-chain, Reserve and Account are offered. */
 const isOffered = (from: MoveEndpoint, to: MoveEndpoint): boolean => isMoveRouteSupported(from, to);
 
 const isPlace = (value: string | null): value is MoveEndpoint => value === 'external' || value === 'reserve' || value === 'account';
@@ -229,7 +229,7 @@ export function Move() {
 		await submit(max ? 'approve-max' : 'approve', async () => {
 			if (max) await approveDepositoryMax(wallet.entityId, wallet.signerId, externalRow.tokenAddress, tokenId);
 			else await approveDepository(wallet.entityId, wallet.signerId, externalRow.tokenAddress, amount, tokenId);
-			toast(max ? `The XLN contract may now take any amount of ${meta.symbol} from your own address` : `The XLN contract may now take ${formatMoney(amount, meta.decimals)} ${meta.symbol} from your own address`);
+			toast(max ? `The xln contract may now take any amount of ${meta.symbol} from your own address` : `The xln contract may now take ${formatMoney(amount, meta.decimals)} ${meta.symbol} from your own address`);
 		});
 	};
 	const addToken = async (): Promise<void> => {
@@ -483,7 +483,7 @@ export function Move() {
 							<p className="note" style={{ marginTop: 12 }}>
 								{from === 'account'
 									? 'The hub signs first. Then the money moves on the network.'
-									: 'Your money is locked in the XLN contract for this account, and you can spend it at once.'}
+									: 'Your money is locked in the xln contract for this account, and you can spend it at once.'}
 							</p>
 						) : null}
 					</div>

@@ -6,7 +6,7 @@ import { Sheet } from './Sheet';
 import { Loading } from './Loading';
 
 const notice = (error: unknown): string =>
-  error instanceof Error && error.name === 'Error' ? error.message : 'Could not reach XLN Bridge. Start a new login.';
+  error instanceof Error && error.name === 'Error' ? error.message : 'Could not reach xln Bridge. Start a new login.';
 
 export function XlnLogin({ hash, onClose }: { hash: string; onClose: () => void }) {
   const runtimeId = useApp(s => s.activeVaultId);
@@ -66,7 +66,7 @@ export function XlnLogin({ hash, onClose }: { hash: string; onClose: () => void 
   const foreign = destination && destination.owner !== runtimeId;
   return (
     <Sheet
-      title={destination ? 'Allow withdrawals' : 'Login with XLN'}
+      title={destination ? 'Allow withdrawals' : 'Login with xln'}
       testId="xln-login"
       onClose={() => !busy && onClose()}
     >
@@ -76,8 +76,8 @@ export function XlnLogin({ hash, onClose }: { hash: string; onClose: () => void 
             {result === 'denied'
               ? 'Declined.'
               : code
-                ? 'Approved. Finish login on XLN Bridge.'
-                : 'Address allowed. Continue on XLN Bridge.'}
+                ? 'Approved. Finish login on xln Bridge.'
+                : 'Address allowed. Continue on xln Bridge.'}
           </strong>
           {request && code && (
             <>
@@ -88,7 +88,7 @@ export function XlnLogin({ hash, onClose }: { hash: string; onClose: () => void 
                 rel="noopener noreferrer"
                 data-testid="xln-login-return"
               >
-                Return to XLN Bridge
+                Return to xln Bridge
               </a>
               <div className="card" style={{ textAlign: 'center', padding: 18 }}>
                 <span className="caps">Or enter this code on the device where you started</span>
@@ -117,7 +117,7 @@ export function XlnLogin({ hash, onClose }: { hash: string; onClose: () => void 
           <div role="alert">
             {error ||
               (expired
-                ? 'This request expired. Start again on XLN Bridge.'
+                ? 'This request expired. Start again on xln Bridge.'
                 : foreign
                   ? 'This exchange account belongs to another wallet. Open that wallet to approve.'
                   : 'Unlock a local wallet to approve.')}
@@ -150,7 +150,7 @@ export function XlnLogin({ hash, onClose }: { hash: string; onClose: () => void 
           )}
           {entityId && !destination && (
             <div className="kv">
-              <span className="k">Receive in XLN</span>
+              <span className="k">Receive in xln</span>
               <span className="v mono" title={entityId}>
                 {entityId.slice(0, 10)}…{entityId.slice(-8)}
               </span>
@@ -182,7 +182,7 @@ export function XlnLogin({ hash, onClose }: { hash: string; onClose: () => void 
           </button>
         </>
       ) : (
-        <Loading rows={3} label="Verifying XLN Bridge…" />
+        <Loading rows={3} label="Verifying xln Bridge…" />
       )}
     </Sheet>
   );

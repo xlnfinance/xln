@@ -6,7 +6,7 @@ const sample = `# DEMO ONLY
 # This sample cannot connect to a VPN.
 
 [Demo]
-Name = XLN preview
+Name = xln preview
 Endpoint = vpn.invalid
 Enabled = false
 `;

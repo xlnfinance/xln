@@ -21,11 +21,11 @@ async function send(bridge: string, path: 'request' | 'decision', body: object, 
     signal,
     body: JSON.stringify(body),
   });
-  if (response.status === 410) throw new Error('Login request expired. Start again on XLN Bridge.');
+  if (response.status === 410) throw new Error('Login request expired. Start again on xln Bridge.');
   if (response.status === 409) throw new Error('This login request has already been answered.');
-  if (!response.ok) throw new Error('XLN Bridge could not verify this request. Start again on the bridge.');
+  if (!response.ok) throw new Error('xln Bridge could not verify this request. Start again on the bridge.');
   const result: unknown = await response.json();
-  if (!result || typeof result !== 'object') throw new Error('Invalid reply from XLN Bridge.');
+  if (!result || typeof result !== 'object') throw new Error('Invalid reply from xln Bridge.');
   return result as Record<string, unknown>;
 }
 
@@ -44,7 +44,7 @@ export async function loadBridgeRequest(hash: string, signal: AbortSignal): Prom
     expiresAt <= Date.now() ||
     expiresAt > Date.now() + 5 * 60_000
   ) {
-    throw new Error('Check your device time and request a new login on XLN Bridge.');
+    throw new Error('Check your device time and request a new login on xln Bridge.');
   }
   return { origin: bridge, walletOrigin, id, expiresAt, ...(destination ? { destination } : {}) };
 }
@@ -62,7 +62,7 @@ export async function answerBridgeRequest(
   const vault = state.activeVaultId;
   const seed = vault && state.sessionSeeds[vault];
   if (!env || !seed || vault !== runtimeId || env.runtimeId?.toLowerCase() !== runtimeId) {
-    throw new Error('Unlock the selected XLN wallet on this device.');
+    throw new Error('Unlock the selected xln wallet on this device.');
   }
   const signer = new Wallet(derivePrivateKey(seed, 0));
   if (signer.address.toLowerCase() !== runtimeId) throw new Error('The active wallet changed. Start again.');
@@ -77,12 +77,12 @@ export async function answerBridgeRequest(
   ) {
     throw new Error('The active wallet changed. Start again.');
   }
-  if (Date.now() >= request.expiresAt) throw new Error('Login request expired. Start again on XLN Bridge.');
+  if (Date.now() >= request.expiresAt) throw new Error('Login request expired. Start again on xln Bridge.');
   const body = { id: request.id, runtimeId, decision, signature, entityId };
   const result = await send(request.origin, 'decision', body, signal);
   if (result['status'] !== decision) throw new Error('The bridge did not confirm this decision.');
   if (decision === 'denied' || request.destination) return null;
   const { code } = result;
-  if (typeof code !== 'string' || !/^\d{6}$/.test(code)) throw new Error('Invalid reply from XLN Bridge.');
+  if (typeof code !== 'string' || !/^\d{6}$/.test(code)) throw new Error('Invalid reply from xln Bridge.');
   return code;
 }

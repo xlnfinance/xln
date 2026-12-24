@@ -95,7 +95,7 @@ export function Assets() {
       `faucet-${kind}`,
       kind === 'offchain'
         ? 'Payment requested. Your balance changes when the money of the hub arrives.'
-        : `Request accepted. Look at ${kind === 'reserve' ? 'your Reserve on Home' : 'your Jurisdiction balance'}.`,
+        : `Request accepted. Look at ${kind === 'reserve' ? 'your Reserve on Home' : 'your External on-chain balance'}.`,
       async () => {
         if (kind === 'offchain' && !canReceiveFaucet)
           throw new Error('This account cannot receive that much yet. Raise its limit first.');
@@ -121,7 +121,7 @@ export function Assets() {
           <div>
             <div className="card" data-testid="external-wallet">
               <div className="sect" style={{ marginTop: 0 }}>
-                <h3 className="caps">Jurisdiction</h3>
+                <h3 className="caps">External on-chain</h3>
                 <button type="button" className="more" onClick={requestExternalWalletRefresh}>
                   Refresh
                 </button>
@@ -142,7 +142,7 @@ export function Assets() {
               {external ? (
                 <>
                   <div className="kv">
-                    <span className="k">XLN contract</span>
+                    <span className="k">xln contract</span>
                     <span className="v mono" style={{ fontWeight: 400 }}>
                       {shortId(external.depository, 8, 6)}
                     </span>
@@ -282,7 +282,7 @@ export function Assets() {
             ) : null}
             {!faucetHub ? (
               <p className="note" role="status">
-                No account with a hub yet. Open one on Home to get test money there. Jurisdiction and Reserve work without
+                No account with a hub yet. Open one on Home to get test money there. External on-chain and Reserve work without
                 it.
               </p>
             ) : null}
@@ -312,7 +312,7 @@ export function Assets() {
                   : `Receive ${faucetMeta.symbol} from ${faucetHub?.label ?? 'hub'}`}
               </button>
               <details className="disclosure" open={!faucetOnly}>
-                <summary>Test money in Jurisdiction or Reserve</summary>
+                <summary>Test money in External on-chain or Reserve</summary>
                 <p className="note">
                   To pay with it, move it into an account first.
                 </p>
@@ -328,7 +328,7 @@ export function Assets() {
                     onClick={() => void faucet('erc20')}
                     data-testid="faucet-erc20"
                   >
-                    {busy === 'faucet-erc20' ? 'Asking…' : `Get ${faucetMeta.symbol} in Jurisdiction`}
+                    {busy === 'faucet-erc20' ? 'Asking…' : `Get ${faucetMeta.symbol} into External on-chain`}
                   </button>
                   <button
                     type="button"

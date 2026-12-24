@@ -122,7 +122,7 @@ function readRequest(input: unknown, context: BoardConsentContext, skewMs = 0): 
     !Array.isArray(input.members) ||
     input.members.length > MAX_BOARD_DIRECTORS
   ) {
-    throw new Error('Invalid XLN board invitation.');
+    throw new Error('Invalid xln board invitation.');
   }
   if (input.chainId !== context.chainId || address(input.registry) !== address(context.registry)) {
     throw new Error('Choose the network and registry shown in the invitation.');
@@ -158,7 +158,7 @@ export function parseBoardConsent(json: string, context: BoardConsentContext): B
   try {
     data = JSON.parse(json);
   } catch {
-    throw new Error('Paste a complete XLN board invitation.');
+    throw new Error('Paste a complete xln board invitation.');
   }
   const request = readRequest(data, context, INVITEE_CLOCK_SKEW_MS);
   requireSeat(request, context.signerId);

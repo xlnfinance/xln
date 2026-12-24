@@ -119,7 +119,7 @@ export function Sovereignty() {
 							<ValueBar position={everything} size="total" />
 						</div>
 						<div className="tiers">
-							<span><i className="sw c-coll" /> Jurisdiction <b className="num">{formatUsd(wallet.usd.onchain)}</b></span>
+							<span><i className="sw c-coll" /> External on-chain <b className="num">{formatUsd(wallet.usd.onchain)}</b></span>
 							<span><i className="sw c-coll" /> Reserve <b className="num">{formatUsd(wallet.usd.reserve)}</b></span>
 							<span><i className="sw c-coll" /> Collateral-backed <b className="num">{formatUsd(totals.secured)}</b></span>
 							<span data-testid="sovereignty-risk"><i className="sw c-risk" /> At risk <b className="num">{formatUsd(totals.risk)}</b></span>
@@ -177,7 +177,7 @@ export function Sovereignty() {
 							<span className="k">Network</span>
 							<span className="v" style={{ fontWeight: 400 }}>
 								{wallet.jurisdiction || '—'}
-								{core?.config?.jurisdiction?.depositoryAddress ? <span className="mono faint"> · XLN contract {shortId(core.config.jurisdiction.depositoryAddress, 6, 4)}</span> : null}
+								{core?.config?.jurisdiction?.depositoryAddress ? <span className="mono faint"> · xln contract {shortId(core.config.jurisdiction.depositoryAddress, 6, 4)}</span> : null}
 							</span>
 						</div>
 						<div className="kv">

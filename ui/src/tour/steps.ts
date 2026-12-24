@@ -80,7 +80,7 @@ const lessons: TourStep[] = [
     value: 'See how much of your balance is a promise of the hub and how much is locked for you.',
     prerequisite: 'Have an account with a hub.',
     example:
-      'Credit is a promise of the hub: you can pay with it at once. Collateral is money locked in the XLN contract: it stays yours even if the hub fails.',
+      'Credit is a promise of the hub: you can pay with it at once. Collateral is money locked in the xln contract: it stays yours even if the hub fails.',
     outcome: 'You can say how much of your balance is a promise and how much is locked.',
     guide: () => ({
       target: 'home-balance-breakdown',
@@ -95,7 +95,7 @@ const lessons: TourStep[] = [
     value: 'Turn a promise of the hub into locked money, so that it stays yours even if the hub fails.',
     prerequisite: 'Use your personal wallet. It needs an account with a hub.',
     example:
-      'Cover it asks the hub to lock as much money in the XLN contract as it owes you.',
+      'Cover it asks the hub to lock as much money in the xln contract as it owes you.',
     outcome: 'Your account shows more money secured by collateral.',
     guide: () => ({
       target: 'account-cover',

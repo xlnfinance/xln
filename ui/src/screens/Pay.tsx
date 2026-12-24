@@ -197,7 +197,7 @@ export function Pay() {
 			return;
 		}
 		void applyInvoice(value, true).then(applied => {
-			if (!applied) toast('This QR code is not an XLN payment link.', 'danger');
+			if (!applied) toast('This QR code is not an xln payment link.', 'danger');
 		});
 	}, [applyInvoice, location, navigate, toast]);
 

@@ -944,8 +944,8 @@ export function Swap() {
           {!inboundReady && receiveRequired > 0n && !receiveReason ? (
             <p className="note">
               {inboundCreditPreview
-                ? `To receive this, you let ${receivingHubLabel} owe you up to ${formatMoney(inboundCreditPreview.requiredLimit, wantMeta.decimals, 6)} ${wantMeta.symbol} (now ${formatMoney(inboundCreditPreview.currentLimit, wantMeta.decimals, 6)}) until it is backed in Jurisdiction. The limit stays after the swap.`
-                : `${receivingHubLabel} may owe you the received amount until it is backed in Jurisdiction.`}
+                ? `To receive this, you let ${receivingHubLabel} owe you up to ${formatMoney(inboundCreditPreview.requiredLimit, wantMeta.decimals, 6)} ${wantMeta.symbol} (now ${formatMoney(inboundCreditPreview.currentLimit, wantMeta.decimals, 6)}) until collateral backs it. The limit stays after the swap.`
+                : `${receivingHubLabel} may owe you the received amount until collateral backs it.`}
             </p>
           ) : null}
           {!inboundReady && inboundCreditPreview && !receiveReason && receivingOwnerId && receivingHubId ? (

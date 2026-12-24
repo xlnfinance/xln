@@ -223,7 +223,7 @@ export function Desk() {
               </tbody>
               <tfoot>
                 <tr>
-                  <td>Reserve · Jurisdiction</td>
+                  <td>Reserve · External on-chain</td>
                   <td className="num">{formatUsd(wallet.usd.reserve + wallet.usd.onchain)}</td>
                   <td className="num" style={{ color: 'var(--coll)' }}>
                     {formatUsd(wallet.usd.secured)}

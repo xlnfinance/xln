@@ -130,7 +130,7 @@ export function Networks() {
           <details>
             <summary>Add a network</summary>
             <p className="note">
-              Connect a network that already has the XLN contracts. Check the network and the addresses first.
+              Connect a network that already has the xln contracts. Check the network and the addresses first.
             </p>
             <form
               onSubmit={event => {

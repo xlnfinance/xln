@@ -189,7 +189,7 @@ export function StackManager() {
     <details className="card" data-testid="settings-stack-manager">
       <summary className="caps">Stack Manager</summary>
       <section data-testid="stack-manager-v1" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
-        <h3>Put the XLN contracts on a network</h3>
+        <h3>Put the xln contracts on a network</h3>
         {!authorized ? (
           <p className="note">
             Connect a remote runtime as its administrator first. The keys that pay for this stay there.

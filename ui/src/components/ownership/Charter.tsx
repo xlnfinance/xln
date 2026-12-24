@@ -70,7 +70,7 @@ export function Charter({ terms = defaults }: { terms?: Terms }) {
               <a href="https://delcode.delaware.gov/title8/c001/sc04/index.html#141" target="_blank" rel="noreferrer">
                 directors
               </a>
-              , bylaws, approvals and the stock ledger separately. XLN signer weights govern this wallet only.
+              , bylaws, approvals and the stock ledger separately. xln signer weights govern this wallet only.
             </li>
           </ul>
         </details>
