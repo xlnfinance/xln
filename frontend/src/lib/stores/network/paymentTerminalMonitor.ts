@@ -105,6 +105,14 @@ type PaymentTerminalMonitorDeps = {
 export const sharedPaymentTerminalCursorStore = new Map<string, number>();
 export const sharedPaymentTerminalSeenEventStore = new Map<string, number>();
 
+/** A Runtime that goes on from another copy has no frames below that copy, so its old place in the journal leads nowhere. */
+export function forgetPaymentTerminalCursor(runtimeId: string): void {
+  const owner = `${normalizeId(runtimeId)}:`;
+  for (const key of sharedPaymentTerminalCursorStore.keys()) {
+    if (key.startsWith(owner)) sharedPaymentTerminalCursorStore.delete(key);
+  }
+}
+
 const PAGE_SIZE = 500;
 const DEFAULT_MAX_GAP_RETRIES = 20;
 const DEFAULT_RETRY_MS = 100;
@@ -201,21 +209,22 @@ class PaymentTerminalMonitor {
       this.pause();
       return;
     }
-    if (this.desktop && (runtimeId !== this.activeRuntimeId || !this.feed)) {
+    const key = `${runtimeId}:${entityId}`;
+    const replaced = key === this.activeKey && !this.cursorStore.has(key);
+    if (this.desktop && (runtimeId !== this.activeRuntimeId || !this.feed || replaced)) {
       this.feed = new RuntimeNotificationFeed(height);
       this.publish(0);
     } else if (this.feed && height < this.feed.through) {
       this.publish(this.feed.advance(height, []));
     }
     this.paused = false;
-    const key = `${runtimeId}:${entityId}`;
     // Shared dedupe survives View remounts, so clean it from the durable head
     // itself rather than from this monitor instance's previous observation.
     // A Runtime rollback may happen while no View exists; the successor must
     // replay rewritten heights even when their log identity matches the old WAL.
     this.forgetEventsAfterHeight(key, height);
     const rolledBack = key === this.activeKey && height < this.targetHeight;
-    if (key !== this.activeKey || rolledBack) {
+    if (key !== this.activeKey || rolledBack || replaced) {
       this.reset({ ...observation, runtimeId, entityId, height });
       this.startDrain();
       return;

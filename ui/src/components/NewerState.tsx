@@ -8,7 +8,7 @@ import { useApp } from '../runtime/store';
 
 type Answer = Awaited<ReturnType<typeof loadNewerState>>;
 const ANSWER: Record<Answer, string> = {
-  newer: 'The newer state is loaded.',
+  newer: 'The newer state is loaded. If a payment was still pending here, check Activity before you send it again.',
   covered: 'Your state here is as new or newer. Nothing changed.',
   split: 'This device and the copy each have changes that the other one does not have. Nothing changed. Save a backup file of this device now.',
   kept: 'Nothing changed. This wallet goes on from its own state.',

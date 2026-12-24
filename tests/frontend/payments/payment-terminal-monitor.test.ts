@@ -205,6 +205,30 @@ test('replays a rewritten height when rollback happens between View instances', 
   restartedMonitor.stop();
 });
 
+test('a wallet that goes on from another copy is followed from its new head: the frames below are not on this device', async () => {
+  const reads: number[][] = [];
+  const errors: unknown[] = [];
+  const cursorStore = new Map<string, number>();
+  const monitor = createPaymentTerminalMonitor({
+    readPage: async request => {
+      reads.push([request.fromHeight, request.toHeight]);
+      return terminalPage(request);
+    },
+    onEvent: () => undefined,
+    onError: error => errors.push(error),
+    cursorStore,
+  });
+  monitor.observe({ runtimeId: RUNTIME_A, entityId: ENTITY_A, height: 13, connected: true });
+  monitor.observe({ runtimeId: RUNTIME_A, entityId: ENTITY_A, height: 13, connected: false });
+  cursorStore.clear();
+  monitor.observe({ runtimeId: RUNTIME_A, entityId: ENTITY_A, height: 26, connected: true });
+  monitor.observe({ runtimeId: RUNTIME_A, entityId: ENTITY_A, height: 27, connected: true });
+  await waitFor(() => reads.length > 0);
+  expect(reads).toEqual([[27, 27]]);
+  expect(errors).toEqual([]);
+  monitor.stop();
+});
+
 test('serializes height bursts and drains them in bounded 500-frame pages', async () => {
   const reads: PaymentTerminalReadRequest[] = [];
   const monitor = createPaymentTerminalMonitor({

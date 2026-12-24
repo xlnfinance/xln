@@ -1,4 +1,5 @@
 import { loadHubDirectory, type HubDirectoryEntry } from '@xln/frontend/lib/utils/onboarding/hub-directory';
+import { forgetPaymentTerminalCursor } from '@xln/frontend/lib/stores/network/paymentTerminalMonitor';
 import { asTokenId } from '@xln/core/protocol/units';
 import { sameJurisdictionIdentity } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
 import { assertDemoNetwork, newTestWalletPhrase } from '@xln/frontend/lib/config/demo-accounts';
@@ -646,7 +647,10 @@ async function runBootHostedVault(seed: string, options: HostedVaultOptions): Pr
     const env = getEmbeddedEnv();
     if (!env) throw new Error('EMBEDDED_ENV_MISSING');
     const startedEmpty = env.state.eReplicas.size === 0;
-    if (options.recovery || startedEmpty) forgetBackups(options.vaultId);
+    if (options.recovery || startedEmpty) {
+      forgetBackups(options.vaultId);
+      forgetPaymentTerminalCursor(runtimeId);
+    }
     const signerId = runtimeId;
     const entityId = String(xln.generateLazyEntityId([signerId], 1n)).toLowerCase();
     const freshTestnet = await startsEmpty(options.vaultId, () => stack);
