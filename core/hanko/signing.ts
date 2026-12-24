@@ -24,7 +24,6 @@ import {
   getCertifiedBoardNodeStore,
   resolveObserverCertifiedBoardRecord,
   resolveStackCertifiedRegisteredBoardRecord,
-  resolveUniqueCertifiedRegisteredBoardRecord,
   resolveSigningCertifiedBoardHash,
 } from '../jurisdiction/machine/board-registry';
 import {
@@ -657,7 +656,7 @@ export async function assertEntityConfigBoardAuthority(
  * @param expectedEntityId - REQUIRED: Entity that MUST have signed
  * @param env - Runtime access to immutable certified-board nodes
  * @param authority - Consensus callers bind an exact observer State/root;
- * global resolution is reserved for profile/gossip discovery.
+ * profile/gossip discovery names the jurisdiction instead.
  */
 const isPreviousBoardGraceAllowed = (
   record: Readonly<Pick<CertifiedBoardRecord, 'previousBoardHash' | 'previousBoardValidUntil' | 'previousBoardHash2' | 'previousBoardValidUntil2'>>,
@@ -739,12 +738,10 @@ export function verifyHankoForHashSync(
           entityId,
         );
       }
-      if (authority?.jurisdiction) {
-        return resolveStackCertifiedRegisteredBoardRecord(env, entityId, authority.jurisdiction);
-      }
-      // Fail closed for nested entities if an observer/worker supplied a bound parent record without stack context.
-      if (dispatched) return null;
-      return resolveUniqueCertifiedRegisteredBoardRecord(env, entityId);
+      // Fail closed without a stack: the same number is another company on another network.
+      return authority?.jurisdiction
+        ? resolveStackCertifiedRegisteredBoardRecord(env, entityId, authority.jurisdiction)
+        : null;
     };
     if (certifiedRegisteredBoardHash && (env || authority?.certifiedBoardRecord)) {
       const record = resolveAuthorityRecord(expectedEntityId);

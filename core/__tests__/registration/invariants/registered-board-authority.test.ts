@@ -28,14 +28,17 @@ import {
   putCertifiedBoardRecord,
   resolveObserverCertifiedBoardHash,
   resolveObserverCertifiedBoardRecord,
-  resolveUniqueCertifiedRegisteredBoardRecord,
+  resolveStackCertifiedRegisteredBoardRecord,
   verifyCertifiedBoardProof,
 } from '../../../jurisdiction/machine/board-registry';
 import { deriveEncryptionKeyPair, pubKeyToHex } from '../../../protocol/crypto/p2p-crypto';
 import { computeProfileHash, signProfileRuntimeRoute, verifyProfileSignature } from '../../../entity/profile/profile-signing';
 import type { Profile } from '../../../entity/profile';
 import { buildLocalEntityProfile } from '../../../node/network/p2p/gossip/helper';
-import { announceCertifiedLocalProfiles } from '../../../node/network/p2p/gossip/local-profile-lifecycle';
+import {
+  announceCertifiedLocalProfiles,
+  hasCurrentBoardProfileRouteAuthority,
+} from '../../../node/network/p2p/gossip/local-profile-lifecycle';
 import { canonicalJurisdictionEventsHash , getJEventJurisdictionRef } from '../../../jurisdiction/machine/event-observation';
 import { buildLocalJPrefixAttestation } from '../../../jurisdiction/machine/history/j-prefix-consensus';
 import { deliverBftOutputs } from '../../helpers/entity-proposal-fixture';
@@ -739,14 +742,14 @@ describe('registered Entity certified board authority', () => {
       certifiedFrameHash,
       registeredEntityId,
       env,
-      { registeredBoardHash: newBoard, allowPreviousBoard: false },
+      { registeredBoardHash: newBoard, jurisdiction, allowPreviousBoard: false },
     )).valid).toBe(true);
     expect((await verifyHankoForHash(
       rawBoardHankoRefresh.data.boardHankoRefresh.disputeHanko!.hanko!,
       certifiedDisputeHash,
       registeredEntityId,
       env,
-      { registeredBoardHash: newBoard, allowPreviousBoard: false },
+      { registeredBoardHash: newBoard, jurisdiction, allowPreviousBoard: false },
     )).valid).toBe(true);
   });
 
@@ -807,6 +810,56 @@ describe('registered Entity certified board authority', () => {
     const { profile, localEnv, boardHash } = await buildRegisteredProfile();
     expect((await verifyProfileSignature(profile, localEnv)).valid).toBe(true);
     expect((await verifyProfileSignature(profile, remoteObserverEnv(boardHash))).valid).toBe(true);
+  });
+
+  // Every registry counts from 1, so the same number on two networks is two companies.
+  const secondNetwork = {
+    ...jurisdiction, name: 'Second registry', chainId: 31_338,
+    depositoryAddress: addr('d2'), entityRegistryAddress: addr('e2'),
+  };
+  const observeSecondNetwork = (env: RuntimeReplica, boardHash: string): void => {
+    const signerId = addr('97');
+    const state = makeState(entity('97'), signerId, secondNetwork);
+    installEvents(env, state, [event('FoundationBootstrapped', blockHash('31')), event('EntityRegistered', boardHash)]);
+    env.state.eReplicas.set(`${state.entityId}:${signerId}`, {
+      entityId: state.entityId, signerId, entityEncPubKey: '', state, mempool: [], isProposer: true,
+    } as EntityReplica);
+  };
+
+  test('a company keeps its route when a stranger registers the same number on another network', async () => {
+    const { profile, localEnv, boardHash } = await buildRegisteredProfile();
+    const owner = [...localEnv.state.eReplicas.values()][0]!;
+    expect(await hasCurrentBoardProfileRouteAuthority(localEnv, owner, owner.signerId)).toBe(true);
+    observeSecondNetwork(localEnv, blockHash('66'));
+    expect(await hasCurrentBoardProfileRouteAuthority(localEnv, owner, owner.signerId)).toBe(true);
+    expect((await verifyProfileSignature(profile, localEnv)).valid).toBe(true);
+    expect((await signProfileRuntimeRoute(localEnv, profile, owner.signerId)).runtimeSignature).toBe(profile.runtimeSignature);
+
+    const bystander = remoteObserverEnv(boardHash);
+    observeSecondNetwork(bystander, blockHash('66'));
+    expect((await verifyProfileSignature(profile, bystander)).valid).toBe(true);
+  });
+
+  test('a profile is judged only by the registry of the network that it names', async () => {
+    const { profile, localEnv, boardHash } = await buildRegisteredProfile();
+    const { chainId, depositoryAddress, entityRegistryAddress, name } = secondNetwork;
+    const claim = { ...profile, metadata: {
+      ...profile.metadata, jurisdiction: { name, chainId, depositoryAddress, entityRegistryAddress },
+    } };
+    const signer = [...localEnv.state.eReplicas.values()][0]!.signerId;
+    const digest = computeProfileHash(claim);
+    claim.metadata.profileHanko = await buildQuorumHanko(
+      localEnv, registeredEntityId, digest,
+      [{ signerId: signer, signature: signAccountFrame(localEnv, signer, digest) }],
+      [...localEnv.state.eReplicas.values()][0]!.state.config,
+    );
+    // Registered here, unknown there: a stranger's claim is refused and stops nobody.
+    expect(await verifyProfileSignature(claim, remoteObserverEnv(boardHash)))
+      .toMatchObject({ valid: false, reason: 'entity_certification_invalid' });
+    const both = remoteObserverEnv(boardHash);
+    observeSecondNetwork(both, blockHash('66'));
+    expect(await verifyProfileSignature(claim, both))
+      .toMatchObject({ valid: false, reason: 'entity_certification_invalid' });
   });
 
   test.each([0, 100])(
@@ -1075,7 +1128,7 @@ describe('registered Entity certified board authority', () => {
     expect(state.certifiedBoardState!.boardRegistryRoot).toBe(root);
   });
 
-  test('unique authority resolves the latest certified epoch and rejects same-epoch conflicts', () => {
+  test('discovery on one network resolves the latest certified epoch and rejects same-epoch conflicts', () => {
     const env = createEmptyEnv('registry-unique-full-position');
     const prefix = [
       event('FoundationBootstrapped', blockHash('31')),
@@ -1113,7 +1166,7 @@ describe('registered Entity certified board authority', () => {
       mempool: [],
     } as EntityReplica);
 
-    expect(resolveUniqueCertifiedRegisteredBoardRecord(env, registeredEntityId)).toMatchObject({
+    expect(resolveStackCertifiedRegisteredBoardRecord(env, registeredEntityId, jurisdiction)).toMatchObject({
       boardHash: blockHash('32'),
       boardEpoch: 2,
       previousBoardHash: blockHash('33'),
@@ -1146,7 +1199,7 @@ describe('registered Entity certified board authority', () => {
       state: conflict,
       mempool: [],
     } as EntityReplica);
-    expect(() => resolveUniqueCertifiedRegisteredBoardRecord(env, registeredEntityId))
+    expect(() => resolveStackCertifiedRegisteredBoardRecord(env, registeredEntityId, jurisdiction))
       .toThrow('CERTIFIED_BOARD_AUTHORITY_AMBIGUOUS');
   });
 
@@ -1369,27 +1422,28 @@ describe('registered Entity certified board authority', () => {
       profileHash,
       registeredEntityId,
       localEnv,
-      { registeredBoardHash: currentBoardHash },
+      { registeredBoardHash: currentBoardHash, jurisdiction },
     )).valid).toBe(true);
     expect((await verifyHankoForHash(
       hanko,
       profileHash,
       registeredEntityId,
       localEnv,
-      { registeredBoardHash: currentBoardHash, allowPreviousBoard: false },
+      { registeredBoardHash: currentBoardHash, jurisdiction, allowPreviousBoard: false },
     )).valid).toBe(false);
     expect((await verifyHankoForHash(
       nestedHanko,
       profileHash,
       parentEntityId,
       localEnv,
+      { jurisdiction },
     )).valid).toBe(true);
     expect((await verifyHankoForHash(
       nestedHanko,
       profileHash,
       parentEntityId,
       localEnv,
-      { allowPreviousBoard: false },
+      { jurisdiction, allowPreviousBoard: false },
     )).valid).toBe(false);
     expect((await verifyHankoForHash(
       nestedHanko,
@@ -1438,13 +1492,14 @@ describe('registered Entity certified board authority', () => {
       profileHash,
       registeredEntityId,
       restored,
-      { registeredBoardHash: currentBoardHash },
+      { registeredBoardHash: currentBoardHash, jurisdiction },
     )).valid).toBe(true);
     expect((await verifyHankoForHash(
       nestedHanko,
       profileHash,
       parentEntityId,
       restored,
+      { jurisdiction },
     )).valid).toBe(true);
 
     restored.state.timestamp = previousBoardValidUntil * 1_000;
@@ -1453,13 +1508,14 @@ describe('registered Entity certified board authority', () => {
       profileHash,
       registeredEntityId,
       restored,
-      { registeredBoardHash: currentBoardHash },
+      { registeredBoardHash: currentBoardHash, jurisdiction },
     )).valid).toBe(false);
     expect((await verifyHankoForHash(
       nestedHanko,
       profileHash,
       parentEntityId,
       restored,
+      { jurisdiction },
     )).valid).toBe(false);
   });
 

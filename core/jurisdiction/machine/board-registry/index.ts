@@ -567,40 +567,28 @@ export const resolveSigningCertifiedBoardHash = (
 };
 
 /**
- * Read-only discovery for gossip/profile validation. Profile metadata is not an
- * authority selector: the locally Entity-certified universe must contain the id
- * in exactly one stack. Consensus mutation paths must use observer-root lookup.
+ * Read-only discovery for gossip/profile validation. Every registry counts its
+ * companies from 1, so an id names one only together with its stack: the caller
+ * always says which. Consensus mutation paths must use observer-root lookup.
  */
-const resolveCertifiedRegisteredBoardRecordInUniverse = (
+export const resolveStackCertifiedRegisteredBoardRecord = (
   env: EntityRuntimeContext,
   entityId: string,
-  requiredStackKey?: string,
+  jurisdiction: Pick<JurisdictionConfig, 'chainId' | 'depositoryAddress' | 'entityRegistryAddress'>,
 ): CertifiedBoardRecord | null => {
   const normalizedEntityId = normalizeBytes32(entityId, 'ENTITY_ID');
+  const stackKey = getCertifiedBoardStackKey(jurisdiction);
   const store = getCertifiedBoardNodeStore(env);
-  const perStack = new Map<string, CertifiedBoardRecord[]>();
+  const records: CertifiedBoardRecord[] = [];
   const seenRoots = new Set<string>();
   for (const replica of env.state.eReplicas.values()) {
     const registry = replica.state.certifiedBoardState;
-    if (!registry) continue;
-    if (requiredStackKey && registry.stackKey !== requiredStackKey) continue;
-    const rootIdentity = `${registry.stackKey}:${registry.boardRegistryRoot}`;
-    if (seenRoots.has(rootIdentity)) continue;
-    seenRoots.add(rootIdentity);
-    const record = lookupCertifiedBoardRecord(store, registry.boardRegistryRoot, registry.stackKey, normalizedEntityId);
-    if (!record) continue;
-    const records = perStack.get(record.stackKey) ?? [];
-    records.push(record);
-    perStack.set(record.stackKey, records);
+    if (registry?.stackKey !== stackKey || seenRoots.has(registry.boardRegistryRoot)) continue;
+    seenRoots.add(registry.boardRegistryRoot);
+    const record = lookupCertifiedBoardRecord(store, registry.boardRegistryRoot, stackKey, normalizedEntityId);
+    if (record) records.push(record);
   }
-  if (perStack.size === 0) return null;
-  if (perStack.size > 1) {
-    throw new Error(
-      `CERTIFIED_BOARD_AUTHORITY_MULTI_STACK_AMBIGUOUS:${normalizedEntityId}:${[...perStack.keys()].sort().join(',')}`,
-    );
-  }
-  const [records] = perStack.values();
-  if (!records) return null;
+  if (records.length === 0) return null;
   // EntityRegistry increments boardEpochs[entityId] once per activation, so
   // within one stack the highest epoch is the latest certified board.
   const latestEpoch = records.reduce((max, record) => Math.max(max, record.boardEpoch), 0);
@@ -613,31 +601,9 @@ const resolveCertifiedRegisteredBoardRecordInUniverse = (
   return resolvedRecord;
 };
 
-export const resolveStackCertifiedRegisteredBoardRecord = (
-  env: EntityRuntimeContext,
-  entityId: string,
-  jurisdiction: Pick<JurisdictionConfig, 'chainId' | 'depositoryAddress' | 'entityRegistryAddress'>,
-): CertifiedBoardRecord | null =>
-  resolveCertifiedRegisteredBoardRecordInUniverse(env, entityId, getCertifiedBoardStackKey(jurisdiction));
-
-export const resolveUniqueCertifiedRegisteredBoardRecord = (
-  env: EntityRuntimeContext,
-  entityId: string,
-): CertifiedBoardRecord | null => resolveCertifiedRegisteredBoardRecordInUniverse(env, entityId);
-
 export const resolveCertifiedRegisteredBoardHash = (
-  env: EntityRuntimeContext,
-  entityId: string,
-  claimedJurisdiction: Pick<JurisdictionConfig, 'chainId' | 'depositoryAddress' | 'entityRegistryAddress'>,
-): string | null => {
-  const record = resolveUniqueCertifiedRegisteredBoardRecord(env, entityId);
-  if (!record) return null;
-  const claimedStack = getCertifiedBoardStackKey(claimedJurisdiction);
-  if (record.stackKey !== claimedStack) {
-    throw new Error(`CERTIFIED_BOARD_AUTHORITY_STACK_CLAIM_MISMATCH:${record.stackKey}:${claimedStack}`);
-  }
-  return record.boardHash;
-};
+  ...lookup: Parameters<typeof resolveStackCertifiedRegisteredBoardRecord>
+): string | null => resolveStackCertifiedRegisteredBoardRecord(...lookup)?.boardHash ?? null;
 
 export const createCertifiedBoardProof = (
   store: ReadonlyMap<string, CertifiedBoardPatriciaNode>,

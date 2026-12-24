@@ -93,11 +93,13 @@ export const installEvents = (
   state: EntityState,
   events: JurisdictionEvent[],
 ): void => {
+  const network = state.config.jurisdiction;
+  if (!network) throw new Error(`TEST_JURISDICTION_MISSING:${state.entityId}`);
   for (const item of events) {
     const applied = applyCertifiedBoardRegistryEvent(
       state.certifiedBoardState,
       getCertifiedBoardNodeStore(env),
-      jurisdiction,
+      network,
       item,
     );
     cacheCertifiedBoardNodes(env, applied.newNodes);

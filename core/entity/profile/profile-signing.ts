@@ -164,9 +164,11 @@ const assertEntityCertification = async (env: EntityRuntimeContext, profile: Pro
   const hanko = profile.metadata.profileHanko as HankoString | undefined;
   if (!hanko) throw new Error(`PROFILE_ENTITY_CERTIFICATION_REQUIRED: entity=${profile.entityId}`);
   const registeredBoardHash = resolveProfileCertifiedBoardHash(env, profile);
+  const jurisdiction = toCertifiedJurisdiction(profile.metadata.jurisdiction);
   const profileHash = computeCanonicalProfileHash(profile);
   return resolveHankoDefaultProposerSignerId(hanko, profileHash, profile.entityId, env, {
     ...(registeredBoardHash ? { registeredBoardHash } : {}),
+    ...(jurisdiction ? { jurisdiction } : {}),
     allowPreviousBoard: false,
   });
 };

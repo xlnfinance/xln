@@ -1028,7 +1028,7 @@ describe('audit fail-fast regressions', () => {
       hash,
       entityId,
       env,
-      registeredBoardHash ? { registeredBoardHash } : undefined,
+      registeredBoardHash ? { registeredBoardHash, jurisdiction } : undefined,
     );
 
     expect(registeredBoardHash).toBe(boardHash);
