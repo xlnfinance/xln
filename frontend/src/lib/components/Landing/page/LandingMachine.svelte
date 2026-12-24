@@ -15,7 +15,7 @@
   const STAGES = [
     { name: 'Today', title: 'A row in their database', text: 'You hold a statement and a legal claim. The record itself belongs to the other side.', bar: { unsigned: 100 }, label: 'An Account that nobody signed', gone: 'You file a claim and wait.' },
     { ...STEPS[0], gone: 'You prove the full amount. What you get depends on what they have left.' },
-    { ...STEPS[1], gone: 'The contract pays you the collateralized part. The rest is recorded as a debt.' },
+    { ...STEPS[1], gone: 'The contract pays you the collateralized part, then what the hub has free. The rest is recorded as a debt.' },
     { ...STEPS[2], gone: 'The contract applies the signed terms of the swap, then pays out in the same way.' },
   ];
   let stage = $state(2);
@@ -71,7 +71,7 @@
       <dl class="facts">
         <div><dt>No global limit</dt><dd>Accounts work in parallel. A chain is needed only to fund them, to rebalance and to settle a dispute. Each hub has a limit of its own.</dd></div>
         <div><dt>{LOAD.rate}</dt><dd>{LOAD.conditions}</dd></div>
-        <div><dt>Exit without consent</dt><dd>Your last signed state is enough. The contract pays out what the collateral covers and records the rest as a debt.</dd></div>
+        <div><dt>Exit without consent</dt><dd>Your last signed state is enough. The contract pays out the collateral, then what the hub has free, and records the rest as a debt.</dd></div>
       </dl>
       <Formulas />
     </section>

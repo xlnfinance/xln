@@ -85,7 +85,7 @@
       <dl class="facts">
         <div><dt>No global limit</dt><dd>Accounts work in parallel. A chain is needed only to fund them, to rebalance and to settle a dispute. Each hub has a limit of its own.</dd></div>
         <div><dt>{LOAD.rate}</dt><dd>{LOAD.conditions}</dd></div>
-        <div><dt>Exit without consent</dt><dd>Your last signed state is enough. The contract pays out what the collateral covers and records the rest as a debt.</dd></div>
+        <div><dt>Exit without consent</dt><dd>Your last signed state is enough. The contract pays out the collateral, then what the hub has free, and records the rest as a debt.</dd></div>
       </dl>
     </section>
 

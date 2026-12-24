@@ -9,7 +9,7 @@
       <h3>The reserve and credit bound: −L<sub>L</sub> ≤ Δ ≤ C + L<sub>R</sub></h3>
       <dl>
         <div><dt>−L<sub>L</sub></dt><dd>Right lends to Left</dd></div>
-        <div><dt>0 ≤ Δ ≤ C ($12,000)</dt><dd>Locked 2-of-2 collateral, exit within the response window</dd></div>
+        <div><dt>0 ≤ Δ ≤ C ($12,000)</dt><dd>Locked 2-of-2 collateral, paid out after the response window</dd></div>
         <div><dt>+L<sub>R</sub> ($2,000)</dt><dd>Credit you grant the hub: receive without pre-funding</dd></div>
         <div><dt>1 round trip per hop</dt><dd>Co-signed bilateral frame updates with no work for unrelated nodes</dd></div>
         <div><dt>$20k net, $500k gross</dt><dd>Netting inside one batch: $480k inflow offsets $500k outflow</dd></div>

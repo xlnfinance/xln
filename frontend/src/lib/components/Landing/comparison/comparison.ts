@@ -35,7 +35,7 @@ export const GROUPS: readonly Readonly<{ name: string; rows: readonly Row[] }>[]
   { name: 'Exit', rows: [
     row('Leave without their help', [0, 'No, the bank has to act'], [0, 'No, the broker has to act'], [0, 'No, the exchange has to act'], [4, 'Yes, with your last signed state'],
       [4, 'Nobody to leave'], [4, 'Nobody to leave'], [3, 'Yes, through layer 1', 3], [4, 'Yes, with your last signed state']),
-    row('How long if they refuse', [0, 'Regulator or court'], [0, 'Regulator or court'], [0, 'Court, often for years'], [3, '2 to 3 days by default'],
+    row('How long if they refuse', [0, 'Regulator or court'], [0, 'Regulator or court'], [0, 'Court, often for years'], [3, '48 hours by default'],
       [4, 'One transaction'], [4, 'One transaction'], [1, 'About 7 days', 3], [3, 'A day or more', 8]),
     row('What proves your balance', [1, 'A statement'], [1, 'A statement'], [1, 'A statement'], [4, 'A state both sides signed'],
       [4, 'The chain'], [4, 'The chain'], [4, 'Data on layer 1'], [4, 'A state both sides signed']),
@@ -91,7 +91,7 @@ export const GROUPS: readonly Readonly<{ name: string; rows: readonly Row[] }>[]
       [4, 'Public ledger'], [4, 'Public ledger'], [4, 'Public ledger'], [2, 'Each node keeps its own']),
   ] },
   { name: 'If the operator fails', rows: [
-    row('What you get back', [3, 'Insured part soon, the rest later', 9], [3, 'Securities returned, within limits', 10], [1, 'By its custody terms, often in court'], [3, 'Collateral by contract, credit as debt'],
+    row('What you get back', [3, 'Insured part soon, the rest later', 9], [3, 'Securities returned, within limits', 10], [1, 'By its custody terms, often in court'], [3, 'Collateral, then what the hub has free, the rest as debt'],
       [4, 'No operator'], [4, 'No operator'], [3, 'All, if the exit path works'], [4, 'Your balance, by contract']),
     row('Who else has to stop', [3, 'Its own customers'], [3, 'Its own customers'], [1, 'All its customers'], [4, 'Only Accounts with that hub'],
       [3, 'Everyone, if the chain stops'], [1, 'Everyone. 5 hours in February 2024', 15], [2, 'Fast path for all, layer 1 path stays', 13], [4, 'Only channels with that node']),
@@ -124,7 +124,7 @@ export const SOURCES: readonly Readonly<{ text: string; url: string }>[] = [
 
 /** What the greens of xln rest on. It stands right under the table on every variant of the page. */
 export const COSTS = [
-  { title: 'Somebody has to watch', text: 'If the other side files an old state, you or your watchtower must answer in time. The default window is 24 hours for each side. A swap between two chains needs you online, and leaving while one is open takes longer.' },
+  { title: 'Somebody has to watch', text: 'If the other side files an old state, you or your watchtower must answer in time. The default window is 48 hours, 24 for each side. A swap between two chains needs you online. Leaving takes longer while such a swap or a payment is open, or if the other side shows a newer state.' },
   { title: 'Hubs need capital', text: 'Collateral is real money, locked for one Account. A hub decides how much of it to put up, and charges for it.' },
   { title: 'Credit is a promise', text: 'Money above the collateral depends on the other side, and so does a Trusted payment that waits at the hub because its sender chose that way. The contract records what is missing as a debt. It cannot make anybody solvent, and there is no deposit insurance.' },
   { title: 'A forced exit costs gas', text: 'It took about 1.6 million gas in our tests, so it does not pay for very small balances. If many people leave at once, they share the space in the blocks.' },
