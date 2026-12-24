@@ -14,7 +14,8 @@ function hovered(classes: string[], property: string): string {
   for (const [, selectors = '', body = ''] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     const value = new RegExp(`(?:^|[;\\s])${property}:\\s*([^;]+)`).exec(body)?.[1];
     if (!value) continue;
-    for (const selector of selectors.split(',').map(part => part.trim())) {
+    // `:is(.danger, …)` also matches by its first class. Its commas do not separate selectors.
+    for (const selector of selectors.replace(/:is\((\.[\w-]+),[^)]*\)/g, '$1').split(',').map(part => part.trim())) {
       const names = /^((?:\.[\w-]+)+)$/.exec(selector.replace(/:hover|:not\(:disabled\)/g, ''))?.[1]?.slice(1).split('.');
       const weight = selector.match(/\.|:hover|:disabled/g)?.length ?? 0;
       if (names?.every(name => classes.includes(name)) && weight >= best.weight) best = { weight, value };

@@ -1,18 +1,7 @@
 import { expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { RuntimeActivityEvent } from '@xln/core/node/api/public/runtime-module';
-
-const installBrowser = (): void => {
-	const g = globalThis as Record<string, unknown>;
-	g['__XLN_UI_DIAGNOSTICS__'] ??= false;
-	g['document'] ??= {
-		documentElement: { dataset: {}, style: { setProperty: () => {}, removeProperty: () => {} } },
-		head: { appendChild: () => {} },
-		querySelector: () => null,
-		createElement: () => ({ rel: '', href: '' }),
-	};
-	g['localStorage'] ??= { getItem: () => null, setItem: () => {}, removeItem: () => {} };
-};
+import { prepareDom } from '../../testing/dom';
 
 const me = `0x${'11'.repeat(32)}`;
 const other = `0x${'22'.repeat(32)}`;
@@ -22,7 +11,7 @@ const event = (rawType: string, more: Partial<RuntimeActivityEvent>): RuntimeAct
 });
 
 test('only the person whose transaction it was reads that the network fee was paid, and a sender is named only when known', async () => {
-	installBrowser();
+	prepareDom();
 	const [{ MovementDetail }, { directTransferMovement }, { walletMovements }] = await Promise.all([
 		import('./MovementDetail'), import('../../runtime/financial/direct-transfers'), import('../../runtime/financial/movement-projection'),
 	]);
