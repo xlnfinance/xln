@@ -382,7 +382,8 @@ async function openHubAccount(
     );
   } catch (error) {
     if (isChainCatchupCancelled(error) || !owns()) throw error;
-    useApp.getState().toast(`${hub.name} has not answered yet; the account opens when it does.`);
+    // A hub that has an Account with these keys never answers the first frame of another one.
+    useApp.getState().toast(`${hub.name} has not opened your account yet. If you used these keys before, load your backup in Settings.`);
   }
 }
 

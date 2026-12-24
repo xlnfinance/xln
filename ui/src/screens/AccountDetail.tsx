@@ -132,7 +132,9 @@ export function AccountDetail() {
 					? 'Settlement needs your signature'
 					: account.settlement !== 'none'
 						? 'Settling'
-						: 'Open';
+						: account.frameHeight
+							? 'Open'
+							: 'Not open yet';
 
 	const status = (
 		<span className={paymentsFrozen ? 'badge st-dispute' : statusLabel === 'Open' ? undefined : 'badge'} data-testid="account-status">
