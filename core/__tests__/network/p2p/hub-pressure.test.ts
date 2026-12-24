@@ -169,3 +169,27 @@ test('1013 close drains both authenticated frames in order while the first handl
     await server.stop(true);
   }
 });
+
+test('every failed dial is reported, so a wallet keeps dialling a hub that is away', async () => {
+  // Accepts a call and drops it before the greeting, like a hub that is not up yet.
+  const away = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('away', { status: 503 }) });
+  let failed = 0;
+  const wallet = new RuntimeWsClient({
+    url: `ws://127.0.0.1:${away.port}/ws`, seed: peerSeed, signerId: '1',
+    runtimeId: deriveSignerAddressSync(peerSeed, '1').toLowerCase(),
+    helloAudience: directRuntimeWsAudience(deriveSignerAddressSync(hubSeed, '1').toLowerCase()),
+    encryptionKeyPair: deriveEncryptionKeyPair(peerSeed),
+    getTargetEncryptionKey: () => deriveEncryptionKeyPair(hubSeed).publicKey,
+    onInitialConnectClosed: () => { failed += 1; },
+  });
+  try {
+    await wallet.connect();
+    for (let dial = 1; dial <= 4; dial += 1) {
+      await until(() => failed === dial);
+      if (dial < 4) expect(wallet.retryInitialConnect()).toBe(true);
+    }
+  } finally {
+    await wallet.closeAndWait();
+    await away.stop(true);
+  }
+});

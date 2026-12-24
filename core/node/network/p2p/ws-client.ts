@@ -304,7 +304,7 @@ export class RuntimeWsClient {
         runtimeId: this.options.runtimeId,
         url: this.options.url,
       });
-      this.suppressNextClose = true;
+      // Its close event has an older generation and is ignored. A flag for it would swallow the close of the new dial.
       await waitForSocketClose(staleWs, this.terminalCloseTimeoutMs);
       if (this.ws === staleWs) this.ws = null;
     }
