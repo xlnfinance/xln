@@ -13,6 +13,7 @@ import { holdRestoredSeats } from '../../../entity/consensus/authority/member-sy
 import { encodeBoard, generateLazyEntityId, hashBoard } from '../../../entity/factory';
 import type { EntityState } from '../../../entity/types';
 import { buildSingleSignerHanko } from '../../../hanko/batch';
+import { verifyHankoForHash } from '../../../hanko/signing';
 import { boardEvent, installEvents, jurisdiction } from '../../helpers/jurisdiction/board-activation';
 import { openFullState, packFullState } from '../../../entity/consensus/authority/full-state';
 import { fullStateCodec } from '../../../node/storage/recovery/checkpoint';
@@ -627,10 +628,14 @@ test('a batch that a decision puts back goes out in the same frame, with the sig
     expect(jBatchState!.batch.externalTokenToReserve).toHaveLength(0);
     expect(pendingSelfContinuations).toBeUndefined();
   }
-  const sent = desktop.env.infrastructure!.pendingCommittedJOutbox!.flatMap(({ jTxs }) => jTxs)
-    .flatMap(tx => tx.type === 'batch' && tx.data.batchGeneration === 2 ? [tx.data.hankoSignature] : []);
-  expect(sent).toHaveLength(1);
-  expect(sent[0]).toBeTruthy();
+  // This device reaches no network, so the attempt has failed and left the outbox. What it sent stays on record.
+  const { hankoWitness, jSubmitState, state } = replica(desktop, company);
+  expect(jSubmitState).toMatchObject({ batchGeneration: 2, submitAttempts: 1, lastResultOutcome: 'transientFailure' });
+  const { batchHash } = state.jBatchState!.sentBatch!;
+  const signed = hankoWitness!.get(batchHash)!;
+  expect(signed).toMatchObject({ type: 'jBatch', entityHeight: state.height });
+  // Two of two signatures make this Hanko.
+  expect((await verifyHankoForHash(signed.hanko, batchHash, company, desktop.env)).valid).toBe(true);
 }, 60_000);
 
 /** A company of two members with an Account at a hub that runs on its own device. Each side can owe the other 1,000. */
