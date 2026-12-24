@@ -251,7 +251,8 @@
 	background: var(--accent-fill);
 	opacity: 0.88;
 }
-.btn.primary.danger {
+.btn.primary.danger,
+.btn.primary.danger:hover:not(:disabled) {
 	background: #b4233b;
 	color: #fff;
 }

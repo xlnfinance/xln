@@ -24,14 +24,15 @@ function hovered(classes: string[], property: string): string {
   return best.value;
 }
 
-test('a danger button has plain letters and never the fill of the money button, which would hide them', () => {
+test('a danger button never takes the fill of the money button, plain or under the pointer', () => {
   const unreadable: string[] = [];
   let checked = 0;
   for (const path of new Bun.Glob('**/*.tsx').scanSync(src)) {
     for (const [, list = ''] of read(path).matchAll(/className="(btn[^"]*\bdanger\b[^"]*)"/g)) {
       checked++;
       const classes = list.split(' ');
-      expect(hovered(classes, 'color')).toBe('var(--ink)');
+      // The press that confirms is white on red, every other one has plain letters.
+      expect(hovered(classes, 'color')).toBe(classes.includes('primary') ? '#fff' : 'var(--ink)');
       if (hovered(classes, 'background') === 'var(--accent-fill)') unreadable.push(`${path}: ${list}`);
     }
   }
