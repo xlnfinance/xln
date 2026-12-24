@@ -39,6 +39,8 @@
 .vv-amount { text-align: right; overflow-wrap: anywhere; }
 .vv[data-size='account'] > .vv-press .vv-amount { font-weight: 600; }
 .vv-amount[data-zero], .vv dd[data-zero] { color: var(--ink-3); font-weight: 400; }
+/* Dollars above, the token under them, in one column of numbers. */
+.vv-under { display: block; font-size: 12px; font-weight: 400; line-height: 16px; color: var(--ink-2); }
 .vv-press > .vv-bar { margin-left: 24px; width: auto; }
 .vv-arrow { display: grid; justify-items: end; color: var(--ink-2); }
 .vv[data-open] > .vv-press .vv-arrow svg { transform: rotate(180deg); }

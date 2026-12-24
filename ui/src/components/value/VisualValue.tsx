@@ -162,6 +162,8 @@ export type VisualValueProps = {
   name: string;
   /** The amount as the screen writes it. */
   value: string;
+  /** The same amount in the other unit, small under it: tokens under dollars. */
+  under?: string | null;
   /** The position in dollars, from `position.ts`. Null when the token has no rate: then there is no bar. */
   position: Position | null;
   /** The same position in units of the token, when the opened state speaks in the token. */
@@ -197,7 +199,7 @@ export type VisualValueProps = {
 
 /** A balance and its bar as one unit. It is closed until a person presses it, and then it says everything. */
 export function VisualValue({
-  name, value, position, native, size = 'token', receive = 'exact', plain = false, ownBar = 'always', picture, tag, sub, children, notes = [], dispute, actions, remember, open, onToggle, testId, amountTestId,
+  name, value, under, position, native, size = 'token', receive = 'exact', plain = false, ownBar = 'always', picture, tag, sub, children, notes = [], dispute, actions, remember, open, onToggle, testId, amountTestId,
 }: VisualValueProps) {
   const id = useId();
   const [ownOpen, setOwnOpen] = useState(() => remember !== undefined && remembered.has(remember));
@@ -220,7 +222,7 @@ export function VisualValue({
         className="vv-press"
         aria-expanded={expanded}
         aria-controls={expanded ? id : undefined}
-        aria-label={[`${name}: ${value}`, ...said.filter(fact => fact.amount !== 0n).map(fact => `${fact.label} ${write(fact)}`)].join('. ')}
+        aria-label={[`${name}: ${[value, under].filter(Boolean).join(', ')}`, ...said.filter(fact => fact.amount !== 0n).map(fact => `${fact.label} ${write(fact)}`)].join('. ')}
         data-testid={testId}
         onClick={onToggle ?? toggle}
       >
@@ -231,7 +233,7 @@ export function VisualValue({
             {sub ? <span className="vv-sub">{sub}</span> : null}
           </span>
         </span>
-        <span className="vv-amount num" data-zero={spoken?.signed === 0n || undefined} data-testid={amountTestId}>{value}</span>
+        <span className="vv-amount num" data-zero={spoken?.signed === 0n || undefined} data-testid={amountTestId}>{value}{under ? <span className="vv-under">{under}</span> : null}</span>
         {!position ? <span className="vv-bar" />
           : ownBar === 'always' || (ownBar === 'closed' && !expanded) ? <ValueBar position={position} size={size} plain={plain} />
             : <YieldedBar position={position} />}

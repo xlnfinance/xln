@@ -1,5 +1,5 @@
 import { asTokenId } from '@xln/core/protocol/units';
-import { hasDollarRate, isUsdStable, usdOf } from '../../runtime/financial/prices';
+import { hasDollarRate, hasUsdPrice, isUsdStable, usdOf } from '../../runtime/financial/prices';
 import { formatAmount, formatMoney, formatUsd } from '../../runtime/format';
 import { useApp } from '../../runtime/store';
 import { getTokenMeta, type TokenCatalogEntry } from '../../runtime/token-meta';
@@ -23,6 +23,14 @@ export const rowMoney = (tokenId: number, catalog?: readonly TokenCatalogEntry[]
   if (meta.verified !== true) return '…';
   return isUsdStable(tokenId, catalog) ? formatMoney(value, meta.decimals) : formatAmount(value, meta.decimals, 6);
 };
+
+/** One amount as every row of a list says it: dollars, with the token under them. A token without a rate has only its own unit. */
+export function rowAmount(tokenId: number, amount: bigint, catalog?: readonly TokenCatalogEntry[]): { value: string; under: string | null } {
+  const { symbol, verified } = getTokenMeta(tokenId, catalog);
+  const native = verified === true ? `${rowMoney(tokenId, catalog)(amount)} ${symbol}` : '…';
+  return verified === true && hasUsdPrice(tokenId, catalog)
+    ? { value: formatUsd(usdOf(tokenId, amount, catalog)), under: native } : { value: native, under: null };
+}
 
 type Places = ReturnType<typeof useApp.getState>['places'];
 

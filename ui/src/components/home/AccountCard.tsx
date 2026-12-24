@@ -11,7 +11,7 @@ import { Identicon } from '../Identicon';
 import { TokenMark } from '../Marks';
 import { accountPosition, addPositions, cappedPosition, claimLine, claimPosition, tokenPosition, usdText } from '../rcpan/position';
 import { creditNotes, limitNotes, VisualValue } from '../value/VisualValue';
-import { rowMoney, tokenMoney } from './money';
+import { rowAmount, tokenMoney } from './money';
 import '../../styles/holdings.css';
 
 /** Width of the logo of a token in every list of Home. */
@@ -52,7 +52,7 @@ function TokenRows({ wallet, account, rows, catalog }: {
       <div key={tokenId} data-testid={`token-row-${symbol}`}>
         <VisualValue
           name={nameOf(tokenId, catalog)} picture={<TokenMark tokenId={tokenId} size={LOGO} catalog={catalog} />}
-          value={rowMoney(tokenId, catalog)((token?.signed ?? 0n) + lent)}
+          {...rowAmount(tokenId, (token?.signed ?? 0n) + lent, catalog)}
           position={parts.length > 0 ? addPositions(parts) : null}
           native={{
             position: addPositions([...(line ? [line] : []), claimLine(lent)]),

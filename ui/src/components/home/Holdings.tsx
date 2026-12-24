@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { getAssetValueUsd } from '$lib/components/Entity/assets/entity-asset-values';
 import { formatAmount, formatUsd } from '../../runtime/format';
 import { walletLendingBalance } from '../../runtime/financial/lending-balance';
 import { allowanceNote } from '../../runtime/financial/external';
@@ -13,7 +14,7 @@ import { cashPosition, coinPosition } from '../rcpan/position';
 import { ValueHead, VisualValue } from '../value/VisualValue';
 import { AccountCard, LOGO, nameOf } from './AccountCard';
 import { NetworkAccounts, useOtherNetworks } from './NetworkAccounts';
-import { rowMoney, tokenMoney } from './money';
+import { rowAmount, tokenMoney } from './money';
 import '../../styles/holdings.css';
 
 function Group({ id, title, sum, legend, children }: {
@@ -44,7 +45,7 @@ function Place({ id, title, note, more, usd, rows, showZero, legend, children }:
               <VisualValue
                 plain name={nameOf(row.tokenId)} picture={<TokenMark tokenId={row.tokenId} size={LOGO} />}
                 sub={row.pending > 0n ? `${money(row.pending)} depositing` : null}
-                value={rowMoney(row.tokenId)(row.amount)}
+                {...rowAmount(row.tokenId, row.amount)}
                 position={cashPosition(row.tokenId, row.amount, row.pending, catalog)}
                 remember={`${id}:${row.tokenId}`}
                 notes={[`${money(row.amount)} ${symbol}. ${note}`, more?.(row.tokenId) ?? ''].filter(Boolean)}
@@ -68,7 +69,7 @@ function GasRow() {
     <div data-testid="home-gas">
       <VisualValue
         plain name={gas.symbol} picture={<CoinMark symbol={gas.symbol} size={LOGO} />}
-        value={formatAmount(external.native, gas.decimals, 4)} position={coinPosition(gas, external.native)}
+        value={formatUsd(getAssetValueUsd(external.native, gas))} under={`${formatAmount(external.native, gas.decimals, 4)} ${gas.symbol}`} position={coinPosition(gas, external.native)}
         remember="onchain:gas" notes={['For network fees, in your own address.']}
       />
     </div>

@@ -140,3 +140,10 @@ test('Accounts on another network come from the Entity that the network menu ope
     { name: 'Second', entityId: summary('02', '').entityId as never, signerId: summary('02', '').signerId, stack: `stack:5:0x${'d0'.repeat(20)}` },
   ]);
 });
+
+test('a row outside Accounts says dollars and the token with its unit, as the heading adds them', async () => {
+  const [reserve, onchain] = (await render(false)).split('data-testid="holdings-reserve"')[1]!.split('data-testid="holdings-onchain"');
+  expect(text(reserve!)).toContain('USDC $75.00 75.00 USDC');
+  expect(text(onchain!)).toContain('USDC $30.00 30.00 USDC');
+  expect(text(onchain!)).toMatch(/ETH \$[\d.]+ 0\.01 ETH/);
+});
