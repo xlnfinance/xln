@@ -30,5 +30,9 @@ export function forgetQuotes(db: Database, owner: string, now: number): void {
     'DELETE FROM exchange_ledger WHERE trade_id IS NULL AND order_id IN (SELECT value FROM json_each(?))',
     [ids],
   );
-  if (orders.changes !== ended.length || rows.changes !== ended.length * 2) throw new Error('QUOTE_HISTORY_MISMATCH');
+  if (orders.changes !== ended.length || rows.changes !== ended.length * 2) {
+    throw new Error(
+      `QUOTE_HISTORY_MISMATCH:${owner}:ended=${ended.length}:orders=${orders.changes}:rows=${rows.changes}`,
+    );
+  }
 }
