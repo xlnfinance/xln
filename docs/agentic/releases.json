@@ -9,7 +9,7 @@
           "commit": "9e3a7dc800f88d4753b44ec382b61459d1244e1b"
         },
         {
-          "text": "A member who was away, lost a device or just joined gets the company’s books from the other members.",
+          "text": "A member who was away, lost a device or just joined gets the company’s full state from the other members.",
           "commit": "345fd47f26d9e3b61b81028c51a3a9b64f5e8d0e"
         },
         {
@@ -64,7 +64,7 @@
           "link": "https://github.com/xlnfinance/xln/blob/main/docs/agentic/votes/2026-12-24-board.md"
         },
         {
-          "text": "The reviewers refused the shared books several times: in rare cases a member could sign two different frames or wait for ever. Each case is now a test.",
+          "text": "The reviewers refused the shared state several times: in rare cases a member could sign two different frames or wait for ever. Each case is now a test.",
           "link": "https://github.com/xlnfinance/xln/commit/2744e02e18dcf4d415aee10a4ce97ada33c32cf5"
         },
         {
