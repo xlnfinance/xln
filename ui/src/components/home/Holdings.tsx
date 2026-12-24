@@ -1,23 +1,20 @@
 import type { ReactNode } from 'react';
-import { Link } from 'react-router-dom';
-import { formatAmount, formatUsd, formatUsdMinor } from '../../runtime/format';
+import { formatAmount, formatUsd } from '../../runtime/format';
 import { walletLendingBalance } from '../../runtime/financial/lending-balance';
 import { allowanceNote } from '../../runtime/financial/external';
 import { nativeGasAsset } from '../../runtime/financial/move';
-import { claimsUsd, usdOf } from '../../runtime/financial/prices';
+import { claimsUsd } from '../../runtime/financial/prices';
 import { useApp } from '../../runtime/store';
 import { getTokenMeta } from '../../runtime/token-meta';
-import type { AccountView, PlaceRow, WalletView } from '../../runtime/views';
+import type { PlaceRow, WalletView } from '../../runtime/views';
 import { Icon } from '../Icons';
-import { letOwe, manageHref } from '../account/manage-parts';
-import { Identicon } from '../Identicon';
 import { CoinMark, TokenMark } from '../Marks';
-import { accountPosition, addPositions, cappedPosition, cashPosition, claimLine, claimPosition, coinPosition, tokenPosition, usdText } from '../rcpan/position';
-import { creditNotes, ValueHead, VisualValue } from '../value/VisualValue';
+import { cashPosition, coinPosition } from '../rcpan/position';
+import { ValueHead, VisualValue } from '../value/VisualValue';
+import { AccountCard, LOGO, nameOf } from './AccountCard';
+import { NetworkAccounts, useOtherNetworks } from './NetworkAccounts';
 import { rowMoney, tokenMoney } from './money';
 import '../../styles/holdings.css';
-
-const LOGO = 20;
 
 function Group({ id, title, sum, legend, children }: {
   id: 'accounts' | 'reserve' | 'onchain'; title: string; sum: number | null; legend: boolean; children: ReactNode;
@@ -27,102 +24,6 @@ function Group({ id, title, sum, legend, children }: {
       <ValueHead title={title} {...(sum === null ? {} : { sum: formatUsd(sum) })} legend={legend} />
       {children}
     </section>
-  );
-}
-
-const nameOf = (tokenId: number): string => {
-  const { symbol, verified } = getTokenMeta(tokenId);
-  return verified === true ? symbol : 'New asset';
-};
-
-/** The state in one plain word or sentence. A dispute gets a small mark, never a colour. */
-const accountState = (account: AccountView): string =>
-  account.dispute === 'closed' ? 'Closed after dispute'
-    : account.disputed ? 'Dispute in progress'
-      : account.settlement !== 'none' ? 'Settlement in progress'
-        : 'Open';
-
-/** Savings and loans are inside the figures of a row, so the row says how much of them they are. */
-const claimNotes = (savings: string | null, loan: string | null): string[] =>
-  [savings ? `Unsecured money includes ${savings} of savings.` : '', loan ? `What you owe includes a loan of ${loan}.` : ''].filter(Boolean);
-
-function TokenRows({ wallet, account, shows }: { wallet: WalletView; account: AccountView; shows: (tokenId: number) => boolean }) {
-  const catalog = useApp(s => s.tokenCatalog);
-  const lending = walletLendingBalance({ accounts: [account] });
-  // Savings or a loan can be in a token in which no payment ever passed.
-  const ids = [...new Set([...account.tokens.map(token => token.tokenId), ...lending.keys()])].sort((a, b) => a - b);
-  return ids.map(tokenId => {
-    const token = account.tokens.find(entry => entry.tokenId === tokenId);
-    const lent = lending.get(tokenId) ?? 0n;
-    if (!shows(tokenId) && !token?.signed && lent === 0n) return null;
-    const { symbol } = getTokenMeta(tokenId);
-    const money = tokenMoney(tokenId);
-    const parts = [token ? tokenPosition(token, account, catalog) : null, lent === 0n ? null : claimPosition(tokenId, lent, catalog)].filter(part => part !== null);
-    return (
-      <div key={tokenId} data-testid={`token-row-${symbol}`}>
-        <VisualValue
-          name={nameOf(tokenId)} picture={<TokenMark tokenId={tokenId} size={LOGO} />}
-          value={rowMoney(tokenId)((token?.signed ?? 0n) + lent)}
-          position={parts.length > 0 ? addPositions(parts) : null}
-          native={{
-            position: addPositions([...(token ? [cappedPosition(token, account.disputed, account.creditorPolicy ?? null)] : []), claimLine(lent)]),
-            format: value => `${money(value)} ${symbol}`,
-          }}
-          remember={`${account.counterpartyId}:${tokenId}`}
-          dispute={{ wallet, accounts: [account], tokenId }}
-          notes={claimNotes(lent > 0n ? `${money(lent)} ${symbol}` : null, lent < 0n ? `${money(-lent)} ${symbol}` : null)}
-        />
-      </div>
-    );
-  });
-}
-
-export function AccountCard({ wallet, account, sums, shows }: {
-  wallet: WalletView; account: AccountView; sums: boolean; shows: (tokenId: number) => boolean;
-}) {
-  const catalog = useApp(s => s.tokenCatalog);
-  const claims = walletLendingBalance({ accounts: [account] });
-  const saved = claimsUsd([...claims].filter(([, amount]) => amount > 0n));
-  const borrowed = claimsUsd([...claims].filter(([, amount]) => amount < 0n));
-  const to = `/accounts/${account.counterpartyId}`;
-  const picture = <Identicon id={account.counterpartyId} size="row" />;
-  const tag = account.isHub ? <span className="hold-tag">hub</span> : null;
-  const sub = <>{account.disputed ? <Icon name="shield" size={12} /> : null}{accountState(account)}</>;
-  const own = accountPosition(account, catalog);
-  const limit = account.creditorPolicy?.usdCreditLimitMinor ?? null;
-  return (
-    <article className="hold-card" data-testid="account-row" data-counterparty-id={account.counterpartyId}>
-      {sums ? (
-        <VisualValue
-          size="account" name={account.label} picture={picture} tag={tag} sub={sub}
-          value={formatUsd(account.tokens.reduce((sum, token) => sum + usdOf(token.tokenId, token.signed), 0) + saved + borrowed)}
-          position={addPositions([own, ...[...claims].flatMap(([id, amount]) => claimPosition(id, amount, catalog) ?? [])])}
-          remember={account.counterpartyId}
-          notes={[
-            ...(account.dispute === 'closed' ? ['This Account closed for good after a dispute. Connect another one to pay and receive.']
-              : creditNotes(account.label, own, usdText, limit === null ? null : formatUsdMinor(limit))),
-            ...(account.disputed && account.dispute !== 'closed' ? ['This Account is frozen by a dispute. No payment can pass through it.'] : []),
-            ...claimNotes(saved > 0 ? formatUsd(saved) : null, borrowed < 0 ? formatUsd(-borrowed) : null),
-            `${account.isHub ? 'Payment hub' : 'Account'}${wallet.jurisdiction ? ` · ${wallet.jurisdiction}` : ''}`,
-          ]}
-          dispute={{ wallet, accounts: [account] }}
-          actions={
-            <>
-              <Link className="btn" to={to} data-testid="account-open">Open {account.label}</Link>
-              {account.dispute === 'none' ? <Link className="btn" to={manageHref(account.counterpartyId, 'extend')} data-testid="account-credit-lines">{letOwe(account.label)}</Link> : null}
-              <Link className="btn" to={manageHref(account.counterpartyId, 'all')} data-testid="account-manage-open">Manage</Link>
-            </>
-          }
-        >
-          <TokenRows wallet={wallet} account={account} shows={shows} />
-        </VisualValue>
-      ) : (
-        // The person hid the balances of Accounts, so there is nothing to open here and the line leads to the Account.
-        <Link className="hold-link" to={to} data-testid="account-open">
-          {picture}<span className="vv-name"><span>{account.label}{tag}</span><span className="vv-sub">{sub}</span></span>
-        </Link>
-      )}
-    </article>
   );
 }
 
@@ -185,6 +86,7 @@ export function Holdings({ wallet, showZero, onOpenAccount }: { wallet: WalletVi
   const shows = (tokenId: number) => showZero || active.has(tokenId);
   const on = wallet.jurisdiction ? ` on ${wallet.jurisdiction}` : '';
   const accountsUsd = wallet.usd.receivable - wallet.usd.owed + claimsUsd(walletLendingBalance(wallet));
+  const networks = useOtherNetworks(wallet);
   const legend = places.accounts && wallet.accounts.length > 0 ? 'accounts' : places.reserve ? 'reserve' : places.onchain ? 'onchain' : null;
   return (
     <>
@@ -196,6 +98,7 @@ export function Holdings({ wallet, showZero, onOpenAccount }: { wallet: WalletVi
           <Icon name="plus" size={16} />Open an Account
         </button>
       </Group>
+      {networks.map(network => <NetworkAccounts key={network.entityId} wallet={wallet} network={network} showZero={showZero} />)}
       {places.reserve ? (
         <Place id="reserve" title="Reserve" note={`Held for you in the xln contract${on}.`} usd={wallet.usd.reserve} rows={wallet.reserves} showZero={showZero} legend={legend === 'reserve'} />
       ) : null}

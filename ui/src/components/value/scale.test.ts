@@ -52,6 +52,13 @@ test('the longest bar fits every width, and unused credit never sets the scale',
   }
 });
 
+test('a credit limit of any size moves no bar', () => {
+  const [plain, open] = [1n, 1_000_000_000n].map(limit =>
+    row({ collateral: 100n * USDC, ondelta: 100n * USDC, offdelta: 50n * USDC, rightCreditLimit: (50n + limit) * USDC, leftCreditLimit: limit * USDC }));
+  expect(scaleOf([open!, weth], 634)).toBe(scaleOf([plain!, weth], 634));
+  expect(closedBar(open!, scaleOf([open!], 634))).toEqual(closedBar(plain!, scaleOf([plain!], 634)));
+});
+
 test('notches are the same round amounts on every bar, and the legend is the long one', () => {
   for (const usdPerPx of [0.01, 0.2, 1, 1.2, 2, 5, 3.7, 5000]) {
     const perPixel = unitsPerPixel(usdPerPx);

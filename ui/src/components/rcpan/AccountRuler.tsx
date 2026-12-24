@@ -3,11 +3,11 @@ import { Icon } from '../Icons';
 import { TokenMark } from '../Marks';
 import { letOwe } from '../account/manage-parts';
 import { TokenSection } from '../account/TokenSection';
-import { formatAmount } from '../../runtime/format';
+import { formatAmount, formatUsdMinor } from '../../runtime/format';
 import { useApp } from '../../runtime/store';
 import { catalogForDepository, getTokenMeta } from '../../runtime/token-meta';
 import type { AccountTokenView, AccountView, WalletView } from '../../runtime/views';
-import { ValueKey, ValueLegend, VisualValue } from '../value/VisualValue';
+import { creditNotes, ValueKey, ValueLegend, VisualValue } from '../value/VisualValue';
 import { DisputeEstimate } from './DisputeEstimate';
 import { accountScale, cappedPosition, usdText } from './position';
 import './ruler.css';
@@ -33,6 +33,7 @@ export function AccountRuler({ wallet, account, active, empty, preview, onQuickA
     snapshot?.entityId === wallet.entityId && snapshot.counterpartyId === account.counterpartyId ? snapshot : null;
   const bounded = policy && policy.status !== 'unconfigured';
   const scale = active.length > 1 ? accountScale(active, account.disputed, catalog, policy) : null;
+  const limit = policy?.usdCreditLimitMinor ?? null;
   const single = active.length === 1;
   return (
     <div className="card rc-account">
@@ -82,8 +83,10 @@ export function AccountRuler({ wallet, account, active, empty, preview, onQuickA
         </div>
       )}
       {scale ? (
-        <VisualValue size="account" name="Account, in dollars" value={usdText(scale.total.signed)} position={scale.total}
+        // Its tokens stand right below with their bars, so the sum is a number and draws no second one.
+        <VisualValue size="account" ownBar="never" name="Account, in dollars" value={usdText(scale.total.signed)} position={scale.total}
           receive={bounded === null ? 'unknown' : bounded ? 'estimate' : 'exact'} dispute={{ wallet, accounts: [account], catalog }} testId="account-ruler"
+          notes={account.disputed ? [] : creditNotes(account.label, scale.total, usdText, limit === null ? null : formatUsdMinor(limit))}
           actions={onQuickAction ? (
             <>
               <button type="button" className="btn" onClick={() => onQuickAction('extend')}>{letOwe(account.label)}</button>

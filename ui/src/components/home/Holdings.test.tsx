@@ -29,7 +29,7 @@ const accounts = [
 const place = (tokenId: number, amount: bigint) => ({ tokenId, amount, pending: 0n, jurisdiction: 'Testnet' });
 const total = (tokenId: number, active: boolean) => ({ tokenId, active, onchain: usdc(30), reserve: usdc(75), pending: 0n, secured: usdc(40), risk: usdc(100), receivable: usdc(140), owed: -usdc(12) }) as TokenTotals;
 const wallet = {
-  accounts, frameHeight: 7, jurisdiction: 'Testnet', totals: [total(1, true)], reserves: [place(1, usdc(75)), place(3, 0n)], onchain: [place(1, usdc(30))],
+  accounts, frameHeight: 7, entityId: `0x${'01'.repeat(32)}`, jurisdiction: 'Testnet', summaries: [], totals: [total(1, true)], reserves: [place(1, usdc(75)), place(3, 0n)], onchain: [place(1, usdc(30))],
   usd: { onchain: 30, reserve: 75, secured: 40, risk: 100, owed: 12, pending: 0 },
 } as unknown as WalletView;
 
@@ -113,4 +113,28 @@ test('every number of the total is the sum of the rows under it', async () => {
   // One limit for all tokens of an Account is counted once.
   const [first] = accounts;
   expect(peerLimitUsd({ tokens: [...first!.tokens, ...first!.tokens], creditorPolicy: { ...first!.creditorPolicy, tokens: [{ tokenId: 1, usdMinor: 0n }] } as never })).toBe(1000);
+});
+
+test('opened, an Account gives its bar to its tokens, and its limits are words', async () => {
+  await prepare();
+  const { VisualValue } = await import('../value/VisualValue');
+  const { accountPosition } = await import('../rcpan/position');
+  const draw = (open: boolean) => renderToStaticMarkup(
+    <VisualValue name="Hub 1" value="$140.00" size="account" position={accountPosition(accounts[0]!)} ownBar="closed" open={open}>inside</VisualValue>);
+  expect(draw(false)).toContain('data-usd="140"');
+  expect(draw(true)).not.toContain('data-usd');
+  for (const html of [draw(false), draw(true)]) expect(html).not.toContain('vv-line');
+});
+
+test('Accounts on another network come from the Entity that the network menu opens there', async () => {
+  await prepare();
+  const { otherNetworks } = await import('./NetworkAccounts');
+  const summary = (byte: string, network: string, extra: object = {}) => ({
+    entityId: `0x${byte.repeat(32)}`, signerId: `0x${byte.repeat(20)}`, label: byte, height: 1,
+    jurisdiction: { name: network, chainId: 5, depositoryAddress: `0x${'d0'.repeat(20)}` }, ...extra,
+  });
+  const summaries = [summary('01', 'Testnet'), summary('02', 'Second'), summary('03', 'Second', { isHub: true }), summary('04', 'Third', { signerId: '' })];
+  expect(otherNetworks({ ...wallet, summaries: summaries as never })).toEqual([
+    { name: 'Second', entityId: summary('02', '').entityId as never, signerId: summary('02', '').signerId, stack: `stack:5:0x${'d0'.repeat(20)}` },
+  ]);
 });

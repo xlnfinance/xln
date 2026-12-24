@@ -9,7 +9,7 @@ import { getJurisdictionStackId } from '@xln/core/node/api/public/runtime-module
 import { prepareSwapOrderForDimensions, requantizeRemainingSwapAtPriceForDimensions } from '@xln/core/books/swap/types';
 import { crossNetworkSwapSignerError } from '@xln/core/entity/consensus/config-validation';
 import { cappedPosition, tokenPosition } from '../components/rcpan/position';
-import { VisualValue } from '../components/value/VisualValue';
+import { limitNotes, VisualValue } from '../components/value/VisualValue';
 import { TokenMark } from '../components/Marks';
 import { Orderbook } from '../components/Orderbook';
 import {
@@ -1191,6 +1191,7 @@ export function Swap() {
                 position={tokenPosition(giveToken, hub, sourceTokens.catalog)}
                 native={{ position: cappedPosition(giveToken, hub.disputed, hub.creditorPolicy ?? null), format: value => formatLimit(value, giveMeta.decimals) }}
                 dispute={{ wallet, accounts: [hub], tokenId: giveTokenId, catalog: sourceTokens.catalog }}
+                notes={limitNotes(hub, cappedPosition(giveToken, hub.disputed, hub.creditorPolicy ?? null), value => `${formatLimit(value, giveMeta.decimals)} ${giveMeta.symbol}`)}
                 testId="swap-account-balance"
               />
               </div>

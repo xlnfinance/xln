@@ -1,5 +1,6 @@
 import { useId, useState, type ReactNode } from 'react';
 import { useApp } from '../../runtime/store';
+import type { AccountView } from '../../runtime/views';
 import { Icon } from '../Icons';
 import { roundUsdText, USD_UNIT, usdText, valueAt, type Position } from '../rcpan/position';
 import { barMoney, closedBar, length, longStep, nextScale, notches, openedBar } from './scale';
@@ -59,6 +60,13 @@ function MoneyBar({ position, size = 'token' }: BarProps) {
   );
 }
 
+/** The place of a bar whose money the bars below it draw. It keeps its say on the ruler, so opening a row moves no other bar. */
+function YieldedBar({ position }: { position: Position }) {
+  const { root, width } = useWidth();
+  useOnRuler(barMoney(position), width);
+  return <span ref={root} className="vv-bar" />;
+}
+
 /** The whole line between two sides: both limits, zero and the mark of the balance. */
 export function LineBar({ position, format }: { position: Position; format: Format }) {
   const { root, width } = useWidth();
@@ -107,10 +115,10 @@ export function ValueLegend() {
 }
 
 /** The title of a list of balances. The first list of a screen carries the legend, over the start of its bars. */
-export function ValueHead({ title, sum, legend = false }: { title: string; sum?: string; legend?: boolean }) {
+export function ValueHead({ title, mark, sum, legend = false }: { title: string; mark?: ReactNode; sum?: string; legend?: boolean }) {
   return (
     <div className="vv-group">
-      <h2>{title}{sum ? <span className="num">{sum}</span> : null}</h2>
+      <h2>{mark}{title}{sum ? <span className="num">{sum}</span> : null}</h2>
       {legend ? <ValueLegend /> : null}
     </div>
   );
@@ -156,6 +164,8 @@ export type VisualValueProps = {
   size?: ValueSize;
   /** Money without credit or debt: Reserve and External on-chain. Its bar can be switched off in Settings. */
   plain?: boolean;
+  /** When the row draws its own bar. The same money is drawn once, so a row whose tokens have bars below it yields to them. */
+  ownBar?: 'always' | 'closed' | 'never';
   /** The identicon or the logo. */
   picture?: ReactNode;
   /** Beside the name: a chip. */
@@ -180,7 +190,7 @@ export type VisualValueProps = {
 
 /** A balance and its bar as one unit. It is closed until a person presses it, and then it says everything. */
 export function VisualValue({
-  name, value, position, native, size = 'token', receive = 'exact', plain = false, picture, tag, sub, children, notes = [], dispute, actions, remember, open, onToggle, testId, amountTestId,
+  name, value, position, native, size = 'token', receive = 'exact', plain = false, ownBar = 'always', picture, tag, sub, children, notes = [], dispute, actions, remember, open, onToggle, testId, amountTestId,
 }: VisualValueProps) {
   const id = useId();
   const [ownOpen, setOwnOpen] = useState(() => remember !== undefined && remembered.has(remember));
@@ -215,13 +225,14 @@ export function VisualValue({
           </span>
         </span>
         <span className="vv-amount num" data-zero={spoken?.signed === 0n || undefined} data-testid={amountTestId}>{value}</span>
-        {position ? <ValueBar position={position} size={size} plain={plain} /> : <span className="vv-bar" />}
+        {!position ? <span className="vv-bar" />
+          : ownBar === 'always' || (ownBar === 'closed' && !expanded) ? <ValueBar position={position} size={size} plain={plain} />
+            : <YieldedBar position={position} />}
         <span className="vv-arrow"><Icon name="chevronDown" size={18} /></span>
       </button>
       {expanded ? (
         <div id={id} className="vv-state" data-testid={testId && `${testId}-state`}>
           <div className="vv-facts">
-            {spoken && !plain ? <LineBar position={spoken} format={format} /> : null}
             <dl>
               {said.map(fact => (
                 <div key={fact.label}>
@@ -245,6 +256,12 @@ export function VisualValue({
     </div>
   );
 }
+
+/** The limits of one token. How much of them is used stands above as "Unsecured" and "You owe". */
+export const limitNotes = ({ label, disputed, creditorPolicy }: AccountView, row: Position, format: Format): string[] => disputed ? [] : [
+  row.peerLimit > 0n ? `${label} may owe you up to ${format(row.peerLimit)}${(creditorPolicy?.usdCreditLimitMinor ?? null) === null ? '' : ', inside the one limit for all tokens'}.` : '',
+  row.ownLimit > 0n ? `You may owe ${label} up to ${format(row.ownLimit)}.` : '',
+].filter(Boolean);
 
 /** The credit limits of a line in words. They are permissions, so they stand only in the opened state. */
 export function creditNotes(who: string, row: Position, format: Format, together?: string | null): string[] {

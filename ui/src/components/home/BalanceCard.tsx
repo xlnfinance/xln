@@ -98,9 +98,9 @@ export function BalanceCard({ wallet, token, totals, lending }: {
         <summary data-testid="home-balance-open">
           <span>Where your money is</span>
           <span className="hold-open"><Icon name="chevronDown" size={18} /></span>
-          <ValueBar position={bar} size="total" />
         </summary>
         <div className="balance-state">
+          <ValueBar position={bar} size="total" />
           <p className="balance-legend">
             <span><i className="sw c-coll" /><MoneyTerm word="network" /> <strong className="num" data-testid="home-safe">{safeText}</strong></span>
             {places.accounts ? <span data-testid="home-risk"><i className="sw c-risk" /><MoneyTerm word="unsecured" /> <strong className="num">{riskText}</strong>{savedText ? ` with ${savedText} of savings` : null}</span> : null}

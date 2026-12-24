@@ -14,6 +14,8 @@ export async function expectDollarScale(page: Page) {
         const bars = home.querySelectorAll<HTMLElement>('.vv-bar[data-usd]');
         if (bars.length === 0) return ['No bars'];
         for (const bar of bars) {
+          // The bar of the total waits inside the closed "Where your money is".
+          if (bar.clientWidth === 0) continue;
           const usd = Number(bar.dataset['usd']);
           const width = bar.querySelector('.vv-money')?.getBoundingClientRect().width ?? 0;
           // Each of the three parts is at least 2 px, so that a small sum stays visible.

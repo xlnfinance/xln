@@ -45,7 +45,6 @@ section > .hold-card:last-child { margin-bottom: 0; }
 .wallet-home .balance-card summary::before { content: none; }
 .balance-card summary .hold-open { display: grid; color: var(--ink-2); }
 .balance-card details[open] .hold-open { transform: rotate(180deg); }
-.balance-card summary > .vv-bar { flex: 1 0 100%; margin-top: var(--gap-mark); }
 .balance-legend { display: flex; flex-wrap: wrap; gap: var(--gap-mark) var(--s5); }
 .balance-card strong { font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
 .balance-card > .note { margin: var(--gap-mark) 0 0; }

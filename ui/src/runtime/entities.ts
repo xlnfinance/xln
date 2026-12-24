@@ -49,28 +49,33 @@ export function useServedEntities(enabled = true): ServedEntity[] {
 	const status = useApp(s => s.adapterStatus);
 	const summaries = read.data;
 
-	return useMemo<ServedEntity[]>(() => {
-		if (status !== 'connected' || !Array.isArray(summaries)) return [];
-		const adapterRuntimeId = getAdapter()?.runtimeId;
-		const runtimeId = adapterRuntimeId ? toRuntimeId(adapterRuntimeId) : '';
-		const served = summaries
-			.filter(summary => servedByRuntime(summary, runtimeId))
-			.map(summary => {
-				const entityId = toEntityId(String(summary.entityId || ''));
-				const label = String(summary.label || '').trim();
-				return {
-					entityId,
-					label: label && label !== entityId ? label : shortId(entityId),
-					isHub: summary.isHub === true,
-					jurisdiction: String(summary.jurisdiction?.name || '').trim(),
-					height: Math.max(0, Math.floor(Number(summary.height ?? 0))),
-					signerId: String(summary.signerId || '').trim().toLowerCase(),
-				};
-			})
-			.filter(entity => entity.entityId.length > 0);
-		served.sort((left, right) => (left.isHub === right.isHub ? left.label.localeCompare(right.label) : left.isHub ? -1 : 1));
-		return served;
-	}, [summaries, status]);
+	return useMemo<ServedEntity[]>(
+		() => (status === 'connected' && Array.isArray(summaries) ? servedEntities(summaries) : []),
+		[summaries, status],
+	);
+}
+
+/** The same from summaries that a screen has already read with its frame. */
+export function servedEntities(summaries: readonly RuntimeAdapterEntitySummary[]): ServedEntity[] {
+	const adapterRuntimeId = getAdapter()?.runtimeId;
+	const runtimeId = adapterRuntimeId ? toRuntimeId(adapterRuntimeId) : '';
+	const served = summaries
+		.filter(summary => servedByRuntime(summary, runtimeId))
+		.map(summary => {
+			const entityId = toEntityId(String(summary.entityId || ''));
+			const label = String(summary.label || '').trim();
+			return {
+				entityId,
+				label: label && label !== entityId ? label : shortId(entityId),
+				isHub: summary.isHub === true,
+				jurisdiction: String(summary.jurisdiction?.name || '').trim(),
+				height: Math.max(0, Math.floor(Number(summary.height ?? 0))),
+				signerId: String(summary.signerId || '').trim().toLowerCase(),
+			};
+		})
+		.filter(entity => entity.entityId.length > 0);
+	served.sort((left, right) => (left.isHub === right.isHub ? left.label.localeCompare(right.label) : left.isHub ? -1 : 1));
+	return served;
 }
 
 /**

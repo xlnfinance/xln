@@ -2,26 +2,26 @@ import { asTokenId } from '@xln/core/protocol/units';
 import { hasDollarRate, isUsdStable, usdOf } from '../../runtime/financial/prices';
 import { formatAmount, formatMoney, formatUsd } from '../../runtime/format';
 import { useApp } from '../../runtime/store';
-import { getTokenMeta } from '../../runtime/token-meta';
+import { getTokenMeta, type TokenCatalogEntry } from '../../runtime/token-meta';
 import type { TokenTotals, WalletView } from '../../runtime/views';
 import { nativeGasAsset } from '../../runtime/financial/move';
 import { accountPosition, addPositions, cashPosition, claimPosition, coinPosition, tokenPosition, type Position } from '../rcpan/position';
 
 /** Exact amounts of one token; whole cents of a dollar stable read as money. */
-export const tokenMoney = (tokenId: number) => (value: bigint): string => {
-  const meta = getTokenMeta(tokenId);
+export const tokenMoney = (tokenId: number, catalog?: readonly TokenCatalogEntry[]) => (value: bigint): string => {
+  const meta = getTokenMeta(tokenId, catalog);
   // Fresh shares arrive before their name and decimals are read: a guessed scale would show a wrong amount.
   if (meta.verified !== true) return '…';
-  return isUsdStable(tokenId) && value % 10n ** BigInt(Math.max(0, meta.decimals - 2)) === 0n
+  return isUsdStable(tokenId, catalog) && value % 10n ** BigInt(Math.max(0, meta.decimals - 2)) === 0n
     ? formatMoney(value, meta.decimals)
     : formatAmount(value, meta.decimals, meta.decimals);
 };
 
 /** The same amount cut to the width of a column. The opened line says every digit. */
-export const rowMoney = (tokenId: number) => (value: bigint): string => {
-  const meta = getTokenMeta(tokenId);
+export const rowMoney = (tokenId: number, catalog?: readonly TokenCatalogEntry[]) => (value: bigint): string => {
+  const meta = getTokenMeta(tokenId, catalog);
   if (meta.verified !== true) return '…';
-  return isUsdStable(tokenId) ? formatMoney(value, meta.decimals) : formatAmount(value, meta.decimals, 6);
+  return isUsdStable(tokenId, catalog) ? formatMoney(value, meta.decimals) : formatAmount(value, meta.decimals, 6);
 };
 
 type Places = ReturnType<typeof useApp.getState>['places'];

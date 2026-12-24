@@ -13,7 +13,7 @@ import {
 	normalizeEntityQuery,
 	type AccountFilter,
 } from '../runtime/financial/manage-accounts';
-import { AccountCard } from './home/Holdings';
+import { AccountCard } from './home/AccountCard';
 import { Loading } from './Loading';
 import { ValueHead } from './value/VisualValue';
 
