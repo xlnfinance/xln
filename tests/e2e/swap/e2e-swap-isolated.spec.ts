@@ -967,11 +967,12 @@ test.describe('E2E Swap Isolated Flow', () => {
           .toEqual(beforeSelfTrade);
         await flowStep('Find the cancelled order in the history.');
         const history = await openSwapHistory(alicePage, hubId);
-        const stpOrder = history.getByTestId('swap-history-order').filter({ hasText: /STP:/ });
+        const reason = 'It would have traded with your own other order.';
+        const stpOrder = history.getByTestId('swap-history-order').filter({ hasText: reason });
         await expect(stpOrder).toHaveCount(1);
         await expect(stpOrder.locator('summary')).toContainText('Closed');
         await stpOrder.locator('summary').click();
-        await expect(stpOrder.getByText(/^STP:/)).toBeVisible();
+        await expect(stpOrder.getByText(reason, { exact: true })).toBeVisible();
         await expect(stpOrder.locator('[data-field="gave"]')).toHaveAttribute('data-amount', '0');
         await expect(stpOrder.locator('[data-field="received"]')).toHaveAttribute('data-amount', '0');
         await alicePage.screenshot({ path: testInfo.outputPath('peer-self-trade.png'), fullPage: true });
