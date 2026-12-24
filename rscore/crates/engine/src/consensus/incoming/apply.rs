@@ -2410,8 +2410,10 @@ mod rc10_credit_tests {
         }
     }
 
+    /// The other half of a lock carries the same orders, so other work never shares its frame. A lock without room comes as
+    /// ordinary work, to be dropped: behind a tx that gives the room back it would leave alone.
     #[test]
-    fn execute_window_isolates_evictable_credit_from_a_cross_j_lock() {
+    fn execute_window_keeps_a_cross_j_lock_apart_from_other_work() {
         let pair = make_pair(0, 0, Vec::new());
         let lock = make_cross_j_lock(&pair.left_entity, &pair.right_entity);
         let payment = AccountTx::DirectPayment {
@@ -2462,6 +2464,17 @@ mod rc10_credit_tests {
             "expected direct_payment deferred"
         );
         assert!(mixed.dropped.is_empty());
+
+        let raise = AccountTx::SetCreditLimit {
+            token_id: TokenId::new(1).expect("token"),
+            amount: BigInt::from(10),
+        };
+        let window = vec![raise.clone(), lock.clone()];
+        let replica = pair.left.replica();
+        let behind = execute_window(replica, Side::Left, window, &exec_ctx, false, None).unwrap();
+        assert_eq!(behind.applied, vec![raise]);
+        assert_eq!(behind.unreached, vec![lock]);
+        assert!(behind.dropped.is_empty());
     }
 
     /// The peer answers an opening once, also when both clocks agree. A lock that went back into the

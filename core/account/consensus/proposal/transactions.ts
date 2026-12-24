@@ -31,7 +31,6 @@ import { accountTxRejectionMessage, assertNever, isLocallySentHtlcFailure } from
 import { accountTxFrameDigest } from '../frame/hash';
 import {
   isClockRefusableAccountTx,
-  isCreditRefusableAccountTx,
   isCrossJOpeningAccountTx,
 } from '../dispute/deadline-policy';
 import { endedOpenings, openingWithoutRoom } from '../opening-refusal';
@@ -107,8 +106,13 @@ const OPTIMISTIC_ACCOUNT_TX_TYPES = new Set<AccountTx['type']>([
 export const proposalWindowCanUseOptimisticBatch = (txs: readonly AccountTx[]): boolean =>
   txs.length > 1 && txs.every(tx => OPTIMISTIC_ACCOUNT_TX_TYPES.has(tx.type));
 
-const hasMixedCrossJAndEvictableCredit = (txs: readonly AccountTx[]): boolean =>
-  txs.some(isCreditRefusableAccountTx) && txs.some(isCrossJOpeningAccountTx);
+/**
+ * A lock shares its frame with locks only, because the other half must carry the same orders. A lock without room comes as
+ * ordinary work, to be dropped. Counterexample: in [close of A, lock of B] the close gives B its room back, and both
+ * Accounts then wait for a half that the sibling never sent. Behind the close, B opens like any other order.
+ */
+const mixesLockWithOtherWork = (txs: readonly AccountTx[]): boolean =>
+  txs.some(isCrossJOpeningAccountTx) && !txs.every(isCrossJOpeningAccountTx);
 
 const shouldUseOptimisticProposalBatch = (
   txs: readonly AccountTx[],
@@ -116,7 +120,7 @@ const shouldUseOptimisticProposalBatch = (
 ): boolean =>
   !hasLocalCreditorPolicy
   && proposalWindowCanUseOptimisticBatch(txs)
-  && !hasMixedCrossJAndEvictableCredit(txs);
+  && !mixesLockWithOtherWork(txs);
 
 const isRefreshableStaleSettlementHanko = (
   account: AccountReplica,
@@ -347,8 +351,7 @@ const breaksPairIsolation = (accepted: AccountTx, candidate: AccountTx): boolean
   isClockRefusableAccountTx(accepted) !== isClockRefusableAccountTx(candidate)
   || (isSettlementHankoTx(accepted) && canGrowProposerDebtRisk(candidate))
   || (canGrowProposerDebtRisk(accepted) && isSettlementHankoTx(candidate))
-  || (isCreditRefusableAccountTx(accepted) && isCrossJOpeningAccountTx(candidate))
-  || (isCrossJOpeningAccountTx(accepted) && isCreditRefusableAccountTx(candidate));
+  || mixesLockWithOtherWork([accepted, candidate]);
 
 const breaksProposalFrameIsolation = (acceptedTxs: readonly AccountTx[], tx: AccountTx): boolean =>
   acceptedTxs.some(accepted => breaksPairIsolation(accepted, tx));

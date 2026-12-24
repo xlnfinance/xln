@@ -87,6 +87,34 @@ test.each([0, 1])('the second overlapping opening waits and the first still clos
   }
 });
 
+// The user spends a unit while the lock of 'second' is queued behind the close of 'first': the lock has no room now, and the
+// close gives it back. In one frame with that close it would leave without its other half, and both Accounts would stand still.
+test.each([0, 1])('an order whose room comes back with a close opens behind that close, workers=%d', async workers => {
+  const { hub, user } = setup(workers);
+  try {
+    const { run, settle } = createWire(hub.env, user.env);
+    const atHub = (...entityTxs: EntityTx[]) =>
+      run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs }]);
+    const raise = extendCredit(user.source.id, 2n * AMOUNT);
+    await atHub();
+    await settle();
+    await atHub(raise);
+    await settle();
+    expect(committedPulls(hub, user)).toEqual(Array(4).fill(['first']));
+    await atHub(raise, clear('first'));
+    await run(user.env, [{ entityId: user.source.id, signerId: user.source.signer, entityTxs: [{ type: 'directPayment', data: {
+      tokenId: 1, amount: 1n, deliveryMode: 'direct', targetEntityId: hub.source.id, route: [user.source.id, hub.source.id],
+    } }] }]);
+    await settle();
+    expect(committedPulls(hub, user)).toEqual(Array(4).fill(['second']));
+    expect(uncommitted(hub, user)).toEqual([]);
+    expect(incidentCount(hub, user)).toEqual([0, 0]);
+  } finally {
+    await hub.authority?.close();
+    await user.authority?.close();
+  }
+});
+
 // Nothing is lost on the way here: both sides stay connected and only their frames cross.
 test.each([0, 1])('a close finishes when the user wins the height of one leg, workers=%d', async workers => {
   const { hub, user } = setup(workers);
