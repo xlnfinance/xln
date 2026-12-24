@@ -77,6 +77,8 @@ function layOutDepositories(state: TableState): PlacedDepository[] {
   const blockLength = RESERVE_BLOCK_LENGTH * state.unit;
   const accountBlock = BigInt(Math.round(blockLength / (state.lengthPerMinor.get(state.reserveToken) ?? 1)));
   const reserveOf = (id: string): bigint => graphReserveValue(findGraphReplicaByEntityId(state.replicas, id)?.state?.reserves, String(state.reserveToken));
+  // Accounts in two currencies write behind themselves too.
+  const words = side * ([...state.replicas.values()].some(({ state: held }) => [...(held?.accounts?.values() ?? [])].some((account) => account.state.deltas.size > 1)) ? 4.4 : 1.9);
   const placed: PlacedDepository[] = [];
   for (const { name, members, waiting } of state.jurisdictions) {
     const banks = state.banks.filter((bank) => members.includes(bank.id)).sort((a, b) => a.position.x - b.position.x || a.position.y - b.position.y);
@@ -91,11 +93,11 @@ function layOutDepositories(state: TableState): PlacedDepository[] {
       tokenId: state.reserveToken,
       blockAmount: reserveBlockAmount(holders.map(({ reserve }) => reserve), accountBlock),
       bays: holders.map(({ bank, reserve }, index) => ({
-        entityId: bank.id, reserve, x: places[index]!.x - middle, y: places[index]!.y, behindBank: Math.abs(places[index]!.x - bank.position.x) < side,
+        entityId: bank.id, reserve, x: places[index]!.x - middle, y: places[index]!.y,
       })),
     };
     const { width, depth } = depositorySize(depository);
-    const center = new THREE.Vector3(middle, ground.max.y + NODE_RADIUS * state.unit * state.bankSize + side * 1.9 + depth / 2, ground.min.z - side / 2);
+    const center = new THREE.Vector3(middle, ground.max.y + NODE_RADIUS * state.unit * state.bankSize + words + depth / 2, ground.min.z - side / 2);
     for (const other of placed) {
       const reach = (width + depositorySize(other).width) / 2 + side * 2;
       if (Math.abs(other.center.y - center.y) < depth && Math.abs(other.center.x - center.x) < reach) center.x = other.center.x + reach;
@@ -125,7 +127,11 @@ function tableSolids({ state, depositories }: Table): GraphSolid[] {
 }
 
 /** What words keep off, unless they are about it. */
-export const labelSolids = (table: Table): GraphSolid[] => [...tableSolids(table), ...table.accounts.flatMap(accountSolids), ...table.debts.map(debtSolid)];
+export const labelSolids = (table: Table): GraphSolid[] => [
+  ...tableSolids(table),
+  ...table.accounts.flatMap((layout) => accountSolids(layout).map((solid) => ({ ...solid, pale: table.state.fadeOf(accountPiece(layout)) === 1 }))),
+  ...table.debts.map(debtSolid),
+];
 
 /** For the camera: the whole table, or the banks of the step's account before their reserves, which may run out of the picture. */
 export function tableSubject(table: Table): Subject {
@@ -219,11 +225,12 @@ export function tableLabels({ state, accounts, debts, depositories }: Table, wor
       return {
         id: `bank:${bank.id}`,
         lines: [{ text: words.nameOf(bank.id), tone, strong: true }, ...(note ? [{ text: note, tone: 'quiet' as const }] : [])],
-        anchor: bank.position.clone().add(new THREE.Vector3(0, 0, (MONEY_SIDE * state.unit) / 2)), clear: radius, place: 'front', on: true, along: new THREE.Vector3(1, 0, 0), rank: 0, solid: bankPiece(bank.id),
+        anchor: bank.position.clone().add(new THREE.Vector3(0, 0, (MONEY_SIDE * state.unit) / 2)), clear: radius, place: 'front', bothSides: true, on: true, along: new THREE.Vector3(1, 0, 0), rank: 0, solid: bankPiece(bank.id),
       };
     }),
-    ...accounts.filter((layout) => words.speaks(canonicalAccountId(layout.left.id, layout.right.id))).flatMap((layout) => accountLabels(layout, words)),
-    ...debts.map((debt) => debtLabel(debt, words)),
+    ...accounts.filter((layout) => words.speaks(canonicalAccountId(layout.left.id, layout.right.id))).flatMap((layout) => accountLabels(layout, words, state.subject !== null)),
+    // Without words like every piece that the step leaves alone, but never pale.
+    ...debts.filter((debt) => words.reserveAmounts || words.speaks(canonicalAccountId(debt.debtorId, debt.creditorId))).map((debt) => debtLabel(debt, words)),
     ...depositories.flatMap((depository) => depositoryLabels(depository, {
       words, heading: words.headingOf(depository.name), changes: words.reserveChanges, amounts: words.reserveAmounts, center: depository.center, turned: state.turned,
       near: subjects.length > 0 ? subjects.reduce((sum, bank) => sum + bank.position.x, 0) / subjects.length - depository.center.x : null,

@@ -97,10 +97,14 @@ describe('one account as a row of parts', () => {
   });
 
   test('the words say whose money it is and what covers it', () => {
-    const said = (fields: Parameters<typeof delta>[0]) => accountLabels(layOut([delta(fields)]), words).map(({ lines }) => lines.map(({ text }) => text).join(' '));
+    const said = (fields: Parameters<typeof delta>[0], near = true) => accountLabels(layOut([delta(fields)]), words, near).map(({ lines }) => lines.map(({ text }) => text).join(' '));
     expect(said({ collateral: usdc(500_000), ondelta: usdc(500_000), offdelta: usdc(-125_000) })).toEqual(["Alice's, secured 375,000", "Hub's, secured 125,000"]);
     expect(said({ rightCreditLimit: usdc(500_000), offdelta: usdc(125_000) })).toEqual(['Hub owes Alice 125,000', 'unused credit 375,000']);
     expect(said({ collateral: usdc(500_000), ondelta: usdc(500_000), leftHold: usdc(125_000) })).toEqual(["Alice's, secured 375,000", 'on hold 125,000']);
+    // Among other accounts the outline alone shows unused credit, unless there is nothing else to say.
+    expect(said({ rightCreditLimit: usdc(500_000), offdelta: usdc(125_000) }, false)).toEqual(['Hub owes Alice 125,000']);
+    expect(said({ leftCreditLimit: usdc(500_000), rightCreditLimit: usdc(500_000) }, false)).toEqual(['credit each way 500,000']);
+    expect(said({ leftCreditLimit: usdc(100_000), rightCreditLimit: usdc(500_000) }, false)).toHaveLength(2);
   });
 });
 

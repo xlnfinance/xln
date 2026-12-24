@@ -128,6 +128,6 @@ export function debtLabel(debt: GraphDebt, words: GraphWords): GraphLabel {
       { text: `${words.nameOf(debt.debtorId)}'s debt to ${words.nameOf(debt.creditorId)}`, tone: 'debt' },
       { text: words.amount(debt.tokenId, debt.remaining), tone: 'debt', strong: true },
     ],
-    anchor: at.clone().applyMatrix4(frame.matrix), clear: debt.side * 0.88, place: outwardPlace(frame, at.y), along, rank: 1,
+    anchor: at.clone().applyMatrix4(frame.matrix), clear: debt.side * 0.88, place: outwardPlace(frame, at.y), bothSides: true, along, rank: 1,
   };
 }

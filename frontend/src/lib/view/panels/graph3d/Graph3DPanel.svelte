@@ -932,13 +932,13 @@ function viewOfStep(): Pick<TableState, "fadeOf" | "subject"> {
   const motion = step ? currentStepMotion() : null;
   const cue = step ? activeNetworkMachineCue(step.cues) : null;
   const focus = resolveNetworkCueFocus(cue, motion);
+  const changed = step ? changedAccounts(replicasBefore(), graphReplicaProjection) : [];
   // The opening of a chapter shows everything that happened before it.
-  if (!step || !cue || !focus || cue.condensePrior) return { fadeOf: () => 0, subject: null };
+  if (!step || !cue || (!focus && changed.length === 0) || cue.condensePrior) return { fadeOf: () => 0, subject: null };
   const known = mergedRuntimeGraph.accounts.map(({ accountId }) => accountId);
-  const changed = changedAccounts(replicasBefore(), graphReplicaProjection);
   const accounts = accountsOfStep(focus, changed, known);
   const onChain = reachedChain(motion);
-  const about = new Set([...accounts, ...[...accounts].flatMap((id) => id.split(":")), ...(onChain || accounts.size === 0 ? focus.entityIds : [])]);
+  const about = new Set([...accounts, ...[...accounts].flatMap((id) => id.split(":")), ...(onChain || accounts.size === 0 ? focus?.entityIds ?? [] : [])]);
   const fadeOf = (piece: string): 0 | 1 => {
     const kind = piece.slice(0, piece.indexOf(":"));
     if (kind === "debt") return 0;
@@ -1030,7 +1030,7 @@ function stageShot({ inside, around }: Subject): CameraShot | null {
   const { strong } = labelType();
   // Names and amounts stand before the model and reserves behind it: at the left and at the right of an upright one.
   const words = size.width < 360 ? { left: 0.6, top: 0.6, right: 0.6, bottom: 2.6 }
-    : stage.turned ? { left: 7.6, top: stage.subject ? 0.4 : 3.4, right: chainIsSubject() ? 6.4 : 1.4, bottom: 1.2 } : { left: 1.6, top: 4.3, right: 1.6, bottom: 3.4 };
+    : stage.turned ? { left: 7.6, top: stage.subject ? 0.4 : 3.4, right: chainIsSubject() ? 7.6 : 1.4, bottom: 1.2 } : { left: 1.6, top: 4.3, right: 1.6, bottom: 3.4 };
   return frameTable(
     { inside, around }, LENS_DEGREES, viewDirection(stage), size, freeWindow(),
     { left: words.left * strong, top: words.top * strong, right: words.right * strong, bottom: words.bottom * strong },

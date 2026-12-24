@@ -172,19 +172,30 @@ function partWords(part: PlacedPart, left: string, right: string, words: GraphWo
   return [{ text: part.side === 'left' ? `${right} owes ${left}` : `${left} owes ${right}`, tone: 'quiet' }, amount];
 }
 
-export function accountLabels(layout: AccountLayout, words: GraphWords): GraphLabel[] {
+/** `near`: the account is seen alone. From afar its unused credit goes without words, unless the account holds nothing else. */
+export function accountLabels(layout: AccountLayout, words: GraphWords, near: boolean): GraphLabel[] {
   const { left, right, distance, settings: { side, disputed } } = layout;
+  const isRoom = ({ kind, held }: PlacedPart): boolean => kind === 'credit' && !held;
+  const holdsNothing = layout.parts.every(isRoom);
+  const spoken = near || holdsNothing ? layout.parts : layout.parts.filter((part) => !isRoom(part));
+  /** From afar the same room on both sides is one amount, written once at the line between them. */
+  const twinOf = (part: PlacedPart): PlacedPart | undefined => (
+    near || !isRoom(part) ? undefined : layout.parts.find((other) => other !== part && other.tokenId === part.tokenId && other.amount === part.amount)
+  );
+  const cage = cageSize(layout);
   const frame = new THREE.Object3D();
   const along = layAlong(frame, left.position, right.position);
   const label = (id: string, lines: LabelLine[], at: [number, number, number], place: GraphLabel['place'], rank: number): GraphLabel => ({
-    id: `${solidId(layout)}:${id}`, lines, anchor: new THREE.Vector3(...at).applyMatrix4(frame.matrix), clear: side * (disputed ? 1.22 : 0.88), place, along, rank, solid: solidId(layout),
+    id: `${solidId(layout)}:${id}`, lines, anchor: new THREE.Vector3(...at).applyMatrix4(frame.matrix), clear: disputed ? cage.depth / 2 - Math.abs(at[1]) + side * (place === 'back' ? 1.2 : 0.3) : side * 0.88, place, bothSides: true, along, rank, solid: solidId(layout),
   });
   return [
-    ...layout.parts.map((part) => label(
+    ...spoken.filter((part) => part.side === 'left' || !twinOf(part)).map((part) => label(
       `${part.tokenId}:${part.side}:${part.kind}:${part.held}`,
-      partWords(part, words.nameOf(left.id), words.nameOf(right.id), words),
-      [part.x, part.y, 0], outwardPlace(frame, part.y), part.kind === 'credit' && !part.held ? 3 : 1,
+      twinOf(part)
+        ? [{ text: 'credit each way', tone: 'quiet' }, { text: words.amount(part.tokenId, part.amount), tone: 'ink', strong: true }]
+        : partWords(part, words.nameOf(left.id), words.nameOf(right.id), words),
+      [(part.x + (twinOf(part) ?? part).x) / 2, part.y, 0], outwardPlace(frame, part.y), isRoom(part) ? 3 : 1,
     )),
-    ...(disputed ? [label('dispute', [{ text: 'in dispute', tone: 'debt', strong: true }], [distance / 2, 0, side * 1.6], 'back', 0)] : []),
+    ...(disputed ? [label('dispute', [{ text: 'in dispute', tone: 'debt', strong: true }], [distance / 2, 0, 0], 'front', 0)] : []),
   ];
 }

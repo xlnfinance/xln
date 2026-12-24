@@ -14,8 +14,6 @@ export type DepositoryBay = {
   /** Middle of the box, measured from the middle of the plate. */
   x: number;
   y: number;
-  /** It stands right behind its bank, so nobody has to be told whose it is. */
-  behindBank: boolean;
 };
 
 export type Depository = {
@@ -189,22 +187,26 @@ export function depositoryLabels(
     const beyond = label(`${here}:beyond`, lines, [spot.x, depth / 2, 0], { clear: 0, place: 'back', rank: 0, along: length });
     return [beyond, { ...beyond, id: `depository:${name}:${here}`, anchor: new THREE.Vector3(spot.x, -depth / 2, 0).add(center), place: 'front', rank: 0.5, insteadOf: beyond.id }];
   };
+  const empty = bays.length > 0 && bays.every(({ reserve }) => reserve === 0n) && options.changes.size === 0;
   const title = (name: string[], note: string[]): LabelLine[] => [
     ...name.map((text) => ({ text, tone: 'quiet' as const, strong: true })), ...note.filter(Boolean).map((text) => ({ text, tone: 'quiet' as const })),
   ];
-  const [oneName, oneNote] = [[heading.title.join(' · ')], [heading.note.join(' ')]];
+  const note = [...heading.note, ...(empty && options.amounts ? ['no reserves'] : [])];
+  const [oneName, oneNote] = [[heading.title.join(' · ')], [note.join(' ')]];
   const here = `name:${Math.round(spot.x)}`;
+  const sign = label(here, title(heading.title, note), [spot.x, spot.y - (near !== null && spot.room > 0 ? depth / 6 : 0), spot.z], spot.room > 0 ? { clear: spot.room / 2, place: 'back', on: true, rank: 0 } : { clear: 0, place: 'front', rank: 0 });
   return [
     // On the plate between two boxes, or before it when there is no room; beyond the far end of an upright one.
     ...(turned
-      ? near === null ? [label('name', title(oneName, oneNote), [-width / 2, 0, 0], { clear: 0, place: 'back', rank: 0 })] : besidePlate(title(heading.title, heading.note))
+      ? near === null ? [label('name', title(oneName, oneNote), [-width / 2, 0, 0], { clear: 0, place: 'back', rank: 0 })] : besidePlate(title(heading.title, note))
       // A close-up shows the front of the plate.
-      : [label(here, title(heading.title, heading.note), [spot.x, spot.y - (near !== null && spot.room > 0 ? depth / 6 : 0), spot.z], spot.room > 0 ? { clear: spot.room / 2, place: 'back', on: true, rank: 0 } : { clear: 0, place: 'front', rank: 0 })]),
-    ...bays.flatMap((bay) => {
+      : [sign, ...(near === null ? [] : [label('before', sign.lines, [near, -depth / 2, 0], { clear: 0, place: 'front', rank: 0.5, insteadOf: sign.id })])]),
+    ...(empty ? [] : bays).flatMap((bay) => {
       const change = options.changes.get(bay.entityId);
       const amount = options.amounts ? [{ text: words.amount(tokenId, bay.reserve), tone: 'ink' as const, strong: true }] : [];
-      if (amount.length === 0 && !change && bay.behindBank) return [];
-      return [label(bay.entityId, [
+      if (amount.length === 0 && !change) return [];
+      // An upright picture has one line for an empty box between two full ones.
+      return [label(bay.entityId, turned && options.amounts && bay.reserve === 0n && !change ? [{ text: `${words.nameOf(bay.entityId)}: 0`, tone: 'quiet' }] : [
         { text: options.amounts ? `${words.nameOf(bay.entityId)}'s reserve` : words.nameOf(bay.entityId), tone: 'quiet' }, ...amount, ...(change ? [change] : []),
       ], [bay.x, bay.y + row / 2, turned ? 0 : backOf(bay)], { clear: 0, place: 'back', rank: 2, along: length, solid: bayId(depository, bay) })];
     }),

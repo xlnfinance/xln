@@ -116,6 +116,19 @@ describe('the words on the model', () => {
     expect(touch(rect, around)).toBe(false);
   });
 
+  test('crowded words cross to the other side, then over what the step leaves pale, and only then go missing', () => {
+    const shut = (pale: boolean) => [solid('front', 0, -31, 30), solid('back', 0, 31, 30)].map(({ id, corners }) => ({ id, pale, corners: corners.map(({ x, y }) => new THREE.Vector3(x, y, 0)) }));
+    const [oneSide, either] = [label('word', 0, { clear: 0 }), label('word', 0, { clear: 0, bothSides: true })];
+    const front = shut(false).slice(0, 1);
+    expect(placeLabels([oneSide], view({ solids: front })).size).toBe(0);
+    const crossed = placeLabels([either], view({ solids: front })).get('word')!;
+    expect(crossed.rect.bottom).toBeLessThan(crossed.at.y);
+    expect(placeLabels([either], view({ solids: shut(true) })).size).toBe(1);
+    const crowdedOut = new Set<string>();
+    expect(placeLabels([either], view({ solids: shut(false) }), crowdedOut).size).toBe(0);
+    expect([...crowdedOut]).toEqual(['word']);
+  });
+
   test('a name stands on its piece when it fits, and before it when it does not', () => {
     const wide = placeLabels([label('bank', 0, { on: true, clear: 12 })], view()).get('bank')!;
     expect((wide.rect.top + wide.rect.bottom) / 2).toBeCloseTo(wide.at.y, 0);

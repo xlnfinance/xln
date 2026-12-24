@@ -56,8 +56,10 @@ export const resolveNetworkCueFocus = (
 /**
  * The accounts a step is about: those whose money it `changed`, or else those its cue names.
  * A cue about banks is about every account between them, or about their accounts when it names one bank.
+ * A cue that names nobody is about what changed.
  */
-export const accountsOfStep = (focus: NetworkCueFocus, changed: readonly string[], known: readonly string[]): ReadonlySet<string> => {
+export const accountsOfStep = (focus: NetworkCueFocus | null, changed: readonly string[], known: readonly string[]): ReadonlySet<string> => {
+  if (!focus) return new Set(changed);
   if (!focus.includeEntityAccounts) return new Set(changed.length > 0 ? changed : focus.accountIds);
   const isNamed = (bank: string): boolean => focus.entityIds.has(bank);
   const between = known.filter((id) => id.split(':').every(isNamed));

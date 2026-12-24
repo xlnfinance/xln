@@ -23,6 +23,8 @@ export type GraphLabel = {
   clear: number;
   /** Before the piece or behind it, as the viewer sees it. */
   place: 'front' | 'back';
+  /** The other side of the piece is free paper too, for words that find no room on this one. */
+  bothSides?: boolean;
   /** On the piece itself, when the words fit there. */
   on?: boolean;
   /** Direction of the piece on the table: its words stand beside it, never along it. */
@@ -38,8 +40,8 @@ export type GraphLabel = {
 /** A label with the size of its words in CSS pixels. */
 export type SizedLabel = { label: GraphLabel; width: number; height: number };
 
-/** Corners of a piece that no foreign label may cover. */
-export type GraphSolid = { id: string; corners: readonly THREE.Vector3[] };
+/** Corners of a piece that no foreign label may cover; a `pale` one is covered before a label is left out. */
+export type GraphSolid = { id: string; corners: readonly THREE.Vector3[]; pale?: boolean };
 
 /** Font sizes in CSS pixels. */
 export type LabelType = { strong: number; plain: number };
@@ -61,7 +63,7 @@ export type LabelView = {
 };
 
 type Rect = { left: number; top: number; right: number; bottom: number };
-type Entry = SizedLabel & { words: string; sprite: THREE.Sprite; rect: Rect | null; sinceMs: number };
+type Entry = SizedLabel & { words: string; sprite: THREE.Sprite; rect: Rect | null; crowdedOut: boolean; sinceMs: number };
 
 const FONT = "system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif";
 const HALO = 3;
@@ -69,9 +71,9 @@ const GAP = 5;
 const APPEAR_MS = 200;
 
 /** Displacements to try, nearest first: `along` the piece, then further `out` from it. All lie between the two farthest. */
-const FARTHEST = [{ along: -120, out: 0 }, { along: 120, out: 52 }] as const;
-const DISPLACEMENTS = Array.from({ length: 14 }, (_, index) => index * 4).flatMap((out) => (
-  Array.from({ length: 31 }, (_, index) => index * 8 - 120).map((along) => ({ along, out }))
+const FARTHEST = [{ along: -160, out: 0 }, { along: 160, out: 100 }] as const;
+const DISPLACEMENTS = Array.from({ length: 26 }, (_, index) => index * 4).flatMap((out) => (
+  Array.from({ length: 41 }, (_, index) => index * 8 - 160).map((along) => ({ along, out }))
 )).sort((a, b) => Math.abs(a.along) + a.out * 2 - Math.abs(b.along) - b.out * 2);
 
 const overlaps = (a: Rect, b: Rect, margin: number): boolean => (
@@ -91,9 +93,9 @@ const lineHeight = (line: LabelLine, type: LabelType): number => Math.round((lin
 
 /**
  * The place of every label for this camera, as near to its piece as the others leave room.
- * A label without room has none, and neither has one whose piece is out of the picture.
+ * A label whose piece is out of the picture has none, and one that found no room is `crowdedOut`.
  */
-export function placeLabels(labels: readonly SizedLabel[], view: LabelView): Map<string, { rect: Rect; at: { x: number; y: number } }> {
+export function placeLabels(labels: readonly SizedLabel[], view: LabelView, crowdedOut = new Set<string>()): Map<string, { rect: Rect; at: { x: number; y: number } }> {
   const focal = view.camera.projectionMatrix.elements[5]!;
   const toPixels = (anchor: THREE.Vector3): { x: number; y: number; perUnit: number } => {
     const seen = anchor.clone().applyMatrix4(view.camera.matrixWorldInverse);
@@ -101,10 +103,10 @@ export function placeLabels(labels: readonly SizedLabel[], view: LabelView): Map
     const clip = seen.applyMatrix4(view.camera.projectionMatrix);
     return { x: ((clip.x + 1) / 2) * view.width, y: ((1 - clip.y) / 2) * view.height, perUnit };
   };
-  const solids = view.solids.map(({ id, corners }) => {
+  const solids = view.solids.map(({ id, corners, pale = false }) => {
     const seen = corners.map(toPixels);
     const [xs, ys] = [seen.map(({ x }) => x), seen.map(({ y }) => y)];
-    return { id, rect: { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) } };
+    return { id, pale, rect: { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) } };
   });
   const snap = (value: number): number => Math.round(value * view.pixelRatio) / view.pixelRatio;
   const placed = new Map<string, { rect: Rect; at: { x: number; y: number } }>();
@@ -116,8 +118,7 @@ export function placeLabels(labels: readonly SizedLabel[], view: LabelView): Map
     const onPiece = label.on === true && width <= reach * 1.9;
     const tip = toPixels(label.anchor.clone().add(label.along));
     const lengthwise = Math.abs(tip.x - at.x) >= Math.abs(tip.y - at.y);
-    const away = label.place === 'back' ? -1 : 1;
-    const rectFor = ({ along, out }: { along: number; out: number }): Rect => {
+    const rectFor = (away: -1 | 1) => ({ along, out }: { along: number; out: number }): Rect => {
       const distance = reach + GAP + out;
       const x = lengthwise ? at.x + along : at.x + (onPiece ? 0 : view.beside * away * (distance + width / 2));
       const y = lengthwise ? at.y + (onPiece ? 0 : away * (distance + height / 2)) : at.y + along;
@@ -125,14 +126,20 @@ export function placeLabels(labels: readonly SizedLabel[], view: LabelView): Map
       const top = snap(y - height / 2);
       return { left, top, right: left + width, bottom: top + height };
     };
-    const reachable = around(rectFor(FARTHEST[0]), rectFor(FARTHEST[1]));
+    const side = label.place === 'back' ? -1 : 1;
+    const other = side === 1 ? -1 : 1;
+    const sides: Array<-1 | 1> = label.bothSides ? [side, other] : [side];
+    const reachable = sides.flatMap((away) => FARTHEST.map(rectFor(away))).reduce(around);
+    // A piece that the edge of the picture cuts through its name goes without one.
+    if (onPiece && !inside(rectFor(side)({ along: 0, out: 0 }), view.window)) continue;
     // Words on their own piece only keep off other words.
-    const blocked = [...placed.values(), ...(onPiece ? [] : solids.filter(({ id }) => id !== label.solid))].map(({ rect }) => rect)
-      .filter((other) => overlaps(reachable, other, 2));
-    const rect = (onPiece ? [{ along: 0, out: 0 }] : DISPLACEMENTS)
-      .map(rectFor)
-      .find((candidate) => inside(candidate, view.window) && !blocked.some((other) => overlaps(candidate, other, 2)));
+    const blockers = [...[...placed.values()].map(({ rect }) => ({ rect, pale: false })), ...(onPiece ? [] : solids.filter(({ id }) => id !== label.solid))]
+      .filter(({ rect }) => overlaps(reachable, rect, 2));
+    const freeOf = (blocked: ReadonlyArray<{ rect: Rect }>): Rect | undefined => sides.flatMap((away) => (onPiece ? [{ along: 0, out: 0 }] : DISPLACEMENTS).map(rectFor(away)))
+      .find((candidate) => inside(candidate, view.window) && !blocked.some(({ rect }) => overlaps(candidate, rect, 2)));
+    const rect = freeOf(blockers) ?? freeOf(blockers.filter(({ pale }) => !pale));
     if (rect) placed.set(label.id, { rect, at });
+    else crowdedOut.add(label.id);
   }
   return placed;
 }
@@ -214,13 +221,14 @@ export class GraphLabelLayer {
       sprite.raycast = () => {};
       sprite.position.copy(label.anchor);
       this.group.add(sprite);
-      this.entries.set(label.id, { label, words, sprite, width, height, rect: known?.rect ?? null, sinceMs: known?.sinceMs ?? 0 });
+      this.entries.set(label.id, { label, words, sprite, width, height, rect: known?.rect ?? null, crowdedOut: false, sinceMs: known?.sinceMs ?? 0 });
     }
   }
 
   /** Shows every label that has a place for this camera. True while one is still appearing. */
   place(view: LabelView, nowMs: number): boolean {
-    const places = placeLabels([...this.entries.values()], view);
+    const crowdedOut = new Set<string>();
+    const places = placeLabels([...this.entries.values()], view, crowdedOut);
     const perPixel = 2 / (view.height * view.camera.projectionMatrix.elements[5]!);
     let appearing = false;
     for (const [id, entry] of this.entries) {
@@ -228,6 +236,7 @@ export class GraphLabelLayer {
       const place = places.get(id);
       if (place && !entry.rect) entry.sinceMs = nowMs;
       entry.rect = place?.rect ?? null;
+      entry.crowdedOut = crowdedOut.has(id) && ![...this.entries.values()].some(({ label }) => label.insteadOf === id && places.has(label.id));
       sprite.visible = Boolean(place);
       if (!place) continue;
       sprite.material.opacity = Math.min(1, Math.max(0, (nowMs - entry.sinceMs) / APPEAR_MS));
@@ -258,9 +267,9 @@ export class GraphLabelLayer {
   }
 
   /** What is written where, for observation and for measuring legibility. */
-  snapshot(): Array<{ id: string; text: string; tones: string[]; rect: Rect | null }> {
-    return [...this.entries.values()].map(({ label, rect }) => ({
-      id: label.id, text: label.lines.map((line) => line.text).join(' '), tones: label.lines.map((line) => TONES[line.tone]), rect,
+  snapshot(): Array<{ id: string; text: string; tones: string[]; rect: Rect | null; crowdedOut: boolean }> {
+    return [...this.entries.values()].map(({ label, rect, crowdedOut }) => ({
+      id: label.id, text: label.lines.map((line) => line.text).join(' '), tones: label.lines.map((line) => TONES[line.tone]), rect, crowdedOut,
     }));
   }
 
