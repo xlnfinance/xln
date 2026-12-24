@@ -56,6 +56,27 @@ const createAuthenticatedTokenReadOptions = (
       readAuthenticatedTokenBlock: createAuthenticatedTokenBlockReader(chainIo, getDeploymentBlock),
     });
 
+const createRpcPreparedTransactionMethods = (
+  config: JAdapterConfig,
+  provider: ethers.JsonRpcProvider,
+  chainIo: ReturnType<typeof createRpcChainIo>,
+  sequencer: ReturnType<typeof createRpcTransactionSequencer>,
+): Pick<JAdapter, 'getTronExpiryEvidence' | 'broadcastPreparedTransaction' | 'prepareDurableTransaction'> => ({
+  getTronExpiryEvidence: async raw => readTronExpiryEvidence(await createNativeTronClient(config), provider, raw),
+  broadcastPreparedTransaction: raw => broadcastPreparedRpcTransaction(config, provider, raw),
+  async prepareDurableTransaction(signerPrivateKey, request, accept) {
+    const activeSigner = await chainIo.signerForPrivateKey(ethers.hexlify(signerPrivateKey));
+    return prepareDurableTransaction({
+      signer: activeSigner,
+      nativeTron: config.mode === 'tron',
+      request,
+      accept,
+      sequencer,
+      buildOverrides: chainIo.buildFeeOverrides,
+    });
+  },
+});
+
 export async function createRpcAdapter(
   config: JAdapterConfig,
   provider: ethers.JsonRpcProvider,
@@ -160,19 +181,7 @@ export async function createRpcAdapter(
     get addresses() { return stack.addresses; },
     get entityRegistryDeploymentBlock() { return stack.entityRegistryDeploymentBlock; },
     setPendingSignedTransactionSource: sequencer.setPendingSignedTransactionSource,
-    getTronExpiryEvidence: async raw => readTronExpiryEvidence(await createNativeTronClient(config), provider, raw),
-    broadcastPreparedTransaction: raw => broadcastPreparedRpcTransaction(config, provider, raw),
-    async prepareDurableTransaction(signerPrivateKey, request, accept) {
-      const activeSigner = await chainIo.signerForPrivateKey(ethers.hexlify(signerPrivateKey));
-      return prepareDurableTransaction({
-        signer: activeSigner,
-        nativeTron: config.mode === 'tron',
-        request,
-        accept,
-        sequencer,
-        buildOverrides: chainIo.buildFeeOverrides,
-      });
-    },
+    ...createRpcPreparedTransactionMethods(config, provider, chainIo, sequencer),
     deployStack: stack.deploy,
     ...lifecycle,
     ...reads,
