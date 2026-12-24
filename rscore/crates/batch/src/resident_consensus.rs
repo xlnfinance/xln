@@ -773,7 +773,6 @@ fn financial_view(
                     .unwrap_or_else(|| "active".into()),
                 dispute_prepare: replica.envelope().field("disputePrepare").cloned(),
                 active_dispute: replica.envelope().field("activeDispute").cloned(),
-                local_dispute: account.dispute().cloned(),
                 pending_dispute: account
                     .pending()
                     .and_then(|pending| pending.proposal_dispute())
@@ -996,7 +995,6 @@ pub struct ResidentAccountDisputeView {
     pub status: String,
     pub dispute_prepare: Option<CanonicalValue>,
     pub active_dispute: Option<CanonicalValue>,
-    pub local_dispute: Option<xln_rscore_engine::DisputeDraft>,
     pub pending_dispute: Option<xln_rscore_engine::DisputeDraft>,
     /// Chain and Depository that every dispute Hanko of this Account names.
     pub domain: xln_rscore_engine::AccountDomain,

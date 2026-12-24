@@ -1,0 +1,120 @@
+{
+  "comment": "Which arguments of the dispute starter a final proof takes. Read by the Court test, TypeScript and Rust.",
+  "started": {
+    "body": "initial",
+    "nonce": 7,
+    "proposerIsLeft": false
+  },
+  "cases": [
+    {
+      "name": "the started proof at the timeout",
+      "final": {
+        "body": "initial",
+        "nonce": 7,
+        "proposerIsLeft": false
+      },
+      "bound": null,
+      "takes": "initial"
+    },
+    {
+      "name": "our ACK of the same body",
+      "final": {
+        "body": "initial",
+        "nonce": 8,
+        "proposerIsLeft": true
+      },
+      "bound": null,
+      "takes": "initial"
+    },
+    {
+      "name": "the same body at the same nonce from LEFT",
+      "final": {
+        "body": "initial",
+        "nonce": 7,
+        "proposerIsLeft": true
+      },
+      "bound": null,
+      "takes": "initial"
+    },
+    {
+      "name": "the same body while our newer proposal is bound",
+      "final": {
+        "body": "initial",
+        "nonce": 8,
+        "proposerIsLeft": true
+      },
+      "bound": {
+        "body": "newer",
+        "nonce": 9,
+        "proposerIsLeft": false
+      },
+      "takes": "initial"
+    },
+    {
+      "name": "the same body even when it is bound itself",
+      "final": {
+        "body": "initial",
+        "nonce": 8,
+        "proposerIsLeft": true
+      },
+      "bound": {
+        "body": "initial",
+        "nonce": 8,
+        "proposerIsLeft": true
+      },
+      "takes": "initial"
+    },
+    {
+      "name": "the bound newer body",
+      "final": {
+        "body": "newer",
+        "nonce": 9,
+        "proposerIsLeft": false
+      },
+      "bound": {
+        "body": "newer",
+        "nonce": 9,
+        "proposerIsLeft": false
+      },
+      "takes": "counter"
+    },
+    {
+      "name": "the bound newer body under another nonce",
+      "final": {
+        "body": "newer",
+        "nonce": 10,
+        "proposerIsLeft": false
+      },
+      "bound": {
+        "body": "newer",
+        "nonce": 9,
+        "proposerIsLeft": false
+      },
+      "takes": "none"
+    },
+    {
+      "name": "the bound newer body from the other proposer",
+      "final": {
+        "body": "newer",
+        "nonce": 9,
+        "proposerIsLeft": true
+      },
+      "bound": {
+        "body": "newer",
+        "nonce": 9,
+        "proposerIsLeft": false
+      },
+      "takes": "none"
+    },
+    {
+      "name": "a newer body that nobody bound",
+      "final": {
+        "body": "newer",
+        "nonce": 9,
+        "proposerIsLeft": false
+      },
+      "bound": null,
+      "takes": "none"
+    }
+  ]
+}

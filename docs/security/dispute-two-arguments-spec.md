@@ -11,7 +11,7 @@ A co-signed `ProofBody` commits deterministic Clause bytecode and parameters (`C
 At `startDispute`, `InitialDisputeProof` therefore commits the full `initialProofbody` (checking structural bounds and `ProofBody <= 176 KiB` byte ceilings on-chain, while Runtime `dispute-gas-budget.ts` enforces the 5,000,000-gas worst-case evaluation bound pre-sign) plus **two** starter-owned argument blobs:
 
 1. `starterInitialArguments`: dynamic arguments bound to `initialProofbody` (`proofbodyHash`).
-2. `starterCounterArguments`: dynamic arguments bound to at most **one** exact newer `ProofBody` already co-signed by the starter, identified by `starterCounterProofCommitment = H(nonce, proposerIsLeft, proofbodyHash)`.
+2. `starterCounterArguments`: dynamic arguments bound to at most **one** different, newer `ProofBody` already co-signed by the starter, identified by `starterCounterProofCommitment = H(nonce, proposerIsLeft, proofbodyHash)`.
 
 Every argument commitment hashes `(argumentsBytes, startedByLeft, disputeStartTimestamp)`, preventing role reflection or cross-dispute replay.
 
@@ -27,9 +27,9 @@ Every argument commitment hashes `(argumentsBytes, startedByLeft, disputeStartTi
 
 At finalization (`FinalDisputeProof`), `Court.sol` selects starter arguments deterministically:
 
-- Finalizing `initialProofbody` verifies `starterArguments` against `starterInitialArgumentsCommitment`.
+- Finalizing `initialProofbody`, under the initial nonce or under any newer proof of the same body, verifies `starterArguments` against `starterInitialArgumentsCommitment`.
 - Finalizing the exact `starterCounterProofCommitment` identity verifies `starterArguments` against `starterCounterArgumentsCommitment`.
-- Finalizing any other valid winning counter-proof (`finalNonce > nonce`, or equal-nonce `LEFT` overriding `RIGHT`) succeeds with empty starter-side arguments (`""`), preventing both stale-state vetoes and cross-program argument mispairing.
+- Finalizing any other body with a valid winning counter-proof (`finalNonce > nonce`, or equal-nonce `LEFT` overriding `RIGHT`) succeeds with empty starter-side arguments (`""`), preventing both stale-state vetoes and cross-program argument mispairing.
 - Malformed dynamic argument wrappers soft-decode to empty witnesses inside `ClauseEvaluator.sol`, whereas missing code, OOG, or reverting Clause batches revert finalization and leave the active dispute intact.
 - Payment secrets and cross-Jurisdiction `Pull` witnesses never travel in `starterArguments` or `otherArguments`; `ClauseEvaluator.applyPayment` and `applyPull` read the Depository reveal registries directly.
 

@@ -24,6 +24,21 @@ export const counterProofCommitment = (
   [nonce, proposerIsLeft, proofBodyHash],
 ));
 
+/** `Court._counterStarterArgumentsCommitment`: the only starter arguments that the chain takes with this final proof. */
+export const starterArgumentsFor = (
+  dispute: Readonly<{
+    initialProofbodyHash: string;
+    starterInitialArguments: string;
+    starterCounterArguments: string;
+    starterCounterProofCommitment: string;
+  }>,
+  final: Readonly<{ nonce: number; proposerIsLeft: boolean; proofBodyHash: string }>,
+): string => {
+  if (final.proofBodyHash.toLowerCase() === dispute.initialProofbodyHash.toLowerCase()) return dispute.starterInitialArguments;
+  const commitment = counterProofCommitment(final.nonce, final.proposerIsLeft, final.proofBodyHash);
+  return commitment === dispute.starterCounterProofCommitment.toLowerCase() ? dispute.starterCounterArguments : '0x';
+};
+
 export const encodeDisputeHash = (
   initialNonce: number,
   startedByLeft: boolean,

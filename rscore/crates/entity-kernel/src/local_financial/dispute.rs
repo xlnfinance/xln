@@ -434,55 +434,55 @@ fn start_hanko_is_valid(
     .is_ok())
 }
 
-/// Our arguments for the strongest proof we signed above the peer's, and the commitment that names
-/// that proof: our refusal of its frame, or our unanswered proposal. The peer may answer our start
-/// with it, and without the commitment the chain takes no arguments of ours. The chain takes one
-/// commitment, so of two such proofs only the stronger is covered. TS `buildCounterEvidence`.
+/// Our arguments for our unanswered proposal, and the commitment that names it. The peer may answer
+/// our start with it, and without the commitment the chain takes no arguments of ours. An ACK or a
+/// refusal signs the committed body again, and for that body the chain takes the initial arguments.
+/// TS `buildCounterEvidence`.
 fn counter_evidence(
     dispute: &ResidentAccountDisputeView,
     initial_rank: (u64, bool),
     initial_hash: &[u8; 32],
     initial_arguments: &[u8],
 ) -> Result<(Vec<u8>, [u8; 32]), EntityKernelError> {
-    const KIND: &str = "disputeStart";
     const NONE: (Vec<u8>, [u8; 32]) = (Vec::new(), ZERO_WORD);
-    let proposal = dispute.pending_dispute.as_ref().map(|draft| (draft, true));
-    let refusal = dispute.local_dispute.as_ref().map(|draft| (draft, false));
-    // `max_by_key` keeps the last of two equal proofs, and TS keeps the proposal.
-    let Some((draft, proposed)) = [refusal, proposal]
-        .into_iter()
-        .flatten()
-        .filter(|(draft, _)| (draft.nonce, draft.proposer_is_left) > initial_rank)
-        .max_by_key(|(draft, _)| (draft.nonce, draft.proposer_is_left))
+    let Some((draft, next)) = dispute
+        .pending_dispute
+        .as_ref()
+        .zip(dispute.post_pending.as_ref())
     else {
         return Ok(NONE);
     };
-    let arguments = if proposed {
-        let Some(next) = dispute.post_pending.as_ref() else {
-            return Ok(NONE);
-        };
-        // Chain finality may have moved this Account after we signed. The start still goes out.
-        if hashed_body(&next.proof_body, KIND)?.1 != draft.proof_body_hash {
-            return Ok(NONE);
-        }
-        arguments_after_own_proposal(dispute.owner_is_left, next)?
-    } else if draft.proof_body_hash == *initial_hash {
-        // A refusal signs the committed state again, so the initial arguments fit it.
-        initial_arguments.to_vec()
-    } else {
+    let rank = (draft.nonce, draft.proposer_is_left);
+    if rank <= initial_rank || draft.proof_body_hash == *initial_hash {
         return Ok(NONE);
-    };
+    }
+    // Chain finality may have moved this Account after we signed. The start still goes out.
+    if hashed_body(&next.proof_body, "disputeStart")?.1 != draft.proof_body_hash {
+        return Ok(NONE);
+    }
+    let arguments = arguments_after_own_proposal(dispute.owner_is_left, next)?;
     // Optional evidence must never stop a dispute: what does not fit beside the initial arguments
     // is left out (TS `sanitizeOptionalDisputeStarterArgumentPair`).
     if arguments.is_empty() || initial_arguments.len() + arguments.len() > MAX_ARGUMENT_BYTES {
         return Ok(NONE);
     }
-    let commitment = Keccak256::digest(ethabi::encode(&[
-        ethabi::Token::Uint(draft.nonce.into()),
-        ethabi::Token::Bool(draft.proposer_is_left),
-        ethabi::Token::FixedBytes(draft.proof_body_hash.to_vec()),
-    ]));
-    Ok((arguments, commitment.into()))
+    Ok((
+        arguments,
+        counter_proof_commitment(rank, &draft.proof_body_hash),
+    ))
+}
+
+/// `Court._counterProofCommitment`: the one newer proof that the starter's counter arguments fit.
+fn counter_proof_commitment(
+    (nonce, proposer_is_left): (u64, bool),
+    body_hash: &[u8; 32],
+) -> [u8; 32] {
+    Keccak256::digest(ethabi::encode(&[
+        ethabi::Token::Uint(nonce.into()),
+        ethabi::Token::Bool(proposer_is_left),
+        ethabi::Token::FixedBytes(body_hash.to_vec()),
+    ]))
+    .into()
 }
 
 /// TS `handleDisputeStart`. The preparation paths call it with the view that

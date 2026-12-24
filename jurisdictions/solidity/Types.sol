@@ -204,8 +204,8 @@ struct InitialDisputeProof {
   ProofBody initialProofbody;
   bytes32 watchSeed;       // Shared bilateral account seed revealed when dispute starts
   bytes sig;
-  // Starter-side transformer args for the proof body at `nonce`.
-  // Used when the dispute finalizes on the initial proof after timeout.
+  // Starter-side transformer args for `initialProofbody`.
+  // Used whenever the dispute finalizes on that body, under any signed nonce.
   //
   // These are full bytes, not hashes and not Solidity-level swap/pull IDs:
   // disputes must be finishable in two txs (start + finalize). A hash-only
@@ -239,10 +239,10 @@ struct InitialDisputeProof {
   //   at or before a position (add, remove, reorder, requantize) invalidates
   //   the blob for the newer body. That is one reason a second blob exists.
   // - The other reason is binding, not indexing: the second blob is tied to ONE
-  //   exact newer branch via starterCounterProofCommitment, and every other
-  //   branch the non-starter may select receives empty starter evidence
-  //   (Account._counterStarterArgumentsCommitment). The starter thus cannot
-  //   pre-load evidence for branches it did not name at start.
+  //   exact newer body via starterCounterProofCommitment, and every other
+  //   newer body the non-starter may select receives empty starter evidence
+  //   (Court._counterStarterArgumentsCommitment). The starter thus cannot
+  //   pre-load evidence for bodies it did not name at start.
   //
   // Tempting simplification, reviewed and rejected as-is: key each argument by
   // keccak256(clause) instead of clause index so one starter blob serves every

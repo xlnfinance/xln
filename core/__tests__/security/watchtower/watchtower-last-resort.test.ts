@@ -286,19 +286,22 @@ describe('watchtower delayed last-resort sweep', () => {
     })).rejects.toThrow('TOWER_LAST_RESORT_PAYLOAD_REMEDY_NOT_ENCRYPTED');
   });
 
-  test('submits a delayed counter-dispute and records an action receipt', async () => {
+  test.each([
+    ['another body takes the arguments bound to it', false],
+    ['the started body under a newer nonce takes the initial arguments', true],
+  ])('submits a delayed counter-dispute and records an action receipt: %s', async (_name, sameBody) => {
     const runtimeWallet = Wallet.createRandom();
     const towerWallet = Wallet.createRandom();
     const lookupKey = makeLookupKey('tower:last-resort:submit');
     const watchedEntityId = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
     const counterentity = '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
-    const initialProofbodyHash = '0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc';
     const starterInitialArguments = '0x1234';
     const starterCounterArguments = '0xabcd';
     const finalizerRightArguments = '0xbeef';
     const watchSeed = `0x${'ee'.repeat(32)}`;
     const finalProofbody = makeProofBody(watchSeed);
     const finalProofbodyHash = proofBodyHashOf(finalProofbody);
+    const initialProofbodyHash = sameBody ? finalProofbodyHash : `0x${'cc'.repeat(32)}`;
     const starterCounterProofCommitment = keccak256(abiCoder.encode(
       ['uint256', 'bool', 'bytes32'],
       [2n, false, finalProofbodyHash],
@@ -516,7 +519,7 @@ describe('watchtower delayed last-resort sweep', () => {
     expect(queriedFromBlocks.length).toBeGreaterThan(successfulLogRanges.length);
     expect(Math.max(...successfulLogRanges.map(([from, to]) => to - from + 1))).toBeLessThanOrEqual(5_000);
     expect(successfulLogRanges.some(([from, to]) => from <= 100 && to >= 100)).toBe(true);
-    expect(submittedFinalization?.['starterArguments']).toBe(starterCounterArguments);
+    expect(submittedFinalization?.['starterArguments']).toBe(sameBody ? starterInitialArguments : starterCounterArguments);
     expect(submittedFinalization?.['otherArguments']).toBe(finalizerRightArguments);
 
     // Registration cannot be reused to execute during the owner's three seconds.

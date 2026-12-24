@@ -1179,14 +1179,8 @@ export async function swapWithOrderbook(env: RuntimeReplica): Promise<RuntimeRep
     }
     if (!finalProof) throw new Error('SWAP_DISPUTE_FINALIZATION_NOT_DRAFTED');
 
-    // Starter fill evidence is committed at disputeStart; finalize may put the
-    // complementary side in otherArguments. Accept either non-empty clause set.
-    const finalArgs =
-      finalProof.starterArguments && finalProof.starterArguments !== '0x'
-        ? finalProof.starterArguments
-        : finalProof.otherArguments && finalProof.otherArguments !== '0x'
-          ? finalProof.otherArguments
-          : '0x';
+    // The fill is the Hub's evidence, whichever side finalizes and whichever signed nonce it uses.
+    const finalArgs = finalProof.starterArguments;
     if (finalArgs === '0x') {
       throw new Error(
         `SWAP_DISPUTE_ARGUMENTS_EMPTY:starter=${finalProof.starterArguments}:other=${finalProof.otherArguments}:` +
@@ -1204,7 +1198,11 @@ export async function swapWithOrderbook(env: RuntimeReplica): Promise<RuntimeRep
       { swapFills: readonly { give: bigint; want: bigint }[] },
     ];
     const swapFill = decoded.swapFills[0];
-    assert(Boolean(swapFill && swapFill.give > 0n && swapFill.want > 0n), `swap fill present for the pending fill (${pendingGive})`);
+    const disputeFillUsdc = usdcForEth(disputeFillEth, ETH_PRICE_MAIN);
+    assert(
+      swapFill?.give === eth(disputeFillEth) && swapFill.want === disputeFillUsdc,
+      `Dispute carries the 40% fill (got ${swapFill?.give}/${swapFill?.want})`,
+    );
 
     const hubBatch = findReplica(env, hub.id)[1].state.jBatchState;
     const aliceBatch = findReplica(env, alice.id)[1].state.jBatchState;
@@ -1226,7 +1224,12 @@ export async function swapWithOrderbook(env: RuntimeReplica): Promise<RuntimeRep
       why: "Hub's claim for the leg it settled with Bob is now an on-chain claim on Alice, created without her cooperation. What it recovers depends on her future reserves: credit without collateral is only as good as the debtor.",
       tradfiParallel:
         'The Depository applies the latest co-signed state mechanically; legal finality depends on governing law.',
-      keyMetrics: ['Enforced fill: 40%', 'Account status: closed'],
+      keyMetrics: [
+        'Enforced fill: 40%',
+        `Alice owes: ${ethText(TRADE_ETH / 2n + disputeFillEth)}`,
+        `Hub owes: ${usdcText((TRADE_ETH / 2n + disputeFillEth) * ETH_PRICE_MAIN)}`,
+        'Account status: closed',
+      ],
     });
     for (let i = 0; i < 20; i++) {
       await process(env);
@@ -1251,6 +1254,17 @@ export async function swapWithOrderbook(env: RuntimeReplica): Promise<RuntimeRep
     assert(
       aliceAccountAfterFinalize?.status === 'disputed',
       'Counterparty account stays disputed after finalize until explicit reopen',
+    );
+
+    // Neither side has reserves or collateral, so the whole final balance becomes debt.
+    const debtOwedBy = (state: typeof hubAfterFinalize.state, tokenId: number): bigint =>
+      [...(state.outDebtsByToken?.get(tokenId)?.values() ?? [])].reduce((sum, debt) => sum + debt.remainingAmount, 0n);
+    const ethOwed = debtOwedBy(aliceAfterFinalize.state, ETH_TOKEN_ID);
+    const usdcOwed = debtOwedBy(hubAfterFinalize.state, USDC_TOKEN_ID);
+    assert(ethOwed === eth(TRADE_ETH / 2n + disputeFillEth), `Alice owes 18 WETH after the 40% fill (got ${ethOwed})`);
+    assert(
+      usdcOwed === usdcForEth(TRADE_ETH / 2n + disputeFillEth, ETH_PRICE_MAIN),
+      `Hub owes 54,000 USDC after the 40% fill (got ${usdcOwed})`,
     );
 
     const hubFinalEthDelta = hubAccountAfterFinalize?.state.deltas.get(ETH_TOKEN_ID);

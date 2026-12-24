@@ -1,9 +1,11 @@
 import { expect, test } from 'bun:test';
-import { Wallet } from 'ethers';
+import { Wallet, ZeroHash } from 'ethers';
+import vectors from '../../../rscore/starter-arguments-vectors.json';
 import { registerSignerKey } from '../../../../account/crypto';
 import { proposeAccountFrame } from '../../../../account/consensus';
 import { buildAccountProofBodyFromJurisdictions } from '../../../../account/consensus/helpers';
 import { canonicalAccountJClaimTx } from '../../../../account/j-claims/pending';
+import { replaceLocalDisputeDraft } from '../../../../account/consensus/dispute/hanko';
 import { openAccountProposal } from '../../../../account/consensus/dispute/policy';
 import { createDefaultDelta } from '../../../../account/state/delta';
 import { createAccountConsensusContext } from '../../../../entity/account/account-consensus-context';
@@ -17,7 +19,7 @@ import { buildSingleSignerHanko, prepareSignedBatch } from '../../../../hanko/ba
 import { signEntityHashes } from '../../../../hanko/signing';
 import { createJAdapter } from '../../../../jurisdiction/adapter';
 import { createEmptyBatch } from '../../../../jurisdiction/machine/batch';
-import { counterProofCommitment } from '../../../../protocol/dispute/dispute-hash';
+import { counterProofCommitment, starterArgumentsFor } from '../../../../protocol/dispute/dispute-hash';
 import { createDisputeProofHashWithNonce } from '../../../../protocol/dispute/proof-builder';
 import { decodeValidatedBuffer, encodeBuffer } from '../../../../node/storage/codec/codec';
 import { hydrateAccountDocFromStorage, projectPortableAccountDoc } from '../../../../node/storage/read/projections';
@@ -27,18 +29,17 @@ import type { AccountTx } from '../../../../types/account';
 import { addReplica, installJurisdictions, makeJurisdiction, makeState, openWritableEntityAccounts } from '../../../helpers/cross-j';
 import { swapResolveTx } from '../../../helpers/consensus/swap-resolve';
 
-// The hub fills Bob's order while its own frame N+1 waits for Bob's ACK, then Bob goes
-// silent and the hub starts a dispute on N (proof 7). Bob may answer with 7 and the start arguments,
-// or with a newer proof that the hub signed itself: 8 is N+1, 9 is a refusal that signs N again.
+// The hub fills Bob's order, then Bob goes silent and the hub starts a dispute on Bob's proof 7. Bob
+// answers with any proof he holds: 7 itself, 8 = the hub's ACK of the same state, 9 = the frame that the
+// hub proposed and Bob never acknowledged, 10 = the hub's refusal of another frame of Bob.
 // The fill must survive every answer, and it must count once.
 type Fill = 'behind the frame' | 'behind a one-sided J claim' | 'inside the frame' | 'during preparation' | 'one of two equal orders';
-test.each<[number, Fill]>([
-  [7, 'behind the frame'], [8, 'behind the frame'], [9, 'behind the frame'],
-  [7, 'behind a one-sided J claim'], [8, 'behind a one-sided J claim'],
-  [7, 'inside the frame'], [8, 'inside the frame'],
-  [7, 'during preparation'], [8, 'during preparation'],
-  [7, 'one of two equal orders'], [8, 'one of two equal orders'],
-])('the peer answers with proof %i and keeps a fill %s', async (answer, fill) => {
+const fills: Fill[] = ['behind the frame', 'behind a one-sided J claim', 'inside the frame', 'during preparation', 'one of two equal orders'];
+test.each<[number, Fill, 'with' | 'without']>([
+  ...fills.flatMap(fill => [7, 8, 9].map((answer): [number, Fill, 'without'] => [answer, fill, 'without'])),
+  [9, 'behind the frame', 'with'],
+  [10, 'behind the frame', 'with'],
+])('the peer answers with proof %i and keeps a fill %s, %s a refusal above the frame', async (answer, fill, refusal) => {
   const adapter = await createJAdapter({ mode: 'browservm', chainId: 31337 });
   try {
     await adapter.deployStack();
@@ -90,7 +91,9 @@ test.each<[number, Fill]>([
     account.counterpartyDisputeHash = hashN;
     account.counterpartyDisputeProofProposerIsLeft = false;
     [account.counterpartyDisputeProofHanko] = await signEntityHashes(env, bob.id, bob.wallet.address.toLowerCase(), [hashN]);
-    account.proofHeader.nextProofNonce = 8;
+    const ackHash = createDisputeProofHashWithNonce(account.state, signedN.proofBodyHash, domain, 8, false);
+    replaceLocalDisputeDraft(account, { nonce: 8, hash: ackHash, proofBodyHash: signedN.proofBodyHash, proposerIsLeft: false });
+    account.proofHeader.nextProofNonce = 9;
     const resolve = swapResolveTx({ offerId: 'order', giveTokenId: 1, wantTokenId: 2, giveAmount: 50n }, { giveAmount: 50n, wantAmount: 60n });
     account.mempool = [{ type: 'direct_payment', data: {
       tokenId: 1, amount: 1n, route: [bob.id], fromEntityId: hub.id, toEntityId: bob.id, deliveryMode: 'direct',
@@ -105,18 +108,13 @@ test.each<[number, Fill]>([
     if (fill === 'inside the frame') account.mempool.push(resolve);
     await proposeAccountFrame(createAccountConsensusContext(env), account, state.timestamp);
     const sent = account.pendingAccountInput!.proposal.disputeHanko!;
-    expect(sent.proofNonce).toBe(8);
+    expect(sent.proofNonce).toBe(9);
     const signedNext = buildAccountProofBodyFromJurisdictions(env.state, (await accountAfterOwnProposal(account, createAccountConsensusContext(env)))!);
     expect(signedNext.proofBodyHash).toBe(sent.proofBodyHash);
     const waits = fill === 'during preparation';
     if (!waits && fill !== 'inside the frame') account.mempool.push(resolve);
-    const refusalHash = createDisputeProofHashWithNonce(account.state, signedN.proofBodyHash, domain, 9, true);
-    if (answer === 9) {
-      account.currentDisputeProofNonce = 9;
-      account.currentDisputeProofProposerIsLeft = true;
-      account.currentDisputeProofBodyHash = signedN.proofBodyHash;
-      account.currentDisputeHash = refusalHash;
-    }
+    const refusalHash = createDisputeProofHashWithNonce(account.state, signedN.proofBodyHash, domain, 10, true);
+    if (refusal === 'with') replaceLocalDisputeDraft(account, { nonce: 10, hash: refusalHash, proofBodyHash: signedN.proofBodyHash, proposerIsLeft: true });
 
     const prepare = { type: 'prepareDispute' as const, data: { counterpartyEntityId: bob.id, minCooldownMs: waits ? 1_000 : 0 } };
     let prepared = await handlePrepareDispute(state, prepare, env);
@@ -148,22 +146,24 @@ test.each<[number, Fill]>([
     await submit(hub, prepared.newState.jBatchState!.batch, 1n);
     vm.endJurisdictionBlock();
 
-    // The strongest answer the contract allows Bob: he cannot choose the starter's arguments.
-    const next = answer === 8;
+    // Bob cannot choose the starter's arguments. Only a proposal with another body needs its own, and only while the
+    // fill is behind it. A one-sided J claim changes no body.
+    const next = answer === 9;
+    const newBody = !claims;
+    expect(sent.proofBodyHash !== signedN.proofBodyHash).toBe(newBody);
     const newer = answer > 7;
+    const proposerIsLeft = answer > 8;
     const answered = createDisputeProofHashWithNonce(account.state,
-      next ? sent.proofBodyHash : signedN.proofBodyHash, domain, answer, newer);
-    expect(answered).toBe(next ? sent.hash : newer ? refusalHash : hashN);
-    const covered = start.starterCounterProofCommitment ===
-      counterProofCommitment(answer, newer, next ? sent.proofBodyHash : signedN.proofBodyHash);
-    // Nothing is left to argue for the frame that already holds the fill.
-    expect(covered).toBe(newer && fill !== 'inside the frame');
+      next ? sent.proofBodyHash : signedN.proofBodyHash, domain, answer, proposerIsLeft);
+    expect(answered).toBe({ 7: hashN, 8: ackHash, 9: sent.hash, 10: refusalHash }[answer]!);
+    expect(start.starterCounterProofCommitment).toBe(
+      fill === 'inside the frame' || !newBody ? ZeroHash : counterProofCommitment(9, true, sent.proofBodyHash));
     const exit = createEmptyBatch();
     exit.disputeFinalizations.push({
-      counterentity: hub.id, initialNonce: 7, finalNonce: answer, proposerIsLeft: newer,
+      counterentity: hub.id, initialNonce: 7, finalNonce: answer, proposerIsLeft,
       initialProofbodyHash: start.proofbodyHash,
       finalProofbody: next ? signedNext.proofBodyStruct : start.initialProofbody,
-      starterArguments: !newer ? start.starterInitialArguments : covered ? start.starterCounterArguments : '0x',
+      starterArguments: next && newBody ? start.starterCounterArguments : start.starterInitialArguments,
       otherArguments: '0x', sig: newer ? buildSingleSignerHanko(hub.id, answered, hub.wallet.privateKey) : '0x',
       startedByLeft: true, cooperative: false,
     });
@@ -182,4 +182,16 @@ test.each<[number, Fill]>([
 test('names the newer proof with the bytes that the court and Rust use', () => {
   expect(counterProofCommitment(8, true, `0x${'5a'.repeat(32)}`))
     .toBe('0x195bf090dfde5fc204584c1e7aa364c2df8a6c300fa58913ae4b8a3e7bca1cfd');
+});
+
+// The Court test and Rust read the same file.
+test.each(vectors.cases)('$name takes $takes', ({ final, bound, takes }) => {
+  const hashOf = (body: string): string => `0x${(body === 'initial' ? '01' : '02').repeat(32)}`;
+  expect(starterArgumentsFor({
+    initialProofbodyHash: hashOf(vectors.started.body),
+    starterInitialArguments: '0x11',
+    starterCounterArguments: bound ? '0x22' : '0x',
+    starterCounterProofCommitment: bound ? counterProofCommitment(bound.nonce, bound.proposerIsLeft, hashOf(bound.body)) : ZeroHash,
+  }, { nonce: final.nonce, proposerIsLeft: final.proposerIsLeft, proofBodyHash: hashOf(final.body) }))
+    .toBe({ initial: '0x11', counter: '0x22', none: '0x' }[takes]!);
 });

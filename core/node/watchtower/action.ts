@@ -2,7 +2,7 @@ import {
   assertWatchtowerSubmissionSupported, createWatchtowerSigner, isWatchtowerTronChain, withWatchtowerRpcTimeout,
 } from './submission-support';
 import { JsonRpcProvider, Wallet, ethers } from 'ethers';
-import { disputeArgumentCommitment, encodeDisputeHash } from '../../protocol/dispute/dispute-hash';
+import { disputeArgumentCommitment, encodeDisputeHash, starterArgumentsFor } from '../../protocol/dispute/dispute-hash';
 import { Depository__factory, EntityRegistry__factory } from '../../../jurisdictions/typechain-types/index.ts';
 import {
   requireBoundaryRecord,
@@ -1622,18 +1622,11 @@ const submitCounterDisputeTx = async (opened: OpenAppointment): Promise<void> =>
   const otherArguments = disputeContext.startedByLeft
     ? remedy.latestProof.rightArguments
     : remedy.latestProof.leftArguments;
-  const remedyProofCommitment = ethers.keccak256(ABI_CODER.encode(
-    ['uint256', 'bool', 'bytes32'],
-    [
-      remedy.latestProof.finalNonce,
-      remedy.latestProof.proposerIsLeft,
-      computeProofBodyHash(remedy.latestProof.finalProofbody),
-    ],
-  ));
-  const starterArguments = remedyProofCommitment.toLowerCase() ===
-    disputeContext.starterCounterProofCommitment.toLowerCase()
-    ? disputeContext.starterCounterArguments
-    : '0x';
+  const starterArguments = starterArgumentsFor(disputeContext, {
+    nonce: remedy.latestProof.finalNonce,
+    proposerIsLeft: remedy.latestProof.proposerIsLeft,
+    proofBodyHash: computeProofBodyHash(remedy.latestProof.finalProofbody),
+  });
   const finalizationArg = {
     counterentity: remedy.latestProof.counterentity,
     initialNonce: disputeContext.initialNonce,

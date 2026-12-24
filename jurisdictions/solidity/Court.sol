@@ -398,9 +398,13 @@ library Court {
     bool counterProposerIsLeft,
     bytes32 counterProofbodyHash
   ) private view returns (bytes32) {
+    // INVARIANT: the body the dispute started with always settles with the starter's initial arguments,
+    // whichever signed nonce carries it. A Hub acknowledges every order with a newer proof of the same body,
+    // and a maker who answered with it would otherwise erase the fill that the Hub has already paid for.
+    if (counterProofbodyHash == account.disputeInitialProofbodyHash) return account.starterInitialArgumentsCommitment;
     // The starter can precommit positional evidence for exactly one known
-    // newer branch, but must never gain veto power over another valid newer
-    // bilateral proof. A different selected branch therefore receives empty
+    // newer body, but must never gain veto power over another valid newer
+    // bilateral proof. A different selected body therefore receives empty
     // starter-side evidence instead of mismatched positional arguments.
     return _counterProofCommitment(
       counterNonce,

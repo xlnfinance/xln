@@ -1892,6 +1892,10 @@ describe('Depository', () => {
     const wrongInitialArguments = abi.encode(['bytes[]'], [[encodeClauseEvaluatorArguments([{ give: 3n, want: 3n }])]]);
     const wrongCounterArguments = abi.encode(['bytes[]'], [[encodeClauseEvaluatorArguments([{ give: 4n, want: 4n }])]]);
 
+    // The body the dispute started with always takes the initial arguments, so
+    // only another body can show the counter commitment at work.
+    const counterProofbody = proofBody([0n], [1n]);
+
     async function setupStartedDispute() {
       const { depository } = await loadFixture(deployFixture);
       const [left, right] = orderedActors(lazyActor(user0, 0), lazyActor(user1, 1));
@@ -1900,7 +1904,7 @@ describe('Depository', () => {
       const initialProofbodyHash = proofBodyHash(initialProofbody);
       const starterCounterProofCommitment = ethers.keccak256(abi.encode(
         ['uint256', 'bool', 'bytes32'],
-        [2n, false, initialProofbodyHash],
+        [2n, false, proofBodyHash(counterProofbody)],
       ));
       const acctKey = await accountKeyFor(depository, left.entityId, right.entityId);
       const startHash = await disputeProofHash(depository, acctKey, initialNonce, initialProofbodyHash);
@@ -2026,7 +2030,7 @@ describe('Depository', () => {
     {
       const { depository, left, right, initialNonce, initialProofbodyHash } = await setupStartedDispute();
       const finalNonce = 2n;
-      const finalProofbody = proofBody([], []);
+      const finalProofbody = counterProofbody;
       const finalProofbodyHash = proofBodyHash(finalProofbody);
       const finalHash = await disputeProofHash(
         depository,
@@ -2056,7 +2060,7 @@ describe('Depository', () => {
     {
       const { depository, left, right, initialNonce, initialProofbodyHash } = await setupStartedDispute();
       const finalNonce = 2n;
-      const finalProofbody = proofBody([], []);
+      const finalProofbody = counterProofbody;
       const finalProofbodyHash = proofBodyHash(finalProofbody);
       const finalHash = await disputeProofHash(
         depository,

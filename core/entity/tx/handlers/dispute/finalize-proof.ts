@@ -4,7 +4,6 @@ import type { AccountReplica } from '../../../../types/account';
 import type { EntityState } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
 import type { ProofBodyStruct } from '../../../../../jurisdictions/typechain-types/Depository.sol/Depository';
-import { ethers } from 'ethers';
 import { addMessage } from '../../../frame-events';
 import {
   assertDisputeArgumentsWithinContractLimits,
@@ -14,7 +13,7 @@ import {
   createDisputeProofHashWithNonce,
   hashProofBodyStruct,
 } from '../../../../protocol/dispute/proof-builder';
-import { counterProofCommitment } from '../../../../protocol/dispute/dispute-hash';
+import { starterArgumentsFor } from '../../../../protocol/dispute/dispute-hash';
 import { buildAccountProofBodyFromJurisdictions } from '../../../../account/consensus/helpers';
 import type { DisputeArgumentSide } from '../../../../protocol/dispute/arguments';
 import { buildDisputeArgumentsForCurrentState } from '../../../dispute-arguments';
@@ -224,19 +223,11 @@ export const buildFinalProofPayload = (
     ? { leftArguments: '0x', rightArguments: '0x', warnings: [] }
     : buildDisputeArgumentsForCurrentState(account, env.state, selection.finalProofbodyHash);
   reportOptionalArgumentWarnings(env, counterpartyId, builtArguments.warnings);
-  const selectedCounterCommitment = selection.shouldUseCounterProof
-    ? counterProofCommitment(selection.finalNonce, selection.proposerIsLeft, selection.finalProofbodyHash)
-    : ethers.ZeroHash;
-  // Contract parity: the starter precommits positional evidence for one exact
-  // newer branch. Another valid newer bilateral proof still wins, but receives
-  // empty starter-side evidence so unrelated positional arguments cannot be
-  // paired with it and the starter cannot veto state progression.
-  const starterArguments = selection.shouldUseCounterProof
-    ? selectedCounterCommitment.toLowerCase() ===
-        activeDispute.starterCounterProofCommitment.toLowerCase()
-      ? activeDispute.starterCounterArguments
-      : '0x'
-    : activeDispute.starterInitialArguments;
+  const starterArguments = starterArgumentsFor(activeDispute, {
+    nonce: selection.finalNonce,
+    proposerIsLeft: selection.proposerIsLeft,
+    proofBodyHash: selection.finalProofbodyHash,
+  });
   const otherArguments = callerIsStarter
     ? '0x'
     : activeDispute.startedByLeft

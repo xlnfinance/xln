@@ -40,7 +40,6 @@ pub(crate) fn dispute_view() -> xln_rscore_batch::ResidentAccountDisputeView {
         status: "active".into(),
         dispute_prepare: None,
         active_dispute: None,
-        local_dispute: None,
         pending_dispute: None,
         counterparty_dispute: None,
         post_settlement_dispute: None,

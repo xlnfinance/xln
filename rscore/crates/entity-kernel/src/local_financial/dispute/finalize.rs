@@ -3,8 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use ethabi::{Token, ethereum_types::U256};
-use sha3::{Digest, Keccak256};
+use ethabi::ethereum_types::U256;
 use xln_rscore_batch::ResidentAccountDisputeView;
 use xln_rscore_engine::CounterpartyDispute;
 use xln_rscore_protocol::CanonicalValue;
@@ -15,9 +14,9 @@ use super::super::types::{
     AccountEnvelopeMutation, DisputeFinalizeEntityTx, LocalAccountFinancialView,
 };
 use super::{
-    ZERO_WORD, any_batch, bytes, clause_evaluator, committed_body, entity_word, invalid, last4,
-    note_sent_batch, object, parenthesized, proof_digest, push_broadcast, readiness_issues,
-    schedule_deadline, set_object_field, status, view, word,
+    ZERO_WORD, any_batch, bytes, clause_evaluator, committed_body, counter_proof_commitment,
+    entity_word, invalid, last4, note_sent_batch, object, parenthesized, proof_digest,
+    push_broadcast, readiness_issues, schedule_deadline, set_object_field, status, view, word,
 };
 use crate::j_batch::{FinalDisputeProof, JBatchState, ProofBody};
 use crate::{EntityFrameEvent, EntityKernelError, EntityStateSlice, LocalEntityOutput};
@@ -78,6 +77,18 @@ impl ActiveDispute {
             starter_counter_arguments: arguments("starterCounterArguments")?,
             starter_counter_commitment: hash("starterCounterProofCommitment")?.unwrap_or(ZERO_WORD),
         })
+    }
+
+    /// The only starter arguments that the chain takes with this final proof
+    /// (`Court._counterStarterArgumentsCommitment`, TS `starterArgumentsFor`).
+    pub(super) fn starter_arguments_for(&self, rank: (u64, bool), body_hash: &[u8; 32]) -> Vec<u8> {
+        if *body_hash == self.initial_hash {
+            self.starter_initial_arguments.clone()
+        } else if counter_proof_commitment(rank, body_hash) == self.starter_counter_commitment {
+            self.starter_counter_arguments.clone()
+        } else {
+            Vec::new()
+        }
     }
 }
 
@@ -408,24 +419,7 @@ fn final_dispute_proof(
     proof: FinalProof,
 ) -> Result<FinalDisputeProof, EntityKernelError> {
     let (nonce, proposer_is_left) = proof.rank;
-    let commitment = || -> [u8; 32] {
-        Keccak256::digest(ethabi::encode(&[
-            Token::Uint(U256::from(nonce)),
-            Token::Bool(proposer_is_left),
-            Token::FixedBytes(proof.body_hash.to_vec()),
-        ]))
-        .into()
-    };
-    // The starter commits evidence for one exact newer branch. Another valid
-    // newer proof still wins, but gets no starter evidence: positions of one
-    // body mean nothing in another.
-    let starter_arguments = if !proof.uses_counter {
-        active.starter_initial_arguments.clone()
-    } else if commitment() == active.starter_counter_commitment {
-        active.starter_counter_arguments.clone()
-    } else {
-        Vec::new()
-    };
+    let starter_arguments = active.starter_arguments_for(proof.rank, &proof.body_hash);
     let other_arguments = if dispute.owner_is_left == active.started_by_left {
         Vec::new()
     } else {
