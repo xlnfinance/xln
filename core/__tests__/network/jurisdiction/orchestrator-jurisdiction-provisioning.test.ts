@@ -629,7 +629,7 @@ test('the list of networks has no fixed length: a later one needs its entry and 
     };
     await operator.close();
     const height = await rpcCall(urls[12]!, 'eth_blockNumber');
-    await writeFile(path, JSON.stringify({ version: '1', jurisdictions: {
+    await writeFile(path, safeStringify({ version: '1', jurisdictions: {
       home: { ...entry('Home', CHAIN_ID, '/rpc'), primary: true, status: 'active' },
       tron: entry('Tron', CHAIN_ID_2, '/rpc2'),
       later: entry('Later', 391_337, '/rpc3'),
@@ -648,8 +648,9 @@ test('the list of networks has no fixed length: a later one needs its entry and 
     expect(jurisdictions['tron']).toMatchObject({ status: 'active', contracts: primary.contracts });
     expect(await rpcCall(urls[12]!, 'eth_blockNumber')).toBe(height);
     expect(jurisdictions['later']).toMatchObject({ status: 'pending', contracts });
+    // In the order of the file, which safeStringify writes by the names of the entries.
     const seen = JSON.parse(toPublicJurisdictionsPayload(config, await readFile(path, 'utf8'))) as { jurisdictions: typeof jurisdictions };
-    expect(Object.values(seen.jurisdictions).map(({ rpc }) => rpc)).toEqual(['/rpc', '/rpc2', '/rpc3', '/rpc12']);
+    expect(Object.values(seen.jurisdictions).map(({ rpc }) => rpc)).toEqual(['/rpc', '/rpc3', '/rpc2', '/rpc12']);
     await expect(deploySecondaryJurisdictionStacks({ ...config, rpcUrls: { ...urls, 7: urls[2]! } }))
       .rejects.toThrow('RPC7_JURISDICTION_NOT_CONFIGURED');
   } finally {
@@ -694,7 +695,7 @@ test('a restart with kept state reads the list of the previous release and names
     .map((key, index) => [key, `0x${String(index + 1).repeat(40)}`]));
   const arrakis = { name: 'Testnet', chainId: 31_337, rpc: '/rpc', status: 'active', contracts };
   const tron = { name: 'Tron', chainId: 31_338, rpc: '/rpc2', contracts };
-  const keep = (jurisdictions: object) => writeFile(config.shardJurisdictionsPath, JSON.stringify({ version: '1', jurisdictions }));
+  const keep = (jurisdictions: object) => writeFile(config.shardJurisdictionsPath, safeStringify({ version: '1', jurisdictions }));
   try {
     await keep({ arrakis, tron: { ...tron, status: 'active' } });
     expect(hasSecondaryJurisdictions(config)).toBe(true);
@@ -720,7 +721,7 @@ test('a chain with its own validators is checked and never cleared or deployed t
   // A closed port: any reset or deployment that is tried fails with another error.
   const config: OrchestratorJurisdictionsConfig = { shardJurisdictionsPath: path, rpcUrls: { 3: 'http://127.0.0.1:1' } };
   try {
-    await writeFile(path, JSON.stringify({ version: '1', jurisdictions: {
+    await writeFile(path, safeStringify({ version: '1', jurisdictions: {
       home: { name: 'Home', chainId: CHAIN_ID, rpc: '/rpc', primary: true, status: 'active' },
       xln: { name: 'XLN', chainId: 391_337, mode: 'rpc', rpc: '/rpc3', status: 'pending', contracts: {} },
     } }));

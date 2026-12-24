@@ -6,6 +6,7 @@ import { createRpcChainIo } from '../../../jurisdiction/adapter/rpc/rpc-chain-io
 import { readRpcBatch, sendRpcBatch } from '../../../jurisdiction/adapter/rpc-utils';
 import { ethers } from 'ethers';
 import { CHAIN_ID, DEPOSITORY, createCountingNode } from '../../helpers/jurisdiction/counting-node';
+import { safeStringify } from '../../../protocol/serialization';
 
 type Node = Awaited<ReturnType<typeof createCountingNode>>;
 
@@ -154,7 +155,7 @@ test.each(['rpc', 'tron'] as const)('a %s node cannot fill the memory with the l
     port: 0,
     fetch: async request => {
       const body = await request.json() as { id: number } | { id: number }[];
-      const answer = JSON.stringify({ jsonrpc: '2.0', id: Array.isArray(body) ? body[0]!.id : body.id, result: 'RESULT' });
+      const answer = safeStringify({ jsonrpc: '2.0', id: Array.isArray(body) ? body[0]!.id : body.id, result: 'RESULT' });
       const [head, tail] = (Array.isArray(body) ? `[${answer}]` : answer).split('RESULT') as [string, string];
       const own = progress = { sent: 0 };
       const end = wanted;
