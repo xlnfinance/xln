@@ -1,19 +1,19 @@
-import { safeStringify } from '../../../protocol/serialization';
+import { safeStringify } from '../../../../protocol/serialization';
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { deriveSignerAddressSync } from '../../../account/crypto';
-import { createEmptyEnv } from '../../../runtime';
-import { buildRuntimeRecoveryBundle } from '../../../node/storage/recovery/bundle';
-import { encryptRuntimeRecoveryBundle } from '../../../node/storage/recovery/bundle/crypto';
-import { parseRuntimeRecoveryCandidateFile } from '../../../node/storage/recovery/discovery';
-import { buildRuntimeRecoveryCandidate } from '../../../node/storage/recovery/discovery/candidates';
+import { deriveSignerAddressSync } from '../../../../account/crypto';
+import { createEmptyEnv } from '../../../../runtime';
+import { buildRuntimeRecoveryBundle } from '../../../../node/storage/recovery/bundle';
+import { encryptRuntimeRecoveryBundle } from '../../../../node/storage/recovery/bundle/crypto';
+import { parseRuntimeRecoveryCandidateFile } from '../../../../node/storage/recovery/discovery';
+import { buildRuntimeRecoveryCandidate } from '../../../../node/storage/recovery/discovery/candidates';
 
 /** Public test words. The file was written by the app of the version before. */
 const WORDS = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 const OTHER_WORDS = 'legal winner thank year wave sausage worth useful legal winner thank yellow';
-const oldFile = readFileSync(join(import.meta.dir, '../../fixtures/recovery/backup-before-reset.json'), 'utf8');
+const oldFile = readFileSync(join(import.meta.dir, '../../../fixtures/recovery/backup-before-reset.json'), 'utf8');
 
 test('a file from before the reset names its reason and its copy, and belongs to the same keys', async () => {
   const [{ bundleHash, runtimeId }] = JSON.parse(oldFile).bundles;

@@ -4,11 +4,11 @@ import {
   MAX_ACCOUNT_DISPUTE_PROOF_ATOM_BYTES,
   buildAccountProofBody,
   createDisputeProofHashWithNonce,
-} from '../../../protocol/dispute/proof-builder';
-import { encodeAccountStateValue } from '../../../account/commitment/state-root';
-import { proofBodyHasPulls } from '../../../entity/tx/handlers/dispute/start-admission';
-import { encodeBuffer } from '../../../node/storage/codec/codec';
-import { INT512_MIN, INT512_MAX, UINT256_MAX } from '../../../protocol/boundary/integer-ranges';
+} from '../../../../protocol/dispute/proof-builder';
+import { encodeAccountStateValue } from '../../../../account/commitment/state-root';
+import { proofBodyHasPulls } from '../../../../entity/tx/handlers/dispute/start-admission';
+import { encodeBuffer } from '../../../../node/storage/codec/codec';
+import { INT512_MIN, INT512_MAX, UINT256_MAX } from '../../../../protocol/boundary/integer-ranges';
 
 const DEPOSITORY = '0x4ed7c70F96B99c776995fB64377f0d4aB3B0e1C1';
 const HANKO_DOMAIN = { chainId: 31337, depositoryAddress: DEPOSITORY } as const;
