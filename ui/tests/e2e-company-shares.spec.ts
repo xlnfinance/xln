@@ -182,6 +182,16 @@ test(
         await expect(holder.getByTestId('takeover-no-pending')).toHaveCount(0, { timeout: 3_000 });
       }).toPass({ timeout: 45_000 });
       await shot(holder, '14-board-proposed');
+
+      await flowStep('The company reads why it cannot give away more of them.');
+      await openMove(page, share, 'reserve', 'reserve');
+      await page.getByTestId('move-amount').fill(SHARES);
+      await page.getByTestId('move-recipient-summary').click();
+      await page.getByTestId('move-recipient-entity').fill(holderId);
+      await expect(page.getByTestId('move-control-stays')).toContainText('only to its reserve or to its treasury');
+      await expect(page.getByTestId('move-now')).toBeDisabled();
+      await expect(page.getByTestId('move-draft')).toBeDisabled();
+      await shot(page, '15-shares-stay');
     } finally {
       await context.close();
     }

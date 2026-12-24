@@ -3,6 +3,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { HOME, PageHead } from '../components/PageHead';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Bar, type BarSegment } from '../components/Bars';
+import { CopyId } from '../components/CopyId';
+import { ErrorText } from '../components/ErrorText';
 import { Icon } from '../components/Icons';
 import { GasNotice } from '../components/GasNotice';
 import { PendingBatch } from '../components/PendingBatch';
@@ -43,6 +45,8 @@ import {
 } from '../runtime/financial/move';
 import { buildPendingBatchState } from '@xln/frontend/lib/components/Entity/move/pending-batch';
 import { moveTargetCounterparties } from '../runtime/financial/move-targets';
+import { isNumbered, readCorporatePassport, type CorporatePassport } from '../runtime/financial/ownership';
+import { ownControlStays } from '../runtime/financial/ownership-activation';
 import { displayEntityName, useWallet } from '../runtime/views';
 import { paymentReviewHref, readPaymentFunding } from '../runtime/financial/payment-funding';
 import { batchFundsAccount, claimFundingSubmission, fundingSubmissionKey, releaseFundingSubmission, useFundingSubmission } from '../runtime/financial/funding-submission';
@@ -103,6 +107,19 @@ export function Move() {
 	}, [funding, fundingStarted, fundingReady, fundingKey, navigate]);
 
 	const meta = getTokenMeta(tokenId);
+	const reserves = wallet.frame?.activeEntity?.core?.reserves;
+	const ownControl = isNumbered(wallet.entityId) && meta.symbol === `CONTROL-${BigInt(wallet.entityId)}`;
+	const [ownership, setOwnership] = useState<{ entityId: string; passport: CorporatePassport | null; error: string } | null>(null);
+	useEffect(() => {
+		if (!ownControl || !wallet.signerId) return;
+		let current = true;
+		const { entityId, signerId } = wallet;
+		void readCorporatePassport(entityId, signerId).then(
+			passport => { if (current) setOwnership({ entityId, passport, error: '' }); },
+			error => { if (current) setOwnership({ entityId, passport: null, error: error instanceof Error ? error.message : String(error) }); },
+		);
+		return () => { current = false; };
+	}, [ownControl, wallet.entityId, wallet.signerId, reserves]);
 	const externalWallet = useApp(s => s.externalWallet);
 	const external = useMemo(() => (externalWallet?.rows ?? [])
 		.filter(row => row.tokenId > 0 && !row.error)
@@ -142,6 +159,9 @@ export function Move() {
 		externalRecipient: normalizeMoveRecipient(externalRecipient, jurisdictionMode),
 		tokenAddress: externalRow?.tokenAddress ?? '',
 	};
+	const ownShares = ownControl && ownership?.entityId === wallet.entityId ? ownership : null;
+	const controlStays = Boolean(ownShares?.passport && ownControlStays(ownShares.passport, wallet.entityId, intent));
+	const controlIssue = controlStays ? 'These shares cannot leave the reserve.' : ownControl && !ownShares ? 'Checking who holds the shares of your organization…' : null;
 	const preview = reservePreview(wallet);
 	const available = availableAt(from, wallet, tokenId, sourceAccountId, external, to, preview);
 	const credit = accounts
@@ -169,10 +189,10 @@ export function Move() {
 			targetAccountSigned,
 			targetAccountHasToken,
 		});
-	const draftIssue = check('draft');
+	const draftIssue = controlIssue || check('draft');
 	const directTransfer = isExternalTransferMoveRoute(from, to);
 	const sameDirectRecipient = directTransfer && Boolean(wallet.signerId && intent.externalRecipient && intent.externalRecipient.toLowerCase() === wallet.signerId.toLowerCase());
-	const nowIssue = fundingRequest.error || (meta.verified ? null : 'The network has not confirmed this currency yet. Try again in a moment.')
+	const nowIssue = fundingRequest.error || controlIssue || (meta.verified ? null : 'The network has not confirmed this currency yet. Try again in a moment.')
 		|| (!fundingOwnerMatches ? 'Switch back to the entity that owns this payment.' : null)
 		|| (funding && hasSentBatch(wallet.frame) ? 'Wait for your Depository batch to be confirmed.' : null)
 		|| (sameDirectRecipient ? 'Same jurisdiction address on both sides' : null)
@@ -406,7 +426,7 @@ export function Move() {
 
 					<div className="actions">
 						{addsToken ? (
-							<button type="button" className="btn primary" disabled={busy !== null || !commandReady} onClick={() => void addToken()} data-testid="move-add-token">
+							<button type="button" className="btn primary" disabled={busy !== null || !commandReady || controlStays} onClick={() => void addToken()} data-testid="move-add-token">
 								{busy === 'token' ? 'Adding…' : `Add ${meta.symbol}`}
 							</button>
 						) : null}
@@ -428,7 +448,18 @@ export function Move() {
 							{busy === 'draft' ? 'Adding…' : 'Add to batch'}
 						</button>
 					</div>
-					{addsToken ? (
+					{ownShares?.error ? (
+						<div className="note" role="alert">
+							This wallet could not check who holds the control shares of your organization. If others hold any, the network refuses this move.
+							<ErrorText message={ownShares.error} />
+						</div>
+					) : null}
+					{controlStays && ownShares?.passport ? (
+						<p className="note" role="alert" data-testid="move-control-stays">
+							Others hold control shares of your organization, so the network lets its own go only to its reserve or to its treasury{' '}
+							<CopyId value={ownShares.passport.treasury} label="Treasury address" />.
+						</p>
+					) : addsToken ? (
 						<p className="note">Your account with {displayEntityName(wallet.names, intent.targetHubId)} does not hold {meta.symbol} yet. Add it once, then send. No chain transaction, no fee.</p>
 					) : (amountText || from === 'external') && (nowIssue || draftIssue) ? (
 						<p className="note" style={{ color: nowIssue ? 'var(--dispute)' : 'var(--ink-2)' }}>{nowIssue ?? draftIssue}</p>

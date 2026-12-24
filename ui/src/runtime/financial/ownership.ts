@@ -136,11 +136,11 @@ export async function readCorporatePassport(entityId: string, signerId: string):
 		jadapter.entityRegistry.balanceOf(treasury, divTokenId),
 	]);
 	const registryAddress = normalize(jadapter.addresses.entityRegistry);
-	const issuerReserve = async (externalId: bigint) => {
-		const token = registry.find(t => t.tokenType === 2 && normalize(t.address) === registryAddress && t.externalTokenId === externalId);
-		return token ? jadapter.getReserves(canonicalId, token.tokenId) : 0n;
-	};
-	const [ownCtrlReserve, ownDivReserve] = await Promise.all([issuerReserve(BigInt(ctrlTokenId)), issuerReserve(BigInt(divTokenId))]);
+	const shareToken = (externalId: bigint): number | null =>
+		registry.find(t => t.tokenType === 2 && normalize(t.address) === registryAddress && t.externalTokenId === externalId)?.tokenId ?? null;
+	const controlTokenId = shareToken(BigInt(ctrlTokenId));
+	const reserveOf = (tokenId: number | null) => tokenId === null ? 0n : jadapter.getReserves(canonicalId, tokenId);
+	const [ownCtrlReserve, ownDivReserve] = await Promise.all([reserveOf(controlTokenId), reserveOf(shareToken(BigInt(divTokenId)))]);
 	return {
 		entityNumber,
 		isFoundation: entityNumber === 1n,
@@ -155,6 +155,8 @@ export async function readCorporatePassport(entityId: string, signerId: string):
 		dividendDelay: BigInt(entity.articles.dividendDelay),
 		foundationDelay: BigInt(entity.articles.foundationDelay),
 		currentUnix: BigInt(latestBlock.timestamp),
+		controlTokenId,
+		treasury,
 		controlCapTable: computeCapTable(ENTITY_SHARE_SUPPLY, BigInt(ctrlInTreasury), ownCtrlReserve),
 		dividendCapTable: computeCapTable(ENTITY_SHARE_SUPPLY, BigInt(divInTreasury), ownDivReserve),
 	};

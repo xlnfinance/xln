@@ -9,6 +9,7 @@ import {
 	computeCirculatingMajority,
 	formatBps,
 	formatDelaySeconds,
+	ownControlStays,
 	SCHEDULE_13D_ACTIVIST_BPS,
 } from './ownership-activation';
 
@@ -42,6 +43,40 @@ describe('DGCL §160(c) / Irish CA s.109 Cap Table & circulating majority', () =
 			hasMajority: false,
 			votingShareBps: 0,
 		});
+	});
+
+	test('own CONTROL shares leave the reserve only for the treasury while others hold any', () => {
+		const self = `0x${'7'.padStart(64, '0')}`;
+		const other = `0x${'9'.repeat(64)}`;
+		const stranger = `0x${'cd'.repeat(20)}`;
+		const treasury = `0x${'aB'.repeat(20)}`;
+		type Move = Parameters<typeof ownControlStays>[2];
+		const move = (from: Move['from'], to: Move['to'], change: Partial<Move> = {}): Move =>
+			({ from, to, tokenId: 4, reserveRecipientId: self, externalRecipient: '', ...change });
+		const stays = (route: Move, outside = 1n): boolean =>
+			ownControlStays({ controlTokenId: 4, treasury, controlCapTable: computeCapTable(TOTAL, 0n, TOTAL - outside) }, self, route);
+		for (const refused of [
+			move('reserve', 'account'),
+			move('account', 'account'),
+			move('external', 'account'),
+			move('reserve', 'reserve', { reserveRecipientId: other }),
+			move('account', 'reserve', { reserveRecipientId: other }),
+			move('reserve', 'external'),
+			move('reserve', 'external', { externalRecipient: stranger }),
+			move('account', 'external', { externalRecipient: stranger }),
+		]) {
+			expect(stays(refused)).toBe(true);
+			// Nobody else holds a share yet, or it is another token: the network takes both.
+			expect(stays(refused, 0n)).toBe(false);
+			expect(stays({ ...refused, tokenId: 5 })).toBe(false);
+		}
+		for (const taken of [
+			move('account', 'reserve'),
+			move('external', 'reserve', { reserveRecipientId: other }),
+			move('external', 'external', { externalRecipient: stranger }),
+			move('reserve', 'external', { externalRecipient: treasury.toLowerCase() }),
+			move('account', 'external', { externalRecipient: treasury }),
+		]) expect(stays(taken)).toBe(false);
 	});
 
 	test('the board that already stands is refused before it is sent', () => {

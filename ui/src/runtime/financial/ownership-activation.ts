@@ -1,6 +1,7 @@
 import { encodeBoard, hashBoard } from '@xln/core/entity/factory';
 import type { JTokenInfo } from '@xln/core/jurisdiction/adapter/types';
 import { ENTITY_DIVIDEND_TOKEN_FLAG, type BoardSeats, type PendingBoard } from '@xln/frontend/lib/components/Entity/ownership/ownership-flow';
+import type { MoveIntent } from './move';
 
 /** The registry cancels a proposal only for a stronger vote than the one that made it, so a board cannot cancel its own. */
 export const BOARD_CHANGE_IS_FINAL =
@@ -59,6 +60,9 @@ export type CorporatePassport = {
 	dividendDelay: bigint;
 	foundationDelay: bigint;
 	currentUnix: bigint;
+	/** Number of the CONTROL token in the Depository; null until the first release. */
+	controlTokenId: number | null;
+	treasury: string;
 	controlCapTable: CapTableBreakdown;
 	dividendCapTable: CapTableBreakdown;
 };
@@ -88,6 +92,23 @@ export function computeCapTable(
 		ownReserveBps: toBps(ownReserve, totalSupply),
 		circulatingBps: toBps(externalCirculating, totalSupply),
 	};
+}
+
+/**
+ * Depository refuses (E4) to let the CONTROL shares of an organization out of its own reserve while others hold any of
+ * them, except back to its treasury. Money of an Account goes through the reserve first, so it stops there too.
+ */
+export function ownControlStays(
+	passport: Pick<CorporatePassport, 'controlTokenId' | 'treasury' | 'controlCapTable'>,
+	self: string,
+	move: Pick<MoveIntent, 'from' | 'to' | 'tokenId' | 'reserveRecipientId' | 'externalRecipient'>,
+): boolean {
+	if (move.tokenId !== passport.controlTokenId || !passport.controlCapTable.antiDilutionLocked) return false;
+	if (move.to === 'account') return true;
+	if (move.from === 'external') return false;
+	return move.to === 'external'
+		? move.externalRecipient.toLowerCase() !== passport.treasury.toLowerCase()
+		: move.reserveRecipientId.toLowerCase() !== self.toLowerCase();
 }
 
 /** Exact strict-majority check against external circulating CONTROL supply (`> circulating / 2`). */
