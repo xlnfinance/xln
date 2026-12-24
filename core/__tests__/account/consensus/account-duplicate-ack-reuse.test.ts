@@ -196,6 +196,27 @@ describe('duplicate committed Account ACK Hanko reuse', () => {
     expect(verifyCalls.count).toBe(1);
   });
 
+  // Parity: Rust `certified_dispute`. The peer refuses an ACK whose proof does not sign its own frame.
+  test.each([
+    { proof: 'the proof of that frame', body: '71', proposerIsLeft: false, sent: true },
+    { proof: 'a proof of another body at the same nonce', body: '72', proposerIsLeft: false, sent: false },
+    { proof: 'a proof of the other side at the same nonce', body: '71', proposerIsLeft: true, sent: false },
+  ])('a rebuilt ACK carries $proof: $sent', async ({ body, proposerIsLeft, sent }) => {
+    const current = account();
+    Object.assign(current, {
+      currentFrameHanko: ACK_HANKO,
+      counterpartyDisputeProofHanko: COUNTERPARTY_HANKO, counterpartyDisputeHash: `0x${'73'.repeat(32)}`,
+      counterpartyDisputeProofNonce: 7, counterpartyDisputeProofBodyHash: `0x${'71'.repeat(32)}`, counterpartyDisputeProofProposerIsLeft: false,
+      currentDisputeProofHanko: SUCCESSOR_HANKO, currentDisputeHash: `0x${'74'.repeat(32)}`,
+      currentDisputeProofNonce: 7, currentDisputeProofBodyHash: `0x${body.repeat(32)}`, currentDisputeProofProposerIsLeft: proposerIsLeft,
+    });
+    const result = await buildDuplicateCommittedAckFrame(
+      current, duplicateInput(current), [], 10, current.currentFrame, verifier(ACK_HANKO, { count: 0 }),
+    );
+    const ack = result?.response?.kind === 'ack' ? result.response.ack : undefined;
+    expect(ack?.disputeHanko?.hanko).toBe(sent ? SUCCESSOR_HANKO : undefined);
+  });
+
   test('missing or corrupt persisted ACK Hankos fail loud instead of scheduling signing', async () => {
     const missing = account();
     missing.lastOutboundAckFrame = {

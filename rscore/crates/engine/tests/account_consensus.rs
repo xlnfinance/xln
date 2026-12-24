@@ -2258,12 +2258,44 @@ fn a_restart_replays_a_pending_settlement_hanko() {
     };
     assert!(left.account.next_proof_nonce() > before);
 
+    // The peer claims a chain event. Its frame waits for ours, so no chain nonce is finalized beside our open
+    // proposal, and the state that we signed stays the state that a dispute start takes our arguments from.
+    let claim = deferred_j_claim(&left.entity_id, &right.entity_id);
+    right
+        .account
+        .admit_txs(vec![claim], "test")
+        .expect("queue claim");
+    let ProposalOutcome::Proposed(claimed) = propose_account_frame(
+        &mut right.account,
+        &right.identity,
+        CLOCK.entity_timestamp,
+        CLOCK.finalized_j_height,
+        &market(),
+    )
+    .expect("propose claim") else {
+        panic!("expected a claim frame");
+    };
+    let incoming = incoming_with_dispute(&claimed, &right.identity);
+    let outcome = receive_frame(&mut left, &right, incoming);
+    assert!(
+        !matches!(outcome, IncomingOutcome::Committed { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(left.account.replica().state().j_nonce(), 0);
+    let signed = proposed.dispute.as_ref().expect("dispute").proof_body_hash;
+    let kept = |account: &AccountConsensus| {
+        let candidate = account.pending().expect("pending").candidate();
+        xln_rscore_engine::proof_body_hash(candidate, &[0x77; 20]).expect("body hash")
+    };
+    assert_eq!(kept(&left.account), signed);
+
     let restored = AccountConsensus::restore_from_checkpoint(
         left.account.replica().clone(),
         left.account.consensus_snapshot(),
         &market(),
     )
     .expect("a sound checkpoint restores");
+    assert_eq!(kept(&restored), signed);
     assert_eq!(
         restored.pending().expect("pending").state_hash,
         proposed.state_hash

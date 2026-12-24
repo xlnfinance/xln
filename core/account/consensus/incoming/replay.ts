@@ -17,7 +17,7 @@ import {
   accountInputProposal,
   accountInputReferenceHeight,
 } from '../flush';
-import { hasLocalCertifiedDisputeProof } from '../dispute/proof-views';
+import { reuseCertifiedDisputeHanko } from '../dispute/proof-views';
 import type { HandleAccountInputResult } from '../types';
 import {
   accountInputApplied,
@@ -261,18 +261,12 @@ const cacheAckOnlyResponse = (
   return response;
 };
 
+/** Our certified proof of the state that the peer signed in that frame: its body and its side. Parity: Rust `certified_dispute`. */
 const reusableCertifiedAckHanko = (account: AccountReplica): AccountDisputeHanko | undefined => {
-  if (!hasLocalCertifiedDisputeProof(account)) return undefined;
-  const localNonce = Number(account.currentDisputeProofNonce);
-  if (localNonce <= Number(account.state.jNonce ?? 0)) return undefined;
-  if (localNonce < Number(account.counterpartyDisputeProofNonce ?? 0)) return undefined;
-  return {
-    hanko: account.currentDisputeProofHanko,
-    hash: account.currentDisputeHash,
-    proofBodyHash: account.currentDisputeProofBodyHash,
-    proofNonce: account.currentDisputeProofNonce,
-    proposerIsLeft: account.currentDisputeProofProposerIsLeft,
-  };
+  const { counterpartyDisputeProofBodyHash: body, counterpartyDisputeProofProposerIsLeft: proposerIsLeft } = account;
+  if (!body || proposerIsLeft === undefined) return undefined;
+  if (Number(account.currentDisputeProofNonce ?? 0) < Number(account.counterpartyDisputeProofNonce ?? 0)) return undefined;
+  return reuseCertifiedDisputeHanko(account, body, proposerIsLeft, Number(account.state.jNonce ?? 0));
 };
 
 const rebuildDuplicateCommittedAckFrame = async (
