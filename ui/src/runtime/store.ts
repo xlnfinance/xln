@@ -14,6 +14,7 @@ import type { FormationForm } from './financial/formation';
 import type { TokenCatalogEntry } from './token-meta';
 import type { WalletSetup } from './wallet-setup';
 import type { OpenForm } from './open-forms';
+import type { NetworkCatalog } from './network-catalog';
 import { applyDesign, readDesign, saveDesign, type DesignPrefs } from './design';
 
 export type ThemeName = 'dark' | 'light';
@@ -311,6 +312,8 @@ type AppState = {
     operatorRuntimeId?: string;
   }) => void;
 
+  /** Every network that this site names, by its name. Empty without a site. */
+  networks: NetworkCatalog;
   /** Forms that wait for their owner, by Entity. Another wallet never sees them. */
   keptForms: Readonly<Record<string, OpenForm>>;
   /** Grows with every choice of another Entity: a screen then starts anew and carries nothing over. */
@@ -514,6 +517,7 @@ export const useApp = create<AppState>((set, get) => ({
       };
     }),
 
+  networks: new Map(),
   keptForms: {},
   screenVisit: 0,
   activeEntityId: null,

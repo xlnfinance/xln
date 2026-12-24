@@ -1,4 +1,6 @@
 import type { ReactNode } from 'react';
+import { NetworkMark } from '../Marks';
+import { Picker } from '../Picker';
 import { DEFAULT_MAX_REBALANCE_FEE_BPS } from '@xln/core/account/credit-policy/types';
 import { asTokenId } from '@xln/core/protocol/units';
 import { isDemoNetwork } from '@xln/frontend/lib/config/demo-accounts';
@@ -16,6 +18,7 @@ import {
   type CollateralChoice,
   type HubChoice,
   type SetupAnswers,
+  suggestedNetworks,
   type WalletSetup as Setup,
 } from '../../runtime/wallet-setup';
 import '../../styles/setup.css';
@@ -76,7 +79,10 @@ export function WalletSetup({ restarted, stack, suggestedCollateral, answers, on
   const first = suggestedHub(choices);
   const { name, accepted = false, collateral = suggestedCollateral } = answers;
   const hubs = answers.hubs ?? new Set(first ? [first.key] : []);
-  const networks = answers.networks ?? new Set(stack.jurisdictions.map(chain => chain.key));
+  const networks = answers.networks ?? new Set(suggestedNetworks(stack));
+  const suggested = suggestedNetworks(stack);
+  const listed = stack.jurisdictions.filter(chain => suggested.includes(chain.key) || networks.has(chain.key));
+  const more = stack.jurisdictions.filter(chain => !listed.includes(chain));
 
   const chosen = (choice: HubChoice): boolean => hubs.has(choice.key) && hubOnline(choice);
   const own = choices.filter(choice => choice.operator);
@@ -109,7 +115,7 @@ export function WalletSetup({ restarted, stack, suggestedCollateral, answers, on
     <form className="gate-form wallet-setup fade-in" data-testid="wallet-setup"
       onSubmit={event => {
         event.preventDefault();
-        if (accepted && !problem) onDone({ name: name.trim(), hubIds, collateral: keepProtection(collateral) });
+        if (accepted && !problem) onDone({ name: name.trim(), hubIds, collateral: keepProtection(collateral), networks: [...networks] });
       }}>
       <header>
         <h1>Set up your wallet</h1>
@@ -140,13 +146,18 @@ export function WalletSetup({ restarted, stack, suggestedCollateral, answers, on
         {stack.jurisdictions.length > 1 && choices.some(chosen) && (
           <div className="setup-networks" role="group" aria-label="Networks for your accounts">
             <span className="field-label">Open an account on</span>
-            {stack.jurisdictions.map(chain => (
+            {listed.map(chain => (
               <label key={chain.key} className={networks.has(chain.key) ? 'chosen' : ''}>
                 <input type="checkbox" checked={networks.has(chain.key)} onChange={() => onAnswer({ networks: toggled(networks, chain.key) })}
                   data-testid="setup-network" data-network={chain.name} />
                 {chain.name}
               </label>
             ))}
+            {more.length > 0 && (
+              <Picker label="Another network" testId="setup-more-networks" placeholder="Add a network" value={null}
+                choices={more.map(chain => ({ id: chain.key, name: chain.name, mark: <NetworkMark name={chain.name} size={28} /> }))}
+                onChange={key => onAnswer({ networks: toggled(networks, key) })} />
+            )}
           </div>
         )}
         <div data-testid="setup-hub-result">

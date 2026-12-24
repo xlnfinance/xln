@@ -18,6 +18,8 @@ export type WalletSetup = {
   /** Hub Entities to open Accounts with, on every chosen network. Empty means: later, by hand. */
   hubIds: readonly string[];
   collateral: CollateralChoice;
+  /** Keys of the networks where the wallet starts. Any other one opens later, from the list of networks. */
+  networks: readonly string[];
 };
 
 /** The form as the person left it. A field they have not touched shows what the form suggests. */
@@ -55,6 +57,11 @@ export function hubChoices(stack: Stack): HubChoice[] {
   }
   return [...choices.values()].sort((left, right) => Number(right.operator) - Number(left.operator) || left.name.localeCompare(right.name));
 }
+
+/** A wallet follows every network that it opens, so a site with a thousand of them must not start it on all. */
+const FIRST_NETWORKS = 3;
+export const suggestedNetworks = (stack: Pick<Stack, 'jurisdictions'>): string[] =>
+  stack.jurisdictions.slice(0, FIRST_NETWORKS).map(chain => chain.key);
 
 export const hubOnline = (choice: HubChoice): boolean => choice.hubs.some(hub => hub.online);
 
@@ -111,9 +118,11 @@ export function setupProblem(name: string, collateral: CollateralChoice): string
 /** The native apps have no such form yet: they open the marked hub under the name they were given. */
 export async function suggestedSetup(stack: Stack, name: string): Promise<WalletSetup> {
   const first = suggestedHub(hubChoices(stack));
+  const networks = suggestedNetworks(stack);
   return {
     name,
-    hubIds: chosenHubIds(stack, new Set(first ? [first.key] : []), new Set(stack.jurisdictions.map(chain => chain.key))),
+    networks,
+    hubIds: chosenHubIds(stack, new Set(first ? [first.key] : []), new Set(networks)),
     collateral: await suggestedCollateral(stack),
   };
 }

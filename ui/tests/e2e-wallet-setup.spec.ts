@@ -144,7 +144,8 @@ test('the wallet opens with the typed name and limits, and with the hub only on 
   await flowStep('Check what opened and what others see.');
   const opened = await readOpened(page);
   const limits = TOKENS.map(tokenId => [12_000n, 12_001n, 20n].map(usd => String(wholeUsdToTokenAmount(asTokenId(tokenId), usd))));
-  expect(opened.map(entity => entity.accounts)).toEqual([[{ hubId, signed: true, feeCapBps: 50, limits }], []]);
+  // The other network has no wallet until its owner opens one there.
+  expect(opened.map(entity => entity.accounts)).toEqual([[{ hubId, signed: true, feeCapBps: 50, limits }]]);
   await expect.poll(() => publishedName(page, opened[0]!.entityId), { timeout: 15_000 }).toBe('Mira of Riga');
 });
 

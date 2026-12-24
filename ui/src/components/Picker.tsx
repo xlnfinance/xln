@@ -60,6 +60,9 @@ const Option = memo(function Option({ choice, domId, index, chosen, active, test
   );
 });
 
+/** More rows than the tallest panel shows. */
+const SCREEN_OF_ROWS = 30;
+
 const rowOf = (event: SyntheticEvent): number =>
   Number((event.target as Element).closest<HTMLElement>('[data-index]')?.dataset['index'] ?? -1);
 
@@ -102,6 +105,9 @@ export function Picker<Id extends string | number>({
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const rows = useMemo(() => matching(choices, query), [choices, query]);
+  // A list of a thousand opens as fast as one of ten: only what can be seen is drawn, and scrolling draws more.
+  const [reached, setReached] = useState(0);
+  const drawn = Math.max(reached, active) + SCREEN_OF_ROWS;
   const chosen = choices.find(choice => choice.id === value);
   const optionId = (index: number): string => `${uid}-${index}`;
   const close = (): void => panel.current?.hidePopover();
@@ -208,6 +214,7 @@ export function Picker<Id extends string | number>({
           // The rows must stand before the panel is shown, else it opens empty and jumps.
           flushSync(() => {
             setQuery('');
+            setReached(0);
             setActive(Math.max(0, choices.findIndex(choice => choice.id === value)));
             setOpen(true);
             onOpenChange?.(true);
@@ -239,7 +246,7 @@ export function Picker<Id extends string | number>({
                 autoCorrect="off"
                 spellCheck={false}
                 value={query}
-                onChange={event => { setQuery(event.target.value); setActive(0); }}
+                onChange={event => { setQuery(event.target.value); setActive(0); setReached(0); }}
                 onKeyDown={onSearchKey}
                 data-testid="picker-search"
               />
@@ -253,9 +260,12 @@ export function Picker<Id extends string | number>({
               role="listbox"
               aria-label={label}
               onClick={event => pick(rows[rowOf(event)])}
+              onScroll={({ currentTarget: list }) => {
+                if (list.scrollTop + 2 * list.clientHeight > list.scrollHeight && drawn < rows.length) setReached(drawn);
+              }}
               onPointerMove={event => { const row = rowOf(event); if (row >= 0) setActive(row); }}
             >
-              {rows.map((choice, index) => (
+              {rows.slice(0, drawn).map((choice, index) => (
                 <Option key={choice.id} choice={choice} domId={optionId(index)} index={index} chosen={choice.id === value} active={index === active} testId={optionTestId} />
               ))}
               {rows.length === 0 ? <p className="picker-none" role="status">{query.trim() ? `Nothing found for “${query.trim()}”` : empty}</p> : null}

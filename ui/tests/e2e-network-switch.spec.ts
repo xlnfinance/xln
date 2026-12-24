@@ -10,12 +10,13 @@ async function chooseNetwork(page: Page, name: string): Promise<void> {
   await flowStep(`Choose ${name} in the list of networks.`);
   await banner(page).click();
   await rows(page).and(page.locator(`[data-value="${name}"]`)).click();
-  await expect(banner(page)).toHaveAttribute('data-value', name);
+  await expect(banner(page)).toHaveAttribute('data-value', name, { timeout: 45_000 });
 }
 
 test('choosing a network shows the wallet there and leaves money, a form and the batch where they were', { tag: '@functional' }, async ({ page }, info) => {
   test.setTimeout(150_000);
-  const home = await enterStack(page);
+  // The other networks have no wallet yet: the first press in the list opens it.
+  const home = await enterStack(page, undefined, { firstNetworkOnly: true });
   const first = (await banner(page).getAttribute('data-value'))!;
   await fundThroughAssets(page, 'reserve', expect);
   await openMove(page, 'reserve', 'external');
@@ -36,11 +37,12 @@ test('choosing a network shows the wallet there and leaves money, a form and the
   const open = rows(page).and(page.locator(':not([aria-disabled])'));
   const names = await open.evaluateAll(found => found.map(row => (row as HTMLElement).dataset['value']!));
   const other = names.find(name => name !== first)!;
+  await expect(rows(page).and(page.locator(`[data-value="${other}"]`))).toContainText('You have no wallet here yet');
   // A network that does not run yet is named and cannot be pressed.
   const closed = rows(page).and(page.locator('[aria-disabled]'));
   if (await closed.count()) {
     await expect(closed.first()).toContainText('Not open yet');
-    await closed.first().click();
+    await closed.first().click({ force: true });
     await expect(banner(page)).toHaveAttribute('data-value', first);
   }
   await page.getByTestId('jurisdiction-stack').click();

@@ -13,6 +13,7 @@ import {
   startsEmpty,
   suggestedCollateral,
   suggestedHub,
+  suggestedNetworks,
   suggestedSetup,
   type CollateralChoice,
 } from './wallet-setup';
@@ -159,11 +160,17 @@ test('the form names what is missing before it can be sent', () => {
   }
 });
 
+test('a new wallet starts on a few networks, however many the site names', () => {
+  const many = Array.from({ length: 1_000 }, (_, index) => chain(`n${index}`, `Network ${index}`, 1_000 + index));
+  expect(suggestedNetworks({ jurisdictions: many })).toEqual(['n0', 'n1', 'n2']);
+});
+
 test('the native apps open the marked hub everywhere under the given name', async () => {
   expect(await suggestedSetup(stackWith(h2, h1, h1Tron), 'My wallet')).toEqual({
     name: 'My wallet',
     hubIds: ['h1-home', 'h1-tron'],
     collateral: { mode: 'autopilot', softLimitUsd: 700, hardLimitUsd: 8_000, maxFeeUsd: 12 },
+    networks: ['testnet', 'tron'],
   });
   const strangersOnly = stackWith({ ...h1, operator: false });
   expect((await suggestedSetup(strangersOnly, 'My wallet')).hubIds).toEqual([]);

@@ -86,15 +86,6 @@ const COINS: Readonly<Record<string, Drawing>> = {
   LTC: { back: '#345d9d', art: line('M16.9 8.6 13.2 22.4h8.2M11 18.2l8.4-3.6', 2.4) },
 };
 
-const NETWORKS: ReadonlyArray<readonly [name: RegExp, drawing: Drawing]> = [
-  [/tempo/i, { back: '#0b0b0d', ring: true, art: line('M9.4 11h13.2M17.6 11 14 22', 2.7) }],
-  [/tron|trc/i, COINS['TRX']!],
-  [/ethereum|sepolia/i, COINS['ETH']!],
-  [/xlnc/i, COINS['XLNC']!],
-  // Our own test network: the XLN sign on blueprint paper, so that nobody takes it for a network with real money.
-  [/testnet|local|anvil/i, { back: '#3d5a80', art: xln }],
-];
-
 /** The same id has the same two colours on every screen and in every wallet. Ids that differ in one digit lie far apart. */
 function huesOf(id: string): readonly [number, number] {
   let hash = 0x811c9dc5;
@@ -181,10 +172,16 @@ export function EntityMark({ id, hub = false, network }: {
   );
 }
 
-/** Square, so that TRON the network is never taken for TRX the coin. */
+/** Its configuration draws it. Square, so that TRON the network is never taken for TRX the coin. */
 export function NetworkMark({ name, size = 34 }: { name: string; size?: number }) {
-  const drawing = NETWORKS.find(([pattern]) => pattern.test(name))?.[1];
-  return drawing
-    ? <Mark size={size} square back={drawing.back} ring={drawing.ring}><Art>{drawing.art}</Art></Mark>
-    : <Mark size={size} square seed={`network:${name}`}>{initials(name)}</Mark>;
+  const logo = useApp(s => s.networks.get(name)?.logo);
+  return logo ? (
+    <Mark size={size} square back={logo.back} ring={logo.ring}>
+      <Art>
+        {logo.shapes.map(({ d, fill = 'none', stroke, width, opacity }, index) => (
+          <path key={index} d={d} fill={fill} stroke={stroke} strokeWidth={width} opacity={opacity} strokeLinecap="round" strokeLinejoin="round" />
+        ))}
+      </Art>
+    </Mark>
+  ) : <Mark size={size} square seed={`network:${name}`}>{initials(name)}</Mark>;
 }

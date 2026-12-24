@@ -1,8 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { isTronChainId } from '@xln/core/jurisdiction/adapter/chain-ids';
 import { isDemoNetwork } from '@xln/frontend/lib/config/demo-accounts';
-import { getJurisdictionBadgeInfo } from '@xln/frontend/lib/utils/identity/jurisdictionBadge';
 import { chainSyncText } from '../runtime/chain-catchup';
 import { useApp } from '../runtime/store';
 import type { WalletView } from '../runtime/views';
@@ -10,7 +9,7 @@ import { setTourActive, useTour } from '../tour/progress';
 import { getEmbeddedEnv } from '../runtime/adapter';
 import { useServedEntities } from '../runtime/entities';
 import { isNumbered } from '../runtime/financial/ownership';
-import { publishedNetworks } from '../runtime/hosted';
+import { openNetwork } from '../runtime/hosted';
 import { networkChoices, type NetworkChoice } from '../runtime/network-choice';
 import { useSwitchEntity } from '../runtime/open-forms';
 import { Loading } from './Loading';
@@ -31,35 +30,47 @@ export function BrowserSafety({ demo }: { demo: boolean }) {
   );
 }
 
-const NOTES = { wallet: undefined, none: 'You have no wallet here yet. Press to open one.', closed: undefined };
-const shownName = (name: string): string => getJurisdictionBadgeInfo(name)?.name ?? name;
 
 /** The one place for the network: it chooses whose balances, Accounts and activity the wallet shows, and names the contracts. */
 export function NetworkMenu({ wallet }: { wallet: WalletView }) {
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
   const switchTo = useSwitchEntity();
+  // A new network takes seconds to open, and its owner may walk on meanwhile: the last page counts, not the first.
+  const switchNow = useRef(switchTo);
+  useEffect(() => { switchNow.current = switchTo; });
+  const [opening, setOpening] = useState('');
   const entities = useServedEntities(open);
   const touring = useTour(s => s.active);
   const troubled = useApp(s => s.chainSync).length > 0;
   const network = wallet.frame?.activeEntity?.core?.config.jurisdiction;
   const current = network?.name ?? wallet.jurisdiction;
-  const badge = getJurisdictionBadgeInfo(current, network?.chainId);
+  const networks = useApp(s => s.networks);
   const env = getEmbeddedEnv();
   const rows = open ? networkChoices({
-    connected: [...(env?.state.jReplicas.keys() ?? [])],
-    published: env ? publishedNetworks() : [],
+    connected: env?.state.jReplicas.keys() ?? [],
+    published: env ? networks.values() : [],
     entities,
     activeEntityId: wallet.entityId,
     isCompany: isNumbered,
   }) : [];
-  const refusal = ({ name, state }: NetworkChoice): string | undefined =>
-    state === 'closed' ? 'Not open yet'
-      : state === 'none' && isTronChainId(Number(env?.state.jReplicas.get(name)?.chainId)) ? 'You have no wallet here' : undefined;
+  const refusal = ({ name, state }: NetworkChoice): string | undefined => {
+    if (state === 'closed') return 'Not open yet';
+    if (state === 'wallet' || networks.get(name)?.open) return undefined;
+    return isTronChainId(Number(env?.state.jReplicas.get(name)?.chainId)) ? 'You have no wallet here' : undefined;
+  };
   const choose = (name: string): void => {
     const row = rows.find(entry => entry.name === name);
     if (row?.entityId) switchTo(row.entityId);
-    else navigate('/ownership', { state: { network: name } });
+    // The owner connected this one by hand, so only a registered Entity can stand there.
+    else if (!networks.get(name)?.open) navigate('/ownership', { state: { network: name } });
+    else {
+      setOpening(name);
+      void openNetwork(name)
+        .then(entityId => switchNow.current(entityId))
+        .catch((error: unknown) => useApp.getState().toast(error instanceof Error ? error.message : String(error), 'danger'))
+        .finally(() => setOpening(''));
+    }
   };
   return (
     <div className="network">
@@ -71,19 +82,20 @@ export function NetworkMenu({ wallet }: { wallet: WalletView }) {
         choices={rows.map(row => ({
           id: row.name,
           mark: <NetworkMark name={row.name} size={32} />,
-          name: shownName(row.name),
-          note: row.label ?? NOTES[row.state],
+          name: row.name,
+          note: row.label ?? 'You have no wallet here yet. Press to open one.',
           refused: refusal(row),
         }))}
-        value={current}
+        value={current || null}
+        disabled={opening !== ''}
         onChange={choose}
         onOpenChange={setOpen}
-        placeholder={badge?.name ?? 'Loading the network…'}
+        placeholder={current || 'Loading the network…'}
         empty="Loading your networks…"
         face={(
           <>
-            {badge ? <NetworkMark name={current} size={22} /> : null}
-            <span>{badge?.name ?? <Loading size="line" label="Loading the network…" />}</span>
+            {current ? <NetworkMark name={current} size={22} /> : null}
+            <span>{opening ? `Opening ${opening}…` : current || <Loading size="line" label="Loading the network…" />}</span>
             {troubled ? <i className="late" /> : null}
           </>
         )}
@@ -94,7 +106,7 @@ export function NetworkMenu({ wallet }: { wallet: WalletView }) {
               {touring ? 'Close tutorial' : 'Tutorial'}
             </button>
             <details data-testid="jurisdiction-stack">
-              <summary>Contracts of {badge?.name ?? 'this network'}</summary>
+              <summary>Contracts of {current || 'this network'}</summary>
               <p className="note">This network enforces the rules. Every network has its own XLN contracts and its own people in charge of them.</p>
               <dl>
                 <dt>Chain</dt><dd data-testid="jurisdiction-chain">{network?.chainId ?? 'Not loaded'}</dd>

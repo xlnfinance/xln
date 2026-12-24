@@ -8,6 +8,7 @@
 
 // Browser-compatible: Use isBrowser check instead of fs
 import { resolveNativeTransportHost } from './native-host';
+import { decodeNetworkLogo, type NetworkLogo } from './network-logo';
 import { isBrowser } from '../../../support/platform-crypto';
 import { errorMessage } from '../../../support/boundary-guards';
 import { RpcTransportUnavailableError } from '../../../protocol/errors/j-adapter-failure';
@@ -63,6 +64,7 @@ type LoadedJurisdictionConfig = {
   explorer: string;
   currency: string;
   status: string;
+  logo?: NetworkLogo;
   /** Registry ids of the assets a deployment record lists for this chain. */
   listedTokenIds?: number[];
   /** The listed contracts this record pins as USD reference assets. */
@@ -198,7 +200,7 @@ const decodeJurisdiction = (
     'description', 'rebalancePolicyUsd',
     'entityRegistryDeploymentBlock', 'tokens', 'tokenRegistry', 'tronContracts', 'evmContracts',
     'primary', 'stackVersion', 'deployer', 'foundationRecipient',
-    'mode', 'tronFullHost', 'tronSolidityHost',
+    'mode', 'tronFullHost', 'tronSolidityHost', 'logo',
   ], `${code}_FIELDS`);
   const contracts = requireBoundaryRecord(entry['contracts'], `${code}_CONTRACTS`);
   requireExactBoundaryKeys(
@@ -260,6 +262,7 @@ const decodeJurisdiction = (
     explorer: requireText(entry['explorer'], `${code}_EXPLORER`),
     currency: requireString(entry['currency'], `${code}_CURRENCY`),
     status: requireString(entry['status'], `${code}_STATUS`),
+    ...(entry['logo'] === undefined ? {} : { logo: decodeNetworkLogo(entry['logo'], `${code}_LOGO`) }),
     ...(entry['tokens'] === undefined
       ? {}
       : {

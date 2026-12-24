@@ -23,7 +23,8 @@ import { DEFAULT_ACCOUNT_TOKEN_IDS } from '@xln/core/account/config/defaults';
 import { DEFAULT_MAX_REBALANCE_FEE_BPS, USD_CREDIT_MINOR_DECIMALS } from '@xln/core/account/credit-policy/types';
 import { wholeUsdToTokenAmount } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
 import { collateralPolicyAmounts } from './financial/collateral-policy';
-import { openingCreditUsd, startsEmpty, type WalletSetup } from './wallet-setup';
+import { openingCreditUsd, startsEmpty, suggestedNetworks, type WalletSetup } from './wallet-setup';
+import { decodeNetworkCatalog } from './network-catalog';
 import { sendRuntimeInput } from './commands';
 import { getXLN, peekXLN } from './xln-loader';
 import { forgetBackups } from './backup-records';
@@ -226,12 +227,14 @@ export async function detectStack(apiBase: string = window.location.origin, rest
   const jurisdiction = jurisdictions[0];
   if (!jurisdiction) return null;
   stackJurisdictionsCache.set(apiBase, jurisdictions);
+  const networks = decodeNetworkCatalog(jurisdictionsPayload['jurisdictions'], new Set(jurisdictions.map(chain => chain.key)));
   // Clearing a retired testnet is reported once, so it runs only when nothing after it can fail on I/O.
   const hubs = await loadHubDirectory(apiBase, signal);
   const preflight = await reconcileRetiredTestnetPayload(jurisdictionsPayload, {
     development: import.meta.env.DEV,
     hostname: window.location.hostname,
   }, {}, restart);
+  useApp.setState({ networks });
   return { apiBase, relayUrl: relayUrlFor(socketOrigin(apiBase)), jurisdiction, jurisdictions, jurisdictionsPayload, hubs, preflight };
 }
 
@@ -256,13 +259,6 @@ export type HostedVaultOptions = {
 
 /** The network that the open wallet was started with. */
 let openStack: Stack | null = null;
-
-/** Every network that this site names. One that is not open yet has no contracts to talk to. */
-export const publishedNetworks = (): { name: string; open: boolean }[] =>
-  Object.entries(asRecord(openStack?.jurisdictionsPayload?.['jurisdictions'])).map(([key, raw]) => ({
-    name: String(asRecord(raw)['name'] || key),
-    open: openStack?.jurisdictions.some(chain => chain.key === key) ?? false,
-  }));
 
 /** The wallet that was open a moment ago, from its own state or from a newer copy of it. */
 export const reopenVault = (vault: VaultMeta, seed: string, recovery?: RuntimeRecoveryCandidate): Promise<void> =>
@@ -581,6 +577,94 @@ export async function openFreshTestWallet(options: {
   });
 }
 
+type NewOwner = { chain: StackJurisdiction; entityId: string; signerId: string; profileName: string };
+
+/**
+ * Connect the networks and make the person's own Entity on each: one frame for all networks and one for all Entities,
+ * so the WAL commits twice regardless of how many there are.
+ */
+async function joinNetworks(
+  xln: Awaited<ReturnType<typeof getXLN>>, env: RuntimeReplica, seed: string, owners: readonly NewOwner[], step: (text: string) => void,
+): Promise<void> {
+  const ready = ({ chain }: NewOwner): boolean => Boolean(env.state.jReplicas?.get?.(chain.name)?.contracts?.depository);
+  const chains = owners.filter(owner => !ready(owner));
+  if (chains[0]) {
+    step(chains.length === 1 ? `Joining ${chains[0].chain.name}` : `Joining ${chains.length} chains`);
+    await sendRuntimeInput({
+      runtimeTxs: chains.map(({ chain }) => ({
+        type: 'importJ' as const,
+        data: {
+          name: chain.name,
+          chainId: chain.chainId,
+          ticker: chain.currency,
+          rpcs: [chain.rpcUrl],
+          entityRegistryDeploymentBlock: chain.entityRegistryDeploymentBlock,
+          blockTimeMs: chain.blockTimeMs,
+          contracts: chain.contracts,
+        },
+      })),
+      entityInputs: [],
+    });
+    await waitFor(() => chains.every(ready), `importJ ${chains.map(({ chain }) => chain.name).join(',')}`, 45_000);
+  }
+  const missing = owners.filter(owner => !findReplicaState(env, owner.entityId));
+  if (!missing[0]) return;
+  step(missing.length === 1 ? `Creating your ${missing[0].chain.name} entity` : `Creating ${missing.length} chain entities`);
+  await sendRuntimeInput({
+    runtimeTxs: missing.map(({ chain, entityId, signerId, profileName }) =>
+      xln.importEntity({
+        entityId,
+        signerId,
+        entitySeed: seed,
+        data: {
+          isProposer: true,
+          profileName,
+          config: {
+            mode: 'proposer-based',
+            threshold: 1n,
+            validators: [signerId],
+            shares: { [signerId]: 1n },
+            jurisdiction: {
+              address: `jreplica://${chain.name}`,
+              name: chain.name,
+              chainId: chain.chainId,
+              blockTimeMs: chain.blockTimeMs,
+              entityRegistryAddress: chain.contracts.entityRegistry,
+              depositoryAddress: chain.contracts.depository,
+            },
+          },
+        },
+      }),
+    ),
+    entityInputs: [],
+  });
+  await waitFor(
+    () => missing.every(owner => Boolean(findReplicaState(env, owner.entityId))),
+    `importReplica ${missing.map(({ chain }) => chain.name).join(',')}`,
+    45_000,
+  );
+}
+
+/** Open the person's wallet on a network where they have none yet. The wallet follows a network only from here on. */
+export async function openNetwork(name: string): Promise<string> {
+  const env = getEmbeddedEnv();
+  const stack = openStack;
+  const { activeVaultId, sessionSeeds, vaults } = useApp.getState();
+  const vault = vaults.find(entry => entry.id === activeVaultId);
+  const seed = vault && sessionSeeds[vault.id];
+  const chain = stack?.jurisdictions.find(entry => entry.name === name);
+  if (!env || !stack || !chain || !vault || !seed) throw new Error(`Unlock your wallet on this device to open it on ${name}.`);
+  const xln = await getXLN();
+  const [address] = xln.prewarmNumericSigners(seed, [String(deriveJurisdictionSignerIndex(chain.name) + 1)]);
+  if (!address) throw new Error(`STACK_SIGNER_PREWARM_MISSING:${chain.key}`);
+  const signerId = address.toLowerCase();
+  const entityId = String(xln.generateLazyEntityId([signerId], 1n)).toLowerCase();
+  await joinNetworks(xln, env, seed, [{ chain, entityId, signerId, profileName: `${vault.name} ${chain.name}` }], () => undefined);
+  if (getEmbeddedEnv() !== env) throw new Error('RUNTIME_SESSION_CHANGED');
+  void resumeWalletChainCatchup(env, stack);
+  return entityId;
+}
+
 let bootInFlight: Promise<void> | null = null;
 
 /**
@@ -683,7 +767,7 @@ async function runBootHostedVault(seed: string, options: HostedVaultOptions): Pr
     } else {
       const j = stack.jurisdiction;
 
-      // Every chain the stack runs: the entity lives on the primary, swaps may cross into the others.
+      // The entity lives on the primary, swaps may cross into the others.
       // Stable secondary HD paths keep primary identity independent of order.
       const chainOwner = (chain: (typeof stack.jurisdictions)[number]) => {
         const chainSignerId = signerIds.get(chain.key);
@@ -697,85 +781,19 @@ async function runBootHostedVault(seed: string, options: HostedVaultOptions): Pr
       // the Runtime's j-catchup fence: it admits only chain joins and holds peer
       // input, due hooks and J submission, and no P2P transport exists before the
       // first jurisdiction opens. Stale J height would admit HTLC
-      // reveals past revealBeforeHeight and sign over unseen disputes. Batch all
-      // missing importJ into one frame and all missing importEntity into one frame
-      // (2 WAL commits total regardless of chain count) while the fence is closed.
+      // reveals past revealBeforeHeight and sign over unseen disputes.
       xln.setRuntimeDeliveryReady(env, false);
 
-      const isChainReady = (chain: (typeof stack.jurisdictions)[number]): boolean =>
-        Boolean(env.state.jReplicas?.get?.(chain.name)?.contracts?.depository);
-      const missingChains = stack.jurisdictions.filter(chain => !isChainReady(chain));
-      const firstMissingChain = missingChains[0];
-      if (firstMissingChain) {
-        step(missingChains.length === 1 ? `Joining ${firstMissingChain.name}` : `Joining ${missingChains.length} chains`);
-        await sendRuntimeInput({
-          runtimeTxs: missingChains.map(chain => ({
-            type: 'importJ' as const,
-            data: {
-              name: chain.name,
-              chainId: chain.chainId,
-              ticker: chain.currency,
-              rpcs: [chain.rpcUrl],
-              entityRegistryDeploymentBlock: chain.entityRegistryDeploymentBlock,
-              blockTimeMs: chain.blockTimeMs,
-              contracts: chain.contracts,
-            },
-          })),
-          entityInputs: [],
-        });
-        await waitFor(
-          () => missingChains.every(isChainReady),
-          `importJ ${missingChains.map(chain => chain.name).join(',')}`,
-          45_000,
-        );
-      }
-
-      const missingEntities = stack.jurisdictions
-        .map(chain => ({ chain, primary: chain.key === j.key, ...chainOwner(chain) }))
-        .filter(item => !findReplicaState(env, item.entityId));
-      const firstMissingEntity = missingEntities[0];
+      // The wallet follows only the networks that its owner chose or already uses, however many this site names.
+      const chosen = new Set(setup || firstStart ? setup?.networks ?? suggestedNetworks(stack) : []);
+      const owners = stack.jurisdictions
+        .filter(chain => chain.key === j.key || chosen.has(chain.key) || env.state.jReplicas.has(chain.name))
+        .map((chain): NewOwner => ({
+          chain, ...chainOwner(chain), profileName: chain.key === j.key ? options.selfLabel : `${options.selfLabel} ${chain.name}`,
+        }));
       // A retry finds the Entities of its own failed first boot, and still has to open their chosen Accounts.
-      if (setup) newOwners = firstStart || savedVault?.setup ? stack.jurisdictions.map(chainOwner) : missingEntities;
-      if (firstMissingEntity) {
-        step(
-          missingEntities.length === 1
-            ? `Creating your ${firstMissingEntity.chain.name} entity`
-            : `Creating ${missingEntities.length} chain entities`,
-        );
-        await sendRuntimeInput({
-          runtimeTxs: missingEntities.map(({ chain, primary, entityId: chainEntityId, signerId: chainSignerId }) =>
-            xln.importEntity({
-              entityId: chainEntityId,
-              signerId: chainSignerId,
-              entitySeed: seed,
-              data: {
-                isProposer: true,
-                profileName: primary ? options.selfLabel : `${options.selfLabel} ${chain.name}`,
-                config: {
-                  mode: 'proposer-based',
-                  threshold: 1n,
-                  validators: [chainSignerId],
-                  shares: { [chainSignerId]: 1n },
-                  jurisdiction: {
-                    address: `jreplica://${chain.name}`,
-                    name: chain.name,
-                    chainId: chain.chainId,
-                    blockTimeMs: chain.blockTimeMs,
-                    entityRegistryAddress: chain.contracts.entityRegistry,
-                    depositoryAddress: chain.contracts.depository,
-                  },
-                },
-              },
-            }),
-          ),
-          entityInputs: [],
-        });
-        await waitFor(
-          () => missingEntities.every(item => Boolean(findReplicaState(env, item.entityId))),
-          `importReplica ${missingEntities.map(item => item.chain.name).join(',')}`,
-          45_000,
-        );
-      }
+      if (setup) newOwners = firstStart || savedVault?.setup ? owners : owners.filter(owner => !findReplicaState(env, owner.entityId));
+      await joinNetworks(xln, env, seed, owners, step);
     }
     step('Ready');
     void resumeWalletChainCatchup(env, stack, newOwners, setup);

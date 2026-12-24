@@ -56,6 +56,8 @@ export type WalletSetupAnswers = Readonly<{
   hub?: string;
   /** Leave the hubs as they are marked now: by the form's own suggestion, or by the test itself. */
   keepHubs?: true;
+  /** Start on the first network alone. */
+  firstNetworkOnly?: true;
   /** Collateral only by hand: the wallet pays for none by itself. */
   manualCollateral?: true;
   /** Back up to this tower. */
@@ -67,13 +69,14 @@ export async function completeWalletSetup(page: Page, answers: WalletSetupAnswer
   await flowStep('Answer how to set up the new wallet and accept the rules.');
   const form = page.getByTestId('wallet-setup');
   await form.waitFor({ state: 'visible', timeout: 30_000 });
-  const { hub = 'H1', keepHubs, manualCollateral, towerUrl } = answers;
+  const { hub = 'H1', keepHubs, firstNetworkOnly, manualCollateral, towerUrl } = answers;
   const marked = form.locator('[data-testid="setup-hub"]:checked');
   if (!keepHubs) {
     while ((await marked.count()) > 0) await marked.first().uncheck();
     await form.locator(`[data-site-hub="${hub}"], [data-hub-ids~="${hub}"]`).check();
   }
   const hubIds = await marked.evaluateAll(boxes => boxes.flatMap(box => (box as HTMLElement).dataset['hubIds']!.split(' ')));
+  if (firstNetworkOnly) for (const network of (await form.getByTestId('setup-network').all()).slice(1)) await network.uncheck();
   if (manualCollateral) await form.getByTestId('setup-auto-collateral').uncheck();
   if (towerUrl) {
     await form.getByTestId('create-backup').check();

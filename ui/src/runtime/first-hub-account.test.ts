@@ -83,6 +83,7 @@ const setup: WalletSetup = {
   name: 'Alice',
   hubIds: [hubId],
   collateral: { mode: 'autopilot', softLimitUsd: 500, hardLimitUsd: 10_000, maxFeeUsd: 15 },
+  networks: ['testnet'],
 };
 
 /** Returns the error that ended the opening, or null. Every test starts from an empty record. */

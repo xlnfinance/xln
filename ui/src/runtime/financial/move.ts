@@ -1,3 +1,4 @@
+import { useApp } from '../store';
 import { countBatchOps, projectPendingBatchReserves } from '@xln/frontend/lib/components/Entity/move/pending-batch';
 import { reserveMoveMax } from '@xln/frontend/lib/components/Entity/move/move-balance';
 import { concat, dataSlice, encodeBase58, isAddress, MaxUint256, sha256 } from 'ethers';
@@ -117,10 +118,11 @@ export function hasSentBatch(frame: RuntimeAdapterViewFrame | null): boolean {
  * J-adapter. Input that does not normalize is returned as typed, so validateMove
  * rejects it instead of a guess being sent.
  */
-export function nativeGasAsset(chainId: number | undefined): { symbol: 'TRX' | 'ETH'; decimals: TokenDecimals } {
-	return isTronChainId(Number(chainId ?? 0))
-		? { symbol: 'TRX', decimals: asTokenDecimals(6) }
-		: { symbol: 'ETH', decimals: asTokenDecimals(18) };
+/** The configuration names the coin that pays for fees. A wallet without a site knows only the coin of the machine. */
+export function nativeGasAsset(chainId: number | undefined): { symbol: string; decimals: TokenDecimals } {
+	const native = isTronChainId(Number(chainId ?? 0));
+	const network = [...useApp.getState().networks.values()].find(entry => entry.chainId === Number(chainId));
+	return { symbol: network?.currency ?? (native ? 'TRX' : 'ETH'), decimals: asTokenDecimals(native ? 6 : 18) };
 }
 
 /** The form of a blockchain address its own network accepts: exchanges and wallets send TRC-20 only to a T address. */

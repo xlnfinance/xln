@@ -14,13 +14,46 @@
         "clauseEvaluator": "0xCf7Ed3AccA5a467e9e704C703E8D87F634fB0Fc9"
       },
       "explorer": "http://localhost:8545",
-      "currency": "SPICE",
+      "currency": "ETH",
       "status": "active",
       "description": "Primary local testnet",
       "rebalancePolicyUsd": {
         "r2cRequestSoftLimit": 500,
         "hardLimit": 10000,
         "maxFee": 15
+      },
+      "logo": {
+        "back": "#627eea",
+        "shapes": [
+          {
+            "d": "M16 4.8v8.3l7 3.1z",
+            "fill": "#ffffff",
+            "opacity": 0.62
+          },
+          {
+            "d": "M16 4.8 9 16.2l7-3.1z",
+            "fill": "#ffffff"
+          },
+          {
+            "d": "M16 13.1v7.3l7-4.2z",
+            "fill": "#ffffff",
+            "opacity": 0.3
+          },
+          {
+            "d": "M9 16.2l7 4.2v-7.3z",
+            "fill": "#ffffff",
+            "opacity": 0.62
+          },
+          {
+            "d": "M16 21.7v5.6l7-9.8z",
+            "fill": "#ffffff",
+            "opacity": 0.62
+          },
+          {
+            "d": "M16 27.3v-5.6l-7-4.2z",
+            "fill": "#ffffff"
+          }
+        ]
       }
     },
     "tron": {
@@ -37,6 +70,16 @@
         "depository": "0x0165878A594ca255338adfa4d48449f69242Eb8F",
         "entityRegistry": "0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0",
         "clauseEvaluator": "0xCf7Ed3AccA5a467e9e704C703E8D87F634fB0Fc9"
+      },
+      "logo": {
+        "back": "#e5172f",
+        "shapes": [
+          {
+            "d": "M8.2 8.6 20.4 11l3.8 4.1-9.4 10.6zM8.2 8.6l8.1 7.6-1.5 9.5M16.3 16.2 20.4 11M16.3 16.2l7.9-1.1",
+            "stroke": "#ffffff",
+            "width": 1.5
+          }
+        ]
       }
     },
     "tron-nile": {
@@ -99,6 +142,16 @@
           "deploymentBlock": 69421667,
           "transactionHash": "25b41465f7703e21367fb2645aadc36d1738b937c5fc50de4eacfbc03e85fbe8"
         }
+      },
+      "logo": {
+        "back": "#e5172f",
+        "shapes": [
+          {
+            "d": "M8.2 8.6 20.4 11l3.8 4.1-9.4 10.6zM8.2 8.6l8.1 7.6-1.5 9.5M16.3 16.2 20.4 11M16.3 16.2l7.9-1.1",
+            "stroke": "#ffffff",
+            "width": 1.5
+          }
+        ]
       }
     },
     "ethereum-sepolia": {
@@ -176,6 +229,39 @@
           "transactionHash": "0xe8e3cf4750f34f782a0f34cd2618b2b0070e0c1d17cea293ce541d552be80e0e",
           "blockNumber": 11893367
         }
+      },
+      "logo": {
+        "back": "#627eea",
+        "shapes": [
+          {
+            "d": "M16 4.8v8.3l7 3.1z",
+            "fill": "#ffffff",
+            "opacity": 0.62
+          },
+          {
+            "d": "M16 4.8 9 16.2l7-3.1z",
+            "fill": "#ffffff"
+          },
+          {
+            "d": "M16 13.1v7.3l7-4.2z",
+            "fill": "#ffffff",
+            "opacity": 0.3
+          },
+          {
+            "d": "M9 16.2l7 4.2v-7.3z",
+            "fill": "#ffffff",
+            "opacity": 0.62
+          },
+          {
+            "d": "M16 21.7v5.6l7-9.8z",
+            "fill": "#ffffff",
+            "opacity": 0.62
+          },
+          {
+            "d": "M16 27.3v-5.6l-7-4.2z",
+            "fill": "#ffffff"
+          }
+        ]
       }
     },
     "tempo-moderato": {
@@ -298,6 +384,17 @@
           "transactionHash": "0xc71def9d99dff6f545697ce1639524a7a146fe8acc080bf53e9c3b42c6894bf9",
           "blockNumber": 47503411
         }
+      },
+      "logo": {
+        "back": "#0b0b0d",
+        "ring": true,
+        "shapes": [
+          {
+            "d": "M9.4 11h13.2M17.6 11 14 22",
+            "stroke": "#ffffff",
+            "width": 2.7
+          }
+        ]
       }
     }
   },

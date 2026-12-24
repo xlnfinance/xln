@@ -24,7 +24,7 @@ test('every running network leads to the wallet there, and an announced one stan
 test('a network without a wallet of this person says so, also one that they connected by hand', () => {
   const rows = choices([served('me', 'Ethereum testnet')], 'me', ['My chain', 'Sepolia']);
   expect(rows.map(row => [row.name, row.state])).toEqual([
-    ['Ethereum testnet', 'wallet'], ['Tron', 'none'], ['My chain', 'none'], ['Sepolia', 'none'],
+    ['Ethereum testnet', 'wallet'], ['Sepolia', 'none'], ['Tron', 'none'], ['My chain', 'none'],
   ]);
 });
 
