@@ -72,6 +72,8 @@ section > .hold-card:last-child { margin-bottom: 0; }
   .ledger-app .home-actions, .ledger-app .home-actions .wallet-actions { width: 100%; }
   .ledger-app .home-actions .wallet-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .ledger-app .home-actions .wallet-actions .btn { width: 100%; padding-inline: var(--s1); }
+  /* Its name needs the whole line of a phone. */
+  .ledger-app .home-actions .home-cross-swap { grid-column: 1 / -1; }
   .ledger-app .wallet-home .home-actions .test-money { width: 100%; justify-items: stretch; }
   .ledger-app .home-actions .test-money .btn { width: 100%; }
   /* The shell has its own line for the J-batch on every screen of a phone. */

@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { parseSkin, type WalletSkin } from '@xln/frontend/lib/wallet-shells/skin';
-import { WalletActions } from './WalletActions';
+import { CrossSwapShortcut, WalletActions } from './WalletActions';
 
 test('reordering shortcuts keeps Pay and Swap locked while syncing and preserves Add money', () => {
   const actions = ['manage', 'swap', 'lend', 'move', 'receive', 'pay'];
@@ -25,4 +25,12 @@ test('reordering shortcuts keeps Pay and Swap locked while syncing and preserves
     }
     expect(render(selected, false)).not.toContain('disabled');
   }
+});
+
+test('the shortcut to a swap between networks waits for the wallet like Pay and Swap', () => {
+  const render = (blocked: boolean) =>
+    renderToStaticMarkup(<MemoryRouter><CrossSwapShortcut blocked={blocked} /></MemoryRouter>);
+  expect(render(false)).toContain('Swap across networks');
+  expect(render(false)).not.toContain('disabled');
+  expect(render(true)).toContain('disabled');
 });

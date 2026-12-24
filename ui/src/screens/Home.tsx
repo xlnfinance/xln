@@ -8,7 +8,7 @@ import { TestMoney } from '../components/home/TestMoney';
 import { CreditLimitNotice } from '../components/home/CreditLimitNotice';
 import { OpenAccountSheet } from '../components/home/OpenAccountSheet';
 import { useWalletSkin } from '../components/home/useWalletSkin';
-import { WalletActions } from '../components/home/WalletActions';
+import { CrossSwapShortcut, WalletActions } from '../components/home/WalletActions';
 import { visibleNet } from '../components/home/money';
 import { Icon } from '../components/Icons';
 import { CoinMark } from '../components/Marks';
@@ -125,6 +125,7 @@ export function Home() {
           <button type="button" className="btn" onClick={() => setAddingMoney(true)} data-testid="home-add-money">
             <Icon name="plus" size={16} />Add money
           </button>
+          {proMode ? <CrossSwapShortcut blocked={!commandReady || !loaded} /> : null}
         </WalletActions>
         {testMoney ? <TestMoney key={`funding-${wallet.entityId}`} wallet={wallet} /> : null}
       </div>
