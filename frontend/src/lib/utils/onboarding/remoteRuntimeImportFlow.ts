@@ -24,12 +24,14 @@ export const importRemoteRuntimeEntries = async (
   entries: RemoteRuntimeImportEntry[],
   options: {
     activateFirst?: boolean;
+    awaitsOwner?: boolean;
     onProgress?: (progress: RemoteRuntimeValidationProgress) => void;
   } = {},
 ): Promise<RemoteRuntimeImportFlowResult> => {
   const importedAt = Date.now();
   const results = await validateRemoteRuntimeImportEntries(entries, {
     importedAt,
+    ...(options.awaitsOwner ? { awaitsOwner: true } : {}),
     ...(options.onProgress ? { onProgress: options.onProgress } : {}),
   });
   const validated = results.flatMap(result => (result.ok ? [result.stored] : []));

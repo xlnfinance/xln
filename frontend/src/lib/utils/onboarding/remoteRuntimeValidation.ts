@@ -113,6 +113,8 @@ export const validateRemoteRuntimeEntry = async (
   options: {
     index?: number;
     importedAt?: number;
+    /** A new node of this person has no owner yet: the next screen creates it. */
+    awaitsOwner?: boolean;
     onProgress?: (progress: RemoteRuntimeValidationProgress) => void;
   } = {},
 ): Promise<StoredRemoteRuntimeImportEntry> => {
@@ -145,7 +147,7 @@ export const validateRemoteRuntimeEntry = async (
     const head = await adapter.read<StorageHead>('head');
     const entities = await adapter.read<RuntimeAdapterEntitySummary[]>('entities');
     const entityCount = entities.length;
-    if (entityCount < 1) throw new Error(`REMOTE_RUNTIME_EMPTY:${entry.label}`);
+    if (entityCount < 1 && !options.awaitsOwner) throw new Error(`REMOTE_RUNTIME_EMPTY:${entry.label}`);
     const height = Math.max(0, Math.floor(Number(head.latestHeight ?? adapter.currentHeight ?? 0)));
     const entitySummaries = entities.flatMap(entity => {
       const summary = remoteEntitySummaryFromEntity(entity);

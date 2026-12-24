@@ -95,6 +95,7 @@ export const validateRemoteRuntimeImportEntries = async (
   entries: RemoteRuntimeImportEntry[],
   options: {
     importedAt: number;
+    awaitsOwner?: boolean;
     onProgress?: (progress: RemoteRuntimeValidationProgress) => void;
   },
 ): Promise<RemoteRuntimeImportValidationResult[]> => {
@@ -114,6 +115,7 @@ export const validateRemoteRuntimeImportEntries = async (
           stored: await validateRemoteRuntimeEntry(entry, {
             index,
             importedAt: options.importedAt,
+            ...(options.awaitsOwner ? { awaitsOwner: true } : {}),
             ...(options.onProgress ? { onProgress: options.onProgress } : {}),
           }),
         };

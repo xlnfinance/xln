@@ -160,7 +160,7 @@
     isLoading.set(true);
     error.set(null);
     const entries = await consumeLocalRuntimePairing(token);
-    const result = await importRemoteRuntimeEntries(entries);
+    const result = await importRemoteRuntimeEntries(entries, { awaitsOwner: launchRequest.stage === 'create' });
     persistActiveRemoteRuntimeImport(result.validated[0]!);
     if (launchRequest.entityId) setRuntimeViewActiveEntityId(launchRequest.entityId);
     setLocalLauncherOnboarding(launchRequest.stage, launchRequest.entityId);
