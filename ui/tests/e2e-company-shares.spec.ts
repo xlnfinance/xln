@@ -39,29 +39,32 @@ async function chooseMarket(page: Page, pay: string, receive: string) {
   }
 }
 
+/** Register a company and bring its shares into its own reserve. */
+async function companyWithShares(page: Page): Promise<{ entityId: string; share: string }> {
+  await enterStack(page);
+  await fundRegistration(page);
+  await flowStep('Register the company.');
+  await openOwnership(page);
+  await page.getByTestId('entity-formation').locator(':scope > summary').click();
+  await page.getByTestId('formation-name').fill(`Aurora ${crypto.randomUUID().slice(0, 8)}`);
+  await page.getByTestId('formation-submit').click();
+  const entityId = await registeredId(page);
+  await shot(page, '01-registered');
+  await page.getByTestId('formation-result').getByRole('button', { name: 'Open governance' }).click();
+  await flowStep('Issue the shares into the reserve of the company.');
+  await page.getByTestId('release-shares').click();
+  await expect(page.getByTestId('shares-control')).toHaveText('100,000,000,000', { timeout: 20_000 });
+  await shot(page, '02-released');
+  return { entityId, share: `CONTROL-${BigInt(entityId)}` };
+}
+
 test(
-  'a company sells its control shares on the exchange, and the buyer of the majority can replace its board',
+  'a company sells its control shares on the exchange, and the buyer reads what can be done with them',
   { tag: '@functional' },
   async ({ page, browser, baseURL }) => {
     test.setTimeout(200_000);
     if (!baseURL) throw new Error('COMPANY_SHARES_URL_MISSING');
-    await enterStack(page);
-    await fundRegistration(page);
-    await flowStep('Register the company.');
-    await openOwnership(page);
-    await page.getByTestId('entity-formation').locator(':scope > summary').click();
-    const name = `Aurora ${crypto.randomUUID().slice(0, 8)}`;
-    await page.getByTestId('formation-name').fill(name);
-    await page.getByTestId('formation-submit').click();
-    const entityId = await registeredId(page);
-    await shot(page, '01-registered');
-    const share = `CONTROL-${BigInt(entityId)}`;
-    await page.getByTestId('formation-result').getByRole('button', { name: 'Open governance' }).click();
-
-    await flowStep('Issue the shares into the reserve of the company.');
-    await page.getByTestId('release-shares').click();
-    await expect(page.getByTestId('shares-control')).toHaveText('100,000,000,000', { timeout: 20_000 });
-    await shot(page, '02-released');
+    const { share } = await companyWithShares(page);
 
     await flowStep('Open an Account of the company with a hub.');
     await goHome(page);
@@ -121,42 +124,64 @@ test(
       await shot(page, '12-company-paid');
 
       await flowStep('Bought shares are a debt of the hub without collateral, and the wallet says what can be done with them.');
-      await fundRegistration(buyer);
-      await goHome(buyer);
-      const buyerId = (await buyer.getByTestId('home-entity-id').textContent())?.trim() ?? '';
-      expect(buyerId).toMatch(/^0x[0-9a-f]{64}$/i);
       await openMove(buyer, share, 'account', 'reserve');
       await buyer.getByTestId('move-amount').fill('400000');
       await expect(buyer.getByTestId('move-credit-note')).toContainText('its operator has to deposit them first');
       await expect(buyer.getByTestId('move-now')).toBeDisabled();
+    } finally {
+      await context.close();
+    }
+  },
+);
 
-      await flowStep('The company sends more shares straight to the reserve of the buyer, where they vote.');
+/** The contract lets a company hand out its own control shares only while none of them is in other hands. */
+test(
+  'whoever holds most of the control shares of a company can replace its board',
+  { tag: '@functional' },
+  async ({ page, browser, baseURL }) => {
+    test.setTimeout(200_000);
+    if (!baseURL) throw new Error('COMPANY_SHARES_URL_MISSING');
+    const { entityId, share } = await companyWithShares(page);
+    const context = await browser.newContext({ baseURL });
+    const holder = await context.newPage();
+    try {
+      await flowStep('Another person opens a wallet.');
+      await enterStack(holder);
+      await fundRegistration(holder);
+      await goHome(holder);
+      const holderId = (await holder.getByTestId('home-entity-id').textContent())?.trim() ?? '';
+      expect(holderId).toMatch(/^0x[0-9a-f]{64}$/i);
+
+      await flowStep('The company gives them to a person. They go straight to the reserve of that person, where they vote.');
       await openMove(page, share, 'reserve', 'reserve');
-      await page.getByTestId('move-amount').fill('600000');
+      await page.getByTestId('move-amount').fill(SHARES);
       await page.getByTestId('move-recipient-summary').click();
-      await page.getByTestId('move-recipient-entity').fill(buyerId);
+      await page.getByTestId('move-recipient-entity').fill(holderId);
       await page.getByTestId('move-now').click();
-      await expect(page.getByTestId('withdraw-review')).toContainText('600,000');
-      await shot(page, '13-to-the-buyer');
+      await expect(page.getByTestId('withdraw-review')).toContainText('500,000');
+      await shot(page, '13-to-the-holder');
       await page.getByTestId('withdraw-confirm').click();
-      await page.getByTestId('withdraw-done').click();
+      await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 20_000 });
 
-      await flowStep('Without a seat on the board the buyer finds the company and proposes a new board.');
-      await openOwnership(buyer);
-      const company = buyer.locator(`[data-testid="takeover-target"][data-entity-id="${entityId}"]`);
+      await flowStep('Without a seat on the board the holder finds the company and proposes a new board.');
+      await openOwnership(holder);
+      const company = holder.locator(`[data-testid="takeover-target"][data-entity-id="${entityId}"]`);
       await expect(company).toBeVisible({ timeout: 45_000 });
       await company.click();
-      const check = buyer.getByRole('button', { name: 'Check the target' });
-      await check.click();
-      await expect(buyer.getByTestId('takeover-seat-role')).toHaveText('Majority >50% CONTROL', { timeout: 20_000 });
-      await expect(buyer.getByTestId('takeover-unprepared')).toBeVisible();
-      await expect(buyer.getByTestId('takeover-no-pending')).toBeVisible();
-      await buyer.getByTestId('takeover-propose').click();
+      const check = holder.getByRole('button', { name: 'Check the target' });
+      // The contract counts the shares that were there one second ago, so that nobody votes with borrowed ones.
       await expect(async () => {
         await check.click();
-        await expect(buyer.getByTestId('takeover-no-pending')).toHaveCount(0, { timeout: 3_000 });
+        await expect(holder.getByTestId('takeover-seat-role')).toHaveText('Majority >50% CONTROL', { timeout: 3_000 });
       }).toPass({ timeout: 45_000 });
-      await shot(buyer, '14-board-proposed');
+      await expect(holder.getByTestId('takeover-unprepared')).toBeVisible();
+      await expect(holder.getByTestId('takeover-no-pending')).toBeVisible();
+      await holder.getByTestId('takeover-propose').click();
+      await expect(async () => {
+        await check.click();
+        await expect(holder.getByTestId('takeover-no-pending')).toHaveCount(0, { timeout: 3_000 });
+      }).toPass({ timeout: 45_000 });
+      await shot(holder, '14-board-proposed');
     } finally {
       await context.close();
     }
