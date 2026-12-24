@@ -47,5 +47,5 @@ export type PersistenceQueryDeps = {
       readOnly: true;
     },
   ): Promise<RuntimeReplica>;
-  withStorageConsistentRead<T>(env: RuntimeReplica, operation: () => Promise<T>): Promise<T>;
+  withStorageConsistentRead<T>(env: RuntimeReplica, reader: string, operation: () => Promise<T>): Promise<T>;
 };

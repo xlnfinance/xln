@@ -75,10 +75,11 @@ export const createPersistenceEntityQueries = (deps: PersistenceQueryDeps) => {
 
   const withReplayedEnv = async <T>(
     env: RuntimeReplica,
+    reader: string,
     height: number | undefined,
     read: (restored: RuntimeReplica) => Promise<T | null>,
   ): Promise<T | null> => {
-    return deps.withStorageConsistentRead(env, async () => {
+    return deps.withStorageConsistentRead(env, reader, async () => {
       // Opening the source handle is part of the borrow contract even when a
       // caller supplies an exact historical height. Historical inspection has
       // exactly one path: replay the authoritative Runtime input journal.
@@ -102,7 +103,7 @@ export const createPersistenceEntityQueries = (deps: PersistenceQueryDeps) => {
     entityId: string,
     height?: number,
   ): Promise<EntityState | null> =>
-    withReplayedEnv(env, height, async restored => {
+    withReplayedEnv(env, 'entity-state', height, async restored => {
       const replica = findReplicaForEntityId(restored.state.eReplicas.values(), entityId);
       if (!replica) return null;
       assertCertifiedJHistoryIntegrity(replica.state);
@@ -115,7 +116,7 @@ export const createPersistenceEntityQueries = (deps: PersistenceQueryDeps) => {
     counterpartyId: string,
     height?: number,
   ) =>
-    withReplayedEnv(env, height, async restored => {
+    withReplayedEnv(env, 'account-state', height, async restored => {
       const replica = findReplicaForEntityId(restored.state.eReplicas.values(), entityId);
       if (!replica) return null;
       const account = replica.state.accounts.get(toEntityId(counterpartyId));
@@ -128,7 +129,7 @@ export const createPersistenceEntityQueries = (deps: PersistenceQueryDeps) => {
     height: number,
     query?: StorageEntityViewQuery,
   ) =>
-    withReplayedEnv(env, height, async restored => {
+    withReplayedEnv(env, 'entity-pages', height, async restored => {
       // All pages borrow one exact checkpoint/WAL reconstruction. Only the
       // projected DTOs escape; withReplayedEnv still closes the replay on error.
       const pages = new Map<string, StorageEntityViewPage>();
@@ -168,7 +169,7 @@ export const createPersistenceEntityQueries = (deps: PersistenceQueryDeps) => {
     checkedFrames: number;
   }> => {
     if (!(await deps.tryOpenRuntimeWalDb(env))) throw new Error('LIVE_RUNTIME_STORAGE_UNAVAILABLE');
-    return deps.withStorageConsistentRead(env, async () => {
+    return deps.withStorageConsistentRead(env, 'live-verification', async () => {
       // An explicit operator verification also authenticates the whole live graph.
       await verifyLiveStorageIntegrity(deps.getRuntimeWalDb(env));
       const result = await verifyStorageTailIntegrity(deps.getRuntimeWalDb(env));

@@ -18,6 +18,7 @@ import {
   fsyncStorageParentDirectory,
   writeDurableFile,
 } from './fs-durability';
+import { takeReaderTurn, takeWriterTurn, type LocalTurn, type LocalTurnLimits } from './database/local-turn';
 import { resolveDbNamespace, resolveDbPath } from './runtime-db-path';
 
 type RuntimeLifecycleState = NonNullable<RuntimeReplica['infrastructure']>;
@@ -140,7 +141,7 @@ export type StorageWriterLockBoundary =
   | 'after-candidate-sync'
   | 'after-canonical-link';
 
-export type StorageWriterLockOptions = {
+export type StorageWriterLockOptions = LocalTurnLimits & {
   onBoundary?: (boundary: StorageWriterLockBoundary) => void | Promise<void>;
 };
 
@@ -149,32 +150,7 @@ export const resolveStorageWriterLockPath = (env: RuntimeReplica): string => {
   return `${base}-writer.lock`;
 };
 
-const activeStorageWriterLocks = new Set<string>();
-const storageWriterIdleWaiters = new Map<string, Set<() => void>>();
 const retainedStorageWriterLocks = new Map<string, StorageWriterLockBody>();
-
-const markStorageWriterIdle = (lockPath: string): void => {
-  activeStorageWriterLocks.delete(lockPath);
-  const waiters = storageWriterIdleWaiters.get(lockPath);
-  if (!waiters) return;
-  storageWriterIdleWaiters.delete(lockPath);
-  for (const resolve of waiters) resolve();
-};
-
-const waitForLocalStorageWriter = async (lockPath: string): Promise<void> => {
-  while (activeStorageWriterLocks.has(lockPath)) {
-    await new Promise<void>(resolve => {
-      const waiters = storageWriterIdleWaiters.get(lockPath) ?? new Set();
-      waiters.add(resolve);
-      storageWriterIdleWaiters.set(lockPath, waiters);
-      if (!activeStorageWriterLocks.has(lockPath)) {
-        waiters.delete(resolve);
-        if (waiters.size === 0) storageWriterIdleWaiters.delete(lockPath);
-        resolve();
-      }
-    });
-  }
-};
 
 type StorageWriterLockBody = {
   owner: string;
@@ -546,10 +522,20 @@ const withStorageWriterLockMode = async <T>(
   if (!nodeProcess) return withBrowserStorageWriterLock(env, fn);
 
   const lockPath = resolveStorageWriterLockPath(env);
-  if (activeStorageWriterLocks.has(lockPath)) {
-    throw storageWriterLockHeldError(lockPath, null);
-  }
-  activeStorageWriterLocks.add(lockPath);
+  const turn = takeWriterTurn(lockPath, options);
+  if (!turn) throw storageWriterLockHeldError(lockPath, retainedStorageWriterLocks.get(lockPath) ?? null);
+  return withDurableStorageLock(env, lockPath, await turn, fn, options, retainAfterUse);
+};
+
+/** The turn settles who goes first in this process. The durable lock keeps every other process out. */
+const withDurableStorageLock = async <T>(
+  env: RuntimeReplica,
+  lockPath: string,
+  turn: LocalTurn,
+  fn: () => Promise<T>,
+  options: StorageWriterLockOptions,
+  retainAfterUse: boolean,
+): Promise<T> => {
 
   // A live Runtime owns one namespace for its whole process lifetime. Reusing
   // that durable ownership avoids fsyncing a candidate lock and its directory
@@ -557,16 +543,16 @@ const withStorageWriterLockMode = async <T>(
   // process reclaim the namespace immediately after SIGKILL.
   if (retainedStorageWriterLocks.has(lockPath)) {
     try {
-      return await fn();
+      return await turn.run(fn, () => {});
     } finally {
-      markStorageWriterIdle(lockPath);
+      turn.end();
     }
   }
 
-  const fs = await import('fs/promises');
-  const path = await import('path');
   let acquired: StorageWriterLockBody | null = null;
+  const fs = await import('fs/promises');
   try {
+    const path = await import('path');
     try {
       acquired = await tryAcquireStorageWriterLock(env, lockPath, fs, path, options);
     } catch (error) {
@@ -606,14 +592,21 @@ const withStorageWriterLockMode = async <T>(
       }
     }
 
-    return await fn();
+    return await turn.run(fn, () => {
+      // The commit that goes on without this read needs the same durable lock. It inherits it.
+      if (acquired) retainedStorageWriterLocks.set(lockPath, acquired);
+      acquired = null;
+    });
   } finally {
-    if (acquired && retainAfterUse) {
-      retainedStorageWriterLocks.set(lockPath, acquired);
-    } else if (acquired) {
-      await releaseStorageWriterLock(lockPath, acquired, fs);
+    try {
+      if (acquired && retainAfterUse) {
+        retainedStorageWriterLocks.set(lockPath, acquired);
+      } else if (acquired) {
+        await releaseStorageWriterLock(lockPath, acquired, fs);
+      }
+    } finally {
+      turn.end();
     }
-    markStorageWriterIdle(lockPath);
   }
 };
 
@@ -626,46 +619,44 @@ export const withStorageWriterLock = <T>(
 export const withRetainedStorageWriterLock = <T>(
   env: RuntimeReplica,
   fn: () => Promise<T>,
-): Promise<T> => withStorageWriterLockMode(env, fn, {}, true);
+  limits: LocalTurnLimits = {},
+): Promise<T> => withStorageWriterLockMode(env, fn, limits, true);
 
 export const releaseRetainedStorageWriterLock = async (
   env: RuntimeReplica,
 ): Promise<void> => {
   if (!nodeProcess) return;
   const lockPath = resolveStorageWriterLockPath(env);
-  if (activeStorageWriterLocks.has(lockPath)) {
-    throw storageWriterLockHeldError(lockPath, retainedStorageWriterLocks.get(lockPath) ?? null);
+  const waiting = takeWriterTurn(lockPath);
+  if (!waiting) throw storageWriterLockHeldError(lockPath, retainedStorageWriterLocks.get(lockPath) ?? null);
+  const turn = await waiting;
+  try {
+    const retained = retainedStorageWriterLocks.get(lockPath);
+    if (!retained) return;
+    const fs = await import('fs/promises');
+    await releaseStorageWriterLock(lockPath, retained, fs);
+    retainedStorageWriterLocks.delete(lockPath);
+  } finally {
+    turn.end();
   }
-  const retained = retainedStorageWriterLocks.get(lockPath);
-  if (!retained) return;
-  const fs = await import('fs/promises');
-  await releaseStorageWriterLock(lockPath, retained, fs);
-  retainedStorageWriterLocks.delete(lockPath);
 };
 
 /**
  * Pin a multi-read recovery view against snapshot publication and replay
  * pruning. Browser runtimes share the same Web Lock with frame writers; node
- * readers use the durable writer lock and fail loudly on an external live
- * contender instead of observing a torn WAL window.
+ * readers take turns with the commits of their process (database/local-turn.ts) and
+ * fail loudly on an external live contender instead of a torn WAL window.
  */
 export const withStorageConsistentRead = async <T>(
   env: RuntimeReplica,
+  reader: string,
   fn: () => Promise<T>,
+  limits: LocalTurnLimits = {},
 ): Promise<T> => {
-  if (!nodeProcess) return withStorageWriterLock(env, fn);
+  if (!nodeProcess) return withBrowserStorageWriterLock(env, fn);
   const lockPath = resolveStorageWriterLockPath(env);
-  for (;;) {
-    await waitForLocalStorageWriter(lockPath);
-    try {
-      return await withStorageWriterLock(env, fn);
-    } catch (error) {
-      // A writer may claim the local lock between the idle notification and
-      // this read. Queue behind that same-process writer; an external lease
-      // remains a loud STORAGE_WRITER_LOCK_HELD failure.
-      if (!activeStorageWriterLocks.has(lockPath)) throw error;
-    }
-  }
+  const turn = await takeReaderTurn(lockPath, reader, limits);
+  return withDurableStorageLock(env, lockPath, turn, fn, {}, false);
 };
 
 const resolveStorageRotationMarkerPath = (env: RuntimeReplica): string => {

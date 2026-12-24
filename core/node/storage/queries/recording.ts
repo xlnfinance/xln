@@ -59,7 +59,7 @@ const readCheckpointSnapshot = async (
 ): Promise<Record<string, unknown> | null> => {
   const targetHeight = Number.isFinite(height) ? Math.floor(height) : 0;
   if (targetHeight <= 0) return null;
-  return deps.withStorageConsistentRead(env, async () => {
+  return deps.withStorageConsistentRead(env, 'checkpoint-snapshot', async () => {
     // Replay borrows the caller's one open LevelDB handle. Open it inside the
     // consistent-read lease before constructing the detached Runtime.
     if (!(await deps.tryOpenRuntimeWalDb(env))) return null;

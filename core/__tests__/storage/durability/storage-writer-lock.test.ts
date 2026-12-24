@@ -66,7 +66,7 @@ test('same-process historical read queues behind an active retained writer', asy
       order.push('writer-end');
     });
     await started;
-    const reader = withStorageConsistentRead(env, async () => {
+    const reader = withStorageConsistentRead(env, 'test', async () => {
       order.push('reader');
     });
     await Bun.sleep(10);
