@@ -246,6 +246,7 @@ test('a halted watcher reports only confirmed conflicting blocks across attached
     { jurisdiction: 'Testnet', block: 1236 }, { jurisdiction: 'Tron', block: 96 },
   ] }]);
   expect(chainSyncText(views[0]!)).toContain('finalized history (Testnet at block 1,236, Tron at block 96)');
+  expect(chainSyncText({ state: 'stopped', error: 'RPC_DOWN' })).toContain('Reopen the wallet to retry. (RPC_DOWN)');
   expect(env.infrastructure?.entityInputsReady).toBe(false);
 });
 

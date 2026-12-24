@@ -16,6 +16,9 @@ export type ChainSyncView = {
 } | {
   state: 'history-conflict';
   conflicts: { jurisdiction: string; block: number }[];
+} | {
+  state: 'stopped';
+  error: string;
 };
 
 /** Catch-up polls only local in-memory state; 100ms keeps unlock snappy without burning CPU. */
@@ -127,6 +130,9 @@ export const createChainCatchupProbe = (
 
 /** Pending finality or a durable cursor can block completion too, so a stall names no single cause. */
 export const chainSyncText = (view: ChainSyncView): string => {
+  if (view.state === 'stopped') {
+    return `Chain sync stopped, so new payments stay paused. Reopen the wallet to retry. (${view.error})`;
+  }
   if (view.state === 'history-conflict') {
     const positions = view.conflicts.map(({ jurisdiction, block }) =>
       `${jurisdiction} at block ${block.toLocaleString('en-US')}`,

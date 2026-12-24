@@ -43,6 +43,11 @@ test(
       const before = await readWalletCheckpoint(page);
       const balance = await page.getByTestId('home-total').innerText();
       await flowStep('Reload: the wallet opens by itself with the same money and Accounts.');
+      await page.addInitScript(() => {
+        new MutationObserver(() => {
+          if (document.querySelector('[data-testid="runtime-command-gate"]')) document.documentElement.dataset['alarmed'] = '1';
+        }).observe(document, { childList: true, subtree: true });
+      });
       await page.reload({ waitUntil: 'domcontentloaded' });
       const reopenedAt = Date.now();
       await expect(page.locator('input[type="password"]')).toHaveCount(0);
@@ -54,6 +59,9 @@ test(
       expect(restored.entityId).toBe(before.entityId);
       expect(restored.frame).toEqual(before.frame);
       expect(restored.accounts).toEqual(before.accounts);
+      // An ordinary sync is no fault, so the warning about paused payments never flashes.
+      await expect(page.getByTestId('home-faucet')).toBeEnabled();
+      await expect(page.locator('html')).not.toHaveAttribute('data-alarmed');
     } finally {
       const evidence = await page.evaluate(() => {
         const debug = (

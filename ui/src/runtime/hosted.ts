@@ -351,6 +351,7 @@ export async function resumeWalletChainCatchup(
   try {
     const xln = await getXLN();
     assertSessionOwned(owns);
+    useApp.getState().setChainSync(null);
     xln.setRuntimeDeliveryReady(env, false);
     const owners = [...env.state.eReplicas.values()];
     if (!owners.length) throw new Error('WALLET_CHAIN_OWNERS_MISSING');
@@ -407,13 +408,7 @@ export async function resumeWalletChainCatchup(
   } catch (error) {
     if (isChainCatchupCancelled(error) || !owns()) return;
     console.error('[hosted] chain catch-up failed; new commands stay paused', error);
-    useApp.getState().setChainSync(null);
-    useApp
-      .getState()
-      .toast(
-        `Chain sync stopped, so new payments stay paused. Reopen the wallet to retry. (${error instanceof Error ? error.message : String(error)})`,
-        'danger',
-      );
+    useApp.getState().setChainSync({ state: 'stopped', error: error instanceof Error ? error.message : String(error) });
   } finally {
     if (useApp.getState().openingFirstHub === opening) useApp.getState().setOpeningFirstHub([]);
   }

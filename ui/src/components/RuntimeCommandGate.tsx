@@ -50,9 +50,9 @@ export function RuntimeCommandGate() {
   const reason = useApp(s => s.commandReadyReason);
   const entityId = useApp(s => s.activeEntityId);
   const runtimeId = useApp(s => s.operatorRuntimeId);
-  const syncing = useApp(s => s.chainSync?.state === 'syncing');
-  // An ordinary sync is no fault: the network banner shows its progress and says when payments open.
-  if (!entityId || ready || (reason === 'j-catchup' && syncing)) return null;
+  const syncState = useApp(s => s.chainSync?.state ?? 'syncing');
+  // An ordinary sync is no fault, nor are the moments before and after it: the network banner shows its progress.
+  if (!entityId || ready || (reason === 'j-catchup' && getEmbeddedEnv() && syncState === 'syncing')) return null;
   const halted = reason === 'HALTED_REQUIRES_OPERATOR';
   return (
     <aside className="runtime-command-gate" data-testid="runtime-command-gate" role="status">
