@@ -27,6 +27,7 @@ export const helpText = (): string =>
     '  xln receive             print receive invoice / entity id',
     '  xln swap --give <id> --want <id> --amount <give> --want-amount <want> --hub <id>',
     '  xln move r2c --counterparty <id> | r2r --to <entityId> | r2e --to <address>  --amount <amt> [--token <id>]',
+    '  xln batch [show|sign|clear]   moves that wait for your signature; sign sends them to the network',
     '  xln lend offer|borrow|repay …',
     '  xln history             recent entity activity',
     '  xln settings [--bars closed|twin] [--api <url>]',

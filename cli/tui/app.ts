@@ -161,9 +161,18 @@ export const runTui = async (session: CliSession): Promise<void> => {
       }
 
       if (tab === 'move') {
-        const kind = await question(rl, 'kind r2c|r2r|r2e: ');
+        console.log((await runOperation(session, { op: 'batch', batchOp: 'show' })).text);
+        const kind = await question(rl, 'kind r2c|r2r|r2e, or sign|clear the batch: ');
         if (!kind) {
           tab = 'accounts';
+          continue;
+        }
+        if (kind === 'sign' || kind === 'clear') {
+          try {
+            status = (await runOperation(session, { op: 'batch', batchOp: kind })).text;
+          } catch (err) {
+            status = err instanceof Error ? err.message : String(err);
+          }
           continue;
         }
         const amountText = await question(rl, 'amount: ');

@@ -30,6 +30,7 @@ export type WalletOperation =
       counterpartyId?: string | undefined;
       to?: string | undefined;
     }
+  | { op: 'batch'; batchOp: 'show' | 'sign' | 'clear' }
   | { op: 'lend'; lendOp: 'offer' | 'borrow' | 'repay'; hubEntityId: string; amountText: string; tokenId: number }
   | { op: 'lend-state'; hubEntityId: string; tokenId: number };
 

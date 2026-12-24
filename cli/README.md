@@ -34,7 +34,8 @@ XLN_HLT_ENGINE=ts bun run test:cli:orchestration
 | `xln pay <to> <amt>` | Direct / trusted / HTLC payment |
 | `xln receive` | Invoice / deep link |
 | `xln swap --hub <id> --give <token> --want <token> --amount <give> --want-amount <want>` | Place same-j swap offer |
-| `xln move r2c\|r2r\|r2e` | Reserve moves |
+| `xln move r2c\|r2r\|r2e` | Put a move of your Reserve into the batch |
+| `xln batch [show\|sign\|clear]` | What waits for your signature; `sign` sends it to the network |
 | `xln lend …` | Lending offer/borrow/repay |
 | `xln history` | Newest events of this wallet, with the reason of every refusal |
 | `xln settings --bars twin` | Closed vs twin ASCII bars |

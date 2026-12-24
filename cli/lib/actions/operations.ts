@@ -6,6 +6,7 @@ import { parseAmount } from '../presentation/tokens';
 import { formatHubList, listDiscoverableHubs, openHubAccount } from './open-account';
 import { buildReceiveInvoice, parseDeliveryMode, sendPayment } from './pay';
 import { placeSwap } from './swap';
+import { executeBatch, formatBatch } from './batch';
 import { executeMove } from './move';
 import { executeLending, readLendingState } from './lending';
 
@@ -56,13 +57,15 @@ export const runOperation = async (session: CliSession, op: WalletOperation, col
         wantAmount: parseAmount(session, op.wantAmountText, op.wantTokenId),
       }));
     case 'move':
-      return committed(`Move ${op.kind} queued`, await executeMove(session, {
+      return committed(`Move ${op.kind} waits in the batch. Nothing is sent before \`xln batch sign\`.`, await executeMove(session, {
         kind: op.kind,
         amount: parseAmount(session, op.amountText, op.tokenId),
         tokenId: op.tokenId,
         counterpartyId: op.counterpartyId,
         to: op.to,
       }));
+    case 'batch':
+      return { text: op.batchOp === 'show' ? formatBatch(session) : await executeBatch(session, op.batchOp) };
     case 'lend':
       return committed(`Lending ${op.lendOp} queued`, await executeLending(session, {
         op: op.lendOp,

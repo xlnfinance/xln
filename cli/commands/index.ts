@@ -12,6 +12,7 @@ import { ask } from '../lib/prompt';
 import { closeSession, openSession, logSessionBanner } from '../lib/session';
 import { runOperation } from '../lib/actions/operations';
 import type { WalletOperation } from '../lib/daemon/protocol';
+import { parseBatchOp } from '../lib/actions/batch';
 import { parseMoveKind } from '../lib/actions/move';
 import { parseLendingOp } from '../lib/actions/lending';
 import { callDaemon, daemonSocketExists } from '../lib/daemon/client';
@@ -160,6 +161,9 @@ export const runCli = async (argv: string[]): Promise<number> => {
       });
       return 0;
     }
+    case 'batch':
+      await runWallet(flags, { op: 'batch', batchOp: parseBatchOp(positionals[0] || 'show') });
+      return 0;
     case 'lend':
     case 'lending': {
       const lendCommand = positionals[0] || '';
