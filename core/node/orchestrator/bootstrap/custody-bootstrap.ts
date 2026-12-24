@@ -232,9 +232,8 @@ export const spawnBunChild = (
   const mirrorStdout = process.env['XLN_CHILD_MIRROR_STDOUT'] === '1';
   const hasStartupSecrets = startupSecrets !== undefined;
   // Opt-in sampling profile of every managed Bun child (hubs, MM, load lanes):
-  // one grep-friendly markdown profile per child, written when it exits. The
-  // child must exit through process.exit for Bun to flush it, so the same flag
-  // asks the child to treat SIGTERM as a normal exit.
+  // one grep-friendly markdown profile per child, written when it exits.
+  // Bun flushes it only through process.exit, which every ready child reaches on SIGTERM.
   const cpuProfDir = process.env['XLN_BUN_CHILD_CPU_PROF_DIR'];
   const profileArgs = cpuProfDir
     ? [
@@ -257,7 +256,7 @@ export const spawnBunChild = (
     env: {
       ...buildManagedRuntimeChildSecretEnv(process.env, false),
       ...env,
-      ...(cpuProfDir ? { XLN_BUN_CHILD_CPU_PROF_DIR: cpuProfDir, XLN_EXIT_ON_SIGTERM: '1' } : {}),
+      ...(cpuProfDir ? { XLN_BUN_CHILD_CPU_PROF_DIR: cpuProfDir } : {}),
       ...(hasStartupSecrets ? childSecretFdEnv() : {}),
       // Bun watch replaces the orchestrator without reaping grandchildren.
       // The child must therefore fail closed when this exact parent exits.

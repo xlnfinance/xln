@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, fstatSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { ethers } from 'ethers';
 
+import { BRAINVAULT_V1_SPEC_ID } from '../../../../brainvault/src/core/primitives/spec';
 import { refusedStackReason } from '../../../../packages/npm/xlnfinance/lib/retired-store.js';
 import { safeStringify } from '../../../protocol/serialization';
 import { createJAdapter, createXlnJsonRpcProvider, type JAdapter } from '../../../jurisdiction/adapter';
@@ -53,35 +54,73 @@ const network = (contracts: JAdapter['addresses'], chainId = 31337) => ({
   },
 });
 
+/** The published test vector of BIP-39. */
+const OWNER_PHRASE = `${'abandon '.repeat(23)}art`;
+const OWNER = ethers.HDNodeWallet.fromPhrase(OWNER_PHRASE);
+const RUNTIME_SEED = 'seed of a stranger '.repeat(4);
+
+/** What the next start of this store finds. Another version may compute other hashes for the frames that it repeats. */
+const readStore = (dir: string) => {
+  const child = Bun.spawnSync([process.execPath, '-e', `
+    import { readdirSync } from 'node:fs';
+    import { loadEnvFromDB } from '${join(REPOSITORY, 'core/runtime')}';
+    import { registerSignerKey } from '${join(REPOSITORY, 'core/account/crypto')}';
+    registerSignerKey(process.env.XLN_RUNTIME_SEED, '${OWNER.address.toLowerCase()}', Buffer.from('${OWNER.privateKey.slice(2)}', 'hex'));
+    const wal = readdirSync(process.env.XLN_DB_PATH).find(name => name.endsWith('-wal'));
+    const env = await loadEnvFromDB(wal.slice(0, -4), process.env.XLN_RUNTIME_SEED);
+    const [{ entityId, state }] = env.state.eReplicas.values();
+    console.log('STORE=' + JSON.stringify({
+      entityId, height: env.state.height, repeated: env.__replayMeta.replayedFrameCount, reserve: String(state.reserves.get(1) ?? 0),
+    }));
+    process.exit(0);
+  `], { cwd: REPOSITORY, env: { PATH: process.env['PATH'], HOME: dir, XLN_DB_PATH: join(dir, 'db'), XLN_RUNTIME_SEED: RUNTIME_SEED }, stdout: 'pipe', stderr: 'pipe' });
+  const output = `${child.stdout}${child.stderr}`;
+  const store = /STORE=(.*)/.exec(output)?.[1];
+  if (!store) throw new Error(output);
+  return JSON.parse(store) as { entityId: string; height: number; repeated: number; reserve: string };
+};
+
 /** The same process and settings as the launcher uses for a person. */
-const startNode = async (published: ReturnType<typeof network> | null) => {
-  const dir = mkdtempSync(join(root, 'node-'));
+const startNode = async (
+  published: ReturnType<typeof network> | null,
+  stop: 'SIGKILL' | 'SIGTERM' = 'SIGKILL',
+  dir = mkdtempSync(join(root, 'node-')),
+  whileReady: (log: string) => Promise<unknown> = async () => undefined,
+) => {
   const jurisdictions = join(dir, 'jurisdictions.json');
   writeFileSync(jurisdictions, safeStringify(published ?? template));
+  const owner = join(dir, 'brainvault-owner.json');
+  writeFileSync(owner, safeStringify({
+    version: 1, specId: BRAINVAULT_V1_SPEC_ID, mnemonic24: OWNER_PHRASE,
+    ethereumAddress: OWNER.address.toLowerCase(),
+  }), { mode: 0o600 });
   const port = await reservePort();
-  const child = Bun.spawn([process.execPath, join(REPOSITORY, 'core/node/api/server/index.ts'), '--host', '127.0.0.1', '--port', String(port)], {
-    cwd: dir,
+  const log = join(dir, 'daemon.log');
+  const logFile = openSync(log, 'a');
+  const logStart = fstatSync(logFile).size;
+  const child = Bun.spawn([process.execPath, '--no-env-file', join(REPOSITORY, 'core/node/api/server/index.ts'), '--host', '127.0.0.1', '--port', String(port)], {
+    cwd: REPOSITORY,
     env: {
+      XLN_STORAGE_HISTORY_PATH: join(dir, 'storage-health-history.json'),
       PATH: process.env['PATH'], HOME: dir, NODE_ENV: 'production', USE_ANVIL: 'true', XLN_LOCAL_SIMULATION: 'false',
-      ANVIL_RPC: rpcUrl, XLN_JURISDICTIONS_PATH: jurisdictions, XLN_DB_PATH: join(dir, 'db'),
-      XLN_RUNTIME_SEED: 'seed of a stranger '.repeat(4), XLN_RADAPTER_AUTH_SEED: 'auth of a stranger '.repeat(4), XLN_RADAPTER_REQUIRE_AUTH_SEED: '1',
+      ANVIL_RPC: rpcUrl, XLN_JURISDICTIONS_PATH: jurisdictions, XLN_DB_PATH: join(dir, 'db'), XLN_BRAINVAULT_OWNER_PATH: owner,
+      XLN_RUNTIME_SEED: RUNTIME_SEED, XLN_RADAPTER_AUTH_SEED: 'auth of a stranger '.repeat(4), XLN_RADAPTER_REQUIRE_AUTH_SEED: '1',
       XLN_LOCAL_CONTROL_TOKEN: 'c'.repeat(64), XLN_LOCAL_INSTANCE_ID: 'd'.repeat(32), XLN_SKIP_SERVER_BOOTSTRAP: '1',
       RELAY_URL: `ws://127.0.0.1:${port}/relay`,
       ...(published ? { XLN_USE_PREDEPLOYED_ADDRESSES: 'true', XLN_PREDEPLOYED_JURISDICTION_KEY: 'arrakis' } : {}),
     },
-    stdout: 'pipe', stderr: 'pipe',
+    stdout: logFile, stderr: logFile,
   });
-  const output = Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]).then(parts => parts.join('\n'));
   let ready = false;
   for (let attempt = 0; attempt < 240 && !ready && child.exitCode === null; attempt += 1) {
     ready = await fetch(`http://127.0.0.1:${port}/api/local-pairing/status`).then(async response => (await response.json()).ready === true, () => false);
     if (!ready) await Bun.sleep(250);
   }
-  child.kill('SIGKILL');
-  await child.exited;
-  const log = join(dir, 'daemon.log');
-  writeFileSync(log, await output);
-  return { ready, log: await output, reason: refusedStackReason({ log }, { logStart: 0 }) };
+  if (ready) await whileReady(log);
+  child.kill(stop);
+  const exitCode = await child.exited;
+  closeSync(logFile);
+  return { dir, exitCode, ready, log: readFileSync(log, 'utf8').slice(logStart), reason: refusedStackReason({ log }, { logStart }) };
 };
 
 const connect = (contracts: JAdapter['addresses']) => createJAdapter({
@@ -139,4 +178,35 @@ test('a node without published addresses still deploys its own stack', async () 
   const node = await startNode(null);
   expect(node.ready, node.log).toBeTrue();
   expect(node.log).toContain('anvil.contracts.deployed');
+}, 120_000);
+
+test('a stopped node leaves a checkpoint, so that another version has no frame to repeat', async () => {
+  const published = network({ ...operator.addresses });
+  const { dir } = await startNode(published);
+  const { entityId } = readStore(dir);
+  const finalized = (log: string) => readFileSync(log, 'utf8').split('history.finalized_by_entity').length;
+  const deposit = async (log: string) => {
+    const before = finalized(log);
+    await (await operator.depository.mintToReserve(entityId, 1n, 1_000n)).wait();
+    const provider = createXlnJsonRpcProvider(rpcUrl);
+    // The node takes an event over only after some more blocks.
+    await provider.send('anvil_mine', ['0x20']);
+    await provider.destroy();
+    for (let attempt = 0; attempt < 120 && finalized(log) === before; attempt += 1) await Bun.sleep(250);
+    expect(finalized(log)).toBeGreaterThan(before);
+    await Bun.sleep(1_000);
+  };
+  // The control: a killed node leaves frames that only the version which wrote them is sure to repeat.
+  const second = await startNode(published, 'SIGKILL', dir, deposit);
+  expect(second.ready, second.log).toBeTrue();
+  const killed = readStore(dir);
+  expect(killed.reserve).toBe('1000');
+  expect(killed.repeated).toBeGreaterThan(0);
+
+  const stopped = await startNode(published, 'SIGTERM', dir, deposit);
+  expect(stopped.ready, stopped.log).toBeTrue();
+  expect(stopped.exitCode, stopped.log).toBe(0);
+  const store = readStore(dir);
+  expect(store.reserve).toBe('2000');
+  expect(store.repeated).toBe(0);
 }, 120_000);

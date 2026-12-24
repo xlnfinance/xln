@@ -7,15 +7,15 @@ import {
   stopRuntimeLoopAndWait,
   waitForRuntimeWorkDrained,
   type RuntimeLoopConfig,
-} from '../../../runtime';
-import { createCheckpointBarrierRuntimeTx } from '../../../runtime/checkpoint/barrier';
-import { enqueueRuntimeContinuation } from '../../../runtime/loop/loop-envelope';
-import { haltRuntimeRequiresOperator, transitionRuntimeLifecycle } from '../../../runtime/replica/lifecycle';
-import type { RuntimeP2PConfig } from '../../../runtime/envelope/p2p-types';
-import type { RuntimeReplica } from '../../../runtime/types';
-import { JSON_HEADERS } from '../../api/server/utils';
-import { resolveStorageRuntimeConfig } from '../../storage/database/config';
-import { safeStringify } from '../../../protocol/serialization';
+} from '../../../../runtime';
+import { createCheckpointBarrierRuntimeTx } from '../../../../runtime/checkpoint/barrier';
+import { enqueueRuntimeContinuation } from '../../../../runtime/loop/loop-envelope';
+import { haltRuntimeRequiresOperator, transitionRuntimeLifecycle } from '../../../../runtime/replica/lifecycle';
+import type { RuntimeP2PConfig } from '../../../../runtime/envelope/p2p-types';
+import type { RuntimeReplica } from '../../../../runtime/types';
+import { JSON_HEADERS } from '../utils';
+import { resolveStorageRuntimeConfig } from '../../../storage/database/config';
+import { safeStringify } from '../../../../protocol/serialization';
 
 export type NodeRuntimeQuiesceOptions = {
   workTimeoutMs: number;

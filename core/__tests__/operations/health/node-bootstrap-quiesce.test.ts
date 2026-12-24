@@ -14,7 +14,7 @@ import {
 import { generateLazyEntityId } from '../../../entity/factory';
 import type { JurisdictionConfig } from '../../../entity/types';
 import { createHubControlRequestHandler } from '../../../node/orchestrator/hub/node/hub-http';
-import { NODE_BOOTSTRAP_IN_PROGRESS } from '../../../node/orchestrator/process/node-runtime-quiesce';
+import { NODE_BOOTSTRAP_IN_PROGRESS } from '../../../node/api/server/stop/node-runtime-quiesce';
 import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';
 import { resolveDbPath } from '../../../node/storage/runtime-dbs';
 import type { JReplica } from '../../../types/jurisdiction-runtime';

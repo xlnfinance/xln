@@ -257,7 +257,7 @@ describe('production startup wiring', () => {
   test('managed runtime teardown stops J-event producers before draining runtime and network IO', () => {
     const runtimeMain = readFileSync(join(repoRoot, 'core/runtime/composition.ts'), 'utf8');
     const runtimeLoop = readFileSync(join(repoRoot, 'core/runtime/loop/loop.ts'), 'utf8');
-    const nodeQuiesce = readFileSync(join(repoRoot, 'core/node/orchestrator/process/node-runtime-quiesce.ts'), 'utf8');
+    const nodeQuiesce = readFileSync(join(repoRoot, 'core/node/api/server/stop/node-runtime-quiesce.ts'), 'utf8');
     const sources = [readHubNodeSource(), readMarketMakerNodeSource()];
 
     expect(runtimeMain).toContain('stopJurisdictionWatchersAndWait,');

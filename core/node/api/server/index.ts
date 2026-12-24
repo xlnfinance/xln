@@ -38,6 +38,7 @@ import type { JAdapterConfig } from '../../../jurisdiction/adapter/types';
 import { createMarketMakerServerState, resetMarketMakerServerState } from './health/market-maker';
 import { serveStaticApp } from './static-assets';
 import { exitWhenRuntimeHalts } from './exit-on-halt';
+import { stopServerWithCheckpoint } from './stop/shutdown';
 import { hasDaemonControlAuth, parseTaggedControlBody, requireDaemonControlAuth } from './control/auth';
 import { resolveSocketPeerAddress } from './health/redaction';
 import { listLocalControlEntities } from './control/entities';
@@ -1568,6 +1569,7 @@ async function startXlnServer(opts: Partial<XlnServerOptions> = {}): Promise<voi
       throw new Error('SHARED_HUB_BOOTSTRAP_REMOVED: use core/node/orchestrator/orchestrator.ts');
     }
 
+    stopServerWithCheckpoint({ env, jAdapter: globalJAdapter, server: bound.server });
     serverBootPhase = 'ready';
     serverBootCompletedAt = Date.now();
   } catch (error) {
@@ -1600,11 +1602,6 @@ if (import.meta.main) {
       )
     : () => {};
   process.once('exit', stopParentWatch);
-  // Bun flushes --cpu-prof only through a normal exit; a profiled managed
-  // child therefore turns the parent's SIGTERM into process.exit.
-  if (process.env['XLN_EXIT_ON_SIGTERM'] === '1') {
-    process.on('SIGTERM', () => process.exit(0));
-  }
   const args = process.argv.slice(2);
 
   const options: Partial<XlnServerOptions> = {

@@ -48,7 +48,7 @@ import {
   checkpointNodeRuntime,
   quiesceNodeRuntime,
   refuseQuiesceDuringBootstrap,
-} from '../../process/node-runtime-quiesce';
+} from '../../../api/server/stop/node-runtime-quiesce';
 import type { DirectEntityInputDebug } from '../hub-runtime-transport';
 import { handleMarketPairCatalogRequest } from '../market-catalog-http';
 import { requireJAdapterForDebugReserve } from './hub-jurisdiction-binding';

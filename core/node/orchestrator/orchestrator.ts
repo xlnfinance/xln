@@ -19,7 +19,7 @@ import { planAttachedStack, requireAttachedSeeds, requireAttachedStateRoot } fro
 import { deriveSignerAddressSync } from '../../account/crypto';
 import { deriveAnvilDevPrivateKey } from './support/anvil-dev-accounts';
 import { canonicalHubEngine } from './process/hub-engine-plan';
-import { requestChildQuiesce } from './process/node-runtime-quiesce';
+import { requestChildQuiesce } from '../api/server/stop/node-runtime-quiesce';
 import { startCustodySupport } from './bootstrap/custody-bootstrap';
 import { createCustodySupervisor } from './process/supervisor/custody-supervisor';
 import { CUSTODY_SIGNER_LABEL } from '../../../custody/identity/pin';

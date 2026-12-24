@@ -41,7 +41,7 @@ import { accountStateDomainFromJurisdiction } from '../../account/commitment/sta
 import { toPublicRpcUrl } from '../network/p2p/loopback-url';
 import { armShutdownDeadline, startParentLivenessWatch } from '../../support/process/parent-watch';
 import { createHttpDrainTracker, stopServerGracefully } from './graceful-server';
-import { quiesceNodeRuntime } from './process/node-runtime-quiesce';
+import { quiesceNodeRuntime } from '../api/server/stop/node-runtime-quiesce';
 import { drainJWatcherBacklog } from '../../jurisdiction/adapter/operations/backlog-drain';
 import { createRelayStore } from '../network/relay/store';
 import { safeStringify } from '../../protocol/serialization';

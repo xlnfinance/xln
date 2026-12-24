@@ -28,7 +28,7 @@ import { encodeBuffer } from '../../../node/storage/codec/codec';
 import { keyFrame } from '../../../node/storage/keys';
 import { resolveDbPath } from '../../../node/storage/runtime-db-path';
 import { createTestJReplica } from '../../helpers/j-replica';
-import { checkpointNodeRuntime } from '../../../node/orchestrator/process/node-runtime-quiesce';
+import { checkpointNodeRuntime } from '../../../node/api/server/stop/node-runtime-quiesce';
 
 // A browser wallet reopens its Runtime on every unlock and reload. Recovery
 // replays each frame after the last materialized graph through full Entity and

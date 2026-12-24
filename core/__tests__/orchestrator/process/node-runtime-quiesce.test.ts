@@ -20,7 +20,7 @@ import {
   checkpointNodeRuntime,
   quiesceNodeRuntime,
   requestChildQuiesce,
-} from '../../../node/orchestrator/process/node-runtime-quiesce';
+} from '../../../node/api/server/stop/node-runtime-quiesce';
 import { resolveDbPath } from '../../../node/storage/runtime-dbs';
 import type { JReplica } from '../../../types/jurisdiction-runtime';
 import { bootScenario } from '../../../scenarios/harness/boot';

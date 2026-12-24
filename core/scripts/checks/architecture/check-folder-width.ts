@@ -81,7 +81,7 @@ export type FolderWidth = Readonly<{
 }>;
 
 export const FOLDER_WIDTH_DEBT: Readonly<Record<string, number>> = {
-  'core/node/orchestrator/process': 12,
+  'core/node/orchestrator/process': 11,
   'core/runtime/workers/account': 12,
   'core/scripts/e2e/harness': 11,
   'core/scripts/operations/hlt': 11,

@@ -83,7 +83,7 @@ import {
 } from '../../mesh/mesh-jurisdictions';
 import { marketMakerBootstrapProgressSignature } from './mm-bootstrap-progress';
 import { areMarketMakerHubTransportsReady } from './mm-transport';
-import { quiesceNodeRuntime, refuseQuiesceDuringBootstrap } from '../../process/node-runtime-quiesce';
+import { quiesceNodeRuntime, refuseQuiesceDuringBootstrap } from '../../../api/server/stop/node-runtime-quiesce';
 import { MARKET_MAKER_BOOTSTRAP_STALL_TIMEOUT_MS } from '../../orchestrator-config';
 import { armShutdownDeadline, startParentLivenessWatch } from '../../../../support/process/parent-watch';
 import {

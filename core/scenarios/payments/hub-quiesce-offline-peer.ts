@@ -21,7 +21,7 @@ import { enqueuePeerReadyProposeAccountsNow } from '../../runtime/mempool/propos
 import { isLeftEntity } from '../../protocol/identity/entity-id';
 import { safeStringify } from '../../protocol/serialization';
 import { deriveTransferOffdeltaChange } from '../../protocol/transform/delta-movement';
-import { quiesceNodeRuntime } from '../../node/orchestrator/process/node-runtime-quiesce';
+import { quiesceNodeRuntime } from '../../node/api/server/stop/node-runtime-quiesce';
 import { bootScenario } from '../harness/boot';
 import { assert, readScenarioJurisdictionUnix } from '../harness/helpers';
 import {
