@@ -199,8 +199,13 @@ test('prepare-remote-main refuses backward move by default and allows clean ance
   git(host, 'pull', '--ff-only', 'origin', 'main');
   git(host, 'reset', '--hard', v2);
 
-  const rolled = runPrepare({ EXPECTED_DEPLOY_SHA: v1, ALLOW_ANCESTOR_ROLLBACK: '1' });
+  // v2 passed its health waits and was refused by the proof from outside. The script of v1 knows no markers.
+  const healthy = join(dir, 'xln-releases/healthy');
+  mkdirSync(join(dir, 'xln-releases'));
+  writeFileSync(healthy, `${v2}\n`);
+  const rolled = runPrepare({ EXPECTED_DEPLOY_SHA: v1, ALLOW_ANCESTOR_ROLLBACK: '1', HOME: dir });
   expect(rolled.exitCode, rolled.stderr.toString()).toBe(0);
+  expect(existsSync(healthy)).toBe(false);
   expect(git(host, 'rev-parse', 'HEAD')).toBe(v1);
   expect(git(host, 'symbolic-ref', '--short', 'HEAD')).toBe('main');
 
@@ -218,6 +223,7 @@ test('prepare-remote-main refuses backward move by default and allows clean ance
   git(work, 'push', 'origin', 'main');
   git(host, 'pull', '--ff-only', 'origin', 'main');
   writeFileSync(join(host, 'config'), 'keep-me\n');
+  writeFileSync(healthy, `${v1}\n`);
   const collision = runPrepare({ EXPECTED_DEPLOY_SHA: v3, ALLOW_ANCESTOR_ROLLBACK: '1' });
   expect(collision.exitCode).not.toBe(0);
   expect(collision.stderr.toString()).toContain('REMOTE_DEPLOY_IGNORED_COLLISION');
@@ -225,7 +231,8 @@ test('prepare-remote-main refuses backward move by default and allows clean ance
 
   // Counterexample: quoted/non-ASCII path (`unicode/café.json`) must still be detected as colliding with ignored `unicode`.
   rmSync(join(host, 'config'));
-  expect(runPrepare({ EXPECTED_DEPLOY_SHA: v3, ALLOW_ANCESTOR_ROLLBACK: '1' }).exitCode).toBe(0);
+  expect(runPrepare({ EXPECTED_DEPLOY_SHA: v3, ALLOW_ANCESTOR_ROLLBACK: '1', HOME: dir }).exitCode).toBe(0);
+  expect(readFileSync(healthy, 'utf8')).toBe(`${v1}\n`);
   mkdirSync(join(work, 'unicode'), { recursive: true });
   writeFileSync(join(work, 'unicode/café.json'), '{}\n');
   git(work, 'add', 'unicode/café.json');

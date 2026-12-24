@@ -83,7 +83,12 @@ elif [ "${ALLOW_ANCESTOR_ROLLBACK:-0}" = 1 ] && git merge-base --is-ancestor "$E
   fi
   rm -f "$ignored_tmp" "$diff_tmp"
   trap - EXIT
+  # The release that is left is no way back. This is said here, because the script of the older release may know nothing
+  # of the files that deploy-platform.sh (keep_two_testnet_releases) keeps.
+  left_release="$(git rev-parse HEAD)"
   git -c merge.autostash=false reset --keep "$EXPECTED_DEPLOY_SHA"
+  healthy_release="${HOME:-}/xln-releases/healthy"
+  if [ "$(cat "$healthy_release" 2>/dev/null)" = "$left_release" ]; then rm -f "$healthy_release"; fi
 else
   echo 'REMOTE_DEPLOY_NON_FAST_FORWARD' >&2; exit 1
 fi
