@@ -623,7 +623,7 @@ async function readFirstOpenOrderRemainingUi(page: Page): Promise<string> {
 
 async function openSwapHistory(page: Page, hubId: string) {
   await page.getByTestId('nav-activity').locator('visible=true').first().click();
-  await page.getByTestId('activity-kind').selectOption('orders');
+  await choose(page.getByTestId('activity-kind'), 'orders');
   const history = page.getByRole('region', { name: 'Swap history', exact: true });
   await choose(history.getByTestId('swap-history-account'), hubId);
   return history;
@@ -1266,7 +1266,7 @@ test.describe('E2E Swap Isolated Flow', () => {
         expect(closed.some(fill => fill.cancelRemainder)).toBe(true);
         await flowStep('Find the partly filled order in the history.');
         await alicePage.getByTestId('nav-activity').locator('visible=true').first().click();
-        await alicePage.getByTestId('activity-kind').selectOption('orders');
+        await choose(alicePage.getByTestId('activity-kind'), 'orders');
         const history = alicePage.getByRole('region', { name: 'Swap history', exact: true });
         await choose(history.getByTestId('swap-history-account'), hubId);
         const partialClosedRow = history.getByTestId('swap-history-order').first();
@@ -1405,7 +1405,7 @@ test.describe('E2E Swap Isolated Flow', () => {
         ]);
         await flowStep('Find both trades in the history.');
         await alicePage.getByTestId('nav-activity').locator('visible=true').first().click();
-        await alicePage.getByTestId('activity-kind').selectOption('orders');
+        await choose(alicePage.getByTestId('activity-kind'), 'orders');
         const history = alicePage.getByRole('region', { name: 'Swap history', exact: true });
         await choose(history.getByTestId('swap-history-account'), hubId);
         const order = history.getByTestId('swap-history-order');
@@ -1686,7 +1686,7 @@ test.describe('E2E Swap Isolated Flow', () => {
             expect.arrayContaining(peer.amounts),
           );
           await peer.page.getByTestId('nav-activity').locator('visible=true').first().click();
-          await peer.page.getByTestId('activity-kind').selectOption('orders');
+          await choose(peer.page.getByTestId('activity-kind'), 'orders');
           const history = peer.page.getByRole('region', { name: 'Swap history', exact: true });
           await choose(history.getByTestId('swap-history-account'), hubId);
           const orders = history.getByTestId('swap-history-order');

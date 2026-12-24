@@ -157,7 +157,7 @@ export async function verifyRestingSwapCancellation(
 
 async function expectCancellationHistory(page: Page, hubId: string, expect: Expect): Promise<void> {
   await page.getByTestId('nav-activity').locator('visible=true').first().click();
-  await page.getByTestId('activity-kind').selectOption('orders');
+  await choose(page.getByTestId('activity-kind'), 'orders');
   const history = page.getByRole('region', { name: 'Swap history', exact: true });
   await choose(history.getByTestId('swap-history-account'), hubId);
   const order = history.getByTestId('swap-history-order');

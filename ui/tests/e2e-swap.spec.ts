@@ -192,7 +192,7 @@ async function swapAndLock(page: Page, screenshot: string) {
   );
   await flowStep('Find the swap in the history.');
   await page.getByTestId('nav-activity').first().click();
-  await page.getByTestId('activity-kind').selectOption('orders');
+  await choose(page.getByTestId('activity-kind'), 'orders');
   const history = page.getByTestId('swap-history-order');
   await expect(history).toHaveCount(1);
   await history.locator('summary').click();
@@ -314,7 +314,7 @@ test(
       expect(recoveredOrders).toEqual(evidence.orders);
       await flowStep('Check that the history has the swap once.');
       await page.getByTestId('nav-activity').first().click();
-      await page.getByTestId('activity-kind').selectOption('orders');
+      await choose(page.getByTestId('activity-kind'), 'orders');
       const history = page.getByTestId('swap-history-order');
       await expect(history).toHaveCount(1);
       await expect(history.locator('summary')).toContainText('Closed');

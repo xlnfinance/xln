@@ -1,3 +1,4 @@
+import { choose } from '../../../ui/tests/wallet-ui';
 import { flowStep } from '../../utils/flow/recorder.mts';
 import type { RuntimeReplica, XLNModule } from '../../../core/node/api/public/runtime-module';
 import type { RuntimeAdapter } from '../../../core/node/api/runtime-adapter/types';
@@ -328,7 +329,7 @@ async function verifyEntityActivityHistory(
   await page.getByTestId('nav-activity').locator('visible=true').first().click();
   const rows = page.getByTestId('activity-row');
   await expect(rows.first()).toBeVisible();
-  await page.getByTestId('activity-kind').selectOption('payments');
+  await choose(page.getByTestId('activity-kind'), 'payments');
   await expect(page).toHaveURL(/[?&]kind=payments/);
   await expect(
     rows
@@ -342,10 +343,10 @@ async function verifyEntityActivityHistory(
   await page.getByTestId('activity-search').fill('payment');
   await expect(rows.first()).toBeVisible();
   await page.getByTestId('activity-search').fill('');
-  await page.getByTestId('activity-time').selectOption('own');
+  await choose(page.getByTestId('activity-time'), 'own');
   await expect(page.getByLabel('From', { exact: true })).toBeVisible();
   await expect(page.getByLabel('Until', { exact: true })).toBeVisible();
-  await page.getByTestId('activity-kind').selectOption('onchain');
+  await choose(page.getByTestId('activity-kind'), 'onchain');
   await expect(page).toHaveURL(/[?&]kind=onchain/);
   await page.getByTestId('activity-clear').click();
   await expect(page).toHaveURL(/\/activity$/);

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { ActivityRow } from '../components/history/ActivityRow';
 import { HistoryError } from '../components/history/HistoryError';
@@ -8,13 +8,14 @@ import { exportCsv } from '../components/history/export';
 import { Icon } from '../components/Icons';
 import { Loading } from '../components/Loading';
 import { PageHead } from '../components/PageHead';
+import { Picker, type Choice } from '../components/Picker';
+import { accountChoices, tokenChoices } from '../components/choices';
 import { Sheet } from '../components/Sheet';
 import { KINDS, NO_FILTERS, STATES, TIMES, dayTitle, matches, readFilters, timeRange, writeFilters, type ActivityFilters } from '../runtime/financial/activity-filters';
 import { USER_ACTIVITY_TYPES, useMovements } from '../runtime/financial/movements';
 import { usdOf } from '../runtime/financial/prices';
 import { formatUsd } from '../runtime/format';
 import { useApp } from '../runtime/store';
-import { getTokenMeta } from '../runtime/token-meta';
 import { useWallet } from '../runtime/views';
 import '../styles/activity.css';
 
@@ -25,17 +26,12 @@ export function ActivityScreen() {
   return <EntityActivity key={entityId ?? 'none'} entityId={entityId} />;
 }
 
-function Choice({ label, value, onChange, testId, disabled, children }: {
-  label: string; value: string; onChange: (value: string) => void; testId: string; disabled?: boolean; children: ReactNode;
+function Filter<Id extends string | number>({ label, ...picker }: {
+  label: string; choices: readonly Choice<Id>[]; value: Id; onChange: (id: Id) => void; testId: string; disabled?: boolean;
 }) {
-  return (
-    <label>
-      <span>{label}</span>
-      <select className="input boxed" value={value} onChange={event => onChange(event.target.value)} data-testid={testId} disabled={disabled}>{children}</select>
-    </label>
-  );
+  return <div className="field"><span className="field-label">{label}</span><Picker label={label} className="picker input boxed" {...picker} /></div>;
 }
-const options = (list: ReadonlyArray<{ id: string; label: string }>) => list.map(({ id, label }) => <option key={id} value={id}>{label}</option>);
+const named = <Id extends string>(list: ReadonlyArray<{ id: Id; label: string }>): Choice<Id>[] => list.map(({ id, label }) => ({ id, name: label, mark: null }));
 
 function EntityActivity({ entityId }: { entityId: string | null }) {
   const wallet = useWallet(entityId);
@@ -121,23 +117,23 @@ function EntityActivity({ entityId }: { entityId: string | null }) {
             onChange={event => setSearch(event.target.value)} data-testid="activity-search"
           />
         </label>
-        <Choice label="Time" value={filters.time} onChange={time => change({ time: time as ActivityFilters['time'] })} testId="activity-time" disabled={orders}>{options(TIMES)}</Choice>
-        <Choice label="Account" value={filters.account} onChange={account => change({ account })} testId="activity-account" disabled={orders}>
-          <option value="">All Accounts</option>
-          {wallet.accounts.map(account => <option key={account.counterpartyId} value={account.counterpartyId}>{account.label}</option>)}
-        </Choice>
+        <Filter label="Time" choices={named(TIMES)} value={filters.time} onChange={time => change({ time })} testId="activity-time" disabled={orders} />
+        <Filter
+          label="Account" choices={[{ id: '', name: 'All Accounts', mark: null }, ...accountChoices(wallet.accounts)]}
+          value={filters.account} onChange={account => change({ account })} testId="activity-account" disabled={orders}
+        />
         {filters.time === 'own' && !orders ? (
           <>
             <label><span>From</span><input className="input boxed" type="date" value={filters.from} onChange={event => change({ from: event.target.value })} /></label>
             <label><span>Until</span><input className="input boxed" type="date" value={filters.until} onChange={event => change({ until: event.target.value })} /></label>
           </>
         ) : null}
-        <Choice label="Token" value={filters.token} onChange={token => change({ token })} testId="activity-token" disabled={orders}>
-          <option value="">All tokens</option>
-          {wallet.totals.map(({ tokenId }) => <option key={tokenId} value={tokenId}>{getTokenMeta(tokenId).symbol}</option>)}
-        </Choice>
-        <Choice label="Kind" value={filters.kind} onChange={kind => change({ kind })} testId="activity-kind">{options(kinds)}</Choice>
-        <Choice label="State" value={filters.state} onChange={state => change({ state: state as ActivityFilters['state'] })} testId="activity-state" disabled={orders}>{options(STATES)}</Choice>
+        <Filter
+          label="Token" choices={[{ id: 0, name: 'All tokens', mark: null }, ...tokenChoices(wallet.totals.map(({ tokenId }) => tokenId))]}
+          value={Number(filters.token)} onChange={token => change({ token: token === 0 ? '' : String(token) })} testId="activity-token" disabled={orders}
+        />
+        <Filter label="Kind" choices={named(kinds)} value={filters.kind} onChange={kind => change({ kind })} testId="activity-kind" />
+        <Filter label="State" choices={named(STATES)} value={filters.state} onChange={state => change({ state })} testId="activity-state" disabled={orders} />
         <fieldset disabled={orders}>
           <legend>Amount in $, from and to</legend>
           <input className="input boxed num" inputMode="decimal" placeholder="0" aria-label="Amount from" value={filters.min} onChange={event => change({ min: event.target.value })} data-testid="activity-min" />
