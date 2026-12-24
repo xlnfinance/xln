@@ -75,3 +75,40 @@ test('bounds short HTTP requests per IP below the shared short-request ceiling',
   expect(perIpCap).toBeLessThanOrEqual(64);
   expect(perIpCap).toBeLessThan(sharedCap);
 });
+
+test('files with a hash in their name never use up the request slots of the API', async () => {
+  const zones = await Bun.file(new URL('./edge-zones.conf', import.meta.url)).text();
+  const server = await Bun.file(new URL('./edge-server.conf', import.meta.url)).text();
+  // Reads a map as nginx does: an exact name first, then the first pattern, then the default.
+  const lookup = (name: string, value: string): string => {
+    const head = zones.indexOf(` $${name} {`);
+    const lines = zones.slice(zones.indexOf('{', head) + 1, zones.indexOf('}', head)).split('\n');
+    const entries = lines.map(line => line.trim()).filter(line => line && !line.startsWith('#'))
+      .map(line => line.replace(';', '').split(' '));
+    const found = entries.find(([key]) => key === value)
+      ?? entries.find(([key]) => key?.startsWith('~') && new RegExp(key.slice(1)).test(value))
+      ?? entries.find(([key]) => key === 'default');
+    if (head < 0 || !found?.[1]) throw new Error(`NGINX_MAP_WITHOUT_ANSWER:${name}`);
+    return found[1];
+  };
+  for (const path of ['/ui/assets/index-hz-p1q66.css', '/ui2/assets/index-hz-p1q66.js', '/_app/immutable/chunks/BAJwAF5u.js']) {
+    expect(lookup('xln_service', path)).toBe('asset');
+  }
+  const others = [
+    ['/ui/', 'web'], ['/runtime.js', 'web'], ['/api/ui/assets/x.js', 'api'], ['/api/health', 'health'],
+    ['/rpc2', 'rpc'], ['/api/tower/x', 'recovery'], ['/relay', 'relay'], ['/ws', 'direct'],
+  ] as const;
+  for (const [path, service] of others) {
+    expect(lookup('xln_service', path)).toBe(service);
+    expect(lookup('xln_asset_ip', service)).toBe('""');
+  }
+  // The narrow ceiling skips hashed files, and the wide one counts only them.
+  expect(lookup('xln_short_ip', 'asset')).toBe('""');
+  expect(lookup('xln_short_ip', 'api')).toContain('$binary_remote_addr');
+  expect(lookup('xln_asset_ip', 'asset')).toContain('$binary_remote_addr');
+  expect(zones).toContain('limit_conn_zone $xln_asset_ip zone=xln_asset_ip_open:8m;');
+  const ceiling = (zone: string): number =>
+    Number(server.split('\n').find(line => line.startsWith(`limit_conn ${zone} `))?.split(' ')[2]?.replace(';', ''));
+  expect(ceiling('xln_asset_ip_open')).toBeGreaterThanOrEqual(128);
+  expect(ceiling('xln_asset_ip_open')).toBeLessThan(ceiling('xln_request_open'));
+});
