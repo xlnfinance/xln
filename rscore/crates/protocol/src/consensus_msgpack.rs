@@ -12,7 +12,7 @@ use num_bigint::BigInt;
 use thiserror::Error;
 
 use crate::msgpack_wire::{MsgPackWireError, MsgPackWriter};
-use crate::{CanonicalNumber, CanonicalValue};
+use crate::{CanonicalNumber, CanonicalValue, cmp_object_key};
 
 const RECORD_BASE: u8 = 0x40;
 const RECORD_LIMIT: usize = 64;
@@ -124,7 +124,7 @@ impl Encoder {
         entries: &[(String, CanonicalValue)],
     ) -> Result<(), ConsensusMessagePackError> {
         let mut ordered = entries.iter().collect::<Vec<_>>();
-        ordered.sort_by(|left, right| left.0.encode_utf16().cmp(right.0.encode_utf16()));
+        ordered.sort_by(|left, right| cmp_object_key(&left.0, &right.0));
         if let Some(pair) = ordered.windows(2).find(|pair| pair[0].0 == pair[1].0) {
             return Err(ConsensusMessagePackError::DuplicateObjectKey(
                 pair[0].0.clone(),
@@ -297,6 +297,16 @@ mod tests {
         assert_eq!(
             hex(CanonicalValue::Array(vec![row(1), row(2)])),
             "92d4724091a178014002"
+        );
+    }
+
+    #[test]
+    fn lists_ids_by_number_before_other_keys_like_typescript() {
+        let rows = [("a", 3), ("10", 1), ("2", 2), ("02", 4)];
+        let rows = rows.map(|(key, value)| (key.to_string(), number(value)));
+        assert_eq!(
+            hex(CanonicalValue::Object(rows.to_vec())),
+            "d4724094a132a23130a23032a16102010403"
         );
     }
 

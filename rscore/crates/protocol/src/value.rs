@@ -192,6 +192,22 @@ fn cmp_utf16(left: &str, right: &str) -> Ordering {
     left.encode_utf16().cmp(right.encode_utf16())
 }
 
+/// The key order of an object that JavaScript filled in UTF-16 order: it lists
+/// array indices first, by number, so token 2 comes before token 10.
+pub fn cmp_object_key(left: &str, right: &str) -> Ordering {
+    array_index(left)
+        .cmp(&array_index(right))
+        .then_with(|| cmp_utf16(left, right))
+}
+
+/// `u32::MAX` is not an array index, so it stands for every other key.
+fn array_index(key: &str) -> u32 {
+    key.parse()
+        .ok()
+        .filter(|index: &u32| index.to_string() == key)
+        .unwrap_or(u32::MAX)
+}
+
 fn encode_number(value: &CanonicalNumber) -> Result<Vec<u8>, ValueEncodingError> {
     if !value.is_safe_integer() {
         return Err(ValueEncodingError::NonSafeInteger(value.as_str().into()));

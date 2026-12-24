@@ -8,7 +8,7 @@ fn ascii_shapes_use_canonical_keys_and_frame_local_record_ids() {
         let bytes = encode_framed(&rows).expect("encode rows");
         assert_eq!(
             hex::encode(bytes),
-            "0394d4724092a23130a1320102400304d472419041"
+            "0394d4724092a132a231300201400403d472419041"
         );
     }
 }

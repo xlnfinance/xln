@@ -3,6 +3,7 @@
 use num_bigint::BigInt;
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
+use xln_rscore_protocol::cmp_object_key;
 use xln_rscore_protocol::msgpack_wire::{MsgPackWireError, MsgPackWriter};
 
 use super::RuntimeTransportError;
@@ -65,13 +66,14 @@ impl Encoder {
         if let Some(kind) = object.get("__xlnType").and_then(Value::as_str) {
             return self.tagged(object, kind);
         }
-        // ASCII map order is already UTF-16 order. Hash keys during that
-        // check, but always compare the full shape before reusing a record.
+        // ASCII map order is already canonical unless a key is an id. Hash keys
+        // during that check, but always compare the full shape before reusing a
+        // record.
         let mut h = 0xcbf29ce484222325_u64;
         for key in object.keys() {
-            if !key.is_ascii() {
+            if !key.is_ascii() || key.starts_with(|first: char| first.is_ascii_digit()) {
                 let mut ordered = object.iter().collect::<Vec<_>>();
-                ordered.sort_by(|left, right| left.0.encode_utf16().cmp(right.0.encode_utf16()));
+                ordered.sort_by(|left, right| cmp_object_key(left.0, right.0));
                 return self.object_entries(&ordered);
             }
             for &b in key.as_bytes() {
@@ -250,7 +252,7 @@ pub(crate) fn encode_framed_runtime_frame(value: &Value) -> Result<Vec<u8>, Runt
         .iter()
         .filter(|(key, _)| key.as_str() != "frameHash")
         .collect::<Vec<_>>();
-    ordered.sort_by(|left, right| left.0.encode_utf16().cmp(right.0.encode_utf16()));
+    ordered.sort_by(|left, right| cmp_object_key(left.0, right.0));
     ordered.push(frame_hash);
     let mut encoder = Encoder::new_framed(FRAMED_CAPACITY);
     encoder.object_entries(&ordered)?;
@@ -271,7 +273,7 @@ pub(crate) fn encode_and_hash_framed_runtime_frame(
         ));
     }
     let mut ordered = fields.iter().collect::<Vec<_>>();
-    ordered.sort_by(|left, right| left.0.encode_utf16().cmp(right.0.encode_utf16()));
+    ordered.sort_by(|left, right| cmp_object_key(left.0, right.0));
 
     let mut stored_keys = ordered
         .iter()
@@ -302,7 +304,7 @@ pub(crate) fn encode_and_hash_framed_runtime_frame(
     if inserted_empty_entity_hashes {
         hash_keys.push("canonicalEntityHashes".into());
     }
-    hash_keys.sort_by(|left, right| left.encode_utf16().cmp(right.encode_utf16()));
+    hash_keys.sort_by(|left, right| cmp_object_key(left, right));
     let mut hash_header = Encoder::new();
     hash_header.object_header(&hash_keys)?;
     let mut kind_value = MsgPackWriter::new();
