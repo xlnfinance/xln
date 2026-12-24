@@ -2,6 +2,11 @@
 .wallet-home { font-size: 14px; line-height: 20px; }
 .home-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--gap-value); }
 .home-total-name { display: flex; align-items: center; gap: var(--gap-label); color: var(--ink-2); }
+/* The smallest phones hold the name of the sum in one line only beside a narrower switch. */
+@media (max-width: 380px) {
+  .home-head { gap: var(--gap-label); }
+  .home-head .pro-toggle button { min-width: 44px; padding: 0 var(--s2); }
+}
 .words { min-height: var(--press); text-decoration: underline; text-underline-offset: 4px; }
 .words > svg { display: none; }
 .home-total p { display: flex; align-items: baseline; gap: var(--gap-mark); margin: var(--gap-label) 0 0; }
