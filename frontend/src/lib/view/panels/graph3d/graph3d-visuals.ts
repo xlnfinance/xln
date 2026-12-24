@@ -90,6 +90,12 @@ export function createGraphGrid(
   return grid;
 }
 
+/** A final block darkens the grid for about a second: 0.6 at first, then 5% less every sixtieth of a second. */
+export function gridPulse(ageMs: number): number {
+  const pulse = 0.6 * 0.95 ** (ageMs / (1000 / 60));
+  return pulse < 0.01 ? 0 : pulse;
+}
+
 export function buildSimpleRadialLayout(
   profiles: GraphEntityProfile[],
   connectionMap: Map<string, Set<string>>,

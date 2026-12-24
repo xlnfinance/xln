@@ -5,6 +5,11 @@ import { TABLE_UP } from './presentation/graph3d-director';
 
 export type GraphRenderer = THREE.WebGLRenderer | WebGPURenderer;
 
+/** Every theme has the colours of the paper so far. */
+export function getGraphThemeColors(_theme: string) {
+  return { background: GRAPH_PALETTE.paper, route: GRAPH_PALETTE.quiet };
+}
+
 export async function createGraphRenderer(
   mode: string,
   options: THREE.WebGLRendererParameters,

@@ -6,7 +6,7 @@ import * as THREE from '../../../frontend/node_modules/three';
 import { deriveDelta } from '../../../core/account/utils';
 import { accountPicture, createAccountBars, layOutAccount } from '../../../frontend/src/lib/network3d/AccountBarRenderer';
 import { toDerivedAccountData } from '../../../frontend/src/lib/network3d/derivedAccount';
-import { createGraphGrid } from '../../../frontend/src/lib/view/panels/graph3d/graph3d-visuals';
+import { createGraphGrid, gridPulse } from '../../../frontend/src/lib/view/panels/graph3d/graph3d-visuals';
 import { PieceTable, pieceIdOf, type Piece } from '../../../frontend/src/lib/view/panels/graph3d/table/graph3d-pieces';
 
 const delta = (collateral: bigint) => ({
@@ -50,6 +50,7 @@ describe('account bar parenting', () => {
     const [first] = graphWorld.children;
 
     expect(table.show([accountPiece()])).toBe(false);
+    expect(table.changed).toBe(0);
     expect(graphWorld.children).toEqual([first!]);
     for (let cycle = 1; cycle <= 25; cycle += 1) {
       expect(table.show([accountPiece(500_000n + BigInt(cycle) * 1_000n)])).toBe(true);
@@ -110,6 +111,11 @@ describe('account bar parenting', () => {
 
   test('grid honours the configured size and divisions', () => {
     const vertexCount = (grid: THREE.GridHelper) => grid.geometry.getAttribute('position').count;
+
+    // A final block darkens the grid and lets go of it, so an idle stage draws nothing.
+    expect(gridPulse(0)).toBe(0.6);
+    expect(gridPulse(500)).toBeLessThan(gridPulse(100));
+    expect([gridPulse(2000), gridPulse(Infinity)]).toEqual([0, 0]);
 
     // Regression: size/divisions were hardcoded to (2000, 3), so both Settings sliders
     // rebuilt an identical grid and looked broken.

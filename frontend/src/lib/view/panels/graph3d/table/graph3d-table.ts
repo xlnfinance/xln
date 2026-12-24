@@ -178,7 +178,9 @@ export function tablePieces({ state, accounts, debts, depositories }: Table): Pi
           const { side, nodeRadius } = layout.settings;
           const line = plainBlock({ length: layout.distance - nodeRadius * 2, depth: side * 0.1, height: side * 0.06 }, GRAPH_PALETTE.rail);
           line.material = new THREE.MeshBasicMaterial({ color });
-          line.position.set(layout.distance / 2, -side * (0.75 + index * 0.2), -side * 0.45);
+          // Before the money as the viewer sees it, whichever way the account runs.
+          const front = layout.right.position.x < layout.left.position.x ? 1 : -1;
+          line.position.set(layout.distance / 2, front * side * (0.75 + index * 0.2), -side * 0.45);
           object.add(line);
         });
         return object;

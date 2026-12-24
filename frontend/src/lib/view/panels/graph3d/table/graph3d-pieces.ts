@@ -17,15 +17,18 @@ export class PieceTable {
 
   constructor(private readonly parent: THREE.Object3D) {}
 
+  /** How many pieces the last call changed. */
+  changed = 0;
+
   /** Shows exactly these pieces. True when anything on the table changed. */
   show(pieces: readonly Piece[]): boolean {
     const wanted = new Set(pieces.map((piece) => piece.id));
-    let changed = false;
+    this.changed = 0;
     for (const [id, { object }] of this.shown) {
       if (wanted.has(id)) continue;
       this.shown.delete(id);
       detachGraphObject3D(this.parent, object);
-      changed = true;
+      this.changed += 1;
     }
     for (const { id, picture, draw } of pieces) {
       const known = this.shown.get(id);
@@ -36,9 +39,9 @@ export class PieceTable {
       this.parent.add(object);
       object.updateWorldMatrix(true, true); // The pointer may ask for it before the next frame.
       this.shown.set(id, { picture, object });
-      changed = true;
+      this.changed += 1;
     }
-    return changed;
+    return this.changed > 0;
   }
 
   /** Pieces whose id starts with `kind:`. */

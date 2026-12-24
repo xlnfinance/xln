@@ -12,6 +12,9 @@ export type GraphEntityData = {
   profile: GraphEntityProfile;
   /** A central bank stands on a plinth. */
   isFed: boolean;
+  /** Set when a step moves this bank's money, for the activity ring that nothing draws yet. */
+  lastActivity?: number;
+  activityRing?: THREE.Mesh | null;
   isPinned?: boolean;
   isDragging?: boolean;
 };

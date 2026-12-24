@@ -32,18 +32,20 @@ import { readGraphPositionOverrides, writeGraphPositionOverride } from "#lib/net
 import { GraphLabelLayer, wordsTexture, type GraphSolid, type LabelLine, type LabelType, type StageWindow } from "#lib/network3d/model/graphLabels.ts";
 import { GRAPH_PALETTE } from "#lib/network3d/model/graphPalette.ts";
 import {
+  buildGraphAvailableRoutes,
   formatGraphDualConnectionAccountInfoFromReplicas,
   formatGraphEntityBalanceInfo,
   formatGraphEntityShortNameFromReplicas,
   formatGraphMempoolTxLabel,
   findGraphReplicaByEntityId,
+  getGraphEntityFlag,
   getGraphEntityNameFromGossip,
   getGraphSignerIdForEntity,
   type GraphReplicaLike,
 } from "./graph3d-helpers";
 import { buildBirdViewSettings, graphRenderQualityFor, readBirdViewSettings, writeBirdViewSettings, type BirdViewSettings } from "./graph3d-settings";
-import { createDaylight, createGraphRenderer, detachGraphObject3D, type GraphRenderer } from "./graph3d-renderer";
-import { buildSimpleRadialLayout, createGraphGrid, deriveGraphEntry, getAccountTokenDelta, graphAccountMempoolCount, resolveBankPosition } from "./graph3d-visuals";
+import { createDaylight, createGraphRenderer, detachGraphObject3D, getGraphThemeColors, type GraphRenderer } from "./graph3d-renderer";
+import { buildSimpleRadialLayout, createGraphGrid, deriveGraphEntry, getAccountTokenDelta, graphAccountMempoolCount, gridPulse, resolveBankPosition } from "./graph3d-visuals";
 import { layOutTable, tableLabels, tablePieces, tablePoints, labelSolids, tableSubject, type JurisdictionView, type TableState } from "./table/graph3d-table";
 import { PieceTable, pieceIdOf } from "./table/graph3d-pieces";
 import { keepBanksApart } from "./table/graph3d-spacing";
@@ -126,6 +128,8 @@ const settingVector = (value: unknown, key: string): { x: number; y: number; z: 
     z: settingNumber(record['z'], `${key}.z`),
   };
 };
+/** `portfolioScale` stretches the money of the live network: 5000 is the designed length. */
+const settings = { theme: "dark", portfolioScale: 5000, dollarsPerPx: 30000 };
 let container: HTMLDivElement;
 let scene: THREE.Scene;
 let graphWorld: THREE.Group;
@@ -237,6 +241,10 @@ let autoRotateSpeed: number = 0.5; // RPM
 let showFpsOverlay: boolean = false; // Controlled by settings
 let cameraTarget: { x: number; y: number; z: number } = { x: 0, y: 0, z: 0 };
 let gridHelper: THREE.GridHelper | null = null;
+/** The step whose final block the grid answers to, and since when. */
+let gridPulseStart: { key: string; atMs: number } | null = null;
+/** Pieces that the last frame of a motion moved. */
+let particleCount = 0;
 let stageScaleRuler: StageScaleRuler | null = null;
 function getTokenSymbol(tokenId: number): string {
   const tokenInfo = XLN?.getTokenInfo?.(tokenId);
@@ -430,7 +438,7 @@ async function initThreeJS() {
   renderer.xr.enabled = !navigator.webdriver; // Keep XR off in automation
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, quality.maxPixelRatio));
   scene = new THREE.Scene();
-  scene.background = new THREE.Color(GRAPH_PALETTE.paper);
+  scene.background = new THREE.Color(getGraphThemeColors(settings.theme).background);
   graphWorld = new THREE.Group();
   graphWorld.name = "xln-graph-world";
   graphWorld.add(dayLight.paper, labelLayer.group);
@@ -528,9 +536,18 @@ function renderFrame(): void {
   const turning = turnCamera();
   controls.update();
   const appearing = placeLabels(now);
+  const pulsing = pulseGrid(now);
   renderer.render(scene, camera);
   perfMonitor.end();
-  if (tableTween || cameraTween || turning || drag || appearing) invalidate();
+  if (tableTween || cameraTween || turning || drag || appearing || pulsing) invalidate();
+}
+/** A final block shows on the grid, where the grid is on. */
+function pulseGrid(nowMs: number): boolean {
+  if (!gridHelper || !gridPulseStart) return false;
+  const pulse = gridPulse(nowMs - gridPulseStart.atMs);
+  gridHelper.material.color.set(gridColor).lerp(new THREE.Color(GRAPH_PALETTE.ink), pulse);
+  gridHelper.material.opacity = gridOpacity + pulse * 0.3;
+  return pulse > 0;
 }
 /** Auto-rotate and the saved rotation speeds: slow turns about the point the camera looks at. */
 function turnCamera(): boolean {
@@ -656,7 +673,7 @@ function placeWorldInRoom(inRoom: boolean): void {
   graphWorld.rotation.x = inRoom ? -Math.PI / 2 : 0;
   [camera.near, camera.far] = inRoom ? [0.05, 100] : TABLE_DEPTH; // The headset cuts what is nearer, too.
   dayLight.placeInRoom(inRoom);
-  scene.background = inRoom ? null : new THREE.Color(GRAPH_PALETTE.paper); // Transparent = passthrough mode
+  scene.background = inRoom ? null : new THREE.Color(getGraphThemeColors(settings.theme).background); // Transparent = passthrough mode
 }
 /** What a person sees first in the headset: how to read the model. */
 function createWelcomePanel(): THREE.Mesh {
@@ -756,8 +773,15 @@ function updateNetworkData() {
     tableTween = { from: shown, startMs: performance.now(), moneyAfterMs: 0 };
   } else if (step !== shownStepIndex) tableTween = null;
   shownStepIndex = step;
+  noteActivity(currentStepMotion());
   redrawTable();
   if (directCamera() && tableTween) tableTween.moneyAfterMs = atSpeed(MONEY_AFTER_CAMERA_MS);
+}
+function noteActivity(motion: NetworkStepMotion | null): void {
+  if (!motion || motion.key === gridPulseStart?.key) return;
+  gridPulseStart = { key: motion.key, atMs: motion.jFinalized > 0 && broadcastEnabled ? performance.now() : -Infinity };
+  const active = new Set(motion.flows.filter(({ kind }) => kind !== "ack").flatMap((flow) => [flow.fromEntityId, flow.toEntityId]));
+  for (const bank of banks) if (active.has(bank.id)) bank.lastActivity = Date.now();
 }
 function clearNetwork() {
   banks = [];
@@ -781,7 +805,7 @@ function tableState(): TableState {
     jurisdictions: jurisdictionViews(),
     deriveDelta: (delta, isLeft) => XLN!.deriveDelta(delta, isLeft),
     unit,
-    lengthPerMinor: moneyScale([...tokenIds].map((tokenId) => ({ tokenId, ...tokenOf(tokenId) })), unit, isRecorded()),
+    lengthPerMinor: moneyScale([...tokenIds].map((tokenId) => ({ tokenId, ...tokenOf(tokenId) })), isRecorded() ? unit : unit * settings.portfolioScale / 5000, isRecorded()),
     barsMode,
     reserveToken: selectedTokenId,
     recorded: isRecorded(),
@@ -814,7 +838,9 @@ function redrawTable(): void {
 function showTable(next: Shown): void {
   shown = next;
   const table = layOutTable({ ...stage!, ...next });
-  if (pieces.show(tablePieces(table))) dayLight.castOver(new THREE.Box3().setFromPoints(tablePoints(table)), stage!.turned);
+  const changed = pieces.show(tablePieces(table));
+  particleCount = tableTween ? pieces.changed : 0;
+  if (changed) dayLight.castOver(new THREE.Box3().setFromPoints(tablePoints(table)), stage!.turned);
 }
 function placeBanks(): void {
   const recorded = isRecorded();
@@ -923,6 +949,10 @@ function viewOfStep(): Pick<TableState, "fadeOf" | "subject"> {
   const [only, ...others] = known.filter((account) => accounts.has(account));
   return { fadeOf, subject: presentMode && only && others.length === 0 && !onChain ? only : null };
 }
+/** The live network shows by itself how its first bank can pay its second. */
+$: paymentRoute = env && !presentMode && !$networkMachineRuntime.selectedStep && mergedRuntimeGraph.nodes.length >= 2
+  ? buildGraphAvailableRoutes({ replicas: graphReplicaProjection, from: mergedRuntimeGraph.nodes[0]!.entityId, to: mergedRuntimeGraph.nodes[1]!.entityId, getEntityShortName })[0]?.path ?? []
+  : [];
 const chainIsSubject = (): boolean => mergedRuntimeGraph.jMachines.some(({ selected }) => (stage?.fadeOf(`depository:${selected.name}`) ?? 0) < 1);
 /** Selection, pointer, and which runtime a step belongs to when several are merged. */
 function marksOnTable(): Map<string, number[]> {
@@ -931,6 +961,7 @@ function marksOnTable(): Map<string, number[]> {
   if (selectedGraphEntityId) mark(selectedGraphEntityId, GRAPH_PALETTE.ink);
   if (selectedConnectionPair) mark(canonicalAccountId(...selectedConnectionPair), GRAPH_PALETTE.ink);
   if (hoveredId && !marks.has(hoveredId)) mark(hoveredId, GRAPH_PALETTE.rail);
+  paymentRoute.slice(1).forEach((id, index) => mark(canonicalAccountId(paymentRoute[index]!, id), getGraphThemeColors(settings.theme).route));
   const step = $networkMachineRuntime.selectedStep;
   if (!presentMode && step && mergedRuntimeGraph.sources.length > 1) {
     const color = new THREE.Color(step.activeRuntimeColor).getHex();
@@ -941,7 +972,9 @@ function marksOnTable(): Map<string, number[]> {
 }
 function bankName(entityId: string): string {
   const projected = String(mergedRuntimeGraph.nodes.find((node) => node.entityId === entityId)?.selected.label || "").trim();
-  return projected && projected.toLowerCase() !== entityId.toLowerCase() ? projected : getEntityShortName(entityId);
+  const name = projected && projected.toLowerCase() !== entityId.toLowerCase() ? projected : getEntityShortName(entityId);
+  const flag = getGraphEntityFlag(findGraphReplicaByEntityId(graphReplicaProjection, entityId)?.signerId);
+  return flag ? `${flag} ${name}` : name;
 }
 /** Inputs a bank still has to send (↑) and to receive (↓). Only the live network has them. */
 function mempoolNote(entityId: string): string {
@@ -1341,7 +1374,7 @@ function handleVrAutoRotateClick(): void {
   bind:container
   {showFpsOverlay}
   {renderFps} {frameTime}
-  entityCount={banks.length} connectionCount={mergedRuntimeGraph.accounts.length} {presentMode}
+  entityCount={banks.length} connectionCount={mergedRuntimeGraph.accounts.length} {particleCount} {presentMode}
   detailsOpen={$networkMachinePresentation?.detailsOpen === true}
   {barsMode} {isVRActive} {tooltip} {dualTooltip}
   scaleRuler={stageScaleRuler} stageBottom={presentMode ? $presentationWindow?.bottom ?? null : null}

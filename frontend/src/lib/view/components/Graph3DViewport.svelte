@@ -13,6 +13,7 @@
   export let frameTime = 0;
   export let entityCount = 0;
   export let connectionCount = 0;
+  export let particleCount = 0;
   export let barsMode: 'close' | 'spread' = 'close';
   export let isVRActive = false;
   export let tooltip: { visible: boolean; x: number; y: number; content: string } = {
@@ -198,7 +199,7 @@
   {/if}
 
   {#if showFpsOverlay}
-    <Graph3DFpsOverlay {renderFps} {frameTime} {entityCount} {connectionCount} {barsMode} onToggleBars={toggleBarsMode} />
+    <Graph3DFpsOverlay {renderFps} {frameTime} {entityCount} {connectionCount} {particleCount} {barsMode} onToggleBars={toggleBarsMode} />
   {/if}
 
   <VRControlsHUD

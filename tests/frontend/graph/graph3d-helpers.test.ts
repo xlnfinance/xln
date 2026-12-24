@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import {
+  buildGraphAvailableRoutes,
   findGraphJReplica,
   findGraphReplicaByEntityId,
   formatGraphDualConnectionAccountInfo,
@@ -201,14 +202,44 @@ describe('graph3d helpers', () => {
     });
   });
 
-  test('extracts graph gossip names and signer ids', () => {
-    const replicas = new Map([['alice:signer-a', { state: { accounts: new Map([['hub', {}]]) } }]]);
+  test('extracts graph gossip names, signer ids, and payment routes', () => {
+    const replicas = new Map([
+      ['alice:signer-a', { state: { accounts: new Map([['hub', {}]]) } }],
+      ['hub:signer-h', { state: { accounts: new Map([['bob', {}], ['alice', {}]]) } }],
+      ['bob:signer-b', { state: { accounts: new Map([['alice', {}]]) } }],
+    ]);
 
     expect(getGraphEntityNameFromGossip({
       getProfiles: () => [{ entityId: 'alice', name: 'Alice Bank' }],
     }, 'alice')).toBe('Alice Bank');
     expect(getGraphSignerIdForEntity(replicas, 'alice')).toBe('signer-a');
     expect(getGraphSignerIdForEntity(replicas, 'missing')).toBe('missing');
+    expect(buildGraphAvailableRoutes({
+      replicas,
+      from: 'alice',
+      to: 'bob',
+      getEntityShortName: (id) => id.toUpperCase(),
+    })).toEqual([
+      {
+        from: 'alice',
+        to: 'bob',
+        path: ['alice', 'hub', 'bob'],
+        type: 'multihop',
+        description: 'ALICE → HUB → BOB',
+        cost: 2,
+        hops: 2,
+      },
+    ]);
+    expect(buildGraphAvailableRoutes({
+      replicas,
+      from: 'alice',
+      to: 'hub',
+      getEntityShortName: (id) => id.toUpperCase(),
+    })[0]).toMatchObject({
+      path: ['alice', 'hub'],
+      type: 'direct',
+      description: 'Direct: ALICE → HUB',
+    });
   });
 
   test('parses scenario timeline sections for the graph overlay', () => {
