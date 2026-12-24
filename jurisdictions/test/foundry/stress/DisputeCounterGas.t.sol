@@ -65,7 +65,7 @@ contract DisputeCounterGasTest is DisputeGasFixture {
                 ),
                 "",
                 starter,
-                keccak256(abi.encode(COUNTER_NONCE, counterProposerIsLeft, newerHash))
+                newerHash
             );
             console.log("start total conservative gas", _submitBudget(0, start));
         }
