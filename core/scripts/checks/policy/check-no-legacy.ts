@@ -127,6 +127,11 @@ const ALLOWLIST: readonly Allowance[] = [
     reason: 'Exact Svelte adapter-static option name for the SPA shell output.',
   },
   {
+    file: 'ui/src/App.tsx',
+    match: '<Suspense fallback={',
+    reason: 'React gives the prop of Suspense this name; there is no second way in our code.',
+  },
+  {
     file: 'core/__tests__/development/frontend/frontend-check-output.test.ts',
     match: "fallback: 'index.html'",
     reason: 'Pins the exact required Svelte adapter-static option above.',
