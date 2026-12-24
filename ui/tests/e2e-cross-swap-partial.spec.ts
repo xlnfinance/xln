@@ -263,11 +263,14 @@ async function disputeToTheMoney(
     await manageDispute(page);
     await page.getByTestId('dispute-prepare').click();
     await page.getByTestId('dispute-prepare-confirm').click();
+    await flowStep('The J-batch opens. Go back to the Account and read its state.');
+    await page.waitForURL('**/batch');
+    await page.goBack();
     await flowStep('The wallet starts the dispute on the other network too.');
     await expect
       .poll(async () => (await disputes()).every(({ startedAt }) => startedAt > 0), { timeout: 60_000 })
       .toBe(true);
-    await expect(page.getByTestId('account-dispute-state')).toContainText('in the Jurisdiction');
+    await expect(page.getByTestId('account-dispute-state')).toContainText('Dispute in progress. Sending and receiving are paused.');
 
     await flowStep('The hub shows on the paying network how much it sold.');
     await expect.poll(paying.ratio, { timeout: 60_000 }).toBeGreaterThan(0n);
