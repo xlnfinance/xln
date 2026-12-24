@@ -55,7 +55,7 @@ afterAll(async () => {
 
 test('every tab names assets by the list of its own network, and nobody waits for the fee of a person', async () => {
   ensureDom();
-  const { ManageSheet } = await import('./ManageSheet');
+  const [{ ManageSheet }, { tokenChoices }] = await Promise.all([import('./ManageSheet'), import('../choices')]);
   const account = hubOn(31337, { domain: ownNetwork });
   const render = (shown: AccountView, tab: 'token' | 'credit' | 'collateral') =>
     renderToStaticMarkup(<ManageSheet account={shown} wallet={wallet} onClose={() => {}} initialTab={tab} initialTokenId={7} />);
@@ -65,7 +65,9 @@ test('every tab names assets by the list of its own network, and nobody waits fo
     expect(render(account, tab)).toContain('The assets of this network are not loaded yet.');
   }
   await loadAssets(ownNetwork);
+  // A closed list draws no rows, so its row is built here from the same assets.
   expect(render(account, 'token')).toContain('data-testid="add-token"');
+  expect(tokenChoices([7]).map(({ name, note }) => [name, note])).toEqual([['EURX', 'Euro']]);
   expect(render(account, 'credit')).toContain('EURX');
   expect(render(account, 'collateral')).toContain('Waiting for the fee of this hub…');
   const person = render({ ...account, isHub: false }, 'collateral');
