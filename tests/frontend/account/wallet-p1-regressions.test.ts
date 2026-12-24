@@ -945,8 +945,8 @@ describe('wallet P1 regressions', () => {
 
     const lendingScreen = readFileSync('ui/src/screens/Lending.tsx', 'utf8');
     expect(lendingScreen).toContain('BROWSER_LENDING_SUBMIT_DEPS');
-    expect(lendingScreen).toContain('<TokenIcon tokenId={pool.tokenId} catalog={tokenCatalog} />');
-    expect(lendingScreen).toContain('<TokenIcon tokenId={loan.tokenId} catalog={tokenCatalog} />');
+    expect(lendingScreen).toContain('<TokenMark tokenId={pool.tokenId} catalog={tokenCatalog} />');
+    expect(lendingScreen).toContain('<TokenMark tokenId={loan.tokenId} catalog={tokenCatalog} />');
     expect(lendingScreen).toContain('formatPoolTotal(state.totals.savingsPrincipal)');
 
     const lendingSubmitSrc = readFileSync('ui/src/runtime/financial/lending-submit.ts', 'utf8');
