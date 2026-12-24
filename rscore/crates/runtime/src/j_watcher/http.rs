@@ -8,6 +8,12 @@ use super::types::{JWatcherError, JsonRpc, MAX_SAFE_INTEGER};
 /// The longest wait for one answer. A node that takes a request and never answers holds its caller no longer.
 const RPC_TIMEOUT: Duration = Duration::from_secs(10);
 
+const MAX_ANSWER_BYTES: u64 = 10 * 1024 * 1024;
+
+/// A node without a limit lists the logs of any gap in one answer. Ours counts as a limit of the node: the page is
+/// halved, so memory follows the step and not the gap. A single block cannot be halved. TS `readRpcBody`.
+const MAX_LOG_PAGE_BYTES: u64 = 4 * 1024 * 1024;
+
 /// Blocking HTTPS JSON-RPC client.
 ///
 /// It is external I/O and never runs inside the deterministic reducer.
@@ -221,12 +227,25 @@ impl JsonRpc for HttpJsonRpc {
         if !response.status().is_success() && status != 400 {
             return Err(JWatcherError::Rpc(format!("HTTP_{status}")));
         }
-        let value: Value = response
-            .body_mut()
-            .read_json()
-            .map_err(|error| JWatcherError::Rpc(error.to_string()))?;
-        decode_response(value)
+        let limit = if is_wide_log_page(method, &request["params"]) {
+            MAX_LOG_PAGE_BYTES
+        } else {
+            MAX_ANSWER_BYTES
+        };
+        let body = response.body_mut().with_config().limit(limit).read_to_vec();
+        let body = body.map_err(|error| match error {
+            ureq::Error::BodyExceedsLimit(MAX_LOG_PAGE_BYTES) => {
+                JWatcherError::RpcRefused("LOG_PAGE_TOO_LARGE".into())
+            }
+            error => JWatcherError::Rpc(error.to_string()),
+        })?;
+        let value = serde_json::from_slice(&body);
+        decode_response(value.map_err(|error| JWatcherError::Rpc(error.to_string()))?)
     }
+}
+
+fn is_wide_log_page(method: &str, params: &Value) -> bool {
+    method == "eth_getLogs" && params[0]["fromBlock"] != params[0]["toBlock"]
 }
 
 fn decode_response(value: Value) -> Result<Value, JWatcherError> {

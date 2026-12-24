@@ -6,7 +6,9 @@ use super::abi::{
     decode_dynamic_log, decode_static_words, entity_word_value, event_kind, hex, into_event,
     require_current_depository_money_abi, safe_uint, token_bool, token_bytes, token_word, uint512,
 };
-use super::log_pages::{max_log_step_blocks, read_in_parallel, read_log_pages};
+use super::log_pages::{
+    MAX_EVENT_BLOCKS_PER_STEP, max_log_step_blocks, read_in_parallel, read_log_pages,
+};
 use super::receipt::{block_height, fixed_hex, safe_u64, validate_block, validate_receipts};
 use super::token_registrations::TokenRegistrations;
 use super::types::{
@@ -25,10 +27,6 @@ use xln_rscore_engine::{
 use xln_rscore_entity_kernel::{
     FinalizedJEventBatch, j_batch::ProofBody as JBatchProofBody, project_finalized_j_event_batch,
 };
-
-/// One poll becomes one Runtime frame, so what it carries is bounded by blocks with events and not by its length. The
-/// rest of the list is dropped with the step, and with it the end that a node with a silent limit may have cut off.
-const MAX_EVENT_BLOCKS_PER_STEP: usize = 256;
 
 pub fn poll_finalized_j_events(
     rpc: &(impl JsonRpc + Sync),
@@ -132,17 +130,23 @@ pub(crate) fn recover_dispute_references(
         block_hash: read_initial_watcher_anchor(rpc, from - 1)?,
         dispute_references: result.dispute_references,
     };
+    let mut window = config.max_blocks_per_poll;
     while cursor.scanned_through < anchor.scanned_through {
-        let to = cursor.scanned_through + config.max_blocks_per_poll;
+        let before = cursor.scanned_through;
+        let to = anchor.scanned_through.min(before + window);
         cursor = read_and_authenticate_range(
             rpc,
             &recovery_config,
             &cursor,
-            cursor.scanned_through + 1,
-            anchor.scanned_through.min(to),
+            before + 1,
+            to,
             RangePurpose::RecoverDisputes,
         )?
         .cursor;
+        // The logs behind the end of a cut step are listed again by the next one. Its size bounds how many.
+        if cursor.scanned_through < to {
+            window = (cursor.scanned_through - before) * 2;
+        }
     }
     if cursor.block_hash != anchor.block_hash {
         return Err(if finalized {
@@ -289,8 +293,13 @@ fn event_index(
     from: u64,
     to: u64,
 ) -> Result<(u64, Index), JWatcherError> {
-    let (through, pages) =
-        read_log_pages(rpc, from, to, |from, to| event_page(rpc, config, from, to))?;
+    let (through, pages) = read_log_pages(
+        rpc,
+        from,
+        to,
+        |from, to| event_page(rpc, config, from, to),
+        Index::len,
+    )?;
     Ok((through, pages.into_iter().flatten().collect()))
 }
 
@@ -426,7 +435,7 @@ fn read_and_authenticate_range(
     };
     let heights = heights.into_iter().collect::<Vec<_>>();
     let read_blocks = |heights: &[u64]| {
-        read_in_parallel(heights, |height| read_block(rpc, *height))?
+        read_in_parallel(heights, |height| read_block(rpc, *height), || false)?
             .into_iter()
             .collect::<Result<Vec<_>, _>>()
     };

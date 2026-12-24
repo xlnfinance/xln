@@ -1,6 +1,6 @@
 import { matchesLogFilter, watcherLogFilters, type LogFilter, type WalletFilter } from './log-filters';
 import { replacedBlockError, RpcTransportUnavailableError } from '../../../protocol/errors/j-adapter-failure';
-import type { LogPageWidths } from './log-pages';
+import { MAX_EVENT_BLOCKS_PER_STEP, type LogPageWidths } from './log-pages';
 import { discoverIndexedLogs, type LogQuorum } from './log-quorum';
 import { mapConcurrent, sendBatchInChunks, type RpcBatchCall, type RpcBatchSend } from '../rpc-utils';
 export type { RpcBatchCall, RpcBatchSend } from '../rpc-utils';
@@ -75,10 +75,6 @@ export class ReceiptAvailabilityError extends RpcTransportUnavailableError {
 }
 
 const ZERO_HASH = `0x${'00'.repeat(32)}`;
-
-/** One step becomes one Runtime input, so what it carries is bounded by blocks with events and not by its length. The
- * rest of the list is dropped with the step, and with it the end that a node with a silent limit may have cut off. */
-const MAX_EVENT_BLOCKS_PER_STEP = 256;
 
 const parseCanonicalBlock = (
   raw: unknown,

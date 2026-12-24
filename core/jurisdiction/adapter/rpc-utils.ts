@@ -136,6 +136,34 @@ export const readRpcBatch = async (
 
 const DEFAULT_RPC_BATCH_TIMEOUT_MS = 5_000;
 
+/** A node without a limit lists the logs of any gap in one answer. Ours counts as a limit of the node: the page is
+ * halved, so memory follows the step and not the gap. A single block cannot be halved and is read whole. */
+const MAX_LOG_PAGE_BYTES = 4 * 1024 * 1024;
+
+const isWideLogPage = ({ method, params }: RpcBatchCall): boolean => {
+  const query = method === 'eth_getLogs' ? params[0] as { fromBlock?: unknown; toBlock?: unknown } | undefined : undefined;
+  return query !== undefined && query.fromBlock !== query.toBlock;
+};
+
+/** Reads the answer to these calls, and gives up a page of logs as soon as it is too large. */
+export const readRpcBody = async (response: Response, calls: readonly RpcBatchCall[]): Promise<unknown> => {
+  if (!response.body || !calls.some(isWideLogPage)) return response.json();
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = '';
+  let bytes = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return JSON.parse(text + decoder.decode()) as unknown;
+    bytes += value.byteLength;
+    if (bytes > MAX_LOG_PAGE_BYTES) {
+      await reader.cancel();
+      throw new RpcAnswerError(`RPC_LOG_PAGE_TOO_LARGE:${MAX_LOG_PAGE_BYTES}`);
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+};
+
 export const isDebugEventEmitter = (value: unknown): value is DebugEventEmitter =>
   typeof value === 'object' &&
   value !== null &&
@@ -175,8 +203,9 @@ export const sendRpcBatch = async (
     // Under 400 a node may still answer each call with an error, for example that a range of logs is too wide for it.
     if (!response.ok && response.status !== 400) throw new RpcTransportUnavailableError(`RPC_BATCH_HTTP_${response.status}`);
     try {
-      json = await response.json();
+      json = await readRpcBody(response, batch);
     } catch (error) {
+      if (error instanceof RpcAnswerError) throw error;
       if ((error as Error)?.name === 'AbortError') throw transportFailure(error);
       throw new RpcTransportUnavailableError('RPC_BATCH_INVALID_RESPONSE', { cause: error });
     }

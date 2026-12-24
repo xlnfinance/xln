@@ -71,7 +71,7 @@ const findNewestLog = async (
   let seen = 0;
   for (let page = 0; page < MAX_LOG_PAGES && seen < blocks; page += 1) {
     const { through, pages } = await readLogPages(reading.widths, OWN_NODE, seen + 1, blocks,
-      (near, far) => readLogs(reading, filter, head - far + 1, head - near + 1), 1);
+      (near, far) => readLogs(reading, filter, head - far + 1, head - near + 1), { maxPages: 1 });
     const found = pages.flat().filter(matches);
     if (found.length > 1) throw new Error(`RECEIPT_LOG_DUPLICATE:${filter.topics.join(':')}`);
     if (found[0]) return found[0];

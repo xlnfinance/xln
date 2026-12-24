@@ -1,5 +1,6 @@
 import {
   JBroadcastReceiptError,
+  RpcAnswerError,
   RpcTransportUnavailableError,
 } from '../../../protocol/errors/j-adapter-failure';
 import { ethers, type Signer } from 'ethers';
@@ -15,6 +16,7 @@ import {
 import {
   decodeRpcResponse,
   readRpcBatch,
+  readRpcBody,
   sendBatchInChunks,
   sendRpcBatch,
   type RpcBatchRequest,
@@ -150,9 +152,9 @@ const TRON_FETCH_TIMEOUT_MS = 10_000;
 const fetchTronJson = async (
   config: JAdapterConfig,
   url: string,
-  request: Readonly<{ body: string; label: string; detail?: string }>,
+  request: Readonly<{ body: string; label: string; detail?: string; call?: RpcBatchCall }>,
 ): Promise<unknown> => {
-  const { body, label, detail = '' } = request;
+  const { body, label, detail = '', call } = request;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), TRON_FETCH_TIMEOUT_MS);
   try {
@@ -173,8 +175,9 @@ const fetchTronJson = async (
     }
     if (!response.ok) throw new RpcTransportUnavailableError(`${label}_HTTP${detail}:${response.status}`);
     try {
-      return await response.json();
+      return await readRpcBody(response, call ? [call] : []);
     } catch (error) {
+      if (error instanceof RpcAnswerError) throw error;
       const timedOut = error instanceof Error && error.name === 'AbortError';
       throw new RpcTransportUnavailableError(`${label}_${timedOut ? 'TIMEOUT' : 'RESPONSE_INVALID'}${detail}`, { cause: error });
     }
@@ -208,6 +211,7 @@ const sendTronRpcCall = async (
   if (!rpcUrl) throw new Error('TRON_RPC_URL_MISSING');
   const payload = await fetchTronJson(config, rpcUrl, {
     body: JSON.stringify(request),
+    call: request,
     label: 'TRON_RPC',
     detail: `:${request.method}`,
   });

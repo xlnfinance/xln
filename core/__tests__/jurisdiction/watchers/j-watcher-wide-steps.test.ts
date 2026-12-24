@@ -1,7 +1,10 @@
 import { expect, test } from 'bun:test';
 import { readAuthenticatedReceiptRange } from '../../../jurisdiction/adapter/receipt-root';
 import { maxLogStepBlocks } from '../../../jurisdiction/adapter/receipt/log-pages';
-import { RpcTransportUnavailableError } from '../../../protocol/errors/j-adapter-failure';
+import { RpcAnswerError, RpcTransportUnavailableError } from '../../../protocol/errors/j-adapter-failure';
+import { createRpcChainIo } from '../../../jurisdiction/adapter/rpc/rpc-chain-io';
+import { readRpcBatch, sendRpcBatch } from '../../../jurisdiction/adapter/rpc-utils';
+import { ethers } from 'ethers';
 import { CHAIN_ID, DEPOSITORY, createCountingNode } from '../../helpers/jurisdiction/counting-node';
 
 type Node = Awaited<ReturnType<typeof createCountingNode>>;
@@ -126,4 +129,67 @@ test('the boundaries that a board signs follow the covered height, not the reque
   expect(heights.at(-1)).toBe(through);
   expect(heights).toContain(through - through % 100);
   expect(heights).toContain(events[0]! + 1);
+});
+
+test('a step stops asking for logs once it holds what it can deliver', async () => {
+  // Every block has events and the node answers 100 blocks at a time: 63 pages would hold 6,300 of them.
+  const events = Array.from({ length: 8_000 }, (_, index) => 1_000 + index);
+  const node = await createCountingNode({ events, maxRange: 100 });
+  const widths = new Map([['', 100]]);
+  const range = await readAuthenticatedReceiptRange(node.send, 1_000, 1_000_000, [DEPOSITORY],
+    { chainId: CHAIN_ID, indexedEvents: { checkpoints: () => [], widths } }, node.sendBatch);
+  expect(range.headers.at(-1)!.jHeight).toBe(events[255]!);
+  expect(range.logs.map(log => log.blockNumber)).toEqual(twoLogsEach(events.slice(0, 256)));
+  // Three pages fill the step, and at most seven more were already on their way.
+  expect(node.pages.length).toBeLessThanOrEqual(10);
+  expect(widths.get('')).toBe(100);
+});
+
+test.each(['rpc', 'tron'] as const)('a %s node cannot fill the memory with the logs of a long gap', async mode => {
+  const chunk = new TextEncoder().encode('0'.repeat(1024 * 1024));
+  /** Of the newest answer, in MiB. */
+  let progress = { sent: 0 };
+  let wanted = Number.POSITIVE_INFINITY;
+  const server = Bun.serve({
+    port: 0,
+    fetch: async request => {
+      const body = await request.json() as { id: number } | { id: number }[];
+      const answer = JSON.stringify({ jsonrpc: '2.0', id: Array.isArray(body) ? body[0]!.id : body.id, result: 'RESULT' });
+      const [head, tail] = (Array.isArray(body) ? `[${answer}]` : answer).split('RESULT') as [string, string];
+      const own = progress = { sent: 0 };
+      const end = wanted;
+      return new Response(new ReadableStream({
+        start: controller => controller.enqueue(new TextEncoder().encode(head)),
+        pull: async controller => {
+          await Bun.sleep(1);
+          if (own.sent < end) {
+            own.sent += 1;
+            controller.enqueue(chunk);
+          } else {
+            controller.enqueue(new TextEncoder().encode(tail));
+            controller.close();
+          }
+        },
+      }));
+    },
+  });
+  const host = `http://127.0.0.1:${server.port}`;
+  const provider = new ethers.JsonRpcProvider(host, 1, { staticNetwork: true });
+  try {
+    const io = createRpcChainIo({ mode, chainId: 1, rpcUrl: host, tronFullHost: host }, provider, new ethers.VoidSigner(ethers.ZeroAddress, provider));
+    const page = (toBlock: string) => [{ method: 'eth_getLogs', params: [{ fromBlock: '0x1', toBlock }] }];
+    const senders = [io.sendAuthenticatedBatch, (calls: ReturnType<typeof page>) => readRpcBatch(calls, batch => sendRpcBatch(host, batch))];
+    for (const send of mode === 'rpc' ? senders : senders.slice(0, 1)) {
+      wanted = Number.POSITIVE_INFINITY;
+      // An error as the answer halves a page, see the tests above.
+      await expect(send(page('0x2'))).rejects.toBeInstanceOf(RpcAnswerError);
+      expect(progress.sent).toBeLessThan(16);
+      // A single block cannot be halved: it is read whole.
+      wanted = 6;
+      expect((await send(page('0x1')) as string[])[0]).toHaveLength(6 * 1024 * 1024);
+    }
+  } finally {
+    provider.destroy();
+    await server.stop(true);
+  }
 });

@@ -89,7 +89,7 @@ export const discoverIndexedLogs = async ({ primary, filters, from, tip, chainId
         // An unusable index answer isn't a contradiction in authenticated receipts.
         throw new RpcTransportUnavailableError('J_LOG_INDEX_UNAVAILABLE', { cause });
       }
-    });
+    }, { eventBlocksOf: page => new Set(page.values()).size });
     return { through, logs: new Map(pages.flatMap(page => [...page])) };
   };
   if (!quorum?.peers.length) return read(OWN_NODE, primary);

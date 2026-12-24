@@ -307,14 +307,20 @@ pub(super) fn refill(
                 "start-block-missing",
             ))?;
         while from <= end {
-            let (through, pages) = read_log_pages(rpc, from, end, |from, to| {
-                let response = rpc.call("eth_getLogs", serde_json::json!([{
+            let (through, pages) = read_log_pages(
+                rpc,
+                from,
+                end,
+                |from, to| {
+                    let response = rpc.call("eth_getLogs", serde_json::json!([{
                     "address":hex(&config.depository_address),"fromBlock":format!("0x{from:x}"),"toBlock":format!("0x{to:x}"),
                     "topics":[[DISPUTE_STARTED_TOPIC,COUNTER_DISPUTE_REGISTERED_TOPIC],[log.topics[1],log.topics[2]],[log.topics[1],log.topics[2]]]
                 }]))?;
-                serde_json::from_value::<Vec<RpcLog>>(response)
-                    .map_err(|e| JWatcherError::RpcResponse(e.to_string()))
-            })?;
+                    serde_json::from_value::<Vec<RpcLog>>(response)
+                        .map_err(|e| JWatcherError::RpcResponse(e.to_string()))
+                },
+                |_| 0,
+            )?;
             from = through + 1;
             for source in pages.into_iter().flatten() {
                 if source.removed != Some(true)

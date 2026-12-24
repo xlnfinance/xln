@@ -98,6 +98,16 @@ test('many events arrive in bounded steps, each once and in order', async () => 
   expect(node.byMethod['eth_getBlockReceipts']).toBe(600);
 });
 
+test.each([5_000, Number.POSITIVE_INFINITY])('the logs listed for a crowded gap grow with the gap and not with its square, at a limit of %d blocks', async maxRange => {
+  const events = Array.from({ length: 3_000 }, (_, index) => 1_000 + index * 7);
+  const { node, poll, heights } = await startWatcher(events, 25_000);
+  node.maxRange = maxRange;
+  await pollUntil(poll, 25_000);
+  expect(heights).toEqual(events);
+  // Each step after a cut one asks for twice what the cut one covered. Listing the whole rest again would be 19,000.
+  expect(node.listedLogs).toBeLessThanOrEqual(3 * events.length);
+}, 30_000);
+
 test.each([
   ['a throttle', 429],
   ['an outage', 502],

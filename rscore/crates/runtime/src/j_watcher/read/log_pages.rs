@@ -8,16 +8,26 @@ use super::types::{JWatcherError, JsonRpc, MAX_SAFE_INTEGER};
 pub(crate) const MAX_LOG_PAGES: usize = 64;
 const CONCURRENT_READS: usize = 8;
 
-/// The answers in order up to the first failure. Nothing above a failure counts, so it is not asked for.
+/// One poll becomes one Runtime frame, so what it carries is bounded by blocks with events and not by its length. The
+/// rest of the list is dropped with the step, and with it the end that a node with a silent limit may have cut off.
+pub(super) const MAX_EVENT_BLOCKS_PER_STEP: usize = 256;
+
+/// The answers in order up to the first failure, or up to what was asked for before `is_enough`. Nothing above a failure
+/// counts, so it is not asked for.
 pub(super) fn read_in_parallel<I: Sync, T: Send>(
     items: &[I],
     read: impl Fn(&I) -> Result<T, JWatcherError> + Sync,
+    is_enough: impl Fn() -> bool + Sync,
 ) -> Result<Vec<Result<T, JWatcherError>>, JWatcherError> {
     let next = AtomicUsize::new(0);
     let failed_at = AtomicUsize::new(items.len());
     let work = || {
         let mut answers = Vec::new();
         loop {
+            // Asked before an item is taken: every item that is taken below a failure is read, and none is left out.
+            if is_enough() {
+                return answers;
+            }
             let index = next.fetch_add(1, Ordering::Relaxed);
             if index >= failed_at.load(Ordering::Acquire) {
                 return answers;
@@ -65,11 +75,13 @@ fn split_pages(mut from: u64, to: u64, width: u64, count: usize) -> Vec<(u64, u6
 /// Reads blocks from `from` on in parallel pages, up to `to` or to the last block before a page that the node refused.
 /// An error as the answer is a refusal of the width. It is halved at once, since the refusal took one round trip and the
 /// pages below it are complete. Every other failure is an outage: nothing of the step counts and the caller waits.
+/// No page is asked for once the pages hold more blocks with events than a step delivers.
 pub(super) fn read_log_pages<T: Send>(
     rpc: &(impl JsonRpc + Sync),
     from: u64,
     to: u64,
     read_page: impl Fn(u64, u64) -> Result<T, JWatcherError> + Sync,
+    event_blocks_of: impl Fn(&T) -> usize + Sync,
 ) -> Result<(u64, Vec<T>), JWatcherError> {
     let known = rpc.log_page_blocks();
     let mut width = known.map_or(MAX_SAFE_INTEGER, |known| known.load(Ordering::Relaxed));
@@ -92,7 +104,16 @@ pub(super) fn read_log_pages<T: Send>(
         let pages = split_pages(through + 1, to, width, count);
         let already_read = complete.len();
         let mut refusal = None;
-        let answers = read_in_parallel(&pages, |(first, last)| read_page(*first, *last))?;
+        let held: usize = complete.iter().map(&event_blocks_of).sum();
+        let event_blocks = AtomicUsize::new(held);
+        let read = |(first, last): &(u64, u64)| {
+            let page = read_page(*first, *last)?;
+            event_blocks.fetch_add(event_blocks_of(&page), Ordering::Relaxed);
+            Ok(page)
+        };
+        let is_enough = || event_blocks.load(Ordering::Relaxed) > MAX_EVENT_BLOCKS_PER_STEP;
+        let answers = read_in_parallel(&pages, read, is_enough)?;
+        let is_whole = answers.len() == pages.len();
         for ((first, last), answer) in pages.iter().zip(answers) {
             match answer {
                 Ok(page) => {
@@ -122,14 +143,16 @@ pub(super) fn read_log_pages<T: Send>(
                 is_refusing = complete.len() == already_read;
             }
             None => {
-                if widest > width {
+                if is_whole && widest > width {
                     width = learn(widest);
                 }
                 is_refusing = false;
             }
         }
         // A step without its last page is full: that page was the wider one.
-        if is_stuck || through >= to || complete.len() >= MAX_LOG_PAGES - 1 {
+        let held: usize = complete.iter().map(&event_blocks_of).sum();
+        let is_full = held > MAX_EVENT_BLOCKS_PER_STEP;
+        if is_stuck || is_full || through >= to || complete.len() >= MAX_LOG_PAGES - 1 {
             return Ok((through, complete));
         }
     }

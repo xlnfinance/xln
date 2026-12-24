@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::super::log_pages::MAX_LOG_PAGES;
 use super::super::types::*;
-use super::super::watcher::{poll_j_range, select_index};
+use super::super::watcher::{poll_j_range, recover_dispute_references, select_index};
 use super::super::{HttpJsonRpc, poll_finalized_j_events, receipt};
 use super::{EVENT_DATA, FakeRpcServer, config, hex_repeat, merge};
 
@@ -23,6 +23,7 @@ struct WideChain {
     refused: AtomicUsize,
     pages: Mutex<Vec<(u64, u64)>>,
     receipt_sets: AtomicUsize,
+    listed: AtomicUsize,
     every_block: bool,
     tron: bool,
 }
@@ -64,6 +65,7 @@ impl WideChain {
             refused: AtomicUsize::new(0),
             pages: Mutex::default(),
             receipt_sets: AtomicUsize::new(0),
+            listed: AtomicUsize::new(0),
             every_block: false,
             tron: false,
         }
@@ -150,6 +152,8 @@ impl JsonRpc for WideChain {
                 }
                 self.pages.lock().unwrap().push((from, to));
                 let logs = self.events.range(from..=to);
+                self.listed
+                    .fetch_add(logs.clone().count(), Ordering::Relaxed);
                 Ok(logs.map(|at| mined(*at)["logs"][0].clone()).collect())
             }
             _ => panic!("unexpected {method}"),
@@ -271,6 +275,21 @@ fn a_crowded_gap_is_cut_into_bounded_polls_and_loses_none() {
 }
 
 #[test]
+fn a_poll_stops_asking_for_logs_once_it_holds_what_it_can_deliver() {
+    // Every block has events and a page has 100 blocks: 63 pages would hold 6,300 of them.
+    let events = (43..8_043).collect::<Vec<_>>();
+    let chain = WideChain::new(1_000_000, events.clone(), 100);
+    chain.page_blocks.store(100, Ordering::Relaxed);
+    let poll = poll_finalized_j_events(&chain, &wide(), &start()).expect("poll");
+    let heights = poll.batches.iter().map(|batch| batch.j_height);
+    assert_eq!(heights.collect::<Vec<_>>(), events[..256]);
+    assert_eq!(poll.cursor.scanned_through, events[255]);
+    // Three pages fill the poll, and at most seven more were already on their way.
+    assert!(chain.pages.lock().unwrap().len() <= 10);
+    assert_eq!(chain.page_blocks.load(Ordering::Relaxed), 100);
+}
+
+#[test]
 fn a_node_that_refuses_one_block_fails_the_poll_and_leaves_no_width() {
     let chain = WideChain::new(1_000, [], 0);
     let mut config = wide();
@@ -345,4 +364,32 @@ fn a_refusal_under_http_400_is_an_answer_and_a_throttle_is_an_outage() {
     for status in [429, 503] {
         assert!(matches!(read(status), Err(JWatcherError::Rpc(_))));
     }
+}
+
+#[test]
+fn a_page_of_logs_that_is_too_large_is_a_refusal_and_a_single_block_is_read_whole() {
+    let server = FakeRpcServer::idle();
+    let client = HttpJsonRpc::new(server.endpoint.as_str()).expect("client");
+    server.mutate(|chain| {
+        let answer = json!("0".repeat(5 * 1024 * 1024));
+        chain.rpc_overrides.insert("eth_getLogs".into(), answer);
+    });
+    let read = |to: &str| client.call("eth_getLogs", json!([{"fromBlock":"0x1", "toBlock":to}]));
+    assert!(matches!(read("0x2"), Err(JWatcherError::RpcRefused(_))));
+    assert!(read("0x1").is_ok());
+}
+
+#[test]
+fn the_logs_listed_for_a_crowded_recovery_grow_with_the_gap_and_not_with_its_square() {
+    let events = (0..3_000).map(|event| 100 + event * 7);
+    let chain = WideChain::new(25_000, events, u64::MAX);
+    let mut anchor = start();
+    anchor.scanned_through = chain.head;
+    let mut block_hash = [0; 32];
+    block_hash[24..].copy_from_slice(&(chain.head + 1).to_be_bytes());
+    anchor.block_hash = Some(block_hash);
+    let recovered = recover_dispute_references(&chain, &wide(), &anchor, 42, Some(43));
+    assert_eq!(recovered.expect("recovery"), anchor);
+    // Listing the whole rest again in each step would be 19,000.
+    assert!(chain.listed.load(Ordering::Relaxed) <= 9_000);
 }

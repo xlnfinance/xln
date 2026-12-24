@@ -26,6 +26,7 @@ export const startCountingTronNode = (options: { events: number[]; head: number;
     intercept: (_call: Call, _answer: unknown): Response | null => null,
     requests: 0,
     byMethod: {} as Record<string, number>,
+    listedLogs: 0,
   };
   // The first eight bytes of a TRON block id are its height.
   const idOf = (height: number): string => ethers.concat([ethers.toBeHex(height, 8),
@@ -56,7 +57,9 @@ export const startCountingTronNode = (options: { events: number[]; head: number;
     const from = Number(query.fromBlock);
     const to = Number(query.toBlock);
     if (to - from > node.maxRange) return new Error(`exceed max block range: ${node.maxRange}`);
-    return ordered.filter(height => height >= from && height <= to).flatMap(height => receiptsAt(height).flatMap(receipt => receipt.logs));
+    const logs = ordered.filter(height => height >= from && height <= to).flatMap(height => receiptsAt(height).flatMap(receipt => receipt.logs));
+    node.listedLogs += logs.length;
+    return logs;
   };
   const server = Bun.serve({
     hostname: '127.0.0.1',

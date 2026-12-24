@@ -20,7 +20,8 @@ export class RpcTransportUnavailableError extends Error {
   }
 }
 
-/** The node answered this one call with a JSON-RPC error. Providers throttle this way under HTTP 200. */
+/** The node answered this one call with a JSON-RPC error, or with more logs than one page may hold. Providers throttle
+ * the first way under HTTP 200. */
 export class RpcAnswerError extends RpcTransportUnavailableError {}
 
 /** Ethers wraps even throttling as CALL_EXCEPTION with "missing revert data".
