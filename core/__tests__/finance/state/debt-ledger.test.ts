@@ -1,3 +1,4 @@
+import { reserveReceivedEvents } from '../../../entity/tx/j-events-observations';
 import { describe, expect, test } from 'bun:test';
 import { readEntityFrameEventMessages } from '../../../entity/frame-events';
 
@@ -408,7 +409,7 @@ describe('debt ledger', () => {
     installJurisdiction(env);
     const state = makeState(ALICE, ALICE_SIGNER);
     state.reserves.set(1, 100n);
-    const [gift, ownBatch, repaid, spent] = ['a1', 'a2', 'a3', 'a4'].map(byte => `0x${byte.repeat(32)}`);
+    const [gift, ownBatch, repaid, spent, repaidAndGift] = ['a1', 'a2', 'a3', 'a4', 'a5'].map(byte => `0x${byte.repeat(32)}`);
     const balance = (transactionHash: string | undefined, newBalance: string, tokenId = 1) => ({
       type: 'ReserveUpdated', transactionHash, data: { entity: ALICE, tokenId, newBalance },
     }) as JurisdictionEvent;
@@ -418,17 +419,39 @@ describe('debt ledger', () => {
       balance(ownBatch, '159'),
       { type: 'HankoBatchProcessed', transactionHash: ownBatch!, data: { entityId: ALICE, batchHash: `0x${'b1'.repeat(32)}`, nonce: 1 } },
       { type: 'DebtCreated', transactionHash: repaid!, data: { debtor: BOB, creditor: ALICE, tokenId: 1, amount: '3', debtIndex: 0, debtSeq: '1' } },
+      { type: 'DebtCreated', transactionHash: repaid!, data: { debtor: BOB, creditor: ALICE, tokenId: 1, amount: '4', debtIndex: 1, debtSeq: '2' } },
       balance(repaid, '162'),
       { type: 'DebtEnforced', transactionHash: repaid!, data: { debtor: BOB, creditor: ALICE, tokenId: 1, amountPaid: '3', remainingAmount: '0', newDebtIndex: 1 } },
       balance(spent, '150'),
+      // One batch of BOB pays the next debt and then sends 5 more.
+      balance(repaidAndGift, '154'),
+      { type: 'DebtEnforced', transactionHash: repaidAndGift!, data: { debtor: BOB, creditor: ALICE, tokenId: 1, amountPaid: '4', remainingAmount: '0', newDebtIndex: 2 } },
+      balance(repaidAndGift, '159'),
     ];
     const data = buildJEventRangeData(state, { ...makeJEventInput(env, ALICE, ALICE_SIGNER, events[0]!, 20, gift!), events }, env);
     const result = await applyEntityTx(env, state, { type: 'j_event', data });
-    expect([...result.newState.reserves]).toEqual([[1, 150n], [2, 7n]]);
+    expect([...result.newState.reserves]).toEqual([[1, 159n], [2, 7n]]);
     expect(result.candidateEffects.flatMap(effect =>
       effect.kind === 'runtimeEvent' && effect.eventName === 'ReserveReceived' ? [effect.data] : [])).toEqual([
       { entityId: ALICE, tokenId: 1, amount: 9n, txHash: gift },
       { entityId: ALICE, tokenId: 2, amount: 7n, txHash: gift },
+      { entityId: ALICE, tokenId: 1, amount: 5n, txHash: repaidAndGift },
     ]);
+  });
+
+  test('a settlement that this side signed names its own money, a deposit of the peer into the Account does not', () => {
+    const state = makeState(ALICE, ALICE_SIGNER);
+    state.accounts = new Map([[BOB, { state: { settlementWorkspace: { nonceAtSign: 3 } } }]]) as unknown as typeof state.accounts;
+    const [leftEntity, rightEntity] = [ALICE, BOB].sort() as [string, string];
+    const receipts = (nonce: number, tokenId = 1) => {
+      const block = [
+        { type: 'ReserveUpdated', transactionHash: '0xa1', data: { entity: ALICE, tokenId: 1, newBalance: '9' } },
+        { type: 'AccountSettled', transactionHash: '0xa1', data: {
+          leftEntity, rightEntity, tokenId, leftReserve: '0', rightReserve: '0', collateral: '0', ondelta: '0', nonce,
+        } },
+      ] as JurisdictionEvent[];
+      return reserveReceivedEvents(state, block[0]!, block).length;
+    };
+    expect([receipts(3), receipts(2), receipts(3, 2)]).toEqual([0, 1, 1]);
   });
 });

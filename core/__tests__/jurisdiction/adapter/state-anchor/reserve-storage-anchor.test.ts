@@ -4,13 +4,14 @@ import { ethers } from 'ethers';
 
 import type { EntityState, JurisdictionConfig } from '../../../../entity/types';
 import { generateLazyEntityId } from '../../../../entity/factory';
-import { applyReserveUpdatedJEvent } from '../../../../entity/tx/j-events-observations';
+import { applyReserveUpdatedJEvent, reserveReceivedEvents } from '../../../../entity/tx/j-events-observations';
 import { applyHankoBatchProcessedEvent } from '../../../../entity/tx/j-events-batch';
 import type { FinalizedJEventContext } from '../../../../entity/tx/j-events';
 import { prepareSignedBatch } from '../../../../hanko/batch';
 import { createJAdapter, createXlnJsonRpcProvider } from '../../../../jurisdiction/adapter';
 import type { JAdapter } from '../../../../jurisdiction/adapter/types';
 import { rawEventToJEvents } from '../../../../jurisdiction/adapter/events/j-event-payloads';
+import { isEventRelevantToEntity } from '../../../../jurisdiction/adapter/events/event-relevance';
 import { decodeJEventLog } from '../../../../jurisdiction/machine/events/log-decoder';
 import {
   buildReserveAnchorRoot,
@@ -185,6 +186,46 @@ test('history reserve fold and eth_getProof storage agree after mints, signed R2
   await expect(readReserveAnchor({
     send, jurisdiction, blockNumber: settled.number, authenticatedBlockHash: settled.hash, entityIds: [payer, payer],
   })).rejects.toThrow('RESERVE_ANCHOR_ENTITY_DUPLICATE');
+}, 60_000);
+
+// The payee sees a foreign batch only as the events that name the payee, exactly as its watcher delivers them.
+test('money from the batch of another Entity is a receipt, also beside a deposit into their common Account', async () => {
+  const jAdapter = adapter!;
+  const signer = ethers.Wallet.createRandom();
+  const payer = generateLazyEntityId([signer.address], 1n).toLowerCase();
+  const payee = ethers.hexlify(ethers.randomBytes(32)).toLowerCase();
+  await jAdapter.debugFundReserves(payer, 1, 1_000n);
+  const payeeState = { entityId: payee, reserves: new Map(), accounts: new Map() } as unknown as EntityState;
+  const receipts: unknown[] = [];
+  let nonce = 0n;
+  const mine = async (fill: (batch: ReturnType<typeof createEmptyBatch>) => void): Promise<void> => {
+    const batch = createEmptyBatch();
+    fill(batch);
+    const signed = prepareSignedBatch(batch, payer, signer.privateKey, BigInt(CHAIN_ID), jAdapter.addresses.depository, nonce);
+    await jAdapter.processBatch(payer, signed.encodedBatch, signed.hankoData, signed.nextNonce);
+    nonce = signed.nextNonce;
+    const { number } = await mined();
+    const logs = await provider.getLogs({ address: jAdapter.addresses.depository, fromBlock: number, toBlock: number });
+    const raw = logs.map(log => decodeJEventLog(log, jAdapter.depository.interface, {
+      blockNumber: log.blockNumber, blockHash: log.blockHash, transactionHash: log.transactionHash, logIndex: log.index,
+    }, 'RESERVE_RECEIPT_LOG_DECODE'));
+    expect(raw.map(event => event.name)).toContain('HankoBatchProcessed');
+    const block = raw.filter(event => isEventRelevantToEntity(event, payee)).flatMap(event => rawEventToJEvents(event, payee));
+    for (const event of block) {
+      receipts.push(...reserveReceivedEvents(payeeState, event, block).map(effect => effect.kind === 'runtimeEvent' && effect.data?.['amount']));
+      if (event.type !== 'ReserveUpdated') continue;
+      applyReserveUpdatedJEvent({
+        entityState: payeeState, newState: payeeState, event, blockNumber: number, transactionHash: event.transactionHash,
+      } as unknown as FinalizedJEventContext);
+    }
+  };
+  await mine(batch => batch.reserveToReserve.push({ receivingEntity: payee, tokenId: 1, amount: 50n }));
+  expect(receipts).toEqual([50n]);
+  await mine(batch => {
+    batch.reserveToReserve.push({ receivingEntity: payee, tokenId: 1, amount: 60n });
+    batch.reserveToCollateral.push({ tokenId: 1, receivingEntity: payer, pairs: [{ entity: payee, amount: 200n }] });
+  });
+  expect(receipts).toEqual([50n, 60n]);
 }, 60_000);
 
 // Replay nonces (Depository entityNonces, EntityRegistry entityActionNonces):
