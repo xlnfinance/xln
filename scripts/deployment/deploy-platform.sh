@@ -335,6 +335,7 @@ cat > "$STATE_ROOT/records/$RECORD_SHA256.json"'
 run_mainnet_host() {
   ssh "$REMOTE_HOST" "EXPECTED_DEPLOY_SHA='$1'; STATE_ROOT='$MAINNET_STATE_ROOT'; RECORD_SHA256='$MAINNET_RECORD_SHA256'; ORIGIN='$MAINNET_ORIGIN'
 TVM_ARCHIVE='/tmp/${PREBUILT_TVM_ARCHIVE##*/}'; WEB_ARCHIVE='/tmp/${PREBUILT_FRONTEND_ARCHIVE##*/}'
+$(declare -f xln_require_free_disk)
 $(cat "$REPO_ROOT/scripts/operations/mainnet-release.sh")"
 }
 
@@ -1260,9 +1261,12 @@ prove_custody_identity() {
   return 1
 }
 
-# The stack that serves is ended only after the next start is known to find its own ledger: a rollout that would
-# leave Custody refused at its claim stops here with every process still running. A reset deletes that ledger.
+# The stack that serves is ended only after the next start is known to find its own ledger and enough free disk: a
+# rollout that would leave Custody refused at its claim, or the server refused at its disk check, stops here with every
+# process still running. A reset deletes that ledger.
 end_production_stack() {
+  local rdb_root="${XLN_RDB_ROOT:-${XLN_STATE_ROOT:-/var/lib/xln}/rdb}"
+  xln_require_free_disk deploy / "$rdb_root" "${XLN_JDB_ROOT:-${XLN_STATE_ROOT:-/var/lib/xln}/jdb}" || return 1
   if [ "$RESET_PRODUCTION_MESH" != "1" ]; then prove_custody_identity || return 1; fi
   end_production_services "$1"
 }
@@ -1341,7 +1345,7 @@ run_local_deploy() {
       run_or_fail_deploy "failed to enforce nginx site consistency" ensure_production_nginx_site_consistency
       run_or_fail_deploy "failed to pause production explorer backend" pause_production_explorer_backend
       mkdir -p logs
-      run_or_fail_deploy "the Custody identity is unproven, this stack did not end or another process holds one of its ports" end_production_stack 60
+      run_or_fail_deploy "the disk is too full to start again, the Custody identity is unproven, this stack did not end or another process holds one of its ports" end_production_stack 60
 
       export XLN_STATE_ROOT="${XLN_STATE_ROOT:-/var/lib/xln}"
       export XLN_JDB_ROOT="${XLN_JDB_ROOT:-$XLN_STATE_ROOT/jdb}"
@@ -1418,6 +1422,7 @@ run_local_deploy() {
     else
       # Recreate from the wrapper on every non-fresh deploy. Restarting the existing PM2
       # entry can preserve an old direct command/env and silently drop wrapper defaults.
+      run_or_fail_deploy "the disk is too full to start again" xln_require_free_disk deploy /
       run_or_fail_deploy "PM2 still runs xln-server" end_pm2_process xln-server
       start_xln_server
     fi
@@ -1471,11 +1476,18 @@ if [ -n "$REMOTE_HOST" ]; then
     echo "DEPLOY_PINNED_BUN_INVALID:$pinned_bun" >&2
     exit 1
   fi
+  # The checkout and the web files change before the host runs its own script; a full disk must refuse before that.
+  remote_disk_check=""
+  if [ "$FRONTEND_ONLY" = "0" ] && [ "$RPC_PROXY_ONLY" = "0" ]; then
+    remote_disk_check="$(declare -f xln_require_free_disk)
+xln_require_free_disk deploy /"
+  fi
   # The same preservation guard runs in real-Git regression fixtures. Inline its
   # current bytes because the remote checkout still contains the previous release.
   remote_cmd="set -e; XLN_DIR=\"\"; if [ -d /root/xln ]; then XLN_DIR=/root/xln; elif [ -d \"\$HOME/xln\" ]; then XLN_DIR=\"\$HOME/xln\"; else echo 'REMOTE_DEPLOY_CHECKOUT_MISSING' >&2; exit 1; fi; cd \"\$XLN_DIR\"; PATH=\"\$PATH:\$HOME/.bun/bin\"; XLN_PINNED_BUN_DIR=\"\$HOME/.local/share/xln/toolchains/bun-${pinned_bun#bun@}\"; if [ -x \"\$XLN_PINNED_BUN_DIR/bun\" ]; then PATH=\"\$XLN_PINNED_BUN_DIR:\$PATH\"; fi; EXPECTED_DEPLOY_SHA='$EXPECTED_DEPLOY_SHA'; ALLOW_ANCESTOR_ROLLBACK='$ALLOW_ANCESTOR_ROLLBACK';
 $(declare -f refuse_mainnet_host)
 refuse_mainnet_host
+$remote_disk_check
 KEEP_CHAINS=$((1 - RESET_PRODUCTION_MESH))
 $(cat "$SCRIPT_DIR/prepare-remote-main.sh")
 EXTRA_ROLLBACK_ARG=''

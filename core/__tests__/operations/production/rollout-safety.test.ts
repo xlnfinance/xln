@@ -68,7 +68,7 @@ if [ "$name $1" = "bun scripts/verification/require-green-ci.ts" ]; then exit "\
 if [ "$name" = bun ] && [ "\${FAIL_CLEAN:-0}" = 1 ]; then exit 42; fi
 if [ "$name $1" = "pm2 jlist" ]; then echo '[]'; fi`);
   for (const name of ['bun', 'git', 'ssh', 'scp', 'pm2']) symlinkSync(join(bin, 'recorded'), join(bin, name));
-  for (const name of ['bash', 'date', 'dirname', 'basename', 'cat', 'grep', 'jq', 'lsof', 'mktemp', 'rm', 'sh', 'ps', 'tr', 'sleep']) symlinkSync(Bun.which(name)!, join(bin, name));
+  for (const name of ['bash', 'date', 'dirname', 'basename', 'cat', 'grep', 'jq', 'df', 'awk', 'lsof', 'mktemp', 'rm', 'sh', 'ps', 'tr', 'sleep']) symlinkSync(Bun.which(name)!, join(bin, name));
   writeFileSync(calls, '');
   const result = Bun.spawnSync({
     cmd: ['/bin/bash', join(root, 'scripts/deployment/deploy-platform.sh'), ...args],
@@ -460,6 +460,35 @@ test('I1: a rollout whose seed files do not make the entity the ledger holds sto
   // A reset deletes the ledger it would compare with.
   proceeds(wrong, '1');
 }, 120_000);
+
+test('a rollout asks for the disk space of the next start before the host changes and before it ends anything', () => {
+  const dir = tempDir();
+  const calls = join(dir, 'calls');
+  writeFileSync(calls, '');
+  stub(dir, 'pm2', 'echo "$*" >> "$CALLS"\nif [ "$1" = jlist ]; then echo "[]"; fi');
+  // The store volume is the short one; the system volume has space.
+  stub(dir, 'df', 'echo Filesystem; echo "$*" | grep -q "$XLN_RDB_ROOT" && echo "/dev/b 9 9 $STORE_FREE 9% /b"; echo "/dev/a 9 9 9999999 9% /"');
+  const functions = deployFunctions('prove_custody_identity', 'end_pm2_process', 'end_production_services', 'end_production_stack');
+  const end = (free: number) => startLibrary('source "$FUNCTIONS"; PRODUCTION_SERVICE_PORTS=(1); end_production_stack 30', {
+    FUNCTIONS: functions, CALLS: calls, PATH: `${dir}:${process.env['PATH']}`, XLN_START_BUN: process.execPath,
+    XLN_RDB_ROOT: join(dir, 'rdb'), RESET_PRODUCTION_MESH: '1', STORE_FREE: String(free),
+  });
+  const low = end(5 * 1024 * 1024 - 1);
+  expect(low.code).not.toBe(0);
+  expect(low.stderr).toContain('INSUFFICIENT_DISK_FREE available_kb=5242879 required_kb=5242880');
+  expect(readFileSync(calls, 'utf8')).toBe('');
+  const enough = end(5 * 1024 * 1024);
+  expect(enough.code, enough.stderr).toBe(0);
+  expect(readFileSync(calls, 'utf8')).toStartWith('delete xln-server\n');
+
+  // Web files and the checkout change before the host runs its own script, so the first question comes earlier.
+  for (const [name, asks] of [['deploy:prod', true], ['deploy:prod:runtime', true], ['deploy:prod:reset-mesh', true], ['deploy:prod:frontend', false]] as const) {
+    const host = runDeploy(packageScriptArgs(name)).calls.find(call => call.startsWith('ssh root@xln.finance '))!;
+    const question = host.indexOf('\nxln_require_free_disk deploy /\n');
+    expect(question > 0, name).toBe(asks);
+    expect(question, name).toBeLessThan(host.indexOf('git fetch --no-tags origin main'));
+  }
+}, 30_000);
 
 test('I2: no shell holds the Custody seed: the managed start passes a path and a rollout refuses seeds in its environment', () => {
   const sentinel = `sentinel-${'ab'.repeat(28)}`;

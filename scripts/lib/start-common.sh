@@ -101,6 +101,18 @@ xln_assert_ports_available() {
   for port in "$@"; do xln_assert_port_available "$port" "$prefix" || return 1; done
 }
 
+# A start refuses a disk with less free space than this (`assertMinDiskFree` in core/support/storage-monitor.ts), so
+# a rollout asks the same question before it ends the stack that serves. The volume with the least space decides.
+# Also sent to the hosts by deploy-platform.sh, so it uses nothing else of this file.
+xln_require_free_disk() {
+  local prefix="$1" required_kb="$((${XLN_MIN_DISK_FREE_BYTES:-5368709120} / 1024))" available_kb
+  shift
+  available_kb="$(df -Pk "$@" | awk 'NR > 1 && (least == "" || $4 < least) { least = $4 } END { print least + 0 }')" || true
+  if [ "$available_kb" -ge "$required_kb" ]; then return 0; fi
+  echo "[$prefix] INSUFFICIENT_DISK_FREE available_kb=$available_kb required_kb=$required_kb" >&2
+  return 1
+}
+
 # Invariant I3: a start or a rollout never ends a process it finds by name, command line or port. Every child of
 # a stack ends itself after losing its parent: it notices within 5 s and is gone at most 20 s later even when its
 # own shutdown hangs (SHUTDOWN_HARD_DEADLINE_MS in core/support/process/parent-watch.ts), 25 s in all. Callers

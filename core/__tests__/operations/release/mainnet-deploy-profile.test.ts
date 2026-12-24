@@ -215,7 +215,8 @@ test('one command uploads, hands the release to the host and then proves the com
     const host = result.calls[at('pm2 start')]!;
     const uploads = result.calls.filter(call => call.startsWith('scp ')).map(call => call.split('bank@host.example:')[1]);
     expect(host).toStartWith(`ssh bank@host.example EXPECTED_DEPLOY_SHA='${'a1'.repeat(20)}'; STATE_ROOT='/var/lib/xln-mainnet'; ` +
-      `RECORD_SHA256='${sha256}'; ORIGIN='https://bank.example'\nTVM_ARCHIVE='${uploads[0]}'; WEB_ARCHIVE='${uploads[1]}'\n#!`);
+      `RECORD_SHA256='${sha256}'; ORIGIN='https://bank.example'\nTVM_ARCHIVE='${uploads[0]}'; WEB_ARCHIVE='${uploads[1]}'\nxln_require_free_disk () `);
+    expect(host).toContain(readFileSync(join(repoRoot, 'scripts/operations/mainnet-release.sh'), 'utf8').trim());
     for (const word of ['reset-mesh', '--fresh', 'start-server.sh', 'start-anvil', 'pkill', './scripts/deployment/deploy-platform.sh', 'rm -rf']) expect(host).not.toContain(word);
     const smoke = result.calls[at('prod-health-smoke.ts')]!;
     expect(smoke).toContain(`https://bank.example --expected-git-head ${'a1'.repeat(20)} --require-clean-source --expected-hubs 3`);

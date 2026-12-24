@@ -7,6 +7,11 @@ const repoRoot = resolve(import.meta.dir, '../../../..');
 const cleanups: Array<() => void> = [];
 afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup(); });
 
+/** What the deploy script sends to the host: the shared functions, then the release script. */
+const hostScript = Bun.spawnSync({
+  cmd: ['/bin/bash', '-c', 'source scripts/lib/start-common.sh; declare -f xln_require_free_disk; cat scripts/operations/mainnet-release.sh'], cwd: repoRoot,
+}).stdout.toString();
+
 const write = (path: string, text: string, mode = 0o644): void => {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, text);
@@ -33,6 +38,14 @@ const createHost = () => {
   pid) cat "$HOME/running" 2>/dev/null ;;
   start) echo 4242 > "$HOME/running" ;;
 esac\nexit 0\n`, 0o755);
+  // Free KiB, one line per question; the last line answers every later one.
+  const setFree = (...kib: number[]): void => writeFileSync(join(home, 'free'), kib.map(value => `${value}\n`).join(''));
+  setFree(50_000_000);
+  write(join(home, 'bin/df'), `#!/bin/sh
+echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'
+echo "/dev/disk 99999999 1 $(head -1 "$HOME/free") 1% /"
+if [ "$(wc -l < "$HOME/free")" -gt 1 ]; then sed 1d "$HOME/free" > "$HOME/free.next" && mv "$HOME/free.next" "$HOME/free"; fi
+`, 0o755);
 
   command(home, 'git', 'init', '--bare', '-b', 'main', 'origin.git');
   command(home, 'git', 'clone', 'origin.git', 'work');
@@ -55,7 +68,7 @@ esac\nexit 0\n`, 0o755);
   const run = (env: Record<string, string>, failAt: string) => {
     writeFileSync(calls, '');
     const result = Bun.spawnSync({
-      cmd: ['/bin/sh', join(repoRoot, 'scripts/operations/mainnet-release.sh')], cwd: home, stdout: 'pipe', stderr: 'pipe',
+      cmd: ['/bin/sh', '-c', hostScript], cwd: home, stdout: 'pipe', stderr: 'pipe',
       env: { PATH: `${join(home, 'bin')}:${process.env['PATH']}`, HOME: home, STATE_ROOT: '/state', CALLS: calls, FAIL_AT: failAt, ...env },
     });
     return { code: result.exitCode, out: result.stdout.toString(), err: result.stderr.toString(), calls: readFileSync(calls, 'utf8').split('\n').filter(Boolean) };
@@ -76,7 +89,7 @@ esac\nexit 0\n`, 0o755);
   };
   const marker = (name: string): string | null => existsSync(join(releases, name)) ? readFileSync(join(releases, name), 'utf8').trim() : null;
   return {
-    home, releases, publish, rollout, marker,
+    home, releases, publish, rollout, marker, setFree,
     rollback: (failAt = 'never') => run({ EXPECTED_DEPLOY_SHA: '' }, failAt),
     serves: (commit: string) => ['frontend/build/index.html', 'ui/dist/index.html', 'jurisdictions/build-tron/contracts.json']
       .map(file => readFileSync(join(releases, commit, file), 'utf8')),
@@ -171,4 +184,39 @@ test('a release that never became healthy is neither a way back nor kept after t
   // A way back that fails its own health check stays the way back.
   expect(host.rollback('*watch-prod-bootstrap.ts*').code).toBe(41);
   expect(host.marker('previous')).toBe(`${commits[0]} record1 https://v1.example`);
+}, 30_000);
+
+test('a disk below what the next start requires refuses an update and a way back while the old release runs', () => {
+  const host = createHost();
+  const commits = [1, 2].map(version => {
+    const commit = host.publish(version);
+    expect(host.rollout(version, commit).code).toBe(0);
+    return commit;
+  });
+  const markers = [`${commits[1]} record2 https://v2.example`, `${commits[0]} record1 https://v1.example`];
+  const enough = 5 * 1024 * 1024;
+  const third = host.publish(3);
+
+  host.setFree(enough - 1);
+  const refused = host.rollout(3, third);
+  expect([refused.code, refused.calls]).toEqual([1, []]);
+  expect(refused.err).toContain(`INSUFFICIENT_DISK_FREE available_kb=${enough - 1} required_kb=${enough}`);
+  // Nothing of the new release may take the last space of a serving one.
+  expect(host.folders()).toEqual([...commits].sort());
+
+  // Installing the release took the space.
+  host.setFree(enough, enough - 1);
+  const filled = host.rollout(3, third);
+  host.setFree(enough - 1);
+  const back = host.rollback();
+  for (const late of [filled, back]) {
+    expect(late.code).toBe(1);
+    expect(late.err).toContain('INSUFFICIENT_DISK_FREE');
+    expect(late.calls.some(call => call.includes('--preflight-jurisdictions'))).toBe(true);
+    expect(late.calls.filter(call => call.includes(' pm2 '))).toEqual([]);
+  }
+  expect([host.marker('healthy'), host.marker('previous')]).toEqual(markers);
+
+  host.setFree(enough);
+  expect(host.rollout(3, third).code).toBe(0);
 }, 30_000);

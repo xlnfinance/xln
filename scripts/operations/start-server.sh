@@ -139,12 +139,7 @@ mkdir -p "$XLN_MESH_DB_ROOT"
 mkdir -p "$ANVIL_TMPDIR"
 xln_ensure_jurisdictions_path "$XLN_JURISDICTIONS_PATH"
 
-available_kb="$(df -Pk / | awk 'NR==2 { print $4 }')"
-required_kb="$((XLN_MIN_DISK_FREE_BYTES / 1024))"
-if [ "${available_kb:-0}" -lt "$required_kb" ]; then
-  echo "[start-server] INSUFFICIENT_DISK_FREE available_kb=${available_kb:-0} required_kb=$required_kb" >&2
-  exit 1
-fi
+xln_require_free_disk start-server /
 
 # The orchestrator ends its own stale Hub and maker processes by their leases; these three listeners have none.
 # 30 s is longer than the 25 s a child of the previous server can last after it (see xln_wait_ports_released).

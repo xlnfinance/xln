@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Inlined by deploy-platform.sh and run on the real-funds host. It starts EXPECTED_DEPLOY_SHA, or, when that is empty,
-# the last healthy release before the running one.
+# Inlined by deploy-platform.sh, after the shared functions it calls, and run on the real-funds host. It starts
+# EXPECTED_DEPLOY_SHA, or, when that is empty, the last healthy release before the running one.
 #
 # Every release is a folder of its own beside the checkout, with its packages, web files and TRON build. The folder
 # that serves is not written to, so everything that can refuse a release does so while the old one still runs, and the
@@ -12,6 +12,8 @@ releases="$HOME/xln-releases"
 
 if [ -n "$EXPECTED_DEPLOY_SHA" ]; then
   trap 'rm -f "$TVM_ARCHIVE" "$WEB_ARCHIVE"' EXIT
+  # A new release must not take the last space of the one that serves.
+  xln_require_free_disk mainnet-release "$HOME" "$STATE_ROOT"
   cd "$HOME/xln"
   git fetch --no-tags origin main
   [ "$(git rev-parse FETCH_HEAD)" = "$EXPECTED_DEPLOY_SHA" ] || { echo REMOTE_DEPLOY_NOT_MAIN_TIP >&2; exit 1; }
@@ -40,6 +42,10 @@ bash scripts/operations/start-mainnet.sh --plan "$record" "$2" "$3"
 bun core/node/orchestrator/orchestrator.ts --preflight-jurisdictions "$record"
 if [ -n "$EXPECTED_DEPLOY_SHA" ]; then
   bash scripts/deployment/web-artifacts.sh install "$WEB_ARCHIVE"
+fi
+# The new process would refuse a full disk only after the old one is gone, so the release refuses it first.
+xln_require_free_disk mainnet-release "$HOME" "$STATE_ROOT"
+if [ -n "$EXPECTED_DEPLOY_SHA" ]; then
   # A release that never became healthy is not a way back.
   if [ -f ../healthy ] && [ "$(cat ../healthy)" != "$release" ]; then mv ../healthy ../previous; fi
 fi

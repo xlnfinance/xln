@@ -312,7 +312,8 @@ Then, from a clean checkout of a published commit:
    `jurisdictions/scripts/fund-demo-wallet.ts` funds a test wallet and must not be used here.
 4. Run the command. It checks the record, builds and uploads the web files and puts the release into its own folder on
    the host, `$HOME/xln-releases/<commit>`. There it validates every secret and compares the contract code on both chains
-   with this build. A refusal up to this point leaves the running release as it is. Only then does the command replace the
+   with this build. A host with less than 5 GiB free is refused too, because the new process would not start on it.
+   A refusal up to this point leaves the running release as it is. Only then does the command replace the
    `xln-mainnet` pm2 process and wait for health.
 
    ```bash
