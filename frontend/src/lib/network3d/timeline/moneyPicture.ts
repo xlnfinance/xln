@@ -22,12 +22,13 @@ export const holderOf = (key: string, replica: MoneyHolder): string => String(re
 
 const inText = (value: unknown): string => JSON.stringify(value, (_, part: unknown) => (typeof part === 'bigint' ? String(part) : part));
 
-/** Everything about an account that its bar shows. */
+/** Everything about an account that its bar shows. A currency without money or credit has no bar. */
 const accountMoney = (account: AccountMoney): unknown[] => [
   Boolean(account.activeDispute),
-  [...account.state.deltas].map(([tokenId, { collateral, ondelta, offdelta, leftCreditLimit, rightCreditLimit, leftHold, rightHold }]) => (
-    [tokenId, collateral, ondelta + offdelta, leftCreditLimit, rightCreditLimit, leftHold, rightHold]
-  )),
+  [...account.state.deltas].flatMap(([tokenId, { collateral, ondelta, offdelta, leftCreditLimit, rightCreditLimit, leftHold, rightHold }]) => {
+    const shown = [collateral, ondelta + offdelta, leftCreditLimit, rightCreditLimit, leftHold, rightHold];
+    return shown.some((amount) => amount !== 0n) ? [[tokenId, ...shown]] : [];
+  }),
 ];
 
 const accountPictures = (replicas: MoneyHolders): Map<string, string> => new Map([...replicas].flatMap(([key, replica]) => (
