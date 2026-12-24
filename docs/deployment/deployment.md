@@ -400,7 +400,7 @@ proxying is fine.
 
 Recommended expectation:
 
-- `xln` or `xln-server` for the core/orchestrator
+- `xln-server` for the core/orchestrator (`xln-mainnet` on a real-funds host)
 - `xln-custody` for the custody stack when enabled
 - `xln-anvil` for local anvil/testnet if used
 - `xln-relay` only if relay is still deployed as a separate process
@@ -413,7 +413,7 @@ relay deploy path alive just because an older doc mentioned it.
 If relay remains separate:
 
 ```bash
-pm2 start core/network/relay/standalone-server.ts \
+pm2 start core/node/network/relay/standalone-server.ts \
   --name xln-relay \
   --interpreter bun \
   -- --port 9000 --host 127.0.0.1

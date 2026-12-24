@@ -126,10 +126,20 @@ test('public aggregated health strips child process ids and hub runtime ids', ()
         fatal: false,
       },
     },
-    hubs: [{ name: 'H1', runtimeId: 'runtime-secret', entityId: '0xhub', accounts: 100, online: true }],
+    hubs: [{
+      name: 'H1', runtimeId: 'runtime-secret', entityId: '0xhub', accounts: 100, online: true,
+      refusals: [{ what: 'payment', why: 'The receiver was offline', count: 2, lockId: 'runtime-secret' }],
+    }],
+    stalledChains: [1],
+    tower: { ok: false, restartCount: 2, fees: [{ chainId: 1, ok: false, answers: 0, failedReads: 0 }] },
   });
   const body = JSON.stringify(publicPayload);
 
+  expect(publicPayload).toMatchObject({
+    stalledChains: [1],
+    hubs: [{ name: 'H1', refusals: [{ what: 'payment', why: 'The receiver was offline', count: 2 }] }],
+  });
+  expect(publicPayload['tower']).toEqual({ ok: false, fees: [{ chainId: 1, ok: false, answers: 0 }] });
   expect(body).not.toContain('runtime-secret');
   expect(body).not.toContain('owner-secret');
   expect(body).not.toContain('/secret/db');

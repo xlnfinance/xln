@@ -41,6 +41,20 @@ test('postJson and getJson abort when response body stalls after headers arrive'
   );
 });
 
+test('a red tower is still a tower, and any other failing server is not one', async () => {
+  (globalThis as { window?: unknown }).window = { location: { href: 'http://127.0.0.1:8080/ui/' } };
+  const answer = (payload: unknown, status: number): void => {
+    globalThis.fetch = Object.assign(async () => Response.json(payload, { status }), originalFetch);
+  };
+  // It keeps encrypted copies as before. It cannot promise an answer to a dispute.
+  answer({ ok: false, service: 'xln-watchtower', towerId: 'poor' }, 503);
+  expect(await towerHealth('http://127.0.0.1:9')).toMatchObject({ towerId: 'poor', answersDisputes: false });
+  answer({ ok: true, service: 'xln-watchtower', towerId: 'funded' }, 200);
+  expect(await towerHealth('http://127.0.0.1:9')).toMatchObject({ towerId: 'funded', answersDisputes: true });
+  answer({ ok: false }, 503);
+  await expect(towerHealth('http://127.0.0.1:9')).rejects.toThrow('did not answer as a tower (HTTP 503)');
+});
+
 test('towerHealth and readTowerCoverage abort when response body stalls after headers arrive', async () => {
   (globalThis as { window?: unknown }).window = { location: { href: 'http://127.0.0.1:8080/ui/' } };
   globalThis.fetch = hangingBodyFetch();

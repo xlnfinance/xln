@@ -105,6 +105,8 @@ export type AuditFinding = Readonly<{
   sourceSha: string;
   reproduction: string;
   todoRef?: string;
+  /** The commit that removed the cause and the test file that fails without it. */
+  fixedBy?: Readonly<{ sha: string; test: string }>;
 }>;
 
 type AuditReviewer = Readonly<{

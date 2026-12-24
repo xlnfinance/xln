@@ -32,7 +32,12 @@
       ok?: boolean;
       disk?: { freeBytes: number; totalBytes: number; usedBytes: number };
     };
-    hubs?: Array<{ name: string; online: boolean; selfRelayPresence?: boolean }>;
+    hubs?: Array<{
+      name: string;
+      online: boolean;
+      selfRelayPresence?: boolean;
+      refusals?: Array<{ what: 'payment' | 'swap'; why: string; count: number }>;
+    }>;
     source?: {
       gitHead?: string;
       gitBranch?: string;
@@ -95,6 +100,17 @@
     const m = Math.floor((sec % 3600) / 60);
     return h > 0 ? `${h}h ${m}m` : `${m}m ${Math.floor(sec % 60)}s`;
   };
+
+  const refused = $derived((health?.hubs ?? []).flatMap(({ name, refusals }) =>
+    refusals ? ([['payment', 'Payments'], ['swap', 'Swap orders']] as const).map(([what, label]) => {
+      const rows = refusals.filter(row => row.what === what);
+      return {
+        name,
+        label,
+        count: rows.reduce((sum, row) => sum + row.count, 0),
+        why: rows.map(row => `${row.why} (${row.count})`).join(', ') || '—',
+      };
+    }) : []));
 
   async function refresh(): Promise<void> {
     if (inFlight) return;
@@ -218,6 +234,33 @@
                   <td><code>{shortHex(hub.entityId)}</code></td>
                   <td><span class="dot" class:on={hub.online !== false}></span>{hub.online !== false ? 'Online' : 'Offline'}</td>
                   <td><code>{hub.wsUrl ?? 'relay'}</code></td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    {/if}
+
+    {#if refused.length}
+      <section class="panel">
+        <h2>Refused in the last 24 hours</h2>
+        <p class="sub">
+          A refused payment or order moves no money. Each hub counts for itself since it last started, so a payment
+          over two hubs can appear at both. Swaps between networks are not counted here.
+        </p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Hub</th><th>What</th><th>Refused</th><th>Why</th></tr>
+            </thead>
+            <tbody>
+              {#each refused as row}
+                <tr>
+                  <td><strong>{row.name}</strong></td>
+                  <td>{row.label}</td>
+                  <td>{row.count}</td>
+                  <td>{row.why}</td>
                 </tr>
               {/each}
             </tbody>

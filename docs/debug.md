@@ -37,16 +37,16 @@ Single-source pipeline:
 Core files:
 
 - `core/runtime/observability/env-events.ts`
-- `core/network/p2p/ws-client.ts`
-- `core/network/p2p/p2p.ts`
-- `core/network/p2p/ws-protocol.ts`
-- `core/api/server/index.ts`
-- `core/network/relay/debug-http.ts`
+- `core/node/network/p2p/ws-client.ts`
+- `core/node/network/p2p/p2p.ts`
+- `core/node/network/p2p/ws-protocol.ts`
+- `core/node/api/server/index.ts`
+- `core/node/network/relay/debug-http.ts`
 - `frontend/src/lib/debug/browser-telemetry.ts`
 
 ## Event Model
 
-Relay event shape (from `core/api/server/index.ts`):
+Relay event shape (from `core/node/api/server/index.ts`):
 
 - `id`, `ts`, `event`
 - optional: `runtimeId`, `from`, `to`, `msgType`, `status`, `reason`, `encrypted`, `size`, `queueSize`, `details`

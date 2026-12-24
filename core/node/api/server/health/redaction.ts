@@ -163,6 +163,7 @@ export const publicAggregatedHealth = (health: unknown): Record<string, unknown>
   const reset = optionalRecordOf(root, 'reset');
   const source = optionalRecordOf(root, 'source');
   const bootstrapTimeline = optionalRecordOf(root, 'bootstrapTimeline');
+  const tower = optionalRecordOf(root, 'tower');
 
   return {
     timestamp: valueOf(root, 'timestamp'),
@@ -221,7 +222,14 @@ export const publicAggregatedHealth = (health: unknown): Record<string, unknown>
       name: valueOf(hub, 'name'),
       online: valueOf(hub, 'online') === true,
       selfRelayPresence: valueOf(hub, 'selfRelayPresence') === true,
+      refusals: arrayOf(hub, 'refusals') &&
+        recordArrayOf(hub, 'refusals').map(({ what, why, count }) => ({ what, why, count })),
     })),
+    stalledChains: arrayOf(root, 'stalledChains'),
+    tower: tower && {
+      ok: valueOf(tower, 'ok') === true,
+      fees: recordArrayOf(tower, 'fees').map(({ chainId, ok, answers }) => ({ chainId, ok, answers })),
+    },
     timings: valueOf(root, 'timings'),
   };
 };

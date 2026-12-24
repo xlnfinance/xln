@@ -26,6 +26,10 @@ const health = {
   custody: { enabled: false, ok: false },
   bootstrapReserves: { ok: true, targetMet: true },
   hubs: [{ name: 'H1', online: true, selfRelayPresence: true, restartCount: 3 }],
+  stalledChains: [1],
+  tower: { ok: false, restartCount: 2, fees: [
+    { chainId: 1, ok: true, answers: 7, failedReads: 0 }, { chainId: 728126428, ok: false, answers: null, failedReads: 3 },
+  ] },
   timings: { reset: { startedAt: 1, completedAt: 2, ms: 1 } },
 } as unknown as AggregatedHealth;
 
@@ -40,6 +44,17 @@ const OPERATOR_ONLY = [
 ];
 
 describe('orchestrator Prometheus metrics', () => {
+  test('a red tower, its fee money and a stalled chain are visible to an alert', () => {
+    const metrics = buildPrometheusMetrics(health, false);
+    expect(metrics).toContain('xln_chain_head_stalled{chain="1"} 1\n');
+    expect(metrics).toContain('xln_tower_ok 0\n');
+    expect(metrics).toContain('xln_tower_fee_answers{chain="1"} 7\n');
+    // No reading yet is no money until one says otherwise.
+    expect(metrics).toContain('xln_tower_fee_answers{chain="728126428"} 0\n');
+    // Another process owns the tower of a testnet host.
+    expect(buildPrometheusMetrics({ ...health, tower: null, stalledChains: [] }, false)).not.toMatch(/xln_tower|stalled/);
+  });
+
   test('a public caller gets the same redaction as /api/health', () => {
     const metrics = buildPrometheusMetrics(health, false);
     expect(metrics).toContain('xln_core_ok 1');

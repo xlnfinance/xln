@@ -41,9 +41,9 @@ path.
 - `frontend/src/lib/stores/vault/vaultStore.ts`
   Schedules upload of encrypted runtime backups and restores from tower on a
   fresh device or missing local DB.
-- `core/watchtower/http.ts`
+- `core/node/watchtower/http.ts`
   Verifies owner-signed appointments and serves blind-backup restore payloads.
-- `core/watchtower/standalone-server.ts`
+- `core/node/watchtower/standalone-server.ts`
   Standalone tower API service backed by LevelDB.
 - `runtime.ts`
   Restores an `Env` back from a canonical checkpoint snapshot.

@@ -20,6 +20,7 @@ import {
 import { assertWatchtowerRpcUrlAllowed, runWatchtowerSweep } from './action';
 import { parseWatchtowerTronChainIds } from './submission-support';
 import { runDisputeWatchSweep } from './dispute-watch';
+import { parseFeeRpcs, startFeeWatch, type FeeWatch } from './fee-balance';
 import { createWatchtowerStore, type WatchtowerStore } from './store';
 import { createPushStore, type PushStore } from './push/store';
 import { createPushSender, type PushSenderConfig } from './push/sender';
@@ -51,6 +52,8 @@ export type StandaloneWatchtowerOptions = {
   operatorToken?: string;
   sweepIntervalMs?: number;
   allowedRpcUrls?: string[];
+  /** One endpoint per protected chain. The tower is red while its signer cannot pay for one answer there. */
+  feeRpcs?: ReadonlyMap<number, string>;
   enablePushWake?: boolean;
   pushDbPath?: string;
   pushSweepIntervalMs?: number;
@@ -73,6 +76,7 @@ type StandaloneWatchtowerContext = {
   pushSender: ReturnType<typeof createPushSender>;
   scheduler: IntervalSweep;
   pushScheduler: IntervalSweep;
+  feeWatch: FeeWatch;
   sweepLock: SerialLock;
   operatorApiEnabled: boolean;
   operatorToken: string;
@@ -256,12 +260,13 @@ const pushDisabled = (): Response => new Response(JSON.stringify({
 const handleHealth = async (
   context: StandaloneWatchtowerContext,
 ): Promise<Response> => {
-  const { store, pushStore, pushSender, scheduler, pushScheduler } = context;
+  const { store, pushStore, pushSender, scheduler, pushScheduler, feeWatch } = context;
   const stats = await store.getStats();
   const pushStats = pushStore ? await pushStore.getStats() : null;
   const sweepHealth = scheduler.health();
   const pushHealth = pushScheduler.health();
-  const ok = sweepHealth.healthy && pushHealth.healthy;
+  const fees = feeWatch.chains();
+  const ok = sweepHealth.healthy && pushHealth.healthy && fees.every(chain => chain.ok);
   return new Response(JSON.stringify({
     ok,
     service: 'xln-watchtower',
@@ -273,6 +278,7 @@ const handleHealth = async (
     maxTotalStoredBytes: store.maxTotalStoredBytes,
     maxBundlesPerLookupKey: store.maxBundlesPerLookupKey,
     sweep: { enabled: scheduler.enabled, intervalMs: scheduler.intervalMs, ...sweepHealth },
+    fees,
     pushWake: {
       enabled: pushScheduler.enabled,
       intervalMs: pushScheduler.intervalMs,
@@ -434,6 +440,7 @@ export const startStandaloneWatchtowerServer = (options: StandaloneWatchtowerOpt
   const pushScheduler = pushStore
     ? startPushWatchSweep(pushStore, options, pushSender)
     : disabledIntervalSweep(0);
+  const feeWatch = startFeeWatch(store.signerAddress, options.feeRpcs ?? new Map());
   const rawRateLimit = options.maxWritesPerMinute;
   const maxWritesPerMinute = rawRateLimit !== undefined && Number.isSafeInteger(rawRateLimit) && rawRateLimit > 0
     ? rawRateLimit
@@ -446,6 +453,7 @@ export const startStandaloneWatchtowerServer = (options: StandaloneWatchtowerOpt
     pushSender,
     scheduler,
     pushScheduler,
+    feeWatch,
     sweepLock,
     operatorApiEnabled,
     operatorToken,
@@ -482,6 +490,7 @@ export const startStandaloneWatchtowerServer = (options: StandaloneWatchtowerOpt
       if (backupPruneTimer) clearInterval(backupPruneTimer);
       scheduler.close();
       pushScheduler.close();
+      feeWatch.close();
       server.stop(true);
       await store.close();
       if (pushStore) await pushStore.close();
@@ -567,6 +576,7 @@ if (import.meta.main) {
     sweepIntervalMs,
     ...(operatorToken ? { operatorToken } : {}),
     ...(allowedRpcUrls.length > 0 ? { allowedRpcUrls } : {}),
+    feeRpcs: parseFeeRpcs(process.env['XLN_WATCHTOWER_FEE_RPCS']),
     ...(process.env['XLN_WATCHTOWER_PRIVATE_KEY'] ? { towerPrivateKey: process.env['XLN_WATCHTOWER_PRIVATE_KEY'] } : {}),
     enablePushWake,
     ...(pushDbPath ? { pushDbPath } : {}),

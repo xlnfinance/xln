@@ -79,6 +79,7 @@ const createWatcherSession = (
     debtProvenanceAudits: new Set(),
     provenValues: new Map(),
     lastObservedHead: -1,
+    readHead: { height: 0, movedAtMs: Date.now() },
     lastCanonicalAuditAtMs: 0,
     transientFailures: 0,
     lastTransientLogAtMs: 0,
@@ -239,6 +240,8 @@ const pollOnce = (state: RpcWatcherControllerState, services: RpcWatcherServices
         isCancelled,
         emitDebug: payload => emitWatcherDebug(session, payload),
       });
+      const height = session.scanProgress.scannedThroughHeight;
+      if (height > session.readHead.height) session.readHead = { height, movedAtMs: Date.now() };
       if (!isCancelled() && session.lastSyncedBlock > before) {
         session.rpcCooldown.backoffMs = nextWatcherRpcBackoffMs(session.rpcCooldown.backoffMs, true);
       }
@@ -356,6 +359,10 @@ export const createRpcWatcherController = (services: RpcWatcherServices): RpcWat
 
     getWatcherScanProgress() {
       return state.session?.scanProgress ?? state.lastScanProgress;
+    },
+
+    getHeadMovedAtMs() {
+      return state.session?.readHead.movedAtMs ?? null;
     },
 
     getFinalizedHistoryConflictHeight() {

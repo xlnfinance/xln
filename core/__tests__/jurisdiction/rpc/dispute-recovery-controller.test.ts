@@ -8,8 +8,12 @@ import { startWatcherFromStorageAnchor } from '../../../jurisdiction/adapter/rpc
 import { runWatcherPoll } from '../../../jurisdiction/adapter/rpc/watcher/rpc-watcher-poll';
 import type { RpcWatcherServices, RpcWatcherSession } from '../../../jurisdiction/adapter/rpc/watcher/rpc-watcher-types';
 import { isTransientRpcUnavailableError } from '../../../jurisdiction/adapter/rpc-public';
+import type { JAdapter } from '../../../jurisdiction/adapter/types';
 import { getMinimumScannedSignerJHeight } from '../../../jurisdiction/adapter/watcher';
 import { rewindValidatorJHistory } from '../../../jurisdiction/machine/local-history';
+import { readStalledChains } from '../../../node/orchestrator/mesh/mesh-common';
+import { RpcAnswerError } from '../../../protocol/errors/j-adapter-failure';
+import { ensureRuntimeInfrastructure } from '../../../runtime/envelope/replica-envelope';
 import { createEntityProposalFixture } from '../../helpers/entity-proposal-fixture';
 import { createTestJReplica } from '../../helpers/j-replica';
 import { createJurisdictionConfig } from '../../../scenarios/harness/boot';
@@ -21,6 +25,7 @@ const entityRegistryAddress = `0x${'bb'.repeat(20)}`;
 const block41 = sealedHeader({ number: 41, parentHash: hash(40), stateRoot: hash(0) });
 const block42 = sealedHeader({ number: 42, parentHash: block41.hash, stateRoot: hash(0) });
 const fork42 = sealedHeader({ number: 42, parentHash: block41.hash, stateRoot: hash(0), extraData: '0xbb' });
+const block43 = sealedHeader({ number: 43, parentHash: block42.hash, stateRoot: hash(0) });
 const localHash = (height: number) => height === 41 ? block41.hash : height === 42 ? block42.hash : hash(height);
 
 const setup = (certified: number, durable = 41) => {
@@ -46,11 +51,13 @@ const setup = (certified: number, durable = 41) => {
       reads.push(method);
       if (method === 'eth_chainId') return '0x7a69';
       if (method === 'eth_call') return hash(1);
+      if (method === 'eth_getLogs' && chain.refusesLogs) throw new RpcAnswerError('limit exceeded');
       if (method === 'eth_getLogs') return [];
       if (method === 'eth_getBlockByNumber') {
         const height = Number(params[0]);
         if (height === 41) return block41;
         if (height === 42) return chain.replacement === block42.hash ? block42 : fork42;
+        if (height === 43) return block43;
       }
       throw new Error(`UNEXPECTED_RECOVERY_READ:${method}`);
     }
@@ -58,7 +65,7 @@ const setup = (certified: number, durable = 41) => {
   const provider = new FixtureProvider(undefined, 31337, { staticNetwork: true });
   const depository = Depository__factory.connect(depositoryAddress, provider);
   const entityRegistry = EntityRegistry__factory.connect(entityRegistryAddress, provider);
-  const chain = { head: 42, replacement: fork42.hash };
+  const chain = { head: 42, replacement: fork42.hash, refusesLogs: false };
   const services: RpcWatcherServices = {
     provider, mode: 'browservm', chainId: 31337, depositoryAddress, entityRegistryAddress,
     getDepository: () => depository, getEntityRegistry: () => entityRegistry,
@@ -139,6 +146,41 @@ test('controller restart at a fresh certified anchor with no dispute starts read
   }
 });
 
+test('ten minutes without a newly read block are reported, also when the endpoint announces one', async () => {
+  const f = setup(42, 0);
+  f.chain.replacement = block42.hash;
+  f.chain.refusesLogs = true;
+  const adapter = { ...f.controller, chainId: 31337 } as unknown as JAdapter;
+  ensureRuntimeInfrastructure(f.env).liveJAdapters = new Map([[f.watcher.name, adapter]]);
+  const clock = spyOn(Date, 'now');
+  const pollAt = async (nowMs: number, head: number): Promise<number | null> => {
+    clock.mockReturnValue(nowMs);
+    f.chain.head = head;
+    await f.controller.pollNow();
+    return f.controller.getHeadMovedAtMs();
+  };
+  try {
+    // A chain that nobody watches is never reported.
+    expect(readStalledChains(f.env, 9_000_000)).toEqual([]);
+    clock.mockReturnValue(500);
+    f.controller.startWatching(f.env);
+    // An endpoint that never answers is counted from here.
+    expect(f.controller.getHeadMovedAtMs()).toBe(500);
+    expect(await pollAt(1_000, 42)).toBe(1_000);
+    expect(await pollAt(2_000, 42)).toBe(1_000);
+    // The endpoint announces block 43 and shows its header, but refuses its logs.
+    expect(await pollAt(600_000, 43)).toBe(1_000);
+    expect(f.reads.at(-1)).toBe('eth_getLogs');
+    // Ten quiet minutes are not an alarm yet.
+    expect(readStalledChains(f.env, 601_000)).toEqual([]);
+    expect(readStalledChains(f.env, 601_001)).toEqual([31337]);
+  } finally {
+    clock.mockRestore();
+    await f.controller.stopWatchingAndWait();
+    await f.provider.destroy();
+  }
+});
+
 const anchorSession = (env: RpcWatcherSession['env'], replicaKeys: string[]): RpcWatcherSession => ({
   env, generation: 1, interval: null, manualPolling: true, confirmationDepth: 0, pollMs: 1,
   lastSyncedBlock: 0, scanProgress: { scannedThroughHeight: 0 },
@@ -146,7 +188,7 @@ const anchorSession = (env: RpcWatcherSession['env'], replicaKeys: string[]): Rp
   pendingAnchor: { height: 42, replicaKeys }, pendingRewindReplicaKeys: [],
   lastAuthorityAuditKey: '', boardAnchorAudits: new Map(), reserveAnchorAudits: new Map(),
   actionNonceAudits: new Map(), debtAnchorAudits: new Map(), debtProvenanceAudits: new Set(),
-  provenValues: new Map(), lastObservedHead: -1, lastCanonicalAuditAtMs: 0,
+  provenValues: new Map(), lastObservedHead: -1, readHead: { height: 0, movedAtMs: 0 }, lastCanonicalAuditAtMs: 0,
   transientFailures: 0, lastTransientLogAtMs: 0,
   rpcCooldown: { backoffMs: 0, untilMs: 0, releaseWait: null }, maxBlocksPerPoll: 256,
   txCounter: { value: 0, _seenLogs: { set: new Set(), order: [] } }, readWatchedErc20Tokens: async () => [],

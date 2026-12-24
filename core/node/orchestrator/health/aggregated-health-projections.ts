@@ -86,6 +86,7 @@ export const buildAggregatedHubHealth = (
       lastErrorLine: child.recentStderr.at(-1) ?? null,
       quiescence: child.lastHealth?.quiescence ?? null,
       bootstrapProgress: child.lastHealth?.bootstrapProgress ?? null,
+      refusals: child.lastHealth?.refusals ?? null,
     };
   });
 
@@ -253,8 +254,9 @@ export const deriveAggregatedSystemStatus = (input: {
   custodyOk: boolean;
   bootstrapReservesOk: boolean;
   bootstrapReserveTargetsMet: boolean;
-  /** Payments go on without the chain, so a stuck batch calls the operator and leaves systemOk alone. */
   chainWorkOk: boolean;
+  chainHeadOk: boolean;
+  towerOk: boolean;
 }): Pick<AggregatedHealth, 'coreOk' | 'systemOk' | 'degraded'> => {
   const coreOk = input.storageOk && input.hubsOnline && input.hubMeshOk;
   const systemOk =
@@ -272,6 +274,8 @@ export const deriveAggregatedSystemStatus = (input: {
     input.custodyOk ? null : 'custody',
     input.bootstrapReservesOk ? null : 'bootstrapReserves',
     input.chainWorkOk ? null : 'chainWork',
+    input.chainHeadOk ? null : 'chainHead',
+    input.towerOk ? null : 'tower',
   ].filter((value): value is string => Boolean(value));
   return { coreOk, systemOk, degraded };
 };

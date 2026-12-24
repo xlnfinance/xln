@@ -71,6 +71,7 @@ import { getJurisdictionIdentityRef } from '../../jurisdiction/machine/jurisdict
 import { requireJurisdictionChainId } from '../../jurisdiction/machine/jurisdiction-stack';
 import { attachRuntimeAdapterTicker, forgetRuntimeAdapterClient } from '../api/runtime-adapter/server';
 import { redactTokenBearingUrlForLog } from './replica-import/runtime-import-log';
+import { readRefusals } from '../../runtime/observability/refusals';
 import { readRuntimeSecurityIncidentTelemetry } from '../../runtime/observability/security-incidents';
 import { createStackManagerController } from '../api/server/control/stack-manager';
 import { hasDaemonControlAuth, parseTaggedControlBody } from '../api/server/control/auth';
@@ -106,6 +107,7 @@ import {
   hasLocalRuntimeWork,
   settleRuntimeFor,
   sleep,
+  readStalledChains,
   readStuckChainWork,
   summarizeRuntimeQuiescence,
   waitUntil,
@@ -845,6 +847,8 @@ const buildLocalHealth = (
     },
     quiescence: summarizeRuntimeQuiescence(env),
     stuckChainWork: readStuckChainWork(env, Date.now()),
+    stalledChains: readStalledChains(env, Date.now()),
+    refusals: readRefusals(env, Date.now()),
     p2p: {
       directPeers: getP2PState(env).directPeers || [],
     },

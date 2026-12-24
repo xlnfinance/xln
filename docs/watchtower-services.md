@@ -43,6 +43,8 @@ GET  /api/watchtower/actions/:lookupKey
 - Complaint intake requires `XLN_WATCHTOWER_ACCEPT_COMPLAINTS=1`.
 - Active chain sweeps require `--enable-last-resort-agent` (`XLN_WATCHTOWER_ENABLE_LAST_RESORT=1`) and `XLN_WATCHTOWER_PRIVATE_KEY`.
 - **Fund `signerAddress` on every chain** (EVM gas / TRON Energy & TRX). It belongs to that key and answers disputes. `GET /healthz` and the `service.listen` log line show it.
+  Name one endpoint per protected chain in `XLN_WATCHTOWER_FEE_RPCS`. `/healthz` then answers 503 while the address cannot pay
+  for one full answer there, and `fees` says how many answers it can pay for. Staked TRON Energy is not counted.
 - **No service for cross-network swaps.** Their user stays online ([protocol §5](recovery-watchtower-protocol.md#5-no-tower-in-cross-network-swaps)).
 
 ---
@@ -66,6 +68,7 @@ bun core/node/watchtower/standalone-server.ts \
 XLN_WATCHTOWER_PRIVATE_KEY="<funded-relayer-key>" \
 XLN_WATCHTOWER_OPERATOR_TOKEN="<operator-bearer-token>" \
 XLN_WATCHTOWER_ALLOWED_RPC_URLS="<comma-separated-canonical-rpc-origins>" \
+XLN_WATCHTOWER_FEE_RPCS="<chain-id>=<rpc-url>,<chain-id>=<rpc-url>" \
 bun core/node/watchtower/standalone-server.ts \
   --host 0.0.0.0 \
   --port 9100 \

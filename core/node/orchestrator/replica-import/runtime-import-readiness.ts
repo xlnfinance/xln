@@ -1,4 +1,5 @@
 import type { AggregatedHealth } from '../orchestrator-types';
+import { OPERATOR_DEGRADED } from '../health/health-model';
 import {
   classifyRuntimeImportReadinessReason,
   classifyRuntimeHealthDegradedReason,
@@ -35,8 +36,7 @@ export const resolveRuntimeImportReadiness = (
     'bootstrapReserves'
   >,
 ): RuntimeImportReadinessDecision => {
-  // A wallet connects and pays while a Hub's batch waits for the chain.
-  const degraded = (Array.isArray(health.degraded) ? health.degraded : []).filter(reason => reason !== 'chainWork');
+  const degraded = (Array.isArray(health.degraded) ? health.degraded : []).filter(reason => !OPERATOR_DEGRADED.includes(reason));
   const typedFailures = Array.isArray(health.failures)
     ? health.failures.filter(isRuntimeFailureSignal)
     : [];

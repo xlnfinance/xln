@@ -29,6 +29,7 @@ import {
   readRuntimeFrameEvents,
 } from '../observability/env-events';
 import { recordCommittedRuntimeEntityMetrics } from '../observability/entity-metrics';
+import { recordCommittedRefusals } from '../observability/refusals';
 import { acquireRuntimeFrameWriter, assertRuntimeWriterAcceptingIngress } from './lifecycle/writer-lock';
 import { createFrameExecutionState, type FrameExecutionState } from './intake/execution-state';
 import {
@@ -540,6 +541,7 @@ const applyAndCommitRuntimeFrame = async (
   if (commit.staleWriterStopped) {
     return { ...commit, rejectedIngress: applied.rejectedIngress };
   }
+  recordCommittedRefusals(commit.env, applied.entityOutbox);
 
   candidate.state.runtimeFramePhase = 'effects.post-commit';
   try {

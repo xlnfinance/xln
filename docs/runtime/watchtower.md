@@ -4,7 +4,7 @@ This folder owns the standalone recovery/watchtower API service.
 
 ## What it does
 
-- stores encrypted recovery bundles outside core/api/server/index.ts
+- stores encrypted recovery bundles outside core/node/api/server/index.ts
 - enforces per-lookup retention and byte quotas
 - signs tower receipts
 - serves restore/discovery APIs
@@ -24,7 +24,7 @@ This folder owns the standalone recovery/watchtower API service.
 - `client.ts`
   The wallet side: receipt checks.
 - `standalone-server.ts`
-  Bun server entrypoint. Equivalent in spirit to `core/network/relay/standalone-server.ts`.
+  Bun server entrypoint. Equivalent in spirit to `core/node/network/relay/standalone-server.ts`.
   Publishes `towerId`, `signerAddress`, and quota limits on `/` and `/healthz`
   so wallets can bind delayed authorizations to the exact tower address. Last-resort
   remedy payloads are encrypted to the account `watchSeed` and can only be opened
@@ -40,7 +40,7 @@ This folder owns the standalone recovery/watchtower API service.
 
 ## Boundary
 
-This service is intentionally not part of `core/api/server/index.ts`.
+This service is intentionally not part of `core/node/api/server/index.ts`.
 Runtime correctness stays in core/storage/consensus. Watchtower is cheap
 operator infrastructure layered on top.
 

@@ -48,6 +48,11 @@ const publicMetricLines = (health: AggregatedHealth): string[] => [
     prometheusLine('xln_hub_online', hub.online, { name: hub.name }),
     prometheusLine('xln_hub_self_relay_presence', hub.selfRelayPresence, { name: hub.name }),
   ]),
+  ...health.stalledChains.map(chain => prometheusLine('xln_chain_head_stalled', true, { chain })),
+  ...(health.tower ? [
+    prometheusLine('xln_tower_ok', health.tower.ok),
+    ...health.tower.fees.map(({ chainId, answers }) => prometheusLine('xln_tower_fee_answers', answers ?? 0, { chain: chainId })),
+  ] : []),
   ...Object.entries(health.timings).flatMap(([stage, timing]) =>
     typeof timing.ms === 'number' ? [prometheusLine('xln_orchestrator_stage_ms', timing.ms, { stage })] : []),
 ];
@@ -60,6 +65,7 @@ const operatorMetricLines = (health: AggregatedHealth): string[] => [
     prometheusLine('xln_child_restart_total', child.restartCount, { role: child.role, name: child.name }),
   ]),
   ...health.hubs.map(hub => prometheusLine('xln_hub_restart_total', hub.restartCount, { name: hub.name })),
+  ...(health.tower ? [prometheusLine('xln_tower_restart_total', health.tower.restartCount)] : []),
   ...health.storage.tracked.flatMap(tracked => {
     const labels = { name: tracked.name, kind: tracked.kind };
     return [

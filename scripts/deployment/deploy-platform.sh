@@ -13,6 +13,8 @@
 #   bun run deploy:fresh              Delete local db/log state, then rebuild.
 #   bun run deploy:mainnet --remote <user@host> --origin https://<public host>
 #                                     Start or update the real-funds stack; never clears state.
+#   bun run deploy:mainnet:rollback --remote <user@host>
+#                                     Put the last healthy release before the running one back.
 #   bun run deploy:prod               Full remote public-testnet rollout; chains and stores stay.
 #   bun run deploy:prod:frontend      Upload frontend without restarting Runtime.
 #   bun run deploy:prod:runtime       Runtime-only public-testnet rollout; chains and stores stay.
@@ -31,6 +33,8 @@
 #   --mainnet              Roll out the stack attached to the pinned real-funds record
 #                          (`XLN_MAINNET_PROFILE`, default jurisdictions/deployments/mainnet.json).
 #   --origin <https url>   Public origin of the mainnet stack; required with `--mainnet`.
+#   --mainnet-rollback     Start the last healthy real-funds release again, with its own web files,
+#                          record and origin and with the state as it is now.
 #
 # Safety boundaries
 #   * Remote deploy requires clean main and fast-forwards to the published SHA.
@@ -85,6 +89,7 @@ Options:
   --mainnet             Start or update the real-funds stack on --remote and prove its commit and
                         both chain ids through --origin. Refuses --reset-mesh and --fresh.
   --origin <https url>  Public origin of the mainnet stack.
+  --mainnet-rollback    Put the last healthy real-funds release on --remote back; state stays.
   --code-only           Preserve production mesh state.
   --reset-mesh          Explicitly reset production mesh state.
   --allow-ancestor-rollback
@@ -101,6 +106,8 @@ RPC_PROXY_ONLY=0
 PRODUCTION=0
 MAINNET="${XLN_MAINNET:-0}"
 MAINNET_ORIGIN=""
+MAINNET_RECORD_SHA256=""
+MAINNET_ROLLBACK=0
 RESET_PRODUCTION_MESH=0
 ALLOW_ANCESTOR_ROLLBACK=0
 CI_VERIFIED_SHA=""
@@ -177,6 +184,12 @@ while [ $# -gt 0 ]; do
       PRODUCTION=1
       shift
       ;;
+    --mainnet-rollback)
+      MAINNET=1
+      PRODUCTION=1
+      MAINNET_ROLLBACK=1
+      shift
+      ;;
     --origin)
       MAINNET_ORIGIN="${2:-}"
       shift "$(( $# > 1 ? 2 : 1 ))"
@@ -203,7 +216,7 @@ done
 
 if [ "$MAINNET" = "1" ]; then
   if [ "$ALLOW_ANCESTOR_ROLLBACK" = "1" ]; then
-    echo "DEPLOY_MAINNET_ROLLBACK_UNSUPPORTED: roll back mainnet explicitly with a forward revert commit" >&2
+    echo "DEPLOY_MAINNET_ROLLBACK_UNSUPPORTED: use bun run deploy:mainnet:rollback or a forward revert commit" >&2
     exit 1
   fi
   if [ "$RESET_PRODUCTION_MESH" = "1" ] || [ "$FRESH" = "1" ]; then
@@ -219,15 +232,17 @@ if [ "$MAINNET" = "1" ]; then
     echo "DEPLOY_MAINNET_TARGET_REQUIRED: pass --remote <user@host>" >&2
     exit 1
   fi
-  if ! [[ "$MAINNET_ORIGIN" =~ ^https://[a-z0-9.-]+$ ]]; then
+  if [ "$MAINNET_ROLLBACK" = "0" ] && ! [[ "$MAINNET_ORIGIN" =~ ^https://[a-z0-9.-]+$ ]]; then
     echo "DEPLOY_MAINNET_ORIGIN_REQUIRED: pass --origin https://<public host>" >&2
     exit 1
   fi
   xln_require_pinned_bun "$REPO_ROOT"
-  MAINNET_RECORD="${XLN_MAINNET_PROFILE:-jurisdictions/deployments/mainnet.json}"
-  MAINNET_PROFILE_RESULT="$(bun core/scripts/operations/production/assert-mainnet-profile.ts "$MAINNET_RECORD")"
-  echo "$MAINNET_PROFILE_RESULT"
-  MAINNET_RECORD_SHA256="${MAINNET_PROFILE_RESULT##*sha256=}"
+  if [ "$MAINNET_ROLLBACK" = "0" ]; then
+    MAINNET_RECORD="${XLN_MAINNET_PROFILE:-jurisdictions/deployments/mainnet.json}"
+    MAINNET_PROFILE_RESULT="$(bun core/scripts/operations/production/assert-mainnet-profile.ts "$MAINNET_RECORD")"
+    echo "$MAINNET_PROFILE_RESULT"
+    MAINNET_RECORD_SHA256="${MAINNET_PROFILE_RESULT##*sha256=}"
+  fi
 elif [ -n "$MAINNET_ORIGIN" ]; then
   echo "DEPLOY_ORIGIN_REQUIRES_MAINNET" >&2
   exit 1
@@ -315,17 +330,13 @@ done
 umask 077
 mkdir -p "$STATE_ROOT/records"
 cat > "$STATE_ROOT/records/$RECORD_SHA256.json"'
-# The plan reads every secret and the record before the web files and the running stack are replaced.
-MAINNET_HOST_PLAN='record="$STATE_ROOT/records/$RECORD_SHA256.json"
-bun install --frozen-lockfile
-bash scripts/operations/start-mainnet.sh --plan "$record" "$RECORD_SHA256" "$ORIGIN"
-'
-MAINNET_HOST_ROLLOUT='
-export XLN_PROD_DEPLOY_STARTED_AT_MS="$(bun -e "console.log(Date.now())")"
-pm2 delete xln-mainnet >/dev/null 2>&1 || true
-pm2 start scripts/operations/start-mainnet.sh --name xln-mainnet --interpreter bash --max-memory-restart 900M --no-treekill --kill-timeout 60000 --restart-delay 5000 -- "$record" "$RECORD_SHA256" "$ORIGIN"
-pm2 save
-XLN_CHILD_FAILURE_RECEIPT_PATH="$STATE_ROOT/.control-plane/diagnostics/last-fatal.json" bun scripts/deployment/watch-prod-bootstrap.ts http://127.0.0.1:28080/api/health 900000'
+
+# $1 is the commit to start; empty means the last healthy release before the running one.
+run_mainnet_host() {
+  ssh "$REMOTE_HOST" "EXPECTED_DEPLOY_SHA='$1'; STATE_ROOT='$MAINNET_STATE_ROOT'; RECORD_SHA256='$MAINNET_RECORD_SHA256'; ORIGIN='$MAINNET_ORIGIN'
+TVM_ARCHIVE='/tmp/${PREBUILT_TVM_ARCHIVE##*/}'; WEB_ARCHIVE='/tmp/${PREBUILT_FRONTEND_ARCHIVE##*/}'
+$(cat "$REPO_ROOT/scripts/operations/mainnet-release.sh")"
+}
 
 upload_mainnet_inputs() {
   ssh "$REMOTE_HOST" "STATE_ROOT='$MAINNET_STATE_ROOT'; RECORD_SHA256='$MAINNET_RECORD_SHA256'; $MAINNET_HOST_PREFLIGHT" < "$MAINNET_RECORD"
@@ -596,16 +607,7 @@ wait_for_watchtower() {
   wait_for_http_json_field \
     "http://127.0.0.1:9100/api/tower/healthz" \
     "return payload?.ok === true && payload?.service === 'xln-watchtower' && typeof payload?.towerId === 'string' && payload.towerId.length > 0;" \
-    "$deadline" \
-    || return 1
-  bun -e "
-    const { JsonRpcProvider } = await import('ethers');
-    const { signerAddress } = await (await fetch('http://127.0.0.1:9100/api/tower/healthz')).json();
-    for (const port of [8545, 8546]) {
-      if (await new JsonRpcProvider('http://127.0.0.1:' + port).getBalance(signerAddress) === 0n) throw new Error('WATCHTOWER_WITHOUT_GAS:' + port + ':' + signerAddress);
-    }
-    process.exit(0);
-  "
+    "$deadline"
 }
 
 wait_for_http_json_field() {
@@ -1425,6 +1427,14 @@ run_local_deploy() {
   fi
 }
 
+if [ "$MAINNET_ROLLBACK" = "1" ]; then
+  # Everything the host needs is already there, so neither this checkout nor GitHub can hold the way back up.
+  mainnet_release="$(run_mainnet_host "" | sed -n -e 'w /dev/stderr' -e 's/^DEPLOY_MAINNET_RELEASE //p')"
+  IFS=' ' read -r EXPECTED_DEPLOY_SHA MAINNET_RECORD_SHA256 MAINNET_ORIGIN <<< "$mainnet_release"
+  prove_mainnet_origin
+  exit 0
+fi
+
 if [ -n "$REMOTE_HOST" ]; then
   ensure_clean_worktree_for_remote_deploy
 
@@ -1448,6 +1458,12 @@ if [ -n "$REMOTE_HOST" ]; then
     echo "[deploy] uploading prebuilt frontend to $REMOTE_HOST"
     scp "$PREBUILT_FRONTEND_ARCHIVE" "$REMOTE_HOST:$remote_frontend_archive"
   fi
+  if [ "$MAINNET" = "1" ]; then
+    require_green_candidate
+    run_mainnet_host "$EXPECTED_DEPLOY_SHA"
+    prove_mainnet_origin
+    exit 0
+  fi
   # Hosts keep the packageManager Bun beside an older system Bun; put it first
   # so the remote start guards and PM2 children run the pinned release.
   pinned_bun="$(bun -p 'require(process.argv[1]).packageManager' "$REPO_ROOT/package.json")"
@@ -1455,29 +1471,20 @@ if [ -n "$REMOTE_HOST" ]; then
     echo "DEPLOY_PINNED_BUN_INVALID:$pinned_bun" >&2
     exit 1
   fi
-  remote_guard=""
-  if [ "$MAINNET" != "1" ]; then remote_guard="$(declare -f refuse_mainnet_host)
-refuse_mainnet_host
-KEEP_CHAINS=$((1 - RESET_PRODUCTION_MESH))"; fi
   # The same preservation guard runs in real-Git regression fixtures. Inline its
   # current bytes because the remote checkout still contains the previous release.
   remote_cmd="set -e; XLN_DIR=\"\"; if [ -d /root/xln ]; then XLN_DIR=/root/xln; elif [ -d \"\$HOME/xln\" ]; then XLN_DIR=\"\$HOME/xln\"; else echo 'REMOTE_DEPLOY_CHECKOUT_MISSING' >&2; exit 1; fi; cd \"\$XLN_DIR\"; PATH=\"\$PATH:\$HOME/.bun/bin\"; XLN_PINNED_BUN_DIR=\"\$HOME/.local/share/xln/toolchains/bun-${pinned_bun#bun@}\"; if [ -x \"\$XLN_PINNED_BUN_DIR/bun\" ]; then PATH=\"\$XLN_PINNED_BUN_DIR:\$PATH\"; fi; EXPECTED_DEPLOY_SHA='$EXPECTED_DEPLOY_SHA'; ALLOW_ANCESTOR_ROLLBACK='$ALLOW_ANCESTOR_ROLLBACK';
-$remote_guard
+$(declare -f refuse_mainnet_host)
+refuse_mainnet_host
+KEEP_CHAINS=$((1 - RESET_PRODUCTION_MESH))
 $(cat "$SCRIPT_DIR/prepare-remote-main.sh")
 EXTRA_ROLLBACK_ARG=''
 if [ \"\$ALLOW_ANCESTOR_ROLLBACK\" = 1 ] && grep -q -- --allow-ancestor-rollback scripts/deployment/deploy-platform.sh; then EXTRA_ROLLBACK_ARG=--allow-ancestor-rollback; fi
 "
-  if [ "$MAINNET" = "1" ]; then
-    remote_tvm_archive="/tmp/$(basename "$PREBUILT_TVM_ARCHIVE")"
-    remote_cmd="$remote_cmd tar -xzf '$remote_tvm_archive'; rm -f '$remote_tvm_archive';
-STATE_ROOT='$MAINNET_STATE_ROOT'; RECORD_SHA256='$MAINNET_RECORD_SHA256'; ORIGIN='$MAINNET_ORIGIN'; $MAINNET_HOST_PLAN"
-  fi
   if [ -n "$remote_frontend_archive" ]; then
     remote_cmd="$remote_cmd bash scripts/deployment/web-artifacts.sh install '$remote_frontend_archive'; rm -f '$remote_frontend_archive';"
   fi
-  if [ "$MAINNET" = "1" ]; then
-    remote_cmd="$remote_cmd $MAINNET_HOST_ROLLOUT"
-  elif [ "$RPC_PROXY_ONLY" = "1" ]; then
+  if [ "$RPC_PROXY_ONLY" = "1" ]; then
     if [ "$ALLOW_ANCESTOR_ROLLBACK" = "1" ]; then
       remote_cmd="$remote_cmd ./scripts/deployment/deploy-platform.sh --rpc-proxy-only --production \${EXTRA_ROLLBACK_ARG:+\"\$EXTRA_ROLLBACK_ARG\"};"
     else
@@ -1513,9 +1520,7 @@ STATE_ROOT='$MAINNET_STATE_ROOT'; RECORD_SHA256='$MAINNET_RECORD_SHA256'; ORIGIN
   require_green_candidate
   echo "[deploy] running remote deploy on $REMOTE_HOST"
   ssh "$REMOTE_HOST" "$remote_cmd"
-  if [ "$MAINNET" = "1" ]; then
-    prove_mainnet_origin
-  elif [ "$PRODUCTION" = "1" ] && [ "$FRONTEND_ONLY" = "0" ] && [ "$RPC_PROXY_ONLY" = "0" ]; then
+  if [ "$PRODUCTION" = "1" ] && [ "$FRONTEND_ONLY" = "0" ] && [ "$RPC_PROXY_ONLY" = "0" ]; then
     XLN_EXPECTED_GIT_HEAD="$EXPECTED_DEPLOY_SHA" XLN_EXPECTED_CODE_HASH="$EXPECTED_DEPLOY_SHA" \
       XLN_REQUIRE_SOURCE_MATCH=1 XLN_REQUIRE_CLEAN_SOURCE=1 bun run prod:health:capped-testnet
   fi

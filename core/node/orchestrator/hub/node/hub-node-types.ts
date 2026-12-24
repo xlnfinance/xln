@@ -1,5 +1,5 @@
 import type { JAdapter, JTokenInfo } from '../../../../jurisdiction/adapter/types';
-import type { RuntimeReplica } from '../../../../runtime/types';
+import type { RuntimeRefusal, RuntimeReplica } from '../../../../runtime/types';
 import type { BootstrapProgress, BootstrapProgressHealth } from '../../bootstrap/bootstrap-progress-watchdog';
 import type { ShardJurisdictionsFile } from '../../j-select/jurisdictions';
 
@@ -139,6 +139,8 @@ export type LocalHealthResponse = {
   };
   quiescence: ReturnType<(typeof import('../../mesh/mesh-common'))['summarizeRuntimeQuiescence']>;
   stuckChainWork: string[];
+  stalledChains: number[];
+  refusals: RuntimeRefusal[];
   p2p?: { directPeers: Array<{ runtimeId: string; endpoint: string; open: boolean }> };
   gossip: { visibleHubNames: string[]; visibleHubIds: string[]; ready: boolean };
   mesh: { ready: boolean; pairs: HubPairHealth[] };

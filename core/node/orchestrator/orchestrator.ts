@@ -777,6 +777,7 @@ const refreshChildHealthForResponse = async (): Promise<void> => {
     Promise.allSettled([
       pollAllHubHealth(),
       pollMarketMakerHealth(),
+      watchtowerChild?.poll(),
     ]).then(() => undefined),
     scheduler.wait(HEALTH_RESPONSE_REFRESH_TIMEOUT_MS).then(() => undefined),
   ]);
@@ -1213,6 +1214,27 @@ const buildCurrentBootstrapTimeline = createCurrentBootstrapTimelineBuilder(
   HUB_NAMES.length,
 );
 
+/** What calls the operator while payments go on. */
+const readOperatorState = () => {
+  const stalledChains = [...new Set(hubChildren.flatMap(child => child.lastHealth?.stalledChains ?? []))];
+  const tower = watchtowerChild?.state() ?? null;
+  return {
+    stalledChains,
+    tower,
+    chainWorkOk: hubChildren.every(child => !child.lastHealth?.stuckChainWork?.length),
+    chainHeadOk: stalledChains.length === 0,
+    towerOk: tower?.ok !== false,
+  };
+};
+
+const readNewestHeight = (marketMakerHeight: number | undefined): number | null => {
+  const heights = [
+    ...hubChildren.map(child => Number(child.lastHealth?.height || 0)),
+    Number(marketMakerHeight || 0),
+  ].filter(height => Number.isFinite(height) && height > 0);
+  return heights.length > 0 ? Math.max(...heights) : null;
+};
+
 const resolveCurrentCapabilityHealthForMesh = () => resolveCurrentCapabilityHealth(
   marketMakerChild,
   custodySupport,
@@ -1281,6 +1303,7 @@ const computeAggregatedHealth = (options: {
     reserveEntities.length >= HUB_NAMES.length &&
     reserveEntities.every((entity) => entity.targetMet);
   const resetOk = deriveResetHealthOk(resetState);
+  const { stalledChains, tower, ...operatorStatus } = readOperatorState();
   const { coreOk, systemOk, degraded } = deriveAggregatedSystemStatus({
     storageOk: storage.ok,
     hubsOnline,
@@ -1290,13 +1313,9 @@ const computeAggregatedHealth = (options: {
     custodyOk,
     bootstrapReservesOk,
     bootstrapReserveTargetsMet,
-    chainWorkOk: hubChildren.every(child => !child.lastHealth?.stuckChainWork?.length),
+    ...operatorStatus,
   });
   const failures = buildHealthFailures(degraded, aggregatedMarketMakerHealth);
-  const sourceHeights = [
-    ...hubChildren.map(child => Number(child.lastHealth?.height || 0)),
-    Number(marketMakerHealth?.height || 0),
-  ].filter(height => Number.isFinite(height) && height > 0);
   const bootstrapTimeline = buildCurrentBootstrapTimeline({
     storageOk: storage.ok,
     resetOk,
@@ -1340,7 +1359,7 @@ const computeAggregatedHealth = (options: {
   return {
     timestamp: Date.now(),
     source: {
-      height: sourceHeights.length > 0 ? Math.max(...sourceHeights) : null,
+      height: readNewestHeight(marketMakerHealth?.height),
       ...orchestratorCodeFingerprint,
       owner: 'orchestrator',
       ...(attached ? { attachedChainIds } : {}),
@@ -1364,6 +1383,8 @@ const computeAggregatedHealth = (options: {
     custody,
     bootstrapReserves,
     hubs,
+    stalledChains,
+    tower,
     timings,
   };
 };

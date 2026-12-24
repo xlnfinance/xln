@@ -32,6 +32,8 @@ export type RecoveryConfig = { mode: RecoveryMode; towers: string[] };
 export type TowerHealth = {
   towerId: string;
   signerAddress: string;
+  /** False while the tower is red, for example without fee money. It keeps encrypted copies all the same. */
+  answersDisputes: boolean;
   maxStoredBytesPerLookupKey: number;
   maxAppointmentBytes: number;
   lookupKeys: number;
@@ -154,10 +156,11 @@ export async function towerHealth(towerUrl: string, timeoutMs = TOWER_REQUEST_TI
   ).catch((cause: unknown) => {
     throw new Error(`BACKUP_TOWER_UNREACHABLE:${String(cause)}`);
   });
-  if (!response.ok || payload['ok'] !== true)
+  if (payload['service'] !== 'xln-watchtower')
     throw new Error(`This address did not answer as a tower (HTTP ${response.status}).`);
   return {
     towerId: String(payload['towerId'] || 'tower'),
+    answersDisputes: payload['ok'] === true,
     maxStoredBytesPerLookupKey: Number(payload['maxStoredBytesPerLookupKey']),
     maxAppointmentBytes: Number(payload['maxAppointmentBytes']),
     signerAddress: String(payload['signerAddress'] || ''),

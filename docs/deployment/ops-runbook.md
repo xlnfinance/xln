@@ -205,8 +205,9 @@ development key or predeployed address in this mode: such a flag or variable sto
 Prepare the host once. It must not be the testnet host: the testnet rollout ends every orchestrator on its machine,
 so each command refuses a host that runs the other stack.
 
-1. Install the pinned Bun, pm2 and nginx, clone the repository to `$HOME/xln` on a clean `main` and run
-   `bun install --frozen-lockfile` there.
+1. Install the pinned Bun, pm2 and nginx, clone the repository to `$HOME/xln` and run `bun install --frozen-lockfile`
+   there. Later rollouts only fetch into this clone. Every release runs from a folder of its own, and commands on the
+   host belong into the folder of the running one: `cd ~/xln-releases/$(cut -d' ' -f1 ~/xln-releases/healthy)`.
 2. Create two directories with mode 0700 that belong to the service user (the `--remote` user):
    `/var/lib/xln-mainnet` for all state and `/etc/xln-mainnet` for secrets. A missing state directory stops the
    start, because an unmounted disk must never look like a new bank.
@@ -252,7 +253,8 @@ Then, from a clean checkout of a published commit:
 3. Fund them. The `entityId` of each hub (H1, H2, H3) needs a reserve above zero of every listed token on its chain;
    the market maker's needs none. Until then health stays red with `bootstrapReserves` and the command fails.
    Deposits made later are picked up. Each `signerId` (`signerTronAddress` on TRON) and the `watchtower` address
-   need ETH or TRX for fees.
+   need ETH or TRX for fees. The watchtower is red, and the command fails, while it cannot pay for one full answer of
+   16,777,216 gas or energy on each chain: about 0.05 ETH at 3 gwei and 1,700 TRX at 100 sun. Give it several times that.
 
    **No command makes these deposits.** A deposit is an `externalTokenToReserve` entry in a batch that some Entity
    signs, so a plain token transfer to the Depository or to an `entityId` does not work and would lose the money.
@@ -261,8 +263,10 @@ Then, from a clean checkout of a published commit:
    each token from Wallet to Reserve with the `entityId` as "Recipient entity ID". That is 9 deposits on Ethereum
    and 3 on TRON. Try one small deposit first: this route has been rehearsed on local chains only.
    `jurisdictions/scripts/fund-demo-wallet.ts` funds a test wallet and must not be used here.
-4. Run the command. It checks the record, builds and uploads the web files, moves the host to this commit, validates
-   every secret, replaces the `xln-mainnet` pm2 process and waits for health.
+4. Run the command. It checks the record, builds and uploads the web files and puts the release into its own folder on
+   the host, `$HOME/xln-releases/<commit>`. There it validates every secret and compares the contract code on both chains
+   with this build. A refusal up to this point leaves the running release as it is. Only then does the command replace the
+   `xln-mainnet` pm2 process and wait for health.
 
    ```bash
    bun run deploy:mainnet --remote <user@host> --origin https://<host>
@@ -270,16 +274,26 @@ Then, from a clean checkout of a published commit:
 
 It prints `DEPLOY_MAINNET_OK` only after the public origin reports this commit from a clean tree, three hubs, the
 watchtower, chain ids `1` and `728126428` from both the running processes and the public RPC paths, and all four
-direct WebSocket ports. On any other result the command exits non-zero and leaves the new process and its state in place.
-A failed start records an incident, and an open incident fails the proof: remove the cause, resolve the incident
-through the operator API and run the command again.
+direct WebSocket ports. On any other result the command exits non-zero. If the new process has already replaced the old
+one, it and its state stay in place. A failed start records an incident, and an open incident fails the proof: remove
+the cause, resolve the incident through the operator API and run the command again.
 Take the [store copy](#5-recovery-rehearsal) before every update.
 
-Every later run first stops the old process. A clean stop ends with a checkpoint, so the new build replays nothing;
+To put the last healthy release before the running one back:
+
+```bash
+bun run deploy:mainnet:rollback --remote <user@host>
+```
+
+It starts that release from its folder with its own web files, record and origin and with the state as it is now. It
+needs no build and no GitHub, checks the release like an update before it stops anything, and proves it from outside.
+It goes back one step. For anything older publish a revert commit and update to it.
+
+Both commands first stop the running process. A clean stop ends with a checkpoint, so the next build replays nothing;
 pm2 waits 60 s for it. After a crash, or when the old log ends with `shutdown.unclean`, the frames after the last
-checkpoint need the build that wrote them. Start that build again, stop it with `pm2 stop xln-mainnet`, read its log,
-and update only after a clean stop. A start that reports `STORAGE_RESTORE_REPLAY_HASH_MISMATCH` has changed nothing:
-go back to the previous commit in the same way.
+checkpoint need the build that wrote them. Another build then reports `STORAGE_RESTORE_REPLAY_HASH_MISMATCH` and has
+changed nothing. Start the build that wrote them again (`deploy:mainnet:rollback` after an update, `deploy:mainnet`
+after a rollback), stop it with `pm2 stop xln-mainnet`, read its log, and repeat only after a clean stop.
 
 The React wallet keeps an offline copy of itself only in a browser that has opened `/ui/` at least once while this host
 answered. The Svelte and iPhone wallets have none: without this host they do not open.
@@ -287,6 +301,12 @@ answered. The Svelte and iPhone wallets have none: without this host they do not
 `degraded` with `chainWork` means that a Hub's batch has waited for its chain for more than ten minutes. Payments go
 on, but deposits, withdrawals and dispute answers of that Hub do not. Look at the fee balance of its signer, the RPC
 endpoint and the chain itself before the next dispute deadline.
+
+`chainHead` means that a Hub could read no new block of a chain in `stalledChains` for ten minutes. Compare its height
+with a block explorer. If the explorer moves on, the RPC endpoint stands still or refuses the logs: replace it in the
+record and run the command.
+`tower` means that the watchtower is down, that its sweep fails or that its fee money does not pay for one answer.
+`tower.fees` shows how many answers it pays for on each chain. All three reasons leave `systemOk` true, so payments go on.
 
 The exchange in `custody/` is not part of this mode. `--custody` stops the start with
 `ATTACHED_FORBIDDEN_FLAG:--custody`, because its launcher still builds a local development daemon.
@@ -540,7 +560,8 @@ real-clock disputes on controlled EVM and native TRON chains (todo.md blockers 1
 | EVM on-chain bytecode comparison | **[code]** Read-only protocol verification above. Mainnet receipts and comparison output are pending deployment. |
 | Preparation/activation permission split | **[open]** ([deployment.md](deployment.md)) |
 | Operator tool that deposits the listed reserves in one signed batch per chain | **[open]** |
-| Store restore drill on mainnet-format data, monitoring thresholds for mainnet, rollback target | **[open]** |
+| Way back to the previous release | **[code]** `deploy:mainnet:rollback`. No run on a real host yet. |
+| Store restore drill on mainnet-format data, monitoring thresholds for mainnet | **[open]** |
 | Production activation | **[open]** Public RPC preflight passed. Signing, deployment and canary receipts are pending. |
 
 ## Alert Rules
@@ -549,6 +570,10 @@ real-clock disputes on controlled EVM and native TRON chains (todo.md blockers 1
 - Page when `xln_system_ok == 0` for 5 minutes, unless a planned deploy is active.
 - Page when `xln_disk_free_bytes < 10GiB` or `xln_storage_ok == 0`.
 - Page when any `xln_child_online{name=...} == 0` for 2 minutes.
+- Page when `xln_tower_ok == 0` for 5 minutes. Warn when any `xln_tower_fee_answers{chain=...} < 5`. The testnet runs its
+  watchtower as a process of its own: page there when `https://xln.finance/api/tower/healthz` gives no 200 for 5 minutes.
+- Page when any `xln_chain_head_stalled{chain=...} == 1`: no deposit, withdrawal or dispute of that chain is seen.
+- Page when `xln_degraded_count > 0` for 15 minutes. A batch that its chain does not confirm shows only here.
 - Page when `xln_hub_mesh_ok == 0` for 5 minutes.
 - Warn when `xln_process_rss_bytes` grows by more than 25% in 30 minutes.
 - Warn when any `xln_storage_scan_truncated == 1`; increase scan budget before trusting tracked byte deltas.
@@ -587,7 +612,7 @@ real-clock disputes on controlled EVM and native TRON chains (todo.md blockers 1
 4. If a hub is down but the orchestrator is healthy, prefer an orchestrator-managed restart over killing child PIDs manually:
 
    ```bash
-   pm2 restart xln
+   pm2 restart xln-server # on a real-funds host: xln-mainnet
    sleep 10
    curl -fsS https://xln.finance/api/health | jq '{coreOk, systemOk, degraded, hubs}'
    ```
@@ -636,7 +661,7 @@ Before declaring a deploy healthy:
 
 ```bash
 bun run gate:ci
-bun run soundcheck runtime frontend/src package.json .github/workflows
+bun run soundcheck
 bun run test:e2e:fast
 bun run test:rpc-settlement
 bun run security:audit-pack
@@ -660,7 +685,6 @@ removed the global monetary cap on 2026-10-11; these historical command names
 do not restrict participation or imply guaranteed unsecured recovery.
 
 ```bash
-export XLN_CAPPED_TESTNET_TOWER_URLS=https://tower.example.com
 bun run gate:capped-testnet:preflight
 bun run gate:capped-testnet
 ```

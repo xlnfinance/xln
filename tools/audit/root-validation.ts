@@ -197,5 +197,8 @@ export const validateAuditRegistryRoot = (registry: AuditRegistry, root: string)
     ...validateInvariantCoverage(registry, files),
     ...validateScopeOwnership(registry, files),
     ...validateEvidenceArtifacts(registry, root),
+    ...registry.findings.flatMap(({ id, fixedBy }) => (
+      fixedBy && !existsSync(resolve(root, fixedBy.test)) ? [`finding ${id} names a missing test: ${fixedBy.test}`] : []
+    )),
   ];
 };

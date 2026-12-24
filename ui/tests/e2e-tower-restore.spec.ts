@@ -78,7 +78,7 @@ test('tower backup restores funded Account proofs, refuses overwrite and continu
 		// Automatic backup may replace the displayed snapshot before discovery.
 		// Bind expectations to the exact bundle selected by this restore request.
 		const restoreUrl = buildTowerRequestUrl(tower, '/api/tower/restore', restoredPage.url());
-		const [response] = await Promise.all([
+		const [response, typedAt] = await Promise.all([
 			restoredPage.waitForResponse(response => response.request().method() === 'POST' && response.url() === restoreUrl),
 			restore(),
 		]);
@@ -108,6 +108,17 @@ test('tower backup restores funded Account proofs, refuses overwrite and continu
 		await test.info().attach('source-accounts', { body: JSON.stringify(before), contentType: 'application/json' });
 		await source.close();
 		await saveTowerRestore(restoredPage);
+		await flowStep('Fill in a payment: the restored wallet can pay within the promised minute.');
+		const fillPayment = async () => {
+			await restoredPage.getByTestId('home-pay').click();
+			await restoredPage.getByTestId('pay-to').fill('H2');
+			await restoredPage.getByTestId('pay-amount').fill('1');
+			await expect(restoredPage.getByTestId('pay-submit')).toBeEnabled({ timeout: 20_000 });
+		};
+		await fillPayment();
+		// The recovery SLA of docs/mainnet-acceptance-gate.md.
+		const restoreMs = Date.now() - typedAt;
+		expect(restoreMs).toBeLessThan(60_000);
 		const after = await readWalletCheckpoint(restoredPage, before.frame.height);
 		await test.info().attach('restored-frame', { body: await journal(restoredPage, before.frame.height), contentType: 'application/json' });
 		await test.info().attach('restored-accounts', { body: JSON.stringify(after), contentType: 'application/json' });
@@ -118,7 +129,7 @@ test('tower backup restores funded Account proofs, refuses overwrite and continu
 		expect(await canonicalRoot(restoredPage, before.frame.height)).toBe(expectedCanonicalRoot);
 		expect(after.accounts).toEqual(before.accounts);
 		await flowStep('Try to restore over the wallet: it is refused.');
-		await restoredPage.reload();
+		await restoredPage.goto('/');
 		await restore();
 		await expect(restoredPage.getByRole('alert')).toContainText('already has data', { timeout: 5000 });
 		await expect(restoredPage.getByRole('heading', { name: 'Set a local password' })).toHaveCount(0);
@@ -132,10 +143,7 @@ test('tower backup restores funded Account proofs, refuses overwrite and continu
 		// earlier activity journal; the new payment belongs only to later frames.
 		const fromHeight = (await readWalletCheckpoint(restoredPage)).frame.height + 1;
 		await flowStep('Pay 1 USDC from the restored wallet.');
-		await restoredPage.getByTestId('home-pay').click();
-		await restoredPage.getByTestId('pay-to').fill('H2');
-		await restoredPage.getByTestId('pay-amount').fill('1');
-		await expect(restoredPage.getByTestId('pay-submit')).toBeEnabled();
+		await fillPayment();
 		const quotedDebit = await restoredPage.getByTestId('pay-quote').getAttribute('data-sender-amount');
 		if (!quotedDebit) throw new Error('RECOVERY_PAYMENT_QUOTE_MISSING');
 		await restoredPage.getByTestId('pay-submit').click();
@@ -153,7 +161,7 @@ test('tower backup restores funded Account proofs, refuses overwrite and continu
 			return { owned: money.owned, pending: money.pending, mempool: money.mempool };
 		}).toEqual({ owned: (100_000_000n - BigInt(payment.senderAmount)).toString(), pending: false, mempool: 0 });
 		await test.info().attach('post-restore-payment', { body: JSON.stringify({ restoredMoney, payment }), contentType: 'application/json' });
-		console.log(`TOWER_RESTORE runtime=${after.runtimeId} height=${after.frame.height} root=${after.frame.postStateHash} accounts=${after.accounts.length}`);
+		console.log(`TOWER_RESTORE runtime=${after.runtimeId} height=${after.frame.height} root=${after.frame.postStateHash} accounts=${after.accounts.length} ms=${restoreMs}`);
 	} finally {
 		await source.close();
 		await target.close();

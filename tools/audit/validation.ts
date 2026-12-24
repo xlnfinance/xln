@@ -251,6 +251,8 @@ export const validateAuditRegistry = (registry: AuditRegistry, root?: string): s
     if ((finding.state === 'ACCEPTED' || finding.state === 'OWNER_DEFERRED') && !finding.todoRef) {
       errors.push(`finding ${finding.id} in ${finding.state} requires todoRef`);
     }
+    if (finding.state === 'VERIFIED' && !finding.fixedBy) errors.push(`finding ${finding.id} in VERIFIED requires fixedBy`);
+    if (finding.fixedBy && !SHA_PATTERN.test(finding.fixedBy.sha)) errors.push(`finding ${finding.id} has invalid fixing SHA`);
   }
 
   for (const reviewer of registry.reviewers) {

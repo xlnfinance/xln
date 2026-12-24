@@ -7,6 +7,7 @@ import { getBootstrapTokenAmount } from '../../../jurisdiction/machine/config/bo
 import { chainWaitStartedAt } from '../../../jurisdiction/machine/batch';
 import { nextBroadcast } from '../../../entity/tx/handlers/j-batch/j-broadcast';
 import { getEntityReplicaById } from '../../../entity/replica/replica-lookup';
+import { getLiveJAdapterEntries } from '../../../runtime/j-submit/live-jadapters';
 import { findAccountByCounterparty } from '../../../account/state/account-lookup';
 import { assertEntityProposalAction } from '../../../entity/auth/authorization';
 import { normalizeSignedEntityCommand } from '../../../entity/command/command-codec';
@@ -156,6 +157,13 @@ export const readStuckChainWork = (env: RuntimeReplica, nowMs: number): string[]
   }
   return [...stuck];
 };
+
+/** Chains of which this Hub read no new block for ten minutes. A stopped chain and a stuck endpoint look alike from here. */
+export const readStalledChains = (env: RuntimeReplica, nowMs: number): number[] =>
+  getLiveJAdapterEntries(env).flatMap(({ adapter }) => {
+    const movedAtMs = adapter.getHeadMovedAtMs?.() ?? null;
+    return movedAtMs !== null && nowMs - movedAtMs > CHAIN_WORK_STUCK_MS ? [adapter.chainId] : [];
+  });
 
 export const settleRuntimeFor = async (env: RuntimeReplica, rounds = 30): Promise<void> => {
   for (let i = 0; i < rounds; i += 1) {

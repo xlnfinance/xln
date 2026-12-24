@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { ethers } from 'ethers';
 import { providers } from 'tronweb';
 import { readBoundTronSolidHeader } from '../../../jurisdiction/adapter/operations/tron-authority';
+import { retryLater } from '../bootstrap/contract-readiness';
 import { deployRpc2JurisdictionStack, provisionPrimaryRpcJurisdictionStack } from './jurisdictions';
 import { readOperatorPair } from './operator-pair';
 
@@ -25,10 +26,10 @@ export async function runJurisdictionPreflight(args: string[]) {
   request.timeout = timeoutMs;
   const rpc = new ethers.JsonRpcProvider(request, tron.chainId, { staticNetwork: true, batchMaxCount: 1 });
   try {
-    const solidifiedBlock = await readBoundTronSolidHeader({
+    const solidifiedBlock = await retryLater(() => readBoundTronSolidHeader({
       fullNode: new providers.HttpProvider(full, timeoutMs),
       solidityNode: new providers.HttpProvider(solidity, timeoutMs),
-    }, rpc);
+    }, rpc));
     return {
       recordSha256: pair.recordSha256,
       verifiedBindings: [{ mode: 'rpc', ...evm }, { mode: 'tron', ...tron, solidifiedBlock }],

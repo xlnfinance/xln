@@ -168,6 +168,8 @@ ACCEPTED → FIXED → VERIFIED
 - `REJECTED` retains the reason so the same false positive is not rediscovered.
 - `FIXED` means code exists; it does not mean the issue is closed.
 - `VERIFIED` requires current evidence at all required levels.
+  `fixedBy` names the commit that removed the cause and its test. The ordinary
+  repository check fails while a confirmed P0 or P1 is open.
 - `OWNER_DEFERRED` requires explicit policy, owner, expiry, and compensating
   control. It is never a silent “later”.
 

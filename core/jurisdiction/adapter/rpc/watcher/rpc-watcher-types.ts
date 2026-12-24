@@ -78,6 +78,11 @@ export type RpcWatcherSession = {
   /** Process-local per-replica proven-values roots (fold == storage) of the last audit. Observation only. */
   provenValues: Map<string, EntityProvenValues>;
   lastObservedHead: number;
+  /**
+   * The highest block that was read to its end, and when it last rose. An endpoint that repeats its head, or
+   * announces blocks and refuses their logs, brings nothing.
+   */
+  readHead: { height: number; movedAtMs: number };
   lastCanonicalAuditAtMs: number;
   transientFailures: number;
   lastTransientLogAtMs: number;
@@ -104,6 +109,7 @@ export type RpcWatcherMethods = {
   stopWatching(): void;
   stopWatchingAndWait(): Promise<void>;
   getWatcherScanProgress(): RpcWatcherScanProgress;
+  getHeadMovedAtMs(): number | null;
   getFinalizedHistoryConflictHeight(): number | null;
   /** Per-Entity proven-values roots (fold == storage) of the last canonical audit. Observation only. */
   getWatcherProvenValues(): EntityProvenValues[];

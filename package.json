@@ -205,6 +205,7 @@
     "deploy:full": "./scripts/deployment/deploy-platform.sh --frontend",
     "deploy:fresh": "./scripts/deployment/deploy-platform.sh --fresh",
     "deploy:mainnet": "./scripts/deployment/deploy-platform.sh --mainnet --code-only",
+    "deploy:mainnet:rollback": "./scripts/deployment/deploy-platform.sh --mainnet-rollback",
     "deploy:prod": "./scripts/deployment/deploy-platform.sh --remote root@xln.finance --frontend --production",
     "deploy:prod:frontend": "./scripts/deployment/deploy-platform.sh --remote root@xln.finance --frontend-only --production",
     "deploy:prod:runtime": "./scripts/deployment/deploy-platform.sh --runtime-only --remote root@xln.finance --production",

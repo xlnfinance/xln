@@ -3,11 +3,13 @@ import type { ServerWebSocket } from 'bun';
 import type { RelaySlot } from '../network/relay/admission';
 import type { RuntimeFailureSignal } from '../../protocol/errors/failure-taxonomy';
 import type { RuntimeSecurityIncidentTelemetry } from '../../protocol/errors/security-incident';
+import type { RuntimeRefusal } from '../../runtime/types';
 import type { ManagedChild, ManagedIdentity } from './bootstrap/custody-bootstrap';
 import type { ChildFailureHistory } from './process/child-recovery-policy';
 import type { StorageHealth } from '../../support/storage-monitor';
 import type { AttachedRecord } from './j-select/operator-pair';
 import type { HubPairHealth } from './hub/node/hub-node-types';
+import type { ChainFees } from '../watchtower/fee-balance';
 
 export type Args = {
   host: string;
@@ -163,6 +165,10 @@ export type HubHealthPayload = {
   quiescence?: RuntimeQuiescenceHealth;
   /** Entities whose batch the chain does not confirm. */
   stuckChainWork?: string[];
+  /** Chains whose head stands still for this Hub. */
+  stalledChains?: number[];
+  /** Absent for a Hub on the Rust engine, which does not count them. */
+  refusals?: RuntimeRefusal[];
   p2p?: {
     directPeers?: Array<{ runtimeId: string; endpoint: string; open: boolean }>;
   };
@@ -543,9 +549,16 @@ export type AggregatedHealth = {
     lastErrorLine: string | null;
     quiescence: RuntimeQuiescenceHealth | null;
     bootstrapProgress: HubHealthPayload['bootstrapProgress'] | null;
+    refusals: RuntimeRefusal[] | null;
   }>;
+  /** Chains whose head stands still for at least one Hub. */
+  stalledChains: number[];
+  /** Null where this process does not run the watchtower. */
+  tower: TowerState | null;
   timings: TimingMap;
 };
+
+export type TowerState = { ok: boolean; restartCount: number; fees: ChainFees[] };
 
 export type MarketMakerChild = {
   name: 'MM';

@@ -12,6 +12,7 @@ import type { JTokenInfo } from '../../../jurisdiction/adapter/types';
 import { batchAddReserveToReserve, initJBatch } from '../../../jurisdiction/machine/batch';
 import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';
 import { processRuntime } from '../../../runtime';
+import { readRefusals } from '../../../runtime/observability/refusals';
 import { bootScenario, registerEntities, type RegisteredEntity } from '../../../scenarios/harness/boot';
 import { commitRuntimeInput, converge, findReplica, syncChain } from '../../../scenarios/harness/helpers';
 import type { EntityTx } from '../../../types/entity-tx';
@@ -191,6 +192,28 @@ test('Founders sell Foundation #1 C and D through a hub and the buyer pays the r
       return { secured: outCollateral, credit: outPeerCredit };
     };
     expect(position(buyer, quote)).toEqual({ secured: total, credit: 0n });
+    // Nobody sells yet, so the hub refuses an order that must be filled at once.
+    const [control] = shares;
+    if (!control) throw new Error('FOUNDATION_SHARE_MISSING');
+    await send(buyer, {
+      type: 'placeSwapOffer',
+      data: {
+        counterpartyEntityId: hub.id,
+        offerId: 'at-once',
+        giveTokenId: quote.tokenId,
+        giveTokenDecimals: quote.decimals,
+        giveAmount: control.cost,
+        wantTokenId: control.token.tokenId,
+        wantTokenDecimals: control.token.decimals,
+        wantAmount: control.amount,
+        ...deriveSwapNetAuthorization(control.amount, 0),
+        timeInForce: 2,
+      },
+    });
+    expect(position(buyer, quote)).toEqual({ secured: total, credit: 0n });
+    expect(readRefusals(env, env.state.timestamp)).toEqual([
+      { what: 'swap', why: 'It could not be filled completely at once', count: 1 },
+    ]);
     let paid = 0n;
     for (const { token, amount, cost } of shares) {
       expect(position(seller, token)).toEqual({ secured: amount, credit: 0n });

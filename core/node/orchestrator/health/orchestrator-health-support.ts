@@ -5,7 +5,7 @@ import type {
   CustodySupportState,
   MarketMakerChild,
 } from '../orchestrator-types';
-import { deriveResetHealthOk } from './health-model';
+import { deriveResetHealthOk, OPERATOR_DEGRADED } from './health-model';
 import { hasManagedChildExited } from '../bootstrap/custody-bootstrap';
 import {
   resolveHealthResetOptions,
@@ -74,7 +74,7 @@ export const createHealthRecomputer = (
     crossOk ? null : 'marketMakerCross',
     health.custody.ok ? null : 'custody',
     health.bootstrapReserves.ok ? null : 'bootstrapReserves',
-    health.degraded.includes('chainWork') ? 'chainWork' : null,
+    ...OPERATOR_DEGRADED.filter(reason => health.degraded.includes(reason)),
   ].filter((value): value is string => Boolean(value));
   if (!marketMaker.ok && sameChainOk && !crossOk) {
     warnCrossOnly({

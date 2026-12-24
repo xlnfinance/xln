@@ -62,6 +62,9 @@ export type RuntimeEntityMetricStats = Readonly<{
   updatedAtRuntimeHeight: number;
 }>;
 
+/** How often one Entity of this Runtime refused a payment or an order for the same reason. */
+export type RuntimeRefusal = { what: 'payment' | 'swap'; why: string; count: number };
+
 import type { JInput } from '../jurisdiction/machine/input';
 
 export type JurisdictionImportRequest = {
@@ -686,6 +689,8 @@ interface RuntimeInfrastructure {
   };
   /** Process-local aggregate of exact committed Entity events. */
   entityMetricStats?: Map<string, RuntimeEntityMetricStats>;
+  /** Refusals of the last day by hour. In memory only: they start at zero with the process. */
+  refusals?: { rows: Array<RuntimeRefusal & { hour: number }>; recent: Set<string> };
   /** Exact frame-local event set keyed by canonical bytes; preserves insertion order. */
   pendingAuditEvents?: Map<string, Record<string, unknown>>;
   /** Bounded, replayable wallet security status. Never stores untrusted payload bodies. */

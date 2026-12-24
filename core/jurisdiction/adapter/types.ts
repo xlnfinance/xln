@@ -245,6 +245,8 @@ export interface JAdapter {
   getWatcherScanProgress?(): {
     scannedThroughHeight: number;
   };
+  /** When this watcher last read a new block to its end, counted from its start. Null while it does not watch. */
+  getHeadMovedAtMs?(): number | null;
   /** Certified block whose hash disagreed with the RPC during this watcher's canonical audit. */
   getFinalizedHistoryConflictHeight?(): number | null;
   /** Per-Entity proven-values roots (fold == storage) of the last canonical audit. Observation only. */

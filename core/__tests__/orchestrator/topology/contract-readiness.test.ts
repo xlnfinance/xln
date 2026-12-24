@@ -137,9 +137,12 @@ function canonicalRpcFixture(mode: 'rpc' | 'tron', chainId: number, graph: RpcCo
     ['0xa8b90116', `0x${'0'.repeat(24)}${String(graph.clauseEvaluator).slice(2)}`],
   ]);
   const methods = new Set<string>();
+  const gate: { refuse: () => Response | null } = { refuse: () => null };
   const server = Bun.serve({
     hostname: '127.0.0.1', port: 0,
     fetch: async (request) => {
+      const refusal = gate.refuse();
+      if (refusal) return refusal;
       type RpcRequest = { id: number; method: string; params: Array<string | { data?: string }> };
       const body = await request.json() as RpcRequest | RpcRequest[];
       const answer = (entry: RpcRequest) => {
@@ -160,8 +163,19 @@ function canonicalRpcFixture(mode: 'rpc' | 'tron', chainId: number, graph: RpcCo
       return Response.json(Array.isArray(body) ? body.map(answer) : answer(body));
     },
   });
-  return { server, url: server.url.href, methods, codeByAddress, callResults };
+  return { server, url: server.url.href, methods, codeByAddress, callResults, gate };
 }
+
+/** Every other request meets one of the three ways in which a provider says "later". */
+const everyOtherRequestLater = (): (() => Response | null) => {
+  const later = [
+    () => new Response('slow down', { status: 429 }),
+    () => new Response('overloaded', { status: 503 }),
+    () => Response.json({ jsonrpc: '2.0', id: null, error: { code: -32_005, message: 'limit exceeded' } }),
+  ];
+  let requests = 0;
+  return () => (requests++ % 2 === 0 ? later[(requests >> 1) % later.length]!() : null);
+};
 
 test('assertCanonicalRpcContractStack resolves canonical Court/EntityRegistry/ClauseEvaluator bytecode and bindings', async () => {
   const fixture = canonicalRpcFixture('rpc', 1, addresses);
@@ -194,8 +208,15 @@ test('attach-existing verifies both operator graphs without provisioning, resett
       [evm, provisionPrimaryRpcJurisdictionStack, 'ethereum-mainnet', primary],
       [native, deployRpc2JurisdictionStack, 'tron-mainnet', secondary],
     ] as const) {
+      // A provider that refuses for now must not end a start. A refusal for good ends it at the first request.
+      fixture.gate.refuse = everyOtherRequestLater();
       expect(await prepare(config)).toEqual({ key, chainId: entry.chainId, contracts: entry.contracts,
         entityRegistryDeploymentBlock: entry.entityRegistryDeploymentBlock, deployed: false });
+      let refused = 0;
+      fixture.gate.refuse = () => { refused += 1; return new Response('unknown key', { status: 401 }); };
+      await expect(prepare(config)).rejects.toThrow('RPC_CHAIN_ID_HTTP_401');
+      expect(refused).toBe(1);
+      fixture.gate.refuse = () => null;
       const reversed = { ...config, rpcUrls: { 1: native.url }, rpc2Url: evm.url };
       await expect(prepare(reversed)).rejects.toThrow('ATTACH_EXISTING_CHAIN_ID_MISMATCH');
       for (const [library, byte] of [

@@ -1,4 +1,6 @@
 import { STACK_ARTIFACTS, checkRuntimeSize } from '../../../jurisdiction/adapter/stack-manager/artifacts';
+import { safeStringify } from '../../../protocol/serialization';
+import { sleep } from '../../../support/boundary-guards';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -14,7 +16,7 @@ export type RpcContractAddresses = Partial<Record<(typeof REQUIRED_RPC_CONTRACT_
 type RpcCodeResponse = {
   id?: number;
   result?: unknown;
-  error?: { message?: unknown };
+  error?: { code?: unknown; message?: unknown };
 };
 
 type ContractArtifact = {
@@ -80,27 +82,56 @@ const validateCanonicalArtifact = (
   return artifact as ContractArtifact;
 };
 
+const LATER_PAUSES_MS = [250, 500, 1_000, 2_000, 4_000];
+const RPC_LIMIT_EXCEEDED = -32_005;
+
+/** The endpoint is there and does not serve this request now. The third shape is an Axios error of TronWeb. */
+const saysLater = (error: unknown): boolean => {
+  const { name, code, status, response } = error as {
+    name?: string; code?: unknown; status?: number; response?: { status?: number };
+  };
+  const http = status ?? response?.status ?? 0;
+  return name === 'TimeoutError' || code === RPC_LIMIT_EXCEEDED || code === 'ECONNABORTED' || http === 429 || http >= 500;
+};
+
+/** A provider counts requests per second, so the same request passes after a pause. Any other failure is final. */
+export const retryLater = async <T>(read: () => Promise<T>): Promise<T> => {
+  for (const pauseMs of LATER_PAUSES_MS) {
+    try {
+      return await read();
+    } catch (error) {
+      if (!saysLater(error)) throw error;
+      await sleep(pauseMs);
+    }
+  }
+  return read();
+};
+
+/** One request or one batch. Some providers answer a whole batch over their limit with a single error under HTTP 200. */
+export const postRpc = (rpcUrl: string, body: unknown, code: string, timeoutMs = 2_000): Promise<unknown> =>
+  retryLater(async () => {
+    const response = await fetch(rpcUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: safeStringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!response.ok) throw Object.assign(new Error(`${code}_HTTP_${response.status}`), { status: response.status });
+    const payload: unknown = await response.json();
+    if ([payload].flat().some(entry => (entry as RpcCodeResponse | null)?.error?.code === RPC_LIMIT_EXCEEDED)) {
+      throw Object.assign(new Error(`${code}_LIMITED`), { code: RPC_LIMIT_EXCEEDED });
+    }
+    return payload;
+  });
+
 const fetchRpcBatch = async (
   rpcUrl: string,
   requests: Array<{ jsonrpc: '2.0'; id: number; method: string; params: unknown[] }>,
   timeoutMs: number,
 ): Promise<Map<number, RpcCodeResponse>> => {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetch(rpcUrl, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(requests),
-      signal: controller.signal,
-    });
-    if (!response.ok) throw new Error(`RPC_CONTRACT_CODE_HTTP_${response.status}`);
-    const payload = await response.json() as RpcCodeResponse[];
-    if (!Array.isArray(payload)) throw new Error('RPC_CONTRACT_CODE_BATCH_INVALID');
-    return new Map(payload.map((entry) => [Number(entry.id), entry]));
-  } finally {
-    clearTimeout(timeout);
-  }
+  const payload = await postRpc(rpcUrl, requests, 'RPC_CONTRACT_CODE', timeoutMs) as RpcCodeResponse[];
+  if (!Array.isArray(payload)) throw new Error('RPC_CONTRACT_CODE_BATCH_INVALID');
+  return new Map(payload.map((entry) => [Number(entry.id), entry]));
 };
 
 const readRpcContractCodes = async (

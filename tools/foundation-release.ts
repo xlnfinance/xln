@@ -107,7 +107,8 @@ if (command === 'verify' || command === 'publish-check') {
     assertReleaseTagBindsSource(process.cwd(), snapshot.release.version, snapshot.release.sourceCommit);
     console.log(`Release tag binds source: v${snapshot.release.version} ${snapshot.release.sourceCommit}`);
   }
-  console.log(`Foundation Hanko verified: ${snapshot.release.version} ${snapshot.attestation.envelopeHash}`);
+  // The last signed release, not the candidate: only a tag needs its own signature (publish-check).
+  console.log(`Foundation Hanko verified: ${snapshot.release.version} source=${snapshot.release.sourceCommit} ${snapshot.attestation.envelopeHash}`);
   process.exit(0);
 }
 

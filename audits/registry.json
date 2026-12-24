@@ -2250,9 +2250,13 @@
       "title": "Active Sepolia EntityRegistry uses V3 domains while current signer/source use V1; verifier accepts stale exact_match.",
       "severity": "P1",
       "confidence": 99,
-      "state": "CONFIRMED",
+      "state": "VERIFIED",
       "sourceSha": "e7ee6dfa37fe9128bbd3ef45d709471c57c9cb87",
-      "reproduction": "Read on-chain BOARD_PROPOSAL_DOMAIN and cancel domain, compare fixed V1/V3 digests, then compare linked deployed bytecode with the current build."
+      "reproduction": "Read on-chain BOARD_PROPOSAL_DOMAIN and cancel domain, compare fixed V1/V3 digests, then compare linked deployed bytecode with the current build.",
+      "fixedBy": {
+        "sha": "3d2da5fbda90f6dc0999640d7623beb5b4bb3798",
+        "test": "core/__tests__/orchestrator/stack-manager-anvil.test.ts"
+      }
     },
     {
       "id": "AUD-TRANSPORT-BUN-SEND",
@@ -2266,7 +2270,11 @@
       "confidence": 99.5,
       "state": "VERIFIED",
       "sourceSha": "fedaf886f1da4ac11de6310291068a431422e78f",
-      "reproduction": "Exercise real Bun ServerWebSocket backpressure and trace direct fallback plus relay pending flush for -1 and 0."
+      "reproduction": "Exercise real Bun ServerWebSocket backpressure and trace direct fallback plus relay pending flush for -1 and 0.",
+      "fixedBy": {
+        "sha": "c5b179a259a039549ffff9f659fe7fa14dfe8852",
+        "test": "core/__tests__/network/relay/relay-store.test.ts"
+      }
     },
     {
       "id": "AUD-TRANSPORT-HELLO-AUDIENCE",
@@ -2278,9 +2286,13 @@
       "title": "A malicious endpoint can forward another server's challenge to a victim and take over the victim's authenticated relay session without its signing key.",
       "severity": "P0",
       "confidence": 99,
-      "state": "CONFIRMED",
+      "state": "VERIFIED",
       "sourceSha": "884eb0ca27bb9dbbbc86f8ad836cb054b28f7603",
-      "reproduction": "Use two ephemeral Bun relays: forward the target challenge through the malicious endpoint to a real RuntimeWsClient, return the victim-signed hello to the target, and observe the legitimate victim session close with 4009 while the proxy is accepted as the victim."
+      "reproduction": "Use two ephemeral Bun relays: forward the target challenge through the malicious endpoint to a real RuntimeWsClient, return the victim-signed hello to the target, and observe the legitimate victim session close with 4009 while the proxy is accepted as the victim.",
+      "fixedBy": {
+        "sha": "4a6295e3f8413c11f1ee0d6d9cc761f50efd81d8",
+        "test": "core/__tests__/network/transport/transport-session-auth.test.ts"
+      }
     },
     {
       "id": "AUD-TRANSPORT-KEY-REBIND",
@@ -2292,9 +2304,13 @@
       "title": "An authenticated session accepts an unsigned post-handshake encryption-key replacement and redirects later envelopes to the attacker's key.",
       "severity": "P1",
       "confidence": 99,
-      "state": "CONFIRMED",
+      "state": "VERIFIED",
       "sourceSha": "884eb0ca27bb9dbbbc86f8ad836cb054b28f7603",
-      "reproduction": "Complete signed hello, send a later application frame with the attacker's fromEncryptionPubKey, then prove the attacker decrypts the next outbound entity-input envelope while the original peer receives invalid tag."
+      "reproduction": "Complete signed hello, send a later application frame with the attacker's fromEncryptionPubKey, then prove the attacker decrypts the next outbound entity-input envelope while the original peer receives invalid tag.",
+      "fixedBy": {
+        "sha": "c58d74ea50451af84200859c3f274448a4fb3098",
+        "test": "core/__tests__/network/transport/transport-session-auth.test.ts"
+      }
     },
     {
       "id": "AUD-TRANSPORT-DIRECT-CHANNEL-INJECTION",
@@ -2307,9 +2323,13 @@
       "title": "A transparent direct-WebSocket proxy can forward mutual authentication and then inject post-handshake requests as the victim.",
       "severity": "P1",
       "confidence": 99,
-      "state": "CONFIRMED",
+      "state": "VERIFIED",
       "sourceSha": "62569b0d11db24fc6ac0db52df5dad7a8f168708",
-      "reproduction": "Place a transparent proxy between RuntimeWsClient and an honest target, forward the signed challenge, hello, and ACK, then inject recovery_bundle_request on the authenticated upstream socket and observe the target return the bundle while the victim remains connected with no errors."
+      "reproduction": "Place a transparent proxy between RuntimeWsClient and an honest target, forward the signed challenge, hello, and ACK, then inject recovery_bundle_request on the authenticated upstream socket and observe the target return the bundle while the victim remains connected with no errors.",
+      "fixedBy": {
+        "sha": "c58d74ea50451af84200859c3f274448a4fb3098",
+        "test": "core/__tests__/network/transport/transport-session-auth.test.ts"
+      }
     },
     {
       "id": "AUD-TRANSPORT-RELAY-AUDIENCE-MISMATCH",
@@ -2321,9 +2341,13 @@
       "title": "Unified relay authentication derives its audience from an internal localhost URL that can differ from the browser's signed public endpoint.",
       "severity": "P2",
       "confidence": 95,
-      "state": "CANDIDATE",
+      "state": "VERIFIED",
       "sourceSha": "62569b0d11db24fc6ac0db52df5dad7a8f168708",
-      "reproduction": "Start the unified API with its default internal relay URL and connect through 127.0.0.1 or a public reverse-proxy hostname; compare the server transcript audience with the browser audience derived from the page URL."
+      "reproduction": "Start the unified API with its default internal relay URL and connect through 127.0.0.1 or a public reverse-proxy hostname; compare the server transcript audience with the browser audience derived from the page URL.",
+      "fixedBy": {
+        "sha": "c58d74ea50451af84200859c3f274448a4fb3098",
+        "test": "core/__tests__/testing/tooling/protocol-version-browser-debug.test.ts"
+      }
     },
     {
       "id": "AUD-ENTITY-UNAUTH-PROPOSAL-HALT",
@@ -2336,9 +2360,13 @@
       "title": "An unauthenticated remote Entity proposal is replayed before proposer signature verification and can sticky-halt the receiving Runtime.",
       "severity": "P1",
       "confidence": 99.5,
-      "state": "CONFIRMED",
+      "state": "VERIFIED",
       "sourceSha": "c769a22e3bce083896f14a42c0ad932094ba44ea",
-      "reproduction": "Queue an active-leader frame whose nested EntityCommand has a zero signature and whose collectedSigs are empty; observe ENTITY_COMMAND_SIGNATURE_MISMATCH halt the Runtime before any proposer precommit is verified, then observe RUNTIME_PROCESS_HALTED on the next input."
+      "reproduction": "Queue an active-leader frame whose nested EntityCommand has a zero signature and whose collectedSigs are empty; observe ENTITY_COMMAND_SIGNATURE_MISMATCH halt the Runtime before any proposer precommit is verified, then observe RUNTIME_PROCESS_HALTED on the next input.",
+      "fixedBy": {
+        "sha": "764118eced21d3c43929111953a0ad63572aa1dd",
+        "test": "core/__tests__/entity/consensus/leadership/entity-proposal-preauthentication.test.ts"
+      }
     },
     {
       "id": "AUD-ENTITY-ATOMIC-CAS-LEAK",
@@ -2366,9 +2394,13 @@
       "title": "Persisted AccountReplica hydration accepts malformed ownership, frame, delta, capacity, nonce, lock, dispute, and proof fields.",
       "severity": "P1",
       "confidence": 99,
-      "state": "CONFIRMED",
+      "state": "VERIFIED",
       "sourceSha": "23d2322a9a4142f95a5325b253aef92f43088246",
-      "reproduction": "Encode a valid AccountReplica storage document, mutate each semantic field while preserving schema shape, then run the production codec, storage binding check, and hydration path; 26 of 29 invalid mutations reach live state, including negative allowance or hold values that create positive derived out-capacity."
+      "reproduction": "Encode a valid AccountReplica storage document, mutate each semantic field while preserving schema shape, then run the production codec, storage binding check, and hydration path; 26 of 29 invalid mutations reach live state, including negative allowance or hold values that create positive derived out-capacity.",
+      "fixedBy": {
+        "sha": "e602ef45837df05a07d17afc631b01135eb80cf7",
+        "test": "core/__tests__/storage/schema/account-storage-semantic-validation.test.ts"
+      }
     },
     {
       "id": "AUD-RUNTIME-STICKY-REJECTION",
@@ -2380,9 +2412,13 @@
       "title": "Expected local command rejection can sticky-halt the entire Runtime after mutation begins.",
       "severity": "P1",
       "confidence": 100,
-      "state": "CONFIRMED",
+      "state": "VERIFIED",
       "sourceSha": "fff938ba98902fc14e1b05388f6c74303f186c8b",
-      "reproduction": "Submit duplicate open or a stale/missing-next-hop direct payment and trace failure classification after mutation starts."
+      "reproduction": "Submit duplicate open or a stale/missing-next-hop direct payment and trace failure classification after mutation starts.",
+      "fixedBy": {
+        "sha": "a51c4c1e9022cc5b0dabebd8d66663323367a9bc",
+        "test": "core/__tests__/testing/audit/audit-failfast-regressions-part-1.test.ts"
+      }
     },
     {
       "id": "AUD-PAYMENT-FALSE-STARTED",
@@ -2395,9 +2431,13 @@
       "title": "Insufficient-capacity payment can be consumed while durable activity remains HtlcInitiated/Payment started.",
       "severity": "P1",
       "confidence": 99,
-      "state": "CONFIRMED",
+      "state": "VERIFIED",
       "sourceSha": "fff938ba98902fc14e1b05388f6c74303f186c8b",
-      "reproduction": "Initiate a payment above available capacity and compare ingress receipt, durable activity projection, and user-visible terminal state."
+      "reproduction": "Initiate a payment above available capacity and compare ingress receipt, durable activity projection, and user-visible terminal state.",
+      "fixedBy": {
+        "sha": "7725b6aac93f14a56a0403f96507f961d004dfad",
+        "test": "core/__tests__/payments/htlc/htlc-payment-log-severity.test.ts"
+      }
     },
     {
       "id": "AUD-FAUCET-PUBLIC-UNBOUNDED",
@@ -2412,7 +2452,11 @@
       "confidence": 99.5,
       "state": "VERIFIED",
       "sourceSha": "6004b0ced0d2b40fe7a4de009638ba10a115557f",
-      "reproduction": "Submit an anonymous ERC20 faucet request for 999999999999 and observe it reach the funding sink; separately request the full offchain outbound capacity and observe admission rather than rejection."
+      "reproduction": "Submit an anonymous ERC20 faucet request for 999999999999 and observe it reach the funding sink; separately request the full offchain outbound capacity and observe admission rather than rejection.",
+      "fixedBy": {
+        "sha": "b9c3e5fcde75d2ec9c3f6165fa05ad2008a30c5f",
+        "test": "core/__tests__/api/product/faucet-policy.test.ts"
+      }
     },
     {
       "id": "AUD-WATCHTOWER-PROXY-TRAVERSAL",
@@ -2424,9 +2468,13 @@
       "title": "Raw path allowlisting and a caller-selected loopback target let the public watchtower proxy reach operator endpoints.",
       "severity": "P2",
       "confidence": 100,
-      "state": "CONFIRMED",
+      "state": "VERIFIED",
       "sourceSha": "6004b0ced0d2b40fe7a4de009638ba10a115557f",
-      "reproduction": "Proxy /api/tower/receipt/../../../api/control/core/quiesce to a caller-selected loopback port and observe URL normalization produce an allowed operator POST."
+      "reproduction": "Proxy /api/tower/receipt/../../../api/control/core/quiesce to a caller-selected loopback port and observe URL normalization produce an allowed operator POST.",
+      "fixedBy": {
+        "sha": "78c9ea29562fde1861d54d721615fec5e1b8e865",
+        "test": "core/__tests__/security/watchtower/watchtower-proxy.test.ts"
+      }
     },
     {
       "id": "AUD-ROUTING-FEE-INVERSION-HANG",
@@ -2439,9 +2487,13 @@
       "title": "Certified routing fees can reach 100% or more and make three unbounded inbound-amount inversion loops hang.",
       "severity": "P2",
       "confidence": 100,
-      "state": "CONFIRMED",
+      "state": "VERIFIED",
       "sourceSha": "6004b0ced0d2b40fe7a4de009638ba10a115557f",
-      "reproduction": "Run findRoutes over one edge with feePPM 1000000 and observe it fail to terminate within 300 ms while the doubling BigInt loop continues."
+      "reproduction": "Run findRoutes over one edge with feePPM 1000000 and observe it fail to terminate within 300 ms while the doubling BigInt loop continues.",
+      "fixedBy": {
+        "sha": "78c9ea29562fde1861d54d721615fec5e1b8e865",
+        "test": "core/__tests__/payments/invariants/routing-metadata.test.ts"
+      }
     },
     {
       "id": "AUD-DISPUTE-FINALITY-STALE-PULL",
@@ -2453,9 +2505,13 @@
       "title": "Dispute finality clears holds but retains pulls, so reopen followed by cancel or resolve underflows.",
       "severity": "P3",
       "confidence": 100,
-      "state": "CONFIRMED",
+      "state": "VERIFIED",
       "sourceSha": "6004b0ced0d2b40fe7a4de009638ba10a115557f",
-      "reproduction": "Finalize an account with one pull and leftHold 100, reopen after finality leaves pulls=1 and hold=0, then pull_cancel fails with left hold underflow."
+      "reproduction": "Finalize an account with one pull and leftHold 100, reopen after finality leaves pulls=1 and hold=0, then pull_cancel fails with left hold underflow.",
+      "fixedBy": {
+        "sha": "3986e1f0d709fa85e4340c99ca0146a8a2b61ee6",
+        "test": "core/__tests__/account/consensus/account-external-finality-input.test.ts"
+      }
     },
     {
       "id": "AUD-CROSS-PULL-FORGED-CUMULATIVE",
@@ -2468,9 +2524,13 @@
       "title": "cross_pull_close accepts a caller-selected cumulative source amount when committed fill amounts are absent.",
       "severity": "P2",
       "confidence": 100,
-      "state": "CONFIRMED",
+      "state": "VERIFIED",
       "sourceSha": "6004b0ced0d2b40fe7a4de009638ba10a115557f",
-      "reproduction": "Use an authorized source Hub and valid binary with expected source claim 500 but cumulativeSourceAmount 999; observe success, pull deletion, hold zero, and offdelta -999."
+      "reproduction": "Use an authorized source Hub and valid binary with expected source claim 500 but cumulativeSourceAmount 999; observe success, pull deletion, hold zero, and offdelta -999.",
+      "fixedBy": {
+        "sha": "3986e1f0d709fa85e4340c99ca0146a8a2b61ee6",
+        "test": "core/__tests__/cross-j/swap/cross-jurisdiction-swap-part-2b.test.ts"
+      }
     },
     {
       "id": "AUD-REGISTRATION-INTENT-BYPASS",
@@ -2482,9 +2542,13 @@
       "title": "Wallet numbered registration performs the contract effect before recording its durable Runtime intent.",
       "severity": "P1",
       "confidence": 97,
-      "state": "CONFIRMED",
+      "state": "VERIFIED",
       "sourceSha": "9bfd78ab95d11244d8cb8bcb3551db9c8520b0ea",
-      "reproduction": "Start numbered registration through FormationPanel, allow registerNumberedEntity to return its receipt, then terminate before the following importReplica RuntimeInput commits; the contract registration survives while Runtime has neither a numberedRegistrationIntent nor the imported replica, and retrying invokes a fresh registration."
+      "reproduction": "Start numbered registration through FormationPanel, allow registerNumberedEntity to return its receipt, then terminate before the following importReplica RuntimeInput commits; the contract registration survives while Runtime has neither a numberedRegistrationIntent nor the imported replica, and retrying invokes a fresh registration.",
+      "fixedBy": {
+        "sha": "a51c4c1e9022cc5b0dabebd8d66663323367a9bc",
+        "test": "core/__tests__/registration/numbered/numbered-registration-intent.test.ts"
+      }
     }
   ],
   "reviewers": [

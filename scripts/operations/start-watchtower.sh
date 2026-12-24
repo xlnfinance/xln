@@ -21,6 +21,8 @@ export XLN_WATCHTOWER_MAX_BUNDLES="${XLN_WATCHTOWER_MAX_BUNDLES:-3}"
 export XLN_WATCHTOWER_ID="${XLN_WATCHTOWER_ID:-xln-official-watchtower}"
 export XLN_WATCHTOWER_SWEEP_INTERVAL_MS="${XLN_WATCHTOWER_SWEEP_INTERVAL_MS:-30000}"
 export XLN_WATCHTOWER_ALLOWED_RPC_URLS="${XLN_WATCHTOWER_ALLOWED_RPC_URLS:-http://127.0.0.1:8545/,http://127.0.0.1:8546/,https://xln.finance/rpc,https://xln.finance/rpc2,https://xln.finance/rpc3,https://xln.finance/rpc4,https://xln.finance/rpc5,https://xln.finance/rpc6,https://xln.finance/rpc7,https://xln.finance/rpc8}"
+# The tower is red while its signer cannot pay for one answer on these chains.
+export XLN_WATCHTOWER_FEE_RPCS="${XLN_WATCHTOWER_FEE_RPCS:-31337=http://127.0.0.1:8545/,31338=http://127.0.0.1:8546/}"
 export XLN_WATCHTOWER_ENABLE_LAST_RESORT="${XLN_WATCHTOWER_ENABLE_LAST_RESORT:-1}"
 # Reveals are carried only between the stacks of this deployment. The server records them after this process starts.
 export XLN_JURISDICTIONS_PATH="${XLN_JURISDICTIONS_PATH:-${XLN_MESH_DB_ROOT:-$RDB_ROOT/core/prod-mesh}/jurisdictions.json}"

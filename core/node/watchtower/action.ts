@@ -614,11 +614,20 @@ const readLatestBlockGasLimit = async (
   return BigInt(gasLimit);
 };
 
-const counterDisputeGasLimit = async ({ context, provider, remedy }: OpenAppointment): Promise<bigint> => {
-  if (context.signsForTron(remedy.chainId)) return DISPUTE_GAS_CEILING;
-  const cap = transactionGasCap(remedy.chainId, await readLatestBlockGasLimit(provider, context.rpcTimeoutMs));
+/** The most gas that one answer asks for on this chain. On native TRON it is energy. */
+export const answerGasLimit = async (
+  chainId: number,
+  provider: WatchtowerSweepProvider | JsonRpcProvider,
+  timeoutMs: number,
+  signsForTron = isWatchtowerTronChain(chainId),
+): Promise<bigint> => {
+  if (signsForTron) return DISPUTE_GAS_CEILING;
+  const cap = transactionGasCap(chainId, await readLatestBlockGasLimit(provider, timeoutMs));
   return cap < DISPUTE_GAS_CEILING ? cap : DISPUTE_GAS_CEILING;
 };
+
+const counterDisputeGasLimit = ({ context, provider, remedy }: OpenAppointment): Promise<bigint> =>
+  answerGasLimit(remedy.chainId, provider, context.rpcTimeoutMs, context.signsForTron(remedy.chainId));
 
 /** A broadcast tx stays 'pending' until mined with a non-zero block and non-revert status. */
 const waitForReceiptWithTimeout = async (

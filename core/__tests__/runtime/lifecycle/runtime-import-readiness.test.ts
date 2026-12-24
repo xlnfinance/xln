@@ -49,8 +49,8 @@ describe('runtime import readiness gate', () => {
     expect(resolveRuntimeImportReadiness(baseReadyHealth())).toEqual({ ok: true });
   });
 
-  test('a Hub batch the chain does not confirm keeps no wallet out', () => {
-    const degraded = ['chainWork'];
+  test('what only the operator can repair keeps no wallet out', () => {
+    const degraded = ['chainWork', 'chainHead', 'tower'];
     const health = { ...baseReadyHealth(), degraded, failures: buildRuntimeHealthFailures(degraded) };
     expect(resolveRuntimeImportReadiness(health)).toEqual({ ok: true });
   });

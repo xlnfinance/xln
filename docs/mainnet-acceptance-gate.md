@@ -29,7 +29,7 @@ lab behavior only. Record the operator handovers, voted gas change and independe
 | External audit | Optional. The release candidate must pass its engineering and security gates. |
 | Topology | One official tower and three hubs |
 | Exception rule | P0/P1 never ship; P2 only with explicit owner sign-off; P3 with an issue |
-| Recovery SLA | Restore path completes in less than 60 seconds after seed entry or local backup upload |
+| Recovery SLA | Restore path completes in less than 60 seconds after seed entry or local backup upload. `ui/tests/e2e-tower-restore.spec.ts` measures it from the last typed word to a wallet that can pay |
 
 Executable policy file: [../ops/capped-testnet-policy.json](../ops/capped-testnet-policy.json).
 

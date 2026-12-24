@@ -134,6 +134,10 @@ exit 97
         expect(readFileSync(calls, 'utf8'), args.join(' ')).toBe('');
       }
     }
+    for (const [args, error] of [[[], 'DEPLOY_MAINNET_TARGET_REQUIRED'], [[...remote, '--reset-mesh'], 'DEPLOY_MAINNET_RESET_FORBIDDEN']] as const) {
+      expect(run(['--mainnet-rollback', ...args], valid).stderr.toString()).toContain(error);
+      expect(readFileSync(calls, 'utf8')).toBe('');
+    }
     const misplaced = run([...remote, ...origin], valid);
     expect(misplaced.exitCode).toBe(1);
     expect(misplaced.stderr.toString()).toContain('DEPLOY_ORIGIN_REQUIRES_MAINNET');
@@ -155,10 +159,10 @@ const createRollout = () => {
   const root = join(dir, 'repo');
   const bin = join(dir, 'bin');
   const calls = join(dir, 'calls');
-  for (const path of [bin, join(root, 'scripts/lib'), join(root, 'scripts/deployment'), ...['core', 'frontend', 'ui', 'jurisdictions/build-tron'].map(name => join(root, name))]) {
+  for (const path of [bin, join(root, 'scripts/lib'), join(root, 'scripts/deployment'), join(root, 'scripts/operations'), ...['core', 'frontend', 'ui', 'jurisdictions/build-tron'].map(name => join(root, name))]) {
     mkdirSync(path, { recursive: true });
   }
-  for (const file of ['package.json', 'scripts/lib/start-common.sh', 'scripts/deployment/deploy-platform.sh', 'scripts/deployment/prepare-remote-main.sh']) {
+  for (const file of ['package.json', 'scripts/lib/start-common.sh', 'scripts/deployment/deploy-platform.sh', 'scripts/deployment/prepare-remote-main.sh', 'scripts/operations/mainnet-release.sh']) {
     copyFileSync(join(repoRoot, file), join(root, file));
   }
   for (const file of ['scripts/sync-contract-artifacts.sh', 'scripts/build-runtime.sh', 'scripts/deployment/web-artifacts.sh']) {
@@ -176,17 +180,17 @@ case "$name:$1" in
   git:status) exit 0 ;;
 esac
 printf '%s\\0' "$name $*" >> "$CALLS"
-if [ "$name" = ssh ]; then cat >> "$CALLS.stdin"; fi
+if [ "$name" = ssh ]; then cat >> "$CALLS.stdin"; printf '%s\\n' "$SSH_PRINTS"; fi
 case "$name $*" in $FAIL_AT) exit 41 ;; esac
 `, { mode: 0o755 });
   for (const name of ['bun', 'git', 'ssh', 'scp', 'tar', 'pm2']) symlinkSync(stub, join(bin, name));
-  for (const name of ['bash', 'dirname', 'basename', 'mktemp', 'rm', 'date', 'cat', 'sleep']) symlinkSync(Bun.which(name)!, join(bin, name));
-  const run = (failAt = 'never', mode = ['--mainnet', '--code-only', '--origin', 'https://bank.example']) => {
+  for (const name of ['bash', 'dirname', 'basename', 'mktemp', 'rm', 'date', 'cat', 'sleep', 'sed']) symlinkSync(Bun.which(name)!, join(bin, name));
+  const run = (failAt = 'never', mode = ['--mainnet', '--code-only', '--origin', 'https://bank.example'], sshPrints = '') => {
     for (const file of [calls, `${calls}.stdin`]) writeFileSync(file, '');
     const result = Bun.spawnSync({
       cmd: ['/bin/bash', join(root, 'scripts/deployment/deploy-platform.sh'), ...mode, '--remote', 'bank@host.example'],
       cwd: dir, stdout: 'pipe', stderr: 'pipe',
-      env: { PATH: bin, TMPDIR: dir, TEST_BUN: process.execPath, REAL_ROOT: repoRoot, CALLS: calls, FAIL_AT: failAt, XLN_MAINNET_PROFILE: record },
+      env: { PATH: bin, TMPDIR: dir, TEST_BUN: process.execPath, REAL_ROOT: repoRoot, CALLS: calls, FAIL_AT: failAt, XLN_MAINNET_PROFILE: record, SSH_PRINTS: sshPrints },
     });
     return { code: result.exitCode, out: result.stdout.toString(), err: result.stderr.toString(),
       calls: readFileSync(calls, 'utf8').split('\0').filter(Boolean), stdin: readFileSync(`${calls}.stdin`, 'utf8') };
@@ -194,7 +198,7 @@ case "$name $*" in $FAIL_AT) exit 41 ;; esac
   return { dir, record, run };
 };
 
-test('one command uploads, plans, replaces only the mainnet process and then proves the commit and both chains', () => {
+test('one command uploads, hands the release to the host and then proves the commit and both chains', () => {
   const rollout = createRollout();
   try {
     const result = rollout.run();
@@ -207,15 +211,33 @@ test('one command uploads, plans, replaces only the mainnet process and then pro
     expect(order.every(index => index >= 0)).toBe(true);
     expect(order).toEqual([...order].sort((left, right) => left - right));
 
+    // What the host does with it: mainnet-release.test.ts.
     const host = result.calls[at('pm2 start')]!;
-    const steps = ['REMOTE_DEPLOY_DIRTY_SOURCE', 'bun install --frozen-lockfile', 'start-mainnet.sh --plan', 'web-artifacts.sh install', 'pm2 delete xln-mainnet',
-      'pm2 start scripts/operations/start-mainnet.sh --name xln-mainnet', 'pm2 save', 'watch-prod-bootstrap.ts http://127.0.0.1:28080/api/health'].map(step => host.indexOf(step));
-    expect(steps.every(index => index >= 0)).toBe(true);
-    expect(steps).toEqual([...steps].sort((left, right) => left - right));
+    const uploads = result.calls.filter(call => call.startsWith('scp ')).map(call => call.split('bank@host.example:')[1]);
+    expect(host).toStartWith(`ssh bank@host.example EXPECTED_DEPLOY_SHA='${'a1'.repeat(20)}'; STATE_ROOT='/var/lib/xln-mainnet'; ` +
+      `RECORD_SHA256='${sha256}'; ORIGIN='https://bank.example'\nTVM_ARCHIVE='${uploads[0]}'; WEB_ARCHIVE='${uploads[1]}'\n#!`);
     for (const word of ['reset-mesh', '--fresh', 'start-server.sh', 'start-anvil', 'pkill', './scripts/deployment/deploy-platform.sh', 'rm -rf']) expect(host).not.toContain(word);
     const smoke = result.calls[at('prod-health-smoke.ts')]!;
     expect(smoke).toContain(`https://bank.example --expected-git-head ${'a1'.repeat(20)} --require-clean-source --expected-hubs 3`);
     expect(smoke).toContain('--expected-chain-ids 1,728126428 --expected-towers 1 --tower-url https://bank.example/api/tower/healthz');
+  } finally {
+    rmSync(rollout.dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test('the way back needs only the host: no build, no upload, no GitHub, and the proof of what the host started', () => {
+  const rollout = createRollout();
+  try {
+    const back = (failAt?: string) => rollout.run(failAt, ['--mainnet-rollback'], `building\nDEPLOY_MAINNET_RELEASE ${'b2'.repeat(20)} f00d https://old.example`);
+    const result = back();
+    expect(result.code, result.err).toBe(0);
+    expect(result.out).toContain(`DEPLOY_MAINNET_OK commit=${'b2'.repeat(20)} record=f00d origin=https://old.example`);
+    expect(result.calls[0]).toStartWith("ssh bank@host.example EXPECTED_DEPLOY_SHA='';");
+    expect(result.calls[1]).toContain(`prod-health-smoke.ts https://old.example --expected-git-head ${'b2'.repeat(20)}`);
+    expect(result.calls.filter(call => /^(git|scp|tar|ssh) /.test(call))).toHaveLength(1);
+    const refused = back('ssh*');
+    expect(refused.code).not.toBe(0);
+    expect(refused.calls).toHaveLength(1);
   } finally {
     rmSync(rollout.dir, { recursive: true, force: true });
   }
@@ -291,6 +313,7 @@ test('the host check refuses a testnet host and a missing state root before it w
 test('the mainnet package command still carries --mainnet and never a reset', () => {
   const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as { scripts: Record<string, string> };
   expect(pkg.scripts['deploy:mainnet']).toContain('--mainnet --code-only');
+  expect(pkg.scripts['deploy:mainnet:rollback']).toBe('./scripts/deployment/deploy-platform.sh --mainnet-rollback');
   expect(pkg.scripts['deploy:prod']).not.toContain('--mainnet');
 });
 

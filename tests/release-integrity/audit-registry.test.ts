@@ -264,7 +264,9 @@ describe('canonical audit registry', () => {
 
   test('one cross-module P1 blocks every invariant owner it affects', () => {
     const fingerprints = new Map(REGISTRY.modules.map(module => [module.id, `sha256:${'d'.repeat(64)}`]));
-    const status = computeAuditStatus(REGISTRY, fingerprints, CURRENT_SHA, CURRENT_ENVIRONMENT);
+    const openFinding = { ...REGISTRY.findings[0]!, state: 'CONFIRMED' as const };
+    const openRegistry: AuditRegistry = { ...REGISTRY, findings: [openFinding] };
+    const status = computeAuditStatus(openRegistry, fingerprints, CURRENT_SHA, CURRENT_ENVIRONMENT);
     expect(status.modules.find(module => module.id === 'contracts-governance')?.state).toBe('BLOCKED');
     expect(status.modules.find(module => module.id === 'release-supply-chain')?.state).toBe('BLOCKED');
 
@@ -272,7 +274,7 @@ describe('canonical audit registry', () => {
       ...REGISTRY,
       evidence: [],
       findings: [{
-        ...REGISTRY.findings[0]!,
+        ...openFinding,
         id: 'AUD-ACCOUNT-DEPENDENCY-BLOCK',
         rootCauseKey: 'account-dependency-block',
         moduleId: 'account-consensus',
@@ -345,9 +347,11 @@ describe('canonical audit registry', () => {
       findings: [{
         ...REGISTRY.findings[0]!,
         severity: 'P9',
+        fixedBy: undefined,
       } as never],
     };
     const errors = validateAuditRegistry(fabricated);
+    expect(errors).toContain(`finding ${REGISTRY.findings[0]!.id} in VERIFIED requires fixedBy`);
     expect(errors.some(error => error.includes('has no attesting agent run'))).toBe(true);
     expect(errors).toContain(`finding ${REGISTRY.findings[0]!.id} has invalid severity P9`);
 
@@ -375,7 +379,10 @@ describe('canonical audit registry', () => {
   test('merge and release gates consume blockers, confidence, staleness, and coverage policy', () => {
     const fingerprints = computeModuleFingerprints(ROOT, REGISTRY);
     const status = computeAuditStatus(REGISTRY, fingerprints, CURRENT_SHA, CURRENT_ENVIRONMENT);
-    expect(evaluateAuditGate(REGISTRY, status, 'merge').ok).toBe(false);
+    const merge = evaluateAuditGate(REGISTRY, status, 'merge');
+    expect(merge.ok).toBe(false);
+    // Old evidence only goes stale. An open P0 or P1 of the ledger stops this check, and with it the release.
+    expect(merge.failures.filter(failure => !failure.startsWith('stale evidence'))).toEqual([]);
     const release = evaluateAuditGate(REGISTRY, status, 'release');
     expect(release.ok).toBe(false);
     expect(release.failures.some(failure => failure.includes('critical coverage'))).toBe(true);

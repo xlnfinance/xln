@@ -15,6 +15,7 @@ import {
   assertCanonicalRpcContractStack,
   findRpcContractDeploymentBlock,
   findMissingRpcContractCode,
+  postRpc,
   REQUIRED_RPC_CONTRACT_KEYS,
   type RpcContractAddresses,
 } from '../bootstrap/contract-readiness';
@@ -370,17 +371,9 @@ export const resolvePrimaryHubJurisdiction = (config: OrchestratorJurisdictionsC
   }
 };
 
-const readRpcChainId = async (rpcUrl: string, signal?: AbortSignal): Promise<number> => {
-  const response = await fetch(rpcUrl, {
-    ...(signal ? { signal } : {}),
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] }),
-  });
-  if (!response.ok) {
-    throw new Error(`RPC_CHAIN_ID_HTTP_${response.status}`);
-  }
-  const payload = (await response.json()) as { result?: unknown; error?: { message?: string } };
+const readRpcChainId = async (rpcUrl: string, timeoutMs?: number): Promise<number> => {
+  const payload = await postRpc(rpcUrl, { jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] }, 'RPC_CHAIN_ID', timeoutMs) as
+    { result?: unknown; error?: { message?: string } };
   if (payload.error) throw new Error(`RPC_CHAIN_ID_ERROR:${payload.error.message || 'unknown'}`);
   const result = payload.result;
   const chainId = requireBoundaryUint(
@@ -498,6 +491,9 @@ const persistPrimaryRpcStack = (
   writeJurisdictionsFileAtomic(config.shardJurisdictionsPath, formatJurisdictionsFile(payload));
 };
 
+/** A real network answers from far away, and one slow answer must not end a start. */
+const ATTACH_READ_TIMEOUT_MS = 10_000;
+
 async function attachExistingRpcStack(
   config: OrchestratorJurisdictionsConfig,
   keys: AttachExistingJurisdictions,
@@ -517,11 +513,11 @@ async function attachExistingRpcStack(
   if (!rpcUrl) throw new Error(`ATTACH_EXISTING_RPC_URL_MISSING:${key}`);
   const contracts = requireCompleteRpcContracts(entry.contracts, 'ATTACH_EXISTING');
   const entityRegistryDeploymentBlock = requireEntityRegistryDeploymentBlock(entry.entityRegistryDeploymentBlock, 'ATTACH_EXISTING');
-  const chainId = await readRpcChainId(rpcUrl, AbortSignal.timeout(2_000));
+  const chainId = await readRpcChainId(rpcUrl, ATTACH_READ_TIMEOUT_MS);
   if (chainId !== entry.chainId) {
     throw new Error(`ATTACH_EXISTING_CHAIN_ID_MISMATCH:${key}:expected=${entry.chainId}:actual=${chainId}`);
   }
-  await assertCanonicalRpcContractStack(rpcUrl, contracts, 'ATTACH_EXISTING', 2_000, mode);
+  await assertCanonicalRpcContractStack(rpcUrl, contracts, 'ATTACH_EXISTING', ATTACH_READ_TIMEOUT_MS, mode);
   return { key, chainId, contracts, entityRegistryDeploymentBlock, deployed: false };
 }
 

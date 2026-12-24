@@ -85,6 +85,8 @@ const HEALTH_DEGRADED_CODES: Record<string, string> = {
   bootstrapReserves: 'BOOTSTRAP_RESERVES_NOT_READY',
   bootstrapReserveTargets: 'BOOTSTRAP_RESERVE_TARGETS_NOT_READY',
   chainWork: 'CHAIN_WORK_STUCK',
+  chainHead: 'CHAIN_HEAD_STALLED',
+  tower: 'WATCHTOWER_NOT_READY',
 };
 
 const TRANSPORT_FAILURE_CATEGORIES: Record<string, RuntimeFailureCategory> = {

@@ -139,6 +139,7 @@ describe('attached watchtower', () => {
       XLN_WATCHTOWER_ENABLE_LAST_RESORT: '1', XLN_WATCHTOWER_PRIVATE_KEY: env.XLN_WATCHTOWER_PRIVATE_KEY,
       XLN_WATCHTOWER_ALLOWED_RPC_URLS: `${evm.rpc},${native.rpc},https://bank.example/rpc,https://bank.example/rpc2`,
       XLN_WATCHTOWER_ALLOWED_DEPOSITORIES: `1:${contracts.depository},728126428:${contracts.depository}`,
+      XLN_WATCHTOWER_FEE_RPCS: `1=${evm.rpc},728126428=${native.rpc}`,
       XLN_WATCHTOWER_TRON_FULL_HOST: native.tronFullHost, XLN_WATCHTOWER_TRON_SOLIDITY_HOST: native.tronSolidityHost,
     });
     expect(safeStringify(child)).not.toContain('hub-secrets');

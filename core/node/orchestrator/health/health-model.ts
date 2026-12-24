@@ -15,6 +15,9 @@ export type ResetHealthInput = {
   lastError: string | null;
 };
 
+/** These call the operator. Wallets connect and pay without them, so systemOk stays true. */
+export const OPERATOR_DEGRADED: readonly string[] = ['chainWork', 'chainHead', 'tower'];
+
 export const deriveHubRuntimeHealth = (input: HubRuntimeHealthInput): HubRuntimeHealth => ({
   online: input.processExitCode === null && input.hasHealth && !input.runtimeHalted,
   selfRelayPresence: input.hasSelfRelayPresence,

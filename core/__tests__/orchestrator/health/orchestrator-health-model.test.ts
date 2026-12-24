@@ -73,6 +73,8 @@ test('operational reserves keep live health ready below bootstrap targets, but e
     bootstrapReservesOk: true,
     bootstrapReserveTargetsMet: false,
     chainWorkOk: true,
+    chainHeadOk: true,
+    towerOk: true,
   };
   expect(deriveAggregatedSystemStatus(ready)).toEqual({ coreOk: true, systemOk: true, degraded: [] });
   expect(deriveAggregatedSystemStatus({ ...ready, marketMakerOk: false })).toEqual({
@@ -85,10 +87,11 @@ test('operational reserves keep live health ready below bootstrap targets, but e
     systemOk: false,
     degraded: ['bootstrapReserves'],
   });
-  expect(deriveAggregatedSystemStatus({ ...ready, chainWorkOk: false })).toEqual({
+  // These call the operator while payments go on.
+  expect(deriveAggregatedSystemStatus({ ...ready, chainWorkOk: false, chainHeadOk: false, towerOk: false })).toEqual({
     coreOk: true,
     systemOk: true,
-    degraded: ['chainWork'],
+    degraded: ['chainWork', 'chainHead', 'tower'],
   });
 });
 
@@ -119,6 +122,13 @@ test('a disabled market maker does not degrade recomputed health', () => {
   const empty = recompute({ ...health, bootstrapReserves: { ...health.bootstrapReserves, ok: false } }, disabledMarketMaker);
   expect(empty.systemOk).toBe(false);
   expect(empty.degraded).toEqual(['bootstrapReserves']);
+
+  // Only what the operator repairs comes from the first reading. The rest is computed again.
+  expect(recompute({ ...health, degraded: ['reset', 'chainWork', 'chainHead', 'tower'] }, disabledMarketMaker)).toMatchObject({
+    systemOk: true,
+    degraded: ['chainWork', 'chainHead', 'tower'],
+    failures: [{ code: 'CHAIN_WORK_STUCK' }, { code: 'CHAIN_HEAD_STALLED' }, { code: 'WATCHTOWER_NOT_READY' }],
+  });
 
   const enabled = recompute(health, { ...disabledMarketMaker, enabled: true });
   expect(enabled.degraded).toEqual(['marketMakerSameChain', 'marketMakerCross']);
