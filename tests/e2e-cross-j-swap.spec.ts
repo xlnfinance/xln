@@ -1255,7 +1255,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
 
       await flowStep('Read the names of the networks and the tokens.');
       await expectCrossOrderbookReady(page, {
-        titlePattern: /WETH\s*\(Tron\)\s*-\s*USDT\s*\(Testnet\)/,
+        titlePattern: /WETH\s*\(Tron\)\s*-\s*USDT\s*\(Ethereum testnet\)/,
         pairIdPattern: /^cross:stack:31338:[^/]+:2\/stack:31337:[^/]+:3$/,
       });
       const expectCatalogs = async (tronInput: 'swap-give' | 'swap-want'): Promise<void> => {
@@ -1278,7 +1278,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
       await expectSwapAssetRoute(page, WETH, 'Tron', USDT, 'Ethereum testnet');
       await expect(page.getByTestId('swap-give').locator('..').getByRole('button')).toHaveAccessibleName(/^WETH Tron,/);
       await expect(page.getByTestId('swap-want').locator('..').getByRole('button')).toHaveAccessibleName(
-        /^USDT Testnet,/,
+        /^USDT Ethereum testnet,/,
       );
       await expect(
         visibleOrderbookRow(page, 'bid').locator('.bk-price'),
@@ -1290,7 +1290,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
       await timedStep('cross_j_stable_quote.select_stable_assets', () => configureTokens(page, USDT, USDT));
       await expectSwapTokens(page, USDT, USDT);
       await expectCrossOrderbookReady(page, {
-        titlePattern: /USDT\s*\(Testnet\)\s*-\s*USDT\s*\(Tron\)/i,
+        titlePattern: /USDT\s*\(Ethereum testnet\)\s*-\s*USDT\s*\(Tron\)/i,
         pairIdPattern: /^cross:stack:31337:[^/]+:3\/stack:31338:[^/]+:3$/,
       });
       await expectSwapAssetRoute(page, USDT, 'Tron', USDT, 'Ethereum testnet');
@@ -1302,7 +1302,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
       await expectSwapAssetRoute(page, USDT, 'Ethereum testnet', USDT, 'Tron');
       await expectCatalogs('swap-want');
       await expectCrossOrderbookReady(page, {
-        titlePattern: /USDT\s*\(Testnet\)\s*-\s*USDT\s*\(Tron\)/,
+        titlePattern: /USDT\s*\(Ethereum testnet\)\s*-\s*USDT\s*\(Tron\)/,
         pairIdPattern: /^cross:stack:31337:[^/]+:3\/stack:31338:[^/]+:3$/,
       });
 
@@ -1319,7 +1319,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
         await selectCrossRoute(page, testnetEntity.entityId);
       });
       await expectCrossOrderbookReady(page, {
-        titlePattern: /WETH\s*\(Testnet\)\s*-\s*USDT\s*\(Tron\)/,
+        titlePattern: /WETH\s*\(Ethereum testnet\)\s*-\s*USDT\s*\(Tron\)/,
         pairIdPattern: /^cross:stack:31337:[^/]+:2\/stack:31338:[^/]+:3$/,
       });
       await expect(

@@ -40,7 +40,7 @@ export async function expectCrossOrderbookReady(
     'cross route must subscribe to its canonical venue, never a numeric same-chain pair',
   ).toHaveAttribute('data-pair-id', options.pairIdPattern ?? /^cross:/, { timeout: 20_000 });
   await expect(orderbook.locator('.bk-head .caps'), 'cross title must disambiguate token jurisdictions').toContainText(
-    options.titlePattern ?? /\((Testnet|Tron)\)\s*-\s*.*\((Testnet|Tron)\)/,
+    options.titlePattern ?? /\((Ethereum testnet|Tron)\)\s*-\s*.*\((Ethereum testnet|Tron)\)/,
     { timeout: 10_000 },
   );
   // The current wallet selects each asset with its real token picker, not a second pair selector.

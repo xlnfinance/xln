@@ -710,9 +710,9 @@ export async function waitForDefaultJurisdictionReplicas(page: Page, label: stri
           return {
             jurisdictionCount: jurisdictions.length,
             entityJurisdictionCount: entityJurisdictions.size,
-            hasTestnet: jurisdictions.some(name => /^testnet$/i.test(name)),
+            hasTestnet: jurisdictions.some(name => /^ethereum testnet$/i.test(name)),
             hasSecondary: jurisdictions.some(name => /tron|rpc2|second/i.test(name)),
-            hasTestnetAdapter: liveAdapters.some(adapter => /^testnet$/i.test(adapter.name) && adapter.connected),
+            hasTestnetAdapter: liveAdapters.some(adapter => /^ethereum testnet$/i.test(adapter.name) && adapter.connected),
             hasSecondaryAdapter: liveAdapters.some(
               adapter => /tron|rpc2|second/i.test(adapter.name) && adapter.connected,
             ),
