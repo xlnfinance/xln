@@ -1,5 +1,5 @@
 import { expect, flowStep, test, type Page } from './test';
-import { fundRegistration, openOwnership, registeredId } from './company-wallet';
+import { boardHead, fundRegistration, openOwnership, registeredId } from './company-wallet';
 import { privateChain } from './dispute-chain';
 import { enterStack } from './stack';
 import { readWalletIdentity } from './wallet-ui';
@@ -15,7 +15,7 @@ test(
   'a founder adds a second director by replacing the board, and the new board decides',
   { tag: '@functional' },
   async ({ page, browser, baseURL }) => {
-    test.setTimeout(120_000);
+    test.setTimeout(180_000);
     if (!baseURL) throw new Error('BOARD_REPLACEMENT_URL_MISSING');
     const chain = privateChain(baseURL);
     const other = await browser.newContext({ baseURL });
@@ -32,7 +32,7 @@ test(
       await page.getByTestId('entity-formation').locator(':scope > summary').click();
       await page.getByTestId('formation-name').fill(`Borealis ${crypto.randomUUID().slice(0, 8)}`);
       await page.getByTestId('formation-submit').click();
-      await registeredId(page);
+      const company = await registeredId(page);
       await page.getByTestId('formation-result').getByRole('button', { name: 'Open governance' }).click();
       const room = page.getByTestId('boardroom-panel');
       await expect(room.getByTestId('boardroom-seat-role')).toContainText('1 / 1 votes (quorum 1)', { timeout: 20_000 });
@@ -72,6 +72,43 @@ test(
       await page.getByTestId('release-shares').click();
       await expect(page.getByTestId('shares-control')).toHaveText('100,000,000,000', { timeout: 30_000 });
       await shot(page, '05-decided');
+
+      await flowStep('The founder connects the device of the second director.');
+      const connect = room.getByTestId('board-connect');
+      await connect.locator(':scope > summary').click();
+      await connect.getByTestId('board-device-connect').click();
+      const invitation = await connect.getByTestId('board-device-invite').inputValue({ timeout: 15_000 });
+      await shot(page, '06-invitation');
+      await openOwnership(partnerPage);
+      const formation = partnerPage.getByTestId('entity-formation');
+      await formation.locator(':scope > summary').click();
+      const join = formation.getByTestId('board-join');
+      await join.locator(':scope > summary').click();
+      await join.getByTestId('board-invite').fill(invitation);
+      const review = join.getByTestId('board-device-review');
+      await expect(review).toContainText('Required voting weight · 1', { timeout: 15_000 });
+      await review.getByTestId('board-device-join').click();
+
+      await flowStep('The second device receives the books of the company.');
+      const expectSameBooks = (timeout: number) => expect(async () => {
+        expect(await boardHead(partnerPage, company)).toEqual(await boardHead(page, company));
+      }).toPass({ timeout });
+      await expectSameBooks(60_000);
+      expect((await boardHead(partnerPage, company))?.height).toBeGreaterThan(1);
+      await review.getByTestId('board-device-open').click();
+      const partnerRoom = partnerPage.getByTestId('boardroom-panel');
+      // The wallet hides its content until the balances of the company are read.
+      await expect(partnerRoom).toBeVisible({ timeout: 30_000 });
+      await expect(partnerRoom.getByTestId('boardroom-seat-role')).toContainText('1 / 2 votes (quorum 1)', { timeout: 20_000 });
+      await shot(partnerPage, '07-books');
+
+      await flowStep('A decision of the second director reaches the founder.');
+      const before = (await boardHead(page, company))?.height ?? 0;
+      await partnerRoom.getByTestId('boardroom-resolution-input').fill('Open a second office');
+      await partnerRoom.getByTestId('boardroom-propose-resolution').click();
+      await expect.poll(async () => (await boardHead(page, company))?.height ?? 0, { timeout: 30_000 }).toBeGreaterThan(before);
+      await expectSameBooks(30_000);
+      await shot(partnerPage, '08-decided-together');
     } finally {
       chain.destroy();
       await other.close();

@@ -4,7 +4,7 @@ import { generateLazyEntityId } from '../../core/entity/factory';
 import type { RuntimeReplica } from '../../core/runtime/types';
 import { EntityRegistry__factory } from '../../jurisdictions/typechain-types/factories/EntityRegistry__factory';
 import { scanBridgeQr } from './bridge';
-import { fundRegistration, openOwnership, registeredId } from './company-wallet';
+import { boardHead, fundRegistration, openOwnership, registeredId } from './company-wallet';
 import { enterStack } from './stack';
 import { readWalletIdentity } from './wallet-ui';
 
@@ -285,13 +285,6 @@ async function decideTogether(proposer: Page, approver: Page, statement: string)
     await expect(device.getByTestId('boardroom-proposal-row')).toHaveCount(0, { timeout: 20_000 });
   }
 }
-
-/** What one device has committed for the board: both devices must hold the same frame. */
-const boardHead = (page: Page, entityId: string) => page.evaluate(id => {
-  const env = (window as Window & { __xln?: { env: () => RuntimeReplica | null } }).__xln?.env();
-  const state = [...env?.state.eReplicas.values() ?? []].find(entry => entry.entityId === id)?.state;
-  return state && { height: state.height, hash: state.prevFrameHash, reserve: String(state.reserves.get(1) ?? 0n) };
-}, entityId);
 
 test(
   'two independent BrainVaults form a registered 2-of-2 board and sign together',

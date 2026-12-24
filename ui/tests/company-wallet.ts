@@ -1,3 +1,4 @@
+import type { RuntimeReplica } from '../../core/runtime/types';
 import { expect, flowStep, type Page } from './test';
 
 export async function fundRegistration(page: Page) {
@@ -24,3 +25,10 @@ export async function registeredId(page: Page) {
   if (!id) throw new Error('COMPANY_ID_MISSING');
   return id;
 }
+
+/** What one device has committed for the board: both devices must hold the same frame. */
+export const boardHead = (page: Page, entityId: string) => page.evaluate(id => {
+  const env = (window as Window & { __xln?: { env: () => RuntimeReplica | null } }).__xln?.env();
+  const state = [...env?.state.eReplicas.values() ?? []].find(entry => entry.entityId === id)?.state;
+  return state && { height: state.height, hash: state.prevFrameHash, reserve: String(state.reserves.get(1) ?? 0n) };
+}, entityId);
