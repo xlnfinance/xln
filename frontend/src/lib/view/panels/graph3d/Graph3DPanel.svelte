@@ -283,6 +283,7 @@ function lookAt(target: { x: number; y: number; z: number }): void {
   cameraTarget = target;
   if (!controls) return;
   cameraTween = null;
+  directedShot = null;
   controls.target.set(target.x, target.y, target.z);
   controls.update();
   invalidate();
@@ -765,7 +766,7 @@ function updateNetworkData() {
     invalidate();
     return;
   }
-  placeBanks();
+  const pushed = placeBanks();
   if (selectedGraphEntityId && !bankById(selectedGraphEntityId)) selectedGraphEntityId = "";
   const step = $networkMachineRuntime.selectedStepIndex;
   const live = step < 0 && timeIndex < 0;
@@ -776,7 +777,7 @@ function updateNetworkData() {
   shownStepIndex = step;
   noteActivity(currentStepMotion());
   redrawTable();
-  if (directCamera() && tableTween) tableTween.moneyAfterMs = atSpeed(MONEY_AFTER_CAMERA_MS);
+  if (directCamera(pushed) && tableTween) tableTween.moneyAfterMs = atSpeed(MONEY_AFTER_CAMERA_MS);
 }
 function noteActivity(motion: NetworkStepMotion | null): void {
   if (!motion || motion.key === gridPulseStart?.key) return;
@@ -843,7 +844,8 @@ function showTable(next: Shown): void {
   particleCount = tableTween ? pieces.changed : 0;
   if (changed) dayLight.castOver(new THREE.Box3().setFromPoints(tablePoints(table)), stage!.turned);
 }
-function placeBanks(): void {
+/** True when the money between the banks pushed one of them to another place. */
+function placeBanks(): boolean {
   const recorded = isRecorded();
   const nodes = mergedRuntimeGraph.nodes;
   const layout = layoutPositions(recorded);
@@ -870,7 +872,7 @@ function placeBanks(): void {
       }),
     };
   });
-  if (!recorded) spaceBanks();
+  return !recorded && spaceBanks();
 }
 function layoutPositions(recorded: boolean): Map<string, { x: number; y: number; z: number }> {
   if (!forceLayoutEnabled) {
@@ -885,7 +887,7 @@ function layoutPositions(recorded: boolean): Map<string, { x: number; y: number;
   return new Map(Array.from(forceLayoutCache.positions, ([entityId, node]) => [entityId, node.position]));
 }
 /** No two banks touch, and an account's money fits between its banks. The others stand around the bank with the most accounts. */
-function spaceBanks(): void {
+function spaceBanks(): boolean {
   const { accounts, state } = layOutTable(tableState());
   const pieceRoom = NODE_RADIUS * 2.2 * state.unit * state.bankSize;
   const moneyRoom = new Map(banks.map(({ id }) => [id, new Map<string, number>()]));
@@ -894,7 +896,7 @@ function spaceBanks(): void {
     moneyRoom.get(left.id)!.set(right.id, length);
     moneyRoom.get(right.id)!.set(left.id, length);
   }
-  keepBanksApart(
+  return keepBanksApart(
     [...banks].sort((a, b) => moneyRoom.get(b.id)!.size - moneyRoom.get(a.id)!.size),
     (first, second) => pieceRoom + (moneyRoom.get(first)!.get(second) ?? 0),
   );
@@ -1046,7 +1048,7 @@ function moveCamera(shot: CameraShot | null, glide: boolean): boolean {
   return glide;
 }
 /** A cue with a camera flies there; in presentation every other step has the shot of its subject. */
-function directCamera(): boolean {
+function directCamera(pushed: boolean): boolean {
   const step = $networkMachineRuntime.selectedStep;
   const cue = step ? activeNetworkMachineCue(step.cues) : null;
   const network = [...mergedRuntimeGraph.sources.map((source) => source.runtimeId), ...mergedRuntimeGraph.nodes.map((node) => node.entityId), ...mergedRuntimeGraph.accounts.map((account) => account.accountId)].join("|");
@@ -1055,7 +1057,8 @@ function directCamera(): boolean {
   fittedNetwork = network;
   if (cue?.camera) return moveCamera(shotFromCameraCue(cue.camera, camera.fov), !first);
   if (presentMode && stage) return moveCamera(stageShot(tableSubject(layOutTable(stage))), !first && directedShot !== null);
-  if (grown && (!savedSettings.camera || isRecorded())) fitCameraToBanks();
+  // Money that arrives later can push a bank out of the picture. The picture follows until a hand moves the camera.
+  if ((grown && (!savedSettings.camera || isRecorded())) || (pushed && directedShot)) fitCameraToBanks();
   return false;
 }
 function fitCameraToBanks(): void {
@@ -1108,6 +1111,7 @@ function endDrag(): { bank: GraphEntityData; moved: boolean } | null {
 }
 function dropBank(bank: GraphEntityData): void {
   bank.isPinned = true;
+  directedShot = null;
   spaceBanks();
   saveBankPosition(bank);
   redrawTable();
