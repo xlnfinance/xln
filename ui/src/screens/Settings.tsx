@@ -97,35 +97,36 @@ export function SettingsScreen() {
       ) : (
         <div className="two-col">
           <div className="flat-col">
-            <Profile />
-            <TutorialSettings />
-            <Vault />
-            <LoadNewerState />
-            <div className="sect">
-              <h3 className="caps">Network</h3>
-            </div>
-            <Networks />
-            <StackManager />
-            <div className="setting">
-              <div className="t">Where the wallet runs</div>
-              <span className="muted">{adapter ? (adapter.mode === 'remote' ? 'on another machine' : 'in this browser') : '—'}</span>
-            </div>
-            <div className="setting" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 4 }}>
-              <div className="t">Runtime ID</div>
-              <CopyId value={adapter ? adapter.runtimeId : ''} label="Runtime ID" full />
-            </div>
-            <div className="setting">
-              <div className="t">Newest state</div>
-              <span className="mono muted">#{height.toLocaleString('en-US')}</span>
-            </div>
+            <div className="card"><Profile /></div>
+            <div className="card"><TutorialSettings /></div>
+            <div className="card"><Vault /><LoadNewerState /></div>
+            <div className="card">
+              <div className="sect">
+                <h3 className="caps">Network</h3>
+              </div>
+              <Networks />
+              <StackManager />
+              <div className="setting">
+                <div className="t">Where the wallet runs</div>
+                <span className="muted">{adapter ? (adapter.mode === 'remote' ? 'on another machine' : 'in this browser') : '—'}</span>
+              </div>
+              <div className="setting" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 4 }}>
+                <div className="t">Runtime ID</div>
+                <CopyId value={adapter ? adapter.runtimeId : ''} label="Runtime ID" full />
+              </div>
+              <div className="setting">
+                <div className="t">Newest state</div>
+                <span className="mono muted">#{height.toLocaleString('en-US')}</span>
+              </div>
 
-            <details className="disclosure">
-              <summary>Connection diagnostics</summary>
-              <button type="button" className="btn sm" onClick={inspect}>
-                Show the state of the connection
-              </button>
-              <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{diagnostics}</pre>
-            </details>
+              <details className="disclosure">
+                <summary>Connection diagnostics</summary>
+                <button type="button" className="btn sm" onClick={inspect}>
+                  Show the state of the connection
+                </button>
+                <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{diagnostics}</pre>
+              </details>
+            </div>
             <ForgetVault />
           </div>
         </div>

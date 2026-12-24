@@ -92,7 +92,7 @@ function AccountRow({ account, wallet, gas, now, onOpen }: { account: AccountVie
         </span>
       ))}
       {safety.disputePhase === 'closed' ? null : (
-        <button type="button" className={running ? 'btn' : 'btn primary'} onClick={onOpen} data-testid="dispute-open">
+        <button type="button" className={running ? 'btn' : 'btn danger'} onClick={onOpen} data-testid="dispute-open">
           {running ? 'Open the dispute' : 'Start a dispute'}
         </button>
       )}

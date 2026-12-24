@@ -257,7 +257,7 @@ export function TutorialSettings() {
           </button>
         </span>
       </div>
-      <div className="setting">
+      <div className="setting stacked">
         <div>
           <div className="t">More lessons</div>
           <div className="s">Savings, loans, networks, companies and disputes.</div>

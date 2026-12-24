@@ -100,7 +100,7 @@ export function Sovereignty() {
 			<div className="two-col sovereignty-col">
 				<div>
 					{/* This page opens without a balance read; a total with the on-chain part missing would be wrong. */}
-					{assetsLoaded ? <div className="hero" data-testid="sovereignty-hero">
+					{assetsLoaded ? <div className="card" data-testid="sovereignty-hero">
 						<div className="hero-pair">
 							<div>
 								<div className="hero-label">Secured on the network</div>

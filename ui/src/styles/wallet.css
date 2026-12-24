@@ -783,8 +783,6 @@ textarea.input.boxed.profile-bio {
 
 .chips.tour-chapters {
 	flex-wrap: wrap;
-	justify-content: flex-end;
-	max-width: 400px;
 	overflow: visible;
 }
 
@@ -1055,10 +1053,6 @@ details[open] > summary::before {
 		flex-wrap: wrap;
 	}
 
-	.chips.tour-chapters {
-		max-width: 100%;
-		justify-content: flex-start;
-	}
 }
 
 .sw.c-onchain {
@@ -1134,15 +1128,18 @@ details[open] > summary::before {
 	margin-top: 8px;
 }
 
-/* Settings is one continuous list of rows: rows keep their own dividers, no extra rhythm between them. */
-.two-col > .flat-col {
-	gap: 0;
+/* Each group of Settings is one card, and its rows keep their own dividers. */
+.flat-col > .card > .sect:first-child {
+	margin-top: 0;
 }
 
-@media (max-width: 760px) {
-	.flat-col .sect {
-		margin-top: 28px;
-	}
+.flat-col > .card > .card {
+	padding: 0;
+	background: none;
+}
+
+.flat-col > .card > .card > summary {
+	padding-inline: 0;
 }
 
 /* Compact option tiles: short labels (tokens, terms) sit three or more across, never alone on a row. */
