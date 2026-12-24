@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { parseUnits } from 'ethers';
-import { expect, test, type Page } from '../../global-setup.mts';
+import { allowBrowserIssue, expect, test, type Page } from '../../global-setup.mts';
 
 import { nativeTrade } from './native';
 
@@ -106,6 +106,9 @@ async function keepRefusal(page: Page, base: string) {
   const checked = page.waitForResponse(
     r => new URL(r.url()).pathname === '/api/delivery' && r.request().method() === 'GET',
   );
+  // This refusal is the point of the step.
+  allowBrowserIssue({ type: 'http', method: 'POST', status: 400, url: /\/api\/delivery$/ });
+  allowBrowserIssue({ type: 'console', message: 'the server responded with a status of 400' });
   await page.locator('#receive-confirm').click();
   expect((await (await checked).json()).status).toBe('quoted');
   // The page has now drawn the request again. The reason is still there, and the same request can be repeated.
