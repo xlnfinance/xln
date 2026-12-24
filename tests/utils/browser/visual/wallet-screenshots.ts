@@ -60,9 +60,9 @@ async function captureAccount(page: Page, hubId: string, snap: Capture): Promise
   await expect(ruler).toHaveAttribute('aria-expanded', 'false', READY);
   await ruler.click(READY);
   await expect(ruler).toHaveAttribute('aria-expanded', 'true', READY);
-  await lane.getByRole('button', { name: 'Ledger detail' }).click(READY);
-  await expect(lane.getByText('offdelta', { exact: true })).toBeVisible();
-  await expect(lane.getByText('Total capacity', { exact: true })).toBeVisible();
+  await lane.getByRole('button', { name: 'Exact ledger' }).click(READY);
+  await expect(lane.getByText('Moved by signatures · offdelta', { exact: true })).toBeVisible();
+  await expect(lane.getByText('Collateral and both credit lines', { exact: true })).toBeVisible();
   await snap('accounts-expanded', 'Accounts', 'Signed bilateral balance, directional credit and expanded ledger.');
   await page.getByTestId('account-tab-frames').click();
   await expect(page.getByTestId('account-frame-row').first()).toBeVisible(READY);
