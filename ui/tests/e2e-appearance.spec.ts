@@ -1,5 +1,5 @@
 import { expect, flowStep, test } from './test';
-import { completeWalletSetup } from './wallet-ui';
+import { completeWalletSetup, openSection } from './wallet-ui';
 
 test('Liquid Glass persists between screens and respects reduced transparency', { tag: '@functional' }, async ({ page }) => {
   const session = await page.context().newCDPSession(page);
@@ -13,9 +13,8 @@ test('Liquid Glass persists between screens and respects reduced transparency', 
   await page.getByTestId('gate-learn').click();
   await completeWalletSetup(page);
   await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 20_000 });
-  const settings = page.locator('[data-testid="nav-settings"]:visible');
   await flowStep('Open the Appearance settings.');
-  await settings.click();
+  await openSection(page, 'settings');
   await page.getByTestId('settings-appearance-tab').click();
   await expect(page).toHaveURL(/settings#appearance$/);
   await expect(page.getByTestId('density-comfort')).toHaveAttribute('aria-pressed', 'true');
@@ -43,7 +42,7 @@ test('Liquid Glass persists between screens and respects reduced transparency', 
   await expect(sample).toHaveCSS('backdrop-filter', /blur\(14px\)/);
   await flowStep('Leave the settings and return: the choice is kept.');
   await page.locator('[data-testid="nav-home"]:visible').click();
-  await settings.click();
+  await openSection(page, 'settings');
   await page.getByTestId('settings-appearance-tab').click();
   await expect(slider).toHaveValue('50');
   await expect(page.getByTestId('design-accent-hex')).toBeVisible();
@@ -80,7 +79,7 @@ test('Monochrome unifies a saved skin and keeps its shortcuts', { tag: '@functio
   const home = page.locator('[data-testid="nav-home"]:visible');
   for (const mode of ['Dark', 'Light']) {
     await flowStep(`Switch to ${mode} mode and check the monochrome look.`);
-    await page.locator('[data-testid="nav-settings"]:visible').click();
+    await openSection(page, 'settings');
     await page.getByTestId('settings-appearance-tab').click();
     await page.getByRole('button', { name: mode, exact: true }).click();
     const mono = page.getByTestId('design-accent-mono');

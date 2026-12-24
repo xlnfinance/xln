@@ -27,6 +27,7 @@ const ActivityScreen = lazy(() => import('./screens/Activity').then(m => ({ defa
 const SettingsScreen = lazy(() => import('./screens/Settings').then(m => ({ default: m.SettingsScreen })));
 const Batch = lazy(() => import('./screens/Batch').then(m => ({ default: m.Batch })));
 const Manage = lazy(() => import('./screens/Manage').then(m => ({ default: m.Manage })));
+const More = lazy(() => import('./screens/More').then(m => ({ default: m.More })));
 const Inspector = lazy(() => import('./screens/Inspector').then(m => ({ default: m.Inspector })));
 const ClauseLab = lazy(() => import('./screens/ClauseLab').then(m => ({ default: m.ClauseLab })));
 const Assets = lazy(() => import('./screens/Assets').then(m => ({ default: m.Assets })));
@@ -159,6 +160,7 @@ function WalletApp() {
           <Route path="/desk" element={<Desk />} />
           <Route path="/batch" element={<Batch />} />
           <Route path="/manage" element={<Manage />} />
+          <Route path="/more" element={<More />} />
           <Route path="/inspector" element={<Inspector />} />
           <Route path="/assets" element={<Assets />} />
           <Route path="/lend" element={<Lending />} />

@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { completeWalletSetup } from './wallet-ui';
+import { completeWalletSetup, openSection } from './wallet-ui';
 
 type ShotRecord = {
   id: string;
@@ -204,7 +204,7 @@ test('entry-to-exit visual audit captures all screens in light, dark, and mobile
   await page.waitForTimeout(250);
   await assertScreenAndCapture(page, auditDir, shots, { id: '16-activity-light', title: 'Activity Ledger', route: '/activity', theme: 'light', viewport: desktop });
 
-  await page.getByTestId('nav-settings').locator('visible=true').first().click();
+  await openSection(page, 'settings');
   await page.waitForTimeout(250);
   await assertScreenAndCapture(page, auditDir, shots, { id: '17-settings-light', title: 'Settings', route: '/settings', theme: 'light', viewport: desktop });
 

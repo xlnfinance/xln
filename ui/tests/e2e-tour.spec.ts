@@ -1,7 +1,7 @@
 import { expect, flowStep, test, type Page } from './test';
 import { enterStack } from './stack';
 import { fundFromHubUi } from './fund-from-hub';
-import { choose, toggleTutorial } from './wallet-ui';
+import { choose, openSection, toggleTutorial } from './wallet-ui';
 
 async function expectGuideInViewport(page: Page) {
   const card = page.getByTestId('tour').locator('.tour-card');
@@ -142,7 +142,7 @@ test(
     await page.getByTestId('back').click();
     await expect(page.getByTestId('tour')).toHaveAttribute('data-target', 'home-pay');
     await flowStep('Replay the guide from Settings.');
-    await page.getByTestId('nav-settings').locator('visible=true').first().click();
+    await openSection(page, 'settings');
     await page.getByTestId('tour-replay').click();
     await expect(page.getByTestId('tour')).toHaveAttribute('data-target', 'home-pay');
     await expectGuideInViewport(page);
@@ -155,7 +155,7 @@ async function verifySettingsReplay(page: Page, width: number) {
   await page.setViewportSize({ width, height: 844 });
   await enterStack(page);
   await flowStep('Replay the guide from Settings.');
-  await page.getByTestId('nav-settings').locator('visible=true').first().click();
+  await openSection(page, 'settings');
   await expect(page).toHaveURL(/\/settings$/);
   await page.getByTestId('tour-replay').click();
   await expect(page.getByTestId('home-faucet')).toBeEnabled({ timeout: 40_000 });
@@ -165,7 +165,7 @@ async function verifySettingsReplay(page: Page, width: number) {
   await expectGuideInViewport(page);
   await flowStep('Replay it once more: the guide returns to the faucet.');
   // Replaying an already active chapter must also reveal it after Settings navigation.
-  await page.getByTestId('nav-settings').locator('visible=true').first().click();
+  await openSection(page, 'settings');
   await page.getByTestId('tour-replay').click();
   await expect(guide).toHaveAttribute('data-target', 'home-faucet');
   await expectGuideInViewport(page);

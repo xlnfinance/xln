@@ -8,6 +8,7 @@ import { formatMoment } from '../src/runtime/format';
 import { enterStack, importStackPhraseUi, readWalletCheckpoint, reopenStack, type StackWallet } from './stack';
 import { AMOUNT, WAIT, broadcast, finishSubmission, fundCollateral, manageDispute, readState, replayDispute } from './dispute-wallet';
 import { chainMoney, privateChain } from './dispute-chain';
+import { openSection } from './wallet-ui';
 
 type FundedBackup = {
   restored: Page;
@@ -143,7 +144,7 @@ const expectUnanswered = (page: Page) =>
   }).toPass({ timeout: 30_000 });
 
 const offerInSettings = async (page: Page, path: string): Promise<void> => {
-  await page.getByTestId('nav-settings').locator('visible=true').first().click();
+  await openSection(page, 'settings');
   await page.getByTestId('newer-state-file').setInputFiles(path);
 };
 

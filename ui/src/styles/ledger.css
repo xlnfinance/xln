@@ -115,10 +115,6 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
   backdrop-filter: none;
 }
 .ledger-app .wallet-home .page-head { margin-bottom: 20px; }
-.ledger-app .entity-switch .n {
-  font: 600 clamp(24px, 2vw, 30px)/1.2 var(--font-ui);
-  letter-spacing: -.035em;
-}
 .ledger-app .ledger-money-grid { align-items: start; }
 .ledger-app .ledger-money-grid { gap: 16px; }
 .wallet-holdings { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
@@ -209,7 +205,6 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
 @media (max-width: 840px) {
   .ledger-app .panel-foot { gap: 6px; padding-inline: 0; }
   .ledger-app .ledger-content { padding: var(--s4) var(--page) calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 18px); }
-  .ledger-app .entity-switch .n { font-size: 24px; }
   .ledger-app .wallet-home .page-head { margin-bottom: 12px; }
   .ledger-app .ledger-money-grid, .wallet-holdings { gap: 16px; }
   .ledger-app .ledger-money-grid .panel-card { padding: 16px; }

@@ -8,7 +8,7 @@ import { Identicon } from './Identicon';
 import { Picker } from './Picker';
 
 /**
- * The identity block on Home and Desk, and the way between entities.
+ * Whose wallet this is, on every screen, and the way between entities.
  *
  * One runtime serves several entities — one per jurisdiction after boot, plus
  * any the user creates or is granted — and every screen renders from the active

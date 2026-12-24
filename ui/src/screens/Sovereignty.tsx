@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getDesktopBridge, type DesktopRecoveryStatus } from '../runtime/desktop';
-import { MANAGE, PageHead } from '../components/PageHead';
+import { PageHead } from '../components/PageHead';
 import { Bar } from '../components/Bars';
 import { CopyId } from '../components/CopyId';
 import { Icon } from '../components/Icons';
@@ -72,7 +72,7 @@ export function Sovereignty() {
 	};
 	return (
 		<div className="screen fade-in">
-			<PageHead title="Security and recovery" parent={MANAGE} />
+			<PageHead title="Security and recovery" />
 			<StartDispute wallet={wallet} />
 			{backup ? (
 				<div className={`notice${backup.state === 'current' ? ' calm' : ''}`} role="status" data-testid="backup-notice" style={{ justifyContent: 'space-between', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>

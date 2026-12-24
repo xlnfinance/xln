@@ -289,3 +289,11 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 		</div>
 	);
 }
+
+/** What the menu says about the J-batch of this wallet. A refusal is not in the frame, so it is read while a batch is out. */
+export function useBatchMark(wallet: WalletView): ReturnType<typeof batchMark> {
+  const core = wallet.frame?.activeEntity?.core;
+  const state = core?.entityId?.toLowerCase() === wallet.entityId ? core.jBatchState : undefined;
+  const sending = useChainRead<JGasCheck>('j-gas', state?.sentBatch ? wallet.entityId : null).data;
+  return batchMark(state, sending?.failure);
+}

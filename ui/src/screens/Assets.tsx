@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { MANAGE, PageHead } from '../components/PageHead';
+import { MORE, PageHead } from '../components/PageHead';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { cashPosition } from '../components/rcpan/position';
 import { VisualValue } from '../components/value/VisualValue';
@@ -115,7 +115,7 @@ export function Assets() {
 
   return (
     <div className="screen fade-in">
-      <PageHead title={faucetOnly ? 'Add test money' : 'Assets'} parent={MANAGE} />
+      <PageHead title={faucetOnly ? 'Add test money' : 'Assets'} parent={MORE} />
       <div className={faucetOnly ? 'faucet-page' : 'two-col'}>
         {!faucetOnly && (
           <div>

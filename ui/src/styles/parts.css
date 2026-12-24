@@ -31,6 +31,7 @@
 	display: grid;
 	align-content: start;
 	gap: 12px;
+	flex: 1;
 	margin-inline: -12px;
 	padding-inline: 12px;
 	overflow-y: auto;
@@ -82,11 +83,14 @@
 	gap: 10px;
 	width: 100%;
 	min-height: 40px;
-	padding: 0 12px;
+	padding: 0 13px;
 	border-radius: var(--radius-s);
-	background: color-mix(in srgb, var(--ink) 9%, transparent);
 	font-size: 14px;
 	font-weight: 500;
+}
+.network-button:hover,
+.entity-switch:hover {
+	background: color-mix(in srgb, var(--ink) 9%, transparent);
 }
 .network-button > svg {
 	margin-left: auto;
@@ -130,6 +134,24 @@
 	display: none;
 }
 
+/* ---------- more ---------- */
+
+.places .nav-count {
+	line-height: 24px;
+}
+.places > .tutorial {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	width: 100%;
+	min-height: 48px;
+	font-size: 14px;
+	font-weight: 600;
+}
+.places > .tutorial > svg {
+	color: var(--ink-2);
+}
+
 /* ---------- card ---------- */
 
 /* A card is a lighter surface with space around it, never an outline. A line stands only between rows. */
@@ -137,6 +159,9 @@
 	padding: var(--edge);
 	border-radius: var(--radius-m);
 	background: var(--surface);
+}
+.ledger-app .card.places {
+	padding-block: 0;
 }
 .ledger-app .ledger-money-grid .wallet-overview .panel-card {
 	padding: 0;
@@ -332,11 +357,17 @@
 		-webkit-backdrop-filter: var(--xln-pane-filter);
 	}
 	.ledger-primary,
+	.ledger-brand,
+	.ledger-mast > .place,
+	.network-button > span:not(.mark, .token-ic),
 	.app .wide-only {
 		display: none;
 	}
-	.phone-only {
-		display: block;
+	.app:has(.batch-bar) .ledger-content {
+		padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 62px);
+	}
+	.app .phone-only {
+		display: flex;
 	}
 	.batch-actions {
 		display: grid;
@@ -345,7 +376,13 @@
 	.batch-actions > :is(.primary, .sign) {
 		grid-column: 1 / -1;
 	}
+	.entity-switch {
+		width: auto;
+		min-width: 0;
+		margin-left: -8px;
+	}
 	.network {
+		flex: none;
 		margin-left: auto;
 	}
 	.network-button {

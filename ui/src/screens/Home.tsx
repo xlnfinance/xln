@@ -10,7 +10,6 @@ import { OpenAccountSheet } from '../components/home/OpenAccountSheet';
 import { useWalletSkin } from '../components/home/useWalletSkin';
 import { WalletActions } from '../components/home/WalletActions';
 import { visibleNet } from '../components/home/money';
-import { EntitySwitcher } from '../components/EntitySwitcher';
 import { Icon } from '../components/Icons';
 import { CoinMark } from '../components/Marks';
 import { Picker } from '../components/Picker';
@@ -64,7 +63,27 @@ export function Home() {
   return (
     <div className="screen wallet-home fade-in">
       <header className="home-head">
-        <EntitySwitcher name={wallet.name} status={null} />
+        <section className="home-total" aria-label="Your balance">
+          <div className="home-total-name">
+            {partial ? 'Partial balance, loaded data only' : places.onchain && places.reserve && places.accounts ? 'Total balance,' : 'Selected balances,'}
+            <Picker
+              className="words"
+              face={token && meta ? meta.symbol : 'all tokens'}
+              label="Balance asset"
+              testId="home-balance-asset"
+                choices={[
+                { id: 0, mark: <CoinMark symbol="$" size={28} />, name: 'All tokens', note: 'USD estimate' },
+                ...tokenChoices(balanceTokens.map(({ tokenId }) => tokenId)),
+              ]}
+              value={token?.tokenId ?? 0}
+              onChange={setSelectedToken}
+            />
+          </div>
+          {loaded ? (
+            /* The exact committed amount; digits past the cent are dimmed, never rounded away. */
+            <p><KineticNumber value={total} className="display num" dimAfterCents testId="home-total" />{meta ? <span className="sym">{meta.symbol}</span> : null}</p>
+          ) : wallet.error ? <p className="note" role="status">Balance unavailable</p> : <Loading size="amount" label="Loading balance…" />}
+        </section>
         <div className="page-actions">
           <div className="pro-toggle" role="group" aria-label="Wallet mode" data-testid="pro-mode-toggle">
             <button
@@ -101,27 +120,6 @@ export function Home() {
           {wallet.entityId}
         </span>
       </header>
-      <section className="home-total" aria-label="Your balance">
-        <div className="home-total-name">
-          {partial ? 'Partial balance, loaded data only' : places.onchain && places.reserve && places.accounts ? 'Total balance' : 'Selected balances'}
-          <Picker
-            compact
-            label="Balance asset"
-            testId="home-balance-asset"
-            chip={token ? undefined : '≈ USD'}
-            choices={[
-              { id: 0, mark: <CoinMark symbol="$" size={28} />, name: 'All tokens', note: 'USD estimate' },
-              ...tokenChoices(balanceTokens.map(({ tokenId }) => tokenId)),
-            ]}
-            value={token?.tokenId ?? 0}
-            onChange={setSelectedToken}
-          />
-        </div>
-        {loaded ? (
-          /* The exact committed amount; digits past the cent are dimmed, never rounded away. */
-          <p><KineticNumber value={total} className="display num" dimAfterCents testId="home-total" />{meta ? <span className="sym">{meta.symbol}</span> : null}</p>
-        ) : wallet.error ? <p className="note" role="status">Balance unavailable</p> : <Loading size="amount" label="Loading balance…" />}
-      </section>
       <div className="home-actions">
         <WalletActions skin={skin} blocked={!commandReady || !loaded}>
           <button type="button" className="btn" onClick={() => setAddingMoney(true)} data-testid="home-add-money">

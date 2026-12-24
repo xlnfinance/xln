@@ -1,8 +1,8 @@
 import { expect, test, type Page, type WebSocket } from './test';
-import { completeWalletSetup } from './wallet-ui';
+import { completeWalletSetup, openSection } from './wallet-ui';
 
 async function appearance(page: Page) {
-  await page.locator('[data-testid="nav-settings"]:visible').click();
+  await openSection(page, 'settings');
   await page.getByTestId('settings-appearance-tab').click();
 }
 

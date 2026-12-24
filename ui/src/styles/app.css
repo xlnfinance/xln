@@ -833,16 +833,22 @@ textarea.input.boxed {
 	display: flex;
 	align-items: center;
 	gap: 12px;
-	max-width: 100%;
-	padding: 4px 10px 4px 4px;
-	margin-left: -4px;
-	border-radius: 12px;
-	font-size: 26px;
-	font-weight: 700;
-	letter-spacing: -0.02em;
-	color: var(--display);
+	width: 100%;
+	min-height: 44px;
+	padding: 4px 8px;
+	border-radius: var(--radius-s);
+	color: var(--ink);
+	font-size: 14px;
+	font-weight: 600;
 	text-align: left;
-	transition: background var(--dur-fast) var(--ease);
+}
+.entity-switch > svg:last-child {
+	flex: none;
+	margin-left: auto;
+}
+.entity-switch .note {
+	font-size: 12px;
+	font-weight: 400;
 }
 
 .entity-switch:hover {
@@ -2208,22 +2214,25 @@ textarea.input.boxed {
 	color: #fff;
 }
 /* The strip above the bar: the J-batch of a phone, on every other screen. */
-.batch-strip {
+.batch-bar {
 	position: fixed;
 	z-index: 40;
 	right: 0;
 	bottom: calc(var(--tabbar-h, 64px) + env(safe-area-inset-bottom));
 	left: 0;
 	align-items: center;
-	justify-content: space-between;
+	gap: 10px;
 	min-height: 44px;
 	padding: 0 16px;
 	background: var(--batch);
 	color: #fff;
 	font-weight: 600;
 }
+.batch-bar > :last-child {
+	margin-left: auto;
+}
 @media (max-width: 840px) {
-	.app .batch-strip {
+	.app .batch-bar {
 		display: flex;
 	}
 }

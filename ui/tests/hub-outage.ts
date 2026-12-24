@@ -1,6 +1,6 @@
 import { openAccount } from './open-account';
 import { execFileSync } from 'node:child_process';
-import { openBatch } from './wallet-ui';
+import { openBatch, openSection } from './wallet-ui';
 import { expect, type Page } from '@playwright/test';
 import type { JsonRpcProvider } from 'ethers';
 import type { E2EHealthResponse } from '../../tests/utils/e2e-baseline';
@@ -149,7 +149,7 @@ export const replaceRpcFromAlert = async (page: Page, network: string, rpc: stri
 
 /** Each network opens by itself, so every one whose gateway died needs its own new RPC. */
 export const replaceRpcFromSettings = async (page: Page, network: string, rpc: string): Promise<void> => {
-  await page.getByTestId('nav-settings').locator('visible=true').first().click();
+  await openSection(page, 'settings');
   const networks = page.getByTestId('settings-networks');
   await networks.locator('summary').first().click();
   const row = networks.getByTestId(`network-row-${network}`);
@@ -159,7 +159,7 @@ export const replaceRpcFromSettings = async (page: Page, network: string, rpc: s
   await expect(row.getByTestId(`network-rpc-notice-${network}`)).toContainText('the new RPC works', WAIT);
   await expect(page.getByTestId('runtime-command-gate')).toHaveCount(0, WAIT);
   await page.getByTestId('nav-home').locator('visible=true').first().click();
-  await page.getByTestId('nav-settings').locator('visible=true').first().click();
+  await openSection(page, 'settings');
   await page.getByTestId('settings-networks').locator('summary').first().click();
   await expect(page.getByTestId(`network-rpc-active-${network}`)).toHaveText(new URL(rpc).href, WAIT);
   await page.getByTestId('nav-home').locator('visible=true').first().click();

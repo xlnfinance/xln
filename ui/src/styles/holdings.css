@@ -1,8 +1,9 @@
 /* Home. Distances come from the scale in tokens.css; the only own sizes are the columns of the figures. */
 .wallet-home { font-size: 14px; line-height: 20px; }
-.home-head { display: flex; align-items: center; justify-content: space-between; gap: var(--gap-value); }
-.home-total { margin-top: var(--gap-title); }
-.home-total-name { display: flex; align-items: center; gap: var(--gap-mark); color: var(--ink-2); }
+.home-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--gap-value); }
+.home-total-name { display: flex; align-items: center; gap: var(--gap-label); color: var(--ink-2); }
+.words { min-height: var(--press); text-decoration: underline; text-underline-offset: 4px; }
+.words > svg { display: none; }
 .home-total p { display: flex; align-items: baseline; gap: var(--gap-mark); margin: var(--gap-label) 0 0; }
 .ledger-app .home-total .display { font: 600 32px/40px var(--font-num, var(--font-ui)); font-variant-numeric: tabular-nums; letter-spacing: -.02em; color: var(--display); overflow-wrap: anywhere; min-width: 0; }
 .home-total .sym { color: var(--ink-2); }

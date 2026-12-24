@@ -6,7 +6,8 @@ import { ErrorText } from './ErrorText';
 import { Icon, type IconName } from './Icons';
 import { Toasts } from './Toasts';
 import { Palette } from './Palette';
-import { ChainSyncNotices, NetworkMenu } from './NetworkMenu';
+import { ChainSyncNotices, NetworkMenu, moneyKind } from './NetworkMenu';
+import { TutorialButton } from './TutorialButton';
 import { ProtectionNotice } from './ProtectionNotice';
 import { TowerNotices } from './NewerState';
 import { Tour } from './Tour';
@@ -23,55 +24,27 @@ import { getEmbeddedEnv } from '../runtime/adapter';
 import { observeFundingBatches } from '../runtime/financial/funding-submission';
 import { useRecoverySync } from '../runtime/recovery-sync';
 import { Loading } from './Loading';
-import { useChainRead } from '../runtime/hooks';
-import { batchMark } from './PendingBatch';
-import type { JGasCheck } from '@xln/core/node/api/public/runtime-module';
+import { useBatchMark } from './PendingBatch';
 
 type Place = { to: string; label: string; icon: IconName; match: (pathname: string) => boolean };
 
-/**
- * The places of the bar on a phone. Pay, Receive and Swap are flows pushed over Home with a
- * back control, so no action is ever offered twice on one screen.
- */
-const TABS: Place[] = [
-  {
-    to: '/',
-    label: 'Home',
-    icon: 'home',
-    match: pathname =>
-      pathname === '/' ||
-      pathname.startsWith('/accounts') ||
-      pathname === '/pay' ||
-      pathname === '/receive' ||
-      pathname === '/swap' ||
-      pathname === '/move',
-  },
-  {
-    to: '/manage',
-    label: 'Accounts',
-    icon: 'accounts',
-    match: pathname =>
-      pathname.startsWith('/manage') ||
-      pathname.startsWith('/inspector') ||
-      pathname.startsWith('/assets') ||
-      pathname.startsWith('/lend') ||
-      pathname.startsWith('/ownership') ||
-      pathname.startsWith('/sovereignty') ||
-      pathname.startsWith('/desk'),
-  },
-  { to: '/activity', label: 'Activity', icon: 'activity', match: pathname => pathname.startsWith('/activity') },
-  { to: '/batch', label: 'J-batch', icon: 'batch', match: pathname => pathname === '/batch' },
-  { to: '/settings', label: 'Settings', icon: 'settings', match: pathname => pathname.startsWith('/settings') },
-];
+const place = (to: string, label: string, icon: IconName, ...under: string[]): Place =>
+  ({ to, label, icon, match: pathname => pathname === to || under.some(path => pathname.startsWith(path)) });
+// Pay, Receive and Swap are flows pushed over Home with a back control, so no action is offered twice on one screen.
+const HOME = place('/', 'Home', 'home', '/pay', '/receive', '/swap', '/move');
+const ACCOUNTS = place('/manage', 'Accounts', 'accounts', '/accounts');
+const ACTIVITY = place('/activity', 'Activity', 'activity');
+const SECURITY = place('/sovereignty', 'Security', 'shield');
 
-const [HOME, , ACTIVITY, BATCH, SETTINGS] = TABS as [Place, Place, Place, Place, Place];
-const place = (to: string, label: string, icon: IconName): Place => ({ to, label, icon, match: pathname => pathname === to });
+/** The bar of a phone holds five places. More names every other one. */
+const TABS: Place[] = [HOME, ACCOUNTS, ACTIVITY, SECURITY,
+  place('/more', 'More', 'more', '/batch', '/assets', '/lend', '/ownership', '/settings', '/desk', '/inspector', '/manage/clauses')];
 
-/** A wide screen has room to name every section, so nothing hides behind Accounts there. */
+/** A wide screen has room to name every section. */
 const COLUMN: Place[][] = [
-  [HOME, place('/manage', 'Accounts', 'accounts'), ACTIVITY, BATCH],
+  [HOME, ACCOUNTS, ACTIVITY, place('/batch', 'J-batch', 'batch')],
   [place('/assets', 'Assets', 'wallet'), place('/lend', 'Lending', 'bank'), place('/ownership', 'Companies', 'company')],
-  [place('/sovereignty', 'Security', 'shield'), SETTINGS],
+  [SECURITY, place('/settings', 'Settings', 'settings')],
   [place('/desk', 'Trading desk', 'desk'), place('/inspector', 'Inspector', 'graph'), place('/manage/clauses', 'Clause lab', 'lab')],
 ];
 
@@ -117,8 +90,7 @@ export function Shell({ children }: { children: ReactNode }) {
       ...(batches?.recoveryBatches ?? []),
     ]);
   }, [wallet.entityId, batches]);
-  const sending = useChainRead<JGasCheck>('j-gas', batches?.sentBatch ? wallet.entityId : null).data;
-  const waiting = batchMark(batches, sending?.failure);
+  const waiting = useBatchMark(wallet);
   /** The entry of the J-batch says on every screen that one is there. */
   const entry = ({ to, label, icon, match }: Place, className: string, size: number): ReactNode => {
     const mark = to === '/batch' ? waiting : null;
@@ -148,7 +120,6 @@ export function Shell({ children }: { children: ReactNode }) {
       <div hidden={!showContent} inert={!showContent} style={{ display: showContent ? 'contents' : 'none' }}>
         {screen === 'quorum' && pending ? (
           <section className="screen" data-testid="quorum-pending">
-            <EntitySwitcher name={wallet.name} status={pending.title} />
             <div className="card">
               <h2>{pending.title}</h2>
               <p>{pending.note}</p>
@@ -191,7 +162,9 @@ export function Shell({ children }: { children: ReactNode }) {
   return (
     <div className="app ledger-app">
       <Palette />
-      <LedgerLayout network={<NetworkMenu wallet={wallet} />} navigation={
+      <LedgerLayout wallet={
+        <EntitySwitcher name={wallet.name} status={<span className="note">{moneyKind(network?.chainId)}</span>} />
+      } network={<NetworkMenu wallet={wallet} />} foot={<TutorialButton className="place" />} navigation={
         <nav className="ledger-primary" aria-label="Primary">
           {COLUMN.map(group => <div key={group[0]?.to}>{group.map(item => entry(item, 'place', 18))}</div>)}
         </nav>
@@ -200,7 +173,7 @@ export function Shell({ children }: { children: ReactNode }) {
       </LedgerLayout>
 
       {waiting && pathname !== '/batch' ? (
-        <Link className="batch-strip phone-only" to="/batch" data-testid="batch-strip">J-batch: {waiting.text}<Icon name="chevronRight" size={16} /></Link>
+        <Link className="batch-bar phone-only" to="/batch" data-testid="batch-strip"><Icon name="batch" size={18} />J-batch <b className={`nav-count${waiting.acts ? ' acts' : ''}`}>{waiting.text}</b><Icon name="chevronRight" size={16} /></Link>
       ) : null}
       <nav className="tabbar" aria-label="Primary">
         {TABS.map(item => entry(item, 'tabbar-item', 20))}

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { MANAGE, PageHead } from '../components/PageHead';
+import { MORE, PageHead } from '../components/PageHead';
 import { GraphInspector } from '../components/inspector/GraphInspector';
 import { DatabaseInspector } from '../components/inspector/DatabaseInspector';
 import { ReplicaInspector } from '../components/inspector/ReplicaInspector';
@@ -15,7 +15,7 @@ export function Inspector() {
     <div className="screen fade-in" data-testid="pro-inspector-screen">
       <PageHead
         title="Inspector"
-        parent={MANAGE}
+        parent={MORE}
         actions={
           <button type="button" className="btn quiet sm" onClick={() => navigate('/settings#consensus')}>
             Consensus

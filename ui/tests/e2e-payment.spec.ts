@@ -20,7 +20,7 @@ import { safeStringify } from '../../core/protocol/serialization';
 import { HDNodeWallet } from 'ethers';
 import { hubProcess } from './hub-outage';
 import { enterStack, importStackPhraseUi, readWalletCheckpoint, reopenStack } from './stack';
-import { completeWalletSetup } from './wallet-ui';
+import { completeWalletSetup, openSection } from './wallet-ui';
 import { readCommittedPayment, readUsdcAccount } from './payment-evidence';
 
 const PAYMENT_AMOUNT = '25';
@@ -471,7 +471,7 @@ test('payment receipts and recovery dialogs keep keyboard focus inside and resto
   test.setTimeout(90_000);
   await enterStack(page, undefined, ON_H1);
   await flowStep('Open the recovery phrase dialog with the keyboard.');
-  await page.getByTestId('nav-settings').first().click();
+  await openSection(page, 'settings');
   const reveal = page.getByRole('button', { name: 'Reveal recovery phrase', exact: true });
   await reveal.focus();
   await page.keyboard.press('Enter');

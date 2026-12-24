@@ -31,7 +31,7 @@ const hub = account({
 });
 
 /** The menu of the wallet is on the screen in every layout. */
-const MENU = ['nav-home', 'nav-manage', 'nav-activity', 'nav-batch', 'nav-settings'];
+const MENU = ['nav-home', 'nav-manage', 'nav-activity', 'nav-sovereignty'];
 
 async function controls(screen: ReactElement, shown: WalletView): Promise<Set<string>> {
   const views = await import('../runtime/views');

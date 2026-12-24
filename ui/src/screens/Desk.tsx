@@ -2,7 +2,6 @@ import { useMemo } from 'react';
 import { PageHead } from '../components/PageHead';
 import { useNavigate } from 'react-router-dom';
 import { Bar, DeltaBar, Legend } from '../components/Bars';
-import { EntitySwitcher } from '../components/EntitySwitcher';
 import { Icon } from '../components/Icons';
 import { useWalletSkin } from '../components/home/useWalletSkin';
 import { WalletActions } from '../components/home/WalletActions';
@@ -60,7 +59,7 @@ export function Desk() {
   return (
     <div className="screen fade-in" data-testid="desk">
       <PageHead
-        title={<EntitySwitcher name={wallet.name} status={null} />}
+        title={wallet.name}
         sub={
           <span className="num">
             Desk · <span className="kbd">⌘K</span> jump{proMode ? ` · frame #${wallet.frameHeight.toLocaleString('en-US')}` : ''} · 1 px = $

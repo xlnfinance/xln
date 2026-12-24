@@ -5,7 +5,6 @@ import { isDemoNetwork } from '@xln/frontend/lib/config/demo-accounts';
 import { chainSyncText } from '../runtime/chain-catchup';
 import { useApp } from '../runtime/store';
 import type { WalletView } from '../runtime/views';
-import { setTourActive, useTour } from '../tour/progress';
 import { getEmbeddedEnv } from '../runtime/adapter';
 import { useServedEntities } from '../runtime/entities';
 import { isNumbered } from '../runtime/financial/ownership';
@@ -30,6 +29,9 @@ export function BrowserSafety({ demo }: { demo: boolean }) {
   );
 }
 
+/** Under the name of the wallet on every screen, so nobody takes test money for real money. */
+export const moneyKind = (chainId?: number): string | null =>
+  chainId === undefined ? null : isDemoNetwork([chainId]) ? 'Test money' : 'xlnDesktop' in window ? null : 'Web preview';
 
 /** The one place for the network: it chooses whose balances, Accounts and activity the wallet shows, and names the contracts. */
 export function NetworkMenu({ wallet }: { wallet: WalletView }) {
@@ -41,7 +43,6 @@ export function NetworkMenu({ wallet }: { wallet: WalletView }) {
   useEffect(() => { switchNow.current = switchTo; });
   const [opening, setOpening] = useState('');
   const entities = useServedEntities(open);
-  const touring = useTour(s => s.active);
   const troubled = useApp(s => s.chainSync).length > 0;
   const network = wallet.frame?.activeEntity?.core?.config.jurisdiction;
   const current = network?.name ?? wallet.jurisdiction;
@@ -99,15 +100,12 @@ export function NetworkMenu({ wallet }: { wallet: WalletView }) {
             {troubled ? <i className="late" /> : null}
           </>
         )}
-        foot={close => (
+        foot={() => (
           <>
             <BrowserSafety demo={isDemoNetwork([network?.chainId])} />
-            <button type="button" className="btn" data-testid="wallet-tutorial" onClick={() => { close(); setTourActive(!touring); }}>
-              {touring ? 'Close tutorial' : 'Tutorial'}
-            </button>
             <details data-testid="jurisdiction-stack">
-              <summary>Contracts of {current || 'this network'}</summary>
-              <p className="note">This network enforces the rules. Every network has its own XLN contracts and its own people in charge of them.</p>
+              <summary>Network details</summary>
+              <p className="note">This network enforces the rules. Every network has its own xln contracts and its own people in charge of them.</p>
               <dl>
                 <dt>Chain</dt><dd data-testid="jurisdiction-chain">{network?.chainId ?? 'Not loaded'}</dd>
                 <dt>Depository</dt><dd>{network?.depositoryAddress || 'Not loaded'}</dd>

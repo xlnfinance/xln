@@ -4,7 +4,7 @@ import { readJson } from '../runtime/http';
 import { loadClauseTemplates, compileClause, generateClauseSource, type ClauseTemplate } from '../runtime/financial/clause-lab';
 import { encodeClauseFields } from '@xln/core/protocol/dispute/clause-abi';
 import { ArgumentFields, fieldArguments, type FieldValues } from '../components/clauses/ArgumentFields';
-import { MANAGE, PageHead } from '../components/PageHead';
+import { MORE, PageHead } from '../components/PageHead';
 import { Picker } from '../components/Picker';
 
 const words = (error: unknown): string => error instanceof Error ? error.message : String(error);
@@ -48,7 +48,7 @@ export function ClauseLab() {
     setSource(await generateClauseSource(rules, model, template)); setContractName('CustomClause'); setArtifact(null);
   };
   return <div className="screen fade-in stack" style={{ gap: 20 }}>
-    <PageHead title="Clause lab" parent={MANAGE} />
+    <PageHead title="Clause lab" parent={MORE} />
     <div className="card" role="note" data-testid="custom-expert-warning"><strong>Experimental · experts only</strong>
       <p data-testid="custom-unavailable">You cannot use a contract of your own in an account now: nobody can prove how much its dispute would cost. This page only compiles the source and shows the result. It sends nothing. Nobody has checked what the AI writes.</p></div>
     <section className="card stack" style={{ gap: 16 }}>

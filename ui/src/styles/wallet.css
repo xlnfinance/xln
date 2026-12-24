@@ -684,10 +684,6 @@ button.crumb:hover {
 /* ---------- mobile ---------- */
 
 @media (max-width: 840px) {
-	.page-head .entity-switch {
-		font-size: 22px;
-	}
-
 	.tabs {
 		margin-bottom: 18px;
 		gap: 22px;

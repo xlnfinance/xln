@@ -3,7 +3,6 @@ import { Link, useNavigate } from 'react-router-dom';
 import { ArrowDownLeft, ArrowUpRight, ChevronRight } from 'lucide-react';
 import { offersTestMoney } from './runtime/financial/test-money';
 import { HistoryError } from './components/history/HistoryError';
-import { EntitySwitcher } from './components/EntitySwitcher';
 import { TestMoney } from './components/home/TestMoney';
 import { useWalletSkin } from './components/home/useWalletSkin';
 import { WalletActions } from './components/home/WalletActions';
@@ -22,13 +21,15 @@ export function LedgerEntrance({ children }: { children: ReactNode }) {
   </main>;
 }
 
-export function LedgerLayout({ children, navigation, network }: { children: ReactNode; navigation: ReactNode; network: ReactNode }) {
+export function LedgerLayout({ children, navigation, wallet, network, foot }: Record<'children' | 'navigation' | 'wallet' | 'network' | 'foot', ReactNode>) {
   return <div className="ledger-wallet ledger-live">
     <a className="skip-link" href="#wallet-content">Skip to wallet</a>
     <header className="ledger-mast">
       <Link className="ledger-brand" to="/" aria-label="xln"><Logo size={28} /><span>xln</span></Link>
+      {wallet}
       {network}
       {navigation}
+      {foot}
     </header>
     <main id="wallet-content" tabIndex={-1} className="ledger-content">
       {children}
@@ -48,7 +49,6 @@ export function CompactOverview() {
   const hasFrame = Boolean(wallet.frame?.activeEntity && !wallet.error);
   const assets = wallet.totals.filter(total => total.active);
   return <div className="screen ledger-dashboard" data-testid="compact-overview">
-    <EntitySwitcher name={wallet.name} status={null} />
     <header className="ledger-page-title"><h1>Wallet overview</h1><Link to="/activity">Activity <ArrowUpRight size={15} /></Link></header>
     <div className="ledger-money-grid">
       <section className="ledger-liquidity" aria-label="Payment capacity">

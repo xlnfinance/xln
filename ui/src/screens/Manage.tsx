@@ -1,5 +1,5 @@
 import { Link, useNavigate } from 'react-router-dom';
-import { Icon, type IconName } from '../components/Icons';
+import { Icon } from '../components/Icons';
 import { ManageAccountsCard } from '../components/ManageAccountsCard';
 import { PageHead } from '../components/PageHead';
 import { Row } from '../components/Row';
@@ -12,7 +12,7 @@ import { hasOpenDispute } from '../runtime/financial/manage-accounts';
 import { usdOf } from '../runtime/financial/prices';
 import { Identicon } from '../components/Identicon';
 
-/** Every account and what waits for a person in one of them. On a phone it is also the way to the sections that the bar has no room for. */
+/** Every account and what waits for a person in one of them. */
 export function Manage() {
 	const navigate = useNavigate();
 	const entityId = useApp(s => s.activeEntityId);
@@ -24,21 +24,11 @@ export function Manage() {
 	const settling = wallet.accounts.filter(account => account.settlement !== 'none' && account.settlement !== 'awaiting_you');
 	const disputed = wallet.accounts.filter(hasOpenDispute);
 
-	const doors: Array<{ to: string; icon: IconName; title: string; hint: string; testId: string }> = [
-		{ to: '/sovereignty', icon: 'shield', title: 'Security', hint: 'Keys, backups, what is at risk', testId: 'manage-sovereignty' },
-		{ to: '/move', icon: 'arrow', title: 'Move', hint: 'Jurisdiction ↔ Reserve ↔ Account', testId: 'manage-move' },
-		{ to: '/assets', icon: 'wallet', title: 'Assets', hint: 'Jurisdiction balance, test money, debts', testId: 'manage-assets' },
-		{ to: '/lend', icon: 'bank', title: 'Lending', hint: 'Save with a hub or borrow', testId: 'manage-lend' },
-		{ to: '/ownership', icon: 'company', title: 'Companies', hint: 'Board, shares, takeovers', testId: 'manage-ownership' },
-		{ to: '/inspector', icon: 'graph', title: 'Inspector', hint: 'Network graph, database, replicas', testId: 'manage-inspector' },
-		{ to: '/manage/clauses', icon: 'lab', title: 'Clause lab', hint: 'Write and compile a clause · experts only', testId: 'manage-clauses' },
-	];
-
 	const hasAttention = needsSignature.length > 0 || disputed.length > 0 || settling.length > 0 || debts.length > 0;
 
 	return (
 		<div className="screen fade-in">
-			<PageHead title="Accounts" actions={<Link className="btn wide-only" to="/move" data-testid="accounts-move"><Icon name="arrow" size={16} />Move</Link>} />
+			<PageHead title="Accounts" actions={<Link className="btn" to="/move" data-testid="manage-move"><Icon name="arrow" size={16} />Move</Link>} />
 			<ManageAccountsCard wallet={wallet} />
 			{hasAttention ? (
 				<div className="card" data-testid="attention">
@@ -101,12 +91,6 @@ export function Manage() {
 				<div className="kv"><span className="k">Secured on the network</span><span className="v num" style={{ color: 'var(--coll)' }}>{formatUsd(wallet.usd.onchain + wallet.usd.reserve + wallet.usd.secured)}</span></div>
 				<div className="kv"><span className="k">At risk, without collateral</span><span className="v num" style={{ color: 'var(--risk)' }}>{formatUsd(wallet.usd.risk)}</span></div>
 				<div className="kv"><span className="k">You owe</span><span className="v num">{formatUsd(position.owed)}</span></div>
-			</div>
-			<div className="card phone-only">
-				{doors.map(door => (
-					<Row key={door.to} onOpen={() => navigate(door.to)} testId={door.testId} title={door.title} note={door.hint}
-						lead={<span className="resource-ic"><Icon name={door.icon} size={16} /></span>} />
-				))}
 			</div>
 		</div>
 	);

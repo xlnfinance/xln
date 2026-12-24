@@ -1,5 +1,5 @@
 import { expect, flowStep, test } from './test';
-import { completeWalletSetup } from './wallet-ui';
+import { completeWalletSetup, openSection } from './wallet-ui';
 
 test('the primary wallet retains funding, journal filters and Pro tools in Ledger', { tag: '@functional' }, async ({ page }, info) => {
   await page.setViewportSize({ width: 1366, height: 960 });
@@ -29,7 +29,7 @@ test('the primary wallet retains funding, journal filters and Pro tools in Ledge
   await page.getByTestId('mode-simple').click();
   await page.screenshot({ path: info.outputPath('overview.png'), fullPage: true, animations: 'disabled' });
   await flowStep('Choose the light appearance.');
-  await page.getByTestId('nav-settings').locator('visible=true').first().click();
+  await openSection(page, 'settings');
   await page.getByTestId('settings-appearance-tab').click();
   await expect(page.getByTestId('density-comfort')).toHaveAttribute('aria-pressed', 'true');
   await page.screenshot({ path: info.outputPath('appearance.png'), animations: 'disabled' });

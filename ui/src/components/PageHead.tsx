@@ -25,7 +25,7 @@ export function PageHead({
         {parent ? (
           <button
             type="button"
-            className="crumb"
+            className={parent === MORE ? 'crumb phone-only' : 'crumb'}
             onClick={() => navigate(parent.to)}
             aria-label="Back"
             data-testid="back"
@@ -43,4 +43,5 @@ export function PageHead({
 }
 
 export const HOME = { label: 'Home', to: '/' } as const;
-export const MANAGE = { label: 'Accounts', to: '/manage' } as const;
+/** The column of a wide screen names these pages itself, so only a phone needs the way back. */
+export const MORE = { label: 'More', to: '/more' } as const;

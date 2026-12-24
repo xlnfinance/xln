@@ -6,10 +6,10 @@ import type { RuntimeReplica } from '../../core/runtime/types';
 export const BOOT_TIMEOUT = 180_000;
 export const LOCAL_PASSWORD = 'e2e-local-wallet-password';
 
-/** A wide screen names the section in its column. On a phone the page of the Accounts leads there. */
-export async function openSection(page: Page, section: 'assets' | 'lend' | 'ownership'): Promise<void> {
+/** A wide screen names the section in its column. On a phone the page More does. */
+export async function openSection(page: Page, section: 'assets' | 'lend' | 'ownership' | 'settings'): Promise<void> {
   const phone = (page.viewportSize()?.width ?? 1280) <= 840;
-  if (phone) await page.getByTestId('nav-manage').locator('visible=true').click();
+  if (phone) await page.getByTestId('nav-more').locator('visible=true').click();
   await page.getByTestId(`${phone ? 'manage' : 'nav'}-${section}`).locator('visible=true').click();
 }
 
@@ -177,8 +177,10 @@ export async function readWalletIdentity(
   });
 }
 
-/** The tutorial starts and stops in the network menu of the top bar. */
+/** The tutorial starts and stops at the foot of the column. On a phone it stands under More. */
 export async function toggleTutorial(page: Page): Promise<void> {
-  await page.getByTestId('jurisdiction-banner').click();
-  await page.getByTestId('wallet-tutorial').click();
+  const phone = (page.viewportSize()?.width ?? 1280) <= 840;
+  if (phone) await page.getByTestId('nav-more').locator('visible=true').click();
+  await page.locator('[data-testid="wallet-tutorial"]:visible').click();
+  if (phone) await page.goBack();
 }

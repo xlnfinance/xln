@@ -400,7 +400,7 @@ test(
       await page.screenshot({ path: testInfo.outputPath('dual-governance.png'), fullPage: true });
       await flowStep('The company stays selected on every screen.');
       await page.getByTestId('nav-home').locator('visible=true').first().click();
-      const selected = pending.getByTestId('entity-switcher-trigger');
+      const selected = page.getByTestId('entity-switcher-trigger');
       await expect(selected).toBeVisible();
       await expect(selected).toHaveAttribute('data-value', entityId);
       await expect(page.getByTestId('home-faucet')).toHaveCount(0);
@@ -408,7 +408,6 @@ test(
       await expect(page).toHaveURL(/\/manage$/);
       await expect(selected).toHaveAttribute('data-value', entityId);
       await expect(page.getByTestId('manage-position')).toHaveCount(0);
-      await expect(page.getByTestId('manage-assets')).toHaveCount(0);
       await page.keyboard.press('Control+k');
       await page.getByTestId('palette').getByRole('option', { name: /^Receive\b/ }).click();
       await expect(page).toHaveURL(/\/receive$/);

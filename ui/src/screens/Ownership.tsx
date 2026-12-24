@@ -4,7 +4,7 @@ import { asTokenDecimals } from '@xln/core/account/tx/units';
 import { Profile } from '../components/settings/Profile';
 import { Charter } from '../components/ownership/Charter';
 import { Formation } from '../components/Formation';
-import { MANAGE, PageHead } from '../components/PageHead';
+import { MORE, PageHead } from '../components/PageHead';
 import { useCallback, useEffect, useState, useRef } from 'react';
 import { CopyId } from '../components/CopyId';
 import { ErrorText } from '../components/ErrorText';
@@ -244,7 +244,7 @@ export function Ownership() {
 		<div className="screen fade-in">
 			<PageHead
 				title="Companies"
-				parent={MANAGE}
+				parent={MORE}
 			/>
 			{numbered && <section className="card organization" data-testid="organization-identity">
 				<div className="formation-summary">
