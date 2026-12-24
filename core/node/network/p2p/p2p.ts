@@ -618,7 +618,7 @@ export class RuntimeP2P {
         // A restored outbox can precede relay authentication. Targeted non-hub
         // profiles need not be in the full seed page.
         this.scheduleProfilePrefetch(this.missingCommittedPeerProfiles());
-        this.announceLocalProfiles();
+        this.announceLocalProfiles(true);
         const notifiedRelayPeers = new Set<string>();
         for (const route of this.verifiedProfileRoutes.values()) {
           if (notifiedRelayPeers.has(route.runtimeId) || this.hasDirectPeerEndpoint(route.runtimeId)) continue;
@@ -1712,9 +1712,9 @@ export class RuntimeP2P {
     this.sendDebugEvent({ level: 'warn', code: 'GOSSIP_PROFILE_MISS', missingEntityIds, elapsedMs });
   }
 
-  async announceLocalProfiles() {
+  async announceLocalProfiles(newSession = false) {
     if (this.closing || this.closed || this.backgroundIoPaused) return;
-    const profiles = await this.getLocalProfilesForEntities();
+    const profiles = await this.getLocalProfilesForEntities(undefined, newSession);
     if (this.closing || this.closed) return;
     const jurisdictions = this.env.gossip.getJurisdictions();
     if (profiles.length === 0 && jurisdictions.length === 0) return;
@@ -1751,7 +1751,7 @@ export class RuntimeP2P {
     client: RuntimeWsClient,
   ): Promise<void> {
     if (this.closing || this.closed || this.backgroundIoPaused) return;
-    const profiles = await this.getLocalProfilesForEntities();
+    const profiles = await this.getLocalProfilesForEntities(undefined, true);
     if (
       this.closing || this.closed || this.backgroundIoPaused ||
       this.directClients.get(targetRuntimeId) !== client ||
@@ -1957,7 +1957,12 @@ export class RuntimeP2P {
     });
   }
 
-  async getLocalProfilesForEntities(entityIds?: string[]): Promise<Profile[]> {
+  /**
+   * While this wallet had no session, the same words may have been open on another device. Peers keep the
+   * newest route, so `newSession` signs one now: the last route of this device would lose to that copy, and
+   * nobody could pay the Accounts that only this device has.
+   */
+  async getLocalProfilesForEntities(entityIds?: string[], newSession = false): Promise<Profile[]> {
     if (!this.env.state.eReplicas || this.env.state.eReplicas.size === 0) return [];
     const targetSet = entityIds && entityIds.length > 0 ? new Set(entityIds.map(normalizeId)) : null;
     const advertisedSet =
@@ -1982,11 +1987,10 @@ export class RuntimeP2P {
       if (targetSet && !targetSet.has(normalizedEntityId)) continue;
       seen.add(normalizedEntityId);
 
-      // MONOTONIC TIMESTAMP: Ensure timestamp grows even if env.timestamp doesn't change
-      // Get last announced timestamp for this entity from gossip
+      // The time of the last frame says when the state changed, not when this device was the one to reach.
       const existingProfile = this.env.gossip?.getProfile?.(entityId);
       const lastTimestamp = existingProfile?.lastUpdated || 0;
-      const monotonicTimestamp = Math.max(lastTimestamp + 1, this.env.state.timestamp);
+      const monotonicTimestamp = Math.max(lastTimestamp + 1, Date.now());
       const profile = buildLocalEntityProfile(this.env, replica.state, monotonicTimestamp);
       profile.runtimeId = this.runtimeId;
       profile.wsUrl = profile.metadata.isHub === true ? this.wsUrl : null;
@@ -2013,7 +2017,7 @@ export class RuntimeP2P {
         profile.metadata.mirrors ?? [],
       ]);
       const cached = this.signedLocalProfiles.get(normalizedEntityId);
-      if (cached && cached.key === routeKey && cached.profile.lastUpdated <= monotonicTimestamp) {
+      if (!newSession && cached && cached.key === routeKey && cached.profile.lastUpdated <= monotonicTimestamp) {
         profiles.push(cached.profile);
         continue;
       }

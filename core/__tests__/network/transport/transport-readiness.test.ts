@@ -5,15 +5,16 @@ import {
   certifySingleSignerProfileFixture,
   deriveSingleSignerFixtureEntityId,
 } from '../../helpers/cryptographic-profile';
-import { verifyProfileSignature } from '../../../entity/profile/profile-signing';
+import { signProfileRuntimeRoute, verifyProfileSignature } from '../../../entity/profile/profile-signing';
 import { parseProfile } from '../../../entity/profile';
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, setSystemTime, test } from 'bun:test';
 import type { ServerWebSocket } from 'bun';
 
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
 import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';
 import { createTestJReplica } from '../../helpers/j-replica';
 import { publishHubOwnerProfile } from '../../../node/orchestrator/hub/hub-visible-profiles';
+import { createRelayStore, storeVerifiedGossipProfile } from '../../../node/network/relay/store';
 import { DaemonControlClient } from '../../../node/orchestrator/daemon-control';
 import { ProfileAuthorityUnavailableError } from '../../../node/network/relay/profile-authority-error';
 import { deriveEncryptionKeyPair, pubKeyToHex } from '../../../protocol/crypto/p2p-crypto';
@@ -238,7 +239,8 @@ describe('authenticated direct delivery readiness', () => {
     expect((failure as Error).cause).toMatchObject({ code: 'ECONNRESET' });
   });
 
-  test('committed custody owner joins the Hub publication policy without exposing unrelated signers', async () => {
+  /** Single-signer Entities whose genesis profile has the certificate of their own board. */
+  const certifiedEntities = async (labels: string[]) => {
     const env = createEmptyEnv(SERVER_SEED, 1);
     env.dbNamespace = `custody-profile-${process.pid}-${Date.now()}`;
     env.runtimeId = SERVER_ID;
@@ -265,7 +267,7 @@ describe('authenticated direct delivery readiness', () => {
         },
       }),
     );
-    const identities = ['1', '2', '3'].map(label => {
+    const identities = labels.map(label => {
       const signerId = deriveSignerAddressSync(SERVER_SEED, label).toLowerCase();
       registerSignerKey(env, signerId, deriveSignerKeySync(SERVER_SEED, label));
       return { entityId: deriveSingleSignerFixtureEntityId(SERVER_SEED, label), signerId };
@@ -300,6 +302,44 @@ describe('authenticated direct delivery readiness', () => {
       })),
     });
     await processRuntime(env);
+    return { env, identities };
+  };
+
+  test('a wallet outranks the empty copy of its words that another device opened and closed', async () => {
+    const { env, identities: [wallet] } = await certifiedEntities(['1']);
+    const relay = createRelayStore('profile-after-copy');
+    const open = () => new RuntimeP2P({
+      env, runtimeId: SERVER_ID, relayUrls: [], onEntityInputs: () => {}, onGossipProfiles: () => {},
+    });
+    const sessions = [open(), open()];
+    const publishedByCopy = async (at: number) => {
+      const [profile] = await sessions[0]!.getLocalProfilesForEntities();
+      return signProfileRuntimeRoute(env, { ...profile!, lastUpdated: at }, wallet!.signerId);
+    };
+    try {
+      const closedAt = Date.now();
+      const [first] = await sessions[0]!.getLocalProfilesForEntities();
+      expect(storeVerifiedGossipProfile(relay, first!)).toBe(true);
+      // Nothing is committed here while the copy is open, so the clock of the last frame stands still.
+      expect(storeVerifiedGossipProfile(relay, await publishedByCopy(closedAt + 30_000))).toBe(true);
+      setSystemTime(new Date(closedAt + 60_000));
+      const [reopened] = await sessions[1]!.getLocalProfilesForEntities();
+      expect(storeVerifiedGossipProfile(relay, reopened!)).toBe(true);
+      // An offline wallet keeps its process. Its next session signs anew; a poll within the session does not.
+      expect(storeVerifiedGossipProfile(relay, await publishedByCopy(closedAt + 90_000))).toBe(true);
+      setSystemTime(new Date(closedAt + 120_000));
+      expect((await sessions[1]!.getLocalProfilesForEntities())[0]).toBe(reopened!);
+      const [reconnected] = await sessions[1]!.getLocalProfilesForEntities(undefined, true);
+      expect(storeVerifiedGossipProfile(relay, reconnected!)).toBe(true);
+    } finally {
+      setSystemTime();
+      await Promise.all(sessions.map(session => session.closeAndWait()));
+      await closeRuntimeDb(env);
+    }
+  });
+
+  test('committed custody owner joins the Hub publication policy without exposing unrelated signers', async () => {
+    const { env, identities } = await certifiedEntities(['1', '2', '3']);
     const [hub, owner, excluded] = identities;
     const sender = new RuntimeP2P({
       env,
