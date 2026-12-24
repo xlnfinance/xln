@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 
-import { DaemonControlClient } from '../../../node/orchestrator/daemon-control';
-import { safeStringify } from '../../../protocol/serialization';
+import { DaemonControlClient, deriveManagedEntityIdentity, enableRouting } from '../../../node/orchestrator/daemon-control';
+import { getTokenInfo } from '../../../account/utils';
+import { deserializeTaggedJson, safeStringify } from '../../../protocol/serialization';
+import type { RuntimeInput } from '../../../runtime/types';
 
 const originalFetch = globalThis.fetch;
 const ENTITY = `0x${'11'.repeat(32)}`;
@@ -30,6 +32,25 @@ const validEntity = (): Record<string, unknown> => ({
 });
 
 describe('daemon control committed role boundary', () => {
+  test('a hub started by hand trades from 10 whole units of the reference token', async () => {
+    const config = {
+      name: 'Hub', seed: 'manual hub test seed', signerLabel: '1', usdQuoteAuthorityEntityId: ENTITY,
+    };
+    const { entityId, signerId } = deriveManagedEntityIdentity(config);
+    const sent: RuntimeInput[] = [];
+    globalThis.fetch = async (url, init) => {
+      if (String(url).includes('signer')) return new Response(safeStringify({ ok: true, signerId }));
+      const body = init?.body ? deserializeTaggedJson<RuntimeInput>(String(init.body)) : null;
+      if (!body?.entityInputs) return responseWith({ ...validEntity(), entityId, signerId });
+      sent.push(body);
+      return new Response(null, { status: 503 }); // The book is already on the wire.
+    };
+    await expect(enableRouting(new DaemonControlClient({ baseUrl: 'http://control.test' }), config)).rejects.toThrow('503');
+    const book = sent[0]?.entityInputs[0]?.entityTxs?.find(tx => tx.type === 'initOrderbookExt');
+    if (book?.type !== 'initOrderbookExt') throw new Error('BOOK_MISSING');
+    expect(book.data.minTradeSize).toBe(10n * 10n ** BigInt(getTokenInfo(book.data.referenceTokenId).decimals));
+  });
+
   test('a non-JSON error body keeps the HTTP status', async () => {
     globalThis.fetch = async () => new Response('<html>502 Bad Gateway</html>', {
       status: 502,

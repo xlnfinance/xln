@@ -19,6 +19,7 @@ import { parseProfile, type DecodedProfile, type Profile } from '../../entity/pr
 import { computeProfileRouteHash, type ProfileVerifyResult } from '../../entity/profile/profile-signing';
 import { encodeBinaryPayload } from '../../protocol/serialization/binary-codec';
 import { ProfileAuthorityHttpError, ProfileAuthorityUnavailableError } from '../network/relay/profile-authority-error';
+import { HUB_DEFAULT_MIN_TRADE_SIZE, HUB_MESH_TOKEN_ID } from './mesh/mesh-common';
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 const WAIT_POLL_MS = 100;
@@ -27,7 +28,6 @@ const DEFAULT_ROUTING_BASE_FEE = 0n;
 const DEFAULT_SWAP_TAKER_FEE_BPS = 1;
 const DEFAULT_REBALANCE_LIQUIDITY_FEE_BPS = 1n;
 const DEFAULT_REBALANCE_TIMEOUT_MS = 10 * 60 * 1000;
-const DEFAULT_ORDERBOOK_MIN_TRADE_SIZE = 10n * 10n ** 18n;
 const DEFAULT_CUSTODY_CREDIT_WHOLE = 100_000_000_000n;
 const DEFAULT_CUSTODY_CREDIT_TOKEN_IDS = [1, 2, 3] as const;
 
@@ -751,9 +751,9 @@ const buildEnableRoutingEntityInput = (
             data: {
               name: config.name,
               spreadDistribution: DEFAULT_SPREAD_DISTRIBUTION,
-              referenceTokenId: 1,
+              referenceTokenId: HUB_MESH_TOKEN_ID,
               usdQuoteAuthorityEntityId: config.usdQuoteAuthorityEntityId,
-              minTradeSize: DEFAULT_ORDERBOOK_MIN_TRADE_SIZE,
+              minTradeSize: HUB_DEFAULT_MIN_TRADE_SIZE,
             },
           },
         ]),
