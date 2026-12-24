@@ -13,7 +13,7 @@ import { useApp } from './runtime/store';
 import { startPaymentTerminal } from './runtime/financial/receipts';
 import { CompactOverview, LedgerEntrance } from './Ledger';
 import { Gate } from './screens/Gate';
-import { invoiceLinkAfterGate } from './screens/invoice-checkout';
+import { invoiceLink } from './screens/invoice-checkout';
 import { stripRemoteRuntimeLink } from '../../frontend/src/lib/utils/runtime/remoteRuntimeLink';
 import { Loading } from './components/Loading';
 
@@ -34,14 +34,12 @@ const Ownership = lazy(() => import('./screens/Ownership').then(m => ({ default:
 const Sovereignty = lazy(() => import('./screens/Sovereignty').then(m => ({ default: m.Sovereignty })));
 const Desk = lazy(() => import('./screens/Desk').then(m => ({ default: m.Desk })));
 
-/** `/#pay/<invoice>` is the canonical wallet link; it opens Pay with the invoice applied. */
+/** A payment link opens Pay with the invoice applied. While the wallet is locked the link waits in the address. */
 function useInvoiceDeepLink(connected: boolean): void {
   const navigate = useNavigate();
   const { hash } = useLocation();
-  const pending = useRef<string | null>(null);
   useEffect(() => {
-    const invoice = invoiceLinkAfterGate(hash, window.location.href, pending.current);
-    pending.current = connected ? null : invoice;
+    const invoice = invoiceLink(hash, window.location.href);
     if (connected && invoice) navigate('/pay', { replace: true, state: { invoice } });
   }, [connected, hash, navigate]);
 }

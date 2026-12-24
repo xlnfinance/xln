@@ -37,6 +37,7 @@ import {
   type Stack,
 } from '../runtime/hosted';
 import { warmXLN } from '../runtime/xln-loader';
+import { openAtHome } from './invoice-checkout';
 import { settleStackDiscovery } from '../runtime/stack-discovery';
 import { startsEmpty, suggestedCollateral, type CollateralChoice, type SetupAnswers, type WalletSetup as Setup } from '../runtime/wallet-setup';
 import { writeSavedCollateralPolicy } from '@xln/frontend/lib/utils/onboarding/onboardingPreferences';
@@ -372,10 +373,8 @@ export function Gate() {
       const { stack: activeStack } = await resolveCurrentStack(signal);
       if (!activeStack) throw new Error(NO_STACK);
       signal.throwIfAborted();
-      rememberTower(await openFreshTestWallet({ stack: activeStack, setup: choice, signal, onStep: setBusyStep }));
-      // Keep an outstanding approval link, including on reload after demo setup.
-      const { hash } = window.location;
-      navigate({ pathname: '/', hash: hash.startsWith('#xln-login?') ? hash : '' }, { replace: true });
+      rememberTower(await openAtHome(navigate, window.location.hash, () =>
+        openFreshTestWallet({ stack: activeStack, setup: choice, signal, onStep: setBusyStep })));
     });
   };
 

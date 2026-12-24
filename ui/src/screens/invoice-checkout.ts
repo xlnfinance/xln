@@ -9,10 +9,21 @@ export const WALLET_PAYMENT_HINT =
 export const DESKTOP_WALLET_PAYMENT_HINT =
   'Keep both wallets online and unlocked until the payment arrives. On Mac, you can hide the window while XLN runs in the menu bar.';
 
-/** A demo unlock can replace the URL with Home before the wallet is connected. */
-export function invoiceLinkAfterGate(hash: string, href: string, pending: string | null): string | null {
-  if (!hash) return pending;
-  return /^#pay\//i.test(hash) ? new URL(hash, href).href : null;
+/** `/#pay/<invoice>` is the canonical wallet link. */
+export const invoiceLink = (hash: string, href: string): string | null =>
+  /^#pay\//i.test(hash) ? new URL(hash, href).href : null;
+
+/**
+ * A new wallet starts at Home. The address changes before the wallet opens: App applies a link in the hash in the
+ * moment the wallet is connected, and a later change would replace the Pay screen that the person came for.
+ */
+export function openAtHome<T>(
+  navigate: (to: { pathname: string; hash: string }, options: { replace: true }) => void,
+  hash: string,
+  open: () => Promise<T>,
+): Promise<T> {
+  navigate({ pathname: '/', hash }, { replace: true });
+  return open();
 }
 
 export function fixedCheckout(invoice: ParsedXlnInvoice | null): invoice is ParsedXlnInvoice & { tokenId: number } {

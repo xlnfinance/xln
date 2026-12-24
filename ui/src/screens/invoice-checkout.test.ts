@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { buildPaymentRuntimeInput, type PaymentRouteQuote } from '../../../core/node/api/payments/command';
 import { parseXlnInvoice } from '../../../frontend/src/lib/utils/xlnInvoice';
-import { fixedCheckout, invoiceLinkAfterGate, invoiceRoutes, routeKey, routeSelection } from './invoice-checkout';
+import { fixedCheckout, invoiceLink, invoiceRoutes, openAtHome, routeKey, routeSelection } from './invoice-checkout';
 import { invoiceNote } from './pay-intent';
 
 const self = '0x' + '0'.repeat(64);
@@ -25,18 +25,29 @@ function quote(via: string[], fee: bigint): PaymentRouteQuote {
   };
 }
 
-test('opening a payment before unlock survives the gate replacing the URL with Home', () => {
-  const pending = invoiceLinkAfterGate(hash, origin + hash, null);
-  expect(pending).toBe(origin + hash);
-  const restored = invoiceLinkAfterGate('', origin, pending);
-  const parsed = parseXlnInvoice(restored!);
+test('only a payment link opens a payment, with its person, amount and reference', () => {
+  const parsed = parseXlnInvoice(invoiceLink(hash, origin)!);
   expect(parsed.targetEntityId).toBe(shop);
   expect(parsed.amount).toBe('1.25');
   expect(fixedCheckout(parsed)).toBe(true);
   expect(fixedCheckout({ ...parsed, amount: '' })).toBe(false);
   expect(fixedCheckout({ ...parsed, recipientUserId: '' })).toBe(false);
-  expect(invoiceLinkAfterGate('#xln-login?request=other', origin, pending)).toBeNull();
-  expect(invoiceLinkAfterGate('#pay/' + bob, origin, pending)).toBe(origin + '#pay/' + bob);
+  expect(invoiceLink('#xln-login?request=other', origin)).toBeNull();
+  expect(invoiceLink('', origin)).toBeNull();
+});
+
+test('a newcomer who makes a wallet from a payment link lands on that payment', async () => {
+  const visit = async (link: string) => {
+    let address = { pathname: '/', hash: link };
+    await openAtHome(to => { address = to; }, link, async () => {
+      // App applies the link in the moment the wallet is connected, and that is before its opening ends.
+      if (invoiceLink(address.hash, origin)) address = { pathname: '/pay', hash: '' };
+    });
+    return address;
+  };
+  expect(await visit(hash)).toEqual({ pathname: '/pay', hash: '' });
+  expect(await visit('#xln-login?request=other')).toEqual({ pathname: '/', hash: '#xln-login?request=other' });
+  expect(await visit('')).toEqual({ pathname: '/', hash: '' });
 });
 
 test('locked checkout sends the exact seller and invoice reference in one HTLC', () => {
