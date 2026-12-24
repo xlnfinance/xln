@@ -7,31 +7,37 @@ import { CopyId } from './CopyId';
 import { Icon } from './Icons';
 import { Sheet } from './Sheet';
 import { useApp } from '../runtime/store';
-import { useReceipts } from '../runtime/financial/receipt-state';
+import { useReceipts, type PaymentReceipt } from '../runtime/financial/receipt-state';
 import { formatClock, formatExactMoney } from '../runtime/format';
 import { downloadJson } from './history/export';
 import { getTokenMeta } from '../runtime/token-meta';
 import { displayEntityName, useWallet } from '../runtime/views';
 import { Identicon } from './Identicon';
 
+export function PaymentReceiptSheet() {
+	const receipt = useReceipts(s => s.opened);
+	return receipt && <PaymentReceiptView receipt={receipt} />;
+}
+
+/** Anybody can choose any name, so the copy that is kept as proof also carries the whole ID. */
+export const receiptParty = (label: string, name: string, id: string): string[] => id ? [`${label} ${name}`, `Entity ID: ${id}`] : [`${label} —`];
+
 /**
  * The receipt for a terminal HTLC event. Shown from the durable frame log the
  * runtime committed, never from an optimistic local guess.
  */
-export function PaymentReceiptSheet() {
-	const receipt = useReceipts(s => s.opened);
+export function PaymentReceiptView({ receipt }: { receipt: PaymentReceipt }) {
 	const dismiss = useReceipts(s => s.close);
 	const entityId = useApp(s => s.activeEntityId);
 	// Same name source as Home: the entity's own view frame.
-	const { names } = useWallet(receipt ? entityId : null);
+	const { names } = useWallet(entityId);
 	const proMode = useApp(s => s.proMode);
 
-	const hash = String(receipt?.data['hashlock'] ?? receipt?.data['lockId'] ?? '');
+	const hash = String(receipt.data['hashlock'] ?? receipt.data['lockId'] ?? '');
 	const query = useMemo(() => ({ entityId: entityId ?? '', q: hash, types: ['payment'], limit: 100, scanLimit: 1000 }), [entityId, hash]);
-	const history = useAdapterRead<RuntimeAdapterActivityPage>(receipt && hash ? 'activity' : null, query);
+	const history = useAdapterRead<RuntimeAdapterActivityPage>(hash ? 'activity' : null, query);
 	const recipient = originatedRecipient(history.data?.events ?? [], entityId ?? '', hash);
 	const feeAmount = history.data?.events.find(event => event.rawType === 'HtlcInitiated' && event.hash?.toLowerCase() === hash.toLowerCase())?.feeAmount;
-	if (!receipt) return null;
 
 	const data = receipt.data;
 	const isFailed = receipt.name === 'HtlcFailed';
@@ -73,6 +79,12 @@ export function PaymentReceiptSheet() {
 					<span className="k">{isFailed ? 'Failed' : 'Settled'}</span>
 					<span className="v mono">{clock || 'Time not recorded'}</span>
 				</div>
+				{counterparty ? (
+					<div className="kv">
+						<span className="k">Entity ID</span>
+						<span className="v" data-testid="receipt-party-id"><CopyId value={counterparty} label="Entity ID" head={8} tail={4} /></span>
+					</div>
+				) : null}
 				{sent ? (
 					<>
 						<div className="kv">
@@ -110,7 +122,7 @@ export function PaymentReceiptSheet() {
 					data-testid="receipt-copy"
 					onClick={() => {
 						const lines = [
-							`${sent ? 'Paid' : 'Received'} ${amountLabel} ${partyLabel} ${counterparty ? displayEntityName(names, counterparty) : '—'}`,
+							...receiptParty(`${sent ? 'Paid' : 'Received'} ${amountLabel} ${partyLabel}`, displayEntityName(names, counterparty), counterparty),
 							description ? `For: ${description}` : '',
 							sent ? `Fee: ${money(fee)}` : '',
 							clock ? `Settled: ${clock}` : '',
