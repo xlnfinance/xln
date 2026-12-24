@@ -109,18 +109,17 @@ export const getCertifyingBoard = (
 ): ConsensusConfig | null => boards.find(board => {
   const { collectedSigs, hashesToSign } = frame;
   if (!collectedSigs || hashesToSign[0]?.type !== 'entityFrame' || hashesToSign[0].hash !== frame.hash) return false;
-  let signatures: Map<string, string[]>;
   try {
     // The one signature of a one-seat board names the height only through the hash of the frame.
     if (isSingleSignerBoard(board) && recomputeEntityFrameHash(entityId, frame) !== frame.hash) return false;
-    signatures = normalizePrecommitBundles(board, collectedSigs, 'BOARD_BOOKS');
+    const signatures = normalizePrecommitBundles(board, collectedSigs, 'BOARD_BOOKS');
+    return calculateQuorumPower(board, [...signatures.keys()]) >= board.threshold &&
+      [...signatures].every(([signerId, bundle]) =>
+        verifyHashPrecommitSignatures(env, signerId, hashesToSign, bundle, 'BOARD_BOOKS')) &&
+      (isSingleSignerBoard(board) || hasValidCommitQC(env, board, entityId, frame));
   } catch {
-    return false; // Not a frame that can be hashed, or a signer that is not on this board.
+    return false; // Another member chose every field: one that cannot be read or hashed proves nothing.
   }
-  return calculateQuorumPower(board, [...signatures.keys()]) >= board.threshold &&
-    [...signatures].every(([signerId, bundle]) =>
-      verifyHashPrecommitSignatures(env, signerId, hashesToSign, bundle, 'BOARD_BOOKS')) &&
-    (isSingleSignerBoard(board) || hasValidCommitQC(env, board, entityId, frame));
 }) ?? null;
 
 /** The committed names of a jurisdiction are its contracts. Its label and RPC address are each device's own. */

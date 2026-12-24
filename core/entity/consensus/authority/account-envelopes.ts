@@ -131,7 +131,11 @@ const inputHankos = (input: AccountInput): { hanko: HankoString | undefined; has
   ];
 };
 
-/** The chain names the last three boards of an Entity. A board before them cannot be checked, only the signatures. */
+/**
+ * The chain names the last three boards of an Entity. A board before them cannot be checked, only the signatures.
+ * That is enough: the chain and every counterparty refuse a Hanko of a board outside its grace, a made-up one like a
+ * real one that expired. So a false one changes nothing for this seat or a counterparty.
+ */
 const isOwnHankoOfRetiredBoard = (
   hanko: HankoString,
   hash: string,
