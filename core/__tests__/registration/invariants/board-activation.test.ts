@@ -7,6 +7,7 @@ import {
   getNextAuthority,
 } from '../../../entity/consensus/authority/board-activation';
 import { validateFrameJRange } from '../../../entity/consensus/j-prefix/prefix-round';
+import { boardSyncInput } from '../../../runtime/delivery/topology/board-sync';
 import type { ApplyEntityInputContext } from '../../../entity/consensus/input/types';
 import { prepareEntityInputIngress } from '../../../entity/consensus/input/ingress';
 import { encodeBoard, hashBoard } from '../../../entity/factory';
@@ -522,6 +523,38 @@ describe('the board of a company comes from its activation on chain', () => {
     await company.askAll();
     expectBoard(company, 'C', 3, next);
     expect(c.replica.certifiedFrameHead?.frame.parentFrameHash).toBe(secondFrame);
+  });
+
+  // A restored device has the vote but not the executed frame, so it must judge the frame again.
+  test.each(['', 'A', 'B'])('a seat that leaves the board after its vote to commit still finishes that frame (restored: %p)', async restored => {
+    const company = createCompany(`activation-lock-leaves-${restored}`, 2n, { A: 1n, B: 1n });
+    const next = company.board(2n, { B: 1n, C: 1n });
+    const opening = [];
+    for (const label of 'AB') opening.push(...await company.observe(company.open(label), [], 4));
+    await company.deliver(opening);
+    const a = company.nodes.get(company.seat('A'))!;
+    const b = company.nodes.get(company.seat('B'))!;
+    const { outputs, workingReplica } = await applyEntityInput(a.env, a.replica, {
+      entityId: registeredEntityId, signerId: company.seat('A'), entityTxs: [chat(company.seat('A'), 'signed for the old board')],
+    });
+    a.replica = workingReplica;
+    // Both seats hold the prepare certificate, and their votes to commit are lost.
+    await company.deliver(outputs, { lost: ({ bftMessage }) => bftMessage?.kind === 'vote' && bftMessage.vote.phase === 'commit' });
+    expect([a, b].map(({ replica }) => [replica.state.height, replica.lockedQC?.height])).toEqual([[0, 1], [0, 1]]);
+
+    const activation = company.activate(company.firstBoard, next, { height: 5 });
+    for (const node of [a, b]) await company.observe(node, [activation]);
+    // B is on the new board, so it asks A.
+    expect(b.replica.memberSync).toBeDefined();
+    for (const label of restored) await restart(company, label);
+    // The two devices connect again: each asks the other one.
+    await company.deliver([['A', 'B'], ['B', 'A']].map(([from, to]) =>
+      boardSyncInput(registeredEntityId, company.seat(from!), company.seat(to!)) as EntityOutput));
+    await company.join('C', 1, [activation]);
+    await company.askAll();
+    expectBoard(company, 'A', 1, company.firstBoard);
+    expectBoard(company, 'B', 2, next);
+    expectBoard(company, 'C', 2, next);
   });
 
   test('members that stay silent cannot hold that seat for longer than one more minute', async () => {

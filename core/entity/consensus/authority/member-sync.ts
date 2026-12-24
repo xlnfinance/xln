@@ -37,7 +37,7 @@ import {
 import { pruneReplicaFinalizedJHistory, runLocalPostCommitHooks } from '../j-prefix/prefix-round';
 import { isEntityActiveLeader } from '../leader';
 import { activeRoundFor, effectiveProposalPrepareSigner, sendRoundProgress } from '../leader/bft-round';
-import { getObservedBoards } from './board-activation';
+import { getObservedBoards, isOnLatestBoard } from './board-activation';
 import { getCertifyingBoard, openBoardBooks, packBoardBooks, type OpenedBooks } from './board-books';
 
 type SyncMessage = Extract<EntityBftMessage, { kind: 'sync' }>;
@@ -55,10 +55,6 @@ export const getOtherSeats = (env: EntityRuntimeContext, replica: EntityReplica)
   const boards = [replica.state.config, ...getObservedBoards(env, replica)];
   return [...new Set(boards.flatMap(({ validators }) => validators.map(normalizeEntityRef)))].filter(seat => seat !== local);
 };
-
-/** The secret of a company, its books and its votes belong to the board that the chain names, and to nobody before it. */
-const isOnLatestBoard = (env: EntityRuntimeContext, replica: EntityReplica, seat: string): boolean =>
-  getObservedBoards(env, replica)[0]?.validators.some(validator => normalizeEntityRef(validator) === normalizeEntityRef(seat)) ?? false;
 
 const canSignTogether = (env: EntityRuntimeContext, replica: EntityReplica, others: ReadonlySet<string>): boolean => {
   const latest = getObservedBoards(env, replica)[0];

@@ -10,6 +10,7 @@ import {
   getValidatorJContiguousThroughHeight,
 } from '../../../jurisdiction/machine/local-history';
 import { rejectFailure } from '../../../protocol/errors/failure-taxonomy';
+import { normalizeEntityRef } from '../../../support/boundary-guards';
 import { verifyEntityLeaderCertificate } from '../leader/certificates';
 import { verifyEntityBftQC } from '../leader/bft-votes';
 
@@ -167,6 +168,10 @@ export const getObservedBoards = (env: EntityRuntimeContext, replica: EntityRepl
   return typeof previous === 'string' ? [latest] : [latest, previous];
 };
 
+/** The secret of a company, its books and its votes belong to the board that the chain names, and to nobody before it. */
+export const isOnLatestBoard = (env: EntityRuntimeContext, replica: EntityReplica, seat: string): boolean =>
+  getObservedBoards(env, replica)[0]?.validators.some(validator => normalizeEntityRef(validator) === normalizeEntityRef(seat)) ?? false;
+
 /**
  * The incoming board takes over as soon as this validator's own watcher shows
  * its activation, before any frame finalizes it: the replaced board may no
@@ -290,8 +295,12 @@ export const recordReplicaJHistory = (
   const held = getHeldQC(replica);
   const voteEnded = held !== undefined && hasHeldVoteEnded(env, replica, held);
   if (!voteEnded && listOpenActivations(replica) === before) return;
+  const keepsVote = held !== undefined && !voteEnded;
+  // A replaced seat asks nobody, so a hold would never end. It can only finish the frame of its vote, and must: the
+  // new board may need a member that is locked to that frame.
+  if (keepsVote && !isOnLatestBoard(env, replica, replica.signerId)) return;
   replica.memberSync = { signsFrom: replica.memberSync?.signsFrom ?? replica.state.height, answers: new Map() };
-  if (held && !voteEnded) return;
+  if (keepsVote) return;
   delete replica.proposal;
   delete replica.candidate;
   delete replica.lockedFrame;

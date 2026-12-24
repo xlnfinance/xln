@@ -2,6 +2,7 @@ import { SigningKey, computeAddress } from 'ethers';
 
 import { deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
 import { applyEntityInput } from '../../../entity/consensus';
+import { getMemberSyncDueAt } from '../../../entity/consensus/authority/member-sync';
 import { encodeBoard, generateNumberedEntityId, hashBoard } from '../../../entity/factory';
 import { commitEntityFrameCandidateState } from '../../../entity/state-clone';
 import type { ConsensusConfig, EntityOutput, EntityReplica, EntityState, JurisdictionConfig } from '../../../entity/types';
@@ -255,7 +256,7 @@ export const createCompany = (seed: string, firstThreshold: bigint, firstSeats: 
   /** Every held seat asks. The seats that are still held ask again after the minute that a silent seat has. */
   const askAll = async (): Promise<void> => {
     for (const wait of [0, 60_000]) {
-      const held = [...nodes.values()].filter(({ replica }) => replica.memberSync);
+      const held = [...nodes.values()].filter(({ env, replica }) => getMemberSyncDueAt(env, replica) !== null);
       if (held.length > 0) for (const { env } of nodes.values()) env.state.timestamp += wait;
       for (const node of held) await ask(node);
     }
