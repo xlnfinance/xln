@@ -365,6 +365,9 @@ export function walletMovements(
 	const singles = new Map<string, Movement>();
 	const marks = batchMarks(events.filter(event => !self || normalizeId(event.entityId) === self));
 	const ownBatches = ownTransactions(marks);
+	// One frame records a settlement and the own batch that made it. Without that frame, cut off by the end of a page, a
+	// day or a search, nobody can tell money of somebody else from an own deposit.
+	const observed = new Set(events.filter(event => event.rawType === 'AccountSettled').map(event => event.txHash));
 	const orders = new Map(events.filter(event => event.rawType === 'placeSwapOffer').map(event => [event.orderId, event]));
 	const directCommands = directPaymentCommands(events.filter(event => !self || normalizeId(event.entityId) === self));
 
@@ -394,7 +397,8 @@ export function walletMovements(
 			const key = recordKey(event);
 			const single = singleMovement(namedClose(event, orders), kind);
 			const move = event.status === 'refused' ? null : reserveMove(single, marks);
-			singles.set(key, mergeRecord(singles.get(key), { ...(move ?? single), id: key }));
+			const unexplained = rawType === 'AccountReceived' && !observed.has(event.txHash);
+			singles.set(key, mergeRecord(singles.get(key), { ...(move ?? single), id: key, ...(unexplained ? { technical: true } : {}) }));
 			continue;
 		}
 		if (event.hash) {

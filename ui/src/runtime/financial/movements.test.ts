@@ -301,23 +301,30 @@ test('a direct payment ends in its own row: the own leg is signed, or the engine
 
 test('money that somebody sent over the chain is a row with its amount and its transaction, and an own batch stays one row', () => {
   const [gift, funded, own] = ['aa', 'bb', 'cc'].map(byte => `0x${byte.repeat(32)}`);
+  const seen = (eventType: string, txHash: string | undefined) => ['JEventReceived', { entityId: me, eventType, txHash }] as [string, Record<string, unknown>];
+  const received = (txHash: string | undefined) =>
+    ({ logs: [['AccountReceived', { entityId: me, counterpartyId: hubId, tokenId: 1, amount: 8n, txHash }]] }) as Parameters<typeof rowsOf>[1][number];
   const came = [
-    { logs: [['ReserveReceived', { entityId: me, tokenId: 1, amount: 9n, txHash: gift }]] },
-    { logs: [['AccountReceived', { entityId: me, counterpartyId: hubId, tokenId: 1, amount: 8n, txHash: funded }]] },
+    { logs: [seen('ReserveUpdated', gift), ['ReserveReceived', { entityId: me, tokenId: 1, amount: 9n, txHash: gift }]] },
+    { logs: [seen('AccountSettled', funded)] },
+    received(funded),
   ] as Parameters<typeof rowsOf>[1];
-  const money = { direction: 'in', kind: 'onchain', tone: 'settled', state: 'done', technical: false, fee: null };
-  expect(rowsOf(me, came)).toMatchObject([
+  const money = { direction: 'in', kind: 'onchain', tone: 'settled', state: 'done', fee: null };
+  const shown = (frames: Parameters<typeof rowsOf>[1]) => rowsOf(me, frames).filter(row => !row.technical);
+  expect(shown(came)).toMatchObject([
     { ...money, title: 'Received in account', amount: 8n, txHash: funded, counterpartyId: hubId },
     { ...money, title: 'Received in reserve', amount: 9n, txHash: gift, counterpartyId: null },
   ]);
   expect(rowsOf(bob, came)).toEqual([]);
-  const rows = rowsOf(me, [
+  expect(shown([
     { txs: [{ type: 'r2c', data: { counterpartyId: hubId, tokenId: 1, amount: 8n } }] },
     { logs: [['JBatchQueued', { entityId: me }]] },
-    { logs: [['JEventReceived', { entityId: me, eventType: 'HankoBatchProcessed', txHash: own }]] },
-    { logs: [['AccountReceived', { entityId: me, counterpartyId: hubId, tokenId: 1, amount: 8n, txHash: own }]] },
-  ]).filter(row => !row.technical);
-  expect(rows).toMatchObject([{ title: 'Moved to account', state: 'done', txHash: own }]);
+    { logs: [seen('AccountSettled', own), seen('HankoBatchProcessed', own)] },
+    received(own),
+  ])).toMatchObject([{ title: 'Moved to account', state: 'done', txHash: own }]);
+  // The end of a page, a day or a search cut the chain record off, so this may be the own deposit.
+  expect(shown([received(own)])).toEqual([]);
+  expect(rowsOf(me, [received(own)])).toMatchObject([{ technical: true, amount: 8n }]);
 });
 
 test('collateral that a person asked for is one row with its fee, from the request to the transaction', () => {
