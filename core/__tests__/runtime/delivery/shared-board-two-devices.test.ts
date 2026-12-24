@@ -248,7 +248,7 @@ test('only the device of a seat may ask for that seat, and nobody may give it or
       sourceRuntimeId: from.env.runtimeId!, sourceRuntimeHeight: 1, sourceRuntimeTimestamp: Date.now(),
       entityInputs: [{
         entityId: company, signerId: desktop.signer, runtimeId: desktop.env.runtimeId!,
-        bftMessage: { kind: 'sync', signerId: phone.signer, ...(ask ? { ask } : { height: 0 }) },
+        bftMessage: { kind: 'sync', signerId: phone.signer, ...(ask ? { ask } : { height: 0, askedAt: 1 }) },
       }],
     }, Date.now(), { envelopeSourceVerified: true });
     return desktop.env.runtimeMempool!.entityInputs.length;
@@ -408,4 +408,32 @@ test('own Hankos of a replaced board count only when the chain named that board'
   };
   open(retired);
   expect(() => open(madeUp)).toThrow('BOARD_BOOKS_ACCOUNT_REFUSED:currentFrameHanko');
+}, 60_000);
+
+test('the vote that a seat lost arrives before the answer that releases it, in one envelope', async () => {
+  const { desktop, phone, company } = await openBoard();
+  await settle([desktop, phone]);
+  // The desktop hears the first vote of the phone. Everything it signs after that is lost.
+  phone.misses = ({ bftMessage, hashPrecommits, proposedFrame }) =>
+    bftMessage !== undefined || hashPrecommits !== undefined || (proposedFrame?.hankos?.length ?? 0) > 0;
+  await propose(desktop, company, 'Open the account');
+  await settle([desktop, phone]);
+  expect(replica(desktop, company).state.height).toBe(0);
+  phone.misses = () => false;
+  const envelopes: string[][] = [];
+  const infrastructure = desktop.env.infrastructure!;
+  const dispatch = infrastructure.directEntityInputsDispatch!;
+  infrastructure.directEntityInputsDispatch = (runtimeId, envelope, timestamp) => {
+    envelopes.push(envelope.entityInputs.flatMap(({ bftMessage: message }) => !message ? [] : [
+      message.kind === 'vote' && message.vote.voterId.toLowerCase() === phone.signer ? 'own vote' : message.kind,
+    ]));
+    return dispatch(runtimeId, envelope, timestamp);
+  };
+  holdRestoredSeats(phone.env);
+  goOnline(phone, [desktop]);
+  await settle([desktop, phone]);
+  const answer = envelopes.find(kinds => kinds.includes('synced'))!;
+  expect(answer).toContain('own vote');
+  expect(answer.at(-1)).toBe('synced');
+  expectSame([desktop, phone], company, 1);
 }, 60_000);

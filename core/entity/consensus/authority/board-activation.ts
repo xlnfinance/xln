@@ -273,20 +273,21 @@ export const isRestoredLockValid = (env: EntityRuntimeContext, replica: EntityRe
  * Votes and proposals of the replaced board end with it. The seat signs afresh
  * for the incoming board, whose hash every one of its votes carries.
  *
- * A vote to commit that ends by the clock is different: its frame may exist, and this seat may have been away for
- * the whole day. It asks the other seats first, so an honest one still hands that frame over.
+ * Before that it asks the other seats (member-sync.ts): a frame that they certified, or that this seat voted to
+ * commit, may exist at the height that the new board would sign. Only a seat that was alone until now and is not
+ * held already goes on at once: nobody else could sign, so a new seat without a device costs it no wait.
  */
 export const recordReplicaJHistory = (
   env: EntityRuntimeContext,
   replica: EntityReplica,
   history: EntityReplica['jHistory'],
 ): void => {
-  const before = getNextAuthority(env, replica);
+  const before = resolveNextAuthority(env, replica);
   if (history) replica.jHistory = history;
   else delete replica.jHistory;
   const held = getHeldQC(replica);
   if (held && !hasHeldVoteEnded(env, replica, held)) return;
-  const after = getNextAuthority(env, replica);
+  const after = resolveNextAuthority(env, replica);
   if (!held && before.activationHeight === after.activationHeight && before.stalled === after.stalled) return;
   delete replica.proposal;
   delete replica.candidate;
@@ -300,12 +301,9 @@ export const recordReplicaJHistory = (
   delete replica.pendingLeaderCertificate;
   delete replica.localLeaderTimeoutView;
   delete replica.jPrefixRound;
-  if (held) {
-    replica.memberSync = { signsFrom: replica.state.height, answers: new Map() };
-  } else if (replica.memberSync) {
-    // The seats to ask changed with the board.
-    const { askedAt: _askedAt, ...sync } = replica.memberSync;
-    replica.memberSync = sync;
+  const wasAlone = before.replica.state.config.validators.every(seat => seat.toLowerCase() === replica.signerId.toLowerCase());
+  if (held || replica.memberSync || !wasAlone) {
+    replica.memberSync = { signsFrom: replica.memberSync?.signsFrom ?? replica.state.height, answers: new Map() };
   }
   replica.lastConsensusProgressAt = env.state.timestamp;
 };

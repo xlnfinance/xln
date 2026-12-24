@@ -235,15 +235,17 @@ export const validateEntityBftMessageShape = (value: unknown, context: string): 
     validateString(msg['signerId'], `${context}.signerId`);
     if (msg['ask'] === true) requireExactBoundaryKeys(msg, ['kind', 'signerId', 'ask'], [], `${context}_FIELDS`);
     else {
-      requireExactBoundaryKeys(msg, ['kind', 'signerId', 'height'], [], `${context}_FIELDS`);
+      requireExactBoundaryKeys(msg, ['kind', 'signerId', 'height', 'askedAt'], [], `${context}_FIELDS`);
       requireBoundaryInteger(msg['height'], `${context}_HEIGHT`);
+      requireBoundaryInteger(msg['askedAt'], `${context}_ASKED_AT`);
     }
     return msg;
   }
   if (kind === 'synced') {
-    requireExactBoundaryKeys(msg, ['kind', 'signerId', 'height'], ['frame', 'books'], `${context}_FIELDS`);
+    requireExactBoundaryKeys(msg, ['kind', 'signerId', 'height', 'askedAt'], ['frame', 'books'], `${context}_FIELDS`);
     validateString(msg['signerId'], `${context}.signerId`);
     requireBoundaryInteger(msg['height'], `${context}_HEIGHT`);
+    requireBoundaryInteger(msg['askedAt'], `${context}_ASKED_AT`);
     if (msg['books'] === undefined) return msg;
     const books = validateObject(msg['books'], `${context}.books`);
     requireExactBoundaryKeys(books, ['snapshot', 'hankos'], ['accountEnvelopesSignature'], `${context}_BOOKS_FIELDS`);

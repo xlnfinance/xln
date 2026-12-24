@@ -175,7 +175,7 @@ const pendingLeaderTimeout = (
 };
 
 const nextReplicaDeadline = (env: RuntimeReplica, replica: EntityReplica): number | null => {
-  if (replica.memberSync) return getMemberSyncDueAt(replica);
+  if (replica.memberSync) return getMemberSyncDueAt(env, replica);
   const leaderTimeout = pendingLeaderTimeout(env, replica)?.dueAt ?? Infinity;
   const { replica: authorityReplica } = getNextAuthority(env, replica);
   if (!isReplicaProposalLeader(authorityReplica)) return Number.isFinite(leaderTimeout) ? leaderTimeout : null;

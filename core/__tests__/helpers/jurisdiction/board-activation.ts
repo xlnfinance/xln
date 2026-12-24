@@ -248,10 +248,17 @@ export const createCompany = (seed: string, firstThreshold: bigint, firstSeats: 
   };
   const deliver = (outputs: readonly EntityOutput[], options?: Parameters<typeof deliverBftOutputs>[2]) =>
     deliverBftOutputs(nodes, outputs, options);
+  const askOrder = ({ replica: { signerId } }: Node): EntityOutput =>
+    ({ entityId: registeredEntityId, signerId, bftMessage: { kind: 'sync', signerId, ask: true } });
   /** The device asks every other seat, as its Runtime does when the seat is held, and all answers arrive. */
-  const ask = async (node: Node, options?: Parameters<typeof deliverBftOutputs>[2]) => {
-    const { signerId } = node.replica;
-    return deliver([{ entityId: registeredEntityId, signerId, bftMessage: { kind: 'sync', signerId, ask: true } }], options);
+  const ask = async (node: Node, options?: Parameters<typeof deliverBftOutputs>[2]) => deliver([askOrder(node)], options);
+  /** Every held seat asks. The seats that are still held ask again after the minute that a silent seat has. */
+  const askAll = async (): Promise<void> => {
+    for (const wait of [0, 60_000]) {
+      const held = [...nodes.values()].filter(({ replica }) => replica.memberSync);
+      if (held.length > 0) for (const { env } of nodes.values()) env.state.timestamp += wait;
+      for (const node of held) await ask(node);
+    }
   };
   /** A device without books of its own takes a seat: a new director, or one who lost the device. */
   const join = async (label: string, signsFrom: number, events: readonly JurisdictionEvent[], through?: number): Promise<Node> => {
@@ -261,5 +268,5 @@ export const createCompany = (seed: string, firstThreshold: bigint, firstSeats: 
     await observe(node, events, through);
     return node;
   };
-  return { activate, ask, board, boardHash, deliver, firstBoard, join, nodes, observe, open, seat };
+  return { activate, ask, askAll, askOrder, board, boardHash, deliver, firstBoard, join, nodes, observe, open, seat };
 };
