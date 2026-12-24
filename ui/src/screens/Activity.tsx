@@ -81,7 +81,8 @@ function EntityActivity({ entityId }: { entityId: string | null }) {
 		media.addEventListener('change', changed);
 		return () => media.removeEventListener('change', changed);
 	}, []);
-	const selected = filter === 'swaps' ? null : movements.find(movement => movement.id === selectedId) ?? (desktop ? (movements[0] ?? null) : null);
+	const opened = movements.find(movement => movement.id === selectedId);
+	const selected = filter === 'swaps' ? null : opened ?? (desktop ? (movements[0] ?? null) : null);
 
 	// The day at a glance, for whoever closes the till: what came in and what went out.
 	const today = useMemo(() => {
@@ -207,7 +208,7 @@ function EntityActivity({ entityId }: { entityId: string | null }) {
 				</div>
 				{filter !== 'swaps' && (
 					<div className="aside desktop-only">
-						<div className="card activity-receipt">
+						<div className="card activity-receipt" data-testid={opened ? undefined : 'activity-receipt-latest'}>
 							{selected && entityId ? <MovementDetail movement={selected} names={wallet.names} entityId={entityId} /> : <p className="note">Select a movement to see its receipt.</p>}
 						</div>
 					</div>

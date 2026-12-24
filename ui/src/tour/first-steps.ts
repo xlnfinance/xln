@@ -77,7 +77,7 @@ const backup = (ctx: TourContext): TourGuidance =>
         ['home-sovereignty', 'Press the shield at the top to open Security and recovery.'],
         ['nav-manage', 'Open Manage, then press Security and recovery.']);
 
-/** The path one newcomer with one wallet can finish in one sitting. Every step ends on committed state or a file, never on a click. */
+/** The path one newcomer with one wallet can finish in one sitting. Every step ends on committed state, a file or a receipt that the person opened. */
 export const FIRST_STEPS: [TourStep, ...TourStep[]] = [
   // Starting the guide after funding must never request another payment.
   { id: 'faucet', title: 'Get test money', guide: faucet, done: ctx => ctx.wallet.usd.sendCapacity > 0 },
@@ -93,7 +93,8 @@ export const FIRST_STEPS: [TourStep, ...TourStep[]] = [
     id: 'history',
     title: 'Find the receipt',
     guide: history,
-    done: ctx => ctx.pathname === '/activity' && ctx.dom.has('activity-receipt'),
+    // A wide screen shows the latest receipt by itself: only one that the person opened counts.
+    done: ctx => ctx.pathname === '/activity' && ctx.dom.has('activity-receipt') && !ctx.dom.has('activity-receipt-latest'),
   },
   {
     id: 'evidence',
