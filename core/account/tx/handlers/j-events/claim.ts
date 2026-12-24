@@ -23,7 +23,10 @@ import type { AccountDraftReplica } from '../../../state/account-state-draft';
 
 const jEventClaimLog = createStructuredLogger('account.j_event');
 
-/** What each settlement of this block adds to the own share. The chain names only the new balances of both sides together. */
+/**
+ * What each settlement of this block adds to the own share, and what the other side locked for an own request.
+ * The chain names only the new balances of both sides together.
+ */
 const receivedOnChain = (
   { state }: AccountReplica,
   entityId: string,
@@ -32,6 +35,7 @@ const receivedOnChain = (
 ): AccountOutput[] => {
   const isLeft = entityId.toLowerCase() === state.leftEntity.toLowerCase();
   const settled = new Map<number, { collateral: bigint; ondelta: bigint }>();
+  const open = new Map<number, bigint>();
   return events.flatMap(event => {
     if (event.type !== 'AccountSettled') return [];
     const { tokenId } = event.data;
@@ -40,9 +44,20 @@ const receivedOnChain = (
     const after = { collateral: BigInt(event.data.collateral), ondelta: BigInt(event.data.ondelta) };
     settled.set(tokenId, after);
     const left = after.ondelta - before.ondelta;
-    const amount = isLeft ? left : after.collateral - before.collateral - left;
-    const data = { entityId, counterpartyId, tokenId, amount, txHash: event.transactionHash };
-    return amount > 0n ? [{ kind: 'runtimeEvent', eventName: 'AccountReceived', data }] : [];
+    const grown = after.collateral - before.collateral;
+    const own = isLeft ? left : grown - left;
+    const theirs = grown - own;
+    const base = { entityId, counterpartyId, tokenId, txHash: event.transactionHash };
+    const effects: AccountOutput[] = own > 0n
+      ? [{ kind: 'runtimeEvent', eventName: 'AccountReceived', data: { ...base, amount: own } }]
+      : [];
+    const request = state.requestedRebalanceFeeState.get(tokenId);
+    const missing = open.get(tokenId) ?? state.requestedRebalance.get(tokenId) ?? 0n;
+    if (request?.requestedByLeft !== isLeft || missing <= 0n || theirs <= 0n) return effects;
+    open.set(tokenId, missing > theirs ? missing - theirs : 0n);
+    // The hub may lock the sum in parts, so every record names all that is locked for this request by now.
+    const amount = request.requestedAmount - missing + theirs;
+    return [...effects, { kind: 'runtimeEvent', eventName: 'CollateralLocked', data: { ...base, requestId: request.requestId, amount } }];
   });
 };
 

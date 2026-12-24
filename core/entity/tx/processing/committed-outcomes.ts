@@ -1,6 +1,7 @@
 import type { AccountFrame, AccountInput, AccountTx } from '../../../types/account';
 import { accountInputProposal } from '../../../account/consensus/flush';
-import type { EntityCandidateEffect } from '../../types';
+import { collateralRequestId } from '../../../account/tx/handlers/rebalance/request-collateral';
+import type { EntityCandidateEffect, EntityState } from '../../types';
 import { isLeftEntity } from '../../../protocol/identity/entity-id';
 
 type RuntimeEvent = Extract<EntityCandidateEffect, { kind: 'runtimeEvent' }>;
@@ -48,6 +49,22 @@ export const uncommittedFrameEvents = (entityId: string, input: AccountInput): R
     eventName: 'AccountFrameNotCommitted',
     data: { entityId, counterpartyId: input.fromEntityId, accountFrameHash: frame.stateHash },
   }] : [];
+};
+
+/** The wallet may ask for collateral by itself, so the person must learn the fee. A request that the frame skipped took none. */
+export const collateralRequestedEvents = (
+  { entityId, accounts }: EntityState,
+  counterpartyId: string,
+  frame: AccountFrame,
+  proposerIsLeft: boolean,
+  accountTx: AccountTx,
+): RuntimeEvent[] => {
+  if (accountTx.type !== 'request_collateral' || isLeftEntity(entityId, counterpartyId) !== proposerIsLeft) return [];
+  const { tokenId } = accountTx.data;
+  const request = accounts.get(counterpartyId)?.state.requestedRebalanceFeeState.get(tokenId);
+  if (request?.requestId !== collateralRequestId(proposerIsLeft, tokenId, frame.height)) return [];
+  const { requestId, requestedAmount: amount, feePaidUpfront: feeAmount } = request;
+  return [{ kind: 'runtimeEvent', eventName: 'CollateralRequested', data: { entityId, counterpartyId, requestId, tokenId, amount, feeAmount } }];
 };
 
 /**

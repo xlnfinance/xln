@@ -8,6 +8,9 @@ import { applyAccountTxToMutableReplica } from '../../../account/tx/apply';
 import { checkAutoRebalance } from '../../../account/tx/handlers/rebalance/request-collateral';
 import { createWorkerConsensusContext, type TsAccountWorkerState } from '../../../runtime/workers/account/worker-state';
 import { makeAccount } from '../../helpers/cross-j';
+import { applyCommittedAccountFrameFollowups } from '../../../entity/tx/handlers/account/committed-frame-followups';
+import type { EntityCandidateEffect, EntityState } from '../../../entity/types';
+import type { AccountFrame } from '../../../types/account';
 
 const userId = `0x${'11'.repeat(32)}`;
 const hubId = `0x${'ff'.repeat(32)}`;
@@ -110,6 +113,32 @@ test('TS Account worker preserves the committed collateral-request event', async
       requestedAt: 1_000,
     },
   }]);
+});
+
+test('who asked for collateral learns the fee and the sum once, and the hub that got the fee has no such record', async () => {
+  const account = accountAtExposure(500n);
+  const [tx] = checkAutoRebalance(account, userId, hubId, 1000);
+  if (!tx) throw new Error('AUTO_REBALANCE_TX_MISSING');
+  const frame = (height: number) => ({ ...account.currentFrame, height, accountTxs: [tx] }) as AccountFrame;
+  const recorded = (entityId: string, counterpartyId: string, height: number) => {
+    const effects: EntityCandidateEffect[] = [];
+    const state = { entityId, accounts: new Map([[counterpartyId, account]]) } as unknown as EntityState;
+    applyCommittedAccountFrameFollowups(state, counterpartyId, frame(height), true, [], undefined, effects);
+    return effects;
+  };
+  const height = account.currentHeight + 1;
+  expect((await applyAccountTxToMutableReplica(account, tx, true, 1_000, 0)).ok).toBe(true);
+  expect(recorded(userId, hubId, height)).toEqual([{
+    kind: 'runtimeEvent',
+    eventName: 'CollateralRequested',
+    data: {
+      entityId: userId, counterpartyId: hubId, requestId: `rebalance:left:1:${height}`, tokenId: 1, amount: 499n, feeAmount: 1n,
+    },
+  }]);
+  expect(recorded(hubId, userId, height)).toEqual([]);
+  // The next frame repeats the request while the first one is open: it takes no fee and is no second record.
+  expect((await applyAccountTxToMutableReplica(account, tx, true, 1_001, 0)).ok).toBe(true);
+  expect(recorded(userId, hubId, height + 1)).toEqual([]);
 });
 
 test('TS Account worker does not emit a committed receipt for collateral-request no-ops', async () => {

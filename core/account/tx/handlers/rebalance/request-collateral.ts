@@ -63,6 +63,10 @@ const validateCollateralRequest = (
   return undefined;
 };
 
+/** A request is named by the frame that took it, so a repeat in a later frame never answers to this name. */
+export const collateralRequestId = (requestedByLeft: boolean, tokenId: number, frameHeight: number): string =>
+  `rebalance:${requestedByLeft ? 'left' : 'right'}:${tokenId}:${frameHeight}`;
+
 const storeCollateralRequest = (
   account: AccountDraftReplica,
   tx: RequestCollateralTx,
@@ -74,7 +78,7 @@ const storeCollateralRequest = (
 ): void => {
   account.state.requestedRebalance.put(tx.data.tokenId, requestedAmount);
   account.state.requestedRebalanceFeeState.put(tx.data.tokenId, {
-    requestId: `rebalance:${requestedByLeft ? 'left' : 'right'}:${tx.data.tokenId}:${account.currentHeight + 1}`,
+    requestId: collateralRequestId(requestedByLeft, tx.data.tokenId, account.currentHeight + 1),
     feeTokenId,
     feePaidUpfront,
     requestedAmount,

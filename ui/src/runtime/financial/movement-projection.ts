@@ -98,11 +98,15 @@ function feeOf(events: readonly RuntimeActivityEvent[]): Movement['fee'] {
 	return named?.feeTokenId !== undefined && amount !== null ? { tokenId: named.feeTokenId, amount } : null;
 }
 
-/** The person paid for a deposit and must learn that it does not come. */
-const DEPOSIT_FEE_RETURNED_DETAIL = 'The hub had no money to lock on the network in time, so it gave the fee back. The balance of this account is not locked there yet. The wallet or you can ask again later.';
-
 /** Somebody else moved this money on the chain, and it is there. */
 const CHAIN_MONEY = new Set(['ReserveReceived', 'AccountReceived']);
+
+/** Collateral that the person or the wallet asked for: the request with its fee, then the transaction of the hub or the fee back. */
+const COLLATERAL_DETAIL = new Map([
+	['CollateralRequested', 'The hub took the fee and now locks this sum for you on the network. Until then it only owes it to you.'],
+	['CollateralLocked', 'The hub locked this sum for you on the network.'],
+	['rebalance_refund', 'The hub had no money to lock on the network in time, so it gave the fee back. The balance of this account is not locked there yet. The wallet or you can ask again later.'],
+]);
 
 /** Records that are money or the opening of an account; every other record is technical. */
 const MONEY_TITLES: Record<string, string> = {
@@ -110,7 +114,6 @@ const MONEY_TITLES: Record<string, string> = {
 	DebtCreated: 'Debt recorded',
 	DebtEnforced: 'Debt repaid',
 	DebtForgiven: 'Debt forgiven',
-	rebalance_refund: 'Deposit fee returned',
 };
 
 /** A signature moves nothing yet, so only the close of an order across networks is called a swap. */
@@ -125,7 +128,7 @@ function swapTitle(event: RuntimeActivityEvent): string | null {
 
 function moneyTitle(event: RuntimeActivityEvent, kind: MovementKind): string | null {
 	if (event.status === 'refused') return refusedTitle(event.rawType);
-	if (kind === 'lending' || CHAIN_MONEY.has(event.rawType)) return String(event.title);
+	if (kind === 'lending' || CHAIN_MONEY.has(event.rawType) || COLLATERAL_DETAIL.has(event.rawType)) return String(event.title);
 	if (kind === 'swap') return swapTitle(event);
 	return MONEY_TITLES[event.rawType] ?? null;
 }
@@ -250,10 +253,12 @@ function singleMovement(event: RuntimeActivityEvent, kind: Exclude<MovementKind,
 	const { tone, state } = event.status === 'refused' ? { tone: 'failed' as MovementTone, state: 'refused' }
 		: kind === 'swap' ? swapTone(event)
 		: kind === 'settlement' ? settlementTone(event)
-			: kind === 'lending' || CHAIN_MONEY.has(event.rawType) ? { tone: 'settled' as MovementTone, state: 'done' }
+			: kind === 'lending' || CHAIN_MONEY.has(event.rawType) || event.rawType === 'CollateralLocked' ? { tone: 'settled' as MovementTone, state: 'done' }
+			: event.rawType === 'CollateralRequested' ? { tone: 'inflight' as MovementTone, state: 'waiting for the hub' }
 				: { tone: 'neutral' as MovementTone, state: String(event.status || 'updated') };
 	const direction = event.direction === 'in' || event.direction === 'out' ? event.direction : 'neutral';
 	const money = moneyTitle(event, kind);
+	const collateral = COLLATERAL_DETAIL.get(event.rawType);
 	return {
 		id: event.id,
 		kind,
@@ -279,12 +284,13 @@ function singleMovement(event: RuntimeActivityEvent, kind: Exclude<MovementKind,
 		timestamp: event.timestamp,
 		hash: normalizeId(event.hash) || null,
 		events: [event],
-		...(event.rawType === 'rebalance_refund' ? { detail: DEPOSIT_FEE_RETURNED_DETAIL } : {}),
+		...(collateral ? { detail: collateral } : {}),
 	};
 }
 
-/** One order across networks is one row, however many records carry it. Events arrive newest first. */
+/** One order across networks and one request for collateral are one row, however many records carry it. Events arrive newest first. */
 function recordKey(event: RuntimeActivityEvent): string {
+	if (COLLATERAL_DETAIL.has(event.rawType)) return `collateral:${normalizeId(event.counterpartyId)}:${event.orderId}`;
 	return event.type === 'cross_swap' && event.orderId ? `cross_swap:${event.orderId}` : event.id;
 }
 
@@ -298,6 +304,7 @@ function mergeRecord(newest: Movement | undefined, older: Movement): Movement {
 		amount,
 		quoteTokenId,
 		quoteAmount,
+		fee: newest.fee ?? older.fee,
 		...(network ? { network } : {}),
 		...(quoteNetwork ? { quoteNetwork } : {}),
 		events: [...newest.events, ...older.events],

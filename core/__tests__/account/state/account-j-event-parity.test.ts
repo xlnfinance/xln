@@ -180,6 +180,37 @@ describe('account J-event validate/commit parity', () => {
     }
   });
 
+  test('who asked for collateral learns what the other side locked, also when it comes in two parts', () => {
+    const runtime = env();
+    const lock = (jHeight: number, collateral: string, byte: string) => canonicalAccountJClaimTx({
+      type: 'j_event_claim',
+      data: { jHeight, jBlockHash: BLOCK_HASH, events: [{
+        ...settledEvent, transactionHash: `0x${byte.repeat(32)}`, data: { ...settledEvent.data, collateral, ondelta: '0', nonce: 0 },
+      } as JurisdictionEvent] },
+    });
+    const lockedFor = (owner: string) => {
+      let account = machine();
+      account.state.requestedRebalance = PersistentAccountStateMap.fromEntries('requestedRebalance', [[1, 125n]]);
+      account.state.requestedRebalanceFeeState = PersistentAccountStateMap.fromEntries('requestedRebalanceFeeState', [[1, {
+        requestId: 'rebalance:left:1:4', feeTokenId: 1, feePaidUpfront: 1n, requestedAmount: 125n, policyVersion: 1, requestedAt: 1, requestedByLeft: true,
+      }]]);
+      return [lock(7, '100', 'a7'), lock(8, '125', 'a8'), lock(9, '130', 'a9')].flatMap(claim => [true, false].flatMap(byLeft => {
+        const transition = beginAccountTransition(account);
+        const effects: AccountOutput[] = [];
+        expect(handleJEventClaim(accountTransitionView(transition), claim, byLeft, owner, effects, runtime.state).ok).toBe(true);
+        account = commitAccountTransition(transition).account;
+        return effects.flatMap(effect => effect.kind === 'runtimeEvent' && effect.eventName === 'CollateralLocked' ? [effect.data] : []);
+      }));
+    };
+    const locked = { entityId: LEFT, counterpartyId: RIGHT, requestId: 'rebalance:left:1:4', tokenId: 1 };
+    // Each record names all that is locked for this request so far. What comes after the request is served belongs to nobody's request.
+    expect(lockedFor(LEFT)).toEqual([
+      { ...locked, amount: 100n, txHash: `0x${'a7'.repeat(32)}` },
+      { ...locked, amount: 125n, txHash: `0x${'a8'.repeat(32)}` },
+    ]);
+    expect(lockedFor(RIGHT)).toEqual([]);
+  });
+
   // The same golden values are asserted by rscore/crates/engine/tests/j_event_claim_parity.rs.
   test('claims, retention and finality commit the same bytes as Rust', () => {
     const runtime = env();

@@ -382,10 +382,12 @@ const eventFromBatchTx = (
   });
 };
 
-/** Money of this Entity that moved on the chain without a command of its own. */
-const CHAIN_MONEY: Record<string, { title: string; direction: ActivityDirection }> = {
-  ReserveReceived: { title: 'Received in reserve', direction: 'in' },
-  AccountReceived: { title: 'Received in account', direction: 'in' },
+/** What the chain did for this Entity without a chain command of its own: money that came, and collateral that the hub locks. */
+const CHAIN_MONEY: Record<string, { title: string; direction: ActivityDirection; status: string }> = {
+  ReserveReceived: { title: 'Received in reserve', direction: 'in', status: 'committed' },
+  AccountReceived: { title: 'Received in account', direction: 'in', status: 'committed' },
+  CollateralRequested: { title: 'Securing your balance', direction: 'neutral', status: 'requested' },
+  CollateralLocked: { title: 'Balance secured', direction: 'neutral', status: 'committed' },
 };
 
 const eventFromChainMoney = (
@@ -404,11 +406,12 @@ const eventFromChainMoney = (
     source: 'runtime_log',
     ...entry,
     subtitle: `${bigintText(data['amount']) ?? '0'} token ${numberValue(data['tokenId']) ?? '?'}`,
-    status: 'committed',
     entityId,
     ...(counterpartyId ? { counterpartyId } : {}),
     tokenId: numberValue(data['tokenId']),
     amount: bigintText(data['amount']),
+    ...(data['feeAmount'] !== undefined ? { feeTokenId: numberValue(data['tokenId']), feeAmount: bigintText(data['feeAmount']) } : {}),
+    ...(typeof data['requestId'] === 'string' ? { orderId: data['requestId'] } : {}),
     txHash: textValue(data['txHash']),
     rawType,
   });
@@ -438,6 +441,7 @@ const eventFromFeeRefund = (
   ...base,
   tokenId: numberValue(data['requestTokenId']),
   amount: bigintText(data['amount']),
+  orderId: String(data['requestId'] ?? ''),
   rawType: 'rebalance_refund',
 });
 

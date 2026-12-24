@@ -320,6 +320,21 @@ test('money that somebody sent over the chain is a row with its amount and its t
   expect(rows).toMatchObject([{ title: 'Moved to account', state: 'done', txHash: own }]);
 });
 
+test('collateral that a person asked for is one row with its fee, from the request to the transaction', () => {
+  const asked = { entityId: me, counterpartyId: hubId, requestId: 'rebalance:left:1:4', tokenId: 1, amount: 700n, feeAmount: 3n };
+  const { feeAmount: _, ...locked } = { ...asked, txHash: `0x${'dd'.repeat(32)}` };
+  const row = { kind: 'onchain', direction: 'neutral', counterpartyId: hubId, amount: 700n, fee: { tokenId: 1, amount: 3n }, technical: false };
+  const request = { logs: [['CollateralRequested', asked]] } as Parameters<typeof rowsOf>[1][number];
+  expect(rowsOf(me, [request])).toMatchObject([{ ...row, title: 'Securing your balance', tone: 'inflight', txHash: null }]);
+  const rows = rowsOf(me, [request, { logs: [['CollateralLocked', locked]] }]);
+  expect(rows).toMatchObject([{ ...row, title: 'Balance secured', tone: 'settled', state: 'done', txHash: locked.txHash }]);
+  expect(rows[0]!.detail).not.toContain('rebalance:');
+  expect(rowsOf(bob, [request])).toEqual([]);
+  const refund = { type: 'rebalance_refund', data: { requestId: asked.requestId, requestTokenId: 1, amount: 3n, reason: 'timeout' } };
+  const returned = { type: 'accountInput', data: { fromEntityId: hubId, toEntityId: me, proposal: { frame: { stateHash: '0xf2', accountTxs: [refund] } } } };
+  expect(rowsOf(me, [request, { txs: [returned] }])).toMatchObject([{ title: 'Deposit fee returned', direction: 'in', amount: 3n, state: 'returned' }]);
+});
+
 test('money that leaves an account for another person is sent, and money that only changes its place is moved', () => {
   const leave = (next: unknown[]) => rowsOf(me, [{ txs: [{ type: 'settle_propose', data: {
     counterpartyEntityId: hubId, ops: [{ type: 'c2r', tokenId: 1, amount: 6n }], continuation: { actions: next, broadcast: true },
