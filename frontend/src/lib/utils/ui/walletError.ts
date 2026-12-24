@@ -11,6 +11,7 @@ const explanations: Array<[string, string | ((message: string) => string)]> = [
   // This one carries the refusal that it waited out, so it stands first.
   ['CROSS_J_TARGET_READINESS_TIMEOUT', 'No order was placed. The hub on the other network has not confirmed the new limit yet. Try again in a moment.'],
   ['CROSS_J_TARGET_INBOUND_NOT_READY', 'You cannot receive that much there yet. Raise the limit or receive less.'],
+  ['TIMEOUT: swap order saved', 'The wallet has not saved this order yet. Look under Your open orders before you place it again.'],
   ['SWAP_COMMAND_SOURCE_CAPACITY_INSUFFICIENT', 'You do not have that much free in this account. Pay less or add money.'],
   ['SWAP_COMMAND_INBOUND_CREDIT_LIMIT_EXCEEDED', 'This amount is too large to receive. Enter a smaller one.'],
   ['SWAP_COMMAND_ORDER_TOO_SMALL', 'This amount is too small to trade. Enter a larger one.'],

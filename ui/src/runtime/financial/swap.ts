@@ -8,12 +8,14 @@ import type {
 	CrossJurisdictionSwapRoute,
 	RuntimeAdapterEntitySummary,
 	RuntimeAdapterViewFrame,
+	RuntimeInput,
 	XLNModule,
 } from '@xln/core/node/api/public/runtime-module';
 import { getJurisdictionStackId } from '@xln/core/node/api/public/runtime-module';
 import type { SwapCommandPlan, SwapCommandPlanInput } from '@xln/core/runtime/swap-cmd/swap-command-plan';
 
 import { getEmbeddedEnv, requireAdapter } from '../adapter';
+import { waitFor } from '../tx';
 import { getXLN } from '../xln-loader';
 import { prepareAccountRoutes } from '../account-routes';
 import { knownHubRole } from './roles';
@@ -216,11 +218,27 @@ async function submitCrossIntent(adapter: RuntimeAdapter, route: CrossJurisdicti
 	}
 }
 
+/** The Runtime in this page only queues a command, and a queue is lost with the page. A remote node answers after its own save. */
+async function sendUntilSaved(input: RuntimeInput): Promise<void> {
+	const env = getEmbeddedEnv();
+	const xln = await getXLN();
+	let saved = env === null;
+	const stop = env && xln.registerRuntimeFrameCommitCallback(env, frame => {
+		saved ||= xln.runtimeFrameContainsSubmittedInput(frame.runtimeInput, input);
+	});
+	try {
+		await sendRuntimeInput(input);
+		await waitFor(() => saved, 'swap order saved');
+	} finally {
+		stop?.();
+	}
+}
+
 export async function submitSwapPlan(plan: SwapCommandPlan): Promise<void> {
 	return withPerfWatchdog(`swap_${plan.mode}`, async mark => {
 		if (plan.mode === 'same') {
 			mark('sendSameJ');
-			await sendRuntimeInput(plan.runtimeInput);
+			await sendUntilSaved(plan.runtimeInput);
 			return;
 		}
 		const adapter = requireAdapter();
