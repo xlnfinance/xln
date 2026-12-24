@@ -7,6 +7,7 @@ import { formEntity, parseFormationBoard, type BoardApproval } from '../runtime/
 import { nativeGasAsset } from '../runtime/financial/move';
 import { walletSignerOn } from '../runtime/wallet-signers';
 import { switchActiveEntity } from '../runtime/entities';
+import type { NumberedRegistrationRecord } from '@xln/core/runtime/types';
 import { withPerfWatchdog } from '../runtime/perf-watchdog';
 import { isDemoNetwork } from '../../../frontend/src/lib/config/demo-accounts';
 import { MAX_BOARD_DIRECTORS, type BoardDirectorDraft } from '../runtime/financial/boardroom';
@@ -42,7 +43,15 @@ const positiveWeight = (raw: string): bigint => {
 const totalWeightOf = (seats: readonly BoardDirectorDraft[]): bigint =>
   seats.reduce((sum, item) => sum + positiveWeight(item.weight), 0n);
 
-function BoardForm({
+export function RegistrationsUnderWay({ records }: { records: readonly NumberedRegistrationRecord[] }) {
+  return records.filter(record => record.status === 'pending').map(({ request }) => (
+    <p key={request.intentId} className="note" role="status" data-testid="formation-under-way">
+      Registering {request.entities.map(entity => entity.name).join(', ')}. It appears among your wallets when the network confirms it.
+    </p>
+  ));
+}
+
+export function BoardForm({
   signerId,
   network,
   chainId,
@@ -60,10 +69,18 @@ function BoardForm({
   const testnet = isDemoNetwork([chainId]);
   const context = { signerId, registry, chainId };
   const commandReady = useApp(s => s.commandReady);
-  const [name, setName] = useState('');
-  const [directors, setDirectors] = useState<BoardDirectorDraft[]>([{ address: signerId, weight: '1' }]);
-  const [quorum, setQuorum] = useState('1');
-  const [approval, setApproval] = useState<BoardApproval | null>(null);
+  const keepDraft = useApp(s => s.keepFormationDraft);
+  const [typed] = useState(() => {
+    const draft = useApp.getState().formationDraft;
+    return draft?.network === network && draft.signerId === signerId ? draft : null;
+  });
+  const [name, setName] = useState(typed?.name ?? '');
+  const [directors, setDirectors] = useState<BoardDirectorDraft[]>(typed?.directors ?? [{ address: signerId, weight: '1' }]);
+  const [quorum, setQuorum] = useState(typed?.quorum ?? '1');
+  const [approval, setApproval] = useState<BoardApproval | null>(typed?.approval ?? null);
+  useEffect(() => {
+    keepDraft(name || directors.length > 1 ? { network, signerId, name, directors, quorum, approval } : null);
+  }, [keepDraft, network, signerId, name, directors, quorum, approval]);
   const [error, setError] = useState('');
   const [result, setResult] = useState<Awaited<ReturnType<typeof formEntity>> | null>(null);
 
@@ -117,6 +134,8 @@ function BoardForm({
     if (!ready) return;
     setBusy(true);
     setError('');
+    // Away from this screen the request goes on. A form that came back filled in would invite a second payment.
+    keepDraft(null);
     try {
       const formed = await withPerfWatchdog('formation', () =>
         formEntity({ name, jurisdiction: network, signerId, directors, thresholdText: quorum, approval }),
@@ -126,6 +145,7 @@ function BoardForm({
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
       setError(message);
+      keepDraft({ network, signerId, name, directors, quorum, approval });
       useApp.getState().setLastFailure(message);
     } finally {
       setBusy(false);
@@ -336,7 +356,7 @@ export function Formation() {
   const env = getEmbeddedEnv();
   const seed = useApp(s => (s.activeVaultId ? s.sessionSeeds[s.activeVaultId] : undefined));
   const networks = [...(env?.state.jReplicas.keys() ?? [])];
-  const [network, setNetwork] = useState(wallet.jurisdiction);
+  const [network, setNetwork] = useState(() => useApp.getState().formationDraft?.network ?? wallet.jurisdiction);
   const chosen = network || networks[0] || '';
   const signerId = useMemo(() => (env && seed && chosen ? walletSignerOn(env, seed, chosen) : ''), [env, seed, chosen]);
   const [busy, setBusy] = useState(false);
@@ -350,6 +370,7 @@ export function Formation() {
       <p className="note">
         Shared money that one signer or a board controls.
       </p>
+      <RegistrationsUnderWay records={[...(env?.infrastructure?.numberedRegistrationIntents?.values() ?? [])]} />
       {!networks.length ? (
         <p className="note">Connect a network on this device first.</p>
       ) : (

@@ -10,6 +10,7 @@ import { normalizeXlnMascotDock } from '@xln/frontend/lib/components/XlnMascot/m
 import type { XlnMascotDockPlacement } from '@xln/frontend/lib/types/ui';
 import type { RuntimeAdapterStatus } from '@xln/core/node/api/public/runtime-module';
 import type { ExternalWallet } from './financial/external';
+import type { FormationForm } from './financial/formation';
 import type { TokenCatalogEntry } from './token-meta';
 import type { WalletSetup } from './wallet-setup';
 import { applyDesign, readDesign, saveDesign, type DesignPrefs } from './design';
@@ -279,6 +280,10 @@ type AppState = {
   unlockSeed: (vaultId: string, seed: string) => void;
   lockAll: () => void;
 
+  /** The company form as it was typed, memory only: its own advice sends the person to another screen for gas. */
+  formationDraft: FormationForm | null;
+  keepFormationDraft: (draft: FormationForm | null) => void;
+
   adapterStatus: RuntimeAdapterStatus;
   height: number;
   commandReady: boolean;
@@ -453,7 +458,10 @@ export const useApp = create<AppState>((set, get) => ({
 
   sessionSeeds: {},
   unlockSeed: (vaultId, seed) => set({ sessionSeeds: { ...get().sessionSeeds, [vaultId]: seed } }),
-  lockAll: () => set({ sessionSeeds: {} }),
+  lockAll: () => set({ sessionSeeds: {}, formationDraft: null }),
+
+  formationDraft: null,
+  keepFormationDraft: formationDraft => set({ formationDraft }),
 
   adapterStatus: 'disconnected',
   height: 0,

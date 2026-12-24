@@ -11,6 +11,14 @@ import { derivePrivateKey, runtimeIdForSeed, walletSignerIndex } from '../keys';
 
 export { parseFormationBoard };
 export type BoardApproval = { request: BoardConsentRequest; signatures: string[] };
+export type FormationForm = {
+  network: string;
+  signerId: string;
+  name: string;
+  directors: BoardDirectorDraft[];
+  quorum: string;
+  approval: BoardApproval | null;
+};
 export type FormationDraft = {
   approval: BoardApproval | null;
   directors: readonly BoardDirectorDraft[];
