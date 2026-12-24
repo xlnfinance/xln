@@ -72,6 +72,12 @@ describe('runtime activity history', () => {
     expect(move('r2c', { counterpartyId: hub, receivingEntityId: bob })).toMatchObject({
       title: 'Sent from reserve', direction: 'out', counterpartyId: bob,
     });
+    const leaveAccount = (next: Record<string, unknown>) => move('settle_propose', {
+      counterpartyEntityId: hub, ops: [{ type: 'c2r', tokenId: 1, amount: 7n }], continuation: { actions: [next], broadcast: true },
+    });
+    expect(leaveAccount({ type: 'r2r', toEntityId: bob })).toMatchObject({ direction: 'out', counterpartyId: bob, amount: '7' });
+    expect(leaveAccount({ type: 'r2c', counterpartyId: hub, receivingEntityId: bob })).toMatchObject({ direction: 'out', counterpartyId: bob });
+    expect(leaveAccount({ type: 'r2c', counterpartyId: hub })).toMatchObject({ direction: 'neutral', counterpartyId: hub });
   });
 
   test('describes direct payment from the viewed entity perspective', () => {

@@ -82,7 +82,7 @@ export function reserveMove(movement: Movement, marks: BatchMarks): Movement | n
 		...movement,
 		...((fromAccount ? refusal(movement, marks) : null) ?? outcome(movement.height, marks.filter(mark => !refused(mark)))),
 		technical: false,
-		...(fromAccount ? { title: address ? 'Withdrew' : 'Moved out of account', kind: 'onchain' as const, direction: address ? 'out' as const : 'neutral' as const } : {}),
+		...(fromAccount ? { title: address ? 'Withdrew' : movement.direction === 'out' ? 'Sent from account' : 'Moved out of account', kind: 'onchain' as const } : {}),
 		...(address ? { counterpartyId: null, address } : {}),
 	};
 }

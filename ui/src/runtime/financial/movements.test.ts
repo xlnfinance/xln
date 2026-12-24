@@ -320,6 +320,18 @@ test('money that somebody sent over the chain is a row with its amount and its t
   expect(rows).toMatchObject([{ title: 'Moved to account', state: 'done', txHash: own }]);
 });
 
+test('money that leaves an account for another person is sent, and money that only changes its place is moved', () => {
+  const leave = (next: unknown[]) => rowsOf(me, [{ txs: [{ type: 'settle_propose', data: {
+    counterpartyEntityId: hubId, ops: [{ type: 'c2r', tokenId: 1, amount: 6n }], continuation: { actions: next, broadcast: true },
+  } }] }]);
+  const sent = { title: 'Sent from account', direction: 'out', counterpartyId: bob, amount: 6n, technical: false };
+  expect(leave([{ type: 'r2r', toEntityId: bob, tokenId: 1, amount: 6n }])).toMatchObject([sent]);
+  expect(leave([{ type: 'r2c', counterpartyId: hubId, receivingEntityId: bob, tokenId: 1, amount: 6n }])).toMatchObject([sent]);
+  const moved = { title: 'Moved out of account', direction: 'neutral', counterpartyId: hubId, amount: 6n };
+  expect(leave([])).toMatchObject([moved]);
+  expect(leave([{ type: 'r2c', counterpartyId: hubId, tokenId: 1, amount: 6n }])).toMatchObject([moved]);
+});
+
 test('a refused order and an order closed by the hub are rows with their reason', () => {
   const refused = { entityId: me, txType: 'swap_offer', reason: 'Too many open same-j swap offers: max 32', offerId: 'o1', giveTokenId: 1, giveAmount: 5n };
   expect(rowsOf(me, [{ logs: [['CommandRefused', refused]] }])).toMatchObject([{

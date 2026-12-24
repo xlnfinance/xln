@@ -679,12 +679,13 @@ const eventFromEntityTx = (
       const own = !viewedEntityId || normalizeId(inputEntityId) === viewedEntityId;
       const withdrawal = own && ops.length === 1 && ops[0]?.['type'] === 'c2r' ? ops[0] : null;
       const next = recordValue(Array.isArray(recordValue(data['continuation'])['actions']) ? (recordValue(data['continuation'])['actions'] as unknown[])[0] : null);
-      const recipient = withdrawal ? normalizeId(next['receivingEntity']) : '';
+      // The next step says who gets the money: an address outside xln, or the reserve or the account of another person.
+      const recipient = withdrawal ? normalizeId(next['receivingEntity'] ?? next['toEntityId'] ?? next['receivingEntityId']) : '';
       return makeEvent(journal, index, {
         kind: 'offchain',
         type: 'settlement',
         source: 'runtime_input',
-        direction: 'neutral',
+        direction: recipient && recipient !== normalizeId(inputEntityId) ? 'out' : 'neutral',
         title: `Settlement ${txType.replace(/^settle_/, '')}`,
         subtitle: `Account ${shortId(counterpartyId)}`,
         status: txType,
