@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ACCESS_ENDED } from '../../runtime/commands';
 import { hasOpenDispute } from '../../runtime/financial/manage-accounts';
@@ -38,6 +39,7 @@ export function BalanceCard({ wallet, token, totals, lending }: {
   lending: ReadonlyMap<number, bigint>;
 }) {
   const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
   const bar = useBalancePosition(wallet, lending, token?.tokenId);
   const pro = useApp(s => s.proMode);
   const places = useApp(s => s.places);
@@ -94,13 +96,14 @@ export function BalanceCard({ wallet, token, totals, lending }: {
 
   return (
     <section className="hold-card balance-card" aria-label="Balance breakdown" data-testid="home-balance-breakdown">
-      <details data-testid="unified-capacity-bar">
+      <details data-testid="unified-capacity-bar" onToggle={event => setOpen(event.currentTarget.open)}>
         <summary data-testid="home-balance-open">
           <span>Where your money is</span>
           <span className="hold-open"><Icon name="chevronDown" size={18} /></span>
         </summary>
         <div className="balance-state">
-          <ValueBar position={bar} size="total" />
+          {/* A browser gives closed details their width, so a bar that nobody sees would still squeeze all others. */}
+          {open ? <ValueBar position={bar} size="total" /> : null}
           <p className="balance-legend">
             <span><i className="sw c-coll" /><MoneyTerm word="network" /> <strong className="num" data-testid="home-safe">{safeText}</strong></span>
             {places.accounts ? <span data-testid="home-risk"><i className="sw c-risk" /><MoneyTerm word="unsecured" /> <strong className="num">{riskText}</strong>{savedText ? ` with ${savedText} of savings` : null}</span> : null}

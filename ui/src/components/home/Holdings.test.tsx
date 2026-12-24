@@ -76,6 +76,8 @@ test('the balance details keep the total of every token over all accounts', asyn
   await prepare();
   const { BalanceCard } = await import('./BalanceCard');
   const html = renderToStaticMarkup(<MemoryRouter><BalanceCard wallet={wallet} token={undefined} lending={new Map([[1, usdc(25)]])} totals={wallet.totals} /></MemoryRouter>);
+  // Closed, the card draws no bar: its width would set the scale of all others.
+  expect(html).not.toContain('vv-bar');
   expect(html.match(/data-testid="token-net-USDC"[^>]*>([^<]*)</)?.[1]).toBe('258.00');
 });
 

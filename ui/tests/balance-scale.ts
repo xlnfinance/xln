@@ -14,14 +14,17 @@ export async function expectDollarScale(page: Page) {
         const bars = home.querySelectorAll<HTMLElement>('.vv-bar[data-usd]');
         if (bars.length === 0) return ['No bars'];
         for (const bar of bars) {
-          // The bar of the total waits inside the closed "Where your money is".
-          if (bar.clientWidth === 0) continue;
           const usd = Number(bar.dataset['usd']);
           const width = bar.querySelector('.vv-money')?.getBoundingClientRect().width ?? 0;
           // Each of the three parts is at least 2 px, so that a small sum stays visible.
           if (Math.abs(width - usd * perUsd) > 6.5) failures.push(`Wrong scale: $${usd}, ${width}px, ${perUsd}px/USD`);
           if (bar.dataset['cut']) failures.push(`Clipped: $${usd}`);
         }
+        // The scale has close steps, so the longest bar fills at least three quarters of its column. An opened Account counts
+        // whole while its tokens draw it in parts, and a wallet of a few dollars stops at the finest scale.
+        const fills = [...bars].map(bar => (bar.querySelector('.vv-money')?.getBoundingClientRect().width ?? 0) / (bar.clientWidth - 24));
+        const whole = !home.querySelector('.vv[data-size="account"][data-open]') && !document.querySelector('[data-testid="value-legend-fit"]');
+        if (whole && perUsd < 99 && Math.max(...fills) < 0.74) failures.push(`Squeezed: the longest bar fills ${Math.max(...fills).toFixed(2)} of its column`);
         for (const label of document.querySelectorAll<HTMLElement>('.vv-name')) {
           if (label.scrollWidth > label.clientWidth + 1) failures.push('Clipped account identity');
         }
