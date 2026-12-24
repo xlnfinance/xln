@@ -12,7 +12,7 @@ import { haltRuntimeFailure } from '../protocol/errors/failure-taxonomy';
 import { forkAccountReplicaShell } from '../account/state/account-replica-shell';
 import { applyAccountTxToMutableReplica } from '../account/tx/apply';
 import type { AccountConsensusContext } from '../account/consensus/context';
-import { rewindOwnProposalProofCursors } from '../account/consensus/frame/commit-transition';
+import { rewindOwnProposalProofCursors, trustingOwnHankos } from '../account/consensus/frame/commit-transition';
 import {
   buildAccountProofBodyFromJurisdictions,
   type AccountJurisdictionView,
@@ -73,23 +73,6 @@ export const capturePreFreezeSwapFills = (
     .filter(offer => offer.makerIsLeft !== callerIsLeft)
     .sort((left, right) => (left.offerId < right.offerId ? -1 : left.offerId > right.offerId ? 1 : 0))
     .map(offer => ({ offer, fill: fills.get(offer.offerId) ?? ZERO_FILL }));
-};
-
-/**
- * Our own Hankos in our own proposal were made by the board of that moment. The chain takes a dispute proof of a
- * replaced board for seven more days, so the peer can start with this proposal although today's board refuses the
- * settlement Hanko inside it, and the fills queued behind it must still be claimed. A Hanko of anyone else is
- * checked as always. Parity: Rust `replays_own_proposal`.
- */
-const trustingOwnHankos = (context: AccountConsensusContext, ownEntityId: string): AccountConsensusContext => {
-  const isOwn = (entityId: string): boolean => entityId.toLowerCase() === ownEntityId.toLowerCase();
-  return {
-    ...context,
-    resolveSettlementBoardAuthority: async (entityId, certifiedBoardHash) =>
-      isOwn(entityId) ? undefined : context.resolveSettlementBoardAuthority(entityId, certifiedBoardHash),
-    verifyHanko: async (hanko, hash, entityId, authority) =>
-      isOwn(entityId) ? { valid: true, entityId } : context.verifyHanko(hanko, hash, entityId, authority),
-  };
 };
 
 /** The Account as our unanswered proposal leaves it: the state of the proof that proposal carries. */

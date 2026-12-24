@@ -70,6 +70,23 @@ export const rewindOwnProposalProofCursors = (
   return saved;
 };
 
+/**
+ * Our own Hankos in our own proposal were made by the board of that moment, and it may have been replaced since. The
+ * chain takes a dispute proof of that board for seven more days, and the peer may have acknowledged the frame already.
+ * So a replay of the proposal does not judge them by the board of today. A Hanko of anyone else is checked as always.
+ * Parity: Rust `replays_own_proposal`.
+ */
+export const trustingOwnHankos = (context: AccountConsensusContext, ownEntityId: string): AccountConsensusContext => {
+  const isOwn = (entityId: string): boolean => entityId.toLowerCase() === ownEntityId.toLowerCase();
+  return {
+    ...context,
+    resolveSettlementBoardAuthority: async (entityId, certifiedBoardHash) =>
+      isOwn(entityId) ? undefined : context.resolveSettlementBoardAuthority(entityId, certifiedBoardHash),
+    verifyHanko: async (hanko, hash, entityId, authority) =>
+      isOwn(entityId) ? { valid: true, entityId } : context.verifyHanko(hanko, hash, entityId, authority),
+  };
+};
+
 const restoreOwnProposalProofCursors = (
   draft: AccountDraftReplica,
   saved: ProposalProofCursors | undefined,
@@ -93,6 +110,9 @@ export const commitAccountFrameTransition = async (
   options: CommitAccountFrameTransitionOptions,
 ): Promise<CommittedAccountFrameTransition> => {
   const { account, frame } = options;
+  const context = options.role === 'proposer/commit'
+    ? trustingOwnHankos(options.context, account.proofHeader.fromEntity)
+    : options.context;
   const owner = timePerfPhase(
     'account.commit.beginOverlay',
     () => beginAccountTransition(account),
@@ -117,7 +137,7 @@ export const commitAccountFrameTransition = async (
             frame.timestamp,
             jHeight,
             false,
-            options.context,
+            context,
             options.counterpartyCertifiedBoardHash,
             options.htlcEnforcementClock,
           );
