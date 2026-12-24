@@ -27,10 +27,15 @@ const publicTestnet = { development: false, hostname: 'xln.finance' };
 
 test('a retired testnet deploy drops React chain state and keeps vault keys and passwords', async () => {
   const runtime = `level-js-db-0x${'1'.repeat(40)}-storage-current`;
-  const retired = ['xln-runtime-command-journal-v1', runtime, 'level-js-db-default-wal'];
+  // A backup import that the closed page never finished leaves its own store.
+  const stage = 'level-js-db-recovery-stage-0b9d5c1e-2f64-4c7a-9a51-7d3e8f60a1b2-storage-current';
+  const retired = ['xln-runtime-command-journal-v1', runtime, stage, 'level-js-db-default-wal'];
   const local = storage({
     'xln-vaults': 'vault',
-    'xln-ui-vaults': wallets,
+    'xln-ui-vaults': JSON.stringify([
+      { id: 'alice', kind: 'test', entityId: 'entity of the old chain' },
+      { id: 'bob', kind: 'brainvault', setup: { hubIds: ['hub of the old chain'] } },
+    ]),
     'xln-password-vault:alice': 'secret',
     'xln-settings': 'prefs',
     'xln-ui-theme': 'dark',
@@ -46,6 +51,9 @@ test('a retired testnet deploy drops React chain state and keeps vault keys and 
     'xln-ui-recovery': 'old tower',
     'xln-ui-backups': 'backup of the old chain',
     'xln-ui-direct-transfers': 'transfer on the old chain',
+    'xln-ui-signed-transfers': 'signed bytes for the old chain',
+    'xln.wallet.settlement-times.v1': 'routes of the old chain',
+    'xln-graph-position-overrides-v1': 'entities of the old chain',
     'other-app': 'keep',
   });
   const deleted: string[] = [];
@@ -67,6 +75,7 @@ test('a retired testnet deploy drops React chain state and keeps vault keys and 
     expect(deleted).toEqual(retired);
     expect(local.values.get('xln-deploy-version')).toBe('new');
     expect(local.values.get('xln-deploy-ephemeral')).toBe('1');
+    expect(local.values.get('xln-ui-vaults')).toBe(wallets);
     expect([...local.values.keys()]).toEqual([
       'xln-vaults',
       'xln-ui-vaults',

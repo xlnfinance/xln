@@ -6,8 +6,9 @@ export const RESET_WARNING = `This permanently deletes all local XLN data, inclu
 // Only these two application databases and the named canonical Runtime stores
 // belong to this reset. BrowserLevel adds "level-js-" to runtime-db-path names.
 const DATABASE_NAMES = new Set(['xln-vault-keys-v1', 'xln-runtime-command-journal-v1']);
+// A page closed during a backup import leaves the "recovery-stage" store behind.
 const RUNTIME_DATABASE =
-  /^level-js-db-(?:default|0x[0-9a-f]{40})-(?:storage-current|storage-previous|wal|infra|history-views)$/;
+  /^level-js-db-(?:default|0x[0-9a-f]{40}|recovery-stage-[0-9a-f-]{36})-(?:storage-current|storage-previous|wal|infra|history-views)$/;
 // A replacement testnet starts signed out with default settings. Keep credentials and tab coordination.
 const RETIRED_DEPLOYMENT_STORAGE_KEYS = new Set([
   'xln-deploy-version',
@@ -47,6 +48,10 @@ const RETIRED_DEPLOYMENT_STORAGE_KEYS = new Set([
   'xln-ui-places',
   'xln-ui-hidden-orders',
   'xln-ui-signed-transfers',
+  // The name of these records before the wallet kept the signed bytes. Returning browsers still hold it.
+  'xln-ui-direct-transfers',
+  'xln.wallet.settlement-times.v1',
+  'xln-graph-position-overrides-v1',
   'xln-ui-design',
   'xln-ui-glass',
   'xln-ui-pro-mode',
@@ -60,6 +65,7 @@ const STORAGE_KEYS = new Set([
   'xln-vaults',
   'xln-ui-vaults',
   'xln-ui-vaults-damaged',
+  'xln-ui-plain-bars',
   'xln-embedded-runtime-seed-v1',
   'xln-runtime-adapter-access',
   'xln-runtime-adapter-key',
@@ -135,12 +141,15 @@ export async function clearRetiredTestnetState(): Promise<void> {
     clearStorageKeys(storage, RETIRED_DEPLOYMENT_STORAGE_KEYS, RETIRED_DEPLOYMENT_STORAGE_PREFIXES);
   }
   // One empty start per saved wallet. The catalog can change before the wallet reopens.
-  if (Array.isArray(vaults)) {
+  if (Array.isArray(vaults) && vaults.length > 0) {
     for (const vault of vaults) {
-      if (typeof vault?.id === 'string' && vault.kind !== 'remote' && vault.kind !== 'sandbox') {
-        localStorage.setItem(firstTestnetOpenKey(vault.id), '1');
-      }
+      if (typeof vault?.id !== 'string') continue;
+      // The Entity last looked at and the hubs still to be asked belong to the old chain. Everything else is the wallet itself.
+      delete vault.entityId;
+      delete vault.setup;
+      if (vault.kind !== 'remote' && vault.kind !== 'sandbox') localStorage.setItem(firstTestnetOpenKey(vault.id), '1');
     }
+    localStorage.setItem('xln-ui-vaults', JSON.stringify(vaults));
   }
 }
 

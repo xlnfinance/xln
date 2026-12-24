@@ -53,6 +53,7 @@ test('reset deletes only named XLN stores and preserves other applications, cach
     'xln-ui-vaults': '[]',
     'xln-deploy-version': 'old',
     'xln-remote-runtime-imports': 'secret',
+    'xln-ui-plain-bars': 'false',
     'other-app': 'keep',
     'xln-unrecognized': 'keep',
   });
