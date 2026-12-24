@@ -22,17 +22,18 @@ import {
 import type { AccountReplica, PullCommitment } from '../../types/account';
 import { MemoryRuntimeDb } from '../fixtures/storage/memory-runtime-db';
 import { entity, makeAccount, putTestAccountDelta, putTestAccountPull } from '../helpers/cross-j';
+import vectors from '../rscore/admission-domain-vectors.json';
 
 const left = entity('11');
 const right = entity('22');
 const CLAUSE_EVALUATOR = '0x00000000000000000000000000000000000000f1';
 const clock = [0, 1_000] as const; // J height, timestamp
 
-const lockTx = (secret: string) => {
+const lockTx = (secret: string, tokenId = 1) => {
   const hashlock = hashHtlcSecret(secret);
   return {
     type: 'htlc_lock' as const,
-    data: { lockId: hashlock, hashlock, timelock: 60_000n, revealBeforeHeight: 10, amount: UINT256_MAX, tokenId: 1 },
+    data: { lockId: hashlock, hashlock, timelock: 60_000n, revealBeforeHeight: 10, amount: UINT256_MAX, tokenId },
   };
 };
 
@@ -120,6 +121,20 @@ describe('storage accepts exactly the Account money domain the live engine commi
     await createSnapshot(db, snapshot, 1, 1_000);
     const docs = await readSnapshotDocs(snapshot, 1);
     expect(docs.find(doc => doc.family === 'account')?.value).toEqual(account);
+  });
+
+  test('credit on token 0 is stored and reopened, a lock on it is refused before it is committed', async () => {
+    const account = makeAccount(left, right);
+    putTestAccountDelta(account, { ...createDefaultDelta(0), leftCreditLimit: UINT256_MAX, rightCreditLimit: UINT256_MAX });
+    const transition = beginAccountTransition(account);
+    const result = await handleHtlcLock(accountTransitionView(transition), lockTx(entity('41'), 0), true, ...clock);
+    const committed = commitAccountTransition(transition, 'storage-token-zero').account;
+    const db = new MemoryRuntimeDb();
+    await writeAccount(db, committed);
+    const stored = await readAccountStorageLayout(db, left, right, keyLiveAccount(left, right));
+    // Whatever admission commits must open again.
+    expect(() => validateStorageAccountDocValue(stored!.doc)).not.toThrow();
+    expect(result).toMatchObject({ ok: false, rejection: { message: vectors.htlcLockTokenZero } });
   });
 
   test('one unit past the live domain is still refused as corruption', async () => {

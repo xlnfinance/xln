@@ -226,6 +226,9 @@ pub enum HtlcRejection {
         minimum: BigInt,
         maximum: BigInt,
     },
+    TokenInvalid {
+        token_id: TokenId,
+    },
     InsufficientCapacity {
         required: BigInt,
         available: BigInt,
@@ -290,6 +293,7 @@ impl HtlcRejection {
             } => {
                 format!("Invalid amount: {amount} (min {minimum}, max {maximum})")
             }
+            Self::TokenInvalid { token_id } => format!("Invalid tokenId: {token_id}"),
             Self::InsufficientCapacity {
                 required,
                 available,

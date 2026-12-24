@@ -34,7 +34,7 @@ const validateHtlcLock = (
   currentTimestamp: number,
   currentJHeight: number,
 ): string | undefined => {
-  const { lockId, hashlock, timelock, revealBeforeHeight, amount } = tx.data;
+  const { lockId, hashlock, timelock, revealBeforeHeight, amount, tokenId } = tx.data;
   if (lockId !== hashlock) return `Lock ID must equal hashlock (${lockId} != ${hashlock})`;
   if (account.state.locks.has(lockId)) return `Lock ${lockId} already exists`;
   if (isHtlcTimelockExpired(currentTimestamp, timelock)) {
@@ -63,6 +63,9 @@ const validateHtlcLock = (
   if (amount < FINANCIAL.MIN_PAYMENT_AMOUNT || amount > maximum) {
     return `Invalid amount: ${amount} (min ${FINANCIAL.MIN_PAYMENT_AMOUNT}, max ${maximum})`;
   }
+  // Credit may name token 0, a conditional claim may not: a restart refuses such a lock.
+  // Parity: HtlcRejection::TokenInvalid.
+  if (tokenId === 0) return `Invalid tokenId: ${tokenId}`;
   return undefined;
 };
 

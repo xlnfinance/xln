@@ -119,6 +119,12 @@ pub(crate) fn apply_lock(
             maximum,
         }));
     }
+    // Credit may name token 0, a conditional claim may not: `HtlcLock::restore` refuses such a lock.
+    if tx.token_id.get() == 0 {
+        return Ok(rejected(HtlcRejection::TokenInvalid {
+            token_id: tx.token_id,
+        }));
+    }
     if replica.state().htlc_count() >= MAX_ACCOUNT_HTLC_LOCKS {
         return Ok(MutationDecision::rejected(
             AccountRejection::HtlcLockCapacity {

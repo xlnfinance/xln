@@ -6,7 +6,8 @@ use num_bigint::BigInt;
 use xln_rscore_engine::{
     AccountExecutionContext, AccountRejection, AccountTx, AccountVerdict, HtlcBoundaryError,
     HtlcHashlock, HtlcLockTx, HtlcRejection, HtlcResolveOutcome, HtlcResolveTx,
-    OpaqueHtlcCiphertext, SequentialAccountEngine, Side, TransitionError, ValidationRejection,
+    OpaqueHtlcCiphertext, SequentialAccountEngine, Side, TokenId, TransitionError,
+    ValidationRejection,
 };
 
 use htlc_support::{HASHLOCK, SECRET, commit_lock, execution_context, left_base, lock_tx};
@@ -166,6 +167,37 @@ fn lock_validation_order_and_inclusive_deadlines_match_typescript() {
     let duplicate = rejected_message(&locked, Side::Left, &lock_tx(HASHLOCK, 0.into()), 2_000, 20);
     assert_eq!(duplicate.0, "ACCOUNT_TX_VALIDATION");
     assert_eq!(duplicate.1, format!("Lock {HASHLOCK} already exists"));
+}
+
+/// Credit may stand on token 0; `HtlcLock::restore` refuses a lock there, so admission must too.
+#[test]
+fn a_lock_on_token_zero_is_refused_before_it_is_committed() {
+    let zero = TokenId::new(0).expect("wire token");
+    let base = common::replica(
+        common::entity(0x11),
+        common::entity(0x11),
+        common::entity(0x22),
+        vec![common::delta(zero, 0, 0, 0, 100, 0)],
+    );
+    let mut tx = lock_tx(HASHLOCK, 10.into());
+    let AccountTx::HtlcLock(lock) = &mut tx else {
+        unreachable!("fixture is an HTLC lock")
+    };
+    lock.token_id = zero;
+    let vectors: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../core/__tests__/rscore/admission-domain-vectors.json"
+    ))
+    .expect("shared vectors");
+    assert_eq!(
+        rejected_message(&base, Side::Left, &tx, 1_000, 10),
+        (
+            "ACCOUNT_TX_VALIDATION".into(),
+            vectors["htlcLockTokenZero"]
+                .as_str()
+                .expect("message")
+                .into()
+        )
+    );
 }
 
 #[test]
