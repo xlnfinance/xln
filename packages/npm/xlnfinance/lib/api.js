@@ -14,34 +14,43 @@ const responseJson = async (response) => {
   return payload;
 };
 
-export const readDaemonStatus = async () => {
+/**
+ * Only a refused connection proves that nothing runs on the port. A node with much work accepts it and answers
+ * late, and must not be taken for a stopped one: a second node would then take over its record.
+ */
+const askPort = async (url) => {
   try {
-    const response = await fetch(STATUS_URL, { signal: AbortSignal.timeout(1_500), cache: 'no-store' });
-    if (!response.ok) return null;
-    return await response.json();
-  } catch {
-    return null;
+    // Windows needs about two seconds to refuse.
+    return await fetch(url, { signal: AbortSignal.timeout(5_000), redirect: 'manual', cache: 'no-store' });
+  } catch (error) {
+    return ['ConnectionRefused', 'ECONNREFUSED'].includes(error?.code) ? 'closed' : 'busy';
   }
 };
 
-export const assertLauncherPortAvailable = async () => {
-  try {
-    const response = await fetch(ORIGIN, {
-      signal: AbortSignal.timeout(1_500),
-      redirect: 'manual',
-      cache: 'no-store',
-    });
-    void response.body?.cancel();
-    throw new Error(`PORT_${PORT}_IS_NOT_XLNFINANCE`);
-  } catch (error) {
-    if (error instanceof Error && error.message === `PORT_${PORT}_IS_NOT_XLNFINANCE`) throw error;
+const daemonStatus = async () => {
+  const response = await askPort(STATUS_URL);
+  if (typeof response === 'string') return response;
+  return response.ok ? response.json().catch(() => null) : null;
+};
+
+/** What the program on the port says about itself, or null without a node there. */
+export const readDaemonStatus = async () => {
+  const status = await daemonStatus();
+  if (status === 'busy') {
+    throw new Error(`The program on port ${PORT} does not answer in time. It can be your xln node with much work. `
+      + 'Nothing was changed. Run the same command again in a minute.');
   }
+  return status === 'closed' ? null : status;
+};
+
+export const assertLauncherPortAvailable = async () => {
+  if (await askPort(ORIGIN) !== 'closed') throw new Error(`PORT_${PORT}_IS_NOT_XLNFINANCE`);
 };
 
 export const waitForDaemon = async (pid, timeoutMs = 120_000) => {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    const status = await readDaemonStatus();
+    const status = await daemonStatus();
     if (status?.ok && status.ready) return status;
     if (!isProcessAlive(pid)) throw new Error('XLN_DAEMON_EXITED: The node ended while it was starting.');
     await sleep(250);
@@ -49,10 +58,11 @@ export const waitForDaemon = async (pid, timeoutMs = 120_000) => {
   throw new Error(`XLN_DAEMON_START_TIMEOUT:${timeoutMs}`);
 };
 
-export const waitForDaemonStop = async (timeoutMs = 20_000) => {
+/** The node closes its port last, at most 20 seconds after the stop signal (SHUTDOWN_HARD_DEADLINE_MS). */
+export const waitForDaemonStop = async (timeoutMs = 30_000) => {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (!(await readDaemonStatus())) return;
+    if (await daemonStatus() === 'closed') return;
     await sleep(100);
   }
   throw new Error(`XLN_DAEMON_STOP_TIMEOUT:${timeoutMs}`);

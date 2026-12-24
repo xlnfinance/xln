@@ -4,6 +4,8 @@ services:
     container_name: xln-hub
     working_dir: /app
     restart: unless-stopped
+    # The node ends with a checkpoint, so that another version can open its store.
+    stop_grace_period: 30s
     volumes:
       - ../../../:/app:ro
       - xln_hub_data:/data/hub

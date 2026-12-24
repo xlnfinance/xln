@@ -34,6 +34,20 @@ export const isRetiredTestnetStore = (paths, metadata) => {
     : lostContractsOfOldTestnet(network, log);
 };
 
+/** Why this program could not open the store, or nothing. The store is as it was: a start writes only after it was read. */
+export const refusedStoreReason = (paths, metadata) => {
+  const log = lastStartLog(paths, metadata);
+  if (log.includes('STORAGE_RESTORE_REPLAY_HASH_MISMATCH')) {
+    return 'The node did not end with a normal stop, and only the version that wrote them can repeat its last steps. '
+      + 'Start that version, stop it, then start this one again.';
+  }
+  const schema = /STORAGE_SCHEMA_MISMATCH:stored=(\d+):current=(\d+)/.exec(log);
+  if (!schema) return undefined;
+  return Number(schema[1]) > Number(schema[2])
+    ? 'The store was written by a newer version of xln.'
+    : 'This version keeps its store in another format and cannot open the store of an older version.';
+};
+
 /** The words with which the last start refused the published contracts, or nothing. */
 export const refusedStackReason = (paths, metadata) => {
   const log = lastStartLog(paths, metadata);

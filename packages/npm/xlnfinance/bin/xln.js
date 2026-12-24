@@ -18,7 +18,7 @@ import { launcherCommand } from '../lib/command.js';
 import { ask } from '../lib/prompt.js';
 import { BRAINVAULT_V1_SPEC_ID, HUB_USAGE, parseHubCommand, RemoteRuntimeAdapter, runHubCommand } from '../dist/launcher-client.js';
 import { launchDaemon, openSystemBrowser, stopDaemonProcess } from '../lib/process.js';
-import { isRetiredTestnetStore, refusedStackReason, setRetiredStoreAside } from '../lib/retired-store.js';
+import { isRetiredTestnetStore, refusedStackReason, refusedStoreReason, setRetiredStoreAside } from '../lib/retired-store.js';
 import {
   DEV_PATHS,
   PORT,
@@ -26,7 +26,9 @@ import {
   TESTNET_PATHS,
   pathsForMode,
   readDaemonMetadata,
+  readLastProgram,
   readOrCreateSecret,
+  writeLastProgram,
 } from '../lib/state.js';
 import source from '../dist/source.json' with { type: 'json' };
 import packageJson from '../package.json' with { type: 'json' };
@@ -80,6 +82,16 @@ const stopOwnedDaemon = async ({ paths, metadata }) => {
   rmSync(paths.pid, { force: true });
 };
 
+/** Names the program to return to when an update did not start. A failed start leaves this record as it was. */
+const wayBack = (paths) => {
+  const last = readLastProgram(paths);
+  if (!last || (last.version === PROGRAM.version && last.committedAt === PROGRAM.committedAt)) return '';
+  const name = `The last version that worked with this store is ${programName(last)}.`;
+  return last.command === COMMAND
+    ? `\n${name} To go back to it, install it again.`
+    : `\n${name} To go back to it, run:\n  ${last.command} daemon${paths.mode === 'dev' ? ' --dev' : ''}`;
+};
+
 const startFailure = async (paths, metadata, error) => {
   const details = `Details: ${COMMAND} logs`;
   if (isRetiredTestnetStore(paths, metadata)) {
@@ -88,6 +100,11 @@ const startFailure = async (paths, metadata, error) => {
       + 'If you added a network of your own to this node, its Accounts are in the same store. The new store does not watch them.\n'
       + `Set the old store aside, then start the node again:\n  ${COMMAND} set-aside-testnet\n`
       + `Nothing is deleted. The old store stays in ${paths.stateDir}\n${details}`;
+  }
+  const unreadable = refusedStoreReason(paths, metadata);
+  if (unreadable) {
+    return `This program cannot open the store of this node. ${unreadable}\n`
+      + `The node did not start. Nothing was deleted, and the store stays in ${paths.stateDir}${wayBack(paths)}\n${details}`;
   }
   if (paths.mode === 'testnet' && !(await testnetChainAnswers(paths))) {
     return 'The chain server of the XLN testnet does not answer, and the node cannot check its Accounts without it. '
@@ -101,7 +118,7 @@ const startFailure = async (paths, metadata, error) => {
   const tail = existsSync(paths.log)
     ? readFileSync(paths.log, 'utf8').split('\n').slice(-30).join('\n')
     : 'No daemon log was created.';
-  return `${error instanceof Error ? error.message : String(error)}\n${tail}`;
+  return `${error instanceof Error ? error.message : String(error)}\n${tail}${wayBack(paths)}`;
 };
 
 const waitUntilReady = async (paths) => {
@@ -140,7 +157,9 @@ const startDaemon = async (mode = 'testnet') => {
 
   requireDistributionAssets(paths);
   await launchDaemon({ ...PROGRAM, paths });
-  return waitUntilReady(paths);
+  const status = await waitUntilReady(paths);
+  writeLastProgram({ ...PROGRAM, command: COMMAND }, paths);
+  return status;
 };
 
 const browserUrl = (pairingToken, onboardingStage) => {

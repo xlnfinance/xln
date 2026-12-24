@@ -143,7 +143,8 @@ test('CLI install is idempotent, preserves arguments and never replaces an unrel
 	}
 });
 
-test('the launcher names a node that ended, replaces an older version and tells a stop from a crash', async () => {
+/** The real launcher with a small program in place of its node. */
+const launcherWithFakeNode = () => {
 	const home = mkdtempSync(join(tmpdir(), 'xln-launcher-'));
 	const node = join(home, 'node');
 	mkdirSync(node);
@@ -151,36 +152,60 @@ test('the launcher names a node that ended, replaces an older version and tells 
 	const port = String(probe.port);
 	probe.stop(true);
 	const xln = (...args: string[]) => spawnSync(process.execPath, [join(node, 'bin/xln.js'), ...args], {
-		cwd: home, encoding: 'utf8', timeout: 20_000,
+		cwd: home, encoding: 'utf8', timeout: 40_000,
 		env: { ...process.env, XLNFINANCE_STATE_DIR: join(home, 'state'), XLNFINANCE_PORT: port },
 	});
-	try {
-		for (const name of ['bin', 'lib', 'config', 'package.json']) {
-			cpSync(join(REPOSITORY, 'packages/npm/xlnfinance', name), join(node, name), { recursive: true });
-		}
-		mkdirSync(join(node, 'dist/ui'), { recursive: true });
-		mkdirSync(join(node, 'app'));
-		for (const file of ['dist/brainvault-worker-native.js', 'dist/ui/index.html', 'app/app.html']) writeFileSync(join(node, file), '');
-		writeFileSync(join(node, 'dist/launcher-client.js'),
-			'export const BRAINVAULT_V1_SPEC_ID = "", HUB_USAGE = "", parseHubCommand = null, RemoteRuntimeAdapter = null, runHubCommand = null;');
+	for (const name of ['bin', 'lib', 'config', 'package.json']) {
+		cpSync(join(REPOSITORY, 'packages/npm/xlnfinance', name), join(node, name), { recursive: true });
+	}
+	mkdirSync(join(node, 'dist/ui'), { recursive: true });
+	mkdirSync(join(node, 'app'));
+	for (const file of ['dist/brainvault-worker-native.js', 'dist/ui/index.html', 'app/app.html']) writeFileSync(join(node, file), '');
+	writeFileSync(join(node, 'dist/launcher-client.js'),
+		'export const BRAINVAULT_V1_SPEC_ID = "", HUB_USAGE = "", parseHubCommand = null, RemoteRuntimeAdapter = null, runHubCommand = null;');
+	return {
+		home, node, port, xln,
+		program: (committedAt: number, server: string, url?: string) => {
+			writeFileSync(join(node, 'dist/source.json'), JSON.stringify({ committedAt, url }));
+			writeFileSync(join(node, 'dist/server.js'), server);
+		},
+	};
+};
 
-		const committedAt = (seconds: number) => writeFileSync(join(node, 'dist/source.json'), JSON.stringify({ committedAt: seconds }));
-		committedAt(1_798_000_000);
-		writeFileSync(join(node, 'dist/server.js'), 'console.error("SERVER_CANNOT_START"); process.exit(1);');
+/** Answers like a node. `busyMs` holds every answer back, and `stopMs` keeps the store open after the stop signal. */
+const fakeNode = ({ busyMs = 0, stopMs = 0 } = {}) => `
+	import { existsSync, rmSync, writeFileSync } from 'node:fs';
+	const lock = process.env.XLN_DB_PATH + '.lock';
+	if (existsSync(lock)) { console.error('STORE_IS_OPEN_ELSEWHERE'); process.exit(1); }
+	writeFileSync(lock, '');
+	let busyMs = 0;
+	setTimeout(() => { busyMs = ${busyMs}; }, 1_000);
+	Bun.serve({
+		hostname: '127.0.0.1', port: Number(process.env.XLNFINANCE_PORT), idleTimeout: 60,
+		fetch: async () => {
+			await Bun.sleep(busyMs);
+			return Response.json({
+				ok: true, enabled: true, ready: true,
+				instanceId: process.env.XLN_LOCAL_INSTANCE_ID, version: process.env.XLN_DISTRIBUTION_VERSION,
+				historyPath: process.env.XLN_STORAGE_HISTORY_PATH,
+			});
+		},
+	});
+	process.on('SIGTERM', async () => { busyMs = ${stopMs}; await Bun.sleep(${stopMs}); rmSync(lock); process.exit(0); });
+`;
+
+test('the launcher names a node that ended, replaces an older version and tells a stop from a crash', async () => {
+	const { home, node, port, xln, program } = launcherWithFakeNode();
+	try {
+		const committedAt = (seconds: number) => program(seconds, fakeNode());
+		program(1_798_000_000, 'console.error("SERVER_CANNOT_START"); process.exit(1);');
 		const failed = xln('daemon', '--dev');
 		expect(failed.status).toBe(1);
 		expect(failed.stderr).toContain('XLN_DAEMON_EXITED');
 		expect(failed.stderr).toContain('SERVER_CANNOT_START');
 		expect(xln('status').stdout).toContain('nobody stopped it');
 
-		writeFileSync(join(node, 'dist/server.js'), `Bun.serve({
-			hostname: '127.0.0.1', port: Number(process.env.XLNFINANCE_PORT),
-			fetch: () => Response.json({
-				ok: true, enabled: true, ready: true,
-				instanceId: process.env.XLN_LOCAL_INSTANCE_ID, version: process.env.XLN_DISTRIBUTION_VERSION,
-				historyPath: process.env.XLN_STORAGE_HISTORY_PATH,
-			}),
-		});`);
+		committedAt(1_798_000_000);
 		expect(xln('daemon', '--dev').status).toBe(0);
 		// A health answer writes this file, so it must not lie in the folder of the program.
 		const { historyPath } = await (await fetch(`http://127.0.0.1:${port}`)).json() as { historyPath: string };
@@ -205,6 +230,59 @@ test('the launcher names a node that ended, replaces an older version and tells 
 		rmSync(home, { recursive: true, force: true });
 	}
 }, 60_000);
+
+test('a busy node is not taken for a stopped one', () => {
+	const { home, port, xln, program } = launcherWithFakeNode();
+	const record = () => readFileSync(join(home, `state/port-${port}/dev/daemon.json`), 'utf8');
+	try {
+		program(1_798_000_000, fakeNode({ busyMs: 8_000 }));
+		expect(xln('daemon', '--dev').status).toBe(0);
+		const running = record();
+		Bun.sleepSync(1_500);
+		// A second node on the same port could not start, and its record would replace the one of the running node.
+		for (const command of [['daemon', '--dev'], ['stop'], ['status']]) {
+			const answer = xln(...command);
+			expect(answer.status).toBe(1);
+			expect(answer.stderr).toContain('does not answer in time');
+		}
+		expect(record()).toBe(running);
+	} finally {
+		const { pid } = JSON.parse(record());
+		process.kill(pid, 'SIGKILL');
+		rmSync(home, { recursive: true, force: true });
+	}
+}, 60_000);
+
+test('an update waits until the old node has closed its store, and a refused one names the way back', () => {
+	const { home, xln, program } = launcherWithFakeNode();
+	try {
+		program(1_798_000_000, fakeNode({ stopMs: 3_000 }), 'https://example.test/old.tgz');
+		expect(xln('daemon', '--dev').status).toBe(0);
+		program(1_798_086_400, fakeNode(), 'https://example.test/next.tgz');
+		const updated = xln('daemon', '--dev');
+		expect(updated.stderr).toBe('');
+		expect(updated.status).toBe(0);
+
+		for (const [log, words] of [
+			['STORAGE_RESTORE_REPLAY_HASH_MISMATCH:height=7:', 'Start that version, stop it, then start this one again'],
+			['STORAGE_SCHEMA_MISMATCH:stored=12:current=13:boundary=storage-head', 'cannot open the store of an older version'],
+			['STORAGE_SCHEMA_MISMATCH:stored=13:current=12:boundary=storage-head', 'was written by a newer version'],
+		] as const) {
+			program(1_798_172_800, `console.error(${JSON.stringify(log)}); process.exit(1);`, 'https://example.test/broken.tgz');
+			const refused = xln('daemon', '--dev');
+			expect(refused.status).toBe(1);
+			expect(refused.stderr).toContain(words);
+			expect(refused.stderr).toContain('Nothing was deleted');
+			expect(refused.stderr).toContain('of 2026-12-24 04:26 UTC');
+			expect(refused.stderr).toContain('bunx --bun xlnfinance@https://example.test/next.tgz daemon --dev');
+		}
+		program(1_798_086_400, fakeNode(), 'https://example.test/next.tgz');
+		expect(xln('daemon', '--dev').status).toBe(0);
+	} finally {
+		xln('stop');
+		rmSync(home, { recursive: true, force: true });
+	}
+}, 90_000);
 
 test('the Docker hub starts on the networks, endpoints and relay of its operator and ends with its node', () => {
 	const home = mkdtempSync(join(tmpdir(), 'xln-kit-'));

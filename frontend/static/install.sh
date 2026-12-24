@@ -43,7 +43,7 @@ install_xln() {
     *) fail 'Unknown release channel.' ;;
   esac
   dest="$HOME/Applications/$name"
-  [[ ! -e "$dest" && ! -L "$dest" ]] || fail "Already installed at $dest. No files changed."
+  [[ ! -e "$dest" && ! -L "$dest" ]] || fail "Already installed at $dest. No files changed. To update, quit the app, move it to the Trash and run this command again. Your wallet and node data lie outside the app."
   printf 'Downloading %s (%s)\n' "$name" "$sha"
   "${fetch[@]}" --max-time 900 -o "$zip" "$expected"
   [[ "$(shasum -a 256 "$zip" | cut -d ' ' -f 1)" == "$digest" ]] || fail 'Download checksum mismatch.'

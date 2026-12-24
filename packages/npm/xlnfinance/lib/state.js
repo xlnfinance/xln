@@ -3,10 +3,12 @@ import {
   chmodSync,
   closeSync,
   existsSync,
+  fsyncSync,
   mkdirSync,
   openSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
@@ -47,6 +49,7 @@ const makePaths = (mode) => {
     jurisdictions: join(stateDir, 'jurisdictions.json'),
     log: join(stateDir, 'xln.log'),
     pid: join(stateDir, 'daemon.json'),
+    lastProgram: join(stateDir, 'last-program.json'),
     runtimeSeed: join(stateDir, 'runtime-seed'),
     authSeed: join(stateDir, 'runtime-auth-seed'),
     controlToken: join(stateDir, 'control-token'),
@@ -64,6 +67,24 @@ const ensureStateDirectory = (paths = PATHS) => {
   chmodSync(paths.stateDir, 0o700);
 };
 
+/** On the disk before it is used: a power cut could otherwise leave an empty file under this name. */
+const writeNewFile = (path, text) => {
+  const descriptor = openSync(path, 'wx', 0o600);
+  try {
+    writeFileSync(descriptor, text);
+    fsyncSync(descriptor);
+  } finally {
+    closeSync(descriptor);
+  }
+};
+
+const writePrivateJson = (path, value) => {
+  const temporary = `${path}.${process.pid}.tmp`;
+  rmSync(temporary, { force: true });
+  writeNewFile(temporary, `${JSON.stringify(value, null, 2)}\n`);
+  renameSync(temporary, path);
+};
+
 export const readOrCreateSecret = (path, prefix, paths = PATHS) => {
   ensureStateDirectory(paths);
   try {
@@ -76,9 +97,7 @@ export const readOrCreateSecret = (path, prefix, paths = PATHS) => {
   }
   const value = `${prefix}:${randomBytes(32).toString('hex')}`;
   try {
-    const descriptor = openSync(path, 'wx', 0o600);
-    writeFileSync(descriptor, `${value}\n`);
-    closeSync(descriptor);
+    writeNewFile(path, `${value}\n`);
     return value;
   } catch (error) {
     if (error?.code !== 'EEXIST') throw error;
@@ -108,23 +127,19 @@ export const readDaemonMetadata = (paths = PATHS) => {
 
 export const writeDaemonMetadata = (metadata, paths = PATHS) => {
   ensureStateDirectory(paths);
-  const temporary = `${paths.pid}.${process.pid}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify(metadata, null, 2)}\n`, { mode: 0o600 });
-  renameSync(temporary, paths.pid);
-  chmodSync(paths.pid, 0o600);
+  writePrivateJson(paths.pid, metadata);
 };
+
+/** The last program that worked on this store, and the words that start it. It outlives a stop and a failed update. */
+export const readLastProgram = (paths) =>
+  existsSync(paths.lastProgram) ? JSON.parse(readFileSync(paths.lastProgram, 'utf8')) : null;
+
+export const writeLastProgram = (program, paths) => writePrivateJson(paths.lastProgram, program);
 
 export const openDaemonLog = (paths = PATHS) => {
   ensureStateDirectory(paths);
   mkdirSync(dirname(paths.log), { recursive: true });
   return openSync(paths.log, 'a', 0o600);
-};
-
-const writePrivateJson = (path, value) => {
-  const temporary = `${path}.${process.pid}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
-  renameSync(temporary, path);
-  chmodSync(path, 0o600);
 };
 
 const validateTestnetConfig = (config) => {

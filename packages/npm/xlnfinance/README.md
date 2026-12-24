@@ -17,6 +17,8 @@ daemon interrupts payment receipt.
 
 After a restart of the computer start the node again: nothing starts it for you.
 When a newer version is installed, the next start replaces the running older one.
+The old node first ends with a checkpoint. If the new one cannot start, it says why,
+deletes nothing and names the last version that worked with the store.
 
 The public testnet is sometimes started anew. The node then says that its store
 belongs to an old testnet. `set-aside-testnet` renames this store, so that the next
