@@ -681,10 +681,10 @@ test(
     await expect(page).toHaveURL(/\/ui\/$/);
     expect(sockets).toEqual([]);
     await page.getByRole('button', { name: 'Load runtime list', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Validate & attach', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Check and add', exact: true })).toBeVisible();
     expect(sockets).toEqual([]);
     await expect(page.getByText(h2Endpoint.wsUrl, { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Validate & attach', exact: true }).click();
+    await page.getByRole('button', { name: 'Check and add', exact: true }).click();
     const summary = await readRuntimeImportSummary(page);
     expect(summary.ok).toBe(true);
     expect(summary.failedCount).toBe(0);
@@ -793,7 +793,7 @@ test(
       expect(importUrl.href).not.toContain('xlnra1.');
       await page.goto(importUrl.href, { waitUntil: 'domcontentloaded' });
       await page.getByRole('button', { name: 'Load runtime list', exact: true }).click();
-      await page.getByRole('button', { name: 'Validate & attach', exact: true }).click();
+      await page.getByRole('button', { name: 'Check and add', exact: true }).click();
       const summary = await readRuntimeImportSummary(page);
       expect(summary.ok).toBe(true);
       expect(summary.entries.length).toBeGreaterThanOrEqual(5);
