@@ -332,7 +332,8 @@ describe('real process storage crash recovery', () => {
               submitReplica!.hankoWitness!.keys().next().value!,
               entityId,
               restored,
-              { registeredBoardHash: certifiedBoardHash },
+              // A company number belongs to one network, so the restored state says which.
+              { registeredBoardHash: certifiedBoardHash, observerState: submitReplica!.state },
             )).valid
           : false).toBe(true);
         expect(submitReplica?.jSubmitState).toMatchObject({
