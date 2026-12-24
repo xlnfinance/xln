@@ -40,7 +40,7 @@ function Transfer({ value, id, title }: { value: string; id: string; title: stri
           onFocus={e => e.target.select()}
         />
       </label>
-      <CopyId value={value} label={title} head={8} tail={4} />
+      <CopyId value={value} label={title} text="Copy" />
     </div>
   );
 }

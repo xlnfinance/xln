@@ -45,7 +45,7 @@ function CorporatePassportCard({ passport, canDiscuss }: { passport: CorporatePa
 	].filter(board => board.until > passport.currentUnix);
 	const div = passport.dividendCapTable;
 	return (
-		<div className="card" data-testid="corporate-passport" style={{ marginTop: 14 }}>
+		<div className="card" data-testid="corporate-passport">
 			<div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
 				<h3 className="caps" style={{ margin: 0 }}>Corporate Passport · #{passport.entityNumber.toString()}</h3>
 				<span className="chip hub">

@@ -92,7 +92,7 @@ export function BoardroomPanel({
 	};
 
 	return (
-		<div className="card" data-testid="boardroom-panel" style={{ marginTop: 14 }}>
+		<div className="card" data-testid="boardroom-panel">
 			<div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
 				<h3 className="caps" style={{ margin: 0 }}>Boardroom &amp; Resolutions</h3>
 				<span className="chip hub" data-testid="boardroom-seat-role">
