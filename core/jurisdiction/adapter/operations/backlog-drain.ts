@@ -48,9 +48,12 @@ const readChainHead = async (read: () => Promise<number>): Promise<number> => {
   }
 };
 
-const captureTrustedJWatcherTargets = async (env: RuntimeReplica): Promise<CapturedJWatcherTarget[]> => {
+const captureTrustedJWatcherTargets = async (
+  env: RuntimeReplica,
+  adapters: readonly JAdapter[],
+): Promise<CapturedJWatcherTarget[]> => {
   const targets: CapturedJWatcherTarget[] = [];
-  for (const adapter of getUniqueWatcherAdapters(env)) {
+  for (const adapter of adapters) {
     if (
       !adapter.pollNow ||
       !adapter.getCurrentBlockNumber ||
@@ -147,8 +150,9 @@ const pollCapturedTargets = async (
 export const drainJWatcherBacklog = async (
   env: RuntimeReplica,
   processFrame: ProcessRuntimeFrame,
+  adapters: readonly JAdapter[] = getUniqueWatcherAdapters(env),
 ): Promise<JWatcherDrainStatus[]> => {
-  const targets = await captureTrustedJWatcherTargets(env);
+  const targets = await captureTrustedJWatcherTargets(env, adapters);
   if (targets.length === 0) {
     if ((env.runtimeMempool?.entityInputs.length ?? 0) > 0) await processFrame(env);
     return [];
@@ -172,4 +176,28 @@ export const drainJWatcherBacklog = async (
     await pollCapturedTargets(targets, statuses);
     await processFrame(env);
   }
+};
+
+/**
+ * A payment with a lock takes its deadline from the newest block that this wallet has read. A wallet that was closed, or
+ * slept with its laptop, would sign one that is over for the hub, which sends the money back as `deadline_unsafe`.
+ *
+ * For a Runtime whose loop is running. That loop stays the only writer of frames: this only polls the watcher, which
+ * joins a poll that is under way, and waits. Other networks are not asked, so a dead one holds back no payment here.
+ */
+export const readChainBeforePaying = async (
+  env: RuntimeReplica,
+  jurisdiction: string,
+  { unlessReadWithinMs = 0 }: { unlessReadWithinMs?: number } = {},
+): Promise<void> => {
+  const adapter = env.infrastructure?.liveJAdapters?.get(jurisdiction);
+  if (!adapter) return;
+  // The wall clock goes on while a computer sleeps.
+  const readAtMs = adapter.getHeadMovedAtMs?.() ?? 0;
+  if (Date.now() - readAtMs < unlessReadWithinMs) return;
+  const runningLoop: ProcessRuntimeFrame = async current => {
+    await sleep(J_WATCHER_DRAIN_RETRY_DELAY_MS / 4);
+    return current;
+  };
+  await drainJWatcherBacklog(env, runningLoop, [adapter]);
 };

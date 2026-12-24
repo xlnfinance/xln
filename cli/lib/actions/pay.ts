@@ -1,3 +1,4 @@
+import { readChainBeforePaying } from '../../../core/jurisdiction/adapter/operations/backlog-drain';
 import { buildPaymentRuntimeInput } from '../../../core/node/api/payments/command';
 import type { CliSession } from '../session';
 import { submitQueued } from '../session';
@@ -53,6 +54,7 @@ export const sendPayment = async (
     description?: string;
   },
 ): Promise<number> => {
+  if (args.mode === 'instant' || args.mode === 'async') await readChainBeforePaying(session.env, session.jurisdictionName);
   const route = resolveSimpleRoute(session, args.to, args.hub);
   const paysHubs = args.mode !== 'direct';
   if (paysHubs) await ensureCliPaymentProfiles(session, route);

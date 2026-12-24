@@ -1,11 +1,12 @@
-import { sendRuntimeInput } from '../commands';
+import { sendRuntimeInput, WalletCommandsPausedError } from '../commands';
+import { getXLN } from '../xln-loader';
 import { withPerfWatchdog } from '../perf-watchdog';
 import { paymentSubmissionKey } from './payment-receipt-view';
 import { useReceipts } from './receipt-state';
 import type { PaymentDeliveryMode } from '@xln/core/node/api/public/runtime-module';
 import type { RuntimeAdapterPaymentRoutesResponse, RuntimeAdapterSendResult } from '@xln/core/node/api/runtime-adapter/types';
 import { buildPaymentRuntimeInput, type PaymentRouteQuote } from '@xln/core/node/api/payments/command';
-import { requireAdapter } from '../adapter';
+import { getEmbeddedEnv, requireAdapter } from '../adapter';
 import { routeKey, routeTimings } from './route-timings';
 
 export type { PaymentRouteQuote };
@@ -94,6 +95,24 @@ export function routeModeError(route: PaymentRouteQuote | null, mode: PaymentDel
 	return null;
 }
 
+/** An open wallet reads every few seconds. Longer than this means that the page slept or its node was silent. */
+const CHAIN_READ_RECENTLY_MS = 30_000;
+
+/** Opening the wallet waits for the chain already. This is for a page that wakes up with its laptop. */
+async function readChainAfterSleep(entityId: string): Promise<void> {
+	const env = getEmbeddedEnv();
+	const owner = env && Array.from(env.state.eReplicas.values())
+		.find(replica => replica.entityId.toLowerCase() === entityId.toLowerCase());
+	const network = owner?.state.config.jurisdiction?.name;
+	if (!env || !network) return;
+	try {
+		await (await getXLN()).readChainBeforePaying(env, network, { unlessReadWithinMs: CHAIN_READ_RECENTLY_MS });
+	} catch (error) {
+		console.warn('[payment] the chain could not be read, so nothing was sent', error);
+		throw new WalletCommandsPausedError('j-catchup');
+	}
+}
+
 /** The exact RuntimeInput the SvelteKit PaymentPanel submits, through the same adapter command lane. */
 export async function submitPayment(input: {
 	entityId: string;
@@ -121,6 +140,7 @@ export async function submitPayment(input: {
 		})
 		: null;
 	try {
+		if (input.deliveryMode === 'instant' || input.deliveryMode === 'async') await readChainAfterSleep(input.entityId);
 		return await withPerfWatchdog('payment', () => sendRuntimeInput(runtimeInput, { expectedAdapter: adapter }));
 	} catch (error) {
 		dropTiming?.();

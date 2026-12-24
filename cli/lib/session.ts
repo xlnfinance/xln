@@ -15,7 +15,6 @@ import {
   waitForRuntimeWorkDrained,
   waitForRuntimeInputCommitted,
 } from '../../core/runtime.ts';
-import { drainJWatcherBacklog } from '../../core/jurisdiction/adapter/operations/backlog-drain';
 import type { RuntimeInput, RuntimeReplica } from './runtime-types';
 import {
   fetchJurisdictions,
@@ -329,16 +328,6 @@ export const openSession = async (
       gossipPollMs: 5_000,
     });
     await waitUntil(() => getP2PState(env).connected, 'CLI relay connection', 15_000);
-  }
-
-  if (options.startLoop !== false) {
-    // A payment takes its deadline from the newest block that this wallet has read. A wallet that was closed for a few
-    // minutes would sign one that is over for the hub, which sends the money back as `deadline_unsafe`.
-    // The running loop commits the frames.
-    await drainJWatcherBacklog(env, async current => {
-      await sleep(50);
-      return current;
-    });
   }
 
   return {

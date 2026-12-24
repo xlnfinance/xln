@@ -111,7 +111,7 @@ export { ensurePendingNumberedRegistrationsResumed } from '../../../runtime/regi
 export type { JAdapter, JAdapterConfig, JAdapterMode, JEvent } from '../../../jurisdiction/adapter';
 export { applyJEventsToEnv, buildJEventsRuntimeInput } from '../../../jurisdiction/adapter/watcher';
 export { getJWatcherDrainStatus, isJWatcherDrainComplete, observeJWatcherDrainProgress, getJWatcherDrainProgressKey } from '../../../jurisdiction/adapter/operations/backlog-drain-status';
-export { drainJWatcherBacklog } from '../../../jurisdiction/adapter/operations/backlog-drain';
+export { drainJWatcherBacklog, readChainBeforePaying } from '../../../jurisdiction/adapter/operations/backlog-drain';
 export { setRuntimeDeliveryReady } from '../../../runtime/envelope/p2p-lifecycle';
 export { getMemberSyncDueAt } from '../../../entity/consensus/authority/member-sync';
 export { assertRuntimeCommandReady } from '../../../runtime/replica/lifecycle';
