@@ -1,4 +1,4 @@
-import { receiveLane, type CreditWindow } from '../../runtime/financial/receive-capacity';
+import { hasDollarValue, receiveLane, type CreditWindow } from '../../runtime/financial/receive-capacity';
 import { getAssetUsdMicros } from '$lib/utils/assetPricing';
 import { asTokenDecimals } from '@xln/core/account/tx/units';
 import { formatAmount } from '../../runtime/format';
@@ -26,7 +26,7 @@ export type Position = ReturnType<typeof position>;
 const min = (a: bigint, b: bigint) => (a < b ? a : b);
 const positive = (n: bigint) => (n > 0n ? n : 0n);
 
-// Use the committed evaluation, which prices marginal debt against quote depth.
+// The committed evaluation decides how much credit is left.
 // The catalog rate below only aligns rails, never authorizes credit.
 export function cappedPosition(token: AccountTokenView, frozen: boolean, policy: CreditWindow | null) {
   const row = position(token, frozen);
@@ -50,44 +50,36 @@ export function accountScale(
     m.verified ? getAssetUsdMicros(m.symbol) * 10n ** BigInt(precision - m.decimals) : 0n,
   );
   if (!weights.length || weights.some(w => w <= 0n)) return null;
-  const rows = tokens.map(token => cappedPosition(token, frozen, policy));
-  // A market quote may buy more units than the catalog price implies.
-  // Clip only the drawn credit segment to keep it within the shared rail.
-  const pool =
-    policy && policy.usdCreditLimitMinor !== null ? positive(policy.usdRemainingMinor ?? 0n) * 10n ** BigInt(precision) : null;
-  const scaled = rows.map((row, i) => {
+  const rows = tokens.map((token, i) => {
+    const row = cappedPosition(token, frozen, policy);
     const w = valueAt(weights, i);
-    const parts = row.parts.map((amount, segment) => {
-      const value = amount * w;
-      return segment === 5 && pool !== null ? min(value, pool) : value;
-    });
-    const nonCredit = positive(row.incoming - valueAt(row.parts, 5)) * w;
     return {
-      parts,
+      parts: row.parts.map(amount => amount * w),
       out: row.out * w,
-      incoming: pool !== null ? min(row.incoming * w, nonCredit + pool) : row.incoming * w,
+      incoming: row.incoming * w,
       signed: row.signed * w,
       ownLimit: row.ownLimit * w,
       peerLimit: row.peerLimit * w,
     };
   });
-  const first = scaled[0];
+  const first = rows[0];
   if (!first) return null;
-  const sum = (read: (p: Position) => bigint) =>
-    rows.reduce((total, p, i) => total + read(p) * valueAt(weights, i), 0n);
+  const sum = (read: (p: Position) => bigint, of = rows) => of.reduce((total, p) => total + read(p), 0n);
   const total = {
-    parts: first.parts.map((_, i) => scaled.reduce((amount, row) => amount + valueAt(row.parts, i), 0n)),
+    parts: first.parts.map((_, i) => sum(p => valueAt(p.parts, i))),
     out: sum(p => p.out),
     incoming: sum(p => p.incoming),
     signed: sum(p => p.signed),
     ownLimit: sum(p => p.ownLimit),
     peerLimit: sum(p => p.peerLimit),
   };
-  if (pool !== null) {
-    // One shared pool. Each asset can consume it, but the summary counts it once.
-    const nonCredit = sum(row => positive(row.incoming - valueAt(row.parts, 5)));
-    total.incoming = min(total.incoming, nonCredit + pool);
-    total.parts[5] = min(valueAt(total.parts, 5), pool);
+  if (policy && policy.usdRemainingMinor !== null) {
+    // One shared pool. Each asset with a dollar value can consume it, but the summary counts it once.
+    const pool = policy.usdRemainingMinor * 10n ** BigInt(precision);
+    const sharing = rows.filter((_, i) => hasDollarValue(policy, tokens[i]?.tokenId));
+    const beyondPool = (read: (p: Position) => bigint) => positive(sum(read, sharing) - pool);
+    total.parts[5] = valueAt(total.parts, 5) - beyondPool(p => valueAt(p.parts, 5));
+    total.incoming -= beyondPool(p => min(p.incoming, valueAt(p.parts, 5)));
   }
   const usd = (value: bigint) => {
     const abs = value < 0n ? -value : value;
@@ -96,7 +88,7 @@ export function accountScale(
     if (abs && micros < 10000n) return sign + '<$0.01';
     return sign + '$' + formatAmount(micros, asTokenDecimals(6), 2);
   };
-  return { rows: scaled, total, weights, usd };
+  return { rows, total, weights, usd };
 }
 
 export function geometry(row: Position, scale: Position) {

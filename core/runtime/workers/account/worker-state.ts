@@ -1,6 +1,6 @@
 import type { AccountConsensusContext } from '../../../account/consensus/context';
 import {
-  createWorkerCreditorPolicyHooks,
+  createCreditorPolicyHooks,
   type WorkerCreditorPolicySnapshot,
 } from '../../../account/credit-policy';
 import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
@@ -217,7 +217,11 @@ export const createWorkerConsensusContext = (
   resolveSettlementBoardAuthority: async (sourceEntityId, certifiedBoardHash) =>
     certifiedBoardHash ?? worker.settlementBoardAuthorities.get(sourceEntityId.toLowerCase()),
   ...(creditorPolicySnapshot
-    ? createWorkerCreditorPolicyHooks(worker.ownerEntityId, timestamp, creditorPolicySnapshot)
+    ? createCreditorPolicyHooks({
+        entityId: worker.ownerEntityId,
+        config: { jurisdiction: creditorPolicySnapshot },
+        accountCreditPolicies: creditorPolicySnapshot.policies,
+      })
     : {}),
 });
 

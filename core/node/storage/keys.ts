@@ -11,9 +11,9 @@ const strictUtf8Decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: tru
  * migration readers: an incompatible database is rejected and the operator
  * starts a new network instead of replaying ambiguous historical bytes.
  */
-// Version 10 stores pending J claims by height, cumulative swap fills and the
-// highest reveal ratio per registry slot. Earlier formats require a fresh testnet.
-export const STORAGE_SCHEMA_VERSION = 10;
+// Version 11 stores no market prices in an Entity: its dollar limits use the
+// committed rate. Earlier formats require a fresh testnet.
+export const STORAGE_SCHEMA_VERSION = 11;
 
 export const STORAGE_FRAME_FORMAT = Object.freeze({
   schemaVersion: STORAGE_SCHEMA_VERSION,

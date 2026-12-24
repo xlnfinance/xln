@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { decodeRscoreAccountStateTrees } from '../../rscore/checkpoint/checkpoint-restore-state';
-import { assertStorageSchemaVersion } from '../../node/storage/keys';
+import { assertStorageSchemaVersion, STORAGE_SCHEMA_VERSION } from '../../node/storage/keys';
 
 const trees = (rows: unknown[]) => decodeRscoreAccountStateTrees([[], [], rows, [], [], [], [], [], [], []]);
 
@@ -18,6 +18,6 @@ test('retired revolving-credit and unknown intent tags are rejected', () => {
 
 test('both pre-integration tag-7 histories are rejected at the canonical storage boundary', () => {
   expect(() => assertStorageSchemaVersion(5, 'storage-head'))
-    .toThrow('STORAGE_SCHEMA_MISMATCH:stored=5:current=10:boundary=storage-head');
-  expect(assertStorageSchemaVersion(10, 'storage-head')).toBe(10);
+    .toThrow(`STORAGE_SCHEMA_MISMATCH:stored=5:current=${STORAGE_SCHEMA_VERSION}:boundary=storage-head`);
+  expect(assertStorageSchemaVersion(STORAGE_SCHEMA_VERSION, 'storage-head')).toBe(STORAGE_SCHEMA_VERSION);
 });

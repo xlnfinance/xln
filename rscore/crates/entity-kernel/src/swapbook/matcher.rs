@@ -108,7 +108,6 @@ pub(crate) struct PreparedOrderbookStage {
     effects: OrderbookEffects,
     effect_slots: Vec<Option<OrderbookEffects>>,
     jobs: Vec<OrderbookPairJob>,
-    cancelled_pairs: BTreeSet<String>,
 }
 
 pub(crate) struct ValidatedOrderbookStage {
@@ -117,41 +116,6 @@ pub(crate) struct ValidatedOrderbookStage {
 }
 
 impl PreparedOrderbookStage {
-    pub(crate) fn previous_prices(
-        &self,
-        current_state: &OrderbookState,
-    ) -> crate::credit_policy::PreviousPrices {
-        let mut map: crate::credit_policy::PreviousPrices = self
-            .jobs
-            .iter()
-            .flat_map(|job| {
-                job.pair_ids.iter().map(move |key| {
-                    let prices = job
-                        .state
-                        .books
-                        .get(key)
-                        .into_iter()
-                        .flat_map(|book| &book.orders)
-                        .map(|(id, order)| (id.clone(), order.price_ticks.clone()))
-                        .collect();
-                    (key.clone(), prices)
-                })
-            })
-            .collect();
-        for key in &self.cancelled_pairs {
-            map.entry(key.clone()).or_insert_with(|| {
-                current_state
-                    .books
-                    .get(key)
-                    .into_iter()
-                    .flat_map(|book| &book.orders)
-                    .map(|(id, order)| (id.clone(), order.price_ticks.clone()))
-                    .collect()
-            });
-        }
-        map
-    }
-
     pub(crate) fn take_jobs(&mut self) -> Vec<OrderbookPairJob> {
         std::mem::take(&mut self.jobs)
     }
@@ -672,7 +636,6 @@ fn apply_cancel_requests(
     state: &mut OrderbookState,
     deltas: &[SameJOutputDelta],
     effects: &mut OrderbookEffects,
-    cancelled_pairs: &mut BTreeSet<String>,
 ) -> Result<(), EntityKernelError> {
     for delta in deltas {
         let SameJOutputDelta::CancelRequest {
@@ -688,9 +651,7 @@ fn apply_cancel_requests(
         {
             continue;
         }
-        if let Some(pair) = remove_committed(state, account_id, offer_id)? {
-            cancelled_pairs.insert(pair);
-        }
+        remove_committed(state, account_id, offer_id)?;
         queue_cancel(
             state,
             effects,
@@ -1893,8 +1854,7 @@ pub(crate) fn prepare_orderbook_outputs(
     apply_final_offer_index(state, deltas, entity_id);
     let mut resume_pairs = BTreeSet::new();
     let suppressed = apply_removes(state, deltas, &mut resume_pairs)?;
-    let mut cancelled_pairs = BTreeSet::new();
-    apply_cancel_requests(state, deltas, &mut effects, &mut cancelled_pairs)?;
+    apply_cancel_requests(state, deltas, &mut effects)?;
     let upserts = sorted_upserts(deltas, entity_id)?;
     let mut effect_slots = (0..upserts.len())
         .map(|_| None)
@@ -2048,7 +2008,6 @@ pub(crate) fn prepare_orderbook_outputs(
         effects,
         effect_slots,
         jobs: group_capacity_jobs(jobs),
-        cancelled_pairs,
     })
 }
 

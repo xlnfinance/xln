@@ -27,7 +27,9 @@ import { inspectSnapshotGraphRows } from '../../../node/storage/read/integrity/s
 import { verifyLiveStorageIntegrity } from '../../../node/storage/read/integrity/live';
 import { loadEntityStatesAtHeightFromStorage } from '../../../node/storage/read/read';
 import { hydrateEntityStatesFromDocs } from '../../../node/storage/read/hydration';
+import { STORAGE_ENTITY_FIELD_TAG } from '../../../node/storage/schema/entity/field-tags';
 import {
+  decodeEntityGraphManifest,
   prepareEntityStorageLayout,
   readEntityStorageLayout,
 } from '../../../node/storage/schema/entity/layout';
@@ -271,6 +273,18 @@ test('growing crontab hooks persist as bounded dirty Patricia rows', async () =>
   const restored = await readEntityStorageLayout(db, entityId, keyLiveEntity(entityId));
   expect(restored?.doc.crontabState?.hooks.size).toBe(256);
   expect(restored?.doc.crontabState?.hooks.get(changedHook.id)).toEqual(changedHook);
+});
+
+test('a manifest with a retired field tag is refused', () => {
+  const manifest = (tag: number): Buffer => encodeBuffer({
+    schemaVersion: STORAGE_SCHEMA_VERSION,
+    fields: [{ tag, valueHash: `0x${'11'.repeat(32)}`, byteLength: 1, chunkCount: 0 }],
+    trees: [],
+  });
+  expect(decodeEntityGraphManifest(manifest(STORAGE_ENTITY_FIELD_TAG.accountCreditPolicies)).fields).toHaveLength(1);
+  for (const tag of [32, 33, 41, 42]) {
+    expect(() => decodeEntityGraphManifest(manifest(tag))).toThrow(`STORAGE_ENTITY_MANIFEST_FIELD_TAG:${tag}`);
+  }
 });
 
 test('live integrity rejects an Entity field row absent from its manifest', async () => {

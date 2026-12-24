@@ -1,28 +1,22 @@
 use super::*;
-use xln_rscore_engine::credit_policy::{CreditMarket, CreditPolicy, CreditorContext};
-use xln_rscore_protocol::TokenUsdAnchor;
+use xln_rscore_engine::credit_policy::{CreditPolicy, CreditorContext};
+use xln_rscore_protocol::catalog_token_anchor;
 
-fn creditor(limit: u32) -> std::sync::Arc<CreditorContext> {
+pub(super) fn creditor(limit: u64) -> std::sync::Arc<CreditorContext> {
     std::sync::Arc::new(CreditorContext {
         policy: CreditPolicy {
             usd_limit_minor: Some(limit.into()),
             token_hard_limits: [(1, BigInt::from(500_000))].into(),
-            max_quote_age_ms: 300_000,
             max_rebalance_fee_bps: 50,
         },
-        timestamp: CLOCK.entity_timestamp,
-        market: std::sync::Arc::new(CreditMarket {
-            anchors: vec![TokenUsdAnchor {
-                token_id: 1,
-                decimals: 6,
-                usd_micros: 1_000_000,
-            }],
-            ..Default::default()
-        }),
+        anchors: [1, 2]
+            .into_iter()
+            .filter_map(catalog_token_anchor)
+            .collect(),
     })
 }
 
-fn send(party: &mut Party, txs: Vec<AccountTx>) -> Box<ProposedFrame> {
+fn send(party: &mut Party, txs: Vec<AccountTx>) -> IncomingFrame {
     party.account.admit_txs(txs, "credit-policy").unwrap();
     match propose_account_frame(
         &mut party.account,
@@ -33,35 +27,53 @@ fn send(party: &mut Party, txs: Vec<AccountTx>) -> Box<ProposedFrame> {
     )
     .unwrap()
     {
-        ProposalOutcome::Proposed(frame) => frame,
+        ProposalOutcome::Proposed(sent) => incoming_of(&sent.frame, sent.state_hash, sent.hanko),
         other => panic!("expected a proposal, received {other:?}"),
     }
+}
+
+fn receive(party: &mut Party, from: &Party, signed: &IncomingFrame) -> IncomingOutcome {
+    apply_incoming_frame(
+        &mut party.account,
+        &party.identity,
+        from.identity.entity_id(),
+        CLOCK,
+        signed.clone(),
+        &market(),
+    )
+    .unwrap()
+}
+
+fn pay(from: &Party, to: &Party, token: TokenId, amount: i64) -> AccountTx {
+    let mut tx = payment(&from.entity_id, &to.entity_id, amount);
+    let AccountTx::DirectPayment { token_id, .. } = &mut tx else {
+        unreachable!()
+    };
+    *token_id = token;
+    tx
+}
+
+fn sign_credit(creditor: &mut Party, debtor: &mut Party, token_id: TokenId, amount: i64) {
+    let amount = amount.into();
+    let credit = AccountTx::SetCreditLimit { token_id, amount };
+    let now = CLOCK.entity_timestamp;
+    commit_txs_bilaterally(creditor, debtor, vec![credit], now, true, false);
 }
 
 #[test]
 fn refuses_over_cap_without_dispute_or_ack_and_accepts_exact_boundary() {
     for left_pays in [true, false] {
-        let (mut left, mut right) = parties_with_collateral(0);
-        let (sender, receiver) = if left_pays {
-            (&mut left, &mut right)
+        // The collateral is the money of the right side, so only its first 1,000 are no debt.
+        let (mut left, mut right) = parties_with_collateral(1_000);
+        let (sender, receiver, covered) = if left_pays {
+            (&mut left, &mut right, 0)
         } else {
-            (&mut right, &mut left)
+            (&mut right, &mut left, 1_000)
         };
-        let tx = payment(&sender.entity_id, &receiver.entity_id, 101);
+        let tx = payment(&sender.entity_id, &receiver.entity_id, covered + 101);
         let signed = send(sender, vec![tx]);
-        let receive = |party: &mut Party| {
-            apply_incoming_frame(
-                &mut party.account,
-                &party.identity,
-                sender.identity.entity_id(),
-                CLOCK,
-                incoming_of(&signed.frame, signed.state_hash, signed.hanko.clone()),
-                &market(),
-            )
-            .unwrap()
-        };
         receiver.account.set_creditor_context(Some(creditor(100)));
-        let result = receive(receiver);
+        let result = receive(receiver, sender, &signed);
         assert!(
             matches!(&result, IncomingOutcome::Rejected { reason }
             if reason == "ACCOUNT_CREDIT_POLICY_USD_LIMIT_EXCEEDED:used=101:limit=100"),
@@ -69,12 +81,60 @@ fn refuses_over_cap_without_dispute_or_ack_and_accepts_exact_boundary() {
         );
         assert_eq!(receiver.account.current_height(), 0);
         receiver.account.set_creditor_context(Some(creditor(101)));
-        let result = receive(receiver);
+        let result = receive(receiver, sender, &signed);
         assert!(
             matches!(result, IncomingOutcome::Committed { height: 1, .. }),
             "{result:?}"
         );
     }
+}
+
+#[test]
+fn a_weth_debt_inside_the_dollar_limit_needs_no_order_book() {
+    let (mut user, mut hub) = parties_with_collateral(0);
+    let (weth, one_weth) = (TokenId::new(2).unwrap(), 1_000_000_000_000_000_000);
+    sign_credit(&mut hub, &mut user, weth, one_weth);
+    hub.account
+        .set_creditor_context(Some(creditor(50_000_000_000)));
+    let debt = pay(&user, &hub, weth, one_weth);
+    let signed = send(&mut user, vec![debt]);
+    let result = receive(&mut hub, &user, &signed);
+    assert!(
+        matches!(result, IncomingOutcome::Committed { height: 2, .. }),
+        "{result:?}"
+    );
+}
+
+/// The policy cannot price token 4, so its signed units are the only bound,
+/// also while the debt in token 1 is exactly the dollar limit.
+#[test]
+fn a_token_without_a_rate_is_bounded_by_its_signed_units() {
+    let (mut user, mut hub) = parties_with_collateral(0);
+    let unpriced = TokenId::new(4).unwrap();
+    sign_credit(&mut hub, &mut user, unpriced, 1_000);
+    let at_limit = payment(&user.entity_id, &hub.entity_id, 100);
+    let now = CLOCK.entity_timestamp;
+    commit_txs_bilaterally(&mut user, &mut hub, vec![at_limit], now, false, true);
+    hub.account.set_creditor_context(Some(creditor(100)));
+
+    let exact = pay(&user, &hub, unpriced, 1_000);
+    let signed = send(&mut user, vec![exact]);
+    let over = xln_rscore_engine::AccountFrame {
+        txs: vec![pay(&user, &hub, unpriced, 1_001)],
+        ..signed.frame.clone()
+    };
+    let result = receive(&mut hub, &user, &signed_by_left(&user, over));
+    assert!(
+        matches!(&result, IncomingOutcome::DisputeRequired { reason, .. }
+            if reason.contains("Insufficient capacity")
+                && reason.ends_with("need 1001, available 1000")),
+        "{result:?}"
+    );
+    let result = receive(&mut hub, &user, &signed);
+    assert!(
+        matches!(result, IncomingOutcome::Committed { height: 3, .. }),
+        "{result:?}"
+    );
 }
 
 #[test]

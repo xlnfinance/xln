@@ -1,4 +1,19 @@
-const explanations: Array<[string, string]> = [
+/** A refused dollar limit names itself in millionths of a dollar. */
+const dollarLimit = (message: string): string => {
+  const limit = Number(/:limit=(\d+)/.exec(message)?.[1]) / 1e6;
+  return Number.isFinite(limit) ? ` of $${limit.toLocaleString('en-US', { maximumFractionDigits: 6 })}` : '';
+};
+
+const explanations: Array<[string, string | ((message: string) => string)]> = [
+  ['ACCOUNT_CREDIT_POLICY_USD_LIMIT_EXCEEDED', message => `The hub would owe you more than your limit${dollarLimit(message)}. Raise the limit or receive less.`],
+  ['ACCOUNT_CREDIT_POLICY_TOKEN_CAP_EXCEEDED', 'The hub would owe you more than your limit for this token. Raise the limit or receive less.'],
+  // This one carries the refusal that it waited out, so it stands first.
+  ['CROSS_J_TARGET_READINESS_TIMEOUT', 'No order was placed. The hub on the other network has not confirmed the new limit yet. Try again in a moment.'],
+  ['CROSS_J_TARGET_INBOUND_NOT_READY', 'You cannot receive that much there yet. Raise the limit or receive less.'],
+  ['SWAP_COMMAND_SOURCE_CAPACITY_INSUFFICIENT', 'You do not have that much free in this account. Pay less or add money.'],
+  ['SWAP_COMMAND_INBOUND_CREDIT_LIMIT_EXCEEDED', 'This amount is too large to receive. Enter a smaller one.'],
+  ['SWAP_COMMAND_ORDER_TOO_SMALL', 'This amount is too small to trade. Enter a larger one.'],
+  ['SWAP_HUB_SIGNER_UNAVAILABLE', 'The hub cannot be reached right now. Try again in a moment.'],
   ['ACCOUNT_DISPUTE_GAS_BUDGET_EXCEEDED', 'This account has reached its dispute gas budget. Wait for pending payments to finish or close swap orders before adding more obligations, or use another account. The limit keeps newly signed proofs within the 5 million gas budget.'],
   ['BRAINVAULT_WORKER_LOAD_FAILED', 'The browser could not start key derivation. Check that the wallet server is running, then reload the page and retry.'],
   ['OWNER_RUNTIME_MISMATCH', 'These endpoints belong to different runtimes. Select a destination offered by the same hub operator.'],
@@ -24,10 +39,15 @@ const explanations: Array<[string, string]> = [
   ['Failed to fetch', 'The service could not be reached. Check your connection and whether the local stack is running.'],
 ];
 
+const explanationOf = (message: string): string | undefined => {
+  const text = explanations.find(([code]) => message.includes(code))?.[1];
+  return typeof text === 'function' ? text(message) : text;
+};
+
 /** The sentence together with the complete diagnostic, for screens without a disclosure. */
 export function explainWalletError(message: string): string {
-  const match = explanations.find(([code]) => message.includes(code));
-  return match && !message.includes(match[1]) ? `${match[1]}\n${message}` : message;
+  const known = explanationOf(message);
+  return known && !message.includes(known) ? `${known}\n${message}` : message;
 }
 
 const UNKNOWN_FAILURE = 'Something went wrong. Try again, or reload the page if it keeps failing.';
@@ -36,8 +56,8 @@ const LONG_HEX = /0x[0-9a-fA-F]{16,}/g;
 const RAW = /\b[A-Z0-9]+(?:_[A-Z0-9]+)+\b|[[{]\s*["{]|\bHTTP\s?\d{3}\b|\b[A-Za-z]+=/;
 
 function plainSentence(message: string): string {
-  const known = explanations.find(([code]) => message.includes(code));
-  if (known) return known[1];
+  const known = explanationOf(message);
+  if (known) return known;
   const text = message
     .replace(/^[A-Z0-9]+(?:_[A-Z0-9]+)+:\s+/, '')
     .replace(LONG_HEX, id => `${id.slice(0, 6)}…${id.slice(-4)}`);

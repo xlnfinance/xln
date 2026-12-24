@@ -101,6 +101,7 @@ const AUTO_FIT_PX = 560;
 const autoFitPx = (): number =>
   Math.min(AUTO_FIT_PX, Math.max(240, (typeof window === 'undefined' ? AUTO_FIT_PX : window.innerWidth) - 56));
 const PLACES_KEY = 'xln-ui-places';
+const HIDDEN_ORDERS_KEY = 'xln-ui-hidden-orders';
 
 export const USD_PER_PX_MIN = 1;
 export const USD_PER_PX_MAX = 1000;
@@ -198,6 +199,16 @@ function readInitialPlaces(): PlaceVisibility {
   }
 }
 
+/** A value that cannot be read only shows hidden rows again. */
+function readHiddenOrders(): string[] {
+  try {
+    const parsed: unknown = JSON.parse(getStoredItem(HIDDEN_ORDERS_KEY) ?? '[]');
+    return Array.isArray(parsed) ? parsed.filter(id => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
 let toastSeq = 0;
 
 type AppState = {
@@ -232,6 +243,10 @@ type AppState = {
 
   places: PlaceVisibility;
   setPlaceVisible: (place: PlaceKey, visible: boolean) => void;
+
+  /** Orders that did not open and that the person took off the list. */
+  hiddenOrders: readonly string[];
+  hideOrder: (orderId: string) => void;
 
   vaults: VaultMeta[];
   activeVaultId: string | null;
@@ -358,6 +373,14 @@ export const useApp = create<AppState>((set, get) => ({
     const places = { ...get().places, [place]: visible };
     localStorage.setItem(PLACES_KEY, JSON.stringify(places));
     set({ places });
+  },
+
+  hiddenOrders: readHiddenOrders(),
+  hideOrder: orderId => {
+    // Old orders leave the view by themselves, so a short memory is enough.
+    const hiddenOrders = [...get().hiddenOrders, orderId].slice(-100);
+    localStorage.setItem(HIDDEN_ORDERS_KEY, JSON.stringify(hiddenOrders));
+    set({ hiddenOrders });
   },
 
   vaults: readStoredVaults(),

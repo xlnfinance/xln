@@ -55,7 +55,7 @@ test('per-hub defaults express 50k USD once across assets and a strict half-perc
   expect(parseLimits({ ...fields, feePercent: '0' }, initial, catalog, decimals).maxRebalanceFeeBps).toBe(0);
 });
 
-test('CreditPolicy baseline detects background fee, hard-limit, and maxQuoteAgeMs changes', () => {
+test('CreditPolicy baseline detects background fee and hard-limit changes', () => {
   const entityId = '0x' + '11'.repeat(32);
   const counterpartyId = '0x' + '22'.repeat(32);
   const makeEval = (overrides: Partial<AccountCreditorEvaluation> = {}): AccountCreditorEvaluation => ({
@@ -67,9 +67,8 @@ test('CreditPolicy baseline detects background fee, hard-limit, and maxQuoteAgeM
     usdCreditLimitMinor: 1_000_000_000n,
     usdUsedMinor: 0n,
     usdRemainingMinor: 1_000_000_000n,
-    maxQuoteAgeMs: 300_000,
     maxRebalanceFeeBps: 50,
-    policyFingerprint: 'v1|usd=1000000000|age=300000|fee=50|ts=1000|caps=1:500000000',
+    policyFingerprint: 'usd=1000000000|fee=50|ts=1000|caps=1:500000000',
     tokens: [
       {
         tokenId: 1,
@@ -77,8 +76,6 @@ test('CreditPolicy baseline detects background fee, hard-limit, and maxQuoteAgeM
         peerCreditLimitMinor: 1_000_000_000n,
         hardLimitMinor: 500_000_000n,
         usdMinor: 0n,
-        quoteStatus: 'usd_anchor',
-        quoteUpdatedAt: null,
       },
     ],
     ...overrides,
@@ -87,13 +84,11 @@ test('CreditPolicy baseline detects background fee, hard-limit, and maxQuoteAgeM
   const baseline = {
     entityId: p0.entityId,
     counterpartyId: p0.counterpartyId,
-    maxQuoteAgeMs: p0.maxQuoteAgeMs,
     policyFingerprint: p0.policyFingerprint,
     limits: configuredLimits(p0),
   };
   expect(isCreditPolicyChangedSinceOpen(baseline, p0, entityId, counterpartyId)).toBe(false);
   expect(isCreditPolicyChangedSinceOpen(baseline, makeEval({ maxRebalanceFeeBps: 0 }), entityId, counterpartyId)).toBe(true);
-  expect(isCreditPolicyChangedSinceOpen(baseline, makeEval({ maxQuoteAgeMs: 60_000 }), entityId, counterpartyId)).toBe(true);
   const firstToken = p0.tokens[0];
   if (!firstToken) throw new Error('TEST_TOKEN_MISSING');
   expect(
@@ -106,7 +101,7 @@ test('CreditPolicy baseline detects background fee, hard-limit, and maxQuoteAgeM
       counterpartyId,
     ),
   ).toBe(true);
-  expect(isCreditPolicyChangedSinceOpen(baseline, makeEval({ policyFingerprint: 'v1|usd=0|age=300000|fee=50|ts=1001|caps=1:500000000' }), entityId, counterpartyId)).toBe(true);
+  expect(isCreditPolicyChangedSinceOpen(baseline, makeEval({ policyFingerprint: 'usd=0|fee=50|ts=1001|caps=1:500000000' }), entityId, counterpartyId)).toBe(true);
   expect(isCreditPolicyChangedSinceOpen(baseline, p0, '0x' + '33'.repeat(32), counterpartyId)).toBe(true);
 });
 
@@ -116,9 +111,9 @@ test('CreditLimitForm shows stale alert and disables editing when changed prop i
       limits: previous,
       decimals,
       catalog,
+      uncounted: [],
       disabled: false,
       changed: true,
-      canRefresh: false,
       onClose: () => {},
       onSave: async () => {},
     }),
@@ -133,12 +128,29 @@ test('CreditLimitForm shows stale alert and disables editing when changed prop i
       limits: previous,
       decimals,
       catalog,
+      uncounted: [],
       disabled: false,
       changed: false,
-      canRefresh: false,
       onClose: () => {},
       onSave: async () => {},
     }),
   );
   expect(freshHtml).not.toContain('Limits changed. Reopen to review.');
+  expect(freshHtml).not.toContain('Not counted in your dollar limit');
+});
+
+test('the asset caps name the token that the dollar limit does not count', () => {
+  const html = renderToStaticMarkup(
+    createElement(CreditLimitForm, {
+      limits: previous,
+      decimals,
+      catalog,
+      uncounted: [2],
+      disabled: false,
+      onClose: () => {},
+      onSave: async () => {},
+    }),
+  );
+  expect(html.split('Not counted in your dollar limit')).toHaveLength(2);
+  expect(html.indexOf('Not counted in your dollar limit')).toBeGreaterThan(html.indexOf('WETH cap'));
 });

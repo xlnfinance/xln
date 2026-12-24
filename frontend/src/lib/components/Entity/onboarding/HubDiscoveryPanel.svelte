@@ -3,14 +3,13 @@
   Compact sortable list with expandable details.
 -->
 <script lang="ts">
-  import { fetchRelayObservedQuoteBooks } from '../../Trading/observed-quote-books';
   import { onMount } from 'svelte';
-  import { resolveConfiguredApiBase, resolveRelayUrls } from '../../../stores/xlnStore';
+  import { resolveConfiguredApiBase } from '../../../stores/xlnStore';
   import { hubDirectoryLabel, loadHubDirectory, type HubDirectoryEntry } from '../../../utils/onboarding/hub-directory';
   import { asTokenId } from '@xln/core/protocol/units';
   import type { RuntimeReplica, RuntimeInput } from '@xln/core/node/api/public/runtime-module';
   import { errorLog } from '../../../stores/errorLogStore';
-  import { getRuntimeControllerAdapter, runtimeControllerHandle } from '../../../stores/runtimeControllerStore';
+  import { runtimeControllerHandle } from '../../../stores/runtimeControllerStore';
   import {
     getHubOpeningCredit,
     getNonOperatorHubOpeningCredit,
@@ -162,13 +161,6 @@
       // Preload signed gossip/runtime routing metadata first so the initial
       // openAccount does not sit in the local pending queue waiting for pubkey discovery.
       await requireHubReadyForOpenAccount(currentEnv, entityId, hub);
-      const observedQuotes = await fetchRelayObservedQuoteBooks(
-        resolveRelayUrls()[0],
-        hubId,
-        entityJurisdiction,
-        getRuntimeControllerAdapter(),
-        sourceEntityId,
-      );
 
       if (lifetime.signal.aborted || discoveryKey !== hubDiscoveryProjection.discoveryKey) return;
       const latest = currentChoice();
@@ -187,7 +179,6 @@
       autoFor = '';
       await submitRuntimeInput(buildHubOpenAccountRuntimeInput({
         autoCollateral,
-        ...(observedQuotes ? { observedQuotes } : {}),
         sourceEntityId,
         signerId,
         hubEntityId: hub.entityId,

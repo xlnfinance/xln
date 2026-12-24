@@ -140,17 +140,6 @@ describe.skipIf(!existsSync(BINARY))('resident Rust Entity process', () => {
         quoteTokenDecimals: dimensions.wantTokenDecimals,
       });
       state.orderbookExt = ext;
-      state.orderQuotePlacedAt = { '1/2': { [`${counterparty}:offer-a`]: 1, [`${counterparty}:offer-c`]: 1 } };
-    } else {
-      state.observedQuoteBooks = {
-        '1/2': {
-          pairId: '1/2',
-          baseTokenDecimals: 18,
-          quoteTokenDecimals: 6,
-          asks: [{ orderId: 'ask', ownerId: entity('ce'), priceTicks: '25000000', qtyLots: '5000000', placedAt: 1 }],
-          bids: [],
-        },
-      };
     }
     state.accounts.set(counterparty, account);
     state.crontabState = initCrontab();

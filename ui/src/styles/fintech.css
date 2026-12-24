@@ -904,6 +904,10 @@
 	align-items: center;
 	gap: 6px;
 }
+.cross-waiting .rt .t,
+.cross-waiting .rt .s {
+	white-space: normal;
+}
 .cross-order-pulse {
 	width: 6px;
 	height: 6px;

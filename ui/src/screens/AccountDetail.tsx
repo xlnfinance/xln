@@ -1,4 +1,5 @@
 import { CreditPolicy, CreditUsage } from '../components/rcpan/CreditPolicy';
+import { OutsideUsdLimit } from '../components/OutsideUsdLimit';
 import { useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { TermChangeNotice } from '../components/TermChangeNotice';
@@ -249,6 +250,7 @@ export function AccountDetail() {
 								<input className="input big" placeholder="0.00" inputMode="decimal" value={creditText} onChange={event => setCreditText(event.target.value)} autoFocus />
 								<span className="muted">{meta.symbol}</span>
 							</div>
+							<OutsideUsdLimit entityId={wallet.entityId} hubId={account.counterpartyId} tokenId={activeCreditTokenId} />
 						</div>
 						<div className="chips" style={{ marginBottom: 10 }}>
 							{['1000', '5000', '10000'].map(preset => (

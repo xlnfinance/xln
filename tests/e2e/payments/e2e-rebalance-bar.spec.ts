@@ -524,7 +524,7 @@ async function discoverH1H2(page: Page): Promise<{ h1: string; h2: string }> {
 }
 
 // A soft limit alone never authorizes a fee. Opt in only on the account
-// exercised by this suite, preserving its USD ceiling, token caps and quotes.
+// exercised by this suite, preserving its USD ceiling and token caps.
 async function optIntoAutomaticCollateral(page: Page, entityId: string, signerId: string, hubId: string) {
   const readPolicy = () => page.evaluate(({ entityId, signerId, hubId }) => {
     const env = (window as RebalanceWindow).__xln?.env();
@@ -544,7 +544,6 @@ async function optIntoAutomaticCollateral(page: Page, entityId: string, signerId
       ...(tokenHardLimits ? {
         tokenHardLimits: Object.fromEntries(Object.entries(tokenHardLimits).map(([id, amount]) => [id, BigInt(amount)])),
       } : {}),
-      ...(before?.maxQuoteAgeMs === undefined ? {} : { maxQuoteAgeMs: before.maxQuoteAgeMs }),
       maxRebalanceFeeBps: 50,
     },
   }]);

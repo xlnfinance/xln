@@ -3,7 +3,8 @@ import { storeCrossJurisdictionRoute } from '../../../entity/tx/handlers/cross-j
 import { expect, test } from 'bun:test';
 import { getBytes } from 'ethers';
 
-import { normalizeAccountCreditPolicyRecord } from '../../../account/credit-policy';
+import { DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR, normalizeAccountCreditPolicyRecord } from '../../../account/credit-policy';
+import type { AccountCreditorPolicyRecord } from '../../../account/credit-policy/types';
 import { accountInputAck } from '../../../account/consensus/flush';
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
 import { deliveryAccepted, deliveryDeferred } from '../../../protocol/payments/delivery-result';
@@ -35,7 +36,8 @@ import { TsAccountWorkerAuthority } from '../../../runtime/workers/account';
 import type { EntityTx } from '../../../types/entity-tx';
 import type { RoutedEntityInput, RuntimeInput, RuntimeReplica, RuntimeEntityInputsEnvelope } from '../../../runtime/types';
 import {
-  addReplica, getTestAccountForWrite, installJurisdictions, jref, makeJurisdiction, makeState, putTestAccountDelta,
+  addReplica, getTestAccountForWrite, installJurisdictions, jref, makeAnchoredJurisdiction, makeJurisdiction, makeState,
+  putTestAccountDelta,
 } from '../../helpers/cross-j';
 
 const AMOUNT = 1_000n;
@@ -78,8 +80,9 @@ const makeRuntime = (name: string, workers: number, env = makeEnv(`overlap-${nam
 /** The user can pay exactly `credit` on the source Account, where it is LEFT. */
 const setup = (
   workers: number, credit = AMOUNT, orderIds = ['first', 'second'],
-  { hubSeed, userSeed, cohost, targetLimit, withBook, stacks = [sourceJ, targetJ] }: {
+  { hubSeed, userSeed, cohost, targetLimit, targetPolicy, withBook, tokenId = 1, amount = AMOUNT, stacks = [sourceJ, targetJ] }: {
     hubSeed?: string; userSeed?: string; cohost?: { hub: RuntimeReplica; user: RuntimeReplica }; targetLimit?: bigint; withBook?: boolean;
+    targetPolicy?: AccountCreditorPolicyRecord; tokenId?: number; amount?: bigint;
     /** The stacks of the source and the target leg. The Hub on the lower chain id keeps the book. */
     stacks?: readonly [typeof sourceJ, typeof targetJ];
   } = {},
@@ -101,8 +104,8 @@ const setup = (
     orderId,
     sourceSignerId: user.source.signer, sourceHubSignerId: hub.source.signer,
     targetHubSignerId: hub.target.signer, targetSignerId: user.target.signer,
-    source: { jurisdiction: jref(sourceStack), entityId: user.source.id, counterpartyEntityId: hub.source.id, tokenId: 1, amount: AMOUNT },
-    target: { jurisdiction: jref(targetStack), entityId: hub.target.id, counterpartyEntityId: user.target.id, tokenId: 1, amount: AMOUNT },
+    source: { jurisdiction: jref(sourceStack), entityId: user.source.id, counterpartyEntityId: hub.source.id, tokenId, amount },
+    target: { jurisdiction: jref(targetStack), entityId: hub.target.id, counterpartyEntityId: user.target.id, tokenId, amount },
     status: 'intent', createdAt: START, updatedAt: START,
   }));
   for (const [self, peer, jurisdiction] of [
@@ -126,11 +129,10 @@ const setup = (
     }
     const account = getTestAccountForWrite(state, peer.id);
     account.proofHeader.nextProofNonce = 1;
-    if (jurisdiction === sourceStack) {
-      const userIsLeft = account.state.leftEntity === user.source.id;
-      const delta = account.state.deltas.get(1)!;
-      putTestAccountDelta(account, { ...delta, [userIsLeft ? 'leftCreditLimit' : 'rightCreditLimit']: credit });
-    }
+    const delta = { ...account.state.deltas.get(1)!, tokenId };
+    const userLimit = account.state.leftEntity === user.source.id ? 'leftCreditLimit' : 'rightCreditLimit';
+    putTestAccountDelta(account, jurisdiction === sourceStack ? { ...delta, [userLimit]: credit } : delta);
+    if (self === user.target && targetPolicy) state.accountCreditPolicies = { [hub.target.id]: targetPolicy };
     if (self === user.target && targetLimit !== undefined) {
       state.accountCreditPolicies = {
         [hub.target.id]: normalizeAccountCreditPolicyRecord({
@@ -375,6 +377,33 @@ test.each([
     }
   }
 }, 20_000);
+
+const WETH = 2;
+
+// The hub has no order book here. The wallet once needed a fresh one to accept either.
+test('WETH is paid and a signed WETH order opens at the default limit', async () => {
+  const amount = 10n ** 17n;
+  const { hub, user } = setup(0, amount, ['weth'], {
+    tokenId: WETH, amount,
+    targetPolicy: normalizeAccountCreditPolicyRecord({ usdCreditLimitMinor: DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR }, START),
+    stacks: [makeAnchoredJurisdiction('Source', 1, '11', '12'), makeAnchoredJurisdiction('Target', 8453, '21', '22')],
+  });
+  const { run, settle } = createWire(hub.env, user.env);
+  await run(hub.env, [{
+    entityId: hub.target.id, signerId: hub.target.signer,
+    entityTxs: [{
+      type: 'directPayment',
+      data: { tokenId: WETH, amount, deliveryMode: 'direct', targetEntityId: user.target.id, route: [hub.target.id, user.target.id] },
+    }],
+  }]);
+  await settle();
+  const { state } = user.env.state.eReplicas.get(`${user.target.id}:${user.target.signer}`)!.state.accounts.get(hub.target.id)!;
+  expect(state.deltas.get(WETH)!.offdelta).toBe(state.leftEntity === user.target.id ? amount : -amount);
+
+  await run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [] }]);
+  await settle();
+  expect(committedPulls(hub, user)).toEqual(Array(4).fill(['weth']));
+});
 
 // An honest user asks for two swaps its Account can fund only one at a time.
 test.each([0, 1])('the second overlapping opening waits and the first still closes, workers=%d', async workers => {

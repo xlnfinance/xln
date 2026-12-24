@@ -303,5 +303,6 @@
 }
 .rc-caps { margin: 14px 0; font-size: 14px }
 .rc-caps summary { cursor: pointer; color: var(--ink-2); padding: 8px 0 }
-.rc-caps .field-row { display: flex; align-items: center; gap: 8px; margin-top: 8px }
+.rc-caps .field-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px }
+.rc-caps .field-row .note { flex-basis: 100% }
 .rc-caps .input { min-width: 0; flex: 1; text-align: right }

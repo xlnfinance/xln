@@ -24,8 +24,6 @@ const OWNED_FIELDS = new Set([
   'settlementContinuations',
   'pendingSelfContinuations',
   'accountCreditPolicies',
-  'orderQuotePlacedAt',
-  'observedQuoteBooks',
   'entityEncryptionPublicKey',
   'profile',
   'jBatchState',
@@ -292,7 +290,5 @@ export const entitySnapshotWire = (state: EntityState): RscoreWireValue[] => {
         .sort(([left], [right]) => compareStableText(left, right))
         .map(([hash, count]) => [bytes32(hash, 'RSCORE_ENTITY_SELF_CONTINUATION_HASH'), count]),
     state.accountCreditPolicies === undefined ? null : canonicalValueWire(state.accountCreditPolicies),
-    state.orderQuotePlacedAt === undefined ? null : canonicalValueWire(state.orderQuotePlacedAt),
-    state.observedQuoteBooks === undefined ? null : canonicalValueWire(state.observedQuoteBooks),
   ];
 };

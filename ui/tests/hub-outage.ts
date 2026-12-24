@@ -66,6 +66,18 @@ const health = async (page: Page): Promise<E2EHealthResponse> => {
   return response.json();
 };
 
+/** The running process of one hub, by its name or by the id of its Entity on the home network. */
+export const hubProcess = async (
+  page: Page,
+  hub: string,
+): Promise<{ name: string; entityId: string; pid: number }> => {
+  const stand = await health(page);
+  const row = stand.hubs?.find(({ name, entityId }) => name === hub || entityId?.toLowerCase() === hub);
+  const child = stand.process?.children?.find(({ role, name }) => role === 'hub' && name === row?.name);
+  if (!row?.name || !row.entityId || !child?.online || !child.pid) throw new Error(`OUTAGE_HUB_PROCESS_UNKNOWN:${hub}`);
+  return { name: row.name, entityId: row.entityId.toLowerCase(), pid: child.pid };
+};
+
 /** Identify the exact processes behind the wallet's Hub, API/RPC gateway and tower. */
 export const outageTargets = async (
   page: Page,
@@ -73,13 +85,10 @@ export const outageTargets = async (
   apiOrigin: string,
   towerOrigin: string,
 ): Promise<OutageTarget[]> => {
-  const before = await health(page);
-  const hubRow = before.hubs?.find(row => row.entityId?.toLowerCase() === hubId);
-  const hubChild = before.process?.children?.find(row => row.role === 'hub' && row.name === hubRow?.name);
-  if (!hubRow?.name || !hubChild?.online || !hubChild.pid) throw new Error(`OUTAGE_HUB_PROCESS_UNKNOWN:${hubId}`);
+  const hub = await hubProcess(page, hubId);
   return [
     { role: 'api+rpc-gateway', pid: listenerPid(Number(new URL(apiOrigin).port)) },
-    { role: `hub:${hubRow.name}`, pid: hubChild.pid },
+    { role: `hub:${hub.name}`, pid: hub.pid },
     { role: 'watchtower', pid: listenerPid(Number(new URL(towerOrigin).port)) },
   ].map(target => ({ ...target, ports: listeners(target.pid) }));
 };

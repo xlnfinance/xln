@@ -159,6 +159,12 @@ export const hasTokenUsdRate = (tokenId: TokenId): boolean => catalogToken(token
 
 export const getTokenUsdMicros = (tokenId: TokenId): bigint => requireCatalogAnchor(tokenId).usdMicros;
 
+/** What an amount of the token is worth in micro-dollars, rounded up, so a debt never looks smaller than it is. */
+export const anchoredAmountToUsdMicros = (anchor: AnchoredToken, amount: bigint): bigint => {
+  const scale = 10n ** BigInt(anchor.decimals);
+  return (amount * anchor.usdMicros + scale - 1n) / scale;
+};
+
 /** Floor of `usdMicros` worth of the token in raw units; a positive USD amount never becomes zero. */
 export const usdMicrosToAnchoredAmount = (anchor: AnchoredToken, usdMicros: bigint): bigint => {
   const { tokenId } = anchor;

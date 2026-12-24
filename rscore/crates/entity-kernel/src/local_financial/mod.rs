@@ -306,7 +306,7 @@ pub(crate) fn apply_local_entity_financial_txs_with_atomicity(
                 }
                 let max_fee_bps = state
                     .credit
-                    .configure(&counterparty, &data, state.timestamp, usd_anchors)
+                    .configure(&counterparty, &data, state.timestamp)
                     .map_err(|detail| {
                         EntityKernelError::rejected("setAccountCreditPolicy", detail)
                     })?;

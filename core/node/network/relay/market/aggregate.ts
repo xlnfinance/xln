@@ -82,7 +82,6 @@ type MutableLevel = {
   ownerIds: Set<string>;
   orderIds: Set<string>;
   sourceHubEntityIds: Set<string>;
-  quotes: NonNullable<MarketSideLevel['quotes']>;
 };
 
 const mergeLevels = (
@@ -95,15 +94,12 @@ const mergeLevels = (
     for (const source of snapshot[side]) {
       const current: MutableLevel = levels.get(source.price) ?? {
         size: 0n,
-        quotes: [],
         orderCount: 0,
         ownerIds: new Set<string>(),
         orderIds: new Set<string>(),
         sourceHubEntityIds: new Set<string>(),
       };
       current.size += BigInt(source.size);
-      // The consumer needs a unique hub, never pool the same order across venues.
-      if (snapshots.length === 1 && source.quotes) current.quotes.push(...source.quotes);
       current.orderCount += source.orderCount ?? 0;
       for (const ownerId of source.ownerIds ?? []) current.ownerIds.add(ownerId);
       for (const orderId of source.orderIds ?? []) current.orderIds.add(orderId);
@@ -126,7 +122,6 @@ const mergeLevels = (
       size: level.size.toString(),
       total: running.toString(),
       orderCount: level.orderCount,
-      ...(level.quotes.length ? { quotes: level.quotes } : {}),
       ownerIds: Array.from(level.ownerIds).sort(compareStableText),
       orderIds: Array.from(level.orderIds).sort(compareStableText),
       sourceHubEntityIds: Array.from(level.sourceHubEntityIds).sort(compareStableText),

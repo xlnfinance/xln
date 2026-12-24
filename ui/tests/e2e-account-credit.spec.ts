@@ -72,14 +72,6 @@ test(
     await expect(fee).toHaveValue('0.25');
     await form.locator('summary').click();
     await expect(weth).toHaveValue('0');
-    await form.getByRole('button', { name: 'Reapply limits & refresh quotes' }).click();
-    await expect(form).toHaveCount(0);
-    await expect(usage).toContainText('$100 / $75');
-    await expect(wethRail).toHaveAccessibleName(/receive \$0 ·/);
-    await edit.click();
-    await expect(fee).toHaveValue('0.25');
-    await form.locator('summary').click();
-    await expect(weth).toHaveValue('0');
     await flowStep('Restore the usual limit.');
     await weth.fill('');
     await usd.fill('50000');

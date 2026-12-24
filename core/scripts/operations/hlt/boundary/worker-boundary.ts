@@ -393,36 +393,31 @@ const requireCanonicalEntityId = (value: unknown, code: string): string => {
 const validateCreditorEvaluation = (value: unknown, left: string, right: string): void => {
   const code = 'PRODUCTION_SWAP_LOAD_ACCOUNT_CREDITOR_POLICY_INVALID';
   const policy = requireBoundaryRecord(value, code);
-  const amounts = ['usdCreditLimitMinor', 'usdUsedMinor', 'usdRemainingMinor'];
+  const amounts = ['usdCreditLimitMinor', 'usdRemainingMinor'];
   requireExactBoundaryKeys(policy, [
     'entityId', 'counterpartyId', 'evaluatedAt', 'status', 'reduceOnly', ...amounts,
-    'maxQuoteAgeMs', 'maxRebalanceFeeBps', 'policyFingerprint', 'tokens',
+    'usdUsedMinor', 'maxRebalanceFeeBps', 'policyFingerprint', 'tokens',
   ], [], code);
   const { entityId, counterpartyId } = policy;
   if (!(entityId === left && counterpartyId === right || entityId === right && counterpartyId === left)) throw new Error(code);
   requireBoundaryInteger(policy['evaluatedAt'], code);
   requireBoolean(policy['reduceOnly'], code);
   requireString(policy['policyFingerprint'], code);
-  if (policy['maxQuoteAgeMs'] !== null) requireBoundaryInteger(policy['maxQuoteAgeMs'], code, 1);
   if (requireBoundaryInteger(policy['maxRebalanceFeeBps'], code) > MAX_REBALANCE_FEE_BPS_LIMIT) throw new Error(code);
+  requireBigInt(policy['usdUsedMinor'], code, 0n);
   for (const key of amounts) if (policy[key] !== null) requireBigInt(policy[key], code, 0n);
-  const quoteErrors = ['missing_quote', 'stale_quote', 'insufficient_quote_depth'];
-  const statuses = ['unconfigured', 'ok', 'over_usd_limit', 'over_token_hard_limit', ...quoteErrors];
+  const statuses = ['unconfigured', 'ok', 'over_usd_limit', 'over_token_hard_limit'];
   if (!statuses.includes(requireString(policy['status'], code))) throw new Error(code);
   for (const raw of requireArray(policy['tokens'], code)) {
     const token = requireBoundaryRecord(raw, code);
     const optional = ['additionalCreditMinor', 'availableReceiveMinor'];
     requireExactBoundaryKeys(token, [
-      'tokenId', 'debtMinor', 'peerCreditLimitMinor', 'hardLimitMinor', 'usdMinor', 'quoteStatus', 'quoteUpdatedAt',
+      'tokenId', 'debtMinor', 'peerCreditLimitMinor', 'hardLimitMinor', 'usdMinor',
     ], optional, code);
     requireBoundaryInteger(token['tokenId'], code);
     for (const key of ['debtMinor', 'peerCreditLimitMinor']) requireBigInt(token[key], code, 0n);
     for (const key of ['hardLimitMinor', 'usdMinor']) if (token[key] !== null) requireBigInt(token[key], code, 0n);
     for (const key of optional) if (Object.hasOwn(token, key)) requireBigInt(token[key], code, 0n);
-    if (token['quoteUpdatedAt'] !== null) requireBoundaryInteger(token['quoteUpdatedAt'], code);
-    if (!['usd_anchor', 'quoted', 'unexposed', ...quoteErrors].includes(requireString(token['quoteStatus'], code))) {
-      throw new Error(code);
-    }
   }
 };
 

@@ -1,7 +1,4 @@
-import type {
-  AccountCreditorPolicyRecord,
-  ObservedMarketQuoteBookRecord,
-} from '../account/credit-policy/types';
+import type { AccountCreditorPolicyRecord } from '../account/credit-policy/types';
 import type { OrderbookExtState } from '../books/swap';
 import type { CrossJurisdictionSwapRoute } from '../types/cross-jurisdiction';
 import type { DebtEntry } from '../types/finance/debt';
@@ -422,13 +419,9 @@ export interface EntityState {
   // rate, and maturity here.
   lending?: LendingState;
 
-  // Entity-local bilateral creditor USD credit ceiling policies, per-order
-  // resting quote timestamps, and observed non-debtor quote books for clients
-  // without an orderbook. Persisted in Entity storage and committed in
-  // ENTITY_STATE_ROOT_FIELDS, excluded from bilateral AccountStateRoot.
+  // What each counterparty may owe this Entity. Private to the Entity: part of
+  // its own state root, never of the bilateral AccountStateRoot.
   accountCreditPolicies?: Record<string, AccountCreditorPolicyRecord>;
-  orderQuotePlacedAt?: Record<string, Record<string, number>>;
-  observedQuoteBooks?: Record<string, ObservedMarketQuoteBookRecord>;
 
 }
 

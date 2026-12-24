@@ -1,7 +1,7 @@
 import type { RuntimeInput } from '@xln/core/node/api/public/runtime-module';
 
 import { normalizeEntityId } from '../../../utils/identity/entityReplica';
-import { buildHubOpeningTxs, type HubOpenAccountRebalancePolicy, type HubOpenAccountRuntimeInputRequest, type HubRoleSource } from './hub-discovery-profile';
+import { buildHubOpeningTxs, type HubOpenAccountRebalancePolicy, type HubRoleSource } from './hub-discovery-profile';
 
 export type OnboardingRuntimeTarget = {
   entityId: string;
@@ -45,7 +45,6 @@ export type BuildOnboardingHubOpenInputRequest = {
   rebalancePolicy?: HubOpenAccountRebalancePolicy | null;
   autoCollateral?: boolean;
   extendMultiAssetDefaults?: boolean;
-  observedQuotesByHub?: ReadonlyMap<string, HubOpenAccountRuntimeInputRequest['observedQuotes']>;
 };
 
 export type CommittedAutoJoinCount = {
@@ -190,7 +189,6 @@ export function buildOnboardingHubOpenRuntimeInput(
         }
         // A committed Hub role alone does not identify this site's operator.
         if (!operatorHubs.has(hubEntityId)) throw new Error(`Onboarding hub is not run by this site: ${hubEntityId}`);
-        const observedQuotes = request.observedQuotesByHub?.get(hubEntityId);
         return buildHubOpeningTxs({
           sourceEntityId: target.entityId,
           signerId: target.signerId,
@@ -202,7 +200,6 @@ export function buildOnboardingHubOpenRuntimeInput(
           ...(request.autoCollateral === true && request.rebalancePolicy
       ? { rebalancePolicy: request.rebalancePolicy }
       : {}),
-          ...(observedQuotes ? { observedQuotes } : {}),
         });
       }),
     }],

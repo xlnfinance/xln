@@ -28,7 +28,7 @@ fn cleanup(path: &std::path::Path) {
 
 #[test]
 fn retired_storage_schema_heads_are_rejected_without_compatibility() {
-    for schema_version in [4, 5, 8, 9] {
+    for schema_version in [4, 5, 8, 9, 10] {
         let bytes = super::codec::encode_head(&super::types::StorageHead {
             schema_version,
             ..super::types::StorageHead::default()
@@ -1762,13 +1762,13 @@ fn current_typescript_storage_schema_head_round_trip() {
     let current =
         super::codec::decode_head(&hex::decode(fixture["currentHead"].as_str().unwrap()).unwrap())
             .expect("accept current TS head");
-    assert_eq!(current.schema_version, 10);
+    assert_eq!(current.schema_version, 11);
     let old =
         super::codec::decode_head(&hex::decode(fixture["oldHead"].as_str().unwrap()).unwrap())
             .expect_err("reject actual TS old-five head bytes");
     assert_eq!(old.to_string(), "RRS_STORAGE_HEAD:schemaVersion");
     let native = super::types::StorageHead::default();
-    assert_eq!(native.schema_version, 10);
+    assert_eq!(native.schema_version, 11);
     let bytes = super::codec::encode_head(&native).expect("produce native current head");
     assert_eq!(super::codec::decode_head(&bytes).unwrap(), native);
     let mut child = Command::new("bun")

@@ -7,7 +7,6 @@ import type { LendingTermId } from './finance/lending';
 import type { ProposalAction } from '../entity/types';
 import type { PaymentDeliveryMode } from './finance/payment';
 import type { ProfileEntityKind, ProfileEntitySector } from '../entity/profile';
-import type { ObservedMarketQuoteBookRecord } from '../account/credit-policy/types';
 
 type ProfileUpdateTx = {
   name?: string;
@@ -618,9 +617,7 @@ type EntityTxPayload =
         counterpartyEntityId: string;
         usdCreditLimitMinor: bigint | null;
         tokenHardLimits?: Record<number, bigint>;
-        maxQuoteAgeMs?: number;
         maxRebalanceFeeBps?: number;
-        observedQuotes?: Record<string, ObservedMarketQuoteBookRecord>;
         expectedPolicyFingerprint?: string;
       };
     }

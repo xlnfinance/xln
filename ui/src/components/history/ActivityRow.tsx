@@ -1,5 +1,5 @@
 import { Icon, type IconName } from '../Icons';
-import { formatAmount, formatMoney, movementParty } from '../../runtime/format';
+import { formatAmount, formatMoment, formatMoney, movementParty } from '../../runtime/format';
 import { feeText } from '../../runtime/financial/prices';
 import { getTokenMeta } from '../../runtime/token-meta';
 import type { Movement } from '../../runtime/financial/movements';
@@ -43,15 +43,6 @@ const readableNote = (note: string): string =>
       ? 'Deposit to the exchange'
       : note;
 
-/** "14:05" today, "Oct 1, 14:05" before. */
-function movementTime(movement: Movement): string {
-  if (!movement.timestamp) return `frame #${movement.height}`;
-  const at = new Date(movement.timestamp);
-  const time = at.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
-  if (at.toDateString() === new Date().toDateString()) return time;
-  return `${at.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}, ${time}`;
-}
-
 export function ActivityRow({
   movement,
   names,
@@ -70,7 +61,7 @@ export function ActivityRow({
   const party = movementParty(movement, names);
   // A credit limit or collateral figure is a setting, not money that moved: keep it out of the money column.
   const amountInline = movement.kind === 'account' || movement.kind === 'settlement';
-  const time = movementTime(movement);
+  const time = movement.timestamp ? formatMoment(movement.timestamp) : `frame #${movement.height}`;
   const detail = [
     party,
     readableNote(movement.note),

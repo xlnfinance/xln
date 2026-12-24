@@ -285,8 +285,8 @@ export const isTargetRepayment = (state: AccountState, tokenId: number, frame: A
  * Unsolicited incoming proposals gated by the receiver's local creditor risk
  * policy. Pre-authorized bilateral completions (`swap_resolve`, `htlc_resolve`,
  * `settle_transition{kind:'hanko'|'clear'}`, `lending_disburse`,
- * `lending_close_payout`) are intentionally excluded so stale/missing quotes
- * never deadlock committed work. Cross-jurisdiction proposals
+ * `lending_close_payout`) are intentionally excluded so a limit never blocks
+ * work that both sides already committed to. Cross-jurisdiction proposals
  * (`cross_pull_lock`) are gated here but cannot be
  * evicted via refusal proofs (`isNonEvictableCrossJCreditAccountTx`).
  */

@@ -22,6 +22,23 @@ test('no raw code, JSON, hex or status reaches the sentence, and the exact diagn
   }
 });
 
+test('a refused swap says what to do', () => {
+  const inbound = 'CROSS_J_TARGET_INBOUND_NOT_READY:cross-1:required=2:current=1';
+  for (const [raw, sentence] of [
+    ['ACCOUNT_CREDIT_POLICY_USD_LIMIT_EXCEEDED:used=52500000000:limit=50000000000',
+      'The hub would owe you more than your limit of $50,000. Raise the limit or receive less.'],
+    ['ACCOUNT_CREDIT_POLICY_TOKEN_CAP_EXCEEDED:token=2:risk=3:limit=2',
+      'The hub would owe you more than your limit for this token. Raise the limit or receive less.'],
+    [inbound, 'You cannot receive that much there yet. Raise the limit or receive less.'],
+    [`CROSS_J_TARGET_READINESS_TIMEOUT:${inbound}`,
+      'No order was placed. The hub on the other network has not confirmed the new limit yet. Try again in a moment.'],
+    ['CROSS_J_TARGET_READINESS_TIMEOUT:RECEIVE_CAPACITY_ACCOUNT_MISSING:0x12',
+      'No order was placed. The hub on the other network has not confirmed the new limit yet. Try again in a moment.'],
+    ['SWAP_COMMAND_SOURCE_CAPACITY_INSUFFICIENT:required=2:available=1',
+      'You do not have that much free in this account. Pay less or add money.'],
+  ] as const) expect(walletErrorParts(raw)).toEqual({ sentence, details: raw });
+});
+
 test('a plain sentence passes unchanged; a code before or an id inside it does not hide it', () => {
   expect(walletErrorParts('Passwords do not match.')).toEqual({ sentence: 'Passwords do not match.', details: null });
   expect(walletErrorParts('WALLET_LOCAL_STATE_MISSING: Local wallet state was cleared on this browser.').sentence)

@@ -82,8 +82,6 @@ export const ENTITY_STATE_ROOT_FIELDS = [
   'hubRebalanceConfig',
   'lending',
   'accountCreditPolicies',
-  'orderQuotePlacedAt',
-  'observedQuoteBooks',
 ] as const satisfies readonly (keyof EntityState)[];
 
 export const ENTITY_STATE_ROOT_EXCLUDED_FIELDS = [

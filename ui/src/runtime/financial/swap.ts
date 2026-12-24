@@ -55,24 +55,13 @@ export async function readSwapAccount(
 	adapter: RuntimeAdapter = requireAdapter(),
 ): Promise<(Pick<AccountReplica, 'state' | 'currentFrame'> & { creditorPolicy?: AccountCreditorEvaluation }) | null> {
 	try {
-		const doc = await adapter.read<AccountReplica>(
+		const doc = await adapter.read<AccountReplica & { creditorPolicy?: AccountCreditorEvaluation }>(
 			`entity/${encodeURIComponent(normalizeId(entityId))}/account/${encodeURIComponent(normalizeId(counterpartyId))}`,
 		);
 		if (doc && (doc.status !== 'active' || doc.activeDispute)) {
 			throw new Error(`ACCOUNT_FROZEN:${counterpartyId}`);
 		}
-		if (!doc) return null;
-		const creditorPolicy = await adapter
-			.read<AccountCreditorEvaluation>(
-				`entity/${encodeURIComponent(normalizeId(entityId))}/account-credit-policy`,
-				{ accountId: normalizeId(counterpartyId) },
-			)
-			.catch(() => undefined);
-		return {
-			state: doc.state,
-			currentFrame: doc.currentFrame,
-			...(creditorPolicy ? { creditorPolicy } : {}),
-		};
+		return doc ?? null;
 	} catch (error) {
 		if (error instanceof Error && /E_NOT_FOUND|account not found/i.test(error.message)) return null;
 		throw error;

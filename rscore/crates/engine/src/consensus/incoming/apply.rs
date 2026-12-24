@@ -1974,7 +1974,7 @@ mod authority_tests {
 mod rc10_credit_tests {
     use super::*;
     use crate::consensus::proposal::propose::{ProposalOutcome, propose_account_frame};
-    use crate::credit_policy::{CreditMarket, CreditPolicy, CreditorContext};
+    use crate::credit_policy::{CreditPolicy, CreditorContext};
     use crate::{
         AccountDisputeConfig, AccountDomain, AccountIdentity, AccountReplica, AccountState,
         AccountStateSeed, CounterpartyDispute, DeliveryMode, Delta, DepositoryAddress, EntityId,
@@ -1985,7 +1985,7 @@ mod rc10_credit_tests {
     use sha3::{Digest as _, Keccak256};
     use std::sync::Arc;
     use xln_rscore_hanko::BoardDelays;
-    use xln_rscore_protocol::{CanonicalNumber, CanonicalValue, TokenUsdAnchor};
+    use xln_rscore_protocol::{CanonicalNumber, CanonicalValue, catalog_token_anchor};
 
     const SEED: &str = "0x7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a";
 
@@ -2015,18 +2015,9 @@ mod rc10_credit_tests {
             policy: CreditPolicy {
                 usd_limit_minor: Some(limit.into()),
                 token_hard_limits: [(1, BigInt::from(limit))].into(),
-                max_quote_age_ms: 300_000,
                 max_rebalance_fee_bps: 50,
             },
-            market: Arc::new(CreditMarket {
-                anchors: vec![TokenUsdAnchor {
-                    token_id: 1,
-                    decimals: 6,
-                    usd_micros: 1_000_000,
-                }],
-                ..Default::default()
-            }),
-            timestamp: 2_000,
+            anchors: catalog_token_anchor(1).into_iter().collect(),
         })
     }
 

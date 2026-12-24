@@ -137,7 +137,7 @@ const validateMarketLevel = (value: unknown): MarketSideLevel => {
   requireExactBoundaryKeys(
     level,
     ['price', 'size', 'total'],
-    ['orderCount', 'ownerIds', 'orderIds', 'sourceHubEntityIds', 'quotes'],
+    ['orderCount', 'ownerIds', 'orderIds', 'sourceHubEntityIds'],
     'MARKET_WIRE_LEVEL_FIELDS_INVALID',
   );
   requireUnsignedDecimal(level['price'], 'MARKET_WIRE_LEVEL_PRICE_INVALID', false);
@@ -148,24 +148,6 @@ const validateMarketLevel = (value: unknown): MarketSideLevel => {
   }
   if (level['ownerIds'] !== undefined) requireStringArray(level['ownerIds'], 'MARKET_WIRE_LEVEL_OWNERS_INVALID');
   if (level['orderIds'] !== undefined) requireStringArray(level['orderIds'], 'MARKET_WIRE_LEVEL_ORDERS_INVALID');
-  if (level['quotes'] !== undefined) {
-    const code = 'MARKET_WIRE_LEVEL_QUOTES_INVALID';
-    const rows = level['quotes'];
-    if (!Array.isArray(rows) || rows.length > 64) throw new Error(code);
-    const owners = new Set(requireStringArray(level['ownerIds'], code));
-    const ids = new Set(requireStringArray(level['orderIds'], code));
-    let total = 0n;
-    for (const item of rows) {
-      const quote = requireBoundaryRecord(item, code);
-      requireExactBoundaryKeys(quote, ['orderId', 'ownerId', 'qtyLots', 'placedAt'], [], code);
-      if (!ids.delete(requireString(quote['orderId'], code)) || !owners.has(requireString(quote['ownerId'], code))) {
-        throw new Error(code);
-      }
-      requireBoundaryInteger(quote['placedAt'], code, 1);
-      total += BigInt(requireUnsignedDecimal(quote['qtyLots'], code, false));
-    }
-    if (total > BigInt(requireUnsignedDecimal(level['size'], code, false))) throw new Error(code);
-  }
   if (level['sourceHubEntityIds'] !== undefined) {
     const sourceIds = requireStringArray(level['sourceHubEntityIds'], 'MARKET_WIRE_LEVEL_SOURCE_HUBS_INVALID');
     if (

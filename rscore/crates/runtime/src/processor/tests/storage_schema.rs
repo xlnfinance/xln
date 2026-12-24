@@ -6,7 +6,7 @@ use crate::storage::STORAGE_SCHEMA_VERSION;
 
 fn credit_rows(rows: &BTreeMap<Vec<u8>, Vec<u8>>) -> BTreeMap<Vec<u8>, Vec<u8>> {
     rows.iter()
-        .filter(|(key, _)| key.first() == Some(&0x36) && matches!(key.get(33), Some(40..=42)))
+        .filter(|(key, _)| key.first() == Some(&0x36) && key.get(33) == Some(&40))
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect()
 }
@@ -50,16 +50,12 @@ fn current_typescript_storage_schema_round_trip() {
     let pending_key = [vec![0x36], key.entity_id.to_vec(), vec![39]].concat();
     let pending_bytes = rows[&pending_key].clone();
     let original_credit = credit_rows(&rows);
-    assert!(
-        original_credit
-            .keys()
-            .any(|key| key[33] == 41 && key.len() == 38)
-    );
-    assert!(graph.credit.storage_fields().iter().all(Option::is_some));
-    assert!(graph.carried_sections.iter().all(|s| !matches!(
-        s.field.as_str(),
-        "accountCreditPolicies" | "orderQuotePlacedAt" | "observedQuoteBooks"
-    )));
+    assert!(original_credit.len() > 1 && original_credit.keys().all(|key| key.len() == 38));
+    assert!(graph.credit.policies().is_some());
+    let has_policies = |sections: &[xln_rscore_entity_kernel::EntityConsensusSection]| {
+        sections.iter().any(|s| s.field == "accountCreditPolicies")
+    };
+    assert!(!has_policies(&graph.carried_sections));
     let mut tampered = rows.clone();
     tampered.get_mut(&pending_key).unwrap()[0] ^= 1;
     assert!(matches!(
@@ -204,47 +200,30 @@ fn current_typescript_storage_schema_round_trip() {
         "TS_CURRENT_MANIFEST_ACCEPTED"
     );
 
-    // Compact a chunked field, remove the policy and quotes, then delete the last field.
-    let times = crate::canonical_value_from_tagged_json(&serde_json::json!({
-        "1/2": { "order-a": 97 }
+    // Compact the chunked field, then delete it.
+    let peer = format!("0x{}", "bb".repeat(32));
+    let policies = crate::canonical_value_from_tagged_json(&serde_json::json!({
+        peer: { "usdCreditLimitMinor": null, "updatedAt": 99 }
     }))
     .unwrap();
     state.entity.credit =
-        xln_rscore_entity_kernel::CreditState::from_storage(None, Some(&times), None).unwrap();
+        xln_rscore_entity_kernel::CreditState::from_storage(Some(&policies)).unwrap();
     let compact_captured = capture(state);
     assert_ne!(
         compact_captured.expected_owned_sections,
         captured.expected_owned_sections
     );
-    assert!(
-        !compact_captured
-            .expected_owned_sections
-            .iter()
-            .any(|s| s.field == "accountCreditPolicies" || s.field == "observedQuoteBooks")
-    );
-    assert!(
-        compact_captured
-            .expected_owned_sections
-            .iter()
-            .any(|s| s.field == "orderQuotePlacedAt")
-    );
+    assert!(has_policies(&compact_captured.expected_owned_sections));
     write_checkpoint(state, &mut rows);
     let compact = crate::restore::hydrate_entity_graph(&rows).unwrap();
     assert_eq!(compact.credit, state.entity.credit);
-    let compact_rows = credit_rows(&rows);
-    assert_eq!(compact_rows.len(), 1);
-    assert!(compact_rows.contains_key(&[vec![0x36], key.entity_id.to_vec(), vec![41]].concat()));
-    state.entity.credit = Default::default();
-    let cleared_captured = capture(state);
-    assert!(
-        !cleared_captured
-            .expected_owned_sections
-            .iter()
-            .any(|s| matches!(
-                s.field.as_str(),
-                "accountCreditPolicies" | "orderQuotePlacedAt" | "observedQuoteBooks"
-            ))
+    let compact_keys: Vec<_> = credit_rows(&rows).into_keys().collect();
+    assert_eq!(
+        compact_keys,
+        [[vec![0x36], key.entity_id.to_vec(), vec![40]].concat()]
     );
+    state.entity.credit = Default::default();
+    assert!(!has_policies(&capture(state).expected_owned_sections));
 
     // Reusing a prior field after the last consumption would restore spent authority.
     state.entity.pending_self_continuations.clear();
@@ -253,5 +232,5 @@ fn current_typescript_storage_schema_round_trip() {
     assert!(credit_rows(&rows).is_empty());
     let graph = crate::restore::hydrate_entity_graph(&rows).expect("rehydrate spent authority");
     assert!(graph.core.get("pendingSelfContinuations").is_none());
-    assert_eq!(graph.credit.storage_fields(), [None, None, None]);
+    assert_eq!(graph.credit.policies(), None);
 }

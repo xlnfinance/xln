@@ -1,8 +1,5 @@
 import type { AccountConsensusContext } from '../../account/consensus/context';
-import {
-  creditorRiskTransitionError,
-  resolveAccountMaxRebalanceFeeBps,
-} from '../../account/credit-policy';
+import { createCreditorPolicyHooks } from '../../account/credit-policy';
 import { getEntityConfigBoardHash, verifyHankoForHash } from '../../hanko/signing';
 import { resolveSigningCertifiedBoardHash } from '../../jurisdiction/machine/board-registry';
 import type { EntityRuntimeContext } from '../runtime-context';
@@ -75,21 +72,5 @@ export const createAccountConsensusContext = (
     }),
   resolveSettlementBoardAuthority: (sourceEntityId, certifiedBoardHash) =>
     resolveSettlementBoardAuthority(env, sourceEntityId, certifiedBoardHash),
-  ...(observerState === undefined
-    ? {}
-    : {
-        validateLocalCreditorRisk: (before, after) => {
-          const owner = observerState.entityId.toLowerCase();
-          const left = before.state.leftEntity.toLowerCase();
-          const right = before.state.rightEntity.toLowerCase();
-          const counterpartyId = owner === left
-            ? right
-            : owner === right
-              ? left
-              : before.proofHeader.toEntity.toLowerCase();
-          return creditorRiskTransitionError(observerState, counterpartyId, before, after);
-        },
-        resolveMaxRebalanceFeeBps: counterpartyId =>
-          resolveAccountMaxRebalanceFeeBps(observerState, counterpartyId),
-      }),
+  ...(observerState === undefined ? {} : createCreditorPolicyHooks(observerState)),
 });

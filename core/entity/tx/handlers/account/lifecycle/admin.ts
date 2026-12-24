@@ -24,7 +24,6 @@ import {
   DEFAULT_MAX_REBALANCE_FEE_BPS,
   formatCreditorPolicyFingerprint,
   normalizeAccountCreditPolicyRecord,
-  normalizeObservedQuoteBooks,
   readAccountCreditorPolicy,
   resolveAccountMaxRebalanceFeeBps,
 } from '../../../../../account/credit-policy';
@@ -291,35 +290,25 @@ export const handleSetAccountCreditPolicyEntityTx = (
   const {
     usdCreditLimitMinor,
     tokenHardLimits,
-    maxQuoteAgeMs,
     maxRebalanceFeeBps,
-    observedQuotes,
     expectedPolicyFingerprint,
   } = entityTx.data;
-  const previousRecord = entityState.accountCreditPolicies?.[counterpartyId];
   if (
     expectedPolicyFingerprint !== undefined
-    && expectedPolicyFingerprint !== formatCreditorPolicyFingerprint(previousRecord)
+    && expectedPolicyFingerprint !== formatCreditorPolicyFingerprint(entityState.accountCreditPolicies?.[counterpartyId])
   ) {
     throw rejectFailure(
       'ACCOUNT_CREDIT_POLICY_STALE_REVISION',
       `ACCOUNT_CREDIT_POLICY_STALE_REVISION:${counterpartyId}`,
     );
   }
-  const resolvedFeeBps = maxRebalanceFeeBps;
-  const normalizedQuotes = observedQuotes !== undefined
-    ? normalizeObservedQuoteBooks(observedQuotes, entityState.config.jurisdiction, entityState.timestamp)
-    : undefined;
-  const resolvedQuotes = normalizedQuotes ?? (expectedPolicyFingerprint !== undefined ? previousRecord?.observedQuotes : undefined);
   const record = normalizeAccountCreditPolicyRecord(
     {
       usdCreditLimitMinor,
       ...(tokenHardLimits !== undefined ? { tokenHardLimits } : {}),
-      ...(maxQuoteAgeMs !== undefined ? { maxQuoteAgeMs } : {}),
-      ...(resolvedFeeBps !== undefined ? { maxRebalanceFeeBps: resolvedFeeBps } : {}),
+      ...(maxRebalanceFeeBps !== undefined ? { maxRebalanceFeeBps } : {}),
     },
     entityState.timestamp,
-    resolvedQuotes,
   );
   const newState = prepareEntityTxState(entityState, mutableFrameState);
   newState.accountCreditPolicies = {

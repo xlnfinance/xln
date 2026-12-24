@@ -36,7 +36,7 @@ pub struct EntityStateSnapshot {
     pub known_accounts: BTreeSet<String>,
     pub paybook: PaybookState,
     pub crontab: Option<CrontabState>,
-    /// Local creditor terms and quotes survive restart outside both consensus roots.
+    /// What each counterparty may owe this Entity: in its own root, never in a bilateral one.
     pub credit: crate::CreditState,
     pub hub_rebalance_config: Option<CanonicalValue>,
     pub orderbook: Option<OrderbookStateSnapshot>,

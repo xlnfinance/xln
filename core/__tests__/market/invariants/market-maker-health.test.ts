@@ -225,7 +225,6 @@ test('market snapshots expose order counts for aggregated price levels', () => {
 
   const snapshot = buildMarketSnapshotForReplica({
     state: {
-      orderQuotePlacedAt: { 'cross:a/b': { 'ask-a': 71 } },
       orderbookExt: { books: new Map([['cross:a/b', book]]), hubProfile: { minTradeSize: HUB_DEFAULT_MIN_TRADE_SIZE } },
       config: { jurisdiction: { chainId: 31337, depositoryAddress: addr('aa') } },
       height: 3,
@@ -236,15 +235,9 @@ test('market snapshots expose order counts for aggregated price levels', () => {
   expect(snapshot.minTradeSize).toBe(HUB_DEFAULT_MIN_TRADE_SIZE.toString());
   expect(snapshot.asks).toHaveLength(1);
   expect(snapshot.asks[0]).toMatchObject({ price: '4', size: '25', total: '25', orderCount: 2 });
-  // The 15 lots without a resting time remain visible but cannot price credit.
   const decoded = decodeMarketSnapshotPayload({ ...snapshot, pairId: '1/2' });
   const aggregate = aggregateMarketSnapshots([decoded], 20, Date.now(), new Map());
-  expect(aggregate.asks[0]?.quotes).toEqual([{ ownerId: 'maker-a', orderId: 'ask-a', qtyLots: '10', placedAt: 71 }]);
-  const ask = decoded.asks[0]!;
-  const quote = ask.quotes![0]!;
-  const mutated = (quotes: typeof ask.quotes) => decodeMarketSnapshotPayload({ ...decoded, asks: [{ ...ask, quotes }] });
-  expect(() => mutated([quote, quote])).toThrow('MARKET_WIRE_LEVEL_QUOTES_INVALID');
-  expect(() => mutated([{ ...quote, qtyLots: '26' }])).toThrow('MARKET_WIRE_LEVEL_QUOTES_INVALID');
+  expect(aggregate.asks[0]).toMatchObject({ price: '4', size: '25', total: '25', orderCount: 2 });
 });
 
 const makeAccount = (

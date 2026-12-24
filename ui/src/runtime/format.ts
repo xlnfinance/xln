@@ -1,5 +1,6 @@
 import type { Movement } from './financial/movement-projection';
 import { asTokenDecimals, type TokenDecimals } from '@xln/core/account/tx/units';
+import { USD_CREDIT_MINOR_DECIMALS } from '@xln/core/account/credit-policy/types';
 /** Token glyph for the round icon: currency sign where one exists, first letter otherwise. */
 export function tokenGlyph(symbol: string): string {
 	const upper = symbol.toUpperCase();
@@ -76,6 +77,10 @@ export function formatSigned(amount: bigint, decimals: TokenDecimals, fraction =
 	const body = formatMoney(amount < 0n ? -amount : amount, decimals, fraction);
 	return amount > 0n ? `+${body}` : amount < 0n ? `−${body}` : body;
 }
+
+/** Dollars in millionths, as credit limits store them: "$50,000". */
+export const formatUsdMinor = (value: bigint): string =>
+	'$' + formatAmount(value, asTokenDecimals(USD_CREDIT_MINOR_DECIMALS), USD_CREDIT_MINOR_DECIMALS);
 
 export function formatUsd(value: number): string {
 	const abs = Math.abs(value);
@@ -155,6 +160,14 @@ export function timeAgo(timestamp: number): string {
 
 export function formatClock(timestamp: number): string {
 	return new Date(timestamp).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+}
+
+/** "14:05" today, "Oct 1, 14:05" on another day. */
+export function formatMoment(timestamp: number): string {
+	const at = new Date(timestamp);
+	const time = at.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+	if (at.toDateString() === new Date().toDateString()) return time;
+	return `${at.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}, ${time}`;
 }
 
 /** Orderbook prices have four fixed decimal places. */

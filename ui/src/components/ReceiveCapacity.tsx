@@ -7,6 +7,7 @@ import { readAccountState } from '../runtime/financial/swap';
 import { sendEntityTxs } from '../runtime/tx';
 import { formatAmount, formatMoney } from '../runtime/format';
 import { catalogForDepository, getTokenMeta } from '../runtime/token-meta';
+import { OutsideUsdLimit } from './OutsideUsdLimit';
 
 type Props = {
   account: NonNullable<AccountCapacityViewInput['account']>;
@@ -227,6 +228,7 @@ function ReceiveCapacityIntent(props: Props) {
             {money(plan.requiredPeerCreditLimit ?? plan.currentPeerCreditLimit)}. The extra credit allows{' '}
             {props.accountLabel} to owe you without collateral.
           </p>
+          <OutsideUsdLimit entityId={props.ownerEntityId} hubId={props.counterpartyEntityId} tokenId={props.tokenId} />
         </>
       ) : null}
       {plan.status === 'collateral-unavailable' ? (

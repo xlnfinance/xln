@@ -1,6 +1,6 @@
 import { loadHubDirectory, type HubDirectoryEntry } from '@xln/frontend/lib/utils/onboarding/hub-directory';
 import { asTokenId } from '@xln/core/protocol/units';
-import { getJurisdictionIdentityRef, sameJurisdictionIdentity } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
+import { sameJurisdictionIdentity } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
 import { assertDemoNetwork, newTestWalletPhrase } from '@xln/frontend/lib/config/demo-accounts';
 import { hasPasswordVault } from '@xln/frontend/lib/security/passwordVault';
 import { protectVaultSecrets } from '@xln/frontend/lib/security/vaultProtection';
@@ -32,7 +32,6 @@ import { withPerfWatchdog } from './perf-watchdog';
 import { getDesktopBridge } from './desktop';
 import { waitFor } from './tx';
 import { knownHubRole } from './financial/roles';
-import { fetchRelayObservedQuoteBooks } from '@xln/frontend/lib/components/Trading/observed-quote-books';
 import { buildVerifiedHubOpeningTxs } from './financial/hub-opening';
 import { entityTxOpensAccount } from './financial/open-account-match';
 import type { EntityTx, RuntimeAdapterEntitySummary, RuntimeReplica } from '@xln/core/node/api/public/runtime-module';
@@ -293,16 +292,7 @@ export async function openFirstHubAccount(
         );
     }
     if (roleKnown) {
-      const [observedQuotes] = await Promise.all([
-        fetchRelayObservedQuoteBooks(
-          stack.relayUrl,
-          hub.entityId,
-          getJurisdictionIdentityRef(entityJurisdiction),
-          requireAdapter(),
-          entityId,
-        ),
-        hydrateJurisdictionPolicyDefaults(stack.jurisdiction.name, () => assertSessionOwned(owns), stack.jurisdictionsPayload),
-      ]);
+      await hydrateJurisdictionPolicyDefaults(stack.jurisdiction.name, () => assertSessionOwned(owns), stack.jurisdictionsPayload);
       assertSessionOwned(owns);
       // The user (or another tab) may have opened this Account while the
       // automatic open awaited the network; decide in the same turn as sending.
@@ -316,7 +306,6 @@ export async function openFirstHubAccount(
           primaryCreditAmount: getHubOpeningCredit(USDC),
           extendMultiAssetDefaults: true,
           disputeConfig: defaultAccountDisputeConfig(),
-          ...(observedQuotes ? { observedQuotes } : {}),
         }),
       );
       try {

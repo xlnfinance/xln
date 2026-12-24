@@ -27,15 +27,16 @@ use xln_rscore_engine::{
     apply_incoming_frame, derive_signer_key, propose_account_frame,
 };
 use xln_rscore_entity_kernel::{
-    AdmittedLocalEntityTx, CanonicalEntityTx, ConsensusMode, CrontabState, DeterministicContext,
-    DirectPaymentEntityTx, EntityConsensusConfig, EntityFrameAuthority, EntityFrameEvent,
-    EntityKernelCommitments, EntityKernelOutput, EntityLeaderState, EntityStateSlice, EntityTxKind,
-    ExtendCreditEntityTx, FinalizedJEventBatch, HtlcPaymentEntityTx, JClaimIngress, JReserveUpdate,
-    LocalEntityControlTx, LocalEntityFinancialTx, LocalEntityTx, OrderbookState,
-    OriginatedHtlcDeliveryMode, PreparedOriginatedHtlcPayment, ResidentEntityError,
-    ResidentEntityOperation, ResidentEntityRequest, ResidentJEventProjection, ScheduledHook,
-    ScheduledWake, SchedulerError, apply_resident_entity_round, apply_resident_entity_round_core,
-    collect_due_scheduled_wake_jobs, decode_local_entity_financial_tx,
+    AdmittedLocalEntityTx, CanonicalEntityTx, ConsensusMode, CreditState, CrontabState,
+    DeterministicContext, DirectPaymentEntityTx, EntityConsensusConfig, EntityFrameAuthority,
+    EntityFrameEvent, EntityKernelCommitments, EntityKernelOutput, EntityLeaderState,
+    EntityStateSlice, EntityTxKind, ExtendCreditEntityTx, FinalizedJEventBatch,
+    HtlcPaymentEntityTx, JClaimIngress, JReserveUpdate, LocalEntityControlTx,
+    LocalEntityFinancialTx, LocalEntityTx, OrderbookState, OriginatedHtlcDeliveryMode,
+    PreparedOriginatedHtlcPayment, ResidentEntityError, ResidentEntityOperation,
+    ResidentEntityRequest, ResidentJEventProjection, ScheduledHook, ScheduledWake, SchedulerError,
+    apply_resident_entity_round, apply_resident_entity_round_core, collect_due_scheduled_wake_jobs,
+    decode_local_entity_financial_tx,
 };
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
@@ -1018,6 +1019,100 @@ fn accepted_and_duplicate_account_proposals_force_the_same_pure_ack() {
         duplicate_ack.envelope, accepted_ack.envelope,
         "a duplicate must be re-ACKed from the same canonical Account envelope",
     );
+}
+
+/// The rates that the Entity committed reach the check of a received frame.
+#[test]
+fn a_dollar_limit_holds_in_a_live_entity_round() {
+    // The left side pays on credit, so its whole payment is a debt.
+    let mut labels = ["dollar-limit-a", "dollar-limit-b"];
+    labels.sort_by_key(|label| entity(&identity(label)));
+    let [debtor, creditor] = labels;
+    let owner = entity(&identity(creditor));
+    for amount in [900, 901] {
+        let payment = AccountTx::DirectPayment {
+            token_id: TokenId::new(1).expect("token"),
+            amount: BigInt::from(amount),
+            route: vec![owner.to_string()],
+            description: None,
+            from_entity_id: entity(&identity(debtor)).to_string(),
+            to_entity_id: owner.to_string(),
+            delivery_mode: DeliveryMode::Direct,
+            trusted_gateway_entity_id: None,
+        };
+        let (seed, row, peer) = peer_proposal(debtor, &owner, 0, payment);
+        let mut accounts = ResidentConsensusEngine::restore(
+            EngineGeneration::from_bytes([0x5b; 8]),
+            1,
+            0,
+            derive_signer_key(SEED, creditor).expect("creditor key"),
+            creditor.to_string(),
+            support::market(),
+            vec![seed],
+        )
+        .expect("resident accounts");
+        let mut state = EntityStateSlice::empty(owner.to_string(), TIMESTAMP);
+        state.known_accounts.insert(peer.to_string());
+        let limit = CanonicalValue::Object(vec![
+            (
+                "usdCreditLimitMinor".into(),
+                CanonicalValue::String("900".into()),
+            ),
+            (
+                "updatedAt".into(),
+                CanonicalValue::Number(CanonicalNumber::from_u32(1)),
+            ),
+        ]);
+        let policies = CanonicalValue::Object(vec![(peer.to_string(), limit)]);
+        state.credit = CreditState::from_storage(Some(&policies)).expect("policy");
+        let expected_accounts_root = accounts.accounts_root();
+        let result = apply_resident_entity_round_core(
+            &mut accounts,
+            state,
+            ResidentEntityRequest {
+                inbound: EntityInboundRequest {
+                    owner_entity_id: *owner.as_bytes(),
+                    owning_entity_is_hub: false,
+                    expected_accounts_root,
+                    clock: ReceiverClock {
+                        entity_timestamp: TIMESTAMP,
+                        finalized_j_height: 100,
+                    },
+                    rows: vec![row],
+                    post_accounts: false,
+                },
+                local_certified_board_authority: xln_rscore_batch::AccountInputBoardAuthority::Lazy,
+                entity_height: 1,
+                outbound_timestamp: TIMESTAMP,
+                outbound_j_height: 100,
+                checkpoint_due: false,
+                post_accounts: false,
+                runtime_seed: None,
+                scheduled_wake: None,
+                propose_accounts_now: Vec::new(),
+                expected_proposer_signer_id: creditor.to_string(),
+                finalized_j_events: None,
+                entity_authority: Some(anchored_single_signer_authority(creditor)),
+                local_account_genesis_policy: None,
+                cross_j_opening_sibling_views: Vec::new(),
+                operations: vec![ResidentEntityOperation::AccountRange { start: 0, len: 1 }],
+            },
+            &DeterministicContext::hlt_default(),
+        );
+        match (amount, result) {
+            (900, Ok(round)) => assert!(matches!(
+                round.inbound.applied[0].verdict,
+                xln_rscore_batch::AccountInputVerdict::FrameCommitted { .. }
+            )),
+            // Runtime drops this one input and applies the rest of its frame.
+            (901, Err(ResidentEntityError::InboundAdmissionRejected { detail, .. })) => assert_eq!(
+                detail,
+                "FrameRejected:ACCOUNT_CREDIT_POLICY_USD_LIMIT_EXCEEDED:used=901:limit=900"
+            ),
+            (_, Ok(_)) => panic!("{amount} was accepted"),
+            (_, Err(error)) => panic!("{amount}: {error}"),
+        }
+    }
 }
 
 #[test]

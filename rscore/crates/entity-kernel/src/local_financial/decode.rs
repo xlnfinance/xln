@@ -724,9 +724,7 @@ fn set_account_credit_policy(
         &["counterpartyEntityId", "usdCreditLimitMinor"],
         &[
             "tokenHardLimits",
-            "maxQuoteAgeMs",
             "maxRebalanceFeeBps",
-            "observedQuotes",
             "expectedPolicyFingerprint",
         ],
         KIND,
@@ -746,30 +744,13 @@ fn set_account_credit_policy(
         }
     }
     if let Some(value) = optional_field(data, "tokenHardLimits") {
-        let caps = object(value, KIND)?;
-        for (token_key, raw_limit) in caps {
-            if token_key.is_empty()
-                || token_key.starts_with('0')
-                || !token_key.bytes().all(|byte| byte.is_ascii_digit())
-            {
-                return Err(invalid(KIND, "ACCOUNT_CREDIT_POLICY_TOKEN_ID_INVALID"));
-            }
-            let token_id = token_key
-                .parse::<u32>()
+        for (token_key, raw_limit) in object(value, KIND)? {
+            crate::credit_policy::cap_token(token_key)
                 .map_err(|_| invalid(KIND, "ACCOUNT_CREDIT_POLICY_TOKEN_ID_INVALID"))?;
-            if token_id == 0 {
-                return Err(invalid(KIND, "ACCOUNT_CREDIT_POLICY_TOKEN_ID_INVALID"));
-            }
             let limit = bigint(raw_limit, KIND, "TOKEN_HARD_LIMIT")?;
             if limit < BigInt::from(0_u8) {
                 return Err(invalid(KIND, "ACCOUNT_CREDIT_POLICY_TOKEN_LIMIT_INVALID"));
             }
-        }
-    }
-    if let Some(value) = optional_field(data, "maxQuoteAgeMs") {
-        let age = u64_number(value, KIND, "MAX_QUOTE_AGE_MS")?;
-        if age == 0 {
-            return Err(invalid(KIND, "ACCOUNT_CREDIT_POLICY_MAX_QUOTE_AGE_INVALID"));
         }
     }
     if let Some(value) = optional_field(data, "maxRebalanceFeeBps") {
@@ -780,9 +761,6 @@ fn set_account_credit_policy(
                 "ACCOUNT_CREDIT_POLICY_REBALANCE_FEE_BPS_INVALID",
             ));
         }
-    }
-    if let Some(value) = optional_field(data, "observedQuotes") {
-        let _ = object(value, KIND)?;
     }
     if let Some(value) = optional_field(data, "expectedPolicyFingerprint")
         && !matches!(value, CanonicalValue::String(_))

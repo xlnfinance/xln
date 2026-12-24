@@ -2722,6 +2722,15 @@ test('cross-order reads the exact old order, omitting secrets and detaching comm
   expect(result.status).toBe('settled');
 });
 
+test('the wallet view carries an order that is signed and not open yet', async () => {
+  const { env, replica, route } = makeCrossOrderReadFixture();
+  replica.state.crossJurisdictionAuthorizations = new Map([[route.orderId, { ...route, status: 'intent' }]]);
+  const core = await resolveRuntimeAdapterRead<{
+    crossJurisdictionAuthorizations?: Map<string, CrossJurisdictionSwapRoute>;
+  }>({ env }, `entity/${entityId}`);
+  expect(core.crossJurisdictionAuthorizations?.get(route.orderId)?.status).toBe('intent');
+});
+
 test('cross-order reads keep open orders live past the opening window without inventing an expiry', async () => {
   const { route, read } = makeCrossOrderReadFixture();
   route.createdAt = 123_999;

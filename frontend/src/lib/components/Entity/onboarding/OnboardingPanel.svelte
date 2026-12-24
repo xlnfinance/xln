@@ -9,9 +9,8 @@ import { asTokenId } from "@xln/core/protocol/units";
   import { onMount } from 'svelte';
   import { createEventDispatcher } from 'svelte';
   import { parseJurisdictionStackIdentity } from '@xln/core/jurisdiction/machine/jurisdiction-stack';
-  import { fetchRelayObservedQuoteBooksByHub } from '../../Trading/observed-quote-books';
-  import { getRuntimeControllerAdapter, runtimeControllerHandle } from '../../../stores/runtimeControllerStore';
-  import { resolveConfiguredApiBase, resolveRelayUrls, submitRuntimeInput, xlnFunctions } from '../../../stores/xlnStore';
+  import { runtimeControllerHandle } from '../../../stores/runtimeControllerStore';
+  import { resolveConfiguredApiBase, submitRuntimeInput, xlnFunctions } from '../../../stores/xlnStore';
   import {
     activeRuntime,
     buildRuntimeRecoveryConfigForMode,
@@ -605,22 +604,10 @@ import { asTokenId } from "@xln/core/protocol/units";
     const readyCandidates = selection.hubEntityIds
       .filter((hubId) => !hasProjectedCounterpartyAccount(target.entityId, hubId));
 
-    const ref = target.jurisdictionKey || '';
-    const relay = resolveRelayUrls()[0];
-    const observedQuotesByHub = await fetchRelayObservedQuoteBooksByHub(
-      relay, readyCandidates.map(id => normalizeEntityId(id)), ref, getRuntimeControllerAdapter(), target.entityId,
-    );
-    const refreshedSelection = await waitForCandidates();
     const sameTarget = getRuntimeOnboardingTargets().some(current =>
       current.entityId === target.entityId && current.signerId === target.signerId &&
-      current.jurisdictionKey === ref);
-    const operatorHubs = new Set(refreshedSelection.operatorHubEntityIds.map(normalizeEntityId));
-    if (!sameTarget || !refreshedSelection.required || runtimeId !== $runtimeControllerHandle.runtimeId || mode !== $runtimeControllerHandle.mode ||
-        readyCandidates.some(id => hasProjectedCounterpartyAccount(target.entityId, id)) ||
-        readyCandidates.some(id => {
-          const normalized = normalizeEntityId(id);
-          return runtimeProjection.committedRolesByEntityId[normalized] === false || !operatorHubs.has(normalized);
-        })) {
+      current.jurisdictionKey === target.jurisdictionKey);
+    if (!sameTarget || runtimeId !== $runtimeControllerHandle.runtimeId || mode !== $runtimeControllerHandle.mode) {
       throw new Error('Wallet or hub selection changed. Review setup again.');
     }
 
@@ -629,8 +616,7 @@ import { asTokenId } from "@xln/core/protocol/units";
       target,
       hubEntityIds: readyCandidates,
       extendMultiAssetDefaults: true,
-      observedQuotesByHub,
-      operatorHubEntityIds: refreshedSelection.operatorHubEntityIds,
+      operatorHubEntityIds: selection.operatorHubEntityIds,
       committedRolesByEntityId: runtimeProjection.committedRolesByEntityId,
       creditAmount,
       tokenId: 1,

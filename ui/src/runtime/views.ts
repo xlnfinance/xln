@@ -85,6 +85,15 @@ export type TokenTotals = {
 };
 
 export type WalletAccountPage = NonNullable<RuntimeAdapterViewFrame['activeEntity']>['accounts'];
+export type EntityCore = NonNullable<RuntimeAdapterViewFrame['activeEntity']>['core'];
+
+/** Any Entity of this wallet, not only the active one. */
+export const useEntityCore = (entityId: string | null): EntityCore | null =>
+	useAdapterRead<EntityCore>(entityId && `entity/${entityId}`).data;
+
+/** One Account of any Entity of this wallet, with the limits that this Entity set. */
+export const useAccountDoc = (entityId: string | null, counterpartyId: string | null): AccountDoc | null =>
+	useAdapterRead<AccountDoc>(entityId && counterpartyId && `entity/${entityId}/account/${counterpartyId}`).data;
 
 export type WalletView = {
 	frame: RuntimeAdapterViewFrame | null;

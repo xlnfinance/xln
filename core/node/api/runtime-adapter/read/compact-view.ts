@@ -446,6 +446,9 @@ export const compactEntityCoreForRemote = (core: RuntimeAdapterEntityCoreDoc): R
   if (core.swapTradingPairs) compact.swapTradingPairs = core.swapTradingPairs.slice(0, 50);
   const crossJurisdictionSwaps = compactMapTail(core.crossJurisdictionSwaps, 20);
   if (crossJurisdictionSwaps) compact.crossJurisdictionSwaps = crossJurisdictionSwaps;
+  // Orders the person signed and no hub has opened. One that never opens keeps its record, so the newest need more room.
+  const crossJurisdictionAuthorizations = compactMapTail(core.crossJurisdictionAuthorizations, 100);
+  if (crossJurisdictionAuthorizations) compact.crossJurisdictionAuthorizations = crossJurisdictionAuthorizations;
   const orderbookReferrals = compactMapTail(core.orderbookReferrals, 20);
   if (orderbookReferrals) compact.orderbookReferrals = orderbookReferrals;
   if (core.orderbookHubProfile) compact.orderbookHubProfile = core.orderbookHubProfile;

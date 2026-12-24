@@ -1,6 +1,6 @@
 import { asTokenDecimals } from '@xln/core/account/tx/units';
 import { expect, test } from 'bun:test';
-import { formatExactMoney, formatLimit, formatMoney, parseAmount, signableAmount } from './format';
+import { formatExactMoney, formatLimit, formatMoment, formatMoney, parseAmount, signableAmount } from './format';
 
 test('amount input never reinterprets a comma', () => {
   expect(parseAmount('1.5', asTokenDecimals(6))).toBe(1_500_000n);
@@ -30,6 +30,13 @@ test('exact money preserves every sub-cent digit and keeps two cents for whole a
   expect(formatExactMoney(1_500_000n, asTokenDecimals(6))).toBe('1.50');
   expect(formatExactMoney(1_004_999n, asTokenDecimals(6))).toBe('1.004999');
   expect(formatExactMoney(0n, asTokenDecimals(6))).toBe('0.00');
+});
+
+test('a moment names its day unless it is today', () => {
+  const today = new Date();
+  today.setHours(14, 5);
+  expect(formatMoment(today.getTime())).toBe('14:05');
+  expect(formatMoment(new Date(2020, 9, 1, 0, 5).getTime())).toBe('Oct 1, 00:05');
 });
 
 test('an amount of a token with unconfirmed decimals cannot be signed', () => {

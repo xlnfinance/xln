@@ -1,5 +1,7 @@
 import { provisionEntityEncryptionKey } from '../../../entity/auth/crypto';
+import { anchoredAmountToUsdMicros } from '../../../jurisdiction/machine/config/usd-reference-rate';
 import { getJurisdictionStackId } from '../../../jurisdiction/machine/jurisdiction-runtime';
+import { asTokenId } from '../../../protocol/units';
 import { describe, expect, test } from 'bun:test';
 
 import { computeAccountStateRoot } from '../../../account/commitment/state-root';
@@ -17,23 +19,16 @@ import { computeFrameHash } from '../../../account/consensus/frame/hash';
 import { accountInputPeerRejectionCode } from '../../../account/consensus/result';
 import { createDisputeProofHashWithNonce } from '../../../protocol/dispute/proof-builder';
 import {
-  ceilDiv,
+  buildWorkerCreditorPolicySnapshot,
+  createCreditorPolicyHooks,
   creditorRiskTransitionError,
-  DEFAULT_CREDITOR_MAX_QUOTE_AGE_MS,
+  decodeWorkerCreditorPolicySnapshot,
   DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR,
   DEFAULT_MAX_REBALANCE_FEE_BPS,
   evaluateAccountCreditorPolicy,
   formatCreditorPolicyFingerprint,
   normalizeAccountCreditPolicyRecord,
-  normalizeObservedQuoteBooks,
-  USD_CREDIT_MINOR_SCALE,
-  valueOwnOrderbookTokenUsdMinor,
 } from '../../../account/credit-policy';
-import {
-  buildWorkerCreditorPolicySnapshot,
-  createWorkerCreditorPolicyHooks,
-  decodeWorkerCreditorPolicySnapshot,
-} from '../../../account/credit-policy/worker-snapshot';
 import { checkAutoRebalance } from '../../../account/tx/handlers/rebalance/request-collateral';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { forkAccountReplicaShell } from '../../../account/state/account-replica-shell';
@@ -65,8 +60,8 @@ import {
   handleExtendCreditEntityTx,
   handleSetAccountCreditPolicyEntityTx,
 } from '../../../entity/tx/handlers/account/lifecycle/admin';
-import { prepareLocallyAuthoredEntityTxs } from '../../../entity/command';
-import { registerSignerKey, verifyAccountSignature } from '../../../account/crypto';
+import { validateEntityTx } from '../../../entity/tx-validation';
+import { registerSignerKey } from '../../../account/crypto';
 import type { EntityReplica, EntityState } from '../../../entity/types';
 import { signEntityHashes } from '../../../hanko/signing';
 import { hydrateEntityStateFromStorage, projectEntityCoreDoc } from '../../../node/storage/read/projections';
@@ -76,7 +71,6 @@ import { TsAccountWorkerAuthority } from '../../../runtime/workers/account';
 import { createJReplica } from '../../../scenarios/harness/boot';
 import type { AccountFrame, AccountInput, AccountReplica, AccountTx, Delta } from '../../../types/account';
 import type { HankoString } from '../../../types/hanko';
-import type { ObservedMarketQuoteBookRecord } from '../../../account/credit-policy/types';
 import { HDNodeWallet } from 'ethers';
 import { generateLazyEntityId } from '../../../entity/factory';
 import { swapResolveTx } from '../../helpers/consensus/swap-resolve';
@@ -95,11 +89,12 @@ const HANKO = `0x${'aa'.repeat(65)}` as HankoString;
 
 const ONE_USDC = 1_000_000n;
 const ONE_WETH = 10n ** 18n;
-const WETH_LOT = getSwapLotScaleForDecimals(18);
+const ONE_USD = 1_000_000n;
 const USD_ANCHORS = [
   { asset: 'USDC' as const, tokenId: 1, address: USDC_ADDR },
   { asset: 'WETH' as const, tokenId: 2, address: WETH_ADDR },
   { asset: 'USDT' as const, tokenId: 3, address: USDT_ADDR },
+  { asset: 'SUN' as const, tokenId: 5, address: `0x${'cc'.repeat(20)}` },
 ];
 
 const makeDelta = (tokenId: number, overrides: Partial<Delta> = {}): Delta => ({
@@ -176,55 +171,17 @@ const makeEntityState = (
   account: AccountReplica,
   options: {
     timestamp?: number;
-    withoutOrderbook?: boolean;
-    wethAskLevels?: Array<{ ownerId: string; orderId: string; priceUsd: bigint; qtyWeth: bigint; placedAt?: number }>;
     policy?: {
       usdCreditLimitMinor: bigint | null;
       tokenHardLimits?: Record<number, bigint>;
-      maxQuoteAgeMs?: number;
       maxRebalanceFeeBps?: number;
     };
-    orderQuotePlacedAt?: Record<string, Record<string, number>>;
-    observedQuoteBooks?: Record<string, ObservedMarketQuoteBookRecord>;
     isHub?: boolean;
     validator?: string;
   } = {},
 ): EntityState => {
   const counterpartyId = account.state.leftEntity === entityId ? account.state.rightEntity : account.state.leftEntity;
   const timestamp = options.timestamp ?? 1_000;
-  let orderbookExt: ReturnType<typeof createOrderbookExtState> | undefined;
-  let orderQuotePlacedAt = options.orderQuotePlacedAt;
-  if (!options.withoutOrderbook) {
-    orderbookExt = createOrderbookExtState({
-      entityId,
-      name: 'TestBook',
-      spreadDistribution: DEFAULT_SPREAD_DISTRIBUTION,
-      referenceTokenId: 1,
-      usdQuoteAuthorityEntityId: entityId,
-      minTradeSize: 0n,
-    });
-    if (options.wethAskLevels && options.wethAskLevels.length > 0) {
-      let book = createBook({ bucketWidthTicks: 10_000n, maxOrders: 64, stpPolicy: 0 });
-      const placed: Record<string, number> = {};
-      for (const row of options.wethAskLevels) {
-        const applied = applyCommand(book, {
-          kind: 0,
-          ownerId: row.ownerId,
-          orderId: row.orderId,
-          side: 1,
-          tif: 0,
-          postOnly: false,
-          priceTicks: row.priceUsd * ORDERBOOK_PRICE_SCALE,
-          qtyLots: row.qtyWeth / WETH_LOT,
-        });
-        book = applied.state;
-        placed[row.orderId] = row.placedAt ?? timestamp;
-      }
-      orderbookExt.books.set('1/2', book);
-      orderbookExt.pairDimensions.set('1/2', { baseTokenDecimals: 18, quoteTokenDecimals: 6 });
-      orderQuotePlacedAt = { '1/2': placed, ...(orderQuotePlacedAt ?? {}) };
-    }
-  }
   const validator = options.validator ?? 'owner';
   return {
     entityId,
@@ -252,7 +209,6 @@ const makeEntityState = (
     entityEncryptionPublicKey: ENC_KEY,
     profile: { name: 'E', isHub: options.isHub ?? true, avatar: '', bio: '', website: '' },
     paybook: { entries: PersistentEntityCollectionMap.empty('paybookHashlock'), feesEarned: 0n },
-    ...(orderbookExt ? { orderbookExt } : {}),
     ...(options.policy
       ? {
           accountCreditPolicies: {
@@ -260,8 +216,6 @@ const makeEntityState = (
           },
         }
       : {}),
-    ...(orderQuotePlacedAt ? { orderQuotePlacedAt } : {}),
-    ...(options.observedQuoteBooks ? { observedQuoteBooks: options.observedQuoteBooks } : {}),
   };
 };
 
@@ -277,7 +231,9 @@ const workerChecks = (state: EntityState) => {
   const wire = structuredClone(buildWorkerCreditorPolicySnapshot(state));
   const snapshot = decodeWorkerCreditorPolicySnapshot(wire, 'TEST_CREDIT');
   if (!snapshot) throw new Error('Missing worker credit snapshot');
-  return createWorkerCreditorPolicyHooks(state.entityId, state.timestamp, snapshot);
+  return createCreditorPolicyHooks({
+    entityId: state.entityId, config: { jurisdiction: snapshot }, accountCreditPolicies: snapshot.policies,
+  });
 };
 
 const installProofJurisdiction = (env: ReturnType<typeof createEmptyEnv>): void => {
@@ -296,48 +252,122 @@ const installProofJurisdiction = (env: ReturnType<typeof createEmptyEnv>): void 
 };
 
 describe('USD creditor credit policy', () => {
-  test('worker enforces a shared USD cap across USDC and WETH, including stale quotes and repayments', () => {
+  test('a debt is worth its committed rate, whatever an order book says and however old its orders are', () => {
+    const owes = (weth: bigint) => [makeDelta(2, { offdelta: weth, rightCreditLimit: 30n * ONE_WETH })];
+    const before = makeAccount(LEFT, owes(0n));
+    const state = makeEntityState(LEFT, before, { policy: { usdCreditLimitMinor: DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR } });
+    const orderbookExt = createOrderbookExtState({
+      entityId: LEFT, name: 'TestBook', spreadDistribution: DEFAULT_SPREAD_DISTRIBUTION,
+      referenceTokenId: 1, usdQuoteAuthorityEntityId: LEFT, minTradeSize: 0n,
+    });
+    orderbookExt.books.set('1/2', applyCommand(createBook({ bucketWidthTicks: 10_000n, maxOrders: 64, stpPolicy: 0 }), {
+      kind: 0, ownerId: THIRD, orderId: 'cheap', side: 1, tif: 0, postOnly: false,
+      priceTicks: ORDERBOOK_PRICE_SCALE, qtyLots: (50n * ONE_WETH) / getSwapLotScaleForDecimals(18),
+    }).state);
+    orderbookExt.pairDimensions.set('1/2', { baseTokenDecimals: 18, quoteTokenDecimals: 6 });
+    for (const creditor of [state, { ...state, orderbookExt, timestamp: state.timestamp + 92 * 60_000 }]) {
+      const judge = (weth: bigint) => creditorRiskTransitionError(creditor, RIGHT, before, withDeltas(before, owes(weth)));
+      expect(judge(20n * ONE_WETH)).toBeUndefined();
+      expect(judge(20n * ONE_WETH + 1n)).toBe('ACCOUNT_CREDIT_POLICY_USD_LIMIT_EXCEEDED:used=50000000001:limit=50000000000');
+    }
+  });
+
+  test('worker enforces one USD cap across USDC and WETH and never refuses a repayment', () => {
     const balances = (usdc: bigint, weth: bigint) => [
       makeDelta(1, { offdelta: usdc, rightCreditLimit: 100_000n * ONE_USDC }),
       makeDelta(2, { offdelta: weth, rightCreditLimit: 10n * ONE_WETH }),
     ];
     const initial = makeAccount(LEFT, balances(47_500n * ONE_USDC, 0n));
-    const state = makeEntityState(LEFT, initial, {
-      timestamp: 5_000,
-      policy: { usdCreditLimitMinor: 50_000n * USD_CREDIT_MINOR_SCALE, maxQuoteAgeMs: 1_000, maxRebalanceFeeBps: 25 },
-      wethAskLevels: [
-        { ownerId: RIGHT, orderId: 'self', priceUsd: 1n, qtyWeth: ONE_WETH, placedAt: 4_990 },
-        { ownerId: THIRD, orderId: 'market', priceUsd: 2_500n, qtyWeth: 2n * ONE_WETH, placedAt: 4_500 },
-      ],
-    });
+    const worker = workerChecks(makeEntityState(LEFT, initial, {
+      policy: { usdCreditLimitMinor: 50_000n * ONE_USD, maxRebalanceFeeBps: 25 },
+    }));
     const cap = withDeltas(initial, balances(47_500n * ONE_USDC, ONE_WETH));
     const excess = withDeltas(initial, balances(47_500n * ONE_USDC + 1n, ONE_WETH));
-    const worker = workerChecks(state);
     expect(worker.resolveMaxRebalanceFeeBps?.(RIGHT)).toBe(25);
     expect(worker.validateLocalCreditorRisk?.(initial, cap)).toBeUndefined();
     expect(worker.validateLocalCreditorRisk?.(initial, excess)).toContain('ACCOUNT_CREDIT_POLICY_USD_LIMIT_EXCEEDED');
-    const stale = workerChecks({ ...state, timestamp: 5_501 });
-    expect(stale.validateLocalCreditorRisk?.(initial, cap)).toContain('ACCOUNT_CREDIT_POLICY_QUOTE_STALE');
-    expect(stale.validateLocalCreditorRisk?.(excess, cap)).toBeUndefined();
+    expect(worker.validateLocalCreditorRisk?.(excess, cap)).toBeUndefined();
+  });
+
+  test('every debt is rounded up on its own', () => {
+    const owes = (amount: bigint) => [2, 5].map(tokenId => makeDelta(tokenId, { offdelta: amount, rightCreditLimit: ONE_WETH }));
+    const before = makeAccount(LEFT, owes(0n));
+    const judge = (usdCreditLimitMinor: bigint) => creditorRiskTransitionError(
+      makeEntityState(LEFT, before, { policy: { usdCreditLimitMinor } }), RIGHT, before, withDeltas(before, owes(1n)),
+    );
+    // One wei of WETH and one of SUN are far less than a micro-dollar together, and two apart.
+    expect(judge(2n)).toBeUndefined();
+    expect(judge(1n)).toBe('ACCOUNT_CREDIT_POLICY_USD_LIMIT_EXCEEDED:used=2:limit=1');
+  });
+
+  test('the largest signed amount is valued exactly', () => {
+    const weth = { kind: 'anchored', tokenId: asTokenId(2), decimals: 18, usdMicros: 2_500_000_000n } as const;
+    expect(anchoredAmountToUsdMicros(weth, 2n ** 255n - 1n))
+      .toBe(144740111546645244279463731260859884816587480832050705049321980009892n);
+  });
+
+  // The handlers bound such a debt by the units signed for its token, see the proposal test below.
+  test('a token without a rate takes no part in the USD cap', () => {
+    // The built-in catalog has a rate for id 4. This network committed none.
+    const SHARE = 4;
+    const owes = (usdc: bigint, shares: bigint) => [
+      makeDelta(1, { offdelta: usdc, rightCreditLimit: 1_000n * ONE_USDC }),
+      makeDelta(SHARE, { offdelta: shares, rightCreditLimit: 1_000n }),
+    ];
+    const none = makeAccount(LEFT, owes(0n, 0n));
+    const at = (usdc: bigint, shares: bigint) => withDeltas(none, owes(usdc, shares));
+    const state = makeEntityState(LEFT, none, { policy: { usdCreditLimitMinor: 100n * ONE_USD } });
+    const judge = (before: AccountReplica, after: AccountReplica) => creditorRiskTransitionError(state, RIGHT, before, after);
+    expect(judge(none, at(100n * ONE_USDC, 1_000n))).toBeUndefined();
+    expect(judge(none, at(100n * ONE_USDC + 1n, 1_000n)))
+      .toBe('ACCOUNT_CREDIT_POLICY_USD_LIMIT_EXCEEDED:used=100000001:limit=100000000');
+    // While the USD debt is above the cap, nothing new is lent, in any token.
+    expect(judge(at(101n * ONE_USDC, 0n), at(101n * ONE_USDC, 1n))).toContain('ACCOUNT_CREDIT_POLICY_USD_LIMIT_EXCEEDED');
+    // Exactly at the cap it still is.
+    expect(evaluateAccountCreditorPolicy(state, RIGHT, at(100n * ONE_USDC, 0n)))
+      .toMatchObject({ status: 'ok', reduceOnly: false, usdRemainingMinor: 0n });
+
+    const { usdUsedMinor, tokens } = evaluateAccountCreditorPolicy(state, RIGHT, at(40n * ONE_USDC, 400n));
+    expect(usdUsedMinor).toBe(40n * ONE_USD);
+    expect(tokens.map(row => [row.tokenId, row.usdMinor, row.additionalCreditMinor])).toEqual([
+      [1, 40n * ONE_USD, 60n * ONE_USDC],
+      [SHARE, null, 600n],
+    ]);
+
+    const capped = makeEntityState(LEFT, none, { policy: { usdCreditLimitMinor: 100n * ONE_USD, tokenHardLimits: { [SHARE]: 500n } } });
+    expect(creditorRiskTransitionError(capped, RIGHT, none, at(0n, 500n))).toBeUndefined();
+    expect(creditorRiskTransitionError(capped, RIGHT, none, at(0n, 501n)))
+      .toBe(`ACCOUNT_CREDIT_POLICY_TOKEN_CAP_EXCEEDED:token=${SHARE}:risk=501:limit=500`);
+    // A debt that stays exactly at its cap blocks no other.
+    expect(creditorRiskTransitionError(capped, RIGHT, at(0n, 500n), at(1n, 500n))).toBeUndefined();
+  });
+
+  test('a cap bounds the credit limit that a frame may sign', () => {
+    const before = makeAccount(LEFT, [makeDelta(1, { rightCreditLimit: 50n })]);
+    const line = (rightCreditLimit: bigint) => withDeltas(before, [makeDelta(1, { rightCreditLimit })]);
+    const state = makeEntityState(LEFT, before, { policy: { usdCreditLimitMinor: null, tokenHardLimits: { 1: 100n } } });
+    expect(creditorRiskTransitionError(state, RIGHT, before, line(100n))).toBeUndefined();
+    expect(creditorRiskTransitionError(state, RIGHT, before, line(101n)))
+      .toBe('ACCOUNT_CREDIT_POLICY_TOKEN_CAP_EXCEEDED:token=1:limitRequested=101:limit=100');
+    // A line signed above a later cap may shrink towards it.
+    expect(creditorRiskTransitionError(state, RIGHT, line(200n), line(150n))).toBeUndefined();
   });
 
   test('enforces exact micro-USD ceiling, dust +1 rejection, and left/right symmetry', () => {
-    for (const creditorId of [LEFT, RIGHT] as const) {
+    // $100 of a token with 6 decimals and of one with 18.
+    for (const [tokenId, cap] of [[1, 100n * ONE_USDC], [2, ONE_WETH / 25n]] as const) for (const creditorId of [LEFT, RIGHT] as const) {
       const sign = creditorId === LEFT ? 1n : -1n;
-      const before = makeAccount(creditorId, [makeDelta(1, { rightCreditLimit: 200n * ONE_USDC, leftCreditLimit: 200n * ONE_USDC })]);
+      const owes = (amount: bigint) => [makeDelta(tokenId, { offdelta: sign * amount, rightCreditLimit: 2n * cap, leftCreditLimit: 2n * cap })];
+      const before = makeAccount(creditorId, owes(0n));
       const state = makeEntityState(creditorId, before, {
-        policy: { usdCreditLimitMinor: 100n * USD_CREDIT_MINOR_SCALE },
+        policy: { usdCreditLimitMinor: 100n * ONE_USD },
       });
       const counterpartyId = creditorId === LEFT ? RIGHT : LEFT;
 
-      const atCap = withDeltas(before, [
-        makeDelta(1, { offdelta: sign * 100n * ONE_USDC, rightCreditLimit: 200n * ONE_USDC, leftCreditLimit: 200n * ONE_USDC }),
-      ]);
+      const atCap = withDeltas(before, owes(cap));
       expect(creditorRiskTransitionError(state, counterpartyId, before, atCap)).toBeUndefined();
 
-      const overByDust = withDeltas(before, [
-        makeDelta(1, { offdelta: sign * (100n * ONE_USDC + 1n), rightCreditLimit: 200n * ONE_USDC, leftCreditLimit: 200n * ONE_USDC }),
-      ]);
+      const overByDust = withDeltas(before, owes(cap + 1n));
       expect(creditorRiskTransitionError(state, counterpartyId, before, overByDust))
         .toContain('ACCOUNT_CREDIT_POLICY_USD_LIMIT_EXCEEDED');
 
@@ -349,10 +379,11 @@ describe('USD creditor credit policy', () => {
       const evaluation = evaluateAccountCreditorPolicy(state, counterpartyId, overByDust);
       expect(evaluation.status).toBe('over_usd_limit');
       expect(evaluation.reduceOnly).toBe(true);
-      expect(evaluation.usdUsedMinor).toBe(100n * USD_CREDIT_MINOR_SCALE + 1n);
+      expect(evaluation.usdUsedMinor).toBe(100n * ONE_USD + 1n);
       expect(evaluation.usdRemainingMinor).toBe(0n);
       expect(evaluation.maxRebalanceFeeBps).toBe(DEFAULT_MAX_REBALANCE_FEE_BPS);
-      expect(evaluation.maxQuoteAgeMs).toBe(DEFAULT_CREDITOR_MAX_QUOTE_AGE_MS);
+      // The room that the wallet shows is exactly what the next frame may use.
+      expect(evaluateAccountCreditorPolicy(state, counterpartyId, before).tokens[0]?.additionalCreditMinor).toBe(cap);
     }
   });
 
@@ -362,7 +393,7 @@ describe('USD creditor credit policy', () => {
       makeDelta(3, { offdelta: 0n, rightCreditLimit: 200n * ONE_USDC }),
     ]);
     const state = makeEntityState(LEFT, before, {
-      policy: { usdCreditLimitMinor: 100n * USD_CREDIT_MINOR_SCALE },
+      policy: { usdCreditLimitMinor: 100n * ONE_USD },
     });
     const after = withDeltas(before, [
       makeDelta(1, { offdelta: -500n * ONE_USDC, rightCreditLimit: 200n * ONE_USDC }),
@@ -372,151 +403,19 @@ describe('USD creditor credit policy', () => {
       .toContain('ACCOUNT_CREDIT_POLICY_USD_LIMIT_EXCEEDED');
   });
 
-  test('walks non-debtor depth levels, rejects debtor self-quotes, and blocks tiny fresh orders from refreshing stale ones', () => {
-    const account = makeAccount(LEFT, [makeDelta(2, { rightCreditLimit: 10n * ONE_WETH })]);
-    const withDepth = makeEntityState(LEFT, account, {
-      timestamp: 5_000,
-      policy: { usdCreditLimitMinor: 7_000n * USD_CREDIT_MINOR_SCALE, maxQuoteAgeMs: 1_000 },
-      wethAskLevels: [
-        { ownerId: RIGHT, orderId: 'debtor-spoof', priceUsd: 1n, qtyWeth: 5n * ONE_WETH, placedAt: 4_900 },
-        { ownerId: THIRD, orderId: 'mm-1', priceUsd: 2_000n, qtyWeth: ONE_WETH, placedAt: 4_500 },
-        { ownerId: LEFT, orderId: 'own-2', priceUsd: 3_000n, qtyWeth: ONE_WETH, placedAt: 4_600 },
-      ],
-    });
-    const valued = valueOwnOrderbookTokenUsdMinor(withDepth, 2, (3n * ONE_WETH) / 2n, 1_000, RIGHT);
-    expect(valued.status).toBe('quoted');
-    expect(valued.usdMinor).toBe(3_500n * USD_CREDIT_MINOR_SCALE);
-
-    const shallow = valueOwnOrderbookTokenUsdMinor(withDepth, 2, 3n * ONE_WETH, 1_000, RIGHT);
-    expect(shallow.status).toBe('insufficient_quote_depth');
-    expect(shallow.usdMinor).toBeNull();
-
-    const tinyFreshPlusOld = makeEntityState(LEFT, account, {
-      timestamp: 10_000,
-      policy: { usdCreditLimitMinor: 7_000n * USD_CREDIT_MINOR_SCALE, maxQuoteAgeMs: 2_000 },
-      wethAskLevels: [
-        { ownerId: THIRD, orderId: 'stale-1', priceUsd: 2_000n, qtyWeth: 5n * ONE_WETH, placedAt: 1_000 },
-        { ownerId: THIRD, orderId: 'tiny-fresh', priceUsd: 2_000n, qtyWeth: ONE_WETH / 100n, placedAt: 9_900 },
-      ],
-    });
-    const stale = valueOwnOrderbookTokenUsdMinor(tinyFreshPlusOld, 2, ONE_WETH, 2_000, RIGHT);
-    expect(stale.status).toBe('stale_quote');
-    expect(stale.usdMinor).toBeNull();
-
-    const futureQuote = makeEntityState(LEFT, account, {
-      timestamp: 10_000,
-      wethAskLevels: [{ ownerId: THIRD, orderId: 'future', priceUsd: 2_000n, qtyWeth: 5n * ONE_WETH, placedAt: 10_001 }],
-    });
-    expect(valueOwnOrderbookTokenUsdMinor(futureQuote, 2, ONE_WETH, undefined, RIGHT).status).toBe('stale_quote');
-
-    const debtorOnlyBook = makeEntityState(LEFT, account, {
-      policy: { usdCreditLimitMinor: 7_000n * USD_CREDIT_MINOR_SCALE },
-      wethAskLevels: [{ ownerId: RIGHT, orderId: 'debtor-only', priceUsd: 1n, qtyWeth: 5n * ONE_WETH }],
-    });
-    expect(valueOwnOrderbookTokenUsdMinor(debtorOnlyBook, 2, ONE_WETH, undefined, RIGHT).status).toBe('missing_quote');
-    expect(ceilDiv(1n, 2n)).toBe(1n);
-  });
-
-  test('ordinary client without orderbookExt enforces 50k USD WETH ceiling via observed quotes and rejects debtor self-quotes', () => {
-    const clientWallet = HDNodeWallet.createRandom();
-    const signerId = clientWallet.address.toLowerCase();
-    const clientId = generateLazyEntityId([signerId], 1n).toLowerCase();
-    const hubAccount: AccountReplica = {
-      ...makeAccount(RIGHT, [makeDelta(2, { rightCreditLimit: 30n * ONE_WETH })]),
-    };
-    const hubState = makeEntityState(RIGHT, hubAccount, {
-      timestamp: 10_000,
-      wethAskLevels: [
-        { ownerId: THIRD, orderId: 'mm-weth-ask', priceUsd: 2_500n, qtyWeth: 50n * ONE_WETH, placedAt: 9_000 },
-        { ownerId: RIGHT, orderId: 'hub-self', priceUsd: 1n, qtyWeth: 50n * ONE_WETH, placedAt: 9_500 },
-      ],
-    });
-    const clientLeft = clientId < RIGHT ? clientId : RIGHT;
-    const clientRight = clientId < RIGHT ? RIGHT : clientId;
-    const clientSign = clientId === clientLeft ? 1n : -1n;
-    const clientAccount = makeAccount(clientId, [
-      makeDelta(1, { rightCreditLimit: 50_000n * ONE_USDC, leftCreditLimit: 50_000n * ONE_USDC }),
-      makeDelta(2, { rightCreditLimit: 30n * ONE_WETH, leftCreditLimit: 30n * ONE_WETH }),
-      makeDelta(3, { rightCreditLimit: 50_000n * ONE_USDC, leftCreditLimit: 50_000n * ONE_USDC }),
-    ]);
-    clientAccount.state = { ...clientAccount.state, leftEntity: clientLeft, rightEntity: clientRight };
-    clientAccount.proofHeader = { ...clientAccount.proofHeader, fromEntity: clientId, toEntity: RIGHT };
-    const clientState = makeEntityState(clientId, clientAccount, {
-      timestamp: 10_000,
-      withoutOrderbook: true,
-      isHub: false,
-      validator: signerId,
-    });
-    const env = createEmptyEnv('ordinary-client-weth');
-    env.runtimeSeed = 'test-seed';
-    env.state.eReplicas.set(`${RIGHT}:hub`, {
-      entityId: RIGHT,
-      signerId: 'hub',
-      entityEncPubKey: ENC_KEY,
-      state: hubState,
-      mempool: [],
-    } as never);
-    registerSignerKey(env, signerId, Buffer.from(clientWallet.privateKey.slice(2), 'hex'));
-    void verifyAccountSignature;
-
-    const prepared = prepareLocallyAuthoredEntityTxs(env, clientState, signerId, [{
-      type: 'setAccountCreditPolicy',
-      data: {
-        counterpartyEntityId: RIGHT,
-        usdCreditLimitMinor: DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR,
-        maxRebalanceFeeBps: DEFAULT_MAX_REBALANCE_FEE_BPS,
-      },
-    }]);
-    const cmd = prepared[0]!;
-    if (cmd.type !== 'entityCommand') throw new Error('EXPECTED_ENTITY_COMMAND');
-    const wrapped = cmd.data.txs[0]!;
-    const policyTx = wrapped.type === 'propose' && wrapped.data.action.type === 'entity_transaction'
-      ? wrapped.data.action.data.txs[0]!
-      : wrapped;
-    if (policyTx.type !== 'setAccountCreditPolicy') throw new Error(`EXPECTED_POLICY_TX:${policyTx.type}`);
-    expect(policyTx.data.observedQuotes?.['1/2']?.asks.some(order => order.ownerId === RIGHT)).toBe(false);
-    expect(policyTx.data.observedQuotes?.['1/2']?.asks.some(order => order.ownerId === THIRD)).toBe(true);
-
-    const updatedClient = handleSetAccountCreditPolicyEntityTx(clientState, policyTx).newState;
-    expect(updatedClient.orderbookExt).toBeUndefined();
-
-    const atCap = withDeltas(clientAccount, [
-      makeDelta(1, { rightCreditLimit: 50_000n * ONE_USDC, leftCreditLimit: 50_000n * ONE_USDC }),
-      makeDelta(2, { offdelta: clientSign * 20n * ONE_WETH, rightCreditLimit: 30n * ONE_WETH, leftCreditLimit: 30n * ONE_WETH }),
-      makeDelta(3, { rightCreditLimit: 50_000n * ONE_USDC, leftCreditLimit: 50_000n * ONE_USDC }),
-    ]);
-    expect(creditorRiskTransitionError(updatedClient, RIGHT, clientAccount, atCap)).toBeUndefined();
-
-    const overCap = withDeltas(clientAccount, [
-      makeDelta(1, { rightCreditLimit: 50_000n * ONE_USDC, leftCreditLimit: 50_000n * ONE_USDC }),
-      makeDelta(2, { offdelta: clientSign * (20n * ONE_WETH + 1n), rightCreditLimit: 30n * ONE_WETH, leftCreditLimit: 30n * ONE_WETH }),
-      makeDelta(3, { rightCreditLimit: 50_000n * ONE_USDC, leftCreditLimit: 50_000n * ONE_USDC }),
-    ]);
-    const clientHooks = workerChecks(updatedClient);
-    expect(clientHooks.validateLocalCreditorRisk?.(clientAccount, atCap)).toBeUndefined();
-    expect(clientHooks.validateLocalCreditorRisk?.(clientAccount, overCap))
-      .toBe(creditorRiskTransitionError(updatedClient, RIGHT, clientAccount, overCap));
-    expect(creditorRiskTransitionError(updatedClient, RIGHT, clientAccount, overCap))
-      .toContain('ACCOUNT_CREDIT_POLICY_USD_LIMIT_EXCEEDED');
-  });
-
-  test('reports depth-clamped additionalCreditMinor and availableReceiveMinor instead of raw credit limits', () => {
+  test('reports the room that the USD cap leaves instead of raw credit limits', () => {
     const account = makeAccount(LEFT, [
       makeDelta(1, { offdelta: 40_000n * ONE_USDC, rightCreditLimit: 50_000n * ONE_USDC }),
       makeDelta(2, { offdelta: 0n, rightCreditLimit: 20n * ONE_WETH }),
       makeDelta(3, { offdelta: -500n * ONE_USDC, rightCreditLimit: 50_000n * ONE_USDC }),
     ]);
     const state = makeEntityState(LEFT, account, {
-      timestamp: 5_000,
-      policy: { usdCreditLimitMinor: DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR, maxQuoteAgeMs: 10_000 },
-      wethAskLevels: [
-        { ownerId: THIRD, orderId: 'mm-ask', priceUsd: 2_500n, qtyWeth: 20n * ONE_WETH, placedAt: 4_500 },
-      ],
+      policy: { usdCreditLimitMinor: DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR },
     });
     const evaluation = evaluateAccountCreditorPolicy(state, RIGHT, account);
     expect(evaluation.status).toBe('ok');
-    expect(evaluation.usdUsedMinor).toBe(40_000n * USD_CREDIT_MINOR_SCALE);
-    expect(evaluation.usdRemainingMinor).toBe(10_000n * USD_CREDIT_MINOR_SCALE);
+    expect(evaluation.usdUsedMinor).toBe(40_000n * ONE_USD);
+    expect(evaluation.usdRemainingMinor).toBe(10_000n * ONE_USD);
     const weth = evaluation.tokens.find(entry => entry.tokenId === 2)!;
     expect(weth.additionalCreditMinor).toBe(4n * ONE_WETH);
     expect(weth.availableReceiveMinor).toBe(4n * ONE_WETH);
@@ -559,12 +458,12 @@ describe('USD creditor credit policy', () => {
     expect(checkAutoRebalance(makeRebalanceAccount(2_500_000n), LEFT, RIGHT, 1_000, 100)).toHaveLength(1);
   });
 
-  test('allows repayments, risk reduction, own funds, and already-reserved work even when over cap or missing quotes', () => {
+  test('allows repayments, risk reduction, own funds, and already-reserved work even when over cap', () => {
     const before = makeAccount(LEFT, [
       makeDelta(2, { offdelta: 2n * ONE_WETH, rightCreditLimit: 10n * ONE_WETH, rightHold: ONE_WETH }),
     ]);
     const state = makeEntityState(LEFT, before, {
-      policy: { usdCreditLimitMinor: 10n * USD_CREDIT_MINOR_SCALE, tokenHardLimits: { 2: ONE_WETH } },
+      policy: { usdCreditLimitMinor: 10n * ONE_USD, tokenHardLimits: { 2: ONE_WETH } },
     });
     const repay = withDeltas(before, [
       makeDelta(2, { offdelta: ONE_WETH, rightCreditLimit: 10n * ONE_WETH, rightHold: ONE_WETH }),
@@ -581,7 +480,7 @@ describe('USD creditor credit policy', () => {
   test('counts holds in debtor risk via accountLendingRisk', () => {
     const before = makeAccount(LEFT, [makeDelta(1, { rightCreditLimit: 200n * ONE_USDC })]);
     const state = makeEntityState(LEFT, before, {
-      policy: { usdCreditLimitMinor: 100n * USD_CREDIT_MINOR_SCALE },
+      policy: { usdCreditLimitMinor: 100n * ONE_USD },
     });
     const held = withDeltas(before, [
       makeDelta(1, { rightCreditLimit: 200n * ONE_USDC, rightHold: 101n * ONE_USDC }),
@@ -621,7 +520,7 @@ describe('USD creditor credit policy', () => {
     };
     const state = makeEntityState(RIGHT, forkAccountReplicaShell(right), {
       timestamp: 2_000,
-      policy: { usdCreditLimitMinor: 50n * USD_CREDIT_MINOR_SCALE },
+      policy: { usdCreditLimitMinor: 50n * ONE_USD },
     });
     const ctx = {
       ...createAccountConsensusContext(env, state),
@@ -648,7 +547,7 @@ describe('USD creditor credit policy', () => {
     installProofJurisdiction(env);
     const leftAccount = makeAccount(LEFT, [makeDelta(1, { rightCreditLimit: 200n * ONE_USDC })], 1);
     const leftState = makeEntityState(LEFT, forkAccountReplicaShell(leftAccount), {
-      policy: { usdCreditLimitMinor: 50n * USD_CREDIT_MINOR_SCALE },
+      policy: { usdCreditLimitMinor: 50n * ONE_USD },
     });
     const nextState: AccountReplica['state'] = {
       ...leftAccount.state,
@@ -724,7 +623,7 @@ describe('USD creditor credit policy', () => {
     }
     const genesisAccount = makeAccount(LEFT, [makeDelta(1, { rightCreditLimit: 200n * ONE_USDC })], 0);
     const genesisState = makeEntityState(LEFT, forkAccountReplicaShell(genesisAccount), {
-      policy: { usdCreditLimitMinor: 50n * USD_CREDIT_MINOR_SCALE },
+      policy: { usdCreditLimitMinor: 50n * ONE_USD },
     });
     const genesisCtx = {
       ...createAccountConsensusContext(env, genesisState),
@@ -811,63 +710,68 @@ describe('USD creditor credit policy', () => {
     expect(targets.length).toBe(0);
   });
 
-  test('persists policy, per-order timestamps, and observed quote books across storage and commits them into Entity state root', () => {
+  test('stores the policy, commits it into the Entity state root and refuses a field it does not know', () => {
     const account = makeAccount(LEFT, [makeDelta(1, { rightCreditLimit: 100n * ONE_USDC })]);
     const baseState = makeEntityState(LEFT, account, { timestamp: 2_000 });
-    const observed: Record<string, ObservedMarketQuoteBookRecord> = {
-      '1/2': {
-        pairId: '1/2',
-        baseTokenDecimals: 18,
-        quoteTokenDecimals: 6,
-        bids: [],
-        asks: [{
-          orderId: `${THIRD}:ask-1`,
-          ownerId: THIRD,
-          priceTicks: (2_500n * ORDERBOOK_PRICE_SCALE).toString(),
-          qtyLots: '1000000',
-          placedAt: 1_900,
-        }],
-      },
-    };
-    const updated = handleSetAccountCreditPolicyEntityTx(baseState, {
-      type: 'setAccountCreditPolicy',
+    const command = {
+      type: 'setAccountCreditPolicy' as const,
       data: {
         counterpartyEntityId: RIGHT,
-        usdCreditLimitMinor: 250n * USD_CREDIT_MINOR_SCALE,
+        usdCreditLimitMinor: 250n * ONE_USD,
         tokenHardLimits: { 1: 100n * ONE_USDC, 2: 0n },
-        maxQuoteAgeMs: 5_000,
         maxRebalanceFeeBps: 25,
-        observedQuotes: observed,
       },
-    }).newState;
-    updated.orderQuotePlacedAt = { '1/2': { 'order-1': 1_900 } };
-
+    };
+    const updated = handleSetAccountCreditPolicyEntityTx(baseState, command).newState;
     expect(computeCanonicalEntityConsensusStateHashCold(updated))
       .not.toBe(computeCanonicalEntityConsensusStateHashCold(baseState));
 
-    const core = validateStorageEntityCoreDocValue(projectEntityCoreDoc(updated));
+    const doc = projectEntityCoreDoc(updated);
     const hydrated = hydrateEntityStateFromStorage({
-      core,
+      core: validateStorageEntityCoreDocValue(doc),
       accounts: new Map([[RIGHT, account]]),
       books: new Map(),
     });
     expect(computeCanonicalEntityConsensusStateHashCold(hydrated))
       .toBe(computeCanonicalEntityConsensusStateHashCold(updated));
-    expect(hydrated.accountCreditPolicies?.[RIGHT]).toEqual({
-      usdCreditLimitMinor: (250n * USD_CREDIT_MINOR_SCALE).toString(),
+    const record = hydrated.accountCreditPolicies?.[RIGHT];
+    expect(record).toEqual({
+      usdCreditLimitMinor: (250n * ONE_USD).toString(),
       tokenHardLimits: { '1': (100n * ONE_USDC).toString(), '2': '0' },
-      maxQuoteAgeMs: 5_000,
       maxRebalanceFeeBps: 25,
-      observedQuotes: observed,
       updatedAt: 2_000,
     });
-    expect(hydrated.orderQuotePlacedAt).toEqual({ '1/2': { 'order-1': 1_900 } });
-    expect(hydrated.observedQuoteBooks).toBeUndefined();
 
     const evaluation = evaluateAccountCreditorPolicy(hydrated, RIGHT);
     expect(evaluation.status).toBe('ok');
-    expect(evaluation.usdCreditLimitMinor).toBe(250n * USD_CREDIT_MINOR_SCALE);
+    expect(evaluation.usdCreditLimitMinor).toBe(250n * ONE_USD);
     expect(evaluation.maxRebalanceFeeBps).toBe(25);
+
+    for (const unknown of [{ maxQuoteAgeMs: 5_000 }, { observedQuotes: {} }]) {
+      const field = `extra=${Object.keys(unknown)[0]}`;
+      expect(() => validateStorageEntityCoreDocValue({ ...doc, accountCreditPolicies: { [RIGHT]: { ...record, ...unknown } } })).toThrow(field);
+      expect(() => validateEntityTx({ ...command, data: { ...command.data, ...unknown } }, 'TEST_COMMAND')).toThrow(field);
+    }
+  });
+
+  test('a cap for an id that no token can have is refused in the command and in a stored record', () => {
+    const state = makeEntityState(LEFT, makeAccount(LEFT, [makeDelta(1)]), { timestamp: 2_000 });
+    const doc = projectEntityCoreDoc(state);
+    for (const [tokenId, refused] of [[0, true], ['01', true], [1, false], [65_535, false], [65_536, true]] as const) {
+      const command = () => handleSetAccountCreditPolicyEntityTx(state, {
+        type: 'setAccountCreditPolicy',
+        data: { counterpartyEntityId: RIGHT, usdCreditLimitMinor: null, tokenHardLimits: { [tokenId]: 1n } },
+      });
+      const record = { usdCreditLimitMinor: null, tokenHardLimits: { [tokenId]: '1' }, updatedAt: 2_000 };
+      const stored = () => validateStorageEntityCoreDocValue({ ...doc, accountCreditPolicies: { [RIGHT]: record } });
+      if (refused) {
+        expect(command).toThrow(`ACCOUNT_CREDIT_POLICY_TOKEN_ID_INVALID:${tokenId}`);
+        expect(stored).toThrow(`TOKEN_CAP:${tokenId}`);
+      } else {
+        expect(evaluateAccountCreditorPolicy(command().newState, RIGHT).status).toBe('ok');
+        expect(stored).not.toThrow();
+      }
+    }
   });
 
   test('executes multi-asset onboarding and inbound USD policy enforcement inside the single-owner TS Account Worker', async () => {
@@ -882,21 +786,6 @@ describe('USD creditor credit policy', () => {
     const rightId = isClientLeft ? hubId : clientId;
     const clientSign = isClientLeft ? 1n : -1n;
 
-    const observedQuotes: Record<string, ObservedMarketQuoteBookRecord> = {
-      '1/2': {
-        pairId: '1/2',
-        baseTokenDecimals: 18,
-        quoteTokenDecimals: 6,
-        bids: [],
-        asks: [{
-          orderId: `${THIRD}:ask-1`,
-          ownerId: THIRD,
-          priceTicks: (2_500n * ORDERBOOK_PRICE_SCALE).toString(),
-          qtyLots: (50n * ONE_WETH / WETH_LOT).toString(),
-          placedAt: 1_900,
-        }],
-      },
-    };
     const jurisdiction = {
       name: 'j1',
       address: 'jreplica://j1',
@@ -989,7 +878,6 @@ describe('USD creditor credit policy', () => {
                 counterpartyEntityId: hubId,
                 usdCreditLimitMinor: DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR,
                 maxRebalanceFeeBps: DEFAULT_MAX_REBALANCE_FEE_BPS,
-                observedQuotes,
               },
             },
           ],
@@ -1048,14 +936,12 @@ describe('USD creditor credit policy', () => {
     settledAccount.currentFrame.stateHash = computeFrameHash(settledAccount.currentFrame);
     const clientInboundState = makeEntityState(clientId, settledAccount, {
       timestamp: 2_010,
-      withoutOrderbook: true,
       isHub: false,
       validator: clientSigner,
       policy: {
         usdCreditLimitMinor: DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR,
         maxRebalanceFeeBps: DEFAULT_MAX_REBALANCE_FEE_BPS,
       },
-      observedQuoteBooks: observedQuotes,
     });
     const buildSignedAck = async (wethAmount: bigint): Promise<Extract<AccountInput, { kind: 'ack_frame' }>> => {
       const nextState: AccountReplica['state'] = {
@@ -1173,94 +1059,33 @@ describe('USD creditor credit policy', () => {
         finalizedJHeight: 0,
       });
       expect(smallRes.ok).toBe(true);
+      if (smallRes.ok) expect(smallRes.response?.kind).toBe('ack');
     } finally {
       await inboundAuthority.close();
     }
   });
 
-  test('counterexample: rejects spoofed decimals, non-canonical pairId, duplicate orderId, and searches > 2^64 WETH', () => {
-    const account = makeAccount(LEFT, [
-      makeDelta(1, { rightCreditLimit: 100_000n * ONE_USDC }),
-      makeDelta(2, { rightCreditLimit: 40n * ONE_WETH }),
-    ]);
-    const state = makeEntityState(LEFT, account, {
-      withoutOrderbook: true,
-      timestamp: 5_000,
-      policy: { usdCreditLimitMinor: 62_500n * USD_CREDIT_MINOR_SCALE },
-      observedQuoteBooks: {
-        '1/2': {
-          pairId: '1/2',
-          baseTokenDecimals: 18,
-          quoteTokenDecimals: 6,
-          bids: [],
-          asks: [{ orderId: 'weth-ask', ownerId: THIRD, priceTicks: (2_500n * ORDERBOOK_PRICE_SCALE).toString(), qtyLots: ((50n * ONE_WETH) / WETH_LOT).toString(), placedAt: 4_900 }],
-        },
-      },
-    });
-    const baseQuote: ObservedMarketQuoteBookRecord = {
-      pairId: '1/2',
-      baseTokenDecimals: 18,
-      quoteTokenDecimals: 6,
-      bids: [],
-      asks: [{ orderId: 'dup-1', ownerId: THIRD, priceTicks: '2500000000', qtyLots: '100', placedAt: 4_900 }],
-    };
-    expect(() => handleSetAccountCreditPolicyEntityTx(state, {
-      type: 'setAccountCreditPolicy',
-      data: {
-        counterpartyEntityId: RIGHT,
-        usdCreditLimitMinor: 50_000n * USD_CREDIT_MINOR_SCALE,
-        observedQuotes: { '1/2': { ...baseQuote, baseTokenDecimals: 6 } },
-      },
-    })).toThrow('OBSERVED_QUOTES_DECIMALS_MISMATCH:1/2');
-    expect(() => handleSetAccountCreditPolicyEntityTx(state, {
-      type: 'setAccountCreditPolicy',
-      data: {
-        counterpartyEntityId: RIGHT,
-        usdCreditLimitMinor: 50_000n * USD_CREDIT_MINOR_SCALE,
-        observedQuotes: { '2/1': { ...baseQuote, pairId: '2/1' } },
-      },
-    })).toThrow('OBSERVED_QUOTES_PAIR_NON_CANONICAL:2/1');
-    expect(() => handleSetAccountCreditPolicyEntityTx(state, {
-      type: 'setAccountCreditPolicy',
-      data: {
-        counterpartyEntityId: RIGHT,
-        usdCreditLimitMinor: 50_000n * USD_CREDIT_MINOR_SCALE,
-        observedQuotes: {
-          '1/2': {
-            ...baseQuote,
-            bids: [{ orderId: 'DUP-1', ownerId: THIRD, priceTicks: '2400000000', qtyLots: '100', placedAt: 4_900 }],
-          },
-        },
-      },
-    })).toThrow('OBSERVED_QUOTES_DUPLICATE_ORDER:1/2:dup-1');
-
-    const evaluation = evaluateAccountCreditorPolicy(state, RIGHT);
-    const weth = evaluation.tokens.find(t => t.tokenId === 2);
-    expect(weth?.additionalCreditMinor).toBe(25n * ONE_WETH);
-  });
-
-  test('defers only the payment above the observer’s USD cap and proposes the affordable one', async () => {
-    // LEFT proposes payments to RIGHT. RIGHT is the creditor whose policy we evaluate.
-    const deltas = [makeDelta(1, { leftCreditLimit: 500n * ONE_USDC, rightCreditLimit: 500n * ONE_USDC })];
+  // LEFT proposes payments to RIGHT. RIGHT is the creditor whose policy we evaluate.
+  const proposePayments = async (deltas: readonly Delta[], usdCreditLimitMinor: bigint, tokenId: number, amounts: bigint[]) => {
     const account = makeAccount(LEFT, deltas);
-    const creditor = makeEntityState(RIGHT, makeAccount(RIGHT, deltas), {
-      timestamp: 2_000,
-      policy: { usdCreditLimitMinor: 100n * USD_CREDIT_MINOR_SCALE },
-    });
-    account.mempool = [150n, 50n].map(amount => ({
+    const creditor = makeEntityState(RIGHT, makeAccount(RIGHT, deltas), { timestamp: 2_000, policy: { usdCreditLimitMinor } });
+    const payments: AccountTx[] = amounts.map(amount => ({
       type: 'direct_payment',
-      data: {
-        tokenId: 1, amount: amount * ONE_USDC, route: [RIGHT],
-        fromEntityId: LEFT, toEntityId: RIGHT, deliveryMode: 'direct',
-      },
+      data: { tokenId, amount, route: [RIGHT], fromEntityId: LEFT, toEntityId: RIGHT, deliveryMode: 'direct' },
     }));
-    const [overCap, affordable] = account.mempool;
+    account.mempool = [...payments];
     const env = createEmptyEnv('credit-policy-nonblocking-proposal');
     installProofJurisdiction(env);
-    const context = createAccountConsensusContext(env, creditor);
-    const proposal = await proposeAccountFrame(context, account, 2_000, 0);
+    const proposal = await proposeAccountFrame(createAccountConsensusContext(env, creditor), account, 2_000, 0);
     expect(proposal.outcome).toBe('proposed');
-    expect(proposal.proposalDroppedTransactions).toMatchObject([{
+    return { account, payments, dropped: proposal.proposalDroppedTransactions };
+  };
+
+  test('defers only the payment above the observer’s USD cap and proposes the affordable one', async () => {
+    const deltas = [makeDelta(1, { leftCreditLimit: 500n * ONE_USDC, rightCreditLimit: 500n * ONE_USDC })];
+    const { account, payments: [overCap, affordable], dropped } =
+      await proposePayments(deltas, 100n * ONE_USD, 1, [150n * ONE_USDC, 50n * ONE_USDC]);
+    expect(dropped).toMatchObject([{
       index: 0, disposition: 'deferred', code: 'ACCOUNT_CREDIT_POLICY_DEFERRED',
       message: expect.stringContaining('ACCOUNT_CREDIT_POLICY_USD_LIMIT_EXCEEDED'),
     }]);
@@ -1268,149 +1093,36 @@ describe('USD creditor credit policy', () => {
     expect(account.mempool).toEqual([overCap]);
   });
 
-  test('without committed references the worker preserves market precision but cannot price a loan', () => {
-    const account = makeAccount(LEFT, [makeDelta(2, { rightCreditLimit: ONE_WETH })]);
-    const observedQuoteBooks = normalizeObservedQuoteBooks({
-      '1/2': {
-        pairId: '1/2', baseTokenDecimals: 8, quoteTokenDecimals: 6, bids: [],
-        asks: [{ orderId: 'depository-ask', ownerId: THIRD, priceTicks: '20000', qtyLots: '100000', placedAt: 900 }],
-      },
-    });
-    const state = makeEntityState(LEFT, account, {
-      observedQuoteBooks, policy: { usdCreditLimitMinor: 50n * USD_CREDIT_MINOR_SCALE },
-    });
-    const view = { ...state, config: {} };
-    const snapshot = decodeWorkerCreditorPolicySnapshot(buildWorkerCreditorPolicySnapshot(view), 'NO_REFS');
-    expect(snapshot?.quoteBooks?.['1/2']?.baseTokenDecimals).toBe(8);
-    expect(valueOwnOrderbookTokenUsdMinor(view, 2, 1n, undefined, RIGHT).status).toBe('missing_quote');
+  test('a token without a rate never passes the units signed for it, beside a USD debt at its limit', async () => {
+    const deltas = [
+      makeDelta(1, { offdelta: -100n * ONE_USDC, leftCreditLimit: 100n * ONE_USDC }),
+      makeDelta(9, { leftCreditLimit: 1_000n }),
+    ];
+    const { account, payments: [, exact], dropped } = await proposePayments(deltas, 100n * ONE_USD, 9, [1_001n, 1_000n]);
+    expect(dropped).toMatchObject([{ index: 0, message: expect.stringContaining('Insufficient capacity') }]);
+    expect(account.pendingFrame?.accountTxs).toEqual([exact]);
   });
 
-  test('the selected book must match both committed precisions and cannot borrow depth from another book', () => {
-    const account = makeAccount(LEFT, [makeDelta(2, { rightCreditLimit: ONE_WETH })]);
-    const state = makeEntityState(LEFT, account, {
-      wethAskLevels: [{ orderId: 'local', ownerId: THIRD, priceUsd: 2500n, qtyWeth: ONE_WETH }],
-      policy: { usdCreditLimitMinor: 5000n * USD_CREDIT_MINOR_SCALE },
-    });
-    const wire = buildWorkerCreditorPolicySnapshot(state);
-    const book = wire?.quoteBooks?.['1/2'];
-    if (!book || !state.orderbookExt) throw new Error('EXPECTED_LOCAL_BOOK');
-    expect(valueOwnOrderbookTokenUsdMinor(state, 2, ONE_WETH, undefined, RIGHT).usdMinor).toBe(2500n * USD_CREDIT_MINOR_SCALE);
-    for (const bad of [{ ...book, baseTokenDecimals: 8 }, { ...book, quoteTokenDecimals: 8 }]) {
-      const quoteBooks = { '1/2': bad };
-      const observed = { config: state.config, entityId: LEFT, timestamp: state.timestamp, observedQuoteBooks: quoteBooks };
-      expect(valueOwnOrderbookTokenUsdMinor(observed, 2, ONE_WETH, undefined, RIGHT).status).toBe('missing_quote');
-      expect(() => decodeWorkerCreditorPolicySnapshot({ ...wire, quoteBooks }, 'MISMATCH')).toThrow('DECIMALS_MISMATCH');
-      state.orderbookExt.pairDimensions.set('1/2', bad);
-      const mixed = { ...state, observedQuoteBooks: { '1/2': book } };
-      expect(valueOwnOrderbookTokenUsdMinor(mixed, 2, ONE_WETH, undefined, RIGHT).status).toBe('missing_quote');
-      expect(buildWorkerCreditorPolicySnapshot(mixed)?.quoteBooks).toBeUndefined();
+  test('a debt above its token cap makes every other token reduce-only', () => {
+    const owes = (usdc: bigint, weth: bigint) => [
+      makeDelta(1, { offdelta: usdc, rightCreditLimit: 10_000n * ONE_USDC }),
+      makeDelta(2, { offdelta: weth, rightCreditLimit: 10n * ONE_WETH }),
+    ];
+    const before = makeAccount(LEFT, owes(100n * ONE_USDC, 2n * ONE_WETH));
+    for (const usdCreditLimitMinor of [50_000n * ONE_USD, null]) {
+      const state = makeEntityState(LEFT, before, { policy: { usdCreditLimitMinor, tokenHardLimits: { 2: ONE_WETH } } });
+      expect(creditorRiskTransitionError(state, RIGHT, before, withDeltas(before, owes(200n * ONE_USDC, 2n * ONE_WETH))))
+        .toContain('ACCOUNT_CREDIT_POLICY_TOKEN_CAP_EXCEEDED:token=2');
+      const above = evaluateAccountCreditorPolicy(state, RIGHT);
+      expect(above.reduceOnly).toBe(true);
+      expect(above.tokens.every(token => token.additionalCreditMinor === 0n)).toBe(true);
+      const below = evaluateAccountCreditorPolicy(state, RIGHT, withDeltas(before, owes(100n * ONE_USDC, ONE_WETH / 2n)));
+      expect(below.status).toBe('ok');
+      expect(below.reduceOnly).toBe(false);
     }
   });
 
-  test('supports Depository-local unanchored token decimals across normalization, worker snapshot, and valuation', () => {
-    const customJurisdiction = {
-      usdReferenceTokens: [
-        { asset: 'USDC' as const, tokenId: 1, address: '0x0000000000000000000000000000000000000001' },
-      ],
-    };
-    const customLot = getSwapLotScaleForDecimals(6);
-    const customBook: ObservedMarketQuoteBookRecord = {
-      pairId: '1/2',
-      baseTokenDecimals: 6,
-      quoteTokenDecimals: 6,
-      bids: [],
-      asks: [
-        {
-          orderId: 'custom-slot2-ask',
-          ownerId: THIRD,
-          priceTicks: (2n * ORDERBOOK_PRICE_SCALE).toString(),
-          qtyLots: ((100n * ONE_USDC) / customLot).toString(),
-          placedAt: 4_900,
-        },
-      ],
-    };
-    const normalized = normalizeObservedQuoteBooks({ '1/2': customBook }, customJurisdiction);
-    expect(normalized['1/2']?.baseTokenDecimals).toBe(6);
-    const before = makeAccount(LEFT, [makeDelta(2, { rightCreditLimit: 100n * ONE_USDC })]);
-    const state = makeEntityState(LEFT, before, {
-      withoutOrderbook: true,
-      timestamp: 5_000,
-      policy: { usdCreditLimitMinor: 50n * USD_CREDIT_MINOR_SCALE },
-      observedQuoteBooks: normalized,
-    });
-    state.config = { ...state.config, jurisdiction: { ...state.config.jurisdiction, ...customJurisdiction } };
-    const snapshot = buildWorkerCreditorPolicySnapshot(state);
-    expect(snapshot).toBeDefined();
-    const decoded = decodeWorkerCreditorPolicySnapshot(snapshot, 'CUSTOM_DEPOSITORY');
-    expect(decoded).toBeDefined();
-    if (!decoded) throw new Error('EXPECTED_DECODED_SNAPSHOT');
-    expect(decoded.quoteBooks?.['1/2']?.baseTokenDecimals).toBe(6);
-    const afterOk = withDeltas(before, [makeDelta(2, { offdelta: 25n * ONE_USDC, rightCreditLimit: 100n * ONE_USDC })]);
-    const afterOver = withDeltas(before, [makeDelta(2, { offdelta: 26n * ONE_USDC, rightCreditLimit: 100n * ONE_USDC })]);
-    const mainVal = valueOwnOrderbookTokenUsdMinor(state, 2, 25n * ONE_USDC, undefined, RIGHT);
-    expect(mainVal.status).toBe('quoted');
-    expect(mainVal.usdMinor).toBe(50n * USD_CREDIT_MINOR_SCALE);
-    const hooks = createWorkerCreditorPolicyHooks(LEFT, state.timestamp, decoded);
-    expect(hooks.validateLocalCreditorRisk?.(before, afterOk)).toBeUndefined();
-    expect(creditorRiskTransitionError(state, RIGHT, before, afterOk)).toBeUndefined();
-    expect(hooks.validateLocalCreditorRisk?.(before, afterOver))
-      .toBe(creditorRiskTransitionError(state, RIGHT, before, afterOver));
-    expect(creditorRiskTransitionError(state, RIGHT, before, afterOver))
-      .toContain('ACCOUNT_CREDIT_POLICY_USD_LIMIT_EXCEEDED');
-  });
-
-  test('portfolio-wide over_token_hard_limit makes other tokens reduce-only and preserves localReferenceTokenId in worker snapshot', () => {
-    const before = makeAccount(LEFT, [
-      makeDelta(1, { offdelta: 100n * ONE_USDC, rightCreditLimit: 10_000n * ONE_USDC }),
-      makeDelta(2, { offdelta: 2n * ONE_WETH, rightCreditLimit: 10n * ONE_WETH }),
-    ]);
-    const state = makeEntityState(LEFT, before, {
-      withoutOrderbook: true,
-      timestamp: 5_000,
-      policy: {
-        usdCreditLimitMinor: 50_000n * USD_CREDIT_MINOR_SCALE,
-        tokenHardLimits: { 2: ONE_WETH },
-      },
-      wethAskLevels: [{ orderId: 'weth-ask-1', ownerId: THIRD, priceUsd: 2_000n, qtyWeth: 5n * ONE_WETH }],
-    });
-    const growUsdc = withDeltas(before, [
-      makeDelta(1, { offdelta: 200n * ONE_USDC, rightCreditLimit: 10_000n * ONE_USDC }),
-      makeDelta(2, { offdelta: 2n * ONE_WETH, rightCreditLimit: 10n * ONE_WETH }),
-    ]);
-    expect(creditorRiskTransitionError(state, RIGHT, before, growUsdc))
-      .toContain('ACCOUNT_CREDIT_POLICY_TOKEN_CAP_EXCEEDED:token=2');
-
-    // With usdCreditLimitMinor: null, token hard limit still triggers reduceOnly above cap.
-    const nullUsdState = makeEntityState(LEFT, before, {
-      withoutOrderbook: true,
-      timestamp: 5_000,
-      policy: { usdCreditLimitMinor: null, tokenHardLimits: { 2: ONE_WETH } },
-    });
-    const evalNull = evaluateAccountCreditorPolicy(nullUsdState, RIGHT);
-    expect(evalNull.reduceOnly).toBe(true);
-    expect(evalNull.tokens.every(t => t.additionalCreditMinor === 0n)).toBe(true);
-
-    // With usdCreditLimitMinor: null and debt BELOW token hard limits, stale/missing
-    // USD quotes must NOT trigger reduceOnly (matches consensus admission).
-    const nullUsdBelowCap = makeEntityState(LEFT, makeAccount(LEFT, [
-      makeDelta(2, { offdelta: ONE_WETH / 2n, rightCreditLimit: 10n * ONE_WETH }),
-    ]), {
-      withoutOrderbook: true,
-      timestamp: 400_001,
-      policy: { usdCreditLimitMinor: null, tokenHardLimits: { 2: ONE_WETH } },
-      wethAskLevels: [{ orderId: 'weth-stale-1', ownerId: THIRD, priceUsd: 2_000n, qtyWeth: 5n * ONE_WETH, placedAt: 100_000 }],
-    });
-    const evalNullStaleOk = evaluateAccountCreditorPolicy(nullUsdBelowCap, RIGHT);
-    expect(evalNullStaleOk.status).toBe('ok');
-    expect(evalNullStaleOk.reduceOnly).toBe(false);
-
-    // Worker snapshot must carry localReferenceTokenId when orderbookExt is absent.
-    const withLocalRef = { ...state, localReferenceTokenId: 3 };
-    const snap = buildWorkerCreditorPolicySnapshot(withLocalRef);
-    expect(snap?.referenceTokenId).toBe(3);
-  });
-
-  test('isolates observedQuotes per counterparty independently of multi-hub onboarding order', () => {
+  test('every hub has its own policy, whatever the order they were set in', () => {
     const hubA = `0x${'aa'.repeat(32)}`;
     const hubB = `0x${'bb'.repeat(32)}`;
     const makeHubAccount = (hub: string): AccountReplica => {
@@ -1431,40 +1143,21 @@ describe('USD creditor credit policy', () => {
     const accountA = makeHubAccount(hubA);
     const accountB = makeHubAccount(hubB);
     const baseState: EntityState = {
-      ...makeEntityState(LEFT, accountA, { withoutOrderbook: true, timestamp: 5_000 }),
+      ...makeEntityState(LEFT, accountA, { timestamp: 5_000 }),
       accounts: PersistentEntityAccountMap.fromEntries(
         [[hubA, accountA], [hubB, accountB]],
         LEFT,
         computeEntityAccountValueHash,
       ),
     };
-    const bookFor = (priceUsd: bigint, tag: string) => ({
-      '1/2': {
-        pairId: '1/2',
-        baseTokenDecimals: 18,
-        quoteTokenDecimals: 6,
-        bids: [],
-        asks: [{
-          orderId: `${THIRD}:ask-${tag}`,
-          ownerId: THIRD,
-          priceTicks: (priceUsd * ORDERBOOK_PRICE_SCALE).toString(),
-          qtyLots: '5000000',
-          placedAt: 4_900,
-        }],
-      },
-    });
-    const configure = (state: EntityState, hub: string, priceUsd: bigint, tag: string) =>
+    const configure = (state: EntityState, hub: string, usdLimit: bigint) =>
       handleSetAccountCreditPolicyEntityTx(state, {
         type: 'setAccountCreditPolicy',
-        data: {
-          counterpartyEntityId: hub,
-          usdCreditLimitMinor: 50_000n * USD_CREDIT_MINOR_SCALE,
-          observedQuotes: bookFor(priceUsd, tag),
-        },
+        data: { counterpartyEntityId: hub, usdCreditLimitMinor: usdLimit * ONE_USD },
       }).newState;
 
-    const ab = configure(configure(baseState, hubA, 2_000n, 'a'), hubB, 1_000n, 'b');
-    const ba = configure(configure(baseState, hubB, 1_000n, 'b'), hubA, 2_000n, 'a');
+    const ab = configure(configure(baseState, hubA, 50_000n), hubB, 51_000n);
+    const ba = configure(configure(baseState, hubB, 51_000n), hubA, 50_000n);
     expect(computeCanonicalEntityConsensusStateHashCold(ab))
       .toBe(computeCanonicalEntityConsensusStateHashCold(ba));
 
@@ -1477,11 +1170,7 @@ describe('USD creditor credit policy', () => {
         .toContain('ACCOUNT_CREDIT_POLICY_USD_LIMIT_EXCEEDED');
       expect(creditorRiskTransitionError(state, hubB, accountB, grow(accountB)))
         .toBeUndefined();
-      const snapshot = buildWorkerCreditorPolicySnapshot(state);
-      expect(snapshot).toBeDefined();
-      const decoded = decodeWorkerCreditorPolicySnapshot(snapshot, 'MULTI_HUB');
-      if (!decoded) throw new Error('EXPECTED_DECODED_MULTI_HUB');
-      const hooks = createWorkerCreditorPolicyHooks(LEFT, state.timestamp, decoded);
+      const hooks = workerChecks(state);
       expect(hooks.validateLocalCreditorRisk?.(accountA, grow(accountA)))
         .toContain('ACCOUNT_CREDIT_POLICY_USD_LIMIT_EXCEEDED');
       expect(hooks.validateLocalCreditorRisk?.(accountB, grow(accountB)))
@@ -1499,7 +1188,6 @@ describe('USD creditor credit policy', () => {
       makeDelta(2, { offdelta: 1_000n, rightCreditLimit: 2_000n }),
     ]);
     const state = makeEntityState(LEFT, before, {
-      withoutOrderbook: true,
       timestamp: 5_000,
       policy: {
         usdCreditLimitMinor: null,
@@ -1510,87 +1198,16 @@ describe('USD creditor credit policy', () => {
       .toContain('ACCOUNT_CREDIT_POLICY_TOKEN_CAP_EXCEEDED:token=1:risk=101:limit=100');
   });
 
-  test('RC5: prepareLocallyAuthoredEntityTxs only reads observed quotes from exact counterparty hub', () => {
-    const hubA = `0x${'aa'.repeat(32)}`;
-    const hubB = `0x${'bb'.repeat(32)}`;
-    const clientWallet = HDNodeWallet.createRandom();
-    const signerId = clientWallet.address.toLowerCase();
-    const clientId = generateLazyEntityId([signerId], 1n).toLowerCase();
-    const clientState = makeEntityState(clientId, makeAccount(clientId, [makeDelta(1, { rightCreditLimit: 10_000n })]), {
-      withoutOrderbook: true,
-      isHub: false,
-      timestamp: 5_000,
-      validator: signerId,
-    });
-    const hubAState = makeEntityState(hubA, makeAccount(hubA, [makeDelta(1, { rightCreditLimit: 10_000n })]), {
-      timestamp: 5_000,
-      wethAskLevels: [{ orderId: `${THIRD}:ask-a`, ownerId: THIRD, priceUsd: 2_000n, qtyWeth: 5n * ONE_WETH, placedAt: 4_900 }],
-    });
-    const hubBState = makeEntityState(hubB, makeAccount(hubB, [makeDelta(1, { rightCreditLimit: 10_000n })]), {
-      withoutOrderbook: true,
-      timestamp: 5_000,
-    });
-    const env = createEmptyEnv('rc5-exact-hub-quotes');
-    env.runtimeSeed = 'test-seed';
-    env.state.eReplicas.set(`${hubA}:hub-a`, { entityId: hubA, signerId: 'hub-a', state: hubAState, mempool: [] } as never);
-    env.state.eReplicas.set(`${hubB}:hub-b`, { entityId: hubB, signerId: 'hub-b', state: hubBState, mempool: [] } as never);
-    registerSignerKey(env, signerId, Buffer.from(clientWallet.privateKey.slice(2), 'hex'));
-
-    const prepared = prepareLocallyAuthoredEntityTxs(env, clientState, signerId, [{
-      type: 'setAccountCreditPolicy',
-      data: {
-        counterpartyEntityId: hubB,
-        usdCreditLimitMinor: DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR,
-        maxRebalanceFeeBps: DEFAULT_MAX_REBALANCE_FEE_BPS,
-      },
-    }]);
-    const cmd = prepared[0]!;
-    if (cmd.type !== 'entityCommand') throw new Error('EXPECTED_ENTITY_COMMAND');
-    const wrapped = cmd.data.txs[0]!;
-    const policyTx = wrapped.type === 'propose' && wrapped.data.action.type === 'entity_transaction'
-      ? wrapped.data.action.data.txs[0]!
-      : wrapped;
-    if (policyTx.type !== 'setAccountCreditPolicy') throw new Error(`EXPECTED_POLICY_TX:${policyTx.type}`);
-    expect(policyTx.data.observedQuotes).toBeUndefined();
-  });
-
-  test('RC6: USD reduceOnly blocks clearing stale debt while adding new debt, and rejects future placedAt', () => {
-    const staleBefore = makeAccount(LEFT, [
-      makeDelta(2, { offdelta: ONE_WETH, rightCreditLimit: 10n * ONE_WETH }),
-      makeDelta(1, { offdelta: 0n, rightCreditLimit: 200n * ONE_USDC }),
-    ]);
-    const clearedAndNewDebt = withDeltas(staleBefore, [
-      makeDelta(2, { offdelta: 0n, rightCreditLimit: 10n * ONE_WETH }),
-      makeDelta(1, { offdelta: 50n * ONE_USDC, rightCreditLimit: 200n * ONE_USDC }),
-    ]);
-    const clearedOnly = withDeltas(staleBefore, [
-      makeDelta(2, { offdelta: 0n, rightCreditLimit: 10n * ONE_WETH }),
-      makeDelta(1, { offdelta: 0n, rightCreditLimit: 200n * ONE_USDC }),
-    ]);
-    const staleState = makeEntityState(LEFT, staleBefore, {
-      timestamp: 10_000,
-      policy: { usdCreditLimitMinor: 100n * USD_CREDIT_MINOR_SCALE, maxQuoteAgeMs: 1_000 },
-      wethAskLevels: [{ ownerId: THIRD, orderId: 'stale-weth', priceUsd: 2_000n, qtyWeth: 5n * ONE_WETH, placedAt: 1_000 }],
-    });
-    expect(creditorRiskTransitionError(staleState, RIGHT, staleBefore, clearedAndNewDebt))
-      .toContain('ACCOUNT_CREDIT_POLICY_QUOTE_STALE_QUOTE:token=2');
-    expect(creditorRiskTransitionError(staleState, RIGHT, staleBefore, clearedOnly)).toBeUndefined();
-
-    expect(() => normalizeObservedQuoteBooks({
-      '1/2': {
-        pairId: '1/2',
-        baseTokenDecimals: 18,
-        quoteTokenDecimals: 6,
-        bids: [],
-        asks: [{
-          orderId: 'future-order',
-          ownerId: THIRD,
-          priceTicks: '2000000000',
-          qtyLots: '5000000',
-          placedAt: 1_000_001,
-        }],
-      },
-    }, undefined, 1_000_000)).toThrow('OBSERVED_QUOTES_ORDER_INVALID:1/2');
+  test('above the USD cap repaying one debt buys no room for another', () => {
+    const owes = (usdc: bigint, weth: bigint) => [
+      makeDelta(1, { offdelta: usdc, rightCreditLimit: 200n * ONE_USDC }),
+      makeDelta(2, { offdelta: weth, rightCreditLimit: 10n * ONE_WETH }),
+    ];
+    const before = makeAccount(LEFT, owes(0n, ONE_WETH));
+    const state = makeEntityState(LEFT, before, { policy: { usdCreditLimitMinor: 100n * ONE_USD } });
+    expect(creditorRiskTransitionError(state, RIGHT, before, withDeltas(before, owes(50n * ONE_USDC, 0n))))
+      .toBe('ACCOUNT_CREDIT_POLICY_USD_LIMIT_EXCEEDED:used=2500000000:limit=100000000');
+    expect(creditorRiskTransitionError(state, RIGHT, before, withDeltas(before, owes(0n, 0n)))).toBeUndefined();
   });
 
   test('RC6: proposer checks cumulative reduceOnly against base account so curing tx is not wedged', async () => {
@@ -1738,7 +1355,7 @@ describe('USD creditor credit policy', () => {
     installProofJurisdiction(env);
     const leftAccount = makeAccount(LEFT, [makeDelta(1, { rightCreditLimit: 200n * ONE_USDC })], 1);
     const leftState = makeEntityState(LEFT, forkAccountReplicaShell(leftAccount), {
-      policy: { usdCreditLimitMinor: 50n * USD_CREDIT_MINOR_SCALE },
+      policy: { usdCreditLimitMinor: 50n * ONE_USD },
     });
     const sourceJ = { name: 'j1', chainId: 31_337, depositoryAddress: DEPOSITORY, entityRegistryAddress: REGISTRY };
     const targetJ = { name: 'j2', chainId: 31_338, depositoryAddress: DEPOSITORY, entityRegistryAddress: REGISTRY };
@@ -1859,7 +1476,7 @@ describe('USD creditor credit policy', () => {
     leftAccount.currentFrame.stateHash = computeFrameHash(leftAccount.currentFrame);
 
     const leftState = makeEntityState(LEFT, forkAccountReplicaShell(leftAccount), {
-      policy: { usdCreditLimitMinor: 50n * USD_CREDIT_MINOR_SCALE },
+      policy: { usdCreditLimitMinor: 50n * ONE_USD },
     });
     const frameTxs: AccountTx[] = [
       swapResolveTx({ offerId, giveTokenId: 1, wantTokenId: 3, giveAmount: 100n * ONE_USDC }, {
@@ -1942,200 +1559,11 @@ describe('USD creditor credit policy', () => {
     expect(res.response?.kind).toBe('dispute');
   });
 
-  test('RC10: worker snapshot round-trips case-sensitive order IDs maker:A and maker:a', () => {
-    const account = makeAccount(LEFT, [makeDelta(2, { rightCreditLimit: 10n * ONE_WETH })]);
-    const state = makeEntityState(LEFT, account, {
-      timestamp: 5_000,
-      policy: { usdCreditLimitMinor: 50_000n * USD_CREDIT_MINOR_SCALE },
-      wethAskLevels: [
-        { ownerId: THIRD, orderId: 'maker:A', priceUsd: 2_500n, qtyWeth: ONE_WETH, placedAt: 4_500 },
-        { ownerId: THIRD, orderId: 'maker:a', priceUsd: 2_600n, qtyWeth: ONE_WETH, placedAt: 4_500 },
-      ],
-    });
-    const wire = structuredClone(buildWorkerCreditorPolicySnapshot(state));
-    const decoded = decodeWorkerCreditorPolicySnapshot(wire, 'TEST_CASE_SENSITIVE');
-    const orderIds = decoded?.quoteBooks?.['1/2']?.asks.map(order => order.orderId);
-    expect(orderIds).toEqual(['maker:A', 'maker:a']);
-  });
-
-  test('RC10: prepareLocallyAuthoredEntityTxs splits observedQuotes into a separate trailing command nonce', () => {
-    const clientWallet = HDNodeWallet.createRandom();
-    const signerId = clientWallet.address.toLowerCase();
-    const clientId = generateLazyEntityId([signerId], 1n).toLowerCase();
-    const clientAccount = makeAccount(clientId, [makeDelta(1, { rightCreditLimit: 50_000n * ONE_USDC })]);
-    const clientState = makeEntityState(clientId, clientAccount, {
-      timestamp: 10_000,
-      withoutOrderbook: true,
-      isHub: false,
-      validator: signerId,
-    });
-    const env = createEmptyEnv('rc10-split-quotes');
-    env.runtimeSeed = 'test-seed';
-    registerSignerKey(env, signerId, Buffer.from(clientWallet.privateKey.slice(2), 'hex'));
-    const futureQuoteBook: ObservedMarketQuoteBookRecord = {
-      pairId: '1/2',
-      baseTokenDecimals: 18,
-      quoteTokenDecimals: 6,
-      bids: [],
-      asks: [{
-        orderId: 'mm:future',
-        ownerId: THIRD,
-        priceTicks: (2_500n * ORDERBOOK_PRICE_SCALE).toString(),
-        qtyLots: '1000000',
-        placedAt: clientState.timestamp + 1,
-      }],
-    };
-    const prepared = prepareLocallyAuthoredEntityTxs(env, clientState, signerId, [
-      {
-        type: 'openAccount',
-        data: {
-          targetEntityId: RIGHT,
-          creditAmount: 50_000n * ONE_USDC,
-          tokenId: 1,
-          disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-        },
-      },
-      {
-        type: 'setAccountCreditPolicy',
-        data: {
-          counterpartyEntityId: RIGHT,
-          usdCreditLimitMinor: DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR,
-          maxRebalanceFeeBps: DEFAULT_MAX_REBALANCE_FEE_BPS,
-        },
-      },
-      {
-        type: 'setAccountCreditPolicy',
-        data: {
-          counterpartyEntityId: RIGHT,
-          usdCreditLimitMinor: DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR,
-          maxRebalanceFeeBps: DEFAULT_MAX_REBALANCE_FEE_BPS,
-          observedQuotes: { '1/2': futureQuoteBook },
-        },
-      },
-    ]);
-    expect(prepared).toHaveLength(2);
-    const cmd0 = prepared[0]!;
-    const cmd1 = prepared[1]!;
-    if (cmd0.type !== 'entityCommand' || cmd1.type !== 'entityCommand') {
-      throw new Error('EXPECTED_ENTITY_COMMANDS');
-    }
-    expect(cmd1.data.nonce).toBe(cmd0.data.nonce + 1n);
-    const inner0 = cmd0.data.txs[0]?.type === 'propose' && cmd0.data.txs[0].data.action.type === 'entity_transaction'
-      ? cmd0.data.txs[0].data.action.data.txs
-      : cmd0.data.txs;
-    const inner1 = cmd1.data.txs[0]?.type === 'propose' && cmd1.data.txs[0].data.action.type === 'entity_transaction'
-      ? cmd1.data.txs[0].data.action.data.txs
-      : cmd1.data.txs;
-    expect(inner0.map(tx => tx.type)).toEqual(['openAccount', 'setAccountCreditPolicy']);
-    expect(inner0.some(tx => tx.type === 'setAccountCreditPolicy' && tx.data.observedQuotes !== undefined)).toBe(false);
-    expect(inner1.map(tx => tx.type)).toEqual(['setAccountCreditPolicy']);
-    expect(inner1[0]?.type === 'setAccountCreditPolicy' && inner1[0].data.observedQuotes?.['1/2']?.asks[0]?.orderId).toBe('mm:future');
-  });
-
-  test('RC11: prepareLocallyAuthoredEntityTxs preserves authored order when quote-bearing policy precedes revocation', () => {
-    const clientWallet = HDNodeWallet.createRandom();
-    const signerId = clientWallet.address.toLowerCase();
-    const clientId = generateLazyEntityId([signerId], 1n).toLowerCase();
-    const clientAccount = makeAccount(clientId, [makeDelta(1, { rightCreditLimit: 50_000n * ONE_USDC })]);
-    const clientState = makeEntityState(clientId, clientAccount, {
-      timestamp: 10_000,
-      withoutOrderbook: true,
-      isHub: false,
-      validator: signerId,
-    });
-    const env = createEmptyEnv('rc11-preserve-order');
-    env.runtimeSeed = 'test-seed';
-    registerSignerKey(env, signerId, Buffer.from(clientWallet.privateKey.slice(2), 'hex'));
-    const quoteBook: ObservedMarketQuoteBookRecord = {
-      pairId: '1/2',
-      baseTokenDecimals: 18,
-      quoteTokenDecimals: 6,
-      bids: [],
-      asks: [{
-        orderId: 'mm:order',
-        ownerId: THIRD,
-        priceTicks: (2_500n * ORDERBOOK_PRICE_SCALE).toString(),
-        qtyLots: '1000000',
-        placedAt: clientState.timestamp - 100,
-      }],
-    };
-    const prepared = prepareLocallyAuthoredEntityTxs(env, clientState, signerId, [
-      {
-        type: 'setAccountCreditPolicy',
-        data: {
-          counterpartyEntityId: RIGHT,
-          usdCreditLimitMinor: 100_000n * USD_CREDIT_MINOR_SCALE,
-          observedQuotes: { '1/2': quoteBook },
-        },
-      },
-      {
-        type: 'setAccountCreditPolicy',
-        data: {
-          counterpartyEntityId: RIGHT,
-          usdCreditLimitMinor: 0n,
-        },
-      },
-    ]);
-    expect(prepared).toHaveLength(2);
-    const cmd0 = prepared[0]!;
-    const cmd1 = prepared[1]!;
-    if (cmd0.type !== 'entityCommand' || cmd1.type !== 'entityCommand') {
-      throw new Error('EXPECTED_ENTITY_COMMANDS');
-    }
-    expect(cmd1.data.nonce).toBe(cmd0.data.nonce + 1n);
-    const unwrap = (cmd: typeof cmd0) =>
-      cmd.data.txs[0]?.type === 'propose' && cmd.data.txs[0].data.action.type === 'entity_transaction'
-        ? cmd.data.txs[0].data.action.data.txs
-        : cmd.data.txs;
-    const inner0 = unwrap(cmd0);
-    const inner1 = unwrap(cmd1);
-    expect(inner0).toHaveLength(1);
-    expect(inner1).toHaveLength(1);
-    expect(inner0[0]?.type === 'setAccountCreditPolicy' && inner0[0].data.usdCreditLimitMinor).toBe(100_000n * USD_CREDIT_MINOR_SCALE);
-    expect(inner0[0]?.type === 'setAccountCreditPolicy' && inner0[0].data.observedQuotes?.['1/2']?.asks[0]?.orderId).toBe('mm:order');
-    expect(inner1[0]?.type === 'setAccountCreditPolicy' && inner1[0].data.usdCreditLimitMinor).toBe(0n);
-    expect(inner1[0]?.type === 'setAccountCreditPolicy' && inner1[0].data.observedQuotes).toBeUndefined();
-  });
-
-  test('RC11: formatCreditorPolicyFingerprint includes canonical observedQuotes keccak256 digest', () => {
-    const owner = `0x${'cc'.repeat(32)}`;
-    const makeRecord = (asks: ObservedMarketQuoteBookRecord['asks']) =>
-      normalizeAccountCreditPolicyRecord(
-        { usdCreditLimitMinor: 50_000_000_000n },
-        1_000,
-        {
-          '1/2': {
-            pairId: '1/2',
-            baseTokenDecimals: 18,
-            quoteTokenDecimals: 6,
-            bids: [],
-            asks,
-          },
-        },
-      );
-    const noQuotes = normalizeAccountCreditPolicyRecord({ usdCreditLimitMinor: 50_000_000_000n }, 1_000);
-    expect(formatCreditorPolicyFingerprint(noQuotes)).toBe('v1|usd=50000000000|age=|fee=|ts=1000|caps=');
-
-    const fpA = formatCreditorPolicyFingerprint(makeRecord([
-      { orderId: 'ask-2', ownerId: owner, priceTicks: '2000000000', qtyLots: '5000000', placedAt: 900 },
-      { orderId: 'ask-1', ownerId: owner, priceTicks: '1000000000', qtyLots: '5000000', placedAt: 900 },
-    ]));
-    const fpB = formatCreditorPolicyFingerprint(makeRecord([
-      { orderId: 'ask-1', ownerId: owner, priceTicks: '1000000000', qtyLots: '5000000', placedAt: 900 },
-      { orderId: 'ask-2', ownerId: owner, priceTicks: '2000000000', qtyLots: '5000000', placedAt: 900 },
-    ]));
-    const fpC = formatCreditorPolicyFingerprint(makeRecord([
-      { orderId: 'ask-1', ownerId: owner, priceTicks: '1000000000', qtyLots: '5000000', placedAt: 900 },
-      { orderId: 'ask-2', ownerId: owner, priceTicks: '2500000000', qtyLots: '5000000', placedAt: 900 },
-    ]));
-    expect(fpA).toMatch(/^v1\|usd=50000000000\|age=\|fee=\|ts=1000\|caps=\|quotes=0x[0-9a-f]{64}$/);
-    expect(fpA).toBe(fpB);
-    expect(fpA).not.toBe(fpC);
-
-    const revision = (orderId: string, ownerId: string) => formatCreditorPolicyFingerprint(makeRecord([
-      { orderId, ownerId, priceTicks: '1000000000', qtyLots: '5000000', placedAt: 900 },
-    ]));
-    expect(revision('desk,west', owner)).not.toBe(revision('desk', `west,${owner}`));
-    expect(revision('desk,west', owner)).not.toBe(revision('desk%2Cwest', owner));
+  test('the policy fingerprint names every field of the record', () => {
+    const fingerprint = (policy: Parameters<typeof normalizeAccountCreditPolicyRecord>[0]) =>
+      formatCreditorPolicyFingerprint(normalizeAccountCreditPolicyRecord(policy, 1_000));
+    expect(fingerprint({ usdCreditLimitMinor: 50_000n * ONE_USD, maxRebalanceFeeBps: 25, tokenHardLimits: { 10: 3n, 2: 1n } }))
+      .toBe('usd=50000000000|fee=25|ts=1000|caps=2:1,10:3');
+    expect(fingerprint({ usdCreditLimitMinor: null })).toBe('usd=null|fee=|ts=1000|caps=');
   });
 });

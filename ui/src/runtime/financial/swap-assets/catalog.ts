@@ -29,6 +29,15 @@ async function readCatalog(entityId: string, signerId: string): Promise<TokenCat
   }));
 }
 
+const reads = new Map<string, Promise<TokenCatalogEntry[]>>();
+
+/** The form and every row of a waiting order name tokens of the same networks at once. One registry read serves them all. */
+function readCatalogOnce(key: string, entityId: string, signerId: string): Promise<TokenCatalogEntry[]> {
+  const running = reads.get(key) ?? readCatalog(entityId, signerId).finally(() => reads.delete(key));
+  reads.set(key, running);
+  return running;
+}
+
 /** A token id is local to its Depository. Never reuse the active wallet's catalog for another leg. */
 export function useSwapTokenCatalog(entityId: string, signerId: string, stack: string) {
   const vaultId = useApp(s => s.activeVaultId);
@@ -41,7 +50,7 @@ export function useSwapTokenCatalog(entityId: string, signerId: string, stack: s
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
-    readCatalog(entityId, signerId).then(
+    readCatalogOnce(key, entityId, signerId).then(
       catalog => {
         if (!cancelled) setResult({ key, catalog, error: '' });
       },

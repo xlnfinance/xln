@@ -20,16 +20,16 @@ test('production TS lending edges reproduce the Rust differential oracle', async
 test('production TS bank commands, lifecycle and snapshots reproduce the Rust oracle', async () => {
   const vectors = await executeLendingBookVectors();
   expect(vectors.snapshots).toHaveLength(7);
-  // Rust decodes credit policies, quote timestamps and observed books at slots 29–31.
+  // Rust decodes the credit policies in the last slot.
   for (const snapshot of vectors.snapshots) {
     if (!snapshot || typeof snapshot !== 'object' || !('wire' in snapshot) || !Array.isArray(snapshot.wire)) {
       throw new Error('Missing lending snapshot wire');
     }
-    expect(snapshot.wire).toHaveLength(32);
-    expect(snapshot.wire.slice(29)).toEqual([null, null, null]);
+    expect(snapshot.wire).toHaveLength(30);
+    expect(snapshot.wire[29]).toBeNull();
   }
   expect(oracleDigest(vectors)).toBe(
-    'd2c90be205a451008fa39b2b23c362b85e1d4fc35c7c77a2d69864c21eaf5464',
+    'eba75587974f06bfdeff399c934a2200515e0077f5aa33bb5811d3231f5a6d7f',
   );
 });
 

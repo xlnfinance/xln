@@ -187,20 +187,6 @@ const mutators = {
   accountCreditPolicies: state => {
     state.accountCreditPolicies = { [counterpartyId]: { usdCreditLimitMinor: '50000000000', updatedAt: 1000 } };
   },
-  orderQuotePlacedAt: state => {
-    state.orderQuotePlacedAt = { '1/2': { ask: 1000 } };
-  },
-  observedQuoteBooks: state => {
-    state.observedQuoteBooks = {
-      '1/2': {
-        pairId: '1/2',
-        baseTokenDecimals: 18,
-        quoteTokenDecimals: 6,
-        bids: [],
-        asks: [{ orderId: 'ask', ownerId: counterpartyId, priceTicks: '250000', qtyLots: '100', placedAt: 1000 }],
-      },
-    };
-  },
   orderbookExt: state => {
     state.orderbookExt = {
       books: new Map(),

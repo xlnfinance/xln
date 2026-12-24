@@ -420,7 +420,7 @@ mod tests {
     #[test]
     fn deferred_credit_preserves_its_own_reason_and_code() {
         let verdict = AccountVerdict::Rejected(AccountRejection::CreditPolicyDeferred {
-            message: "missing_quote".into(),
+            message: "ACCOUNT_CREDIT_POLICY_USD_LIMIT_EXCEEDED:used=2:limit=1".into(),
         });
         assert_eq!(
             verdict_value(&verdict),
@@ -428,7 +428,7 @@ mod tests {
                 AbiValue::Text("rejected".into()),
                 AbiValue::Text("credit_policy_deferred".into()),
                 AbiValue::Text("ACCOUNT_CREDIT_POLICY_DEFERRED".into()),
-                AbiValue::Text("missing_quote".into()),
+                AbiValue::Text("ACCOUNT_CREDIT_POLICY_USD_LIMIT_EXCEEDED:used=2:limit=1".into()),
             ]),
         );
     }

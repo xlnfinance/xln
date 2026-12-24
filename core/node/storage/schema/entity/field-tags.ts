@@ -40,8 +40,7 @@ export const STORAGE_ENTITY_FIELD_TAG = Object.freeze({
   lending: 38,
   pendingSelfContinuations: 39,
   accountCreditPolicies: 40,
-  orderQuotePlacedAt: 41,
-  observedQuoteBooks: 42,
+  // 41 and 42 held market prices and stay retired. The next field takes 43.
 } as const satisfies Record<keyof StorageEntityCoreDoc, number>);
 
 export type StorageEntityField = keyof typeof STORAGE_ENTITY_FIELD_TAG;

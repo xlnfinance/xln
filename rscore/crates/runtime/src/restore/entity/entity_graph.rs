@@ -94,10 +94,8 @@ fn field_name(tag: u8) -> Option<&'static str> {
         38 => "lending",
         39 => "pendingSelfContinuations",
         40 => "accountCreditPolicies",
-        41 => "orderQuotePlacedAt",
-        42 => "observedQuoteBooks",
         // Tree-backed fields 12, 13, 28, 30 and 31 never appear as scalar
-        // rows; 32 and 33 were retired.
+        // rows; 32, 33, 41 and 42 were retired.
         _ => return None,
     })
 }
@@ -407,6 +405,17 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_retired_field_tag_is_refused() {
+        for (tag, accepted) in [(40, true), (41, false), (42, false)] {
+            let row = serde_json::json!({
+                "tag": tag, "valueHash": format!("0x{}", "00".repeat(32)),
+                "byteLength": 1, "chunkCount": 0,
+            });
+            assert_eq!(field_descriptor(&row, 0).is_ok(), accepted, "{tag}");
+        }
+    }
 
     #[test]
     fn checkpoint_projection_selects_owner_after_multi_entity_restart() {

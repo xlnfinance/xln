@@ -3,6 +3,7 @@
 use num_bigint::BigInt;
 use serde_json::{Map, Value};
 use sha3::{Digest, Keccak256};
+use xln_rscore_protocol::cmp_object_key;
 
 pub fn input_hash(input: &Value) -> Result<String, String> {
     Ok(format!(
@@ -16,11 +17,6 @@ fn quote(value: &str) -> Result<String, String> {
 }
 fn utf16(left: &str, right: &str) -> std::cmp::Ordering {
     left.encode_utf16().cmp(right.encode_utf16())
-}
-fn array_index(key: &str) -> Option<u32> {
-    key.parse::<u32>()
-        .ok()
-        .filter(|index| *index != u32::MAX && index.to_string() == key)
 }
 fn primitive_key(value: &Value) -> bool {
     !value.is_array() && (!value.is_object() || value["__xlnType"] == "BigInt")
@@ -93,16 +89,7 @@ fn object(fields: &Map<String, Value>) -> Result<String, String> {
         .keys()
         .filter(|key| key.as_str() != "provider" && key.as_str() != "ethersProvider")
         .collect::<Vec<_>>();
-    // JS Object keys enumerate integer indices first even when inserted in
-    // UTF-16 lexical order by safeStringify's normalization pass.
-    keys.sort_by(
-        |left, right| match (array_index(left), array_index(right)) {
-            (Some(left), Some(right)) => left.cmp(&right),
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            (None, None) => utf16(left, right),
-        },
-    );
+    keys.sort_by(|left, right| cmp_object_key(left, right));
     let entries = keys
         .into_iter()
         .map(|key| Ok(format!("{}:{}", quote(key)?, canonical(&fields[key])?)))

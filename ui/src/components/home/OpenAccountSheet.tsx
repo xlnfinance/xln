@@ -7,10 +7,9 @@ import {
   loadHubDirectory,
   type HubDirectoryEntry,
 } from '@xln/frontend/lib/utils/onboarding/hub-directory';
-import { getJurisdictionIdentityRef, sameJurisdictionIdentity } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
+import { sameJurisdictionIdentity } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
 import { DEFAULT_MAX_REBALANCE_FEE_BPS } from '@xln/core/account/credit-policy/types';
 import { hasTokenUsdRate, getTokenUsdMicros } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
-import { fetchRelayObservedQuoteBooks } from '@xln/frontend/lib/components/Trading/observed-quote-books';
 import { buildVerifiedHubOpeningTxs, openingAssetScope, resolveOpeningUsdCreditLimitMinor } from '../../runtime/financial/hub-opening';
 import { useEffect, useRef, useState } from 'react';
 import { Sheet } from '../Sheet';
@@ -26,7 +25,7 @@ import type { RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runt
 import { useAdapterRead, useSubmission } from '../../runtime/hooks';
 import { getAdapter, getEmbeddedEnv, requireAdapter } from '../../runtime/adapter';
 import { resolveSiteBase } from '../../runtime/http';
-import { accountOpenedOrPending, relayUrlFor } from '../../runtime/hosted';
+import { accountOpenedOrPending } from '../../runtime/hosted';
 import { prepareAccountRoutes } from '../../runtime/account-routes';
 import { getXLN } from '../../runtime/xln-loader';
 
@@ -142,11 +141,6 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
         throw new Error('Counterparty profile changed. Check its role and network before opening.');
       }
       const disputeConfig = defaultAccountDisputeConfig();
-      const observedQuotes = verifiedHub
-        ? await fetchRelayObservedQuoteBooks(
-            relayUrlFor(resolveSiteBase()), targetId, getJurisdictionIdentityRef(jurisdiction), adapter, wallet.entityId,
-          )
-        : undefined;
       if (
         !mountedRef.current ||
         getAdapter() !== adapter ||
@@ -180,7 +174,6 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
             rebalancePolicy,
             usdCreditLimitMinor: customUsdMinor,
             maxRebalanceFeeBps: autoCollateral ? DEFAULT_MAX_REBALANCE_FEE_BPS : 0,
-            ...(observedQuotes ? { observedQuotes } : {}),
           }),
           { expectedAdapter: adapter },
         );

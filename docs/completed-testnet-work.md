@@ -6,12 +6,10 @@ This record covers implemented changes and their focused checks. Public promotio
 
 | Outcome | Evidence |
 |---|---|
-| An account can apply a shared USD ceiling together with stricter token limits. A reduced ceiling prevents new borrowing while repayment remains possible. | [USD policy tests](../core/__tests__/account/credit-policy/usd-credit-policy.test.ts) |
+| An account can apply a shared USD ceiling together with stricter token limits. Every debt counts at the committed reference rate of its token, so the age of an order book decides nothing. A reduced ceiling prevents new borrowing while repayment remains possible. | [USD policy tests](../core/__tests__/account/credit-policy/usd-credit-policy.test.ts) |
 | Both user orientations repay after a refused proposal. Repeated delivery does not apply repayment twice. | [TypeScript](../core/__tests__/entity/account/refused-frame.test.ts) and [Rust](../rscore/crates/engine/tests/account_consensus/refused_frame.rs). The RC8 Studio run covered four cases per implementation. TypeScript reloaded documents. Rust restarted both processes in two cases. |
 | An outstanding proposal can coexist with a repeated credit refusal. The second response leaves the pending proposal and proof counter intact. | The simultaneous-proposal tests in both policy suites above |
 | The UI derives the default asset selection and the opening command from the same numeric amount. Decimal padding no longer changes the selection. | [Opening logic](../ui/src/runtime/financial/hub-opening.ts) and [three-hub browser scenario](../tests/e2e/product/e2e-user-journey.spec.ts) at widths 1280 and 390 |
-| A relay quote uses the selected creditor's registered token precision. An unverified pair cannot borrow another network's decimals. | [Quote selection](../frontend/src/lib/components/Trading/observed-quote-books.ts) and [onboarding cases](../tests/frontend/onboarding/hub-discovery-profile.test.ts) |
-| Distinct order identifiers containing delimiters produce distinct policy revisions in both engines. | [TypeScript](../core/account/credit-policy/evaluate.ts) and [Rust](../rscore/crates/entity-kernel/src/account/credit_policy.rs) |
 | A bounded route search can return a capacity-checked path when equal-cost prefixes consume the forward search budget. | [TypeScript pathfinder](../core/pathfinding/pathfinding.ts) and [Rust projection](../rscore/crates/runtime/src/projection/payment_routes/mod.rs) |
 
 ## Recovery and delivery

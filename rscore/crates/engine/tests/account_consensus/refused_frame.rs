@@ -1,5 +1,6 @@
 //! Parity target: `core/__tests__/entity/account/refused-frame.test.ts`.
 
+use super::credit_policy::creditor;
 use super::*;
 use xln_rscore_engine::apply_incoming_ack_frame as apply_exact_incoming_ack_frame;
 
@@ -640,27 +641,6 @@ fn a_stale_first_frame_is_only_refused() {
 
 #[test]
 fn credit_policy_refusal_evicts_without_requeue_and_allows_repayment() {
-    use xln_rscore_engine::credit_policy::{CreditMarket, CreditPolicy, CreditorContext};
-    use xln_rscore_protocol::TokenUsdAnchor;
-    let creditor = |limit: u32| {
-        std::sync::Arc::new(CreditorContext {
-            policy: CreditPolicy {
-                usd_limit_minor: Some(limit.into()),
-                token_hard_limits: [(1, BigInt::from(1_000))].into(),
-                max_quote_age_ms: 300_000,
-                max_rebalance_fee_bps: 50,
-            },
-            timestamp: START,
-            market: std::sync::Arc::new(CreditMarket {
-                anchors: vec![TokenUsdAnchor {
-                    token_id: 1,
-                    decimals: 6,
-                    usd_micros: 1_000_000,
-                }],
-                ..Default::default()
-            }),
-        })
-    };
     for (user_is_left, collision) in [(true, false), (false, false), (true, true)] {
         let (left, right) =
             parties_with_collateral_and_transformer(0, Some([0x77; 20]), false, None);
@@ -765,9 +745,7 @@ fn credit_policy_refusal_evicts_without_requeue_and_allows_repayment() {
 
 #[test]
 fn credit_policy_refuses_and_evicts_standalone_swap_offer() {
-    use xln_rscore_engine::credit_policy::{CreditMarket, CreditPolicy, CreditorContext};
     use xln_rscore_engine::{SwapMarketPolicy, SwapToken};
-    use xln_rscore_protocol::TokenUsdAnchor;
     let swap_market = std::sync::Arc::new(SwapMarketPolicy::new(
         vec![
             SwapToken {
@@ -783,23 +761,6 @@ fn credit_policy_refuses_and_evicts_standalone_swap_offer() {
         ],
         vec![],
     ));
-    let creditor = std::sync::Arc::new(CreditorContext {
-        policy: CreditPolicy {
-            usd_limit_minor: Some(0.into()),
-            token_hard_limits: [(1, BigInt::from(1_000))].into(),
-            max_quote_age_ms: 300_000,
-            max_rebalance_fee_bps: 50,
-        },
-        timestamp: START,
-        market: std::sync::Arc::new(CreditMarket {
-            anchors: vec![TokenUsdAnchor {
-                token_id: 1,
-                decimals: 6,
-                usd_micros: 1_000_000,
-            }],
-            ..Default::default()
-        }),
-    });
     let (mut user, mut hub) =
         parties_with_collateral_and_transformer(0, Some([0x77; 20]), false, None);
     certified_recovery_round(&mut user, &mut hub, policy(1, 1));
@@ -814,7 +775,7 @@ fn credit_policy_refuses_and_evicts_standalone_swap_offer() {
         },
     );
     let before_height = user.account.current_height();
-    hub.account.set_creditor_context(Some(creditor));
+    hub.account.set_creditor_context(Some(creditor(0)));
     let offer = AccountTx::SwapOffer {
         offer_id: "rc6-offer".into(),
         give_token_id: 1,

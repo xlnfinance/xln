@@ -42,7 +42,7 @@ pub struct EntityStorageProjection {
     pub crontab_state: Option<CanonicalValue>,
     pub j_batch_state: Option<CanonicalValue>,
     pub paybook: CanonicalValue,
-    /// Local creditor terms and quotes survive restart outside both consensus roots.
+    /// What each counterparty may owe this Entity: in its own root, never in a bilateral one.
     pub credit: crate::CreditState,
     pub hub_rebalance_config: Option<CanonicalValue>,
     pub orderbook_hub_profile: Option<CanonicalValue>,
@@ -100,16 +100,11 @@ impl EntityStorageProjection {
             self.pending_self_continuations
                 .as_ref()
                 .map(|value| (39, value)),
+            self.credit.policies().map(|value| (40, value)),
         ]
         .into_iter()
         .flatten()
         .map(|(tag, value)| (tag, value.clone()))
-        .chain(
-            [40, 41, 42]
-                .into_iter()
-                .zip(self.credit.storage_fields())
-                .filter_map(|(tag, value)| value.map(|value| (tag, value))),
-        )
     }
 }
 

@@ -266,8 +266,6 @@ export const hydrateEntityStateFromStorage = (options: {
     ...withDefinedProperty('hubRebalanceConfig', core.hubRebalanceConfig),
     ...withDefinedProperty('lending', core.lending),
     ...withDefinedProperty('accountCreditPolicies', core.accountCreditPolicies),
-    ...withDefinedProperty('orderQuotePlacedAt', core.orderQuotePlacedAt),
-    ...withDefinedProperty('observedQuoteBooks', core.observedQuoteBooks),
   };
 };
 

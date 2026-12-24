@@ -87,6 +87,9 @@ describe('frontend market JSON protocol', () => {
     expect(() => decodeMarketWireMessage(snapshotEnvelope({
       bids: [{ price: 'not-an-integer', size: '5', total: '5' }],
     }))).toThrow('MARKET_WIRE_LEVEL_PRICE_INVALID');
+    expect(() => decodeMarketWireMessage(snapshotEnvelope({
+      bids: [{ price: '10000', size: '5', total: '5', quotes: [] }],
+    }))).toThrow('MARKET_WIRE_LEVEL_FIELDS_INVALID');
     expect(() => decodeMarketWireMessage(snapshotEnvelope({ lastTradeHubEntityId: 'hub-alias' })))
       .toThrow('MARKET_WIRE_AGGREGATE_LAST_TRADE_HUB_INVALID');
     expect(() => decodeMarketWireMessage(snapshotEnvelope({ lastTradeHubEntityId: `0x${'33'.repeat(32)}` })))

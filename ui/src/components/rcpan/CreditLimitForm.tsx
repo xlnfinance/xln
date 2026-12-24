@@ -10,20 +10,21 @@ type Props = {
   limits: Limits;
   decimals: TokenDecimals;
   catalog: readonly TokenCatalogEntry[];
+  /** Tokens without a dollar rate. The account limit does not bound them. */
+  uncounted: readonly number[];
   disabled: boolean;
   changed?: boolean;
   onClose: () => void;
-  canRefresh: boolean;
-  onSave: (limits: Limits, refresh?: boolean) => Promise<void>;
+  onSave: (limits: Limits) => Promise<void>;
 };
 
 export function CreditLimitForm({
   limits,
   decimals,
   catalog,
+  uncounted,
   disabled,
   changed: changedProp = false,
-  canRefresh,
   onClose,
   onSave,
 }: Props) {
@@ -43,7 +44,6 @@ export function CreditLimitForm({
   } catch (cause) {
     error = cause instanceof Error ? cause.message : 'Invalid credit limit';
   }
-  const refresh = canRefresh && next !== null && sameLimits(initial, next);
   const locked = disabled || Boolean(busy) || hasChanged;
   return (
     <section className="card inspector-card" role="dialog" aria-label="Credit limit" data-testid="account-credit-form">
@@ -97,6 +97,7 @@ export function CreditLimitForm({
                   setFields({ ...fields, tokens: { ...fields.tokens, [meta.tokenId]: event.target.value } })
                 }
               />
+              {uncounted.includes(meta.tokenId) && <span className="note">Not counted in your dollar limit</span>}
             </label>
           ))}
           <p className="note">Blank removes an extra cap. Zero blocks new debt.</p>
@@ -118,23 +119,12 @@ export function CreditLimitForm({
           </span>
         </label>
         <p className="note">Includes gas. Set to zero to turn off.</p>
-        <p className="note">At the limit or without a fresh quote, new debt is blocked. Repayment stays open.</p>
+        <p className="note">At the limit, new debt is blocked. Repayment stays open.</p>
         {hasChanged && <p role="alert">Limits changed. Reopen to review.</p>}
         {(dirty || Boolean(fields.usd)) && error && <p role="alert">{error}</p>}
-        {refresh ? (
-          <button
-            type="button"
-            className="btn"
-            disabled={locked}
-            onClick={() => void submit('limits', () => onSave(initial, true))}
-          >
-            {busy ? 'Refreshing…' : 'Reapply limits & refresh quotes'}
-          </button>
-        ) : (
-          <button type="submit" className="btn primary" disabled={locked || !next || sameLimits(initial, next)}>
-            {busy ? 'Submitting…' : 'Save limits'}
-          </button>
-        )}
+        <button type="submit" className="btn primary" disabled={locked || !next || sameLimits(initial, next)}>
+          {busy ? 'Submitting…' : 'Save limits'}
+        </button>
       </form>
     </section>
   );

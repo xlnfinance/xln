@@ -1,8 +1,5 @@
 import { getSignerAddress, signAccountFrame, verifyAccountSignature } from '../../account/crypto';
 import { deriveAccountWatchSeed, normalizeAccountWatchSeed } from '../../protocol/identity/account-watch-seed';
-import { getBookOrder, getBookSideLevels } from '../../books/swap';
-import type { ObservedMarketQuoteBookRecord, ObservedMarketQuoteOrderRecord } from '../../account/credit-policy/types';
-import { normalizeObservedQuoteBooks } from '../../account/credit-policy';
 import { canonicalAccountDisputeConfig } from '../../account/config/dispute-config';
 import {
   accountStateDomainFromJurisdiction,
@@ -376,95 +373,10 @@ export const buildSignedEntityCommand = (
   };
 };
 
-const extractObservedQuotesFromLocalHub = (
-  env: EntityRuntimeContext,
-  state: EntityState,
-  counterpartyId: string,
-): Record<string, ObservedMarketQuoteBookRecord> | undefined => {
-  if (state.orderbookExt) return undefined;
-  const targetJurisdiction = state.config.jurisdiction;
-  if (!targetJurisdiction) return undefined;
-  const targetDomain = accountStateDomainFromJurisdiction(targetJurisdiction);
-  const debtorLower = counterpartyId.trim().toLowerCase();
-  const replicas = [...(env.state?.eReplicas?.values() ?? [])];
-  const hubReplica = replicas.find(replica => {
-    const candidate = replica.state;
-    if (candidate.entityId.trim().toLowerCase() !== debtorLower) return false;
-    if (!candidate.orderbookExt || candidate.orderbookExt.books.size === 0) return false;
-    if (!candidate.config.jurisdiction) return false;
-    return sameAccountStateDomain(accountStateDomainFromJurisdiction(candidate.config.jurisdiction), targetDomain);
-  });
-  if (!hubReplica?.state.orderbookExt) return undefined;
-  const ext = hubReplica.state.orderbookExt;
-  const placedMap = hubReplica.state.orderQuotePlacedAt;
-  const maxPlacedAtMs = Math.max(state.timestamp, env.state?.timestamp ?? 0);
-  const snapshot: Record<string, ObservedMarketQuoteBookRecord> = {};
-  const extractSide = (
-    pairId: string,
-    book: NonNullable<ReturnType<typeof ext.books.get>>,
-    side: 0 | 1,
-  ): ObservedMarketQuoteOrderRecord[] => {
-    const out: ObservedMarketQuoteOrderRecord[] = [];
-    for (const level of getBookSideLevels(book, side, 64)) {
-      for (const orderId of level.orderIds) {
-        if (out.length >= 64) return out;
-        const order = getBookOrder(book, orderId);
-        if (!order || order.qtyLots <= 0n || level.priceTicks <= 0n) continue;
-        const owner = order.ownerId.trim().toLowerCase();
-        if (!owner || owner === debtorLower || orderId.trim().toLowerCase().startsWith(`${debtorLower}:`)) continue;
-        const placedAt = placedMap?.[pairId]?.[orderId] ?? 0;
-        if (!Number.isSafeInteger(placedAt) || placedAt <= 0) continue;
-        if (maxPlacedAtMs > 0 && placedAt > maxPlacedAtMs) continue;
-        out.push({
-          orderId,
-          ownerId: owner,
-          priceTicks: level.priceTicks.toString(),
-          qtyLots: order.qtyLots.toString(),
-          placedAt,
-        });
-      }
-    }
-    return out;
-  };
-  for (const [pairId, book] of ext.books.entries()) {
-    if (pairId.startsWith('cross:')) continue;
-    const parts = pairId.split('/');
-    if (parts.length !== 2) continue;
-    const a = Number(parts[0]);
-    const b = Number(parts[1]);
-    if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b) || a <= 0 || b <= 0) continue;
-    const dims = ext.pairDimensions.get(pairId);
-    if (!dims) continue;
-    const bids = extractSide(pairId, book, 0);
-    const asks = extractSide(pairId, book, 1);
-    if (bids.length === 0 && asks.length === 0) continue;
-    const candidate: ObservedMarketQuoteBookRecord = {
-      pairId,
-      baseTokenDecimals: dims.baseTokenDecimals,
-      quoteTokenDecimals: dims.quoteTokenDecimals,
-      bids,
-      asks,
-    };
-    try {
-      const normalized = normalizeObservedQuoteBooks(
-        { [pairId]: candidate },
-        targetJurisdiction,
-        maxPlacedAtMs > 0 ? maxPlacedAtMs : undefined,
-      );
-      const bookRecord = normalized?.[pairId];
-      if (bookRecord) snapshot[pairId] = bookRecord;
-    } catch {
-      continue;
-    }
-  }
-  return Object.keys(snapshot).length > 0 ? snapshot : undefined;
-};
-
 const materializeLocallyAuthoredEntityTx = (
   env: EntityRuntimeContext,
   state: EntityState,
   tx: EntityTx,
-  explicitQuoteCounterparties?: ReadonlySet<string>,
 ): EntityTx => {
   if (tx.type === 'directPayment') {
     const route = requireCommittedDirectPaymentRoute({
@@ -473,20 +385,6 @@ const materializeLocallyAuthoredEntityTx = (
       route: tx.data.route,
     });
     return { ...tx, data: { ...tx.data, route } };
-  }
-  if (tx.type === 'setAccountCreditPolicy') {
-    const counterpartyLower = String(tx.data.counterpartyEntityId ?? '').trim().toLowerCase();
-    const shouldExtract =
-      tx.data.observedQuotes === undefined
-      && !state.orderbookExt
-      && tx.data.usdCreditLimitMinor !== null
-      && tx.data.usdCreditLimitMinor > 0n
-      && tx.data.expectedPolicyFingerprint === undefined
-      && !state.accountCreditPolicies?.[counterpartyLower]
-      && !explicitQuoteCounterparties?.has(counterpartyLower);
-    if (!shouldExtract) return tx;
-    const observedQuotes = extractObservedQuotesFromLocalHub(env, state, tx.data.counterpartyEntityId);
-    return observedQuotes ? { ...tx, data: { ...tx.data, observedQuotes } } : tx;
   }
   if (tx.type !== 'openAccount') return tx;
   const jurisdiction = state.config?.jurisdiction;
@@ -518,28 +416,6 @@ const entityTxAuthorizationKind = (tx: EntityTx): 'individual' | 'collective' =>
   throw new Error(`ENTITY_TX_AUTHORIZATION_CLASS_MISSING:${tx.type}`);
 };
 
-const prepareMergedLocallyAuthoredEntityTxs = (
-  env: EntityRuntimeContext,
-  state: EntityState,
-  txs: EntityTx[],
-): { mergedTxs: EntityTx[]; quoteFreePolicyCounterparties: Set<string> } => {
-  const explicitQuoteCounterparties = new Set<string>();
-  for (const tx of txs) {
-    if (tx.type === 'setAccountCreditPolicy' && tx.data.observedQuotes !== undefined) {
-      explicitQuoteCounterparties.add(String(tx.data.counterpartyEntityId ?? '').trim().toLowerCase());
-    }
-  }
-  const materializedTxs = txs.map(tx => materializeLocallyAuthoredEntityTx(env, state, tx, explicitQuoteCounterparties));
-  const mergedTxs = mergeEntityCommandTransactions(materializedTxs);
-  const quoteFreePolicyCounterparties = new Set<string>();
-  for (const tx of mergedTxs) {
-    if (tx.type === 'setAccountCreditPolicy' && tx.data.observedQuotes === undefined) {
-      quoteFreePolicyCounterparties.add(String(tx.data.counterpartyEntityId ?? '').trim().toLowerCase());
-    }
-  }
-  return { mergedTxs, quoteFreePolicyCounterparties };
-};
-
 /**
  * Local runtime custody may sign only for the exact replica key it owns.
  * Protocol transactions remain on their dedicated authorization lanes.
@@ -565,8 +441,8 @@ export const prepareLocallyAuthoredEntityTxs = (
     userRun = [];
     userRunKind = null;
   };
-  const { mergedTxs, quoteFreePolicyCounterparties } = prepareMergedLocallyAuthoredEntityTxs(env, state, txs);
-  for (const tx of mergedTxs) {
+  const materialized = txs.map(tx => materializeLocallyAuthoredEntityTx(env, state, tx));
+  for (const tx of mergeEntityCommandTransactions(materialized)) {
     if (tx.type === 'entityCommand') {
       flushUserRun();
       let command: SignedEntityCommandV1;
@@ -601,17 +477,6 @@ export const prepareLocallyAuthoredEntityTxs = (
       continue;
     }
     const kind = entityTxAuthorizationKind(tx);
-    if (
-      tx.type === 'setAccountCreditPolicy'
-      && tx.data.observedQuotes !== undefined
-      && quoteFreePolicyCounterparties.has(String(tx.data.counterpartyEntityId ?? '').trim().toLowerCase())
-    ) {
-      flushUserRun();
-      userRunKind = kind;
-      userRun.push(tx);
-      flushUserRun();
-      continue;
-    }
     if (userRunKind !== null && userRunKind !== kind) flushUserRun();
     userRunKind = kind;
     userRun.push(tx);

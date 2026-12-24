@@ -235,7 +235,7 @@ export async function exerciseAssetFaucets(
   expect(requests.offchain).toEqual([]);
   if (symbol === 'WETH') {
     // The spectrum extended the WETH line to 110, but cannot raise the shared ceiling.
-    // Authorize the 100 WETH receipt at real market prices in this disposable wallet.
+    // Authorize the 100 WETH receipt in this disposable wallet.
     expect(ready.usdLimit).toBe(initial.usdLimit);
     expect(BigInt(ready.available)).toBeLessThan(amount);
     await page.getByTestId('nav-home').locator('visible=true').first().click();
@@ -249,9 +249,6 @@ export async function exerciseAssetFaucets(
     await form.getByRole('button', { name: 'Save limits' }).click();
     await expect(form).toHaveCount(0);
     await expect.poll(async () => (await readAssets(page, symbol)).usdLimit).toBe('300000000000');
-    await edit.click();
-    await form.getByRole('button', { name: 'Reapply limits & refresh quotes' }).click();
-    await expect(form).toHaveCount(0, { timeout: 15_000 });
     await expect.poll(async () => BigInt((await readAssets(page, symbol)).available), { timeout: 15_000 })
       .toBeGreaterThanOrEqual(amount);
     await page.getByTestId('nav-home').locator('visible=true').first().click();

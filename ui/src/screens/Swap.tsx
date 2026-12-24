@@ -17,13 +17,16 @@ import {
 } from '../runtime/financial/orderbook';
 import { formatSwapFeePreview } from '../runtime/financial/orderbook-quote';
 import { crossBookMarket } from '../runtime/financial/cross-book';
-import { receiveLane } from '../runtime/financial/receive-capacity';
+import { passedLimit, receiveLane } from '../runtime/financial/receive-capacity';
+import { promised, waitingOrders } from '../runtime/financial/waiting-orders';
 import { useSwapTokenCatalog } from '../runtime/financial/swap-assets/catalog';
 import { projectSwapTargetAccount } from '../runtime/financial/swap-assets/metadata';
 import { gossipProfile } from '../runtime/financial/roles';
 import { Icon } from '../components/Icons';
 import { TokenPicker } from '../components/TokenPicker';
 import { ManualSwapRoutes } from '../components/ManualSwapRoutes';
+import { OutsideUsdLimit } from '../components/OutsideUsdLimit';
+import { WaitingOrderRow } from '../components/WaitingOrderRow';
 import { useApp } from '../runtime/store';
 import { switchActiveEntity } from '../runtime/entities';
 import { peekXLN } from '../runtime/xln-loader';
@@ -39,7 +42,7 @@ import {
 } from '../runtime/financial/swap';
 import { PRICE_DECIMALS, amountInputText, formatMoney, formatLimit, parseAmount } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
-import { openSwapOffers, useWallet } from '../runtime/views';
+import { openSwapOffers, useEntityCore, useWallet } from '../runtime/views';
 import { counterpartyFeePolicy } from '../runtime/financial/manage';
 import { getAdapter } from '../runtime/adapter';
 import { tourStepOpen } from '../tour/progress';
@@ -52,12 +55,15 @@ const normalizeId = (value: unknown): string =>
     .trim()
     .toLowerCase();
 
+const without = (total: bigint, taken: bigint): bigint => (total > taken ? total - taken : 0n);
+
 export function Swap() {
   const [params, setParams] = useSearchParams();
   const entityId = useApp(s => s.activeEntityId);
   const toast = useApp(s => s.toast);
   const commandReady = useApp(s => s.commandReady);
   const proMode = useApp(s => s.proMode);
+  const hiddenOrders = useApp(s => s.hiddenOrders);
   const wallet = useWallet(entityId);
   const xln = peekXLN();
 
@@ -224,7 +230,14 @@ export function Swap() {
   }, [hub, params, assetsReady, mode]);
 
   const giveToken = hub?.tokens.find(token => token.tokenId === giveTokenId) ?? null;
-  const giveSpendable = giveToken?.derived.outCapacity ?? 0n;
+  // A signed order holds no money until it opens, so the form keeps its part back.
+  const waiting = waitingOrders(wallet.frame?.activeEntity?.core);
+  const givePromised = promised(waiting, 'give', {
+    entityId: wallet.entityId,
+    hubId: hub?.counterpartyId ?? '',
+    tokenId: giveTokenId,
+  });
+  const giveSpendable = without(giveToken?.derived.outCapacity ?? 0n, givePromised);
   const giveReserve = wallet.reserves.find(row => row.tokenId === giveTokenId)?.amount ?? 0n;
 
   const parsedGive = useMemo(() => {
@@ -338,27 +351,48 @@ export function Swap() {
 
   const overCapacity = Boolean(prepared && prepared.effectiveGive > giveSpendable);
 
-  // Inbound room on the target account for what we want to receive.
-  const targetInbound = useMemo(() => {
-    if (!xln || !targetAccount || !targetEntity || !targetHub) return 0n;
-    const delta = targetAccount.deltas.get(wantTokenId);
-    if (!delta) return 0n;
-    const isLeft = xln.isLeftEntity(targetEntity.entityId, targetHub.entityId);
-    const derived = xln.deriveDelta(delta, isLeft);
-    return receiveLane({ tokenId: wantTokenId, delta, derived, signed: 0n }, targetDoc?.creditorPolicy).incoming;
-  }, [xln, targetAccount, targetEntity, targetHub, wantTokenId, targetDoc?.creditorPolicy]);
-
-  const receiveRequired = prepared?.effectiveWant ?? parsedWant ?? 0n;
-  const hubToken = hub?.tokens.find(token => token.tokenId === wantTokenId);
-  const sameInbound = hubToken ? receiveLane(hubToken, hub?.creditorPolicy).incoming : 0n;
-  const receiveCapacity = mode === 'cross' ? targetInbound : sameInbound;
-  const inboundReady = receiveRequired > 0n && receiveCapacity >= receiveRequired;
-  const roomText = proMode ? ` · room ${formatLimit(receiveCapacity, wantMeta.decimals)}` : '';
+  // Inbound room for what we want to receive, in our Account on this network or on the other one.
+  const receivingToken = useMemo(() => {
+    if (mode === 'same') return hub?.tokens.find(token => token.tokenId === wantTokenId);
+    const delta = targetAccount?.deltas.get(wantTokenId);
+    if (!xln || !delta || !targetEntity || !targetHub) return undefined;
+    const derived = xln.deriveDelta(delta, xln.isLeftEntity(targetEntity.entityId, targetHub.entityId));
+    return { tokenId: wantTokenId, delta, derived, signed: 0n };
+  }, [mode, hub, xln, targetAccount, targetEntity, targetHub, wantTokenId]);
   const receivingDoc = mode === 'cross' ? targetDoc : hub?.doc;
   const receivingAccount = receivingDoc?.state;
+  const receivingPolicy = mode === 'cross' ? targetDoc?.creditorPolicy : hub?.creditorPolicy;
   const receivingOwnerId = mode === 'cross' ? targetEntity?.entityId : wallet.entityId;
   const receivingHubId = mode === 'cross' ? targetHub?.entityId : hub?.counterpartyId;
   const receivingHubLabel = mode === 'cross' ? targetHub?.label : hub?.label;
+  const targetCore = useEntityCore(mode === 'cross' && targetEntity ? targetEntity.entityId : null);
+  const receivePromised = promised(mode === 'cross' ? waitingOrders(targetCore) : waiting, 'receive', {
+    entityId: normalizeId(receivingOwnerId),
+    hubId: normalizeId(receivingHubId),
+    tokenId: wantTokenId,
+  });
+  const receiveRequired = prepared?.effectiveWant ?? parsedWant ?? 0n;
+  const receiveCapacity = without(
+    receivingToken ? receiveLane(receivingToken, receivingPolicy).incoming : 0n,
+    receivePromised,
+  );
+  const inboundReady = receiveRequired > 0n && receiveCapacity >= receiveRequired;
+  const roomText = proMode ? ` · room ${formatLimit(receiveCapacity, wantMeta.decimals)}` : '';
+  // Inside one Account a swap trades one debt of the hub for another. From another network it is new debt.
+  const ownLimit =
+    mode === 'cross'
+      ? passedLimit(receivingPolicy, receivingToken, wantTokenId, receiveRequired, {
+          referenceTokens: targetCore?.config.jurisdiction?.usdReferenceTokens,
+          catalog: receiveTokens.catalog,
+        })
+      : null;
+  const receiveReason = !receivingDoc
+    ? null
+    : receivePromised > 0n && receiveRequired > receiveCapacity
+      ? `Your waiting orders bring ${formatLimit(receivePromised, wantMeta.decimals)} ${wantMeta.symbol} here. You can receive up to ${formatLimit(receiveCapacity, wantMeta.decimals)} ${wantMeta.symbol} more. Raise the limit or receive less.`
+      : ownLimit
+        ? `${receivingHubLabel} would owe you more than your limit of ${ownLimit}. Raise the limit or receive less.`
+        : null;
   const inboundCreditPreview = useMemo(() => {
     if (!xln || !prepared || prepared.effectiveWant <= 0n || !receivingOwnerId || !receivingHubId) return null;
     if (!receivingAccount) {
@@ -526,7 +560,9 @@ export function Swap() {
 
   const mine = openSwapOffers(wallet.frame, wallet.entityId).filter(offer => offer.mine);
   const crossOrders = liveCrossOrders(wallet.frame, wallet.entityId);
-  const pulseActive = mode === 'cross' && Boolean(prepared || submitting || crossOrders.length > 0);
+  const waitingRows = waiting.filter(order => !order.late || !hiddenOrders.includes(order.orderId));
+  const liveCount = crossOrders.length + waiting.filter(order => !order.late).length;
+  const pulseActive = mode === 'cross' && Boolean(prepared || submitting || liveCount > 0);
   const conduitStatus =
     mode === 'cross' && prepared
       ? `${wallet.jurisdiction || 'Source'} → ${targetEntity?.jurisdiction?.name || 'Target'} · atomic`
@@ -553,8 +589,10 @@ export function Swap() {
       : sameToken
         ? 'Choose two different tokens'
         : overCapacity
-          ? `Exceeds what you can send: up to ${formatLimit(giveSpendable, giveMeta.decimals)} ${giveMeta.symbol}`
-          : null);
+          ? givePromised > 0n
+            ? `Your waiting orders need ${formatLimit(givePromised, giveMeta.decimals)} ${giveMeta.symbol} of this balance. You can pay up to ${formatLimit(giveSpendable, giveMeta.decimals)} ${giveMeta.symbol}.`
+            : `Exceeds what you can send: up to ${formatLimit(giveSpendable, giveMeta.decimals)} ${giveMeta.symbol}`
+          : receiveReason);
   // What is still missing, so a disabled button never stands without a reason.
   const missing = !wallet.signerId
     ? 'This wallet can only watch this account'
@@ -901,12 +939,15 @@ export function Swap() {
               {explainWalletError(targetAccountError)}
             </p>
           ) : null}
-          {!inboundReady && receiveRequired > 0n ? (
+          {!inboundReady && receiveRequired > 0n && !receiveReason ? (
             <p className="note">
               {inboundCreditPreview
                 ? `To receive this, you let ${receivingHubLabel} owe you up to ${formatMoney(inboundCreditPreview.requiredLimit, wantMeta.decimals, 6)} ${wantMeta.symbol} (now ${formatMoney(inboundCreditPreview.currentLimit, wantMeta.decimals, 6)}) until it is backed in Jurisdiction. The limit stays after the swap.`
                 : `${receivingHubLabel} may owe you the received amount until it is backed in Jurisdiction.`}
             </p>
+          ) : null}
+          {!inboundReady && inboundCreditPreview && !receiveReason && receivingOwnerId && receivingHubId ? (
+            <OutsideUsdLimit entityId={receivingOwnerId} hubId={receivingHubId} tokenId={wantTokenId} />
           ) : null}
           {mode === 'cross' && targetAccount && inboundReady && targetEntity && targetHub && (
             <div className="check">
@@ -1050,19 +1091,28 @@ export function Swap() {
             </div>
           ) : null}
 
-          {crossOrders.length > 0 && (
+          {crossOrders.length + waitingRows.length > 0 && (
             <div data-testid="cross-orders">
               <div className="sect">
                 <h3 className="caps">Cross-network orders</h3>
-                <span className="more">{crossOrders.length}</span>
+                <span className="more">{liveCount}</span>
               </div>
+              {waitingRows.map((order, index) => (
+                <WaitingOrderRow
+                  key={order.orderId}
+                  order={order}
+                  wallet={wallet}
+                  networkLabel={networkLabel}
+                  first={index === 0}
+                />
+              ))}
               {crossOrders.map((order, index) => {
                 const sMeta = getTokenMeta(order.sourceTokenId);
                 const tMeta = getTokenMeta(order.targetTokenId);
                 return (
                   <div
                     key={order.orderId}
-                    className={`row${index === 0 ? ' first' : ''}`}
+                    className={`row${index === 0 && waitingRows.length === 0 ? ' first' : ''}`}
                     data-testid="cross-order-row"
                     data-order-id={order.orderId}
                   >

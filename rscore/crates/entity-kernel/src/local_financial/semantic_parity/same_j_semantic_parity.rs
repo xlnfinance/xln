@@ -507,34 +507,82 @@ fn same_j_financial_entity_projections_match_typescript() {
     }
 }
 
+fn credit_command(
+    fields: Vec<(String, xln_rscore_protocol::CanonicalValue)>,
+) -> crate::CanonicalEntityTx {
+    crate::CanonicalEntityTx::from_frame_projection(
+        crate::EntityTxKind::SetAccountCreditPolicy,
+        xln_rscore_protocol::CanonicalValue::Object(fields),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_cap_names_only_an_id_that_a_token_can_have() {
+    use xln_rscore_protocol::{CanonicalNumber, CanonicalValue as V};
+    for (id, real) in [
+        ("0", false),
+        ("01", false),
+        ("1", true),
+        ("65535", true),
+        ("65536", false),
+    ] {
+        let terms = |name: &str, value, cap| {
+            vec![
+                (name.into(), value),
+                ("usdCreditLimitMinor".into(), V::Null),
+                ("tokenHardLimits".into(), V::Object(vec![(id.into(), cap)])),
+            ]
+        };
+        let peer = V::String(PEER.into());
+        let command = credit_command(terms("counterpartyEntityId", peer, V::BigInt(1.into())));
+        let command = decode_local_entity_financial_tx(&command);
+        let time = V::Number(CanonicalNumber::from_u16(1));
+        let record = V::Object(terms("updatedAt", time, V::String("1".into())));
+        let stored = V::Object(vec![(PEER.into(), record)]);
+        let stored = crate::CreditState::from_storage(Some(&stored));
+        if real {
+            assert!(command.is_ok() && stored.is_ok(), "{id}");
+        } else {
+            let refused = command.unwrap_err().to_string();
+            assert!(refused.contains("ACCOUNT_CREDIT_POLICY_TOKEN_ID_INVALID"));
+            assert_eq!(stored, Err("CREDIT_TOKEN_ID".into()));
+        }
+    }
+}
+
 #[test]
 fn credit_policy_configures_known_peers_only_and_is_restored_without_bilateral_effects() {
-    use xln_rscore_protocol::{CanonicalNumber, CanonicalValue as V, TokenUsdAnchor};
-    let command = crate::CanonicalEntityTx::from_frame_projection(
-        crate::EntityTxKind::SetAccountCreditPolicy,
-        V::Object(vec![
-            ("counterpartyEntityId".into(), V::String(PEER.into())),
-            (
-                "usdCreditLimitMinor".into(),
-                V::BigInt(50_000_000_000u64.into()),
-            ),
-            (
-                "maxRebalanceFeeBps".into(),
-                V::Number(CanonicalNumber::from_u16(0)),
-            ),
-            (
-                "tokenHardLimits".into(),
-                V::Object(vec![("2".into(), V::BigInt(0.into()))]),
-            ),
-        ]),
-    )
-    .unwrap();
+    use xln_rscore_protocol::{CanonicalNumber, CanonicalValue as V, catalog_token_anchor};
+    let fields: Vec<(String, V)> = vec![
+        ("counterpartyEntityId".into(), V::String(PEER.into())),
+        (
+            "usdCreditLimitMinor".into(),
+            V::BigInt(50_000_000_000u64.into()),
+        ),
+        (
+            "maxRebalanceFeeBps".into(),
+            V::Number(CanonicalNumber::from_u16(0)),
+        ),
+        (
+            "tokenHardLimits".into(),
+            V::Object(vec![("2".into(), V::BigInt(0.into()))]),
+        ),
+    ];
+    for (unknown, value) in [
+        ("maxQuoteAgeMs", V::Number(CanonicalNumber::from_u16(1))),
+        ("observedQuotes", V::Object(Vec::new())),
+    ] {
+        let mut fields = fields.clone();
+        fields.push((unknown.into(), value));
+        let command = credit_command(fields);
+        assert!(crate::require_entity_tx_schema(&command).is_err());
+        assert!(decode_local_entity_financial_tx(&command).is_err());
+    }
+    let command = credit_command(fields);
+    crate::require_entity_tx_schema(&command).unwrap();
     let decoded = decode_local_entity_financial_tx(&command).unwrap().unwrap();
-    let anchors = crate::EntityTokenUsdAnchors::from_anchors([TokenUsdAnchor {
-        token_id: 1,
-        decimals: 6,
-        usd_micros: 1_000_000,
-    }]);
+    let anchors = crate::EntityTokenUsdAnchors::from_anchors(catalog_token_anchor(2));
     for known in [false, true] {
         let mut owner = state(known);
         let result = apply_local_entity_financial_txs(
@@ -554,12 +602,9 @@ fn credit_policy_configures_known_peers_only_and_is_restored_without_bilateral_e
         }
         let result = result.unwrap();
         assert!(result.account_txs.is_empty() && result.envelope_mutations.is_empty());
-        let [policies, times, quotes] = owner.credit.storage_fields();
-        let restored =
-            crate::CreditState::from_storage(policies.as_ref(), times.as_ref(), quotes.as_ref())
-                .unwrap();
+        let restored = crate::CreditState::from_storage(owner.credit.policies()).unwrap();
         assert_eq!(restored, owner.credit);
-        let contexts = restored.contexts(&owner, &anchors).unwrap();
+        let contexts = restored.contexts(&anchors).unwrap();
         let peer = &contexts[&AccountId::from_bytes([0x22; 32])];
         assert_eq!(
             peer.policy.usd_limit_minor,
@@ -567,7 +612,7 @@ fn credit_policy_configures_known_peers_only_and_is_restored_without_bilateral_e
         );
         assert_eq!(peer.policy.token_hard_limits[&2], BigInt::ZERO);
         assert_eq!(peer.policy.max_rebalance_fee_bps, 0);
-        assert_eq!(peer.timestamp, owner.timestamp);
+        assert_eq!(&*peer.anchors, anchors.rows());
     }
 }
 

@@ -1,9 +1,6 @@
 import { DEFAULT_ACCOUNT_TOKEN_IDS } from '@xln/core/account/config/defaults';
 import type { AccountDisputeConfig } from '@xln/core/account/config/dispute-config';
-import {
-  DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR,
-  type ObservedMarketQuoteBookRecord,
-} from '@xln/core/account/credit-policy/types';
+import { DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR } from '@xln/core/account/credit-policy/types';
 import type { EntityTx } from '@xln/core/node/api/public/runtime-module';
 import { asTokenId, type TokenId } from '@xln/core/protocol/units';
 import { getHubOpeningCredit } from '@xln/frontend/lib/utils/onboarding/onboardingPreferences';
@@ -28,7 +25,6 @@ export type VerifiedHubOpeningParams = Readonly<{
   } | null;
   usdCreditLimitMinor?: bigint | null;
   maxRebalanceFeeBps?: number;
-  observedQuotes?: Record<string, ObservedMarketQuoteBookRecord>;
 }>;
 
 /**
@@ -87,9 +83,6 @@ export function buildVerifiedHubOpeningTxs(params: VerifiedHubOpeningParams): En
       });
     }
   }
-  // Install the mandatory USD ceiling and fee cap first without untrusted relay
-  // quotes so a quote-validation error (e.g. minor clock skew) can never leave
-  // newly opened credit lines uncapped.
   txs.push({
     type: 'setAccountCreditPolicy',
     data: {
@@ -98,16 +91,5 @@ export function buildVerifiedHubOpeningTxs(params: VerifiedHubOpeningParams): En
       maxRebalanceFeeBps,
     },
   });
-  if (params.observedQuotes && Object.keys(params.observedQuotes).length > 0) {
-    txs.push({
-      type: 'setAccountCreditPolicy',
-      data: {
-        counterpartyEntityId: hubEntityId,
-        usdCreditLimitMinor,
-        maxRebalanceFeeBps,
-        observedQuotes: params.observedQuotes,
-      },
-    });
-  }
   return txs;
 }

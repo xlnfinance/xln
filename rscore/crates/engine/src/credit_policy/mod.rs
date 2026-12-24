@@ -1,37 +1,34 @@
 //! Admission by the local creditor. Never committed to a bilateral Account root.
-mod valuation;
-
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use num_bigint::BigInt;
+use num_integer::Integer;
+use xln_rscore_protocol::TokenUsdAnchor;
 
 pub use crate::consensus::rebalance::RebalanceCandidate;
+use crate::swap::market::token_scale;
 use crate::tx::lending_risk::{Risk, risk};
 use crate::{AccountReplica, Side, StateError, TokenId};
-pub use valuation::{CreditMarket, QuoteBook, QuoteError, QuoteOrder};
 
-pub const DEFAULT_MAX_QUOTE_AGE_MS: u64 = 300_000;
 pub const DEFAULT_MAX_REBALANCE_FEE_BPS: u16 = 50;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreditPolicy {
     pub usd_limit_minor: Option<BigInt>,
-    pub token_hard_limits: BTreeMap<u32, BigInt>,
-    pub max_quote_age_ms: u64,
+    pub token_hard_limits: BTreeMap<u16, BigInt>,
     pub max_rebalance_fee_bps: u16,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreditorContext {
     pub policy: CreditPolicy,
-    pub market: Arc<CreditMarket>,
-    /// Local Entity clock, never the incoming frame's claimed timestamp.
-    pub timestamp: u64,
+    /// The token rates that the creditor Entity committed to.
+    pub anchors: Arc<[TokenUsdAnchor]>,
 }
 
-fn peer_limit(account: &AccountReplica, token: u32, debtor_left: bool) -> BigInt {
-    TokenId::new(token)
+fn peer_limit(account: &AccountReplica, token: u16, debtor_left: bool) -> BigInt {
+    TokenId::new(token.into())
         .ok()
         .and_then(|id| account.state().delta(id))
         .map(|delta| {
@@ -43,6 +40,13 @@ fn peer_limit(account: &AccountReplica, token: u32, debtor_left: bool) -> BigInt
             .clone()
         })
         .unwrap_or_default()
+}
+
+/// What one side owes, in token order, so both engines name the same first token.
+fn debts(risk: &Risk, debtor_left: bool) -> impl Iterator<Item = (u16, &BigInt)> {
+    risk.iter()
+        .filter(move |((_, left), _)| *left == debtor_left)
+        .map(|((token, _), (debt, _, _))| (*token, debt))
 }
 
 impl CreditorContext {
@@ -60,115 +64,57 @@ impl CreditorContext {
                 )));
             }
         }
-        Ok(self.check_risk(
-            &risk(before)?,
-            &risk(after)?,
-            debtor_left,
-            &before.counterparty().to_string(),
-        ))
+        Ok(self.check_risk(&risk(before)?, &risk(after)?, debtor_left))
     }
 
-    fn check_risk(
-        &self,
-        before: &Risk,
-        after: &Risk,
-        debtor_left: bool,
-        debtor: &str,
-    ) -> Option<String> {
-        let debts = after.iter().filter(|((_, left), _)| *left == debtor_left);
-        let mut any_grows = false;
-        for (&key, (debt, _, _)) in debts.clone() {
-            let token = key.0;
-            if debt <= before.get(&key).map_or(&BigInt::ZERO, |row| &row.0) {
-                continue;
-            }
-            any_grows = true;
-            if let Some(cap) = self.policy.token_hard_limits.get(&u32::from(token))
-                && debt > cap
-            {
-                return Some(format!(
-                    "ACCOUNT_CREDIT_POLICY_TOKEN_CAP_EXCEEDED:token={token}:risk={debt}:limit={cap}"
-                ));
-            }
-        }
-        // A price shock or a stale book cannot prevent repaying a debt.
-        if !any_grows {
+    fn check_risk(&self, before: &Risk, after: &Risk, debtor_left: bool) -> Option<String> {
+        let growing: Vec<_> = debts(after, debtor_left)
+            .filter(|&(token, debt)| {
+                let old = before.get(&(token, debtor_left));
+                debt > old.map_or(&BigInt::ZERO, |row| &row.0)
+            })
+            .collect();
+        // Repaying is never refused, however far the debt is above a limit.
+        if growing.is_empty() {
             return None;
         }
-        // Portfolio-wide reduceOnly: if any token was already above its configured
-        // hard cap before this transition OR remains above it after, block new debt
-        // growth on every other token too (prevents A=101->100, B=0->1000 bypass).
-        for (&(token, _), (debt, _, _)) in
-            before.iter().filter(|((_, left), _)| *left == debtor_left)
-        {
-            if let Some(cap) = self.policy.token_hard_limits.get(&u32::from(token))
-                && debt > cap
-            {
-                return Some(format!(
+        // Judge the debts before the frame too: above a limit, repaying one debt must not buy
+        // room for another.
+        self.cap_error(growing)
+            .or_else(|| self.cap_error(debts(before, debtor_left)))
+            .or_else(|| self.usd_error(debts(before, debtor_left)))
+            .or_else(|| self.usd_error(debts(after, debtor_left)))
+    }
+
+    fn cap_error<'a>(&self, debts: impl IntoIterator<Item = (u16, &'a BigInt)>) -> Option<String> {
+        debts.into_iter().find_map(|(token, debt)| {
+            let cap = self.policy.token_hard_limits.get(&token)?;
+            (debt > cap).then(|| {
+                format!(
                     "ACCOUNT_CREDIT_POLICY_TOKEN_CAP_EXCEEDED:token={token}:risk={debt}:limit={cap}"
-                ));
-            }
-        }
-        for (&key, (debt, _, _)) in debts.clone() {
-            let token = key.0;
-            if let Some(cap) = self.policy.token_hard_limits.get(&u32::from(token))
-                && debt > cap
-            {
-                return Some(format!(
-                    "ACCOUNT_CREDIT_POLICY_TOKEN_CAP_EXCEEDED:token={token}:risk={debt}:limit={cap}"
-                ));
-            }
-        }
+                )
+            })
+        })
+    }
+
+    fn usd_error<'a>(&self, debts: impl Iterator<Item = (u16, &'a BigInt)>) -> Option<String> {
         let limit = self.policy.usd_limit_minor.as_ref()?;
-        // Portfolio-wide USD reduceOnly: if the pre-transition portfolio cannot
-        // be priced or already exceeded the USD ceiling, block debt growth on
-        // every token (prevents clearing stale/over-cap debt while adding new debt).
-        let mut before_used = BigInt::ZERO;
-        for (&(token, _), (debt, _, _)) in before
-            .iter()
-            .filter(|((_, left), (debt, _, _))| *left == debtor_left && *debt > BigInt::ZERO)
-        {
-            match self.market.usd_minor(
-                token.into(),
-                debt,
-                debtor,
-                self.timestamp,
-                self.policy.max_quote_age_ms,
-            ) {
-                Ok(cost) => before_used += cost,
-                Err(error) => {
-                    return Some(format!(
-                        "ACCOUNT_CREDIT_POLICY_QUOTE_{}:token={token}",
-                        error.status()
-                    ));
-                }
-            }
-        }
-        if before_used > *limit {
-            return Some(format!(
-                "ACCOUNT_CREDIT_POLICY_USD_LIMIT_EXCEEDED:used={before_used}:limit={limit}"
-            ));
-        }
-        let mut used = BigInt::ZERO;
-        for (&(token, _), (debt, _, _)) in debts {
-            match self.market.usd_minor(
-                token.into(),
-                debt,
-                debtor,
-                self.timestamp,
-                self.policy.max_quote_age_ms,
-            ) {
-                Ok(cost) => used += cost,
-                Err(error) => {
-                    return Some(format!(
-                        "ACCOUNT_CREDIT_POLICY_QUOTE_{}:token={token}",
-                        error.status()
-                    ));
-                }
-            }
-        }
+        let used: BigInt = debts
+            .filter_map(|(token, debt)| self.usd_minor(token, debt))
+            .sum();
         (used > *limit)
             .then(|| format!("ACCOUNT_CREDIT_POLICY_USD_LIMIT_EXCEEDED:used={used}:limit={limit}"))
+    }
+
+    /// Dollars behind a debt at the one committed rate of its token, rounded up.
+    /// None: the token has no rate. Its own signed limit and cap bound it, and it takes no part
+    /// in the dollar limit.
+    fn usd_minor(&self, token: u16, debt: &BigInt) -> Option<BigInt> {
+        let anchor = self
+            .anchors
+            .iter()
+            .find(|row| row.token_id == u32::from(token))?;
+        Some((debt * anchor.usd_micros).div_ceil(&token_scale(anchor.decimals)))
     }
 }
 

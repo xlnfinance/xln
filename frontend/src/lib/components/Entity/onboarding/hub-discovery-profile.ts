@@ -2,11 +2,7 @@ import { isAccountsMapLike } from '../core/account-list-view';
 import type { AccountReadView, EntityReadView } from '#lib/components/Entity/core/entity-panel-types.ts';
 import type { RuntimeReplica, Profile as GossipProfile, RuntimeInput, EntityTx } from '@xln/core/node/api/public/runtime-module';
 import { DEFAULT_ACCOUNT_TOKEN_IDS } from '@xln/core/account/config/defaults';
-import {
-  DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR,
-  DEFAULT_MAX_REBALANCE_FEE_BPS,
-  type ObservedMarketQuoteBookRecord,
-} from '@xln/core/account/credit-policy/types';
+import { DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR, DEFAULT_MAX_REBALANCE_FEE_BPS } from '@xln/core/account/credit-policy/types';
 import { asTokenId } from '@xln/core/protocol/units';
 import { getHubOpeningCredit } from '#lib/utils/onboarding/onboardingPreferences.ts';
 import { getJurisdictionStackId } from '@xln/core/jurisdiction/machine/jurisdiction-stack';
@@ -62,7 +58,6 @@ export type HubOpenAccountRuntimeInputRequest = {
   rebalancePolicy?: HubOpenAccountRebalancePolicy | null;
   autoCollateral?: boolean;
   extendMultiAssetDefaults?: boolean;
-  observedQuotes?: Readonly<Record<string, ObservedMarketQuoteBookRecord>>;
 };
 
 export type DirectOpenAccountRuntimeInputRequest = {
@@ -209,9 +204,6 @@ export function buildHubOpeningTxs(request: HubOpenAccountRuntimeInputRequest): 
   }
   const usdCreditLimitMinor = useDefaults ? DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR : null;
   const maxRebalanceFeeBps = request.autoCollateral ? DEFAULT_MAX_REBALANCE_FEE_BPS : 0;
-  // Install the mandatory USD ceiling and fee cap first without untrusted relay
-  // quotes so a quote-validation error (e.g. minor clock skew) can never leave
-  // newly opened credit lines uncapped.
   entityTxs.push({
     type: 'setAccountCreditPolicy',
     data: {
@@ -220,17 +212,6 @@ export function buildHubOpeningTxs(request: HubOpenAccountRuntimeInputRequest): 
       maxRebalanceFeeBps,
     },
   });
-  if (request.observedQuotes && Object.keys(request.observedQuotes).length > 0) {
-    entityTxs.push({
-      type: 'setAccountCreditPolicy',
-      data: {
-        counterpartyEntityId: hubEntityId,
-        usdCreditLimitMinor,
-        maxRebalanceFeeBps,
-        observedQuotes: request.observedQuotes,
-      },
-    });
-  }
   return entityTxs;
 }
 

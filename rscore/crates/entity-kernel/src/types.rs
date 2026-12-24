@@ -510,7 +510,7 @@ pub struct EntityStateSlice {
     pub known_accounts: KnownAccounts,
     pub paybook: PaybookState,
     pub crontab: Option<CrontabState>,
-    /// Local creditor terms and quotes survive restart outside both consensus roots.
+    /// What each counterparty may owe this Entity: in its own root, never in a bilateral one.
     pub credit: crate::CreditState,
     /// Exact committed hub configuration. Keeping the canonical value here
     /// makes restore and live commitment use the same bytes while the Entity

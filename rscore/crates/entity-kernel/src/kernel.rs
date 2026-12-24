@@ -1280,7 +1280,6 @@ pub(crate) fn apply_entity_transitions(
 }
 
 pub(crate) struct PreparedEntityBookStage {
-    previous_prices: crate::credit_policy::PreviousPrices,
     orderbook: Option<PreparedOrderbookStage>,
 }
 
@@ -1327,15 +1326,7 @@ pub(crate) fn prepare_orderbook_stage(
     } else {
         None
     };
-    let previous_prices = orderbook
-        .as_ref()
-        .zip(result.state.orderbook.as_ref())
-        .map(|(stage, current)| stage.previous_prices(current))
-        .unwrap_or_default();
-    Ok(PreparedEntityBookStage {
-        orderbook,
-        previous_prices,
-    })
+    Ok(PreparedEntityBookStage { orderbook })
 }
 
 pub(crate) fn finish_orderbook_stage(
@@ -1345,7 +1336,6 @@ pub(crate) fn finish_orderbook_stage(
     scheduled_commands: &[SchedulerCommand],
 ) -> Result<(), EntityKernelError> {
     let mut account_txs = Vec::new();
-    let previous_prices = prepared.previous_prices;
     if let Some(prepared) = prepared.orderbook {
         let validated = validate_orderbook_outputs(prepared, pair_results)?;
         let orderbook = result
@@ -1354,11 +1344,6 @@ pub(crate) fn finish_orderbook_stage(
             .as_mut()
             .ok_or_else(|| EntityKernelError::orderbook("ORDERBOOK_EXTENSION_REQUIRED"))?;
         let effects = install_orderbook_outputs(orderbook, validated);
-        result
-            .state
-            .credit
-            .stamp_books(previous_prices, orderbook, result.state.timestamp)
-            .map_err(EntityKernelError::output)?;
         account_txs.extend(effects.account_txs);
         result
             .routed_entity_outputs

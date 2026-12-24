@@ -99,9 +99,7 @@ export const ENTITY_TX_OPERATION_SCHEMAS = {
     },
     optional: {
       tokenHardLimits: 'record',
-      maxQuoteAgeMs: 'integer',
       maxRebalanceFeeBps: 'integer',
-      observedQuotes: 'record',
       expectedPolicyFingerprint: 'string',
     },
   },

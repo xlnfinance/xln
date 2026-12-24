@@ -36,24 +36,17 @@ test('the automatic first hub never extends credit to a hub that only vouches fo
   expect(() => open([])).toThrow('not run by this site');
 });
 
-test('operator setup shares one USD limit per hub across default assets and isolates observed books', () => {
+test('operator setup shares one USD limit per hub across default assets', () => {
   const owner = '0x' + '11'.repeat(32);
   const hub = '0x' + '22'.repeat(32);
   const other = '0x' + '44'.repeat(32);
   const [primary, ...additional] = DEFAULT_ACCOUNT_TOKEN_IDS;
-  const observed = {
-    '1/2': {
-      pairId: '1/2', baseTokenDecimals: 18, quoteTokenDecimals: 6,
-      asks: [], bids: [{ orderId: owner + ':1', ownerId: owner, priceTicks: '123', qtyLots: '1', placedAt: 1 }],
-    },
-  };
   const request: BuildOnboardingHubOpenInputRequest = {
     target: { entityId: owner, signerId: '0x' + '33'.repeat(20) },
     hubEntityIds: [hub, other, hub],
     operatorHubEntityIds: [hub, other],
     committedRolesByEntityId: { [owner]: false, [hub]: true },
     tokenId: primary, creditAmount: getHubOpeningCredit(primary),
-    observedQuotesByHub: new Map([[hub, observed]]),
   };
   const build = (changes: Partial<BuildOnboardingHubOpenInputRequest> = {}) =>
     buildOnboardingHubOpenRuntimeInput({ ...request, ...changes }).entityInputs[0]!.entityTxs;
@@ -74,13 +67,6 @@ test('operator setup shares one USD limit per hub across default assets and isol
         counterpartyEntityId: id, usdCreditLimitMinor: 50_000_000_000n, maxRebalanceFeeBps: 0,
       },
     },
-    ...(id === hub ? [{
-      type: 'setAccountCreditPolicy',
-      data: {
-        counterpartyEntityId: id, usdCreditLimitMinor: 50_000_000_000n, maxRebalanceFeeBps: 0,
-        observedQuotes: observed,
-      },
-    }] : []),
   ]));
   expect(build({ autoCollateral: true }).at(-1)).toMatchObject({ data: { maxRebalanceFeeBps: 50 } });
   const single = build({ hubEntityIds: [other], extendMultiAssetDefaults: false });

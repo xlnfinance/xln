@@ -4,6 +4,7 @@ import { useApp } from '../runtime/store';
 import { sendEntityTxs } from '../runtime/tx';
 import { formatAmount } from '../runtime/format';
 import { catalogForDepository, getTokenMeta } from '../runtime/token-meta';
+import { OutsideUsdLimit } from './OutsideUsdLimit';
 
 /** The saver authorizes a maximum exposure; opening an Account never does. */
 export function LendingRiskConsent({ entityId, signerId, hubId, tokenId, depositoryAddress, chainId, currentLimit, requiredLimit, disabled }: {
@@ -47,6 +48,7 @@ export function LendingRiskConsent({ entityId, signerId, hubId, tokenId, deposit
   return <div className="card" data-testid="lending-risk-consent">
     <p>Your current maximum unsecured risk with this bank is {money(currentLimit)}.</p>
     <p>Including this deposit's interest requires {money(requiredLimit)}. This limit covers all obligations on this Account. Only collateral secures recovery.</p>
+    <OutsideUsdLimit entityId={entityId} hubId={hubId} tokenId={tokenId} />
     <button type="button" className="btn ghost" disabled={disabled || busy || !commandReady || !tokenMetadataVerified} onClick={() => void authorize()} data-testid="lending-risk-authorize">
       {busy ? 'Authorizing…' : `Set maximum risk to ${money(requiredLimit)}`}
     </button>

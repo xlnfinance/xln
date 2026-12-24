@@ -53,8 +53,6 @@ const CONSENSUS_FIELDS: &[&str] = &[
     "hubRebalanceConfig",
     "lending",
     "accountCreditPolicies",
-    "orderQuotePlacedAt",
-    "observedQuoteBooks",
 ];
 
 // Exact mirror of `StorageEntityCoreDoc`. `accounts` live in their own tree,
@@ -94,8 +92,6 @@ const STORAGE_CORE_FIELDS: &[&str] = &[
     "orderbookReferrals",
     "orderbookPairDimensions",
     "accountCreditPolicies",
-    "orderQuotePlacedAt",
-    "observedQuoteBooks",
 ];
 const STORAGE_ONLY_FIELDS: &[&str] = &[
     "prevFrameHash",
@@ -394,17 +390,11 @@ pub(crate) fn decode_entity_checkpoint_core(
             },
         );
     }
-    let read = |name: &str| {
-        core.get(name)
-            .map(canonical_value_from_tagged_json)
-            .transpose()
-    };
-    let credit = CreditState::from_storage(
-        read("accountCreditPolicies")?.as_ref(),
-        read("orderQuotePlacedAt")?.as_ref(),
-        read("observedQuoteBooks")?.as_ref(),
-    )
-    .map_err(invalid)?;
+    let policies = core
+        .get("accountCreditPolicies")
+        .map(canonical_value_from_tagged_json)
+        .transpose()?;
+    let credit = CreditState::from_storage(policies.as_ref()).map_err(invalid)?;
     Ok((sections.into_values().collect(), credit))
 }
 
@@ -476,19 +466,13 @@ mod tests {
             super::decode_entity_checkpoint_core(empty["state"]["core"].as_object().unwrap())
                 .unwrap();
         assert_eq!(
-            explicit_empty.storage_fields(),
-            [
-                Some(xln_rscore_protocol::CanonicalValue::Object(Vec::new())),
-                None,
-                None
-            ]
+            explicit_empty.policies(),
+            Some(&xln_rscore_protocol::CanonicalValue::Object(Vec::new()))
         );
+        let peer = format!("0x{}", "bb".repeat(32));
         let configured = json!({"state":{"core":{
             "accountCreditPolicies": {
-                "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": {
-                    "usdCreditLimitMinor": "50000000000",
-                    "updatedAt": 1
-                }
+                peer.as_str(): { "usdCreditLimitMinor": "50000000000", "updatedAt": 1 }
             }
         }}});
         assert!(
@@ -496,19 +480,24 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-        let mut unknown = configured;
-        let records = unknown["state"]["core"]["accountCreditPolicies"]
-            .as_object_mut()
-            .unwrap();
-        records.values_mut().next().unwrap()["unrecognized"] = json!(true);
-        assert!(carried_entity_checkpoint_sections(&unknown).is_err());
-        for invalid in [
-            json!({"accountCreditPolicies": []}),
-            json!({"orderQuotePlacedAt": {"1/2": {"order": 0}}}),
-            json!({"observedQuoteBooks": {"1/2": {"pairId": "1/2"}}}),
-        ] {
-            let replica = json!({"state":{"core":invalid}});
-            assert!(carried_entity_checkpoint_sections(&replica).is_err());
+        let refused = |replica: &serde_json::Value, reason: &str| {
+            let error = carried_entity_checkpoint_sections(replica).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                format!("RUNTIME_ENTITY_CHECKPOINT:{reason}")
+            );
+        };
+        for field in ["maxQuoteAgeMs", "observedQuotes"] {
+            let mut unknown = configured.clone();
+            unknown["state"]["core"]["accountCreditPolicies"][&peer][field] = json!(1);
+            refused(&unknown, "CREDIT_FIELDS");
         }
+        for field in ["orderQuotePlacedAt", "observedQuoteBooks"] {
+            let mut unknown = configured.clone();
+            unknown["state"]["core"][field] = json!({});
+            refused(&unknown, &format!("UNKNOWN_STORAGE_FIELD:{field}"));
+        }
+        let array = json!({"state":{"core":{"accountCreditPolicies": []}}});
+        refused(&array, "CREDIT_OBJECT");
     }
 }

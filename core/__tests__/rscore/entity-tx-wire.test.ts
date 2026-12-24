@@ -107,7 +107,7 @@ const CASES = [
   { type: 'resolveHtlcLock', data: { counterpartyEntityId: B, lockId: 'lock-1', secret: H, description: 'resolve' } },
   { type: 'runtimeOutput', data: { protocol: 'cross-j', sourceEntityId: A, sourceSignerId: 'owner', targetEntityId: B, entityTxs: [{ type: 'crossJurisdictionForceSiblingDispute', data: { routeId: 'route-1', observedCounterpartyEntityId: B } }] } },
   { type: 'scheduledWake', data: { version: 1, proposerSignerId: 'owner', dueAt: 100, jobs: [{ kind: 'hook', id: 'hook-1', dueAt: 100 }] } },
-  { type: 'setAccountCreditPolicy', data: { counterpartyEntityId: B, usdCreditLimitMinor: 50_000_000_000n, tokenHardLimits: { 1: 10_000_000_000n }, maxQuoteAgeMs: 300_000, maxRebalanceFeeBps: 50 } },
+  { type: 'setAccountCreditPolicy', data: { counterpartyEntityId: B, usdCreditLimitMinor: 50_000_000_000n, tokenHardLimits: { 1: 10_000_000_000n }, maxRebalanceFeeBps: 50 } },
   { type: 'setHubConfig', data: { hubName: 'hub', matchingStrategy: 'amount', policyVersion: 1, routingFeePPM: 1, baseFee: 0n, swapTakerFeeBps: 1, disputeAutoFinalizeMode: 'auto', minCollateralThreshold: 1n, c2rWithdrawSoftLimit: 2n, rebalanceBaseFee: 1n, rebalanceLiquidityFeeBps: 2n, rebalanceGasFee: 3n, rebalanceTimeoutMs: 100 } },
   { type: 'setRebalancePolicy', data: { counterpartyEntityId: B, tokenId: 1, r2cRequestSoftLimit: 1n, hardLimit: 2n, maxAcceptableFee: 1n } },
   { type: 'settle_approve', data: { counterpartyEntityId: B, workspaceHash: H } },

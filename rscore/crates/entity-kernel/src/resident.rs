@@ -3794,7 +3794,7 @@ fn apply_resident_entity_round_core_attempt(
     accounts.set_credit_contexts(
         state
             .credit
-            .contexts(&state, &creditor_anchors)
+            .contexts(&creditor_anchors)
             .map_err(EntityKernelError::output)?,
     );
     let mut pre_stage1_outbound_locks = BTreeMap::<String, BTreeSet<String>>::new();
@@ -4923,7 +4923,7 @@ fn apply_resident_entity_round_core_attempt(
         kernel
             .state
             .credit
-            .contexts(&kernel.state, &creditor_anchors)
+            .contexts(&creditor_anchors)
             .map_err(EntityKernelError::output)?,
     );
     let prepared = accounts

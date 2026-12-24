@@ -81,11 +81,7 @@ function RulerButton({
       <Rail row={row} scale={scale} />
       <span className="rc-ends">
         <strong title={row.out === row.signed ? 'Net and can send' : 'Can send'}>{send} ↗</strong>
-        <span
-          title={
-            bounded ? 'Receive estimate · shared limit at reference prices, subject to a fresh quote' : 'Can receive'
-          }
-        >
+        <span title={bounded ? 'Receive estimate · shared limit at reference prices' : 'Can receive'}>
           ← {receive}
         </span>
       </span>

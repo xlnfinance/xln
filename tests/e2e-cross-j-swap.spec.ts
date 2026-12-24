@@ -78,7 +78,6 @@ import { hasSilentRelayMarketSubscribe, installSilentRelayWebSocket } from './ut
 import { timedStep } from './utils/e2e-timing.mts';
 
 // New wallets do not authorize paid collateral. Only these fixtures opt in.
-// The same revision check as the wallet retains the signed account's observed quotes.
 async function authorizePaidRebalance(
   page: Page,
   { entityId, signerId }: { entityId: string; signerId: string },
@@ -103,7 +102,6 @@ async function authorizePaidRebalance(
       data: {
         counterpartyEntityId: hubId, usdCreditLimitMinor, tokenHardLimits, maxRebalanceFeeBps: 50,
         expectedPolicyFingerprint: before.policyFingerprint,
-        ...(before.maxQuoteAgeMs === null ? {} : { maxQuoteAgeMs: before.maxQuoteAgeMs }),
       },
     },
     ...(credit ? [{ type: 'extendCredit', data: { counterpartyEntityId: hubId, ...credit } }] : []),
@@ -116,11 +114,9 @@ async function authorizePaidRebalance(
       limit: updated.usdCreditLimitMinor,
       feeBps: updated.maxRebalanceFeeBps,
       granted: token?.peerCreditLimitMinor,
-      // The WETH faucet needs an actual fresh quote for the whole amount.
-      priced: credit?.tokenId !== WETH || (token?.availableReceiveMinor ?? 0n) >= credit.amount,
     };
-  }, { timeout: 30_000, message: 'paid collateral and priced credit must be committed before funding' })
-    .toEqual({ limit: usdCreditLimitMinor, feeBps: 50, granted: credit?.amount, priced: true });
+  }, { timeout: 30_000, message: 'paid collateral and credit must be committed before funding' })
+    .toEqual({ limit: usdCreditLimitMinor, feeBps: 50, granted: credit?.amount });
   const consent = await readRebalanceConsent(page, { entityId, signerId }, hubId, credit?.tokenId ?? USDC);
   expect(consent.maxRebalanceFeeBps).toBe(50);
   return consent;
