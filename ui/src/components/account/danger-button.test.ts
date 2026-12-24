@@ -1,0 +1,39 @@
+import { expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const src = join(import.meta.dir, '../..');
+const read = (path: string): string => readFileSync(join(src, path), 'utf8');
+/** The styles of the wallet in the order in which it loads them. */
+const css = [...read('bootstrap.tsx').matchAll(/import '\.\/(styles\/[^']+\.css)'/g)].map(match => read(match[1]!)).join('\n')
+  .replace(/\/\*.*?\*\//gs, '');
+
+/** What the browser takes for an enabled button under the pointer: the stronger selector, then the later one. */
+function hovered(classes: string[], property: string): string {
+  let best = { weight: 0, value: '' };
+  for (const [, selectors = '', body = ''] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const value = new RegExp(`(?:^|[;\\s])${property}:\\s*([^;]+)`).exec(body)?.[1];
+    if (!value) continue;
+    for (const selector of selectors.split(',').map(part => part.trim())) {
+      const names = /^((?:\.[\w-]+)+)$/.exec(selector.replace(/:hover|:not\(:disabled\)/g, ''))?.[1]?.slice(1).split('.');
+      const weight = selector.match(/\.|:hover|:disabled/g)?.length ?? 0;
+      if (names?.every(name => classes.includes(name)) && weight >= best.weight) best = { weight, value };
+    }
+  }
+  return best.value;
+}
+
+test('no danger button puts its red text on the fill of the money button', () => {
+  const unreadable: string[] = [];
+  let checked = 0;
+  for (const path of new Bun.Glob('**/*.tsx').scanSync(src)) {
+    for (const [, list = ''] of read(path).matchAll(/className="(btn[^"]*\bdanger\b[^"]*)"/g)) {
+      checked++;
+      const classes = list.split(' ');
+      expect(hovered(classes, 'color')).toBe('var(--dispute)');
+      if (hovered(classes, 'background') === 'var(--accent-fill)') unreadable.push(`${path}: ${list}`);
+    }
+  }
+  expect(checked).toBeGreaterThan(5);
+  expect(unreadable.sort()).toEqual([]);
+});

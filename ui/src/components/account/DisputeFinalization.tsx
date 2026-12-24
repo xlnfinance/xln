@@ -34,7 +34,7 @@ export function DisputeFinalization({ dispute, waitsUntil, finalizationReady, co
     <p className="note">
       At the end your collateral is paid to your reserve. What it does not cover is taken from the reserve of the side that owes, and the rest stays a debt.
     </p>
-    <button type="button" className="btn primary danger" disabled={busy || dispute.finalizeQueued || !finalizationReady || !commandReady} onClick={onFinalize} data-testid="dispute-finalize">
+    <button type="button" className="btn danger" disabled={busy || dispute.finalizeQueued || !finalizationReady || !commandReady} onClick={onFinalize} data-testid="dispute-finalize">
       {label}
     </button>
   </>;

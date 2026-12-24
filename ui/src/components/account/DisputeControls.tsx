@@ -164,8 +164,8 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 									</HoldConfirmButton>
 								) : (
 									<div className="actions">
-										<button type="button" className="btn primary danger" disabled={busy || !commandReady || !safety.canDisputeAlone} onClick={() => void run('Account frozen. The dispute joins your batch on Home.', async () => { await send([buildPrepareDisputeTx(counterpartyId)]); })} data-testid="dispute-prepare-confirm">
-											{busy ? 'Freezing…' : 'Freeze and start the dispute'}
+										<button type="button" className="btn danger" disabled={busy || !commandReady || !safety.canDisputeAlone} onClick={() => void run('Account frozen. The dispute joins your batch on Home.', async () => { await send([buildPrepareDisputeTx(counterpartyId)]); })} data-testid="dispute-prepare-confirm">
+											{busy ? 'Freezing…' : 'Freeze and dispute'}
 										</button>
 										<button type="button" className="btn ghost" disabled={busy} onClick={() => setConfirmDispute(false)}>
 											Keep the account
