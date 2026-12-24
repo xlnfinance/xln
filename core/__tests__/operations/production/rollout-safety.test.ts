@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -488,6 +488,56 @@ test('a rollout asks for the disk space of the next start before the host change
     expect(question > 0, name).toBe(asks);
     expect(question, name).toBeLessThan(host.indexOf('git fetch --no-tags origin main'));
   }
+}, 30_000);
+
+test('a healthy testnet rollout keeps the files and the closed state of two releases and touches nothing it did not record', () => {
+  const home = tempDir();
+  const releases = join(home, 'xln-releases');
+  const state = join(home, 'state');
+  const functions = deployFunctions('keep_two_testnet_releases');
+  const sha = (name: string): string => name.repeat(40);
+  const kept = (name: string) => [join(releases, sha(name)), join(state, `.switch-${sha(name)}`)].map(existsSync);
+  const marker = (name: string) => existsSync(join(releases, name)) ? readFileSync(join(releases, name), 'utf8') : null;
+  const place = (name: string): void => {
+    for (const folder of [join(releases, sha(name)), join(state, `.switch-${sha(name)}`)]) {
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, 'evidence'), name);
+    }
+  };
+  const rollout = (name: string, rollback = '0') => {
+    place(name);
+    const result = bash('set -euo pipefail; source "$FUNCTIONS"; keep_two_testnet_releases', {
+      FUNCTIONS: functions, PATH: process.env['PATH']!, HOME: home, XLN_RDB_ROOT: join(state, 'rdb'),
+      EXPECTED_DEPLOY_SHA: sha(name), ALLOW_ANCESTOR_ROLLBACK: rollback,
+    });
+    expect(result.code, result.stderr).toBe(0);
+    return result.stderr;
+  };
+  // A release from before the markers existed: its folder is reported and stays for a person to decide.
+  place('0');
+  for (const name of ['a', 'b']) expect(rollout(name)).toContain(`DEPLOY_TESTNET_FOLDER_LEFT:${join(releases, sha('0'))}`);
+  rollout('b');
+  expect(['0', 'a', 'b'].map(kept)).toEqual([[true, true], [true, true], [true, true]]);
+  rollout('c');
+  expect(['0', 'a', 'b', 'c'].map(kept)).toEqual([[true, true], [false, false], [true, true], [true, true]]);
+  expect([marker('healthy'), marker('previous')]).toEqual([`${sha('c')}\n`, `${sha('b')}\n`]);
+
+  // Back to b: c was refused, so it stays as evidence and is no way back.
+  rollout('b', '1');
+  expect([marker('healthy'), marker('previous')]).toEqual([`${sha('b')}\n`, null]);
+  rollout('d');
+  expect(['b', 'c', 'd'].map(kept)).toEqual([[true, true], [true, true], [true, true]]);
+
+  // A damaged marker must never become a path.
+  writeFileSync(join(releases, 'previous'), '../state\n');
+  expect(rollout('e')).toContain('DEPLOY_TESTNET_RELEASE_MARKER_INVALID:../state');
+  expect(existsSync(state)).toBe(true);
+  expect([marker('healthy'), marker('previous')]).toEqual([`${sha('e')}\n`, `${sha('d')}\n`]);
+
+  // Only a rollout that has passed every health check may drop the older way back.
+  const steps = ['if ! wait_for_public_production_stack; then', '\n      keep_two_testnet_releases\n'].map(step => deploy.lastIndexOf(step));
+  expect(steps[0]).toBeGreaterThan(0);
+  expect(steps[1]).toBeGreaterThan(steps[0]!);
 }, 30_000);
 
 test('I2: no shell holds the Custody seed: the managed start passes a path and a rollout refuses seeds in its environment', () => {

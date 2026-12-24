@@ -1284,6 +1284,35 @@ start_xln_watchtower() {
   run_or_fail_deploy "failed to start xln-watchtower via pm2" pm2 start scripts/operations/start-watchtower.sh --name xln-watchtower --interpreter bash --max-memory-restart 256M --exp-backoff-restart-delay 1000
 }
 
+# Two testnet releases stay on the host, as on mainnet: the one that serves and the healthy one before it. Of each,
+# that is the folder in ~/xln-releases and the state its reset closed, `.switch-<commit>` beside the stores. The files
+# `healthy` and `previous` name them. Only a release that these files named and that is now older than both is removed.
+# Every other folder stays, is reported and waits for a person: a refused release holds the evidence of its refusal.
+keep_two_testnet_releases() {
+  local releases="$HOME/xln-releases" healthy previous folder
+  mkdir -p "$releases"
+  healthy="$(cat "$releases/healthy" 2>/dev/null)" || true
+  previous="$(cat "$releases/previous" 2>/dev/null)" || true
+  if [ "$ALLOW_ANCESTOR_ROLLBACK" = "1" ]; then
+    if [ "$previous" = "$EXPECTED_DEPLOY_SHA" ]; then rm -f "$releases/previous"; fi
+  elif [ -n "$healthy" ] && [ "$healthy" != "$EXPECTED_DEPLOY_SHA" ]; then
+    if [ -n "$previous" ] && ! [[ "$previous" =~ ^[0-9a-f]{40}$ ]]; then
+      echo "DEPLOY_TESTNET_RELEASE_MARKER_INVALID:$previous" >&2
+    elif [ -n "$previous" ] && [ "$previous" != "$healthy" ] && [ "$previous" != "$EXPECTED_DEPLOY_SHA" ]; then
+      # The rollout is healthy by now: a folder that cannot be removed must not turn it into a failed one.
+      rm -rf "${releases:?}/$previous" "$(dirname "$XLN_RDB_ROOT")/.switch-$previous" || true
+    fi
+    printf '%s\n' "$healthy" > "$releases/previous"
+  fi
+  printf '%s\n' "$EXPECTED_DEPLOY_SHA" > "$releases/healthy"
+  for folder in "$releases"/*/; do
+    folder="${folder%/}"
+    if [ -d "$folder" ] && ! grep -qsxF "${folder##*/}" "$releases/healthy" "$releases/previous"; then
+      echo "DEPLOY_TESTNET_FOLDER_LEFT:$folder" >&2
+    fi
+  done
+}
+
 run_local_deploy() {
   refuse_mainnet_host
   xln_require_pinned_bun "$REPO_ROOT"
@@ -1419,6 +1448,7 @@ run_local_deploy() {
       if ! wait_for_public_production_stack; then
         fail_deploy_with_debug "public production stack did not become healthy"
       fi
+      keep_two_testnet_releases
     else
       # Recreate from the wrapper on every non-fresh deploy. Restarting the existing PM2
       # entry can preserve an old direct command/env and silently drop wrapper defaults.
