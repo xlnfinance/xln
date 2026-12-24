@@ -547,7 +547,7 @@ test('tower restore checks discovery before restore to avoid expected missing-ba
 test('a restored wallet with a held seat reads the chain before it can sign', async () => {
   const runtimeId = deriveTestAddress(0);
   const runtime = { id: runtimeId, label: 'Restored', seed: testMnemonic, signers: [], activeSignerIndex: 0, createdAt: 1 };
-  const restore = async (drain: () => Promise<void>) => {
+  const restore = async (drain: () => Promise<void>, dueAt: number | null = 0) => {
     const env = xln.createEmptyEnv(testMnemonic);
     env.state.eReplicas.set('held', { memberSync: { signsFrom: 0, answers: new Map() } } as never);
     const steps: string[] = [];
@@ -555,6 +555,7 @@ test('a restored wallet with a held seat reads the chain before it can sign', as
     const restored = restoreRuntimeEnvFromRecoveryCandidate(runtime, {
       restoreEnvFromRecoveryBundles: async () => env,
       persistRestoredEnvToDB: step('store'),
+      getMemberSyncDueAt: () => dueAt,
       setRuntimeDeliveryReady: (_env: RuntimeReplica, ready: boolean) => { steps.push(ready ? 'open' : 'close'); },
       startJurisdictionWatchers: () => { steps.push('watch'); },
       stopJurisdictionWatchersAndWait: step('stop'),
@@ -571,6 +572,11 @@ test('a restored wallet with a held seat reads the chain before it can sign', as
   const failed = await restore(async () => { throw new Error('RPC_UNREACHABLE'); });
   await expect(failed.restored).rejects.toThrow('RPC_UNREACHABLE');
   expect(failed.steps).toEqual(['store', 'close', 'watch', 'drain', 'stop', 'close wal', 'close infra']);
+
+  // A seat that the chain has already replaced asks nobody, so its wallet does not wait for the chain.
+  const replaced = await restore(async () => { throw new Error('RPC_UNREACHABLE'); }, null);
+  await replaced.restored;
+  expect(replaced.steps).toEqual(['store']);
 });
 
 test('runtime recovery discovery asks every tower and sorts candidates by runtime height', async () => {
