@@ -1,6 +1,6 @@
 import { expect, flowStep, test, type Locator, type Page } from './test';
 import { openSvelteWallet } from './svelte-wallet';
-import { completeWalletSetup, toggleTutorial } from './wallet-ui';
+import { completeWalletSetup, openSection, toggleTutorial } from './wallet-ui';
 
 const svelte = process.env['XLN_LOCAL_PROD_SMOKE_WALLET_UI'] === 'svelte';
 // Check the actual destination in each shell independently of the skin registry.
@@ -17,6 +17,8 @@ const skin = { version: 1, name: 'Forest', layout: svelte ? 'rows' : 'tiles', ac
 const grid = (page: Page) => page.locator('.xln-flow-grid[aria-label="Wallet actions"]');
 const dialog = (page: Page) => page.getByRole('dialog', { name: 'Wallet skins' });
 const nav = (page: Page, item: string) => page.getByTestId(`nav-${item}`).locator('visible=true').first();
+// A phone keeps Settings under More.
+const openSettings = (page: Page) => (svelte ? nav(page, 'settings').click() : openSection(page, 'settings'));
 const installed = (page: Page) => page.evaluate(() => localStorage.getItem('xln-wallet-skin'));
 
 async function checkOrder(items: Locator) {
@@ -143,7 +145,7 @@ test(
       await page.getByTestId('gate-learn').click();
       await completeWalletSetup(page);
       await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 30_000 });
-      await nav(page, 'settings').click();
+      await openSettings(page);
       await page.getByTestId('settings-appearance-tab').click();
     }
     const desktop = page.viewportSize();
@@ -154,21 +156,21 @@ test(
     await checkDestinations(page, svelte ? 'svelte' : 'react');
     if (!svelte) {
       await flowStep('Switch to Desk.');
-      await nav(page, 'settings').click();
+      await openSettings(page);
       await page.getByTestId('settings-appearance-tab').click();
       await page.getByTestId('density-desk').click();
       await nav(page, 'home').click();
       await expect(page.getByTestId('desk')).toBeVisible();
       await checkDestinations(page, 'desk');
       await flowStep('Switch to Compact.');
-      await nav(page, 'settings').click();
+      await openSettings(page);
       await page.getByTestId('settings-appearance-tab').click();
       await page.getByTestId('density-compact').click();
       await nav(page, 'home').click();
       await expect(page.getByTestId('compact-overview')).toBeVisible();
       await page.reload();
       await checkDestinations(page, 'ledger');
-      await nav(page, 'settings').click();
+      await openSettings(page);
       await page.getByTestId('settings-appearance-tab').click();
     }
     await flowStep('Reset the skin.');
@@ -193,7 +195,7 @@ test(
       await expect(
         page.getByRole('region', { name: 'Payment capacity' }).getByRole('link', { name: 'Receive' }),
       ).toBeVisible();
-      await nav(page, 'settings').click();
+      await openSettings(page);
       await page.getByTestId('settings-appearance-tab').click();
     }
     await expect(grid(page)).toHaveCount(0);
@@ -219,7 +221,7 @@ if (!svelte)
     for (const preset of ['Default', 'Everyday', 'Guided']) {
       await flowStep(`Choose the ${preset} skin and check that nothing is under the tab bar.`);
       if (preset !== 'Default') {
-        await nav(page, 'settings').click();
+        await openSettings(page);
         await page.getByTestId('settings-appearance-tab').click();
         await page.getByTestId('wallet-skins').click();
         await dialog(page).getByRole('button', { name: preset, exact: true }).click();
