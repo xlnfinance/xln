@@ -4,6 +4,7 @@ import { settlementRefusedDetail } from './movement-batch';
 import { routeTimings } from './route-timings';
 import { paymentFailedDetail } from './movement-projection';
 import { outcomeNotice } from './outcomes';
+import { isSwapReceipt } from './swap-receipt-view';
 import { useCancelRequests } from './cancel-requests';
 import { formatAmount } from '../format';
 import { getTokenMeta } from '../token-meta';
@@ -75,7 +76,7 @@ export function startPaymentTerminal(): () => void {
 				const { decimals, symbol } = getTokenMeta(tokenId);
 				return `${formatAmount(amount, decimals, decimals)} ${symbol}`;
 			});
-			if (notice) useApp.getState().toast(notice.text, notice.kind, notice.key);
+			if (notice) useApp.getState().toast(notice.text, notice.kind, notice.key, isSwapReceipt(event) ? event : undefined);
 		},
 		onError: error => {
 			const message = error instanceof Error ? error.message : String(error);

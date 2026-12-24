@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useReceipts } from '../runtime/financial/receipt-state';
+import { RECEIPT_NOTICE_MS, useReceipts } from '../runtime/financial/receipt-state';
 import { formatSettlementDuration, paymentReceiptFacts } from '../runtime/financial/payment-receipt-view';
 import { formatAmount } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
@@ -14,13 +14,15 @@ function ToastRow({ toast }: { toast: Toast }) {
 	const [held, setHeld] = useState(false);
 	useEffect(() => {
 		if (held) return;
-		const timer = setTimeout(() => dismissToast(toast.id), TOAST_MS[toast.kind]);
+		const timer = setTimeout(() => dismissToast(toast.id), toast.receipt ? RECEIPT_NOTICE_MS : TOAST_MS[toast.kind]);
 		return () => clearTimeout(timer);
-	}, [held, toast.id, toast.kind, dismissToast]);
+	}, [held, toast.id, toast.kind, toast.receipt, dismissToast]);
+	const { receipt } = toast;
 	const danger = toast.kind === 'danger';
 	return (
 		<div className={`toast${danger ? ' toast-danger' : ''}`} role={danger ? 'alert' : 'status'} onMouseEnter={() => setHeld(true)} onMouseLeave={() => setHeld(false)} onFocus={() => setHeld(true)} onBlur={() => setHeld(false)}>
 			<div style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{danger ? <ErrorText message={toast.text} /> : toast.text}</div>
+			{receipt ? <button type="button" className="btn quiet sm" data-testid="swap-receipt-open" onClick={() => { useReceipts.getState().openSwap(receipt); dismissToast(toast.id); }}>Receipt</button> : null}
 			<button type="button" className="icon-btn" aria-label="Dismiss notification" onClick={() => dismissToast(toast.id)}>×</button>
 		</div>
 	);

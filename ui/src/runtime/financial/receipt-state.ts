@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { PaymentTerminalEvent } from '@xln/frontend/lib/stores/network/paymentTerminalMonitor';
+import type { SwapReceiptEvent } from './swap-receipt-view';
 import {
 	paymentReceiptFacts,
 	paymentSubmissionKey,
@@ -20,12 +21,14 @@ type PendingSubmission = { id: number; atMs: number; ambiguous: boolean };
 
 type ReceiptState = {
 	latest: PaymentReceipt | null;
-	opened: PaymentReceipt | null;
+	opened: PaymentReceipt | SwapReceiptEvent | null;
 	pendingSubmissions: Record<string, PendingSubmission[]>;
 	markSubmitted: (key: string, atMs?: number) => number;
 	clearSubmitted: (key: string, id: number) => void;
 	/** Without an event it opens the notice on screen; with one, the receipt of that committed event. */
 	open: (event?: PaymentTerminalEvent) => void;
+	/** A swap keeps its record in its notice, so a later payment never takes the receipt away. */
+	openSwap: (event: SwapReceiptEvent) => void;
 	close: () => void;
 	dismissNotification: () => void;
 	show: (event: PaymentTerminalEvent) => void;
@@ -34,7 +37,7 @@ type ReceiptState = {
 
 let receiptSeq = 0;
 let submissionSeq = 0;
-const RECEIPT_NOTICE_MS = 15_000;
+export const RECEIPT_NOTICE_MS = 15_000;
 
 export const useReceipts = create<ReceiptState>((set, get) => ({
 	latest: null,
@@ -74,6 +77,7 @@ export const useReceipts = create<ReceiptState>((set, get) => ({
 	open: event => set(event
 		? { opened: { ...event, id: `receipt-${++receiptSeq}`, observedAt: Date.now(), elapsedMs: null } }
 		: { opened: get().latest, latest: null }),
+	openSwap: opened => set({ opened }),
 	close: () => set({ opened: null }),
 	dismissNotification: () => set({ latest: null }),
 	show: event => {

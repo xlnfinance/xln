@@ -538,11 +538,8 @@ export function Swap() {
         });
       }
       await submitSwapPlan(plan);
-      toast(
-        mode === 'cross'
-          ? `Cross-network swap submitted: ${amountInputText(prepared.effectiveGive, giveMeta.decimals)} ${giveMeta.symbol} for ${amountInputText(prepared.effectiveWant, wantMeta.decimals)} ${wantMeta.symbol}`
-          : `Order placed: ${amountInputText(prepared.effectiveGive, giveMeta.decimals)} ${giveMeta.symbol} for ${amountInputText(prepared.effectiveWant, wantMeta.decimals)} ${wantMeta.symbol}`,
-      );
+      const deal = `${amountInputText(prepared.effectiveGive, giveMeta.decimals)} ${giveMeta.symbol} for ${amountInputText(prepared.effectiveWant, wantMeta.decimals)} ${wantMeta.symbol}`;
+      toast(`${mode === 'cross' ? 'Cross-network swap submitted' : 'Order placed'}: ${deal}. It waits until it is filled.`);
       setGiveText('');
       setWantText('');
     } catch (error) {

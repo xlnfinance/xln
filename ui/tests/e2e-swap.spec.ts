@@ -165,6 +165,14 @@ async function swapAndLock(page: Page, screenshot: string) {
   await expect(submit).toBeEnabled();
   await submit.dblclick();
   await expect(page.getByText(/^Order filled: [\d.,]+ USDC → [\d.,]+ WETH\./)).toBeVisible({ timeout: 15_000 });
+  await flowStep('Open the receipt of the swap.');
+  await page.getByTestId('swap-receipt-open').click();
+  const swapReceipt = page.getByTestId('swap-receipt');
+  await expect(swapReceipt.getByTestId('receipt-kicker')).toHaveText('Swapped');
+  await expect(swapReceipt.getByTestId('receipt-amount')).toHaveText(/^[\d.,]+ WETH$/);
+  await expect(swapReceipt).toContainText(/USDC for 1 WETH/);
+  await swapReceipt.getByTestId('receipt-done').click();
+  await expect(swapReceipt).toHaveCount(0);
   await expect
     .poll(async () => BigInt((await readAccount(page, hubId)).weth), { timeout: 15_000 })
     .toBeGreaterThan(0n);

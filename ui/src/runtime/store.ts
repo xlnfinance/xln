@@ -1,3 +1,4 @@
+import type { SwapReceiptEvent } from './financial/swap-receipt-view';
 import { isRecord } from '@xln/core/support/boundary-guards';
 import { asTokenId, type TokenId } from '@xln/core/protocol/units';
 import { deleteVaultDeviceKey, type ProtectedVaultSecrets } from '../../../frontend/src/lib/security/vaultProtection';
@@ -44,6 +45,8 @@ export type Toast = {
   key?: string;
   text: string;
   kind: 'info' | 'danger';
+  /** The committed trade that the notice tells of; its receipt opens from there. */
+  receipt?: SwapReceiptEvent;
 };
 
 /** The three places money lives. Each can be hidden from Home. */
@@ -324,7 +327,7 @@ type AppState = {
   setSelectedTokenId: (tokenId: number) => void;
 
   toasts: Toast[];
-  toast: (text: string, kind?: Toast['kind'], key?: string) => void;
+  toast: (text: string, kind?: Toast['kind'], key?: string, receipt?: SwapReceiptEvent) => void;
   /** Exact text of the last failure shown as a sentence, for Connection diagnostics. */
   lastFailure: string;
   setLastFailure: (message: string) => void;
@@ -540,10 +543,10 @@ export const useApp = create<AppState>((set, get) => ({
   setLastFailure: lastFailure => set({ lastFailure }),
 
   toasts: [],
-  toast: (text, kind = 'info', key) => {
+  toast: (text, kind = 'info', key, receipt) => {
     const id = ++toastSeq;
     set({
-      toasts: [...get().toasts.filter(toast => !key || toast.key !== key), { id, text, kind, ...(key ? { key } : {}) }],
+      toasts: [...get().toasts.filter(toast => !key || toast.key !== key), { id, text, kind, ...(key ? { key } : {}), ...(receipt ? { receipt } : {}) }],
     });
   },
   dismissToast: id => set({ toasts: get().toasts.filter(t => t.id !== id) }),
