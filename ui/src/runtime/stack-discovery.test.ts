@@ -4,7 +4,7 @@ import type { Stack } from './hosted';
 import { settleStackDiscovery } from './stack-discovery';
 
 const jurisdiction = {
-  key: 'testnet', name: 'Testnet', chainId: 31337, rpcUrl: 'http://localhost/rpc',
+  key: 'testnet', name: 'Testnet', chainId: 31337, currency: 'ETH', rpcUrl: 'http://localhost/rpc',
   blockTimeMs: 10_000, entityRegistryDeploymentBlock: 2,
   contracts: { account: 'account', depository: `0x${'ab'.repeat(20)}`, entityRegistry: 'entityRegistry', clauseEvaluator: 'clauseEvaluator' },
 };

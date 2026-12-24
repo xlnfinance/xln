@@ -1,4 +1,5 @@
 import { TowerError } from './gate/BackupChoice';
+import { Picker } from './Picker';
 
 type Props = {
   enabled: boolean;
@@ -30,13 +31,14 @@ export function RestoreChoice({ enabled, secret, address, towerError, source, fi
       )}
       {enabled && (
         <>
-          <label className="field">
+          <div className="field">
             <span className="field-label">Backup source</span>
-            <select className="input" value={source} onChange={event => onSource(event.target.value === 'file' ? 'file' : 'tower')} data-testid="restore-source">
-              <option value="tower">Backup tower</option>
-              <option value="file">Saved backup file</option>
-            </select>
-          </label>
+            <Picker label="Backup source" testId="restore-source" value={source} onChange={onSource}
+              choices={[
+                { id: 'tower' as const, name: 'Backup tower', mark: null },
+                { id: 'file' as const, name: 'Saved backup file', mark: null },
+              ]} />
+          </div>
           {source === 'file' ? (
             <label className="field">
               <span className="field-label">Encrypted backup file</span>

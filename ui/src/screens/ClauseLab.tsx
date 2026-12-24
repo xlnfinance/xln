@@ -5,6 +5,7 @@ import { loadClauseTemplates, compileClause, generateClauseSource, type ClauseTe
 import { encodeClauseFields } from '@xln/core/protocol/dispute/clause-abi';
 import { ArgumentFields, fieldArguments, type FieldValues } from '../components/clauses/ArgumentFields';
 import { MANAGE, PageHead } from '../components/PageHead';
+import { Picker } from '../components/Picker';
 
 const words = (error: unknown): string => error instanceof Error ? error.message : String(error);
 
@@ -51,8 +52,8 @@ export function ClauseLab() {
     <div className="card" role="note" data-testid="custom-expert-warning"><strong>Experimental · experts only</strong>
       <p data-testid="custom-unavailable">You cannot use a contract of your own in an account now: nobody can prove how much its dispute would cost. This page only compiles the source and shows the result. It sends nothing. Nobody has checked what the AI writes.</p></div>
     <section className="card stack" style={{ gap: 16 }}>
-      <label className="field">Template<select className="input" data-testid="custom-template" value={templateId} onChange={event => selectTemplate(event.target.value)}>{templates.map(template => <option key={template.id} value={template.id}>{template.name}</option>)}</select></label>
-      <details><summary>Let the AI write a draft</summary><label className="field">Model<select className="input" value={model} onChange={event => setModel(event.target.value)}>{models.map(id => <option key={id}>{id}</option>)}</select></label>
+      <div className="field"><span className="field-label">Template</span><Picker label="Template" testId="custom-template" value={templateId} onChange={selectTemplate} choices={templates.map(template => ({ id: template.id, name: template.name, mark: null }))} /></div>
+      <details><summary>Let the AI write a draft</summary><div className="field"><span className="field-label">Model</span><Picker label="Model" testId="custom-model" value={model} onChange={setModel} choices={models.map(id => ({ id, name: id, mark: null }))} /></div>
         <label className="field">Rules<textarea className="input" maxLength={4000} value={rules} onChange={event => setRules(event.target.value)} /></label>
         <button className="btn" disabled={busy || !model} onClick={() => void run(generate)}>Write the draft</button></details>
       <label className="field">Contract name<input className="input" value={contractName} onChange={event => { setContractName(event.target.value); setArtifact(null); }} /></label>

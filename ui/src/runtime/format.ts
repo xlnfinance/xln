@@ -1,14 +1,6 @@
 import type { Movement } from './financial/movement-projection';
 import { asTokenDecimals, type TokenDecimals } from '@xln/core/account/tx/units';
 import { USD_CREDIT_MINOR_DECIMALS } from '@xln/core/account/credit-policy/types';
-/** Token glyph for the round icon: currency sign where one exists, first letter otherwise. */
-export function tokenGlyph(symbol: string): string {
-	const upper = symbol.toUpperCase();
-	if (upper === 'USDC' || upper === 'USDT') return '$';
-	if (upper === 'WETH' || upper === 'ETH') return 'Ξ';
-	return upper.slice(0, 1) || '?';
-}
-
 /** "12,480.2" grouped integer part, trailing zeros trimmed, never exponent. */
 export function formatAmount(amount: bigint, decimals: TokenDecimals, maxFraction = 6): string {
 	const negative = amount < 0n;

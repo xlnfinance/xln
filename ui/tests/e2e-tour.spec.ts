@@ -1,7 +1,7 @@
 import { expect, flowStep, test, type Page } from './test';
 import { enterStack } from './stack';
 import { fundFromHubUi } from './fund-from-hub';
-import { toggleTutorial } from './wallet-ui';
+import { choose, toggleTutorial } from './wallet-ui';
 
 async function expectGuideInViewport(page: Page) {
   const card = page.getByTestId('tour').locator('.tour-card');
@@ -17,7 +17,7 @@ test('an incoming WETH payment does not complete the swap exercise', { tag: '@fu
   await enterStack(page);
   await flowStep('Start the trading lesson.');
   await toggleTutorial(page);
-  await page.getByTestId('tour-chapter').selectOption('trade');
+  await choose(page.getByTestId('tour-chapter'), 'trade');
   await expect(page.getByTestId('tour')).toHaveAttribute('data-step', 'trade');
   await fundFromHubUi(page, expect, '0.001', 'WETH');
   await flowStep('The payment arrives and the lesson keeps waiting for a trade.');

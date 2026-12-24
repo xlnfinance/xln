@@ -103,7 +103,7 @@ test(
     await fundRegistration(page);
     await flowStep('Open the company lesson.');
     await toggleTutorial(page);
-    await page.getByTestId('tour-chapter').selectOption('company');
+    await choose(page.getByTestId('tour-chapter'), 'company');
     await page.getByTestId('entity-formation').locator(':scope > summary').click();
     await expect(page.getByTestId('formation-board-donut')).toContainText('1 / 1');
     await verifyCharter(page, 'entity-formation');
@@ -124,7 +124,7 @@ test(
     await expect(entry).toHaveAttribute('data-value', entityId);
     await entry.click();
     await flowStep('Open the shares lesson and check the board.');
-    await page.getByTestId('tour-chapter').selectOption('shares');
+    await choose(page.getByTestId('tour-chapter'), 'shares');
     await expect(page.getByTestId('board')).toContainText('1 of 1 votes');
     await verifyRegisteredBoard(page, entityId, [signer]);
     const boardroom = page.getByTestId('boardroom-panel');

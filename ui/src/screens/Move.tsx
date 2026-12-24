@@ -76,7 +76,8 @@ export function Move() {
 	const wallet = useWallet(entityId);
 	const [from, setFrom] = useAnswer<MoveEndpoint>('move.from', isPlace(params.get('from')) ? params.get('from') as MoveEndpoint : 'reserve');
 	const [to, setTo] = useAnswer<MoveEndpoint>('move.to', isPlace(params.get('to')) ? params.get('to') as MoveEndpoint : 'account');
-	const [tokenId, setTokenId] = useAnswer('move.tokenId', Number(params.get('token') || 1) || 1);
+	const [pickedToken, setTokenId] = useAnswer<number | null>('move.tokenId', Number(params.get('token')) || null);
+	const tokenId: number = pickedToken ?? knownTokenIds(useApp(s => s.tokenCatalog))[0] ?? 0;
 	const [amountText, setAmountText] = useAnswer('move.amountText', params.get('amount') ?? '');
 	const [sourceAccountId, setSourceAccountId] = useAnswer('move.sourceAccountId', params.get('account')?.toLowerCase() ?? '');
 	const [targetHubId, setTargetHubId] = useAnswer('move.targetHubId', params.get('account')?.toLowerCase() ?? '');
@@ -401,11 +402,21 @@ export function Move() {
 									? `Recipient · ${displayEntityName(wallet.names, destination)}`
 									: to === 'reserve' ? "Send to someone else's reserve" : 'Send to someone else'}
 							</summary>
-							<label className="field" style={{ marginTop: 8 }}>
+							<div className="field" style={{ marginTop: 8 }}>
 								<span className="field-label">Recipient entity ID · leave empty for yourself</span>
+								<Picker label="Recipient" testId="move-recipient-directory" placeholder="Choose by name" empty="No other entity is known yet."
+									value={(to === 'reserve' ? reserveRecipientId : targetEntityId).toLowerCase() || null}
+									choices={wallet.summaries.filter(summary => summary.entityId.toLowerCase() !== wallet.entityId)
+										.map(summary => entityChoice({ entityId: summary.entityId.toLowerCase(), label: summary.label || 'No name', isHub: summary.isHub }))}
+									onChange={id => {
+										if (to === 'reserve') setReserveRecipientId(id);
+										else {
+											setTargetEntityId(id);
+											setTargetHubId('');
+										}
+									}} />
 								<input
 									className="input"
-									list="move-entity-directory"
 									placeholder="0x… entity id"
 									data-testid="move-recipient-entity"
 									value={to === 'reserve' ? reserveRecipientId : targetEntityId}
@@ -417,12 +428,7 @@ export function Move() {
 										}
 									}}
 								/>
-								<datalist id="move-entity-directory">
-									{wallet.summaries.filter(summary => summary.entityId.toLowerCase() !== wallet.entityId).map(summary => (
-										<option key={summary.entityId} value={summary.entityId.toLowerCase()}>{summary.label}</option>
-									))}
-								</datalist>
-							</label>
+							</div>
 							{recipient && isUnknownEntity(wallet, recipient) ? <UnknownEntityNote /> : null}
 						</details>
 					) : null}

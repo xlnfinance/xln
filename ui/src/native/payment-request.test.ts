@@ -13,7 +13,7 @@ const context = {
 
 test('custody network keys require the same chain and contract, not just a display name', () => {
   const depository = `0x${'ab'.repeat(20)}`;
-  const entry = { key: 'arrakis', name: 'Testnet', chainId: 31337, rpcUrl: '/rpc', blockTimeMs: 1000,
+  const entry = { key: 'arrakis', name: 'Testnet', chainId: 31337, currency: 'ETH', rpcUrl: '/rpc', blockTimeMs: 1000,
     entityRegistryDeploymentBlock: 1, contracts: { depository, entityRegistry: depository,
       account: depository, clauseEvaluator: depository } };
   const catalog = [entry, { ...entry, key: 'wrong-chain', chainId: 31338 },

@@ -5,6 +5,7 @@ import type { RuntimeSecurityIncident } from '@xln/core/protocol/errors/security
 import { getAdapter, getEmbeddedEnv } from '../../runtime/adapter';
 import { useApp } from '../../runtime/store';
 import { decodeBlob, formatBytes, type DecodedBlob } from './storage-decoder';
+import { Picker } from '../Picker';
 
 type DbMeta = { name: string; version?: number };
 type DbEntry = { index: number; key: DecodedBlob; value: DecodedBlob };
@@ -244,12 +245,10 @@ export function DatabaseInspector() {
               <button key={entry} type="button" className={kind === entry ? 'active' : ''} onClick={() => setKind(entry)}>{entry}</button>
             ))}
           </div>
-          <select className="input" aria-label="Database" value={selectedDb} onChange={event => setSelectedDb(event.target.value)} data-testid="pro-db-select">
-            {visibleDbs.map(db => <option key={db.name} value={db.name}>{db.name} (v{db.version ?? 1})</option>)}
-          </select>
-          <select className="input" aria-label="Object store" value={selectedStore} onChange={event => setSelectedStore(event.target.value)}>
-            {stores.map(store => <option key={store} value={store}>{store}</option>)}
-          </select>
+          <Picker compact label="Database" testId="pro-db-select" value={selectedDb || null} onChange={setSelectedDb}
+            choices={visibleDbs.map(db => ({ id: db.name, name: `${db.name} (v${db.version ?? 1})`, mark: null }))} />
+          <Picker compact label="Object store" testId="pro-db-store" value={selectedStore || null} onChange={setSelectedStore}
+            choices={stores.map(store => ({ id: store, name: store, mark: null }))} />
           <input className="input" placeholder="Search keys and values" value={search} onChange={event => setSearch(event.target.value)} />
         </div>
         <div className="inspector-table">

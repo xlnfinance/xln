@@ -8,6 +8,7 @@ import {
 import { buildXlnGuideMessages, suggestedXlnGuideQuestions } from '@xln/frontend/lib/ai/xln-guide-context';
 import { renderSafeMarkdown } from '@xln/frontend/lib/security/safe-markdown';
 import type { MascotPresence } from '@xln/frontend/lib/components/XlnMascot/mascot-types';
+import { Picker } from '../Picker';
 
 type Props = {
   pathname: string;
@@ -165,21 +166,11 @@ export function GuideChat({ pathname, messages, setMessages, onClose, onPresence
         </div>
       </header>
       {catalog && catalog.models.length > 1 && (
-        <label className="guide-model">
+        <div className="guide-model">
           Model
-          <select
-            aria-label="Local AI model"
-            value={model}
-            disabled={sending}
-            onChange={event => setModel(event.target.value)}
-          >
-            {catalog.models.map(entry => (
-              <option key={entry.id} value={entry.id}>
-                {entry.name}
-              </option>
-            ))}
-          </select>
-        </label>
+          <Picker compact label="Local AI model" testId="guide-model" value={model} disabled={sending} onChange={setModel}
+            choices={catalog.models.map(entry => ({ id: entry.id, name: entry.name, mark: null }))} />
+        </div>
       )}
       <div className="guide-transcript" ref={transcript} aria-live="polite">
         {messages.length === 0 ? (

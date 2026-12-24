@@ -57,6 +57,7 @@ import { counterpartyFeePolicy } from '../runtime/financial/manage';
 import { getAdapter } from '../runtime/adapter';
 import { tourStepOpen } from '../tour/progress';
 import { useTutorialTrade } from '../tour/trade';
+import { knownTokenIds } from '../runtime/token-meta';
 
 type Mode = 'same' | 'cross';
 
@@ -83,8 +84,12 @@ export function Swap() {
   const [hubId, setHubId] = useAnswer('swap.hubId', params.get('hub')?.toLowerCase() ?? '');
   const hub = hubs.find(account => account.counterpartyId === hubId) ?? hubs[0] ?? null;
 
-  const [giveTokenId, setGiveTokenId] = useAnswer('swap.giveTokenId', 1);
-  const [wantTokenId, setWantTokenId] = useAnswer('swap.wantTokenId', 2);
+  // Until a person chooses, the first two tokens that the network lists.
+  const listed = knownTokenIds(useApp(s => s.tokenCatalog));
+  const [pickedGive, setGiveTokenId] = useAnswer<number | null>('swap.giveTokenId', null);
+  const [pickedWant, setWantTokenId] = useAnswer<number | null>('swap.wantTokenId', null);
+  const giveTokenId: number = pickedGive ?? listed[0] ?? 0;
+  const wantTokenId: number = pickedWant ?? listed[1] ?? 0;
   const [giveText, setGiveText] = useAnswer('swap.giveText', '');
   const [typedWantText, setWantTextState] = useAnswer('swap.typedWantText', '');
   // A typed or tapped limit price decides what is received; typing the received amount decides the price.

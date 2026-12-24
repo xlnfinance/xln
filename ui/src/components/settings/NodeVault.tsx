@@ -16,6 +16,7 @@ import { switchActiveEntity } from '../../runtime/entities';
 import { useApp } from '../../runtime/store';
 import { Identicon } from '../Identicon';
 import { Sheet } from '../Sheet';
+import { Picker } from '../Picker';
 
 /** The authenticated node owns derivation, key storage and signing; the browser receives only its public receipt. */
 export function NodeVault() {
@@ -197,24 +198,14 @@ export function NodeVault() {
                 />
               </label>
               <div className="field">
-                <label className="field-label" htmlFor="node-vault-work">
-                  Security level
-                </label>
-                <select
-                  id="node-vault-work"
-                  className="input"
-                  value={shardCount}
-                  onChange={event => setShardCount(Number(event.target.value))}
-                  disabled={busy}
-                >
-                  {WORK_PRESETS.map(preset => (
-                    <option key={preset.shardCount} value={preset.shardCount}>
-                      {preset.shardCount.toLocaleString('en-US')} {preset.shardCount === 1 ? 'shard' : 'shards'} ·{' '}
-                      {preset.tier}
-                      {preset.doNotFund ? ' · test only, do not put money in' : ''}
-                    </option>
-                  ))}
-                </select>
+                <span className="field-label">Security level</span>
+                <Picker label="Security level" testId="node-vault-work" value={shardCount} disabled={busy} onChange={setShardCount}
+                  choices={WORK_PRESETS.map(preset => ({
+                    id: preset.shardCount,
+                    mark: null,
+                    name: `${preset.shardCount.toLocaleString('en-US')} ${preset.shardCount === 1 ? 'shard' : 'shards'} · ${preset.tier}`,
+                    ...(preset.doNotFund ? { note: 'test only, do not put money in' } : {}),
+                  }))} />
               </div>
               <label className="field">
                 <span className="field-label">Memory multiplier · 1 is 256 MiB per shard</span>

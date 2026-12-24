@@ -1,6 +1,6 @@
 import { flowStep } from '../../tests/utils/flow/recorder.mts';
 import { expect, type Page } from '@playwright/test';
-import { LOCAL_PASSWORD } from './wallet-ui';
+import { choose, LOCAL_PASSWORD } from './wallet-ui';
 
 export async function chooseFile(restored: Page, phrase: string) {
   await flowStep('Enter the recovery phrase and choose to restore from a file.');
@@ -8,7 +8,7 @@ export async function chooseFile(restored: Page, phrase: string) {
   await restored.getByRole('button', { name: /Restore a wallet/ }).click();
   await restored.locator('textarea').fill(phrase);
   await restored.getByTestId('restore-from-tower').check();
-  await restored.getByTestId('restore-source').selectOption('file');
+  await choose(restored.getByTestId('restore-source'), 'file');
 }
 
 export async function completeRestore(restored: Page, path: string) {

@@ -39,7 +39,8 @@ export function Assets() {
   // A debt payment takes minutes on a live chain, so it closes its own button only, never the faucets or other debts.
   const [awaitedDebts, setAwaitedDebts] = useState<readonly string[]>([]);
   const [faucetAmount, setFaucetAmount] = useState('100');
-  const [faucetTokenId, setFaucetTokenId] = useState(1);
+  const [pickedFaucetToken, setFaucetTokenId] = useState<number | null>(null);
+  const faucetTokenId: number = pickedFaucetToken ?? knownTokenIds(useApp(s => s.tokenCatalog))[0] ?? 0;
   const [faucetNotice, setFaucetNotice] = useState<{ kind: 'pending' | 'accepted' | 'error'; text: string } | null>(
     null,
   );

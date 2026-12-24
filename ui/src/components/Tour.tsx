@@ -11,6 +11,7 @@ import { useTradeCompletion } from '../tour/use-trade';
 import { tourBaseline, type TourBaseline } from '../tour/outcomes';
 import { useCreditOfficerStatus } from '../tour/use-credit-officer';
 import { TourMascot } from './TourMascot';
+import { Picker } from './Picker';
 
 const nodeFor = (id: string): HTMLElement | undefined =>
   [...document.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)].find(node => node.getClientRects().length > 0);
@@ -159,16 +160,13 @@ function LessonNotes({ step }: { step: TourStep }) {
 
 function StepPicker({ current, done }: { current: string; done: string[] }) {
   return (
-    <label className="tour-chapters">
-      <select aria-label="Tutorial step" data-testid="tour-chapter" value={current} onChange={event => openTourStep(event.target.value)}>
-        <optgroup label="First steps">
-          {FIRST_STEPS.map((entry, index) => <option key={entry.id} value={entry.id}>{done.includes(entry.id) ? '✓' : `${index + 1}.`} {entry.title}</option>)}
-          <option value="finish">Summary</option>
-        </optgroup>
-        <optgroup label="More lessons">
-          {MORE_LESSONS.map(entry => <option key={entry.id} value={entry.id}>{entry.title}</option>)}
-        </optgroup>
-      </select>
-    </label>
+    <div className="tour-chapters">
+      <Picker compact label="Tutorial step" testId="tour-chapter" value={current} onChange={openTourStep}
+        choices={[
+          ...FIRST_STEPS.map((entry, index) => ({ id: entry.id as string, mark: null, note: 'First steps', name: `${done.includes(entry.id) ? '✓' : `${index + 1}.`} ${entry.title}` })),
+          { id: 'finish', mark: null, note: 'First steps', name: 'Summary' },
+          ...MORE_LESSONS.map(entry => ({ id: entry.id as string, mark: null, note: 'More lessons', name: entry.title })),
+        ]} />
+    </div>
   );
 }

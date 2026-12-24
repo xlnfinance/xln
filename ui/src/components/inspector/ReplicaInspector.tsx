@@ -7,6 +7,7 @@ import { useApp } from '../../runtime/store';
 import { shortId } from '../../runtime/format';
 import { NetworkMark } from '../Marks';
 import { Picker } from '../Picker';
+import { Identicon } from '../Identicon';
 
 type BytecodeRow = { name: string; address: string; bytes: number | null; error: string };
 type SolvencyRow = { key: string; reserves: bigint; collateral: bigint; delta: bigint };
@@ -169,13 +170,15 @@ export function ReplicaInspector() {
         <div className="sect" style={{ marginTop: 0 }}>
           <h3 className="caps">Entities and their accounts ({entities.length})</h3>
         </div>
-        <div className="chips">
-          {entities.map(([key, replica]) => (
-            <button key={key} type="button" className={selectedEntity === key ? 'active' : ''} onClick={() => void dumpEntity(key)}>
-              {shortId(replica.entityId)} · E{replica.state.height}
-            </button>
-          ))}
-        </div>
+        <Picker label="Entity" testId="inspector-entity" value={selectedEntity || null} onChange={key => void dumpEntity(key)}
+          placeholder="Choose an entity" empty="No entity is loaded."
+          choices={entities.map(([key, replica]) => ({
+            id: key,
+            mark: <Identicon id={replica.entityId} />,
+            name: shortId(replica.entityId),
+            note: `E${replica.state.height}`,
+            find: replica.entityId,
+          }))} />
         {rawDump ? <pre className="inspector-pre" style={{ marginTop: 10 }}>{rawDump}</pre> : <p className="note" style={{ marginTop: 8 }}>Choose an entity to see its full state.</p>}
       </div>
     </div>

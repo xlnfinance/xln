@@ -25,6 +25,7 @@ import { LedgerJournal } from '../Ledger';
 import { TermChangeNotice } from '../components/TermChangeNotice';
 import { BankRequestsNotice } from '../components/BankRequests';
 import { UnansweredNotice } from '../components/UnansweredNotice';
+import { knownTokenIds } from '../runtime/token-meta';
 
 export function Home() {
   const entityId = useApp(s => s.activeEntityId);
@@ -41,7 +42,7 @@ export function Home() {
   const [selectedToken, setSelectedToken] = useState(0);
   const totals = wallet.totals.filter(total => showZero || total.active);
   const emptyCount = wallet.totals.filter(total => !total.active).length;
-  const balanceTokens = wallet.totals.filter(total => total.active || total.tokenId === 1);
+  const balanceTokens = wallet.totals.filter(total => total.active || total.tokenId === knownTokenIds()[0]);
   const balanceToken = balanceTokens.find(total => total.tokenId === selectedToken);
   const head = (
     <div className="sect">

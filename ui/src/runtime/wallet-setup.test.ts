@@ -18,7 +18,7 @@ import {
 } from './wallet-setup';
 
 const chain = (key: string, name: string, chainId: number): Stack['jurisdiction'] => ({
-  key, name, chainId, rpcUrl: 'http://localhost/rpc', blockTimeMs: 10_000, entityRegistryDeploymentBlock: 2,
+  key, name, chainId, currency: 'ETH', rpcUrl: 'http://localhost/rpc', blockTimeMs: 10_000, entityRegistryDeploymentBlock: 2,
   contracts: { account: 'account', depository: `0x${'ab'.repeat(20)}`, entityRegistry: 'entityRegistry', clauseEvaluator: 'clauseEvaluator' },
 });
 const home = chain('testnet', 'Testnet', 31337);

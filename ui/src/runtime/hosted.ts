@@ -56,6 +56,8 @@ export type StackJurisdiction = {
   key: string;
   name: string;
   chainId: number;
+  /** Ticker of the network, from its configuration. */
+  currency: string;
   rpcUrl: string;
   blockTimeMs: number;
   entityRegistryDeploymentBlock: number;
@@ -167,7 +169,9 @@ function pickJurisdictions(payload: Record<string, unknown>, apiBase: string): S
     if (status !== 'active' || !contracts['depository'] || !contracts['entityRegistry'] || !rpc) return [];
     if (typeof chainId !== 'number' || !Number.isSafeInteger(chainId) || chainId <= 0)
       throw new Error(`JURISDICTION_CHAIN_ID_INVALID:${key}`);
+    const currency = config['currency'];
     if (!Number.isSafeInteger(deploymentBlock) || deploymentBlock < 1) return [];
+    if (typeof currency !== 'string' || !currency) throw new Error(`JURISDICTION_CURRENCY_MISSING:${key}`);
     return [
       {
         key,
@@ -176,6 +180,7 @@ function pickJurisdictions(payload: Record<string, unknown>, apiBase: string): S
           key,
           name: String(config['name'] || key),
           chainId,
+          currency,
           rpcUrl: resolveRpcUrl(rpc, apiBase),
           blockTimeMs: Math.floor(Number(config['blockTimeMs'] || 10_000)),
           entityRegistryDeploymentBlock: deploymentBlock,
@@ -709,7 +714,7 @@ async function runBootHostedVault(seed: string, options: HostedVaultOptions): Pr
             data: {
               name: chain.name,
               chainId: chain.chainId,
-              ticker: 'USDC',
+              ticker: chain.currency,
               rpcs: [chain.rpcUrl],
               entityRegistryDeploymentBlock: chain.entityRegistryDeploymentBlock,
               blockTimeMs: chain.blockTimeMs,

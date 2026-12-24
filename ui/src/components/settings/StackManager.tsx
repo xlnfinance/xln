@@ -11,6 +11,8 @@ import { deployRemoteStack, getAdapter, readRemoteStackManager } from '../../run
 import { useApp } from '../../runtime/store';
 import { CopyId } from '../CopyId';
 import { ErrorText } from '../ErrorText';
+import { Picker } from '../Picker';
+import { Identicon } from '../Identicon';
 
 type Draft = Omit<StackManagerDeployRequest, 'expectedChainId' | 'stablecoin'> & {
   stablecoinKind: 'existing' | 'test';
@@ -227,29 +229,17 @@ export function StackManager() {
                   }}
                 />
               </label>
-              <label className="field">
-                Signer that pays
-                <select
-                  className="input"
-                  data-testid="stack-manager-signer"
-                  value={draft.signerId}
-                  disabled={!signers.length}
-                  style={{ maxWidth: '100%' }}
-                  onChange={event => {
-                    const signer = event.target.value;
+              <div className="field">
+                <span className="field-label">Signer that pays</span>
+                <Picker label="Signer that pays" testId="stack-manager-signer" value={draft.signerId || null} disabled={!signers.length}
+                  placeholder="No signer is unlocked" empty="No signer is unlocked"
+                  choices={signers.map(signer => ({ id: signer, name: signer, mark: <Identicon id={signer} /> }))}
+                  onChange={signer => {
                     if (!signers.includes(signer)) throw new Error('Unknown signer');
                     if (signers.includes(draft.foundationRecipient)) update('foundationRecipient', signer);
                     update('signerId', signer);
-                  }}
-                >
-                  {!signers.length && <option value="">No signer is unlocked</option>}
-                  {signers.map(signer => (
-                    <option key={signer} value={signer}>
-                      {signer}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  }} />
+              </div>
               <p className="note">
                 Chain ID: <strong>{probe?.chainId ?? '—'}</strong>
                 <br />
@@ -268,39 +258,25 @@ export function StackManager() {
                 <summary>More settings</summary>
                 {textField('key', 'Key of the network', 'key')}
                 {textField('foundationRecipient', 'Address of the Foundation, which administers the contracts', 'foundation')}
-                <label className="field">
-                  Stablecoin
-                  <select
-                    className="input"
-                    data-testid="stack-manager-stablecoin"
-                    value={draft.stablecoinKind}
-                    onChange={event => {
-                      const value = event.target.value;
-                      if (value === 'existing' || value === 'test') update('stablecoinKind', value);
-                    }}
-                  >
-                    <option value="existing">USDT that exists, with 6 decimals</option>
-                    <option value="test">Deploy a test token</option>
-                  </select>
-                </label>
+                <div className="field">
+                  <span className="field-label">Stablecoin</span>
+                  <Picker label="Stablecoin" testId="stack-manager-stablecoin" value={draft.stablecoinKind} onChange={kind => update('stablecoinKind', kind)}
+                    choices={[
+                      { id: 'existing' as const, name: 'USDT that exists, with 6 decimals', mark: null },
+                      { id: 'test' as const, name: 'Deploy a test token', mark: null },
+                    ]} />
+                </div>
                 {draft.stablecoinKind === 'existing' && textField('stablecoinAddress', 'USDT address', 'usdt')}
-                <label className="field">
-                  Who finds this network
-                  <select
-                    className="input"
-                    data-testid="stack-manager-publication"
-                    value={draft.publication}
-                    onChange={event => {
-                      const value = event.target.value;
-                      if (value === 'local' || value === 'community' || value === 'official')
-                        update('publication', value);
-                    }}
-                  >
-                    <option value="local">Only this runtime</option>
-                    <option value="community">Everybody, as a community network</option>
-                    <option value="official">Everybody, as the official network</option>
-                  </select>
-                </label>
+                <div className="field">
+                  <span className="field-label">Who finds this network</span>
+                  <Picker label="Who finds this network" testId="stack-manager-publication" value={draft.publication}
+                    onChange={publication => update('publication', publication)}
+                    choices={[
+                      { id: 'local' as const, name: 'Only this runtime', mark: null },
+                      { id: 'community' as const, name: 'Everybody, as a community network', mark: null },
+                      { id: 'official' as const, name: 'Everybody, as the official network', mark: null },
+                    ]} />
+                </div>
                 <label className="field">
                   Blocks to wait for
                   <input

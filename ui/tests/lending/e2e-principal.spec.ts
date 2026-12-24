@@ -3,7 +3,7 @@ import { safeStringify } from '../../../core/protocol/serialization';
 import { enterStack } from '../stack';
 import { readAccount, readPools, setCreditLimit, readRoutingEvidence, type Parties } from './financial-evidence';
 import { setBankPolicy } from './bank-policy';
-import { toggleTutorial, openSection } from '../wallet-ui';
+import { choose, toggleTutorial, openSection } from '../wallet-ui';
 
 const lending = async (page: Page) => {
   await openSection(page, 'lend');
@@ -57,7 +57,7 @@ test('term loan spends principal, repays partially then fully, and keeps saver m
     const before = await readAccount(borrower, borrowerIds);
     await flowStep('The saver lends 5 USDC to the bank for one hour.');
     await toggleTutorial(page);
-    await page.getByTestId('tour-chapter').selectOption('lending');
+    await choose(page.getByTestId('tour-chapter'), 'lending');
     await page.getByRole('button', { name: '1 hour', exact: true }).click();
     await page.getByTestId('lend-amount').fill('5');
     await expect(page.getByTestId('lend-rate')).toHaveValue('1');
@@ -82,7 +82,7 @@ test('term loan spends principal, repays partially then fully, and keeps saver m
     await home(page);
     await flowStep('The borrower asks for 2 USDC at 2 percent.');
     await toggleTutorial(borrower);
-    await borrower.getByTestId('tour-chapter').selectOption('borrow');
+    await choose(borrower.getByTestId('tour-chapter'), 'borrow');
     await borrower.getByTestId('lend-side-borrow').click();
     await borrower.getByRole('button', { name: '1 hour', exact: true }).click();
     await borrower.getByTestId('lend-amount').fill('2');
@@ -154,7 +154,7 @@ test('term loan spends principal, repays partially then fully, and keeps saver m
     await expect(page.getByTestId('payment-notification')).toContainText('Received');
     await flowStep('The borrower repays 1 USDC.');
     await page.getByRole('button', { name: 'Dismiss payment notification' }).click();
-    await borrower.getByTestId('tour-chapter').selectOption('repay');
+    await choose(borrower.getByTestId('tour-chapter'), 'repay');
     await lending(borrower);
     await borrower.getByTestId('lending-repay-amount').fill('1');
     // The bank misses some answers: the loan and the typed amount stay on the screen.

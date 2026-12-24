@@ -60,16 +60,6 @@
 .tour-bottom { display: flex; align-items: center; gap: 8px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
 .tour-status { flex: 1; min-width: 0; color: #6ee7b7; font-size: 12px; line-height: 1.3; }
 .tour-bottom .tour-chapters { flex: 0 1 190px; min-width: 0; }
-.tour-bottom .tour-chapters select {
-  width: 100%;
-  padding: 6px 8px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.07);
-  color: #edeaf6;
-  font-size: 12px;
-}
-.tour-bottom .tour-chapters select :is(option, optgroup) { background: #171422; color: #edeaf6; }
 .tour-actions { display: inline-flex; flex: none; align-items: center; gap: 6px; }
 .tour-card .btn.quiet.sm { background: rgba(255, 255, 255, 0.08); color: #f4f1fb; border: 1px solid rgba(255, 255, 255, 0.12); }
 .tour-card .btn.quiet.sm:hover { background: rgba(255, 255, 255, 0.16); }

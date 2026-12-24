@@ -20,7 +20,7 @@ export function BankLendingPolicy({ wallet }: { wallet: WalletView }) {
   const commandReady = useApp(s => s.commandReady);
   const externalWallet = useApp(s => s.externalWallet);
   const rawCatalog = useApp(s => s.tokenCatalog);
-  const [tokenId, setTokenId] = useState(1);
+  const [tokenId, setTokenId] = useState(0);
   const [termId, setTermId] = useState<TermId>('1d');
   const [saverRate, setSaverRate] = useState('100');
   const [loanRate, setLoanRate] = useState('200');

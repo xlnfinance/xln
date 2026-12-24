@@ -252,7 +252,7 @@ for (const scenario of [
     await page.getByTestId('back').click();
     await flowStep('Open the cross-swap lesson.');
     await toggleTutorial(page);
-    await page.getByTestId('tour-chapter').selectOption('cross');
+    await choose(page.getByTestId('tour-chapter'), 'cross');
     await expect(page.getByTestId('tour-result')).toContainText('source debit AND destination credit');
     // The whole-tutorial spec owns automatic chapter advancement; keep this financial inspection on Swap.
     await page.getByTestId('tour-exit').click();

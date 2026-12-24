@@ -12,6 +12,7 @@ import { getAdapter, getEmbeddedEnv } from '../../runtime/adapter';
 import { useApp } from '../../runtime/store';
 import { shortId } from '../../runtime/format';
 import { Identicon } from '../Identicon';
+import { Picker } from '../Picker';
 
 const CANONICITY_OPTIONS: RuntimeGraphCanonicity[] = ['timestamp', 'height', 'left', 'right', 'hub'];
 
@@ -112,12 +113,11 @@ export function GraphInspector() {
       <div className="card">
         <div className="inspector-toolbar">
           <input className="input" placeholder="Search an entity, a hub or a network" value={search} onChange={event => setSearch(event.target.value)} />
-          <label className="field-row" style={{ gap: 6 }}>
+          <div className="field-row" style={{ gap: 6 }}>
             <span className="caps">Show</span>
-            <select className="input" value={canonicity} onChange={event => setCanonicity(event.target.value as RuntimeGraphCanonicity)}>
-              {CANONICITY_OPTIONS.map(option => <option key={option} value={option}>{option}</option>)}
-            </select>
-          </label>
+            <Picker compact label="Show" testId="graph-canonicity" value={canonicity} onChange={setCanonicity}
+              choices={CANONICITY_OPTIONS.map(option => ({ id: option, name: option, mark: null }))} />
+          </div>
           <span className="note num">{nodes.length} entities · {edges.length} accounts · {merged?.jMachines.length ?? 0} networks</span>
         </div>
         {error ? <p role="alert" className="note issue">{error}</p> : null}
