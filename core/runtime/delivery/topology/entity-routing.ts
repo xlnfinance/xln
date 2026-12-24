@@ -194,6 +194,11 @@ const ancestorPullLegMatchesEntity = (
       normalizeEntityKey(stored.target.entityId) === peer;
 };
 
+/** The terms of an order and both of its Pulls. */
+const openingTerms = ({ source, target, createdAt, sourceSignerId, sourceHubSignerId, targetHubSignerId, targetSignerId,
+  sourcePull, targetPull }: CrossJurisdictionSwapRoute): string => safeStringify([source, target, createdAt, sourceSignerId,
+  sourceHubSignerId, targetHubSignerId, targetSignerId, sourcePull, targetPull]);
+
 const ancestorPullLockCommitted = (
   replica: EntityReplica,
   counterpartyId: string,
@@ -204,11 +209,10 @@ const ancestorPullLockCommitted = (
   const stored = replica.state.crossJurisdictionSwaps?.get(route.orderId);
   if (!stored || !COMMITTED_CROSS_J_ROUTE_STATUSES.has(stored.status)) return false;
   if (!ancestorPullLegMatchesEntity(stored, leg, replica.state.entityId, counterpartyId)) return false;
-  // The route hash does not cover the Pulls, so the carried Pull must be the committed one.
+  // The peer writes the route hash of its copy, and the hash does not cover the Pulls: every term must be the committed one.
   const routeHash = normalizeNonEmptyHex(stored.routeHash);
-  const committed = crossJurisdictionLegPull(stored, leg);
-  return Boolean(routeHash && committed) && normalizeNonEmptyHex(route.routeHash) === routeHash &&
-    safeStringify(crossJurisdictionLegPull(route, leg)) === safeStringify(committed);
+  return Boolean(routeHash && crossJurisdictionLegPull(stored, leg)) && normalizeNonEmptyHex(route.routeHash) === routeHash &&
+    openingTerms(route) === openingTerms(stored);
 };
 
 const ancestorPullCloseCommitted = (
