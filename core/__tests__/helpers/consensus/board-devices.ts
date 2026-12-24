@@ -20,7 +20,8 @@ export type Device = { env: RuntimeReplica; seed: string; signer: string; person
 const opened: Device[] = [];
 
 export const createDevice = (label: string): Device => {
-  const seed = `two devices ${label} ${Date.now()}`;
+  // Test files run in parallel processes and share one database directory, so a clock is not unique enough.
+  const seed = `two devices ${label} ${crypto.randomUUID()}`;
   const signer = prewarmNumericSigners(seed, ['1'])[0]!.toLowerCase();
   const env = xln.createEmptyEnv(seed, 1);
   env.quietRuntimeLogs = true;
