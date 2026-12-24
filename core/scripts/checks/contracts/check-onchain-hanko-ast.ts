@@ -354,13 +354,14 @@ export const checkOnchainHankoAst = (): void => {
     .filter((fn) => calledNames(fn).includes('verify'))
     .map((fn) => String(fn.name));
   assertExact(libraryVerifyConsumers, [
-    'verifyHankoSignature', 'verifyCurrentHankoSignature', '_verifyCurrentHankoSignature',
+    'verifyHankoSignature', '_verifyCurrentHankoSignature',
   ], 'EntityRegistry linked Hanko verifier consumers');
 
   const currentVerifyConsumers = functions(contracts.EntityRegistry)
     .filter((fn) => calledNames(fn).includes('_verifyCurrentHankoSignature'))
     .map((fn) => String(fn.name));
   assertExact(currentVerifyConsumers, [
+    'verifyCurrentHankoSignature',
     '_requireBoardAuthority',
     // CONTROL lane: each shareholder Entity proves its vote with a current-board
     // Hanko over the proposal digest (reserve-weighted in Depository).
