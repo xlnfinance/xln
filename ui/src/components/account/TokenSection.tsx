@@ -66,7 +66,9 @@ export function TokenSection({
 			) : null}
 			<div hidden={!expanded}>
 				{/* Preserve .kv/.v and exact line labels for E2E bilateral account assertions (e2e-collateral, e2e-production-wallet). */}
-				<div className="anatomy-grid" style={{ marginTop: 14, marginBottom: 4 }}>
+				{/* The four figures and the exact ledger below them are all in this one unit. */}
+				<p className="note" style={{ margin: '14px 0 0' }}>In {meta.symbol}</p>
+				<div className="anatomy-grid" style={{ marginTop: 8, marginBottom: 4 }}>
 					<Figure label="Collateral" value={money(d.collateral)} settled={d.collateral > 0n} act="Ask" onAct={act('collateral')} />
 					<Figure label="Their credit line to you" value={money(d.ownCreditLimit)} act="Ask" onAct={act('credit')} />
 					<Figure label="Your credit line to them" value={money(d.peerCreditLimit)} act="Change" onAct={act('extend')} />

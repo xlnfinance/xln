@@ -140,7 +140,7 @@ function TokenRow({ wallet, account, token, catalog, policy, preview, onQuickAct
   // The same row as on Home: dollars, with the token and its unit under them.
   const amount = meta.verified ? rowAmount(id, token.signed, catalog) : { value: format(token.signed) };
   const position = accountScale([token], account.disputed, catalog, policy)?.total ?? null;
-  const native = { position: cappedPosition(token, account.disputed, policy), format };
+  const native = { position: cappedPosition(token, account.disputed, policy), format, unit: meta.verified ? meta.symbol : undefined };
   return (
     <section className="rc-asset" data-testid={`account-lane-${name}`}>
       <VisualValue
@@ -155,7 +155,7 @@ function TokenRow({ wallet, account, token, catalog, policy, preview, onQuickAct
         dispute={{ wallet, accounts: [account], tokenId: id, catalog }}
         testId={testId ?? `asset-ruler-${name}`}
       >
-        <DisputeEstimate wallet={wallet} account={account} tokens={[token]} weights={[1n]} format={format} />
+        <DisputeEstimate wallet={wallet} account={account} tokens={[token]} weights={[1n]} format={value => (meta.verified ? `${format(value)} ${meta.symbol}` : format(value))} />
       </VisualValue>
       {meta.verified && (
         <TokenSection

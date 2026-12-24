@@ -171,7 +171,7 @@ export type VisualValueProps = {
   /** The position in dollars, from `position.ts`. Null when the token has no rate: then there is no bar. */
   position: Position | null;
   /** The same position in units of the token, when the opened state speaks in the token. */
-  native?: { position: Position; format: Format } | undefined;
+  native?: { position: Position; format: Format; unit?: string | undefined } | undefined;
   /** With a shared credit limit the sum that can come in is an estimate, and unknown while the limit is not loaded. */
   receive?: 'exact' | 'estimate' | 'unknown';
   size?: ValueSize;
@@ -246,6 +246,7 @@ export function VisualValue({
       {expanded ? (
         <div id={id} className="vv-state" data-testid={testId && `${testId}-state`}>
           <div className="vv-facts">
+            {native?.unit ? <p>In {native.unit}</p> : null}
             <dl>
               {said.map(fact => (
                 <div key={fact.label}>

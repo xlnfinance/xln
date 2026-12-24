@@ -4,7 +4,7 @@
  * away with, and how long each side has to answer a dispute. Everything here
  * is read from the account documents.
  */
-import type { AccountView } from '../views';
+import type { AccountTokenView, AccountView } from '../views';
 import { usdOf } from './prices';
 
 export type AccountSafety = {
@@ -30,6 +30,10 @@ export type AccountSafety = {
 	disputePhase: AccountView['dispute'];
 };
 
+/** What the other side owes in this token without collateral behind it. */
+export const unsecuredOf = ({ signed, derived }: Pick<AccountTokenView, 'signed' | 'derived'>): bigint =>
+	signed <= 0n ? 0n : derived.outPeerCredit < signed ? derived.outPeerCredit : signed;
+
 export function accountSafety(account: AccountView): AccountSafety {
 	const doc = account.doc;
 	const config = doc.state?.disputeConfig;
@@ -40,7 +44,7 @@ export function accountSafety(account: AccountView): AccountSafety {
 	let owedUsd = 0;
 	for (const token of account.tokens) {
 		if (token.signed > 0n) {
-			const unsecured = token.derived.outPeerCredit < token.signed ? token.derived.outPeerCredit : token.signed;
+			const unsecured = unsecuredOf(token);
 			riskUsd += usdOf(token.tokenId, unsecured);
 			securedUsd += usdOf(token.tokenId, token.signed - unsecured);
 		} else if (token.signed < 0n) owedUsd += usdOf(token.tokenId, -token.signed);

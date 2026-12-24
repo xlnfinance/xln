@@ -3,21 +3,43 @@ import { USD_CREDIT_MINOR_DECIMALS, type AccountCreditorEvaluation } from '@xln/
 import { asTokenDecimals } from '@xln/core/account/tx/units';
 import { getAdapter, getEmbeddedEnv } from '../../runtime/adapter';
 import { counterpartyFeePolicy } from '../../runtime/financial/manage';
-import { formatUsdMinor } from '../../runtime/format';
+import { unsecuredOf } from '../../runtime/financial/sovereignty';
+import { formatMoney, formatUsdMinor } from '../../runtime/format';
 import { useApp } from '../../runtime/store';
-import { catalogForDepository } from '../../runtime/token-meta';
+import { catalogForDepository, getTokenMeta } from '../../runtime/token-meta';
 import { sendEntityTxs } from '../../runtime/tx';
 import type { AccountView, WalletView } from '../../runtime/views';
 import { CreditLimitForm } from './CreditLimitForm';
 import { sameLimits, type Limits } from './limits';
 
 const decimals = asTokenDecimals(USD_CREDIT_MINOR_DECIMALS);
-const reason = {
-  unconfigured: 'No account limit',
-  ok: 'Credit used',
-  over_usd_limit: 'Over the dollar limit',
-  over_token_hard_limit: 'Over the limit of a currency',
+const over = {
+  ok: '',
+  over_usd_limit: ' · over the dollar limit',
+  over_token_hard_limit: ' · over the limit of a currency',
 };
+
+/** Cents as in the rows below it; a whole number of dollars stays short. */
+const usedText = (minor: bigint): string => minor % 10n ** BigInt(decimals) === 0n ? formatUsdMinor(minor) : `$${formatMoney(minor, decimals)}`;
+
+/** Why the used part is another sum than "Unsecured". Empty while both count the same money. */
+function usageNotes(policy: AccountCreditorEvaluation, account: AccountView): string[] {
+  const { depositoryAddress, chainId } = account.doc.state.domain;
+  const { externalWallet, tokenCatalog } = useApp.getState();
+  const catalog = catalogForDepository(externalWallet, tokenCatalog, depositoryAddress, chainId);
+  const uncounted = policy.tokens.filter(row => row.usdMinor === null && row.debtMinor > 0n).map(row => {
+    const { symbol, verified } = getTokenMeta(row.tokenId, catalog);
+    return verified ? symbol : `#${row.tokenId}`;
+  });
+  const more = policy.tokens.some(row => {
+    const token = account.tokens.find(entry => entry.tokenId === row.tokenId);
+    return row.usdMinor !== null && row.debtMinor !== (token ? unsecuredOf(token) : 0n);
+  });
+  return [
+    more ? 'Savings, loans and money on its way to you count here too.' : '',
+    uncounted.length > 0 ? `Without ${uncounted.join(', ')}: this limit has no price for it.` : '',
+  ].filter(Boolean);
+}
 
 export function configuredLimits(policy: AccountCreditorEvaluation): Limits {
   const tokenHardLimits: Record<number, bigint> = {};
@@ -55,18 +77,21 @@ export function isCreditPolicyChangedSinceOpen(
   );
 }
 
-export function CreditUsage({ policy }: { policy: AccountCreditorEvaluation }) {
+/** The part of the one dollar limit of an Account that its tokens use together, as the Runtime counts it before it lets more in. */
+export function CreditUsage({ policy, account }: { policy: AccountCreditorEvaluation; account: AccountView }) {
   if (policy.status === 'unconfigured') return null;
   return (
     <div className={policy.reduceOnly ? 'rc-usage rc-risk' : 'rc-usage'} data-testid="account-credit-usage">
       <span>
-        {reason[policy.status]}
+        Used of what {account.label} may owe you
+        {over[policy.status]}
         {policy.reduceOnly && ' · no new debt'}
       </span>
       <b>
-        {formatUsdMinor(policy.usdUsedMinor)}
+        {usedText(policy.usdUsedMinor)}
         {policy.usdCreditLimitMinor !== null && ' / ' + formatUsdMinor(policy.usdCreditLimitMinor)}
       </b>
+      {usageNotes(policy, account).map(note => <p key={note} className="note">{note}</p>)}
     </div>
   );
 }

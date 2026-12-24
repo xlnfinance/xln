@@ -94,6 +94,9 @@
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
+.rc-usage > span { flex: 1; min-width: 0; }
+.rc-usage > b { white-space: nowrap; }
+.rc-usage > .note { flex-basis: 100%; margin: 0; }
 .rc-caps { margin: 14px 0; font-size: 14px }
 .rc-caps summary { cursor: pointer; color: var(--ink-2); padding: 8px 0 }
 .rc-caps .field-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px }

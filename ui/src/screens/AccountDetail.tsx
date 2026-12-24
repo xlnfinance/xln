@@ -193,7 +193,7 @@ export function AccountDetail() {
 				) : null}
 				<div className="card">
 					<h3 className="caps">What is at stake</h3>
-					{policy && <CreditUsage policy={policy} />}
+					{policy && account && <CreditUsage policy={policy} account={account} />}
 					{!policy && <p className="note" role="alert">Credit limits are not loaded</p>}
 					{account ? (
 						(() => {
