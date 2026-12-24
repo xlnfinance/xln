@@ -166,10 +166,8 @@ describe('validator-local registered H0 authority evidence', () => {
       .rejects.toThrow('J_AUTHORITY_RECEIPT_COMMITMENT_MISMATCH');
   });
 
-  test('native RPC attestation rejects wrong source, chain, board, unsafe finality and witness', async () => {
+  test('native RPC attestation rejects wrong chain, board, unsafe finality and witness', async () => {
     const { env, evidence } = nativeFoundation();
-    const wrongSource = resign(env, { ...evidence, rpcEndpointHash: `0x${'88'.repeat(32)}` });
-    await expect(assertCertifiedRegistrationEvidence(env, wrongSource)).rejects.toThrow('J_AUTHORITY_NATIVE_RPC_NOT_CONFIGURED');
     const wrongChain = resign(env, { ...evidence, chainId: evidence.chainId + 1 });
     await expect(assertCertifiedRegistrationEvidence(env, wrongChain)).rejects.toThrow('J_AUTHORITY_NATIVE_CHAIN_MISMATCH');
     const wrongBoard = resign(env, { ...evidence, boardHash: `0x${'99'.repeat(32)}` });
@@ -182,11 +180,9 @@ describe('validator-local registered H0 authority evidence', () => {
       .toThrow('NATIVE_AUTHORITY');
   });
 
-  test('native same-event observations from two configured RPCs are idempotent but an unconfigured RPC rejects', async () => {
+  test('the owner reads the same native event through another server, and the first observation stays', async () => {
     const { env, evidence } = nativeFoundation();
-    const secondRpc = 'https://native-reader.example/';
-    env.state.jReplicas.get(jurisdiction.name)!.rpcs!.push(secondRpc);
-    const second = resign(env, { ...evidence, rpcEndpointHash: ethers.keccak256(ethers.toUtf8Bytes(secondRpc)) });
+    const second = resign(env, { ...evidence, rpcEndpointHash: ethers.keccak256(ethers.toUtf8Bytes('https://native-reader.example/')) });
     expect(computeRegistrationEvidenceClaimHash(second)).toBe(computeRegistrationEvidenceClaimHash(evidence));
     expect(computeRegistrationEvidenceHash(second)).not.toBe(computeRegistrationEvidenceHash(evidence));
     await applyRuntimeTx(env, markLocalJAuthorityRuntimeTx({ type: 'recordAuthenticatedJAuthority', data: evidence }));
@@ -194,10 +190,15 @@ describe('validator-local registered H0 authority evidence', () => {
     const stored = [...env.infrastructure!.certifiedRegistrationEvidence!.values()];
     expect(stored).toHaveLength(1);
     expect(computeRegistrationEvidenceHash(stored[0]!)).toBe(computeRegistrationEvidenceHash(evidence));
-    const unknown = resign(env, { ...evidence, rpcEndpointHash: `0x${'78'.repeat(32)}` });
-    expect(computeRegistrationEvidenceClaimHash(unknown)).toBe(computeRegistrationEvidenceClaimHash(evidence));
-    await expect(applyRuntimeTx(env, markLocalJAuthorityRuntimeTx({ type: 'recordAuthenticatedJAuthority', data: unknown })))
-      .rejects.toThrow('J_AUTHORITY_NATIVE_RPC_NOT_CONFIGURED');
+  });
+
+  test('a registration read through the server that the owner chose survives a restart without that choice', async () => {
+    const { env, evidence } = nativeFoundation();
+    const chosen = resign(env, { ...evidence, rpcEndpointHash: ethers.keccak256(ethers.toUtf8Bytes('https://own-node.example/')) });
+    await applyRuntimeTx(env, markLocalJAuthorityRuntimeTx({ type: 'recordAuthenticatedJAuthority', data: chosen }));
+    const restored = createEmptyEnv('native-foundation-rpc-attestation');
+    restoreDurableRuntimeSnapshot(restored, buildDurableRuntimeMachineSnapshot(env));
+    await expect(assertCertifiedRegistrationEvidenceStore(restored)).resolves.toBeUndefined();
   });
 
   test('importReplica rejects numbered H0 without local authenticated receipt evidence', async () => {

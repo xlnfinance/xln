@@ -146,26 +146,10 @@ pub(crate) fn apply(
     if replica["watcherConfirmationDepth"] != value["confirmationDepth"] {
         return Err("J_AUTHORITY_FINALITY_POLICY_MISMATCH".into());
     }
-    if native {
-        if replica["chainId"] != value["chainId"] || value["confirmationDepth"] != 0 {
-            return Err("J_AUTHORITY_NATIVE_CHAIN_OR_DEPTH".into());
-        }
-        let rpcs = replica["rpcs"]
-            .as_array()
-            .ok_or("J_AUTHORITY_NATIVE_RPCS")?;
-        let mut configured = false;
-        for rpc in rpcs {
-            let url = url::Url::parse(rpc.as_str().ok_or("J_AUTHORITY_RPC")?)
-                .map_err(|_| "J_AUTHORITY_RPC")?;
-            configured |= value["rpcEndpointHash"]
-                == format!(
-                    "0x{}",
-                    hex::encode(Keccak256::digest(url.as_str().as_bytes()))
-                );
-        }
-        if !configured {
-            return Err("J_AUTHORITY_NATIVE_RPC_NOT_CONFIGURED".into());
-        }
+    // The server is a live choice of the owner and never committed, so the evidence names the one that was read, and only
+    // the signature of this Runtime vouches for it.
+    if native && (replica["chainId"] != value["chainId"] || value["confirmationDepth"] != 0) {
+        return Err("J_AUTHORITY_NATIVE_CHAIN_OR_DEPTH".into());
     }
     let key = format!(
         "{}:{}",

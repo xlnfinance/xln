@@ -62,11 +62,7 @@ fn actual_authority_rejects_changed_receipt_signature_emitter_and_policy() {
     );
     let mut env = envelope();
     env.j_replicas_mut()[0][1]["rpcs"] = json!(["http://different.invalid/"]);
-    assert!(
-        apply(&mut env, &native)
-            .unwrap_err()
-            .contains("RPC_NOT_CONFIGURED")
-    );
+    apply(&mut env, &native).expect("the owner may read the chain through another server");
     let mut env = envelope();
     env.j_replicas_mut()[0][1]["chainId"] = json!(999);
     assert!(

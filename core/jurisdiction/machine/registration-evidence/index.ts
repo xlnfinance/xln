@@ -395,12 +395,10 @@ const assertReceiptPolicy = (replica: JReplica, evidence: CertifiedRegistrationE
     throw new Error('J_AUTHORITY_RECEIPT_COMMITMENT_MISMATCH');
   }
   if (evidence.receiptKind !== 'tron-rpc-attested') return;
+  // The server is a live choice of the owner and never committed (replaceJurisdictionRpc), so the evidence names the one
+  // that was read, and only the signature of this Runtime vouches for it.
   if (evidence.chainId !== replica.chainId) throw new Error('J_AUTHORITY_NATIVE_CHAIN_MISMATCH');
   if (evidence.confirmationDepth !== 0) throw new Error('J_AUTHORITY_NATIVE_FINALITY_DEPTH_INVALID');
-  const configured = replica.rpcs ?? [];
-  if (!configured.some(rpc => ethers.keccak256(ethers.toUtf8Bytes(new URL(rpc).toString())) === evidence.rpcEndpointHash)) {
-    throw new Error('J_AUTHORITY_NATIVE_RPC_NOT_CONFIGURED');
-  }
 };
 
 const assertReceiptContainsRawLog = async (
