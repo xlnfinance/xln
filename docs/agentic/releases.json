@@ -1,6 +1,122 @@
 {
   "releases": [
     {
+      "title": "Learn it, extend it, run it yourself",
+      "date": "2026-12-25",
+      "changes": [
+        {
+          "text": "Two tutorials that point and explain, and never act for you.",
+          "commit": null
+        },
+        {
+          "text": "The Chrome extension, built from the sources with one command.",
+          "commit": null
+        },
+        {
+          "text": "The desktop application runs its own node.",
+          "commit": null
+        },
+        {
+          "text": "Put the xln contracts on any EVM network, or start a network of your own.",
+          "commit": null
+        },
+        {
+          "text": "Wallets in the browser open accounts on the XLN chain.",
+          "commit": null
+        },
+        {
+          "text": "A dishonest hub on the test stand: silent, lying, sending old states. The money must come out every time.",
+          "commit": null
+        },
+        {
+          "text": "A hub returns within seconds a payment that it cannot pass on.",
+          "commit": null
+        },
+        {
+          "text": "Hubs pay the Foundation a small fixed fee for each batch on the chain. Leaving stays free.",
+          "commit": null
+        },
+        {
+          "text": "Cheap AI models walk every path of the wallet each night, and what confuses them is repaired.",
+          "commit": null
+        },
+        {
+          "text": "Every user path has a fresh recording on the test page.",
+          "commit": null
+        }
+      ],
+      "votes": [],
+      "problems": []
+    },
+    {
+      "title": "Your own node, one clear Home, and a dispute anybody can follow",
+      "date": "2026-12-25",
+      "changes": [
+        {
+          "text": "The new Home shows the sum first and then every account in a list. Every bar is drawn once, on one common ruler.",
+          "commit": null
+        },
+        {
+          "text": "Any account and token can be opened to see how a dispute would end for it.",
+          "commit": null
+        },
+        {
+          "text": "Security offers to ask for collateral before it offers a dispute.",
+          "commit": null
+        },
+        {
+          "text": "Manage stands open in every account. One button lets a hub owe you more, and it shows the limit now and after.",
+          "commit": null
+        },
+        {
+          "text": "Money is called collateralized or unsecured, and both words explain themselves.",
+          "commit": null
+        },
+        {
+          "text": "A finished swap has a receipt, and a payment receipt carries the full ID of the other side.",
+          "commit": null
+        },
+        {
+          "text": "The start, the answer and the payout of a dispute are in Activity.",
+          "commit": null
+        },
+        {
+          "text": "The menu groups your entities by network.",
+          "commit": null
+        },
+        {
+          "text": "A company may let one signer decide alone, and everybody sees it before signing.",
+          "commit": null
+        },
+        {
+          "text": "Your own node starts from one line in the console, opens an account and pays.",
+          "commit": null
+        },
+        {
+          "text": "A wallet follows a network by its list of events and does not download every block.",
+          "commit": null
+        },
+        {
+          "text": "The map of the network draws very large balances without freezing.",
+          "commit": null
+        },
+        {
+          "text": "The exchange has full order books in all 36 markets, kept by a test market maker.",
+          "commit": null
+        },
+        {
+          "text": "The front page is made again, with a dispute that you can play step by step.",
+          "commit": null
+        },
+        {
+          "text": "New Mac application, and all release files on GitHub.",
+          "commit": null
+        }
+      ],
+      "votes": [],
+      "problems": []
+    },
+    {
       "title": "Every order, payment and command ends in an answer",
       "date": "2026-12-24",
       "changes": [
