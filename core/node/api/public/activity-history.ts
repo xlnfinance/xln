@@ -1,4 +1,5 @@
 import { isRebalancePolicyMemo } from '../../../extensions/rebalance/policy';
+import { unwrittenPaymentNote } from '../../../protocol/payments/delivery';
 import { compareStableText } from '../../../protocol/serialization';
 import type { FrameLogEntry } from '../../../types/logging';
 import type {
@@ -487,7 +488,8 @@ const eventFromAccountFrameTx = (
         ...(paymentCounterparty ? { counterpartyId: paymentCounterparty } : {}),
         tokenId: numberValue(data['tokenId']),
         amount: bigintText(data['amount']),
-        ...personNote(data['description']),
+        ...(Array.isArray(data['route']) && data['description'] === unwrittenPaymentNote(data['route'].at(-1))
+          ? {} : personNote(data['description'])),
         rawType: txType,
       });
     }

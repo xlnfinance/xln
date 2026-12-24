@@ -10,7 +10,7 @@ import { createStructuredLogger, logError, shortId } from '../../../../support/l
 import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
 import type { AccountTxTarget } from '../account';
-import { requireTrustedPaymentGateway } from '../../../../protocol/payments/delivery';
+import { requireTrustedPaymentGateway, unwrittenPaymentNote } from '../../../../protocol/payments/delivery';
 import { requireCommittedDirectPaymentRoute } from '../../../../protocol/payments/route';
 import { rejectFailure } from '../../../../protocol/errors/failure-taxonomy';
 
@@ -95,7 +95,7 @@ const buildNextHopPayment = (
         tokenId,
         amount,
         route: route.slice(1),
-        description: description || `Payment to ${targetEntityId}`,
+        description: description || unwrittenPaymentNote(targetEntityId),
         fromEntityId: state.entityId,
         toEntityId: nextHop,
         deliveryMode,

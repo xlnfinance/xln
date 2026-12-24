@@ -36,6 +36,16 @@ describe('runtime activity history', () => {
     expect(buildRuntimeActivityEvents(received(alice, [paid(alice)]), { entityId: alice }, lost)).toEqual([]);
   });
 
+  test('a direct payment without a note names the payer, never the text that the Entity signs in place of a note', () => {
+    const row = (description: string) => buildRuntimeActivityEvents(received(alice, [{
+      type: 'direct_payment', data: { ...paid(alice).data, description },
+    }]), { entityId: alice })[0];
+    expect(row(`Payment to ${alice}`)).toMatchObject({ direction: 'in', counterpartyId: hub });
+    expect(row(`Payment to ${alice}`)?.note).toBeUndefined();
+    expect(row(`Payment to ${bob}`)?.note).toBe(`Payment to ${bob}`);
+    expect(row('Coffee')?.note).toBe('Coffee');
+  });
+
   test('a frame that came twice is one row', () => {
     const rows = [7, 9].flatMap(height => buildRuntimeActivityEvents(received(alice, [paid(alice)], { height }), { entityId: alice }));
     expect(dedupeRuntimeActivityEvents(rows)).toMatchObject([{ height: 7, amount: '100' }]);

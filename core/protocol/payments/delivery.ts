@@ -30,6 +30,9 @@ export const resolvePaymentDeadlineWindow = (input: {
   };
 };
 
+/** Both engines sign this text when the payer wrote no note. It is not a message, so a journal does not show it. */
+export const unwrittenPaymentNote = (targetEntityId: string): string => `Payment to ${targetEntityId}`;
+
 export const requireTrustedPaymentGateway = (
   route: readonly string[],
   targetEntityId: string,
