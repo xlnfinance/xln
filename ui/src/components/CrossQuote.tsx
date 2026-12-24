@@ -23,8 +23,9 @@ export function CrossQuote({ best, order, sells, want, onUse }: {
     <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
       <span>
         {order === null
-          ? 'The order may fill in parts. An estimate is not a firm price.'
+          ? 'The order may fill in parts.'
           : `Filled in full, this order brings you ${shown(order)}. It may fill in parts.`}
+        {' An estimate is not a live cross-network quote.'}
       </span>
       {best !== null ? (
         <>

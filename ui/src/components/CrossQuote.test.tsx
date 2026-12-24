@@ -37,3 +37,13 @@ test('without a chosen price the book makes an offer, and the same amount raises
   expect(note({ best: 49_995_000n, order: 49_994_000n, sells: true })).not.toContain('at your own price');
   expect(note({ best: null, order: 45_000_000n, sells: true })).toContain('brings you 45.00 USDC');
 });
+
+test('the note says in every state that the price is not a live quote', () => {
+  const states = [
+    { best: null, order: null },
+    { best: 50_000_000n, order: null },
+    { best: null, order: 50_000_000n },
+    { best: 52_000_000n, order: 50_000_000n },
+  ];
+  for (const state of states) expect(note({ ...state, sells: true })).toContain('not a live cross-network quote');
+});
