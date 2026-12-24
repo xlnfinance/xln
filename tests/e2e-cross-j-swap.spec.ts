@@ -1299,7 +1299,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
       await timedStep('cross_j_stable_quote.reverse_same_symbol_asset_identity', async () => {
         await page.getByTestId('swap-flip').click();
       });
-      await expectSwapAssetRoute(page, USDT, 'Testnet', USDT, 'Tron');
+      await expectSwapAssetRoute(page, USDT, 'Ethereum testnet', USDT, 'Tron');
       await expectCatalogs('swap-want');
       await expectCrossOrderbookReady(page, {
         titlePattern: /USDT\s*\(Testnet\)\s*-\s*USDT\s*\(Tron\)/,
