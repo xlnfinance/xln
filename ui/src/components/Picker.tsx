@@ -160,12 +160,13 @@ export function Picker<Id extends string | number>({
     event.preventDefault();
   };
 
-  const fact = chosen?.fact ?? chosen?.note;
   const shown = face ?? (
     <>
       {chosen?.mark}
       <span className="picker-name" data-empty={chosen ? undefined : true}>{chosen?.name ?? placeholder}</span>
-      {compact ? chip && <span className="picker-chip">{chip}</span> : fact && <span className="picker-fact num">{fact}</span>}
+      {compact ? chip && <span className="picker-chip">{chip}</span>
+        : chosen?.fact ? <span className="picker-fact num">{chosen.fact}</span>
+        : chosen?.note && <span className="picker-note">{chosen.note}</span>}
     </>
   );
   const shape = {

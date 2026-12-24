@@ -82,8 +82,22 @@
 	font-weight: 450;
 }
 
+/* The name comes first: a description gives way to it, an amount is never cut. */
 .picker > .picker-name {
-	flex: 1;
+	flex: 1 1 auto;
+}
+
+.picker > .picker-fact {
+	max-width: none;
+}
+
+.picker > .picker-note {
+	flex: 0 1000000 auto;
+	min-width: 0;
+	overflow: hidden;
+	font-size: 13.5px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 
 .picker-fact {
