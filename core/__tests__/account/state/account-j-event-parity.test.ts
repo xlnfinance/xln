@@ -194,7 +194,7 @@ describe('account J-event validate/commit parity', () => {
       account.state.requestedRebalanceFeeState = PersistentAccountStateMap.fromEntries('requestedRebalanceFeeState', [[1, {
         requestId: 'rebalance:left:1:4', feeTokenId: 1, feePaidUpfront: 1n, requestedAmount: 125n, policyVersion: 1, requestedAt: 1, requestedByLeft: true,
       }]]);
-      return [lock(7, '100', 'a7'), lock(8, '125', 'a8'), lock(9, '130', 'a9')].flatMap(claim => [true, false].flatMap(byLeft => {
+      return [lock(7, '100', 'a7'), lock(8, '140', 'a8'), lock(9, '150', 'a9')].flatMap(claim => [true, false].flatMap(byLeft => {
         const transition = beginAccountTransition(account);
         const effects: AccountOutput[] = [];
         expect(handleJEventClaim(accountTransitionView(transition), claim, byLeft, owner, effects, runtime.state).ok).toBe(true);
@@ -203,7 +203,7 @@ describe('account J-event validate/commit parity', () => {
       }));
     };
     const locked = { entityId: LEFT, counterpartyId: RIGHT, requestId: 'rebalance:left:1:4', tokenId: 1 };
-    // Each record names all that is locked for this request so far. What comes after the request is served belongs to nobody's request.
+    // Each record names all that is locked for this request so far. The 15 above the request, and what comes later, belong to nobody's request.
     expect(lockedFor(LEFT)).toEqual([
       { ...locked, amount: 100n, txHash: `0x${'a7'.repeat(32)}` },
       { ...locked, amount: 125n, txHash: `0x${'a8'.repeat(32)}` },

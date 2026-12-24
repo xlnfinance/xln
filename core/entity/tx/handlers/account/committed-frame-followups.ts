@@ -131,12 +131,14 @@ export function applyCommittedAccountFrameFollowups(
     });
   }
 
-  candidateEffects.push(...receivedFrameEvents(newState.entityId, counterpartyId, committedFrame, proposerIsLeft));
+  candidateEffects.push(
+    ...receivedFrameEvents(newState.entityId, counterpartyId, committedFrame, proposerIsLeft),
+    ...collateralRequestedEvents(newState, counterpartyId, committedFrame, proposerIsLeft),
+  );
   for (const accountTx of committedFrame.accountTxs) {
     if (HEAVY_LOGS) accountFollowupLog.debug('frame.tx', { type: accountTx.type });
     candidateEffects.push(
       ...committedOutcomeEvents(newState.entityId, counterpartyId, committedFrame, proposerIsLeft, accountTx),
-      ...collateralRequestedEvents(newState, counterpartyId, committedFrame, proposerIsLeft, accountTx),
     );
     applyCommittedLendingFollowup(newState, counterpartyId, accountTx, committedFrame, proposerIsLeft, accountTxs);
     applyCommittedCreditRequestFollowup(newState, counterpartyId, accountTx, proposerIsLeft, accountTxs);

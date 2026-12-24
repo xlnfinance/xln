@@ -119,15 +119,16 @@ test('who asked for collateral learns the fee and the sum once, and the hub that
   const account = accountAtExposure(500n);
   const [tx] = checkAutoRebalance(account, userId, hubId, 1000);
   if (!tx) throw new Error('AUTO_REBALANCE_TX_MISSING');
-  const frame = (height: number) => ({ ...account.currentFrame, height, accountTxs: [tx] }) as AccountFrame;
+  const frame = (height: number) => ({ ...account.currentFrame, height, accountTxs: [tx, tx] }) as AccountFrame;
   const recorded = (entityId: string, counterpartyId: string, height: number) => {
     const effects: EntityCandidateEffect[] = [];
     const state = { entityId, accounts: new Map([[counterpartyId, account]]) } as unknown as EntityState;
     applyCommittedAccountFrameFollowups(state, counterpartyId, frame(height), true, [], undefined, effects);
-    return effects;
+    return effects.filter(effect => effect.kind === 'runtimeEvent' && effect.eventName === 'CollateralRequested');
   };
   const height = account.currentHeight + 1;
-  expect((await applyAccountTxToMutableReplica(account, tx, true, 1_000, 0)).ok).toBe(true);
+  // The second request of the same frame is skipped, so the person asked once.
+  for (const each of [tx, tx]) expect((await applyAccountTxToMutableReplica(account, each, true, 1_000, 0)).ok).toBe(true);
   expect(recorded(userId, hubId, height)).toEqual([{
     kind: 'runtimeEvent',
     eventName: 'CollateralRequested',

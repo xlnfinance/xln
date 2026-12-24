@@ -54,9 +54,10 @@ const receivedOnChain = (
     const request = state.requestedRebalanceFeeState.get(tokenId);
     const missing = open.get(tokenId) ?? state.requestedRebalance.get(tokenId) ?? 0n;
     if (request?.requestedByLeft !== isLeft || missing <= 0n || theirs <= 0n) return effects;
-    open.set(tokenId, missing > theirs ? missing - theirs : 0n);
+    const stillMissing = missing > theirs ? missing - theirs : 0n;
+    open.set(tokenId, stillMissing);
     // The hub may lock the sum in parts, so every record names all that is locked for this request by now.
-    const amount = request.requestedAmount - missing + theirs;
+    const amount = request.requestedAmount - stillMissing;
     return [...effects, { kind: 'runtimeEvent', eventName: 'CollateralLocked', data: { ...base, requestId: request.requestId, amount } }];
   });
 };

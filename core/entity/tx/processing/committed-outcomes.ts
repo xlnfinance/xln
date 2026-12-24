@@ -66,16 +66,18 @@ export const receivedFrameEvents = (
 export const collateralRequestedEvents = (
   { entityId, accounts }: EntityState,
   counterpartyId: string,
-  frame: AccountFrame,
+  { accountTxs, height }: AccountFrame,
   proposerIsLeft: boolean,
-  accountTx: AccountTx,
 ): RuntimeEvent[] => {
-  if (accountTx.type !== 'request_collateral' || isLeftEntity(entityId, counterpartyId) !== proposerIsLeft) return [];
-  const { tokenId } = accountTx.data;
-  const request = accounts.get(counterpartyId)?.state.requestedRebalanceFeeState.get(tokenId);
-  if (request?.requestId !== collateralRequestId(proposerIsLeft, tokenId, frame.height)) return [];
-  const { requestId, requestedAmount: amount, feePaidUpfront: feeAmount } = request;
-  return [{ kind: 'runtimeEvent', eventName: 'CollateralRequested', data: { entityId, counterpartyId, requestId, tokenId, amount, feeAmount } }];
+  if (isLeftEntity(entityId, counterpartyId) !== proposerIsLeft) return [];
+  // A frame may repeat the request of a token, and only one of them opens it.
+  const tokenIds = new Set(accountTxs.flatMap(tx => tx.type === 'request_collateral' ? [tx.data.tokenId] : []));
+  return [...tokenIds].flatMap((tokenId): RuntimeEvent[] => {
+    const request = accounts.get(counterpartyId)?.state.requestedRebalanceFeeState.get(tokenId);
+    if (request?.requestId !== collateralRequestId(proposerIsLeft, tokenId, height)) return [];
+    const { requestId, requestedAmount: amount, feePaidUpfront: feeAmount } = request;
+    return [{ kind: 'runtimeEvent', eventName: 'CollateralRequested', data: { entityId, counterpartyId, requestId, tokenId, amount, feeAmount } }];
+  });
 };
 
 /**
