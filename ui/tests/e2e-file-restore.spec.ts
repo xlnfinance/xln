@@ -177,8 +177,9 @@ test(
     await expect(restored.getByRole('alert')).toBeVisible();
     await expect(restored.getByRole('heading', { name: 'Set a local password' })).toHaveCount(0);
     await flowStep('Open the same words without the backup: the wallet is empty, and its hub does not answer.');
-    // A reload keeps the open step of the entry page; a new visit starts from its first page.
-    await restored.goto('/');
+    // A reload keeps the open step of the entry page.
+    await restored.reload();
+    await restored.getByRole('button', { name: 'Back', exact: true }).click();
     await importStackPhraseUi(restored, wallet.phrase, { hub: hubId });
     await expect(restored.getByTestId('home-total')).toBeVisible();
     await expectUnanswered(restored);
@@ -188,7 +189,7 @@ test(
     await restored.getByTestId('restore-file').setInputFiles(path);
     await restored.getByRole('button', { name: 'Restore wallet', exact: true }).click();
     await expect(restored.getByRole('alert')).toContainText('choose Settings, Backups, Load a newer state');
-    await restored.goto('/');
+    await restored.reload();
     await reopenStack(restored, wallet);
 
     await flowStep('Load the backup in Settings, then keep the present state: nothing is replaced.');
@@ -247,7 +248,7 @@ test(
 
     await flowStep('Reload while the dispute runs.');
     // Reopen before advancing private time, while the relay and the wallet agree.
-    await restored.goto('/');
+    await restored.reload();
     await reopenStack(restored, wallet);
     await expect(restored.getByTestId('home-pay')).toBeEnabled(WAIT);
     expect((await readState(restored, hubId)).dispute).toEqual(active);
