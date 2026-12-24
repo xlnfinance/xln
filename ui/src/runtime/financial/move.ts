@@ -295,7 +295,7 @@ export async function submitMove(entityId: string, signerId: string, intent: Mov
 			if (mode === 'draft') throw new Error('DIRECT_JURISDICTION_TRANSFER_NO_DRAFT');
 			const [{ sendDirectTransfer }, { getEmbeddedEnv }] = await Promise.all([import('./direct-transfers'), import('../adapter')]);
 			const jadapter = await hostedJAdapter(entityId, signerId);
-			const txHash = await sendDirectTransfer(jadapter, await signerPrivateKey(signerId), intent.tokenAddress, {
+			const txHash = await sendDirectTransfer(jadapter, await signerPrivateKey(entityId, signerId), intent.tokenAddress, {
 				entityId: normalizeId(entityId),
 				signerId,
 				address: normalizeId(intent.externalRecipient),
@@ -318,15 +318,15 @@ export { isExternalTransferMoveRoute, routeRequiresExplicitExternalAllowance };
 // adapter and the vault seed (the sandbox, an embedded runtime).
 // ---------------------------------------------------------------------------
 
-async function signerPrivateKey(signerId: string): Promise<Uint8Array> {
+async function signerPrivateKey(entityId: string, signerId: string): Promise<Uint8Array> {
 	const { getEmbeddedEnv } = await import('../adapter');
 	const env = getEmbeddedEnv();
 	if (!env) throw new Error('ONCHAIN_ACTIONS_NEED_A_LOCAL_RUNTIME');
 	// Hosted boot and recovery register the exact signer keys, including the
 	// jurisdiction-derived HD paths. Never guess a path or another vault's key.
-	// Direct on-chain signing obeys the same j-catchup fence as Runtime commands.
+	// Direct on-chain signing obeys the same fence as the commands of this Entity: its own network must have caught up.
 	const xln = await getXLN();
-	xln.assertRuntimeCommandReady(env);
+	xln.assertRuntimeCommandReady(env, { runtimeTxs: [], entityInputs: [{ entityId, signerId, entityTxs: [] }] });
 	const key = xln.getCachedSignerPrivateKey(env, signerId);
 	if (!key) throw new Error('SIGNER_KEY_NOT_IN_VAULT');
 	return key;
@@ -347,7 +347,7 @@ export async function approveDepository(entityId: string, signerId: string, toke
 	const jadapter = await hostedJAdapter(entityId, signerId);
 	const spender = jadapter.addresses.depository;
 	const targetAmount = amount === MaxUint256 ? MaxUint256 : amount;
-	await jadapter.approveErc20(await signerPrivateKey(signerId), tokenAddress, spender, targetAmount, { entityId, tokenId });
+	await jadapter.approveErc20(await signerPrivateKey(entityId, signerId), tokenAddress, spender, targetAmount, { entityId, tokenId });
 	const deadline = Date.now() + 5_000;
 	for (;;) {
 		const allowance = await jadapter.getErc20Allowance(tokenAddress, signerId, spender);
