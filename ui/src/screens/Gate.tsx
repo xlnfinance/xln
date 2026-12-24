@@ -7,7 +7,8 @@ import {
 import { unprotectVaultSecrets } from '../../../frontend/src/lib/security/vaultProtection';
 import { isInactiveTabStandby } from '../../../frontend/src/lib/utils/control/activeTabLock';
 import { isDemoNetwork, newRecoveryPhrase } from '../../../frontend/src/lib/config/demo-accounts';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { isRecord } from '@xln/core/support/boundary-guards';
+import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { BackupChoice } from '../components/gate/BackupChoice';
 import { CopyChoice, type CopyAnswer, type CopyQuestion } from '../components/gate/CopyChoice';
 import { CreateWallet, EMPTY_DRAFT, type WalletDraft } from '../components/gate/CreateWallet';
@@ -58,6 +59,18 @@ import { Loading } from '../components/Loading';
 import { BrowserSafety } from '../components/NetworkMenu';
 
 type GateMode = 'landing' | 'create' | 'import' | 'remote' | 'remote-import' | 'checking-local' | 'paired';
+/** A form that is open is one step of the browser's history, so Back closes the form and does not leave the wallet. */
+type GateStep = 'create' | 'import' | 'remote' | 'setup';
+const isStep = (value: unknown): value is GateStep =>
+  value === 'create' || value === 'import' || value === 'remote' || value === 'setup';
+const stepOf = (state: unknown): GateStep | null => (isRecord(state) && isStep(state['gate']) ? state['gate'] : null);
+
+/** After a reload: the same form, unless this browser has a wallet to go on with. A setup belonged to work that has ended. */
+const startMode = (state: unknown): GateMode => {
+  const step = stepOf(state);
+  return step && step !== 'setup' && !useApp.getState().activeVaultId ? step : 'landing';
+};
+
 /** A wallet without state on this network: a new one, or a saved one after a testnet reset. Each is asked the same questions first. */
 type EmptyWallet =
   | { kind: 'test' }
@@ -84,10 +97,11 @@ function openRemoteEntity(endpoint: string, entity: RuntimeAdapterEntitySummary)
 export function Gate() {
   const navigate = useNavigate();
   const location = useLocation();
+  const navigationType = useNavigationType();
   const [mode, setMode] = useState<GateMode>(() => {
     const url = new URL(window.location.href);
     if (hasLocalPairingLink(url)) return 'paired';
-    return isLocalWalletOrigin(url) ? 'checking-local' : 'landing';
+    return isLocalWalletOrigin(url) ? 'checking-local' : startMode(location.state);
   });
   const isPairing = mode === 'paired';
   const isCheckingLocal = mode === 'checking-local';
@@ -140,6 +154,41 @@ export function Gate() {
     setMode(next);
   };
 
+  const shownKey = useRef(location.key);
+  const openedKeys = useRef(new Set<string>());
+  const openStep = (gate: GateStep): void => {
+    // This page may have taken a secret link out of its address. The router still remembers it, so the window is asked.
+    const { search, hash } = window.location;
+    void navigate({ pathname: location.pathname, search, hash }, { state: { gate } });
+  };
+  const openForm = (next: 'create' | 'import' | 'remote'): void => {
+    openStep(next);
+    switchMode(next);
+  };
+  /** The Back of a form is the Back of the browser, so the two never disagree. */
+  const leaveStep = (): void => {
+    if (openedKeys.current.has(location.key)) return void navigate(-1);
+    setSetup(null);
+    switchMode('landing');
+  };
+  useEffect(() => {
+    if (shownKey.current === location.key) return;
+    shownKey.current = location.key;
+    if (navigationType === 'PUSH') openedKeys.current.add(location.key);
+    if (navigationType !== 'POP' || isPairing || isCheckingLocal) return;
+    action.current?.abort();
+    setBusyStep(null);
+    setProgress(null);
+    setPasswordEntry(null);
+    setError(null);
+    setTowerError('');
+    const step = stepOf(location.state);
+    setSetup(step === 'setup' ? firstSetup.current : null);
+    // Only the first page forgets the words of a new wallet: its owner may have written them down already.
+    if (step === null) switchMode('landing');
+    else if (step !== 'setup') setMode(step);
+  }, [location.key]);
+
   /** Every visible step is also the point where Cancel takes effect: a cancelled action shows and opens nothing more. */
   const show = (step: string, signal?: AbortSignal): void => {
     signal?.throwIfAborted();
@@ -171,6 +220,11 @@ export function Gate() {
 
   /** A wallet without state opens nothing until its owner has answered the setup form. */
   const [setup, setSetup] = useState<{ wallet: EmptyWallet; restarted: boolean; stack: Stack; collateral: CollateralChoice } | null>(null);
+  /**
+   * The browser's Forward opens these questions again. Behind a form they would belong to the words or the level that
+   * were typed before, so there its button asks them anew.
+   */
+  const firstSetup = useRef(setup);
   const [answers, setAnswers] = useState<SetupAnswers>({ suggestedName: '', name: '' });
   const [question, setQuestion] = useState<CopyQuestion | null>(null);
   const [draft, setDraft] = useState<WalletDraft>(EMPTY_DRAFT);
@@ -232,7 +286,7 @@ export function Gate() {
           setError('Open the wallet again with xlnfinance to connect to this node.');
           return;
         }
-        setMode('landing');
+        setMode(startMode(location.state));
       }
       const source = parseRemoteRuntimeImportLink(url);
       const request = parseRemoteRuntimeLink(url);
@@ -348,8 +402,11 @@ export function Gate() {
     const collateral = await suggestedCollateral(current);
     signal.throwIfAborted();
     setAnswers(known => known.suggestedName === suggestedName ? known : { ...known, suggestedName, name: suggestedName });
-    setSetup({ wallet, restarted, stack: current, collateral });
+    const asked = { wallet, restarted, stack: current, collateral };
+    firstSetup.current = wallet.kind === 'test' || wallet.kind === 'saved' ? asked : null;
+    setSetup(asked);
     setBusyStep(null);
+    openStep('setup');
   };
 
   const wasReset = async (vault: VaultMeta, signal: AbortSignal): Promise<boolean> => {
@@ -730,11 +787,7 @@ export function Gate() {
               writeSavedCollateralPolicy(choice.collateral);
               openEmptyWallet(setup.wallet, choice);
             }}
-            onBack={() => {
-              setError(null);
-              setTowerError('');
-              setSetup(null);
-            }}
+            onBack={leaveStep}
           >
             {backupChoice}
           </WalletSetup>
@@ -791,7 +844,7 @@ export function Gate() {
         ) : null}
 
         {!failure?.restart && mode === 'landing' && (
-          <GateWelcome onMode={switchMode} onUnlock={unlockVault} onLearn={learn} testNetwork={testNetwork}
+          <GateWelcome onMode={openForm} onUnlock={unlockVault} onLearn={learn} testNetwork={testNetwork}
             realNetwork={Boolean(stack) && !testNetwork} networkChanged={networkChanged} />
         )}
 
@@ -811,7 +864,7 @@ export function Gate() {
           <NewPhrase
             phrase={newWords}
             onProved={() => void run(signal => askSetup({ kind: 'import', seed: newWords }, 'Main', signal))}
-            onBack={() => switchMode('landing')}
+            onBack={leaveStep}
           />
         )}
         {!failure?.restart && mode === 'create' && !newWords && (
@@ -821,7 +874,7 @@ export function Gate() {
             defaultShards={testNetwork ? TEST_NETWORK_SHARDS : DEFAULT_BRAINVAULT_SHARDS}
             restoring={restore}
             onSubmit={createVault}
-            onBack={() => switchMode('landing')}
+            onBack={leaveStep}
           >
             {restoreChoice('name, passphrase and level')}
           </CreateWallet>
@@ -852,7 +905,7 @@ export function Gate() {
             </label>
             {restoreChoice('words')}
             <div className="gate-form-actions">
-              <button type="button" className="btn quiet" onClick={() => switchMode('landing')}>
+              <button type="button" className="btn quiet" onClick={leaveStep}>
                 Back
               </button>
               <button type="submit" className="btn" disabled={phrase.trim().split(/\s+/).length < 12}>
@@ -943,7 +996,7 @@ export function Gate() {
               />
             </label>
             <div className="gate-form-actions">
-              <button type="button" className="btn quiet" onClick={() => setMode('landing')}>
+              <button type="button" className="btn quiet" onClick={leaveStep}>
                 Back
               </button>
               <button type="submit" className="btn" disabled={!wsUrl.trim()}>
