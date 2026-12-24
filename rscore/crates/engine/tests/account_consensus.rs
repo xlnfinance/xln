@@ -5617,3 +5617,68 @@ fn equal_nonce_right_proof_cannot_supersede_left_proof_over_different_body() {
     );
     assert_eq!(left.account.current_height(), 1);
 }
+
+/// INVARIANT: we never sign two bodies at one rank (nonce, proposer side). The chain has no order
+/// between them, so the peer would choose. Mirrors ack-dispute-nonce.test.ts.
+#[test]
+fn a_peer_cannot_get_another_body_signed_at_a_rank_we_already_signed() {
+    for (peer_is_left, chain_nonce) in [(true, 0), (false, 0), (true, 2), (false, 2)] {
+        let (mut left, mut right) = parties_with_transformer(Some([0x77; 20]));
+        let (left_id, right_id) = (left.entity_id.clone(), right.entity_id.clone());
+        let first = payment(&left_id, &right_id, 100);
+        certified_recovery_round(&mut left, &mut right, first);
+        if chain_nonce > 0 {
+            // Both sides report the settlement, so the chain nonce rises on both.
+            let AccountTx::JEventClaim(mut claim) = deferred_j_claim(&left_id, &right_id) else {
+                unreachable!()
+            };
+            let JurisdictionEvent::AccountSettled(event) = &mut claim.events[0] else {
+                unreachable!()
+            };
+            event.nonce = chain_nonce;
+            event.collateral = BigInt::from(1_000_000);
+            certified_recovery_round(&mut left, &mut right, AccountTx::JEventClaim(claim.clone()));
+            certified_recovery_round(&mut right, &mut left, AccountTx::JEventClaim(claim));
+        }
+        let (peer, own) = if peer_is_left {
+            (&mut left, &mut right)
+        } else {
+            (&mut right, &mut left)
+        };
+        let paid = payment(&peer.entity_id, &own.entity_id, 7);
+        let body = certified_recovery_round(peer, own, paid);
+        assert_eq!(own.account.replica().state().j_nonce(), chain_nonce);
+        let height = own.account.current_height();
+
+        let next = payment(&peer.entity_id, &own.entity_id, 9);
+        let proposed = propose_recovery_frame(peer, next);
+        // The first try meets the rank of our ACK. A refusal signs one rank higher, so the next try
+        // meets that one.
+        for _ in 0..3 {
+            let signed = own.account.dispute().expect("our proof").clone();
+            assert_eq!(signed.proof_body_hash, body);
+            assert_eq!(signed.proposer_is_left, peer_is_left);
+            let mut incoming = incoming_with_dispute(&proposed, &peer.identity);
+            let reused = incoming.dispute.as_mut().expect("peer proof");
+            assert_ne!(reused.proof_body_hash, body);
+            reused.nonce = signed.nonce;
+            resign_dispute(&peer.account, &peer.identity, reused);
+            let outcome = apply_incoming_frame(
+                &mut own.account,
+                &own.identity,
+                peer.identity.entity_id(),
+                CLOCK,
+                incoming,
+                &market(),
+            )
+            .expect("evaluate the reused rank");
+            assert!(
+                !matches!(outcome, IncomingOutcome::Committed { .. }),
+                "{outcome:?}"
+            );
+            assert_eq!(own.account.current_height(), height);
+            let kept = own.account.dispute().expect("our proof");
+            assert_eq!(kept.proof_body_hash, body);
+        }
+    }
+}

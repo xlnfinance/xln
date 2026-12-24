@@ -310,3 +310,54 @@ test('an ACK is the same after a lost answer and after a restore from an older c
   expect(certifyAck(restored, again.response)).toEqual(lost);
   expect((await applyAccountInput(leftCtx, left, lost)).ok).toBe(true);
 });
+
+// INVARIANT: we never sign two bodies at one rank (nonce, proposer side). The chain has no order between them, so the
+// peer would choose. This peer signs its next frame at a rank that already carries our Hanko.
+const used = ['our ACK', 'our refusal'] as const;
+const chain = ['as before', 'risen below that rank', 'risen to that rank'] as const;
+test.each(['LEFT', 'RIGHT'].flatMap(side => used.flatMap(by => chain.map(nonce => [side, by, nonce] as const))))(
+  'a %s peer cannot get another body signed at the rank of %s, chain nonce %s', async (side, by, chainNonce) => {
+    const peerIsLeft = side === 'LEFT';
+    const { left, right, leftCtx, rightCtx } = await openPair(`ack-reuse-${side}`);
+    const [peer, own, peerCtx, ownCtx] = peerIsLeft ? [left, right, leftCtx, rightCtx] : [right, left, rightCtx, leftCtx];
+    peer.mempool = [lock('65')];
+    const signed = (await runCertifiedProposal(peerCtx, peer, ownCtx, own, ACK_TS + 1_000)).ack.ack.disputeHanko!;
+    let rank = signed.proofNonce;
+    if (by === 'our refusal') {
+      rank += 1;
+      replaceLocalDisputeDraft(own, {
+        nonce: rank, proofBodyHash: signed.proofBodyHash, proposerIsLeft: peerIsLeft,
+        hash: createDisputeProofHashWithNonce(own.state, signed.proofBodyHash, own.state.domain, rank, peerIsLeft),
+      });
+      own.currentDisputeProofHanko = ACK_HANKO;
+      own.proofHeader.nextProofNonce = rank + 1;
+    }
+    if (chainNonce !== 'as before') {
+      for (const account of [peer, own]) account.state.jNonce = chainNonce === 'risen to that rank' ? rank : rank - 1;
+    }
+    peer.mempool = [lock('66')];
+    const honest = await signProposal(peerCtx, peer, ACK_TS + 2_000);
+    const { proofBodyHash } = honest.proposal.disputeHanko!;
+    expect(proofBodyHash).not.toBe(signed.proofBodyHash);
+    const reused = structuredClone(honest);
+    reused.proposal.disputeHanko = {
+      ...reused.proposal.disputeHanko!, proofNonce: rank,
+      hash: createDisputeProofHashWithNonce(peer.state, proofBodyHash, peer.state.domain, rank, peerIsLeft),
+    };
+    const answer = await applyAccountInput(ownCtx, own, reused);
+    expect(answer.ok && answer.response?.kind).not.toBe('ack');
+    expect(own.currentHeight).toBe(2);
+    expect(own.currentDisputeProofBodyHash).toBe(signed.proofBodyHash);
+    expect(own.counterpartyDisputeProofBodyHash).toBe(signed.proofBodyHash);
+    // Only the rank was wrong: the same frame above it commits.
+    if (answer.ok) return;
+    const free = structuredClone(honest);
+    free.proposal.disputeHanko = {
+      ...free.proposal.disputeHanko!, proofNonce: rank + 1,
+      hash: createDisputeProofHashWithNonce(peer.state, proofBodyHash, peer.state.domain, rank + 1, peerIsLeft),
+    };
+    const accepted = await applyAccountInput(ownCtx, own, free);
+    expect(accepted.ok && accepted.response?.kind).toBe('ack');
+    expect(own.currentDisputeHash).toBe(free.proposal.disputeHanko.hash);
+  },
+);

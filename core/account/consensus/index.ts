@@ -680,7 +680,9 @@ function buildIncomingAckFrameMaterial(
     local.nonce < peer.nonce;
   // INVARIANT: an ACK signs exactly the proof that it accepts: same nonce, same proposer side, same
   // ProofBody. A raised nonce would give the proposer a proof newer than the one we hold, and it could
-  // answer our dispute start with it.
+  // answer our dispute start with it. Never two bodies at one rank: `getDisputeHankoRequirementError` has
+  // already refused another body at a rank that either side signed. RIGHT may have signed its own losing
+  // frame at this nonce, but as RIGHT, and the chain puts the proof of LEFT above that one.
   const acceptsPeerProof =
     acceptedBody === account.counterpartyDisputeProofBodyHash?.toLowerCase() &&
     account.counterpartyDisputeProofProposerIsLeft === proposerIsLeft &&

@@ -921,6 +921,9 @@ impl AccountConsensus {
     /// INVARIANT: an ACK signs exactly the proof that it accepts: same nonce, same
     /// proposer side, same ProofBody. A raised nonce would give the proposer a proof
     /// newer than the one we hold, and it could answer our dispute start with it.
+    /// Never two bodies at one rank: `counterparty_dispute_requirement_error` has already
+    /// refused another body at a rank that either side signed. RIGHT may have signed its
+    /// own losing frame at this nonce, but as RIGHT, and the chain puts LEFT above that.
     pub(crate) fn refresh_ack_dispute_draft(
         &mut self,
         committed: &AccountReplica,
