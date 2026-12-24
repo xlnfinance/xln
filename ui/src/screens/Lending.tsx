@@ -27,7 +27,7 @@ import { fetchLendingState } from '../runtime/financial/lending-http';
 import { hasBorrowingFacility, submitLendingOrder, type LendingSubmitDeps } from '../runtime/financial/lending-submit';
 import { readAccountState } from '../runtime/financial/swap';
 import { amountInputText, formatMoney } from '../runtime/format';
-import { catalogForDepository, getTokenMeta } from '../runtime/token-meta';
+import { useStartToken, catalogForDepository, getTokenMeta } from '../runtime/token-meta';
 import { sendEntityTxs, waitFor } from '../runtime/tx';
 import { useWallet } from '../runtime/views';
 import {
@@ -63,13 +63,14 @@ export function Lending() {
 	const externalWallet = useApp(s => s.externalWallet);
 	const rawCatalog = useApp(s => s.tokenCatalog);
 	const entityId = useApp(s => s.activeEntityId);
-	const selectedTokenId = useApp(s => s.selectedTokenId);
 	const toast = useApp(s => s.toast);
 	const commandReady = useApp(s => s.commandReady);
 	const wallet = useWallet(entityId);
+	const selectedTokenId = useStartToken(wallet);
 	const hubs = useMemo(() => wallet.accounts.filter(account => account.isHub), [wallet.accounts]);
 	const [hubId, setHubId] = useAnswer('lend.hubId', '');
-	const [tokenId, setTokenId] = useAnswer<number>('lend.tokenId', selectedTokenId);
+	const [chosenTokenId, setTokenId] = useAnswer<number | null>('lend.tokenId', null);
+	const tokenId = chosenTokenId ?? selectedTokenId;
 	const [side, setSide] = useAnswer<'lend' | 'borrow'>('lend.side', 'lend');
 	const [amountText, setAmountText] = useAnswer('lend.amountText', '');
 	const [lendTermId, setLendTermId] = useAnswer<TermId>('lend.lendTermId', 'demand');

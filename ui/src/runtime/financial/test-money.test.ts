@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { asTokenId } from '@xln/core/protocol/units';
 import { catalog, lane, limitsOf, usdReferenceTokens } from '../../testing/account';
 import type { WalletView } from '../views';
 import type { FaucetAccountSnapshot } from './test-money';
@@ -83,6 +84,25 @@ test('the button names the own limit at once, before it asks the hub for money t
   }
 });
 
+test('the test money of a network is its dollar, and a network without one offers none', async () => {
+  const tokens = [lane(3, { offdelta: 100_000_000n, rightCreditLimit: 10_000_000_000n })];
+  const press = async (references: readonly unknown[]): Promise<string> => receiveTestMoney({
+    entityId: `0x${'11'.repeat(32)}`,
+    frame: { activeEntity: { core: { config: { jurisdiction: { chainId: 31337, usdReferenceTokens: references } } } } },
+    accounts: [{ counterpartyId: `0x${'22'.repeat(32)}`, label: 'H1', isHub: true, disputed: false, frameHeight: 1, tokens,
+      creditorPolicy: limitsOf(tokens, 150_000_000n) }],
+  } as unknown as WalletView, () => {}).then(() => '', (failure: Error) => failure.message);
+  const known = useApp.getState().tokenCatalog;
+  useApp.setState({ tokenCatalog: [...catalog] });
+  try {
+    // The dollar is token 3 here, and the own limit of token 3 is what stops the next hundred.
+    expect(await press([usdReferenceTokens[1], usdReferenceTokens[2]])).toContain('H1 would owe you more than your limit');
+    expect(await press([usdReferenceTokens[1]])).toBe('This network names no dollar asset, so it has no test money.');
+  } finally {
+    useApp.setState({ tokenCatalog: known });
+  }
+});
+
 test('a saved zero-limit account offers an exact grant only after the opening frame settles', () => {
   const settled = { mempoolCount: 0 };
   expect(needsFaucetCredit(settled, 0n, AMOUNT)).toBe(true);
@@ -133,7 +153,7 @@ describe('isFaucetDeliveryConfirmed', () => {
         },
       },
     } as unknown as Parameters<typeof expectedRebalanceFeeBound>[0];
-    expect(expectedRebalanceFeeBound(docWithoutCounterpartyPolicy, owner, 500_000_000n)).toBe(0n);
+    expect(expectedRebalanceFeeBound(docWithoutCounterpartyPolicy, owner, 500_000_000n, asTokenId(1))).toBe(0n);
 
     const docWithIncreasedCounterpartyPolicy = {
       currentFrame: { timestamp: 2_000 },
@@ -155,7 +175,7 @@ describe('isFaucetDeliveryConfirmed', () => {
         ]]),
       },
     } as unknown as Parameters<typeof expectedRebalanceFeeBound>[0];
-    const increasedBound = expectedRebalanceFeeBound(docWithIncreasedCounterpartyPolicy, owner, 500_000_000n);
+    const increasedBound = expectedRebalanceFeeBound(docWithIncreasedCounterpartyPolicy, owner, 500_000_000n, asTokenId(1));
     expect(increasedBound).toBe(250_000n);
     expect(isFaucetDeliveryConfirmed(snap(18, 400_000_000n), snap(20, 499_750_000n, 499_750_000n), AMOUNT, increasedBound)).toBe(true);
   });

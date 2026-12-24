@@ -2,10 +2,11 @@ import type { ReactNode } from 'react';
 import { NetworkMark } from '../Marks';
 import { Picker } from '../Picker';
 import { DEFAULT_MAX_REBALANCE_FEE_BPS } from '@xln/core/account/credit-policy/types';
-import { asTokenId } from '@xln/core/protocol/units';
+import { wholeUsdToAnchoredAmount } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
 import { isDemoNetwork } from '@xln/frontend/lib/config/demo-accounts';
 import { automaticCollateralNote, automaticCollateralRange, expectedHubFee } from '../../runtime/financial/collateral-policy';
 import type { Stack } from '../../runtime/hosted';
+import { stackMoney } from '../../runtime/money-asset';
 import {
   chosenHubIds,
   hubChoices,
@@ -90,15 +91,18 @@ export function WalletSetup({ restarted, stack, suggestedCollateral, answers, on
   const hubIds = chosenHubIds(stack, hubs, networks);
   const problem = setupProblem(name, collateral);
   const automatic = collateral.mode === 'autopilot';
-  // The same dollar limits hold for every asset. One USDC unit is a millionth of a dollar, so they are counted in USDC here.
-  const micros = (value: number): bigint => BigInt(value) * 1_000_000n;
-  const wholeUsd = (value: bigint): string => usd(Math.ceil(Number(value / 10_000n) / 100));
-  const hubFee = expectedHubFee(asTokenId(1));
+  // The same dollar limits hold for every asset, so the form counts them in the dollar of the home network.
+  const money = stackMoney(stack, stack.jurisdiction.key);
+  const units = (value: number): bigint => (money ? wholeUsdToAnchoredAmount(money, BigInt(value)) : 0n);
+  const wholeUsd = (value: bigint): string => usd(Math.ceil(Number(value / 10n ** BigInt((money?.decimals ?? 2) - 2)) / 100));
   const limits = {
-    softLimit: micros(collateral.softLimitUsd), maxFee: micros(collateral.maxFeeUsd), maxFeeBps: DEFAULT_MAX_REBALANCE_FEE_BPS,
+    softLimit: units(collateral.softLimitUsd), maxFee: units(collateral.maxFeeUsd), maxFeeBps: DEFAULT_MAX_REBALANCE_FEE_BPS,
   };
-  const asks = automaticCollateralRange(hubFee, limits);
-  const limitsNote = automaticCollateralNote(hubFee, limits, wholeUsd);
+  const hubFee = money ? expectedHubFee(money.tokenId) : null;
+  const asks = hubFee && automaticCollateralRange(hubFee, limits);
+  const limitsNote = hubFee ? automaticCollateralNote(hubFee, limits, wholeUsd)
+    : `${stack.jurisdiction.name} names no dollar asset, so the fee of a hub cannot be shown in dollars here.`;
+  const withoutMoney = stack.jurisdictions.filter(chain => networks.has(chain.key) && !stackMoney(stack, chain.key));
   const testNetwork = isDemoNetwork(stack.jurisdictions.map(chain => chain.chainId));
   const limit = (key: 'softLimitUsd' | 'maxFeeUsd', label: string) => (
     <label className="field">
@@ -162,6 +166,11 @@ export function WalletSetup({ restarted, stack, suggestedCollateral, answers, on
         )}
         <div data-testid="setup-hub-result">
           {missingAccounts(stack, hubs, networks).map(text => <p key={text} className="note">{text}</p>)}
+          {hubIds.length > 0 && withoutMoney.map(chain => (
+            <p key={chain.key} className="note" data-testid="setup-no-money">
+              {chain.name} names no dollar asset, so no account opens there by itself. Open it from Home and choose the currency.
+            </p>
+          ))}
           <p className="note">
             {hubIds.length > 0 ? 'You can change later how much a hub may owe you.' : 'No account opens now. You can open one from Home.'}
           </p>

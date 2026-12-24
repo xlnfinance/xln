@@ -30,6 +30,7 @@ import { LedgerJournal } from '../Ledger';
 import { TermChangeNotice } from '../components/TermChangeNotice';
 import { BankRequestsNotice } from '../components/BankRequests';
 import { UnansweredNotice } from '../components/UnansweredNotice';
+import { walletMoney } from '../runtime/money-asset';
 
 export function Home() {
   const entityId = useApp(s => s.activeEntityId);
@@ -41,6 +42,7 @@ export function Home() {
   const wallet = useWallet(entityId);
   const lending = walletLendingBalance(wallet);
   const testMoney = offersTestMoney(wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId);
+  const money = walletMoney(wallet);
   const navigate = useNavigate();
   const [showZero, setShowZero] = useState(false);
   const [opening, setOpening] = useState(false);
@@ -154,7 +156,8 @@ export function Home() {
       {addingMoney && (
         <Sheet title="Add money" onClose={() => setAddingMoney(false)}>
           <div className="stack">
-            {testMoney ? <button
+            {testMoney && money === null ? <p className="note" role="status">This network names no dollar asset, so it has no test money.</p> : null}
+            {testMoney && money ? <button
               type="button"
               className="btn"
               data-testid="add-money-hub"
@@ -163,7 +166,7 @@ export function Home() {
                 document.querySelector<HTMLElement>('[data-testid=home-faucet]')?.focus();
               }}
             >
-              Get test USDC
+              Get test {getTokenMeta(money.tokenId).symbol}
             </button> : null}
             <button type="button" className="btn" data-testid="add-money-request" onClick={() => navigate('/receive')}>
               Receive a payment

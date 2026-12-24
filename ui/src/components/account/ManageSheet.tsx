@@ -13,7 +13,7 @@ import { useSubmission } from '../../runtime/hooks';
 import { useApp } from '../../runtime/store';
 import { sendEntityTxs } from '../../runtime/tx';
 import { formatExactMoney, formatMoney, parseAmount, amountInputText } from '../../runtime/format';
-import { catalogForDepository, getTokenMeta, knownTokenIds } from '../../runtime/token-meta';
+import { useStartToken, catalogForDepository, getTokenMeta, knownTokenIds } from '../../runtime/token-meta';
 import { Picker } from '../Picker';
 import { tokenChoices } from '../choices';
 import type { AccountView, WalletView } from '../../runtime/views';
@@ -48,12 +48,13 @@ export function ManageSheet({
 }) {
   const toast = useApp(s => s.toast);
   const commandReady = useApp(s => s.commandReady);
-  const selectedTokenId = useApp(s => s.selectedTokenId);
+  const selectedTokenId = useStartToken(wallet);
   const [selectedTab, setTab] = useState<ManageTab>(
     initialTab ?? (account.dispute !== 'none' ? 'dispute' : 'collateral'),
   );
   const tab = account.dispute === 'closed' ? 'dispute' : selectedTab;
-  const [tokenId, setTokenId] = useState<number>(initialTokenId ?? selectedTokenId);
+  const [namedTokenId, setTokenId] = useState<number | null>(initialTokenId ?? null);
+  const tokenId = namedTokenId ?? selectedTokenId;
   const [amountText, setAmountText] = useState('');
   const [creditText, setCreditText] = useState('');
   const [addTokenId, setAddTokenId] = useState<number | null>(null);

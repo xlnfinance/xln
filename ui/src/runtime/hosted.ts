@@ -1,6 +1,5 @@
 import { loadHubDirectory, type HubDirectoryEntry } from '@xln/frontend/lib/utils/onboarding/hub-directory';
 import { forgetPaymentTerminalCursor } from '@xln/frontend/lib/stores/network/paymentTerminalMonitor';
-import { asTokenId } from '@xln/core/protocol/units';
 import { sameJurisdictionIdentity } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
 import { assertDemoNetwork, newTestWalletPhrase } from '@xln/frontend/lib/config/demo-accounts';
 import { hasPasswordVault } from '@xln/frontend/lib/security/passwordVault';
@@ -21,7 +20,8 @@ import {
 } from './chain-catchup';
 import { DEFAULT_ACCOUNT_TOKEN_IDS } from '@xln/core/account/config/defaults';
 import { DEFAULT_MAX_REBALANCE_FEE_BPS, USD_CREDIT_MINOR_DECIMALS } from '@xln/core/account/credit-policy/types';
-import { wholeUsdToTokenAmount } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
+import { wholeUsdToAnchoredAmount } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
+import { moneyAsset } from './money-asset';
 import { collateralPolicyAmounts } from './financial/collateral-policy';
 import { openingCreditUsd, startsEmpty, suggestedNetworks, type WalletSetup } from './wallet-setup';
 import { decodeNetworkCatalog } from './network-catalog';
@@ -75,8 +75,6 @@ export type Stack = {
   jurisdictionsPayload?: Record<string, unknown>;
   preflight?: RetiredTestnetPreflight;
 };
-
-const USDC = asTokenId(1);
 
 async function relayConnected(
   xln: Awaited<ReturnType<typeof getXLN>>,
@@ -360,22 +358,27 @@ async function openHubAccount(
   }
   // The user (or another tab) may have opened this Account during those awaits. Decide in the same turn as sending.
   if (accountOpenedOrPending(env, entityId, hub.entityId)) return;
+  const money = moneyAsset(findReplicaState(env, entityId)?.state.config.jurisdiction?.usdReferenceTokens);
+  if (!money) {
+    useApp.getState().toast(`This network names no dollar asset, so no account with ${hub.name} opened by itself. Open it from Home and choose the currency.`, 'danger');
+    return;
+  }
   const automatic = setup.collateral.mode === 'autopilot';
   const creditUsd = BigInt(openingCreditUsd(hub));
   const txs = buildVerifiedHubOpeningTxs({
     hubEntityId: hub.entityId,
-    primaryTokenId: USDC,
-    primaryCreditAmount: wholeUsdToTokenAmount(USDC, creditUsd),
+    primaryTokenId: money.tokenId,
+    primaryCreditAmount: wholeUsdToAnchoredAmount(money, creditUsd),
     usdCreditLimitMinor: creditUsd * 10n ** BigInt(USD_CREDIT_MINOR_DECIMALS),
     extendMultiAssetDefaults: hub.operator,
     disputeConfig: defaultAccountDisputeConfig(),
-    rebalancePolicy: automatic ? collateralPolicyAmounts(setup.collateral, USDC) : null,
+    rebalancePolicy: automatic ? collateralPolicyAmounts(setup.collateral, money.tokenId) : null,
     maxRebalanceFeeBps: automatic ? DEFAULT_MAX_REBALANCE_FEE_BPS : 0,
   });
   // The opening signs limits for its first asset only. The person typed them for every asset.
   if (automatic && hub.operator) {
     for (const tokenId of DEFAULT_ACCOUNT_TOKEN_IDS) {
-      if (tokenId === USDC) continue;
+      if (tokenId === money.tokenId) continue;
       const limits = collateralPolicyAmounts(setup.collateral, tokenId);
       txs.push({ type: 'setRebalancePolicy', data: { counterpartyEntityId: hub.entityId, tokenId, ...limits } });
     }

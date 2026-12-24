@@ -1,12 +1,13 @@
 import type { AccountLendingCovenant } from '@xln/core/types/account';
 import type { AccountView, WalletView } from '../runtime/views';
 import { TOUR_STEPS, type TourContext } from './steps';
+import { usdReferenceTokens } from '../testing/account';
 export const owner = `0x${'a'.repeat(64)}`;
 export const company = `0x${'0'.repeat(63)}1`;
 export const frame = (entityId = owner, reserves = new Map<number, bigint>()) =>
   ({
-    activeEntity: { core: { entityId, height: 2, reserves, config: { validators: ['signer'] } } },
-  }) as NonNullable<WalletView['frame']>;
+    activeEntity: { core: { entityId, height: 2, reserves, config: { validators: ['signer'], jurisdiction: { usdReferenceTokens } } } },
+  }) as unknown as NonNullable<WalletView['frame']>;
 export const wallet = (changes: Partial<WalletView> = {}): WalletView => ({
   frame: frame(),
   entityId: owner,

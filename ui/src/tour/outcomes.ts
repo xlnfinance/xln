@@ -1,18 +1,26 @@
 import type { WalletView } from '../runtime/views';
+import { walletMoney } from '../runtime/money-asset';
+import { wholeUsdToAnchoredAmount } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
 import type { TourContext } from './steps';
 
 export const core = (wallet: WalletView) => wallet.frame?.activeEntity?.core;
-export const reserve = (wallet: WalletView) => core(wallet)?.reserves.get(1) ?? 0n;
+/** The lessons count in the dollar of the network. Where there is none, nothing of it moves and no money lesson completes. */
+const dollar = (wallet: WalletView): number => walletMoney(wallet)?.tokenId ?? 0;
+const dollars = (wallet: WalletView, whole: bigint): bigint => {
+  const money = walletMoney(wallet);
+  return money ? wholeUsdToAnchoredAmount(money, whole) : 0n;
+};
+export const reserve = (wallet: WalletView) => core(wallet)?.reserves.get(dollar(wallet)) ?? 0n;
 export const collateral = (wallet: WalletView) =>
-  wallet.accounts.reduce((sum, account) => sum + (account.tokens.find(token => token.tokenId === 1)?.delta.collateral ?? 0n), 0n);
-export const external = (wallet: WalletView) => wallet.onchain.find(row => row.tokenId === 1)?.amount ?? 0n;
+  wallet.accounts.reduce((sum, account) => sum + (account.tokens.find(token => token.tokenId === dollar(wallet))?.delta.collateral ?? 0n), 0n);
+export const external = (wallet: WalletView) => wallet.onchain.find(row => row.tokenId === dollar(wallet))?.amount ?? 0n;
 
 /** Only the signed Account subcontract tree proves funding; bank requests and portfolio previews do not. */
 export const claims = (wallet: WalletView, kind: 'save' | 'loan') =>
   wallet.accounts.flatMap(account =>
     [...(account.doc.state.subcontracts ?? [])].flatMap(([id, claim]) =>
       'creditorIsLeft' in claim &&
-      claim.tokenId === 1 &&
+      claim.tokenId === dollar(wallet) &&
       claim.principal > 0n &&
       (kind === 'save'
         ? claim.kind !== 'loan' && claim.creditorIsLeft === account.isLeft
@@ -50,10 +58,12 @@ export const creditRaised = (ctx: TourContext): boolean =>
   });
 export const moved = (ctx: TourContext): boolean =>
   committed(ctx) &&
-  collateral(ctx.wallet) >= collateral(ctx.before) + 5_000_000n &&
-  reserve(ctx.wallet) <= reserve(ctx.before) - 5_000_000n;
+  Boolean(walletMoney(ctx.wallet)) &&
+  collateral(ctx.wallet) >= collateral(ctx.before) + dollars(ctx.wallet, 5n) &&
+  reserve(ctx.wallet) <= reserve(ctx.before) - dollars(ctx.wallet, 5n);
 export const withdrawn = (ctx: TourContext): boolean =>
-  committed(ctx) && reserve(ctx.wallet) <= reserve(ctx.before) - 5_000_000n && external(ctx.wallet) >= external(ctx.before) + 5_000_000n;
+  committed(ctx) && Boolean(walletMoney(ctx.wallet)) && reserve(ctx.wallet) <= reserve(ctx.before) - dollars(ctx.wallet, 5n) &&
+  external(ctx.wallet) >= external(ctx.before) + dollars(ctx.wallet, 5n);
 export const crossClosed = (ctx: TourContext): boolean =>
   committed(ctx) &&
   [...(core(ctx.wallet)?.crossJurisdictionSwaps ?? [])].some(
@@ -71,7 +81,7 @@ export const formed = (ctx: TourContext): boolean =>
     !ctx.before.summaries.some(row => row.entityId === ctx.wallet.entityId),
   );
 
-export const signedBalance = (wallet: WalletView, tokenId = 1) =>
+export const signedBalance = (wallet: WalletView, tokenId = dollar(wallet)) =>
   wallet.accounts.reduce((sum, account) => sum + (account.tokens.find(token => token.tokenId === tokenId)?.signed ?? 0n), 0n);
 
 /** Terminal events come from durable Runtime receipts, after the Account debit/credit commits. Amount 0 is a request for any amount. */
@@ -86,9 +96,9 @@ export function invoicePaid(invoice: TourContext['invoice'], event: TourContext[
 
 export const received = (ctx: TourContext): boolean =>
   committed(ctx) && Boolean(ctx.incoming) && ctx.invoice?.entityId === ctx.wallet.entityId && ctx.invoice.runtimeId === ctx.runtimeId &&
-  ctx.invoice.tokenId === 1 && ctx.invoice.amount === 5_000_000n && invoicePaid(ctx.invoice, ctx.incoming) &&
+  ctx.invoice.tokenId === dollar(ctx.wallet) && ctx.invoice.amount === dollars(ctx.wallet, 5n) && invoicePaid(ctx.invoice, ctx.incoming) &&
   (ctx.incoming?.height ?? -1) > ctx.before.frameHeight && (ctx.incoming?.height ?? Infinity) <= ctx.wallet.frameHeight &&
-  signedBalance(ctx.wallet) >= signedBalance(ctx.before) + 5_000_000n;
+  signedBalance(ctx.wallet) >= signedBalance(ctx.before) + dollars(ctx.wallet, 5n);
 
 /**
  * Both chapters require this sender's same runtime/entity/hashlock/token/amount

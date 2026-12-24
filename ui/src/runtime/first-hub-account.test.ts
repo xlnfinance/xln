@@ -1,4 +1,5 @@
 import { afterAll, expect, mock, spyOn, test } from 'bun:test';
+import { usdReferenceTokens } from '../testing/account';
 import type { VaultMeta } from './store';
 import type { WalletSetup } from './wallet-setup';
 
@@ -59,8 +60,9 @@ const hubId = `0x${'ab'.repeat(32)}`;
 const strangerId = `0x${'12'.repeat(32)}`;
 const entityId = `0x${'cd'.repeat(32)}`;
 const signerId = `0x${'ef'.repeat(20)}`;
-const ownHub = { entityId: hubId, name: 'H1', online: true, operator: true };
-const stranger = { entityId: strangerId, name: 'A', online: true, operator: false };
+const network = { chainId: 31337, depositoryAddress: `0x${'aa'.repeat(20)}` };
+const ownHub = { ...network, entityId: hubId, name: 'H1', online: true, operator: true };
+const stranger = { ...network, entityId: strangerId, name: 'A', online: true, operator: false };
 const stackWith = (...hubs: Stack['hubs']): Stack => ({
   apiBase: 'http://localhost',
   relayUrl: 'ws://localhost/relay',
@@ -69,7 +71,12 @@ const stackWith = (...hubs: Stack['hubs']): Stack => ({
   hubs,
 }) as unknown as Stack;
 const stack = stackWith(ownHub);
-const env = { state: { eReplicas: new Map() }, runtimeMempool: { runtimeTxs: [], entityInputs: [] } } as unknown as Env;
+/** The Entity of a new wallet: its network names its dollar, as the committed configuration of a real one does. */
+const owner = { mempool: [], state: { config: { jurisdiction: { ...network, usdReferenceTokens } }, accounts: new Map() } };
+const env = {
+  state: { eReplicas: new Map([[`${entityId}:${signerId}`, owner]]) },
+  runtimeMempool: { runtimeTxs: [], entityInputs: [] },
+} as unknown as Env;
 const envWith = (replica: object): Env =>
   ({ ...env, state: { eReplicas: new Map([[`${entityId}:${signerId}`, { mempool: [], ...replica }]]) } }) as unknown as Env;
 const xlnWith = (connected: () => boolean, bootstrapEntityRoutes?: (ids: string[], ms: number) => Promise<boolean>) =>
@@ -171,11 +178,10 @@ test('only the chosen hubs are opened, never a stranger or another hub by itself
   // A chosen hub that left the directory meanwhile is not replaced by the one that is left.
   expect(await routed([stranger], [hubId])).toEqual([]);
   // Hubs of other networks belong to the other Entities of this wallet.
-  const network = { chainId: 31337, depositoryAddress: `0x${'aa'.repeat(20)}` };
   const elsewhere = { ...network, chainId: 31338 };
-  const owner = envWith({ state: { config: { jurisdiction: network }, accounts: new Map() } });
-  expect(await routed([{ ...ownHub, ...network }], [hubId], owner)).toEqual([[hubId]]);
-  expect(await routed([{ ...ownHub, ...elsewhere }], [hubId], owner)).toEqual([]);
+  const here = envWith({ state: { config: { jurisdiction: network }, accounts: new Map() } });
+  expect(await routed([ownHub], [hubId], here)).toEqual([[hubId]]);
+  expect(await routed([{ ...ownHub, ...elsewhere }], [hubId], here)).toEqual([]);
 });
 
 test('a chosen hub that went offline is named and never replaced', async () => {
@@ -216,6 +222,18 @@ test('a backup of an ended test network is refused, and a real network never mak
   assertNetworkGoesOn(copyOf(chain(1, 'a')), on(chain(31337, 'b')));
   assertNetworkGoesOn(copyOf(chain(31337, 'a')), on(chain(1, 'b')));
   assertNetworkGoesOn(copyOf(chain(1, 'a')), on(chain(1, 'b')));
+});
+
+test('the first Account opens in the dollar of its network, and not at all where the network names none', async () => {
+  const onNetwork = (references: readonly unknown[]) =>
+    envWith({ state: { config: { jurisdiction: { ...network, usdReferenceTokens: references } }, accounts: new Map() } });
+  const slow = () => xlnWith(() => true, async () => false);
+  const ended = await attempt(slow(), onNetwork(usdReferenceTokens.slice(1)), stack, setup, () => sends.length === 0);
+  expect(isChainCatchupCancelled(ended)).toBe(true);
+  expect(sends[0]!.entityInputs[0]!.entityTxs[0]!.data).toMatchObject({ tokenId: 3, creditAmount: 50_000_000_000n });
+  expect(await attempt(slow(), onNetwork(usdReferenceTokens.slice(1, 2)), stack, setup, () => true)).toBeNull();
+  expect(sends).toEqual([]);
+  expect(shown).toEqual(['This network names no dollar asset, so no account with H1 opened by itself. Open it from Home and choose the currency.']);
 });
 
 test('a session replaced during the hub handshake cannot send a proposal', async () => {

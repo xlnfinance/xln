@@ -223,8 +223,7 @@ export async function financialCommand(
       return readPaymentRequest(command, wallet);
     case 'faucet':
       if (command['testCredit'] !== true) throw new Error('Accept test credit before requesting test money.');
-      await receiveTestMoney(wallet, onStage);
-      return { message: '100 test USDC received' };
+      return { message: `100 test ${await receiveTestMoney(wallet, onStage)} received` };
     case 'quotePayment':
       ticket = null;
       return payment(command, wallet);

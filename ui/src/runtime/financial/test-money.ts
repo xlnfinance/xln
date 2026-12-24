@@ -12,6 +12,8 @@ import { CreditLimitFullError } from './credit-limit';
 import { collateralFee, counterpartyFeePolicy } from './manage';
 import { passedLimit } from './receive-capacity';
 import { getTokenMeta, knownTokenIds } from '../token-meta';
+import { walletMoney } from '../money-asset';
+import type { TokenId } from '@xln/core/protocol/units';
 
 /** Only a network whose money is worthless may offer test money; elsewhere the words would describe real funds. */
 export const offersTestMoney = (chainId: number | undefined): boolean => VALUELESS_CHAIN_IDS.has(Number(chainId));
@@ -62,15 +64,16 @@ const snapshotFaucetAccount = (
   xln: NonNullable<ReturnType<typeof peekXLN>>,
   doc: AccountReplica,
   entityId: string,
+  tokenId: TokenId,
 ): FaucetAccountSnapshot => {
-  const delta = doc.state.deltas.get(1);
+  const delta = doc.state.deltas.get(tokenId);
   const isLeft = entityId.toLowerCase() === doc.state.leftEntity.toLowerCase();
   const derived = delta ? xln.deriveDelta(delta, isLeft) : null;
   return {
     currentHeight: Number(doc.currentHeight ?? 0),
     balance: derived ? accountNetBalance(derived) : 0n,
     outPeerCredit: derived ? derived.outPeerCredit : 0n,
-    requestedRebalance: doc.state.requestedRebalance.get(1) ?? 0n,
+    requestedRebalance: doc.state.requestedRebalance.get(tokenId) ?? 0n,
     outCollateral: derived ? derived.outCollateral : 0n,
     jNonce: Number(doc.state.jNonce ?? 0),
   };
@@ -80,22 +83,26 @@ export const expectedRebalanceFeeBound = (
   doc: AccountReplica,
   entityId: string,
   projectedOutPeerCredit: bigint,
+  tokenId: TokenId,
 ): bigint => {
   const isLeft = entityId.toLowerCase() === doc.state.leftEntity.toLowerCase();
-  const policy = counterpartyFeePolicy(doc, isLeft, 1);
+  const policy = counterpartyFeePolicy(doc, isLeft, tokenId);
   return policy ? collateralFee(policy, projectedOutPeerCredit) : 0n;
 };
 
-export async function receiveTestMoney(wallet: WalletView, onStage: (stage: string) => void, creditSubmitted = false): Promise<void> {
+export async function receiveTestMoney(wallet: WalletView, onStage: (stage: string) => void, creditSubmitted = false): Promise<string> {
   if (!offersTestMoney(wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId))
     throw new Error('Test funds are unavailable on this network.');
   const hub = faucetHub(wallet.accounts);
   if (!hub) throw new Error('Connect a hub before receiving test money.');
-  if (!knownTokenIds().some(tokenId => tokenId === 1)) throw new Error('The test faucet asset is not registered on this network.');
-  const token = getTokenMeta(1);
+  const money = walletMoney(wallet);
+  if (!money) throw new Error('This network names no dollar asset, so it has no test money.');
+  const { tokenId } = money;
+  if (!knownTokenIds().includes(tokenId)) throw new Error('The test faucet asset is not registered on this network.');
+  const token = getTokenMeta(tokenId);
   const amount = parseAmount('100', token.decimals);
   // The hub does not know this limit: it would sign, and the own wallet would refuse its frame.
-  const ownLimit = passedLimit(hub.creditorPolicy, hub.tokens.find(row => row.tokenId === 1), 1, amount, {
+  const ownLimit = passedLimit(hub.creditorPolicy, hub.tokens.find(row => row.tokenId === tokenId), tokenId, amount, {
     referenceTokens: wallet.frame?.activeEntity?.core?.config.jurisdiction?.usdReferenceTokens,
     catalog: useApp.getState().tokenCatalog,
   });
@@ -108,7 +115,7 @@ export async function receiveTestMoney(wallet: WalletView, onStage: (stage: stri
   const input = {
     ownerEntityId: entityId,
     counterpartyEntityId: hub.counterpartyId,
-    tokenId: 1,
+    tokenId,
     requiredInboundAmount: amount,
     collateralPercent: 0,
     creditBufferBps: 0 as const,
@@ -145,8 +152,8 @@ export async function receiveTestMoney(wallet: WalletView, onStage: (stage: stri
   if (plan.status !== 'ready') {
     throw new CreditLimitFullError(hub.counterpartyId, `${hub.label} needs more capacity to receive 100 ${token.symbol}.`);
   }
-  const before = snapshotFaucetAccount(xln, doc, entityId);
-  const rebalanceFeeBound = expectedRebalanceFeeBound(doc, entityId, before.outPeerCredit + amount);
+  const before = snapshotFaucetAccount(xln, doc, entityId, tokenId);
+  const rebalanceFeeBound = expectedRebalanceFeeBound(doc, entityId, before.outPeerCredit + amount, tokenId);
   const env = getEmbeddedEnv();
   if (env && !xln.getP2P(env)?.isConnected()) throw new Error('The wallet is offline and is trying to connect again. Try again when it is back online.');
   if (requireAdapter() !== adapter || !adapter.commandReady) throw new Error('Wallet connection changed.');
@@ -157,7 +164,7 @@ export async function receiveTestMoney(wallet: WalletView, onStage: (stage: stri
     signerId: wallet.signerId,
     runtimeId: adapter.runtimeId,
     hubEntityId: hub.counterpartyId,
-    tokenId: 1,
+    tokenId,
     tokenSymbol: token.symbol,
     amount: '100',
   });
@@ -165,12 +172,13 @@ export async function receiveTestMoney(wallet: WalletView, onStage: (stage: stri
   await waitFor(
     async () => {
       const latestDoc = await readReplica();
-      const afterFeeBound = expectedRebalanceFeeBound(latestDoc, entityId, before.outPeerCredit + amount);
+      const afterFeeBound = expectedRebalanceFeeBound(latestDoc, entityId, before.outPeerCredit + amount, tokenId);
       const effectiveFeeBound = afterFeeBound > rebalanceFeeBound ? afterFeeBound : rebalanceFeeBound;
-      return isFaucetDeliveryConfirmed(before, snapshotFaucetAccount(xln, latestDoc, entityId), amount, effectiveFeeBound);
+      return isFaucetDeliveryConfirmed(before, snapshotFaucetAccount(xln, latestDoc, entityId, tokenId), amount, effectiveFeeBound);
     },
     'confirmed test payment',
     30_000,
     250,
   );
+  return token.symbol;
 }

@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import type { AccountView, WalletView } from '../runtime/views';
 import { prepareDom } from '../testing/dom';
+import { usdReferenceTokens } from '../testing/account';
 import { account, context, owner, step, wallet } from './fixtures';
 import { FIRST_STEPS } from './first-steps';
 
@@ -11,7 +12,7 @@ prepareDom();
 
 const network = { depositoryAddress: `0x${'dd'.repeat(20)}`, chainId: 31337 };
 const core = {
-  config: { jurisdiction: network, validators: ['signer'] },
+  config: { jurisdiction: { ...network, usdReferenceTokens }, validators: ['signer'] },
   reserves: new Map(),
   debtTotals: { outgoing: new Map(), incoming: new Map() },
 };

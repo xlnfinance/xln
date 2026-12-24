@@ -328,7 +328,8 @@ type AppState = {
 
   routeDiscovery: 'relay' | 'local';
   setRouteDiscovery: (source: 'relay' | 'local') => void;
-  selectedTokenId: TokenId;
+  /** The token that the person chose last. Null until then: a form starts with the dollar of its network. */
+  selectedTokenId: TokenId | null;
   setSelectedTokenId: (tokenId: number) => void;
 
   toasts: Toast[];
@@ -541,7 +542,7 @@ export const useApp = create<AppState>((set, get) => ({
     localStorage.setItem(ROUTE_DISCOVERY_KEY, routeDiscovery);
     set({ routeDiscovery });
   },
-  selectedTokenId: asTokenId(1),
+  selectedTokenId: null,
   setSelectedTokenId: tokenId => set({ selectedTokenId: asTokenId(tokenId) }),
 
   lastFailure: '',

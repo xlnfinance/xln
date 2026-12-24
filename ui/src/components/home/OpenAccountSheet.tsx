@@ -20,7 +20,7 @@ import { gossipProfile, knownHubRole } from '../../runtime/financial/roles';
 import { automaticCollateralNote, collateralPolicyInputs, expectedHubFee } from '../../runtime/financial/collateral-policy';
 import { hasDollarRate } from '../../runtime/financial/prices';
 import { formatMoney, parseAmount, shortId, amountInputText, signableAmount } from '../../runtime/format';
-import { getTokenMeta } from '../../runtime/token-meta';
+import { useStartToken, getTokenMeta } from '../../runtime/token-meta';
 import type { AccountView, WalletView } from '../../runtime/views';
 import type { RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
 import { useAdapterRead, useSubmission } from '../../runtime/hooks';
@@ -99,7 +99,7 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
   }, []);
   const commandReady = useApp(s => s.commandReady);
   const toast = useApp(s => s.toast);
-  const selectedTokenId = useApp(s => s.selectedTokenId);
+  const selectedTokenId = useStartToken(wallet);
   const [targetId, setTargetId] = useState('');
   const [directory, setDirectory] = useState<HubDirectoryEntry[] | null | undefined>(null);
   useEffect(() => {

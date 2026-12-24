@@ -47,7 +47,7 @@ function useHubSamples(stack: string, tokenId: number, decimals: number, local: 
   useEffect(() => {
     const runtime = peekXLN();
     setSamples(new Map());
-    if (!runtime || !stack || tokenId !== 1 || (local && !revision)) return;
+    if (!runtime || !stack || (local && !revision)) return;
     const cancel = new AbortController();
     const signal = AbortSignal.any([cancel.signal, AbortSignal.timeout(5_000)]);
     let expiry: ReturnType<typeof setTimeout>;

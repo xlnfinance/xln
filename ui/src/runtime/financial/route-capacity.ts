@@ -15,7 +15,7 @@ export function hubSamples(
 	derive: typeof deriveDelta, now = Date.now(),
 ) {
 	const samples = new Map<string, HubSample>();
-	if (!stack || token !== 1 || !Number.isInteger(decimals) || decimals < 0 || decimals > 77) return samples;
+	if (!stack || !Number.isInteger(decimals) || decimals < 0 || decimals > 77) return samples;
 	const peers = hubs.filter(hub => hub.online && hub.operator && hub.chainId && VALUELESS_CHAIN_IDS.has(hub.chainId)
 		&& hub.depositoryAddress && getJurisdictionStackId(hub) === stack);
 	const ids = new Set(peers.map(hub => hub.entityId));

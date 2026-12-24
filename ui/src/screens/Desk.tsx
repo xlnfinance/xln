@@ -10,6 +10,7 @@ import { Orderbook } from '../components/Orderbook';
 import { useApp } from '../runtime/store';
 import { formatLimit, formatMoney, formatSigned, formatUsd } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
+import { walletMoney } from '../runtime/money-asset';
 import { usdOf } from '../runtime/financial/prices';
 import { walletPositionUsd } from '../runtime/financial/lending-balance';
 import { useOrderbook } from '../runtime/financial/orderbook';
@@ -18,7 +19,6 @@ import { usePartialBalance, useWallet } from '../runtime/views';
 import { ActivityRow } from '../components/history/ActivityRow';
 import { Loading } from '../components/Loading';
 
-const USDC = 1;
 const WETH = 2;
 
 /**
@@ -39,10 +39,11 @@ export function Desk() {
   const recent = useMovements(entityId, USER_ACTIVITY_TYPES, 40, accountIds);
   const movements = recent.movements.filter(movement => !movement.technical).slice(0, 8);
   const hub = wallet.accounts.find(account => account.isHub && !account.disputed);
+  const quote = walletMoney(wallet);
   const book = useOrderbook({
-    hubId: hub?.counterpartyId ?? '',
+    hubId: quote ? hub?.counterpartyId ?? '' : '',
     tokenA: WETH,
-    tokenB: USDC,
+    tokenB: quote?.tokenId ?? 0,
     ownEntityId: wallet.entityId,
     summaries: wallet.summaries,
     baseDecimals: getTokenMeta(WETH).decimals,
@@ -263,7 +264,7 @@ export function Desk() {
                 : <p className="note" style={{ padding: '6px 0' }}>No activity yet.</p>) : null}
             </div>
             <div>
-              {hub ? (
+              {quote === null ? <p className="note" role="status">This network names no dollar asset, so there is no market to show here.</p> : hub ? (
                 <div className="card">
                   <Orderbook
                     book={book}

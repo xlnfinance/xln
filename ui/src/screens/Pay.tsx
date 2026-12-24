@@ -30,7 +30,7 @@ import { useAnswer, useSending } from '../runtime/open-forms';
 import { useApp } from '../runtime/store';
 import { DELIVERY_OPTIONS, eligibleRoutes, quotePaymentRoutes, routeModeError, submitPayment, type PaymentRouteQuote } from '../runtime/financial/payments';
 import { amountInputText, formatExactMoney, formatLimit, parseAmount, shortId, signableAmount } from '../runtime/format';
-import { getTokenMeta, knownTokenIds } from '../runtime/token-meta';
+import { useStartToken, getTokenMeta, knownTokenIds } from '../runtime/token-meta';
 import { LIMITS } from '@xln/core/config/constants';
 import { displayEntityName, useWallet } from '../runtime/views';
 import { Loading } from '../components/Loading';
@@ -62,11 +62,11 @@ export function Pay() {
 	const location = useLocation();
 	const [params] = useSearchParams();
 	const entityId = useApp(s => s.activeEntityId);
-	const selectedTokenId = useApp(s => s.selectedTokenId);
 	const setSelectedTokenId = useApp(s => s.setSelectedTokenId);
 	const toast = useApp(s => s.toast);
 	const commandReady = useApp(s => s.commandReady);
 	const wallet = useWallet(entityId);
+	const selectedTokenId = useStartToken(wallet);
 
 	const [toText, setToText] = useAnswer('pay.toText', params.get('to')?.toLowerCase() ?? '');
 	const [pickedEntityId, setPickedEntityId] = useAnswer<string | null>('pay.pickedEntityId', null);
@@ -75,7 +75,9 @@ export function Pay() {
 	const [invoiceError, setInvoiceError] = useState<string | null>(null);
 	const [handleResolution, setHandleResolution] = useState<HandleResolution | null>(null);
 	const [amountText, setAmountText] = useAnswer('pay.amountText', params.get('amount') ?? '');
-	const [tokenId, setTokenId] = useAnswer('pay.tokenId', Number(params.get('token') ?? selectedTokenId) || selectedTokenId);
+	// Only what the person or the link named is kept; else it follows the network, which may still be loading.
+	const [namedTokenId, setTokenId] = useAnswer<number | null>('pay.tokenId', Number(params.get('token')) || null);
+	const tokenId = namedTokenId ?? selectedTokenId;
 	const [deliveryMode, setDeliveryMode] = useAnswer<PaymentDeliveryMode>('pay.deliveryMode', paymentMode(params.get('mode')));
 	const [description, setDescription] = useAnswer('pay.description', params.get('desc') ?? '');
 	const [noteOpen, setNoteOpen] = useAnswer('pay.noteOpen', Boolean(params.get('desc')));

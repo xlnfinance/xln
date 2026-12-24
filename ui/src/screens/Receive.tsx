@@ -20,7 +20,7 @@ import { useApp } from '../runtime/store';
 import { formatMoney } from '../runtime/format';
 import { useReceipts } from '../runtime/financial/receipt-state';
 import { jurisdictionRef } from '../runtime/financial/swap';
-import { getTokenMeta, knownTokenIds } from '../runtime/token-meta';
+import { useStartToken, getTokenMeta, knownTokenIds } from '../runtime/token-meta';
 import { useWallet } from '../runtime/views';
 import { getDesktopBridge } from '../runtime/desktop';
 import { DESKTOP_WALLET_PAYMENT_HINT, WALLET_PAYMENT_HINT } from './invoice-checkout';
@@ -60,9 +60,9 @@ function PaidNotice({ meta }: { meta: Meta }) {
  */
 export function Receive() {
 	const entityId = useApp(s => s.activeEntityId) ?? '';
-	const tokenId = useApp(s => s.selectedTokenId);
 	const setTokenId = useApp(s => s.setSelectedTokenId);
 	const wallet = useWallet(entityId || null);
+	const tokenId = useStartToken(wallet);
 	const [amountText, setAmountText] = useAnswer('receive.amountText', '');
 	const [description, setDescription] = useAnswer('receive.description', '');
 	const [accountId, setAccountId] = useAnswer('receive.accountId', '');

@@ -1,6 +1,8 @@
 import { WALLET_LESSONS } from '@xln/frontend/lib/tutorial/curriculum';
 import { formatDuration } from '../runtime/financial/sovereignty';
 import type { TourContext, TourStep } from './steps';
+import { walletMoney } from '../runtime/money-asset';
+import { wholeUsdToAnchoredAmount } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
 import {
   claims,
   closedClaim,
@@ -30,7 +32,8 @@ type Exercise = {
   skipReason?: (ctx: TourContext) => string;
 };
 const noReserve = (ctx: TourContext) =>
-  reserve(ctx.wallet) < 5_000_000n
+  walletMoney(ctx.wallet) === null ? 'This network names no dollar asset, so this lesson cannot be checked here.'
+  : reserve(ctx.wallet) < wholeUsdToAnchoredAmount(walletMoney(ctx.wallet)!, 5n)
     ? 'You need 5 USDC in Reserve and some test money for network fees. Get both in Assets: test money in an account does not count.'
     : '';
 const noLoan = (ctx: TourContext) =>

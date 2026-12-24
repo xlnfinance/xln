@@ -9,6 +9,8 @@ import { lockEmbeddedRuntime, requireAdapter } from '../../runtime/adapter';
 import { faucetHub, needsFaucetCredit, receiveTestMoney } from '../../runtime/financial/test-money';
 import { withPerfWatchdog } from '../../runtime/perf-watchdog';
 import { getTokenMeta } from '../../runtime/token-meta';
+import { walletMoney } from '../../runtime/money-asset';
+import { asTokenId } from '@xln/core/protocol/units';
 import { OpenAccountSheet } from './OpenAccountSheet';
 
 export const formatFaucetError = (raw: string): string =>
@@ -27,7 +29,9 @@ export function TestMoney({ wallet }: { wallet: WalletView }) {
   const opening = useApp(state => state.openingFirstHub.includes(wallet.entityId));
   const isTestWallet = useApp(state => state.vaults.some(v => v.id === state.activeVaultId && v.kind === 'test'));
   const catalog = useApp(state => state.tokenCatalog);
-  const { symbol, decimals, verified } = getTokenMeta(1, catalog);
+  const money = walletMoney(wallet);
+  const tokenId = money?.tokenId ?? asTokenId(0);
+  const { symbol, decimals, verified } = getTokenMeta(tokenId, catalog);
   const amount = parseAmount('100', decimals);
   const hub = faucetHub(wallet.accounts);
   const unconfirmed = !hub && wallet.accounts.some(account => account.isHub && !account.disputed);
@@ -40,7 +44,7 @@ export function TestMoney({ wallet }: { wallet: WalletView }) {
   const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
   const [choosing, setChoosing] = useState(false);
-  const inbound = hub?.tokens.find(t => t.tokenId === 1)?.derived.inCapacity ?? 0n;
+  const inbound = hub?.tokens.find(t => t.tokenId === tokenId)?.derived.inCapacity ?? 0n;
   const needsCredit = hub && verified && !busy && !opening && needsFaucetCredit(hub.doc, inbound, amount);
   const waiting = hub && inbound < amount && !needsCredit;
   const receive = async (creditSubmitted = false) => {
@@ -80,6 +84,8 @@ export function TestMoney({ wallet }: { wallet: WalletView }) {
         >
           Create a new test wallet
         </button>
+      ) : money === null ? (
+        <p role="status" data-testid="test-money-none">This network names no dollar asset, so it has no test money.</p>
       ) : needsCredit && hub ? (
         <ReceiveCapacity
           account={hub.doc.state}
@@ -88,7 +94,7 @@ export function TestMoney({ wallet }: { wallet: WalletView }) {
           counterpartyEntityId={hub.counterpartyId}
           accountLabel={hub.label}
           jurisdiction={wallet.jurisdiction}
-          tokenId={1}
+          tokenId={tokenId}
           requiredAmount={amount}
           onCreditReady={() => receive(true)}
         />
@@ -104,7 +110,7 @@ export function TestMoney({ wallet }: { wallet: WalletView }) {
           {busy ? stage || 'Checking account…' : !verified ? 'Checking asset…' : waiting ? 'Connecting…' : `Get 100 test ${symbol}`}
         </button>
       )}
-      {hub && (
+      {hub && money !== null && (
         <p className="note">From {hub.label}, over your credit line. No real value.</p>
       )}
       {done && (
