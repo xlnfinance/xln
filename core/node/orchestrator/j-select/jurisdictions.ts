@@ -337,7 +337,7 @@ export const hasSecondaryJurisdictions = (config: OrchestratorJurisdictionsConfi
   const payload = parseShardJurisdictions(readFileSync(config.shardJurisdictionsPath, 'utf8'), code);
   return slots.every(slot => {
     const [, entry] = entryOfSlot(payload, config.rpcUrls, slot);
-    return entry['status'] === 'active' && Boolean(entry.contracts?.depository && entry.contracts.entityRegistry);
+    return (entry['status'] ?? 'active') === 'active' && Boolean(entry.contracts?.depository && entry.contracts.entityRegistry);
   });
 };
 

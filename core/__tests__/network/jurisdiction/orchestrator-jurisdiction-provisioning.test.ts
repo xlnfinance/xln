@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import { readdirSync, statSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { safeStringify } from '../../../protocol/serialization';
 
 import type { JAdapter } from '../../../jurisdiction/adapter/types';
@@ -21,6 +21,7 @@ import {
   provisionPrimaryRpcJurisdictionStack,
   readShardJurisdictions,
   resetLocalAnvilChains,
+  seedShardJurisdictions,
   syncCanonicalJurisdictionsFromShard,
   type OrchestratorJurisdictionsConfig,
 } from '../../../node/orchestrator/j-select/jurisdictions';
@@ -655,6 +656,51 @@ test('the list of networks has no fixed length: a later one needs its entry and 
     await rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   }
 }, 180_000);
+
+test('the shipped lists hold the second network before the first deploy, so a reset needs no saved file', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'xln-shipped-networks-'));
+  const saved = process.env['XLN_JURISDICTIONS_PATH'];
+  const config: OrchestratorJurisdictionsConfig = {
+    shardJurisdictionsPath: join(root, 'shard.json'),
+    rpcUrls: { 1: 'http://127.0.0.1:8545', 2: 'http://127.0.0.1:8546' },
+  };
+  try {
+    for (const shipped of ['jurisdictions/jurisdictions.json', 'packages/npm/xlnfinance/config/jurisdictions.json']) {
+      process.env['XLN_JURISDICTIONS_PATH'] = resolve(import.meta.dir, '../../../..', shipped);
+      seedShardJurisdictions(config);
+      const { jurisdictions } = JSON.parse(await readFile(config.shardJurisdictionsPath, 'utf8'));
+      expect(Object.values(jurisdictions).filter(entry => (entry as { rpc: string }).rpc === '/rpc2')).toHaveLength(1);
+      expect(jurisdictions['tron'].rpc).toBe('/rpc2');
+    }
+  } finally {
+    if (saved === undefined) delete process.env['XLN_JURISDICTIONS_PATH'];
+    else process.env['XLN_JURISDICTIONS_PATH'] = saved;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('a restart with kept state reads the list of the previous release and names an entry that is lost', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'xln-kept-networks-'));
+  const config: OrchestratorJurisdictionsConfig = {
+    shardJurisdictionsPath: join(root, 'shard.json'),
+    rpcUrls: { 1: 'http://127.0.0.1:8545', 2: 'http://127.0.0.1:8546' },
+  };
+  const contracts = Object.fromEntries(['account', 'depository', 'entityRegistry', 'clauseEvaluator']
+    .map((key, index) => [key, `0x${String(index + 1).repeat(40)}`]));
+  const arrakis = { name: 'Testnet', chainId: 31_337, rpc: '/rpc', status: 'active', contracts };
+  const tron = { name: 'Tron', chainId: 31_338, rpc: '/rpc2', contracts };
+  const keep = (jurisdictions: object) => writeFile(config.shardJurisdictionsPath, JSON.stringify({ version: '1', jurisdictions }));
+  try {
+    await keep({ arrakis, tron: { ...tron, status: 'active' } });
+    expect(hasSecondaryJurisdictions(config)).toBe(true);
+    // An entry without a state is a running one, as for every other reader of the list.
+    await keep({ arrakis, tron });
+    expect(hasSecondaryJurisdictions(config)).toBe(true);
+    // Nothing writes an entry into a kept list, so waiting for it could only end in a timeout without a reason.
+    await keep({ arrakis });
+    expect(() => hasSecondaryJurisdictions(config)).toThrow('RPC2_JURISDICTION_NOT_CONFIGURED');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
 
 test('a chain with its own validators is checked and never cleared or deployed to', async () => {
   const root = await mkdtemp(join(tmpdir(), 'xln-external-network-'));

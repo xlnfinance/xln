@@ -21,7 +21,7 @@ chain 391337, a 30-second block and an older build of our contracts. To open it:
    `jurisdictions/jurisdictions.json`.
 4. Give the server the address of a node: `ANVIL_RPC3=http://127.0.0.1:19451`. A start that resets the testnet checks
    the chain number and the contract code, then marks the entry active. It never resets or deploys to this chain.
-   A start that keeps its state checks nothing and changes nothing, so it does not open XLN.
+   A start that keeps its state does not open XLN: with the address and a pending entry it stops with `JURISDICTIONS_STALLED`.
 5. Decide how wallets reach it. The adapter accepts chain 391337 only from a full node on the same machine
    (`XLNC_LOCAL_FULL_NODE_REQUIRED`), so a browser wallet cannot join through the site. This is an owner decision.
 
