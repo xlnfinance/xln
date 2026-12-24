@@ -35,7 +35,7 @@
 </script>
 
 <svelte:head>
-  <title>xln — demos</title>
+  <title>Demos | xln</title>
 </svelte:head>
 
 <main class="lobby" data-testid="demo-lobby">

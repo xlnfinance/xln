@@ -3,7 +3,7 @@
 </script>
 
 <svelte:head>
-  <title>RCPAN — provable bilateral accounts | xln</title>
+  <title>RCPAN, provable bilateral accounts | xln</title>
   <meta
     name="description"
     content="Explore the same bilateral account network as FCUAN and RCPAN: proofs, shared collateral, programmable disputes, and bounded counterparty risk."

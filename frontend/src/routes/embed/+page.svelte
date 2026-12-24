@@ -131,7 +131,7 @@
 </script>
 
 <svelte:head>
-  <title>xln — {demoTitle ? `${demoTitle} scenario` : 'Embedded Workspace'}</title>
+  <title>{demoTitle ? `${demoTitle} scenario` : 'Embedded workspace'} | xln</title>
 </svelte:head>
 
 {#if scenarioError}

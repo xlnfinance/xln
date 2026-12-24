@@ -248,7 +248,7 @@
 </script>
 
 <svelte:head>
-  <title>XLN Entity Explorer</title>
+  <title>xln Entity Explorer</title>
 </svelte:head>
 
 <div class="page">

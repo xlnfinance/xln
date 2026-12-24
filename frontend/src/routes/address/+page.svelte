@@ -107,7 +107,7 @@
 </script>
 
 <svelte:head>
-  <title>XLN Address Directory</title>
+  <title>xln Address Directory</title>
 </svelte:head>
 
 <div class="page">

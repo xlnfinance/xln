@@ -27,7 +27,7 @@
   ] as const;
 </script>
 
-<svelte:head><title>Tools · XLN</title></svelte:head>
+<svelte:head><title>Tools | xln</title></svelte:head>
 <svelte:window onkeydown={event => { if (showDelta && event.key === 'Escape') closeDelta(); }} />
 
 <div class="tools">
