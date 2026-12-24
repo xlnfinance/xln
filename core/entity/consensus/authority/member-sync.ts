@@ -238,6 +238,8 @@ const wakeHeldSeat = async (context: ApplyEntityInputContext): Promise<ApplyEnti
   const { memberSync: sync, state } = workingReplica;
   if (!sync) return noopEntityConsensusInput(context, 'BOARD_SYNC_NOT_HELD');
   const { asked } = sync;
+  // A connection may have started the series after this wake was queued. Every question gets its whole ten seconds.
+  if (asked && env.state.timestamp < asked.last + ASK_AGAIN_MS) return noopEntityConsensusInput(context, 'BOARD_SYNC_NOT_DUE');
   if (await endHold(context, asked !== undefined && asked.times >= QUESTIONS_BEFORE_SILENCE)) {
     return commitEntityConsensusInput(context);
   }

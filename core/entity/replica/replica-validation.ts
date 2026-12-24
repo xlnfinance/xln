@@ -151,7 +151,8 @@ const validateMemberSync = (value: unknown, context: string): void => {
   if (sync['asked'] !== undefined) {
     const asked = validateObject(sync['asked'], code);
     requireExactBoundaryKeys(asked, ['since', 'last', 'times'], [], code);
-    for (const field of ['since', 'last', 'times']) requireBoundaryInteger(asked[field], code);
+    requireBoundaryInteger(asked['last'], code, requireBoundaryInteger(asked['since'], code));
+    requireBoundaryInteger(asked['times'], code, 1);
   }
   for (const [seat, height] of validateMapInstance(sync['answers'], `${context}.answers`)) {
     validateString(seat, `${context}.answers.key`);

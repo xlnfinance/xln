@@ -96,11 +96,13 @@ Silence and unproven claims therefore cost one minute of a running Runtime. A pr
 
 One limit is accepted. If the old board certifies a frame in the seconds before its own watchers show the activation, and no seat of the new board gets that frame within the minute that it asks for it, the new board certifies the activation at the same height. No rule removes this without giving the outgoing board a veto, and shareholders replace a board exactly when it must have none. The loss is bounded: the old board signed those payments itself, a peer can prove them in a dispute for seven days, and the new board learns the result from the chain.
 
-Four smaller limits follow. Until the first frame of the new board, a quorum of the outgoing board still decides what the books are, so it can also hold the new seats with a frame whose books it keeps. It had the whole company during the one-day delay anyway. And the order to ask after the import of a recording is not stored before the first new frame: a Runtime that stops between the two loses it.
+Five smaller limits follow. Until the first frame of the new board, a quorum of the outgoing board still decides what the books are, so it can also hold the new seats with a frame whose books it keeps. It had the whole company during the one-day delay anyway. And the order to ask after the import of a recording is not stored before the first new frame: a Runtime that stops between the two loses it.
 
 A seat that the board replaced and that comes back from a backup while it holds an open vote to commit counts as an absent seat, for one day at most. It stays held and does not help to finish that frame, because the backup may be older than a later vote of its own.
 
 A device that is awake but has no network counts its questions although nobody could hear them. Its wallet has just read the chain, so its network worked seconds before.
+
+A new board that shares no member with the old one cannot start while the whole old board is away and the unfinalized chain history of the company is larger than one frame may carry (10 MiB, tens of thousands of events): the first part belongs to the old board.
 
 ---
 

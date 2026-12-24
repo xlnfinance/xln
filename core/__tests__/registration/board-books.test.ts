@@ -348,6 +348,7 @@ test('an answer to an earlier question releases nobody', async () => {
   await company.ask(c, { lost: ({ signerId }) => signerId !== company.seat('C') });
   for (const answer of early) await receive(company, 'C', answer);
   expect(c.replica.memberSync).toBeDefined();
+  c.env.state.timestamp += 10_000;
   await company.ask(c);
   expectSame(company, 'ABC', 1);
 });
@@ -519,6 +520,24 @@ test('a member that reconnects again and again does not make the seat wait longe
   c.env.state.timestamp = asked + 60_000;
   await company.ask(c, { lost });
   expect(c.replica.memberSync).toBeUndefined();
+});
+
+test('a wake that was queued before a connection started the series is no second question', async () => {
+  const company = await openCompany('queued-wake');
+  await closeInfraDb(nodeOf(company, 'C').env);
+  const c = await company.join('C', 0, [], 4);
+  const lost = ({ signerId }: EntityOutput) => signerId !== company.seat('C');
+  const now = c.env.state.timestamp;
+  await company.deliver([
+    boardSyncInput(entityId, company.seat('C'), company.seat('A')) as EntityOutput, company.askOrder(c),
+  ], { lost });
+  expect(c.replica.memberSync?.asked).toEqual({ since: now, last: now, times: 1 });
+  c.env.state.timestamp += 9_999;
+  await company.ask(c, { lost });
+  expect(c.replica.memberSync?.asked?.times).toBe(1);
+  c.env.state.timestamp += 1;
+  await company.ask(c, { lost });
+  expect(c.replica.memberSync?.asked).toEqual({ since: now, last: now + 10_000, times: 2 });
 });
 
 test('a board that was replaced and came back in one page makes its seats ask', async () => {
