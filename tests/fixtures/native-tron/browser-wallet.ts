@@ -23,7 +23,7 @@ const hashes = Object.fromEntries(await Promise.all(evidenceFiles.map(async path
 await Bun.write(`${out}/fixture.json`, JSON.stringify({ data, chainId: graph.chainId, sourceBefore, hashes }));
 // Exercise the aggregate's actual shard-bound HTTP handler against this TVM,
 // independently of the standalone runtime server's process-global config.
-const { proxyNativeRest } = await import('../../../core/node/orchestrator/j-select/rpc-slots');
+const { proxyNativeRest } = await import('../../../core/node/orchestrator/proxy');
 const aggregate = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: request =>
   proxyNativeRest(request, { 'content-type': 'application/json' }, { shardJurisdictionsPath: jurisdictions, rpcUrls: {} }) });
 try {
