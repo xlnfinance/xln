@@ -7,13 +7,15 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
 etc=/etc
 
-# Each file is written once: an operator without root can run this script once with sudo, and every later rollout finds
-# the limits in place. Returns 0 only when it wrote the file.
+# A file is written only when it differs. An operator without root runs this script with sudo when a rollout asks for it:
+# once at first, and again after a release that changes a limit. Every rollout has to be able to read what root wrote.
+# Returns 0 only when it wrote the file.
+umask 022
 write_limit() {
   local path="$etc/$1" wanted="$2"
   if [ "$(cat "$path" 2>/dev/null)" = "$wanted" ]; then return 1; fi
   mkdir -p "${path%/*}" && printf '%s\n' "$wanted" > "$path" || {
-    echo "HOST_LOG_LIMIT_NOT_WRITTEN:$path: run scripts/lib/limit-host-logs.sh once as root" >&2
+    echo "HOST_LOG_LIMIT_NOT_WRITTEN:$path: run: sudo -H bash $PWD/scripts/lib/limit-host-logs.sh" >&2
     exit 1
   }
 }

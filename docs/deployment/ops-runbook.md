@@ -286,6 +286,10 @@ so each command refuses a host that runs the other stack.
    process arguments and Entity configuration.
 6. Let PM2 start the stack when the machine starts: [Start after a reboot of the machine](#start-after-a-reboot-of-the-machine).
    The list to save exists after the first run of the command below.
+7. Limit the logs of the host: `sudo -H bash ~/xln/scripts/lib/limit-host-logs.sh`. It writes size limits for journald and
+   nginx into `/etc`. A service user without root needs it again whenever a release changes a limit: the command below then
+   stops with `HOST_LOG_LIMIT_NOT_WRITTEN`, the running release goes on, and the message names the script to run. Take
+   that path, because `~/xln` still holds the older limits. Then repeat the command.
 
 Then, from a clean checkout of a published commit:
 

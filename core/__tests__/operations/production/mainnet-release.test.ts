@@ -236,13 +236,15 @@ test('the log limits are written once, and a host that refuses them is named bef
   const run = () => {
     const calls = join(home, 'calls');
     writeFileSync(calls, '');
-    const result = Bun.spawnSync({ cmd: ['/bin/bash', program], stdout: 'pipe', stderr: 'pipe', env: { PATH: `${join(home, 'bin')}:/usr/bin:/bin`, CALLS: calls } });
+    const result = Bun.spawnSync({ cmd: ['/bin/bash', '-c', 'umask 077; exec bash "$0"', program], stdout: 'pipe', stderr: 'pipe', env: { PATH: `${join(home, 'bin')}:/usr/bin:/bin`, CALLS: calls } });
     return { code: result.exitCode, err: result.stderr.toString(), calls: readFileSync(calls, 'utf8').split('\n').filter(Boolean) };
   };
   writeFileSync(join(home, 'etc'), 'not a folder');
   const refused = run();
   expect([refused.code, refused.calls]).toEqual([1, []]);
+  // The copy that refuses is the one to run: another checkout on the host can hold older limits.
   expect(refused.err).toContain('HOST_LOG_LIMIT_NOT_WRITTEN:');
+  expect(refused.err).toContain(`sudo -H bash ${program}\n`);
   rmSync(join(home, 'etc'));
 
   const first = run();
