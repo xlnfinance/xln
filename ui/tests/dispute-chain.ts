@@ -5,19 +5,20 @@ import { computeAccountKey } from '../../core/jurisdiction/adapter/events/contra
 import { decodeInt512 } from '../../core/protocol/crypto/abi-money';
 import { LOCAL_TEST_STACK_BASES } from '../../core/scripts/e2e/harness/local-test-port-lease';
 
-export function privateChain(baseURL: string | undefined): JsonRpcProvider {
-  const rpc = process.env['XLN_UI_DISPUTE_PRIVATE_RPC'];
+export function privateChain(baseURL: string | undefined, chainId: 31337 | 31338 = 31337): JsonRpcProvider {
+  const rpc = process.env[chainId === 31337 ? 'XLN_UI_DISPUTE_PRIVATE_RPC' : 'XLN_UI_DISPUTE_PRIVATE_SECONDARY_RPC'];
   const origin = process.env['XLN_UI_DISPUTE_PRIVATE_ORIGIN'];
   if (!rpc || !origin || baseURL !== origin) throw new Error('DISPUTE_ISOLATED_STAND_REQUIRED');
   const url = new URL(rpc);
-  const base = Number(url.port);
+  // The stand leases the port of the second chain right after the first one.
+  const base = Number(url.port) - (chainId - 31337);
   if (
     url.hostname !== '127.0.0.1' ||
     !LOCAL_TEST_STACK_BASES.some(port => port === base) ||
     origin !== `http://127.0.0.1:${base + 2}`
   )
     throw new Error('DISPUTE_PRIVATE_CLOCK_ENDPOINT_INVALID');
-  return new JsonRpcProvider(rpc, 31337, { staticNetwork: true, cacheTimeout: -1 });
+  return new JsonRpcProvider(rpc, chainId, { staticNetwork: true, cacheTimeout: -1 });
 }
 
 type Depository = ReturnType<typeof Depository__factory.connect>;

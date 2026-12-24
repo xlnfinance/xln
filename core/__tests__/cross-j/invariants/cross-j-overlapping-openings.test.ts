@@ -1,6 +1,10 @@
+import { getBookOrders } from '../../../books/swap/core';
 import { createOrderbookExtState } from '../../../books/swap/types';
 import { storeCrossJurisdictionRoute } from '../../../entity/tx/handlers/cross-j/route-lifetime';
 import { expect, test } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { getBytes } from 'ethers';
 
 import { DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR, normalizeAccountCreditPolicyRecord } from '../../../account/credit-policy';
@@ -11,7 +15,9 @@ import { deliveryAccepted, deliveryDeferred } from '../../../protocol/payments/d
 import { provisionEntityEncryptionKey } from '../../../entity/auth/crypto';
 import { buildCertifiedEntityHeadPlan, applyCertifiedEntityHeadPlan } from '../../../entity/consensus/certified-head-plan';
 import { generateLazyEntityId } from '../../../entity/factory';
-import { cloneCrossJurisdictionRoute, withCanonicalCrossJurisdictionRouteHash } from '../../../extensions/cross-j';
+import {
+  cloneCrossJurisdictionRoute, getCrossJurisdictionCommittedFillAmounts, withCanonicalCrossJurisdictionRouteHash,
+} from '../../../extensions/cross-j';
 import { applyRuntimeInput, createEmptyEnv, admitAtomicCrossJAccountInputs, closeInfraDb, closeRuntimeDb,
   loadEnvFromStorageByReplay, persistRestoredEnvToDB, setRuntimeDeliveryReady } from '../../../runtime';
 import { ENV_REPLAY_MODE_KEY, writeRuntimeMetadata } from '../../../runtime/replica/environment';
@@ -27,14 +33,20 @@ import { validateDeliverableEntityInput } from '../../../runtime/delivery/topolo
 import { createRuntimeRoutingApi } from '../../../runtime/loop/loop-routing';
 import { notifyRuntimeStateChanged } from '../../../runtime/frame/notifications';
 import { buildPendingNetworkOutputs, groupAtomicCrossJAdmissionOutputs, pruneSettledOutputs } from '../../../runtime/delivery/pending';
-import { crossJOpeningEnd } from '../../../extensions/cross-j/deadlines';
+import { crossJCarryAfter, crossJOpeningEnd, crossJPullWindowEnd } from '../../../extensions/cross-j/deadlines';
 import { crossJurisdictionBookOwnerRef } from '../../../extensions/cross-j/market';
 import { createProposeAccountsNowInputs, enqueueSiblingLegResend } from '../../../runtime/mempool/propose-accounts-now';
 import { applyEntityHeightDurabilityBarrier } from '../../../runtime/mempool/entity-height-barrier';
 import { createDueScheduledWakeInputs, refreshScheduledWakeIndex } from '../../../runtime/mempool/scheduled-wake';
+import { attachLiveJAdapter } from '../../../runtime/j-submit/live-jadapters';
+import { carryDueReveals } from '../../../runtime/registration/reveal-carrier';
+import { buildJEventsRuntimeInput } from '../../../jurisdiction/adapter/events/manual-event-ingress';
+import type { JEvent } from '../../../jurisdiction/adapter/types';
+import type { JBatch } from '../../../jurisdiction/machine/batch';
 import { TsAccountWorkerAuthority } from '../../../runtime/workers/account';
 import type { EntityTx } from '../../../types/entity-tx';
-import type { RoutedEntityInput, RuntimeInput, RuntimeReplica, RuntimeEntityInputsEnvelope } from '../../../runtime/types';
+import type { RoutedEntityInput, RuntimeInput, RuntimeReplica, RuntimeEntityInputsEnvelope, RuntimeTx } from '../../../runtime/types';
+import { closeRevealChain, fund, jurisdictionOf, paidRatio, startRevealChain, type RevealChain } from '../../fixtures/jurisdiction/reveal-chains';
 import {
   addReplica, getTestAccountForWrite, installJurisdictions, jref, makeAnchoredJurisdiction, makeJurisdiction, makeState,
   putTestAccountDelta,
@@ -48,12 +60,12 @@ const YEARS_LATER = START + 200_000_000_000;
 const sourceJ = makeJurisdiction('Source', 1, '11', '12');
 const targetJ = makeJurisdiction('Target', 8453, '21', '22');
 
-const makeEnv = (seed: string) => {
+const makeEnv = (seed: string, ...stacks: (typeof sourceJ)[]) => {
   const env = createEmptyEnv(seed);
   env.scenarioMode = true;
   env.quietRuntimeLogs = true;
   env.state.timestamp = START;
-  installJurisdictions(env, sourceJ, targetJ);
+  installJurisdictions(env, sourceJ, targetJ, ...stacks);
   for (const replica of env.state.jReplicas.values()) {
     Object.assign(replica, {
       blockNumber: 0n, stateRoot: null, mempool: [], blockDelayMs: 0, lastBlockTimestamp: 0, position: { x: 0, y: 0, z: 0 },
@@ -177,8 +189,8 @@ const createWire = (
   const owns = (env: RuntimeReplica, entityId: string) =>
     [...env.state.eReplicas.values()].some(replica => replica.entityId === entityId);
   /** As the Runtime loop does: the barrier selects the inputs of one frame, the rest waits for the next one. */
-  const run = async (env: RuntimeReplica, entityInputs: RoutedEntityInput[]): Promise<void> => {
-    const selected: RuntimeInput = { runtimeTxs: [], entityInputs };
+  const run = async (env: RuntimeReplica, entityInputs: RoutedEntityInput[], runtimeTxs: RuntimeTx[] = []): Promise<void> => {
+    const selected: RuntimeInput = { runtimeTxs, entityInputs };
     const waiting: RuntimeInput = { runtimeTxs: [], entityInputs: [] };
     applyEntityHeightDurabilityBarrier(env, selected, waiting, START);
     const live = await applyRuntimeInput(env, selected);
@@ -725,6 +737,79 @@ test('an opening acknowledged in time and delivered years later still rests in t
   expect(committedPulls(hub, user)).toEqual([[], [], [], []]);
   expect(statusOf(hub.env, 'first')).toEqual(['cancelled', 'cancelled']);
 });
+
+// While both locks are open, the row of the book and the seed of the ladder exist only at the Hub.
+test('a Hub that restarts after both locks trades the same order once and closes it with exact amounts', async () => {
+  const { hub, user } = setup(0, AMOUNT, ['first'], { hubSeed: `locked-restart-${process.pid}-${Date.now()}`, withBook: true });
+  const stateOf = (side: typeof hub.source) => side.env.state.eReplicas.get(`${side.id}:${side.signer}`)!.state;
+  const book = () => [...stateOf(hub.source).orderbookExt!.books.values()].flatMap(getBookOrders)
+    .map(({ orderId, qtyLots }) => [orderId, qtyLots]);
+  /** What each Account owes the user, as the user and as the Hub see it. */
+  const owned = () => ([
+    [user.source, hub.source], [hub.source, user.source], [user.target, hub.target], [hub.target, user.target],
+  ] as const).map(([self, peer]) => {
+    const { leftEntity, deltas } = stateOf(self).accounts.get(peer.id)!.state;
+    const { offdelta } = deltas.get(1)!;
+    return [user.source.id, user.target.id].includes(leftEntity) ? offdelta : -offdelta;
+  });
+  const fills = (orderId: string) => [hub.source, hub.target, user.source, user.target].map(side => {
+    const route = stateOf(side).crossJurisdictionSwaps!.get(orderId)!;
+    const { filledSourceAmount, filledTargetAmount } = getCrossJurisdictionCommittedFillAmounts(route);
+    return [route.status, filledSourceAmount, filledTargetAmount];
+  });
+  const row = `${user.source.id}:first`;
+  const before = createWire(hub.env, user.env);
+  await before.run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [] }]);
+  await before.settle();
+  expect(committedPulls(hub, user)).toEqual(Array(4).fill(['first']));
+  expect(book()).toEqual([[row, AMOUNT]]);
+
+  try {
+    await restart(hub);
+    const { run, settle } = createWire(hub.env, user.env);
+    const atHub = (entityTxs: EntityTx[]) => run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs }]);
+    // On the new connection both sides repeat what the other may not have seen.
+    await run(user.env, createProposeAccountsNowInputs(user.env, hub.env.runtimeId!));
+    await run(hub.env, [
+      ...createProposeAccountsNowInputs(hub.env, user.env.runtimeId!),
+      { entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [] },
+    ]);
+    await settle();
+    expect(committedPulls(hub, user)).toEqual(Array(4).fill(['first']));
+    expect(book()).toEqual([[row, AMOUNT]]);
+
+    // The opposite order of 400 is new, so the restored book must match it with the restored row.
+    const { source, target } = stateOf(hub.source).crossJurisdictionSwaps!.get('first')!;
+    const back = withCanonicalCrossJurisdictionRouteHash({
+      orderId: 'back',
+      sourceSignerId: user.target.signer, sourceHubSignerId: hub.target.signer,
+      targetHubSignerId: hub.source.signer, targetSignerId: user.source.signer,
+      source: { ...target, entityId: user.target.id, counterpartyEntityId: hub.target.id, amount: 400n },
+      target: { ...source, entityId: hub.source.id, counterpartyEntityId: user.source.id, amount: 400n },
+      status: 'intent', createdAt: START, updatedAt: START,
+    });
+    await run(user.env, [user.source, user.target].map(({ id, signer }) => ({
+      entityId: id, signerId: signer, entityTxs: [{ type: 'prepareCrossJurisdictionSwap', data: { route: back } }],
+    })));
+    await settle();
+    expect(fills('back')).toEqual(Array(4).fill(['settled', 400n, 400n]));
+    expect(book()).toEqual([[row, AMOUNT - 400n]]);
+    expect(committedPulls(hub, user)).toEqual(Array(4).fill(['first']));
+    expect(owned()).toEqual([400n, 400n, -400n, -400n]);
+
+    await atHub([clear('first')]);
+    await settle();
+    expect(fills('first')).toEqual(Array(4).fill(['settled', 400n, 400n]));
+    expect(book()).toEqual([]);
+    expect(committedPulls(hub, user)).toEqual([[], [], [], []]);
+    expect(uncommitted(hub, user)).toEqual([]);
+    expect(owned()).toEqual([0n, 0n, 0n, 0n]);
+    expect(incidentCount(hub, user)).toEqual([0, 0]);
+  } finally {
+    await closeRuntimeDb(hub.env);
+    await closeInfraDb(hub.env);
+  }
+}, 20_000);
 
 // An old signed opening would let the Hub open the order at a price the user gave long ago. Once open, it has no term.
 test.each([0, 1])('a pair opens for one day after its creation and is refused after it: %d', async late => {
@@ -1422,3 +1507,118 @@ test.each([
   expect(lanes.flatMap(({ queue }) => queue).flatMap(input => input.entityTxs ?? []).map(tx => tx.type))
     .not.toContain('removeCrossJurisdictionBookOrder');
 });
+
+// The Hub starts on the paying network while nobody runs the wallet. All that the user finds is what the two chains say.
+test('a user who returns to a dispute of the Hub starts the other one and claims without a command', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'xln-returning-user-'));
+  const chains: RevealChain[] = [];
+  const userSeed = `returning-user-${process.pid}-${Date.now()}`;
+  const RESPONSE = 10;
+  const startedAt = START / 1_000;
+  let opened: ReturnType<typeof setup> | undefined;
+  try {
+    for (const chainId of [31_337, 31_338]) chains.push(await startRevealChain(chainId, root));
+    const [source, target] = chains as [RevealChain, RevealChain];
+    const stacks = [jurisdictionOf(source), jurisdictionOf(target)] as const;
+    const { hub, user } = opened = setup(0, AMOUNT, ['first'], {
+      stacks, userSeed, cohost: { hub: makeEnv('returning-hub', ...stacks), user: makeEnv(userSeed, ...stacks) },
+    });
+    type Side = typeof hub.source;
+    type Start = JBatch['disputeStarts'][number];
+    const stateOf = (side: Side) => side.env.state.eReplicas.get(`${side.id}:${side.signer}`)!.state;
+    const disputeOf = (side: Side, peer: Side) => stateOf(side).accounts.get(peer.id)!.activeDispute;
+    /** The draft and what already left. */
+    const batchesOf = (side: Side): JBatch[] => {
+      const { batch, sentBatch } = stateOf(side).jBatchState!;
+      return sentBatch ? [batch, sentBatch.batch] : [batch];
+    };
+    const startOf = (side: Side, peer: Side): Start => {
+      const [start, ...more] = batchesOf(side).flatMap(batch => batch.disputeStarts);
+      expect([start?.counterentity, more]).toEqual([peer.id, []]);
+      return start!;
+    };
+    /** What the contract says about a start that it accepted at `startedAt`. */
+    const disputeStarted = (sender: Side, start: Start): Pick<JEvent, 'name' | 'args'> => ({ name: 'DisputeStarted', args: {
+      ...start, sender: sender.id, disputeStartTimestamp: startedAt, disputeTimeout: startedAt + 2 * RESPONSE,
+      leftResponseSeconds: RESPONSE, rightResponseSeconds: RESPONSE,
+    } });
+    /** Only what the Entities of one Runtime send to each other. */
+    const deliverHome = async (wire: ReturnType<typeof createWire>, env: RuntimeReplica): Promise<void> => {
+      const home = wire.lanes.find(({ from, to }) => from === env && to === env)!;
+      for (let round = 0; round < 5; round += 1) await wire.deliver(home);
+    };
+    const opening = createWire(hub.env, user.env);
+    const atHub = (entityTxs: EntityTx[]) =>
+      opening.run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs }]);
+    await atHub([]);
+    await opening.settle();
+    await atHub([fillHalf('first')]);
+    await opening.settle();
+    expect(committedPulls(hub, user)).toEqual(Array(4).fill(['first']));
+    const pull = stateOf(user.target).crossJurisdictionSwaps!.get('first')!.targetPull!;
+
+    // The wallet is closed from here. The Hub starts its dispute and reveals what the order sold.
+    await restart(user);
+    await atHub([{ type: 'prepareDispute', data: { counterpartyEntityId: user.source.id } }]);
+    await deliverHome(opening, hub.env);
+    const started = startOf(hub.source, user.source);
+    const claims = batchesOf(hub.source).flatMap(batch => batch.hashLadderRegistrations);
+    expect(claims).toHaveLength(1);
+    for (const claim of claims) await (await source.adapter.depository.registerHashLadderReveal(claim)).wait();
+    const ratio = await paidRatio(source, pull);
+    expect(AMOUNT * BigInt(ratio) / 65_535n).toBe(AMOUNT / 2n);
+    expect([disputeOf(user.source, hub.source), disputeOf(user.target, hub.target)]).toEqual([undefined, undefined]);
+
+    // The person is back. The wallet reads the paying chain, and no message of the Hub reaches it.
+    for (const [index, chain] of [source, target].entries()) {
+      attachLiveJAdapter(user.env, stacks[index]!.name, chain.adapter);
+    }
+    await fund(target, user.target.signer);
+    const wallet = createWire(hub.env, user.env);
+    const observe = async (chain: RevealChain, events: Pick<JEvent, 'name' | 'args'>[]): Promise<void> => {
+      const input = buildJEventsRuntimeInput(user.env, events.map((event, logIndex) => ({
+        ...event, logIndex, blockNumber: 1, blockHash: `0x${'b1'.repeat(32)}`, transactionHash: `0x${'c1'.repeat(32)}`,
+      })), 'returning-user', user.env.state.jReplicas.get(jurisdictionOf(chain).name)!);
+      if (!input) throw new Error('RETURNING_USER_EVENT_IGNORED');
+      await wallet.run(user.env, input.entityInputs as RoutedEntityInput[], input.runtimeTxs);
+      await deliverHome(wallet, user.env);
+    };
+    await observe(source, [disputeStarted(hub.source, started)]);
+    expect(disputeOf(user.source, hub.source)?.observedOnChain).toBe(true);
+    expect(stateOf(user.target).accounts.get(hub.target.id)?.status).toBe('disputed');
+
+    // Its own start is mined, and then it has nothing to pay for until the Hub can raise the ratio no more.
+    const own = startOf(user.target, hub.target);
+    const sent = stateOf(user.target).jBatchState?.sentBatch;
+    if (!sent) throw new Error('RETURNING_USER_START_NOT_SENT');
+    expect(sent.batch.disputeStarts).toEqual([own]);
+    await observe(target, [
+      disputeStarted(user.target, own),
+      { name: 'HankoBatchProcessed', args: { entityId: user.target.id, batchHash: sent.batchHash, nonce: sent.entityNonce } },
+    ]);
+    expect(disputeOf(user.target, hub.target)?.observedOnChain).toBe(true);
+    expect(stateOf(user.target).jBatchState?.sentBatch).toBeUndefined();
+    const claimAt = crossJCarryAfter(startedAt) * 1_000 + 1_000;
+    await carryDueReveals(user.env, claimAt - 1);
+    expect(await paidRatio(target, pull)).toBe(0);
+    await carryDueReveals(user.env, claimAt);
+    expect(await paidRatio(target, pull)).toBe(ratio);
+
+    // The Hub has its own seconds to answer after the window. Then the wallet closes the Account.
+    const exits = () => stateOf(user.target).jBatchState?.sentBatch?.batch.disputeFinalizations.map(exit => exit.counterentity) ?? [];
+    const closeAt = (crossJPullWindowEnd(false, startedAt) + 1 + RESPONSE) * 1_000;
+    for (const [at, closed] of [[closeAt - 1_000, []], [closeAt, [hub.target.id]]] as const) {
+      await wakeAt(wallet.run, [user.env], at);
+      await deliverHome(wallet, user.env);
+      expect(exits()).toEqual([...closed]);
+    }
+    expect(incidentCount(hub, user)).toEqual([0, 0]);
+  } finally {
+    for (const chain of chains) await closeRevealChain(chain);
+    if (opened) {
+      await closeRuntimeDb(opened.user.env);
+      await closeInfraDb(opened.user.env);
+    }
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 60_000);

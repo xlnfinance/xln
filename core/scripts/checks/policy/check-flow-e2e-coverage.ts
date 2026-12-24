@@ -56,7 +56,10 @@ const requirements: CoverageRequirement[] = [
   {
     area: 'cross-j',
     file: 'ui/tests/e2e-cross-swap-partial.spec.ts',
-    patterns: ['partly filled cross-network swap closes manually with exact legs on both chains'],
+    patterns: [
+      'partly filled cross-network swap closes manually with exact legs on both chains',
+      'a dispute of the paying Account brings the money of a partly filled cross-network swap on both chains',
+    ],
   },
   {
     area: 'credit',

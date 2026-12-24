@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { createServer } from 'node:net';
 import { MaxUint256, type ContractTransactionResponse, type JsonRpcProvider, type Overrides } from 'ethers';
 
+import type { JurisdictionConfig } from '../../../entity/types';
 import { createJAdapter, createXlnJsonRpcProvider, type JAdapter } from '../../../jurisdiction/adapter';
 import { DEFAULT_PRIVATE_KEY } from '../../../jurisdiction/adapter/kernel/factory';
 import { getJurisdictionStackId } from '../../../jurisdiction/machine/jurisdiction-stack';
@@ -57,6 +58,11 @@ export const closeRevealChain = async ({ process: child, provider, adapter }: Re
   provider.destroy();
   child.kill('SIGKILL');
 };
+
+export const jurisdictionOf = ({ adapter: { chainId, addresses }, rpcUrl }: RevealChain): JurisdictionConfig => ({
+  name: `Chain ${chainId}`, address: rpcUrl, chainId, blockTimeMs: 1_000,
+  depositoryAddress: addresses.depository, entityRegistryAddress: addresses.entityRegistry,
+});
 
 export const fund = ({ provider }: RevealChain, address: string, wei = 10n ** 18n): Promise<unknown> =>
   provider.send('anvil_setBalance', [address, `0x${wei.toString(16)}`]);

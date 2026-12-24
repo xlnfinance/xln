@@ -5,9 +5,19 @@
  * stablecoin) holds. The bid is consumed, the remainder rests in the hub's
  * public book, and "Cancel rest" closes the order: both legs settle at the
  * hub's committed fill, the remainder returns, and no hold or pull is left.
+ *
+ * The second test ends the same order without the hub's consent: the person
+ * disputes the paying Account, and the two chains pay the same amounts. It
+ * moves the clocks of the stand by days, so it runs last.
  */
 import { expect, flowStep, test, type Page } from './test';
-import { formatUnits } from 'ethers';
+import { MaxUint256, formatUnits, parseEther, toQuantity, type JsonRpcProvider } from 'ethers';
+import { Depository__factory } from '../../jurisdictions/typechain-types/factories/Depository.sol/Depository__factory';
+import { crossJCarryAfter, crossJPullWindowEnd } from '../../core/extensions/cross-j/deadlines';
+import { decodeUint512 } from '../../core/protocol/crypto/abi-money';
+import { ladderHashForPull } from '../../core/protocol/htlc/registry-slot';
+import { privateChain } from './dispute-chain';
+import { manageDispute } from './dispute-wallet';
 import type { RuntimeAdapterViewFrame, RuntimeReplica, XLNModule } from '../../core/node/api/public/runtime-module';
 import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
 import { getSwapLotScaleForDecimals, requantizeRemainingSwapAtPriceForDimensions } from '../../core/books/swap';
@@ -168,11 +178,127 @@ async function faucetWeth(page: Page, hubId: string, amount: string, severalHubs
   await page.getByTestId('faucet-offchain').click();
 }
 
-test(
-  'partly filled cross-network swap closes manually with exact legs on both chains',
-  { tag: '@functional' },
-  async ({ page }) => {
-    test.setTimeout(120_000);
+/** The committed dispute of one Account, and the Pull of the order while the wallet has it. */
+const readDispute = (page: Page, leg: Leg, orderId: string) =>
+  page.evaluate(
+    async ({ entityId, hubId, orderId }) => {
+      const adapter = (window as DebugWindow).__xln?.adapter();
+      if (!adapter) throw new Error('Wallet diagnostics unavailable');
+      const account = await adapter.read<AccountDoc>(`entity/${entityId}/account/${hubId}`);
+      const core = await adapter.read<NonNullable<RuntimeAdapterViewFrame['activeEntity']>['core']>(`entity/${entityId}`);
+      const pull = [...(core.crossJurisdictionSwaps?.values() ?? [])].find(route => route.orderId === orderId)?.targetPull;
+      const depository = core.config.jurisdiction?.depositoryAddress;
+      if (!depository) throw new Error('Dispute network unavailable');
+      const dispute = account.activeDispute;
+      return {
+        signerId: core.signerId,
+        depository,
+        pull: pull ? { fullHash: pull.fullHash, partialRoot: pull.partialRoot } : null,
+        startedAt: dispute?.observedOnChain ? (dispute.disputeStartTimestamp ?? 0) : 0,
+        timeout: dispute?.disputeTimeout ?? 0,
+        closed: account.status === 'disputed' && !dispute,
+      };
+    },
+    { ...leg, orderId },
+  );
+
+/** The days of a dispute pass on both chains and in the wallet. The hub keeps its own clock. */
+async function passTo(page: Page, second: number, chains: JsonRpcProvider[]) {
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  try {
+    for (const chain of chains) {
+      await chain.send('evm_setNextBlockTimestamp', [second]);
+      await chain.send('evm_mine', []);
+    }
+    await page.clock.fastForward(second * 1000 - (await page.evaluate(() => Date.now())));
+  } finally {
+    await page.clock.resume();
+  }
+}
+
+/** One command in the paying Account. The wallet does the rest on both networks. */
+async function disputeToTheMoney(
+  page: Page,
+  baseURL: string | undefined,
+  orderId: string,
+  sides: { leg: Leg; chainId: 31337 | 31338; owed: bigint }[],
+) {
+  const chains = sides.map(({ chainId }) => privateChain(baseURL, chainId));
+  try {
+    const parts = await Promise.all(
+      sides.map(async ({ leg, owed }, index) => {
+        const chain = chains[index]!;
+        const { signerId, depository, pull } = await readDispute(page, leg, orderId);
+        if (!pull) throw new Error(`Cross order has no Pull: ${orderId}`);
+        await chain.send('anvil_setBalance', [signerId, toQuantity(parseEther('1'))]);
+        const contract = Depository__factory.connect(depository, chain);
+        return {
+          leg,
+          owed,
+          ratio: () => contract.hashLadderReveals(ladderHashForPull(pull), MaxUint256),
+          /** What the chain has paid the person plus what it records as a debt of the hub. */
+          received: async () => {
+            const debts = await contract.queryFilter(contract.filters.DebtCreated(leg.hubId, leg.entityId, leg.tokenId));
+            const open = await Promise.all(
+              debts.map(({ args }) => contract._debts(leg.hubId, leg.tokenId, args.debtIndex)),
+            );
+            const reserve = await contract._reserves(leg.entityId, leg.tokenId);
+            return open.reduce((sum, debt) => sum + decodeUint512(debt.amount), reserve);
+          },
+        };
+      }),
+    );
+    const [paying, receiving] = parts;
+    if (!paying || !receiving) throw new Error('Cross dispute needs both networks');
+    const disputes = () => Promise.all(parts.map(({ leg }) => readDispute(page, leg, orderId)));
+    expect(await Promise.all(parts.map(part => part.received()))).toEqual([0n, 0n]);
+
+    await flowStep('Open the paying Account and start a dispute.');
+    await page.getByTestId('nav-home').locator('visible=true').first().click();
+    await page.locator(`[data-testid="account-row"][data-counterparty-id="${paying.leg.hubId}"]`).click();
+    await manageDispute(page);
+    await page.getByTestId('dispute-prepare').click();
+    await page.getByTestId('dispute-prepare-confirm').click();
+    await flowStep('The wallet starts the dispute on the other network too.');
+    await expect
+      .poll(async () => (await disputes()).every(({ startedAt }) => startedAt > 0), { timeout: 60_000 })
+      .toBe(true);
+    await expect(page.getByTestId('account-dispute-state')).toContainText('in the Jurisdiction');
+
+    await flowStep('The hub shows on the paying network how much it sold.');
+    await expect.poll(paying.ratio, { timeout: 60_000 }).toBeGreaterThan(0n);
+    const sold = await paying.ratio();
+    expect(await receiving.ratio()).toBe(0n);
+
+    await flowStep('Two days later the wallet takes this proof to the other network.');
+    const started = await disputes();
+    await passTo(page, crossJCarryAfter(started[1]!.startedAt) + 2, chains);
+    await expect.poll(receiving.ratio, { timeout: 45_000 }).toBe(sold);
+
+    await flowStep('The windows end, and the wallet closes both Accounts.');
+    // The longest wait of the contract: the window of the Pulls, then the answer of the other side.
+    const closing = started.map(({ startedAt, timeout }) => crossJPullWindowEnd(false, startedAt) + timeout - startedAt + 2);
+    await passTo(page, Math.max(...closing), chains);
+    await expect
+      .poll(async () => (await disputes()).map(({ closed }) => closed), { timeout: 60_000 })
+      .toEqual([true, true]);
+
+    await flowStep('Check the money on both networks.');
+    expect(await Promise.all(parts.map(part => part.received()))).toEqual(parts.map(({ owed }) => owed));
+    for (const { leg } of parts) expect(await readLeg(page, leg)).toMatchObject({ holds: '0', pulls: 0, pending: false });
+    await expect(page.getByTestId('account-dispute-state')).toHaveText(
+      'Dispute finalized. This account is permanently closed.',
+    );
+  } finally {
+    for (const chain of chains) chain.destroy();
+  }
+}
+
+const sellMoreThanTheBid =
+  (end: 'cancel' | 'dispute') =>
+  async ({ page, baseURL }: { page: Page; baseURL: string | undefined }) => {
+    test.setTimeout(end === 'cancel' ? 120_000 : 180_000);
+    if (end === 'dispute') await page.clock.install();
     const errors: string[] = [];
     const consoleErrors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -364,6 +490,15 @@ test(
     expect(sourceOpen.maxRebalanceFeeBps).toBe(0);
     expect(targetOpen.maxRebalanceFeeBps).toBe(0);
 
+    if (end === 'dispute') {
+      await disputeToTheMoney(page, baseURL, orderId, [
+        { leg: source, chainId: 31337, owed: BigInt(sourceBefore.owned) - expectedFilledSource },
+        { leg: target, chainId: 31338, owed: BigInt(targetBefore.owned) + expectedFilledTarget },
+      ]);
+      expect(errors).toEqual([]);
+      return;
+    }
+
     await flowStep('Cancel the rest.');
     // Cancel the rest: the hub closes the order at its committed fill.
     await row.getByTestId('cross-order-cancel-clear').click();
@@ -431,5 +566,16 @@ test(
         consoleErrors,
       }),
     );
-  },
+  };
+
+test(
+  'partly filled cross-network swap closes manually with exact legs on both chains',
+  { tag: '@functional' },
+  sellMoreThanTheBid('cancel'),
+);
+
+test(
+  'a dispute of the paying Account brings the money of a partly filled cross-network swap on both chains',
+  { tag: '@functional' },
+  sellMoreThanTheBid('dispute'),
 );

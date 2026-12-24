@@ -6,7 +6,6 @@ import { hexlify, Wallet } from 'ethers';
 
 import { getSignerPrivateKey } from '../../../../account/crypto';
 import { applyEntityTx } from '../../../../entity/tx/apply';
-import type { JurisdictionConfig } from '../../../../entity/types';
 import {
   buildCrossJurisdictionPullReveal,
   buildPreparedCrossJurisdictionRoute,
@@ -27,7 +26,7 @@ import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdi
 import type { EntityTx } from '../../../../types/entity-tx';
 import type { JurisdictionEvent } from '../../../../types/jurisdiction-events';
 import {
-  chainTime, closeRevealChain, fund, paidRatio, registerReveal, startRevealChain, until, type RevealChain,
+  chainTime, closeRevealChain, fund, jurisdictionOf, paidRatio, registerReveal, startRevealChain, until, type RevealChain,
 } from '../../../fixtures/jurisdiction/reveal-chains';
 import {
   addr, addReplica, entity, getTestAccountForWrite, installJurisdictions, makeState, putTestCrossPull, registerTestSigner, secret,
@@ -52,11 +51,6 @@ beforeAll(async () => {
 afterAll(async () => {
   for (const chain of [source, target, silent]) if (chain) await closeRevealChain(chain);
   rmSync(root, { recursive: true, force: true });
-});
-
-const jurisdictionOf = ({ adapter: { chainId, addresses }, rpcUrl }: RevealChain): JurisdictionConfig => ({
-  name: `Chain ${chainId}`, address: rpcUrl, chainId, blockTimeMs: 1_000,
-  depositoryAddress: addresses.depository, entityRegistryAddress: addresses.entityRegistry,
 });
 
 /** An adapter serves one Runtime at a time, so the next one takes the chains over. */

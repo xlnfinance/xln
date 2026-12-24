@@ -164,7 +164,15 @@ export const FLOW_GROUPS: readonly FlowGroup[] = [
       'The hub fills the part that fits, and the rest of your order waits in its book.',
       'The Accounts on both networks keep the full sum locked until the order is closed.',
       'You press Cancel, and both Accounts settle the filled part and release the rest without a chain transaction.',
-    ], ['ui/tests/e2e-cross-swap-partial.spec.ts']),
+    ], ['ui/tests/e2e-cross-swap-partial.spec.ts::partly filled cross-network swap closes manually with exact legs on both chains']),
+    flow('cross-swap-dispute', 'Dispute a partly filled cross-swap', [
+      'A part of your order is filled, the rest waits, and the Accounts on both networks hold the full sum.',
+      'You start a dispute in the Account that pays, and the wallet starts the other one by itself.',
+      'The hub has one day to show on the paying network how much it sold, or it gets nothing.',
+      'After two days your wallet takes this proof to the other network, so it must be open then and have gas there.',
+      'When the periods end, the wallet closes both Accounts: the same filled part is paid, and the rest is yours again.',
+      'What the hub cannot cover is recorded on the chain as its debt.',
+    ], ['ui/tests/e2e-cross-swap-partial.spec.ts::a dispute of the paying Account brings the money of a partly filled cross-network swap on both chains']),
   ] },
   { id: 'lend', name: 'Lend', flows: [
     flow('loan', 'Save, borrow and repay', [
