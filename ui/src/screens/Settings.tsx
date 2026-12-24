@@ -1,8 +1,10 @@
 import { Networks } from '../components/Networks';
 import { PageHead } from '../components/PageHead';
 import { CopyId } from '../components/CopyId';
+import { Icon } from '../components/Icons';
 import { Appearance, TutorialSettings } from '../components/settings/Appearance';
-import { BalanceSettings, ScalePreview } from '../components/settings/BalanceSettings';
+import { BalanceSettings } from '../components/settings/BalanceSettings';
+import { Part } from '../components/settings/Part';
 import { Profile } from '../components/settings/Profile';
 import { ForgetVault, Vault } from '../components/settings/Vault';
 import { LockButton } from '../components/settings/LockButton';
@@ -10,10 +12,12 @@ import { LoadNewerState } from '../components/NewerState';
 import { Consensus } from '../components/settings/Consensus';
 import { StackManager } from '../components/settings/StackManager';
 import { useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { peekXLN } from '../runtime/xln-loader';
 import { getAdapter, getEmbeddedEnv } from '../runtime/adapter';
 import { useApp } from '../runtime/store';
+
+const TOOLS = [['/desk', 'Trading desk'], ['/inspector', 'Inspector'], ['/manage/clauses', 'Clause lab']] as const;
 
 export function SettingsScreen() {
   const { hash } = useLocation();
@@ -21,7 +25,6 @@ export function SettingsScreen() {
   const proMode = useApp(s => s.proMode);
   const section = hash === '#appearance' || hash === '#consensus' ? hash.slice(1) : 'general';
   const height = useApp(s => s.height);
-  const usdPerPx = useApp(s => s.usdPerPx);
   const adapter = getAdapter();
   const [diagnostics, setDiagnostics] = useState('');
   const inspect = () => {
@@ -85,50 +88,50 @@ export function SettingsScreen() {
       {section === 'consensus' ? (
         <Consensus />
       ) : section === 'appearance' ? (
-        <div className="two-col">
-          <div className="flat-col appearance-options">
-            <Appearance />
-            <BalanceSettings />
-          </div>
-          <div className="aside">
-            <ScalePreview usdPerPx={usdPerPx} />
-          </div>
+        <div className="parts appearance-options">
+          <Appearance />
+          <BalanceSettings />
         </div>
       ) : (
-        <div className="two-col">
-          <div className="flat-col">
-            <div className="card"><Profile /></div>
-            <div className="card"><TutorialSettings /></div>
-            <div className="card"><Vault /><LoadNewerState /></div>
-            <div className="card">
-              <div className="sect">
-                <h3 className="caps">Network</h3>
-              </div>
-              <Networks />
-              <StackManager />
-              <div className="setting">
-                <div className="t">Where the wallet runs</div>
-                <span className="muted">{adapter ? (adapter.mode === 'remote' ? 'on another machine' : 'in this browser') : '—'}</span>
-              </div>
-              <div className="setting" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 4 }}>
-                <div className="t">Runtime ID</div>
-                <CopyId value={adapter ? adapter.runtimeId : ''} label="Runtime ID" full />
-              </div>
-              <div className="setting">
-                <div className="t">Newest state</div>
-                <span className="mono muted">#{height.toLocaleString('en-US')}</span>
-              </div>
-
-              <details className="disclosure">
-                <summary>Connection diagnostics</summary>
-                <button type="button" className="btn sm" onClick={inspect}>
-                  Show the state of the connection
-                </button>
-                <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{diagnostics}</pre>
-              </details>
+        <div className="parts">
+          <Part title="Profile" note="What others see when they pay you."><Profile /></Part>
+          <Part title="Networks" note="Where this wallet can work.">
+            <Networks />
+            <StackManager />
+          </Part>
+          <Part title="This wallet">
+            <Vault />
+            <LoadNewerState />
+            <div className="setting">
+              <div className="t">Where the wallet runs</div>
+              <span className="muted">{adapter ? (adapter.mode === 'remote' ? 'on another machine' : 'in this browser') : '—'}</span>
             </div>
-            <ForgetVault />
-          </div>
+            <div className="setting">
+              <div className="t">Newest state</div>
+              <span className="mono muted">#{height.toLocaleString('en-US')}</span>
+            </div>
+            <div className="setting stacked">
+              <div className="t">Runtime ID</div>
+              <CopyId value={adapter ? adapter.runtimeId : ''} label="Runtime ID" full />
+            </div>
+            <details>
+              <summary>Connection diagnostics</summary>
+              <button type="button" className="btn sm" onClick={inspect}>
+                Show the state of the connection
+              </button>
+              <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{diagnostics}</pre>
+            </details>
+          </Part>
+          <Part title="Tutorial"><TutorialSettings /></Part>
+          <Part title="Tools" note="For experts.">
+            {TOOLS.map(([to, label]) => (
+              <Link key={to} to={to} className="setting">
+                <span className="t">{label}</span>
+                <Icon name="chevronRight" size={16} />
+              </Link>
+            ))}
+          </Part>
+          <ForgetVault />
         </div>
       )}
     </div>

@@ -1,4 +1,5 @@
 import { samplePosition } from '../rcpan/position';
+import { Part } from './Part';
 import { ValueBar } from '../value/VisualValue';
 import { clampUsdPerPx, USD_PER_PX_MAX, USD_PER_PX_MIN, useApp, type PlaceKey } from '../../runtime/store';
 
@@ -24,10 +25,10 @@ const PLACES: Array<{ key: PlaceKey; title: string; detail: string }> = [
 const PREVIEW_AMOUNTS = [100, 1_000, 10_000, 100_000];
 
 /** The scale, shown as money: the same bar the whole wallet draws. */
-export function ScalePreview({ usdPerPx }: { usdPerPx: number }) {
+function ScalePreview({ usdPerPx }: { usdPerPx: number }) {
   return (
-    <div className="card">
-      <h3 className="caps">At this scale</h3>
+    <div className="setting stacked">
+      <div className="t">At this scale</div>
       {PREVIEW_AMOUNTS.map(amount => (
         <div key={amount} style={{ marginTop: 12 }}>
           <div className="kv" style={{ padding: '0 0 6px', border: 0 }}>
@@ -52,14 +53,13 @@ export function BalanceSettings() {
   const setUsdPerPx = useApp(s => s.setUsdPerPx);
   const scaleMode = useApp(s => s.scaleMode);
   const setScaleMode = useApp(s => s.setScaleMode);
-  const places = useApp(s => s.places);
-  const setPlaceVisible = useApp(s => s.setPlaceVisible);
   return (
-    <>
-      <details className="card" style={{ marginTop: 0 }} data-testid="settings-advanced">
-        <summary className="caps" style={{ cursor: 'pointer' }}>
+    <Part title="Bars" note="One pixel is worth the same in every bar, so you can compare them.">
+      <ScalePreview usdPerPx={usdPerPx} />
+      <details data-testid="settings-advanced">
+        <summary>
           Advanced · bar scale{' '}
-          <span className="more num" style={{ marginLeft: 8 }}>
+          <span className="num">
             1 px = ${roundUsd(usdPerPx)}
           </span>
         </summary>
@@ -106,10 +106,15 @@ export function BalanceSettings() {
           </div>
         </div>
       </details>
+    </Part>
+  );
+}
 
-      <div className="sect">
-        <h3 className="caps">Home</h3>
-      </div>
+export function PlaceSettings() {
+  const places = useApp(s => s.places);
+  const setPlaceVisible = useApp(s => s.setPlaceVisible);
+  return (
+    <>
       {PLACES.map(place => (
         <button
           key={place.key}

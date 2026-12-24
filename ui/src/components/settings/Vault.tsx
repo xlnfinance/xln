@@ -13,6 +13,7 @@ import { clearWalletState } from '../../../../frontend/src/lib/utils/control/res
 import { Identicon } from '../Identicon';
 import { PasswordEntry } from '../PasswordEntry';
 import { NodeVault } from './NodeVault';
+import { Part } from './Part';
 import { RevealPhrase } from './RevealPhrase';
 
 const KIND_LABEL: Record<VaultKind, string> = {
@@ -47,11 +48,8 @@ export function Vault() {
 
   return (
     <>
-      <div className="sect">
-        <h3 className="caps">Wallet</h3>
-      </div>
       {vault && <VaultIdentity vault={vault} />}
-      <div style={{ display: 'flex', gap: 10, marginTop: 18, flexWrap: 'wrap' }}>
+      <div className="vault-actions">
         <NodeVault />
         {seed && vault && vault.kind !== 'sandbox' && !hasPasswordVault(vault.id) && (
           <button type="button" className="btn ghost sm" onClick={() => setEnrolling(true)}>
@@ -118,14 +116,13 @@ export function ForgetVault() {
     }
   };
   return (
-    <div className="setting" style={{ marginTop: 40 }}>
-      <div>
-        <div className="t">Forget this wallet</div>
-        <div className="s">Removes its key and its data from this device. Only your recovery details and a backup bring it back.</div>
+    <Part title="Forget this wallet" note="Removes its key and its data from this device. Only your recovery details and a backup bring it back.">
+      <div className="setting">
+        <span className="identity"><Identicon id={vault.id} />{vault.name}</span>
+        <button type="button" className="btn danger sm" onClick={() => setAsking(true)} data-testid="vault-forget">
+          <Icon name="trash" size={14} /> Forget
+        </button>
       </div>
-      <button type="button" className="btn danger sm" onClick={() => setAsking(true)} data-testid="vault-forget">
-        <Icon name="trash" size={14} /> Forget
-      </button>
       {asking && (
         <Sheet title="Forget this wallet?" onClose={() => setAsking(false)}>
           <p className="note">
@@ -137,6 +134,6 @@ export function ForgetVault() {
           </button>
         </Sheet>
       )}
-    </div>
+    </Part>
   );
 }

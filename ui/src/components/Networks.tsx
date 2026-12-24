@@ -90,8 +90,8 @@ export function Networks() {
     }
   };
   return (
-    <details id="networks" ref={panel} className="card" data-testid="settings-networks">
-      <summary className="caps">Networks</summary>
+    <details id="networks" ref={panel} data-testid="settings-networks">
+      <summary>Networks</summary>
       {!env ? (
         <p className="note">You change networks on the machine where this wallet runs.</p>
       ) : (
@@ -101,8 +101,6 @@ export function Networks() {
               key={name}
               data-chain-id={network.chainId}
               open={reviewRpcs || undefined}
-              className="setting"
-              style={{ display: 'block' }}
               data-testid={`network-row-${name}`}
             >
               <summary>

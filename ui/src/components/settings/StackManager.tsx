@@ -186,8 +186,8 @@ export function StackManager() {
     </label>
   );
   return (
-    <details className="card" data-testid="settings-stack-manager">
-      <summary className="caps">Stack Manager</summary>
+    <details data-testid="settings-stack-manager">
+      <summary>Stack Manager</summary>
       <section data-testid="stack-manager-v1" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
         <h3>Put the xln contracts on a network</h3>
         {!authorized ? (

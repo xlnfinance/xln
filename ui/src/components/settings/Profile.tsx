@@ -55,10 +55,6 @@ function ProfileEditor() {
   };
 
   return (
-    <>
-      <div className="sect">
-        <h3 className="caps">Identity</h3>
-      </div>
       <div className="setting" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
         <div>
           <div className="t">Published name</div>
@@ -104,6 +100,5 @@ function ProfileEditor() {
           data-testid="profile-bio"
         />
       </div>
-    </>
   );
 }

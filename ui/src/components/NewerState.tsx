@@ -91,10 +91,6 @@ export function LoadNewerState() {
   });
   if (!local) return null;
   return (
-    <>
-      <div className="sect">
-        <h3 className="caps">Backups</h3>
-      </div>
       <div className="setting" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }} data-testid="load-newer-state">
         <div>
           <div className="t">Load a newer state</div>
@@ -133,7 +129,6 @@ export function LoadNewerState() {
         )}
         {error && <div className="note issue" role="alert"><ErrorText message={error} /></div>}
       </div>
-    </>
   );
 }
 

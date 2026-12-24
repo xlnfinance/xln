@@ -1124,20 +1124,6 @@ details[open] > summary::before {
 	margin-top: 8px;
 }
 
-/* Each group of Settings is one card, and its rows keep their own dividers. */
-.flat-col > .card > .sect:first-child {
-	margin-top: 0;
-}
-
-.flat-col > .card > .card {
-	padding: 0;
-	background: none;
-}
-
-.flat-col > .card > .card > summary {
-	padding-inline: 0;
-}
-
 /* Compact option tiles: short labels (tokens, terms) sit three or more across, never alone on a row. */
 .mode-grid.compact {
 	grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));

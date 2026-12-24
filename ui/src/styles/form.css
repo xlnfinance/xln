@@ -42,7 +42,7 @@
 	border-radius: 0;
 	background: none;
 }
-.ledger-app :is(.form, .form-side) .field {
+.ledger-app :is(.form, .form-side, .part) .field {
 	gap: var(--gap-label);
 	padding: 0;
 	border: 0;
@@ -76,7 +76,7 @@
 	min-width: 0;
 	max-width: none;
 }
-.ledger-app :is(.form, .form-side) :is(.input, .field > .picker, .field-row > .picker) {
+.ledger-app :is(.form, .form-side, .part) :is(.input, .field > .picker, .field-row > .picker) {
 	min-height: var(--press);
 	margin: 0;
 	padding: 0 var(--s3);
@@ -87,10 +87,11 @@
 	letter-spacing: 0;
 	line-height: 20px;
 }
-.ledger-app .form textarea.input {
+.ledger-app :is(.form, .part) textarea.input {
+	min-height: 60px;
 	padding-block: var(--s2);
 }
-.form .input:focus-visible {
+:is(.form, .form-side, .part) .input:focus-visible {
 	outline: 2px solid var(--ink);
 	outline-offset: -2px;
 }
@@ -169,6 +170,82 @@
 
 @media (max-width: 1080px) {
 	.form-page {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
+/* Settings: one subject after another, its name beside its card. */
+.parts {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--gap-group);
+	margin-top: var(--gap-group);
+}
+.part {
+	display: grid;
+	grid-template-columns: 300px minmax(0, 1fr);
+	gap: var(--gap-head) var(--s6);
+	align-items: start;
+}
+.part h3 {
+	margin: 0;
+	font: 600 16px/24px var(--font-ui);
+	color: var(--display);
+}
+.part > div:first-child > p {
+	margin: var(--s1) 0 0;
+	color: var(--ink-2);
+	font-size: 14px;
+	line-height: 20px;
+}
+.ledger-app .part > .card {
+	min-width: 0;
+	padding-block: 0;
+}
+.part > .card > * + * {
+	border-top: 1px solid var(--line);
+}
+.part .setting {
+	padding: var(--row-y) 0;
+}
+.part .setting .t,
+.part .card > details > summary {
+	font-size: 14px;
+	font-weight: 600;
+}
+.part .setting .s {
+	color: var(--ink-2);
+}
+.part .card > details > summary {
+	display: flex;
+	align-items: center;
+	gap: var(--gap-mark);
+	min-height: 48px;
+	padding: 0;
+	color: var(--ink);
+}
+.part .card > details > summary::before {
+	order: 1;
+	margin-left: auto;
+}
+.part .card > details[open] {
+	padding-bottom: var(--edge);
+}
+.vault-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--gap-button);
+	padding: var(--row-y) 0;
+}
+.vault-actions:empty {
+	display: none;
+}
+.part .vault-actions:empty + * {
+	border-top: 0;
+}
+
+@media (max-width: 1000px) {
+	.part {
 		grid-template-columns: minmax(0, 1fr);
 	}
 }
