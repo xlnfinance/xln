@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Wallet } from 'ethers';
 
+import { registerStructuredLogSink } from '../../../../support/logger';
 import { parseFeeRpcs, startFeeWatch, type ChainFees } from '../../../../node/watchtower/fee-balance';
 import { startStandaloneWatchtowerServer, type StandaloneWatchtowerServer } from '../../../../node/watchtower/standalone-server';
 import { EVM, EVM_ANSWER, eventually, evmChain, startFeeChain, TRON, TRON_ANSWER, tronChain } from './fee-chain';
@@ -65,12 +66,17 @@ test('three failed readings in a row turn a funded chain red, and one good readi
   // Exactly these fields: the endpoint of an RPC can hold a key, and this state is public.
   expect(await eventually(watch.chains, ([fees]) => fees?.ok === true)).toEqual([green]);
 
+  const failures: unknown[] = [];
+  cleanups.push(registerStructuredLogSink(({ scope, message }) => {
+    if (scope === 'watchtower.fees' && message === 'fees.read_failed') failures.push(message);
+  }));
   chain.down = true;
   await eventually(() => {
     const [fees] = watch.chains();
     expect(fees?.ok).toBe((fees?.failedReads ?? 0) < 3);
     return fees?.failedReads ?? 0;
   }, failedReads => failedReads >= 3);
+  expect(failures).toHaveLength(1);
 
   chain.down = false;
   expect(await eventually(watch.chains, ([fees]) => fees?.ok === true)).toEqual([green]);

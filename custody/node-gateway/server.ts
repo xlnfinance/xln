@@ -1,3 +1,4 @@
+import { createRepeatFilter } from '../../core/support/repeat-log';
 import { Database } from 'bun:sqlite';
 import { chmodSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
@@ -80,10 +81,16 @@ if (import.meta.main) {
   const server = Bun.serve({ unix, maxRequestBodySize: 8192, fetch: req => service.handle(req) });
   chmodSync(unix, 0o600);
   const stop = new AbortController();
+  const repeats = createRepeatFilter();
   for (const signal of ['SIGTERM', 'SIGINT'] as const) process.once(signal, () => stop.abort());
   while (!stop.signal.aborted) {
     const failed = await service.sync();
-    for (const [symbol, reason] of Object.entries(failed)) console.error('node-gateway scan failed', symbol, reason);
+    for (const symbol of Object.keys(nodes)) {
+      const reason = failed[symbol as keyof typeof failed];
+      const repeated = reason === undefined ? null : repeats.next(symbol, reason);
+      if (reason === undefined) repeats.clear(symbol);
+      if (repeated !== null) console.error('node-gateway scan failed', symbol, reason, 'repeated', repeated);
+    }
     await Promise.race([Bun.sleep(3000), new Promise(done => stop.signal.addEventListener('abort', done))]);
   }
   // Finish every accepted withdrawal request before the ledger closes.

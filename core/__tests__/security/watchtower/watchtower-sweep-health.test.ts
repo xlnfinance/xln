@@ -9,7 +9,7 @@ import { deserializeTaggedJson, safeStringify } from '../../../protocol/serializ
 import { encryptTowerPayloadForWatchSeed } from '../../../node/storage/recovery/bundle/crypto';
 import type { TowerAppointmentV1 } from '../../../node/storage/recovery/bundle/types';
 import { startStandaloneWatchtowerServer, type StandaloneWatchtowerServer } from '../../../node/watchtower/standalone-server';
-import { createStructuredLogger } from '../../../support/logger';
+import { createStructuredLogger, registerStructuredLogSink } from '../../../support/logger';
 import {
   adaptiveWatchtowerDelayMs,
   createSweepHealthTracker,
@@ -237,6 +237,34 @@ test('a sweep is unhealthy only when every item failed', async () => {
   expect(await runSweeps(3, 1)).toEqual({ healthy: true, consecutiveFailures: 0, itemErrors: 1 });
   expect(await runSweeps(2, 2)).toMatchObject({ healthy: false, lastError: 'TEST_ERRORS:2' });
   expect(await runSweeps(0, 0)).toEqual({ healthy: true, consecutiveFailures: 0 });
+});
+
+test('sweeps with the same outcome give one line until the outcome changes', async () => {
+  const lines: unknown[] = [];
+  cleanups.push(registerStructuredLogSink(event => {
+    if (event.scope === 'watchtower.sweep_repeat_test') lines.push([event.message, event['submitted'], event['error']]);
+  }));
+  let sweeps = 0;
+  const sweep = startIntervalSweep({
+    intervalMs: 1,
+    lock: createSerialLock(),
+    log: createStructuredLogger('watchtower.sweep_repeat_test'),
+    events: { complete: 'test.complete', failed: 'test.failed', errorsCode: 'TEST_ERRORS' },
+    prune: async () => undefined,
+    run: async () => {
+      sweeps += 1;
+      if (sweeps > 6) throw new Error('store closed');
+      return { items: 1, itemErrors: 0, fields: { scanned: 1, submitted: sweeps === 4 ? 1 : 0 } };
+    },
+  });
+  cleanups.push(() => sweep.close());
+  while (sweeps < 10) await Bun.sleep(5);
+  expect(lines).toEqual([
+    ['test.complete', 0, undefined],
+    ['test.complete', 1, undefined],
+    ['test.complete', 0, undefined],
+    ['test.failed', undefined, 'store closed'],
+  ]);
 });
 
 test('one appointment whose RPC the tower refuses does not make the tower unhealthy', async () => {

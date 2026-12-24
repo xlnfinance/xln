@@ -17,6 +17,7 @@ import { deriveRuntimeAdapterCapabilityToken } from '../core/node/api/runtime-ad
 import { RuntimeAdapterError } from '../core/node/api/runtime-adapter/errors';
 import { isLocalOperatorRequest } from '../core/node/api/server/health/redaction';
 import { createStructuredLogger } from '../core/support/logger';
+import { createRepeatFilter } from '../core/support/repeat-log';
 import { deserializeTaggedJson, serializeTaggedJson } from '../core/protocol/serialization';
 import { readInheritedChildSecrets, resolveChildSecret } from '../core/support/process/child-secrets';
 import { armShutdownDeadline, startParentLivenessWatch } from '../core/support/process/parent-watch';
@@ -147,6 +148,7 @@ const TOKENS = DEFAULT_TOKENS.map((token, index) => ({
 }));
 
 const custodyLog = createStructuredLogger('custody.service');
+const repeats = createRepeatFilter();
 const daemon = new DaemonRpcClient(
   DAEMON_WS_URL,
   () =>
@@ -704,6 +706,7 @@ const resumeSubmittingWithdrawals = async (): Promise<void> => {
     for (const withdrawal of store.listSubmittingWithdrawals()) {
       try {
         if (!(await submitWithdrawal(withdrawal))) continue;
+        repeats.clear(withdrawal.id);
         custodyLog.info('withdrawal.resume_committed', {
           commandId: withdrawal.commandId,
           commandSequence: withdrawal.commandSequence,
@@ -711,6 +714,7 @@ const resumeSubmittingWithdrawals = async (): Promise<void> => {
         });
       } catch (error) {
         if (isTerminalSubmissionRejection(error)) {
+          repeats.clear(withdrawal.id);
           const balanceRestored = recordTerminalSubmissionRejection(withdrawal.id, error);
           custodyLog.error('withdrawal.resume_rejected', {
             commandId: withdrawal.commandId,
@@ -722,20 +726,26 @@ const resumeSubmittingWithdrawals = async (): Promise<void> => {
           continue;
         }
         if (error instanceof Error && HELD_BACK.has(error.message)) continue;
+        const reason = error instanceof Error ? error.message : String(error);
+        const repeated = repeats.next(withdrawal.id, reason);
         // Retry the lane on the next poll. A stale daemon cursor cannot fund any later command.
         if (error instanceof Error && error.message.startsWith('CUSTODY_WITHDRAWAL_COMMAND_SEQUENCE_CONFLICT:')) {
-          custodyLog.error('withdrawal.sequence_resync_required', {
-            commandId: withdrawal.commandId,
-            reason: error.message,
-          });
+          if (repeated !== null)
+            custodyLog.error('withdrawal.sequence_resync_required', {
+              commandId: withdrawal.commandId,
+              reason,
+              repeated,
+            });
           break;
         }
-        custodyLog.warn('withdrawal.resume_pending', {
-          commandId: withdrawal.commandId,
-          commandSequence: withdrawal.commandSequence,
-          status: 'submitting',
-          reason: error instanceof Error ? error.message : String(error),
-        });
+        if (repeated !== null)
+          custodyLog.warn('withdrawal.resume_pending', {
+            commandId: withdrawal.commandId,
+            commandSequence: withdrawal.commandSequence,
+            status: 'submitting',
+            reason,
+            repeated,
+          });
         // A prepared command owns the lane until we observe its outcome.
         const pending = store.getWithdrawalById(withdrawal.id);
         if (pending?.status === 'submitting' && pending.commandSequence !== null) break;
@@ -758,14 +768,24 @@ if (!simulation) {
   void syncReserveLoop();
 }
 const syncNative = () =>
-  bridge.rails.sync().catch(error => custodyLog.error('bridge.network.offline', { reason: publicMessage(error) }));
+  bridge.rails.sync().then(
+    () => repeats.clear('network'),
+    error => {
+      const reason = publicMessage(error);
+      const repeated = repeats.next('network', reason);
+      if (repeated !== null) custodyLog.error('bridge.network.offline', { reason, repeated });
+    },
+  );
 // Funds of an expired quote or a delisted market must come back even when nobody trades.
 const sweepTimer = setInterval(() => {
   try {
     const released = bridge.exchange.sweep();
+    repeats.clear('sweep');
     if (released) custodyLog.info('exchange.orders_released', { released });
   } catch (error) {
-    custodyLog.error('exchange.sweep_failed', { reason: error instanceof Error ? error.message : String(error) });
+    const reason = error instanceof Error ? error.message : String(error);
+    const repeated = repeats.next('sweep', reason);
+    if (repeated !== null) custodyLog.error('exchange.sweep_failed', { reason, repeated });
   }
 }, 1000);
 /** One account may send at most ten changes a second on average, as on the large exchanges. */

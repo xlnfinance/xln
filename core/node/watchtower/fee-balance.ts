@@ -7,6 +7,7 @@ import type { JsonRpcProvider } from 'ethers';
 import { createXlnJsonRpcProvider } from '../../jurisdiction/adapter';
 import { errorMessage } from '../../support/boundary-guards';
 import { createStructuredLogger } from '../../support/logger';
+import { createRepeatFilter } from '../../support/repeat-log';
 import { answerGasLimit } from './action';
 import { withWatchtowerRpcTimeout } from './submission-support';
 
@@ -49,19 +50,24 @@ export const startFeeWatch = (
   const watch = (chainId: number, rpcUrl: string): ChainFees => {
     const fees: ChainFees = { chainId, ok: false, answers: null, failedReads: 0 };
     const provider = createXlnJsonRpcProvider(rpcUrl, chainId);
+    const repeats = createRepeatFilter();
     const read = async (): Promise<void> => {
       try {
         const answers = await withWatchtowerRpcTimeout(
           affordableAnswers(provider, chainId, signer), 'WATCHTOWER_FEES', READ_TIMEOUT_MS,
         );
         Object.assign(fees, { ok: answers >= 1, answers, failedReads: 0 });
-        if (!fees.ok) log.error('fees.below_one_answer', { chainId });
+        const repeated = fees.ok ? null : repeats.next('fees', 'below_one_answer');
+        if (fees.ok) repeats.clear('fees');
+        if (repeated !== null) log.error('fees.below_one_answer', { chainId, repeated });
       } catch (error) {
         fees.failedReads += 1;
         if (fees.failedReads >= FAILED_READS_UNTIL_RED) fees.ok = false;
         // Ethers repeats the endpoint in its long message only.
         const { shortMessage } = error as { shortMessage?: string };
-        log.warn('fees.read_failed', { chainId, failedReads: fees.failedReads, error: shortMessage ?? errorMessage(error) });
+        const reason = shortMessage ?? errorMessage(error);
+        const repeated = repeats.next('fees', reason);
+        if (repeated !== null) log.warn('fees.read_failed', { chainId, failedReads: fees.failedReads, repeated, error: reason });
       }
       if (closed) return;
       const timer = setTimeout(() => void read(), intervalMs);

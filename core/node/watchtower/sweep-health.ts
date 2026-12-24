@@ -1,6 +1,7 @@
 import { errorMessage } from '../../support/boundary-guards';
 import type { SerialLock } from '../../support/locks/serial-lock';
 import type { createStructuredLogger } from '../../support/logger';
+import { createRepeatFilter } from '../../support/repeat-log';
 
 type SweepHealthSnapshot = {
   healthy: boolean;
@@ -121,6 +122,8 @@ export const startIntervalSweep = (options: IntervalSweepOptions): IntervalSweep
   let nextFireAt = Infinity;
   let nextPruneAt = Date.now() + SWEEP_PRUNE_INTERVAL_MS;
   const health = createSweepHealthTracker();
+  // A protected Account is looked at on every sweep. The line is news only when its numbers change.
+  const repeats = createRepeatFilter();
 
   // Only the first waiter subscribes to a store read. A permanently pending
   // read must not retain a new Promise.race handler on every sweep.
@@ -168,9 +171,10 @@ export const startIntervalSweep = (options: IntervalSweepOptions): IntervalSweep
       await options.prune();
     }
     const outcome = await options.run();
-    if (Object.values(outcome.fields).some(value => value > 0)) {
-      if (outcome.itemErrors > 0) log.warn(events.complete, outcome.fields);
-      else log.info(events.complete, outcome.fields);
+    const repeated = repeats.next('sweep', JSON.stringify([outcome.itemErrors, outcome.fields]));
+    if (repeated !== null && Object.values(outcome.fields).some(value => value > 0)) {
+      if (outcome.itemErrors > 0) log.warn(events.complete, { ...outcome.fields, repeated });
+      else log.info(events.complete, { ...outcome.fields, repeated });
     }
     // One appointment or target is the sender's input: its failure is a
     // receipt and a log line. The tower is unhealthy only when the sweep cannot
@@ -199,7 +203,8 @@ export const startIntervalSweep = (options: IntervalSweepOptions): IntervalSweep
     } catch (error) {
       const message = errorMessage(error);
       health.failure(message);
-      log.error(events.failed, { error: message });
+      const repeated = repeats.next('sweep', message);
+      if (repeated !== null) log.error(events.failed, { error: message, repeated });
     } finally {
       if (!closed) {
         const cadenceMs = await resolveNextDelayMs(sweepStartedAt);
