@@ -40,12 +40,6 @@ export const optionalString = (value: unknown, code: string): string | undefined
   return value;
 };
 
-export const optionalBoolean = (value: unknown, code: string): boolean | undefined => {
-  if (value === undefined) return undefined;
-  if (typeof value !== 'boolean') throw new Error(code);
-  return value;
-};
-
 export const requireString = (value: unknown, code: string): string => {
   if (typeof value !== 'string') throw new Error(code);
   return value;

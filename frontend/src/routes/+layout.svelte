@@ -1,15 +1,12 @@
 <script lang="ts">
 	import { browser } from '$app/env';
-	import { onMount, setContext } from 'svelte';
-	import { writable } from 'svelte/store';
-	import { isDemoNetwork } from '#lib/config/demo-accounts.ts';
+	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import Topbar from '#lib/components/Topbar.svelte';
 	import Toast from '#lib/components/Toast.svelte';
 	import XlnMascot from '#lib/components/XlnMascot/XlnMascot.svelte';
 	import { initializeNativeShell } from '#lib/native/capacitor.ts';
 	import { installRangeSliderProgress } from '#lib/utils/rangeSliderProgress.ts';
-	import { optionalBoolean, optionalString, readJsonUnknown, rejectExtraKeys, requireUnknownRecord } from '#lib/utils/boundary/index.ts';
 	import '#lib/styles/apple-glass.css';
 	import '#lib/styles/checkbox-controls.css';
 	import '#lib/styles/form-controls.css';
@@ -43,56 +40,10 @@
 		return value === 'app' || value === 'hidden' ? value : 'site';
 	});
 
-	let skipDeployLabel = $derived.by<boolean>(() => {
-		const pageData = page.data as Record<string, unknown> | undefined;
-		return pageData?.['skipDeployLabel'] === true;
-	});
-
 	let showTopbar = $derived(!isEmbed && chromeMode === 'site');
 	let showXlnMascot = $derived(!isEmbed && (
 		page.url.pathname === '/app' || page.url.pathname.startsWith('/app/')
 	));
-	let deployLabel = $state('');
-	const testnet = setContext('xln-testnet', writable<boolean | null>(null));
-
-	$effect(() => {
-		if (skipDeployLabel || chromeMode !== 'site') return;
-		const controller = new AbortController();
-		testnet.set(null);
-		void loadDeployLabel(controller.signal);
-		return () => controller.abort();
-	});
-
-	async function loadDeployLabel(signal: AbortSignal): Promise<void> {
-		try {
-			const response = await fetch(`/api/jurisdictions?ts=${Date.now()}`, {
-				cache: 'no-store',
-				signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
-				headers: {
-					'cache-control': 'no-cache, no-store, must-revalidate',
-					pragma: 'no-cache',
-				},
-			});
-			if (!response.ok) throw new Error('SITE_NETWORKS_UNAVAILABLE');
-			const payload = requireUnknownRecord(await readJsonUnknown(response), 'DEPLOY_LABEL_PAYLOAD_INVALID');
-			if (signal.aborted) return;
-			const networks = requireUnknownRecord(payload['jurisdictions'], 'SITE_NETWORKS_INVALID');
-			rejectExtraKeys(payload, ['deployVersion', 'networkVersion', 'version', 'jurisdictions', 'lastUpdated', 'defaults', 'ephemeralTestnet', 'storageSchemaVersion'], 'DEPLOY_LABEL_PAYLOAD_EXTRA_FIELD');
-			optionalBoolean(payload['ephemeralTestnet'], 'SITE_EPHEMERAL_FLAG_INVALID');
-			testnet.set(isDemoNetwork(Object.values(networks).map(entry =>
-				requireUnknownRecord(entry, 'SITE_NETWORK_INVALID')['chainId']
-			)));
-			const version = (optionalString(payload['deployVersion'], 'DEPLOY_LABEL_VERSION_INVALID')
-				?? optionalString(payload['networkVersion'], 'DEPLOY_LABEL_NETWORK_VERSION_INVALID')
-				?? optionalString(payload['version'], 'DEPLOY_LABEL_BASE_VERSION_INVALID')
-				?? '').trim();
-			deployLabel = /^\d{10,}$/.test(version) ? '' : version;
-		} catch {
-			if (signal.aborted) return;
-			testnet.set(false);
-			deployLabel = '';
-		}
-	}
 </script>
 
 {#if showTopbar}
@@ -110,9 +61,6 @@
 <Toast />
 {#if showXlnMascot}
 	<XlnMascot />
-{/if}
-{#if deployLabel && !isLandingPage && chromeMode === 'site' && !isEmbed && !skipDeployLabel}
-	<div class="build-badge">{deployLabel}</div>
 {/if}
 
 <style>
@@ -143,21 +91,6 @@
 		background: #ffffff;
 		color: #0a0a0b;
 		min-height: calc(100dvh - 64px);
-	}
-
-	.build-badge {
-		position: fixed;
-		right: 14px;
-		bottom: 10px;
-		z-index: 30;
-		color: color-mix(in srgb, var(--theme-text-secondary, #a1a1aa) 84%, transparent);
-		font-size: 10px;
-		font-weight: 600;
-		letter-spacing: 0.08em;
-		text-transform: uppercase;
-		pointer-events: none;
-		user-select: none;
-		opacity: 0.72;
 	}
 
 	:global(body.xln-user-mode .account-workspace-tab),

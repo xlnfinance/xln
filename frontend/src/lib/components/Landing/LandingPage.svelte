@@ -1,32 +1,52 @@
 <script lang="ts">
   import MacDownload from '#lib/install/MacDownload.svelte';
   import './landing-page.css';
-  import { getContext } from 'svelte';
-  import type { Readable } from 'svelte/store';
+  import { onMount } from 'svelte';
+  import { isDemoNetwork } from '#lib/config/demo-accounts.ts';
+  import { readJsonUnknown, requireUnknownRecord } from '#lib/utils/boundary/index.ts';
   import { type WalletShellId } from '#lib/wallet-shells/registry.ts';
 
   export let onUnlock: (shell?: WalletShellId) => void;
-  const testnet = getContext<Readable<boolean | null>>('xln-testnet');
+  let testnet: boolean | null = null;
+
+  onMount(() => {
+    const controller = new AbortController();
+    void readNetwork(controller.signal);
+    return () => controller.abort();
+  });
+
+  async function readNetwork(signal: AbortSignal): Promise<void> {
+    try {
+      const response = await fetch('/api/jurisdictions', { cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]) });
+      if (!response.ok) throw new Error('SITE_NETWORKS_UNAVAILABLE');
+      const payload = requireUnknownRecord(await readJsonUnknown(response), 'SITE_NETWORKS_INVALID');
+      const networks = Object.values(requireUnknownRecord(payload['jurisdictions'], 'SITE_NETWORKS_INVALID'));
+      testnet = isDemoNetwork(networks.map(entry => requireUnknownRecord(entry, 'SITE_NETWORK_INVALID')['chainId']));
+    } catch {
+      // Without an answer the page promises no test money.
+      if (!signal.aborted) testnet = false;
+    }
+  }
 </script>
 
 <div class="xln-minimal" lang="en">
   <div class="grid-frame">
     <section class="hero-band" aria-labelledby="agent-title">
       <div>
-        <p class="network-label" class:demo={$testnet} role="status">
-          {$testnet === null ? 'Checking network…' : $testnet ? 'XLN Testnet' : 'XLN Wallet'}
+        <p class="network-label" class:demo={testnet} role="status">
+          {testnet === null ? 'Checking network…' : testnet ? 'XLN Testnet' : 'XLN Wallet'}
         </p>
         <h1 id="agent-title">Pay a friend or swap tokens.</h1>
         <p class="hero-lead" id="testnet-start">
-          {#if $testnet}
+          {#if testnet}
             Try XLN in your browser with <strong>100 test USDC</strong>. Test funds have no real value.
           {:else}
             Send money, share a QR code or trade tokens in your browser. Check the network in your wallet before sending funds.
           {/if}
         </p>
         <div class="hero-actions">
-          <button type="button" class="btn-ink" data-testid="landing-open-react" aria-describedby={$testnet ? 'testnet-start first-steps' : 'testnet-start'} on:click={() => onUnlock('react')}>
-            {$testnet ? 'Open test wallet' : 'Open wallet'} <span aria-hidden="true">→</span>
+          <button type="button" class="btn-ink" data-testid="landing-open-react" aria-describedby={testnet ? 'testnet-start first-steps' : 'testnet-start'} on:click={() => onUnlock('react')}>
+            {testnet ? 'Open test wallet' : 'Open wallet'} <span aria-hidden="true">→</span>
           </button>
           <a class="btn-outline" href="/docs?doc=intro">5-Minute Overview</a>
           <button type="button" class="btn-quiet" data-testid="landing-open-svelte" on:click={() => onUnlock('svelte')}>
@@ -38,7 +58,7 @@
       <aside class="first-payment" aria-labelledby="first-heading">
         <h2 id="first-heading">Your first payment</h2>
         <ol id="first-steps">
-          {#if $testnet}
+          {#if testnet}
             <li>On the next screen, choose <strong>Open test wallet</strong> for a demo without a password.</li>
             <li>On Home, tap <strong>Get 100 test USDC</strong>.</li>
           {:else}
@@ -50,7 +70,7 @@
       </aside>
     </section>
 
-    {#if $testnet}
+    {#if testnet}
       <details class="guide">
         <summary>Which wallet should I use?</summary>
         <p>Choose <strong>Open test wallet</strong> to try XLN. Clearing browser data can erase the demo wallet. For a wallet you can reopen with a passphrase, choose <strong>Create a wallet</strong> on the next screen and save a backup.</p>

@@ -34,7 +34,7 @@
       {/if}
     </a>
     {#if !isEditorialSite}
-      <span class="stage-badge">simnet</span>
+      <span class="stage-badge">testnet</span>
     {/if}
   </div>
 
