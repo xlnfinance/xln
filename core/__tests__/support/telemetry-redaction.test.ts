@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
+import { safeStringify } from '../../protocol/serialization';
 import { redactQaSecretText } from '../../qa/redact';
 import { redactTelemetryValue } from '../../support/telemetry-redaction';
 
@@ -21,7 +22,7 @@ const TEXTS = [
   `connect https://user:${LEAK}@rpc.example/path`,
   `connect wss://${LEAK}@relay.example`,
   `body {"token":"${LEAK}","height":7}`,
-  `body ${JSON.stringify(JSON.stringify({ adminToken: LEAK, height: 7 }))}`,
+  `body ${safeStringify(safeStringify({ adminToken: LEAK, height: 7 }))}`,
   `body {"secret": "a\\"${LEAK}"}`,
   `cut {"apiKey":"${LEAK}`,
 ];
