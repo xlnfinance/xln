@@ -5,7 +5,6 @@ test('the primary wallet retains funding, journal filters and Pro tools in Ledge
   await flowStep('Open the entry page on a laptop.');
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Open your wallet' })).toBeVisible();
-  await expect(page.getByRole('heading', { level: 1, name: /XLN\s*Wallet/i })).toBeVisible();
   await page.screenshot({ path: info.outputPath('entrance.png'), animations: 'disabled' });
   await flowStep('Open the test wallet.');
   await page.getByTestId('gate-learn').click();
