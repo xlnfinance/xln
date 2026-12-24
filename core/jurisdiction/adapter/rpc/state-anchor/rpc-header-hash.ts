@@ -36,6 +36,8 @@ const FORK_FIELDS = [
   ['excessBlobGas', quantity],
   ['parentBeaconBlockRoot', hash32],
   ['requestsHash', hash32],
+  ['blockAccessListHash', hash32],
+  ['slotNumber', quantity],
 ] as const;
 
 /** keccak256(RLP(header)) of an RPC block object; throws on any malformed field. */
