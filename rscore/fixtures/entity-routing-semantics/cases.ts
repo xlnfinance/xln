@@ -272,10 +272,13 @@ const refusalVectors = async () => {
   return JSON.parse(safeStringify(rows));
 };
 
-const projectEffects = (effects: readonly EntityCandidateEffect[]) => effects.map(effect => ({
-  kind: effect.kind,
-  ...(effect.kind === 'runtimeEvent' ? { eventName: effect.eventName, data: effect.data } : {}),
-}));
+/** `ReserveReceived` is a row for the history of the TypeScript wallet and no part of what both engines commit. */
+const projectEffects = (effects: readonly EntityCandidateEffect[]) => effects
+  .filter(effect => effect.kind !== 'runtimeEvent' || effect.eventName !== 'ReserveReceived')
+  .map(effect => ({
+    kind: effect.kind,
+    ...(effect.kind === 'runtimeEvent' ? { eventName: effect.eventName, data: effect.data } : {}),
+  }));
 
 export const executeEntityRoutingSemanticVectors = async () => {
   const cases = [];

@@ -59,7 +59,9 @@ async function step(account: AccountReplica, tx: AccountTx, byLeft = false, time
     verdict: result.ok ? 'applied' : 'rejected',
     rejection: result.ok ? null : result.rejection,
     events: result.events,
-    outputCount: result.ok ? (result.candidateEffects?.length ?? 0) : 0,
+    // `LendingSettled` is a row for the history of the TypeScript wallet and no part of what both engines commit.
+    outputCount: result.ok ? (result.candidateEffects ?? [])
+      .filter(effect => effect.kind !== 'runtimeEvent' || effect.eventName !== 'LendingSettled').length : 0,
     accountStateRoot: root,
     deltasRoot: account.state.deltas.coldRootHash(),
     lendingIntentsRoot: account.state.lendingIntents?.coldRootHash() ?? `0x${'00'.repeat(32)}`,
