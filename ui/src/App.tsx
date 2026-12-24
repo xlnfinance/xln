@@ -117,6 +117,7 @@ function BridgeConsent() {
 function WalletApp() {
   const connected = useWalletConnected();
   const replacing = useApp(s => s.replacing !== null);
+  const visit = useApp(s => s.screenVisit);
   useHomeOnWalletChange(connected);
   useInvoiceDeepLink(connected);
   useEntranceLinks();
@@ -146,7 +147,7 @@ function WalletApp() {
   return (
     <Shell>
       <Suspense fallback={<div className="screen"><Loading size="page" rows={6} label="Opening the screen…" /></div>}>
-        <Routes>
+        <Routes key={visit}>
           <Route path="/" element={<HomeOrDesk />} />
           <Route path="/manage/clauses" element={<ClauseLab />} />
           <Route path="/accounts/:counterpartyId" element={<AccountDetail />} />

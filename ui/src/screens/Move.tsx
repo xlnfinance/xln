@@ -11,6 +11,7 @@ import { PendingBatch } from '../components/PendingBatch';
 import { UnknownEntityNote, WithdrawSheet } from '../components/WithdrawSheet';
 import { accountChoices, entityChoice, tokenChoices } from '../components/choices';
 import { Picker } from '../components/Picker';
+import { useAnswer, useSending } from '../runtime/open-forms';
 import { useApp } from '../runtime/store';
 import { useSubmission } from '../runtime/hooks';
 import { sendEntityTxs } from '../runtime/tx';
@@ -73,17 +74,18 @@ export function Move() {
 	const toast = useApp(s => s.toast);
 	const commandReady = useApp(s => s.commandReady);
 	const wallet = useWallet(entityId);
-	const [from, setFrom] = useState<MoveEndpoint>(isPlace(params.get('from')) ? params.get('from') as MoveEndpoint : 'reserve');
-	const [to, setTo] = useState<MoveEndpoint>(isPlace(params.get('to')) ? params.get('to') as MoveEndpoint : 'account');
-	const [tokenId, setTokenId] = useState(Number(params.get('token') || 1) || 1);
-	const [amountText, setAmountText] = useState(params.get('amount') ?? '');
-	const [sourceAccountId, setSourceAccountId] = useState(params.get('account')?.toLowerCase() ?? '');
-	const [targetHubId, setTargetHubId] = useState(params.get('account')?.toLowerCase() ?? '');
-	const [targetEntityId, setTargetEntityId] = useState('');
-	const [reserveRecipientId, setReserveRecipientId] = useState('');
-	const [externalRecipient, setExternalRecipient] = useState('');
+	const [from, setFrom] = useAnswer<MoveEndpoint>('move.from', isPlace(params.get('from')) ? params.get('from') as MoveEndpoint : 'reserve');
+	const [to, setTo] = useAnswer<MoveEndpoint>('move.to', isPlace(params.get('to')) ? params.get('to') as MoveEndpoint : 'account');
+	const [tokenId, setTokenId] = useAnswer('move.tokenId', Number(params.get('token') || 1) || 1);
+	const [amountText, setAmountText] = useAnswer('move.amountText', params.get('amount') ?? '');
+	const [sourceAccountId, setSourceAccountId] = useAnswer('move.sourceAccountId', params.get('account')?.toLowerCase() ?? '');
+	const [targetHubId, setTargetHubId] = useAnswer('move.targetHubId', params.get('account')?.toLowerCase() ?? '');
+	const [targetEntityId, setTargetEntityId] = useAnswer('move.targetEntityId', '');
+	const [reserveRecipientId, setReserveRecipientId] = useAnswer('move.reserveRecipientId', '');
+	const [externalRecipient, setExternalRecipient] = useAnswer('move.externalRecipient', '');
 	const [reviewing, setReviewing] = useState(false);
 	const { busy, submit } = useSubmission<MoveMode | 'approve' | 'approve-max' | 'token'>();
+	useSending(busy !== null);
 	const fundingRequest = useMemo(() => {
 		try { return { funding: readPaymentFunding(params), error: '' }; }
 		catch (error) { return { funding: null, error: error instanceof Error ? error.message : String(error) }; }

@@ -87,4 +87,6 @@ export function switchActiveEntity(entityId: string): void {
 	app.clearToasts();
 	useReceipts.getState().dismiss();
 	app.setActiveEntityId(next);
+	const vault = app.vaults.find(entry => entry.id === app.activeVaultId);
+	if (vault) app.addVault({ ...vault, entityId: next });
 }

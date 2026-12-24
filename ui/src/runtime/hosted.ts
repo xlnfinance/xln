@@ -251,6 +251,13 @@ export type HostedVaultOptions = {
 /** The network that the open wallet was started with. */
 let openStack: Stack | null = null;
 
+/** Every network that this site names. One that is not open yet has no contracts to talk to. */
+export const publishedNetworks = (): { name: string; open: boolean }[] =>
+  Object.entries(asRecord(openStack?.jurisdictionsPayload?.['jurisdictions'])).map(([key, raw]) => ({
+    name: String(asRecord(raw)['name'] || key),
+    open: openStack?.jurisdictions.some(chain => chain.key === key) ?? false,
+  }));
+
 /** The wallet that was open a moment ago, from its own state or from a newer copy of it. */
 export const reopenVault = (vault: VaultMeta, seed: string, recovery?: RuntimeRecoveryCandidate): Promise<void> =>
   bootHostedVault(seed, {
@@ -772,7 +779,9 @@ async function runBootHostedVault(seed: string, options: HostedVaultOptions): Pr
       ...(options.afterOpen ? { afterOpen: options.afterOpen } : {}),
       isSessionOwned: () => getEmbeddedEnv() === env && useApp.getState().adapterStatus === 'connected',
       commitSession: () => {
-        app.setActiveEntityId(entityId);
+        // The wallet opens where its owner left it, for example on another network.
+        const last = savedVault?.entityId;
+        app.setActiveEntityId(last && findReplicaState(env, last) ? last : entityId);
         app.setActiveVault(options.vaultId);
         if (freshTestnet) localStorage.removeItem(firstTestnetOpenKey(options.vaultId));
         app.unlockSeed(options.vaultId, seed);

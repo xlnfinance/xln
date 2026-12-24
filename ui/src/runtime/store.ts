@@ -13,6 +13,7 @@ import type { ExternalWallet } from './financial/external';
 import type { FormationForm } from './financial/formation';
 import type { TokenCatalogEntry } from './token-meta';
 import type { WalletSetup } from './wallet-setup';
+import type { OpenForm } from './open-forms';
 import { applyDesign, readDesign, saveDesign, type DesignPrefs } from './design';
 
 export type ThemeName = 'dark' | 'light';
@@ -31,6 +32,8 @@ export type VaultMeta = {
   brainvault?: { shardCount: number; multiplier: number };
   deviceProtection?: ProtectedVaultSecrets;
   remote?: { wsUrl: string };
+  /** The Entity its owner looked at last, so a reload stays on the chosen network. */
+  entityId?: string;
   /** What its owner chose at the start, with the hubs that were not asked yet. The next start goes on with it. */
   setup?: WalletSetup;
 };
@@ -308,6 +311,10 @@ type AppState = {
     operatorRuntimeId?: string;
   }) => void;
 
+  /** Forms that wait for their owner, by Entity. Another wallet never sees them. */
+  keptForms: Readonly<Record<string, OpenForm>>;
+  /** Grows with every choice of another Entity: a screen then starts anew and carries nothing over. */
+  screenVisit: number;
   activeEntityId: string | null;
   setActiveEntityId: (entityId: string | null) => void;
 
@@ -500,12 +507,14 @@ export const useApp = create<AppState>((set, get) => ({
       };
     }),
 
+  keptForms: {},
+  screenVisit: 0,
   activeEntityId: null,
   setActiveEntityId: entityId =>
     set(prev =>
       prev.activeEntityId === entityId
         ? prev
-        : { activeEntityId: entityId, externalWallet: null, tokenCatalog: [] },
+        : { activeEntityId: entityId, externalWallet: null, tokenCatalog: [], ...(entityId ? {} : { keptForms: {} }) },
     ),
 
   externalWallet: null,

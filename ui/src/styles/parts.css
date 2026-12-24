@@ -67,7 +67,7 @@
 	padding-top: 44px;
 	-webkit-app-region: drag;
 }
-:root[data-desktop] .ledger-mast :is(nav, a, button, .network-menu) {
+:root[data-desktop] .ledger-mast :is(nav, a, button, .picker-panel) {
 	-webkit-app-region: no-drag;
 }
 
@@ -91,41 +91,36 @@
 .network-button > svg {
 	margin-left: auto;
 }
-.network-button > i {
+.network-button > i.late {
 	width: 8px;
 	height: 8px;
 	border-radius: 50%;
-	background: var(--ink-2);
-}
-.network-button > i.late {
-	background: none;
 	border: 2px solid var(--ink-2);
 }
-.network-menu {
-	position: absolute;
-	top: calc(100% + 8px);
-	left: 0;
-	z-index: 50;
+.picker-foot {
+	flex: none;
 	display: grid;
 	gap: 12px;
-	width: min(340px, calc(100vw - 32px));
-	padding: 16px;
-	border-radius: var(--radius-m);
-	background: var(--surface-solid);
-	box-shadow: 0 12px 32px rgba(0, 0, 0, .24);
+	padding: 12px 16px 16px;
+	border-top: 1px solid var(--line);
+	max-height: 45%;
+	overflow-y: auto;
 }
-.network-menu a {
+.picker-foot > * {
+	margin: 0;
+}
+.picker-foot a {
 	text-decoration: underline;
 }
-.network-menu dl {
+.picker-foot dl {
 	margin: 8px 0 0;
 	font-size: 12px;
 }
-.network-menu dt {
+.picker-foot dt {
 	margin-top: 8px;
 	color: var(--ink-2);
 }
-.network-menu dd {
+.picker-foot dd {
 	margin: 0;
 	overflow-wrap: anywhere;
 	user-select: all;
@@ -363,10 +358,6 @@
 	}
 	.network-button {
 		min-height: 44px;
-	}
-	.network-menu {
-		right: 0;
-		left: auto;
 	}
 	:root[data-desktop] .ledger-mast {
 		padding: 0 16px 0 96px;

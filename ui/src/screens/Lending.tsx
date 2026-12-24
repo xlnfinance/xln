@@ -20,6 +20,7 @@ import { walletHelp } from '@xln/frontend/lib/utils/ui/walletHelp';
 import { getAdapter } from '../runtime/adapter';
 import { requestCreditFacility } from '../runtime/credit-officer/request';
 import { getJson, postJson, resolveApiBase } from '../runtime/http';
+import { useAnswer, useSending } from '../runtime/open-forms';
 import { useApp } from '../runtime/store';
 import { signedLendingPositions } from '../runtime/financial/lending-balance';
 import { fetchLendingState } from '../runtime/financial/lending-http';
@@ -67,16 +68,16 @@ export function Lending() {
 	const commandReady = useApp(s => s.commandReady);
 	const wallet = useWallet(entityId);
 	const hubs = useMemo(() => wallet.accounts.filter(account => account.isHub), [wallet.accounts]);
-	const [hubId, setHubId] = useState('');
-	const [tokenId, setTokenId] = useState<number>(selectedTokenId);
-	const [side, setSide] = useState<'lend' | 'borrow'>('lend');
-	const [amountText, setAmountText] = useState('');
-	const [lendTermId, setLendTermId] = useState<TermId>('demand');
-	const [borrowTermId, setBorrowTermId] = useState<TermId>('1d');
+	const [hubId, setHubId] = useAnswer('lend.hubId', '');
+	const [tokenId, setTokenId] = useAnswer<number>('lend.tokenId', selectedTokenId);
+	const [side, setSide] = useAnswer<'lend' | 'borrow'>('lend.side', 'lend');
+	const [amountText, setAmountText] = useAnswer('lend.amountText', '');
+	const [lendTermId, setLendTermId] = useAnswer<TermId>('lend.lendTermId', 'demand');
+	const [borrowTermId, setBorrowTermId] = useAnswer<TermId>('lend.borrowTermId', '1d');
 	const termId = side === 'lend' ? lendTermId : borrowTermId;
 	const setTermId = side === 'lend' ? setLendTermId : setBorrowTermId;
 	/** The highest rate per term the borrower accepts, in percent. */
-	const [rateText, setRateText] = useState('2.5');
+	const [rateText, setRateText] = useAnswer('lend.rateText', '2.5');
 	const stateKey = `${hubId}:${wallet.entityId}:${tokenId}`;
 	const [snapshot, setSnapshot] = useState<{ key: string; state: LendingState | null; at: number; error: string } | null>(null);
 	// Changing selection hides the old result in this render, before effects or HTTP complete.
@@ -85,6 +86,7 @@ export function Lending() {
 	const [loading, setLoading] = useState(false);
 	const refreshVersion = useRef(0);
 	const [busy, setBusy] = useState(false);
+	useSending(busy);
 	const [creditDecision, setCreditDecision] = useState('');
 	const [loanSheet, setLoanSheet] = useState<'closed' | 'review' | 'sent'>('closed');
 	const [submittedRequest, setSubmittedRequest] = useState<{ id: string; owner: string; hub: string; token: number; expiresAt: number } | null>(null);

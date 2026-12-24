@@ -36,6 +36,7 @@ import { CrossOrderRow } from '../components/CrossOrderRow';
 import { CrossQuote } from '../components/CrossQuote';
 import { OwnOrderRow } from '../components/OwnOrderRow';
 import { WaitingOrderRow } from '../components/WaitingOrderRow';
+import { useAnswer, useSending } from '../runtime/open-forms';
 import { useApp } from '../runtime/store';
 import { switchActiveEntity } from '../runtime/entities';
 import { getXLN, peekXLN } from '../runtime/xln-loader';
@@ -79,15 +80,15 @@ export function Swap() {
 
   const hubs = useMemo(() => wallet.accounts.filter(account => account.isHub && !account.disputed), [wallet.accounts]);
   const mode: Mode = params.get('mode') === 'cross' ? 'cross' : 'same';
-  const [hubId, setHubId] = useState(params.get('hub')?.toLowerCase() ?? '');
+  const [hubId, setHubId] = useAnswer('swap.hubId', params.get('hub')?.toLowerCase() ?? '');
   const hub = hubs.find(account => account.counterpartyId === hubId) ?? hubs[0] ?? null;
 
-  const [giveTokenId, setGiveTokenId] = useState(1);
-  const [wantTokenId, setWantTokenId] = useState(2);
-  const [giveText, setGiveText] = useState('');
-  const [typedWantText, setWantTextState] = useState('');
+  const [giveTokenId, setGiveTokenId] = useAnswer('swap.giveTokenId', 1);
+  const [wantTokenId, setWantTokenId] = useAnswer('swap.wantTokenId', 2);
+  const [giveText, setGiveText] = useAnswer('swap.giveText', '');
+  const [typedWantText, setWantTextState] = useAnswer('swap.typedWantText', '');
   // A typed or tapped limit price decides what is received; typing the received amount decides the price.
-  const [limitText, setLimitText] = useState<string | null>(null);
+  const [limitText, setLimitText] = useAnswer<string | null>('swap.limitText', null);
   const limitTicks = useMemo(() => {
     try {
       return limitText?.trim() ? parseAmount(limitText, PRICE_DECIMALS) : 0n;
@@ -109,6 +110,7 @@ export function Swap() {
     setParams(search, { replace: true });
   };
   const [submitting, setSubmitting] = useState(false);
+  useSending(submitting);
   // State changes only with the next render, and a second click may come before it.
   const placing = useRef(false);
   // The hub's book stays open, as in the SvelteKit panel; a level fills the ticket.
@@ -126,7 +128,7 @@ export function Swap() {
       ),
     [wallet.summaries, wallet.entityId, wallet.jurisdiction],
   );
-  const [targetEntityId, setTargetEntityId] = useState('');
+  const [targetEntityId, setTargetEntityId] = useAnswer('swap.targetEntityId', '');
   const targetEntity =
     otherEntities.find(summary => normalizeId(summary.entityId) === targetEntityId) ?? otherEntities[0] ?? null;
   const targetHubs = useMemo(
@@ -142,7 +144,7 @@ export function Swap() {
       ),
     [wallet.summaries, targetEntity, hub],
   );
-  const [targetHubId, setTargetHubId] = useState('');
+  const [targetHubId, setTargetHubId] = useAnswer('swap.targetHubId', '');
   const targetHub = targetHubs.find(summary => normalizeId(summary.entityId) === targetHubId) ?? targetHubs[0] ?? null;
   const [targetDoc, setTargetDoc] = useState<Awaited<ReturnType<typeof readSwapAccount>>>();
   const targetAccount = projectSwapTargetAccount(targetDoc);

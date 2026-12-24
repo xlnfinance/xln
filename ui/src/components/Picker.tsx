@@ -71,7 +71,7 @@ const rowOf = (event: SyntheticEvent): number =>
  */
 export function Picker<Id extends string | number>({
   label, choices, value, onChange, onOpenChange, testId, optionTestId = testId && `${testId}-option`,
-  compact = false, chip, face, className, disabled = false, placeholder = 'Choose', empty = 'Nothing to choose from yet.',
+  compact = false, chip, face, className, disabled = false, placeholder = 'Choose', empty = 'Nothing to choose from yet.', foot,
 }: {
   /** What is chosen, for a screen reader and for the title of the sheet on a phone. */
   label: string;
@@ -92,6 +92,8 @@ export function Picker<Id extends string | number>({
   disabled?: boolean;
   placeholder?: string;
   empty?: string;
+  /** What else belongs to the chosen one. It stands under the list. */
+  foot?: ((close: () => void) => ReactNode) | undefined;
 }) {
   const uid = useId();
   const [open, setOpen] = useState(false);
@@ -151,7 +153,7 @@ export function Picker<Id extends string | number>({
     else if (event.key === 'Enter') pick(rows[active]);
     else {
       // The focus goes back to the button first, so Tab leads to what stands after it.
-      if (event.key === 'Tab') close();
+      if (event.key === 'Tab' && !foot) close();
       return;
     }
     event.preventDefault();
@@ -172,7 +174,7 @@ export function Picker<Id extends string | number>({
     'data-value': value ?? '',
   };
   // Nothing to choose between: the value is shown, and nothing promises a list.
-  if (!face && (choices.length === 0 || (choices.length === 1 && chosen))) return <div role="group" {...shape}>{shown}</div>;
+  if (!face && !foot && (choices.length === 0 || (choices.length === 1 && chosen))) return <div role="group" {...shape}>{shown}</div>;
   return (
     <>
       <button
@@ -256,6 +258,7 @@ export function Picker<Id extends string | number>({
               ))}
               {rows.length === 0 ? <p className="picker-none" role="status">{query.trim() ? `Nothing found for “${query.trim()}”` : empty}</p> : null}
             </div>
+            {foot ? <div className="picker-foot">{foot(close)}</div> : null}
           </>
         ) : null}
       </div>

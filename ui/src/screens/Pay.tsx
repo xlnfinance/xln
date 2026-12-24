@@ -26,6 +26,7 @@ import { nativeInvoiceJurisdictionKeys } from '../native/payment-request';
 import { jurisdictionRef } from '../runtime/financial/swap';
 import { paymentMode } from '../runtime/financial/payment-funding';
 import { feeText, usdOf } from '../runtime/financial/prices';
+import { useAnswer, useSending } from '../runtime/open-forms';
 import { useApp } from '../runtime/store';
 import { DELIVERY_OPTIONS, eligibleRoutes, quotePaymentRoutes, routeModeError, submitPayment, type PaymentRouteQuote } from '../runtime/financial/payments';
 import { amountInputText, formatExactMoney, formatLimit, parseAmount, shortId, signableAmount } from '../runtime/format';
@@ -63,17 +64,17 @@ export function Pay() {
 	const commandReady = useApp(s => s.commandReady);
 	const wallet = useWallet(entityId);
 
-	const [toText, setToText] = useState(params.get('to')?.toLowerCase() ?? '');
-	const [pickedEntityId, setPickedEntityId] = useState<string | null>(null);
+	const [toText, setToText] = useAnswer('pay.toText', params.get('to')?.toLowerCase() ?? '');
+	const [pickedEntityId, setPickedEntityId] = useAnswer<string | null>('pay.pickedEntityId', null);
 	const [toFocused, setToFocused] = useState(false);
-	const [invoice, setInvoice] = useState<ParsedXlnInvoice | null>(null);
+	const [invoice, setInvoice] = useAnswer<ParsedXlnInvoice | null>('pay.invoice', null);
 	const [invoiceError, setInvoiceError] = useState<string | null>(null);
 	const [handleResolution, setHandleResolution] = useState<HandleResolution | null>(null);
-	const [amountText, setAmountText] = useState(params.get('amount') ?? '');
-	const [tokenId, setTokenId] = useState(Number(params.get('token') ?? selectedTokenId) || selectedTokenId);
-	const [deliveryMode, setDeliveryMode] = useState<PaymentDeliveryMode>(paymentMode(params.get('mode')));
-	const [description, setDescription] = useState(params.get('desc') ?? '');
-	const [noteOpen, setNoteOpen] = useState(Boolean(params.get('desc')));
+	const [amountText, setAmountText] = useAnswer('pay.amountText', params.get('amount') ?? '');
+	const [tokenId, setTokenId] = useAnswer('pay.tokenId', Number(params.get('token') ?? selectedTokenId) || selectedTokenId);
+	const [deliveryMode, setDeliveryMode] = useAnswer<PaymentDeliveryMode>('pay.deliveryMode', paymentMode(params.get('mode')));
+	const [description, setDescription] = useAnswer('pay.description', params.get('desc') ?? '');
+	const [noteOpen, setNoteOpen] = useAnswer('pay.noteOpen', Boolean(params.get('desc')));
 	const discovery = useApp(s => s.routeDiscovery);
 	const setDiscovery = useApp(s => s.setRouteDiscovery);
 	const local = discovery === 'local';
@@ -86,11 +87,12 @@ export function Pay() {
 	const [routeError, setRouteError] = useState<string | null>(null);
 	const [quoting, setQuoting] = useState(false);
 	const [sending, setSending] = useState(false);
+	useSending(sending);
 	const [largeArmed, setLargeArmed] = useState(false);
 	const [vpn, setVpn] = useState(false);
 	const [scanning, setScanning] = useState(false);
 	const [choosingHub, setChoosingHub] = useState(false);
-	const [invoiceViaScan, setInvoiceViaScan] = useState(false);
+	const [invoiceViaScan, setInvoiceViaScan] = useAnswer('pay.invoiceViaScan', false);
 	const quoteSeq = useRef(0);
 	const submissionStarted = useRef(false);
 	/** The amount came from the "First hop up to" button, so the route fee has to fit into it. */
@@ -100,13 +102,13 @@ export function Pay() {
 	const self = wallet.entityId;
 	const checkout = fixedCheckout(invoice);
 
-	const manualDescription = useRef(description);
+	const manualDescription = useRef(invoice ? '' : description);
 	const invoiceSeq = useRef(0);
 	const invoiceIdentity = jurisdictionRef(wallet.frame);
 	// Pay can mount before the first view frame names this wallet's network. A network-bound invoice
 	// has no verdict until then: refusing it early would call the payer's own network a different one.
 	const networkKnown = Boolean(wallet.frame?.activeEntity);
-	const [heldInvoice, setHeldInvoice] = useState<{ raw: string; viaScan: boolean } | null>(null);
+	const [heldInvoice, setHeldInvoice] = useAnswer<{ raw: string; viaScan: boolean } | null>('pay.heldInvoice', null);
 	const invoiceJurisdictions = useCallback(async (): Promise<string[]> => [
 		wallet.jurisdiction, invoiceIdentity,
 		...nativeInvoiceJurisdictionKeys(invoiceIdentity, await loadStackJurisdictions(resolveSiteBase())),

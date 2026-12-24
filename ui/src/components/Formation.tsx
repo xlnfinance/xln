@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { getEmbeddedEnv } from '../runtime/adapter';
 import { useApp } from '../runtime/store';
 import { useWallet } from '../runtime/views';
@@ -81,7 +81,10 @@ export function BoardForm({
   const [quorum, setQuorum] = useState(typed?.quorum ?? '1');
   const [approval, setApproval] = useState<BoardApproval | null>(typed?.approval ?? null);
   useEffect(() => {
-    keepDraft(name || directors.length > 1 ? { network, signerId, name, directors, quorum, approval } : null);
+    // An empty form on this network says nothing about one that waits on another.
+    const waiting = useApp.getState().formationDraft;
+    if (name || directors.length > 1) keepDraft({ network, signerId, name, directors, quorum, approval });
+    else if (waiting?.network === network && waiting.signerId === signerId) keepDraft(null);
   }, [keepDraft, network, signerId, name, directors, quorum, approval]);
   const [error, setError] = useState('');
   const [result, setResult] = useState<Awaited<ReturnType<typeof formEntity>> | null>(null);
@@ -354,18 +357,20 @@ export function BoardForm({
 }
 
 export function Formation() {
+  // The network list leads here for a network on which this person has nothing yet.
+  const asked = (useLocation().state as { network?: string } | null)?.network;
   const wallet = useWallet(useApp(s => s.activeEntityId));
   const env = getEmbeddedEnv();
   const seed = useApp(s => (s.activeVaultId ? s.sessionSeeds[s.activeVaultId] : undefined));
   const networks = [...(env?.state.jReplicas.keys() ?? [])];
-  const [network, setNetwork] = useState(() => useApp.getState().formationDraft?.network ?? wallet.jurisdiction);
+  const [network, setNetwork] = useState(() => asked ?? useApp.getState().formationDraft?.network ?? wallet.jurisdiction);
   const chosen = network || networks[0] || '';
   const signerId = useMemo(() => (env && seed && chosen ? walletSignerOn(env, seed, chosen) : ''), [env, seed, chosen]);
   const [busy, setBusy] = useState(false);
   const chain = env?.state.jReplicas.get(chosen);
   const registry = chain?.contracts?.entityRegistry;
   return (
-    <details className="card formation" data-testid="entity-formation">
+    <details className="card formation" data-testid="entity-formation" open={Boolean(asked) || undefined}>
       <summary>
         Create an organization
       </summary>

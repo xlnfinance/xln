@@ -3,7 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { Icon, type IconName } from './Icons';
 import { useApp } from '../runtime/store';
 import { setTourActive } from '../tour/progress';
-import { switchActiveEntity, useServedEntities } from '../runtime/entities';
+import { useServedEntities } from '../runtime/entities';
+import { useSwitchEntity } from '../runtime/open-forms';
 import { useWallet } from '../runtime/views';
 
 type Command = { id: string; title: string; hint?: string; icon: IconName; run: () => void; keywords?: string; testId?: string };
@@ -31,6 +32,7 @@ export function Palette() {
 }
 
 function OpenPalette({ onClose }: { onClose: () => void }) {
+	const switchTo = useSwitchEntity();
 	const navigate = useNavigate();
 	const entityId = useApp(s => s.activeEntityId);
 	const theme = useApp(s => s.theme);
@@ -78,8 +80,7 @@ function OpenPalette({ onClose }: { onClose: () => void }) {
 				hint: [active ? 'active entity' : 'entity', entity.isHub ? 'hub' : '', entity.jurisdiction].filter(Boolean).join(' · '),
 				icon: active ? 'check' : 'shield',
 				run: () => {
-					switchActiveEntity(entity.entityId);
-					navigate('/');
+					switchTo(entity.entityId);
 				},
 				keywords: `${entity.entityId} entity switch identity`,
 				testId: 'palette-entity',
