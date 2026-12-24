@@ -251,6 +251,8 @@ const isExactTransactionReplay = (
     String(existing.runtimeId || '').trim().toLowerCase() ===
       String(incoming.runtimeId || '').trim().toLowerCase() &&
     safeStringify(existing.sourceRuntimeFrame) === safeStringify(incoming.sourceRuntimeFrame) &&
+    // `existing` grows with every merged input. Reading all of it for each arrival made a burst quadratic.
+    (existing.entityTxs?.length ?? 0) === (incoming.entityTxs?.length ?? 0) &&
     safeStringify(existing.entityTxs ?? []) === safeStringify(incoming.entityTxs ?? []);
 };
 
