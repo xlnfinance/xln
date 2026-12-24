@@ -7,6 +7,7 @@ import type { AccountView, WalletView } from '../../runtime/views';
 import { sendEntityTxs } from '../../runtime/tx';
 import { useApp } from '../../runtime/store';
 import { HoldConfirmButton } from '../HoldConfirmButton';
+import { GasNotice } from '../GasNotice';
 import { DisputeFinalization } from './DisputeFinalization';
 
 export function DisputeControls({ account, wallet, onClose }: { account: AccountView; wallet: WalletView; onClose: () => void }) {
@@ -14,8 +15,6 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 	const toast = useApp(s => s.toast);
 	const commandReady = useApp(s => s.commandReady);
 	const commandReadyReason = useApp(s => s.commandReadyReason);
-	const external = useApp(s => s.externalWallet);
-	const zeroGas = external !== null && external.native !== null && external.native <= 0n;
 	const [busy, setBusy] = useState(false);
 	const [confirmDispute, setConfirmDispute] = useState(false);
 	const counterpartyId = account.counterpartyId;
@@ -30,6 +29,10 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 	};
 	return (
 				<div className="fade-in">
+					{dispute.phase !== 'closed' ? (
+						<GasNotice entityId={wallet.entityId} chainId={wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId} network={wallet.jurisdiction}
+							paidBy="batch" why="Without it a dispute cannot start, be answered or end." onLeave={onClose} />
+					) : null}
 					{dispute.phase === 'closed' ? (
 						<p className="note" data-testid="dispute-closed">Dispute finalized. This account is permanently closed.</p>
 					) : dispute.phase === 'active' ? (
@@ -97,15 +100,6 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 										</ol>
 									</details>
 								</div>
-								{zeroGas ? (
-									<p className="note st-dispute" role="alert" style={{ marginBottom: 12 }} data-testid="dispute-zero-gas-warning">
-										Your signer has no ETH for gas, so a dispute cannot reach the Jurisdiction. Add some in{' '}
-										<button type="button" className="more" onClick={() => { onClose(); navigate('/assets'); }}>
-											Assets
-										</button>{' '}
-										first.
-									</p>
-								) : null}
 								<div className="dispute-figures" data-testid="dispute-figures">
 									<div className="kv">
 										<span className="k">Enforceable in Jurisdiction</span>

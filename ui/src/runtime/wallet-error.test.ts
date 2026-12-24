@@ -39,6 +39,13 @@ test('a refused swap says what to do', () => {
   ] as const) expect(walletErrorParts(raw)).toEqual({ sentence, details: raw });
 });
 
+test('a missing network fee names the coin of every network', () => {
+  for (const raw of ['insufficient funds for gas * price + value', 'missing revert data (action="estimateGas", data=null)'])
+    expect(walletErrorParts(raw).sentence).toContain('ETH, or TRX on Tron');
+  expect(walletErrorParts('TRON_TRANSACTION_FEE_LIMIT_EXCEEDED:required=2:maximum=1').sentence).toContain('Nothing was sent');
+  expect(walletErrorParts('REVEAL_WAITS_FOR_EARLIER_TRANSACTIONS').sentence).toContain('follows by itself');
+});
+
 test('a plain sentence passes unchanged; a code before or an id inside it does not hide it', () => {
   expect(walletErrorParts('Passwords do not match.')).toEqual({ sentence: 'Passwords do not match.', details: null });
   expect(walletErrorParts('WALLET_LOCAL_STATE_MISSING: Local wallet state was cleared on this browser.').sentence)

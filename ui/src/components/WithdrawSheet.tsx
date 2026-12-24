@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { CopyId } from './CopyId';
+import { GasNotice } from './GasNotice';
 import { Sheet } from './Sheet';
 import { MovementDetail } from './history/MovementDetail';
 import { useApp } from '../runtime/store';
@@ -62,6 +63,7 @@ export function WithdrawSheet({ wallet, intent, busy, onConfirm, onClose }: {
 				<span className="k">Gas</span>
 				<span className="v">Paid in {gas.symbol}; exact cost known after sending{native === null ? '' : ` · you have ${formatAmount(native, gas.decimals, 6)} ${gas.symbol}`}</span>
 			</div>
+			<GasNotice entityId={wallet.entityId} chainId={chainId} network={wallet.jurisdiction} paidBy={direct ? 'signer' : 'batch'} onLeave={() => onClose(false)} />
 			<p className="note"><b>This cannot be undone.</b> Check that the address is right and that it is in {wallet.jurisdiction || 'this jurisdiction'}.</p>
 			<button type="button" className="btn primary" disabled={busy} onClick={() => void confirm()} data-testid="withdraw-confirm">
 				{busy ? 'Signing…' : `${direct ? 'Send' : 'Withdraw'} ${formatExactMoney(reviewed.amount, meta.decimals)} ${meta.symbol}`}

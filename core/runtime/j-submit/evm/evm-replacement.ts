@@ -3,6 +3,7 @@ import { validateEvmFeeLimits, withinEvmFeeLimits } from './evm-fee-authorizatio
 import { ethers } from 'ethers';
 import { decodePreparedJWires, type PreparedJWires } from '../../decode/prepared-j-wire';
 import { decodeSignedEvmTransaction, type SignedEvmTransaction } from '../../../protocol/wire/tron-transaction';
+import type { EntityState } from '../../../entity/types';
 import type { RuntimeReplica, RuntimeTx } from '../../types';
 import type { JAdapter } from '../../../jurisdiction/adapter/types';
 import type { JTx } from '../../../types/jurisdiction-runtime';
@@ -25,20 +26,28 @@ export type JFeeQuote = {
   attemptId: string;
   transactionHash: string;
   ceilingWei: string;
+  /** The most that this transaction can cost under the ceiling. */
+  ceilingFeeWei: string;
   deadline: UnixMs | null;
   remainingMs: number | null;
 };
 
-export const batchResponseDeadline = (env: RuntimeReplica, batch: Batch): UnixMs | null => {
-  const replica = findSubmitReplica(env, batch.entityId, batch.data.signerId ?? '');
-  if (!replica) return null;
-  const deadlines = batch.data.batch.counterDisputes.flatMap(op => {
-    const account = replica.state.accounts.get(op.counterentity.toLowerCase());
+export const earliestResponseDeadline = (
+  { accounts }: Pick<EntityState, 'accounts'>,
+  answers: Batch['data']['batch']['counterDisputes'],
+): UnixMs | null => {
+  const deadlines = answers.flatMap(op => {
+    const account = accounts.get(op.counterentity.toLowerCase());
     const active = account?.activeDispute;
     if (!account || !active?.observedOnChain) return [];
     return [unixSToUnixMs(toUnixS(active.disputeTimeout))];
   });
   return deadlines.reduce<UnixMs | null>((earliest, deadline) => earliest === null || deadline < earliest ? deadline : earliest, null);
+};
+
+export const batchResponseDeadline = (env: RuntimeReplica, batch: Batch): UnixMs | null => {
+  const replica = findSubmitReplica(env, batch.entityId, batch.data.signerId ?? '');
+  return replica && earliestResponseDeadline(replica.state, batch.data.batch.counterDisputes);
 };
 
 export const quoteJReplacement = async (
@@ -53,10 +62,12 @@ export const quoteJReplacement = async (
   const limits = validateEvmFeeLimits(attempt.evmFeeLimits);
   const old = decodeSignedEvmTransaction(raw);
   const fees = suggestReplacementFees(old, await adapter.provider.getFeeData(), Math.max(adapter.replacementMinimumBumpBps ?? 1250, 1250));
+  const ceiling = [BigInt(limits.maxFeePerGasWei) * 2n, fees.maxFeePerGas, fees.maxPriorityFeePerGas].reduce((a, b) => a > b ? a : b);
   return {
     attemptId: attempt.attemptId,
     transactionHash: old.hash,
-    ceilingWei: String([BigInt(limits.maxFeePerGasWei) * 2n, fees.maxFeePerGas, fees.maxPriorityFeePerGas].reduce((a, b) => a > b ? a : b)),
+    ceilingWei: String(ceiling),
+    ceilingFeeWei: String(ceiling * old.gasLimit),
     currentMaxFeeWei: String(old.maxFeePerGas),
     currentPriorityFeeWei: String(old.maxPriorityFeePerGas),
     suggestedMaxFeeWei: String(fees.maxFeePerGas),

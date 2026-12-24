@@ -24,6 +24,7 @@ import { projectSwapTargetAccount } from '../runtime/financial/swap-assets/metad
 import { gossipProfile } from '../runtime/financial/roles';
 import { Icon } from '../components/Icons';
 import { TokenPicker } from '../components/TokenPicker';
+import { CrossSwapGas, FailedSwapClaim } from '../components/GasNotice';
 import { ManualSwapRoutes } from '../components/ManualSwapRoutes';
 import { OutsideUsdLimit } from '../components/OutsideUsdLimit';
 import { WaitingOrderRow } from '../components/WaitingOrderRow';
@@ -560,6 +561,7 @@ export function Swap() {
 
   const mine = openSwapOffers(wallet.frame, wallet.entityId).filter(offer => offer.mine);
   const crossOrders = liveCrossOrders(wallet.frame, wallet.entityId);
+  const formEntities = mode === 'cross' && targetEntity ? [wallet.entityId, targetEntity.entityId].map(normalizeId) : [];
   const waitingRows = waiting.filter(order => !order.late || !hiddenOrders.includes(order.orderId));
   const liveCount = crossOrders.length + waiting.filter(order => !order.late).length;
   const pulseActive = mode === 'cross' && Boolean(prepared || submitting || liveCount > 0);
@@ -827,6 +829,7 @@ export function Swap() {
                   </p>
                 </details>
               </div>
+              <CrossSwapGas wallet={wallet} entityIds={formEntities} />
               <div className="kv">
                 <span className="k">Your other account</span>
                 <span className="v">
@@ -1097,6 +1100,12 @@ export function Swap() {
                 <h3 className="caps">Cross-network orders</h3>
                 <span className="more">{liveCount}</span>
               </div>
+              <CrossSwapGas
+                wallet={wallet}
+                entityIds={crossOrders
+                  .flatMap(order => [normalizeId(wallet.entityId), order.targetEntityId])
+                  .filter(entityId => entityId && !formEntities.includes(entityId))}
+              />
               {waitingRows.map((order, index) => (
                 <WaitingOrderRow
                   key={order.orderId}
@@ -1162,6 +1171,12 @@ export function Swap() {
                         </div>
                       </span>
                     </div>
+                    <FailedSwapClaim
+                      entityId={order.targetEntityId}
+                      hubId={order.targetHubId}
+                      orderId={order.orderId}
+                      network={networkLabel(order.targetJurisdiction) || 'the other network'}
+                    />
                   </div>
                 );
               })}

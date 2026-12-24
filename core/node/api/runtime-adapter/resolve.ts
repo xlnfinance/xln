@@ -1,6 +1,7 @@
 import { toEntityId, toRuntimeId, isValidEntityId } from '../../../protocol/identity';
 import { safeStringify } from '../../../protocol/serialization';
 import { batchResponseDeadline, quoteJReplacement } from '../../../runtime/j-submit/evm/evm-replacement';
+import { collectGasFacts, readGasCheck } from '../../../runtime/j-submit/gas/gas-check';
 import { projectNotifications } from './read/notification-feed';
 import { readLendingEvidence } from './read/lending-evidence';
 import { readReserveObserver, readReservePage } from './read/reserve-observer';
@@ -707,6 +708,18 @@ export const resolveRuntimeAdapterRead = async <T = unknown>(
       return null;
     });
     return (pending ? await quoteJReplacement(pending.adapter, pending.batch, Date.now(), pending.deadline) : null) as T;
+  }
+  if (parts.length === 1 && parts[0] === 'j-gas') {
+    if (readAtHeight(query) !== null) throw new RuntimeAdapterError('E_BAD_QUERY', 'gas checks require the current state');
+    const entityId = readEntityIdParam(query?.entityId, 'E_BAD_QUERY', 'entityId');
+    if (!entityId) throw new RuntimeAdapterError('E_BAD_QUERY', 'gas check entityId is required');
+    // The network is asked after the lease ends, as for a fee quote.
+    const facts = await withRuntimeCommittedRead(ctx.env, () => {
+      const replica = findReplica(ctx.env, entityId);
+      return replica && collectGasFacts(ctx.env, replica);
+    });
+    if (!facts) throw new RuntimeAdapterError('E_NOT_FOUND', 'this runtime does not hold the entity');
+    return await readGasCheck(facts) as T;
   }
   if (parts.length === 3 && parts[0] === 'entity' && parts[2] === 'reserve-page') {
     const entityId = readEntityIdParam(parts[1], 'E_BAD_PATH', 'entity id');

@@ -1,21 +1,7 @@
-import { useEffect, useMemo } from 'react';
 import type { JFeeQuote } from '@xln/core/node/api/public/runtime-module';
-import { useAdapterRead, type ReadState } from '../runtime/hooks';
+import type { ReadState } from '../runtime/hooks';
 import { asTokenDecimals } from '@xln/core/account/tx/units';
 import { formatAmount } from '../runtime/format';
-
-export function useBatchFeeQuote(entityId: string, enabled: boolean): ReadState<JFeeQuote> {
-  const query = useMemo(() => ({ entityId }), [entityId]);
-  const read = useAdapterRead<JFeeQuote>(enabled ? 'j-fee' : null, query);
-  useEffect(() => {
-    if (!enabled) return;
-    const timer = setInterval(() => {
-      read.refresh();
-    }, 10_000);
-    return () => clearInterval(timer);
-  }, [enabled, read.refresh]);
-  return read;
-}
 
 export function BatchFeeWarning({ read }: { read: ReadState<JFeeQuote> }) {
   const now = Date.now();

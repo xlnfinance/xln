@@ -25,6 +25,12 @@ export function formatAmount(amount: bigint, decimals: TokenDecimals, maxFractio
 	return fractionText ? `${sign}${wholeText}.${fractionText}` : `${sign}${wholeText}`;
 }
 
+/** A network fee to put aside: rounded up, so it is never too little and never reads as zero. */
+export function formatFee(amount: bigint, coin: { symbol: string; decimals: TokenDecimals }): string {
+	const step = 10n ** BigInt(Math.max(0, coin.decimals - 6));
+	return `${formatAmount((amount + step - 1n) / step * step, coin.decimals, 6)} ${coin.symbol}`;
+}
+
 /** Exact committed money: never rounds away sub-cent units, and keeps at least 2 decimals when decimals >= 2. */
 export function formatExactMoney(amount: bigint, decimals: TokenDecimals): string {
 	const text = formatAmount(amount, decimals, decimals);

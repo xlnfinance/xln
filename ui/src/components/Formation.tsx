@@ -4,6 +4,7 @@ import { getEmbeddedEnv } from '../runtime/adapter';
 import { useApp } from '../runtime/store';
 import { useWallet } from '../runtime/views';
 import { formEntity, parseFormationBoard, type BoardApproval } from '../runtime/financial/formation';
+import { nativeGasAsset } from '../runtime/financial/move';
 import { walletSignerOn } from '../runtime/wallet-signers';
 import { switchActiveEntity } from '../runtime/entities';
 import { withPerfWatchdog } from '../runtime/perf-watchdog';
@@ -20,11 +21,11 @@ import { ErrorText } from './ErrorText';
 const needsGas = (error: string): boolean =>
   /estimateGas|missing revert data|insufficient funds|execution reverted|CALL_EXCEPTION/i.test(error);
 
-export function FormationError({ error }: { error: string }) {
+export function FormationError({ error, chainId }: { error: string; chainId: number }) {
   return (
     <div className="note st-dispute" role="alert">
       <ErrorText message={error} />
-      {needsGas(error) ? <Link to="/assets">Add ETH for gas in Manage → Assets</Link> : null}
+      {needsGas(error) ? <Link to="/assets">Add {nativeGasAsset(chainId).symbol} for gas in Manage → Assets</Link> : null}
     </div>
   );
 }
@@ -322,7 +323,7 @@ function BoardForm({
                 {busy ? 'Registering…' : 'Register in Jurisdiction'}
               </button>
             </div>
-            {error && <FormationError error={error} />}
+            {error && <FormationError error={error} chainId={chainId} />}
           </div>
         </fieldset>
       </form>

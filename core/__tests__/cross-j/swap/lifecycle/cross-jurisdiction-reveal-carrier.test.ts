@@ -13,7 +13,7 @@ import {
   cloneCrossJurisdictionRoute,
   deriveCrossJurisdictionPrivateSeed,
 } from '../../../../extensions/cross-j';
-import { crossJCarryAfter } from '../../../../extensions/cross-j/deadlines';
+import { crossJCarryAfter, crossJPullWindowEnd } from '../../../../extensions/cross-j/deadlines';
 import type { HashLadderRegistration } from '../../../../jurisdiction/machine/batch';
 import type { JInput } from '../../../../jurisdiction/machine/input';
 import { buildAccountProofBody } from '../../../../protocol/dispute/proof-builder';
@@ -21,7 +21,7 @@ import { revealWitness } from '../../../../protocol/htlc/registry-slot';
 import { createEmptyEnv } from '../../../../runtime';
 import { attachLiveJAdapter, detachLiveJAdapter } from '../../../../runtime/j-submit/live-jadapters';
 import { startJurisdictionWatchers, stopJurisdictionWatchersAndWait } from '../../../../runtime/loop/loop-watchers';
-import { carryDueReveals } from '../../../../runtime/registration/reveal-carrier';
+import { carryDueReveals, listFailedReveals } from '../../../../runtime/registration/reveal-carrier';
 import type { RuntimeReplica } from '../../../../runtime/types';
 import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
 import type { EntityTx } from '../../../../types/entity-tx';
@@ -121,6 +121,9 @@ const makeUser = async (seed: string) => {
   };
   return {
     env, signer, openSwap, dispute,
+    /** What the wallet shows of the reveals that did not arrive. */
+    failed: () => listFailedReveals(env, payee),
+    deadline: crossJPullWindowEnd(false, now / 1_000) * 1_000,
     /** The last moment before the carrier acts, and the first one at which it does. */
     lastRaise, due: lastRaise + 1,
     payer: new Wallet(hexlify(getSignerPrivateKey(env, signer)), target.provider),
@@ -342,6 +345,20 @@ describe('a Runtime carries the reveals of its own users to the second chain', (
     await carryDueReveals(user.env, user.due + 30_000);
     expect(await paid()).toBe(0x4321);
     expect(await user.transactions()).toBe(2);
+  });
+
+  test('a user without gas on the second chain is told why the claim fails and until when it counts', async () => {
+    const user = await makeUser('no-gas');
+    const { disclose, paid } = user.openSwap('swap');
+    await disclose(0x4321);
+    await fund(target, user.signer, 0n);
+    await carryDueReveals(user.env, user.due);
+    expect(await paid()).toBe(0);
+    expect(user.failed()).toEqual([{ orderId: 'swap', message: expect.stringMatching(/insufficient funds/i), deadline: user.deadline }]);
+    await fund(target, user.signer);
+    await carryDueReveals(user.env, user.due + 30_000);
+    expect(await paid()).toBe(0x4321);
+    expect(user.failed()).toEqual([]);
   });
 
   test('two routes that share one slot are one order', async () => {

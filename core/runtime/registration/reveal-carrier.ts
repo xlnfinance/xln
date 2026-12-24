@@ -2,7 +2,8 @@ import { ethers } from 'ethers';
 import { Depository__factory } from '../../../jurisdictions/typechain-types/index.ts';
 import { getLocalSignerPrivateKey, getSignerPrivateKey } from '../../account/crypto';
 import { isCrossJurisdictionTerminalStatus } from '../../extensions/cross-j';
-import { crossJCarryAfter } from '../../extensions/cross-j/deadlines';
+import { crossJCarryAfter, crossJPullWindowEnd } from '../../extensions/cross-j/deadlines';
+import type { EntityState } from '../../entity/types';
 import type { JAdapter } from '../../jurisdiction/adapter/types';
 import {
   extractCanonicalDepositoryEventArgs,
@@ -11,10 +12,11 @@ import {
 import { normalizeJurisdictionEvent } from '../../jurisdiction/machine/events/event-normalization';
 import { getJurisdictionStackId } from '../../jurisdiction/machine/jurisdiction-stack';
 import { ladderHashForPull } from '../../protocol/htlc/registry-slot';
-import { toUnixMs, unixMsToUnixSFloor } from '../../protocol/units';
+import { toUnixMs, toUnixS, unixMsToUnixSFloor, unixSToUnixMs, type UnixMs } from '../../protocol/units';
 import { createStructuredLogger } from '../../support/logger';
 import { getWallClockMs } from '../../support/time';
-import type { CrossJurisdictionRevealWitness } from '../../types/cross-jurisdiction';
+import type { CrossJurisdictionPullLeg, CrossJurisdictionRevealWitness, CrossJurisdictionSwapRoute } from '../../types/cross-jurisdiction';
+import { truncateSubmitFailureMessage } from '../command/submit-identity';
 import { ensureRuntimeInfrastructure } from '../envelope/replica-envelope';
 import { getLiveJAdapterEntries } from '../j-submit/live-jadapters';
 import type { RuntimeReplica } from '../types';
@@ -33,6 +35,8 @@ export type RevealCarrier = {
   pauses: Map<string, number>;
   /** The pairs of chains it works on now. */
   busy: Set<string>;
+  /** Why the last attempt for a slot failed, by its key. The person has to act on it, and only this process knows it. */
+  failures: Map<string, string>;
 };
 
 const SCAN_MS = 5_000;
@@ -43,7 +47,7 @@ const DEPOSITORY = Depository__factory.createInterface();
 const carrierLog = createStructuredLogger('runtime.reveal-carrier');
 
 const carrierOf = (env: RuntimeReplica): RevealCarrier =>
-  (ensureRuntimeInfrastructure(env).revealCarrier ??= { pauses: new Map(), busy: new Set() });
+  (ensureRuntimeInfrastructure(env).revealCarrier ??= { pauses: new Map(), busy: new Set(), failures: new Map() });
 
 type DueSlot = Readonly<{
   fullHash: string;
@@ -53,6 +57,11 @@ type DueSlot = Readonly<{
   target: string;
   signerId: string;
 }>;
+
+const slotKey = (
+  { source, target }: Pick<CrossJurisdictionSwapRoute, 'source' | 'target'>,
+  pull: CrossJurisdictionPullLeg,
+): string => [ladderHashForPull(pull), source.jurisdiction.toLowerCase(), target.jurisdiction.toLowerCase()].join('|');
 
 /**
  * Every open swap that pays a local Entity in a Target dispute, once its Source ratio is final. Two routes with one
@@ -78,10 +87,28 @@ const listDueSlots = (env: RuntimeReplica, nowSeconds: number): ReadonlyMap<stri
         target: target.jurisdiction.toLowerCase(),
         signerId,
       };
-      due.set([slot.ladderHash, slot.source, slot.target].join('|'), slot);
+      due.set(slotKey({ source, target }, targetPull), slot);
     }
   }
   return due;
+};
+
+/** A reveal that did not reach the Target registry yet, and until when it still counts there. */
+export type FailedReveal = { orderId: string; message: string; deadline: UnixMs };
+
+export const listFailedReveals = (
+  env: RuntimeReplica,
+  { entityId, accounts, crossJurisdictionSwaps }: EntityState,
+): FailedReveal[] => {
+  const failures = env.infrastructure?.revealCarrier?.failures;
+  if (!failures?.size) return [];
+  return [...crossJurisdictionSwaps?.values() ?? []].flatMap(({ orderId, source, target, targetPull }) => {
+    if (!targetPull || target.counterpartyEntityId.toLowerCase() !== entityId.toLowerCase()) return [];
+    const message = failures.get(slotKey({ source, target }, targetPull));
+    const start = accounts.get(target.entityId.toLowerCase())?.activeDispute?.disputeStartTimestamp;
+    if (message === undefined || !start) return [];
+    return [{ orderId, message, deadline: unixSToUnixMs(toUnixS(crossJPullWindowEnd(false, start))) }];
+  });
 };
 
 const requireLiveStack = (env: RuntimeReplica, stackId: string): JAdapter => {
@@ -134,10 +161,12 @@ const carry = async (env: RuntimeReplica, slot: DueSlot): Promise<void> => {
  * whole row of them.
  */
 export const carryDueReveals = async (env: RuntimeReplica, now = getWallClockMs()): Promise<void> => {
-  const { pauses, busy } = carrierOf(env);
+  const { pauses, busy, failures } = carrierOf(env);
   for (const [key, until] of pauses) if (until <= now) pauses.delete(key);
+  const due = listDueSlots(env, unixMsToUnixSFloor(toUnixMs(now)));
+  for (const key of failures.keys()) if (!due.has(key)) failures.delete(key);
   const rows = new Map<string, [string, DueSlot][]>();
-  for (const [key, slot] of listDueSlots(env, unixMsToUnixSFloor(toUnixMs(now)))) {
+  for (const [key, slot] of due) {
     const pair = `${slot.source}|${slot.target}`;
     if (pauses.has(key) || busy.has(pair)) continue;
     const row = rows.get(pair) ?? [];
@@ -150,8 +179,11 @@ export const carryDueReveals = async (env: RuntimeReplica, now = getWallClockMs(
       pauses.set(key, now + RETRY_MS);
       try {
         await carry(env, slot);
+        failures.delete(key);
       } catch (error) {
-        carrierLog.warn('retry_later', { slot: key, error: error instanceof Error ? error.message : String(error) });
+        const message = error instanceof Error ? error.message : String(error);
+        failures.set(key, truncateSubmitFailureMessage(message));
+        carrierLog.warn('retry_later', { slot: key, error: message });
       }
     }
     busy.delete(pair);

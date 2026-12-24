@@ -261,6 +261,9 @@ export type CrossOrderView = {
 	targetAmount: bigint;
 	sourceJurisdiction: string;
 	targetJurisdiction: string;
+	/** The Entity of this person that the swap pays, and the hub that owes it there. */
+	targetEntityId: string;
+	targetHubId: string;
 	filledSourceAmount: bigint;
 	clearRequested: boolean;
 };
@@ -285,6 +288,8 @@ export function liveCrossOrders(frame: RuntimeAdapterViewFrame | null, entityId:
 			targetAmount: route.target?.amount ?? 0n,
 			sourceJurisdiction: String(route.source?.jurisdiction ?? ''),
 			targetJurisdiction: String(route.target?.jurisdiction ?? ''),
+			targetEntityId: String(route.target?.counterpartyEntityId ?? '').toLowerCase(),
+			targetHubId: String(route.target?.entityId ?? '').toLowerCase(),
 			filledSourceAmount: getCrossJurisdictionCommittedFillAmounts(route).filledSourceAmount,
 			clearRequested: status === 'clear_requested' || status === 'clearing',
 		});

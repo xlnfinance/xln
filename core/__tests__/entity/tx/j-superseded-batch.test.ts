@@ -159,6 +159,24 @@ test('a hash this Entity never signed is still quarantined after an abort', asyn
   }
 });
 
+test('a quarantined batch leaves only when a person signs its work again or removes it', async () => {
+  for (const requeueToCurrent of [true, false]) {
+    const { env, state } = open(pay(5n));
+    const stuck = await broadcast(env, state);
+    await mined(stuck, `0x${'99'.repeat(32)}`, 1);
+    const decided = await handleJAbortSentBatch(stuck, { type: 'j_abort_sent_batch', data: { requeueToCurrent } }, env);
+    expect(decided.newState.jBatchState!.sentBatch).toBeUndefined();
+    expect(waiting(decided.newState)).toBe(requeueToCurrent ? 1 : 0);
+    expect(decided.outputs.flatMap(({ entityTxs }) => entityTxs ?? []).map(({ type }) => type))
+      .toEqual(requeueToCurrent ? ['j_broadcast'] : []);
+    if (!requeueToCurrent) continue;
+    // The number that the other batch took is spent, so the new signature carries the next one.
+    const again = (await broadcast(env, decided.newState)).jBatchState!.sentBatch!;
+    expect(again.entityNonce).toBe(2);
+    expect(again.terminalFailure).toBeUndefined();
+  }
+});
+
 test('a foreign hash is quarantined also when an earlier event of its block withdrew our batch again', async () => {
   const { env, state } = open(pay(5n));
   const current = await abort(env, await broadcast(env, state));

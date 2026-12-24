@@ -1,0 +1,153 @@
+import { ethers } from 'ethers';
+import { BLOCKCHAIN } from '../../../config/constants';
+import { isEntityActiveLeader } from '../../../entity/consensus/leader';
+import type { EntityReplica } from '../../../entity/types';
+import type { JAdapter } from '../../../jurisdiction/adapter/types';
+import type { JBatch } from '../../../jurisdiction/machine/batch';
+import type { UnixMs } from '../../../protocol/units';
+import type { SignedTransaction } from '../../../protocol/wire/tron-transaction';
+import { decodePreparedJWires, type PreparedJWires } from '../../decode/prepared-j-wire';
+import { listFailedReveals, type FailedReveal } from '../../registration/reveal-carrier';
+import type { RuntimeReplica } from '../../types';
+import { earliestResponseDeadline } from '../evm/evm-replacement';
+import { getMatchingJSubmitState } from '../j-submit-state';
+import { getLiveJAdapter } from '../live-jadapters';
+
+/** What a person has to know before signing chain work, and why signed work does not arrive. Amounts are in wei, on TRON in sun. */
+export type JGasCheck = {
+  /** The coin that the signer of this Entity has. Null when the network did not answer; `chainError` says why. */
+  native: bigint | null;
+  /** The most that the next transaction can cost: exact once it is signed, before that a cautious estimate. */
+  needed: bigint | null;
+  /**
+   * Another key pays for the batches here: on a shared board its leader, on a local test network the test key.
+   * A copied reveal and a direct transfer are always paid by the signer.
+   */
+  sponsored: boolean;
+  chainError: string | null;
+  /** The last answer to the batch that is sent now, unless it only waits for the chain. */
+  failure: { message: string; failedAt: number } | null;
+  /** The end of the time to answer a dispute, when an answer waits in a batch. */
+  deadline: UnixMs | null;
+  failedReveals: FailedReveal[];
+};
+
+type CommittedGasFacts = Pick<JGasCheck, 'failure' | 'deadline' | 'failedReveals'> & {
+  adapter: JAdapter | undefined;
+  signerId: string;
+  leads: boolean;
+  wires: PreparedJWires | null;
+  gasUnits: bigint;
+  signerPays: boolean;
+};
+
+/** The gas that a transaction without a transformer stays below in ordinary use. The faucet budgets the same. */
+const ORDINARY_GAS = 1_000_000n;
+/** A network that is down must not hold back the reason it gave before. */
+const RPC_ANSWER_MS = 5_000;
+/** The chain only needs more time and nothing went wrong. The submission log does not call them errors either. */
+const ORDINARY_WAITS = new Set([
+  'J_SUBMIT_TRANSACTION_NOT_MINED',
+  'DISPUTE_FINALIZATION_AWAITING_CHAIN_TIME',
+  'STALE_FINALIZATION_AWAITING_FINALITY',
+]);
+
+const gasUnitsOf = (batches: readonly JBatch[]): bigint =>
+  batches.some(batch => batch.disputeFinalizations.some(({ finalProofbody }) => finalProofbody.transformers.length > 0))
+    ? BigInt(BLOCKCHAIN.PROCESS_BATCH_GAS_LIMIT)
+    : ORDINARY_GAS;
+
+const signedWires = (
+  env: RuntimeReplica,
+  { entityId, state }: EntityReplica,
+  adapter: JAdapter,
+): PreparedJWires | null => {
+  const hash = state.jBatchState?.sentBatch?.batchHash;
+  if (!hash) return null;
+  for (const { jTxs } of env.infrastructure?.pendingCommittedJOutbox ?? []) {
+    for (const tx of jTxs) {
+      if (tx.type !== 'batch' || tx.data.batchHash !== hash || tx.entityId.toLowerCase() !== entityId.toLowerCase()) continue;
+      const attempt = tx.data.runtimeSubmitAttempt;
+      const wires = decodePreparedJWires(attempt?.rawTransaction, attempt?.competingTransactions, adapter.mode === 'tron');
+      if (wires) return wires;
+    }
+  }
+  return null;
+};
+
+/** Copies what is committed. The caller holds the read lease, so nothing here waits for a network. */
+export const collectGasFacts = (env: RuntimeReplica, replica: EntityReplica): CommittedGasFacts => {
+  const { state, signerId } = replica;
+  const adapter = getLiveJAdapter(env, state.config.jurisdiction?.name ?? '');
+  const sent = state.jBatchState?.sentBatch?.batch;
+  const draft = state.jBatchState?.batch;
+  const batches = [sent, draft].flatMap(batch => batch ? [batch] : []);
+  const local = getMatchingJSubmitState(replica);
+  const failure = local?.terminalFailure ?? local?.lastFailure;
+  const onlyWaits = ORDINARY_WAITS.has(failure?.adapterFailure?.code ?? '');
+  return {
+    adapter,
+    signerId,
+    leads: isEntityActiveLeader(replica),
+    // Without its network a signed transaction cannot be read, and the reason and the deadline are needed most then.
+    wires: adapter ? signedWires(env, replica, adapter) : null,
+    gasUnits: gasUnitsOf(sent ? [sent] : batches),
+    signerPays: ((sent ?? draft)?.externalTokenToReserve.length ?? 0) > 0,
+    failure: failure && !onlyWaits ? { message: failure.message, failedAt: failure.failedAt } : null,
+    deadline: earliestResponseDeadline(state, batches.flatMap(batch => batch.counterDisputes)),
+    failedReveals: listFailedReveals(env, state),
+  };
+};
+
+const signedCost = (tx: SignedTransaction): bigint =>
+  tx instanceof ethers.Transaction ? tx.gasLimit * (tx.maxFeePerGas ?? tx.gasPrice ?? 0n) + tx.value : tx.feeLimit + tx.value;
+
+const neededFor = async ({ provider }: JAdapter, wires: PreparedJWires | null, gasUnits: bigint): Promise<bigint | null> => {
+  if (wires) {
+    const receipts = await Promise.all([wires.active, ...wires.siblings].map(({ hash }) => provider.getTransactionReceipt(hash)));
+    // Its cost has left the balance already, so nothing more is needed.
+    return receipts.some(receipt => receipt !== null) ? 0n : signedCost(wires.active);
+  }
+  const fees = await provider.getFeeData();
+  const price = fees.maxFeePerGas ?? fees.gasPrice;
+  return price === null ? null : gasUnits * price;
+};
+
+const withinAnswerTime = async <T>(read: Promise<T>): Promise<T | null> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>(resolve => {
+    timer = setTimeout(() => resolve(null), RPC_ANSWER_MS);
+  });
+  try {
+    return await Promise.race([read, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+export const readGasCheck = async (
+  { adapter, signerId, leads, wires, gasUnits, signerPays, ...known }: CommittedGasFacts,
+): Promise<JGasCheck> => {
+  const unknown = { ...known, native: null, needed: null, sponsored: false };
+  if (!adapter) return { ...unknown, chainError: 'J_GAS_NETWORK_NOT_CONNECTED' };
+  try {
+    const answer = await withinAnswerTime(Promise.all([
+      adapter.provider.getBalance(signerId),
+      neededFor(adapter, wires, gasUnits),
+      adapter.signer.getAddress(),
+    ]));
+    if (!answer) return { ...unknown, chainError: 'J_GAS_NETWORK_SILENT' };
+    const [native, needed, adapterPayer] = answer;
+    // An adapter that holds no key of its own answers with the zero address.
+    const payer = wires?.active.from ?? (signerPays || adapterPayer === ethers.ZeroAddress ? signerId : adapterPayer);
+    return {
+      ...known,
+      native,
+      needed,
+      sponsored: !leads || payer.toLowerCase() !== signerId.toLowerCase(),
+      chainError: needed === null ? 'J_GAS_NETWORK_PRICE_MISSING' : null,
+    };
+  } catch (error) {
+    return { ...unknown, chainError: error instanceof Error ? error.message : String(error) };
+  }
+};

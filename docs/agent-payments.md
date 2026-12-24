@@ -64,7 +64,7 @@ reusable liquidity, swaps and explicit counterparty risk, measured end to end.
 
 ## Implemented surface
 
-`core/api/payments/command.ts` is the shared payment builder for React, the
+`core/node/api/payments/command.ts` is the shared payment builder for React, the
 existing Svelte wallet, CLI and agent code. The duplicate CLI builder is removed.
 Routes that disagree with the requested recipient are rejected.
 
@@ -116,8 +116,8 @@ Register the existing SDK hooks:
 ```ts
 import { Mppx as Client } from 'mppx/client';
 import { Mppx as Server } from 'mppx/server';
-import { xlnMppClient } from '../core/api/payments/mpp-client';
-import { xlnMppServer } from '../core/api/payments/mpp-server';
+import { xlnMppClient } from '../core/node/api/payments/mpp-client';
+import { xlnMppServer } from '../core/node/api/payments/mpp-server';
 
 // payerOptions includes a connected owner-bound RuntimeAdapter, trusted merchant
 // and currency pins, maxDebit, and a durable AtomicStore for saved intents.
@@ -162,7 +162,7 @@ payment flow: the transfer precedes resource access. It does not masquerade as
 
 ```ts
 import { wrapFetchWithPaymentFromConfig } from '@x402/fetch';
-import { xlnX402Client, xlnX402Server } from '../core/api/payments/x402';
+import { xlnX402Client, xlnX402Server } from '../core/node/api/payments/x402';
 
 const payFetch = wrapFetchWithPaymentFromConfig(fetch, {
   schemes: [{ network, client: xlnX402Client(payerOptions) }],

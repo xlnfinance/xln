@@ -284,6 +284,9 @@ test(
       ),
     ).toBeVisible();
     await expect(page.getByTestId('swap-submit')).toBeEnabled();
+    // This wallet never asked for network coins, so it is told about both networks before it signs.
+    await expect(page.getByTestId('gas-warning')).toHaveCount(2);
+    await expect(page.getByTestId('gas-warning').first()).toContainText('settle the swap there yourself');
     const sourceBefore = await readLeg(page, source);
     expect(sourceBefore.routes).toEqual([]);
     // Editing must neither raise the signed opening limit nor open another hub.

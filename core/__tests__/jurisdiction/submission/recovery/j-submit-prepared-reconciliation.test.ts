@@ -3,6 +3,7 @@ import { validateRuntimeAdapterWireMessage } from '../../../../node/api/runtime-
 import { XLN_PROTOCOL_VERSION } from '../../../../protocol/version';
 import { requestBatchSpeedUp } from '../../../../../ui/src/runtime/financial/batch-fees';
 import type { JFeeQuote } from '../../../../runtime/j-submit/evm/evm-replacement';
+import type { JGasCheck } from '../../../../runtime/j-submit/gas/gas-check';
 import { EmbeddedRuntimeAdapter } from '../../../../node/api/runtime-adapter/embedded';
 import { beginJPreparation } from '../../../../runtime/j-submit/preparation-driver';
 import { encodeBuffer, decodeBuffer } from '../../../../node/storage/codec/codec';
@@ -312,6 +313,9 @@ test('a response approaching its on-chain response deadline bumps before the age
   env.state.timestamp += 31000;
   const queued = await submit(env, jOutbox);
   expect(queued.some(tx => tx.type === 'replaceJPreparedTransaction')).toBe(true);
+  replica.state.jBatchState!.sentBatch!.batch.counterDisputes.push({ counterentity } as never);
+  // The wallet names the same deadline, also when the network tells it nothing about the coin.
+  expect(await resolveRuntimeAdapterRead({ env }, 'j-gas', { entityId: batch.entityId })).toMatchObject({ deadline: 90_000, native: null });
 });
 
 for (const winner of ['original', 'replacement']) test(`receipt from ${winner} wins after recovery, without rebroadcasting siblings`, async () => {
@@ -399,6 +403,57 @@ test('both wallets read the same committed fee quote and reject historical subst
   expect(quote).toMatchObject({ currentMaxFeeWei: '2', currentPriorityFeeWei: '1', suggestedMaxFeeWei: '4',
     suggestedPriorityFeeWei: '2', deadline: null });
   await expect(resolveRuntimeAdapterRead({ env }, 'j-fee', { entityId: batch.entityId, atHeight: 1 })).rejects.toThrow('current committed wire');
+});
+
+test('the wallet learns the balance, the cost and why the sent batch does not arrive, also while the network is silent', async () => {
+  const { env, replica, batch, attempt } = await canonicalAttempt();
+  const adapter = env.infrastructure!.liveJAdapters!.get(jurisdictionName)!;
+  const read = () => resolveRuntimeAdapterRead<JGasCheck>({ env }, 'j-gas', { entityId: batch.entityId });
+  const fail = (failure: { message: string; code: string }) => applyRuntimeTx(env, makeJSubmitResultRuntimeTx(
+    batch, jurisdictionName, 'transientFailure',
+    { message: failure.message, adapterFailure: { category: 'transient', ...failure } },
+  ), { isReplay: true });
+  Object.assign(adapter.provider, { getBalance: async (owner: string) => {
+    expect(owner).toBe(replica.signerId);
+    return 400_000n;
+  } });
+
+  // A transaction that only waits for its block has not failed.
+  await fail({ message: 'J_SUBMIT_TRANSACTION_NOT_MINED', code: 'J_SUBMIT_TRANSACTION_NOT_MINED' });
+  // The signed wire is exact: 500 000 units at 2 wei.
+  expect(await read()).toEqual({ native: 400_000n, needed: 1_000_000n, sponsored: true, chainError: null,
+    failure: null, deadline: null, failedReveals: [] });
+  // Neither has a finalization that waits a few seconds for the clock of the chain, or for the finality of another one.
+  for (const code of ['DISPUTE_FINALIZATION_AWAITING_CHAIN_TIME', 'STALE_FINALIZATION_AWAITING_FINALITY']) {
+    replica.jSubmitState!.lastFailure = { ...replica.jSubmitState!.lastFailure!, message: code,
+      adapterFailure: { category: 'transient', code, message: code } };
+    expect(await read()).toMatchObject({ native: 400_000n, failure: null });
+  }
+
+  replica.jSubmitState!.lastFailure = { ...replica.jSubmitState!.lastFailure!,
+    message: 'insufficient funds for gas * price + value',
+    adapterFailure: { category: 'transient', code: 'INSUFFICIENT_FUNDS', message: 'insufficient funds for gas * price + value' } };
+  const failure = { message: 'insufficient funds for gas * price + value', failedAt: replica.jSubmitState!.lastFailure!.failedAt };
+  // A signed TRON transaction cannot be read without its network, but the reason is still told.
+  attempt.rawTransaction = '0x0a02';
+  env.infrastructure!.liveJAdapters!.delete(jurisdictionName);
+  expect(await read()).toMatchObject({ native: null, chainError: 'J_GAS_NETWORK_NOT_CONNECTED', failure });
+  env.infrastructure!.liveJAdapters!.set(jurisdictionName, adapter);
+
+  // Not signed yet, and the adapter holds no key of its own, so the signer of the Entity pays.
+  delete attempt.rawTransaction;
+  Object.assign(adapter, { signer: new ethers.VoidSigner(ethers.ZeroAddress) });
+  expect(await read()).toMatchObject({ native: 400_000n, needed: 4_000_000n, sponsored: false, failure });
+  // On a shared board only the director who leads sends and pays, so nobody else is asked for coins.
+  const { config } = replica.state;
+  const leader = `0x${'42'.repeat(20)}`;
+  replica.state.config = { ...config, validators: [...config.validators, leader], shares: { ...config.shares, [leader]: 1n } };
+  replica.state.leaderState = { activeValidatorId: leader, view: 1, changedAtHeight: 0 };
+  expect(await read()).toMatchObject({ native: 400_000n, sponsored: true });
+
+  Object.assign(adapter.provider, { getBalance: async () => { throw new Error('connection refused'); } });
+  expect(await read()).toMatchObject({ native: null, needed: null, chainError: 'connection refused', failure });
+  await expect(resolveRuntimeAdapterRead({ env }, 'j-gas', { entityId: batch.entityId, atHeight: 1 })).rejects.toThrow('current state');
 });
 
 test('node underpriced feedback bumps again without treating an unaccepted sibling as the node minimum', async () => {
@@ -686,6 +741,8 @@ test('q61: wallet Speed up commits payer authorization before rebroadcast; stale
   expect(ethers.Transaction.from(attempt.rawTransaction!).maxFeePerGas).toBe(8n);
   expect(await prepareEvmFeeReplacement(env, adapter, jurisdictionName, batch)).toBeNull();
   const quote = await resolveRuntimeAdapterRead<JFeeQuote>({ env }, 'j-fee', { entityId: batch.entityId });
+  // The whole transaction at the ceiling: 16 wei for each of its 500 000 units.
+  expect(quote).toMatchObject({ ceilingWei: '16', ceilingFeeWei: '8000000' });
   env.infrastructure!.lifecyclePhase = 'running';
   const inputs: import('../../../../runtime/types').RuntimeInput[] = [];
   const wallet = new EmbeddedRuntimeAdapter({ getEnv: () => env,
@@ -704,7 +761,11 @@ test('q61: wallet Speed up commits payer authorization before rebroadcast; stale
   let rebroadcasts = 0;
   let rebroadcastBatch: typeof batch | undefined;
   const pending = requestBatchSpeedUp({ adapter: wallet, entityId: batch.entityId, signerId: batch.data.signerId!, quote,
-    confirm: message => { expect(message).toContain('16 wei/gas'); return true; },
+    cost: '0.000001 ETH', confirm: message => {
+      // The person sees the whole cost and the exact ceiling that is signed.
+      expect(message).toContain('up to 0.000001 ETH: at most 0.000000016 gwei for each unit of gas');
+      return true;
+    },
     rebroadcast: async gasBumpBps => {
       rebroadcasts++;
       replica.state.config.jurisdiction!.depositoryAddress = `0x${'22'.repeat(20)}`;
@@ -777,7 +838,7 @@ test('q64: a queued automatic replacement makes wallet authorization stale witho
   let rebroadcasts = 0;
   Object.assign(adapter, { signer: { getAddress: () => payer.getAddress(), signMessage: payer.signMessage.bind(payer),
     signTransaction: async () => { signatures++; throw new Error('unexpected wallet replacement'); } } });
-  const pending = requestBatchSpeedUp({ adapter: wallet, entityId: batch.entityId, signerId: batch.data.signerId!, quote,
+  const pending = requestBatchSpeedUp({ adapter: wallet, entityId: batch.entityId, signerId: batch.data.signerId!, quote, cost: '0.000001 ETH',
     confirm: () => true, rebroadcast: async () => { rebroadcasts++; } });
   const outcome = pending.then(() => null, (error: unknown) => error);
   for (let index = 0; index < 20 && inputs.length < 2; index++) await new Promise(resolve => setTimeout(resolve, 1));
@@ -826,7 +887,7 @@ for (const refusal of ['cancel', 'signer-rejected', 'wrong-payer']) test(`q61: $
     signTransaction: async () => { signatures++; throw new Error('unexpected replacement'); },
   } });
   let rebroadcasts = 0;
-  const action = requestBatchSpeedUp({ adapter: wallet, entityId: batch.entityId, signerId: batch.data.signerId!, quote,
+  const action = requestBatchSpeedUp({ adapter: wallet, entityId: batch.entityId, signerId: batch.data.signerId!, quote, cost: '0.000001 ETH',
     confirm: () => refusal !== 'cancel', rebroadcast: async () => { rebroadcasts++; } });
   if (refusal === 'cancel') expect(await action).toBe(false);
   else await expect(action).rejects.toThrow(refusal === 'wrong-payer' ? 'EVM_REPLACEMENT_PAYER_UNAVAILABLE' : 'PAYER_REJECTED');

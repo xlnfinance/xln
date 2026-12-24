@@ -99,9 +99,10 @@ test('a halt, a failed lock and a refused registration read as sentences', async
     expect(locked.message).toContain('Reload this page before opening it again.');
     expect(locked.message).not.toMatch(/[{}]|RUNTIME_/);
 
-    const refused = renderToStaticMarkup(<MemoryRouter><FormationError
+    const refused = renderToStaticMarkup(<MemoryRouter><FormationError chainId={728126428}
       error={`missing revert data (action="estimateGas", data=null, transaction={ "data": "0x${'ab'.repeat(300)}" }, code=CALL_EXCEPTION)`} /></MemoryRouter>);
-    expect(refused).toContain('enough ETH for gas');
+    expect(refused).toContain('enough of its coin (ETH, or TRX on Tron)');
+    expect(refused).toContain('Add TRX for gas');
     expect(refused.replace(/<details>.*?<\/details>/, '')).not.toMatch(/abab|CALL_EXCEPTION/);
   } finally {
     for (const spy of [...spies, quiet]) spy.mockRestore();

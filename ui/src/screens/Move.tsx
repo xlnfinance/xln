@@ -3,6 +3,7 @@ import { HOME, PageHead } from '../components/PageHead';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Bar, type BarSegment } from '../components/Bars';
 import { Icon } from '../components/Icons';
+import { GasNotice } from '../components/GasNotice';
 import { PendingBatch } from '../components/PendingBatch';
 import { WithdrawSheet } from '../components/WithdrawSheet';
 import { TokenPicker } from '../components/TokenPicker';
@@ -36,6 +37,7 @@ import {
 	type MoveIntent,
 	type MoveMode,
 } from '../runtime/financial/move';
+import { buildPendingBatchState } from '@xln/frontend/lib/components/Entity/move/pending-batch';
 import { moveTargetCounterparties } from '../runtime/financial/move-targets';
 import { displayEntityName, useWallet } from '../runtime/views';
 import { paymentReviewHref, readPaymentFunding } from '../runtime/financial/payment-funding';
@@ -81,6 +83,7 @@ export function Move() {
 	const fundingKey = funding ? fundingSubmissionKey(funding.draft.entityId, funding.accountId, funding.draft.tokenId) : '';
 	const admissionPending = useFundingSubmission(fundingKey);
 	const batches = wallet.frame?.activeEntity?.core?.jBatchState;
+	const batchWaits = buildPendingBatchState(batches).mode !== null;
 	const fundingSubmitted = admissionPending || Boolean(funding && [batches?.batch, batches?.sentBatch?.batch, ...(batches?.recoveryBatches ?? [])].some(batch => batchFundsAccount(batch, funding.draft.entityId, funding.accountId, funding.draft.tokenId)));
 	const [fundingStarted, setFundingStarted] = useState(fundingSubmitted);
 	useEffect(() => { if (fundingSubmitted) setFundingStarted(true); }, [fundingSubmitted]);
@@ -422,6 +425,10 @@ export function Move() {
 						<p className="note" style={{ color: nowIssue ? 'var(--dispute)' : 'var(--ink-2)' }}>{nowIssue ?? draftIssue}</p>
 					) : null}
 
+					{/* A waiting batch compares its own cost, so the comparison is not shown twice. */}
+					{batchWaits ? null : (
+						<GasNotice entityId={wallet.entityId} chainId={chainId} network={wallet.jurisdiction} paidBy={from === 'external' ? 'signer' : 'batch'} />
+					)}
 					<PendingBatch wallet={wallet} compact />
 				</div>
 

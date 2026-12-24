@@ -12,6 +12,20 @@ export type ReadState<T> = {
   refresh: () => void;
 };
 
+/** A read that asks the network. Its answer changes without a new frame too, so it is repeated. */
+export function useChainRead<T>(path: 'j-fee' | 'j-gas', entityId: string | null): ReadState<T> {
+  const query = useMemo(() => ({ entityId: entityId?.toLowerCase() ?? '' }), [entityId]);
+  const read = useAdapterRead<T>(entityId ? path : null, query);
+  useEffect(() => {
+    if (!entityId) return;
+    const timer = setInterval(() => {
+      read.refresh();
+    }, 10_000);
+    return () => clearInterval(timer);
+  }, [entityId, read.refresh]);
+  return read;
+}
+
 /** The one way a form sends a command: `busy` names the action in flight, and a failure is always shown. */
 export function useSubmission<Action extends string>(onError?: (message: string) => void) {
   const [busy, setBusy] = useState<Action | null>(null);

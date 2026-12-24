@@ -1,4 +1,5 @@
 export type { JFeeQuote } from '../../../runtime/j-submit/evm/evm-replacement';
+export type { JGasCheck } from '../../../runtime/j-submit/gas/gas-check';
 /**
  * Browser Runtime module contract.
  *

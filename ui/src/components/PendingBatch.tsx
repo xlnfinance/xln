@@ -1,16 +1,17 @@
 import { requestBatchSpeedUp } from '../runtime/financial/batch-fees';
 import { requireAdapter } from '../runtime/adapter';
-import { BatchFeeWarning, useBatchFeeQuote } from './BatchFeeWarning';
+import { BatchFeeWarning } from './BatchFeeWarning';
+import { GasNotice } from './GasNotice';
 import { useState } from 'react';
-import { useSubmission } from '../runtime/hooks';
-import type { JBatch } from '@xln/core/node/api/public/runtime-module';
+import { useChainRead, useSubmission } from '../runtime/hooks';
+import type { JBatch, JFeeQuote } from '@xln/core/node/api/public/runtime-module';
 import { Icon } from './Icons';
 import { useApp } from '../runtime/store';
 import { sendEntityTxs } from '../runtime/tx';
-import { formatMoney } from '../runtime/format';
+import { formatFee, formatMoney } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
 import { buildPendingBatchState, canBroadcastPendingBatch } from '@xln/frontend/lib/components/Entity/move/pending-batch';
-import { reservePreview, reserveWarning } from '../runtime/financial/move';
+import { nativeGasAsset, reservePreview, reserveWarning } from '../runtime/financial/move';
 import { displayEntityName, type WalletView } from '../runtime/views';
 import { releaseFundingDrafts } from '../runtime/financial/funding-submission';
 
@@ -58,6 +59,23 @@ export function batchItems(batch: JBatch, self: string, names: Map<string, strin
 	return items;
 }
 
+function BatchItems({ items }: { items: Item[] }) {
+	return (
+		<div>
+			{items.map(item => (
+				<div key={item.key} className="kv">
+					<span className="k">{item.title}</span>
+					<span className="v" style={{ fontWeight: 400, overflowWrap: 'anywhere' }}>
+						{item.detail}
+					</span>
+				</div>
+			))}
+		</div>
+	);
+}
+
+type Action = 'clear' | 'broadcast' | 'rebroadcast' | 'sign-again' | 'remove-sent';
+
 /**
  * The entity's queued on-chain batch. A draft waits for "Sign & send"; a sent
  * batch waits for the chain.
@@ -66,13 +84,18 @@ export function PendingBatch({ wallet, compact = false }: { wallet: WalletView; 
 	const toast = useApp(s => s.toast);
 	const [expanded, setExpanded] = useState(!compact);
 	const commandReady = useApp(s => s.commandReady);
-	const { busy, submit } = useSubmission<'clear' | 'broadcast' | 'rebroadcast'>();
+	const { busy, submit } = useSubmission<Action>();
 	const state = wallet.frame?.activeEntity?.core?.jBatchState;
 	const pending = buildPendingBatchState(state);
 	const { mode, previewBatch: batch, count, sentCount } = pending;
 	const clearBlocked = Boolean(state?.sentBatch) || (state?.recoveryBatches?.length ?? 0) > 0;
-	const feeRead = useBatchFeeQuote(wallet.entityId, sentCount > 0);
+	// The network took another batch in place of this one, so it can never arrive. Only a person can tell whether that
+	// batch did the same work, and until then everything else waits.
+	const replaced = state?.sentBatch?.terminalFailure ? state.sentBatch : null;
+	const feeRead = useChainRead<JFeeQuote>('j-fee', sentCount > 0 && !replaced ? wallet.entityId : null);
 	if (!mode || !batch) return null;
+	const chainId = wallet.frame?.activeEntity?.core?.config?.jurisdiction?.chainId;
+	const speedUpCost = feeRead.data ? formatFee(BigInt(feeRead.data.ceilingFeeWei), nativeGasAsset(chainId)) : '';
 	const warning = mode === 'draft' ? reserveWarning(reservePreview(wallet)) : null;
 	const canSign = commandReady && canBroadcastPendingBatch(pending, warning);
 	const items = batchItems(batch, wallet.entityId, wallet.names);
@@ -82,27 +105,33 @@ export function PendingBatch({ wallet, compact = false }: { wallet: WalletView; 
 	const holdsDispute = [batch.disputeStarts, batch.counterDisputes, batch.disputeFinalizations, batch.revealSecrets, batch.hashLadderRegistrations]
 		.some(steps => steps.length > 0);
 
-	const run = async (action: 'clear' | 'broadcast' | 'rebroadcast'): Promise<void> => {
+	const run = async (action: Action): Promise<void> => {
 		const signerId = wallet.signerId;
 		if (!signerId || (action === 'clear' && clearBlocked) || (action === 'broadcast' && !canSign)) return;
 		await submit(action, async () => {
 			if (action === 'rebroadcast' && feeRead.data) {
 				const sent = await requestBatchSpeedUp({ adapter: requireAdapter(), entityId: wallet.entityId, signerId,
-					quote: feeRead.data, confirm: message => window.confirm(message),
+					quote: feeRead.data, cost: speedUpCost, confirm: message => window.confirm(message),
 					rebroadcast: gasBumpBps => sendEntityTxs(wallet.entityId, signerId, [{ type: 'j_rebroadcast', data: { gasBumpBps } }]) });
 				if (!sent) return;
 			} else await sendEntityTxs(wallet.entityId, signerId, [
 				action === 'clear' ? { type: 'j_clear_batch', data: { reason: 'global-batch-bar-clear' } }
+					: action === 'sign-again' || action === 'remove-sent'
+						? { type: 'j_abort_sent_batch', data: { reason: action, requeueToCurrent: action === 'sign-again' } }
 					: action === 'broadcast' ? { type: 'j_broadcast', data: {} } : { type: 'j_rebroadcast', data: {} },
 			]);
-			if (action === 'clear') releaseFundingDrafts(wallet.entityId);
+			if (action === 'clear' || action === 'remove-sent') releaseFundingDrafts(wallet.entityId);
 
 			toast(
 				action === 'clear'
 					? holdsDispute ? 'Batch cleared. The steps of the dispute stay.' : 'Batch cleared'
 					: action === 'broadcast'
 						? 'Batch submitted; waiting for the Jurisdiction to confirm'
-						: 'Fee replacement requested',
+						: action === 'sign-again'
+							? 'The batch is signed and sent again'
+							: action === 'remove-sent'
+								? 'Batch removed'
+								: 'Fee replacement requested',
 			);
 		});
 	};
@@ -111,7 +140,7 @@ export function PendingBatch({ wallet, compact = false }: { wallet: WalletView; 
 		<div className="card batch" data-testid="pending-batch" data-mode={mode}>
 			<div className="sect" style={{ marginTop: 0 }}>
 				<h3 className="caps">
-					{mode === 'draft' ? 'Depository batch' : 'Batch in jurisdiction'} · {count}
+					{mode === 'draft' ? 'Depository batch' : replaced ? 'Batch not carried out' : 'Batch in jurisdiction'} · {count}
 					{!open ? (
 						<span className="faint" style={{ textTransform: 'none', letterSpacing: 0, marginLeft: 8 }}>
 							{Array.from(new Set(items.map(item => item.title))).slice(0, 3).join(' · ')}
@@ -124,19 +153,29 @@ export function PendingBatch({ wallet, compact = false }: { wallet: WalletView; 
 					</button>
 				)}
 			</div>
-			{open ? (
-				<div>
-					{items.map(item => (
-						<div key={item.key} className="kv">
-							<span className="k">{item.title}</span>
-							<span className="v" style={{ fontWeight: 400, overflowWrap: 'anywhere' }}>
-								{item.detail}
-							</span>
-						</div>
-					))}
-				</div>
-			) : null}
+			{open ? <BatchItems items={items} /> : null}
 			{warning && <p role="alert" className="note st-dispute">{warning}</p>}
+			{replaced ? (
+				<div data-testid="batch-replaced">
+					<p role="alert" className="note st-dispute">
+						The network carried out another batch of this wallet instead of this one, most likely sent from another device. This one can no
+						longer arrive, so none of it was done, and new batches wait until you decide. Look in Activity first. If the other batch already did
+						all that is listed here, remove this one. If it already moved a part of this money, remove this one too and send only the rest,
+						because signing it again would move that part twice. Otherwise sign it again.
+					</p>
+					{mode === 'draft' || !open ? <BatchItems items={batchItems(replaced.batch, wallet.entityId, wallet.names)} /> : null}
+					<div className="actions" style={{ marginTop: 12 }}>
+						<button type="button" className="btn primary" disabled={busy !== null || !commandReady} onClick={() => void run('sign-again')} data-testid="batch-sign-again">
+							{busy === 'sign-again' ? 'Signing…' : 'Sign again'}
+						</button>
+						<button type="button" className="btn ghost" disabled={busy !== null || !commandReady} onClick={() => void run('remove-sent')} data-testid="batch-remove-sent">
+							{busy === 'remove-sent' ? 'Removing…' : 'Remove'}
+						</button>
+					</div>
+				</div>
+			) : (
+				<GasNotice entityId={wallet.entityId} chainId={chainId} network={wallet.jurisdiction} paidBy="batch" />
+			)}
 			{sentCount > 0 ? <BatchFeeWarning read={feeRead} /> : null}
 			<div className="actions" style={{ marginTop: 12 }}>
 				{mode === 'draft' ? (
@@ -151,17 +190,19 @@ export function PendingBatch({ wallet, compact = false }: { wallet: WalletView; 
 					</>
 				) : null}
 				{/* A stalled sent batch blocks the draft behind it, so its fee control stays even while a draft waits. */}
-				{sentCount > 0 ? (
+				{sentCount > 0 && !replaced ? (
 					<button type="button" className="btn ghost" disabled={busy !== null || !commandReady || feeRead.loading || Boolean(feeRead.error)} onClick={() => void run('rebroadcast')}>
-						{busy === 'rebroadcast' ? 'Signing…' : feeRead.data ? `Speed up · ceiling ${feeRead.data.ceilingWei} wei/gas` : 'Re-send'}
+						{busy === 'rebroadcast' ? 'Signing…' : feeRead.data ? `Speed up · up to ${speedUpCost}` : 'Re-send'}
 					</button>
 				) : null}
 			</div>
-			<p className="note" style={{ marginTop: 8 }}>
-				{mode === 'draft'
-					? `These go out together in one jurisdiction transaction. Nothing moves until you sign${withdraws ? '; a withdrawal cannot be undone' : ''}.${holdsDispute ? ' Clear removes everything except the steps of an open dispute.' : ''}`
-					: 'Waiting for the jurisdiction to confirm. Re-send only if it stalls.'}
-			</p>
+			{mode === 'draft' || !replaced ? (
+				<p className="note" style={{ marginTop: 8 }}>
+					{mode === 'draft'
+						? `These go out together in one jurisdiction transaction. Nothing moves until you sign${withdraws ? '; a withdrawal cannot be undone' : ''}.${holdsDispute ? ' Clear removes everything except the steps of an open dispute.' : ''}`
+						: 'Waiting for the jurisdiction to confirm. Re-send only if it stalls.'}
+				</p>
+			) : null}
 		</div>
 	);
 }
