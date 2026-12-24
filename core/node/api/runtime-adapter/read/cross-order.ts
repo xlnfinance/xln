@@ -1,4 +1,4 @@
-import type { CrossJurisdictionSwapStatus } from '../../../../types/cross-jurisdiction';
+import type { CrossJurisdictionOpeningRefusal, CrossJurisdictionSwapStatus } from '../../../../types/cross-jurisdiction';
 import { RuntimeAdapterError } from '../errors';
 import type { RuntimeAdapterReadQuery } from '../types';
 import { envHeight, findReplica, readAtHeight, type RuntimeAdapterResolveContext } from './context';
@@ -11,6 +11,7 @@ export type RuntimeAdapterCrossOrder = Readonly<{
   entityHeight: number;
   orderId: string;
   status: CrossJurisdictionSwapStatus;
+  openingRefusal: CrossJurisdictionOpeningRefusal | null;
   updatedAt: number;
 }>;
 
@@ -42,6 +43,7 @@ export const readCommittedCrossOrder = (
     entityHeight: state.height,
     orderId: route.orderId,
     status: route.status,
+    openingRefusal: route.openingRefusal ?? null,
     updatedAt: route.updatedAt,
   };
 };

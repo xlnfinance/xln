@@ -559,8 +559,8 @@ export function Swap() {
   const { orders: mine, waitingHubs } = ownOrders(wallet.frame, wallet.entityId, cancelAskedAt);
   const crossOrders = liveCrossOrders(wallet.frame?.activeEntity?.core, wallet.entityId);
   const formEntities = mode === 'cross' && targetEntity ? [wallet.entityId, targetEntity.entityId].map(normalizeId) : [];
-  const waitingRows = waiting.filter(order => !order.late || !hiddenOrders.includes(order.orderId));
-  const liveCount = crossOrders.length + waiting.filter(order => !order.late).length;
+  const waitingRows = waiting.filter(order => !order.ended || !hiddenOrders.includes(order.orderId));
+  const liveCount = crossOrders.length + waiting.filter(order => !order.ended).length;
   const pulseActive = mode === 'cross' && Boolean(prepared || submitting || liveCount > 0);
   const conduitStatus =
     mode === 'cross' && prepared

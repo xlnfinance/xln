@@ -27,6 +27,7 @@ const byId = (routes: CrossJurisdictionSwapRoute[]) => new Map(routes.map(entry 
 
 /** What one Entity of the wallet holds. Its time is the time of its last frame. */
 const entity = (signed: CrossJurisdictionSwapRoute[], opened: CrossJurisdictionSwapRoute[] = [], timestamp = signedAt) => ({
+	entityId: 'me-1',
 	timestamp,
 	crossJurisdictionAuthorizations: byId(signed),
 	crossJurisdictionSwaps: byId(opened),
@@ -35,25 +36,25 @@ const entity = (signed: CrossJurisdictionSwapRoute[], opened: CrossJurisdictionS
 test('after a day an order did not open and its money is free again, also in a wallet that did nothing since', () => {
 	const at = (deviceTime: number) => waitingOrders(entity([route('a')]), deviceTime);
 	const lastMoment = at(signedAt + DAY - 1);
-	expect(lastMoment).toMatchObject([{ orderId: 'a', openUntil: signedAt + DAY, late: false }]);
+	expect(lastMoment).toMatchObject([{ orderId: 'a', openUntil: signedAt + DAY, ended: false }]);
 	expect(promised(lastMoment, 'give', paid)).toBe(weth);
 	expect(promised(lastMoment, 'receive', received)).toBe(weth);
 	for (const later of [at(signedAt + DAY), at(signedAt + 2 * DAY)]) {
-		expect(later).toMatchObject([{ orderId: 'a', late: true }]);
+		expect(later).toMatchObject([{ orderId: 'a', ended: true }]);
 		expect(promised(later, 'give', paid)).toBe(0n);
 		expect(promised(later, 'receive', received)).toBe(0n);
 	}
 });
 
 test('a device clock that is behind does not bring back an order that the Entity already refuses', () => {
-	expect(waitingOrders(entity([route('a')], [], signedAt + DAY), signedAt)).toMatchObject([{ late: true }]);
+	expect(waitingOrders(entity([route('a')], [], signedAt + DAY), signedAt)).toMatchObject([{ ended: true }]);
 });
 
 test('an order that is open is not waiting, whatever the record of its signature says', () => {
 	const orders = waitingOrders(entity([route('a'), route('b')], [route('a')]), signedAt + 2 * DAY);
 	expect(orders.map(order => order.orderId)).toEqual(['b']);
 	expect(waitingOrders(null)).toEqual([]);
-	expect(waitingOrders({ timestamp: signedAt })).toEqual([]);
+	expect(waitingOrders({ entityId: 'me-1', timestamp: signedAt })).toEqual([]);
 });
 
 test('orders add up only for the same Entity, hub and token, and the newest stands first', () => {
@@ -134,4 +135,16 @@ test('an order that did not open says so and names no reason', () => {
 	const late = { deviceTime: signedAt + DAY };
 	expect(read(side('H1 on Ethereum', []), ready, late)).toBe('Did not open. Nothing was locked.');
 	expect(read({ ...funded, account: null }, ready, late)).toBe('Did not open.');
+});
+
+test('an order that one side refused names the reason, frees its money and is not taken for a closed one', () => {
+	const ended = (openingRefusal?: CrossJurisdictionSwapRoute['openingRefusal']) =>
+		({ ...route('a'), status: 'cancelled' as const, ...(openingRefusal ? { openingRefusal } : {}) });
+	const orders = waitingOrders(entity([], [ended('above-limit')]), signedAt);
+	expect(orders).toMatchObject([{ orderId: 'a', ended: true, refusal: 'above-limit' }]);
+	expect(promised(orders, 'give', paid)).toBe(0n);
+	expect(waitingOrderText(orders[0]!, funded, ready))
+		.toBe('Did not open. The hub would owe you more than your limit. Raise the limit and swap again. Nothing was locked.');
+	expect(waitingOrders(entity([], [ended()]), signedAt)).toEqual([]);
+	expect(waitingOrders({ ...entity([], [ended('refused')]), entityId: 'hub-1' }, signedAt)).toEqual([]);
 });

@@ -41,7 +41,7 @@ export function WaitingOrderRow({
       className={`row cross-waiting${first ? ' first' : ''}`}
       data-testid="cross-order-waiting"
       data-order-id={order.orderId}
-      data-late={order.late}
+      data-ended={order.ended}
     >
       <div className="rt">
         <span className="ev-ic swap">
@@ -54,7 +54,7 @@ export function WaitingOrderRow({
           <span className="s">{waitingOrderText(order, give, receive)}</span>
         </span>
         <span className="r">
-          {order.late ? (
+          {order.ended ? (
             <button
               type="button"
               className="btn quiet"

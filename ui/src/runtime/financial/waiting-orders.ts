@@ -1,9 +1,10 @@
 import { crossJOpeningEnd, isCrossJOpeningLate } from '@xln/core/extensions/cross-j/deadlines';
-import type { CrossJurisdictionSwapLeg } from '@xln/core/types/cross-jurisdiction';
+import type { CrossJurisdictionOpeningRefusal, CrossJurisdictionSwapLeg } from '@xln/core/types/cross-jurisdiction';
 import { formatAmount, formatMoment } from '../format';
 import type { TokenCatalogEntry } from '../token-meta';
 import type { AccountDoc } from './manage';
 import type { AccountView, EntityCore } from '../views';
+import { normalizeId } from './movement-projection';
 import { passedLimit, receiveLane, type ReferenceTokens } from './receive-capacity';
 import { tokenCatalogMeta } from './swap-assets/metadata';
 
@@ -18,7 +19,15 @@ export type OrderSide = {
 };
 
 /** An order the person signed and no hub has opened. It holds no money. */
-export type WaitingOrder = { orderId: string; give: OrderSide; receive: OrderSide; openUntil: number; late: boolean };
+export type WaitingOrder = {
+	orderId: string;
+	give: OrderSide;
+	receive: OrderSide;
+	openUntil: number;
+	/** It opens no more: its day is over, or one side refused it. */
+	ended: boolean;
+	refusal: CrossJurisdictionOpeningRefusal | null;
+};
 
 const orderSide = (
 	{ jurisdiction, tokenId, amount }: CrossJurisdictionSwapLeg,
@@ -27,23 +36,29 @@ const orderSide = (
 	signerId = '',
 ): OrderSide => ({ entityId, signerId, hubId, jurisdiction, tokenId, amount });
 
-/** Newest first. Both Entities of an order hold the same record, so each of them can tell. */
+/** Newest first. Both Entities of an order hold the same record, so each of them can tell. A refused one is told for a day. */
 export function waitingOrders(
-	core: Pick<EntityCore, 'timestamp' | 'crossJurisdictionAuthorizations' | 'crossJurisdictionSwaps'> | null | undefined,
+	core: Pick<EntityCore, 'entityId' | 'timestamp' | 'crossJurisdictionAuthorizations' | 'crossJurisdictionSwaps'> | null | undefined,
 	deviceTime = Date.now(),
 ): WaitingOrder[] {
 	if (!core) return [];
 	// An idle Entity commits no frame, so its own time stands still.
 	const now = Math.max(core.timestamp, deviceTime);
-	return [...(core.crossJurisdictionAuthorizations?.values() ?? [])]
-		.filter(route => !core.crossJurisdictionSwaps?.has(route.orderId))
+	const self = normalizeId(core.entityId);
+	const unopened = [...(core.crossJurisdictionAuthorizations?.values() ?? [])]
+		.filter(route => !core.crossJurisdictionSwaps?.has(route.orderId));
+	// A hub also keeps the orders of others that did not open with it.
+	const refused = [...(core.crossJurisdictionSwaps?.values() ?? [])].filter(route => route.openingRefusal !== undefined &&
+		[route.source.entityId, route.target.counterpartyEntityId].some(id => normalizeId(id) === self));
+	return [...unopened, ...refused]
 		.map(route => ({
 			orderId: route.orderId,
 			give: orderSide(route.source, route.source.entityId, route.source.counterpartyEntityId, route.sourceSignerId),
 			// On this side the hub pays, so its Entity stands first in the leg.
 			receive: orderSide(route.target, route.target.counterpartyEntityId, route.target.entityId, route.targetSignerId),
 			openUntil: crossJOpeningEnd(route),
-			late: isCrossJOpeningLate(route, now),
+			ended: route.openingRefusal !== undefined || isCrossJOpeningLate(route, now),
+			refusal: route.openingRefusal ?? null,
 		}))
 		.sort((left, right) => right.openUntil - left.openUntil);
 }
@@ -55,7 +70,7 @@ export const promised = (
 	lane: Pick<OrderSide, 'entityId' | 'hubId' | 'tokenId'>,
 ): bigint =>
 	orders
-		.filter(order => !order.late)
+		.filter(order => !order.ended)
 		.map(order => order[side])
 		.filter(({ entityId, hubId, tokenId }) =>
 			entityId === lane.entityId && hubId === lane.hubId && tokenId === lane.tokenId)
@@ -88,13 +103,26 @@ const missingRoom = ({ tokenId, amount }: OrderSide, side: SideView): string | n
 		: `It brings ${formatAmount(amount, decimals)} ${symbol}, and you can receive ${formatAmount(room, decimals)} ${symbol} from ${hub}. Raise the limit there.`;
 };
 
+/** Why an order did not open, as its two sides answered it. */
+export const OPENING_REFUSALS: Record<CrossJurisdictionOpeningRefusal, string> = {
+	'no-permission': 'Your signature for it had already ended.',
+	'too-late': 'The hub answered more than a day after you signed.',
+	alone: 'Only one of the two networks answered, and a swap opens on both or on none.',
+	invalid: 'The hub asked for something other than what you signed.',
+	'no-money': 'The paying side did not have enough free balance.',
+	'above-limit': 'The hub would owe you more than your limit. Raise the limit and swap again.',
+	refused: 'The other side refused it.',
+};
+
 /** What a person reads under a waiting order. It names a reason only when this wallet itself can see one. */
 export function waitingOrderText(order: WaitingOrder, give: SideView, receive: SideView): string {
 	const accounts = [give.account, receive.account];
 	const held = accounts.some(account =>
 		[...(account?.doc.state.pulls?.values() ?? [])].some(pull => pull.crossJurisdiction.orderId === order.orderId));
 	const unlocked = !held && accounts.every(account => account !== null);
-	if (order.late) return `Did not open.${unlocked ? ' Nothing was locked.' : ''}`;
+	if (order.ended) {
+		return ['Did not open.', order.refusal && OPENING_REFUSALS[order.refusal], unlocked && 'Nothing was locked.'].filter(Boolean).join(' ');
+	}
 	// The hold of its own Pull would look like a missing balance.
 	const reasons = held ? [] : [missingBalance(order.give, give), missingRoom(order.receive, receive)];
 	return [
