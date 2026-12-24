@@ -1,6 +1,75 @@
 {
   "releases": [
     {
+      "title": "A new wallet asks you first, and swaps between networks open again",
+      "date": "2026-12-24",
+      "changes": [
+        {
+          "text": "You can receive every token you agreed to, WETH too, by a payment or by a swap between networks. Before, the wallet refused it when the hub’s orders were older than five minutes.",
+          "commit": "c2e62c9670421a6b8919c9a5fcb164ea9138b002"
+        },
+        {
+          "text": "A new wallet asks for your name, hubs, limits and backup before it opens anything.",
+          "commit": "24f5c2a5e7267bfab4673b9aefba745df533cd9e"
+        },
+        {
+          "text": "When a hub owes you more than $500, your wallet asks it to lock collateral for you. You can turn this off at the start.",
+          "commit": "24f5c2a5e7267bfab4673b9aefba745df533cd9e"
+        },
+        {
+          "text": "An order between networks stays on your screen until it opens, or it says that it did not open.",
+          "commit": "c2e62c9670421a6b8919c9a5fcb164ea9138b002"
+        },
+        {
+          "text": "You see all your open orders between networks. Before, the list stopped at twenty.",
+          "commit": "2b9dec5016b69f95cbfa5b0adfa087c3a4af3901"
+        },
+        {
+          "text": "Directors see every decision that waits for the board. Before, the list stopped at twenty.",
+          "commit": "bc93f804e2ca1c55bf83f8ab87e2e49f110d60c3"
+        },
+        {
+          "text": "A page that cannot open says so. Before, it stayed empty.",
+          "commit": "ddf95a4ee1fd529b34748132f8317b9685eecd62"
+        }
+      ],
+      "votes": [
+        {
+          "question": "How much is a debt worth in dollars?",
+          "outcome": "All four chose one fixed rate per token, without any order book. Grok 4.7 refused at first, because our question left out an existing rule, and agreed once it was added.",
+          "record": "docs/agentic/votes/2026-12-24-one-rate.md",
+          "seats": [
+            {
+              "model": "Claude Opus 5.5",
+              "quote": "Otherwise the hub's clock and the wallet's clock can disagree at the edge."
+            },
+            {
+              "model": "GLM 5.4",
+              "quote": "Rust wraps in release and panics in debug; BigInt never wraps, so a debug-only test can pass where production differs"
+            },
+            {
+              "model": "Grok 4.7, first answer",
+              "quote": "Objection: item 6 can show a terminal state the wallet cannot enforce."
+            },
+            {
+              "model": "Grok 4.7",
+              "quote": "Both can use the same wrong formula, or the same overflow near 2^255, and still pass."
+            },
+            {
+              "model": "Kimi K3.1 Pro",
+              "quote": "This is the explicitly accepted fixed-rate tradeoff, not a new protocol-consistency defect."
+            }
+          ]
+        }
+      ],
+      "problems": [
+        {
+          "text": "A swap between networks on the live site gave nothing. The hub’s orders were 92 minutes old, and no test had ever used an old order. The tests now move the clock.",
+          "link": "https://github.com/xlnfinance/xln/blob/main/docs/agentic/votes/2026-12-24-one-rate.md"
+        }
+      ]
+    },
+    {
       "title": "A company can replace its board",
       "date": "2026-12-24",
       "changes": [
