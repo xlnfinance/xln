@@ -1,6 +1,7 @@
 import { ethers } from 'ethers';
 import { BLOCKCHAIN } from '../../../config/constants';
 import { isEntityActiveLeader } from '../../../entity/consensus/leader';
+import { nextBroadcast } from '../../../entity/tx/handlers/j-batch/j-broadcast';
 import type { EntityReplica, EntityState } from '../../../entity/types';
 import type { JAdapter } from '../../../jurisdiction/adapter/types';
 import type { JBatch } from '../../../jurisdiction/machine/batch';
@@ -14,8 +15,11 @@ import { earliestResponseDeadline } from '../evm/evm-replacement';
 import { getMatchingJSubmitState } from '../j-submit-state';
 import { getLiveJAdapter } from '../live-jadapters';
 
-/** `tip` is null where the network has one price for everybody. Nothing above `highest` is signed. */
-export type GasPrice = { units: bigint; perUnit: bigint; tip: bigint | null; highest: bigint | null };
+/**
+ * `units` is the gas of the next transaction, `later` that of each one which follows it from the same queue, at the price
+ * of its own moment. `tip` is null where the network has one price for everybody. Nothing above `highest` is signed.
+ */
+export type GasPrice = { units: bigint; later: bigint[]; perUnit: bigint; tip: bigint | null; highest: bigint | null };
 
 /** What a person has to know before signing chain work, and why signed work does not arrive. Amounts are in wei, on TRON in sun. */
 export type JGasCheck = {
@@ -47,7 +51,7 @@ type CommittedGasFacts = Pick<JGasCheck, 'failure' | 'deadline' | 'failedReveals
   signerId: string;
   leads: boolean;
   wires: PreparedJWires | null;
-  gasUnits: bigint;
+  gasUnits: bigint[];
   signerPays: boolean;
 };
 
@@ -66,6 +70,21 @@ const gasUnitsOf = (batches: readonly JBatch[]): bigint =>
   batches.some(batch => batch.disputeFinalizations.some(({ finalProofbody }) => finalProofbody.transformers.length > 0))
     ? BigInt(BLOCKCHAIN.PROCESS_BATCH_GAS_LIMIT)
     : ORDINARY_GAS;
+
+/** One queue leaves in several transactions. The order that broadcasts them also counts them. */
+const gasOfEach = ({ jBatchState, timestamp }: EntityState): bigint[] => {
+  if (!jBatchState) return [];
+  const sent = jBatchState.sentBatch ? [gasUnitsOf([jBatchState.sentBatch.batch])] : [];
+  let queue: Parameters<typeof nextBroadcast>[0] = jBatchState;
+  const units: bigint[] = [];
+  for (;;) {
+    // An exit that is not due yet leaves too, only later.
+    const next = nextBroadcast(queue, Math.floor(timestamp / 1000)) ?? nextBroadcast(queue, Number.MAX_SAFE_INTEGER);
+    if (!next) return [...sent, ...units];
+    units.push(gasUnitsOf([next.selected]));
+    queue = { batch: next.draft, recoveryBatches: next.recoveryBatches, ...(next.batchClass === 'dispute' ? { ordinaryNext: true } : {}) };
+  }
+};
 
 const signedWires = (
   env: RuntimeReplica,
@@ -107,7 +126,7 @@ export const collectGasFacts = (env: RuntimeReplica, replica: EntityReplica): Co
     leads: isEntityActiveLeader(replica),
     // Without its network a signed transaction cannot be read, and the reason and the deadline are needed most then.
     wires: adapter ? signedWires(env, replica, adapter) : null,
-    gasUnits: gasUnitsOf(sent ? [sent] : batches),
+    gasUnits: gasOfEach(state),
     signerPays: ((sent ?? draft)?.externalTokenToReserve.length ?? 0) > 0,
     failure: failure && !onlyWaits ? {
       message: failure.message,
@@ -126,7 +145,7 @@ const signedCost = (tx: SignedTransaction): bigint =>
 const costFor = async (
   { provider, maxFeePerGasWei }: JAdapter,
   wires: PreparedJWires | null,
-  units: bigint,
+  [units = ORDINARY_GAS, ...later]: readonly bigint[],
 ): Promise<Pick<JGasCheck, 'needed' | 'price'>> => {
   if (wires) {
     const receipts = await Promise.all([wires.active, ...wires.siblings].map(({ hash }) => provider.getTransactionReceipt(hash)));
@@ -139,7 +158,7 @@ const costFor = async (
   if (market === null) return { needed: null, price: null };
   const perUnit = highest !== null && market > highest ? highest : market;
   const tip = fees.maxPriorityFeePerGas;
-  return { needed: units * perUnit, price: { units, perUnit, tip: tip !== null && tip > perUnit ? perUnit : tip, highest } };
+  return { needed: units * perUnit, price: { units, later, perUnit, tip: tip !== null && tip > perUnit ? perUnit : tip, highest } };
 };
 
 const withinAnswerTime = async <T>(read: Promise<T>): Promise<T | null> => {

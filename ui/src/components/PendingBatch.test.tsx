@@ -21,7 +21,7 @@ const installBrowser = (): void => {
 
 test('a stuck sent batch can be re-sent while a new draft waits behind it', async () => {
   installBrowser();
-  const { PendingBatch, batchItems, goesInParts } = await import('./PendingBatch');
+  const { PendingBatch, batchItems } = await import('./PendingBatch');
   const { useApp } = await import('../runtime/store');
   const { tokenCatalog } = useApp.getState();
   useApp.setState({ tokenCatalog: [
@@ -60,10 +60,6 @@ test('a stuck sent batch can be re-sent while a new draft waits behind it', asyn
     counterDisputes: [{ counterentity: second }],
     disputeFinalizations: [{ counterentity: third }],
   } as unknown as Parameters<typeof batchItems>[0];
-  // The network never takes a dispute step and a move in one transaction, and a dispute answer and a start neither.
-  const move = { reserveToReserve: [{ receivingEntity: first, tokenId: 1, amount: 1n }] };
-  const starts = { ...createEmptyBatch(), disputeStarts: [{ counterentity: first }, { counterentity: second }] } as unknown as typeof disputes;
-  expect([starts, { ...createEmptyBatch(), ...move }, { ...starts, ...move }, disputes].map(goesInParts)).toEqual([false, false, true, true]);
   const names = new Map([[first, 'Hub 1'], [second, 'Hub 2']]);
   const self = `0x${'44'.repeat(32)}`;
   const accounts = [{ counterpartyId: first, doc: { state: {} }, tokens: [{ tokenId: 1, signed: 5_000_000n, derived: { outPeerCredit: 0n } }, { tokenId: 3, signed: -2_000_000n }] }] as unknown as WalletView['accounts'];

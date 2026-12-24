@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { GasChoice, gasFee, gasPickIssue, type GasPick, type GasPrice } from './GasChoice';
+import { GasChoice, gasFee, gasOfAll, gasPickIssue, type GasPick, type GasPrice } from './GasChoice';
 
 const GWEI = 10n ** 9n;
-const price: GasPrice = { units: 1_000_000n, perUnit: 21n * GWEI, tip: GWEI, highest: 200n * GWEI };
+const price: GasPrice = { units: 1_000_000n, later: [], perUnit: 21n * GWEI, tip: GWEI, highest: 200n * GWEI };
 const pick = (speed: GasPick['speed'], perUnit = '', tip = ''): GasPick => ({ speed, perUnit, tip });
 const render = (value: GasPrice, choice: GasPick, chainId: number, native: bigint | null) => renderToStaticMarkup(
   <GasChoice price={value} pick={choice} onPick={() => {}} chainId={chainId} network="Here" native={native} sponsored={false} />,
@@ -28,8 +28,18 @@ test('the total is said in the coin of the network and in dollars, and one price
   const evm = render(price, pick('normal'), 1, 10n ** 18n);
   expect(evm).toContain('0.021 ETH, $');
   expect(evm).toMatch(/You have.*1 ETH, \$/);
-  const tron = render({ units: 1_000_000n, perUnit: 100n, tip: null, highest: null }, pick('normal'), 728126428, null);
+  const tron = render({ units: 1_000_000n, later: [], perUnit: 100n, tip: null, highest: null }, pick('normal'), 728126428, null);
   expect(tron).toContain('100 TRX, $');
   expect(tron).not.toContain('gas-fast');
-  expect(gasFee({ units: 1n, perUnit: 100n, tip: null, highest: null }, pick('fast'))).toBeNull();
+  expect(gasFee({ units: 1n, later: [], perUnit: 100n, tip: null, highest: null }, pick('fast'))).toBeNull();
+});
+
+test('two transactions say what the first can cost and what both take at this price', () => {
+  const both = { ...price, later: [8_000_000n] };
+  const html = render(both, pick('normal'), 1, 10n ** 18n);
+  expect(html).toContain('Most you can pay for the first of 2 transactions');
+  expect(html).toMatch(/data-testid="gas-total">0\.021 ETH/);
+  expect(html).toMatch(/All 2, if the price stays.*data-testid="gas-total-all">0\.189 ETH/);
+  expect(gasOfAll(both)).toBe(9_000_000n);
+  expect(render(price, pick('normal'), 1, 10n ** 18n)).not.toContain('gas-total-all');
 });

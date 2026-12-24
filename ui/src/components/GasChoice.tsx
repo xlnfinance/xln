@@ -47,6 +47,9 @@ export function gasPickIssue(price: GasPrice, pick: GasPick): string | null {
   return null;
 }
 
+/** The gas of every transaction that one signature sends, now and later. */
+export const gasOfAll = ({ units, later }: GasPrice): bigint => later.reduce((sum, gas) => sum + gas, units);
+
 /** The price of the signature, chosen before it: how much gas, for how much, and the most that leaves the address. */
 export function GasChoice({ price, pick, onPick, chainId, network, native, sponsored }: {
   price: GasPrice; pick: GasPick; onPick: (pick: GasPick) => void; chainId: number | undefined; network: string; native: bigint | null; sponsored: boolean;
@@ -54,7 +57,9 @@ export function GasChoice({ price, pick, onPick, chainId, network, native, spons
   const coin = nativeGasAsset(chainId);
   const fee = gasFee(price, pick);
   const issue = gasPickIssue(price, pick);
-  const total = price.units * (fee?.perUnit ?? price.perUnit);
+  const perUnit = fee?.perUnit ?? price.perUnit;
+  const total = price.units * perUnit;
+  const count = 1 + price.later.length;
   const dollars = (amount: bigint): string | null => {
     if (getAssetUsdPrice(coin.symbol) === 0) return null;
     const usd = amountToUsd(amount, coin.decimals, coin.symbol);
@@ -73,7 +78,7 @@ export function GasChoice({ price, pick, onPick, chainId, network, native, spons
               return (
                 <button key={speed} type="button" className={pick.speed === speed ? 'active' : ''} aria-pressed={pick.speed === speed} data-testid={`gas-${speed}`} onClick={() => onPick({ ...pick, speed })}>
                   <b>{SPEEDS[speed]}</b>
-                  <span>up to {dollars(most) ?? formatFee(most, coin)}</span>
+                  <span>{count > 1 ? 'first ' : ''}up to {dollars(most) ?? formatFee(most, coin)}</span>
                 </button>
               );
             })}
@@ -98,7 +103,10 @@ export function GasChoice({ price, pick, onPick, chainId, network, native, spons
       {issue ? <p className="note issue" role="alert" data-testid="gas-own-issue">{issue}</p>
         : fee && fee.perUnit < now + fee.tip ? <p className="note" role="status">The network takes more than this now. Your J-batch waits until the price falls.</p> : null}
       <div className="kv"><span className="k">Gas limit</span><span className="v num">{formatAmount(price.units, asTokenDecimals(0), 0)}</span></div>
-      <div className="kv"><span className="k">Most you can pay</span><span className="v num" data-testid="gas-total">{both(total, formatFee(total, coin))}</span></div>
+      <div className="kv"><span className="k">Most you can pay{count > 1 ? ` for the first of ${count} transactions` : ''}</span><span className="v num" data-testid="gas-total">{both(total, formatFee(total, coin))}</span></div>
+      {count > 1 ? (
+        <div className="kv"><span className="k">All {count}, if the price stays. Each later one takes the price of its moment.</span><span className="v num" data-testid="gas-total-all">{both(gasOfAll(price) * perUnit, formatFee(gasOfAll(price) * perUnit, coin))}</span></div>
+      ) : null}
       <div className="kv">
         <span className="k">{sponsored ? 'Paid by' : 'You have'}</span>
         <span className="v num">{sponsored ? `another key on ${network || 'this network'}` : native === null ? 'not known now' : both(native, `${formatAmount(native, coin.decimals, 6)} ${coin.symbol}`)}</span>

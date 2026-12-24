@@ -540,8 +540,20 @@ test('the wallet learns the balance, the cost and why the sent batch does not ar
   // Not signed yet, and the adapter holds no key of its own, so the signer of the Entity pays.
   delete attempt.rawTransaction;
   Object.assign(adapter, { signer: new ethers.VoidSigner(ethers.ZeroAddress) });
-  const market = { units: 1_000_000n, perUnit: 4n, tip: 2n, highest: null };
+  const market = { units: 1_000_000n, later: [], perUnit: 4n, tip: 2n, highest: null };
   expect(await read()).toMatchObject({ native: 400_000n, needed: 4_000_000n, price: market, sponsored: false, failure });
+  // What still waits leaves after it, a dispute and a move never together, and each one costs its own fee.
+  const queue = replica.state.jBatchState!;
+  const counterentity = `0x${'55'.repeat(32)}`;
+  const waits = { ...queue, batch: { ...createEmptyBatch(),
+    disputeStarts: [{ counterentity, starterInitialArguments: '0x', starterCounterArguments: '0x' }] as never,
+    reserveToReserve: [{ receivingEntity: counterentity, tokenId: 1, amount: 1n }] } };
+  replica.state.jBatchState = waits;
+  expect((await read()).price).toEqual({ ...market, later: [1_000_000n, 1_000_000n] });
+  const { sentBatch: _sent, ...unsent } = waits;
+  replica.state.jBatchState = unsent;
+  expect((await read()).price).toEqual({ ...market, later: [1_000_000n] });
+  replica.state.jBatchState = queue;
   // The wallet offers no price that the adapter would refuse to sign.
   Object.assign(adapter, { maxFeePerGasWei: 1n });
   expect(await read()).toMatchObject({ needed: 1_000_000n, price: { ...market, perUnit: 1n, tip: 1n, highest: 1n } });

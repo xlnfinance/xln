@@ -4,7 +4,7 @@ import { requireAdapter } from '../runtime/adapter';
 import { BatchFeeWarning } from './BatchFeeWarning';
 import { GasNoticeView } from './GasNotice';
 import { Link } from 'react-router-dom';
-import { GasChoice, gasFee, gasPickIssue, type GasPick } from './GasChoice';
+import { GasChoice, gasFee, gasOfAll, gasPickIssue, type GasPick } from './GasChoice';
 import { useChainRead, useSubmission } from '../runtime/hooks';
 import type { JBatch, JFeeQuote, JGasCheck } from '@xln/core/node/api/public/runtime-module';
 import { Icon } from './Icons';
@@ -142,13 +142,6 @@ export function batchMark(state: WalletBatches, failure: JGasCheck['failure'] | 
 	return sentCount > 0 ? { text: 'sending', acts: false } : null;
 }
 
-/** What the network accepts in one transaction: an answer in a dispute, a start or an end of one, and moves never share it, and every end goes alone. */
-export const goesInParts = (batch: JBatch): boolean =>
-	Number(batch.counterDisputes.length + batch.hashLadderRegistrations.length + batch.revealSecrets.length > 0) +
-	Math.max(Math.min(batch.disputeStarts.length, 1), batch.disputeFinalizations.length) +
-	Number(batch.externalTokenToReserve.length + batch.reserveToReserve.length + batch.reserveToCollateral.length +
-		batch.collateralToReserve.length + batch.settlements.length + batch.reserveToExternalToken.length > 0) > 1;
-
 type Action = 'clear' | 'broadcast' | 'rebroadcast' | 'sign-again' | 'remove-sent';
 
 /** The J-batch as the Entity holds it now, and the only place that signs it: the one on its way first, because the one that waits goes out after it. */
@@ -227,7 +220,8 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 		});
 	};
 
-	const gas = replaced ? null : <GasNoticeView read={{ ...gasRead, data: gasNow && price && fee ? { ...gasNow, needed: price.units * fee.perUnit } : gasNow }} entityId={wallet.entityId} chainId={chainId} network={wallet.jurisdiction} paidBy="batch" />;
+	const gas = replaced ? null : <GasNoticeView read={{ ...gasRead, data: gasNow && price && fee ? { ...gasNow, needed: gasOfAll(price) * fee.perUnit } : gasNow }} entityId={wallet.entityId} chainId={chainId} network={wallet.jurisdiction} paidBy="batch"
+		{...(price && price.later.length > 0 ? { why: `That is for all ${1 + price.later.length} transactions, if the price stays.` } : {})} />;
 	return (
 		<div className="batches" data-testid="pending-batch" data-mode={mode}>
 			{confirmed}
@@ -265,7 +259,7 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 			{draftCount > 0 ? (
 				<BatchCard title={`${operations(draftCount)} to sign`} batch={draft} wallet={wallet}
 					clear={<button type="button" className="btn" disabled={busy !== null || clearBlocked || !commandReady} onClick={() => void run('clear')}>Clear</button>}
-					note={goesInParts(draft) ? <details><summary>You sign once, and it goes out in several transactions.</summary><p>Dispute steps and moves never share one, so they go one after the other, by themselves, while this wallet is open.{price && price.tip !== null ? ' The price that you choose is for the first; each later one takes the price of its moment.' : ''}</p></details> : null}>
+					note={price && price.later.length > 0 ? <details><summary>You sign once, and it goes out in {1 + price.later.length} transactions.</summary><p>Dispute steps and moves never share one, so they go one after the other, by themselves, while this wallet is open.</p></details> : null}>
 					<details className="batch-more">
 						<summary data-testid="batch-add"><Icon name="plus" size={16} />Add another operation</summary>
 						<BatchStarts />
