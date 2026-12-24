@@ -1,6 +1,6 @@
 import { verifyAccountSignature } from '../../../account/crypto';
 import type { EntityFrame } from '../../types';
-import { createEntityFrameHashFromStateRoot, isCanonicalEntityFrameDigest } from '../frame';
+import { recomputeEntityFrameHash, isCanonicalEntityFrameDigest } from '../frame';
 import { earliestNextFrameTimestamp, getPrevFrameHash } from '../frame/lineage';
 import { getEntityFrameShapeError } from '../frame/application';
 import { buildEntityHashesToSign } from '../input/hanko-witness';
@@ -10,7 +10,7 @@ import {
   buildEntityBftVoteBody,
   computeAuthorityBoardHash,
   hashEntityBftVoteBody,
-  verifyEntityBftQC,
+  hasValidCommitQC,
 } from '../leader/bft-votes';
 import { effectiveProposalPrepareSigner, effectiveProposalView } from '../leader/bft-round';
 import {
@@ -119,18 +119,7 @@ export const preauthenticateEntityProposal = (
   if (!validateProposedFrameLeader(context.env, context.workingReplica.state, frame)) {
     return reject(context, 'PROPOSAL_LEADER_INVALID');
   }
-  const recomputedHash = createEntityFrameHashFromStateRoot(
-    frame.parentFrameHash,
-    frame.height,
-    frame.timestamp,
-    frame.txs,
-    frame.events,
-    context.workingReplica.state.entityId,
-    frame.stateRoot,
-    frame.authorityRoot,
-    frame.entityContext,
-    frame.jPrefixCertificate,
-  );
+  const recomputedHash = recomputeEntityFrameHash(context.workingReplica.state.entityId, frame);
   if (recomputedHash !== frame.hash) {
     return reject(context, 'PROPOSAL_FRAME_HASH_MISMATCH');
   }
@@ -157,18 +146,10 @@ export const preauthenticateEntityProposal = (
     }
     return null;
   }
-  const boardHash = computeAuthorityBoardHash(context.env, authorityConfig);
   if (frame.commitQC) {
-    if (
-      frame.commitQC.entityId.toLowerCase() !== context.workingReplica.state.entityId.toLowerCase() ||
-      frame.commitQC.parentFrameHash !== frame.parentFrameHash ||
-      frame.commitQC.height !== frame.height ||
-      frame.commitQC.frameHash.toLowerCase() !== frame.hash.toLowerCase() ||
-      !verifyEntityBftQC(context.env, authorityConfig, boardHash, frame.commitQC, 'commit')
-    ) {
-      return reject(context, 'COMMIT_QC_INVALID');
-    }
-    return null;
+    return hasValidCommitQC(context.env, authorityConfig, context.workingReplica.state.entityId, frame)
+      ? null
+      : reject(context, 'COMMIT_QC_INVALID');
   }
   const prepareSignature = frame.leader.prepareSignature;
   if (!prepareSignature) {
@@ -179,7 +160,7 @@ export const preauthenticateEntityProposal = (
     buildEntityBftVoteBody(
       'prepare',
       context.workingReplica.state.entityId,
-      boardHash,
+      computeAuthorityBoardHash(context.env, authorityConfig),
       frame.parentFrameHash,
       frame.height,
       effectiveProposalView(frame),

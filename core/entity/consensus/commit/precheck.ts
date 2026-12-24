@@ -4,9 +4,9 @@ import { verifyAccountSignature } from '../../../account/crypto';
 import type { ConsensusConfig, EntityReplica, HashToSign, EntityFrame } from '../../types';
 import type { EntityRuntimeContext } from '../../runtime-context';
 import type { EntityConsensusInput } from '../input/types';
-import { createEntityFrameHashFromStateRoot, isCanonicalEntityFrameDigest } from '../frame';
+import { recomputeEntityFrameHash, isCanonicalEntityFrameDigest } from '../frame';
 import { getActivatedFrameConfig } from '../authority/board-activation';
-import { computeAuthorityBoardHash, verifyEntityBftQC } from '../leader/bft-votes';
+import { hasValidCommitQC } from '../leader/bft-votes';
 import { getEntityHashManifestMismatch } from '../input/hanko-witness';
 import { isLockedEntityFrame } from '../frame/phase-views';
 
@@ -38,18 +38,7 @@ const frameBodyAndLeaderMatchesLocalReplay = (
   )
     return false;
   try {
-    const recomputed = createEntityFrameHashFromStateRoot(
-      candidate.parentFrameHash,
-      candidate.height,
-      candidate.timestamp,
-      candidate.txs,
-      candidate.events,
-      replica.state.entityId,
-      candidate.stateRoot,
-      candidate.authorityRoot,
-      candidate.entityContext,
-      candidate.jPrefixCertificate,
-    );
+    const recomputed = recomputeEntityFrameHash(replica.state.entityId, candidate);
     if (recomputed !== candidate.hash) return false;
   } catch {
     return false;
@@ -87,15 +76,7 @@ export const hasVerifiedEntityCommitPrecertificate = (
   const localFrame = locallyValidatedFrame(replica, frame);
   if (!localFrame || !frameBodyAndLeaderMatchesLocalReplay(replica, localFrame, frame)) return false;
   const authorityConfig = getActivatedFrameConfig(env, replica.state, localFrame.txs) ?? config;
-  if (
-    authorityConfig.validators.length > 1 &&
-    (!frame.commitQC ||
-      frame.commitQC.entityId.toLowerCase() !== replica.state.entityId.toLowerCase() ||
-      frame.commitQC.parentFrameHash !== frame.parentFrameHash ||
-      frame.commitQC.height !== frame.height ||
-      frame.commitQC.frameHash.toLowerCase() !== frame.hash.toLowerCase() ||
-      !verifyEntityBftQC(env, authorityConfig, computeAuthorityBoardHash(env, authorityConfig), frame.commitQC, 'commit'))
-  ) {
+  if (authorityConfig.validators.length > 1 && !hasValidCommitQC(env, authorityConfig, replica.state.entityId, frame)) {
     return false;
   }
   const hashes: HashToSign[] | undefined = localFrame.hashesToSign;

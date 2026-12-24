@@ -1,7 +1,7 @@
 import { toEntityId } from '../../protocol/identity';
 import { requireCertifiedEntityFrameAfterQuorum } from './frame/phase-views';
 import { validateProposedEntityFrame } from './frame/validation';
-import { createEntityFrameHashFromStateRoot } from './frame';
+import { recomputeEntityFrameHash } from './frame';
 import {
   buildEntityFrameAuthority,
   computeCanonicalEntityConsensusStateHash,
@@ -98,18 +98,7 @@ const assertExactCertifiedHead = (
         `authority=${authorityRoot}/${postAuthorityRoot}/${frame.authorityRoot}`,
     );
   }
-  const expectedHash = createEntityFrameHashFromStateRoot(
-    frame.parentFrameHash,
-    frame.height,
-    frame.timestamp,
-    frame.txs,
-    frame.events,
-    entityId,
-    frame.stateRoot,
-    frame.authorityRoot,
-    frame.entityContext,
-    frame.jPrefixCertificate,
-  );
+  const expectedHash = recomputeEntityFrameHash(entityId, frame);
   if (expectedHash !== frame.hash) {
     throw new Error(
       `STORAGE_ENTITY_CERTIFIED_HEAD_HASH_MISMATCH:${entityId}:${frame.height}:` +

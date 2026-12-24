@@ -28,10 +28,11 @@ import {
 import { getValidatorJContiguousThroughHeight } from '../../../jurisdiction/machine/local-history';
 import { computeEntityProfileHash } from '../../profile/profile-descriptor';
 import { calculateQuorumPower, isSingleSignerBoard } from '../config-validation';
+import { recomputeEntityFrameHash } from '../frame';
 import { buildCertifiedEntityFrameLink } from '../frame/lineage';
 import { requireCertifiedEntityFrameAfterQuorum } from '../frame/phase-views';
 import { pruneHankoWitnessToReachableState, type HankoWitnessEntry } from '../input/hanko-witness';
-import { computeAuthorityBoardHash, verifyEntityBftQC } from '../leader/bft-votes';
+import { computeAuthorityBoardHash, hasValidCommitQC } from '../leader/bft-votes';
 import { normalizePrecommitBundles, verifyHashPrecommitSignatures } from '../leader/certificates';
 import { buildEntityFrameAuthority } from '../state-root';
 import { assertUncoveredAccountParts, computeAccountEnvelopesHash, withoutUncoveredBodies } from './account-envelopes';
@@ -99,24 +100,20 @@ export const getCertifyingBoard = (
   boards: readonly ConsensusConfig[],
   frame: EntityFrame,
 ): ConsensusConfig | null => boards.find(board => {
-  const { collectedSigs, commitQC, hashesToSign } = frame;
+  const { collectedSigs, hashesToSign } = frame;
   if (!collectedSigs || hashesToSign[0]?.type !== 'entityFrame' || hashesToSign[0].hash !== frame.hash) return false;
   let signatures: Map<string, string[]>;
   try {
+    // The one signature of a one-seat board names the height only through the hash of the frame.
+    if (isSingleSignerBoard(board) && recomputeEntityFrameHash(entityId, frame) !== frame.hash) return false;
     signatures = normalizePrecommitBundles(board, collectedSigs, 'BOARD_BOOKS');
   } catch {
-    return false; // A signer that is not on this board.
+    return false; // Not a frame that can be hashed, or a signer that is not on this board.
   }
   return calculateQuorumPower(board, [...signatures.keys()]) >= board.threshold &&
     [...signatures].every(([signerId, bundle]) =>
       verifyHashPrecommitSignatures(env, signerId, hashesToSign, bundle, 'BOARD_BOOKS')) &&
-    (!commitQC || (
-      commitQC.entityId.toLowerCase() === entityId.toLowerCase() &&
-      commitQC.height === frame.height &&
-      commitQC.parentFrameHash === frame.parentFrameHash &&
-      commitQC.frameHash.toLowerCase() === frame.hash.toLowerCase() &&
-      verifyEntityBftQC(env, board, computeAuthorityBoardHash(env, board), commitQC, 'commit')
-    ));
+    (isSingleSignerBoard(board) || hasValidCommitQC(env, board, entityId, frame));
 }) ?? null;
 
 /** The committed names of a jurisdiction are its contracts. Its label and RPC address are each device's own. */

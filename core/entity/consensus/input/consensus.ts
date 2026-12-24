@@ -113,15 +113,16 @@ async function handleCommitNotification(context: ApplyEntityInputContext): Promi
     return null;
   }
 
+  if (!isSingleSignerBoard(authorityConfig) && !proposedFrame.commitQC) {
+    return rejectEntityConsensusInput(context, 'COMMIT_QC_REQUIRED');
+  }
+
   const lockedQCHash =
     workingReplica.lockedQC?.height === proposedFrame.height ? workingReplica.lockedQC.frameHash : undefined;
   const lockedFrameHash =
     workingReplica.lockedFrame?.height === proposedFrame.height ? workingReplica.lockedFrame.hash : undefined;
   const lockedHash = lockedQCHash ?? lockedFrameHash;
   if (lockedHash && lockedHash.toLowerCase() !== proposedFrame.hash.toLowerCase()) {
-    if (!isSingleSignerBoard(authorityConfig) && !proposedFrame.commitQC) {
-      return rejectEntityConsensusInput(context, 'COMMIT_QC_REQUIRED_FOR_OVERRIDE');
-    }
     entityLog.info('commit.verified_commit_overrides_stale_lock', {
       locked: shortHash(lockedHash),
       committed: shortHash(proposedFrame.hash),
