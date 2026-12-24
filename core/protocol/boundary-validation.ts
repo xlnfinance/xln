@@ -87,6 +87,13 @@ export const requireString = (value: unknown, code: string): string => {
   return value;
 };
 
+/** An id, a hash or an address has one spelling: anything else is refused where it enters, not where it is used. */
+export const requireLowerHex = (value: unknown, bytes: number, code: string): string => {
+  const text = requireString(value, code);
+  if (text.length !== 2 + bytes * 2 || !/^0x[0-9a-f]+$/.test(text)) throw new Error(code);
+  return text;
+};
+
 export const requireBoolean = (value: unknown, code: string): boolean => {
   if (typeof value !== 'boolean') throw new Error(code);
   return value;

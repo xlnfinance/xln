@@ -3,6 +3,7 @@ import {
   requireBoundaryInteger,
   requireBoundaryRecord,
   requireExactBoundaryKeys,
+  requireLowerHex,
   requireString,
 } from '../../protocol/boundary-validation';
 import type {
@@ -22,7 +23,7 @@ const decodeAccountDomain = (value: unknown, code: string): AccountStateDomain =
   requireExactBoundaryKeys(domain, ['chainId', 'depositoryAddress'], [], `${code}_FIELDS`);
   return {
     chainId: requireBoundaryInteger(domain['chainId'], `${code}_CHAIN_ID`, 1),
-    depositoryAddress: requireString(domain['depositoryAddress'], `${code}_DEPOSITORY_ADDRESS`),
+    depositoryAddress: requireLowerHex(domain['depositoryAddress'], 20, `${code}_DEPOSITORY_ADDRESS`),
   };
 };
 
