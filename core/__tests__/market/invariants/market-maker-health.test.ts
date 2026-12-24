@@ -1354,7 +1354,9 @@ test('a restart in the middle of the change of the day sends only the missing qu
   expect(await submitMarketMakerBootstrapCrossQuotes(input)).toBe(true);
   expect(env.runtimeMempool!.entityInputs).toEqual([]);
 
-  storeMakerOrders(env, [{ ...twice, status: 'cancelled' }]);
+  // A quote that a silent Hub never opened holds no place, so nothing waits for it.
+  const unanswered = { ...twice, orderId: twice.orderId.replace('f'.repeat(64), 'e'.repeat(64)), status: 'intent' as const };
+  storeMakerOrders(env, [{ ...twice, status: 'cancelled' }, unanswered]);
   expect(await submitMarketMakerBootstrapCrossQuotes(input)).toBe(true);
   expect(state.bootstrapCrossBatch.map(level).sort()).toEqual([unopened, taken].map(level).sort());
   expect(state.bootstrapCrossBatch.every(route => route.createdAt === midnight)).toBe(true);

@@ -1841,7 +1841,7 @@ type SelectedCrossQuoteInput = {
 
 /**
  * Unwanted quotes hold the places that the missing ones need, and a Hub looks for a free place only when an order
- * arrives. So they go first. Returns whether some of them are still open.
+ * arrives. So they go first. Returns whether some of them still hold a place. One that never opened holds none.
  */
 const clearUnwantedCrossQuotes = (env: RuntimeReplica, job: CrossQuoteJob): boolean => {
   const unwanted = listUnwantedMarketMakerCrossOrders(env, job.sourceContext, buildMarketMakerCrossOfferSpecs(
@@ -1855,7 +1855,7 @@ const clearUnwantedCrossQuotes = (env: RuntimeReplica, job: CrossQuoteJob): bool
     job.jurisdictionCount,
   ));
   cancelMarketMakerCrossOrders(env, job.sourceContext, unwanted);
-  return unwanted.length > 0;
+  return unwanted.some(({ status }) => status !== 'intent' && status !== 'target_prepared');
 };
 
 export const submitMarketMakerBootstrapCrossQuotes = async (
