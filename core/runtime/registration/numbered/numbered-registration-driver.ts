@@ -40,7 +40,7 @@ export const assertNumberedRegistrationDriverActive = (
 
 const driverFor = (env: RuntimeReplica) => {
   const infrastructure = ensureRuntimeInfrastructure(env);
-  infrastructure.numberedRegistrationDriver ??= { inFlight: new Map(), resumeRun: null };
+  infrastructure.numberedRegistrationDriver ??= { inFlight: new Map() };
   return infrastructure.numberedRegistrationDriver;
 };
 
@@ -238,26 +238,20 @@ const reportResumeFailure = (env: RuntimeReplica, record: PendingNumberedRegistr
   });
 };
 
-// A resumed registration can wait up to 15 minutes each for mining, finality
-// and evidence. Each one runs in the background in isolation: startup ingress
-// and the other registrations never wait for, or fail with, one stuck wire.
-const resumePendingNumberedRegistrations = async (env: RuntimeReplica): Promise<void> => {
+/**
+ * Call after signer prewarm, J-adapter attach, watcher start, and Runtime-loop start.
+ * A wallet opens its networks one by one and names the one that just opened.
+ *
+ * A resumed registration can wait up to 15 minutes each for mining, finality
+ * and evidence. Each one runs in the background in isolation: startup ingress
+ * and the other registrations never wait for, or fail with, one stuck wire.
+ */
+export const ensurePendingNumberedRegistrationsResumed = async (env: RuntimeReplica, network?: string): Promise<void> => {
   const pending = [...(env.infrastructure?.numberedRegistrationIntents?.values() ?? [])]
-    .filter((record): record is PendingNumberedRegistration => record.status === 'pending')
+    .filter((record): record is PendingNumberedRegistration => record.status === 'pending' &&
+      (network === undefined || primaryRegistrationJurisdiction(record.request).name === network))
     .sort((left, right) => left.transactionNonce - right.transactionNonce);
   for (const record of pending) {
     void enqueueRequest(env, record.request).catch(error => reportResumeFailure(env, record, error));
   }
-};
-
-/** Call after signer prewarm, J-adapter attach, watcher start, and Runtime-loop start. */
-export const ensurePendingNumberedRegistrationsResumed = (env: RuntimeReplica): Promise<void> => {
-  const driver = driverFor(env);
-  if (driver.resumeRun) return driver.resumeRun;
-  const run = resumePendingNumberedRegistrations(env);
-  const tracked = run.finally(() => {
-    if (driver.resumeRun === tracked) driver.resumeRun = null;
-  });
-  driver.resumeRun = tracked;
-  return tracked;
 };

@@ -219,7 +219,7 @@ export type NetworkOpening = Readonly<{
  * the wallet itself ends the catch-up of every network that is not open yet.
  */
 export const openEachNetwork = async (
-  xln: Pick<XLNModule, 'setRuntimeDeliveryReady'>,
+  xln: Pick<XLNModule, 'setRuntimeDeliveryReady' | 'ensurePendingNumberedRegistrationsResumed'>,
   env: RuntimeReplica,
   names: readonly string[],
   owns: () => boolean,
@@ -258,6 +258,8 @@ export const openEachNetwork = async (
         closed.delete(name);
         return new Set(closed);
       });
+      // A company that was paid for before the wallet closed: every node goes on with it at its start.
+      await xln.ensurePendingNumberedRegistrationsResumed(env, name);
       await network.opened(name);
     }));
   } finally {

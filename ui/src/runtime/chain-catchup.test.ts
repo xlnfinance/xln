@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import {
+  ensurePendingNumberedRegistrationsResumed,
   getJWatcherDrainProgressKey,
   getJWatcherDrainStatus,
   isJWatcherDrainComplete,
@@ -7,6 +8,7 @@ import {
   setRuntimeDeliveryReady,
 } from '@xln/core/node/api/public/runtime-public';
 import { createEmptyEnv, startRuntimeLoop, stopRuntimeLoopAndWait } from '@xln/core/runtime';
+import type { PendingNumberedRegistration } from '@xln/core/runtime/types';
 import { ensureRuntimeInfrastructure } from '@xln/core/runtime/envelope/replica-envelope';
 import { getRuntimeCommandReadiness, transitionRuntimeLifecycle } from '@xln/core/runtime/replica/lifecycle';
 import { addReplica, addr, entity, makeJurisdiction, makeState } from '../../../core/__tests__/helpers/cross-j';
@@ -359,7 +361,7 @@ const twoNetworks = () => {
   }).ready;
   const published: (readonly ChainSyncView[])[] = [];
   const open = (nodes: Pick<NetworkOpening, 'capture' | 'opened' | 'pause'>): Promise<void> =>
-    openEachNetwork({ setRuntimeDeliveryReady }, env, ['Ethereum', 'Tron'], () => true, {
+    openEachNetwork({ setRuntimeDeliveryReady, ensurePendingNumberedRegistrationsResumed }, env, ['Ethereum', 'Tron'], () => true, {
       ...nodes,
       wait: async probe => {
         expect(probe()).toBe(true);
@@ -371,6 +373,40 @@ const twoNetworks = () => {
     });
   return { env, owners, ready, published, open };
 };
+
+test('a registration that a reload interrupted goes on when its own network opens', async () => {
+  const { env, open } = twoNetworks();
+  const paid = (byte: string, network: string): PendingNumberedRegistration => ({
+    status: 'pending',
+    transactionNonce: 1,
+    transactionHash: `0x${byte.repeat(32)}`,
+    // No chain is attached here, so a resumed registration says that it failed and stays pending.
+    request: { intentId: `0x${byte.repeat(32)}`, entities: [{ config: { jurisdiction: { name: network, chainId: 0 } } }] },
+  }) as unknown as PendingNumberedRegistration;
+  const [cafe, bakery] = [paid('0a', 'Ethereum'), paid('0b', 'Tron')];
+  ensureRuntimeInfrastructure(env).numberedRegistrationIntents = new Map(
+    [cafe, bakery].map(record => [record.request.intentId, record]),
+  );
+  const resumed: unknown[] = [];
+  env.error = (_category, _message, data) => { resumed.push(data?.['intentId']); };
+  const back = Promise.withResolvers<void>();
+  const ethereum = Promise.withResolvers<void>();
+  const opening = open({
+    capture: async name => {
+      if (name === 'Tron') await back.promise;
+      return () => true;
+    },
+    opened: async name => { if (name === 'Ethereum') ethereum.resolve(); },
+    pause: async () => {},
+  });
+  await ethereum.promise;
+  await Bun.sleep(0);
+  expect(resumed).toEqual([cafe.request.intentId]);
+  back.resolve();
+  await opening;
+  await Bun.sleep(0);
+  expect(resumed).toEqual([cafe.request.intentId, bakery.request.intentId]);
+});
 
 test('one dead node holds back only its own network, which opens by itself when the node is back', async () => {
   const { env, owners, ready, published, open } = twoNetworks();

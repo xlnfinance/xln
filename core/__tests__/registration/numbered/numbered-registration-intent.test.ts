@@ -71,20 +71,6 @@ describe('durable numbered registration intent', () => {
       .toThrow('NUMBERED_REGISTRATION_EVIDENCE_RUNTIME_HALTED');
   });
 
-  test('startup resume deduplicates only concurrent scans and permits a later rescan', async () => {
-    const env = createEmptyEnv('numbered-registration:resume-lifecycle');
-    const first = ensurePendingNumberedRegistrationsResumed(env);
-    const concurrent = ensurePendingNumberedRegistrationsResumed(env);
-
-    expect(concurrent).toBe(first);
-    await first;
-    expect(env.infrastructure?.numberedRegistrationDriver?.resumeRun).toBeNull();
-
-    const later = ensurePendingNumberedRegistrationsResumed(env);
-    expect(later).not.toBe(first);
-    await later;
-  });
-
   test('startup resume neither waits for nor fails with one pending registration', async () => {
     // Resume awaited every registration to completion (up to 15 min per wait)
     // and rethrew non-quarantine failures, so one stuck wire held node ingress
@@ -105,7 +91,6 @@ describe('durable numbered registration intent', () => {
     ]);
     env.infrastructure.numberedRegistrationDriver = {
       inFlight: new Map([[stuck.request.intentId, new Promise(() => {})]]),
-      resumeRun: null,
     };
     const errors: string[] = [];
     env.error = (_category, message) => { errors.push(message); };

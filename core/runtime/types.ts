@@ -770,7 +770,6 @@ interface RuntimeInfrastructure {
   /** Process-local serialized command lane; its lifetime is exactly this RuntimeReplica. */
   numberedRegistrationDriver?: {
     inFlight: Map<string, Promise<NumberedRegistrationCommandResult>>;
-    resumeRun: Promise<void> | null;
   };
   runtimeAdapterCommandFrontiers?: Map<
     string,
