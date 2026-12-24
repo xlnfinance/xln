@@ -132,7 +132,7 @@ export function Pay() {
 			const note = invoiceNote(parsed);
 			if (fixedCheckout(parsed)) {
 				if (parseAmount(parsed.amount, getTokenMeta(parsed.tokenId).decimals) <= 0n) {
-					throw new Error('Invalid invoice amount.');
+					throw new Error('The amount in this payment link is not valid.');
 				}
 				setDeliveryMode('instant');
 			}
@@ -401,7 +401,7 @@ export function Pay() {
 			if (invoice) {
 				const seq = invoiceSeq.current;
 				assertInvoiceJurisdiction(invoice, invoice.jurisdictionId ? await invoiceJurisdictions() : []);
-				if (seq !== invoiceSeq.current) throw new Error('Payment form changed; review the invoice again.');
+				if (seq !== invoiceSeq.current) throw new Error('The payment changed meanwhile. Look at it again.');
 			}
 			await submitPayment({
 				entityId: self,
@@ -459,7 +459,7 @@ export function Pay() {
 					</div>
 					<p className="note">
 						{selfPayment ? 'Payments to yourself use the profiles already known to your wallet.'
-							: !embedded ? 'A remote wallet handles this search. Local search requires an on-device wallet.'
+							: !embedded ? 'The wallet you are connected to does this search. A local search needs a wallet on this device.'
 							: local ? 'Search saved profiles on this device. Refresh downloads a shared list. Sending uses the network.'
 								: 'Your relay can see the recipient and amount while finding routes.'}
 					</p>
@@ -533,7 +533,7 @@ export function Pay() {
 											}}
 										>
 											<span className="t">
-												{entry.label || 'Entity'}
+												{entry.label || 'No name'}
 												{entry.isHub ? <span className="chip hub">hub</span> : null}
 											</span>
 											<span className="hash">{shortId(entry.entityId, 10, 6)}</span>

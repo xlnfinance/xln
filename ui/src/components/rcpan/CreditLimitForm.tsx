@@ -83,7 +83,7 @@ export function CreditLimitForm({
           </span>
         </label>
         <details className="rc-caps">
-          <summary>Asset caps{count ? ` · ${count}` : ''}</summary>
+          <summary>Limits per currency{count ? ` · ${count}` : ''}</summary>
           {catalog.map(meta => (
             <label key={meta.tokenId} className="field-row">
               <TokenIcon tokenId={meta.tokenId} catalog={catalog} size="sm" />
@@ -91,10 +91,10 @@ export function CreditLimitForm({
               <input
                 className="input"
                 inputMode="decimal"
-                aria-label={`${meta.symbol} cap`}
+                aria-label={`${meta.symbol} limit`}
                 autoComplete="off"
                 maxLength={90}
-                placeholder="No extra cap"
+                placeholder="No extra limit"
                 disabled={locked}
                 value={fields.tokens[meta.tokenId] ?? ''}
                 onChange={event =>
@@ -104,10 +104,10 @@ export function CreditLimitForm({
               {uncounted.includes(meta.tokenId) && <span className="note">Not counted in your dollar limit</span>}
             </label>
           ))}
-          <p className="note">Blank removes an extra cap. Zero blocks new debt.</p>
+          <p className="note">Empty means no extra limit. Zero allows no new debt.</p>
         </details>
         <label className="field">
-          <span className="field-label">Auto-rebalance · total fee below</span>
+          <span className="field-label">Automatic collateral, for a fee below</span>
           <span className="field-row">
             <input
               className="input"
@@ -122,15 +122,15 @@ export function CreditLimitForm({
             <span className="muted">%</span>
           </span>
         </label>
-        <p className="note">Includes gas. Set to zero to turn off.</p>
+        <p className="note">The network fee is included. Zero turns it off.</p>
         {next !== null && next.maxRebalanceFeeBps > 0 && automatic.length > 0 && (
           <p className="note" data-testid="credit-auto-start">{automaticCollateralStarts(automatic, next.maxRebalanceFeeBps)}</p>
         )}
-        <p className="note">At the limit, new debt is blocked. Repayment stays open.</p>
-        {hasChanged && <p role="alert">Limits changed. Reopen to review.</p>}
+        <p className="note">At the limit they cannot owe you more. They can always pay back.</p>
+        {hasChanged && <p role="alert">The limits changed meanwhile. Open this form again.</p>}
         {(dirty || Boolean(fields.usd)) && error && <p role="alert">{error}</p>}
         <button type="submit" className="btn primary" disabled={locked || !next || sameLimits(initial, next)}>
-          {busy ? 'Submitting…' : 'Save limits'}
+          {busy ? 'Saving…' : 'Save limits'}
         </button>
       </form>
     </section>

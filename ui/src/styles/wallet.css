@@ -884,21 +884,8 @@ button.crumb:hover {
 	width: 100%;
 }
 
-.gate-sheet .gate-title {
-	font-size: 28px;
-	font-weight: 700;
-}
-
 .password-form {
 	gap: 10px;
-}
-
-.password-form h1 {
-	font-size: 22px;
-	font-weight: 700;
-	letter-spacing: -0.02em;
-	color: var(--display);
-	margin-bottom: 6px;
 }
 
 .password-form label {

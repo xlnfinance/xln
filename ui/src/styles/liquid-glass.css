@@ -101,13 +101,6 @@
 	gap: 14px;
 }
 
-.gate-sheet .gate-title {
-	font-size: 32px;
-	font-weight: 700;
-	letter-spacing: -0.035em;
-	line-height: 1.05;
-}
-
 .gate-stack {
 	display: inline-flex;
 	align-items: center;

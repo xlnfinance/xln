@@ -142,7 +142,7 @@ export function Shell({ children }: { children: ReactNode }) {
               <button className="btn" onClick={assets.retry}>
                 Retry
               </button>
-              <Link className="btn quiet" to="/sovereignty">Keys and backup</Link>
+              <Link className="btn quiet" to="/sovereignty">Security and recovery</Link>
               <AssetRpcRecovery name={wallet.jurisdiction} onReplaced={assets.retry} />
             </>
           )}

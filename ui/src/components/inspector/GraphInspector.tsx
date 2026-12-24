@@ -110,14 +110,14 @@ export function GraphInspector() {
     <div className="stack" data-testid="pro-graph-inspector">
       <div className="card">
         <div className="inspector-toolbar">
-          <input className="input" placeholder="Search entity, hub, or jurisdiction…" value={search} onChange={event => setSearch(event.target.value)} />
+          <input className="input" placeholder="Search an entity, a hub or a network" value={search} onChange={event => setSearch(event.target.value)} />
           <label className="field-row" style={{ gap: 6 }}>
-            <span className="caps">Lens</span>
+            <span className="caps">Show</span>
             <select className="input" value={canonicity} onChange={event => setCanonicity(event.target.value as RuntimeGraphCanonicity)}>
               {CANONICITY_OPTIONS.map(option => <option key={option} value={option}>{option}</option>)}
             </select>
           </label>
-          <span className="note num">{nodes.length} entities · {edges.length} accounts · {merged?.jMachines.length ?? 0} jurisdictions</span>
+          <span className="note num">{nodes.length} entities · {edges.length} accounts · {merged?.jMachines.length ?? 0} networks</span>
         </div>
         {error ? <p role="alert" className="note issue">{error}</p> : null}
         <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} className="inspector-graph-svg" role="img" aria-label="Network topology graph">
@@ -177,25 +177,25 @@ export function GraphInspector() {
             <h3 className="caps">{selectedNode.selected.isHub ? 'Hub' : 'Entity'} · {selectedNode.selected.label}</h3>
             <span className="actions" style={{ marginTop: 0 }}>
               <button type="button" className="btn sm" onClick={() => navigate(`/accounts/${selectedNode.entityId}`)}>Open account</button>
-              <button type="button" className="btn sm ghost" onClick={() => navigate(`/move?to=account&account=${selectedNode.entityId}`)}>Move funds</button>
+              <button type="button" className="btn sm ghost" onClick={() => navigate(`/move?to=account&account=${selectedNode.entityId}`)}>Move money</button>
             </span>
           </div>
           <div className="kv"><span className="k">Entity ID</span><span className="v mono">{selectedNode.entityId}</span></div>
           <div className="kv"><span className="k">Jurisdiction</span><span className="v">{selectedNode.selected.jurisdiction || '—'}</span></div>
           <div className="kv"><span className="k">Height</span><span className="v num">E{selectedNode.selected.height}</span></div>
-          <div className="kv"><span className="k">Desynchronized</span><span className="v">{selectedNode.desynchronized ? 'yes' : 'no'}</span></div>
+          <div className="kv"><span className="k">Out of sync</span><span className="v">{selectedNode.desynchronized ? 'yes' : 'no'}</span></div>
         </div>
       ) : null}
 
       {selectedAccount ? (
         <div className="card">
           <h3 className="caps">Account · {shortId(selectedAccount.selected.leftEntityId)} ↔ {shortId(selectedAccount.selected.rightEntityId)}</h3>
-          <div className="kv"><span className="k">Frame height</span><span className="v num">A{selectedAccount.selected.height}</span></div>
-          <div className="kv"><span className="k">Mempool</span><span className="v num">{selectedAccount.selected.account.mempool.length}</span></div>
-          <div className="kv"><span className="k">Dispute</span><span className="v">{selectedAccount.selected.account.activeDispute ? `active (timeout ${selectedAccount.selected.account.activeDispute.disputeTimeout})` : 'none'}</span></div>
+          <div className="kv"><span className="k">Pages</span><span className="v num">A{selectedAccount.selected.height}</span></div>
+          <div className="kv"><span className="k">Waiting to be signed</span><span className="v num">{selectedAccount.selected.account.mempool.length}</span></div>
+          <div className="kv"><span className="k">Dispute</span><span className="v">{selectedAccount.selected.account.activeDispute ? `open (ends at ${selectedAccount.selected.account.activeDispute.disputeTimeout})` : 'none'}</span></div>
           {deltas.map(([tokenId, delta]) => (
             <div key={tokenId} className="kv">
-              <span className="k">Token #{tokenId} inequality</span>
+              <span className="k">Limits of token #{tokenId}</span>
               <span className="v mono">-{delta.leftCreditLimit.toString()} ≤ {(delta.ondelta + delta.offdelta).toString()} ≤ {(delta.collateral + delta.rightCreditLimit).toString()}</span>
             </div>
           ))}

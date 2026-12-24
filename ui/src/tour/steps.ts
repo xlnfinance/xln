@@ -75,14 +75,14 @@ const lessons: TourStep[] = [
   {
     id: 'balance',
     title: 'Credit and collateral',
-    value: 'See how your balance splits between unsecured hub credit and enforceable on-chain collateral.',
-    prerequisite: 'Open Home with an active hub account.',
+    value: 'See how much of your balance is a promise of the hub and how much is locked for you.',
+    prerequisite: 'Have an account with a hub.',
     example:
-      'Credit lets you pay instantly on trust; locked collateral in the Depository backs your balance on-chain.',
-    outcome: 'You can see how much of your balance is hub credit versus locked collateral.',
+      'Credit is a promise of the hub: you can pay with it at once. Collateral is money locked in the XLN contract: it stays yours even if the hub fails.',
+    outcome: 'You can say how much of your balance is a promise and how much is locked.',
     guide: () => ({
       target: 'home-balance-breakdown',
-      text: 'Switch Home to Pro and look at how your balance is held. Credit depends on the hub paying you; collateral is locked on chain for you.',
+      text: 'Switch Home to Pro and look at how your balance is held. Credit depends on the hub paying you. Collateral is locked for you on the network.',
       waiting: '',
     }),
     route: () => '/',
@@ -90,22 +90,22 @@ const lessons: TourStep[] = [
   {
     id: 'cover',
     title: 'Request collateral',
-    value: 'Convert unsecured hub credit into on-chain collateral so your balance is enforceable even if the hub goes offline.',
-    prerequisite: 'Use a personal wallet with an active hub account.',
+    value: 'Turn a promise of the hub into locked money, so that it stays yours even if the hub fails.',
+    prerequisite: 'Use your personal wallet. It needs an account with a hub.',
     example:
-      'Cover it asks the hub to lock matching collateral in the Depository against your signed channel balance.',
-    outcome: 'Your account displays increased confirmed collateral in the balance breakdown.',
+      'Cover it asks the hub to lock as much money in the XLN contract as it owes you.',
+    outcome: 'Your account shows more money secured by collateral.',
     guide: () => ({
       target: 'account-cover',
-      text: 'Open Cover it on your hub account. Review the amount and the on-chain fee before asking the hub to lock collateral.',
-      waiting: 'Waiting for the collateral to be confirmed on chain',
+      text: 'Press Cover it in your account with the hub. Look at the amount and the fee before you ask.',
+      waiting: 'Waiting for the network to confirm the collateral',
     }),
     route: ctx => (ctx.wallet.accounts[0] ? `/accounts/${ctx.wallet.accounts[0].counterpartyId}` : '/'),
     done: ctx => committed(ctx) && collateral(ctx.wallet) > collateral(ctx.before),
     skipReason: ctx =>
       ctx.wallet.accounts.some(account => account.isHub)
         ? ''
-        : 'Select your original personal wallet: this entity has no hub account.',
+        : 'Switch to your personal wallet: this entity has no account with a hub.',
   },
   ...FEATURE_CHAPTERS.filter(step => step.id === 'dispute'),
 ];

@@ -138,7 +138,7 @@ export function Watchtower({ accountCount }: { accountCount: number }) {
     setBusy(true);
     setError(null);
     try {
-      if (await upload(activeVaultId, config.towers)) toast(`Backed up frame #${height.toLocaleString('en-US')}`);
+      if (await upload(activeVaultId, config.towers)) toast(`Backed up state #${height.toLocaleString('en-US')}`);
       await refresh(config.towers);
     } catch (backupError) {
       setError(backupError instanceof Error ? backupError.message : String(backupError));
@@ -154,12 +154,12 @@ export function Watchtower({ accountCount }: { accountCount: number }) {
         className={`note${backup?.state === 'current' && !coverage.some(row => row.error) ? '' : ' issue'}`}
         data-testid="watchtower-state"
       >
-        {backup?.label ?? 'This wallet lives in a remote runtime. This device has no copy to back up.'}
+        {backup?.label ?? 'This wallet runs on another machine. This device has no copy to back up.'}
       </p>
       <TowerNotices />
       <p className="note" style={{ marginTop: 8 }}>
-        Your watchtower stores an encrypted backup. The key stays on this device.
-        Keep your node online during cross-network swaps. The tower cannot settle them for you.
+        A watchtower keeps an encrypted backup. The key stays on this device.
+        Keep this wallet open during a swap across networks: a tower cannot finish it for you.
       </p>
 
       <div className="chips" style={{ marginTop: 12 }} role="radiogroup" aria-label="Recovery mode">
@@ -194,7 +194,7 @@ export function Watchtower({ accountCount }: { accountCount: number }) {
                     : keepsOther(url)
                       ? 'keeps another copy, not the one of this device'
                     : row?.protecting
-                      ? `holding your frame #${row.height.toLocaleString('en-US')} · ${Math.max(1, Math.round(row.storedBytes / 1024)).toLocaleString('en-US')} KB${row.storedAt > 0 ? ` · ${timeAgo(row.storedAt)}` : ''}`
+                      ? `keeps your state #${row.height.toLocaleString('en-US')} · ${Math.max(1, Math.round(row.storedBytes / 1024)).toLocaleString('en-US')} KB${row.storedAt > 0 ? ` · ${timeAgo(row.storedAt)}` : ''}`
                       : 'nothing stored yet'}
                 </span>
               </span>
@@ -258,13 +258,13 @@ export function Watchtower({ accountCount }: { accountCount: number }) {
         What is covered
       </h3>
       <div className="kv" data-testid="watchtower-coverage-backup">
-        <span className="k">Copy your towers hold now</span>
+        <span className="k">What your towers keep now</span>
         <span className="v">
-          {covered ? `frame #${Math.max(...protecting.map(row => row.height)).toLocaleString('en-US')}` : 'none'}
+          {covered ? `state #${Math.max(...protecting.map(row => row.height)).toLocaleString('en-US')}` : 'none'}
         </span>
       </div>
       <div className="kv" data-testid="watchtower-coverage-accounts">
-        <span className="k">Accounts in the selected entity</span>
+        <span className="k">Accounts of this entity</span>
         <span className="v num">{accountCount.toLocaleString('en-US')}</span>
       </div>
       <DisputeProtection towers={config.mode === 'tower' ? config.towers : []} seed={seed} />

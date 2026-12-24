@@ -26,10 +26,7 @@ function Masthead({ navigation }: { navigation?: ReactNode }) {
 
 export function LedgerEntrance({ children }: { children: ReactNode }) {
   return <main className="ledger-wallet ledger-entrance">
-    <section className="ledger-access" aria-labelledby="wallet-access">
-      <h1 id="wallet-access">Open your wallet</h1>
-      {children}
-    </section>
+    <section className="ledger-access">{children}</section>
   </main>;
 }
 
@@ -56,7 +53,7 @@ export function CompactOverview() {
   const assets = wallet.totals.filter(total => total.active);
   return <div className="screen ledger-dashboard" data-testid="compact-overview">
     <EntitySwitcher name={wallet.name} status={null} />
-    <header className="ledger-page-title"><h1>Wallet overview</h1><Link to="/activity">Open journal <ArrowUpRight size={15} /></Link></header>
+    <header className="ledger-page-title"><h1>Wallet overview</h1><Link to="/activity">Activity <ArrowUpRight size={15} /></Link></header>
     <PendingBatch wallet={wallet} compact />
     <div className="ledger-money-grid">
       <section className="ledger-liquidity" aria-label="Payment capacity">
@@ -75,7 +72,7 @@ export function CompactOverview() {
         {hasFrame && assets.length > 0 ? <dl>{assets.slice(0, 4).map(total => {
           const meta = getTokenMeta(total.tokenId);
           return <div key={total.tokenId}><dt>{meta.symbol}</dt><dd>{formatAmount(total.net, meta.decimals, meta.decimals)}</dd></div>;
-        })}</dl> : hasFrame || wallet.error ? <p className="ledger-note">{wallet.error || 'No active assets in this wallet.'}</p> : <Loading rows={3} label="Loading assets…" />}
+        })}</dl> : hasFrame || wallet.error ? <p className="ledger-note">{wallet.error || 'No money in this wallet yet.'}</p> : <Loading rows={3} label="Loading assets…" />}
         {!skin && <footer><Link to="/swap">Swap assets <ChevronRight size={15} /></Link><Link to="/lend">Lending <ChevronRight size={15} /></Link></footer>}
       </section>
     </div>
@@ -96,14 +93,14 @@ export function LedgerJournal({ wallet }: { wallet: WalletView }) {
   ).slice(0, 6);
   return (
     <section className="ledger-journal" aria-labelledby="ledger-journal-title">
-      <header><h2 id="ledger-journal-title">Transaction journal</h2><div className="ledger-filters" role="group" aria-label="Filter recent entries">
+      <header><h2 id="ledger-journal-title">Recent activity</h2><div className="ledger-filters" role="group" aria-label="Filter recent activity">
         {FILTERS.map(f => <button key={f} type="button" aria-pressed={filter === f} onClick={() => setFilter(f)}>{f}</button>)}
       </div></header>
       {journal.error ? <HistoryError message={journal.error} retry={journal.refresh} />
         : journal.loading && entries.length === 0 ? <Loading rows={6} label="Loading activity…" />
         : entries.length > 0 ? <div className="dtable"><ActivityHead />{entries.map(row =>
           <ActivityRow key={row.id} movement={row} names={wallet.names} onClick={() => navigate('/activity', { state: { movementId: row.id } })} />
-        )}</div> : <p className="ledger-note">{journal.partial ? 'Earlier activity is unavailable on this device.' : journal.nextBeforeHeight !== null ? 'No matching entries in this window.' : 'No matching entries yet.'}</p>}
+        )}</div> : <p className="ledger-note">{journal.partial ? 'Earlier activity is unavailable on this device.' : journal.nextBeforeHeight !== null ? 'Nothing among the latest movements.' : filter === 'All' ? 'No activity yet.' : `Nothing ${filter.toLowerCase()} yet.`}</p>}
       <Link className="ledger-journal-link" to="/activity">All activity <ArrowRight size={16} /></Link>
     </section>
   );

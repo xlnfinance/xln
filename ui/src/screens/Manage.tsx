@@ -31,11 +31,11 @@ export function Manage() {
 	const doors: Array<{ to: string; icon: IconName; title: string; hint: string; testId: string }> = [
 		{ to: '/sovereignty', icon: 'shield', title: 'Security and recovery', hint: 'Keys, backups, what is at risk', testId: 'manage-sovereignty' },
 		{ to: '/move', icon: 'arrow', title: 'Move', hint: 'Jurisdiction ↔ Reserve ↔ Account', testId: 'manage-move' },
-		{ to: '/assets', icon: 'wallet', title: 'Assets', hint: 'Jurisdiction, faucets, debts', testId: 'manage-assets' },
-		{ to: '/lend', icon: 'bank', title: 'Lending', hint: 'Lend to a hub pool or borrow', testId: 'manage-lend' },
+		{ to: '/assets', icon: 'wallet', title: 'Assets', hint: 'Jurisdiction balance, test money, debts', testId: 'manage-assets' },
+		{ to: '/lend', icon: 'bank', title: 'Lending', hint: 'Save with a hub or borrow', testId: 'manage-lend' },
 		{ to: '/ownership', icon: 'accounts', title: 'Ownership', hint: 'Board, shares, takeovers', testId: 'manage-ownership' },
-		{ to: '/inspector', icon: 'scan', title: 'Graph & DB Inspector', hint: 'Network graph, IndexedDB / WAL, replicas & bytecode', testId: 'manage-inspector' },
-		{ to: '/manage/clauses', icon: 'bolt', title: 'Clause lab', hint: 'Experimental delta clauses · experts only', testId: 'manage-clauses' },
+		{ to: '/inspector', icon: 'scan', title: 'Inspector', hint: 'Network graph, database, replicas', testId: 'manage-inspector' },
+		{ to: '/manage/clauses', icon: 'bolt', title: 'Clause lab', hint: 'Write and compile a clause · experts only', testId: 'manage-clauses' },
 	];
 
 	const hasAttention = needsSignature.length > 0 || disputed.length > 0 || settling.length > 0 || debts.length > 0;
@@ -53,7 +53,7 @@ export function Manage() {
 							onOpen={() => navigate(`/accounts/${account.counterpartyId}`)}
 							testId="attention-sign"
 							title={`Sign the settlement with ${account.label}`}
-							note="They proposed; your signature sends it to Jurisdiction."
+							note="They proposed it. Your signature sends it to the network."
 						/>
 					))}
 					{settling.map(account => (
@@ -61,7 +61,7 @@ export function Manage() {
 							key={`settle-${account.counterpartyId}`}
 							onOpen={() => navigate(`/accounts/${account.counterpartyId}`)}
 							title={`Settlement with ${account.label}`}
-							note={account.settlement === 'awaiting_them' ? 'Waiting for their signature.' : account.settlement === 'submitted' ? 'Both signed. It goes out with the batch, then the Jurisdiction confirms it.' : 'Both signed, going to Jurisdiction.'}
+							note={account.settlement === 'awaiting_them' ? 'Waiting for their signature.' : account.settlement === 'submitted' ? 'Both signed. It goes out with the batch, then the network confirms it.' : 'Both signed, on its way to the network.'}
 						/>
 					))}
 					{disputed.map(account => (
@@ -72,12 +72,12 @@ export function Manage() {
 							title={<>{account.label} <span className="badge st-dispute">dispute</span></>}
 							note={
 								account.dispute === 'active'
-									? 'Jurisdiction challenge window open.'
+									? 'The time to answer is running.'
 									: account.dispute === 'queued'
-										? 'Dispute start waits in your batch.'
+										? 'It starts when you sign the batch.'
 										: account.dispute === 'sent'
-											? 'Dispute start sent; waiting for the Jurisdiction.'
-											: 'Preparing: orders withdrawn, traffic frozen.'
+											? 'Sent. Waiting for the network to confirm.'
+											: 'Starting. Your orders here are withdrawn and payments are stopped.'
 							}
 						/>
 					))}
@@ -85,7 +85,7 @@ export function Manage() {
 						<Row
 							onOpen={() => navigate('/assets')}
 							testId="attention-debt"
-							title="Debts on the Depository"
+							title="Your debts"
 							note={<>{debts.map(([id, amount]) => `${formatMoney(amount, getTokenMeta(id).decimals)} ${getTokenMeta(id).symbol}`).join(' · ')} owed</>}
 						/>
 					) : null}
@@ -109,8 +109,8 @@ export function Manage() {
 					<div className="card" data-testid="manage-position">
 						<h3 className="caps">Where your money stands</h3>
 						<div className="kv"><span className="k">{partial ? 'Partial balance' : 'Total'}</span><span className="v num">{formatUsd(position.net)}</span></div>
-						<div className="kv"><span className="k">Backed in Depository</span><span className="v num" style={{ color: 'var(--coll)' }}>{formatUsd(wallet.usd.onchain + wallet.usd.reserve + wallet.usd.secured)}</span></div>
-						<div className="kv"><span className="k">At risk · unbacked</span><span className="v num" style={{ color: 'var(--risk)' }}>{formatUsd(wallet.usd.risk)}</span></div>
+						<div className="kv"><span className="k">Secured on the network</span><span className="v num" style={{ color: 'var(--coll)' }}>{formatUsd(wallet.usd.onchain + wallet.usd.reserve + wallet.usd.secured)}</span></div>
+						<div className="kv"><span className="k">At risk, without collateral</span><span className="v num" style={{ color: 'var(--risk)' }}>{formatUsd(wallet.usd.risk)}</span></div>
 						<div className="kv"><span className="k">You owe</span><span className="v num">{formatUsd(position.owed)}</span></div>
 					</div>
 					{!hasAttention ? (

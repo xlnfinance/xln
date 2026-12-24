@@ -25,16 +25,16 @@ export function TokenSection({
 		? activePreview.kind === 'extend-credit'
 			? {
 					delta: `${formatSigned(activePreview.amount - d.peerCreditLimit, meta.decimals)} ${meta.symbol}`,
-					strip: `What-if · Credit line to them: ${money(d.peerCreditLimit)} → ${money(activePreview.amount)} ${meta.symbol}`,
+					strip: `If you confirm, your credit line to them: ${money(d.peerCreditLimit)} → ${money(activePreview.amount)} ${meta.symbol}`,
 				}
 			: activePreview.kind === 'collateral'
 				? {
 						delta: `+${money(activePreview.netAmount ?? 0n)} ${meta.symbol}`,
-						strip: `What-if · Requesting ${money(activePreview.amount)} → +${money(activePreview.netAmount ?? 0n)} ${meta.symbol} net collateral`,
+						strip: 'If they agree, more collateral for you after the fee:',
 					}
 				: {
 						delta: `${formatSigned(activePreview.amount - d.ownCreditLimit, meta.decimals)} ${meta.symbol}`,
-						strip: `What-if · Requesting ${money(activePreview.amount)} ${meta.symbol} credit line`,
+						strip: `If they agree, their credit line to you: ${money(d.ownCreditLimit)} → ${money(activePreview.amount)} ${meta.symbol}`,
 					}
 		: null;
 	return (
@@ -100,30 +100,30 @@ export function TokenSection({
 					</div>
 				</div>
 				<button type="button" className="btn quiet" style={{ marginTop: 10 }} onClick={() => setDetails(value => !value)}>
-					Ledger detail <Icon name={details ? 'chevronDown' : 'chevronRight'} size={13} />
+					Exact ledger <Icon name={details ? 'chevronDown' : 'chevronRight'} size={13} />
 				</button>
 				{details && (
 					<div className="fade-in" style={{ marginTop: 6 }}>
 						<div className="kv">
-							<span className="k">Δ</span>
+							<span className="k">Balance between you · Δ</span>
 							<span className="v num mono" style={{ color: 'var(--ink-2)' }}>
 								{formatMoney(d.delta, meta.decimals, 6)}
 							</span>
 						</div>
 						<div className="kv">
-							<span className="k">offdelta</span>
+							<span className="k">Moved by signatures · offdelta</span>
 							<span className="v num mono" style={{ color: 'var(--ink-2)' }}>
 								{formatMoney(token.delta.offdelta, meta.decimals, 6)}
 							</span>
 						</div>
 						<div className="kv">
-							<span className="k">ondelta</span>
+							<span className="k">Moved on the network · ondelta</span>
 							<span className="v num mono" style={{ color: 'var(--ink-2)' }}>
 								{formatMoney(token.delta.ondelta, meta.decimals, 6)}
 							</span>
 						</div>
 						<div className="kv">
-							<span className="k">Total capacity</span>
+							<span className="k">Collateral and both credit lines</span>
 							<span className="v num mono" style={{ color: 'var(--ink-2)' }}>
 								{formatMoney(d.totalCapacity, meta.decimals, 6)}
 							</span>

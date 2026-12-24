@@ -31,11 +31,11 @@ export function LendingRiskConsent({ entityId, signerId, hubId, tokenId, deposit
     try {
       const liveState = useApp.getState();
       if (String(liveState.activeEntityId ?? '').trim().toLowerCase() !== entityId.toLowerCase()) {
-        throw new Error('Active entity changed while authorizing risk limit. Review and retry.');
+        throw new Error('You switched to another account. Nothing was sent. Look again and retry.');
       }
       const latestMeta = getTokenMeta(tokenId, catalogForDepository(liveState.externalWallet, liveState.tokenCatalog, depositoryAddress, chainId));
       if (!latestMeta.verified || latestMeta.decimals !== meta.decimals || latestMeta.symbol !== meta.symbol) {
-        throw new Error('Token metadata changed while authorizing risk limit. Review the updated limit before confirming.');
+        throw new Error('The currency changed meanwhile. Look at the limit again.');
       }
       await sendEntityTxs(entityId, signerId, [{
         type: 'extendCredit', data: { counterpartyEntityId: hubId, tokenId, amount: requiredLimit },
@@ -47,11 +47,11 @@ export function LendingRiskConsent({ entityId, signerId, hubId, tokenId, deposit
     }
   };
   return <div className="card" data-testid="lending-risk-consent">
-    <p>Your current maximum unsecured risk with this bank is {money(currentLimit)}.</p>
-    <p>Including this deposit's interest requires {money(requiredLimit)}. This limit covers all obligations on this Account. Only collateral secures recovery.</p>
+    <p>Now this bank may owe you up to {money(currentLimit)} without collateral.</p>
+    <p>With this deposit and its interest it would be {money(requiredLimit)}. The limit covers everything the bank owes you in this account. If the bank fails, only collateral brings the money back.</p>
     <OutsideUsdLimit entityId={entityId} hubId={hubId} tokenId={tokenId} />
     <button type="button" className="btn ghost" disabled={disabled || busy || !commandReady || !tokenMetadataVerified} onClick={() => void authorize()} data-testid="lending-risk-authorize">
-      {busy ? 'Authorizing…' : `Set maximum risk to ${money(requiredLimit)}`}
+      {busy ? 'Sending…' : `Let the bank owe you up to ${money(requiredLimit)}`}
     </button>
     {error && <div role="alert"><ErrorText message={error} /></div>}
   </div>;

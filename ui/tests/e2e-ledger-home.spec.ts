@@ -15,7 +15,7 @@ test('the primary wallet retains funding, journal filters and Pro tools in Ledge
   await page.getByTestId('home-faucet').click();
   await expect(page.getByTestId('home-total')).toHaveText('$100.00', { timeout: 30_000 });
   await flowStep('Filter the journal by received and sent.');
-  const journal = page.getByRole('region', { name: 'Transaction journal' });
+  const journal = page.getByRole('region', { name: 'Recent activity' });
   const received = journal.getByRole('button', { name: 'Received', exact: true });
   await received.click();
   await expect(received).toHaveAttribute('aria-pressed', 'true');

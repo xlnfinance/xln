@@ -64,9 +64,9 @@ export function RemoteRuntimeImport({
   return (
     <div className="gate">
       <div className="gate-cards">
-        <h1 className="gate-title">Remote runtimes</h1>
+        <h1>Remote runtimes</h1>
         <p className="note">
-          Load the runtime list from {window.location.host}. Review the endpoints before authorizing connections.
+          The list comes from {window.location.host}. Look at the addresses before you connect.
         </p>
         {error && (
           <div role="alert" className="notice gate-error">
@@ -98,11 +98,10 @@ export function RemoteRuntimeImport({
               ))}
             </div>
             <p className="note">
-              Validate reads each runtime's authenticated identity and entities. Open a validated runtime to choose its
-              entity.
+              The wallet asks every runtime on the list who it is. After that you open one of them.
             </p>
             <button type="button" className="btn" disabled={busy} onClick={validate}>
-              {busy ? 'Validating…' : 'Validate & attach'}
+              {busy ? 'Checking…' : 'Check and add'}
             </button>
           </>
         )}

@@ -115,7 +115,7 @@ function ActiveTour() {
               {['company', 'move', 'withdraw'].includes(step.id) && <>
                 {' '}
                 <Link to={pathname === '/assets' ? (route ?? '/ownership') : '/assets'} data-testid="tour-company-gas">
-                  {pathname === '/assets' ? 'Return to exercise →' : 'Get test gas / reserve →'}
+                  {pathname === '/assets' ? 'Back to the exercise →' : 'Get test money for this →'}
                 </Link>
               </>}
             </p>

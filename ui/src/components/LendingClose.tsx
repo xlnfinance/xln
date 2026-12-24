@@ -65,7 +65,7 @@ export function LendingClose({
     setSubmitted(false);
     try {
       if (String(useApp.getState().activeEntityId ?? '').trim().toLowerCase() !== wallet.entityId.toLowerCase()) {
-        throw new Error('Active entity changed before withdrawal. Review and retry.');
+        throw new Error('You switched to another account. Nothing was sent. Look again and retry.');
       }
       await sendEntityTxs(wallet.entityId, wallet.signerId, [
         { type: 'lendingClosePosition', data: { hubEntityId: pool.hubEntityId, positionId: pool.positionId } },
@@ -87,11 +87,11 @@ export function LendingClose({
       ) : null}
       {queued ? (
         <p className="note" role="status" data-testid="lending-withdrawal-queued">
-          Withdrawal queued. The bank still owes this amount; payment resumes when this account has capacity.
-          {pool.termId === 'demand' && ' Interest continues under the last signed rate until payment or its coverage end.'}
+          Your withdrawal waits. The bank still owes you this amount and pays it when this account has room for it.
+          {pool.termId === 'demand' && ' Interest continues at the last signed rate until then, or until that rate ends.'}
         </p>
       ) : submitted ? (
-        <p className="note" role="status" data-testid="lending-withdrawal-submitted">Withdrawal request submitted.</p>
+        <p className="note" role="status" data-testid="lending-withdrawal-submitted">Withdrawal asked for.</p>
       ) : null}
       {pool.closeAmount > 0n ? (
         <ReceiveCapacity
@@ -115,16 +115,16 @@ export function LendingClose({
         data-bps={tariff?.liquidityFeeBps.toString()}
       >
         {tariff
-          ? `${account.label} collateral tariff: ${formatTariffAmount(tariff.baseFee)} base + ${formatTariffAmount(tariff.gasFee)} gas + ${Number(tariff.liquidityFeeBps) / 100}% of the collateral.`
-          : 'Collateral tariff unavailable; this does not mean zero fees.'}{' '}
-        Charged only if your account asks the bank to back the payout in Jurisdiction; taken from your balance.
+          ? `Collateral from ${account.label} costs ${formatTariffAmount(tariff.baseFee)} + ${formatTariffAmount(tariff.gasFee)} for the network + ${Number(tariff.liquidityFeeBps) / 100}% of the amount.`
+          : `What ${account.label} asks for collateral is not known. It may not be free.`}{' '}
+        You pay that only if your account asks for collateral for this payout. It is taken from your balance.
       </p>
       {runsUntil !== null && lostInterest > 0n && (
         <p className="note" data-testid="lending-early-close">
           The term ends on {new Date(runsUntil).toLocaleString()}. If you close now, you lose {formatCloseAmount(lostInterest)} of interest and get your own money back.
         </p>
       )}
-      {pool.termId === 'demand' && <p className="note">The final payout is calculated when the bank confirms. Earned interest is kept; only collateral secures recovery.</p>}
+      {pool.termId === 'demand' && <p className="note">The exact amount is known when the bank confirms. You keep the interest earned. If the bank fails, only collateral brings this money back.</p>}
       {!queued ? (
         <button
           type="button"
@@ -134,7 +134,7 @@ export function LendingClose({
           data-testid="lending-close"
         >
           {busy
-            ? 'Requesting…'
+            ? 'Asking…'
             : available < pool.closeAmount
               ? `Request withdrawal of ${formatCloseAmount(pool.closeAmount)}`
               : `Close & receive ${formatCloseAmount(pool.closeAmount)}`}

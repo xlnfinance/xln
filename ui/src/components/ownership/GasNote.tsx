@@ -7,7 +7,7 @@ export function GasNote({ signerId, balance, chainId }: { signerId: string; bala
 	if (balance === null || balance > 0n) return null;
 	return (
 		<p className="note issue" role="alert" data-testid="ownership-no-gas">
-			Your signer {shortId(signerId)} has no {nativeGasAsset(chainId).symbol} for the network fee. Add some in <Link to="/assets">Assets</Link>: a share release or a new board that waits for it is then sent by itself within a minute.
+			Your own address {shortId(signerId)} has no {nativeGasAsset(chainId).symbol} for the network fee. Add some in <Link to="/assets">Assets</Link>: what the board has approved is then sent by itself within a minute.
 		</p>
 	);
 }

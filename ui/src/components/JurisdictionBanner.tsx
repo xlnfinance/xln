@@ -38,7 +38,7 @@ export function JurisdictionBanner({ wallet }: { wallet: WalletView }) {
       ))}
       <details className="jurisdiction-stack" data-testid="jurisdiction-stack">
         <summary>Network details</summary>
-        <p>This Jurisdiction enforces the rules. Each stack has its own contracts and governance.</p>
+        <p>This network enforces the rules. Every network has its own XLN contracts and its own people in charge of them.</p>
         <p>
           Depository · <code>{network?.depositoryAddress || 'Not loaded'}</code>
         </p>

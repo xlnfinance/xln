@@ -40,7 +40,7 @@ test(
     // The wallet says so only after both sides signed.
     await expect(page.getByTestId('credit-officer-decision')).toContainText('Saved 5.00 USDC');
     expect((await readPools(page, ids)).map(pool => pool.principal)).toEqual(['5000000']);
-    await expect(page.getByTestId('savings-rate-coverage')).toContainText('Signed rate coverage ends');
+    await expect(page.getByTestId('savings-rate-coverage')).toContainText('The signed rate ends');
     await setBankPolicy(page, ids, { termId: 'demand', savingsInterestBps: 200, loanInterestBps: 0 });
     await expect(page.getByText(/On demand · 2.00% per year · open/)).toBeVisible();
     await expect.poll(async () => (await readAccount(page, ids)).balance).toBe('95000000');
@@ -57,7 +57,7 @@ test(
     await page.getByTestId('lending-close').click();
     await expect.poll(async () => (await readPools(page, ids)).map(pool => pool.status)).toEqual(['closed']);
     await expect(page.getByTestId('lending-withdrawal-settled')).toBeVisible();
-    expect(await page.getByText(/Withdrawal queued|claim stays queued|Withdrawal request submitted/i).count()).toBe(0);
+    expect(await page.getByText(/Your withdrawal waits|Withdrawal asked for/i).count()).toBe(0);
     // The 60-second test at at most 5% APR on 5 USDC earns less than one
     // atomic unit. The covenant floors interest; any extra payout is wrong.
     await expect.poll(async () => (await readAccount(page, ids)).balance).toBe('100000000');

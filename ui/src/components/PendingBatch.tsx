@@ -53,9 +53,9 @@ export function batchItems(batch: JBatch, self: string, names: Map<string, strin
 	);
 	(batch.disputeStarts ?? []).forEach((op, index) => items.push({ key: `ds-${index}`, title: 'Dispute start', detail: `against ${who(op.counterentity)}` }));
 	(batch.counterDisputes ?? []).forEach((op, index) => items.push({ key: `cd-${index}`, title: 'Dispute answer', detail: `to ${who(op.counterentity)}` }));
-	(batch.disputeFinalizations ?? []).forEach((op, index) => items.push({ key: `df-${index}`, title: 'Dispute finalize', detail: `with ${who(op.counterentity)}` }));
-	(batch.revealSecrets ?? []).forEach((_, index) => items.push({ key: `rs-${index}`, title: 'Claim a locked payment', detail: 'jurisdiction proof' }));
-	(batch.hashLadderRegistrations ?? []).forEach((_, index) => items.push({ key: `hl-${index}`, title: 'Cross-network swap', detail: 'registration' }));
+	(batch.disputeFinalizations ?? []).forEach((op, index) => items.push({ key: `df-${index}`, title: 'Dispute end', detail: `with ${who(op.counterentity)}` }));
+	(batch.revealSecrets ?? []).forEach((_, index) => items.push({ key: `rs-${index}`, title: 'Claim a locked payment', detail: 'on the network' }));
+	(batch.hashLadderRegistrations ?? []).forEach((_, index) => items.push({ key: `hl-${index}`, title: 'Cross-network swap', detail: 'recorded on the network' }));
 	return items;
 }
 
@@ -130,12 +130,12 @@ export function PendingBatch({ wallet, compact = false }: { wallet: WalletView; 
 				action === 'clear'
 					? holdsDispute ? 'Batch cleared. The steps of the dispute stay.' : 'Batch cleared'
 					: action === 'broadcast'
-						? 'Batch submitted; waiting for the Jurisdiction to confirm'
+						? 'Sent. Waiting for the network to confirm.'
 						: action === 'sign-again'
-							? 'The batch is signed and sent again'
+							? 'Signed and sent again'
 							: action === 'remove-sent'
 								? 'Batch removed'
-								: 'Fee replacement requested',
+								: 'Sent again with a higher fee',
 			);
 		});
 	};
@@ -144,7 +144,7 @@ export function PendingBatch({ wallet, compact = false }: { wallet: WalletView; 
 		<div className="card batch" data-testid="pending-batch" data-mode={mode}>
 			<div className="sect" style={{ marginTop: 0 }}>
 				<h3 className="caps">
-					{mode === 'draft' ? 'Depository batch' : replaced ? 'Batch not carried out' : 'Batch in jurisdiction'} · {count}
+					{mode === 'draft' ? 'Batch to sign' : replaced ? 'Batch not carried out' : 'Batch sent'} · {count}
 					{!open ? (
 						<span className="faint" style={{ textTransform: 'none', letterSpacing: 0, marginLeft: 8 }}>
 							{Array.from(new Set(items.map(item => item.title))).slice(0, 3).join(' · ')}
@@ -205,8 +205,8 @@ export function PendingBatch({ wallet, compact = false }: { wallet: WalletView; 
 			{mode === 'draft' || !(replaced || refused) ? (
 				<p className="note" style={{ marginTop: 8 }}>
 					{mode === 'draft'
-						? `These go out together in one jurisdiction transaction. Nothing moves until you sign${withdraws ? '; a withdrawal cannot be undone' : ''}.${holdsDispute ? ' Clear removes everything except the steps of an open dispute.' : ''}`
-						: 'Waiting for the jurisdiction to confirm. Re-send only if it stalls.'}
+						? `These go out together in one transaction. Nothing moves until you sign${withdraws ? '; a withdrawal cannot be undone' : ''}.${holdsDispute ? ' Clear removes everything except the steps of an open dispute.' : ''}`
+						: 'Waiting for the network to confirm. Re-send only if it stalls.'}
 				</p>
 			) : null}
 		</div>

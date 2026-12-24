@@ -21,8 +21,8 @@ test('one probe per activation supplies explicit Borrow/Repay skips only when di
   expect(observation.error).toBe('');
   expect(fetchSpy).toHaveBeenCalledTimes(1);
   expect(String(fetchSpy.mock.calls[0]![0])).toBe('https://tour.test/api/credit-officer/status');
-  expect(step('borrow').skipReason?.(context(observation))).toContain('This bank has approved no borrowing facility');
-  expect(step('repay').skipReason?.(context(observation))).toContain('No funded loan exists');
+  expect(step('borrow').skipReason?.(context(observation))).toContain('The bank has not approved you for this term yet.');
+  expect(step('repay').skipReason?.(context(observation))).toContain('You have no loan yet.');
   expect(step('repay').skipReason?.(context({ ...observation, wallet: withClaim('loan', false) }))).toBe('');
   expect(read(true, 'https://tour.test')).toBe(disabled);
   expect(fetchSpy).toHaveBeenCalledTimes(1);
@@ -35,8 +35,8 @@ test('one probe per activation supplies explicit Borrow/Repay skips only when di
     expect(step(id).skipReason?.(context(enabled))).toBe('');
     expect(step(id).done?.(context(enabled))).toBe(false);
   }
-  expect(step('borrow').guide(context(enabled)).text).toContain('wallet computes proof of work');
-  expect(step('repay').guide(context(enabled)).text).toContain('If no loan exists, return to Borrow');
+  expect(step('borrow').guide(context(enabled)).text).toContain('The wallet does a small computation for the credit officer');
+  expect(step('repay').guide(context(enabled)).text).toContain('If you have no loan yet, go back to Borrow');
   expect(fetchSpy).toHaveBeenCalledTimes(2);
 });
 

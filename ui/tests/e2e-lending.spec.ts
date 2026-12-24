@@ -88,7 +88,7 @@ test(
     await expect(spectrum.getByRole('checkbox')).toBeChecked();
     await flowStep('Compare collateral and credit for the payout.');
     await spectrum.getByRole('button', { name: '100% collateral', exact: true }).click();
-    await expect(spectrum).toContainText('This preparation submits no collateral request.');
+    await expect(spectrum).toContainText('A hub cannot lock collateral for money that has not arrived yet.');
     await expect(page.getByTestId('receive-spectrum-slider')).toHaveValue('0');
     // Withdrawal may be queued without capacity; this scenario prepares capacity
     // first and proves that preparation alone never submits the withdrawal.
@@ -159,7 +159,7 @@ test(
     expect(errors).toEqual([]);
     expect(authErrors).toEqual([]);
     expect(preCloseText, 'Lending payout must disclose its committed collateral tariff before close').toContain(
-      'collateral tariff',
+      'Collateral from',
     );
   },
 );

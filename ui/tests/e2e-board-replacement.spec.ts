@@ -57,7 +57,7 @@ test(
       await join.locator(':scope > summary').click();
       await join.getByTestId('board-invite').fill(invitation);
       const review = join.getByTestId('board-device-review');
-      await expect(review).toContainText('Required voting weight · 1', { timeout: 15_000 });
+      await expect(review).toContainText('Votes needed · 1', { timeout: 15_000 });
       await expect(review.getByTestId('board-device-observer')).toContainText('You join as an observer.');
       await review.getByTestId('board-device-join').click();
 

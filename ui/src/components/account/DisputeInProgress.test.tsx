@@ -10,7 +10,7 @@ const render = (threshold: bigint, shares: Record<string, bigint>) =>
 test('a director who cannot act on a dispute alone is told to call the others', () => {
   expect(render(2n, { [signerId]: 1n, [other]: 1n })).toContain('Ask the other directors to open their wallets before the deadline');
   for (const alone of [render(1n, { [signerId]: 1n }), render(1n, { [signerId]: 1n, [other]: 1n })]) {
-    expect(alone).toContain('Dispute in progress in the Jurisdiction');
+    expect(alone).toContain('Dispute in progress');
     expect(alone).not.toContain('directors');
   }
 });

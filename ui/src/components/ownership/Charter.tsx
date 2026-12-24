@@ -9,14 +9,14 @@ export function Charter({ terms = defaults }: { terms?: Terms }) {
   return (
     <div className="formation-charter" data-testid="entity-charter">
       <h3 className="caps">{terms === defaults ? 'Initial charter' : 'Current charter'}</h3>
-      <p className="note">Board replacement priority, highest first</p>
-      <ol className="authority-order" aria-label="Board replacement priority" data-testid="authority-order">
+      <p className="note">Who can replace the board, strongest first</p>
+      <ol className="authority-order" aria-label="Who can replace the board, strongest first" data-testid="authority-order">
         <li><b>C</b> Control</li>
         <li><b>B</b> Board</li>
         <li><b>D</b> Dividend</li>
         <li><b>F</b> Foundation</li>
       </ol>
-      <p className="note">Waiting periods · B follows C</p>
+      <p className="note">Waiting periods. The board has the one of Control.</p>
       <dl>
         <div>
           <dt>Control</dt>
@@ -32,7 +32,7 @@ export function Charter({ terms = defaults }: { terms?: Terms }) {
         </div>
       </dl>
       <p className="note">
-        B is the board. Its hash commits to the signing seats and their weights. C governs board changes. D carries economic rights.
+        C decides who is on the board. D carries the economic rights. B is the board itself: its seats and their votes.
       </p>
       <p className="note" data-testid="share-supply">
         C and D each start with 100 billion shares in the organization’s treasury. Supply is fixed.

@@ -101,7 +101,7 @@ export function DatabaseInspector() {
       const api = indexedDB as IDBFactory & { databases?: () => Promise<Array<{ name?: string; version?: number }>> };
       if (typeof api.databases !== 'function') {
         setDbs([]);
-        setError('This browser does not expose indexedDB.databases().');
+        setError('This browser does not list its databases.');
         return;
       }
       const list = (await api.databases())
@@ -179,24 +179,24 @@ export function DatabaseInspector() {
     <div className="stack" data-testid="pro-db-inspector">
       <div className="card">
         <div className="sect" style={{ marginTop: 0 }}>
-          <h3 className="caps">Storage &amp; WAL Integrity</h3>
+          <h3 className="caps">What is saved</h3>
           <span className="actions" style={{ marginTop: 0 }}>
             <button type="button" className="btn sm ghost" onClick={() => void loadDiagnostics()}>Refresh</button>
             <button type="button" className="btn sm" disabled={verifying} onClick={() => void verifyWal()} data-testid="pro-verify-wal">
-              {verifying ? 'Verifying…' : 'Verify integrity'}
+              {verifying ? 'Checking…' : 'Check all of it'}
             </button>
           </span>
         </div>
         <div className="inspector-metrics">
-          <div><span className="caps">Live height</span><strong className="num">R{height}</strong></div>
-          <div><span className="caps">Persisted</span><strong className="num">{head ? `R${head.latestHeight}` : '—'}</strong></div>
-          <div><span className="caps">Snapshot</span><strong className="num">{head ? `R${head.latestSnapshotHeight}` : '—'}</strong></div>
-          <div><span className="caps">Epoch limit</span><strong className="num">{head ? formatBytes(head.epochMaxBytes) : '—'}</strong></div>
+          <div><span className="caps">State now</span><strong className="num">R{height}</strong></div>
+          <div><span className="caps">Saved state</span><strong className="num">{head ? `R${head.latestHeight}` : '—'}</strong></div>
+          <div><span className="caps">Last full copy</span><strong className="num">{head ? `R${head.latestSnapshotHeight}` : '—'}</strong></div>
+          <div><span className="caps">Size limit</span><strong className="num">{head ? formatBytes(head.epochMaxBytes) : '—'}</strong></div>
           <div>
-            <span className="caps">Security</span>
-            {activeIncidents === null ? <strong>Unavailable</strong> : (
+            <span className="caps">Incidents</span>
+            {activeIncidents === null ? <strong>not known</strong> : (
               <strong>
-                {activeIncidents > 0 ? `${activeIncidents} active` : 'clear'}
+                {activeIncidents > 0 ? `${activeIncidents} open` : 'none'}
               </strong>
             )}
           </div>
@@ -213,13 +213,13 @@ export function DatabaseInspector() {
         ) : null}
         {verification ? (
           <details open style={{ marginTop: 10 }}>
-            <summary className="note" style={{ cursor: 'pointer' }}>Integrity verification result</summary>
+            <summary className="note" style={{ cursor: 'pointer' }}>Result of the check</summary>
             <pre className="inspector-pre">{verification}</pre>
           </details>
         ) : null}
         {timeline?.entries?.length ? (
           <details style={{ marginTop: 10 }}>
-            <summary className="note" style={{ cursor: 'pointer' }}>Recent frame index ({timeline.entries.length})</summary>
+            <summary className="note" style={{ cursor: 'pointer' }}>Newest states ({timeline.entries.length})</summary>
             <div style={{ marginTop: 6 }}>
               {timeline.entries.map(entry => (
                 <div key={`${entry.runtimeId}:${entry.height}`} className="kv">
@@ -234,8 +234,8 @@ export function DatabaseInspector() {
 
       <div className="card">
         <div className="sect" style={{ marginTop: 0 }}>
-          <h3 className="caps">IndexedDB / LevelDB Inspector</h3>
-          <button type="button" className="btn sm ghost" disabled={busy} onClick={() => void discoverDbs()}>Rescan DBs</button>
+          <h3 className="caps">Records in the databases</h3>
+          <button type="button" className="btn sm ghost" disabled={busy} onClick={() => void discoverDbs()}>Scan again</button>
         </div>
         {error ? <p role="alert" className="note issue">{error}</p> : null}
         <div className="inspector-toolbar">
@@ -250,7 +250,7 @@ export function DatabaseInspector() {
           <select className="input" aria-label="Object store" value={selectedStore} onChange={event => setSelectedStore(event.target.value)}>
             {stores.map(store => <option key={store} value={store}>{store}</option>)}
           </select>
-          <input className="input" placeholder="Filter decoded keys/values…" value={search} onChange={event => setSearch(event.target.value)} />
+          <input className="input" placeholder="Search keys and values" value={search} onChange={event => setSearch(event.target.value)} />
         </div>
         <div className="inspector-table">
           {visibleRows.map(row => (
@@ -271,7 +271,7 @@ export function DatabaseInspector() {
               )}
             </div>
           ))}
-          {!busy && visibleRows.length === 0 ? <p className="note">No matching records in this store.</p> : null}
+          {!busy && visibleRows.length === 0 ? <p className="note">No records here.</p> : null}
         </div>
         {hasMore ? (
           <div style={{ marginTop: 10 }}>

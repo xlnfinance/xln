@@ -131,7 +131,7 @@ export function AccountRuler({ wallet, account, active, empty, preview, onQuickA
               summary
               row={scale.total}
               scale={scale.total}
-              name="Account, reference USD"
+              name="Account, in dollars"
               format={scale.usd}
               open={open === 'all'}
               toggle={() => toggle('all')}
@@ -139,7 +139,7 @@ export function AccountRuler({ wallet, account, active, empty, preview, onQuickA
               <span>≈ USD</span>
             </RulerButton>
           ) : (
-            <span className="note">Account total unavailable · missing price or token data</span>
+            <span className="note">No total in dollars: a price is not known</span>
           )}
           {prefs && (
             <div className="rc-options">

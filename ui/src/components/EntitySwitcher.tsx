@@ -71,7 +71,7 @@ export function EntitySwitcher({ name, status }: { name: string; status: ReactNo
 			</button>
 
 			{open ? (
-				<div className="picker-menu entity-switcher-menu" role="listbox" aria-label="Entities on this runtime" data-testid="entity-switcher-menu">
+				<div className="picker-menu entity-switcher-menu" role="listbox" aria-label="Your entities" data-testid="entity-switcher-menu">
 					{entities.map(entity => (
 						<button
 							key={entity.entityId}
@@ -97,7 +97,7 @@ export function EntitySwitcher({ name, status }: { name: string; status: ReactNo
 					))}
 					{entities.length === 0 ? (
 						<p className="note" style={{ padding: '9px 10px' }}>
-							This runtime serves no other entity yet.
+							You have no other entity here yet.
 						</p>
 					) : null}
 				</div>

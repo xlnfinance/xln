@@ -19,24 +19,24 @@ type ClauseTemplate = Readonly<{
 const TEMPLATES: readonly ClauseTemplate[] = [
 	{
 		id: 'piecewise-payoff',
-		title: 'PiecewisePayoff · Perp / Option / Stop-Loss',
-		summary: 'Clamped linear payoff Δ = clamp(slope · (P_oracle − P_entry), −rightCap, +leftCap) signed by any Entity oracle Hanko.',
+		title: 'PiecewisePayoff · perpetual, option or stop-loss',
+		summary: 'Pays the change of a price since the start, up to the limits. An entity that you both name signs the price.',
 		schema: 'bytes32 oracleEntity, uint64 expiry, int256 entryPrice, int256 slopeBps',
 		initcodeHash: '0x8b4c97e401d26e18f7e9f31d0a9e1a6a9155d6e1d36d19f27a116a9f0c010001',
 		defaultParamsHex: '0x00000000000000000000000000000000000000000000000000000000000003e8',
 	},
 	{
 		id: 'call-option',
-		title: 'CallOption · Covered Exercise Clause',
-		summary: 'Holder exercises up to baseAmount at strikeTotal before expiry by revealing preimage or Jurisdiction secret.',
+		title: 'CallOption · the right to buy',
+		summary: 'The holder may buy up to an amount at a fixed price before a date. Showing a secret makes the purchase.',
 		schema: 'bool writerIsLeft, uint8 baseIdx, uint8 quoteIdx, uint256 baseAmount, uint256 strikeTotal, uint64 expiry',
 		initcodeHash: '0x9c1e52a1b40811e02f9d4c3e8a71b6f50983c1d2e4f6a8b0c2d4e6f800020002',
 		defaultParamsHex: '0x00000000000000000000000000000000000000000000000000000000b2d05e00',
 	},
 	{
 		id: 'concentrated-curve',
-		title: 'ConcentratedCurve · Range AMM Quote',
-		summary: 'Continuous x·y=k liquidity between [sqrtPriceLower, sqrtPriceUpper] settled by uint16 fillRatio.',
+		title: 'ConcentratedCurve · a price range',
+		summary: 'Trades at any price between two limits, as an automatic market maker does.',
 		schema: 'uint8 addDeltaIndex, uint8 subDeltaIndex, uint128 liquidityL, uint128 sqrtLower, uint128 sqrtUpper',
 		initcodeHash: '0x7d3a19f0c2e4b6a890123456789abcdef0123456789abcdef012345600030003',
 		defaultParamsHex: '0x0000000000000000000000000000000000000000000000000000000000002710',
@@ -76,14 +76,13 @@ export function ClausesPanel({ account }: { account: AccountView }) {
 	return (
 		<div className="fade-in" data-testid="clauses-panel">
 			<p className="note">
-				Counterfactual Delta Transformers (`IClauseEvaluator`) execute off-chain at zero gas and deploy via{' '}
-				<code>CREATE2</code> only if an uncooperative dispute finalizes. Every outcome is strictly bounded by the signed{' '}
-				<code>Allowance</code> caps on `Account.sol`.
+				A clause is a small contract that both of you sign. It costs nothing while you cooperate and reaches the network
+				only in a dispute. It can never move more than the limits that you both signed.
 			</p>
 
 			{committedClauses.length > 0 ? (
 				<div className="card tight" style={{ marginBottom: 12 }} data-testid="clauses-active">
-					<h4 className="caps">Active subcontracts ({committedClauses.length})</h4>
+					<h4 className="caps">Clauses in force ({committedClauses.length})</h4>
 					{committedClauses.map(({ id, value }) => (
 						<div key={id} className="kv">
 							<span className="k mono">{shortId(id, 10, 6)}</span>
@@ -96,7 +95,7 @@ export function ClausesPanel({ account }: { account: AccountView }) {
 			) : null}
 
 			<div className="field">
-				<span className="field-label">Extension template</span>
+				<span className="field-label">Template</span>
 				<div className="mode-grid">
 					{TEMPLATES.map(item => (
 						<button
@@ -117,7 +116,7 @@ export function ClausesPanel({ account }: { account: AccountView }) {
 			</div>
 
 			<div className="field">
-				<span className="field-label">ABI schema · encodedBatch</span>
+				<span className="field-label">Parameters, ABI-encoded</span>
 				<p className="note mono" style={{ marginBottom: 6 }}>
 					{template.schema}
 				</p>
@@ -131,11 +130,11 @@ export function ClausesPanel({ account }: { account: AccountView }) {
 			</div>
 
 			<div className="field">
-				<span className="field-label">Signed Allowance caps ({meta.symbol}) · Max bilateral loss</span>
+				<span className="field-label">The most it can move ({meta.symbol})</span>
 				<div className="field-row">
 					<input
 						className="input"
-						placeholder="Left allowance cap"
+						placeholder="To the left side"
 						inputMode="decimal"
 						value={leftCapText}
 						onChange={event => setLeftCapText(event.target.value)}
@@ -143,7 +142,7 @@ export function ClausesPanel({ account }: { account: AccountView }) {
 					/>
 					<input
 						className="input"
-						placeholder="Right allowance cap"
+						placeholder="To the right side"
 						inputMode="decimal"
 						value={rightCapText}
 						onChange={event => setRightCapText(event.target.value)}
@@ -153,7 +152,7 @@ export function ClausesPanel({ account }: { account: AccountView }) {
 			</div>
 
 			<div className="field">
-				<span className="field-label">CREATE2 salt (32-byte hex)</span>
+				<span className="field-label">Salt of the address (CREATE2, 32 bytes)</span>
 				<input
 					className="input mono"
 					value={salt}
@@ -165,20 +164,20 @@ export function ClausesPanel({ account }: { account: AccountView }) {
 
 			{preview.value ? <div className="card tight" style={{ marginBottom: 12 }} data-testid="clause-preview">
 				<div className="kv">
-					<span className="k">Counterfactual CREATE2 address</span>
+					<span className="k">Address of the contract</span>
 					<span className="v mono" data-testid="clause-create2-address">
 						{shortId(preview.value.address, 10, 8)}
 					</span>
 				</div>
 				<div className="kv">
-					<span className="k">Clamped max shift (Left / Right)</span>
+					<span className="k">The most it can move (left / right)</span>
 					<span className="v num">
 						+{formatMoney(preview.value.left, meta.decimals)} / −{formatMoney(preview.value.right, meta.decimals)} {meta.symbol}
 					</span>
 				</div>
 				<div className="kv">
-					<span className="k">Happy-path Jurisdiction gas</span>
-					<span className="v num">0 gas (off-chain settlement)</span>
+					<span className="k">Network fee while you cooperate</span>
+					<span className="v num">none</span>
 				</div>
 			</div> : <p role="alert">{preview.error}</p>}
 		</div>

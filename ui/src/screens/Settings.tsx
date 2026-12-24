@@ -102,27 +102,27 @@ export function SettingsScreen() {
             <Vault />
             <LoadNewerState />
             <div className="sect">
-              <h3 className="caps">Runtime &amp; Network</h3>
+              <h3 className="caps">Network</h3>
             </div>
             <Networks />
             <StackManager />
             <div className="setting">
-              <div className="t">Mode</div>
-              <span className="muted">{adapter?.mode ?? '—'}</span>
+              <div className="t">Where the wallet runs</div>
+              <span className="muted">{adapter ? (adapter.mode === 'remote' ? 'on another machine' : 'in this browser') : '—'}</span>
             </div>
             <div className="setting" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 4 }}>
-              <div className="t">Runtime id</div>
-              <CopyId value={adapter ? adapter.runtimeId : ''} label="Runtime id" full />
+              <div className="t">Runtime ID</div>
+              <CopyId value={adapter ? adapter.runtimeId : ''} label="Runtime ID" full />
             </div>
             <div className="setting">
-              <div className="t">Frame</div>
+              <div className="t">Newest state</div>
               <span className="mono muted">#{height.toLocaleString('en-US')}</span>
             </div>
 
             <details className="disclosure">
               <summary>Connection diagnostics</summary>
               <button type="button" className="btn sm" onClick={inspect}>
-                Inspect connection
+                Show the state of the connection
               </button>
               <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{diagnostics}</pre>
             </details>

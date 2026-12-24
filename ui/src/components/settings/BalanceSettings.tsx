@@ -14,10 +14,10 @@ const PLACES: Array<{ key: PlaceKey; title: string; detail: string }> = [
   {
     key: 'onchain',
     title: 'Jurisdiction',
-    detail: 'Tokens held by your signer directly in the jurisdiction. Fully yours.',
+    detail: 'In your own address on the network.',
   },
-  { key: 'reserve', title: 'Reserve', detail: 'Escrowed in the Depository. Enforceable in your jurisdiction, funds collateral.' },
-  { key: 'accounts', title: 'Accounts', detail: 'Bilateral credit and collateral with hubs and people. Instant.' },
+  { key: 'reserve', title: 'Reserve', detail: 'Held for you in the XLN contract.' },
+  { key: 'accounts', title: 'Accounts', detail: 'With hubs and people, for instant payments.' },
 ];
 
 const PREVIEW_AMOUNTS = [100, 1_000, 10_000, 100_000];

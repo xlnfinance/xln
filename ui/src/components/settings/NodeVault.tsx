@@ -157,23 +157,22 @@ export function NodeVault() {
                     {result.ethereumAddress}
                   </div>
                   <div className="note" style={{ margin: 0 }}>
-                    Visual address fingerprint — verify you recognize it.
+                    The picture belongs to this address. Check that you know it.
                   </div>
                 </div>
               </div>
               <p>
-                Wallet ready on the node. Recovery material stays in the owner-only node state and is never delivered to
-                this browser.
+                The wallet is ready on the node. Its recovery phrase stays there and never comes to this browser.
               </p>
               <p>
-                Native benchmark: {formatRuntimeDurationRounded(result.derivationTimeMs)} · {result.shardCount} shards ·{' '}
+                It took {formatRuntimeDurationRounded(result.derivationTimeMs)} · {result.shardCount} shards ·{' '}
                 {result.workers} workers
               </p>
               <p className="mono" data-testid="node-vault-entity" style={{ overflowWrap: 'anywhere' }}>
                 {result.entityId}
               </p>
               <button type="button" className="btn" disabled={busy} onClick={() => void openWallet()}>
-                Open node wallet
+                Open this wallet
               </button>
             </div>
           ) : (
@@ -185,15 +184,15 @@ export function NodeVault() {
               }}
             >
               <p className="note">
-                Your passphrase is sent to this trusted node for derivation. The recovery phrase and signing key stay on
-                the node.
+                Your passphrase goes to this node, which makes the keys. The recovery phrase and the signing key stay
+                there.
               </p>
               <label className="field">
-                <span className="field-label">Vault name public derivation input</span>
+                <span className="field-label">Name · not a secret</span>
                 <input className="input" value={name} onChange={event => setName(event.target.value)} disabled={busy} />
               </label>
               <label className="field">
-                <span className="field-label">Secret passphrase</span>
+                <span className="field-label">Passphrase</span>
                 <input
                   className="input"
                   type="password"
@@ -205,7 +204,7 @@ export function NodeVault() {
               </label>
               <div className="field">
                 <label className="field-label" htmlFor="node-vault-work">
-                  Derivation work
+                  Security level
                 </label>
                 <select
                   id="node-vault-work"
@@ -218,13 +217,13 @@ export function NodeVault() {
                     <option key={preset.shardCount} value={preset.shardCount}>
                       {preset.shardCount.toLocaleString('en-US')} {preset.shardCount === 1 ? 'shard' : 'shards'} ·{' '}
                       {preset.tier}
-                      {preset.doNotFund ? ' (DO NOT FUND)' : ''}
+                      {preset.doNotFund ? ' · test only, do not put money in' : ''}
                     </option>
                   ))}
                 </select>
               </div>
               <label className="field">
-                <span className="field-label">Memory multiplier (1 = 256 MiB/shard)</span>
+                <span className="field-label">Memory multiplier · 1 is 256 MiB per shard</span>
                 <input
                   className="input"
                   type="number"
@@ -236,17 +235,17 @@ export function NodeVault() {
                 />
               </label>
               <p className="note" data-testid="brainvault-work-estimate">
-                Initial browser estimate: {formatRuntimeDurationRounded(estimate.recoveryMs)} (assumes 3 seconds per
-                shard; not measured on this device).
+                A browser needs about {formatRuntimeDurationRounded(estimate.recoveryMs)} for this: 3 seconds per shard, not
+                measured on this device.
               </p>
-              <p className="note">Browser comparison only. The native node benchmark appears after derivation.</p>
+              <p className="note">The node shows its own time when it is done.</p>
               {progress && (
                 <p role="status">
                   {progress.completed}/{progress.total} shards · {progress.workers} node workers
                 </p>
               )}
               <button className="btn" type="submit" disabled={busy || !validateInputs(name, passphrase, work.factor).valid}>
-                {busy ? 'Deriving on node…' : 'Derive on node'}
+                {busy ? 'Making the keys…' : 'Make the keys on the node'}
               </button>
             </form>
           )}

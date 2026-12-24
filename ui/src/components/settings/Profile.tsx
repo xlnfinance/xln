@@ -46,7 +46,7 @@ function ProfileEditor() {
           },
         },
       ]);
-      toast('Profile change submitted');
+      toast('Your profile is sent');
     } catch (error) {
       toast(error instanceof Error ? error.message : String(error), 'danger');
     } finally {
@@ -90,7 +90,7 @@ function ProfileEditor() {
           aria-label="Website"
           className="input boxed"
           value={website}
-          placeholder="website · optional"
+          placeholder="Website · optional"
           onChange={event => setEdits({ ...edits, website: event.target.value })}
           data-testid="profile-website"
         />
@@ -99,7 +99,7 @@ function ProfileEditor() {
           className="input boxed profile-bio"
           rows={2}
           value={bio}
-          placeholder="a line about you · optional"
+          placeholder="A line about you · optional"
           onChange={event => setEdits({ ...edits, bio: event.target.value })}
           data-testid="profile-bio"
         />

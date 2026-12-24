@@ -35,7 +35,7 @@ export function SettlementCard({ account, wallet }: { account: AccountView; wall
 		const signerId = wallet.signerId;
 		if (!signerId) return;
 		if (!metadataVerified) {
-			toast(`Token metadata unavailable from Depository for token(s): ${unverifiedTokens.join(', ')}`, 'danger');
+			toast(`The network has not confirmed these currencies yet: #${unverifiedTokens.join(', #')}. Try again in a moment.`, 'danger');
 			return;
 		}
 		await submit('sign', async () => {
@@ -63,7 +63,7 @@ export function SettlementCard({ account, wallet }: { account: AccountView; wall
 			</div>
 			{view.ops.map((op, index) => (
 				<div key={index} className="kv">
-					<span className="k">{op.type}</span>
+					<span className="k">Step {index + 1}</span>
 					<span className="v" style={{ fontWeight: 400 }}>
 						{describeSettlementOp(op, moneyOf, view.proposedByUs, account.isLeft)}
 					</span>
@@ -81,7 +81,7 @@ export function SettlementCard({ account, wallet }: { account: AccountView; wall
 				</span>
 			</div>
 			<div className="kv">
-				<span className="k">Submits to Jurisdiction</span>
+				<span className="k">Sent to the network by</span>
 				<span className="v" style={{ fontWeight: 400 }}>
 					{view.weExecute ? 'you' : account.label}
 				</span>
@@ -93,13 +93,13 @@ export function SettlementCard({ account, wallet }: { account: AccountView; wall
 			) : null}
 			{!metadataVerified ? (
 				<p className="note" role="alert" style={{ marginTop: 8 }}>
-					Token metadata unavailable from Depository for token(s): {unverifiedTokens.join(', ')}. Signing is disabled until token decimals are verified.
+					The network has not confirmed these currencies yet: #{unverifiedTokens.join(', #')}. You can sign once it has.
 				</p>
 			) : null}
 			{/* `submitted` means it is in our batch, sent or not; a `ready` one waits until an unsent batch has left. */}
 			{(view.phase === 'ready' || view.phase === 'submitted') && view.weExecute ? (
 				<p className="note" style={{ marginTop: 8 }}>
-					It goes out in your Depository batch. If a batch is waiting on Home, press Sign &amp; send there.
+					It goes out in your batch. If a batch is waiting on Home, press Sign &amp; send there.
 				</p>
 			) : null}
 			{view.stepPending ? (

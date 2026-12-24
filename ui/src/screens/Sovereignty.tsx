@@ -60,7 +60,7 @@ export function Sovereignty() {
 		vault?.kind === 'brainvault'
 			? 'Your exact name, passphrase and level recreate these keys on any device. Your account balances come back only from a backup.'
 			: vault?.kind === 'remote'
-				? `Held by the runtime at ${vault.remote?.wsUrl ?? '—'}. This device only reads and, with an admin key, instructs.`
+				? `The keys are on the machine at ${vault.remote?.wsUrl ?? '—'}. This device only reads and, with an admin key, gives orders.`
 				: 'Your recovery phrase recreates these keys on any device. You find it in Settings. Your account balances come back only from a backup.';
 
 	const backupFile = useBackupFile(wallet);
@@ -79,7 +79,7 @@ export function Sovereignty() {
 					<span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
 						<Icon name="shield" size={16} />
 						<span>
-							<strong>{backup.state === 'none' && document.querySelector('[data-testid="sovereignty-watchtower"]')?.getAttribute('data-covered') === 'yes' ? 'Tower ready · awaiting backup' : backup.label}.</strong>
+							<strong>{backup.state === 'none' && document.querySelector('[data-testid="sovereignty-watchtower"]')?.getAttribute('data-covered') === 'yes' ? 'The tower is ready, but it keeps no backup yet' : backup.label}.</strong>
 							{backup.state === 'behind' ? ' Newer changes are on this device only.' : ''}
 							{backup.state === 'none' ? ' Your keys alone do not bring back the balances of your accounts.' : ''}
 						</span>
@@ -101,13 +101,13 @@ export function Sovereignty() {
 					{assetsLoaded ? <div className="hero" data-testid="sovereignty-hero">
 						<div className="hero-pair">
 							<div>
-								<div className="hero-label">Backed in Jurisdiction</div>
+								<div className="hero-label">Secured on the network</div>
 								<div className="display num" style={{ fontSize: 40, lineHeight: 1.1 }}>
 									{formatUsd(wallet.usd.onchain + wallet.usd.reserve + totals.secured)}
 								</div>
 							</div>
 							<div>
-								<div className="hero-label">At risk · unbacked</div>
+								<div className="hero-label">At risk, without collateral</div>
 								<div className="display num" style={{ fontSize: 40, lineHeight: 1.1, color: totals.risk > 0 ? 'var(--risk)' : undefined }}>
 									{formatUsd(totals.risk)}
 								</div>
@@ -131,13 +131,12 @@ export function Sovereignty() {
 							<span data-testid="sovereignty-risk"><i className="sw c-risk" /> At risk <b className="num">{formatUsd(totals.risk)}</b></span>
 						</div>
 						<p className="note" style={{ marginTop: 10 }}>
-							Green funds are enforceably backed in Jurisdiction; violet depends on counterparty credit until collateral is posted.
+							Green money is yours on the network even if the other side disappears. Violet money is a promise of the other side until collateral covers it.
 						</p>
 						<details className="disclosure" style={{ marginTop: 6 }}>
-							<summary>How Jurisdiction recovery works</summary>
+							<summary>How you get your money if a hub fails</summary>
 							<p className="note">
-								Enforcing an account claim requires signed evidence and gas; outdated-state disputes must be answered before their deadlines.
-								Keep your wallet online or add a watchtower. Unsecured promises are not guaranteed if a counterparty defaults.
+								You start a dispute with the last balance that you both signed, and pay the network fee. If the other side shows an older balance, answer it before the deadline: keep this wallet online or add a watchtower. Money at risk can be lost.
 							</p>
 						</details>
 					</div> : null}
@@ -145,19 +144,19 @@ export function Sovereignty() {
 					<div className="card" data-testid="sovereignty-keys">
 						<h3 className="caps">Keys</h3>
 						<div className="kv" style={{ marginTop: 8 }}>
-							<span className="k">Vault</span>
+							<span className="k">Wallet</span>
 							<span className="v">{vault?.name ?? '—'}</span>
 						</div>
 						<div className="kv">
-							<span className="k">Signer</span>
+							<span className="k">Your own address</span>
 							<span className="v" style={{ fontWeight: 400 }}>
-								<CopyId value={wallet.signerId} label="Signer address" />
+								<CopyId value={wallet.signerId} label="Address" />
 							</span>
 						</div>
 						<div className="kv">
-							<span className="k">Entity</span>
+							<span className="k">Entity ID</span>
 							<span className="v" style={{ fontWeight: 400 }}>
-								<CopyId value={wallet.entityId} label="Entity id" />
+								<CopyId value={wallet.entityId} label="Entity ID" />
 							</span>
 						</div>
 						<p className="note" style={{ marginTop: 8 }}>
@@ -166,47 +165,46 @@ export function Sovereignty() {
 					</div>
 
 					<div className="card" data-testid="sovereignty-ledger">
-						<h3 className="caps">Ledger</h3>
+						<h3 className="caps">Signed records</h3>
 						<div className="kv" style={{ marginTop: 8 }}>
-							<span className="k">Runtime</span>
+							<span className="k">Where the wallet runs</span>
 							<span className="v" style={{ fontWeight: 400 }}>
-								{adapter?.mode === 'remote' ? 'remote' : 'in this page'} · {adapter ? shortId(adapter.runtimeId, 8, 4) : '—'}
+								{adapter?.mode === 'remote' ? 'on another machine' : 'in this browser'} · {adapter ? shortId(adapter.runtimeId, 8, 4) : '—'}
 							</span>
 						</div>
 						<div className="kv">
-							<span className="k">Frame</span>
+							<span className="k">Newest state</span>
 							<span className="v num">
 								#{wallet.frameHeight.toLocaleString('en-US')}
 								{lastFrameAt > 0 ? <span className="faint"> · signed {timeAgo(lastFrameAt)}</span> : null}
 							</span>
 						</div>
 						<div className="kv">
-							<span className="k">Jurisdiction</span>
+							<span className="k">Network</span>
 							<span className="v" style={{ fontWeight: 400 }}>
 								{wallet.jurisdiction || '—'}
-								{core?.config?.jurisdiction?.depositoryAddress ? <span className="mono faint"> · Depository {shortId(core.config.jurisdiction.depositoryAddress, 6, 4)}</span> : null}
+								{core?.config?.jurisdiction?.depositoryAddress ? <span className="mono faint"> · XLN contract {shortId(core.config.jurisdiction.depositoryAddress, 6, 4)}</span> : null}
 							</span>
 						</div>
 						<div className="kv">
-							<span className="k">Accounts co-signed</span>
+							<span className="k">Accounts that both sides signed</span>
 							<span className="v num">
 								{cosigned} of {safety.length}
 							</span>
 						</div>
 						<div className="kv">
-							<span className="k">Can dispute without asking</span>
+							<span className="k">Accounts you can dispute alone</span>
 							<span className="v num">
 								{alone} of {safety.length}
 							</span>
 						</div>
 						{safety.length > 0 ? (
 							<p className="note" style={{ marginTop: 10 }} data-testid="evidence-preview">
-								Inside: {safety.length} {safety.length === 1 ? 'account' : 'accounts'} ·{' '}
-								{safety.map(entry => `${entry.label} at frame #${entry.frameHeight}${entry.frameCosigned ? ', co-signed' : ''}`).join(' · ')} · both parties&apos;
-								signatures and Account states in an encrypted recovery snapshot.
+								The backup file holds {safety.length} {safety.length === 1 ? 'account' : 'accounts'}:{' '}
+								{safety.map(entry => `${entry.label} at page ${entry.frameHeight}, ${entry.frameCosigned ? 'signed by both' : 'waiting for their signature'}`).join(' · ')}.
 							</p>
 						) : null}
-						<button type="button" className="btn quiet" style={{ marginTop: 12, marginRight: 8 }} onClick={() => window.print()} data-testid="sovereignty-print" title="This page as a printed report or PDF, for a board or an auditor">
+						<button type="button" className="btn quiet" style={{ marginTop: 12, marginRight: 8 }} onClick={() => window.print()} data-testid="sovereignty-print" title="This page on paper or as a PDF, for a board or an auditor">
 							Print report / PDF
 						</button>
 						<button type="button" className="btn" style={{ marginTop: 12 }} onClick={() => void backupFile.save()} disabled={backupFile.saving || !backupFile.ready} data-testid="evidence-export">
@@ -221,13 +219,13 @@ export function Sovereignty() {
 				<div className="aside">
 					{desktop ? (
 						<div className="card" data-testid="desktop-auto-backup" style={{ marginBottom: 14 }}>
-							<h3 className="caps">Mac Desktop Auto-Backup</h3>
+							<h3 className="caps">Automatic backup of the Mac app</h3>
 							<div className="kv" style={{ marginTop: 8 }}>
-								<span className="k">Merkle bundle height</span>
+								<span className="k">Newest state saved</span>
 								<span className="v num">#{desktopStatus?.latestHeight ?? 0}</span>
 							</div>
 							<div className="kv">
-								<span className="k">Saved snapshots</span>
+								<span className="k">Copies kept</span>
 								<span className="v num">{desktopStatus?.files.length ?? 0}</span>
 							</div>
 							<div className="kv">
@@ -242,18 +240,18 @@ export function Sovereignty() {
 									onClick={() => void desktop.pickRecoveryDir?.().then(() => refreshDesktopBackup())}
 									data-testid="desktop-pick-recovery-dir"
 								>
-									Choose backup folder (iCloud / External)
+									Choose the backup folder
 								</button>
 							) : null}
 							<p className="note" style={{ marginTop: 8 }}>
-								Automatically writes encrypted LevelDB Merkle recovery bundles (preserving counterparty dispute proofs across restarts).
+								The app saves encrypted copies by itself, with the proofs that you need in a dispute. The folder can be in iCloud or on another disk.
 							</p>
 						</div>
 					) : null}
 					<Watchtower accountCount={safety.length} />
 					<PostQuantumShield />
 					<div className="card" data-testid="sovereignty-accounts">
-						<h3 className="caps">Per counterparty</h3>
+						<h3 className="caps">Each account</h3>
 						{safety.length === 0 ? (
 							<p className="note" style={{ padding: '6px 0' }}>
 								No accounts yet.
@@ -273,8 +271,8 @@ export function Sovereignty() {
 								}
 								note={
 									<>
-										{entry.frameCosigned ? 'co-signed' : 'awaiting their signature'} · {entry.canDisputeAlone ? 'proof on file: you can dispute alone' : 'no proof yet'} · they answer in{' '}
-										{formatDuration(entry.theirResponseSeconds)}, you in {formatDuration(entry.ourResponseSeconds)} · Tap for dispute &amp; limits →
+										{entry.frameCosigned ? 'signed by both' : 'waiting for their signature'} · {entry.canDisputeAlone ? 'you can dispute alone' : 'you cannot dispute yet'} · time to answer: they{' '}
+										{formatDuration(entry.theirResponseSeconds)}, you {formatDuration(entry.ourResponseSeconds)}
 									</>
 								}
 								value={

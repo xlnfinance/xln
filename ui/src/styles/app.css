@@ -1662,14 +1662,6 @@ textarea.input.boxed {
 	text-align: center;
 }
 
-.gate-title {
-	font-size: 30px;
-	font-weight: 600;
-	letter-spacing: -0.02em;
-	text-wrap: balance;
-	color: var(--display);
-}
-
 .gate-sub {
 	font-size: 15px;
 	max-width: 44ch;

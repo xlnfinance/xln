@@ -14,7 +14,7 @@ export function Inspector() {
   return (
     <div className="screen fade-in" data-testid="pro-inspector-screen">
       <PageHead
-        title="Pro Inspector"
+        title="Inspector"
         parent={MANAGE}
         actions={
           <button type="button" className="btn quiet sm" onClick={() => navigate('/settings#consensus')}>
@@ -24,13 +24,13 @@ export function Inspector() {
       />
       <div className="segc" role="group" aria-label="Inspector tabs" style={{ marginBottom: 16 }}>
         <button type="button" className={tab === 'graph' ? 'active' : ''} onClick={() => setTab('graph')} data-testid="inspector-tab-graph">
-          Network Graph
+          Network graph
         </button>
         <button type="button" className={tab === 'db' ? 'active' : ''} onClick={() => setTab('db')} data-testid="inspector-tab-db">
-          Database &amp; WAL
+          Stored data
         </button>
         <button type="button" className={tab === 'replicas' ? 'active' : ''} onClick={() => setTab('replicas')} data-testid="inspector-tab-replicas">
-          Replicas &amp; Solvency
+          State and contracts
         </button>
       </div>
       {tab === 'graph' ? <GraphInspector /> : tab === 'db' ? <DatabaseInspector /> : <ReplicaInspector />}

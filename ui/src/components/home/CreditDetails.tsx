@@ -14,25 +14,25 @@ export function CreditDetails({ wallet, tokenId }: { wallet: WalletView; tokenId
   const meta = tokenId === undefined ? null : getTokenMeta(tokenId);
   const lines = [
     {
-      label: 'You extend',
+      label: 'What others may owe you',
       used: 'outPeerCredit',
       unused: 'inPeerCredit',
       limit: 'peerCreditLimit',
       kind: 'risk',
-      note: 'Used (at risk)',
+      note: 'Used, at risk',
     },
     {
-      label: 'Extended to you',
+      label: 'What you may owe others',
       used: 'inOwnCredit',
       unused: 'outOwnCredit',
       limit: 'ownCreditLimit',
       kind: 'debt',
-      note: 'Used (owed)',
+      note: 'Used, you owe',
     },
   ] as const;
   return (
     <section className="wallet-credit" aria-label="Credit limits" data-testid="home-credit-limits">
-      <h3 className="caps">Bilateral Credit Lines</h3>
+      <h3 className="caps">Credit limits</h3>
       <p className="note">Signed limits, not money in your balance.</p>
       {lines.map(line => {
         const sum = (key: typeof line.used | typeof line.unused | typeof line.limit) =>

@@ -52,9 +52,9 @@ import { paymentReviewHref, readPaymentFunding } from '../runtime/financial/paym
 import { batchFundsAccount, claimFundingSubmission, fundingSubmissionKey, releaseFundingSubmission, useFundingSubmission } from '../runtime/financial/funding-submission';
 
 const PLACE_LABEL: Record<MoveEndpoint, { title: string; hint: Record<'from' | 'to', string>; kind: 'onchain' | 'reserve' | 'coll' }> = {
-	external: { title: 'Jurisdiction', hint: { from: 'Direct in your jurisdiction', to: 'Any jurisdiction address' }, kind: 'onchain' },
-	reserve: { title: 'Reserve', hint: { from: 'Depository reserve, ready to move', to: 'Depository reserve, ready to move' }, kind: 'reserve' },
-	account: { title: 'Account', hint: { from: 'Backed money with a hub', to: 'With a hub, for instant payments' }, kind: 'coll' },
+	external: { title: 'Jurisdiction', hint: { from: 'In your own address', to: 'Any address on the network' }, kind: 'onchain' },
+	reserve: { title: 'Reserve', hint: { from: 'Held for you in the XLN contract', to: 'Held for you in the XLN contract' }, kind: 'reserve' },
+	account: { title: 'Account', hint: { from: 'With a hub, backed by collateral', to: 'With a hub, for instant payments' }, kind: 'coll' },
 };
 /** All nine transitions across Jurisdiction, Reserve and Account are offered. */
 const isOffered = (from: MoveEndpoint, to: MoveEndpoint): boolean => isMoveRouteSupported(from, to);
@@ -194,8 +194,8 @@ export function Move() {
 	const sameDirectRecipient = directTransfer && Boolean(wallet.signerId && intent.externalRecipient && intent.externalRecipient.toLowerCase() === wallet.signerId.toLowerCase());
 	const nowIssue = fundingRequest.error || controlIssue || (meta.verified ? null : 'The network has not confirmed this currency yet. Try again in a moment.')
 		|| (!fundingOwnerMatches ? 'Switch back to the entity that owns this payment.' : null)
-		|| (funding && hasSentBatch(wallet.frame) ? 'Wait for your Depository batch to be confirmed.' : null)
-		|| (sameDirectRecipient ? 'Same jurisdiction address on both sides' : null)
+		|| (funding && hasSentBatch(wallet.frame) ? 'Wait until the network confirms your batch.' : null)
+		|| (sameDirectRecipient ? 'This is your own address. The money is already there.' : null)
 		|| (!directTransfer && reserveWarning(preview))
 		|| check('now');
 	const needsAllowance = routeRequiresExplicitExternalAllowance(from, to) && amount > 0n && (externalRow?.allowance ?? 0n) < amount;
@@ -219,7 +219,7 @@ export function Move() {
 				if (funding) releaseFundingSubmission(fundingKey);
 				throw error;
 			}
-			if (mode === 'draft' || to !== 'external') toast(mode === 'draft' ? 'Added to the Depository batch' : from === 'account' ? 'Sent to the hub to sign' : 'Sent; waiting for the jurisdiction to confirm');
+			if (mode === 'draft' || to !== 'external') toast(mode === 'draft' ? 'Added to your batch' : from === 'account' ? 'Sent to the hub to sign' : 'Sent. Waiting for the network to confirm.');
 			if (!funding) {
 				setAmountText('');
 				if (mode === 'now' && to !== 'external') navigate('/');
@@ -232,7 +232,7 @@ export function Move() {
 		await submit(max ? 'approve-max' : 'approve', async () => {
 			if (max) await approveDepositoryMax(wallet.entityId, wallet.signerId, externalRow.tokenAddress, tokenId);
 			else await approveDepository(wallet.entityId, wallet.signerId, externalRow.tokenAddress, amount, tokenId);
-			toast(max ? `Depository may now pull ${meta.symbol} from your jurisdiction balance` : `Depository may now take ${formatMoney(amount, meta.decimals)} ${meta.symbol} from your jurisdiction balance`);
+			toast(max ? `The XLN contract may now take any amount of ${meta.symbol} from your own address` : `The XLN contract may now take ${formatMoney(amount, meta.decimals)} ${meta.symbol} from your own address`);
 		});
 	};
 	const addToken = async (): Promise<void> => {
@@ -313,7 +313,7 @@ export function Move() {
 						<div className="card tight" data-testid="move-payment-context">
 							<b>Top up for your payment</b>
 							<p className="note">{funding.draft.amount} {getTokenMeta(funding.draft.tokenId).symbol} to {displayEntityName(wallet.names, funding.draft.to)}. Your payment stays saved.</p>
-							<p className="note" role="status">{fundingSubmitted ? 'Waiting for confirmed account capacity. You will review the payment and its fees next.' : 'Move your funds into the account first. The payment is sent only after your separate confirmation.'}</p>
+							<p className="note" role="status">{fundingSubmitted ? 'Waiting until the money is in the account. Then you review the payment and its fees.' : 'Move the money into the account first. You confirm the payment itself after that.'}</p>
 							<button type="button" className="btn quiet" onClick={() => navigate(paymentReviewHref(funding.draft))} data-testid="move-return-payment">Back to payment review</button>
 						</div>
 					) : null}
@@ -375,7 +375,7 @@ export function Move() {
 							<div className="field">
 								<span className="field-label">Into an account with</span>
 								<select className="input" disabled={Boolean(funding)} value={targetHubId} onChange={event => setTargetHubId(event.target.value)} data-testid="move-target-hub">
-									<option value="">Select a counterparty</option>
+									<option value="">Choose an account</option>
 									{targetAccounts.map(account => (
 										<option key={account.counterpartyId} value={account.counterpartyId}>
 											{account.label}
@@ -390,7 +390,7 @@ export function Move() {
 							<summary data-testid="move-recipient-summary">
 								{destination !== wallet.entityId
 									? `Recipient · ${displayEntityName(wallet.names, destination)}`
-									: to === 'reserve' ? "Credit another entity's reserve" : 'Send to another entity'}
+									: to === 'reserve' ? "Send to someone else's reserve" : 'Send to someone else'}
 							</summary>
 							<label className="field" style={{ marginTop: 8 }}>
 								<span className="field-label">Recipient entity ID · leave empty for yourself</span>
@@ -419,7 +419,7 @@ export function Move() {
 					) : null}
 					{to === 'external' ? (
 						<div className="field">
-							<span className="field-label">Receiving jurisdiction address</span>
+							<span className="field-label">Receiving address</span>
 							<input className="input" placeholder={jurisdictionMode === 'tron' ? 'T… or 0x…' : '0x…'} value={externalRecipient} onChange={event => setExternalRecipient(event.target.value)} data-testid="move-external-recipient" />
 						</div>
 					) : null}
@@ -433,10 +433,10 @@ export function Move() {
 						{needsAllowance ? (
 							<>
 								<button type="button" className="btn" disabled={busy !== null || !commandReady || amount <= 0n} onClick={() => void approve(false)} data-testid="move-approve">
-									{busy === 'approve' ? 'Allowing…' : `Allow ${meta.symbol}`}
+									{busy === 'approve' ? 'Allowing…' : `Allow ${formatMoney(amount, meta.decimals)} ${meta.symbol}`}
 								</button>
 								<button type="button" className="btn ghost" disabled={busy !== null || !commandReady} onClick={() => void approve(true)} data-testid="move-approve-max">
-									{busy === 'approve-max' ? 'Allowing…' : 'Allow max'}
+									{busy === 'approve-max' ? 'Allowing…' : 'Allow any amount'}
 								</button>
 							</>
 						) : null}
@@ -486,14 +486,14 @@ export function Move() {
 						{from === 'account' || to === 'account' ? (
 							<p className="note" style={{ marginTop: 12 }}>
 								{from === 'account'
-									? 'The hub signs the release first; the jurisdiction transfer follows.'
-									: 'Your money is locked in the Depository as backing for this account, and you can spend it instantly.'}
+									? 'The hub signs first. Then the money moves on the network.'
+									: 'Your money is locked in the XLN contract for this account, and you can spend it at once.'}
 							</p>
 						) : null}
 					</div>
 					{from === 'external' && external.length === 0 ? (
 						<div className="card">
-							<p className="note">No tokens at your jurisdiction address yet. Deposits appear here once the jurisdiction confirms them.</p>
+							<p className="note">Nothing in your own address yet. Deposits appear here once the network confirms them.</p>
 						</div>
 					) : null}
 				</div>

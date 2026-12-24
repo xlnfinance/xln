@@ -112,7 +112,7 @@ export function WalletSetup({ restarted, stack, suggestedCollateral, answers, on
         if (accepted && !problem) onDone({ name: name.trim(), hubIds, collateral: keepProtection(collateral) });
       }}>
       <header>
-        <h2>Set up your wallet</h2>
+        <h1>Set up your wallet</h1>
         {restarted && <p>{testNetwork ? 'The test network was reset' : 'The network has changed'}, so this wallet starts empty. Its keys are the same.</p>}
       </header>
 

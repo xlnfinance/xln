@@ -18,7 +18,7 @@ export function PushNotifications({ seed, towers }: { seed: string | null | unde
     try {
       if (enable) await enablePush(seed, entityId, towers);
       else await disablePush(seed, records);
-      setNotice(enable ? 'Registration accepted. Delivery has not yet been tested.' : 'Tower registrations removed.');
+      setNotice(enable ? 'The tower will notify this device. No notification has been tried yet.' : 'Notifications are off.');
     } catch (error) {
       setFailed(true);
       setNotice(error instanceof Error ? error.message : String(error));
@@ -30,25 +30,25 @@ export function PushNotifications({ seed, towers }: { seed: string | null | unde
     <details style={{ marginTop: 18 }} data-testid="push-notifications">
       <summary className="caps">Dispute notifications</summary>
       <p className="note">
-        Get a reminder to open your wallet when an account is challenged. Notifications do not answer a dispute for you.
+        Get a reminder to open your wallet when a dispute starts. It does not answer the dispute for you.
       </p>
       {!pushDeviceAvailable() && (
         <p className="note">
-          This device has no notification provider. Browser notifications require a configured Web Push public key.
+          This browser cannot get notifications from this site: the site has no key for Web Push.
         </p>
       )}
-      <p className="note">{records.length} locally recorded tower registrations</p>
+      <p className="note">Towers that notify this device: {records.length}</p>
       <button
         type="button"
         className="btn quiet"
         disabled={busy || !seed || !towers.length || !pushDeviceAvailable()}
         onClick={() => void act(true)}
       >
-        Enable notifications
+        Turn on notifications
       </button>
       {records.length > 0 && (
         <button type="button" className="btn quiet" disabled={busy || !seed} onClick={() => void act(false)}>
-          Remove registrations
+          Turn off notifications
         </button>
       )}
       {notice && (

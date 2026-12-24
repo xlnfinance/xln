@@ -20,7 +20,7 @@ export function NetworkRpcControls({
     setNotice(null);
     try {
       await onReplace(rpc);
-      setNotice({ error: false, text: `${name} RPC verified. Chain sync controls when new commands are ready.` });
+      setNotice({ error: false, text: `${name}: the new RPC works. Payments go on when the wallet has caught up with the network.` });
       setRpc('');
     } catch (error) {
       setNotice({ error: true, text: error instanceof Error ? error.message : String(error) });
@@ -36,13 +36,13 @@ export function NetworkRpcControls({
       }}
     >
       <p className="note">
-        RPC{' '}
+        RPC address{' '}
         <span className="mono" data-testid={`network-rpc-active-${name}`}>
           {active || 'none'}
         </span>
       </p>
       <label className="field">
-        Use another RPC for this chain
+        Another RPC address for this network
         <input
           className="input mono"
           data-testid={`network-rpc-input-${name}`}
@@ -54,7 +54,7 @@ export function NetworkRpcControls({
         />
       </label>
       <button className="btn" data-testid={`network-rpc-replace-${name}`} disabled={busy}>
-        {busy ? 'Verifying RPC…' : 'Verify and use'}
+        {busy ? 'Checking…' : 'Check and use'}
       </button>
       {notice && (
         <p className="note" data-testid={`network-rpc-notice-${name}`} role={notice.error ? 'alert' : 'status'}>

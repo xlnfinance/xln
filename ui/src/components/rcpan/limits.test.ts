@@ -119,7 +119,7 @@ test('CreditLimitForm shows stale alert and disables editing when changed prop i
       onSave: async () => {},
     }),
   );
-  expect(staleHtml).toContain('Limits changed. Reopen to review.');
+  expect(staleHtml).toContain('The limits changed meanwhile. Open this form again.');
   expect(staleHtml).toContain('role="alert"');
   expect(staleHtml).toContain('aria-label="Account limit in USD"');
   expect(staleHtml).toContain('disabled=""');
@@ -137,7 +137,7 @@ test('CreditLimitForm shows stale alert and disables editing when changed prop i
       onSave: async () => {},
     }),
   );
-  expect(freshHtml).not.toContain('Limits changed. Reopen to review.');
+  expect(freshHtml).not.toContain('The limits changed meanwhile. Open this form again.');
   expect(freshHtml).not.toContain('Not counted in your dollar limit');
 });
 

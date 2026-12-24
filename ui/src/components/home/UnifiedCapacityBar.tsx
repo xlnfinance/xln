@@ -88,7 +88,7 @@ export function UnifiedCapacityBar({
   const riskUsd = token ? usdOf(token.tokenId, token.risk) : wallet.usd.risk;
   const owedUsd = token ? usdOf(token.tokenId, -token.owed) : wallet.usd.owed;
 
-  const copyProofSummary = () => {
+  const copySummary = () => {
     const summary = {
       entityId: wallet.entityId,
       jurisdiction: wallet.jurisdiction,
@@ -103,8 +103,8 @@ export function UnifiedCapacityBar({
       })),
     };
     void navigator.clipboard?.writeText(JSON.stringify(summary, null, 2)).then(
-      () => toast('Verifiable state summary copied'),
-      () => toast('Could not copy proof summary'),
+      () => toast('Summary copied'),
+      () => toast('Could not copy the summary'),
     );
   };
 
@@ -194,10 +194,10 @@ export function UnifiedCapacityBar({
           <button
             type="button"
             className="sec-chip xray-btn"
-            onClick={copyProofSummary}
+            onClick={copySummary}
             data-testid="rcpan-copy-proof"
           >
-            Copy proof
+            Copy summary
           </button>
         ) : null}
       </div>

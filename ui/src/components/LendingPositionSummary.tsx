@@ -27,7 +27,7 @@ export function LendingPositionSummary({ row, catalog }: {
         <span className="s">
           {termLabel(loan.termId)} · {percentOf(loan.interestBps)} · {loan.status} · due {loan.dueAt ? new Date(loan.dueAt).toLocaleString() : '—'} · repaid{' '}
           {formatPositionAmount(loan.repaidAmount, loan.tokenId, meta)} of {formatPositionAmount(loan.repaymentAmount, loan.tokenId, meta)}
-          {isLendingLoanRepayable(loan) && <> · Repay authorizes up to {formatPositionAmount(lendingLoanMaximumAmount(loan), loan.tokenId, meta, true)}; only the amount due at confirmation is debited.</>}
+          {isLendingLoanRepayable(loan) && <> · Repaying takes at most {formatPositionAmount(lendingLoanMaximumAmount(loan), loan.tokenId, meta, true)}, and only what is due at that moment.</>}
         </span>
       </span>
     );
@@ -37,7 +37,7 @@ export function LendingPositionSummary({ row, catalog }: {
       <span className="tx">
         <span className="t">{formatPositionAmount(pool.principalAmount, pool.tokenId, meta)}</span>
         <span className="s">
-          {termLabel(pool.termId)} · {percentOf(pool.interestBps)}{pool.termId === 'demand' ? ' per year' : ''} · {pool.status} · {formatPositionAmount(pool.closeAmount, pool.tokenId, meta)} claim
+          {termLabel(pool.termId)} · {percentOf(pool.interestBps)}{pool.termId === 'demand' ? ' per year' : ''} · {pool.status} · worth {formatPositionAmount(pool.closeAmount, pool.tokenId, meta)} now
         </span>
       </span>
   );

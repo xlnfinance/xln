@@ -18,6 +18,6 @@ test.each([['Ethereum', undefined], ['Tron', 'tron-rpc-attested']] as const)('%s
   const html = renderNetwork(name, commitment);
   expect(html).toContain('https://rpc.example.test/');
   expect(html).toContain(`network-rpc-input-${name}`);
-  expect(html).toContain('Verify and use');
+  expect(html).toContain('Check and use');
   expect(html.includes('/jsonrpc')).toBe(name === 'Tron');
 });

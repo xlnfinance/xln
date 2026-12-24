@@ -56,7 +56,7 @@ test('a stuck sent batch can be re-sent while a new draft waits behind it', asyn
   expect(batchItems(disputes, '0x44', names).map(({ title, detail }) => [title, detail])).toEqual([
     ['Dispute start', 'against Hub 1'],
     ['Dispute answer', 'to Hub 2'],
-    ['Dispute finalize', 'with 0x333333…3333'],
+    ['Dispute end', 'with 0x333333…3333'],
   ]);
 });
 

@@ -136,13 +136,13 @@ function BoardForm({
     return (
       <div ref={resultCard} className="formation-result" role="status" data-testid="formation-result" data-entity-id={result.entityId}>
         <strong>Entity created · {name.trim()}</strong>
-        <CopyId value={result.entityId} label="Created entity id" />
+        <CopyId value={result.entityId} label="Entity ID" />
         {result.transactionHash && <CopyId value={result.transactionHash} label="Registration transaction" />}
         <p className="note">Save a new encrypted wallet backup. Your passphrase alone cannot restore this organization.</p>
         {waiting && (
           <p className="note" data-testid="formation-pending">
-            Waiting for quorum. Open governance and connect the other signers’ devices. Fund this organization only after
-            the board is ready.
+            Waiting for quorum. Open governance and connect the devices of the other signers. Put money in only after the
+            board is ready.
           </p>
         )}
         {result.imported && (
@@ -179,9 +179,9 @@ function BoardForm({
             />
           </label>
 
-          <section className="formation-board-panel" aria-label="Board signers and weights">
+          <section className="formation-board-panel" aria-label="Signers and their votes">
             <div className="formation-panel-head">
-              <span className="field-label">Signers &amp; voting weight</span>
+              <span className="field-label">Signers and their votes</span>
               <span className="faint num" style={{ fontSize: 12 }}>
                 {directors.length}/{MAX_BOARD_DIRECTORS} · {totalWeight.toString()} total
               </span>
@@ -217,8 +217,8 @@ function BoardForm({
                     type="text"
                     inputMode="numeric"
                     className="input boxed num formation-weight-input"
-                    aria-label={`Director ${idx + 1} weight`}
-                    placeholder="Weight"
+                    aria-label={`Director ${idx + 1} votes`}
+                    placeholder="Votes"
                     value={seat.weight}
                     onChange={event => updateSeat(idx, { weight: event.target.value })}
                   />
@@ -251,12 +251,12 @@ function BoardForm({
               )}
               <div className="formation-quorum-controls">
                 <label className="formation-threshold-label">
-                  <span>Votes required</span>
+                  <span>Votes needed</span>
                   <input
                     type="text"
                     inputMode="numeric"
                     className="input boxed num formation-weight-input"
-                    aria-label="Quorum threshold"
+                    aria-label="Votes needed"
                     value={quorum}
                     onChange={event => {
                       setQuorum(event.target.value);
@@ -300,14 +300,14 @@ function BoardForm({
 
           <div className="formation-outcome">
             <div className="formation-summary">
-              <span className="caps">{name.trim() || 'Resulting board'}</span>
+              <span className="caps">{name.trim() || 'New organization'}</span>
               <strong>{network}</strong>
             </div>
             <BoardQuorumDonut directors={directors} thresholdText={quorum} />
             <Charter />
             {directors.length > 1 && (
               <p className="note issue">
-                Testnet only. After registration, connect every signer’s device before the board signs for the first time.
+                Only on a test network. After you register, connect the device of every signer: the board cannot sign before that.
               </p>
             )}
             {valid && directors.length > 1 && name.trim() && (
@@ -318,9 +318,9 @@ function BoardForm({
               />
             )}
             <div className="formation-footer">
-              <span className="note">Pays network gas. Not a legal corporation.</span>
+              <span className="note">Costs a network fee. It is not a legal corporation.</span>
               <button className="btn primary" disabled={!ready} data-testid="formation-submit">
-                {busy ? 'Registering…' : 'Register in Jurisdiction'}
+                {busy ? 'Registering…' : 'Register on the network'}
               </button>
             </div>
             {error && <FormationError error={error} chainId={chainId} />}
@@ -348,7 +348,7 @@ export function Formation() {
         Create an organization
       </summary>
       <p className="note">
-        Create a shared treasury with one signer or a weighted board.
+        Shared money that one signer or a board controls.
       </p>
       {!networks.length ? (
         <p className="note">Connect a network on this device first.</p>
@@ -367,7 +367,7 @@ export function Formation() {
                 return (
                   <option key={value} value={value} disabled={unsupported}>
                     {value}
-                    {unsupported ? ' · Registration unavailable' : ''}
+                    {unsupported ? ' · not possible here' : ''}
                   </option>
                 );
               })}
@@ -384,7 +384,7 @@ export function Formation() {
               setBusy={setBusy}
             />
           ) : (
-            <p className="note">This network has no supported entity registry. Choose a different network.</p>
+            <p className="note">You cannot register an organization on this network. Choose another one.</p>
           )}
         </>
       )}

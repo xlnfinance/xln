@@ -112,8 +112,8 @@ export function TestMoney({ wallet }: { wallet: WalletView }) {
         <p role="status">
           {disputedHub
             ? wallet.accounts.some(account => account.isHub && account.disputed && account.dispute !== 'closed')
-              ? 'Your hub account is frozen by a dispute. Start a fresh throwaway wallet or connect another hub below.'
-              : 'Your hub account is closed after a dispute. Start a fresh throwaway wallet or connect another hub below.'
+              ? 'Your hub account is frozen by a dispute. Create a new test wallet or connect another hub below.'
+              : 'Your hub account is closed after a dispute. Create a new test wallet or connect another hub below.'
             : opening
               ? 'Connecting your hub account…'
               : unconfirmed

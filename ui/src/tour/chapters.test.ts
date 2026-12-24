@@ -204,7 +204,7 @@ test('Borrow and Repay skip only for an unavailable officer and missing lending 
     expect(step(id).skipReason?.(context({ creditOfficerUnavailable: '' }))).toBe('');
     for (const reason of ['disabled on this stack', 'The runtime has no HTTP API at this address']) {
       expect(step(id).skipReason?.(context({ creditOfficerUnavailable: reason }))).toContain(
-        `Credit officer unavailable: ${reason}`,
+        `The credit officer of the bank does not answer: ${reason}`,
       );
     }
   }
@@ -215,7 +215,7 @@ test('Borrow and Repay skip only for an unavailable officer and missing lending 
     ),
   ).toBe('');
   expect(step('repay').skipReason?.(context({ ...unavailable, wallet: withClaim('loan', false) }))).toBe('');
-  expect(step('borrow').guide(context()).text).toContain('wallet computes proof of work');
-  expect(step('borrow').guide(context()).text).toContain('A denial is not a funded loan.');
-  expect(step('repay').guide(context()).text).toContain('If no loan exists, return to Borrow and finish it first.');
+  expect(step('borrow').guide(context()).text).toContain('The wallet does a small computation for the credit officer');
+  expect(step('borrow').guide(context()).text).toContain('If it refuses, you have no loan and owe nothing.');
+  expect(step('repay').guide(context()).text).toContain('If you have no loan yet, go back to Borrow first.');
 });

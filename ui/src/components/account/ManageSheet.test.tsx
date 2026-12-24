@@ -67,7 +67,7 @@ test('every tab names assets by the list of its own network, and nobody waits fo
   await loadAssets(ownNetwork);
   expect(render(account, 'token')).toContain('add-token-EURX');
   expect(render(account, 'credit')).toContain('EURX');
-  expect(render(account, 'collateral')).toContain('Waiting for verified asset and hub fee terms.');
+  expect(render(account, 'collateral')).toContain('Waiting for the fee of this hub…');
   const person = render({ ...account, isHub: false }, 'collateral');
   expect(person).toContain('is not a hub and names no fee for collateral');
   expect(person).not.toContain('Waiting for');
@@ -120,9 +120,9 @@ test('a notice of new fees names the asset of its own network, ends on its day a
   try {
     // Asset 7 of another network is not the asset 7 of this Account.
     await loadAssets(otherNetwork);
-    expect(notice(tomorrow)).toContain('base fee from 100000 to 200000 base units of token #7');
+    expect(notice(tomorrow)).toContain('the fixed fee for collateral from 100000 base units of token #7 to 200000 base units of token #7');
     await loadAssets(ownNetwork);
-    expect(notice(tomorrow)).toContain('base fee from 0.1 to 0.2 EURX');
+    expect(notice(tomorrow)).toContain('the fixed fee for collateral from 0.1 EURX to 0.2 EURX');
     // The last signed frame is older than the change, but the day of the change has come.
     expect(notice(Date.now() - 1)).toBe('');
     const answer = `${wallet.entityId}:${hubEntityId}:7:2`;

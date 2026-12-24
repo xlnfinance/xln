@@ -155,7 +155,7 @@ async function swapAndLock(page: Page, screenshot: string) {
   await expect(submit).toBeEnabled();
   await limit.fill(bestPrice);
   const overCapacity = formatUnits(BigInt(preparedAccount.usdcSpendable) + 1_000_000n, 6);
-  for (const [invalidGive, reason] of [['0', 'Enter how much USDC'], ['invalid', 'Enter a valid amount'], [overCapacity, 'Exceeds what you can send']] as const) {
+  for (const [invalidGive, reason] of [['0', 'Enter how much USDC'], ['invalid', 'Enter a valid amount'], [overCapacity, 'You can send up to']] as const) {
     await giveInput.fill(invalidGive);
     await expect(submit).toBeDisabled();
     await expect(page.getByTestId('swap-disabled-reason')).toContainText(reason);
@@ -346,7 +346,7 @@ test('Home opens each swap in the requested network mode', { tag: '@functional' 
   await enterStack(page);
   await flowStep('Open a cross-swap from Home in Pro mode.');
   await page.getByTestId('mode-pro').click();
-  await page.getByRole('button', { name: 'Cross-Jurisdiction Swap', exact: true }).click();
+  await page.getByRole('button', { name: 'Swap across networks', exact: true }).click();
   const screen = page.getByTestId('swap-screen');
   await expect(screen).toHaveAttribute('data-route-mode', 'cross');
   await expect(page.getByTestId('swap-cross-mode')).toHaveAttribute('aria-pressed', 'true');

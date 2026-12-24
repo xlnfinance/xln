@@ -18,7 +18,7 @@ export function CopyChoice({ copies, doubt, answer, onBack }: CopyQuestion & { o
     <div className="gate">
       <div className="gate-sheet">
         <div className="gate-form fade-in" data-testid="copy-choice">
-          <h2>{doubt ? 'The tower gave no clear answer' : file ? 'The tower keeps a newer copy' : 'This wallet already exists'}</h2>
+          <h1>{doubt ? 'The tower gave no clear answer' : file ? 'The tower keeps a newer copy' : 'This wallet already exists'}</h1>
           <p className="note">
             {doubt
               ? `It may keep a ${file ? 'newer copy than your file' : 'copy of this wallet'}. `

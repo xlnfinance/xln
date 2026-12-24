@@ -283,7 +283,7 @@ export function Lending() {
 										return (
 										<button key={token.tokenId} type="button" className={`mode-card${tokenId === token.tokenId ? ' active' : ''}`} onClick={() => setTokenId(token.tokenId)}>
 											<span className="t">{tokenMeta.verified ? tokenMeta.symbol : `Token #${token.tokenId}`}</span>
-											<span className="s">{tokenMeta.verified ? tokenMeta.name : 'Metadata unavailable'}</span>
+											<span className="s">{tokenMeta.verified ? tokenMeta.name : 'Not confirmed yet'}</span>
 										</button>
 										);
 									})}
@@ -373,8 +373,8 @@ export function Lending() {
 							<p className="note" style={{ marginTop: 10 }}>
 								{side === 'lend'
 									? termId === 'demand'
-										? 'Withdraw at any time with the simple interest earned so far. Each signed rate covers up to 1 year; renewal needs both sides online.'
-										: 'At maturity you get your money and a fixed return. Withdraw earlier and you get your money without the interest of this term.'
+										? 'Withdraw at any time with the simple interest earned so far. A signed rate holds for up to 1 year; both sides must be online to renew it.'
+										: 'At the end of the term you get your money and a fixed return. Withdraw earlier and you get your money without the interest of this term.'
 									: 'The bank must approve you. Interest counts only for the time used. The bank pays the loan into your balance once; your credit limit stays the same.'}
 							</p>
 						</>
@@ -390,22 +390,22 @@ export function Lending() {
 						</div>
 						{stateError ? (
 							<div className="note" role="status" style={{ color: 'var(--debt)' }} data-testid="lending-state-error">
-								{stateError.includes('HTTP API') ? 'Connect to a hosted hub to load live lending pools.' : <ErrorText message={stateError} />}
+								{stateError.includes('HTTP API') ? 'This hub does not publish its pool here.' : <ErrorText message={stateError} />}
 								{state && snapshot && <p>What you see is the last answer of the bank, from {new Date(snapshot.at).toLocaleTimeString()}.</p>}
 							</div>
 						) : null}
 						{state ? (
 							<>
 								<div className="kv">
-									<span className="k">Savings principal</span>
+									<span className="k">Saved here</span>
 									<span className="v num">{formatPoolTotal(state.totals.savingsPrincipal)}</span>
 								</div>
 								<div className="kv">
-									<span className="k">Outstanding loan principal</span>
+									<span className="k">Lent out</span>
 									<span className="v num">{formatPoolTotal(state.totals.loanPrincipal)}</span>
 								</div>
 								<div className="kv">
-									<span className="k">Active principal</span>
+									<span className="k">Lent out, not in default</span>
 									<span className="v num">{formatPoolTotal(state.totals.activePrincipal)}</span>
 								</div>
 							</>
@@ -434,7 +434,7 @@ export function Lending() {
 										<TokenIcon tokenId={pool.tokenId} catalog={tokenCatalog} />
 										<LendingPositionSummary row={pool} catalog={tokenCatalog} />
 									</span>
-									{pool.rateExpiresAt !== null && <p className="note" data-testid="savings-rate-coverage">{pool.rateExpiresAt <= Date.now() ? 'Rate coverage ended. Your principal and earned interest remain owed; further interest needs a signed renewal.' : `Signed rate coverage ends ${new Date(pool.rateExpiresAt).toLocaleString()}. Renewal cannot exceed your accepted risk.`}</p>}
+									{pool.rateExpiresAt !== null && <p className="note" data-testid="savings-rate-coverage">{pool.rateExpiresAt <= Date.now() ? 'The signed rate has ended. The bank still owes you what you saved and the interest so far. More interest needs a new signed rate.' : `The signed rate ends ${new Date(pool.rateExpiresAt).toLocaleString()}. A new one never makes you risk more than you accepted.`}</p>}
 									<LendingClose pool={pool} wallet={wallet} onSubmitted={() => void refresh()} />
 								</div>
 							))}

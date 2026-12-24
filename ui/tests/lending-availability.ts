@@ -168,7 +168,7 @@ export async function verifyLendingEntryAndPayment(
   await flowStep('Enter a zero amount to lend and to borrow: both are refused.');
   // Current lending is visible; invalid zero amounts must never enqueue financial work.
   await page.getByTestId('nav-manage').locator('visible=true').first().click();
-  await expect(page.getByTestId('manage-lend')).toContainText('Lend to a hub pool or borrow');
+  await expect(page.getByTestId('manage-lend')).toContainText('Save with a hub or borrow');
   await page.getByTestId('manage-lend').click();
   await expect(page.getByTestId('lending-unavailable')).toHaveCount(0);
   await expect(page.getByTestId('lending-state')).toBeVisible();

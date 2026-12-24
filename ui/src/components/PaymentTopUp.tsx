@@ -121,7 +121,7 @@ export function PaymentTopUp({
 			{quotedAmount === null && !quoteError ? <Loading size="line" label="Checking the route and its fees…" /> : <p className="note">
 				{quotedAmount === null
 					? quoteError
-					: `Move ${formatMoney(plan.requiredDeposit, meta.decimals, meta.decimals)} ${meta.symbol} from ${source === 'reserve' ? 'your reserve' : 'your jurisdiction balance'} into ${account.label}.`}
+					: `Move ${formatMoney(plan.requiredDeposit, meta.decimals, meta.decimals)} ${meta.symbol} from ${source === 'reserve' ? 'your reserve' : 'your own address'} into ${account.label}.`}
 			</p>}
 			<p className="note">Includes the current routing fee. You confirm the payment after this.</p>
 			<button

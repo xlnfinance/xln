@@ -91,10 +91,10 @@ function ReceiveCapacityIntent(props: Props) {
       const account = await readAccountState(props.ownerEntityId, props.counterpartyEntityId, capturedAdapter);
       const liveState = useApp.getState();
       if (getAdapter() !== capturedAdapter) {
-        throw new Error('Runtime session changed while preparing credit limit. Review and retry.');
+        throw new Error('The wallet changed meanwhile. Look at the limit again.');
       }
       if (String(liveState.activeEntityId ?? '').trim().toLowerCase() !== props.ownerEntityId.toLowerCase()) {
-        throw new Error('Active entity changed while preparing credit limit. Review and retry.');
+        throw new Error('You switched to another account. Nothing was sent. Look again and retry.');
       }
       if (
         chainId !== undefined &&
@@ -102,26 +102,26 @@ function ReceiveCapacityIntent(props: Props) {
         (account.domain.chainId !== chainId ||
           account.domain.depositoryAddress.toLowerCase() !== String(depositoryAddress ?? '').toLowerCase())
       ) {
-        throw new Error('Account domain changed while preparing credit limit. Review and retry.');
+        throw new Error('The wallet changed meanwhile. Look at the limit again.');
       }
       const latestMeta = getTokenMeta(
         props.tokenId,
         catalogForDepository(liveState.externalWallet, liveState.tokenCatalog, depositoryAddress, chainId),
       );
       if (!latestMeta.verified || latestMeta.decimals !== meta.decimals || latestMeta.symbol !== meta.symbol) {
-        throw new Error('Token metadata changed while preparing credit limit. Review the updated limit before confirming.');
+        throw new Error('The currency changed meanwhile. Look at the limit again.');
       }
       if (props.onCreditReady && !account?.domain) throw new Error('Reconnect this account to continue.');
       const fresh = xln.planReceiveCapacity({ ...input, account });
       if (fresh.status === 'ready') return props.onCreditReady?.();
       if (fresh.status !== 'credit' || fresh.requiredPeerCreditLimit !== plan.requiredPeerCreditLimit)
-        throw new Error('Account capacity changed. Review the updated limit before confirming.');
+        throw new Error('The account changed meanwhile. Look at the limit again.');
       await sendEntityTxs(props.ownerEntityId, props.signerId, [...fresh.setupTxs], {
         expectedAdapter: capturedAdapter,
       });
       if (props.onCreditReady) {
         if (getAdapter() !== capturedAdapter || useApp.getState().activeEntityId?.toLowerCase() !== props.ownerEntityId.toLowerCase())
-          throw new Error('Wallet changed. Check the limit before trying again.');
+          throw new Error('The wallet changed meanwhile. Look at the limit again.');
         await props.onCreditReady();
       } else {
         setPendingLimit(fresh.requiredPeerCreditLimit);
@@ -161,10 +161,10 @@ function ReceiveCapacityIntent(props: Props) {
         </span>
       </div>
       <p className="note">
-        Available {money(plan.currentInboundCapacity)} · Need {money(plan.shortfall)} more
+        You can receive {money(plan.currentInboundCapacity)} now. {money(plan.shortfall)} more is needed.
       </p>
       <label htmlFor={id} className="sr-only">
-        Collateral for the missing incoming capacity
+        How much of it is backed by collateral
       </label>
       <div className="spectrum-ends">
         <span>100% collateral</span>
@@ -216,26 +216,23 @@ function ReceiveCapacityIntent(props: Props) {
               disabled={busy || pendingLimit !== null || props.disabled}
               onChange={event => setBuffer(event.target.checked)}
             />{' '}
-            Add 10% buffer to the entire credit limit ({money(plan.creditBuffer)})
+            Add 10% to the limit for later payments ({money(plan.creditBuffer)})
           </label>
           {plan.requestedCreditBuffer > plan.creditBuffer ? (
             <p className="note">
-              The optional buffer is reduced to the remaining integer headroom. The required receiving capacity is
-              preserved.
+              Only a part of these 10% fits below the highest limit that is possible. The payment itself fits.
             </p>
           ) : null}
           <p className="note">
-            Permanent limit you grant {props.accountLabel}: {money(plan.currentPeerCreditLimit)} →{' '}
-            {money(plan.requiredPeerCreditLimit ?? plan.currentPeerCreditLimit)}. The extra credit allows{' '}
-            {props.accountLabel} to owe you without collateral.
+            {props.accountLabel} may owe you without collateral: {money(plan.currentPeerCreditLimit)} →{' '}
+            {money(plan.requiredPeerCreditLimit ?? plan.currentPeerCreditLimit)}. This limit stays after the payment.
           </p>
           <OutsideUsdLimit entityId={props.ownerEntityId} hubId={props.counterpartyEntityId} tokenId={props.tokenId} />
         </>
       ) : null}
       {plan.status === 'collateral-unavailable' ? (
         <p className="note" role="status">
-          Collateral for a future receipt is not available yet. This preparation submits no collateral request. You can
-          explicitly choose credit, or wait for collateral support.
+          A hub cannot lock collateral for money that has not arrived yet. You can accept it as credit.
         </p>
       ) : null}
       {plan.status === 'credit-unavailable' ? (
@@ -267,7 +264,7 @@ function ReceiveCapacityIntent(props: Props) {
           onClick={() => void prepare()}
           data-testid="receive-spectrum-confirm"
         >
-          {busy ? 'Submitting…' : pendingLimit !== null ? 'Waiting for the hub to countersign…' : 'Extend credit limit'}
+          {busy ? 'Sending…' : pendingLimit !== null ? 'Waiting for the hub to sign…' : 'Extend credit limit'}
         </button>
       )}
       {error ? (

@@ -19,11 +19,11 @@ const INITIAL: NetworkDraft = {
 };
 const LABELS: Record<keyof Omit<NetworkDraft, 'contracts'>, string> = {
   name: 'Name',
-  rpc: 'RPC endpoint',
-  chainId: 'Chain id',
-  ticker: 'Currency ticker',
+  rpc: 'RPC address',
+  chainId: 'Chain ID',
+  ticker: 'Currency, for example ETH',
   blockTimeMs: 'Block time (ms)',
-  deploymentBlock: 'EntityRegistry deployment block',
+  deploymentBlock: 'Block in which EntityRegistry was deployed',
 };
 
 export function NetworkRpc({
@@ -93,7 +93,7 @@ export function Networks() {
     <details id="networks" ref={panel} className="card" data-testid="settings-networks">
       <summary className="caps">Networks</summary>
       {!env ? (
-        <p className="note">Manage networks on the device hosting this runtime.</p>
+        <p className="note">You change networks on the machine where this wallet runs.</p>
       ) : (
         <>
           {[...env.state.jReplicas.entries()].map(([name, network]) => (
@@ -113,7 +113,7 @@ export function Networks() {
                 {network.contracts?.depository ? (
                   <CopyId value={network.contracts.depository} label="Depository" />
                 ) : (
-                  'Not configured'
+                  'not set'
                 )}
               </p>
               <p className="note">
@@ -121,7 +121,7 @@ export function Networks() {
                 {network.contracts?.entityRegistry ? (
                   <CopyId value={network.contracts.entityRegistry} label="EntityRegistry" />
                 ) : (
-                  'Not configured'
+                  'not set'
                 )}
               </p>
               {network.rpcs?.[0] ? <NetworkRpc name={name} published={network.rpcs[0]} /> : null}
@@ -130,7 +130,7 @@ export function Networks() {
           <details>
             <summary>Add a network</summary>
             <p className="note">
-              Connect an existing xln deployment. Verify its network and contract addresses before using it.
+              Connect a network that already has the XLN contracts. Check the network and the addresses first.
             </p>
             <form
               onSubmit={event => {
@@ -167,7 +167,7 @@ export function Networks() {
                 </label>
               ))}
               <button className="btn primary" data-testid="network-connect" disabled={busy}>
-                {busy ? 'Verifying network…' : 'Verify and connect'}
+                {busy ? 'Checking the network…' : 'Check and connect'}
               </button>
             </form>
           </details>

@@ -67,32 +67,32 @@ export function DisputeEstimate(props: Props) {
   return (
     <div className="rc-estimate" aria-live="polite" data-testid="dispute-estimate">
       {known
-        ? line(allFromPeer ? 'Dispute estimate · their reserves' : 'Dispute · estimated net', sum('estimate'))
-        : line('Collateral share', sum('collateral'))}
+        ? line(allFromPeer ? 'After a dispute, from their reserve' : 'After a dispute, about', sum('estimate'))
+        : line('From collateral', sum('collateral'))}
       {sum('peerNeed') > 0n && (
         <>
-          {!allFromPeer && line('From their reserves', sum('peerNeed'))}
-          {known && line('Available at snapshot', sum('peerFree'))}
-          {sum('atRisk') > 0n && line('Unpaid at snapshot', sum('atRisk'), true)}
+          {!allFromPeer && line('From their reserve', sum('peerNeed'))}
+          {known && line('Free in their reserve now', sum('peerFree'))}
+          {sum('atRisk') > 0n && line('Not covered now', sum('atRisk'), true)}
         </>
       )}
       {sum('ourNeed') > 0n && (
         <>
-          {line('From your reserves', sum('ourNeed'))}
-          {known && line('Available to you', sum('ourFree'))}
-          {sum('unpaid') > 0n && line('Remaining debt', sum('unpaid'), true)}
+          {line('From your reserve', sum('ourNeed'))}
+          {known && line('Free in your reserve now', sum('ourFree'))}
+          {sum('unpaid') > 0n && line('You would still owe', sum('unpaid'), true)}
         </>
       )}
       {needs && (
         <small>
           {snapshot
-            ? `Block ` + snapshot.block + ' · Reserves can change. Repayment isn’t guaranteed.'
+            ? `Read at block ${snapshot.block}. Reserves can change, so repayment isn’t guaranteed.`
             : snapshot === null
-              ? 'Reserves unavailable. Repayment isn’t guaranteed.'
+              ? 'The reserves could not be read. Repayment isn’t guaranteed.'
               : 'Checking reserves…'}
         </small>
       )}
-      {conditional && <small>Base delta only. Open contracts and pending changes may alter the outcome.</small>}
+      {conditional && <small>Open payments, orders, loans and changes on the way are not counted and can alter this.</small>}
     </div>
   );
 }

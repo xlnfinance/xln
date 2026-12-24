@@ -113,7 +113,7 @@ export function Appearance() {
         <span>
           <span className="t">xln guide</span>
           <span className="s" style={{ display: 'block' }}>
-            A movable assistant for public documentation. Hidden until you enable it.
+            A helper that answers from the public documentation. You can move it on the screen.
           </span>
         </span>
         <input

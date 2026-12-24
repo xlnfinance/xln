@@ -70,7 +70,7 @@ export function StackManager() {
         setStatus(response.status);
         setSigners(response.signerIds);
         const signerId = response.signerIds[0];
-        if (!signerId) throw new Error('This runtime has no unlocked deployment signer.');
+        if (!signerId) throw new Error('No signer is unlocked there that could pay for this.');
         setDraft({ ...INITIAL, signerId, foundationRecipient: signerId });
       })
       .catch(cause => {
@@ -100,13 +100,13 @@ export function StackManager() {
     try {
       const response = await readRemoteStackManager(draft.rpcUrl.trim(), draft.signerId);
       if (!response.signerIds.includes(draft.signerId))
-        throw new Error('Deployment signer is no longer owned by this runtime.');
+        throw new Error('This signer is no longer there. Choose another one.');
       if (
         !response.probe ||
         response.probe.rpcUrl !== draft.rpcUrl.trim() ||
         response.probe.signerId !== draft.signerId
       )
-        throw new Error('The network probe does not match the selected RPC and signer.');
+        throw new Error('The answer belongs to another RPC address or signer. Check again.');
       setStatus(response.status);
       setSigners(response.signerIds);
       setProbe(response.probe);
@@ -187,26 +187,26 @@ export function StackManager() {
     <details className="card" data-testid="settings-stack-manager">
       <summary className="caps">Stack Manager</summary>
       <section data-testid="stack-manager-v1" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
-        <h3>Jurisdiction deployment</h3>
+        <h3>Put the XLN contracts on a network</h3>
         {!authorized ? (
           <p className="note">
-            Connect a remote runtime with administrator access. Deployment keys stay on that runtime.
+            Connect a remote runtime as its administrator first. The keys that pay for this stay there.
           </p>
         ) : (
           <>
             <p className="note">
-              Check the RPC, chain and signer before deploying. Contracts are saved after receipt and bytecode
-              verification.
+              Check the RPC address, the chain and the signer first. The wallet saves the contracts after it has verified
+              their code.
             </p>
             {status && (
               <p className="note">
-                Runtime deployment: {status.phase}
+                Last deployment: {status.phase}
                 {status.error ? ` · ${status.error}` : ''}
               </p>
             )}
             <fieldset disabled={busy} style={{ border: 0, padding: 0, minWidth: 0 }}>
               <label className="field">
-                RPC URL
+                RPC address
                 <input
                   className="input"
                   data-testid="stack-manager-rpc"
@@ -228,7 +228,7 @@ export function StackManager() {
                 />
               </label>
               <label className="field">
-                Runtime signer
+                Signer that pays
                 <select
                   className="input"
                   data-testid="stack-manager-signer"
@@ -237,12 +237,12 @@ export function StackManager() {
                   style={{ maxWidth: '100%' }}
                   onChange={event => {
                     const signer = event.target.value;
-                    if (!signers.includes(signer)) throw new Error('Unknown runtime signer');
+                    if (!signers.includes(signer)) throw new Error('Unknown signer');
                     if (signers.includes(draft.foundationRecipient)) update('foundationRecipient', signer);
                     update('signerId', signer);
                   }}
                 >
-                  {!signers.length && <option value="">No unlocked signer</option>}
+                  {!signers.length && <option value="">No signer is unlocked</option>}
                   {signers.map(signer => (
                     <option key={signer} value={signer}>
                       {signer}
@@ -262,12 +262,12 @@ export function StackManager() {
                 disabled={!draft.rpcUrl.trim() || !draft.signerId}
                 onClick={() => void refresh()}
               >
-                Refresh RPC & balance
+                Check the RPC and the balance
               </button>
               <details className="disclosure">
-                <summary>Advanced deployment parameters</summary>
-                {textField('key', 'Jurisdiction key', 'key')}
-                {textField('foundationRecipient', 'Foundation recipient / stack admin', 'foundation')}
+                <summary>More settings</summary>
+                {textField('key', 'Key of the network', 'key')}
+                {textField('foundationRecipient', 'Address of the Foundation, which administers the contracts', 'foundation')}
                 <label className="field">
                   Stablecoin
                   <select
@@ -279,13 +279,13 @@ export function StackManager() {
                       if (value === 'existing' || value === 'test') update('stablecoinKind', value);
                     }}
                   >
-                    <option value="existing">Existing 6-decimal USDT</option>
-                    <option value="test">Deploy explicit test token</option>
+                    <option value="existing">USDT that exists, with 6 decimals</option>
+                    <option value="test">Deploy a test token</option>
                   </select>
                 </label>
                 {draft.stablecoinKind === 'existing' && textField('stablecoinAddress', 'USDT address', 'usdt')}
                 <label className="field">
-                  Publication
+                  Who finds this network
                   <select
                     className="input"
                     data-testid="stack-manager-publication"
@@ -296,13 +296,13 @@ export function StackManager() {
                         update('publication', value);
                     }}
                   >
-                    <option value="local">Local discovery only</option>
-                    <option value="community">Community Gossip</option>
-                    <option value="official">Official Foundation stack</option>
+                    <option value="local">Only this runtime</option>
+                    <option value="community">Everybody, as a community network</option>
+                    <option value="official">Everybody, as the official network</option>
                   </select>
                 </label>
                 <label className="field">
-                  Receipt confirmations
+                  Blocks to wait for
                   <input
                     className="input"
                     type="number"
@@ -326,7 +326,7 @@ export function StackManager() {
                   />
                 </label>
                 {textField('currency', 'Native currency', 'currency')}
-                {textField('explorer', 'Block explorer URL', 'explorer')}
+                {textField('explorer', 'Address of the block explorer', 'explorer')}
                 {textField('description', 'Description', 'description')}
               </details>
               <label className="note" style={{ display: 'flex', gap: 8, margin: '16px 0' }}>
@@ -336,7 +336,7 @@ export function StackManager() {
                   checked={confirmed}
                   onChange={event => setConfirmed(event.target.checked)}
                 />
-                I verified the RPC, chain ID, signer, gas balance, recipient and token configuration.
+                I checked the RPC address, the chain ID, the signer, its balance, the Foundation address and the token.
               </label>
               <button
                 type="button"
@@ -345,7 +345,7 @@ export function StackManager() {
                 disabled={!ready}
                 onClick={() => void deploy()}
               >
-                {busy ? 'Deploying and verifying…' : 'Deploy V1 stack'}
+                {busy ? 'Deploying and verifying…' : 'Deploy the contracts'}
               </button>
             </fieldset>
             {error && (

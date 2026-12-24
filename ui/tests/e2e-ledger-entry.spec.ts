@@ -28,7 +28,7 @@ test('The Ledger bookmark opens a signed hub account and starts a payment', { ta
 
   const capacity = page.getByRole('region', { name: 'Payment capacity' });
   await expect(capacity.getByText(/^\$[\d,]+\.\d{2}$/)).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByRole('region', { name: 'Transaction journal' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Recent activity' })).toBeVisible();
   const funds = page.locator('details.ledger-faucet');
   const toggle = funds.getByText('Test funds', { exact: true });
   const faucet = funds.getByTestId('home-faucet');
@@ -130,10 +130,10 @@ test('Overview and Compact share the same wallet across both URLs', { tag: '@fun
       await expect(sender.locator('.xln-flow-grid button').first()).toHaveAccessibleName('Swap');
       await expect(recipient.getByTestId('home-total')).toBeVisible();
       await expect(recipient.locator('.xln-flow-grid')).toHaveCount(0);
-      const sent = sender.getByRole('region', { name: 'Transaction journal' });
+      const sent = sender.getByRole('region', { name: 'Recent activity' });
       await sent.getByRole('button', { name: 'Sent', exact: true }).click();
       await expect(sent.getByText('−20.00 USDC', { exact: true })).toBeVisible({ timeout: 15_000 });
-      const received = recipient.getByRole('region', { name: 'Transaction journal' });
+      const received = recipient.getByRole('region', { name: 'Recent activity' });
       await received.getByRole('button', { name: 'Received', exact: true }).click();
       await expect(received.getByText('+20.00 USDC', { exact: true })).toBeVisible({ timeout: 15_000 });
     });

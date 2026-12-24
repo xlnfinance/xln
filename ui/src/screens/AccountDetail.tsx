@@ -97,10 +97,10 @@ export function AccountDetail() {
 		if (!wallet.entityId || !wallet.signerId || overOwnCap) return;
 		setSubmitting(true);
 		try {
-			if (meta.verified !== true) throw new Error('Token metadata unavailable from Depository');
-			if (!creditText.trim()) throw new Error('Enter a credit limit (0 revokes future credit)');
+			if (meta.verified !== true) throw new Error('The network has not confirmed this currency yet. Try again in a moment.');
+			if (!creditText.trim()) throw new Error('Enter a credit limit. 0 allows no new credit.');
 			const amount = parseAmount(creditText, meta.decimals);
-			if (amount < 0n) throw new Error('Enter a non-negative amount');
+			if (amount < 0n) throw new Error('The limit cannot be negative.');
 			await sendEntityTxs(wallet.entityId, wallet.signerId, [
 				{ type: 'extendCredit', data: { counterpartyEntityId: counterpartyId.toLowerCase(), tokenId: activeCreditTokenId, amount } },
 			]);
@@ -123,11 +123,11 @@ export function AccountDetail() {
 		: disputePhase === 'active'
 			? 'Disputed'
 			: disputePhase === 'queued'
-				? 'Dispute queued'
+				? 'Dispute to sign'
 			: disputePhase === 'sent'
 				? 'Dispute sent'
 			: disputePhase === 'preparing'
-				? 'Dispute preparing'
+				? 'Dispute starting'
 				: account.settlement === 'awaiting_you'
 					? 'Settlement needs your signature'
 					: account.settlement !== 'none'
@@ -191,14 +191,14 @@ export function AccountDetail() {
 					Manage
 				</button>
 				{account && account.dispute === 'none' ? (
-					<button type="button" className="btn" onClick={() => { setExtending(false); setManaging('dispute'); }} data-testid="account-dispute" title="Take the last page you both signed to the Jurisdiction. You never need the other side's permission.">
+					<button type="button" className="btn" onClick={() => { setExtending(false); setManaging('dispute'); }} data-testid="account-dispute" title="Take the last balance you both signed to the network. You never need the other side's permission.">
 						<Icon name="shield" size={18} />
 						Dispute
 					</button>
 				) : null}
 			</div>
 
-			{!account && (wallet.loading ? <Loading size="page" rows={5} label="Loading the account…" /> : <p className="note">No account with this counterparty yet.</p>)}
+			{!account && (wallet.loading ? <Loading size="page" rows={5} label="Loading the account…" /> : <p className="note">You have no account here yet.</p>)}
 			{disputePhase === 'closed' ? (
 				<p role="status" className="note" style={{ marginBottom: 14 }} data-testid="account-dispute-state">
 					Dispute finalized. This account is permanently closed.
@@ -207,18 +207,18 @@ export function AccountDetail() {
 				<DisputeInProgress board={board?.entityId?.toLowerCase() === wallet.entityId ? board.config : undefined} signerId={wallet.signerId} />
 			) : disputePhase === 'queued' ? (
 				<div className="note st-dispute" style={{ marginBottom: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }} data-testid="account-dispute-state">
-					<span role="status">Dispute start queued in your Jurisdiction batch. Sending and receiving are paused.</span>
+					<span role="status">The dispute waits in your batch until you sign it. Sending and receiving are paused.</span>
 					<button type="button" className="btn sm" onClick={() => navigate('/manage')}>
-						Review &amp; sign batch →
+						Open the batch
 					</button>
 				</div>
 			) : disputePhase === 'sent' ? (
 				<p role="status" className="note st-dispute" style={{ marginBottom: 14 }} data-testid="account-dispute-state">
-					Dispute start sent to the Jurisdiction. Sending and receiving are paused while confirmation is pending.
+					The dispute is sent and waits for the network to confirm it. Sending and receiving are paused.
 				</p>
 			) : disputePhase === 'preparing' ? (
 				<p role="status" className="note st-dispute" style={{ marginBottom: 14 }} data-testid="account-dispute-state">
-					Sending and receiving are paused. The dispute start joins your batch once open orders are withdrawn.
+					Sending and receiving are paused. The dispute joins your batch once your open orders are withdrawn.
 				</p>
 			) : null}
 			{account ? <SettlementCard account={account} wallet={wallet} /> : null}
@@ -227,7 +227,7 @@ export function AccountDetail() {
 					Balances
 				</button>
 				<button type="button" className={showFrames ? 'active' : ''} aria-pressed={showFrames} onClick={() => setShowFrames(true)} data-testid="account-tab-frames">
-					Signed frames
+					Signed pages
 				</button>
 			</div>
 			{showFrames ? (
@@ -267,12 +267,12 @@ export function AccountDetail() {
 								<span className="field-label">Credit line · {meta.symbol}</span>
 								<details className="ux-help">
 									<summary>?</summary>
-									<p className="note">Caps how much {label} can owe you (0 revokes future credit). Widens what you can receive and route.</p>
+									<p className="note">The most {label} may owe you. A higher limit lets you receive more; 0 allows no new credit.</p>
 								</details>
 							</div>
 							{meta.verified !== true ? (
 								<p className="note issue" role="alert">
-									Token metadata unavailable from active Depository. Reload assets before signing.
+									The network has not confirmed this currency yet. Try again in a moment.
 								</p>
 							) : null}
 							<div className="field-row">
@@ -281,7 +281,7 @@ export function AccountDetail() {
 							</div>
 							{overOwnCap && ownCap !== null ? (
 								<p className="note" role="alert" data-testid="credit-over-cap">
-									Your own cap for {meta.symbol} in this account is {formatMoney(ownCap, meta.decimals)} {meta.symbol}. Raise it under Credit limit first.
+									Your own limit for {meta.symbol} in this account is {formatMoney(ownCap, meta.decimals)} {meta.symbol}. Raise it under Credit limit first.
 								</p>
 							) : null}
 							<OutsideUsdLimit entityId={wallet.entityId} hubId={account.counterpartyId} tokenId={activeCreditTokenId} />
@@ -294,11 +294,11 @@ export function AccountDetail() {
 							))}
 						</div>
 						<div className="kv" style={{ marginBottom: 10 }}>
-							<span className="k">Settlement</span>
-							<span className="v">Instant · $0 fee</span>
+							<span className="k">Fee</span>
+							<span className="v">$0</span>
 						</div>
 						<button type="button" className="btn primary" style={{ width: '100%' }} disabled={paymentsFrozen || submitting || !commandReady || meta.verified !== true || !creditText.trim() || overOwnCap} onClick={() => void extendCredit()}>
-							{submitting ? 'Extending…' : 'Extend credit'}
+							{submitting ? 'Sending…' : 'Extend credit'}
 						</button>
 					</section>
 				) : null}
@@ -315,7 +315,7 @@ export function AccountDetail() {
 				<div className="card">
 					<h3 className="caps">What is at stake</h3>
 					{policy && <CreditUsage policy={policy} />}
-					{!policy && <p className="note" role="alert">Credit limits unavailable</p>}
+					{!policy && <p className="note" role="alert">Credit limits are not loaded</p>}
 					{account ? (
 						(() => {
 							const safety = accountSafety(account);
@@ -334,7 +334,7 @@ export function AccountDetail() {
 										</span>
 									</div>
 									<div className="kv">
-										<span className="k">Your collateral share</span>
+										<span className="k">Secured by collateral</span>
 										<span className="v num" style={{ color: safety.securedUsd > 0 ? 'var(--coll)' : undefined }}>{usd(safety.securedUsd)}</span>
 									</div>
 									<div className="kv">

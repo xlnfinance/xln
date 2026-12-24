@@ -168,11 +168,11 @@ test(
       const company = holder.locator(`[data-testid="takeover-target"][data-entity-id="${entityId}"]`);
       await expect(company).toBeVisible({ timeout: 45_000 });
       await company.click();
-      const check = holder.getByRole('button', { name: 'Check the target' });
+      const check = holder.getByRole('button', { name: 'Read its state again' });
       // The contract counts the shares that were there one second ago, so that nobody votes with borrowed ones.
       await expect(async () => {
         await check.click();
-        await expect(holder.getByTestId('takeover-seat-role')).toHaveText('Majority >50% CONTROL', { timeout: 3_000 });
+        await expect(holder.getByTestId('takeover-seat-role')).toHaveText('More than half of CONTROL', { timeout: 3_000 });
       }).toPass({ timeout: 45_000 });
       await expect(holder.getByTestId('takeover-unprepared')).toBeVisible();
       await expect(holder.getByTestId('takeover-no-pending')).toBeVisible();

@@ -107,11 +107,11 @@ function BoardMembers({
     <>
       {members.map(member => (
         <div key={member.name}>
-          <CopyId full value={member.name} label="Signer" /> · weight {member.weight}
+          <CopyId full value={member.name} label="Signer" /> · votes {member.weight}
           {member.name === signerId.toLowerCase() && ' · you'}
         </div>
       ))}
-      <b>Required voting weight · {threshold}</b>
+      <b>Votes needed · {threshold}</b>
     </>
   );
 }
@@ -245,7 +245,7 @@ function JoinDevice({ text }: { text: string }) {
             {review.name} · {review.jurisdiction}
           </b>
           <span>
-            Organization <CopyId value={review.entityId} label="Entity id" />
+            Organization <CopyId value={review.entityId} label="Entity ID" />
           </span>
           <BoardMembers {...review} />
           {review.joinsAsObserver && (
@@ -342,8 +342,8 @@ export function JoinBoard({ context, network }: { context: BoardConsentContext; 
           </span>
           <BoardMembers members={request.members} signerId={context.signerId} threshold={request.threshold} />
           <p className="note">
-            Check the name and every seat with the organizer. This confirms your testnet seat only. No payment, wallet
-            access or legal filing is authorized.
+            Check the name and every seat with the organizer. You only agree to this seat on the test network. You allow no
+            payment, no access to your wallet and no legal filing.
           </p>
           {response?.source === input ? (
             <Transfer value={response.value} title="Return this signature to the organizer" id="board-signature" />

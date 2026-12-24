@@ -240,5 +240,5 @@ export async function finishSubmission(page: Page, hubId: string): Promise<void>
     }, WAIT)
     .toBe(true);
   const state = await readState(page, hubId);
-  if (state.batch.finalizations > 0 && !state.batch.sent) await broadcast(page, 'Dispute finalize');
+  if (state.batch.finalizations > 0 && !state.batch.sent) await broadcast(page, 'Dispute end');
 }

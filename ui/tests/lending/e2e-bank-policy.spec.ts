@@ -56,19 +56,19 @@ test(
       await officer.getByTestId('bank-publish-rates').click();
       await expect(officer.getByTestId('bank-committed-rates')).toContainText('savings 1.00% · loans 2.00%');
       await expect(officer.getByTestId('bank-committed-rates')).toContainText(
-        'Late interest ends 12 hours after maturity',
+        'Late interest ends 12 hours after the due date',
       );
       await flowStep('The officer approves the borrower for 2 USDC.');
       await officer.getByTestId('bank-facility-principal').fill('2');
       await officer.getByTestId('bank-approve').click();
-      await expect(officer.getByTestId('bank-committed-facility')).toContainText('Principal cap: 2 USDC');
+      await expect(officer.getByTestId('bank-committed-facility')).toContainText('May borrow up to 2 USDC');
       const facility = { borrowerEntityId: wallet.entityId, tokenId: 1, termId: '1d' };
       await expect.poll(readPolicy).toMatchObject({
         facilities: expect.arrayContaining([expect.objectContaining({ ...facility, maxPrincipal: '2000000' })]),
       });
       await flowStep('The officer withdraws the approval.');
       await officer.getByTestId('bank-revoke').click();
-      await expect(officer.getByTestId('bank-committed-facility')).toContainText('New draws revoked');
+      await expect(officer.getByTestId('bank-committed-facility')).toContainText('No new loans');
       await expect.poll(readPolicy).toMatchObject({
         facilities: expect.arrayContaining([expect.objectContaining({ ...facility, maxPrincipal: '0' })]),
       });
@@ -133,7 +133,7 @@ test(
         await officer.getByTestId(field).fill('invalid');
       }
       await officer.getByTestId('bank-not-lending').click();
-      await expect(officer.getByTestId('bank-committed-rates')).toContainText('Not lending: withdrawn or expired.');
+      await expect(officer.getByTestId('bank-committed-rates')).toContainText('Not offered now.');
       await expect.poll(readPolicy).toMatchObject({
         terms: expect.arrayContaining([expect.objectContaining({
           tokenId: 1, termId: '1d', savingsInterestBps: 100, loanInterestBps: 200,

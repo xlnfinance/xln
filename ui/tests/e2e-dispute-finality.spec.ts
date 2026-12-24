@@ -86,7 +86,7 @@ for (const shortfall of [false, true])
         await page.getByTestId('dispute-prepare').click();
         await page.getByTestId('dispute-prepare-confirm').click();
         const tokenLanes = page.locator('[data-testid^="account-lane-"]');
-        await expect(page.getByRole('status').filter({ hasText: 'Dispute start queued' })).toHaveCount(1, WAIT);
+        await expect(page.getByRole('status').filter({ hasText: 'The dispute waits in your batch' })).toHaveCount(1, WAIT);
         const unusedLanes = page.getByTestId('account-unused-lanes');
         if (await unusedLanes.isVisible()) await unusedLanes.click();
         await expect(page.getByTestId('account-lane-USDC')).toBeVisible();
@@ -142,7 +142,7 @@ for (const shortfall of [false, true])
         await expect(page.getByRole('button', { name: 'Pay', exact: true })).toBeDisabled();
         await manageDispute(page);
         await expect(page.getByTestId('dispute-finalize')).toBeDisabled();
-        await expect(page.getByTestId('dispute-finalize')).toHaveText('Waiting for challenge window');
+        await expect(page.getByTestId('dispute-finalize')).toHaveText('The time to answer is running');
         const rejected = await readState(page, hubId);
         expect(rejected.dispute).toEqual(active);
         expect(rejected.batch).toEqual(started.batch);

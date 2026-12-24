@@ -9,7 +9,7 @@ export function FrameHistory({ entityId, counterpartyId }: { entityId: string; c
 
 	if (read.error) return <p className="note issue" role="alert">{read.error}</p>;
 	if (read.loading && frames.length === 0) return <Loading rows={5} label="Reading the signed pages…" />;
-	if (frames.length === 0) return <p className="note">No page has been co-signed on this account yet.</p>;
+	if (frames.length === 0) return <p className="note">No page is signed by both sides yet.</p>;
 
 	return (
 		<div data-testid="account-frames">
@@ -23,7 +23,7 @@ export function FrameHistory({ entityId, counterpartyId }: { entityId: string; c
 							<span className="s">
 								{frame.accountTxs.length > 0
 									? [...new Set(frame.accountTxs.map(tx => String(tx.type).replace(/_/g, ' ')))].join(', ')
-									: 'no action, a clock or a countersignature'}
+									: 'no change, only signatures'}
 							</span>
 						</span>
 						<span className="r">

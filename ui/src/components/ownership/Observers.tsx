@@ -100,7 +100,7 @@ export function Observers({ entityId, signerId, directors, observers, confirmed,
 							setAddress('');
 						})}
 					>
-						{busy === 'observers' ? 'Submitting…' : 'Make an observer'}
+						{busy === 'observers' ? 'Sending…' : 'Make an observer'}
 					</button>
 				</div>
 			) : null}

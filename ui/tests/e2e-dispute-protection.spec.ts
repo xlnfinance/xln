@@ -54,10 +54,10 @@ test(
       const scope = page.getByTestId('protection-scope');
       await scope.locator('summary').click();
       await expect(scope).toContainText(hubId.toLowerCase());
-      await expect(page.getByTestId('protection-state')).toContainText('No account is appointed yet');
+      await expect(page.getByTestId('protection-state')).toContainText('No tower protects an account yet');
       await flowStep('Appoint the tower to answer disputes.');
       await page.getByTestId('protection-appoint').click();
-      await expect(page.getByTestId('protection-state')).toContainText('2 account appointment receipts received', WAIT);
+      await expect(page.getByTestId('protection-state')).toContainText('Accounts that a tower protects: 2', WAIT);
       await expect(page.getByRole('alert')).toHaveCount(0);
       const accepted = page.getByTestId('watchtower-coverage-lastresort').locator('details');
       await expect(accepted.filter({ hasText: stale.hash })).toHaveCount(1, WAIT);

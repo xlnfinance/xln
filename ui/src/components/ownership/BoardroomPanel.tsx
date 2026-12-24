@@ -97,7 +97,7 @@ export function BoardroomPanel({
 
 	const castVote = (proposalId: string, choice: 'yes' | 'no' | 'abstain'): void => {
 		const comment = voteComments[proposalId] ?? '';
-		void onRun(`vote-${proposalId}-${choice}`, `Board vote recorded (${choice.toUpperCase()})`, async () => {
+		void onRun(`vote-${proposalId}-${choice}`, `Your vote is sent: ${choice}`, async () => {
 			await submitBoardVote(entityId, signerId, proposalId, choice, comment);
 			setVoteComments(prev => ({ ...prev, [proposalId]: '' }));
 		});
@@ -106,7 +106,7 @@ export function BoardroomPanel({
 	return (
 		<div className="card" data-testid="boardroom-panel">
 			<div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-				<h3 className="caps" style={{ margin: 0 }}>Boardroom &amp; Resolutions</h3>
+				<h3 className="caps" style={{ margin: 0 }}>Decisions of the board</h3>
 				<span className="note" data-testid="boardroom-seat-role">
 					{isDirector
 						? `Director · ${myWeight.toString()} / ${totalWeight.toString()} votes (quorum ${(config?.threshold ?? 0n).toString()})`
@@ -131,7 +131,7 @@ export function BoardroomPanel({
 			) : !boardReady ? (
 				<>
 					<p className="note" style={{ marginTop: 8 }} data-testid="boardroom-syncing-note">
-						{pending ? `${pending.title}. ${pending.note}` : 'The chain is confirming this board. You can vote as soon as it is confirmed.'}
+						{pending ? `${pending.title}. ${pending.note}` : 'The network is confirming this board. You can vote as soon as it is confirmed.'}
 					</p>
 				</>
 			) : (
@@ -141,7 +141,7 @@ export function BoardroomPanel({
 						value={resolutionText}
 						maxLength={MAX_VOTE_COMMENT_CHARS}
 						onChange={event => setResolutionText(event.target.value)}
-						placeholder="Describe the decision for a vote…"
+						placeholder="What should the board decide?"
 						aria-label="Board resolution statement"
 						id="board-resolution" data-testid="boardroom-resolution-input"
 						style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--line-2)', background: 'var(--bg-2)', color: 'var(--ink)', fontSize: 13 }}
@@ -157,7 +157,7 @@ export function BoardroomPanel({
 								setResolutionText('');
 							})}
 					>
-						{busy === 'propose-resolution' ? 'Submitting…' : 'Propose'}
+						{busy === 'propose-resolution' ? 'Sending…' : 'Propose'}
 					</button>
 				</div>
 			)}
@@ -184,7 +184,7 @@ export function BoardroomPanel({
 								<div style={{ width: `${proposal.abstainPct}%`, background: 'var(--line-2)' }} title={`Abstain ${proposal.abstainWeight.toString()}`} />
 							</div>
 							<div className="num faint" style={{ fontSize: 12 }}>
-								Yes {proposal.yesWeight.toString()} · No {proposal.noWeight.toString()} · Abstain {proposal.abstainWeight.toString()} · Quorum {proposal.threshold.toString()} of {proposal.totalWeight.toString()}
+								Yes {proposal.yesWeight.toString()} · No {proposal.noWeight.toString()} · Abstain {proposal.abstainWeight.toString()} · needed {proposal.threshold.toString()} of {proposal.totalWeight.toString()}
 							</div>
 							{proposal.votes.length > 0 ? (
 								<div style={{ display: 'grid', gap: 3, marginTop: 6 }}>
@@ -209,13 +209,13 @@ export function BoardroomPanel({
 										maxLength={MAX_VOTE_COMMENT_CHARS}
 										value={voteComments[proposal.id] ?? ''}
 										onChange={event => setVoteComments(prev => ({ ...prev, [proposal.id]: event.target.value }))}
-										placeholder="Optional vote rationale (max 280 chars)…"
-										aria-label="Vote rationale"
+										placeholder="Why you vote so · optional"
+										aria-label="Why you vote so"
 										style={{ padding: '6px 9px', borderRadius: 8, border: '1px solid var(--line-2)', background: 'var(--bg-2)', color: 'var(--ink)', fontSize: 12 }}
 									/>
 									<div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-										<button type="button" className="btn" disabled={!commandReady || !boardReady || busy !== null} onClick={() => castVote(proposal.id, 'yes')} data-testid="vote-yes">Approve (Yes)</button>
-										<button type="button" className="btn danger" disabled={!commandReady || !boardReady || busy !== null} onClick={() => castVote(proposal.id, 'no')} data-testid="vote-no">Reject (No)</button>
+										<button type="button" className="btn" disabled={!commandReady || !boardReady || busy !== null} onClick={() => castVote(proposal.id, 'yes')} data-testid="vote-yes">Approve</button>
+										<button type="button" className="btn danger" disabled={!commandReady || !boardReady || busy !== null} onClick={() => castVote(proposal.id, 'no')} data-testid="vote-no">Reject</button>
 										<button type="button" className="btn ghost" disabled={!commandReady || !boardReady || busy !== null} onClick={() => castVote(proposal.id, 'abstain')} data-testid="vote-abstain">Abstain</button>
 									</div>
 								</div>
@@ -233,12 +233,12 @@ export function BoardroomPanel({
 					signerId={signerId}
 					disabled={!isDirector || !commandReady || !boardReady || busy !== null}
 					busy={busy === 'complete-board'}
-					onComplete={() => void onRun('complete-board', 'The new board takes over as soon as the chain confirms it', () => completeBoardReplacement(entityId, signerId, entityId))}
+					onComplete={() => void onRun('complete-board', 'The new board takes over as soon as the network confirms it', () => completeBoardReplacement(entityId, signerId, entityId))}
 				/>
 			) : numbered && isDirector && config ? (
 				<div style={{ marginTop: 10 }}>
 					<button type="button" className="btn ghost" disabled={!boardReady} onClick={() => setRotationOpen(open => !open)} data-testid="boardroom-toggle-rotation">
-						{!boardReady ? 'Syncing registered board…' : rotationOpen ? 'Hide the new board' : 'Replace the board'}
+						{!boardReady ? 'Reading the board from the network…' : rotationOpen ? 'Hide the new board' : 'Replace the board'}
 					</button>
 					{rotationOpen && boardReady ? (
 						<BoardDraftEditor

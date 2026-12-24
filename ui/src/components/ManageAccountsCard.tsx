@@ -148,7 +148,7 @@ export function ManageAccountsCard({ wallet }: { wallet: WalletView }) {
 					className="input boxed"
 					value={query}
 					onChange={event => setQuery(event.target.value)}
-					placeholder="Filter loaded or paste 0x... entity id"
+					placeholder="Search a name or paste an ID"
 					aria-label="Filter accounts"
 					data-testid="manage-accounts-search"
 					style={{ width: '100%' }}

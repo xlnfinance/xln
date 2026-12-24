@@ -37,11 +37,11 @@ export function existingAccountNote(account: Pick<AccountView, 'label' | 'disput
     return (
       `Your account with ${account.label} was closed after a dispute and cannot be opened again. ` +
       'Your money from it went to your reserve. Anything still owed to you is under Debts in Manage → Assets. ' +
-      'Choose another counterparty.'
+      'Choose another hub or person.'
     );
   }
   if (account.disputed) {
-    return `Your account with ${account.label} is in a dispute. Open it from Home to follow the dispute, or choose another counterparty.`;
+    return `Your account with ${account.label} is in a dispute. Open it from Home to follow the dispute, or choose another hub or person.`;
   }
   return `You already have an account with ${account.label}. Open it from Home.`;
 }
@@ -142,7 +142,7 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
     if (!wallet.entityId || !wallet.signerId || !targetId) return;
     if (!canOpen) return;
     await submit('open', async () => {
-      if (meta.verified !== true) throw new Error('Token metadata unavailable from Depository');
+      if (meta.verified !== true) throw new Error('The network has not confirmed this currency yet. Try again in a moment.');
       const creditAmount = creditText.trim() ? parseAmount(creditText, meta.decimals) : 0n;
       // Same optional policy the SvelteKit hub onboarding attaches: the hub tops up
       // collateral on its own once the soft limit is crossed, up to the hard limit.
@@ -152,7 +152,7 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
         const hardLimit = parseAmount(limits.hard || '0', meta.decimals);
         const maxAcceptableFee = parseAmount(limits.fee || '0', meta.decimals);
         if (r2cRequestSoftLimit <= 0n || hardLimit < r2cRequestSoftLimit || maxAcceptableFee < 0n)
-          throw new Error('Soft limit must be positive and the hard limit at least as large');
+          throw new Error('The soft limit must be above zero and not above the hard limit.');
         rebalancePolicy = { r2cRequestSoftLimit, hardLimit, maxAcceptableFee };
       }
       const adapter = requireAdapter();
@@ -166,14 +166,14 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
       // preparation because the opening credit depends on it.
       const summaries = await adapter.read<RuntimeAdapterEntitySummary[]>('entities', { entityId: targetId });
       if (getAdapter() !== adapter || getEmbeddedEnv() !== env)
-        throw new Error('Wallet changed. Reopen the account form.');
+        throw new Error('The wallet changed meanwhile. Open this form again.');
       const peer = summaries.find(row => row.entityId.toLowerCase() === targetId);
       if (
         peer?.isHub !== verifiedHub ||
         !sameJurisdictionIdentity(jurisdiction, peer.jurisdiction) ||
         knownHubRole(targetId, summaries) !== verifiedHub
       ) {
-        throw new Error('Counterparty profile changed. Check its role and network before opening.');
+        throw new Error('Their profile changed meanwhile. Check it and try again.');
       }
       const disputeConfig = defaultAccountDisputeConfig();
       if (
@@ -183,10 +183,10 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
         useApp.getState().activeEntityId !== wallet.entityId ||
         !useApp.getState().commandReady
       ) {
-        throw new Error('Wallet changed. Reopen the account form.');
+        throw new Error('The wallet changed meanwhile. Open this form again.');
       }
       if (env && accountOpenedOrPending(env, wallet.entityId, targetId)) {
-        toast('An account with this counterparty is already open or being opened.');
+        toast('This account is already open or being opened.');
         onClose();
         return;
       }
@@ -231,7 +231,7 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
           { expectedAdapter: adapter },
         );
       }
-      toast('Account proposed');
+      toast('Sent. The account opens when the other side agrees.');
       onClose();
     });
   };
@@ -245,7 +245,7 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
   /** Routing fee, swap fee and jurisdiction, straight off the signed profile. */
   const counterpartyTerms = (id: string): string => {
     const metadata = gossipProfile(id)?.metadata;
-    if (!metadata) return 'terms not published yet';
+    if (!metadata) return 'fees not published yet';
     const parts: string[] = [];
     if (Number.isFinite(metadata.routingFeePPM))
       parts.push(`${metadata.routingFeePPM / 10_000}% fee to route a payment`);
@@ -253,13 +253,13 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
       parts.push(`${Number(metadata.swapTakerFeeBps) / 100}% fee per swap`);
     const jurisdiction = String(metadata.jurisdiction?.name || '').trim();
     if (jurisdiction) parts.push(`on ${jurisdiction}`);
-    return parts.length > 0 ? parts.join(' · ') : 'terms not published yet';
+    return parts.length > 0 ? parts.join(' · ') : 'fees not published yet';
   };
 
   return (
     <Sheet title="Open account" onClose={onClose}>
       <div className="field">
-        <span className="field-label">Counterparty</span>
+        <span className="field-label">Hub or person</span>
         {directory === undefined && (
           <span className="note" role="status">
             Hub availability unknown. Showing local profiles.
@@ -277,7 +277,7 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
               onClick={() => chooseTarget(id)}
             >
               <span className="t">
-                {hub?.name || wallet.names.get(id) || 'Entity'}
+                {hub?.name || wallet.names.get(id) || 'No name'}
                 {hub || wallet.hubs.has(id) ? <span className="chip hub">hub</span> : null}
               </span>
               <span className="hash">{shortId(id, 10, 6)}</span>
@@ -300,7 +300,7 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
         />
       </div>
       {peerRead.loading ? (
-        <Loading size="line" label="Verifying the profile…" />
+        <Loading size="line" label="Checking the profile…" />
       ) : null}
       {peerRead.error ? (
         <p className="note" role="alert">
@@ -317,11 +317,11 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
         </p>
       ) : target && expectsHub && !verifiedHub ? (
         <p className="note" role="alert">
-          The signed profile does not confirm the hub role.
+          This site lists it as a hub, but its own signed profile does not say so.
         </p>
       ) : targetId && !compatibleTarget && !peerRead.loading && !peerRead.error ? (
         <p className="note" role="alert">
-          Choose a counterparty in the same jurisdiction and contract stack. Unknown networks cannot be verified.
+          It is on another network, or its network is unknown. Choose one on the network of this wallet.
         </p>
       ) : null}
       <div className="field">
@@ -337,7 +337,7 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
           />
           <span className="muted">{meta.symbol}</span>
         </div>
-        <p className="note">Credit lets them owe you up to this amount, so they can pay you without pre-funding.</p>
+        <p className="note">They may owe you up to this amount, so they can pay you without locking money first.</p>
         {verifiedHub && meta.verified === true && signableAmount(creditText, meta) === null ? (
           <p className="note" role="status" data-testid="open-account-no-credit">
             {isOperatorHub ? '' : 'This hub is not on the list of this network, so no limit is filled in for you. '}
@@ -346,14 +346,14 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
         ) : null}
         {meta.verified !== true ? (
           <p className="note" role="alert">
-            Token metadata unavailable from Depository for token #{selectedTokenId}.
+            The network has not confirmed this currency yet. Try again in a moment.
           </p>
         ) : null}
       </div>
       {verifiedHub && isOperatorHub ? (
         <div className="field">
           <label className="setting" style={{ padding: '6px 0', cursor: 'pointer' }}>
-            <span className="t">Extend shared $50,000 limit across all default hub assets</span>
+            <span className="t">Let this hub owe you up to $50,000 in all its main currencies together</span>
             <input
               type="checkbox"
               checked={useDefaults}
@@ -402,8 +402,8 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
                 />
               </div>
               <p className="note">
-                The hub can receive an upfront fee without a separate confirmation for each automatic request.
-                The 0.5% limit includes gas and applies to all assets. These extra limits are in {meta.symbol}.
+                The hub takes its fee for each automatic request without asking you again. The fee stays below 0.5% in
+                every currency, network fee included. These three limits are in {meta.symbol}.
               </p>
               {collateralNote && <p className="note" data-testid="open-collateral-range">{collateralNote}</p>}
             </div>

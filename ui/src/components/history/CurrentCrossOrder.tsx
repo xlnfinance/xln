@@ -6,13 +6,13 @@ import { Loading } from '../Loading';
 
 const labels: Record<RuntimeAdapterCrossOrder['status'], string> = {
   intent: 'Preparing',
-  target_prepared: 'Destination prepared',
+  target_prepared: 'The other side is ready',
   resting: 'Open',
   partially_filled: 'Partially filled',
-  clear_requested: 'Settlement requested',
+  clear_requested: 'Closing',
   clearing: 'Settling',
-  settled: 'Settled locally',
-  cancelled: 'Cancelled locally',
+  settled: 'Settled on your side',
+  cancelled: 'Cancelled on your side',
 };
 
 export function CurrentCrossOrder({ entityId, orderId }: { entityId: string; orderId: string }) {
@@ -41,7 +41,7 @@ export function CurrentCrossOrder({ entityId, orderId }: { entityId: string; ord
           </h3>
           {read.data.openingRefusal && <p className="note">{OPENING_REFUSALS[read.data.openingRefusal]}</p>}
           <p className="note">Updated on this network at {formatClock(read.data.updatedAt)}.</p>
-          {read.data.status === 'settled' && <p className="note">Check the destination account for delivery.</p>}
+          {read.data.status === 'settled' && <p className="note">Look for the money in your account on the other network.</p>}
         </>
       )}
     </section>

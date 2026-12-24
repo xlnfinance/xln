@@ -488,17 +488,17 @@ export function Gate() {
       await connectRemote(wsUrl.trim(), authKey.trim() || undefined);
       // Connecting is not opening a wallet: the app stays on this screen until
       // an entity is chosen, so a runtime that offers none has to say so.
-      show('Reading the entities it serves', signal);
+      show('Reading its entities', signal);
       const summaries = await requireAdapter().read<RuntimeAdapterEntitySummary[]>('entities');
       signal.throwIfAborted();
-      if (!summaries.length) throw new Error('That runtime serves no entity this key can open.');
+      if (!summaries.length) throw new Error('This key opens no entity there.');
       const chosen = entityId ? summaries.find(entry => entry.entityId === entityId) : summaries[0];
       if (summaries.length > 1 && !entityId) {
         setRemoteEntities(summaries);
         setBusyStep(null);
         return;
       }
-      if (!chosen) throw new Error('That entity is no longer served by this runtime.');
+      if (!chosen) throw new Error('That entity is no longer there. Choose another one.');
       openRemoteEntity(wsUrl.trim(), chosen);
       setRemoteEntities(null);
       setBusyStep(null);
@@ -608,6 +608,9 @@ export function Gate() {
     unlockVault(selected);
   });
 
+  const title = mode === 'remote' ? 'Connect a remote runtime'
+    : mode === 'create' && !restoring ? 'Create a wallet'
+      : mode === 'create' || mode === 'import' ? 'Restore a wallet' : 'Open your wallet';
   const backupChoice = (
     <BackupChoice enabled={backupEnabled} address={towerUrl} error={towerError} onToggle={setBackupEnabled} onAddress={editTowerUrl} />
   );
@@ -680,6 +683,7 @@ export function Gate() {
         : null;
     return (
       <div className="gate" data-testid="gate-busy">
+        <h1>{title}</h1>
         <div className="gate-sheet">
           <div className="gate-busy fade-in">
             <p className="caps">{busyStep}</p>
@@ -739,6 +743,7 @@ export function Gate() {
 
   return (
     <div className="gate">
+      <h1>{title}</h1>
       <div className="gate-sheet">
         {location.hash.startsWith('#xln-login?') && (
           <div role="status" className="note">
@@ -774,7 +779,7 @@ export function Gate() {
               ? <Loading size="line" label="Looking for a network…" />
               : stack
                 ? `${stack.jurisdiction.name} · Connected`
-                : 'No xln network at this address. Open the wallet from a running stack.'}
+                : NO_STACK}
           </p>
         ))}
 
@@ -920,8 +925,7 @@ export function Gate() {
             }}
           >
             <p className="note">
-              Connect only to a runtime you trust. This key authorizes access to the displayed endpoint; opening a link
-              does not connect it.
+              Connect only to a runtime you trust. Nothing connects before you press the button.
             </p>
             <label className="field">
               <span className="field-label">Runtime endpoint</span>

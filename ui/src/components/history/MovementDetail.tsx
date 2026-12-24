@@ -10,7 +10,7 @@ import type { Movement } from '../../runtime/financial/movements';
 const feeLine = ({ fee, kind, direction }: Movement): string | null => {
 	if (fee) return fee.amount === 0n ? 'Free' : `${formatExactMoney(fee.amount, getTokenMeta(fee.tokenId).decimals)} ${getTokenMeta(fee.tokenId).symbol}`;
 	if (kind === 'payment' && direction === 'in') return null;
-	if (kind === 'onchain') return 'Network gas, paid from your wallet';
+	if (kind === 'onchain') return 'Network fee, paid from your own address';
 	return kind === 'payment' || kind === 'swap' ? 'Not recorded' : null;
 };
 
@@ -62,7 +62,7 @@ export function MovementDetail({ movement, names, entityId }: { movement: Moveme
 	return (
 		<div data-testid="activity-receipt" data-movement-id={movement.id}>
 			{orderId && <CurrentCrossOrder key={`${entityId}:${orderId}`} entityId={entityId} orderId={orderId} />}
-			{orderId && <div className="caps" style={{ marginTop: 16 }}>Historical activity entry</div>}
+			{orderId && <div className="caps" style={{ marginTop: 16 }}>What was recorded</div>}
 			<div className="rcpt" style={{ textAlign: 'left', padding: 0 }}>
 				<div className="caps">
 					{movement.title} · <span className={stateClass(movement.tone)}>{movement.state}</span>

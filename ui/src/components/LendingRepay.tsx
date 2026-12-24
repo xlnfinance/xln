@@ -41,7 +41,7 @@ export function LendingRepay({
     await submit('repay', async () => {
       const liveState = useApp.getState();
       if (String(liveState.activeEntityId ?? '').trim().toLowerCase() !== wallet.entityId.toLowerCase()) {
-        throw new Error('Active entity changed before repayment. Review and retry.');
+        throw new Error('You switched to another account. Nothing was sent. Look again and retry.');
       }
       if (isPartial) {
         const latestMeta = getTokenMeta(
@@ -49,7 +49,7 @@ export function LendingRepay({
           catalogForDepository(liveState.externalWallet, liveState.tokenCatalog, depositoryAddress, chainId),
         );
         if (!latestMeta.verified || latestMeta.decimals !== meta.decimals || latestMeta.symbol !== meta.symbol) {
-          throw new Error('Token metadata changed while preparing repayment. Review the updated amount before confirming.');
+          throw new Error('The currency changed meanwhile. Look at the amount again.');
         }
       }
       const maximum = isPartial ? parseAmount(amount, meta.decimals) : undefined;
@@ -75,7 +75,7 @@ export function LendingRepay({
           data-testid="lending-repay-amount"
         />
       </label>
-      <p className="note">Interest first, then principal. Leave blank to repay the full balance.</p>
+      <p className="note">It pays the interest first, then the loan. Leave it empty to repay everything.</p>
       {!tokenMetadataVerified && <p className="note" role="alert">The network has not confirmed this currency yet. Leave the amount empty to repay the whole loan.</p>}
       <button
         type="button"

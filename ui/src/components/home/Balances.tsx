@@ -24,7 +24,7 @@ export function GasRow() {
       <div className="rt">
         <span className="tx">
           <span className="t">{gas.symbol}</span>
-          <span className="s">For gas, in your Jurisdiction wallet</span>
+          <span className="s">For network fees, in your own address</span>
         </span>
         <span className="r">
           <span className="v num">{formatAmount(external.native, gas.decimals, 4)}</span>
@@ -115,7 +115,7 @@ export function TokenRow({
                   <div className="rt">
                     <span className="tx">
                       <span className="t">Jurisdiction{row.jurisdiction ? ` · ${row.jurisdiction}` : ''}</span>
-                      <span className="s">Direct in your jurisdiction</span>
+                      <span className="s">In your own address</span>
                     </span>
                     <span className="r">
                       <span className="v num">{money(row.amount)}</span>

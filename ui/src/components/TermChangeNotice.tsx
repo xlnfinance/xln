@@ -2,7 +2,8 @@ import { useNavigate } from 'react-router-dom';
 import type { AccountView } from '../runtime/views';
 import { useApp } from '../runtime/store';
 import { catalogForDepository, getTokenMeta } from '../runtime/token-meta';
-import { amountInputText } from '../runtime/format';
+import { amountInputText, formatMoment } from '../runtime/format';
+import { formatDuration } from '../runtime/financial/sovereignty';
 
 /**
  * Fees and dates come from the signed Account register, never a profile. The clock only ends a notice:
@@ -30,26 +31,25 @@ export function TermChangeNotice({
       if (keptTerms.includes(key)) return [];
       const meta = getTokenMeta(tokenId, catalog);
       const symbol = meta.verified ? meta.symbol : `token #${tokenId}`;
-      const unit = meta.verified ? symbol : `base units of ${symbol}`;
-      const money = (value: bigint): string => meta.verified ? amountInputText(value, meta.decimals) : value.toString();
+      const money = (value: bigint): string => meta.verified ? `${amountInputText(value, meta.decimals)} ${symbol}` : `${value} base units of ${symbol}`;
       const old = next.previous;
       const changes = [
-        ['collateral base fee', money(old.baseFee), money(next.baseFee), unit],
-        ['collateral gas fee', money(old.gasFee), money(next.gasFee), unit],
-        [`collateral liquidity fee (${symbol})`, String(old.liquidityFeeBps), String(next.liquidityFeeBps), 'bps'],
-        ['term notice period', String(old.noticePeriodSeconds), String(next.noticePeriodSeconds), 'seconds'],
+        ['the fixed fee for collateral', money(old.baseFee), money(next.baseFee)],
+        ['the network fee for collateral', money(old.gasFee), money(next.gasFee)],
+        [`the fee on the amount of collateral in ${symbol}`, `${Number(old.liquidityFeeBps) / 100}%`, `${Number(next.liquidityFeeBps) / 100}%`],
+        ['the notice before new terms', formatDuration(old.noticePeriodSeconds), formatDuration(next.noticePeriodSeconds)],
       ].filter(([, from, to]) => from !== to);
       return [{ account, key, changes, effectiveAt: next.effectiveAt }];
     });
   });
   if (notices.length === 0) return null;
   return (
-    <section className="notice" role="status" aria-label="Bank term changes" data-testid="term-change-notice">
+    <section className="notice" role="status" aria-label="New terms" data-testid="term-change-notice">
       {notices.map(({ account, key, changes, effectiveAt }) => (
         <div key={key}>
-          {changes.map(([term, from, to, unit]) => (
+          {changes.map(([term, from, to]) => (
             <p key={term}>
-              {account.label} changes {term} from {from} to {to} {unit} on {new Date(effectiveAt).toISOString()}.
+              From {formatMoment(effectiveAt)} {account.label} changes {term} from {from} to {to}.
             </p>
           ))}
           <button className="btn sm" type="button" onClick={() => keepTerms(key)}>
@@ -60,7 +60,7 @@ export function TermChangeNotice({
             type="button"
             onClick={() => navigate(`/move?from=account&to=reserve&account=${account.counterpartyId}`)}
           >
-            Move funds
+            Move the money out
           </button>{' '}
           <button
             className="btn sm"
@@ -70,8 +70,7 @@ export function TermChangeNotice({
             Close the account
           </button>
           <p>
-            The scheduled terms apply if you keep the account. Closure opens the existing dispute and withdrawal
-            controls; review the costs before confirming.
+            The new terms apply if you keep the account. Closing it means a dispute; you see the costs before you confirm.
           </p>
         </div>
       ))}

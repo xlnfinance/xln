@@ -12,9 +12,9 @@ export function ProtectionNotice() {
       <div>
         {ended && (
           <p>
-            <strong>Your watchtower no longer gets your newest account proofs.</strong> The rules of an account changed or an
-            appointment ended. Your money is safe while this wallet is open, because it answers disputes itself. Appoint the
-            tower again before you close it. <Link to="/sovereignty">Open protection</Link>
+            <strong>Your watchtower no longer gets your newest account proofs.</strong> The rules of an account changed or the
+            permission of the tower ended. Your money is safe while this wallet is open, because it answers disputes itself.
+            Give the permission again before you close it. <Link to="/sovereignty">Open protection</Link>
           </p>
         )}
         {retrying.length > 0 && (

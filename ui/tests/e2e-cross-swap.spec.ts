@@ -337,7 +337,7 @@ for (const scenario of [
       await expect(page.getByTestId('swap-want')).toHaveValue('');
       await page.getByTestId('swap-want').fill(formatUnits(take.effectiveWant, receiveToken.decimals));
       await expect(page.getByTestId('swap-submit')).toBeDisabled();
-      await expect(page.getByText('Choose two different tokens', { exact: true })).toBeVisible();
+      await expect(page.getByText('Choose two different currencies', { exact: true })).toBeVisible();
       await page.getByRole('button', { name: 'Across networks', exact: true }).click();
       await expect(page.getByTestId('swap-want')).toHaveValue('');
       await page.getByTestId('swap-want').fill(formatUnits(take.effectiveWant, receiveToken.decimals));
@@ -348,7 +348,7 @@ for (const scenario of [
     const feeDisclosure = page.getByTestId('swap-receive-fees');
     await flowStep('Read the fee of the receiving Account.');
     const tariff = feeDisclosure.getByTestId('swap-rebalance-tariff');
-    const tariffText = `${sourceHubLabel} collateral tariff: 0.1 ${receiveToken.symbol} base + 0 ${receiveToken.symbol} gas + 0.01%`;
+    const tariffText = `Collateral from ${sourceHubLabel} costs 0.1 ${receiveToken.symbol} + 0 ${receiveToken.symbol} for the network + 0.01%`;
     await expect(tariff).toContainText(tariffText);
     await expect(tariff).toHaveAttribute('data-policy-version', String(baseline.target.feePolicy.policyVersion));
     const disclosedPolicyVersion = await tariff.getAttribute('data-policy-version');
@@ -359,11 +359,11 @@ for (const scenario of [
       : `account with ${sourceHubLabel} is ready to receive ${receiveToken.symbol}`;
     await expect(page.getByText(preview, { exact: false })).toBeVisible();
     await expect(feeDisclosure).toContainText(
-      `Gross receive: ${formatUnits(take.effectiveWant, receiveToken.decimals).replace(/\.0$/, '')} ${receiveToken.symbol}`,
+      `You receive ${formatUnits(take.effectiveWant, receiveToken.decimals).replace(/\.0$/, '')} ${receiveToken.symbol}`,
     );
-    await expect(feeDisclosure).toContainText('If your account automatically requests collateral after receiving');
+    await expect(feeDisclosure).toContainText('If your account asks for collateral by itself after the swap');
     await expect(feeDisclosure).toContainText(
-      'The final fee and net amount depend on your account policy and balance at that time.',
+      'How much it is depends on your limits and balance at that time.',
     );
     const preSwapDisclosure = await feeDisclosure.innerText();
     await page.setViewportSize({ width: 390, height: 844 });

@@ -92,7 +92,7 @@ export function Orderbook({
         <span data-testid="orderbook-source-status" className="note">
           {book.status === 'live'
             ? book.source === 'hosted'
-              ? 'live · this runtime'
+              ? 'live · this wallet'
               : 'live · relay'
             : book.status === 'syncing'
               ? 'syncing'
@@ -109,7 +109,7 @@ export function Orderbook({
       {empty && book.status === 'syncing' && !book.error ? <Loading rows={3} label="Waiting for the book…" /> : empty ? (
         <p className="note" style={{ padding: '14px 0' }}>
           {book.status === 'live'
-            ? 'No resting orders on this pair yet. Yours would be the first.'
+            ? 'No orders yet. Yours would be the first.'
             : book.status === 'no-market'
               ? 'No market is published for this pair.'
               : book.error

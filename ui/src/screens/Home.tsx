@@ -136,7 +136,7 @@ export function Home() {
             ))}
             <GasRow />
             {!testMoney && totals.length === 0 && !wallet.loading && !wallet.error && (
-              <p className="note wallet-empty">No funds yet. Deposit from your jurisdiction or receive a payment.</p>
+              <p className="note wallet-empty">No money yet. Add money or receive a payment.</p>
             )}
             {emptyCount > 0 && (
               <button
@@ -156,21 +156,21 @@ export function Home() {
         </div>
       </div>
       {proMode ? (
-        <div className="pro-flow-strip" aria-label="Pro flows" data-testid="home-pro-flows">
+        <div className="pro-flow-strip" aria-label="Shortcuts" data-testid="home-pro-flows">
           <button type="button" className="pro-flow-chip" onClick={() => navigate('/lend')}>
-            <Icon name="bank" size={14} /> Lending &amp; Savings
+            <Icon name="bank" size={14} /> Lending
           </button>
           <button type="button" className="pro-flow-chip" onClick={() => navigate('/swap?mode=cross')}>
-            <Icon name="swap" size={14} /> Cross-Jurisdiction Swap
+            <Icon name="swap" size={14} /> Swap across networks
           </button>
           <button type="button" className="pro-flow-chip" onClick={() => navigate('/sovereignty')}>
-            <Icon name="shield" size={14} /> Watchtower &amp; Disputes
+            <Icon name="shield" size={14} /> Security and recovery
           </button>
           <button type="button" className="pro-flow-chip" onClick={() => navigate('/desk')}>
-            <Icon name="activity" size={14} /> Trading Desk
+            <Icon name="activity" size={14} /> Desk
           </button>
           <button type="button" className="pro-flow-chip" onClick={() => navigate('/inspector')} data-testid="pro-flow-inspector">
-            <Icon name="accounts" size={14} /> Graph &amp; DB Inspector
+            <Icon name="accounts" size={14} /> Inspector
           </button>
         </div>
       ) : null}
@@ -197,7 +197,7 @@ export function Home() {
               Receive a payment
             </button>
             <button type="button" className="btn" data-testid="add-money-onchain" onClick={() => navigate('/assets')}>
-              Deposit from jurisdiction
+              Deposit from your own address
             </button>
           </div>
         </Sheet>

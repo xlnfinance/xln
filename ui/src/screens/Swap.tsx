@@ -461,7 +461,7 @@ export function Swap() {
     if ((hub?.doc.state.swapOffers?.size ?? 0) >= LIMITS.MAX_ACCOUNT_SAME_J_SWAP_OFFERS) {
       return `Your account with ${hub?.label} already holds ${LIMITS.MAX_ACCOUNT_SAME_J_SWAP_OFFERS} open orders, and no more fit. Cancel one of them first.`;
     }
-    if (hub && !swapFee) return 'Waiting for a valid hub swap fee.';
+    if (hub && !swapFee) return 'Waiting for the fee of the hub.';
     const error = swapMinimumError(book, giveTokenId, prepared, getTokenMeta(book.quoteTokenId, sourceTokens.catalog));
     if (!error) return swapPriceBandError(book, prepared.priceTicks);
     return book.minTradeSize === null ? error : `${error} ${minimumAtPrice(prepared.priceTicks)}`;
@@ -575,27 +575,27 @@ export function Swap() {
     (sourceTokens.error ||
       receiveTokens.error ||
       (!sourceTokens.ready || !receiveTokens.ready
-        ? 'Loading network token catalogs'
+        ? 'Loading the currencies of the network'
         : onlyToken
           ? `${wallet.jurisdiction || 'This network'} lists only ${onlyToken.symbol}, so a swap inside it is impossible.${otherEntities.length > 0 ? '' : ' Open an account on another network to swap across networks.'}`
           : !assetsReady
-            ? 'Choose an available token on each network'
+            ? 'Choose a currency on each network'
             : null)) ??
     (mode === 'cross'
       ? signerError ||
         targetAccountError ||
-        (!targetEntity || !targetHub ? 'Choose an available destination on the same hub runtime' : null)
+        (!targetEntity || !targetHub ? 'Choose your account and its hub on the other network' : null)
       : null) ??
     amountError ??
     marketError() ??
     (!hub
-      ? 'No hub account to swap through'
+      ? 'Open an account with a hub first'
       : sameToken
-        ? 'Choose two different tokens'
+        ? 'Choose two different currencies'
         : overCapacity
           ? givePromised > 0n
             ? `Your waiting orders need ${formatLimit(givePromised, giveMeta.decimals)} ${giveMeta.symbol} of this balance. You can pay up to ${formatLimit(giveSpendable, giveMeta.decimals)} ${giveMeta.symbol}.`
-            : `Exceeds what you can send: up to ${formatLimit(giveSpendable, giveMeta.decimals)} ${giveMeta.symbol}`
+            : `You can send up to ${formatLimit(giveSpendable, giveMeta.decimals)} ${giveMeta.symbol}`
           : receiveReason);
   // What is still missing, so a disabled button never stands without a reason.
   const missing = !wallet.signerId
@@ -774,12 +774,12 @@ export function Swap() {
                 {mode === 'cross' ? (
                   <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
                     <span>
-                      Limit orders may fill in parts as offers match. The estimate is not a live cross-network quote.
+                      The order may fill in parts. An estimate is not a firm price.
                     </span>
                     {crossQuoteHint ? (
                       <>
                         <span>
-                          Estimated return ~{formatLimit(crossQuoteHint.want, wantMeta.decimals)} {wantMeta.symbol}
+                          You would get about {formatLimit(crossQuoteHint.want, wantMeta.decimals)} {wantMeta.symbol}
                         </span>
                         <button
                           type="button"
@@ -794,8 +794,8 @@ export function Swap() {
                   </div>
                 )
                   : impliedWantText
-                    ? `Best book quote · Limit order until ${hub?.label ?? 'the hub'} fills it.`
-                    : `Limit order · rests until ${hub?.label ?? 'the hub'} fills it.`}
+                    ? `Best price in the book. The order waits until ${hub?.label ?? 'the hub'} fills it.`
+                    : `The order waits until ${hub?.label ?? 'the hub'} fills it.`}
               </div>
             ) : null}
           </div>
@@ -900,7 +900,7 @@ export function Swap() {
               )}
               {swapFee && (
                 <div className="kv">
-                  <span className="k">Minimum after swap fee</span>
+                  <span className="k">You get at least, after the fee</span>
                   <span className="v num" data-testid="swap-min-net-receive">
                     {swapFee.minNetReceive} {wantMeta.symbol}
                   </span>
@@ -971,7 +971,7 @@ export function Swap() {
             >
               <p className="note">
                 <b>
-                  Gross receive: {amountInputText(prepared.effectiveWant, wantMeta.decimals)} {wantMeta.symbol}
+                  You receive {amountInputText(prepared.effectiveWant, wantMeta.decimals)} {wantMeta.symbol}
                 </b>{' '}
                 before fees.
               </p>
@@ -981,19 +981,19 @@ export function Swap() {
                   data-testid="swap-rebalance-tariff"
                   data-policy-version={receivingFeePolicy.policyVersion}
                 >
-                  {receivingHubLabel} collateral tariff:{' '}
-                  {amountInputText(receivingFeePolicy.baseFee, wantMeta.decimals)} {wantMeta.symbol} base +{' '}
-                  {amountInputText(receivingFeePolicy.gasFee, wantMeta.decimals)} {wantMeta.symbol} gas +{' '}
-                  {Number(receivingFeePolicy.liquidityFeeBps) / 100}% of the collateral requested.
+                  Collateral from {receivingHubLabel} costs{' '}
+                  {amountInputText(receivingFeePolicy.baseFee, wantMeta.decimals)} {wantMeta.symbol} +{' '}
+                  {amountInputText(receivingFeePolicy.gasFee, wantMeta.decimals)} {wantMeta.symbol} for the network +{' '}
+                  {Number(receivingFeePolicy.liquidityFeeBps) / 100}% of the amount.
                 </p>
               ) : (
                 <p className="note">
-                  The receiving account has no committed collateral fee policy available. This does not mean zero fees.
+                  What {receivingHubLabel} asks for collateral is not known. It may not be free.
                 </p>
               )}
               <p className="note">
-                If your account automatically requests collateral after receiving, its fee is deducted from your
-                balance. The final fee and net amount depend on your account policy and balance at that time.
+                If your account asks for collateral by itself after the swap, that fee is taken from your balance. How much
+                it is depends on your limits and balance at that time.
               </p>
               {receivingAccount ? (
                 <Link
@@ -1006,7 +1006,7 @@ export function Swap() {
                     useApp.getState().setSelectedTokenId(wantTokenId);
                   }}
                 >
-                  Receiving account · collateral settings
+                  Open the receiving account
                 </Link>
               ) : null}
             </section>
@@ -1184,7 +1184,7 @@ export function Swap() {
           ) : null}
           {mode === 'cross' ? (
             <div className="card">
-              <h3 className="caps">Legs</h3>
+              <h3 className="caps">What happens</h3>
               <div className="tl">
                 <div className="ev">
                   <div className="t">1 · {wallet.jurisdiction || 'here'}</div>

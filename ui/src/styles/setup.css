@@ -1,9 +1,7 @@
 /* The setup of a new wallet: name, hubs, protection, backup, rules. It has its own title and needs more room than the entry menu. */
 .ledger-access:has(.wallet-setup) { width: min(100%, 440px); }
-.ledger-access:has(.wallet-setup) > h1 { display: none; }
 .gate-form.wallet-setup { gap: 28px; }
 .gate-form > section { display: flex; flex-direction: column; gap: 10px; }
-.wallet-setup header h2 { margin: 0 0 4px; font-size: clamp(26px, 5vw, 30px); font-weight: 550; line-height: 1.2; letter-spacing: -.035em; color: var(--display); }
 .wallet-setup header p { margin: 0; font-size: 14px; color: var(--ink-2); }
 .wallet-setup h3, .setup-switch strong { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink); }
 .wallet-setup .note { margin: 0; font-size: 13px; line-height: 1.45; }

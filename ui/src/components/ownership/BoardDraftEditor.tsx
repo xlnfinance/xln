@@ -61,7 +61,7 @@ export function BoardDraftEditor({
 			<div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
 				<span className="field-label" style={{ margin: 0 }}>{title}</span>
 				<span className="faint num" style={{ fontSize: 12 }}>
-					{directors.length}/{MAX_BOARD_DIRECTORS} seats · {totalWeight.toString()} total weight
+					{directors.length}/{MAX_BOARD_DIRECTORS} seats · {totalWeight.toString()} votes
 				</span>
 			</div>
 			<div style={{ display: 'grid', gap: 6, marginTop: 8 }}>
@@ -84,7 +84,7 @@ export function BoardDraftEditor({
 								value={director.address}
 								readOnly={keepFirst && idx === 0}
 								onChange={event => updateDirector(idx, { address: event.target.value })}
-								placeholder="0x director signer address"
+								placeholder="0x… address of the director"
 								aria-label={`Director ${idx + 1} address`}
 								className="mono"
 								style={{ minWidth: 0, padding: '7px 9px', borderRadius: 8, border: '1px solid var(--line-2)', background: 'var(--bg-2)', color: 'var(--ink)', fontSize: 12 }}
@@ -94,8 +94,8 @@ export function BoardDraftEditor({
 							type="text"
 							value={director.weight}
 							onChange={event => updateDirector(idx, { weight: event.target.value })}
-							placeholder="Weight"
-							aria-label={`Director ${idx + 1} weight`}
+							placeholder="Votes"
+							aria-label={`Director ${idx + 1} votes`}
 							className="num"
 							style={{ minWidth: 0, padding: '7px 9px', borderRadius: 8, border: '1px solid var(--line-2)', background: 'var(--bg-2)', color: 'var(--ink)', fontSize: 12 }}
 						/>
@@ -110,13 +110,13 @@ export function BoardDraftEditor({
 			{onSubmit ? <p className="note" style={{ marginTop: 8 }}>{BOARD_CHANGE_IS_FINAL}</p> : null}
 			<div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 8, flexWrap: 'wrap' }}>
 				<label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
-					<span className="faint">Quorum threshold</span>
+					<span className="faint">Votes needed</span>
 					<input
 						type="text"
 						value={thresholdText}
 						onChange={event => onThresholdChange(event.target.value)}
 						className="num"
-						aria-label="Quorum threshold"
+						aria-label="Votes needed"
 						style={{ width: 76, padding: '6px 8px', borderRadius: 8, border: '1px solid var(--line-2)', background: 'var(--bg-2)', color: 'var(--ink)', fontSize: 12 }}
 					/>
 				</label>

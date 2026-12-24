@@ -15,8 +15,8 @@ const decimals = asTokenDecimals(USD_CREDIT_MINOR_DECIMALS);
 const reason = {
   unconfigured: 'No account limit',
   ok: 'Credit used',
-  over_usd_limit: 'Over USD limit',
-  over_token_hard_limit: 'Over asset cap',
+  over_usd_limit: 'Over the dollar limit',
+  over_token_hard_limit: 'Over the limit of a currency',
 };
 
 export function configuredLimits(policy: AccountCreditorEvaluation): Limits {
@@ -141,7 +141,7 @@ export function CreditPolicy({
 
   async function save(next: Limits) {
     if (!adapter || getAdapter() !== adapter || useApp.getState().activeEntityId !== entityId) {
-      throw new Error('Session changed. Reopen limits.');
+      throw new Error('The wallet changed meanwhile. Open this form again.');
     }
     const opened = baseline;
     const openedRevision = policyRevisionRef.current;
@@ -161,11 +161,11 @@ export function CreditPolicy({
       baselineRef.current?.key !== opened.key ||
       isCreditPolicyChangedSinceOpen(opened, current, entityId, counterpartyId)
     ) {
-      throw new Error('Account or limits changed. Reopen to review.');
+      throw new Error('The account or its limits changed meanwhile. Open this form again.');
     }
     const data = { counterpartyEntityId: counterpartyId, ...next, expectedPolicyFingerprint: opened.policyFingerprint };
     await sendEntityTxs(entityId, signerId, [{ type: 'setAccountCreditPolicy', data }], { expectedAdapter: adapter });
-    toast('Credit limits submitted');
+    toast('Credit limits sent');
     close();
   }
 

@@ -60,7 +60,7 @@ test(
     await page.getByTestId('home-sovereignty').click();
     await expect(page.getByTestId('sovereignty-hero')).toBeVisible();
     await expect(page.getByTestId('sovereignty-risk')).toContainText('$100.00');
-    await expect(page.getByTestId('sovereignty-ledger')).toContainText('Accounts co-signed');
+    await expect(page.getByTestId('sovereignty-ledger')).toContainText('Accounts that both sides signed');
     // File export, exact restore and unilateral exit are covered by e2e-file-restore.
     await page.screenshot({ path: testInfo.outputPath('sovereignty-funded.png'), fullPage: true });
 
@@ -71,7 +71,7 @@ test(
     await expect(page.getByTestId('sovereignty-watchtower')).toHaveAttribute('data-covered', 'no');
     await expect(page.getByTestId('watchtower-state')).toHaveText(NOT_BACKED_UP);
     await expect(page.getByTestId('watchtower-coverage-lastresort')).toContainText(
-      'No account is appointed yet',
+      'No tower protects an account yet',
     );
     await flowStep('Add a tower.');
     await page.getByTestId('watchtower-url').fill(TOWER_URL);
@@ -80,7 +80,7 @@ test(
       timeout: 30_000,
     });
     await expect(page.getByTestId('watchtower-row')).toHaveCount(1);
-    await expect(page.getByTestId('watchtower-row')).toContainText('holding your frame #');
+    await expect(page.getByTestId('watchtower-row')).toContainText('keeps your state #');
     await expect(page.getByTestId('watchtower-state')).toHaveText(/^Backed up .+ · Watchtower$/);
     const stored = await towerHolds(lookupKey);
     expect(stored.available, 'the tower now holds this wallet under its blind lookup key').toBe(true);
@@ -105,7 +105,7 @@ test(
     expect(receipt.towerMode).toBe('delayed_last_resort');
     expect(receipt.appointmentSequence).toBeGreaterThan(0);
     expect(receipt.expiresAt).toBeGreaterThan(Date.now());
-    await expect(page.getByTestId('protection-state')).toContainText('account appointment receipts received');
+    await expect(page.getByTestId('protection-state')).toContainText('Accounts that a tower protects:');
     await page.getByTestId('watchtower-coverage-lastresort').locator('summary').first().click();
     await expect(page.getByTestId('watchtower-coverage-lastresort')).toContainText('Proof hash');
     await testInfo.attach('tower-protection-receipt', {

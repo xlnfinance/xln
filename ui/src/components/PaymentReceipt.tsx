@@ -116,7 +116,7 @@ export function PaymentReceiptSheet() {
 							clock ? `Settled: ${clock}` : '',
 							`Frame: #${receipt.height}`,
 							proof ? `Payment ID: ${proof}` : '',
-							'Committed payment event · xln',
+							'Payment receipt · xln',
 						].filter(Boolean);
 						void navigator.clipboard?.writeText(lines.join('\n'));
 					}}

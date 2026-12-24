@@ -154,7 +154,7 @@ export const replaceRpcFromSettings = async (page: Page, network: string, rpc: s
   await row.locator('summary').first().click();
   await row.getByTestId(`network-rpc-input-${network}`).fill(rpc);
   await row.getByTestId(`network-rpc-replace-${network}`).click();
-  await expect(row.getByTestId(`network-rpc-notice-${network}`)).toContainText('RPC verified', WAIT);
+  await expect(row.getByTestId(`network-rpc-notice-${network}`)).toContainText('the new RPC works', WAIT);
   await expect(page.getByTestId('runtime-command-gate')).toHaveCount(0, WAIT);
   await page.getByTestId('nav-home').locator('visible=true').first().click();
   await page.getByTestId('nav-settings').locator('visible=true').first().click();

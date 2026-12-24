@@ -1,4 +1,5 @@
 import { WALLET_LESSONS } from '@xln/frontend/lib/tutorial/curriculum';
+import { formatDuration } from '../runtime/financial/sovereignty';
 import type { TourContext, TourStep } from './steps';
 import {
   claims,
@@ -30,11 +31,11 @@ type Exercise = {
 };
 const noReserve = (ctx: TourContext) =>
   reserve(ctx.wallet) < 5_000_000n
-    ? 'Requires 5 USDC in Depository reserve and test gas. Account faucet credit is not reserve money; use Assets faucets first.'
+    ? 'You need 5 USDC in Reserve and some test money for network fees. Get both in Assets: test money in an account does not count.'
     : '';
 const noLoan = (ctx: TourContext) =>
   claims(ctx.wallet, 'loan').length === 0 && ctx.creditOfficerUnavailable
-    ? `No funded loan exists. Credit officer unavailable: ${ctx.creditOfficerUnavailable}. Return to Borrow after the officer is available or the bank approves a facility manually.`
+    ? `You have no loan yet. The credit officer of the bank does not answer: ${ctx.creditOfficerUnavailable}. Go back to Borrow when it answers or when the bank has approved you.`
     : '';
 
 /** One exercise table. Financial completion reads committed state, never screen presence or submission toasts. */
@@ -43,13 +44,13 @@ const exercises: Record<string, Exercise> = {
   cross: {
     path: '/swap',
     target: 'swap-cross-mode',
-    waiting: 'Waiting for the swap to settle or be cancelled',
+    waiting: 'Waiting for the swap to end',
     done: crossClosed,
     instruction:
-      'Choose Across networks. Submit a small order with an explicit minimum. Clear delivery or cancel the unmatched remainder; wait for committed settled or cancelled state.',
+      'Choose Across networks and place a small order. Then take what was traded with Clear, or give up the rest with Cancel rest.',
     skipReason: ctx =>
       new Set(ctx.wallet.summaries.map(row => row.jurisdiction?.name).filter(Boolean)).size < 2
-        ? 'This stack advertises fewer than two jurisdictions. Cross-network delivery requires two identities, accepted hub accounts and a matching venue.'
+        ? 'Only one network is known here. A swap across networks needs two, and an account with a hub on each.'
         : '',
   },
   receive: {
@@ -57,7 +58,7 @@ const exercises: Record<string, Exercise> = {
     target: 'receive-amount',
     waiting: 'Waiting for $5 from another wallet',
     instruction:
-      'Request 5 USDC, copy the payment link and pay it from a second test wallet. Wait here for the committed incoming balance increase.',
+      'Ask for 5 USDC, copy the payment link and pay it from a second test wallet. Then wait here until your balance grows.',
     done: received,
   },
   hubs: {
@@ -79,7 +80,7 @@ const exercises: Record<string, Exercise> = {
           row.jurisdiction?.name === ctx.wallet.jurisdiction &&
           !ctx.wallet.accounts.some(account => account.counterpartyId === row.entityId),
       )
-        ? 'No additional hub in this jurisdiction is advertised by this stack. A second hub must be online to accept the account.'
+        ? 'No other hub is online on this network now.'
         : '',
   },
   limits: {
@@ -88,16 +89,16 @@ const exercises: Record<string, Exercise> = {
     waiting: 'Waiting for the hub to sign the new limit',
     done: creditRaised,
     instruction:
-      'Open Extend credit. Raise the USDC limit by 1 above its current value. Wait for the hub to countersign; this changes exposure, not your balance.',
+      'Open Extend credit and raise the USDC limit by 1. Wait until the hub signs it. The hub may then owe you more; your balance stays the same.',
   },
   move: {
     path: '/move',
     target: 'move-amount',
-    waiting: 'Waiting for the collateral to be confirmed',
+    waiting: 'Waiting for the network to confirm',
     done: moved,
     skipReason: noReserve,
     instruction:
-      'Get gas and reserve USDC from Assets if needed. Choose Reserve → Account, enter 5 USDC, then review and Move now. Wait for reserve to fall and confirmed collateral to rise by 5.',
+      'Choose Reserve → Account, enter 5 USDC and press Move. Your reserve falls by 5 and the collateral of the account grows by 5.',
   },
   withdraw: {
     path: '/move?from=reserve&to=external',
@@ -106,7 +107,7 @@ const exercises: Record<string, Exercise> = {
     done: withdrawn,
     skipReason: noReserve,
     instruction:
-      'Choose Reserve → Wallet. Enter your own signer address and 5 USDC, review and Move now. Wait for the reserve debit AND the external wallet credit.',
+      'Choose Reserve → Jurisdiction. Enter your own address and 5 USDC and press Move. Your reserve falls by 5 and your own address gets 5.',
   },
   lending: {
     path: '/lend',
@@ -114,9 +115,9 @@ const exercises: Record<string, Exercise> = {
     waiting: 'Waiting for the bank to sign your savings',
     done: ctx => newClaim(ctx, 'save'),
     instruction:
-      'Choose Lend and On demand. Save 5 USDC and accept any explicitly disclosed risk change. Wait for a signed savings covenant; a submitted offer is not a position.',
+      'Choose On demand and save 5 USDC. If the wallet asks, let the bank owe you that much. The money is saved when the bank has signed.',
     skipReason: ctx =>
-      ctx.dom.has('lending-bank-terms') ? `Bank unavailable: ${ctx.dom.text('lending-bank-terms')}` : '',
+      ctx.dom.has('lending-bank-terms') ? `The bank does not answer: ${ctx.dom.text('lending-bank-terms')}` : '',
   },
   borrow: {
     path: '/lend',
@@ -124,10 +125,10 @@ const exercises: Record<string, Exercise> = {
     waiting: 'Waiting for the loan to be paid out',
     done: ctx => newClaim(ctx, 'loan'),
     instruction:
-      'Choose Borrow, enter 2 test USDC, review the total to repay and confirm. The wallet computes proof of work for the bank’s credit officer and shows its decision. A denial is not a funded loan.',
+      'Choose Borrow, enter 2 test USDC, look at the total to repay and confirm. The wallet does a small computation for the credit officer of the bank and then shows its answer. If it refuses, you have no loan and owe nothing.',
     skipReason: ctx =>
       ctx.dom.has('lending-no-facility') && ctx.creditOfficerUnavailable
-        ? `Credit officer unavailable: ${ctx.creditOfficerUnavailable}. This bank has approved no borrowing facility for this wallet and term. A request alone cannot fund a loan; ask the bank to approve a facility manually.`
+        ? `The credit officer of the bank does not answer: ${ctx.creditOfficerUnavailable}. The bank has not approved you for this term yet. Ask it to.`
         : '',
   },
   repay: {
@@ -137,21 +138,21 @@ const exercises: Record<string, Exercise> = {
     done: ctx => closedClaim(ctx, 'loan'),
     skipReason: noLoan,
     instruction:
-      'Find the active loan from Borrow. Review its exact amount due, press Repay, and wait for the loan to show repaid. If no loan exists, return to Borrow and finish it first.',
+      'Find your loan, look at the amount due and press Repay. If you have no loan yet, go back to Borrow first.',
   },
   protection: {
     path: '/sovereignty',
     target: 'watchtower-url',
-    waiting: 'Waiting for a backup receipt from the server',
+    waiting: 'Waiting for the tower to confirm the backup',
     instruction:
-      'Add a reachable test tower, then Back up now. Wait for a remote receipt covering this chapter’s committed frame. Backup coverage and dispute appointments are separate.',
+      'Add a tower and press Back up now. The backup and the protection in disputes are two separate things.',
     done: ctx =>
       ctx.backup?.runtimeId === ctx.runtimeId &&
       ctx.backup.entityId === ctx.wallet.entityId &&
       ctx.backup.height >= (ctx.before?.frameHeight ?? Infinity) &&
       ctx.backup.storedBytes > 0,
     skipReason: ctx =>
-      ctx.dom.has('watchtower-error') ? `Tower unavailable: ${ctx.dom.text('watchtower-error')}` : '',
+      ctx.dom.has('watchtower-error') ? `The tower does not answer: ${ctx.dom.text('watchtower-error')}` : '',
   },
   recovery: {
     path: '/sovereignty',
@@ -159,7 +160,7 @@ const exercises: Record<string, Exercise> = {
     waiting: 'Waiting for a payment from the restored wallet',
     done: recovered,
     skipReason: () =>
-      'New-device recovery requires a separate clean browser profile, the original secret and a reachable tower. Restore there, then open this recovery chapter on the restored wallet. Compare identity, committed balances and a 1 USDC payment; keeping the same secret alone is not recovery.',
+      'You need another browser, your passphrase or recovery phrase, and the tower. Restore the wallet there and open this lesson again. Compare the balances and pay 1 USDC: the same keys alone do not bring the balance back.',
   },
   company: {
     path: '/ownership',
@@ -167,14 +168,14 @@ const exercises: Record<string, Exercise> = {
     waiting: 'Waiting for the company to be registered',
     done: formed,
     instruction:
-      'Get test gas from Assets. Create a named registered entity, then select it in the entity switcher. Completion requires its new committed identity and board, not the registration submission.',
+      'Get test money for network fees in Assets. Create an organization, then switch to it by its name at the top.',
   },
   shares: {
     path: '/ownership',
     target: 'release-shares',
-    waiting: 'Waiting for both share classes to arrive',
+    waiting: 'Waiting for the shares to arrive',
     instruction:
-      'On your new registered company, release treasury shares to the Depository. Wait until both share reserves are committed.',
+      'In your new organization, move its shares to the reserve. Then wait until both kinds of shares are there.',
     // The fold records the emitted nonce (first release: 1), not a zero-based
     // index. Require its advance in the wallet view and both reserve credits.
     done: ctx =>
@@ -189,7 +190,7 @@ const exercises: Record<string, Exercise> = {
       ),
     skipReason: ctx =>
       !/^0x0{55}[0-9a-f]{9}$/i.test(ctx.wallet.entityId)
-        ? 'This self-issued wallet has no share treasury. Create and select a registered company first.'
+        ? 'A personal wallet has no shares. Create an organization and switch to it first.'
         : '',
   },
   governance: {
@@ -208,12 +209,12 @@ const exercises: Record<string, Exercise> = {
       ctx.takeover.controlMajority &&
       (!ctx.takeover.pendingBoard || ctx.takeover.pendingBoard.now >= ctx.takeover.pendingBoard.readyAt)
         ? ''
-        : 'Requires a separate disposable registered target, settled CONTROL majority and the on-chain activation delay. Do not replace a live company board for this tutorial. A proposal is not activation; read status before proposing and again after activation to verify the confirmed board hash changed to the proposal.',
+        : 'You need a second organization made only for this, more than half of its CONTROL shares, and the waiting period. Do not do this to a company that you use. A proposal alone changes nothing: the new board takes over after the waiting period.',
   },
   dispute: {
     path: accountRoute,
     target: 'account-dispute',
-    waiting: 'Waiting for the dispute to be settled on chain',
+    waiting: 'Waiting for the dispute to end',
     done: ctx =>
       committed(ctx) &&
       ctx.wallet.accounts.some(
@@ -224,13 +225,13 @@ const exercises: Record<string, Exercise> = {
       reserve(ctx.wallet) > reserve(ctx.before),
     skipReason: ctx => {
       const account = ctx.wallet.accounts[0];
-      if (!account) return 'Select your original personal wallet: this company has no collateralized account to exit.';
+      if (!account) return 'Switch to your personal wallet: this one has no account to close.';
       if (collateral(ctx.wallet) === 0n)
-        return 'No collateral is funded on this account. A dispute cannot recover unsecured credit as collateral.';
+        return 'This account has no collateral, so a dispute would bring nothing back. Do the lesson Request collateral first.';
       const config = account.doc.state.disputeConfig;
       const seconds = Number(config.leftResponseSeconds) + Number(config.rightResponseSeconds);
       return seconds > 120
-        ? `This account’s signed challenge windows total ${seconds} seconds. Use the dedicated dispute E2E; this bounded guide does not shorten protocol deadlines.`
+        ? `In this account a dispute takes up to ${formatDuration(seconds)}. This lesson does not wait that long: read how it works, or start it and come back later.`
         : '';
     },
   },
@@ -257,20 +258,20 @@ export const FEATURE_CHAPTERS: TourStep[] = WALLET_LESSONS.slice(4).map(lesson =
 FEATURE_CHAPTERS.splice(FEATURE_CHAPTERS.findIndex(step => step.id === 'repay') + 1, 0, {
   id: 'savings-withdraw',
   title: 'Withdraw your savings',
-  value: 'Close your savings position and return your 5 USDC back to spendable channel balance.',
-  prerequisite: 'Have an active 5 USDC savings position from the Lend exercise.',
+  value: 'Take your 5 USDC back, so that you can pay with them again.',
+  prerequisite: 'Have the 5 USDC saved from the savings lesson.',
   example:
-    'Requesting withdrawal settles your savings covenant with the bank and frees your funds for payments or swaps.',
-  outcome: 'The savings covenant closes and your spendable balance reflects the returned 5 USDC.',
+    'The bank pays your savings into your account. Then you can pay or swap with them.',
+  outcome: 'The savings are gone from the list and your balance grew by 5 USDC and the interest.',
   route: () => '/lend',
   guide: () => ({
     target: 'lending-close',
-    text: 'Request withdrawal of your 5 USDC savings. A queued withdrawal is still a claim on the bank.',
+    text: 'Take back your 5 USDC of savings. While the withdrawal waits, the bank still owes you the money.',
     waiting: 'Waiting for your savings to come back',
   }),
   done: ctx => closedClaim(ctx, 'save'),
   skipReason: ctx =>
     claims(ctx.wallet, 'save').length === 0
-      ? 'No signed savings position exists. Complete Save first; an unfunded offer cannot be withdrawn.'
+      ? 'You have no savings yet. Do the savings lesson first.'
       : '',
 });

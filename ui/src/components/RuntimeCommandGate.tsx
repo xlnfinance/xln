@@ -33,12 +33,12 @@ function IncidentEvidence({ runtimeId }: { runtimeId: string }) {
         </>
       ) : result?.status === 'error' ? (
         <span data-testid="runtime-command-gate-incident-unavailable">
-          Incident registry unavailable · {result.error}
+          The report about this stop could not be read · {result.error}
         </span>
       ) : result?.status === 'not-found' ? (
-        <span data-testid="runtime-command-gate-incident-pending">Root incident is not indexed yet</span>
+        <span data-testid="runtime-command-gate-incident-pending">No report about this stop yet</span>
       ) : (
-        <span>Resolving root incident…</span>
+        <span>Looking for the report about this stop…</span>
       )}{' '}
       <a href="/tools#network">Network tools</a>
     </div>
@@ -67,16 +67,16 @@ export function RuntimeCommandGate() {
   }
   return (
     <aside className="notice runtime-command-gate" data-testid="runtime-command-gate" role="status">
-      <strong>{syncing ? 'Payments on this network are paused' : 'Runtime paused · financial actions disabled'}</strong>
+      <strong>{syncing ? 'Payments on this network are paused' : 'The wallet is paused. Nothing can be sent or signed'}</strong>
       <span data-testid="runtime-command-gate-reason">
         {halted ? haltSentence()
           : syncing ? 'The network notice at the top of the wallet says why and what to do.'
-          : reason || 'readiness unavailable'}
+          : reason || 'The reason is not known.'}
       </span>
       {halted && getEmbeddedEnv() && (
         <button type="button" className="btn sm" onClick={() => window.location.reload()}>Reload wallet</button>
       )}
-      {reason === 'j-catchup' && <Link to="/settings#networks">Review RPCs for every network</Link>}
+      {reason === 'j-catchup' && <Link to="/settings#networks">Look at the connection of every network</Link>}
       {runtimeId && <IncidentEvidence key={`${runtimeId}|${reason}`} runtimeId={runtimeId} />}
     </aside>
   );

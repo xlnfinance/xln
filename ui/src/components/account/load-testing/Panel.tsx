@@ -109,7 +109,7 @@ export function LoadTestingPanel({
     Submitted: total('submitted'),
     Skipped: total('skipped'),
     Failed: total('failed'),
-    STP: snapshot.metrics.swap.stpPrevented,
+    'Own orders avoided': snapshot.metrics.swap.stpPrevented,
   };
   const start = () => {
     try {
@@ -141,12 +141,11 @@ export function LoadTestingPanel({
           onBook={onBook}
         />
       ))}
-      <h3 id="load-testing-title">Load Testing</h3>
+      <h3 id="load-testing-title">Load testing</h3>
       <p className="note">
-        Sends payments and swaps using available routes. Start uses your current wallet; Stop prevents new commands.
-        Submitted commands may still settle.
+        Sends many payments and swaps from this wallet. Stop sends no new ones. Those already sent may still arrive.
       </p>
-      {!ready ? <p role="status">Open a local wallet with a current asset snapshot to start.</p> : null}
+      {!ready ? <p role="status">Open a wallet of this browser and wait until its assets are loaded.</p> : null}
       <label className="field">
         Pay rate · $1–5 each
         <input
@@ -190,8 +189,8 @@ export function LoadTestingPanel({
         />
       </label>
       <p className="note">
-        0.1–100 attempts/s per lane · 1–100 minutes. Missed capacity and busy lanes are skipped; this is not a settled
-        TPS measurement.
+        0.1 to 100 attempts a second each, for 1 to 100 minutes. An attempt without room is skipped. This does not
+        measure how many payments settle in a second.
       </p>
       {snapshot.running ? (
         <button className="btn" data-testid="load-test-stop" onClick={() => scheduler.current?.stop()}>
@@ -204,7 +203,7 @@ export function LoadTestingPanel({
           disabled={!ready || snapshot.draining}
           onClick={start}
         >
-          {snapshot.draining ? 'Finishing submissions…' : 'Start'}
+          {snapshot.draining ? 'Finishing…' : 'Start'}
         </button>
       )}
       <progress
@@ -217,7 +216,7 @@ export function LoadTestingPanel({
         style={{ width: '100%' }}
       />
       <p className="note">
-        {snapshot.elapsedSeconds}s · {snapshot.running ? 'Running' : snapshot.draining ? 'Draining' : 'Stopped'}
+        {snapshot.elapsedSeconds}s · {snapshot.running ? 'Running' : snapshot.draining ? 'Finishing' : 'Stopped'}
       </p>
       {Object.entries(metrics).map(([label, value]) => (
         <div className="kv" key={label}>

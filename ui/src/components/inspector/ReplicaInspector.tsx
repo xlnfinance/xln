@@ -102,24 +102,24 @@ export function ReplicaInspector() {
         })),
       };
     });
-    setRawDump(snapshot ? safeStringify(snapshot, 2) : 'Replica unavailable');
+    setRawDump(snapshot ? safeStringify(snapshot, 2) : 'This entity is no longer here');
   };
 
   if (!env) {
-    return <div className="card" data-testid="pro-replica-inspector"><p className="note">Replica and bytecode inspection require a local embedded runtime.</p></div>;
+    return <div className="card" data-testid="pro-replica-inspector"><p className="note">This page works only when the wallet runs in this browser.</p></div>;
   }
 
   return (
     <div className="stack" data-testid="pro-replica-inspector">
       <div className="card">
         <div className="sect" style={{ marginTop: 0 }}>
-          <h3 className="caps">Jurisdiction Machine &amp; Bytecode</h3>
+          <h3 className="caps">Network and contracts</h3>
           <span className="actions" style={{ marginTop: 0 }}>
             <select className="input" value={activeJ?.name ?? ''} onChange={event => setSelectedJ(event.target.value)}>
               {jMachines.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}
             </select>
             <button type="button" className="btn sm" disabled={busy || !activeJ} onClick={() => void inspectBytecode()}>
-              {busy ? 'Reading…' : 'Check EIP-170 bytecode'}
+              {busy ? 'Reading…' : 'Check the size of the contracts'}
             </button>
           </span>
         </div>
@@ -128,7 +128,7 @@ export function ReplicaInspector() {
             <div className="inspector-metrics">
               <div><span className="caps">Block</span><strong className="num">{activeJ.blockNumber.toString()}</strong></div>
               <div><span className="caps">Chain ID</span><strong className="num">{activeJ.chainId ?? '—'}</strong></div>
-              <div><span className="caps">Mempool</span><strong className="num">{activeJ.mempool.length}</strong></div>
+              <div><span className="caps">Waiting transactions</span><strong className="num">{activeJ.mempool.length}</strong></div>
             </div>
             {bytecode.length > 0 ? (
               <div style={{ marginTop: 10 }}>
@@ -143,23 +143,23 @@ export function ReplicaInspector() {
               </div>
             ) : null}
           </>
-        ) : <p className="note">No Jurisdiction replicas loaded.</p>}
+        ) : <p className="note">No network is loaded.</p>}
       </div>
 
       <div className="card">
-        <h3 className="caps">Local Conservation Summary</h3>
+        <h3 className="caps">Money that this wallet knows of</h3>
         {solvencyRows.map(row => (
           <div key={row.key} className="kv">
             <span className="k mono">{row.key}</span>
-            <span className="v mono">reserves={row.reserves.toString()} · collateral={row.collateral.toString()}</span>
+            <span className="v mono">in reserves {row.reserves.toString()} · as collateral {row.collateral.toString()}</span>
           </div>
         ))}
-        {solvencyRows.length === 0 ? <p className="note">No committed balances yet.</p> : null}
+        {solvencyRows.length === 0 ? <p className="note">No balances yet.</p> : null}
       </div>
 
       <div className="card">
         <div className="sect" style={{ marginTop: 0 }}>
-          <h3 className="caps">Entity &amp; Account Replicas ({entities.length})</h3>
+          <h3 className="caps">Entities and their accounts ({entities.length})</h3>
         </div>
         <div className="chips">
           {entities.map(([key, replica]) => (
@@ -168,7 +168,7 @@ export function ReplicaInspector() {
             </button>
           ))}
         </div>
-        {rawDump ? <pre className="inspector-pre" style={{ marginTop: 10 }}>{rawDump}</pre> : <p className="note" style={{ marginTop: 8 }}>Select a replica to inspect committed state.</p>}
+        {rawDump ? <pre className="inspector-pre" style={{ marginTop: 10 }}>{rawDump}</pre> : <p className="note" style={{ marginTop: 8 }}>Choose an entity to see its full state.</p>}
       </div>
     </div>
   );

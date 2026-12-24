@@ -89,11 +89,11 @@ export function Assets() {
     run(
       `faucet-${kind}`,
       kind === 'offchain'
-        ? 'Payment requested. Your Account balance updates when the hub payment is confirmed.'
-        : `Request accepted. Check ${kind === 'reserve' ? 'your Reserve on Home' : 'your Jurisdiction balance'}.`,
+        ? 'Payment requested. Your balance changes when the money of the hub arrives.'
+        : `Request accepted. Look at ${kind === 'reserve' ? 'your Reserve on Home' : 'your Jurisdiction balance'}.`,
       async () => {
         if (kind === 'offchain' && !canReceiveFaucet)
-          throw new Error('Prepare capacity in the selected account before requesting this payment.');
+          throw new Error('This account cannot receive that much yet. Raise its limit first.');
         const amount = faucetAmount.trim() || '0';
         await requestFaucet(kind, {
           jurisdiction: wallet.jurisdiction,
@@ -122,28 +122,28 @@ export function Assets() {
                 </button>
               </div>
               <div className="kv">
-                <span className="k">Signer</span>
+                <span className="k">Your own address</span>
                 <span className="v" style={{ fontWeight: 400 }}>
-                  <CopyId value={networkAddress(wallet.signerId, chainId)} label="Signer address" />
+                  <CopyId value={networkAddress(wallet.signerId, chainId)} label="Address" />
                 </span>
               </div>
               <p className="note">
-                Gas and fungible tokens at your signing address. Company share reserves are in{' '}
+                Money in your own address on the network. The shares in your reserve are in{' '}
                 <button type="button" className="more" onClick={() => navigate('/ownership')}>
                   Ownership
                 </button>
-                ; external NFT and share balances are not shown here.
+                ; shares and NFTs in this address are not shown.
               </p>
               {external ? (
                 <>
                   <div className="kv">
-                    <span className="k">Depository</span>
+                    <span className="k">XLN contract</span>
                     <span className="v mono" style={{ fontWeight: 400 }}>
                       {shortId(external.depository, 8, 6)}
                     </span>
                   </div>
                   <div className="kv">
-                    <span className="k">Gas</span>
+                    <span className="k">For network fees</span>
                     <span className="v num">
                       {external.native === null ? '—' : `${formatMoney(external.native, gasAsset.decimals, 4)} ${gasAsset.symbol}`}
                       {external.native === 0n && offersTestMoney(chainId) ? (
@@ -166,9 +166,9 @@ export function Assets() {
                           <span className="s">
                             {row.error
                               ? row.error
-                              : row.allowanceError ? `Allowance unavailable: ${row.allowanceError}` : row.allowance === null
-                                ? row.name
-                                : `Depository may pull ${formatMoney(row.allowance, row.decimals)}`}
+                              : row.allowanceError ? `What the XLN contract may take is not known: ${row.allowanceError}` : row.allowance
+                                ? `The XLN contract may take up to ${formatMoney(row.allowance, row.decimals)}`
+                                : row.name}
                           </span>
                         </span>
                         <span className="r">
@@ -190,7 +190,7 @@ export function Assets() {
                   </div>
                 </>
               ) : (
-                <Loading rows={3} label="Reading your Jurisdiction wallet…" />
+                <Loading rows={3} label="Reading your own address…" />
               )}
             </div>
 
@@ -198,8 +198,7 @@ export function Assets() {
               <h3 className="caps">Debts</h3>
               {debts.owed.length === 0 && debts.owedToUs.length === 0 ? (
                 <p className="note" style={{ marginTop: 8 }}>
-                  No debts on the Depository. A debt appears when a settlement or dispute closes with more owed than
-                  there was collateral.
+                  No debts. A debt appears when an account ends with more owed than its collateral covers.
                 </p>
               ) : null}
               {[...debts.owed, ...debts.owedToUs].map(group => (
@@ -234,9 +233,9 @@ export function Assets() {
         )}
         <div className="aside">
           {offersTestMoney(chainId) ? <div className="card" id="faucets" data-testid="faucets" style={{ scrollMarginTop: 20 }}>
-            <h3 className="caps">Test network funds</h3>
+            <h3 className="caps">Test money</h3>
             <p className="note" style={{ marginTop: 8 }}>
-              These tokens have no monetary value.
+              It has no real value.
             </p>
             <div className="kv">
               <span className="k">Account · {faucetHub?.label ?? 'no hub'}</span>
@@ -301,8 +300,8 @@ export function Assets() {
             ) : null}
             {!faucetHub ? (
               <p className="note" role="status">
-                No open hub account. Open one from Home to receive off-chain; wallet and Reserve faucets are still
-                available.
+                No account with a hub yet. Open one on Home to get test money there. Jurisdiction and Reserve work without
+                it.
               </p>
             ) : null}
             {faucetHub && faucetRequired > 0n ? (
@@ -331,13 +330,13 @@ export function Assets() {
                   : `Receive ${faucetMeta.symbol} from ${faucetHub?.label ?? 'hub'}`}
               </button>
               <details className="disclosure" open={!faucetOnly}>
-                <summary>Jurisdiction & reserve funding</summary>
+                <summary>Test money in Jurisdiction or Reserve</summary>
                 <p className="note">
-                  For deposits and settlement. Move these funds into an Account before making instant payments.
+                  To pay with it, move it into an account first.
                 </p>
                 <div className="stack">
                   {!wallet.jurisdiction && (
-                    <p id="faucet-network-pending" className="note" role="status">Waiting for the wallet network before requesting gas or Jurisdiction tokens.</p>
+                    <p id="faucet-network-pending" className="note" role="status">Waiting for the network of this wallet.</p>
                   )}
                   <button
                     type="button"
@@ -347,7 +346,7 @@ export function Assets() {
                     onClick={() => void faucet('erc20')}
                     data-testid="faucet-erc20"
                   >
-                    {busy === 'faucet-erc20' ? 'Minting…' : `${faucetMeta.symbol} to my Jurisdiction wallet`}
+                    {busy === 'faucet-erc20' ? 'Asking…' : `Get ${faucetMeta.symbol} in Jurisdiction`}
                   </button>
                   <button
                     type="button"
@@ -357,7 +356,7 @@ export function Assets() {
                     onClick={() => void faucet('gas')}
                     data-testid="faucet-gas"
                   >
-                    {busy === 'faucet-gas' ? 'Sending…' : `Get test ${gasAsset.symbol} for gas`}
+                    {busy === 'faucet-gas' ? 'Asking…' : `Get ${gasAsset.symbol} for network fees`}
                   </button>
                   <button
                     type="button"
@@ -366,7 +365,7 @@ export function Assets() {
                     onClick={() => void faucet('reserve')}
                     data-testid="faucet-reserve"
                   >
-                    {busy === 'faucet-reserve' ? 'Asking…' : `${faucetMeta.symbol} straight into my reserve`}
+                    {busy === 'faucet-reserve' ? 'Asking…' : `Get ${faucetMeta.symbol} in Reserve`}
                   </button>
                 </div>
               </details>
@@ -440,13 +439,13 @@ export function DebtRows({
           {awaited.includes(debtKey(group, debtorId))
             ? 'Waiting for the payment…'
             : group.direction === 'out'
-              ? 'Pay down from reserve'
+              ? 'Pay from your reserve'
               : `Collect from ${nameOf(debtorId)}`}
         </button>
       ))}
       {group.direction === 'in' && open.length > 0 ? (
         <p className="note" style={{ marginTop: 8 }}>
-          Collecting takes what the debtor holds in its reserve now. Its oldest debts are paid first, and you pay the
+          This takes what they hold in their reserve now. Their oldest debts are paid first, and you pay the
           network fee.
         </p>
       ) : null}

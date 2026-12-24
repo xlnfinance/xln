@@ -52,5 +52,5 @@ test('unverified token metadata renders exact base units with tokenId instead of
 
   const verifiedHtml = renderToStaticMarkup(<LendingPositionSummary row={{ ...activeLoan, tokenId: 1 }} catalog={catalog} />);
   expect(verifiedHtml).toContain('100.00 USDC');
-  expect(verifiedHtml).toContain('Repay authorizes up to 101 USDC');
+  expect(verifiedHtml).toContain('Repaying takes at most 101 USDC');
 });

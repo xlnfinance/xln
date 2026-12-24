@@ -11,7 +11,7 @@ export function DisputeInProgress({ board, signerId }: Props) {
   const needsOthers = board !== undefined && (board.shares[signerId] ?? 0n) < board.threshold;
   return (
     <p role="status" className="note st-dispute" style={{ marginBottom: 14 }} data-testid="account-dispute-state">
-      Dispute in progress in the Jurisdiction. Sending and receiving are paused.
+      Dispute in progress. Sending and receiving are paused.
       {needsOthers ? ' Your signature alone is not enough for the company to act on it. Ask the other directors to open their wallets before the deadline.' : null}
     </p>
   );

@@ -51,8 +51,8 @@ export function AccountBalance({
       {disputed ? (
         <p className="note st-dispute">
           {closed
-            ? 'Account permanently closed after dispute. Connect another account to resume payments.'
-            : 'Account frozen by dispute. Payments are unavailable.'}
+            ? 'This account closed for good after a dispute. Connect another one to pay and receive.'
+            : 'This account is frozen by a dispute. No payment can pass through it.'}
         </p>
       ) : null}
       <div className="account-limits">

@@ -226,7 +226,7 @@ test(
     const signed = before.accounts.find(account => [account.leftEntity, account.rightEntity].includes(hubId));
     if (!signed) throw new Error('Backed up Account unavailable');
     await expect(restored.getByTestId('dispute-state-age')).toContainText(formatMoment(signed.signedAt));
-    await expect(restored.getByTestId('dispute-state-age')).toContainText('can answer with the newer state');
+    await expect(restored.getByTestId('dispute-state-age')).toContainText('can answer with the newer balance');
     await flowStep('Prepare the dispute.');
     await restored.getByTestId('dispute-prepare').click();
     await restored.getByTestId('dispute-prepare-confirm').click();

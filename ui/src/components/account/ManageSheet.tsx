@@ -128,7 +128,7 @@ export function ManageSheet({
       onClose();
     });
   const send = (txs: Parameters<typeof sendEntityTxs>[2]): Promise<unknown> => {
-    if (!wallet.signerId) throw new Error('No signer for this entity');
+    if (!wallet.signerId) throw new Error('This wallet cannot sign here.');
     return sendEntityTxs(wallet.entityId, wallet.signerId, txs);
   };
 
@@ -148,7 +148,7 @@ export function ManageSheet({
       setReview(null);
       const adapter = requireAdapter();
       const { entityId, signerId } = wallet;
-      if (!signerId || (approved && approved.adapter !== adapter)) throw new Error('Reopen the account in the signing wallet.');
+      if (!signerId || (approved && approved.adapter !== adapter)) throw new Error('Open this account again in the wallet that signs.');
       const fresh = await readCollateralQuote(adapter, {
         entityId, signerId, counterpartyId, stack, tokenId, symbol: meta.symbol, decimals: meta.decimals, amount,
       });
@@ -157,9 +157,9 @@ export function ManageSheet({
       const current = getTokenMeta(tokenId, bound);
       if (session !== revision.current || active.activeEntityId !== entityId || getAdapter() !== adapter ||
           !active.commandReady || current.verified !== true || current.decimals !== fresh.decimals || current.symbol !== fresh.symbol)
-        throw new Error('Wallet or asset changed. Request a new quote.');
+        throw new Error('Something changed meanwhile. Ask for the fee again.');
       if (fresh.fee > outCapacity || fresh.net <= 0n)
-        throw new Error(`Upfront fee exceeds available capacity (${formatExactMoney(outCapacity, meta.decimals)} ${meta.symbol}).`);
+        throw new Error(`The fee is more than you can send through this account (${formatExactMoney(outCapacity, meta.decimals)} ${meta.symbol}).`);
       if (!approved) {
         setReview({ adapter, quote: fresh });
         return;
@@ -179,7 +179,7 @@ export function ManageSheet({
     { id: 'token', label: 'Add token' },
     { id: 'clauses', label: 'Clauses' },
     { id: 'dispute', label: 'Dispute' },
-    ...(loadTestable ? [{ id: 'load-testing' as const, label: 'Load Testing' }] : []),
+    ...(loadTestable ? [{ id: 'load-testing' as const, label: 'Load testing' }] : []),
   ];
 
   return (
@@ -229,7 +229,7 @@ export function ManageSheet({
               <span className="field-label">Token</span>
               <details className="ux-help">
                 <summary>?</summary>
-                <p className="note">Ask {account.label} to lock collateral in Jurisdiction for what they owe you. Fee comes from the amount.</p>
+                <p className="note">Ask {account.label} to lock its own money for what it owes you. The fee comes out of the amount.</p>
               </details>
             </div>
             <div className="mode-grid">
@@ -249,7 +249,7 @@ export function ManageSheet({
           </div>
           <div className="field">
             <div className="field-head">
-              <span className="field-label">Gross amount</span>
+              <span className="field-label">Amount</span>
               {uncoveredPromise > 0n ? (
                 <span className="num" style={{ color: 'var(--risk)' }}>
                   {formatMoney(uncoveredPromise, meta.decimals)} {meta.symbol} at risk
@@ -275,40 +275,40 @@ export function ManageSheet({
                   disabled={busy}
                   data-testid="collateral-cover-promise"
                 >
-                  Cover the promise
+                  Cover all of it
                 </button>
               ) : null}
             </div>
           </div>
           {review ? (
             <div className="card tight" data-testid="collateral-authorization-breakdown">
-              <strong>{account.label} · {review.quote.symbol} · v{review.quote.policyVersion}</strong>
-              <p className="note" style={{ overflowWrap: 'anywhere' }}>{review.quote.stack}</p>
-              <div className="kv"><span>Gross</span><b>{formatExactMoney(review.quote.amount, asTokenDecimals(review.quote.decimals))}</b></div>
-              <div className="kv"><span>Upfront fee</span><b data-testid="collateral-fee">{formatExactMoney(review.quote.fee, asTokenDecimals(review.quote.decimals))}</b></div>
-              <div className="kv"><span>Net requested</span><b data-testid="collateral-net">{formatExactMoney(review.quote.net, asTokenDecimals(review.quote.decimals))}</b></div>
-              <p className="note">The hub receives the fee when the request commits. Collateral arrives after the deposit confirms.</p>
+              <strong>{account.label} · {review.quote.symbol}</strong>
+              <p className="note" style={{ overflowWrap: 'anywhere' }}>Fee terms {review.quote.policyVersion} · network {review.quote.stack}</p>
+              <div className="kv"><span>Amount</span><b>{formatExactMoney(review.quote.amount, asTokenDecimals(review.quote.decimals))}</b></div>
+              <div className="kv"><span>Fee, paid now</span><b data-testid="collateral-fee">{formatExactMoney(review.quote.fee, asTokenDecimals(review.quote.decimals))}</b></div>
+              <div className="kv"><span>Collateral you get</span><b data-testid="collateral-net">{formatExactMoney(review.quote.net, asTokenDecimals(review.quote.decimals))}</b></div>
+              <p className="note">The hub takes the fee as soon as both of you signed the request. The collateral arrives when the network confirms the deposit.</p>
             </div>
           ) : !account.isHub && !policy ? (
             <p className="note" role="status" data-testid="collateral-not-a-hub">
               {account.label} is not a hub and names no fee for collateral, so there is nothing to ask for here. They can back what they owe you from their own wallet: Move, from reserve to this account.
             </p>
           ) : !policy || meta.verified !== true ? (
-            <p className="note" role="status">Waiting for verified asset and hub fee terms.</p>
+            <p className="note" role="status">Waiting for the fee of this hub…</p>
           ) : null}
           {pendingRequest > 0n ? (
             <p className="note issue" role="status">
-              {`Pending hub deposit: ${formatExactMoney(pendingRequest, meta.decimals)} ${meta.symbol} is not final on the network yet. If the hub cannot lock the money in time, it returns the fee.`}
+              {`The hub is locking ${formatExactMoney(pendingRequest, meta.decimals)} ${meta.symbol} for you. The network has not confirmed it yet. If the hub cannot lock the money in time, it returns the fee.`}
             </p>
           ) : null}
           {feeExceedsCapacity ? (
             <p className="note issue" role="alert">
-              {`Upfront fee exceeds available capacity (${formatExactMoney(outCapacity, meta.decimals)} ${meta.symbol}).`}
+              {`The fee is more than you can send through this account (${formatExactMoney(outCapacity, meta.decimals)} ${meta.symbol}).`}
             </p>
           ) : null}
           {excess > 0n && amount > 0n ? (
             <p className="note issue">
-              {formatExactMoney(excess, meta.decimals)} {meta.symbol} waits until they owe more (fee still charged now).
+              They owe you less than that. {formatExactMoney(excess, meta.decimals)} {meta.symbol} waits until they owe more, but you pay its fee now.
             </p>
           ) : null}
           {review ? (
@@ -323,7 +323,7 @@ export function ManageSheet({
           ) : (
             <button type="button" className="btn primary" style={{ width: '100%' }} disabled={busy || !canQuote}
               onClick={() => reviewCollateral(null)} data-testid="collateral-request">
-              {busy ? 'Checking…' : 'Request hub quote'}
+              {busy ? 'Checking…' : 'See the fee'}
             </button>
           )}
         </div>
@@ -336,7 +336,7 @@ export function ManageSheet({
               <span className="field-label">Token</span>
               <details className="ux-help">
                 <summary>?</summary>
-                <p className="note">Send a signed credit request in {meta.symbol} to {account.label}. Unsecured credit requires manual approval (default automatic cap: 0).</p>
+                <p className="note">Ask {account.label} to let you owe it {meta.symbol} without collateral, up to this amount. As a rule a person at the hub decides.</p>
               </details>
             </div>
             <div className="mode-grid">
@@ -375,10 +375,10 @@ export function ManageSheet({
             disabled={account.disputed || busy || !commandReady || meta.verified !== true || !creditText.trim()}
             onClick={() =>
               void run('Credit requested. The answer of the bank appears on this tab', async () => {
-                if (meta.verified !== true) throw new Error('Token metadata unavailable from Depository');
+                if (meta.verified !== true) throw new Error('The network has not confirmed this currency yet. Try again in a moment.');
                 const value = parseAmount(creditText, meta.decimals);
-                if (value <= 0n) throw new Error('Enter a positive amount');
-                if (!wallet.signerId) throw new Error('No signer for this entity');
+                if (value <= 0n) throw new Error('Enter an amount above zero.');
+                if (!wallet.signerId) throw new Error('This wallet cannot sign here.');
                 await requestCreditFromHub({
                   entityId: wallet.entityId,
                   signerId: wallet.signerId,
@@ -400,7 +400,7 @@ export function ManageSheet({
       {tab === 'token' ? (
         <div className="fade-in">
           {addable.length === 0 ? (
-            <p className="note">{catalog.length === 0 ? 'The assets of this network are not loaded yet.' : 'All tokens active.'}</p>
+            <p className="note">{catalog.length === 0 ? 'The assets of this network are not loaded yet.' : 'This account already has every currency.'}</p>
           ) : (
             <div className="field">
               <span className="field-label">Token</span>
@@ -427,13 +427,13 @@ export function ManageSheet({
             disabled={account.disputed || busy || !commandReady || addTokenId === null}
             onClick={() => {
               if (addTokenId === null) return;
-              void run(`${metaOf(addTokenId).symbol} lane proposed`, async () => {
+              void run(`Asked for ${metaOf(addTokenId).symbol}. It appears when the other side agrees.`, async () => {
                 await send([buildAddTokenTx(counterpartyId, addTokenId)]);
               });
             }}
             data-testid="add-token-submit"
           >
-            {busy ? 'Proposing…' : 'Add token'}
+            {busy ? 'Sending…' : 'Add token'}
           </button>
         </div>
       ) : null}

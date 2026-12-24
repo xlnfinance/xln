@@ -40,33 +40,31 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 					) : dispute.phase === 'active' ? (
 						<>
 							<p className="note st-dispute" style={{ marginBottom: 10 }}>
-								Dispute {dispute.observedOnChain ? 'in Jurisdiction' : 'queued'} · started by {dispute.startedByUs ? 'you' : account.label}
+								Dispute {dispute.observedOnChain ? 'open' : 'not confirmed yet'} · started by {dispute.startedByUs ? 'you' : account.label}
 							</p>
 							<DisputeFinalization dispute={dispute} waitsUntil={waitsUntil} finalizationReady={finalizationReady} commandReady={commandReady}
 								commandReadyReason={commandReadyReason} busy={busy}
-								onFinalize={() => void run('Finalization requested. This page shows whether it is queued or must wait.', async () => { await send([buildDisputeFinalizeTx(counterpartyId)]); })} />
+								onFinalize={() => void run('Asked to end the dispute. This page shows whether it is in your batch or must wait.', async () => { await send([buildDisputeFinalizeTx(counterpartyId)]); })} />
 						</>
 					) : dispute.phase === 'queued' ? (
 						<>
 							<p className="note st-dispute" style={{ marginBottom: 10 }}>
-								Dispute start queued
+								The dispute waits for your signature
 							</p>
 							<p className="note">
-								This account is frozen and the Jurisdiction dispute start sits in your batch. Sign and send the batch from Home; the Jurisdiction then opens the challenge
-								window.
+								This account is frozen. Sign and send the batch on Home; then the time to answer starts.
 							</p>
 							<button type="button" className="btn primary" onClick={() => { onClose(); navigate('/'); }} data-testid="dispute-go-batch">
-								Go to batch &amp; sign
+								Open the batch
 							</button>
 						</>
 					) : dispute.phase === 'sent' ? (
 						<>
 							<p className="note st-dispute" style={{ marginBottom: 10 }}>
-								Dispute start sent
+								The dispute is sent
 							</p>
 							<p className="note">
-								The batch with the dispute start went to the Jurisdiction. The account stays frozen; the challenge window and the finalize step appear once the
-								runtime observes DisputeStarted.
+								This account stays frozen. Once the network confirms the dispute, you see here until when it can be answered and how to end it.
 							</p>
 						</>
 					) : dispute.phase === 'preparing' ? (
@@ -75,8 +73,7 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 								Preparing the dispute
 							</p>
 							<p className="note">
-								Traffic on this account is frozen and open orders are being withdrawn. The Jurisdiction dispute start joins your batch as soon as the evidence is
-								stable.
+								This account is frozen and your open orders are being withdrawn. The dispute joins your batch right after that.
 							</p>
 						</>
 					) : (() => {
@@ -86,25 +83,25 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 							<>
 								<div className="field-head" style={{ marginBottom: 10 }}>
 									<span className="note" style={{ margin: 0 }}>
-										Freezes account, pulls hub orders, and stages Jurisdiction exit. Permanent.
+										Closes this account for good. Payments stop, your open orders here are withdrawn, and the network pays you out.
 									</span>
 									<details className="ux-help">
 										<summary>?</summary>
 										<ol className="note" style={{ margin: '6px 0 0', paddingLeft: 18, display: 'grid', gap: 4 }} data-testid="dispute-window-note">
-											<li>Confirming queues the latest mutually signed page into your Home batch.</li>
+											<li>The last balance you both signed goes into your batch on Home. Nothing is sent until you sign the batch.</li>
 											<li>
-												{account.label} has <b>{formatDuration(safety.theirResponseSeconds)}</b> to answer
+												Then {account.label} has <b>{formatDuration(safety.theirResponseSeconds)}</b> to answer
 												{totalWindowSeconds > safety.theirResponseSeconds
-													? ` (${formatDuration(totalWindowSeconds)} total window)`
+													? ` (${formatDuration(totalWindowSeconds)} for both sides together)`
 													: ''}.
 											</li>
-											<li>At timeout, finalize with gas: collateral and available debtor reserve pay out; unpaid excess becomes debt.</li>
+											<li>After that you end the dispute and pay the network fee. The collateral is paid out, then the reserve of the side that owes. What is still missing becomes a debt.</li>
 										</ol>
 									</details>
 								</div>
 								<div className="dispute-figures" data-testid="dispute-figures">
 									<div className="kv">
-										<span className="k">Enforceable in Jurisdiction</span>
+										<span className="k">Secured by collateral</span>
 										<span className="v num st-settled">{formatUsd(safety.securedUsd)}</span>
 									</div>
 									<div className="kv">
@@ -120,28 +117,28 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 									{account.frameHeight > 0 ? (
 										<div className="kv stack" data-testid="dispute-state-age">
 											<span className="k">
-												Last state you both signed · {formatMoment(account.doc.currentFrame.timestamp)} ({timeAgo(account.doc.currentFrame.timestamp)})
+												Last balance you both signed · {formatMoment(account.doc.currentFrame.timestamp)} ({timeAgo(account.doc.currentFrame.timestamp)})
 											</span>
 											<span className="v">
-												The dispute uses this state. If you restored an old backup, later payments can be missing here: {account.label} can answer with
-												the newer state, and the Jurisdiction then pays by that one.
+												The dispute uses this balance. If you restored an old backup, later payments can be missing here: {account.label} can answer with
+												the newer balance, and the network then pays by that one.
 											</span>
 										</div>
 									) : null}
 									<div className="kv">
-										<span className="k">Their answer window</span>
+										<span className="k">Their time to answer</span>
 										<span className="v num">{formatDuration(safety.theirResponseSeconds)}</span>
 									</div>
 									{totalWindowSeconds > safety.theirResponseSeconds ? (
 										<div className="kv">
-											<span className="k">Total challenge window</span>
+											<span className="k">Both sides together</span>
 											<span className="v num">{formatDuration(totalWindowSeconds)}</span>
 										</div>
 									) : null}
 								</div>
 								{!safety.canDisputeAlone ? (
 									<p className="note st-dispute" role="alert" style={{ marginBottom: 12 }} data-testid="dispute-unsigned">
-										{account.label} has not signed this account yet, so there is no signed page to take to the Jurisdiction. Nothing is frozen and no money moved. Wait for{' '}
+										{account.label} has not signed this account yet, so there is no signed balance to dispute with. Nothing is frozen and no money moved. Wait for{' '}
 										{account.label} to answer, then try again.
 									</p>
 								) : null}
@@ -151,13 +148,13 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 										className="btn danger"
 										disabled={busy || !safety.canDisputeAlone}
 										testId="dispute-prepare"
-										holdingLabel="Holding · Freeze & queue dispute…"
+										holdingLabel="Keep holding to freeze this account…"
 										onHoldComplete={() => {
 											if (!commandReady) {
 												setConfirmDispute(true);
 												return;
 											}
-											void run('Dispute queued in your Home batch', async () => {
+											void run('Account frozen. The dispute joins your batch on Home.', async () => {
 												await send([buildPrepareDisputeTx(counterpartyId)]);
 											});
 										}}
@@ -167,8 +164,8 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 									</HoldConfirmButton>
 								) : (
 									<div className="actions">
-										<button type="button" className="btn primary danger" disabled={busy || !commandReady || !safety.canDisputeAlone} onClick={() => void run('Dispute queued in your Home batch', async () => { await send([buildPrepareDisputeTx(counterpartyId)]); })} data-testid="dispute-prepare-confirm">
-											{busy ? 'Preparing…' : 'Yes, freeze & queue dispute'}
+										<button type="button" className="btn primary danger" disabled={busy || !commandReady || !safety.canDisputeAlone} onClick={() => void run('Account frozen. The dispute joins your batch on Home.', async () => { await send([buildPrepareDisputeTx(counterpartyId)]); })} data-testid="dispute-prepare-confirm">
+											{busy ? 'Freezing…' : 'Freeze and start the dispute'}
 										</button>
 										<button type="button" className="btn ghost" disabled={busy} onClick={() => setConfirmDispute(false)}>
 											Keep the account

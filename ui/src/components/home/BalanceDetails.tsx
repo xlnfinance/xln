@@ -28,7 +28,7 @@ export function BalanceDetails({ wallet, token, lending }: {
       key: 'secured' as const,
       id: 'home-secured',
       label: 'Collateral-backed',
-      description: 'Locked in Depository',
+      description: 'Locked for you in the XLN contract',
     },
     {
       visible: places.accounts,
@@ -37,7 +37,7 @@ export function BalanceDetails({ wallet, token, lending }: {
       id: 'home-risk',
       /* Preserve exact label contract asserted by E2E (e2e-repeat-faucet.spec.ts). */
       label: 'At risk',
-      description: 'Counterparty credit',
+      description: 'Owed to you without collateral',
     },
     {
       visible: places.onchain,
@@ -45,20 +45,20 @@ export function BalanceDetails({ wallet, token, lending }: {
       key: 'onchain' as const,
       id: 'home-onchain',
       label: 'Jurisdiction',
-      description: 'Direct balance',
+      description: 'In your own address',
     },
     {
       visible: places.reserve,
       kind: 'reserve' as const,
       key: 'reserve' as const,
       id: 'home-reserve',
-      label: 'Contract reserve',
-      description: 'Unallocated depository',
+      label: 'Reserve',
+      description: 'Held for you in the XLN contract',
     },
   ].filter(part => part.visible);
   return (
     <section className="wallet-breakdown" aria-label="Balance breakdown" data-testid="home-balance-breakdown">
-      <h3 className="caps">Collateral &amp; Custody</h3>
+      <h3 className="caps">Where your money is</h3>
       <Bar segments={parts.map(part => ({ usd: amount(part.key), kind: part.kind }))} height={8} />
       <div className="balance-parts">
         {parts.map(part => (
@@ -83,7 +83,7 @@ export function BalanceDetails({ wallet, token, lending }: {
               ? `${formatAmount(owedToken, meta.decimals, meta.decimals)} ${meta.symbol}`
               : formatUsd(owed)}
           </strong>
-          {' · deducted from net balance'}
+          {' · already subtracted from your balance'}
         </p>
       )}
       {places.reserve && amount('pending') > 0 && (

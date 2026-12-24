@@ -74,7 +74,7 @@ test('each exercise switches baseline with the active entity; Company retains it
 });
 
 test('Cover explains when the active company has no hub account', () => {
-  expect(chapter('cover').skipReason?.(context())).toContain('Select your original personal wallet');
+  expect(chapter('cover').skipReason?.(context())).toContain('Switch to your personal wallet');
   expect(
     chapter('cover').skipReason?.(context({ wallet: wallet({ accounts: [account({ isHub: false })] }) })),
   ).toBeTruthy();

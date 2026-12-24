@@ -98,7 +98,7 @@ export function Desk() {
               className="icon-btn"
               onClick={() => navigate('/sovereignty')}
               aria-label="Security and recovery"
-              title="Keys, proofs, what is at risk"
+              title="Security and recovery"
             >
               <Icon name="shield" size={17} />
             </button>
@@ -115,7 +115,7 @@ export function Desk() {
           </div>
         </div>
         <div className="card">
-          <div className="k">Enforceable</div>
+          <div className="k">Secured on the network</div>
           <div className="v num" style={{ color: 'var(--reserve)' }}>
             {formatUsd(wallet.usd.onchain + wallet.usd.reserve + wallet.usd.secured)}
           </div>
@@ -127,13 +127,13 @@ export function Desk() {
           </div>
         </div>
         <div className="card">
-          <div className="k">Instant send · receive</div>
+          <div className="k">Can send · can receive</div>
           <div className="v num" style={{ fontSize: 18 }}>
             {formatUsd(wallet.usd.sendCapacity)} · {formatUsd(wallet.usd.receiveCapacity)}
           </div>
         </div>
         <div className="card" data-testid="desk-revenue">
-          <div className="k">MML edge · Routing fees</div>
+          <div className="k">Direct balances (MML) · Routing fees</div>
           <div className="v num" style={{ fontSize: 18 }}>
             {formatUsd(wallet.usd.mmlExposure)} · {formatUsd(wallet.usd.feesEarned)}
           </div>
@@ -147,7 +147,7 @@ export function Desk() {
             <table className="desk-table" data-testid="desk-table">
               <thead>
                 <tr>
-                  <th>Account · lane</th>
+                  <th>Account · currency</th>
                   <th>Position</th>
                   <th>Secured</th>
                   <th>At risk</th>
@@ -265,7 +265,7 @@ export function Desk() {
               ))}
               {recent.error ? <p role="alert" className="note">{recent.error}</p> : null}
               {movements.length === 0 && !recent.error ? (recent.loading ? <Loading rows={3} label="Loading activity…" />
-                : <p className="note" style={{ padding: '6px 0' }}>Quiet so far.</p>) : null}
+                : <p className="note" style={{ padding: '6px 0' }}>No activity yet.</p>) : null}
             </div>
             <div>
               {hub ? (

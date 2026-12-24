@@ -14,9 +14,9 @@ export function DisputeProtection({ towers, seed }: { towers: string[]; seed: st
         Dispute protection
       </h3>
       <p className="note">
-        Only you can respond in the first half. Your tower can help in the second.
-        While it is open, this wallet sends updated proofs for accepted accounts, also after a reload.
-        New accounts, permission changes and expired receipts require another appointment.
+        In the first half of the time to answer a dispute only you can answer. In the second half your tower can do it for
+        you. The open wallet sends it new proofs by itself. Press the button again after you open an account or change its
+        rules, and when a receipt has ended.
       </p>
       {accounts.length > 0 && (
         <details data-testid="protection-scope">
@@ -26,9 +26,9 @@ export function DisputeProtection({ towers, seed }: { towers: string[]; seed: st
       )}
       <p className="note" data-testid="protection-state">
         {accepted
-          ? `${accepted} account appointment receipts received`
-          : 'No account is appointed yet'}
-        . A receipt confirms acceptance, not a successful Jurisdiction response.
+          ? `Accounts that a tower protects: ${accepted}`
+          : 'No tower protects an account yet'}
+        . A receipt says that the tower took the job, not that it has answered a dispute.
       </p>
       <button
         className="btn quiet"
@@ -37,35 +37,35 @@ export function DisputeProtection({ towers, seed }: { towers: string[]; seed: st
         onClick={() => void syncProtection({ towers, accounts })}
         data-testid="protection-appoint"
       >
-        {busy ? 'Appointing…' : receipts.length ? 'Update account protection' : towers.length === 0 ? 'Appoint dispute protection · add a tower first' : 'Appoint dispute protection'}
+        {busy ? 'Asking the tower…' : receipts.length ? 'Update the protection' : towers.length === 0 ? 'Let the tower answer disputes · add a tower first' : 'Let the tower answer disputes'}
       </button>
       {errors.length ? (
         <div className="note issue" role="alert">
           <ErrorText message={errors.join(' · ')} />
         </div>
       ) : null}
-      {receipts.some(row => !row.automaticResponseEnabled) && <p className="note issue" role="alert">Automatic dispute response is disabled on an appointed tower. Keep your wallet online.</p>}
+      {receipts.some(row => !row.automaticResponseEnabled) && <p className="note issue" role="alert">One of your towers does not answer disputes by itself now. Keep your wallet online.</p>}
       {receipts.map(row => (
         <details key={`${row.url}:${row.receipt.lookupKey}`} style={{ marginTop: 12 }}>
           <summary>
             {row.ended ? 'Stopped · ' : ''}Account proof #{row.proofNonce} · {row.url}
           </summary>
           <dl className="note" style={{ overflowWrap: 'anywhere' }}>
-            <dt>Automatic response</dt>
-            <dd>{row.automaticResponseEnabled ? 'Tower reports response worker enabled' : 'DISABLED on this tower — receipt storage alone does not protect you'}</dd>
-            <dt>Watched entity</dt>
+            <dt>Answers by itself</dt>
+            <dd>{row.automaticResponseEnabled ? 'Yes, the tower says' : 'No. A stored receipt alone does not protect you'}</dd>
+            <dt>Protected entity</dt>
             <dd className="mono">{row.entityId}</dd>
-            <dt>Counterparty</dt>
+            <dt>The other side</dt>
             <dd className="mono">{row.counterparty}</dd>
             <dt>Proof hash</dt>
             <dd className="mono">{row.proofHash}</dd>
-            <dt>Response window</dt>
-            <dd>Final {row.windowSeconds} seconds</dd>
-            <dt>Receipt expires</dt>
+            <dt>The tower may answer</dt>
+            <dd>In the last {row.windowSeconds} seconds</dd>
+            <dt>Receipt ends</dt>
             <dd>{new Date(row.receipt.expiresAt ?? 0).toLocaleString()}</dd>
             <dt>Backup hash</dt>
             <dd className="mono">{row.receipt.bundleHash}</dd>
-            <dt>Accepted at frame</dt>
+            <dt>Taken at state</dt>
             <dd>#{row.receipt.height}</dd>
           </dl>
         </details>

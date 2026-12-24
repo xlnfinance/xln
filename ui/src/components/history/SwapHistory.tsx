@@ -24,18 +24,18 @@ function OrderRecord({ order }: { order: Order }) {
   return <details className="card" data-testid="swap-history-order">
     <summary>
       <strong>{getTokenMeta(order.giveTokenId).symbol} → {getTokenMeta(order.wantTokenId).symbol}</strong>
-      <span className="note"> · {order.closed ? 'Closed' : order.cancelRequested ? 'Cancellation requested' : 'Open'} · {order.resolves.length} {order.resolves.length === 1 ? 'execution' : 'executions'}</span>
+      <span className="note"> · {order.closed ? 'Closed' : order.cancelRequested ? 'Cancellation requested' : 'Open'} · {order.resolves.length} {order.resolves.length === 1 ? 'trade' : 'trades'}</span>
     </summary>
     <div className="kv"><span className="k">Requested</span><span className="v num">{amount(order.originalGiveAmount, order.giveTokenId)} → {amount(order.originalWantAmount, order.wantTokenId)}</span></div>
     {order.liveGiveAmount !== null && <div className="kv"><span className="k">Remaining</span><span className="v num">{amount(order.liveGiveAmount, order.giveTokenId)}</span></div>}
     {order.resolves.map((fill, index) => <div key={`${fill.height}:${index}`} className="card">
-      <div className="caps">{fill.cancelRemainder && filled < order.originalGiveAmount ? 'Remainder cancelled' : 'Execution'}{proMode ? ` · frame #${fill.height}` : ''}</div>
+      <div className="caps">{fill.cancelRemainder && filled < order.originalGiveAmount ? 'Remainder cancelled' : 'Trade'}{proMode ? ` · frame #${fill.height}` : ''}</div>
       <div className="kv"><span className="k">Gave</span><span className="v num" data-field="gave" data-amount={fill.giveAmount.toString()}>{amount(fill.giveAmount, order.giveTokenId)}</span></div>
       <div className="kv"><span className="k">Received</span><span className="v num" data-field="received" data-amount={fill.wantAmount.toString()}>{amount(fill.wantAmount, order.wantTokenId)}</span></div>
       {fill.feeAmount > 0n && <div className="kv"><span className="k">Fee</span><span className="v num" data-field="fee" data-amount={fill.feeAmount.toString()}>{amount(fill.feeAmount, order.wantTokenId)}</span></div>}
       {fill.comment && <p className="note">{cancelledByOwner(fill.comment) ? 'You cancelled it.' : closeReasonText(fill.comment)}</p>}
     </div>)}
-    {order.resolves.length === 0 && <p className="note">No execution recorded.</p>}
+    {order.resolves.length === 0 && <p className="note">Nothing was traded.</p>}
     <div className="kv"><span className="k">Order</span><CopyId value={order.offerId} label="Order ID" /></div>
     {proMode && <p className="note">Account frames #{order.createdHeight}–{order.lastUpdatedHeight}. Executed amounts come from stored records; requested amounts are not fills.</p>}
   </details>;

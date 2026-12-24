@@ -30,9 +30,9 @@ export function HomeAside({ wallet }: { wallet: WalletView }) {
   const navigate = useNavigate();
   const disputedCount = wallet.accounts.filter(hasOpenDispute).length;
   const resources: Array<{ to: string; icon: IconName; title: string }> = [
-    { to: '/sovereignty', icon: 'shield', title: 'Security & Watchtower' },
-    { to: '/lend', icon: 'bank', title: 'Lending & Savings' },
-    { to: '/assets', icon: 'wallet', title: 'Assets & Reserve' },
+    { to: '/sovereignty', icon: 'shield', title: 'Security and recovery' },
+    { to: '/lend', icon: 'bank', title: 'Lending' },
+    { to: '/assets', icon: 'wallet', title: 'Assets' },
     { to: '/ownership', icon: 'accounts', title: 'Ownership' },
   ];
 
@@ -41,7 +41,7 @@ export function HomeAside({ wallet }: { wallet: WalletView }) {
       <RecoveryCoverageCard wallet={wallet} disputedCount={disputedCount} />
 
       <section className="side-card">
-        <h3 className="side-title">Modules</h3>
+        <h3 className="side-title">More</h3>
         <div className="resources">
           {resources.map(resource => (
             <button key={resource.to} type="button" className="resource" onClick={() => navigate(resource.to)}>

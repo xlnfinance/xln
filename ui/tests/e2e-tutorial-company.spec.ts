@@ -125,7 +125,7 @@ test(
     await entry.click();
     await flowStep('Open the shares lesson and check the board.');
     await page.getByTestId('tour-chapter').selectOption('shares');
-    await expect(page.getByTestId('board')).toContainText('1 of 1 voting weight');
+    await expect(page.getByTestId('board')).toContainText('1 of 1 votes');
     await verifyRegisteredBoard(page, entityId, [signer]);
     const boardroom = page.getByTestId('boardroom-panel');
     await flowStep('Open the boardroom and look at the board change.');
@@ -134,7 +134,7 @@ test(
     const rotate = boardroom.getByTestId('boardroom-toggle-rotation');
     await rotate.click();
     await expect(boardroom.getByLabel('Director 1 address')).toHaveValue(signer);
-    await expect(boardroom.getByLabel('Quorum threshold')).toHaveValue('1');
+    await expect(boardroom.getByLabel('Votes needed')).toHaveValue('1');
     await rotate.click();
     const company = page.getByTestId('organization-identity');
     await expect(company.getByTestId('organization-name')).toHaveText(name);
@@ -167,7 +167,7 @@ test(
     await flowStep('See the shares on the Assets screen.');
     await page.getByTestId('nav-manage').locator('visible=true').first().click();
     await page.getByTestId('manage-assets').click();
-    await expect(page.getByTestId('external-wallet')).toContainText('external NFT and share balances are not shown here');
+    await expect(page.getByTestId('external-wallet')).toContainText('shares and NFTs in this address are not shown');
     await expect(page.getByTestId('external-wallet')).not.toContainText('EXTERNAL_WALLET_SNAPSHOT_RPC_ERROR');
     expect(consoleErrors.filter(message => message.includes('same key'))).toEqual([]);
     await flowStep('Another person opens a wallet on the same chain.');
@@ -219,7 +219,7 @@ async function approveOnPhone(phone: Page, request: string, name: string) {
   const join = phone.getByTestId('board-join');
   await expect(join.getByTestId('board-invite')).toHaveValue(request);
   await expect(join).toContainText(name);
-  await expect(join).toContainText('Required voting weight · 2');
+  await expect(join).toContainText('Votes needed · 2');
   await join.getByTestId('board-consent-sign').click();
   const signature = join.getByTestId('board-signature');
   await expect(signature).toHaveValue(/^0x[0-9a-f]{130}$/);
@@ -257,7 +257,7 @@ async function connectDevice(page: Page, phone: Page, entityId: string, name: st
   await scanQr(code, join);
   const review = join.getByTestId('board-device-review');
   await expect(review).toContainText(name, { timeout: 15_000 });
-  await expect(review).toContainText('Required voting weight · 2');
+  await expect(review).toContainText('Votes needed · 2');
   await review.getByTestId('board-device-join').click();
   // The personal wallet is still active. The status follows what this device has of the board, even if that is nothing yet.
   const status = review.getByTestId('board-device-status');
@@ -342,12 +342,12 @@ test(
       const form = page.getByTestId('entity-formation');
       await expect(form.getByTestId('formation-signer')).toHaveAttribute('data-signer-id', owner);
       await expect(form.getByLabel('Director 2 address')).toHaveValue(partner);
-      await expect(form.getByLabel('Quorum threshold')).toHaveValue('2');
+      await expect(form.getByLabel('Votes needed')).toHaveValue('2');
       await expect(form.getByTestId('formation-board-donut')).toContainText('2 / 2');
-      await form.getByLabel('Quorum threshold').fill('3');
+      await form.getByLabel('Votes needed').fill('3');
       await expect(request).toHaveCount(0);
       await expect(submit).toBeDisabled();
-      await form.getByLabel('Quorum threshold').fill('2');
+      await form.getByLabel('Votes needed').fill('2');
       await expect(cosigner).toHaveValue(partner);
 
       await flowStep('The second director signs an invitation that is then edited: it is void.');
@@ -392,7 +392,7 @@ test(
       await expect(pending).toHaveCount(0);
       await flowStep('One director alone cannot act for the company.');
       await page.getByRole('button', { name: 'Open governance', exact: true }).click();
-      await expect(page.getByTestId('board')).toContainText('2 of 2 voting weight');
+      await expect(page.getByTestId('board')).toContainText('2 of 2 votes');
       await verifyRegisteredBoard(page, entityId, [owner, partner]);
       // Board consent registers the charter. The first signer still cannot act alone.
       await expect(page.getByTestId('boardroom-syncing-note')).toContainText('Waiting for quorum');

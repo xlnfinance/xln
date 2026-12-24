@@ -126,9 +126,9 @@ export function BoardQuorumDonut({
       <div className="quorum-legend">
         <p className="quorum-headline">
           {!validThreshold
-            ? 'Enter positive weights and threshold'
+            ? 'Enter votes above zero'
             : directors.length === 1
-              ? '1 signer · sole approval'
+              ? '1 signer decides alone'
               : `${directors.length} signers · ${threshold} of ${total} votes needed`}
         </p>
         <ul className="quorum-pills">
