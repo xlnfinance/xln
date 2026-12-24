@@ -100,16 +100,13 @@ const GUIDE_VISIBLE_KEY = 'xln-ui-guide-visible';
 const GUIDE_DOCK_KEY = 'xln-ui-guide-dock';
 const USD_PER_PX_KEY = 'xln-ui-usd-per-px';
 const SCALE_MODE_KEY = 'xln-ui-scale-mode';
-/** Track the auto scale fits the largest balance into: the hero bar on desktop, the screen width on a phone. */
-const AUTO_FIT_PX = 560;
-const autoFitPx = (): number =>
-  Math.min(AUTO_FIT_PX, Math.max(240, (typeof window === 'undefined' ? AUTO_FIT_PX : window.innerWidth) - 56));
 const PLACES_KEY = 'xln-ui-places';
+const PLAIN_BARS_KEY = 'xln-ui-plain-bars';
 const KEPT_TERMS_KEY = 'xln-ui-kept-terms';
 const HIDDEN_ORDERS_KEY = 'xln-ui-hidden-orders';
 
-export const USD_PER_PX_MIN = 1;
-export const USD_PER_PX_MAX = 1000;
+export const USD_PER_PX_MIN = 0.01;
+export const USD_PER_PX_MAX = 1_000_000;
 const USD_PER_PX_DEFAULT = 10;
 
 const getStoredItem = (key: string): string | null =>
@@ -256,9 +253,12 @@ type AppState = {
   scaleMode: ScaleMode;
   setUsdPerPx: (usdPerPx: number) => void;
   setScaleMode: (mode: ScaleMode) => void;
-  /** Home reports its largest bar; in auto mode the scale follows it. */
-  fitScale: (maxUsd: number, trackPx?: number) => void;
+  /** The bars on the screen need at least this many dollars for one pixel; in auto mode the scale follows them. */
+  fitScale: (usdPerPx: number) => void;
 
+  /** The green bars of Reserve and External on-chain, where the whole amount is always secured. */
+  plainBars: boolean;
+  setPlainBars: (visible: boolean) => void;
   places: PlaceVisibility;
   setPlaceVisible: (place: PlaceKey, visible: boolean) => void;
 
@@ -388,10 +388,12 @@ export const useApp = create<AppState>((set, get) => ({
     localStorage.setItem(SCALE_MODE_KEY, mode);
     set({ scaleMode: mode });
   },
-  fitScale: (maxUsd, trackPx) => {
-    if (get().scaleMode !== 'auto' || !(maxUsd > 0)) return;
-    const usdPerPx = niceUsdPerPx(maxUsd, trackPx ?? autoFitPx());
-    if (usdPerPx === get().usdPerPx) return;
+  fitScale: needed => {
+    const shown = get().usdPerPx;
+    if (get().scaleMode !== 'auto' || !(needed > 0)) return;
+    const usdPerPx = niceUsdPerPx(needed, 1);
+    // A balance that moves around a step must not make every bar jump forth and back.
+    if (usdPerPx === shown || (usdPerPx < shown && niceUsdPerPx(needed * 1.1, 1) === shown)) return;
     applyUsdPerPx(usdPerPx);
     set({ usdPerPx });
   },
@@ -403,6 +405,11 @@ export const useApp = create<AppState>((set, get) => ({
     set({ usdPerPx, scaleMode: 'fixed' });
   },
 
+  plainBars: getStoredItem(PLAIN_BARS_KEY) !== 'false',
+  setPlainBars: visible => {
+    localStorage.setItem(PLAIN_BARS_KEY, String(visible));
+    set({ plainBars: visible });
+  },
   places: readInitialPlaces(),
   setPlaceVisible: (place, visible) => {
     const places = { ...get().places, [place]: visible };

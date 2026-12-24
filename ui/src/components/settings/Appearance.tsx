@@ -20,6 +20,8 @@ export function Appearance() {
   const design = useApp(s => s.design);
   const setDesign = useApp(s => s.setDesign);
   const setTheme = useApp(s => s.setTheme);
+  const plainBars = useApp(s => s.plainBars);
+  const setPlainBars = useApp(s => s.setPlainBars);
   return (
     <>
       <div className="setting">
@@ -122,6 +124,20 @@ export function Appearance() {
           checked={showGuide}
           onChange={event => setShowGuide(event.target.checked)}
           aria-label="Show xln guide"
+        />
+      </label>
+
+      <label className="setting">
+        <span>
+          <span className="t">Bars of Reserve and External on-chain</span>
+          <span className="s" style={{ display: 'block' }}>This money is always fully yours, so its bar is all green.</span>
+        </span>
+        <input
+          type="checkbox"
+          data-testid="settings-plain-bars"
+          checked={plainBars}
+          onChange={event => setPlainBars(event.target.checked)}
+          aria-label="Show bars of Reserve and External on-chain"
         />
       </label>
 

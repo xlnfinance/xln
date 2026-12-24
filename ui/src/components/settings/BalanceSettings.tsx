@@ -1,14 +1,14 @@
 import { Bar } from '../Bars';
 import { clampUsdPerPx, USD_PER_PX_MAX, USD_PER_PX_MIN, useApp, type PlaceKey } from '../../runtime/store';
 
-const PRESETS = [1, 2, 5, 10, 25, 100, 1000];
+const PRESETS = [0.1, 1, 2, 5, 10, 25, 100, 1000];
 const LOG_MIN = Math.log10(USD_PER_PX_MIN);
 const LOG_MAX = Math.log10(USD_PER_PX_MAX);
 
 const sliderToUsd = (value: number): number =>
   clampUsdPerPx(Math.pow(10, LOG_MIN + ((LOG_MAX - LOG_MIN) * value) / 1000));
 const usdToSlider = (usd: number): number => Math.round(((Math.log10(usd) - LOG_MIN) / (LOG_MAX - LOG_MIN)) * 1000);
-const roundUsd = (usd: number): number => (usd >= 10 ? Math.round(usd) : Math.round(usd * 10) / 10);
+const roundUsd = (usd: number): number => (usd >= 10 ? Math.round(usd) : Number(usd.toPrecision(2)));
 
 const PLACES: Array<{ key: PlaceKey; title: string; detail: string }> = [
   {
@@ -88,7 +88,7 @@ export function BalanceSettings() {
               type="button"
               className={scaleMode === 'auto' ? 'active' : ''}
               onClick={() => setScaleMode('auto')}
-              title="Fit the largest bar on Home to the track"
+              title="Fit the longest bar on the screen"
             >
               Auto
             </button>

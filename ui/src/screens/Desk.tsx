@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useMemo } from 'react';
 import { PageHead } from '../components/PageHead';
 import { useNavigate } from 'react-router-dom';
 import { Bar, DeltaBar, Legend } from '../components/Bars';
@@ -34,7 +34,6 @@ export function Desk() {
   const entityId = useApp(s => s.activeEntityId);
   const usdPerPx = useApp(s => s.usdPerPx);
   const proMode = useApp(s => s.proMode);
-  const fitScale = useApp(s => s.fitScale);
   const wallet = useWallet(entityId);
   const partial = usePartialBalance(wallet);
   const accountIds = useMemo(() => wallet.accounts.map(account => account.counterpartyId), [wallet.accounts]);
@@ -56,12 +55,6 @@ export function Desk() {
     () => wallet.accounts.flatMap(account => account.tokens.map(token => ({ account, token }))),
     [wallet.accounts],
   );
-  const largest = useMemo(
-    () => Math.max(position.net, ...lanes.map(({ account, token }) => account.disputed ? 0 : usdOf(token.tokenId, token.derived.totalCapacity))),
-    [position.net, lanes],
-  );
-  useEffect(() => fitScale(largest), [largest, fitScale]);
-
   const money = (tokenId: number, value: bigint): string => formatMoney(value, getTokenMeta(tokenId).decimals);
 
   return (
