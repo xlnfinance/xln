@@ -959,11 +959,6 @@ details[open] > summary::before {
 	min-width: 0;
 }
 
-.desk-stack .desk-grid {
-	grid-template-columns: minmax(0, 1fr) 360px;
-	gap: 16px;
-}
-
 .error-text details {
 	margin-top: 4px;
 	font-size: 12px;
@@ -1076,6 +1071,7 @@ details[open] > summary::before {
 .desk-actions {
 	margin: 0;
 	align-items: center;
+	max-width: calc(100vw - 2 * var(--page));
 }
 
 .dispute-figures {

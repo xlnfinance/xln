@@ -1633,7 +1633,7 @@ textarea.input.boxed {
 .desk-grid {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) 360px;
-	gap: 18px;
+	gap: 16px;
 	align-items: start;
 }
 .desk-table {
@@ -1707,9 +1707,9 @@ textarea.input.boxed {
 	overflow: hidden;
 }
 .desk-grid .card + .card {
-	margin-top: 16px;
+	margin: 0;
 }
-@media (max-width: 1200px) {
+@media (max-width: 1100px) {
 	.desk-grid {
 		grid-template-columns: minmax(0, 1fr);
 	}
