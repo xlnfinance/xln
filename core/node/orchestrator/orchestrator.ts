@@ -138,7 +138,7 @@ import {
   toPublicJurisdictionsPayload,
   type OrchestratorJurisdictionsConfig,
 } from './j-select/jurisdictions';
-import { rpcSlotOfPublicPath, rpcUrlEnv, rpcUrlFlag, secondaryRpcSlots } from './j-select/rpc-slots';
+import { rpcSlotOfPublicPath, rpcUrlEnv, rpcUrlFlag, secondaryRpcSlots } from '../network/rpc-slots';
 import { createOrchestratorProxyHandlers, proxyNativeRest } from './proxy';
 import { createHubApiRoutes } from './hub/hub-api-routes';
 import { maybeHandleOrchestratorDebugApi } from './debug-api';

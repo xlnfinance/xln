@@ -1,4 +1,4 @@
-import { rpcSlotOfLocalPath, rpcSlotOfPublicPath } from '../../../orchestrator/j-select/rpc-slots';
+import { rpcSlotOfLocalPath, rpcSlotOfPublicPath } from '../../../network/rpc-slots';
 import { getJurisdictionIdentityRef } from '../../../../jurisdiction/machine/jurisdiction-runtime';
 import { requireBoundaryRecord } from '../../../../protocol/boundary-validation';
 import { selectPredeployedJurisdiction } from './predeployed-jurisdiction';

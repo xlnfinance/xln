@@ -1,4 +1,4 @@
-import { rpcSlotOfPublicPath } from '../j-select/rpc-slots';
+import { rpcSlotOfPublicPath } from '../../network/rpc-slots';
 import { createRequestSlots } from '../../api/server/network/gossip-admission';
 import { resolveRequestClientIp } from '../../api/server/network/relay-direct';
 import { ORCHESTRATOR_JSON_HEADERS } from '../hub/operator-access';

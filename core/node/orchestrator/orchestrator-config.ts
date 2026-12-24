@@ -1,5 +1,5 @@
 import { join, resolve } from 'node:path';
-import { isRpcUrlFlag, readRpcUrls } from './j-select/rpc-slots';
+import { isRpcUrlFlag, readRpcUrls } from '../network/rpc-slots';
 import { isLoopbackUrl, normalizeLoopbackUrl } from '../network/p2p/loopback-url';
 import { readPositiveIntegerEnv } from '../../config/environment';
 import { hasCliFlag, readCliOption } from '../../config/cli';

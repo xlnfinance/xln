@@ -25,7 +25,7 @@ import {
   type PrimaryHubJurisdiction,
 } from './jurisdiction-select';
 
-import { rpcPublicPath, rpcSlotOf, secondaryRpcSlots, type RpcUrls } from './rpc-slots';
+import { rpcPublicPath, rpcSlotOf, secondaryRpcSlots, type RpcUrls } from '../../network/rpc-slots';
 
 type AttachExistingJurisdictions = Readonly<{
   primaryKey: string;

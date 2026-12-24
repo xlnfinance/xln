@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 
 import { toPublicJurisdictionsPayload } from '../../../node/orchestrator/j-select/jurisdictions';
 import { selectPrimaryHubJurisdiction } from '../../../node/orchestrator/j-select/jurisdiction-select';
-import { rpcSlotOfPublicPath } from '../../../node/orchestrator/j-select/rpc-slots';
+import { rpcSlotOfPublicPath } from '../../../node/network/rpc-slots';
 
 describe('orchestrator public RPC routes', () => {
   test('accepts exact public RPC proxy paths for rpc through rpc8', () => {

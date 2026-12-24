@@ -1,4 +1,4 @@
-import { rpcSlotOf, type RpcUrls } from './rpc-slots';
+import { rpcSlotOf, type RpcUrls } from '../../network/rpc-slots';
 import type { JurisdictionTransport } from '../../../jurisdiction/adapter/kernel/jurisdiction-loader';
 
 export type HubJurisdictionEntry = Record<string, unknown> & JurisdictionTransport & {

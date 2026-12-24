@@ -1,4 +1,4 @@
-import { normalizeLoopbackUrl } from '../../network/p2p/loopback-url';
+import { normalizeLoopbackUrl } from './p2p/loopback-url';
 
 /**
  * Networks are a list. An entry of jurisdictions.json names its place in it (`/rpc` the first, `/rpc2` the second, and

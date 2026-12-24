@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 
-import { readRpcUrls, rpcSlotOfLocalPath } from '../../j-select/rpc-slots';
+import { readRpcUrls, rpcSlotOfLocalPath } from '../../../network/rpc-slots';
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { keccak256, toUtf8Bytes } from 'ethers';

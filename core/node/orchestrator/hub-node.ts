@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { readRpcUrls, rpcSlotOfLocalPath } from './j-select/rpc-slots';
+import { readRpcUrls, rpcSlotOfLocalPath } from '../network/rpc-slots';
 import { toEntityId } from '../../protocol/identity';
 import { canDeployHubDefaultTokens, ensureTokenCatalog, waitForTokenCatalog } from './hub/node/token-catalog';
 import { importJurisdiction } from './hub/node/import-jurisdiction';

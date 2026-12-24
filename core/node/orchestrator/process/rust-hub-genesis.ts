@@ -1,4 +1,4 @@
-import { rpcSlotOfLocalPath } from '../j-select/rpc-slots';
+import { rpcSlotOfLocalPath } from '../../network/rpc-slots';
 import { decodeUsdReferenceTokens } from '../../../jurisdiction/adapter/kernel/jurisdiction-loader';
 import { verifyUsdReferenceTokens } from '../../../jurisdiction/machine/config/usd-reference-rate';
 import { deriveManagedEntityIdentity } from '../daemon-control';

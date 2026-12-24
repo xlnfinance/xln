@@ -1,5 +1,5 @@
 import { deriveSignerAddressSync } from '../../../account/crypto';
-import { rpcSlotOfLocalPath } from '../j-select/rpc-slots';
+import { rpcSlotOfLocalPath } from '../../network/rpc-slots';
 import {
   jurisdictionTokenIds,
   requireJurisdictionBlockTimeMs,
