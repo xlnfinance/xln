@@ -4,7 +4,7 @@
   background: var(--ledger-paper);
 }
 html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--ledger-ink); }
-.ledger-wallet { background:var(--ledger-paper); font-family: 'Instrument Sans', 'Helvetica Neue', Arial, sans-serif; min-height:100svh; color:var(--ledger-ink); }
+.ledger-wallet { background:var(--ledger-paper); min-height:100svh; color:var(--ledger-ink); }
 .ledger-wallet * { box-sizing:border-box; }
 .ledger-page-title,
 .ledger-money-actions,
@@ -104,7 +104,7 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
 }
 :root[data-desktop] .ledger-entrance { padding-top: 56px; }
 :root[data-desktop] .ledger-entrance::before { content: ''; position: fixed; inset: 0 0 auto; height: 44px; -webkit-app-region: drag; }
-.ledger-app .ledger-content { width: 100%; margin-block: 0; max-width: calc(var(--page) + 2 * var(--gutter)); padding: 24px var(--gutter) 64px; }
+.ledger-app .ledger-content { width: 100%; margin-block: 0; max-width: calc(var(--content) + 2 * var(--page)); padding: var(--s6) var(--page) 80px; }
 .ledger-app .screen { margin-inline: auto; min-width: 0; }
 .ledger-app .ledger-content :is(.test-money,
   .rcpan-panel, .side-box, .resources, .panel-foot, .sec-chip, .icon-btn, .resource-ic) {
@@ -143,7 +143,6 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
   mask-image: linear-gradient(105deg, transparent 6%, #000 76%);
 }
 .ledger-app .panel-token { color: var(--ink-2); }
-.ledger-app .wallet-asset-select { color: var(--ink-2); border: 0; background-color: transparent; box-shadow: none; }
 .ledger-app .wallet-asset-select option { background: var(--surface-solid); }
 .ledger-app .wallet-overview .panel-amount .display {
   font: 600 clamp(44px, 4.5vw, 64px)/1.1 var(--font-num, var(--font-ui));
@@ -211,7 +210,7 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
 }
 @media (max-width: 840px) {
   .ledger-app .panel-foot { gap: 6px; padding-inline: 0; }
-  .ledger-app .ledger-content { --gutter: 16px; padding: 16px var(--gutter) calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 18px); }
+  .ledger-app .ledger-content { padding: var(--s4) var(--page) calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 18px); }
   .ledger-app .entity-switch .n { font-size: 24px; }
   .ledger-app .wallet-home .page-head { margin-bottom: 12px; }
   .ledger-app .ledger-money-grid, .wallet-holdings { gap: 16px; }

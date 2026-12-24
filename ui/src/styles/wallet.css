@@ -11,7 +11,7 @@
 	justify-content: space-between;
 	align-items: flex-end;
 	gap: 16px;
-	margin-bottom: 22px;
+	margin-bottom: calc(var(--gap-title) - var(--gap-block));
 }
 
 .page-head > div {
@@ -30,19 +30,6 @@
 
 button.crumb:hover {
 	color: var(--accent-2);
-}
-
-.page-title {
-	display: flex;
-	align-items: center;
-	flex-wrap: wrap;
-	gap: 10px;
-	font-size: 28px;
-	font-weight: 700;
-	letter-spacing: -0.025em;
-	line-height: 1.15;
-	color: var(--display);
-	overflow-wrap: anywhere;
 }
 
 .page-sub {
@@ -131,14 +118,12 @@ button.crumb:hover {
 	background: var(--surface-2);
 	border-radius: 16px;
 	padding: 6px;
-	box-shadow: inset 0 0 0 1px var(--line);
 }
 
 .panel-card {
 	background: var(--surface);
 	border-radius: 12px;
 	padding: 20px 22px 18px;
-	box-shadow: var(--shadow-card);
 	--fade: var(--surface);
 }
 
@@ -303,7 +288,6 @@ button.crumb:hover {
 	gap: 0;
 	margin-top: 16px;
 	border-radius: 12px;
-	box-shadow: var(--shadow-card);
 	background: var(--surface);
 	overflow: hidden;
 }
@@ -603,7 +587,6 @@ button.crumb:hover {
 .side-box {
 	background: var(--surface);
 	border-radius: 12px;
-	box-shadow: var(--shadow-card);
 	overflow: hidden;
 	--fade: var(--surface);
 }
@@ -670,7 +653,6 @@ button.crumb:hover {
 	display: grid;
 	place-items: center;
 	background: var(--surface-2);
-	box-shadow: inset 0 0 0 1px var(--line);
 	color: var(--ink-2);
 	flex: none;
 }
@@ -682,7 +664,6 @@ button.crumb:hover {
 	padding: 8px 10px 8px 12px;
 	border-radius: 8px;
 	background: var(--surface-2);
-	box-shadow: inset 0 0 0 1px var(--line);
 	min-width: 0;
 }
 
@@ -704,14 +685,6 @@ button.crumb:hover {
 /* ---------- mobile ---------- */
 
 @media (max-width: 840px) {
-	.page-head {
-		margin-bottom: 16px;
-	}
-
-	.page-title {
-		font-size: 24px;
-	}
-
 	.page-head .entity-switch {
 		font-size: 22px;
 	}
@@ -789,7 +762,7 @@ button.crumb:hover {
 	padding: 40px 40px 32px;
 	border-radius: 20px;
 	background: var(--surface);
-	box-shadow: var(--shadow-lift);
+	box-shadow: var(--shadow-float);
 	--fade: var(--surface);
 }
 
@@ -852,7 +825,6 @@ textarea.input.boxed.profile-bio {
 /* Dark theme: the lifted card must be lighter than its tray, never sunken into it. */
 :root[data-theme='dark'] .panel {
 	background: color-mix(in srgb, var(--bg) 55%, var(--surface));
-	box-shadow: inset 0 0 0 1px var(--line);
 }
 
 :root[data-theme='dark'] .panel-card {
@@ -909,22 +881,6 @@ details[open] > summary::before {
 	font-weight: 600;
 	margin-top: 8px;
 	color: var(--display);
-}
-
-.mode-card,
-.route-card {
-	border-radius: 10px;
-	border: 0;
-	box-shadow: var(--shadow-card);
-	transition: box-shadow var(--dur-fast) var(--ease);
-}
-
-.mode-card.active,
-.route-card.active {
-	box-shadow:
-		0 0 0 2px var(--accent),
-		var(--shadow-card);
-	background: var(--surface);
 }
 
 /* The bilateral bar sits on a hairline axis so its two halves read as one number line. */
@@ -1089,16 +1045,6 @@ details[open] > summary::before {
 	margin: 6px 0 4px;
 }
 
-/* ---------- review pass 3 ---------- */
-
-/* S2: an input inside a card keeps a visible box; only the big amount input stays bare. */
-.card .field .input:not(.big):not(select) {
-	border: 1px solid var(--line-2);
-	border-radius: 8px;
-	padding: 9px 12px;
-	background: var(--surface);
-}
-
 /* S3: tab-like segmented controls fill their track evenly; other segmented controls hug their content. */
 .segc[role='tablist'] {
 	display: grid;
@@ -1141,10 +1087,6 @@ details[open] > summary::before {
 
 .bk-cols > span:nth-child(-n + 2) {
 	text-align: right;
-}
-
-.chips button {
-	border-style: solid;
 }
 
 @media (max-width: 760px) {
@@ -1204,7 +1146,6 @@ details[open] > summary::before {
 	padding: 4px 14px;
 	border-radius: 10px;
 	background: var(--surface-2);
-	box-shadow: inset 0 0 0 1px var(--line);
 }
 
 /* A row that only exists on phones must not leave its divider behind on desktop. */

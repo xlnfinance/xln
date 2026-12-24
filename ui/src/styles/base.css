@@ -241,7 +241,6 @@ button.hash.copy:hover {
 /* What a person must read before going on: an outage, a refusal, a deadline. The words carry the state, not a color. */
 .notice {
 	padding: 12px 16px;
-	border: 1px solid var(--line-2);
 	border-radius: var(--radius-m);
 	background: var(--surface-solid);
 	color: var(--ink);

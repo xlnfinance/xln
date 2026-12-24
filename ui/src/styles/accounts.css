@@ -25,7 +25,7 @@
 .holdings-list { margin: 28px 0; }
 .holdings-list > .sect { margin: 0 0 12px; }
 .ledger-app .holdings-list > .sect h3 { font: 600 20px/1.25 var(--font-ui); letter-spacing: -.03em; }
-.holdings { margin: 0 0 14px; padding: 4px 20px 8px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); --fade: var(--surface); }
+.holdings { margin: 0 0 14px; padding: 4px 20px 8px; border-radius: 16px; background: var(--surface); --fade: var(--surface); }
 .holdings > .row { width: 100%; }
 .holdings > .row .t { font-weight: 600; }
 .holdings > .row .s { white-space: normal; }

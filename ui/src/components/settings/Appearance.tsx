@@ -231,7 +231,7 @@ export function TutorialSettings() {
               : 'Get test money, pay, ask for money, swap, read a receipt and save a backup.'}
           </div>
         </div>
-        <span className="segc">
+        <span className="chips">
           {tour.step !== 'faucet' ? (
             <button type="button" onClick={() => setTourActive(true)} data-testid="tour-resume">
               Resume

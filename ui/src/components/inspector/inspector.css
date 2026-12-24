@@ -21,7 +21,6 @@
   display: grid;
   gap: 4px;
   padding: 10px 12px;
-  border: 1px solid var(--line);
   border-radius: 10px;
 }
 
@@ -29,7 +28,6 @@
   width: 100%;
   height: auto;
   min-height: 260px;
-  border: 1px solid var(--line);
   border-radius: 12px;
   background: color-mix(in srgb, var(--panel, #0d1318) 85%, transparent);
 }
@@ -40,7 +38,6 @@
 }
 
 .inspector-row {
-  border: 1px solid var(--line);
   border-radius: 10px;
   padding: 8px 10px;
 }

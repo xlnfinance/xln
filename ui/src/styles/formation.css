@@ -33,7 +33,6 @@
   padding: 16px;
   border-radius: 16px;
   background: var(--surface-2);
-  border: 1px solid var(--line);
 }
 .formation-seat-list { display: grid; gap: 8px; }
 .formation-seat-row {
@@ -50,7 +49,6 @@
   padding: 9px 12px;
   border-radius: 12px;
   background: var(--surface-1, var(--bg));
-  border: 1px solid var(--line);
   font-size: 13px;
 }
 .formation-weight-input {
@@ -94,7 +92,6 @@
   padding: 18px;
   border-radius: 18px;
   background: var(--surface-2);
-  border: 1px solid var(--line);
 }
 
 .quorum-card {
@@ -105,7 +102,6 @@
   padding: 14px 16px;
   border-radius: 16px;
   background: var(--surface-1, var(--bg));
-  border: 1px solid var(--line);
 }
 .quorum-visual {
   position: relative;

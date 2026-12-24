@@ -13,7 +13,7 @@
 .setup-hub input, .setup-networks input, .setup-rules input { flex: none; width: 17px; height: 17px; margin: 0; accent-color: var(--accent-fill); }
 .setup-hubs { display: flex; flex-direction: column; gap: 10px; }
 .setup-hub, .setup-networks label { cursor: pointer; transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease); }
-.setup-hub, .setup-rules { border: 1px solid var(--line-2); border-radius: 12px; }
+.setup-hub, .setup-rules { border-radius: 12px; }
 .setup-hub { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; }
 .setup-hub:hover:not(.offline) { border-color: var(--ink-3); }
 .setup-hub.chosen, .setup-networks label.chosen { border-color: var(--accent); background: var(--accent-dim); }
@@ -27,7 +27,7 @@
 .setup-networks { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .setup-networks label {
   display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 14px 0 11px;
-  border: 1px solid var(--line-2); border-radius: var(--radius-pill); font-size: 13.5px;
+ border-radius: var(--radius-pill); font-size: 13.5px;
 }
 
 .setup-switch { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; cursor: pointer; }
@@ -43,6 +43,6 @@
 
 /* The first step of a new wallet: a passphrase of its owner, or 24 random words to write down. */
 .ledger-access .segc { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; width: 100%; }
-.phrase-words { columns: 92px 3; column-gap: 8px; margin: 0; padding: 12px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--surface-2); }
+.phrase-words { columns: 92px 3; column-gap: 8px; margin: 0; padding: 12px; border-radius: 12px; background: var(--surface-2); }
 .phrase-words li { margin-left: 24px; padding: 4px 0; font-size: 14px; font-weight: 500; }
 .phrase-words li::marker { font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; color: var(--ink-2); }

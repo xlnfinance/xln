@@ -7,7 +7,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 4px 16px;
-  box-shadow: var(--shadow-lift);
+  box-shadow: var(--shadow-float);
 }
 .runtime-command-gate a {
   color: var(--accent);

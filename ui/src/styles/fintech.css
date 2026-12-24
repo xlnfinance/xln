@@ -21,28 +21,9 @@
 	flex-wrap: wrap;
 }
 
-.panel-head-row .wallet-asset-select {
-	min-height: 32px;
-	padding: 4px 28px 4px 10px;
-	border: 1px solid var(--line-2);
-	border-radius: var(--radius-s);
-	background-color: var(--surface-2);
-	font-size: 12px;
-	font-weight: 500;
-	color: var(--ink);
-	max-width: 220px;
-}
-
 .panel.wallet-overview .panel-amount .display {
 	letter-spacing: -0.04em;
 	font-weight: 650;
-}
-
-.panel.wallet-overview .panel-foot {
-	background: var(--surface-2);
-	border-top: 1px solid var(--line);
-	padding: 11px 26px;
-	font-size: 12.5px;
 }
 
 /* 5-cell institutional balance sheet summary strip inside BalancePanel */
@@ -51,7 +32,6 @@
 	grid-template-columns: repeat(auto-fit, minmax(148px, 1fr));
 	gap: 1px;
 	margin-top: 16px;
-	border: 1px solid var(--line);
 	border-radius: var(--radius-m);
 	background: var(--line);
 	overflow: hidden;
@@ -98,7 +78,6 @@
 .unified-capacity.rcpan-panel {
 	margin: 16px 0 4px;
 	padding: 13px 15px;
-	border: 1px solid var(--line);
 	border-radius: var(--radius-m);
 	background: var(--surface-2);
 }
@@ -219,7 +198,6 @@
 	color: var(--ink-2);
 	padding: 3px 9px;
 	border-radius: var(--radius-pill);
-	border: 1px solid var(--line);
 	background: var(--surface);
 }
 
@@ -239,7 +217,6 @@
 
 /* Watchtower & Protection Card */
 .recovery-coverage-card .side-box {
-	border: 1px solid var(--line-2);
 	border-radius: 12px;
 	padding: 12px 14px;
 	background: var(--surface);
@@ -283,7 +260,6 @@
 .anatomy-cell {
 	padding: 10px 12px;
 	border-radius: 10px;
-	border: 1px solid var(--line);
 	background: var(--surface);
 }
 
@@ -329,7 +305,7 @@
 	border-radius: var(--radius-pill);
 	cursor: pointer;
 }
-.shell-pill.active { background: var(--surface); color: var(--accent); box-shadow: var(--shadow-card); }
+.shell-pill.active { background: var(--surface); color: var(--accent); }
 .shell-pill:hover:not(.active) { color: var(--ink); }
 .shell-switcher.compact .shell-pill { padding: 4px 6px; font-weight: 500; color: var(--ink-3); }
 .shell-switcher.compact .shell-pill.active { background: none; box-shadow: none; color: var(--ink-2); }
@@ -341,7 +317,6 @@
 	gap: 6px;
 	padding: 6px 12px;
 	border-radius: var(--radius-pill);
-	border: 1px solid var(--line-2);
 	background: var(--surface);
 	color: var(--ink-2);
 	font-size: 12px;
@@ -414,7 +389,6 @@
 	width: 20px;
 	height: 20px;
 	border-radius: 50%;
-	border: 1px solid var(--line-2);
 	font-size: 11px;
 	font-weight: 600;
 	color: var(--ink-2);
@@ -481,7 +455,6 @@
 	align-items: center;
 	padding: 2px 8px;
 	border-radius: var(--radius-pill);
-	border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line-2));
 	background: var(--accent-dim);
 	color: var(--accent);
 	font-size: 11px;
@@ -498,7 +471,6 @@
 	margin-top: 8px;
 	padding: 9px 11px;
 	border-radius: var(--radius-m);
-	border: 1px solid var(--line-2);
 	background: var(--surface);
 }
 .recipient-stamp-body {
@@ -541,7 +513,6 @@
 	place-items: center;
 	color: var(--ink-3);
 	background: var(--surface-2);
-	border: 1px solid var(--line);
 	transition: color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
 }
 .recipient-stamp-clear:hover {
@@ -589,7 +560,6 @@
 	margin: 2px 0;
 	padding: 8px 10px;
 	border-radius: var(--radius-m);
-	border: 1px solid var(--line);
 	background: var(--surface-2);
 }
 .cross-conduit-row {
@@ -638,8 +608,6 @@
 	height: 34px;
 	border-radius: 50%;
 	background: var(--surface);
-	border: 1px solid var(--line-2);
-	box-shadow: var(--shadow-card);
 	display: grid;
 	place-items: center;
 	color: var(--accent);

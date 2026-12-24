@@ -22,7 +22,7 @@
   border-radius: 18px;
   background: var(--surface);
   color: var(--accent);
-  box-shadow: var(--shadow-lift);
+  box-shadow: var(--shadow-float);
   cursor: grab;
   touch-action: none;
   user-select: none;
@@ -76,7 +76,7 @@
   border-radius: 16px;
   background: var(--surface);
   color: var(--ink);
-  box-shadow: var(--shadow-lift);
+  box-shadow: var(--shadow-float);
 }
 .guide-chat header {
   display: flex;

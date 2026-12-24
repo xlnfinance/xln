@@ -54,8 +54,7 @@
 	padding: 38px 34px 28px;
 	border-radius: 30px;
 	background: var(--glass-pane);
-	border: 1px solid var(--glass-border, var(--line-2));
-	box-shadow: var(--shadow-lift);
+	box-shadow: var(--shadow-float);
 	gap: 14px;
 }
 
@@ -66,7 +65,6 @@
 	padding: 5px 12px;
 	border-radius: var(--radius-pill);
 	background: var(--surface-2);
-	border: 1px solid var(--line);
 	box-shadow: inset 0 1px 0 var(--glass-highlight, transparent);
 	font-size: 12px;
 	font-weight: 600;
@@ -90,9 +88,8 @@
 		inset: 14px auto 14px 14px;
 		width: calc(var(--side-w) - 18px);
 		border-radius: 26px;
-		border: 1px solid var(--glass-border, var(--line));
 		background: var(--glass-dock);
-		box-shadow: var(--shadow-lift);
+		box-shadow: var(--shadow-float);
 		padding: 18px 12px 16px;
 	}
 
@@ -138,52 +135,8 @@
 	padding: 0;
 }
 
-.panel.wallet-overview .panel-foot {
-	background: color-mix(in srgb, var(--surface-2) calc(100% - 28% * var(--xln-glass)), transparent);
-	border-top: 1px solid var(--line);
-	padding: 12px 28px;
-}
-
-.card,
-.wallet-finances,
-.wallet-account,
-.field,
-.side-box,
-.id-box {
-	border-radius: var(--radius-m);
-	border: 0;
-	background: var(--glass-card);
-	box-shadow: none;
-}
-
-.side-box,
-.id-box,
-.resources,
-.mode-card {
-	border-radius: 20px;
-	border: 1px solid var(--glass-border, var(--line));
-	background: var(--glass-card);
-	box-shadow: var(--shadow-card);
-	backdrop-filter: var(--xln-pane-filter);
-	-webkit-backdrop-filter: var(--xln-pane-filter);
-}
-
 .resources {
 	padding: 6px;
-}
-
-.mode-card {
-	border-radius: 18px;
-	transition:
-		transform var(--dur-fast) var(--ease),
-		border-color var(--dur-fast) var(--ease),
-		background var(--dur-fast) var(--ease),
-		box-shadow var(--dur-fast) var(--ease);
-}
-
-.mode-card.active {
-	border-color: color-mix(in srgb, var(--accent) 55%, var(--glass-border, var(--line-2)));
-	background: color-mix(in srgb, var(--accent-dim) 28%, var(--surface));
 }
 
 .ux-help > summary::before {
@@ -196,16 +149,6 @@
 	box-shadow: inset 0 1px 0 var(--glass-highlight, transparent);
 }
 
-.chips button {
-	border: 1px solid var(--line);
-	background: var(--surface-2);
-	box-shadow: inset 0 1px 0 var(--glass-highlight, transparent);
-}
-
-.chips button.active {
-	border-color: color-mix(in srgb, var(--accent) 36%, transparent);
-}
-
 .resource {
 	border-radius: 16px;
 	transition: background var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
@@ -213,32 +156,16 @@
 
 .resource:hover {
 	background: var(--glass-pane);
-	box-shadow: var(--shadow-card);
-}
-
-.icon-btn {
-	border-radius: var(--radius-pill);
-	border: 1px solid var(--glass-border, var(--line));
-	background: var(--glass-card);
-	box-shadow: var(--shadow-card);
-}
-
-.icon-btn:hover {
-	background: var(--surface);
-	border-color: var(--line-2);
 }
 
 .pro-flow-chip {
 	border-radius: var(--radius-pill);
-	border: 1px solid var(--glass-border, var(--line));
 	background: var(--glass-dock);
-	box-shadow: var(--shadow-card);
 }
 
 .anatomy-cell {
 	border-radius: 14px;
 	background: color-mix(in srgb, var(--surface-2) calc(100% - 22% * var(--xln-glass)), transparent);
-	border: 1px solid var(--line);
 }
 
 .card .field {
@@ -254,7 +181,6 @@
 .balance-sheet-strip,
 .unified-capacity.rcpan-panel {
 	border-radius: 16px;
-	border: 1px solid var(--line);
 	background: color-mix(in srgb, var(--surface-2) calc(100% - 22% * var(--xln-glass)), transparent);
 }
 
@@ -273,9 +199,7 @@
 	gap: 10px 14px;
 	padding: 13px 18px;
 	border-radius: 20px;
-	border: 1px solid var(--glass-border, var(--line));
 	background: var(--glass-dock);
-	box-shadow: var(--shadow-card);
 }
 
 .test-money > [role='status'] {
@@ -323,34 +247,6 @@
 		0 2px 6px rgba(15, 23, 42, 0.08);
 }
 
-.input.boxed,
-select.wallet-asset-select {
-	border-radius: 14px;
-	border: 1px solid var(--line-2);
-	background: var(--surface);
-	box-shadow: inset 0 1px 0 var(--glass-highlight, transparent);
-}
-
-.input.boxed:focus {
-	border-color: var(--accent);
-	box-shadow:
-		0 0 0 4px var(--accent-dim),
-		inset 0 1px 0 var(--glass-highlight, transparent);
-}
-
-/* Glass Sheets, Menus & Toasts — opaque surfaces prevent underlying numbers bleeding through */
-.sheet,
-.picker-menu,
-.wallet-more nav,
-.toast {
-	border-radius: 24px;
-	border: 1px solid var(--glass-border, var(--line-2));
-	background: var(--surface-solid, var(--surface));
-	backdrop-filter: none;
-	-webkit-backdrop-filter: none;
-	box-shadow: var(--shadow-sheet);
-}
-
 .picker-menu.entity-switcher-menu {
 	background: var(--surface-solid, var(--surface));
 	backdrop-filter: none;
@@ -360,9 +256,7 @@ select.wallet-asset-select {
 .recipient-stamp,
 .cross-conduit {
 	border-radius: 16px;
-	border: 1px solid var(--glass-border, var(--line-2));
 	background: var(--surface-2);
-	box-shadow: var(--shadow-card);
 }
 
 @media (max-width: 560px) {

@@ -57,7 +57,7 @@
 }
 .place:hover,
 .place.active {
-	background: var(--surface-3);
+	background: color-mix(in srgb, var(--ink) 9%, transparent);
 	color: var(--ink);
 }
 .place .mark {
@@ -84,7 +84,7 @@
 	min-height: 40px;
 	padding: 0 12px;
 	border-radius: var(--radius-s);
-	background: var(--surface-3);
+	background: color-mix(in srgb, var(--ink) 9%, transparent);
 	font-size: 14px;
 	font-weight: 500;
 }
@@ -143,10 +143,13 @@
 /* ---------- card ---------- */
 
 /* A card is a lighter surface with space around it, never an outline. A line stands only between rows. */
-.ledger-app :is(.wallet-overview, .ledger-positions, .wallet-connections, .ledger-journal, .dash-aside > .side-card) {
-	padding: 20px;
+.ledger-app :is(.card, .wallet-overview, .ledger-positions, .wallet-connections, .ledger-journal, .dash-aside > .side-card) {
+	padding: var(--edge);
 	border-radius: var(--radius-m);
 	background: var(--surface);
+}
+.ledger-app .card.batch.acts {
+	background: var(--batch-bg);
 }
 .ledger-app .ledger-money-grid .wallet-overview .panel-card {
 	padding: 0;
@@ -157,22 +160,32 @@
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
 	align-items: start;
-	gap: 16px;
+	gap: var(--gap-block);
 }
 .ledger-journal > header {
 	justify-content: space-between;
-	gap: 12px;
-	padding-bottom: 12px;
+	gap: var(--gap-value);
+	padding-bottom: var(--gap-head);
+}
+.page-title {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--gap-picture);
+	font: 600 32px/40px var(--font-ui);
+	letter-spacing: -0.02em;
+	color: var(--display);
+	overflow-wrap: anywhere;
 }
 /* One title for every card. */
 .ledger-app :is(.card h3.caps, .ledger-positions h3, .ledger-journal h2, .side-title) {
 	margin: 0;
-	font: 600 15px/1.4 var(--font-ui);
-	letter-spacing: -0.01em;
+	font: 600 16px/24px var(--font-ui);
+	letter-spacing: -0.005em;
 	color: var(--display);
 }
 .ledger-app .card h3.caps {
-	margin-bottom: 10px;
+	margin-bottom: var(--gap-head);
 }
 
 /* ---------- button ---------- */
@@ -181,44 +194,40 @@
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	gap: 8px;
-	min-height: 40px;
-	padding: 0 16px;
-	border: 1px solid var(--line-2);
+	gap: var(--gap-mark);
+	min-height: var(--press);
+	padding: 0 var(--s4);
+	border: 0;
 	border-radius: var(--radius-s);
-	background: none;
+	background: var(--surface-3);
 	color: var(--ink);
 	font-size: 14px;
 	font-weight: 600;
-	line-height: 1.3;
+	line-height: 20px;
 	text-align: center;
 }
 .btn:hover:not(:disabled) {
-	background: var(--surface-3);
+	background: color-mix(in srgb, var(--ink) 18%, var(--surface-solid));
 }
 .btn.primary {
 	width: 100%;
-	border-color: transparent;
 	background: var(--accent-fill);
 	color: var(--btn-ink);
 }
 .btn.primary:hover:not(:disabled) {
 	background: var(--accent-fill);
-	filter: brightness(1.07);
+	opacity: 0.88;
 }
-.btn.danger {
-	border-color: color-mix(in srgb, var(--dispute) 45%, transparent);
+.btn:is(.danger, [data-testid='account-dispute']) {
 	color: var(--dispute);
 }
 .btn.primary.danger {
-	border-color: transparent;
-	background: var(--dispute);
+	background: #b4233b;
 	color: #fff;
 }
 .btn:disabled,
 .btn.primary:disabled {
-	border-color: var(--line);
-	background: var(--surface-2);
+	background: var(--surface-3);
 	color: var(--ink-3);
 	opacity: 1;
 	cursor: not-allowed;
@@ -229,48 +238,105 @@
 .field-row > .btn {
 	flex: none;
 }
+.icon-btn {
+	display: grid;
+	flex: none;
+	place-items: center;
+	width: var(--press);
+	height: var(--press);
+	border-radius: var(--radius-s);
+	color: var(--ink-2);
+}
+.icon-btn:hover {
+	background: var(--surface-3);
+	color: var(--ink);
+}
 
 /* ---------- one of a few: the same switch for every either-or choice ---------- */
 
-:is(.segc, .pro-toggle, .ledger-filters, .pay-switch, .shell-switcher-pills) {
+:is(.segc, .pro-toggle, .ledger-filters, .pay-switch, .shell-switcher-pills, .chips) {
 	display: inline-flex;
 	flex-wrap: wrap;
-	gap: 2px;
+	gap: var(--s1);
 	max-width: 100%;
-	padding: 3px;
-	border: 1px solid var(--line-2);
-	border-radius: var(--radius-s);
-	background: var(--surface-2);
 }
-:is(.segc, .pro-toggle, .ledger-filters, .pay-switch, .shell-switcher-pills) button {
+:is(.segc, .pro-toggle, .ledger-filters, .pay-switch, .shell-switcher-pills, .chips) button {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	gap: 6px;
-	min-height: 32px;
-	padding: 0 12px;
+	gap: var(--gap-mark);
+	min-height: var(--press);
+	padding: 0 var(--s3);
 	border: 0;
-	border-radius: 7px;
+	border-radius: var(--radius-s);
 	background: none;
 	color: var(--ink-2);
-	font-size: 13px;
+	font-size: 14px;
 	font-weight: 500;
 	white-space: nowrap;
 }
-:is(.segc, .pro-toggle, .ledger-filters, .pay-switch, .shell-switcher-pills) button:is(.active, [aria-pressed='true'], [aria-selected='true']) {
-	background: color-mix(in srgb, var(--ink) 15%, var(--surface-solid));
+:is(.segc, .pro-toggle, .ledger-filters, .pay-switch, .shell-switcher-pills, .chips) button:hover:not(:disabled) {
+	color: var(--ink);
+}
+:is(.segc, .pro-toggle, .ledger-filters, .pay-switch, .shell-switcher-pills, .chips) button:is(.active, [aria-pressed='true'], [aria-selected='true'], [aria-checked='true']) {
+	background: var(--surface-3);
 	color: var(--ink);
 	font-weight: 600;
+}
+/* A name to pick or a filter to add stands alone, so each one shows that it can be pressed. */
+.chips button {
+	background: var(--surface-3);
+}
+.chips button.active {
+	background: color-mix(in srgb, var(--ink) 20%, var(--surface-solid));
+}
+/* The same choice with a line of explanation in each part. */
+:is(.mode-card, .route-card) {
+	display: flex;
+	flex-direction: column;
+	gap: var(--s1);
+	min-width: 0;
+	overflow: hidden;
+	padding: var(--s3);
+	border-radius: var(--radius-s);
+	background: var(--surface);
+	font-size: 14px;
+	text-align: left;
+}
+:is(.mode-card, .route-card, .setup-hub, .pay-method):is(.active, .chosen, :has(:checked)) {
+	background: color-mix(in srgb, var(--ink) 20%, var(--surface-solid));
+}
+
+/* ---------- field ---------- */
+
+:is(.input.boxed, .pill, .wallet-asset-select, .card .field .input:not(.big)) {
+	min-height: var(--press);
+	padding: var(--s2) var(--s3);
+	border: 0;
+	border-radius: var(--radius-s);
+	background-color: var(--surface-3);
+	font-size: 14px;
+}
+.pill {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: var(--gap-mark);
+	font-weight: 600;
+	white-space: nowrap;
+}
+.input.boxed:focus {
+	outline: 2px solid var(--ink);
+	outline-offset: 2px;
+}
+.id-box {
+	border-radius: var(--radius-s);
+	background: var(--surface-3);
 }
 
 @media (max-width: 1000px) {
 	.ledger-app .dash-aside {
 		grid-template-columns: minmax(0, 1fr);
-	}
-}
-@media (max-width: 840px) {
-	.ledger-app :is(.card, .wallet-overview, .ledger-positions, .wallet-connections, .ledger-journal, .dash-aside > .side-card) {
-		padding: 16px;
 	}
 }
 @media (max-width: 840px) {

@@ -16,7 +16,6 @@
 .consensus-card {
   min-width: 0;
   padding: 16px;
-  border: 1px solid var(--line);
   border-radius: var(--radius-m);
   background: var(--surface);
 }
@@ -81,7 +80,6 @@
 }
 .consensus-payment {
   padding: 12px;
-  border: 1px solid var(--line);
   border-radius: var(--radius-m);
 }
 .consensus-payment dl {

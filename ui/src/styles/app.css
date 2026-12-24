@@ -142,7 +142,7 @@
 .screen {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
-	gap: 16px;
+	gap: var(--gap-block);
 	width: 100%;
 }
 /* The gap of the page is the only space between its blocks. */
@@ -173,7 +173,7 @@
 .two-col {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) 360px;
-	gap: 16px;
+	gap: var(--gap-block);
 	align-items: start;
 }
 
@@ -188,7 +188,7 @@
 .two-col .aside {
 	display: flex;
 	flex-direction: column;
-	gap: 16px;
+	gap: var(--gap-block);
 }
 
 /* The working column stacks its cards with one rhythm instead of touching edges. */
@@ -196,7 +196,7 @@
 .faucet-page {
 	display: flex;
 	flex-direction: column;
-	gap: 16px;
+	gap: var(--gap-block);
 	min-width: 0;
 }
 
@@ -245,28 +245,6 @@
 .tabbar-item.active {
 	color: var(--accent);
 	font-weight: 600;
-}
-
-/* ---------- header bits ---------- */
-
-.icon-btn {
-	width: 34px;
-	height: 34px;
-	border-radius: 50%;
-	display: grid;
-	place-items: center;
-	color: var(--ink-2);
-	background: var(--surface);
-	box-shadow: var(--shadow-card);
-	flex: none;
-	transition:
-		background var(--dur-fast) var(--ease),
-		color var(--dur-fast) var(--ease);
-}
-
-.icon-btn:hover {
-	background: var(--surface-2);
-	color: var(--ink);
 }
 
 .avatar {
@@ -729,20 +707,13 @@ button.more:hover {
 
 .card {
 	background: var(--surface);
-	border-radius: 12px;
-	padding: 18px 20px;
-	box-shadow: var(--shadow-card);
+	border-radius: var(--radius-m);
+	padding: var(--edge);
 	--fade: var(--surface);
 }
 
 .card h3 {
 	margin: 0 0 10px;
-}
-
-.card h3.caps {
-	font-size: 15px;
-	font-weight: 650;
-	color: var(--display);
 }
 
 .card.tight {
@@ -788,9 +759,8 @@ button.more:hover {
 
 .field {
 	background: var(--surface);
-	border-radius: 12px;
-	box-shadow: var(--shadow-card);
-	padding: 14px 16px;
+	border-radius: var(--radius-m);
+	padding: var(--s4);
 	--fade: var(--surface);
 	display: flex;
 	flex-direction: column;
@@ -842,24 +812,6 @@ button.more:hover {
 	font-variant-numeric: tabular-nums;
 }
 
-.input.boxed {
-	background: var(--surface);
-	border: 1px solid var(--line-2);
-	border-radius: 8px;
-	padding: 10px 12px;
-	font-size: 14px;
-	box-shadow: 0 1px 1px rgba(0, 0, 0, 0.03);
-	transition:
-		border-color var(--dur-fast) var(--ease),
-		box-shadow var(--dur-fast) var(--ease);
-}
-
-.input.boxed:focus {
-	border-color: var(--accent);
-	box-shadow: 0 0 0 3px var(--accent-dim);
-	outline: none;
-}
-
 textarea.input.boxed {
 	resize: vertical;
 	min-height: 84px;
@@ -887,27 +839,10 @@ textarea.input.boxed {
 	height: 34px;
 	border-radius: 50%;
 	background: var(--surface);
-	box-shadow: var(--shadow-lift);
+	box-shadow: var(--shadow-float);
 	display: grid;
 	place-items: center;
 	color: var(--accent);
-}
-
-/* ---------- pills, pickers, chips ---------- */
-
-.pill {
-	display: inline-flex;
-	align-items: center;
-	gap: 7px;
-	height: 34px;
-	padding: 0 10px 0 6px;
-	border-radius: var(--radius-pill);
-	background: var(--surface-2);
-	box-shadow: inset 0 0 0 1px var(--line);
-	font-weight: 600;
-	font-size: 13px;
-	flex: none;
-	white-space: nowrap;
 }
 
 .field:has(.picker-menu),
@@ -931,7 +866,7 @@ textarea.input.boxed {
 	z-index: 40;
 	max-height: 320px;
 	overflow: auto;
-	box-shadow: var(--shadow-lift);
+	box-shadow: var(--shadow-float);
 }
 
 .picker-menu.right {
@@ -1029,27 +964,6 @@ textarea.input.boxed {
 	display: none;
 }
 
-.chips button {
-	height: 28px;
-	padding: 0 12px;
-	border-radius: var(--radius-pill);
-	border: 1px dashed var(--line-2);
-	font-size: 12.5px;
-	font-weight: 500;
-	color: var(--ink-2);
-	white-space: nowrap;
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-}
-
-.chips button.active {
-	background: var(--accent-dim);
-	color: var(--accent);
-	border: 1px solid transparent;
-	font-weight: 600;
-}
-
 .hops {
 	display: flex;
 	align-items: center;
@@ -1145,8 +1059,7 @@ textarea.input.boxed {
 	position: fixed;
 	z-index: 61;
 	background: var(--surface-solid, var(--surface));
-	border: 1px solid var(--line-2);
-	box-shadow: var(--shadow-sheet);
+	box-shadow: var(--shadow-float);
 	display: flex;
 	flex-direction: column;
 	overflow: hidden;
@@ -1467,11 +1380,10 @@ textarea.input.boxed {
 	align-items: center;
 	gap: 10px;
 	background: var(--surface-2);
-	border: 1px solid var(--line-2);
 	border-radius: 12px;
 	padding: 12px 16px;
 	font-size: 13px;
-	box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+	box-shadow: var(--shadow-float);
 	animation: fade-in var(--dur-slow) var(--ease);
 	overflow-wrap: anywhere;
 }
@@ -1527,7 +1439,6 @@ textarea.input.boxed {
 	padding: 14px 16px;
 	border-radius: 14px;
 	background: var(--surface);
-	border: 1px solid var(--line);
 	transition: border-color var(--dur-fast) var(--ease);
 	width: 100%;
 }
@@ -1608,7 +1519,6 @@ textarea.input.boxed {
 	gap: 2px;
 	padding: 10px 10px;
 	border-radius: 10px;
-	border: 1px solid var(--line);
 	background: var(--surface-2);
 	text-align: left;
 }
@@ -1673,7 +1583,6 @@ textarea.input.boxed {
 	padding: 12px;
 	border-radius: 16px;
 	display: inline-block;
-	box-shadow: var(--shadow-card);
 }
 
 :root[data-theme='dark'] .qr {
@@ -1741,23 +1650,6 @@ textarea.input.boxed {
 	}
 }
 
-.route-card {
-	display: flex;
-	flex-direction: column;
-	gap: 8px;
-	width: 100%;
-	text-align: left;
-	padding: 12px 14px;
-	border-radius: 12px;
-	border: 1px solid var(--line);
-	background: var(--surface);
-}
-
-.route-card.active {
-	border-color: var(--accent);
-	background: var(--accent-dim);
-}
-
 .route-card .meta {
 	display: flex;
 	justify-content: space-between;
@@ -1777,31 +1669,12 @@ textarea.input.boxed {
 	grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
-.mode-card {
-	display: flex;
-	flex-direction: column;
-	gap: 3px;
-	min-width: 0;
-	overflow: hidden;
-	text-align: left;
-	padding: 10px 12px;
-	border-radius: 10px;
-	border: 1px solid var(--line);
-	background: var(--surface);
-	font-size: 13px;
-}
-
 .mode-card .v {
 	margin-top: 4px;
 	font-size: 13px;
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
-}
-
-.mode-card.active {
-	border-color: var(--accent);
-	background: var(--accent-dim);
 }
 
 .mode-card .d {
@@ -1905,7 +1778,6 @@ textarea.input.boxed {
 	transform: translateX(-50%);
 	width: min(560px, calc(100vw - 32px));
 	background: var(--surface);
-	border: 1px solid var(--line-2);
 	border-radius: var(--radius-m);
 	box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45);
 	overflow: hidden;
@@ -2022,7 +1894,6 @@ textarea.input.boxed {
 	font-family: var(--font-mono);
 	font-size: 11px;
 	padding: 1px 6px;
-	border: 1px solid var(--line-2);
 	border-radius: 5px;
 	color: var(--ink-2);
 }
@@ -2059,7 +1930,6 @@ textarea.input.boxed {
 .receive-spectrum {
 	width: 100%;
 	padding: 18px;
-	border: 1px solid var(--line-2);
 	border-radius: var(--radius-l);
 	background: var(--surface);
 }
@@ -2087,15 +1957,6 @@ textarea.input.boxed {
 .spectrum-buffer { display: flex; align-items: center; gap: 8px; min-height: 44px; }
 .spectrum-buffer input { min-width: 18px; min-height: 18px; accent-color: var(--risk); }
 .receive-spectrum .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-
-/* The dispute action reads as the serious, unilateral step it is. */
-[data-testid='account-dispute'] {
-	border-color: color-mix(in srgb, var(--dispute) 55%, transparent);
-	color: var(--dispute);
-}
-[data-testid='account-dispute']:hover {
-	background: color-mix(in srgb, var(--dispute) 12%, transparent);
-}
 
 /* Paper: receipts, the sovereignty page and payment requests print as clean documents. */
 @media print {
@@ -2167,7 +2028,6 @@ textarea.input.boxed {
   border-radius: 12px;
   border-top: 0;
   background: var(--surface);
-  box-shadow: var(--shadow-card);
   --fade: var(--surface);
 }
 .wallet-account .rt {
@@ -2251,7 +2111,7 @@ textarea.input.boxed {
 
 .batches {
 	display: grid;
-	gap: 16px;
+	gap: var(--gap-block);
 }
 .batch > header {
 	display: grid;
@@ -2267,8 +2127,7 @@ textarea.input.boxed {
 	background: var(--surface-3);
 }
 .batch h3 {
-	font-size: 15px;
-	font-weight: 650;
+	font: 600 16px/24px var(--font-ui);
 }
 .batch h3 > span {
 	margin-left: 6px;
@@ -2290,7 +2149,7 @@ textarea.input.boxed {
 	grid-template-columns: 36px minmax(0, 1fr);
 	gap: 12px;
 	padding: 12px 0;
-	border-top: 1px solid var(--line);
+	border-top: 1px solid var(--batch-line, var(--line));
 }
 .batch li > svg {
 	margin: 2px auto 0;
@@ -2326,9 +2185,6 @@ textarea.input.boxed {
 }
 .batch-actions + .note {
 	margin-top: 12px;
-}
-.app .card.batch.acts {
-	background: color-mix(in srgb, var(--batch) 13%, var(--surface-solid));
 }
 .batch.acts > header > svg,
 .app .batch.acts .btn.primary:not(:disabled) {
