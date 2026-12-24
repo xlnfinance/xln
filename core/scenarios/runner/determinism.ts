@@ -15,6 +15,7 @@ import { scenarioRegistry, type ScenarioEntry } from '..';
 import { assertRuntimeIdle, commitRuntimeInput } from '../harness/helpers';
 import { createCheckpointBarrierRuntimeTx } from '../../runtime/checkpoint/barrier';
 import { stopManagedScenarioAnvil } from '../harness/boot';
+import { keepLastPassedRuns } from '../../scripts/e2e/harness/test-artifact-cleanup';
 import { assertRecordedReplaysMatch, recordedEvidenceHash, replayRecordedScenario } from './recorded-replay';
 
 const SEED = 'determinism-test-seed-42';
@@ -204,5 +205,7 @@ export async function runDeterminismTests(resetStorage: () => void): Promise<voi
     console.log(`PASS ${scenario.key}: frames=${w1.length} workers=1,4 hash=${finalHash}`);
   }
   writeFileSync(join(root, 'results.json'), safeStringify(results, 2));
+  // A folder that the caller named is the caller's.
+  if (process.env['XLN_DETERMINISM_ARTIFACT_DIR'] === undefined) keepLastPassedRuns(root);
   console.log(`Immutable WAL replay passed ${results.length}/${scenarios.length} scenarios`);
 }

@@ -1,11 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
   cleanupTestArtifactsBeforeRun,
+  keepLastPassedRuns,
   DEFAULT_TEST_WORKSPACE_MAX_BYTES,
   KEEP_TEST_ARTIFACTS_ENV,
   TEST_ARTIFACT_RUN_LOCK_PATH,
@@ -704,4 +705,38 @@ describe('test artifact cleanup', () => {
     expect(frontendPackage).toContain('../core/scripts/e2e/runners/run-with-test-cleanup.ts --cwd=.. --reason=frontend-ui --scope=e2e');
     expect(contractsPackage).toContain('../core/scripts/e2e/runners/run-with-test-cleanup.ts --cwd=.. --reason=contracts-default');
   });
+});
+
+test('passed runs leave the last folder; failed runs, runs that a report names and kept artifacts stay', () => {
+  const root = makeTempWorkspace();
+  try {
+    expect(spawnSync('git', ['init', '-q'], { cwd: root }).status).toBe(0);
+    writeFile(root, 'docs/evidence/budget.json', '{"input":"/x/.logs/determinism/named-run/recording.json"}');
+    expect(spawnSync('git', ['add', 'docs'], { cwd: root }).status).toBe(0);
+    const runs = join(root, '.logs/determinism');
+    const pass = (name: string, keep = 1, env = {}): void => {
+      writeFile(runs, `${name}/recording.json`);
+      keepLastPassedRuns(join(runs, name), keep, { env, argv: [] });
+    };
+    const left = () => readdirSync(runs).sort();
+
+    writeFile(runs, 'failed/recording-failure.json');
+    for (const name of ['one', 'two', 'three']) pass(name);
+    expect(left()).toEqual(['failed', 'three']);
+    pass('named-run');
+    pass('four');
+    expect(left()).toEqual(['failed', 'four', 'named-run']);
+    // Sealed release evidence keeps two runs.
+    for (const name of ['five', 'six']) pass(name, 2);
+    expect(left()).toEqual(['failed', 'five', 'named-run', 'six']);
+    pass('seven', 1, { [KEEP_TEST_ARTIFACTS_ENV]: '1' });
+    expect(left()).toEqual(['failed', 'five', 'named-run', 'seven', 'six']);
+
+    // Without Git nobody can tell which runs a report names, so nothing is removed.
+    rmSync(join(root, '.git'), { recursive: true });
+    pass('eight');
+    expect(left()).toEqual(['eight', 'failed', 'five', 'named-run', 'seven', 'six']);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

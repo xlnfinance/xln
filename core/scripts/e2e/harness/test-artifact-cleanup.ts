@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { sanitizeChildProcessEnv } from '../../../node/api/server/child-process-env';
 
@@ -550,6 +550,34 @@ export const cleanupTestArtifactsBeforeRun = (options: CleanupOptions): TestArti
   }
   logWorkspaceBudget(options.reason, maxBytes, estimatedBudgetedBytes, estimatedWorkspaceBytes, log);
   return { skipped: false, removed, estimatedBudgetedBytes, estimatedWorkspaceBytes, maxBytes, foundry };
+};
+
+const PASSED_RUN_MARKER = '.passed';
+
+/** Whether a committed document names this run. `git grep` answers 1 for "nowhere"; any other failure keeps the run. */
+const isNamedByReport = (run: string): boolean =>
+  spawnSync('git', ['grep', '-qF', '-e', basename(run), '--', ':/docs', ':/todo.md'], { cwd: dirname(run) }).status !== 1;
+
+/**
+ * Marks `run` as passed and removes older passed runs beside it, so that the newest `keep` stay. A run without the
+ * mark failed or still works: its folder is the evidence of that and never goes.
+ */
+export const keepLastPassedRuns = (
+  run: string,
+  keep = 1,
+  { argv = process.argv.slice(2), env = process.env }: Pick<CleanupOptions, 'argv' | 'env'> = {},
+): void => {
+  const current = resolve(run);
+  writeFileSync(join(current, PASSED_RUN_MARKER), '');
+  if (shouldKeepArtifacts(argv, env)) return;
+  const passedAt = (path: string): bigint => lstatSync(join(path, PASSED_RUN_MARKER), { bigint: true }).mtimeNs;
+  const older = readdirSync(dirname(current))
+    .map(name => join(dirname(current), name))
+    .filter(path => path !== current && existsSync(join(path, PASSED_RUN_MARKER)))
+    .sort((left, right) => (passedAt(left) < passedAt(right) ? 1 : -1));
+  for (const path of older.slice(keep - 1)) {
+    if (!isNamedByReport(path)) rmSync(path, { recursive: true, force: true });
+  }
 };
 
 const cliFlagValue = (argv: string[], name: string): string | undefined => {

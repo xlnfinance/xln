@@ -16,6 +16,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import type { Readable } from 'node:stream';
 import {
   cleanupTestArtifactsBeforeRun,
+  keepLastPassedRuns,
   TEST_ARTIFACT_CLEANUP_DONE_ENV,
 } from '../scripts/e2e/harness/test-artifact-cleanup';
 import {
@@ -555,6 +556,8 @@ async function main() {
       narration.stop();
     }
     recordSelectiveRerunPass('scenario', scenarioName);
+    // .logs/scenarios-single/<run>/<scenario>/db; a folder that the caller assigned is the caller's.
+    if (!assignedDbRoot) keepLastPassedRuns(resolve(dbPathCandidate, '../..'));
 
     console.log(`\n${'='.repeat(60)}`);
     console.log(`  ${scenarioName} COMPLETE`);

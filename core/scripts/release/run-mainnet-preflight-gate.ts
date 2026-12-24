@@ -13,6 +13,7 @@ import { MAINNET_GATE } from './mainnet-gate-constants';
 import { bindHealthToCandidate } from './candidate-health-binding';
 import {
   cleanupTestArtifactsBeforeRun,
+  keepLastPassedRuns,
   TEST_ARTIFACT_CLEANUP_DONE_ENV,
   withoutTestArtifactCleanupDoneEnv,
 } from '../e2e/harness/test-artifact-cleanup';
@@ -307,6 +308,8 @@ const main = async (): Promise<void> => {
   writeReport(args.outPath, {
     ...report, verdict, results, nativeEvidence: evidence, finishedAt: new Date().toISOString(),
   });
+  // The stands of two releases stay: the sealed manifest of each can be checked against its files.
+  if (stand) keepLastPassedRuns(stand, 2);
   console.log(verdict);
 };
 
