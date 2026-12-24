@@ -343,27 +343,26 @@ test('one silent network keeps only its own Entity behind the j-catchup fence', 
       expect(arrived()).toEqual([user.entityId, hub.entityId]);
       expect(restored.infrastructure?.fencedInboundEntityInputs).toBeUndefined();
       expect(getRuntimeCommandReadiness(restored, command(user, hub)).ready).toBe(true);
+      // A due hook of the silent network waits, and runs once its network opens.
+      for (const owner of [user, hub]) {
+        const state = stateOf(owner);
+        state.crontabState ??= initCrontab();
+        scheduleHook(state.crontabState, { id: 'due-at-unlock', triggerAt: 1, type: 'watchdog', data: {} });
+      }
+      setRuntimeDeliveryReady(restored, true, silent);
+      rebuildScheduledWakeIndex(restored);
+      const now = restored.state.timestamp + 60_000;
+      const woken = () => new Set(restored.runtimeMempool.entityInputs
+        .filter(input => input.entityTxs?.some(tx => tx.type === 'scheduledWake')).map(input => input.entityId));
+      generateHookPings(restored, now, now);
+      expect(woken()).toEqual(new Set([user.entityId]));
+      setRuntimeDeliveryReady(restored, true);
+      generateHookPings(restored, now, now);
+      expect(woken()).toEqual(new Set([user.entityId, hub.entityId]));
     } finally {
       stateOf(hub).config = config;
       await stopRuntimeLoopAndWait(restored);
     }
-    // A due hook of the silent network waits, and runs once its network opens.
-    for (const owner of [user, hub]) {
-      const state = stateOf(owner);
-      state.crontabState ??= initCrontab();
-      scheduleHook(state.crontabState, { id: 'due-at-unlock', triggerAt: 1, type: 'watchdog', data: {} });
-    }
-    stateOf(hub).config = elsewhere;
-    setRuntimeDeliveryReady(restored, true, silent);
-    rebuildScheduledWakeIndex(restored);
-    const now = restored.state.timestamp + 60_000;
-    const woken = () => new Set(restored.runtimeMempool.entityInputs
-      .filter(input => input.entityTxs?.some(tx => tx.type === 'scheduledWake')).map(input => input.entityId));
-    generateHookPings(restored, now, now);
-    expect(woken()).toEqual(new Set([user.entityId]));
-    setRuntimeDeliveryReady(restored, true);
-    generateHookPings(restored, now, now);
-    expect(woken()).toEqual(new Set([user.entityId, hub.entityId]));
   });
 }, 60_000);
 
