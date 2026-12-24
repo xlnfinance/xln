@@ -9,7 +9,7 @@ import {
 import { canonicalJurisdictionEventsHash, getJEventJurisdictionRef } from '../../jurisdiction/machine/event-observation';
 import { finalizedJHistoryRoot } from '../../jurisdiction/machine/local-history';
 import type { DisputeFinalizationEvidence, JurisdictionEvent, JurisdictionEventData } from '../../types/jurisdiction-events';
-import type { EntityState } from '../../entity/types';
+import type { EntityCandidateEffect, EntityState } from '../../entity/types';
 import type { RuntimeReplica } from '../../runtime/types';
 import type { JEventApplyResult } from '../../entity/tx/j-events-types';
 import {
@@ -100,6 +100,7 @@ export const applyJEventRange = async (
   state: EntityState,
   data: TestJEventRangeInput,
   env: RuntimeReplica,
+  candidateEffects: EntityCandidateEffect[] = [],
 ): Promise<JEventApplyResult> => {
   const bookIntents = createBookIntentProgram();
   const result = await applyJEvent(
@@ -107,7 +108,7 @@ export const applyJEventRange = async (
     buildJEventRangeData(state, data, env),
     env,
     createAccountConsensusContext(env),
-    [],
+    candidateEffects,
     false,
     bookIntents.openSlot(),
   );

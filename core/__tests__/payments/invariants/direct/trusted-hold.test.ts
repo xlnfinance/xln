@@ -8,6 +8,10 @@ import { LIMITS } from '../../../../config/constants';
 import { classifyAccountWork } from '../../../../entity/account/account-work-flags';
 import { applyAccountEnvelopeUpdate, type AccountEnvelopeUpdate } from '../../../../account/envelope/entity-update';
 import { deriveDelta } from '../../../../account/utils';
+import { buildAccountProofBodyFromJurisdictions } from '../../../../account/consensus/helpers';
+import type { EntityCandidateEffect } from '../../../../entity/types';
+import type { JurisdictionEvent } from '../../../../types/jurisdiction-events';
+import { applyJEventRange } from '../../../helpers/j-history';
 import { readEntityFrameEventMessages } from '../../../../entity/frame-events';
 import type { AccountReplica } from '../../../../types/account';
 import {
@@ -183,19 +187,37 @@ test('a payment held behind a signed settlement is no work until the settlement 
   expect(balance(payer, hub)).toBeLessThan(0n);
 });
 
-test.each([{ userIsLeft: true }, { userIsLeft: false }])('the hub reads once which payment the dispute left in doubt: %p', async ({ userIsLeft }) => {
-  const net = await openNet(userIsLeft);
-  const { hub, user } = net;
-  const answers = await deliver(net, await trusted(net, 500n, START + 1), START + 1);
-  await settle(net, answers.filter(({ to }) => to !== user.id), START + 1);
-  const accountFrameHash = accountOf(hub, user).pendingFrame!.stateHash;
-  const start = { type: 'prepareDispute' as const, data: { counterpartyEntityId: user.id } };
-  await local(net.env, hub, [start], START + 2);
-  expect(accountOf(hub, user)).toMatchObject({ status: 'disputed', mempool: [] });
-  await local(net.env, hub, [start], START + 3);
-  expect(told(hub, 'PaymentInDoubt')).toEqual([
-    { entityId: hub.id, counterpartyId: user.id, tokenId: 1, amount: 500n, accountFrameHash },
-  ]);
+test.each([
+  { first: 'the payee alone', hubStarts: false }, { first: 'the hub, and the chain confirms it', hubStarts: true },
+])('one row names the payment in doubt when the dispute is started by $first', async ({ hubStarts }) => {
+  for (const userIsLeft of [true, false]) {
+    const net = await openNet(userIsLeft);
+    const { env, hub, user } = net;
+    const answers = await deliver(net, await trusted(net, 500n, START + 1), START + 1);
+    await settle(net, answers.filter(({ to }) => to !== user.id), START + 1);
+    const account = accountOf(hub, user);
+    const row = { entityId: hub.id, counterpartyId: user.id, tokenId: 1, amount: 500n, accountFrameHash: account.pendingFrame!.stateHash };
+    // The proof of the last state that both signed: the payment is not in it.
+    const { proofBodyHash, proofBodyStruct: body } = buildAccountProofBodyFromJurisdictions(env.state, account);
+    if (hubStarts) await local(env, hub, [{ type: 'prepareDispute', data: { counterpartyEntityId: user.id } }], START + 2);
+    const [left, right] = [Number(body.leftResponseSeconds), Number(body.rightResponseSeconds)];
+    const effects: EntityCandidateEffect[] = [];
+    const { newState } = await applyJEventRange(hub.replica.state, {
+      from: hub.signer, jurisdictionRef: hub.replica.state.config.jurisdiction!.name,
+      observedAt: 1, blockNumber: 1, blockHash: `0x${'ab'.repeat(32)}`,
+      event: { type: 'DisputeStarted', data: {
+        sender: hubStarts ? hub.id : user.id, counterentity: hubStarts ? user.id : hub.id,
+        nonce: String(account.counterpartyDisputeProofNonce), proposerIsLeft: account.counterpartyDisputeProofProposerIsLeft!,
+        proofbodyHash: proofBodyHash, initialProofbody: body, watchSeed: body.watchSeed,
+        starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofCommitment: `0x${'00'.repeat(32)}`,
+        disputeStartTimestamp: 100, disputeTimeout: 100 + left + right, leftResponseSeconds: left, rightResponseSeconds: right,
+      } } as JurisdictionEvent,
+    }, env, effects);
+    expect(newState.accounts.get(user.id)).toMatchObject({ status: 'disputed', activeDispute: { observedOnChain: true } });
+    const observed = effects.flatMap(effect =>
+      effect.kind === 'runtimeEvent' && effect.eventName === 'PaymentInDoubt' ? [effect.data] : []);
+    expect([told(hub, 'PaymentInDoubt'), observed]).toEqual(hubStarts ? [[row], []] : [[], [row]]);
+  }
 });
 
 test('a full list refuses the next Trusted payment without loss, and the payer goes on', async () => {
