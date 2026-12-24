@@ -11,6 +11,7 @@
  *      - Unhashed `/runtime.js` & `/ui/` -> `no-store` (never stale immutable!) + `content-encoding: gzip`
  *      - Hashed `/ui/assets/*.js` & `/ui/assets/*.css` -> `immutable` + `content-encoding: gzip`
  *      - Hashed `/_app/immutable/assets/*.css` -> `immutable` + `content-encoding: gzip`
+ *   6. Every public page opens
  *
  * Exit code 0 = PASS, non-zero = HARD FAIL (deploy MUST NOT be declared green).
  */
@@ -152,6 +153,14 @@ await check('status.page', async () => {
   const enc = res.headers.get('content-encoding') ?? '';
   assert(enc.includes('gzip') || enc.includes('br'), `/status not compressed`);
   return `HTTP 200 encoding=${enc}`;
+});
+
+await check('site.pages', async () => {
+  const paths = ['/agentic/', '/docs', '/install', '/qa', '/qa/load', '/qa/quorum', '/releases', '/roadmap', '/stack', '/testnet', '/tools'];
+  const answers = await Promise.all(paths.map(async path => ({ path, status: (await fetchWithGzip(path)).status })));
+  const closed = answers.filter(answer => answer.status !== 200);
+  assert(closed.length === 0, closed.map(answer => `${answer.path} HTTP ${answer.status}`).join(', '));
+  return `${paths.length} public pages open`;
 });
 
 let failed = 0;
