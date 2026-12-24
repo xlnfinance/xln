@@ -52,15 +52,11 @@ test('faucet can fund twice on the same page without duplicate payments', { tag:
     await expect(page.getByTestId('home-balance-breakdown')).toBeVisible();
     await expect(page.getByTestId('home-secured')).toHaveText('Collateral-backed$0.00');
     await expect(page.getByTestId('home-risk')).toHaveText(`At risk$${count * 100}.00`);
-    const usdcToggle = page.getByTestId('token-row-USDC').locator('> button.rt');
-    if ((await usdcToggle.getAttribute('aria-expanded')) !== 'true') {
-      await usdcToggle.click();
-    }
-    await expect(page.getByTestId('token-row-USDC').locator('.account-funding .dbar')).toBeVisible();
-    await expect(page.getByTestId('token-row-USDC').locator('.account-limits')).toContainText(
+    await expect(page.getByTestId('home-accounts').getByTestId('token-row-USDC').locator('.account-funding .dbar')).toBeVisible();
+    await expect(page.getByTestId('home-accounts').getByTestId('token-row-USDC').locator('.account-limits')).toContainText(
       `Can send now${count * 100}.00 USDC`,
     );
-    await expect(page.getByTestId('token-row-USDC').locator('.account-limits')).toContainText(
+    await expect(page.getByTestId('home-accounts').getByTestId('token-row-USDC').locator('.account-limits')).toContainText(
       `Can receive now${(50_000 - count * 100).toLocaleString('en-US')}.00 USDC`,
     );
     await expect(faucet).toBeEnabled();
@@ -73,7 +69,7 @@ test('faucet can fund twice on the same page without duplicate payments', { tag:
   await page.screenshot({ path: '/tmp/xln-wallet-bars-desktop.png', fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByTestId('home-balance-breakdown')).toBeVisible();
-  await expect(page.getByTestId('token-row-USDC').locator('.account-funding .dbar')).toBeVisible();
+  await expect(page.getByTestId('home-accounts').getByTestId('token-row-USDC').locator('.account-funding .dbar')).toBeVisible();
   await expectDollarScale(page);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: '/tmp/xln-wallet-bars-mobile.png', fullPage: true });

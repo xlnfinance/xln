@@ -4,10 +4,13 @@ import { getTokenMeta } from '../../runtime/token-meta';
 import { claimsUsd, usdOf } from '../../runtime/financial/prices';
 import { useApp } from '../../runtime/store';
 import type { TokenTotals, WalletView } from '../../runtime/views';
+import { dollarEstimate, tokenMoney, visibleNet } from './Balances';
 
-export function BalanceDetails({ wallet, token, lending }: {
+export function BalanceDetails({ wallet, token, totals, lending }: {
   wallet: WalletView;
   token: TokenTotals | undefined;
+  /** Every token over all places. The list below reads by Account, so the sums stand here. */
+  totals: TokenTotals[];
   lending: ReadonlyMap<number, bigint>;
 }) {
   const places = useApp(s => s.places);
@@ -89,6 +92,20 @@ export function BalanceDetails({ wallet, token, lending }: {
       {places.reserve && amount('pending') > 0 && (
         <p className="note">{money('pending')} depositing</p>
       )}
+      <dl className="token-totals">
+        {totals.map(total => {
+          const { tokenId } = total;
+          const { symbol, verified } = getTokenMeta(tokenId);
+          const net = visibleNet(total, lending.get(tokenId) ?? 0n, places);
+          return (
+            <div key={tokenId}>
+              <dt>{verified === true ? symbol : 'New asset'}</dt>
+              <dd className="note num">{dollarEstimate(tokenId, net)}</dd>
+              <dd className="num" data-testid={`token-net-${symbol}`}>{tokenMoney(tokenId)(net)}</dd>
+            </div>
+          );
+        })}
+      </dl>
     </section>
   );
 }

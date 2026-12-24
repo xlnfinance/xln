@@ -35,6 +35,25 @@ export function GasRow() {
   );
 }
 
+/** Exact amounts of one token; whole cents of a dollar stable read as money. */
+export const tokenMoney = (tokenId: number) => (value: bigint): string => {
+  const meta = getTokenMeta(tokenId);
+  // Fresh shares arrive before their name and decimals are read: a guessed scale would show a wrong amount.
+  if (meta.verified !== true) return '…';
+  return isUsdStable(tokenId) && value % 10n ** BigInt(Math.max(0, meta.decimals - 2)) === 0n
+    ? formatMoney(value, meta.decimals)
+    : formatAmount(value, meta.decimals, meta.decimals);
+};
+
+type Places = ReturnType<typeof useApp.getState>['places'];
+
+/** What this token is worth to the wallet in the places that the person chose to see. */
+export const visibleNet = (total: TokenTotals, lending: bigint, places: Places): bigint =>
+  (places.onchain ? total.onchain : 0n) + (places.reserve ? total.reserve : 0n) + (places.accounts ? total.receivable + total.owed + lending : 0n);
+
+export const dollarEstimate = (tokenId: number, amount: bigint): string =>
+  isUsdStable(tokenId) || !hasDollarRate(asTokenId(tokenId)) ? '' : `≈ ${formatUsd(usdOf(tokenId, amount))}`;
+
 export function TokenRow({
   total,
   lending,
@@ -52,11 +71,7 @@ export function TokenRow({
 }) {
   const places = useApp(s => s.places);
   const meta = getTokenMeta(total.tokenId);
-  // Fresh shares arrive before their name and decimals are read: a guessed scale would show a wrong amount.
-  const money = (value: bigint): string => meta.verified !== true ? '…' :
-    isUsdStable(total.tokenId) && value % 10n ** BigInt(Math.max(0, meta.decimals - 2)) === 0n
-      ? formatMoney(value, meta.decimals)
-      : formatAmount(value, meta.decimals, meta.decimals);
+  const money = tokenMoney(total.tokenId);
   const segments = [
     { usd: places.onchain ? usdOf(total.tokenId, total.onchain) : 0, kind: 'onchain' as const },
     { usd: places.reserve ? usdOf(total.tokenId, total.reserve) : 0, kind: 'reserve' as const },
@@ -64,10 +79,7 @@ export function TokenRow({
     { usd: places.accounts ? usdOf(total.tokenId, total.secured) : 0, kind: 'coll' as const },
     { usd: places.accounts ? usdOf(total.tokenId, total.risk) : 0, kind: 'risk' as const },
   ];
-  const visibleNet =
-    (places.onchain ? total.onchain : 0n) +
-    (places.reserve ? total.reserve : 0n) +
-    (places.accounts ? total.receivable + total.owed + lending : 0n);
+  const net = visibleNet(total, lending, places);
   const owed = (total.owed < 0n ? -total.owed : 0n) + (lending < 0n ? -lending : 0n);
   const accounts = wallet.accounts.filter(account => account.tokens.some(token => token.tokenId === total.tokenId));
 
@@ -90,10 +102,10 @@ export function TokenRow({
           </span>
           <span className="r">
             <span className="v num" data-testid={`token-net-${meta.symbol}`}>
-              {money(visibleNet)}
+              {money(net)}
             </span>
             <span className="u num">
-              {isUsdStable(total.tokenId) || !hasDollarRate(asTokenId(total.tokenId)) ? '' : `≈ ${formatUsd(usdOf(total.tokenId, visibleNet))}`}
+              {dollarEstimate(total.tokenId, net)}
               {places.reserve && total.pending > 0n ? (
                 <> +{money(total.pending)} pending</>
               ) : null}
@@ -201,7 +213,8 @@ export function TokenRow({
   );
 }
 
-export function AccountRow({ account, onClick }: { account: AccountView; onClick: () => void }) {
+/** `place` and `net` are for Pro, where the line heads the tokens of the Account. */
+export function AccountRow({ account, place, net, onClick }: { account: AccountView; place?: string; net?: number; onClick: () => void }) {
   const status = account.dispute === 'closed'
     ? 'Closed after dispute'
     : account.disputed
@@ -216,7 +229,8 @@ export function AccountRow({ account, onClick }: { account: AccountView; onClick
       onOpen={onClick}
       lead={<span className="avatar">{account.label.slice(0, 1).toUpperCase()}</span>}
       title={account.label}
-      note={status}
+      note={[place, status].filter(Boolean).join(' · ')}
+      value={net === undefined ? null : <span className="v num">{formatUsd(net)}</span>}
     />
   );
 }

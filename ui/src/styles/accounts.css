@@ -20,3 +20,39 @@
   .stake-row .btn { order: 1; }
   .stake-figure { text-align: left; }
 }
+
+/* Pro Home: one card per Account, its tokens under it. The two halves of the figures stand under the two halves of the bar. */
+.holdings-list { margin: 28px 0; }
+.holdings-list > .sect { margin: 0 0 12px; }
+.ledger-app .holdings-list > .sect h3 { font: 600 20px/1.25 var(--font-ui); letter-spacing: -.03em; }
+.holdings { margin: 0 0 14px; padding: 4px 20px 8px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); --fade: var(--surface); }
+.holdings > .row { width: 100%; }
+.holdings > .row .t { font-weight: 600; }
+.holdings > .row .s { white-space: normal; }
+.holdings > div.row { border-top: 1px solid var(--line); }
+.holdings > div.row .rt { padding-left: 46px; }
+.ledger-app .holdings-list > .test-money { margin: 0 0 14px; }
+.holdings-list .btn[data-testid='home-open-account'] { width: auto; margin: 0 0 14px; padding-inline: 0; }
+.holdings-place { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 10px 0; }
+.holdings-place > .sw { flex: 0 0 34px; height: 12px; margin: 0; border-radius: 99px; }
+.holdings-place > div { flex: 1; min-width: 0; }
+.holdings-place h4 { margin: 0; font-size: 15px; font-weight: 600; }
+.holdings-place > b { font-size: 15px; font-weight: 600; }
+.holding { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 8px 32px; align-items: center; padding: 14px 0; border-top: 1px solid var(--line); }
+.holding-token { display: grid; grid-template-columns: 34px auto minmax(0, 1fr); align-items: center; column-gap: 12px; align-self: start; }
+.holding-token > .token-icon { justify-self: center; }
+.holding-token > b { text-align: right; font-weight: 600; overflow-wrap: anywhere; }
+.holding-token > .note { grid-column: 2 / -1; text-align: right; }
+.holding > .account-funding { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 34px; }
+.holding > .account-funding > :not(.account-backing, .account-limits) { grid-column: 1 / -1; }
+.holding > .account-funding > .note { order: 1; margin: 0; }
+.holding .account-backing, .holding .account-limits { margin: 0; padding: 0; border: 0; }
+.token-totals { margin: 20px 0 0; }
+.token-totals > div { display: flex; align-items: baseline; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); }
+.token-totals dd { margin: 0; }
+.token-totals .note { margin-left: auto; }
+@media (max-width: 760px) {
+  .holdings { padding-inline: 14px; }
+  .holding, .holding > .account-funding { grid-template-columns: minmax(0, 1fr); }
+  .holding .account-limits { padding-top: 10px; border-top: 1px solid var(--line); }
+}
