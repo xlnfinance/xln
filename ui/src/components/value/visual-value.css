@@ -127,5 +127,6 @@ rect.vv-owe { fill: var(--vv-owe); }
 }
 @media (max-width: 840px) {
   .vv-group { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; margin-top: 24px; }
+  .vv-group h2 { white-space: nowrap; }
   .vv-legend button { min-width: 36px; height: 44px; margin-block: -10px; }
 }

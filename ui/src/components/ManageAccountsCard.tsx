@@ -1,10 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Row } from './Row';
-import { asTokenId } from '@xln/core/protocol/units';
-import { formatMoney, formatUsd } from '../runtime/format';
-import { hasDollarRate, usdOf } from '../runtime/financial/prices';
-import { getTokenMeta } from '../runtime/token-meta';
+import { formatUsd } from '../runtime/format';
+import { walletLendingBalance } from '../runtime/financial/lending-balance';
+import { claimsUsd } from '../runtime/financial/prices';
 import { getAdapter } from '../runtime/adapter';
 import { projectAccountView, type AccountView, type WalletAccountPage, type WalletView } from '../runtime/views';
 import {
@@ -16,14 +13,15 @@ import {
 	normalizeEntityQuery,
 	type AccountFilter,
 } from '../runtime/financial/manage-accounts';
+import { AccountCard } from './home/Holdings';
 import { Loading } from './Loading';
-import { Identicon } from './Identicon';
+import { ValueHead } from './value/VisualValue';
 
 const FILTER_LABELS: Array<{ key: AccountFilter; label: string }> = [
 	{ key: 'all', label: 'All' },
-	{ key: 'attention', label: 'Action' },
+	{ key: 'attention', label: 'Needs you' },
 	{ key: 'settling', label: 'Settling' },
-	{ key: 'disputed', label: 'Disputed' },
+	{ key: 'disputed', label: 'In dispute' },
 	{ key: 'hubs', label: 'Hubs' },
 ];
 
@@ -38,42 +36,7 @@ function projectAccountPageItems(page: WalletAccountPage | null | undefined, wal
 	return out;
 }
 
-function AccountDirectoryRow({ account, onOpen }: { account: AccountView; onOpen: () => void }) {
-	const stateText =
-		account.dispute === 'closed'
-			? 'Closed'
-			: account.dispute !== 'none'
-				? 'In dispute'
-				: account.settlement !== 'none'
-					? 'Settlement waits'
-					: account.frameHeight === 0
-						? 'Opening'
-						: 'Open';
-	const priced = account.tokens.filter(token => token.signed !== 0n && hasDollarRate(asTokenId(token.tokenId)));
-	const other = account.tokens.filter(token => token.signed !== 0n && !priced.includes(token));
-	const balance = [
-		...(priced.length > 0 || other.length === 0 ? [formatUsd(priced.reduce((sum, token) => sum + usdOf(token.tokenId, token.signed), 0))] : []),
-		...other.map(token => `${formatMoney(token.signed, getTokenMeta(token.tokenId).decimals)} ${getTokenMeta(token.tokenId).symbol}`),
-	];
-	return (
-		<Row
-			testId="manage-account-row"
-			onOpen={onOpen}
-			lead={<Identicon id={account.counterpartyId} />}
-			title={
-				<>
-					{account.label}
-					{account.isHub ? <span className="chip hub">hub</span> : null}
-				</>
-			}
-			note={stateText}
-			value={<span className="num">{balance.join(' · ')}</span>}
-		/>
-	);
-}
-
 export function ManageAccountsCard({ wallet }: { wallet: WalletView }) {
-	const navigate = useNavigate();
 	const [filter, setFilter] = useState<AccountFilter>('all');
 	const [query, setQuery] = useState('');
 	const [extra, setExtra] = useState<AccountView[]>([]);
@@ -146,49 +109,44 @@ export function ManageAccountsCard({ wallet }: { wallet: WalletView }) {
 	const totalItems = Math.max(wallet.accountsPage?.totalItems ?? 0, merged.length);
 	const countBadge = totalItems > merged.length ? `${merged.length} / ${totalItems.toLocaleString('en-US')}` : totalItems.toLocaleString('en-US');
 
+	const sum = wallet.usd.receivable - wallet.usd.owed + claimsUsd(walletLendingBalance(wallet));
+
 	return (
-		<div className="card">
-			<div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-				<h3 className="caps" style={{ margin: 0 }}>With hubs and people</h3>
-				<span className="note" data-testid="manage-accounts-count">{countBadge}</span>
-			</div>
-			<div style={{ marginTop: 10 }}>
+		<section className="accounts-list" aria-label="All Accounts">
+			<div className="accounts-find">
 				<input
 					type="search"
 					className="input boxed"
 					value={query}
 					onChange={event => setQuery(event.target.value)}
-					placeholder="Search a name or paste an ID"
+					placeholder="Name or 0x address"
 					aria-label="Filter accounts"
 					data-testid="manage-accounts-search"
-					style={{ width: '100%' }}
 				/>
+				<div className="chips">
+					{FILTER_LABELS.map(item => (
+						<button key={item.key} type="button" className={filter === item.key ? 'active' : ''} onClick={() => setFilter(item.key)}>
+							{item.label} {item.key === 'all' ? <span data-testid="manage-accounts-count">{countBadge}</span> : counts[item.key] || ''}
+						</button>
+					))}
+				</div>
 			</div>
-			<div className="chips" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 10 }}>
-				{FILTER_LABELS.map(item => (
-					<button key={item.key} type="button" className={filter === item.key ? 'active' : ''} onClick={() => setFilter(item.key)}>
-						{item.label} {item.key !== 'all' && counts[item.key] > 0 ? `(${counts[item.key]})` : ''}
-					</button>
-				))}
-			</div>
+			<ValueHead title="All Accounts" sum={formatUsd(sum)} legend />
 			{visible.map(account => (
-				<AccountDirectoryRow
-					key={account.counterpartyId}
-					account={account}
-					onOpen={() => navigate(`/accounts/${account.counterpartyId}`)}
-				/>
+				<div key={account.counterpartyId} data-testid="manage-account-row">
+					<AccountCard account={account} sums jurisdiction={wallet.jurisdiction} shows={() => false} />
+				</div>
 			))}
 			{visible.length === 0 && !wallet.loading && !lookup.loading ? (
 				<p className="note" style={{ padding: '8px 0' }}>
-					{totalItems === 0 ? 'No accounts yet. Open one from Home.' : 'No loaded account matches that filter.'}
+					{totalItems === 0 ? 'No Accounts yet.' : 'No loaded account matches that filter.'}
 				</p>
 			) : null}
 			{lookup.loading ? <Loading label="Looking up the account…" /> : null}
 			{activeCursor ? (
 				<button
 					type="button"
-					className="btn sm quiet"
-					style={{ marginTop: 10, width: '100%' }}
+					className="btn"
 					disabled={loadingMore}
 					onClick={() => void loadMore()}
 					data-testid="manage-accounts-load-more"
@@ -196,6 +154,6 @@ export function ManageAccountsCard({ wallet }: { wallet: WalletView }) {
 					{`Load ${MANAGE_ACCOUNTS_PAGE_SIZE} more (${totalItems - merged.length} left)`}
 				</button>
 			) : null}
-		</div>
+		</section>
 	);
 }

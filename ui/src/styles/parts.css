@@ -134,6 +134,27 @@
 	display: none;
 }
 
+/* ---------- accounts ---------- */
+
+.accounts-list > div:last-of-type > .hold-card {
+	margin-bottom: 0;
+}
+.accounts-find {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--gap-button);
+	margin-bottom: var(--gap-group);
+}
+.accounts-find > .input {
+	flex: 1 1 240px;
+	max-width: 300px;
+	min-height: var(--press);
+}
+.ledger-app .accounts-find button {
+	min-height: var(--press);
+}
+
 /* ---------- more ---------- */
 
 .places .nav-count {
@@ -365,6 +386,10 @@
 	}
 	.app:has(.batch-bar) .ledger-content {
 		padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 62px);
+	}
+	.accounts-find > .input {
+		flex-basis: 100%;
+		max-width: none;
 	}
 	.app .phone-only {
 		display: flex;

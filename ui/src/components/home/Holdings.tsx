@@ -75,7 +75,7 @@ function TokenRows({ account, shows }: { account: AccountView; shows: (tokenId: 
   });
 }
 
-function AccountCard({ account, sums, jurisdiction, shows }: {
+export function AccountCard({ account, sums, jurisdiction, shows }: {
   account: AccountView; sums: boolean; jurisdiction: string; shows: (tokenId: number) => boolean;
 }) {
   const catalog = useApp(s => s.tokenCatalog);

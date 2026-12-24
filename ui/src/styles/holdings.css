@@ -66,7 +66,7 @@ section > .hold-card:last-child { margin-bottom: 0; }
 .ledger-app .wallet-home .ledger-journal .dtable-head { padding-top: var(--row-y); }
 .ledger-app .wallet-home .ledger-journal .ledger-note { margin: 0; padding: var(--row-y) var(--edge); border-radius: var(--radius-m) var(--radius-m) 0 0; background: var(--surface); }
 .ledger-app .ledger-journal .journal-more { display: flex; align-items: center; gap: calc(var(--gap-picture) + 8px); min-height: 48px; margin: 0; padding: 0 var(--edge) 0 calc(var(--edge) + 8px); border-radius: 0 0 var(--radius-m) var(--radius-m); background: var(--surface); box-shadow: inset 0 1px var(--line); color: var(--ink); font-size: 14px; font-weight: 600; text-decoration: none; }
-.wallet-home > .recovery-coverage-card { margin-top: var(--gap-group); padding: var(--edge); border-radius: var(--radius-m); background: var(--surface); }
+.wallet-home > .recovery-coverage-card { margin-top: calc(var(--gap-group) - var(--gap-block)); padding: var(--edge); border-radius: var(--radius-m); background: var(--surface); }
 
 @media (max-width: 840px) {
   .ledger-app .home-actions, .ledger-app .home-actions .wallet-actions { width: 100%; }
@@ -77,5 +77,5 @@ section > .hold-card:last-child { margin-bottom: 0; }
   /* The shell has its own line for the J-batch on every screen of a phone. */
   .home-batch { display: none; }
 }
-/* On a phone the title, its sum and the legend stand in one row. */
-.wallet-home .vv-group { column-gap: var(--gap-mark); }
+/* The page already leaves the gap of a block above each group. */
+.wallet-home > section > .vv-group { margin-top: calc(var(--gap-group) - var(--gap-block)); }

@@ -1,4 +1,6 @@
+import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { OpenAccountSheet } from '../components/home/OpenAccountSheet';
 import { Icon } from '../components/Icons';
 import { ManageAccountsCard } from '../components/ManageAccountsCard';
 import { PageHead } from '../components/PageHead';
@@ -15,6 +17,7 @@ import { Identicon } from '../components/Identicon';
 /** Every account and what waits for a person in one of them. */
 export function Manage() {
 	const navigate = useNavigate();
+	const [opening, setOpening] = useState(false);
 	const entityId = useApp(s => s.activeEntityId);
 	const wallet = useWallet(entityId);
 	const partial = usePartialBalance(wallet);
@@ -28,7 +31,10 @@ export function Manage() {
 
 	return (
 		<div className="screen fade-in">
-			<PageHead title="Accounts" actions={<Link className="btn" to="/move" data-testid="manage-move"><Icon name="arrow" size={16} />Move</Link>} />
+			<PageHead title="Accounts" actions={<>
+				<Link className="btn" to="/move" data-testid="manage-move"><Icon name="arrow" size={16} />Move</Link>
+				<button type="button" className="btn primary" onClick={() => setOpening(true)} data-testid="manage-open-account"><Icon name="plus" size={16} />Open an Account</button>
+			</>} />
 			<ManageAccountsCard wallet={wallet} />
 			{hasAttention ? (
 				<div className="card" data-testid="attention">
@@ -80,10 +86,7 @@ export function Manage() {
 					) : null}
 				</div>
 			) : (
-				<div className="card" data-testid="attention">
-					<h3 className="caps">Needs attention</h3>
-					<p className="note">Nothing waits for you.</p>
-				</div>
+				<p className="note" data-testid="attention">Nothing waits for you.</p>
 			)}
 			<div className="card" data-testid="manage-position">
 				<h3 className="caps">Where your money stands</h3>
@@ -92,6 +95,7 @@ export function Manage() {
 				<div className="kv"><span className="k">At risk, without collateral</span><span className="v num" style={{ color: 'var(--risk)' }}>{formatUsd(wallet.usd.risk)}</span></div>
 				<div className="kv"><span className="k">You owe</span><span className="v num">{formatUsd(position.owed)}</span></div>
 			</div>
+			{opening ? <OpenAccountSheet wallet={wallet} onClose={() => setOpening(false)} /> : null}
 		</div>
 	);
 }
