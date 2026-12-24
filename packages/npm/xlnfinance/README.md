@@ -15,6 +15,14 @@ Use `daemon` for a headless node, `open` to pair a browser, `status` to check it
 and `stop` to exit. Closing a browser leaves the node running. Stopping the
 daemon interrupts payment receipt.
 
+After a restart of the computer start the node again: nothing starts it for you.
+When a newer version is installed, the next start replaces the running older one.
+
+The public testnet is sometimes started anew. The node then says that its store
+belongs to an old testnet. `set-aside-testnet` renames this store, so that the next
+start begins with an empty one. It deletes nothing, keeps your keys in use and
+refuses to touch any other store.
+
 The launcher targets the public XLN testnet. It reads the deployment from
 `https://xln.finance/api/jurisdictions` and connects to `wss://xln.finance/relay`.
 A temporary outage can reuse the previously validated configuration. For an

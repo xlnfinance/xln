@@ -102,7 +102,7 @@ export const INSTALL_CHANNELS: readonly InstallChannel[] = [
     summary: 'One command starts a persistent background node on 127.0.0.1:8080.',
     platforms: ['macOS', 'Windows', 'Linux'],
     benefit: 'Keeps running after you close the browser and guards your channels.',
-    tradeoff: 'Requires Bun and a terminal.',
+    tradeoff: 'Requires Bun and a terminal. After a restart of the computer you start it again.',
     href: NPM_PACKAGE_URL,
     action: 'Package details',
     command: LOCAL_RUNTIME_COMMAND,

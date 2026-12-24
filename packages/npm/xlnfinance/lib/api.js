@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+
+import { isProcessAlive } from './process.js';
 import { ORIGIN, PORT } from './state.js';
 
 const STATUS_URL = ORIGIN + '/api/local-pairing/status';
@@ -35,11 +38,12 @@ export const assertLauncherPortAvailable = async () => {
   }
 };
 
-export const waitForDaemon = async (timeoutMs = 120_000) => {
+export const waitForDaemon = async (pid, timeoutMs = 120_000) => {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const status = await readDaemonStatus();
     if (status?.ok && status.ready) return status;
+    if (!isProcessAlive(pid)) throw new Error('XLN_DAEMON_EXITED: The node ended while it was starting.');
     await sleep(250);
   }
   throw new Error(`XLN_DAEMON_START_TIMEOUT:${timeoutMs}`);
@@ -52,6 +56,23 @@ export const waitForDaemonStop = async (timeoutMs = 20_000) => {
     await sleep(100);
   }
   throw new Error(`XLN_DAEMON_STOP_TIMEOUT:${timeoutMs}`);
+};
+
+/** The node checks its contracts on this server before it opens its Accounts. */
+export const testnetChainAnswers = async (paths) => {
+  const { jurisdictions } = JSON.parse(readFileSync(paths.jurisdictions, 'utf8'));
+  try {
+    const response = await fetch(jurisdictions.arrakis.rpc, {
+      method: 'POST',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(5_000),
+      headers: { 'content-type': 'application/json' },
+      body: '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}',
+    });
+    return response.ok && typeof (await response.json()).result === 'string';
+  } catch {
+    return false;
+  }
 };
 
 export const issueBrowserPairing = async (controlToken) => {

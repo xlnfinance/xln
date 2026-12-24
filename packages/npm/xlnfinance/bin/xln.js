@@ -1,6 +1,5 @@
 #!/usr/bin/env bun
 
-import { randomBytes } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
@@ -11,12 +10,14 @@ import {
   consumeCliPairing,
   issueBrowserPairing,
   readDaemonStatus,
+  testnetChainAnswers,
   waitForDaemon,
   waitForDaemonStop,
 } from '../lib/api.js';
 import { ask } from '../lib/prompt.js';
 import { BRAINVAULT_V1_SPEC_ID, HUB_USAGE, parseHubCommand, RemoteRuntimeAdapter, runHubCommand } from '../dist/launcher-client.js';
-import { openSystemBrowser, spawnDaemon, stopDaemonProcess } from '../lib/process.js';
+import { launchDaemon, openSystemBrowser, stopDaemonProcess } from '../lib/process.js';
+import { isRetiredTestnetStore, setRetiredStoreAside } from '../lib/retired-store.js';
 import {
   DEV_PATHS,
   PORT,
@@ -25,7 +26,6 @@ import {
   pathsForMode,
   readDaemonMetadata,
   readOrCreateSecret,
-  writeDaemonMetadata,
 } from '../lib/state.js';
 import packageJson from '../package.json' with { type: 'json' };
 
@@ -33,6 +33,9 @@ const VERSION = String(packageJson.version);
 const WALLET = `http://localhost:${PORT}/ui/`;
 const SETUP = `http://localhost:${PORT}/app?setup=1`;
 const PORT_IN_USE = `PORT_${PORT}_IS_NOT_XLNFINANCE`;
+const COMMAND = packageJson.xlnDesktop ? 'xln' : 'bunx --bun xlnfinance';
+const RESTART_NOTE = 'After a restart of this computer start it again. While it is stopped, it receives no payments '
+  + 'and does not watch its Accounts.';
 
 const ALL_PATHS = [TESTNET_PATHS, DEV_PATHS];
 
@@ -63,6 +66,42 @@ const ownedDaemon = (status) => {
   return null;
 };
 
+const stopOwnedDaemon = async ({ paths, metadata }) => {
+  stopDaemonProcess(metadata.pid);
+  await waitForDaemonStop();
+  rmSync(paths.pid, { force: true });
+};
+
+const startFailure = async (paths, metadata, error) => {
+  const details = `Details: ${COMMAND} logs`;
+  if (isRetiredTestnetStore(paths, metadata)) {
+    return 'The store of this node belongs to an old XLN testnet. The testnet was started anew, and the testnet Accounts in '
+      + 'this store do not exist on it. Testnet money has no value. Your keys stay on this computer and stay in use.\n'
+      + 'If you added a network of your own to this node, its Accounts are in the same store. The new store does not watch them.\n'
+      + `Set the old store aside, then start the node again:\n  ${COMMAND} set-aside-testnet\n`
+      + `Nothing is deleted. The old store stays in ${paths.stateDir}\n${details}`;
+  }
+  if (paths.mode === 'testnet' && !(await testnetChainAnswers(paths))) {
+    return 'The chain server of the XLN testnet does not answer, and the node cannot check its Accounts without it. '
+      + `Nothing was deleted. Run the same command again later.\n${details}`;
+  }
+  const tail = existsSync(paths.log)
+    ? readFileSync(paths.log, 'utf8').split('\n').slice(-30).join('\n')
+    : 'No daemon log was created.';
+  return `${error instanceof Error ? error.message : String(error)}\n${tail}`;
+};
+
+const waitUntilReady = async (paths) => {
+  const metadata = readDaemonMetadata(paths);
+  try {
+    const status = await waitForDaemon(metadata?.pid);
+    assertOwnedDaemon(status, metadata);
+    return status;
+  } catch (error) {
+    throw new Error(await startFailure(paths, metadata, error), { cause: error });
+  }
+};
+
 const startDaemon = async (mode = 'testnet') => {
   const paths = pathsForMode(mode);
   const existingStatus = await readDaemonStatus();
@@ -73,31 +112,21 @@ const startDaemon = async (mode = 'testnet') => {
       throw new Error(`XLNFINANCE_${existing.paths.mode.toUpperCase()}_IS_RUNNING:run_xlnfinance_stop_first`);
     }
     assertOwnedDaemon(existingStatus, existing.metadata);
-    if (existingStatus.ready) return existingStatus;
-    const ready = await waitForDaemon();
-    assertOwnedDaemon(ready, existing.metadata);
-    return ready;
+    const newer = Bun.semver.order(VERSION, existing.metadata.version);
+    if (newer <= 0) {
+      if (newer < 0) console.log(`The running node has version ${existing.metadata.version}. This program is older: ${VERSION}.`);
+      return existingStatus.ready ? existingStatus : waitUntilReady(paths);
+    }
+    // An incomplete new version must not end a node that watches its Accounts.
+    requireDistributionAssets(paths);
+    console.log(`Version ${existing.metadata.version} of the node is running. Restarting it as ${VERSION}.`);
+    await stopOwnedDaemon(existing);
   }
   await assertLauncherPortAvailable();
 
   requireDistributionAssets(paths);
-  const runtimeSeed = readOrCreateSecret(paths.runtimeSeed, 'xln-runtime', paths);
-  const authSeed = readOrCreateSecret(paths.authSeed, 'xln-radapter', paths);
-  const controlToken = readOrCreateSecret(paths.controlToken, 'xln-control', paths);
-  const instanceId = randomBytes(16).toString('hex');
-  const pid = await spawnDaemon({ instanceId, version: VERSION, runtimeSeed, authSeed, controlToken, paths });
-  writeDaemonMetadata({ pid, instanceId, version: VERSION, mode, startedAt: new Date().toISOString() }, paths);
-
-  try {
-    const status = await waitForDaemon();
-    assertOwnedDaemon(status, readDaemonMetadata(paths));
-    return status;
-  } catch (error) {
-    const tail = existsSync(paths.log)
-      ? readFileSync(paths.log, 'utf8').split('\n').slice(-30).join('\n')
-      : 'No daemon log was created.';
-    throw new Error(`${error instanceof Error ? error.message : String(error)}\n${tail}`);
-  }
+  await launchDaemon({ version: VERSION, paths });
+  return waitUntilReady(paths);
 };
 
 const browserUrl = (pairingToken, onboardingStage, entityId = '') => {
@@ -185,13 +214,19 @@ const openWallet = async ({ deriveCli = false, mode = 'testnet' } = {}) => {
     : existsSync(paths.brainvaultOwner) ? '' : 'create';
   const url = browserUrl(pairingToken, onboardingStage, derived?.entityId || '');
   openSystemBrowser(url);
-  console.log(`xln ${mode} is running at ${onboardingStage ? SETUP : WALLET}`);
+  console.log(`xln ${mode} is running at ${onboardingStage ? SETUP : WALLET}\n${RESTART_NOTE}`);
 };
 
 const showStatus = async () => {
   const status = await readDaemonStatus();
   if (!status) {
-    console.log('xln is stopped');
+    // `stop` removes this record, so a record without an answer is a node that nobody stopped.
+    const silent = ALL_PATHS.find(paths => readDaemonMetadata(paths));
+    console.log(silent
+      ? `xln ${silent.mode} does not answer, but nobody stopped it. If it was started just now, ask again in a minute.\n`
+        + 'Otherwise it ended by itself or the computer was restarted. Until you start it again, it receives no payments '
+        + `and does not watch its Accounts:\n  ${COMMAND} daemon${silent.mode === 'dev' ? ' --dev' : ''}`
+      : 'xln is stopped');
     return;
   }
   const owned = ownedDaemon(status);
@@ -209,10 +244,16 @@ const stopDaemon = async () => {
   const owned = ownedDaemon(status);
   if (!owned) throw new Error(PORT_IN_USE);
   assertOwnedDaemon(status, owned.metadata);
-  stopDaemonProcess(owned.metadata.pid);
-  await waitForDaemonStop();
-  rmSync(owned.paths.pid, { force: true });
+  await stopOwnedDaemon(owned);
   console.log('xln stopped');
+};
+
+const setAsideTestnet = async () => {
+  if (ownedDaemon(await readDaemonStatus())?.paths === TESTNET_PATHS) {
+    throw new Error(`Nothing was changed. The testnet node is running. Stop it first:\n  ${COMMAND} stop`);
+  }
+  const aside = setRetiredStoreAside(TESTNET_PATHS, readDaemonMetadata(TESTNET_PATHS));
+  console.log(`The old testnet store is now in ${aside}\nStart the node with an empty store and the same keys:\n  ${COMMAND}`);
 };
 
 const showLogs = () => {
@@ -251,10 +292,11 @@ const main = async () => {
   if (unknownFlags.length > 0) throw new Error(`Unknown flag: ${unknownFlags[0]}`);
   const command = rawCommand;
   if (argv.includes('--help')) {
-    console.log('xlnfinance [start|dev|daemon|open|status|stop|logs|version|hub] [--derive-cli]');
+    console.log('xlnfinance [start|dev|daemon|open|status|stop|logs|set-aside-testnet|version|hub] [--derive-cli]');
     console.log('  start (default)  Connect to the current xln.finance production testnet.');
     console.log('  daemon           Run the node in the background without opening a browser.');
     console.log('  hub plan         See how to run and register a hub on this node.');
+    console.log('  set-aside-testnet  Keep the store of an old testnet beside a new, empty one. Nothing is deleted.');
     console.log('  dev              Start the self-contained local development network.');
     if (packageJson.xlnDesktop) console.log('  app              Open the installed Xln Wallet app.');
     else console.log('  <bun script>     In an xln checkout, map exactly to bun run <script>.');
@@ -272,12 +314,13 @@ const main = async () => {
   if (command === 'status') return showStatus();
   if (command === 'stop') return stopDaemon();
   if (command === 'logs') return showLogs();
+  if (command === 'set-aside-testnet') return setAsideTestnet();
   if (deriveCli && command !== 'open' && command !== 'start' && command !== 'dev') {
     throw new Error('--derive-cli is supported only with start, open, or dev');
   }
   if (command === 'daemon') {
     await startDaemon(devMode ? 'dev' : 'testnet');
-    return console.log(`xln ${devMode ? 'dev' : 'testnet'} daemon is running`);
+    return console.log(`xln ${devMode ? 'dev' : 'testnet'} daemon is running\n${RESTART_NOTE}`);
   }
   if (command === 'dev') return openWallet({ deriveCli, mode: 'dev' });
   if (command === 'open') return openWallet({ deriveCli, mode: 'testnet' });

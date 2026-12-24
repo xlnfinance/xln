@@ -117,10 +117,12 @@
     if (inFlight) return;
     inFlight = true;
     try {
+      // A server that accepts a request and never answers it is as unreachable as one that is gone.
+      const request: RequestInit = { cache: 'no-store', signal: AbortSignal.timeout(10_000) };
       const [hRes, tRes, hubsRes] = await Promise.all([
-        fetch('/api/health', { cache: 'no-store' }),
-        fetch('/api/tower/healthz', { cache: 'no-store' }).catch(() => null),
-        fetch('/api/hubs', { cache: 'no-store' }).catch(() => null),
+        fetch('/api/health', request),
+        fetch('/api/tower/healthz', request).catch(() => null),
+        fetch('/api/hubs', request).catch(() => null),
       ]);
       if (!hRes.ok) throw new Error(`HTTP ${hRes.status}`);
       health = (await hRes.json()) as HealthResponse;
@@ -157,8 +159,8 @@
   <header class="status-top">
     <div class="brand">
       <a href="/" class="logo">xln</a>
-      <span class="pill" class:ok={health?.systemOk} class:err={!health?.systemOk && Boolean(health)}>
-        {health?.systemOk ? 'Operational' : health ? 'Degraded' : 'Connecting…'}
+      <span class="pill" class:ok={!loadError && health?.systemOk} class:err={Boolean(loadError) || Boolean(health && !health.systemOk)}>
+        {loadError ? 'Unreachable' : health?.systemOk ? 'Operational' : health ? 'Degraded' : 'Connecting…'}
       </span>
     </div>
     <nav class="nav-links">
@@ -169,15 +171,17 @@
     </nav>
   </header>
 
-  <main class="status-main">
+  <main class="status-main" class:stale={Boolean(loadError)}>
     <section class="hero">
       <h1>Live Network Telemetry &amp; Proof Surface</h1>
       <p class="sub">
         Real-time operational heartbeat for XLN instant credit-collateral clearing across EVM &amp; TRON.
-        Refreshes every 5s · Last check: <strong>{lastUpdated}</strong>
+        Refreshes every 5s · Last answer: <strong>{lastUpdated}</strong>
       </p>
       {#if loadError}
-        <p class="alert">Telemetry fetch issue: {loadError}</p>
+        <p class="alert" role="alert">
+          The server gives no valid answer, so its state is unknown. {health ? 'The grey values below are from its last answer. ' : ''}Your wallet keeps its signed Accounts. This page asks again every 5 seconds. ({loadError})
+        </p>
       {/if}
     </section>
     <LastWalk />
@@ -302,9 +306,7 @@
         <strong>xln Finance Desktop</strong> Electron app with isolated local runtime storage, OS Keychain
         (`safeStorage`), `xln://` deep links, and instant switching between `xln.finance` and local nodes.
       </p>
-      <div class="code-box">
-        <code>bun run native:desktop</code>
-      </div>
+      <p><a href="/install" class="btn">Install the desktop app</a></p>
       <p class="sub">
         Shortcuts inside Desktop: <code>Cmd/Ctrl+1</code> Flagship Wallet · <code>Cmd/Ctrl+2</code> Network Observer · <code>Cmd/Ctrl+3</code> Live Status.
       </p>
@@ -347,6 +349,7 @@
   th { color: #8c99ad; font-weight: 600; }
   .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #f87171; margin-right: 8px; }
   .dot.on { background: #6ee7b7; }
-  .code-box { margin: 12px 0; padding: 12px 14px; border-radius: 10px; background: #090b0f; border: 1px solid #222b38; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 13px; color: #6ee7b7; }
+  /* The last answer says nothing about the server now, so nothing in it stays green. */
+  .status-main.stale > section:not(.hero):not(.desktop-panel) { filter: grayscale(1); opacity: 0.55; }
   code { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 0.92em; color: #a7f3d0; }
 </style>

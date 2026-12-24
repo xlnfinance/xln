@@ -1,26 +1,46 @@
-import { closeSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { closeSync, fstatSync } from 'node:fs';
 import { spawn } from 'node:child_process';
+import { join } from 'node:path';
 
-import { ensureJurisdictionsConfig, openDaemonLog, PACKAGE_ROOT, PORT } from './state.js';
+import {
+  ensureJurisdictionsConfig,
+  openDaemonLog,
+  PACKAGE_ROOT,
+  PORT,
+  readOrCreateSecret,
+  writeDaemonMetadata,
+} from './state.js';
 
-export const spawnDaemon = async ({ instanceId, version, runtimeSeed, authSeed, controlToken, paths }) => {
-  const jurisdictions = await ensureJurisdictionsConfig(paths);
+/**
+ * Starts the node on its store and records it for the other commands. The launcher leaves it in the
+ * background. A container passes `foreground`, because it has to end together with its node.
+ */
+export const launchDaemon = async ({ version, paths, foreground }) => {
+  const runtimeSeed = readOrCreateSecret(paths.runtimeSeed, 'xln-runtime', paths);
+  const authSeed = readOrCreateSecret(paths.authSeed, 'xln-radapter', paths);
+  const controlToken = readOrCreateSecret(paths.controlToken, 'xln-control', paths);
+  const instanceId = randomBytes(16).toString('hex');
+  const jurisdictions = foreground?.jurisdictions ?? await ensureJurisdictionsConfig(paths);
   if (jurisdictions.warning) {
     console.warn(`xlnfinance: live testnet config unavailable; using last verified cache (${jurisdictions.warning})`);
   }
   const arrakisRpc = String(jurisdictions.config?.jurisdictions?.arrakis?.rpc || '');
   const logDescriptor = openDaemonLog(paths);
+  const logStart = fstatSync(logDescriptor).size;
   const child = spawn(process.execPath, [
     paths.server,
-    '--host', '127.0.0.1',
+    '--host', foreground?.host ?? '127.0.0.1',
     '--port', PORT,
     '--static-dir', paths.app,
     '--server-id', paths.mode === 'dev' ? 'xlnfinance-dev' : 'xlnfinance-testnet',
   ], {
     cwd: PACKAGE_ROOT,
-    detached: true,
-    stdio: ['ignore', logDescriptor, logDescriptor],
+    detached: !foreground,
+    stdio: foreground ? ['ignore', 'inherit', 'inherit'] : ['ignore', logDescriptor, logDescriptor],
     env: {
+      // Every health answer saves its history, and the folder of the program can be read-only.
+      XLN_STORAGE_HISTORY_PATH: join(paths.stateDir, 'storage-health-history.json'),
       ...process.env,
       NODE_ENV: 'production',
       RUNTIME_VERBOSE_LOGS: '0',
@@ -50,12 +70,34 @@ export const spawnDaemon = async ({ instanceId, version, runtimeSeed, authSeed, 
         RELAY_URL: 'wss://xln.finance/relay',
       }),
       XLN_SKIP_SERVER_BOOTSTRAP: '1',
+      ...foreground?.env,
     },
   });
-  child.unref();
+  if (!foreground) child.unref();
   closeSync(logDescriptor);
   if (!child.pid) throw new Error('XLN_DAEMON_PID_MISSING');
-  return child.pid;
+  writeDaemonMetadata({
+    pid: child.pid,
+    instanceId,
+    version,
+    mode: paths.mode,
+    startedAt: new Date().toISOString(),
+    logStart,
+    ephemeralTestnet: jurisdictions.ephemeralTestnet,
+  }, paths);
+  return child;
+};
+
+export const isProcessAlive = (pid) => {
+  if (!Number.isSafeInteger(pid) || pid <= 1) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if (error?.code === 'ESRCH') return false;
+    if (error?.code === 'EPERM') return true;
+    throw error;
+  }
 };
 
 export const openSystemBrowser = (url) => {
@@ -65,6 +107,8 @@ export const openSystemBrowser = (url) => {
       ? ['rundll32.exe', 'url.dll,FileProtocolHandler', url]
       : ['xdg-open', url];
   const child = spawn(command[0], command.slice(1), { detached: true, stdio: 'ignore' });
+  // A server has no browser. The person can open the link through a tunnel to this port.
+  child.once('error', () => console.log(`No browser was found here. Open this link within one minute. It works once:\n  ${url}`));
   child.unref();
 };
 

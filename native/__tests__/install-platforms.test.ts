@@ -1,10 +1,17 @@
 import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { decodeJurisdictionsData } from '../../core/jurisdiction/adapter/kernel/jurisdiction-loader';
+import { configuredNativeServerJurisdiction } from '../../core/node/api/server/native-jurisdiction';
+import { assertStorageSchemaVersion, STORAGE_SCHEMA_VERSION } from '../../core/node/storage/keys';
 import { isMacRelease } from '../../frontend/src/lib/install/macos-release';
 import { INSTALL_CHANNELS, SECURITY_TRADEOFF_SURFACES } from '../../frontend/src/lib/install/platforms';
+import { testnetChainAnswers } from '../../packages/npm/xlnfinance/lib/api.js';
+import { isRetiredTestnetStore, setRetiredStoreAside } from '../../packages/npm/xlnfinance/lib/retired-store.js';
+
+const REPOSITORY = resolve(import.meta.dir, '../..');
 
 describe('install channel manifest', () => {
 	test('lists all five cards in display order and leads self-hosted options with the CLI', () => {
@@ -24,6 +31,7 @@ describe('install channel manifest', () => {
 		expect(cli?.href).toBe('https://www.npmjs.com/package/xlnfinance');
 		expect(cli?.summary).toContain('127.0.0.1:8080');
 		expect(cli?.benefit).toContain('Keeps running after you close the browser');
+		expect(cli?.tradeoff).toContain('After a restart of the computer you start it again');
 
 		const [first] = SECURITY_TRADEOFF_SURFACES;
 		expect(first?.id).toBe('cli');
@@ -128,5 +136,204 @@ test('CLI install is idempotent, preserves arguments and never replaces an unrel
 		expect(readFileSync(target, 'utf8')).toBe('unrelated command');
 	} finally {
 		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+test('the launcher names a node that ended, replaces an older version and tells a stop from a crash', async () => {
+	const home = mkdtempSync(join(tmpdir(), 'xln-launcher-'));
+	const node = join(home, 'node');
+	mkdirSync(node);
+	const probe = Bun.serve({ port: 0, fetch: () => new Response() });
+	const port = String(probe.port);
+	probe.stop(true);
+	const xln = (...args: string[]) => spawnSync(process.execPath, [join(node, 'bin/xln.js'), ...args], {
+		cwd: home, encoding: 'utf8', timeout: 20_000,
+		env: { ...process.env, XLNFINANCE_STATE_DIR: join(home, 'state'), XLNFINANCE_PORT: port },
+	});
+	try {
+		for (const name of ['bin', 'lib', 'config', 'package.json']) {
+			cpSync(join(REPOSITORY, 'packages/npm/xlnfinance', name), join(node, name), { recursive: true });
+		}
+		mkdirSync(join(node, 'dist/ui'), { recursive: true });
+		mkdirSync(join(node, 'app'));
+		for (const file of ['dist/brainvault-worker-native.js', 'dist/ui/index.html', 'app/app.html']) writeFileSync(join(node, file), '');
+		writeFileSync(join(node, 'dist/launcher-client.js'),
+			'export const BRAINVAULT_V1_SPEC_ID = "", HUB_USAGE = "", parseHubCommand = null, RemoteRuntimeAdapter = null, runHubCommand = null;');
+
+		writeFileSync(join(node, 'dist/server.js'), 'console.error("SERVER_CANNOT_START"); process.exit(1);');
+		const failed = xln('daemon', '--dev');
+		expect(failed.status).toBe(1);
+		expect(failed.stderr).toContain('XLN_DAEMON_EXITED');
+		expect(failed.stderr).toContain('SERVER_CANNOT_START');
+		expect(xln('status').stdout).toContain('nobody stopped it');
+
+		writeFileSync(join(node, 'dist/server.js'), `Bun.serve({
+			hostname: '127.0.0.1', port: Number(process.env.XLNFINANCE_PORT),
+			fetch: () => Response.json({
+				ok: true, enabled: true, ready: true,
+				instanceId: process.env.XLN_LOCAL_INSTANCE_ID, version: process.env.XLN_DISTRIBUTION_VERSION,
+				historyPath: process.env.XLN_STORAGE_HISTORY_PATH,
+			}),
+		});`);
+		expect(xln('daemon', '--dev').status).toBe(0);
+		// A health answer writes this file, so it must not lie in the folder of the program.
+		const { historyPath } = await (await fetch(`http://127.0.0.1:${port}`)).json() as { historyPath: string };
+		expect(historyPath).toStartWith(join(home, 'state'));
+		expect(xln('daemon', '--dev').stdout).not.toContain('Restarting');
+		const manifest = JSON.parse(readFileSync(join(node, 'package.json'), 'utf8'));
+		writeFileSync(join(node, 'package.json'), JSON.stringify({ ...manifest, version: '99.0.0' }));
+		const updated = xln('daemon', '--dev');
+		expect(updated.status).toBe(0);
+		expect(updated.stdout).toContain('Restarting it as 99.0.0');
+		expect(xln('status').stdout).toContain('99.0.0');
+		expect(xln('stop').status).toBe(0);
+		expect(xln('status').stdout.trim()).toBe('xln is stopped');
+	} finally {
+		xln('stop');
+		rmSync(home, { recursive: true, force: true });
+	}
+}, 60_000);
+
+test('the Docker hub starts on the networks, endpoints and relay of its operator and ends with its node', () => {
+	const home = mkdtempSync(join(tmpdir(), 'xln-kit-'));
+	const kit = join(home, 'ops/deploy/hub-in-a-box');
+	const node = join(home, 'packages/npm/xlnfinance');
+	const listed = join(home, 'my-networks.json');
+	const start = (list: object) => {
+		writeFileSync(listed, JSON.stringify(list));
+		const started = spawnSync(process.execPath, [join(kit, 'start-hub.js')], {
+			cwd: home, encoding: 'utf8', timeout: 20_000,
+			env: {
+				...process.env, XLNFINANCE_STATE_DIR: join(home, 'state'), XLN_JURISDICTIONS_PATH: listed,
+				XLN_EVM_RPC_URL: 'https://evm.example/key', XLN_TRON_RPC_URL: 'https://tron.example/', XLN_RELAY_URL: 'wss://hub.example/relay',
+			},
+		});
+		expect(started.stderr).toBe('');
+		expect(started.status).toBe(3);
+		return JSON.parse(started.stdout) as { args: string[]; env: Record<string, string>; list: unknown };
+	};
+	try {
+		mkdirSync(kit, { recursive: true });
+		mkdirSync(join(node, 'dist'), { recursive: true });
+		copyFileSync(join(REPOSITORY, 'ops/deploy/hub-in-a-box/start-hub.js'), join(kit, 'start-hub.js'));
+		for (const name of ['lib', 'package.json']) {
+			cpSync(join(REPOSITORY, 'packages/npm/xlnfinance', name), join(node, name), { recursive: true });
+		}
+		writeFileSync(join(node, 'dist/server.js'), `import { readFileSync } from 'node:fs';
+			const { ANVIL_RPC, PUBLIC_RELAY_URL, PUBLIC_RPC, RELAY_URL, USE_ANVIL, XLN_JURISDICTIONS_PATH, XLN_PREDEPLOYED_JURISDICTION_KEY } = process.env;
+			console.log(JSON.stringify({
+				args: process.argv.slice(2),
+				env: { ANVIL_RPC, PUBLIC_RELAY_URL, PUBLIC_RPC, RELAY_URL, USE_ANVIL, XLN_JURISDICTIONS_PATH, XLN_PREDEPLOYED_JURISDICTION_KEY },
+				list: JSON.parse(readFileSync(XLN_JURISDICTIONS_PATH, 'utf8')),
+			}));
+			process.exit(3);`);
+
+		const list = JSON.parse(readFileSync(join(REPOSITORY, 'jurisdictions/jurisdictions.json'), 'utf8'));
+		const testnet = start(list);
+		expect(testnet.args.slice(0, 2)).toEqual(['--host', '0.0.0.0']);
+		expect(testnet.env).toMatchObject({
+			USE_ANVIL: 'true', ANVIL_RPC: 'https://evm.example/key', PUBLIC_RPC: '/rpc',
+			RELAY_URL: 'wss://hub.example/relay', PUBLIC_RELAY_URL: 'wss://hub.example/relay',
+			// The server writes to its list, and the one of the operator is read-only.
+			XLN_JURISDICTIONS_PATH: join(home, 'state/testnet/hub-jurisdictions.json'),
+		});
+
+		// The list that the guide of the kit describes: Ethereum Sepolia with TRON Nile beside it.
+		for (const network of Object.values<{ status: string }>(list.jurisdictions)) network.status = 'pending';
+		Object.assign(list.jurisdictions['ethereum-sepolia'], { status: 'active', primary: true });
+		list.jurisdictions['tron-nile'].status = 'active';
+		const own = start(list);
+		expect(own.env['USE_ANVIL']).toBe('false');
+		const networks = decodeJurisdictionsData(own.list);
+		expect(configuredNativeServerJurisdiction(networks, own.env['XLN_PREDEPLOYED_JURISDICTION_KEY']!)).toMatchObject({
+			key: 'ethereum-sepolia', rpcUrl: 'https://evm.example/key',
+		});
+		expect(networks.jurisdictions['tron-nile']).toMatchObject({
+			rpc: 'https://tron.example/jsonrpc', tronFullHost: 'https://tron.example', tronSolidityHost: 'https://tron.example',
+		});
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+}, 60_000);
+
+test('the launcher can tell a chain server that is down from a fault of the node', async () => {
+	const stateDir = mkdtempSync(join(tmpdir(), 'xln-chain-'));
+	const paths = { jurisdictions: join(stateDir, 'jurisdictions.json') };
+	const chain = Bun.serve({ port: 0, fetch: () => Response.json({ jsonrpc: '2.0', id: 1, result: '0x7a69' }) });
+	try {
+		writeFileSync(paths.jurisdictions, JSON.stringify({ jurisdictions: { arrakis: { rpc: chain.url.href } } }));
+		expect(await testnetChainAnswers(paths)).toBe(true);
+		await chain.stop(true);
+		expect(await testnetChainAnswers(paths)).toBe(false);
+	} finally {
+		await chain.stop(true);
+		rmSync(stateDir, { recursive: true, force: true });
+	}
+});
+
+test('only a store of an old testnet is set aside, and nothing in it is lost', () => {
+	const stateDir = mkdtempSync(join(tmpdir(), 'xln-store-'));
+	const paths = {
+		mode: 'testnet', stateDir, database: join(stateDir, 'db'),
+		log: join(stateDir, 'xln.log'), jurisdictions: join(stateDir, 'jurisdictions.json'),
+	};
+	const depository = `0x${'Ab'.repeat(20)}`;
+	const missingCode = (name: string) => `[ERROR][runtime.restore] jadapter.restore_failed ${JSON.stringify({
+		name,
+		error: `[JAdapter:rpc] fromReplica contract addresses have no code on chain: account=0x1 code=0x depository=${depository} code=0x `,
+	})}`;
+	const schema = (stored: number): string => {
+		try {
+			assertStorageSchemaVersion(stored, 'storage-head');
+		} catch (error) {
+			return String(error);
+		}
+		throw new Error('TEST_SCHEMA_ACCEPTED');
+	};
+	const publish = (contract: string, storageSchemaVersion = STORAGE_SCHEMA_VERSION) =>
+		writeFileSync(paths.jurisdictions, JSON.stringify({
+			storageSchemaVersion, jurisdictions: { arrakis: { contracts: { depository: contract } } },
+		}));
+	const earlier = `${schema(STORAGE_SCHEMA_VERSION - 1)}\n`;
+	const metadata = { logStart: Buffer.byteLength(earlier), ephemeralTestnet: true };
+	const lastStart = (line: string) => writeFileSync(paths.log, `${earlier}${line}\n`);
+	try {
+		mkdirSync(paths.database);
+		writeFileSync(join(paths.database, 'state'), 'old');
+		publish(`0x${'cd'.repeat(20)}`);
+
+		for (const line of [schema(STORAGE_SCHEMA_VERSION - 1), missingCode('arrakis')]) {
+			lastStart(line);
+			expect(isRetiredTestnetStore(paths, metadata)).toBe(true);
+			expect(isRetiredTestnetStore({ ...paths, mode: 'dev' }, metadata)).toBe(false);
+			expect(isRetiredTestnetStore(paths, { ...metadata, ephemeralTestnet: false })).toBe(false);
+		}
+		// Another network of the owner, a program that is too old and a start that found nothing old stay untouched.
+		for (const line of [missingCode('own-network'), schema(STORAGE_SCHEMA_VERSION + 1), 'ready']) {
+			lastStart(line);
+			expect(() => setRetiredStoreAside(paths, metadata)).toThrow('Nothing was changed');
+		}
+		// The running testnet still works with this format: only the program is ahead of it.
+		lastStart(schema(STORAGE_SCHEMA_VERSION - 1));
+		publish(`0x${'cd'.repeat(20)}`, STORAGE_SCHEMA_VERSION - 1);
+		expect(isRetiredTestnetStore(paths, metadata)).toBe(false);
+		// The running testnet still names these contracts: its server is at fault, not the store.
+		lastStart(missingCode('arrakis'));
+		publish(depository.toLowerCase());
+		expect(isRetiredTestnetStore(paths, metadata)).toBe(false);
+
+		lastStart(schema(STORAGE_SCHEMA_VERSION - 1));
+		const aside = setRetiredStoreAside(paths, metadata);
+		expect(readFileSync(join(aside, 'state'), 'utf8')).toBe('old');
+		expect(existsSync(paths.database)).toBe(false);
+		expect(() => setRetiredStoreAside(paths, metadata)).toThrow('Nothing was changed');
+
+		// The launcher reads these two texts of the node, so they change only together with it.
+		expect(readFileSync(join(REPOSITORY, 'core/runtime/recovery/j-adapter-restore.ts'), 'utf8')).toContain("'jadapter.restore_failed', { name: ");
+		const attachment = readFileSync(join(REPOSITORY, 'core/jurisdiction/adapter/rpc/rpc-contract-attachment.ts'), 'utf8');
+		expect(attachment).toContain('fromReplica contract addresses have no code on chain: ');
+		expect(attachment).toContain('depository=${addresses.depository} code=');
+	} finally {
+		rmSync(stateDir, { recursive: true, force: true });
 	}
 });

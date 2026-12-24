@@ -67,3 +67,22 @@ test('Releases reads the published files and verifies the Foundation signature',
     await expect(page.getByRole('link', { name: 'see what changed' })).toHaveAttribute('href', '/agentic/');
     await page.screenshot({ path: testInfo.outputPath('releases.png'), fullPage: true });
   });
+
+test('Status turns red and marks its last values as old when the server stops answering', { tag: '@functional' },
+  async ({ page, context }) => {
+    await page.clock.install();
+    await page.goto('/status');
+    const state = page.locator('.status-top .pill');
+    await expect(state).not.toHaveText('Connecting…');
+    const commit = page.locator('.card code').first();
+    const lastCommit = await commit.innerText();
+    await context.setOffline(true);
+    await page.clock.runFor(5_000);
+    await expect(state).toHaveText('Unreachable');
+    await expect(state).not.toHaveClass(/\bok\b/);
+    await expect(page.getByRole('alert')).toContainText('The server gives no valid answer');
+    await expect(page.locator('.status-main')).toHaveClass(/\bstale\b/);
+    await expect(commit).toHaveText(lastCommit);
+    await expect(page.locator('#desktop').getByRole('link')).toHaveAttribute('href', '/install');
+    await expect(page.locator('#desktop')).not.toContainText('bun run');
+  });

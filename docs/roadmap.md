@@ -33,7 +33,7 @@
 - [x] **Universal `@xln/sdk` Foundation** — zero-dependency client + canonical `#pay/` and `xln://` invoice builders (`packages/sdk/`)
 - [x] **Public Attack-the-Hub Bounty Specification** — clear scope, tiers, and repro format (`docs/security-bounty.md`)
 - [x] **AI-Agent `HTTP 402` Micropayment Middleware** — 5-line Fetch/Bun/MCP `withXlnHttp402` middleware (`packages/sdk/http402.ts`, unit-tested)
-- [x] **Hub-in-a-Box (`docker compose up`)** — 5-minute turnkey independent hub + watchtower operator deployment kit (`deploy/hub-in-a-box/`)
+- [x] **Hub-in-a-Box (`docker compose up`)** — 5-minute turnkey independent hub + watchtower operator deployment kit (`ops/deploy/hub-in-a-box/`)
 - [x] **External Market Maker Bot SDK** — exact BigInt inventory-skew quoting engine (`packages/sdk/mm-bot.ts`, unit-tested)
 - [ ] **Mainnet v1 Live Launch & First Commercial MML** — Ethereum + TRON open launch, live unaffiliated-edge MML counter
 - [ ] **Pay an invoice from another asset** — one-click quote + cross-asset swap-and-pay for invoices denominated in a different asset

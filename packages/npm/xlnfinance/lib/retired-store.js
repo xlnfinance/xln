@@ -1,0 +1,48 @@
+import { existsSync, readFileSync, renameSync } from 'node:fs';
+
+/** The daemon appends every start to one log, and only the last start describes the store as it is now. */
+const lastStartLog = (paths, metadata) =>
+  Number.isSafeInteger(metadata?.logStart) && existsSync(paths.log)
+    ? readFileSync(paths.log).subarray(metadata.logStart).toString('utf8')
+    : '';
+
+/** A running testnet still names its contracts: missing code there is a fault of its server, not a reset. */
+const lostContractsOfOldTestnet = (network, log) => {
+  const published = JSON.stringify(network).toLowerCase();
+  return log.split('\n').some(line => {
+    if (!line.includes('jadapter.restore_failed')) return false;
+    const chain = /"name":"([^"]+)"/.exec(line)?.[1] ?? '';
+    const depository = /fromReplica contract addresses have no code on chain: .*?depository=(0x[0-9a-fA-F]{40})/.exec(line)?.[1];
+    return Object.hasOwn(network.jurisdictions, chain) && depository !== undefined
+      && !published.includes(depository.toLowerCase());
+  });
+};
+
+/**
+ * Whether the last start failed because the public testnet was started anew after this store was written.
+ * Only a network whose server calls it a testnet without value counts, and a store that is newer than
+ * this program never does: that one needs a newer program.
+ */
+export const isRetiredTestnetStore = (paths, metadata) => {
+  if (paths.mode !== 'testnet' || metadata?.ephemeralTestnet !== true || !existsSync(paths.database)) return false;
+  const log = lastStartLog(paths, metadata);
+  const network = JSON.parse(readFileSync(paths.jurisdictions, 'utf8'));
+  const schema = /STORAGE_SCHEMA_MISMATCH:stored=(\d+):current=(\d+)/.exec(log);
+  // A program that is ahead of the network does not make a store old: the testnet still runs with this format.
+  return schema
+    ? Number(schema[1]) < Math.min(Number(schema[2]), Number(network.storageSchemaVersion))
+    : lostContractsOfOldTestnet(network, log);
+};
+
+/** Renames the store beside the new one. Keys and settings lie outside of it and stay in use. */
+export const setRetiredStoreAside = (paths, metadata, now = new Date()) => {
+  if (!isRetiredTestnetStore(paths, metadata)) {
+    throw new Error(
+      'Nothing was changed. The last start of this node did not find a store of an old testnet. '
+      + 'Start the node first: it says when its store is too old.',
+    );
+  }
+  const aside = `${paths.database}-old-testnet-${now.toISOString().replaceAll(':', '-')}`;
+  renameSync(paths.database, aside);
+  return aside;
+};

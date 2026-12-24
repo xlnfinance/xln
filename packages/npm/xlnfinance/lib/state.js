@@ -96,6 +96,8 @@ export const readDaemonMetadata = (paths = PATHS) => {
       version: String(parsed.version || ''),
       mode: String(parsed.mode || paths.mode),
       startedAt: String(parsed.startedAt || ''),
+      logStart: parsed.logStart,
+      ephemeralTestnet: parsed.ephemeralTestnet === true,
     };
   } catch (error) {
     if (error?.code === 'ENOENT') return null;
@@ -161,10 +163,13 @@ export const ensureJurisdictionsConfig = async (paths = PATHS) => {
         signal: AbortSignal.timeout(10_000),
       });
       if (!response.ok) throw new Error(`HTTP_${response.status}`);
-      const config = absolutizeRpcUrls(await response.json(), 'https://xln.finance/');
+      const published = await response.json();
+      // Only the server knows whether its network carries value. The saved copy does not say it.
+      const ephemeralTestnet = published?.ephemeralTestnet === true;
+      const config = absolutizeRpcUrls(published, 'https://xln.finance/');
       validateTestnetConfig(config);
       writePrivateJson(paths.jurisdictions, config);
-      return { path: paths.jurisdictions, source: 'https://xln.finance/api/jurisdictions', config };
+      return { path: paths.jurisdictions, source: 'https://xln.finance/api/jurisdictions', config, ephemeralTestnet };
     } catch (error) {
       if (!existsSync(paths.jurisdictions)) throw error;
       const config = JSON.parse(readFileSync(paths.jurisdictions, 'utf8'));

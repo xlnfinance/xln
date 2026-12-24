@@ -470,4 +470,50 @@ describe('release gate ordering', () => {
     expect(channels).toContain('versioned-github-release-archive');
     expect(channels).toContain('explicit-immutable-versioned-release-install');
   });
+
+  test('the Docker kit for a hub and a tower names only files, commands and variables that exist', () => {
+    type Service = {
+      command: string[]; environment: Record<string, string>; image: string; ports: string[]; volumes: string[]; working_dir: string;
+    };
+    const kit = 'ops/deploy/hub-in-a-box';
+    const text = readFileSync(join(kit, 'docker-compose.yml'), 'utf8');
+    const { services } = Bun.YAML.parse(text) as { services: Record<string, Service> };
+    const readme = readFileSync(join(kit, 'README.md'), 'utf8');
+    const { packageManager } = JSON.parse(readFileSync('package.json', 'utf8')) as { packageManager: string };
+    const sources: Record<string, string[]> = {
+      'xln-hub': [join(kit, 'start-hub.js'), 'packages/npm/xlnfinance/lib/state.js'],
+      'xln-watchtower': ['core/node/watchtower/standalone-server.ts'],
+    };
+    expect(Object.keys(services)).toEqual(Object.keys(sources));
+    for (const [name, service] of Object.entries(services)) {
+      expect(service.image).toBe(`oven/${packageManager.replace('@', ':')}`);
+      // Compose resolves a mount from the folder of its file: it has to be the checkout, which holds the command.
+      const [host, container] = service.volumes[0]!.split(':');
+      expect(join(kit, host!)).toBe('./');
+      expect(container).toBe(service.working_dir);
+      const [program, script] = service.command;
+      expect(program).toBe('bun');
+      expect(script).toBe(sources[name]![0]!);
+      const source = sources[name]!.map(path => readFileSync(path, 'utf8')).join('\n');
+      for (const variable of Object.keys(service.environment)) {
+        if (variable !== 'NODE_ENV') expect(source).toContain(`process.env['${variable}']`);
+      }
+    }
+    // The node answers on one port only, its relay included.
+    for (const port of services['xln-hub']!.ports) expect(port).toEndWith(':8080');
+    expect(services['xln-watchtower']!.ports[0]).toEndWith(`:${services['xln-watchtower']!.environment['XLN_WATCHTOWER_PORT']}`);
+    for (const [, variable] of text.matchAll(/\$\{([A-Z_]+)/g)) expect(readme).toContain(variable!);
+    for (const [path] of readme.matchAll(/(?:packages|scripts|ops|jurisdictions)\/[\w./-]+\.(?:json|js|ts|yml|md)/g)) {
+      expect(existsSync(path)).toBe(true);
+    }
+    // The build of the package compiles each of these folders with its own packages.
+    const installed = /^for dir in ([\w. ]+); do /m.exec(readme)![1]!.split(' ');
+    expect(installed).toEqual(['.', 'frontend', 'jurisdictions', 'ui']);
+    for (const folder of installed) expect(existsSync(join(folder, 'bun.lock'))).toBe(true);
+    // The kit replaces these settings of the shared launch, which would ignore other names.
+    const launcher = readFileSync('packages/npm/xlnfinance/lib/process.js', 'utf8');
+    for (const setting of ['foreground?.host', '...foreground?.env', 'foreground?.jurisdictions', 'ANVIL_RPC: ', 'RELAY_URL: ', 'USE_ANVIL: ', 'XLN_PREDEPLOYED_JURISDICTION_KEY: ']) {
+      expect(launcher).toContain(setting);
+    }
+  });
 });
