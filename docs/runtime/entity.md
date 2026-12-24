@@ -43,7 +43,7 @@ A member opens Connect devices and shows one [invitation](../../core/runtime/reg
 
 A seat [asks the other seats](../../core/entity/consensus/authority/member-sync.ts) for what it missed. One missing frame is replayed. For more, a member sends the [books](../../core/entity/consensus/authority/board-books.ts): the Entity state at the last certified frame. The receiver recomputes the state root, checks the frame against the board that its own chain evidence names and never goes to a lower height. A part of the state that no signature covers makes it refuse the books.
 
-A seat that joined, came back from a backup or sees a new board signs nothing until it has asked every other seat ([rules](../consensus-invariants.md#no-seat-signs-two-frames-at-one-height)). It waits one minute for silent seats, then goes on with those that answered if they can sign together. A frame known only to an absent member cannot be found this way. A founder who was alone does not wait.
+A seat that joined, came back from a backup or sees a new board signs nothing until it has asked every other seat ([rules](../consensus-invariants.md#no-seat-signs-two-frames-at-one-height)). It waits one minute for silent seats, then goes on with those that answered if they can sign together. A frame known only to an absent member cannot be found this way. A founder who was alone waits that minute too when the second director has no device yet, and both wallets say so.
 
 A member of the old board must stay online until the new directors have the books. If all old members refuse, nobody else can supply them.
 

@@ -10,6 +10,7 @@
   export let activeIsLive = false;
   export let boardThreshold = 0n;
   export let boardMemberCount = 0;
+  export let asksOtherSeats = false;
   export let shareTokens: readonly EntityShareTokenProjection[] = [];
   export let releasePendingHash = '';
   export let releasePendingNonce: bigint | null = null;
@@ -48,6 +49,10 @@
     </div>
     <div class="board"><small>Board</small><strong>{boardMemberCount} · threshold {boardThreshold.toString()}</strong></div>
   </header>
+
+  {#if asksOtherSeats}
+    <p class="hint" role="status" data-testid="ownership-asking-note">Asking the other directors’ devices for missed decisions. This takes up to a minute.</p>
+  {/if}
 
   {#if pendingBoard}
     <PendingBoardCard pending={pendingBoard} {signerId} disabled={busy || !activeIsLive} onComplete={() => onCompleteReplacement(entityId)} />

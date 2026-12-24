@@ -15,7 +15,7 @@ test(
   'a founder adds a second director by replacing the board, and the new board decides',
   { tag: '@functional' },
   async ({ page, browser, baseURL }) => {
-    test.setTimeout(180_000);
+    test.setTimeout(240_000);
     if (!baseURL) throw new Error('BOARD_REPLACEMENT_URL_MISSING');
     const chain = privateChain(baseURL);
     const other = await browser.newContext({ baseURL });
@@ -62,23 +62,28 @@ test(
 
       await flowStep('Complete the replacement.');
       await complete.click();
-      await expect(room.getByTestId('boardroom-seat-role')).toContainText('1 / 2 votes (quorum 1)', { timeout: 30_000 });
+      // The second director has no device in the company yet, so the founder waits the whole minute for it.
+      const asking = room.getByTestId('boardroom-asking-note');
+      await expect(asking).toHaveText('Asking the other directors’ devices for missed decisions. This takes up to a minute.', { timeout: 30_000 });
+      await shot(page, '04-asking');
+      await expect(room.getByTestId('boardroom-seat-role')).toContainText('1 / 2 votes (quorum 1)', { timeout: 90_000 });
+      await expect(asking).toHaveCount(0);
       await expect(pending).toHaveCount(0);
       await expect(page.getByTestId('earlier-board')).toHaveCount(1);
       expect((await readWalletIdentity(page)).signerId.toLowerCase()).toBe(founder);
-      await shot(page, '04-new-board');
+      await shot(page, '05-new-board');
 
       await flowStep('The new board issues the shares of the company.');
       await page.getByTestId('release-shares').click();
       await expect(page.getByTestId('shares-control')).toHaveText('100,000,000,000', { timeout: 30_000 });
-      await shot(page, '05-decided');
+      await shot(page, '06-decided');
 
       await flowStep('The founder connects the device of the second director.');
       const connect = room.getByTestId('board-connect');
       await connect.locator(':scope > summary').click();
       await connect.getByTestId('board-device-connect').click();
       const invitation = await connect.getByTestId('board-device-invite').inputValue({ timeout: 15_000 });
-      await shot(page, '06-invitation');
+      await shot(page, '07-invitation');
       await openOwnership(partnerPage);
       const formation = partnerPage.getByTestId('entity-formation');
       await formation.locator(':scope > summary').click();
@@ -100,7 +105,7 @@ test(
       // The wallet hides its content until the balances of the company are read.
       await expect(partnerRoom).toBeVisible({ timeout: 30_000 });
       await expect(partnerRoom.getByTestId('boardroom-seat-role')).toContainText('1 / 2 votes (quorum 1)', { timeout: 20_000 });
-      await shot(partnerPage, '07-books');
+      await shot(partnerPage, '08-books');
 
       await flowStep('A decision of the second director reaches the founder.');
       const before = (await boardHead(page, company))?.height ?? 0;
@@ -108,7 +113,7 @@ test(
       await partnerRoom.getByTestId('boardroom-propose-resolution').click();
       await expect.poll(async () => (await boardHead(page, company))?.height ?? 0, { timeout: 30_000 }).toBeGreaterThan(before);
       await expectSameBooks(30_000);
-      await shot(partnerPage, '08-decided-together');
+      await shot(partnerPage, '09-decided-together');
     } finally {
       chain.destroy();
       await other.close();

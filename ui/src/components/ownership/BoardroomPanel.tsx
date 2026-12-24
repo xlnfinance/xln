@@ -20,6 +20,7 @@ type BoardCoreView = {
 	height: number;
 	config: ConsensusConfig;
 	proposals: Map<string, Proposal>;
+	asksOtherSeats?: boolean;
 };
 
 type BoardroomPanelProps = {
@@ -101,6 +102,12 @@ export function BoardroomPanel({
 						: 'Observer · Read-only books'}
 				</span>
 			</div>
+
+			{core?.asksOtherSeats && (
+				<p className="note" style={{ marginTop: 8 }} role="status" data-testid="boardroom-asking-note">
+					Asking the other directors’ devices for missed decisions. This takes up to a minute.
+				</p>
+			)}
 
 			{!isDirector ? (
 				<p className="note" style={{ marginTop: 8 }} data-testid="boardroom-observer-note">

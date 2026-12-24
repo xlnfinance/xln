@@ -190,7 +190,7 @@ export const projectViewFrame = async (
     activeEntityId,
     activeEntity: {
       summary,
-      core: compactStored.core,
+      core: { ...compactStored.core, ...(liveReplica?.memberSync ? { asksOtherSeats: true } : {}) },
       accounts: compactStored.accounts,
       books: compactStored.books,
     },

@@ -210,6 +210,7 @@ const releaseTreasuryShares = async (): Promise<void> => {
   {activeIsLive}
   boardThreshold={replica.state.config.threshold}
   boardMemberCount={replica.state.config.validators.length}
+  asksOtherSeats={replica.asksOtherSeats === true}
   {shareTokens}
   releasePendingHash={pendingRelease?.actionHash ?? ""}
   releasePendingNonce={pendingRelease?.actionNonce ?? null}

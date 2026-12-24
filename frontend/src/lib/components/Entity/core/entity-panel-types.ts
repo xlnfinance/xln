@@ -28,4 +28,5 @@ export type EntityReadState = Omit<EntityState, 'accounts'> & {
 export type EntityReadView = Omit<EntityReplica, 'state' | 'mempool'> & {
   state: EntityReadState;
   mempool?: EntityReplica['mempool'];
+  asksOtherSeats?: boolean;
 };

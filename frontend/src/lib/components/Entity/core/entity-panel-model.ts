@@ -176,6 +176,7 @@ function activeEntityProjectionReplica(activeEntity: RuntimeProjectionActiveEnti
     entityId,
     signerId: String(activeEntity.core.signerId || activeEntity.summary.signerId || ''),
     isProposer: activeEntity.core.isProposer === true,
+    asksOtherSeats: activeEntity.core.asksOtherSeats === true,
     state,
   };
 }
