@@ -3,7 +3,7 @@ import type { EncryptedRuntimeRecoveryBundleV1 } from '@xln/core/node/api/public
 import { sha256 } from 'ethers';
 import { useTourObservations } from '../tour/observations';
 import { getEmbeddedEnv } from './adapter';
-import { recordFileBackup } from './backup-records';
+import { latestBackup, recordFileBackup } from './backup-records';
 import { encryptTip } from './recovery';
 import { useApp } from './store';
 import type { WalletView } from './views';
@@ -46,6 +46,13 @@ export function backupFile(bundle: EncryptedRuntimeRecoveryBundleV1, entityId: s
 export const isBackupFile = async (file: File, expected: { size: number; digest: string }): Promise<boolean> =>
   file.size === expected.size && sha256(new Uint8Array(await file.arrayBuffer())) === expected.digest;
 
+/** The notice above does not change when a tower keeps a newer copy, so the person gets the answer about the file itself. */
+export function acceptBackupFile(vaultId: string, height: number): void {
+  recordFileBackup(vaultId, height);
+  const newer = (latestBackup(vaultId)?.height ?? 0) > height;
+  useApp.getState().toast(`This backup file is good.${newer ? ' The tower keeps a newer copy.' : ''}`);
+}
+
 export const WRONG_BACKUP_FILE = 'Choose the exact backup file you just downloaded.';
 
 export function useBackupFile(wallet: Pick<WalletView, 'entityId' | 'frameHeight'>) {
@@ -83,7 +90,7 @@ export function useBackupFile(wallet: Pick<WalletView, 'entityId' | 'frameHeight
     if (!current || !(await isBackupFile(file, current))) throw new Error(WRONG_BACKUP_FILE);
     if (useApp.getState().activeVaultId !== current.vaultId || String(getEmbeddedEnv()?.runtimeId) !== current.exported.runtimeId)
       throw new Error('Wallet changed. Start again.');
-    recordFileBackup(current.vaultId, current.height);
+    acceptBackupFile(current.vaultId, current.height);
     useTourObservations.setState({ exported: current.exported });
     setPending(null);
   });

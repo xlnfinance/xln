@@ -68,6 +68,20 @@ test('a download request is not a copy, and confirming an older file cannot hide
   expect(latestBackup('vault')).toEqual({ at: expect.any(Number), height: 7, source: 'file' });
 });
 
+test('a right file gets its answer, also when the newer copy at the tower leaves the notice as it was', async () => {
+  const { acceptBackupFile } = await import('./backup-file');
+  const { useApp } = await import('./store');
+  const { recordTowerBackup, saveRecovery } = await load();
+  const answer = (): string | undefined => useApp.getState().toasts.at(-1)?.text;
+  acceptBackupFile('vault', 7);
+  expect(answer()).toBe('This backup file is good.');
+  saveRecovery('vault', { mode: 'tower', towers: [TOWER] });
+  recordTowerBackup('vault', TOWER, 9, HASH);
+  acceptBackupFile('vault', 7);
+  expect(answer()).toBe('This backup file is good. The tower keeps a newer copy.');
+  useApp.getState().clearToasts();
+});
+
 test('at the same height the last confirmation determines the source, without exposing the tower address', async () => {
   const { latestBackup, saveRecovery } = await load();
   saveRecovery('vault', { mode: 'tower', towers: [TOWER] });
