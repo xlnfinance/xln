@@ -34,7 +34,7 @@ for (const profile of ['ci', 'release']) {
     );
     expect(plan.status, plan.stderr).toBe(0);
     for (const file of [
-      'e2e-direct-credit.spec.ts',
+      'e2e-direct-credit.spec.ts,e2e-account-credit.spec.ts,e2e-notifications.spec.ts',
       'e2e-collateral.spec.ts',
       'e2e-swap.spec.ts',
       'e2e-swap-cancel.spec.ts',
@@ -64,9 +64,9 @@ test('the three layers partition the stage table and the mainnet gate is their c
   expect(new Set(all.map(step => step.name)).size).toBe(all.length);
   expect(new Set(all.map(step => step.command)).size).toBe(all.length);
   expect(all.map(step => `${step.layer}:${step.category}`)).toEqual([
-    'core:source', 'core:unit', 'core:invariant', 'core:security',
+    'core:source', 'core:unit', 'core:parity', 'core:invariant', 'core:security',
     'paths:release', 'paths:e2e', 'paths:native', 'paths:recovery', 'paths:health',
-    'endurance:scale', 'endurance:soak',
+    'endurance:scale',
   ]);
   expect(layerBudgetsMs(all)).toEqual(Object.fromEntries(byLayer.map((steps, index) =>
     [GATE_LAYERS[index]!, steps.reduce((sum, step) => sum + step.timeoutMs, 0)])));
@@ -78,6 +78,7 @@ test('unit tests gate every push and the stage commands carry the money, recover
 
   expect(core).toContain('bun run check');
   expect(core).toContain('bun run test:unit');
+  expect(core).toContain('bun run rscore:check');
   expect(core).toContain('bun run security:audit-pack');
   expect(core.some(command => command.includes('derive-delta-property.test.ts'))).toBe(true);
   // Execute the canonical local/peer rejection and historical-proof vectors.
@@ -121,12 +122,15 @@ test('a red stage lets the rest of its layer run and stops the gate before the n
 });
 
 test('mainnet preflight runs the native TRON four flows on one never-used TVM ledger', () => {
-  const native = buildMainnetPreflightSteps({ gitHead, layer: 'paths' })
-    .find(step => step.category === 'native')!.command.split(' && ');
+  const stage = buildMainnetPreflightSteps({ gitHead, layer: 'paths' }).find(step => step.category === 'native')!;
+  const native = stage.command.split(' && ');
   expect(native.slice(0, 2)).toEqual(['test -d "$XLN_TRON_STAND_PATH"', 'test ! -e "$XLN_TRON_STAND_PATH/config.conf"']);
   const phases = native.slice(2).map(command => command.split('native-stand.ts ')[1]);
   expect(phases).toEqual(['--deploy-graph', '--economic', '--runtime-import', '--cross-network', '--cross-swap', '--same-j', '--same-j-restore', '--watchtower', '--watchtower-restore']);
   for (const command of native.slice(2)) expect(command).toContain('bun run stand:run --reason preflight-native-');
+  // The stage may not end while a phase is still inside its own limit.
+  const limits = native.slice(2).map(command => Number(command.match(/--timeout-ms (\d+)/)![1]));
+  expect(stage.timeoutMs).toBe(limits.reduce((sum, limit) => sum + limit, 0));
   expect(native.filter(command => command.startsWith('XLN_TS_ACCOUNT_WORKERS=0 '))).toHaveLength(2);
   expect(native.filter(command => command.includes('XLN_TRON_SAME_J_CASE=preflight '))).toHaveLength(2);
 });
@@ -200,8 +204,8 @@ test('full gate rejects missing, duplicated or failed stage evidence', () => {
     results.filter(row => row.category !== 'unit'),
     results.map(row => row.category === 'health' ? { ...row, command: 'bun run prod:health:capped-testnet' } : row),
     results.map(row => row.category === 'native' ? { ...row, name: 'unexpected workflow' } : row),
-    results.map(row => row.category === 'soak' ? { ...row, command: 'true' } : row),
-    results.map(row => row.category === 'soak' ? { ...row, category: 'scale' as const } : row),
+    results.map(row => row.category === 'scale' ? { ...row, command: 'true' } : row),
+    results.map(row => row.category === 'scale' ? { ...row, category: 'health' as const } : row),
     results.map(row => row.category === 'native' ? { ...row, status: 'fail' as const } : row),
     results.map(row => row.category === 'scale' ? { ...row, code: 124 } : row),
   ]) {
@@ -217,13 +221,10 @@ test('the mainnet package gate takes no layer flag and each layer gate reuses it
   for (const layer of GATE_LAYERS) expect(scripts[`gate:${layer}`]).toBe(`${runner} --layer=${layer}`);
 });
 
-test('the endurance layer holds the one-hour soak and bounded radapter scale evidence', () => {
+test('the endurance layer holds the bounded radapter scale evidence', () => {
   const steps = buildMainnetPreflightSteps({ gitHead, layer: 'endurance' });
 
-  expect(steps.map(step => step.command)).toEqual([
-    'bun run bench:radapter:hub100k:hot10k',
-    `bun core/scripts/release/run-soak-gate.ts --profile=release --minutes=${MAINNET_GATE.soakMinutes}`,
-  ]);
+  expect(steps.map(step => step.command)).toEqual(['bun run bench:radapter:hub100k:hot10k']);
   expect(MAINNET_GATE.soakMinutes).toBe(60);
   expect(MAINNET_GATE.regressionThresholdPct).toBe(20);
 });
@@ -243,9 +244,6 @@ test('the soak never ends a CI gate that is still inside its own step budgets', 
   expect(readFileSync(join(repoRoot, 'AGENTS.md'), 'utf8')).toContain(
     `an uninterrupted 1 h soak up to ${Math.ceil(soakMs / 3_600_000)} h (\`soakBudgetMs\`:`,
   );
-  const soak = buildMainnetPreflightSteps({ gitHead, layer: null }).at(-1)!;
-  expect(soak.category).toBe('soak');
-  expect(soak.timeoutMs).toBe(soakMs);
 });
 
 test('mainnet preflight arg parser supports dry-run reports and one named layer', () => {

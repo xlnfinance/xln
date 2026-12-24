@@ -21,7 +21,7 @@ const FAST_E2E_TARGETS = [
   },
   {
     file: 'tests/e2e/runtime/e2e-radapter-remote-part-1.spec.ts',
-    title: 'remote /app opens an existing hub runtime through radapter',
+    title: 'remote wallet opens an existing hub runtime through radapter',
   },
   {
     file: 'tests/e2e/runtime/e2e-radapter-remote-part-1.spec.ts',
@@ -53,7 +53,7 @@ const FAST_E2E_TARGETS = [
   },
   {
     file: 'tests/e2e/runtime/e2e-active-tab-lock.spec.ts',
-    title: 'second /app tab takes ownership and first becomes inactive',
+    title: 'React wallet transfers ownership only after the previous Runtime drains',
   },
   {
     file: 'tests/e2e/runtime/e2e-active-tab-lock.spec.ts',

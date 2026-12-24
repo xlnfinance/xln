@@ -10,6 +10,7 @@ import {
   readProdHealthOperatorToken,
   buildProdHealthFailureSummary,
   buildTowerHealthUrl,
+  checkPublicWallet,
   getBlockingOpenIncidents,
   getFatalDegradedReasons,
   getFatalHealthFailures,
@@ -207,6 +208,38 @@ test('health capability file is read without creating, changing or accepting mal
       expect(() => readProdHealthOperatorToken(path)).toThrow('PROD_HEALTH_OPERATOR_TOKEN_INVALID');
     }
   } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('the smoke opens the public wallet and refuses the bundle of another build', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'xln-public-wallet-'));
+  const released = join(directory, 'runtime.js');
+  writeFileSync(released, 'export const release = 1;');
+  const files = new Map([
+    ['/ui/', ['text/html', '<script type="module" src="/ui/assets/index-a1.js"></script>']],
+    ['/ui/assets/index-a1.js', ['text/javascript', 'start();']],
+    ['/ui/runtime.js', ['text/javascript', 'export const release = 0;']],
+  ]);
+  const server = Bun.serve({
+    hostname: '127.0.0.1', port: 0,
+    fetch: request => {
+      const [type, body] = files.get(new URL(request.url).pathname) ?? [];
+      return body ? new Response(body, { headers: { 'content-type': type! } }) : new Response('', { status: 404 });
+    },
+  });
+  const open = (runtime: string | null) => checkPublicWallet(`http://127.0.0.1:${server.port}`, runtime, 5_000);
+  try {
+    await expect(open(released)).rejects.toThrow('PUBLIC_WALLET_RUNTIME_MISMATCH');
+    expect(await open(null)).toMatch(/^[0-9a-f]{64}$/);
+    writeFileSync(released, 'export const release = 0;');
+    expect(await open(released)).toBe(await open(null));
+    files.delete('/ui/assets/index-a1.js');
+    await expect(open(null)).rejects.toThrow('/ui/assets/index-a1.js HTTP 404');
+    files.set('/ui/', ['text/html', '<h1>Landing</h1>']);
+    await expect(open(null)).rejects.toThrow('names no script');
+  } finally {
+    await server.stop(true);
     rmSync(directory, { recursive: true, force: true });
   }
 });

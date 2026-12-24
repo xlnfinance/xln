@@ -1,4 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
+import { SVELTE_SPECS } from '../core/qa/flow/catalog';
 
 delete process.env['NO_COLOR'];
 
@@ -14,6 +15,7 @@ const baseURL = `${protocol}://${host}:${port}`;
  */
 export default defineConfig({
   testDir: './tests',
+  testIgnore: process.env['VITE_SVELTE_WALLET'] === '1' ? [] : SVELTE_SPECS.map(spec => `**/${spec}`),
   globalSetup: '../tests/playwright-global-setup.ts',
   fullyParallel: false,
   forbidOnly: !!process.env.CI,

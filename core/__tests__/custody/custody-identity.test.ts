@@ -45,7 +45,7 @@ const seedB = 'b2'.repeat(32);
 // starts a process: the identity step is the only thing under test.
 const options = (dbRoot: string, seed: string): StartCustodySupportOptions => ({
   apiBaseUrl: 'http://127.0.0.1:1', daemonPort: 1, custodyPort: 1, relayUrl: 'ws://127.0.0.1:1/relay',
-  rpcUrl: 'http://127.0.0.1:1', walletUrl: 'http://127.0.0.1:1/app', dbRoot, seed, signerLabel: 'custody-mesh-1',
+  rpcUrl: 'http://127.0.0.1:1', walletUrl: 'http://127.0.0.1:1/ui/', dbRoot, seed, signerLabel: 'custody-mesh-1',
   profileName: 'Custody', jurisdictionId: 'no-such-jurisdiction',
 });
 

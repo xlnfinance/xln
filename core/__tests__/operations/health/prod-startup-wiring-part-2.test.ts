@@ -568,7 +568,7 @@ describe('production startup wiring', () => {
     expect(appLayout).toContain('fetchRemoteRuntimeImportSource(source)');
     expect(appLayout).toContain('const result = await importRemoteRuntimeEntries(entries)');
     expect(importFlow).toContain('writeRemoteRuntimeImportSummary(results, entries.length, importedAt)');
-    expect(isolatedRunner).toMatch(/'--wallet-url',\s*`\$\{webUrl\}\/app`,\s*'--allow-reset'/);
+    expect(isolatedRunner).toMatch(/'--wallet-url',\s*`\$\{webUrl\}\/ui\/`,\s*'--allow-reset'/);
     expect(isolatedRunner).not.toMatch(/'--custody-db-root',\s*join\(dbPath,\s*'custody'\),\s*'--wallet-url'/);
   });
 

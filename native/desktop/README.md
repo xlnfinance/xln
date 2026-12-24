@@ -1,7 +1,7 @@
 # Xln Wallet desktop
 
 Electron serves a single React wallet at `/ui/` and the bookmarked `/ui2/` paths.
-The classic wallet at `/app` shares the same
+The network observer at `/app?observer=1` shares the same
 Runtime and Account worker.
 
 Run from the repo root:

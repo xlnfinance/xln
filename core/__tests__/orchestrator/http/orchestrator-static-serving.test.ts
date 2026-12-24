@@ -17,7 +17,8 @@ const build = () => {
   writeFileSync(join(wallet, 'index.html'), '<h1>React wallet</h1>');
   writeFileSync(join(wallet, 'runtime.js'), 'export const currentRuntime = true;');
   writeFileSync(join(observer, 'account-worker.js'), 'self.onmessage = () => {};');
-  return (path: string, method = 'GET') => serveStaticApp(new Request('http://localhost:8080' + path, { method }), path, observer, wallet, ledger);
+  return (path: string, method = 'GET', search = '') =>
+    serveStaticApp(new Request('http://localhost:8080' + path + search, { method }), path, observer, wallet, ledger);
 };
 test('mesh uses the canonical static handler before its 404', () => {
   const source = readFileSync('core/node/orchestrator/orchestrator.ts', 'utf8');
@@ -30,7 +31,10 @@ test('React owns prefix and deep reload while observer keeps its own pages', asy
   expect((await serve('/ui'))?.headers.get('location')).toBe('http://localhost:8080/ui/');
   expect(await (await serve('/ui/'))?.text()).toContain('React wallet');
   expect(await (await serve('/ui/manage/assets'))?.text()).toContain('React wallet');
-  expect(await (await serve('/app'))?.text()).toContain('Observer app');
+  const moved = await serve('/app');
+  expect([moved?.status, moved?.headers.get('location')]).toEqual([302, '/ui/']);
+  for (const tool of ['?observer=1', '?locktest=1', '?demo=A', '?setup=1'])
+    expect(await (await serve('/app', 'GET', tool))?.text()).toContain('Observer app');
   expect((await serve('/ui2'))?.headers.get('location')).toBe('http://localhost:8080/ui2/');
   expect(await (await serve('/ui2/activity'))?.text()).toContain('Ledger wallet');
   expect((await serve('/ui2/assets/missing.js'))?.status).toBe(404);

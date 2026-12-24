@@ -12,7 +12,7 @@ test('one shard owns each whole journey, including swap unlock and the two Bridg
     'ui/tests/e2e-swap-cancel.spec.ts', 'cli/xln.ts',
   ];
   for (const path of ['core/entity/profile/hub-reach.ts', 'core/pathfinding/graph.ts', 'core/books/pay/payment-admission.ts']) {
-    expect(selectGroups([path]).local.map(g => g.name)).toEqual(['pay-react', 'pay-svelte', 'growth']);
+    expect(selectGroups([path]).local.map(g => g.name)).toEqual(['pay-react', 'growth']);
   }
   const all = selectGroups(paths);
   const first = selectGroups(paths, '1/2');
@@ -20,17 +20,13 @@ test('one shard owns each whole journey, including swap unlock and the two Bridg
   expect(all.uncovered).toEqual(['cli/xln.ts', 'ui/tests/e2e-swap-cancel.spec.ts']);
   expect(first.elsewhere).toEqual(second.local.map(g => g.name));
   expect([...first.local, ...second.local].map(g => g.name).sort()).toEqual([
-    'bridge', 'faucet', 'growth', 'pay-react', 'pay-svelte', 'swap-react', 'swap-svelte',
+    'bridge', 'faucet', 'growth', 'pay-react', 'swap-react',
   ]);
   const env = Object.fromEntries(all.local.map(g => [g.name, smokeEnv(g)]));
   expect(env['bridge']).toEqual({
-    XLN_LOCAL_PROD_SMOKE_WALLET_UI: 'react',
     XLN_LOCAL_PROD_SMOKE_WALLET_TESTS: 'e2e-bridge-login.spec.ts,e2e-bridge-shop.spec.ts',
   });
-  expect(env['swap-react']).toEqual({
-    XLN_LOCAL_PROD_SMOKE_WALLET_UI: 'react', XLN_LOCAL_PROD_SMOKE_WALLET_TESTS: 'e2e-swap.spec.ts',
-  });
-  expect(env['pay-svelte']).toMatchObject({ XLN_LOCAL_PROD_SMOKE_WALLET_UI: 'svelte' });
+  expect(env['swap-react']).toEqual({ XLN_LOCAL_PROD_SMOKE_WALLET_TESTS: 'e2e-swap.spec.ts' });
   expect(env['pay-react']).toMatchObject({ XLN_LOCAL_PROD_SMOKE_WALLET_GREP: 'a stranger pays' });
   expect(env['growth']).toEqual({ XLN_LOCAL_PROD_SMOKE_GROWTH: '1' });
   for (const bad of ['0/2', '1/0', '3/2', '1/2/3', '1.0/2', '1/1000']) {
@@ -83,14 +79,13 @@ test('committed, staged, working and new paths all count. A plan pins the revisi
   }
 });
 
-test('skin changes exercise all three shells and the two journals after payment', () => {
+test('skin changes exercise the wallet and its journals after payment', () => {
   const paths = ['frontend/src/lib/wallet-shells/skin.ts', 'frontend/src/lib/wallet-shells/gallery.json'];
   const plan = selectGroups(paths);
   expect(plan.uncovered).toEqual([]);
   expect(plan.local.map(g => [g.name, g.ui])).toEqual([
-    ['skins-react', 'react'], ['skins-svelte', 'svelte'], ['ledger', 'react'], ['skin-format', 'unit'],
+    ['skins-react', 'react'], ['ledger', 'react'], ['skin-format', 'unit'],
   ]);
-  expect(selectGroups(['ui/tests/e2e-wallet-skins.spec.ts']).local.map(g => g.ui)).toEqual(['react', 'svelte']);
 });
 
 test('the QA selector maps its own source and test to one focused local check', () => {

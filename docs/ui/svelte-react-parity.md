@@ -2,6 +2,8 @@
 
 Generated from read-only comparison of `/Users/ra/xln-orch/frontend/src/` and `/Users/ra/xln-orch/ui/src/` (2026-12-19).
 
+Only the React wallet gates releases. The Svelte wallet is switched off; its code stays.
+
 ## Owner Decisions Reflected
 
 - **Flagship focus**: Active development focuses strictly on React (`/ui/`). Do **not** delete Svelte (`/app`, `frontend/`). Both share the canonical runtime, jurisdiction watcher, and storage via `Wallet Runtime Bridge` and `ShellSwitcher`.

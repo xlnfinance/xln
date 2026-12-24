@@ -15,7 +15,7 @@ Before Mainnet v1 opens for user funds on Ethereum and native TRON, xln operates
    - Determinism or replay splits where identical checkpoint + WAL inputs produce divergent R/E/A roots or ordered outbox digests.
    - Bilateral Account double-spend, credit-bound bypass, or stale-state finalization defeating an online funded Watchtower within its configured response window.
    - Remote Runtime Adapter (`xlnra1.*`) capability escalation, authenticated relay session spoofing, or untrusted counterparty message halting a Hub Runtime ([consensus-invariants.md](consensus-invariants.md)).
-3. **Web wallet shells (`ui/` at `/ui/` and `frontend/` at `/app`):**
+3. **Web wallet (`ui/` at `/ui/`) and network observer (`frontend/` at `/app?observer=1`):**
    - `BrainVault` key exfiltration, XSS/CSP bypass, or Wallet Runtime Bridge origin/capability spoofing. (Desktop Electron, iOS, browser extension, `XLNC`, and custody daemons are outside launch scope.)
 
 ---

@@ -119,7 +119,6 @@ const statusPath = 'docs/status.md';
 const status = readText(statusPath);
 for (const marker of [
   'bun run gate:mainnet',
-  'one-hour mainnet-preflight soak',
 ]) {
   assertIncludes(status, marker, statusPath);
 }

@@ -72,7 +72,7 @@ fi
 xln_assert_ports_available start-mainnet "$API_PORT"
 export NODE_ENV=production
 export PUBLIC_RELAY_URL="wss://${ORIGIN#https://}/relay"
-export XLN_OPERATOR_APP_URL="$ORIGIN/app"
+export XLN_OPERATOR_APP_URL="$ORIGIN"
 export XLN_DEBUG_INCIDENT_JOURNAL_PATH="$STATE_ROOT/debug-incidents.jsonl"
 # Public chains confirm in minutes, so a start may wait longer than a local one.
 export XLN_STORAGE_WRITE_TIMEOUT_MS=60000
@@ -86,4 +86,4 @@ exec "$XLN_START_BUN" core/node/orchestrator/orchestrator.ts \
   --host 127.0.0.1 --port "$API_PORT" \
   --relay-url "ws://127.0.0.1:$API_PORT/relay" --public-ws-base-url "wss://${ORIGIN#https://}" \
   --node-api-port-base "$NODE_API_PORT_BASE" --node-public-port-base "$DIRECT_PUBLIC_PORT_BASE" \
-  --db-root "$STATE_ROOT" --wallet-url "$ORIGIN/app" --mm
+  --db-root "$STATE_ROOT" --wallet-url "$ORIGIN/ui/" --mm

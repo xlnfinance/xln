@@ -17,7 +17,7 @@ export function DiscoveryError({ error, onRetry, restart }: Props) {
     return (
       <div className="gate-reset">
         <p className="note">This wallet belongs to another network. Back it up before resetting.</p>
-        <a className="btn" href="/app">Manage local data</a>
+        <a className="btn" href="/app?observer=1">Manage local data</a>
       </div>
     );
   }

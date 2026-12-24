@@ -182,6 +182,10 @@ export const buildCappedTestnetGateSteps = (
   return steps;
 };
 
+/** Only a clean run with every stage earns the pass marker. */
+export const cappedTestnetVerdict = (dirty: boolean, skipSoak: boolean) =>
+  dirty ? 'CAPPED_TESTNET_DIAGNOSTIC_ONLY' : skipSoak ? 'CAPPED_TESTNET_PARTIAL' : 'CAPPED_TESTNET_PASS';
+
 const writeReport = (path: string, payload: unknown): void => {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, `${JSON.stringify(payload, null, 2)}\n`);
@@ -234,13 +238,9 @@ const main = async (): Promise<void> => {
     writeReport(args.outPath, { ...baseReport, verdict: 'CAPPED_TESTNET_FAIL', results });
     process.exit(firstRed.code ?? 1);
   }
-  writeReport(args.outPath, {
-    ...baseReport,
-    verdict: 'CAPPED_TESTNET_PASS',
-    finishedAt: new Date().toISOString(),
-    results,
-  });
-  console.log('CAPPED_TESTNET_PASS');
+  const verdict = cappedTestnetVerdict(Boolean(source.dirty), args.skipSoak);
+  writeReport(args.outPath, { ...baseReport, verdict, finishedAt: new Date().toISOString(), results });
+  console.log(verdict);
 };
 
 if (import.meta.main) {

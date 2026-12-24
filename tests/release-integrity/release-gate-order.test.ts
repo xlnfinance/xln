@@ -3,7 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { SVELTE_SPECS } from '../../core/qa/flow/catalog.ts';
 import { describeGateFailure, gateFailureAnnotation, shardGateUnits } from '../../core/scripts/release/gate-ci.ts';
+import { buildMainnetPreflightSteps } from '../../core/scripts/release/run-mainnet-preflight-gate.ts';
 import { XLN_RELEASE_PATHS } from '../../tools/release-snapshot/scope.ts';
 
 type Workflow = {
@@ -46,6 +48,17 @@ const collectCrossJReleaseTests = (directory: string): string[] =>
     return entry.isFile() && isCrossJReleaseTest(entry.name) ? [path] : [];
   });
 
+/** Wallet specs that no step names, each with its reason. */
+const OUTSIDE_THE_PLAN: Readonly<Record<string, string>> = {
+  'ui/tests/e2e-hub-outage-payout.spec.ts': 'its two phases are separated by the real dispute period of a day',
+  'ui/tests/e2e-ledger-entry.spec.ts': 'the step Ledger release archive E2E starts it through its own script',
+};
+
+/** Every browser spec of the product. The lab is a separate project. */
+const browserSpecs = (): string[] =>
+  Bun.spawnSync(['git', 'ls-files', '--cached', '--others', '--exclude-standard', '*.spec.ts'])
+    .stdout.toString().split('\n').filter(path => path && !path.startsWith('lab/') && existsSync(path)).sort();
+
 describe('release gate ordering', () => {
   test('scopes diff cleanliness to the central XLN release paths', () => {
     const result = Bun.spawnSync({
@@ -78,7 +91,7 @@ describe('release gate ordering', () => {
   });
 
   for (const profile of ['ci', 'release']) {
-    test(`${profile} runs React and Svelte owning wallet E2E after cheaper release checks`, () => {
+    test(`${profile} runs every wallet spec once, after cheaper release checks`, () => {
       const result = Bun.spawnSync({
         cmd: ['bun', 'core/scripts/release/run-release-gate.ts', `--profile=${profile}`, '--plan'],
         cwd: process.cwd(),
@@ -87,30 +100,13 @@ describe('release gate ordering', () => {
       });
       const stdout = result.stdout.toString();
       const commands = stdout.split('\n').map(line => line.trim());
-      const browserCommands = commands.filter(command => command.startsWith('XLN_LOCAL_PROD_SMOKE_DIR='));
+      const browserCommands = commands.filter(command => command.includes('XLN_LOCAL_PROD_SMOKE_WALLET_TESTS='));
       expect(result.exitCode).toBe(0);
-      expect(browserCommands.map(command => command.match(/XLN_LOCAL_PROD_SMOKE_WALLET_TESTS=(\S+)/)?.[1])).toEqual([
-        'e2e-payment.spec.ts,e2e-lending-availability.spec.ts,e2e-reserve-funding.spec.ts',
-        'e2e-direct-credit.spec.ts',
-        'e2e-collateral.spec.ts',
-        'e2e-swap.spec.ts',
-        'e2e-swap-cancel.spec.ts',
-        'e2e-cross-swap.spec.ts,e2e-cross-swap-weth.spec.ts',
-        'e2e-cross-swap-partial.spec.ts',
-        'e2e-dispute-finality.spec.ts',
-        'e2e-dispute-protection.spec.ts',
-        'e2e-file-restore.spec.ts',
-        'e2e-tower-restore.spec.ts,e2e-sovereignty.spec.ts,e2e-wallet-setup.spec.ts',
-        'e2e-lending.spec.ts,lending/e2e-bank-policy.spec.ts,lending/e2e-demand.spec.ts,lending/e2e-principal.spec.ts,lending/e2e-unfunded.spec.ts',
-        'e2e-wallet-entry.spec.ts,e2e-demo-sync.spec.ts,e2e-tutorial-company.spec.ts,e2e-company-shares.spec.ts',
-        'e2e-board-replacement.spec.ts',
-        'e2e-home-faucet.spec.ts,e2e-repeat-faucet.spec.ts,e2e-move.spec.ts,e2e-tour.spec.ts',
-        'e2e-svelte-pay.spec.ts,e2e-svelte-swap-notification.spec.ts,e2e-svelte-tutorial.spec.ts',
-        'e2e-svelte-cross-tutorial.spec.ts,lending/e2e-svelte-principal.spec.ts',
-        'e2e-svelte-dispute-finality.spec.ts,e2e-svelte-tower-restore.spec.ts',
-      ]);
-      const svelteCommands = browserCommands.filter(command => command.includes('XLN_LOCAL_PROD_SMOKE_WALLET_UI=svelte'));
-      expect(svelteCommands).toHaveLength(3);
+      const planned = browserCommands.flatMap(command => command.match(/WALLET_TESTS=(\S+)/)![1]!.split(','))
+        .map(file => `ui/tests/${file}`);
+      const unplanned = [...Object.keys(OUTSIDE_THE_PLAN), ...SVELTE_SPECS.filter(spec => spec.startsWith('ui/tests/'))];
+      expect([...planned, ...unplanned].sort()).toEqual(browserSpecs().filter(spec => spec.startsWith('ui/tests/')));
+      expect(readFileSync('scripts/verification/test-ledger-archive.sh', 'utf8')).toContain('e2e-ledger-entry.spec.ts');
       for (const command of browserCommands) {
         expect(command).toContain('bun run stand:run');
         expect(command).toContain('bun run prod:smoke:local');
@@ -119,8 +115,23 @@ describe('release gate ordering', () => {
       expect(gas).toContain('Dispute(GasAdmission|IngressGas|CounterGas)Test|FundingExitTest');
       expect(commands.indexOf(gas!)).toBeLessThan(commands.indexOf(browserCommands[0]!));
       expect(stdout).not.toMatch(/bun run test:e2e:(?:fast|core|full)/);
+      // The step limits of the wallet gate together stay below the owner's four hours.
+      const limitMs = [...stdout.matchAll(/timeoutMs=(\d+)$/gm)].reduce((sum, match) => sum + Number(match[1]), 0);
+      if (profile === 'ci') expect(limitMs).toBeLessThan(4 * 3_600_000);
     });
   }
+
+  test('a browser spec outside the three directories that the release gate runs is refused', () => {
+    // The test before this one compares ui/tests by name. The other two directories run whole.
+    expect(browserSpecs().filter(spec => !/^(?:tests|frontend\/tests|ui\/tests)\//.test(spec))).toEqual([]);
+    const { scripts } = JSON.parse(readFileSync('package.json', 'utf8'));
+    const stages = buildMainnetPreflightSteps({ gitHead: 'a'.repeat(40), layer: 'paths' }).map(step => step.command);
+    expect(stages).toContain('bun run test:e2e:full');
+    expect(scripts['test:e2e:full']).toContain('run-e2e-parallel-isolated.ts --all ');
+    expect(stages).toContain('bun run gate:release');
+    const release = Bun.spawnSync(['bun', 'core/scripts/release/run-release-gate.ts', '--profile=release', '--plan']);
+    expect(release.stdout.toString()).toContain('-- bun run --cwd frontend test --reporter=list\n');
+  });
 
   test('every unit lands in exactly one shard, whole and in profile order', () => {
     const units = [3, 1, 2, 1, 1, 4, 1].map((steps, unit) =>
@@ -209,6 +220,10 @@ describe('release gate ordering', () => {
           'tests/unit/',
           'tests/frontend/',
           'native/__tests__/',
+          'cli/__tests__/',
+          'packages/sdk/',
+          'scripts/deployment/',
+          'tools/agentic-dashboard/',
           'core/__tests__/*.test.ts',
           'core/__tests__/development/dev/dev-anvil-shutdown.test.ts',
           'core/__tests__/operations/hlt/sovereign-runtime-host.test.ts',
@@ -276,7 +291,6 @@ describe('release gate ordering', () => {
     expect(workflow).toContain('push:\n    branches: [main]');
     expect(workflow).toContain('pull_request:\n    branches: [main]');
     expect(workflow).toContain('workflow_dispatch:');
-    expect(workflow).toContain('.logs/gates/svelte-*/wallet-results.json');
   });
 
   test('CI publishes only the bounded recovery line from Playwright text or buffered stdout', () => {

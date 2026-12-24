@@ -77,7 +77,7 @@ export const buildReceiveInvoice = (session: CliSession): string => {
   const lines = [
     `entity: ${entityId}`,
     `xln://pay/${entityId}`,
-    `${session.settings.apiBase.replace(/\/$/, '')}/app#pay/${encoded}`,
+    `${session.settings.apiBase.replace(/\/$/, '')}/ui/#pay/${encoded}`,
   ];
   return lines.join('\n');
 };

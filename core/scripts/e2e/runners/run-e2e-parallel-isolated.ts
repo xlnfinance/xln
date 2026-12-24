@@ -36,6 +36,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 import { finished } from 'node:stream/promises';
 import { scheduler } from 'node:timers/promises';
 import ts from 'typescript';
+import { SVELTE_SPECS } from '../../../qa/flow/catalog';
 import { deriveQaTestDescription, deriveQaTestHandle, formatQaRunIdUtc } from '../../../qa/report';
 import {
   QA_TEST_CATEGORY_TAGS,
@@ -711,8 +712,11 @@ export const expandPlaywrightTargets = async (
     ]),
   );
   return selectors.flatMap(selector => {
+    // A file without a title leaves out its tests of the switched-off wallet.
     const matches = tests.filter(
-      test => test.file === selector.file && (selector.title === null || test.title === selector.title),
+      test =>
+        test.file === selector.file &&
+        (selector.title === null ? !SVELTE_SPECS.includes(`${test.file}::${test.title}`) : test.title === selector.title),
     );
     if (matches.length === 0)
       throw new Error(`PLAYWRIGHT_TEST_TARGET_MISSING:${selector.file}:${selector.title ?? ''}`);
@@ -1814,7 +1818,7 @@ const runShard = async (
           '--db-root',
           dbPath,
           '--wallet-url',
-          `${webUrl}/app`,
+          `${webUrl}/ui/`,
           '--allow-reset',
           // tests/e2e-dispute.spec.ts observes an active dispute against H2
           // before its timeout; a hub that auto-finalizes would close it first.

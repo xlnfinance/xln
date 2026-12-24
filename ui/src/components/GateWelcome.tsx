@@ -1,5 +1,4 @@
 import { Icon } from './Icons';
-import { ShellSwitcher } from './ShellSwitcher';
 import { useApp, type VaultMeta } from '../runtime/store';
 import { isInactiveTabStandby } from '../../../frontend/src/lib/utils/control/activeTabLock';
 
@@ -71,7 +70,6 @@ export function GateWelcome({ onMode, onUnlock, onLearn, testNetwork }: Props) {
           <button type="button" className="btn quiet" onClick={() => onMode('remote')}>
             Connect a remote runtime
           </button>
-          <ShellSwitcher compact />
         </div>
       </details>
     </div>

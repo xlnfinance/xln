@@ -31,7 +31,7 @@ export async function resetEverything(request: ResetEverythingRequest): Promise<
     const payload = await response.json();
     const current = { version: String(payload.deployVersion ?? ''), ephemeralTestnet: payload.ephemeralTestnet === true };
     if (canRestartTestnet(localStorage, current)) return resetRetiredTestnetState();
-    window.location.replace('/app');
+    window.location.replace('/ui/');
     return;
   }
   const confirmation = window.prompt(RESET_WARNING);
@@ -42,7 +42,7 @@ export async function resetEverything(request: ResetEverythingRequest): Promise<
     requestOtherTabsShutdown();
     await sleep(RESET_TAB_SETTLE_MS);
     await clearBrowserRuntimeData(confirmation);
-    window.location.replace('/app');
+    window.location.replace('/ui/');
   })();
   activeResetPromise = resetPromise;
 
@@ -64,7 +64,7 @@ export function resetRetiredTestnetState(schemaChanged = false): Promise<void> {
   retiredTestnetReset ??= (async () => {
     await stopCurrentRuntimeActivity();
     await clearRetiredTestnetState(schemaChanged);
-    window.location.replace('/app');
+    window.location.replace('/ui/');
   })().finally(() => { retiredTestnetReset = null; });
   return retiredTestnetReset;
 }

@@ -6,12 +6,12 @@ This is the only live TODO/NEXT file. Testnet uses test funds only. See the [roa
 
 ## Next on main
 
-- [ ] Exercise renewal after payment in Svelte and the board rotation and revocation flows in both browsers. Require fresh authorization after revocation. Verify retention under quota pressure and restore from a clean device before reducing backup data.
+- [ ] Exercise the board rotation and revocation flows in the browser. Require fresh authorization after revocation. Verify retention under quota pressure and restore from a clean device before reducing backup data.
 
 - [ ] Verify a successful GitHub `build-and-test` push run on `main` for the exact candidate SHA before rollout.
 - [ ] Run `bun run gate:predeploy` on clean source before authorized testnet deployment.
-  Match both served wallet builds and the backend to that revision. Retain post-deploy health.
-- [ ] Verify organizations, custody, both wallets, personal payment with an unfinished 2/2 board,
+  Match the served wallet build and the backend to that revision. Retain post-deploy health.
+- [ ] Verify organizations, custody, personal payment with an unfinished 2/2 board,
   Mac background receipt, backup recovery and both swap legs on the same candidate.
 
 ## Testnet acceptance
@@ -21,7 +21,7 @@ This is the only live TODO/NEXT file. Testnet uses test funds only. See the [roa
 - [ ] Watch the public hubs after the next release for a cross-network close that waits behind a user command.
   Local tests cover reconnect, restart and a Hub that reads the answer and the next Account frame together.
 - [ ] Verify H2 replacement and persistence drain under full browser load on an isolated host.
-  Keep the 16 browser stands and soak off the 8-core live host under CPU quota.
+  Keep the 16 browser stands off the 8-core live host under CPU quota.
   Reconcile incident groups before accepting production health. Check desktop download verification guidance.
 - [ ] Rehearse a future profile format upgrade with nonempty custom maker descriptions. Preserve operator text and renew certificates through the board before opening delivery.
 - [ ] Check custody ledger generation and simulated coins first. If still pending, arrange an authorized fresh testnet migration. Preserve signed hub state, check unassigned receipts and fund the maker through test deposits.
@@ -58,8 +58,7 @@ The creator proposes the board. B is the ordered set of signing seats and weight
 ## Mainnet v1 scope
 
 Pay, same-J Swap, Cross-swap and Lending on EVM and native TRON (multi-token: USDC/USDT/WETH
-and WTRX/USDC/USDT), with functional parity and owning E2E in both wallets: flagship React `ui/`
-at `/ui/` and Svelte `frontend/` at `/app` sharing one canonical Runtime. TypeScript is the sole
+and WTRX/USDC/USDT), with owning E2E in the React wallet `ui/` at `/ui/`. TypeScript is the sole
 launch engine. Organizations and custody are required in v1. Open participation with users' own funds; no protocol monetary cap. Testnet
 evidence never authorizes real-funds activation.
 
@@ -67,7 +66,7 @@ evidence never authorizes real-funds activation.
 
 1. After the authorized testnet rollout, certify one clean SHA with `bun run gate:mainnet` and
    retain receipts under `docs/evidence/`. Obtain owner approval before a long release run. Include all browser tests, ten native TRON phases,
-   watchtower recovery, production health, 100k storage and uninterrupted 1h soak.
+   watchtower recovery, production health and 100k storage.
 2. Self-hosted controlled EVM (up to 3 EVM chains) and native TRON testnets on our production
    server (owner-controlled funds; no external public testnet faucets needed) on current bytecode
    with a real clock: three disputes (own collateral; counterparty owes beyond collateral -> exact
@@ -129,9 +128,9 @@ evidence never authorizes real-funds activation.
 
 ## Client follow-up
 
-- [ ] Keep React web, desktop, Svelte, Android and iOS aligned on receiving, QR payment, test funds, swaps, company setup, recovery and accessible appearance controls. Test narrow screens with transparency disabled.
+- [ ] Keep React web, desktop, Android and iOS aligned on receiving, QR payment, test funds, swaps, company setup, recovery and accessible appearance controls. Test narrow screens with transparency disabled.
 - [ ] Recheck the browser extension, CLI install and Windows and Linux builds on their target systems.
-- [ ] After v1, verify mobile packaging. Build a signed Android APK with JDK 21 and Android SDK 36, replace sample Android assertions and install on a phone. Build the SwiftUI client with full Xcode and a valid development profile, install on an iPhone, and test the same flows including background and cold restart. Browser emulation and simulator receipts cover only their own environments.
+- [ ] After v1, verify mobile packaging. The Android app still packs the Svelte wallet: give it the React wallet first. Build a signed Android APK with JDK 21 and Android SDK 36, replace sample Android assertions and install on a phone. Build the SwiftUI client with full Xcode and a valid development profile, install on an iPhone, and test the same flows including background and cold restart. Browser emulation and simulator receipts cover only their own environments.
 
 ## Release evidence
 

@@ -1,6 +1,6 @@
 # Frontend and ui coverage
 
-Updated 2026-09-09. Keep both interfaces, as requested by the owner. Full feature parity and release readiness remain unproven.
+Updated 2026-09-09. Only the React wallet gates releases. The Svelte wallet is switched off; its code stays. Full feature parity and release readiness remain unproven.
 
 ## Verified on the live stand
 

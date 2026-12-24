@@ -34,7 +34,7 @@ async function faucetOffchain(page: Page, entityId: string, hubId: string, runti
   expect(result.ok, JSON.stringify(result.data)).toBe(true);
 }
 
-test.describe('Canonical /app#pay deep link', () => {
+test.describe('Payment link at the retired /app address', () => {
   test.setTimeout(TEST_TIMEOUT_MS);
 
   test('restores runtime and opens the pay screen from hash params', { tag: '@functional' }, async ({ browser }) => {

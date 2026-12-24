@@ -38,6 +38,5 @@ Run the following focused checks from the repository root. Each browser group us
 ```sh
 (cd ui && bun test src/runtime/wallet-skin.test.ts src/components/home/WalletActions.test.tsx)
 bun run qa:changed --path=frontend/src/lib/wallet-shells/gallery.json --only=skins-react --run
-bun run qa:changed --path=frontend/src/lib/wallet-shells/gallery.json --only=skins-svelte --run
 bun run qa:changed --path=frontend/src/lib/wallet-shells/gallery.json --only=ledger --run
 ```

@@ -225,7 +225,7 @@ For a failed payment:
 Symptom:
 
 - Browser shows `runtime adapter response too large`
-- Login import succeeds, then `/app` never materializes `window.isolatedEnv`
+- Login import succeeds, then the observer never materializes `window.isolatedEnv`
 
 Source of truth:
 

@@ -6,7 +6,7 @@
  *   1. `/api/health` -> ready, custody, marketMaker offers-ready, real disk.freeGiB & process.rssBytes
  *   2. `/api/tower/healthz` -> Watchtower live & healthy
  *   3. `/api/hubs` & `/api/jurisdictions` -> all expected hubs online, ZERO localhost/127.0.0.1 relay URLs
- *   4. `/ui/` & `/app` & `/status` -> HTTP 200, gzip enabled, latency SLA (< 2500ms)
+ *   4. `/ui/` & `/status` -> HTTP 200, gzip enabled, latency SLA (< 2500ms); `/app` leads to `/ui/`
  *   5. Asset caching & compression invariants:
  *      - Unhashed `/runtime.js` & `/ui/` -> `no-store` (never stale immutable!) + `content-encoding: gzip`
  *      - Hashed `/ui/assets/*.js` & `/ui/assets/*.css` -> `immutable` + `content-encoding: gzip`
@@ -130,29 +130,28 @@ await check('ui.flagship.htmlAndAssets', async () => {
   return `/ui/ + ${assetMatch[0]} gzip+immutable OK`;
 });
 
-await check('app.svelte.htmlAndCssGzip', async () => {
-  const res = await fetchWithGzip('/app');
+await check('status.htmlAndCssGzip', async () => {
+  const res = await fetchWithGzip('/status');
   assert(res.status === 200, `HTTP ${res.status}`);
   const enc = res.headers.get('content-encoding') ?? '';
-  assert(enc.includes('gzip') || enc.includes('br'), `/app not compressed: "${enc}"`);
+  assert(enc.includes('gzip') || enc.includes('br'), `/status not compressed: "${enc}"`);
   const html = await res.text();
   const cssMatch = html.match(/\/_app\/immutable\/assets\/[A-Za-z0-9_.-]+\.css/);
-  if (!cssMatch?.[0]) return `/app HTML gzip OK (no external css link found)`;
+  if (!cssMatch?.[0]) return `/status HTML gzip OK (no external css link found)`;
   const cssRes = await fetchWithGzip(cssMatch[0]);
   assert(cssRes.status === 200, `${cssMatch[0]} HTTP ${cssRes.status}`);
   const cEnc = cssRes.headers.get('content-encoding') ?? '';
   const cCc = cssRes.headers.get('cache-control') ?? '';
   assert(cEnc.includes('gzip') || cEnc.includes('br'), `${cssMatch[0]} uncompressed: content-encoding="${cEnc}"`);
   assert(cCc.includes('immutable'), `${cssMatch[0]} missing immutable: "${cCc}"`);
-  return `/app + ${cssMatch[0]} gzip+immutable OK`;
+  return `/status + ${cssMatch[0]} gzip+immutable OK`;
 });
 
-await check('status.page', async () => {
-  const res = await fetchWithGzip('/status');
-  assert(res.status === 200, `HTTP ${res.status}`);
-  const enc = res.headers.get('content-encoding') ?? '';
-  assert(enc.includes('gzip') || enc.includes('br'), `/status not compressed`);
-  return `HTTP 200 encoding=${enc}`;
+await check('app.redirect', async () => {
+  const res = await fetch(`${baseUrl}/app`, { redirect: 'manual', signal: AbortSignal.timeout(10_000) });
+  const target = new URL(res.headers.get('location') ?? '/app', baseUrl).pathname;
+  assert(res.status === 302 && target === '/ui/', `HTTP ${res.status} -> ${target}`);
+  return 'HTTP 302 -> /ui/';
 });
 
 await check('site.pages', async () => {

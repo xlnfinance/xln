@@ -1,6 +1,6 @@
 # Lendbook: savings, credit facilities, and TermLoan Clauses
 
-`Lendbook` (`core/books/lend/`) implements common-pool bank savings and facility-backed term loans over bilateral Reserve–Credit Accounts across the canonical TypeScript engine, both wallet shells (React `/ui/` and Svelte `/app`), and EVM and native TRON Jurisdictions. Every position executes through the standard bilateral Account transition and unilateral `ClauseEvaluator.sol` dispute path—never a separate balance engine, saver-to-borrower matcher, or oracle-liquidation pool.
+`Lendbook` (`core/books/lend/`) implements common-pool bank savings and facility-backed term loans over bilateral Reserve–Credit Accounts across the canonical TypeScript engine, the wallet at `/ui/`, and EVM and native TRON Jurisdictions. Every position executes through the standard bilateral Account transition and unilateral `ClauseEvaluator.sol` dispute path—never a separate balance engine, saver-to-borrower matcher, or oracle-liquidation pool.
 
 ---
 

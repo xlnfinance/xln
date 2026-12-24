@@ -19,8 +19,6 @@ test('Liquid Glass persists between screens and respects reduced transparency', 
   await page.getByTestId('settings-appearance-tab').click();
   await expect(page).toHaveURL(/settings#appearance$/);
   await expect(page.getByTestId('density-comfort')).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByTestId('shell-switch-svelte')).toBeVisible();
-  await expect(page.getByTestId('shell-switch-ledger')).toHaveCount(0);
   await page.screenshot({ path: test.info().outputPath('appearance-mobile.png'), animations: 'disabled' });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await flowStep('Choose a custom color and plain numbers.');

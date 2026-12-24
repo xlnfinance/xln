@@ -162,7 +162,7 @@
     </div>
     <nav class="nav-links">
       <a href="/ui/" class="btn primary">Open Flagship Wallet</a>
-      <a href="/app" class="btn">Observer (/app)</a>
+      <a href="/app?observer=1" class="btn">Observer</a>
       <a href="/roadmap" class="btn">Roadmap</a>
       <a href="#desktop" class="btn">Desktop App</a>
     </nav>

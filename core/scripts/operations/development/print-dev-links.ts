@@ -66,8 +66,8 @@ const schemeFlag = (name: string): 'http' | 'https' => {
 
 const readKeys = (path: string): DevRadapterKeys => {
   const payload = JSON.parse(readFileSync(resolve(path), 'utf8')) as DevRadapterKeys;
-  const readImportReady = payload.importUrl?.includes(`/app#${REMOTE_RUNTIME.IMPORT_SOURCE_HASH_PARAM}=`);
-  const adminImportReady = payload.adminImportUrl?.includes(`/app#${REMOTE_RUNTIME.IMPORT_SOURCE_HASH_PARAM}=`);
+  const readImportReady = payload.importUrl?.includes(`/ui/#${REMOTE_RUNTIME.IMPORT_SOURCE_HASH_PARAM}=`);
+  const adminImportReady = payload.adminImportUrl?.includes(`/ui/#${REMOTE_RUNTIME.IMPORT_SOURCE_HASH_PARAM}=`);
   if (!readImportReady) {
     throw new Error('DEV_LINKS_IMPORT_URL_MISSING');
   }

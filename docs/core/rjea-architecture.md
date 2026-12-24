@@ -144,7 +144,7 @@ See [glossary.md](../glossary.md) for the canonical definitions of `Account`, `C
 - `core/jurisdiction/machine/`: Pure Jurisdiction state machine and event normalization.
 - `core/node/`: Host I/O layer (`api/`, `network/`, `orchestrator/`, `storage/`, `watchtower/`), outside state-machine transitions.
 - `jurisdictions/solidity/`: On-chain Jurisdiction Solidity modules.
-- `ui/` and `frontend/`: Wallet shells (`/ui/` React and `/app` Svelte).
+- `ui/` and `frontend/`: the wallet (`/ui/`) and the site with the network observer (`/app?observer=1`).
 - `core/qa/`: Replay, harness, and diagnostic utilities outside state-machine folders.
 
 Bilateral Account value moves only through Account transaction handlers; direct J-reserve movements execute in `Depository.sol` via certified Entity J-batches. Entity authorizes and routes; Runtime orchestrates and persists.

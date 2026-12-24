@@ -42,6 +42,9 @@ export const serveStaticApp = async (
     const target = new URL(request.url); target.pathname = decoded + '/';
     return Response.redirect(target, 308);
   }
+  // The plain address opens the React wallet; an address with a query goes to the page, which knows its tools.
+  // A browser carries the #hash over to a target that names none, and a relative target keeps the public scheme.
+  if (decoded === '/app' && !new URL(request.url).search) return new Response(null, { status: 302, headers: { location: '/ui/' } });
   // Recorded test runs, uploaded by deploy:qa. Reading them is all this server can do with tests.
   if (decoded.startsWith('/qa-evidence/')) {
     const evidence = resolve(process.env['QA_EVIDENCE_ROOT'] || '.logs', 'qa/flows');

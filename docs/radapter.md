@@ -270,7 +270,7 @@ The canonical operator link keeps the bearer secret in the URL fragment, which
 is not sent to HTTP servers, proxies, or access logs:
 
 ```
-https://xln.finance/app#runtime=remote&ws=wss%3A%2F%2Fhub.example.com%2Frpc&token=<admin-capability>
+https://xln.finance/ui/#runtime=remote&ws=wss%3A%2F%2Fhub.example.com%2Frpc&token=<admin-capability>
 ```
 
 The frontend consumes and removes the fragment synchronously, then retains the

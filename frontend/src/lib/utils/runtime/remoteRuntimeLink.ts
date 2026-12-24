@@ -1,6 +1,6 @@
 import { normalizeWsConnectUrl } from './wsUrl';
 
-export const REMOTE_LINK_KEYS = ['runtime', 'ws', 'token', 'adapter', 'runtimeWs', 'authKey', 'key', 'auth'] as const;
+const REMOTE_LINK_KEYS = ['runtime', 'ws', 'token', 'adapter', 'runtimeWs', 'authKey', 'key', 'auth'] as const;
 const CURRENT_KEYS = ['runtime', 'ws', 'token'];
 
 // The invoice router owns pay/ fragments; its token field is an asset, not a capability.

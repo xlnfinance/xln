@@ -2,7 +2,7 @@
  * Runs the browser tests of user flows one after another and keeps their evidence.
  * Only a local process may hold it: the QA page server on loopback, or this file as a command.
  *
- *   bun core/qa/flow/control.ts <flow | group | all> [--wallet=react|svelte] [--watch]
+ *   bun core/qa/flow/control.ts <flow | group | all> [--watch]
  */
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -10,10 +10,9 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { redactQaSecretText } from '../redact';
 import { safeStringify } from '../../protocol/serialization';
-import { FLOWS, FLOW_GROUPS, WALLETS, type Wallet } from './catalog';
+import { FLOWS, FLOW_GROUPS } from './catalog';
 import { decodeFlowIndex, decodeFlowTest, type FlowRun, type FlowSummary, type FlowTest } from './evidence';
 
-export type FlowOrder = Readonly<{ flow: string; wallet: Wallet }>;
 type Command = Readonly<{ argv: readonly string[]; env: Readonly<Record<string, string>>; minutes: number }>;
 
 const LOG_CHARS = 20_000;
@@ -27,15 +26,14 @@ const ARTIFACT_SPECS: Readonly<Record<string, Readonly<Record<string, string>>>>
 };
 
 /** `work` is a private directory of this run: stands, builds and screenshots of the tests themselves. */
-export const flowCommands = (order: FlowOrder, work: string, watch: boolean): Command[] => {
-  const flow = FLOWS.find(item => item.id === order.flow);
-  const specs = flow?.[order.wallet] ?? [];
-  if (specs.length === 0) throw new Error(`FLOW_NOT_COVERED:${order.flow}:${order.wallet}`);
+export const flowCommands = (id: string, work: string, watch: boolean): Command[] => {
+  const specs = FLOWS.find(flow => flow.id === id)?.tests;
+  if (!specs) throw new Error(`FLOW_UNKNOWN:${id}`);
   const gate = (name: string, tests: readonly string[], env: Record<string, string> = {}): Command => ({
     argv: ['core/scripts/operations/production/local-prod-smoke.ts'],
     env: {
-      XLN_LOCAL_PROD_SMOKE_WALLET_UI: order.wallet, XLN_LOCAL_PROD_SMOKE_WALLET_TESTS: tests.join(','),
-      XLN_LOCAL_PROD_SMOKE_DIR: join(work, name), XLN_SWAP_E2E_DIR: join(work, `${name}-swap`),
+      XLN_LOCAL_PROD_SMOKE_WALLET_TESTS: tests.join(','), XLN_LOCAL_PROD_SMOKE_DIR: join(work, name),
+      XLN_SWAP_E2E_DIR: join(work, `${name}-swap`),
       ...(watch ? { HEADED: 'true' } : {}), ...env,
     },
     minutes: 4 * tests.length,
@@ -66,15 +64,12 @@ export const flowCommands = (order: FlowOrder, work: string, watch: boolean): Co
   return commands;
 };
 
-/** A flow, a group or everything, in the order of the catalogue. */
-export const flowOrders = (target: string, wallet?: Wallet): FlowOrder[] => {
+/** One flow, a group or everything, in the order of the catalogue. */
+export const flowIds = (target: string): string[] => {
   const flows = target === 'all' ? FLOWS
     : FLOW_GROUPS.find(group => group.id === target)?.flows ?? FLOWS.filter(flow => flow.id === target);
-  const orders = flows.flatMap(flow => WALLETS
-    .filter(item => (wallet === undefined || item === wallet) && flow[item].length > 0)
-    .map(item => ({ flow: flow.id, wallet: item })));
-  if (orders.length === 0) throw new Error(`FLOW_NOT_COVERED:${target}`);
-  return orders;
+  if (flows.length === 0) throw new Error(`FLOW_UNKNOWN:${target}`);
+  return flows.map(flow => flow.id);
 };
 
 const writeJson = (path: string, value: unknown): void => {
@@ -146,20 +141,18 @@ export class FlowControl {
     this.saveIndex();
   }
 
-  enqueue(orders: readonly FlowOrder[], watch: boolean): void {
+  enqueue(flows: readonly string[], watch: boolean): void {
     if (this.stopping) throw new Error('FLOW_CONTROL_STOPPING');
     // The whole request is good or nothing of it is queued.
-    for (const order of orders) flowCommands(order, '', watch);
+    for (const flow of flows) flowCommands(flow, '', watch);
     const git = (...args: string[]): string => execFileSync('git', args, { cwd: this.repo, encoding: 'utf8' }).trim();
     const commit = git('rev-parse', 'HEAD');
     const dirty = git('status', '--porcelain', '--untracked-files=no') !== '';
-    for (const order of orders) {
-      const busy = this.runs.some(run => run.flow === order.flow && run.wallet === order.wallet
-        && (run.status === 'waiting' || run.status === 'running'));
-      if (busy) continue;
+    for (const flow of flows) {
+      if (this.runs.some(run => run.flow === flow && (run.status === 'waiting' || run.status === 'running'))) continue;
       const startedAt = Date.now();
       const run: FlowRun = {
-        id: `${order.flow}-${order.wallet}-${startedAt}`, ...order, status: 'waiting', startedAt,
+        id: `${flow}-${startedAt}`, flow, status: 'waiting', startedAt,
         durationMs: 0, commit, dirty, step: '', tests: [], log: '',
       };
       mkdirSync(this.directory(run.id));
@@ -226,7 +219,7 @@ export class FlowControl {
       this.save(run);
     };
     let passed = true;
-    for (const command of flowCommands(run, work, watch)) {
+    for (const command of flowCommands(run.flow, work, watch)) {
       const timer = setInterval(() => { show(false); }, 1_000);
       passed = await this.start(run, command, work, text => { log = redactQaSecretText(log + text).slice(-LOG_CHARS); })
         .finally(() => { clearInterval(timer); });
@@ -243,9 +236,7 @@ export class FlowControl {
     } else if (run.status === 'passed') run.step = '';
     else if (run.tests.every(test => test.status === 'passed')) run.step = 'The test network failed. Read the log.';
     this.save(run);
-    for (const old of this.runs.filter(item => item.flow === run.flow && item.wallet === run.wallet && item.id !== run.id)) {
-      this.discard(old.id);
-    }
+    for (const old of this.runs.filter(item => item.flow === run.flow && item.id !== run.id)) this.discard(old.id);
     this.saveIndex();
     if (run.status === 'passed') rmSync(work, { recursive: true });
     else console.error(`[qa-flow] ${run.id} failed, its working files stay in ${work}`);
@@ -256,7 +247,7 @@ export class FlowControl {
     const inherited = Object.entries(process.env)
       .filter(([key]) => !/^(XLN_(?!STAND_LOCK_)|BRIDGE_|UI_E2E_|VITE_|PW_|NODE_ENV$|HEADED$)/.test(key));
     const child = spawn('bun', [
-      '--no-env-file', 'tools/stand-lock.ts', 'run', `--reason=qa-flow-${run.flow}-${run.wallet}`, `--wait-ms=${WAIT_FOR_MACHINE_MS}`,
+      '--no-env-file', 'tools/stand-lock.ts', 'run', `--reason=qa-flow-${run.flow}`, `--wait-ms=${WAIT_FOR_MACHINE_MS}`,
       `--timeout-ms=${command.minutes * 60_000}`, '--', 'bun', '--no-env-file', ...command.argv,
     ], {
       cwd: this.repo, stdio: ['ignore', 'pipe', 'pipe'],
@@ -280,17 +271,14 @@ export class FlowControl {
 
 if (import.meta.main) {
   const [target, ...flags] = process.argv.slice(2);
-  const wallet = WALLETS.find(item => flags.includes(`--wallet=${item}`));
-  if (!target || flags.some(flag => flag !== '--watch' && flag !== `--wallet=${wallet}`)) {
-    throw new Error('Usage: bun run qa:flow <flow | group | all> [--wallet=react|svelte] [--watch]');
-  }
+  if (!target || flags.some(flag => flag !== '--watch')) throw new Error('Usage: bun run qa:flow <flow | group | all> [--watch]');
   const control = new FlowControl(process.cwd());
-  const orders = flowOrders(target, wallet);
+  const flows = flowIds(target);
   for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => {
     void control.stop().then(() => process.exit(130));
   });
-  control.enqueue(orders, flags.includes('--watch'));
-  const runs = (await control.idle()).filter(run => orders.some(order => order.flow === run.flow && order.wallet === run.wallet));
-  for (const run of runs) console.log(`${run.status.padEnd(7)} ${run.flow} (${run.wallet}) ${Math.round(run.durationMs / 1_000)} s ${run.step}`);
+  control.enqueue(flows, flags.includes('--watch'));
+  const runs = (await control.idle()).filter(run => flows.includes(run.flow));
+  for (const run of runs) console.log(`${run.status.padEnd(7)} ${run.flow} ${Math.round(run.durationMs / 1_000)} s ${run.step}`);
   if (runs.some(run => run.status !== 'passed')) process.exitCode = 1;
 }

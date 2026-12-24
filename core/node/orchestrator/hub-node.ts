@@ -304,17 +304,11 @@ const configureHubRuntimeLogging = (env: RuntimeReplica): void => {
   env.quietRuntimeLogs = true;
 };
 
-const resolveOperatorAppUrl = (): string => {
+const resolveOperatorAppUrl = (): URL => {
   const explicit = String(process.env['XLN_OPERATOR_APP_URL'] || process.env['XLN_APP_URL'] || '').trim();
-  if (explicit)
-    return explicit.replace(/\/+$/, '').endsWith('/app')
-      ? explicit.replace(/\/+$/, '')
-      : `${explicit.replace(/\/+$/, '')}/app`;
-  const parsed = new URL(directWsUrl);
-  if (parsed.hostname === 'xln.finance' || parsed.hostname.endsWith('.xln.finance')) {
-    return `https://${parsed.hostname}/app`;
-  }
-  return 'http://localhost:8080/app';
+  const { hostname } = new URL(directWsUrl);
+  const hosted = hostname === 'xln.finance' || hostname.endsWith('.xln.finance');
+  return new URL('/ui/', explicit || (hosted ? `https://${hostname}` : 'http://localhost:8080'));
 };
 
 const buildRuntimeAdminUrl = (env: RuntimeReplica): string | null => {
@@ -330,7 +324,7 @@ const buildRuntimeAdminUrl = (env: RuntimeReplica): string | null => {
     keyId: String(resolvedArgs.name || 'hub').toLowerCase(),
     tokenId: `admin-${String(env.runtimeId || resolvedArgs.name || 'hub').toLowerCase()}-${Date.now()}`,
   });
-  const url = new URL(resolveOperatorAppUrl());
+  const url = resolveOperatorAppUrl();
   url.hash = new URLSearchParams({
     runtime: 'remote',
     ws: runtimeAdapterUrl.toString(),

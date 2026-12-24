@@ -15,8 +15,8 @@ bun run dev
 ```
 
 Open the local URL printed by the dev server on port `8080`.
-[React](ui/) runs at `/ui/` and [Svelte](frontend/) at `/app`.
-Both wallets share the [TypeScript runtime](core/runtime.ts).
+The [wallet](ui/) runs at `/ui/`; [frontend](frontend/) holds the site and the network observer.
+Both share the [TypeScript runtime](core/runtime.ts).
 Use local test funds. [Open release blockers](todo.md) track mainnet work.
 
 ## Follow a payment

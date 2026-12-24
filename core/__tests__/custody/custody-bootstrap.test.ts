@@ -52,7 +52,7 @@ test('custody daemon and service receive every secret through the stdin pipe, ne
     custodyPort: 8087,
     relayUrl: 'ws://127.0.0.1:8080/relay',
     rpcUrl: 'http://127.0.0.1:8545',
-    walletUrl: 'https://localhost:8080/app',
+    walletUrl: 'https://localhost:8080/ui/',
     dbRoot: '/tmp/custody',
     seed: 'custody-startup-signer-seed',
     signerLabel: 'custody-1',

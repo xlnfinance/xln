@@ -22,7 +22,7 @@ test('runtime import stdout log omits token-bearing import URL and capability to
     ],
   } as unknown as RuntimeImportLogManifest;
   const encodedManifest = Buffer.from(JSON.stringify(manifest), 'utf8').toString('base64url');
-  const importUrl = `http://127.0.0.1:8080/app?qaToken=query-secret#runtime-import=${encodedManifest}`;
+  const importUrl = `http://127.0.0.1:8080/ui/?qaToken=query-secret#runtime-import=${encodedManifest}`;
 
   const line = buildRuntimeImportLogLine({
     manifest,
@@ -36,7 +36,7 @@ test('runtime import stdout log omits token-bearing import URL and capability to
   expect(line).toContain('count=2');
   expect(line).toContain('access=admin');
   expect(line).toContain('expiresAt=1797123456000');
-  expect(line).toContain('wallet=http://127.0.0.1:8080/app');
+  expect(line).toContain('wallet=http://127.0.0.1:8080/ui/');
   expect(line).not.toContain('runtime-import=');
   expect(line).not.toContain(encodedManifest);
   expect(line).not.toContain('xlnra1.');
@@ -46,7 +46,7 @@ test('runtime import stdout log omits token-bearing import URL and capability to
 
 test('token-bearing admin URLs are logged without query or hash secrets', () => {
   const adminUrl = [
-    'http://localhost:8080/app',
+    'http://localhost:8080/ui/',
     '?runtime=remote',
     '&ws=ws%3A%2F%2F127.0.0.1%3A8091%2Frpc',
     '&token=xlnra1.full.1797123456000.admin-secret',
@@ -55,7 +55,7 @@ test('token-bearing admin URLs are logged without query or hash secrets', () => 
 
   const redacted = redactTokenBearingUrlForLog(adminUrl);
 
-  expect(redacted).toBe('http://localhost:8080/app');
+  expect(redacted).toBe('http://localhost:8080/ui/');
   expect(redacted).not.toContain('runtime=remote');
   expect(redacted).not.toContain('ws=');
   expect(redacted).not.toContain('token=');
@@ -68,7 +68,7 @@ test('runtime import stdout log can expose the full URL only when explicitly req
     expiresAt: 1_797_123_456_000,
     entries: [{ label: 'H1' }],
   } as unknown as RuntimeImportLogManifest;
-  const importUrl = 'https://localhost:8080/app#runtime-import=H1%20%7C%20admin%20%7C%20ws%3A%2F%2Flocalhost%3A8092%2Frpc%20%7C%20xlnra1.full.secret';
+  const importUrl = 'https://localhost:8080/ui/#runtime-import=H1%20%7C%20admin%20%7C%20ws%3A%2F%2Flocalhost%3A8092%2Frpc%20%7C%20xlnra1.full.secret';
 
   const line = buildRuntimeImportLogLine({
     manifest,

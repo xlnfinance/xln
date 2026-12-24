@@ -3,7 +3,7 @@
   import { browser } from '$app/env';
   import { resolveWalletShellUrl, savePreferredWalletShell, type WalletShellId } from '#lib/wallet-shells/registry.ts';
 
-  const description = 'Send a payment, receive money by QR code or swap tokens in your browser. Choose a wallet and check the network before you start.';
+  const description = 'Send a payment, receive money by QR code or swap tokens in your browser. Check the network before you start.';
 
   function handleUnlock(shellId: WalletShellId = 'react') {
     if (browser) {

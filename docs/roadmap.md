@@ -21,7 +21,7 @@
 - [x] **100k-Account Scale (`bench:radapter:hub100k:hot10k`)** — 7.2s pass, 386 MiB RSS, 1.2 ms cold lookup, 7–12 ms durable write
 - [x] **Production Server Upgrade & Telemetry** — `xln.finance` upgraded to 4 dedicated vCPU / 8 GB RAM / 150 GB NVMe + live `/status` (`2267a34cb`)
 - [x] **Repo Hygiene & Anti-Bloat Gate** — 23 dead files (-8,796 LOC) removed, `check:repo-bloat` >2 MiB gate active (`4c7a0323d`)
-- [ ] **Full 160/160 Isolated E2E (`test:e2e:full`) + 1h Soak (`gate:mainnet`)** — 31/31 heavy MM shards green; finishing full 160/160 & 60-min soak
+- [ ] **Full 160/160 Isolated E2E (`test:e2e:full`) + `gate:mainnet`** — 31/31 heavy MM shards green; finishing full 160/160
 - [x] **`EntityProvider.sol` P0 Governance Hardening** — EIP-7201 checkpointed `CONTROL` voting (anti-flash-loan via `Depository.reserveBalanceAt`), single-snapshot same-tier cancel, DGCL §160(c)/Irish CA s.109 treasury + own-reserve exclusion, anti-dilution `releaseControlSharesByControl`, permissionless `syncControlReserveToken`, Entity #1 Foundation apex + monotonic `extendFoundationDelay` (`10/10` adversarial Foundry exploits)
 - [ ] **10M-Step Foundry Invariant Fuzzing** — `Depository.sol` + `Account.sol` + `HankoVerifier.sol` + `EntityProvider.sol` conservation proofs
 - [ ] **Public Sepolia 3-Dispute Real-Clock Drill & Attack-the-Hub Bounty** — live on-chain dispute proofs + multi-provider Watchtower

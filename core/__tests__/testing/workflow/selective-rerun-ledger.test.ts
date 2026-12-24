@@ -16,6 +16,7 @@ import {
   exactRerunCommand,
   selectiveE2ETarget,
 } from '../../../scripts/e2e/harness/selective-rerun/ledger';
+import { SVELTE_SPECS } from '../../../qa/flow/catalog';
 
 const CODE_HASH = 'a'.repeat(64);
 
@@ -63,6 +64,8 @@ describe('selective rerun ledger', () => {
       expect(args).toContain('XLN_LOCAL_PROD_SMOKE_WALLET_EXACT=' + title);
       expect(args.at(-1)).toBe('prod:smoke:local');
     }
+    const [svelte = ''] = SVELTE_SPECS.filter(spec => spec.startsWith('tests/'));
+    expect(exactRerunCommand('e2e', svelte).slice(0, 3)).toEqual(['env', 'VITE_SVELTE_WALLET=1', 'bun']);
   });
 
   test('printed exact rerun preserves a title as one shell argument', () =>

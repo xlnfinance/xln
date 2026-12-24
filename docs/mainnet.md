@@ -33,8 +33,7 @@ browser shards, `bun run security:contract-governance`,
 and `bun run security:audit-pack` passed on 2026-07-09, and a
 historical release soak completed 13 full gate/benchmark iterations before
 being stopped manually. That is enough for serious public-testnet hardening. It
-is not enough for real funds because the full uninterrupted current
-mainnet-preflight soak and real mainnet ops are
+is not enough for real funds because real mainnet ops are
 still open. Peer State Refresh is an optional third-line recovery aid, not a
 launch gate.
 
@@ -121,8 +120,7 @@ bun run soak:quick
 
 Required:
 
-- restart/crash recovery soak passes;
-- long-running load soak passes;
+- restart/crash recovery passes;
 - consensus invariants are still satisfied under ugly conditions;
 - market maker/reset recovery remains healthy after deploy/restart.
 
@@ -138,9 +136,8 @@ Current evidence: `bun run gate:release` passed on the release line; `bun run
 test:all:fast` passed on 2026-07-08 and `bun run security:audit-pack` passed on
 2026-07-09, including the runtime failure taxonomy scan. The
 historical long soak was manually stopped after 13 complete successful
-iterations, so it is useful evidence but not a completed gate. The current
-required soak evidence is the one-hour `bun run gate:mainnet` run from a clean
-tree.
+iterations, so it is useful evidence but not a completed gate. A release needs
+`bun run gate:mainnet` from a clean tree; a soak is optional.
 
 ### 4. Operational readiness
 

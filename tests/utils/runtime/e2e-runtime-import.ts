@@ -22,7 +22,7 @@ export const resolveRuntimeImportAppUrl = async (
   if (!payload || typeof payload !== 'object' || !('importUrl' in payload) || typeof payload.importUrl !== 'string')
     throw new Error('RUNTIME_IMPORT_APP_URL_MISSING');
   const url = new URL(payload.importUrl);
-  if (url.pathname !== '/app' || url.search || !url.hash.startsWith('#runtime-import-src='))
+  if (url.pathname !== '/ui/' || url.search || !url.hash.startsWith('#runtime-import-src='))
     throw new Error('RUNTIME_IMPORT_APP_URL_INVALID');
   return url.toString();
 };

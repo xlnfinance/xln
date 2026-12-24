@@ -19,7 +19,7 @@ Uses the same stack boot as `local-prod-smoke`:
 `local-test-port-lease` → `scripts/start-anvil.sh` → `scripts/start-anvil2.sh` → `scripts/start-server.sh`.
 
 ```bash
-bun run test:cli:orchestration
+XLN_HLT_ENGINE=ts bun run test:cli:orchestration
 ```
 
 ## Commands

@@ -1,6 +1,8 @@
 #!/usr/bin/env bun
 
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { isRecord } from '../../../support/boundary-guards';
 import { safeStringify } from '../../../protocol/serialization';
 
@@ -18,6 +20,8 @@ type HealthSmokeArgs = {
   expectedChainIds: number[] | null;
   towerUrls: string[];
 };
+
+const RELEASED_RUNTIME = resolve(import.meta.dir, '../../../../ui/dist/runtime.js');
 
 const ADVISORY_DEGRADED_REASONS = new Set([
   'bootstrapReserveTargets',
@@ -224,6 +228,29 @@ const fetchWithTimeout = async (
 function requireCondition(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
+
+const readPublicFile = async (url: string, type: string, timeoutMs: number): Promise<Buffer> => {
+  const response = await fetchWithTimeout(url, timeoutMs);
+  requireCondition(response.ok, `${url} HTTP ${response.status}`);
+  const actual = response.headers.get('content-type') || '';
+  requireCondition(actual.includes(type), `${url} content-type is not ${type}: ${actual}`);
+  return Buffer.from(await response.arrayBuffer());
+};
+
+/** A wallet of another build can sign wrong state, so a named release must also be the wallet people open. */
+export const checkPublicWallet = async (baseUrl: string, releasedRuntime: string | null, timeoutMs: number): Promise<string> => {
+  const page = (await readPublicFile(`${baseUrl}/ui/`, 'text/html', timeoutMs)).toString('utf8');
+  const entry = /src="(\/ui\/assets\/[^"]+\.js)"/.exec(page)?.[1];
+  requireCondition(entry, `${baseUrl}/ui/ names no script under /ui/assets/`);
+  await readPublicFile(`${baseUrl}${entry}`, 'javascript', timeoutMs);
+  const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
+  const actual = sha256(await readPublicFile(`${baseUrl}/ui/runtime.js`, 'javascript', timeoutMs));
+  if (releasedRuntime !== null) {
+    const released = sha256(readFileSync(releasedRuntime));
+    requireCondition(actual === released, `PUBLIC_WALLET_RUNTIME_MISMATCH:released=${released}:actual=${actual}`);
+  }
+  return actual;
+};
 
 const readMetric = (metrics: string, name: string): number | null => {
   const line = metrics
@@ -486,10 +513,8 @@ const main = async (): Promise<void> => {
   requireCondition(readMetric(metrics, 'xln_core_ok') === 1, 'xln_core_ok metric is not 1');
   requireCondition(readMetric(metrics, 'xln_system_ok') === 1, 'xln_system_ok metric is not 1');
 
-  const appRes = await fetchWithTimeout(`${args.baseUrl}/app`, args.timeoutMs);
-  requireCondition(appRes.ok, `/app HTTP ${appRes.status}`);
-  const contentType = appRes.headers.get('content-type') || '';
-  requireCondition(contentType.includes('text/html'), `/app content-type is not HTML: ${contentType}`);
+  // A caller that names the released commit holds its web build; a plain health check has nothing to compare with.
+  const walletRuntime = await checkPublicWallet(args.baseUrl, args.expectedGitHead === null ? null : RELEASED_RUNTIME, args.timeoutMs);
 
   const towerHealth = [];
   if (args.expectedTowers !== null) {
@@ -518,6 +543,7 @@ const main = async (): Promise<void> => {
     expectedTowers: args.expectedTowers,
     towerCount: towerHealth.length,
     openIncidents: blockingIncidents.length,
+    walletRuntime,
     source: health.source ?? null,
   }, 2));
 };

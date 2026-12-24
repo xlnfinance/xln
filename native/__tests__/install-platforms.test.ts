@@ -31,11 +31,10 @@ describe('install channel manifest', () => {
 		expect(first?.codeIntegrity.badge).toBe('Full Control');
 	});
 
-	test('states the fundamental web risk and links both wallet shells', () => {
+	test('states the fundamental web risk and links the wallet', () => {
 		const web = INSTALL_CHANNELS.find(channel => channel.id === 'web');
 		expect(web?.tradeoff).toContain('fundamental');
 		expect(web?.href).toBe('/ui/');
-		expect(web?.secondaryHref).toBe('/app');
 	});
 
 	test('identifies the Chrome extension and its distribution options', () => {

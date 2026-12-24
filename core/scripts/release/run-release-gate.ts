@@ -163,10 +163,10 @@ const ciPreE2eSteps: GateStep[] = [
   { name: 'bootstrap soundcheck', command: 'bun run prod:bootstrap:soundcheck', timeoutMs: 1_200_000 },
 ];
 
-// React (/ui/) and Svelte (/app) are equally important launch wallets (owner 2026-11-09).
-// Each group uses the existing production stand, its real contracts and an isolated
-// state directory retained as CI evidence. A unit is what one CI shard must run
-// together: a stand alone, or a build followed by the stand that serves it.
+// Only the React wallet at /ui/ gates a release. Each group uses the existing
+// production stand, its real contracts and an isolated state directory retained as
+// CI evidence. A unit is what one CI shard must run together: a stand alone, or a
+// build followed by the stand that serves it.
 const reactWalletE2eUnits: GateStep[][] = (
   [
     [
@@ -174,7 +174,11 @@ const reactWalletE2eUnits: GateStep[][] = (
       'e2e-payment.spec.ts,e2e-lending-availability.spec.ts,e2e-reserve-funding.spec.ts',
       'payment',
     ],
-    ['React direct credit E2E', 'e2e-direct-credit.spec.ts', 'direct-credit'],
+    [
+      'React credit limits and payment notices E2E',
+      'e2e-direct-credit.spec.ts,e2e-account-credit.spec.ts,e2e-notifications.spec.ts',
+      'direct-credit',
+    ],
     ['React collateral and signed credit request E2E', 'e2e-collateral.spec.ts', 'credit-request'],
     ['React ordinary swap E2E', 'e2e-swap.spec.ts', 'swap'],
     ['React swap cancellation E2E', 'e2e-swap-cancel.spec.ts', 'swap-cancel'],
@@ -211,6 +215,14 @@ const reactWalletE2eUnits: GateStep[][] = (
       'e2e-home-faucet.spec.ts,e2e-repeat-faucet.spec.ts,e2e-move.spec.ts,e2e-tour.spec.ts',
       'faucet-move',
     ],
+    // The exchange and its shop need the custody process, which only this stand starts.
+    [
+      'React exchange sign-in, shop and reload E2E',
+      'e2e-bridge-login.spec.ts,e2e-bridge-shop.spec.ts,e2e-recovery.spec.ts',
+      'bridge',
+    ],
+    ['React appearance and skins E2E', 'e2e-appearance.spec.ts,e2e-wallet-skins.spec.ts', 'appearance'],
+    ['React journal and every screen E2E', 'e2e-ledger-home.spec.ts,e2e-visual-pipeline.spec.ts', 'screens'],
   ] as const
 )
   .map<GateStep[]>(([name, tests, directory]) => [
@@ -261,46 +273,16 @@ const reactWalletE2eUnits: GateStep[][] = (
         timeoutMs: 300_000,
       },
     ],
-    [
-      {
-        name: 'Ledger release archive E2E',
-        command: 'bun run stand:run --reason ledger-release-archive --timeout-ms 240000 -- bash scripts/verification/test-ledger-archive.sh',
-        timeoutMs: 300_000,
-      },
-    ],
   ]);
 
-const svelteWalletE2eUnits: GateStep[][] = (
-  [
-    [
-      'Svelte payment, swap notification and onboarding E2E',
-      'e2e-svelte-pay.spec.ts,e2e-svelte-swap-notification.spec.ts,e2e-svelte-tutorial.spec.ts',
-      'pay-swap',
-    ],
-    [
-      'Svelte cross-swap and lending E2E',
-      'e2e-svelte-cross-tutorial.spec.ts,lending/e2e-svelte-principal.spec.ts',
-      'cross-lending',
-    ],
-    [
-      'Svelte dispute and tower recovery E2E',
-      'e2e-svelte-dispute-finality.spec.ts,e2e-svelte-tower-restore.spec.ts',
-      'dispute-recovery',
-    ],
-  ] as const
-).map<GateStep[]>(([name, tests, directory]) => [
+const ledgerArchiveSteps: GateStep[] = [
   {
-    name,
-    command:
-      `XLN_LOCAL_PROD_SMOKE_DIR=.logs/gates/svelte-${directory} ` +
-      `XLN_LOCAL_PROD_SMOKE_WALLET_UI=svelte ` +
-      `XLN_LOCAL_PROD_SMOKE_WALLET_TESTS=${tests} ` +
-      `bun run stand:run --reason svelte-${directory} --timeout-ms 240000 -- bun run prod:smoke:local`,
+    name: 'Ledger release archive E2E',
+    command: 'bun run stand:run --reason ledger-release-archive --timeout-ms 240000 -- bash scripts/verification/test-ledger-archive.sh',
     timeoutMs: 300_000,
   },
-]);
+];
 
-// Owning browser E2E for both launch wallets: React (/ui/) and Svelte (/app).
 const walletE2eUnits: GateStep[][] = [
   [{
     name: 'React discovery recovery',
@@ -308,7 +290,6 @@ const walletE2eUnits: GateStep[][] = [
     timeoutMs: 130_000,
   }],
   ...reactWalletE2eUnits,
-  ...svelteWalletE2eUnits,
 ];
 
 const releasePreE2eSteps: GateStep[] = [
@@ -343,7 +324,21 @@ const releasePreE2eSteps: GateStep[] = [
     timeoutMs: 600_000,
   },
   { name: 'hub 10k storage benchmark', command: 'bun run bench:radapter:hub10k', timeoutMs: 1_200_000 },
-  { name: 'Foundation release Hanko', command: 'bun run foundation-release:verify', timeoutMs: 30_000 },
+  // Two command line wallets on the whole server: accounts, payments and a restore on a new device.
+  {
+    name: 'command line wallet on the whole stack',
+    command: 'XLN_HLT_ENGINE=ts bun run stand:run --reason cli-orchestration --timeout-ms 600000 -- bun run test:cli:orchestration',
+    timeoutMs: 660_000,
+  },
+  // Takes every spec of frontend/tests except the Svelte wallet's own. One of them starts a real flow from the QA page.
+  {
+    name: 'public pages E2E',
+    command:
+      'bun run build && XLN_VITE_FORCE_HTTP=1 bun run stand:run --reason public-pages --timeout-ms 600000 -- ' +
+      'bun run --cwd frontend test --reporter=list',
+    timeoutMs: 720_000,
+  },
+  { name: 'Foundation Hanko of the last signed release', command: 'bun run foundation-release:verify', timeoutMs: 30_000 },
 ];
 
 // A release candidate has not been deployed yet, so querying the current production
@@ -354,8 +349,12 @@ const releasePreE2eSteps: GateStep[] = [
 // order, generated aliases first.
 const profileUnits: Record<GateProfile, GateStep[][]> = {
   quick: [quickSteps],
-  ci: [ciPreE2eSteps, ...walletE2eUnits],
-  release: [releasePreE2eSteps, ...walletE2eUnits],
+  ci: [ciPreE2eSteps, ...walletE2eUnits, ledgerArchiveSteps],
+  // The last step installs the two web builds that the Ledger step has just made.
+  release: [releasePreE2eSteps, ...walletE2eUnits, [
+    ...ledgerArchiveSteps,
+    { name: 'web archive install', command: 'bun test ./scripts/deployment/web-artifacts.test.ts', timeoutMs: 180_000 },
+  ]],
 };
 
 /** The longest a profile may run before one of its own step watchdogs has fired. */

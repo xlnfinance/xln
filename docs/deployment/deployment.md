@@ -20,11 +20,11 @@ prove that its storage format can read the current WAL.
 3. On the approved testnet run `bun run deploy:prod`. Use a clean deployment checkout without untracked files, including outside the release paths. The launcher checks GitHub before
    remote work and on direct production starts. The public API needs no credentials.
    Incomplete responses, including more than 100 matching runs, fail closed. If blocked, inspect Actions and retry only after success on the same clean SHA.
-4. Verify live source and topology after a backend rollout. Check both wallet artifact hashes
+4. Verify live source and topology after a backend rollout. Check the wallet artifact hash
    separately. A frontend-only rollout cannot establish backend parity. On failure stop promotion,
    preserve logs and WAL, and use the approved storage-compatible rollback plan.
 5. `bun run gate:paths` includes live health for the deployed SHA. A release requires the
-   full `bun run gate:mainnet` on that clean candidate including endurance. Testnet approval
+   full `bun run gate:mainnet` on that clean candidate. Testnet approval
    never grants authority to activate mainnet or move real funds.
 
 ## Mainnet release authority — owner decision 2026-10-10
@@ -367,7 +367,8 @@ and `/account-worker.js`. Platform deployment includes
 `scripts/deployment/nginx-wallet.conf` in the existing application host; its
 `^~ /ui/` route takes precedence over the generic static asset regex and forwards
 to that handler. The worker has an exact route, and `/ui` redirects with its query
-intact. The installer rejects ambiguous hosts or competing wallet routes. Do not
+intact. The plain address `/app` opens `/ui/`. With a query it opens the page that keeps
+the tools, such as the observer at `/app?observer=1`. The installer rejects ambiguous hosts or competing wallet routes. Do not
 install an alias to a separate wallet checkout. API/relay authorization, TLS and
 other hosts remain unchanged; compare the active configuration before rollout.
 

@@ -28,9 +28,9 @@ Review these surfaces first:
 - Hub lending pools, loan credit-limit effects, repayment followups, and
   no-liquidity terminal behavior.
 - Production deploy, health, and release-gate scripts.
-- Pay, same-J Swap and Cross-J Swap on EVM and native TRON through both web wallets,
-  React at `/ui/` and Svelte at `/app`, including their browser tests.
-- User-facing Lending coverage on the same chains and wallets. Trace origination,
+- Pay, same-J Swap and Cross-J Swap on EVM and native TRON through the React wallet
+  at `/ui/`, including its browser tests.
+- User-facing Lending coverage on the same chains. Trace origination,
   repayment and recovery against the shared Runtime.
 
 Out of scope unless a scoped issue depends on it:
@@ -90,9 +90,9 @@ bun run gate:endurance
 bun run gate:mainnet
 ```
 
-The soak release command is deliberately long. `gate:mainnet` is the release
-criterion: the core, paths and endurance layers on one clean SHA, including the
-one-hour soak ([AGENTS.md](../../AGENTS.md), Mainnet gate layers). These are
+The soak release command is deliberately long and optional. `gate:mainnet` is the release
+criterion: the core, paths and endurance layers on one clean SHA
+([AGENTS.md](../../AGENTS.md), Mainnet gate layers). These are
 operational evidence for restart/load stability, not unit-test substitutes.
 
 ## High-Risk Files
@@ -151,8 +151,6 @@ operational evidence for restart/load stability, not unit-test substitutes.
 
 ## Known Open Mainnet Blockers
 
-- The current one-hour mainnet-preflight soak must complete uninterrupted from a
-  clean tree.
 - Real mainnet RPC endpoints, operator/tower funding, gas policy, incident
   drills, and alert thresholds must be explicit before uncapped launch.
 - Independent external audit is required before real user funds, even when all

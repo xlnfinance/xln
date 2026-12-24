@@ -500,7 +500,7 @@
       <h1>Visual scenario player</h1>
     </div>
     <div class="top-actions">
-      <a class="secondary-link" href="/app" target="_blank" rel="noreferrer" data-testid="open-live-wallet">
+      <a class="secondary-link" href="/ui/" target="_blank" rel="noreferrer" data-testid="open-live-wallet">
         Open live wallet
       </a>
       <button

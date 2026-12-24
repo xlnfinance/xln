@@ -49,9 +49,6 @@
             {testnet ? 'Open test wallet' : 'Open wallet'} <span aria-hidden="true">→</span>
           </button>
           <a class="btn-outline" href="/docs?doc=intro">5-Minute Overview</a>
-          <button type="button" class="btn-quiet" data-testid="landing-open-svelte" on:click={() => onUnlock('svelte')}>
-            Classic wallet <span aria-hidden="true">→</span>
-          </button>
         </div>
         <MacDownload />
       </div>
@@ -74,7 +71,6 @@
       <details class="guide">
         <summary>Which wallet should I use?</summary>
         <p>Choose <strong>Open test wallet</strong> to try XLN. Clearing browser data can erase the demo wallet. For a wallet you can reopen with a passphrase, choose <strong>Create a wallet</strong> on the next screen and save a backup.</p>
-        <p><strong>Classic wallet</strong> opens an alternative interface on the same network. Check the wallet address before you receive a payment.</p>
       </details>
       <details class="guide">
         <summary>How do I receive money or swap tokens?</summary>

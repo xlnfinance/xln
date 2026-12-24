@@ -62,7 +62,7 @@ export const buildCustodyRpcUrl = (
 
 export const buildRuntimeImportUrl = (walletUrl: string): string => {
   const url = new URL(walletUrl);
-  url.pathname = '/app';
+  url.pathname = '/ui/';
   url.search = '';
   url.hash = `${REMOTE_RUNTIME.IMPORT_SOURCE_HASH_PARAM}=${encodeURIComponent('/api/runtime-import?access=admin')}`;
   return url.toString();

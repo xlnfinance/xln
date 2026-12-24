@@ -11,8 +11,6 @@ export type InstallChannel = Readonly<{
   tradeoff: string;
   href: string;
   action: string;
-  secondaryHref?: string;
-  secondaryAction?: string;
   supportsQr?: boolean;
   command?: string;
 }>;
@@ -115,13 +113,11 @@ export const INSTALL_CHANNELS: readonly InstallChannel[] = [
     title: 'Web Wallet',
     label: 'Instant',
     summary: 'Open immediately in any browser with nothing to install.',
-    platforms: ['Main UI (/ui/)', 'Alt Shell (/app)'],
+    platforms: ['Any modern browser'],
     benefit: 'Fastest way to try xln on any device.',
     tradeoff: 'The server can replace the code you receive. This is fundamental and cannot be fixed.',
     href: '/ui/',
     action: 'Open Wallet',
-    secondaryHref: '/app',
-    secondaryAction: 'Alt Shell',
   },
 ] as const;
 

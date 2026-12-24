@@ -360,6 +360,10 @@ describe('isolated E2E runner resources', () => {
       expect(computeE2EBuildInputHash(files, root, '1.4.0')).not.toBe(
         computeE2EBuildInputHash(files, root, '1.3.14'),
       );
+      // A build that opens the Svelte wallet at /app may never serve an ordinary run.
+      expect(computeE2EBuildInputHash(files, root, undefined, '1')).not.toBe(
+        computeE2EBuildInputHash(files, root, undefined, ''),
+      );
       writeFileSync(resolve(root, files[0]!), 'runner:changed');
       writeFileSync(resolve(root, files[1]!), 'test:changed');
       expect(computeE2EBuildInputHash(files, root)).toBe(original);

@@ -69,7 +69,7 @@ test('payment links open the address the wallet is served from, and an installed
     expect(decodeURIComponent(link.hash)).toBe(`#pay/${TARGET}?token=1&amount=5`);
   }
   for (const href of ['', 'capacitor://localhost/index.html']) {
-    expect(buildWalletPayHref(intent, href)).toStartWith('https://xln.finance/app#pay/');
+    expect(buildWalletPayHref(intent, href)).toStartWith('https://xln.finance/ui/#pay/');
   }
 });
 

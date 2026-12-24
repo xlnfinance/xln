@@ -178,7 +178,7 @@ export const parseArgs = (argv: readonly string[] = process.argv.slice(2)): Args
     custodyDaemonPort: Number(getArg('--custody-daemon-port', String(port + 8))),
     custodyDbRoot: resolve(getArg('--custody-db-root', join(dbRoot, 'custody'))),
     custodySeedFile: custodySeedFile ? resolve(custodySeedFile) : null,
-    walletUrl: getArg('--wallet-url', `https://localhost:${port + 4}/app`),
+    walletUrl: getArg('--wallet-url', `https://localhost:${port + 4}/ui/`),
     manualDisputeHub,
     ...attached,
   };

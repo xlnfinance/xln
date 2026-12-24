@@ -31,10 +31,9 @@ async function listenForWallet(server, file) {
 	return 'http://127.0.0.1:' + address.port;
 }
 
-function walletEntryPath(flagship, loginLaunch) {
-	if (loginLaunch) return null;
+function walletEntryPath(loginLaunch) {
 	// The manual gate suppresses even the automatic test wallet resume.
-	return flagship ? '/ui/?gate=1' : '/app';
+	return loginLaunch ? null : '/ui/?gate=1';
 }
 
 // Cmd-Q, the Dock and the tray can all request quit while the dialog is up.

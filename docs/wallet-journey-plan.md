@@ -20,7 +20,7 @@ not acceptance evidence for the historical runs in this document.
   finalization eligibility and completed recovery separately. Use the
   [accepted exposure schedule](launch-design.md#accepted-automatic-exposure-schedule)
   only after signed-policy and cross-J evidence rules are implemented and verified.
-- Existing Svelte frontend E2E must cover the same path and all three protections,
+- Browser E2E must cover the same path and all three protections,
   with exact balances, collateral/debt result, duplicate-delivery safety and
   reload/recovery invariants. Start from the existing payment/swap, cross-J and
   dispute suites; a broadcast dispute start or a skipped finality case is not
@@ -47,8 +47,7 @@ wallets, a transfer and reload with exact balances.
 Without engineering help, a new user creates a wallet, receives test money,
 pays another new user, swaps assets and returns after reload with the same
 confirmed funds and history. They understand the amount, recipient, fee,
-status and recovery method. React is the primary interface; Svelte preserves
-the same financial path. A hub is a Runtime with the hub role; xln is a network
+status and recovery method. A hub is a Runtime with the hub role; xln is a network
 of Runtimes.
 
 ## Eight user-journey checks
@@ -62,7 +61,7 @@ of Runtimes.
 | 5. Payment     | Sender checks amount and fee, then confirms                                | Sender loses amount plus actual fee; recipient receives the exact amount. Both sides reach terminal status with matching evidence and empty queues. Double click cannot create a second payment                            | Passed: Alice to Bob 25 USDC; fee 0.000025; Alice 74.999975, Bob 125. Matching hashlock, one receipt each, empty queues                                                      |
 | 6. Swap        | Selects assets, reviews terms and confirms                                 | Both amounts and fees match committed states; terminal status, no stuck hold. Same-J and Cross-J checked separately                                                                                                        | Same-J passed: debit 99.999996 USDC, gross 0.039992 WETH, fee 0.0000039992 WETH; exact net and history survive reload. Cross-J remains unproven                              |
 | 7. Return      | Reloads both wallets, enters password only                                 | Identity preserved; prior frames and roots match, current balances exact; no duplicate payment, swap or history                                                                                                            | Payment and same-J swap balances, identity, Account roots and history matched after reload in bounded runs. Combined single-process latency remains unresolved               |
-| 8. Recovery    | Selects existing recovery phrase and enters 12/24 words in a fresh profile | Canonical identity matches. CLI BrainVault, React and Svelte agree for identical inputs; available committed data recovers through the existing path                                                                       | Not proven on current candidate                                                                                                                                              |
+| 8. Recovery    | Selects existing recovery phrase and enters 12/24 words in a fresh profile | Canonical identity matches. CLI BrainVault and the wallet agree for identical inputs; available committed data recovers through the existing path                                                                          | Not proven on current candidate                                                                                                                                              |
 
 Fully passed: **5/8 (62.5%) of this journey's criteria** (steps 2–5 and 7). This is not a mainnet
 readiness percentage. Supporting tests do not close an entire step.
@@ -87,8 +86,7 @@ diff review and a separate scoped commit. Do not push.
 
 ## Following stages and engineering constraints
 
-After bilateral payment/reload: swap, then shared creation and recovery in both
-interfaces. Check wrong passwords/phrases, unavailable peers, repeated clicks
+After bilateral payment/reload: swap, then shared creation and recovery. Check wrong passwords/phrases, unavailable peers, repeated clicks
 and reload during unfinished work alongside each action: clear rejection,
 no false success and no additional debit.
 
@@ -97,7 +95,7 @@ logic. First fix the contradiction between primary-jurisdiction-only and waiting
 for Cross-J routes in the native stand. On one immutable WAL compare every R/E/A
 root and ordered output for TS W1/W4 and Rust W1/W4; fix the first divergence.
 Then live Rust J watcher to Entity to batch to receipt, production and cfg(test)
-Rust builds, and full React/Svelte E2E. Replay does not replace live proof.
+Rust builds, and full browser E2E. Replay does not replace live proof.
 
 Work alone, one heavy stand under stand-lock, on main, preserving unrelated
 changes, user wallets and the devnet. Do not change the protocol for speed.

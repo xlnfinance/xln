@@ -2,7 +2,6 @@ import { useNavigate } from 'react-router-dom';
 import { openSkinEditor } from '@xln/frontend/lib/wallet-shells/skin-editor';
 import { glassSlider } from '@xln/frontend/lib/styles/glass';
 import { Bar } from '../Bars';
-import { ShellSwitcher } from '../ShellSwitcher';
 import { Icon } from '../Icons';
 import { useApp } from '../../runtime/store';
 import { ACCENTS, MATERIALS, NUMBER_FONTS, RISK_COLORS } from '../../runtime/design';
@@ -109,11 +108,6 @@ export function Appearance() {
         <button type="button" className="btn sm" data-testid="wallet-skins" onClick={openSkinEditor}>
           Wallet skins
         </button>
-      </div>
-
-      <div className="setting">
-        <div className="t">Interface</div>
-        <ShellSwitcher compact />
       </div>
       <label className="setting">
         <span>

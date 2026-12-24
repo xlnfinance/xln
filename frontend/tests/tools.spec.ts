@@ -41,7 +41,7 @@ test('Tools keeps diagnostics out of wallet navigation on desktop and mobile', {
     await expect(bar.locator('.topbar-links > a')).toHaveText(['Wallet', 'Install', 'Docs', 'Tools']);
     await expect(bar.locator('a[href="/health"],a[href="/status"],a[href="/qa"]')).toHaveCount(0);
     await expect(page.locator('#network a')).toHaveCount(3);
-    for (const href of ['/health', '/status', '/qa', '/qa/quorum', '/market-cap', '/app', '/rcpan', '/releases']) {
+    for (const href of ['/health', '/status', '/qa', '/qa/quorum', '/market-cap', '/app?observer=1', '/rcpan', '/releases']) {
       await expect(page.locator('.directory a[href="' + href + '"]')).toBeVisible();
     }
     await page.screenshot({ path: testInfo.outputPath('tools.png'), fullPage: true });

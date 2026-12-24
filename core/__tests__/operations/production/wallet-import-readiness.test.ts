@@ -7,7 +7,7 @@ import { waitForRuntimeImportManifest } from '../../../scripts/operations/produc
 import { createRuntimeImportManifest } from '../../../node/orchestrator/replica-import/runtime-import-manifest';
 
 const manifest = () => ({
-  importUrl: 'http://localhost/app',
+  importUrl: 'http://localhost/ui/',
   manifest: createRuntimeImportManifest([{
     label: 'H1', engine: 'rust', wsUrl: 'ws://127.0.0.1:18000/rpc',
     authSeed: 'readiness-real-capability', audience: `0x${'11'.repeat(20)}`, keyId: 'h1',

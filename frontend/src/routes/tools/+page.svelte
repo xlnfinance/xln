@@ -20,7 +20,7 @@
       ['/releases', 'Releases', 'Browse changes by version.'],
     ] },
     { id: 'explore', title: 'Explore', links: [
-      ['/app', 'Svelte wallet', 'Open the alternative wallet interface.'],
+      ['/app?observer=1', 'Network observer', 'Follow runtimes frame by frame.'],
       ['/rcpan', 'RCPAN', 'Explore how bilateral accounts settle.'],
       ['/stack', 'Contract stack', 'Read every contract function and predict its gas.'],
     ] },
@@ -41,7 +41,7 @@
         <h2>{group.title}</h2>
         <div class="links">
           {#each group.links as [url, title, description]}
-            <a href={url} data-testid={url === '/app' ? 'topbar-wallet-svelte' : undefined}>
+            <a href={url}>
               <span><strong>{title}</strong><small>{description}</small></span>
               <span aria-hidden="true">↗</span>
             </a>

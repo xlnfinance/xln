@@ -269,11 +269,6 @@
               {#if actionIcon(channel) === 'upRight'}<ArrowUpRight size={14} />
               {:else}<ArrowRight size={14} />{/if}
             </a>
-            {#if channel.secondaryHref && channel.secondaryAction}
-              <a class="secondary-cta" href={channel.secondaryHref}>
-                {channel.secondaryAction} <ArrowRight size={13} />
-              </a>
-            {/if}
           </div>
         </article>
       {/each}

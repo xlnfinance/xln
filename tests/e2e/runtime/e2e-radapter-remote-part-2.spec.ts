@@ -664,7 +664,7 @@ test(
       apiBaseUrl: API_BASE_URL,
       access: 'admin',
     });
-    expect(importUrl).toContain('/app#runtime-import-src=');
+    expect(importUrl).toContain('/ui/#runtime-import-src=');
     expect(importUrl).not.toContain('/radapter/manage');
     const sockets: string[] = [];
     let submittedInputs = 0;
@@ -783,7 +783,7 @@ test(
       expect(response.ok()).toBe(true);
       const payload = (await response.json()) as { importUrl: string };
       const importUrl = new URL(payload.importUrl);
-      expect(importUrl.pathname).toBe('/app');
+      expect(importUrl.pathname).toBe('/ui/');
       expect(importUrl.search).toBe('');
       expect(importUrl.hash).toContain('runtime-import-src=');
       expect(importUrl.href).not.toContain('/radapter/manage');

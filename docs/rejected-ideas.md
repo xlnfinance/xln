@@ -11,7 +11,7 @@ Owner decisions. Do not propose these again; argue only with new evidence that c
 | Multilateral netting as a new feature | Already built into routing and rebalancing. |
 | Framing xln as a better Lightning, Raiden or L2 | xln is a breakthrough in banking. Collateral-only channels are the degenerate credit = 0 case; rollups have a hard TPS cap and unproven data-availability trust. |
 | Cutting launch scope (Pay, same-J Swap, Cross-J, Lending on EVM and native TRON) | The wide scope is deliberate: it buys generality forever. |
-| Deleting the Svelte frontend | Both frontends stay. |
+| Deleting the Svelte frontend | Its code stays: the site, the observer and the files the React wallet shares. Only `/ui/` is served as a wallet. |
 | Assignable jurisdiction debts / distressed-claim market | Rejected by owner. |
 | Selling provable payment authorization to corporate treasuries as the angle | Rejected by owner. |
 | T+0 DvP for tokenized securities as a product direction | Rejected by owner. |

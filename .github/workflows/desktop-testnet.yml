@@ -77,7 +77,7 @@ jobs:
             trap 'cli stop' EXIT
             cli status | grep -F 'runtime ready'
             curl -fsS --max-time 10 http://127.0.0.1:8080/ui/ | cmp - ../ui/dist/index.html
-            curl -fsS --max-time 10 http://127.0.0.1:8080/app | cmp - ../frontend/build/app.html
+            curl -fsS --max-time 10 'http://127.0.0.1:8080/app?observer=1' | cmp - ../frontend/build/app.html
           )
           echo "archive=$archive" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

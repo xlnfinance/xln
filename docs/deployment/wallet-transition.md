@@ -16,4 +16,4 @@ Keep each network's state, cursors, receipts and queued operations scoped to its
 
 ## Acceptance evidence
 
-Exercise both wallets with a returning member, a new user, a demo profile and a missing seat. Include offline start, conflicting chain configuration, an interrupted first open, an outstanding test payment, a stale payment link and a second-device recovery. For each case compare destination balances against the destination ledger and verify zero automatic signatures or transfers. Retain only redacted identifiers, client revision, network identity and results. Activation requires separate approval.
+Exercise the wallet with a returning member, a new user, a demo profile and a missing seat. Include offline start, conflicting chain configuration, an interrupted first open, an outstanding test payment, a stale payment link and a second-device recovery. For each case compare destination balances against the destination ledger and verify zero automatic signatures or transfers. Retain only redacted identifiers, client revision, network identity and results. Activation requires separate approval.

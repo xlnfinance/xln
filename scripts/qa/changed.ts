@@ -14,7 +14,7 @@ import { standLockStatus } from '../../tools/stand-lock';
 type Group = {
   name: string;
   paths: RegExp[];
-  ui: 'react' | 'svelte' | 'growth' | 'unit';
+  ui: 'react' | 'growth' | 'unit';
   files: string[];
   grep?: string;
 };
@@ -36,8 +36,6 @@ const shortCoreTests = [
 const suites: Group[] = [
   { name: 'pay-react', ui: 'react', files: ['e2e-payment.spec.ts'], grep: 'a stranger pays',
     paths: [mesh, pay, /^ui\/(src\/.*(payment|\/pay\.|receive|invoice|scansheet)|tests\/payment-evidence)/i] },
-  { name: 'pay-svelte', ui: 'svelte', files: ['e2e-svelte-pay.spec.ts'],
-    paths: [mesh, pay, /^frontend\/src\/.*(payments?\/|paymentpanel|receivepanel)/i] },
   { name: 'bridge', ui: 'react', files: ['e2e-bridge-login.spec.ts', 'e2e-bridge-shop.spec.ts'],
     paths: [stand, /^custody\/(login\/|shop|server\.ts|static\/(shop\/|app\.js|index\.html))/,
       /^ui\/(tests\/bridge\.ts|src\/.*(xlnlogin|scansheet|\/pay\.tsx))|\/xlnInvoice\.ts$/i] },
@@ -59,11 +57,7 @@ const suites: Group[] = [
     paths: [/^custody\/static\/(market|ticket|delivery\/delivery)\.js$/] },
   { name: 'swap-react', ui: 'react', files: ['e2e-swap.spec.ts'],
     paths: [swap, /^ui\/(src\/.*(swap|orderbook)|tests\/swap-evidence)/i] },
-  { name: 'swap-svelte', ui: 'svelte', files: ['e2e-svelte-swap-notification.spec.ts'],
-    paths: [swap, /^frontend\/src\/.*(swap|orderbook)/i] },
   { name: 'skins-react', ui: 'react', files: ['e2e-wallet-skins.spec.ts'], paths: [skins, skinReact, /^ui\/src\/styles\/liquid-glass\.css$/] },
-  { name: 'skins-svelte', ui: 'svelte', files: ['e2e-wallet-skins.spec.ts'],
-    paths: [skins, /^frontend\/src\/(routes\/app\/\+page|lib\/tutorial\/WalletGuide|lib\/components\/Landing\/LandingPage|lib\/components\/Entity\/workspace\/(shell\/EntityPanelTabs|AccountWorkspaceView))\.svelte$/] },
   { name: 'ledger', ui: 'react', files: ['e2e-ledger-entry.spec.ts'],
     paths: [skins, skinReact, /^ui\/src\/(runtime\/views\.ts|components\/history\/ActivityRow\.tsx)$/] },
   { name: 'skin-format', ui: 'unit', files: ['ui/src/runtime/wallet-skin.test.ts'],
@@ -114,7 +108,6 @@ export function revision(root: string, base: string, explicit: string[] = []) {
 export function smokeEnv(group: Group) {
   if (group.ui === 'unit') return {};
   return group.ui === 'growth' ? { XLN_LOCAL_PROD_SMOKE_GROWTH: '1' } : {
-    XLN_LOCAL_PROD_SMOKE_WALLET_UI: group.ui,
     XLN_LOCAL_PROD_SMOKE_WALLET_TESTS: group.files.join(','),
     ...(group.grep ? { XLN_LOCAL_PROD_SMOKE_WALLET_GREP: group.grep } : {}),
   };

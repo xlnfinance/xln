@@ -96,7 +96,7 @@ const openReactRemoteWorkspace = async (
 
 test.setTimeout(240_000);
 
-test('remote /app opens an existing hub runtime through radapter', { tag: '@functional' }, async ({ page }) => {
+test('remote wallet opens an existing hub runtime through radapter', { tag: '@functional' }, async ({ page }) => {
   const baseline = await ensureE2EBaseline(page, { requireHubMesh: true, minHubCount: 3 });
   const hubs = await waitForNamedHubs(page, ['h1', 'h2', 'h3'], { apiBaseUrl: API_BASE_URL });
   const h1 = String(hubs.h1).toLowerCase();
@@ -1209,7 +1209,7 @@ test(
       type: 'console',
       severity: 'error',
       message: 'Failed to load resource: the server responded with a status of 503',
-      url: '/app#accounts',
+      url: '/ui/',
     });
     allowDebugIncident({
       source: 'orchestrator',

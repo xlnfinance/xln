@@ -158,7 +158,7 @@ The Merkle leaf stores the encoded document hash. If a doc is deleted, its Merkl
 
 Radapter reads must not require the browser to download full hub state.
 
-The `/app` remote path reads a bounded `view-frame` subset:
+The wallet's remote path reads a bounded `view-frame` subset:
 
 - head and height;
 - entity summaries;
@@ -183,8 +183,8 @@ A hub with one million accounts must satisfy:
 - updating one account does not scan all accounts;
 - cold update after restart does not rebuild all account leaves;
 - account list reads are paged;
-- remote `/app` never serializes all accounts;
-- e2e proves remote `/app` can open an existing hub runtime and see the hub entity through radapter;
+- the remote wallet never serializes all accounts;
+- e2e proves the remote wallet can open an existing hub runtime and see the hub entity through radapter;
 - deep verification can be run deliberately without being part of every frame.
 
 Known remaining scaling work outside the Merkle hot path:
@@ -249,11 +249,11 @@ Ask an auditor to verify:
 6. Merkle puts and deletes are deduped before batch write.
 7. `stateHash` uses only `storage-merkle-v1`.
 8. `canonicalStateHash` is independent from storage projection.
-9. Remote `/app` uses `view-frame` with bounded account/book pages.
+9. The remote wallet uses `view-frame` with bounded account/book pages.
 10. Embedded adapter uses direct in-process calls.
 11. Remote adapter uses msgpack binary `/rpc`.
 12. Radapter auth requires expiring capability tokens.
-13. Full e2e includes a remote hub `/app` test.
+13. Full e2e includes a remote hub wallet test.
 
 ## Non-Goals
 

@@ -44,7 +44,7 @@ const envOutPath = resolve(readArg('--env-out', './db/dev/radapter-keys.env')!);
 const suppressUrlLog = hasFlag('--suppress-url-log');
 const quiet = hasFlag('--quiet');
 const buildRuntimeImportSourceUrl = (): string =>
-  `${appOrigin}/app#${REMOTE_RUNTIME.IMPORT_SOURCE_HASH_PARAM}=${encodeURIComponent('/api/runtime-import?access=admin')}`;
+  `${appOrigin}/ui/#${REMOTE_RUNTIME.IMPORT_SOURCE_HASH_PARAM}=${encodeURIComponent('/api/runtime-import?access=admin')}`;
 
 const seeds: Record<string, string> = {};
 const entries = RUNTIMES.map(runtime => {

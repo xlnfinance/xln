@@ -5,7 +5,7 @@
   "package": "xlnfinance",
   "channels": {
     "web": {
-      "entry": "https://xln.finance/app",
+      "entry": "https://xln.finance/ui/",
       "update": "reload",
       "trust": "mutable-server-code"
     },

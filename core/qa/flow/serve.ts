@@ -5,11 +5,11 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { existsSync, readFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
-import { requireArray, requireBoolean, requireBoundaryRecord } from '../../protocol/boundary-validation';
+import { requireBoolean, requireBoundaryRecord, requireStringArray } from '../../protocol/boundary-validation';
 import { safeStringify } from '../../protocol/serialization';
 import { readHltProbeHistory } from '../hlt/probe-record';
-import { FLOWS, WALLETS } from './catalog';
-import { FlowControl, flowEvidenceRoot, type FlowOrder } from './control';
+import { FLOWS } from './catalog';
+import { FlowControl, flowEvidenceRoot } from './control';
 import { EVIDENCE_PATH } from './evidence';
 
 const code = 'FLOW_ORDER_INVALID';
@@ -24,12 +24,9 @@ const readBody = async (req: IncomingMessage): Promise<unknown> => {
   return JSON.parse(body);
 };
 
-const decodeOrders = (value: unknown): FlowOrder[] => requireArray(value, code).map(entry => {
-  const row = requireBoundaryRecord(entry, code);
-  const flow = FLOWS.find(item => item.id === row['flow']);
-  const wallet = WALLETS.find(item => item === row['wallet']);
-  if (!flow || !wallet) throw new Error(code);
-  return { flow: flow.id, wallet };
+const decodeFlows = (value: unknown): string[] => requireStringArray(value, code).map(id => {
+  if (!FLOWS.some(flow => flow.id === id)) throw new Error(code);
+  return id;
 });
 
 /** Answers true when the request was for the QA page. */
@@ -58,7 +55,7 @@ export const createQaServer = (repo: string, port: number, root = flowEvidenceRo
       }
       if (req.method === 'POST' && path === '/__qa/run') {
         const body = requireBoundaryRecord(await readBody(req), code);
-        control.enqueue(decodeOrders(body['orders']), requireBoolean(body['watch'], code));
+        control.enqueue(decodeFlows(body['flows']), requireBoolean(body['watch'], code));
         return answer(202, '{}');
       }
       if (req.method === 'POST' && path === '/__qa/stop') {

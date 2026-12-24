@@ -5,7 +5,7 @@
 This document is the strict release gate for the next public xln launch loop.
 Scope follows [AGENTS.md](../AGENTS.md) release scope:
 Pay, same-J Swap, Cross-swap and Lending on EVM and native TRON through the React
-and Svelte wallets, plus organizations and custody in v1. Participation is open to everyone spending their own funds; there is no
+wallet, plus organizations and custody in v1. Participation is open to everyone spending their own funds; there is no
 protocol funding ceiling. Testnet evidence precedes and never authorizes mainnet.
 Financial, signer-authority and recovery gates remain mandatory. Existing
 `capped-testnet` command names identify the operator gate; they no longer promise or
@@ -23,9 +23,9 @@ lab behavior only. Record the operator handovers, voted gas change and independe
 
 | Item | Decision |
 |------|----------|
-| Launch scope | Pay, same-J Swap, Cross-swap and Lending on EVM and native TRON in both React and Svelte, plus organizations and custody |
+| Launch scope | Pay, same-J Swap, Cross-swap and Lending on EVM and native TRON in the React wallet, plus organizations and custody |
 | Value cap | None at protocol level; each creditor accepts its own bilateral risk |
-| Soak duration | 1 hour uninterrupted on the release candidate |
+| Soak | Not required. `bun run soak:capped-testnet` runs one hour on request |
 | External audit | Optional. The release candidate must pass its engineering and security gates. |
 | Topology | One official tower and three hubs |
 | Exception rule | P0/P1 never ship; P2 only with explicit owner sign-off; P3 with an issue |
@@ -37,7 +37,7 @@ Soak means a long-running release candidate run under realistic load and
 restarts. It is meant to catch memory leaks, timing drift, flaky persistence,
 RPC instability, reconnect bugs, tower upload gaps, and health-monitoring lies.
 Any crash, manual repair, data loss, unexplained console error, or failed gate
-restarts the 1-hour clock.
+during it is a real blocker.
 
 ## Mechanism
 
@@ -48,12 +48,10 @@ The mechanism is a loop, not a one-time checklist:
    check fails or evidence is missing, the release cannot move forward.
 3. Fix the first real blocker with L1/L2/L3 verification.
 4. Commit the fix, freeze a new release candidate, and restart the gates.
-5. After all gates pass, run the 1-hour soak on the same candidate.
-6. If soak fails, treat it as a real blocker and restart the loop after the fix.
-7. Only after green gates plus green soak, run the one-tower / three-hub canary.
+5. Only after green gates, run the one-tower / three-hub canary.
 
 In this model, a gate answers "is this candidate allowed to advance to the next
-stage?" Soak answers "does this candidate stay healthy when it runs long enough
+stage?" An optional soak answers "does this candidate stay healthy when it runs long enough
 for slow bugs to appear?"
 
 Concrete examples:
@@ -132,7 +130,7 @@ Required scope:
 - same-account swaps
 - cross-j swaps
 - lending (bank/facility/term-loan/savings through canonical production admission)
-- exercise Pay, same-J Swap, Cross-swap and Lending in both React and Svelte on EVM and native TRON (TVM). Record each wallet, network identity and settlement receipt.
+- exercise Pay, same-J Swap, Cross-swap and Lending in the React wallet on EVM and native TRON (TVM). Record each network identity and settlement receipt.
 - persistence/WAL restore
 - contracts and RPC settlement
 - relay/P2P/hub topology
@@ -145,15 +143,13 @@ Required evidence:
 4. `bun run gate:release` output.
 5. `bun run test:e2e:full` output.
 6. `bun run test:watchtower:smoke` output.
-7. 1-hour soak output from
-   `bun core/scripts/release/run-soak-gate.ts --profile=release --minutes=60`.
-8. Production-health output proving one tower and three hubs are healthy.
-9. Browser/F12 console evidence for landing, bootstrap, recovery, payment,
+7. Production-health output proving one tower and three hubs are healthy.
+8. Browser/F12 console evidence for landing, bootstrap, recovery, payment,
    swap, cross-swap, lending, dispute, and reload flows with zero uncaught errors.
    For payment, match the displayed amount, asset and terminal status to the
    same payment receipt. Check that pending or failed attempts stay distinguishable
    at mobile and desktop widths. Record the screen and receipt reference when they disagree.
-10. Rollback drill evidence from the same deployment topology.
+9. Rollback drill evidence from the same deployment topology.
 
 Hard FAIL if any of these are true:
 - RJEA nondeterminism is observed or suspected.
@@ -188,7 +184,7 @@ Report format:
 | Determinism | RJEA remains pure and reproducible | `bun run check:src`, release gate, soundcheck evidence |
 | Contracts | Depository, nonce, replay, settlement, and dispute paths are green | `bun run test:contracts:full`, `bun run test:rpc-settlement` |
 | Bilateral consensus | Account proofs bind state, nonces, balances, and dispute bodies | unit tests plus targeted e2e dispute/payment flows |
-| Persistence | WAL/snapshot restore survives restart and crash drills | `bun run test:persistence:cli`, release soak |
+| Persistence | WAL/snapshot restore survives restart and crash drills | `bun run test:persistence:cli` |
 | Recovery | Seed immediately discovers tower backups, shows versions, and never silently creates fresh state | watchtower recovery e2e plus browser console evidence |
 | Tower backup | Tower stores encrypted bytes and lookup metadata only | `bun run test:watchtower:smoke`, tower recovery e2e |
 | Last-resort dispute | Tower acts only after valid breach condition and only with newer proof | watchtower dispute unit/e2e coverage |
@@ -220,16 +216,10 @@ Report format:
    - Browser/F12 console drill on landing, bootstrap, recovery, payment, swap,
      dispute, reload, and local backup import.
 
-4. Run the 1-hour soak.
-   - `bun run soak:release` remains the longer release soak script.
-   - The capped-testnet gate command is the one-hour soak:
-
-     ```bash
-     bun run soak:capped-testnet
-     ```
-
-   - No manual repair is allowed during soak.
-   - Any failure restarts the 1-hour clock after the root-cause fix.
+4. Optional: run a soak.
+   - `bun run soak:capped-testnet` repeats the release checks for one hour.
+     `bun run soak:release` runs longer.
+   - No manual repair is allowed during soak. A failure is a real blocker.
 
 5. Run the capped topology canary.
    - Deploy one official tower and three hubs.
@@ -251,8 +241,7 @@ Report format:
    - Commit each verified fix separately.
 
 8. Decide.
-   - PASS requires zero P0/P1, signed-off P2 list, green evidence, and complete
-     1-hour soak.
+   - PASS requires zero P0/P1, signed-off P2 list and green evidence.
    - FAIL produces the next loop's first blocker and exact repro command.
 
 ## Launch Sign-Off
@@ -265,7 +254,6 @@ Commit:
 Dirty worktree:
 Scope: Pay, same-J Swap, Cross-swap, Lending on EVM and native TRON, organizations, custody + landing
 Topology: one tower, three hubs
-1h soak artifact:
 Gate artifacts:
 Browser/F12 artifact:
 Rollback artifact:

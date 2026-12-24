@@ -18,6 +18,7 @@ import {
 import { dirname, resolve } from 'node:path';
 
 import { safeStringify } from '../../../../protocol/serialization';
+import { SVELTE_SPECS } from '../../../../qa/flow/catalog';
 import { record } from '../../../../support/boundary-guards';
 import { shellQuote } from '../e2e-failure-capsule';
 
@@ -235,6 +236,7 @@ export function exactRerunCommand(kind: SelectiveRerunKind, target: string): str
     ];
   }
   return [
+    ...(SVELTE_SPECS.includes(target) ? ['env', 'VITE_SVELTE_WALLET=1'] : []),
     'bun', 'core/scripts/e2e/runners/run-e2e-parallel-isolated.ts', '--shards=1', '--workers-per-shard=1',
     '--pw-files=' + target, '--strict-browser-health', '--preserve-artifacts',
   ];

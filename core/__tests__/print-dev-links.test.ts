@@ -71,7 +71,7 @@ test('dev link banner prints stable subsystem links and bulk import fragments', 
     expect(banner.stdout).toContain('xln dev control panel');
     expect(banner.stdout).toContain('Wait for DEV_READY');
     expect(banner.stdout).toContain('wallet');
-    expect(banner.stdout).toContain('http://localhost:8085/app');
+    expect(banner.stdout).toContain('http://localhost:8085/app?observer=1');
     expect(banner.stdout).toContain('http://localhost:8084/ui/');
     expect(banner.stdout).toContain('network observer');
     expect(banner.stdout).not.toContain('http://localhost:5183/');
@@ -84,7 +84,7 @@ test('dev link banner prints stable subsystem links and bulk import fragments', 
     expect(banner.stdout).toContain('remote admin import');
     expect(banner.stdout).toContain('suggested runtimes');
     expect(banner.stdout).toContain('http://127.0.0.1:8082/api/runtime-import?access=admin');
-    expect(banner.stdout).toContain('/app#runtime-import-src=');
+    expect(banner.stdout).toContain('/ui/#runtime-import-src=');
     expect(banner.stdout).not.toContain('/radapter/manage#runtime-import-src=');
     expect(banner.stdout).toContain('access%3Dadmin');
     expect(banner.stdout).not.toContain('xlnra1.');

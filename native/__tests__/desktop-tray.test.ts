@@ -10,7 +10,7 @@ const { listenForWallet, readDesktopPrefs, walletEntryPath, QuitGuard } = create
 	QuitGuard: new () => { quitting: boolean; request(): boolean; respond(response: number): boolean };
 	listenForWallet: (server: Server, file: string) => Promise<string>;
 	readDesktopPrefs: (file: string) => Record<string, unknown>;
-	walletEntryPath: (flagship: boolean, loginLaunch: boolean) => string | null;
+	walletEntryPath: (loginLaunch: boolean) => string | null;
 };
 
 const { trayStatus, unreadUpdate } = createRequire(import.meta.url)('../desktop/tray.cjs') as {
@@ -57,11 +57,9 @@ test('quit needs one explicit confirmation, cancel preserves the wallet, OS shut
 	expect(shutdown.quitting).toBe(true);
 });
 
-test('login creates no renderer in either shell, and opening the flagship requires the manual gate', () => {
-	expect(walletEntryPath(true, true)).toBeNull();
-	expect(walletEntryPath(false, true)).toBeNull();
-	expect(walletEntryPath(true, false)).toBe('/ui/?gate=1');
-	expect(walletEntryPath(false, false)).toBe('/app');
+test('login creates no renderer, and opening the wallet requires the manual gate', () => {
+	expect(walletEntryPath(true)).toBeNull();
+	expect(walletEntryPath(false)).toBe('/ui/?gate=1');
 });
 
 test('the wallet keeps its storage origin across launches and never changes it on contention', async () => {

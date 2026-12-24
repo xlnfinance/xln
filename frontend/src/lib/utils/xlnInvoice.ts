@@ -215,7 +215,7 @@ export function buildWalletPayHref(
   intent: Partial<XlnInvoiceIntent> & { targetEntityId: string },
   servedAt = typeof window === 'undefined' ? '' : window.location.href,
 ): string {
-  const served = isHttpUrl(servedAt) ? new URL(servedAt) : new URL('/app', CANONICAL_WALLET_ORIGIN);
+  const served = isHttpUrl(servedAt) ? new URL(servedAt) : new URL('/ui/', CANONICAL_WALLET_ORIGIN);
   const url = new URL(served.pathname, served.origin);
   url.hash = `pay/${encodeURIComponent(buildXlnInvoiceUri(intent))}`;
   return url.toString();

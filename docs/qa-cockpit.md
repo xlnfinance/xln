@@ -1,8 +1,8 @@
 # qa cockpit
 
 `/qa` is the control panel of the browser tests. The left side lists what a person does with
-xln, grouped by purpose, with the last result in each wallet. The right side shows the chosen
-flow as a sequence of steps. A flow without a test is shown as "No test yet".
+xln, grouped by purpose, with the last result. The right side shows the chosen flow as a
+sequence of steps.
 
 Each step has one sentence about what the person does, its start and duration, the pictures at
 its end and what the machines committed meanwhile. Runtime, Entity, Account and chain lines
@@ -15,8 +15,8 @@ the browser console. Arrow keys move through the steps and the video follows the
 a flow, a group or everything, Run and watch for a visible browser, and Stop. The same from a terminal:
 
 ```
-bun run qa:flow pay                    # one flow, both wallets
-bun run qa:flow payments --wallet=react
+bun run qa:flow pay
+bun run qa:flow payments
 bun run qa:flow all
 ```
 
@@ -66,7 +66,7 @@ diagnostics. The plain release build has none, and those flows show pictures onl
 | `core/qa/flow/control.ts` | Queue, commands and evidence of a run |
 | `core/qa/flow/serve.ts` | Loopback endpoints of the page |
 | `tests/utils/flow/recorder.mts` | Recording of steps, pictures, videos and machines |
-| `.logs/qa/flows/index.json` | Newest run of each flow and wallet |
+| `.logs/qa/flows/index.json` | Newest run of each flow |
 | `.logs/qa/flows/runs/<id>/` | `run.json` with its pictures and videos |
 
 The release runner keeps its own history in `.logs/qa-history.sqlite` for performance

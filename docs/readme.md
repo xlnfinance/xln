@@ -62,7 +62,7 @@ flowchart LR
 
 - [runtime/overview.md](runtime/overview.md) and [runtime/jadapter.md](runtime/jadapter.md) — Runtime subsystem map and Jurisdiction observation/publication boundary
 - [wal.md](wal.md) — Normative storage graph, Patricia collections, authoritative Runtime WAL, and crash recovery
-- [radapter.md](radapter.md) and [external-wallet-state.md](external-wallet-state.md) — Wallet Runtime Bridge serving React (`/ui/`) and Svelte (`/app`)
+- [radapter.md](radapter.md) and [external-wallet-state.md](external-wallet-state.md) — Wallet Runtime Bridge serving the wallet (`/ui/`) and the network observer (`/app?observer=1`)
 
 ---
 

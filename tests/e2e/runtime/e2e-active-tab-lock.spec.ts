@@ -198,7 +198,7 @@ test.describe('Active tab lock handoff', () => {
 });
 
 test(
-  "React wallet transfers ownership only after the previous Runtime drains",
+  'React wallet transfers ownership only after the previous Runtime drains',
   { tag: "@resilience" },
   async ({ browser }) => {
     const context = await browser.newContext({ ignoreHTTPSErrors: true });

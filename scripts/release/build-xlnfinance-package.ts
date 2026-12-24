@@ -233,7 +233,7 @@ const smokePackedWallets = async (): Promise<void> => {
       throw new Error(`XLNFINANCE_PACKAGE_SMOKE_ASSET_MISMATCH:${url}`);
     }
   };
-  await check('/app', join(APP_DIR, 'app.html'));
+  await check('/app?observer=1', join(APP_DIR, 'app.html'));
   const digest = runtimeDigest(APP_DIR);
   for (const shell of ['ui', 'ui2']) {
     const dir = shell === 'ui' ? UI_DIR : join(UI_DIR, 'ui2');

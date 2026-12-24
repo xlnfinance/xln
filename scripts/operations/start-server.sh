@@ -88,7 +88,7 @@ if [[ "$XLN_START_ASSERT_ONLY_ACTIVE" -eq 1 && ( "${1:-}" == --local-bridge || "
   wallet_url="http://127.0.0.1:$(xln_api_port)/ui/"
 else
   export BRIDGE_ORIGIN=${BRIDGE_ORIGIN:-https://bridge.xln.finance}
-  wallet_url="https://xln.finance/app"
+  wallet_url="https://xln.finance/ui/"
 fi
 # Public radapter URL for the custody daemon (nginx custody.xln.finance/rpc -> 127.0.0.1:8088),
 # so custody shows up + connects in the wallet's "Connect to live runtime" dropdown.

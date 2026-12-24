@@ -1107,7 +1107,7 @@ describe('production swap load evidence', () => {
 
   test('runtime manifest names the exact production engine for each process', () => {
     const root = {
-      importUrl: 'http://127.0.0.1/app',
+      importUrl: 'http://127.0.0.1/ui/',
       manifest: {
         v: 1, issuedAt: 1, expiresAt: 2,
         entries: [{ access: 'admin', engine: 'ts', label: 'H1', token: 'token', wsUrl: 'ws://127.0.0.1/rpc' }],

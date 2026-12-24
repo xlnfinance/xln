@@ -18,7 +18,6 @@ test('isolated demo selection keeps ahb and lock-ahb as separate exact cases', a
 test('isolated discovery includes every evaluated faucet and routed Move case exactly once', async () => {
   const targets = await expandPlaywrightTargets([moveSpec]);
   expect(targets.map(target => target.title).sort()).toEqual([
-    'Svelte account to remote reserve credits the selected React wallet',
     'asset faucet exposes correct modes and funds USDC',
     'asset faucet exposes correct modes and funds USDT',
     'asset faucet exposes correct modes and funds WETH',
@@ -38,6 +37,8 @@ test('an exact parameterized target retains its evaluated title and rejects an u
   const targets = await expandPlaywrightTargets([`${moveSpec}::${title}`]);
   expect(targets).toHaveLength(1);
   expect(targets[0]?.title).toBe(title);
+  const svelte = `${moveSpec}::Svelte account to remote reserve credits the selected React wallet`;
+  expect(await expandPlaywrightTargets([svelte])).toHaveLength(1);
   await expect(
     expandPlaywrightTargets([`${moveSpec}::asset faucet exposes correct modes and funds MISSING`]),
   ).rejects.toThrow('PLAYWRIGHT_TEST_TARGET_MISSING');

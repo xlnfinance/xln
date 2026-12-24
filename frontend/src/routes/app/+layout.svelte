@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Capacitor } from '@capacitor/core';
   import { onMount, tick } from 'svelte';
   import { browser } from '$app/env';
   import { page } from '$app/state';
@@ -38,7 +39,6 @@
   import {
     describeRemoteRuntimeImportError,
   } from '#lib/utils/onboarding/remoteRuntimeImport.ts';
-  import { REMOTE_LINK_KEYS } from '#lib/utils/runtime/remoteRuntimeLink.ts';
   import {
     importRemoteRuntimeEntries,
     persistActiveRemoteRuntimeImport,
@@ -498,24 +498,15 @@
   onMount(() => {
     const currentUrl = new URL(window.location.href);
     const params = currentUrl.searchParams;
-    const isObserverOrEmbed =
-      params.get('observer') === '1' ||
-      params.get('locktest') === '1' ||
-      params.get('embed') === '1' ||
-      params.has('e');
-    const hashRaw = currentUrl.hash.slice(1);
-    const isPayDeepLink = hashRaw.toLowerCase().startsWith('pay/');
-    const hashParams = new URLSearchParams(isPayDeepLink ? '' : hashRaw);
-    const hasRemoteOrImportLink = [...REMOTE_LINK_KEYS, 'runtime-import-src', 'runtime-import'].some(
-      key => params.has(key) || hashParams.has(key),
-    );
-    if (!isObserverOrEmbed && (hasRemoteOrImportLink || isPayDeepLink)) {
-      // Remote runtime links, runtime-import manifests, and canonical /app#pay/ deep links
-      // target the flagship React /ui/ workspace unless opened in Svelte observer/embed mode;
-      // plain /app remains on Svelte.
-      const walletUrl = new URL(window.location.href);
-      walletUrl.pathname = '/ui/';
-      window.location.replace(walletUrl.href);
+    // The Svelte wallet is switched off: its address opens the React wallet. Tools that live only here stay.
+    const isTool = ['observer', 'locktest', 'embed'].some(mode => params.get(mode) === '1')
+      || ['e', 'demo', 'setup'].some(mode => params.has(mode));
+    // The phone package and the browser extension carry no other wallet. The tests of this one set the flag.
+    const stays = isTool || Capacitor.isNativePlatform() || currentUrl.protocol === 'chrome-extension:'
+      || import.meta.env['VITE_SVELTE_WALLET'] === '1';
+    if (!stays) {
+      currentUrl.pathname = '/ui/';
+      window.location.replace(currentUrl.href);
       return;
     }
 

@@ -586,8 +586,8 @@ wait_for_public_production_stack() {
     || return 1
 
   wait_for_http_status "https://xln.finance/" "200" "$deadline" || return 1
-  wait_for_http_status "https://xln.finance/app" "200" "$deadline" || return 1
-  wait_for_http_content_type "https://xln.finance/app" "text/html" "$deadline" || return 1
+  wait_for_http_status "https://xln.finance/ui/" "200" "$deadline" || return 1
+  wait_for_http_content_type "https://xln.finance/ui/" "text/html" "$deadline" || return 1
   wait_for_http_json_field \
     "https://xln.finance/api/tower/healthz" \
     "return payload?.ok === true && payload?.service === 'xln-watchtower' && typeof payload?.towerId === 'string' && payload.towerId.length > 0;" \
@@ -716,7 +716,7 @@ block = """    location = /resetdb {
         default_type text/plain;
         add_header Cache-Control "no-store, max-age=0" always;
         add_header Clear-Site-Data '"*"' always;
-        add_header Refresh "0;url=/app" always;
+        add_header Refresh "0;url=/ui/" always;
         return 200 "Resetting local data";
     }
 
@@ -866,7 +866,7 @@ PY
   local resetdb_headers=""
   local resetdb_header_ok=0
   for _attempt in 1 2 3 4 5; do
-    resetdb_headers="$(curl -sSI --max-time 10 'https://xln.finance/resetdb?returnTo=%2Fapp' | tr -d '\r' || true)"
+    resetdb_headers="$(curl -sSI --max-time 10 'https://xln.finance/resetdb' | tr -d '\r' || true)"
     if printf '%s\n' "$resetdb_headers" | grep -iq '^clear-site-data: "\*"$'; then
       resetdb_header_ok=1
       break
@@ -1023,7 +1023,7 @@ dump_production_debug_snapshot() {
   debug_dump_http_json "local custody me" "http://127.0.0.1:8087/api/me"
   debug_dump_http_json "public health" "https://xln.finance/api/health"
   debug_dump_http_head "public root" "https://xln.finance/"
-  debug_dump_http_head "public app" "https://xln.finance/app"
+  debug_dump_http_head "public wallet" "https://xln.finance/ui/"
   debug_dump_ports
   debug_dump_pm2
   debug_dump_runtime_logs

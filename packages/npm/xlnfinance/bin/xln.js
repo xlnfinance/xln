@@ -31,7 +31,7 @@ import packageJson from '../package.json' with { type: 'json' };
 
 const VERSION = String(packageJson.version);
 const WALLET = `http://localhost:${PORT}/ui/`;
-const SETUP = `http://localhost:${PORT}/app`;
+const SETUP = `http://localhost:${PORT}/app?setup=1`;
 const PORT_IN_USE = `PORT_${PORT}_IS_NOT_XLNFINANCE`;
 
 const ALL_PATHS = [TESTNET_PATHS, DEV_PATHS];

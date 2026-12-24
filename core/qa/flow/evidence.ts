@@ -1,12 +1,12 @@
 /**
  * What one recorded run of a flow looks like on disk and on the page. Plain JSON files, no database:
- *   index.json            one summary per flow and wallet, the newest run
+ *   index.json            one summary per flow, the newest run
  *   runs/<id>/run.json    the whole run; pictures and videos sit beside it
  */
 import {
   requireArray, requireBoolean, requireBoundaryInteger, requireBoundaryRecord, requireString, requireStringArray,
 } from '../../protocol/boundary-validation';
-import { FLOWS, WALLETS, type Wallet } from './catalog';
+import { FLOWS } from './catalog';
 
 /** One readable line about a machine, with the raw facts behind it. */
 type MachineLine = { machine: 'Runtime' | 'Entity' | 'Account' | 'Chain'; text: string; details: string[] };
@@ -43,7 +43,6 @@ type FlowStatus = 'waiting' | 'running' | 'passed' | 'failed';
 export type FlowSummary = {
   id: string;
   flow: string;
-  wallet: Wallet;
   status: FlowStatus;
   startedAt: number;
   durationMs: number;
@@ -130,7 +129,6 @@ const decodeSummary = (value: unknown): FlowSummary => {
   return {
     id,
     flow: requireString(row['flow'], code),
-    wallet: oneOf(row['wallet'], WALLETS),
     status: oneOf(row['status'], ['waiting', 'running', 'passed', 'failed']),
     startedAt: integer(row['startedAt']),
     durationMs: integer(row['durationMs']),
@@ -150,5 +148,5 @@ export const decodeFlowIndex = (value: unknown): FlowSummary[] =>
   list(requireBoundaryRecord(value, code)['runs'], decodeSummary)
     .filter(run => FLOWS.some(flow => flow.id === run.flow));
 
-export const newestRun = (runs: readonly FlowSummary[], flow: string, wallet: Wallet): FlowSummary | undefined =>
-  runs.filter(run => run.flow === flow && run.wallet === wallet).sort((a, b) => b.startedAt - a.startedAt)[0];
+export const newestRun = (runs: readonly FlowSummary[], flow: string): FlowSummary | undefined =>
+  runs.filter(run => run.flow === flow).sort((a, b) => b.startedAt - a.startedAt)[0];

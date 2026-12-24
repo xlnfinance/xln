@@ -13,7 +13,10 @@ import { assertCheckEnvironment } from '../../../../tools/checks/check-environme
 
 assertCheckEnvironment();
 
-const DEFAULT_UNIT_TEST_TARGETS = ['core/__tests__', 'tests/unit', 'tests/frontend', 'native/__tests__'];
+const DEFAULT_UNIT_TEST_TARGETS = [
+  'core/__tests__', 'tests/unit', 'tests/frontend', 'native/__tests__',
+  'cli/__tests__', 'packages/sdk', 'scripts/deployment', 'tools/agentic-dashboard',
+];
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
 const REQUIRED_CONTRACT_ARTIFACTS = [
@@ -51,6 +54,9 @@ const ROOT_SUBPROCESS_TEST_FILES = [
   'testing/qa/qa-test-categories.test.ts',
 ];
 
+// It builds and moves real Git checkouts, so it runs beside the Git suites above.
+const CHECKOUT_TEST_FILE = 'scripts/deployment/prepare-remote-main.test.ts';
+
 const STRESS_TEST_FILES = ['storage-hub-10k-checkpoint-rollover.test.ts'];
 
 // These suites wait on a real clock (mined blocks, dispute windows, RPC back-off). Launching them
@@ -86,6 +92,9 @@ const ROOT_IGNORE_PATTERNS = [
     file => `**/${file}`,
   ),
   '**/rscore/ts-worker/**',
+  // Installs finished web builds, so the release gate runs it right after it has made them.
+  '**/scripts/deployment/web-artifacts.test.ts',
+  `**/${CHECKOUT_TEST_FILE}`,
   // Bun's directory filter matches `tests/unit` as a path substring; exclude the unrelated lab package.
   '**/lab/debates/**',
 ];
@@ -203,7 +212,7 @@ if (!explicitTargets) {
   if (rustExitCode !== 0) process.exit(rustExitCode);
   process.env['XLN_RSCORE_REQUIRE_BINARY'] = '1';
   const discoveryExitCode = await runTests(
-    ['test', ...ROOT_SUBPROCESS_TEST_FILES.map(file => `core/__tests__/${file}`), ...passthrough],
+    ['test', ...ROOT_SUBPROCESS_TEST_FILES.map(file => `core/__tests__/${file}`), CHECKOUT_TEST_FILE, ...passthrough],
     ROOT,
   );
   if (discoveryExitCode !== 0) process.exit(discoveryExitCode);

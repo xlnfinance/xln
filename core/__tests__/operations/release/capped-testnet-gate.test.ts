@@ -8,6 +8,7 @@ import { soakBudgetMs } from '../../../scripts/release/run-soak-gate';
 
 import {
   buildCappedTestnetGateSteps,
+  cappedTestnetVerdict,
   parseCappedGateArgs,
   validateCappedTestnetPolicy,
   type CappedTestnetPolicy,
@@ -68,6 +69,9 @@ test('capped testnet gate includes agreed one-hour soak unless explicitly skippe
 
   const preflight = buildCappedTestnetGateSteps(validPolicy(), { skipSoak: true });
   expect(preflight.some(step => step.command.includes('--minutes=60'))).toBe(false);
+  // A run without the soak or on uncommitted source never earns the full pass marker.
+  expect([cappedTestnetVerdict(false, false), cappedTestnetVerdict(false, true), cappedTestnetVerdict(true, false)])
+    .toEqual(['CAPPED_TESTNET_PASS', 'CAPPED_TESTNET_PARTIAL', 'CAPPED_TESTNET_DIAGNOSTIC_ONLY']);
 });
 
 test('package capped soak script matches the agreed one-hour policy', () => {

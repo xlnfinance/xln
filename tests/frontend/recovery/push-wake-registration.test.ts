@@ -216,7 +216,7 @@ describe('push wake registration frontend contract', () => {
     const url = buildWatchtowerPushRequestUrl(
       'http://127.0.0.1:9100',
       '/api/push/register',
-      'https://localhost:8080/app',
+      'https://localhost:8080/ui/',
     );
     expect(url).toBe(
       'https://localhost:8080/api/watchtower-proxy?target=http%3A%2F%2F127.0.0.1%3A9100&path=%2Fapi%2Fpush%2Fregister',

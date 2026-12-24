@@ -190,7 +190,7 @@ export const probeDevReady = async (input: DevReadyProbe): Promise<DevReadyResul
     if (!backend.ready) return backend;
 
     const [appResponse, walletResponse, runtimeResponse] = await Promise.all([
-      fetchWithin(`${input.webUrl}/app`),
+      fetchWithin(`${input.webUrl}/app?observer=1`),
       fetchWithin(`${input.webUrl}/ui/`),
       fetchWithin(`${input.webUrl}/runtime.js`),
     ]);

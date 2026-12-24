@@ -433,6 +433,7 @@ for (const group of ['reserve-and-own-account', 'remote-and-external', 'round-tr
           await move('e2a-remote', 'external', 'account', '5', true);
           await move('a2e', 'account', 'external', '1');
           await move('a2a-remote', 'account', 'account', '2', true);
+          await move('a2r-remote', 'account', 'reserve', '1', true);
         }
         if (group === 'round-trips') {
           await move('prepare-collateral', 'reserve', 'account', '8');

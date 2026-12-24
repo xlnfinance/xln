@@ -161,6 +161,7 @@ test.describe('dockview', () => {
         access: 'admin',
       });
       const observerUrl = new URL(importUrl);
+      observerUrl.pathname = '/app';
       observerUrl.searchParams.set('observer', '1');
       await page.goto(observerUrl.toString(), { waitUntil: 'domcontentloaded' });
       await page.waitForFunction(

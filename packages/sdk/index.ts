@@ -92,7 +92,7 @@ const buildCanonicalInvoiceUri = (params: XlnInvoiceParams): string => {
 
 /**
  * Build a canonical XLN payment invoice link (`#pay/<encodedUri>`) 100% compatible
- * with both Web `/ui/` & `/app` (`xlnInvoice.ts`), Desktop `xln://`, QR codes, and bots.
+ * with the web wallet at `/ui/` (`xlnInvoice.ts`), Desktop `xln://`, QR codes, and bots.
  */
 export const createInvoiceLink = (params: XlnInvoiceParams): string => {
   const canonicalUri = buildCanonicalInvoiceUri(params);

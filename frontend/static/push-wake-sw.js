@@ -27,7 +27,7 @@ function localUrl(value, fallback) {
 
 function wakeTarget(clients, requested) {
   const worker = new URL(self.location.href);
-  const wallet = localUrl(worker.searchParams.get('wallet'), new URL('/app', worker.origin));
+  const wallet = localUrl(worker.searchParams.get('wallet'), new URL('/ui/', worker.origin));
   const destination = localUrl(requested, null);
   const { href } = destination ?? wallet;
   const exact = clients.find(client => client.url === href);

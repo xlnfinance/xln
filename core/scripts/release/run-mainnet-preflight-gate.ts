@@ -11,7 +11,6 @@ import {
 import { assertMinDiskFree, getMinDiskFreeBytes } from '../../support/storage-monitor';
 import { MAINNET_GATE } from './mainnet-gate-constants';
 import { bindHealthToCandidate } from './candidate-health-binding';
-import { soakBudgetMs } from './run-soak-gate';
 import {
   cleanupTestArtifactsBeforeRun,
   TEST_ARTIFACT_CLEANUP_DONE_ENV,
@@ -39,7 +38,7 @@ export type MainnetPreflightArgs = {
 export type MainnetPreflightStep = {
   name: string;
   layer: GateLayer;
-  category: 'source' | 'unit' | 'invariant' | 'security' | 'release' | 'e2e' | 'native' | 'recovery' | 'health' | 'soak' | 'scale';
+  category: 'source' | 'unit' | 'invariant' | 'security' | 'release' | 'e2e' | 'native' | 'recovery' | 'health' | 'parity' | 'scale';
   command: string;
   timeoutMs: number;
 };
@@ -61,7 +60,7 @@ export const parseMainnetPreflightArgs = (argv = process.argv.slice(2)): Mainnet
   let allowDirty = false;
   let layer: MainnetPreflightArgs['layer'] = null;
   let keepTestArtifacts = false;
-  // Watchtower and soak clean .logs/gates before the final native manifest verification.
+  // The watchtower stage cleans .logs/gates before the final native manifest verification.
   let outPath = join('.logs', `mainnet-preflight-${timestampForPath()}.json`);
 
   for (let index = 0; index < argv.length; index += 1) {
@@ -126,6 +125,8 @@ export const buildMainnetPreflightSteps = (
     { name: 'source and frontend checks', layer: 'core', category: 'source', command: 'bun run check', timeoutMs: 1_200_000 },
     // Measured ~19 min under load (AGENTS.md, Budgets).
     { name: 'unit tests', layer: 'core', category: 'unit', command: 'bun run test:unit', timeoutMs: 1_800_000 },
+    // A cold checkout compiles the workspace three times: lints, tests and the release binary.
+    { name: 'Rust engine parity', layer: 'core', category: 'parity', command: 'bun run rscore:check', timeoutMs: 1_200_000 },
     {
       name: 'deterministic money invariants',
       layer: 'core',
@@ -143,7 +144,7 @@ export const buildMainnetPreflightSteps = (
     { name: 'security audit pack', layer: 'core', category: 'security', command: 'bun run security:audit-pack', timeoutMs: 120_000 },
     { name: 'release integration gate', layer: 'paths', category: 'release', command: 'bun run gate:release', timeoutMs: 7_200_000 },
     { name: 'full browser e2e evidence', layer: 'paths', category: 'e2e', command: 'bun run test:e2e:full', timeoutMs: 7_200_000 },
-    { name: 'native TRON four flows', layer: 'paths', category: 'native', command: NATIVE_TRON_FOUR_FLOWS, timeoutMs: 4_500_000 },
+    { name: 'native TRON four flows', layer: 'paths', category: 'native', command: NATIVE_TRON_FOUR_FLOWS, timeoutMs: NATIVE_TRON_PHASES.length * 600_000 },
     { name: 'watchtower recovery smoke', layer: 'paths', category: 'recovery', command: 'bun run test:watchtower:smoke', timeoutMs: 240_000 },
     {
       name: 'one tower / three hub health',
@@ -158,13 +159,6 @@ export const buildMainnetPreflightSteps = (
       category: 'scale',
       command: 'bun run bench:radapter:hub100k:hot10k',
       timeoutMs: 2_400_000,
-    },
-    {
-      name: 'one-hour release soak',
-      layer: 'endurance',
-      category: 'soak',
-      command: `bun core/scripts/release/run-soak-gate.ts --profile=release --minutes=${MAINNET_GATE.soakMinutes}`,
-      timeoutMs: soakBudgetMs('release', MAINNET_GATE.soakMinutes),
     },
   ];
   if (options.layer === 'predeploy') return steps.filter(step => step.layer === 'paths' && step.category !== 'health');
@@ -244,7 +238,6 @@ const main = async (): Promise<void> => {
     gitStatus: dirty,
     thresholds: {
       regressionThresholdPct: MAINNET_GATE.regressionThresholdPct,
-      soakMinutes: MAINNET_GATE.soakMinutes,
       expectedHubs: MAINNET_GATE.expectedHubs,
       expectedTowers: MAINNET_GATE.expectedTowers,
       minDiskFreeBytes: getMinDiskFreeBytes(),

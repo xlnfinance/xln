@@ -295,8 +295,7 @@ jobs:
 
       # Bun segfaults when one process loads the whole test tree, so each
       # directory runs in its own process. Owner 2026-10-14 lifted the Rust
-      # freeze. This job stays the TS suite; `rscore:check` is a separate gate
-      # and is required once it is green on the pushed SHA. Real-runtime
+      # freeze. This job stays the TS suite; `gate:core` checks the Rust engine. Real-runtime
       # lifecycle tests run separately under the machine-wide stand lock.
       # Both shards walk the same ordered units and take alternate ones, so
       # every unit runs in exactly one shard.
@@ -310,7 +309,8 @@ jobs:
             core/__tests__/operations/hlt/sovereign-runtime-host.test.ts
             core/__tests__/storage/durability/lending-real-crash-recovery.test.ts
           )
-          ignore=()
+          # It installs finished web builds, which only the release gate makes.
+          ignore=("--path-ignore-patterns=**/scripts/deployment/web-artifacts.test.ts")
           for file in "${runtime_stands[@]}"; do ignore+=("--path-ignore-patterns=**/$file"); done
           failed=()
           unit=0
@@ -326,7 +326,8 @@ jobs:
             echo "::endgroup::"
           }
           core_dirs=$(find core/__tests__ -mindepth 1 -maxdepth 1 -type d ! -name rscore | sort)
-          for dir in $core_dirs tests/unit/ tests/frontend/ native/__tests__/; do
+          for dir in $core_dirs tests/unit/ tests/frontend/ native/__tests__/ \
+            cli/__tests__/ packages/sdk/ scripts/deployment/ tools/agentic-dashboard/; do
             if [ -n "$(find "$dir" -name '*.test.ts' -print -quit)" ] && mine; then run_shard "$dir" "$dir"; fi
           done
           if mine; then run_shard 'core/__tests__/*.test.ts' core/__tests__/*.test.ts; fi
@@ -422,8 +423,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.release
     name: E2E Tests (shard ${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
-    # The gate:ci:release step watchdogs (React + Svelte wallet groups) require headroom
-    # so any slow step fails with its own named watchdog.
+    # Headroom above the gate:ci:release step watchdogs, so a slow step fails with its own name.
     timeout-minutes: 115
     needs: [build-xln, frontend-build, contracts-test]
     strategy:
@@ -562,9 +562,6 @@ jobs:
             .logs/gates/react-*/wallet-results.json
             .logs/gates/react-*/wallet-artifact.json
             .logs/gates/react-*/wallet-artifacts/
-            .logs/gates/svelte-*/wallet-browser.log
-            .logs/gates/svelte-*/wallet-results.json
-            .logs/gates/svelte-*/wallet-artifacts/
             .logs/e2e-parallel/
             test-results/
             playwright-report/

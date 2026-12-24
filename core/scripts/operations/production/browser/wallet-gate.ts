@@ -352,6 +352,8 @@ export const runWalletBrowserGate = async (input: WalletGate): Promise<string | 
     VITE_API_PROXY_TARGET: `http://127.0.0.1:${input.apiPort}`,
     XLN_VITE_FORCE_HTTP: '1',
     SVELTE_E2E_BASE_URL: `${origin}/app`,
+    // Without it /app opens the React wallet.
+    VITE_SVELTE_WALLET: ui === 'svelte' ? '1' : '0',
     VITE_XLN_WATCHTOWER_URL: towerOrigin,
     UI_E2E_TOWER_URL: towerOrigin,
     XLN_UI_STACK_ORIGIN: `http://127.0.0.1:${input.apiPort}`,

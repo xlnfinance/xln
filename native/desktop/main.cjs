@@ -79,10 +79,6 @@ const mimeTypes = new Map([
 	['.md', 'text/markdown; charset=utf-8'],
 ]);
 
-function hasFlagshipUi() {
-	return fs.existsSync(path.join(UI_DIR, 'index.html'));
-}
-
 function isProxyPath(pathname) {
 	return (
 		pathname === '/api' ||
@@ -115,7 +111,7 @@ function resolveAsset(requestUrl) {
 	} catch {
 		pathname = '/';
 	}
-	if (pathname === '/') pathname = hasFlagshipUi() ? '/ui/' : '/app';
+	if (pathname === '/') pathname = '/ui/';
 	const wallet = pathname.match(/^\/(ui2?)(\/.*)?$/);
 	if (wallet) {
 		const dir = wallet[1] === 'ui' ? UI_DIR : path.join(UI_DIR, 'ui2');
@@ -125,9 +121,7 @@ function resolveAsset(requestUrl) {
 }
 
 async function startStaticServer() {
-	if (!fs.existsSync(path.join(WEB_DIR, 'index.html')) && !hasFlagshipUi()) {
-		throw new Error(`Missing web build in ${WEB_DIR} and ${UI_DIR}. Build frontend or ui first.`);
-	}
+	if (!fs.existsSync(path.join(UI_DIR, 'index.html'))) throw new Error(`Missing wallet build in ${UI_DIR}. Build ui first.`);
 
 	staticServer = http.createServer((req, res) => {
 		let pathname = '/';
@@ -247,12 +241,12 @@ function createMenu() {
 				{
 					label: 'Xln Wallet',
 					accelerator: 'CmdOrCtrl+1',
-					click: () => navigateTo(walletEntryPath(true, false)),
+					click: () => navigateTo(walletEntryPath(false)),
 				},
 				{
 					label: 'Network Observer',
 					accelerator: 'CmdOrCtrl+2',
-					click: () => navigateTo('/app'),
+					click: () => navigateTo('/app?observer=1'),
 				},
 				{
 					label: 'Network Status',
@@ -303,7 +297,7 @@ function createMenu() {
 	]));
 }
 
-function createWindow(baseUrl, entryPath = walletEntryPath(hasFlagshipUi(), false)) {
+function createWindow(baseUrl, entryPath = walletEntryPath(false)) {
 	mainWindow = new BrowserWindow({
 		width: 1380,
 		height: 900,
@@ -461,7 +455,7 @@ if (!gotLock) {
 			isExiting: () => quit.quitting || isSmokeMode(),
 		});
 		const loginLaunch = process.platform === 'darwin' && app.isPackaged && app.getLoginItemSettings().wasOpenedAtLogin;
-		const entry = walletEntryPath(hasFlagshipUi(), loginLaunch && !pendingDeepLink && !isSmokeMode());
+		const entry = walletEntryPath(loginLaunch && !pendingDeepLink && !isSmokeMode());
 		if (entry) createWindow(serverBaseUrl, entry);
 	}).catch(error => {
 		if (isSmokeMode()) return finishSmoke(1, `XLN_DESKTOP_START_FAILED ${error.message}`);
@@ -487,7 +481,6 @@ ipcMain.handle('xln-desktop-stack-info', () => ({
 	platform: process.platform,
 	arch: process.arch,
 	upstream: activeUpstream,
-	flagshipUi: hasFlagshipUi(),
 	keychainAvailable: safeStorage.isEncryptionAvailable(),
 }));
 

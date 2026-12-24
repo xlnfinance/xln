@@ -163,13 +163,24 @@ const updateSourceHash = (hash: ReturnType<typeof createHash>, file: string, dat
   hash.update('\0');
 };
 
+/** Two things outside the source change a build: the Bun that makes it, and the switch that lets /app open the Svelte wallet. */
+const startBuildInputHash = (
+  bunVersion = Bun.version,
+  svelteWallet = process.env['VITE_SVELTE_WALLET'] ?? '',
+): ReturnType<typeof createHash> => {
+  const hash = createHash('sha256');
+  updateSourceHash(hash, 'runtime:bun-version', Buffer.from(bunVersion));
+  updateSourceHash(hash, 'env:VITE_SVELTE_WALLET', Buffer.from(svelteWallet));
+  return hash;
+};
+
 export const computeE2EBuildInputHash = (
   files: readonly string[],
   root = process.cwd(),
-  bunVersion = Bun.version,
+  bunVersion?: string,
+  svelteWallet?: string,
 ): string => {
-  const hash = createHash('sha256');
-  updateSourceHash(hash, 'runtime:bun-version', Buffer.from(bunVersion));
+  const hash = startBuildInputHash(bunVersion, svelteWallet);
   for (const file of files.filter(isE2EBuildInputPath).slice().sort(compareStableText)) {
     const data = readFileSync(resolve(root, file));
     updateSourceHash(hash, file, data);
@@ -217,8 +228,7 @@ export const computeCodeFingerprint = (): E2ECodeFingerprint => {
   const gitStatus = spawnText('git', ['status', '--short', '--untracked-files=all']);
   const files = listRepositorySourceFiles().filter(isE2ECodeInputPath);
   const hash = createHash('sha256');
-  const buildInputHash = createHash('sha256');
-  updateSourceHash(buildInputHash, 'runtime:bun-version', Buffer.from(Bun.version));
+  const buildInputHash = startBuildInputHash();
   let trackedBytes = 0;
   for (const file of files) {
     const absolutePath = resolve(process.cwd(), file);

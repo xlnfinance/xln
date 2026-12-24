@@ -296,7 +296,7 @@ changed nothing. Start the build that wrote them again (`deploy:mainnet:rollback
 after a rollback), stop it with `pm2 stop xln-mainnet`, read its log, and repeat only after a clean stop.
 
 The React wallet keeps an offline copy of itself only in a browser that has opened `/ui/` at least once while this host
-answered. The Svelte and iPhone wallets have none: without this host they do not open.
+answered. The iPhone wallet has none: without this host it does not open.
 
 `degraded` with `chainWork` means that a Hub's batch has waited for its chain for more than ten minutes. Payments go
 on, but deposits, withdrawals and dispute answers of that Hub do not. Look at the fee balance of its signer, the RPC
@@ -518,7 +518,7 @@ bun run stand:status
 bun run test:persistence:cli       # signed checkpoint/WAL fixture, cold archive extraction and strict replay
 bun run test:recovery:fast
 bun run test:watchtower:smoke
-bun run test:recovery:e2e          # wiped-browser tower restore, React + Svelte
+bun run test:recovery:e2e          # wiped-browser tower restore
 bun run test:dispute:fast
 bun run test:rpc-settlement
 ```
@@ -654,7 +654,7 @@ real-clock disputes on controlled EVM and native TRON chains (todo.md blockers 1
 
 Use `bun run gate` during development. Pushes and pull requests run the Runtime
 catalog and non-browser CI checks. For the final SHA, `bun run gate:predeploy`
-includes both wallets and full browser E2E. The GitHub workflow also offers a
+includes the wallet and full browser E2E. The GitHub workflow also offers a
 manual `release` input for running the wallet matrix on CI.
 
 Before declaring a deploy healthy:
@@ -676,7 +676,7 @@ Before a public-net release candidate, also run:
 
 ```bash
 bun run gate:release
-bun run soak:release
+bun run soak:release   # optional
 ```
 
 For the public-testnet launch envelope in the current `AGENTS.md` scope,
@@ -690,5 +690,5 @@ bun run gate:capped-testnet
 ```
 
 `gate:capped-testnet` writes a JSON report under `.logs/gates/` and runs the
-one-hour capped soak. If any step fails, fix the root cause, commit the fix,
+one-hour capped soak, which a release does not need. If any step fails, fix the root cause, commit the fix,
 and start the capped gate again from a fresh release-candidate commit.

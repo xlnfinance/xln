@@ -4,10 +4,10 @@ import { runInNewContext } from 'node:vm';
 
 const worker = readFileSync(new URL('../../../frontend/static/push-wake-sw.js', import.meta.url), 'utf8');
 
-for (const root of ['/app', '/ui/', '/ui2/']) {
+for (const root of ['/ui/', '/ui2/']) {
   test(`only a generic wake may focus an unfinished draft in ${root}`, () => {
     const location = new URL('https://wallet.test/push-wake-sw.js');
-    if (root !== '/app') location.searchParams.set('wallet', root);
+    if (root !== '/ui/') location.searchParams.set('wallet', root);
     const wallet = location.origin + root;
     const draft = { url: wallet.replace(/\/$/, '') + '/pay?draft=1' };
     const other = { url: location.origin + (root === '/ui/' ? '/ui2/' : '/ui/') };

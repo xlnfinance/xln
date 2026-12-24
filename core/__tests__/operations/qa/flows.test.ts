@@ -4,8 +4,8 @@ import { createServer } from 'node:http';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { catalogProblems, FLOW_GROUPS, FLOWS, OTHER_SPECS } from '../../../qa/flow/catalog';
-import { exposedTests, flowCommands, flowOrders } from '../../../qa/flow/control';
+import { catalogProblems, FLOW_GROUPS, FLOWS, OTHER_SPECS, SVELTE_SPECS } from '../../../qa/flow/catalog';
+import { exposedTests, flowCommands, flowIds } from '../../../qa/flow/control';
 import { decodeFlowIndex, decodeFlowTest, EVIDENCE_PATH } from '../../../qa/flow/evidence';
 import { createQaServer } from '../../../qa/flow/serve';
 import { safeStringify } from '../../../protocol/serialization';
@@ -14,7 +14,7 @@ import { describeMachines } from '../../../../tests/utils/flow/recorder.mts';
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const undo of cleanup.splice(0)) undo(); });
 
-const specs = [...FLOWS.flatMap(flow => [...flow.react, ...flow.svelte]), ...Object.keys(OTHER_SPECS)];
+const specs = [...FLOWS.flatMap(flow => flow.tests), ...Object.keys(OTHER_SPECS), ...SVELTE_SPECS];
 const files = [...new Set(specs.map(spec => spec.split('::')[0] ?? ''))];
 const titled = specs.filter(spec => spec.includes('::')).map(spec => {
   const [file = '', title = ''] = spec.split('::');
@@ -26,35 +26,36 @@ test('a spec outside every flow, a missing spec and a forgotten title are all re
   expect(catalogProblems([...files, 'ui/tests/e2e-new.spec.ts'], titled)).toEqual(['FLOW_MISSING_FOR_SPEC:ui/tests/e2e-new.spec.ts']);
   const [removed = ''] = Object.keys(OTHER_SPECS);
   expect(catalogProblems(files.filter(file => file !== removed), titled)).toEqual([`FLOW_SPEC_MISSING:${removed}`]);
+  // A renamed test of the switched-off wallet would otherwise slip back into every run.
+  const [renamed = ''] = SVELTE_SPECS.filter(spec => spec.includes('::'));
+  expect(catalogProblems(files, titled.filter(({ file, title }) => `${file}::${title}` !== renamed))).toEqual([`FLOW_SPEC_MISSING:${renamed}`]);
   const company = 'ui/tests/e2e-tutorial-company.spec.ts';
   expect(catalogProblems(files, [...titled, { file: company, title: 'a new one' }])).toEqual([`FLOW_MISSING_FOR_TEST:${company}::a new one`]);
 });
 
-test('a flow, a group and everything become orders, and a gap cannot be run', () => {
-  expect(flowOrders('pay')).toEqual([{ flow: 'pay', wallet: 'react' }, { flow: 'pay', wallet: 'svelte' }]);
-  expect(flowOrders('pay', 'svelte')).toEqual([{ flow: 'pay', wallet: 'svelte' }]);
-  expect(flowOrders('payments').length).toBeGreaterThan(flowOrders('pay').length);
-  expect(new Set(flowOrders('all').map(order => order.flow)).size).toBe(FLOWS.filter(flow => flow.react.length + flow.svelte.length > 0).length);
-  expect(() => flowOrders('board-replace', 'svelte')).toThrow('FLOW_NOT_COVERED');
-  expect(() => flowOrders('nothing')).toThrow('FLOW_NOT_COVERED');
+test('a flow, a group and everything become flows to run, and an unknown one is refused', () => {
+  expect(flowIds('pay')).toEqual(['pay']);
+  expect(flowIds('payments')).toContain('faucet');
+  expect(flowIds('all')).toEqual(FLOWS.map(flow => flow.id));
+  expect(() => flowIds('nothing')).toThrow('FLOW_UNKNOWN');
 });
 
-test('every covered flow has commands that name each of its specs once', () => {
-  for (const order of flowOrders('all')) {
-    const commands = flowCommands(order, '/work', false);
+test('every flow has commands that name each of its specs once', () => {
+  for (const flow of FLOWS) {
+    const commands = flowCommands(flow.id, '/work', false);
     const named = commands.flatMap(command => [
       ...(command.env['XLN_LOCAL_PROD_SMOKE_WALLET_TESTS']?.split(',') ?? [])
         .map(file => ['ui/tests/' + file, command.env['XLN_LOCAL_PROD_SMOKE_WALLET_EXACT']].filter(Boolean).join('::')),
       ...command.argv.filter(arg => arg.startsWith('--pw-files=')).flatMap(arg => JSON.parse(arg.slice('--pw-files='.length)) as string[]),
     ]);
-    expect(named.sort()).toEqual([...FLOWS.find(flow => flow.id === order.flow)![order.wallet]].sort());
+    expect(named.sort()).toEqual([...flow.tests].sort());
   }
   expect(FLOW_GROUPS.length).toBe(10);
 });
 
 test('evidence paths and records cannot leave the run directory', () => {
-  for (const path of ['index.json', 'runs/pay-react-1/run.json', 'runs/pay-react-1/test-1-0/step-1.jpg']) expect(EVIDENCE_PATH.test(path)).toBe(true);
-  for (const path of ['../index.json', 'runs/../run.json', 'runs/pay-react-1/test/../../x.jpg', 'runs/pay-react-1/test.json', 'index.json?x']) {
+  for (const path of ['index.json', 'runs/pay-1/run.json', 'runs/pay-1/test-1-0/step-1.jpg']) expect(EVIDENCE_PATH.test(path)).toBe(true);
+  for (const path of ['../index.json', 'runs/../run.json', 'runs/pay-1/test/../../x.jpg', 'runs/pay-1/test.json', 'index.json?x']) {
     expect(EVIDENCE_PATH.test(path)).toBe(false);
   }
   const record = { file: 'ui/tests/e2e-payment.spec.ts', hidden: false, title: 'Pay', startedAt: 1, durationMs: 2, status: 'passed', steps: [], videos: [{ file: '../video.webm', startMs: 0 }] };
@@ -117,11 +118,11 @@ const request = (port: number, method: string, path: string, headers: Record<str
     socket.once('close', () => done(answer));
   });
 
-test('the local server answers only its own page and refuses a gap before anything starts', async () => {
+test('the local server answers only its own page and refuses an unknown flow before anything starts', async () => {
   const root = join(mkdtempSync(join(tmpdir(), 'xln-flows-')), 'flows');
   cleanup.push(() => rmSync(join(root, '..'), { recursive: true }));
-  mkdirSync(join(root, 'runs/interrupted-react-1'), { recursive: true });
-  writeFileSync(join(root, 'runs/interrupted-react-1/run.json'), '{}');
+  mkdirSync(join(root, 'runs/interrupted-1'), { recursive: true });
+  writeFileSync(join(root, 'runs/interrupted-1/run.json'), '{}');
   const server = createServer();
   await new Promise<void>(done => { server.listen(0, '127.0.0.1', done); });
   cleanup.push(() => { server.close(); });
@@ -135,12 +136,10 @@ test('the local server answers only its own page and refuses a gap before anythi
   expect(readdirSync(join(root, 'runs'))).toEqual([]);
   expect(await request(port, 'GET', '/qa-evidence/index.json', own)).toContain('{"runs":[]}');
   expect(await request(port, 'GET', '/qa', own)).toStartWith('HTTP/1.1 418');
-  const order = safeStringify({ orders: [{ flow: 'pay', wallet: 'react' }], watch: false });
+  const order = safeStringify({ flows: ['pay'], watch: false });
   for (const headers of [{}, { 'Sec-Fetch-Site': 'cross-site' }, { ...own, Host: 'qa.example' }]) {
     expect(await request(port, 'POST', '/__qa/run', headers, order)).toStartWith('HTTP/1.1 403');
   }
-  const gap = safeStringify({ orders: [{ flow: 'board-replace', wallet: 'svelte' }], watch: false });
-  expect(await request(port, 'POST', '/__qa/run', own, gap)).toContain('FLOW_NOT_COVERED:board-replace:svelte');
-  expect(await request(port, 'POST', '/__qa/run', own, '{"orders":[{"flow":"../x","wallet":"react"}],"watch":false}')).toContain('FLOW_ORDER_INVALID');
+  expect(await request(port, 'POST', '/__qa/run', own, '{"flows":["../x"],"watch":false}')).toContain('FLOW_ORDER_INVALID');
   expect(readFileSync(join(root, 'index.json'), 'utf8')).toBe('{"runs":[]}');
 });

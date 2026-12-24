@@ -126,6 +126,6 @@ or `xln open` for the node and its browser controls. The Mac installer accepts
 
 The desktop wallet and the node share the packaged frontend. Their stores are
 separate. Only accounts hosted by the node stay online when the browser closes.
-First launch opens owner setup in `/app`. For an existing owner, `xln open`
+First launch opens owner setup in `/app?setup=1`. For an existing owner, `xln open`
 pairs the React wallet at `/ui/` using a one-time link. Run it again after
 a reload. The login capability is kept in memory.

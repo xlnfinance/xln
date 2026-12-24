@@ -3,8 +3,7 @@
 This page holds no queue. The only live release queue is the repository
 [todo.md](../todo.md); the current execution handoff is
 [night-work-plan.md](night-work-plan.md); scope and authority are in
-[AGENTS.md](../AGENTS.md). Release requires `bun run gate:mainnet` (including the
-uninterrupted one-hour mainnet-preflight soak) on the final clean SHA, per
+[AGENTS.md](../AGENTS.md). Release requires `bun run gate:mainnet` on the final clean SHA, per
 [mainnet-acceptance-gate.md](mainnet-acceptance-gate.md) and [mainnet.md](mainnet.md).
 
 ## Precedence

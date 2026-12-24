@@ -99,6 +99,7 @@ async function captureOnboardingScreens(
   await page.goto(`${APP_BASE_URL}/`, { waitUntil: 'domcontentloaded' });
   const wallet = page.getByTestId('landing-open-react');
   await expect(wallet).toBeInViewport();
+  await expect(wallet).toHaveAccessibleName('Open test wallet');
   await expect(wallet).toHaveAccessibleDescription(/Get 100 test USDC/);
   await wallet.click();
   await expect(page).toHaveURL(`${APP_BASE_URL}/ui/`);
@@ -244,10 +245,11 @@ test(
       apiBaseUrl: API_BASE_URL,
       access: 'admin',
     });
-    expect(importUrl).toContain('/app#runtime-import');
+    expect(importUrl).toContain('/ui/#runtime-import');
     expect(importUrl).not.toContain('/radapter/manage');
-    // Operator selectors and Time Machine belong to Observer; /app alone opens the React wallet.
+    // Operator selectors and Time Machine belong to Observer.
     const observerUrl = new URL(importUrl);
+    observerUrl.pathname = '/app';
     observerUrl.searchParams.set('observer', '1');
     await page.goto(observerUrl.toString(), { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => sessionStorage.getItem('xln-remote-runtime-import-last-result') !== null, null, {

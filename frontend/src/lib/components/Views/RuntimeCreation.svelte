@@ -358,10 +358,11 @@
     void preselectWalletEntry();
 
     const demoLabel = new URLSearchParams(window.location.search).get('demo');
-    if (demoLabel !== null) {
+    if (demoLabel) {
       const demo = DEMO_ACCOUNTS.find((candidate) => candidate.label === demoLabel);
       if (!demo) throw new Error(`TESTNET_DEMO_ACCOUNT_UNKNOWN:${demoLabel}`);
-      window.history.replaceState(null, '', '/app');
+      // Without `demo` a reload would open the React wallet, which does not know this identity.
+      window.history.replaceState(null, '', '/app?demo');
       queueMicrotask(() => void openTestWallet(`Test ${demo.label}`));
     }
   });
