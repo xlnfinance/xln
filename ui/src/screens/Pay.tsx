@@ -35,6 +35,10 @@ import { LIMITS } from '@xln/core/config/constants';
 import { displayEntityName, useWallet } from '../runtime/views';
 import { Loading } from '../components/Loading';
 import { Identicon } from '../components/Identicon';
+import type { RuntimeAdapterActivityPage } from '@xln/core/node/api/runtime-adapter/types';
+import { recentPayees } from '../runtime/financial/recent-payees';
+import { walletMovements } from '../runtime/financial/movement-projection';
+import { useAdapterRead } from '../runtime/hooks';
 
 /** Re-ask a route quote that is retryable or found no route, with doubling delays up to the cap:
  * each attempt re-syncs gossip profiles from the relay, so an unknown target must not poll it at 1 Hz. */
@@ -214,7 +218,10 @@ export function Pay() {
 				.filter(entry => entry.entityId && entry.entityId !== self),
 		[wallet.summaries, wallet.jurisdiction, self],
 	);
-	const recents = useMemo(() => wallet.accounts.filter(account => !account.disputed).slice(0, 4), [wallet.accounts]);
+	const sentQuery = useMemo(() => ({ entityId: wallet.entityId, types: ['payment', 'htlc'], limit: 100, scanLimit: 1000 }), [wallet.entityId]);
+	const sent = useAdapterRead<RuntimeAdapterActivityPage>(wallet.entityId ? 'activity' : null, sentQuery);
+	const recents = useMemo(() => recentPayees(walletMovements(sent.data?.events ?? [], wallet.entityId, wallet.accounts.map(account => account.counterpartyId))),
+		[sent.data, wallet.entityId, wallet.accounts]);
 
 	const trimmedTo = toText.trim();
 	const query = trimmedTo.toLowerCase();
@@ -619,18 +626,21 @@ export function Pay() {
 
 					{recents.length > 0 && !validTarget && (
 						<div className="chips">
-							{recents.map(account => (
+							{recents.map(id => {
+								const label = displayEntityName(wallet.names, id);
+								return (
 								<button type="button" onClick={() => {
-									setToText(account.label);
-									setPickedEntityId(account.counterpartyId);
+									setToText(label);
+									setPickedEntityId(id);
 									setHandleResolution(null);
 									clearInvoice();
-								}} key={account.counterpartyId} data-testid={`pay-recent-${account.label}`}>
-									<Identicon id={account.counterpartyId} size="line" />
-									{account.label}
-									{account.isHub ? <span className="chip hub">hub</span> : null}
+								}} key={id} data-testid={`pay-recent-${label}`}>
+									<Identicon id={id} size="line" />
+									{label}
+									{wallet.hubs.has(id) ? <span className="chip hub">hub</span> : null}
 								</button>
-							))}
+								);
+							})}
 						</div>
 					)}
 
