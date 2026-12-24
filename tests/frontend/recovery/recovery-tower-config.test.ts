@@ -547,7 +547,7 @@ test('tower restore checks discovery before restore to avoid expected missing-ba
 test('a restored wallet with a held seat reads the chain before it can sign', async () => {
   const runtimeId = deriveTestAddress(0);
   const runtime = { id: runtimeId, label: 'Restored', seed: testMnemonic, signers: [], activeSignerIndex: 0, createdAt: 1 };
-  const restore = async (drain: () => Promise<void>, dueAt: number | null = 0) => {
+  const restore = async (drain: () => Promise<void>, dueAt: number | null = 0, network: object | null = {}) => {
     const env = xln.createEmptyEnv(testMnemonic);
     env.state.eReplicas.set('held', { memberSync: { signsFrom: 0, answers: new Map() } } as never);
     const steps: string[] = [];
@@ -560,6 +560,7 @@ test('a restored wallet with a held seat reads the chain before it can sign', as
       startJurisdictionWatchers: () => { steps.push('watch'); },
       stopJurisdictionWatchersAndWait: step('stop'),
       drainJWatcherBacklog: async () => { steps.push('drain'); await drain(); },
+      startP2P: () => { steps.push('network'); return network; },
       closeRuntimeDb: step('close wal'),
       closeInfraDb: step('close infra'),
     } as unknown as XLNModule, { runtimeId, bundles: [], metadataBundle: { signers: [] } } as unknown as RuntimeRecoveryCandidate);
@@ -567,11 +568,16 @@ test('a restored wallet with a held seat reads the chain before it can sign', as
   };
   const { restored, steps } = await restore(async () => undefined);
   await restored;
-  expect(steps).toEqual(['store', 'close', 'watch', 'drain', 'open']);
+  // The hold may end in the first frame after the fence opens, and the output of that frame needs the network.
+  expect(steps).toEqual(['store', 'close', 'watch', 'drain', 'network', 'open']);
 
   const failed = await restore(async () => { throw new Error('RPC_UNREACHABLE'); });
   await expect(failed.restored).rejects.toThrow('RPC_UNREACHABLE');
   expect(failed.steps).toEqual(['store', 'close', 'watch', 'drain', 'stop', 'close wal', 'close infra']);
+
+  const offline = await restore(async () => undefined, 0, null);
+  await expect(offline.restored).rejects.toThrow('RUNTIME_P2P_START_FAILED');
+  expect(offline.steps).toEqual(['store', 'close', 'watch', 'drain', 'network', 'stop', 'close wal', 'close infra']);
 
   // A seat that the chain has already replaced asks nobody, so its wallet does not wait for the chain.
   const replaced = await restore(async () => { throw new Error('RPC_UNREACHABLE'); }, null);
