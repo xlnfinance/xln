@@ -14,6 +14,7 @@ import { DEMO_STORY } from '../../../../frontend/src/lib/network3d/timeline/demo
 import { leadSentence } from '../../../../frontend/src/lib/network3d/timeline/networkCaption';
 import { accountsOfStep, resolveNetworkCueFocus } from '../../../../frontend/src/lib/network3d/timeline/networkCueFocus';
 import { changedAccounts } from '../../../../frontend/src/lib/network3d/timeline/moneyPicture';
+import { deriveNetworkStepMotion, reachedChain } from '../../../../frontend/src/lib/network3d/timeline/networkStepMotion';
 import { parseNetworkTrail, trailNetworkTimelineSource } from '../../../../frontend/src/lib/network3d/timeline/networkTimelineSource';
 import { accountsOf } from '../../../../frontend/src/lib/network3d/timeline/presentationStage';
 import { moneyScale, stageUnit } from '../../../../frontend/src/lib/view/panels/graph3d/graph3d-stage';
@@ -182,17 +183,23 @@ describe('one step, one story', () => {
     for (const { trail } of DEMO_STORY) {
       const source = trailNetworkTimelineSource(parseNetworkTrail(readFileSync(`frontend/static/demo-trails/${trail}.json`, 'utf8')));
       const still = source.still!();
-      const reached = new Set((await source.readActivity(1, 1_000)).filter(({ rawType, type }) => rawType === 'j_broadcast' || type.startsWith('j_')).map(({ height }) => height));
+      const heights = (await source.readIndex()).frames.map(({ height }) => height);
+      const onChainAt = async (height: number): Promise<boolean> => {
+        const [previous, current] = await Promise.all([heights[heights.indexOf(height) - 1]!, height].map(async (at) => (
+          [projectRuntimeGraphFrame(await source.readGraphFrame(at), { runtimeId: source.runtimeId, adapterKind: 'browser' })]
+        )));
+        return reachedChain(deriveNetworkStepMotion({ key: '', previous: previous!, current: current!, activity: await source.readActivity(height, height) }));
+      };
       const all = presentationNetworkMachine(compileNetworkMachine([await source.readIndex()], { ...DEFAULT_NETWORK_MACHINE_CONFIG, cues: source.cues ?? [] }), new Set()).steps;
       const story = await openChapter(trail);
-      story.slice(1).forEach(({ step, cue }, index) => {
+      for (const [index, { step, cue }] of story.slice(1).entries()) {
         expect(!still.has(step.event.height) || cue !== story[index]!.cue, `${trail} h${step.event.height}`).toBe(true);
         // Regression: an account that opened an empty currency lane counted as a change that nobody could see.
         const drawn = ({ table }: Step) => JSON.stringify([table.accounts.map(({ left, right, parts, settings }) => [left.id, right.id, settings.disputed, parts.map((part) => ({ ...part, amount: String(part.amount) }))]), securedOn(table).toString(), table.debts.map(({ picture }) => picture)]);
         const seen = drawn(story[index + 1]!) !== drawn(story[index]!);
-        const onChain = reached.has(step.event.height) || story[index + 1]!.table.state.banks.length !== story[index]!.table.state.banks.length;
+        const onChain = await onChainAt(step.event.height) || story[index + 1]!.table.state.banks.length !== story[index]!.table.state.banks.length;
         expect(seen || onChain || cue !== story[index]!.cue, `${trail} h${step.event.height} shows nothing new`).toBe(true);
-      });
+      }
       const told = new Set(story.map(({ step }) => step.event.height));
       const folded = all.filter(({ event }) => !told.has(event.height));
       expect(folded.length, trail).toBeGreaterThan(0);
