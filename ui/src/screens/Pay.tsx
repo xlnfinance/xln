@@ -232,7 +232,10 @@ export function Pay() {
 		};
 	}, [activeHandle, known, local]);
 
+	const openingHub = useApp(s => s.openingFirstHub.includes(self));
 	const { target, ambiguous } = resolvePayRecipient(toText, pickedEntityId, known, local ? null : handleResolution);
+	// One page of a long list proves nothing about the other pages.
+	const hubMissing = networkKnown && wallet.accountsPage?.nextCursor == null && needsHub(wallet.accounts, target);
 	const descriptionLocked = invoice !== null && invoiceNote(invoice).locked;
 	const validTarget = Boolean(target);
 	const selfPayment = Boolean(target && target.toLowerCase() === self.toLowerCase());
@@ -715,12 +718,14 @@ export function Pay() {
 							routes={usable} timings={timings} selected={selected} manual={Boolean(manualPath)}
 							manualUnavailable={manualUnavailable} onSelect={setManualPath} decimals={meta.decimals}
 							symbol={meta.symbol} nameOf={nameOf} instant={deliveryMode === 'instant'} sending={sending} />
-						{networkKnown && needsHub(wallet.accounts, target) ? (
+						{hubMissing ? (
 							<p className="note pay-empty" role="status">
-								To pay other people you first need an account with a hub.{' '}
-								<button type="button" className="btn sm" onClick={() => setChoosingHub(true)} data-testid="pay-choose-hub">
-									Choose a hub
-								</button>
+								{openingHub ? 'Connecting your hub account…' : <>
+									To pay other people you first need an account with a hub.{' '}
+									<button type="button" className="btn sm" onClick={() => setChoosingHub(true)} data-testid="pay-choose-hub">
+										Choose a hub
+									</button>
+								</>}
 							</p>
 						) : !usable.length && (quoting && !amountError && validTarget && parsedAmount && !routeError ? <Loading rows={2} label="Finding routes…" /> : (
 							<p className="note pay-empty" role="status">
