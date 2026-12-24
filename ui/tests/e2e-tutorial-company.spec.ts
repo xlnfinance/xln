@@ -497,7 +497,9 @@ test(
       await expect(sheet).toBeHidden({ timeout: 15_000 });
       const account = phone.getByTestId('boardroom-proposal-row');
       await expect(account).toHaveCount(1, { timeout: 20_000 });
-      await expect(account.getByTestId('boardroom-draft-text')).toHaveText(/^Open an account with .*It may owe us up to 500\.00 USDC \(#1\)\.$/);
+      await expect(account.getByTestId('boardroom-draft-text')).toHaveText(
+        /^Open an account with .*It may owe us up to 500\.00 USDC \(#1\)\.Let .* owe us up to \$500 in all tokens together\.$/,
+      );
       await expect(page.getByTestId('account-row')).toHaveCount(0);
       await account.getByTestId('vote-yes').click();
       await phone.getByTestId('nav-home').locator('visible=true').first().click();
