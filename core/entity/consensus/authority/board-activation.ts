@@ -248,9 +248,13 @@ export const isFrameOfOtherBoard = (
   replica: EntityReplica,
   blocks: readonly JurisdictionEventBlock[],
 ): boolean => {
-  const next = getNextAuthority(env, replica);
+  const { lockedQC, memberSync, state } = replica;
+  // A held seat still judges the frame that it voted to commit, when it knows its own votes. Its device lost the
+  // executed frame in a restart, and the hold ends only after that frame: no seat may start the new board before it.
+  const finishesOwnVote = memberSync?.knowsOwnVotes === true && lockedQC?.height === state.height + 1;
+  const next = finishesOwnVote ? resolveNextAuthority(env, replica) : getNextAuthority(env, replica);
   if (next.stalled) return true;
-  const { height, keepsBoard } = getLastActivation(env, replica.state, blocks);
+  const { height, keepsBoard } = getLastActivation(env, state, blocks);
   if ((keepsBoard ? null : height) === next.activationHeight) return false;
   return getHeldQC(replica) !== undefined || height <= (getOpenActivations(replica).at(-1)?.height ?? 0);
 };
