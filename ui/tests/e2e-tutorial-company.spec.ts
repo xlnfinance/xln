@@ -133,7 +133,7 @@ test(
     await expect(boardroom.getByTestId('boardroom-resolution-input')).toBeFocused();
     const rotate = boardroom.getByTestId('boardroom-toggle-rotation');
     await rotate.click();
-    await expect(boardroom.getByLabel('Director 1 address')).toHaveValue(signer);
+    await expect(boardroom.getByTestId('board-director-1')).toHaveAttribute('data-value', signer);
     await expect(boardroom.getByLabel('Votes needed')).toHaveValue('1');
     await rotate.click();
     const company = page.getByTestId('organization-identity');
