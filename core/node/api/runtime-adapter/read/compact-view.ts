@@ -6,6 +6,7 @@ import type { JBatch, JBatchState, SentJBatch } from '../../../../jurisdiction/m
 import { J_BATCH_CONTRACT_LIMITS } from '../../../../jurisdiction/machine/batch/limits';
 
 import type { StorageAccountDoc, StorageEntityCoreDoc } from '../../../storage/types';
+import { normalizeEntityRef } from '../../../../support/boundary-guards';
 import { compareAscii } from '../../../../support/collections/sorted-map-index';
 import { copyAccountStateDomain } from '../../../../protocol/state/account-input-clone';
 import { accountLendingRisk, type LendingRisk } from '../../../../account/validation/lending-risk';
@@ -405,6 +406,20 @@ const compactJBatchStateForView = (state: JBatchState | undefined): JBatchState 
   return compactState;
 };
 
+/**
+ * The newest 20 orders between networks, and beside them every open order of this Entity's own, however old. The wallet
+ * lists them from here, and that list is where a person takes an order back. A hub serves thousands and sends the newest.
+ */
+const compactCrossSwapsForView = (
+  { entityId, crossJurisdictionSwaps: swaps }: RuntimeAdapterEntityCoreDoc,
+): RuntimeAdapterEntityCoreView['crossJurisdictionSwaps'] => {
+  const own = normalizeEntityRef(entityId);
+  return swaps && new Map([...swaps].filter(([, { source, target, status }], index) =>
+    index >= swaps.size - 20
+    || status !== 'settled' && status !== 'cancelled'
+      && [source.entityId, target.counterpartyEntityId].map(normalizeEntityRef).includes(own)));
+};
+
 export const compactEntityCoreForRemote = (core: RuntimeAdapterEntityCoreDoc): RuntimeAdapterEntityCoreView => {
   const compact: RuntimeAdapterEntityCoreView = {
     entityId: core.entityId,
@@ -444,7 +459,7 @@ export const compactEntityCoreForRemote = (core: RuntimeAdapterEntityCoreDoc): R
   const inDebtsByToken = compactDebtLedgerForView(core.inDebtsByToken);
   if (inDebtsByToken) compact.inDebtsByToken = inDebtsByToken;
   if (core.swapTradingPairs) compact.swapTradingPairs = core.swapTradingPairs.slice(0, 50);
-  const crossJurisdictionSwaps = compactMapTail(core.crossJurisdictionSwaps, 20);
+  const crossJurisdictionSwaps = compactCrossSwapsForView(core);
   if (crossJurisdictionSwaps) compact.crossJurisdictionSwaps = crossJurisdictionSwaps;
   // Orders the person signed and no hub has opened. One that never opens keeps its record, so the newest need more room.
   const crossJurisdictionAuthorizations = compactMapTail(core.crossJurisdictionAuthorizations, 100);

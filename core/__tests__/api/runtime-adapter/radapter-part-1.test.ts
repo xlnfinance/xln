@@ -2722,6 +2722,24 @@ test('cross-order reads the exact old order, omitting secrets and detaching comm
   expect(result.status).toBe('settled');
 });
 
+test('the wallet view carries an old open order behind many newer finished ones, and cuts what a hub serves', async () => {
+  const { env, replica, route } = makeCrossOrderReadFixture();
+  const other = `0x${'9'.repeat(64)}`;
+  const served = { source: { ...route.source, entityId: other }, target: { ...route.target, counterpartyEntityId: other } };
+  replica.state.crossJurisdictionSwaps = new Map<string, CrossJurisdictionSwapRoute>([
+    ['swap-0-own-finished', { ...route, orderId: 'swap-0-own-finished' }],
+    ['swap-1-own-open', { ...route, orderId: 'swap-1-own-open', status: 'resting' }],
+    ['swap-2-served-open', { ...route, ...served, orderId: 'swap-2-served-open', status: 'resting' }],
+    ...Array.from({ length: 20 }, (_, i): [string, CrossJurisdictionSwapRoute] =>
+      [`swap-3-new-${i}`, { ...route, orderId: `swap-3-new-${i}` }]),
+  ]);
+  const core = await resolveRuntimeAdapterRead<{
+    crossJurisdictionSwaps?: Map<string, CrossJurisdictionSwapRoute>;
+  }>({ env }, `entity/${entityId}`);
+  expect([...core.crossJurisdictionSwaps?.keys() ?? []].slice(0, 2)).toEqual(['swap-1-own-open', 'swap-3-new-0']);
+  expect(core.crossJurisdictionSwaps?.size).toBe(21);
+});
+
 test('the wallet view carries an order that is signed and not open yet', async () => {
   const { env, replica, route } = makeCrossOrderReadFixture();
   replica.state.crossJurisdictionAuthorizations = new Map([[route.orderId, { ...route, status: 'intent' }]]);
