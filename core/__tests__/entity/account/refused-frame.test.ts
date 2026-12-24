@@ -13,6 +13,7 @@ import { createDisputeProofHashWithNonce } from '../../../protocol/dispute/proof
 import { readEntityFrameEventMessages } from '../../../entity/frame-events';
 import { selectFinalProof } from '../../../entity/tx/handlers/dispute/finalize-proof';
 import { classifyEntityInputApplyFailure } from '../../../entity/tx/processing/invariant-errors';
+import { buildRuntimeActivityEvents } from '../../../node/api/public/activity-history';
 import { safeStringify } from '../../../protocol/serialization';
 import type { AccountDisputeHanko, AccountFrame, AccountReplica, AccountTx } from '../../../types/account';
 import {
@@ -32,6 +33,18 @@ const refusalKind = async (net: Net, sent: readonly Sent[], timestamp: number): 
     return `${classifyEntityInputApplyFailure(error)}:${(error as Error).message}`;
   }
 };
+
+/** What Activity of `reader` shows for the frames that it received, beside the facts that its engine recorded. */
+const activityOf = (reader: Party, sent: readonly Sent[]) => buildRuntimeActivityEvents({
+  height: 1,
+  timestamp: START,
+  runtimeInput: { runtimeTxs: [], entityInputs: sent.filter(({ to }) => to === reader.id)
+    .map(({ txs }) => ({ entityId: reader.id, signerId: reader.signer, entityTxs: txs })) },
+  logs: reader.events.map(({ eventName, data }, id) => ({
+    id, timestamp: START, level: 'info' as const, category: 'account' as const, message: eventName, data,
+  })),
+}, { entityId: reader.id, types: ['payment'] })
+  .flatMap(({ source, rawType, amount }) => source === 'runtime_input' ? [[rawType, amount]] : []);
 
 const onlyAck = (sent: readonly Sent[]): Sent[] => sent.map(({ to, txs }) => ({ to, txs: txs.map(tx => {
   if (tx.type !== 'accountInput' || tx.data.kind !== 'ack_frame') return tx;
@@ -793,8 +806,11 @@ describe.each(SIDES)('local USD credit-policy refusal and repayment for a $side 
         restart(user, hub);
       }
       const sent = await pay(net, user, hub, 1n, START + 3);
+      // Before the answer the frame looks like money that came.
+      expect(activityOf({ ...hub, events: [] }, sent)).toEqual([['direct_payment', '1']]);
       const refused = await deliver(net, sent, START + 4);
       expect(refusals(refused)).toHaveLength(1);
+      expect(activityOf(hub, sent)).toEqual([]);
       expect(await deliver(net, sent, START + 5)).toEqual(refused);
       expect(accountOf(hub, user).currentFrame.stateHash).toBe(paid.stateHash);
       // Repeated refusal + withdrawal must evict the over-cap intent without re-queueing
@@ -828,8 +844,11 @@ describe.each(SIDES)('local USD credit-policy refusal and repayment for a $side 
       data: { counterpartyEntityId: user.id, usdCreditLimitMinor: 0n, tokenHardLimits: { 1: 1_000n } },
     }], START + 2), START + 2);
     const locked = await propose(net, user, hub, [await lockTx([user, hub], TIMELOCK, 1n)], START + 3);
+    expect(activityOf({ ...hub, events: [] }, locked)).toEqual([['htlc_lock', '1']]);
     const refused = await deliver(net, locked, START + 4);
     expect(refusals(refused)).toHaveLength(1);
+    // The payee would otherwise wait for ever for a payment that its own limit refused.
+    expect(activityOf(hub, locked)).toEqual([]);
     await settle(net, refused, START + 5);
     expect(accountOf(user, hub).pendingFrame).toBeUndefined();
     expect(accountOf(user, hub).mempool).toEqual([]);
