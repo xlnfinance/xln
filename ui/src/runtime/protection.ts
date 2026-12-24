@@ -1,3 +1,4 @@
+import { siteOrigin } from '@xln/core/support/site-origin';
 import { isRecord } from '@xln/core/support/boundary-guards';
 import { isAddress } from 'ethers';
 import type { RuntimeReplica, TowerReceiptV1, XLNModule } from '@xln/core/node/api/public/runtime-module';
@@ -98,7 +99,7 @@ function watchedEntities(env: RuntimeReplica, seed: string): LastResortEntityCon
       ...(additionalSignerDerivationIndices.length > 1 ? { additionalSignerDerivationIndices } : {}),
       chainId,
       depositoryAddress,
-      rpcUrl: new URL(rpc, window.location.origin).toString(),
+      rpcUrl: new URL(rpc, siteOrigin()).toString(),
       entityState: replica.state,
     };
   });

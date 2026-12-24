@@ -1,3 +1,4 @@
+import { siteOrigin } from '../../../../core/support/site-origin';
 export type XlnAssistantRole = 'system' | 'user' | 'assistant';
 
 export type XlnAssistantMessage = Readonly<{
@@ -52,7 +53,7 @@ async function responseError(response: Response): Promise<Error> {
 }
 
 export async function loadXlnAssistantCatalog(signal?: AbortSignal): Promise<XlnAssistantCatalog> {
-  const response = await fetch('/api/assistant/models', {
+  const response = await fetch(`${siteOrigin()}/api/assistant/models`, {
     cache: 'no-store',
     ...(signal ? { signal } : {}),
   });
@@ -81,7 +82,7 @@ export async function streamXlnAssistantReply(input: Readonly<{
   onContent: (content: string) => void;
   signal?: AbortSignal;
 }>): Promise<string> {
-  const response = await fetch('/api/assistant/chat', {
+  const response = await fetch(`${siteOrigin()}/api/assistant/chat`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ model: input.model, messages: input.messages }),

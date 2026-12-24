@@ -1,3 +1,4 @@
+import { siteOrigin } from '@xln/core/support/site-origin';
 import { useEffect, useState } from 'react';
 import type { CompiledClause } from '@xln/core/runtime/clause-lab/types';
 import { readJson } from '../runtime/http';
@@ -37,7 +38,7 @@ export function ClauseLab() {
     void loadClauseTemplates().then(items => {
       setTemplates(items); if (items[0]) selectTemplate(items[0].id, items);
     }).catch(error => setError(words(error)));
-    void fetch('/api/assistant/models').then(readJson).then(result => {
+    void fetch(`${siteOrigin()}/api/assistant/models`).then(readJson).then(result => {
       const rows = result['models']; if (!Array.isArray(rows)) throw new Error('It sent no list of models.');
       const ids = rows.map(row => String(row.id)); setModels(ids); setModel(ids[0] ?? '');
     }).catch(error => setNotice('The AI does not answer: ' + words(error)));

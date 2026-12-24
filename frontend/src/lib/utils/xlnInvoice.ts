@@ -1,3 +1,4 @@
+import { siteOrigin } from '../../../../core/support/site-origin';
 import { parseTokenAmountInput, tokenAmountInputErrorMessage } from '../components/Entity/assets/token-amount-input';
 import { cutText } from './format';
 
@@ -45,10 +46,10 @@ export function normalizeXlnHandle(input: string): string | null {
   return HANDLE_BODY_RE.test(lower) ? lower : null;
 }
 
-/** A link is ours when it points at xln.finance, at this machine, or at the address this wallet is served from. */
+/** A link is ours when it points at xln.finance, at this machine, or at the site of this wallet. */
 const isAllowedWalletOrigin = (url: URL): boolean => {
   if (url.origin === CANONICAL_WALLET_ORIGIN) return true;
-  if (typeof window !== 'undefined' && isHttpUrl(url.href) && url.origin === window.location?.origin) return true;
+  if (typeof window !== 'undefined' && isHttpUrl(url.href) && url.origin === siteOrigin()) return true;
   const isLoopback = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
   return isLoopback && (url.protocol === 'http:' || url.protocol === 'https:');
 };

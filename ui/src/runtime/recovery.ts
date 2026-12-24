@@ -9,6 +9,7 @@
  * the wallet-local parts: which towers the person picked and the HTTP call.
  *
  */
+import { siteOrigin } from '@xln/core/support/site-origin';
 import { compareWithCopy } from '@xln/core/node/storage/recovery/bundle/compare';
 import { buildTowerRequestUrl } from '@xln/core/node/storage/recovery/discovery/tower-http';
 import type { RuntimeRecoveryCandidate } from '@xln/core/node/storage/recovery/discovery/types';
@@ -114,8 +115,8 @@ export function normalizeTowerUrl(value: string): string {
  * one (the dev stand runs its own on 127.0.0.1:9100).
  */
 export function defaultTowerUrl(): string {
-  const hostname = window.location.hostname.toLowerCase();
-  return ['localhost', '127.0.0.1', '[::1]'].includes(hostname) ? '' : window.location.origin;
+  const site = siteOrigin();
+  return ['localhost', '127.0.0.1', '[::1]'].includes(new URL(site).hostname) ? '' : site;
 }
 
 export function towerRequestUrl(towerUrl: string, towerPath: string): string {

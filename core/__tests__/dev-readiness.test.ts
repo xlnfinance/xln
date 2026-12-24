@@ -12,6 +12,7 @@ import {
 import { verifyHelloAuth } from '../node/network/p2p/auth/hello-auth';
 import { deserializeWsMessage, serializeWsMessage } from '../node/network/p2p/ws-protocol';
 import { areHubChildrenReady } from '../node/orchestrator/hub/hub-mesh-readiness';
+import { XLN_EXTENSION_ORIGIN } from '../support/site-origin';
 import { relayAudienceFromWebUrl, resolveConfiguredRelayAudience } from '../node/orchestrator/mesh/relay-audience';
 import { resolveOrchestratorRelayUpgradeData } from '../node/orchestrator/support/runtime-support';
 
@@ -68,6 +69,11 @@ test('relay proxy selects only exact configured HTTP and HTTPS browser audiences
     origin: null,
     configuredAudiences: audiences,
   })).toBe('ws://127.0.0.1:8082/relay');
+
+  // Our Chrome extension reaches a relay by the address of the site. Another extension gets no answer.
+  const fromExtension = { requestUrl: 'https://xln.finance/relay', configuredAudiences: new Set(['wss://xln.finance/relay']) };
+  expect(resolveConfiguredRelayAudience({ ...fromExtension, origin: XLN_EXTENSION_ORIGIN })).toBe('wss://xln.finance/relay');
+  expect(resolveConfiguredRelayAudience({ ...fromExtension, origin: 'chrome-extension://' + 'a'.repeat(32) })).toBeNull();
 
   // Non-browser TLS-proxied client (CLI daemon / OTC bot, no Origin) via loopback nginx.
   const prodAudiences = new Set(['ws://127.0.0.1:8080/relay', 'wss://xln.finance/relay']);

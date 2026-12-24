@@ -1,5 +1,6 @@
 import { HubListUnavailable, loadHubDirectory, type HubDirectoryEntry } from '@xln/frontend/lib/utils/onboarding/hub-directory';
 import { forgetPaymentTerminalCursor } from '@xln/frontend/lib/stores/network/paymentTerminalMonitor';
+import { siteOrigin } from '@xln/core/support/site-origin';
 import { sameJurisdictionIdentity } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
 import { assertDemoNetwork, newTestWalletPhrase } from '@xln/frontend/lib/config/demo-accounts';
 import { hasPasswordVault } from '@xln/frontend/lib/security/passwordVault';
@@ -218,7 +219,7 @@ export async function loadStackJurisdictions(apiBase: string): Promise<StackJuri
 }
 
 /** Null only when discovery succeeds with no active jurisdictions. */
-export async function detectStack(apiBase: string = window.location.origin, restart?: TestnetRestart): Promise<Stack | null> {
+export async function detectStack(apiBase: string = siteOrigin(), restart?: TestnetRestart): Promise<Stack | null> {
   // One deadline for discovery. An offline or failed catalog needs no Hub lookup.
   const signal = AbortSignal.timeout(8_000);
   const jurisdictionsPayload = await fetchJurisdictions(apiBase, signal);
@@ -234,7 +235,7 @@ export async function detectStack(apiBase: string = window.location.origin, rest
   });
   const preflight = await reconcileRetiredTestnetPayload(jurisdictionsPayload, {
     development: import.meta.env.DEV,
-    hostname: window.location.hostname,
+    hostname: new URL(siteOrigin()).hostname,
   }, {}, restart);
   useApp.setState({ networks });
   return { apiBase, relayUrl: relayUrlFor(socketOrigin(apiBase)), jurisdiction, jurisdictions, jurisdictionsPayload, preflight, hubs: hubs ?? [], ...(hubs ? {} : { hubsUnavailable: true }) };
@@ -450,7 +451,7 @@ export async function resumeWalletChainCatchup(
       wait: poll => waitFor(poll, 'chain catch-up', Number.POSITIVE_INFINITY, CHAIN_CATCHUP_POLL_MS),
       startTransport: async () => {
         if (!xln.getP2P(env)) {
-          const relayUrl = stack?.relayUrl ?? relayUrlFor(socketOrigin(window.location.origin));
+          const relayUrl = stack?.relayUrl ?? relayUrlFor(socketOrigin(siteOrigin()));
           xln.startP2P(env, { signerId: String(env.runtimeId), relayUrls: [relayUrl], gossipPollMs: 2_000 });
         }
         // Let the restored outbox dial its recipients before waking the writer.

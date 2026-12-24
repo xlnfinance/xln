@@ -1,3 +1,4 @@
+import { siteOrigin } from '../../../../core/support/site-origin';
 import type { XlnAssistantMessage } from './xln-assistant-client';
 
 type DocsEntry = Readonly<{
@@ -125,11 +126,11 @@ export function describeXlnGuideRoute(pathname: string): string {
 }
 
 function docsUrl(path: string): string {
-  return `/docs-catalog/${path.split('/').map(encodeURIComponent).join('/')}`;
+  return `${siteOrigin()}/docs-catalog/${path.split('/').map(encodeURIComponent).join('/')}`;
 }
 
 export async function loadXlnGuideGrounding(query: string, pathname: string, signal?: AbortSignal): Promise<string> {
-  const manifestResponse = await fetch('/docs-catalog/manifest.json', {
+  const manifestResponse = await fetch(`${siteOrigin()}/docs-catalog/manifest.json`, {
     cache: 'force-cache',
     ...(signal ? { signal } : {}),
   });

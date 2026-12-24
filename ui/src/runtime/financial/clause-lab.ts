@@ -1,19 +1,20 @@
+import { siteOrigin } from '@xln/core/support/site-origin';
 import { isRecord } from '@xln/core/support/boundary-guards';
 import type { CompiledClause } from '@xln/core/runtime/clause-lab/types';
 import { getJson, postJson } from '../http';
 
 export type ClauseTemplate = { id: string; name: string; contractName: string; description: string; source: string };
 export const loadClauseTemplates = async (): Promise<ClauseTemplate[]> => {
-  const response = await getJson('/api/clause-lab/templates', {}, window.location.origin);
+  const response = await getJson('/api/clause-lab/templates', {}, siteOrigin());
   return response['templates'] as ClauseTemplate[];
 };
 export const compileClause = async (source: string, contractName: string): Promise<CompiledClause> => {
-  const response = await postJson('/api/clause-lab/compile', { source, contractName }, 30_000, window.location.origin);
+  const response = await postJson('/api/clause-lab/compile', { source, contractName }, 30_000, siteOrigin());
   return response['artifact'] as CompiledClause;
 };
 /** AI writes Solidity; React renders only the compiled typed argument schemas. */
 export const generateClauseSource = async (rules: string, model: string, template: ClauseTemplate): Promise<string> => {
-  const response = await fetch('/api/assistant/chat', { method: 'POST',
+  const response = await fetch(`${siteOrigin()}/api/assistant/chat`, { method: 'POST',
     headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(120_000),
     body: JSON.stringify({ model, messages: [
       { role: 'system', content: 'Return Solidity source only, without markdown. Contract name CustomClause. Preserve the exact applyBatch ABI and schema methods from the template. Constructorless and stateless, only import WideMath.sol. Use Int768/WideMath for arithmetic and tokenIds for token lookup. paramsSchema/leftArgsSchema/rightArgsSchema return JSON arrays of {name,type,label}; these create the React argument form. No JavaScript or frontend code. Parameters are signed; late arguments are untrusted evidence. Explain rules briefly in Solidity comments. Template:\n' + template.source },

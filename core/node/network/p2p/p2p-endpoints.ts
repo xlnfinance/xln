@@ -55,7 +55,7 @@ export const sameWsUrl = (left: string | null, right: string | null): boolean =>
 export const isBrowserDirectWsEndpointAllowed = (endpoint: string): boolean => {
   if (typeof window === 'undefined') return true;
   const pageProtocol = String(window.location?.protocol || '').toLowerCase();
-  if (pageProtocol !== 'https:') return true;
+  if (pageProtocol !== 'https:' && pageProtocol !== 'chrome-extension:') return true;
   try {
     const parsed = new URL(endpoint);
     if (parsed.protocol === 'wss:') return true;

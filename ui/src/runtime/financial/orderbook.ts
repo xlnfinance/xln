@@ -1,3 +1,4 @@
+import { siteOrigin } from '@xln/core/support/site-origin';
 import { useEffect, useMemo, useState } from 'react';
 import type { StorageEntityCoreDoc } from '@xln/core/node/storage/types';
 import type { RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
@@ -113,7 +114,7 @@ function useRelayBook(input: {
     setSnapshot(null);
     const resolution = resolveOrderbookRelayWsUrl(
       input.relayUrl,
-      input.pageLocation ?? (typeof window === 'undefined' ? null : window.location),
+      input.pageLocation ?? (typeof window === 'undefined' ? null : new URL(siteOrigin())),
     );
     if (!resolution.url) {
       setStatus('unavailable');

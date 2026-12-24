@@ -18,6 +18,8 @@ const serveFile = async (root: string, relative: string, head: boolean): Promise
   const file = Bun.file(path);
   if (!(await file.exists())) return null;
   return new Response(head ? null : file, { headers: {
+    // The wallet in our Chrome extension reads these public files from its own origin.
+    ...(relative === 'release.json' || relative.startsWith('docs-catalog/') ? { 'access-control-allow-origin': '*' } : {}),
     'content-type': MIME_TYPES[extname(path)] ?? 'application/octet-stream',
     'cache-control': isContentHashedAsset(relative)
       ? 'public, max-age=31536000, immutable'

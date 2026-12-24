@@ -99,3 +99,14 @@ test('a deployed server hands out recorded test runs and can never start one', a
   const deployed = ['core/node/orchestrator/orchestrator.ts', 'core/node/api/server/index.ts', 'core/node/api/server/static-assets.ts'];
   for (const file of deployed) expect(readFileSync(file, 'utf8')).not.toContain('qa/flow/');
 });
+
+test('another origin may read the release record and the public documents, not the wallet', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'xln-public-files-')); roots.push(root);
+  mkdirSync(join(root, 'docs-catalog'));
+  for (const name of ['release.json', 'docs-catalog/manifest.json', 'index.html']) writeFileSync(join(root, name), '{}');
+  const allowed = async (path: string) =>
+    (await serveStaticApp(new Request('http://localhost:8080' + path), path, root, root))?.headers.get('access-control-allow-origin');
+  expect(await allowed('/ui/release.json')).toBe('*');
+  expect(await allowed('/docs-catalog/manifest.json')).toBe('*');
+  expect(await allowed('/ui/')).toBeNull();
+});

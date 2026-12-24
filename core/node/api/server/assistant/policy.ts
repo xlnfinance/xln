@@ -1,3 +1,4 @@
+import { XLN_EXTENSION_ORIGIN } from '../../../../support/site-origin';
 import { parseAllowedAssistantModels } from './input';
 
 export type AssistantProxyConfig = Readonly<{
@@ -71,7 +72,9 @@ export const normalizeAssistantClientId = (value: string): string =>
     .replace(/[^a-zA-Z0-9:._-]/g, '')
     .slice(0, 96) || 'direct';
 
+/** The wallet of this site, on its own page or in our Chrome extension, whose Origin no other page can send. */
 export const isSameOriginAssistantRequest = (request: Request): boolean => {
+  if (request.headers.get('origin') === XLN_EXTENSION_ORIGIN) return true;
   const fetchSite = request.headers.get('sec-fetch-site');
   if (fetchSite === 'cross-site') return false;
   // Browsers own Sec-Fetch-Site. Trust its same-origin verdict even when a dev or

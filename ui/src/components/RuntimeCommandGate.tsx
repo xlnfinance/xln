@@ -1,3 +1,4 @@
+import { siteOrigin } from '@xln/core/support/site-origin';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { loadRuntimeIncident, type IncidentLookup } from '@xln/frontend/lib/debug/runtime-incident';
@@ -14,7 +15,7 @@ function IncidentEvidence({ runtimeId }: { runtimeId: string }) {
     const controller = new AbortController();
     // Use the serving orchestrator, never forward a remote daemon capability.
     // The registry independently authorizes every request.
-    void loadRuntimeIncident(window.location.origin, runtimeId, controller.signal).then(
+    void loadRuntimeIncident(siteOrigin(), runtimeId, controller.signal).then(
       value => {
         if (!controller.signal.aborted) setResult(value);
       },

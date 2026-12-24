@@ -14,6 +14,7 @@ import { loadJurisdictionsAsync } from './jurisdiction-loader';
 import { createStructuredLogger } from '../../../support/logger';
 import { parseRebalancePolicyUsd } from '../../../extensions/rebalance/usd';
 import { isBrowser } from '../../../support/platform-crypto';
+import { siteOrigin } from '../../../support/site-origin';
 
 const jurisdictionConfigLog = createStructuredLogger('runtime.jurisdiction_config');
 
@@ -71,15 +72,15 @@ async function loadJurisdictionConfigs(): Promise<Map<string, JurisdictionConfig
 
     // Handle relative URLs in browser
     if (isBrowser && rpcUrl?.startsWith('/')) {
-      rpcUrl = `${window.location.origin}${rpcUrl}`;
+      rpcUrl = `${siteOrigin()}${rpcUrl}`;
     } else if (isBrowser && rpcUrl?.startsWith(':')) {
       const port = parseInt(rpcUrl.slice(1));
-      const isLocalhost = window.location.hostname === 'localhost';
-      if (isLocalhost) {
-        rpcUrl = new URL('/rpc', window.location.origin).toString();
+      const site = new URL(siteOrigin());
+      if (site.hostname === 'localhost') {
+        rpcUrl = new URL('/rpc', site).toString();
       } else {
         const actualPort = port + 10000;
-        rpcUrl = `${window.location.protocol}//${window.location.hostname}:${actualPort}`;
+        rpcUrl = `${site.protocol}//${site.hostname}:${actualPort}`;
       }
     } else if (!isBrowser && rpcUrl?.startsWith(':')) {
       rpcUrl = `http://localhost${rpcUrl}`;

@@ -10,6 +10,7 @@
 import { resolveNativeTransportHost } from './native-host';
 import { decodeNetworkLogo, type NetworkLogo } from './network-logo';
 import { isBrowser } from '../../../support/platform-crypto';
+import { siteOrigin } from '../../../support/site-origin';
 import { errorMessage } from '../../../support/boundary-guards';
 import { RpcTransportUnavailableError } from '../../../protocol/errors/j-adapter-failure';
 import { readJurisdictionsText, resolveJurisdictionsJsonPath } from '../jurisdictions-path';
@@ -121,7 +122,7 @@ const requireText = (value: unknown, code: string): string => {
 };
 
 const requireNativeHost = (value: unknown, code: string): string => {
-  const host = resolveNativeTransportHost(requireString(value, code), isBrowser ? window.location.origin : undefined);
+  const host = resolveNativeTransportHost(requireString(value, code), isBrowser ? siteOrigin() : undefined);
   if (host !== host.trim() || !URL.canParse(host)) throw new Error(code);
   const url = new URL(host);
   if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.username || url.password || host.includes('#')) {
@@ -452,7 +453,7 @@ export function loadJurisdictions(): JurisdictionsData {
 const fetchBrowserJurisdictions = async (signal: AbortSignal): Promise<Response> => {
   let response: Response;
   try {
-    response = await fetch(`/api/jurisdictions?ts=${Date.now()}`, {
+    response = await fetch(`${siteOrigin()}/api/jurisdictions?ts=${Date.now()}`, {
       signal,
       cache: 'no-store',
       headers: { 'cache-control': 'no-cache' },

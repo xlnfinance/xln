@@ -1,3 +1,4 @@
+import { siteOrigin } from '@xln/core/support/site-origin';
 import { useApp } from './store';
 
 declare const __XLN_STACK_ORIGIN__: string;
@@ -5,8 +6,8 @@ declare const __XLN_STACK_ORIGIN__: string;
 /**
  * HTTP origin of the runtime this wallet talks to. A remote vault derives it
  * from the WebSocket URL the way the SvelteKit frontend does; an embedded
- * runtime (brainvault, mnemonic) uses the page origin, the stack that serves it, so the
- * page origin is the only candidate and callers must expect 404s there.
+ * runtime (brainvault, mnemonic) uses the site of this page, the stack that serves it, so the
+ * site is the only candidate and callers must expect 404s there.
  */
 export function resolveApiBase(): string {
 	const state = useApp.getState();
@@ -22,7 +23,7 @@ export function resolveApiBase(): string {
 	}
 	// Embedded wallets use the serving stack's proxy. This also preserves the
 	// browser's same-origin authority for compiler and AI requests.
-	return window.location.origin;
+	return siteOrigin();
 }
 
 /**
@@ -31,7 +32,7 @@ export function resolveApiBase(): string {
  * primary network, under its own label.
  */
 export function resolveSiteBase(): string {
-	return window.location.origin;
+	return siteOrigin();
 }
 
 const NO_API = 'The runtime has no HTTP API at this address';
