@@ -235,8 +235,9 @@ export function Lending() {
 	const signedPositions = hub && !state && stateError ? signedLendingPositions(hub, tokenId) : [];
 	const stands = (request: LendingRequest): boolean => hub !== null && request.termId !== 'credit' &&
 		hasBorrowingFacility(state, { entityId: wallet.entityId, tokenId: request.tokenId, termId: request.termId, hubJNonce: hub.doc.state.jNonce }, request.amount, Date.now());
-	const requestStatus = openRequest && hub
-		? loanRequestText(state, openRequest, !stateError, request => bankAnswerText(request, hub.label, tokenCatalog, stands(request)))
+	const bankName = hub?.label ?? 'the bank';
+	const requestStatus = openRequest
+		? loanRequestText(state, openRequest, !stateError, request => bankAnswerText(request, bankName, tokenCatalog, stands(request)))
 		: null;
 	const needsApproval = side === 'borrow' && state && hub && borrowPreview?.ok &&
 		!hasBorrowingFacility(
@@ -261,7 +262,7 @@ export function Lending() {
 			<BankRequests wallet={wallet} />
 			{wallet.frame?.activeEntity?.core.profile?.isHub === true && <BankLendingPolicy wallet={wallet} />}
 			{loanSheet === 'review' && loanTerms && <LoanReview terms={loanTerms} meta={meta} notice={creditDecision} busy={busy} onConfirm={() => void submit()} onClose={() => setLoanSheet('closed')} />}
-			{loanSheet === 'sent' && openRequest && requestStatus && <LoanReceipt loan={myLoans.find(loan => loan.requestId === openRequest.id && loan.status !== 'opening')} meta={meta} hubLabel={hub?.label ?? 'the bank'}
+			{loanSheet === 'sent' && openRequest && requestStatus && <LoanReceipt loan={myLoans.find(loan => loan.requestId === openRequest.id && loan.status !== 'opening')} meta={meta} hubLabel={bankName}
 				status={requestStatus} onClose={() => setLoanSheet('closed')} />}
 			<div className="two-col">
 				<div>
