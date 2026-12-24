@@ -85,7 +85,7 @@ const contractSizes: Record<string, { runtimeBytes: number; marginBytes: number 
   });
 }
 
-// Pillar 2: Foundry 22/22 Adversarial & Invariant Suites
+// Pillar 2: Foundry Adversarial & Invariant Suites
 {
   const res = await runCmd(['forge', 'test', '--summary'], resolve(ROOT, 'jurisdictions'));
   const summaryIdx = res.stdout.lastIndexOf('| Test Suite');
@@ -154,7 +154,7 @@ const contractSizes: Record<string, { runtimeBytes: number; marginBytes: number 
   });
 }
 
-// Pillar 6: Full 45/45 Repository Security, FinTS & Contract Governance Checks
+// Pillar 6: Full Repository Security, FinTS & Contract Governance Checks
 if (!skipFullCheck) {
   const res = await runCmd(['bun', 'run', 'check']);
   results.push({
@@ -162,11 +162,11 @@ if (!skipFullCheck) {
     label: 'Full bun run check (FinTS/Governance/Types)',
     ok: res.ok,
     ms: res.ms,
-    summary: res.ok ? '45/45 gates GREEN' : (res.stderr.trim().slice(-200) || res.stdout.trim().slice(-200)),
+    summary: res.ok ? 'PASS' : (res.stderr.trim().slice(-200) || res.stdout.trim().slice(-200)),
   });
 }
 
-// Pillar 7: Security Audit Pack (8 AST/Governance/Hanko/Canonical scans)
+// Pillar 7: Security Audit Pack (AST/Governance/Hanko/Canonical scans)
 {
   const res = await runCmd(['bun', 'run', 'security:audit-pack']);
   results.push({
@@ -174,7 +174,7 @@ if (!skipFullCheck) {
     label: 'Security Audit Pack (AST/Hanko/Gov)',
     ok: res.ok,
     ms: res.ms,
-    summary: res.ok ? '8/8 scans passed' : (res.stderr.trim().slice(-200) || res.stdout.trim().slice(-200)),
+    summary: res.ok ? 'PASS' : (res.stderr.trim().slice(-200) || res.stdout.trim().slice(-200)),
   });
 }
 
