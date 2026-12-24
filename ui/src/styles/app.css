@@ -2042,6 +2042,10 @@ textarea.input.boxed {
 	flex: none;
 }
 
+/* The accent of the page can be as dark as this card. */
+.batch button.more {
+	color: var(--ink);
+}
 .gas > .more {
 	min-height: 44px;
 	text-decoration: underline;

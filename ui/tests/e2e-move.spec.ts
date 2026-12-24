@@ -154,6 +154,8 @@ test(`Move ${isLeft ? 'LEFT' : 'RIGHT'} refuses an unfunded reserve, then conser
   await page.getByTestId('move-amount').fill('100');
   await expect(page.getByTestId('move-draft')).toBeEnabled();
   await page.getByTestId('move-draft').click();
+  // The J-batch is a dark card on every page: what is white on it reads, and the accent of a light page does not.
+  await expect(page.getByTestId('gas-own')).toHaveCSS('color', 'rgb(255, 255, 255)');
   await signBatch(page);
   await page.getByTestId('nav-home').locator('visible=true').first().click();
   await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 15_000 });
