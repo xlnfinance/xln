@@ -3585,10 +3585,32 @@ fn protect_inbound_payment_timeouts(
     Ok(())
 }
 
-/// TS `refusedSavingsDeposits`: the deposits that this bank never countersigns, with the reason.
-/// The saver cannot take a signed deposit back alone, so the Account answers it like a late
-/// frame. All are judged in order on the state from before the frame.
-fn refused_savings_deposits(
+/// Why this hub does not take a Trusted payment (TS `trustedPaymentAdmissionError`). Taken, it
+/// would owe the payee money that it cannot pass on.
+fn trusted_payment_refusal(
+    accounts: &mut ResidentConsensusEngine,
+    payee: &str,
+    taken: &mut BTreeMap<AccountId, usize>,
+) -> Result<Option<&'static str>, ResidentEntityError> {
+    let payee = account_id(payee)?;
+    let Some(status) = accounts
+        .account_status(payee, vec![])?
+        .filter(|status| status.active)
+    else {
+        return Ok(Some("TRUSTED_PAYEE_ACCOUNT_UNAVAILABLE"));
+    };
+    let count = taken.entry(payee).or_default();
+    if *count >= status.held_forward_room {
+        return Ok(Some("TRUSTED_PAYEE_QUEUE_FULL"));
+    }
+    *count += 1;
+    Ok(None)
+}
+
+/// TS `refusedAccountFrames`: the savings deposits and Trusted payments that this bank never
+/// countersigns, with the reason. The payer cannot take a signed frame back alone, so the Account
+/// answers it like a late frame. All are judged in order on the state from before the frame.
+fn refused_account_frames(
     accounts: &mut ResidentConsensusEngine,
     state: &EntityStateSlice,
     rows: &[xln_rscore_batch::AccountInputRow],
@@ -3596,6 +3618,7 @@ fn refused_savings_deposits(
     use crate::lendbook::state::{find, number};
     let mut refused = BTreeMap::new();
     let mut opened = BTreeSet::new();
+    let mut taken = BTreeMap::new();
     for row in rows {
         let xln_rscore_batch::AccountInputKind::AckFrame { frame, .. } = &row.input.kind else {
             continue;
@@ -3607,6 +3630,14 @@ fn refused_savings_deposits(
             continue;
         }
         for tx in &frame.frame.txs {
+            if let AccountTx::DirectPayment { route, .. } = tx
+                && tx.is_trusted_payer_leg()
+                && let [_, payee] = route.as_slice()
+                && let Some(reason) = trusted_payment_refusal(accounts, payee, &mut taken)?
+            {
+                refused.insert(row.operation_index, reason.to_owned());
+                break;
+            }
             let AccountTx::LendingFund {
                 position_id,
                 hub_entity_id,
@@ -3852,7 +3883,7 @@ fn apply_resident_entity_round_core_attempt(
         first_row_by_account.entry(row.account_id).or_insert(index);
     }
     let refused = refused_beforehand(accounts, &state, &rows)?;
-    let refused_savings = refused_savings_deposits(accounts, &state, &rows)?;
+    let refused_frames = refused_account_frames(accounts, &state, &rows)?;
     let operations = std::mem::take(&mut request.operations);
     let cross_j_setup_in_frame = frame_contains_cross_j_setup(&operations);
     let manual_broadcast_in_input = operations.iter().any(|operation| {
@@ -3924,7 +3955,7 @@ fn apply_resident_entity_round_core_attempt(
             post_accounts: false,
         },
         refused.keys().copied().collect(),
-        refused_savings,
+        refused_frames,
         false,
     );
     let mut inbound = match inbound {

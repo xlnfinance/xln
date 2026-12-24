@@ -858,6 +858,60 @@ fn credit_policy_refusal_evicts_without_requeue_and_allows_repayment() {
     }
 }
 
+/// The payer has paid the hub's leg already, so a payee that takes no more debt of the hub gets it
+/// later: it stays queued, is not sent again into the same refusal, and other work passes it.
+#[test]
+fn a_refused_trusted_forward_waits_in_the_queue_until_the_payee_takes_it() {
+    for hub_is_left in [true, false] {
+        let (left, right) =
+            parties_with_collateral_and_transformer(0, Some([0x77; 20]), false, None);
+        let (mut hub, mut payee) = if hub_is_left {
+            (left, right)
+        } else {
+            (right, left)
+        };
+        payee.account.set_creditor_context(Some(creditor(100)));
+        let pay_100 = payment(&hub.entity_id, &payee.entity_id, 100);
+        certified_recovery_round(&mut hub, &mut payee, pay_100);
+        payee.account.set_creditor_context(Some(creditor(0)));
+        let mut forward = payment(&hub.entity_id, &payee.entity_id, 1);
+        let AccountTx::DirectPayment {
+            delivery_mode,
+            trusted_gateway_entity_id,
+            ..
+        } = &mut forward
+        else {
+            unreachable!()
+        };
+        *delivery_mode = DeliveryMode::Trusted;
+        *trusted_gateway_entity_id = Some(hub.entity_id.to_string());
+        let mut queued = vec![forward.clone()];
+        // RIGHT signs a refused frame once more before it believes the refusal.
+        for _ in 0..if hub_is_left { 1 } else { 2 } {
+            assert!(!hub.account.held_forward_waits(&forward));
+            let sent = propose(&mut hub, std::mem::take(&mut queued), START + 1);
+            let sent = incoming_with_dispute(&sent, &hub.identity);
+            let proof = refusal(receive(&mut payee, &hub, sent, START + 1));
+            let envelope = envelope(&hub.account, payee.identity.entity_id());
+            let outcome = apply_standalone_dispute(&mut hub.account, &envelope, CLOCK, proof, None)
+                .expect("withdrawn");
+            assert!(
+                matches!(&outcome, StandaloneInputOutcome::Withdrawn { evicted_txs, .. } if evicted_txs.is_empty()),
+                "{outcome:?}"
+            );
+            assert_eq!(hub.account.mempool(), std::slice::from_ref(&forward));
+        }
+        assert!(hub.account.held_forward_waits(&forward));
+        assert_eq!(
+            hub.account.held_forward_room(),
+            xln_rscore_engine::MAX_HELD_TRUSTED_PAYMENTS - 1
+        );
+        let policy_frame = propose(&mut hub, vec![policy(1, 1)], START + 2);
+        assert_eq!(policy_frame.frame.txs, vec![policy(1, 1)]);
+        assert_eq!(hub.account.mempool(), std::slice::from_ref(&forward));
+    }
+}
+
 #[test]
 fn credit_policy_refuses_and_evicts_standalone_swap_offer() {
     use xln_rscore_engine::{SwapMarketPolicy, SwapToken};

@@ -256,6 +256,36 @@ pub enum AccountTx {
 }
 
 impl AccountTx {
+    /// `Some(true)` for the hub's leg of a Trusted payment, `Some(false)` for the payer's.
+    fn trusted_leg_of_gateway(&self) -> Option<bool> {
+        match self {
+            Self::DirectPayment {
+                delivery_mode: DeliveryMode::Trusted,
+                trusted_gateway_entity_id,
+                from_entity_id,
+                ..
+            } => Some(
+                trusted_gateway_entity_id
+                    .as_ref()
+                    .is_some_and(|gateway| gateway.eq_ignore_ascii_case(from_entity_id)),
+            ),
+            _ => None,
+        }
+    }
+
+    /// The hub's leg of a Trusted payment. The payer's leg is final, so the hub owes this money
+    /// and the leg never leaves the queue before it commits.
+    /// Parity target: `isHeldTrustedForward` (core/account/consensus/held-forward.ts).
+    pub fn is_held_trusted_forward(&self) -> bool {
+        self.trusted_leg_of_gateway() == Some(true)
+    }
+
+    /// The payer's leg travels alone in its frame: a refusal withdraws the whole frame.
+    /// Parity target: `isTrustedPayerLeg` (same file).
+    pub fn is_trusted_payer_leg(&self) -> bool {
+        self.trusted_leg_of_gateway() == Some(false)
+    }
+
     /// The order this work opens or closes. The names of same-chain orders come along: ids are unique.
     pub fn cross_j_order_id(&self) -> Option<&str> {
         use crate::cross_j_route::{field, text};

@@ -817,7 +817,11 @@ fn financial_view(
                 .replica()
                 .lending_view()
                 .map_err(|e| BatchError::FinancialView(e.to_string()))?;
-            view.busy = account.pending().is_some() || !account.mempool().is_empty();
+            view.busy = account.pending().is_some()
+                || account
+                    .mempool()
+                    .iter()
+                    .any(|tx| !account.held_forward_waits(tx));
             view
         },
         active,
@@ -1108,6 +1112,8 @@ pub struct ResidentAccountStatusView {
     pub pending_frame_height: Option<u64>,
     pub pending_frame_state_hash: Option<[u8; 32]>,
     pub mempool_len: usize,
+    /// Trusted payments that this hub may still take for the peer of this Account.
+    pub held_forward_room: usize,
     pub tokens: BTreeMap<TokenId, Option<xln_rscore_engine::Delta>>,
     pub owner_out_capacity: BTreeMap<TokenId, BigInt>,
     pub owner_own_credit_limit: BTreeMap<TokenId, BigInt>,
@@ -2430,6 +2436,7 @@ impl ResidentConsensusEngine {
                             .pending()
                             .map(|pending| pending.state_hash),
                         mempool_len: account.mempool().len(),
+                        held_forward_room: account.held_forward_room(),
                         tokens,
                         owner_out_capacity,
                         owner_own_credit_limit,

@@ -4,8 +4,12 @@
  */
 import { describe, expect, test } from 'bun:test';
 
+import { LIMITS } from '../../../../config/constants';
+import { classifyAccountWork } from '../../../../entity/account/account-work-flags';
+import { deriveDelta } from '../../../../account/utils';
 import {
-  accountOf, balance, deliver, expectActive, local, openNet, resend, restart, settle, START, type Net, type Sent,
+  accountOf, balance, deliver, expectActive, join, local, openNet, pay, putAccount, resend, restart, settle, START,
+  type Net, type Party, type Sent,
 } from '../../../helpers/consensus/entity-net';
 
 const trusted = ({ env, hub, user, payer }: Net, amount: bigint, timestamp: number): Promise<Sent[]> => local(env, payer, [{
@@ -34,4 +38,112 @@ describe.each([{ side: 'LEFT', userIsLeft: true }, { side: 'RIGHT', userIsLeft: 
     expect([accountOf(hub, user).pendingFrame, accountOf(hub, user).mempool]).toEqual([undefined, []]);
     expectActive(net);
   });
+});
+
+const room = (owner: Party, peer: Party): bigint => {
+  const { state } = accountOf(owner, peer);
+  return deriveDelta(state.deltas.get(1)!, owner.id === state.leftEntity).outCapacity;
+};
+const told = (party: Party, eventName: string) => party.events.filter(event => event.eventName === eventName).map(({ data }) => data);
+const held = (net: Net): bigint[] => accountOf(net.hub, net.user).mempool
+  .flatMap(tx => tx.type === 'direct_payment' ? [tx.data.amount] : []);
+
+describe.each([{ side: 'LEFT', userIsLeft: true }, { side: 'RIGHT', userIsLeft: false }])('a hub without room towards a $side payee', ({ userIsLeft }) => {
+  const withoutRoom = async (): Promise<Net> => {
+    const net = await openNet(userIsLeft);
+    await settle(net, await pay(net, net.hub, net.user, room(net.hub, net.user), START + 1), START + 1);
+    expect(room(net.hub, net.user)).toBe(0n);
+    return net;
+  };
+
+  test.each([{ restarted: false }, { restarted: true }])('keeps the payment and sends it once when room returns, hub restarted: $restarted', async ({ restarted }) => {
+    const net = await withoutRoom();
+    const { hub, user, payer } = net;
+    const before = [balance(payer, hub), balance(user, hub)] as const;
+
+    await settle(net, await trusted(net, 500n, START + 2), START + 2);
+    expect([balance(payer, hub), balance(user, hub), held(net)]).toEqual([before[0] - 500n, before[1], [500n]]);
+    expect(told(hub, 'PaymentFailed')).toEqual([]);
+    // Nothing to do until the Account changes: no wake, and no reason to keep a node from stopping.
+    expect(classifyAccountWork(hub.id, user.id, accountOf(hub, user))).toBe(0 as never);
+    expect(await resend(net, START + 3)).toEqual([]);
+    if (restarted) restart(hub, user);
+
+    // Too little room for the whole payment: it still waits.
+    await settle(net, await pay(net, user, hub, 499n, START + 4), START + 4);
+    expect([balance(user, hub), held(net)]).toEqual([before[1] - 499n, [500n]]);
+    await settle(net, await pay(net, user, hub, 1n, START + 5), START + 5);
+    expect([balance(user, hub), balance(hub, user), held(net), room(hub, user)]).toEqual([before[1], -before[1], [], 0n]);
+    await settle(net, await resend(net, START + 6), START + 6);
+    expect([balance(payer, hub), balance(user, hub)]).toEqual([before[0] - 500n, before[1]]);
+    expectActive(net);
+  });
+
+  test('sends it when the payee raises the credit line', async () => {
+    const net = await withoutRoom();
+    const { hub, user } = net;
+    const before = balance(user, hub);
+    await settle(net, await trusted(net, 500n, START + 2), START + 2);
+    const { state } = accountOf(user, hub);
+    const delta = state.deltas.get(1)!;
+    const line = user.id === state.leftEntity ? delta.leftCreditLimit : delta.rightCreditLimit;
+    await settle(net, await local(net.env, user, [{ type: 'extendCredit', data: {
+      counterpartyEntityId: hub.id, tokenId: 1, amount: line + 500n,
+    } }], START + 3), START + 3);
+    expect([balance(user, hub), held(net)]).toEqual([before + 500n, []]);
+  });
+});
+
+/** Token 1 above the 40_000 of collateral is bare debt of the hub, and the payee takes none of it. */
+const refuseDebt = (net: Net, timestamp: number): Promise<Sent[]> => local(net.env, net.user, [{
+  type: 'setAccountCreditPolicy', data: { counterpartyEntityId: net.hub.id, usdCreditLimitMinor: 0n },
+}], timestamp);
+
+test.each([{ userIsLeft: true }, { userIsLeft: false }])('a payee that refuses more debt of the hub gets the money later, once: %p', async ({ userIsLeft }) => {
+  const net = await openNet(userIsLeft);
+  const { hub, user, payer } = net;
+  await settle(net, await pay(net, hub, user, 20_000n, START + 1), START + 1);
+  await settle(net, await refuseDebt(net, START + 2), START + 2);
+  const before = [balance(payer, hub), balance(user, hub)] as const;
+  // `settle` stops after 16 rounds, so a refusal that is sent back and forth fails here.
+  await settle(net, await trusted(net, 500n, START + 3), START + 3);
+  expect([balance(payer, hub), balance(user, hub), held(net)]).toEqual([before[0] - 500n, before[1], [500n]]);
+  expect(told(hub, 'PaymentFailed')).toEqual([]);
+  expect(await resend(net, START + 4)).toEqual([]);
+  restart(hub, user);
+  // The Account goes on: other work passes the held payment.
+  await settle(net, await pay(net, user, hub, 5_000n, START + 5), START + 5);
+  expect([balance(user, hub), held(net)]).toEqual([before[1] - 4_500n, []]);
+  expectActive(net);
+});
+
+test('a full list refuses the next Trusted payment without loss, and the payer goes on', async () => {
+  for (const userIsLeft of [true, false]) {
+    const net = await openNet(userIsLeft);
+    const { hub, user } = net;
+    const second = await join(net, '4', hub);
+    await settle(net, await pay(net, hub, user, room(hub, user), START + 1), START + 1);
+    await settle(net, await trusted(net, 1n, START + 2), START + 2);
+    const [one] = accountOf(hub, user).mempool;
+    putAccount(hub, user, { ...accountOf(hub, user), mempool: Array.from({ length: LIMITS.MAX_HELD_TRUSTED_PAYMENTS }, () => one!) });
+    for (const payer of [net.payer, second]) {
+      const before = balance(payer, hub);
+      // One command, three payments: the refused one must not take the others with it.
+      await settle(net, await local(net.env, payer, [
+        { type: 'directPayment', data: { targetEntityId: hub.id, tokenId: 1, amount: 3n, route: [payer.id, hub.id], deliveryMode: 'direct' } },
+        { type: 'directPayment', data: {
+          targetEntityId: user.id, tokenId: 1, amount: 500n, route: [payer.id, hub.id, user.id],
+          deliveryMode: 'trusted', trustedGatewayEntityId: hub.id,
+        } },
+        { type: 'directPayment', data: { targetEntityId: hub.id, tokenId: 1, amount: 4n, route: [payer.id, hub.id], deliveryMode: 'direct' } },
+      ], START + 3), START + 3);
+      expect([balance(payer, hub), balance(hub, payer)]).toEqual([before - 7n, 7n - before]);
+      expect(told(payer, 'PaymentFailed')).toEqual([expect.objectContaining({
+        targetEntityId: user.id, amount: 500n, reason: 'TRUSTED_PAYMENT_HUB_REFUSED',
+      })]);
+      const { mempool, pendingFrame } = accountOf(payer, hub);
+      expect([mempool, pendingFrame]).toEqual([[], undefined]);
+    }
+    expect(held(net)).toHaveLength(LIMITS.MAX_HELD_TRUSTED_PAYMENTS);
+  }
 });

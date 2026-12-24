@@ -22,7 +22,7 @@ export type ApplyEntityTxsInOrderContext = {
   preparedHtlcEntriesByBinding: ReadonlyMap<string, PreparedHtlcEntry>;
   accountConsensusContext: AccountConsensusContext;
   /** Savings deposits of this frame that the bank never countersigns, judged on the state from before it. */
-  refusedSavings: ReadonlyMap<AccountInput, string>;
+  refusedFrames: ReadonlyMap<AccountInput, string>;
   entityTxs: EntityTx[];
   currentEntityState: EntityState;
   bookIntents: BookIntentProgram;

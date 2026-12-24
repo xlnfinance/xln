@@ -2,6 +2,7 @@ import type { AccountReplica, AccountTx } from '../../../types/account';
 import { getSignedSettlementWorkspaceTxError } from '../../../account/tx/handlers/settlement/transition';
 import { accountTxAwaitsPostCommitHanko } from '../input/hanko-witness';
 import { LIMITS } from '../../../config/constants';
+import { heldForwardWaits } from '../../../account/consensus/held-forward';
 
 /**
  * A durable Account mempool is not automatically runnable work. A signed
@@ -28,5 +29,6 @@ export const accountHasProposableMempool = (
   const locksFull = (account.state.locks?.size ?? 0) >= LIMITS.MAX_ACCOUNT_HTLC_LOCKS;
   return candidates.some((tx) =>
     !(locksFull && tx.type === 'htlc_lock') &&
+    !heldForwardWaits(account, tx) &&
     getSignedSettlementWorkspaceTxError(account, tx) === undefined);
 };

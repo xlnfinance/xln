@@ -1,4 +1,6 @@
 import { accountInputProposal } from '../../account/consensus/flush';
+import { acceptsExternalAccountInput } from '../../account/consensus/dispute/policy';
+import { heldForwardRoom, isTrustedPayerLeg } from '../../account/consensus/held-forward';
 import { bankSavingsAdmissionError } from '../../books/lend/policy';
 import { inboundPaymentTimeoutError } from '../../books/pay/lifecycle';
 import type { EntityState } from '../types';
@@ -39,29 +41,51 @@ export const getInboundAccountProposalPreRejectError = (
   return undefined;
 };
 
+/** Why this hub does not take a Trusted payment. Taken, it would owe the payee money that it cannot pass on. */
+const trustedPaymentAdmissionError = (
+  entityState: EntityState,
+  payee: string,
+  taken: Map<string, number>,
+): string | undefined => {
+  const account = entityState.accounts.get(payee);
+  if (!account || !acceptsExternalAccountInput(account)) return 'TRUSTED_PAYEE_ACCOUNT_UNAVAILABLE';
+  const count = taken.get(payee) ?? 0;
+  if (count >= heldForwardRoom(account)) return 'TRUSTED_PAYEE_QUEUE_FULL';
+  taken.set(payee, count + 1);
+  return undefined;
+};
+
 /**
- * The savings deposits of one Entity frame that this bank never countersigns, with the reason.
+ * The savings deposits and Trusted payments of one Entity frame that this bank never countersigns, with the reason.
  *
- * The saver signed the deposit and cannot take it back alone. Thrown away, it would stay pending and block every other
+ * The payer signed the frame and cannot take it back alone. Thrown away, it would stay pending and block every other
  * payment of that Account, so Account consensus answers it like a late frame: the bank signs the unchanged state above it.
  *
  * All are judged in order on the state from before the frame, because Account workers and Rust run every input before
  * the other work of the frame. Terms that change in this frame count from the next one.
  */
-export const refusedSavingsDeposits = (
+export const refusedAccountFrames = (
   entityState: EntityState,
   inputs: readonly AccountInput[],
 ): ReadonlyMap<AccountInput, string> => {
   const refused = new Map<AccountInput, string>();
   const opened = new Set<string>();
+  const taken = new Map<string, number>();
   for (const input of inputs) {
     const frame = accountInputProposal(input)?.frame;
-    if (!frame?.accountTxs.some(tx => tx.type === 'lending_fund')) continue;
+    if (!frame?.accountTxs.some(tx => tx.type === 'lending_fund' || isTrustedPayerLeg(tx))) continue;
     // An Account that opens in this frame holds no money yet, so its own rules already reject a deposit.
     const account = entityState.accounts.get(input.fromEntityId.toLowerCase());
     if (!account || frame.height <= account.currentHeight) continue;
     const effectiveTime = Math.max(entityState.timestamp, frame.timestamp);
     for (const tx of frame.accountTxs) {
+      if (tx.type === 'direct_payment' && isTrustedPayerLeg(tx) && tx.data.route.length === 2) {
+        const reason = trustedPaymentAdmissionError(entityState, tx.data.route[1]!.toLowerCase(), taken);
+        if (reason) {
+          refused.set(input, reason);
+          break;
+        }
+      }
       if (tx.type !== 'lending_fund' || tx.data.hubEntityId !== entityState.entityId) continue;
       const reason = opened.has(tx.data.positionId)
         ? 'LENDING_POSITION_ALREADY_EXISTS'

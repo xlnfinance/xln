@@ -1,3 +1,4 @@
+import { hasQueuedWork } from '../../account/consensus/held-forward';
 import type { EntityState } from '../../entity/types';
 import type { AccountTxTarget } from '../../entity/tx/handlers/account/orderbook/queue';
 import { accountLendingRisk } from '../../account/validation/lending-risk';
@@ -19,7 +20,7 @@ export const demandSavingsRenewals = (state: EntityState): Array<AccountTxTarget
     const accountId = position.lenderEntityId;
     const account = state.accounts.get(accountId);
     if (!account) throw new Error(`LENDING_DEMAND_ACCOUNT_MISSING:${position.positionId}`);
-    if (account.status !== 'active' || account.pendingFrame || account.mempool.length > 0) continue;
+    if (account.status !== 'active' || account.pendingFrame || hasQueuedWork(account)) continue;
     const claim = demandSavingsClaim(position, account.state);
     const terms = state.lending?.terms?.get(
       lendingTermsKey({ ...account.state.domain, tokenId: position.tokenId, termId: 'demand' }),

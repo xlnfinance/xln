@@ -21,7 +21,7 @@ import type {
   EntityRuntimeContext,
 } from '../../runtime-context';
 import { accountInputApplied } from '../../../account/consensus/result';
-import { getInboundAccountProposalPreRejectError, refusedSavingsDeposits } from '../../account/inbound-pre-reject';
+import { getInboundAccountProposalPreRejectError, refusedAccountFrames } from '../../account/inbound-pre-reject';
 import { requirePersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { inboundArrivals } from '../../account/inbound-arrivals';
 import { safeStringify } from '../../../protocol/serialization';
@@ -363,7 +363,7 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
     const prepareStartedAt = OP_COUNTERS_ENABLED ? getPerfMs() : 0;
     const newAccounts = new Map<string, AccountAuthorityInputRequest['account']>();
     const arrivals = inboundArrivals(request.entityTxs);
-    const refusedSavings = refusedSavingsDeposits(request.entityState, arrivals.map(arrival => arrival.input));
+    const refusedFrames = refusedAccountFrames(request.entityState, arrivals.map(arrival => arrival.input));
     this.inboundRequests = arrivals.flatMap(arrival => {
       const accountId = toEntityId(arrival.accountId);
       const existing = request.accountForWrite(accountId) ?? newAccounts.get(accountId);
@@ -375,7 +375,7 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
           || isPreRejectedInboundProposal(request.entityState, existing, arrival.input)) {
           return [];
         }
-        const refusalReason = refusedSavings.get(arrival.input);
+        const refusalReason = refusedFrames.get(arrival.input);
         return [{
           accountId,
           account: existing,

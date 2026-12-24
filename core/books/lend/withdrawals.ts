@@ -1,3 +1,4 @@
+import { hasQueuedWork } from '../../account/consensus/held-forward';
 import { lendingMaximumAmount } from '../../protocol/dispute/lending-covenant';
 import type { EntityState } from '../../entity/types';
 import type { LendingSavings } from '../../types/finance/lending';
@@ -25,7 +26,7 @@ export const collectLendingWithdrawals = (state: EntityState): AccountTxTarget[]
     if (seen.has(accountId)) continue;
     const account = state.accounts.get(accountId);
     if (!account) throw new Error(`LENDING_WITHDRAWAL_ACCOUNT_MISSING:${position.positionId}`);
-    if (account.status !== 'active' || account.pendingFrame || account.mempool.length > 0) continue;
+    if (account.status !== 'active' || account.pendingFrame || hasQueuedWork(account)) continue;
     const amount = lendingPositionCloseAmount(position, state.timestamp, account.state);
     if (getAccountOutCapacity(account.state, state.entityId, position.tokenId) < amount) continue;
     seen.add(accountId);

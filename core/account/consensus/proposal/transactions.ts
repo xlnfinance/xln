@@ -34,6 +34,7 @@ import {
   isCrossJOpeningAccountTx,
 } from '../dispute/deadline-policy';
 import { endedOpenings, openingWithoutRoom } from '../opening-refusal';
+import { isHeldTrustedForward, isTrustedPayerLeg, payeeRefusedLast } from '../held-forward';
 
 const accountLog = createStructuredLogger('account');
 
@@ -120,7 +121,8 @@ const shouldUseOptimisticProposalBatch = (
 ): boolean =>
   !hasLocalCreditorPolicy
   && proposalWindowCanUseOptimisticBatch(txs)
-  && !mixesLockWithOtherWork(txs);
+  && !mixesLockWithOtherWork(txs)
+  && !txs.some(isTrustedPayerLeg);
 
 const isRefreshableStaleSettlementHanko = (
   account: AccountReplica,
@@ -242,6 +244,8 @@ const proposalFailureDisposition = (
   if (
     (rejection.kind === 'settlement_signed_account_frozen' && tx.type !== 'settle_transition') ||
     rejection.kind === 'htlc_lock_capacity' ||
+    // The hub owes this money already, whatever keeps the payment back now.
+    isHeldTrustedForward(tx) ||
     // The peer can spend or revoke the capacity a queued fill was admitted on. The fill waits for it to return.
     (rejection.kind === 'exposure_capacity' && tx.type === 'swap_resolve') ||
     isRefreshableStaleSettlementHanko(account, tx, rejection)
@@ -351,7 +355,8 @@ const breaksPairIsolation = (accepted: AccountTx, candidate: AccountTx): boolean
   isClockRefusableAccountTx(accepted) !== isClockRefusableAccountTx(candidate)
   || (isSettlementHankoTx(accepted) && canGrowProposerDebtRisk(candidate))
   || (canGrowProposerDebtRisk(accepted) && isSettlementHankoTx(candidate))
-  || mixesLockWithOtherWork([accepted, candidate]);
+  || mixesLockWithOtherWork([accepted, candidate])
+  || isTrustedPayerLeg(accepted) || isTrustedPayerLeg(candidate);
 
 const breaksProposalFrameIsolation = (acceptedTxs: readonly AccountTx[], tx: AccountTx): boolean =>
   acceptedTxs.some(accepted => breaksPairIsolation(accepted, tx));
@@ -364,7 +369,8 @@ export const validateProposalTransactions = async (
   const txsToRemove: AccountTx[] = [];
   const droppedTransactions: ProposalDroppedTransaction[] = [];
   let deferredTxCount = 0;
-  const optimistic = await validateOptimisticBatch(context);
+  const holdForwards = payeeRefusedLast(context.account) && context.proposalWindow.some(isHeldTrustedForward);
+  const optimistic = holdForwards ? null : await validateOptimisticBatch(context);
   if (optimistic) {
     for (const applied of optimistic.applied) {
       collectSuccessfulTransaction(
@@ -390,6 +396,11 @@ export const validateProposalTransactions = async (
     // Enforce pairwise frame isolation across every already-accepted tx so a
     // neutral prefix never lets settlement Hanko mix with debt growth.
     if (breaksProposalFrameIsolation(validTxs, tx)) break;
+    if (holdForwards && isHeldTrustedForward(tx)) {
+      deferCreditorPolicyTx(index, tx, 'TRUSTED_FORWARD_WAITS_FOR_PAYEE', effects, droppedTransactions);
+      deferredTxCount += 1;
+      continue;
+    }
     if (HEAVY_LOGS) accountLog.debug('tx.process', { type: tx.type });
     const transition = beginAccountTransition(clonedMachine);
     const txMachine = accountTransitionView(transition);

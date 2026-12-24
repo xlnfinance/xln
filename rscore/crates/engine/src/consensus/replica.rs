@@ -1094,7 +1094,10 @@ impl AccountConsensus {
         let mut evicted = Vec::new();
         let mut restored = Vec::new();
         for tx in pending.frame.txs {
-            if super::incoming::deadline::is_incoming_credit_gated(&tx) {
+            // The payer has paid the hub's leg of a Trusted payment already, so it stays queued.
+            if super::incoming::deadline::is_incoming_credit_gated(&tx)
+                && !tx.is_held_trusted_forward()
+            {
                 evicted.push(tx);
             } else {
                 let duplicate = is_deduplicated_on_restore(&tx)
@@ -1449,6 +1452,47 @@ impl AccountConsensus {
 
     pub(crate) const fn note_rollback_winner(&mut self, state_hash: [u8; 32]) {
         self.last_rollback_frame_hash = Some(state_hash);
+    }
+
+    /// The payee refused our last frame and nothing has committed since: our last proof is of the
+    /// refused state, the payee's is of the committed one. A new try now would get the same
+    /// refusal. RIGHT signs a refused frame once more first; its marker allows that.
+    /// Parity target: `payeeRefusedLast` (core/account/consensus/held-forward.ts).
+    pub(crate) fn payee_refused_last(&self) -> bool {
+        let (Some(own), Some(refusal)) = (&self.dispute, &self.counterparty_dispute) else {
+            return false;
+        };
+        self.pending.is_none()
+            && own.proof_body_hash != refusal.proof_body_hash
+            && self.last_rollback_frame_hash != Some(refusal.hash)
+    }
+
+    /// Nothing can move this leg before the Account changes, so it is no work.
+    /// Parity target: `heldForwardWaits` (same file).
+    pub fn held_forward_waits(&self, tx: &AccountTx) -> bool {
+        let AccountTx::DirectPayment {
+            token_id, amount, ..
+        } = tx
+        else {
+            return false;
+        };
+        tx.is_held_trusted_forward()
+            && (self.payee_refused_last()
+                || self.replica.state().delta(*token_id).is_none_or(|delta| {
+                    *amount > delta.perspective(self.replica.owner_side()).out_capacity
+                }))
+    }
+
+    /// Trusted payments that this hub may still take for the payee of this Account.
+    /// Parity target: `heldForwardRoom` (same file).
+    pub fn held_forward_room(&self) -> usize {
+        let held = self
+            .mempool
+            .iter()
+            .chain(self.pending.iter().flat_map(|pending| &pending.frame.txs))
+            .filter(|tx| tx.is_held_trusted_forward())
+            .count();
+        crate::input::mempool::MAX_HELD_TRUSTED_PAYMENTS.saturating_sub(held)
     }
 
     pub(crate) const fn last_rollback_frame_hash(&self) -> Option<&[u8; 32]> {
@@ -1812,6 +1856,7 @@ fn replay_pending(
         &context,
         true,
         None,
+        false,
     )?;
     if applied.len() != pending.frame.txs.len() {
         return Err(StateError::CheckpointRestore(format!(

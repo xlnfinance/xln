@@ -134,7 +134,7 @@ export interface ApplyEntityTxOptions {
   /** Fixed positional output slot owned by this Entity transaction. */
   bookIntentSlot?: BookIntentSlotWriter;
   /** Savings deposits of this frame that the bank never countersigns, with the reason. */
-  refusedSavings?: ReadonlyMap<AccountInput, string>;
+  refusedFrames?: ReadonlyMap<AccountInput, string>;
   accountConsensusContext?: AccountConsensusContext;
   mutableFrameState?: boolean;
   manualBroadcastInInput?: boolean;

@@ -3,6 +3,7 @@ import { getDefaultRebalancePolicy } from '../../account/config/defaults';
 import { hasTokenUsdRate, requireCatalogAnchor } from '../../jurisdiction/machine/config/usd-reference-rate';
 import type { EntityTokenUsdAnchors } from '../../jurisdiction/machine/jurisdiction-runtime';
 import { openAccountProposal } from '../../account/consensus/dispute/policy';
+import { hasQueuedWork } from '../../account/consensus/held-forward';
 import { hasPendingSettlementTransition } from '../../account/tx/handlers/settlement/transition';
 import { deriveDelta } from '../../account/utils';
 import type { AccountReplica } from '../../types/account';
@@ -87,7 +88,8 @@ export const classifyAccountWork = (
   account: AccountReplica,
 ): AccountWorkMask => {
   let mask = 0;
-  if (account.mempool.length > 0) mask |= ACCOUNT_WORK_QUEUED;
+  // Money that waits for a payee may wait for ever. It must neither rotate a leader nor keep a node from stopping.
+  if (hasQueuedWork(account)) mask |= ACCOUNT_WORK_QUEUED;
   if (openAccountProposal(account)) mask |= ACCOUNT_WORK_PENDING;
   // The flag also decides certified rebalance kicks, so it stays wider than accountNeedsRebalanceTick.
   // A leaf projection has no Entity config in reach, so it indexes by the catalog row of the

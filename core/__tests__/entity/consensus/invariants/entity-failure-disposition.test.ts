@@ -26,7 +26,7 @@ import { PersistentEntityAccountMap } from '../../../../entity/state/persistent-
 import { computeEntityAccountValueHash } from '../../../../entity/consensus/state-root';
 import { initCrontab } from '../../../../entity/scheduler';
 import type { ConsensusConfig, EntityState } from '../../../../entity/types';
-import { getInboundAccountProposalPreRejectError, refusedSavingsDeposits } from '../../../../entity/account/inbound-pre-reject';
+import { getInboundAccountProposalPreRejectError, refusedAccountFrames } from '../../../../entity/account/inbound-pre-reject';
 import type { AccountInput } from '../../../../types/account';
 import { makeAccount, openWritableEntityAccounts, markPeerSigned } from '../../../helpers/cross-j';
 import { toEntityId } from '../../../../protocol/identity';
@@ -245,6 +245,6 @@ describe('EntityInput typed failure dispositions', () => {
       },
     } as unknown as AccountInput;
     expect(getInboundAccountProposalPreRejectError(state, account, proposalInput)).toBeUndefined();
-    expect(refusedSavingsDeposits(state, [proposalInput]).get(proposalInput)).toBe('LENDING_BANK_TERMS_UNAVAILABLE');
+    expect(refusedAccountFrames(state, [proposalInput]).get(proposalInput)).toBe('LENDING_BANK_TERMS_UNAVAILABLE');
   });
 });

@@ -31,6 +31,12 @@ export const LIMITS = {
   ACCOUNT_MEMPOOL_SIZE: 10_000,
 
   /**
+   * Trusted payments that a hub holds for one payee at a time. They wait in the Account queue, so the bound keeps
+   * nine tenths of that queue free for the other work of the Account. Shared with rscore.
+   */
+  MAX_HELD_TRUSTED_PAYMENTS: 1_000,
+
+  /**
    * Maximum canonical bytes of one Entity frame (txs + events + context);
    * consensus bound shared with rscore. 10 KB per tx for a MAX_ENTITY_FRAME_TXS frame.
    */

@@ -8,6 +8,7 @@ import { isLeftEntity } from '../../utils';
 import { accountInputAck, accountInputProposal } from '../flush';
 import { prependUniqueMempoolTxs } from '../helpers';
 import { endedOpenings } from '../opening-refusal';
+import { isHeldTrustedForward, isTrustedPayerLeg } from '../held-forward';
 import type {
   AccountCommittedFrame,
   AccountEndedOpening,
@@ -177,7 +178,10 @@ export const rollbackPendingFrame = (account: AccountReplica, events: string[]):
   account.rollbackCount += 1;
 };
 
-/** Drop peer-refused openings and credit intents while restoring any other txs to the head of mempool. */
+/**
+ * Drop peer-refused openings and credit intents while restoring any other txs to the head of mempool. The hub's leg of
+ * a Trusted payment is restored too: the payer has paid it already.
+ */
 export const evictRefusedPendingFrame = (
   account: AccountReplica,
   events: string[],
@@ -195,8 +199,10 @@ export const evictRefusedPendingFrame = (
   const { height, accountTxs } = account.pendingFrame;
   const restoredTxs: AccountTx[] = [];
   for (const tx of accountTxs) {
-    if (tx.type === 'direct_payment') {
-      failedDirectPayments.push({ data: tx.data, reason });
+    if (isHeldTrustedForward(tx)) {
+      restoredTxs.push(tx);
+    } else if (tx.type === 'direct_payment') {
+      failedDirectPayments.push({ data: tx.data, reason: isTrustedPayerLeg(tx) ? 'TRUSTED_PAYMENT_HUB_REFUSED' : reason });
     } else if (tx.type === 'htlc_lock') {
       failedHtlcLocks.push({ hashlock: tx.data.hashlock, reason });
     } else if (isCrossJOpeningAccountTx(tx)) {

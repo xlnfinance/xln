@@ -88,6 +88,10 @@ fn opening_end(tx: &AccountTx, rejection: &AccountRejection) -> Option<OpeningRe
 /// to the next frame rather than deleted. Everything else is a decision about
 /// the transaction itself.
 fn is_retryable(tx: &AccountTx, rejection: &AccountRejection) -> bool {
+    // The hub owes this money already, whatever keeps the payment back now.
+    if tx.is_held_trusted_forward() {
+        return true;
+    }
     match rejection {
         AccountRejection::HtlcLockCapacity { .. }
         | AccountRejection::JClaimSkipsSettlement { .. }
@@ -270,6 +274,7 @@ pub(crate) fn execute_window(
     context: &AccountExecutionContext,
     stop_on_rejection: bool,
     creditor: Option<&crate::credit_policy::CreditorContext>,
+    hold_forwards: bool,
 ) -> Result<WindowExecution, StateError> {
     let mut candidate = base.clone();
     let mut applied = Vec::with_capacity(window.len());
@@ -291,12 +296,21 @@ pub(crate) fn execute_window(
                     && can_grow_proposer_debt_risk(&admitted_tx))
                 || (can_grow_proposer_debt_risk(accepted)
                     && crate::tx::handlers::settlement::is_settlement_hanko(&admitted_tx))
+                || accepted.is_trusted_payer_leg()
+                || admitted_tx.is_trusted_payer_leg()
         });
         if !unreached.is_empty() || (!stop_on_rejection && other_kind) {
             unreached.push(admitted_tx);
             continue;
         }
         let tx = admitted_tx;
+        if hold_forwards && tx.is_held_trusted_forward() {
+            let rejection = AccountRejection::CreditPolicyDeferred {
+                message: "TRUSTED_FORWARD_WAITS_FOR_PAYEE".to_string(),
+            };
+            dropped.push(DroppedTx::new(index, tx, rejection));
+            continue;
+        }
         // Incoming signed frames are atomic: one rejected tx rejects the whole
         // frame, so no per-tx rollback copy is observable or useful. Locally
         // authored windows still need a trial copy because one rejected tx is
@@ -424,6 +438,7 @@ pub fn propose_account_frame_with_selection(
         &context,
         false,
         account.creditor.as_deref(),
+        account.payee_refused_last(),
     )?;
     let WindowExecution {
         mut candidate,

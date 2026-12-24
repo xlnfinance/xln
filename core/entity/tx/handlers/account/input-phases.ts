@@ -17,7 +17,7 @@ import {
   accountInputProposal,
 } from '../../../../account/consensus/flush';
 import { addMessage } from '../../../frame-events';
-import { getInboundAccountProposalPreRejectError, refusedSavingsDeposits } from '../../../account/inbound-pre-reject';
+import { getInboundAccountProposalPreRejectError, refusedAccountFrames } from '../../../account/inbound-pre-reject';
 import { createStructuredLogger, shortId } from '../../../../support/logger';
 import {
   getCertifiedBoardNodeStore,
@@ -230,7 +230,7 @@ export const prepareAccountConsensusRun = (
   );
   if (preRejectError) throw new AccountFrameRejectionError(preRejectError);
   // Outside an Entity frame the input stands alone and is judged on the state it meets.
-  const refusalReason = (options?.refusedSavings ?? refusedSavingsDeposits(state, [input])).get(input);
+  const refusalReason = (options?.refusedFrames ?? refusedAccountFrames(state, [input])).get(input);
   const hasConsensusInput =
     Boolean(incomingAck) ||
     Boolean(incomingProposal) ||

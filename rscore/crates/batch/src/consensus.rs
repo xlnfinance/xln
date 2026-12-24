@@ -832,7 +832,12 @@ fn standalone_dispute_verdict(outcome: StandaloneInputOutcome) -> AccountInputVe
             for tx in evicted_txs {
                 match tx {
                     AccountTx::DirectPayment { .. } => {
-                        failed_direct_payments.push((tx, reason.clone()));
+                        let reason = if tx.is_trusted_payer_leg() {
+                            "TRUSTED_PAYMENT_HUB_REFUSED".to_string()
+                        } else {
+                            reason.clone()
+                        };
+                        failed_direct_payments.push((tx, reason));
                     }
                     AccountTx::HtlcLock(lock) => failed_htlc_locks.push(FailedHtlcLockRow {
                         hashlock: *lock.hashlock.bytes(),
@@ -1512,13 +1517,15 @@ pub(crate) fn proposable(account: &AccountConsensus) -> Result<bool, BatchError>
     Ok(account.mempool().iter().any(runnable(account)))
 }
 
-/// Whether a queued tx passes a full lock table and a signed settlement.
-pub(crate) fn runnable(account: &AccountConsensus) -> impl Fn(&AccountTx) -> bool + use<> {
+/// Whether a queued tx passes a full lock table and a signed settlement, and is not money that
+/// waits for its payee.
+pub(crate) fn runnable(account: &AccountConsensus) -> impl Fn(&AccountTx) -> bool + use<'_> {
     let locks_full = account.replica().state().htlc_slots_full();
     let frozen = settlement_frozen(account);
     move |tx| {
         (!locks_full || !matches!(tx, AccountTx::HtlcLock(_)))
             && (!frozen || survives_signed_settlement_freeze(tx))
+            && !account.held_forward_waits(tx)
     }
 }
 

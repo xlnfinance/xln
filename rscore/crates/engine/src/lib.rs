@@ -68,7 +68,7 @@ pub use dispute::{
     DisputeAllowance, DisputeProof, DisputeProofBody, DisputeTransformerClause,
     build_dispute_proof, build_dispute_proof_body, dispute_proof_hash, proof_body_hash,
 };
-pub use input::mempool::ACCOUNT_MEMPOOL_SIZE;
+pub use input::mempool::{ACCOUNT_MEMPOOL_SIZE, MAX_HELD_TRUSTED_PAYMENTS};
 pub use j_claims::{
     AccountSettledEvent, BoardActivatedEvent, CounterDisputeRegisteredEvent, DebtCreatedEvent,
     DebtEnforcedEvent, DebtForgivenEvent, DisputeFinalizationEvidence, DisputeFinalizedEvent,

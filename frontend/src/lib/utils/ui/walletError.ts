@@ -7,6 +7,7 @@ const dollarLimit = (message: string): string => {
 const explanations: Array<[string, string | ((message: string) => string)]> = [
   ['ACCOUNT_CREDIT_POLICY_USD_LIMIT_EXCEEDED', message => `The hub would owe you more than your limit${dollarLimit(message)}. Raise the limit or receive less.`],
   ['ACCOUNT_CREDIT_POLICY_PEER_REFUSED', 'The hub refused it, because you would owe it more than it allows. Your money stays where it was.'],
+  ['TRUSTED_PAYMENT_HUB_REFUSED', 'The hub did not take this payment, so nothing was paid. It may hold no more money for this person now. Try again later or use another hub.'],
   ['ACCOUNT_CREDIT_POLICY_TOKEN_CAP_EXCEEDED', 'The hub would owe you more than your limit for this token. Raise the limit or receive less.'],
   // This one carries the refusal that it waited out, so it stands first.
   ['CROSS_J_TARGET_READINESS_TIMEOUT', 'No order was placed. The hub on the other network has not confirmed the new limit yet. Try again in a moment.'],

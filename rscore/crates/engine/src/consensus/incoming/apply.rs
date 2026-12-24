@@ -922,6 +922,7 @@ pub fn apply_incoming_frame_after_precheck(
         &context,
         true,
         None,
+        false,
     )?;
     let WindowExecution {
         mut candidate,
@@ -2280,6 +2281,7 @@ mod rc10_credit_tests {
             &exec_ctx,
             true,
             None,
+            false,
         )
         .unwrap();
         assert_eq!(
@@ -2450,6 +2452,7 @@ mod rc10_credit_tests {
             &exec_ctx,
             false,
             None,
+            false,
         )
         .unwrap();
         assert_eq!(
@@ -2471,7 +2474,8 @@ mod rc10_credit_tests {
         };
         let window = vec![raise.clone(), lock.clone()];
         let replica = pair.left.replica();
-        let behind = execute_window(replica, Side::Left, window, &exec_ctx, false, None).unwrap();
+        let behind =
+            execute_window(replica, Side::Left, window, &exec_ctx, false, None, false).unwrap();
         assert_eq!(behind.applied, vec![raise]);
         assert_eq!(behind.unreached, vec![lock]);
         assert!(behind.dropped.is_empty());

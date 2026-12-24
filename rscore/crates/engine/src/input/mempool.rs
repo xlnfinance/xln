@@ -10,6 +10,9 @@ use crate::error::StateError;
 /// `LIMITS.ACCOUNT_MEMPOOL_SIZE` in core/config/constants.ts.
 pub const ACCOUNT_MEMPOOL_SIZE: usize = 10_000;
 
+/// `LIMITS.MAX_HELD_TRUSTED_PAYMENTS` in core/config/constants.ts.
+pub const MAX_HELD_TRUSTED_PAYMENTS: usize = 1_000;
+
 pub fn assert_mempool_within_limit(
     mempool_len: usize,
     pending_len: usize,
