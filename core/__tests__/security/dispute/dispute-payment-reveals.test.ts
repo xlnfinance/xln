@@ -478,7 +478,13 @@ describe('audit dispute and HTLC regressions', () => {
     expect(txTypes).toEqual(['disputeFinalize', 'j_broadcast']);
   });
 
-  test('a registered counter-proof queues the reveal of the payment it brings back', async () => {
+  // The peer can answer our start with our own proposal that it never acknowledged, and disappear. The freeze dropped
+  // that body, so the exit is queued from the event. Our tower can do the same for a wallet that was restored from an
+  // older copy. The exit waits for the last reveal window and for the time of the side that did not start.
+  test.each([
+    { starter: 'the peer', weStart: false },
+    { starter: 'us', weStart: true },
+  ])('a counter-proof after a start by $starter queues the reveal of its payment, and the exit with a body that our state does not know', async ({ weStart }) => {
     const env = createEmptyEnv('counter-dispute-reveal');
     env.quietRuntimeLogs = true;
     const signerId = registerTestSigner(env, 'counter-dispute-reveal-seed', '1').toLowerCase();
@@ -509,8 +515,8 @@ describe('audit dispute and HTLC regressions', () => {
         type: 'DisputeStarted',
         blockNumber: 1,
         data: {
-          sender: auditPeerId,
-          counterentity: auditHubId,
+          sender: weStart ? auditHubId : auditPeerId,
+          counterentity: weStart ? auditPeerId : auditHubId,
           nonce: '1',
           proposerIsLeft: false,
           proofbodyHash: initialProof.proofBodyHash,
@@ -550,8 +556,8 @@ describe('audit dispute and HTLC regressions', () => {
         type: 'CounterDisputeRegistered',
         blockNumber: 2,
         data: {
-          sender: auditHubId,
-          counterentity: auditPeerId,
+          sender: weStart ? auditPeerId : auditHubId,
+          counterentity: weStart ? auditHubId : auditPeerId,
           nonce: '2',
           proposerIsLeft: true,
           proofbodyHash: hashProofBodyStruct(counterProofbody),
@@ -563,6 +569,12 @@ describe('audit dispute and HTLC regressions', () => {
       blockHash: entity('92'),
     }, env);
     expect(registered.newState.jBatchState?.batch.revealSecrets).toEqual([{ transformer: auditTransformerAddress, secret: preimage }]);
+    expect(registered.newState.jBatchState?.batch.disputeFinalizations).toEqual([{
+      counterentity: auditPeerId, initialNonce: 1, finalNonce: 2, proposerIsLeft: true,
+      initialProofbodyHash: initialProof.proofBodyHash.toLowerCase(), finalProofbody: counterProofbody,
+      starterArguments: '0x', otherArguments: '0x', sig: '0x', startedByLeft: weStart, cooperative: false,
+      submitNotBeforeTimestamp: 1_000 + 1 + 10,
+    }]);
   });
 });
 

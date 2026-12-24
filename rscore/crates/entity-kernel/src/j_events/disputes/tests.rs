@@ -462,7 +462,14 @@ fn an_unacked_proposal_exit_uses_the_exact_certified_body() {
             _ => pending.hash = [0; 32],
         }
         other.started(&event).expect("a different pending proposal");
-        assert!(other.batch().dispute_finalizations.is_empty(), "{mismatch}");
+        // Unknown to our state: the same exit, but after T and the 10 s of our side.
+        let batch = other.batch();
+        assert_eq!(crate::encode_j_batch(&batch).unwrap(), encoded);
+        let times = batch
+            .dispute_finalizations
+            .iter()
+            .map(|exit| exit.submit_not_before_timestamp);
+        assert_eq!(times.collect::<Vec<_>>(), [Some(140)], "{mismatch}");
     }
 }
 
@@ -619,27 +626,46 @@ fn a_counter_proof_carries_the_reveals_that_its_body_needs() {
     assert_eq!(range.batch().reveal_secrets, [reveal(secret)]);
     assert_eq!(range.outputs.len(), 1);
 
-    // TS "a registered counter-proof queues the reveal of the payment it brings back".
-    let mut range = Range::new(101_000);
-    range.state.paybook = known().unwrap();
-    range
-        .started(&started(owner(), 3, false, &older))
-        .expect("our stale start");
-    assert!(range.batch().reveal_secrets.is_empty());
-    let counter = CounterDisputeRegisteredEvent {
-        metadata: metadata(10),
-        sender: peer(),
-        counterentity: owner(),
-        nonce: 4,
-        proposer_is_left: true,
-        proofbody_hash: body_hash(&newer),
-        counter_proofbody: event_body(&newer),
-    };
-    range
-        .apply(|state, context| apply_counter_dispute_registered(state, context, &counter))
-        .expect("counter");
-    assert_eq!(range.batch().reveal_secrets, [reveal(secret)]);
-    assert_eq!(range.outputs.len(), 1);
+    // TS "a counter-proof after a start by $starter queues the reveal of its payment, and the exit ...". Our state
+    // does not know the answer, and the side that registered it may never come back. We keep the exit: after the
+    // last reveal window and the time of the side that did not start.
+    for (starter, sender, counterentity, peer_time) in [
+        (owner(), peer(), owner(), 20),
+        (peer(), owner(), peer(), 10),
+    ] {
+        let mut range = Range::new(101_000);
+        range.state.paybook = known().unwrap();
+        range
+            .started(&started(starter, 3, false, &older))
+            .expect("stale start");
+        assert!(range.batch().reveal_secrets.is_empty());
+        let counter = CounterDisputeRegisteredEvent {
+            metadata: metadata(10),
+            sender,
+            counterentity,
+            nonce: 4,
+            proposer_is_left: true,
+            proofbody_hash: body_hash(&newer),
+            counter_proofbody: event_body(&newer),
+        };
+        range
+            .apply(|state, context| apply_counter_dispute_registered(state, context, &counter))
+            .expect("counter");
+        assert_eq!(range.batch().reveal_secrets, [reveal(secret)]);
+        assert_eq!(range.outputs.len(), 1);
+        let [exit] = range
+            .batch()
+            .dispute_finalizations
+            .try_into()
+            .expect("one exit");
+        assert_eq!((exit.initial_nonce, exit.final_nonce), (3.into(), 4.into()));
+        assert!(exit.proposer_is_left && exit.sig.is_empty());
+        assert_eq!(
+            proof_body_hash(&exit.final_proofbody).unwrap(),
+            body_hash(&newer)
+        );
+        assert_eq!(exit.submit_not_before_timestamp, Some(1_001 + peer_time));
+    }
 }
 
 #[test]

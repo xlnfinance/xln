@@ -145,9 +145,10 @@ export const selectFinalProof = (
   if (currentProof.proofBodyHash.toLowerCase() !== finalProofbodyHash.toLowerCase()) {
     // Only our stored counterparty proof must sign our committed body. A body
     // the chain chose (the starter's initial body or an on-chain selected
-    // counter) may be our own signed-but-unACKed frame or an older state: we
-    // hold no bytes for it, so its holder finalizes and DisputeFinalized
-    // reconciles us. Halting here was permanent (every replay re-halts).
+    // counter) may be our own signed-but-unACKed frame or an older state. The
+    // state holds no bytes for it: the exit queued at its event closes the
+    // dispute, else its holder does, and DisputeFinalized reconciles us.
+    // Halting here was permanent (every replay re-halts).
     if (counter.usable && activeDispute.selectedCounterNonce === undefined) {
       throw haltRuntimeFailure(
         'DISPUTE_FROZEN_ACCOUNT_STATE_MISMATCH',

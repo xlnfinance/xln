@@ -33,7 +33,9 @@ import {
 import { getJEventJurisdictionRef } from '../../jurisdiction/machine/event-observation';
 import { verifyAccountSignature } from '../../account/crypto';
 import { createDisputeProofHashWithNonce, hashProofBodyStruct } from '../../protocol/dispute/proof-builder';
-import { requireAccountClauseEvaluatorAddress } from '../../account/consensus/helpers';
+import { starterArgumentsFor } from '../../protocol/dispute/dispute-hash';
+import { beatsDisputeProof } from '../../account/consensus/dispute/hanko';
+import { buildAccountProofBodyFromJurisdictions, requireAccountClauseEvaluatorAddress } from '../../account/consensus/helpers';
 import {
   assertDisputeProofBodyWithinContractLimits,
   batchAddCounterDispute,
@@ -567,6 +569,23 @@ const queueDisputedPaymentReveals = (
   );
 };
 
+/** The peer signed a state for us that beats the one it started with. Only the side that did not start may use it. */
+const holdsStrongerProof = (account: AccountReplica, callerIsLeft: boolean): boolean => {
+  const { activeDispute: active, counterpartyDisputeProofNonce: nonce } = account;
+  if (
+    !active
+    || callerIsLeft === active.startedByLeft
+    || !account.counterpartyDisputeProofHanko
+    || account.counterpartyDisputeProofHanko === '0x'
+    || nonce === undefined
+    || !account.counterpartyDisputeProofBodyHash
+  ) return false;
+  return beatsDisputeProof(
+    { nonce, proposerIsLeft: account.counterpartyDisputeProofProposerIsLeft === true },
+    { nonce: active.initialNonce, proposerIsLeft: active.initialProposerIsLeft },
+  );
+};
+
 const queueSelectedCounterProof = (
   context: FinalizedJEventContext,
   account: AccountReplica,
@@ -575,25 +594,9 @@ const queueSelectedCounterProof = (
   const active = account.activeDispute;
   if (!active) return 'none';
   const callerIsLeft = account.state.leftEntity.toLowerCase() === context.newState.entityId.toLowerCase();
-  const callerIsStarter = callerIsLeft === active.startedByLeft;
-  if (
-    callerIsStarter
-    || !account.counterpartyDisputeProofHanko
-    || account.counterpartyDisputeProofHanko === '0x'
-    || account.counterpartyDisputeProofNonce === undefined
-    || !account.counterpartyDisputeProofBodyHash
-  ) return 'none';
-  // Rust order (ingress.rs queue_counter_pull): only a counter that outranks
-  // the started body is ours to submit. Otherwise the chain's body may be our
-  // own unACKed frame, which selectFinalProof cannot rebuild from state.
-  const counterNonce = account.counterpartyDisputeProofNonce;
-  if (
-    counterNonce < active.initialNonce
-    || (
-      counterNonce === active.initialNonce
-      && (account.counterpartyDisputeProofProposerIsLeft !== true || active.initialProposerIsLeft)
-    )
-  ) return 'none';
+  // Without a stronger proof the chain's body may be our own unACKed frame,
+  // which selectFinalProof cannot rebuild from state.
+  if (!holdsStrongerProof(account, callerIsLeft)) return 'none';
   const selection = selectFinalProof(
     context.entityState,
     context.newState,
@@ -772,13 +775,22 @@ const matchesPendingDispute = (account: AccountReplica, data: DisputeStartedEven
     ).toLowerCase();
 };
 
-/** `outranked`: we hold a newer state, so accepting the started body before T would give away the difference. */
-const queueStartedProposalExit = (
+/** Our state has no bytes for this body: it is a frame of ours that the peer never acknowledged, or this wallet was restored from an older copy. */
+const isUnknownBody = (context: FinalizedJEventContext, account: AccountReplica, bodyHash: string): boolean =>
+  buildAccountProofBodyFromJurisdictions(context.env.state, account).proofBodyHash.toLowerCase() !== bodyHash.toLowerCase();
+
+/**
+ * Closes the dispute with the body that the chain chose: the answer that it selected, else the body of the start.
+ * `outranked`: we hold a newer state, so accepting the started body before T would give away the difference.
+ * `unknown`: our state is behind this body, so a tower or another device may hold a newer one, or the fills that belong
+ * to it. The chain takes that until the side that did not start has had its time after T, so this exit comes after it.
+ */
+const queueChosenBodyExit = (
   context: FinalizedJEventContext,
   account: AccountReplica,
   counterpartyId: string,
-  initialProofbody: ProofBodyStruct,
-  outranked: boolean,
+  chosenBody: ProofBodyStruct,
+  { outranked, unknown }: { outranked: boolean; unknown: boolean },
   preFreezeSwapFills: readonly PreFreezeSwapCandidate[],
 ): void => {
   const active = account.activeDispute;
@@ -786,31 +798,31 @@ const queueStartedProposalExit = (
   const state = context.newState;
   state.jBatchState ??= initJBatch();
   const clauseEvaluator = requireAccountClauseEvaluatorAddress(context.env.state, account.state);
-  const revealDeadline = proofBodyRevealDeadline(initialProofbody, clauseEvaluator, active.disputeStartTimestamp);
+  const revealDeadline = proofBodyRevealDeadline(chosenBody, clauseEvaluator, active.disputeStartTimestamp);
   const callerIsLeft = account.state.leftEntity.toLowerCase() === state.entityId.toLowerCase();
   const callerIsStarter = callerIsLeft === active.startedByLeft;
   const baseSubmitAt = revealDeadline !== undefined ? Math.max(active.disputeTimeout, revealDeadline) + 1 : active.disputeTimeout;
-  const nonStarterGrace = callerIsStarter && revealDeadline !== undefined
+  const nonStarterGrace = unknown || (callerIsStarter && revealDeadline !== undefined)
     ? (active.startedByLeft
-        ? Number(initialProofbody.rightResponseSeconds || 0)
-        : Number(initialProofbody.leftResponseSeconds || 0))
+        ? Number(chosenBody.rightResponseSeconds || 0)
+        : Number(chosenBody.leftResponseSeconds || 0))
     : 0;
   const submitNotBeforeTimestamp = baseSubmitAt + nonStarterGrace;
   state.jBatchState.batch.disputeFinalizations.push({
     counterentity: counterpartyId,
     initialNonce: active.initialNonce,
-    finalNonce: active.initialNonce,
-    proposerIsLeft: active.initialProposerIsLeft,
+    finalNonce: active.selectedCounterNonce ?? active.initialNonce,
+    proposerIsLeft: active.selectedCounterProposerIsLeft ?? active.initialProposerIsLeft,
     initialProofbodyHash: active.initialProofbodyHash,
-    finalProofbody: initialProofbody,
-    starterArguments: active.starterInitialArguments,
+    finalProofbody: chosenBody,
+    starterArguments: starterArgumentsFor(active, active.selectedCounterProofbodyHash ?? active.initialProofbodyHash),
     otherArguments: callerIsStarter
       ? '0x'
-      : buildStartedExitSwapArguments(initialProofbody, clauseEvaluator, callerIsLeft, preFreezeSwapFills),
+      : buildStartedExitSwapArguments(chosenBody, clauseEvaluator, callerIsLeft, preFreezeSwapFills),
     sig: '0x',
     startedByLeft: active.startedByLeft,
     cooperative: false,
-    ...(revealDeadline !== undefined || callerIsStarter || outranked ? { submitNotBeforeTimestamp } : {}),
+    ...(revealDeadline !== undefined || callerIsStarter || outranked || unknown ? { submitNotBeforeTimestamp } : {}),
   });
   // The existing deadline hook drains this draft; no pending candidate survives.
 };
@@ -874,8 +886,10 @@ const initializeStartedDispute = async (
     env.state,
     account.state,
   );
-  if (outranked || ownPendingSelected) {
-    queueStartedProposalExit(context, account, counterpartyId, initialProofbody, outranked, preFreezeSwapFills);
+  // The starter may disappear, and nobody else could close the dispute then.
+  const unknown = !ownPendingSelected && !holdsStrongerProof(account, callerIsLeft) && isUnknownBody(context, account, proofbodyHash);
+  if (outranked || ownPendingSelected || unknown) {
+    queueChosenBodyExit(context, account, counterpartyId, initialProofbody, { outranked, unknown }, preFreezeSwapFills);
   }
   // No periodic scheduler sends an accumulating batch, so what is queued or requeued here asks for its broadcast
   // itself, after all of it is queued.
@@ -1110,6 +1124,14 @@ const applyCounterDisputeRegisteredJEvent = (context: FinalizedJEventContext): v
     data.proposerIsLeft,
     proofbodyHash,
   );
+  // This event is the last time that we see the bytes of an unknown body. Without them only the side that registered it
+  // could close the dispute, and it may disappear.
+  const { account } = selected;
+  const waiting = context.newState.jBatchState?.batch.disputeFinalizations.some(({ counterentity }) =>
+    normalizeEntityId(counterentity) === normalizeEntityId(resolved.counterpartyId));
+  if (!waiting && isUnknownBody(context, account, proofbodyHash)) {
+    queueChosenBodyExit(context, account, resolved.counterpartyId, selected.proofbody, { outranked: false, unknown: true }, []);
+  }
   if (!hadFinalizeQueued || removedQueued > 0) {
     armDisputeDeadline(context.newState, resolved.counterpartyId, 1);
   }

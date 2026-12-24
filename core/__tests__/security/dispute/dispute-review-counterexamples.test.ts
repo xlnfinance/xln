@@ -237,7 +237,7 @@ test('a tower appointment hands over the known payment secrets apart from the ar
 });
 
 test.each(['exact', 'nonce', 'role', 'body', 'hash'] as const)(
-  'review 2: certified N8 queues only the exact pending identity (%s)', async mismatch => {
+  'review 2: only the exact pending identity accepts certified N8 before T (%s)', async mismatch => {
   const { proposeAccountFrame } = await import('../../../account/consensus');
   const { createAccountConsensusContext } = await import('../../../entity/account/account-consensus-context');
   const { applyJEventRange } = await import('../../helpers/j-history');
@@ -288,10 +288,10 @@ test.each(['exact', 'nonce', 'role', 'body', 'hash'] as const)(
   expect(frozen.pendingFrame).toBeUndefined();
   expect(frozen.pendingAccountInput).toBeUndefined();
   expect(buildAccountProofBodyFromJurisdictions(env.state, frozen).proofBodyHash).toBe(committed.proofBodyHash);
-  if (mismatch !== 'exact') {
-    expect(result.newState.jBatchState?.batch.disputeFinalizations ?? []).toHaveLength(0);
-    return;
-  }
+  // Any other body is unknown to our state. Its exit waits for T and our own time after it: a tower or another device
+  // may hold a newer state.
+  expect(result.newState.jBatchState?.batch.disputeFinalizations.map(exit => exit.submitNotBeforeTimestamp))
+    .toEqual([mismatch === 'exact' ? undefined : event.data.disputeTimeout + event.data.leftResponseSeconds]);
   const replayed = await applyJEventRange(state, {
     from: signer, jurisdictionRef: jurisdiction.name, event,
     observedAt: 1, blockNumber: 1, blockHash: entity('ab'),

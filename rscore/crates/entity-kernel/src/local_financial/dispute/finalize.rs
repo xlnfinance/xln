@@ -83,7 +83,15 @@ impl ActiveDispute {
     /// The only starter arguments that the chain takes with this final body: the initial body takes
     /// the initial arguments, the named counter body takes the counter arguments, any other none
     /// (`Court._counterStarterArgumentsCommitment`, TS `starterArgumentsFor`).
-    pub(super) fn starter_arguments_for(&self, body_hash: &[u8; 32]) -> Vec<u8> {
+    fn non_starter_seconds(&self, body: &ProofBody) -> u64 {
+        u64::from(if self.started_by_left {
+            body.right_response_seconds
+        } else {
+            body.left_response_seconds
+        })
+    }
+
+    pub(crate) fn starter_arguments_for(&self, body_hash: &[u8; 32]) -> Vec<u8> {
         if *body_hash == self.initial_hash {
             self.starter_initial_arguments.clone()
         } else if *body_hash == self.starter_counter_proofbody_hash {
@@ -148,8 +156,9 @@ pub(crate) fn select_final_proof(
     if committed_hash != hash {
         // Only our stored counterparty proof must sign our committed body. A
         // body the chain chose (initial or on-chain selected counter) may be
-        // our own unACKed frame or an older state: its holder finalizes and
-        // DisputeFinalized reconciles us.
+        // our own unACKed frame or an older state: the exit queued at its event
+        // closes the dispute, else its holder does, and DisputeFinalized
+        // reconciles us.
         if uses_counter && active.selected_counter_nonce.is_none() {
             return Err(invalid(
                 KIND,
@@ -322,21 +331,38 @@ pub(crate) fn submit_at(
     active: &ActiveDispute,
     body: &ProofBody,
 ) -> Result<(u64, bool), EntityKernelError> {
+    let (base, awaits_reveal) = evidence_ends_at(dispute, active, body)?;
+    let caller_is_starter = dispute.owner_is_left == active.started_by_left;
+    let grace = if caller_is_starter && (active.selected_counter_nonce.is_some() || awaits_reveal) {
+        active.non_starter_seconds(body)
+    } else {
+        0
+    };
+    Ok((base + grace, awaits_reveal))
+}
+
+/// Our state is behind this body, so a tower or another device may hold a newer
+/// one, or the fills that belong to it. The chain takes that until the side that
+/// did not start has had its time after T, so our exit comes after it.
+pub(crate) fn unknown_body_submit_at(
+    dispute: &ResidentAccountDisputeView,
+    active: &ActiveDispute,
+    body: &ProofBody,
+) -> Result<u64, EntityKernelError> {
+    let (base, _) = evidence_ends_at(dispute, active, body)?;
+    Ok(base + active.non_starter_seconds(body))
+}
+
+/// The dispute timeout, or the second after the last reveal window of `body`.
+fn evidence_ends_at(
+    dispute: &ResidentAccountDisputeView,
+    active: &ActiveDispute,
+    body: &ProofBody,
+) -> Result<(u64, bool), EntityKernelError> {
     let evaluator = clause_evaluator(dispute, KIND)?;
     let deadline = crate::cross_j::proof_body_reveal_deadline(body, evaluator, active.start)?;
     let base = deadline.map_or(active.timeout, |deadline| active.timeout.max(deadline) + 1);
-    let caller_is_starter = dispute.owner_is_left == active.started_by_left;
-    let grace =
-        if caller_is_starter && (active.selected_counter_nonce.is_some() || deadline.is_some()) {
-            if active.started_by_left {
-                body.right_response_seconds
-            } else {
-                body.left_response_seconds
-            }
-        } else {
-            0
-        };
-    Ok((base + u64::from(grace), deadline.is_some()))
+    Ok((base, deadline.is_some()))
 }
 
 enum SubmitTime {

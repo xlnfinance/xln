@@ -32,6 +32,7 @@ pub(crate) use deadline::closes_at_once;
 pub(super) use finalize::apply_finalize;
 pub(crate) use finalize::{
     ActiveDispute, assert_counter_identity, outranking_counter, select_final_proof, submit_at,
+    unknown_body_submit_at,
 };
 
 const ZERO_WORD: [u8; 32] = [0; 32];
@@ -214,7 +215,7 @@ pub(crate) fn clause_evaluator(
 }
 
 /// The ProofBody of our committed Account state and its hash.
-fn committed_body(
+pub(crate) fn committed_body(
     dispute: &ResidentAccountDisputeView,
     kind: &'static str,
 ) -> Result<(ProofBody, [u8; 32]), EntityKernelError> {

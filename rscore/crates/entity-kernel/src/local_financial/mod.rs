@@ -6,9 +6,9 @@ mod dispute;
 mod dispute_arguments;
 mod lending;
 pub(crate) use dispute::{
-    ActiveDispute, assert_counter_identity, clause_evaluator, closes_at_once,
+    ActiveDispute, assert_counter_identity, clause_evaluator, closes_at_once, committed_body,
     draft_prepared_dispute_start, outranking_counter, proof_digest, remove_resting_orders,
-    select_final_proof, submit_at,
+    select_final_proof, submit_at, unknown_body_submit_at,
 };
 pub(crate) use dispute_arguments::started_exit_swap_arguments;
 #[path = "dispute/payment_reveals.rs"]

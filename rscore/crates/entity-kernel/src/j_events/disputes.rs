@@ -24,8 +24,9 @@ use crate::j_batch::{
     scrub_settlement_ops_for_counterparty, scrub_source_registrations, supersede_sent_batch,
 };
 use crate::local_financial::{
-    ActiveDispute, assert_counter_identity, outranking_counter, proof_digest,
+    ActiveDispute, assert_counter_identity, committed_body, outranking_counter, proof_digest,
     queue_known_payment_reveals, select_final_proof, started_exit_swap_arguments, submit_at,
+    unknown_body_submit_at,
 };
 use crate::{
     AccountEnvelopeMutation, EntityFrameEvent, EntityKernelError, EntityStateSlice, ScheduledHook,
@@ -436,7 +437,9 @@ struct StartedProposalExit<'a> {
 /// The event holds the exact started body. The freeze drops a pending frame of
 /// ours, and an answer can still miss T behind another batch, so this exit must
 /// be queued now or a silent peer strands us. `outranked`: we hold a newer state,
-/// so accepting the started body before T would give away the difference.
+/// so accepting the started body before T would give away the difference. A body
+/// that our state does not know waits longer (`unknown_body_submit_at`): this
+/// wallet was restored from an older copy.
 fn queue_started_proposal_exit(
     state: &mut EntityStateSlice,
     exit: StartedProposalExit<'_>,
@@ -466,37 +469,87 @@ fn queue_started_proposal_exit(
         }
         _ => false,
     };
-    if !selected && !outranked {
+    let unknown = !selected
+        && outranking_counter(view, active).is_none()
+        && committed_body(view, "jEvent.disputeStarted")?.1 != active.initial_hash;
+    if !selected && !outranked && !unknown {
         return Ok(());
     }
     let we_are_starter = view.owner_is_left == active.started_by_left;
-    let (submit_at, awaits_reveal) = submit_at(view, active, body)?;
     let other_arguments = if we_are_starter {
         Vec::new()
     } else {
         started_exit_swap_arguments(body, view, clause_evaluator(view)?, selected)?
     };
-    let (nonce, proposer_is_left) = active.initial_rank;
+    let (known_at, awaits_reveal) = submit_at(view, active, body)?;
+    let submit_at = if unknown {
+        unknown_body_submit_at(view, active, body)?
+    } else {
+        known_at
+    };
+    let timed = awaits_reveal || we_are_starter || outranked || unknown;
+    let exit = FinalDisputeProof {
+        counterentity: hex_word(counterparty, "J_EVENT_DISPUTE_COUNTERPARTY")?,
+        initial_nonce: U256::from(active.initial_rank.0),
+        final_nonce: U256::from(active.initial_rank.0),
+        proposer_is_left: active.initial_rank.1,
+        initial_proofbody_hash: active.initial_hash,
+        final_proofbody: body.clone(),
+        starter_arguments: event.starter_initial_arguments.clone(),
+        other_arguments,
+        sig: Vec::new(),
+        started_by_left: active.started_by_left,
+        cooperative: false,
+        submit_not_before_timestamp: timed.then_some(submit_at),
+    };
+    queue_exit(state, exit);
+    Ok(())
+}
+
+fn queue_exit(state: &mut EntityStateSlice, exit: FinalDisputeProof) {
     state
         .j_batch_state
         .get_or_insert_with(Default::default)
         .batch
         .dispute_finalizations
-        .push(FinalDisputeProof {
-            counterentity: hex_word(counterparty, "J_EVENT_DISPUTE_COUNTERPARTY")?,
-            initial_nonce: U256::from(nonce),
-            final_nonce: U256::from(nonce),
-            proposer_is_left,
-            initial_proofbody_hash: active.initial_hash,
-            final_proofbody: body.clone(),
-            starter_arguments: event.starter_initial_arguments.clone(),
-            other_arguments,
-            sig: Vec::new(),
-            started_by_left: active.started_by_left,
-            cooperative: false,
-            submit_not_before_timestamp: (awaits_reveal || we_are_starter || outranked)
-                .then_some(submit_at),
-        });
+        .push(exit);
+}
+
+/// Our state has no bytes for this answer: it is a frame of ours that the peer never acknowledged, or this
+/// wallet was restored from an older copy. This event is the last time that we see them. Without them only the
+/// side that registered the answer could close the dispute, and it may disappear.
+fn queue_answered_exit(
+    state: &mut EntityStateSlice,
+    counterparty: [u8; 32],
+    view: &ResidentAccountDisputeView,
+    active: &ActiveDispute,
+    event: &CounterDisputeRegisteredEvent,
+    body: ProofBody,
+) -> Result<(), EntityKernelError> {
+    let waiting = state.j_batch_state.as_ref().is_some_and(|lane| {
+        let exits = &lane.batch.dispute_finalizations;
+        exits.iter().any(|exit| exit.counterentity == counterparty)
+    });
+    if waiting || committed_body(view, "jEvent.counterDisputeRegistered")?.1 == event.proofbody_hash
+    {
+        return Ok(());
+    }
+    let submit_at = unknown_body_submit_at(view, active, &body)?;
+    let exit = FinalDisputeProof {
+        counterentity: counterparty,
+        initial_nonce: U256::from(active.initial_rank.0),
+        final_nonce: U256::from(safe_i64_u64(event.nonce, "COUNTER_DISPUTE_NONCE_INVALID")?),
+        proposer_is_left: event.proposer_is_left,
+        initial_proofbody_hash: active.initial_hash,
+        final_proofbody: body,
+        starter_arguments: active.starter_arguments_for(&event.proofbody_hash),
+        other_arguments: Vec::new(),
+        sig: Vec::new(),
+        started_by_left: active.started_by_left,
+        cooperative: false,
+        submit_not_before_timestamp: Some(submit_at),
+    };
+    queue_exit(state, exit);
     Ok(())
 }
 
@@ -774,6 +827,7 @@ pub(super) fn apply_counter_dispute_registered(
     ] {
         set_object_field(&mut active, name, value)?;
     }
+    let answered = ActiveDispute::read(&active)?;
     context.mutate(
         &counterparty,
         AccountEnvelopeMutation::ReplaceDisputeLifecycle {
@@ -801,6 +855,7 @@ pub(super) fn apply_counter_dispute_registered(
     if retired.sent > 0 {
         queue_j_broadcast(state, &mut context.outputs)?;
     }
+    queue_answered_exit(state, peer, &view, &answered, event, body)?;
     let finalize_queued = view
         .active_dispute
         .as_ref()
