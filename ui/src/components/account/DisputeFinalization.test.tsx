@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { formatMoment } from '../../runtime/format';
 import { DisputeFinalization } from './DisputeFinalization';
 
 const deadline = 1_800_000_000;
@@ -10,7 +11,7 @@ const render = (reason: string | null, finalizationReady = true, finalizeQueued 
 
 test('a history pause keeps the recorded deadline, disables finalization and preserves an already queued status', () => {
   const paused = render('j-catchup');
-  expect(paused).toContain('The time to answer ends · ' + new Date(deadline * 1000).toLocaleString());
+  expect(paused).toContain('The time to answer ends · ' + formatMoment(deadline * 1000));
   expect(paused).toContain('paused until it has checked the network history');
   expect(paused).toContain('already sent may still confirm');
   expect(paused).not.toContain('end the dispute by itself');
@@ -32,7 +33,7 @@ test('after the window a starter that must wait longer reads until when, and can
   const opensAt = (deadline + 86_400) * 1000;
   const waiting = render(null, false, false, opensAt);
   expect(waiting).toContain('You can end it from');
-  expect(waiting).toContain(new Date(opensAt).toLocaleString());
+  expect(waiting).toContain(formatMoment(opensAt));
   expect(waiting).toMatch(/<button[^>]*disabled=""[^>]*>The contract waits longer<\/button>/);
   expect(render(null)).not.toContain('dispute-waits-until');
 });

@@ -11,7 +11,7 @@ import {
   type LendingSubmitDeps,
   type LendingSubmitParams,
 } from './lending-submit';
-import { loanInterestCover, ownMoney, previewSavingsRisk, type LendingLoan } from './lending';
+import { bpsFromPercent, loanInterestCover, ownMoney, previewSavingsRisk, type LendingLoan } from './lending';
 
 const SHARED_DEPOSITORY = '0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0';
 const ENTITY_ID = '0x0000000000000000000000000000000000000000000000000000000000000001';
@@ -172,6 +172,17 @@ test('only own money can be saved: the credit of the bank is not offered and is 
   const preview = (amount: string) => previewSavingsRisk(hub, 1, amount, '0', asTokenDecimals(6), 100_000_000n);
   expect(preview('100')).toMatchObject({ ok: true });
   expect(preview('100.01')).toMatchObject({ ok: false, error: expect.stringContaining('only your own money: 100.00') });
+  // Half a cent is not rounded up into money that is not there.
+  expect(previewSavingsRisk(hub, 1, '100.01', '0', asTokenDecimals(6), 100_005_000n)).toMatchObject({
+    ok: false, error: expect.stringContaining('only your own money: 100.00'),
+  });
+});
+
+test('the bank types percent as the borrower does, and an empty or doubtful rate signs nothing', () => {
+  expect(['1', '2.5', '2,5', '0', '0.01', '100'].map(bpsFromPercent)).toEqual([100, 250, 250, 0, 1, 10_000]);
+  for (const text of ['', ' ', '.', 'invalid', '-1', '0.001', '100.01', '1e1']) {
+    expect(() => bpsFromPercent(text)).toThrow('Enter the rate in percent');
+  }
 });
 
 test('a loan names the own money that its largest interest still needs', () => {

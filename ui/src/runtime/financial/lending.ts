@@ -8,7 +8,7 @@ import type { EntityTx } from '@xln/core/node/api/public/runtime-module';
 import { LENDING_TERM_MS, computeLendingInterest, normalizeInterestBps, normalizeLendingTerm, lendingLoanMaximumAmount } from '@xln/core/books/lend/state';
 import type { LendingRisk } from '@xln/core/account/validation/lending-risk';
 import type { DerivedDelta } from '@xln/core/types/account';
-import { formatMoney, parseAmount } from '../format';
+import { formatLimit, parseAmount } from '../format';
 import { decodeLendingBankTerms, decodeLendingFacility } from '@xln/core/books/lend/policy';
 import { decodeLendingRequest } from '@xln/core/books/lend/requests';
 import type { LendingTermId, LendingBankTerms, LendingFacility, LendingLoan as CoreLendingLoan, LendingRequest } from '@xln/core/types/finance/lending';
@@ -35,7 +35,7 @@ export const ownMoney = (derived: Pick<DerivedDelta, 'outCapacity' | 'outOwnCred
 export function previewSavingsRisk(hub: { doc: { lendingRisk: LendingRisk }; isLeft: boolean }, tokenId: number, amount: string, rate: string, decimals: TokenDecimals, own: bigint) {
   const quote = previewLendingTerms(amount, rate, decimals);
   if (!quote || !quote.ok) return quote;
-  if (quote.principal > own) return { ok: false as const, error: `You can save only your own money: ${formatMoney(own, decimals)} in this account. Credit from the bank does not count.` };
+  if (quote.principal > own) return { ok: false as const, error: `You can save only your own money: ${formatLimit(own, decimals)} in this account. Credit from the bank does not count.` };
   const risk = hub.doc.lendingRisk.get(tokenId);
   if (!risk) return { ok: false as const, error: 'Bank risk projection is unavailable' };
   const currentLimit = hub.isLeft ? risk.rightLimit : risk.leftLimit;
@@ -91,6 +91,14 @@ export const LENDING_TERMS: Array<{ id: TermId; label: string }> = [
 export const termLabel = (id: TermId): string => LENDING_TERMS.find(entry => entry.id === id)?.label ?? id;
 
 export const percentOf = (bps: number): string => `${(bps / 100).toFixed(2)}%`;
+
+/** The hundredths of a percent that a bank signs. A blank rate is refused: it would sign 0%. */
+export const bpsFromPercent = (text: string): number => {
+  const percent = text.trim().replace(',', '.');
+  const bps = Math.round(Number(percent) * 100);
+  if (!/^\d+(\.\d{1,2})?$/.test(percent) || bps > 10_000) throw new Error('Enter the rate in percent, from 0 to 100, with at most two decimals.');
+  return bps;
+};
 
 export type LendingSavings = {
 	positionId: string;

@@ -26,7 +26,7 @@ import { signedLendingPositions } from '../runtime/financial/lending-balance';
 import { fetchLendingState } from '../runtime/financial/lending-http';
 import { hasBorrowingFacility, submitLendingOrder, type LendingSubmitDeps } from '../runtime/financial/lending-submit';
 import { readAccountState } from '../runtime/financial/swap';
-import { amountInputText, formatMoney } from '../runtime/format';
+import { amountInputText, formatLimit, formatMoney } from '../runtime/format';
 import { useStartToken, catalogForDepository, getTokenMeta } from '../runtime/token-meta';
 import { sendEntityTxs, waitFor } from '../runtime/tx';
 import { useWallet } from '../runtime/views';
@@ -118,9 +118,9 @@ export function Lending() {
 	const needsReceiveCapacity = borrowPreview?.ok === true && borrowPreview.principal > (hub?.tokens.find(token => token.tokenId === tokenId)?.derived.inCapacity ?? 0n);
 
 	const hubChoices = accountChoices(hubs, account => tokenMetadataVerified
-		? { fact: `${formatMoney(ownMoney(account.tokens.find(token => token.tokenId === tokenId)?.derived), meta.decimals)} ${meta.symbol}` } : {});
+		? { fact: `${formatLimit(ownMoney(account.tokens.find(token => token.tokenId === tokenId)?.derived), meta.decimals)} ${meta.symbol}` } : {});
 	const hubTokens = tokenChoices((hub?.tokens ?? []).map(token => token.tokenId), tokenCatalog, (id, { decimals, verified }) => verified
-		? { fact: formatMoney(ownMoney(hub?.tokens.find(token => token.tokenId === id)?.derived), decimals) } : {});
+		? { fact: formatLimit(ownMoney(hub?.tokens.find(token => token.tokenId === id)?.derived), decimals) } : {});
 
 	useEffect(() => {
 		const firstHub = hubs[0];
@@ -296,7 +296,7 @@ export function Lending() {
 											onClick={() => setAmountText(amountInputText(saveable, meta.decimals))}
 											data-testid="lend-max"
 										>
-											Max {formatMoney(saveable, meta.decimals)} {meta.symbol}
+											Max {formatLimit(saveable, meta.decimals)} {meta.symbol}
 										</button>
 									) : null}
 								</div>

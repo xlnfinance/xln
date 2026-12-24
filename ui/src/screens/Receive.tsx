@@ -17,7 +17,7 @@ import { Picker } from '../components/Picker';
 import { ReceiveCapacity } from '../components/ReceiveCapacity';
 import { useAnswer } from '../runtime/open-forms';
 import { useApp } from '../runtime/store';
-import { formatMoney } from '../runtime/format';
+import { formatLimit, formatMoney } from '../runtime/format';
 import { useReceipts } from '../runtime/financial/receipt-state';
 import { jurisdictionRef } from '../runtime/financial/swap';
 import { useStartToken, getTokenMeta, knownTokenIds } from '../runtime/token-meta';
@@ -80,7 +80,7 @@ export function Receive() {
 	const hub = accounts.find(account => account.counterpartyId === accountId) ?? accounts[0];
 	const roomFor = (id: number, account = hub): bigint => account?.tokens.find(token => token.tokenId === id)?.derived.inCapacity ?? 0n;
 	const receivable = roomFor(tokenId);
-	const tokens = tokenChoices(knownTokenIds(), undefined, (id, { decimals, verified }) => verified ? { fact: `up to ${formatMoney(roomFor(id), decimals)}` } : {});
+	const tokens = tokenChoices(knownTokenIds(), undefined, (id, { decimals, verified }) => verified ? { fact: `up to ${formatLimit(roomFor(id), decimals)}` } : {});
 
 	useEffect(() => {
 		useTourObservations.setState({
@@ -138,14 +138,14 @@ export function Receive() {
 						<Picker
 							label="Receive through"
 							testId="receive-account"
-							choices={accountChoices(accounts, account => ({ fact: `up to ${formatMoney(roomFor(tokenId, account), meta.decimals)} ${meta.symbol}` }))}
+							choices={accountChoices(accounts, account => ({ fact: `up to ${formatLimit(roomFor(tokenId, account), meta.decimals)} ${meta.symbol}` }))}
 							value={hub?.counterpartyId ?? null}
 							onChange={setAccountId}
 						/>
 					</div> : null}
 					<p className="note">
 						{hub
-							? `You can receive up to ${formatMoney(receivable, meta.decimals)} ${meta.symbol} through ${hub.label} right now.`
+							? `You can receive up to ${formatLimit(receivable, meta.decimals)} ${meta.symbol} through ${hub.label} right now.`
 							: 'Open an account with a hub on Home before anyone can pay you.'}
 					</p>
 					{link && <details>

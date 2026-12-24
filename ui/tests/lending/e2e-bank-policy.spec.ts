@@ -52,8 +52,8 @@ test(
       await officer.getByText('Bank administration', { exact: true }).click();
       await choose(officer.getByTestId('bank-borrower'), wallet.entityId);
       await flowStep('The officer publishes the rates.');
-      await officer.getByTestId('bank-savings-rate').fill('100');
-      await officer.getByTestId('bank-loan-rate').fill('200');
+      await officer.getByTestId('bank-savings-rate').fill('1');
+      await officer.getByTestId('bank-loan-rate').fill('2');
       await officer.getByTestId('bank-late-hours').fill('12');
       await officer.getByTestId('bank-publish-rates').click();
       await expect(officer.getByTestId('bank-committed-rates')).toContainText('savings 1.00% · loans 2.00%');

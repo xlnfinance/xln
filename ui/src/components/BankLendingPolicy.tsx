@@ -2,10 +2,9 @@ import { fetchLendingState } from '../runtime/financial/lending-http';
 import { useCallback, useEffect, useState } from 'react';
 import { useApp } from '../runtime/store';
 import { sameDisputeEpoch } from '@xln/core/books/lend/policy';
-import { normalizeInterestBps } from '@xln/core/books/lend/state';
 import type { EntityTx } from '@xln/core/types/entity-tx';
 import type { WalletView } from '../runtime/views';
-import { LENDING_TERMS, type LendingState, type TermId } from '../runtime/financial/lending';
+import { bpsFromPercent, LENDING_TERMS, percentOf, type LendingState, type TermId } from '../runtime/financial/lending';
 import { formatAmount, parseAmount } from '../runtime/format';
 import { catalogForDepository, getTokenMeta } from '../runtime/token-meta';
 import { getAdapter } from '../runtime/adapter';
@@ -22,8 +21,8 @@ export function BankLendingPolicy({ wallet }: { wallet: WalletView }) {
   const rawCatalog = useApp(s => s.tokenCatalog);
   const [tokenId, setTokenId] = useState(0);
   const [termId, setTermId] = useState<TermId>('1d');
-  const [saverRate, setSaverRate] = useState('100');
-  const [loanRate, setLoanRate] = useState('200');
+  const [saverRate, setSaverRate] = useState('1');
+  const [loanRate, setLoanRate] = useState('2');
   const [lateHours, setLateHours] = useState('24');
   const [principal, setPrincipal] = useState('');
   const [validHours, setValidHours] = useState('24');
@@ -96,7 +95,7 @@ export function BankLendingPolicy({ wallet }: { wallet: WalletView }) {
       if (action === 'approve' && maxPrincipal <= 0n) throw new Error('Enter an amount above zero.');
       const tx: EntityTx = action === 'terms' ? { type: 'lendingSetTerms', data: {
         ...account.doc.state.domain, tokenId, termId, expiresAt,
-        loanLateMs, savingsInterestBps: normalizeInterestBps(saverRate), loanInterestBps: termId === 'demand' ? 0 : normalizeInterestBps(loanRate),
+        loanLateMs, savingsInterestBps: bpsFromPercent(saverRate), loanInterestBps: termId === 'demand' ? 0 : bpsFromPercent(loanRate),
       } } : { type: 'lendingApprove', data: {
         borrowerEntityId: borrowerId, tokenId, termId, maxPrincipal, expiresAt, expectedJNonce: account.doc.state.jNonce,
       } };
@@ -120,9 +119,9 @@ export function BankLendingPolicy({ wallet }: { wallet: WalletView }) {
     </div>
     <p className="note">{account ? `Network ${account.doc.state.domain.chainId} · ${account.doc.state.domain.depositoryAddress}` : 'Choose the account whose currency and network you want to set up.'}</p>
     <div className="mode-grid">{LENDING_TERMS.map(value => <button key={value.id} type="button" className={`mode-card${termId === value.id ? ' active' : ''}`} onClick={() => { setTermId(value.id); if (value.id === 'demand') setValidHours('8760'); }} data-testid={`bank-term-${value.id}`}>{value.label}</button>)}</div>
-    <label className="field"><span className="field-label">{termId === 'demand' ? 'Savings interest per year · 100 is 1%' : 'Savings interest for the term · 100 is 1%'}</span><input className="input" value={saverRate} onChange={event => setSaverRate(event.target.value)} data-testid="bank-savings-rate" /></label>
+    <label className="field"><span className="field-label">{termId === 'demand' ? 'Savings interest per year · %' : 'Savings interest for the term · %'}</span><input className="input" value={saverRate} onChange={event => setSaverRate(event.target.value)} data-testid="bank-savings-rate" /></label>
     {termId !== 'demand' && <>
-    <label className="field"><span className="field-label">Loan interest for the term · 100 is 1%</span><input className="input" value={loanRate} onChange={event => setLoanRate(event.target.value)} data-testid="bank-loan-rate" /></label>
+    <label className="field"><span className="field-label">Loan interest for the term · %</span><input className="input" value={loanRate} onChange={event => setLoanRate(event.target.value)} data-testid="bank-loan-rate" /></label>
     <label className="field"><span className="field-label">Late interest of a loan ends · hours after the due date</span><input className="input" value={lateHours} onChange={event => setLateHours(event.target.value)} data-testid="bank-late-hours" /></label>
     <p className="note">Until then a late loan keeps its normal rate as simple interest. Zero stops interest on the due date. Loans that exist keep their signed terms.</p>
     </>}
@@ -133,7 +132,7 @@ export function BankLendingPolicy({ wallet }: { wallet: WalletView }) {
     </div>
     <p className="note">Stopping means no new savings and loans in this currency and term. Those that exist keep their signed terms.</p>
     {termId === 'demand' && <p className="note">A new rate counts from now on. Interest already earned never changes. An account that is online takes the new rate before its signed one ends, if its owner accepted that much risk. Withdrawals that wait keep their rate.</p>}
-    {terms && <p className="note" data-testid="bank-committed-rates">Signed rates: savings {(terms.savingsInterestBps / 100).toFixed(2)}% {termId === 'demand' ? 'per year.' : `· loans ${(terms.loanInterestBps / 100).toFixed(2)}% per term. Late interest ends ${terms.loanLateMs / 3_600_000} hours after the due date.`} {terms.expiresAt <= Date.now() ? 'Not offered now.' : `Valid until ${new Date(terms.expiresAt).toLocaleString()}`}</p>}
+    {terms && <p className="note" data-testid="bank-committed-rates">Signed rates: savings {percentOf(terms.savingsInterestBps)} {termId === 'demand' ? 'per year.' : `· loans ${percentOf(terms.loanInterestBps)} per term. Late interest ends ${terms.loanLateMs / 3_600_000} hours after the due date.`} {terms.expiresAt <= Date.now() ? 'Not offered now.' : `Valid until ${new Date(terms.expiresAt).toLocaleString()}`}</p>}
     {termId !== 'demand' && <>
     <label className="field"><span className="field-label">The most this borrower may borrow · {tokenMetadataVerified ? meta.symbol : `Token #${tokenId}`}</span><input className="input" value={principal} disabled={busy || !tokenMetadataVerified} onChange={event => setPrincipal(event.target.value)} data-testid="bank-facility-principal" /></label>
     {!tokenMetadataVerified && <p className="note" role="alert">The network has not confirmed this currency yet. Try again in a moment.</p>}

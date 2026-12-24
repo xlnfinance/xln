@@ -17,7 +17,7 @@ import { sendEntityTxs } from '../runtime/tx';
 import { buildAddTokenTx } from '../runtime/financial/manage';
 import { getEmbeddedEnv } from '../runtime/adapter';
 import { peekXLN } from '../runtime/xln-loader';
-import { formatMoney, amountInputText, signableAmount } from '../runtime/format';
+import { formatLimit, formatMoney, amountInputText, signableAmount } from '../runtime/format';
 import { getTokenMeta, knownTokenIds } from '../runtime/token-meta';
 import { hasDollarRate } from '../runtime/financial/prices';
 import {
@@ -242,7 +242,7 @@ export function Move() {
 	};
 	// A payment that waits for its top-up has already named the token.
 	const tokens = tokenChoices(funding ? [tokenId] : knownTokenIds(), undefined, (id, { decimals, verified }) => verified
-		? { fact: formatMoney(availableAt(from, wallet, id, sourceAccountId, external, to, preview), decimals) } : {});
+		? { fact: formatLimit(availableAt(from, wallet, id, sourceAccountId, external, to, preview), decimals) } : {});
 	const accountIdFor = (side: 'from' | 'to'): string =>
 		side === 'from' ? (sourceAccountId || firstAccount) : (intent.targetHubId || firstAccount);
 	const placeAmount = (place: MoveEndpoint, side: 'from' | 'to' = 'from'): bigint =>
@@ -287,7 +287,7 @@ export function Move() {
 				<span className="t">{PLACE_LABEL[place].title}</span>
 				<span className="s">{PLACE_LABEL[place].hint[side]}</span>
 				<span className="v num">
-					{formatMoney(value, meta.decimals)} {meta.symbol}
+					{formatLimit(value, meta.decimals)} {meta.symbol}
 				</span>
 				{position ? <ValueBar position={position} plain={place !== 'account'} /> : null}
 			</button>
@@ -338,7 +338,7 @@ export function Move() {
 						<div className="field-head">
 							<span>Amount</span>
 							<button type="button" className="more" disabled={Boolean(funding)} onClick={() => setAmountText(amountInputText(available, meta.decimals))}>
-								up to {formatMoney(available, meta.decimals)} {meta.symbol}
+								up to {formatLimit(available, meta.decimals)} {meta.symbol}
 							</button>
 						</div>
 						<input className="input big" placeholder="0.00" inputMode="decimal" readOnly={Boolean(funding)} value={amountText} onChange={event => setAmountText(event.target.value)} data-testid="move-amount" />
@@ -360,7 +360,7 @@ export function Move() {
 								label="From your account with"
 								testId="move-source-account"
 								choices={accountChoices(accounts, ({ counterpartyId }) => ({
-									fact: `${formatMoney(availableAt('account', wallet, tokenId, counterpartyId, external, to, preview), meta.decimals)} ${meta.symbol}`,
+									fact: `${formatLimit(availableAt('account', wallet, tokenId, counterpartyId, external, to, preview), meta.decimals)} ${meta.symbol}`,
 								}))}
 								value={sourceAccountId || null}
 								onChange={setSourceAccountId}
