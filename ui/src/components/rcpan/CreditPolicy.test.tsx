@@ -2,7 +2,7 @@ import { afterAll, expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { deriveDelta } from '@xln/core/account/utils';
 import { evaluateAccountCreditorPolicy } from '@xln/core/account/credit-policy';
-import type { AccountView } from '../../runtime/views';
+import type { AccountView, WalletView } from '../../runtime/views';
 
 const ME = `0x${'11'.repeat(32)}`;
 const HUB = `0x${'22'.repeat(32)}`;
@@ -53,7 +53,7 @@ const usage = async (deltas: Array<ReturnType<typeof delta>>) => {
     tokens: deltas.map(row => ({ tokenId: row.tokenId, delta: row, derived: deriveDelta(row as never, true), signed: row.ondelta + row.offdelta })),
   } as unknown as AccountView;
   const text = renderToStaticMarkup(<CreditUsage policy={policy} account={account} />).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-  return { text, unsecured: accountSafety(account).riskUsd };
+  return { text, unsecured: accountSafety(account).riskUsd, account };
 };
 
 test('the used part of the limit has a name and counts every token, as "Unsecured" below it does', async () => {
@@ -79,4 +79,13 @@ test('an opened token names the unit of its figures', async () => {
   const { cappedPosition } = await import('./position');
   const native = { position: cappedPosition(token as never, false, null), format: String, unit: 'USDC' };
   expect(renderToStaticMarkup(<VisualValue name="USDC" value="$250.00" position={null} native={native} open />)).toContain('In USDC');
+});
+
+test('the opened figures of a token say every digit, so that nobody reads more than can be sent', async () => {
+  const { account } = await usage([delta(1, 0n, 4_999_995n, usdc(10_000))]);
+  const { AccountRuler } = await import('./AccountRuler');
+  const wallet = { entityId: ME, accounts: [account] } as unknown as WalletView;
+  const html = renderToStaticMarkup(<AccountRuler wallet={wallet} account={account} active={account.tokens} empty={[]} />);
+  expect(html).toContain('Can send 4.999995.');
+  expect(html).toContain('5.00 USDC');
 });

@@ -3,7 +3,7 @@ import { Icon } from '../Icons';
 import { TokenMark } from '../Marks';
 import { letOwe } from '../account/manage-parts';
 import { TokenSection } from '../account/TokenSection';
-import { rowAmount, rowMoney } from '../home/money';
+import { rowAmount, tokenMoney } from '../home/money';
 import { formatUsdMinor } from '../../runtime/format';
 import { useApp } from '../../runtime/store';
 import { catalogForDepository, getTokenMeta } from '../../runtime/token-meta';
@@ -136,7 +136,7 @@ function TokenRow({ wallet, account, token, catalog, policy, preview, onQuickAct
   const id = token.tokenId;
   const meta = getTokenMeta(id, catalog);
   const name = meta.verified ? meta.symbol : '#' + id;
-  const format = meta.verified ? rowMoney(id, catalog) : (value: bigint) => `${value} raw`;
+  const format = meta.verified ? tokenMoney(id, catalog) : (value: bigint) => `${value} raw`;
   // The same row as on Home: dollars, with the token and its unit under them.
   const amount = meta.verified ? rowAmount(id, token.signed, catalog) : { value: format(token.signed) };
   const position = accountScale([token], account.disputed, catalog, policy)?.total ?? null;
