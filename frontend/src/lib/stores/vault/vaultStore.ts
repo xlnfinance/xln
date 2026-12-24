@@ -199,8 +199,7 @@ export async function restoreRuntimeEnvFromRecoveryCandidate(
   if (existingEnv) {
     unregisterRuntimeEnvChange(runtimeId);
     await suspendRuntimeEnvActivity(existingEnv, xln);
-    if (typeof xln.closeRuntimeDb === 'function') await xln.closeRuntimeDb(existingEnv);
-    if (typeof xln.closeInfraDb === 'function') await xln.closeInfraDb(existingEnv);
+    await closeRuntimeEnv(existingEnv, xln);
   }
   const restoredEnv = await xln.restoreEnvFromRecoveryBundles(candidate.bundles, {
     runtimeSeed: runtime.seed,
@@ -208,7 +207,32 @@ export async function restoreRuntimeEnvFromRecoveryCandidate(
   });
   applyRuntimeLogPreference(restoredEnv);
   await xln.persistRestoredEnvToDB(restoredEnv);
+  await catchUpHeldSeats(restoredEnv, xln);
   return { env: restoredEnv, bundle: candidate.tipBundle };
+}
+
+const closeRuntimeEnv = async (env: RuntimeReplica, xln: XLNModule): Promise<void> => {
+  if (typeof xln.closeRuntimeDb === 'function') await xln.closeRuntimeDb(env);
+  if (typeof xln.closeInfraDb === 'function') await xln.closeInfraDb(env);
+};
+
+/**
+ * A backup may be older than the board that the chain shows now. While a seat of this wallet is held, the wallet reads
+ * the chain first, as a hub does when it starts: only then does the seat know whom to ask before it signs. A wallet
+ * that was closed during this comes here again, because the hold is stored.
+ */
+async function catchUpHeldSeats(env: RuntimeReplica, xln: XLNModule): Promise<void> {
+  if (![...env.state.eReplicas.values()].some(replica => replica.memberSync)) return;
+  xln.setRuntimeDeliveryReady(env, false);
+  try {
+    xln.startJurisdictionWatchers(env);
+    await xln.drainJWatcherBacklog(env, xln.processRuntime);
+  } catch (error) {
+    await xln.stopJurisdictionWatchersAndWait(env);
+    await closeRuntimeEnv(env, xln);
+    throw error;
+  }
+  xln.setRuntimeDeliveryReady(env, true);
 }
 
 // Storage key
@@ -1068,9 +1092,8 @@ async function buildOrRestoreRuntimeEnv(runtime: Runtime, xln: XLNModule): Promi
     });
   }
 
-  if (!env) {
-    await restoreFromTower('missing_local_env');
-  }
+  if (env) await catchUpHeldSeats(env, xln);
+  else await restoreFromTower('missing_local_env');
 
   persistRuntimeMetadataIfChanged();
 

@@ -14,6 +14,7 @@ import {
   summarizeRuntimeRecoveryTowerFailure,
   summarizeRuntimeRecoveryTowerReceipt,
   validateRuntimeRecoveryTowerReceipt,
+  restoreRuntimeEnvFromRecoveryCandidate,
   tryRestoreRuntimeEnvFromTower,
 } from '../../../frontend/src/lib/stores/vault/vaultStore';
 import { collectWatchedEntities } from '../../../frontend/src/lib/stores/vault/vault-watchtower';
@@ -22,6 +23,7 @@ import { decryptTowerPayloadWithWatchSeed } from '../../../core/node/storage/rec
 import { deserializeTaggedJson, safeStringify } from '../../../core/protocol/serialization';
 import { decodeTowerCounterDisputeRemedy } from '../../../core/node/watchtower/action';
 import type { EncryptedRuntimeRecoveryBundleV1, RuntimeReplica, XLNModule } from '../../../core/node/api/public/runtime-module';
+import type { RuntimeRecoveryCandidate } from '../../../core/node/storage/recovery/discovery/types';
 import { makeAccount } from '../../../core/__tests__/helpers/cross-j';
 
 test('resolveDefaultRecoveryTowerUrls uses same-origin production tower by default', () => {
@@ -540,6 +542,35 @@ test('tower restore checks discovery before restore to avoid expected missing-ba
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test('a restored wallet with a held seat reads the chain before it can sign', async () => {
+  const runtimeId = deriveTestAddress(0);
+  const runtime = { id: runtimeId, label: 'Restored', seed: testMnemonic, signers: [], activeSignerIndex: 0, createdAt: 1 };
+  const restore = async (drain: () => Promise<void>) => {
+    const env = xln.createEmptyEnv(testMnemonic);
+    env.state.eReplicas.set('held', { memberSync: { signsFrom: 0, answers: new Map() } } as never);
+    const steps: string[] = [];
+    const step = (name: string) => async () => { steps.push(name); };
+    const restored = restoreRuntimeEnvFromRecoveryCandidate(runtime, {
+      restoreEnvFromRecoveryBundles: async () => env,
+      persistRestoredEnvToDB: step('store'),
+      setRuntimeDeliveryReady: (_env: RuntimeReplica, ready: boolean) => { steps.push(ready ? 'open' : 'close'); },
+      startJurisdictionWatchers: () => { steps.push('watch'); },
+      stopJurisdictionWatchersAndWait: step('stop'),
+      drainJWatcherBacklog: async () => { steps.push('drain'); await drain(); },
+      closeRuntimeDb: step('close wal'),
+      closeInfraDb: step('close infra'),
+    } as unknown as XLNModule, { runtimeId, bundles: [], metadataBundle: { signers: [] } } as unknown as RuntimeRecoveryCandidate);
+    return { restored, steps };
+  };
+  const { restored, steps } = await restore(async () => undefined);
+  await restored;
+  expect(steps).toEqual(['store', 'close', 'watch', 'drain', 'open']);
+
+  const failed = await restore(async () => { throw new Error('RPC_UNREACHABLE'); });
+  await expect(failed.restored).rejects.toThrow('RPC_UNREACHABLE');
+  expect(failed.steps).toEqual(['store', 'close', 'watch', 'drain', 'stop', 'close wal', 'close infra']);
 });
 
 test('runtime recovery discovery asks every tower and sorts candidates by runtime height', async () => {

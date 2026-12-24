@@ -3,7 +3,7 @@ import { type RuntimeReplica } from '../../../runtime/types';
 import { type EntityTx } from '../../../types/entity-tx';
 import type { JAdapter } from '../types';
 import { safeStringify } from '../../../protocol/serialization';
-import { scheduler } from 'node:timers/promises';
+import { sleep } from '../../../support/boundary-guards';
 import { getLiveJAdapterEntries } from '../../../runtime/j-submit/live-jadapters';
 import { isTransientRpcUnavailableError } from '../rpc-public';
 
@@ -43,7 +43,7 @@ const readChainHead = async (read: () => Promise<number>): Promise<number> => {
     } catch (error) {
       if (!isTransientRpcUnavailableError(error)) throw error;
       if (performance.now() + delayMs >= deadline) throw error;
-      await scheduler.wait(delayMs);
+      await sleep(delayMs);
     }
   }
 };
@@ -164,7 +164,7 @@ export const drainJWatcherBacklog = async (
       // RPC watchers intentionally absorb transient read races. Avoid a hot
       // loop while the same bounded target is retried, but retain a hard stall
       // deadline so a lost watcher cannot hide behind that retry policy.
-      await scheduler.wait(J_WATCHER_DRAIN_RETRY_DELAY_MS);
+      await sleep(J_WATCHER_DRAIN_RETRY_DELAY_MS);
     }
     // Freeze the captured target while Entity consensus finalizes it. Polling
     // a continuously advancing chain here creates a moving target: every slow
