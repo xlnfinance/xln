@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { AbiCoder, HDNodeWallet, Interface, Mnemonic, Wallet, getIndexedAccountPath, keccak256, solidityPacked, toUtf8Bytes } from 'ethers';
+import { AbiCoder, HDNodeWallet, Interface, Mnemonic, Wallet, ZeroHash, getIndexedAccountPath, keccak256, solidityPacked, toUtf8Bytes } from 'ethers';
 
 import { buildAccountProofBodyFromJurisdictions } from '../../core/account/consensus/helpers';
 import { createEntityFrameCandidateState, commitEntityFrameCandidateState } from '../../core/entity/state-clone';
@@ -260,7 +260,7 @@ describe('watchtower recovery full flow', () => {
     })).toEqual(['https://xln.finance']);
   });
 
-  test('frontend restore path recovers the highest valid bundle from a standalone tower', async () => {
+  test('frontend restore path recovers the newest valid bundle from a standalone tower', async () => {
     const towerRoot = join(process.cwd(), '.tmp-tests', `tower-restore-${Date.now()}`);
     tempRoots.push(towerRoot);
     await mkdir(towerRoot, { recursive: true });
@@ -309,7 +309,7 @@ describe('watchtower recovery full flow', () => {
       entityId,
       jurisdiction: jurisdiction.name,
     }];
-    const uploadBundleToSlot = async (slot: number) => {
+    const uploadBundleToSlot = async (slot: number, replaces: string) => {
       const height = env.state.height;
       const frame = height > 0 ? await xln.readPersistedFrameJournal(env, height) : null;
       if (height > 0 && !frame) throw new Error('RESTORE_FLOW_TIP_JOURNAL_MISSING');
@@ -328,6 +328,7 @@ describe('watchtower recovery full flow', () => {
           encrypted,
           signedAt,
           undefined,
+          replaces,
         ),
       );
       const appointment: TowerAppointmentV1 = {
@@ -337,6 +338,7 @@ describe('watchtower recovery full flow', () => {
         lookupKey: encrypted.lookupKey,
         slot,
         bundle: encrypted,
+        replaces,
         ownerProof: {
           runtimeId,
           signedAt,
@@ -344,13 +346,13 @@ describe('watchtower recovery full flow', () => {
         },
       };
       await towerServer.store.upsertAppointment(appointment);
-      return uploaded;
+      return { uploaded, bundleHash: encrypted.bundleHash };
     };
 
-    // The tower holds two owner-signed backups for the same lookup key and the
-    // stale one sits in the lower slot, so slot order cannot stand in for tip
-    // order: only a real height comparison picks the bundle asserted below.
-    const staleBundle = await uploadBundleToSlot(0);
+    // The tower holds two owner-signed backups for the same lookup key and returns
+    // the one that it accepted last, which names the copy that it replaces. The
+    // stale one sits in the lower slot, so slot order cannot stand in for that.
+    const { uploaded: staleBundle, bundleHash: staleHash } = await uploadBundleToSlot(0, ZeroHash);
     xln.enqueueRuntimeInput(env, {
       runtimeTxs: [xln.importEntity({
         entityId,
@@ -371,7 +373,7 @@ describe('watchtower recovery full flow', () => {
       entityInputs: [],
     });
     await xln.processRuntime(env);
-    const bundle = await uploadBundleToSlot(1);
+    const { uploaded: bundle } = await uploadBundleToSlot(1, staleHash);
     expect(bundle.runtimeHeight).toBeGreaterThan(staleBundle.runtimeHeight);
     expect(staleBundle.checkpoint?.eReplicas?.length ?? 0).toBe(0);
 
