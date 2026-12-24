@@ -8,7 +8,9 @@ import { entityBooksCodec } from '../../node/storage/recovery/checkpoint';
 import { decodeBinaryPayload, encodeBinaryPayload } from '../../protocol/serialization/binary-codec';
 import { closeInfraDb } from '../../runtime';
 import { boardSyncInput, enqueueRestoredBoardSync } from '../../runtime/delivery/topology/board-sync';
+import { createDueScheduledWakeInputs, refreshScheduledWakeIndex } from '../../runtime/mempool/scheduled-wake';
 import { collectReplicaMempoolWakeInputs } from '../../runtime/mempool/work';
+import type { EntityTx } from '../../types/entity-tx';
 import { createCompany, registeredEntityId as entityId } from '../helpers/jurisdiction/board-activation';
 
 type Company = ReturnType<typeof createCompany>;
@@ -586,6 +588,11 @@ test('a restored seat with nobody to ask signs after its first question', async 
   };
   expect(a.replica.mempool).toHaveLength(1);
   expect(wakes()).toBe(0);
+  // Nor does a wake that waited in the queue when the hold began keep the seat from asking.
+  const wake: EntityTx = { type: 'scheduledWake', data: { version: 1, proposerSignerId: company.seat('A'), dueAt: 1, jobs: [] } };
+  a.env.state.eReplicas.set(`${entityId}:${company.seat('A')}`, { ...a.replica, mempool: [...a.replica.mempool, wake] });
+  refreshScheduledWakeIndex(a.env);
+  expect(createDueScheduledWakeInputs(a.env, a.env.state.timestamp)).toEqual([company.askOrder(a)]);
   await company.ask(a);
   expect(a.replica.memberSync).toBeUndefined();
   await say(company, 'A', 'signed');

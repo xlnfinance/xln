@@ -292,7 +292,8 @@ export const createDueScheduledWakeInputs = (env: RuntimeReplica, now: number): 
       input.entityTxs?.some(tx => tx.type === 'scheduledWake'))
     .map(input => replicaKey(input.entityId, input.signerId)));
   for (const replica of env.state.eReplicas.values()) {
-    if (replica.mempool.some(tx => tx.type === 'scheduledWake')) {
+    // A held seat proposes nothing, so a wake in its queue stays there. It must not keep the seat from asking.
+    if (!replica.memberSync && replica.mempool.some(tx => tx.type === 'scheduledWake')) {
       queued.add(replicaKey(replica.entityId, replica.signerId));
     }
   }
