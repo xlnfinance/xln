@@ -9,7 +9,7 @@ import {
 } from '@xln/frontend/lib/utils/onboarding/hub-directory';
 import { sameJurisdictionIdentity } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
 import { DEFAULT_MAX_REBALANCE_FEE_BPS } from '@xln/core/account/credit-policy/types';
-import { hasTokenUsdRate, getTokenUsdMicros } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
+import { getTokenUsdMicros } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
 import { buildVerifiedHubOpeningTxs, openingAssetScope, resolveOpeningUsdCreditLimitMinor } from '../../runtime/financial/hub-opening';
 import { useEffect, useRef, useState } from 'react';
 import { Sheet } from '../Sheet';
@@ -18,6 +18,7 @@ import { sendEntityTxs } from '../../runtime/tx';
 import { defaultAccountDisputeConfig } from '@xln/core/account/config/dispute-config';
 import { gossipProfile, knownHubRole } from '../../runtime/financial/roles';
 import { automaticCollateralNote, collateralPolicyInputs, expectedHubFee } from '../../runtime/financial/collateral-policy';
+import { hasDollarRate } from '../../runtime/financial/prices';
 import { formatMoney, parseAmount, shortId, amountInputText, signableAmount } from '../../runtime/format';
 import { getTokenMeta } from '../../runtime/token-meta';
 import type { AccountView, WalletView } from '../../runtime/views';
@@ -95,7 +96,7 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
   const isOperatorHub = hubs.has(targetId);
   // Dollars on this device, token units in the signed Account: derived on render, since the catalog loads late.
   const limits = { ...collateralPolicyInputs(policy, selectedTokenId, meta.decimals), ...edited };
-  const hubCredit = isOperatorHub && verifiedHub && hasTokenUsdRate(selectedTokenId) ? getHubOpeningCredit(selectedTokenId) : 0n;
+  const hubCredit = isOperatorHub && verifiedHub && hasDollarRate(selectedTokenId) ? getHubOpeningCredit(selectedTokenId) : 0n;
   const creditText = typedCredit ?? (target ? amountInputText(hubCredit, meta.decimals) : '');
   const { eligible, useDefaults } = openingAssetScope(signableAmount(creditText, meta), hubCredit, extendAllAssets);
   const softLimit = signableAmount(limits.soft, meta);
@@ -103,7 +104,7 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
   // An empty field is signed as no fee at all.
   const maxFee = limits.fee.trim() ? signableAmount(limits.fee, meta) : 0n;
   // Half-typed limits, or an asset without a dollar rate, have nothing to say yet.
-  const collateralNote = softLimit === null || hardLimit === null || maxFee === null || !hasTokenUsdRate(selectedTokenId) ? null
+  const collateralNote = softLimit === null || hardLimit === null || maxFee === null || !hasDollarRate(selectedTokenId) ? null
     : softLimit === hardLimit ? 'With equal limits your wallet never asks by itself. Make the hard limit larger than the soft one.'
     : automaticCollateralNote(
         expectedHubFee(selectedTokenId, gossipProfile(targetId)?.metadata?.rebalanceLiquidityFeeBps),
@@ -193,7 +194,7 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
           useDefaults,
           creditAmount,
           decimals: meta.decimals,
-          usdMicrosPerUnit: hasTokenUsdRate(selectedTokenId) ? getTokenUsdMicros(selectedTokenId) : null,
+          usdMicrosPerUnit: hasDollarRate(selectedTokenId) ? getTokenUsdMicros(selectedTokenId) : null,
         });
         await sendEntityTxs(
           wallet.entityId,

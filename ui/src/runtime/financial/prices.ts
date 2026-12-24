@@ -1,4 +1,6 @@
-import { getAssetUsdPrice } from '$lib/utils/assetPricing';
+import { getTokenUsdMicros, hasTokenUsdRate } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
+import type { TokenId } from '@xln/core/protocol/units';
+import { getAssetUsdMicros, getAssetUsdPrice } from '$lib/utils/assetPricing';
 import { getAssetValueUsd } from '$lib/components/Entity/assets/entity-asset-values';
 import { formatMoney, formatUsd } from '../format';
 import { getTokenMeta } from '../token-meta';
@@ -22,6 +24,13 @@ export function hasUsdPrice(tokenId: number): boolean {
 	const meta = getTokenMeta(tokenId);
 	return meta.symbol !== '?' && getAssetUsdPrice(meta.symbol) > 0;
 }
+
+/**
+ * The committed rate is found by the number of a token, and numbers repeat between networks: the shares of a company can
+ * carry the number that TRX has elsewhere. So the rate counts only when the name of the token has the same one.
+ */
+export const hasDollarRate = (tokenId: TokenId): boolean =>
+	hasTokenUsdRate(tokenId) && getTokenUsdMicros(tokenId) === getAssetUsdMicros(getTokenMeta(tokenId).symbol);
 
 export function isUsdStable(tokenId: number): boolean {
 	return hasUsdPrice(tokenId) && getAssetUsdPrice(getTokenMeta(tokenId).symbol) === 1;

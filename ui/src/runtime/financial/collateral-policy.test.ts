@@ -1,10 +1,12 @@
-import { expect, test } from 'bun:test';
+import { afterAll, beforeEach, expect, test } from 'bun:test';
 import { PersistentAccountStateMap, requirePersistentAccountStateMap } from '@xln/core/account/state/persistent-state-map';
 import { checkAutoRebalance } from '@xln/core/account/tx/handlers/rebalance/request-collateral';
 import { asTokenDecimals } from '@xln/core/account/tx/units';
+import { CATALOG_TOKENS } from '@xln/core/jurisdiction/machine/config/default-tokens';
 import { asTokenId } from '@xln/core/protocol/units';
 import { getOpenAccountRebalancePolicyData } from '@xln/frontend/lib/utils/onboarding/onboardingPreferences';
 import { parseAmount } from '../format';
+import { useApp } from '../store';
 import { makeAccount } from '../../../../core/__tests__/helpers/cross-j';
 import {
   automaticCollateralNote,
@@ -15,6 +17,18 @@ import {
 } from './collateral-policy';
 
 const policy = { softLimitUsd: 500, hardLimitUsd: 10_000, maxFeeUsd: 15 };
+const network = CATALOG_TOKENS.map(({ symbol, name, decimals }, index) => ({ tokenId: asTokenId(index + 1), symbol, name, decimals }));
+
+const { tokenCatalog } = useApp.getState();
+beforeEach(() => useApp.setState({ tokenCatalog: network }));
+afterAll(() => useApp.setState({ tokenCatalog }));
+
+test('shares of a company have no dollar limits, although their number is the one of TRX elsewhere', () => {
+  const share = { tokenId: asTokenId(4), symbol: 'CONTROL-2', name: 'Control of company 2', decimals: asTokenDecimals(18) };
+  expect(collateralPolicyInputs(policy, share.tokenId, share.decimals).soft).not.toBe('');
+  useApp.setState({ tokenCatalog: [...network.filter(token => token.tokenId !== share.tokenId), share] });
+  expect(collateralPolicyInputs(policy, share.tokenId, share.decimals)).toEqual({ soft: '', hard: '', fee: '' });
+});
 
 test('dollar limits become token units, so 15 dollars never signs a 15 WETH fee', () => {
   expect(collateralPolicyInputs(policy, asTokenId(1), asTokenDecimals(6))).toEqual({ soft: '500', hard: '10000', fee: '15' });

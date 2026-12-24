@@ -1,4 +1,3 @@
-import { hasTokenUsdRate } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
 import { asTokenId } from '@xln/core/protocol/units';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { HOME, PageHead } from '../components/PageHead';
@@ -17,7 +16,7 @@ import { getEmbeddedEnv } from '../runtime/adapter';
 import { peekXLN } from '../runtime/xln-loader';
 import { formatMoney, amountInputText, signableAmount } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
-import { usdOf } from '../runtime/financial/prices';
+import { hasDollarRate, usdOf } from '../runtime/financial/prices';
 import {
 	MOVE_ENDPOINTS,
 	approveDepository,
@@ -333,7 +332,7 @@ export function Move() {
 					{credit && (available === 0n || amount > available) ? (
 						<p className="note" data-testid="move-credit-note">
 							{credit.label} owes you {formatMoney(credit.owed, meta.decimals)} {meta.symbol} without collateral.{' '}
-							{hasTokenUsdRate(asTokenId(tokenId))
+							{hasDollarRate(asTokenId(tokenId))
 								? <><Link to={`/accounts/${credit.id}`}>Ask {credit.label} to cover it</Link> before withdrawing.</>
 								: `It locks collateral on its own only for tokens with a price. You can pay or swap these now. To withdraw them, its operator has to deposit them first.`}
 						</p>

@@ -2,9 +2,10 @@ import { getDefaultRebalanceBaseFeeForToken } from '@xln/core/account/config/def
 import type { RebalanceFeePolicy } from '@xln/core/account/tx/handlers/rebalance/request-collateral';
 import type { TokenDecimals } from '@xln/core/account/tx/units';
 import type { TokenId } from '@xln/core/protocol/units';
-import { hasTokenUsdRate, wholeUsdToTokenAmount } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
+import { wholeUsdToTokenAmount } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
 import type { SavedCollateralPolicy } from '@xln/frontend/lib/utils/onboarding/onboardingPreferences';
 import { amountInputText, formatMoney } from '../format';
+import { hasDollarRate } from './prices';
 
 /**
  * Input text, in token units, for the dollar policy saved on this device.
@@ -17,7 +18,7 @@ export function collateralPolicyInputs(
   decimals: TokenDecimals,
 ): { soft: string; hard: string; fee: string } {
   const text = (usd: number): string =>
-    hasTokenUsdRate(tokenId) ? amountInputText(wholeUsdToTokenAmount(tokenId, BigInt(usd)), decimals) : '';
+    hasDollarRate(tokenId) ? amountInputText(wholeUsdToTokenAmount(tokenId, BigInt(usd)), decimals) : '';
   return { soft: text(policy.softLimitUsd), hard: text(policy.hardLimitUsd), fee: text(policy.maxFeeUsd) };
 }
 

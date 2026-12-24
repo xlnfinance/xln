@@ -1,4 +1,4 @@
-import { hasTokenUsdRate, wholeUsdToTokenAmount } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
+import { wholeUsdToTokenAmount } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
 import { asTokenId } from '@xln/core/protocol/units';
 import { CreditPolicy, CreditUsage } from '../components/rcpan/CreditPolicy';
 import { OutsideUsdLimit } from '../components/OutsideUsdLimit';
@@ -15,7 +15,7 @@ import { DisputeInProgress } from '../components/account/DisputeInProgress';
 import { ManageSheet, type AccountManagePreview, type ManageTab } from '../components/account/ManageSheet';
 import { FrameHistory } from '../components/account/FrameHistory';
 import { useApp } from '../runtime/store';
-import { hasUsdPrice } from '../runtime/financial/prices';
+import { hasDollarRate, hasUsdPrice } from '../runtime/financial/prices';
 import { accountSafety, formatDuration } from '../runtime/financial/sovereignty';
 import { sendEntityTxs } from '../runtime/tx';
 import { amountInputText, formatMoney, formatUsd, parseAmount } from '../runtime/format';
@@ -85,7 +85,7 @@ export function AccountDetail() {
 	const ownCap = creditLane?.hardLimitMinor ?? null;
 	const overOwnCap = ownCap !== null && parsedExtendCredit > ownCap && parsedExtendCredit > (creditLane?.peerCreditLimitMinor ?? 0n);
 	// The presets are dollars. A token without a committed rate keeps them as its own amount.
-	const inDollars = meta.verified === true && hasTokenUsdRate(asTokenId(activeCreditTokenId));
+	const inDollars = meta.verified === true && hasDollarRate(asTokenId(activeCreditTokenId));
 	const presetText = (preset: number): string =>
 		inDollars ? amountInputText(wholeUsdToTokenAmount(asTokenId(activeCreditTokenId), BigInt(preset)), meta.decimals) : String(preset);
 	const activePreview: AccountManagePreview | null = extending === 'token' && meta.verified === true && creditText.trim()
