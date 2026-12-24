@@ -253,9 +253,18 @@ export const createCompany = (seed: string, firstThreshold: bigint, firstSeats: 
     ({ entityId: registeredEntityId, signerId, bftMessage: { kind: 'sync', signerId, ask: true } });
   /** The device asks every other seat, as its Runtime does when the seat is held, and all answers arrive. */
   const ask = async (node: Node, options?: Parameters<typeof deliverBftOutputs>[2]) => deliver([askOrder(node)], options);
+  const sixWakes = Array.from({ length: 6 }, () => 10_000);
+  /** The device stays awake for the minute that a silent seat has, and asks at each of its own wakes. */
+  const askForMinute = async (node: Node, options?: Parameters<typeof deliverBftOutputs>[2]): Promise<void> => {
+    for (const wait of sixWakes) {
+      if (!node.replica.memberSync) return;
+      node.env.state.timestamp += wait;
+      await ask(node, options);
+    }
+  };
   /** Every held seat asks. The seats that are still held ask again after the minute that a silent seat has. */
   const askAll = async (): Promise<void> => {
-    for (const wait of [0, 60_000]) {
+    for (const wait of [0, ...sixWakes]) {
       const held = [...nodes.values()].filter(({ env, replica }) => getMemberSyncDueAt(env, replica) !== null);
       if (held.length > 0) for (const { env } of nodes.values()) env.state.timestamp += wait;
       for (const node of held) await ask(node);
@@ -269,5 +278,5 @@ export const createCompany = (seed: string, firstThreshold: bigint, firstSeats: 
     await observe(node, events, through);
     return node;
   };
-  return { activate, ask, askAll, askOrder, board, boardHash, deliver, firstBoard, join, nodes, observe, open, seat };
+  return { activate, ask, askAll, askForMinute, askOrder, board, boardHash, deliver, firstBoard, join, nodes, observe, open, seat };
 };

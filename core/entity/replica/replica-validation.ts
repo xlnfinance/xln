@@ -146,9 +146,12 @@ const validateEntityBftVotedViews = (value: unknown, context: string): void => {
 const validateMemberSync = (value: unknown, context: string): void => {
   const sync = validateObject(value, context);
   const code = `${context}_INVALID`;
-  requireExactBoundaryKeys(sync, ['signsFrom', 'answers'], ['askedAt'], code);
+  requireExactBoundaryKeys(sync, ['signsFrom', 'answers'], sync['askedAt'] === undefined ? [] : ['askedAt', 'wokeAt'], code);
   requireBoundaryInteger(sync['signsFrom'], code);
-  if (sync['askedAt'] !== undefined) requireBoundaryInteger(sync['askedAt'], code);
+  if (sync['askedAt'] !== undefined) {
+    requireBoundaryInteger(sync['askedAt'], code);
+    requireBoundaryInteger(sync['wokeAt'], code);
+  }
   for (const [seat, height] of validateMapInstance(sync['answers'], `${context}.answers`)) {
     validateString(seat, `${context}.answers.key`);
     requireBoundaryInteger(height, code);

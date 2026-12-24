@@ -561,11 +561,10 @@ describe('the board of a company comes from its activation on chain', () => {
     const { c, company, next, now } = await missCommittedFrame('activation-lock-silent');
     await company.ask(c, { lost: ({ signerId }) => signerId !== company.seat('C') });
     expectBoard(company, 'C', 0, company.firstBoard);
-    c.env.state.timestamp = now + 59_999;
     expect(c.replica.memberSync?.askedAt).toBe(now);
-    c.env.state.timestamp = now + 60_000;
-    await company.ask(c, { lost: ({ signerId }) => signerId !== company.seat('C') });
+    await company.askForMinute(c, { lost: ({ signerId }) => signerId !== company.seat('C') });
     expect(c.replica.memberSync).toBeUndefined();
+    expect(c.env.state.timestamp).toBe(now + 60_000);
     expectBoard(company, 'C', 1, next);
   });
 

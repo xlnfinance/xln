@@ -233,7 +233,7 @@ export const validateEntityBftMessageShape = (value: unknown, context: string): 
   }
   if (kind === 'sync') {
     validateString(msg['signerId'], `${context}.signerId`);
-    if (msg['ask'] === true || msg['ask'] === 'opened') requireExactBoundaryKeys(msg, ['kind', 'signerId', 'ask'], [], `${context}_FIELDS`);
+    if (msg['ask'] === true) requireExactBoundaryKeys(msg, ['kind', 'signerId', 'ask'], [], `${context}_FIELDS`);
     else {
       requireExactBoundaryKeys(msg, ['kind', 'signerId', 'height', 'askedAt'], [], `${context}_FIELDS`);
       requireBoundaryInteger(msg['height'], `${context}_HEIGHT`);

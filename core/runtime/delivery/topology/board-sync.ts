@@ -8,7 +8,6 @@ import type { EntityInput } from '../../../entity/types';
 import type { RuntimeReplica } from '../../types';
 import { normalizeRuntimeId } from '../../../protocol/identity/runtime-id';
 import { remoteBoardSeats, resolveBoardSeatRuntimeId } from './board-seat';
-import { getMemberSyncDueAt } from '../../../entity/consensus/authority/member-sync';
 import { acceptsPeerReadyWork, enqueueLocalMarkers } from '../../mempool/propose-accounts-now';
 
 export const boardSyncInput = (entityId: string, signerId: string, seat: string): EntityInput =>
@@ -25,17 +24,6 @@ const isQueued = (env: RuntimeReplica, { entityId, signerId }: EntityInput, seat
  */
 export const enqueueRestoredBoardSync = (env: RuntimeReplica): void => {
   const inputs = [...env.state.eReplicas.values()].map(({ entityId, signerId }) => boardSyncInput(entityId, signerId, signerId));
-  if (inputs.length > 0) enqueueLocalMarkers(env, inputs);
-};
-
-/**
- * A held seat waits one minute for the seats that do not answer. That minute counts only while this Runtime runs and
- * its delivery is open, so a load from storage and each opening of the catch-up fence start it again.
- */
-export const enqueueOpenedBoardSync = (env: RuntimeReplica): void => {
-  // 0 is a seat that has not asked yet. Its first question comes by itself.
-  const inputs = [...env.state.eReplicas.values()].filter(replica => getMemberSyncDueAt(env, replica))
-    .map(({ entityId, signerId }): EntityInput => ({ entityId, signerId, bftMessage: { kind: 'sync', signerId, ask: 'opened' } }));
   if (inputs.length > 0) enqueueLocalMarkers(env, inputs);
 };
 

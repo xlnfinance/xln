@@ -118,8 +118,7 @@ test('a seat that lost its device signs again only with the books, and the compa
   // B never answers. The seat has the books, but it still waits one minute for B.
   expect(c.replica.state.height).toBe(3);
   expect(c.replica.memberSync).toBeDefined();
-  c.env.state.timestamp += 60_000;
-  await company.ask(c);
+  await company.askForMinute(c);
   expectSame(company, 'AC', 3);
   await say(company, 'A', 'both seats sign');
   expectSame(company, 'AC', 4);
@@ -138,8 +137,7 @@ test('a new board takes over with the books from a member of the old one', async
   for (const seat of seats) await company.ask(seat);
   for (const seat of seats) {
     // B and C never answer.
-    seat.env.state.timestamp += 60_000;
-    await company.ask(seat);
+    await company.askForMinute(seat);
   }
   expectSame(company, 'DE', 4);
   expect(replicaOf(company, 'D').state.config).toEqual(next);
@@ -212,8 +210,7 @@ test('a board that comes back takes the books that the board between signed', as
   const d = await company.join('D', 0, [first]);
   await company.ask(d);
   // The old members have not seen the change, so none of them answers.
-  d.env.state.timestamp += 60_000;
-  await company.ask(d);
+  await company.askForMinute(d);
   await say(company, 'D', 'signed by the board between');
   expect(d.replica.state.height).toBe(2);
   await company.observe(d, [back], 7);
@@ -370,19 +367,22 @@ test('one missing frame of the replaced board is replayed after its replacement'
   expect(away.replica.state.config).toEqual(next);
 });
 
-test('a member encodes the books of one frame once, whatever it is asked', async () => {
-  const company = await openCompany('one-encoding');
+test('books that take longer than the next question still count', async () => {
+  const company = await openCompany('slow-books');
   await signFrames(company, 3);
-  let encodings = 0;
-  const booksCodec: typeof entityBooksCodec = {
-    ...entityBooksCodec,
-    encode: (...args) => { encodings++; return entityBooksCodec.encode(...args); },
-  };
-  for (const height of [0, 1, 0]) await answerOf(company, 'A', 'C', height, booksCodec);
-  expect(encodings).toBe(1);
-  await say(company, 'A', 'the next frame');
-  await answerOf(company, 'A', 'C', 0, booksCodec);
-  expect(encodings).toBe(2);
+  await closeInfraDb(nodeOf(company, 'C').env);
+  const c = await company.join('C', 3, [], 4);
+  const lost = ({ signerId }: EntityOutput) => signerId !== company.seat('C');
+  const asked = c.env.state.timestamp;
+  await company.ask(c, { lost });
+  const slow = [];
+  for (const label of 'AB') slow.push(await answerOf(company, label, 'C', 0, entityBooksCodec, asked));
+  for (let index = 0; index < 2; index++) {
+    c.env.state.timestamp += 10_000;
+    await company.ask(c, { lost });
+  }
+  for (const answer of slow) await receive(company, 'C', answer);
+  expectSame(company, 'ABC', 3);
 });
 
 test('a seat released under the old board asks again when its watcher shows the next one', async () => {
@@ -428,7 +428,11 @@ const openFounder = async (seed: string) => {
 test('a founder waits one minute for a second director whose device is silent', async () => {
   const { a, company } = await openFounder('founder');
   await company.ask(a);
-  a.env.state.timestamp += 59_999;
+  for (let index = 0; index < 5; index++) {
+    a.env.state.timestamp += 10_000;
+    await company.ask(a);
+  }
+  a.env.state.timestamp += 9_999;
   await say(company, 'A', 'too early');
   expect(a.replica.state.height).toBe(2);
   a.env.state.timestamp += 1;
@@ -488,6 +492,7 @@ test('a member that reconnects again and again does not make the seat wait longe
     });
     c.replica = workingReplica;
     await company.deliver(outputs, { lost });
+    await company.ask(c, { lost });
   }
   expect(c.replica.memberSync?.askedAt).toBe(asked);
   await receive(company, 'C', await answer(asked));

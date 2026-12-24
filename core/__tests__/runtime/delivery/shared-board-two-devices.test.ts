@@ -18,7 +18,7 @@ import { entityBooksCodec } from '../../../node/storage/recovery/checkpoint';
 import { decodeBinaryPayload, encodeBinaryPayload } from '../../../protocol/serialization/binary-codec';
 import type { AccountReplica } from '../../../types/account';
 import type { EntityTx } from '../../../types/entity-tx';
-import type { RoutedEntityInput, RuntimeReplica } from '../../../runtime/types';
+import type { RoutedEntityInput } from '../../../runtime/types';
 
 const importBoard = async (device: Device, validators: string[], threshold: bigint, signsFrom?: number): Promise<string> => {
   const entityId = generateLazyEntityId(validators, threshold).toLowerCase();
@@ -358,19 +358,12 @@ test.each([
   expectSame([desktop, phone], company, 1);
 }, 60_000);
 
-test.each([
-  ['it is loaded', () => {}],
-  ['its catch-up fence opens', (env: RuntimeReplica) => {
-    env.runtimeMempool!.entityInputs = [];
-    xln.setRuntimeDeliveryReady(env, false);
-    xln.setRuntimeDeliveryReady(env, true);
-  }],
-])('a wallet that was closed during the minute of its question asks again when %s', async (_name, open) => {
+/** The desktop signed frames that the phone, which leads and could sign alone, does not know. The phone asks, unheard. */
+const askUnheard = async () => {
   const desktop = createDevice('desktop');
   const phone = createDevice('phone');
   const devices = [desktop, phone];
   connect(devices);
-  // One seat is enough to sign, and the phone leads.
   const board = [phone.signer, desktop.signer];
   const company = await importBoard(desktop, board, 1n);
   await importBoard(phone, board, 1n);
@@ -385,31 +378,47 @@ test.each([
   expect(signed).toBeGreaterThan(0);
   expect(replica(phone, company).state.height).toBe(0);
 
-  // The phone comes back from a recording and asks, but nobody hears it, and it is closed for seventy seconds.
   phone.online = true;
   desktop.online = false;
   enqueueRestoredBoardSync(phone.env);
   await settle([phone]);
-  const asked = replica(phone, company).memberSync?.askedAt;
+  const asked = replica(phone, company).memberSync!.askedAt!;
   expect(asked).toBeGreaterThan(0);
-  await restart(phone);
+  desktop.online = true;
+  return { asked, company, desktop, devices, phone, signed };
+};
+
+test.each([
+  ['closed', restart],
+  ['asleep', async () => {}],
+])('a wallet that was %s during the minute of its question asks again before it signs', async (_name, pause) => {
+  const { asked, company, desktop, devices, phone, signed } = await askUnheard();
+  await pause(phone);
+  connect(devices);
   expect(replica(phone, company).memberSync?.askedAt).toBe(asked);
   setSystemTime(new Date(Date.now() + 70_000));
-  connect(devices);
-  desktop.online = true;
-  open(phone.env);
   await propose(phone, company, 'Not before the answer');
   // It asks afresh and signs nothing in that frame.
-  expect(replica(phone, company).memberSync?.askedAt).toBeGreaterThan(asked!);
+  expect(replica(phone, company).memberSync?.askedAt).toBeGreaterThan(asked);
   expect(replica(phone, company).state.height).toBe(0);
   await settle(devices);
   expect(replica(phone, company).memberSync).toBeUndefined();
   expect(replica(phone, company).state.height).toBeGreaterThanOrEqual(signed);
   expectSame(devices, company, replica(desktop, company).state.height);
-  // The order is in the WAL.
+  // The questions are in the WAL.
   const { state } = replica(phone, company);
   await restart(phone);
   expect(computeCanonicalEntityConsensusStateHash(replica(phone, company).state)).toBe(computeCanonicalEntityConsensusStateHash(state));
+}, 60_000);
+
+test('a seat whose first question was lost hears the member at the next one', async () => {
+  const { company, desktop, devices, phone, signed } = await askUnheard();
+  setSystemTime(new Date(Date.now() + 11_000));
+  await propose(phone, company, 'Not before the answer');
+  await settle(devices);
+  expect(replica(phone, company).memberSync).toBeUndefined();
+  expect(replica(phone, company).state.height).toBeGreaterThanOrEqual(signed);
+  expectSame(devices, company, replica(desktop, company).state.height);
 }, 60_000);
 
 test('Account parts that no state root covers must match what the board signed', async () => {

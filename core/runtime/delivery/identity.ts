@@ -156,7 +156,7 @@ export const accountProposalSettledBySender = (env: RuntimeReplica, output: Rout
 
 const bftMessageKey = (message: EntityBftMessage): string => {
   if (message.kind === 'sync' || message.kind === 'synced') {
-    return `${message.kind}:${message.signerId.toLowerCase()}:${'height' in message ? `${message.height}:${message.askedAt}` : `ask:${message.ask}`}`;
+    return `${message.kind}:${message.signerId.toLowerCase()}:${'height' in message ? `${message.height}:${message.askedAt}` : 'ask'}`;
   }
   if (message.kind === 'vote') {
     const { phase, height, view, voterId, frameHash } = message.vote;

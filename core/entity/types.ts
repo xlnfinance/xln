@@ -102,11 +102,10 @@ export type EntityBftMessage =
   | { kind: 'qc'; qc: EntityBftQC }
   /**
    * This device's own order to ask that seat. It never crosses the network. When it names its own seat, the order is
-   * to ask every other one and to sign nothing before they have answered. 'opened' is that order from a Runtime that
-   * was closed or fenced: the minute of the last question starts again.
+   * to ask every other one and to sign nothing before they have answered.
    */
-  | { kind: 'sync'; signerId: string; ask: true | 'opened' }
-  /** Seat `signerId` asks for what it missed. `height` is that of its last certified frame, `askedAt` names the question. */
+  | { kind: 'sync'; signerId: string; ask: true }
+  /** Seat `signerId` asks for what it missed. `height` is that of its last certified frame, `askedAt` names its series of questions. */
   | { kind: 'sync'; signerId: string; height: number; askedAt: number }
   /**
    * The answer of seat `signerId`, sent after everything else it holds for the asking seat. `height` is that of its
@@ -129,9 +128,11 @@ export type EntityBooks = {
 type MemberSync = {
   /** Highest certified height that is known to exist. */
   signsFrom: number;
-  /** When this seat last asked. Absent until it asks the board that its watcher shows now. */
+  /** When this series of questions began, which is also its name. Absent until the seat asks the board of its watcher. */
   askedAt?: number;
-  /** Certified height that each other seat reported in answer to that. */
+  /** When this seat last asked by its own wake. A gap here means that nobody could answer. Set with `askedAt`. */
+  wokeAt?: number;
+  /** Certified height that each other seat reported in answer to that series. */
   answers: Map<string, number>;
 };
 
