@@ -83,3 +83,89 @@ impl CertifiedBoardAuthorityResolver for CertifiedBoardAuthorityView<'_> {
         })
     }
 }
+
+/// The registered board of one Entity on the network that its profile names,
+/// over every local Entity. Registries all count from 1, so the same id in
+/// another registry is another company and never answers.
+pub(crate) fn current_authority_on_stack<'a>(
+    boards: impl Iterator<Item = CertifiedBoardAuthorityView<'a>>,
+    stack_key: Option<[u8; 32]>,
+    entity_id: &[u8; 32],
+) -> Result<Option<CertifiedBoardAuthority>, String> {
+    let mut authority = None;
+    for candidate in boards
+        .filter(|view| view.stack_key() == stack_key)
+        .filter_map(|view| view.current_authority(entity_id))
+    {
+        if authority.is_some_and(|current| current != candidate) {
+            return Err(format!(
+                "RRS_PROFILE_ROUTE_AUTHORITY_CONFLICT:{}",
+                hex::encode(entity_id)
+            ));
+        }
+        authority = Some(candidate);
+    }
+    Ok(authority)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use xln_rscore_entity_kernel::CertifiedBoardSource;
+
+    fn registry(stack_key: [u8; 32], board_hash: [u8; 32]) -> CertifiedBoardState {
+        let mut state = CertifiedBoardState::empty(stack_key);
+        state
+            .put(CertifiedBoardRecord {
+                stack_key,
+                entity_id: company(),
+                board_hash,
+                board_epoch: 0,
+                previous_board_hash: [0; 32],
+                previous_board_valid_until: 0,
+                previous_board_hash_2: [0; 32],
+                previous_board_valid_until_2: 0,
+                source: CertifiedBoardSource::EntityRegistered,
+            })
+            .expect("registration");
+        state
+    }
+
+    fn company() -> [u8; 32] {
+        let mut id = [0; 32];
+        id[31] = 2;
+        id
+    }
+
+    #[test]
+    fn the_same_number_on_two_networks_is_two_companies() {
+        let states = [
+            registry([0xa1; 32], [0x11; 32]),
+            registry([0xb2; 32], [0x22; 32]),
+        ];
+        let board = |stack_key| {
+            let views = states
+                .iter()
+                .map(|state| CertifiedBoardAuthorityView::new(Some(state)));
+            current_authority_on_stack(views, stack_key, &company())
+                .map(|found| found.map(|authority| authority.registered_board_hash))
+        };
+        assert_eq!(board(Some([0xa1; 32])), Ok(Some([0x11; 32])));
+        assert_eq!(board(Some([0xb2; 32])), Ok(Some([0x22; 32])));
+        assert_eq!(board(Some([0xc3; 32])), Ok(None));
+        assert_eq!(board(None), Ok(None));
+    }
+
+    #[test]
+    fn two_boards_inside_one_network_stay_a_conflict() {
+        let states = [
+            registry([0xa1; 32], [0x11; 32]),
+            registry([0xa1; 32], [0x22; 32]),
+        ];
+        let views = states
+            .iter()
+            .map(|state| CertifiedBoardAuthorityView::new(Some(state)));
+        let refused = current_authority_on_stack(views, Some([0xa1; 32]), &company());
+        assert!(refused.unwrap_err().contains("AUTHORITY_CONFLICT"));
+    }
+}

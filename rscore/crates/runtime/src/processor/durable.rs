@@ -931,22 +931,16 @@ impl DurableRuntimeProcessor {
             .replica
             .as_ref()
             .ok_or(DurableRuntimeProcessorError::Poisoned)?;
-        let mut authority = None;
-        for entity in replica.state.e_replicas.values() {
-            let Some(candidate) = entity
-                .certified_board_authority()
-                .current_authority(&entity_id)
-            else {
-                continue;
-            };
-            if authority.is_some_and(|current| current != candidate) {
-                return Err(DurableRuntimeProcessorError::Projection(format!(
-                    "RRS_PROFILE_ROUTE_AUTHORITY_CONFLICT:{}",
-                    hex::encode(entity_id)
-                )));
-            }
-            authority = Some(candidate);
-        }
+        let authority = crate::certified_board_authority::current_authority_on_stack(
+            replica
+                .state
+                .e_replicas
+                .values()
+                .map(|entity| entity.certified_board_authority()),
+            super::profile_route::profile_stack_key(profile),
+            &entity_id,
+        )
+        .map_err(DurableRuntimeProcessorError::Projection)?;
         let verified = super::profile_route::verify_profile_route(
             profile,
             peer_runtime_id,

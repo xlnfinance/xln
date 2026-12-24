@@ -2,6 +2,7 @@ use serde_json::{Map, Value};
 use sha3::{Digest as _, Keccak256};
 use thiserror::Error;
 use xln_rscore_engine::CertifiedBoardAuthority;
+use xln_rscore_entity_kernel::certified_board_stack_key;
 use xln_rscore_hanko::verify_canonical_hanko;
 use xln_rscore_protocol::encode_canonical_consensus_bytes;
 use xln_rscore_protocol::hex_util::{
@@ -41,6 +42,14 @@ pub(super) fn profile_entity_id(profile: &Value) -> Result<[u8; 32], ProfileRout
     parse_hex(text, ENTITY_ID_BYTES)
         .and_then(|bytes| bytes.try_into().ok())
         .ok_or(ProfileRouteError::Invalid("ENTITY_ID"))
+}
+
+/// The network that this profile names. An incomplete claim names none, so no
+/// registered board can stand behind it and it is verified as lazy.
+pub(super) fn profile_stack_key(profile: &Value) -> Option<[u8; 32]> {
+    let claim = profile.pointer("/metadata/jurisdiction")?;
+    let claim = crate::canonical_value_from_tagged_json(claim).ok()?;
+    certified_board_stack_key(&claim).ok()
 }
 
 pub(super) fn verify_profile_route(
@@ -312,6 +321,32 @@ mod tests {
     use xln_rscore_hanko::{
         BoardDelays, BoardMember, build_single_signer_hanko_envelope, lazy_entity_id,
     };
+
+    #[test]
+    fn a_profile_names_its_network_with_the_stack_key_of_the_typescript_engine() {
+        let named = |claim: Value| profile_stack_key(&serde_json::json!({"metadata": claim}));
+        let stack = |chain_id: u64, depository: &str, registry: &str| {
+            named(serde_json::json!({"jurisdiction": {
+                "name": "Registry", "chainId": chain_id,
+                "depositoryAddress": format!("0x{}", depository.repeat(20)),
+                "entityRegistryAddress": format!("0x{}", registry.repeat(20)),
+            }}))
+            .map(|key| render_hex(&key))
+        };
+        assert_eq!(
+            stack(31_337, "d1", "e1").as_deref(),
+            Some("0xc759d84d89faafc638ffd724a03cd640625642316129094a7e802401c3529edd")
+        );
+        assert_eq!(
+            stack(31_338, "d2", "e2").as_deref(),
+            Some("0xbcc7bd9851e73f69f9a3c73638226d5523758124d4a375026718d3bd710c7a90")
+        );
+        assert_eq!(
+            named(serde_json::json!({"jurisdiction": {"name": "Registry"}})),
+            None
+        );
+        assert_eq!(named(serde_json::json!({})), None);
+    }
 
     #[test]
     fn authenticated_lazy_profile_binds_exact_runtime_and_default_proposer() {
