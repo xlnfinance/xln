@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 
+import { createSettlementWorkspaceHash } from '../../../account/tx/handlers/settlement/transition';
 import { CROSS_J_ROUTE_RECHECK_MS, crossJOpeningEnd } from '../../../extensions/cross-j/deadlines';
 import { commitEntityAccountCandidate } from '../../../entity/state/candidate-map';
 import { computeCanonicalStateHashFromEnv } from '../../../node/storage/canonical-hash';
@@ -10,6 +11,7 @@ import type { RoutedEntityInput, RuntimeReplica } from '../../../runtime/types';
 import type { SettlementWorkspace } from '../../../types/account';
 import type { CrossJurisdictionOpeningRefusal } from '../../../types/cross-jurisdiction';
 import type { EntityTx } from '../../../types/entity-tx';
+import { hankoEnvelope } from '../../helpers/consensus/hanko-envelope';
 import { getTestAccountForWrite } from '../../helpers/cross-j';
 import {
   AMOUNT, START, answers, committedPulls, createWire, dispatch, dispatchPair, extendCredit, incidentCount, receive, restart, setup,
@@ -236,14 +238,14 @@ test.each(['opens', 'ends'] as const)('nothing of an old pair commits, and what 
   };
   await lateCopy();
   await deliver(inbound);
-  await deliver(outbound);
-  await lateCopy();
   // The Hub answers in Source, and in the same step it already sends the lone Target half that ends the order.
   const behind = outbound.queue.filter(row => row.entityId === user.target.id);
   outbound.queue = outbound.queue.filter(row => row.entityId === user.source.id);
+  await deliver(outbound);
+  await lateCopy();
+  outbound.queue.push(...behind);
   await (outcome === 'opens' ? expectOpen(world) : expectOver(world, 'no-money'));
 });
-  outbound.queue.push(...behind);
 
 // T7. A dishonest wallet signs the lock of its own money and refuses the one of the Hub's money.
 test('a wallet that refuses only Target gets its Source lock back and nothing else', async () => {
@@ -302,16 +304,26 @@ test('an order opens behind ten payments in a row, and both Accounts keep paying
 });
 
 /** The user's Source Account is reserved for a settlement that both sides signed, or the settlement is over again. */
-const holdSettlement = (self: Party, peer: Party, workspace: SettlementWorkspace | undefined): void => {
+const holdSettlement = async (
+  self: Party, peer: Party, workspace: Omit<SettlementWorkspace, 'workspaceHash'> | undefined,
+): Promise<void> => {
   const state = stateOf(self);
   const { state: account } = getTestAccountForWrite(state, peer.id);
-  if (workspace) account.settlementWorkspace = workspace;
+  if (workspace) account.settlementWorkspace = { ...workspace, workspaceHash: createSettlementWorkspaceHash(account, workspace) };
   else delete account.settlementWorkspace;
   state.accounts = commitEntityAccountCandidate(state.accounts);
+  // No Account frame made this change, so the Account workers must read the Account again.
+  await self.env.accountAuthorityEntityStageProvider?.forgetAccounts?.({ entityId: self.id, signerId: self.signer });
 };
-const SIGNED_SETTLEMENT: SettlementWorkspace = {
-  workspaceHash: `0x${'ab'.repeat(32)}`, ops: [{ type: 'c2r', tokenId: 1, amount: 1n }], revision: 1, status: 'ready_to_submit',
+/** Complete, as the executor holds it before its submission: whoever loads an Account refuses any other form. */
+const SIGNED_SETTLEMENT: Omit<SettlementWorkspace, 'workspaceHash'> = {
+  ops: [{ type: 'c2r', tokenId: 1, amount: 1n }], revision: 1, status: 'ready_to_submit',
   lastModifiedByLeft: true, executorIsLeft: false, createdAt: START, lastUpdatedAt: START, nonceAtSign: 1,
+  settlementHash: `0x${'5e'.repeat(32)}`, leftHanko: hankoEnvelope('12'), compiledDiffs: [], compiledForgiveDebts: [],
+  postSettlementDisputeProof: {
+    disputeHash: `0x${'5f'.repeat(32)}`, proofBodyHash: `0x${'60'.repeat(32)}`, nonce: 2, proposerIsLeft: true,
+    leftHanko: hankoEnvelope('34'), rightHanko: hankoEnvelope('56'),
+  },
 };
 
 // T12. A signature above the nonce of the settlement would let the user settle and then dispute with the old balances.
@@ -319,13 +331,13 @@ test.each(['ends', 'outlasts the day of the order'] as const)('nothing is signed
   const world = await openingInFlight({ replay: false });
   const { hub, user, run, settle, deliver, outbound, inbound } = world;
   const end = openingEnd(user);
-  holdSettlement(user.source, hub.source, SIGNED_SETTLEMENT);
+  await holdSettlement(user.source, hub.source, SIGNED_SETTLEMENT);
   await deliver(outbound);
   expect(answers(inbound)).toEqual([]);
   expect(committedPulls(user)).toEqual([[], []]);
   expect(permitted(user)).toEqual([true, true]);
   if (settlement === 'ends') {
-    holdSettlement(user.source, hub.source, undefined);
+    await holdSettlement(user.source, hub.source, undefined);
     await resend(world);
     await expectOpen(world);
     return;
@@ -337,7 +349,7 @@ test.each(['ends', 'outlasts the day of the order'] as const)('nothing is signed
   // Target is free while Source still waits for its settlement.
   await expectPaysBothWays(world, user.target, hub.target, false);
   expect(uncommitted(hub, user)).toEqual(['cross_pull_lock']);
-  holdSettlement(user.source, hub.source, undefined);
+  await holdSettlement(user.source, hub.source, undefined);
   await resend(world);
   await expectOver(world, 'too-late');
 });
