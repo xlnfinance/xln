@@ -13,6 +13,7 @@ import type { WalletView } from '../../runtime/views';
 
 const MEANING: Record<BackupState['state'], string> = {
   none: 'Your keys alone do not bring back the balances of your accounts.',
+  first: 'Keep this wallet open until the tower confirms it, usually within seconds.',
   behind: 'Newer changes are on this device only until the next backup.',
   current: 'On another device it brings back your account balances.',
 };
@@ -75,7 +76,7 @@ export function RecoveryCoverageCard({ wallet, disputedCount }: { wallet: Pick<W
       <div className="side-box recovery-coverage-body">
         <strong data-testid="home-backup-state">{backup.label}</strong>
         <p className="note security-foot">{MEANING[backup.state]}</p>
-        {backup.state === 'current' || kept ? null : (
+        {backup.state === 'current' || backup.state === 'first' || kept ? null : (
           <p className="note security-foot" data-testid="home-backup-browser">
             This browser may delete the wallet data by itself, when space runs short or after a week without a visit. Only a
             backup brings your balance back then.

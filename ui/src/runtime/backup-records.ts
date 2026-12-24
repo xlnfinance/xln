@@ -51,6 +51,22 @@ export const recordTowerBackup = (vaultId: string, url: string, height: number, 
 const findings = new Map<string, TowerFinding>();
 const findingKey = (vaultId: string, url: string): string => `${vaultId} ${url}`;
 
+/** Towers whose last upload did not come through. Every opening tries again within seconds, so it is not stored. */
+const failed = new Set<string>();
+
+/** No copy exists yet and a chosen tower has not answered: the wallet sends the first one by itself. */
+export const firstBackupPending = (vaultId: string | null): boolean =>
+  vaultId !== null && !latestBackup(vaultId) && activeTowers(vaultId).some(url => {
+    const key = findingKey(vaultId, url);
+    return !findings.has(key) && !failed.has(key);
+  });
+
+function markFailed(vaultId: string, urls: string[]): void {
+  const keys = urls.map(url => findingKey(vaultId, url)).filter(key => !failed.has(key));
+  for (const key of keys) failed.add(key);
+  if (keys.length) announceRecoveryChange();
+}
+
 /** Towers that keep another copy than the state of this device, with the reason. */
 export const towerFindings = (vaultId: string | null): Array<TowerFinding & { url: string }> =>
   vaultId ? activeTowers(vaultId).flatMap(url => {
@@ -70,10 +86,15 @@ export async function backUpToTowers(
   const results = await backupToTowers(xln, env, seed, towers, (url, height) => {
     const copy = known[url];
     return copy && copy.height <= height ? copy.hash : ZeroHash;
+  }).catch((cause: unknown) => {
+    markFailed(vaultId, towers);
+    throw cause;
   });
+  markFailed(vaultId, results.filter(result => result.error !== null).map(result => result.url));
   for (const { url, receipt, finding, error } of results) {
     // Without an answer the last comparison still stands.
     if (error !== null) continue;
+    failed.delete(findingKey(vaultId, url));
     if (finding) findings.set(findingKey(vaultId, url), finding);
     else findings.delete(findingKey(vaultId, url));
     if (receipt) recordTowerBackup(vaultId, url, receipt.height, receipt.bundleHash);
@@ -87,7 +108,8 @@ export async function backUpToTowers(
  * restored. Its next backup names no copy, so the tower's copy is compared before it is replaced.
  */
 export function forgetBackups(vaultId: string): void {
-  for (const key of findings.keys()) if (key.startsWith(findingKey(vaultId, ''))) findings.delete(key);
+  for (const known of [findings, failed])
+    for (const key of known.keys()) if (key.startsWith(findingKey(vaultId, ''))) known.delete(key);
   const { [vaultId]: _forgotten, ...rest } = readAll();
   localStorage.setItem(KEY, JSON.stringify(rest));
 }

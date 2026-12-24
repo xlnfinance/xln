@@ -167,7 +167,7 @@ async function openDevice(seed: string, name: string, withAccount: boolean) {
 }
 
 test('no wallet replaces a copy at a tower that is ahead of it, and the wallet that is ahead always gets through', async () => {
-  const { backUpToTowers, forgetBackups, latestBackup, recordTowerBackup, recoveryLookupKey, saveRecovery, towerFindings } = await load();
+  const { backUpToTowers, firstBackupPending, forgetBackups, latestBackup, RECOVERY_CHANGED, recordTowerBackup, recoveryLookupKey, saveRecovery, towerFindings } = await load();
   const seed = HDNodeWallet.createRandom().mnemonic!.phrase;
   const root = mkdtempSync(join(tmpdir(), 'xln-wallet-tower-'));
   const towerPrivateKey = Wallet.createRandom().privateKey;
@@ -191,7 +191,9 @@ test('no wallet replaces a copy at a tower that is ahead of it, and the wallet t
   };
   try {
     const used = await open('used', true);
+    expect(firstBackupPending('vault')).toBe(true);
     const first = await backUp(used);
+    expect(firstBackupPending('vault')).toBe(false);
     expect(first).toMatchObject({ error: null, finding: null, receipt: { height: used.env.state.height } });
     const heldHash = async () => (await tower.store.getLatest(recoveryLookupKey(xln, used.env.runtimeId!, seed)))?.bundle.bundleHash;
 
@@ -206,6 +208,7 @@ test('no wallet replaces a copy at a tower that is ahead of it, and the wallet t
     expect(await backUp(empty)).toMatchObject({ error: null, receipt: null, finding: { state: 'newer' } });
     expect(towerFindings('vault')).toEqual([{ state: 'newer', createdAt: expect.any(Number), url }]);
     expect(latestBackup('vault')).toBeNull();
+    expect(firstBackupPending('vault')).toBe(false);
     expect(await heldHash()).toBe(first.receipt!.bundleHash);
 
     // The used device names a copy that the tower does not hold: an answer was lost, or the tower lost its last hour.
@@ -226,6 +229,22 @@ test('no wallet replaces a copy at a tower that is ahead of it, and the wallet t
     await tower.close();
     expect(await backUp(used)).toMatchObject({ error: expect.any(String), finding: null, receipt: null });
     expect(latestBackup('vault')).toMatchObject({ height: used.env.state.height, source: 'tower' });
+    // A wallet without any copy says so then, whether the tower is silent or the copy cannot be made at all.
+    const { backupStateOf } = await import('./backup-state');
+    const heard = { count: 0 };
+    page.addEventListener(RECOVERY_CHANGED, () => void (heard.count += 1));
+    for (const [vaultId, words] of [['silent', seed], ['unreadable', 'the words of another wallet']] as const) {
+      saveRecovery(vaultId, { mode: 'tower', towers: [url] });
+      expect(backupStateOf(vaultId, 1).state).toBe('first');
+      heard.count = 0;
+      const attempt = () => backUpToTowers(vaultId, xln, used.env, words, [url]).catch(() => 'no copy');
+      expect(await attempt()).toEqual(vaultId === 'silent' ? [expect.objectContaining({ error: expect.any(String) })] : 'no copy');
+      await attempt();
+      expect(heard.count).toBe(1);
+      expect(backupStateOf(vaultId, 1).state).toBe('none');
+      forgetBackups(vaultId);
+      expect(backupStateOf(vaultId, 1).state).toBe('first');
+    }
   } finally {
     await tower.close();
     for (const device of devices) await device.close();

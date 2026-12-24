@@ -151,7 +151,7 @@ export function Watchtower({ accountCount, onCovered }: { accountCount: number; 
     <div className="card" data-testid="sovereignty-watchtower" data-covered={covered ? 'yes' : 'no'}>
       <h3 className="caps">Watchtower</h3>
       <p
-        className={`note${backup?.state === 'current' && !coverage.some(row => row.error) ? '' : ' issue'}`}
+        className={`note${(backup?.state === 'current' || backup?.state === 'first') && !coverage.some(row => row.error) ? '' : ' issue'}`}
         data-testid="watchtower-state"
       >
         {backup?.label ?? 'This wallet runs on another machine. This device has no copy to back up.'}

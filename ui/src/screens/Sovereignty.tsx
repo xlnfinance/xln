@@ -79,11 +79,12 @@ export function Sovereignty() {
 			<PageHead title="Security and recovery" />
 			<StartDispute wallet={wallet} />
 			{backup ? (
-				<div className={`notice backup-notice${backup.state === 'current' ? ' calm' : ''}`} role="status" data-testid="backup-notice">
+				<div className={`notice backup-notice${backup.state === 'current' || backup.state === 'first' ? ' calm' : ''}`} role="status" data-testid="backup-notice">
 					<Icon name="shield" size={16} />
 					<span>
 						<strong>{backup.state === 'none' && towerReady ? 'The tower is ready, but it keeps no backup yet' : backup.label}.</strong>
 						{backup.state === 'behind' ? ' Newer changes are on this device only.' : ''}
+						{backup.state === 'first' ? ' Keep this wallet open until the tower confirms it, usually within seconds.' : ''}
 						{backup.state === 'none' ? ' Your keys alone do not bring back the balances of your accounts.' : ''}
 					</span>
 					<div>
