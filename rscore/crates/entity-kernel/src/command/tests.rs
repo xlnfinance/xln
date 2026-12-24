@@ -322,3 +322,80 @@ fn cancellation_gap_and_signature_encoding_are_strict() {
             .contains("SIGNATURE_INVALID")
     );
 }
+
+/// The TypeScript engine reads the same vectors: account-input-commitment.test.ts.
+#[test]
+fn the_command_and_frame_hashes_bind_what_the_payer_pays_beside_what_the_payee_gets() {
+    let vectors: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../core/__tests__/rscore/trusted-fee-hash-vectors.json"
+    ))
+    .expect("vectors");
+    let text = |value: &str| CanonicalValue::String(value.into());
+    let [entity, peer, hub, root] =
+        ["aa", "bb", "11", "22"].map(|byte| format!("0x{}", byte.repeat(32)));
+    let proposer = format!("0x{}", "01".repeat(20));
+    let context = object(vec![
+        ("version", number(1)),
+        ("proposerReplicaId", text(&format!("{entity}:{proposer}"))),
+        ("entityId", text(&entity)),
+        ("proposerSignerId", text(&proposer)),
+        ("parentFrameHash", text(&hub)),
+        ("height", number(4)),
+        ("gossipProfiles", CanonicalValue::Array(Vec::new())),
+        ("peerAssertions", CanonicalValue::Array(Vec::new())),
+        (
+            "htlc",
+            object(vec![
+                ("version", number(1)),
+                ("entries", CanonicalValue::Array(Vec::new())),
+                ("originated", CanonicalValue::Array(Vec::new())),
+            ]),
+        ),
+    ]);
+    for vector in vectors.as_array().expect("list") {
+        let sender_amount: BigInt = vector["senderAmount"]
+            .as_str()
+            .and_then(|amount| amount.parse().ok())
+            .expect("amount");
+        let data = object(vec![
+            ("targetEntityId", text(&peer)),
+            ("tokenId", number(1)),
+            ("amount", CanonicalValue::BigInt(7.into())),
+            ("senderAmount", CanonicalValue::BigInt(sender_amount)),
+            (
+                "route",
+                CanonicalValue::Array(vec![text(&entity), text(&hub), text(&peer)]),
+            ),
+            ("deliveryMode", text("trusted")),
+            ("trustedGatewayEntityId", text(&hub)),
+        ]);
+        let command = object(vec![
+            ("type", text("directPayment")),
+            ("data", data.clone()),
+        ]);
+        assert_eq!(
+            super::hash::hash_entity_command_txs(&[command]).expect("command hash"),
+            vector["command"].as_str().expect("command")
+        );
+        let tx = crate::CanonicalEntityTx::from_frame_projection(
+            crate::EntityTxKind::DirectPayment,
+            data,
+        )
+        .expect("tx");
+        let frame = crate::compute_entity_frame_hash(&crate::EntityFrameBody {
+            parent_frame_hash: &hub,
+            height: 4,
+            timestamp: 1_700_000_000_456,
+            txs: &[tx],
+            events: &[],
+            entity_id: &entity,
+            state_root: &root,
+            authority_root: &root,
+            entity_context: &context,
+            entity_context_bytes: None,
+            j_prefix_certificate: None,
+        })
+        .expect("frame hash");
+        assert_eq!(frame, vector["frame"].as_str().expect("frame"));
+    }
+}

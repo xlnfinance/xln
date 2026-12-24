@@ -5,6 +5,8 @@ import { createEntityFrameHashFromStateRoot } from '../../../entity/consensus/fr
 import * as commitmentModule from '../../../entity/consensus/frame/account-input-commitment';
 import { materializeCommittedEntityOutputs } from '../../../entity/consensus/output/publication';
 import { encodeCanonicalConsensusBytes } from '../../../protocol/serialization/binary-codec';
+import { hashEntityCommandTxs } from '../../../entity/command/command-codec';
+import TRUSTED_FEE_HASHES from '../../rscore/trusted-fee-hash-vectors.json';
 import type { AccountFrame } from '../../../types/account';
 import type { EntityTx } from '../../../types/entity-tx';
 import type { EntityInfraContext } from '../../../types/entity/infra-context';
@@ -166,4 +168,17 @@ test('AccountInput is raw-only and can never regain an outer certified envelope'
   expect(materializeCommittedEntityOutputs([output], PEER, '0xsigner', false)).toEqual([]);
   expect(() => materializeCommittedEntityOutputs([output], ENTITY, '0xsigner', true))
     .toThrow('ACCOUNT_OUTPUT_SOURCE_MISMATCH');
+});
+
+// The Rust engine reads the same vectors: crates/entity-kernel/src/command/tests.rs.
+test('the command hash and the Entity frame hash bind what the payer pays beside what the payee gets', () => {
+  const hashes = TRUSTED_FEE_HASHES.map(({ senderAmount }) => {
+    const txs: EntityTx[] = [{ type: 'directPayment', data: {
+      targetEntityId: PEER, tokenId: 1, amount: 7n, senderAmount: BigInt(senderAmount), route: [ENTITY, HASH_A, PEER],
+      deliveryMode: 'trusted', trustedGatewayEntityId: HASH_A,
+    } }];
+    return { senderAmount, command: hashEntityCommandTxs(txs), frame: entityHash(txs) };
+  });
+  expect(new Set(hashes.flatMap(({ command, frame }) => [command, frame])).size).toBe(4);
+  expect(hashes).toEqual(TRUSTED_FEE_HASHES);
 });
