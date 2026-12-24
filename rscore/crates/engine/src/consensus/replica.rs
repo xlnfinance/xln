@@ -891,18 +891,22 @@ impl AccountConsensus {
             .set_envelope_field("counterpartyBoardHankoRefresh", metadata)
     }
 
-    /// A neutral policy change still needs a new proof when the proposer
-    /// changes sides or the peer has already signed at this nonce or higher.
-    fn needs_dispute_proof(&self, body: [u8; 32], proposer_is_left: bool, j_nonce: u64) -> bool {
-        self.dispute.as_ref().is_none_or(|draft| {
-            draft.hanko.is_none()
-                || draft.proof_body_hash != body
-                || draft.proposer_is_left != proposer_is_left
-                || draft.nonce <= j_nonce
-                || self
+    /// Our certified proof of exactly this state, still live and not older than the peer's.
+    fn certified_dispute(
+        &self,
+        body: [u8; 32],
+        proposer_is_left: bool,
+        j_nonce: u64,
+    ) -> Option<&DisputeDraft> {
+        self.dispute.as_ref().filter(|draft| {
+            draft.hanko.is_some()
+                && draft.proof_body_hash == body
+                && draft.proposer_is_left == proposer_is_left
+                && draft.nonce > j_nonce
+                && self
                     .counterparty_dispute
                     .as_ref()
-                    .is_some_and(|peer| draft.nonce <= peer.nonce)
+                    .is_none_or(|peer| draft.nonce >= peer.nonce)
         })
     }
 
@@ -913,6 +917,10 @@ impl AccountConsensus {
     /// (core/account/consensus/index.ts). The proof is built for the side that
     /// proposed the frame, because that is the side the contract will check it
     /// against.
+    ///
+    /// INVARIANT: an ACK signs exactly the proof that it accepts: same nonce, same
+    /// proposer side, same ProofBody. A raised nonce would give the proposer a proof
+    /// newer than the one we hold, and it could answer our dispute start with it.
     pub(crate) fn refresh_ack_dispute_draft(
         &mut self,
         committed: &AccountReplica,
@@ -921,18 +929,32 @@ impl AccountConsensus {
     ) -> Result<Option<DisputeDraft>, StateError> {
         let proof_body_hash = crate::dispute::proof_body_hash(committed, clause_evaluator)?;
         let j_nonce = self.replica.state().j_nonce();
-        if !self.needs_dispute_proof(proof_body_hash, proposer_is_left, j_nonce) {
-            // Nothing new to sign; a proof already certified for exactly this
-            // body travels with the acknowledgement instead.
-            return Ok(self.dispute.clone().filter(|draft| draft.hanko.is_some()));
+        if let Some(draft) = self.certified_dispute(proof_body_hash, proposer_is_left, j_nonce) {
+            // The frame brought no newer proof, or we signed a stronger one
+            // ourselves when we refused an earlier frame.
+            return Ok(Some(draft.clone()));
         }
-        let nonce = self.minimum_safe_settlement_nonce(j_nonce);
+        let own_rank = self.dispute.as_ref().map(DisputeDraft::rank);
+        let nonce = self
+            .counterparty_dispute
+            .as_ref()
+            .filter(|peer| {
+                peer.proof_body_hash == proof_body_hash
+                    && peer.proposer_is_left == proposer_is_left
+                    && peer.nonce > j_nonce
+                    && own_rank.is_none_or(|own| own <= peer.rank())
+            })
+            .map_or_else(
+                || self.minimum_safe_settlement_nonce(j_nonce),
+                |peer| peer.nonce,
+            );
         if !is_executable_account_nonce(nonce) {
             return Err(StateError::NonceExhausted(nonce));
         }
         let identity = self.replica.state().identity();
         let draft = DisputeDraft::unsigned(identity, proof_body_hash, nonce, proposer_is_left);
-        self.replace_dispute_draft(draft.clone(), nonce + 1);
+        // Our own frame that lost to this one may have used a higher nonce already.
+        self.replace_dispute_draft(draft.clone(), self.next_proof_nonce.max(nonce + 1));
         Ok(Some(draft))
     }
 
@@ -1412,8 +1434,17 @@ impl AccountConsensus {
         let proof_body_hash = crate::dispute::proof_body_hash(candidate, clause_evaluator)?;
         let j_nonce = candidate.state().j_nonce();
         let proposer_is_left = candidate.owner_side() == crate::state::identity::Side::Left;
-        if !self.needs_dispute_proof(proof_body_hash, proposer_is_left, j_nonce) {
-            return Ok(self.dispute.clone().filter(|draft| draft.hanko.is_some()));
+        // A proposal goes above every known proof, also with an unchanged body: at the
+        // nonce of the last ACK it would look like a frame that the peer has refused.
+        if let Some(draft) = self
+            .certified_dispute(proof_body_hash, proposer_is_left, j_nonce)
+            .filter(|draft| {
+                self.counterparty_dispute
+                    .as_ref()
+                    .is_none_or(|peer| draft.nonce > peer.nonce)
+            })
+        {
+            return Ok(Some(draft.clone()));
         }
         let nonce = self
             .minimum_safe_settlement_nonce(j_nonce)

@@ -265,7 +265,7 @@ const reusableCertifiedAckHanko = (account: AccountReplica): AccountDisputeHanko
   if (!hasLocalCertifiedDisputeProof(account)) return undefined;
   const localNonce = Number(account.currentDisputeProofNonce);
   if (localNonce <= Number(account.state.jNonce ?? 0)) return undefined;
-  if (localNonce <= Number(account.counterpartyDisputeProofNonce ?? 0)) return undefined;
+  if (localNonce < Number(account.counterpartyDisputeProofNonce ?? 0)) return undefined;
   return {
     hanko: account.currentDisputeProofHanko,
     hash: account.currentDisputeHash,

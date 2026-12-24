@@ -67,7 +67,11 @@ An unchanged dispute Hanko is transported beside later frame Hankos without incr
 the proof nonce.
 
 `nextProofNonce` is the next locally reserved nonce for a fresh dispute proof.
-`jNonce` is the nonce finalized by the jurisdiction machine. A fresh proof uses
+`jNonce` is the nonce finalized by the jurisdiction machine. An ACK signs exactly
+the proof that it accepts: the same nonce, proposer side and ProofBody, so both
+sides hold one digest. If the accepter has already signed a stronger proof of the
+same state, for example a refusal, it sends that one again. Every new proposal
+goes above every known nonce, also when its ProofBody is unchanged, and uses
 the same nonce selection as cooperative settlement: the maximum of the local
 reservation and each known on-chain, local-signed and peer-signed nonce plus one.
 This also applies immediately after restore; relying only on the local cursor

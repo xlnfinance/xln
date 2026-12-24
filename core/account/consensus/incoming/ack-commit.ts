@@ -267,7 +267,9 @@ const verifyPendingAckCertificate = async (
       };
     }
     const localNonce = Number(account.currentDisputeProofNonce ?? 0);
-    if (localNonce > Number(account.state.jNonce ?? 0) && validatedDisputeHanko.nonce <= localNonce) {
+    // The hash covers nonce, proposer side and body: at our own nonce the peer must sign our very proof.
+    const signsOurProof = validatedDisputeHanko.hash.toLowerCase() === account.currentDisputeHash?.toLowerCase();
+    if (localNonce > Number(account.state.jNonce ?? 0) && validatedDisputeHanko.nonce <= localNonce && !signsOurProof) {
       return {
         kind: 'return',
         result: rejectAccountInput(

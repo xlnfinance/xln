@@ -4188,7 +4188,7 @@ fn certified_recovery_round(proposer: &mut Party, peer: &mut Party, tx: AccountT
         .pending()
         .and_then(|p| p.proposal_dispute())
         .expect("pending proposal retains the presigned recovery proof");
-    assert_eq!(proof.nonce, height * 2 - 1);
+    assert_eq!(proof.nonce, height);
     assert_eq!(proof.proposer_is_left, proposer_is_left);
     assert_eq!(proof.hanko, proposed.dispute_hanko);
     assert!(proposed.dispute_signature.is_some());
@@ -4225,7 +4225,8 @@ fn certified_recovery_round(proposer: &mut Party, peer: &mut Party, tx: AccountT
         .outbound_ack()
         .and_then(|a| a.dispute.clone())
         .expect("ACK proof");
-    assert_eq!(ack.nonce, proof.nonce + 1);
+    assert_eq!(ack.hash, proof.hash, "an ACK signs the proof it accepts");
+    assert_eq!(ack.nonce, proof.nonce);
     assert_eq!(ack.proposer_is_left, proposer_is_left);
     assert_eq!(ack.proof_body_hash, body);
     assert_eq!(ack.hanko.as_ref(), Some(&ack_proof_hanko));
@@ -4321,7 +4322,7 @@ fn ack_and_proposal_supersede_peer_proofs_for_both_proposer_roles() {
 }
 
 #[test]
-fn pending_ack_requires_the_local_proposer_role_and_a_strictly_higher_nonce() {
+fn pending_ack_requires_the_local_proposer_role_and_our_own_proof_at_an_equal_nonce() {
     for local_is_left in [true, false] {
         let (mut left, mut right) = parties_with_transformer(Some([0x77; 20]));
         let (local, peer) = if local_is_left {
@@ -4334,7 +4335,7 @@ fn pending_ack_requires_the_local_proposer_role_and_a_strictly_higher_nonce() {
         let proposed = propose_recovery_frame(local, pay);
         let draft = proposed.dispute.as_ref().expect("new proposal proof");
         assert_ne!(draft.proof_body_hash, old_body);
-        assert_eq!(draft.nonce, 3);
+        assert_eq!(draft.nonce, 2);
         let outcome = apply_incoming_frame(
             &mut peer.account,
             &peer.identity,
@@ -4366,22 +4367,30 @@ fn pending_ack_requires_the_local_proposer_role_and_a_strictly_higher_nonce() {
         };
         let before = local.account.entity_account_leaf().expect("before");
         // Each alternative carries a valid peer signature over its own digest.
-        for (nonce, role, reason) in [
-            (4, !local_is_left, "DISPUTE_HANKO_PROPOSER_ROLE_MISMATCH"),
+        for (nonce, role, body, reason) in [
             (
                 3,
-                local_is_left,
-                "DISPUTE_HANKO_DOES_NOT_SUPERSEDE_LOCAL_PROOF",
+                !local_is_left,
+                draft.proof_body_hash,
+                "DISPUTE_HANKO_PROPOSER_ROLE_MISMATCH",
             ),
             (
                 2,
                 local_is_left,
+                old_body,
+                "DISPUTE_HANKO_DOES_NOT_SUPERSEDE_LOCAL_PROOF",
+            ),
+            (
+                1,
+                local_is_left,
+                draft.proof_body_hash,
                 "DISPUTE_HANKO_DOES_NOT_SUPERSEDE_LOCAL_PROOF",
             ),
         ] {
             let mut proof = honest.clone();
             proof.nonce = nonce;
             proof.proposer_is_left = role;
+            proof.proof_body_hash = body;
             resign_dispute(&local.account, &peer.identity, &mut proof);
             let verdict = submit(local, Some(proof));
             assert!(
@@ -4416,12 +4425,12 @@ fn conflicting_proposal_must_beat_the_live_proof_before_rolling_back_right() {
     let pending = propose_recovery_frame(&mut right, pay);
     let local = pending.dispute.as_ref().expect("RIGHT proof");
     assert_ne!(local.proof_body_hash, previous);
-    assert_eq!((local.nonce, local.proposer_is_left), (3, false));
+    assert_eq!((local.nonce, local.proposer_is_left), (2, false));
     let proposed = propose_recovery_frame(&mut left, credit_limit(20_000));
     let incoming = incoming_with_dispute(&proposed, &left.identity);
     let peer = incoming.dispute.as_ref().expect("LEFT proof");
     assert_eq!(peer.proof_body_hash, previous);
-    assert_eq!((peer.nonce, peer.proposer_is_left), (3, true));
+    assert_eq!((peer.nonce, peer.proposer_is_left), (2, true));
     let submit = |right: &mut Party, frame| {
         apply_incoming_frame(
             &mut right.account,
@@ -4436,7 +4445,7 @@ fn conflicting_proposal_must_beat_the_live_proof_before_rolling_back_right() {
     let before = right.account.entity_account_leaf().expect("before");
     // The previously stored peer proof still covers this body, but cannot
     // displace the different local proof already signed for the losing frame.
-    let required = "DISPUTE_HANKO_REQUIRED_TO_REPLACE_PENDING_FRAME: localNonce=3";
+    let required = "DISPUTE_HANKO_REQUIRED_TO_REPLACE_PENDING_FRAME: localNonce=2";
     let mut missing = incoming.clone();
     missing.dispute = None;
     assert!(
@@ -4445,7 +4454,7 @@ fn conflicting_proposal_must_beat_the_live_proof_before_rolling_back_right() {
     );
     let mut weaker = incoming.clone();
     let dispute = weaker.dispute.as_mut().expect("peer proof");
-    dispute.nonce = 2;
+    dispute.nonce = 1;
     resign_dispute(&right.account, &left.identity, dispute);
     let verdict = submit(&mut right, weaker);
     assert!(
@@ -4503,14 +4512,14 @@ fn unchanged_body_allows_an_omitted_ack_proof_and_reuses_the_newer_local_certifi
         .dispute()
         .expect("retained local proof")
         .clone();
-    assert_eq!(newer.nonce, 3);
+    assert_eq!(newer.nonce, 2);
     assert!(newer.hanko.is_some());
     assert_eq!(
         left.account
             .counterparty_dispute()
             .expect("older peer proof")
             .nonce,
-        2
+        1
     );
     let cursor = left.account.next_proof_nonce();
     let next = propose_recovery_frame(&mut left, credit_limit(30_000));
@@ -5566,7 +5575,7 @@ fn elevated_j_nonce_forces_proposal_and_ack_proof_nonce_above_j_nonce() {
             .and_then(|item| item.dispute.as_ref())
             .expect("ack proof");
         assert!(ack_proof.nonce >= 6, "{ack_proof:?}");
-        assert!(ack_proof.nonce > proposal_proof.nonce, "{ack_proof:?}");
+        assert_eq!(ack_proof.hash, proposal_proof.hash, "{ack_proof:?}");
     }
 }
 

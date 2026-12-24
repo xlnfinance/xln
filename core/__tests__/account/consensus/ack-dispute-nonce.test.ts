@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 
 import { applyAccountInput, proposeAccountFrame } from '../../../account/consensus';
+import { beatsDisputeProof, replaceLocalDisputeDraft } from '../../../account/consensus/dispute/hanko';
 import type { AccountInput } from '../../../account/types';
 import { createAccountConsensusContext } from '../../../entity/account/account-consensus-context';
 import { createDisputeProofHashWithNonce } from '../../../protocol/dispute/proof-builder';
@@ -68,6 +69,8 @@ const runCertifiedProposal = async (
   }
   const ack = certifyAck(accepter, applied.response);
   const committed = await applyAccountInput(proposerCtx, proposer, ack);
+  // An ACK signs exactly the proof that it accepts, so both sides hold one digest.
+  expect(ack.ack.disputeHanko).toEqual(frame.proposal.disputeHanko);
   return { frame, ack, committed };
 };
 
@@ -103,7 +106,7 @@ test.each([
     throw new Error('TEST_FRAME2_HONEST_ACK_MISSING');
   }
   const lowAck = certifyAck(peerAccount, honest.response);
-  const lowNonce = Number(localAccount.counterpartyDisputeProofNonce ?? 0) + 1;
+  const lowNonce = frame2Dispute.proofNonce - 1;
   lowAck.ack.disputeHanko = {
     hanko: ACK_HANKO,
     proofBodyHash: frame2Dispute.proofBodyHash,
@@ -126,7 +129,7 @@ test.each([
 test.each([
   ['local LEFT', 'aa', 'bb'],
   ['local RIGHT', 'bb', 'aa'],
-])('ACK mints fresh superseding nonce when peer proof nonce exceeds reused local proof nonce (%s)', async (_label, localByte, peerByte) => {
+])('an ACK of a frame with the same proof body signs that frame and not an older proof (%s)', async (_label, localByte, peerByte) => {
   const local = entity(localByte);
   const peer = entity(peerByte);
   const localAccount = makeAccount(local, peer);
@@ -139,16 +142,12 @@ test.each([
   const f1 = await runCertifiedProposal(localCtx, localAccount, peerCtx, peerAccount, ACK_TS);
   expect(f1.committed.ok).toBe(true);
 
-  // Frame 2 (peer proposes zero-proofBody tx): proofBodyHash unchanged, proposer side flips,
-  // so local mints nonce 2 while peer's currentDisputeProofNonce remains 1.
+  // Frame 2 (peer proposes zero-proofBody tx): proofBodyHash unchanged, proposer side flips.
   peerAccount.mempool = [{ type: 'set_credit_limit', data: { tokenId: 1, amount: 20_000n } }];
   const f2 = await runCertifiedProposal(peerCtx, peerAccount, localCtx, localAccount, ACK_TS + 1_000);
   expect(f2.committed.ok).toBe(true);
-  expect(peerAccount.counterpartyDisputeProofNonce).toBeGreaterThan(
-    peerAccount.currentDisputeProofNonce ?? 0,
-  );
 
-  // Frame 3 (local proposes same-proofBody tx): peer must NOT reuse nonce 1 (<= local nonce 2).
+  // Frame 3 (local proposes same-proofBody tx): the peer must not repeat its proof of frame 2.
   localAccount.mempool = [{ type: 'set_credit_limit', data: { tokenId: 1, amount: 30_000n } }];
   const f3 = await runCertifiedProposal(localCtx, localAccount, peerCtx, peerAccount, ACK_TS + 2_000);
   expect(f3.committed.ok).toBe(true);
@@ -160,7 +159,7 @@ test.each([
 test.each([
   ['local LEFT', 'aa', 'bb'],
   ['local RIGHT', 'bb', 'aa'],
-])('Proposal mints fresh superseding nonce when peer proof nonce exceeds reused local proof nonce (%s)', async (_label, localByte, peerByte) => {
+])('a proposal with the same proof body goes above every known proof (%s)', async (_label, localByte, peerByte) => {
   const local = entity(localByte);
   const peer = entity(peerByte);
   const localAccount = makeAccount(local, peer);
@@ -173,20 +172,141 @@ test.each([
   const f1 = await runCertifiedProposal(localCtx, localAccount, peerCtx, peerAccount, ACK_TS);
   expect(f1.committed.ok).toBe(true);
 
-  // Frame 2 (peer proposes same-proofBody tx): local ACKs with a new proofNonce (3,
-  // superseding peer's reused nonce 1) and peer commits with nonce 4, leaving peer
-  // with currentDisputeProofNonce <= counterpartyDisputeProofNonce.
+  // Frame 2 (peer proposes same-proofBody tx): both sides now hold this one proof.
   peerAccount.mempool = [{ type: 'set_credit_limit', data: { tokenId: 1, amount: 20_000n } }];
   const f2 = await runCertifiedProposal(peerCtx, peerAccount, localCtx, localAccount, ACK_TS + 1_000);
   expect(f2.committed.ok).toBe(true);
   const localAckNonce = f2.ack.ack.disputeHanko?.proofNonce ?? 0;
   expect(peerAccount.counterpartyDisputeProofNonce).toBe(localAckNonce);
 
-  // Frame 3 (peer initiates same-proofBody proposal): peer must NOT emit stale nonce 1.
+  // Frame 3 (peer proposes the same proof body again): its proof must not repeat frame 2.
   peerAccount.mempool = [{ type: 'set_credit_limit', data: { tokenId: 1, amount: 30_000n } }];
   const f3 = await runCertifiedProposal(peerCtx, peerAccount, localCtx, localAccount, ACK_TS + 2_000);
   expect(f3.committed.ok).toBe(true);
   expect(f3.frame.proposal.disputeHanko?.proofNonce).toBeGreaterThan(localAckNonce);
   expect(localAccount.currentHeight).toBe(3);
   expect(peerAccount.currentHeight).toBe(3);
+});
+
+const openPair = async (name: string, localByte = 'aa', peerByte = 'bb') => {
+  const [local, peer] = [entity(localByte), entity(peerByte)];
+  const pair = {
+    left: makeAccount(local, peer), right: makeAccount(peer, local),
+    leftCtx: createAckRankStubContext(`${name}-left`), rightCtx: createAckRankStubContext(`${name}-right`),
+  };
+  pair.left.mempool = [{ type: 'set_credit_limit', data: { tokenId: 1, amount: 10_000n } }];
+  const first = await runCertifiedProposal(pair.leftCtx, pair.left, pair.rightCtx, pair.right, ACK_TS);
+  expect(first.committed.ok).toBe(true);
+  return pair;
+};
+
+const lock = (byte: string) => {
+  const hashlock = hashHtlcSecret(`0x${byte.repeat(32)}`);
+  return {
+    type: 'htlc_lock' as const,
+    data: { lockId: hashlock, hashlock, timelock: BigInt(ACK_TS + 600_000), revealBeforeHeight: 10_000, amount: 1_000n, tokenId: 1 },
+  };
+};
+
+const signProposal = async (
+  ctx: ReturnType<typeof createAckRankStubContext>, account: ReturnType<typeof makeAccount>, timestamp: number,
+) => {
+  await proposeAccountFrame(ctx, account, timestamp, 0);
+  if (!account.pendingAccountInput) throw new Error('TEST_PROPOSAL_MISSING');
+  return certifyProposal(account, account.pendingAccountInput);
+};
+
+test('RIGHT signs the frame of LEFT at the nonce that its own losing frame already used', async () => {
+  const { left, right, leftCtx, rightCtx } = await openPair('ack-collision');
+  left.mempool = [{ type: 'set_credit_limit', data: { tokenId: 1, amount: 20_000n } }];
+  right.mempool = [lock('62')];
+  const losing = await signProposal(rightCtx, right, ACK_TS + 1_000);
+  const winning = await signProposal(leftCtx, left, ACK_TS + 1_000);
+  const [lost, won] = [losing.proposal.disputeHanko!, winning.proposal.disputeHanko!];
+  expect(lost.proofNonce).toBe(won.proofNonce);
+  expect(lost.proofBodyHash).not.toBe(won.proofBodyHash);
+
+  const applied = await applyAccountInput(rightCtx, right, winning);
+  if (!applied.ok || applied.response?.kind !== 'ack') throw new Error('TEST_ACK_MISSING');
+  const ack = certifyAck(right, applied.response);
+  expect(ack.ack.disputeHanko).toEqual(won);
+  // LEFT still holds the frame that RIGHT gave up, but RIGHT now holds a proof that beats it on chain.
+  expect(right.counterpartyDisputeHash).toBe(won.hash);
+  expect(beatsDisputeProof({ ...won, nonce: won.proofNonce }, { ...lost, nonce: lost.proofNonce })).toBe(true);
+  expect((await applyAccountInput(leftCtx, left, ack)).ok).toBe(true);
+  expect(left.currentHeight).toBe(2);
+
+  // The rolled-back frame goes out again above both, never at the used nonce.
+  const again = await runCertifiedProposal(rightCtx, right, leftCtx, left, ACK_TS + 2_000);
+  expect(again.committed.ok).toBe(true);
+  expect(again.frame.proposal.disputeHanko!.proofNonce).toBe(won.proofNonce + 1);
+});
+
+test('a frame below our own unanswered proof is not acknowledged', async () => {
+  const { left, right, leftCtx, rightCtx } = await openPair('ack-below-pending');
+  right.proofHeader.nextProofNonce += 1;
+  left.mempool = [{ type: 'set_credit_limit', data: { tokenId: 1, amount: 20_000n } }];
+  right.mempool = [lock('62')];
+  const own = await signProposal(rightCtx, right, ACK_TS + 1_000);
+  const lower = await signProposal(leftCtx, left, ACK_TS + 1_000);
+  expect(lower.proposal.disputeHanko!.proofNonce).toBe(own.proposal.disputeHanko!.proofNonce - 1);
+  expect((await applyAccountInput(rightCtx, right, lower)).ok).toBe(false);
+  expect(right.currentDisputeHash).toBe(own.proposal.disputeHanko!.hash);
+  expect(right.currentHeight).toBe(1);
+});
+
+test('an ACK at the nonce of the frame must sign the same body', async () => {
+  const { left, right, leftCtx, rightCtx } = await openPair('ack-same-nonce');
+  const before = right.currentDisputeProofBodyHash!;
+  left.mempool = [lock('63')];
+  const frame = await signProposal(leftCtx, left, ACK_TS + 1_000);
+  const applied = await applyAccountInput(rightCtx, right, frame);
+  if (!applied.ok || applied.response?.kind !== 'ack') throw new Error('TEST_ACK_MISSING');
+  const ack = certifyAck(right, applied.response);
+  const other = structuredClone(ack);
+  other.ack.disputeHanko = {
+    ...other.ack.disputeHanko!,
+    proofBodyHash: before,
+    hash: createDisputeProofHashWithNonce(left.state, before, left.state.domain, frame.proposal.disputeHanko!.proofNonce, true),
+  };
+  expect((await applyAccountInput(leftCtx, left, other)).ok).toBe(false);
+  expect(left.currentHeight).toBe(1);
+  expect((await applyAccountInput(leftCtx, left, ack)).ok).toBe(true);
+});
+
+test('a stronger proof of the same state that we already signed is sent again', async () => {
+  const { left, right, leftCtx, rightCtx } = await openPair('ack-after-refusal');
+  left.mempool = [{ type: 'set_credit_limit', data: { tokenId: 1, amount: 20_000n } }];
+  const frame = await signProposal(leftCtx, left, ACK_TS + 1_000);
+  const { proofBodyHash, proofNonce } = frame.proposal.disputeHanko!;
+  // RIGHT refused an earlier copy: it signed the committed state, which has the same body, once more.
+  const hash = createDisputeProofHashWithNonce(right.state, proofBodyHash, right.state.domain, proofNonce + 1, true);
+  replaceLocalDisputeDraft(right, { hash, nonce: proofNonce + 1, proofBodyHash, proposerIsLeft: true });
+  right.currentDisputeProofHanko = ACK_HANKO;
+  const applied = await applyAccountInput(rightCtx, right, frame);
+  if (!applied.ok || applied.response?.kind !== 'ack') throw new Error('TEST_ACK_MISSING');
+  const ack = certifyAck(right, applied.response);
+  expect(ack.ack.disputeHanko?.proofNonce).toBe(proofNonce + 1);
+  expect((await applyAccountInput(leftCtx, left, ack)).ok).toBe(true);
+  expect(left.counterpartyDisputeProofNonce).toBe(proofNonce + 1);
+});
+
+test('an ACK is the same after a lost answer and after a restore from an older copy', async () => {
+  const { left, right, leftCtx, rightCtx } = await openPair('ack-lost');
+  left.mempool = [lock('64')];
+  // The same steps give the same Account: the copy that a restore brings back.
+  const restored = (await openPair('ack-lost')).right;
+  const frame = await signProposal(leftCtx, left, ACK_TS + 1_000);
+  const first = await applyAccountInput(rightCtx, right, structuredClone(frame));
+  if (!first.ok || first.response?.kind !== 'ack') throw new Error('TEST_ACK_MISSING');
+  const lost = certifyAck(right, first.response);
+  delete right.lastOutboundAckFrame;
+  const rebuilt = await applyAccountInput(rightCtx, right, structuredClone(frame));
+  if (!rebuilt.ok || rebuilt.response?.kind !== 'ack') throw new Error('TEST_REBUILT_ACK_MISSING');
+  expect(rebuilt.response).toEqual(lost);
+
+  const again = await applyAccountInput(rightCtx, restored, structuredClone(frame));
+  if (!again.ok || again.response?.kind !== 'ack') throw new Error('TEST_RESTORED_ACK_MISSING');
+  expect(certifyAck(restored, again.response)).toEqual(lost);
+  expect((await applyAccountInput(leftCtx, left, lost)).ok).toBe(true);
 });

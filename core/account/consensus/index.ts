@@ -660,17 +660,35 @@ function buildIncomingAckFrameMaterial(
   });
 
   const ackHankoDomain = getAccountStateDomain(account.state);
-  const localNonce = Number(account.currentDisputeProofNonce ?? 0);
-  const counterpartyNonce = Number(account.counterpartyDisputeProofNonce ?? 0);
+  const jNonce = Number(account.state.jNonce ?? 0);
+  const local = {
+    nonce: Number(account.currentDisputeProofNonce ?? 0),
+    proposerIsLeft: account.currentDisputeProofProposerIsLeft === true,
+  };
+  const peer = {
+    nonce: Number(account.counterpartyDisputeProofNonce ?? 0),
+    proposerIsLeft: account.counterpartyDisputeProofProposerIsLeft === true,
+  };
+  const acceptedBody = ackProofResult.proofBodyHash.toLowerCase();
+  // Our certified proof of this state goes out again: the frame brought no newer one, or we signed a
+  // stronger one ourselves when we refused an earlier frame.
   const proofChanged =
     !account.currentDisputeProofHanko ||
-    ackProofResult.proofBodyHash.toLowerCase() !== account.currentDisputeProofBodyHash?.toLowerCase() ||
+    acceptedBody !== account.currentDisputeProofBodyHash?.toLowerCase() ||
     account.currentDisputeProofProposerIsLeft !== proposerIsLeft ||
-    localNonce <= Number(account.state.jNonce ?? 0) ||
-    localNonce <= counterpartyNonce;
-  const ackSignedNonce = proofChanged
-    ? getMinimumSafeSettlementNonce(account)
-    : localNonce;
+    local.nonce <= jNonce ||
+    local.nonce < peer.nonce;
+  // INVARIANT: an ACK signs exactly the proof that it accepts: same nonce, same proposer side, same
+  // ProofBody. A raised nonce would give the proposer a proof newer than the one we hold, and it could
+  // answer our dispute start with it.
+  const acceptsPeerProof =
+    acceptedBody === account.counterpartyDisputeProofBodyHash?.toLowerCase() &&
+    account.counterpartyDisputeProofProposerIsLeft === proposerIsLeft &&
+    peer.nonce > jNonce &&
+    !beatsDisputeProof(local, peer);
+  const ackSignedNonce = !proofChanged
+    ? local.nonce
+    : acceptsPeerProof ? peer.nonce : getMinimumSafeSettlementNonce(account);
   const ackDisputeHash = proofChanged
     ? createDisputeProofHashWithNonce(
         account.state,
@@ -795,7 +813,10 @@ async function buildAckResponseForIncomingFrame(
     validation.proofResult,
   );
   storeAckDisputeState(account, material);
-  if (material.proofChanged) account.proofHeader.nextProofNonce = material.ackSignedNonce + 1;
+  if (material.proofChanged) {
+    // Our own frame that lost to this one may have used a higher nonce already.
+    account.proofHeader.nextProofNonce = Math.max(account.proofHeader.nextProofNonce, material.ackSignedNonce + 1);
+  }
   // Install the reusable ACK before the final Entity flush. The flush may
   // combine it with a successor proposal, while retries retain these exact
   // ACK bytes independently of that successor.

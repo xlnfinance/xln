@@ -1459,8 +1459,8 @@ fn apply_incoming_ack_with_authority_mode(
     let pending = account.pending().ok_or_else(|| {
         StateError::TransitionFailed("ACCOUNT_PENDING_DISAPPEARED_DURING_ACK".to_string())
     })?;
-    // Pending ACKs must certify the local proposal and strictly advance
-    // its live nonce, even if its body is unchanged (verifyPendingAckCertificate).
+    // Pending ACKs must certify the local proposal. The hash covers nonce, proposer side
+    // and body: at our own nonce the peer must sign our very proof (verifyPendingAckCertificate).
     let j_nonce = account.replica().state().j_nonce();
     if let Some(proof) = dispute.as_ref() {
         let expected = account.replica().owner_side() == Side::Left;
@@ -1473,6 +1473,7 @@ fn apply_incoming_ack_with_authority_mode(
         if let Some(local) = account.dispute()
             && local.nonce > j_nonce
             && proof.nonce <= local.nonce
+            && proof.hash != local.hash
         {
             return Ok(ack_rejected(format!(
                 "DISPUTE_HANKO_DOES_NOT_SUPERSEDE_LOCAL_PROOF: received={} local={}",
