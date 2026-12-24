@@ -181,7 +181,7 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
 .ledger-app .panel-card .wallet-actions .primary:enabled:hover { opacity: .88; }
 
 /* A saved skin owns the shortcuts. Monochrome owns their colors, never the skin editor preview. */
-:root[data-accent='mono'] .ledger-app .panel-card .xln-flow-grid {
+:root[data-accent='mono'] .ledger-app .home-actions .xln-flow-grid {
   --ink: inherit;
   --paper: transparent;
   --highlight: var(--display);
