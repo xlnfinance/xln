@@ -188,6 +188,26 @@ test('a j_anchor that one Entity committed and another dropped resumes full hist
   } finally { await f.provider.destroy(); }
 });
 
+test('the watcher of a held seat reads the history, because the seat commits no j_anchor', async () => {
+  const f = setup(42, 0);
+  const seat = createEntityProposalFixture('recovery-controller-held', 1n, ['1']).createValidator('1').replica;
+  seat.state.config.jurisdiction = createJurisdictionConfig(f.watcher.name, depositoryAddress,
+    entityRegistryAddress, 'http://127.0.0.1:1', 31337);
+  const key = `${seat.entityId}:${seat.signerId}`;
+  f.env.state.eReplicas = new Map([[key, { ...seat, memberSync: { signsFrom: seat.state.height, answers: new Map() } }]]);
+  const asked: number[][] = [];
+  const start = () => startWatcherFromStorageAnchor({ session: { ...anchorSession(f.env, []), pendingAnchor: null },
+    services: { ...f.services, mode: 'rpc', readBlockHeaders: async heights => { asked.push([...heights]); return []; } },
+    watcherReplica: f.watcher, safeToBlock: 42, isCancelled: () => false, isPaused: () => false, emitDebug() {} });
+  try {
+    expect(await start()).toBe(false);
+    expect(asked).toEqual([]);
+    // The same seat without the hold starts from the anchor.
+    f.env.state.eReplicas.set(key, seat);
+    await expect(start()).rejects.toThrow('J_ANCHOR_START_HEADER_MISSING:42');
+  } finally { await f.provider.destroy(); }
+});
+
 test('a malformed or stale single-node index retries the same range before accepting an empty page', async () => {
   const f = setup(41);
   f.chain.replacement = block42.hash;

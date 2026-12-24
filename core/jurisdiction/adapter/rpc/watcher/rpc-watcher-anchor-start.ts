@@ -36,11 +36,13 @@ const hasOpenCondition = (state: EntityReplica['state']): boolean =>
  * which needs a J-prefix certificate), no J finality and no scanned history,
  * and none of the local state applyJHistoryAnchor refuses (sent batch, pending
  * EntityRegistry action, debts). Everything else keeps the full history scan.
+ * So does a held seat (member-sync.ts): it commits no 'j_anchor' before its watcher has read the chain, and the
+ * watcher would wait for that commit for ever.
  */
 const isAnchorCandidate = (env: RuntimeReplica, replicaKey: string, replica: EntityReplica): boolean => {
   const { state } = replica;
   const jurisdiction = state.config.jurisdiction;
-  return Boolean(jurisdiction) && jurisdiction?.registrationBlock === undefined
+  return Boolean(jurisdiction) && jurisdiction?.registrationBlock === undefined && !replica.memberSync
     && !state.jHistoryFinality && replica.isProposer && isSingleSignerEntity(state)
     && state.config.validators.length === 1 && normalizeEntityRef(state.config.validators[0]) === normalizeEntityRef(replica.signerId)
     && !getJScanHistory(env, replicaKey, replica)
