@@ -85,20 +85,36 @@ pub(crate) fn put_declined_loan(book: &mut LendingState, asked: &Asked<'_>, reas
 }
 
 /// A grant that covers the request is its answer, also after a refusal: the
-/// newest word of the bank stands. A smaller grant changes nothing, so an open
-/// request still waits for a word from the bank.
+/// newest word of the bank stands. A facility caps all unpaid loans of its term
+/// together, so it must cover the running ones as well. A smaller grant changes
+/// nothing, so an open request still waits for a word from the bank.
 pub(crate) fn approve_covered(
     book: Option<&mut LendingState>,
     key: &str,
     granted: &BigInt,
 ) -> Result<(), E> {
-    let Some(request) = book
-        .and_then(|book| book.requests.as_mut())
-        .and_then(|rows| find_mut(rows, key))
+    let Some(LendingState {
+        loans,
+        requests: Some(requests),
+        ..
+    }) = book
     else {
         return Ok(());
     };
-    if *granted >= big(request, "amount")? {
+    let Some(request) = find_mut(requests, key) else {
+        return Ok(());
+    };
+    let mut needed = big(request, "amount")?;
+    for (_, loan) in loans.iter() {
+        if text(loan, "borrowerEntityId")? == text(request, "borrowerEntityId")?
+            && number(loan, "tokenId")? == number(request, "tokenId")?
+            && text(loan, "termId")? == text(request, "termId")?
+            && !matches!(text(loan, "status")?, "repaid" | "disputed")
+        {
+            needed += big(loan, "principalAmount")?;
+        }
+    }
+    if *granted >= needed {
         set(request, "status", s("approved"));
         set(request, "reason", s(""));
     }

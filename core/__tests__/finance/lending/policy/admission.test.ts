@@ -138,6 +138,20 @@ test('a person at the bank refuses an open request with a reason the borrower re
     const granted = handleLendingPolicy(state, { type: 'lendingApprove', data: { ...facility, maxPrincipal } }).newState;
     expect([...granted.lending!.requests!.values()]).toEqual([{ ...waiting, status }]);
   }
+  // All unpaid loans of a term share its cap, so a grant that leaves too little beside the running one answers nothing.
+  const loan = {
+    requestId: 'borrow-2222222222222222', loanId: 'running', hubEntityId: BANK, borrowerEntityId: BORROWER, tokenId: 1,
+    principalAmount: 800n, accruedAt: 1, accruedInterest: 0n, interestRemainder: 0n, repaymentAmount: 816n, repaidAmount: 0n,
+    interestBps: 200, termId: '1h' as const, termMs: 3_600_000, openedAt: 1, lateMs: 3_600_000, dueAt: 3_600_001, updatedAt: 1,
+    status: 'active' as const,
+  };
+  const busy = { ...state, lending: { ...state.lending, loans: new Map([
+    ['running', loan], ['paid', { ...loan, loanId: 'paid', status: 'repaid' as const }],
+  ]) } };
+  for (const [maxPrincipal, status] of [[3_299n, 'open'], [3_300n, 'approved']] as const) {
+    const granted = handleLendingPolicy(busy, { type: 'lendingApprove', data: { ...facility, maxPrincipal } }).newState;
+    expect([...granted.lending!.requests!.values()]).toEqual([{ ...waiting, status }]);
+  }
   // A grant after the refusal answers too: the newest word of the bank stands.
   const later = handleLendingPolicy(refused, { type: 'lendingApprove', data: { ...facility, maxPrincipal: 2_500n } }).newState;
   expect([...later.lending!.requests!.values()]).toEqual([{ ...waiting, status: 'approved' }]);

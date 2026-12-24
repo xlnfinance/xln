@@ -1035,6 +1035,25 @@ fn a_person_answers_the_open_requests_like_ts() {
             ]
         );
     }
+    // All unpaid loans of a term share its cap, so a grant that leaves too little
+    // beside the running one answers nothing.
+    let loan = |status: &str| {
+        obj(vec![
+            ("borrowerEntityId", s(PEER)),
+            ("tokenId", n(1)),
+            ("termId", s("1h")),
+            ("principalAmount", V::BigInt(800.into())),
+            ("status", s(status)),
+        ])
+    };
+    let running = vec![
+        ("running".to_string(), loan("active")),
+        ("paid".to_string(), loan("repaid")),
+    ];
+    let kept = std::mem::replace(&mut state.lending.as_mut().unwrap().loans, running);
+    approve(&mut state, "1h", 3_299);
+    assert_eq!(statuses(&state)[2], too_dear);
+    state.lending.as_mut().unwrap().loans = kept;
     // It answers a refused one too: the newest word of the bank stands.
     approve(&mut state, "1h", 2_500);
     assert_eq!(statuses(&state)[2], row("1h", "approved", ""));

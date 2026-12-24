@@ -55,15 +55,23 @@ export const putDeclinedLoanRequest = (
   });
 };
 
+const unpaidPrincipal = (lending: LendingState, { borrowerEntityId, tokenId, termId }: LendingRequest): bigint =>
+  [...lending.loans.values()].reduce((sum, loan) => {
+    const counts = loan.borrowerEntityId === borrowerEntityId && loan.tokenId === tokenId && loan.termId === termId
+      && loan.status !== 'repaid' && loan.status !== 'disputed';
+    return counts ? sum + loan.principalAmount : sum;
+  }, 0n);
+
 /**
  * A grant that covers the request is its answer, also after a refusal: the newest word of the bank stands.
+ * A facility caps all unpaid loans of its term together, so it must cover the running ones as well.
  * A smaller grant changes nothing, so an open request still waits for a word from the bank.
  */
 export const approveCoveredRequest = (
   lending: LendingState | undefined, borrower: string, tokenId: number, termId: LendingTermId | 'credit', granted: bigint,
 ): void => {
   const request = lending?.requests?.get(lendingRequestKey(borrower, tokenId, termId));
-  if (!lending || !request || granted < request.amount) return;
+  if (!lending || !request || granted < request.amount + unpaidPrincipal(lending, request)) return;
   putLendingRequest(lending, { ...request, status: 'approved', reason: '' });
 };
 
