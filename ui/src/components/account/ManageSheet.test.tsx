@@ -65,7 +65,7 @@ test('every tab names assets by the list of its own network, and nobody waits fo
     expect(render(account, tab)).toContain('The assets of this network are not loaded yet.');
   }
   await loadAssets(ownNetwork);
-  expect(render(account, 'token')).toContain('add-token-EURX');
+  expect(render(account, 'token')).toContain('data-testid="add-token"');
   expect(render(account, 'credit')).toContain('EURX');
   expect(render(account, 'collateral')).toContain('Waiting for the fee of this hub…');
   const person = render({ ...account, isHub: false }, 'collateral');

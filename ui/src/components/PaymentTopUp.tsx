@@ -8,7 +8,9 @@ import { getTokenMeta } from '../runtime/token-meta';
 import { availableAt } from '../runtime/financial/move';
 import { paymentFundingHref, type PaymentDraft } from '../runtime/financial/payment-funding';
 import { eligibleRoutes, quotePaymentRoutes, type PaymentRouteQuote } from '../runtime/financial/payments';
+import { accountChoices } from './choices';
 import { Loading } from './Loading';
+import { Picker } from './Picker';
 
 export function PaymentTopUp({
 	wallet,
@@ -102,21 +104,10 @@ export function PaymentTopUp({
 	return (
 		<div className="card" data-testid="pay-topup">
 			{!routeAccount && accounts.length > 1 ? (
-				<label className="field">
-					Into your account with
-					<select
-						className="input"
-						value={account.counterpartyId}
-						onChange={event => setSelectedId(event.target.value)}
-						data-testid="pay-funding-account"
-					>
-						{accounts.map(entry => (
-							<option key={entry.counterpartyId} value={entry.counterpartyId}>
-								{entry.label}
-							</option>
-						))}
-					</select>
-				</label>
+				<div className="field">
+					<span className="field-label">Into your account with</span>
+					<Picker label="Into your account with" testId="pay-funding-account" choices={accountChoices(accounts)} value={account.counterpartyId} onChange={setSelectedId} />
+				</div>
 			) : null}
 			{quotedAmount === null && !quoteError ? <Loading size="line" label="Checking the route and its fees…" /> : <p className="note">
 				{quotedAmount === null

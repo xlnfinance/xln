@@ -3,6 +3,7 @@ import type { Page, TestInfo, expect as PlaywrightExpect } from '@playwright/tes
 type Expect = typeof PlaywrightExpect;
 import { formatUnits, parseUnits } from 'ethers';
 import { safeStringify } from '../../core/protocol/serialization';
+import { choose } from './wallet-ui';
 import { readAccount, readOrders, expectDeliveryDrained, type DebugWindow, ticketAtBestLevel } from './swap-evidence';
 
 // Recovery must preserve the live obligation, not merely the displayed balance.
@@ -157,7 +158,7 @@ async function expectCancellationHistory(page: Page, hubId: string, expect: Expe
   await page.getByTestId('nav-activity').locator('visible=true').first().click();
   await page.getByRole('button', { name: 'Swaps', exact: true }).click();
   const history = page.getByRole('region', { name: 'Swap history', exact: true });
-  await history.getByRole('combobox').selectOption(hubId);
+  await choose(history.getByTestId('swap-history-account'), hubId);
   const order = history.getByTestId('swap-history-order');
   await expect(order).toHaveCount(1);
   await expect(order.locator('summary')).toContainText('Closed');

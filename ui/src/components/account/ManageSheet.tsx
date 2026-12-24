@@ -14,6 +14,8 @@ import { useApp } from '../../runtime/store';
 import { sendEntityTxs } from '../../runtime/tx';
 import { formatExactMoney, formatMoney, parseAmount, amountInputText } from '../../runtime/format';
 import { catalogForDepository, getTokenMeta, knownTokenIds } from '../../runtime/token-meta';
+import { Picker } from '../Picker';
+import { tokenChoices } from '../choices';
 import type { AccountView, WalletView } from '../../runtime/views';
 import {
   buildAddTokenTx,
@@ -71,6 +73,7 @@ export function ManageSheet({
   const stack = getJurisdictionStackId(account.doc.state.domain);
   const catalog = catalogForDepository(external, tokens, depositoryAddress, chainId);
   const metaOf = (id: number) => getTokenMeta(id, catalog);
+  const ownTokens = tokenChoices(account.tokens.map(token => token.tokenId), catalog);
   const meta = metaOf(tokenId);
   const counterpartyId = account.counterpartyId;
   const laneTokenIds = new Set(account.tokens.map(token => token.tokenId));
@@ -232,20 +235,7 @@ export function ManageSheet({
                 <p className="note">Ask {account.label} to lock its own money for what it owes you. The fee comes out of the amount.</p>
               </details>
             </div>
-            <div className="mode-grid">
-              {account.tokens.map(token => (
-                <button
-                  key={token.tokenId}
-                  type="button"
-                  className={`mode-card${tokenId === token.tokenId ? ' active' : ''}`}
-                  disabled={busy}
-                  onClick={() => setTokenId(token.tokenId)}
-                >
-                  <span className="t">{metaOf(token.tokenId).symbol}</span>
-                  <span className="s">{metaOf(token.tokenId).name}</span>
-                </button>
-              ))}
-            </div>
+            <Picker label="Token" testId="collateral-token" choices={ownTokens} value={tokenId} onChange={setTokenId} disabled={busy} />
           </div>
           <div className="field">
             <div className="field-head">
@@ -339,19 +329,7 @@ export function ManageSheet({
                 <p className="note">Ask {account.label} to let you owe it {meta.symbol} without collateral, up to this amount. As a rule a person at the hub decides.</p>
               </details>
             </div>
-            <div className="mode-grid">
-              {account.tokens.map(token => (
-                <button
-                  key={token.tokenId}
-                  type="button"
-                  className={`mode-card${tokenId === token.tokenId ? ' active' : ''}`}
-                  onClick={() => setTokenId(token.tokenId)}
-                >
-                  <span className="t">{metaOf(token.tokenId).symbol}</span>
-                  <span className="s">{metaOf(token.tokenId).name}</span>
-                </button>
-              ))}
-            </div>
+            <Picker label="Token" testId="credit-token" choices={ownTokens} value={tokenId} onChange={setTokenId} />
           </div>
           <div className="field">
             <span className="field-label">Credit line</span>
@@ -404,20 +382,7 @@ export function ManageSheet({
           ) : (
             <div className="field">
               <span className="field-label">Token</span>
-              <div className="mode-grid">
-                {addable.map(id => (
-                  <button
-                    key={id}
-                    type="button"
-                    className={`mode-card${addTokenId === id ? ' active' : ''}`}
-                    onClick={() => setAddTokenId(id)}
-                    data-testid={`add-token-${metaOf(id).symbol}`}
-                  >
-                    <span className="t">{metaOf(id).symbol}</span>
-                    <span className="s">{metaOf(id).name}</span>
-                  </button>
-                ))}
-              </div>
+              <Picker label="Token" testId="add-token" choices={tokenChoices(addable, catalog)} value={addTokenId} onChange={setAddTokenId} placeholder="Choose a token" />
             </div>
           )}
           <button

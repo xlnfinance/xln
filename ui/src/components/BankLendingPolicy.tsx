@@ -10,7 +10,9 @@ import { formatAmount, parseAmount } from '../runtime/format';
 import { catalogForDepository, getTokenMeta } from '../runtime/token-meta';
 import { getAdapter } from '../runtime/adapter';
 import { sendEntityTxs } from '../runtime/tx';
+import { accountChoices, tokenChoices } from './choices';
 import { ErrorText } from './ErrorText';
+import { Picker } from './Picker';
 
 /** These controls submit ordinary authenticated bank Entity commands. */
 export function BankLendingPolicy({ wallet }: { wallet: WalletView }) {
@@ -108,20 +110,14 @@ export function BankLendingPolicy({ wallet }: { wallet: WalletView }) {
   return <details className="disclosure" data-testid="bank-lending-policy">
     <summary>Bank administration</summary>
     <p className="note">Publish your rates for savings and loans, then approve borrowers one by one. An approval does not raise the credit limit of the account. Stopping it does not cancel loans that exist.</p>
-    <label className="field"><span className="field-label">Account</span>
-      <select className="input" value={borrowerId} onChange={event => { setBorrowerId(event.target.value); setTokenId(wallet.accounts.find(value => value.counterpartyId === event.target.value)?.tokens[0]?.tokenId ?? 0); setState(null); }} data-testid="bank-borrower">
-        <option value="">Choose an account</option>
-        {wallet.accounts.map(value => <option key={value.counterpartyId} value={value.counterpartyId}>{value.label} · {value.counterpartyId.slice(0, 14)}</option>)}
-      </select>
-    </label>
-    <label className="field"><span className="field-label">Asset</span>
-      <select className="input" value={tokenId} onChange={event => { setTokenId(Number(event.target.value)); setState(null); }} data-testid="bank-token">
-        {account?.tokens.map(value => {
-          const tokenMeta = getTokenMeta(value.tokenId, tokenCatalog);
-          return <option key={value.tokenId} value={value.tokenId}>{tokenMeta.verified ? tokenMeta.symbol : `Token #${value.tokenId}`}</option>;
-        })}
-      </select>
-    </label>
+    <div className="field"><span className="field-label">Account</span>
+      <Picker label="Account" testId="bank-borrower" choices={accountChoices(wallet.accounts)} value={borrowerId || null} placeholder="Choose an account"
+        onChange={id => { setBorrowerId(id); setTokenId(wallet.accounts.find(value => value.counterpartyId === id)?.tokens[0]?.tokenId ?? 0); setState(null); }} />
+    </div>
+    <div className="field"><span className="field-label">Asset</span>
+      <Picker label="Asset" testId="bank-token" choices={tokenChoices(account?.tokens.map(value => value.tokenId) ?? [], tokenCatalog)} value={tokenId}
+        onChange={id => { setTokenId(id); setState(null); }} placeholder="Choose an account first" />
+    </div>
     <p className="note">{account ? `Network ${account.doc.state.domain.chainId} · ${account.doc.state.domain.depositoryAddress}` : 'Choose the account whose currency and network you want to set up.'}</p>
     <div className="mode-grid">{LENDING_TERMS.map(value => <button key={value.id} type="button" className={`mode-card${termId === value.id ? ' active' : ''}`} onClick={() => { setTermId(value.id); if (value.id === 'demand') setValidHours('8760'); }} data-testid={`bank-term-${value.id}`}>{value.label}</button>)}</div>
     <label className="field"><span className="field-label">{termId === 'demand' ? 'Savings interest per year · 100 is 1%' : 'Savings interest for the term · 100 is 1%'}</span><input className="input" value={saverRate} onChange={event => setSaverRate(event.target.value)} data-testid="bank-savings-rate" /></label>

@@ -7,8 +7,10 @@ import { getTokenMeta } from '../../runtime/token-meta';
 import { cancelledByOwner, closeReasonText } from '../../runtime/financial/outcomes';
 import { displayEntityName } from '../../runtime/views';
 import { HistoryError } from './HistoryError';
+import { entityChoice } from '../choices';
 import { CopyId } from '../CopyId';
 import { Loading } from '../Loading';
+import { Picker } from '../Picker';
 
 type HistoryPage = Omit<RuntimeAdapterSwapHistoryPage, 'nextCursor'> & { nextCursor: string | null };
 type Order = HistoryPage['items'][number];
@@ -66,9 +68,11 @@ export function SwapHistory({ entityId, accountIds, names }: { entityId: string;
   const accountId = accountIds.includes(chosen) ? chosen : accountIds[0];
   return <section aria-label="Swap history">
     {accountId ? <>
-      <label className="field">Account<select className="input" value={accountId} onChange={event => setChosen(event.target.value)}>
-        {accountIds.map(id => <option key={id} value={id}>{displayEntityName(names, id)}</option>)}
-      </select></label>
+      <div className="field">
+        <span className="field-label">Account</span>
+        <Picker label="Account" testId="swap-history-account" value={accountId} onChange={setChosen}
+          choices={accountIds.map(id => entityChoice({ entityId: id, label: displayEntityName(names, id), isHub: true }))} />
+      </div>
       <AccountOrders key={`${entityId}:${accountId}`} entityId={entityId} accountId={accountId} />
     </> : <p className="note">Open an account to trade.</p>}
   </section>;

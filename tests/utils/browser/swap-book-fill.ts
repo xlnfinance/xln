@@ -173,9 +173,7 @@ export async function executeBookFill(
     await page.getByTestId('nav-activity').locator('visible=true').first().click();
     await page.getByRole('button', { name: 'Swaps', exact: true }).click();
     if (hubName) {
-      const selected = page.getByRole('region', { name: 'Swap history' }).getByRole('combobox');
-      await selected.selectOption(hubId);
-      await expect(selected).toHaveValue(hubId);
+      await choose(page.getByTestId('swap-history-account'), hubId);
     }
     const historyRows = page.getByTestId('swap-history-order');
     await expect(historyRows).toHaveCount(orders.items.length);

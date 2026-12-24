@@ -1,5 +1,6 @@
 import { expect, flowStep, test } from '../test';
 import { enterStack } from '../stack';
+import { choose } from '../wallet-ui';
 import { readBankOwnerConnection } from './bank-policy';
 import { readAccount } from './financial-evidence';
 import { submitLoanRequest } from './loan-request';
@@ -48,7 +49,7 @@ test(
       await openSection(officer, 'lend');
       await officer.getByRole('button', { name: '1 day', exact: true }).click();
       await officer.getByText('Bank administration', { exact: true }).click();
-      await officer.getByTestId('bank-borrower').selectOption(wallet.entityId);
+      await choose(officer.getByTestId('bank-borrower'), wallet.entityId);
       await flowStep('The officer publishes the rates.');
       await officer.getByTestId('bank-savings-rate').fill('100');
       await officer.getByTestId('bank-loan-rate').fill('200');
@@ -127,7 +128,7 @@ test(
       await page.getByTestId('manage-tab-credit').click();
       await expect(answer).toHaveAttribute('data-status', 'approved');
       await officer.getByText('Bank administration', { exact: true }).click();
-      await officer.getByTestId('bank-borrower').selectOption(wallet.entityId);
+      await choose(officer.getByTestId('bank-borrower'), wallet.entityId);
       await flowStep('The officer stops all lending, even with wrong text in the form.');
       for (const field of ['bank-valid-hours', 'bank-late-hours', 'bank-savings-rate', 'bank-loan-rate']) {
         await officer.getByTestId(field).fill('invalid');

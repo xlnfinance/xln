@@ -16,7 +16,7 @@ import type { RuntimeReplica, XLNModule } from '../../../core/node/api/public/ru
  */
 
 import { test, expect, type BrowserContext, type Page } from '../../global-setup.mts';
-import { createWalletIdentity, LOCAL_PASSWORD } from '../../../ui/tests/wallet-ui';
+import { choose, createWalletIdentity, LOCAL_PASSWORD } from '../../../ui/tests/wallet-ui';
 import { ensureE2EBaseline, type E2EHealthResponse } from '../../utils/e2e-baseline';
 import { connectRuntimeToHubWithCredit } from '../../utils/e2e-connect';
 import { gotoApp, selectDemoMnemonic } from '../../utils/e2e-demo-users';
@@ -624,7 +624,7 @@ async function openSwapHistory(page: Page, hubId: string) {
   await page.getByTestId('nav-activity').locator('visible=true').first().click();
   await page.getByRole('button', { name: 'Swaps', exact: true }).click();
   const history = page.getByRole('region', { name: 'Swap history', exact: true });
-  await history.getByRole('combobox').selectOption(hubId);
+  await choose(history.getByTestId('swap-history-account'), hubId);
   return history;
 }
 
@@ -1267,7 +1267,7 @@ test.describe('E2E Swap Isolated Flow', () => {
         await alicePage.getByTestId('nav-activity').locator('visible=true').first().click();
         await alicePage.getByRole('button', { name: 'Swaps', exact: true }).click();
         const history = alicePage.getByRole('region', { name: 'Swap history', exact: true });
-        await history.getByRole('combobox').selectOption(hubId);
+        await choose(history.getByTestId('swap-history-account'), hubId);
         const partialClosedRow = history.getByTestId('swap-history-order').first();
         await expect(partialClosedRow.locator('summary')).toContainText('Closed');
         await partialClosedRow.locator('summary').click();
@@ -1406,7 +1406,7 @@ test.describe('E2E Swap Isolated Flow', () => {
         await alicePage.getByTestId('nav-activity').locator('visible=true').first().click();
         await alicePage.getByRole('button', { name: 'Swaps', exact: true }).click();
         const history = alicePage.getByRole('region', { name: 'Swap history', exact: true });
-        await history.getByRole('combobox').selectOption(hubId);
+        await choose(history.getByTestId('swap-history-account'), hubId);
         const order = history.getByTestId('swap-history-order');
         await expect(order).toHaveCount(1);
         await expect(order.locator('summary')).toContainText('Closed · 2 executions');
@@ -1687,7 +1687,7 @@ test.describe('E2E Swap Isolated Flow', () => {
           await peer.page.getByTestId('nav-activity').locator('visible=true').first().click();
           await peer.page.getByRole('button', { name: 'Swaps', exact: true }).click();
           const history = peer.page.getByRole('region', { name: 'Swap history', exact: true });
-          await history.getByRole('combobox').selectOption(hubId);
+          await choose(history.getByTestId('swap-history-account'), hubId);
           const orders = history.getByTestId('swap-history-order');
           await expect(orders).toHaveCount(2);
           for (const order of await orders.all()) {

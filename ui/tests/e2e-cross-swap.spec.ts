@@ -525,7 +525,7 @@ for (const scenario of [
     const collateralSettings = page.getByRole('dialog', { name: `Manage · ${sourceHubLabel}`, exact: true });
     await expect(collateralSettings).toBeVisible();
     await expect(collateralSettings.getByTestId('manage-tab-collateral')).toHaveAttribute('aria-selected', 'true');
-    await expect(collateralSettings.locator('.mode-card.active .t')).toHaveText(receiveToken.symbol);
+    await expect(collateralSettings.getByTestId('collateral-token')).toContainText(receiveToken.symbol);
     const afterSettings = await readCross(page, parties);
     // J finality may move the same owned value into collateral while browsing.
     // Navigation must preserve balances, debt, permanent credit and the exact trade.
