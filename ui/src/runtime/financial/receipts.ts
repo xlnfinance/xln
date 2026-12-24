@@ -3,6 +3,10 @@ import { useReceipts } from './receipt-state';
 import { settlementRefusedDetail } from './movement-batch';
 import { routeTimings } from './route-timings';
 import { paymentFailedDetail } from './movement-projection';
+import { outcomeNotice } from './outcomes';
+import { useCancelRequests } from './cancel-requests';
+import { formatAmount } from '../format';
+import { getTokenMeta } from '../token-meta';
 import {
 	createPaymentTerminalMonitor,
 	readTerminalPage,
@@ -51,16 +55,27 @@ export function startPaymentTerminal(): () => void {
 		readPage: readReceipts,
 		onEvent: event => {
 			if (event.name === 'SettlementRefused') {
-				useApp.getState().toast(settlementRefusedDetail(String(event.data['reason'] ?? '')), 'danger');
+				useApp.getState().toast(settlementRefusedDetail(String(event.data['reason'] ?? '')), 'danger', `settlement:${event.height}`);
 				return;
 			}
 			routeTimings.terminal(event);
 			observeTourPayment(event);
 			if (event.name === 'HtlcFailed') {
-				useApp.getState().toast(`Payment failed. ${paymentFailedDetail(event.data['reason'])}`, 'danger');
+				useApp.getState().toast(`Payment failed. ${paymentFailedDetail(event.data['reason'])}`, 'danger', `failed:${event.height}`);
 				return;
 			}
 			useReceipts.getState().show(event);
+		},
+		onOutcome: event => {
+			// A refused cancel leaves the order as it was, so its row offers the cancel again.
+			if (event.name === 'CommandRefused') {
+				useCancelRequests.getState().forget(String(event.data['offerId'] ?? event.data['orderId'] ?? ''));
+			}
+			const notice = outcomeNotice(event, (tokenId, amount) => {
+				const { decimals, symbol } = getTokenMeta(tokenId);
+				return `${formatAmount(amount, decimals, decimals)} ${symbol}`;
+			});
+			if (notice) useApp.getState().toast(notice.text, notice.kind, notice.key);
 		},
 		onError: error => {
 			const message = error instanceof Error ? error.message : String(error);

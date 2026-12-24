@@ -1,7 +1,8 @@
 import { Icon, type IconName } from '../Icons';
 import { formatAmount, formatMoment, formatMoney, movementParty } from '../../runtime/format';
 import { feeText } from '../../runtime/financial/prices';
-import { getTokenMeta } from '../../runtime/token-meta';
+import { networkTokenMeta, useNetworkTokens } from '../../runtime/financial/swap-assets/catalog';
+import type { TokenMeta } from '../../runtime/token-meta';
 import type { Movement } from '../../runtime/financial/movements';
 export const TONE_CLASS: Record<Movement['tone'], string> = {
   settled: 'st-settled',
@@ -22,17 +23,21 @@ function movementIcon(movement: Movement): { icon: IconName; cls: string } {
 const SIGNED_KINDS = new Set<Movement['kind']>(['payment', 'lending', 'onchain']);
 
 /** Rows round to cents; the receipt passes `exact` and shows every recorded digit. */
-export function formatMovementAmount(movement: Movement, exact = false): string | null {
+export function useMovementAmount(movement: Movement, exact = false): string | null {
+  useNetworkTokens(movement.network);
+  useNetworkTokens(movement.quoteNetwork);
   if (movement.amount === null || movement.tokenId === null) return null;
-  const text = (tokenId: number, value: bigint): string => {
-    const { decimals, symbol } = getTokenMeta(tokenId);
-    return `${exact ? formatAmount(value, decimals, decimals) : formatMoney(value, decimals)} ${symbol}`;
-  };
+  const token = networkTokenMeta(movement.tokenId, movement.network);
+  const quote = movement.quoteTokenId == null ? null : networkTokenMeta(movement.quoteTokenId, movement.quoteNetwork);
+  // A figure in guessed decimals is worse than none, so the row waits for the token list of the other network.
+  if ((movement.network || movement.quoteNetwork) && !(token.verified && (!quote || quote.verified))) return null;
+  const text = (value: bigint, { decimals, symbol }: TokenMeta): string =>
+    `${exact ? formatAmount(value, decimals, decimals) : formatMoney(value, decimals)} ${symbol}`;
   const moved = SIGNED_KINDS.has(movement.kind) && movement.tone === 'settled';
   const sign = moved && movement.direction === 'out' ? '−' : moved && movement.direction === 'in' ? '+' : '';
-  const primary = `${movement.atMost ? 'up to ' : sign}${text(movement.tokenId, movement.amount)}`;
-  if (movement.kind !== 'swap' || movement.quoteAmount == null || movement.quoteTokenId == null) return primary;
-  return `${primary} → ${text(movement.quoteTokenId, movement.quoteAmount)}`;
+  const primary = `${movement.atMost ? 'up to ' : sign}${text(movement.amount, token)}`;
+  if (movement.kind !== 'swap' || movement.quoteAmount == null || !quote) return primary;
+  return `${primary} → ${text(movement.quoteAmount, quote)}`;
 }
 
 /** The exchange writes its own bookkeeping into the payment reference. The row says what it means; the detail keeps the reference. */
@@ -56,7 +61,7 @@ export function ActivityRow({
   selected?: boolean;
   onClick?: () => void;
 }) {
-  const amount = formatMovementAmount(movement);
+  const amount = useMovementAmount(movement);
   const { icon, cls } = movementIcon(movement);
   const party = movementParty(movement, names);
   // A credit limit or collateral figure is a setting, not money that moved: keep it out of the money column.

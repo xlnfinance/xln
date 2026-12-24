@@ -104,6 +104,13 @@ test.each(['0', '1'])(
     const unsubscribe = registerStructuredLogSink(event => {
       if (event.scope === 'runtime.entity_inputs') logs.push(event);
     });
+    // The person who gave a command learns its refusal from this event alone.
+    const refused: Record<string, unknown>[] = [];
+    const emit = env.emit;
+    env.emit = (eventName, data) => {
+      if (eventName === 'CommandRefused') refused.push(data);
+      emit(eventName, data);
+    };
     const current = () => {
       const replica = env.state.eReplicas.get(`${entityId}:${signerId}`);
       if (!replica) throw new Error('LENDING_ADMISSION_REPLICA_MISSING');
@@ -186,6 +193,9 @@ test.each(['0', '1'])(
       expect(
         logs.filter(event => event.message === 'entity_input.batch_tx_evicted').map(event => event['rejection']),
       ).toEqual([`LENDING_HUB_ACCOUNT_MISSING:${peer}`]);
+      expect(refused).toEqual([
+        { entityId, txType: 'lendingOffer', reason: `LENDING_HUB_ACCOUNT_MISSING:${peer}`, tokenId: 1, amount: 5_000n },
+      ]);
       const height = env.state.height;
       await processRuntime(env, [
         { entityId, signerId, entityTxs: [{ type: 'setHubConfig', data: { baseFee: 100n } }] },

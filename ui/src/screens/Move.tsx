@@ -38,6 +38,7 @@ import {
 	type MoveEndpoint,
 	type MoveIntent,
 	type MoveMode,
+	type SentMove,
 } from '../runtime/financial/move';
 import { buildPendingBatchState } from '@xln/frontend/lib/components/Entity/move/pending-batch';
 import { moveTargetCounterparties } from '../runtime/financial/move-targets';
@@ -185,19 +186,18 @@ export function Move() {
 		hasRemoteReserveRecipient: intent.reserveRecipientId !== wallet.entityId,
 	});
 
-	const go = async (mode: MoveMode): Promise<boolean> => {
-		if (!wallet.signerId || fundingSubmitted || !fundingOwnerMatches || fundingRequest.error) return false;
-		if (mode === 'now' ? nowIssue : draftIssue) return false;
-		let sent = false;
+	const go = async (mode: MoveMode): Promise<SentMove | null> => {
+		if (!wallet.signerId || fundingSubmitted || !fundingOwnerMatches || fundingRequest.error) return null;
+		if (mode === 'now' ? nowIssue : draftIssue) return null;
+		let sent: SentMove | null = null;
 		await submit(mode, async () => {
 			if (funding) claimFundingSubmission(fundingKey);
 			try {
-				await submitMove(wallet.entityId, wallet.signerId, intent, mode);
+				sent = await submitMove(wallet.entityId, wallet.signerId, intent, mode);
 			} catch (error) {
 				if (funding) releaseFundingSubmission(fundingKey);
 				throw error;
 			}
-			sent = true;
 			if (mode === 'draft' || to !== 'external') toast(mode === 'draft' ? 'Added to the Depository batch' : from === 'account' ? 'Sent to the hub to sign' : 'Sent; waiting for the jurisdiction to confirm');
 			if (!funding) {
 				setAmountText('');

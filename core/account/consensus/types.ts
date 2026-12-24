@@ -35,6 +35,9 @@ export type AccountFailedLendingDisbursement = Readonly<Extract<AccountTx, { typ
 
 export type AccountFailedDirectPayment = { data: Extract<AccountTx, { type: 'direct_payment' }>['data']; reason: string };
 
+/** An own transaction that left the queue for good and has no failure event of its own kind. */
+export type AccountRefusedTransaction = { tx: AccountTx; reason: string };
+
 export type AccountFailedHtlcLock = {
   hashlock: string;
   reason: string;
@@ -90,6 +93,7 @@ export type HandleAccountInputApplied = Readonly<AccountConsensusOkEffects & {
   /** Evicted local intents from a peer credit-policy refusal (never re-queued). */
   failedDirectPayments?: AccountFailedDirectPayment[];
   failedHtlcLocks?: AccountFailedHtlcLock[];
+  refusedTransactions?: AccountRefusedTransaction[];
 }>;
 
 export type HandleAccountInputRejected = Readonly<
@@ -143,6 +147,7 @@ export type ProposeAccountFrameProposed = Readonly<
       accountInput: AccountInput;
       failedHtlcLocks?: AccountFailedHtlcLock[];
       failedDirectPayments?: AccountFailedDirectPayment[];
+      refusedTransactions?: AccountRefusedTransaction[];
     failedLendingDisbursements?: AccountFailedLendingDisbursement[];
     }
 >;
@@ -156,6 +161,7 @@ export type ProposeAccountFrameIdle = Readonly<
     accountChanged?: true;
     failedHtlcLocks?: AccountFailedHtlcLock[];
     failedDirectPayments?: AccountFailedDirectPayment[];
+    refusedTransactions?: AccountRefusedTransaction[];
     failedLendingDisbursements?: AccountFailedLendingDisbursement[];
   }
 >;

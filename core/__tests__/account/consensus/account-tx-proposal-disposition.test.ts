@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { validateProposalTransactions, proposalWindowCanUseOptimisticBatch } from '../../../account/consensus/proposal/transactions';
 import type { AccountConsensusContext } from '../../../account/consensus/context';
+import { evictRefusedPendingFrame } from '../../../account/consensus/incoming/collision';
 import { applyAccountTxToMutableReplica } from '../../../account/tx/apply';
 import { ACCOUNT_TX_REJECTION_CODES } from '../../../account/tx/apply-types';
 import { hashHtlcSecret } from '../../../protocol/htlc/utils';
@@ -10,6 +11,7 @@ import type { AccountTx } from '../../../types/account';
 import { entity, makeAccount } from '../../helpers/cross-j';
 import { createEmptyEnv } from '../../../runtime';
 import { createAccountConsensusContext } from '../../../entity/account/account-consensus-context';
+import { refusedAccountIntentEvents } from '../../../entity/tx/processing/command-refusal';
 import { queuedSwapCancellation } from '../../helpers/consensus/swap-resolve';
 
 const LEFT = entity('11');
@@ -136,6 +138,42 @@ describe('Account tx proposal disposition', () => {
     expect(validation.clonedMachine.state.deltas.get(1)?.offdelta).toBe(-7n);
     expect(account.state.deltas.has(3)).toBe(false);
     expect(account.state.deltas.get(1)?.offdelta).toBe(0n);
+  });
+
+  test('an order that the own Account or the hub refuses leaves the queue with its reason for the person', async () => {
+    const order: AccountTx = {
+      type: 'swap_offer',
+      data: {
+        offerId: 'no-money', giveTokenId: 1, giveTokenDecimals: 18, giveAmount: 10n ** 31n,
+        wantTokenId: 1, wantTokenDecimals: 18, wantAmount: 10n ** 31n, maxFee: 1n, minNetReceive: 1n,
+      },
+    };
+    const told = (reason: string): ReturnType<typeof refusedAccountIntentEvents> => [{
+      kind: 'runtimeEvent',
+      eventName: 'CommandRefused',
+      data: {
+        entityId: LEFT, txType: 'swap_offer', reason, counterpartyId: RIGHT, offerId: 'no-money',
+        giveTokenId: 1, giveAmount: 10n ** 31n, wantTokenId: 1, wantAmount: 10n ** 31n,
+      },
+    }];
+    const account = makeAccount(LEFT, RIGHT);
+    const validation = await validateProposalTransactions({
+      consensusContext: createAccountConsensusContext(createEmptyEnv('refused-order')),
+      account,
+      proposalWindow: [order],
+      frameTimestamp: 1_000,
+      frameJHeight: 0,
+    });
+    expect(validation.txsToRemove).toEqual([order]);
+    expect(refusedAccountIntentEvents(LEFT, RIGHT, validation)).toEqual(told(validation.droppedTransactions[0]!.message));
+
+    // The hub refuses the signed frame. What it refused is told, the rest waits for the next frame.
+    const opening: AccountTx = { type: 'add_delta', data: { tokenId: 3 } };
+    account.pendingFrame = { ...account.currentFrame, height: 1, accountTxs: [opening, order] };
+    const evicted = evictRefusedPendingFrame(account, [], 'ACCOUNT_CREDIT_POLICY_PEER_REFUSED');
+    expect(account.pendingFrame).toBeUndefined();
+    expect(account.mempool).toEqual([opening]);
+    expect(refusedAccountIntentEvents(LEFT, RIGHT, evicted)).toEqual(told('ACCOUNT_CREDIT_POLICY_PEER_REFUSED'));
   });
 
   test('payment then HTLC lock/secret resolve on one Account replica', async () => {

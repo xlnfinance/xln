@@ -101,6 +101,7 @@ export async function verifyRestingSwapCancellation(
   await expect(cancel).toHaveCount(1);
   await flowStep('Cancel the order: the money is free again.');
   await cancel.click();
+  await expect(page.getByText(/^Order cancelled\. [\d.,]+ USDC is free again\.$/)).toBeVisible({ timeout: 15_000 });
   await expect
     .poll(
       async () => {
@@ -162,4 +163,5 @@ async function expectCancellationHistory(page: Page, hubId: string, expect: Expe
   await expect(order.locator('summary')).toContainText('Closed');
   await order.locator('summary').click();
   await expect(order).toContainText('Remainder cancelled');
+  await expect(order).toContainText('You cancelled it.');
 }

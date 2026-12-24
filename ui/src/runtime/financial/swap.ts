@@ -8,8 +8,8 @@ import type {
 	CrossJurisdictionSwapRoute,
 	RuntimeAdapterEntitySummary,
 	RuntimeAdapterViewFrame,
+	XLNModule,
 } from '@xln/core/node/api/public/runtime-module';
-import { getCrossJurisdictionCommittedFillAmounts } from '@xln/core/extensions/cross-j';
 import { getJurisdictionStackId } from '@xln/core/node/api/public/runtime-module';
 import type { SwapCommandPlan, SwapCommandPlanInput } from '@xln/core/runtime/swap-cmd/swap-command-plan';
 
@@ -17,6 +17,8 @@ import { getEmbeddedEnv, requireAdapter } from '../adapter';
 import { getXLN } from '../xln-loader';
 import { prepareAccountRoutes } from '../account-routes';
 import { knownHubRole } from './roles';
+import type { OrderSide } from './waiting-orders';
+import type { EntityCore } from '../views';
 
 const normalizeId = (value: unknown): string => String(value || '').trim().toLowerCase();
 
@@ -91,12 +93,14 @@ export type SwapPlanRequest = {
 	routeValue: string;
 };
 
+type SwapPlanner = Pick<XLNModule, 'deriveSwapNetAuthorization' | 'planSwapCommand' | 'resolveEntityProposerId'>;
+
 /**
  * Cross-J signs both hub identities into the intent. Ask the active Runtime for its verified peer route
  * when the aggregate entity view only provides the hub's public profile.
  */
 async function hubSignerIdFor(
-	xln: Awaited<ReturnType<typeof getXLN>>,
+	xln: SwapPlanner,
 	hubEntityId: string,
 	summary: RuntimeAdapterEntitySummary | undefined,
 ): Promise<string> {
@@ -129,12 +133,13 @@ const requireHub = (party: SwapParty, summaries: readonly RuntimeAdapterEntitySu
  * carries the exact RuntimeInput (same network) or the cross-network intent plus
  * an optional target setup input. Mirrors the SvelteKit SwapPanel submission.
  */
-export async function planSwap(request: SwapPlanRequest): Promise<SwapCommandPlan> {
-	const xln = await getXLN();
+export async function planSwap(xln: SwapPlanner, request: SwapPlanRequest): Promise<SwapCommandPlan> {
 	const summaries = request.frame.entities;
-	const logicalTimestamp = Number(request.frame.activeEntity?.core?.timestamp ?? 0);
+	const committedTimestamp = Number(request.frame.activeEntity?.core?.timestamp ?? 0);
 	const logicalHeight = Number(request.frame.activeEntity?.core?.height ?? 0);
-	if (logicalTimestamp <= 0 || logicalHeight <= 0) throw new Error('Swap runtime clock is unavailable');
+	if (committedTimestamp <= 0 || logicalHeight <= 0) throw new Error('Swap runtime clock is unavailable');
+	// An idle Entity commits no frame, so its own time stands still, and an order dated by it would open too late.
+	const logicalTimestamp = Math.max(committedTimestamp, Date.now());
 
 	requireHub(request.source, summaries, 'SOURCE');
 	const net =
@@ -254,45 +259,56 @@ export async function submitSwapPlan(plan: SwapCommandPlan): Promise<void> {
  */
 export type CrossOrderView = {
 	orderId: string;
-	status: string;
-	sourceTokenId: number;
-	sourceAmount: bigint;
-	targetTokenId: number;
-	targetAmount: bigint;
-	sourceJurisdiction: string;
-	targetJurisdiction: string;
-	/** The Entity of this person that the swap pays, and the hub that owes it there. */
-	targetEntityId: string;
-	targetHubId: string;
-	filledSourceAmount: bigint;
-	clearRequested: boolean;
+	status: 'opening' | 'open' | 'closing';
+	/** Only the paying Entity can close the order. */
+	give: OrderSide;
+	receive: OrderSide;
+	/** When the paying Entity asked for the close. The other Entity does not learn it. */
+	closingSince: number | null;
 };
 
-const LIVE_CROSS_STATUSES = new Set(['intent', 'target_prepared', 'resting', 'partially_filled', 'clear_requested', 'clearing']);
+const LIVE_CROSS_STATUSES: Partial<Record<CrossJurisdictionSwapRoute['status'], CrossOrderView['status']>> = {
+	intent: 'opening',
+	target_prepared: 'opening',
+	resting: 'open',
+	partially_filled: 'open',
+	clear_requested: 'closing',
+	clearing: 'closing',
+};
 
-export function liveCrossOrders(frame: RuntimeAdapterViewFrame | null, entityId: string): CrossOrderView[] {
-	const routes = frame?.activeEntity?.core?.crossJurisdictionSwaps;
-	if (!(routes instanceof Map) || !entityId) return [];
-	const self = entityId.toLowerCase();
+/** Both Entities of an order hold its record, so the order is listed on either network. */
+export function liveCrossOrders(
+	core: Pick<EntityCore, 'crossJurisdictionSwaps'> | null | undefined,
+	entityId: string,
+): CrossOrderView[] {
+	const self = normalizeId(entityId);
 	const orders: CrossOrderView[] = [];
-	for (const route of routes.values()) {
-		const status = String(route?.status ?? '');
-		if (!LIVE_CROSS_STATUSES.has(status)) continue;
-		if (String(route?.source?.entityId ?? '').toLowerCase() !== self) continue;
+	for (const route of core?.crossJurisdictionSwaps?.values() ?? []) {
+		const status = LIVE_CROSS_STATUSES[route.status];
+		const { source, target } = route;
+		if (!status || ![source.entityId, target.counterpartyEntityId].some(id => normalizeId(id) === self)) continue;
 		orders.push({
-			orderId: String(route.orderId ?? ''),
+			orderId: route.orderId,
 			status,
-			sourceTokenId: Number(route.source?.tokenId ?? 0),
-			sourceAmount: route.source?.amount ?? 0n,
-			targetTokenId: Number(route.target?.tokenId ?? 0),
-			targetAmount: route.target?.amount ?? 0n,
-			sourceJurisdiction: String(route.source?.jurisdiction ?? ''),
-			targetJurisdiction: String(route.target?.jurisdiction ?? ''),
-			targetEntityId: String(route.target?.counterpartyEntityId ?? '').toLowerCase(),
-			targetHubId: String(route.target?.entityId ?? '').toLowerCase(),
-			filledSourceAmount: getCrossJurisdictionCommittedFillAmounts(route).filledSourceAmount,
-			clearRequested: status === 'clear_requested' || status === 'clearing',
+			give: {
+				entityId: normalizeId(source.entityId),
+				signerId: normalizeId(route.sourceSignerId),
+				hubId: normalizeId(source.counterpartyEntityId),
+				jurisdiction: source.jurisdiction,
+				tokenId: source.tokenId,
+				amount: source.amount,
+			},
+			// On this side the hub pays, so its Entity stands first in the leg.
+			receive: {
+				entityId: normalizeId(target.counterpartyEntityId),
+				signerId: normalizeId(route.targetSignerId),
+				hubId: normalizeId(target.entityId),
+				jurisdiction: target.jurisdiction,
+				tokenId: target.tokenId,
+				amount: target.amount,
+			},
+			closingSince: status === 'closing' ? route.updatedAt : null,
 		});
 	}
-	return orders.filter(order => order.orderId).sort((left, right) => left.orderId.localeCompare(right.orderId));
+	return orders.sort((left, right) => left.orderId.localeCompare(right.orderId));
 }

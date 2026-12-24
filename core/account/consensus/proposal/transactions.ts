@@ -15,7 +15,13 @@ import { HEAVY_LOGS } from '../../../support/debug-flags';
 import { applyAccountTx } from '../../tx/apply';
 import { createStructuredLogger, shortHash } from '../../../support/logger';
 import { getNextSettlementNonce } from '../../../protocol/settlement/operations';
-import type { AccountFailedDirectPayment, AccountFailedHtlcLock, AccountFailedLendingDisbursement, ProposalDroppedTransaction } from '../types';
+import type {
+  AccountFailedDirectPayment,
+  AccountFailedHtlcLock,
+  AccountFailedLendingDisbursement,
+  AccountRefusedTransaction,
+  ProposalDroppedTransaction,
+} from '../types';
 import {
   ACCOUNT_TX_FAILURE_DISPOSITIONS,
   type AccountTxFailureDisposition,
@@ -36,6 +42,8 @@ export type ProposalTransactionEffects = {
   failedHtlcLocks: AccountFailedHtlcLock[];
   failedDirectPayments: AccountFailedDirectPayment[];
   failedLendingDisbursements: AccountFailedLendingDisbursement[];
+  /** Every other transaction removed for good. */
+  refusedTransactions: AccountRefusedTransaction[];
   /** Commit-time effects of the validated txs, kept for the prepared ACK commit. */
   candidateEffects: AccountOutput[];
   timedOutHashlocks: AccountFailedHtlcLock[];
@@ -68,6 +76,7 @@ const createTransactionEffects = (): ProposalTransactionEffects => ({
   failedHtlcLocks: [],
   failedDirectPayments: [],
   failedLendingDisbursements: [],
+  refusedTransactions: [],
   candidateEffects: [],
   timedOutHashlocks: [],
 });
@@ -256,8 +265,9 @@ const classifyFailedTransaction = (
     rejection: result.rejection,
   });
   if (tx.type === 'direct_payment') effects.failedDirectPayments.push({ data: tx.data, reason: result.rejection.message });
-  if (tx.type === 'lending_disburse') effects.failedLendingDisbursements.push(tx.data);
-  if (tx.type === 'htlc_lock') {
+  else if (tx.type === 'lending_disburse') effects.failedLendingDisbursements.push(tx.data);
+  else if (tx.type !== 'htlc_lock') effects.refusedTransactions.push({ tx, reason: result.rejection.message });
+  else {
     effects.failedHtlcLocks.push({
       hashlock: tx.data.hashlock,
       reason: result.rejection.message,

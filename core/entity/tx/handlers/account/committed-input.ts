@@ -23,6 +23,7 @@ import { scheduleHook } from '../../../scheduler';
 import { getRebalanceAccountIds } from '../../../consensus/account/work-index';
 import { putEntityAccountCandidate } from '../../../state/persistent-account-map';
 import type { ApplyEntityTxOptions } from '../../apply';
+import { refusedAccountIntentEvents } from '../../processing/command-refusal';
 import { buildHubRebalancePolicyTxs } from './lifecycle/admin';
 import { entityTokenUsdAnchors, type EntityTokenUsdAnchors } from '../../../../jurisdiction/machine/jurisdiction-runtime';
 import { failOriginatedPayment, terminatePayment } from '../../../../books/pay/lifecycle';
@@ -323,6 +324,7 @@ const applyCommittedFrameTransactions = async (
         effects.outputs,
         frame.timestamp,
         effects.swapOffersCreated,
+        effects.candidateEffects,
       );
       if (!crossJurisdictionHandled) {
         await applyCommittedHtlcLockFollowup(
@@ -462,22 +464,11 @@ const logCommittedSwapEffects = (effects: CommittedAccountEffects): void => {
 
 const applyRefusedAccountIntentFollowups = (
   state: EntityState,
+  counterpartyId: string,
   result: Omit<HandleAccountInputApplied, 'ok'>,
   effects: CommittedAccountEffects,
 ): void => {
-  for (const { data, reason } of result.failedDirectPayments ?? []) {
-    effects.candidateEffects.push({
-      kind: 'runtimeEvent',
-      eventName: 'PaymentFailed',
-      data: {
-        entityId: state.entityId,
-        targetEntityId: data.route?.at(-1) ?? data.toEntityId,
-        tokenId: data.tokenId,
-        amount: data.amount,
-        reason,
-      },
-    });
-  }
+  effects.candidateEffects.push(...refusedAccountIntentEvents(state.entityId, counterpartyId, result));
   for (const failure of result.failedHtlcLocks ?? []) {
     const followup = failedProposalHtlcFollowup(state, failure);
     if (followup.kind === 'absent') continue;
@@ -534,7 +525,7 @@ export const applyCommittedAccountInput = async (
   });
   queueInitialHubPolicies(context, committedInboundGenesis);
   applyCommittedHtlcFollowups(context, accountOutputs.directPaymentForwards);
-  applyRefusedAccountIntentFollowups(state, result, effects);
+  applyRefusedAccountIntentFollowups(state, counterpartyId, result, effects);
   scheduleCommittedAccountWork(state, counterpartyId);
   context.checkpointProfile('committedFollowups');
   logCommittedSwapEffects(effects);

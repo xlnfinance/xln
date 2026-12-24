@@ -40,7 +40,36 @@ describe('runtime activity history', () => {
       amount: '123',
       tokenId: 1,
       counterpartyId: hub,
+      recipientId: bob,
+      status: 'queued',
     });
+  });
+
+  test('tells only the Entity that gave a command how it ended', () => {
+    const rows = (message: string, data: Record<string, unknown>, entityId = alice) => buildRuntimeActivityEvents({
+      height: 7,
+      timestamp: 1_700_000_000_000,
+      runtimeInput: { runtimeTxs: [], entityInputs: [] },
+      logs: [{ id: 1, timestamp: 1, level: 'info', category: 'system', message, data }],
+    }, { entityId });
+    const refused = {
+      entityId: alice, txType: 'swap_offer', reason: 'Insufficient capacity', counterpartyId: hub, offerId: 'o1',
+      giveTokenId: 1, giveAmount: 5n, wantTokenId: 2, wantAmount: 3n,
+    };
+    expect(rows('CommandRefused', refused)).toMatchObject([{
+      type: 'swap', source: 'runtime_log', rawType: 'swap_offer', status: 'refused', reason: 'Insufficient capacity',
+      counterpartyId: hub, orderId: 'o1', tokenId: 1, amount: '5',
+    }]);
+    expect(rows('CommandRefused', refused, hub)).toEqual([]);
+    for (const [txType, type] of [['extendCredit', 'account'], ['lendingOffer', 'lending'], ['cross_pull_lock', 'cross_swap']]) {
+      expect(rows('CommandRefused', { entityId: alice, txType, reason: 'X' })).toMatchObject([{ type }]);
+    }
+    const sent = { entityId: alice, counterpartyId: hub, targetEntityId: bob, tokenId: 1, amount: 9n, deliveryMode: 'trusted' };
+    expect(rows('PaymentSent', sent)).toMatchObject([{ type: 'payment', status: 'committed', recipientId: bob, amount: '9' }]);
+    expect(rows('PaymentFailed', { ...sent, reason: 'insufficient_capacity' })).toMatchObject([{
+      type: 'payment', status: 'failed', recipientId: bob, reason: 'insufficient_capacity',
+    }]);
+    expect(rows('PaymentSent', sent, bob)).toEqual([]);
   });
 
   test('includes cross-j swap lifecycle events when route mentions the entity', () => {

@@ -2,6 +2,7 @@ import { toEntityId, type EntityId } from '../../../../protocol/identity';
 import { ethers, type Provider, type Signer } from 'ethers';
 
 import { resolveApprovalReceiptLogIndex, type ApprovalReceiptLog } from '../../rpc-public';
+import { asRpcTxResponse } from '../rpc-boundary';
 import type { JAdapter, JEvent } from '../../types';
 
 type FeeOverrides = { maxFeePerGas?: bigint; maxPriorityFeePerGas?: bigint };
@@ -166,6 +167,7 @@ export const createRpcWalletWriteMethods = (deps: RpcWalletWriteDeps): WalletMet
       tokenAddress: string,
       to: string,
       amount: bigint,
+      onBroadcast?: (txHash: string) => void,
     ): Promise<string> {
       const signerWallet = await signerForPrivateKey(`0x${Buffer.from(signerPrivateKey).toString('hex')}`);
       const erc20 = new ethers.Contract(
@@ -179,9 +181,12 @@ export const createRpcWalletWriteMethods = (deps: RpcWalletWriteDeps): WalletMet
         overrides?: FeeOverrides & { nonce: number },
       ) => Promise<unknown>;
       const receipt = await runSerializedBatchFor(signerWallet, () =>
-        sendSignerTxWithExplicitNonce(signerWallet, 'transferErc20', (nonce, feeOverrides) =>
-          transferFn(to, amount, { ...feeOverrides, nonce }),
-        ),
+        sendSignerTxWithExplicitNonce(signerWallet, 'transferErc20', async (nonce, feeOverrides) => {
+          const sent = await transferFn(to, amount, { ...feeOverrides, nonce });
+          // The money may be gone from here on, whatever becomes of the receipt.
+          onBroadcast?.(asRpcTxResponse(sent).hash);
+          return sent;
+        }),
       );
       return receipt.hash;
     },

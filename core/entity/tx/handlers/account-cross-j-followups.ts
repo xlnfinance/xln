@@ -3,10 +3,11 @@ import { normalizeEntityRef } from '../account-key';
 import { crossJurisdictionPullRole } from '../j-events-htlc/cross-jurisdiction-helpers';
 import type { AccountTx } from '../../../types/account';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
-import type { EntityInput, EntityState } from '../../types';
+import type { EntityCandidateEffect, EntityInput, EntityState } from '../../types';
 import {
   cloneCrossJurisdictionRoute,
   crossJurisdictionLegPull,
+  getCrossJurisdictionCommittedFillAmounts,
   getCrossJurisdictionCommittedProofRatio,
   isCrossJurisdictionTerminalStatus,
   transitionCrossJurisdictionRouteStatus,
@@ -139,8 +140,9 @@ const applyCrossPullCloseFollowup = (
   newState: EntityState,
   counterpartyId: string,
   accountTx: Extract<AccountTx, { type: 'cross_pull_close' }>,
+  candidateEffects: EntityCandidateEffect[],
 ): boolean => {
-  const { pullId, binary, crossJurisdiction: { orderId } } = accountTx.data;
+  const { pullId, binary, executionAmount, crossJurisdiction: { orderId } } = accountTx.data;
   const { fillRatio } = decodeHashLadderBinary(binary);
   const routes = newState.crossJurisdictionSwaps;
   const route = routes && getEntityCollectionValueForWrite(routes, orderId);
@@ -153,6 +155,28 @@ const applyCrossPullCloseFollowup = (
   route.cumulativeFillRatio = fillRatio;
   transitionTargetLegTerminal(route, newState.timestamp, fillRatio);
   armCrossJurisdictionRoute(newState, route);
+  if (!role.localIsHub) {
+    // The user's mirror is forgotten soon after the close, so the amounts that really moved are told now.
+    const { filledSourceAmount, filledTargetAmount } = getCrossJurisdictionCommittedFillAmounts(route);
+    candidateEffects.push({
+      kind: 'runtimeEvent',
+      eventName: 'CrossSwapClosed',
+      data: {
+        entityId: newState.entityId,
+        counterpartyId,
+        orderId,
+        leg: role.leg,
+        sourceEntityId: route.source.entityId,
+        sourceJurisdiction: route.source.jurisdiction,
+        sourceTokenId: route.source.tokenId,
+        sourceAmount: executionAmount ?? filledSourceAmount,
+        targetEntityId: route.target.counterpartyEntityId,
+        targetJurisdiction: route.target.jurisdiction,
+        targetTokenId: route.target.tokenId,
+        targetAmount: filledTargetAmount,
+      },
+    });
+  }
   crossJFollowupLog.debug(role.leg === 'source' ? 'pull.close.source_hub_committed' : 'pull.close.settled', {
     route: shortOrder(route.orderId, 12),
     ratio: fillRatio,
@@ -167,12 +191,13 @@ export function applyCommittedCrossJurisdictionAccountTxFollowup(
   outputs: EntityInput[],
   committedAt: number,
   swapOffersCreated: SwapOfferEvent[],
+  candidateEffects: EntityCandidateEffect[] = [],
 ): boolean {
   if (accountTx.type === 'cross_pull_lock') {
     return queueBookAdmissionOnCommittedPull(newState, counterpartyId, accountTx, outputs, committedAt, swapOffersCreated);
   }
   if (accountTx.type === 'cross_pull_close') {
-    return applyCrossPullCloseFollowup(newState, counterpartyId, accountTx);
+    return applyCrossPullCloseFollowup(newState, counterpartyId, accountTx, candidateEffects);
   }
   return false;
 }

@@ -1,4 +1,5 @@
 import type { TokenDecimals } from '@xln/core/account/tx/units';
+import { LIMITS } from '@xln/core/config/constants';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { explainWalletError } from '@xln/frontend/lib/utils/ui/walletError';
@@ -20,18 +21,22 @@ import { formatSwapFeePreview } from '../runtime/financial/orderbook-quote';
 import { crossBookMarket } from '../runtime/financial/cross-book';
 import { passedLimit, receiveLane } from '../runtime/financial/receive-capacity';
 import { promised, waitingOrders } from '../runtime/financial/waiting-orders';
+import { useCancelRequests } from '../runtime/financial/cancel-requests';
+import { ownOrders } from '../runtime/financial/own-orders';
 import { useSwapTokenCatalog } from '../runtime/financial/swap-assets/catalog';
 import { projectSwapTargetAccount } from '../runtime/financial/swap-assets/metadata';
 import { gossipProfile } from '../runtime/financial/roles';
 import { Icon } from '../components/Icons';
 import { TokenPicker } from '../components/TokenPicker';
-import { CrossSwapGas, FailedSwapClaim } from '../components/GasNotice';
+import { CrossSwapGas } from '../components/GasNotice';
 import { ManualSwapRoutes } from '../components/ManualSwapRoutes';
 import { OutsideUsdLimit } from '../components/OutsideUsdLimit';
+import { CrossOrderRow } from '../components/CrossOrderRow';
+import { OwnOrderRow } from '../components/OwnOrderRow';
 import { WaitingOrderRow } from '../components/WaitingOrderRow';
 import { useApp } from '../runtime/store';
 import { switchActiveEntity } from '../runtime/entities';
-import { peekXLN } from '../runtime/xln-loader';
+import { getXLN, peekXLN } from '../runtime/xln-loader';
 import { sendEntityTxs } from '../runtime/tx';
 import {
   compatibleSwapHubs,
@@ -42,9 +47,9 @@ import {
   readSwapAccount,
   submitSwapPlan,
 } from '../runtime/financial/swap';
-import { PRICE_DECIMALS, amountInputText, formatMoney, formatLimit, parseAmount } from '../runtime/format';
+import { PRICE_DECIMALS, amountInputText, formatMoment, formatMoney, formatLimit, parseAmount } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
-import { openSwapOffers, useEntityCore, useWallet } from '../runtime/views';
+import { useEntityCore, useWallet } from '../runtime/views';
 import { counterpartyFeePolicy } from '../runtime/financial/manage';
 import { getAdapter } from '../runtime/adapter';
 import { tourStepOpen } from '../tour/progress';
@@ -66,6 +71,7 @@ export function Swap() {
   const commandReady = useApp(s => s.commandReady);
   const proMode = useApp(s => s.proMode);
   const hiddenOrders = useApp(s => s.hiddenOrders);
+  const cancelAskedAt = useCancelRequests(s => s.askedAt);
   const wallet = useWallet(entityId);
   const xln = peekXLN();
 
@@ -101,6 +107,8 @@ export function Swap() {
     setParams(search, { replace: true });
   };
   const [submitting, setSubmitting] = useState(false);
+  // State changes only with the next render, and a second click may come before it.
+  const placing = useRef(false);
   // The hub's book stays open, as in the SvelteKit panel; a level fills the ticket.
   const [showBook, setShowBook] = useState(true);
   const [cancelingId, setCancelingId] = useState<string | null>(null);
@@ -172,6 +180,8 @@ export function Swap() {
   const receiveTokens = mode === 'cross' ? targetTokens : sourceTokens;
   const giveMeta = getTokenMeta(giveTokenId, sourceTokens.catalog);
   const wantMeta = getTokenMeta(wantTokenId, receiveTokens.catalog);
+  // One listed token leaves nothing to trade it for inside this network.
+  const onlyToken = mode === 'same' && sourceTokens.ready && sourceTokens.catalog.length === 1 ? sourceTokens.catalog[0] : undefined;
   const assetsReady =
     sourceTokens.ready &&
     receiveTokens.ready &&
@@ -448,6 +458,9 @@ export function Swap() {
   };
   const marketError = (): string | null => {
     if (mode !== 'same' || !prepared) return null;
+    if ((hub?.doc.state.swapOffers?.size ?? 0) >= LIMITS.MAX_ACCOUNT_SAME_J_SWAP_OFFERS) {
+      return `Your account with ${hub?.label} already holds ${LIMITS.MAX_ACCOUNT_SAME_J_SWAP_OFFERS} open orders, and no more fit. Cancel one of them first.`;
+    }
     if (hub && !swapFee) return 'Waiting for a valid hub swap fee.';
     const error = swapMinimumError(book, giveTokenId, prepared, getTokenMeta(book.quoteTokenId, sourceTokens.catalog));
     if (!error) return swapPriceBandError(book, prepared.priceTicks);
@@ -455,7 +468,8 @@ export function Swap() {
   };
 
   const place = async (): Promise<void> => {
-    if (!wallet.frame || !hub || !prepared || !wallet.signerId || marketError()) return;
+    if (placing.current || !wallet.frame || !hub || !prepared || !wallet.signerId || marketError()) return;
+    placing.current = true;
     setSubmitting(true);
     let tutorialOfferId: string | null = null;
     try {
@@ -481,7 +495,7 @@ export function Swap() {
               account: targetAccount ?? null,
             }
           : undefined;
-      const plan = await planSwap({
+      const plan = await planSwap(await getXLN(), {
         mode,
         frame: wallet.frame,
         source,
@@ -521,6 +535,7 @@ export function Swap() {
       }
       toast(error instanceof Error ? error.message : String(error), 'danger');
     } finally {
+      placing.current = false;
       setSubmitting(false);
     }
   };
@@ -532,7 +547,8 @@ export function Swap() {
       await sendEntityTxs(wallet.entityId, wallet.signerId, [
         { type: 'proposeCancelSwap', data: { counterpartyEntityId: offerCounterpartyId, offerId } },
       ]);
-      toast('Cancellation requested');
+      useCancelRequests.getState().ask(offerId);
+      toast('Cancellation requested', 'info', `order:${offerId}`);
     } catch (error) {
       toast(error instanceof Error ? error.message : String(error), 'danger');
     } finally {
@@ -540,28 +556,8 @@ export function Swap() {
     }
   };
 
-  /**
-   * A cross order rests across two chains, so cancelling it bilaterally is not
-   * enough: the entity has to ask for the route to be cleared. Without this a
-   * position that stopped moving stayed on the books for good.
-   */
-  const clearCross = async (orderId: string, cancelRemainder: boolean): Promise<void> => {
-    if (!wallet.entityId || !wallet.signerId) return;
-    setCancelingId(orderId);
-    try {
-      await sendEntityTxs(wallet.entityId, wallet.signerId, [
-        { type: 'requestCrossJurisdictionClear', data: { orderId, cancelRemainder } },
-      ]);
-      toast(cancelRemainder ? 'Cancel and clear requested' : 'Clear requested');
-    } catch (error) {
-      toast(error instanceof Error ? error.message : String(error), 'danger');
-    } finally {
-      setCancelingId(null);
-    }
-  };
-
-  const mine = openSwapOffers(wallet.frame, wallet.entityId).filter(offer => offer.mine);
-  const crossOrders = liveCrossOrders(wallet.frame, wallet.entityId);
+  const { orders: mine, waitingHubs } = ownOrders(wallet.frame, wallet.entityId, cancelAskedAt);
+  const crossOrders = liveCrossOrders(wallet.frame?.activeEntity?.core, wallet.entityId);
   const formEntities = mode === 'cross' && targetEntity ? [wallet.entityId, targetEntity.entityId].map(normalizeId) : [];
   const waitingRows = waiting.filter(order => !order.late || !hiddenOrders.includes(order.orderId));
   const liveCount = crossOrders.length + waiting.filter(order => !order.late).length;
@@ -582,9 +578,11 @@ export function Swap() {
       receiveTokens.error ||
       (!sourceTokens.ready || !receiveTokens.ready
         ? 'Loading network token catalogs'
-        : !assetsReady
-          ? 'Choose an available token on each network'
-          : null)) ??
+        : onlyToken
+          ? `${wallet.jurisdiction || 'This network'} lists only ${onlyToken.symbol}, so a swap inside it is impossible.${otherEntities.length > 0 ? '' : ' Open an account on another network to swap across networks.'}`
+          : !assetsReady
+            ? 'Choose an available token on each network'
+            : null)) ??
     (mode === 'cross'
       ? signerError ||
         targetAccountError ||
@@ -830,8 +828,9 @@ export function Swap() {
                 <details className="ux-help">
                   <summary>?</summary>
                   <p className="note">
-                    Orders stay open until filled or canceled. Use Clear to settle fills, or Cancel rest to also
-                    release the remaining hold. Keep your node online until both networks settle.
+                    An order stays open until it is filled or you close it. Clear takes what was traded so far, Cancel
+                    rest gives up the rest. Either one closes the order: the hub pays the traded part and frees the
+                    rest. Your wallet learns the traded part at the close. Keep it online until both networks settle.
                   </p>
                 </details>
               </div>
@@ -1046,6 +1045,20 @@ export function Swap() {
             </p>
           ) : null}
 
+          {onlyToken && otherEntities.length > 0 ? (
+            <button
+              type="button"
+              className="btn"
+              data-testid="swap-only-cross"
+              onClick={() => {
+                setGiveTokenId(onlyToken.tokenId);
+                switchMode('cross');
+              }}
+            >
+              Swap {onlyToken.symbol} across networks
+            </button>
+          ) : null}
+
           {mode === 'same' && hub && giveSpendable === 0n && giveReserve > 0n ? (
             <p className="note" data-testid="swap-from-reserve">
               {formatLimit(giveReserve, giveMeta.decimals)} {giveMeta.symbol} are in your reserve.{' '}
@@ -1109,7 +1122,7 @@ export function Swap() {
               <CrossSwapGas
                 wallet={wallet}
                 entityIds={crossOrders
-                  .flatMap(order => [normalizeId(wallet.entityId), order.targetEntityId])
+                  .flatMap(order => [order.give.entityId, order.receive.entityId])
                   .filter(entityId => entityId && !formEntities.includes(entityId))}
               />
               {waitingRows.map((order, index) => (
@@ -1121,122 +1134,44 @@ export function Swap() {
                   first={index === 0}
                 />
               ))}
-              {crossOrders.map((order, index) => {
-                const sMeta = getTokenMeta(order.sourceTokenId);
-                const tMeta = getTokenMeta(order.targetTokenId);
-                return (
-                  <div
-                    key={order.orderId}
-                    className={`row${index === 0 && waitingRows.length === 0 ? ' first' : ''}`}
-                    data-testid="cross-order-row"
-                    data-order-id={order.orderId}
-                  >
-                    <div className="rt">
-                      <span className="ev-ic swap">
-                        <Icon name="swap" size={15} />
-                      </span>
-                      <span className="tx">
-                        <span className="t num">
-                          {amountInputText(order.sourceAmount, sMeta.decimals)} {sMeta.symbol} on{' '}
-                          {networkLabel(order.sourceJurisdiction) || 'source'} for{' '}
-                          {amountInputText(order.targetAmount, tMeta.decimals)} {tMeta.symbol} on{' '}
-                          {networkLabel(order.targetJurisdiction) || 'target'}
-                        </span>
-                        <span className="s">
-                          {order.filledSourceAmount > 0n
-                            ? `filled ${amountInputText(order.filledSourceAmount, sMeta.decimals)} ${sMeta.symbol} so far`
-                            : 'nothing filled yet'}
-                        </span>
-                      </span>
-                      <span className="r">
-                        <span className="cross-order-status">
-                          <span className="cross-order-pulse" aria-hidden="true" />
-                          <span className="state st-inflight">{order.status.replace(/_/g, ' ')}</span>
-                        </span>
-                        <div>
-                          <button
-                            type="button"
-                            className="btn quiet"
-                            style={{ fontSize: 12 }}
-                            disabled={!commandReady || cancelingId === order.orderId || order.clearRequested}
-                            onClick={() => void clearCross(order.orderId, false)}
-                            data-testid="cross-order-clear"
-                          >
-                            {order.clearRequested ? 'Clearing…' : 'Clear'}
-                          </button>
-                          <button
-                            type="button"
-                            className="btn quiet"
-                            style={{ fontSize: 12 }}
-                            disabled={!commandReady || cancelingId === order.orderId || order.clearRequested}
-                            onClick={() => void clearCross(order.orderId, true)}
-                            data-testid="cross-order-cancel-clear"
-                          >
-                            Cancel rest
-                          </button>
-                        </div>
-                      </span>
-                    </div>
-                    <FailedSwapClaim
-                      entityId={order.targetEntityId}
-                      hubId={order.targetHubId}
-                      orderId={order.orderId}
-                      network={networkLabel(order.targetJurisdiction) || 'the other network'}
-                    />
-                  </div>
-                );
-              })}
+              {crossOrders.map((order, index) => (
+                <CrossOrderRow
+                  key={order.orderId}
+                  order={order}
+                  names={wallet.names}
+                  networkLabel={networkLabel}
+                  first={index === 0 && waitingRows.length === 0}
+                />
+              ))}
             </div>
           )}
 
-          {mine.length > 0 && (
-            <div>
+          {mine.length + waitingHubs.length > 0 && (
+            <div data-testid="own-orders">
               <div className="sect">
                 <h3 className="caps">Your open orders</h3>
                 <span className="more">{mine.length}</span>
               </div>
-              {/* An order that fills leaves this list without a word, and the
-							    only record of the price it got is the movement it wrote. */}
               <p className="note" style={{ padding: '2px 0 8px' }}>
                 A filled order leaves this list. What it traded at is on <Link to="/activity">Activity</Link>.
               </p>
-              {mine.map((offer, index) => {
-                const gMeta = getTokenMeta(offer.giveTokenId);
-                const wMeta = getTokenMeta(offer.wantTokenId);
-                return (
-                  <div key={`${offer.counterpartyId}-${offer.offerId}`} className={`row${index === 0 ? ' first' : ''}`}>
-                    <div className="rt">
-                      <span className="ev-ic swap">
-                        <Icon name="swap" size={15} />
-                      </span>
-                      <span className="tx">
-                        <span className="t num">
-                          {amountInputText(offer.giveAmount, gMeta.decimals)} {gMeta.symbol} for{' '}
-                          {amountInputText(offer.wantAmount, wMeta.decimals)} {wMeta.symbol}
-                        </span>
-                        <span className="s">
-                          with {wallet.names.get(offer.counterpartyId) || 'hub'}
-                        </span>
-                      </span>
-                      <span className="r">
-                        <span className="state st-inflight">open</span>
-                        <div>
-                          <button
-                            type="button"
-                            className="btn quiet"
-                            style={{ fontSize: 12 }}
-                            disabled={!commandReady || cancelingId === offer.offerId}
-                            onClick={() => void cancel(offer.counterpartyId, offer.offerId)}
-                            data-testid="swap-offer-cancel"
-                          >
-                            {cancelingId === offer.offerId ? 'Canceling…' : 'Cancel'}
-                          </button>
-                        </div>
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
+              {mine.map((order, index) => (
+                <OwnOrderRow
+                  key={`${order.counterpartyId}-${order.offerId}`}
+                  order={order}
+                  entityId={wallet.entityId}
+                  hub={wallet.names.get(order.counterpartyId) || 'the hub'}
+                  first={index === 0}
+                  sending={cancelingId === order.offerId}
+                  onCancel={() => void cancel(order.counterpartyId, order.offerId)}
+                />
+              ))}
+              {waitingHubs.map(({ counterpartyId, since, queued }) => (
+                <p key={counterpartyId} className="note" data-testid="hub-queue">
+                  {queued === 1 ? 'One more command waits' : `${queued} more commands wait`} until{' '}
+                  {wallet.names.get(counterpartyId) || 'the hub'} signs the last one, sent at {formatMoment(since)}.
+                </p>
+              ))}
             </div>
           )}
         </div>
@@ -1285,8 +1220,8 @@ export function Swap() {
                 <div className="ev">
                   <div className="t">Clear</div>
                   <div className="s">
-                    A shared secret links both legs. Stay online and use the order controls to clear fills or cancel the
-                    remainder; verify the final balances.
+                    A shared secret links both legs. Stay online until the order closes. The traded part is then paid on
+                    both networks, and the rest is free again.
                   </div>
                 </div>
               </div>

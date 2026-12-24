@@ -295,6 +295,24 @@ test(
         console.error('DIRECT_CREDIT_REOPEN_EVIDENCE', evidence);
         throw error;
       }
+
+      await flowStep('The buyer pays 1 USDC with Direct delivery: the wallet says when it is sent.');
+      await a.getByTestId('home-pay').click();
+      await a.getByTestId('pay-to').fill(bob.entityId);
+      await a.getByTestId('pay-amount').fill('1');
+      await a.getByRole('radio', { name: /^Direct/ }).check();
+      await expect(a.getByTestId('pay-submit')).toBeEnabled(WAIT);
+      await a.getByTestId('pay-submit').click();
+      const notice = a.locator('.toast').filter({ hasText: 'Payment sent: 1 USDC.' });
+      await expect(notice).toBeVisible(WAIT);
+      // Its time starts again when the pointer leaves it, so only the change of the screen could remove it here.
+      await notice.getByRole('button', { name: 'Dismiss notification' }).hover();
+      await a.getByTestId('nav-activity').locator('visible=true').first().click();
+      await expect(a.getByTestId('activity-search').locator('visible=true').first()).toBeVisible();
+      await expect(notice).toBeVisible();
+      const sent = a.getByTestId('activity-row').first();
+      await expect(sent).toContainText('Sent', WAIT);
+      await expect(sent).toContainText('settled');
       expect(errors).toEqual([]);
     } finally {
       await Promise.all([aliceContext.close(), bobContext.close()]);

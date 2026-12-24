@@ -9,6 +9,7 @@ import { hashHtlcSecret } from '../../../../protocol/htlc/utils';
 import type { AccountTxTarget } from './orderbook/queue';
 import { applyCommittedLendingFollowup } from '../../../../books/lend/committed';
 import { applyCommittedCreditRequestFollowup } from './credit-request';
+import { committedOutcomeEvents } from '../../processing/committed-outcomes';
 import type { BookIntentSlotWriter } from '../../../books/book-intents';
 import {
   hasInboundPayment,
@@ -132,23 +133,9 @@ export function applyCommittedAccountFrameFollowups(
 
   for (const accountTx of committedFrame.accountTxs) {
     if (HEAVY_LOGS) accountFollowupLog.debug('frame.tx', { type: accountTx.type });
-    // The bilateral commit already validated these exact execution amounts.
-    // A proposal, cancellation or balance change is not a fill.
-    if (accountTx.type === 'swap_resolve' && accountTx.data.giveAmount > 0n) {
-      candidateEffects.push({
-        kind: 'runtimeEvent',
-        eventName: 'SwapFilled',
-        data: {
-          entityId: newState.entityId,
-          counterpartyId,
-          offerId: accountTx.data.offerId,
-          accountHeight: committedFrame.height,
-          accountFrameHash: committedFrame.stateHash,
-          giveAmount: accountTx.data.giveAmount,
-          wantAmount: accountTx.data.wantAmount,
-        },
-      });
-    }
+    candidateEffects.push(
+      ...committedOutcomeEvents(newState.entityId, counterpartyId, committedFrame, proposerIsLeft, accountTx),
+    );
     applyCommittedLendingFollowup(newState, counterpartyId, accountTx, committedFrame, proposerIsLeft, accountTxs);
     applyCommittedCreditRequestFollowup(newState, counterpartyId, accountTx, proposerIsLeft, accountTxs);
 

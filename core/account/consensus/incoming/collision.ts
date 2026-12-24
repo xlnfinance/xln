@@ -11,6 +11,7 @@ import type {
   AccountCommittedFrame,
   AccountFailedDirectPayment,
   AccountFailedHtlcLock,
+  AccountRefusedTransaction,
   HandleAccountInputResult,
 } from '../types';
 import { accountInputApplied, rejectAccountInput } from '../result';
@@ -202,10 +203,12 @@ export const evictRefusedPendingFrame = (
 ): {
   failedDirectPayments: AccountFailedDirectPayment[];
   failedHtlcLocks: AccountFailedHtlcLock[];
+  refusedTransactions: AccountRefusedTransaction[];
 } => {
   const failedDirectPayments: AccountFailedDirectPayment[] = [];
   const failedHtlcLocks: AccountFailedHtlcLock[] = [];
-  if (!account.pendingFrame) return { failedDirectPayments, failedHtlcLocks };
+  const refusedTransactions: AccountRefusedTransaction[] = [];
+  if (!account.pendingFrame) return { failedDirectPayments, failedHtlcLocks, refusedTransactions };
   const { height, accountTxs } = account.pendingFrame;
   const restoredTxs: AccountTx[] = [];
   for (const tx of accountTxs) {
@@ -213,7 +216,9 @@ export const evictRefusedPendingFrame = (
       failedDirectPayments.push({ data: tx.data, reason });
     } else if (tx.type === 'htlc_lock') {
       failedHtlcLocks.push({ hashlock: tx.data.hashlock, reason });
-    } else if (!isCreditRefusableAccountTx(tx) && !isClockCreditRefusableAccountTx(tx)) {
+    } else if (isCreditRefusableAccountTx(tx) || isClockCreditRefusableAccountTx(tx)) {
+      refusedTransactions.push({ tx, reason });
+    } else {
       restoredTxs.push(tx);
     }
   }
@@ -228,7 +233,7 @@ export const evictRefusedPendingFrame = (
   delete account.pendingAccountInput;
   delete account.lastRollbackFrameHash;
   account.rollbackCount += 1;
-  return { failedDirectPayments, failedHtlcLocks };
+  return { failedDirectPayments, failedHtlcLocks, refusedTransactions };
 };
 
 export const applySameHeightIncomingFrameRollback = (

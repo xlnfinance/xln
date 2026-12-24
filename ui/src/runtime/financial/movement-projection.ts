@@ -1,5 +1,6 @@
 import { originatedRecipient } from './payment-receipt-view';
 import { batchMarks, reserveMove } from './movement-batch';
+import { cancelledByOwner, closeReasonText, recordedReason, refusedTitle } from './outcomes';
 import type { RuntimeActivityEvent } from '@xln/core/node/api/public/runtime-module';
 
 export type MovementKind = 'payment' | 'swap' | 'settlement' | 'account' | 'lending' | 'onchain';
@@ -25,6 +26,9 @@ export type Movement = {
 	amount: bigint | null;
 	quoteTokenId?: number | null;
 	quoteAmount?: bigint | null;
+	/** Stacks of the two tokens when an order spans networks; without them both belong to the active one. */
+	network?: string;
+	quoteNetwork?: string;
 	/** The signed amount is a ceiling; the exact debit is not in this record. */
 	atMost?: boolean;
 	/** Null when the record does not name a fee: unknown, never zero. */
@@ -108,9 +112,20 @@ const MONEY_TITLES: Record<string, string> = {
 	rebalance_refund: 'Deposit fee returned',
 };
 
+/** A signature moves nothing yet, so only the close of an order across networks is called a swap. */
+function swapTitle(event: RuntimeActivityEvent): string | null {
+	if (event.type === 'cross_swap') {
+		if (event.status === 'settled') return 'Swapped across networks';
+		return event.status === 'cancelled' ? 'Order across networks closed, nothing traded' : 'Order across networks signed';
+	}
+	if (event.status === 'closed') return cancelledByOwner(event.reason) ? 'Order cancelled' : 'Order closed by the hub';
+	return event.status === 'filled' ? 'Swapped' : null;
+}
+
 function moneyTitle(event: RuntimeActivityEvent, kind: MovementKind): string | null {
+	if (event.status === 'refused') return refusedTitle(event.rawType);
 	if (kind === 'lending') return String(event.title);
-	if (kind === 'swap') return event.type === 'cross_swap' ? 'Swapped across networks' : event.status === 'filled' ? 'Swapped' : null;
+	if (kind === 'swap') return swapTitle(event);
 	return MONEY_TITLES[event.rawType] ?? null;
 }
 
@@ -135,10 +150,12 @@ export function paymentFailedDetail(reason: unknown): string {
 
 function paymentTone(events: RuntimeActivityEvent[], settled: RuntimeActivityEvent | undefined):
 	{ tone: MovementTone; state: string; detail: string; evidence?: RuntimeActivityEvent } {
-	const failed = events.find(event => /fail|reject|error|timeout/.test(String(event.status || '').toLowerCase()));
+	const failed = events.find(event => /fail|refused|reject|error|timeout/.test(String(event.status || '').toLowerCase()));
 	if (failed) {
-		const reason = events.find(event => event.reason)?.reason;
-		return { tone: 'failed', state: 'failed', detail: paymentFailedDetail(reason), evidence: failed };
+		// The own engine refused it, so it never left this device.
+		const own = failed.status === 'refused' || failed.rawType === 'PaymentFailed';
+		const detail = own ? recordedReason(failed.reason ?? 'not recorded') : paymentFailedDetail(events.find(event => event.reason)?.reason);
+		return { tone: 'failed', state: 'failed', detail, evidence: failed };
 	}
 	if (settled) return { tone: 'settled', state: 'settled', detail: '', evidence: settled };
 	return { tone: 'inflight', state: 'in flight', detail: '' };
@@ -148,9 +165,11 @@ function swapTone(event: RuntimeActivityEvent): { tone: MovementTone; state: str
 	const status = String(event.status || '').toLowerCase();
 	if (status === 'filled' || status === 'settled') return { tone: 'settled', state: status };
 	if (status === 'placed') return { tone: 'neutral', state: 'placed' };
+	if (status === 'intent') return { tone: 'neutral', state: 'signed' };
 	if (status === 'cancel requested') return { tone: 'pending', state: 'cancelling' };
-	if (status === 'closed') return { tone: 'neutral', state: 'closed' };
-	if (/fail|reject|abort/.test(status)) return { tone: 'failed', state: status };
+	if (status === 'closed') return { tone: cancelledByOwner(event.reason) ? 'neutral' : 'failed', state: 'closed' };
+	if (status === 'cancelled') return { tone: 'neutral', state: 'closed' };
+	if (/fail|refused|reject|abort/.test(status)) return { tone: 'failed', state: status };
 	return { tone: 'pending', state: status || 'open' };
 }
 
@@ -181,7 +200,9 @@ function foldPayment(id: string, events: RuntimeActivityEvent[], self: string): 
 	const hop =
 		[authoritative, ...ordered].map(event => normalizeId(event.counterpartyId)).find(candidate => candidate && candidate !== self) ?? null;
 	const hash = normalizeId(ordered.find(event => event.hash)?.hash) || null;
-	const recipient = direction === 'out' ? originatedRecipient(ordered, self, hash ?? '') : null;
+	const recipient = direction === 'out'
+		? normalizeId(ordered.find(event => event.recipientId)?.recipientId) || originatedRecipient(ordered, self, hash ?? '')
+		: null;
 	const withAmount = ordered.find(event => event.amount !== undefined && event.amount !== null && event.tokenId !== undefined);
 	// A forwarder can receive its inbound leg before its outbound payment settles.
 	const hasOutgoingLeg = ordered.some(event => event.direction === 'out' &&
@@ -190,7 +211,8 @@ function foldPayment(id: string, events: RuntimeActivityEvent[], self: string): 
 	const received = direction === 'in' && !hasOutgoingLeg
 		? ownLogs.find(event => event.rawType === 'HtlcReceived' && event.status === 'received' && event.direction === 'in')
 		: undefined;
-	const directCommit = ordered.find(event => event.source === 'runtime_input' && DIRECT_PAYMENT_TYPES.has(event.rawType) && event.status === 'committed');
+	const directCommit = ordered.find(event => event.rawType === 'PaymentSent' ||
+		(event.source === 'runtime_input' && DIRECT_PAYMENT_TYPES.has(event.rawType) && event.status === 'committed'));
 	const { tone, state, detail, evidence } = paymentTone(ordered, senderFinal ?? received ?? directCommit);
 	return {
 		id,
@@ -217,8 +239,15 @@ function foldPayment(id: string, events: RuntimeActivityEvent[], self: string): 
 	};
 }
 
+/** Why nothing more comes of this command; empty while it runs or when its owner ended it. */
+function endedBecause(event: RuntimeActivityEvent): string {
+	if (event.status === 'refused') return recordedReason(event.reason ?? 'not recorded');
+	return event.status === 'closed' && !cancelledByOwner(event.reason) ? closeReasonText(event.reason) : '';
+}
+
 function singleMovement(event: RuntimeActivityEvent, kind: Exclude<MovementKind, 'payment'>): Movement {
-	const { tone, state } = kind === 'swap' ? swapTone(event)
+	const { tone, state } = event.status === 'refused' ? { tone: 'failed' as MovementTone, state: 'refused' }
+		: kind === 'swap' ? swapTone(event)
 		: kind === 'settlement' ? settlementTone(event)
 			: kind === 'lending' ? { tone: 'settled' as MovementTone, state: 'done' }
 				: { tone: 'neutral' as MovementTone, state: String(event.status || 'updated') };
@@ -238,12 +267,14 @@ function singleMovement(event: RuntimeActivityEvent, kind: Exclude<MovementKind,
 		state,
 		quoteTokenId: event.quoteTokenId ?? null,
 		quoteAmount: parseAmount(event.quoteAmount),
+		...(event.network ? { network: event.network } : {}),
+		...(event.quoteNetwork ? { quoteNetwork: event.quoteNetwork } : {}),
 		atMost: event.status === 'at most',
 		fee: feeOf([event]),
 		note: event.note ?? '',
 		txHash: event.txHash ?? null,
 		technical: money === null,
-		detail: event.orderId ? `Order ${event.orderId}` : '',
+		detail: [endedBecause(event), event.orderId ? `Order ${event.orderId}` : ''].filter(Boolean).join(' '),
 		height: event.height,
 		timestamp: event.timestamp,
 		hash: normalizeId(event.hash) || null,
@@ -264,8 +295,41 @@ function recordKey(event: RuntimeActivityEvent): string {
 /** The newest record owns the state; an older one may still be the only place that names the amounts. */
 function mergeRecord(newest: Movement | undefined, older: Movement): Movement {
 	if (!newest) return older;
-	const { tokenId, amount, quoteTokenId = null, quoteAmount = null } = newest.amount === null ? older : newest;
-	return { ...newest, tokenId, amount, quoteTokenId, quoteAmount, events: [...newest.events, ...older.events] };
+	const { tokenId, amount, quoteTokenId = null, quoteAmount = null, network, quoteNetwork } = newest.amount === null ? older : newest;
+	return {
+		...newest,
+		tokenId,
+		amount,
+		quoteTokenId,
+		quoteAmount,
+		...(network ? { network } : {}),
+		...(quoteNetwork ? { quoteNetwork } : {}),
+		events: [...newest.events, ...older.events],
+	};
+}
+
+const paymentIdentity = (event: RuntimeActivityEvent): string =>
+	[normalizeId(event.recipientId), event.tokenId, amountText(event.amount)].join('|');
+
+/**
+ * A direct payment has no id on the wire, so its outcome belongs to the oldest open command with the same recipient,
+ * token and amount. Outcome event id → command event id.
+ */
+function directPaymentCommands(events: readonly RuntimeActivityEvent[]): Map<string, string> {
+	const open = new Map<string, string[]>();
+	const commands = new Map<string, string>();
+	const named = events.filter(event => event.recipientId);
+	// A command refused at once ends in the frame that took it.
+	named.sort((left, right) => left.height - right.height || Number(right.status === 'queued') - Number(left.status === 'queued'));
+	for (const event of named) {
+		const key = paymentIdentity(event);
+		if (event.status === 'queued') open.set(key, [...(open.get(key) ?? []), event.id]);
+		else {
+			const command = open.get(key)?.shift();
+			if (command) commands.set(event.id, command);
+		}
+	}
+	return commands;
 }
 
 /**
@@ -286,6 +350,7 @@ export function walletMovements(
 	const order: string[] = [];
 	const singles = new Map<string, Movement>();
 	const marks = batchMarks(events.filter(event => !self || normalizeId(event.entityId) === self));
+	const directCommands = directPaymentCommands(events.filter(event => !self || normalizeId(event.entityId) === self));
 
 	const push = (key: string, event: RuntimeActivityEvent): void => {
 		const existing = groups.get(key);
@@ -305,20 +370,23 @@ export function walletMovements(
 		if (!kind) continue;
 		const rawType = String(event.rawType || '');
 		if (kind !== 'payment') {
-			// Structured frame entries only; raw runtime log lines duplicate them under internal names.
-			if ((kind !== 'onchain' && event.source !== 'runtime_input') || PLUMBING_TYPES.has(rawType)) continue;
+			// Structured frame entries only; raw runtime log lines duplicate them under internal names. The end of a
+			// refused command and of an order across networks has no other record.
+			const logged = event.status === 'refused' ? refusedTitle(rawType) !== null : rawType === 'CrossSwapClosed';
+			if ((kind !== 'onchain' && event.source !== 'runtime_input' && !logged) || PLUMBING_TYPES.has(rawType)) continue;
 			const key = recordKey(event);
 			const single = singleMovement(event, kind);
-			singles.set(key, mergeRecord(singles.get(key), { ...(reserveMove(single, marks) ?? single), id: key }));
+			const move = event.status === 'refused' ? null : reserveMove(single, marks);
+			singles.set(key, mergeRecord(singles.get(key), { ...(move ?? single), id: key }));
 			continue;
 		}
 		if (event.hash) {
 			push(`htlc:${normalizeId(event.hash)}`, event);
 			continue;
 		}
-		if (DIRECT_PAYMENT_TYPES.has(rawType)) {
+		if (DIRECT_PAYMENT_TYPES.has(rawType) || event.recipientId) {
 			// Amount and nearby height are not identity: equal payments stay distinct.
-			push(`direct:${event.id}`, event);
+			push(`direct:${directCommands.get(event.id) ?? event.id}`, event);
 			continue;
 		}
 		// Resolve acknowledgements without a hashlock are consensus chatter for a lock already shown.
@@ -330,7 +398,11 @@ export function walletMovements(
 		if (!bucket) continue;
 		const movement = foldPayment(key, bucket, self);
 		if (movement.direction === 'neutral') continue;
-		if (!onOwnAccount(movement.viaId ?? movement.counterpartyId) && !originatedRecipient(movement.events, self, movement.hash ?? '')) continue;
+		if (
+			!onOwnAccount(movement.viaId ?? movement.counterpartyId) &&
+			!movement.events.some(event => event.recipientId) &&
+			!originatedRecipient(movement.events, self, movement.hash ?? '')
+		) continue;
 		folded.push(movement);
 	}
 	return [...folded, ...singles.values()].sort((left, right) => right.timestamp - left.timestamp || right.height - left.height || right.id.localeCompare(left.id));

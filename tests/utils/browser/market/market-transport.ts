@@ -151,6 +151,10 @@ export async function startMarketTransport(origins: string[]) {
       paused = false;
       for (const socket of markets) socket.resume();
     },
+    /** Close the market connections, as a server update or a sleeping phone does. */
+    drop() {
+      for (const socket of markets) socket.destroy();
+    },
     evidence() {
       return { paused, marketConnections, activeMarketConnections: markets.size, refusedExternal: [...refusedExternal], errors: [...errors] };
     },

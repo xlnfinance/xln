@@ -188,7 +188,7 @@ async function swap(command: Record<string, unknown>, wallet: WalletView, book: 
     ticket = null;
     return { ...display, id: '', expiresAt: 0 };
   }
-  const plan = await planSwap({
+  const plan = await planSwap(xln, {
     mode: 'same',
     frame: wallet.frame,
     source: {

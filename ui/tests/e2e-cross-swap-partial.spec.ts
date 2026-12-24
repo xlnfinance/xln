@@ -490,6 +490,7 @@ const sellMoreThanTheBid =
     expect(sourceOpen.maxRebalanceFeeBps).toBe(0);
     expect(targetOpen.maxRebalanceFeeBps).toBe(0);
 
+    await expect(row).toContainText('How much was traded is known when the order closes.');
     if (end === 'dispute') {
       await disputeToTheMoney(page, baseURL, orderId, [
         { leg: source, chainId: 31337, owed: BigInt(sourceBefore.owned) - expectedFilledSource },
@@ -499,9 +500,18 @@ const sellMoreThanTheBid =
       return;
     }
 
-    await flowStep('Cancel the rest.');
-    // Cancel the rest: the hub closes the order at its committed fill.
+    await flowStep('Open the other network: the same order stands there. Cancel the rest.');
+    const visible = (id: string) => page.getByTestId(id).locator('visible=true').first();
+    await visible('nav-home').click();
+    await visible('entity-switcher-trigger').click();
+    await page.locator(`[data-testid="entity-switcher-entity"][data-entity-id="${targetEntityId}"]`).click();
+    await expect(visible('entity-switcher-trigger')).toHaveAttribute('data-entity-id', targetEntityId);
+    await page.getByTestId('home-swap').click();
+    await expect(row).toHaveAttribute('data-order-id', orderId);
+    await expect(row).toContainText(/[\d.]+ WETH on .+ for [\d.]+ \w+ on /);
+    // Cancel the rest: the hub closes the order at its committed fill, and the paying Entity asks for it.
     await row.getByTestId('cross-order-cancel-clear').click();
+    await expect(page.getByText(/^Swap across networks finished\. You received [\d.,]+ \w+ here\.$/)).toBeVisible({ timeout: 45_000 });
     await expect
       .poll(
         async () => {

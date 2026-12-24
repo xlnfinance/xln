@@ -10,6 +10,18 @@ const PAYMENT_TERMINAL_EVENT_NAMES = [
 
 export type PaymentTerminalEventName = typeof PAYMENT_TERMINAL_EVENT_NAMES[number];
 
+/** How every other command ended. A View that shows them asks for them. */
+const COMMAND_OUTCOME_EVENT_NAMES = [
+  'PaymentSent',
+  'PaymentFailed',
+  'CommandRefused',
+  'SwapFilled',
+  'SwapClosed',
+  'CrossSwapClosed',
+] as const;
+
+type CommandOutcomeEventName = typeof COMMAND_OUTCOME_EVENT_NAMES[number];
+
 export type DesktopPaymentBridge = {
   setUnreadCount: (count: number) => void;
   onWalletFocus: (listener: (focused: boolean) => void) => () => void;
@@ -40,6 +52,8 @@ export type PaymentTerminalEvent = {
   data: Record<string, unknown>;
 };
 
+export type CommandOutcomeEvent = Omit<PaymentTerminalEvent, 'name'> & { name: CommandOutcomeEventName };
+
 export type PaymentTerminalObservation = {
   runtimeId: string;
   entityId: string;
@@ -60,10 +74,10 @@ const desktopBridge = () => (globalThis as { xlnDesktop?: DesktopPaymentBridge }
 export async function readTerminalPage(
   adapter: Pick<RuntimeAdapter, 'read'>,
   { fromHeight, toHeight, entityId }: PaymentTerminalReadRequest,
-  includeInitiated = false,
+  includeOutcomes = false,
 ): Promise<PaymentTerminalReceiptPage> {
   const eventNames: string[] = [...PAYMENT_TERMINAL_EVENT_NAMES];
-  if (includeInitiated) eventNames.push('HtlcInitiated');
+  if (includeOutcomes) eventNames.push('HtlcInitiated', ...COMMAND_OUTCOME_EVENT_NAMES);
   const query = { fromHeight, toHeight, entityId, eventNames, limit: 500 };
   if (desktopBridge()) {
     const page = await adapter.read<RuntimeNotificationPage>('notification-feed', query);
@@ -76,6 +90,7 @@ export async function readTerminalPage(
 type PaymentTerminalMonitorDeps = {
   readPage: (request: PaymentTerminalReadRequest) => Promise<PaymentTerminalReceiptPage>;
   onEvent: (event: PaymentTerminalEvent) => void;
+  onOutcome?: (event: CommandOutcomeEvent) => void;
   desktop?: DesktopPaymentBridge;
   onError: (error: unknown) => void;
   cursorStore?: Map<string, number>;
@@ -99,6 +114,12 @@ const normalizeId = (value: unknown): string => String(value || '').trim().toLow
 
 const isTerminalEventName = (value: unknown): value is PaymentTerminalEventName =>
   PAYMENT_TERMINAL_EVENT_NAMES.includes(value as PaymentTerminalEventName);
+
+const isOutcomeEventName = (value: unknown): value is CommandOutcomeEventName =>
+  COMMAND_OUTCOME_EVENT_NAMES.includes(value as CommandOutcomeEventName);
+
+const isOutcomeEvent = (event: PaymentTerminalEvent | CommandOutcomeEvent): event is CommandOutcomeEvent =>
+  isOutcomeEventName(event.name);
 
 const logMatchesEntity = (log: PaymentTerminalLog, entityId: string): boolean => {
   const hintedEntityId = normalizeId(log.entityId ?? log.data?.['entityId']);
@@ -125,14 +146,12 @@ const terminalEventFromLog = (
   entityId: string,
   receipt: PaymentTerminalReceipt,
   log: PaymentTerminalLog,
-): PaymentTerminalEvent | null => {
-  if (!isTerminalEventName(log.message) || !logMatchesEntity(log, entityId)) return null;
-  return {
-    runtimeId,
-    height: receipt.height,
-    name: log.message,
-    data: log.data && typeof log.data === 'object' ? log.data : {},
-  };
+): PaymentTerminalEvent | CommandOutcomeEvent | null => {
+  if (!logMatchesEntity(log, entityId)) return null;
+  const data = log.data && typeof log.data === 'object' ? log.data : {};
+  if (isTerminalEventName(log.message)) return { runtimeId, height: receipt.height, name: log.message, data };
+  if (isOutcomeEventName(log.message)) return { runtimeId, height: receipt.height, name: log.message, data };
+  return null;
 };
 
 class PaymentTerminalMonitor {
@@ -297,7 +316,8 @@ class PaymentTerminalMonitor {
         if (!event) continue;
         const key = terminalEventKey(this.activeRuntimeId, this.activeEntityId, receipt, log);
         if (this.seenEventStore.has(key)) continue;
-        this.deps.onEvent(event);
+        if (isOutcomeEvent(event)) this.deps.onOutcome?.(event);
+        else this.deps.onEvent(event);
         this.rememberEvent(key, receipt.height);
       }
     }

@@ -73,6 +73,7 @@ import { collectBoardHashes } from '../authority/account-envelopes';
 import { getActivatedFrameConfig, getFrameAuthorityState, getNextAuthority } from '../authority/board-activation';
 import { finalizeCommitNotification } from '../commit/finalization';
 import { MalformedEntityFrameInputError } from '../../tx/processing/invariant-errors';
+import { commandRefusedEvents } from '../../tx/processing/command-refusal';
 import { entityFrameProfileEnabled, entityFrameSlowMs } from '../frame/profile';
 import { getPerfMs } from '../../../support/time';
 
@@ -774,6 +775,11 @@ const buildEntityProposalEvictingRejected = async (
         remaining: selection.proposalTxs.length - 1,
       });
       context.workingReplica.mempool = context.workingReplica.mempool.filter(tx => tx !== rejectedTx);
+      if (rejectedTx.type === 'entityCommand') {
+        context.candidateEffects.push(
+          ...commandRefusedEvents(context.workingReplica.entityId, rejectedTx, error.rejection),
+        );
+      }
       selection.proposalTxs = selection.proposalTxs.filter(tx => tx !== rejectedTx);
       if (required !== undefined && rejectedIndex < required - 1) selection.requiredTxPrefixCount = required - 1;
       // The byte meter indexes prefixes of the list it was built for.

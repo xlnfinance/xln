@@ -142,8 +142,10 @@ export const createBrowserVmIoMethods = (
       amount,
     );
   },
-  async transferErc20(signerPrivateKey, tokenAddress, to, amount) {
-    return await browserVM.transferErc20(signerPrivateKey, tokenAddress, to, amount);
+  async transferErc20(signerPrivateKey, tokenAddress, to, amount, onBroadcast) {
+    const txHash = await browserVM.transferErc20(signerPrivateKey, tokenAddress, to, amount);
+    onBroadcast?.(txHash);
+    return txHash;
   },
   async transferNative(signerPrivateKey, to, amount) {
     return await browserVM.transferNative(signerPrivateKey, to, amount);

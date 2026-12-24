@@ -207,11 +207,13 @@ export interface JAdapter {
       tokenId?: number;
     },
   ): Promise<JEvent[]>;
+  /** Resolves when the transfer is mined. `onBroadcast` names the transaction as soon as the network has it. */
   transferErc20(
     signerPrivateKey: Uint8Array,
     tokenAddress: string,
     to: string,
     amount: bigint,
+    onBroadcast?: (txHash: string) => void,
   ): Promise<string>;
   transferNative(
     signerPrivateKey: Uint8Array,

@@ -1,10 +1,12 @@
 import { expect, test } from 'bun:test';
 import type { RuntimeActivityEvent } from '@xln/core/node/api/public/runtime-module';
 import { buildRuntimeActivityEvents } from '@xln/core/node/api/public/activity-history';
+import { withDirectTransfers, type DirectTransfer } from './direct-transfers';
 import { walletMovements } from './movement-projection';
 import { asTokenDecimals } from '@xln/core/account/tx/units';
 import { asTokenId } from '@xln/core/protocol/units';
 import { movementsCsv } from './movements-csv';
+import { tokenCatalogMeta } from './swap-assets/metadata';
 
 const swap = (type: 'swap' | 'cross_swap'): RuntimeActivityEvent => ({
   id: 'order-event', height: 7, timestamp: 1000, kind: 'offchain', type,
@@ -31,7 +33,7 @@ test('the CSV export runs no formula from a foreign note and gives numbers that 
     { ...row, amount: 1_234_567_500_000n, note: '=HYPERLINK("https://evil.example","refund")', fee: { tokenId: 1, amount: 1n } },
     { ...row, amount: -5_000_000n, note: ' @SUM(A1)' },
     { ...row, note: 'rent, "May"' },
-  ], catalog).split('\n');
+  ], tokenId => tokenCatalogMeta(catalog, tokenId)).split('\n');
   expect(head).toContain('date,title,direction,amount,token,');
   expect(first).toContain(`"'=HYPERLINK(""https://evil.example"",""refund"")"`);
   expect(first).toContain(',1234567.5,"USDC",');
@@ -39,6 +41,10 @@ test('the CSV export runs no formula from a foreign note and gives numbers that 
   expect(second).toContain(`"' @SUM(A1)"`);
   expect(second).toContain(',-5,"USDC",');
   expect(third).toContain('"rent, ""May"""');
+  // One id can name two tokens: each side of a swap between networks takes the name from its own network.
+  const swapped = movementsCsv([{ ...row, tokenId: 1, network: 'here', quoteTokenId: 1, quoteNetwork: 'there', quoteAmount: 1n }],
+    (tokenId, network) => ({ ...tokenCatalogMeta(catalog, tokenId), symbol: `coin-${network}` }));
+  for (const symbol of ['"coin-here"', '"coin-there"']) expect(swapped).toContain(symbol);
 });
 
 test('cross-jurisdiction history retains the remote recipient without a bilateral account', () => {
@@ -238,4 +244,101 @@ test('a loan payout carried by two records is one row, and two repayments stay t
   const rows = walletMovements([{ ...repaid, id: 'd' }, repaid, { ...borrowed, id: 'b' }, borrowed], 'self', []);
   expect(rows.map(row => row.title).sort()).toEqual(['Borrowed', 'Repaid', 'Repaid']);
   expect(rows.filter(row => row.atMost)).toHaveLength(2);
+});
+
+test('a direct transfer is a row with its transaction, on the one page that covers its height', () => {
+  const transfer: DirectTransfer = {
+    txHash: `0x${'ab'.repeat(32)}`, entityId: 'self', signerId: 'own-address', address: `0x${'cd'.repeat(20)}`,
+    tokenId: 1, amount: 10n, height: 7, timestamp: 2000, state: 'sent',
+  };
+  const history = walletMovements([swap('swap')], 'self', ['remote-entity']);
+  const [row, older] = withDirectTransfers(history, [transfer], {}, 6);
+  expect(row).toMatchObject({
+    title: 'Sent from your address', direction: 'out', amount: 10n, txHash: transfer.txHash,
+    address: transfer.address, tone: 'inflight', state: 'confirming',
+  });
+  expect(older).toBe(history[0]!);
+  expect(withDirectTransfers(history, [{ ...transfer, state: 'confirmed' }], { q: 'ABABAB' }, 6)[0]).toMatchObject({ tone: 'settled', state: 'done' });
+  expect(withDirectTransfers(history, [transfer], {}, 7)).toBe(history);
+  expect(withDirectTransfers(history, [transfer], { beforeHeight: 6 }, null)).toBe(history);
+  expect(withDirectTransfers(history, [transfer], { toTimestamp: 1999 }, null)).toBe(history);
+  expect(withDirectTransfers(history, [transfer], { q: 'another address' }, null)).toBe(history);
+});
+
+const me = `0x${'11'.repeat(32)}`;
+const hubId = `0x${'22'.repeat(32)}`;
+const bob = `0x${'33'.repeat(32)}`;
+/** The wallet's rows for one Entity from frames as the journal keeps them, newest first. */
+const rowsOf = (self: string, frames: Array<{ txs?: unknown[]; logs?: Array<[string, Record<string, unknown>]> }>) =>
+  walletMovements(
+    frames.flatMap(({ txs = [], logs = [] }, index) => buildRuntimeActivityEvents({
+      height: index + 1,
+      timestamp: (index + 1) * 100,
+      runtimeInput: { entityInputs: [{ entityId: me, entityTxs: txs as never }] },
+      logs: logs.map(([message, data], id) => ({
+        id, timestamp: 0, level: 'info' as const, category: 'system' as const, message, data,
+      })),
+    }, { entityId: self })).reverse(),
+    self,
+    [hubId],
+  );
+
+test('a direct payment ends in its own row: the own leg is signed, or the engine refused it', () => {
+  const pay = (targetEntityId: string) => ({
+    type: 'directPayment', data: { targetEntityId, tokenId: 1, amount: 7n, route: [me, hubId, targetEntityId], deliveryMode: 'trusted' },
+  });
+  const sent = { entityId: me, counterpartyId: hubId, targetEntityId: bob, tokenId: 1, amount: 7n, deliveryMode: 'trusted' };
+  const failed = { entityId: me, targetEntityId: bob, tokenId: 1, amount: 7n, reason: 'insufficient_capacity' };
+  expect(rowsOf(me, [{ txs: [pay(bob)] }])).toMatchObject([{ counterpartyId: bob, viaId: hubId, tone: 'inflight' }]);
+  const rows = rowsOf(me, [
+    { txs: [pay(bob)] }, { txs: [pay(bob)] }, { logs: [['PaymentSent', sent]] }, { logs: [['PaymentFailed', failed]] },
+  ]);
+  expect(rows.map(row => [row.tone, row.height])).toEqual([['failed', 4], ['settled', 3]]);
+  expect(rows[0]!.detail).toBe('You do not have that much free in this account. Your money stays where it was.');
+  // The payee on the same device has its own record of the money.
+  expect(rowsOf(bob, [{ txs: [pay(bob)] }, { logs: [['PaymentSent', sent]] }])).toEqual([]);
+});
+
+test('a refused order and an order closed by the hub are rows with their reason', () => {
+  const refused = { entityId: me, txType: 'swap_offer', reason: 'Too many open same-j swap offers: max 32', offerId: 'o1', giveTokenId: 1, giveAmount: 5n };
+  expect(rowsOf(me, [{ logs: [['CommandRefused', refused]] }])).toMatchObject([{
+    title: 'Order was not placed', tone: 'failed', state: 'refused', technical: false, amount: 5n,
+    detail: 'This account already holds as many open orders as it can. Cancel one of them and try again. Order o1',
+  }]);
+  // A code that no sentence explains stays readable here, because the notice points to this row.
+  expect(rowsOf(me, [{ logs: [['CommandRefused', { ...refused, reason: 'SOME_NEW_CODE:1' }]] }])[0]!.detail)
+    .toBe('Your money stays where it was. Reason: SOME_NEW_CODE:1 Order o1');
+  const closed: RuntimeActivityEvent = { ...swap('swap'), status: 'closed', reason: 'book-full:10', rawType: 'swap_resolve' };
+  expect(walletMovements([closed], 'self', ['remote-entity'])).toMatchObject([{
+    title: 'Order closed by the hub', tone: 'failed', technical: false, detail: 'The order book of this hub is full. Try again later. Order order-7',
+  }]);
+  expect(walletMovements([{ ...closed, reason: 'cancel_request' }], 'self', ['remote-entity'])).toMatchObject([{
+    title: 'Order cancelled', tone: 'neutral', technical: false,
+  }]);
+});
+
+test('an order across networks is a swap only after its close, with the amounts that moved', () => {
+  const route = {
+    orderId: 'x1', status: 'intent',
+    source: { jurisdiction: 'stack:1', entityId: me, counterpartyEntityId: hubId, tokenId: 1, amount: 100n },
+    target: { jurisdiction: 'stack:2', entityId: hubId, counterpartyEntityId: bob, tokenId: 2, amount: 50n },
+  };
+  const signed = { txs: [{ type: 'prepareCrossJurisdictionSwap', data: { route } }] };
+  // The same token id names two tokens here, so each leg says which network lists it.
+  const networks = { network: 'stack:1', quoteNetwork: 'stack:2' };
+  expect(rowsOf(me, [signed])).toMatchObject([{ title: 'Order across networks signed', state: 'signed', ...networks }]);
+  const close = {
+    counterpartyId: hubId, orderId: 'x1', sourceEntityId: me, sourceJurisdiction: 'stack:1', sourceTokenId: 1, sourceAmount: 40n,
+    targetEntityId: bob, targetJurisdiction: 'stack:2', targetTokenId: 2, targetAmount: 20n,
+  };
+  expect(rowsOf(me, [signed, { logs: [['CrossSwapClosed', { ...close, entityId: me, leg: 'source' }]] }])).toMatchObject([{
+    title: 'Swapped across networks', tone: 'settled', amount: 40n, quoteAmount: 20n, ...networks,
+  }]);
+  expect(rowsOf(bob, [signed, { logs: [['CrossSwapClosed', { ...close, entityId: bob, leg: 'target' }]] }])).toMatchObject([{
+    title: 'Swapped across networks', tone: 'settled', tokenId: 2, amount: 20n, quoteAmount: null, network: 'stack:2',
+  }]);
+  const nothing = { ...close, entityId: me, leg: 'source', sourceAmount: 0n, targetAmount: 0n };
+  expect(rowsOf(me, [signed, { logs: [['CrossSwapClosed', nothing]] }])).toMatchObject([{
+    title: 'Order across networks closed, nothing traded', tone: 'neutral', state: 'closed',
+  }]);
 });

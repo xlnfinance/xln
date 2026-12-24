@@ -42,6 +42,8 @@ const numberValue = (value: unknown): number | undefined => {
   return Number.isFinite(num) ? num : undefined;
 };
 
+const textValue = (value: unknown): string | undefined => typeof value === 'string' && value ? value : undefined;
+
 const recordValue = (value: unknown): RawRecord =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as RawRecord : {};
 
@@ -208,6 +210,7 @@ const eventFromDirectPayment = (
     status: 'queued',
     entityId: viewedEntityId || inputEntityId,
     ...(counterpartyId ? { counterpartyId } : {}),
+    ...(direction === 'out' ? { recipientId: targetEntityId } : {}),
     tokenId: numberValue(data['tokenId']),
     amount: bigintText(data['amount']),
     rawType: 'directPayment',
@@ -253,6 +256,7 @@ const eventFromSwap = (
     quoteAmount: fee > 0n && gross !== undefined ? (BigInt(gross) - fee).toString() : gross,
     ...(fee > 0n ? { feeTokenId: numberValue(data['wantTokenId']), feeAmount: fee.toString() } : {}),
     ...(orderId ? { orderId } : {}),
+    ...(typeof data['comment'] === 'string' ? { reason: data['comment'] } : {}),
     rawType: txType,
   });
 };
@@ -285,8 +289,10 @@ const eventFromCrossJurisdiction = (
     counterpartyId: direction === 'out' ? targetEntityId : sourceEntityId || undefined,
     tokenId: numberValue(source['tokenId']),
     amount: bigintText(source['amount']),
+    network: textValue(source['jurisdiction']),
     quoteTokenId: numberValue(target['tokenId']),
     quoteAmount: bigintText(target['amount']),
+    quoteNetwork: textValue(target['jurisdiction']),
     ...(orderId ? { orderId } : {}),
     rawType: txType,
   });
@@ -573,6 +579,8 @@ const eventFromEntityTx = (
     case 'accountInput':
       return null;
     case 'directPayment':
+      // The payee has its own record, the committed Account frame. This command says only what the payer signed.
+      if (viewedEntityId && normalizeId(inputEntityId) !== viewedEntityId) return null;
       return eventFromDirectPayment(journal, index, normalizeId(inputEntityId), data, viewedEntityId);
     case 'htlcPayment':
       return null;
@@ -655,6 +663,98 @@ const eventFromEntityTx = (
   }
 };
 
+/** A swap between networks moved the amounts of its close, not those of the signed order. */
+const eventFromCrossSwapClose = (
+  journal: PersistedActivityJournal,
+  index: number,
+  data: RawRecord,
+  entityId: string,
+): RuntimeActivityEvent => {
+  const paid = data['leg'] === 'source';
+  const received = {
+    tokenId: numberValue(data['targetTokenId']),
+    amount: bigintText(data['targetAmount']),
+    network: textValue(data['targetJurisdiction']),
+  };
+  const traded = received.amount !== undefined && received.amount !== '0';
+  const orderId = String(data['orderId'] ?? '');
+  return makeEvent(journal, index, {
+    kind: 'offchain',
+    type: 'cross_swap',
+    source: 'runtime_log',
+    direction: paid ? 'out' : 'in',
+    title: traded ? 'Swapped across networks' : 'Swap across networks closed',
+    subtitle: `Order ${orderId.slice(0, 10)} ${traded ? 'settled' : 'closed without a trade'}`,
+    status: traded ? 'settled' : 'cancelled',
+    entityId,
+    counterpartyId: normalizeId(data[paid ? 'targetEntityId' : 'sourceEntityId']),
+    // The receiving side knows only the most that the other side may have paid, so it names what it received.
+    ...(paid
+      ? {
+          tokenId: numberValue(data['sourceTokenId']),
+          amount: bigintText(data['sourceAmount']),
+          network: textValue(data['sourceJurisdiction']),
+          quoteTokenId: received.tokenId,
+          quoteAmount: received.amount,
+          quoteNetwork: received.network,
+        }
+      : received),
+    orderId,
+    rawType: 'CrossSwapClosed',
+  });
+};
+
+/** A wallet asks for its rows by type and never for the type "system", so a command without a type is of its Account. */
+const commandType = (txType: string): ActivityType => {
+  const name = txType.toLowerCase();
+  if (name.includes('cross')) return 'cross_swap';
+  if (name.startsWith('lending')) return 'lending';
+  const type = normalizeType(txType);
+  return type === 'system' ? 'account' : type;
+};
+
+/** How a command of this Entity ended. Null when the record belongs to another Entity of the same Runtime. */
+const eventFromOutcome = (
+  journal: PersistedActivityJournal,
+  index: number,
+  message: string,
+  data: RawRecord,
+  viewedEntityId: string,
+): RuntimeActivityEvent | null => {
+  const entityId = normalizeId(data['entityId']);
+  if (viewedEntityId && viewedEntityId !== entityId) return null;
+  if (message === 'CrossSwapClosed') return eventFromCrossSwapClose(journal, index, data, entityId);
+  const refused = message === 'CommandRefused';
+  const rawType = refused ? String(data['txType'] ?? message) : message;
+  const type = commandType(rawType);
+  const orderId = data['offerId'] ?? data['orderId'];
+  const reason = typeof data['reason'] === 'string' ? data['reason'] : '';
+  const targetEntityId = normalizeId(data['targetEntityId']);
+  const counterpartyId = normalizeId(data['counterpartyId'] ?? data['counterpartyEntityId'])
+    || (type === 'payment' ? '' : targetEntityId);
+  return makeEvent(journal, index, {
+    kind: 'offchain',
+    type,
+    source: 'runtime_log',
+    direction: 'out',
+    title: message === 'PaymentSent' ? 'Payment sent' : refused ? `Refused: ${rawType}` : 'Payment failed',
+    subtitle: reason,
+    status: message === 'PaymentSent' ? 'committed' : refused ? 'refused' : 'failed',
+    entityId,
+    ...(counterpartyId ? { counterpartyId } : {}),
+    ...(type === 'payment' ? { recipientId: targetEntityId } : {}),
+    tokenId: numberValue(data['giveTokenId'] ?? data['tokenId']),
+    amount: bigintText(data['giveAmount'] ?? data['amount']),
+    quoteTokenId: numberValue(data['wantTokenId']),
+    quoteAmount: bigintText(data['wantAmount']),
+    ...(typeof orderId === 'string' ? { orderId } : {}),
+    ...(reason ? { reason } : {}),
+    rawType,
+  });
+};
+
+const OUTCOME_EVENTS = new Set(['PaymentSent', 'PaymentFailed', 'CommandRefused', 'CrossSwapClosed']);
+
 const eventFromLog = (
   journal: PersistedActivityJournal,
   index: number,
@@ -666,6 +766,7 @@ const eventFromLog = (
   }
   const message = String(log.message || 'Runtime event');
   const data = recordValue(log.data);
+  if (OUTCOME_EVENTS.has(message)) return eventFromOutcome(journal, index, message, data, viewedEntityId);
   const sourceEntityId = normalizeId(data['fromEntity'] ?? data['debtor'] ?? data['entityId'] ?? log.entityId);
   const targetEntityId = normalizeId(data['toEntity'] ?? data['creditor'] ?? data['targetEntityId']);
   const direction = inferDirection(sourceEntityId, targetEntityId, viewedEntityId);

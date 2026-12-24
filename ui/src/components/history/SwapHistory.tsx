@@ -4,6 +4,7 @@ import { useAdapterRead } from '../../runtime/hooks';
 import { useApp } from '../../runtime/store';
 import { formatExactMoney } from '../../runtime/format';
 import { getTokenMeta } from '../../runtime/token-meta';
+import { cancelledByOwner, closeReasonText } from '../../runtime/financial/outcomes';
 import { displayEntityName } from '../../runtime/views';
 import { HistoryError } from './HistoryError';
 import { CopyId } from '../CopyId';
@@ -31,7 +32,7 @@ function OrderRecord({ order }: { order: Order }) {
       <div className="kv"><span className="k">Gave</span><span className="v num" data-field="gave" data-amount={fill.giveAmount.toString()}>{amount(fill.giveAmount, order.giveTokenId)}</span></div>
       <div className="kv"><span className="k">Received</span><span className="v num" data-field="received" data-amount={fill.wantAmount.toString()}>{amount(fill.wantAmount, order.wantTokenId)}</span></div>
       {fill.feeAmount > 0n && <div className="kv"><span className="k">Fee</span><span className="v num" data-field="fee" data-amount={fill.feeAmount.toString()}>{amount(fill.feeAmount, order.wantTokenId)}</span></div>}
-      {fill.comment && <p className="note">{fill.comment}</p>}
+      {fill.comment && <p className="note">{cancelledByOwner(fill.comment) ? 'You cancelled it.' : closeReasonText(fill.comment)}</p>}
     </div>)}
     {order.resolves.length === 0 && <p className="note">No execution recorded.</p>}
     <div className="kv"><span className="k">Order</span><CopyId value={order.offerId} label="Order ID" /></div>

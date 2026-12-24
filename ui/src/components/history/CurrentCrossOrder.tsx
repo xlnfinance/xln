@@ -27,7 +27,10 @@ export function CurrentCrossOrder({ entityId, orderId }: { entityId: string; ord
       data-runtime-height={read.data?.runtimeHeight}
     >
       <div className="caps">Current order status</div>
-      {read.error && <p role="alert">Order status unavailable: {read.error}</p>}
+      {read.error && (read.error.includes('cross order not found')
+        // A closed order is forgotten after a while. How it ended stays in the entry below.
+        ? <p className="note">This order is no longer open. The entry below keeps how it ended.</p>
+        : <p role="alert">Order status unavailable: {read.error}</p>)}
       {read.loading && (
         <p role="status" className="note">
           Reading committed order state…

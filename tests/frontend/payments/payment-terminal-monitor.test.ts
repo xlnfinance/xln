@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 
 import {
   createPaymentTerminalMonitor,
+  type CommandOutcomeEvent,
   type PaymentTerminalEvent,
   type PaymentTerminalReadRequest,
   type PaymentTerminalReceiptPage,
@@ -35,6 +36,24 @@ const terminalPage = (
       data: { entityId, tokenId: 1, amount: '25000000', hashlock: `0x${'33'.repeat(32)}` },
     }],
   }],
+});
+
+test('the end of another command reaches only a View that shows it, once', async () => {
+  const outcomes: CommandOutcomeEvent[] = [];
+  const payments: PaymentTerminalEvent[] = [];
+  const monitor = createPaymentTerminalMonitor({
+    readPage: async request => terminalPage(request, 'CommandRefused'),
+    onEvent: event => payments.push(event),
+    onOutcome: event => outcomes.push(event),
+    onError: error => { throw error; },
+  });
+  monitor.observe({ runtimeId: RUNTIME_A, entityId: ENTITY_A, height: 5, connected: true });
+  monitor.observe({ runtimeId: RUNTIME_A, entityId: ENTITY_A, height: 6, connected: true });
+  await waitFor(() => outcomes.length === 1);
+  monitor.observe({ runtimeId: RUNTIME_A, entityId: ENTITY_A, height: 6, connected: true });
+  expect(outcomes.map(event => [event.name, event.height])).toEqual([['CommandRefused', 6]]);
+  expect(payments).toEqual([]);
+  monitor.stop();
 });
 
 test('baselines current height and emits only new exact-entity terminal events', async () => {

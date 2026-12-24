@@ -4,7 +4,7 @@ import { downloadJson } from './export';
 import { displayEntityName, formatClock, formatExactMoney, movementParty } from '../../runtime/format';
 import { getTokenMeta } from '../../runtime/token-meta';
 import { useApp } from '../../runtime/store';
-import { formatMovementAmount, TONE_CLASS } from './ActivityRow';
+import { TONE_CLASS, useMovementAmount } from './ActivityRow';
 import type { Movement } from '../../runtime/financial/movements';
 
 const feeLine = ({ fee, kind, direction }: Movement): string | null => {
@@ -56,7 +56,7 @@ function copyText(movement: Movement, party: string, amount: string | null, fee:
 export function MovementDetail({ movement, names, entityId }: { movement: Movement; names: Map<string, string>; entityId: string }) {
 	const proMode = useApp(s => s.proMode);
 	const orderId = movement.events.find(event => event.type === 'cross_swap' && event.orderId)?.orderId;
-	const amount = formatMovementAmount(movement, true);
+	const amount = useMovementAmount(movement, true);
 	const party = movementParty(movement, names);
 	const fee = feeLine(movement);
 	return (

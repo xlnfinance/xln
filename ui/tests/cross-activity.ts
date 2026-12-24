@@ -30,6 +30,9 @@ export async function expectCrossActivity(
     await visible('activity-search').fill(order.orderId);
     const row = page.getByTestId('activity-row').first();
     await expect(row).toBeVisible();
+    // The amounts appear once the token lists of both networks are read.
+    await expect(row.locator('.aa')).not.toBeEmpty();
+    await expect(row).not.toContainText('?');
     const historicalTitle = await row.textContent();
     await row.getByRole('button').click();
     const current = visible('cross-order-current');

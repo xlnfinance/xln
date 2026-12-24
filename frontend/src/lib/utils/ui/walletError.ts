@@ -6,6 +6,7 @@ const dollarLimit = (message: string): string => {
 
 const explanations: Array<[string, string | ((message: string) => string)]> = [
   ['ACCOUNT_CREDIT_POLICY_USD_LIMIT_EXCEEDED', message => `The hub would owe you more than your limit${dollarLimit(message)}. Raise the limit or receive less.`],
+  ['ACCOUNT_CREDIT_POLICY_PEER_REFUSED', 'The hub refused it, because you would owe it more than it allows. Your money stays where it was.'],
   ['ACCOUNT_CREDIT_POLICY_TOKEN_CAP_EXCEEDED', 'The hub would owe you more than your limit for this token. Raise the limit or receive less.'],
   // This one carries the refusal that it waited out, so it stands first.
   ['CROSS_J_TARGET_READINESS_TIMEOUT', 'No order was placed. The hub on the other network has not confirmed the new limit yet. Try again in a moment.'],
@@ -14,6 +15,11 @@ const explanations: Array<[string, string | ((message: string) => string)]> = [
   ['SWAP_COMMAND_INBOUND_CREDIT_LIMIT_EXCEEDED', 'This amount is too large to receive. Enter a smaller one.'],
   ['SWAP_COMMAND_ORDER_TOO_SMALL', 'This amount is too small to trade. Enter a larger one.'],
   ['SWAP_HUB_SIGNER_UNAVAILABLE', 'The hub cannot be reached right now. Try again in a moment.'],
+  ['Too many open same-j swap offers', 'This account already holds as many open orders as it can. Cancel one of them and try again.'],
+  ['Insufficient receive capacity', 'You cannot receive that much in this account yet. Raise the limit or enter a smaller amount.'],
+  ['Insufficient capacity', 'You do not have that much free in this account. Your money stays where it was.'],
+  ['insufficient_capacity', 'You do not have that much free in this account. Your money stays where it was.'],
+  ['HTLC_PAYMENT_DESCRIPTION_INVALID', 'The note is too long. Shorten it and pay again. Your money stays where it was.'],
   ['ACCOUNT_DISPUTE_GAS_BUDGET_EXCEEDED', 'This account has reached its dispute gas budget. Wait for pending payments to finish or close swap orders before adding more obligations, or use another account. The limit keeps newly signed proofs within the 5 million gas budget.'],
   ['LENDING_FUND_OWNED_BALANCE_INSUFFICIENT', 'You can save only your own money. Credit from the bank does not count. Nothing was saved.'],
   ['LENDING_CREDIT_EXPOSURE_EXCEEDED', 'With this, the debt in this account could grow above its credit limit, interest included. Nothing was changed. Choose a smaller amount or raise the limit first.'],
@@ -89,6 +95,10 @@ export function explainWalletError(message: string): string {
   const known = explanationOf(message);
   return known && !message.includes(known) ? `${known}\n${message}` : message;
 }
+
+/** Why the engine refused a command, or null when it wrote only a code that no sentence explains. */
+export const refusalSentence = (reason: string): string | null =>
+  explanationOf(reason) ?? (!reason || RAW.test(reason) ? null : reason);
 
 const UNKNOWN_FAILURE = 'Something went wrong. Try again, or reload the page if it keeps failing.';
 const LONG_HEX = /0x[0-9a-fA-F]{16,}/g;

@@ -42,10 +42,15 @@ export type RuntimeActivityEvent = {
   status: string;
   entityId?: string | undefined;
   counterpartyId?: string | undefined;
+  /** Whom a payment command of this Entity names as the final recipient; the counterparty is only its first hop. */
+  recipientId?: string | undefined;
   tokenId?: number | undefined;
   amount?: string | undefined;
   quoteTokenId?: number | undefined;
   quoteAmount?: string | undefined;
+  /** Stacks of the two tokens of an order across networks; each token id counts only inside its own stack. */
+  network?: string | undefined;
+  quoteNetwork?: string | undefined;
   orderId?: string | undefined;
   hash?: string | undefined;
   /** What the owner paid for this action, only where the committed record names it. */

@@ -20,6 +20,7 @@ import {
 import { isProposalDeferrableEntityInput } from '../../entity/consensus/input/consensus';
 import { resolveEntityInputReplica } from '../admit/entity-input-admission.ts';
 import { MalformedEntityFrameInputError } from '../../entity/tx/processing/invariant-errors';
+import { commandRefusedEvents } from '../../entity/tx/processing/command-refusal';
 import { AccountFrameRejectionError } from '../../entity/tx/handlers/account/input-phases';
 import type { EntityTx } from '../../types/entity-tx';
 import type { RejectedEntityIngressEvidence } from '../frame/intake/discard';
@@ -93,13 +94,17 @@ const evictRejectedProposalTx = (
     cause.frameTx === undefined ||
     !replica.mempool.includes(cause.frameTx as EntityTx)
   ) throw error;
+  const refusedTx = cause.frameTx as EntityTx;
   entityInputLog.warn('entity_input.batch_tx_evicted', {
     entity: entityId,
     signer: signerId,
     txType: cause.txType,
     rejection: cause.rejection,
   });
-  replica.mempool = replica.mempool.filter(tx => tx !== cause.frameTx);
+  replica.mempool = replica.mempool.filter(tx => tx !== refusedTx);
+  if (refusedTx.type === 'entityCommand') {
+    for (const event of commandRefusedEvents(entityId, refusedTx, cause.rejection)) env.emit(event.eventName, event.data);
+  }
   if (cause instanceof AccountFrameRejectionError) {
     // A counterparty's Account frame is peer evidence even when it reached
     // this replica through a local continuation; the tx is gone and only the

@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from 'bun:test';
 import { paymentSubmissionKey } from './payment-receipt-view';
 import { useReceipts } from './receipt-state';
-import type { PaymentTerminalEvent } from '@xln/frontend/lib/stores/network/paymentTerminalMonitor';
+import { outcomeNotice } from './outcomes';
+import type { CommandOutcomeEvent, PaymentTerminalEvent } from '@xln/frontend/lib/stores/network/paymentTerminalMonitor';
 
 const event = (height: number): PaymentTerminalEvent => ({
   runtimeId: 'runtime', height, name: 'HtlcReceived',
@@ -140,4 +141,36 @@ test('binds client-observed latency per payment key, rejects ambiguous concurren
   } finally {
     Date.now = realNow;
   }
+});
+
+test('every confirmed command ends in one plain notice', () => {
+  const notice = (name: CommandOutcomeEvent['name'], data: Record<string, unknown>) =>
+    outcomeNotice({ runtimeId: 'runtime', height: 9, name, data }, (tokenId, amount) => `${amount} T${tokenId}`);
+  const order = { entityId: 'me', makerEntityId: 'me', offerId: 'o1', giveTokenId: 1, wantTokenId: 2, remainingGiveAmount: 40n };
+  const fill = { ...order, giveAmount: 60n, wantAmount: 30n, feeAmount: 1n };
+
+  expect(notice('CommandRefused', { txType: 'swap_offer', reason: 'Too many open same-j swap offers: max 32' })).toMatchObject({
+    kind: 'danger',
+    text: 'Order was not placed. This account already holds as many open orders as it can. Cancel one of them and try again.',
+  });
+  expect(notice('CommandRefused', { txType: 'htlcPayment', reason: 'SOME_NEW_CODE:1' })?.text)
+    .toBe('Payment was not sent. Your money stays where it was. The exact reason is in Activity.');
+  expect(notice('CommandRefused', { txType: 'j_event_claim', reason: 'late' })).toBeNull();
+  expect(notice('PaymentSent', { targetEntityId: 'bob', tokenId: 1, amount: 5n })?.text).toBe('Payment sent: 5 T1.');
+  expect(notice('PaymentFailed', { targetEntityId: 'bob', tokenId: 1, amount: 5n, reason: 'insufficient_capacity' })?.text)
+    .toBe('Payment of 5 T1 was not sent. You do not have that much free in this account. Your money stays where it was.');
+
+  expect(notice('SwapFilled', { ...fill, closed: false })?.text).toBe('Order filled: 60 T1 → 29 T2. 40 T1 is still in the order.');
+  expect(notice('SwapFilled', { ...fill, closed: true })?.text).toBe('Order filled: 60 T1 → 29 T2. The other 40 T1 is free again.');
+  expect(notice('SwapFilled', { ...fill, entityId: 'hub', closed: true })).toBeNull();
+  expect(notice('SwapClosed', { ...order, reason: 'cancel_request' })).toMatchObject({ kind: 'info', text: 'Order cancelled. 40 T1 is free again.' });
+  expect(notice('SwapClosed', { ...order, reason: 'outside-anchor-band:12' })).toMatchObject({
+    kind: 'danger',
+    text: 'The hub closed your order without a trade. Its price is too far from the market. 40 T1 is free again.',
+  });
+
+  const cross = { orderId: 'x1', sourceTokenId: 1, sourceAmount: 60n, targetTokenId: 2, targetAmount: 30n };
+  expect(notice('CrossSwapClosed', { ...cross, leg: 'target' })?.text).toBe('Swap across networks finished. You received 30 T2 here.');
+  expect(notice('CrossSwapClosed', { ...cross, leg: 'source', sourceAmount: 0n, targetAmount: 0n })?.text)
+    .toBe('Order across networks closed without a trade. The money in it is free again.');
 });

@@ -111,3 +111,39 @@ test('a withdrawal is reviewed before it is signed and leaves a receipt with its
     await expect(page.getByTestId('activity-row').filter({ hasText: 'Withdrew' })).toHaveCount(1);
   } finally { provider.destroy(); }
 });
+
+test('a transfer to another address shows its transaction before the chain confirms it', { tag: '@functional' }, async ({ page, baseURL }) => {
+  test.setTimeout(90_000);
+  const provider = privateChain(baseURL);
+  try {
+    await enterStack(page);
+    await fundThroughAssets(page, 'erc20', expect);
+    const recipient = '0x00000000000000000000000000000000000b0b5e';
+    await openMove(page, 'external', 'external');
+    await page.getByTestId('move-amount').fill('10');
+    await page.getByTestId('move-external-recipient').fill(recipient);
+    await page.getByTestId('move-now').click();
+    await provider.send('evm_setAutomine', [false]);
+    await provider.send('evm_setIntervalMining', [0]);
+    await flowStep('Send 10 USDC while the chain makes no blocks.');
+    await page.getByTestId('withdraw-confirm').click();
+    const receipt = page.getByTestId('withdraw-receipt');
+    const shown = receipt.locator('.kv').filter({ hasText: 'Transaction' }).locator('[title^="0x"]');
+    await expect(shown).toBeVisible({ timeout: 20_000 });
+    await expect(receipt).toContainText('Do not send it again');
+    const txHash = (await shown.getAttribute('title'))!.slice(0, 66);
+    expect(await provider.getTransactionReceipt(txHash)).toBeNull();
+    await flowStep('Let the chain confirm it.');
+    await provider.send('evm_setIntervalMining', [1]);
+    await expect(receipt).toContainText('Sent from your address · done', { timeout: 20_000 });
+    expect((await provider.getTransactionReceipt(txHash))?.status).toBe(1);
+    expect((await readRoutes(page, recipient)).foreign).toBe('10000000');
+    await flowStep('Find the transfer in Activity.');
+    await page.getByTestId('withdraw-done').click();
+    await page.getByTestId('nav-activity').locator('visible=true').first().click();
+    await expect(page.getByTestId('activity-row').filter({ hasText: 'Sent from your address' })).toHaveCount(1);
+  } finally {
+    await provider.send('evm_setIntervalMining', [1]);
+    provider.destroy();
+  }
+});

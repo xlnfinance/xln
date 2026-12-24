@@ -101,9 +101,8 @@ export function Shell({ children }: { children: ReactNode }) {
       ...(batches?.recoveryBatches ?? []),
     ]);
   }, [wallet.entityId, batches]);
-  const clearToasts = useApp(s => s.clearToasts);
-  // A toast belongs to the screen that raised it.
-  useEffect(() => clearToasts(), [pathname, clearToasts]);
+  const clearScreenToasts = useApp(s => s.clearScreenToasts);
+  useEffect(() => clearScreenToasts(), [pathname, clearScreenToasts]);
 
   const content = (
     <>

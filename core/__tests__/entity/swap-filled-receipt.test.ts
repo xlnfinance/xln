@@ -36,17 +36,67 @@ test('committed exact fills emit scoped receipt however small the share', () => 
         entityId: maker,
         counterpartyId: hub,
         offerId: 'filled',
+        makerEntityId: maker,
         accountHeight: 8,
         accountFrameHash: filled.stateHash,
+        giveTokenId: 1,
+        wantTokenId: 2,
         giveAmount: 1n,
         wantAmount: 2n,
+        feeAmount: 0n,
+        remainingGiveAmount: 99_999n,
+        closed: false,
       },
     },
   ]);
 });
 
-test('committed cancellation without execution never emits a fill receipt', () => {
+test('a close without execution is told with its reason and never as a fill', () => {
+  const closed = frame(swapResolveTx(offer, { cancelRemainder: true, comment: 'post-only-reject:no fill' }));
   const effects: EntityCandidateEffect[] = [];
-  applyCommittedAccountFrameFollowups(state(), hub, frame(swapResolveTx(offer)), false, [], undefined, effects);
-  expect(effects).toEqual([]);
+  applyCommittedAccountFrameFollowups(state(), hub, closed, false, [], undefined, effects);
+  expect(effects).toEqual([
+    {
+      kind: 'runtimeEvent',
+      eventName: 'SwapClosed',
+      data: {
+        entityId: maker,
+        counterpartyId: hub,
+        offerId: 'filled',
+        makerEntityId: maker,
+        accountHeight: 8,
+        accountFrameHash: closed.stateHash,
+        giveTokenId: 1,
+        wantTokenId: 2,
+        remainingGiveAmount: 100_000n,
+        closed: true,
+        reason: 'post-only-reject:no fill',
+      },
+    },
+  ]);
+});
+
+test('a direct or trusted payment is told as sent by its payer only, when its own leg commits', () => {
+  const payee = `0x${'88'.repeat(32)}`;
+  const leg = (fromEntityId: string, toEntityId: string, route: string[]): AccountFrame => frame({
+    type: 'direct_payment',
+    data: {
+      tokenId: 1, amount: 7n, route, fromEntityId, toEntityId, deliveryMode: 'trusted', trustedGatewayEntityId: hub,
+    },
+  });
+  const effects: EntityCandidateEffect[] = [];
+  applyCommittedAccountFrameFollowups(state(), hub, leg(maker, hub, [hub, payee]), true, [], undefined, effects);
+  expect(effects).toEqual([
+    {
+      kind: 'runtimeEvent',
+      eventName: 'PaymentSent',
+      data: {
+        entityId: maker, counterpartyId: hub, targetEntityId: payee, tokenId: 1, amount: 7n, deliveryMode: 'trusted',
+      },
+    },
+  ]);
+  const gateway: EntityCandidateEffect[] = [];
+  const hubState = { ...state(), entityId: hub };
+  applyCommittedAccountFrameFollowups(hubState, payee, leg(hub, payee, [payee]), true, [], undefined, gateway);
+  expect(gateway).toEqual([]);
 });

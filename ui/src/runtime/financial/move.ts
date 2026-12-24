@@ -285,17 +285,29 @@ export function buildMoveTxs(self: string, intent: MoveIntent, mode: MoveMode): 
 	return txs;
 }
 
-export async function submitMove(entityId: string, signerId: string, intent: MoveIntent, mode: MoveMode): Promise<void> {
+/** A direct transfer has its transaction at once; every other route gets one later, with its batch. */
+export type SentMove = { txHash: string | null };
+
+export async function submitMove(entityId: string, signerId: string, intent: MoveIntent, mode: MoveMode): Promise<SentMove> {
 	const { withPerfWatchdog } = await import('../perf-watchdog');
 	return withPerfWatchdog(`move_${intent.from}_to_${intent.to}`, async () => {
 		if (isExternalTransferMoveRoute(intent.from, intent.to)) {
 			if (mode === 'draft') throw new Error('DIRECT_JURISDICTION_TRANSFER_NO_DRAFT');
+			const [{ sendDirectTransfer }, { getEmbeddedEnv }] = await Promise.all([import('./direct-transfers'), import('../adapter')]);
 			const jadapter = await hostedJAdapter(entityId, signerId);
-			await jadapter.transferErc20(await signerPrivateKey(signerId), intent.tokenAddress, intent.externalRecipient, intent.amount);
-			return;
+			const txHash = await sendDirectTransfer(jadapter, await signerPrivateKey(signerId), intent.tokenAddress, {
+				entityId: normalizeId(entityId),
+				signerId,
+				address: normalizeId(intent.externalRecipient),
+				tokenId: intent.tokenId,
+				amount: intent.amount,
+				height: getEmbeddedEnv()?.state.height ?? 0,
+			});
+			return { txHash };
 		}
 		const { sendEntityTxs } = await import('../tx');
 		await sendEntityTxs(entityId, signerId, buildMoveTxs(entityId, intent, mode));
+		return { txHash: null };
 	});
 }
 

@@ -6,7 +6,8 @@ import { MovementDetail } from './history/MovementDetail';
 import { useApp } from '../runtime/store';
 import { formatAmount, formatExactMoney } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
-import { foreignRecipient, isUnknownEntity, nativeGasAsset, networkAddress, type MoveIntent } from '../runtime/financial/move';
+import { foreignRecipient, isUnknownEntity, nativeGasAsset, networkAddress, type MoveIntent, type SentMove } from '../runtime/financial/move';
+import { directTransferMovement, useDirectTransfers } from '../runtime/financial/direct-transfers';
 import { useMovements } from '../runtime/financial/movements';
 import { displayEntityName, type WalletView } from '../runtime/views';
 
@@ -33,16 +34,35 @@ export function UnknownEntityNote() {
 	return <p className="note" role="alert" style={{ color: 'var(--dispute)' }} data-testid="unknown-entity">This wallet has never seen this entity ID. If it is wrong, your money is lost. Compare every character with the ID that the receiver gave you.</p>;
 }
 
+/** A direct transfer has its transaction from the first moment; the chain only has to confirm it. */
+function DirectTransferReceipt({ wallet, txHash, onClose }: { wallet: WalletView; txHash: string; onClose: () => void }) {
+	const transfer = useDirectTransfers(wallet.entityId).find(entry => entry.txHash === txHash);
+	const movement = transfer ? directTransferMovement(transfer) : null;
+	return (
+		<>
+			{movement ? <MovementDetail movement={movement} names={wallet.names} entityId={wallet.entityId} /> : (
+				<>
+					<div className="kv"><span className="k">Transaction</span><span className="v"><CopyId value={txHash} label="Transaction hash" /></span></div>
+					<p className="note" role="alert">Your transfer was sent, but this device could not save it for Activity. Copy the transaction hash and do not send it again.</p>
+				</>
+			)}
+			{transfer?.state === 'sent' ? <p className="note" role="status">Waiting for the network to confirm. Do not send it again: this transfer stays in Activity.</p> : null}
+			{movement?.detail ? <p className="note" role="alert">{movement.detail}</p> : null}
+			<button type="button" className="btn primary" onClick={onClose} data-testid="withdraw-done">Done</button>
+		</>
+	);
+}
+
 /** Everything a person must check before money leaves for somebody else, then the receipt of what left to an address. */
 export function WithdrawSheet({ wallet, intent, busy, onConfirm, onClose }: {
 	wallet: WalletView;
 	intent: MoveIntent;
 	busy: boolean;
-	/** Resolves true once the runtime accepted the signed withdrawal. */
-	onConfirm: () => Promise<boolean>;
+	/** Resolves once the money is on its way, with the transaction of a direct transfer; null when nothing was sent. */
+	onConfirm: () => Promise<SentMove | null>;
 	onClose: (sent: boolean) => void;
 }) {
-	const [sentAtHeight, setSentAtHeight] = useState<number | null>(null);
+	const [sent, setSent] = useState<(SentMove & { height: number }) | null>(null);
 	// The form behind the sheet resets after a send; the receipt keeps following the reviewed address.
 	const [reviewed] = useState(intent);
 	const native = useApp(s => s.externalWallet?.native ?? null);
@@ -57,12 +77,15 @@ export function WithdrawSheet({ wallet, intent, busy, onConfirm, onClose }: {
 			return;
 		}
 		const height = useApp.getState().height;
-		if (await onConfirm()) setSentAtHeight(height);
+		const move = await onConfirm();
+		if (move) setSent({ ...move, height });
 	};
 	const direct = reviewed.from === 'external' && reviewed.to === 'external';
-	if (sentAtHeight !== null) return (
+	if (sent) return (
 		<Sheet title={direct ? 'Transfer' : 'Withdrawal'} testId="withdraw-receipt" onClose={() => onClose(true)}>
-			<WithdrawReceipt wallet={wallet} recipient={reviewed.externalRecipient} sentAtHeight={sentAtHeight} onClose={() => onClose(true)} />
+			{sent.txHash
+				? <DirectTransferReceipt wallet={wallet} txHash={sent.txHash} onClose={() => onClose(true)} />
+				: <WithdrawReceipt wallet={wallet} recipient={reviewed.externalRecipient} sentAtHeight={sent.height} onClose={() => onClose(true)} />}
 		</Sheet>
 	);
 	return (

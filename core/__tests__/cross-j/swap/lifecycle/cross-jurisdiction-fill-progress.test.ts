@@ -39,7 +39,7 @@ import {
 } from '../../../../books/swap';
 import { replaceOrderbookPair } from '../../../../books/swap/order-index';
 import { normalizeSwapOfferForOrderbook, swapKey } from '../../../../books/swap/swap-execution';
-import type { EntityInput, EntityState } from '../../../../entity/types';
+import type { EntityCandidateEffect, EntityInput, EntityState } from '../../../../entity/types';
 import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
 import {
   addr,
@@ -386,6 +386,7 @@ describe('cross-j ratio-only fill progress', () => {
     state.timestamp = NOW;
     state.crossJurisdictionSwaps?.set(prepared.orderId, { ...prepared, status: 'resting' });
     const outputs: EntityInput[] = [];
+    const told: EntityCandidateEffect[] = [];
     const handled = applyCommittedCrossJurisdictionAccountTxFollowup(
       state,
       sourceHub,
@@ -393,11 +394,23 @@ describe('cross-j ratio-only fill progress', () => {
       outputs,
       NOW,
       [],
+      told,
     );
     expect(handled).toBe(true);
     const route = state.crossJurisdictionSwaps!.get(prepared.orderId)!;
     expect(route.status).toBe('settled');
-    expect(getCrossJurisdictionCommittedFillAmounts(route).filledSourceAmount).toBe(filledSource);
+    const committed = getCrossJurisdictionCommittedFillAmounts(route);
+    expect(committed.filledSourceAmount).toBe(filledSource);
+    // The mirror is forgotten later, so the person learns the traded part from this event.
+    expect(told).toMatchObject([{
+      kind: 'runtimeEvent',
+      eventName: 'CrossSwapClosed',
+      data: {
+        entityId: sourceUser, counterpartyId: sourceHub, orderId: prepared.orderId, leg: 'source',
+        sourceJurisdiction: prepared.source.jurisdiction, sourceAmount: filledSource,
+        targetJurisdiction: prepared.target.jurisdiction, targetAmount: committed.filledTargetAmount,
+      },
+    }]);
     expect(outputs).toEqual([]);
   });
 });

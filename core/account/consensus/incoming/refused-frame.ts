@@ -151,6 +151,22 @@ const wasRetriedAfterRefusal = (account: AccountReplica): boolean =>
   && account.lastRollbackFrameHash?.toLowerCase() === account.counterpartyDisputeHash?.toLowerCase()
   && Number(account.counterpartyDisputeProofNonce ?? 0) + 1 === Number(account.currentDisputeProofNonce ?? 0);
 
+/** The peer refuses for good what this frame carries. The frame goes, and each part is handed on with the reason. */
+const evictPeerRefusedFrame = (account: AccountReplica, events: string[]): HandleAccountInputResult => {
+  const { failedDirectPayments, failedHtlcLocks, refusedTransactions } = evictRefusedPendingFrame(
+    account,
+    events,
+    'ACCOUNT_CREDIT_POLICY_PEER_REFUSED',
+  );
+  return accountInputApplied({
+    events,
+    pendingFrameWithdrawn: true,
+    ...(failedDirectPayments.length > 0 ? { failedDirectPayments } : {}),
+    ...(failedHtlcLocks.length > 0 ? { failedHtlcLocks } : {}),
+    ...(refusedTransactions.length > 0 ? { refusedTransactions } : {}),
+  });
+};
+
 /** Undefined when this proof does not refuse our pending frame. */
 export const withdrawRefusedFrame = (
   jurisdictions: AccountJurisdictionView,
@@ -209,19 +225,7 @@ export const withdrawRefusedFrame = (
     && creditRefusable
     && (pendingNonce === undefined || proof.nonce > pendingNonce)
   ) {
-    if (localIsLeft || retriedAfterRefusal) {
-      const { failedDirectPayments, failedHtlcLocks } = evictRefusedPendingFrame(
-        account,
-        events,
-        'ACCOUNT_CREDIT_POLICY_PEER_REFUSED',
-      );
-      return accountInputApplied({
-        events,
-        pendingFrameWithdrawn: true,
-        ...(failedDirectPayments.length > 0 ? { failedDirectPayments } : {}),
-        ...(failedHtlcLocks.length > 0 ? { failedHtlcLocks } : {}),
-      });
-    }
+    if (localIsLeft || retriedAfterRefusal) return evictPeerRefusedFrame(account, events);
     // RIGHT can hit isBelowRefusal once when an older copy bumped LEFT's nonce.
     // Roll back once to re-sign at proof.nonce + 1; a second refusal evicts.
     account.lastRollbackFrameHash = proof.hash;
@@ -231,19 +235,7 @@ export const withdrawRefusedFrame = (
     && pending.accountTxs.some(isClockCreditRefusableAccountTx)
     && (pendingNonce === undefined || proof.nonce > pendingNonce)
   ) {
-    if (retriedAfterRefusal) {
-      const { failedDirectPayments, failedHtlcLocks } = evictRefusedPendingFrame(
-        account,
-        events,
-        'ACCOUNT_CREDIT_POLICY_PEER_REFUSED',
-      );
-      return accountInputApplied({
-        events,
-        pendingFrameWithdrawn: true,
-        ...(failedDirectPayments.length > 0 ? { failedDirectPayments } : {}),
-        ...(failedHtlcLocks.length > 0 ? { failedHtlcLocks } : {}),
-      });
-    }
+    if (retriedAfterRefusal) return evictPeerRefusedFrame(account, events);
     // First refusal may be clock skew; persist the proof hash so a second
     // refusal after re-signing evicts request_collateral instead of looping.
     account.lastRollbackFrameHash = proof.hash;

@@ -141,6 +141,12 @@ export async function verifyRelaySilence(
   await expect(book).toHaveAttribute('data-status', 'live');
   await expect(book.getByTestId('book-row-ask')).toHaveCount(10);
   await expect(book.getByTestId('book-row-bid')).toHaveCount(10);
+  await flowStep('The connection closes: the book connects again by itself.');
+  const { marketConnections } = transport.evidence();
+  transport.drop();
+  await expect.poll(() => transport.evidence().marketConnections).toBeGreaterThan(marketConnections);
+  await expect(book).toHaveAttribute('data-status', 'live');
+  await expect(book.getByTestId('book-row-ask')).toHaveCount(10);
   expect(await readAccount(page, hubId)).toEqual(before);
   expect(await readOrders(page, hubId)).toEqual(orders);
   expect(transport.evidence().errors).toEqual([]);

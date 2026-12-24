@@ -13,7 +13,7 @@ import {
   isCrossJurisdictionTerminalStatus,
 } from '../../../../extensions/cross-j';
 import { createEmptyEnv } from '../../../../runtime';
-import type { EntityInput } from '../../../../entity/types';
+import type { EntityCandidateEffect, EntityInput } from '../../../../entity/types';
 import {
   addr,
   entity,
@@ -134,7 +134,10 @@ test('only an explicit cancel closes an unfilled pair, however old the order is'
     expect(account.state.pulls?.size).toBe(0);
     expect(computeAccountStateRoot(account.state)).not.toBe(beforeRoot);
     const outputs: EntityInput[] = [];
-    applyCommittedCrossJurisdictionAccountTxFollowup(state, peer, tx, outputs, state.timestamp, []);
+    const told: EntityCandidateEffect[] = [];
+    applyCommittedCrossJurisdictionAccountTxFollowup(state, peer, tx, outputs, state.timestamp, [], told);
+    // Only the user's own record tells a person how the order ended.
+    expect(told).toEqual([]);
     expect(isCrossJurisdictionTerminalStatus(state.crossJurisdictionSwaps?.get(route.orderId)?.status)).toBe(true);
   }
   expect(readEntityFrameEventMessages(cleared.newState)).toContain(

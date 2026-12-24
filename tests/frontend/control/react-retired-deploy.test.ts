@@ -45,6 +45,7 @@ test('a retired testnet deploy drops React chain state and keeps vault keys and 
     'xln-ui-protection:alice': 'appointments of the old chain',
     'xln-ui-recovery': 'old tower',
     'xln-ui-backups': 'backup of the old chain',
+    'xln-ui-direct-transfers': 'transfer on the old chain',
     'other-app': 'keep',
   });
   const deleted: string[] = [];

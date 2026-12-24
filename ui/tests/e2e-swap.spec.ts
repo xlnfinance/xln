@@ -171,6 +171,7 @@ async function swapAndLock(page: Page, screenshot: string) {
   await giveInput.fill(validGive);
   await expect(submit).toBeEnabled();
   await submit.dblclick();
+  await expect(page.getByText(/^Order filled: [\d.,]+ USDC → [\d.,]+ WETH\./)).toBeVisible({ timeout: 15_000 });
   await expect
     .poll(async () => BigInt((await readAccount(page, hubId)).weth), { timeout: 15_000 })
     .toBeGreaterThan(0n);

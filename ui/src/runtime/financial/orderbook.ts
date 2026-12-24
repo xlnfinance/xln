@@ -90,6 +90,8 @@ function relayLevels(levels: MarketSideLevel[], ownEntityId: string, lotScale: b
 
 const RELAY_STALE_MS = 15_000;
 const RELAY_HANDSHAKE_CLOSE_GRACE_MS = 1_000;
+const RELAY_RETRY_FIRST_MS = 1_000;
+const RELAY_RETRY_LONGEST_MS = 30_000;
 
 /** One current relay subscription for the selected hub and pair. */
 function useRelayBook(input: {
@@ -118,11 +120,14 @@ function useRelayBook(input: {
       setError(resolution.unavailableReason || 'RELAY_URL_UNAVAILABLE');
       return;
     }
-    let cancelled = false;
+    const url = resolution.url;
+    let socket: WebSocket | null = null;
     let seq = 0;
+    let failures = 0;
+    let silent = false;
     let deadline: ReturnType<typeof setTimeout> | undefined;
+    let retry: ReturnType<typeof setTimeout> | undefined;
     const unavailable = (reason: string) => {
-      if (cancelled) return;
       clearTimeout(deadline);
       setSnapshot(null);
       setStatus('unavailable');
@@ -131,81 +136,22 @@ function useRelayBook(input: {
     // Expiry must render even when the relay sends nothing and no other state changes.
     const awaitResponse = (remainingMs: number) => {
       clearTimeout(deadline);
-      deadline = setTimeout(
-        () => unavailable('The market feed is not responding. Waiting for fresh prices.'),
-        remainingMs,
-      );
+      silent = false;
+      deadline = setTimeout(() => {
+        silent = true;
+        unavailable('The market feed is not responding. Waiting for fresh prices.');
+      }, remainingMs);
     };
-    setStatus('syncing');
-    setError(null);
-    const socket = new WebSocket(resolution.url);
-    awaitResponse(RELAY_STALE_MS);
-    socket.onopen = () => {
-      if (cancelled) {
-        clearTimeout(deadline);
-        socket.close();
-        return;
-      }
-      socket.send(
-        encodeMarketWireMessage({
-          type: 'market_subscribe',
-          id: `market_sub_${Date.now()}_${++seq}`,
-          replace: true,
-          hubEntityIds: [input.hubId],
-          pairs: [input.pairId],
-          depth: input.depth,
-        }),
-      );
-    };
-    socket.onmessage = event => {
-      if (cancelled) return;
-      // The market wire is tagged JSON text; the decoder parses it itself. Binary frames are not market messages.
-      if (typeof event.data !== 'string') return;
-      let message: ReturnType<typeof decodeMarketWireResponse>;
-      try {
-        message = decodeMarketWireResponse(event.data);
-      } catch (decodeError) {
-        unavailable(decodeError instanceof Error ? decodeError.message : String(decodeError));
-        return;
-      }
-      if (message.type === 'market_snapshot') {
-        const payload = selectRelaySnapshot(message.payload, input.hubId, input.pairId);
-        if (!payload) return;
-        const remainingMs = Math.min(RELAY_STALE_MS, RELAY_STALE_MS - (Date.now() - payload.updatedAt));
-        if (remainingMs <= 0) {
-          unavailable('The market prices are out of date. Waiting for fresh prices.');
-          return;
-        }
-        awaitResponse(remainingMs);
-        setSnapshot(payload);
-        setError(null);
-        setStatus('live');
-      } else if (message.type === 'market_status') {
-        clearTimeout(deadline);
-        setSnapshot(null);
-        setError(null);
-        setStatus('no-market');
-      } else if (message.type === 'error') {
-        unavailable(message.error);
-      }
-    };
-    socket.onerror = () => unavailable('The market connection failed. Reopen Swap to reconnect.');
-    socket.onclose = () => {
-      clearTimeout(deadline);
-      unavailable('The market connection closed. Reopen Swap to reconnect.');
-    };
-    return () => {
-      cancelled = true;
-      clearTimeout(deadline);
-      if (socket.readyState === WebSocket.CONNECTING) {
+    const release = (unused: WebSocket | null) => {
+      if (unused?.readyState === WebSocket.CONNECTING) {
         // A market switch or Strict Mode cleanup can precede the opening handshake.
         // Let onopen close the unused socket, with a deadline if the relay never answers.
-        deadline = setTimeout(() => socket.close(), RELAY_HANDSHAKE_CLOSE_GRACE_MS);
+        setTimeout(() => unused.close(), RELAY_HANDSHAKE_CLOSE_GRACE_MS);
         return;
       }
-      if (socket.readyState !== WebSocket.OPEN) return;
+      if (unused?.readyState !== WebSocket.OPEN) return;
       try {
-        socket.send(
+        unused.send(
           encodeMarketWireMessage({
             type: 'market_unsubscribe',
             id: `market_unsub_${Date.now()}`,
@@ -213,8 +159,93 @@ function useRelayBook(input: {
           }),
         );
       } finally {
-        socket.close();
+        unused.close();
       }
+    };
+    const connect = () => {
+      clearTimeout(retry);
+      const previous = socket;
+      const current = new WebSocket(url);
+      socket = current;
+      release(previous);
+      awaitResponse(RELAY_STALE_MS);
+      current.onopen = () => {
+        if (socket !== current) {
+          current.close();
+          return;
+        }
+        current.send(
+          encodeMarketWireMessage({
+            type: 'market_subscribe',
+            id: `market_sub_${Date.now()}_${++seq}`,
+            replace: true,
+            hubEntityIds: [input.hubId],
+            pairs: [input.pairId],
+            depth: input.depth,
+          }),
+        );
+      };
+      current.onmessage = event => {
+        if (socket !== current) return;
+        // The market wire is tagged JSON text; the decoder parses it itself. Binary frames are not market messages.
+        if (typeof event.data !== 'string') return;
+        let message: ReturnType<typeof decodeMarketWireResponse>;
+        try {
+          message = decodeMarketWireResponse(event.data);
+        } catch (decodeError) {
+          unavailable(decodeError instanceof Error ? decodeError.message : String(decodeError));
+          return;
+        }
+        if (message.type === 'market_snapshot') {
+          const payload = selectRelaySnapshot(message.payload, input.hubId, input.pairId);
+          if (!payload) return;
+          const remainingMs = Math.min(RELAY_STALE_MS, RELAY_STALE_MS - (Date.now() - payload.updatedAt));
+          if (remainingMs <= 0) {
+            unavailable('The market prices are out of date. Waiting for fresh prices.');
+            return;
+          }
+          failures = 0;
+          awaitResponse(remainingMs);
+          setSnapshot(payload);
+          setError(null);
+          setStatus('live');
+        } else if (message.type === 'market_status') {
+          failures = 0;
+          clearTimeout(deadline);
+          setSnapshot(null);
+          setError(null);
+          setStatus('no-market');
+        } else if (message.type === 'error') {
+          unavailable(message.error);
+        }
+      };
+      current.onerror = () => {
+        if (socket === current) unavailable('The market connection failed. Connecting again.');
+      };
+      current.onclose = () => {
+        if (socket !== current) return;
+        unavailable('The market connection closed. Connecting again.');
+        retry = setTimeout(connect, Math.min(RELAY_RETRY_LONGEST_MS, RELAY_RETRY_FIRST_MS * 2 ** failures++));
+      };
+    };
+    // A sleeping phone loses the connection, often without a word. Nobody should wait for the next attempt then.
+    const wake = () => {
+      const lost = silent || (socket !== null && socket.readyState > WebSocket.OPEN);
+      if (document.visibilityState !== 'visible' || !lost) return;
+      failures = 0;
+      connect();
+    };
+    setStatus('syncing');
+    setError(null);
+    connect();
+    document.addEventListener('visibilitychange', wake);
+    return () => {
+      const last = socket;
+      socket = null;
+      clearTimeout(deadline);
+      clearTimeout(retry);
+      document.removeEventListener('visibilitychange', wake);
+      release(last);
     };
   }, [input.enabled, input.hubId, input.relayUrl, input.pageLocation, input.pairId, input.depth]);
 

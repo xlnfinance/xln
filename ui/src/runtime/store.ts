@@ -306,8 +306,10 @@ type AppState = {
   lastFailure: string;
   setLastFailure: (message: string) => void;
   dismissToast: (id: number) => void;
-  /** Drop every toast: a route change or a committed receipt supersedes them. The Toasts view times the rest. */
+  /** Drop every toast: they speak of the Entity that is left. The Toasts view times the rest. */
   clearToasts: () => void;
+  /** A toast belongs to the screen that raised it. One with a key tells how something ended that outlives the screen. */
+  clearScreenToasts: () => void;
 };
 
 export const useApp = create<AppState>((set, get) => ({
@@ -514,6 +516,7 @@ export const useApp = create<AppState>((set, get) => ({
   },
   dismissToast: id => set({ toasts: get().toasts.filter(t => t.id !== id) }),
   clearToasts: () => set({ toasts: [] }),
+  clearScreenToasts: () => set({ toasts: get().toasts.filter(toast => toast.key) }),
 }));
 
 registerPerfAppSnapshotReader(() => {

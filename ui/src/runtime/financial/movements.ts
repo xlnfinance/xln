@@ -8,6 +8,7 @@ export const USER_ACTIVITY_TYPES = ['payment', 'htlc', 'swap', 'cross_swap', 'le
 export { walletMovements } from './movement-projection';
 export type { Movement } from './movement-projection';
 import { walletMovements, type Movement } from './movement-projection';
+import { useDirectTransfers, withDirectTransfers } from './direct-transfers';
 
 type ActivityPage = {
 	events?: RuntimeActivityEvent[];
@@ -36,9 +37,14 @@ export function useMovements(
 	const query = useMemo(() => ({ ...filters, limit, types: [...types], ...(entityId ? { entityId } : {}) }), [entityId, limit, types, filters]);
 	const page = useAdapterRead<ActivityPage>(entityId ? 'activity' : null, query);
 	const accountsKey = accountIds.join(',');
-	const movements = useMemo(
+	const recorded = useMemo(
 		() => walletMovements(page.data?.events ?? [], entityId, accountsKey ? accountsKey.split(',') : []),
 		[page.data, entityId, accountsKey],
+	);
+	const direct = useDirectTransfers(types.includes('j_batch') ? entityId : null);
+	const movements = useMemo(
+		() => (page.data ? withDirectTransfers(recorded, direct, query, page.data.nextBeforeHeight ?? null) : recorded),
+		[page.data, recorded, direct, query],
 	);
 	return {
 		movements,

@@ -27,6 +27,7 @@ import { useApp } from '../runtime/store';
 import { DELIVERY_OPTIONS, eligibleRoutes, quotePaymentRoutes, routeModeError, submitPayment, type PaymentRouteQuote } from '../runtime/financial/payments';
 import { amountInputText, formatExactMoney, formatLimit, parseAmount, shortId, signableAmount } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
+import { LIMITS } from '@xln/core/config/constants';
 import { displayEntityName, useWallet } from '../runtime/views';
 
 /** Re-ask a route quote that is retryable or found no route, with doubling delays up to the cap:
@@ -369,7 +370,11 @@ export function Pay() {
 	const chosen = manualUnavailable ? null : selected ?? eligible[0] ?? null;
 	const chosenPath = chosen && routeKey(chosen);
 	const timing = selected && timings.get(routeKey(selected));
-	const modeError = routeModeError(chosen, deliveryMode);
+	// A sealed payment carries its note in the envelope, which counts bytes: one letter can take four of them.
+	const noteError = (deliveryMode === 'instant' || deliveryMode === 'async')
+		&& new TextEncoder().encode(description.trim()).byteLength > LIMITS.MAX_ENTITY_HTLC_NOTE_LENGTH
+		? 'The note is too long for this delivery. Shorten it.' : null;
+	const modeError = noteError ?? routeModeError(chosen, deliveryMode);
 	const firstHop = chosen?.path[1] ?? null;
 	const hopAccount = firstHop ? (wallet.accounts.find(account => account.counterpartyId === firstHop) ?? null) : null;
 	const hopToken = hopAccount?.tokens.find(token => token.tokenId === tokenId) ?? null;
