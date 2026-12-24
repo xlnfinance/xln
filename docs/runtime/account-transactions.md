@@ -23,7 +23,7 @@ This folder owns bilateral account transaction application.
 
 ## Called by
 
-- `account-consensus.ts`
+- `core/account/consensus`
 - `entity/tx/handlers/account/index*.ts` followups that inspect committed account tx results
 
 ## Calls into

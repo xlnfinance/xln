@@ -26,14 +26,15 @@ Local viewer perspective (`iAmLeft = leftEntity === ourEntityId`) is permitted o
 
 ## 3. Four-site Account transition symmetry
 
-`account-consensus.ts` executes every `AccountTx` through identical deterministic inputs `(draftReplica, tx, byLeft, frameTimestamp, frameHeight, isValidation)` across all four lifecycle sites:
+`core/account/consensus` executes every `AccountTx` through identical deterministic inputs `(draftReplica, tx, byLeft, frameTimestamp, frameJHeight, isValidation)` across all four lifecycle sites:
 
 1. **Proposer validation** (draft clone): `byLeft = (leftEntity === proposerEntity)`
-2. **Proposer commit** (live replica): `byLeft = pendingFrame.byLeft`
+2. **Proposer commit** (live replica): `byLeft = pendingFrame.byLeft`. It may publish the candidate kept from
+   site 1 instead of a second execution, after its `AccountStateRoot` is checked against the frame.
 3. **Receiver validation** (draft clone): `byLeft = receivedFrame.byLeft`
 4. **Receiver commit** (live replica): `byLeft = receivedFrame.byLeft`
 
-Identical prior `AccountState` plus identical `(tx, byLeft, frameTimestamp, frameHeight)` yields byte-identical `AccountStateRoot` on both Entities.
+Identical prior `AccountState` plus identical `(tx, byLeft, frameTimestamp, frameJHeight)` yields byte-identical `AccountStateRoot` on both Entities.
 
 ---
 

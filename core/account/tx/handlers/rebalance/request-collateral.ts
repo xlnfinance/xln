@@ -157,7 +157,7 @@ export function handleRequestCollateral(
 
 /**
  * Check if an account needs auto-rebalance after frame commit.
- * Called from account-consensus.ts after RECEIVER-COMMIT.
+ * Called from core/account/consensus after RECEIVER-COMMIT.
  *
  * Returns mempool operations to queue if rebalance is needed.
  *

@@ -64,10 +64,12 @@ const WS_STRING_FIELD_MAX_BYTES: Readonly<Record<string, number>> = {
 const utf8Encoder = new TextEncoder();
 
 /**
- * Transport is intentionally best-effort. Do not add entity-input delivery
- * receipts or rejections here: bilateral Account ACK is the financial
- * completion protocol. A second acknowledgement layer creates conflicting
- * liveness state and must never prune Runtime outbox.
+ * Transport is intentionally best-effort. There is no positive delivery receipt
+ * for entity inputs, and none may be added: the bilateral Account ACK is the
+ * financial completion protocol and a second acknowledgement layer would create
+ * conflicting liveness state. An `error` frame whose `inReplyTo` names a sent
+ * input is only a negative signal: the relay did not reach the recipient, or the
+ * recipient refused the input. It says nothing about the financial outcome.
  */
 type RuntimeWsMessageType =
   | 'hello'
