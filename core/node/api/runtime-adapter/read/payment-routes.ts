@@ -67,12 +67,12 @@ export const findPaymentRoutes = async (
   const searchRoutes = () =>
     withRuntimeCommittedRead(env, async () => {
       const localReplica = fundingAccountId === undefined ? findLocalEntityReplica(env, sourceEntityId) : undefined;
-      const firstHopMaxCapacity = localReplica
+      const firstHopCapacity = localReplica
         ? (nextHop: string) => localAvailableOutboundCapacity(localReplica.state, nextHop, tokenId)
         : undefined;
       return env.gossip
         .getNetworkGraph()
-        .findPaths(sourceEntityId, targetEntityId, amount, tokenId, fundingAccountId, firstHopMaxCapacity);
+        .findPaths(sourceEntityId, targetEntityId, amount, tokenId, fundingAccountId, firstHopCapacity);
     });
   let routes = await searchRoutes();
   if (discovery === undefined && routes.length === 0 && env.infrastructure?.p2p?.ensureRoutes) {

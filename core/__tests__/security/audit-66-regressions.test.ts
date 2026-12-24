@@ -1342,7 +1342,7 @@ describe('Audit 66-item closing regressions', () => {
     expect(frame.inputDrained).toBe(true);
   });
 
-  test('RC7: PathFinder enforces firstHopMaxCapacity before counting toward maxRoutes', () => {
+  test('RC7: PathFinder enforces firstHopCapacity before counting toward maxRoutes', () => {
     const src = entityHex(0x61);
     const hUnfunded = entityHex(0x62);
     const hFunded = entityHex(0x63);

@@ -1,4 +1,6 @@
 import { expect, test } from 'bun:test';
+import { createDefaultDelta } from '../../../account/state/delta';
+import { floorProfileCapacity } from '../../../entity/profile/profile-descriptor';
 import { decodeRuntimeAdapterBrowserMessage } from '../../../node/api/runtime-adapter/codec';
 import { findPaymentRoutes } from '../../../node/api/runtime-adapter/read/payment-routes';
 import { startStandaloneRelayServer } from '../../../node/network/relay/standalone-server';
@@ -11,6 +13,7 @@ import {
   certifySingleSignerProfileFixture,
   deriveSingleSignerFixtureEntityId,
 } from '../../helpers/cryptographic-profile';
+import { makeAccount, putTestAccountDelta } from '../../helpers/cross-j';
 import { createEntityProposalFixture } from '../../helpers/entity-proposal-fixture';
 
 const payer = 'payment-discovery-payer';
@@ -65,6 +68,35 @@ test('local quotes work offline and respect the payer Account even when publishe
   await expect(findPaymentRoutes(env, local)).rejects.toThrow('no payment route');
   expect((await findPaymentRoutes(env, { ...local, fundingAccountId: hubId })).routes[0]?.path).toEqual(path);
   await expect(findPaymentRoutes(env, local)).rejects.toThrow('no payment route');
+});
+
+test('a wallet pays its whole balance although it publishes only two digits of it', async () => {
+  const balance = 267_605_690n;
+  const published = floorProfileCapacity(balance);
+  expect(published).toBe(260_000_000n);
+  const fixture = createEntityProposalFixture(payer, 1n, ['1']);
+  const { env, replica, signerId } = fixture.createValidator('1');
+  const account = makeAccount(fixture.entityId, hubId);
+  const payerIsLeft = account.state.leftEntity === fixture.entityId;
+  putTestAccountDelta(account, {
+    ...createDefaultDelta(query.tokenId), collateral: balance, ondelta: payerIsLeft ? balance : 0n,
+  });
+  replica.state.accounts = replica.state.accounts.updated(hubId, account);
+  env.state.eReplicas.set(`${fixture.entityId}:${signerId}`, replica);
+  env.gossip = createGossipLayer();
+  env.gossip.announce(signedProfile(payer, published));
+  for (const seed of [hub, payee]) env.gossip.announce(signedProfile(seed, balance * 10n));
+
+  const quote = async (amount: bigint, funding = {}) => (await findPaymentRoutes(env, {
+    ...query, amount: String(amount), discovery: 'local', ...funding,
+  })).routes[0];
+  // The Pay screen reads the fee of the whole balance first and takes it off the amount.
+  const fee = BigInt((await quote(balance, { fundingAccountId: hubId }))?.totalFee ?? 0);
+  expect(fee).toBeGreaterThan(0n);
+  const whole = await quote(balance - fee);
+  expect(whole?.path).toEqual(path);
+  expect(BigInt(whole?.senderAmount ?? 0)).toBeLessThanOrEqual(balance);
+  await expect(quote(balance)).rejects.toThrow('no payment route');
 });
 
 test('self-payment searches the wallet graph even when relay discovery is selected', async () => {
