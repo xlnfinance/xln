@@ -19,7 +19,7 @@ import { defaultAccountDisputeConfig } from '@xln/core/account/config/dispute-co
 import { gossipProfile, knownHubRole } from '../../runtime/financial/roles';
 import { automaticCollateralNote, collateralPolicyInputs, expectedHubFee } from '../../runtime/financial/collateral-policy';
 import { hasDollarRate } from '../../runtime/financial/prices';
-import { formatMoney, parseAmount, amountInputText, signableAmount } from '../../runtime/format';
+import { formatMoney, parseAmount, shortId, amountInputText, signableAmount } from '../../runtime/format';
 import { getTokenMeta } from '../../runtime/token-meta';
 import type { AccountView, WalletView } from '../../runtime/views';
 import type { RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
@@ -80,9 +80,11 @@ export function accountCandidates(wallet: WalletView, hubs: ReadonlyMap<string, 
     .map(id => {
       const hub = hubs.get(id);
       const terms = existing.has(id) ? 'Closed after a dispute, cannot be opened again' : counterpartyTerms(id);
+      const note = hub ? `${hubDirectoryLabel(hub)} · ${terms}` : terms;
       return entityChoice(
         { entityId: id, label: hub?.name || wallet.names.get(id) || 'No name', isHub: hub !== undefined || wallet.hubs.has(id) },
-        { note: hub ? `${hubDirectoryLabel(hub)} · ${terms}` : terms, refused: hub?.online === false ? 'This hub is offline' : undefined },
+        // The label of such a hub begins with "Offline", which is the reason.
+        { note, fact: shortId(id), refused: hub?.online === false ? note : undefined },
       );
     });
 }

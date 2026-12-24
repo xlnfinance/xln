@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
+import type { HubDirectoryEntry } from '@xln/frontend/lib/utils/onboarding/hub-directory';
 import type { WalletView } from '../../runtime/views';
 
 const ensureDom = () => {
@@ -133,8 +134,13 @@ test('a hub closed after a dispute stays in the picker with the reason, an open 
   } as unknown as WalletView;
   const html = renderToStaticMarkup(<OpenAccountSheet wallet={wallet} onClose={() => {}} />);
   expect(html).toContain('open-account-choice');
-  expect(accountCandidates(wallet, new Map()).map(({ name, note }) => [name, note]))
-    .toEqual([['Hub 1', 'Closed after a dispute, cannot be opened again']]);
+  // Two counterparties can have one name, so every row shows the id. An offline hub says so and keeps its fees.
+  const offline = { online: false, name: 'Hub 3' } as HubDirectoryEntry;
+  expect(accountCandidates(wallet, new Map([['0xbbbb'.padEnd(66, '0'), offline]])).map(({ name, note, fact, refused }) => [name, fact, note, refused]))
+    .toEqual([
+      ['Hub 3', '0xbbbb…0000', 'Offline · fees not published yet', 'Offline · fees not published yet'],
+      ['Hub 1', '0xdfcb…0000', 'Closed after a dispute, cannot be opened again', undefined],
+    ]);
   expect(existingAccountNote({ label: 'Hub 1', disputed: true, dispute: 'closed' })).toContain('went to your reserve');
   expect(existingAccountNote({ label: 'Hub 1', disputed: true, dispute: 'active' })).toContain('is in a dispute');
   expect(existingAccountNote({ label: 'Hub 2', disputed: false, dispute: 'none' })).toContain('already have an account');

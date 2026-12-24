@@ -46,6 +46,6 @@ export const accountChoices = (
   more?: (account: AccountView) => Pick<Choice<string>, 'note' | 'fact' | 'refused'>,
 ): Choice<string>[] =>
   accounts.map(account => entityChoice({ entityId: account.counterpartyId, label: account.label, isHub: account.isHub }, {
-    ...(account.disputed ? { note: 'In dispute' } : {}),
+    ...(account.disputed ? { note: `In dispute · ${shortId(account.counterpartyId)}` } : {}),
     ...more?.(account),
   }));
