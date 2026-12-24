@@ -9,6 +9,13 @@ const RAW_CODE = /[A-Z]{3,}_[A-Z]{3,}|0x[0-9a-f]{40}|HTTP \d{3}|\{"/;
 
 const open = (page: Page, tab: 'home' | 'settings') =>
   page.getByTestId(`nav-${tab}`).locator('visible=true').first().click();
+const expectNotBackedUp = (page: Page) =>
+  expect(page.getByTestId('home-backup-state')).toHaveText(NOT_BACKED_UP, { timeout: 30_000 });
+/** Home says that no backup exists. Security makes and checks one. */
+const openBackup = async (page: Page) => {
+  await expectNotBackedUp(page);
+  await page.getByTestId('home-sovereignty').click();
+};
 const online = (page: Page) =>
   expect(page.getByTestId('gate-stack')).toHaveAttribute('data-state', 'online', { timeout: 15_000 });
 
@@ -188,7 +195,7 @@ test('after a move to another network the owner saves a backup, clears the old d
 
   await flowStep('Open the wallet from its own state and save its backup file.');
   await page.getByRole('button', { name: 'Continue', exact: true }).click();
-  await page.getByRole('button', { name: NOT_BACKED_UP }).click({ timeout: 30_000 });
+  await openBackup(page);
   const download = page.waitForEvent('download');
   await page.getByTestId('evidence-export').click();
   await page.getByTestId('backup-check-file').setInputFiles(await (await download).path());
@@ -211,7 +218,7 @@ test('after a move to another network the owner saves a backup, clears the old d
   expect(await page.evaluate(async () => (await indexedDB.databases()).filter(({ name }) => name?.startsWith('level-js-db-0x')))).toEqual([]);
   await startSavedWalletAgain(page, 'Moved wallet');
   expect(await page.evaluate(() => localStorage.getItem('xln-ui-active-vault'))).toBe(vault);
-  await expect(page.getByRole('button', { name: NOT_BACKED_UP })).toBeVisible();
+  await expectNotBackedUp(page);
 });
 
 test('a new wallet shows its level, its missing backup and its own passphrase', { tag: '@functional' }, async ({ page }) => {
@@ -220,7 +227,7 @@ test('a new wallet shows its level, its missing backup and its own passphrase', 
   await page.goto('/');
   await online(page);
   await createWallet(page);
-  await expect(page.getByRole('button', { name: NOT_BACKED_UP })).toBeVisible();
+  await expectNotBackedUp(page);
   await expect(page.getByTestId('mode-simple')).toHaveAttribute('aria-pressed', 'true');
 
   await flowStep('Look at the security level in Settings.');
@@ -253,7 +260,7 @@ test('a new wallet shows its level, its missing backup and its own passphrase', 
 
   await flowStep('Download the backup file.');
   // Only a saved file or a tower receipt turns the one backup state.
-  await page.getByRole('button', { name: NOT_BACKED_UP }).click();
+  await openBackup(page);
   const download = page.waitForEvent('download');
   await page.getByTestId('evidence-export').click();
   const file = await download;
