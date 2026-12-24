@@ -94,6 +94,7 @@ fn field_name(tag: u8) -> Option<&'static str> {
         38 => "lending",
         39 => "pendingSelfContinuations",
         40 => "accountCreditPolicies",
+        43 => "observers",
         // Tree-backed fields 12, 13, 28, 30 and 31 never appear as scalar
         // rows; 32, 33, 41 and 42 were retired.
         _ => return None,

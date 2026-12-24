@@ -302,8 +302,8 @@ export type RuntimeTx =
         profileName?: string;
         position?: { x: number; y: number; z: number; jurisdiction?: string };
         /**
-         * Set for a seat that joins a board by invitation: 1 when the company has a certified frame, else 0. With 1
-         * the seat signs nothing before it has the books of such a frame (entity/consensus/authority/member-sync.ts).
+         * Set for a seat or an observer that joins by invitation: 1 when the company has a certified frame, else 0. With
+         * 1 it signs nothing before it has the full state after such a frame (entity/consensus/authority/member-sync.ts).
          */
         signsFrom?: number;
       };

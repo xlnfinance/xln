@@ -1,4 +1,5 @@
 import { MAX_BOARD_DIRECTORS, type BoardDirectorDraft } from '../../runtime/financial/boardroom';
+import { shortId } from '../../runtime/format';
 
 type BoardDraftEditorProps = {
 	title: string;
@@ -8,6 +9,8 @@ type BoardDraftEditorProps = {
 	onDirectorsChange: (next: BoardDirectorDraft[]) => void;
 	onThresholdChange: (next: string) => void;
 	keepFirst?: boolean;
+	/** The people whom this board can elect. Without the list any signer address can be typed. */
+	candidates?: readonly string[];
 } & (
   | { onSubmit: () => void; submitLabel: string; submitTestId: string }
   | { onSubmit?: never; submitLabel?: never; submitTestId?: never }
@@ -20,6 +23,7 @@ export function BoardDraftEditor({
 	submitLabel,
 	submitTestId,
 	keepFirst = false,
+	candidates,
 	directors,
 	thresholdText,
 	disabled,
@@ -34,6 +38,8 @@ export function BoardDraftEditor({
 			return sum;
 		}
 	}, 0n);
+
+	const free = candidates?.filter(signer => !directors.some(director => director.address === signer));
 
 	const updateDirector = (index: number, patch: Partial<BoardDirectorDraft>): void => {
 		onDirectorsChange(directors.map((entry, idx) => (idx === index ? { ...entry, ...patch } : entry)));
@@ -60,16 +66,29 @@ export function BoardDraftEditor({
 			<div style={{ display: 'grid', gap: 6, marginTop: 8 }}>
 				{directors.map((director, idx) => (
 					<div key={idx} style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 68px auto', gap: 6, alignItems: 'center' }}>
-						<input
-							type="text"
-							value={director.address}
-							readOnly={keepFirst && idx === 0}
-							onChange={event => updateDirector(idx, { address: event.target.value })}
-							placeholder="0x director signer address"
-							aria-label={`Director ${idx + 1} address`}
-							className="mono"
-							style={{ minWidth: 0, padding: '7px 9px', borderRadius: 8, border: '1px solid var(--line-2)', background: 'var(--bg-2)', color: 'var(--ink)', fontSize: 12 }}
-						/>
+						{free ? (
+							<select
+								value={director.address}
+								onChange={event => updateDirector(idx, { address: event.target.value })}
+								aria-label={`Director ${idx + 1} address`}
+								className="mono"
+								style={{ minWidth: 0, padding: '7px 9px', borderRadius: 8, border: '1px solid var(--line-2)', background: 'var(--bg-2)', color: 'var(--ink)', fontSize: 12 }}
+							>
+								{director.address ? null : <option value="">Choose a person</option>}
+								{[director.address, ...free].filter(Boolean).map(signer => <option key={signer} value={signer}>{shortId(signer, 10, 6)}</option>)}
+							</select>
+						) : (
+							<input
+								type="text"
+								value={director.address}
+								readOnly={keepFirst && idx === 0}
+								onChange={event => updateDirector(idx, { address: event.target.value })}
+								placeholder="0x director signer address"
+								aria-label={`Director ${idx + 1} address`}
+								className="mono"
+								style={{ minWidth: 0, padding: '7px 9px', borderRadius: 8, border: '1px solid var(--line-2)', background: 'var(--bg-2)', color: 'var(--ink)', fontSize: 12 }}
+							/>
+						)}
 						<input
 							type="text"
 							value={director.weight}
@@ -99,7 +118,7 @@ export function BoardDraftEditor({
 						style={{ width: 76, padding: '6px 8px', borderRadius: 8, border: '1px solid var(--line-2)', background: 'var(--bg-2)', color: 'var(--ink)', fontSize: 12 }}
 					/>
 				</label>
-				{directors.length < MAX_BOARD_DIRECTORS ? (
+				{directors.length < MAX_BOARD_DIRECTORS && free?.length !== 0 ? (
 					<button type="button" className="btn ghost" onClick={addDirector}>
 						+ Add seat
 					</button>
@@ -108,6 +127,11 @@ export function BoardDraftEditor({
 					{submitLabel}
 				</button>}
 			</div>
+			{candidates ? (
+				<p className="note" style={{ marginTop: 8 }}>
+					You can choose directors and observers whose device has the full state. Somebody else has to become an observer first, below.
+				</p>
+			) : null}
 		</div>
 	);
 }

@@ -62,6 +62,7 @@ describe.skipIf(!existsSync(BINARY))('resident Rust Entity process', () => {
       [hashSelfContinuationTx({ type: 'j_abort_sent_batch', data: { reason: 'retry', requeueToCurrent: true } }), 2],
     ]);
 
+    state.observers = [addr('0b')];
     account.rollbackCount = 3;
     state.profile = { ...state.profile, isHub };
     expect(state.hubRebalanceConfig).toBeUndefined();
@@ -180,7 +181,8 @@ describe.skipIf(!existsSync(BINARY))('resident Rust Entity process', () => {
       const entityLoaded = await client.bootstrapEntity(entitySnapshotWire(state));
       expect(entityLoaded.accountsRoot).toBe(state.accounts.rootHash());
       expect(entityLoaded.ownedSections).toEqual(entityOwnedSectionDigests(state));
-      expect(entityLoaded.ownedSections.some(row => row.field === 'pendingSelfContinuations')).toBe(true);
+      expect(entityLoaded.ownedSections.map(row => row.field))
+        .toEqual(expect.arrayContaining(['pendingSelfContinuations', 'observers']));
 
       const context: EntityInfraContext = {
         version: 1,

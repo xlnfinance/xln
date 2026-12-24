@@ -4,7 +4,10 @@ import { generateLazyEntityId } from '@xln/core/entity/factory';
 import { buildQuorumHanko, verifyHankoForHash } from '@xln/core/hanko/signing';
 import { createEmptyEnv } from '@xln/core/runtime';
 import type { ConsensusConfig, Proposal } from '@xln/core/entity/types';
-import { assertFormationNetwork, MAX_BOARD_DIRECTORS, parseBoardDraft, parseFormationBoard, projectBoardroomProposals } from './boardroom-view';
+import { LIMITS } from '@xln/core/config/constants';
+import {
+	assertFormationNetwork, MAX_BOARD_DIRECTORS, membersWithFullState, parseBoardDraft, parseFormationBoard, projectBoardroomProposals, withObserver,
+} from './boardroom-view';
 
 const ALICE = '0x1111111111111111111111111111111111111111';
 const BOB = '0x2222222222222222222222222222222222222222';
@@ -87,6 +90,31 @@ describe('TradFi Boardroom projections & 1-15 director slate builder', () => {
 			),
 		).toThrow();
 		expect(() => parseBoardDraft([{ address: ALICE, weight: '10' }], '11')).toThrow();
+	});
+
+	test('the board signs the whole list of observers, and it is readable in the proposal', () => {
+		const config: ConsensusConfig = { mode: 'proposer-based', threshold: 2n, validators: [ALICE, BOB], shares: { [ALICE]: 1n, [BOB]: 1n } };
+		const summaryOf = (observers: string[]) => projectBoardroomProposals(new Map<string, Proposal>([['p', {
+			id: 'p', proposer: ALICE, boardHash: `0x${'aa'.repeat(32)}`, boardEpoch: 0,
+			action: { type: 'entity_transaction', data: { version: 1, actionHash: `0x${'bb'.repeat(32)}`, txs: [{ type: 'setObservers', data: { observers } }] } },
+			actionHash: `0x${'bb'.repeat(32)}`, votes: new Map([[ALICE, 'yes']]), created: 1,
+		}]]), config, BOB)[0]?.summary;
+		const observers = withObserver([CAROL], ` ${BOB.replace('0x', '0X')} `);
+		expect(observers).toEqual([BOB, CAROL]);
+		expect(summaryOf(observers)).toBe(`The observers will be: ${BOB}, ${CAROL}`);
+		expect(summaryOf([])).toBe('There will be no observers');
+
+		expect(() => withObserver(observers, CAROL)).toThrow('already an observer');
+		for (const text of ['', 'carol', '0x' + '0'.repeat(40), `${CAROL}33`]) expect(() => withObserver([], text)).toThrow('signer address');
+		const full = Array.from({ length: LIMITS.MAX_OBSERVERS }, (_, index) => `0x${(index + 1).toString(16).padStart(40, '0')}`);
+		expect(() => withObserver(full, ALICE)).toThrow('Remove one first');
+	});
+
+	test('a new board can be chosen from directors and from observers whose device confirmed the full state', () => {
+		const director = `0x${'ab'.repeat(20)}`;
+		const config = { validators: [`0x${'AB'.repeat(20)}`, BOB] };
+		expect(membersWithFullState({ config })).toEqual([director, BOB]);
+		expect(membersWithFullState({ config, confirmedObservers: [BOB, CAROL] })).toEqual([director, BOB, CAROL]);
 	});
 });
 

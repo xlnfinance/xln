@@ -46,6 +46,7 @@ import {
   handleInitOrderbookExtEntityTx,
   handleProfileUpdateEntityTx,
   handleProposeEntityTx,
+  handleSetObserversEntityTx,
   handleVoteEntityTx,
 } from './handlers/system/basic';
 import { handleOpenAccountEntityTx } from './handlers/account/lifecycle/open-account';
@@ -314,6 +315,7 @@ const entityTxDispatchers: EntityTxDispatcherMap = {
   vote: (env, state, tx, options) => handleVoteEntityTx(env, state, tx, options?.mutableFrameState),
   'profile-update': (env, state, tx, options) => handleProfileUpdateEntityTx(env, state, tx, options?.mutableFrameState),
   initOrderbookExt: (_env, state, tx, options) => handleInitOrderbookExtEntityTx(state, tx, options?.mutableFrameState),
+  setObservers: (_env, state, tx, options) => handleSetObserversEntityTx(state, tx, options?.mutableFrameState),
   j_event: handleJEventEntityTx,
   j_anchor: handleJAnchorEntityTx,
   accountInput: handleAccountInputEntityTx,

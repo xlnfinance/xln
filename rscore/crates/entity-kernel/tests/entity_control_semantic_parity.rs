@@ -287,6 +287,44 @@ fn typescript_and_rust_control_reducers_match_exact_sections_events_and_effects(
 }
 
 #[test]
+fn typescript_and_rust_observers_match_and_nobody_leaves_no_section() {
+    let fixture = fixture();
+    let cases = fixture["cases"].as_array().expect("cases");
+    let mut state = support::entity_state(2_000);
+    for (name, named) in [("setObservers", true), ("removeObservers", false)] {
+        let case = cases
+            .iter()
+            .find(|case| case["name"] == name)
+            .expect("observers case");
+        let tx = CanonicalEntityTx::from_frame_projection(
+            EntityTxKind::SetObservers,
+            canonical(&case["tx"]["data"]),
+        )
+        .expect("observers tx");
+        let decoded = decode_local_entity_control_tx(&tx)
+            .expect("decode")
+            .expect("control");
+        let mut events = Vec::new();
+        apply_local_entity_control_tx(
+            &mut state,
+            decoded,
+            &mut events,
+            &authority(case),
+            0,
+            &BTreeMap::new(),
+        )
+        .expect("apply observers");
+        assert_case_evidence(name, case, &state, &events);
+        let sections = compute_entity_owned_sections(&state, [0; 32], 0).expect("owned sections");
+        assert_eq!(
+            sections.iter().any(|row| row.field == "observers"),
+            named,
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn typescript_and_rust_governance_propose_and_vote_match() {
     let fixture = fixture();
     let cases = fixture["cases"].as_array().expect("cases");

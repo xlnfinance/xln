@@ -23,7 +23,7 @@ import {
   hashEntityBftVoteBody,
 } from '../../entity/consensus/leader/bft-votes';
 import { createEmptyEnv } from '../../runtime';
-import { entityBooksCodec } from '../../node/storage/recovery/checkpoint';
+import { fullStateCodec } from '../../node/storage/recovery/checkpoint';
 import { hexlify } from 'ethers';
 
 const defaultSignerLabels = ['1', '2', '3'] as const;
@@ -188,7 +188,7 @@ export const deliverBftOutputs = async (
     const target = nodes.get(next.signerId.toLowerCase());
     if (!target) continue;
     steps += 1;
-    const res = await applyEntityInput(target.env, target.replica, structuredClone(next) as EntityInput, { booksCodec: entityBooksCodec });
+    const res = await applyEntityInput(target.env, target.replica, structuredClone(next) as EntityInput, { fullStateCodec });
     target.replica = res.workingReplica;
     results.push(res);
     queue.push(...res.outputs);

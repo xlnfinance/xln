@@ -6,8 +6,10 @@ import { MAX_VOTE_COMMENT_CHARS, type VoteChoice } from './boardroom-view';
 export {
 	MAX_BOARD_DIRECTORS,
 	MAX_VOTE_COMMENT_CHARS,
+	membersWithFullState,
 	parseBoardDraft,
 	projectBoardroomProposals,
+	withObserver,
 	type BoardDirectorDraft,
 	type BoardroomProposalView,
 	type BoardroomVoteView,
@@ -39,6 +41,29 @@ export async function submitBoardResolution(
 	await sendRuntimeInput({
 		runtimeTxs: [],
 		entityInputs: [{ entityId: xln.toEntityId(entityId), signerId: proposer, entityTxs: [tx] }],
+	} as RuntimeInput);
+}
+
+/** Propose the whole new list of observers. Whoever is not on it gets nothing new. */
+export async function submitObservers(entityId: string, signerId: string, observers: readonly string[]): Promise<void> {
+	const xln = await getXLN();
+	const tx: EntityTx = { type: 'setObservers', data: { observers: [...observers] } };
+	await sendRuntimeInput({
+		runtimeTxs: [],
+		entityInputs: [{ entityId: xln.toEntityId(entityId), signerId: normalize(signerId), entityTxs: [tx] }],
+	} as RuntimeInput);
+}
+
+/** Ask the device of an observer for its last signed frame. The same one as ours proves that it has the full state. */
+export async function askObserver(entityId: string, signerId: string, observer: string): Promise<void> {
+	const xln = await getXLN();
+	await sendRuntimeInput({
+		runtimeTxs: [],
+		entityInputs: [{
+			entityId: xln.toEntityId(entityId),
+			signerId: normalize(signerId),
+			bftMessage: { kind: 'sync', signerId: observer, ask: true },
+		}],
 	} as RuntimeInput);
 }
 

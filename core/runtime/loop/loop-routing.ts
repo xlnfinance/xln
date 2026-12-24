@@ -1,5 +1,6 @@
 import { createStructuredLogger } from '../../support/logger.ts';
 import { normalizeRuntimeId } from '../../protocol/identity/runtime-id.ts';
+import { isOnLatestBoard } from '../../entity/consensus/authority/board-activation.ts';
 import { validateEntityTxs } from '../../entity/tx-validation/index.ts';
 import { validateStorageSafeValue } from '../../protocol/boundary-validation.ts';
 import { safeStringify } from '../../protocol/serialization';
@@ -201,6 +202,12 @@ const validateRuntimeInputAdmission = (
           txTypes: (validated.entityTxs || []).map(tx => tx.type),
         }),
       );
+    }
+    // Only the board commands an Entity. A command of an observer or of a replaced director would go nowhere, so
+    // the person learns it here.
+    const replica = env.state.eReplicas.get(`${validated.entityId}:${validated.signerId}`.toLowerCase());
+    if (validated.entityTxs?.length && replica && !isOnLatestBoard(env, replica, replica.signerId)) {
+      throw new Error('ENTITY_SIGNER_NOT_ON_BOARD: You are not on the board of this organization, so your wallet cannot act for it.');
     }
     const exactSigner = localSignerIds.some(
       signerId => signerId.toLowerCase() === validated.signerId.toLowerCase(),

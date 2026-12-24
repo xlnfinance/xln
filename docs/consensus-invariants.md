@@ -85,24 +85,37 @@ A seat that voted to commit a frame signs for no other board at that height. The
 
 ### No seat signs two frames at one height
 
-A seat [is held](../core/entity/consensus/authority/member-sync.ts) when its replica may not know every certified frame or every vote of its own. It takes frames and books, and signs nothing.
+A seat [is held](../core/entity/consensus/authority/member-sync.ts) when its replica may not know every certified frame or every vote of its own. It takes frames and the full state, and signs nothing.
 
 1. A hold starts after an invitation or a restored backup, when the watcher shows another board and when a frame above the own height is proven. A seat that was alone on its board asks too: its wallet may come from a backup that is older than the new board. A seat that loses its place while its vote to commit is open is not held by that change: it can only finish that frame, and the new board may need a member that is locked to it.
-2. Only a proof raises the height that a held seat needs, and nothing lowers it. A board with several seats proves a frame by its commit certificate, a one-seat board by its signature of the frame hash. The board must be one that the own watcher shows. A frame that is proven holds the seat also when the books that came with it are refused.
+2. Only a proof raises the height that a held seat needs, and nothing lowers it. A board with several seats proves a frame by its commit certificate, a one-seat board by its signature of the frame hash. The board must be one that the own watcher shows. A frame that is proven holds the seat also when the full state that came with it is refused.
 3. Only answers to the present series of questions count. A restore, a new board and an invitation start a new series. The votes that a seat lost reach it before the answer that releases it.
 4. The hold ends when the seat has the highest proven frame and every other seat has answered, or after six questions in a row, ten seconds apart, when those that answered can sign with it. Silence is counted in questions and not in time: a closed wallet, a shut catch-up fence and a sleeping device ask nothing, so their time counts nothing. Only the seat's own wake ends a hold by silence, never an answer or a connection of a member.
+5. The first frame of a new board needs more, because the replaced board may have certified frames that no new member knows. One of two conditions is enough. Either so many seats of every replaced board promised to sign nothing more for it that none of its quorums can do without them, and none of them has a higher frame or an open vote to commit; a seat that stays on the board counts itself. Or one day has passed since the last activation, and six questions asked after that day brought no higher frame. Counterexample for silence alone: two observers have frame 1000, the old board is at 1400 and offline. Both are elected, answer each other "1000" and sign a second frame 1001.
 
-Silence and unproven claims therefore cost one minute of a running Runtime. A proven frame whose only holder keeps the books holds the seat until somebody hands them over.
+Silence and unproven claims therefore cost one minute of a running Runtime, and one day after a change of the board. A proven frame whose only holder keeps the full state holds the seat until somebody hands it over.
 
-One limit is accepted. If the old board certifies a frame in the seconds before its own watchers show the activation, and no seat of the new board gets that frame within the minute that it asks for it, the new board certifies the activation at the same height. No rule removes this without giving the outgoing board a veto, and shareholders replace a board exactly when it must have none. The loss is bounded: the old board signed those payments itself, a peer can prove them in a dispute for seven days, and the new board learns the result from the chain.
+One limit is accepted. When no device of the old board answers for one day, the new board goes on from the newest state that it has. A frame that only those devices knew is lost. No rule removes this without giving the outgoing board a veto, and shareholders replace a board exactly when it must have none. The loss is bounded: the old board signed those payments itself, a peer can prove them in a dispute for seven days, and the new board learns the result from the chain.
 
-Five smaller limits follow. Until the first frame of the new board, a quorum of the outgoing board still decides what the books are, so it can also hold the new seats with a frame whose books it keeps. It had the whole company during the one-day delay anyway. And the order to ask after the import of a recording is not stored before the first new frame: a Runtime that stops between the two loses it.
+Some smaller limits follow. Until the first frame of the new board, a quorum of the outgoing board still decides what the state is, so it can also hold the new seats with a frame whose full state it keeps. It had the whole company during the one-day delay anyway. And the order to ask after the import of a recording is not stored before the first new frame: a Runtime that stops between the two loses it.
 
 A seat that the board replaced and that comes back from a backup while it holds an open vote to commit counts as an absent seat, for one day at most. It stays held and does not help to finish that frame, because the backup may be older than a later vote of its own.
 
 A device that is awake but has no network counts its questions although nobody could hear them. Its wallet has just read the chain, so its network worked seconds before.
 
 A new board that shares no member with the old one cannot start while the whole old board is away and the unfinalized chain history of the company is larger than one frame may carry (10 MiB, tens of thousands of events): the first part belongs to the old board.
+
+A board of people whose devices have no state cannot start either, until a device that has it serves them.
+
+### Observers
+
+The board names up to 16 [observers](../core/entity/consensus/authority/board-seats.ts) with `setObservers`, which replaces the whole list. An observer gets every certified frame and the full state, asks for what it missed and answers like a seat. It signs nothing, no quorum counts it and no hold waits for it. The full state goes only to a seat of the board that the chain names, or to an observer of the giver's last certified frame. Any device that has it may hand it over, also one of a replaced board: after an election of strangers nobody else has it. For this, a board of several seats, and one seat with observers, also signs with every frame the parts of the Accounts that the state root leaves out. A seat alone signs them only when it hands the state over.
+
+A future director starts as an observer, so on the day of the election the device already has the full state and no old device has to help. The contract knows no observers and elects anybody.
+
+An observer reads everything that the Entity has. Taking it off the list stops new frames and takes nothing back, and nothing tells its device that it was taken off.
+
+Devices of one Entity exchange frames only in the TypeScript engine. The Rust engine has the same list in the state and serves no observer.
 
 ---
 

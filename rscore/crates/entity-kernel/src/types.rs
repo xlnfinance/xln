@@ -528,6 +528,9 @@ pub struct EntityStateSlice {
     /// mutates it together with `last_finalized_j_height`; both fields must be
     /// projected into the same Entity frame and checkpoint root.
     pub j_history_finality: Option<CanonicalValue>,
+    /// Signers who follow this Entity without a seat, in ascending order.
+    /// Hash and storage leave the field out while nobody is on the list.
+    pub observers: Vec<String>,
 }
 
 impl EntityStateSlice {
@@ -571,6 +574,7 @@ impl EntityStateSlice {
             cross_jurisdiction_swaps: None,
             cross_jurisdiction_authorizations: None,
             j_history_finality: None,
+            observers: Vec::new(),
         }
     }
 }

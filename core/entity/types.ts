@@ -103,22 +103,39 @@ export type EntityBftMessage =
    * is held already. The two differ because a recording can bring back a hold whose answers are older than the loss.
    */
   | { kind: 'sync'; signerId: string; ask: true | 'again' }
-  /** Seat `signerId` asks for what it missed. `height` is that of its last certified frame, `askedAt` names its series of questions. */
-  | { kind: 'sync'; signerId: string; height: number; askedAt: number }
+  /**
+   * Seat `signerId` asks for what it missed. `height` and `frameHash` are those of its last certified frame, `askedAt`
+   * names its series of questions.
+   */
+  | { kind: 'sync'; signerId: string; height: number; frameHash: string; askedAt: number }
   /**
    * The answer of seat `signerId`, sent after everything else it holds for the asking seat. `height` is that of its
-   * last certified frame. An asking seat that is behind gets that frame; one that is behind by more than one frame
-   * and sits on the latest board gets the books with it.
+   * last certified frame. An asking seat that is behind and may receive it gets that frame, and the full state with it
+   * when more than one frame is missing.
    */
-  | { kind: 'synced'; signerId: string; height: number; askedAt: number; frame?: EntityFrame; books?: EntityBooks };
+  | {
+      kind: 'synced';
+      signerId: string;
+      height: number;
+      askedAt: number;
+      /**
+       * The chain height through which the answering seat has seen every activation. It signs nothing more for a board
+       * that was replaced up to there. Zero while it may have voted to commit a frame above `height`.
+       */
+      watchedTo: number;
+      /** Its last certified frame is the one that the question names, so it has the same state. */
+      sameFrame?: true;
+      frame?: EntityFrame;
+      fullState?: EntityFullState;
+    };
 
-/** The whole Entity right after its last certified frame, for a seat that cannot replay the frames before it. */
-export type EntityBooks = {
+/** The full state right after its last certified frame, for a seat that cannot replay the frames before it. */
+export type EntityFullState = {
   /** Canonical snapshot and the nodes of its board registry, in the format of the encrypted wallet backup. */
   snapshot: Uint8Array;
   /** Own Hankos that a transaction in flight or the public profile still needs, by the hash they sign. */
   hankos: Map<string, HankoString>;
-  /** A board of one seat signs the Account envelopes only here (authority/account-envelopes.ts). */
+  /** One seat without observers signs the Account envelopes only here (authority/account-envelopes.ts). */
   accountEnvelopesSignature?: string;
 };
 
@@ -127,12 +144,17 @@ type MemberSync = {
   /** Highest certified height that is known to exist. */
   signsFrom: number;
   /**
+   * This device signed until the hold began, so it knows every vote of this seat. Absent after a backup or an
+   * invitation: the seat may have voted on a device that is lost.
+   */
+  knowsOwnVotes?: true;
+  /**
    * The series of questions. `since` is when it began and is also its name in the answers, `last` is the time of the
    * last question and `times` counts them. Absent until the seat asks the board that its watcher shows now.
    */
   asked?: { since: number; last: number; times: number };
-  /** Certified height that each other seat reported in answer to that series. */
-  answers: Map<string, number>;
+  /** What each other seat reported in answer to that series. */
+  answers: Map<string, Readonly<{ height: number; watchedTo: number }>>;
 };
 
 export interface EntityBftRoundState {
@@ -153,6 +175,8 @@ export interface EntityBftVotedViews {
   height: number;
   prepare: Map<number, string>;
   commit: Map<number, string>;
+  /** This device came back from a backup or an invitation: its seat may have more votes at this height. */
+  incomplete?: true;
 }
 
 type BoardConsensusSafetyMode =
@@ -423,6 +447,10 @@ export interface EntityState {
   // its own state root, never of the bilateral AccountStateRoot.
   accountCreditPolicies?: Record<string, AccountCreditorPolicyRecord>;
 
+  // Signers outside the consensus that get every certified frame and the full state, such as a future director. They
+  // sign, propose and vote nothing. Sorted signer addresses; absent when there is none.
+  observers?: string[];
+
 }
 
 
@@ -606,6 +634,8 @@ export interface EntityReplica {
   bftVotedViews?: EntityBftVotedViews;
   /** Present while this seat may not sign. */
   memberSync?: MemberSync;
+  /** When this device last asked each observer who then answered that it has the same state (RAM-only). */
+  confirmedObservers?: ReadonlyMap<string, number>;
   /** One validator-local speculative frame; commits never trust proposer-supplied post-state. */
   candidate?: EntityCandidate;
   /** Current finalized certificate only; older frames are available only while retained in the Runtime WAL. */

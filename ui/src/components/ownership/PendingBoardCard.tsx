@@ -33,7 +33,7 @@ export function PendingBoardCard({ pending, signerId, disabled, busy, onComplete
 						{board.threshold.toString()} of {board.validators.reduce((sum, seat) => sum + (board.shares[seat] ?? 0n), 0n).toString()}
 					</span>
 				</div>
-				<p className="note">A member of the old board must stay online until the new directors have the company’s books.</p>
+				<p className="note">Keep the wallets of the present board open until the new board has signed. If none of them answers, the new board waits one day and goes on from the newest state that its own devices have.</p>
 			</> : (
 				<p className="note">Somebody on this board is not an ordinary signer, so no wallet can run it. If it takes effect, the company stops until another board replaces it.</p>
 			)}

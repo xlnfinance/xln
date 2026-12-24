@@ -11,7 +11,7 @@ import type {
 } from '../../types';
 import { recomputeEntityFrameHash } from '../frame';
 import { trustLocallyCertifiedEntityFrame } from './validation';
-import { isSingleSignerBoard } from '../replica-validation';
+import { isFollowedFrame } from './phase-views';
 import {
   buildEntityFrameAuthority,
   computeCanonicalEntityConsensusStateHash,
@@ -97,9 +97,9 @@ export const buildCertifiedEntityFrameLink = (
   if (!frameManifestEntry || frameManifestEntry.type !== 'entityFrame' || frameManifestEntry.hash !== frame.hash) {
     throw new Error(`ENTITY_CERTIFIED_LINK_FRAME_MANIFEST_INVALID:${frame.height}:${frame.hash}`);
   }
-  // A missing seat needs every co-signer's whole bundle. With one seat
-  // only the frame header is retained, so trim before copying the link.
-  const head = isSingleSignerBoard(postState.config) ? new Map<string, string[]>() : undefined;
+  // A device that missed this frame needs every co-signer's whole bundle. When no
+  // other device follows, only the header is retained, so trim before copying the link.
+  const head = isFollowedFrame(frame) ? undefined : new Map<string, string[]>();
   for (const [signerId, bundle] of frame.collectedSigs) {
     const signature = bundle[0];
     if (!signature) {

@@ -1,7 +1,7 @@
 /**
  * The seats of a shared board live on devices that come and go, and a relay loses what it
- * cannot deliver. When another seat's Runtime becomes reachable, every replica that shares a
- * board with it sends what it still holds and asks for the same in return. The order is an
+ * cannot deliver. When the Runtime of another seat or of an observer becomes reachable, every
+ * replica of the same Entity sends what it still holds and asks for the same in return. The order is an
  * ordinary committed input, so a restart replays it, and nothing here is durable state.
  */
 import type { EntityInput } from '../../../entity/types';

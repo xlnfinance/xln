@@ -214,6 +214,9 @@ const mutators = {
   hubRebalanceConfig: state => {
     state.hubRebalanceConfig = { marker: 'rebalance' } as never;
   },
+  observers: state => {
+    state.observers = [`0x${'44'.repeat(20)}`];
+  },
   lending: state => {
     state.lending = { marker: 'lending' } as never;
   },

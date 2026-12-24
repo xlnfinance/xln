@@ -123,6 +123,7 @@ export type StorageEntityCoreDoc = {
   orderbookPairDimensions?: OrderbookExtState['pairDimensions'];
   lending?: EntityState['lending'];
   accountCreditPolicies?: EntityState['accountCreditPolicies'];
+  observers?: EntityState['observers'];
 };
 
 export type StorageAccountDoc = AccountReplica;
@@ -243,6 +244,7 @@ type ReplicaPersistenceSplitKeys =
   | 'lockedFrame'
   | 'candidate'
   | 'localLeaderTimeoutView'
+  | 'confirmedObservers'
   | 'bftRound'
   | 'pendingPrepareQC'
   | 'commitQC';

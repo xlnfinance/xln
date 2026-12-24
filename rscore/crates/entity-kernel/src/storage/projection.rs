@@ -10,8 +10,9 @@ use thiserror::Error;
 use xln_rscore_protocol::CanonicalValue;
 
 use crate::commitment::{
-    CanonicalOrderbookStorageFields, canonical_orderbook_storage_fields, canonical_paybook_entry,
-    canonical_profile, canonical_reserves, canonical_swap_trading_pairs, hex, number,
+    CanonicalOrderbookStorageFields, canonical_observers, canonical_orderbook_storage_fields,
+    canonical_paybook_entry, canonical_profile, canonical_reserves, canonical_swap_trading_pairs,
+    hex, number,
 };
 use crate::scheduler::{canonical_crontab_storage_state, canonical_hook};
 use crate::{
@@ -49,6 +50,7 @@ pub struct EntityStorageProjection {
     pub orderbook_referrals: Option<CanonicalValue>,
     pub orderbook_pair_dimensions: Option<CanonicalValue>,
     pub lending: Option<CanonicalValue>,
+    pub observers: Option<CanonicalValue>,
     /// Logical namespace 1 leaves, before text-key framing and Patricia layout.
     pub paybook_entries: BTreeMap<String, CanonicalValue>,
     /// Logical namespace 7 leaves, before text-key framing and Patricia layout.
@@ -101,6 +103,7 @@ impl EntityStorageProjection {
                 .as_ref()
                 .map(|value| (39, value)),
             self.credit.policies().map(|value| (40, value)),
+            self.observers.as_ref().map(|value| (43, value)),
         ]
         .into_iter()
         .flatten()
@@ -280,6 +283,7 @@ pub fn project_entity_storage(
             .as_ref()
             .map(crate::canonical_lending_state)
             .transpose()?,
+        observers: canonical_observers(&state.observers),
         paybook_entries: project_paybook_entries(state)?,
         crontab_hooks: project_crontab_hooks(state)?,
         deferred_account_proposals: project_collection(state.deferred_account_proposals.as_ref())?,

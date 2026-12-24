@@ -421,7 +421,7 @@ fn decode_credit_snapshot(
 }
 
 pub fn decode_entity_snapshot(value: &AbiValue) -> Result<EntityStateSnapshot, ProcessError> {
-    let row = exact(tuple(value)?, 30, "entityStateSnapshot")?;
+    let row = exact(tuple(value)?, 31, "entityStateSnapshot")?;
     let mut reserves = BTreeMap::new();
     for value in tuple(&row[4])? {
         let entry = exact(tuple(value)?, 2, "entityReserve")?;
@@ -566,6 +566,13 @@ pub fn decode_entity_snapshot(value: &AbiValue) -> Result<EntityStateSnapshot, P
             None
         } else {
             Some(crate::canonical::canonical_value(&row[12])?)
+        },
+        observers: if matches!(row[30], AbiValue::Nil) {
+            Vec::new()
+        } else {
+            xln_rscore_entity_kernel::decode_canonical_observers(
+                &crate::canonical::canonical_value(&row[30])?,
+            )?
         },
         // This control-plane ABI row does not carry the jHistoryFinality
         // anchor; only the checkpoint/WAL restore path
@@ -806,13 +813,13 @@ mod prepared_context_wire_tests {
     }
 
     #[test]
-    fn entity_bootstrap_ends_with_the_credit_policies_and_checks_them() {
-        for length in [29, 31, 32] {
+    fn entity_bootstrap_takes_its_exact_rows_and_checks_the_credit_policies() {
+        for length in [29, 30, 32] {
             let snapshot = tuple(vec![AbiValue::Nil; length]);
             assert!(matches!(
                 decode_entity_snapshot(&snapshot),
                 Err(ProcessError::Arity {
-                    expected: 30,
+                    expected: 31,
                     actual,
                     ..
                 }) if actual == length

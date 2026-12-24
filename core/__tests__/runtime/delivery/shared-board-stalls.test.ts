@@ -28,9 +28,10 @@ describe('shared board that waited for its other device', () => {
 
   /** The questions of a held seat are timers, and those rest until the wallet has caught up with the chain. */
   test.each([
-    ['a founder', { A: 1n }],
-    ['one of two directors', { A: 1n, B: 1n }],
-  ])('a wallet of %s that was closed while the board was replaced opens again', async (name, seats) => {
+    ['a founder', { A: 1n }, false],
+    // The other one could sign alone as well. His device is silent, so this one waits until the day after the change ends.
+    ['one of two directors', { A: 1n, B: 1n }, true],
+  ])('a wallet of %s that was closed while the board was replaced opens again', async (name, seats, waitsOneDay) => {
     const company = createCompany(`reopen:${name}`, 1n, seats);
     const next = company.board(1n, { A: 1n, C: 1n });
     const a = company.open('A');
@@ -41,6 +42,11 @@ describe('shared board that waited for its other device', () => {
     // Chain submissions of this company alone wait for the frame of its new board.
     expect([...collectBoardsBehindChain(a.env)]).toEqual([[registeredEntityId, 5]]);
     await company.askAll();
+    expect(a.replica.memberSync !== undefined).toBe(waitsOneDay);
+    if (waitsOneDay) {
+      a.env.state.timestamp = 1_700_086_400_000;
+      await company.askAll();
+    }
     expect(a.replica.state.lastFinalizedJHeight).toBeGreaterThanOrEqual(5);
     a.env.state.eReplicas.set(key, a.replica);
     expect([...collectBoardsBehindChain(a.env)]).toEqual([]);

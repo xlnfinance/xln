@@ -6,10 +6,12 @@ import { boardDeviceStatus } from './wallet-screen';
 test('an invitation never implies the device has caught up to the board', () => {
   expect(boardDeviceStatus(undefined).title).toBe('Waiting for the local board record');
   const pending = boardDeviceStatus(0);
-  expect(pending.title).toBe('Local board height 0');
-  expect(pending.note).toContain('no signed board frames');
+  expect(pending.title).toBe('Waiting for the full state');
+  expect(pending.note).toContain('Keep both wallets open');
   expect(boardDeviceStatus(0, true).title).toBe('Waiting for quorum');
-  expect(boardDeviceStatus(7).title).toBe('Local board height 7');
+  const ready = boardDeviceStatus(7);
+  expect(ready.title).toBe('This device has the full state');
+  expect(ready.note).toContain('signed frame 7');
 });
 
 test('keys, backup and the RPC setting stay reachable before any balance is read', async () => {

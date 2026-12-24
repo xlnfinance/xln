@@ -15,9 +15,10 @@ import {
 } from '../../../jurisdiction/machine/board-registry';
 import { canonicalJurisdictionEventsHash, getJEventJurisdictionRef } from '../../../jurisdiction/machine/event-observation';
 import { EMPTY_J_HISTORY_ROOT, foldJHistoryRoot } from '../../../jurisdiction/machine/history-consensus';
-import { createEmptyEnv } from '../../../runtime';
+import { closeInfraDb, createEmptyEnv } from '../../../runtime';
 import { applyRuntimeTx } from '../../../runtime/tx/tx-handlers';
 import type { RuntimeReplica } from '../../../runtime/types';
+import type { EntityTx } from '../../../types/entity-tx';
 import type { JurisdictionEvent } from '../../../types/jurisdiction-events';
 import { provisionTestEntityEncryptionKey } from '../../../qa/entity-creation-fixture';
 import { addr, makeState } from '../cross-j';
@@ -148,6 +149,12 @@ export const certifyEventPrefix = (
 type Node = { env: RuntimeReplica; replica: EntityReplica };
 type Seats = Readonly<Record<string, bigint>>;
 
+const openedRuntimes: RuntimeReplica[] = [];
+/** Every device that a test opened, also one that never came back. */
+export const closeCompanies = async (): Promise<void> => {
+  for (const env of openedRuntimes.splice(0)) await closeInfraDb(env);
+};
+
 /** One registered company whose seats run on separate devices, driven through the production watcher input. */
 export const createCompany = (seed: string, firstThreshold: bigint, firstSeats: Seats) => {
   const key = (label: string): Uint8Array => deriveSignerKeySync(seed, label);
@@ -175,6 +182,7 @@ export const createCompany = (seed: string, firstThreshold: bigint, firstSeats: 
   const nodes = new Map<string, Node>();
   const open = (label: string): Node => {
     const env = createEmptyEnv(`${seed}:${label}`);
+    openedRuntimes.push(env);
     env.state.timestamp = 1_001;
     env.scenarioMode = true;
     env.quietRuntimeLogs = true;
@@ -249,6 +257,24 @@ export const createCompany = (seed: string, firstThreshold: bigint, firstSeats: 
   };
   const deliver = (outputs: readonly EntityOutput[], options?: Parameters<typeof deliverBftOutputs>[2]) =>
     deliverBftOutputs(nodes, outputs, options);
+  const nodeOf = (label: string): Node => {
+    const node = nodes.get(seat(label));
+    if (!node) throw new Error(`TEST_DEVICE_UNKNOWN:${label}`);
+    return node;
+  };
+  /** The wallet of this seat gives one command. Returns what its device sends, before any of it arrives. */
+  const command = async (label: string, tx: EntityTx): Promise<EntityOutput[]> => {
+    const node = nodeOf(label);
+    const { signerId } = node.replica;
+    const result = await applyEntityInput(node.env, node.replica, { entityId: registeredEntityId, signerId, entityTxs: [tx] });
+    node.replica = result.workingReplica;
+    return result.outputs;
+  };
+  /** The same, and everything arrives. Returns every message that the devices sent each other. */
+  const submit = async (label: string, tx: EntityTx): Promise<EntityOutput[]> =>
+    (await deliver(await command(label, tx))).allOutputs;
+  const chat = (label: string, message: string): EntityTx => ({ type: 'chat', data: { from: seat(label), message } });
+  const say = (label: string, message: string): Promise<EntityOutput[]> => submit(label, chat(label, message));
   const askOrder = ({ replica: { signerId } }: Node): EntityOutput =>
     ({ entityId: registeredEntityId, signerId, bftMessage: { kind: 'sync', signerId, ask: 'again' } });
   /** The device asks every other seat, as its Runtime does when the seat is held, and all answers arrive. */
@@ -270,13 +296,30 @@ export const createCompany = (seed: string, firstThreshold: bigint, firstSeats: 
       for (const node of held) await ask(node);
     }
   };
-  /** A device without books of its own takes a seat: a new director, or one who lost the device. */
+  const setLatestTime = ({ env }: Node): void => {
+    env.state.timestamp = Math.max(...[...nodes.values()].map(node => node.env.state.timestamp));
+  };
+  /** A device without a state of its own joins by an invitation: a director, an observer, or a member who lost the device. */
   const join = async (label: string, signsFrom: number, events: readonly JurisdictionEvent[], through?: number): Promise<Node> => {
     const node = open(label);
-    node.env.state.timestamp = Math.max(...[...nodes.values()].map(({ env }) => env.state.timestamp));
+    setLatestTime(node);
     node.replica.memberSync = { signsFrom, answers: new Map() };
     await observe(node, events, through);
     return node;
   };
-  return { activate, ask, askAll, askForMinute, askOrder, board, boardHash, deliver, firstBoard, join, nodes, observe, open, seat };
+  /** The device leaves the network. What is sent to it meanwhile is lost. */
+  const goOffline = (label: string): Node => {
+    const node = nodeOf(label);
+    nodes.delete(seat(label));
+    return node;
+  };
+  /** The device is back with what it held. Its clock went on meanwhile. */
+  const goOnline = (node: Node): void => {
+    nodes.set(node.replica.signerId, node);
+    setLatestTime(node);
+  };
+  return {
+    activate, ask, askAll, askForMinute, askOrder, board, boardHash, chat, command, deliver, firstBoard, goOffline, goOnline, join,
+    nodeOf, nodes, observe, open, say, seat, submit,
+  };
 };

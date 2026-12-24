@@ -1724,6 +1724,357 @@
     },
     {
       "after": {
+        "root": "0xb7c3e858261146bc845d251a137b764625d1351b6d348b823d89db320e0ae63e",
+        "sections": [
+          {
+            "digest": "0xb7c43769a6461ee6a2fdc4a61474aa1232f5e46fdad0dd33e654690a856b4dbd",
+            "field": "accounts"
+          },
+          {
+            "digest": "0x6ad680b502ecbb4be4325a01be61f3759752aff8cdc52148892fd6e926793c88",
+            "field": "config"
+          },
+          {
+            "digest": "0x5e65d3813e8e3d52d7c18b0d27f1c8e6cd0ab26b12c4ac64e1440a6fed7906da",
+            "field": "crontabState"
+          },
+          {
+            "digest": "0x8da35fa86085acf78702493a83220be74630991737e86bc92f8ac865d40f3e1c",
+            "field": "entityEncryptionPublicKey"
+          },
+          {
+            "digest": "0xddca93215c683ee841c9b1865b9125c6e61e4d76d3e569a037ba0b6751a674a2",
+            "field": "entityId"
+          },
+          {
+            "digest": "0x6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+            "field": "height"
+          },
+          {
+            "digest": "0x44a7fea870a135b47d67ba1ef2cafd30a7c84292020012f690afeacfbb47eef8",
+            "field": "hubRebalanceConfig"
+          },
+          {
+            "digest": "0x6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+            "field": "lastFinalizedJHeight"
+          },
+          {
+            "digest": "0x76be8b528d0075f7aae98d6fa57a6d3c83ae480a8469e668d7b0af968995ac71",
+            "field": "nonces"
+          },
+          {
+            "digest": "0x3870758b82ca5689d849205c7c79643f0db60dee24aabda39e9fc52c9c2a739d",
+            "field": "observers"
+          },
+          {
+            "digest": "0x102e542f25cf8b52ee024185deb49b2d140bc3033ffc1dd798e94faf771585e4",
+            "field": "paybook"
+          },
+          {
+            "digest": "0x4c7265b81d8d7f86923199a1594dee58db431aa51f434ccdee4227bb9ceb9cb1",
+            "field": "profile"
+          },
+          {
+            "digest": "0x76be8b528d0075f7aae98d6fa57a6d3c83ae480a8469e668d7b0af968995ac71",
+            "field": "proposals"
+          },
+          {
+            "digest": "0x76be8b528d0075f7aae98d6fa57a6d3c83ae480a8469e668d7b0af968995ac71",
+            "field": "reserves"
+          },
+          {
+            "digest": "0x0c48602e82a6a8f1f32306cf2913757129a5b17b9137130ffcc984b4dbd09710",
+            "field": "timestamp"
+          }
+        ]
+      },
+      "before": {
+        "root": "0x51447a7c9b6832a6f4fe3373223d2cbee7bd5081f2b0f96ae2b5a948372b13a2",
+        "sections": [
+          {
+            "digest": "0xb7c43769a6461ee6a2fdc4a61474aa1232f5e46fdad0dd33e654690a856b4dbd",
+            "field": "accounts"
+          },
+          {
+            "digest": "0x6ad680b502ecbb4be4325a01be61f3759752aff8cdc52148892fd6e926793c88",
+            "field": "config"
+          },
+          {
+            "digest": "0x5e65d3813e8e3d52d7c18b0d27f1c8e6cd0ab26b12c4ac64e1440a6fed7906da",
+            "field": "crontabState"
+          },
+          {
+            "digest": "0x8da35fa86085acf78702493a83220be74630991737e86bc92f8ac865d40f3e1c",
+            "field": "entityEncryptionPublicKey"
+          },
+          {
+            "digest": "0xddca93215c683ee841c9b1865b9125c6e61e4d76d3e569a037ba0b6751a674a2",
+            "field": "entityId"
+          },
+          {
+            "digest": "0x6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+            "field": "height"
+          },
+          {
+            "digest": "0x44a7fea870a135b47d67ba1ef2cafd30a7c84292020012f690afeacfbb47eef8",
+            "field": "hubRebalanceConfig"
+          },
+          {
+            "digest": "0x6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+            "field": "lastFinalizedJHeight"
+          },
+          {
+            "digest": "0x76be8b528d0075f7aae98d6fa57a6d3c83ae480a8469e668d7b0af968995ac71",
+            "field": "nonces"
+          },
+          {
+            "digest": "0x102e542f25cf8b52ee024185deb49b2d140bc3033ffc1dd798e94faf771585e4",
+            "field": "paybook"
+          },
+          {
+            "digest": "0x4c7265b81d8d7f86923199a1594dee58db431aa51f434ccdee4227bb9ceb9cb1",
+            "field": "profile"
+          },
+          {
+            "digest": "0x76be8b528d0075f7aae98d6fa57a6d3c83ae480a8469e668d7b0af968995ac71",
+            "field": "proposals"
+          },
+          {
+            "digest": "0x76be8b528d0075f7aae98d6fa57a6d3c83ae480a8469e668d7b0af968995ac71",
+            "field": "reserves"
+          },
+          {
+            "digest": "0x0c48602e82a6a8f1f32306cf2913757129a5b17b9137130ffcc984b4dbd09710",
+            "field": "timestamp"
+          }
+        ]
+      },
+      "changedSections": [
+        "observers"
+      ],
+      "evidence": {
+        "approvedEntityTxs": [],
+        "candidateEffects": [],
+        "events": [],
+        "hashesToSign": [],
+        "jOutputs": [],
+        "outputs": []
+      },
+      "evidenceDigest": "0x464773dcb8bcefb0de8a6117993099a6b8700f3f3bea87e3e813c08567efeeef",
+      "name": "setObservers",
+      "setup": {
+        "config": {
+          "jurisdiction": {
+            "address": "rpc://entity-control-fixture",
+            "blockTimeMs": 1000,
+            "chainId": 31337,
+            "depositoryAddress": "0x8888888888888888888888888888888888888888",
+            "entityRegistryAddress": "0x9999999999999999999999999999999999999999",
+            "name": "EntityControlFixture"
+          },
+          "mode": "proposer-based",
+          "shares": {
+            "0x1111111111111111111111111111111111111111111111111111111111111111": {
+              "__xlnType": "BigInt",
+              "value": "1"
+            }
+          },
+          "threshold": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "validators": [
+            "0x1111111111111111111111111111111111111111111111111111111111111111"
+          ]
+        },
+        "entityId": "0x1111111111111111111111111111111111111111111111111111111111111111",
+        "timestamp": 2000
+      },
+      "tx": {
+        "data": {
+          "observers": [
+            "0x3333333333333333333333333333333333333333",
+            "0x4444444444444444444444444444444444444444"
+          ]
+        },
+        "type": "setObservers"
+      }
+    },
+    {
+      "after": {
+        "root": "0x51447a7c9b6832a6f4fe3373223d2cbee7bd5081f2b0f96ae2b5a948372b13a2",
+        "sections": [
+          {
+            "digest": "0xb7c43769a6461ee6a2fdc4a61474aa1232f5e46fdad0dd33e654690a856b4dbd",
+            "field": "accounts"
+          },
+          {
+            "digest": "0x6ad680b502ecbb4be4325a01be61f3759752aff8cdc52148892fd6e926793c88",
+            "field": "config"
+          },
+          {
+            "digest": "0x5e65d3813e8e3d52d7c18b0d27f1c8e6cd0ab26b12c4ac64e1440a6fed7906da",
+            "field": "crontabState"
+          },
+          {
+            "digest": "0x8da35fa86085acf78702493a83220be74630991737e86bc92f8ac865d40f3e1c",
+            "field": "entityEncryptionPublicKey"
+          },
+          {
+            "digest": "0xddca93215c683ee841c9b1865b9125c6e61e4d76d3e569a037ba0b6751a674a2",
+            "field": "entityId"
+          },
+          {
+            "digest": "0x6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+            "field": "height"
+          },
+          {
+            "digest": "0x44a7fea870a135b47d67ba1ef2cafd30a7c84292020012f690afeacfbb47eef8",
+            "field": "hubRebalanceConfig"
+          },
+          {
+            "digest": "0x6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+            "field": "lastFinalizedJHeight"
+          },
+          {
+            "digest": "0x76be8b528d0075f7aae98d6fa57a6d3c83ae480a8469e668d7b0af968995ac71",
+            "field": "nonces"
+          },
+          {
+            "digest": "0x102e542f25cf8b52ee024185deb49b2d140bc3033ffc1dd798e94faf771585e4",
+            "field": "paybook"
+          },
+          {
+            "digest": "0x4c7265b81d8d7f86923199a1594dee58db431aa51f434ccdee4227bb9ceb9cb1",
+            "field": "profile"
+          },
+          {
+            "digest": "0x76be8b528d0075f7aae98d6fa57a6d3c83ae480a8469e668d7b0af968995ac71",
+            "field": "proposals"
+          },
+          {
+            "digest": "0x76be8b528d0075f7aae98d6fa57a6d3c83ae480a8469e668d7b0af968995ac71",
+            "field": "reserves"
+          },
+          {
+            "digest": "0x0c48602e82a6a8f1f32306cf2913757129a5b17b9137130ffcc984b4dbd09710",
+            "field": "timestamp"
+          }
+        ]
+      },
+      "before": {
+        "root": "0xb7c3e858261146bc845d251a137b764625d1351b6d348b823d89db320e0ae63e",
+        "sections": [
+          {
+            "digest": "0xb7c43769a6461ee6a2fdc4a61474aa1232f5e46fdad0dd33e654690a856b4dbd",
+            "field": "accounts"
+          },
+          {
+            "digest": "0x6ad680b502ecbb4be4325a01be61f3759752aff8cdc52148892fd6e926793c88",
+            "field": "config"
+          },
+          {
+            "digest": "0x5e65d3813e8e3d52d7c18b0d27f1c8e6cd0ab26b12c4ac64e1440a6fed7906da",
+            "field": "crontabState"
+          },
+          {
+            "digest": "0x8da35fa86085acf78702493a83220be74630991737e86bc92f8ac865d40f3e1c",
+            "field": "entityEncryptionPublicKey"
+          },
+          {
+            "digest": "0xddca93215c683ee841c9b1865b9125c6e61e4d76d3e569a037ba0b6751a674a2",
+            "field": "entityId"
+          },
+          {
+            "digest": "0x6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+            "field": "height"
+          },
+          {
+            "digest": "0x44a7fea870a135b47d67ba1ef2cafd30a7c84292020012f690afeacfbb47eef8",
+            "field": "hubRebalanceConfig"
+          },
+          {
+            "digest": "0x6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+            "field": "lastFinalizedJHeight"
+          },
+          {
+            "digest": "0x76be8b528d0075f7aae98d6fa57a6d3c83ae480a8469e668d7b0af968995ac71",
+            "field": "nonces"
+          },
+          {
+            "digest": "0x3870758b82ca5689d849205c7c79643f0db60dee24aabda39e9fc52c9c2a739d",
+            "field": "observers"
+          },
+          {
+            "digest": "0x102e542f25cf8b52ee024185deb49b2d140bc3033ffc1dd798e94faf771585e4",
+            "field": "paybook"
+          },
+          {
+            "digest": "0x4c7265b81d8d7f86923199a1594dee58db431aa51f434ccdee4227bb9ceb9cb1",
+            "field": "profile"
+          },
+          {
+            "digest": "0x76be8b528d0075f7aae98d6fa57a6d3c83ae480a8469e668d7b0af968995ac71",
+            "field": "proposals"
+          },
+          {
+            "digest": "0x76be8b528d0075f7aae98d6fa57a6d3c83ae480a8469e668d7b0af968995ac71",
+            "field": "reserves"
+          },
+          {
+            "digest": "0x0c48602e82a6a8f1f32306cf2913757129a5b17b9137130ffcc984b4dbd09710",
+            "field": "timestamp"
+          }
+        ]
+      },
+      "changedSections": [],
+      "evidence": {
+        "approvedEntityTxs": [],
+        "candidateEffects": [],
+        "events": [],
+        "hashesToSign": [],
+        "jOutputs": [],
+        "outputs": []
+      },
+      "evidenceDigest": "0x464773dcb8bcefb0de8a6117993099a6b8700f3f3bea87e3e813c08567efeeef",
+      "name": "removeObservers",
+      "setup": {
+        "config": {
+          "jurisdiction": {
+            "address": "rpc://entity-control-fixture",
+            "blockTimeMs": 1000,
+            "chainId": 31337,
+            "depositoryAddress": "0x8888888888888888888888888888888888888888",
+            "entityRegistryAddress": "0x9999999999999999999999999999999999999999",
+            "name": "EntityControlFixture"
+          },
+          "mode": "proposer-based",
+          "shares": {
+            "0x1111111111111111111111111111111111111111111111111111111111111111": {
+              "__xlnType": "BigInt",
+              "value": "1"
+            }
+          },
+          "threshold": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "validators": [
+            "0x1111111111111111111111111111111111111111111111111111111111111111"
+          ]
+        },
+        "entityId": "0x1111111111111111111111111111111111111111111111111111111111111111",
+        "timestamp": 2000
+      },
+      "tx": {
+        "data": {
+          "observers": []
+        },
+        "type": "setObservers"
+      }
+    },
+    {
+      "after": {
         "root": "0x51447a7c9b6832a6f4fe3373223d2cbee7bd5081f2b0f96ae2b5a948372b13a2",
         "sections": [
           {

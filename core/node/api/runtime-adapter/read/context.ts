@@ -33,6 +33,13 @@ export type RuntimeAdapterEntityCoreDoc = StorageEntityCoreDoc & {
   isProposer?: boolean;
   /** View-only: this seat asks the other seats for missed frames and signs nothing yet (member-sync.ts). */
   asksOtherSeats?: boolean;
+  /** View-only: the observers whose devices had the state of this one within the last day (board-seats.ts). */
+  confirmedObservers?: string[];
+  /**
+   * View-only: the chain names a board without this signer. The company sends nothing more here, so the state of this
+   * device never says it.
+   */
+  leftBoard?: boolean;
   /** View-only: full active Paybook size. The compact map is a tail sample. */
   paybookOpen?: number;
   /** View-only counters derived after WAL commit; never part of EntityState. */

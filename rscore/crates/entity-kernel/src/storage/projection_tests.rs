@@ -103,6 +103,7 @@ fn state() -> EntityStateSlice {
     state.hub_rebalance_config = Some(CanonicalValue::String("rebalance".into()));
     state.entity_encryption_public_key = [0x44; 32];
     state.reserves.insert(1, BigInt::from(500));
+    state.observers = vec![format!("0x{}", "0b".repeat(20))];
     state.deferred_account_proposals = Some(
         EntityCanonicalCollection::from_entries([(
             PEER.to_string(),
@@ -258,6 +259,10 @@ fn storage_projection_values_reproduce_owned_consensus_digests() {
             &projection.entity_encryption_public_key,
         ),
         ("profile", &projection.profile),
+        (
+            "observers",
+            projection.observers.as_ref().expect("observers"),
+        ),
     ] {
         assert_section(&sections, field, value);
     }
@@ -351,7 +356,7 @@ fn storage_projection_values_reproduce_owned_consensus_digests() {
             .map(|(tag, _)| tag)
             .collect::<Vec<_>>(),
         vec![
-            1, 2, 3, 6, 7, 9, 10, 14, 15, 16, 17, 18, 20, 21, 22, 34, 35, 36, 37, 39,
+            1, 2, 3, 6, 7, 9, 10, 14, 15, 16, 17, 18, 20, 21, 22, 34, 35, 36, 37, 39, 43,
         ],
     );
 }

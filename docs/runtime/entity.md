@@ -37,15 +37,23 @@ The creator derives a separate initial encryption seed for each new numbered reg
 
 ### Connecting the other devices
 
-A member opens Connect devices and shows one [invitation](../../core/runtime/registration/entity-creation/board-invitation.ts) per seat. Before the first frame that member must be the creator. Later any member may invite a device that was lost or a seat of a new board. The invitation is signed by the member and carries the Entity secret sealed to the Runtime that the invited signer published for itself. That device compares the board with its own certified chain evidence, so only a seat of the board that is active on the chain can join. No other secret leaves the member's device.
+A member opens Connect devices and shows one [invitation](../../core/runtime/registration/entity-creation/board-invitation.ts) per seat. Before the first frame that member must be the creator. Later any member may invite a device that was lost, a seat of a new board or an observer. The invitation is signed by the member and carries the Entity secret sealed to the Runtime that the invited signer published for itself. That device compares the board with its own certified chain evidence, so only a seat of the board that is active on the chain can join as a member. The chain names no observers: an invited observer trusts the member who signed the invitation, and signs nothing. No other secret leaves the member's device.
 
-### Books of a seat that is behind
+### The full state of a seat that is behind
 
-A seat [asks the other seats](../../core/entity/consensus/authority/member-sync.ts) for what it missed. One missing frame is replayed. For more, a member sends the [books](../../core/entity/consensus/authority/board-books.ts): the Entity state at the last certified frame. The receiver recomputes the state root, checks the frame against the board that its own chain evidence names and never goes to a lower height. A part of the state that no signature covers makes it refuse the books.
+A seat [asks the other seats](../../core/entity/consensus/authority/member-sync.ts) for what it missed. One missing frame is replayed. For more, a member sends the [full state](../../core/entity/consensus/authority/full-state.ts): the Entity state at the last certified frame. The receiver recomputes the state root, checks the frame against the board that its own chain evidence names and never goes to a lower height. A part of the state that no signature covers makes it refuse the whole.
 
-A seat that joined, came back from a backup or sees a new board signs nothing until it has asked every other seat ([rules](../consensus-invariants.md#no-seat-signs-two-frames-at-one-height)). It asks every ten seconds. After six questions, about a minute, it goes on with those that answered if they can sign together. A frame known only to an absent member cannot be found this way. A founder who was alone waits that minute too when the second director has no device yet, and both wallets say so.
+A seat that joined, came back from a backup or sees a new board signs nothing until it has asked every other seat ([rules](../consensus-invariants.md#no-seat-signs-two-frames-at-one-height)). It asks every ten seconds. After six questions, about a minute, it goes on with those that answered if they can sign together. A frame known only to an absent member cannot be found this way.
 
-A member of the old board must stay online until the new directors have the books. If all old members refuse, nobody else can supply them.
+### Observers and a new board
+
+A future director first joins as an observer. The board names the signer in Ownership, a director shows the invitation, and the device gets the full state and every new decision. It signs nothing. The wallet of the board offers as new directors only the present ones and observers whose device had the same last frame within one day. The contract elects anybody, so the wallet of a control shareholder only warns when it does not know that a proposed person has the full state.
+
+A new board signs its first frame at once when enough devices of the old board confirm that they know no later decision. A member who stays counts as one of them, so a founder who was alone is enough. Otherwise the new board waits one day after the change and goes on from the newest state that its devices have.
+
+- An observer reads everything the organization has. Taking the observer off the list stops new frames and takes nothing back.
+- After one day of silence of the old board, frames that only its devices knew are lost.
+- A board of strangers whom no old device serves cannot start: nobody of it has the state.
 
 Limits on testnet:
 

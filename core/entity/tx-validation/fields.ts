@@ -9,6 +9,7 @@ import {
   requireStringArray,
 } from '../../protocol/boundary-validation';
 import { asTokenId } from '../../protocol/units';
+import { LIMITS } from '../../config/constants';
 
 type EntityTxFieldKind =
   | 'array'
@@ -18,6 +19,7 @@ type EntityTxFieldKind =
   | 'entityIdArray'
   | 'integer'
   | 'nullableBigint'
+  | 'observers'
   | 'record'
   | 'string'
   | 'tokenId';
@@ -31,6 +33,12 @@ export type EntityTxDataSchema = Readonly<{
 const requireCanonicalEntityId = (value: unknown, code: string): void => {
   if (!/^0x[0-9a-f]{64}$/.test(requireString(value, code))) throw new Error(`${code}_NONCANONICAL`);
 };
+
+/** Signer addresses in ascending order, each one once: the same people always make the same state hash. */
+export const isObserverList = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.length <= LIMITS.MAX_OBSERVERS &&
+  Array.from<unknown>(value).every((signerId, index) =>
+    typeof signerId === 'string' && /^0x[0-9a-f]{40}$/.test(signerId) && (index === 0 || String(value[index - 1]) < signerId));
 
 const validateField = (
   value: unknown,
@@ -59,6 +67,9 @@ const validateField = (
       return;
     case 'nullableBigint':
       if (value !== null) requireChainAmount(value, code);
+      return;
+    case 'observers':
+      if (!isObserverList(value)) throw new Error(`${code}_INVALID`);
       return;
     case 'record':
       requireBoundaryRecord(value, code);

@@ -219,6 +219,7 @@ const REFUSALS: readonly Readonly<{ tx: EntityTx; reason: string }>[] = [
 // Invalid wire fields never reach the reducer, unlike a valid command that cannot execute.
 const admissionVectors = () => {
   const limit = 1n << 256n;
+  const observers = (count: number): string[] => Array.from({ length: count }, (_, index) => `0x${String(index + 10).repeat(20)}`);
   const rows = [
     ...[-limit, 1n - limit, limit - 1n, limit].map(amount => ({
       type: 'r2r', data: { toEntityId: PEER, tokenId: 1, amount },
@@ -238,6 +239,9 @@ const admissionVectors = () => {
     ...[-1, 0, 256].map(tokenType => ({
       type: 'e2r', data: { contractAddress: CONTRACT, tokenType, amount: 1n },
     })),
+    ...[
+      [], observers(16), observers(17), observers(2).reverse(), [CONTRACT, CONTRACT], [`0x${'AB'.repeat(20)}`], [PEER],
+    ].map(list => ({ type: 'setObservers', data: { observers: list } })),
   ];
   return JSON.parse(safeStringify(rows.map(tx => {
     try {

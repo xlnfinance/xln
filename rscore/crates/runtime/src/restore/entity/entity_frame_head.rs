@@ -142,6 +142,7 @@ fn hash_type(value: &str, path: &str) -> Result<HashType, EntityFrameHeadRestore
         "profile" => HashType::Profile,
         "jBatch" => HashType::JBatch,
         "entityRegistryAction" => HashType::EntityRegistryAction,
+        "accountEnvelopes" => HashType::AccountEnvelopes,
         _ => return Err(invalid(format!("HASH_TYPE:{path}:{value}"))),
     })
 }
@@ -483,6 +484,28 @@ mod tests {
         assert_eq!(decoded.frame.height, 1);
         assert_eq!(decoded.frame.collected_sigs.len(), 1);
         assert_eq!(decoded.frame.hankos, vec![vec![0x55]]);
+    }
+
+    #[test]
+    fn head_that_another_device_follows_keeps_its_whole_proof() {
+        let mut value = fixture();
+        value["frame"]["hashesToSign"]
+            .as_array_mut()
+            .expect("hash manifest")
+            .push(json!({
+                "hash": format!("0x{}", "66".repeat(32)),
+                "type": "accountEnvelopes",
+                "context": "entity:3333:accounts:1"
+            }));
+        value["frame"]["collectedSigs"]["value"][0][1]
+            .as_array_mut()
+            .expect("signature bundle")
+            .push(json!(format!("0x{}", "44".repeat(65))));
+        let decoded = decode_certified_entity_frame_head(&value).expect("decode head");
+        assert_eq!(
+            decoded.frame.hashes_to_sign[1].kind,
+            HashType::AccountEnvelopes
+        );
     }
 
     #[test]

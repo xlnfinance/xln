@@ -483,6 +483,11 @@ type EntityTxPayload =
       data: { targetEntityId: string };
     }
   | {
+      /** Replaces the whole list of signers who follow this Entity without a seat (EntityState.observers). */
+      type: 'setObservers';
+      data: { observers: string[] };
+    }
+  | {
       // J-Rebroadcast: resend current sentBatch with same nonce/hash and optional fee bump.
       type: 'j_rebroadcast';
       data: {

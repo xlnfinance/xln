@@ -9,7 +9,7 @@ import { registrationEvidenceKey } from '../../jurisdiction/machine/registration
 import { requireRuntimeJurisdictionConfigByName } from '../../jurisdiction/machine/jurisdiction-runtime';
 import { decryptPayload, deriveEncryptionKeyPair, encryptPayload } from '../../protocol/crypto/p2p-crypto';
 import { safeStringify } from '../../protocol/serialization';
-import { createBoardInvitation, reviewBoardInvitation } from '../../runtime/registration/entity-creation/board-invitation';
+import { createBoardInvitation, listInvitableSigners, reviewBoardInvitation } from '../../runtime/registration/entity-creation/board-invitation';
 import { deriveInitialBoardSeed } from '../../runtime/registration/entity-creation/crypto';
 import { boardNetwork, closeDevices, connect, createDevice, type Device } from '../helpers/consensus/board-devices';
 
@@ -176,8 +176,33 @@ test('after the first frame any member may invite, before it only the creator', 
   expect(review.peerEntityIds).toEqual([desktop.personal, phone.personal]);
   xln.enqueueRuntimeInput(stranger.env, review.input);
   await xln.processRuntime(stranger.env, []);
-  // The device has no books yet, so it signs nothing.
+  // The device does not have the full state yet, so it signs nothing.
   expect(replica(stranger, company).memberSync).toMatchObject({ signsFrom: 1 });
+});
+
+test('an observer joins with an invitation of a member, and only while the board names him', async () => {
+  const company = await register(desktop, [desktop], 42);
+  const { state } = replica(desktop, company);
+  const invite = () => createBoardInvitation(desktop.env, company, phone.signer);
+  expect(invite).toThrow('BOARD_INVITATION_SEAT_UNKNOWN');
+  state.height = 1;
+  state.observers = [phone.signer];
+  expect(listInvitableSigners(desktop.env, company)).toEqual([phone.signer]);
+  const text = invite();
+  observeRegistration(phone, company, [desktop]);
+  // Before the first frame nothing can name an observer.
+  refused(phone, change(text, { signed: false }), 'BOARD_MISMATCH');
+  const review = reviewBoardInvitation(phone.env, text);
+  expect(review).toMatchObject({ joinsAsObserver: true, signerId: phone.signer, members: [{ name: desktop.signer, weight: 1 }] });
+  xln.enqueueRuntimeInput(phone.env, review.input);
+  await xln.processRuntime(phone.env, []);
+  expect(replica(phone, company).memberSync).toMatchObject({ signsFrom: 1 });
+  expect(listInvitableSigners(phone.env, company)).toEqual([]);
+  expect(() => createBoardInvitation(phone.env, company, stranger.signer)).toThrow('BOARD_INVITATION_MEMBER_ONLY');
+
+  delete state.observers;
+  expect(listInvitableSigners(desktop.env, company)).toEqual([]);
+  expect(invite).toThrow('BOARD_INVITATION_SEAT_UNKNOWN');
 });
 
 test('only a seat of the board can invite', async () => {

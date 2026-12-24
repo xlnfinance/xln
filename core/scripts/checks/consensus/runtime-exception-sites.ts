@@ -39,7 +39,7 @@ const reviews: readonly Review[] = [
     site => site.expression.includes('new RuntimeMempoolCapacityError(')],
   ['loop/loop-routing.ts', 'defer', 'runtime/ingress/runtime-admission', '1/51aec1db0dafd726',
     site => site.expression.includes('NETWORK_OUTBOX_BACKPRESSURE')],
-  ['loop/loop-routing.ts', 'drop', 'runtime/ingress/runtime-j-ingress-admission', '3/c1a75b5fe2ce3b4b',
+  ['loop/loop-routing.ts', 'drop', 'runtime/ingress/runtime-j-ingress-admission', '4/fdb31750bdcecf21',
     site => site.owner === 'validateRuntimeInputAdmission' && !site.expression.includes('NETWORK_OUTBOX_BACKPRESSURE')],
   ['{command/frontier-auth,checkpoint/barrier,mempool/scheduled-wake,mempool/propose-accounts-now,registration/entity-registry-action-submit-auth,registration/numbered/numbered-registration-auth}.ts',
     'drop', 'runtime/checkpoint-barrier', '6/5f2c29e2f6b117f0'],
@@ -150,7 +150,7 @@ const reviews: readonly Review[] = [
   // Invalid local key material, registry or organization name fail before intent construction.
   ['registration/entity-creation/{crypto,index,mnemonic-seed}.ts', 'drop', 'registration/invariants/entity-creation-boundary', '7/7e244c8f8a176ff3'],
   // A refused invitation changes nothing: every check runs before the join becomes a Runtime input.
-  ['registration/entity-creation/board-invitation.ts', 'drop', 'registration/board-invitation', '17/f235ee8b73608d1d'],
+  ['registration/entity-creation/board-invitation.ts', 'drop', 'registration/board-invitation', '17/082c522228e47754'],
   // The order waits for its next attempt, and nothing else notices the failure.
   ['registration/reveal-carrier.ts', 'defer', 'cross-j/swap/lifecycle/cross-jurisdiction-reveal-carrier', '2/6c32fb2faa731f86'],
   ['registration/numbered/numbered-registration-codec.ts', 'drop/fatal',

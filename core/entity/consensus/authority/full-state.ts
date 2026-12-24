@@ -1,7 +1,7 @@
 /**
- * Books of a board: the whole Entity right after its last certified frame, handed to a seat that is too far behind
- * to replay frames. The giving member is not trusted. Everything it sends is either under the hashes that a quorum
- * of the certifying board signed, or proves itself, or is not taken.
+ * The full state of an Entity right after its last certified frame, handed to a device that is too far behind to
+ * replay frames. The giving member is not trusted. Everything it sends is either under the hashes that a quorum of
+ * the certifying board signed, or proves itself, or is not taken.
  *
  * One part of the frame stays as the member sent it: the view-change certificate in `leader`, which can be checked
  * only against the state before the frame. It has no effect here, and any seat that receives it checks it.
@@ -13,7 +13,7 @@ import type { EntityRuntimeContext } from '../../runtime-context';
 import type {
   CertifiedEntityFrameLink,
   ConsensusConfig,
-  EntityBooks,
+  EntityFullState,
   EntityFrame,
   EntityReplica,
   EntityState,
@@ -30,7 +30,7 @@ import { computeEntityProfileHash } from '../../profile/profile-descriptor';
 import { calculateQuorumPower, isSingleSignerBoard } from '../config-validation';
 import { recomputeEntityFrameHash } from '../frame';
 import { buildCertifiedEntityFrameLink } from '../frame/lineage';
-import { requireCertifiedEntityFrameAfterQuorum } from '../frame/phase-views';
+import { isFollowedFrame, requireCertifiedEntityFrameAfterQuorum } from '../frame/phase-views';
 import { pruneHankoWitnessToReachableState, type HankoWitnessEntry } from '../input/hanko-witness';
 import { computeAuthorityBoardHash, hasValidCommitQC } from '../leader/bft-votes';
 import { normalizePrecommitBundles, verifyHashPrecommitSignatures } from '../leader/certificates';
@@ -38,7 +38,7 @@ import { buildEntityFrameAuthority } from '../state-root';
 import { assertUncoveredAccountParts, computeAccountEnvelopesHash, withoutUncoveredBodies } from './account-envelopes';
 
 /** The wallet backup codec. Runtime passes it in, because an Entity cannot reach storage. */
-export type EntityBooksCodec = Readonly<{
+export type FullStateCodec = Readonly<{
   encode(
     state: EntityState,
     accounts: Iterable<readonly [string, AccountReplica]>,
@@ -48,7 +48,7 @@ export type EntityBooksCodec = Readonly<{
 }>;
 
 const refuse = (reason: string): never => {
-  throw new Error(`BOARD_BOOKS_${reason}`);
+  throw new Error(`FULL_STATE_${reason}`);
 };
 
 const boardRoots = (state: EntityState): string[] =>
@@ -65,16 +65,16 @@ const reachableHankoTypes = (state: EntityState): Map<string, HankoWitnessEntry[
   ]);
 };
 
-/** Null when this seat cannot prove the books: it is not the one seat that certified them. */
-export const packBoardBooks = async (
+/** Null when this device cannot prove the state: only the one seat that certified the frame can still sign the Accounts. */
+export const packFullState = async (
   env: EntityRuntimeContext,
-  codec: EntityBooksCodec,
+  codec: FullStateCodec,
   replica: EntityReplica,
   link: CertifiedEntityFrameLink,
-): Promise<EntityBooks | null> => {
+): Promise<EntityFullState | null> => {
   const { state, signerId } = replica;
-  const oneSeat = isSingleSignerBoard(state.config);
-  if (oneSeat && state.config.validators[0]?.toLowerCase() !== signerId.toLowerCase()) return null;
+  const signedWithFrame = isFollowedFrame(link.frame);
+  if (!signedWithFrame && state.config.validators[0]?.toLowerCase() !== signerId.toLowerCase()) return null;
   const hankos = new Map<string, HankoString>();
   for (const hash of reachableHankoTypes(state).keys()) {
     const witness = replica.hankoWitness?.get(hash);
@@ -87,9 +87,9 @@ export const packBoardBooks = async (
       collectReachableCertifiedBoardNodes(getCertifiedBoardNodeStore(env), boardRoots(state)),
     ),
     hankos,
-    ...(oneSeat
-      ? { accountEnvelopesSignature: await signAccountFrame(env, signerId, computeAccountEnvelopesHash(state, link.frame.hash)) }
-      : {}),
+    ...(signedWithFrame
+      ? {}
+      : { accountEnvelopesSignature: await signAccountFrame(env, signerId, computeAccountEnvelopesHash(state, link.frame.hash)) }),
   };
 };
 
@@ -105,10 +105,10 @@ export const getCertifyingBoard = (
   try {
     // The one signature of a one-seat board names the height only through the hash of the frame.
     if (isSingleSignerBoard(board) && recomputeEntityFrameHash(entityId, frame) !== frame.hash) return false;
-    const signatures = normalizePrecommitBundles(board, collectedSigs, 'BOARD_BOOKS');
+    const signatures = normalizePrecommitBundles(board, collectedSigs, 'FULL_STATE');
     return calculateQuorumPower(board, [...signatures.keys()]) >= board.threshold &&
       [...signatures].every(([signerId, bundle]) =>
-        verifyHashPrecommitSignatures(env, signerId, hashesToSign, bundle, 'BOARD_BOOKS')) &&
+        verifyHashPrecommitSignatures(env, signerId, hashesToSign, bundle, 'FULL_STATE')) &&
       (isSingleSignerBoard(board) || hasValidCommitQC(env, board, entityId, frame));
   } catch {
     return false; // Another member chose every field: one that cannot be read or hashed proves nothing.
@@ -132,36 +132,35 @@ const assertEnvelopesSigned = (
   signature: string | undefined,
 ): void => {
   const expected = computeAccountEnvelopesHash(state, frame.hash);
-  const signer = board.validators[0];
-  const signed = isSingleSignerBoard(board)
-    ? Boolean(signer && signature && verifyAccountSignature(env, signer, expected, signature))
-    : frame.hashesToSign.some(({ type, hash }) => type === 'accountEnvelopes' && hash === expected);
+  const signer = isSingleSignerBoard(board) ? board.validators[0] : undefined;
+  const signed = frame.hashesToSign.some(({ type, hash }) => type === 'accountEnvelopes' && hash === expected) ||
+    Boolean(signer && signature && verifyAccountSignature(env, signer, expected, signature));
   if (!signed) refuse('ACCOUNT_ENVELOPES_MISMATCH');
 };
 
-export type OpenedBooks =
+export type OpenedFullState =
   | { kind: 'opened'; state: EntityState; link: CertifiedEntityFrameLink; hankoWitness: Map<string, HankoWitnessEntry> }
-  /** The books are good as far as this seat can tell, but its own watcher has not read that far. */
+  /** The state is good as far as this seat can tell, but its own watcher has not read that far. */
   | { kind: 'watcher-behind' };
 
-/** Verify the books of `frame`, which `board` certified. Throws on anything that this seat must not take. */
-export const openBoardBooks = (
+/** Verify the state right after `frame`, which `board` certified. Throws on anything that this seat must not take. */
+export const openFullState = (
   env: EntityRuntimeContext,
-  codec: EntityBooksCodec,
+  codec: FullStateCodec,
   replica: EntityReplica,
   board: ConsensusConfig,
   frame: EntityFrame,
-  books: EntityBooks,
-): OpenedBooks => {
+  fullState: EntityFullState,
+): OpenedFullState => {
   const { entityId } = replica;
   requireCertifiedEntityFrameAfterQuorum(frame);
-  const { state, boardNodes } = codec.decode(books.snapshot);
+  const { state, boardNodes } = codec.decode(fullState.snapshot);
   state.config = withOwnJurisdictionNames(state, replica.state.config);
   // Recomputes the state root, the authority, the frame hash and the parent link from the decoded state alone.
   const link = buildCertifiedEntityFrameLink(entityId, frame, state);
   if (computeAuthorityBoardHash(env, state.config) !== computeAuthorityBoardHash(env, board)) refuse('OTHER_BOARD');
   if (state.entityEncryptionPublicKey !== replica.state.entityEncryptionPublicKey) refuse('OTHER_SECRET');
-  assertEnvelopesSigned(env, state, board, frame, books.accountEnvelopesSignature);
+  assertEnvelopesSigned(env, state, board, frame, fullState.accountEnvelopesSignature);
 
   const { jHistory, state: { lastFinalizedJHeight: ownFinalized } } = replica;
   const finalized = state.lastFinalizedJHeight;
@@ -181,7 +180,7 @@ export const openBoardBooks = (
   if (!frameHanko || !isValidPeerHankoForHashSync(frameHanko, frame.hash, entityId, env, state)) refuse('FRAME_HANKO_INVALID');
   assertUncoveredAccountParts(env, state);
   const types = reachableHankoTypes(state);
-  const hankoWitness = new Map([...books.hankos].map(([hash, hanko]): [string, HankoWitnessEntry] => {
+  const hankoWitness = new Map([...fullState.hankos].map(([hash, hanko]): [string, HankoWitnessEntry] => {
     const type = types.get(hash);
     if (!type || !isValidPeerHankoForHashSync(hanko, hash, entityId, env, state)) return refuse(`HANKO_INVALID:${hash}`);
     return [hash, { hanko, type, entityHeight: state.height, createdAt: env.state.timestamp }];

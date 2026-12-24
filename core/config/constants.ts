@@ -57,6 +57,9 @@ export const LIMITS = {
   /** Maximum validators per entity (BFT performance limit) */
   MAX_VALIDATORS: 100,
 
+  /** Maximum observers per entity: each one gets every frame. */
+  MAX_OBSERVERS: 16,
+
   /** Maximum active HTLC locks per bilateral account; 16-bit hashledger cross-j swaps need 16 live legs. */
   MAX_ACCOUNT_HTLC_LOCKS: 32,
 

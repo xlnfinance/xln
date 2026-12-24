@@ -21,13 +21,16 @@ import { applyRuntimeTx } from '../../../runtime/tx/tx-handlers';
 import type { RuntimeReplica } from '../../../runtime/types';
 import type { EntityTx } from '../../../types/entity-tx';
 import type { JurisdictionEvent } from '../../../types/jurisdiction-events';
-import { blockHash, boardEvent, createCompany, jurisdiction, registeredEntityId } from '../../helpers/jurisdiction/board-activation';
+import {
+  blockHash, boardEvent, closeCompanies, createCompany, jurisdiction, registeredEntityId,
+} from '../../helpers/jurisdiction/board-activation';
 
 type Company = ReturnType<typeof createCompany>;
 
 const restoredRuntimes: RuntimeReplica[] = [];
 afterEach(async () => {
   for (const env of restoredRuntimes.splice(0)) await closeInfraDb(env);
+  await closeCompanies();
 });
 
 /** The device stops and starts again from its own snapshot. */
@@ -56,18 +59,6 @@ const deliverUntilLocked = async (company: Company, labels: string, outputs: rea
 };
 
 const chat = (signerId: string, message: string): EntityTx => ({ type: 'chat', data: { from: signerId, message } });
-
-const say = async (company: Company, label: string, message: string) => {
-  const node = company.nodes.get(company.seat(label))!;
-  const result = await applyEntityInput(node.env, node.replica, {
-    entityId: registeredEntityId,
-    signerId: company.seat(label),
-    entityTxs: [chat(company.seat(label), message)],
-  });
-  node.replica = result.workingReplica;
-  await company.deliver(result.outputs);
-  return result;
-};
 
 const observeAll = async (company: Company, labels: string, events: readonly JurisdictionEvent[]): Promise<void> => {
   const outputs: EntityOutput[] = [];
@@ -135,13 +126,13 @@ describe('the board of a company comes from its activation on chain', () => {
     // Only the new board certifies what follows.
     const leader = newSeats[0]!;
     if (online.includes(leader)) {
-      await say(company, leader, 'the new board is in charge');
+      await company.say(leader, 'the new board is in charge');
       for (const label of [...newSeats].filter(seat => online.includes(seat))) expectBoard(company, label, 2, next);
     }
     for (const label of [...oldSeats].filter(seat => !newSeats.includes(seat))) {
       const before = replicaOf(company, label).state.height;
       try {
-        await say(company, label, 'the replaced board is not');
+        await company.say(label, 'the replaced board is not');
       } catch (error) {
         // A replaced seat that already holds the new board's frame is told so at once.
         expect(error).toMatchObject({ disposition: 'reject', rejection: expect.stringMatching(/^ENTITY_COMMAND_AUTHOR_NOT_ON_BOARD:/) });
@@ -160,12 +151,10 @@ describe('the board of a company comes from its activation on chain', () => {
         company.activate(company.firstBoard, middle),
         company.activate(middle, last, { height: secondHeight, logIndex: 1, boardEpoch: 2 }),
       ];
-      const nodes = [...'BCD'].map(label => company.open(label));
-      const outputs = [
-        ...await company.observe(nodes[0]!, events),
-        ...await company.observe(nodes[1]!, events),
-        ...await company.observe(nodes[2]!, events, secondHeight + 7),
-      ];
+      const outputs = [];
+      for (const label of 'ABCD') {
+        outputs.push(...await company.observe(company.open(label), events, label === 'D' ? secondHeight + 7 : undefined));
+      }
       expect(outputs.some(output => output.signerId === company.seat('B'))).toBe(false);
       await company.deliver(outputs);
       await company.askAll();
@@ -179,12 +168,14 @@ describe('the board of a company comes from its activation on chain', () => {
   test('a device that restarts between the proposal and the activation, and again before the frame, takes its seat', async () => {
     const company = createCompany('activation-restart', 1n, { A: 1n });
     const next = company.board(2n, { B: 1n, C: 1n });
+    const a = company.open('A');
     const b = company.open('B');
     company.open('C');
     b.env.state.eReplicas.set(`${registeredEntityId}:${company.seat('B')}`, b.replica);
     await restart(company, 'B');
 
     const activation = company.activate(company.firstBoard, next);
+    await company.observe(a, [activation]);
     const fromB = await company.observe(company.nodes.get(company.seat('B'))!, [activation]);
     await restart(company, 'B');
     expect(getNextAuthority(company.nodes.get(company.seat('B'))!.env, replicaOf(company, 'B')).activationHeight).toBe(3);
@@ -208,7 +199,7 @@ describe('the board of a company comes from its activation on chain', () => {
     );
     expect(await company.observe(a, [foreign])).toEqual([]);
     expect(getNextAuthority(a.env, a.replica).stalled).toBe(true);
-    await say(company, 'A', 'nobody can certify this');
+    await company.say('A', 'nobody can certify this');
     expect(a.replica.state.height).toBe(0);
     expect(a.env.infrastructure?.halted ?? false).toBe(false);
     if (foreign.type !== 'BoardActivated') throw new Error('TEST_ACTIVATION_REQUIRED');
@@ -217,6 +208,7 @@ describe('the board of a company comes from its activation on chain', () => {
     const readable = boardEvent('BoardActivated', company.boardHash(next), {
       height: 5, previousBoardHash: foreign.data.newBoardHash, boardEpoch: 2, encodedBoard: encodeBoard(next),
     });
+    await company.observe(a, [readable]);
     await company.deliver(await company.observe(b, [foreign, readable]));
     await company.askAll();
     expectBoard(company, 'B', 1, next);
@@ -271,12 +263,13 @@ describe('the board of a company comes from its activation on chain', () => {
     const fromA = await company.observe(a, [activation]);
     expect(a.replica.proposal).toBeUndefined();
     expect(a.replica.bftRound).toBeUndefined();
+    await company.observe(b, [activation]);
     await company.deliver([...fromA, ...await company.observe(company.nodes.get(company.seat('D'))!, [activation])]);
     await company.askAll();
     expectBoard(company, 'A', 1, next);
     // A signed command names its board, so the next frame drops this one and takes the fresh one.
     expect(a.replica.mempool).toHaveLength(1);
-    await say(company, 'A', 'signed for the new board');
+    await company.say('A', 'signed for the new board');
     expect(a.replica.mempool).toEqual([]);
     expect(a.replica.certifiedFrameHead?.frame.txs.filter(tx => tx.type === 'entityCommand')).toHaveLength(1);
     expectBoard(company, 'A', 2, next);
@@ -401,9 +394,11 @@ describe('the board of a company comes from its activation on chain', () => {
     const held = company.nodes.get(company.seat(label))!;
     await company.observe(held, [activation]);
     const locked = held.replica;
-    const votes = [];
-    for (const seat of 'DE') votes.push(...await company.observe(company.open(seat), [activation]));
-    await company.deliver(votes);
+    // Without this seat no two of the old board can finish that frame. So the new one starts when both others say so.
+    for (const seat of [...'ABC'].filter(seat => seat !== label)) {
+      await company.observe(company.nodes.get(company.seat(seat))!, [activation]);
+    }
+    for (const seat of 'DE') await company.observe(company.open(seat), [activation]);
     await company.askAll();
     const frame = replicaOf(company, 'D').certifiedFrameHead!.frame;
     expect(replicaOf(company, 'D').state.config).toEqual(next);
@@ -414,20 +409,27 @@ describe('the board of a company comes from its activation on chain', () => {
 
   test('a seat waits for a later board and refuses an earlier one, also when the first board came back', async () => {
     const company = createCompany('activation-order', 2n, { A: 1n, B: 1n });
-    const middle = company.board(1n, { C: 1n });
+    const middle = company.board(1n, { C: 1n, B: 1n });
     const last = company.board(1n, { D: 1n });
     const first = company.activate(company.firstBoard, middle);
+    // The same company on devices whose watchers show both changes at once: the last board signs the first frame.
+    const ahead = createCompany('activation-order', 2n, { A: 1n, B: 1n });
+    for (const label of 'BCD') {
+      await ahead.observe(ahead.open(label), [first, ahead.activate(middle, last, { height: 5, boardEpoch: 2 })]);
+    }
+    await ahead.askAll();
+    expectBoard(ahead, 'D', 1, last);
+
     const a = company.open('A');
     const b = company.open('B');
     const c = company.open('C');
-    const d = company.open('D');
-    await company.observe(c, [first]);
-    await company.observe(d, [first, company.activate(middle, last, { height: 5, boardEpoch: 2 })]);
-    await company.askAll();
-    await company.observe(b, [first]);
-    // B has asked already.
-    delete b.replica.memberSync;
-    expect(judge(company, 'B', d.replica.certifiedFrameHead!.frame)?.kind).toBe('deferred');
+    for (const node of [b, c]) await company.observe(node, [first]);
+    // B hears nothing of the frame of the middle board, and nobody hears that B is free to sign for it.
+    await company.ask(c, { lost: ({ signerId, proposedFrame }) => signerId === company.seat('B') && proposedFrame !== undefined });
+    await company.ask(b, { lost: ({ signerId }) => signerId !== company.seat('B') });
+    expectBoard(company, 'C', 1, middle);
+    expectBoard(company, 'B', 0, company.firstBoard);
+    expect(judge(company, 'B', replicaOf(ahead, 'D').certifiedFrameHead!.frame)?.kind).toBe('deferred');
     const events = [first, company.activate(middle, company.firstBoard, { height: 5, boardEpoch: 2 })];
     expect(await company.observe(a, events)).toEqual([]);
     // A has asked too, and nobody told it about the frame of the middle board.

@@ -288,10 +288,6 @@ const listReplicaMetas = async (
       throw new Error(`STORAGE_REPLICA_META_DUPLICATE_SIGNER:entity=${metaEntityId}:signer=${signerId}`);
     }
     seenSigners.add(signerId);
-    const validators = sharedState.config.validators;
-    if (!Array.isArray(validators) || !validators.some(validator => toSignerId(validator.toLowerCase()) === signerId)) {
-      throw new Error(`STORAGE_REPLICA_META_SIGNER_NOT_IN_BOARD:entity=${metaEntityId}:signer=${signerId}`);
-    }
     metas.push(meta satisfies StorageReplicaMeta);
   }
   return metas.sort((left, right) => compareAscii(String(left.signerId || ''), String(right.signerId || '')));

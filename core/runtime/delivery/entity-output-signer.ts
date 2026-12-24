@@ -1,5 +1,6 @@
 import { resolveCertifiedAccountCounterpartyProposer } from '../delivery/topology/account-counterparty-route';
 import { getLocalSignerPrivateKey } from '../../account/crypto';
+import { isObserver } from '../../entity/consensus/authority/board-seats';
 import { getEntityLeaderState, isEntityActiveLeader } from '../../entity/consensus/leader';
 import type { AccountInput } from '../../types/account';
 import type { EntityOutput, EntityReplica } from '../../entity/types';
@@ -96,7 +97,8 @@ export const resolveEntityProposerId = (env: RuntimeReplica, entityId: string, c
     if (isEntityActiveLeader(replica) && replicaSignerId && getLocalSignerPrivateKey(env, replicaSignerId)) {
       return replicaSignerId;
     }
-    if (!localKeyReplicaCandidate && replicaSignerId && getLocalSignerPrivateKey(env, replicaSignerId)) {
+    // What the own wallet of an observer sends to the company goes to the device of a member.
+    if (!localKeyReplicaCandidate && replicaSignerId && !isObserver(env, replica) && getLocalSignerPrivateKey(env, replicaSignerId)) {
       localKeyReplicaCandidate = replicaSignerId;
     }
     if (!configuredLeaderCandidate) {

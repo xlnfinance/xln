@@ -68,6 +68,8 @@ pub enum HashType {
     Profile,
     JBatch,
     EntityRegistryAction,
+    /// Only the TypeScript engine signs it, for an Entity that another device follows.
+    AccountEnvelopes,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -225,6 +227,7 @@ impl HashType {
             Self::Profile => "profile",
             Self::JBatch => "jBatch",
             Self::EntityRegistryAction => "entityRegistryAction",
+            Self::AccountEnvelopes => "accountEnvelopes",
         }
     }
 }

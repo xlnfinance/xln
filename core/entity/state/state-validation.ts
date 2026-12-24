@@ -15,6 +15,7 @@ import { validateConsensusConfig } from '../consensus/config-validation';
 import { validateExternalWalletState } from '../auth/external-wallet-validation';
 import { validateEntityProposals } from './proposal-validation';
 import { validateCrontabState } from '../scheduler/validation';
+import { isObserverList } from '../tx-validation/fields';
 
 
 const validateLeaderState = (
@@ -183,6 +184,10 @@ function assertEntityState(
   validateEntityAccountMetadata(entity, context);
   validateCertifiedBoardState(entity['certifiedBoardState'], context);
   validateExternalWalletState(entity['externalWallet'], context);
+  const observers = entity['observers'];
+  if (observers !== undefined && !(isObserverList(observers) && observers.length > 0)) {
+    throw new FinancialDataCorruptionError(`${context}.observers must be sorted signer addresses or absent`);
+  }
   if (entity['crontabState'] !== undefined) {
     validateCrontabState(entity['crontabState'], `${context}.crontabState`);
   }

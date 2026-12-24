@@ -29,7 +29,7 @@ import {
 import { decodePortableBook } from '../schema/book/portable';
 import { validateCertifiedBoardNodeValue } from '../schema/nodes/schema-merkle-nodes';
 import { decodeBinaryPayload, encodeBinaryPayload } from '../../../protocol/serialization/binary-codec';
-import type { EntityBooksCodec } from '../../../entity/consensus/authority/board-books';
+import type { FullStateCodec } from '../../../entity/consensus/authority/full-state';
 import {
   requireBoundaryRecord,
   requireExactBoundaryKeys,
@@ -88,16 +88,16 @@ const hydrateCheckpointEntityState = (value: unknown, context: string): EntitySt
   });
 };
 
-/** One Entity in the format of the backup above, for another seat of its board. */
-export const entityBooksCodec: EntityBooksCodec = {
+/** One Entity in the format of the backup above, for another device that may hold its full state. */
+export const fullStateCodec: FullStateCodec = {
   encode: (state, accounts, boardNodes) =>
     encodeBinaryPayload({ state: projectPortableEntityState(state, accounts), boardNodes }),
   decode: snapshot => {
-    const books = requireBoundaryRecord(decodeBinaryPayload(snapshot), 'ENTITY_BOOKS');
-    requireExactBoundaryKeys(books, ['state', 'boardNodes'], [], 'ENTITY_BOOKS_FIELDS');
+    const fullState = requireBoundaryRecord(decodeBinaryPayload(snapshot), 'ENTITY_FULL_STATE');
+    requireExactBoundaryKeys(fullState, ['state', 'boardNodes'], [], 'ENTITY_FULL_STATE_FIELDS');
     return {
-      state: hydrateCheckpointEntityState(books['state'], 'ENTITY_BOOKS_STATE'),
-      boardNodes: new Map([...requireStorageMap(books['boardNodes'], 'ENTITY_BOOKS_BOARD_NODES')]
+      state: hydrateCheckpointEntityState(fullState['state'], 'ENTITY_FULL_STATE_CORE'),
+      boardNodes: new Map([...requireStorageMap(fullState['boardNodes'], 'ENTITY_FULL_STATE_BOARD_NODES')]
         .map(([hash, node]) => [String(hash), validateCertifiedBoardNodeValue(node)] as const)),
     };
   },

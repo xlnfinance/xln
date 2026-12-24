@@ -1582,11 +1582,13 @@ describe('validator J-prefix consensus', () => {
     }
     // A seat that missed the vote asks for it. Nobody outside the board gets an answer.
     const sync = (seat: string) => applyEntityInput(env, woken.workingReplica, {
-      entityId, signerId: signers[0]!, bftMessage: { kind: 'sync', signerId: seat, height: 0, askedAt: 1 },
+      entityId, signerId: signers[0]!, bftMessage: { kind: 'sync', signerId: seat, height: 0, frameHash: 'genesis', askedAt: 1 },
     });
     const answer = (await sync(signers[1]!)).outputs;
     expect(answer.map(output => output.signerId)).toEqual([signers[1], signers[1]]);
-    expect(answer[1]?.bftMessage).toEqual({ kind: 'synced', signerId: signers[0]!, height: 0, askedAt: 1 });
+    expect(answer[1]?.bftMessage).toEqual({
+      kind: 'synced', signerId: signers[0]!, height: 0, askedAt: 1, watchedTo: 11, sameFrame: true,
+    });
     expect(answer[0]?.jPrefixAttestations?.get(signers[0]!)?.scannedThroughHeight).toBe(11);
     expect((await sync(`0x${'66'.repeat(20)}`)).outputs).toEqual([]);
     expect((await sync(signers[0]!)).outputs).toEqual([]);

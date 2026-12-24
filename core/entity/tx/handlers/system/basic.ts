@@ -330,3 +330,15 @@ export const handleInitOrderbookExtEntityTx = (
 
   return { newState, outputs: [] };
 };
+
+/** The schema of the command checked the list. The next frame goes to exactly these observers. */
+export const handleSetObserversEntityTx = (
+  entityState: EntityState,
+  { data: { observers } }: EntityTxOf<'setObservers'>,
+  mutableFrameState = false,
+): BasicEntityTxResult => {
+  const newState = prepareEntityTxState(entityState, mutableFrameState);
+  if (observers.length > 0) newState.observers = [...observers];
+  else delete newState.observers;
+  return { newState, outputs: [] };
+};

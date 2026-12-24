@@ -16,6 +16,7 @@ import {
 } from '../replica-validation';
 import { entityLog } from '../entity-log';
 import { getNextAuthority } from '../authority/board-activation';
+import { isObserver } from '../authority/board-seats';
 
 export type EntityInputIngress =
   | { accepted: false; result: ApplyEntityInputResult }
@@ -79,8 +80,7 @@ const logEntityInput = (
 
 const controlsNextFrame = (env: EntityRuntimeContext, replica: EntityReplica): boolean => {
   const { activationHeight, stalled } = getNextAuthority(env, replica);
-  return !stalled && activationHeight === null &&
-    replica.state.config.validators.some(validator => validator.toLowerCase() === replica.signerId.toLowerCase());
+  return !stalled && activationHeight === null;
 };
 
 export const prepareEntityInputIngress = (
@@ -99,6 +99,10 @@ export const prepareEntityInputIngress = (
     ((trustedLocalCrossJurisdiction || atomicAccountInput) && !controlsNextFrame(env, replica))
   ) {
     return rejectIngress('ENTITY_BOARD_REPLACED', replica);
+  }
+  // Commands go to a board. An observer queues none and passes none on.
+  if (ingressInput.entityTxs?.length && isObserver(env, replica)) {
+    return rejectIngress('ENTITY_SIGNER_NOT_ON_BOARD', replica);
   }
   const admissionError = getEntityMempoolAdmissionError(
     replica,

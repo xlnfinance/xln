@@ -10,7 +10,7 @@ import { CopyId } from '../components/CopyId';
 import { ErrorText } from '../components/ErrorText';
 import { useApp } from '../runtime/store';
 import { formatMoney, shortId } from '../runtime/format';
-import { useWallet } from '../runtime/views';
+import { useViewFrame, useWallet } from '../runtime/views';
 import {
 	completeBoardReplacement,
 	isNumbered,
@@ -28,7 +28,8 @@ import {
 import { BoardDraftEditor } from '../components/ownership/BoardDraftEditor';
 import { PendingBoardCard } from '../components/ownership/PendingBoardCard';
 import { BoardroomPanel } from '../components/ownership/BoardroomPanel';
-import { parseBoardDraft, type BoardDirectorDraft } from '../runtime/financial/boardroom';
+import { Observers } from '../components/ownership/Observers';
+import { membersWithFullState, parseBoardDraft, type BoardDirectorDraft } from '../runtime/financial/boardroom';
 import {
 	canInitiateControlCampaign,
 	classifyShareholderRole,
@@ -136,7 +137,13 @@ export function Ownership() {
 	const sharesRequestId = useRef(0);
 	const status = takeoverStatus?.targetEntityId === targetId ? takeoverStatus : null;
 	const targets = takeoverTargets(wallet.entityId, wallet.signerId, wallet.names);
+	// The registry elects anybody. A person who may lack the full state gets a warning here, never a refusal.
+	const target = useViewFrame(targetId || null).data?.activeEntity?.core;
+	const prepared = target && !target.leftBoard ? membersWithFullState(target) : [];
+	const proposed = customTakeoverOpen ? takeoverDirectors.map(director => director.address.trim().toLowerCase()) : [wallet.signerId];
+	const unprepared = target ? proposed.filter(address => /^0x[0-9a-f]{40}$/.test(address) && !prepared.includes(address)) : [];
 	const validators = core?.config?.validators ?? [];
+	const onBoard = boardReady && !core?.leftBoard && validators.some(validator => validator.toLowerCase() === wallet.signerId);
 	const threshold = core?.config?.threshold ?? 0n;
 	const votingWeight = validators.reduce((sum, validator) => sum + (core?.config?.shares[validator] ?? 0n), 0n);
 
@@ -274,6 +281,7 @@ export function Ownership() {
 					</div>
 
 					<BoardroomPanel
+						key={wallet.entityId}
 						entityId={wallet.entityId}
 						signerId={wallet.signerId}
 						core={core}
@@ -284,6 +292,20 @@ export function Ownership() {
 						busy={busy}
 						onRun={run}
 					/>
+					{numbered && core ? (
+						<Observers
+							key={`observers-${wallet.entityId}`}
+							entityId={wallet.entityId}
+							signerId={wallet.signerId}
+							directors={validators.map(validator => validator.toLowerCase())}
+							observers={core.observers ?? []}
+							confirmed={core.confirmedObservers ?? []}
+							canDecide={onBoard}
+							commandReady={commandReady}
+							busy={busy}
+							onRun={run}
+						/>
+					) : null}
 					{numbered ? (
 						<div className="card" data-testid="shares">
 							<h3 className="caps">Shares</h3>
@@ -338,7 +360,7 @@ export function Ownership() {
 							</p>
 						</div>
 					) : null}
-					{numbered && passport ? <CorporatePassportCard passport={passport} canDiscuss={boardReady && validators.some(id => id.toLowerCase() === wallet.signerId)} /> : null}
+					{numbered && passport ? <CorporatePassportCard passport={passport} canDiscuss={onBoard} /> : null}
 				</div>
 				<div className="aside">
 					<div className="card" data-testid="takeover">
@@ -435,6 +457,11 @@ export function Ownership() {
 												setCustomTakeoverOpen(false);
 											})}
 									/>
+								) : null}
+								{unprepared.length > 0 ? (
+									<p className="note st-dispute" role="alert" data-testid="takeover-unprepared">
+										Your wallet does not know whether {unprepared.map(signer => shortId(signer, 10, 6)).join(', ')} {unprepared.length === 1 ? 'has' : 'have'} the full state of this organization. A new board without it cannot sign until a device of the old board sends it. It is safer when the present board makes them observers first.
+									</p>
 								) : null}
 								<p className="note" style={{ marginTop: 8 }}>
 									{status && !canInitiateCampaign

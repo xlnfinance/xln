@@ -123,10 +123,13 @@ const validatePosition = (value: unknown, context: string): void => {
 
 const validateEntityBftVotedViews = (value: unknown, context: string): void => {
   const voted = validateObject(value, context);
-  assertExactFields(voted, new Set(['height', 'prepare', 'commit']), context);
+  assertExactFields(voted, new Set(['height', 'prepare', 'commit', 'incomplete']), context);
   const height = validateNumber(voted['height'], `${context}.height`);
   if (!Number.isSafeInteger(height) || height < 1) {
     throw new FinancialDataCorruptionError(`${context}.height must be a positive safe integer`);
+  }
+  if (voted['incomplete'] !== undefined && voted['incomplete'] !== true) {
+    throw new FinancialDataCorruptionError(`${context}.incomplete must be true or absent`);
   }
   for (const phase of ['prepare', 'commit'] as const) {
     const map = validateMapInstance(voted[phase], `${context}.${phase}`);
@@ -146,17 +149,21 @@ const validateEntityBftVotedViews = (value: unknown, context: string): void => {
 const validateMemberSync = (value: unknown, context: string): void => {
   const sync = validateObject(value, context);
   const code = `${context}_INVALID`;
-  requireExactBoundaryKeys(sync, ['signsFrom', 'answers'], ['asked'], code);
+  requireExactBoundaryKeys(sync, ['signsFrom', 'answers'], ['knowsOwnVotes', 'asked'], code);
   requireBoundaryInteger(sync['signsFrom'], code);
+  if (sync['knowsOwnVotes'] !== undefined && sync['knowsOwnVotes'] !== true) throw new FinancialDataCorruptionError(code);
   if (sync['asked'] !== undefined) {
     const asked = validateObject(sync['asked'], code);
     requireExactBoundaryKeys(asked, ['since', 'last', 'times'], [], code);
     requireBoundaryInteger(asked['last'], code, requireBoundaryInteger(asked['since'], code));
     requireBoundaryInteger(asked['times'], code, 1);
   }
-  for (const [seat, height] of validateMapInstance(sync['answers'], `${context}.answers`)) {
+  for (const [seat, value] of validateMapInstance(sync['answers'], `${context}.answers`)) {
     validateString(seat, `${context}.answers.key`);
-    requireBoundaryInteger(height, code);
+    const answer = validateObject(value, code);
+    requireExactBoundaryKeys(answer, ['height', 'watchedTo'], [], code);
+    requireBoundaryInteger(answer['height'], code);
+    requireBoundaryInteger(answer['watchedTo'], code);
   }
 };
 

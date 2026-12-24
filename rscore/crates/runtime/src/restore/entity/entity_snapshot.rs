@@ -9,7 +9,7 @@ use thiserror::Error;
 use xln_rscore_entity_kernel::{
     EntityCanonicalCollection, EntityCommandNonceRecord, EntityCommandNonceState, EntityProfile,
     EntityStateSlice, EntityStateSnapshot, LendingState, PaybookEntry, PaybookState,
-    capture_entity_state,
+    capture_entity_state, decode_canonical_observers,
 };
 use xln_rscore_protocol::CanonicalValue;
 use xln_rscore_protocol::hex_util::{encode_hex_prefixed, is_canonical_hex};
@@ -557,6 +557,8 @@ pub fn entity_snapshot_from_graph(
             "J_HISTORY_FINALITY",
             |value: &CanonicalValue| Ok::<_, String>(value.clone()),
         )?,
+        observers: canonical_field(core, "observers", "OBSERVERS", decode_canonical_observers)?
+            .unwrap_or_default(),
     };
     capture_entity_state(&state, accounts_root, state.known_accounts.len())
         .map_err(|error| EntitySnapshotRestoreError::Kernel(error.to_string()))

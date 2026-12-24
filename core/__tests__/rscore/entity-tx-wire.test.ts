@@ -109,6 +109,7 @@ const CASES = [
   { type: 'scheduledWake', data: { version: 1, proposerSignerId: 'owner', dueAt: 100, jobs: [{ kind: 'hook', id: 'hook-1', dueAt: 100 }] } },
   { type: 'setAccountCreditPolicy', data: { counterpartyEntityId: B, usdCreditLimitMinor: 50_000_000_000n, tokenHardLimits: { 1: 10_000_000_000n }, maxRebalanceFeeBps: 50 } },
   { type: 'setHubConfig', data: { hubName: 'hub', matchingStrategy: 'amount', policyVersion: 1, routingFeePPM: 1, baseFee: 0n, swapTakerFeeBps: 1, disputeAutoFinalizeMode: 'auto', minCollateralThreshold: 1n, c2rWithdrawSoftLimit: 2n, rebalanceBaseFee: 1n, rebalanceLiquidityFeeBps: 2n, rebalanceGasFee: 3n, rebalanceTimeoutMs: 100 } },
+  { type: 'setObservers', data: { observers: [ADDRESS, SIGNER] } },
   { type: 'setRebalancePolicy', data: { counterpartyEntityId: B, tokenId: 1, r2cRequestSoftLimit: 1n, hardLimit: 2n, maxAcceptableFee: 1n } },
   { type: 'settle_approve', data: { counterpartyEntityId: B, workspaceHash: H } },
   { type: 'settle_execute', data: { counterpartyEntityId: B, disableC2RShortcut: true } },
@@ -141,10 +142,10 @@ if (Bun.env['RSCORE_GENERATE_ENTITY_TX_WIRE'] === '1') {
     await Bun.write(VECTORS, `${safeStringify(rows, 2)}\n`);
   });
 } else describe('EntityTx wire', () => {
-  test('production TypeScript admission covers exactly the canonical 65-kind catalog', () => {
+  test('production TypeScript admission covers exactly the canonical 66-kind catalog', () => {
     expect(validatedCases().map(tx => tx.type)).toEqual([...ENTITY_TX_TYPES]);
     expect(vectors().map(row => row.name)).toEqual([...ENTITY_TX_TYPES]);
-    expect(new Set(ENTITY_TX_TYPES).size).toBe(65);
+    expect(new Set(ENTITY_TX_TYPES).size).toBe(66);
   });
   // The same rule and count: every_command_names_its_entities_by_the_canonical_id (Rust).
   test('every command names its entities by the canonical id', () => {

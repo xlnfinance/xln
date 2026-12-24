@@ -1,7 +1,7 @@
 import { applyEntityInput, type EntityInputOutcome } from '../../entity/consensus/index.ts';
 import type { EntityOutput, EntityInput, EntityReplica } from '../../entity/types.ts';
 import type { RoutedEntityInput, RuntimeReplica } from '../types.ts';
-import { entityBooksCodec } from '../../node/storage/recovery/checkpoint.ts';
+import { fullStateCodec } from '../../node/storage/recovery/checkpoint.ts';
 import type { JInput } from '../../jurisdiction/machine/input.ts';
 import { resolveEntityOutputSignerId } from '../delivery/entity-output-signer.ts';
 import { decodeEntityOutput } from '../delivery/topology/routing-validation.ts';
@@ -179,7 +179,7 @@ const executeNormalizedEntityInput = async (
         trustedLocalRuntimeProtocol
           ? { trustedLocalRuntimeProtocol, promoteCandidateState }
           : {
-              booksCodec: entityBooksCodec,
+              fullStateCodec,
               promoteCandidateState,
               deferProposal,
               ...(requiredEntityTxIndex === undefined ? {} : { requiredEntityTxIndex }),
@@ -259,7 +259,7 @@ export const applyEntityInputToReplica = async (
 
   const committed = isCommittedEntityInput(applied.outcome);
   // Workers keep Accounts by the frames that changed them, and these came without one.
-  if (applied.booksInstalled) await env.accountAuthorityEntityStageProvider?.forgetAccounts?.(entityReplica);
+  if (applied.fullStateInstalled) await env.accountAuthorityEntityStageProvider?.forgetAccounts?.(entityReplica);
   const nextReplica: EntityReplica = committed
     ? { ...applied.workingReplica, state: applied.newState }
     : entityReplica;
@@ -281,7 +281,7 @@ export const applyEntityInputToReplica = async (
   return {
     outcome: applied.outcome,
     appliedInput,
-    entityFrameCommitted: !applied.booksInstalled && didCommitEntityFrame(
+    entityFrameCommitted: !applied.fullStateInstalled && didCommitEntityFrame(
       entityReplica,
       nextReplica,
       applied.outcome,

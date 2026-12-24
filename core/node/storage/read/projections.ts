@@ -89,6 +89,7 @@ export const projectEntityScalarDoc = (state: EntityState): StorageEntityScalarD
   ),
   ...withDefinedProperty('lending', state.lending),
   ...withDefinedProperty('accountCreditPolicies', state.accountCreditPolicies),
+  ...withDefinedProperty('observers', state.observers),
 });
 
 export const projectEntityCoreDoc = (

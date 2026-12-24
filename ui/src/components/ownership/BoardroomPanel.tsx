@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { ConsensusConfig, Proposal } from '@xln/core/entity/types';
 import {
 	MAX_VOTE_COMMENT_CHARS,
+	membersWithFullState,
 	parseBoardDraft,
 	projectBoardroomProposals,
 	submitBoardResolution,
@@ -20,7 +21,10 @@ type BoardCoreView = {
 	height: number;
 	config: ConsensusConfig;
 	proposals: Map<string, Proposal>;
+	observers?: string[] | undefined;
 	asksOtherSeats?: boolean;
+	confirmedObservers?: string[];
+	leftBoard?: boolean;
 };
 
 type BoardroomPanelProps = {
@@ -65,10 +69,11 @@ export function BoardroomPanel({
 			? (config.shares[me] ?? config.shares[signerId] ?? 0n)
 			: 0n
 		: 0n;
-	const isDirector = myWeight > 0n;
+	const isDirector = myWeight > 0n && !core?.leftBoard;
 	const otherSeats = (config?.validators ?? []).map(normalize).filter(seat => seat !== me);
 	const creator = normalize(config?.validators[0] ?? '') === me;
 	const pending = !boardReady && otherSeats.length > 0 ? boardDeviceStatus(core?.height, creator) : null;
+	const onlyObservers = (core?.observers ?? []).filter(observer => observer !== me && !otherSeats.includes(observer));
 	const totalWeight = config
 		? config.validators.reduce((sum, v) => sum + (config.shares[v] ?? config.shares[normalize(v)] ?? 0n), 0n)
 		: 0n;
@@ -76,13 +81,11 @@ export function BoardroomPanel({
 	const [resolutionText, setResolutionText] = useState('');
 	const [voteComments, setVoteComments] = useState<Record<string, string>>({});
 	const [rotationOpen, setRotationOpen] = useState(false);
-	const [directors, setDirectors] = useState<BoardDirectorDraft[]>(() => draftsFromConfig(config));
-	const [thresholdText, setThresholdText] = useState(() => (config?.threshold ?? 1n).toString());
-
-	useEffect(() => {
-		setDirectors(draftsFromConfig(config));
-		setThresholdText((config?.threshold ?? 1n).toString());
-	}, [entityId, config]);
+	// What the person changed so far. The rest follows the present board, which a new decision may change meanwhile.
+	const [draftDirectors, setDraftDirectors] = useState<BoardDirectorDraft[]>();
+	const [draftThreshold, setDraftThreshold] = useState<string>();
+	const directors = draftDirectors ?? draftsFromConfig(config);
+	const thresholdText = draftThreshold ?? (config?.threshold ?? 1n).toString();
 
 	const castVote = (proposalId: string, choice: 'yes' | 'no' | 'abstain'): void => {
 		const comment = voteComments[proposalId] ?? '';
@@ -99,19 +102,23 @@ export function BoardroomPanel({
 				<span className="chip hub" data-testid="boardroom-seat-role">
 					{isDirector
 						? `Director · ${myWeight.toString()} / ${totalWeight.toString()} votes (quorum ${(config?.threshold ?? 0n).toString()})`
-						: 'Observer · Read-only books'}
+						: core?.leftBoard ? 'No longer on the board' : boardReady ? 'Observer · no vote' : 'Not connected yet'}
 				</span>
 			</div>
 
 			{core?.asksOtherSeats && (
 				<p className="note" style={{ marginTop: 8 }} role="status" data-testid="boardroom-asking-note">
-					Asking the other directors’ devices for missed decisions. This takes up to a minute.
+					Asking the other devices for missed decisions. This takes up to a minute. After a change of the board it can take a day, if nobody of the old board answers.
 				</p>
 			)}
 
 			{!isDirector ? (
 				<p className="note" style={{ marginTop: 8 }} data-testid="boardroom-observer-note">
-					You are not on this board. You see its books and its decisions, but you cannot vote.
+					{core?.leftBoard
+						? 'The network names a new board without you. This device keeps what it has and gets nothing new from this organization.'
+						: boardReady
+							? 'You follow this organization: this device has the full state and gets every new decision, until the board takes you off its list. You have no vote until you are elected.'
+							: pending ? `${pending.title}. ${pending.note}` : 'Keep this wallet open.'}
 				</p>
 			) : !boardReady ? (
 				<>
@@ -147,7 +154,7 @@ export function BoardroomPanel({
 				</div>
 			)}
 
-			{isDirector && (boardReady || (pending && creator)) ? <ConnectDevices entityId={entityId} board={core} started={boardReady} /> : null}
+			{isDirector && (boardReady || (pending && creator)) ? <ConnectDevices entityId={entityId} board={core} observers={onlyObservers} started={boardReady} /> : null}
 
 			<div style={{ marginTop: 12 }} data-testid="boardroom-proposals-list">
 				{proposals.length === 0 ? (
@@ -225,11 +232,14 @@ export function BoardroomPanel({
 							directors={directors}
 							thresholdText={thresholdText}
 							disabled={!commandReady || !boardReady || busy !== null}
-							onDirectorsChange={setDirectors}
-							onThresholdChange={setThresholdText}
+							candidates={membersWithFullState({ config, confirmedObservers: core?.confirmedObservers ?? [] })}
+							onDirectorsChange={setDraftDirectors}
+							onThresholdChange={setDraftThreshold}
 							onSubmit={() =>
 								void onRun('rotate-board', 'The new board is proposed', async () => {
 									await proposeBoard(entityId, signerId, entityId, parseBoardDraft(directors, thresholdText));
+									setDraftDirectors(undefined);
+									setDraftThreshold(undefined);
 									setRotationOpen(false);
 								})}
 						/>

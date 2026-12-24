@@ -46,3 +46,10 @@ export const requireCertifiedEntityFrameAfterQuorum = (
   }
   return frame;
 };
+
+/**
+ * Does another device follow this Entity? Then the frame has the hash of the Account envelopes, and its whole proof is
+ * kept. Of any other frame only the header is kept (lineage.ts), so nobody can replay it.
+ */
+export const isFollowedFrame = ({ hashesToSign }: EntityFrame): boolean =>
+  hashesToSign.some(({ type }) => type === 'accountEnvelopes');

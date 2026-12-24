@@ -46,6 +46,7 @@ pub struct EntityStateSnapshot {
     pub cross_jurisdiction_swaps: Option<EntityCanonicalCollection>,
     pub cross_jurisdiction_authorizations: Option<EntityCanonicalCollection>,
     pub j_history_finality: Option<CanonicalValue>,
+    pub observers: Vec<String>,
     pub expected_owned_sections: Vec<EntityConsensusSection>,
 }
 
@@ -407,6 +408,7 @@ pub fn restore_entity_state(
         cross_jurisdiction_swaps: snapshot.cross_jurisdiction_swaps,
         cross_jurisdiction_authorizations: snapshot.cross_jurisdiction_authorizations,
         j_history_finality: snapshot.j_history_finality,
+        observers: snapshot.observers,
     };
     let actual = compute_entity_owned_sections(&state, accounts_root, account_count)?;
     if actual != snapshot.expected_owned_sections {
@@ -455,6 +457,7 @@ pub fn capture_entity_state(
         cross_jurisdiction_swaps: state.cross_jurisdiction_swaps.clone(),
         cross_jurisdiction_authorizations: state.cross_jurisdiction_authorizations.clone(),
         j_history_finality: state.j_history_finality.clone(),
+        observers: state.observers.clone(),
         expected_owned_sections: compute_entity_owned_sections(
             state,
             accounts_root,

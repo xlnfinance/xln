@@ -1,12 +1,14 @@
 /**
- * Connects another device to a registered board: at its start, after a loss of the device, or after a change of members.
+ * Connects another device to a registered company: at its start, after a loss of a device, after a change of members,
+ * or as an observer that the board named (`setObservers`).
  *
- * Every seat needs the same Entity secret. A member seals it to the Runtime key that the invited seat's own signer
- * published, then signs the whole invitation. The chain vouches for the board on both devices, so the secret goes only
- * to a seat of the board that is active there. An invitation can travel over any channel and opens on one device only.
+ * Every device needs the same Entity secret. A member seals it to the Runtime key that the invited signer published,
+ * then signs the whole invitation. The secret goes only to a seat of the board that the chain names, or to an observer
+ * of the last certified frame. The chain names no observers, so there the invited device trusts the member who signed.
+ * An invitation can travel over any channel and opens on one device only.
  *
- * The books are not in the invitation. The invited device asks the other seats for them and signs nothing before it
- * has them (entity/consensus/authority/member-sync.ts). A false secret cannot pass that check. Only before the first
+ * The full state is not in the invitation. The invited device asks the other seats for it and signs nothing before it
+ * has it (entity/consensus/authority/member-sync.ts). A false secret cannot pass that check. Only before the first
  * frame nothing certifies the secret, so there the creator of the board must be the one who invites. The invitation
  * says only whether there is a first frame: its height would be the word of one member, and only a frame proves it.
  */
@@ -16,6 +18,7 @@ import { keccakBytesHash } from '../../../protocol/crypto/keccak-text';
 import { decryptPayload, deriveEncryptionKeyPair, encryptPayload, hexToPubKey } from '../../../protocol/crypto/p2p-crypto';
 import { signDigest, verifyAccountSignature } from '../../../account/crypto';
 import { getObservedBoards } from '../../../entity/consensus/authority/board-activation';
+import { isObserver } from '../../../entity/consensus/authority/board-seats';
 import { buildEntityFrameAuthority, computeEntityFrameAuthorityRoot } from '../../../entity/consensus/state-root';
 import { encodeBoard, hashBoard } from '../../../entity/factory';
 import { getCertifiedBoardStackKey } from '../../../jurisdiction/machine/board-registry';
@@ -29,6 +32,8 @@ import type { ConsensusConfig, EntityReplica } from '../../../entity/types';
 import type { RuntimeInput, RuntimeReplica } from '../../types';
 
 const MAX_CHARS = 8192;
+/** The registry record keeps the active board and the two before it, so the invited device can check no more. */
+const BOARDS_ON_CHAIN = 3;
 const FIELDS = ['stackKey', 'entityId', 'name', 'boards', 'signed', 'inviter', 'seat', 'secret', 'signature'] as const;
 
 type Member = Readonly<{ name: string; weight: number }>;
@@ -37,7 +42,7 @@ type BoardInvitation = Readonly<{
   stackKey: string;
   entityId: string;
   name: string;
-  /** The active board and, while it has not signed a frame yet, the one before it. */
+  /** The active board and, while it has not signed a frame yet, every board that it replaced since the last frame. */
   boards: readonly Board[];
   /** Has the board signed a frame? Then the invited seat needs one before it signs. */
   signed: boolean;
@@ -54,6 +59,8 @@ export type ReviewedBoardInvitation = Readonly<{
   members: readonly Member[];
   threshold: number;
   signerId: string;
+  /** This device will follow the company and sign nothing. */
+  joinsAsObserver: boolean;
   /** One-seat Entities whose profiles route to the other devices of this board. */
   peerEntityIds: string[];
   input: RuntimeInput;
@@ -86,35 +93,37 @@ const describeBoard = ({ validators, shares, threshold }: ConsensusConfig): Boar
   threshold: Number(threshold),
 });
 
-const findLocalReplica = (env: RuntimeReplica, entityId: string): EntityReplica | undefined =>
+/** An observer cannot invite: the invited device could not tell who that is. */
+const findInvitingReplica = (env: RuntimeReplica, entityId: string): EntityReplica | undefined =>
   [...env.state.eReplicas.values()]
-    .filter(replica => replica.entityId === entityId)
+    .filter(replica => replica.entityId === entityId && !isObserver(env, replica))
     .sort((left, right) => right.state.height - left.state.height)[0];
 
-/** Seats of the active board that are not on this device. */
-export const listInvitableBoardSeats = (env: RuntimeReplica, boardId: string): string[] => {
+/** Seats of the active board and observers whose replica is not on this device. */
+export const listInvitableSigners = (env: RuntimeReplica, boardId: string): string[] => {
   const entityId = boardId.trim().toLowerCase();
-  const replica = findLocalReplica(env, entityId);
-  const active = replica && getObservedBoards(env, replica)[0];
-  return (active?.validators ?? []).map(seat => seat.toLowerCase())
-    .filter(seat => !env.state.eReplicas.has(`${entityId}:${seat}`));
+  const replica = findInvitingReplica(env, entityId);
+  if (!replica) return [];
+  const signers = [...getObservedBoards(env, replica)[0]?.validators ?? [], ...replica.state.observers ?? []];
+  return [...new Set(signers.map(signer => signer.toLowerCase()))]
+    .filter(signer => !env.state.eReplicas.has(`${entityId}:${signer}`));
 };
 
-/** The member's side. `seatSignerId` is the board seat whose device receives the invitation. */
+/** The member's side. `seatSignerId` is the board seat or the observer whose device receives the invitation. */
 export const createBoardInvitation = (env: RuntimeReplica, boardId: string, seatSignerId: string): string => {
   const entityId = boardId.trim().toLowerCase();
   const seat = seatSignerId.trim().toLowerCase();
-  const replica = findLocalReplica(env, entityId);
+  const replica = findInvitingReplica(env, entityId);
   if (!replica || !env.runtimeSeed) throw refuse('MEMBER_ONLY', 'Only a member of this organization can invite.');
   const { signerId, state: { height, profile } } = replica;
-  const observed = getObservedBoards(env, replica);
+  const observed = getObservedBoards(env, replica).slice(0, BOARDS_ON_CHAIN);
   const config = observed.at(-1);
   if (!config?.jurisdiction?.chainId) throw refuse('NETWORK_MISSING', 'This organization has no registered network.');
   if (height === 0 && config.validators[0]?.toLowerCase() !== signerId) {
     throw refuse('CREATOR_ONLY', 'Until the board has signed together, only the device that created this organization can invite.');
   }
-  if (!listInvitableBoardSeats(env, entityId).includes(seat)) {
-    throw refuse('SEAT_UNKNOWN', 'This signer holds no other seat on the active board.');
+  if (!listInvitableSigners(env, entityId).includes(seat)) {
+    throw refuse('SEAT_UNKNOWN', 'This signer is neither another member of the active board nor an observer.');
   }
   const route = resolveBoardSeatRoute(env, seat);
   if (!route) throw refuse('DEVICE_UNKNOWN', 'The other device is not online yet. Open its wallet, then try again.');
@@ -168,7 +177,8 @@ const parseInvitation = (text: string): BoardInvitation => {
     !isHex(value.stackKey, 32) || !isHex(value.entityId, 32) || !isHex(value.secret) || !isHex(value.signature, 65) ||
     !isHex(value.inviter, 20) || !isHex(value.seat, 20) || !isBoardName(value.name) ||
     typeof value.signed !== 'boolean' ||
-    !Array.isArray(value.boards) || value.boards.length < 1 || value.boards.length > 2 || !value.boards.every(isBoard)
+    !Array.isArray(value.boards) || value.boards.length < 1 || value.boards.length > BOARDS_ON_CHAIN ||
+    !value.boards.every(isBoard)
   ) throw invalid;
   const { stackKey, entityId, name, boards, signed, inviter, seat, secret, signature } = value;
   return { stackKey, entityId, name, boards, signed, inviter, seat, secret, signature };
@@ -201,8 +211,12 @@ export const reviewBoardInvitation = (env: RuntimeReplica, text: string): Review
   }));
   const [active, config] = [boards[0], configs.at(-1)];
   const chain = getChainBoardHashes(env, entityId, evidence, jurisdiction);
-  if (!active || !config || !active.members.some(member => member.name === seat) ||
-    configs.some((board, index) => hashBoard(encodeBoard(board, env)).toLowerCase() !== chain[index])) {
+  const hashes = configs.map(board => hashBoard(encodeBoard(board, env)).toLowerCase());
+  // The chain also names a board that no Runtime can represent. It signed nothing, and the invitation leaves it out.
+  const onChain = chain.filter(hash => hashes.includes(hash)).slice(0, hashes.length);
+  const joinsAsObserver = !active?.members.some(member => member.name === seat);
+  // Only a frame can name an observer, so there is none before the first one.
+  if (!active || !config || (joinsAsObserver && !signed) || hashes[0] !== chain[0] || hashes.join() !== onChain.join()) {
     throw refuse('BOARD_MISMATCH', 'This device does not see this board on the network. Wait for the network to sync, then ask for a new invitation.');
   }
   const others = [...new Set(configs.flatMap(({ validators }) => validators))].filter(member => member !== seat);
@@ -212,6 +226,7 @@ export const reviewBoardInvitation = (env: RuntimeReplica, text: string): Review
   }
   return {
     entityId, name, jurisdiction: jurisdiction.name, members: active.members, threshold: active.threshold, signerId: seat,
+    joinsAsObserver,
     peerEntityIds: others.flatMap(member => boardSeatEntityId(member) ?? []),
     input: {
       runtimeTxs: [importEntity({

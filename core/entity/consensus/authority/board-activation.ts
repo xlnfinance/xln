@@ -116,7 +116,10 @@ export type NextAuthority = Readonly<{
   replica: EntityReplica;
   /** J height of the activation which the next frame must finalize, when it replaces the board. */
   activationHeight: number | null;
-  /** This seat signs nothing: the chain activated a board that this Runtime cannot represent, or the seat still syncs. */
+  /**
+   * This signer signs nothing: the next board does not name it, it still syncs, or the chain activated a board that
+   * this Runtime cannot represent.
+   */
   stalled: boolean;
 }>;
 
@@ -150,25 +153,35 @@ const getOpenActivations = ({ jHistory: history, state }: EntityReplica): { even
   return observed.filter(({ height }) => height <= contiguousHeight);
 };
 
-/**
- * Boards whose frames prove something to this seat, by its own watcher alone: the latest one and, while no frame
- * here finalized it, the one right before it. None when this Runtime cannot represent the latest.
- */
-export const getObservedBoards = (env: EntityRuntimeContext, replica: EntityReplica): ConsensusConfig[] => {
-  const events = getOpenActivations(replica).map(({ event }) => event);
+/** The open activations that came after the board of this replica's last frame. */
+const getActivationsAfterFrame = (
+  env: EntityRuntimeContext,
+  replica: EntityReplica,
+): { event: BoardActivatedEvent; height: number }[] => {
+  const observed = getOpenActivations(replica);
+  const [first] = observed;
+  if (!first) return observed;
   // An invited seat starts from a board that a later event of its own history activated.
   const current = configHash(env, replica.state.config);
-  const open = events[0]?.data.previousBoardHash.toLowerCase() === current
-    ? events
-    : events.slice(events.findLastIndex(({ data }) => data.newBoardHash.toLowerCase() === current) + 1);
-  if (open.length === 0) return [replica.state.config];
-  const latest = resolveActivatedBoard(env, replica.state, open);
-  if (typeof latest === 'string') return [];
-  const previous = open.length === 1 ? replica.state.config : resolveActivatedBoard(env, replica.state, open.slice(0, -1));
-  return typeof previous === 'string' ? [latest] : [latest, previous];
+  return first.event.data.previousBoardHash.toLowerCase() === current
+    ? observed
+    : observed.slice(observed.findLastIndex(({ event }) => event.data.newBoardHash.toLowerCase() === current) + 1);
 };
 
-/** The secret of a company, its books and its votes belong to the board that the chain names, and to nobody before it. */
+/**
+ * Boards whose frames prove something to this seat, by its own watcher alone. The latest is first, and every board that
+ * was replaced since the last frame here follows: B0 may have certified a frame that this seat missed before B1 and
+ * then B2 replaced it. A board that no Runtime can represent certified nothing. When it is the latest, nobody signs
+ * for this company, and there is no board here.
+ */
+export const getObservedBoards = (env: EntityRuntimeContext, replica: EntityReplica): ConsensusConfig[] => {
+  const events = getActivationsAfterFrame(env, replica).map(({ event }) => event);
+  const activated = events.map((_, index) => resolveActivatedBoard(env, replica.state, events.slice(0, index + 1)));
+  if (typeof activated.at(-1) === 'string') return [];
+  return [replica.state.config, ...activated.flatMap(board => typeof board === 'string' ? [] : [board])].reverse();
+};
+
+/** Is this seat on the board that the chain names last? Only that board signs. */
 export const isOnLatestBoard = (env: EntityRuntimeContext, replica: EntityReplica, seat: string): boolean =>
   getObservedBoards(env, replica)[0]?.validators.some(validator => normalizeEntityRef(validator) === normalizeEntityRef(seat)) ?? false;
 
@@ -217,10 +230,12 @@ const resolveNextAuthority = (env: EntityRuntimeContext, replica: EntityReplica)
   }
 };
 
-/** A seat that still asks the others for their last frame signs nothing, whatever board is next. */
+/** A seat that still asks the others for their last frame signs nothing, whatever board is next. Nor does an observer. */
 export const getNextAuthority = (env: EntityRuntimeContext, replica: EntityReplica): NextAuthority => {
   const next = resolveNextAuthority(env, replica);
-  return replica.memberSync ? { ...next, stalled: true } : next;
+  const signs = !replica.memberSync && next.replica.state.config.validators.some(validator =>
+    normalizeEntityRef(validator) === normalizeEntityRef(replica.signerId));
+  return signs ? next : { ...next, stalled: true };
 };
 
 /**
@@ -240,8 +255,21 @@ export const isFrameOfOtherBoard = (
   return getHeldQC(replica) !== undefined || height <= (getOpenActivations(replica).at(-1)?.height ?? 0);
 };
 
-/** The registry keeps the previous board valid for seven days: this many of them are left when a held vote ends. */
-const GRACE_LEFT_WHEN_VOTE_ENDS_MS = 6 * 24 * 60 * 60 * 1_000;
+/** The registry keeps the previous board valid for seven days: this many of them are left one day after an activation. */
+const GRACE_LEFT_AFTER_ONE_DAY_MS = 6 * 24 * 60 * 60 * 1_000;
+
+/** One day after this activation, by the time of the chain. */
+const getDayEnd = ({ previousBoardValidUntil }: BoardActivatedEvent['data']): number =>
+  Number(previousBoardValidUntil) * 1_000 - GRACE_LEFT_AFTER_ONE_DAY_MS;
+
+/** The last activation that the watcher shows and no frame here finalized: its J height, and when its day ends. */
+export const getLastOpenActivation = (
+  env: EntityRuntimeContext,
+  replica: EntityReplica,
+): Readonly<{ height: number; dayEndsAt: number }> | undefined => {
+  const last = getActivationsAfterFrame(env, replica).at(-1);
+  return last && { height: last.height, dayEndsAt: getDayEnd(last.event.data) };
+};
 
 /**
  * A vote to commit holds its seat to one board, but not for ever. The other seats of a replaced board may be gone
@@ -254,7 +282,23 @@ const hasHeldVoteEnded = (env: EntityRuntimeContext, replica: EntityReplica, hel
   const activations = getOpenActivations(replica).map(({ event }) => event.data);
   const replacement = activations.findLast(({ previousBoardHash }) => previousBoardHash.toLowerCase() === heldHash);
   return replacement !== undefined && activations.at(-1)?.newBoardHash.toLowerCase() !== heldHash &&
-    env.state.timestamp >= Number(replacement.previousBoardValidUntil) * 1_000 - GRACE_LEFT_WHEN_VOTE_ENDS_MS;
+    env.state.timestamp >= getDayEnd(replacement);
+};
+
+/** May this seat have voted to commit a frame above its last one? */
+const mayHaveVotedToCommit = ({ bftVotedViews: voted, state }: EntityReplica): boolean =>
+  voted?.height === state.height + 1 && (voted.commit.size > 0 || voted.incomplete === true);
+
+/**
+ * The J height through which this seat has seen every activation: it signs nothing more for a board that was replaced
+ * up to there. Zero while it may have voted to commit a frame that it does not hold. Counterexample: a seat voted for
+ * frame 1401 and answers only "my last frame is 1400". The new board counts it and signs another 1401, and then the
+ * old board finishes the first one with that vote.
+ */
+export const getWatchedTo = (replica: EntityReplica): number => {
+  const { jHistory, memberSync, state } = replica;
+  if (getHeldQC(replica) || mayHaveVotedToCommit(replica) || (memberSync && !memberSync.knowsOwnVotes)) return 0;
+  return jHistory ? getValidatorJContiguousThroughHeight(state, jHistory) : state.lastFinalizedJHeight;
 };
 
 /**
@@ -299,7 +343,14 @@ export const recordReplicaJHistory = (
   // A replaced seat asks nobody, so a hold would never end. It can only finish the frame of its vote, and must: the
   // new board may need a member that is locked to that frame.
   if (keepsVote && !isOnLatestBoard(env, replica, replica.signerId)) return;
-  replica.memberSync = { signsFrom: replica.memberSync?.signsFrom ?? replica.state.height, answers: new Map() };
+  const { memberSync: sync } = replica;
+  // A vote that is forgotten below may still finish its frame, so this seat no longer knows its votes.
+  const knowsOwnVotes = (!sync || sync.knowsOwnVotes === true) && (keepsVote || !mayHaveVotedToCommit(replica));
+  replica.memberSync = {
+    signsFrom: sync?.signsFrom ?? replica.state.height,
+    ...(knowsOwnVotes ? { knowsOwnVotes } : {}),
+    answers: new Map(),
+  };
   if (keepsVote) return;
   delete replica.proposal;
   delete replica.candidate;

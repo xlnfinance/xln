@@ -6,13 +6,13 @@ export function walletScreen(path: string, boardReady: boolean, pendingBoard: bo
   return assetsReady || path === '/lend' ? 'ready' : 'loading';
 }
 
-/** A local height says which board frame we have. It cannot prove we have the latest one. */
+/** A local height says which state this device has. It cannot prove that it is the latest one. */
 export function boardDeviceStatus(height: number | undefined, creator = false) {
   if (height === undefined || !Number.isSafeInteger(height) || height < 0) {
     return { title: 'Waiting for the local board record', note: 'Keep this wallet open.' };
   }
   if (height > 0) {
-    return { title: `Local board height ${height}`, note: 'Compare this height with the organizer’s device.' };
+    return { title: 'This device has the full state', note: `Up to signed frame ${height}. Every new one arrives by itself while this wallet is open.` };
   }
   if (creator) {
     return {
@@ -21,7 +21,7 @@ export function boardDeviceStatus(height: number | undefined, creator = false) {
     };
   }
   return {
-    title: 'Local board height 0',
-    note: 'This device has no signed board frames yet. Keep both wallets open: it receives everything the board has signed from another member.',
+    title: 'Waiting for the full state',
+    note: 'Keep both wallets open: this device gets everything that the board has signed from another member. A board that has not signed yet starts once the required signers are online together.',
   };
 }

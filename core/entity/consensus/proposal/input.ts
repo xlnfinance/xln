@@ -186,10 +186,6 @@ const signAndPrepareProposal = async (
       execution.state.config,
       execution.state,
     );
-    const localSigner = workingReplica.signerId.trim().toLowerCase();
-    if (!execution.state.config.validators.some(v => v.trim().toLowerCase() === localSigner)) {
-      return noopEntityConsensusInput(context, 'PROPOSAL_LOCAL_SIGNER_RETIRED');
-    }
     const view = effectiveProposalView(frame);
     if (!recordLocalBftVote(workingReplica, 'prepare', frame.height, view, frame.hash)) {
       return rejectEntityConsensusInput(context, 'PROPOSAL_PREPARE_EQUIVOCATION');

@@ -21,6 +21,7 @@ if (mode === 'emit') {
   const state: EntityState = {
     entityId, height: 0, timestamp: 100, nonces: new Map(), proposals: new Map(),
     pendingSelfContinuations: new Map([['0x' + '5f'.repeat(32), 2]]),
+    observers: ['0x' + '0b'.repeat(20)],
     accountCreditPolicies: {
       [peer]: {
         usdCreditLimitMinor: '50000000000', updatedAt: 99, maxRebalanceFeeBps: 0,

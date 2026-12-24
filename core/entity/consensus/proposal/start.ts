@@ -830,7 +830,6 @@ export const startEntityProposalIfReady = async (
     mempool: selection.proposalTxs.length,
     txs: selection.proposalTxs.map(tx => tx.type),
   });
-  const priorState = workingReplica.state;
   // Pool work for the whole candidate set starts now and overlaps selection,
   // fitting and context materialization on the main thread.
   markProposalPhase(
@@ -854,14 +853,11 @@ export const startEntityProposalIfReady = async (
   const candidate = workingReplica.candidate;
   if (!candidate) throw new Error('ENTITY_PROPOSAL_CANDIDATE_MISSING');
   if (selection.isSingleSigner) {
-    // Retired validators of a replaced board remain full-state observers:
-    // deliver the certified transition to the old board, never authority.
-    const activatesBoard = getActivatedFrameConfig(context.env, priorState, frame.txs) !== null;
     markProposalPhase(context.env, 'apply.entity.proposal.finalize');
     const result = await finalizeCommitNotification(context, frame, candidate, frame.collectedSigs ?? new Map(), {
       localProposal: true,
+      broadcastCommit: true,
       ...(certified.localCommitHankos ? { localCommitHankos: certified.localCommitHankos } : {}),
-      ...(activatesBoard ? { broadcastCommit: true, broadcastValidators: priorState.config.validators } : {}),
     });
     profile.checkpoint('commit');
     logProposalProfile(context, frame, profile);

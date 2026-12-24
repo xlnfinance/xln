@@ -53,6 +53,7 @@ const CONSENSUS_FIELDS: &[&str] = &[
     "hubRebalanceConfig",
     "lending",
     "accountCreditPolicies",
+    "observers",
 ];
 
 // Exact mirror of `StorageEntityCoreDoc`. `accounts` live in their own tree,
@@ -92,6 +93,7 @@ const STORAGE_CORE_FIELDS: &[&str] = &[
     "orderbookReferrals",
     "orderbookPairDimensions",
     "accountCreditPolicies",
+    "observers",
 ];
 const STORAGE_ONLY_FIELDS: &[&str] = &[
     "prevFrameHash",

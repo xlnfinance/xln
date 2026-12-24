@@ -72,6 +72,7 @@ pub fn entity_core(
         ("orderbookHubProfile", &p.orderbook_hub_profile),
         ("orderbookReferrals", &p.orderbook_referrals),
         ("orderbookPairDimensions", &p.orderbook_pair_dimensions),
+        ("observers", &p.observers),
     ] {
         if let Some(value) = value {
             out.insert(name.into(), wire(value)?);

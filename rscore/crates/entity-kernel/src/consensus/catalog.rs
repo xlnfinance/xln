@@ -7,7 +7,7 @@
 use thiserror::Error;
 
 /// Closed canonical EntityTx discriminant set shared with TypeScript.
-pub const ENTITY_TX_TYPES: [&str; 65] = [
+pub const ENTITY_TX_TYPES: [&str; 66] = [
     "accountInput",
     "admitCrossJurisdictionBookOrder",
     "chat",
@@ -66,6 +66,7 @@ pub const ENTITY_TX_TYPES: [&str; 65] = [
     "scheduledWake",
     "setAccountCreditPolicy",
     "setHubConfig",
+    "setObservers",
     "setRebalancePolicy",
     "settle_approve",
     "settle_execute",
@@ -135,6 +136,7 @@ pub enum EntityTxKind {
     ScheduledWake,
     SetAccountCreditPolicy,
     SetHubConfig,
+    SetObservers,
     SetRebalancePolicy,
     SettleApprove,
     SettleExecute,
@@ -211,6 +213,7 @@ impl EntityTxKind {
             "scheduledWake" => Self::ScheduledWake,
             "setAccountCreditPolicy" => Self::SetAccountCreditPolicy,
             "setHubConfig" => Self::SetHubConfig,
+            "setObservers" => Self::SetObservers,
             "setRebalancePolicy" => Self::SetRebalancePolicy,
             "settle_approve" => Self::SettleApprove,
             "settle_execute" => Self::SettleExecute,
@@ -283,6 +286,7 @@ impl EntityTxKind {
             Self::ScheduledWake => "scheduledWake",
             Self::SetAccountCreditPolicy => "setAccountCreditPolicy",
             Self::SetHubConfig => "setHubConfig",
+            Self::SetObservers => "setObservers",
             Self::SetRebalancePolicy => "setRebalancePolicy",
             Self::SettleApprove => "settle_approve",
             Self::SettleExecute => "settle_execute",

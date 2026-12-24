@@ -29,12 +29,12 @@ const entityRegistryOf = (replica: JReplica | null | undefined): string =>
 export const needsSigningBoundaries = (replica: EntityReplica): boolean =>
   replica.state.config.validators.length > 1;
 
-const isCurrentBoardWatcherReplica = (
+const needsChainHistory = (
   replica: Pick<EntityReplica, 'signerId' | 'state' | 'memberSync'>,
 ): boolean => {
-  // Its board may be one that only this watcher can show it.
-  if (replica.memberSync) return true;
   const signerId = normalizedLabel(replica.signerId);
+  // The board of a held seat may be one that only this watcher can show it. An observer learns here that it was elected.
+  if (replica.memberSync || replica.state.observers?.includes(signerId)) return true;
   const validatorMatches = replica.state.config.validators.filter(
     validator => normalizedLabel(validator) === signerId,
   );
@@ -56,10 +56,10 @@ export const isEntityReplicaRelevantToWatcher = (
   replica: Pick<EntityReplica, 'signerId' | 'state' | 'memberSync'>,
   watcher?: JReplica,
 ): boolean => {
-  // A retired or observer replica may retain the complete Entity state for
-  // audit/synchronization, but it no longer votes on future jurisdiction
-  // prefixes and must not hold the shared watcher cursor behind the new board.
-  if (!isCurrentBoardWatcherReplica(replica)) return false;
+  // A replaced seat may keep the full state for audit, but it no longer votes on
+  // future jurisdiction prefixes and must not hold the shared watcher cursor
+  // behind the new board.
+  if (!needsChainHistory(replica)) return false;
   if (!watcher) return true;
   const jurisdiction = replica.state?.config?.jurisdiction;
   if (!jurisdiction) return (env.state.jReplicas?.size ?? 0) <= 1;

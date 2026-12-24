@@ -12,6 +12,9 @@ use xln_rscore_protocol::hex_util::decode_canonical_hex_array;
 
 use crate::{CanonicalEntityTx, EntityKernelError, EntityTxKind};
 
+/// `LIMITS.MAX_OBSERVERS` of the TypeScript engine.
+const MAX_OBSERVERS: usize = 16;
+
 /// `name:kind`, `name?:kind` when optional, `=a|b` when only those values exist.
 pub(crate) const SCHEMAS: &[(&str, &str)] = &[
     (
@@ -59,6 +62,7 @@ pub(crate) const SCHEMAS: &[(&str, &str)] = &[
         "targetEntityId:string board:record actionNonce:bigint supporterVotes?:array authority?:string",
     ),
     ("entityRegistryActivateBoard", "targetEntityId:string"),
+    ("setObservers", "observers:observers"),
     ("j_rebroadcast", "gasBumpBps?:integer"),
     (
         "j_abort_sent_batch",
@@ -217,6 +221,24 @@ fn parse(row: &'static str) -> Vec<Field> {
         .collect()
 }
 
+/// Signer addresses in ascending order, each one once: the same people always make the same hash.
+pub(crate) fn observer_list(value: &CanonicalValue) -> Option<Vec<String>> {
+    let CanonicalValue::Array(items) = value else {
+        return None;
+    };
+    let observers = items
+        .iter()
+        .map(|item| match item {
+            CanonicalValue::String(id) if decode_canonical_hex_array::<20>(id).is_some() => {
+                Some(id.clone())
+            }
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let ascending = observers.windows(2).all(|pair| pair[0] < pair[1]);
+    (observers.len() <= MAX_OBSERVERS && ascending).then_some(observers)
+}
+
 fn holds(field: &Field, value: &CanonicalValue) -> bool {
     use CanonicalValue as V;
     let literal = |text: &str| {
@@ -240,6 +262,7 @@ fn holds(field: &Field, value: &CanonicalValue) -> bool {
         ("entityIdArray", V::Array(items)) => items.iter().all(
             |item| matches!(item, V::String(id) if decode_canonical_hex_array::<32>(id).is_some()),
         ),
+        ("observers", list) => observer_list(list).is_some(),
         ("boolean", V::Bool(_)) | ("record", V::Object(_)) | ("array", V::Array(_)) => true,
         _ => false,
     }

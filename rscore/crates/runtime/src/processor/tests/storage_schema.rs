@@ -49,6 +49,8 @@ fn current_typescript_storage_schema_round_trip() {
     assert_eq!(graph.entity_id, key.entity_id);
     let pending_key = [vec![0x36], key.entity_id.to_vec(), vec![39]].concat();
     let pending_bytes = rows[&pending_key].clone();
+    let observers_key = [vec![0x36], key.entity_id.to_vec(), vec![43]].concat();
+    let observers_bytes = rows[&observers_key].clone();
     let original_credit = credit_rows(&rows);
     assert!(original_credit.len() > 1 && original_credit.keys().all(|key| key.len() == 38));
     assert!(graph.credit.policies().is_some());
@@ -91,6 +93,7 @@ fn current_typescript_storage_schema_round_trip() {
         snapshot.pending_self_continuations,
         BTreeMap::from([(format!("0x{}", "5f".repeat(32)), 2)])
     );
+    assert_eq!(snapshot.observers, [format!("0x{}", "0b".repeat(20))]);
     assert!(
         !graph
             .carried_sections
@@ -161,6 +164,7 @@ fn current_typescript_storage_schema_round_trip() {
         rows[&pending_key], pending_bytes,
         "exact TS continuation bytes"
     );
+    assert_eq!(rows[&observers_key], observers_bytes, "exact TS observers");
     assert_eq!(
         projected_graph.core["pendingSelfContinuations"],
         graph.core["pendingSelfContinuations"],
@@ -227,8 +231,9 @@ fn current_typescript_storage_schema_round_trip() {
 
     // Reusing a prior field after the last consumption would restore spent authority.
     state.entity.pending_self_continuations.clear();
+    state.entity.observers.clear();
     write_checkpoint(state, &mut rows);
-    assert!(!rows.contains_key(&pending_key));
+    assert!(!rows.contains_key(&pending_key) && !rows.contains_key(&observers_key));
     assert!(credit_rows(&rows).is_empty());
     let graph = crate::restore::hydrate_entity_graph(&rows).expect("rehydrate spent authority");
     assert!(graph.core.get("pendingSelfContinuations").is_none());

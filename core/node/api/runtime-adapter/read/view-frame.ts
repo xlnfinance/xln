@@ -1,5 +1,6 @@
 import { toEntityId } from '../../../../protocol/identity';
 import { evaluateAccountCreditorPolicy } from '../../../../account/credit-policy';
+import { getConfirmedObservers, mayReceive, waitsForFirstState } from '../../../../entity/consensus/authority/board-seats';
 import { getMemberSyncDueAt } from '../../../../entity/consensus/authority/member-sync';
 import type { EntityReplica } from '../../../../entity/types';
 
@@ -171,6 +172,8 @@ export const projectViewFrame = async (
   const liveReplica = isCurrentHeight ? findReplica(ctx.env, activeEntityId) : undefined;
   // A seat that lost its place on the board is held too, but it asks nobody any more.
   const asksOtherSeats = liveReplica != null && getMemberSyncDueAt(ctx.env, liveReplica) !== null;
+  const confirmedObservers = liveReplica ? getConfirmedObservers(liveReplica, ctx.env.state.timestamp) : [];
+  const leftBoard = liveReplica != null && !waitsForFirstState(liveReplica) && !mayReceive(ctx.env, liveReplica, liveReplica.signerId);
   const compactStored = compactViewPageForRemote(
     activeEntityId,
     stored,
@@ -193,7 +196,12 @@ export const projectViewFrame = async (
     activeEntityId,
     activeEntity: {
       summary,
-      core: { ...compactStored.core, ...(asksOtherSeats ? { asksOtherSeats } : {}) },
+      core: {
+        ...compactStored.core,
+        ...(asksOtherSeats ? { asksOtherSeats } : {}),
+        ...(confirmedObservers.length > 0 ? { confirmedObservers } : {}),
+        ...(leftBoard ? { leftBoard } : {}),
+      },
       accounts: compactStored.accounts,
       books: compactStored.books,
     },

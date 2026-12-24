@@ -29,6 +29,7 @@ import type { RuntimeReplica } from '../../../core/runtime/types';
 
 const ENTITY = `0x${'11'.repeat(32)}`;
 const QUOTE = `0x${'22'.repeat(32)}`;
+const OBSERVERS = [`0x${'33'.repeat(20)}`, `0x${'44'.repeat(20)}`];
 const JURISDICTION = {
   name: 'EntityControlFixture',
   address: 'rpc://entity-control-fixture',
@@ -173,6 +174,8 @@ const simpleCases = async () => Promise.all([
     baseFee: 3n, swapTakerFeeBps: 9, disputeAutoFinalizeMode: 'ignore',
     minCollateralThreshold: 11n, rebalanceLiquidityFeeBps: 13n, rebalanceTimeoutMs: 17_000,
   } }),
+  applyCase('setObservers', { type: 'setObservers', data: { observers: OBSERVERS } }),
+  applyCase('removeObservers', { type: 'setObservers', data: { observers: [] } }, { ...baseState(), observers: OBSERVERS }),
   applyCase('mintReserves', { type: 'mintReserves', data: { tokenId: 7, amount: 19n } }),
 ]);
 

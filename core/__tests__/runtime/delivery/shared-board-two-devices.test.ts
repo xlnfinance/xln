@@ -3,6 +3,7 @@ import { computeAddress, getBytes } from 'ethers';
 import * as xln from '../../../runtime';
 import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';
 import { computeCanonicalEntityConsensusStateHash } from '../../../entity/consensus/state-root';
+import { resolveEntityProposerId } from '../../../runtime/delivery/entity-output-signer';
 import { boardSyncInput, enqueuePeerReadyBoardSync, enqueueRestoredBoardSync } from '../../../runtime/delivery/topology/board-sync';
 import { getEntityLeaderTimeoutMs } from '../../../entity/consensus/leader';
 import { defaultAccountDisputeConfig } from '../../../account/config/dispute-config';
@@ -13,8 +14,8 @@ import { encodeBoard, generateLazyEntityId, hashBoard } from '../../../entity/fa
 import type { EntityState } from '../../../entity/types';
 import { buildSingleSignerHanko } from '../../../hanko/batch';
 import { boardEvent, installEvents, jurisdiction } from '../../helpers/jurisdiction/board-activation';
-import { openBoardBooks, packBoardBooks } from '../../../entity/consensus/authority/board-books';
-import { entityBooksCodec } from '../../../node/storage/recovery/checkpoint';
+import { openFullState, packFullState } from '../../../entity/consensus/authority/full-state';
+import { fullStateCodec } from '../../../node/storage/recovery/checkpoint';
 import { decodeBinaryPayload, encodeBinaryPayload } from '../../../protocol/serialization/binary-codec';
 import type { AccountReplica } from '../../../types/account';
 import type { EntityTx } from '../../../types/entity-tx';
@@ -248,7 +249,7 @@ test('only the device of a seat may ask for that seat, and nobody may give it or
       sourceRuntimeId: from.env.runtimeId!, sourceRuntimeHeight: 1, sourceRuntimeTimestamp: Date.now(),
       entityInputs: [{
         entityId: company, signerId: desktop.signer, runtimeId: desktop.env.runtimeId!,
-        bftMessage: { kind: 'sync', signerId: phone.signer, ...(ask ? { ask } : { height: 0, askedAt: 1 }) },
+        bftMessage: { kind: 'sync', signerId: phone.signer, ...(ask ? { ask } : { height: 0, frameHash: 'genesis', askedAt: 1 }) },
       }],
     }, Date.now(), { envelopeSourceVerified: true });
     return desktop.env.runtimeMempool!.entityInputs.length;
@@ -307,7 +308,7 @@ const signOneMore = async (starter: Device, second: Device, devices: readonly De
   expectSame([starter, second], company, replica(starter, company).state.height);
 };
 
-test('a device that missed several frames gets the books, keeps them after a restart and signs', async () => {
+test('a device that missed several frames gets the full state, keeps it after a restart and signs', async () => {
   const { backup, board, company, desktop, devices, height, phone } = await signWithoutBackup();
   await importBoard(backup, board, 2n);
   goOnline(backup, [desktop, phone]);
@@ -326,7 +327,7 @@ test('a device that missed several frames gets the books, keeps them after a res
   await signOneMore(desktop, backup, devices, company);
 }, 60_000);
 
-test('an invited device signs nothing before it has the books, also when it restarts first', async () => {
+test('an invited device signs nothing before it has the full state, also when it restarts first', async () => {
   const { backup, board, company, desktop, devices, height, phone } = await signWithoutBackup();
   await importBoard(backup, board, 2n, height);
   expect(replica(backup, company).memberSync).toMatchObject({ signsFrom: height });
@@ -339,6 +340,39 @@ test('an invited device signs nothing before it has the books, also when it rest
   await settle(devices);
   expectSame(devices, company, height);
   expect(replica(backup, company).memberSync).toBeUndefined();
+}, 60_000);
+
+test('an observer follows the company from his own device, also after a restart, until the board removes him', async () => {
+  const { desktop, phone, company } = await openBoard();
+  const observer = createDevice('observer');
+  const devices = [desktop, phone, observer];
+  connect(devices);
+  const setObservers = async (observers: string[]): Promise<void> => {
+    await submit(desktop, company, { type: 'setObservers', data: { observers } });
+    await settle(devices);
+    await approve(phone, company);
+    await settle(devices);
+  };
+  await setObservers([observer.signer]);
+  await importBoard(observer, [desktop.signer, phone.signer], 2n, 1);
+  await settle(devices);
+  expectSame(devices, company, 2);
+  expect(replica(observer, company).memberSync).toBeUndefined();
+
+  await restart(observer);
+  connect(devices);
+  await signOneMore(desktop, phone, devices, company);
+  expectSame(devices, company, 4);
+  // This device holds the company, but what its own wallet sends there goes to the device of a director.
+  expect(resolveEntityProposerId(observer.env, company, 'test')).toBe(desktop.signer);
+
+  await setObservers([]);
+  await signOneMore(desktop, phone, devices, company);
+  goOnline(observer, [desktop, phone]);
+  await settle(devices);
+  expectSame([desktop, phone], company, 8);
+  // The last frame that he got holds the proposal to remove him. The next one removed him.
+  expect(replica(observer, company).state.height).toBe(5);
 }, 60_000);
 
 test.each([
@@ -460,19 +494,19 @@ test('Account parts that no state root covers must match what the board signed',
   const { company, desktop, phone } = await signWithoutBackup();
   const giver = replica(desktop, company);
   const link = giver.certifiedFrameHead!;
-  const books = (await packBoardBooks(desktop.env, entityBooksCodec, giver, link))!;
+  const fullState = (await packFullState(desktop.env, fullStateCodec, giver, link))!;
   const receiver = { ...replica(phone, company) };
   const open = (change: (account: AccountReplica) => void) => {
-    const raw = decodeBinaryPayload(books.snapshot) as { state: { accounts: Map<string, AccountReplica> } };
+    const raw = decodeBinaryPayload(fullState.snapshot) as { state: { accounts: Map<string, AccountReplica> } };
     change(raw.state.accounts.get(desktop.personal)!);
-    return openBoardBooks(phone.env, entityBooksCodec, receiver, receiver.state.config, link.frame,
-      { ...books, snapshot: encodeBinaryPayload(raw) });
+    return openFullState(phone.env, fullStateCodec, receiver, receiver.state.config, link.frame,
+      { ...fullState, snapshot: encodeBinaryPayload(raw) });
   };
   expect(open(() => undefined).kind).toBe('opened');
-  expect(() => open(account => { account.mempool.push({ type: 'add_delta', data: { tokenId: 9 } }); })).toThrow('BOARD_BOOKS_ACCOUNT_ENVELOPES_MISMATCH');
-  expect(() => open(account => { account.rollbackCount += 1; })).toThrow('BOARD_BOOKS_ACCOUNT_ENVELOPES_MISMATCH');
-  expect(() => open(account => { account.currentFrameHanko = link.frame.hankos![0]!; })).toThrow('BOARD_BOOKS_ACCOUNT_REFUSED:currentFrameHanko');
-  expect(() => open(account => { delete account.currentDisputeProofHanko; })).toThrow('BOARD_BOOKS_ACCOUNT_REFUSED:currentDisputeProofHanko');
+  expect(() => open(account => { account.mempool.push({ type: 'add_delta', data: { tokenId: 9 } }); })).toThrow('FULL_STATE_ACCOUNT_ENVELOPES_MISMATCH');
+  expect(() => open(account => { account.rollbackCount += 1; })).toThrow('FULL_STATE_ACCOUNT_ENVELOPES_MISMATCH');
+  expect(() => open(account => { account.currentFrameHanko = link.frame.hankos![0]!; })).toThrow('FULL_STATE_ACCOUNT_REFUSED:currentFrameHanko');
+  expect(() => open(account => { delete account.currentDisputeProofHanko; })).toThrow('FULL_STATE_ACCOUNT_REFUSED:currentDisputeProofHanko');
   expect(() => open(account => { account.currentFrame = { ...account.currentFrame, timestamp: 5 }; })).toThrow('FRAME_HASH');
 }, 60_000);
 
@@ -505,7 +539,7 @@ test('own Hankos of a replaced board count only when the chain named that board'
     }]]) } as unknown as EntityState);
   };
   open(retired);
-  expect(() => open(madeUp)).toThrow('BOARD_BOOKS_ACCOUNT_REFUSED:currentFrameHanko');
+  expect(() => open(madeUp)).toThrow('FULL_STATE_ACCOUNT_REFUSED:currentFrameHanko');
 }, 60_000);
 
 test('the vote that a seat lost arrives before the answer that releases it, in one envelope', async () => {

@@ -79,7 +79,7 @@ pub use command::{
 pub use commitment::{
     canonical_entity_kernel_output, canonical_swap_trading_pairs, collection_commitment,
     compute_entity_effects_parity_digest, compute_entity_owned_sections,
-    decode_canonical_swap_trading_pairs,
+    decode_canonical_observers, decode_canonical_swap_trading_pairs,
 };
 pub use consensus::{
     CanonicalEntityTx, CertifiedEntityFrameLink, CertifiedEntityProposal,

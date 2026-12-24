@@ -235,29 +235,36 @@ export const validateEntityBftMessageShape = (value: unknown, context: string): 
     validateString(msg['signerId'], `${context}.signerId`);
     if (msg['ask'] === true || msg['ask'] === 'again') requireExactBoundaryKeys(msg, ['kind', 'signerId', 'ask'], [], `${context}_FIELDS`);
     else {
-      requireExactBoundaryKeys(msg, ['kind', 'signerId', 'height', 'askedAt'], [], `${context}_FIELDS`);
+      requireExactBoundaryKeys(msg, ['kind', 'signerId', 'height', 'frameHash', 'askedAt'], [], `${context}_FIELDS`);
       requireBoundaryInteger(msg['height'], `${context}_HEIGHT`);
+      validateString(msg['frameHash'], `${context}.frameHash`);
       requireBoundaryInteger(msg['askedAt'], `${context}_ASKED_AT`);
     }
     return msg;
   }
   if (kind === 'synced') {
-    requireExactBoundaryKeys(msg, ['kind', 'signerId', 'height', 'askedAt'], ['frame', 'books'], `${context}_FIELDS`);
+    requireExactBoundaryKeys(
+      msg, ['kind', 'signerId', 'height', 'askedAt', 'watchedTo'], ['sameFrame', 'frame', 'fullState'], `${context}_FIELDS`,
+    );
     validateString(msg['signerId'], `${context}.signerId`);
     requireBoundaryInteger(msg['height'], `${context}_HEIGHT`);
     requireBoundaryInteger(msg['askedAt'], `${context}_ASKED_AT`);
-    if (msg['books'] === undefined) return msg;
-    const books = validateObject(msg['books'], `${context}.books`);
-    requireExactBoundaryKeys(books, ['snapshot', 'hankos'], ['accountEnvelopesSignature'], `${context}_BOOKS_FIELDS`);
-    if (msg['frame'] === undefined || !(books['snapshot'] instanceof Uint8Array)) {
-      throw new FinancialDataCorruptionError(`${context}.books must have a snapshot and come with their frame`);
+    requireBoundaryInteger(msg['watchedTo'], `${context}_WATCHED_TO`);
+    if (msg['sameFrame'] !== undefined && msg['sameFrame'] !== true) {
+      throw new FinancialDataCorruptionError(`${context}.sameFrame must be true or absent`);
     }
-    for (const [hash, hanko] of validateMapInstance(books['hankos'], `${context}.books.hankos`)) {
-      validateString(hash, `${context}.books.hankos.key`);
-      validateString(hanko, `${context}.books.hankos.value`);
+    if (msg['fullState'] === undefined) return msg;
+    const fullState = validateObject(msg['fullState'], `${context}.fullState`);
+    requireExactBoundaryKeys(fullState, ['snapshot', 'hankos'], ['accountEnvelopesSignature'], `${context}_FULL_STATE_FIELDS`);
+    if (msg['frame'] === undefined || !(fullState['snapshot'] instanceof Uint8Array)) {
+      throw new FinancialDataCorruptionError(`${context}.fullState must have a snapshot and come with its frame`);
     }
-    if (books['accountEnvelopesSignature'] !== undefined) {
-      validateString(books['accountEnvelopesSignature'], `${context}.books.accountEnvelopesSignature`);
+    for (const [hash, hanko] of validateMapInstance(fullState['hankos'], `${context}.fullState.hankos`)) {
+      validateString(hash, `${context}.fullState.hankos.key`);
+      validateString(hanko, `${context}.fullState.hankos.value`);
+    }
+    if (fullState['accountEnvelopesSignature'] !== undefined) {
+      validateString(fullState['accountEnvelopesSignature'], `${context}.fullState.accountEnvelopesSignature`);
     }
     return msg;
   }
@@ -281,7 +288,7 @@ export const projectCommittedLockedQC = (
 export const cloneEntityBftMessage = (message: EntityBftMessage): EntityBftMessage => {
   if (message.kind === 'vote') return { kind: 'vote', vote: cloneEntityBftVote(message.vote) };
   if (message.kind === 'qc') return { kind: 'qc', qc: cloneEntityBftQC(message.qc) };
-  // Nothing changes a certified frame or packed books, so an answer shares both.
+  // Nothing changes a certified frame or a packed state, so an answer shares both.
   return { ...message };
 };
 
@@ -298,4 +305,5 @@ export const cloneEntityBftVotedViews = (voted: EntityBftVotedViews): EntityBftV
   height: voted.height,
   prepare: new Map(voted.prepare),
   commit: new Map(voted.commit),
+  ...(voted.incomplete ? { incomplete: voted.incomplete } : {}),
 });

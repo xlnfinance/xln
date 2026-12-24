@@ -446,6 +446,7 @@ export const compactEntityCoreForRemote = (core: RuntimeAdapterEntityCoreDoc): R
     },
     ...withDefinedProp('metrics', core.metrics),
     ...withDefinedProp('entityRegistryActionState', core.entityRegistryActionState),
+    ...withDefinedProp('observers', core.observers),
   };
 
   if (core.prevFrameHash) compact.prevFrameHash = core.prevFrameHash;

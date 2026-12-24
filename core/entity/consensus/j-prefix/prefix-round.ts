@@ -216,11 +216,7 @@ const attestActivation = (
   entityOutbox: EntityOutput[],
 ): boolean => {
   const signerId = replica.signerId.trim().toLowerCase();
-  if (
-    replica.proposal || replica.lockedFrame ||
-    !authorityReplica.state.config.validators.includes(signerId) ||
-    hasSignedCurrentRoundJPrefixAttestation(authorityReplica)
-  ) return false;
+  if (replica.proposal || replica.lockedFrame || hasSignedCurrentRoundJPrefixAttestation(authorityReplica)) return false;
   const attestation = buildLocalJPrefixAttestation(env, authorityReplica, replica.jHistory, activationHeight);
   if (!attestation) return false;
   replica.jPrefixRound = mergeJPrefixAttestations(

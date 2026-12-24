@@ -80,7 +80,9 @@ export function Shell({ children }: { children: ReactNode }) {
     network?.depositoryAddress,
     network?.chainId,
   );
-  const pendingBoard = boardReady && isNumbered(wallet.entityId) && (config?.validators.length ?? 0) > 1 && !board?.height;
+  // Without a signed frame there is nothing to show yet, unless this signer is the whole board and starts it alone.
+  const pendingBoard = boardReady && isNumbered(wallet.entityId) && !board?.height &&
+    (config?.validators.some(validator => validator.toLowerCase() !== wallet.signerId) ?? false);
   const screen = walletScreen(pathname, boardReady, pendingBoard, assets.ready);
   const creator = Boolean(wallet.signerId) && config?.validators?.[0]?.toLowerCase() === wallet.signerId;
   const pending = pendingBoard ? boardDeviceStatus(board?.height, creator) : null;

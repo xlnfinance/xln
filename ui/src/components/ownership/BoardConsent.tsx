@@ -116,68 +116,89 @@ function BoardMembers({
   );
 }
 
+/** A member's side: the sealed invitation for the device of one director or observer. */
+export function DeviceInvitation({ entityId, signerId }: { entityId: string; signerId: string }) {
+  const [invitation, setInvitation] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function invite() {
+    setBusy(true);
+    setError('');
+    try {
+      setInvitation(await inviteBoardDevice(entityId, signerId));
+    } catch (cause) {
+      setError(message(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      {invitation ? (
+        <>
+          <p className="note">
+            On that device open Ownership → Join an organization and scan this code. Keep both wallets open until that
+            device has the full state.
+          </p>
+          <Transfer value={invitation} title="Device invitation" id="board-device-invite" />
+        </>
+      ) : (
+        <button
+          type="button"
+          className="btn primary"
+          data-testid="board-device-connect"
+          disabled={busy}
+          onClick={() => void invite()}
+        >
+          {busy ? 'Finding the device…' : 'Connect this device'}
+        </button>
+      )}
+      <Failure error={error} />
+    </>
+  );
+}
+
 /**
- * A member's side: one sealed invitation for each other seat of the active board. After the first joint signature it
- * serves a director who lost a device and a director who joined later, so it stays closed until somebody needs it.
+ * The devices of the other directors. After the first joint signature this serves a director who lost a device, so it
+ * stays closed until somebody needs it. Observers have a list of their own.
  */
-export function ConnectDevices({ entityId, board, started }: { entityId: string; board: unknown; started: boolean }) {
-  const [seats, setSeats] = useState<readonly string[]>([]);
+export function ConnectDevices({
+  entityId,
+  board,
+  observers,
+  started,
+}: {
+  entityId: string;
+  board: unknown;
+  observers: readonly string[];
+  started: boolean;
+}) {
+  const [signers, setSigners] = useState<readonly string[]>([]);
+  const [error, setError] = useState('');
   // `board` changes with every new state of the organization, and the active board may have changed with it.
   useEffect(() => {
     let current = true;
     listOtherBoardDevices(entityId).then(
-      next => current && setSeats(next),
+      next => current && setSigners(next),
       (cause: unknown) => current && setError(message(cause)),
     );
     return () => {
       current = false;
     };
   }, [entityId, board]);
-  const [invitation, setInvitation] = useState<{ seat: string; value: string }>();
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState('');
-  async function invite(seat: string) {
-    setBusy(seat);
-    setError('');
-    setInvitation(undefined);
-    try {
-      setInvitation({ seat, value: await inviteBoardDevice(entityId, seat) });
-    } catch (cause) {
-      setError(message(cause));
-    } finally {
-      setBusy('');
-    }
-  }
+  const seats = signers.filter(signer => !observers.includes(signer));
   if (seats.length === 0 && !error) return null;
   return (
     <details className="board-review" data-testid="board-connect" open={!started}>
       <summary>Connect the other {seats.length === 1 ? 'device' : 'devices'}</summary>
       <p className="note">
         Each device signs with its own wallet and needs the organization’s key once. The invitation opens on that device
-        only. Keep this wallet open until the other device has the organization’s books.
+        only. Keep this wallet open until the other device has the full state.
       </p>
       {seats.map(seat => (
         <div key={seat} className="board-review">
           <CopyId value={seat} label="Board signer" />
-          {invitation?.seat === seat ? (
-            <>
-              <p className="note">
-                On that device open Ownership → Join an organization and scan this code. Keep both wallets open until the
-                board is ready.
-              </p>
-              <Transfer value={invitation.value} title="Device invitation" id="board-device-invite" />
-            </>
-          ) : (
-            <button
-              type="button"
-              className="btn primary"
-              data-testid="board-device-connect"
-              disabled={Boolean(busy)}
-              onClick={() => void invite(seat)}
-            >
-              {busy === seat ? 'Finding the device…' : 'Connect this device'}
-            </button>
-          )}
+          <DeviceInvitation entityId={entityId} signerId={seat} />
         </div>
       ))}
       <Failure error={error} />
@@ -227,6 +248,12 @@ function JoinDevice({ text }: { text: string }) {
             Organization <CopyId value={review.entityId} label="Entity id" />
           </span>
           <BoardMembers {...review} />
+          {review.joinsAsObserver && (
+            <p className="note" data-testid="board-device-observer">
+              You join as an observer. This device gets the full state of the organization and every new decision, and it
+              signs nothing. The board can elect you later.
+            </p>
+          )}
           {joined ? (
             <>
               <strong role="status" data-testid="board-device-status">Invitation accepted · {status.title}</strong>

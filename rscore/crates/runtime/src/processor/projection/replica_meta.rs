@@ -404,6 +404,7 @@ fn hash_type(value: &HashType) -> &'static str {
         HashType::Profile => "profile",
         HashType::JBatch => "jBatch",
         HashType::EntityRegistryAction => "entityRegistryAction",
+        HashType::AccountEnvelopes => "accountEnvelopes",
     }
 }
 

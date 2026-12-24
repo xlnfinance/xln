@@ -116,6 +116,7 @@ pub enum LocalEntityControlTx {
     },
     InitOrderbookExt(HubProfile),
     SetHubConfig(CanonicalValue),
+    SetObservers(Vec<String>),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -727,6 +728,10 @@ pub fn decode_local_entity_control_tx(
             }
             Ok(Some(LocalEntityControlTx::SetHubConfig(data.clone())))
         }
+        EntityTxKind::SetObservers => field(entries, "observers")
+            .and_then(crate::entity_tx_schema::observer_list)
+            .map(|observers| Some(LocalEntityControlTx::SetObservers(observers)))
+            .ok_or_else(|| invalid(kind, "observers:SCHEMA")),
         _ => Ok(None),
     }
 }
@@ -2670,6 +2675,7 @@ pub fn apply_local_entity_control_tx(
             apply_set_hub_config(state, data, events)?;
             result.hub_policy_updated = true;
         }
+        LocalEntityControlTx::SetObservers(observers) => state.observers = observers,
     }
     Ok(result)
 }

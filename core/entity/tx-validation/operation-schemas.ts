@@ -49,6 +49,7 @@ export const ENTITY_TX_OPERATION_SCHEMAS = {
     optional: { supporterVotes: 'array', authority: 'string' },
   },
   entityRegistryActivateBoard: { required: { targetEntityId: 'string' } },
+  setObservers: { required: { observers: 'observers' } },
   j_rebroadcast: { optional: { gasBumpBps: 'integer' } },
   j_abort_sent_batch: { optional: { reason: 'string', requeueToCurrent: 'boolean' } },
   j_clear_batch: { optional: { reason: 'string' } },

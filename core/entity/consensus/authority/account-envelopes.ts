@@ -1,8 +1,8 @@
 /**
  * The state root leaves out what an Account needs to go on but no frame certifies: its queue, its open proposal and
- * its last answer. A seat that takes the books of a board from one member must not take these on that member's
- * word, so every board with more than one seat signs one more hash with each frame. A board of one seat signs it
- * only when it hands its books over.
+ * its last answer. A device that takes the full state from one member must not take these on that member's word, so
+ * a board of several seats, and one seat with observers, signs one more hash with each frame. Then each of their
+ * devices can hand the full state over. One seat alone signs it only when it hands the full state over itself.
  *
  * The own Hankos of the Entity cannot be under that hash: they are attached after it is signed, and each seat holds
  * its own valid subset of signatures. They prove themselves against the hash that they sign.
@@ -92,7 +92,7 @@ export const collectBoardHashes = (
   state: EntityState,
   frameHash: string,
   collectedHashes: readonly HashToSign[] = [],
-): HashToSign[] => isSingleSignerBoard(state.config)
+): HashToSign[] => isSingleSignerBoard(state.config) && !state.observers
   ? [...collectedHashes]
   : [...collectedHashes, {
       hash: computeAccountEnvelopesHash(state, frameHash),
@@ -165,7 +165,7 @@ export const assertUncoveredAccountParts = (env: EntityRuntimeContext, state: En
   const record = resolveObserverCertifiedBoardRecord(state, getCertifiedBoardNodeStore(env), state.entityId);
   for (const [accountId, account] of state.accounts) {
     const refuse = (part: string): never => {
-      throw new Error(`BOARD_BOOKS_ACCOUNT_REFUSED:${part}:${accountId}`);
+      throw new Error(`FULL_STATE_ACCOUNT_REFUSED:${part}:${accountId}`);
     };
     const check = (part: string, hanko: HankoString | undefined, hashes: readonly (string | undefined)[], retired: boolean) => {
       if (!hanko || !hashes.some(hash => hash !== undefined && (
@@ -174,9 +174,9 @@ export const assertUncoveredAccountParts = (env: EntityRuntimeContext, state: En
       ))) refuse(part);
     };
     const { currentFrame, pendingFrame, lastOutboundAckFrame, pendingAccountInput } = account;
-    if (currentFrame.height > 0) assertAccountFrameHash(currentFrame, `BOARD_BOOKS_ACCOUNT_REFUSED:currentFrame:${accountId}`);
+    if (currentFrame.height > 0) assertAccountFrameHash(currentFrame, `FULL_STATE_ACCOUNT_REFUSED:currentFrame:${accountId}`);
     const evidence = account.shadow.rejectedFrameEvidence?.frame;
-    if (evidence) assertAccountFrameHash(evidence, `BOARD_BOOKS_ACCOUNT_REFUSED:rejectedFrame:${accountId}`);
+    if (evidence) assertAccountFrameHash(evidence, `FULL_STATE_ACCOUNT_REFUSED:rejectedFrame:${accountId}`);
     if (settlementTxHankos([...currentFrame.accountTxs, ...evidence?.accountTxs ?? []]).some(({ hanko }) => hanko)) {
       refuse('frameBodyHanko');
     }

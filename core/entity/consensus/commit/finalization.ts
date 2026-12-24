@@ -32,6 +32,7 @@ import {
   attachHankoWitnessesToState,
 } from '../input/hanko-witness';
 import { touchedAccountIdsForHankoAttachment } from '../account/touched-accounts';
+import { getOtherHolders, mayReceive } from '../authority/board-seats';
 import { replayCommitFrame } from './catch-up';
 import {
   commitEntityConsensusInput,
@@ -307,8 +308,6 @@ export const finalizeCommitNotification = async (
   signaturesBySigner: Map<string, string[]>,
   options: {
     broadcastCommit?: boolean;
-    /** Board to notify (defaults to the committed board); an activation also notifies the replaced one. */
-    broadcastValidators?: readonly string[];
     /** Frame built by this replica in this same input (single-signer board = own quorum). */
     localProposal?: boolean;
     /** Full single-signer proof list owned only by the current call stack. */
@@ -350,21 +349,15 @@ export const finalizeCommitNotification = async (
       frame.commitQC = cloneEntityBftQC(workingReplica.commitQC);
     }
     const precommitSigners = [...signaturesBySigner.keys()];
-    const validators = options.broadcastValidators ?? workingReplica.state.config.validators;
-    entityLog.debug('commit.notify_validators', {
+    // By the state after this frame: an observer that it removes does not get it any more.
+    const recipients = getOtherHolders(env, workingReplica).filter(signerId => mayReceive(env, workingReplica, signerId));
+    entityLog.debug('commit.notify_holders', {
       frame: shortHash(frame.hash),
-      validators: validators.length - 1,
+      recipients: recipients.length,
       precommitSigners: precommitSigners.map(shortId),
     });
-    for (const validatorId of validators) {
-      if (validatorId.toLowerCase() === workingReplica.signerId.toLowerCase()) {
-        continue;
-      }
-      entityOutbox.push({
-        entityId: workingReplica.entityId,
-        signerId: validatorId,
-        proposedFrame: frame,
-      });
+    for (const signerId of recipients) {
+      entityOutbox.push({ entityId: workingReplica.entityId, signerId, proposedFrame: frame });
     }
   }
 

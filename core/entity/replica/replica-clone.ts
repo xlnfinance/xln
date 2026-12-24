@@ -76,6 +76,7 @@ export const forkEntityReplicaForInput = (
     }),
     // Every change installs a new value.
     ...(replica.memberSync && { memberSync: replica.memberSync }),
+    ...(replica.confirmedObservers && { confirmedObservers: replica.confirmedObservers }),
     isProposer: replica.isProposer,
     ...(replica.position && { position: { ...replica.position } }),
     ...(replica.candidate && { candidate: replica.candidate }),

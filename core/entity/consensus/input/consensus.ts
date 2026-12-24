@@ -45,7 +45,7 @@ import {
   startEntityProposalIfReady,
 } from '../proposal/start';
 import { getFrameAuthorityState } from '../authority/board-activation';
-import type { EntityBooksCodec } from '../authority/board-books';
+import type { FullStateCodec } from '../authority/full-state';
 import { handleMemberSync, holdForMissedFrames } from '../authority/member-sync';
 
 export type { EntityInputOutcome } from './types';
@@ -309,8 +309,8 @@ type ApplyEntityInputOptions = {
    * end of the frame, so N plain inputs become one Entity frame (R → E → A).
    */
   deferProposal?: boolean;
-  /** Runtime owns the backup format in which the seats of one board hand over their books. */
-  booksCodec?: EntityBooksCodec;
+  /** Runtime owns the backup format in which one device hands the full state to another. */
+  fullStateCodec?: FullStateCodec;
 };
 
 export const applyEntityInput = async (
@@ -333,7 +333,7 @@ export const applyEntityInput = async (
   );
   if (!ingress.accepted) return ingress.result;
   const phaseContext = ingress.context;
-  if (options.booksCodec) phaseContext.booksCodec = options.booksCodec;
+  if (options.fullStateCodec) phaseContext.fullStateCodec = options.fullStateCodec;
   entityInput = phaseContext.entityInput;
   const requiredEntityTx = requiredAtomicAccountTx(entityInput, options.requiredEntityTxIndex);
   const { entityOutbox, workingReplica } = phaseContext;

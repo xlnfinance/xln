@@ -572,7 +572,7 @@ const assertNumberedReplicaImportAuthority = (
   const boardIndex = config.validators.findIndex(
     validator => validator.toLowerCase() === signerId,
   );
-  // A seat of a later board starts from the board before it, and signs nothing until it has the books.
+  // An observer, or a seat of a later board, starts from a board without it and signs nothing until it has the full state.
   if (boardIndex < 0 && signsFrom === undefined) throw new Error(`IMPORT_REPLICA_SIGNER_NOT_ON_BOARD:${signerId}`);
   if (isProposer !== (boardIndex === 0)) {
     throw new Error(`IMPORT_REPLICA_PROPOSER_FLAG_INVALID:${entityId}:${signerId}`);

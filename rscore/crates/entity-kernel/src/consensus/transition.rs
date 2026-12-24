@@ -67,6 +67,7 @@ pub const ENTITY_OWNED_CONSENSUS_FIELDS: &[&str] = &[
     "settlementContinuations",
     "pendingSelfContinuations",
     "accountCreditPolicies",
+    "observers",
     "crossJurisdictionSwaps",
     "crossJurisdictionAuthorizations",
     "orderbookExt",

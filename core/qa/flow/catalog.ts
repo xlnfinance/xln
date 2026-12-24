@@ -372,6 +372,7 @@ export const FLOW_GROUPS: readonly FlowGroup[] = [
     }),
     flow('board-replace', 'Replace the board', [
       'The board proposes its successor, or owners of more than half of the control shares in circulation do it without the board.',
+      'A new director has followed the company as an observer before, so that device already has the full state.',
       'The wallet stores the hash of the new board on the chain and sends the signed proposal, and the contract checks the right to propose.',
       'The contract then waits at least one day, and a control majority can still cancel the proposal.',
       'After the delay you activate the new board on the chain, and from then on only it signs for the company.',

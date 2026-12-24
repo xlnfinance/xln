@@ -1,4 +1,5 @@
 import { isAddress, ZeroAddress } from 'ethers';
+import { LIMITS } from '@xln/core/config/constants';
 import { isDemoNetwork } from '@xln/frontend/lib/config/demo-accounts';
 import type { ConsensusConfig, Proposal } from '@xln/core/entity/types';
 import type { BoardSeats } from '@xln/frontend/lib/components/Entity/ownership/ownership-flow';
@@ -51,6 +52,10 @@ function summarizeProposalAction(action: Proposal['action']): string {
 		return `${authority === 'board' ? 'Replace our board' : 'Replace the board of another company'}: ${seats}. Decisions need ${board.threshold} of ${total} votes.`;
 	}
 	if (firstTx.type === 'entityRegistryActivateBoard') return 'Complete the board replacement';
+	if (firstTx.type === 'setObservers') {
+		const { observers } = firstTx.data;
+		return observers.length > 0 ? `The observers will be: ${observers.join(', ')}` : 'There will be no observers';
+	}
 	return action.data.txs.length === 1
 		? firstTx.type
 		: `${firstTx.type} (+${action.data.txs.length - 1})`;
@@ -122,6 +127,31 @@ function votingUnits(text: string, field: string): bigint {
 	return BigInt(value);
 }
 
+/** A signer address the way an Entity stores it. */
+function parseSignerAddress(text: string, problem: string): string {
+	const raw = text.trim().replace(/^0X/, '0x');
+	if (!/^0x[0-9a-f]{40}$/i.test(raw) || !isAddress(raw) || raw === ZeroAddress) throw new Error(problem);
+	return raw.toLowerCase();
+}
+
+/** The board always signs the whole list of observers, so this is the present one with one more person. */
+export function withObserver(observers: readonly string[], text: string): string[] {
+	const address = parseSignerAddress(text, 'Enter the signer address of this person.');
+	if (observers.includes(address)) throw new Error('This person is already an observer.');
+	if (observers.length >= LIMITS.MAX_OBSERVERS) throw new Error(`There can be ${LIMITS.MAX_OBSERVERS} observers at most. Remove one first.`);
+	return [...observers, address].sort();
+}
+
+type FullStateHolders = Readonly<{
+	config: Pick<ConsensusConfig, 'validators'>;
+	confirmedObservers?: readonly string[];
+}>;
+
+/** Everybody whose device is known to have the full state: a new board of these people can sign at once. */
+export function membersWithFullState({ config, confirmedObservers = [] }: FullStateHolders): string[] {
+	return [...new Set([...config.validators.map(normalize), ...confirmedObservers])];
+}
+
 export function parseBoardDraft(
 	directors: readonly BoardDirectorDraft[],
 	thresholdText: string,
@@ -133,11 +163,7 @@ export function parseBoardDraft(
 	const shares: Record<string, bigint> = {};
 	let totalWeight = 0n;
 	for (const director of directors) {
-		const raw = director.address.trim().replace(/^0X/, '0x');
-		if (!/^0x[0-9a-f]{40}$/i.test(raw) || !isAddress(raw) || raw === ZeroAddress) {
-			throw new Error(`Enter a valid signer address for seat ${validators.length + 1}.`);
-		}
-		const address = raw.toLowerCase();
+		const address = parseSignerAddress(director.address, `Enter a valid signer address for seat ${validators.length + 1}.`);
 		if (shares[address] !== undefined) throw new Error('Duplicate signer address. Use a different key for each seat.');
 		const weight = votingUnits(director.weight, 'Voting weight');
 		validators.push(address);

@@ -238,10 +238,8 @@ export function buildJHistoryRangeRuntimeInput(
     const observed = { ...replica };
     recordReplicaJHistory(env, observed, tentativeHistory);
     const { replica: authorityReplica, activationHeight, stalled } = getNextAuthority(env, observed);
-    // An incoming seat votes once, for the activation of its board. A seat that left has no vote.
-    const activationVoted = activationHeight !== null && (
-      !authorityReplica.state.config.validators.includes(signerId) ||
-      hasSignedCurrentRoundJPrefixAttestation(authorityReplica));
+    // An incoming seat votes once, for the activation of its board.
+    const activationVoted = activationHeight !== null && hasSignedCurrentRoundJPrefixAttestation(authorityReplica);
     const hasDuePrefixAdvance = !stalled && !activationVoted &&
       (activationHeight !== null || hasDueLocalJPrefixAdvance(replica.state, tentativeHistory));
     const hasDueJWork = observations.length > 0 || hasDuePrefixAdvance;

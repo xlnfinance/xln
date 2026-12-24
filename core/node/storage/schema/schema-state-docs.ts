@@ -68,6 +68,7 @@ const ENTITY_OPTIONAL = [
   'orderbookPairDimensions',
   'lending',
   'accountCreditPolicies',
+  'observers',
 ] as const;
 
 const HUB_REBALANCE_CONFIG_REQUIRED = [

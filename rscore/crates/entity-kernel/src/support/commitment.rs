@@ -68,6 +68,21 @@ fn object(entries: Vec<(&str, CanonicalValue)>) -> CanonicalValue {
     )
 }
 
+/// `None` while nobody is on the list: an empty list would be a second hash of the same state.
+pub(crate) fn canonical_observers(observers: &[String]) -> Option<CanonicalValue> {
+    (!observers.is_empty()).then(|| CanonicalValue::Array(observers.iter().map(text).collect()))
+}
+
+pub fn decode_canonical_observers(
+    value: &CanonicalValue,
+) -> Result<Vec<String>, EntityKernelError> {
+    crate::entity_tx_schema::observer_list(value)
+        .filter(|observers| !observers.is_empty())
+        .ok_or_else(|| EntityKernelError::CommitmentEncoding {
+            detail: "ENTITY_OBSERVERS_INVALID".into(),
+        })
+}
+
 pub fn canonical_swap_trading_pairs(
     pairs: &[crate::EntitySwapPair],
 ) -> Result<CanonicalValue, EntityKernelError> {
@@ -551,6 +566,9 @@ pub fn compute_entity_owned_sections(
     }
     if let Some(policies) = state.credit.policies() {
         values.push(("accountCreditPolicies", policies.clone()));
+    }
+    if let Some(observers) = canonical_observers(&state.observers) {
+        values.push(("observers", observers));
     }
     for (field, collection) in [
         (
