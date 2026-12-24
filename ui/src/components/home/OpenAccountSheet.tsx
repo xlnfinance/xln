@@ -100,9 +100,10 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
   const { eligible, useDefaults } = openingAssetScope(signableAmount(creditText, meta), hubCredit, extendAllAssets);
   const softLimit = signableAmount(limits.soft, meta);
   const hardLimit = signableAmount(limits.hard, meta);
-  const maxFee = signableAmount(limits.fee, meta) ?? 0n;
+  // An empty field is signed as no fee at all.
+  const maxFee = limits.fee.trim() ? signableAmount(limits.fee, meta) : 0n;
   // Half-typed limits, or an asset without a dollar rate, have nothing to say yet.
-  const collateralNote = softLimit === null || hardLimit === null || !hasTokenUsdRate(selectedTokenId) ? null
+  const collateralNote = softLimit === null || hardLimit === null || maxFee === null || !hasTokenUsdRate(selectedTokenId) ? null
     : softLimit === hardLimit ? 'With equal limits your wallet never asks by itself. Make the hard limit larger than the soft one.'
     : automaticCollateralNote(
         expectedHubFee(selectedTokenId, gossipProfile(targetId)?.metadata?.rebalanceLiquidityFeeBps),

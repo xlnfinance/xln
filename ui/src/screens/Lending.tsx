@@ -186,6 +186,7 @@ export function Lending() {
 		}
 		if (!bankTerms || bankOfferUnavailable || needsRiskConsent || needsReceiveCapacity || needsOwnMoney || quoteError) return;
 		if (!wallet.signerId || !hubId || !hub) return;
+		const coSigned = (wallet.frame?.activeEntity?.core.config.validators.length ?? 1) > 1;
 		setBusy(true);
 		try {
 			const { tx, amount, deposit } = await submitLendingOrder({
@@ -202,7 +203,7 @@ export function Lending() {
 				meta,
 				bankTerms,
 				state,
-				coSigned: (wallet.frame?.activeEntity?.core.config.validators.length ?? 1) > 1,
+				coSigned,
 				onCreditDecision: setCreditDecision,
 			}, BROWSER_LENDING_SUBMIT_DEPS);
 			if (tx.type === 'lendingBorrow') {
@@ -211,7 +212,7 @@ export function Lending() {
 			} else if (deposit) {
 				const sum = `${formatMoney(amount, meta.decimals)} ${meta.symbol}`;
 				const result = deposit.status === 'saved' ? `Saved ${sum} with ${hub.label}.`
-					: deposit.status === 'waiting' ? `The bank has not signed yet. ${sum} stays in your balance until it does and then appears under Your offers. Do not send it again.`
+					: deposit.status === 'waiting' ? `${coSigned ? 'Your other directors or the bank have' : 'The bank has'} not signed yet. ${sum} stays in your balance until it does and then appears under Your offers. Do not send it again.`
 					: `Nothing was saved. ${deposit.reason} ${sum} is still in your balance.`;
 				setCreditDecision(result);
 				toast(result, deposit.status === 'refused' ? 'danger' : undefined);

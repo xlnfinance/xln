@@ -68,13 +68,14 @@ export function automaticCollateralNote(fee: HubFee, limits: AutomaticLimits, sh
 
 export type AutomaticAsset = { symbol: string; decimals: TokenDecimals; fee: HubFee; softLimit: bigint; maxFee: bigint };
 
-/** From which debt on the wallet asks in an open Account, for every asset with automatic collateral. */
+/** Between which debts the wallet asks in an open Account, for every asset with automatic collateral. */
 export function automaticCollateralStarts(assets: readonly AutomaticAsset[], maxFeeBps: number): string {
   const starts: string[] = [];
   const never: string[] = [];
   for (const { symbol, decimals, fee, softLimit, maxFee } of assets) {
     const range = automaticCollateralRange(fee, { softLimit, maxFee, maxFeeBps });
-    if (range) starts.push(`${formatMoney(range.from, decimals)} ${symbol}`);
+    const upTo = range?.to ? ` (up to ${formatMoney(range.to, decimals)} ${symbol})` : '';
+    if (range) starts.push(`${formatMoney(range.from, decimals)} ${symbol}${upTo}`);
     else never.push(symbol);
   }
   const asks = starts.length > 0 ? `Your wallet asks for collateral by itself once they owe you ${starts.join(', ')}.` : '';

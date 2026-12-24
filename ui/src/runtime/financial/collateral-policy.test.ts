@@ -68,5 +68,5 @@ test('a form names the debts for which the wallet really asks for collateral by 
   }
   const usdc = { symbol: 'USDC', decimals: asTokenDecimals(6), fee, softLimit: 10_000_000n, maxFee: 15_000_000n };
   expect(automaticCollateralStarts([usdc, { ...usdc, symbol: 'USDT', maxFee: 0n }], 50))
-    .toBe('Your wallet asks for collateral by itself once they owe you 20.41 USDC. It never asks for USDT, because their fee is always above this limit.');
+    .toBe('Your wallet asks for collateral by itself once they owe you 20.41 USDC (up to 149,000.01 USDC). It never asks for USDT, because their fee is always above this limit.');
 });
