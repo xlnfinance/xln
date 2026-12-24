@@ -98,6 +98,18 @@ test('a wallet without a hub account offers the choice instead of promising a co
   expect(html).not.toContain('Connecting your hub account');
 });
 
+test('a restored wallet that is offline keeps its account and does not ask for a hub as if it had none', async () => {
+  ensureDom();
+  const { TestMoney } = await import('./TestMoney');
+  // Nobody has told this device yet who the other side is.
+  const [account] = mockWallet(false).accounts;
+  const wallet = { ...mockWallet(false), names: new Map(), accounts: [{ ...account, isHub: false, frameHeight: 3 }] } as unknown as WalletView;
+  const html = renderToStaticMarkup(<MemoryRouter><TestMoney wallet={wallet} /></MemoryRouter>);
+  expect(html).not.toContain('No hub account yet');
+  expect(html).toContain('Not connected to your hub yet. Your account and its balance are on this device.');
+  expect(html).toContain('test-money-choose-hub');
+});
+
 test('a hub closed after a dispute stays in the picker with the reason, an open one is only named when it is typed', async () => {
   ensureDom();
   const { OpenAccountSheet, existingAccountNote } = await import('./OpenAccountSheet');

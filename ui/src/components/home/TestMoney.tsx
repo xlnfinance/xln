@@ -30,6 +30,8 @@ export function TestMoney({ wallet }: { wallet: WalletView }) {
   const hub = faucetHub(wallet.accounts);
   const unconfirmed = !hub && wallet.accounts.some(account => account.isHub && !account.disputed);
   const disputedHub = !hub && !unconfirmed && wallet.accounts.some(account => account.isHub && account.disputed);
+  // Only the network tells who the other side is, so an offline wallet does not know its own hub.
+  const unknownHub = !hub && wallet.accounts.some(account => !account.disputed && !wallet.names.has(account.counterpartyId));
   const [stage, setStage] = useState('');
   const [error, setError] = useState('');
   const [limitFull, setLimitFull] = useState(false);
@@ -118,7 +120,9 @@ export function TestMoney({ wallet }: { wallet: WalletView }) {
               ? 'Connecting your hub account…'
               : unconfirmed
                 ? 'Waiting for hub confirmation.'
-                : 'No hub account yet. Choose a hub to receive test money.'}
+                : unknownHub
+                  ? 'Not connected to your hub yet. Your account and its balance are on this device.'
+                  : 'No hub account yet. Choose a hub to receive test money.'}
           {!disputedHub && (!opening || unconfirmed) && (
             <>
               {' '}
