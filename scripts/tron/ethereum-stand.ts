@@ -73,7 +73,9 @@ try {
   const configurationText = JSON.stringify(configuration, null, 2);
   if (await Bun.file(configurationPath).exists()) assert.equal(await Bun.file(configurationPath).text(), configurationText);
   else await Bun.write(configurationPath, configurationText);
-  const script = process.argv.includes('--same-j') ? 'scripts/tron/flows/same-j.ts' :
+  const exit = process.argv.includes('--exit');
+  const script = exit ? 'scripts/tron/exit/cross-exit.ts' :
+    process.argv.includes('--same-j') ? 'scripts/tron/flows/same-j.ts' :
     process.argv.includes('--automatic-withdraw') ? 'scripts/tron/withdrawal/automatic.ts' :
     process.argv.includes('--withdraw') ? 'scripts/tron/withdrawal/cross.ts' :
     process.argv.includes('--swap') ? 'scripts/tron/cross-swap.ts' : 'scripts/tron/cross-network.ts';
@@ -85,7 +87,7 @@ try {
   assert(command.length > 0, 'Ethereum stand callback required');
   const child = Bun.spawn(command, {
     cwd: root, stdout: 'inherit', stderr: 'inherit', env: { ...process.env,
-      XLN_DB_PATH: `${data}/cross-runtime`, XLN_JURISDICTIONS_PATH: configurationPath },
+      XLN_DB_PATH: `${data}/${exit ? 'cross-exit/runtime' : 'cross-runtime'}`, XLN_JURISDICTIONS_PATH: configurationPath },
   });
   assert.equal(await child.exited, 0, 'Cross-network Runtime failed');
 } finally {

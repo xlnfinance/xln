@@ -1,6 +1,7 @@
 import { ethers } from 'ethers';
 import type { TronWeb } from 'tronweb';
-import { record } from '../../../support/boundary-guards';
+import { errorMessage, record } from '../../../support/boundary-guards';
+import { isRpcTransportUnavailable, RpcTransportUnavailableError } from '../../../protocol/errors/j-adapter-failure';
 import type { JAdapterConfig } from '../types';
 import {
   decodeSignedTronTransaction,
@@ -32,6 +33,18 @@ export const assertTronRpcHeaderBinding = (native: NativeTronHeader, value: unkn
     throw new Error('TRON_NATIVE_RPC_HEADER_MISMATCH');
   }
 };
+/**
+ * A TRON node that is down, limits its callers or contradicts itself says nothing about our transaction, so the caller
+ * asks again later. Any other error here would give up a sealed batch for good, and a dispute has only one day.
+ */
+export const askTronNode = async <T>(read: () => Promise<T>): Promise<T> => {
+  try {
+    return await read();
+  } catch (error) {
+    if (isRpcTransportUnavailable(error)) throw error;
+    throw new RpcTransportUnavailableError(errorMessage(error), { cause: error });
+  }
+};
 const bindRpc = async (provider: ethers.JsonRpcProvider, header: NativeTronHeader): Promise<void> => {
   assertTronRpcHeaderBinding(header, await provider.send('eth_getBlockByNumber', [ethers.toQuantity(header.blockNumber), false]));
 };
@@ -45,22 +58,22 @@ export const createNativeTronClient = async (config: JAdapterConfig): Promise<Tr
 };
 
 /** Bind the native TAPOS source to the already chain-verified configured JSON RPC. */
-export const readBoundTronBlockHeader = async (client: TronWeb, provider: ethers.JsonRpcProvider) => {
+export const readBoundTronBlockHeader = (client: TronWeb, provider: ethers.JsonRpcProvider) => askTronNode(async () => {
   const header = parseNativeTronHeader(await client.trx.getCurrentBlock());
   await bindRpc(provider, header);
   return tronTaposFromNativeHeader(header);
-};
+});
 
 /** Check the SolidityNode's finalized header against the FullNode and JSON-RPC at the same height. */
-export const readBoundTronSolidHeader = async (
+export const readBoundTronSolidHeader = (
   client: Pick<TronWeb, 'solidityNode' | 'fullNode'>, provider: ethers.JsonRpcProvider,
-): Promise<NativeTronHeader> => {
+): Promise<NativeTronHeader> => askTronNode(async () => {
   const header = parseNativeTronHeader(await client.solidityNode.request('walletsolidity/getnowblock', {}, 'post'));
   const full = parseNativeTronHeader(await client.fullNode.request('wallet/getblockbynum', { num: header.blockNumber }, 'post'));
   if (full.blockHash !== header.blockHash || full.timestamp !== header.timestamp) throw new Error('TRON_SOLID_FULL_HEADER_MISMATCH');
   await bindRpc(provider, header);
   return header;
-};
+});
 
 /** Explicit RPC attestation, not a cryptographic proof of historical absence.
  * A finalized timestamp beyond expiry prevents future execution of the old wire. */
@@ -68,6 +81,12 @@ export const readTronExpiryEvidence = async (
   client: TronWeb, provider: ethers.JsonRpcProvider, raw: string,
 ): Promise<TronExpiryEvidence | null> => {
   const transaction = decodeSignedTronTransaction(raw);
+  return askTronNode(() => readExpiry(client, provider, transaction));
+};
+
+const readExpiry = async (
+  client: TronWeb, provider: ethers.JsonRpcProvider, transaction: ReturnType<typeof decodeSignedTronTransaction>,
+): Promise<TronExpiryEvidence | null> => {
   const header = await readBoundTronSolidHeader(client, provider);
   if (BigInt(header.timestamp) <= transaction.expiration) return null;
   const value = transaction.hash.slice(2);

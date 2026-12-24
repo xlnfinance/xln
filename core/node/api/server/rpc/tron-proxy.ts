@@ -19,6 +19,8 @@ const FULL_METHODS = new Map([
   ['gettransactioninfobyid', ['POST']],
   ['triggerconstantcontract', ['POST']],
   ['estimateenergy', ['POST']],
+  ['getaccountresource', ['POST']],
+  ['getcontract', ['POST']],
   ['triggersmartcontract', ['POST']],
   ['broadcasthex', ['POST']],
 ]);

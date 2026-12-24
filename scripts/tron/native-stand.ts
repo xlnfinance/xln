@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { TronWeb } from 'tronweb';
 import { safeStringify } from '../../core/protocol/serialization';
 import { readStandLockHolder, standLockCapacity, standLockRoot } from '../../tools/stand-lock';
+import { prepareNodeClock, readClockShiftSeconds } from './exit/chain-clock';
 const standToken = process.env.XLN_STAND_LOCK_TOKEN;
 if (
   !standToken ||
@@ -71,6 +72,11 @@ if (await Bun.file(`${data}/config.conf`).exists()) {
 const [java, jar] = process.arch === 'arm64'
   ? [`${cache}/jdk-17.0.20.1+1/Contents/Home/bin/java`, 'FullNode-aarch64.jar']
   : ['/usr/lib/jvm/java-8-openjdk-amd64/bin/java', 'FullNode.jar'];
+const walletExit = standArguments.includes('--wallet-exit');
+const crossExit = standArguments.includes('--cross-exit');
+const clockShiftMs = readClockShiftSeconds(data) * 1000;
+// Only a run that moves the time, or follows one that did, starts the node with a replaced clock.
+const nodeClock = walletExit || crossExit || clockShiftMs !== 0 ? await prepareNodeClock(data) : {};
 const node = Bun.spawn(
   [
     java,
@@ -88,6 +94,7 @@ const node = Bun.spawn(
   ],
   {
     cwd: data,
+    env: { ...process.env, ...nodeClock },
     stdout: Bun.file(`${data}/node.stdout.log`),
     stderr: Bun.file(`${data}/node.stderr.log`),
   },
@@ -114,7 +121,7 @@ try {
       if (
         full.block_header?.raw_data?.number >= 2 &&
         solid.block_header?.raw_data?.number >= 1 &&
-        full.block_header.raw_data.timestamp >= startedAt - 3000
+        full.block_header.raw_data.timestamp >= startedAt + clockShiftMs - 3000
       ) {
         const rpc = await fetch('http://127.0.0.1:18545/jsonrpc', {
           method: 'POST',
@@ -162,6 +169,7 @@ try {
   if (
     withdraw ||
     swap ||
+    crossExit ||
     standArguments.includes('--cross-network') ||
     standArguments.includes('--cross-network-restore') ||
     standArguments.includes('--cross-network-resume')
@@ -174,6 +182,7 @@ try {
         ...(automaticWithdraw ? ['--automatic-withdraw'] : []),
         ...(standArguments.includes('--cross-withdraw-inspect') ? ['--inspect'] : []),
         ...(swap ? ['--swap'] : []),
+        ...(crossExit ? ['--exit'] : []),
         ...(standArguments.includes('--cross-network-restore') ||
         standArguments.includes('--cross-swap-restore') ||
         standArguments.includes('--cross-withdraw-restore') ||
@@ -190,10 +199,25 @@ try {
         cwd: root,
         stdout: 'inherit',
         stderr: 'inherit',
-        env: process.env,
+        // The case name gives the exit its own Entities, so it meets no Account of an earlier phase.
+        env: { ...process.env, ...(crossExit ? { XLN_TRON_SAME_J_CASE: 'cross-exit' } : {}) },
       },
     );
     if ((await child.exited) !== 0) throw new Error('NATIVE_CROSS_NETWORK_FAILED');
+  }
+  if (walletExit) {
+    const child = Bun.spawn(['bun', 'scripts/tron/exit/wallet-exit.ts'], {
+      cwd: root,
+      stdout: 'inherit',
+      stderr: 'inherit',
+      env: {
+        ...process.env,
+        XLN_TRON_SAME_J_CASE: 'wallet-exit',
+        XLN_DB_PATH: `${data}/wallet-exit/runtime`,
+        XLN_JURISDICTIONS_PATH: `${data}/jurisdictions.json`,
+      },
+    });
+    if ((await child.exited) !== 0) throw new Error('NATIVE_WALLET_EXIT_FAILED');
   }
   if (sameJurisdiction) {
     const caseName = process.env['XLN_TRON_SAME_J_CASE'];

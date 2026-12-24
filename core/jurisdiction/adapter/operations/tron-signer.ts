@@ -1,6 +1,8 @@
-import { readBoundTronBlockHeader } from './tron-authority';
+import { askTronNode, readBoundTronBlockHeader } from './tron-authority';
+import { tronCallCostSun, tronShortfallMessage, tronSponsoredEnergy } from './tron-call-cost';
 import { ethers } from 'ethers';
 import type { TronWeb, Types } from 'tronweb';
+import { RpcTransportUnavailableError } from '../../../protocol/errors/j-adapter-failure';
 import { safeStringify } from '../../../protocol/serialization';
 import { broadcastTronTransaction, encodeSignedTronTransaction } from './tron-broadcast';
 import { TRON_MAX_FEE_LIMIT_SUN } from '../../../protocol/wire/tron-transaction';
@@ -12,6 +14,13 @@ type TronTransferTransaction = Awaited<
 type TronTriggerResult = Awaited<
   ReturnType<TronWeb['transactionBuilder']['triggerSmartContract']>
 >;
+type TronPrices = Readonly<{ energy: number; bandwidth: number }>;
+/** The node leaves out a percent or a limit of zero, and everything when there is no contract. */
+type TronContractTerms = Readonly<{
+  origin_address?: string;
+  origin_energy_limit?: number;
+  consume_user_resource_percent?: number;
+}>;
 type TronContractTransaction = NonNullable<TronTriggerResult['transaction']>;
 
 const DEFAULT_TRON_BROADCAST_POLL_MS = 250;
@@ -36,7 +45,7 @@ export class TronSigner extends ethers.AbstractSigner<ethers.JsonRpcProvider> {
   readonly #fullHost: string | undefined;
   readonly #solidityHost: string | undefined;
   readonly #apiKey: string | undefined;
-  #energyFee: Promise<number> | undefined;
+  #prices: Promise<TronPrices> | undefined;
 
   constructor(params: {
     provider: ethers.JsonRpcProvider;
@@ -166,21 +175,63 @@ export class TronSigner extends ethers.AbstractSigner<ethers.JsonRpcProvider> {
     if (!result?.result?.result || !Number.isSafeInteger(energy) || energy <= 0) {
       throw transactionError('TRON_ESTIMATE_ENERGY_FAILED', result);
     }
+    await this.#assertCanPay(energy, call);
     return BigInt(energy);
   }
 
-  async #readEnergyFee(): Promise<number> {
-    const pending = (this.#energyFee ??= this.#tronWeb.trx.getChainParameters().then((parameters) => {
-      const fee = Number(parameters.find((parameter) => parameter.key === 'getEnergyFee')?.value);
-      if (!Number.isSafeInteger(fee) || fee <= 0) throw new Error(`TRON_ENERGY_FEE_INVALID:${String(fee)}`);
-      return fee;
+  /**
+   * TRON mines a call that its signer cannot pay, takes all the TRX of the signer and changes nothing. So nothing is
+   * signed until the TRX is there, and the caller asks again later.
+   */
+  async #assertCanPay(energy: number, call: Readonly<{ to: string; data: string; callValue: number }>): Promise<void> {
+    const prices = await this.#readPrices();
+    const shortfall = await askTronNode(async () => {
+      const [resources, balance] = await Promise.all([
+        this.#tronWeb.trx.getAccountResources(this.#owner),
+        this.provider.getBalance(this.#wallet.address),
+      ]);
+      const cost = (paidEnergy: number): bigint => BigInt(call.callValue) + tronCallCostSun({
+        energy: paidEnergy, calldataBytes: ethers.dataLength(call.data), resources, prices,
+      });
+      if (balance >= cost(energy)) return null;
+      // Only a signer that cannot pay everything has to know what the deployer pays.
+      const needed = cost(energy - await this.#readSponsoredEnergy(call.to, energy));
+      return balance >= needed ? null : tronShortfallMessage(needed, balance);
+    });
+    if (shortfall !== null) throw new RpcTransportUnavailableError(shortfall);
+  }
+
+  /** An operator may deploy the contracts so that its own stake pays a share of every call. */
+  async #readSponsoredEnergy(contract: string, energy: number): Promise<number> {
+    const { address, fullNode, trx } = this.#tronWeb;
+    const terms = await fullNode.request<TronContractTerms>(
+      'wallet/getcontract', { value: address.toHex(contract) }, 'post',
+    );
+    const { origin_address: deployer, consume_user_resource_percent: callerPercent = 0 } = terms;
+    // The deployer pays for its own calls like everybody else.
+    if (!deployer || callerPercent >= 100 || deployer === address.toHex(this.#owner)) return 0;
+    const resources = await trx.getAccountResources(deployer);
+    return tronSponsoredEnergy({ energy, callerPercent, limit: terms.origin_energy_limit ?? 0, resources });
+  }
+
+  async #readPrices(): Promise<TronPrices> {
+    const pending = (this.#prices ??= askTronNode(async () => {
+      const parameters = await this.#tronWeb.trx.getChainParameters();
+      const price = (key: string): number => Number(parameters.find((parameter) => parameter.key === key)?.value ?? 0);
+      const energy = price('getEnergyFee');
+      const bandwidth = price('getTransactionFee');
+      if (!Number.isSafeInteger(energy) || energy <= 0) throw new Error(`TRON_ENERGY_FEE_INVALID:${String(energy)}`);
+      if (!Number.isSafeInteger(bandwidth) || bandwidth < 0) {
+        throw new Error(`TRON_BANDWIDTH_FEE_INVALID:${String(bandwidth)}`);
+      }
+      return { energy, bandwidth };
     }));
     try {
       return await pending;
     } finally {
       // Coalesce only concurrent in-flight reads; release afterwards so TRON
       // governance fee changes and transient RPC errors never stick.
-      if (this.#energyFee === pending) this.#energyFee = undefined;
+      if (this.#prices === pending) this.#prices = undefined;
     }
   }
 
@@ -221,7 +272,7 @@ export class TronSigner extends ethers.AbstractSigner<ethers.JsonRpcProvider> {
       unsigned = await this.#tronWeb.transactionBuilder.sendTrx(call.to, call.callValue, this.#owner, { blockHeader });
     } else {
       const requestedEnergy = BigInt(await tx.gasLimit || await this.estimateGas(tx));
-      const energyFee = await this.#readEnergyFee();
+      const { energy: energyFee } = await this.#readPrices();
       const estimatedFeeLimit = requestedEnergy * BigInt(energyFee);
       if (estimatedFeeLimit > BigInt(this.#maxFeeLimit)) {
         throw new Error(

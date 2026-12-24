@@ -5,8 +5,10 @@ import { createXlnJsonRpcProvider, resolveJAdapterPrivateKey } from '../../../ju
 import { createTronSigner } from '../../../jurisdiction/adapter/operations/tron-signer';
 
 import { encodeSignedTronTransaction } from '../../../jurisdiction/adapter/operations/tron-broadcast';
-import { parseNativeTronHeader, assertTronRpcHeaderBinding } from '../../../jurisdiction/adapter/operations/tron-authority';
+import { parseNativeTronHeader, assertTronRpcHeaderBinding, readTronExpiryEvidence } from '../../../jurisdiction/adapter/operations/tron-authority';
+import { classifyJAdapterFailure } from '../../../protocol/errors/j-adapter-failure';
 import fixture from '../../../../rscore/fixtures/native-tron-receipts-v1.json';
+import replacement from '../../fixtures/jurisdiction/tron-financial-replacement.json';
 
 const PRIVATE_KEY = `0x${'11'.repeat(32)}`;
 // Match the production boundary. TronWeb 6.4's published ESM protobuf bundle
@@ -15,7 +17,106 @@ const PRIVATE_KEY = `0x${'11'.repeat(32)}`;
 const tronWebModule: typeof import('tronweb') = createRequire(import.meta.url)('tronweb');
 const { TronWeb } = tronWebModule;
 
+/** A signer on a loopback node that gives these native answers, or HTTP 429 for a method without one. */
+const withTronNode = async (
+  answers: Readonly<Record<string, unknown>>,
+  balanceSun: bigint,
+  use: (signer: Awaited<ReturnType<typeof createTronSigner>>, origin: string) => Promise<void>,
+): Promise<void> => {
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(request) {
+      const { pathname } = new URL(request.url);
+      if (pathname === '/jsonrpc') {
+        const { id, method } = await request.json() as { id: number; method: string };
+        expect(method).toBe('eth_getBalance');
+        return Response.json({ jsonrpc: '2.0', id, result: ethers.toQuantity(balanceSun) });
+      }
+      const answer = answers[pathname.replace('/wallet/', '')];
+      return answer === undefined ? new Response('Too many requests', { status: 429 }) : Response.json(answer);
+    },
+  });
+  const rpcUrl = `${server.url.origin}/jsonrpc`;
+  const provider = createXlnJsonRpcProvider(rpcUrl, 3448148188);
+  try {
+    await use(await createTronSigner({ provider, privateKey: PRIVATE_KEY, rpcUrl }), server.url.origin);
+  } finally {
+    await provider.destroy();
+    await server.stop(true);
+  }
+};
+
+const CALL = { to: `0x${'22'.repeat(20)}`, data: `0x${'33'.repeat(1_000)}` };
+const DEPLOYER = `41${'44'.repeat(20)}`;
+const PRICED = {
+  estimateenergy: { result: { result: true }, energy_required: 600_000 },
+  getcontract: { origin_address: DEPLOYER, origin_energy_limit: 300_000, consume_user_resource_percent: 100 },
+  getchainparameters: { chainParameter: [
+    { key: 'getEnergyFee', value: 100 }, { key: 'getTransactionFee', value: 1_000 },
+  ] },
+};
+
 describe('TRON signer boundary', () => {
+  test('a signer that cannot pay the fee is told so before anything is signed', async () => {
+    // 600,000 energy cost 60 TRX and 1,350 bytes of bandwidth cost 1.35 TRX.
+    const free = { ...PRICED, getaccountresource: { freeNetLimit: 600 } };
+    await withTronNode(free, 61_349_999n, async signer => {
+      const refused = await signer.estimateGas(CALL).catch((error: unknown) => error);
+      expect(classifyJAdapterFailure(refused)).toMatchObject({
+        category: 'transient',
+        message: 'Not enough TRX for the network fee: 62 TRX needed, 61 TRX in the wallet. ' +
+          'Nothing was sent and your money is safe. Add TRX to the wallet that signs.',
+      });
+    });
+    await withTronNode(free, 61_350_000n, async signer => {
+      expect(await signer.estimateGas(CALL)).toBe(600_000n);
+    });
+    const staked = { EnergyLimit: 700_000, EnergyUsed: 100_000, NetLimit: 1_350 };
+    await withTronNode({ ...PRICED, getaccountresource: staked }, 0n, async signer => {
+      expect(await signer.estimateGas(CALL)).toBe(600_000n);
+    });
+  });
+
+  test('the energy that the deployer of the contract pays is not asked from the signer', async () => {
+    // The deployer pays 40% of the energy and the signer has 250,000 of its own, so 110,000 are bought.
+    const shared = {
+      ...PRICED,
+      getcontract: { origin_address: DEPLOYER, origin_energy_limit: 300_000, consume_user_resource_percent: 60 },
+      getaccountresource: { EnergyLimit: 250_000 },
+    };
+    await withTronNode(shared, 12_349_999n, async signer => {
+      const refused = await signer.estimateGas(CALL).catch((error: unknown) => error);
+      expect(classifyJAdapterFailure(refused).message).toContain('13 TRX needed, 12 TRX in the wallet');
+    });
+    await withTronNode(shared, 12_350_000n, async signer => {
+      expect(await signer.estimateGas(CALL)).toBe(600_000n);
+    });
+    // The node leaves out a percent of zero. A share that is larger than the stake of the deployer is bought.
+    const small = {
+      ...PRICED,
+      getcontract: { origin_address: DEPLOYER, origin_energy_limit: 300_000 },
+      getaccountresource: { EnergyLimit: 100_000, NetLimit: 1_350 },
+    };
+    await withTronNode(small, 39_999_999n, async signer => {
+      const refused = await signer.estimateGas(CALL).catch((error: unknown) => error);
+      expect(classifyJAdapterFailure(refused).message).toContain('40 TRX needed, 39 TRX in the wallet');
+    });
+    await withTronNode(small, 40_000_000n, async signer => {
+      expect(await signer.estimateGas(CALL)).toBe(600_000n);
+    });
+  });
+
+  test('a node that refuses a read delays a sealed batch and never gives it up', async () => {
+    await withTronNode({}, 0n, async (signer, origin) => {
+      const unsigned = await signer.signTransaction({ ...CALL, gasLimit: 600_000n }).catch((error: unknown) => error);
+      expect(classifyJAdapterFailure(unsigned).category).toBe('transient');
+      const web = new TronWeb({ fullHost: origin });
+      const unread = await readTronExpiryEvidence(web, signer.provider, replacement.oldRaw).catch((error: unknown) => error);
+      expect(classifyJAdapterFailure(unread).category).toBe('transient');
+    });
+  });
+
   test('requires an explicit watch-only boundary when a public-chain signer is absent', async () => {
     const config = {
       mode: 'tron' as const,

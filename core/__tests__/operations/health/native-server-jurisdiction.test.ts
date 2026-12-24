@@ -86,6 +86,13 @@ test('native REST proxy pins safe-head and signed-broadcast paths to configured 
   expect(nativeRestUpstream(data, '/api/tron/2414086651/wallet/broadcasthex', 'POST')).toBe(
     'http://127.0.0.1:19090/wallet/broadcasthex',
   );
+  // The wallet reads the energy and bandwidth of its signer before it signs, or a call that it cannot pay burns its TRX.
+  // The contract says how much of the energy its deployer pays.
+  for (const method of ['getaccountresource', 'getcontract']) {
+    expect(nativeRestUpstream(data, `/api/tron/2414086651/wallet/${method}`, 'POST')).toBe(
+      `http://127.0.0.1:19090/wallet/${method}`,
+    );
+  }
   // The J watcher binds dispute calldata to a TRON txID through the solidified raw_data.
   expect(nativeRestUpstream(data, '/api/tron/2414086651/walletsolidity/gettransactionbyid', 'POST')).toBe(
     'http://127.0.0.1:19091/walletsolidity/gettransactionbyid',

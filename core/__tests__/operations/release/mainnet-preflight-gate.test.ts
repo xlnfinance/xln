@@ -126,7 +126,9 @@ test('mainnet preflight runs the native TRON four flows on one never-used TVM le
   const native = stage.command.split(' && ');
   expect(native.slice(0, 2)).toEqual(['test -d "$XLN_TRON_STAND_PATH"', 'test ! -e "$XLN_TRON_STAND_PATH/config.conf"']);
   const phases = native.slice(2).map(command => command.split('native-stand.ts ')[1]);
-  expect(phases).toEqual(['--deploy-graph', '--economic', '--runtime-import', '--cross-network', '--cross-swap', '--same-j', '--same-j-restore', '--watchtower', '--watchtower-restore']);
+  expect(phases).toEqual(['--deploy-graph', '--economic', '--runtime-import', '--cross-network', '--cross-swap', '--same-j', '--same-j-restore', '--watchtower', '--watchtower-restore',
+    // These two move the time of the stand, so nothing may follow them.
+    '--wallet-exit', '--cross-exit']);
   for (const command of native.slice(2)) expect(command).toContain('bun run stand:run --reason preflight-native-');
   // The stage may not end while a phase is still inside its own limit.
   const limits = native.slice(2).map(command => Number(command.match(/--timeout-ms (\d+)/)![1]));
