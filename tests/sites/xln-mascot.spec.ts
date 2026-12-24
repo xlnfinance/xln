@@ -2,7 +2,7 @@ import { devices, expect, test, type Browser, type Page, type TestInfo } from '.
 import { Wallet } from 'ethers';
 import { APP_BASE_URL } from '../utils/e2e-baseline';
 import { gotoApp as gotoSharedApp } from '../utils/e2e-demo-users';
-import { importStackPhraseUi, LOCAL_PASSWORD } from '../../ui/tests/wallet-ui';
+import { importStackPhraseUi, LOCAL_PASSWORD, openSection } from '../../ui/tests/wallet-ui';
 
 type BrowserIssue = Readonly<{ type: string; text: string }>;
 const REAL_AI = process.env['XLN_REAL_AI_E2E'] === '1';
@@ -111,7 +111,7 @@ async function assertInsideViewport(page: Page, selector: string): Promise<void>
 }
 
 async function openAppearance(page: Page) {
-  await page.getByTestId('nav-settings').locator('visible=true').first().click();
+  await openSection(page, 'settings');
   await page.getByTestId('settings-appearance-tab').click();
 }
 
