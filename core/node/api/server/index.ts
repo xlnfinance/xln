@@ -127,7 +127,7 @@ import { handleSignerRegistration } from './control/signer';
 import { createStackManagerController } from './control/stack-manager';
 import { encodeUsdReferenceTokensRecord, getConfiguredOfficialFoundationSignerId, loadJurisdictionsAsync } from '../../../jurisdiction/adapter/kernel/jurisdiction-loader';
 import { configuredNativeServerJurisdiction } from './native-jurisdiction';
-import { fetchRpcCode, probeLocalAnvilContractStack } from './rpc/stack-probe';
+import { assertPublishedChain, assertPublishedContractStack, fetchRpcCode } from './rpc/stack-probe';
 import { handleRuntimeActivityRequest } from './health/activity';
 import {
   createAssistantProxyFromEnv,
@@ -1309,14 +1309,7 @@ const initializeJurisdictionAdapter = async (env: RuntimeReplica, configured: Co
     );
     const detectedChainId = await waitForAnvilChain(anvilRpc);
 
-    // Ensure fromReplica carries correct chainId (override if stale)
-    if (fromReplica && fromReplica.chainId !== detectedChainId) {
-      serverLog.warn('anvil.from_replica_chainid_override', {
-        fromReplicaChainId: fromReplica.chainId,
-        detectedChainId,
-      });
-      fromReplica.chainId = detectedChainId;
-    }
+    if (fromReplica) assertPublishedChain(Number(fromReplica.chainId), detectedChainId);
 
     await assertPredeployedStackCode(anvilRpc, fromReplica);
 
@@ -1331,20 +1324,11 @@ const initializeJurisdictionAdapter = async (env: RuntimeReplica, configured: Co
     globalJAdapter = await withStartupStepTimeout('createJAdapter(rpc)', createJAdapter(rpcAdapterConfig));
 
     let deployedDevCatalogHere = false;
-    const deployFreshLocalStack = async (reason: string): Promise<void> => {
-      if (usePredeployedAddresses) {
-        throw new Error(`PREDEPLOYED_STACK_DEPLOY_FORBIDDEN:${reason}`);
-      }
-      serverLog.warn('anvil.stack_incompatible', { reason });
-      await globalJAdapter?.close();
-      globalJAdapter = await withStartupStepTimeout(
-        'createJAdapter(rpc:fresh)',
-        createJAdapter({
-          mode: 'rpc',
-          chainId: detectedChainId,
-          rpcUrl: anvilRpc,
-        }),
-      );
+    if (fromReplica) {
+      await withStartupStepTimeout('assertPublishedContractStack', assertPublishedContractStack(globalJAdapter));
+      serverLog.info('anvil.contracts.use_predeployed');
+    } else {
+      serverLog.info('anvil.contracts.deploy_missing');
       await withStartupStepTimeout(
         'deployStack',
         globalJAdapter.deployStack(),
@@ -1352,24 +1336,6 @@ const initializeJurisdictionAdapter = async (env: RuntimeReplica, configured: Co
       );
       deployedDevCatalogHere = DEV_CHAIN_IDS.has(detectedChainId);
       serverLog.info('anvil.contracts.deployed');
-    };
-
-    const hasAddresses = !!globalJAdapter.addresses?.depository && !!globalJAdapter.addresses?.entityRegistry;
-    if (!hasAddresses) {
-      serverLog.info('anvil.contracts.deploy_missing');
-      await deployFreshLocalStack('MISSING_ADDRESSES');
-    } else {
-      const compatibility = await withStartupStepTimeout(
-        'probeLocalAnvilContractStack',
-        probeLocalAnvilContractStack(globalJAdapter),
-      );
-      if (!compatibility.ok) {
-        await deployFreshLocalStack(compatibility.reason);
-      } else if (fromReplica) {
-        serverLog.info('anvil.contracts.use_predeployed');
-      } else {
-        serverLog.info('anvil.contracts.use_existing');
-      }
     }
     const block = await withStartupStepTimeout('provider.getBlockNumber', globalJAdapter.provider.getBlockNumber());
     serverLog.info('anvil.connected', { block });

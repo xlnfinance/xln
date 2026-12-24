@@ -17,7 +17,7 @@ import {
 import { ask } from '../lib/prompt.js';
 import { BRAINVAULT_V1_SPEC_ID, HUB_USAGE, parseHubCommand, RemoteRuntimeAdapter, runHubCommand } from '../dist/launcher-client.js';
 import { launchDaemon, openSystemBrowser, stopDaemonProcess } from '../lib/process.js';
-import { isRetiredTestnetStore, setRetiredStoreAside } from '../lib/retired-store.js';
+import { isRetiredTestnetStore, refusedStackReason, setRetiredStoreAside } from '../lib/retired-store.js';
 import {
   DEV_PATHS,
   PORT,
@@ -84,6 +84,11 @@ const startFailure = async (paths, metadata, error) => {
   if (paths.mode === 'testnet' && !(await testnetChainAnswers(paths))) {
     return 'The chain server of the XLN testnet does not answer, and the node cannot check its Accounts without it. '
       + `Nothing was deleted. Run the same command again later.\n${details}`;
+  }
+  const refused = paths.mode === 'testnet' && refusedStackReason(paths, metadata);
+  if (refused) {
+    return `This program cannot work with the XLN testnet as it is now. ${refused}\n`
+      + `The node did not start and nothing was deleted. Install the newest version of xln and start it again.\n${details}`;
   }
   const tail = existsSync(paths.log)
     ? readFileSync(paths.log, 'utf8').split('\n').slice(-30).join('\n')

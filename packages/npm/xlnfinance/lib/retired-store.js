@@ -34,6 +34,17 @@ export const isRetiredTestnetStore = (paths, metadata) => {
     : lostContractsOfOldTestnet(network, log);
 };
 
+/** The words with which the last start refused the published contracts, or nothing. */
+export const refusedStackReason = (paths, metadata) => {
+  const log = lastStartLog(paths, metadata);
+  return /PUBLISHED_STACK_REFUSED:([^"\n]+)/.exec(log)?.[1]
+    ?? (/PREDEPLOYED_CONTRACT_CODE_MISSING|fromReplica contract addresses have no code/.test(log)
+      ? 'There are no contracts at the published addresses.'
+      : /J_STACK_(ENTITY_REGISTRY|SHARE_DEPOSITORY)_MISMATCH/.test(log)
+        ? 'The published contracts do not belong together.'
+        : undefined);
+};
+
 /** Renames the store beside the new one. Keys and settings lie outside of it and stay in use. */
 export const setRetiredStoreAside = (paths, metadata, now = new Date()) => {
   if (!isRetiredTestnetStore(paths, metadata)) {

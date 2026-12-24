@@ -648,8 +648,8 @@ describe('production startup wiring', () => {
     expect(standaloneServer).toContain('throw error;');
     expect(standaloneServer).toContain("throw new Error('PREDEPLOYED_JURISDICTION_CONFIG_MISSING')");
     expect(standaloneServer).toContain('throw new Error(`PREDEPLOYED_CONTRACT_CODE_MISSING:');
-    expect(standaloneServer).toContain('throw new Error(`PREDEPLOYED_STACK_DEPLOY_FORBIDDEN:${reason}`)');
-    expect(standaloneServer).toContain('await globalJAdapter?.close();');
+    expect(standaloneServer).toContain('assertPublishedChain(Number(fromReplica.chainId), detectedChainId)');
+    expect(standaloneServer).toContain('assertPublishedContractStack(globalJAdapter)');
     expect(custodyBootstrap).toContain('startupSignersJson: safeStringify([');
     expect(custodyBootstrap).toContain('...(options.additionalStartupSigners ?? [])');
     expect(standaloneServer).toContain(

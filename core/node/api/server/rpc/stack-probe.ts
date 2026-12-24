@@ -1,44 +1,44 @@
 import { ethers } from 'ethers';
 import type { JAdapter } from '../../../../jurisdiction/adapter';
+import { DEPOSITORY_BATCH_HANKO_DOMAIN } from '../../../../hanko/onchain-domain';
 import { requireBoundaryRecord } from '../../../../protocol/boundary-validation';
 
-const STACK_COMPATIBILITY_PROBE_ENTITY = `0x${'11'.repeat(32)}`;
+/** The launcher shows the words behind this code to the person who started the node. */
+const refuse = (reason: string): never => {
+  throw new Error(`PUBLISHED_STACK_REFUSED:${reason}`);
+};
 
-export const probeLocalAnvilContractStack = async (adapter: JAdapter): Promise<{ ok: boolean; reason: string }> => {
-  const depositoryAddress = String(adapter.addresses?.depository || '').trim();
-  if (!depositoryAddress) {
-    return { ok: false, reason: 'DEPOSITORY_ADDRESS_MISSING' };
+export const assertPublishedChain = (publishedChainId: number, actualChainId: number): void => {
+  if (publishedChainId !== actualChainId) {
+    refuse(`The chain server runs chain ${actualChainId}, but the published contracts are on chain ${publishedChainId}.`);
   }
+};
 
-  const code = await adapter.provider.getCode(depositoryAddress);
-  if (!code || code === '0x') {
-    return { ok: false, reason: 'DEPOSITORY_CODE_MISSING' };
+/**
+ * A node on published contracts is a stranger to them. It never administers them, so it asks only what anyone may read.
+ * The adapter has already proven the code at all four addresses and the link between Depository and EntityRegistry.
+ */
+export const assertPublishedContractStack = async (adapter: JAdapter): Promise<void> => {
+  const { depository, entityRegistry, provider, addresses } = adapter;
+  for (const [name, address, abi] of [
+    ['Depository', addresses.depository, depository.interface],
+    ['EntityRegistry', addresses.entityRegistry, entityRegistry.interface],
+  ] as const) {
+    const code = await provider.getCode(address);
+    // The compiler drops leading zero bytes of a selector.
+    abi.forEachFunction(fn => {
+      if (!code.includes(fn.selector.slice(2).replace(/^(00)+/, ''))) {
+        refuse(`The published ${name} has another version than this program: it does not know ${fn.name}.`);
+      }
+    });
   }
-
-  let tokensLength = 0n;
-  try {
-    tokensLength = await adapter.depository.getTokensLength();
-  } catch (error) {
-    return {
-      ok: false,
-      reason: `DEPOSITORY_READ_FAILED:${error instanceof Error ? error.message : String(error)}`,
-    };
+  if (await depository.DOMAIN_SEPARATOR() !== DEPOSITORY_BATCH_HANKO_DOMAIN) {
+    refuse('The published Depository accepts signatures of another protocol version.');
   }
-
-  if (tokensLength < 1n) {
-    return { ok: false, reason: 'TOKEN_REGISTRY_EMPTY' };
+  if (ethers.getAddress(await depository.clauseEvaluator()) !== ethers.getAddress(addresses.clauseEvaluator)) {
+    refuse('The published Depository works with another ClauseEvaluator than the published one.');
   }
-
-  try {
-    await adapter.depository.mintToReserve.estimateGas(STACK_COMPATIBILITY_PROBE_ENTITY, 1n, 1n);
-  } catch (error) {
-    return {
-      ok: false,
-      reason: `MINT_TO_RESERVE_UNAVAILABLE:${error instanceof Error ? error.message : String(error)}`,
-    };
-  }
-
-  return { ok: true, reason: 'OK' };
+  if (await depository.getTokensLength() < 1n) refuse('The published Depository lists no token.');
 };
 
 export const fetchRpcCode = async (
