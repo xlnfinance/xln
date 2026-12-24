@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { catalog, lane, limitsOf, usdReferenceTokens } from '../../testing/account';
+import type { WalletView } from '../views';
 import type { FaucetAccountSnapshot } from './test-money';
 
 const ensureDom = (): void => {
@@ -25,7 +27,9 @@ const ensureDom = (): void => {
 };
 
 ensureDom();
-const { expectedRebalanceFeeBound, faucetHub, needsFaucetCredit, isFaucetDeliveryConfirmed } = await import('./test-money');
+const { expectedRebalanceFeeBound, faucetHub, needsFaucetCredit, isFaucetDeliveryConfirmed, receiveTestMoney } = await import('./test-money');
+const { CreditLimitFullError } = await import('./credit-limit');
+const { useApp } = await import('../store');
 
 const AMOUNT = 100_000_000n;
 const EXACT_REBALANCE_FEE = 150_000n;
@@ -51,6 +55,32 @@ test('a local opening cannot receive a faucet payment before the first hub commi
   const blocked = [pending, { ...ready, disputed: true }, { ...ready, isHub: false }];
   expect(faucetHub(blocked)).toBeUndefined();
   expect(faucetHub([...blocked, ready])).toBe(ready);
+});
+
+test('the button names the own limit at once, before it asks the hub for money that the wallet would refuse', async () => {
+  const dollars = 1_000_000n;
+  // The hub owes 100 USDC, and the line of the token itself is wide open.
+  const tokens = [lane(1, { offdelta: 100n * dollars, rightCreditLimit: 10_000n * dollars })];
+  const press = async (limit: bigint | null, caps: Record<number, bigint> = {}): Promise<unknown> => receiveTestMoney({
+    entityId: `0x${'11'.repeat(32)}`,
+    frame: { activeEntity: { core: { config: { jurisdiction: { chainId: 31337, usdReferenceTokens } } } } },
+    accounts: [{ counterpartyId: `0x${'22'.repeat(32)}`, label: 'H1', isHub: true, disputed: false, frameHeight: 1, tokens,
+      creditorPolicy: limitsOf(tokens, limit, { caps }) }],
+  } as unknown as WalletView, () => {}).catch((failure: unknown) => failure);
+  const known = useApp.getState().tokenCatalog;
+  useApp.setState({ tokenCatalog: [...catalog] });
+  try {
+    for (const refused of [await press(150n * dollars), await press(null, { 1: 199n * dollars })]) {
+      expect(refused).toBeInstanceOf(CreditLimitFullError);
+    }
+    expect(((await press(150n * dollars)) as Error).message).toBe('H1 would owe you more than your limit of $150. Raise the limit to get more.');
+    // One hundred more fits exactly, so only the engine, which this test does not load, is still asked for.
+    for (const allowed of [await press(200n * dollars), await press(null, { 1: 200n * dollars }), await press(null)]) {
+      expect((allowed as Error).message).toBe('Wallet runtime is not ready');
+    }
+  } finally {
+    useApp.setState({ tokenCatalog: known });
+  }
 });
 
 test('a saved zero-limit account offers an exact grant only after the opening frame settles', () => {

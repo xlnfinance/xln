@@ -7,8 +7,10 @@ import { requestFaucet } from '../financial/external';
 import { accountNetBalance } from '@xln/frontend/lib/utils/ui/accountBalance';
 import { waitFor } from '../tx';
 import { parseAmount } from '../format';
+import { useApp } from '../store';
 import { CreditLimitFullError } from './credit-limit';
 import { collateralFee, counterpartyFeePolicy } from './manage';
+import { passedLimit } from './receive-capacity';
 import { getTokenMeta, knownTokenIds } from '../token-meta';
 
 /** Only a network whose money is worthless may offer test money; elsewhere the words would describe real funds. */
@@ -89,12 +91,20 @@ export async function receiveTestMoney(wallet: WalletView, onStage: (stage: stri
     throw new Error('Test funds are unavailable on this network.');
   const hub = faucetHub(wallet.accounts);
   if (!hub) throw new Error('Connect a hub before receiving test money.');
-  const xln = peekXLN();
-  if (!xln) throw new Error('Wallet runtime is not ready');
-  const entityId = wallet.entityId;
   if (!knownTokenIds().some(tokenId => tokenId === 1)) throw new Error('The test faucet asset is not registered on this network.');
   const token = getTokenMeta(1);
   const amount = parseAmount('100', token.decimals);
+  // The hub does not know this limit: it would sign, and the own wallet would refuse its frame.
+  const ownLimit = passedLimit(hub.creditorPolicy, hub.tokens.find(row => row.tokenId === 1), 1, amount, {
+    referenceTokens: wallet.frame?.activeEntity?.core?.config.jurisdiction?.usdReferenceTokens,
+    catalog: useApp.getState().tokenCatalog,
+  });
+  if (ownLimit) {
+    throw new CreditLimitFullError(hub.counterpartyId, `${hub.label} would owe you more than your limit of ${ownLimit}. Raise the limit to get more.`);
+  }
+  const xln = peekXLN();
+  if (!xln) throw new Error('Wallet runtime is not ready');
+  const entityId = wallet.entityId;
   const input = {
     ownerEntityId: entityId,
     counterpartyEntityId: hub.counterpartyId,
