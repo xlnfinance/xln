@@ -84,7 +84,6 @@ export function BalancePanel({
   const all = places.onchain && places.reserve && places.accounts;
   const disputedCount = wallet.accounts.filter(hasOpenDispute).length;
   const backup = useBackupState();
-  const protectionTone = disputedCount > 0 ? 'danger' : backup && backup.state !== 'current' ? 'warn' : '';
 
   return (
     <section className="panel wallet-overview" aria-label="Your balance">
@@ -150,8 +149,7 @@ export function BalancePanel({
         <i className="dot" />
         {proMode ? (
           <>
-            <span className="frame-live-pill">
-              <i className="frame-live-dot" aria-hidden />
+            <span>
               Confirmed frame <strong className="num">#{wallet.frameHeight.toLocaleString('en-US')}</strong>
             </span>
             <i className="dot" />
@@ -160,7 +158,7 @@ export function BalancePanel({
         <button
           type="button"
           aria-label={disputedCount ? undefined : backup?.label}
-          className={`foot-watchtower-pill ${protectionTone}`}
+          className={disputedCount > 0 ? 'st-dispute' : undefined}
           onClick={() => navigate('/sovereignty')}
         >
           <Icon name="shield" size={12} />

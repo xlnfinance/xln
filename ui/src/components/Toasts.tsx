@@ -5,7 +5,6 @@ import { formatAmount } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
 import { useApp, type Toast } from '../runtime/store';
 import { ErrorText } from './ErrorText';
-import { Icon } from './Icons';
 
 const TOAST_MS = { info: 4_000, danger: 10_000 } as const;
 
@@ -49,10 +48,7 @@ export function Toasts() {
 				<span style={{ flex: 1, minWidth: 0, display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
 					<span>{headline}</span>
 					{elapsedLabel ? (
-						<span className="toast-speed" data-testid="toast-latency">
-							<Icon name="bolt" size={11} />
-							in {elapsedLabel}
-						</span>
+						<span className="note" data-testid="toast-latency">in {elapsedLabel}</span>
 					) : null}
 				</span>
 				<button type="button" className="btn quiet sm" data-testid="receipt-open" onClick={() => useReceipts.getState().open()}>Receipt</button>

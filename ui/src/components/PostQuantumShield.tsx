@@ -146,7 +146,7 @@ export function PostQuantumShield() {
     <div className="card" data-testid="post-quantum-shield">
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
         <h3 className="caps" style={{ margin: 0 }}>Post-Quantum Shield</h3>
-        <span className="chip" data-testid="pq-hybrid-badge">Hybrid X25519 + ML-KEM-768 ready</span>
+        <span className="note" data-testid="pq-hybrid-badge">Hybrid X25519 + ML-KEM-768 ready</span>
       </div>
 
       {!seed ? (

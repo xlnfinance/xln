@@ -4,7 +4,7 @@ import { downloadJson } from './export';
 import { displayEntityName, formatClock, formatExactMoney, movementParty } from '../../runtime/format';
 import { getTokenMeta } from '../../runtime/token-meta';
 import { useApp } from '../../runtime/store';
-import { TONE_CLASS, useMovementAmount } from './ActivityRow';
+import { stateClass, useMovementAmount } from './ActivityRow';
 import type { Movement } from '../../runtime/financial/movements';
 
 const feeLine = ({ fee, kind, direction }: Movement): string | null => {
@@ -65,7 +65,7 @@ export function MovementDetail({ movement, names, entityId }: { movement: Moveme
 			{orderId && <div className="caps" style={{ marginTop: 16 }}>Historical activity entry</div>}
 			<div className="rcpt" style={{ textAlign: 'left', padding: 0 }}>
 				<div className="caps">
-					{movement.title} · <span className={TONE_CLASS[movement.tone]}>{movement.state}</span>
+					{movement.title} · <span className={stateClass(movement.tone)}>{movement.state}</span>
 				</div>
 				<div className="a num" style={{ fontSize: 30, marginTop: 10, overflowWrap: 'anywhere' }}>{amount ?? movement.title}</div>
 			</div>

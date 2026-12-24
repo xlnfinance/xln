@@ -52,7 +52,7 @@ function CorporatePassportCard({ passport, canDiscuss }: { passport: CorporatePa
 		<div className="card" data-testid="corporate-passport">
 			<div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
 				<h3 className="caps" style={{ margin: 0 }}>Corporate Passport · #{passport.entityNumber.toString()}</h3>
-				<span className="chip hub">
+				<span className="note">
 					{passport.isFoundation ? 'F · Foundation #1' : `Epoch ${passport.boardEpoch.toString()}`}
 				</span>
 			</div>
@@ -247,7 +247,7 @@ export function Ownership() {
 			{numbered && <section className="card organization" data-testid="organization-identity">
 				<div className="formation-summary">
 					<span className="caps">Registered organization · #{BigInt(wallet.entityId).toString()}</span>
-					<span className="chip hub">{validators.length === 1 ? 'Single signer' : 'Multi-signer'}</span>
+					<span className="note">{validators.length === 1 ? 'Single signer' : 'Multi-signer'}</span>
 				</div>
 				<h2 data-testid="organization-name">{wallet.name}</h2>
 				{boardReady && <details key={wallet.entityId}>
@@ -289,7 +289,7 @@ export function Ownership() {
 								<span className="k">Signer</span>
 								<span className="v mono" style={{ fontWeight: 400 }}>
 									<CopyId value={validator} label="Board signer" /> · weight {(core?.config?.shares[validator] ?? 0n).toString()}
-									{validator.toLowerCase() === wallet.signerId ? <span className="chip hub" style={{ marginLeft: 6 }}>you</span> : null}
+									{validator.toLowerCase() === wallet.signerId ? ' · you' : null}
 								</span>
 							</div>
 						))}

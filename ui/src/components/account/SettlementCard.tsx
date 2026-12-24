@@ -57,7 +57,7 @@ export function SettlementCard({ account, wallet }: { account: AccountView; wall
 		<div className="card" style={{ marginBottom: 14 }} data-testid="settlement-card" data-phase={view.phase}>
 			<div className="sect" style={{ marginTop: 0 }}>
 				<h3 className="caps">Settlement</h3>
-				<span className={`state ${view.phase === 'awaiting_you' ? 'st-pending' : view.phase === 'submitted' || view.phase === 'ready' ? 'st-inflight' : 'st-settled'}`}>
+				<span className={view.phase === 'awaiting_you' ? 'badge' : 'note'}>
 					{view.label}
 				</span>
 			</div>

@@ -12,7 +12,7 @@ export function BoardNotice({ wallet, board }: { wallet: WalletView; board: Pick
 	return (
 		<div role="status" data-testid="board-notice">
 			{lines.map(({ entityId, text, button }) => (
-				<p key={text} className="state st-inflight">
+				<p key={text} className="note issue">
 					{text}
 					{button ? (
 						<button type="button" className="btn quiet sm" onClick={() => { switchActiveEntity(entityId); navigate('/ownership'); }}>

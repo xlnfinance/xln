@@ -58,10 +58,7 @@ export function BalanceDetails({ wallet, token, lending }: {
   ].filter(part => part.visible);
   return (
     <section className="wallet-breakdown" aria-label="Balance breakdown" data-testid="home-balance-breakdown">
-      <div className="field-head">
-        <h3 className="caps">Collateral &amp; Custody</h3>
-        <span className="credit-tag">Enforceable split</span>
-      </div>
+      <h3 className="caps">Collateral &amp; Custody</h3>
       <Bar segments={parts.map(part => ({ usd: amount(part.key), kind: part.kind }))} height={8} />
       <div className="balance-parts">
         {parts.map(part => (
@@ -90,7 +87,7 @@ export function BalanceDetails({ wallet, token, lending }: {
         </p>
       )}
       {places.reserve && amount('pending') > 0 && (
-        <p className="note st-pending">{money('pending')} depositing</p>
+        <p className="note">{money('pending')} depositing</p>
       )}
     </section>
   );

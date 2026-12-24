@@ -20,7 +20,7 @@ export function PendingBoardCard({ pending, signerId, disabled, busy, onComplete
 				{board.validators.map(seat => (
 					<div key={seat} data-testid="pending-board-seat">
 						<div className="kv">
-							<span className="k">Director{seat === signerId.toLowerCase() ? <span className="chip hub" style={{ marginLeft: 6 }}>you</span> : null}</span>
+							<span className="k">Director{seat === signerId.toLowerCase() ? ' · you' : null}</span>
 							<span className="v" style={{ fontWeight: 400 }}>
 								<CopyId value={seat} label="Director" /> · votes {(board.shares[seat] ?? 0n).toString()}
 							</span>

@@ -171,17 +171,15 @@ export function Desk() {
                       <td>
                         <span style={{ fontWeight: 500 }}>{account.label}</span>
                         {account.isHub ? (
-                          <span className="chip hub" style={{ marginLeft: 6 }}>
-                            hub
-                          </span>
+                          <span className="chip hub"> hub</span>
                         ) : null}
                         {account.disputed ? (
-                          <span className="state st-dispute" style={{ marginLeft: 6 }}>
+                          <span className="badge st-dispute" style={{ marginLeft: 6 }}>
                             {account.dispute === 'closed' ? 'closed' : 'dispute'}
                           </span>
                         ) : null}
                         {account.settlement === 'awaiting_you' ? (
-                          <span className="state st-pending" style={{ marginLeft: 6 }}>
+                          <span className="badge" style={{ marginLeft: 6 }}>
                             sign
                           </span>
                         ) : null}
@@ -192,7 +190,7 @@ export function Desk() {
                           </span>
                         ) : null}
                       </td>
-                      <td className={`num${token.signed < 0n ? ' st-pending' : ''}`}>
+                      <td className={`num${token.signed < 0n ? ' st-debt' : ''}`}>
                         {formatSigned(token.signed, getTokenMeta(token.tokenId).decimals)}
                       </td>
                       <td className="num" style={{ color: 'var(--coll)' }}>

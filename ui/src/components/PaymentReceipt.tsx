@@ -65,10 +65,7 @@ export function PaymentReceiptSheet() {
 					{description ? ` · ${description}` : ''}
 				</div>
 				{durationLabel ? (
-					<div className="rcpt-speed" data-testid="receipt-latency">
-						<Icon name="bolt" size={13} />
-						<span>{sent ? 'Paid' : 'Received'} in {durationLabel}</span>
-					</div>
+					<div className="note" data-testid="receipt-latency">{sent ? 'Paid' : 'Received'} in {durationLabel}</div>
 				) : null}
 			</div>
 			<div>

@@ -39,7 +39,7 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 						<p className="note" data-testid="dispute-closed">Dispute finalized. This account is permanently closed.</p>
 					) : dispute.phase === 'active' ? (
 						<>
-							<p className="state st-dispute" style={{ marginBottom: 10 }}>
+							<p className="note st-dispute" style={{ marginBottom: 10 }}>
 								Dispute {dispute.observedOnChain ? 'in Jurisdiction' : 'queued'} · started by {dispute.startedByUs ? 'you' : account.label}
 							</p>
 							<DisputeFinalization dispute={dispute} waitsUntil={waitsUntil} finalizationReady={finalizationReady} commandReady={commandReady}
@@ -48,7 +48,7 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 						</>
 					) : dispute.phase === 'queued' ? (
 						<>
-							<p className="state st-dispute" style={{ marginBottom: 10 }}>
+							<p className="note st-dispute" style={{ marginBottom: 10 }}>
 								Dispute start queued
 							</p>
 							<p className="note">
@@ -61,7 +61,7 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 						</>
 					) : dispute.phase === 'sent' ? (
 						<>
-							<p className="state st-dispute" style={{ marginBottom: 10 }}>
+							<p className="note st-dispute" style={{ marginBottom: 10 }}>
 								Dispute start sent
 							</p>
 							<p className="note">
@@ -71,7 +71,7 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 						</>
 					) : dispute.phase === 'preparing' ? (
 						<>
-							<p className="state st-dispute" style={{ marginBottom: 10 }}>
+							<p className="note st-dispute" style={{ marginBottom: 10 }}>
 								Preparing the dispute
 							</p>
 							<p className="note">

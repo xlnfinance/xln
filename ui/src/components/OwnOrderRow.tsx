@@ -48,22 +48,16 @@ export function OwnOrderRow({
           </span>
         </span>
         <span className="r">
-          <span className="state st-inflight">
-            {order.unsignedSince !== null ? 'waiting' : order.cancelSince !== null ? 'canceling' : 'open'}
-          </span>
           {order.unsignedSince === null ? (
-            <div>
-              <button
-                type="button"
-                className="btn quiet"
-                style={{ fontSize: 12 }}
-                disabled={!commandReady || canceling}
-                onClick={onCancel}
-                data-testid="swap-offer-cancel"
-              >
-                {canceling ? 'Canceling…' : 'Cancel'}
-              </button>
-            </div>
+            <button
+              type="button"
+              className="btn quiet sm"
+              disabled={!commandReady || canceling}
+              onClick={onCancel}
+              data-testid="swap-offer-cancel"
+            >
+              {canceling ? 'Canceling…' : 'Cancel'}
+            </button>
           ) : null}
         </span>
       </div>

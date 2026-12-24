@@ -107,7 +107,7 @@ export function BoardroomPanel({
 		<div className="card" data-testid="boardroom-panel">
 			<div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
 				<h3 className="caps" style={{ margin: 0 }}>Boardroom &amp; Resolutions</h3>
-				<span className="chip hub" data-testid="boardroom-seat-role">
+				<span className="note" data-testid="boardroom-seat-role">
 					{isDirector
 						? `Director · ${myWeight.toString()} / ${totalWeight.toString()} votes (quorum ${(config?.threshold ?? 0n).toString()})`
 						: core?.leftBoard ? 'No longer on the board' : boardReady ? 'Observer · no vote' : 'Not connected yet'}

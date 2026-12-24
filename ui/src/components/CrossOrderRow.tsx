@@ -79,15 +79,11 @@ export function CrossOrderRow({
           </span>
         </span>
         <span className="r">
-          <span className="cross-order-status">
-            <span className="cross-order-pulse" aria-hidden="true" />
-            <span className="state st-inflight">{closingSince === null ? order.status : 'closing'}</span>
-          </span>
+          {order.status === 'opening' && closingSince === null ? <span className="note">opening</span> : null}
           <div>
             <button
               type="button"
-              className="btn quiet"
-              style={{ fontSize: 12 }}
+              className="btn quiet sm"
               title="Take what was traded so far and close the order"
               disabled={!commandReady || closing}
               onClick={() => void close()}
@@ -97,8 +93,7 @@ export function CrossOrderRow({
             </button>
             <button
               type="button"
-              className="btn quiet"
-              style={{ fontSize: 12 }}
+              className="btn quiet sm"
               title="Give up the rest of the order and close it"
               disabled={!commandReady || closing}
               onClick={() => void close()}

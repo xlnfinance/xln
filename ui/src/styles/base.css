@@ -171,47 +171,23 @@ button.hash.copy:hover {
 .st-inflight {
 	color: var(--hold);
 }
-.st-pending {
+.st-debt {
 	color: var(--debt);
-}
-.st-neutral {
-	color: var(--ink-2);
 }
 .st-dispute {
 	color: var(--dispute);
 }
-
-.state {
+/* A badge marks an exception a person must notice. A normal state is a plain word. */
+.badge {
 	display: inline-flex;
 	align-items: center;
-	gap: 6px;
-	font-size: 11.5px;
-	font-weight: 500;
+	height: 22px;
+	padding: 0 8px;
+	border-radius: var(--radius-pill);
+	background: color-mix(in srgb, currentColor 12%, transparent);
+	font-size: 12px;
+	font-weight: 600;
 	white-space: nowrap;
-}
-
-/* A status chip stays on one line; a status sentence wraps instead of being cut off. */
-p.state {
-	white-space: normal;
-}
-
-.state::before {
-	content: '';
-	width: 6px;
-	height: 6px;
-	border-radius: 50%;
-	background: currentColor;
-	flex: none;
-}
-
-@keyframes pulse {
-	50% {
-		opacity: 0.35;
-	}
-}
-
-.state.st-inflight::before {
-	animation: pulse 1.4s ease-in-out infinite;
 }
 
 @keyframes fade-in {

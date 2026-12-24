@@ -269,7 +269,6 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
 .ledger-app .panel-card .xln-flow-grid + .actions { margin: 8px 0 0; justify-items: center; }
 .ledger-app .panel-card .xln-flow-grid + .actions .btn { border: 0; box-shadow: none; background: none; color: var(--ink-2); font-size: 13px; min-height: 44px; }
 .ledger-app .panel-foot { padding: 12px 0 0; }
-.ledger-app .foot-watchtower-pill { padding: 0; background: none; border: none; }
 .ledger-positions .rt > .token-icon { display: none; }
 .ledger-positions .sect { margin: 0 0 8px; }
 .ledger-app .ledger-positions h3, .ledger-app .ledger-journal h2, .ledger-app .side-title {
@@ -283,7 +282,6 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
 .ledger-app .side-title { font-size: 18px; }
 .ledger-app .dash-aside .side-box, .ledger-app .dash-aside .resource { padding-inline: 0; }
 .ledger-app .wallet-connections { margin: 0; }
-.ledger-app .side-count { border: 0; background: none; }
 .ledger-app .recovery-coverage-body .btn { margin-top: 12px; }
 @media (max-width: 1000px) {
   .ledger-app .ledger-money-grid, .ledger-app .dash-aside { grid-template-columns: minmax(0,1fr); }

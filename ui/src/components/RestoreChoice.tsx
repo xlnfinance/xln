@@ -23,7 +23,7 @@ export function RestoreChoice({ enabled, secret, address, towerError, source, fi
         <span>{secret === 'words' ? 'I have a backup file or tower' : 'Restore an existing wallet'}</span>
       </label>
       {!enabled && (
-        <p className={`note${secret === 'words' ? ' st-pending' : ''}`} data-testid="restore-keys-only">
+        <p className={`note${secret === 'words' ? ' issue' : ''}`} data-testid="restore-keys-only">
           {secret === 'words' ? 'These words restore your keys. ' : ''}
           Restoring balances also requires a backup file or tower.
         </p>

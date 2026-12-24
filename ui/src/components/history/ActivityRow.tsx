@@ -4,13 +4,10 @@ import { feeText } from '../../runtime/financial/prices';
 import { networkTokenMeta, useNetworkTokens } from '../../runtime/financial/swap-assets/catalog';
 import type { TokenMeta } from '../../runtime/token-meta';
 import type { Movement } from '../../runtime/financial/movements';
-export const TONE_CLASS: Record<Movement['tone'], string> = {
-  settled: 'st-settled',
-  inflight: 'st-inflight',
-  pending: 'st-pending',
-  failed: 'st-dispute',
-  neutral: 'st-neutral',
-};
+
+/** A finished movement says so in a plain word; what still runs, waits for you or failed gets a badge. */
+export const stateClass = (tone: Movement['tone']): string =>
+  tone === 'settled' || tone === 'neutral' ? 'note' : tone === 'inflight' ? 'badge st-inflight' : 'badge';
 
 function movementIcon(movement: Movement): { icon: IconName; cls: string } {
   if (movement.kind === 'swap') return { icon: 'swap', cls: 'swap' };
@@ -98,7 +95,7 @@ export function ActivityRow({
         <span className={detail ? 'ap' : 'ap empty'}><span className="ap-time">{time}{detail ? ' · ' : ''}</span>{detail}</span>
         <span className="aa num">{amount && !amountInline ? amount : ''}</span>
         <span className="as">
-          <span className={`state ${TONE_CLASS[movement.tone]}`}>{movement.state}</span>
+          <span className={stateClass(movement.tone)}>{movement.state}</span>
         </span>
         <span className="ad num">{time}</span>
       </Tag>

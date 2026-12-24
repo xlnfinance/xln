@@ -15,7 +15,6 @@
 .wallet-breakdown > .bw .bar { height: 18px; }
 .wallet-credit { border-left: 1px solid var(--line); }
 .wallet-credit .field-head { margin: 0; }
-.credit-tag { font-size: 10px; color: var(--ink-2); border: 1px solid var(--line-2); border-radius: 4px; padding: 2px 6px; white-space: nowrap; }
 .credit-line { margin-top: 18px; }
 .credit-line-head { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; margin-bottom: 10px; }
 .credit-line-head strong { font-weight: 600; overflow-wrap: anywhere; text-align: right; }

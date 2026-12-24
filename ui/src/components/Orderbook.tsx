@@ -88,10 +88,7 @@ export function Orderbook({
         <span className="caps">
           {marketLabel ?? `${baseMeta.symbol}/${quoteMeta.symbol}`} · {hubLabel}
         </span>
-        <span
-          data-testid="orderbook-source-status"
-          className={`state ${book.status === 'live' ? 'st-settled' : book.status === 'syncing' ? 'st-pending' : 'st-neutral'}`}
-        >
+        <span data-testid="orderbook-source-status" className="note">
           {book.status === 'live'
             ? book.source === 'hosted'
               ? 'live · this runtime'

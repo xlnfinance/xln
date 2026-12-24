@@ -4,7 +4,6 @@
   font-size: 17px;
   color: var(--ink);
 }
-.formation > summary .chip { margin-left: 8px; }
 .formation-stack, .formation-outcome, .formation-result, .formation-board-panel {
   display: grid;
   min-width: 0;
@@ -53,18 +52,6 @@
   background: var(--surface-1, var(--bg));
   border: 1px solid var(--line);
   font-size: 13px;
-}
-.formation-you-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--accent-dim);
-  color: var(--accent);
-  font-weight: 650;
-  font-size: 11px;
-  letter-spacing: 0.02em;
-  flex-shrink: 0;
 }
 .formation-weight-input {
   width: 76px;

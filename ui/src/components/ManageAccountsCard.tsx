@@ -140,7 +140,7 @@ export function ManageAccountsCard({ wallet }: { wallet: WalletView }) {
 		<div className="card">
 			<div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
 				<h3 className="caps" style={{ margin: 0 }}>Accounts</h3>
-				<span className="chip" data-testid="manage-accounts-count">{countBadge}</span>
+				<span className="note" data-testid="manage-accounts-count">{countBadge}</span>
 			</div>
 			<div style={{ marginTop: 10 }}>
 				<input

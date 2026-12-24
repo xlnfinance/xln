@@ -414,7 +414,7 @@ export function DebtRows({
         <span className="k">
           {group.direction === 'out' ? 'You owe' : 'Owed to you'} · {meta.symbol}
         </span>
-        <span className={`v num${group.direction === 'out' ? ' st-pending' : ''}`}>
+        <span className={`v num${group.direction === 'out' ? ' st-debt' : ''}`}>
           {formatMoney(group.outstanding, meta.decimals)}
         </span>
       </div>

@@ -79,7 +79,7 @@ export function Manage() {
 							<span className="rt">
 								<span className="tx">
 									<span className="t">
-										<span className="state st-dispute">dispute</span> {account.label}
+										{account.label} <span className="badge st-dispute">dispute</span>
 									</span>
 									<span className="s">
 										{account.dispute === 'active'

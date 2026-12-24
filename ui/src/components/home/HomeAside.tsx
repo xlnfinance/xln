@@ -9,10 +9,7 @@ export function ConnectedAccounts({ wallet, onConnect }: { wallet: WalletView; o
   const navigate = useNavigate();
   return (
     <section className="side-card wallet-connections" data-testid="home-accounts">
-      <div className="side-head">
-        <h3 className="side-title">Connected accounts</h3>
-        <span className="side-count num">{wallet.accounts.length}</span>
-      </div>
+      <h3 className="side-title">Connected accounts</h3>
       <div className="side-box">
         {wallet.accounts.map((account, index) => (
           <AccountRow

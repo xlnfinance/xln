@@ -77,7 +77,6 @@
 	border-color: transparent;
 }
 .pay-grid .pay-routes { padding: 18px; }
-.pay-count { font-size: 12px; color: var(--ink-2); background: var(--surface-2); padding: 2px 6px; border-radius: 8px; }
 .pay-paths { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .pay-paths .pay-heading { padding-bottom: 4px; }
 .pay-paths .route-card { padding: 14px; gap: 9px; }

@@ -688,24 +688,10 @@ button.bk-row:hover {
 }
 
 .chip {
-	display: inline-flex;
-	align-items: center;
-	gap: 5px;
-	height: 20px;
-	padding: 0 7px;
-	border-radius: var(--radius-pill);
-	background: var(--surface-2);
 	color: var(--ink-2);
 	font-size: 12px;
 	font-weight: 500;
 	white-space: nowrap;
-}
-
-.chip.hub {
-	color: var(--accent);
-	background: var(--accent-dim);
-	font-size: 11px;
-	font-weight: 600;
 }
 
 /* ---------- sections and cards ---------- */
@@ -1461,22 +1447,6 @@ textarea.input.boxed {
 	color: var(--ink-2);
 }
 
-.rcpt-speed {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	margin: 12px auto 6px;
-	padding: 5px 12px;
-	border-radius: 999px;
-	background: var(--coll-dim);
-	color: var(--coll);
-	border: 1px solid color-mix(in srgb, var(--coll) 28%, transparent);
-	font-size: 12.5px;
-	font-weight: 600;
-	font-variant-numeric: tabular-nums;
-	letter-spacing: 0.01em;
-}
-
 /* ---------- timeline ---------- */
 
 .tl {
@@ -1677,20 +1647,6 @@ textarea.input.boxed {
 
 .toast-danger {
 	font-weight: 500;
-}
-
-.toast-speed {
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-	padding: 2px 8px;
-	border-radius: 999px;
-	background: var(--coll-dim);
-	color: var(--coll);
-	font-size: 11.5px;
-	font-weight: 600;
-	font-variant-numeric: tabular-nums;
-	white-space: nowrap;
 }
 
 @media (min-width: 841px) {

@@ -471,8 +471,7 @@ export function Pay() {
 						<div className="field-head">
 							<span>Pay to</span>
 							{validTarget ? (
-								<span className="st-settled" style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }} data-testid="pay-resolved-badge">
-									<Icon name="check" size={12} />
+								<span data-testid="pay-resolved-badge">
 									{activeHandle && handleResolution?.verified ? 'Verified handle' : 'Ready'}
 								</span>
 							) : !lookedUp ? (
@@ -563,15 +562,7 @@ export function Pay() {
 								<div className="recipient-stamp" data-testid="pay-recipient-stamp">
 									<span className="recipient-stamp-seal" aria-hidden="true">{stampInitial}</span>
 									<div className="recipient-stamp-body">
-										<div className="recipient-stamp-head">
-											<span className="recipient-stamp-name">{stampLabel}</span>
-											{handleResolution?.verified ? (
-												<span className="recipient-stamp-verified">
-													<Icon name="check" size={11} />
-													Verified
-												</span>
-											) : null}
-										</div>
+										<span className="recipient-stamp-name">{stampLabel}</span>
 										<span className="recipient-stamp-addr" title={target} data-testid="pay-resolved-entity">{target}</span>
 									</div>
 									<button
@@ -609,10 +600,9 @@ export function Pay() {
 							</div>
 						) : null}
 						{invoice?.recurringInterval ? (
-							<div className="note" style={{ marginTop: 4, display: 'inline-flex', alignItems: 'center', gap: 6 }} data-testid="pay-recurring-preview">
-								<span className="chip">Every {invoice.recurringInterval}</span>
-								<span>Recurring schedule requested (signs one payment now)</span>
-							</div>
+							<p className="note" data-testid="pay-recurring-preview">
+								They ask for this every {invoice.recurringInterval}. You sign one payment now.
+							</p>
 						) : null}
 						{invoiceError ? <span role="alert" className="note issue">{invoiceError}</span> : null}
 					</div>

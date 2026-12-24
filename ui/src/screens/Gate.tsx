@@ -765,7 +765,7 @@ export function Gate() {
           </div>
         ) : (
           <p
-            className={`gate-stack state ${stack ? 'st-settled' : stack === undefined ? 'st-pending' : 'st-dispute'}`}
+            className={stack === null ? 'gate-stack note issue' : 'gate-stack note'}
             data-testid="gate-stack"
             data-state={stack === undefined ? 'probing' : stack ? 'online' : 'offline'}
           >

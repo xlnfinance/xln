@@ -197,7 +197,7 @@ function BoardForm({
                 >
                   {idx === 0 ? (
                     <div className="formation-self-seat">
-                      <span className="formation-you-badge">You</span>
+                      <span className="note">You</span>
                       <CopyId value={signerId} label="Your signer address" />
                     </div>
                   ) : (
@@ -345,7 +345,7 @@ export function Formation() {
   return (
     <details className="card formation" data-testid="entity-formation">
       <summary>
-        Create an organization <span className="chip hub">New entity</span>
+        Create an organization
       </summary>
       <p className="note">
         Create a shared treasury with one signer or a weighted board.

@@ -690,7 +690,7 @@ export function Swap() {
             <div className="cross-conduit" data-testid="cross-j-conduit">
               <div className="cross-conduit-row">
                 <span className="cross-node">
-                  <span className="cross-chain-pill">{wallet.jurisdiction || 'Source'}</span>
+                  <span className="note">{wallet.jurisdiction || 'Source'}</span>
                   <span className="cross-sym">{giveMeta.symbol}</span>
                 </span>
                 <div className="cross-rail-wrap">
@@ -710,11 +710,11 @@ export function Swap() {
                 </div>
                 <span className="cross-node right">
                   <span className="cross-sym">{wantMeta.symbol}</span>
-                  <span className="cross-chain-pill">{targetEntity?.jurisdiction?.name || 'Target'}</span>
+                  <span className="note">{targetEntity?.jurisdiction?.name || 'Target'}</span>
                 </span>
               </div>
               {conduitStatus ? (
-                <div className="cross-status-pill" data-testid="cross-j-status">
+                <div className="note" data-testid="cross-j-status">
                   {conduitStatus}
                 </div>
               ) : null}
@@ -893,7 +893,7 @@ export function Swap() {
               {mode === 'same' && (
                 <div className="kv">
                   <span className="k">Hub fee</span>
-                  <span className={`v num ${swapFee ? '' : 'st-pending'}`} data-testid="swap-hub-fee" data-fee-bps={swapFee?.bps}>
+                  <span className="v num" data-testid="swap-hub-fee" data-fee-bps={swapFee?.bps}>
                     {swapFee ? (
                       <>
                         {swapFee.bps / 100}% · up to <span data-testid="swap-max-fee">{swapFee.maxFee} {wantMeta.symbol}</span>

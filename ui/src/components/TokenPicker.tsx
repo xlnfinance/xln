@@ -66,7 +66,7 @@ export function TokenPicker({
       >
         <TokenIcon tokenId={tokenId} size="sm" catalog={catalog} />
         {meta.symbol}
-        {chip ? <span className="chip">{chip}</span> : null}
+        {chip ? <span className="faint">{chip}</span> : null}
         <Icon name="chevronDown" size={14} />
       </button>
       {open && (

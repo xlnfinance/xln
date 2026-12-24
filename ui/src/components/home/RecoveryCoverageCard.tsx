@@ -2,11 +2,10 @@ import { BackupFileCheck } from './BackupFileCheck';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ErrorText } from '../ErrorText';
-import { Icon } from '../Icons';
 import { getEmbeddedEnv } from '../../runtime/adapter';
 import { RECOVERY_CHANGED } from '../../runtime/backup-records';
 import { useBackupFile } from '../../runtime/backup-file';
-import { useBackupState, useTowerFindings, type BackupState } from '../../runtime/backup-state';
+import { useBackupState, type BackupState } from '../../runtime/backup-state';
 import { TowerNotices } from '../NewerState';
 import { peekXLN } from '../../runtime/xln-loader';
 import { useApp } from '../../runtime/store';
@@ -59,21 +58,17 @@ export function RecoveryCoverageCard({ wallet, disputedCount }: { wallet: Pick<W
   const backup = useBackupState();
   const silent = useSilentTowers();
   const kept = useKeptByBrowser();
-  const findings = useTowerFindings();
   const backupFile = useBackupFile(wallet);
   if (!backup) return null;
-  const tone = disputedCount > 0 ? 'danger' : backup.state === 'current' && silent.length + findings.length === 0 ? 'protected' : 'warn';
   return (
-    <section
-      className={`side-card recovery-coverage-card tone-${tone}`}
-      aria-label="Backup and disputes"
-      data-testid="home-recovery-coverage"
-    >
+    <section className="side-card recovery-coverage-card" aria-label="Backup and disputes" data-testid="home-recovery-coverage">
       <div className="recovery-coverage-head">
-        <span className={`recovery-pill ${tone}`}>
-          <Icon name="shield" size={13} />
-          {disputedCount > 0 ? `${disputedCount} active ${disputedCount === 1 ? 'dispute' : 'disputes'}` : 'Backup'}
-        </span>
+        <h3 className="side-title">Backup</h3>
+        {disputedCount > 0 ? (
+          <span className="badge st-dispute">
+            {disputedCount} active {disputedCount === 1 ? 'dispute' : 'disputes'}
+          </span>
+        ) : null}
         <button type="button" className="more" onClick={() => navigate('/sovereignty')} data-testid="home-recovery-manage">
           Security →
         </button>

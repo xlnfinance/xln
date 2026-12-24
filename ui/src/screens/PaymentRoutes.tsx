@@ -97,7 +97,7 @@ export function PaymentRoutes({
   return (
     <section aria-label="Payment routes" className="pay-paths" data-testid="pay-route-options">
       <div className="pay-heading">
-        <h3>Routes <span className="pay-count">{routes.length}</span></h3>
+        <h3>Routes</h3>
         {manual ? (
           <button className="btn quiet sm" type="button" disabled={sending} onClick={() => onSelect(null)} data-testid="pay-route-auto">
             Use automatic

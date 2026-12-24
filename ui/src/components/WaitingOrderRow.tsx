@@ -57,19 +57,13 @@ export function WaitingOrderRow({
           {order.ended ? (
             <button
               type="button"
-              className="btn quiet"
-              style={{ fontSize: 12 }}
+              className="btn quiet sm"
               onClick={() => hideOrder(order.orderId)}
               data-testid="cross-order-hide"
             >
               Hide
             </button>
-          ) : (
-            <span className="cross-order-status">
-              <span className="cross-order-pulse" aria-hidden="true" />
-              <span className="state st-inflight">waiting</span>
-            </span>
-          )}
+          ) : null}
         </span>
       </div>
     </div>

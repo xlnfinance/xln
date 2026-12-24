@@ -133,8 +133,11 @@ export function AccountDetail() {
 						? 'Settling'
 						: 'Open';
 
-	const statusTone =
-		paymentsFrozen ? 'st-dispute' : account?.settlement === 'awaiting_you' ? 'st-pending' : 'st-settled';
+	const status = (
+		<span className={paymentsFrozen ? 'badge st-dispute' : statusLabel === 'Open' ? undefined : 'badge'} data-testid="account-status">
+			{statusLabel}
+		</span>
+	);
 
 	return (
 		<div className="screen fade-in">
@@ -147,13 +150,12 @@ export function AccountDetail() {
 						<span className="avatar">{label.slice(0, 1).toUpperCase()}</span>
 						{label}
 						{account?.isHub ? <span className="chip hub">hub</span> : null}
-						<span className={`status-pill ${statusTone}`} data-testid="account-status">
-							{statusLabel}
-						</span>
+						{statusLabel === 'Open' ? null : status}
 					</>
 				}
 				sub={
 					<>
+						{statusLabel === 'Open' ? <>{status} · </> : null}
 						<CopyId value={counterpartyId.toLowerCase()} label="Entity ID" />
 						{wallet.jurisdiction ? ` · ${wallet.jurisdiction}` : ''} · {(account?.frameHeight ?? 0).toLocaleString('en-US')} frames signed
 					</>
@@ -197,24 +199,24 @@ export function AccountDetail() {
 
 			{!account && !wallet.loading && <p className="note">No account with this counterparty yet.</p>}
 			{disputePhase === 'closed' ? (
-				<p role="status" className="state" style={{ marginBottom: 14 }} data-testid="account-dispute-state">
+				<p role="status" className="note" style={{ marginBottom: 14 }} data-testid="account-dispute-state">
 					Dispute finalized. This account is permanently closed.
 				</p>
 			) : disputePhase === 'active' ? (
 				<DisputeInProgress board={board?.entityId?.toLowerCase() === wallet.entityId ? board.config : undefined} signerId={wallet.signerId} />
 			) : disputePhase === 'queued' ? (
-				<div className="state st-dispute" style={{ marginBottom: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }} data-testid="account-dispute-state">
+				<div className="note st-dispute" style={{ marginBottom: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }} data-testid="account-dispute-state">
 					<span role="status">Dispute start queued in your Jurisdiction batch. Sending and receiving are paused.</span>
 					<button type="button" className="btn sm" onClick={() => navigate('/manage')}>
 						Review &amp; sign batch →
 					</button>
 				</div>
 			) : disputePhase === 'sent' ? (
-				<p role="status" className="state st-dispute" style={{ marginBottom: 14 }} data-testid="account-dispute-state">
+				<p role="status" className="note st-dispute" style={{ marginBottom: 14 }} data-testid="account-dispute-state">
 					Dispute start sent to the Jurisdiction. Sending and receiving are paused while confirmation is pending.
 				</p>
 			) : disputePhase === 'preparing' ? (
-				<p role="status" className="state st-dispute" style={{ marginBottom: 14 }} data-testid="account-dispute-state">
+				<p role="status" className="note st-dispute" style={{ marginBottom: 14 }} data-testid="account-dispute-state">
 					Sending and receiving are paused. The dispute start joins your batch once open orders are withdrawn.
 				</p>
 			) : null}

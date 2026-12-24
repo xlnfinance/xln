@@ -32,10 +32,8 @@ export function CreditDetails({ wallet, tokenId }: { wallet: WalletView; tokenId
   ] as const;
   return (
     <section className="wallet-credit" aria-label="Credit limits" data-testid="home-credit-limits">
-      <div className="field-head">
-        <h3 className="caps">Bilateral Credit Lines</h3>
-        <span className="credit-tag">Signed limits · not balance</span>
-      </div>
+      <h3 className="caps">Bilateral Credit Lines</h3>
+      <p className="note">Signed limits, not money in your balance.</p>
       {lines.map(line => {
         const sum = (key: typeof line.used | typeof line.unused | typeof line.limit) =>
           tokens.reduce((value, token) => value + usdOf(token.tokenId, token.derived[key]), 0);

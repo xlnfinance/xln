@@ -34,7 +34,7 @@ export function PaymentServices({ onDemoVpn }: { onDemoVpn?: (() => void) | unde
 			{onDemoVpn && (
 				<button type="button" className="picker-option" data-testid="pay-service-vpn"
 					onMouseDown={event => event.preventDefault()} onClick={onDemoVpn}>
-					<span className="t">VPN <span className="chip">Demo</span></span>
+					<span className="t">VPN <span className="badge">Demo</span></span>
 					<span className="hash">1 test USDC · Simulation only</span>
 				</button>
 			)}

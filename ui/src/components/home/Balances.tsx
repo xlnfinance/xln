@@ -89,7 +89,7 @@ export function TokenRow({
             {places.accounts && owed > 0n ? (
               <>
                 {' · '}
-                <span className="st-pending num">you owe {money(owed)}</span>
+                <span className="st-debt num">you owe {money(owed)}</span>
               </>
             ) : null}
           </span>
@@ -101,7 +101,7 @@ export function TokenRow({
           <span className="u num">
             {isUsdStable(total.tokenId) || !hasDollarRate(asTokenId(total.tokenId)) ? '' : `≈ ${formatUsd(usdOf(total.tokenId, visibleNet))}`}
             {places.reserve && total.pending > 0n ? (
-              <span className="st-pending"> +{money(total.pending)} pending</span>
+              <> +{money(total.pending)} pending</>
             ) : null}
           </span>
         </span>
@@ -146,7 +146,7 @@ export function TokenRow({
                         {row.pending > 0n ? (
                           <>
                             {' · '}
-                            <span className="st-pending num">{money(row.pending)} depositing</span>
+                            <span className="num">{money(row.pending)} depositing</span>
                           </>
                         ) : null}
                       </span>
