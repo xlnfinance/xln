@@ -48,7 +48,7 @@ export type LendingSubmitParams = {
 };
 
 /** What became of a deposit after it left the wallet. */
-export type DepositOutcome = { status: 'saved' | 'waiting' } | { status: 'refused'; reason: string };
+export type DepositOutcome = { status: 'saved' } | { status: 'waiting' } | { status: 'refused'; reason: string };
 
 export type LendingSubmitDeps = {
   getAdapter: () => RuntimeAdapter | null;

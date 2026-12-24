@@ -156,15 +156,15 @@ describe('TradFi Boardroom projections & 1-15 director slate builder', () => {
 
 	test('the board signs the whole list of observers, and it is readable in the proposal', () => {
 		const config: ConsensusConfig = { mode: 'proposer-based', threshold: 2n, validators: [ALICE, BOB], shares: { [ALICE]: 1n, [BOB]: 1n } };
-		const summaryOf = (observers: string[]) => projectBoardroomProposals(new Map<string, Proposal>([['p', {
+		const stepsOf = (observers: string[]) => projectBoardroomProposals(new Map<string, Proposal>([['p', {
 			id: 'p', proposer: ALICE, boardHash: `0x${'aa'.repeat(32)}`, boardEpoch: 0,
 			action: { type: 'entity_transaction', data: { version: 1, actionHash: `0x${'bb'.repeat(32)}`, txs: [{ type: 'setObservers', data: { observers } }] } },
 			actionHash: `0x${'bb'.repeat(32)}`, votes: new Map([[ALICE, 'yes']]), created: 1,
-		}]]), config, BOB)[0]?.summary;
+		}]]), config, BOB, words)[0]?.steps;
 		const observers = withObserver([CAROL], ` ${BOB.replace('0x', '0X')} `);
 		expect(observers).toEqual([BOB, CAROL]);
-		expect(summaryOf(observers)).toBe(`The observers will be: ${BOB}, ${CAROL}`);
-		expect(summaryOf([])).toBe('There will be no observers');
+		expect(stepsOf(observers)).toEqual([`The observers will be: ${BOB}, ${CAROL}.`]);
+		expect(stepsOf([])).toEqual(['There will be no observers.']);
 
 		expect(() => withObserver(observers, CAROL)).toThrow('already an observer');
 		for (const text of ['', 'carol', '0x' + '0'.repeat(40), `${CAROL}33`]) expect(() => withObserver([], text)).toThrow('signer address');

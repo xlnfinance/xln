@@ -7,7 +7,7 @@
 use thiserror::Error;
 
 /// Closed canonical EntityTx discriminant set shared with TypeScript.
-pub const ENTITY_TX_TYPES: [&str; 66] = [
+pub const ENTITY_TX_TYPES: [&str; 67] = [
     "accountInput",
     "admitCrossJurisdictionBookOrder",
     "chat",

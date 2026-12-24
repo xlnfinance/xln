@@ -576,7 +576,7 @@ export function Swap() {
   const ownBoard = wallet.frame?.activeEntity?.core?.config;
   const signerError =
     (ownBoard && wallet.signerId ? crossNetworkSwapSignerError(ownBoard, wallet.signerId) : null) ??
-    (targetCore && targetEntity ? crossNetworkSwapSignerError(targetCore.config, targetEntity.signerId) : null);
+    (targetCore && targetEntity?.signerId ? crossNetworkSwapSignerError(targetCore.config, targetEntity.signerId) : null);
   const disabledReason =
     (sourceTokens.error ||
       receiveTokens.error ||
