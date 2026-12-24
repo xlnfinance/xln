@@ -423,3 +423,11 @@
 		display: none;
 	}
 }
+
+/* One Account that a tower took. */
+.tower-receipt { margin-top: 12px; }
+.tower-receipt > summary { display: flex; align-items: center; gap: 12px; }
+.tower-receipt > summary > span:last-child { display: grid; min-width: 0; }
+.tower-receipt > summary b { font-size: 14px; font-weight: 600; }
+.tower-receipt > summary .note { margin: 0; font-size: 12.5px; }
+.tower-receipt > dl { overflow-wrap: anywhere; }

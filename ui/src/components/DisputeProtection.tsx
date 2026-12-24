@@ -2,10 +2,12 @@ import { getEmbeddedEnv } from '../runtime/adapter';
 import { protectionAccounts } from '../runtime/protection';
 import { syncProtection, useProtection } from '../runtime/protection-session';
 import { ErrorText } from './ErrorText';
+import { TowerReceipt } from './TowerReceipt';
 
 export function DisputeProtection({ towers, seed }: { towers: string[]; seed: string | undefined }) {
   const { receipts, busy, errors } = useProtection();
-  const accepted = receipts.filter(row => !row.ended).length;
+  // An Account that two towers took is one Account.
+  const accepted = new Set(receipts.filter(row => !row.ended).map(row => `${row.entityId}:${row.counterparty}`)).size;
   const env = getEmbeddedEnv();
   const accounts = env && seed ? protectionAccounts(env) : [];
   return (
@@ -45,31 +47,7 @@ export function DisputeProtection({ towers, seed }: { towers: string[]; seed: st
         </div>
       ) : null}
       {receipts.some(row => !row.automaticResponseEnabled) && <p className="note issue" role="alert">One of your towers does not answer disputes by itself now. Keep your wallet online.</p>}
-      {receipts.map(row => (
-        <details key={`${row.url}:${row.receipt.lookupKey}`} style={{ marginTop: 12 }}>
-          <summary>
-            {row.ended ? 'Stopped · ' : ''}Account proof #{row.proofNonce} · {row.url}
-          </summary>
-          <dl className="note" style={{ overflowWrap: 'anywhere' }}>
-            <dt>Answers by itself</dt>
-            <dd>{row.automaticResponseEnabled ? 'Yes, the tower says' : 'No. A stored receipt alone does not protect you'}</dd>
-            <dt>Protected entity</dt>
-            <dd className="mono">{row.entityId}</dd>
-            <dt>The other side</dt>
-            <dd className="mono">{row.counterparty}</dd>
-            <dt>Proof hash</dt>
-            <dd className="mono">{row.proofHash}</dd>
-            <dt>The tower may answer</dt>
-            <dd>In the last {row.windowSeconds} seconds</dd>
-            <dt>Receipt ends</dt>
-            <dd>{new Date(row.receipt.expiresAt ?? 0).toLocaleString()}</dd>
-            <dt>Backup hash</dt>
-            <dd className="mono">{row.receipt.bundleHash}</dd>
-            <dt>Taken at state</dt>
-            <dd>#{row.receipt.height}</dd>
-          </dl>
-        </details>
-      ))}
+      {receipts.map(row => <TowerReceipt key={`${row.url}:${row.receipt.lookupKey}`} row={row} />)}
     </section>
   );
 }
