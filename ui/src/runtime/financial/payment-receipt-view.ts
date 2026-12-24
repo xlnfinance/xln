@@ -8,7 +8,10 @@ export function paymentReceiptFacts(name: string, data: Record<string, unknown>)
   const tokenId = data['tokenId'] !== undefined && Number.isSafeInteger(token) && token > 0 ? token : null;
   const rawAmount = String(data['amount'] ?? '');
   const amount = /^\d+$/.test(rawAmount) ? BigInt(rawAmount) : null;
-  return { sent, counterparty, tokenId, amount };
+  // The payer's wallet finalizes a payment and the receiver's wallet receives it. Each writes its own time.
+  const settledAt = Number(data['finalizedAtMs'] ?? data['receivedAtMs'] ?? 0);
+  const settledAtMs = Number.isFinite(settledAt) && settledAt > 0 ? settledAt : null;
+  return { sent, counterparty, tokenId, amount, settledAtMs };
 }
 
 /** The committed initiation binds the actual recipient to this exact hashlock. */

@@ -34,7 +34,7 @@ export function PaymentReceiptSheet() {
 
 	const data = receipt.data;
 	const isFailed = receipt.name === 'HtlcFailed';
-	const { sent, counterparty: observedAccount, tokenId, amount } = paymentReceiptFacts(receipt.name, data);
+	const { sent, counterparty: observedAccount, tokenId, amount, settledAtMs } = paymentReceiptFacts(receipt.name, data);
 	const counterparty = recipient ?? observedAccount;
 	const partyLabel = sent ? recipient ? 'to' : 'via account' : 'from account';
 	const meta = tokenId === null ? null : getTokenMeta(tokenId);
@@ -44,8 +44,7 @@ export function PaymentReceiptSheet() {
 	const durationLabel = isFailed ? null : formatSettlementDuration(receipt.elapsedMs);
 	const written = String(data['description'] || '').trim();
 	const description = isRebalancePolicyMemo(written) ? '' : written;
-	const finalizedAt = Number(data['finalizedAtMs'] ?? 0);
-	const clock = Number.isFinite(finalizedAt) && finalizedAt > 0 ? formatClock(finalizedAt) : '';
+	const clock = settledAtMs === null ? '' : formatClock(settledAtMs);
 	const proof = String(data['hashlock'] || data['lockId'] || '');
 
 	return (

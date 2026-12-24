@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { buildHtlcFinalizedEventPayload, buildHtlcReceivedEventPayload } from '../../../../core/protocol/htlc/events';
 import { formatSettlementDuration, paymentReceiptFacts, resolveSettlementElapsedMs } from './payment-receipt-view';
 
 test('same amount for different payments never invents a final recipient from local intent', () => {
@@ -11,8 +12,17 @@ test('same amount for different payments never invents a final recipient from lo
 });
 
 test('missing receipt fields are unknown, never a fabricated zero USDC receipt', () => {
-  expect(paymentReceiptFacts('HtlcReceived', {})).toEqual({ sent: false, counterparty: '', tokenId: null, amount: null });
+  expect(paymentReceiptFacts('HtlcReceived', {})).toEqual({ sent: false, counterparty: '', tokenId: null, amount: null, settledAtMs: null });
   expect(paymentReceiptFacts('HtlcReceived', { amount: 'invalid', tokenId: 'invalid' }).amount).toBeNull();
+});
+
+test('both sides of a payment carry the time at which their own wallet signed it', () => {
+  const event = { entityId: 'me', hashlock: '0x1' };
+  const paid = buildHtlcFinalizedEventPayload({ ...event, finalizedAtMs: 1_766_597_302_000 });
+  const received = buildHtlcReceivedEventPayload({ ...event, receivedAtMs: 1_766_597_301_000 });
+  expect(paymentReceiptFacts('HtlcFinalized', paid)).toMatchObject({ settledAtMs: 1_766_597_302_000 });
+  expect(paymentReceiptFacts('HtlcReceived', received)).toMatchObject({ settledAtMs: 1_766_597_301_000 });
+  expect(paymentReceiptFacts('HtlcFailed', event)).toMatchObject({ settledAtMs: null });
 });
 
 test('recipient evidence binds by canonical hashlock and owner, never equal amounts', async () => {
