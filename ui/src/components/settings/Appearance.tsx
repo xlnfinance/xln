@@ -1,7 +1,8 @@
 import { useNavigate } from 'react-router-dom';
 import { openSkinEditor } from '@xln/frontend/lib/wallet-shells/skin-editor';
 import { glassSlider } from '@xln/frontend/lib/styles/glass';
-import { Bar } from '../Bars';
+import { samplePosition } from '../rcpan/position';
+import { ValueBar } from '../value/VisualValue';
 import { Icon } from '../Icons';
 import { useApp } from '../../runtime/store';
 import { ACCENTS, MATERIALS, NUMBER_FONTS, RISK_COLORS } from '../../runtime/design';
@@ -150,16 +151,7 @@ export function Appearance() {
           $1,284,500<span className="dec">.00</span>
         </div>
         <div className="rb">
-          <Bar
-            segments={[
-              { usd: 400_000, kind: 'onchain' },
-              { usd: 300_000, kind: 'reserve' },
-              { usd: 250_000, kind: 'coll' },
-              { usd: 200_000, kind: 'risk' },
-              { usd: 134_500, kind: 'debt' },
-            ]}
-            height={8}
-          />
+          <ValueBar position={samplePosition(950_000n, 200_000n, 134_500n)} size="total" />
         </div>
         {/* Presentation, not controls: this card shows what the chosen design
 				    looks like, so these must not read as buttons a person can press. */}

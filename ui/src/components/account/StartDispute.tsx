@@ -8,7 +8,8 @@ import { formatFee, formatMoment, formatUsd } from '../../runtime/format';
 import { useChainRead } from '../../runtime/hooks';
 import { useApp } from '../../runtime/store';
 import type { AccountView, WalletView } from '../../runtime/views';
-import { Bar } from '../Bars';
+import { accountPosition } from '../rcpan/position';
+import { ValueBar } from '../value/VisualValue';
 import { missingGas } from '../GasNotice';
 import { Loading } from '../Loading';
 import { Sheet } from '../Sheet';
@@ -95,14 +96,7 @@ function AccountRow({ account, wallet, gas, now, onOpen }: { account: AccountVie
           {running ? 'Open the dispute' : 'Start a dispute'}
         </button>
       )}
-      <Bar
-        segments={[
-          { usd: safety.securedUsd, kind: 'coll' },
-          { usd: safety.riskUsd, kind: 'risk' },
-          { usd: safety.owedUsd, kind: 'debt' },
-        ]}
-        height={4}
-      />
+      <ValueBar position={accountPosition(account)} size="account" />
     </li>
   );
 }

@@ -1,7 +1,7 @@
 import { useId, useState, type ReactNode } from 'react';
 import { useApp } from '../../runtime/store';
 import { Icon } from '../Icons';
-import { roundUsdText, usdText, valueAt, type Position } from '../rcpan/position';
+import { roundUsdText, USD_UNIT, usdText, valueAt, type Position } from '../rcpan/position';
 import { barMoney, closedBar, length, longStep, nextScale, notches, openedBar } from './scale';
 import { useOnRuler, useUnitsPerPixel, useWidth } from './ruler';
 import './visual-value.css';
@@ -18,7 +18,14 @@ const SIZE: Record<ValueSize, readonly [number, number, number]> = { total: [20,
  * Every money bar of the wallet is this one. Unused credit is a thin line after it, and only on an Account:
  * the tokens of an Account share its limit.
  */
-export function ValueBar({ position, size = 'token' }: { position: Position; size?: ValueSize }) {
+export function ValueBar({ plain = false, ...bar }: BarProps & { plain?: boolean }) {
+  const plainBars = useApp(s => s.plainBars);
+  return plain && !plainBars ? <span className="vv-bar" /> : <MoneyBar {...bar} />;
+}
+
+type BarProps = { position: Position; size?: ValueSize };
+
+function MoneyBar({ position, size = 'token' }: BarProps) {
   const { root, width } = useWidth();
   const perPixel = useUnitsPerPixel();
   useOnRuler(barMoney(position), width);
@@ -35,14 +42,14 @@ export function ValueBar({ position, size = 'token' }: { position: Position; siz
   const credit = size === 'account' ? length(valueAt(position.parts, 5), perPixel) : 0;
   const free = Math.max(0, width - shown);
   return (
-    <span ref={root} className="vv-bar" data-size={size} data-cut={end > width || undefined} aria-hidden="true">
-      <span className="vv-money" style={{ width: shown }}>
-        <svg width={shown} height={height}>
-          {parts.map(part => <rect key={part.kind} className={`vv-${part.kind}`} x={part.from} y={0} width={part.to - part.from} height={height} />)}
-          {held > 0 ? <line className="vv-hold" x1={Math.max(0, mine - Math.max(2, held))} x2={mine} y1={height / 2} y2={height / 2} strokeWidth={height} /> : null}
-          <path className="vv-notch" d={cut(false) + cut(true)} />
-        </svg>
-      </span>
+    <span ref={root} className="vv-bar" data-size={size} data-usd={length(barMoney(position) - position.holdIn, USD_UNIT)} data-cut={end > width || undefined} aria-hidden="true">
+      {shown > 0 ? <span className="vv-money" style={{ width: shown }}>
+          <svg width={shown} height={height}>
+            {parts.map(part => <rect key={part.kind} className={`vv-${part.kind}`} x={part.from} y={0} width={part.to - part.from} height={height} />)}
+            {held > 0 ? <line className="vv-hold" x1={Math.max(0, mine - Math.max(2, held))} x2={mine} y1={height / 2} y2={height / 2} strokeWidth={height} /> : null}
+            <path className="vv-notch" d={cut(false) + cut(true)} />
+          </svg>
+        </span> : null}
       {arriving > 0 ? <span className="vv-arriving" style={{ width: Math.min(free, Math.max(4, arriving)) }} /> : null}
       {credit > 0 ? <span className="vv-credit" data-on={credit > free || undefined} style={{ width: Math.min(free, credit) }} /> : null}
     </span>
@@ -50,7 +57,7 @@ export function ValueBar({ position, size = 'token' }: { position: Position; siz
 }
 
 /** The whole line between two sides: both limits, zero and the mark of the balance. */
-function LineBar({ position, format }: { position: Position; format: Format }) {
+export function LineBar({ position, format }: { position: Position; format: Format }) {
   const { root, width } = useWidth();
   const line = openedBar(position, width);
   if (!line) return null;
@@ -105,6 +112,13 @@ export function ValueHead({ title, sum, legend = false }: { title: string; sum?:
   );
 }
 
+const KEY = [['secured', 'Collateral'], ['risk', 'Owed to you'], ['owe', 'You owe'], ['room', 'Unused credit'], ['moving', 'On its way']] as const;
+
+/** What the colours of the bars mean. */
+export function ValueKey() {
+  return <div className="vv-key">{KEY.map(([kind, label]) => <span key={kind}><i className={`vv-${kind}`} />{label}</span>)}</div>;
+}
+
 type Fact = { label: string; amount: bigint; kind?: 'secured' | 'risk' };
 
 /** What a position says in words: for the opened state and for a screen reader. */
@@ -133,6 +147,8 @@ export type VisualValueProps = {
   position: Position | null;
   /** The same position in units of the token, when the opened state speaks in the token. */
   native?: { position: Position; format: Format } | undefined;
+  /** With a shared credit limit the sum that can come in is an estimate, and unknown while the limit is not loaded. */
+  receive?: 'exact' | 'estimate' | 'unknown';
   size?: ValueSize;
   /** Money without credit or debt: Reserve and External on-chain. Its bar can be switched off in Settings. */
   plain?: boolean;
@@ -158,14 +174,15 @@ export type VisualValueProps = {
 
 /** A balance and its bar as one unit. It is closed until a person presses it, and then it says everything. */
 export function VisualValue({
-  name, value, position, native, size = 'token', plain = false, picture, tag, sub, children, notes = [], actions, remember, open, onToggle, testId, amountTestId,
+  name, value, position, native, size = 'token', receive = 'exact', plain = false, picture, tag, sub, children, notes = [], actions, remember, open, onToggle, testId, amountTestId,
 }: VisualValueProps) {
   const id = useId();
   const [ownOpen, setOwnOpen] = useState(() => remember !== undefined && remembered.has(remember));
-  const plainBars = useApp(s => s.plainBars);
   const expanded = open ?? ownOpen;
   const spoken = native?.position ?? position;
   const format = native?.format ?? usdText;
+  const write = ({ label, amount }: Fact) => label !== 'Can receive' ? format(amount)
+    : receive === 'unknown' ? '—' : (receive === 'estimate' && amount > 0n ? '≤ ' : '') + format(amount);
   const said = spoken ? facts(spoken, plain) : [];
   const toggle = () => {
     if (remember !== undefined) remembered[ownOpen ? 'delete' : 'add'](remember);
@@ -178,7 +195,7 @@ export function VisualValue({
         className="vv-press"
         aria-expanded={expanded}
         aria-controls={expanded ? id : undefined}
-        aria-label={[`${name}: ${value}`, ...said.filter(fact => fact.amount !== 0n).map(fact => `${fact.label} ${format(fact.amount)}`)].join('. ')}
+        aria-label={[`${name}: ${value}`, ...said.filter(fact => fact.amount !== 0n).map(fact => `${fact.label} ${write(fact)}`)].join('. ')}
         data-testid={testId}
         onClick={onToggle ?? toggle}
       >
@@ -190,7 +207,7 @@ export function VisualValue({
           </span>
         </span>
         <span className="vv-amount num" data-zero={spoken?.signed === 0n || undefined} data-testid={amountTestId}>{value}</span>
-        {position && (!plain || plainBars) ? <ValueBar position={position} size={size} /> : <span className="vv-bar" />}
+        {position ? <ValueBar position={position} size={size} plain={plain} /> : <span className="vv-bar" />}
         <span className="vv-arrow"><Icon name="chevronDown" size={18} /></span>
       </button>
       {expanded ? (
@@ -198,10 +215,10 @@ export function VisualValue({
           <div className="vv-facts">
             {spoken && !plain ? <LineBar position={spoken} format={format} /> : null}
             <dl>
-              {said.map(({ label, amount, kind }) => (
-                <div key={label}>
-                  <dt>{label}</dt>
-                  <dd className="num" data-kind={kind} data-zero={amount === 0n || undefined}>{format(amount)}</dd>
+              {said.map(fact => (
+                <div key={fact.label}>
+                  <dt>{fact.label}</dt>
+                  <dd className="num" data-kind={fact.kind} data-zero={fact.amount === 0n || undefined}>{write(fact)}</dd>
                 </div>
               ))}
             </dl>

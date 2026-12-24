@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getDesktopBridge, type DesktopRecoveryStatus } from '../runtime/desktop';
 import { PageHead } from '../components/PageHead';
-import { Bar } from '../components/Bars';
+import { ValueBar } from '../components/value/VisualValue';
+import { EVERYWHERE, NO_CLAIMS, useBalancePosition } from '../components/home/money';
 import { CopyId } from '../components/CopyId';
 import { Icon } from '../components/Icons';
 import { StartDispute } from '../components/account/StartDispute';
@@ -42,6 +43,7 @@ export function Sovereignty() {
 	}, [refreshDesktopBackup]);
 	const assetsLoaded = useApp(s => s.externalWallet !== null);
 	const wallet = useWallet(entityId);
+	const everything = useBalancePosition(wallet, NO_CLAIMS, undefined, EVERYWHERE);
 	const vault = vaults.find(entry => entry.id === activeVaultId) ?? null;
 	const adapter = getAdapter();
 	const core = wallet.frame?.activeEntity?.core;
@@ -114,19 +116,11 @@ export function Sovereignty() {
 							</div>
 						</div>
 						<div className="rb">
-							<Bar
-								segments={[
-									{ usd: wallet.usd.onchain, kind: 'onchain' },
-									{ usd: wallet.usd.reserve, kind: 'reserve' },
-									{ usd: totals.secured, kind: 'coll' },
-									{ usd: totals.risk, kind: 'risk' },
-								]}
-								height={8}
-							/>
+							<ValueBar position={everything} size="total" />
 						</div>
 						<div className="tiers">
-							<span><i className="sw c-onchain" /> Jurisdiction <b className="num">{formatUsd(wallet.usd.onchain)}</b></span>
-							<span><i className="sw c-reserve" /> Reserve <b className="num">{formatUsd(wallet.usd.reserve)}</b></span>
+							<span><i className="sw c-coll" /> Jurisdiction <b className="num">{formatUsd(wallet.usd.onchain)}</b></span>
+							<span><i className="sw c-coll" /> Reserve <b className="num">{formatUsd(wallet.usd.reserve)}</b></span>
 							<span><i className="sw c-coll" /> Collateral-backed <b className="num">{formatUsd(totals.secured)}</b></span>
 							<span data-testid="sovereignty-risk"><i className="sw c-risk" /> At risk <b className="num">{formatUsd(totals.risk)}</b></span>
 						</div>

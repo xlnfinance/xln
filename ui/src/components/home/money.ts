@@ -33,9 +33,14 @@ export const visibleNet = (total: TokenTotals, lending: bigint, places: Places):
 export const dollarEstimate = (tokenId: number, amount: bigint): string =>
   isUsdStable(tokenId) || !hasDollarRate(asTokenId(tokenId)) ? '' : `≈ ${formatUsd(usdOf(tokenId, amount))}`;
 
+/** For a screen that shows all places, whatever a person hides on Home, and no savings or loans. */
+export const EVERYWHERE: Places = { onchain: true, reserve: true, accounts: true };
+export const NO_CLAIMS: ReadonlyMap<number, bigint> = new Map();
+
 /** The balance that the total names, for its bar: the same places and the same token, in dollars. */
-export function useBalancePosition(wallet: WalletView, lending: ReadonlyMap<number, bigint>, tokenId: number | undefined): Position {
-  const places = useApp(s => s.places);
+export function useBalancePosition(wallet: WalletView, lending: ReadonlyMap<number, bigint>, tokenId: number | undefined, shown?: Places): Position {
+  const visible = useApp(s => s.places);
+  const places = shown ?? visible;
   const catalog = useApp(s => s.tokenCatalog);
   const external = useApp(s => s.externalWallet);
   const chosen = (id: number): boolean => tokenId === undefined || id === tokenId;

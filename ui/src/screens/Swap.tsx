@@ -8,7 +8,9 @@ import type { AccountState, RuntimeAdapterEntitySummary } from '@xln/core/node/a
 import { getJurisdictionStackId } from '@xln/core/node/api/public/runtime-module';
 import { prepareSwapOrderForDimensions, requantizeRemainingSwapAtPriceForDimensions } from '@xln/core/books/swap/types';
 import { crossNetworkSwapSignerError } from '@xln/core/entity/consensus/config-validation';
-import { DeltaBar, DeltaCaption } from '../components/Bars';
+import { cappedPosition, tokenPosition } from '../components/rcpan/position';
+import { VisualValue } from '../components/value/VisualValue';
+import { TokenMark } from '../components/Marks';
 import { Orderbook } from '../components/Orderbook';
 import {
   quoteAtBestLevel,
@@ -1075,8 +1077,14 @@ export function Swap() {
           {hub && giveToken ? (
             <div className="card">
               <h3 className="caps">Your account with {hub.label}</h3>
-              <DeltaBar derived={giveToken.derived} tokenId={giveTokenId} />
-              <DeltaCaption derived={giveToken.derived} format={value => formatLimit(value, giveMeta.decimals)} />
+              <VisualValue
+                name={giveMeta.symbol}
+                value={formatMoney(giveToken.signed, giveMeta.decimals)}
+                picture={<TokenMark tokenId={giveTokenId} size={22} catalog={sourceTokens.catalog} />}
+                position={tokenPosition(giveToken, hub, sourceTokens.catalog)}
+                native={{ position: cappedPosition(giveToken, hub.disputed, hub.creditorPolicy ?? null), format: value => formatLimit(value, giveMeta.decimals) }}
+                testId="swap-account-balance"
+              />
             </div>
           ) : null}
 

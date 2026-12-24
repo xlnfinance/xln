@@ -296,46 +296,6 @@
 	vertical-align: -1px;
 }
 
-/* ---------- bars: one absolute scale ---------- */
-
-.bw {
-	position: relative;
-	display: block;
-	width: 100%;
-	overflow: hidden;
-}
-
-/* Long money runs off the edge and fades out; a mask works on any surface, tinted or not. */
-.bw {
-	-webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 44px), transparent);
-	mask-image: linear-gradient(90deg, #000 calc(100% - 44px), transparent);
-}
-
-.bar {
-	display: flex;
-	width: max-content;
-	height: 6px;
-	gap: 1px;
-}
-
-.bar.h4 {
-	height: 4px;
-}
-
-.bar.h8 {
-	height: 8px;
-}
-
-.seg {
-	flex: none;
-	height: 100%;
-	/* Any money at all is at least a visible sliver, whatever the scale. */
-	min-width: 2px;
-	width: calc(var(--u) * var(--ppu) * 1px);
-	border-radius: 1.5px;
-	transition: width var(--dur-slow) var(--ease);
-}
-
 .c-slate {
 	background: var(--slate);
 }
@@ -368,69 +328,6 @@
 }
 .c-hold {
 	background: repeating-linear-gradient(135deg, var(--hold) 0 3px, var(--hold-dim) 3px 6px);
-}
-
-.dbar {
-	display: grid;
-	grid-template-columns: minmax(0, 1fr) 10px minmax(0, 1fr);
-	align-items: center;
-	height: 6px;
-}
-
-.dbar .half {
-	position: relative;
-	height: 100%;
-	overflow: hidden;
-	display: flex;
-}
-
-.dbar .half.out {
-	justify-content: flex-end;
-}
-
-.dbar .half.out {
-	-webkit-mask-image: linear-gradient(90deg, transparent, #000 36px);
-	mask-image: linear-gradient(90deg, transparent, #000 36px);
-}
-
-.dbar .half.in {
-	-webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent);
-	mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent);
-}
-
-.dbar .hold {
-	position: absolute;
-	top: 0;
-	bottom: 0;
-	width: calc(var(--u) * var(--ppu) * 1px);
-	background: repeating-linear-gradient(135deg, var(--hold) 0 3px, var(--hold-dim) 3px 6px);
-	transition: width var(--dur-slow) var(--ease);
-}
-
-.dbar .half.out .hold {
-	right: 0;
-}
-
-.dbar .half.in .hold {
-	left: 0;
-}
-
-.dbar .notch {
-	width: 2px;
-	height: 12px;
-	background: var(--ink-2);
-	border-radius: 1px;
-	justify-self: center;
-}
-
-.dcap {
-	display: flex;
-	justify-content: space-between;
-	font-size: 12.5px;
-	color: var(--ink-3);
-	margin-top: 6px;
-	font-variant-numeric: tabular-nums;
-	gap: 12px;
 }
 
 /* ---------- orderbook ---------- */
@@ -511,23 +408,6 @@ button.bk-row:hover {
 	font-size: 12px;
 	color: var(--ink-2);
 	text-align: center;
-}
-
-.legend {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 8px 18px;
-	font-size: 12.5px;
-	color: var(--ink-3);
-}
-
-.legend i {
-	display: inline-block;
-	width: 14px;
-	height: 5px;
-	border-radius: 2px;
-	margin-right: 7px;
-	vertical-align: middle;
 }
 
 /* ---------- rows ---------- */
@@ -1910,29 +1790,6 @@ textarea.input.boxed {
 .wallet-overview .hero-label { display: block; margin: 14px 0 6px; }
 
 /* Entry has one primary action; saved identities stay distinct even with equal names. */
-
-/* Home fits the scale to its widths, so nothing runs off and nothing fades. */
-.wallet-home .bw {
-  -webkit-mask-image: none;
-  mask-image: none;
-}
-.wallet-home .bw .bar {
-  gap: 0;
-}
-.wallet-home .bw .seg {
-  min-width: 0;
-  border-radius: 0;
-  transition: none;
-}
-/* Rounded ends on the run of segments, square joins between them. */
-.wallet-home .bw .seg:first-child {
-  border-top-left-radius: 99px;
-  border-bottom-left-radius: 99px;
-}
-.wallet-home .bw .seg:last-child {
-  border-top-right-radius: 99px;
-  border-bottom-right-radius: 99px;
-}
 .wallet-scale-note {
   font-size: 12px;
   color: var(--ink-3);

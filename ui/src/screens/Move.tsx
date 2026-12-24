@@ -2,7 +2,8 @@ import { asTokenId } from '@xln/core/protocol/units';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { HOME, PageHead } from '../components/PageHead';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Bar, type BarSegment } from '../components/Bars';
+import { cashPosition, tokenPosition, type Position } from '../components/rcpan/position';
+import { ValueBar } from '../components/value/VisualValue';
 import { CopyId } from '../components/CopyId';
 import { ErrorText } from '../components/ErrorText';
 import { GasNotice } from '../components/GasNotice';
@@ -18,7 +19,7 @@ import { getEmbeddedEnv } from '../runtime/adapter';
 import { peekXLN } from '../runtime/xln-loader';
 import { formatMoney, amountInputText, signableAmount } from '../runtime/format';
 import { getTokenMeta, knownTokenIds } from '../runtime/token-meta';
-import { hasDollarRate, usdOf } from '../runtime/financial/prices';
+import { hasDollarRate } from '../runtime/financial/prices';
 import {
 	MOVE_ENDPOINTS,
 	approveDepository,
@@ -48,10 +49,10 @@ import { displayEntityName, useWallet } from '../runtime/views';
 import { paymentReviewHref, readPaymentFunding } from '../runtime/financial/payment-funding';
 import { batchFundsAccount, claimFundingSubmission, fundingSubmissionKey, releaseFundingSubmission, useFundingSubmission } from '../runtime/financial/funding-submission';
 
-const PLACE_LABEL: Record<MoveEndpoint, { title: string; hint: Record<'from' | 'to', string>; kind: 'onchain' | 'reserve' | 'coll' }> = {
-	external: { title: 'Jurisdiction', hint: { from: 'In your own address', to: 'Any address on the network' }, kind: 'onchain' },
-	reserve: { title: 'Reserve', hint: { from: 'Held for you in the XLN contract', to: 'Held for you in the XLN contract' }, kind: 'reserve' },
-	account: { title: 'Account', hint: { from: 'With a hub, backed by collateral', to: 'With a hub, for instant payments' }, kind: 'coll' },
+const PLACE_LABEL: Record<MoveEndpoint, { title: string; hint: Record<'from' | 'to', string> }> = {
+	external: { title: 'Jurisdiction', hint: { from: 'In your own address', to: 'Any address on the network' } },
+	reserve: { title: 'Reserve', hint: { from: 'Held for you in the XLN contract', to: 'Held for you in the XLN contract' } },
+	account: { title: 'Account', hint: { from: 'With a hub, backed by collateral', to: 'With a hub, for instant payments' } },
 };
 /** All nine transitions across Jurisdiction, Reserve and Account are offered. */
 const isOffered = (from: MoveEndpoint, to: MoveEndpoint): boolean => isMoveRouteSupported(from, to);
@@ -269,22 +270,17 @@ export function Move() {
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [funded, funding, from, to]);
 
-	// An account holds two different things: collateral (green) and what the hub owes on credit (violet).
-	const placeSegments = (place: MoveEndpoint, value: bigint, side: 'from' | 'to'): BarSegment[] => {
-		if (place !== 'account') return [{ usd: usdOf(tokenId, value), kind: PLACE_LABEL[place].kind }];
-		const lane = wallet.accounts
-			.find(account => account.counterpartyId === accountIdFor(side))
-			?.tokens.find(token => token.tokenId === tokenId);
-		if (!lane) return [];
-		return [
-			{ usd: usdOf(tokenId, lane.derived.outCollateral), kind: 'coll' },
-			{ usd: usdOf(tokenId, lane.derived.outPeerCredit), kind: 'risk' },
-		];
+	const placePosition = (place: MoveEndpoint, value: bigint, side: 'from' | 'to'): Position | null => {
+		if (place !== 'account') return cashPosition(tokenId, value, 0n);
+		const account = wallet.accounts.find(account => account.counterpartyId === accountIdFor(side));
+		const lane = account?.tokens.find(token => token.tokenId === tokenId);
+		return account && lane ? tokenPosition(lane, account) : null;
 	};
 
 	const Place = ({ place, side }: { place: MoveEndpoint; side: 'from' | 'to' }) => {
 		const active = side === 'from' ? from === place : to === place;
 		const value = placeAmount(place, side);
+		const position = placePosition(place, value, side);
 		const invalidTarget = side === 'to' && !isOffered(from, place);
 		return (
 			<button type="button" className={`mode-card${active ? ' active' : ''}`} disabled={invalidTarget || Boolean(funding && (side === 'to' ? place !== 'account' : place === 'account')) || fundingSubmitted} onClick={() => (side === 'from' ? pickFrom(place) : setTo(place))} data-testid={`move-${side}-${place}`}>
@@ -293,7 +289,7 @@ export function Move() {
 				<span className="v num">
 					{formatMoney(value, meta.decimals)} {meta.symbol}
 				</span>
-				<Bar segments={placeSegments(place, value, side)} height={4} />
+				{position ? <ValueBar position={position} plain={place !== 'account'} /> : null}
 			</button>
 		);
 	};

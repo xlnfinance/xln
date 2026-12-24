@@ -12,7 +12,7 @@
 .stake-figure { font-size: 12px; color: var(--ink-2); text-align: right; }
 .stake-figure b { display: block; font-size: 15px; font-weight: 600; }
 .stake-row .btn { width: auto; }
-.stake-row .bw { grid-column: 1 / -1; background: var(--surface-3); border-radius: 99px; }
+.stake-row .vv-bar { grid-column: 1 / -1; }
 @media (max-width: 840px) {
   .stake-list { grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 12px; }
   .stake-who, .stake-row .btn { grid-column: 1 / -1; }

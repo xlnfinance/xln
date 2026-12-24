@@ -30,14 +30,14 @@ test(
     await flowStep('Open the Account and read its limits.');
     await openAccount(page);
     const wethRail = page.getByTestId('asset-ruler-WETH');
-    await expect(wethRail).toHaveAccessibleName(/receive \$[1-9][\d,.]* ·/);
+    await expect(wethRail).toHaveAccessibleName(/receive (?:≤ )?\$[1-9]/);
     const settings = page.getByRole('button', { name: 'Scale and credit lines' });
     await flowStep('Show the limits per asset and as one sum.');
     await settings.click();
     await page.getByRole('button', { name: 'Per asset', exact: true }).click();
-    await expect(wethRail).toHaveAccessibleName(/receive (?:[1-9][\d,.]*|0\.0*[1-9]\d*) ·/);
+    await expect(wethRail).toHaveAccessibleName(/receive (?:[1-9][\d,.]*|0\.0*[1-9]\d*)/);
     await page.getByRole('button', { name: 'Shared USD', exact: true }).click();
-    await expect(wethRail).toHaveAccessibleName(/receive \$[1-9][\d,.]* ·/);
+    await expect(wethRail).toHaveAccessibleName(/receive (?:≤ )?\$[1-9]/);
     await settings.click();
     const edit = page.getByTestId('account-credit-limit');
     const usage = page.getByTestId('account-credit-usage');
@@ -64,7 +64,7 @@ test(
     await expect(form).toHaveCount(0);
     await expect(usage).toContainText('$100 / $75');
     await expect(usage).toContainText('no new debt');
-    await expect(wethRail).toHaveAccessibleName(/receive \$0 ·/);
+    await expect(wethRail).not.toHaveAccessibleName(/receive/);
     await expect(page.getByTestId('account-exposure')).toContainText('$100.00');
     await expect(page.getByRole('button', { name: 'Pay', exact: true })).toBeEnabled();
     await flowStep('Reload the page.');
@@ -84,7 +84,7 @@ test(
     await save.click();
     await expect(usage).toContainText('$100 / $50,000');
     await expect(usage).not.toContainText('no new debt');
-    await expect(wethRail).toHaveAccessibleName(/receive \$[1-9][\d,.]* ·/);
+    await expect(wethRail).toHaveAccessibleName(/receive (?:≤ )?\$[1-9]/);
     await flowStep('A new credit line counts only when the hub signed it.');
     const inspector = page.getByTestId('extend-credit-inspector');
     const extend = inspector.getByRole('button', { name: 'Extend credit', exact: true });

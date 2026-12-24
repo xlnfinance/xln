@@ -42,8 +42,6 @@
 	/* Only what floats above the page has a shadow. */
 	--shadow-float: 0 8px 24px rgba(0, 0, 0, 0.35);
 
-	/* Visceral value: pixels per dollar. Every bar in the app is drawn from this one number. */
-	--ppu: 0.1;
 
 	/* Fill behind white button ink; follows the accent unless a theme needs more contrast. */
 	--accent-fill: var(--accent);

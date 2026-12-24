@@ -1,7 +1,9 @@
 import { useMemo } from 'react';
 import { PageHead } from '../components/PageHead';
 import { useNavigate } from 'react-router-dom';
-import { Bar, DeltaBar, Legend } from '../components/Bars';
+import { tokenPosition } from '../components/rcpan/position';
+import { ValueBar, ValueKey, ValueLegend } from '../components/value/VisualValue';
+import { EVERYWHERE, NO_CLAIMS, useBalancePosition } from '../components/home/money';
 import { Icon } from '../components/Icons';
 import { useWalletSkin } from '../components/home/useWalletSkin';
 import { WalletActions } from '../components/home/WalletActions';
@@ -33,6 +35,7 @@ export function Desk() {
   const usdPerPx = useApp(s => s.usdPerPx);
   const proMode = useApp(s => s.proMode);
   const wallet = useWallet(entityId);
+  const everything = useBalancePosition(wallet, NO_CLAIMS, undefined, EVERYWHERE);
   const partial = usePartialBalance(wallet);
   const accountIds = useMemo(() => wallet.accounts.map(account => account.counterpartyId), [wallet.accounts]);
   const recent = useMovements(entityId, USER_ACTIVITY_TYPES, 40, accountIds);
@@ -149,13 +152,14 @@ export function Desk() {
                   <th>You owe</th>
                   <th>Send · receive</th>
                   <th style={{ whiteSpace: 'nowrap' }}>Credit out · in</th>
-                  <th className="bar-cell">−send ‖ receive+</th>
+                  <th className="bar-cell"><ValueLegend /></th>
                 </tr>
               </thead>
               <tbody>
                 {lanes.map(({ account, token }) => {
                   const d = token.derived;
                   const { outCollateral: secured, outPeerCredit: risk, inOwnCredit: owed } = d;
+                  const line = account.disputed ? null : tokenPosition(token, account);
                   const limit = (value: bigint) => formatLimit(value, getTokenMeta(token.tokenId).decimals);
                   return (
                     <tr
@@ -204,7 +208,7 @@ export function Desk() {
                         {account.dispute === 'closed' ? '—' : `${limit(d.peerCreditLimit)} · ${limit(d.ownCreditLimit)}`}
                       </td>
                       <td className="bar-cell">
-                        {!account.disputed && <DeltaBar derived={d} tokenId={token.tokenId} />}
+                        {line && <ValueBar position={line} />}
                       </td>
                     </tr>
                   );
@@ -235,22 +239,14 @@ export function Desk() {
                   </td>
                   <td />
                   <td className="bar-cell">
-                    <Bar
-                      segments={[
-                        { usd: wallet.usd.onchain, kind: 'onchain' },
-                        { usd: wallet.usd.reserve, kind: 'reserve' },
-                        { usd: wallet.usd.secured, kind: 'coll' },
-                        { usd: wallet.usd.risk, kind: 'risk' },
-                      ]}
-                      height={4}
-                    />
+                    <ValueBar position={everything} size="account" />
                   </td>
                 </tr>
               </tfoot>
             </table>
           </div>
           <div style={{ margin: '10px 0 0' }}>
-            <Legend places />
+            <ValueKey />
           </div>
           <div className="desk-grid">
             <div className="card dtable">

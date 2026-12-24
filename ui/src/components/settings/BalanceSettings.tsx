@@ -1,4 +1,5 @@
-import { Bar } from '../Bars';
+import { samplePosition } from '../rcpan/position';
+import { ValueBar } from '../value/VisualValue';
 import { clampUsdPerPx, USD_PER_PX_MAX, USD_PER_PX_MIN, useApp, type PlaceKey } from '../../runtime/store';
 
 const PRESETS = [0.1, 1, 2, 5, 10, 25, 100, 1000];
@@ -35,11 +36,11 @@ export function ScalePreview({ usdPerPx }: { usdPerPx: number }) {
               {Math.max(1, Math.round(amount / usdPerPx)).toLocaleString('en-US')} px
             </span>
           </div>
-          <Bar segments={[{ usd: amount, kind: 'credit' }]} height={6} />
+          <ValueBar position={samplePosition(BigInt(amount))} size="account" />
         </div>
       ))}
       <p className="note" style={{ marginTop: 14 }}>
-        A bar wider than its card fades out at the edge. Raise dollars per pixel to fit big balances; lower it to see
+        A bar wider than its card is cut at the edge, and the cut shows. Raise dollars per pixel to fit big balances; lower it to see
         small payments.
       </p>
     </div>

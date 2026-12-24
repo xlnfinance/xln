@@ -4,7 +4,7 @@ import { asTokenDecimals } from '@xln/core/account/tx/units';
 import { asTokenId } from '@xln/core/protocol/units';
 import { accountNetBalance } from '@xln/frontend/lib/utils/ui/accountBalance';
 import { lane as laneOf, limitsOf } from '../../testing/account';
-import { accountScale, cappedPosition, geometry, position } from './position';
+import { accountScale, cappedPosition, position } from './position';
 import { recovery } from './recovery';
 
 function lane(isLeft: boolean, tokenId = 1, offdelta = 14n) {
@@ -34,8 +34,6 @@ test('markers use gross segments while capacity already excludes holds and allow
   expect(right.out).toBe(left.incoming);
   expect(right.incoming).toBe(left.out);
   expect(position(lane(false), true)).toMatchObject({ out: 0n, incoming: 0n, signed: -14n });
-  expect(geometry(left, left)).toMatchObject({ left: 0n, span: 52n, marker: 43n });
-  expect(geometry({ ...left, parts: left.parts.map(() => 0n) }, left)).toBeNull();
 });
 
 test('different decimals share an exact axis and unpriced assets do not disappear into a zero', () => {
@@ -56,12 +54,7 @@ test('different decimals share an exact axis and unpriced assets do not disappea
   if (!scale) throw new Error('Expected a priced account');
   expect(scale.total.parts[2]).toBe(scale.total.parts[3]);
   expect(scale.usd(scale.total.signed)).toBe('<$0.01');
-  for (const row of scale.rows) {
-    const g = geometry(row, scale.total);
-    if (!g) throw new Error('Expected an active lane');
-    expect(g.left + row.parts.slice(0, 3).reduce((sum, value) => sum + value)).toBe(g.marker);
-    expect(g.left + g.span <= g.max).toBe(true);
-  }
+  scale.total.parts.forEach((part, i) => expect(part).toBe(scale.rows.reduce((sum, row) => sum + row.parts[i]!, 0n)));
 });
 
 test('a single reserve snapshot respects earlier claims and mirrors both sides', () => {
@@ -98,9 +91,6 @@ test('one dollar limit is shared by independently usable lanes, with no doubled 
   expect(scale.usd(scale.total.incoming)).toBe('$49,900');
   for (const row of scale.rows) {
     expect(scale.usd(row.incoming)).toBe('$49,900');
-    const g = geometry(row, scale.total);
-    if (!g) throw new Error('missing geometry');
-    expect(g.left + g.span <= g.max).toBe(true);
   }
 });
 

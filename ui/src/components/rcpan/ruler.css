@@ -1,6 +1,4 @@
 .rc-account {
-  --rc-room: light-dark(#d6deeb, #404a5f);
-  --rc-line: light-dark(#8594ac, #96a2ba);
   --rc-loss: light-dark(#ba382a, #ff988e);
   --rc-soft: light-dark(#f5f7fb, #1e2532);
   --rc-rule: light-dark(#e6eaf1, #2d3543);
@@ -9,54 +7,22 @@
   margin-bottom: 14px;
   min-width: 0;
 }
-.rc-account .rc-asset.card {
-  border: 0;
-  border-radius: 0;
-  border-top: 1px solid var(--rc-rule);
-  box-shadow: none;
-  background: transparent;
-  padding: 0;
-  margin: 0;
-}
-.rc-account .rc-asset.card:first-child {
-  border-top: 0;
-}
 .rc-top {
-  position: relative;
-  padding-bottom: 5px;
-}
-.rc-account button.rc-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
-  width: 100%;
-  background: none;
-  border: 0;
-  color: var(--ink);
-  padding: 15px 0 13px;
-  text-align: left;
-  font: inherit;
-  cursor: pointer;
-}
-.rc-account button.rc-summary {
-  gap: 17px;
-  padding-top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 38px;
 }
 .rc-settings {
-  position: absolute;
   display: grid;
   place-items: center;
-  inset: -4px auto auto -6px;
   height: 38px;
   width: 38px;
-  z-index: 1;
   background: none;
   color: var(--ink-2);
   border: 0;
   cursor: pointer;
 }
-.rc-head,
-.rc-ends,
 .rc-estimate > div {
   display: flex;
   align-items: center;
@@ -64,130 +30,9 @@
   gap: 12px;
   overflow-wrap: anywhere;
 }
-.rc-head {
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: -0.025em;
-}
-.rc-head > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-.rc-head b,
 .rc-estimate b {
   text-align: right;
   font-weight: 600;
-}
-.rc-summary .rc-head {
-  min-height: 30px;
-  font-size: 26px;
-  padding-left: 34px;
-  letter-spacing: -0.04em;
-}
-.rc-summary .rc-head > span {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--ink-2);
-  letter-spacing: 0;
-  white-space: nowrap;
-}
-.rc-ends {
-  font-size: 12px;
-  color: var(--ink-2);
-}
-.rc-ends strong {
-  font-size: 14px;
-  color: var(--ink);
-  font-weight: 550;
-}
-.rc-ends span {
-  text-align: right;
-}
-.rc-summary .rc-ends {
-  font-size: 14px;
-  margin-top: -6px;
-}
-.rc-summary .rc-ends strong {
-  font-size: 17px;
-}
-.rc-rail {
-  position: relative;
-  display: block;
-  height: 10px;
-  margin: 0 2px;
-}
-.rc-summary .rc-rail {
-  height: 20px;
-}
-.rc-empty {
-  background: var(--rc-soft);
-  border-radius: 4px;
-}
-.rc-band {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  display: flex;
-  border-radius: 3px;
-  overflow: hidden;
-}
-.rc-summary .rc-band {
-  border-radius: 5px;
-}
-.rc-room {
-  background: var(--rc-room);
-}
-.rc-secure {
-  background: light-dark(#10b58a, #3ed6ac);
-}
-.rc-owed {
-  background: light-dark(#8265ee, #a588ff);
-}
-.rc-debt {
-  background: light-dark(#fc705f, #ff8174);
-}
-.rc-marker {
-  position: absolute;
-  inset-block: -2px;
-  width: 1px;
-  transform: translateX(-50%);
-  background: var(--ink);
-}
-.rc-summary .rc-marker {
-  width: 2px;
-  inset-block: -4px;
-}
-.rc-summary .rc-marker::before {
-  content: '';
-  position: absolute;
-  top: -5px;
-  left: -3px;
-  border-inline: 4px solid transparent;
-  border-top: 5px solid var(--ink);
-}
-.rc-ticks {
-  position: absolute;
-  inset: 0;
-  opacity: 0.75;
-  background: linear-gradient(90deg, var(--surface-solid) 0 1.5px, transparent 1.5px) left bottom / 10% 60% repeat-x;
-}
-.rc-summary .rc-ticks {
-  background:
-    linear-gradient(90deg, var(--surface-solid) 0 1px, transparent 1px) left bottom / 1% 26% repeat-x,
-    linear-gradient(90deg, var(--surface-solid) 0 2px, transparent 2px) left bottom / 10% 62% repeat-x;
-}
-.rc-bracket {
-  position: absolute;
-  height: 3px;
-  top: -5px;
-  border: 1px solid var(--rc-line);
-  border-bottom: none;
-  border-radius: 2px 2px 0 0;
-}
-.rc-summary .rc-bracket {
-  top: -7px;
-  height: 4px;
 }
 .rc-estimate,
 .rc-options {
@@ -211,13 +56,10 @@
   line-height: 1.45;
   margin-top: 2px;
 }
-.rc-risk,
-.rc-negative {
+.rc-risk {
   color: var(--rc-loss);
 }
-.rc-modes,
-.rc-key,
-.rc-key span {
+.rc-modes {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -235,61 +77,12 @@
   background: var(--surface-solid);
   color: var(--ink);
 }
-.rc-key {
-  flex-wrap: wrap;
-  gap: 6px 14px;
-  font-size: 12px;
-}
-.rc-key i {
-  width: 9px;
-  height: 9px;
-  border-radius: 2px;
-}
-@media (hover: hover) {
-  .rc-account button.rc-row:hover .rc-head,
-  .rc-settings:hover {
-    color: light-dark(#2552ed, #92affe);
-  }
-}
-@container (max-width: 345px) {
-  .rc-summary .rc-head {
-    font-size: 23px;
-  }
-  .rc-estimate {
-    padding: 11px;
-    font-size: 12px;
-  }
-}
-.rc-single .rc-summary .rc-head {
-  padding-left: 0;
-}
-.rc-single .rc-summary .rc-head > span {
-  color: var(--ink);
-  font-size: 17px;
-  font-weight: 600;
-}
-.rc-single .rc-summary .rc-ends strong {
-  font-size: 21px;
-}
-.rc-single .rc-summary .rc-ends span {
-  font-size: 15px;
-}
-.rc-account .rc-asset.card.rc-single {
-  border: 0;
-}
-.rc-account .rc-row:focus-visible {
-  outline-offset: 3px;
-}
-.rc-marker {
-  pointer-events: none;
-}
 .rc-account > button.btn.quiet {
   color: var(--ink-2);
   font-size: 12px;
   padding-left: 0;
   white-space: normal;
 }
-
 .rc-usage {
   display: flex;
   justify-content: space-between;
@@ -306,3 +99,14 @@
 .rc-caps .field-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px }
 .rc-caps .field-row .note { flex-basis: 100% }
 .rc-caps .input { min-width: 0; flex: 1; text-align: right }
+@media (hover: hover) {
+  .rc-settings:hover {
+    color: var(--ink);
+  }
+}
+.rc-asset > .vv[data-open] ~ div {
+  padding-bottom: 16px;
+}
+.rc-asset {
+  border-top: 1px solid var(--rc-rule);
+}

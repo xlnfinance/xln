@@ -174,15 +174,9 @@ export function clampUsdPerPx(value: number): number {
   return Math.min(USD_PER_PX_MAX, Math.max(USD_PER_PX_MIN, value));
 }
 
-function applyUsdPerPx(usdPerPx: number): void {
-  if (typeof document === 'undefined') return;
-  document.documentElement.style.setProperty('--ppu', String(1 / usdPerPx));
-}
-
 function readInitialUsdPerPx(): number {
   const stored = Number(getStoredItem(USD_PER_PX_KEY));
   const value = stored > 0 ? clampUsdPerPx(stored) : USD_PER_PX_DEFAULT;
-  applyUsdPerPx(value);
   return value;
 }
 
@@ -248,7 +242,7 @@ type AppState = {
   setDesign: (patch: Partial<DesignPrefs>) => void;
 
 
-  /** Dollars per pixel for every bar. Persisted; drives the --ppu CSS variable. */
+  /** Dollars per pixel for every bar. Persisted. */
   usdPerPx: number;
   /** `auto` fits the largest bar on Home to the track; `fixed` pins the user's own scale. */
   scaleMode: ScaleMode;
@@ -398,14 +392,12 @@ export const useApp = create<AppState>((set, get) => ({
     const usdPerPx = niceUsdPerPx(needed, 1);
     // A balance that moves around a step must not make every bar jump forth and back.
     if (usdPerPx === shown || (usdPerPx < shown && niceUsdPerPx(needed * 1.1, 1) === shown)) return;
-    applyUsdPerPx(usdPerPx);
     set({ usdPerPx });
   },
   setUsdPerPx: value => {
     const usdPerPx = clampUsdPerPx(value);
     localStorage.setItem(USD_PER_PX_KEY, String(usdPerPx));
     localStorage.setItem(SCALE_MODE_KEY, 'fixed');
-    applyUsdPerPx(usdPerPx);
     set({ usdPerPx, scaleMode: 'fixed' });
   },
 

@@ -56,7 +56,7 @@ async function captureAccount(page: Page, hubId: string, snap: Capture): Promise
   const lane = page.getByTestId('account-lane-USDC');
   await expect(lane).toBeVisible(READY);
   // Both the single-asset and multi-asset rulers hide the ledger until the lane is expanded.
-  const ruler = lane.getByRole('button', { name: /^USDC · net / });
+  const ruler = lane.getByRole('button', { name: /^USDC: / });
   await expect(ruler).toHaveAttribute('aria-expanded', 'false', READY);
   await ruler.click(READY);
   await expect(ruler).toHaveAttribute('aria-expanded', 'true', READY);

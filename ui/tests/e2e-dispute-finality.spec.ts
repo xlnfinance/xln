@@ -329,7 +329,7 @@ for (const shortfall of [false, true])
           const row = page.getByTestId('desk-table').locator('tbody tr').filter({ hasText: 'USDC' }).filter({ hasText: 'closed' });
           await expect(row.getByRole('cell').nth(5)).toHaveText('0.00 · 0.00');
           await expect(row.getByRole('cell').nth(6)).toHaveText('—');
-          await expect(row.locator('.dbar')).toHaveCount(0);
+          await expect(row.locator('.vv-bar')).toHaveCount(0);
           await page.getByTestId('nav-manage').locator('visible=true').first().click();
           await expect(page.getByTestId('manage-position')).toBeVisible();
           await expect(page.getByTestId('attention-dispute')).toHaveCount(0);

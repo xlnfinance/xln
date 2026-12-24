@@ -12,7 +12,7 @@ export function valueAt(values: readonly bigint[], index: number): bigint {
 }
 
 /** A frozen Account lends nothing, so its unused credit is not part of the line. */
-export function position({ derived: d, signed }: AccountTokenView, frozen: boolean) {
+export function position({ derived: d, signed }: Pick<AccountTokenView, 'derived' | 'signed'>, frozen: boolean) {
   return {
     parts: [
       frozen ? 0n : d.outOwnCredit, d.outCollateral, d.outPeerCredit,
@@ -68,7 +68,8 @@ export function addPositions(rows: readonly Position[]): Position {
   };
 }
 
-type Catalog = readonly TokenCatalogEntry[];
+/** Without a catalog the tokens are those of the active network. */
+type Catalog = readonly TokenCatalogEntry[] | undefined;
 
 /** Every dollar amount has this many digits, so rows of different Accounts and networks can be added and compared. */
 const USD_DECIMALS = 42;
@@ -112,7 +113,7 @@ const loose = (amount: bigint, part: 1 | 2 | 3, holdIn = 0n): Position => ({
 });
 
 /** Reserve and External on-chain: nobody owes anything here. `pending` is on its way in. */
-export function cashPosition(tokenId: number, amount: bigint, pending: bigint, catalog: Catalog): Position | null {
+export function cashPosition(tokenId: number, amount: bigint, pending: bigint, catalog?: Catalog): Position | null {
   const weight = usdWeight(tokenId, catalog);
   return weight > 0n ? scaled(loose(amount, 1, pending), weight) : null;
 }
@@ -122,6 +123,10 @@ export function coinPosition(coin: { symbol: string; decimals: number }, amount:
   const rate = getAssetUsdMicros(coin.symbol);
   return rate > 0n ? scaled(loose(amount, 1), rate * 10n ** BigInt(USD_DECIMALS - MICRO_DECIMALS - coin.decimals)) : null;
 }
+
+/** Whole dollars, for a sample of the bars in Settings. */
+export const samplePosition = (secured: bigint, risk = 0n, owe = 0n): Position =>
+  addPositions([loose(secured * USD_UNIT, 1), loose(risk * USD_UNIT, 2), loose(owe * USD_UNIT, 3)]);
 
 /** Savings are a promise of the bank, a loan is a debt. Both change the total, and no token line holds them. */
 export const claimLine = (amount: bigint): Position => (amount < 0n ? loose(-amount, 3) : loose(amount, 2));
@@ -136,7 +141,7 @@ export function claimPosition(tokenId: number, amount: bigint, catalog: Catalog)
 export function tokenPosition(
   token: AccountTokenView,
   account: Pick<AccountView, 'disputed' | 'creditorPolicy'>,
-  catalog: Catalog,
+  catalog?: Catalog,
 ): Position | null {
   return accountScale([token], account.disputed, catalog, account.creditorPolicy ?? null)?.total ?? null;
 }
@@ -144,7 +149,7 @@ export function tokenPosition(
 /** A whole Account in dollars. Tokens without a price are left out, as they are in the sum beside it. */
 export function accountPosition(
   account: Pick<AccountView, 'tokens' | 'disputed' | 'creditorPolicy'>,
-  catalog: Catalog,
+  catalog?: Catalog,
 ): Position {
   const priced = account.tokens.filter(token => usdWeight(token.tokenId, catalog) > 0n);
   return accountScale(priced, account.disputed, catalog, account.creditorPolicy ?? null)?.total ?? addPositions([]);
@@ -154,7 +159,7 @@ export function accountPosition(
 export function accountScale(
   tokens: AccountTokenView[],
   frozen: boolean,
-  catalog: readonly TokenCatalogEntry[],
+  catalog: Catalog,
   policy: CreditWindow | null = null,
 ) {
   const weights = tokens.map(token => usdWeight(token.tokenId, catalog));
@@ -171,15 +176,4 @@ export function accountScale(
     total.incoming -= beyondPool(p => min(p.incoming, valueAt(p.parts, 5)));
   }
   return { rows, total, weights, usd: usdText };
-}
-
-export function geometry(row: Position, scale: Position) {
-  const sum = (values: bigint[]) => values.reduce((a, b) => a + b, 0n);
-  const span = sum(row.parts);
-  const max = sum(scale.parts);
-  if (!span || !max) return null;
-  const marker = sum(scale.parts.slice(0, 3));
-  const left = marker - sum(row.parts.slice(0, 3));
-  const percent = (value: bigint) => Number((value * 1000000n) / max) / 10000 + '%';
-  return { left, span, marker, max, percent };
 }

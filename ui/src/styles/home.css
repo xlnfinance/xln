@@ -7,8 +7,6 @@
 .wallet-pending { display: inline-flex; align-items: center; gap: 6px; margin-top: 12px; color: var(--ink-2); font-size: 13px; }
 .wallet-finances { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); border-radius: 16px; background: var(--surface); }
 .wallet-finances > section { min-width: 0; padding: 22px; }
-.wallet-breakdown > .bw { margin: 20px 0; }
-.wallet-breakdown > .bw .bar { height: 18px; }
 .wallet-credit .field-head { margin: 0; }
 .credit-line { margin-top: 18px; }
 .credit-line-head { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; margin-bottom: 10px; }
@@ -16,13 +14,6 @@
 .credit-line-caption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; margin-top: 7px; font-size: 12px; color: var(--ink-2); }
 .credit-line-caption b { font-weight: 500; color: var(--ink); margin-left: 4px; }
 .wallet-credit > .note { margin-top: 16px; font-size: 12px; max-width: 44ch; }
-.wallet-home .bw::after { display: none; }
-.wallet-home .bw .bar { gap: 0; }
-.wallet-home .bw .seg { min-width: 0; border-radius: 0; transition: none; }
-.wallet-finances .bw { border-radius: 3px; }
-.wallet-finances .bw[data-bar-usd='0'] { background: var(--line); }
-.wallet-finances .seg.c-room { background: transparent; border: 1px dashed var(--ink-2); }
-.wallet-finances .seg.c-risk { background: repeating-linear-gradient(135deg, var(--risk) 0 4px, color-mix(in srgb, var(--risk), var(--surface) 24%) 4px 6px); }
 .wallet-scale-note { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; font-size: 11px; }
 .wallet-scale-note .more { min-height: 32px; font-size: 11px; flex-shrink: 0; }
 .balance-parts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 20px; }

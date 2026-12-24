@@ -92,9 +92,11 @@ async function getRenderedCapacityForAccount(
     if (opened) await settings.click();
   }
   const outbound = direction === 'outbound';
-  const text = await lane.locator(outbound ? '.rc-ends > strong' : '.rc-ends > span').innerText({ timeout: 5_000 });
-  const match = (outbound ? /^([0-9,.]+)\s*↗$/ : /^←\s*([0-9,.]+)$/).exec(text.trim());
-  const amount = match?.[1]?.replace(/,/g, '');
+  const row = lane.locator('.vv-press');
+  if ((await row.getAttribute('aria-expanded')) === 'false') await row.click();
+  const text = await lane.locator('.vv-facts dl > div').filter({ hasText: outbound ? 'Can send' : 'Can receive' })
+    .locator('dd').innerText({ timeout: 5_000 });
+  const amount = text.trim().replace(/,/g, '');
   if (!amount || !/^\d+(?:\.\d+)?$/.test(amount)) throw new Error(`INVALID_RENDERED_ACCOUNT_CAPACITY:${text}`);
   return Number(amount);
 }

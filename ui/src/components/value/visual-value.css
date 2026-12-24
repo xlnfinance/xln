@@ -1,7 +1,7 @@
-.vv, .vv-bar, .vv-legend, .vv-group {
-  --vv-secured: light-dark(#0c7a50, #37b483);
-  --vv-risk: light-dark(#5b4bb7, #9b8cf2);
-  --vv-owe: light-dark(#1c3557, #6890c4);
+.vv, .vv-bar, .vv-line, .vv-legend, .vv-group, .vv-key {
+  --vv-secured: var(--coll);
+  --vv-risk: var(--risk);
+  --vv-owe: var(--debt);
   --vv-credit: light-dark(#c9c9ce, #4a4a4a);
   --vv-control: light-dark(#e9e9ec, #303030);
   --vv-behind: var(--surface-solid);
@@ -90,6 +90,13 @@ rect.vv-owe { fill: var(--vv-owe); }
 
 .vv-legend { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-2); font: 400 12px/16px var(--font-ui); }
 .vv-legend > i { flex: none; box-sizing: border-box; height: 5px; border: solid var(--ink-2); border-width: 0 1px 1px; }
+.vv-key { display: flex; flex-wrap: wrap; gap: 8px 16px; color: var(--ink-2); font-size: 12px; line-height: 16px; }
+.vv-key i { display: inline-block; width: 12px; height: 8px; margin-right: 8px; border-radius: 2px; }
+.vv-key .vv-secured { background: var(--vv-secured); }
+.vv-key .vv-risk { background: var(--vv-risk); }
+.vv-key .vv-owe { background: var(--vv-owe); }
+.vv-key .vv-room { background: linear-gradient(var(--vv-credit) 0 0) center / 100% 2px no-repeat; }
+.vv-key .vv-moving { background: repeating-linear-gradient(90deg, transparent 0 2px, var(--vv-secured) 2px 4px); }
 .vv-steps { display: flex; }
 .vv-legend button { min-width: 24px; height: 24px; margin: 0; padding: 0 6px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; cursor: pointer; }
 @media (hover: hover) { .vv-legend button:hover { background: var(--vv-control); color: var(--ink); } }
@@ -108,9 +115,10 @@ rect.vv-owe { fill: var(--vv-owe); }
   .vv-press { grid-template-columns: minmax(0, 1fr) auto 30px; row-gap: 8px; padding: 12px 0; }
   .vv .vv > .vv-press { padding: 10px 0; }
   .vv-press > .vv-bar { grid-area: 2 / 1 / auto / -1; margin-left: 0; }
-  .vv-press > .vv-bar:empty { display: none; }
+  /* It keeps its width, by which a bar that gets money later is measured. */
+  .vv-press > .vv-bar:empty { height: 0; margin-top: -8px; }
   .vv[data-picture] > .vv-press > .vv-bar { margin-left: 44px; }
-  .vv-facts { padding: 0 0 16px; }
+  .vv-facts { padding: 8px 0 16px; }
   .vv[data-picture] > .vv-state > .vv-facts { padding-left: 44px; }
   .vv-state dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .vv[data-size='total'] > .vv-press { grid-template-columns: minmax(0, 1fr) 30px; row-gap: 0; }
@@ -118,6 +126,6 @@ rect.vv-owe { fill: var(--vv-owe); }
   .vv[data-size='total'] > .vv-state > .vv-facts { padding: 12px 0 16px; }
 }
 @media (max-width: 840px) {
-  .vv-group { display: flex; justify-content: space-between; margin-top: 24px; }
+  .vv-group { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; margin-top: 24px; }
   .vv-legend button { min-width: 36px; height: 44px; margin-block: -10px; }
 }

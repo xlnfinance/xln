@@ -2,7 +2,9 @@ import { useEffect, useMemo, useReducer, useState } from 'react';
 import type { PaymentRouteQuote } from '@xln/core/node/api/payments/command';
 import type { TokenDecimals } from '@xln/core/account/tx/units';
 import { loadHubDirectory } from '$lib/utils/onboarding/hub-directory';
-import { DeltaBar } from '../components/Bars';
+import { accountNetBalance } from '@xln/frontend/lib/utils/ui/accountBalance';
+import { position } from '../components/rcpan/position';
+import { LineBar } from '../components/value/VisualValue';
 import { peekXLN } from '../runtime/xln-loader';
 import { resolveSiteBase } from '../runtime/http';
 import { HUB_SAMPLE_MS, hubSamples, type HubSample } from '../runtime/financial/route-capacity';
@@ -136,7 +138,8 @@ export function PaymentRoutes({
               return (
                 <span key={from + to} className="pay-link-capacity" data-testid="pay-hub-capacity">
                   <span>{nameOf(from)} → {nameOf(to)}</span>
-                  <DeltaBar derived={sample.derived} tokenId={tokenId} />
+                  <LineBar position={position({ derived: sample.derived, signed: accountNetBalance(sample.derived) }, false)}
+                    format={value => formatAmount(value, decimals)} />
                   <span>≈ {formatAmount(sample.derived.outCapacity, decimals)} {symbol}</span>
                 </span>
               );
