@@ -20,7 +20,7 @@ test('an asset without a price shows its amount and no dollar estimate', async (
   const row = (tokenId: number, reserve: bigint): string => {
     const total = { tokenId, onchain: 0n, reserve, pending: 0n, secured: 0n, risk: 0n, receivable: 0n, owed: 0n } as TokenTotals;
     return renderToStaticMarkup(
-      <TokenRow total={total} lending={0n} wallet={{ accounts: [] } as unknown as WalletView} first open={false} onToggle={() => {}} onAccount={() => {}} />,
+      <TokenRow total={total} lending={0n} wallet={{ accounts: [] } as unknown as WalletView} open={false} onToggle={() => {}} onAccount={() => {}} />,
     );
   };
   expect(row(2, 10n ** 18n)).toContain('≈ $');
