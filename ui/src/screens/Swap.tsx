@@ -663,15 +663,14 @@ export function Swap() {
         }
       />
 
-      <div className="two-col pay">
-        <div className="stack">
+      <div className="form-page">
+        <div className="card form">
           <div className="field">
             <div className="field-head">
               <span>You pay</span>
               <button
                 type="button"
                 className="btn quiet num"
-                style={{ fontSize: 12 }}
                 disabled={giveSpendable <= 0n}
                 onClick={() => setGiveText(amountInputText(giveSpendable, giveMeta.decimals))}
               >
@@ -760,7 +759,7 @@ export function Swap() {
             <div className="field-row">
               <input
                 className="input big"
-                style={{ color: 'var(--accent-2)' }}
+
                 placeholder={
                   impliedWantText
                     ? amountInputText(parseAmount(impliedWantText, wantMeta.decimals), wantMeta.decimals).replace(
@@ -806,7 +805,7 @@ export function Swap() {
 
           {hubs.length > 1 && (
             <div className="field">
-              <span className="field-label">Hub</span>
+              <span className="field-label">Account with the hub</span>
               <Picker
                 label="Hub"
                 testId="swap-hub"
@@ -1034,7 +1033,7 @@ export function Swap() {
             />
           ) : null}
           {disabledReason || missing ? (
-            <p className="note" style={disabledReason && giveText ? { color: 'var(--dispute)' } : undefined} role="status" data-testid="swap-disabled-reason">
+            <p className="note" role="status" data-testid="swap-disabled-reason">
               {disabledReason ?? missing}
             </p>
           ) : null}
@@ -1074,109 +1073,19 @@ export function Swap() {
             {submitting ? 'Placing…' : prepared ? `Swap ${giveMeta.symbol} for ${wantMeta.symbol}` : 'Swap'}
           </button>
 
-          {hub && giveToken ? (
-            <div className="card">
-              <h3 className="caps">Your account with {hub.label}</h3>
-              <VisualValue
-                name={giveMeta.symbol}
-                value={formatMoney(giveToken.signed, giveMeta.decimals)}
-                picture={<TokenMark tokenId={giveTokenId} size={22} catalog={sourceTokens.catalog} />}
-                position={tokenPosition(giveToken, hub, sourceTokens.catalog)}
-                native={{ position: cappedPosition(giveToken, hub.disputed, hub.creditorPolicy ?? null), format: value => formatLimit(value, giveMeta.decimals) }}
-                testId="swap-account-balance"
-              />
-            </div>
-          ) : null}
-
-          {hub && (mode === 'same' || crossMarket) ? (
-            <div className="mobile-only card">
-              <div className="sect" style={{ marginTop: 0 }}>
-                <h3 className="caps">Book</h3>
-                <button type="button" className="more" onClick={() => setShowBook(value => !value)}>
-                  {showBook ? 'Hide' : 'Show'}
-                </button>
-              </div>
-              {showBook ? (
-                <Orderbook
-                  book={book}
-                  metadata={bookMetadata}
-                  hubLabel={bookHubLabel}
-                  hubId={bookHubId}
-                  relayUrl={bookRelayUrl}
-                  {...(crossLabel ? { marketLabel: crossLabel } : {})}
-                  onPick={level => pickPrice(level.priceTicks)}
-                />
-              ) : null}
-            </div>
-          ) : null}
-
-          {crossOrders.length + waitingRows.length > 0 && (
-            <div data-testid="cross-orders">
-              <div className="sect">
-                <h3 className="caps">Cross-network orders</h3>
-              </div>
-              <CrossSwapGas
-                wallet={wallet}
-                entityIds={crossOrders
-                  .flatMap(order => [order.give.entityId, order.receive.entityId])
-                  .filter(entityId => entityId && !formEntities.includes(entityId))}
-              />
-              {waitingRows.map(order => (
-                <WaitingOrderRow
-                  key={order.orderId}
-                  order={order}
-                  wallet={wallet}
-                  networkLabel={networkLabel}
-                />
-              ))}
-              {crossOrders.map(order => (
-                <CrossOrderRow
-                  key={order.orderId}
-                  order={order}
-                  names={wallet.names}
-                  networkLabel={networkLabel}
-                />
-              ))}
-            </div>
-          )}
-
-          {mine.length + waitingHubs.length > 0 && (
-            <div data-testid="own-orders">
-              <div className="sect">
-                <h3 className="caps">Your open orders</h3>
-                <Link className="more" to="/activity">Filled orders</Link>
-              </div>
-              {mine.map(order => (
-                <OwnOrderRow
-                  key={`${order.counterpartyId}-${order.offerId}`}
-                  order={order}
-                  entityId={wallet.entityId}
-                  hub={wallet.names.get(order.counterpartyId) || 'the hub'}
-                  sending={cancelingId === order.offerId}
-                  onCancel={() => void cancel(order.counterpartyId, order.offerId)}
-                />
-              ))}
-              {waitingHubs.map(({ counterpartyId, since, queued }) => (
-                <p key={counterpartyId} className="note" data-testid="hub-queue">
-                  {queued === 1 ? 'One more command waits' : `${queued} more commands wait`} until{' '}
-                  {wallet.names.get(counterpartyId) || 'the hub'} signs the last one, sent at {formatMoment(since)}.
-                </p>
-              ))}
-            </div>
-          )}
         </div>
 
-        <div className="aside desktop-only">
+        <div className="form-side">
           {hub && (mode === 'same' || crossMarket) ? (
-            <div className="card">
-              <div className="sect" style={{ marginTop: 0 }}>
-                <h3 className="caps">Book</h3>
-                <button type="button" className="more" onClick={() => setShowBook(value => !value)}>
+            <section>
+              <div className="sect">
+                <h3>Book</h3>
+                <button type="button" className="btn" onClick={() => setShowBook(value => !value)}>
                   {showBook ? 'Hide' : 'Show'}
                 </button>
               </div>
               {showBook ? (
-                <Orderbook
+                <div className="card"><Orderbook
                   book={book}
                   metadata={bookMetadata}
                   hubLabel={bookHubLabel}
@@ -1184,14 +1093,14 @@ export function Swap() {
                   relayUrl={bookRelayUrl}
                   {...(crossLabel ? { marketLabel: crossLabel } : {})}
                   onPick={level => pickPrice(level.priceTicks)}
-                />
+                /></div>
               ) : null}
-            </div>
+            </section>
           ) : null}
           {mode === 'cross' ? (
-            <div className="card">
-              <h3 className="caps">What happens</h3>
-              <div className="tl">
+            <section>
+              <div className="sect"><h3>What happens</h3></div>
+              <div className="card tl">
                 <div className="ev">
                   <div className="t">1 · {wallet.jurisdiction || 'here'}</div>
                   <div className="s">
@@ -1214,7 +1123,80 @@ export function Swap() {
                   </div>
                 </div>
               </div>
-            </div>
+            </section>
+          ) : null}
+          {crossOrders.length + waitingRows.length > 0 && (
+            <section data-testid="cross-orders">
+              <div className="sect">
+                <h3>Cross-network orders</h3>
+              </div>
+              <div className="card orders">
+              <CrossSwapGas
+                wallet={wallet}
+                entityIds={crossOrders
+                  .flatMap(order => [order.give.entityId, order.receive.entityId])
+                  .filter(entityId => entityId && !formEntities.includes(entityId))}
+              />
+              {waitingRows.map(order => (
+                <WaitingOrderRow
+                  key={order.orderId}
+                  order={order}
+                  wallet={wallet}
+                  networkLabel={networkLabel}
+                />
+              ))}
+              {crossOrders.map(order => (
+                <CrossOrderRow
+                  key={order.orderId}
+                  order={order}
+                  names={wallet.names}
+                  networkLabel={networkLabel}
+                />
+              ))}
+              </div>
+            </section>
+          )}
+
+          {mine.length + waitingHubs.length > 0 && (
+            <section data-testid="own-orders">
+              <div className="sect">
+                <h3>Your open orders</h3>
+                <Link className="more" to="/activity">Filled orders</Link>
+              </div>
+              <div className="card orders">
+              {mine.map(order => (
+                <OwnOrderRow
+                  key={`${order.counterpartyId}-${order.offerId}`}
+                  order={order}
+                  entityId={wallet.entityId}
+                  hub={wallet.names.get(order.counterpartyId) || 'the hub'}
+                  sending={cancelingId === order.offerId}
+                  onCancel={() => void cancel(order.counterpartyId, order.offerId)}
+                />
+              ))}
+              {waitingHubs.map(({ counterpartyId, since, queued }) => (
+                <p key={counterpartyId} className="note" data-testid="hub-queue">
+                  {queued === 1 ? 'One more command waits' : `${queued} more commands wait`} until{' '}
+                  {wallet.names.get(counterpartyId) || 'the hub'} signs the last one, sent at {formatMoment(since)}.
+                </p>
+              ))}
+              </div>
+            </section>
+          )}
+          {hub && giveToken ? (
+            <section>
+              <div className="sect"><h3>Your account with {hub.label}</h3></div>
+              <div className="card">
+              <VisualValue
+                name={giveMeta.symbol}
+                value={formatMoney(giveToken.signed, giveMeta.decimals)}
+                picture={<TokenMark tokenId={giveTokenId} size={22} catalog={sourceTokens.catalog} />}
+                position={tokenPosition(giveToken, hub, sourceTokens.catalog)}
+                native={{ position: cappedPosition(giveToken, hub.disputed, hub.creditorPolicy ?? null), format: value => formatLimit(value, giveMeta.decimals) }}
+                testId="swap-account-balance"
+              />
+              </div>
+            </section>
           ) : null}
           {hubs.length === 0 && (
             <div className="card">

@@ -42,7 +42,7 @@
 	border-radius: 0;
 	background: none;
 }
-.ledger-app .form .field {
+.ledger-app :is(.form, .form-side) .field {
 	gap: var(--gap-label);
 	padding: 0;
 	border: 0;
@@ -76,7 +76,7 @@
 	min-width: 0;
 	max-width: none;
 }
-.ledger-app .form :is(.input, .field > .picker, .field-row > .picker) {
+.ledger-app :is(.form, .form-side) :is(.input, .field > .picker, .field-row > .picker) {
 	min-height: var(--press);
 	margin: 0;
 	padding: 0 var(--s3);
@@ -94,6 +94,11 @@
 	outline: 2px solid var(--ink);
 	outline-offset: -2px;
 }
+.form .field-row > .muted {
+	flex: none;
+	color: var(--ink-2);
+	font-size: 14px;
+}
 .form .field-row > .picker > svg:last-child {
 	margin-left: auto;
 }
@@ -101,8 +106,24 @@
 	white-space: normal;
 	overflow-wrap: anywhere;
 }
-.form .segc {
-	padding: 0;
+.ledger-app .form .card.tight {
+	gap: 0;
+}
+.form .flip {
+	margin: calc(var(--gap-value) * -0.5) 0;
+}
+.form .flip button {
+	border-radius: var(--radius-s);
+	background: var(--surface-3);
+	box-shadow: none;
+	color: var(--ink);
+}
+
+.ledger-app .card.orders {
+	padding-block: var(--s1);
+}
+.orders > .row + .row {
+	border-top: 1px solid var(--line);
 }
 
 /* Rows of figures: what is asked at the left, the number at the right. */
@@ -134,7 +155,14 @@
 	font-weight: 600;
 	text-align: right;
 }
-.figures > .note {
+.orders :is(.t, .s) {
+	overflow: visible;
+	white-space: normal;
+}
+.form-side > section > .disclosure {
+	margin-top: var(--gap-value);
+}
+.figures > :is(.note, .loading) {
 	margin: 0;
 	padding: 10px 0;
 }
