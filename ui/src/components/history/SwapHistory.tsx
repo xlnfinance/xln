@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import type { RuntimeAdapterSwapHistoryPage } from '@xln/core/node/api/runtime-adapter/types';
 import { useAdapterRead } from '../../runtime/hooks';
 import { useApp } from '../../runtime/store';
-import { formatMoney } from '../../runtime/format';
+import { formatExactMoney } from '../../runtime/format';
 import { getTokenMeta } from '../../runtime/token-meta';
 import { displayEntityName } from '../../runtime/views';
 import { HistoryError } from './HistoryError';
@@ -13,20 +13,21 @@ type Order = HistoryPage['items'][number];
 const amount = (value: bigint | null, tokenId: number): string => {
   if (value === null) return 'Not recorded';
   const token = getTokenMeta(tokenId);
-  return `${formatMoney(value, token.decimals, token.decimals)} ${token.symbol}`;
+  return `${formatExactMoney(value, token.decimals)} ${token.symbol}`;
 };
 
 function OrderRecord({ order }: { order: Order }) {
   const proMode = useApp(s => s.proMode);
+  const filled = order.resolves.reduce((sum, fill) => sum + fill.giveAmount, 0n);
   return <details className="card" data-testid="swap-history-order">
     <summary>
       <strong>{getTokenMeta(order.giveTokenId).symbol} → {getTokenMeta(order.wantTokenId).symbol}</strong>
-      <span className="note"> · {order.closed ? 'Closed' : order.cancelRequested ? 'Cancellation requested' : 'Open'} · {order.resolves.length} executions</span>
+      <span className="note"> · {order.closed ? 'Closed' : order.cancelRequested ? 'Cancellation requested' : 'Open'} · {order.resolves.length} {order.resolves.length === 1 ? 'execution' : 'executions'}</span>
     </summary>
     <div className="kv"><span className="k">Requested</span><span className="v num">{amount(order.originalGiveAmount, order.giveTokenId)} → {amount(order.originalWantAmount, order.wantTokenId)}</span></div>
     {order.liveGiveAmount !== null && <div className="kv"><span className="k">Remaining</span><span className="v num">{amount(order.liveGiveAmount, order.giveTokenId)}</span></div>}
     {order.resolves.map((fill, index) => <div key={`${fill.height}:${index}`} className="card">
-      <div className="caps">{fill.cancelRemainder ? 'Remainder cancelled' : 'Execution'}{proMode ? ` · frame #${fill.height}` : ''}</div>
+      <div className="caps">{fill.cancelRemainder && filled < order.originalGiveAmount ? 'Remainder cancelled' : 'Execution'}{proMode ? ` · frame #${fill.height}` : ''}</div>
       <div className="kv"><span className="k">Gave</span><span className="v num" data-field="gave" data-amount={fill.giveAmount.toString()}>{amount(fill.giveAmount, order.giveTokenId)}</span></div>
       <div className="kv"><span className="k">Received</span><span className="v num" data-field="received" data-amount={fill.wantAmount.toString()}>{amount(fill.wantAmount, order.wantTokenId)}</span></div>
       {fill.feeAmount > 0n && <div className="kv"><span className="k">Fee</span><span className="v num" data-field="fee" data-amount={fill.feeAmount.toString()}>{amount(fill.feeAmount, order.wantTokenId)}</span></div>}

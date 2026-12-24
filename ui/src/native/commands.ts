@@ -3,7 +3,7 @@ import { nativeAmountText, nativeLimitAmounts } from './amount';
 import { nativePaymentRequest, nativeInvoiceJurisdictionKeys } from './payment-request';
 import { loadStackJurisdictions } from '../runtime/hosted';
 import type { WalletView } from '../runtime/views';
-import { PRICE_DECIMALS, formatMoney, parseAmount } from '../runtime/format';
+import { PRICE_DECIMALS, formatExactMoney, formatMoney, parseAmount } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
 import {
   eligibleRoutes,
@@ -60,7 +60,7 @@ const amount = (command: Record<string, unknown>, token: number): bigint => {
   return value;
 };
 const money = (value: bigint, token: number): string =>
-  `${formatMoney(value, getTokenMeta(token).decimals, getTokenMeta(token).decimals).replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1')} ${getTokenMeta(token).symbol}`;
+  `${formatExactMoney(value, getTokenMeta(token).decimals)} ${getTokenMeta(token).symbol}`;
 
 async function payment(command: Record<string, unknown>, wallet: WalletView) {
   const target = text(command, 'recipient').toLowerCase();

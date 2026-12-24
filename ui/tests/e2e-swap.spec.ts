@@ -203,6 +203,7 @@ async function swapAndLock(page: Page, screenshot: string) {
   await expect(history).toHaveCount(1);
   await history.locator('summary').click();
   await expect(history).not.toContainText('Not recorded');
+  await expect(history).not.toContainText('Remainder cancelled');
   await expect(history.locator('[data-field="gave"]')).toHaveAttribute('data-amount', debit.toString());
   const gross = BigInt((await history.locator('[data-field="received"]').getAttribute('data-amount')) ?? '-1');
   const fee = BigInt((await history.locator('[data-field="fee"]').getAttribute('data-amount')) ?? '0');

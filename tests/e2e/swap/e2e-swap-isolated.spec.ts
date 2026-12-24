@@ -1690,7 +1690,7 @@ test.describe('E2E Swap Isolated Flow', () => {
           const orders = history.getByTestId('swap-history-order');
           await expect(orders).toHaveCount(2);
           for (const order of await orders.all()) {
-            await expect(order.locator('summary')).toContainText('Closed · 1 executions');
+            await expect(order.locator('summary')).toContainText('Closed · 1 execution');
             await order.locator('summary').click();
           }
           for (const [give, want] of peer.amounts) {

@@ -1,6 +1,6 @@
 import type { RuntimeActivityEvent } from '@xln/core/node/api/public/runtime-module';
 import { requireAdapter } from '../runtime/adapter';
-import { formatMoney } from '../runtime/format';
+import { formatExactMoney, formatMoney } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
 import { walletMovements } from '../runtime/financial/movement-projection';
 import { USER_ACTIVITY_TYPES } from '../runtime/financial/movements';
@@ -53,7 +53,7 @@ export async function walletOrders(wallet: WalletView, accountId: unknown, curso
   const amount = (value: bigint | null, tokenId: number): string => {
     if (value === null) return 'Not recorded';
     const meta = getTokenMeta(tokenId);
-    return `${formatMoney(value, meta.decimals, meta.decimals).replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1')} ${meta.symbol}`;
+    return `${formatExactMoney(value, meta.decimals)} ${meta.symbol}`;
   };
   return {
     nextCursor: page.nextCursor ?? null,
