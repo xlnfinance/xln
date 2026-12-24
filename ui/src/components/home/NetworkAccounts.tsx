@@ -53,12 +53,14 @@ export function NetworkAccounts({ wallet, network, showZero }: { wallet: WalletV
   return (
     <section data-testid="home-network-accounts" data-network={name} aria-label={`Accounts on ${name}`}>
       <ValueHead title={`Accounts on ${name}`} mark={<NetworkMark name={name} size={20} />} {...(sums ? { sum: formatUsd(usd) } : {})} scale={sums} />
-      {accounts.map(account => (
-        <AccountCard
-          key={account.counterpartyId} wallet={{ entityId, signerId, jurisdiction: name }} account={account} sums={sums} shows={() => showZero}
-          elsewhere={{ catalog: tokens.catalog, enter: () => switchTo(entityId) }}
-        />
-      ))}
+      <div className="hold-card">
+        {accounts.map(account => (
+          <AccountCard
+            key={account.counterpartyId} wallet={{ entityId, signerId, jurisdiction: name }} account={account} sums={sums} shows={() => showZero}
+            elsewhere={{ catalog: tokens.catalog, enter: () => switchTo(entityId) }}
+          />
+        ))}
+      </div>
       {places.accounts && tokens.error ? <p className="note" role="status">{tokens.error}</p> : null}
       {places.accounts ? <p className="note">{`The total above is of ${wallet.jurisdiction}, without these Accounts.`}</p> : null}
       {total > accounts.length ? <p className="note">{`${accounts.length} of ${total} Accounts on ${name} are shown. Choose this network to see all of them.`}</p> : null}

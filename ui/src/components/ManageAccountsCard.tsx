@@ -132,11 +132,15 @@ export function ManageAccountsCard({ wallet }: { wallet: WalletView }) {
 				</div>
 			</div>
 			<ValueHead title="All Accounts" sum={formatUsd(sum)} legend />
-			{visible.map(account => (
-				<div key={account.counterpartyId} data-testid="manage-account-row">
-					<AccountCard wallet={wallet} account={account} sums shows={() => false} />
+			{visible.length > 0 ? (
+				<div className="hold-card">
+					{visible.map(account => (
+						<div key={account.counterpartyId} data-testid="manage-account-row">
+							<AccountCard wallet={wallet} account={account} sums shows={() => false} />
+						</div>
+					))}
 				</div>
-			))}
+			) : null}
 			{visible.length === 0 && !wallet.loading && !lookup.loading ? (
 				<p className="note" style={{ padding: '8px 0' }}>
 					{totalItems === 0 ? 'No Accounts yet.' : 'No loaded account matches that filter.'}

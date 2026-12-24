@@ -93,12 +93,14 @@ export function Holdings({ wallet, showZero, onOpenAccount }: { wallet: WalletVi
   return (
     <>
       <Group id="accounts" title="Accounts" sum={places.accounts ? accountsUsd : null} legend={legend === 'accounts'}>
-        {wallet.accounts.map(account => (
-          <AccountCard key={account.counterpartyId} wallet={wallet} account={account} sums={places.accounts} shows={shows} />
-        ))}
-        <button type="button" className="hold-card hold-add" onClick={onOpenAccount} data-testid="home-open-account">
-          <Icon name="plus" size={16} />Open an Account
-        </button>
+        <div className="hold-card">
+          {wallet.accounts.map(account => (
+            <AccountCard key={account.counterpartyId} wallet={wallet} account={account} sums={places.accounts} shows={shows} />
+          ))}
+          <button type="button" className="hold-add" onClick={onOpenAccount} data-testid="home-open-account">
+            <Icon name="plus" size={16} />Open an Account
+          </button>
+        </div>
       </Group>
       {networks.map(network => <NetworkAccounts key={network.entityId} wallet={wallet} network={network} showZero={showZero} />)}
       {places.reserve ? (

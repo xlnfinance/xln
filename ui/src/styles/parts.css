@@ -136,9 +136,6 @@
 
 /* ---------- accounts ---------- */
 
-.accounts-list > div:last-of-type > .hold-card {
-	margin-bottom: 0;
-}
 .accounts-find {
 	display: flex;
 	flex-wrap: wrap;

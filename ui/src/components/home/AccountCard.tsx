@@ -88,7 +88,7 @@ export function AccountCard({ wallet, account, sums, shows, elsewhere }: {
   const limit = account.creditorPolicy?.usdCreditLimitMinor ?? null;
   const rows = tokensOf(account, claims, shows);
   return (
-    <article className="hold-card" data-testid={elsewhere ? 'network-account-row' : 'account-row'} data-counterparty-id={account.counterpartyId}>
+    <article data-testid={elsewhere ? 'network-account-row' : 'account-row'} data-counterparty-id={account.counterpartyId}>
       {sums ? (
         <VisualValue
           size="account" name={account.label} picture={picture} tag={tag} sub={sub}
