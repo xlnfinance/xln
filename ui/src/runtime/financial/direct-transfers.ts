@@ -24,6 +24,7 @@ export type DirectTransfer = {
 };
 
 const KEY = 'xln-ui-direct-transfers';
+const ASK_AGAIN_MS = 15_000;
 const OUTCOME = {
 	sent: { tone: 'inflight', state: 'confirming' },
 	confirmed: { tone: 'settled', state: 'done' },
@@ -149,10 +150,15 @@ export function useDirectTransfers(entityId: string | null): readonly DirectTran
 	const all = useSyncExternalStore(subscribe, readTransfers, readTransfers);
 	const own = useMemo(() => all.filter(transfer => transfer.entityId === normalizeId(entityId)), [all, entityId]);
 	const open = own.some(transfer => transfer.state === 'sent');
-	// The page may have closed between the broadcast and the receipt.
+	// The page may have closed between the broadcast and the receipt, and a block may still be missing when it opens again.
 	useEffect(() => {
 		if (!open || !entityId) return;
-		confirmDirectTransfers(entityId).catch(error => console.error('[direct-transfers] the chain did not answer', error));
+		const ask = (): void => {
+			confirmDirectTransfers(entityId).catch(error => console.error('[direct-transfers] the chain did not answer', error));
+		};
+		ask();
+		const timer = setInterval(ask, ASK_AGAIN_MS);
+		return () => clearInterval(timer);
 	}, [open, entityId]);
 	return own;
 }
