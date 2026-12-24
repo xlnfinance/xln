@@ -1,6 +1,79 @@
 {
   "releases": [
     {
+      "title": "A company can replace its board",
+      "date": "2026-12-24",
+      "changes": [
+        {
+          "text": "A new board takes over as soon as the chain confirms it. Before, the company could stop signing for good.",
+          "commit": "9e3a7dc800f88d4753b44ec382b61459d1244e1b"
+        },
+        {
+          "text": "A member who was away, lost a device or just joined gets the company’s books from the other members.",
+          "commit": "345fd47f26d9e3b61b81028c51a3a9b64f5e8d0e"
+        },
+        {
+          "text": "The wallet opens after a network reset even when it is open in another tab.",
+          "commit": "4ded7648620a8abda378fb9128358b006190ee5a"
+        },
+        {
+          "text": "The wallet no longer shows an alarm while it simply opens.",
+          "commit": "20a38d6df1a2cf68aa5d607a2a21a6be10f14517"
+        },
+        {
+          "text": "The list of hubs and the fee consent of the classic wallet are readable.",
+          "commit": "b98fda607acd36a08e069e5d1288c96021894ea3"
+        },
+        {
+          "text": "The releases page works again, and the market cap lists only registered companies.",
+          "commit": "7277641ed065362acd8a330082cf262ae5a9a714"
+        }
+      ],
+      "votes": [
+        {
+          "question": "How does a company get a new board?",
+          "outcome": "All five chose the board that the chain itself announces, and all five wanted absent members to catch up in the same release.",
+          "record": "docs/agentic/votes/2026-12-24-board.md",
+          "seats": [
+            {
+              "model": "Claude Opus 5.6",
+              "quote": "The board bytes arrive with the event that makes them binding, so every seat and both engines derive the same switch without anyone's local memory."
+            },
+            {
+              "model": "Claude Opus 5.5",
+              "quote": "The chain is the only authority every seat already observes."
+            },
+            {
+              "model": "GLM 5.4",
+              "quote": "A makes the proposer's device a single point of failure (lost → the company never signs again); with a hash, seats vote blind."
+            },
+            {
+              "model": "Grok 4.7",
+              "quote": "A wallet-local board plus `boardHandover` is why replacement already bricks the company"
+            },
+            {
+              "model": "Kimi K3.1 Pro",
+              "quote": "If every book-holder refuses, E cannot recover private books."
+            }
+          ]
+        }
+      ],
+      "problems": [
+        {
+          "text": "The wallets offered a new board, but nothing completed the change. Found by reading the whole path before the release.",
+          "link": "https://github.com/xlnfinance/xln/blob/main/docs/agentic/votes/2026-12-24-board.md"
+        },
+        {
+          "text": "The reviewers refused the shared books several times: in rare cases a member could sign two different frames or wait for ever. Each case is now a test.",
+          "link": "https://github.com/xlnfinance/xln/commit/2744e02e18dcf4d415aee10a4ce97ada33c32cf5"
+        },
+        {
+          "text": "Two public pages were broken on the live site and no check noticed. The check now opens every public page.",
+          "link": "https://github.com/xlnfinance/xln/commit/37ea219d7a7dc98c267daba2a89121859326cf21"
+        }
+      ]
+    },
+    {
       "title": "Swaps between networks survive a lost connection",
       "date": "2026-12-24",
       "changes": [
