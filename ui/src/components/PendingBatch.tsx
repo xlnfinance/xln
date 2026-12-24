@@ -1,10 +1,10 @@
 import { requestBatchSpeedUp } from '../runtime/financial/batch-fees';
 import { requireAdapter } from '../runtime/adapter';
 import { BatchFeeWarning } from './BatchFeeWarning';
-import { GasNotice } from './GasNotice';
+import { GasNoticeView } from './GasNotice';
 import { useState } from 'react';
 import { useChainRead, useSubmission } from '../runtime/hooks';
-import type { JBatch, JFeeQuote } from '@xln/core/node/api/public/runtime-module';
+import type { JBatch, JFeeQuote, JGasCheck } from '@xln/core/node/api/public/runtime-module';
 import { Icon } from './Icons';
 import { useApp } from '../runtime/store';
 import { sendEntityTxs } from '../runtime/tx';
@@ -93,6 +93,9 @@ export function PendingBatch({ wallet, compact = false }: { wallet: WalletView; 
 	// batch did the same work, and until then everything else waits.
 	const replaced = state?.sentBatch?.terminalFailure ? state.sentBatch : null;
 	const feeRead = useChainRead<JFeeQuote>('j-fee', sentCount > 0 && !replaced ? wallet.entityId : null);
+	const gasRead = useChainRead<JGasCheck>('j-gas', replaced ? null : wallet.entityId);
+	// The network refused it for good, so only the person can go on: sign it again or take it away.
+	const refused = sentCount > 0 && gasRead.data?.failure?.final === true;
 	if (!mode || !batch) return null;
 	const chainId = wallet.frame?.activeEntity?.core?.config?.jurisdiction?.chainId;
 	const speedUpCost = feeRead.data ? formatFee(BigInt(feeRead.data.ceilingFeeWei), nativeGasAsset(chainId)) : '';
@@ -164,18 +167,20 @@ export function PendingBatch({ wallet, compact = false }: { wallet: WalletView; 
 						because signing it again would move that part twice. Otherwise sign it again.
 					</p>
 					{mode === 'draft' || !open ? <BatchItems items={batchItems(replaced.batch, wallet.entityId, wallet.names)} /> : null}
-					<div className="actions" style={{ marginTop: 12 }}>
-						<button type="button" className="btn primary" disabled={busy !== null || !commandReady} onClick={() => void run('sign-again')} data-testid="batch-sign-again">
-							{busy === 'sign-again' ? 'Signing…' : 'Sign again'}
-						</button>
-						<button type="button" className="btn ghost" disabled={busy !== null || !commandReady} onClick={() => void run('remove-sent')} data-testid="batch-remove-sent">
-							{busy === 'remove-sent' ? 'Removing…' : 'Remove'}
-						</button>
-					</div>
 				</div>
 			) : (
-				<GasNotice entityId={wallet.entityId} chainId={chainId} network={wallet.jurisdiction} paidBy="batch" />
+				<GasNoticeView read={gasRead} entityId={wallet.entityId} chainId={chainId} network={wallet.jurisdiction} paidBy="batch" />
 			)}
+			{replaced || refused ? (
+				<div className="actions" style={{ marginTop: 12 }}>
+					<button type="button" className="btn primary" disabled={busy !== null || !commandReady} onClick={() => void run('sign-again')} data-testid="batch-sign-again">
+						{busy === 'sign-again' ? 'Signing…' : 'Sign again'}
+					</button>
+					<button type="button" className="btn ghost" disabled={busy !== null || !commandReady} onClick={() => void run('remove-sent')} data-testid="batch-remove-sent">
+						{busy === 'remove-sent' ? 'Removing…' : 'Remove'}
+					</button>
+				</div>
+			) : null}
 			{sentCount > 0 ? <BatchFeeWarning read={feeRead} /> : null}
 			<div className="actions" style={{ marginTop: 12 }}>
 				{mode === 'draft' ? (
@@ -190,13 +195,13 @@ export function PendingBatch({ wallet, compact = false }: { wallet: WalletView; 
 					</>
 				) : null}
 				{/* A stalled sent batch blocks the draft behind it, so its fee control stays even while a draft waits. */}
-				{sentCount > 0 && !replaced ? (
+				{sentCount > 0 && !replaced && !refused ? (
 					<button type="button" className="btn ghost" disabled={busy !== null || !commandReady || feeRead.loading || Boolean(feeRead.error)} onClick={() => void run('rebroadcast')}>
 						{busy === 'rebroadcast' ? 'Signing…' : feeRead.data ? `Speed up · up to ${speedUpCost}` : 'Re-send'}
 					</button>
 				) : null}
 			</div>
-			{mode === 'draft' || !replaced ? (
+			{mode === 'draft' || !(replaced || refused) ? (
 				<p className="note" style={{ marginTop: 8 }}>
 					{mode === 'draft'
 						? `These go out together in one jurisdiction transaction. Nothing moves until you sign${withdraws ? '; a withdrawal cannot be undone' : ''}.${holdsDispute ? ' Clear removes everything except the steps of an open dispute.' : ''}`

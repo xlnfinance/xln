@@ -69,12 +69,16 @@ test('a missing fee names the coin of the network, the amount, the reason and th
       <MemoryRouter><GasNoticeView read={{ data, error: null }} entityId="0x11" chainId={chainId} network="Here" paidBy={paidBy} /></MemoryRouter>,
     );
   };
-  const failure = { message: 'insufficient funds for gas', failedAt: 1 };
+  const failure = { message: 'insufficient funds for gas', failedAt: 1, final: false };
   const tron = render(728126428, 'batch', { native: 5_000_000n, needed: 30_000_000n, failure, deadline: (Date.now() + 60_000) as JGasCheck['deadline'] });
   expect(tron).toContain('You have 5 TRX on Here');
   expect(tron).toContain('add at least 25 TRX');
   expect(tron).toContain('did not go through');
-  expect(tron).toContain('Your answer to the dispute must reach the network before');
+  expect(tron).toContain('The answer or claim in this batch must reach the network before');
+  // After a final refusal nothing sends the batch again, so the notice must not promise it.
+  const refused = render(1, 'batch', { failure: { ...failure, final: true } });
+  expect(refused).toContain('The network refused this batch');
+  expect(refused).not.toContain('tries again');
   expect(tron.replaceAll('(ETH, or TRX on Tron)', '')).not.toContain('ETH');
   const empty = render(1, 'batch', { needed: 10n ** 15n });
   expect(empty).toContain('You have no ETH on Here');

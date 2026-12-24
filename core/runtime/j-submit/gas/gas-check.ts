@@ -1,7 +1,7 @@
 import { ethers } from 'ethers';
 import { BLOCKCHAIN } from '../../../config/constants';
 import { isEntityActiveLeader } from '../../../entity/consensus/leader';
-import type { EntityReplica } from '../../../entity/types';
+import type { EntityReplica, EntityState } from '../../../entity/types';
 import type { JAdapter } from '../../../jurisdiction/adapter/types';
 import type { JBatch } from '../../../jurisdiction/machine/batch';
 import type { UnixMs } from '../../../protocol/units';
@@ -9,6 +9,7 @@ import type { SignedTransaction } from '../../../protocol/wire/tron-transaction'
 import { decodePreparedJWires, type PreparedJWires } from '../../decode/prepared-j-wire';
 import { listFailedReveals, type FailedReveal } from '../../registration/reveal-carrier';
 import type { RuntimeReplica } from '../../types';
+import { evidenceDeadlines } from '../evm/evidence-deadline';
 import { earliestResponseDeadline } from '../evm/evm-replacement';
 import { getMatchingJSubmitState } from '../j-submit-state';
 import { getLiveJAdapter } from '../live-jadapters';
@@ -25,9 +26,9 @@ export type JGasCheck = {
    */
   sponsored: boolean;
   chainError: string | null;
-  /** The last answer to the batch that is sent now, unless it only waits for the chain. */
-  failure: { message: string; failedAt: number } | null;
-  /** The end of the time to answer a dispute, when an answer waits in a batch. */
+  /** The last answer to the batch that is sent now, unless it only waits for the chain. After a final one nothing sends the batch again. */
+  failure: { message: string; failedAt: number; final: boolean } | null;
+  /** When the first answer, secret or reveal that waits in a batch stops counting. */
   deadline: UnixMs | null;
   failedReveals: FailedReveal[];
 };
@@ -75,6 +76,12 @@ const signedWires = (
   return null;
 };
 
+const firstDeadline = (state: EntityState, batches: readonly JBatch[]): UnixMs | null => {
+  const answer = earliestResponseDeadline(state, batches.flatMap(batch => batch.counterDisputes));
+  return batches.flatMap(batch => evidenceDeadlines(state, batch))
+    .reduce<UnixMs | null>((first, deadline) => first === null || deadline < first ? deadline : first, answer);
+};
+
 /** Copies what is committed. The caller holds the read lease, so nothing here waits for a network. */
 export const collectGasFacts = (env: RuntimeReplica, replica: EntityReplica): CommittedGasFacts => {
   const { state, signerId } = replica;
@@ -93,8 +100,8 @@ export const collectGasFacts = (env: RuntimeReplica, replica: EntityReplica): Co
     wires: adapter ? signedWires(env, replica, adapter) : null,
     gasUnits: gasUnitsOf(sent ? [sent] : batches),
     signerPays: ((sent ?? draft)?.externalTokenToReserve.length ?? 0) > 0,
-    failure: failure && !onlyWaits ? { message: failure.message, failedAt: failure.failedAt } : null,
-    deadline: earliestResponseDeadline(state, batches.flatMap(batch => batch.counterDisputes)),
+    failure: failure && !onlyWaits ? { message: failure.message, failedAt: failure.failedAt, final: failure === local?.terminalFailure } : null,
+    deadline: firstDeadline(state, batches),
     failedReveals: listFailedReveals(env, state),
   };
 };

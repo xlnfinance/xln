@@ -19,8 +19,8 @@ type Props = {
 
 const deadlineText = (deadline: number): string =>
   deadline > Date.now()
-    ? `Your answer to the dispute must reach the network before ${formatMoment(deadline)}.`
-    : `The time to answer the dispute ended at ${formatMoment(deadline)}.`;
+    ? `The answer or claim in this batch must reach the network before ${formatMoment(deadline)}. Later it does not count.`
+    : `The time for the answer or claim in this batch ended at ${formatMoment(deadline)}.`;
 
 /** The coin is compared with the cost before a person signs, and what holds signed work back is named. It never blocks a signature. */
 export function GasNoticeView({ read, entityId, chainId, network, paidBy, why, onLeave }: Props & {
@@ -62,7 +62,9 @@ export function GasNoticeView({ read, entityId, chainId, network, paidBy, why, o
       ) : null}
       {failure ? (
         <div className="note st-dispute" role="alert" data-testid="batch-failure">
-          The last attempt at {formatMoment(failure.failedAt)} did not go through. Your wallet tries again while it is open.
+          {failure.final
+            ? `The network refused this batch at ${formatMoment(failure.failedAt)}, so none of it was done. Nothing sends it again by itself.`
+            : `The last attempt at ${formatMoment(failure.failedAt)} did not go through. Your wallet tries again while it is open.`}
           <ErrorText message={failure.message} />
         </div>
       ) : null}
