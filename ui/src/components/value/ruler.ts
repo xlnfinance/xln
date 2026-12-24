@@ -1,45 +1,34 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
-import { create } from 'zustand';
 import { useApp } from '../../runtime/store';
-import type { Position } from '../rcpan/position';
-import { fit, reach, scaleOf, unitsPerPixel, type Report } from './scale';
+import { fit, unitsPerPixel } from './scale';
 
 /**
- * Every bar on the screen reports how far its money reaches, and all of them draw with the one answer.
- * The dollars for one pixel live in the settings, because a person can pin them.
+ * Every bar on the screen reports its money and its width, and all of them draw with the one answer.
+ * The answer lives in the settings as dollars for one pixel, because a person can pin it.
  */
-const reports = new Map<string, Report>();
-const useOrigin = create<{ debt: bigint; credit: boolean }>(() => ({ debt: 0n, credit: false }));
+const bars = new Map<string, { money: bigint; width: number }>();
 let waiting = false;
 
 function settle() {
   waiting = false;
-  if (reports.size === 0) return;
-  const { debt, credit, usdPerPx } = fit([...reports.values()]);
-  const origin = useOrigin.getState();
-  if (origin.debt !== debt || origin.credit !== credit) useOrigin.setState({ debt, credit });
-  useApp.getState().fitScale(usdPerPx);
+  useApp.getState().fitScale(fit([...bars.values()]));
 }
 
 /** One answer for all bars of a commit, before the browser paints them. */
-function report(id: string, bar: Report | null) {
-  if (bar) reports.set(id, bar);
-  else reports.delete(id);
+function changed() {
   if (!waiting) queueMicrotask(settle);
   waiting = true;
 }
 
 useApp.subscribe((now, before) => {
-  if (now.scaleMode === 'auto' && before.scaleMode !== 'auto') settle();
+  if (now.scaleMode === 'auto' && before.scaleMode !== 'auto') changed();
 });
 
 export const useUnitsPerPixel = () => unitsPerPixel(useApp(s => s.usdPerPx));
 
-export function useRuler(position: Position) {
-  const id = useId();
+export function useWidth() {
   const root = useRef<HTMLSpanElement>(null);
   const [width, setWidth] = useState(0);
-  const { debt, money, credit } = reach(position);
   useLayoutEffect(() => {
     const element = root.current;
     if (!element) return;
@@ -49,10 +38,18 @@ export function useRuler(position: Position) {
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
+  return { root, width };
+}
+
+export function useOnRuler(money: bigint, width: number) {
+  const id = useId();
   useLayoutEffect(() => {
     if (width === 0) return;
-    report(id, { debt, money, credit, width });
-    return () => report(id, null);
-  }, [id, debt, money, credit, width]);
-  return { root, scale: scaleOf(useUnitsPerPixel(), useOrigin(), width) };
+    bars.set(id, { money, width });
+    changed();
+    return () => {
+      bars.delete(id);
+      changed();
+    };
+  }, [id, money, width]);
 }

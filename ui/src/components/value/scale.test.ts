@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { catalog, lane } from '../../testing/account';
 import { niceUsdPerPx } from '../../runtime/bar-scale';
 import { accountPosition, addPositions, cashPosition, claimPosition, USD_UNIT, usdText, type Position } from '../rcpan/position';
-import { fit, legendStep, nextScale, pixel, reach, roundStep, scaleOf, segments, ticks, tickStep, unitsPerPixel } from './scale';
+import { barMoney, closedBar, fit, length, longStep, nextScale, notches, openedBar, roundStep, unitsPerPixel } from './scale';
 
 const USDC = 1_000_000n;
 const near = (actual: number, expected: number) => expect(Math.abs(actual - expected)).toBeLessThan(0.01);
@@ -11,11 +11,11 @@ const row = (terms: Parameters<typeof lane>[1], tokenId = 1, disputed = false) =
 const held = row({ collateral: 450n * USDC, ondelta: 450n * USDC, offdelta: 100n * USDC, rightCreditLimit: 10_000n * USDC });
 const debt = row({ offdelta: -15n * USDC, leftCreditLimit: 100n * USDC });
 const weth = cashPosition(2, 10n ** 17n, 0n, catalog)!;
+const total = addPositions([held, debt, weth]);
 
-function screen(rows: Position[], width: number) {
-  const plan = fit(rows.map(shown => ({ ...reach(shown), width })));
-  return scaleOf(unitsPerPixel(niceUsdPerPx(plan.usdPerPx, 1)), plan, width);
-}
+const scaleOf = (rows: Position[], width: number) =>
+  unitsPerPixel(niceUsdPerPx(fit(rows.map(shown => ({ money: barMoney(shown), width }))), 1));
+const end = (shown: Position, perPixel: bigint) => closedBar(shown, perPixel).at(-1)?.to ?? 0;
 
 test('steps are 1, 2 and 5 times a power of ten, up and down', () => {
   expect([1n, 2n, 3n, 5n, 6n, 11n, 21n, 51n, 999n].map(roundStep)).toEqual([1n, 2n, 5n, 5n, 10n, 20n, 50n, 100n, 1000n]);
@@ -23,79 +23,77 @@ test('steps are 1, 2 and 5 times a power of ten, up and down', () => {
   expect([1, 3.7, 0.02].map(scale => nextScale(scale, false))).toEqual([0.5, 2, 0.01]);
 });
 
-test('equal length is equal value: an Account, a debt, WETH and the total have one ruler', () => {
-  const total = addPositions([held, debt, weth]);
-  const scale = screen([held, debt, weth, total], 1000);
-  const length = (shown: Position) => segments(shown, scale).filter(part => part.kind !== 'room').reduce((sum, part) => sum + part.to - part.from, 0);
-  near(length(held) / 550, length(debt) / 15);
-  near(length(weth) / 250, length(debt) / 15);
-  near(length(total), length(held) + length(debt) + length(weth));
+test('equal length is equal value for Accounts, a debt, WETH and the total', () => {
+  const perPixel = scaleOf([held, debt, weth, total], 634);
+  near(end(held, perPixel) / 550, end(debt, perPixel) / 15);
+  near(end(weth, perPixel) / 250, end(debt, perPixel) / 15);
+  near(end(total, perPixel), end(held, perPixel) + end(debt, perPixel) + end(weth, perPixel));
 });
 
-test('the balance mark stands exactly the balance away from zero', () => {
-  const total = addPositions([held, debt]);
-  expect(total.signed).toBe(535n * USD_UNIT);
-  const scale = screen([held, debt, total], 1000);
-  for (const shown of [held, debt, total]) {
-    const before = segments(shown, scale).filter(part => part.kind === 'room' || part.kind === 'secured' || part.kind === 'risk');
-    const left = before.filter((part, i) => part.kind !== 'room' || i === 0).at(-1);
-    expect(left).toBeDefined();
-    near(pixel(scale, shown.signed) - scale.zero, Number(shown.signed / 10n ** 30n) / Number(scale.perPixel / 10n ** 30n));
+test('every closed bar starts at the left edge, its parts touch and add up to the money', () => {
+  const perPixel = scaleOf([total], 634);
+  for (const shown of [held, debt, weth, total]) {
+    const parts = closedBar(shown, perPixel);
+    expect(parts[0]!.from).toBe(0);
+    parts.slice(1).forEach((part, i) => expect(part.from).toBe(parts[i]!.to));
+    expect(parts.reduce((sum, part) => sum + part.amount, 0n)).toBe(barMoney(shown));
   }
+  expect(closedBar(debt, perPixel).map(part => part.kind)).toEqual(['owe']);
+  expect(closedBar(total, perPixel).map(part => part.kind)).toEqual(['secured', 'risk', 'owe']);
 });
 
-test('the parts add up to the whole line and touch each other', () => {
-  for (const shown of [held, debt, addPositions([held, debt])]) {
-    const parts = segments(shown, screen([held, debt], 800));
-    expect(parts.reduce((sum, part) => sum + part.amount, 0n)).toBe(shown.parts.reduce((a, b) => a + b, 0n));
-    parts.slice(1).forEach((part, i) => near(part.from, parts[i]!.to));
-  }
-});
-
-test('all money fits the bar on every width, and unused credit never sets the scale', () => {
+test('the longest bar fits every width, and unused credit never sets the scale', () => {
   const less = { ...held, parts: held.parts.with(5, 0n) };
-  for (const width of [120, 343, 1032]) {
-    const scale = screen([held, debt], width);
-    expect(scale).toEqual(screen([less, debt], width));
-    for (const part of [...segments(held, scale), ...segments(debt, scale)]) {
-      if (part.kind === 'room') continue;
-      expect(part.from).toBeGreaterThanOrEqual(0);
-      expect(part.to).toBeLessThanOrEqual(width);
-    }
+  for (const width of [120, 343, 634, 1032]) {
+    const perPixel = scaleOf([held, debt, total], width);
+    expect(perPixel).toBe(scaleOf([less, debt, addPositions([less, debt, weth])], width));
+    expect(end(total, perPixel)).toBeLessThanOrEqual(width - 24 + 0.01);
+    expect(end(total, perPixel)).toBeGreaterThan((width - 24) * 0.75);
   }
 });
 
-test('ticks are the same round amounts on every bar, and the legend is one of them', () => {
-  for (const usdPerPx of [0.01, 0.2, 1, 2, 5, 3.7, 5000]) {
+test('notches are the same round amounts on every bar, and the legend is the long one', () => {
+  for (const usdPerPx of [0.01, 0.2, 1, 1.2, 2, 5, 3.7, 5000]) {
     const perPixel = unitsPerPixel(usdPerPx);
-    const [phone, desktop] = [343, 1032].map(width => ticks(scaleOf(perPixel, { debt: 0n, credit: false }, width)));
-    expect(desktop!.slice(0, phone!.length)).toEqual(phone!);
-    desktop!.slice(1).forEach((tick, i) => {
-      expect(tick.value - desktop![i]!.value).toBe(tickStep(perPixel));
-      expect(tick.x - desktop![i]!.x).toBeGreaterThanOrEqual(7.99);
+    const [short, long] = [notches(perPixel, 200), notches(perPixel, 634)];
+    expect(long.slice(0, short.length)).toEqual(short);
+    expect(long.find(notch => notch.long)?.value).toBe(longStep(perPixel));
+    long.slice(1).forEach((notch, i) => {
+      expect(notch.value - long[i]!.value).toBe(longStep(perPixel) / 10n);
+      expect(notch.x - long[i]!.x).toBeGreaterThanOrEqual(4.99);
     });
-    expect(legendStep(perPixel) % tickStep(perPixel)).toBe(0n);
-    const length = Number((legendStep(perPixel) * 100n) / perPixel) / 100;
-    expect(length).toBeGreaterThanOrEqual(56);
-    expect(length).toBeLessThanOrEqual(140);
+    expect(long.every(notch => notch.x >= 3 && notch.x <= 631)).toBe(true);
+    expect(length(longStep(perPixel), perPixel)).toBeGreaterThanOrEqual(50);
+    expect(length(longStep(perPixel), perPixel)).toBeLessThanOrEqual(125);
   }
 });
 
-test('zero stands on a whole tick, and a debt that a pinned scale cannot show leaves half the bar', () => {
-  const plan = fit([{ ...reach(debt), width: 600 }]);
-  const scale = scaleOf(unitsPerPixel(1), plan, 600);
-  expect(ticks(scale).some(tick => tick.value === 0n && tick.level === 2 && tick.x === scale.zero)).toBe(true);
-  expect(scaleOf(unitsPerPixel(0.01), plan, 600).zero).toBe(300);
-});
-
-test('a cent beside a million is a mark and says that it is no length', () => {
-  const cent = cashPosition(1, 10_000n, 0n, catalog)!;
-  const scale = screen([cashPosition(1, 1_000_000n * USDC, 0n, catalog)!, cent], 300);
-  expect(segments(cent, scale)).toMatchObject([{ kind: 'secured', tiny: true, from: 0, to: 2 }]);
+test('a cent beside a million has two pixels, alone and as a part, and the whole stays exact', () => {
+  const million = cashPosition(1, 1_000_000n * USDC, 0n, catalog)!;
+  const cent = claimPosition(1, 10_000n, catalog)!;
+  const perPixel = scaleOf([million], 300);
+  expect(closedBar(cent, perPixel)).toMatchObject([{ kind: 'risk', from: 0, to: 2 }]);
+  const [green, violet] = closedBar(addPositions([million, cent]), perPixel);
+  near(violet!.to - violet!.from, 2);
+  expect(violet!.to).toBe(length(1_000_000n * USD_UNIT, perPixel));
+  expect(green!.to).toBe(violet!.from);
+  expect(closedBar(row({}), perPixel)).toEqual([]);
 });
 
 test('money on its way in takes part in the scale', () => {
-  expect(reach(cashPosition(1, 10n * USDC, 5n * USDC, catalog)!).money).toBe(15n * USD_UNIT);
+  expect(barMoney(cashPosition(1, 10n * USDC, 5n * USDC, catalog)!)).toBe(15n * USD_UNIT);
+});
+
+test('the opened bar runs from one limit to the other, and its mark stands at the balance', () => {
+  for (const [shown, low, high] of [[held, 0n, 10_450n], [debt, -100n, 0n], [total, -100n, 10_700n]] as const) {
+    const line = openedBar(shown, 1000)!;
+    expect([line.low, line.high]).toEqual([low * USD_UNIT, high * USD_UNIT]);
+    expect(line.parts.reduce((sum, part) => sum + part.amount, 0n)).toBe(line.high - line.low);
+    expect(line.parts[0]!.from).toBe(0);
+    near(line.parts.at(-1)!.to, 1000);
+    near((line.balance - line.zero) / 1000, Number(shown.signed / USD_UNIT) / Number((line.high - line.low) / USD_UNIT));
+  }
+  expect(openedBar(row({}), 1000)).toBeNull();
 });
 
 test('a frozen Account keeps its money and offers no credit', () => {

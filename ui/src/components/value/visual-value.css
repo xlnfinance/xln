@@ -1,22 +1,22 @@
-.vv, .vv-bar, .vv-legend {
+.vv, .vv-bar, .vv-legend, .vv-group {
   --vv-secured: light-dark(#0c7a50, #37b483);
   --vv-risk: light-dark(#5b4bb7, #9b8cf2);
   --vv-owe: light-dark(#1c3557, #6890c4);
-  --vv-room: light-dark(#a9a9b1, #6a6a6a);
-  --vv-track: light-dark(#ededf0, #2b2b2b);
-  --vv-tick: light-dark(rgba(255, 255, 255, .85), rgba(16, 16, 16, .7));
+  --vv-credit: light-dark(#c9c9ce, #4a4a4a);
+  --vv-control: light-dark(#e9e9ec, #303030);
+  --vv-behind: var(--surface-solid);
   font-variant-numeric: tabular-nums;
 }
-.vv { min-width: 0; }
+.vv { container-type: inline-size; min-width: 0; }
+.vv .vv { --vv-row: 40px; --vv-picture: 20px; border-top: 1px solid var(--line); }
 .vv-press {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto 16px;
+  grid-template-columns: 224px 120px minmax(0, 1fr) 30px;
   align-items: center;
-  gap: 8px 12px;
   width: 100%;
-  min-width: 0;
+  min-height: var(--vv-row, 48px);
   margin: 0;
-  padding: 12px 0;
+  padding: 0;
   border: 0;
   border-radius: 8px;
   background: none;
@@ -25,65 +25,99 @@
   text-align: left;
   cursor: pointer;
 }
-.vv[data-picture] .vv-press { grid-template-columns: 32px minmax(0, 1fr) auto 16px; }
+.vv[data-size='account'] > .vv-press { min-height: 64px; }
+/* The surface under the pointer goes over the edge of the block, and the numbers stay in their columns. */
+@media (hover: hover) {
+  .vv-press:hover { --vv-behind: var(--vv-control); background: var(--vv-control); box-shadow: -12px 0 var(--vv-control), 12px 0 var(--vv-control); }
+}
 .vv-press:focus-visible, .vv-legend button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-.vv-picture { display: grid; place-items: center; }
-.vv-who { display: grid; min-width: 0; }
-.vv-name { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; font-weight: 600; overflow-wrap: anywhere; }
-.vv-sub { font-size: 12px; line-height: 16px; color: var(--ink-2); }
-.vv-amount { font-weight: 600; white-space: nowrap; text-align: right; }
-.vv-press > svg { color: var(--ink-3); }
-.vv[data-open] .vv-press > svg { transform: rotate(180deg); }
-.vv-press > .vv-bar { grid-column: 1 / -1; }
-.vv[data-picture] .vv-press > .vv-bar { grid-column: 2 / -1; }
-.vv[data-size='total'] .vv-press { grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; }
-.vv[data-size='total'] .vv-who { grid-column: 1 / -1; color: var(--ink-2); }
-.vv[data-size='total'] .vv-name { font-weight: 400; }
-.vv[data-size='total'] .vv-amount { font-size: 32px; line-height: 40px; white-space: normal; overflow-wrap: anywhere; text-align: left; }
-.vv[data-size='total'] .vv-bar { margin-top: 8px; }
+.vv-who { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.vv-picture { display: grid; place-items: center; flex: 0 0 32px; }
+.vv-name { display: grid; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.vv-name > :first-child { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
+.vv-sub { font-size: 12px; font-weight: 400; line-height: 16px; color: var(--ink-2); }
+.vv-amount { text-align: right; overflow-wrap: anywhere; }
+.vv[data-size='account'] > .vv-press .vv-amount { font-weight: 600; }
+.vv-amount[data-zero], .vv dd[data-zero] { color: var(--ink-3); font-weight: 400; }
+.vv-press > .vv-bar { margin-left: 24px; width: auto; }
+.vv-arrow { display: grid; justify-items: end; color: var(--ink-2); }
+.vv[data-open] > .vv-press .vv-arrow svg { transform: rotate(180deg); }
 
-.vv-bar { display: block; width: 100%; min-width: 0; overflow: hidden; }
-.vv-bar svg { display: block; shape-rendering: crispEdges; }
+.vv-bar { display: flex; align-items: center; width: 100%; min-width: 0; overflow: hidden; }
+.vv-money { flex: none; overflow: hidden; border-radius: 2px; }
+.vv-bar[data-size='account'] .vv-money { border-radius: 3px; }
+.vv-bar[data-size='total'] { --vv-behind: var(--bg); }
+.vv-bar[data-size='total'] .vv-money { border-radius: 5px; }
+.vv-money svg { display: block; shape-rendering: crispEdges; }
 /* All bars of a screen change their scale in one calm movement. */
-.vv-bar rect, .vv-piece i { transition: x .32s ease, width .32s ease; }
-@media (prefers-reduced-motion: reduce) { .vv-bar rect, .vv-piece i { transition: none; } }
-.vv-track { fill: var(--vv-track); }
-.vv-secured { fill: var(--vv-secured); }
-.vv-risk { fill: var(--vv-risk); }
-.vv-owe { fill: var(--vv-owe); }
-/* A permission or the money of the other side is a line, never a body: it is nothing that the person has. */
-.vv-room { fill: var(--vv-room); }
-.vv-theirs { fill: var(--vv-secured); }
-.vv-hold { stroke: var(--vv-tick); stroke-dasharray: 2 2; }
-.vv-tick { fill: var(--vv-tick); }
-.vv-mark { fill: var(--ink); }
-.vv-cut { fill: var(--surface-solid); shape-rendering: auto; }
-/* What is longer than the bar fades where it goes on. */
-.vv-bar[data-left] .vv-lines { mask-image: linear-gradient(90deg, transparent, #000 32px); }
-.vv-bar[data-right] .vv-lines { mask-image: linear-gradient(270deg, transparent, #000 32px); }
-.vv-bar[data-left][data-right] .vv-lines { mask-image: linear-gradient(90deg, transparent, #000 32px calc(100% - 32px), transparent); }
+.vv-money, .vv-money rect, .vv-credit, .vv-legend > i { transition: width .32s ease, x .32s ease; }
+@media (prefers-reduced-motion: reduce) { .vv-money, .vv-money rect, .vv-credit, .vv-legend > i { transition: none; } }
+rect.vv-secured { fill: var(--vv-secured); }
+rect.vv-risk { fill: var(--vv-risk); }
+rect.vv-owe { fill: var(--vv-owe); }
+.vv-notch { fill: var(--vv-behind); }
+.vv-hold { stroke: var(--vv-behind); stroke-dasharray: 2 2; opacity: .6; }
+/* On its way in: not here yet, so it is only the outline of a bar in strokes. */
+.vv-arriving { flex: none; align-self: stretch; background: repeating-linear-gradient(90deg, transparent 0 2px, var(--vv-secured) 2px 4px); }
+.vv-credit { flex: none; height: 2px; background: var(--vv-credit); }
+.vv-credit[data-on] { mask-image: linear-gradient(270deg, transparent, #000 24px); }
+/* A bar that a pinned scale makes longer than the column is cut, and says so. */
+.vv-bar[data-cut] .vv-money { border-radius: 2px 0 0 2px; mask-image: linear-gradient(105deg, #000 calc(100% - 14px), transparent 0 calc(100% - 11px), #000 0 calc(100% - 7px), transparent 0 calc(100% - 4px), #000 0); }
 
-.vv-labels { position: relative; display: block; height: 16px; font-size: 12px; line-height: 16px; color: var(--ink-2); }
-.vv-labels > span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
-.vv-labels > [data-side='start'] { transform: none; }
-.vv-labels > [data-side='end'] { transform: translateX(-100%); }
+.vv-facts { display: grid; gap: 12px; padding: 0 30px 16px 368px; }
+.vv-state dl { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 16px; margin: 0; }
+.vv-state dt, .vv-state p { margin: 0; color: var(--ink-2); font-size: 12px; line-height: 16px; }
+.vv-state dd { margin: 4px 0 0; color: var(--ink); font-size: 14px; font-weight: 600; line-height: 20px; overflow-wrap: anywhere; }
+.vv-state dd[data-kind='secured']:not([data-zero]) { color: var(--vv-secured); }
+.vv-state dd[data-kind='risk']:not([data-zero]) { color: var(--vv-risk); }
+.vv-more { display: grid; gap: 12px; padding: 12px 0 16px; border-top: 1px solid var(--line); }
+.vv[data-picture] > .vv-state > .vv-more { padding-left: 44px; }
+.vv-more p + p { margin-top: -8px; }
+.vv-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
-.vv-state { display: grid; gap: 12px; padding: 4px 0 16px; font-size: 12px; line-height: 16px; color: var(--ink-2); }
-.vv[data-picture] .vv-state { padding-left: 44px; }
-.vv-state dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 12px 16px; margin: 0; }
-.vv-state dt { display: flex; align-items: center; gap: 8px; }
-.vv-state dd { margin: 4px 0 0; color: var(--ink); font-size: 14px; line-height: 20px; font-weight: 600; overflow-wrap: anywhere; }
-.vv-state [data-zero] dd { color: var(--ink-3); font-weight: 400; }
-.vv-state p { margin: 0; }
-.vv-key { width: 8px; height: 8px; border-radius: 2px; }
-.vv-key.vv-secured { background: var(--vv-secured); }
-.vv-key.vv-risk { background: var(--vv-risk); }
-.vv-key.vv-owe { background: var(--vv-owe); }
+.vv-line { display: grid; gap: 4px; min-width: 0; }
+.vv-track { position: relative; height: 12px; overflow: hidden; border-radius: 3px; background: var(--vv-control); }
+.vv-track i { position: absolute; inset-block: 0; }
+.vv-track .vv-room { background: linear-gradient(var(--vv-credit) 0 0) center / 100% 2px no-repeat; }
+.vv-track .vv-secured { background: var(--vv-secured); }
+.vv-track .vv-theirs { background: linear-gradient(var(--vv-secured) 0 0) center / 100% 2px no-repeat; }
+.vv-track .vv-risk { background: var(--vv-risk); }
+.vv-track .vv-owe { background: var(--vv-owe); }
+.vv-track .vv-zero { width: 1px; background: var(--ink-2); }
+.vv-track .vv-mark { width: 2px; background: var(--ink); }
+.vv-ends { position: relative; display: flex; justify-content: space-between; color: var(--ink-2); font-size: 12px; line-height: 16px; }
+.vv-ends > [style] { position: absolute; transform: translateX(-50%); }
 
-.vv-legend { display: inline-flex; align-items: end; gap: 4px; color: var(--ink-2); font: 400 12px/16px var(--font-ui); }
-.vv-legend button { min-width: 28px; height: 28px; margin: 0; padding: 0 4px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; cursor: pointer; }
-.vv-legend button:hover:not(:disabled) { background: var(--surface-3); color: var(--ink); }
-.vv-legend .vv-piece { display: grid; justify-items: center; align-content: end; gap: 2px; }
-.vv-legend .vv-piece:disabled { cursor: default; opacity: 1; }
-.vv-piece i { height: 5px; border: solid var(--ink-2); border-width: 0 1px 1px; }
-@media (max-width: 840px) { .vv-legend button { min-width: 44px; height: 44px; } }
+.vv-legend { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-2); font: 400 12px/16px var(--font-ui); }
+.vv-legend > i { flex: none; box-sizing: border-box; height: 5px; border: solid var(--ink-2); border-width: 0 1px 1px; }
+.vv-steps { display: flex; }
+.vv-legend button { min-width: 24px; height: 24px; margin: 0; padding: 0 6px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; cursor: pointer; }
+@media (hover: hover) { .vv-legend button:hover { background: var(--vv-control); color: var(--ink); } }
+.vv-group { display: grid; grid-template-columns: 392px minmax(0, 1fr); align-items: end; min-height: 24px; margin: 40px 0 12px; }
+.vv-group h2 { margin: 0; font: 600 16px/24px var(--font-ui); color: var(--ink); }
+.vv-group h2 .num { margin-left: 8px; font-weight: 400; color: var(--ink-2); }
+
+.vv[data-size='total'] > .vv-press { grid-template-columns: 392px minmax(0, 1fr) 54px; }
+.vv[data-size='total'] .vv-who { grid-column: 1 / -1; }
+.vv[data-size='total'] .vv-name { color: var(--ink-2); font-weight: 400; }
+.vv[data-size='total'] > .vv-press .vv-amount { text-align: left; font-size: 32px; font-weight: 600; line-height: 40px; }
+.vv[data-size='total'] > .vv-press .vv-bar { margin-left: 0; }
+.vv[data-size='total'] > .vv-state > .vv-facts { padding: 12px 54px 16px 392px; }
+
+@container (max-width: 700px) {
+  .vv-press { grid-template-columns: minmax(0, 1fr) auto 30px; row-gap: 8px; padding: 12px 0; }
+  .vv .vv > .vv-press { padding: 10px 0; }
+  .vv-press > .vv-bar { grid-area: 2 / 1 / auto / -1; margin-left: 0; }
+  .vv-press > .vv-bar:empty { display: none; }
+  .vv[data-picture] > .vv-press > .vv-bar { margin-left: 44px; }
+  .vv-facts { padding: 0 0 16px; }
+  .vv[data-picture] > .vv-state > .vv-facts { padding-left: 44px; }
+  .vv-state dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .vv[data-size='total'] > .vv-press { grid-template-columns: minmax(0, 1fr) 30px; row-gap: 0; }
+  .vv[data-size='total'] > .vv-press .vv-bar { grid-row: 3; margin-top: 12px; }
+  .vv[data-size='total'] > .vv-state > .vv-facts { padding: 12px 0 16px; }
+}
+@media (max-width: 840px) {
+  .vv-group { display: flex; justify-content: space-between; margin-top: 24px; }
+  .vv-legend button { min-width: 36px; height: 44px; margin-block: -10px; }
+}

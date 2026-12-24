@@ -83,6 +83,13 @@ function usdWeight(tokenId: number, catalog: Catalog): bigint {
   return meta.verified && digits >= 0 ? getAssetUsdMicros(meta.symbol) * 10n ** BigInt(digits) : 0n;
 }
 
+/** A round amount of the legend: $5,000, $20M. */
+export function roundUsdText(value: bigint): string {
+  const dollars = value / USD_UNIT;
+  const [size, unit] = dollars >= 10n ** 9n ? [10n ** 9n, 'B'] : dollars >= 10n ** 6n ? [10n ** 6n, 'M'] : [1n, ''];
+  return unit ? `$${dollars / size}${unit}` : usdText(value);
+}
+
 /** Dollars of a position from this file. */
 export function usdText(value: bigint): string {
   const abs = value < 0n ? -value : value;
