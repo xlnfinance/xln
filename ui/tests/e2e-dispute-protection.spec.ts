@@ -161,7 +161,7 @@ test(
         }, WAIT)
         .toEqual(['disputed', AMOUNT.toString(), null]);
       await returned.getByTestId('mode-pro').click();
-      await expect(returned.getByTestId('home-reserve').locator('strong')).toHaveText('$100.00');
+      await expect(returned.getByTestId('holdings-reserve').getByRole('heading').locator('.num')).toHaveText('$100.00');
       await expect(returned.getByTestId('home-risk').locator('strong')).toHaveText('$0.00');
       await testInfo.attach('p6-offline-defence', {
         body: safeStringify({

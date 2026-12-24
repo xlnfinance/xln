@@ -57,6 +57,10 @@ export async function openBatch(page: Page): Promise<void> {
   await page.locator('[data-testid="nav-batch"]:visible, [data-testid="batch-strip"]:visible').first().click();
 }
 
+/** One listed operation. The links under "Add another operation" name the same acts, so the words alone prove nothing. */
+export const batchOperation = (page: Page, act: string): Locator =>
+  page.getByTestId('pending-batch').locator('ol > li').filter({ hasText: act });
+
 export async function signBatch(page: Page): Promise<void> {
   await openBatch(page);
   await page.getByTestId('batch-broadcast').click();

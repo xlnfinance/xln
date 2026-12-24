@@ -21,7 +21,7 @@ import { decodeUint512, decodeUint768 } from '../../core/protocol/crypto/abi-mon
 import { privateChain, chainMoney, externalUsdc } from './dispute-chain';
 import { confirmWithdrawal } from './move-wallet';
 import { enterStack, reopenStack } from './stack';
-import { choose, openBatch, openSection, signBatch, toggleTutorial } from './wallet-ui';
+import { batchOperation, choose, openBatch, openSection, signBatch, toggleTutorial } from './wallet-ui';
 
 type DebugWindow = Window & { __xln?: { adapter: () => RuntimeAdapter | null } };
 // The signed dispute window is waited out by moving a private chain's clock,
@@ -102,7 +102,7 @@ for (const shortfall of [false, true])
         await expect(draft).toContainText('Clear removes everything except the steps of an open dispute.', WAIT);
         await draft.getByRole('button', { name: 'Clear', exact: true }).click();
         await expect(page.getByText('J-batch cleared. The steps of the dispute stay.')).toBeVisible(WAIT);
-        await expect(draft).toContainText('Start a dispute');
+        await expect(batchOperation(page, 'Start a dispute')).toHaveCount(1);
         await broadcast(page, 'Start a dispute');
         await expect.poll(async () => (await readState(page, hubId)).dispute?.observedOnChain, WAIT).toBe(true);
         const started = await readState(page, hubId);
@@ -320,7 +320,7 @@ for (const shortfall of [false, true])
         await flowStep('Read what is left in Pro mode.');
         await page.getByTestId('mode-pro').click();
         await expect(page.getByTestId('home-credit-limits')).toHaveCount(0);
-        await expect(page.getByTestId('home-reserve').locator('strong')).toHaveText(shortfall ? '$200.00' : '$100.00');
+        await expect(page.getByTestId('holdings-reserve').getByRole('heading').locator('.num')).toHaveText(shortfall ? '$200.00' : '$100.00');
         await expect(page.getByTestId('home-risk').locator('strong')).toHaveText('$0.00');
         if (shortfall) {
           await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k');

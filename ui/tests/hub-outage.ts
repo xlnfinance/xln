@@ -1,6 +1,6 @@
 import { openAccount } from './open-account';
 import { execFileSync } from 'node:child_process';
-import { openBatch, openSection } from './wallet-ui';
+import { batchOperation, openBatch, openSection } from './wallet-ui';
 import { expect, type Page } from '@playwright/test';
 import type { JsonRpcProvider } from 'ethers';
 import type { E2EHealthResponse } from '../../tests/utils/e2e-baseline';
@@ -197,7 +197,7 @@ export const startDisputeFromWallet = async (
   await page.getByTestId('dispute-prepare').click();
   await page.getByTestId('dispute-prepare-confirm').click();
   await openBatch(page);
-  await expect(page.getByTestId('pending-batch')).toContainText('Start a dispute', WAIT);
+  await expect(batchOperation(page, 'Start a dispute')).toHaveCount(1, WAIT);
   await page.getByTestId('batch-broadcast').click();
   return clickAt;
 };

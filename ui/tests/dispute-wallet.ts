@@ -2,7 +2,7 @@ import { flowStep } from '../../tests/utils/flow/recorder.mts';
 import { expect, type Page, type Request } from '@playwright/test';
 import type { RuntimeAdapterViewFrame, RuntimeReplica, XLNModule } from '../../core/node/api/public/runtime-module';
 import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
-import { choose, openBatch, openSection, signBatch } from './wallet-ui';
+import { batchOperation, choose, openBatch, openSection, signBatch } from './wallet-ui';
 
 type DebugWindow = Window & {
   __xln?: {
@@ -225,7 +225,7 @@ export async function manageDispute(page: Page): Promise<void> {
 export async function broadcast(page: Page, operation: string): Promise<void> {
   await flowStep(`Sign and send to the chain: ${operation}.`);
   await openBatch(page);
-  await expect(page.getByTestId('pending-batch')).toContainText(operation, WAIT);
+  await expect(batchOperation(page, operation)).toHaveCount(1, WAIT);
   await page.getByTestId('batch-broadcast').click();
   await expect(page.getByTestId('pending-batch')).toHaveCount(0, WAIT);
   await page.getByTestId('nav-home').locator('visible=true').first().click();

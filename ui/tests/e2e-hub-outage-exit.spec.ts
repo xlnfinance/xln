@@ -19,7 +19,7 @@ import {
   stopTargets,
   walletNetworks,
 } from './hub-outage';
-import { openBatch, openSection } from './wallet-ui';
+import { batchOperation, openBatch, openSection } from './wallet-ui';
 
 // Owner drill: a fully collateral-backed, co-signed user-Hub Account must exit
 // while its Hub, the API that serves the wallet's published `/rpc` gateway and
@@ -133,7 +133,7 @@ test(
       await page.getByTestId('dispute-prepare').click();
       await page.getByTestId('dispute-prepare-confirm').click();
       await openBatch(page);
-      await expect(page.getByTestId('pending-batch')).toContainText('Start a dispute', WAIT);
+      await expect(batchOperation(page, 'Start a dispute')).toHaveCount(1, WAIT);
       await flowStep('Sign and send it to the chain.');
       await page.getByTestId('batch-broadcast').click();
       evidence['broadcastClickMs'] = { fromShutdown: since(shutdownAt), fromExitClick: since(clickAt) };
