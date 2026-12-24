@@ -59,6 +59,11 @@ test(
       await flowStep('Appoint the tower to answer disputes.');
       await page.getByTestId('protection-appoint').click();
       await expect(page.getByTestId('protection-state')).toContainText('Accounts that a tower protects: 2', WAIT);
+      // The two Accounts are with hubs on two networks. A closed row already says which one it is.
+      const networks = page.getByTestId('protection-receipt').locator('summary b + .note');
+      await expect(networks).toHaveCount(2);
+      expect(new Set(await networks.allTextContents()).size).toBe(2);
+      await expect(networks.filter({ hasText: new URL(tower).host })).toHaveCount(0);
       await expect(page.getByRole('alert')).toHaveCount(0);
       const accepted = page.getByTestId('watchtower-coverage-lastresort').locator('details');
       await expect(accepted.filter({ hasText: stale.hash })).toHaveCount(1, WAIT);
