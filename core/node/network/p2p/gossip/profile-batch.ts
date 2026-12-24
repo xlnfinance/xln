@@ -109,41 +109,30 @@ export const encodeRouteToRequest = (routeTo: GossipRouteToRequest): Record<stri
   ...(routeTo.maxRoutes === undefined ? {} : { maxRoutes: routeTo.maxRoutes }),
 });
 
+export const DEFAULT_ROUTE_TOKEN_ID = 1;
+
 /** `get` takes a lowercase entityId. A lookup by id never asks for `all`. */
 export type ProfileDirectory = {
   all: () => readonly Profile[];
   get: (entityId: string) => Profile | undefined;
+  graph: (routeTo: GossipRouteToRequest) => NetworkGraph;
 };
 
-export type RouteGraphCache = {
-  get: (tokenId: number, profiles: readonly Profile[]) => NetworkGraph | undefined;
-  set: (tokenId: number, profiles: readonly Profile[], graph: NetworkGraph) => void;
-};
+export const buildRouteGraph = (profiles: readonly Profile[], tokenId: number): NetworkGraph =>
+  buildNetworkGraph(new Map(profiles.map(profile => [profile.entityId, profile] as const)), tokenId);
 
-/**
- * Profiles that build up to `maxRoutes` routes from source to target. The graph
- * is only rebuilt when the profile array identity changes (callers hand a
- * stable array between announcements) so a busy responder answers many
- * lookups per rebuild.
- */
+/** Profiles that build up to `maxRoutes` routes from source to target. */
 const selectRouteProfiles = (
   directory: ProfileDirectory,
   routeTo: GossipRouteToRequest,
-  graphCache?: RouteGraphCache,
 ): Profile[] => {
-  const tokenId = routeTo.tokenId ?? 1;
+  const tokenId = routeTo.tokenId ?? DEFAULT_ROUTE_TOKEN_ID;
   const source = directory.get(routeTo.source);
   const target = directory.get(routeTo.target);
   const selected = new Map<string, Profile>();
   if (target) selected.set(routeTo.target, target);
   if (!source || !target) return Array.from(selected.values());
-  const profiles = directory.all();
-  let graph = graphCache?.get(tokenId, profiles);
-  if (!graph) {
-    graph = buildNetworkGraph(new Map(profiles.map(profile => [profile.entityId, profile] as const)), tokenId);
-    graphCache?.set(tokenId, profiles, graph);
-  }
-  const routes = new PathFinder(graph).findRoutes(
+  const routes = new PathFinder(directory.graph(routeTo)).findRoutes(
     source.entityId,
     target.entityId,
     routeTo.amount ?? 1n,
@@ -159,16 +148,6 @@ const selectRouteProfiles = (
     }
   }
   return Array.from(selected.values());
-};
-
-/** Single-entry graph memo keyed by profile array identity + tokenId. */
-export const createRouteGraphCache = (): RouteGraphCache => {
-  let cached: { tokenId: number; profiles: readonly Profile[]; graph: NetworkGraph } | undefined;
-  return {
-    get: (tokenId, profiles) =>
-      cached && cached.tokenId === tokenId && cached.profiles === profiles ? cached.graph : undefined,
-    set: (tokenId, profiles, graph) => { cached = { tokenId, profiles, graph }; },
-  };
 };
 
 export const decodeGossipProfileBatchRequest = (value: unknown): GossipProfileBatchRequest => {
@@ -245,19 +224,19 @@ export const selectProfileBatch = (
   profiles: readonly Profile[],
   request: GossipProfileBatchRequest = {},
   defaultLimit: number = DEFAULT_GOSSIP_BATCH_LIMIT,
-  graphCache?: RouteGraphCache,
 ): Profile[] => {
   const byId = new Map(profiles.map(profile => [normalizeEntityId(profile.entityId), profile] as const));
-  return selectFromDirectory(
-    { all: () => profiles, get: entityId => byId.get(entityId) }, request, defaultLimit, graphCache,
-  );
+  return selectFromDirectory({
+    all: () => profiles,
+    get: entityId => byId.get(entityId),
+    graph: ({ tokenId }) => buildRouteGraph(profiles, tokenId ?? DEFAULT_ROUTE_TOKEN_ID),
+  }, request, defaultLimit);
 };
 
 export const selectFromDirectory = (
   directory: ProfileDirectory,
   request: GossipProfileBatchRequest = {},
   defaultLimit: number = DEFAULT_GOSSIP_BATCH_LIMIT,
-  graphCache?: RouteGraphCache,
 ): Profile[] => {
   const maxBatchSize = Math.max(1, Math.floor(defaultLimit));
   const explicitMatches = new Map<string, Profile>();
@@ -338,7 +317,7 @@ export const selectFromDirectory = (
 
   const routeMatches = new Map<string, Profile>();
   if (routeTo !== undefined) {
-    for (const profile of selectRouteProfiles(directory, routeTo, graphCache)) {
+    for (const profile of selectRouteProfiles(directory, routeTo)) {
       routeMatches.set(normalizeEntityId(profile.entityId), profile);
     }
   }

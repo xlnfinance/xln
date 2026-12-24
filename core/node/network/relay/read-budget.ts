@@ -4,7 +4,7 @@
  */
 
 import type { GossipProfileBatchRequest } from '../p2p/gossip/profile-batch';
-import type { RelayStore } from './store';
+import { needsRouteGraph, type RouteGraphStore } from './route-graphs';
 
 const WINDOW_MS = 60_000;
 
@@ -24,17 +24,23 @@ const WALK_PRICE = 20;
 const LOOKED_AT_PER_UNIT = 500;
 /**
  * Searching the full directory for a prefix, a route or the newest profiles; 50 of them a minute.
- * It does not cover the route graph, which the first route after an announcement builds anew:
- * 2 ms at 1,000 profiles, 0.2 s at 50,000.
+ * A route search between many hubs that all link to each other costs more: 14 ms at 10 hubs, 0.5 s at 50.
  */
 const SCAN_PRICE = 1_200;
+/** To build a route graph takes up to 5 us per profile of the directory: 0.25 s at 50,000. */
+const GRAPH_PRICE_PER_PROFILE = 0.5;
 
 /** Known before any work is done, so that a spent budget is refused for free. */
 export const gossipReadFloor = (
   request: GossipProfileBatchRequest,
-  { gossipSeq, gossipProfiles }: Pick<RelayStore, 'gossipSeq' | 'gossipProfiles'>,
+  store: RouteGraphStore,
+  now: number,
 ): number => {
+  const { gossipSeq, gossipProfiles } = store;
   const { ids, routeTo, prefix, set } = request;
+  if (routeTo && needsRouteGraph(store, routeTo, now)) {
+    return SCAN_PRICE + Math.ceil(gossipProfiles.size * GRAPH_PRICE_PER_PROFILE);
+  }
   // Empty ids, or ids next to a set, sort the whole directory by age.
   if (routeTo || prefix !== undefined || (ids && (ids.length === 0 || set))) return SCAN_PRICE;
   if (ids) return Math.max(WALK_PRICE, ids.length);

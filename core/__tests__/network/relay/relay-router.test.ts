@@ -14,6 +14,7 @@ import { handleSharedRelayMessage, handleSharedRelayPong } from '../../../node/n
 import { routeRelayMessage } from './route-relay-message';
 import {
   createRelayStore,
+  getProfileBatchPage,
   storeVerifiedGossipProfile,
   storeVerifiedJurisdictionAnnouncement,
 } from '../../../node/network/relay/store';
@@ -408,12 +409,21 @@ describe('the price of a gossip read', () => {
   }, 20_000);
 
   test('a read that returns nothing still costs what it looks at', () => {
-    const directory = { gossipSeq: 50_000, gossipProfiles: { size: 50_000 } as ReturnType<typeof createRelayStore>['gossipProfiles'] };
-    expect(gossipReadFloor({ set: 'hubs', sinceSeq: 50_000 }, directory)).toBe(20);
-    expect(gossipReadFloor({ set: 'hubs', sinceSeq: 0 }, directory)).toBe(120);
-    expect(gossipReadFloor({ ids: [ENTITY_A] }, directory)).toBe(20);
+    const store = createRelayStore(SERVER_RUNTIME_ID);
+    const [source, target] = fillDirectory(store, 1_000);
+    const price = (request: Parameters<typeof gossipReadFloor>[0]) => gossipReadFloor(request, store, 0);
+    expect(price({ set: 'hubs', sinceSeq: 1_000 })).toBe(20);
+    expect(price({ set: 'hubs', sinceSeq: 0 })).toBe(22);
+    expect(price({ ids: [ENTITY_A] })).toBe(20);
+    const route = { routeTo: { source: source!, target: target! } };
+    // The first asker pays for the graph, by the size of the directory; nobody pays for one that is not built.
+    expect(price(route)).toBe(1_700);
+    getProfileBatchPage(store, route, 0);
+    expect(price(route)).toBe(1_200);
+    expect(price({ routeTo: { ...route.routeTo, tokenId: 2 } })).toBe(1_700);
+    expect(price({ routeTo: { source: ENTITY_A, target: target! } })).toBe(1_200);
     for (const scan of [{ prefix: '0xffff' }, { ids: [], limit: 256 }, { ids: [ENTITY_A], set: 'default' as const }]) {
-      expect(gossipReadFloor(scan, directory)).toBe(1_200);
+      expect(price(scan)).toBe(1_200);
     }
   });
 

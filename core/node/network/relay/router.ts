@@ -548,9 +548,9 @@ const handleSimpleRelayMessage = (context: RelayRouteContext): boolean => {
   const { config, ws, payload, type, from, to, id, traceId } = context;
   if (type === 'gossip_request') {
     const request = decodeGossipProfileBatchRequest(payload);
-    const requestCost = gossipReadFloor(request, config.store);
-    const budgets = gossipReadBudgets(ws);
     const now = Date.now();
+    const requestCost = gossipReadFloor(request, config.store, now);
+    const budgets = gossipReadBudgets(ws);
     if (!budgets.every(budget => budget.admits(requestCost, now))) {
       rejectFrame(context, {
         reason: 'GOSSIP_REQUEST_RATE_LIMITED',
@@ -559,7 +559,7 @@ const handleSimpleRelayMessage = (context: RelayRouteContext): boolean => {
       });
       return true;
     }
-    const page = getProfileBatchPage(config.store, request);
+    const page = getProfileBatchPage(config.store, request, now);
     const { profiles } = page;
     const jurisdictions = request.includeJurisdictions === true ? getAllGossipJurisdictions(config.store) : [];
     const price = Math.max(requestCost, profiles.length + jurisdictions.length);

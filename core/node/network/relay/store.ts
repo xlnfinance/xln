@@ -14,8 +14,6 @@ import { isDeliveryDelivered, type DeliveryResult } from '../../../protocol/paym
 import {
   DEFAULT_GOSSIP_BATCH_LIMIT,
   selectFromDirectory,
-  createRouteGraphCache,
-  type RouteGraphCache,
   type GossipProfileBatchRequest,
 } from '../p2p/gossip/profile-batch';
 import { redactTelemetryValue } from '../../../support/telemetry-redaction';
@@ -33,6 +31,7 @@ import {
   type ClientReportRecord,
 } from './client-reports';
 import type { RelayIncidentJournal } from './incident-journal';
+import { routeGraph, type RouteGraphs } from './route-graphs';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -102,9 +101,7 @@ export type RelayStore = {
   gossipProfiles: Map<string, { profile: Profile; timestamp: number; seq: number }>;
   /** Monotonic receipt sequence; every stored profile update takes the next value. */
   gossipSeq: number;
-  /** Snapshot of gossipProfiles reused across gossip requests until the map changes. */
-  gossipProfilesSnapshot?: { size: number; last?: { profile: Profile; timestamp: number } | undefined; profiles: Profile[] } | undefined;
-  routeGraphCache: RouteGraphCache;
+  routeGraphs: RouteGraphs;
   gossipJurisdictions: Map<string, JurisdictionGossipAnnouncement>;
   officialFoundationSignerId?: string | undefined;
   debugEvents: RelayDebugEvent[];
@@ -151,7 +148,7 @@ export const createRelayStore = (serverId: string, options: RelayStoreOptions = 
     ),
     gossipProfiles: new Map(),
     gossipSeq: 0,
-    routeGraphCache: createRouteGraphCache(),
+    routeGraphs: new Map(),
     gossipJurisdictions: new Map(),
     ...(options.officialFoundationSignerId
       ? { officialFoundationSignerId: options.officialFoundationSignerId }
@@ -487,24 +484,11 @@ export const storeVerifiedGossipProfile = (store: RelayStore, profile: Profile):
   store.gossipSeq += 1;
   store.gossipProfiles.delete(entityId);
   store.gossipProfiles.set(entityId, { profile: canonicalProfile, timestamp: newTs, seq: store.gossipSeq });
-  store.gossipProfilesSnapshot = undefined;
   return true;
 };
 
-// Identity-stable while the map is unchanged so the route graph memo holds;
-// storeVerifiedGossipProfile drops the snapshot on every write, size/last catch
-// clears and external mutation.
-export const getAllGossipProfiles = (store: RelayStore): Profile[] => {
-  let last: { profile: Profile; timestamp: number } | undefined;
-  for (const entry of store.gossipProfiles.values()) last = entry;
-  const snapshot = store.gossipProfilesSnapshot;
-  if (snapshot && snapshot.size === store.gossipProfiles.size && snapshot.last === last) {
-    return snapshot.profiles;
-  }
-  const profiles = Array.from(store.gossipProfiles.values()).map(v => v.profile);
-  store.gossipProfilesSnapshot = { size: store.gossipProfiles.size, last, profiles };
-  return profiles;
-};
+export const getAllGossipProfiles = (store: RelayStore): Profile[] =>
+  Array.from(store.gossipProfiles.values(), entry => entry.profile);
 
 export const storeVerifiedJurisdictionAnnouncement = (
   store: RelayStore,
@@ -538,15 +522,19 @@ export type GossipProfileBatchPage = Readonly<{
 export const getProfileBatchPage = (
   store: RelayStore,
   request: GossipProfileBatchRequest = {},
+  now = Date.now(),
 ): GossipProfileBatchPage => {
   const explicitLookup = request.ids !== undefined || request.routeTo !== undefined || request.prefix !== undefined;
   if (explicitLookup) {
     return {
       profiles: selectFromDirectory(
-        { all: () => getAllGossipProfiles(store), get: entityId => store.gossipProfiles.get(entityId)?.profile },
+        {
+          all: () => getAllGossipProfiles(store),
+          get: entityId => store.gossipProfiles.get(entityId)?.profile,
+          graph: routeTo => routeGraph(store, routeTo, now),
+        },
         request,
         DEFAULT_GOSSIP_BATCH_LIMIT,
-        store.routeGraphCache,
       ),
     };
   }

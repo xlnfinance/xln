@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 
-import { decodeGossipProfileBatchRequest, selectProfileBatch } from '../../../node/network/p2p/gossip/profile-batch';
+import { decodeGossipProfileBatchRequest, selectFromDirectory, selectProfileBatch } from '../../../node/network/p2p/gossip/profile-batch';
 import { RuntimeP2P } from '../../../node/network/p2p/p2p';
 import type { Profile } from '../../../entity/profile';
 import { createEmptyEnv } from '../../../runtime';
@@ -111,7 +111,12 @@ test('a page follows the order of receipt when an old profile is announced again
   for (const id of [ALICE, BOB, CAROL]) storeVerifiedGossipProfile(store, routedProfile(id, id === CAROL, []));
   storeVerifiedGossipProfile(store, { ...routedProfile(ALICE, false, []), lastUpdated: 2 });
   expect(getProfileBatchPage(store, { ids: [BOB.toUpperCase().replace('0X', '0x')] }).profiles.map(p => p.entityId)).toEqual([BOB]);
-  expect(store.gossipProfilesSnapshot).toBeUndefined();
+  const withoutScan = {
+    all: () => { throw new Error('TEST_DIRECTORY_SCANNED'); },
+    get: (id: string) => store.gossipProfiles.get(id)?.profile,
+    graph: () => { throw new Error('TEST_GRAPH_BUILT'); },
+  };
+  expect(selectFromDirectory(withoutScan, { ids: [BOB], depth: 3 }).map(p => p.entityId)).toEqual([BOB]);
   const pages: string[][] = [];
   for (let cursor = 0, more = true; more;) {
     const page = getProfileBatchPage(store, { set: 'default', sinceSeq: cursor, limit: 1 });
@@ -123,6 +128,48 @@ test('a page follows the order of receipt when an old profile is announced again
   expect(getProfileBatchPage(store, { set: 'hubs', sinceSeq: 0 })).toMatchObject({
     profiles: [{ entityId: CAROL }], cursor: store.gossipSeq, hasMore: false,
   });
+});
+
+test('a route graph outlives the announcements of others, but a new Account of either end is found at once', async () => {
+  const { createRelayStore, getProfileBatchPage, storeVerifiedGossipProfile } = await import('../../../node/network/relay/store');
+  const store = createRelayStore('0x' + '1'.repeat(40));
+  let clock = 0;
+  const announce = (id: string, isHub: boolean, peers: string[]) =>
+    storeVerifiedGossipProfile(store, { ...routedProfile(id, isHub, peers), lastUpdated: clock += 1 });
+  const route = (now: number, tokenId?: number) => getProfileBatchPage(store, {
+    routeTo: { source: ALICE, target: CAROL, ...(tokenId === undefined ? {} : { tokenId }) },
+  }, now).profiles.map(p => p.entityId).sort();
+  const graph = (tokenId = 1) => store.routeGraphs.get(tokenId)?.graph;
+  announce(BOB, true, []);
+  announce(ALICE, false, []);
+  announce(CAROL, false, []);
+  expect(route(1_000)).toEqual([CAROL]);
+  announce(ALICE, false, [BOB]);
+  expect(route(1_001)).toEqual([CAROL]);
+  announce(CAROL, false, [BOB]);
+  expect(route(1_002)).toEqual([BOB, CAROL].sort());
+
+  const built = graph();
+  announce(BOB, true, []);
+  expect(route(6_001)).toEqual([BOB, CAROL].sort());
+  expect(graph()).toBe(built!);
+  route(6_002);
+  expect(graph()).not.toBe(built!);
+
+  const main = graph();
+  for (const tokenId of [7, 8, 9, 10]) route(6_003, tokenId);
+  // Three places for other tokens; a recent graph is not pushed out, and the default token keeps its own.
+  expect([...store.routeGraphs.keys()].sort((a, b) => a - b)).toEqual([1, 7, 8, 9]);
+  expect(graph()).toBe(main!);
+  const seven = graph(7);
+  announce(BOB, true, []);
+  route(6_004, 7);
+  expect(graph(7)).toBe(seven!);
+  announce(BOB, true, []);
+  route(11_003, 10);
+  expect(store.routeGraphs.size).toBe(4);
+  expect(graph(10)).toBeDefined();
+  expect(graph()).toBe(main!);
 });
 
 test('relay sequence pages cannot skip profiles beyond one batch', async () => {
