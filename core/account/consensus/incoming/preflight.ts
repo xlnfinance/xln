@@ -336,7 +336,7 @@ export const preflightIncomingAccountFrame = async (
     };
   }
 
-  const deadline = isBelowRefusal(account, proposal.disputeHanko, proposer.proposerIsLeft)
+  const deadline = isBelowRefusal(account, receivedFrame, proposal.disputeHanko, proposer.proposerIsLeft)
     ? { staleReason: `ACCOUNT_FRAME_BELOW_REFUSAL: height=${receivedFrame.height}` }
     : validateIncomingFrameDeadline(
       account,

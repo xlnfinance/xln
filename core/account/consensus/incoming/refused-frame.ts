@@ -17,7 +17,7 @@
  * below the refusal that Q signed and can never commit. The same rule applies in
  * the other direction: LEFT signs H above both, Q drops G and signs it again.
  */
-import type { AccountDisputeHanko, AccountInput, AccountReplica } from '../../../types/account';
+import type { AccountDisputeHanko, AccountFrame, AccountInput, AccountReplica } from '../../../types/account';
 import { createDisputeProofHashWithNonce } from '../../../protocol/dispute/proof-builder';
 import { copyAccountDisputeConfig, copyAccountStateDomain } from '../../../protocol/state/account-input-clone';
 import { REFUSED_FRAME_MIN_AGE_MS } from '../constants';
@@ -49,17 +49,27 @@ export const hasSignedSettlement = (account: AccountReplica): boolean =>
   account.state.settlementWorkspace?.nonceAtSign !== undefined
   || Boolean(account.pendingFrame?.accountTxs.some(tx => tx.type === 'settle_transition' && tx.data.kind === 'hanko'));
 
+/** A bank refuses a savings deposit for its terms, not for its clock. */
+const holdsDeposit = (frame: AccountFrame): boolean => frame.accountTxs.some(tx => tx.type === 'lending_fund');
+
 /**
  * RIGHT signed this frame below a refusal: below its own later refusal of a LEFT
  * frame, or before it saw our latest one. We never ACK it, whatever it carries.
  * While LEFT has a frame of its own pending, it ignores RIGHT's anyway.
+ *
+ * A late frame of LEFT stays late, so its clock refuses every copy. Bank terms may
+ * change back, but our Hanko above the deposit stays: a copy of it is refused again.
  */
 export const isBelowRefusal = (
   account: AccountReplica,
+  receivedFrame: AccountFrame,
   frameProof: AccountDisputeHanko | undefined,
   proposerIsLeft: boolean,
 ): boolean => {
-  if (proposerIsLeft || !frameProof) return false;
+  if (!frameProof) return false;
+  if (proposerIsLeft) {
+    return holdsDeposit(receivedFrame) && Number(account.currentDisputeProofNonce ?? 0) > frameProof.proofNonce;
+  }
   const frame = { nonce: frameProof.proofNonce, proposerIsLeft };
   return beatsDisputeProof({
     nonce: Number(account.counterpartyDisputeProofNonce ?? 0),
@@ -182,15 +192,17 @@ export const withdrawRefusedFrame = (
     storeCounterpartyDisputeHanko(account, proof);
     return accountInputApplied({ events });
   }
-  if (clockRefusable && !belowOwn && entityTimestamp - pending.timestamp < REFUSED_FRAME_MIN_AGE_MS) {
+  // Nothing resends a frame while both sides stay online, so a refused deposit does not wait. It is signed again once
+  // and the second refusal drops it, so it cannot loop.
+  if (clockRefusable && !holdsDeposit(pending) && !belowOwn && entityTimestamp - pending.timestamp < REFUSED_FRAME_MIN_AGE_MS) {
     events.push(`⏳ Frame ${pending.height} refused while fresh: the clocks disagree, waiting for the next resend`);
     return accountInputApplied({ events });
   }
   storeCounterpartyDisputeHanko(account, proof);
   // Deadline 'stale' refusals exist exclusively on isolated isClockRefusableAccountTx
-  // frames (deadline-policy.ts), and isBelowRefusal never fires on LEFT. So any
-  // non-clock, non-belowOwn refusal matching a pending credit-refusable tx is a
-  // local creditor-policy refusal whose proof supersedes pendingNonce.
+  // frames (deadline-policy.ts), and on LEFT isBelowRefusal fires only for such a
+  // frame too. So any non-clock, non-belowOwn refusal matching a pending credit-refusable
+  // tx is a local creditor-policy refusal whose proof supersedes pendingNonce.
   if (
     !clockRefusable
     && !belowOwn

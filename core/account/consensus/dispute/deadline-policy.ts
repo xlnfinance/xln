@@ -14,6 +14,8 @@ export type AccountInputSecurityContext = {
   finalizedJHeight: number;
   owningEntityIsHub: boolean;
   chainId?: number | undefined;
+  /** Why our own Entity never accepts this proposal. It is answered like a late frame. */
+  refusalReason?: string;
   /** Exact counterparty authority from the consuming Entity's finalized registry. */
   counterpartyCertifiedBoard?: {
     boardHash: string;
@@ -30,7 +32,10 @@ export type AccountInputSecurityContext = {
 
 export type IncomingDeadlineViolation = {
   reason: string;
-  /** `stale` can only get worse: our clock grows and the committed state does not change. */
+  /**
+   * `stale` can only get worse: our clock grows and the committed state does not change. A proposal that our own
+   * Entity refuses counts as stale too: only our proof above it lets the peer take its frame back.
+   */
   disposition: 'reject' | 'stale' | 'dispute';
   evidenceSecrets: Array<{ hashlock: string; secret: string }>;
 };
@@ -363,5 +368,5 @@ export function getIncomingAccountDeadlineViolation(
     const htlcViolation = inspectHtlcDeadline(scan, tx);
     if (htlcViolation) return htlcViolation;
   }
-  return undefined;
+  return context.refusalReason === undefined ? undefined : rejectedDeadline(context.refusalReason, 'stale');
 }

@@ -587,6 +587,120 @@ fn a_proof_of_a_dropped_frame_never_replaces_the_committed_state() {
     );
 }
 
+/// `(saver, bank, deposit)`, with money of the saver behind two committed frames.
+fn saver_and_bank(saver_is_left: bool) -> (Party, Party, AccountTx) {
+    let (mut saver, mut bank) = announced(saver_is_left);
+    let pay = payment(&bank.entity_id, &saver.entity_id, 200);
+    certified_recovery_round(&mut bank, &mut saver, pay);
+    let fund = AccountTx::LendingFund {
+        position_id: "lend-1111111111111111".into(),
+        hub_entity_id: bank.entity_id.as_hex(),
+        lender_entity_id: saver.entity_id.as_hex(),
+        token_id: TokenId::new(1).expect("token"),
+        amount: 100.into(),
+        term_id: xln_rscore_engine::LendingTermId::OneDay,
+        interest_bps: 500,
+    };
+    (saver, bank, fund)
+}
+
+fn refused_terms(bank: &mut Party, saver: &Party, frame: &ProposedFrame) -> CounterpartyDispute {
+    let envelope = envelope(&bank.account, saver.identity.entity_id());
+    let outcome = xln_rscore_engine::apply_incoming_frame_with_authority(
+        &mut bank.account,
+        &bank.identity,
+        &envelope,
+        incoming_with_dispute(frame, &saver.identity),
+        &market(),
+        xln_rscore_engine::IncomingFrameSecurityContext {
+            clock: CLOCK,
+            owning_entity_is_hub: true,
+            peer_certified_board_authority: None,
+            local_certified_board_authority: None,
+            refusal_reason: Some("LENDING_SAVINGS_RATE_NOT_APPROVED"),
+        },
+    );
+    refusal(outcome.expect("receive"))
+}
+
+/// A bank refuses a deposit for its terms, however fresh the frame is. The saver cannot take the
+/// frame back alone: it signs once more, and the second refusal drops the deposit.
+#[test]
+fn a_deposit_that_the_bank_refuses_frees_the_account() {
+    for saver_is_left in [true, false] {
+        let (mut saver, mut bank, fund) = saver_and_bank(saver_is_left);
+        let mut frame = propose(&mut saver, vec![fund.clone()], START);
+        for event in [
+            "🔄 ROLLBACK: Discarded our frame 3, restored 1/1 txs to mempool",
+            "🚫 REFUSED: Discarded our frame 3, evicted 1 tx(s)",
+        ] {
+            assert_eq!(frame.frame.txs, std::slice::from_ref(&fund));
+            let proof = refused_terms(&mut bank, &saver, &frame);
+            // The bank may publish the old terms again, but its Hanko above this frame stays.
+            let copy = incoming_with_dispute(&frame, &saver.identity);
+            assert_eq!(refusal(receive(&mut bank, &saver, copy, START)), proof);
+            assert_eq!(bank.account.current_height(), 2);
+            assert_eq!(
+                submit(&mut saver, &bank, &proof, START),
+                (vec![event.into()], true)
+            );
+            assert!(saver.account.pending().is_none());
+            if !saver.account.mempool().is_empty() {
+                frame = propose(&mut saver, Vec::new(), START);
+            }
+        }
+        assert!(saver.account.pending().is_none() && saver.account.mempool().is_empty());
+        let pay = payment(&saver.entity_id, &bank.entity_id, 10);
+        let next = propose(&mut saver, vec![pay], START);
+        let next = incoming_with_dispute(&next, &saver.identity);
+        let outcome = receive(&mut bank, &saver, next, START);
+        assert!(
+            matches!(outcome, IncomingOutcome::Committed { .. }),
+            "{outcome:?}"
+        );
+    }
+}
+
+/// Only the deposit goes. The Entity frame commits the event, so TypeScript writes the same text.
+#[test]
+fn a_refused_deposit_leaves_the_loan_request_of_its_frame_to_the_next_one() {
+    for saver_is_left in [true, false] {
+        let (mut saver, mut bank, fund) = saver_and_bank(saver_is_left);
+        let loan = AccountTx::LendingBorrowRequest {
+            request_id: "borrow-1111111111111111".into(),
+            hub_entity_id: bank.entity_id.as_hex(),
+            borrower_entity_id: saver.entity_id.as_hex(),
+            token_id: TokenId::new(1).expect("token"),
+            amount: 10.into(),
+            term_id: xln_rscore_engine::LendingTermId::OneDay,
+            max_interest_bps: 500,
+            expires_at: LATE,
+            max_late_ms: 0,
+        };
+        let mut frame = propose(&mut saver, vec![fund, loan.clone()], START);
+        for event in [
+            "🔄 ROLLBACK: Discarded our frame 3, restored 2/2 txs to mempool",
+            "🚫 REFUSED: Discarded our frame 3, evicted 1 credit tx(s), \
+             restored 1 tx(s) to mempool",
+        ] {
+            assert_eq!(frame.frame.txs.len(), 2);
+            let proof = refused_terms(&mut bank, &saver, &frame);
+            assert_eq!(
+                submit(&mut saver, &bank, &proof, START),
+                (vec![event.into()], true)
+            );
+            frame = propose(&mut saver, Vec::new(), START);
+        }
+        assert_eq!(frame.frame.txs, std::slice::from_ref(&loan));
+        let next = incoming_with_dispute(&frame, &saver.identity);
+        let outcome = receive(&mut bank, &saver, next, START);
+        assert!(
+            matches!(outcome, IncomingOutcome::Committed { .. }),
+            "{outcome:?}"
+        );
+    }
+}
+
 /// Counterexample: RIGHT loses a collision to LEFT at nonce N and holds LEFT's proof
 /// (N, LEFT), which beats its own dropped (N, RIGHT). LEFT then signs the same state
 /// as (N, RIGHT). Stored, that one no longer beats the dropped frame.

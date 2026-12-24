@@ -1075,9 +1075,14 @@ impl AccountConsensus {
     }
 
     /// Discard peer-refused credit intents while restoring any non-credit txs
-    /// to the front of the mempool.
-    pub(crate) fn evict_refused_pending(&mut self) -> Option<(u64, Vec<AccountTx>)> {
+    /// to the front of the mempool. Returns the text the Entity frame commits.
+    ///
+    /// Parity target: `evictRefusedPendingFrame`
+    /// (core/account/consensus/incoming/collision.ts).
+    pub(crate) fn evict_refused_pending(&mut self) -> Option<(String, Vec<AccountTx>)> {
         let pending = self.pending.take()?;
+        let height = pending.frame.height;
+        let proposed = pending.frame.txs.len();
         let mut evicted = Vec::new();
         let mut restored = Vec::new();
         for tx in pending.frame.txs {
@@ -1094,12 +1099,22 @@ impl AccountConsensus {
                 }
             }
         }
+        let count = restored.len();
         if !restored.is_empty() {
             let _ = self.restore_mempool_front(restored);
         }
         self.last_rollback_frame_hash = None;
         self.rollback_count = (self.rollback_count + 1).max(1);
-        Some((pending.frame.height, evicted))
+        let event = if count > 0 {
+            format!(
+                "🚫 REFUSED: Discarded our frame {height}, evicted {} credit tx(s), \
+                 restored {count} tx(s) to mempool",
+                evicted.len()
+            )
+        } else {
+            format!("🚫 REFUSED: Discarded our frame {height}, evicted {proposed} tx(s)")
+        };
+        Some((event, evicted))
     }
 
     pub const fn dispute(&self) -> Option<&DisputeDraft> {

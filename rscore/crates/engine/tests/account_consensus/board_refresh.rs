@@ -210,6 +210,7 @@ fn a_commit_signed_by_the_current_board_is_a_refresh() {
             owning_entity_is_hub: false,
             peer_certified_board_authority: Some(&authority),
             local_certified_board_authority: None,
+            refusal_reason: None,
         },
     );
     assert!(

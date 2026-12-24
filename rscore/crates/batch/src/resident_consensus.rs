@@ -2447,26 +2447,29 @@ impl ResidentConsensusEngine {
         &mut self,
         request: EntityInboundRequest,
     ) -> Result<EntityRoundResult, BatchError> {
-        self.entity_inbound_inner(request, BTreeSet::new(), false, true)
+        self.entity_inbound_inner(request, BTreeSet::new(), BTreeMap::new(), false, true)
     }
 
     /// Resident Entity-frame ingress. Intermediate Account commitments are
     /// intentionally not requested; the final proposal phase seals the union
     /// of all dirty Account shards once. A `withheld` row runs on no Account: it
-    /// comes back as dropped, and the Entity decides whether that stands.
+    /// comes back as dropped, and the Entity decides whether that stands. The
+    /// proposal of a `refused` row is answered like a late frame, with its reason.
     pub fn entity_inbound_unsealed(
         &mut self,
         request: EntityInboundRequest,
         withheld: BTreeSet<u64>,
+        refused: BTreeMap<u64, String>,
         continue_inbound: bool,
     ) -> Result<EntityRoundResult, BatchError> {
-        self.entity_inbound_inner(request, withheld, continue_inbound, false)
+        self.entity_inbound_inner(request, withheld, refused, continue_inbound, false)
     }
 
     fn entity_inbound_inner(
         &mut self,
         request: EntityInboundRequest,
         withheld: BTreeSet<u64>,
+        refused: BTreeMap<u64, String>,
         continue_inbound: bool,
         need_accounts_root: bool,
     ) -> Result<EntityRoundResult, BatchError> {
@@ -2582,6 +2585,7 @@ impl ResidentConsensusEngine {
                     owning_entity_is_hub,
                     peer_certified_board_authority: authority,
                     local_certified_board_authority: local_authority,
+                    refusal_reason: refused.get(&row.operation_index).map(String::as_str),
                 };
                 let unchanged = if withheld.contains(&row.operation_index) {
                     Some(frozen_input_verdict(account.as_ref(), &row.input))

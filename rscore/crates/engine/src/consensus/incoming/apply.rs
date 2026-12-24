@@ -66,6 +66,8 @@ pub struct IncomingFrameSecurityContext<'a> {
     /// the untrusted sender's record because duplicate ACKs authenticate our
     /// persisted historical Hanko, not the peer's proposal Hanko.
     pub local_certified_board_authority: Option<&'a CertifiedBoardAuthority>,
+    /// Why our own Entity never accepts this proposal. It is answered like a late frame.
+    pub refusal_reason: Option<&'a str>,
 }
 
 /// Authenticated frame evidence retained when the deadline policy requires a
@@ -649,6 +651,7 @@ pub fn apply_incoming_frame(
             owning_entity_is_hub,
             peer_certified_board_authority: None,
             local_certified_board_authority: None,
+            refusal_reason: None,
         },
     )
 }
@@ -789,7 +792,7 @@ pub fn apply_incoming_frame_after_precheck(
         )));
     }
     let previous_timestamp = account.current().map(|current| current.frame.timestamp);
-    let violation = if is_below_refusal(account, dispute.as_ref(), proposer) {
+    let violation = if is_below_refusal(account, &frame.txs, dispute.as_ref(), proposer) {
         Some(IncomingDeadlineViolation::Stale {
             reason: format!("ACCOUNT_FRAME_BELOW_REFUSAL: height={}", frame.height),
         })
@@ -801,6 +804,13 @@ pub fn apply_incoming_frame_after_precheck(
             clock,
             previous_timestamp,
         )
+        .or_else(|| {
+            security
+                .refusal_reason
+                .map(|reason| IncomingDeadlineViolation::Stale {
+                    reason: reason.to_owned(),
+                })
+        })
     };
     let stale = match violation {
         None => None,
@@ -1543,6 +1553,7 @@ pub fn apply_incoming_ack_frame(
             owning_entity_is_hub,
             peer_certified_board_authority: None,
             local_certified_board_authority: None,
+            refusal_reason: None,
         },
     )
 }

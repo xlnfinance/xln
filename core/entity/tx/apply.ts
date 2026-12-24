@@ -1,4 +1,4 @@
-import type { RuntimeOverlayRecord } from '../../types/account';
+import type { AccountInput, RuntimeOverlayRecord } from '../../types/account';
 import type { EntityState, EntityOutput, HashType, EntityCandidateEffect } from '../types';
 import type { EntityRuntimeContext } from '../runtime-context';
 import type { JInput } from '../../jurisdiction/machine/input';
@@ -130,6 +130,8 @@ export interface ApplyEntityTxOptions {
   preparedHtlcEntriesByBinding?: ReadonlyMap<string, PreparedHtlcEntry>;
   /** Fixed positional output slot owned by this Entity transaction. */
   bookIntentSlot?: BookIntentSlotWriter;
+  /** Savings deposits of this frame that the bank never countersigns, with the reason. */
+  refusedSavings?: ReadonlyMap<AccountInput, string>;
   accountConsensusContext?: AccountConsensusContext;
   mutableFrameState?: boolean;
   manualBroadcastInInput?: boolean;

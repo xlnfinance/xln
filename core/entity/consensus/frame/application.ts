@@ -88,6 +88,7 @@ import { applyAccountInput } from '../../../account/consensus';
 import { requireAccountClauseEvaluatorAddress } from '../../../account/consensus/helpers';
 import { inboundAccountEvidenceFrameRejection, resolveInboundAccount } from '../../tx/handlers/account/inbound-account';
 import { createAccountConsensusContext } from '../../account/account-consensus-context';
+import { refusedSavingsDeposits } from '../../account/inbound-pre-reject';
 import { getEntityFrameTxByteBudgetError } from '../frame';
 import { invalidateEntityAccountCommitment } from '../state-root';
 import type { ApplyEntityTxsInOrderContext } from './application-types';
@@ -348,6 +349,7 @@ const applyRegularEntityTx = async (
     mutableFrameState: true,
     manualBroadcastInInput,
     accountConsensusContext: context.accountConsensusContext,
+    refusedSavings: context.refusedSavings,
     bookIntentSlot: context.bookIntents.openSlot(),
     acknowledgedBookFrames: context.acknowledgedBookFrames,
     ...(context.atomicCommand ? { atomicCommand: true } : {}),
@@ -1239,6 +1241,10 @@ const createEntityFrameApplyContext = (
       entityContext.htlc.entries.map(entry => [preparedHtlcBindingKey(entry.binding), entry]),
     ),
     accountConsensusContext: createAccountConsensusContext(env, currentEntityState),
+    refusedSavings: refusedSavingsDeposits(
+      currentEntityState,
+      entityTxs.flatMap(tx => tx.type === 'accountInput' ? [tx.data] : []),
+    ),
     entityTxs,
     currentEntityState,
     bookIntents: createBookIntentProgram(planSecretAcks(currentEntityState, entityTxs)),

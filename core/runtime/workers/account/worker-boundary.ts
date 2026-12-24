@@ -155,6 +155,9 @@ const decodeInboundPayload = (
       accountId,
       input: accountInput,
       ...(counterpartyBoardAuthority ? { counterpartyBoardAuthority } : {}),
+      ...(row['refusalReason'] === undefined
+        ? {}
+        : { refusalReason: requireString(row['refusalReason'], `TS_ACCOUNT_WORKER_INBOUND_${index}_REFUSAL`) }),
       ...(rawInitialAccount === undefined
         ? {}
         : { initialAccount: requireRecord(rawInitialAccount, `TS_ACCOUNT_WORKER_INBOUND_${index}_GENESIS`) }),

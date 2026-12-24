@@ -627,6 +627,7 @@ pub(crate) fn apply_one_after_precheck(
                         owning_entity_is_hub: security.owning_entity_is_hub,
                         peer_certified_board_authority: peer_authority,
                         local_certified_board_authority: local_authority,
+                        refusal_reason: security.refusal_reason,
                     },
                 ) {
                     Ok(outcome) => {
@@ -655,6 +656,7 @@ pub(crate) fn apply_one_after_precheck(
                     owning_entity_is_hub: security.owning_entity_is_hub,
                     peer_certified_board_authority: peer_authority,
                     local_certified_board_authority: local_authority,
+                    refusal_reason: security.refusal_reason,
                 },
             ) {
                 Ok(outcome) => incoming_verdict(account, outcome),

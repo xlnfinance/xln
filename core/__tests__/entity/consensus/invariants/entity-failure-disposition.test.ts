@@ -26,9 +26,9 @@ import { PersistentEntityAccountMap } from '../../../../entity/state/persistent-
 import { computeEntityAccountValueHash } from '../../../../entity/consensus/state-root';
 import { initCrontab } from '../../../../entity/scheduler';
 import type { ConsensusConfig, EntityState } from '../../../../entity/types';
-import { getInboundAccountProposalPreRejectError } from '../../../../entity/account/inbound-pre-reject';
+import { getInboundAccountProposalPreRejectError, refusedSavingsDeposits } from '../../../../entity/account/inbound-pre-reject';
 import type { AccountInput } from '../../../../types/account';
-import { makeAccount } from '../../../helpers/cross-j';
+import { makeAccount, openWritableEntityAccounts } from '../../../helpers/cross-j';
 import { toEntityId } from '../../../../protocol/identity';
 
 const makeTestEntityState = (entityId: string): EntityState => createEntityFrameCandidateState({
@@ -207,11 +207,12 @@ describe('EntityInput typed failure dispositions', () => {
     expect(entityInputFailureDisposition(classifyEntityInputApplyFailure(haltErr))).toBe('halt_runtime');
   });
 
-  test('A2: shared inbound Account pre-reject helper flags bank savings admission uniformly', () => {
+  test('A2: a deposit without published bank terms gets an answer instead of being thrown away', () => {
     const entityId = `0x${'44'.repeat(32)}`;
     const peerId = `0x${'55'.repeat(32)}`;
     const state = makeTestEntityState(entityId);
     const account = makeAccount(toEntityId(entityId), toEntityId(peerId));
+    openWritableEntityAccounts(state).set(peerId, account);
     const proposalInput: AccountInput = {
       fromEntityId: peerId,
       kind: 'ack_frame',
@@ -243,7 +244,7 @@ describe('EntityInput typed failure dispositions', () => {
         disputeHanko: '0x00',
       },
     } as unknown as AccountInput;
-    // lending is not enabled as bank on state, so bankSavingsAdmissionError must fire symmetrically.
-    expect(getInboundAccountProposalPreRejectError(state, account, proposalInput)).toBe('LENDING_BANK_TERMS_UNAVAILABLE');
+    expect(getInboundAccountProposalPreRejectError(state, account, proposalInput)).toBeUndefined();
+    expect(refusedSavingsDeposits(state, [proposalInput]).get(proposalInput)).toBe('LENDING_BANK_TERMS_UNAVAILABLE');
   });
 });

@@ -58,6 +58,7 @@ export type TsApplyAccountInputsRequest = Readonly<{
     /** Canonical Entity-created shell for an inbound Account genesis. */
     initialAccount?: Record<string, unknown>;
     counterpartyBoardAuthority?: TsAccountWorkerCertifiedBoard;
+    refusalReason?: string;
   }>[];
 }>;
 
@@ -214,6 +215,7 @@ export type TsAccountWorkerInboundPayload = Readonly<{
     input: AccountInput;
     initialAccount?: Record<string, unknown>;
     counterpartyBoardAuthority?: TsAccountWorkerCertifiedBoard;
+    refusalReason?: string;
   }>[];
 }>;
 

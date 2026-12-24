@@ -4458,6 +4458,7 @@ fn a_fresh_proposal_cannot_pair_a_current_frame_with_a_retired_dispute_signer() 
         owning_entity_is_hub: false,
         peer_certified_board_authority: Some(&authority),
         local_certified_board_authority: None,
+        refusal_reason: None,
     };
     let envelope = envelope(&right.account, &owner);
     let submit = |right: &mut Party, input| {

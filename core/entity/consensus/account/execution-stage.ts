@@ -21,7 +21,7 @@ import type {
   EntityRuntimeContext,
 } from '../../runtime-context';
 import { accountInputApplied } from '../../../account/consensus/result';
-import { getInboundAccountProposalPreRejectError } from '../../account/inbound-pre-reject';
+import { getInboundAccountProposalPreRejectError, refusedSavingsDeposits } from '../../account/inbound-pre-reject';
 import { requirePersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { inboundArrivals } from '../../account/inbound-arrivals';
 import { safeStringify } from '../../../protocol/serialization';
@@ -106,6 +106,8 @@ type AccountAuthorityInboundGenesisPolicy = Readonly<{
 
 type AccountAuthorityInboundBatchRequest = AccountAuthorityInputRequest & Readonly<{
   accountId: string;
+  /** `AccountInputSecurityContext.refusalReason`, judged on the state from before the frame. */
+  refusalReason?: string;
   genesisPolicy?: AccountAuthorityInboundGenesisPolicy;
 }>;
 
@@ -360,7 +362,9 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
     this.frameStartAccounts = request.accounts;
     const prepareStartedAt = OP_COUNTERS_ENABLED ? getPerfMs() : 0;
     const newAccounts = new Map<string, AccountAuthorityInputRequest['account']>();
-    this.inboundRequests = inboundArrivals(request.entityTxs).flatMap(arrival => {
+    const arrivals = inboundArrivals(request.entityTxs);
+    const refusedSavings = refusedSavingsDeposits(request.entityState, arrivals.map(arrival => arrival.input));
+    this.inboundRequests = arrivals.flatMap(arrival => {
       const accountId = toEntityId(arrival.accountId);
       const existing = request.accountForWrite(accountId) ?? newAccounts.get(accountId);
       if (existing !== undefined) {
@@ -371,12 +375,14 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
           || isPreRejectedInboundProposal(request.entityState, existing, arrival.input)) {
           return [];
         }
+        const refusalReason = refusedSavings.get(arrival.input);
         return [{
           accountId,
           account: existing,
           input: arrival.input,
           entityTimestamp: request.entityTimestamp,
           finalizedJHeight: request.finalizedJHeight,
+          ...(refusalReason === undefined ? {} : { refusalReason }),
         }];
       }
       const created = request.createInboundAccount(arrival.input);

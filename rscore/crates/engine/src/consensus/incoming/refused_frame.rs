@@ -56,21 +56,34 @@ pub(super) fn has_signed_settlement(account: &AccountConsensus) -> Result<bool, 
     Ok(in_frame || in_workspace)
 }
 
+/// A bank refuses a savings deposit for its terms, not for its clock.
+fn holds_deposit(txs: &[crate::AccountTx]) -> bool {
+    txs.iter()
+        .any(|tx| matches!(tx, crate::AccountTx::LendingFund { .. }))
+}
+
 /// RIGHT signed this frame below a refusal: below its own later refusal of a LEFT
 /// frame, or before it saw our latest one. We never ACK it, whatever it carries.
 /// While LEFT has a frame of its own pending, it ignores RIGHT's anyway.
+///
+/// A late frame of LEFT stays late, so its clock refuses every copy. Bank terms may
+/// change back, but our Hanko above the deposit stays: a copy of it is refused again.
 pub(super) fn is_below_refusal(
     account: &AccountConsensus,
+    txs: &[crate::AccountTx],
     frame_proof: Option<&CounterpartyDispute>,
     proposer: Side,
 ) -> bool {
-    let Some(frame) = frame_proof.filter(|_| proposer == Side::Right) else {
+    let Some(frame) = frame_proof else {
         return false;
     };
+    let own = account.dispute().map_or((0, false), DisputeDraft::rank);
+    if proposer == Side::Left {
+        return holds_deposit(txs) && own.0 > frame.nonce;
+    }
     let stored = account
         .counterparty_dispute()
         .map(CounterpartyDispute::rank);
-    let own = account.dispute().map_or((0, false), DisputeDraft::rank);
     stored.is_some_and(|stored| stored > frame.rank())
         || (account.pending().is_none() && frame.rank() <= own)
 }
@@ -314,8 +327,11 @@ pub(super) fn withdraw_refused_frame(
         account.store_counterparty_dispute(proof.clone());
         return Ok(Some(StandaloneInputOutcome::Applied { events: Vec::new() }));
     }
+    // Nothing resends a frame while both sides stay online, so a refused deposit does not wait.
+    // It is signed again once and the second refusal drops it, so it cannot loop.
+    let waits = clock_refusable && !holds_deposit(&frame.txs) && !below_own;
     let fresh_until = frame.timestamp.saturating_add(REFUSED_FRAME_MIN_AGE_MS);
-    if clock_refusable && !below_own && clock.entity_timestamp < fresh_until {
+    if waits && clock.entity_timestamp < fresh_until {
         let event = format!(
             "⏳ Frame {} refused while fresh: the clocks disagree, waiting for the next resend",
             frame.height
@@ -335,15 +351,11 @@ pub(super) fn withdraw_refused_frame(
         && pending_nonce.is_none_or(|nonce| proof.nonce > nonce)
     {
         if account.replica().owner_side() == Side::Left || retried_after_refusal {
-            let Some((height, evicted_txs)) = account.evict_refused_pending() else {
+            let Some((event, evicted_txs)) = account.evict_refused_pending() else {
                 return Ok(None);
             };
-            let events = vec![format!(
-                "🚫 REFUSED: Discarded our frame {height}, evicted {} tx(s)",
-                evicted_txs.len()
-            )];
             return Ok(Some(StandaloneInputOutcome::Withdrawn {
-                events,
+                events: vec![event],
                 evicted_txs,
             }));
         }
@@ -356,15 +368,11 @@ pub(super) fn withdraw_refused_frame(
         && pending_nonce.is_none_or(|nonce| proof.nonce > nonce)
     {
         if retried_after_refusal {
-            let Some((height, evicted_txs)) = account.evict_refused_pending() else {
+            let Some((event, evicted_txs)) = account.evict_refused_pending() else {
                 return Ok(None);
             };
-            let events = vec![format!(
-                "🚫 REFUSED: Discarded our frame {height}, evicted {} tx(s)",
-                evicted_txs.len()
-            )];
             return Ok(Some(StandaloneInputOutcome::Withdrawn {
-                events,
+                events: vec![event],
                 evicted_txs,
             }));
         }

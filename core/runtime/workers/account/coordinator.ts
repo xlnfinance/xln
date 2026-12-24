@@ -502,6 +502,7 @@ export class TsAccountWorkerCoordinator {
         input: typeof input.inputs[number]['input'];
         initialAccount?: Record<string, unknown>;
         counterpartyBoardAuthority?: NonNullable<typeof input.inputs[number]['counterpartyBoardAuthority']>;
+        refusalReason?: string;
       }>);
     input.inputs.forEach((item, order) => {
       const accountId = normalizeTsWorkerAccountId(item.accountId);
@@ -516,6 +517,7 @@ export class TsAccountWorkerCoordinator {
         accountId,
         input: item.input,
         ...(item.counterpartyBoardAuthority ? { counterpartyBoardAuthority: item.counterpartyBoardAuthority } : {}),
+        ...(item.refusalReason === undefined ? {} : { refusalReason: item.refusalReason }),
         ...(item.initialAccount === undefined ? {} : { initialAccount: item.initialAccount }),
       });
     });

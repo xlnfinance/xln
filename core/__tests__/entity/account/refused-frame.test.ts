@@ -10,6 +10,7 @@ import { buildAccountProofBodyFromJurisdictions } from '../../../account/consens
 import { deriveDelta } from '../../../account/utils';
 import { signEntityHashes } from '../../../hanko/signing';
 import { createDisputeProofHashWithNonce } from '../../../protocol/dispute/proof-builder';
+import { readEntityFrameEventMessages } from '../../../entity/frame-events';
 import { selectFinalProof } from '../../../entity/tx/handlers/dispute/finalize-proof';
 import { classifyEntityInputApplyFailure } from '../../../entity/tx/processing/invariant-errors';
 import { safeStringify } from '../../../protocol/serialization';
@@ -89,8 +90,8 @@ const announce = async (net: Net): Promise<Sent[]> => {
   await settle(net, await hubPolicy(net, 1n, START), START);
   return toUser(net, await hubPolicy(net, 9n, START + 1));
 };
-const fundTx = ({ hub, user }: Net): AccountTx => ({ type: 'lending_fund', data: {
-  positionId: 'lend-1111111111111111', lenderEntityId: user.id, hubEntityId: hub.id, tokenId: 1, amount: 100n, termId: 'demand', interestBps: 500,
+const fundTx = ({ hub, user }: Net, saver: Party = user): AccountTx => ({ type: 'lending_fund', data: {
+  positionId: 'lend-1111111111111111', lenderEntityId: saver.id, hubEntityId: hub.id, tokenId: 1, amount: 100n, termId: 'demand', interestBps: 500,
 } });
 
 /** What both replicas agree on, and nothing is left over. */
@@ -276,6 +277,108 @@ describe.each(SIDES)('a stale frame sent to a $side user', ({ userIsLeft }) => {
     }
     expect(order).toEqual([['direct_payment'], ['rebalance_policy', 'rebalance_policy'], ['direct_payment']]);
     expectConverged(clean);
+  });
+});
+
+// The saver cannot take a signed deposit back alone. Unanswered, it would block every payment of the Account.
+describe.each(SIDES)('a savings deposit of a $side user that the bank refuses', ({ userIsLeft }) => {
+  /** The bank publishes another rate than the 500 that the saver signs. */
+  const setRate = async ({ env, hub }: Net, savingsInterestBps: number, timestamp: number): Promise<void> => {
+    const [terms] = hub.replica.state.lending!.terms!.values();
+    await local(env, hub, [{ type: 'lendingSetTerms', data: { ...terms!, savingsInterestBps } }], timestamp);
+  };
+  const expectNoDeposit = ({ hub, user }: Net): void => {
+    expect([accountOf(hub, user), accountOf(user, hub)].map(account => account.state.subcontracts?.size ?? 0)).toEqual([0, 0]);
+    expect(hub.replica.state.lending!.savings.size).toBe(0);
+  };
+
+  test.each([{ arrives: 'at once', at: START + 3 }, { arrives: 'late', at: LATE }])('is signed once more and then dropped when it arrives $arrives', async ({ at }) => {
+    const net = await openNet(userIsLeft);
+    const { hub, user } = net;
+    const before = balance(user, hub);
+    let wave = await propose(net, user, hub, [fundTx(net)], START + 1);
+    await setRate(net, 400, START + 2);
+    const signed: string[][] = [];
+    for (let round = 0; wave.length > 0; round += 1) {
+      expect(round).toBeLessThan(8);
+      signed.push(...frames(wave).map(frameTypes));
+      wave = await deliver(net, wave, at);
+    }
+    expect(signed).toEqual([['lending_fund'], ['lending_fund']]);
+    expect(balance(user, hub)).toBe(before);
+    expectNoDeposit(net);
+    expectConverged(net);
+    await expectBothDirectionsPay(net, at + 1);
+  });
+
+  test('does not take back the payment that the same input acknowledges', async () => {
+    const net = await openNet(userIsLeft);
+    const { hub, user } = net;
+    const before = balance(user, hub);
+    const payment = await pay(net, hub, user, 5n, START + 1);
+    await setRate(net, 400, START + 2);
+    putAccount(user, hub, { ...accountOf(user, hub), mempool: [fundTx(net)] });
+    const sent = await deliver(net, payment, START + 3);
+    expect([frames(sent).map(frameTypes), heights(net)]).toEqual([[['lending_fund']], [1, 2]]);
+    const answer = await deliver(net, sent, START + 4);
+    expect([refusals(answer).length, heights(net), accountOf(hub, user).pendingFrame]).toEqual([1, [2, 2], undefined]);
+    await settle(net, answer, START + 5);
+    expect(balance(user, hub)).toBe(before + 5n);
+    expectNoDeposit(net);
+    expectConverged(net);
+    await expectBothDirectionsPay(net, START + 6);
+  });
+
+  test('leaves the loan request of the same frame to the next one', async () => {
+    const net = await openNet(userIsLeft);
+    const { hub, user } = net;
+    const loan: AccountTx = { type: 'lending_borrow_request', data: {
+      requestId: 'borrow-1111111111111111', hubEntityId: hub.id, borrowerEntityId: user.id, tokenId: 1, amount: 10n, termId: '1d',
+      maxInterestBps: 500, maxLateMs: 0, expiresAt: START + DAY,
+    } };
+    const first = await propose(net, user, hub, [fundTx(net), loan], START + 1);
+    await setRate(net, 400, START + 2);
+    const again = await deliver(net, await deliver(net, first, START + 3), START + 4);
+    const last = await deliver(net, await deliver(net, again, START + 5), START + 6);
+    // Every validator signs this text, in Rust too.
+    expect(readEntityFrameEventMessages(user.replica.state))
+      .toContain('🚫 REFUSED: Discarded our frame 2, evicted 1 credit tx(s), restored 1 tx(s) to mempool');
+    const both = ['lending_fund', 'lending_borrow_request'];
+    expect([first, again, last].map(sent => frames(sent).map(frameTypes))).toEqual([[both], [both], [['lending_borrow_request']]]);
+    await settle(net, last, START + 7);
+    expectNoDeposit(net);
+    expectConverged(net);
+    await expectBothDirectionsPay(net, START + 8);
+  });
+
+  // Counterexample: the bank commits the copy below its own refusal, or disputes an honest saver over it.
+  test('stays refused when the bank takes the old rate back, and only the fresh signature commits', async () => {
+    const net = await openNet(userIsLeft);
+    const { hub, user } = net;
+    const sent = await propose(net, user, hub, [fundTx(net)], START + 1);
+    await setRate(net, 400, START + 2);
+    const lost = await deliver(net, sent, START + 3);
+    expect(refusals(lost)).toHaveLength(1);
+    await setRate(net, 500, START + 4);
+    expect(await deliver(net, sent, START + 5)).toEqual(lost);
+    await settle(net, lost, START + 6);
+    expect(accountOf(hub, user).state.subcontracts?.size).toBe(1);
+    expectConverged(net);
+    await expectBothDirectionsPay(net, START + 7);
+  });
+
+  test('because another deposit opens its position id in the same Entity frame', async () => {
+    const net = await openNet(userIsLeft);
+    const { hub, user, payer } = net;
+    const first = await propose(net, payer, hub, [fundTx(net, payer)], START + 1);
+    const second = await propose(net, user, hub, [fundTx(net)], START + 1);
+    const answer = await deliver(net, inOneFrame([...first, ...second]), START + 2);
+    expect(refusals(answer)).toHaveLength(1);
+    await settle(net, answer, START + 3);
+    expect(hub.replica.state.lending!.savings.size).toBe(1);
+    expect([accountOf(payer, hub).pendingFrame, accountOf(payer, hub).mempool]).toEqual([undefined, []]);
+    expectConverged(net);
+    await expectBothDirectionsPay(net, START + 4);
   });
 });
 

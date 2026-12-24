@@ -674,6 +674,7 @@ export class TsAccountWorkerAuthority {
           accountId: request.accountId,
           input: accountInput(request),
           ...(counterpartyBoardAuthority ? { counterpartyBoardAuthority } : {}),
+          ...(request.refusalReason === undefined ? {} : { refusalReason: request.refusalReason }),
           ...(request.genesisPolicy === undefined
             ? {}
             : { initialAccount: projectPortableAccountDoc(request.account) }),

@@ -19,8 +19,8 @@ const checkRefused: TwinRoundCheck = ({ round, replies }) => {
 };
 
 describe.skipIf(!existsSync(BINARY))('a Rust Hub that refuses a stale frame', () => {
-  const fundTx = ({ hub, user }: Net): AccountTx => ({ type: 'lending_fund', data: {
-    positionId: 'lend-1111111111111111', lenderEntityId: user.id, hubEntityId: hub.id, tokenId: 1, amount: 100n, termId: 'demand', interestBps: 500,
+  const fundTx = ({ hub, user }: Net, interestBps = 500, saver = user): AccountTx => ({ type: 'lending_fund', data: {
+    positionId: 'lend-1111111111111111', lenderEntityId: saver.id, hubEntityId: hub.id, tokenId: 1, amount: 100n, termId: 'demand', interestBps,
   } });
 
   const withTwin = async (userIsLeft: boolean, run: (net: Net, twin: TwinHub) => Promise<void>): Promise<void> => {
@@ -52,6 +52,31 @@ describe.skipIf(!existsSync(BINARY))('a Rust Hub that refuses a stale frame', ()
       expect(accountOf(hub, user).currentDisputeProofHanko).toBeUndefined();
       await settleTwin(net, twin, refused, LATE + 1);
       expect(accountOf(hub, user).state.subcontracts?.size).toBe(1);
+    }));
+
+  test.each([{ userIsLeft: false }, { userIsLeft: true }])('answers a deposit at a rate that the bank never published: %p', ({ userIsLeft }) =>
+    withTwin(userIsLeft, async (net, twin) => {
+      const { hub, user } = net;
+      const before = balance(hub, user);
+      const refused = await twin.receive(await propose(net, user, hub, [fundTx(net, 501)], START + 1), START + 2, checkRefused);
+      expect([refused.length, proofOf(refused).length]).toEqual([1, 1]);
+      await settleTwin(net, twin, refused, START + 3);
+      expect([balance(hub, user), accountOf(hub, user).state.subcontracts?.size ?? 0]).toEqual([before, 0]);
+      expect([accountOf(user, hub).pendingFrame, accountOf(user, hub).mempool]).toEqual([undefined, []]);
+    }));
+
+  test('opens one position id once, although two savers name it in one Entity frame', () =>
+    withTwin(true, async (net, twin) => {
+      const { hub, user, payer } = net;
+      const sent = [
+        ...await propose(net, payer, hub, [fundTx(net, 500, payer)], START + 1),
+        ...await propose(net, user, hub, [fundTx(net)], START + 1),
+      ];
+      const answer = await twin.receive([{ to: hub.id, txs: sent.flatMap(({ txs }) => txs) }], START + 2, checkRefused);
+      expect(proofOf(answer)).toHaveLength(1);
+      await settleTwin(net, twin, answer, START + 3);
+      expect(hub.replica.state.lending!.savings.size).toBe(1);
+      for (const saver of [payer, user]) expect([accountOf(saver, hub).pendingFrame, accountOf(saver, hub).mempool]).toEqual([undefined, []]);
     }));
 
   // The Hub is RIGHT here. The payment that it forwarded is in flight.
