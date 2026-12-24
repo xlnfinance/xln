@@ -1595,6 +1595,39 @@ fn cut_to_contract_limits(
     Ok(())
 }
 
+/// Exact TS `cutOrdinaryToContractLimits`: moves that came back to a full draft can exceed one contract batch. After the
+/// first one that does not fit all others wait too, so that money comes in before it is spent.
+fn cut_ordinary_to_contract_limits(selected: &mut JBatch, rest: &mut JBatch) {
+    use crate::j_batch::{MAX_BATCH_OPS, MAX_R2C_PAIRS_TOTAL, MAX_SETTLEMENTS};
+    let mut pairs = 0;
+    let deposits = selected.reserve_to_collateral.iter();
+    let deposits = deposits
+        .take_while(|op| {
+            pairs += op.pairs.len();
+            pairs <= MAX_R2C_PAIRS_TOTAL
+        })
+        .count();
+    let mut room = MAX_BATCH_OPS;
+    macro_rules! park {
+        ($field:ident, $most:expr) => {{
+            let count = selected.$field.len();
+            let keep = room.min($most);
+            park_newest(&mut selected.$field, &mut rest.$field, keep);
+            room = if keep < count { 0 } else { room - count };
+        }};
+    }
+    park!(external_token_to_reserve, MAX_BATCH_OPS);
+    park!(reserve_to_reserve, MAX_BATCH_OPS);
+    park!(collateral_to_reserve, MAX_BATCH_OPS);
+    park!(settlements, MAX_SETTLEMENTS);
+    park!(reserve_to_collateral, deposits);
+    park_newest(
+        &mut selected.reserve_to_external_token,
+        &mut rest.reserve_to_external_token,
+        room,
+    );
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BatchClass {
     Deadline,
@@ -1673,7 +1706,15 @@ pub(crate) fn next_broadcast(
                 }
             }
             BatchClass::Ordinary if recovery_batches.is_empty() => continue,
-            BatchClass::Ordinary => recovery_batches.remove(0),
+            BatchClass::Ordinary => {
+                let mut first = recovery_batches.remove(0);
+                let mut rest = JBatch::default();
+                cut_ordinary_to_contract_limits(&mut first, &mut rest);
+                if !batch_empty(&rest) {
+                    recovery_batches.insert(0, rest);
+                }
+                first
+            }
         };
         if batch_empty(&selected) {
             continue;

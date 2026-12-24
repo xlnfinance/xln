@@ -87,10 +87,17 @@ fn batch_state(name: &str) -> Option<JBatchState> {
                 first_submitted_at: 1_000,
                 last_submitted_at: 1_000,
                 submit_attempts: 1,
-                fee_overrides: Some(crate::j_batch::JBatchFeeOverrides {
-                    gas_bump_bps: Some(250),
-                    ..Default::default()
-                }),
+                fee_overrides: match name {
+                    "abort-requeues" => None,
+                    "abort-requeues-approved" => Some(crate::j_batch::JBatchFeeOverrides {
+                        max_fee_per_gas_wei: Some("30".into()),
+                        ..Default::default()
+                    }),
+                    _ => Some(crate::j_batch::JBatchFeeOverrides {
+                        gas_bump_bps: Some(250),
+                        ..Default::default()
+                    }),
+                },
                 transaction_hash: None,
                 last_failure: None,
                 terminal_failure: None,
@@ -103,7 +110,10 @@ fn batch_state(name: &str) -> Option<JBatchState> {
 
 fn command(name: &str) -> LocalEntityControlTx {
     match name {
-        "abort-requeues" | "abort-nothing" => LocalEntityControlTx::JAbortSentBatch {
+        "abort-requeues"
+        | "abort-requeues-approved"
+        | "abort-requeues-raised"
+        | "abort-nothing" => LocalEntityControlTx::JAbortSentBatch {
             reason: None,
             requeue_to_current: true,
         },
@@ -235,6 +245,10 @@ fn run(name: &str) -> Value {
             "j_broadcast"
         }).collect::<Vec<_>>(),
         "draftReserveToCollateral": batch.map_or(0, |batch| batch.batch.reserve_to_collateral.len()),
+        "draftNonces": state.j_batch_state.as_ref().map_or_else(Vec::new, |lane| {
+            let withdrawals = lane.batch.collateral_to_reserve.iter();
+            withdrawals.map(|op| op.nonce.as_u64()).collect()
+        }),
         "recoveredNonces": recovered
             .iter()
             .flat_map(|batch| &batch.collateral_to_reserve)
@@ -485,7 +499,7 @@ fn operator_batch_commands_match_the_typescript_vector() {
         "../../../../../fixtures/entity-routing-semantics/j-batch-recovery-v1.json"
     ))
     .expect("vector");
-    assert_eq!(vectors.len(), 8);
+    assert_eq!(vectors.len(), 10);
     for expected in vectors {
         let name = expected["name"].as_str().expect("name").to_string();
         assert_eq!(run(&name), expected, "{name}");
@@ -760,7 +774,7 @@ fn broadcasts_take_and_drop_the_same_work_as_typescript() {
         "../../../../../fixtures/entity-routing-semantics/broadcast-order-v1.json"
     ))
     .expect("vector");
-    assert_eq!(vectors.len(), 12);
+    assert_eq!(vectors.len(), 14);
     for row in vectors {
         let recovery = row["recovery"].as_array().expect("queue");
         let views = broadcast_views();
@@ -828,7 +842,8 @@ fn run_with_dead_chain(hub: bool, quarantined: bool) -> (usize, Vec<u64>, Vec<u6
     let stranded = ops_batch(&json!({ "transfers": [5] }));
     let mut state = EntityStateSlice::empty(OWNER, START);
     state.hub_rebalance_config = hub.then(|| CanonicalValue::Object(Vec::new()));
-    let mut batch_state = batch_state("rebroadcast").expect("sent batch");
+    // Nobody chose a price for it.
+    let mut batch_state = batch_state("abort-requeues").expect("sent batch");
     batch_state.last_broadcast = START;
     let sent = batch_state.sent_batch.as_mut().expect("in flight");
     sent.batch = stranded.clone();

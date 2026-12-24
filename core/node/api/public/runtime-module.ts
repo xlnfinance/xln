@@ -47,7 +47,7 @@ export type {
 
 export type { Profile } from '../../../entity/profile';
 export type { PaymentRoute } from '../../../pathfinding/pathfinding';
-export type { JBatch, JBatchState } from '../../../jurisdiction/machine/batch';
+export type { JBatch, JBatchState, SentJBatch } from '../../../jurisdiction/machine/batch';
 export type { JAdapter } from '../../../jurisdiction/adapter/types';
 export type { BookState } from '../../../books/swap';
 export type {

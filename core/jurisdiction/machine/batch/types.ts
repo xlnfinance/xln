@@ -137,7 +137,8 @@ export interface JBatchState {
   sentBatch?: SentJBatch;
   /**
    * Ordinary operations that the person has signed and that wait to leave: behind dispute work, or withdrawn and to be
-   * signed again. They follow by themselves. Ordinary operations of `batch` are unsigned and wait for the person.
+   * signed again. They follow by themselves. Ordinary operations of `batch` are unsigned and wait for the person. So do
+   * those of a withdrawn batch with an approved price: nothing is sent at a price that nobody approved.
    * Each batch stays separate because merging them can exceed contract limits; dispute operations of a withdrawn batch
    * return to the draft, which holds any number of them.
    */

@@ -54,10 +54,14 @@ const workBatch = (): JBatch => ({
 });
 
 type Placement = 'none' | 'draft' | 'sent';
-type Case = { name: string; batch: JBatch; placement: Placement; tx: EntityTx };
+type Fees = NonNullable<NonNullable<EntityState['jBatchState']>['sentBatch']>['feeOverrides'];
+type Case = { name: string; batch: JBatch; placement: Placement; tx: EntityTx; fees?: Fees | null };
 
 const cases: Case[] = [
-  { name: 'abort-requeues', batch: workBatch(), placement: 'sent', tx: { type: 'j_abort_sent_batch', data: {} } },
+  // Nobody chose a price for it, so its moves are signed again by themselves.
+  { name: 'abort-requeues', batch: workBatch(), placement: 'sent', tx: { type: 'j_abort_sent_batch', data: {} }, fees: null },
+  { name: 'abort-requeues-approved', batch: workBatch(), placement: 'sent', tx: { type: 'j_abort_sent_batch', data: {} }, fees: { maxFeePerGasWei: '30' } },
+  { name: 'abort-requeues-raised', batch: workBatch(), placement: 'sent', tx: { type: 'j_abort_sent_batch', data: {} } },
   { name: 'abort-drops', batch: workBatch(), placement: 'sent', tx: { type: 'j_abort_sent_batch', data: { reason: 'stuck', requeueToCurrent: false } } },
   { name: 'abort-nothing', batch: workBatch(), placement: 'draft', tx: { type: 'j_abort_sent_batch', data: {} } },
   { name: 'clear-draft', batch: workBatch(), placement: 'draft', tx: { type: 'j_clear_batch', data: { reason: 'fresh' } } },
@@ -67,7 +71,7 @@ const cases: Case[] = [
   { name: 'rebroadcast-empty', batch: createEmptyBatch(), placement: 'sent', tx: { type: 'j_rebroadcast', data: {} } },
 ];
 
-const prepare = ({ batch, placement }: Case): EntityState => {
+const prepare = ({ batch, placement, fees = { gasBumpBps: 250 } }: Case): EntityState => {
   const jurisdiction = makeJurisdiction('batch-recovery', 31337, 'a1', 'b2');
   const state = makeState(OWNER, addr('35'), jurisdiction, DEPOSITED);
   const { chainId, depositoryAddress } = jurisdiction;
@@ -109,7 +113,7 @@ const prepare = ({ batch, placement }: Case): EntityState => {
       firstSubmittedAt: 1_000,
       lastSubmittedAt: 1_000,
       submitAttempts: 1,
-      feeOverrides: { gasBumpBps: 250 },
+      ...(fees ? { feeOverrides: fees } : {}),
     };
   }
   return state;
@@ -143,6 +147,7 @@ export const executeJBatchRecoveryVectors = async () => Promise.all(cases.map(as
       return output.entityTxs.map(tx => tx.type);
     }),
     draftReserveToCollateral: batch?.batch.reserveToCollateral.length ?? 0,
+    draftNonces: (batch?.batch.collateralToReserve ?? []).map(op => op.nonce),
     recoveredNonces: (batch?.recoveryBatches ?? []).flatMap(recovered => recovered.collateralToReserve.map(op => op.nonce)),
     recoveredFinalizations: (batch?.recoveryBatches ?? []).flatMap(recovered => recovered.disputeFinalizations).length,
     sentGasBumpBps: sentFees,

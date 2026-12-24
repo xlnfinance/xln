@@ -26,6 +26,7 @@ import type {
   HashLadderRegistration,
   JBatch,
   JBatchState,
+  SentJBatch,
   SettlementBatchOp,
 } from './types';
 import { abiEncodeJBatch } from './codec';
@@ -326,9 +327,10 @@ export function editRecoveryBatches(state: JBatchState | undefined, edit: (batch
 /**
  * Sign it again. Dispute work joins the draft, so the next batch is built from all that waits and from nothing that
  * the chain refuses by then. An exit goes behind the others: its evidence may make it fail every time.
- * Ordinary work stays the batch it was, because it must not overflow the draft.
+ * Ordinary work of a batch that nobody priced stays the batch it was and is sent again. A person who approved a price
+ * approved no other one, so those moves are unsigned again and wait in the draft; nextBroadcast sends what fits.
  */
-const requeueBatch = (state: JBatchState, recovered: JBatch): void => {
+const requeueBatch = (state: JBatchState, recovered: JBatch, approvedPrice: SentJBatch['feeOverrides']): void => {
   const {
     disputeStarts, counterDisputes, disputeFinalizations, revealSecrets, hashLadderRegistrations, ...ordinary
   } = cloneJBatch(recovered);
@@ -343,7 +345,11 @@ const requeueBatch = (state: JBatchState, recovered: JBatch): void => {
   draft.revealSecrets = [...dispute.revealSecrets, ...draft.revealSecrets];
   draft.hashLadderRegistrations = [...dispute.hashLadderRegistrations, ...draft.hashLadderRegistrations];
   const waiting = { ...createEmptyBatch(), ...ordinary };
-  if (!isBatchEmpty(waiting)) state.recoveryBatches = [waiting, ...(state.recoveryBatches ?? [])];
+  if (approvedPrice) {
+    for (const family of Object.keys(ordinary) as (keyof typeof ordinary)[]) {
+      Object.assign(draft, { [family]: [...waiting[family], ...draft[family]] });
+    }
+  } else if (!isBatchEmpty(waiting)) state.recoveryBatches = [waiting, ...(state.recoveryBatches ?? [])];
 };
 
 /** The only exit from sentBatch without a chain confirmation; `requeued` is what must be signed again. */
@@ -356,7 +362,7 @@ export function supersedeSentBatch(state: JBatchState, requeued: JBatch): void {
     state.supersededBatches = [...known, sent];
   }
   delete state.sentBatch;
-  requeueBatch(state, requeued);
+  requeueBatch(state, requeued, sent.feeOverrides);
   state.status = hasJBatchWork(state) ? 'accumulating' : 'empty';
 }
 
@@ -407,7 +413,7 @@ export function restoreMinedBatch(state: JBatchState, batchHash: string, nonce: 
   const signed = state.supersededBatches?.filter(batch => batch.entityNonce === nonce) ?? [];
   const mined = signed.find(batch => batch.batchHash === batchHash) ?? (state.sentBatch ? undefined : signed.at(-1));
   if (!mined || state.sentBatch?.batchHash === batchHash) return;
-  if (state.sentBatch) requeueBatch(state, state.sentBatch.batch);
+  if (state.sentBatch) requeueBatch(state, state.sentBatch.batch, state.sentBatch.feeOverrides);
   removeOps([...(state.recoveryBatches ?? []), state.batch], mined.batch);
   editRecoveryBatches(state, () => 0);
   state.sentBatch = mined;

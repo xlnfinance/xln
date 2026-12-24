@@ -12,8 +12,13 @@ use crate::local_control::{has_automatic_work, has_queued_batch_work};
 
 /// Sign it again. Dispute work joins the draft, so the next batch is built from all that waits and from nothing that
 /// the chain refuses by then. An exit goes behind the others: its evidence may make it fail every time.
-/// Ordinary work stays the batch it was, because it must not overflow the draft.
-fn requeue_batch(state: &mut JBatchState, mut recovered: JBatch) -> Result<(), JSubmitError> {
+/// Ordinary work of a batch that nobody priced stays the batch it was and is sent again. A person who approved a price
+/// approved no other one, so those moves are unsigned again and wait in the draft; `next_broadcast` sends what fits.
+fn requeue_batch(
+    state: &mut JBatchState,
+    mut recovered: JBatch,
+    approved_price: bool,
+) -> Result<(), JSubmitError> {
     let mut dispute = JBatch {
         dispute_starts: std::mem::take(&mut recovered.dispute_starts),
         counter_disputes: std::mem::take(&mut recovered.counter_disputes),
@@ -35,7 +40,21 @@ fn requeue_batch(state: &mut JBatchState, mut recovered: JBatch) -> Result<(), J
     draft
         .hash_ladder_registrations
         .splice(0..0, dispute.hash_ladder_registrations);
-    if !batch_is_empty(&recovered) {
+    if approved_price {
+        macro_rules! unsign {
+            ($($field:ident),+) => {$(
+                draft.$field.splice(0..0, recovered.$field);
+            )+};
+        }
+        unsign!(
+            external_token_to_reserve,
+            reserve_to_reserve,
+            reserve_to_collateral,
+            collateral_to_reserve,
+            settlements,
+            reserve_to_external_token
+        );
+    } else if !batch_is_empty(&recovered) {
         state.recovery_batches.insert(0, recovered);
     }
     Ok(())
@@ -48,6 +67,7 @@ pub(crate) fn supersede_sent_batch(
 ) -> Result<(), JSubmitError> {
     let sent = state.sent_batch.take();
     let sent = sent.ok_or(JSubmitError::Batch("SUPERSEDE_WITHOUT_SENT_BATCH"))?;
+    let approved_price = sent.fee_overrides.is_some();
     let known = &mut state.superseded_batches;
     // The same content signs to the same hash; its first entry keeps the time it was first signed.
     if sent.entity_nonce > state.entity_nonce.unwrap_or(0)
@@ -57,7 +77,7 @@ pub(crate) fn supersede_sent_batch(
     {
         known.push(sent);
     }
-    requeue_batch(state, requeued)?;
+    requeue_batch(state, requeued, approved_price)?;
     state.status = if has_queued_batch_work(state) {
         JBatchStatus::Accumulating
     } else {
@@ -87,7 +107,11 @@ pub(crate) fn restore_mined_batch(
         return Ok(());
     };
     if let Some(replacement) = state.sent_batch.take() {
-        requeue_batch(state, replacement.batch)?;
+        requeue_batch(
+            state,
+            replacement.batch,
+            replacement.fee_overrides.is_some(),
+        )?;
     }
     let waiting = state.recovery_batches.iter_mut();
     remove_ops(waiting.chain([&mut state.batch]).collect(), &mined.batch)?;

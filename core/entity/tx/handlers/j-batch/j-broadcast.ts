@@ -72,8 +72,9 @@ type PreparedBroadcast = {
   opCount: number;
 };
 
+/** In the order in which the contract carries them out. */
 const ORDINARY_FAMILIES = [
-  'externalTokenToReserve', 'reserveToReserve', 'reserveToCollateral', 'collateralToReserve', 'settlements',
+  'externalTokenToReserve', 'reserveToReserve', 'collateralToReserve', 'settlements', 'reserveToCollateral',
   'reserveToExternalToken',
 ] as const satisfies readonly (keyof JBatch)[];
 
@@ -101,6 +102,27 @@ const cutToContractLimits = (selected: JBatch, remainder: JBatch): void => {
       && encodedJBatchBytes(selected) > limits.maxEncodedBatchBytes) {
       moveOps(selected, remainder, family, selected[family].length - 1);
     }
+  }
+};
+
+/**
+ * Moves that came back to a full draft can exceed one contract batch. After the first one that does not fit all others
+ * wait too, so that money comes in before it is spent.
+ */
+const cutOrdinaryToContractLimits = (selected: JBatch, remainder: JBatch): void => {
+  const limits = J_BATCH_CONTRACT_LIMITS;
+  let pairs = 0;
+  const overflow = selected.reserveToCollateral.findIndex(
+    op => (pairs += op.pairs.length) > limits.maxReserveToCollateralPairsTotal,
+  );
+  let room: number = limits.maxTotalOps;
+  for (const family of ORDINARY_FAMILIES) {
+    const count = selected[family].length;
+    const most = family === 'settlements' ? limits.maxSettlements
+      : family === 'reserveToCollateral' && overflow >= 0 ? overflow : count;
+    const keep = Math.min(room, most);
+    moveOps(selected, remainder, family, keep);
+    room = keep < count ? 0 : room - count;
   }
 };
 
@@ -149,7 +171,13 @@ export const nextBroadcast = (
       );
       if (due >= 0) selected.disputeFinalizations = draft.disputeFinalizations.splice(due, 1);
     } else {
-      return recoveryBatches.shift() ?? selected;
+      const signed = recoveryBatches.shift();
+      if (!signed) return selected;
+      const first = cloneJBatch(signed);
+      const rest = createEmptyBatch();
+      cutOrdinaryToContractLimits(first, rest);
+      if (!isBatchEmpty(rest)) recoveryBatches.unshift(rest);
+      return first;
     }
     cutToContractLimits(selected, draft);
     return selected;

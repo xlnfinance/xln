@@ -447,6 +447,9 @@ const compactJBatchStateForView = (state: JBatchState | undefined): JBatchState 
   // Signed and waiting to leave: the person must see it, because it is in the draft no more.
   const signed = state.recoveryBatches?.flatMap(waiting => compactJBatchForView(waiting) ?? []);
   if (signed?.length) compactState.recoveryBatches = signed;
+  // The network did not take this one at the approved price: the wallet says why its moves are unsigned again.
+  const withdrawn = compactSentJBatchForView(sentBatch ? undefined : state.supersededBatches?.at(-1));
+  if (withdrawn?.feeOverrides) compactState.supersededBatches = [withdrawn];
   return compactState;
 };
 

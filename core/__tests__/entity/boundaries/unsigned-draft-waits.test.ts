@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { EntityInput, EntityState } from '../../../entity/types';
-import { applyHankoBatchProcessedEvent, queueLocalJBatchBroadcast } from '../../../entity/tx/j-events-batch';
+import { adoptMinedBatch, applyHankoBatchProcessedEvent, queueLocalJBatchBroadcast } from '../../../entity/tx/j-events-batch';
 import { handleJAbortSentBatch } from '../../../entity/tx/handlers/j-batch/j-abort-sent-batch';
 import { handleJBroadcast, nextBroadcast } from '../../../entity/tx/handlers/j-batch/j-broadcast';
 import { handleR2R } from '../../../entity/tx/handlers/j-batch/r2r';
@@ -127,6 +127,67 @@ test('a signed batch that is withdrawn and sent again takes no unsigned move alo
   await confirm();
   expect(inFlight(state)).toBeNull();
   expect(unsigned(state)).toEqual([20n]);
+});
+
+const withdraw = async ({ state, env }: ReturnType<typeof setup>): Promise<EntityInput[]> => {
+  const tx = { type: 'j_abort_sent_batch', data: { reason: 'no chain event', requeueToCurrent: true } } as const;
+  return (await handleJAbortSentBatch(state, tx, env, true)).outputs;
+};
+const PRICED: Broadcast = { type: 'j_broadcast', data: { feeOverrides: { maxFeePerGasWei: '30' } } };
+
+test('a move that the network did not take at the approved price waits for a new signature', async () => {
+  const lane = setup();
+  const { state, move, reveal, send, sendByItself, requested } = lane;
+  move(10n);
+  await send(PRICED);
+  const copy = state.jBatchState!.sentBatch!;
+  move(20n);
+  expect(requested(await withdraw(lane))).toBeUndefined();
+  await sendByItself();
+  expect(inFlight(state)).toBeNull();
+  expect(unsigned(state)).toEqual([10n, 20n]);
+  expect(state.jBatchState!.recoveryBatches).toBeUndefined();
+  // A step with a deadline still leaves by itself, without the move.
+  reveal('61');
+  await sendByItself();
+  expect(inFlight(state)).toEqual({ moves: [], reveals: 1 });
+  await withdraw(lane);
+  await send({ type: 'j_broadcast', data: { feeOverrides: { maxFeePerGasWei: '90' } } });
+  expect(inFlight(state)).toEqual({ moves: [], reveals: 1 });
+  // The cheap copy arrives after all: its move is done and leaves the queue.
+  const event = { type: 'HankoBatchProcessed', data: { entityId: OWNER, batchHash: copy.batchHash, nonce: copy.entityNonce } } as unknown as JurisdictionEvent;
+  adoptMinedBatch(state, event as Parameters<typeof adoptMinedBatch>[1]);
+  await applyHankoBatchProcessedEvent({ newState: state, blockNumber: 1, outputs: [], event });
+  expect(state.jBatchState!.recoveryBatches?.flatMap(batch => batch.reserveToReserve.map(op => op.amount))).toEqual([20n]);
+});
+
+test('a dispute step that was sent at an approved price goes on by itself', async () => {
+  const lane = setup();
+  lane.reveal('61');
+  await lane.send(PRICED);
+  await lane.send(lane.requested(await withdraw(lane))!);
+  expect(inFlight(lane.state)).toEqual({ moves: [], reveals: 1 });
+});
+
+test('moves that come back to a full draft can still be signed', async () => {
+  const lane = setup();
+  const { state, move, send, confirm } = lane;
+  const add = (from: number, count: number): void => {
+    for (let at = 0; at < count; at += 1) move(BigInt(from + at));
+  };
+  add(1, 50);
+  await send(PRICED);
+  add(51, 50);
+  await withdraw(lane);
+  expect(unsigned(state)).toHaveLength(100);
+  await send(PRICED);
+  expect(inFlight(state)!.moves.at(-1)).toBe(50n);
+  await confirm();
+  expect(inFlight(state)!.moves).toHaveLength(50);
+  expect(inFlight(state)!.moves[0]).toBe(51n);
+  await confirm();
+  expect(inFlight(state)).toBeNull();
+  expect(unsigned(state)).toEqual([]);
 });
 
 test('money that a signed move still waits to spend cannot be promised again', async () => {

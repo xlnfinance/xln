@@ -21,7 +21,7 @@ const installBrowser = (): void => {
 
 test('a stuck sent batch can be re-sent while a new draft waits behind it', async () => {
   installBrowser();
-  const { PendingBatch, batchItems } = await import('./PendingBatch');
+  const { PendingBatch, batchItems, withdrawnNote } = await import('./PendingBatch');
   const { useApp } = await import('../runtime/store');
   const { tokenCatalog } = useApp.getState();
   useApp.setState({ tokenCatalog: [
@@ -41,6 +41,17 @@ test('a stuck sent batch can be re-sent while a new draft waits behind it', asyn
   const waiting = render({ batch: signed, sentBatch: { batch }, recoveryBatches: [signed], autoBroadcastDraft: true });
   expect(waiting).toContain('1 operation signed');
   expect(waiting).toContain('You can sign or clear these once the network confirms the ones above.');
+  // A move that came back says why it asks for a signature again. One that the person took away says nothing.
+  const other = { ...createEmptyBatch(), reserveToReserve: [{ receivingEntity: '0x33', tokenId: 1, amount: 2_000_000n }] };
+  const priced = { batch: signed, feeOverrides: { maxFeePerGasWei: '30' } };
+  expect(render({ batch: signed, supersededBatches: [priced] })).toContain('The network did not carry this out at the price that you chose.');
+  expect(render({ batch: other, supersededBatches: [priced] })).not.toContain('batch-withdrawn');
+  expect(render({ batch: signed, supersededBatches: [{ batch: signed }] })).not.toContain('batch-withdrawn');
+  expect(render({ batch: signed, sentBatch: { batch }, supersededBatches: [priced] })).not.toContain('batch-withdrawn');
+  const note = (perUnit: bigint) => withdrawnNote(priced as unknown as Parameters<typeof withdrawnNote>[0], signed as unknown as Parameters<typeof withdrawnNote>[1],
+    { units: 1n, later: [], perUnit, tip: 2n, highest: null }, { entityId: '0x11', names: new Map(), accounts: [] });
+  expect(note(80n)).toContain('The network is dearer than the price that you chose, so nothing was carried out.');
+  expect(note(40n)).toContain('The network did not carry this out');
   const partial = render({ batch });
   expect(partial).not.toContain('Re-send');
   expect(partial).toContain('Waiting for account data.');

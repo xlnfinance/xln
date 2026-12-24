@@ -162,6 +162,17 @@ test('compact reserve preview retains all 51 and 64 collateral pairs through the
   }
 });
 
+test('the wallet sees the last withdrawn batch only when a person approved its price', () => {
+  const state = makeEntityState();
+  state.jBatchState = initJBatch();
+  const signed = { batch: cloneJBatch(state.jBatchState.batch), batchHash: '0x01', encodedBatch: '0x02', entityNonce: 1, firstSubmittedAt: 1, lastSubmittedAt: 1, submitAttempts: 1 };
+  const seen = (): unknown => compactEntityCoreForRemote(projectEntityCoreDoc(state)).jBatchState?.supersededBatches?.map(batch => batch.feeOverrides);
+  state.jBatchState.supersededBatches = [signed];
+  expect(seen()).toBeUndefined();
+  state.jBatchState.supersededBatches = [signed, { ...signed, batchHash: '0x03', feeOverrides: { maxFeePerGasWei: '30' } }];
+  expect(seen()).toEqual([{ maxFeePerGasWei: '30' }]);
+});
+
 test('removed retired settlement commands cannot mutate the jurisdiction batch', async () => {
   const entityTxSource = readFileSync(join(process.cwd(), 'core/types/entity-tx.ts'), 'utf8');
   const dispatcherSource = readFileSync(join(process.cwd(), 'core/entity/tx/apply.ts'), 'utf8');

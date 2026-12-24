@@ -4,9 +4,9 @@ import { requireAdapter } from '../runtime/adapter';
 import { BatchFeeWarning } from './BatchFeeWarning';
 import { GasNoticeView } from './GasNotice';
 import { Link } from 'react-router-dom';
-import { GasChoice, gasFee, gasOfAll, gasPickIssue, type GasPick } from './GasChoice';
+import { GasChoice, gasFee, gasOfAll, gasPickIssue, type GasPick, type GasPrice } from './GasChoice';
 import { useChainRead, useSubmission } from '../runtime/hooks';
-import type { JBatch, JFeeQuote, JGasCheck } from '@xln/core/node/api/public/runtime-module';
+import type { JBatch, JFeeQuote, JGasCheck, SentJBatch } from '@xln/core/node/api/public/runtime-module';
 import { Icon } from './Icons';
 import { useApp } from '../runtime/store';
 import { sendEntityTxs } from '../runtime/tx';
@@ -130,6 +130,20 @@ export function BatchStarts() {
 	);
 }
 
+const hasDisputeSteps = (batch: JBatch): boolean =>
+	[batch.disputeStarts, batch.counterDisputes, batch.disputeFinalizations, batch.revealSecrets, batch.hashLadderRegistrations].some(steps => steps.length > 0);
+
+/** Why moves that the person has signed ask for a signature again. Null when none of them came back. */
+export function withdrawnNote(withdrawn: SentJBatch | undefined, draft: JBatch, price: GasPrice | null, wallet: Parameters<typeof batchItems>[1]): string | null {
+	if (!withdrawn?.feeOverrides || hasDisputeSteps(withdrawn.batch)) return null;
+	const waiting = new Set(batchItems(draft, wallet).map(({ act, how }) => `${act} ${how}`));
+	if (!batchItems(withdrawn.batch, wallet).some(({ act, how }) => waiting.has(`${act} ${how}`))) return null;
+	const chosen = BigInt(withdrawn.feeOverrides.maxFeePerGasWei ?? 0);
+	const dearer = chosen > 0n && price?.tip != null && (price.perUnit - price.tip) / 2n + price.tip > chosen;
+	return `${dearer ? 'The network is dearer than the price that you chose, so nothing was carried out.' : 'The network did not carry this out at the price that you chose.'} `
+		+ 'It waits here until you choose a new price and sign again. The first copy can still arrive if the price falls, and it never counts twice.';
+}
+
 type WalletBatches = NonNullable<NonNullable<WalletView['frame']>['activeEntity']>['core']['jBatchState'];
 
 const operations = (count: number): string => `${count} ${count === 1 ? 'operation' : 'operations'}`;
@@ -186,8 +200,8 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 	const { counterDisputes = [], revealSecrets = [], hashLadderRegistrations = [] } = sentBatch?.batch ?? {};
 	/** Core sends such work at once: later it counts no more. */
 	const hurries = counterDisputes.length + revealSecrets.length + hashLadderRegistrations.length > 0;
-	const holdsDispute = [draft.disputeStarts, draft.counterDisputes, draft.disputeFinalizations, draft.revealSecrets, draft.hashLadderRegistrations]
-		.some(steps => steps.length > 0);
+	const holdsDispute = hasDisputeSteps(draft);
+	const back = sentBatch ? null : withdrawnNote(state.supersededBatches?.at(-1), draft, price, wallet);
 
 	const run = async (action: Action): Promise<void> => {
 		const signerId = wallet.signerId;
@@ -212,7 +226,7 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 					: action === 'broadcast'
 						? 'Sent. Waiting for the network to confirm.'
 						: action === 'sign-again'
-							? 'Signed and sent again'
+							? sentBatch?.feeOverrides && !hasDisputeSteps(sentBatch.batch) ? 'Choose a price and sign it again' : 'Signed and sent again'
 							: action === 'remove-sent'
 								? 'J-batch removed'
 								: 'Sent again with a higher fee',
@@ -264,6 +278,7 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 				<BatchCard title={`${operations(draftCount)} to sign`} batch={draft} wallet={wallet}
 					clear={<button type="button" className="btn" disabled={busy !== null || clearBlocked || !commandReady} onClick={() => void run('clear')}>Clear</button>}
 					note={price && price.later.length > 0 ? <details><summary>You sign once, and it goes out in {1 + price.later.length} transactions.</summary><p>Dispute steps and moves never share one, so they go one after the other, by themselves, while this wallet is open. The price that you choose is for the first; each later one takes the price of its moment.</p></details> : null}>
+					{back ? <p role="status" className="note issue" data-testid="batch-withdrawn">{back}</p> : null}
 					<details className="batch-more">
 						<summary data-testid="batch-add"><Icon name="plus" size={16} />Add another operation</summary>
 						<BatchStarts />

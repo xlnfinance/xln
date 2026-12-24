@@ -10,10 +10,61 @@
       "j_broadcast"
     ],
     "draftReserveToCollateral": 0,
+    "draftNonces": [],
     "recoveredNonces": [
       5,
       6
     ],
+    "recoveredFinalizations": 0,
+    "sentGasBumpBps": null,
+    "intentGasBumpBps": [],
+    "submittedTokens": [
+      1,
+      3
+    ],
+    "finalizeQueued": true
+  },
+  {
+    "name": "abort-requeues-approved",
+    "events": [
+      "🛑 Aborted sentBatch nonce=7 ops=4 (requeued to current)"
+    ],
+    "status": "accumulating",
+    "draftFinalizations": 1,
+    "selfBroadcasts": [
+      "j_broadcast"
+    ],
+    "draftReserveToCollateral": 1,
+    "draftNonces": [
+      5,
+      6
+    ],
+    "recoveredNonces": [],
+    "recoveredFinalizations": 0,
+    "sentGasBumpBps": null,
+    "intentGasBumpBps": [],
+    "submittedTokens": [
+      1,
+      3
+    ],
+    "finalizeQueued": true
+  },
+  {
+    "name": "abort-requeues-raised",
+    "events": [
+      "🛑 Aborted sentBatch nonce=7 ops=4 (requeued to current)"
+    ],
+    "status": "accumulating",
+    "draftFinalizations": 1,
+    "selfBroadcasts": [
+      "j_broadcast"
+    ],
+    "draftReserveToCollateral": 1,
+    "draftNonces": [
+      5,
+      6
+    ],
+    "recoveredNonces": [],
     "recoveredFinalizations": 0,
     "sentGasBumpBps": null,
     "intentGasBumpBps": [],
@@ -34,6 +85,7 @@
       "j_broadcast"
     ],
     "draftReserveToCollateral": 0,
+    "draftNonces": [],
     "recoveredNonces": [],
     "recoveredFinalizations": 0,
     "sentGasBumpBps": null,
@@ -52,6 +104,10 @@
     "draftFinalizations": 1,
     "selfBroadcasts": [],
     "draftReserveToCollateral": 1,
+    "draftNonces": [
+      5,
+      6
+    ],
     "recoveredNonces": [],
     "recoveredFinalizations": 0,
     "sentGasBumpBps": null,
@@ -71,6 +127,7 @@
     "draftFinalizations": 1,
     "selfBroadcasts": [],
     "draftReserveToCollateral": 0,
+    "draftNonces": [],
     "recoveredNonces": [],
     "recoveredFinalizations": 0,
     "sentGasBumpBps": null,
@@ -87,6 +144,7 @@
     "draftFinalizations": 0,
     "selfBroadcasts": [],
     "draftReserveToCollateral": 0,
+    "draftNonces": [],
     "recoveredNonces": [],
     "recoveredFinalizations": 0,
     "sentGasBumpBps": null,
@@ -106,6 +164,7 @@
     "draftFinalizations": 0,
     "selfBroadcasts": [],
     "draftReserveToCollateral": 0,
+    "draftNonces": [],
     "recoveredNonces": [],
     "recoveredFinalizations": 0,
     "sentGasBumpBps": 250,
@@ -127,6 +186,7 @@
     "draftFinalizations": 0,
     "selfBroadcasts": [],
     "draftReserveToCollateral": 0,
+    "draftNonces": [],
     "recoveredNonces": [],
     "recoveredFinalizations": 0,
     "sentGasBumpBps": 500,
@@ -148,6 +208,7 @@
     "draftFinalizations": 0,
     "selfBroadcasts": [],
     "draftReserveToCollateral": 0,
+    "draftNonces": [],
     "recoveredNonces": [],
     "recoveredFinalizations": 0,
     "sentGasBumpBps": null,

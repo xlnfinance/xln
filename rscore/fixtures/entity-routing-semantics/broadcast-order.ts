@@ -28,6 +28,8 @@ const NOT_DUE = 4_000_000_000;
 const DISPUTES: Record<string, number> = { '33': 2, '44': 1 };
 const HEALTHY = '77';
 
+const upTo = (count: number): number[] => Array.from({ length: count }, (_, at) => at + 1);
+
 const cases: Case[] = [
   { name: 'an aborted batch goes before an ordinary draft', ordinaryNext: false, draft: { transfers: [1] }, recovery: [{ transfers: [2] }, { transfers: [3] }] },
   { name: 'evidence goes before all that a peer can make revert', ordinaryNext: true, draft: { transfers: [1], reveals: ['61'], answers: ['33'], starts: ['55'], dueExits: ['44'] }, recovery: [{ transfers: [2] }] },
@@ -41,6 +43,8 @@ const cases: Case[] = [
   { name: 'unsigned work holds no start and no exit', automatic: true, ordinaryNext: true, draft: { transfers: [1], starts: ['55'], dueExits: ['44'] }, recovery: [] },
   { name: 'a send that nobody signed takes work signed before', automatic: true, ordinaryNext: false, draft: { transfers: [1] }, recovery: [{ transfers: [2] }, { transfers: [3] }] },
   { name: 'unsigned work alone sends nothing', automatic: true, ordinaryNext: false, draft: { transfers: [1], waitingExits: ['33'] }, recovery: [] },
+  { name: 'moves that do not fit one batch leave in the next, in the order of the contract', ordinaryNext: false, draft: { transfers: upTo(40), withdrawals: upTo(15).map(at => ['77', 5 + at]), deposits: ['77'] }, recovery: [] },
+  { name: 'what a settlement brings waits for it', ordinaryNext: false, draft: { transfers: [1], settlements: upTo(33).map(at => ['77', 5 + at]), deposits: ['77'] }, recovery: [] },
 ];
 
 const EMPTY_BODY = { watchSeed: entity('66'), leftResponseSeconds: 1, rightResponseSeconds: 1, offdeltas: [], tokenIds: [], transformers: [] };

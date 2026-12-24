@@ -101,7 +101,7 @@ export function GasChoice({ price, pick, onPick, chainId, network, native, spons
         </>
       )}
       {issue ? <p className="note issue" role="alert" data-testid="gas-own-issue">{issue}</p>
-        : fee && fee.perUnit < now + fee.tip ? <p className="note" role="status">The network takes more than this now. Your J-batch waits until the price falls.</p> : null}
+        : fee && fee.perUnit < now + fee.tip ? <p className="note" role="status">The network takes more than this now. Your J-batch waits five minutes for the price to fall. Then it comes back here, and you sign again.</p> : null}
       <div className="kv"><span className="k">Gas limit, estimated</span><span className="v num">{formatAmount(price.units, asTokenDecimals(0), 0)}</span></div>
       <div className="kv"><span className="k">Most you can pay{count > 1 ? ` for the first of ${count} transactions` : ''}</span><span className="v num" data-testid="gas-total">{both(total, formatFee(total, coin))}</span></div>
       {count > 1 ? (
