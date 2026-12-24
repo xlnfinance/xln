@@ -3,10 +3,11 @@ import { serialize } from 'node:v8';
 
 import { createEmptyEnv, startP2P } from '../../../runtime';
 import { deriveSignerAddressSync } from '../../../account/crypto';
-import { deriveEncryptionKeyPair } from '../../../protocol/crypto/p2p-crypto';
+import { deriveEncryptionKeyPair, encryptPayload, pubKeyToHex } from '../../../protocol/crypto/p2p-crypto';
 import { decodeRuntimeEntityInputsEnvelope } from '../../../node/network/p2p/auth/entity-input-envelope';
 import { RuntimeWsClient } from '../../../node/network/p2p/ws-client';
-import { directRuntimeWsAudience } from '../../../node/network/p2p/ws-protocol';
+import { deserializeWsMessage, directRuntimeWsAudience, serializeWsMessage } from '../../../node/network/p2p/ws-protocol';
+import { reportRelayClientError } from '../../../node/network/p2p/p2p';
 import {
   createHubDirectRuntimeRoute,
   type DirectInputDebugState,
@@ -119,6 +120,67 @@ test('a refused envelope leaves its ids, size and hash, not its contents', async
   });
   expect((refused?.data?.['envelope'] as { bytes: number }).bytes).toBeGreaterThan(900 * KiB);
 }, 30_000);
+
+/** The wire keeps an explicit `undefined`, and the envelope decoder accepts it. */
+const envelopeWithUndefined = () => decodeRuntimeEntityInputsEnvelope({
+  sourceRuntimeId: PEER_ID,
+  sourceRuntimeHeight: 7,
+  sourceRuntimeTimestamp: 123,
+  entityInputs: [{
+    entityId: `0x${'41'.repeat(32)}`,
+    runtimeId: HUB_ID,
+    signerId: HUB_ID,
+    entityTxs: [{ type: 'chat', data: { from: PEER_ID, message: 'hi' } }],
+    proposedFrame: undefined,
+  }],
+});
+
+test('a refused envelope with an undefined field gets its refusal and keeps the direct session', async () => {
+  const h = await connectHub();
+  captureConsole();
+  expect(h.client.sendEntityInputsRaw(HUB_ID, envelopeWithUndefined())).toBe(true);
+  await waitFor(() => h.errors.length > 0);
+  expect(h.errors).toEqual([expect.stringContaining('INBOUND_ENTITY_UNKNOWN_TARGET')]);
+  expect(h.client.canDeliver()).toBe(true);
+});
+
+test('a stranger cannot close the relay session with a refused envelope that has an undefined field', async () => {
+  captureConsole();
+  const relay = Bun.serve({
+    hostname: '127.0.0.1', port: 0,
+    fetch: (request, server) => server.upgrade(request) ? undefined : new Response('websocket only', { status: 400 }),
+    websocket: {
+      open: ws => { ws.send(serializeWsMessage({ type: 'hello_challenge', challenge: 'ab'.repeat(32), audience: 'relay' })); },
+      message: (ws, raw) => {
+        if (deserializeWsMessage(raw).type !== 'hello') return;
+        ws.send(serializeWsMessage({ type: 'hello_ack', to: HUB_ID }));
+        ws.send(serializeWsMessage({
+          type: 'entity_inputs', id: 'relayed', from: PEER_ID, to: HUB_ID, timestamp: Date.now(), encrypted: true,
+          fromEncryptionPubKey: pubKeyToHex(deriveEncryptionKeyPair(PEER_SEED).publicKey),
+          payload: encryptPayload(envelopeWithUndefined(), deriveEncryptionKeyPair(HUB_SEED).publicKey),
+        }));
+      },
+    },
+  });
+  cleanups.push(() => relay.stop(true));
+  const env = createEmptyEnv(HUB_SEED, 1);
+  const errors: Error[] = [];
+  let closed = 0;
+  const client = new RuntimeWsClient({
+    url: `ws://127.0.0.1:${relay.port}/relay`, runtimeId: HUB_ID, helloAudience: 'relay', signerId: '1', seed: HUB_SEED,
+    encryptionKeyPair: deriveEncryptionKeyPair(HUB_SEED),
+    onEntityInputs: () => { throw new Error('INBOUND_ENTITY_UNKNOWN_TARGET'); },
+    onError: error => {
+      errors.push(error);
+      reportRelayClientError(env, 'relay', error, () => { closed += 1; });
+    },
+  });
+  cleanups.push(() => client.closeAndWait());
+  await client.connect();
+  await waitFor(() => errors.length > 0);
+  expect(errors.map(error => error.message)).toEqual([expect.stringContaining('P2P_INBOUND_ENTITY_INPUT_REJECTED')]);
+  expect(closed).toBe(0);
+});
 
 test('diagnostics without a commit stay under a fixed size and say how many are missing', () => {
   captureConsole();

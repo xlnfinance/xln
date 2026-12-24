@@ -17,7 +17,7 @@ import {
   requireBoundaryRecord,
   requireExactBoundaryKeys,
 } from '../../../../protocol/boundary-validation';
-import { encodeCanonicalConsensusBytes } from '../../../../protocol/serialization/binary-codec';
+import { encodeBinaryPayload } from '../../../../protocol/serialization/binary-codec';
 import { keccakBytesHash } from '../../../../protocol/crypto/keccak-text';
 
 export const MAX_P2P_ENTITY_INPUTS = LIMITS.MAX_P2P_ENTITY_INPUTS_PER_ENVELOPE;
@@ -79,10 +79,11 @@ export type EntityInputsEnvelopeSummary = Readonly<{
 
 /**
  * What logs and diagnostics keep of a refused envelope. Its size never depends on what the peer sent:
- * the sender still holds the envelope in its outbox, and the height and the hash find it there.
+ * the sender still holds the envelope in its outbox, and the height and the hash find it there. It must encode
+ * every value that the decoder accepts, an explicit `undefined` too: a throw here would replace the refusal.
  */
 export const summarizeEntityInputsEnvelope = (envelope: RuntimeEntityInputsEnvelope): EntityInputsEnvelopeSummary => {
-  const encoded = encodeCanonicalConsensusBytes(envelope);
+  const encoded = encodeBinaryPayload(envelope);
   const firstDistinct = (values: string[]): string[] => [...new Set(values)].slice(0, 8);
   return {
     sourceRuntimeHeight: envelope.sourceRuntimeHeight,
