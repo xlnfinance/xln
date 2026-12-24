@@ -105,14 +105,16 @@ function useClock() {
 
 type Row = Readonly<{ key: string; tokenId: number; account: AccountView; lane: Lane; weight: bigint }>;
 const MOMENTS = ['Now', 'Collateral', 'Reserve', 'Debt'] as const;
-const some = (rows: readonly Row[], read: (lane: Lane) => bigint) => rows.some(({ lane }) => read(lane) > 0n);
+const some = (rows: readonly Pick<Row, 'lane'>[], read: (lane: Lane) => bigint) => rows.some(({ lane }) => read(lane) > 0n);
 
-function caption(rows: readonly Row[], step: number): string {
+/** What a Reserve pays is only as sure as that Reserve, and it can be spent until the dispute ends. */
+export function caption(rows: readonly Pick<Row, 'lane'>[], step: number): string {
   if (step === 0) return 'Both sides signed this balance.';
   if (step === 1) return some(rows, lane => lane.mine + lane.theirs) ? 'The collateral is split by the signed balance.' : 'No collateral is locked, so there is nothing to split.';
   if (step === 2) return some(rows, lane => lane.paid) ? 'The side that owes pays the rest from its Reserve.'
     : some(rows, lane => lane.short) ? 'The Reserve of the side that owes has nothing free, so it pays nothing.' : 'Collateral covers everything, so no Reserve has to pay.';
-  return some(rows, lane => lane.debt) ? 'What is still missing stays as a debt in the contract.' : 'No debt remains.';
+  if (some(rows, lane => lane.debt)) return 'What is still missing stays as a debt in the contract.';
+  return some(rows, lane => lane.paid) ? 'No debt remains, as long as the Reserve that pays still holds this much when the dispute ends.' : 'No debt remains.';
 }
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
