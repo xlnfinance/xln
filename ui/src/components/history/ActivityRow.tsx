@@ -10,6 +10,10 @@ import type { Movement } from '../../runtime/financial/movements';
 export const stateClass = (tone: Movement['tone']): string =>
   tone === 'settled' || tone === 'neutral' ? 'note' : tone === 'inflight' ? 'badge st-inflight' : 'badge';
 
+/** Records of different kinds end in different words. A person reads one for all that is finished. */
+export const stateWord = ({ tone, state }: Pick<Movement, 'tone' | 'state'>): string =>
+  tone === 'settled' || state === 'committed' ? 'done' : state;
+
 function movementIcon(movement: Movement): { icon: IconName; cls: string } {
   if (movement.kind === 'swap') return { icon: 'swap', cls: 'swap' };
   if (movement.kind === 'onchain' || movement.kind === 'settlement' || movement.kind === 'lending') return { icon: 'bank', cls: 'reserve' };
@@ -89,7 +93,7 @@ export function ActivityRow({
         <span className={detail ? 'ap' : 'ap empty'}><span className="ap-time">{time}{detail ? ' · ' : ''}</span>{movement.counterpartyId ? <><Identicon id={movement.counterpartyId} size="line" /> </> : null}{detail}</span>
         <span className="aa num">{amount && !amountInline ? amount : ''}</span>
         <span className="as">
-          <span className={stateClass(movement.tone)}>{movement.state}</span>
+          <span className={stateClass(movement.tone)}>{stateWord(movement)}</span>
         </span>
         <span className="ad num">{time}</span>
       </button>

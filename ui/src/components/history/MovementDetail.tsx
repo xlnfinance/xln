@@ -4,7 +4,7 @@ import { downloadJson } from './export';
 import { displayEntityName, formatClock, formatExactMoney, movementParty } from '../../runtime/format';
 import { getTokenMeta } from '../../runtime/token-meta';
 import { useApp } from '../../runtime/store';
-import { stateClass, useMovementAmount } from './ActivityRow';
+import { stateClass, stateWord, useMovementAmount } from './ActivityRow';
 import type { Movement } from '../../runtime/financial/movements';
 import { Identicon } from '../Identicon';
 
@@ -24,6 +24,9 @@ const partyLabel = ({ kind, hopOnly, direction, events }: Movement): string => {
 	return direction === 'in' && !events.some(event => event.rawType === 'AccountReceived') ? 'From' : 'With';
 };
 
+/** Why it failed and what to do now. The row cuts this sentence, so the opened record says all of it, in Simple too. */
+const failureOf = ({ tone, detail }: Movement): string => (tone === 'failed' ? detail : '');
+
 /** Frames and hashes prove the record; only Pro shows them. The copied and downloaded record always carries them. */
 function ProofRows({ movement }: { movement: Movement }) {
 	return (
@@ -38,7 +41,7 @@ function ProofRows({ movement }: { movement: Movement }) {
 					<span className="v"><CopyId value={movement.hash} label="Hash / identifier" /></span>
 				</div>
 			) : null}
-			{movement.detail ? (
+			{movement.detail && !failureOf(movement) ? (
 				<div className="kv">
 					<span className="k">Detail</span>
 					<span className="v" style={{ fontWeight: 400 }}>{movement.detail}</span>
@@ -53,7 +56,8 @@ function copyText(movement: Movement, party: string, amount: string | null, fee:
 		`${movement.title}${party ? ` ${party}` : ''}${amount ? ` · ${amount}` : ''}`,
 		movement.note ? `For: ${movement.note}` : '',
 		fee ? `Fee: ${fee}` : '',
-		`State: ${movement.state}`,
+		`State: ${stateWord(movement)}`,
+		failureOf(movement) ? `Reason: ${movement.detail}` : '',
 		movement.timestamp ? `When: ${new Date(movement.timestamp).toISOString()}` : '',
 		movement.txHash ? `Transaction: ${movement.txHash}` : '',
 		`Frame: #${movement.height}`,
@@ -75,11 +79,17 @@ export function MovementDetail({ movement, names, entityId }: { movement: Moveme
 			{orderId && <div className="caps" style={{ marginTop: 16 }}>What was recorded</div>}
 			<div className="rcpt" style={{ textAlign: 'left', padding: 0 }}>
 				<div className="caps">
-					{movement.title} · <span className={stateClass(movement.tone)}>{movement.state}</span>
+					{movement.title} · <span className={stateClass(movement.tone)}>{stateWord(movement)}</span>
 				</div>
 				<div className="a num" style={{ fontSize: 30, marginTop: 10, overflowWrap: 'anywhere' }}>{amount ?? movement.title}</div>
 			</div>
 			<div>
+				{failureOf(movement) ? (
+					<div className="kv stack">
+						<span className="k">Reason</span>
+						<span className="v" style={{ fontWeight: 400, overflowWrap: 'anywhere' }} data-testid="movement-reason">{movement.detail}</span>
+					</div>
+				) : null}
 				{movement.counterpartyId ? (
 					<div className="kv">
 						<span className="k">{partyLabel(movement)}</span>

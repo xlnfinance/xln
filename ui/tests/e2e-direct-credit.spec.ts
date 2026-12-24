@@ -316,7 +316,7 @@ test(
       await expect(notice).toBeVisible();
       const sent = a.getByTestId('activity-row').first();
       await expect(sent).toContainText('Sent', WAIT);
-      await expect(sent).toContainText('settled');
+      await expect(sent).toContainText('done');
       expect(errors).toEqual([]);
     } finally {
       await Promise.all([aliceContext.close(), bobContext.close()]);
