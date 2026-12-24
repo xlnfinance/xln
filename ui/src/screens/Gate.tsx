@@ -348,8 +348,11 @@ export function Gate() {
     setBusyStep(null);
   };
 
-  const wasReset = (vault: VaultMeta, signal: AbortSignal): Promise<boolean> =>
-    startsEmpty(vault.id, async () => (await resolveCurrentStack(signal)).stack);
+  const wasReset = async (vault: VaultMeta, signal: AbortSignal): Promise<boolean> => {
+    const reset = await startsEmpty(vault.id, async () => (await resolveCurrentStack(signal)).stack);
+    signal.throwIfAborted();
+    return reset;
+  };
 
   const learn = (): void => {
     void run(signal => askSetup({ kind: 'test' }, nextDemoRuntimeName(vaults), signal));

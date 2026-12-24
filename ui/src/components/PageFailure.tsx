@@ -27,7 +27,7 @@ export class PageFailure extends Component<{ children: ReactNode }, { failed: bo
     return (
       <main className="page-failure" role="alert" data-testid="page-failure">
         <h1>This page could not open</h1>
-        <p>Your wallet is still in this browser. Reload the page to continue.</p>
+        <p>What you saved in this browser is still here. Reload the page to continue.</p>
         <button type="button" className="gate-primary" onClick={() => window.location.reload()}>Reload wallet</button>
       </main>
     );
