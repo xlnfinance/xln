@@ -85,6 +85,29 @@ const p2pLog = createStructuredLogger('p2p');
 export type GossipProfileFetchOptions = { missIsRetried?: boolean };
 const MIN_GOSSIP_POLL_MS = 250;
 const SLOW_BROWSER_TIMER_MS = 32;
+const REDIAL_FIRST_PAUSE_MS = 1_000;
+const REDIAL_MAX_PAUSE_MS = 30_000;
+
+type Redial = {
+  attempt: number;
+  nextAt: number;
+  timer: ReturnType<typeof setTimeout> | null;
+  /** When the last session signed in. A short session keeps the longer pause. */
+  openedAt: number | null;
+  /** The relay refused the last try because it still holds an earlier session of this Runtime. */
+  olderSessionOpen: boolean;
+};
+
+const relayRedialKey = (url: string): string => `relay:${url}`;
+const directRedialKey = (runtimeId: string): string => `direct:${runtimeId}`;
+
+/**
+ * The other side still holds an older session of this Runtime. That is no fault of either side: after
+ * sleep or a network change the old connection is dead but not yet noticed. The refused session tries again.
+ */
+const isOlderSessionRefusal = (error: Error): boolean =>
+  /^(?:DUPLICATE_RUNTIME_CONNECTION|DIRECT_DUPLICATE_RUNTIME_SESSION):/.test(error.message);
+
 /**
  * Relay transport failures follow the same owner reject policy as direct
  * transport; Account consensus and current WAL retain financial recovery.
@@ -102,6 +125,12 @@ export const reportRelayClientError = (
     // Nobody did anything wrong: the other device is closed. Its next readiness edge repeats
     // what Account and board consensus still hold for it.
     env.warn?.('network', 'WS_RELAY_PEER_OFFLINE', { relay, error: error.message });
+    return;
+  }
+  if (errorCode === 'WS_UNEXPECTED_CLOSE' || isOlderSessionRefusal(error)) {
+    // A relay restart is not a fault of this Runtime. Retire only the session; a new one repeats the rest.
+    env.warn?.('network', 'WS_RELAY_OFFLINE', { relay, error: error.message });
+    closeSession();
     return;
   }
   const isRelayedPeerFault =
@@ -130,7 +159,7 @@ export const reportDirectClientError = (
     });
     return;
   }
-  if (getErrorCode(error) === 'WS_UNEXPECTED_CLOSE') {
+  if (getErrorCode(error) === 'WS_UNEXPECTED_CLOSE' || isOlderSessionRefusal(error)) {
     // A peer process can disappear after authentication. Retire only this
     // session; the committed outbox and Account duplicate rules own replay.
     env.warn?.('network', 'WS_DIRECT_PEER_OFFLINE', {
@@ -446,6 +475,8 @@ export class RuntimeP2P {
   private directClientUrls = new Map<string, string>();
   private directClientErrors = new Map<string, { at: number; error: string }>();
   private retiringClients = new Map<RuntimeWsClient, { kind: 'relay' | 'direct'; key: string }>();
+  /** Lost sessions that wait for a new one. Transport state only, never committed. */
+  private readonly redials = new Map<string, Redial>();
   private verifiedProfileRoutes: Map<
     string,
     {
@@ -562,70 +593,128 @@ export class RuntimeP2P {
     this.startPolling();
     if (this.hasRelayConnectionActivity()) return;
     this.closeClients();
-    for (const url of this.relayUrls) {
-      const runtimeSeed = this.env.runtimeSeed;
-      const client = new RuntimeWsClient({
-        url,
-        runtimeId: this.runtimeId,
-        helloAudience: canonicalizeRuntimeWsAudience(url),
-        signerId: this.signerId,
-        ...(runtimeSeed ? { seed: runtimeSeed } : {}),
-        encryptionKeyPair: this.encryptionKeyPair,
-        onPeerEncryptionKey: (fromRuntimeId: string, pubKeyHex: string) => {
-          this.handlePeerEncryptionKey(fromRuntimeId, pubKeyHex);
-        },
-        getTargetEncryptionKey: (targetRuntimeId: string) => {
-          return this.resolveTargetEncryptionKey(targetRuntimeId);
-        },
-        onOpen: () => {
-          if (this.closing || this.closed || !this.clients.includes(client)) return;
-          this.requestSeedGossip('full');
-          // A restored outbox can precede relay authentication. Targeted non-hub
-          // profiles need not be in the full seed page.
-          this.scheduleProfilePrefetch(this.missingCommittedPeerProfiles());
-          this.announceLocalProfiles();
-          const notifiedRelayPeers = new Set<string>();
-          for (const route of this.verifiedProfileRoutes.values()) {
-            if (notifiedRelayPeers.has(route.runtimeId) || this.hasDirectPeerEndpoint(route.runtimeId)) continue;
-            notifiedRelayPeers.add(route.runtimeId);
-            const deliverable = this.canDeliver(route.runtimeId);
-            for (const listener of this.readinessListeners) listener(route.runtimeId, deliverable);
-          }
-        },
-        onPeerDeliveryReady: (peerRuntimeId, ready) => {
-          if (this.closing || this.closed || !this.clients.includes(client)) return;
-          for (const listener of this.readinessListeners) listener(peerRuntimeId, ready);
-        },
-        signEnvelope: (to, envelope) => signRuntimeEntityInputsEnvelope(this.env, to, envelope),
-        onEntityInputs: async (from, envelope, timestamp, sessionAuthenticated) => {
-          if (!this.clients.includes(client)) throw new Error('P2P_RELAY_CLIENT_OWNERSHIP_LOST');
-          await this.acceptInboundEntityInputs('relay', from, envelope, timestamp, sessionAuthenticated === true);
-        },
-        onGossipRequest: (from, payload) => {
-          if (!this.closing && !this.closed && this.clients.includes(client)) {
-            this.handleGossipRequest(from, payload);
-          }
-        },
-        onGossipResponse: (from, payload, inReplyTo) => {
-          if (!this.closing && !this.closed && this.clients.includes(client)) {
-            void this.handleGossipResponse(from, payload, client, inReplyTo);
-          }
-        },
-        onGossipAnnounce: (from, payload) => {
-          if (!this.closing && !this.closed && this.clients.includes(client)) {
-            this.handleGossipAnnounce(from, payload);
-          }
-        },
-        onError: error => {
-          reportRelayClientError(this.env, url, error, () => this.retireRelayClient(client));
-        },
-      });
-      this.clients.push(client);
-      client.connect().catch(error => {
-        if (this.closing || this.closed) return;
-        this.env.warn('network', 'WS_CONNECT_FAILED', { relay: url, error: error.message });
-      });
-    }
+    for (const url of this.relayUrls) this.dialRelay(url);
+  }
+
+  private dialRelay(url: string): void {
+    const runtimeSeed = this.env.runtimeSeed;
+    const client = new RuntimeWsClient({
+      url,
+      runtimeId: this.runtimeId,
+      helloAudience: canonicalizeRuntimeWsAudience(url),
+      signerId: this.signerId,
+      ...(runtimeSeed ? { seed: runtimeSeed } : {}),
+      encryptionKeyPair: this.encryptionKeyPair,
+      onPeerEncryptionKey: (fromRuntimeId: string, pubKeyHex: string) => {
+        this.handlePeerEncryptionKey(fromRuntimeId, pubKeyHex);
+      },
+      getTargetEncryptionKey: (targetRuntimeId: string) => {
+        return this.resolveTargetEncryptionKey(targetRuntimeId);
+      },
+      onOpen: () => {
+        if (this.closing || this.closed || !this.clients.includes(client)) return;
+        this.markSessionOpen(relayRedialKey(url));
+        this.requestSeedGossip('full');
+        // A restored outbox can precede relay authentication. Targeted non-hub
+        // profiles need not be in the full seed page.
+        this.scheduleProfilePrefetch(this.missingCommittedPeerProfiles());
+        this.announceLocalProfiles();
+        const notifiedRelayPeers = new Set<string>();
+        for (const route of this.verifiedProfileRoutes.values()) {
+          if (notifiedRelayPeers.has(route.runtimeId) || this.hasDirectPeerEndpoint(route.runtimeId)) continue;
+          notifiedRelayPeers.add(route.runtimeId);
+          const deliverable = this.canDeliver(route.runtimeId);
+          for (const listener of this.readinessListeners) listener(route.runtimeId, deliverable);
+        }
+      },
+      onPeerDeliveryReady: (peerRuntimeId, ready) => {
+        if (this.closing || this.closed || !this.clients.includes(client)) return;
+        for (const listener of this.readinessListeners) listener(peerRuntimeId, ready);
+      },
+      signEnvelope: (to, envelope) => signRuntimeEntityInputsEnvelope(this.env, to, envelope),
+      onEntityInputs: async (from, envelope, timestamp, sessionAuthenticated) => {
+        if (!this.clients.includes(client)) throw new Error('P2P_RELAY_CLIENT_OWNERSHIP_LOST');
+        await this.acceptInboundEntityInputs('relay', from, envelope, timestamp, sessionAuthenticated === true);
+      },
+      onGossipRequest: (from, payload) => {
+        if (!this.closing && !this.closed && this.clients.includes(client)) {
+          this.handleGossipRequest(from, payload);
+        }
+      },
+      onGossipResponse: (from, payload, inReplyTo) => {
+        if (!this.closing && !this.closed && this.clients.includes(client)) {
+          void this.handleGossipResponse(from, payload, client, inReplyTo);
+        }
+      },
+      onGossipAnnounce: (from, payload) => {
+        if (!this.closing && !this.closed && this.clients.includes(client)) {
+          this.handleGossipAnnounce(from, payload);
+        }
+      },
+      onError: error => {
+        reportRelayClientError(this.env, url, error, () =>
+          this.loseRelayClient(client, isOlderSessionRefusal(error)));
+      },
+      onInitialConnectClosed: () => this.loseRelayClient(client),
+    });
+    this.clients.push(client);
+    client.connect().catch(error => {
+      if (this.closing || this.closed) return;
+      this.env.warn('network', 'WS_CONNECT_FAILED', { relay: url, error: error.message });
+      this.loseRelayClient(client);
+    });
+  }
+
+  private loseRelayClient(client: RuntimeWsClient, olderSessionOpen = false): void {
+    if (!this.clients.includes(client)) return;
+    this.retireRelayClient(client);
+    const url = client.getUrl();
+    this.scheduleRedial(relayRedialKey(url), () => this.redialRelay(url), olderSessionOpen);
+  }
+
+  private redialRelay(url: string): void {
+    if (!this.relayUrls.includes(url) || this.clients.some(client => client.getUrl() === url)) return;
+    // One Runtime never holds two live sessions: the old socket must be closed before a new one opens.
+    const draining = [...this.retiringClients].some(
+      ([client, { kind }]) => kind === 'relay' && client.getUrl() === url && !client.isTransportClosed(),
+    );
+    if (draining) this.scheduleRedial(relayRedialKey(url), () => this.redialRelay(url));
+    else this.dialRelay(url);
+  }
+
+  private mayDial(): boolean {
+    return !this.closing && !this.closed && this.env.infrastructure?.operatorStatus !== 'HALTED_REQUIRES_OPERATOR';
+  }
+
+  /**
+   * The pause grows to a fixed limit. Its random part keeps all wallets from returning in the same
+   * moment after a server restart. The new session announces the profiles and reports each peer as
+   * reachable, and that edge repeats the open Account and board messages from the committed state.
+   */
+  private scheduleRedial(key: string, dial: () => void, olderSessionOpen = false): void {
+    if (!this.mayDial()) return;
+    const previous = this.redials.get(key);
+    if (previous?.timer) return;
+    const now = Date.now();
+    const openedAt = previous?.openedAt ?? null;
+    const wasSteady = openedAt !== null && now - openedAt >= REDIAL_MAX_PAUSE_MS;
+    const attempt = wasSteady ? 1 : (previous?.attempt ?? 0) + 1;
+    const limit = Math.min(REDIAL_MAX_PAUSE_MS, REDIAL_FIRST_PAUSE_MS * 2 ** Math.min(attempt - 1, 5));
+    const pause = Math.ceil(limit * (0.5 + Math.random() / 2));
+    const redial: Redial = { attempt, nextAt: now + pause, timer: null, openedAt: null, olderSessionOpen };
+    redial.timer = setTimeout(() => {
+      redial.timer = null;
+      if (this.mayDial()) dial();
+    }, pause);
+    this.redials.set(key, redial);
+  }
+
+  private markSessionOpen(key: string): void {
+    const previous = this.redials.get(key);
+    if (previous?.timer) clearTimeout(previous.timer);
+    this.redials.set(key, {
+      attempt: previous?.attempt ?? 0, nextAt: 0, timer: null, openedAt: Date.now(), olderSessionOpen: false,
+    });
   }
 
   close() {
@@ -654,6 +743,8 @@ export class RuntimeP2P {
 
   private stopActivity(): void {
     this.shutdownController.abort();
+    for (const { timer } of this.redials.values()) if (timer) clearTimeout(timer);
+    this.redials.clear();
     for (const request of this.profilePageRequests.values()) request.resolve(false);
     this.stopPolling();
     if (this.announceTimer) {
@@ -786,9 +877,15 @@ export class RuntimeP2P {
     }
   }
 
-  getReconnectState(): { attempt: number; nextAt: number } | null {
-    // Kept only as a health-schema projection. Transport never schedules a
-    // reconnect; a non-null value would violate the canonical fail-stop policy.
+  /** While no relay session is open: the number of tries so far and the time of the next one. */
+  getReconnectState(): { attempt: number; nextAt: number; olderSessionOpen: boolean } | null {
+    if (this.isConnected()) return null;
+    for (const url of this.relayUrls) {
+      const redial = this.redials.get(relayRedialKey(url));
+      if (redial && redial.openedAt === null) {
+        return { attempt: redial.attempt, nextAt: redial.nextAt, olderSessionOpen: redial.olderSessionOpen };
+      }
+    }
     return null;
   }
 
@@ -1069,7 +1166,7 @@ export class RuntimeP2P {
           client.getUrl(),
           runtimeId,
           cause,
-          () => this.retireDirectClient(runtimeId, client),
+          () => this.loseDirectClient(runtimeId, client),
         );
       }
     }
@@ -1694,7 +1791,7 @@ export class RuntimeP2P {
           client.getUrl(),
           runtimeId,
           cause,
-          () => this.retireDirectClient(runtimeId, client),
+          () => this.loseDirectClient(runtimeId, client),
         );
       }
     }
@@ -2132,6 +2229,16 @@ export class RuntimeP2P {
     this.directClientErrors.delete(runtimeId);
   }
 
+  private loseDirectClient(runtimeId: string, client: RuntimeWsClient): void {
+    if (this.directClients.get(runtimeId) !== client) return;
+    this.retireDirectClient(runtimeId, client);
+    this.scheduleDirectRedial(runtimeId);
+  }
+
+  private scheduleDirectRedial(runtimeId: string): void {
+    this.scheduleRedial(directRedialKey(runtimeId), () => this.ensureDirectClientForRuntime(runtimeId));
+  }
+
   private async drainAllClients(timeoutMs: number): Promise<void> {
     this.closeClients();
     this.closeDirectClients();
@@ -2234,6 +2341,7 @@ export class RuntimeP2P {
     const endpoint = this.getDirectPeerEndpoint(normalizedTargetRuntimeId);
     if (!endpoint) {
       if (existing) this.retireDirectClient(normalizedTargetRuntimeId, existing);
+      this.redials.delete(directRedialKey(normalizedTargetRuntimeId));
       return;
     }
     if (existing && existingUrl === endpoint) {
@@ -2245,6 +2353,12 @@ export class RuntimeP2P {
     }
     if (existing) {
       this.retireDirectClient(normalizedTargetRuntimeId, existing);
+    } else if ([...this.retiringClients].some(
+      ([client, { kind, key }]) => kind === 'direct' && key === normalizedTargetRuntimeId && !client.isTransportClosed(),
+    )) {
+      // The hub refuses a second session of this Runtime while the old socket is still open.
+      this.scheduleDirectRedial(normalizedTargetRuntimeId);
+      return;
     }
     const client = new RuntimeWsClient({
       url: endpoint,
@@ -2265,6 +2379,7 @@ export class RuntimeP2P {
           this.directClients.get(normalizedTargetRuntimeId) !== client
         ) return;
         this.directClientErrors.delete(normalizedTargetRuntimeId);
+        this.markSessionOpen(directRedialKey(normalizedTargetRuntimeId));
         void this.announceLocalProfilesToDirectRuntime(normalizedTargetRuntimeId, client).catch(error => {
           if (
             this.closing || this.closed ||
@@ -2280,7 +2395,7 @@ export class RuntimeP2P {
             endpoint,
             normalizedTargetRuntimeId,
             cause,
-            () => this.retireDirectClient(normalizedTargetRuntimeId, client),
+            () => this.loseDirectClient(normalizedTargetRuntimeId, client),
           );
         });
       },
@@ -2315,7 +2430,7 @@ export class RuntimeP2P {
           endpoint,
           normalizedTargetRuntimeId,
           error,
-          () => this.retireDirectClient(normalizedTargetRuntimeId, client),
+          () => this.loseDirectClient(normalizedTargetRuntimeId, client),
         );
       },
       onPeerSessionRejected: error => {
@@ -2323,14 +2438,19 @@ export class RuntimeP2P {
           this.closing || this.closed ||
           this.directClients.get(normalizedTargetRuntimeId) !== client
         ) return;
-        // The client already closed the misbehaving socket. Retire it so the
-        // next dispatch dials a fresh session; never a Runtime fault.
+        // The client already closed the misbehaving socket. Retire it so a
+        // fresh session replaces it; never a Runtime fault.
         this.env.error?.('network', 'WS_DIRECT_PEER_SESSION_REJECTED', {
           endpoint,
           targetRuntimeId: normalizedTargetRuntimeId,
           error: error.message,
         });
-        this.retireDirectClient(normalizedTargetRuntimeId, client);
+        this.loseDirectClient(normalizedTargetRuntimeId, client);
+      },
+      onInitialConnectClosed: () => {
+        if (this.directClients.get(normalizedTargetRuntimeId) === client) {
+          this.scheduleDirectRedial(normalizedTargetRuntimeId);
+        }
       },
     });
     this.directClients.set(normalizedTargetRuntimeId, client);
@@ -2343,7 +2463,7 @@ export class RuntimeP2P {
         endpoint,
         normalizedTargetRuntimeId,
         error instanceof Error ? error : new Error(String(error)),
-        () => this.retireDirectClient(normalizedTargetRuntimeId, client),
+        () => this.loseDirectClient(normalizedTargetRuntimeId, client),
       );
     });
   }

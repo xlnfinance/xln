@@ -118,6 +118,10 @@ That is the entire protocol. No `frame`, no `subscribe`, no `set_view`. The
 client decides what to re-read on tick by inspecting which routes/components
 are mounted.
 
+When the key of a socket ends, the server answers the open requests and closes the socket with code 4401
+and the reason `access-ended`. The client does not reconnect, because the same key is refused. The wallet
+asks the user to open it again.
+
 Errors are structured: `{ code, message, retryable }`. Codes are a closed enum:
 `E_UNAUTHORIZED`, `E_NOT_FOUND`, `E_BAD_PATH`, `E_BAD_QUERY`, `E_RATE_LIMITED`,
 `E_INTERNAL`. No string matching anywhere.

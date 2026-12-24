@@ -1,5 +1,5 @@
 import { XLN_PROTOCOL_VERSION } from '../../../protocol/version';
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 
 import { createHmac } from 'crypto';
 import { computeAddress, hexlify, keccak256, recoverAddress, SigningKey, toUtf8Bytes } from 'ethers';
@@ -2015,12 +2015,16 @@ test('runtime adapter ticks stay isolated across Runtime replicas in one process
   }
 });
 
-test('runtime adapter drops expired clients before broadcasting ticks', async () => {
+test('runtime adapter closes a socket with a reason when its key ends', async () => {
   const env = makeEnv();
   const messages: unknown[] = [];
+  const closes: unknown[] = [];
   const socket = {
     send: (message: unknown) => {
       messages.push(message);
+    },
+    close: (code?: number, reason?: string) => {
+      closes.push([code, reason]);
     },
   };
   const expiredToken = capabilityTokenUnchecked('seed', 'read', Date.now() - 1);
@@ -2036,19 +2040,37 @@ test('runtime adapter drops expired clients before broadcasting ticks', async ()
   const denied = decodeTestRuntimeAdapterMessage<{ ok: false; error: { code: string } }>(messages.pop());
   expect(denied.error.code).toBe('E_UNAUTHORIZED');
 
-  const liveToken = deriveRuntimeAdapterCapabilityToken('seed', 'read', Date.now() + 5);
-  await handleRuntimeAdapterMessage(
-    socket,
-    { v: XLN_PROTOCOL_VERSION, id: 'auth-live', op: 'auth', key: liveToken, challenge: adapterAuthChallenge },
-    env,
-    {
-      enqueueRuntimeInput: () => {},
-    },
-  );
-  messages.length = 0;
-  await new Promise(resolve => setTimeout(resolve, 10));
-  broadcastRuntimeAdapterTick(env);
-  expect(messages).toHaveLength(0);
+  const endsAt = Date.now() + 60_000;
+  const liveToken = deriveRuntimeAdapterCapabilityToken('seed', 'read', endsAt);
+  const timers: Array<() => void> = [];
+  const timer = spyOn(globalThis, 'setTimeout').mockImplementation(((work: () => void) => {
+    timers.push(work);
+    return 0;
+  }) as never);
+  let clock: { mockRestore(): void } | undefined;
+  try {
+    await handleRuntimeAdapterMessage(
+      socket,
+      { v: XLN_PROTOCOL_VERSION, id: 'auth-live', op: 'auth', key: liveToken, challenge: adapterAuthChallenge },
+      env,
+      {
+        enqueueRuntimeInput: () => {},
+      },
+    );
+    expect(closes).toEqual([]);
+    messages.length = 0;
+    clock = spyOn(Date, 'now').mockReturnValue(endsAt);
+    broadcastRuntimeAdapterTick(env);
+    expect(messages).toHaveLength(0);
+    // No later request is needed: a page that only watches learns it too.
+    expect(timers).toHaveLength(1);
+    timers[0]?.();
+    expect(closes).toEqual([[4401, 'access-ended']]);
+  } finally {
+    clock?.mockRestore();
+    timer.mockRestore();
+    forgetRuntimeAdapterClient(socket);
+  }
 });
 
 test('runtime adapter caps outgoing responses and leaves the socket open for a smaller retry', async () => {

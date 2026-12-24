@@ -94,6 +94,81 @@ test('committed output route bootstrap accepts authenticated endpointless user d
   }
 });
 
+test('a relay restart gives live Runtimes one new session each and delivers the committed outbox', async () => {
+  const sourceSeed = 'relay-restart-source';
+  const targetSeed = 'relay-restart-target';
+  const source = createEmptyEnv(sourceSeed, 1);
+  const target = createEmptyEnv(targetSeed, 1);
+  source.runtimeId = deriveSignerAddressSync(sourceSeed, '1').toLowerCase();
+  target.runtimeId = deriveSignerAddressSync(targetSeed, '1').toLowerCase();
+  const profile = certifySingleSignerProfileFixture(
+    buildCryptographicProfileFixture({
+      entityId: deriveSingleSignerFixtureEntityId(targetSeed),
+      signingSeed: targetSeed,
+      name: 'user behind a restarted relay',
+      isHub: false,
+      runtimeId: target.runtimeId,
+      runtimeEncPubKey: pubKeyToHex(deriveEncryptionKeyPair(targetSeed).publicKey),
+    }),
+    targetSeed,
+  );
+  let relay = startStandaloneRelayServer({ host: '127.0.0.1', port: 0, serverId: 'restart-test' });
+  const port = relay.server.port!;
+  const relayUrls = [`ws://127.0.0.1:${port}/`];
+  const received: RuntimeEntityInputsEnvelope[] = [];
+  const recipient = new RuntimeP2P({
+    env: target,
+    runtimeId: target.runtimeId,
+    relayUrls,
+    onEntityInputs: (_from, envelope) => { received.push(envelope); },
+    onGossipProfiles: () => {},
+  });
+  // The random part of the pause is fixed, so the recipient returns before the sender.
+  const random = spyOn(Math, 'random').mockReturnValue(0.999);
+  try {
+    const sender = startP2P(source, { relayUrls, signerId: '1' });
+    if (!sender) throw new Error('TEST_P2P_MISSING');
+    await waitFor(() => sender.isConnected());
+    await sender.admitSharedProfiles([profile]);
+    startRuntimeLoop(source);
+    const announced = spyOn(sender, 'announceLocalProfiles');
+    expect(sender.getReconnectState()).toBeNull();
+
+    relay.close();
+    await waitFor(() => !sender.isConnected() && sender.getReconnectState() !== null);
+    expect(sender.getReconnectState()).toMatchObject({ attempt: 1, olderSessionOpen: false });
+    // Work committed during the outage waits in the outbox.
+    source.state.height = 1;
+    source.state.timestamp = 1;
+    source.pendingNetworkOutputs = [{
+      entityId: profile.entityId, signerId: deriveSignerAddressSync(targetSeed, '1'),
+      runtimeId: target.runtimeId, entityTxs: [], sourceRuntimeFrame: { height: 1, timestamp: 1 },
+    }];
+    // The other Runtime starts while the server is down.
+    random.mockReturnValue(0);
+    recipient.connect();
+    await waitFor(() => recipient.getReconnectState() !== null);
+
+    relay = startStandaloneRelayServer({ host: '127.0.0.1', port, serverId: 'restart-test' });
+    await waitFor(() => received.length === 1 && source.pendingNetworkOutputs?.length === 0);
+    expect(received[0]).toMatchObject({
+      sourceRuntimeId: source.runtimeId, sourceRuntimeHeight: 1,
+      entityInputs: [{ entityId: profile.entityId, runtimeId: target.runtimeId }],
+    });
+    expect([...relay.store.clients.keys()].sort()).toEqual([source.runtimeId, target.runtimeId].sort());
+    expect([sender.getRelayClientCount(), recipient.getRelayClientCount()]).toEqual([1, 1]);
+    expect(announced).toHaveBeenCalled();
+    expect([sender.getReconnectState(), recipient.getReconnectState()]).toEqual([null, null]);
+    expect(source.infrastructure?.operatorStatus).toBeUndefined();
+  } finally {
+    random.mockRestore();
+    await stopRuntimeLoopAndWait(source, 1_000);
+    await Promise.all([stopP2PAndWait(source), recipient.closeAndWait()]);
+    await closeInfraDb(source);
+    relay.close();
+  }
+}, 15_000);
+
 test('an authenticated relay cannot authorize delivery without a verified recipient encryption key', async () => {
   const seed = 'p2p-recipient-readiness';
   const env = createEmptyEnv(seed, 1);

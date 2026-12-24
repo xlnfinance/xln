@@ -65,6 +65,7 @@ export const handleRuntimeAdapterAuth = (
 ): void => {
   state.authLevel = null;
   state.authExpiresAtMs = null;
+  state.accessEndsAtMs = null;
   state.commandLaneId = null;
   state.commandLaneKind = null;
   state.commandFrontierExpiresAtMs = null;
@@ -124,6 +125,7 @@ export const handleRuntimeAdapterAuth = (
   const commandLaneKind = ownerSignature ? 'owner' : 'capability';
   state.authLevel = auth.level;
   state.authExpiresAtMs = auth.expiresAtMs;
+  state.accessEndsAtMs = auth.expiresAtMs;
   state.commandLaneKind = commandLaneKind;
   state.commandLaneId =
     commandLaneKind === 'owner'

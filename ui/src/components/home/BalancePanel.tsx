@@ -4,6 +4,7 @@ import { CopyId } from '../CopyId';
 import { Icon } from '../Icons';
 import { KineticNumber } from '../KineticNumber';
 import { TokenIcon } from '../TokenPicker';
+import { ACCESS_ENDED } from '../../runtime/commands';
 import { useApp } from '../../runtime/store';
 import { formatAmount, formatUsd } from '../../runtime/format';
 import { getTokenMeta } from '../../runtime/token-meta';
@@ -123,7 +124,7 @@ export function BalancePanel({
         {loaded && places.accounts && <LendingNote claims={[...lending].filter(([id]) => !token || id === token.tokenId)} money={token ? money : null} />}
         {loaded && !commandReady && (
           <p className="note" role="status">
-            {adapterStatus === 'disconnected' || commandReadyReason === 'adapter-disconnected'
+            {adapterStatus === 'disconnected' || commandReadyReason === 'adapter-disconnected' || commandReadyReason === ACCESS_ENDED
               ? 'Wallet connection stopped. Reopen the wallet to continue.'
               : 'Syncing network state…'}
           </p>

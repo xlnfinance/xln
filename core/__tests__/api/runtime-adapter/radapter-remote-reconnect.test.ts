@@ -1,5 +1,5 @@
 import { XLN_PROTOCOL_VERSION } from '../../../protocol/version';
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 
 import { BRAINVAULT_V1_SPEC_ID } from '../../../../brainvault/src/core/primitives/spec';
 import {
@@ -27,7 +27,7 @@ const ENTITY_A = `0x${'aa'.repeat(32)}`;
 const ENTITY_B = `0x${'bb'.repeat(32)}`;
 type TestSocket = {
   onmessage: ((event: { data: unknown }) => void) | null;
-  onclose: (() => void) | null;
+  onclose: ((event?: { code: number; reason: string }) => void) | null;
 };
 
 const terminalReceipt = (
@@ -51,6 +51,9 @@ const pushTick = (
 ): void => socket?.onmessage?.({ data: encodeRuntimeAdapterMessage({
   v: XLN_PROTOCOL_VERSION, op: 'tick', height, commandReady, commandReadyReason,
 }) });
+
+const closeSocket = (socket: TestSocket | null, code: number, reason: string): void =>
+  socket?.onclose?.({ code, reason });
 
 const waitFor = async (predicate: () => boolean): Promise<void> => {
   for (let attempt = 0; attempt < 1_000; attempt += 1) {
@@ -77,7 +80,7 @@ test('remote adapter refreshes authority and catches up durable payments across 
     onopen: (() => void) | null = null;
     onmessage: ((event: { data: unknown }) => void) | null = null;
     onerror: (() => void) | null = null;
-    onclose: (() => void) | null = null;
+    onclose: ((event?: { code: number; reason: string }) => void) | null = null;
 
     constructor(_url: string) {
       socket = this;
@@ -259,6 +262,19 @@ test('remote adapter refreshes authority and catches up durable payments across 
     await expect(adapter.revealBrainVaultMnemonic()).rejects.toThrow('fresh admin auth');
     adapter.disconnect();
     expect(adapter.authLevel).toBe(null);
+
+    // A key that has ended can never open the socket again: no reconnect, and the reason is visible.
+    deferCloseEvent = false;
+    await adapter.connect({ mode: 'remote', wsUrl: 'ws://localhost/rpc', authKey: 'token', requestTimeoutMs: 1_000 });
+    const timers = spyOn(globalThis, 'setTimeout');
+    try {
+      closeSocket(socket, 4401, 'access-ended');
+      expect(adapter.status).toBe('error');
+      expect(adapter.commandReadyReason).toBe('adapter-access-ended');
+      expect(timers).not.toHaveBeenCalled();
+    } finally {
+      timers.mockRestore();
+    }
   } finally {
     (globalThis as unknown as { WebSocket: typeof WebSocket }).WebSocket = previousWebSocket;
   }

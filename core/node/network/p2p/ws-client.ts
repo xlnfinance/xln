@@ -1,5 +1,5 @@
 import { browserRelayTransport } from './p2p-endpoints';
-import { CodedError } from '../../../protocol/errors/coded-error';
+import { CodedError, getErrorCode } from '../../../protocol/errors/coded-error';
 import { haltRuntimeFailure, retryFailure } from '../../../protocol/errors/failure-taxonomy';
 import type { RuntimeEntityInputsEnvelope } from '../../../runtime/types';
 import {
@@ -155,7 +155,15 @@ export type RuntimeWsClientOptions = {
    * dials a fresh session. Never a Runtime fault: this is not `onError`.
    */
   onPeerSessionRejected?: (error: Error) => void;
+  /**
+   * The socket ended before hello_ack: the server is down, busy or restarting.
+   * No Account bytes were sent, so the owner may dial again after a pause.
+   */
+  onInitialConnectClosed?: () => void;
 };
+
+/** A dial that nobody answers may stay open for minutes; a new one may succeed sooner. */
+const HELLO_DEADLINE_MS = 15_000;
 
 const isBrowser = typeof window !== 'undefined' && typeof WebSocket !== 'undefined';
 let nodeWebSocketConstructor: Promise<typeof import('ws')['default']> | null = null;
@@ -202,6 +210,7 @@ export class RuntimeWsClient {
   private closePromise: Promise<void> | null = null;
   private terminalCloseTimeoutMs = 1_000;
   private options: RuntimeWsClientOptions;
+  private helloDeadline: ReturnType<typeof setTimeout> | null = null;
   private suppressNextClose = false;
   private helloSent = false;
   private helloAcknowledged = false;
@@ -325,6 +334,13 @@ export class RuntimeWsClient {
     if (this.ws !== socket) throw new Error('WS_CONNECT_SOCKET_OWNERSHIP_LOST');
     if (isNodeWebSocket(socket)) this.bindNodeSocket(socket, generation);
     else this.bindBrowserSocket(socket, generation);
+    // The close event of this socket reports the failed dial to the owner.
+    this.helloDeadline = setTimeout(() => socket.close(), HELLO_DEADLINE_MS);
+  }
+
+  private clearHelloDeadline(): void {
+    if (this.helloDeadline) clearTimeout(this.helloDeadline);
+    this.helloDeadline = null;
   }
 
   private handleSocketOpen(generation: number): void {
@@ -334,6 +350,7 @@ export class RuntimeWsClient {
 
   private handleSocketClose(generation: number, codeInput: number, reasonInput: string, wasClean?: boolean): void {
     if (generation !== this.lifecycleGeneration) return;
+    this.clearHelloDeadline();
     const authenticated = this.helloAcknowledged || this.everAuthenticated;
     this.connecting = false;
     this.updatePeerReady(false);
@@ -354,11 +371,13 @@ export class RuntimeWsClient {
     this.resetSession();
     if (!authenticated) {
       wsLog.warn('initial_connect.closed', { summary });
+      this.options.onInitialConnectClosed?.();
       return;
     }
     console.error(`[WS] ${summary}`);
-    // Once authenticated, reconnecting can replace a socket while committed
-    // Account ACK bytes are still in flight. Freeze the Runtime for audit.
+    // Once authenticated, this client never dials again: committed Account ACK
+    // bytes may have been in flight. The owner retires it, and only a new
+    // session repeats what Account and board consensus still hold.
     this.options.onError?.(new CodedError('WS_UNEXPECTED_CLOSE', summary));
   }
 
@@ -367,14 +386,16 @@ export class RuntimeWsClient {
     const authenticated = this.helloAcknowledged || this.everAuthenticated;
     this.connecting = false;
     this.updatePeerReady(false);
-    const fatal = new Error(
+    const summary =
       `WS_UNEXPECTED_ERROR:runtime=${this.options.runtimeId}:url=${this.options.url}:` +
       `generation=${generation}:helloAcknowledged=${this.helloAcknowledged ? 1 : 0}:` +
       `readyState=${this.ws ? readSocketReadyState(this.ws) : -1}:` +
       `buffered=${Number(this.ws && isNodeWebSocket(this.ws) ? this.ws.bufferedAmount ?? 0 : 0)}:` +
-      `error=${error.message}`,
-      { cause: error },
-    );
+      `error=${error.message}`;
+    // `ws` names a frame that breaks the protocol WS_ERR_*. Every other error is a lost connection.
+    const fatal = getErrorCode(error)?.startsWith('WS_ERR_')
+      ? new Error(summary, { cause: error })
+      : new CodedError('WS_UNEXPECTED_CLOSE', summary);
     if (!authenticated) {
       wsLog.warn('initial_connect.error', { summary: fatal.message });
       return;
@@ -647,6 +668,7 @@ export class RuntimeWsClient {
       this.helloAcknowledged = true;
       this.everAuthenticated = true;
       this.connecting = false;
+      this.clearHelloDeadline();
       if (directPeerRuntimeId) this.publishReadiness();
       if (typeof msg.from === 'string' && typeof msg.fromEncryptionPubKey === 'string') {
         this.options.onPeerEncryptionKey?.(msg.from, msg.fromEncryptionPubKey);
@@ -1298,6 +1320,7 @@ export class RuntimeWsClient {
 
   private prepareSocketStop(reason: string, terminal: boolean): WebSocketLike | null {
     if (terminal) this.closed = true;
+    this.clearHelloDeadline();
     this.updatePeerReady(false);
     this.lifecycleGeneration += 1;
     this.connecting = false;

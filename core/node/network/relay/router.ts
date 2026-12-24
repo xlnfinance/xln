@@ -34,10 +34,11 @@ import { DEFAULT_GOSSIP_BATCH_LIMIT, decodeGossipProfileBatchRequest } from '../
 import { countOp } from '../../../support/performance/op-counters';
 import { deliveryAccepted, deliveryFailure } from '../../../protocol/payments/delivery-result';
 import { classifyWebSocketSendResult, type WebSocketSendResult } from '../websocket-send-result';
+import { probeSession, settleSessionProbe, type ProbedSession } from '../session-probe';
 import { ProfileAuthorityHttpError, ProfileAuthorityUnavailableError } from './profile-authority-error';
 
 /** What the relay remembers about one socket for as long as the socket lives. */
-type RelaySocketSession = {
+type RelaySocketSession = ProbedSession & {
   /** Bound by a verified hello. */
   runtimeId?: string;
   auth?: HelloChallengeBinding & { encryptionPubKey: string; lastAuthTimestamp: number };
@@ -154,6 +155,7 @@ export const isRelaySocketAuthenticated = (ws: RelaySocketLike): boolean =>
 export const forgetRelaySocketRuntimeId = (store: RelayStore, ws: RelaySocketLike): string | null => {
   const session = relaySocketSession(ws);
   const { runtimeId } = session;
+  settleSessionProbe(session);
   delete session.runtimeId;
   delete session.auth;
   delete session.gossipBudget;
@@ -323,7 +325,10 @@ const handleHello = (context: RelayRouteContext): boolean => {
   // Match the direct Account transport's single-writer admission: possessing
   // the same key does not prove the old session drained its committed ACKs.
   // A second wallet must not evict the live writer and strand both runtimes.
+  // A first session without a sign of life ends, so the next try of this one is accepted.
   if (!registerClient(store, from, ws)) {
+    const first = store.clients.get(fromKey);
+    if (first) probeSession(relaySocketSession(first.ws), first.ws);
     rejectFrame(context, {
       event: 'hello',
       runtimeId: from,

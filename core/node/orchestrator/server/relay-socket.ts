@@ -4,7 +4,7 @@ import { type RelayRouterConfig } from '../../network/relay/router';
 import { resolveRuntimeWsMaxMessageBytes } from '../../network/p2p/ws-protocol';
 import type { createHelloChallengeRegistry } from '../../network/p2p/auth/hello-challenge';
 import type { MarketSubscriptionStack } from '../../network/relay/market/subscription-types';
-import { cleanupSharedRelaySocket, handleSharedRelayMessage } from '../../network/relay/ws-handler';
+import { cleanupSharedRelaySocket, handleSharedRelayMessage, handleSharedRelayPong } from '../../network/relay/ws-handler';
 import type { OrchestratorWebSocket } from '../orchestrator-types';
 
 type RelaySocketDeps = Readonly<{
@@ -40,6 +40,7 @@ export const createOrchestratorRelaySocketHandlers = (
       }, { persistIncident: false });
     },
     message: (ws, raw) => handleSharedRelayMessage(sharedOptions, ws, raw),
+    pong: ws => handleSharedRelayPong(ws),
     drain: ws => ws.data.relaySlot.drain(ws.getBufferedAmount()),
     close: ws => {
       cleanupSharedRelaySocket(sharedOptions, ws);

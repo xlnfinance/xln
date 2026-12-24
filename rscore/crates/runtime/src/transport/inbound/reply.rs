@@ -52,6 +52,7 @@ struct InboundReplyHandle {
     work: SyncSender<OutboundWork>,
     waker: Arc<Waker>,
     ready: Arc<AtomicBool>,
+    probe: Arc<AtomicBool>,
 }
 
 #[derive(Clone, Default)]
@@ -253,6 +254,7 @@ impl InboundSessionTable {
         work: SyncSender<OutboundWork>,
         waker: Arc<Waker>,
         ready: Arc<AtomicBool>,
+        probe: Arc<AtomicBool>,
     ) -> Result<ReplyGuard, RuntimeTransportError> {
         let mut sessions = self.lock()?;
         if sessions.contains_key(peer) {
@@ -260,11 +262,31 @@ impl InboundSessionTable {
                 "duplicate-runtime:{peer}"
             )));
         }
-        sessions.insert(peer.into(), InboundReplyHandle { work, waker, ready });
+        sessions.insert(
+            peer.into(),
+            InboundReplyHandle {
+                work,
+                waker,
+                ready,
+                probe,
+            },
+        );
         Ok(ReplyGuard {
             peer: peer.into(),
             table: self.clone(),
         })
+    }
+
+    /// A second session of `peer` was refused: its first one must show that it lives.
+    pub(super) fn probe(&self, peer: &str) -> Result<(), RuntimeTransportError> {
+        if let Some(handle) = self.lock()?.get(peer) {
+            handle.probe.store(true, Ordering::Release);
+            handle
+                .waker
+                .wake()
+                .map_err(|error| RuntimeTransportError::WebSocket(error.to_string()))?;
+        }
+        Ok(())
     }
 
     pub(in crate::transport) fn queue_owned_if_open(

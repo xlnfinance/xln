@@ -59,7 +59,7 @@ test('a close that cannot drain keeps its work summary out of the message', asyn
   }
 }, 15_000);
 
-test('a halt, a failed lock and a refused registration read as sentences', async () => {
+test('a halt, an ended access, a failed lock and a refused registration read as sentences', async () => {
   const adapter = await import('./adapter');
   const { haltSentence, WalletCommandsPausedError } = await import('./commands');
   const { RuntimeCommandGate } = await import('../components/RuntimeCommandGate');
@@ -94,6 +94,13 @@ test('a halt, a failed lock and a refused registration read as sentences', async
     expect(banner).toContain('Reload wallet</button>');
     expect(banner).not.toContain('HALTED_REQUIRES_OPERATOR');
     expect(new WalletCommandsPausedError('HALTED_REQUIRES_OPERATOR').message).toBe(haltSentence());
+
+    // The key of a page that shows a remote node has an end; the page says so and how to go on.
+    Object.assign(useApp.getInitialState(), { commandReadyReason: 'adapter-access-ended' });
+    const ended = renderToStaticMarkup(<MemoryRouter><RuntimeCommandGate /></MemoryRouter>);
+    expect(ended).toContain('Open the wallet again with xlnfinance');
+    expect(ended).not.toContain('adapter-access-ended');
+    expect(new WalletCommandsPausedError('adapter-access-ended').message).toContain('Open the wallet again with xlnfinance');
 
     const locked: Error = await adapter.lockEmbeddedRuntime().then(() => { throw new Error('LOCK_MUST_FAIL'); }, error => error);
     expect(locked.message).toContain('Reload this page before opening it again.');

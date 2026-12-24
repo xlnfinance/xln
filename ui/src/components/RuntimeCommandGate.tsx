@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { loadRuntimeIncident, type IncidentLookup } from '@xln/frontend/lib/debug/runtime-incident';
 import { getEmbeddedEnv } from '../runtime/adapter';
 import { networkFault } from '../runtime/chain-catchup';
-import { haltSentence } from '../runtime/commands';
+import { ACCESS_ENDED, accessEndedSentence, haltSentence } from '../runtime/commands';
 import { useApp } from '../runtime/store';
 import './runtime-command-gate.css';
 
@@ -57,6 +57,14 @@ export function RuntimeCommandGate() {
   // An ordinary sync is no fault, nor are the moments before and after it: the network banner shows its progress.
   if (syncing && !networkFault(syncing, entityId, chainSync)) return null;
   const halted = reason === 'HALTED_REQUIRES_OPERATOR';
+  if (reason === ACCESS_ENDED) {
+    return (
+      <aside className="runtime-command-gate" data-testid="runtime-command-gate" role="status">
+        <strong>Open the wallet again</strong>
+        <span data-testid="runtime-command-gate-reason">{accessEndedSentence()}</span>
+      </aside>
+    );
+  }
   return (
     <aside className="runtime-command-gate" data-testid="runtime-command-gate" role="status">
       <strong>{syncing ? 'Payments on this network are paused' : 'Runtime paused · financial actions disabled'}</strong>

@@ -19,11 +19,13 @@ const isBootstrapOnlyInput = (input: RuntimeInput): boolean =>
 export function haltSentence(): string {
   const env = getEmbeddedEnv();
   if (!env) return 'The node that runs this wallet has stopped. Its operator must restart it.';
-  const cause = env.infrastructure?.fatalDebugPayload?.message ?? '';
-  return /DUPLICATE_RUNTIME_CONNECTION|DIRECT_DUPLICATE_RUNTIME_SESSION/.test(cause)
-    ? 'This wallet is already open elsewhere. Close the other wallet before reopening here.'
-    : 'This wallet hit an error and stopped before signing anything else. Confirmed payments are saved on this device. Reload to continue.';
+  return 'This wallet hit an error and stopped before signing anything else. Confirmed payments are saved on this device. Reload to continue.';
 }
+
+/** A page opens another wallet's node with a key that has an end. The page cannot renew it. */
+export const ACCESS_ENDED = 'adapter-access-ended';
+export const accessEndedSentence = (): string =>
+  'The access of this page to your node has ended, so what you see here is no longer current. Your node keeps running and your money is safe. Open the wallet again with xlnfinance, or import a new access link from your node.';
 
 /** A command refused before dispatch; `code` keeps the Runtime readiness reason. */
 export class WalletCommandsPausedError extends Error {
@@ -32,6 +34,8 @@ export class WalletCommandsPausedError extends Error {
     super(
       reason === 'HALTED_REQUIRES_OPERATOR'
         ? haltSentence()
+        : reason === ACCESS_ENDED
+        ? accessEndedSentence()
         : reason === 'j-catchup'
         ? 'The wallet has not caught up with this network yet, so nothing was sent. Try again when the network notice at the top is gone.'
         : reason === 'persistence-fenced'

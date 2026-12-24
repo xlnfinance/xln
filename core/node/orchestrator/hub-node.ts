@@ -1206,6 +1206,9 @@ const startHubHttpSurface = (
         }
         return directRuntimeWs.websocket.message(ws, raw);
       },
+      pong(ws: HubSocket) {
+        directRuntimeWs.websocket.pong(ws);
+      },
       drain(ws: HubSocket) {
         if (ws.data?.type !== 'rpc') directRuntimeWs.websocket.drain(ws);
       },

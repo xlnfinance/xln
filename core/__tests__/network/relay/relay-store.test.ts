@@ -5,6 +5,7 @@ import {
   clearDebugTimeline,
   createRelayStore,
   pushDebugEvent,
+  registerClient,
   setDebugIncidentState,
   storeVerifiedGossipProfile,
 } from '../../../node/network/relay/store';
@@ -133,7 +134,11 @@ test('transient delivery failures do not become unresolved incidents', () => {
   expect(store.debugIncidents.size).toBe(0);
 });
 
-const makeProfile = (suffix: string, updatedAt = 1): Profile => {
+const makeProfile = (
+  suffix: string,
+  updatedAt = 1,
+  options: { isHub?: boolean; runtimeId?: string } = {},
+): Profile => {
   const signingSeed = `relay-store-profile:${suffix}`;
   const entityId = deriveSingleSignerFixtureEntityId(signingSeed);
   const profile = buildCryptographicProfileFixture({
@@ -141,22 +146,42 @@ const makeProfile = (suffix: string, updatedAt = 1): Profile => {
     signingSeed,
     name: `Entity ${suffix}`,
     lastUpdated: updatedAt,
+    ...options,
   });
   return certifySingleSignerProfileFixture(profile, signingSeed);
 };
 
-test('relay gossip profile cap rejects new profiles without evicting existing ones', () => {
-  const store = createRelayStore('relay-test', { maxGossipProfiles: 2 });
-  const profileA = makeProfile('a', 1);
-  const profileB = makeProfile('b', 2);
-  const profileC = makeProfile('c', 3);
+test('a full list makes room from Runtimes that are not connected, and one Runtime cannot fill it', () => {
+  const socket = { readyState: 1, send: () => true };
+  const store = createRelayStore('relay-test', { maxGossipProfiles: 3, maxGossipProfilesPerRuntime: 2 });
+  const hub = makeProfile('hub', 1, { isHub: true });
+  const online = makeProfile('online', 2);
+  const oldWallet = makeProfile('old', 3);
+  registerClient(store, online.runtimeId, socket);
+  for (const profile of [hub, online, oldWallet]) expect(storeVerifiedGossipProfile(store, profile)).toBe(true);
 
-  expect(storeVerifiedGossipProfile(store, profileA)).toBe(true);
-  expect(storeVerifiedGossipProfile(store, profileB)).toBe(true);
-  expect(storeVerifiedGossipProfile(store, profileC)).toBe(false);
+  // The oldest wallet that is not connected leaves. The older hub and the connected wallet stay.
+  const newcomer = makeProfile('new', 4);
+  registerClient(store, newcomer.runtimeId, socket);
+  expect(storeVerifiedGossipProfile(store, newcomer)).toBe(true);
+  expect([...store.gossipProfiles.keys()].sort()).toEqual(
+    [hub.entityId, online.entityId, newcomer.entityId].sort(),
+  );
+  // Only the hub that is not connected can make room now.
+  const next = makeProfile('next', 5);
+  registerClient(store, next.runtimeId, socket);
+  expect(storeVerifiedGossipProfile(store, next)).toBe(true);
+  expect(store.gossipProfiles.has(hub.entityId)).toBe(false);
+  // Every Runtime of the full list is connected.
+  expect(storeVerifiedGossipProfile(store, makeProfile('late', 6))).toBe(false);
+  expect(store.debugEvents.at(-1)?.reason).toBe('GOSSIP_PROFILE_CAP_EXCEEDED');
 
-  expect(store.gossipProfiles.has(profileA.entityId)).toBe(true);
-  expect(store.gossipProfiles.has(profileB.entityId)).toBe(true);
-  expect(store.gossipProfiles.has(profileC.entityId)).toBe(false);
-  expect(store.debugEvents.some(event => event.reason === 'GOSSIP_PROFILE_CAP_EXCEEDED')).toBe(true);
+  const crowd = createRelayStore('relay-test', { maxGossipProfilesPerRuntime: 2 });
+  const { runtimeId } = online;
+  const admitted = ['one', 'two', 'three'].map(name =>
+    storeVerifiedGossipProfile(crowd, makeProfile(name, 1, { runtimeId })));
+  expect(admitted).toEqual([true, true, false]);
+  expect(crowd.debugEvents.at(-1)?.reason).toBe('GOSSIP_PROFILE_RUNTIME_LIMIT');
+  expect(storeVerifiedGossipProfile(crowd, makeProfile('one', 2, { runtimeId }))).toBe(true);
+  expect(storeVerifiedGossipProfile(crowd, makeProfile('other Runtime'))).toBe(true);
 });

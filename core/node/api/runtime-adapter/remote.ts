@@ -27,7 +27,7 @@ import type {
   NumberedRegistrationCommand,
   NumberedRegistrationCommandResult,
 } from './types';
-import { RuntimeAdapterError } from './errors';
+import { RUNTIME_ADAPTER_ACCESS_ENDED, RuntimeAdapterError } from './errors';
 import {
   createRuntimeAdapterIdentityChallenge,
   verifyRuntimeAdapterServerIdentity,
@@ -152,6 +152,8 @@ export class RemoteRuntimeAdapter implements RuntimeAdapter {
   }
 
   get commandReadyReason(): string | null {
+    // Its key can never open this connection again, so nobody should wait for a reconnect.
+    if (this.terminalAuthFailure) return 'adapter-access-ended';
     if (this.currentStatus !== 'connected') return `adapter-${this.currentStatus}`;
     return this.serverCommandReady ? null : this.serverCommandReadyReason;
   }
@@ -409,16 +411,19 @@ export class RemoteRuntimeAdapter implements RuntimeAdapter {
           settled = true;
           reject(new RuntimeAdapterError('E_INTERNAL', `runtime adapter socket closed before open: ${wsUrl}`, true));
         }
-        this.handleClose(context);
+        this.handleClose(context, code === RUNTIME_ADAPTER_ACCESS_ENDED.code);
       };
     });
   }
 
-  private handleClose(context: SocketContext): void {
+  private handleClose(context: SocketContext, accessEnded: boolean): void {
     if (!this.isCurrentSocket(context)) return;
     this.ws = null;
+    if (accessEnded) this.terminalAuthFailure = true;
     this.clearAuthenticatedSession('adapter-disconnected');
-    this.failPending(new RuntimeAdapterError('E_INTERNAL', 'runtime adapter socket closed', true));
+    this.failPending(accessEnded
+      ? new RuntimeAdapterError('E_UNAUTHORIZED', 'runtime adapter access has ended')
+      : new RuntimeAdapterError('E_INTERNAL', 'runtime adapter socket closed', true));
     this.setStatus(this.terminalAuthFailure ? 'error' : this.intentionalClose ? 'disconnected' : 'error');
     this.scheduleReconnect();
   }

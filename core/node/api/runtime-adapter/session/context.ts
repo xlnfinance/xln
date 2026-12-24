@@ -53,6 +53,10 @@ export type AdapterClientState = {
   env: RuntimeReplica | null;
   authLevel: RuntimeAdapterAuthLevel | null;
   authExpiresAtMs: number | null;
+  /** End of the access key of this socket. It outlives authLevel, which the end clears. */
+  accessEndsAtMs: number | null;
+  accessTimer?: ReturnType<typeof setTimeout>;
+  openRequests: number;
   commandLaneId: string | null;
   commandLaneKind: 'owner' | 'capability' | null;
   commandFrontierExpiresAtMs: number | null;

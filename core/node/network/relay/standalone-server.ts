@@ -8,7 +8,7 @@ import {
   canonicalizeRuntimeWsAudience,
   resolveRuntimeWsMaxMessageBytes,
 } from '../p2p/ws-protocol';
-import { cleanupSharedRelaySocket, handleSharedRelayMessage } from './ws-handler';
+import { cleanupSharedRelaySocket, handleSharedRelayMessage, handleSharedRelayPong } from './ws-handler';
 import { createStructuredLogger } from '../../../support/logger';
 import { createHelloChallengeRegistry } from '../p2p/auth/hello-challenge';
 import { reserveRelayUpgrade, sendRelayPayload, type RelaySlot } from './admission';
@@ -69,6 +69,7 @@ export const startStandaloneRelayServer = (options: StandaloneRelayOptions): Sta
         helloChallenges.issue(ws, relayAudience);
       },
       message: (ws, message) => handleSharedRelayMessage(sharedOptions, ws, message),
+      pong: ws => handleSharedRelayPong(ws),
       drain: ws => ws.data.relaySlot.drain(ws.getBufferedAmount()),
       close: ws => {
         cleanupSharedRelaySocket(sharedOptions, ws);

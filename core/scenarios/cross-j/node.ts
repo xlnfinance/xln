@@ -130,6 +130,7 @@ const startDirectIngress = async (env: RuntimeReplica): Promise<string> => {
       maxPayloadLength: route.websocket.maxPayloadLength,
       open(ws) { route.websocket.open(ws as Socket); },
       message(ws, raw) { return route.websocket.message(ws as Socket, raw); },
+      pong(ws) { route.websocket.pong(ws as Socket); },
       drain(ws) { route.websocket.drain(ws as Socket); },
       close(ws, code, reason) { route.websocket.close(ws as Socket, code, reason); },
     },

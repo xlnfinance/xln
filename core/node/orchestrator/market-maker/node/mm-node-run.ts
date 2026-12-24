@@ -909,6 +909,9 @@ const createMarketMakerWebSocketHandler = (
     }
     return directRuntimeWs.websocket.message(ws, raw);
   },
+  pong(ws: MarketMakerServerSocket) {
+    directRuntimeWs.websocket.pong(ws);
+  },
   drain(ws: MarketMakerServerSocket) {
     if (ws.data?.type !== 'rpc') directRuntimeWs.websocket.drain(ws);
   },

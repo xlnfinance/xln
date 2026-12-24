@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Wallet, getBytes } from 'ethers';
@@ -8,7 +8,7 @@ import { verifyDuringHubStartup } from '../../../node/orchestrator/hub/node/prof
 import type { Profile } from '../../../entity/profile';
 import { forgetRelaySocketRuntimeId } from '../../../node/network/relay/router';
 import { createHelloChallengeRegistry } from '../../../node/network/p2p/auth/hello-challenge';
-import { handleSharedRelayMessage } from '../../../node/network/relay/ws-handler';
+import { handleSharedRelayMessage, handleSharedRelayPong } from '../../../node/network/relay/ws-handler';
 import { routeRelayMessage } from './route-relay-message';
 import {
   createRelayStore,
@@ -675,6 +675,45 @@ describe('relay-router gossip fanout', () => {
     expect(freshCloseCount).toBe(1);
     expect(sentBySocket.get(fresh)?.at(-1)).toEqual({ type: 'error', error: `DUPLICATE_RUNTIME_CONNECTION:${RUNTIME_A.toLowerCase()}` });
     expect(sentBySocket.get(wsA)).toEqual([{ type: 'hello_ack', to: RUNTIME_A.toLowerCase() }]);
+  });
+
+  test('a refused wallet is accepted later only when its first connection gives no sign of life', async () => {
+    const store = createRelayStore(SERVER_RUNTIME_ID);
+    const config = { store, send: () => true };
+    let pings = 0;
+    const first = {
+      label: 'before sleep', readyState: 1, send: () => true,
+      ping: () => { pings += 1; },
+      terminate: () => { first.readyState = 3; },
+    };
+    const dial = async (ws: FakeWs): Promise<boolean> => {
+      await relayRoute(config, ws, signedHello(RUNTIME_A, SEED_A, KEY_A));
+      return store.clients.get(RUNTIME_A.toLowerCase())?.ws === (ws as unknown);
+    };
+    const timers = new Map<unknown, () => void>();
+    const clock = [
+      spyOn(globalThis, 'setTimeout').mockImplementation(((work: () => void) => {
+        const id = {};
+        timers.set(id, work);
+        return id;
+      }) as never),
+      spyOn(globalThis, 'clearTimeout').mockImplementation(((id: unknown) => { timers.delete(id); }) as never),
+    ];
+    try {
+      expect(await dial(first)).toBe(true);
+      // The live first wallet answers the question and stays.
+      expect(await dial({ label: 'second device', readyState: 1 })).toBe(false);
+      expect([pings, timers.size]).toEqual([1, 1]);
+      handleSharedRelayPong(first);
+      expect([timers.size, first.readyState]).toEqual([0, 1]);
+      // The dead one does not answer in time, and the next try is accepted.
+      expect(await dial({ label: 'after sleep', readyState: 1 })).toBe(false);
+      for (const expire of [...timers.values()]) expire();
+      expect(first.readyState).toBe(3);
+      expect(await dial({ label: 'after sleep, next try', readyState: 1 })).toBe(true);
+    } finally {
+      for (const spy of clock) spy.mockRestore();
+    }
   });
 
   test('allows signed reconnect after the previous runtime socket is closed', async () => {

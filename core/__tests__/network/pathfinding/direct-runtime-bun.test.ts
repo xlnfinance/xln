@@ -875,6 +875,57 @@ describe('direct runtime websocket route', () => {
     expect(received).toEqual([inboundEnvelope]);
   });
 
+  test('a refused session is accepted later only when the first connection gives no sign of life', async () => {
+    const serverSeed = 'direct-route-server-half-open';
+    const clientSeed = 'direct-route-client-half-open';
+    const serverRuntimeId = deriveSignerAddressSync(serverSeed, '1').toLowerCase();
+    const clientRuntimeId = deriveSignerAddressSync(clientSeed, '1').toLowerCase();
+    const route = createDirectRuntimeWsRoute({
+      runtimeId: serverRuntimeId, runtimeSeed: serverSeed, onEntityInputs: () => undefined,
+    });
+    const first = makeFakeWs();
+    let pings = 0;
+    const firstWs = Object.assign(first.ws, {
+      ping: () => { pings += 1; },
+      terminate: () => {
+        first.ws.readyState = 3;
+        route.websocket.close(first.ws, 1006);
+      },
+    });
+    const dial = async (socket = makeFakeWs()) => {
+      route.websocket.open(socket.ws);
+      await route.websocket.message(socket.ws, serializeWsMessage(makeAuthedHello(clientSeed, clientRuntimeId)));
+      return socket.sent.some(message => message.type === 'hello_ack');
+    };
+    const timers = new Map<unknown, () => void>();
+    const clock = [
+      spyOn(globalThis, 'setTimeout').mockImplementation(((work: () => void) => {
+        const id = {};
+        timers.set(id, work);
+        return id;
+      }) as never),
+      spyOn(globalThis, 'clearTimeout').mockImplementation(((id: unknown) => { timers.delete(id); }) as never),
+    ];
+    try {
+      expect(await dial(first)).toBe(true);
+      // The live first session answers the question and stays.
+      expect(await dial()).toBe(false);
+      expect([pings, timers.size]).toEqual([1, 1]);
+      route.websocket.pong(firstWs);
+      expect(timers.size).toBe(0);
+      expect(first.ws.readyState).toBe(1);
+      // The dead one does not answer in time, and the next try is accepted.
+      expect(await dial()).toBe(false);
+      expect([pings, timers.size]).toEqual([2, 1]);
+      for (const expire of [...timers.values()]) expire();
+      expect(first.ws.readyState).toBe(3);
+      expect(await dial()).toBe(true);
+      expect(route.getSessionState()).toHaveLength(1);
+    } finally {
+      for (const spy of clock) spy.mockRestore();
+    }
+  });
+
   test('reports typed miss delivery when target direct socket is absent', () => {
     const serverSeed = 'direct-route-server-miss';
     const serverRuntimeId = deriveSignerAddressSync(serverSeed, '1').toLowerCase();

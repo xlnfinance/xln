@@ -14,6 +14,8 @@ type Sent = { entityInputs: Array<{ entityTxs: Array<{ type: string; data: Recor
 const sends: Sent[] = [];
 mock.module('./commands', () => ({
   haltSentence: () => 'halted',
+  ACCESS_ENDED: 'adapter-access-ended',
+  accessEndedSentence: () => 'ended',
   sendRuntimeInput: async (input: Sent) => {
     sends.push(input);
     return { ok: true };

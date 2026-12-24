@@ -138,7 +138,7 @@ export async function receiveTestMoney(wallet: WalletView, onStage: (stage: stri
   const before = snapshotFaucetAccount(xln, doc, entityId);
   const rebalanceFeeBound = expectedRebalanceFeeBound(doc, entityId, before.outPeerCredit + amount);
   const env = getEmbeddedEnv();
-  if (env && !xln.getP2P(env)?.isConnected()) throw new Error('Relay disconnected. Reopen the wallet to reconnect.');
+  if (env && !xln.getP2P(env)?.isConnected()) throw new Error('The wallet is offline and is trying to connect again. Try again when it is back online.');
   if (requireAdapter() !== adapter || !adapter.commandReady) throw new Error('Wallet connection changed.');
   onStage('Requesting funds…');
   await requestFaucet('offchain', {

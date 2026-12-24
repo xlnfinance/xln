@@ -47,7 +47,9 @@ import { openRelayIncidentJournal } from '../../network/relay/incident-journal';
 import { openClientReportJournal } from '../../network/relay/client-reports';
 import { maybeHandleRelayDebugRequest } from '../../network/relay/debug-http';
 import { type RelayRouterConfig } from '../../network/relay/router';
-import { cleanupSharedRelaySocket, handleSharedRelayMessage, type SharedRelayWsOptions } from '../../network/relay/ws-handler';
+import {
+  cleanupSharedRelaySocket, handleSharedRelayMessage, handleSharedRelayPong, type SharedRelayWsOptions,
+} from '../../network/relay/ws-handler';
 import {
   canonicalizeRuntimeWsAudience,
   resolveRuntimeWsMaxMessageBytes,
@@ -1098,6 +1100,7 @@ const createHttpServer = (options: XlnServerOptions, session: ServerSession) =>
         }
         pushDebugEvent(relayStore, { event: 'ws_open', details: { wsType: ws.data.type } });
       },
+      pong: ws => handleSharedRelayPong(ws),
       drain: ws => ws.data.relaySlot?.drain(ws.getBufferedAmount()),
       message: (ws, message) => {
         serverIdleWatch.noteActivity();

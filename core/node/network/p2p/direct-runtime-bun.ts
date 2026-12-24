@@ -35,6 +35,7 @@ import {
   serializeWsMessage,
   type RuntimeWsMessage,
 } from './ws-protocol';
+import { probeSession, settleSessionProbe, type ProbedSession } from '../session-probe';
 import { countOp, OP_COUNTERS_ENABLED, recordOpEvent } from '../../../support/performance/op-counters';
 import { getPerfMs } from '../../../support/time';
 import { isRuntimeId, normalizeRuntimeId } from './auth/runtime-id';
@@ -116,6 +117,8 @@ export type DirectWebSocket = {
   send(data: string | Uint8Array): WebSocketSendResult;
   getBufferedAmount?(): number;
   close(code?: number, reason?: string): unknown;
+  ping?(): unknown;
+  terminate?(): unknown;
 };
 
 type DirectUpgradeServer = {
@@ -126,7 +129,7 @@ type DirectUpgradeDecision =
   | { handled: false }
   | { handled: true; response?: Response };
 
-type DirectWsSession = {
+type DirectWsSession = ProbedSession & {
   runtimeId: string | null;
   ws: DirectWebSocket;
   handshakeDone: boolean;
@@ -405,6 +408,7 @@ const forgetSession = (context: DirectRuntimeWsContext, ws: DirectWebSocket): vo
   const session = context.sessions.get(ws);
   if (!session) return;
   clearTimeout(session.helloTimer);
+  settleSessionProbe(session);
   context.sessions.delete(ws);
   if (session.runtimeId && context.sessionsByRuntime.get(session.runtimeId)?.ws === ws) {
     context.sessionsByRuntime.delete(session.runtimeId);
@@ -451,6 +455,7 @@ const rememberRuntimeSession = (
         runtimeId,
         existingBufferedAmount: existing.ws.getBufferedAmount?.() ?? null,
       });
+      probeSession(existing, existing.ws);
       return false;
     }
     forgetSession(context, existing.ws);
@@ -1248,6 +1253,11 @@ export const createDirectRuntimeWsRoute = (options: DirectRuntimeWsOptions) => {
       },
       message: (ws: DirectWebSocket, raw: string | Buffer | ArrayBuffer): Promise<void> =>
         enqueueDirectMessage(context, ws, raw),
+      /** Every server of this route passes its pongs here, or a live first session would end after a refusal. */
+      pong(ws: DirectWebSocket): void {
+        const session = context.sessions.get(ws);
+        if (session) settleSessionProbe(session);
+      },
       drain(ws: DirectWebSocket): void {
         const session = context.sessions.get(ws);
         if (!session) return;

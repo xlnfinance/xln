@@ -47,7 +47,7 @@ export type RuntimeP2PLifecycleDeps = {
 
 export type P2PConnectionState = {
   connected: boolean;
-  reconnect: { attempt: number; nextAt: number } | null;
+  reconnect: ReturnType<RuntimeP2P['getReconnectState']>;
   queue: { targetCount: number; totalMessages: number; oldestEntryAge: number; perTarget: Record<string, number> };
   directPeers?: Array<{ runtimeId: string; endpoint: string; open: boolean }>;
 };

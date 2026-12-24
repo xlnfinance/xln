@@ -321,6 +321,8 @@ fn register_peer(
         return Err(RuntimeTransportError::HubBusy);
     }
     if !peers.insert(peer.into()) {
+        drop(peers);
+        shared.replies.probe(peer)?;
         return Err(RuntimeTransportError::Handshake(format!(
             "duplicate-runtime:{peer}"
         )));

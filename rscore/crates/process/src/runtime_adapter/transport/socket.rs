@@ -9,6 +9,7 @@ use std::sync::{
     mpsc::{SyncSender, sync_channel},
 };
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tungstenite::protocol::{CloseFrame, frame::coding::CloseCode};
 use tungstenite::{Error, Message, WebSocket};
 
 pub enum AdapterQuery {
@@ -300,7 +301,12 @@ pub fn serve(
                 .expires_at_ms
                 .is_some_and(|expiry| now_ms().map_or(true, |now| now >= expiry))
             {
-                ws.close(None).map_err(|e| e.to_string())?;
+                // The wallet reads this code: the same key can never open the socket again.
+                ws.close(Some(CloseFrame {
+                    code: CloseCode::Library(4401),
+                    reason: "access-ended".into(),
+                }))
+                .map_err(|e| e.to_string())?;
                 return Ok(());
             }
             let status = query(

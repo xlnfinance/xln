@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use mio::unix::SourceFd;
 use mio::{Events, Interest, Poll, Token, Waker};
@@ -30,6 +30,7 @@ use super::{InboundRuntimeEvent, SharedIngress, enqueue, session_failed};
 const WAKE_TOKEN: Token = Token(0);
 const ACCEPTED_SESSION_QUEUE: usize = 2_048;
 const POLL_IDLE: Duration = Duration::from_millis(100);
+const PROBE_ANSWER: Duration = Duration::from_secs(5);
 
 #[derive(Clone)]
 pub(super) struct ReactorIngress {
@@ -41,6 +42,7 @@ struct QueuedSession {
     session: AcceptedSession,
     work: SessionReplies,
     peer_ready: Arc<AtomicBool>,
+    probe: Arc<AtomicBool>,
 }
 
 impl ReactorIngress {
@@ -51,12 +53,14 @@ impl ReactorIngress {
     ) -> Result<(), RuntimeTransportError> {
         let serial = session.serial;
         let peer_ready = Arc::new(AtomicBool::new(session.peer_ready));
+        let probe = Arc::new(AtomicBool::new(false));
         let (work_tx, work) = sync_channel(1);
         let reply = match shared.replies.register(
             &session.accepted.peer_runtime_id,
             work_tx,
             Arc::clone(&self.waker),
             Arc::clone(&peer_ready),
+            Arc::clone(&probe),
         ) {
             Ok(reply) => reply,
             Err(error) => {
@@ -69,6 +73,7 @@ impl ReactorIngress {
             session,
             work: SessionReplies::new(work, reply),
             peer_ready,
+            probe,
         };
         // The committer may be waiting for fsync while the sole writer is not
         // draining ingress. Never make outgoing registration wait on a reactor
@@ -145,6 +150,7 @@ struct LiveSession {
     announced_profiles: u64,
     pending_profiles: VecDeque<serde_json::Value>,
     peer_ready: Arc<AtomicBool>,
+    probe: Arc<AtomicBool>,
     encryption_public_hex: String,
     _peer: PeerGuard,
 }
@@ -156,6 +162,19 @@ impl LiveSession {
         }
         while let Ok(work) = self.work.try_recv() {
             work.complete(Err(RuntimeTransportError::Inbound(reason.into())));
+        }
+    }
+
+    fn ping(&mut self) -> Result<(), RuntimeTransportError> {
+        match self.socket.send(tungstenite::Message::Ping(Default::default())) {
+            Ok(()) => Ok(()),
+            Err(tungstenite::Error::Io(error))
+                if error.kind() == std::io::ErrorKind::WouldBlock =>
+            {
+                self.pending_control = true;
+                Ok(())
+            }
+            Err(error) => Err(RuntimeTransportError::WebSocket(error.to_string())),
         }
     }
 
@@ -349,12 +368,19 @@ impl Drop for LiveSession {
 fn run(mut poll: Poll, accepted: Receiver<QueuedSession>, shared: Arc<SharedIngress>) {
     let mut events = Events::with_capacity(1_024);
     let mut sessions = BTreeMap::<Token, LiveSession>::new();
+    // One Runtime has one session, and the first one stays while it lives. After sleep or a network
+    // change it is dead and nothing says so. The refusal of a second session therefore asks the first
+    // one for a sign of life. Without an answer it ends, and the refused side is accepted later.
+    let mut probes = BTreeMap::<Token, Instant>::new();
     while !shared.stop.load(Ordering::Acquire) {
         if let Err(error) = poll.poll(&mut events, Some(POLL_IDLE)) {
             shared.set_fatal(&format!("reactor-poll:{error}"));
             break;
         }
         drain_accepted(&mut poll, &accepted, &shared, &mut sessions);
+        for event in events.iter().filter(|event| event.is_readable()) {
+            probes.remove(&event.token());
+        }
         let wake = events.iter().any(|event| event.token() == WAKE_TOKEN);
         let tokens = if wake {
             sessions.keys().copied().collect::<Vec<_>>()
@@ -365,8 +391,16 @@ fn run(mut poll: Poll, accepted: Receiver<QueuedSession>, shared: Arc<SharedIngr
             let Some(session) = sessions.get_mut(&token) else {
                 continue;
             };
-            let result = session
-                .read(&shared)
+            let asked = if session.probe.swap(false, Ordering::AcqRel) {
+                probes
+                    .entry(token)
+                    .or_insert_with(|| Instant::now() + shared.config.io_timeout.min(PROBE_ANSWER));
+                session.ping()
+            } else {
+                Ok(())
+            };
+            let result = asked
+                .and_then(|()| session.read(&shared))
                 .and_then(|()| session.flush_pending())
                 .and_then(|_| session.write(&shared));
             match result {
@@ -376,6 +410,19 @@ fn run(mut poll: Poll, accepted: Receiver<QueuedSession>, shared: Arc<SharedIngr
                     }
                 }
                 Err(error) => close_session(&poll, token, &shared, &mut sessions, error),
+            }
+        }
+        let now = Instant::now();
+        let unanswered = probes
+            .iter()
+            .filter(|(_, due)| **due <= now)
+            .map(|(token, _)| *token)
+            .collect::<Vec<_>>();
+        for token in unanswered {
+            probes.remove(&token);
+            if sessions.contains_key(&token) {
+                let silent = RuntimeTransportError::Inbound("session-silent".into());
+                close_session(&poll, token, &shared, &mut sessions, silent);
             }
         }
     }
@@ -409,6 +456,7 @@ fn install_session(
         session,
         work,
         peer_ready,
+        probe,
     } = queued;
     let Ok(token_value) = usize::try_from(session.serial) else {
         return Err(RuntimeTransportError::Inbound("session-token".into()));
@@ -441,6 +489,7 @@ fn install_session(
             announced_profiles: 0,
             pending_profiles: VecDeque::new(),
             peer_ready,
+            probe,
             encryption_public_hex: static_public_hex(&shared.config.encryption_identity),
             _peer: session.peer_guard,
         },

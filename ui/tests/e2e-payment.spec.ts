@@ -18,6 +18,7 @@ import type { RuntimeAdapter, RuntimeAdapterFrameReceiptResponse } from '../../c
 import type { RuntimeAdapterFrameSummary } from '../../core/node/api/runtime-adapter/resolve';
 import { safeStringify } from '../../core/protocol/serialization';
 import { HDNodeWallet } from 'ethers';
+import { hubProcess } from './hub-outage';
 import { enterStack, importStackPhraseUi, readWalletCheckpoint, reopenStack } from './stack';
 import { completeWalletSetup } from './wallet-ui';
 import { readCommittedPayment, readUsdcAccount } from './payment-evidence';
@@ -401,6 +402,58 @@ test('a stranger pays from the shared link and the payee screen says Paid', { ta
     await expect.poll(() => money(returned, entityId), { timeout: CONSENSUS_TIMEOUT })
       .toEqual({ owned: '12000000', held: '0', pending: false, mempool: 0 });
     await expect.poll(async () => (await money(page, payer)).held, { timeout: CONSENSUS_TIMEOUT }).toBe('0');
+  } finally { await other.close(); }
+});
+
+test('a wallet left open through a server restart says so, comes back and receives a payment', { tag: '@functional' }, async ({ page, browser, baseURL }) => {
+  test.setTimeout(240_000);
+  // The pause between two tries grows to 30 seconds.
+  const RETURN_TIMEOUT = 45_000;
+  let relayDown = false;
+  const relayLines: Array<() => Promise<unknown>> = [];
+  // The relay lives in the process that supervises the stand, so its restart is a cut of the real connection.
+  await page.routeWebSocket(url => url.pathname === '/relay', line => {
+    if (relayDown) {
+      void line.close();
+      return;
+    }
+    const server = line.connectToServer();
+    relayLines.push(() => Promise.all([line.close(), server.close()]));
+  });
+  const other = await browser.newContext({ baseURL });
+  try {
+    const payer = await other.newPage();
+    const { entityId } = await enterStack(page, undefined, ON_H1);
+    await enterStack(payer, undefined, ON_H1);
+    await flowStep('The payer gets 100 test USDC.');
+    await payer.getByTestId('home-faucet').click();
+    await expect(payer.getByTestId('test-money-status')).toHaveText('100 USDC received', { timeout: 20_000 });
+    await page.evaluate(() => Object.assign(window, { __openedBeforeRestart: true }));
+
+    await flowStep('The server restarts while the wallet of the payee stays open.');
+    const hub = await hubProcess(page, 'H1');
+    relayDown = true;
+    process.kill(hub.pid, 'SIGKILL');
+    await Promise.all(relayLines.map(cut => cut()));
+    const notice = page.getByTestId('network-notice');
+    await expect(notice).toContainText('The wallet is offline', { timeout: 10_000 });
+    await expect(notice).toContainText('trying to connect again by itself. Your money is safe.');
+    await expect.poll(
+      () => hubProcess(page, 'H1').then(({ pid }) => pid !== hub.pid, () => false),
+      { timeout: 90_000 },
+    ).toBe(true);
+    relayDown = false;
+    await expect(notice).toContainText('The wallet is back online', { timeout: RETURN_TIMEOUT });
+
+    await flowStep('The payer pays 7 USDC, and the payee sees it without a reload.');
+    await payer.getByTestId('home-pay').click();
+    await payer.getByTestId('pay-to').fill(entityId);
+    await payer.getByTestId('pay-amount').fill('7');
+    await expect(payer.getByTestId('pay-submit')).toBeEnabled({ timeout: RETURN_TIMEOUT });
+    await payer.getByTestId('pay-submit').click();
+    await expect(page.getByTestId('token-net-USDC')).toContainText('7.00', { timeout: RETURN_TIMEOUT });
+    expect(await page.evaluate(() => '__openedBeforeRestart' in window)).toBe(true);
+    await expect(notice).toHaveCount(0, { timeout: 15_000 });
   } finally { await other.close(); }
 });
 

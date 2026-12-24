@@ -3,7 +3,7 @@ import {
   encodeRuntimeAdapterMessageForBrowser,
   RuntimeAdapterMessageTooLargeError,
 } from './codec';
-import { RuntimeAdapterError } from './errors';
+import { RUNTIME_ADAPTER_ACCESS_ENDED, RuntimeAdapterError } from './errors';
 import { consumeToken, tokenRetryAfterMs } from './security/rate-limit';
 import { getRuntimeCommandReadiness } from '../../../runtime/replica/lifecycle';
 import type {
@@ -38,6 +38,9 @@ import { handleRuntimeAdapterRead } from './session/read';
 import { handleRuntimeAdapterSend, prunePendingCommands } from './session/command-lane';
 import { handleRuntimeAdapterAuth } from './session/auth';
 
+/** A longer timer would fire at once. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
 type ActiveBrainVaultJob = Readonly<{ jobId: string; abort: AbortController }>;
 
 const clients = new Map<RuntimeAdapterSocket, AdapterClientState>();
@@ -62,6 +65,8 @@ const getClientState = (
       env,
       authLevel: null,
       authExpiresAtMs: null,
+      accessEndsAtMs: null,
+      openRequests: 0,
       commandLaneId: null,
       commandLaneKind: null,
       commandFrontierExpiresAtMs: null,
@@ -91,13 +96,30 @@ const getClientState = (
 export const forgetRuntimeAdapterClient = (ws: RuntimeAdapterSocket): void => {
   brainVaultJobs.get(ws)?.abort.abort();
   brainVaultJobs.delete(ws);
-  const env = clients.get(ws)?.env;
+  const state = clients.get(ws);
+  const env = state?.env;
+  clearTimeout(state?.accessTimer);
   clients.delete(ws);
   if (env) {
     const runtimeClients = clientsByRuntime.get(env);
     runtimeClients?.delete(ws);
     if (runtimeClients?.size === 0) clientsByRuntime.delete(env);
   }
+};
+
+/**
+ * A socket whose key has ended gets no more ticks. Left open it shows old balances and no reason, so it
+ * closes with one. A request that was accepted in time still gets its answer first.
+ */
+const closeAtAccessEnd = (ws: RuntimeAdapterSocket, state: AdapterClientState): void => {
+  clearTimeout(state.accessTimer);
+  if (state.accessEndsAtMs === null || state.openRequests > 0 || clients.get(ws) !== state) return;
+  const left = state.accessEndsAtMs - Date.now();
+  if (left <= 0) {
+    ws.close?.(RUNTIME_ADAPTER_ACCESS_ENDED.code, RUNTIME_ADAPTER_ACCESS_ENDED.reason);
+    return;
+  }
+  state.accessTimer = setTimeout(() => closeAtAccessEnd(ws, state), Math.min(left, MAX_TIMER_MS));
 };
 
 export const closeInvalidRuntimeAdapterMessage = (ws: RuntimeAdapterSocket, error: unknown): void => {
@@ -283,6 +305,22 @@ export const handleRuntimeAdapterMessage = async (
   deps: RuntimeAdapterServerDeps,
 ): Promise<boolean> => {
   const state = getClientState(ws, env);
+  state.openRequests += 1;
+  try {
+    return await answerRuntimeAdapterRequest(ws, msg, env, state, deps);
+  } finally {
+    state.openRequests -= 1;
+    closeAtAccessEnd(ws, state);
+  }
+};
+
+const answerRuntimeAdapterRequest = async (
+  ws: RuntimeAdapterSocket,
+  msg: RuntimeAdapterRequest,
+  env: RuntimeReplica | null,
+  state: AdapterClientState,
+  deps: RuntimeAdapterServerDeps,
+): Promise<boolean> => {
   const diagnostic = (): RuntimeAdapterResponseDiagnostic => {
     const info: RuntimeAdapterResponseDiagnostic = {
       env,

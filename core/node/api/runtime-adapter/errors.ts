@@ -26,6 +26,9 @@ export class RuntimeAdapterError extends Error {
   }
 }
 
+/** The close of a socket whose access key has ended. The same key can never open it again. */
+export const RUNTIME_ADAPTER_ACCESS_ENDED = { code: 4401, reason: 'access-ended' } as const;
+
 export const toRuntimeAdapterErrorPayload = (error: unknown): RuntimeAdapterErrorPayload => {
   if (error instanceof RuntimeAdapterError) return error.toPayload();
   const message = error instanceof Error ? error.message : String(error || 'Runtime adapter error');

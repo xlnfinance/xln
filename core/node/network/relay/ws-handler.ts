@@ -17,6 +17,7 @@ import {
   type RelayRouterConfig,
 } from './router';
 import { pushDebugEvent, type RelaySocketLike, type RelayStore } from './store';
+import { settleSessionProbe } from '../session-probe';
 
 type RelaySocketFrame =
   | Readonly<{ kind: 'peer'; message: RuntimeWsMessage }>
@@ -139,6 +140,9 @@ const routeFrame = async <WS extends RelaySocketLike & MarketSocket>(
     trySendSocket(ws, serializeWsMessage({ type: 'error', error: 'Relay handler exception' }));
   });
 };
+
+/** Every relay server passes its pongs here, or a live first session would end after a refusal. */
+export const handleSharedRelayPong = (ws: RelaySocketLike): void => settleSessionProbe(relaySocketSession(ws));
 
 export const cleanupSharedRelaySocket = <WS extends RelaySocketLike & MarketSocket>(
   options: Pick<SharedRelayWsOptions<WS>, 'store' | 'helloChallenges' | 'marketStack'>,

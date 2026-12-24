@@ -310,6 +310,58 @@ fn inbound_session_replies_after_wal_without_a_second_dial() {
     fs::remove_dir_all(base).expect("remove reply fixture");
 }
 
+#[test]
+fn a_refused_session_is_accepted_later_only_when_the_first_one_is_silent() {
+    let mut config = DirectRuntimeIngressConfig::production(
+        SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
+        "rrs-ingress-half-open-server",
+        "server",
+    );
+    config.io_timeout = Duration::from_secs(1);
+    let mut ingress = DirectRuntimeIngress::bind(config).expect("bind ingress");
+    let hub_runtime_id = ingress.runtime_id().to_owned();
+    let url = format!("ws://{}/ws", ingress.local_address());
+    let user_seed = "rrs-ingress-half-open-user";
+    let user_runtime_id = derive_local_runtime_id(user_seed, "user").expect("user runtime id");
+    let identity = encryption_identity(user_seed);
+    let dial = || {
+        DirectSession::connect(SessionConfig {
+            url: &url,
+            target_runtime_id: &hub_runtime_id,
+            source_runtime_id: &user_runtime_id,
+            source_seed: user_seed,
+            source_signer_id: "user",
+            identity: &identity,
+            io_timeout: Duration::from_secs(2),
+            max_message_bytes: 32 * 1024 * 1024,
+        })
+    };
+    let mut first = dial().expect("first session");
+    wait_for_open_session(&ingress, &user_runtime_id);
+    assert!(dial().is_err(), "a live session must not be replaced");
+    // Reading answers the ping of the hub. The hub sends nothing else, so the read ends by its own
+    // limit, which is longer than the time the hub waits for the answer.
+    assert!(first.recv_envelope().is_err());
+    assert!(
+        ingress
+            .sessions()
+            .has_open(&user_runtime_id)
+            .expect("session table"),
+        "a session that answered must stay",
+    );
+    // From here on the first session reads nothing, as after sleep or a network change.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let second = loop {
+        match dial() {
+            Ok(session) => break session,
+            Err(_) => assert!(Instant::now() < deadline, "the silent session never ended"),
+        }
+    };
+    second.close();
+    drop(first);
+    ingress.shutdown().expect("clean shutdown");
+}
+
 fn wait_for_peer_ready(ingress: &DirectRuntimeIngress, peer: &str, ready: bool) {
     let deadline = Instant::now() + Duration::from_secs(3);
     while ingress
@@ -416,6 +468,7 @@ fn stalled_inbound_target_does_not_block_a_healthy_target() {
             work_tx,
             waker,
             std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         )
         .expect("stalled inbound session");
     let serial = TEST_SERIAL.fetch_add(1, Ordering::Relaxed);

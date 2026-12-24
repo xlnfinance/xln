@@ -6,7 +6,7 @@
  */
 
 import { normalizeRuntimeId } from '../p2p/auth/runtime-id';
-import { canonicalizeProfile, type Profile } from '../../../entity/profile';
+import { canonicalizeProfile, isHubProfile, type Profile } from '../../../entity/profile';
 import { safeStringify } from '../../../protocol/serialization';
 import { isRecord } from '../../../support/boundary-guards';
 import { normalizeRuntimeFailureCode } from '../../../protocol/errors/failure-taxonomy';
@@ -48,6 +48,7 @@ type RelayClient = {
 
 export type RelaySocketLike = RelayFlow & {
   send(data: string | Uint8Array): WebSocketSendResult;
+  ping?(): unknown;
   terminate?(): unknown;
   readyState?: unknown;
 };
@@ -96,6 +97,7 @@ export type RelayStore = {
   clients: Map<string, RelayClient>;
   missedRelayTargets: Map<string, Set<string>>;
   maxGossipProfiles: number;
+  maxGossipProfilesPerRuntime: number;
   gossipProfiles: Map<string, { profile: Profile; timestamp: number; seq: number }>;
   /** Monotonic receipt sequence; every stored profile update takes the next value. */
   gossipSeq: number;
@@ -121,9 +123,11 @@ export const MAX_DEBUG_EVENT_BYTES = 64 * 1024;
 export const MAX_DEBUG_TIMELINE_BYTES = 8 * 1024 * 1024;
 const MAX_DEBUG_INCIDENTS = 1000;
 const MAX_GOSSIP_PROFILES = 50_000;
+const MAX_GOSSIP_PROFILES_PER_RUNTIME = 1_000;
 
 export type RelayStoreOptions = {
   maxGossipProfiles?: number;
+  maxGossipProfilesPerRuntime?: number;
   incidentJournal?: RelayIncidentJournal;
   clientReportJournal?: ClientReportJournal;
   officialFoundationSignerId?: string;
@@ -141,6 +145,9 @@ export const createRelayStore = (serverId: string, options: RelayStoreOptions = 
     clients: new Map(),
     missedRelayTargets: new Map(),
     maxGossipProfiles: Math.max(1, Math.floor(Number(options.maxGossipProfiles ?? MAX_GOSSIP_PROFILES))),
+    maxGossipProfilesPerRuntime: Math.max(
+      1, Math.floor(Number(options.maxGossipProfilesPerRuntime ?? MAX_GOSSIP_PROFILES_PER_RUNTIME)),
+    ),
     gossipProfiles: new Map(),
     gossipSeq: 0,
     routeGraphCache: createRouteGraphCache(),
@@ -438,6 +445,27 @@ export const clearDebugTimeline = (store: RelayStore): void => {
 // Gossip profiles
 // ---------------------------------------------------------------------------
 
+/**
+ * One Runtime cannot take the whole list, and a full list never keeps out a new wallet or hub while it
+ * holds the profile of a Runtime that is not connected. The one heard from longest ago makes room, wallets
+ * before hubs. Its Runtime announces it again at the next connection.
+ */
+const makeRoomForProfile = (store: RelayStore, runtimeId: string): string | null => {
+  let ofRuntime = 0;
+  let oldest: { entityId: string; hub: boolean; seq: number } | undefined;
+  for (const [entityId, { profile, seq }] of store.gossipProfiles) {
+    if (profile.runtimeId === runtimeId) ofRuntime += 1;
+    if (store.clients.has(profile.runtimeId)) continue;
+    const hub = isHubProfile(profile);
+    if (!oldest || (hub === oldest.hub ? seq < oldest.seq : oldest.hub)) oldest = { entityId, hub, seq };
+  }
+  if (ofRuntime >= store.maxGossipProfilesPerRuntime) return 'GOSSIP_PROFILE_RUNTIME_LIMIT';
+  if (store.gossipProfiles.size < store.maxGossipProfiles) return null;
+  if (!oldest) return 'GOSSIP_PROFILE_CAP_EXCEEDED';
+  store.gossipProfiles.delete(oldest.entityId);
+  return null;
+};
+
 export const storeVerifiedGossipProfile = (store: RelayStore, profile: Profile): boolean => {
   const canonicalProfile = canonicalizeProfile(profile);
   const entityId = canonicalProfile.entityId;
@@ -445,12 +473,13 @@ export const storeVerifiedGossipProfile = (store: RelayStore, profile: Profile):
   const newTs = canonicalProfile.lastUpdated;
   const existing = store.gossipProfiles.get(entityId);
   if (existing && existing.timestamp >= newTs) return false;
-  if (!existing && store.gossipProfiles.size >= store.maxGossipProfiles) {
+  const refusal = existing ? null : makeRoomForProfile(store, canonicalProfile.runtimeId);
+  if (refusal) {
     pushDebugEvent(store, {
       event: 'gossip_drop',
       status: 'dropped',
-      reason: 'GOSSIP_PROFILE_CAP_EXCEEDED',
-      details: { entityId, maxGossipProfiles: store.maxGossipProfiles },
+      reason: refusal,
+      details: { entityId, runtimeId: canonicalProfile.runtimeId, maxGossipProfiles: store.maxGossipProfiles },
     });
     return false;
   }

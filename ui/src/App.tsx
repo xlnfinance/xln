@@ -1,4 +1,5 @@
 import { XlnLogin } from './components/XlnLogin';
+import { NetworkNotice } from './components/NetworkNotice';
 import { RuntimeCommandGate } from './components/RuntimeCommandGate';
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Route, Routes, useLocation, useNavigate } from 'react-router-dom';
@@ -72,6 +73,7 @@ export default function App() {
   return (
     <>
       <RuntimeCommandGate />
+      <NetworkNotice />
       <BridgeConsent />
       <WalletApp />
     </>
