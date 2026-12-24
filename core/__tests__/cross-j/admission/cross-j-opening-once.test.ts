@@ -17,6 +17,7 @@ import {
   AMOUNT, START, answers, committedPulls, createWire, dispatch, dispatchPair, extendCredit, incidentCount, receive, restart, setup,
   statusOf, uncommitted, wakeAt, type Lane, type Party, type Sides,
 } from '../../helpers/consensus/cross-j-openings';
+import { safeStringify } from '../../../protocol/serialization';
 
 // A cross-network order opens with one half in each of two Accounts. The wallet answers both halves once: it signs both or
 // refuses both, and nothing stays pending behind an order that did not open.
@@ -359,7 +360,7 @@ test('a late copy of a refused half is refused with the same signature and takes
   const world = await openingInFlight({ targetLimit: AMOUNT, hubOwes: AMOUNT, userIsLeft: { source: true, target: false } });
   const { hub, user, run, deliver, settle, outbound, inbound } = world;
   const refusals = () => inbound.queue.flatMap(row => row.entityTxs ?? [])
-    .flatMap(tx => tx.type === 'accountInput' && tx.data.kind === 'dispute' ? [JSON.stringify(tx.data.disputeHanko)] : []).sort();
+    .flatMap(tx => tx.type === 'accountInput' && tx.data.kind === 'dispute' ? [safeStringify(tx.data.disputeHanko)] : []).sort();
   const envelope = dispatchPair(outbound);
   await run(user.env, receive(outbound, envelope));
   const first = refusals();

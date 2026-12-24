@@ -78,8 +78,8 @@ test('three failed readings in a row turn a funded chain red, and one good readi
 
 test('fee endpoints are named by chain, and a malformed list stops the tower without repeating a key', () => {
   expect(parseFeeRpcs(undefined)).toEqual(new Map());
-  expect(parseFeeRpcs('1=https://evm.example/v2/?key=a, 728126428=https://tron.example/jsonrpc')).toEqual(
-    new Map([[1, 'https://evm.example/v2/?key=a'], [TRON, 'https://tron.example/jsonrpc']]),
+  expect(parseFeeRpcs('1=https://evm.example/rpc/?key=a, 728126428=https://tron.example/jsonrpc')).toEqual(
+    new Map([[1, 'https://evm.example/rpc/?key=a'], [TRON, 'https://tron.example/jsonrpc']]),
   );
   for (const raw of ['https://evm.example/?key=secret', '0=https://evm.example', '1=ftp://evm.example', '1=']) {
     expect(() => parseFeeRpcs(raw)).toThrow(/^WATCHTOWER_FEE_RPCS_INVALID$/);

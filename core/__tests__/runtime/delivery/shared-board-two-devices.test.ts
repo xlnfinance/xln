@@ -16,6 +16,7 @@ import { buildSingleSignerHanko } from '../../../hanko/batch';
 import { boardEvent, installEvents, jurisdiction } from '../../helpers/jurisdiction/board-activation';
 import { openFullState, packFullState } from '../../../entity/consensus/authority/full-state';
 import { fullStateCodec } from '../../../node/storage/recovery/checkpoint';
+import { safeStringify } from '../../../protocol/serialization';
 import { decodeBinaryPayload, encodeBinaryPayload } from '../../../protocol/serialization/binary-codec';
 import type { AccountReplica } from '../../../types/account';
 import type { EntityTx } from '../../../types/entity-tx';
@@ -738,7 +739,7 @@ test('a member restores the company from an encrypted backup file on a new devic
   const saved = replica(desktop, company).state;
   const tip = await xln.readPersistedFrameJournal(lost, lost.state.height);
   if (!tip) throw new Error('BACKUP_TIP_MISSING');
-  const file = JSON.stringify({ bundles: [await encryptRuntimeRecoveryBundle(buildRuntimeRecoveryBundle(lost, {
+  const file = safeStringify({ bundles: [await encryptRuntimeRecoveryBundle(buildRuntimeRecoveryBundle(lost, {
     signers: [{ index: 0, derivationIndex: 0, address: signer, name: 'Signer' }], kind: 'snapshot', frames: [tip],
   }), seed)] });
   expect(file).not.toContain(company);
