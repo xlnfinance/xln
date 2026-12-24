@@ -195,7 +195,8 @@ const forwardValidatorMempool = (
   if (localCanPropose) return;
   const { entityInput, entityOutbox, workingReplica } = context;
   // A Runtime takes a raw output from nobody but itself. The Entity's next work is in the queue of every seat.
-  const entityTxs = workingReplica.mempool.filter(tx => tx.type !== 'runtimeOutput');
+  // A J range that this seat certified as the leader proves nothing for another one, which certifies its own.
+  const entityTxs = workingReplica.mempool.filter(tx => tx.type !== 'runtimeOutput' && tx.type !== 'j_event');
   if (entityTxs.length === 0) return;
   const proposerId = getReplicaProposalLeader(authorityReplica).activeValidatorId;
   if (!proposerId) {

@@ -18,10 +18,12 @@ import type { ConsensusConfig, EntityFrame, EntityOutput } from '../../../entity
 import { buildRuntimeRecoveryCheckpointSnapshot } from '../../../node/storage/wal/snapshot';
 import { FailureDispositionError } from '../../../protocol/errors/failure-taxonomy';
 import { closeInfraDb, restoreEnvFromCheckpointSnapshot } from '../../../runtime';
+import { getEntityLeaderTimeoutMs } from '../../../entity/consensus/leader';
 import { getJEventJurisdictionRef } from '../../../jurisdiction/machine/event-observation';
 import { markLocalJAuthorityRuntimeTx } from '../../../jurisdiction/machine/registration-evidence';
 import { createRuntimeEntityInputBatchContext, type RuntimeEntityInputApplyOptions } from '../../../runtime/admit/entity-input-contract';
 import { drainImmediateCrossJurisdictionOutputs } from '../../../runtime/admit/entity-input-output';
+import { createDueScheduledWakeInputs, deleteScheduledWakeIndex } from '../../../runtime/mempool/scheduled-wake';
 import { applyRuntimeTx } from '../../../runtime/tx/tx-handlers';
 import type { RuntimeReplica } from '../../../runtime/types';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
@@ -427,6 +429,55 @@ describe('the board of a company comes from its activation on chain', () => {
     // Until the new board has committed its frame, this seat holds to its vote.
     held.replica = locked;
     expect(judge(company, label, frame)).toEqual({ kind: 'rejected', code: 'PROPOSAL_OTHER_BOARD' });
+  });
+
+  test('a seat that leads again leaves out the chain range that another leader finalized', async () => {
+    const company = createCompany('range-of-former-leader', 2n, { A: 1n, B: 1n, C: 1n });
+    const observe = async (height: number): Promise<void> => {
+      const outputs = [];
+      for (const label of 'ABC') outputs.push(...await company.observe(company.nodeOf(label), [], height));
+      await company.deliver(outputs);
+    };
+    /** Two seats give up on the third one, which leads, and go on under the next leader. Then the third one is back. */
+    const goOnWithout = async (absent: string, leader: string): Promise<void> => {
+      const away = company.goOffline(absent);
+      const { height } = away.replica.state;
+      const present = [...'ABC'].filter(label => label !== absent);
+      for (const label of present) await company.say(label, `without ${absent}`);
+      for (const label of present) {
+        const node = company.nodeOf(label);
+        const { env } = node;
+        env.state.timestamp += getEntityLeaderTimeoutMs(Number.MAX_SAFE_INTEGER);
+        env.state.eReplicas.set(`${registeredEntityId}:${company.seat(label)}`, node.replica);
+        deleteScheduledWakeIndex(env);
+        for (const input of createDueScheduledWakeInputs(env, env.state.timestamp)) {
+          const result = await applyEntityInput(env, node.replica, input);
+          node.replica = result.workingReplica;
+          await company.deliver(result.outputs);
+        }
+      }
+      const { certifiedFrameHead, state } = replicaOf(company, leader);
+      expect(certifiedFrameHead?.frame.leader.proposerSignerId).toBe(company.seat(leader));
+      expect(state.height).toBeGreaterThan(height);
+      company.goOnline(away);
+      await company.deliver([boardSyncInput(registeredEntityId, company.seat(absent), company.seat(leader)) as EntityOutput]);
+      expect(replicaOf(company, absent).state.height).toBe(state.height);
+    };
+    for (const label of 'ABC') company.open(label);
+    await observe(4);
+    await goOnWithout('A', 'B');
+    await observe(6);
+    // The frame of B with the next range reaches nobody.
+    await company.deliver(
+      await company.command('B', company.chat('B', 'frame that is lost')),
+      { lost: ({ proposedFrame }) => proposedFrame !== undefined },
+    );
+    await goOnWithout('B', 'C');
+    const { mempool, state } = replicaOf(company, 'B');
+    expect(state.lastFinalizedJHeight).toBe(6);
+    expect(mempool.map(({ type }) => type)).toContain('j_event');
+    await goOnWithout('C', 'B');
+    expect(replicaOf(company, 'B').mempool).toEqual([]);
   });
 
   test('a seat waits for a later board and refuses an earlier one, also when the first board came back', async () => {

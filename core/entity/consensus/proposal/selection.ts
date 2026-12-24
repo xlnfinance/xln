@@ -52,6 +52,10 @@ const addCertifiedJRange = (
   if (!replica.jPrefixRound) return null;
   replica.jPrefixRound.certificate = certificate;
   if (certificate.selected.scannedThroughHeight <= replica.state.lastFinalizedJHeight) {
+    // This seat led before, and the frame of another leader finalized the range that it still has in its queue.
+    if (replica.mempool.some(tx => tx.type === 'j_event')) {
+      replica.mempool = replica.mempool.filter(tx => tx.type !== 'j_event');
+    }
     return null;
   }
   const certifiedRange = buildCertifiedJPrefixTx(
