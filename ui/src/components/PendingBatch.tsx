@@ -259,7 +259,7 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 			{draftCount > 0 ? (
 				<BatchCard title={`${operations(draftCount)} to sign`} batch={draft} wallet={wallet}
 					clear={<button type="button" className="btn" disabled={busy !== null || clearBlocked || !commandReady} onClick={() => void run('clear')}>Clear</button>}
-					note={price && price.later.length > 0 ? <details><summary>You sign once, and it goes out in {1 + price.later.length} transactions.</summary><p>Dispute steps and moves never share one, so they go one after the other, by themselves, while this wallet is open.</p></details> : null}>
+					note={price && price.later.length > 0 ? <details><summary>You sign once, and it goes out in {1 + price.later.length} transactions.</summary><p>Dispute steps and moves never share one, so they go one after the other, by themselves, while this wallet is open. The price that you choose is for the first; each later one takes the price of its moment.</p></details> : null}>
 					<details className="batch-more">
 						<summary data-testid="batch-add"><Icon name="plus" size={16} />Add another operation</summary>
 						<BatchStarts />

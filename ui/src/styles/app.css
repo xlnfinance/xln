@@ -1098,6 +1098,11 @@ textarea.input.boxed {
 	border-top: 1px solid var(--line);
 }
 
+.setting.stacked {
+	flex-direction: column;
+	align-items: stretch;
+}
+
 .setting .t {
 	display: block;
 	font-size: 14px;
@@ -2029,6 +2034,14 @@ textarea.input.boxed {
 	background: #fff;
 	color: #18181b;
 }
+.gas .k {
+	flex: 0 1 auto;
+}
+
+.gas .v {
+	flex: none;
+}
+
 .gas > .more {
 	min-height: 44px;
 	text-decoration: underline;

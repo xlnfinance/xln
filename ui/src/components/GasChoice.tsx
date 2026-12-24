@@ -105,7 +105,7 @@ export function GasChoice({ price, pick, onPick, chainId, network, native, spons
       <div className="kv"><span className="k">Gas limit</span><span className="v num">{formatAmount(price.units, asTokenDecimals(0), 0)}</span></div>
       <div className="kv"><span className="k">Most you can pay{count > 1 ? ` for the first of ${count} transactions` : ''}</span><span className="v num" data-testid="gas-total">{both(total, formatFee(total, coin))}</span></div>
       {count > 1 ? (
-        <div className="kv"><span className="k">All {count}, if the price stays. Each later one takes the price of its moment.</span><span className="v num" data-testid="gas-total-all">{both(gasOfAll(price) * perUnit, formatFee(gasOfAll(price) * perUnit, coin))}</span></div>
+        <div className="kv"><span className="k">All {count}, if the price stays</span><span className="v num" data-testid="gas-total-all">{both(gasOfAll(price) * perUnit, formatFee(gasOfAll(price) * perUnit, coin))}</span></div>
       ) : null}
       <div className="kv">
         <span className="k">{sponsored ? 'Paid by' : 'You have'}</span>
