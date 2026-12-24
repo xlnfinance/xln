@@ -328,8 +328,8 @@ async function verifyEntityActivityHistory(
   await page.getByTestId('nav-activity').locator('visible=true').first().click();
   const rows = page.getByTestId('activity-row');
   await expect(rows.first()).toBeVisible();
-  await page.getByRole('button', { name: 'Payments', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Payments', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('activity-kind').selectOption('payments');
+  await expect(page).toHaveURL(/[?&]kind=payments/);
   await expect(
     rows
       .locator('.aa')
@@ -342,12 +342,13 @@ async function verifyEntityActivityHistory(
   await page.getByTestId('activity-search').fill('payment');
   await expect(rows.first()).toBeVisible();
   await page.getByTestId('activity-search').fill('');
-  // Current Activity has date filters directly; retired infinite/timeframe toggles are not wallet behavior.
+  await page.getByTestId('activity-time').selectOption('own');
   await expect(page.getByLabel('From', { exact: true })).toBeVisible();
   await expect(page.getByLabel('Until', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Jurisdiction', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Jurisdiction', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await page.getByRole('button', { name: 'All', exact: true }).click();
+  await page.getByTestId('activity-kind').selectOption('onchain');
+  await expect(page).toHaveURL(/[?&]kind=onchain/);
+  await page.getByTestId('activity-clear').click();
+  await expect(page).toHaveURL(/\/activity$/);
   await expect(rows.first()).toBeVisible();
 }
 

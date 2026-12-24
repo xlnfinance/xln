@@ -1,6 +1,6 @@
 import { Icon, type IconName } from '../Icons';
 import { Identicon } from '../Identicon';
-import { formatAmount, formatMoment, formatMoney, movementParty } from '../../runtime/format';
+import { formatAmount, formatClock, formatMoment, formatMoney, movementParty } from '../../runtime/format';
 import { feeText } from '../../runtime/financial/prices';
 import { networkTokenMeta, useNetworkTokens } from '../../runtime/financial/swap-assets/catalog';
 import type { TokenMeta } from '../../runtime/token-meta';
@@ -50,11 +50,14 @@ export function ActivityRow({
   movement,
   names,
   selected,
+  byDay = false,
   onClick,
 }: {
   movement: Movement;
   names: Map<string, string>;
   selected?: boolean;
+  /** The day stands above the row, so the row itself says only the hour. */
+  byDay?: boolean;
   onClick: () => void;
 }) {
   const amount = useMovementAmount(movement);
@@ -62,7 +65,7 @@ export function ActivityRow({
   const party = movementParty(movement, names);
   // A credit limit or collateral figure is a setting, not money that moved: keep it out of the money column.
   const amountInline = movement.kind === 'account' || movement.kind === 'settlement';
-  const time = movement.timestamp ? formatMoment(movement.timestamp) : `frame #${movement.height}`;
+  const time = movement.timestamp ? (byDay ? formatClock(movement.timestamp).slice(0, 5) : formatMoment(movement.timestamp)) : `frame #${movement.height}`;
   const detail = [
     party,
     readableNote(movement.note),

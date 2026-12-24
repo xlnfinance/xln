@@ -1,226 +1,210 @@
-import { useLocation } from 'react-router-dom';
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useLocation, useSearchParams } from 'react-router-dom';
+import { ActivityRow } from '../components/history/ActivityRow';
 import { HistoryError } from '../components/history/HistoryError';
-import { SwapHistory } from '../components/history/SwapHistory';
-import { useEffect, useMemo, useState } from 'react';
-import { Sheet } from '../components/Sheet';
-import { ActivityHead, ActivityRow } from '../components/history/ActivityRow';
-import { Icon } from '../components/Icons';
-import { PageHead } from '../components/PageHead';
 import { MovementDetail } from '../components/history/MovementDetail';
+import { SwapHistory } from '../components/history/SwapHistory';
 import { exportCsv } from '../components/history/export';
-import { useApp } from '../runtime/store';
-import { formatUsd } from '../runtime/format';
-import { useWallet } from '../runtime/views';
-import { usdOf } from '../runtime/financial/prices';
-import { USER_ACTIVITY_TYPES, useMovements } from '../runtime/financial/movements';
+import { Icon } from '../components/Icons';
 import { Loading } from '../components/Loading';
-
-const FILTERS: Array<{ id: string; label: string; types: string[] }> = [
-	{ id: 'all', label: 'All', types: USER_ACTIVITY_TYPES },
-	{ id: 'payments', label: 'Payments', types: ['payment', 'htlc'] },
-	{ id: 'swaps', label: 'Swaps', types: [] },
-	{ id: 'cross-swaps', label: 'Across networks', types: ['cross_swap'] },
-	{ id: 'lending', label: 'Savings and loans', types: ['lending'] },
-	{ id: 'onchain', label: 'Jurisdiction', types: ['settlement', 'j_event', 'j_batch'] },
-];
-/** Batches, secrets, limits and other protocol records: they moved no money by themselves. */
-const TECHNICAL_FILTER = { id: 'technical', label: 'Technical', types: USER_ACTIVITY_TYPES };
+import { PageHead } from '../components/PageHead';
+import { Sheet } from '../components/Sheet';
+import { KINDS, NO_FILTERS, STATES, TIMES, dayTitle, matches, readFilters, timeRange, writeFilters, type ActivityFilters } from '../runtime/financial/activity-filters';
+import { USER_ACTIVITY_TYPES, useMovements } from '../runtime/financial/movements';
+import { usdOf } from '../runtime/financial/prices';
+import { formatUsd } from '../runtime/format';
+import { useApp } from '../runtime/store';
+import { getTokenMeta } from '../runtime/token-meta';
+import { useWallet } from '../runtime/views';
+import '../styles/activity.css';
 
 const PAGE = 200;
 
 export function ActivityScreen() {
-	const entityId = useApp(s => s.activeEntityId);
-	return <EntityActivity key={entityId ?? 'none'} entityId={entityId} />;
+  const entityId = useApp(s => s.activeEntityId);
+  return <EntityActivity key={entityId ?? 'none'} entityId={entityId} />;
 }
 
+function Choice({ label, value, onChange, testId, disabled, children }: {
+  label: string; value: string; onChange: (value: string) => void; testId: string; disabled?: boolean; children: ReactNode;
+}) {
+  return (
+    <label>
+      <span>{label}</span>
+      <select className="input boxed" value={value} onChange={event => onChange(event.target.value)} data-testid={testId} disabled={disabled}>{children}</select>
+    </label>
+  );
+}
+const options = (list: ReadonlyArray<{ id: string; label: string }>) => list.map(({ id, label }) => <option key={id} value={id}>{label}</option>);
+
 function EntityActivity({ entityId }: { entityId: string | null }) {
-	const wallet = useWallet(entityId);
-	const [filter, setFilter] = useState('all');
-	const location = useLocation();
-	const [selectedId, setSelectedId] = useState<string | null>(() =>
-		typeof location.state?.movementId === 'string' ? location.state.movementId : null);
-	const [search, setSearch] = useState('');
-	const [debouncedSearch, setDebouncedSearch] = useState('');
-	useEffect(() => {
-		const trimmed = search.trim();
-		if (!trimmed) {
-			setDebouncedSearch('');
-			return;
-		}
-		const timer = window.setTimeout(() => setDebouncedSearch(trimmed), 150);
-		return () => window.clearTimeout(timer);
-	}, [search]);
-	// A page, not a ceiling: the books outlive any fixed number of rows.
-	const [cursors, setCursors] = useState<Array<number | null>>([null]);
-	const [from, setFrom] = useState('');
-	const [to, setTo] = useState('');
-	const limit = PAGE;
-	const filters = useMemo(() => {
-		const beforeHeight = cursors.at(-1) ?? null;
-		return {
-			...(beforeHeight !== null ? { beforeHeight } : {}),
-			...(debouncedSearch ? { q: debouncedSearch } : {}),
-			// Day filters: from the start of the first day to the end of the last, in local time.
-			...(from ? { fromTimestamp: new Date(`${from}T00:00:00`).getTime() } : {}),
-			...(to ? { toTimestamp: new Date(`${to}T23:59:59.999`).getTime() } : {}),
-			scanLimit: 1000,
-		};
-	}, [cursors, debouncedSearch, from, to]);
-	const proMode = useApp(s => s.proMode);
-	const shownFilters = proMode ? [...FILTERS, TECHNICAL_FILTER] : FILTERS;
-	const types = shownFilters.find(entry => entry.id === filter)?.types ?? USER_ACTIVITY_TYPES;
-	const accountIds = useMemo(() => wallet.accounts.map(account => account.counterpartyId), [wallet.accounts]);
-	const { movements: loaded, loading, error, refresh, nextBeforeHeight, partial } = useMovements(filter === 'swaps' ? null : entityId, types, limit, accountIds, filters);
-	const more = nextBeforeHeight !== null;
-	const movements = useMemo(() => loaded.filter(movement => movement.technical === (filter === 'technical')), [loaded, filter]);
-	// Desktop shows the latest movement's receipt until the user picks another; on a phone the sheet opens only on tap.
-	const [desktop, setDesktop] = useState(() => window.matchMedia('(min-width: 1101px)').matches);
-	useEffect(() => {
-		const media = window.matchMedia('(min-width: 1101px)');
-		const changed = () => setDesktop(media.matches);
-		media.addEventListener('change', changed);
-		return () => media.removeEventListener('change', changed);
-	}, []);
-	const opened = movements.find(movement => movement.id === selectedId);
-	const selected = filter === 'swaps' ? null : opened ?? (desktop ? (movements[0] ?? null) : null);
+  const wallet = useWallet(entityId);
+  const proMode = useApp(s => s.proMode);
+  const location = useLocation();
+  const [params, setParams] = useSearchParams();
+  const filters = useMemo(() => readFilters(params), [params]);
+  const [selectedId, setSelectedId] = useState<string | null>(() =>
+    typeof location.state?.movementId === 'string' ? location.state.movementId : null);
+  // A page, not a ceiling: the books outlive any fixed number of rows.
+  const [cursors, setCursors] = useState<Array<number | null>>([null]);
+  const [search, setSearch] = useState(filters.q);
+  const change = (next: Partial<ActivityFilters>): void => {
+    setCursors([null]);
+    // Replaced, not added: Back leaves the page instead of undoing one filter after the other.
+    setParams(writeFilters({ ...filters, ...next }), { replace: true, state: location.state });
+  };
+  // The address moves by itself too: Back, a link, the menu.
+  useEffect(() => setSearch(filters.q), [filters.q]);
+  useEffect(() => {
+    const words = search.trim();
+    if (words === filters.q) return;
+    const timer = window.setTimeout(() => change({ q: words }), 150);
+    return () => window.clearTimeout(timer);
+  });
 
-	// The day at a glance, for whoever closes the till: what came in and what went out.
-	const today = useMemo(() => {
-		const startOfDay = new Date();
-		startOfDay.setHours(0, 0, 0, 0);
-		let received = 0;
-		let sent = 0;
-		let count = 0;
-		for (const movement of movements) {
-			if (movement.kind !== 'payment' || movement.tone !== 'settled' || !movement.timestamp || movement.timestamp < startOfDay.getTime() || movement.amount === null || movement.tokenId === null) continue;
-			const usd = usdOf(movement.tokenId, movement.amount);
-			if (movement.direction === 'in') received += usd;
-			else if (movement.direction === 'out') sent += usd;
-			count += 1;
-		}
-		return { received, sent, count };
-	}, [movements]);
+  const now = new Date();
+  const today = now.toDateString();
+  const query = useMemo(() => {
+    const beforeHeight = cursors.at(-1) ?? null;
+    return {
+      ...(beforeHeight !== null ? { beforeHeight } : {}),
+      ...(filters.q ? { q: filters.q } : {}),
+      ...timeRange(filters, new Date(today)),
+      scanLimit: 1000,
+    };
+  }, [cursors, filters, today]);
+  // A link with Technical in it opens the same list in Simple; the choice itself belongs to Pro.
+  const kinds = proMode || filters.kind === 'technical' ? KINDS : KINDS.filter(kind => !kind.technical);
+  const orders = filters.kind === 'orders';
+  const types = KINDS.find(kind => kind.id === filters.kind)?.types ?? USER_ACTIVITY_TYPES;
+  const accountIds = useMemo(() => wallet.accounts.map(account => account.counterpartyId), [wallet.accounts]);
+  const { movements: loaded, loading, error, refresh, nextBeforeHeight, partial } = useMovements(orders ? null : entityId, types, PAGE, accountIds, query);
+  const more = nextBeforeHeight !== null;
+  const movements = useMemo(() => loaded.filter(movement => matches(movement, filters)), [loaded, filters]);
+  const [desktop, setDesktop] = useState(() => window.matchMedia('(min-width: 1101px)').matches);
+  useEffect(() => {
+    const media = window.matchMedia('(min-width: 1101px)');
+    const changed = () => setDesktop(media.matches);
+    media.addEventListener('change', changed);
+    return () => media.removeEventListener('change', changed);
+  }, []);
+  const opened = orders ? undefined : movements.find(movement => movement.id === selectedId);
+  const receipt = opened && entityId ? <MovementDetail movement={opened} names={wallet.names} entityId={entityId} /> : null;
 
-	const searching = search.trim();
+  // What came in and what went out, for whoever closes the till. With Time on Today it is the day.
+  const sums = useMemo(() => {
+    const sum = (direction: 'in' | 'out'): number => movements.reduce((usd, { kind, tone, amount, tokenId, direction: way }) =>
+      kind === 'payment' && tone === 'settled' && way === direction && amount !== null && tokenId !== null ? usd + usdOf(tokenId, amount) : usd, 0);
+    return { received: sum('in'), sent: sum('out') };
+  }, [movements]);
+  const filtered = writeFilters(filters).size > 0;
+  const paged = more || cursors.length > 1;
 
-	return (
-		<div className="screen fade-in">
-			<PageHead
-				title="Activity"
-				sub={
-					filter !== 'swaps' && today.count > 0 ? (
-						<span className="num" data-testid="activity-today">
-							Payments today on this page · in {formatUsd(today.received)} · out {formatUsd(today.sent)}
-						</span>
-					) : null
-				}
-				actions={
-					filter !== 'swaps' && movements.length > 0 ? (
-						<button type="button" className="btn sm" onClick={() => exportCsv(movements)} data-testid="activity-export" title="Every movement shown here, with its proof, for your books">
-							<Icon name="download" size={14} />
-							Export CSV
-						</button>
-					) : null
-				}
-			/>
-			<div className="tabs">
-				{shownFilters.map(entry => (
-					<button
-						key={entry.id}
-						type="button"
-						className={filter === entry.id ? 'active' : ''}
-						aria-pressed={filter === entry.id}
-						onClick={() => {
-							setFilter(entry.id);
-							setCursors([null]);
-						}}
-					>
-						{entry.label}
-					</button>
-				))}
-			</div>
-			<div className="two-col activity">
-				<div>
-					{filter !== 'swaps' && (
-						<div className="toolbar">
-							<input
-								className="input boxed"
-								type="search"
-								placeholder="Search stored history"
-								value={search}
-								onChange={event => {
-									setSearch(event.target.value);
-									setCursors([null]);
-								}}
-								data-testid="activity-search"
-							/>
-							<label className="toolbar-date">
-								<span>From</span>
-								<input className="input boxed" type="date" value={from} onChange={event => { setFrom(event.target.value); setCursors([null]); }} />
-							</label>
-							<label className="toolbar-date">
-								<span>Until</span>
-								<input className="input boxed" type="date" value={to} onChange={event => { setTo(event.target.value); setCursors([null]); }} />
-							</label>
-						</div>
-					)}
-					{filter !== 'swaps' && cursors.length > 1 && (
-						<button type="button" className="btn quiet sm" onClick={() => setCursors(value => value.slice(0, -1))}>
-							Newer records
-						</button>
-					)}
-					{filter === 'swaps' && entityId ? <SwapHistory key={entityId} entityId={entityId} accountIds={accountIds} names={wallet.names} /> : null}
-					{filter !== 'swaps' && (
-						<div className="dtable">
-							{movements.length > 0 ? <ActivityHead /> : null}
-							{movements.map(movement => (
-								<ActivityRow key={movement.id} movement={movement} names={wallet.names} selected={movement.id === selected?.id} onClick={() => setSelectedId(movement.id)} />
-							))}
-						</div>
-					)}
-					{filter !== 'swaps' && loading && movements.length === 0 && <Loading rows={8} label="Loading activity…" />}
-					{filter !== 'swaps' && !more && partial && !loading && !error ? (
-						<p className="note faint" style={{ padding: '18px 0' }}>Earlier activity is unavailable on this device.</p>
-					) : filter !== 'swaps' && movements.length === 0 && !loading && !error && (
-						<p className="note" style={{ padding: '18px 0' }}>
-							{searching ? `Nothing loaded matches "${searching}".` : more ? 'No matching activity on this page.' : 'No matching activity.'}
-						</p>
-					)}
-					{filter !== 'swaps' && more && (
-						<div style={{ padding: '14px 0' }}>
-							<button
-								type="button"
-								className="btn sm"
-								onClick={() => { if (nextBeforeHeight !== null) setCursors(value => [...value, nextBeforeHeight]); }}
-								disabled={loading || Boolean(error)}
-								data-testid="activity-more"
-							>
-								Earlier records
-							</button>
-							{searching ? (
-								<span className="faint" style={{ fontSize: 12, marginLeft: 12 }}>
-									Searching the {movements.length.toLocaleString('en-US')} movements on this page.
-								</span>
-							) : null}
-						</div>
-					)}
-					{error && <HistoryError message={error} retry={refresh} />}
-				</div>
-				{filter !== 'swaps' && (
-					<div className="aside desktop-only">
-						<div className="card activity-receipt" data-testid={opened ? undefined : 'activity-receipt-latest'}>
-							{selected && entityId ? <MovementDetail movement={selected} names={wallet.names} entityId={entityId} /> : <p className="note">Select a movement to see its receipt.</p>}
-						</div>
-					</div>
-				)}
-			</div>
-			{selected && entityId && !desktop && (
-				<div className="mobile-only">
-					<Sheet title="Receipt" onClose={() => setSelectedId(null)}>
-						<MovementDetail movement={selected} names={wallet.names} entityId={entityId} />
-					</Sheet>
-				</div>
-			)}
-		</div>
-	);
+  return (
+    <div className="screen fade-in activity-page">
+      <PageHead
+        title="Activity"
+        actions={
+          !orders && movements.length > 0 ? (
+            <button type="button" className="btn" onClick={() => exportCsv(movements)} data-testid="activity-export" title="Every movement shown here, with its proof, for your books">
+              <Icon name="download" size={14} />
+              Export CSV
+            </button>
+          ) : null
+        }
+      />
+      <section className="activity-filters" aria-label="Filters">
+        <label className="wide">
+          <span>Search</span>
+          <input
+            className="input boxed" type="search" placeholder="Name, address or transaction" value={search} disabled={orders}
+            onChange={event => setSearch(event.target.value)} data-testid="activity-search"
+          />
+        </label>
+        <Choice label="Time" value={filters.time} onChange={time => change({ time: time as ActivityFilters['time'] })} testId="activity-time" disabled={orders}>{options(TIMES)}</Choice>
+        <Choice label="Account" value={filters.account} onChange={account => change({ account })} testId="activity-account" disabled={orders}>
+          <option value="">All Accounts</option>
+          {wallet.accounts.map(account => <option key={account.counterpartyId} value={account.counterpartyId}>{account.label}</option>)}
+        </Choice>
+        {filters.time === 'own' && !orders ? (
+          <>
+            <label><span>From</span><input className="input boxed" type="date" value={filters.from} onChange={event => change({ from: event.target.value })} /></label>
+            <label><span>Until</span><input className="input boxed" type="date" value={filters.until} onChange={event => change({ until: event.target.value })} /></label>
+          </>
+        ) : null}
+        <Choice label="Token" value={filters.token} onChange={token => change({ token })} testId="activity-token" disabled={orders}>
+          <option value="">All tokens</option>
+          {wallet.totals.map(({ tokenId }) => <option key={tokenId} value={tokenId}>{getTokenMeta(tokenId).symbol}</option>)}
+        </Choice>
+        <Choice label="Kind" value={filters.kind} onChange={kind => change({ kind })} testId="activity-kind">{options(kinds)}</Choice>
+        <Choice label="State" value={filters.state} onChange={state => change({ state: state as ActivityFilters['state'] })} testId="activity-state" disabled={orders}>{options(STATES)}</Choice>
+        <fieldset disabled={orders}>
+          <legend>Amount in $, from and to</legend>
+          <input className="input boxed num" inputMode="decimal" placeholder="0" aria-label="Amount from" value={filters.min} onChange={event => change({ min: event.target.value })} data-testid="activity-min" />
+          <input className="input boxed num" inputMode="decimal" placeholder="Any" aria-label="Amount to" value={filters.max} onChange={event => change({ max: event.target.value })} data-testid="activity-max" />
+        </fieldset>
+      </section>
+      <div className="activity-sum">
+        {orders ? null : (
+          <p className="num" data-testid="activity-today">
+            {movements.length.toLocaleString('en-US')} {movements.length === 1 ? 'movement' : 'movements'}{paged ? ' on this page' : ''}. Payments in {formatUsd(sums.received)}, out {formatUsd(sums.sent)}.
+          </p>
+        )}
+        {filtered ? <button type="button" className="more" onClick={() => { setSearch(''); change(NO_FILTERS); }} data-testid="activity-clear">Clear all filters</button> : null}
+      </div>
+      {orders && entityId ? <SwapHistory key={entityId} entityId={entityId} accountIds={accountIds} names={wallet.names} /> : null}
+      {orders ? null : (
+        <div className={receipt && desktop ? 'two-col activity' : undefined}>
+          <div>
+            {cursors.length > 1 && (
+              <button type="button" className="btn" onClick={() => setCursors(value => value.slice(0, -1))}>Newer records</button>
+            )}
+            {movements.length > 0 ? (
+              <div className="dtable activity-table">
+                {movements.map((movement, index) => {
+                  const day = movement.timestamp ? dayTitle(movement.timestamp, now) : 'Without a time';
+                  const before = movements[index - 1];
+                  const first = !before || (before.timestamp ? dayTitle(before.timestamp, now) : 'Without a time') !== day;
+                  return (
+                    <Fragment key={movement.id}>
+                      {first ? <h2>{day}</h2> : null}
+                      <ActivityRow byDay movement={movement} names={wallet.names} selected={movement.id === opened?.id} onClick={() => setSelectedId(movement.id)} />
+                    </Fragment>
+                  );
+                })}
+              </div>
+            ) : loading ? <Loading rows={8} label="Loading activity…" /> : error ? null : (
+              <p className="activity-none note">
+                {!more && partial ? 'Earlier activity is unavailable on this device.'
+                  : more ? 'Nothing in these records. Earlier ones may still have it.'
+                    : filtered ? 'No movement passes these filters.' : 'No activity yet.'}
+              </p>
+            )}
+            {movements.length > 0 && !more && partial && !loading && !error ? <p className="note">Earlier activity is unavailable on this device.</p> : null}
+            {more && (
+              <button
+                type="button"
+                className="btn"
+                onClick={() => { if (nextBeforeHeight !== null) setCursors(value => [...value, nextBeforeHeight]); }}
+                disabled={loading || Boolean(error)}
+                data-testid="activity-more"
+              >
+                Earlier records
+              </button>
+            )}
+            {error && <HistoryError message={error} retry={refresh} />}
+          </div>
+          {receipt && desktop ? (
+            <div className="aside">
+              <div className="card activity-receipt">
+                <button type="button" className="icon-btn" aria-label="Close the receipt" onClick={() => setSelectedId(null)}><Icon name="close" size={16} /></button>
+                {receipt}
+              </div>
+            </div>
+          ) : null}
+        </div>
+      )}
+      {receipt && !desktop ? <Sheet title="Receipt" onClose={() => setSelectedId(null)}>{receipt}</Sheet> : null}
+    </div>
+  );
 }

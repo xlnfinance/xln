@@ -1,0 +1,21 @@
+/* Activity: the filters in one card, then the movements by day. */
+.activity-filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--gap-field); padding: var(--edge); border-radius: var(--radius-m); background: var(--surface); }
+.activity-filters > .wide { grid-column: span 2; }
+.activity-filters > :is(label, fieldset) { display: grid; gap: var(--gap-label); align-content: start; min-width: 0; margin: 0; padding: 0; border: 0; color: var(--ink-2); font-size: 12px; line-height: 16px; }
+.activity-filters > fieldset { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--gap-button); }
+.activity-filters legend { padding: 0; margin-bottom: var(--gap-label); }
+.ledger-app .activity-filters .input.boxed { width: 100%; min-width: 0; height: var(--press); min-height: var(--press); margin: 0; padding: 0 var(--s3); font-size: 14px; }
+.activity-filters :disabled { opacity: .5; }
+.activity-sum { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--gap-mark); min-height: 20px; margin-top: calc(var(--gap-group) - var(--gap-block)); color: var(--ink-2); font-size: 14px; line-height: 20px; }
+.activity-sum p { margin: 0; font-variant-numeric: tabular-nums; }
+.ledger-app .activity-table { padding: var(--s2) var(--edge); border-radius: var(--radius-m); background: var(--surface); }
+.activity-table > h2 { margin: 0; padding: var(--s3) 0 var(--s2); color: var(--ink-2); font: 400 12px/16px var(--font-ui); }
+.ledger-app .activity-none { margin: 0; padding: var(--edge); border-radius: var(--radius-m); background: var(--surface); }
+.activity-page .btn { width: auto; }
+.activity-page [data-testid='activity-more'] { margin-top: var(--gap-block); }
+.ledger-app .activity-page .activity-receipt { position: sticky; top: 0; }
+.activity-page .activity-receipt > .icon-btn { position: absolute; z-index: 1; top: var(--s2); right: var(--s2); }
+@media (max-width: 840px) {
+  .activity-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s3); }
+  .activity-filters > fieldset { grid-column: span 2; }
+}

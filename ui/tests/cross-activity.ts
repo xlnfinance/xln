@@ -25,7 +25,7 @@ export async function expectCrossActivity(
     await visible('nav-home').click();
     await choose(visible('entity-switcher-trigger'), order.entityId);
     await visible('nav-activity').click();
-    await page.getByRole('button', { name: 'Across networks', exact: true }).click();
+    await page.getByTestId('activity-kind').selectOption('cross-swaps');
     await visible('activity-search').fill(order.orderId);
     const row = page.getByTestId('activity-row').first();
     await expect(row).toBeVisible();

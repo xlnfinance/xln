@@ -94,7 +94,7 @@ export const FIRST_STEPS: [TourStep, ...TourStep[]] = [
     title: 'Find the receipt',
     guide: history,
     // A wide screen shows the latest receipt by itself: only one that the person opened counts.
-    done: ctx => ctx.pathname === '/activity' && ctx.dom.has('activity-receipt') && !ctx.dom.has('activity-receipt-latest'),
+    done: ctx => ctx.pathname === '/activity' && ctx.dom.has('activity-receipt'),
   },
   {
     id: 'evidence',

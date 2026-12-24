@@ -33,7 +33,7 @@ async function receiptFound(wide: boolean, openedId?: string): Promise<boolean> 
 		const html = renderToStaticMarkup(
 			<MemoryRouter initialEntries={[{ pathname: '/activity', state: openedId ? { movementId: openedId } : null }]}><ActivityScreen /></MemoryRouter>);
 		const has = (id: string): boolean => html.includes(`data-testid="${id}"`);
-		expect(has('activity-receipt')).toBe(wide || Boolean(openedId));
+		expect(has('activity-receipt')).toBe(Boolean(openedId));
 		return done('history', context({ pathname: '/activity', dom: { has, value: () => '', text: () => '' } }));
 	} finally {
 		for (const spy of spies) spy.mockRestore();
@@ -43,7 +43,7 @@ async function receiptFound(wide: boolean, openedId?: string): Promise<boolean> 
 	}
 }
 
-test('the guide counts a receipt that the person opened, not the one a wide screen shows by itself', async () => {
+test('a receipt is on the screen only when the person opened it, and then the guide counts it', async () => {
 	expect(await receiptFound(true)).toBe(false);
 	expect(await receiptFound(true, 'older')).toBe(true);
 	expect(await receiptFound(true, 'latest')).toBe(true);

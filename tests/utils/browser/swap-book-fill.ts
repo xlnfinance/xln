@@ -171,7 +171,7 @@ export async function executeBookFill(
     await expect(page.getByTestId('swap-offer-cancel')).toHaveCount(0);
     await page.getByTestId('back').click();
     await page.getByTestId('nav-activity').locator('visible=true').first().click();
-    await page.getByRole('button', { name: 'Swaps', exact: true }).click();
+    await page.getByTestId('activity-kind').selectOption('orders');
     if (hubName) {
       await choose(page.getByTestId('swap-history-account'), hubId);
     }
