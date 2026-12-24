@@ -81,7 +81,7 @@ test(
     const close = page.getByTestId('lending-close');
     await expect(spectrum).toBeVisible();
     await expect(spectrum).toContainText('USDC');
-    await expect(spectrum).toContainText('Testnet');
+    await expect(spectrum).toContainText('Ethereum testnet');
     // Default opens on credit (0% collateral), the working option today; switching to
     // 100% collateral still proves no collateral request is submitted and offers one-tap return.
     await expect(page.getByTestId('receive-spectrum-slider')).toHaveValue('100');

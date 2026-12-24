@@ -81,7 +81,7 @@ test('Svelte cross tutorial uses a visible quote and proves delivery with a pers
   expect(evidence.sourceOwned).toBe(100_000_000n - evidence.filledSource);
   expect(evidence.targetOwned).toBe(evidence.filledTarget);
   expect(evidence.filledTarget).toBeGreaterThanOrEqual(quoted);
-  const row = page.getByTestId('cross-swap-order').filter({ hasText: 'Testnet → Tron' });
+  const row = page.getByTestId('cross-swap-order').filter({ hasText: 'Ethereum testnet → Tron' });
   await flowStep('Read the finished row.');
   await expect(row).toHaveAttribute('data-status', 'settled');
   await expect(row.getByTestId('cross-swap-delivery')).toContainText(`${formatUnits(evidence.filledTarget, 6)} USDT`);

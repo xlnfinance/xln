@@ -1275,7 +1275,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
         }
       };
       await expectCatalogs('swap-give');
-      await expectSwapAssetRoute(page, WETH, 'Tron', USDT, 'Testnet');
+      await expectSwapAssetRoute(page, WETH, 'Tron', USDT, 'Ethereum testnet');
       await expect(page.getByTestId('swap-give').locator('..').getByRole('button')).toHaveAccessibleName(/^WETH Tron,/);
       await expect(page.getByTestId('swap-want').locator('..').getByRole('button')).toHaveAccessibleName(
         /^USDT Testnet,/,
@@ -1293,7 +1293,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
         titlePattern: /USDT\s*\(Testnet\)\s*-\s*USDT\s*\(Tron\)/i,
         pairIdPattern: /^cross:stack:31337:[^/]+:3\/stack:31338:[^/]+:3$/,
       });
-      await expectSwapAssetRoute(page, USDT, 'Tron', USDT, 'Testnet');
+      await expectSwapAssetRoute(page, USDT, 'Tron', USDT, 'Ethereum testnet');
 
       await flowStep('Reverse the swap and return.');
       await timedStep('cross_j_stable_quote.reverse_same_symbol_asset_identity', async () => {
@@ -1309,7 +1309,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
       await timedStep('cross_j_stable_quote.restore_original_cross_direction', async () => {
         await page.getByTestId('swap-flip').click();
       });
-      await expectSwapAssetRoute(page, USDT, 'Tron', USDT, 'Testnet');
+      await expectSwapAssetRoute(page, USDT, 'Tron', USDT, 'Ethereum testnet');
 
       await expectCatalogs('swap-give');
 

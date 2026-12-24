@@ -18,7 +18,7 @@ test(
     await page.getByRole('button', { name: 'Derive wallet', exact: true }).click();
     await page.getByRole('button', { name: 'Start', exact: true }).click();
     await expect(page.getByTestId('context-current')).toBeVisible();
-    await expect(page.getByTestId('jurisdiction-banner')).toContainText('Testnet');
+    await expect(page.getByTestId('jurisdiction-banner')).toContainText('Ethereum testnet');
     await flowStep('Start the guide.');
     await page.getByTestId('wallet-tutorial').click();
     for (const lesson of WALLET_LESSONS) {

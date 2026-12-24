@@ -3,7 +3,7 @@
   "lastUpdated": "2026-10-11T17:59:25.052Z",
   "jurisdictions": {
     "arrakis": {
-      "name": "Testnet",
+      "name": "Ethereum testnet",
       "chainId": 31337,
       "rpc": "http://127.0.0.1:20740",
       "blockTimeMs": 10000,
@@ -16,7 +16,7 @@
       "explorer": "http://localhost:8545",
       "currency": "ETH",
       "status": "active",
-      "description": "Primary local testnet",
+      "description": "Simulated Ethereum. Test funds only.",
       "rebalancePolicyUsd": {
         "r2cRequestSoftLimit": 500,
         "hardLimit": 10000,
@@ -78,6 +78,45 @@
             "d": "M8.2 8.6 20.4 11l3.8 4.1-9.4 10.6zM8.2 8.6l8.1 7.6-1.5 9.5M16.3 16.2 20.4 11M16.3 16.2l7.9-1.1",
             "stroke": "#ffffff",
             "width": 1.5
+          }
+        ]
+      }
+    },
+    "xln": {
+      "name": "XLN",
+      "chainId": 391337,
+      "mode": "rpc",
+      "rpc": "/rpc3",
+      "blockTimeMs": 30000,
+      "entityRegistryDeploymentBlock": 4,
+      "contracts": {
+        "account": "0x427Be6a2423F7ab579EBFaEdD0e078B650482377",
+        "depository": "0x612821dBe4C271bd1D8D65Ae0B92563A14f6Ed51",
+        "entityRegistry": "0x445eF7E3E3e546FF8C72338c375EbE6dE5De76dC",
+        "clauseEvaluator": "0xe0b66A947e2F72abAa1fF53E4090Fc7b25863dA2"
+      },
+      "explorer": "",
+      "currency": "XLN",
+      "status": "pending",
+      "description": "Our own chain with four validators",
+      "logo": {
+        "back": "#3d5a80",
+        "shapes": [
+          {
+            "d": "M16 7.48 24.8 22.79 7.2 22.79Z",
+            "fill": "#ffffff"
+          },
+          {
+            "d": "M16 9.94 14.42 12.76 17.58 12.76Z",
+            "fill": "#3d5a80"
+          },
+          {
+            "d": "M13.71 13.99 11.95 17.16 20.05 17.16 18.29 13.99Z",
+            "fill": "#3d5a80"
+          },
+          {
+            "d": "M11.25 18.39 9.49 21.56 22.51 21.56 20.75 18.39Z",
+            "fill": "#3d5a80"
           }
         ]
       }

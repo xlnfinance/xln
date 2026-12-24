@@ -190,7 +190,7 @@ test('a signed order says what it waits for and keeps its money back until a sil
   process.kill(hub.pid, 'SIGSTOP');
   try {
     await sign(page);
-    await expect(row).toContainText('0.1 WETH on Testnet for ');
+    await expect(row).toContainText('0.1 WETH on Ethereum testnet for ');
     await expect(row).toContainText(/Waiting for the hub\. Nothing is locked\. It can open until \w+ \d+, \d\d:\d\d\./);
     await flowStep('Try to pay with the same WETH again.');
     await expect(page.getByRole('button', { name: 'Up to 0.05 with H1' })).toBeVisible();

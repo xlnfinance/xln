@@ -83,7 +83,7 @@ export function NetworkMenu({ wallet }: { wallet: WalletView }) {
           id: row.name,
           mark: <NetworkMark name={row.name} size={32} />,
           name: row.name,
-          note: row.label ?? 'You have no wallet here yet. Press to open one.',
+          note: row.label ?? 'No wallet here yet. Press to open.',
           refused: refusal(row),
         }))}
         value={current || null}

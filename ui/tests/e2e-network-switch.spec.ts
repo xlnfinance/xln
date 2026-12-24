@@ -37,7 +37,7 @@ test('choosing a network shows the wallet there and leaves money, a form and the
   const open = rows(page).and(page.locator(':not([aria-disabled])'));
   const names = await open.evaluateAll(found => found.map(row => (row as HTMLElement).dataset['value']!));
   const other = names.find(name => name !== first)!;
-  await expect(rows(page).and(page.locator(`[data-value="${other}"]`))).toContainText('You have no wallet here yet');
+  await expect(rows(page).and(page.locator(`[data-value="${other}"]`))).toContainText('No wallet here yet');
   // A network that does not run yet is named and cannot be pressed.
   const closed = rows(page).and(page.locator('[aria-disabled]'));
   if (await closed.count()) {
