@@ -833,6 +833,7 @@ fn incoming_of(
         dispute: None,
         state_hash,
         frame_hanko: Some(hanko),
+        opening_refusal: None,
     }
 }
 

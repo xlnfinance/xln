@@ -11,6 +11,7 @@ import type {
   AccountInput,
   AccountOutput,
 } from '../../types/account';
+import type { CrossJurisdictionOpeningRefusal } from '../../types/cross-jurisdiction';
 import type { AccountConsensusContext } from './context';
 import { copyAccountDisputeConfig, copyAccountStateDomain } from '../../protocol/state/account-input-clone';
 import {
@@ -44,6 +45,7 @@ import { getAccountInputEnvelopeError } from '../input';
 import type {
   AccountCommittedFrame,
   AccountConsensusHashToSign,
+  AccountEndedOpening,
   AccountFailedHtlcLock,
   AccountSwapOfferCreated,
   HandleAccountInputResult,
@@ -52,9 +54,8 @@ import { createDisputeProofHashWithNonce } from '../../protocol/dispute/proof-bu
 import { getMinimumSafeSettlementNonce } from '../../protocol/settlement/operations';
 import { computeAccountStateSectionHashes } from '../commitment/state-root';
 import {
+  isCrossJOpeningAccountTx,
   isIncomingCreditGatedAccountTx,
-  isNonEvictableCrossJCreditAccountTx,
-  isolatedTargetPull,
   type AccountInputSecurityContext,
 } from './dispute/deadline-policy';
 import { accountInputAck, accountInputProposal, accountInputReferenceHeight } from './flush';
@@ -77,7 +78,8 @@ import {
 } from './incoming/replay';
 import { applySameHeightIncomingFrameRollback, handleUnmatchedAck, resolveAccountAckTarget } from './incoming/collision';
 import { preflightIncomingAccountFrame } from './incoming/preflight';
-import { hasSignedSettlement, isPendingOpeningLate, refuseStaleFrame, withdrawRefusedFrame } from './incoming/refused-frame';
+import { hasSignedSettlement, refuseStaleFrame, withdrawRefusedFrame } from './incoming/refused-frame';
+import { endedOpenings, openingWithoutRoom } from './opening-refusal';
 import {
   accountInputApplied,
   disputeIncomingFrame,
@@ -392,17 +394,13 @@ const evaluateIncomingLocalCreditorPolicy = (
       nonce: pendingProof.proofNonce,
       proposerIsLeft: pendingProof.proposerIsLeft,
     });
-  // This proof covers only the unchanged Account. Runtime publishes it
-  // only if the paired opening commits neither leg.
-  const targetRefusal = proposerIsLeft && !account.pendingFrame
-    && isolatedTargetPull(receivedFrame) !== undefined;
   const canRefuseCreditFrame =
     (!unprovenCollision || repeatsRefusal)
     && account.currentHeight > 0
     && !hasSignedSettlement(account)
     && validatedCounterpartyDisputeHanko !== undefined
     && !receivedFrame.accountTxs.some(tx => tx.type === 'settle_transition' && tx.data.kind === 'hanko')
-    && (targetRefusal || !receivedFrame.accountTxs.some(isNonEvictableCrossJCreditAccountTx));
+    && !receivedFrame.accountTxs.some(isCrossJOpeningAccountTx);
   if (canRefuseCreditFrame) {
     // Check counterparty proof binding without requiring it to supersede our own
     // earlier refusal draft, so exact redeliveries repeat the refusal idempotently.
@@ -859,6 +857,21 @@ const classifyIncomingValidationFailure = (
   return { kind: 'return', result: disputeIncomingFrame(account, input, receivedFrame, reason, [], result.events) };
 };
 
+/** Why an opening that the replay did not accept is refused, or undefined for a frame without one. */
+const openingRefusalAfterReplay = (
+  receivedFrame: AccountFrame,
+  result: HandleAccountInputResult,
+): CrossJurisdictionOpeningRefusal | undefined => {
+  const lock = receivedFrame.accountTxs.find(isCrossJOpeningAccountTx);
+  if (!lock) return undefined;
+  if (result.ok || result.disposition !== 'rejected') return 'invalid';
+  if (result.rejection.kind === 'tx') {
+    return result.rejection.tx.kind === 'exposure_capacity' ? openingWithoutRoom(lock.data.leg) : 'invalid';
+  }
+  return result.rejection.kind === 'input' && result.rejection.code === 'ACCOUNT_INPUT_LOCAL_CREDIT_POLICY_REJECTED'
+    ? 'above-limit' : 'invalid';
+};
+
 async function handleIncomingAccountFrame(
   context: AccountConsensusContext,
   account: AccountReplica,
@@ -886,14 +899,16 @@ async function handleIncomingAccountFrame(
   if (preflight.kind === 'return') {
     return { kind: 'return', result: preflight.result };
   }
-  if (preflight.kind === 'stale') {
-    return {
-      kind: 'return',
-      result: refuseStaleFrame(
-        context, account, input, preflight.proposerIsLeft, validatedCounterpartyDisputeHanko, preflight.reason, events,
-      ),
-    };
-  }
+  const refuse = (reason: string, ended?: AccountEndedOpening[], fault?: string): IncomingFrameResult => ({
+    kind: 'return',
+    result: refuseStaleFrame(
+      context, account, input, preflight.proposerIsLeft, validatedCounterpartyDisputeHanko, reason, events, ended, fault,
+    ),
+  });
+  if (preflight.kind === 'stale') return refuse(preflight.reason);
+  const refuseOpening = (reason: CrossJurisdictionOpeningRefusal, fault?: string): IncomingFrameResult =>
+    refuse(reason, endedOpenings(preflight.receivedFrame.accountTxs, reason), fault);
+  if (preflight.kind === 'refuse_opening') return refuseOpening(preflight.reason);
 
   const validationResult = await validateIncomingFrameOnDraft(
     context,
@@ -907,7 +922,10 @@ async function handleIncomingAccountFrame(
     securityContext,
   );
   if (validationResult.kind === 'return') {
-    return classifyIncomingValidationFailure(account, input, preflight.receivedFrame, validationResult.result);
+    const reason = openingRefusalAfterReplay(preflight.receivedFrame, validationResult.result);
+    return reason
+      ? refuseOpening(reason, accountInputFailureMessage(validationResult.result))
+      : classifyIncomingValidationFailure(account, input, preflight.receivedFrame, validationResult.result);
   }
 
   if (preflight.rollbackPendingFrame) {
@@ -1086,15 +1104,11 @@ const handleStandaloneDispute = async (
     );
     // The transport may repeat or reorder an honest refusal. A proof we hold, one
     // below it, or one not above our pending frame changes nothing and is no fault.
-    // A Target refused for its credit limit first and for its deadline later gets the
-    // same proof twice, and only the second one may withdraw the opening.
-    const repeated = disputeHanko?.nonce === account.counterpartyDisputeProofNonce
-      && isPendingOpeningLate(account, securityContext.entityTimestamp);
     if (disputeHanko && (
-      (!repeated && !beatsDisputeProof(disputeHanko, {
+      !beatsDisputeProof(disputeHanko, {
         nonce: Number(account.counterpartyDisputeProofNonce ?? 0),
         proposerIsLeft: account.counterpartyDisputeProofProposerIsLeft,
-      }))
+      })
       || (account.pendingFrame && disputeHanko.nonce <= Number(account.currentDisputeProofNonce ?? 0))
     )) return accountInputApplied({ events });
     const withdrawn = disputeHanko && withdrawRefusedFrame(

@@ -63,6 +63,7 @@ const finishEmptyProposal = (
     ...(validation.failedDirectPayments.length > 0 ? { failedDirectPayments: validation.failedDirectPayments } : {}),
     ...(validation.failedHtlcLocks.length > 0 ? { failedHtlcLocks: validation.failedHtlcLocks } : {}),
     ...(validation.refusedTransactions.length > 0 ? { refusedTransactions: validation.refusedTransactions } : {}),
+    ...(validation.endedOpenings.length > 0 ? { endedOpenings: validation.endedOpenings } : {}),
     ...(accountChanged ? { accountChanged: true as const } : {}),
   });
   return result;

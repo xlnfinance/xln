@@ -246,7 +246,7 @@ export const isCreditRefusableAccountTx = (tx: AccountTx): boolean =>
  * clock. Both halves of a pair name one creation time, so a user that refuses one half refuses the other too.
  */
 export const isLateOpeningAccountTx = (tx: AccountTx, now: number): boolean =>
-  tx.type === 'cross_pull_lock' && isCrossJOpeningLate(tx.data.route, now);
+  isCrossJOpeningAccountTx(tx) && isCrossJOpeningLate(tx.data.route, now);
 
 /**
  * Clock-priced risk-increasing proposals that follow the clock-refusable path
@@ -256,49 +256,23 @@ export const isClockCreditRefusableAccountTx = (tx: AccountTx): boolean =>
   tx.type === 'request_collateral' || tx.type === 'lending_fund';
 
 /**
- * Cross-jurisdiction proposals whose pre-commit Entity book state cannot be
- * evicted from a peer's frame via the refusal proof path. They are still gated
- * by local creditor risk policy on receive. An isolated target can attest
- * its unchanged state without evicting either signed opening.
+ * The opening of a cross-market order. The receiver signs it together with its sibling or refuses it, never disputes
+ * it. A refused one leaves the queue for good: its order is over.
  */
-export const isNonEvictableCrossJCreditAccountTx = (tx: AccountTx): boolean =>
+export const isCrossJOpeningAccountTx = (tx: AccountTx): tx is Extract<AccountTx, { type: 'cross_pull_lock' }> =>
   tx.type === 'cross_pull_lock';
-
-/** Only the target hub's isolated pull can wait behind a repayment. */
-export const isolatedTargetPull = (frame: AccountFrame): { orderId: string; routeHash?: string; tokenId: number } | undefined => {
-  const [tx, extra] = frame.accountTxs;
-  if (extra || tx?.type !== 'cross_pull_lock' || tx.data.leg !== 'target') return undefined;
-  const { orderId, routeHash, targetPull } = tx.data.route;
-  return targetPull && targetPull.signedAmount < 0n
-    ? { orderId, ...(routeHash ? { routeHash } : {}), tokenId: targetPull.tokenId }
-    : undefined;
-};
-
-/** The peer may return only the LEFT debt already drawn on the opening token. */
-export const isTargetRepayment = (state: AccountState, tokenId: number, frame: AccountFrame): boolean => {
-  const [payment] = frame.accountTxs;
-  if (frame.accountTxs.length !== 1 || payment?.type !== 'direct_payment') return false;
-  const { amount, deliveryMode, fromEntityId, toEntityId, route } = payment.data;
-  const delta = state.deltas.get(tokenId);
-  return payment.data.tokenId === tokenId && deliveryMode === 'direct'
-    && fromEntityId === state.rightEntity && toEntityId === state.leftEntity
-    && route.length === 1 && route[0] === toEntityId
-    && delta !== undefined && amount > 0n && amount <= -(delta.ondelta + delta.offdelta);
-};
 
 /**
  * Unsolicited incoming proposals gated by the receiver's local creditor risk
  * policy. Pre-authorized bilateral completions (`swap_resolve`, `htlc_resolve`,
  * `settle_transition{kind:'hanko'|'clear'}`, `lending_disburse`,
  * `lending_close_payout`) are intentionally excluded so a limit never blocks
- * work that both sides already committed to. Cross-jurisdiction proposals
- * (`cross_pull_lock`) are gated here but cannot be
- * evicted via refusal proofs (`isNonEvictableCrossJCreditAccountTx`).
+ * work that both sides already committed to.
  */
 export const isIncomingCreditGatedAccountTx = (tx: AccountTx): boolean =>
   isCreditRefusableAccountTx(tx)
   || isClockCreditRefusableAccountTx(tx)
-  || isNonEvictableCrossJCreditAccountTx(tx);
+  || isCrossJOpeningAccountTx(tx);
 
 const inspectClockPricedTx = (
   tx: AccountTx,

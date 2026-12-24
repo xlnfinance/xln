@@ -159,27 +159,32 @@ const freeOpeningPlaces = (account: AccountReplica, uncommitted: readonly Accoun
   return places;
 };
 
+/** A signed settlement freezes the Account until its submission, queued behind, ends it. A disputed one never proposes. */
+const canProposeNow = (account: AccountReplica, tx: AccountTx): boolean =>
+  (account.status ?? 'active') === 'active' && getSignedSettlementWorkspaceTxError(account, tx) === undefined;
+
 /**
  * Admission saw room for this lock, but the payer may spend or revoke it before the proposal.
- * Both siblings must then skip the order, or one proposes a leg its pair can never join.
  * Admission never queues a lock without a funded row, so a missing row is not that race.
- * A signed settlement freezes an opening the same way, and only its submission, queued behind, ends that.
- * A disputed Account never proposes again, and a frame on its way to the peer already spends its debits.
+ * A frame on its way to the peer already spends its debits.
  * Openings commit one by one, so an earlier one, even still on its way to the peer, may take the last place.
  */
+const hasOpeningRoom = (account: AccountReplica, { data: { leg, route } }: PullLockTx): boolean => {
+  const uncommitted = account.pendingFrame?.accountTxs ?? [];
+  const pull = crossJurisdictionLegPull(route, leg);
+  if (freeOpeningPlaces(account, uncommitted) <= 0) return false;
+  if (!pull || getNewPullSlotError(account.state, pull.pullId, route.orderId) !== null) return false;
+  const { tokenId, signedAmount: amount } = pull;
+  return account.state.deltas.get(tokenId) === undefined
+    || getPullCapacityError(account.state, tokenId, amount, queuedTokenDebit(
+      account, uncommitted, tokenId, amount < 0n)) === null;
+};
+
+/** Both siblings skip an order that fits only one of them, or one proposes a leg its pair cannot join yet. */
 const openingStillFits = (account: AccountReplica, openingTxs: readonly AccountTx[]): boolean =>
-  (account.status ?? 'active') === 'active'
-  && freeOpeningPlaces(account, account.pendingFrame?.accountTxs ?? []) > 0 && openingTxs.every(tx => {
-    if (getSignedSettlementWorkspaceTxError(account, tx) !== undefined) return false;
-    if (tx.type !== 'cross_pull_lock') return true;
-    const { leg, route } = tx.data;
-    const pull = crossJurisdictionLegPull(route, leg);
-    if (!pull || getNewPullSlotError(account.state, pull.pullId, route.orderId) !== null) return false;
-    const { tokenId, signedAmount: amount } = pull;
-    return account.state.deltas.get(tokenId) === undefined
-      || getPullCapacityError(account.state, tokenId, amount, queuedTokenDebit(
-        account, account.pendingFrame?.accountTxs ?? [], tokenId, amount < 0n)) === null;
-  });
+  openingTxs.every(tx => canProposeNow(account, tx) && (tx.type !== 'cross_pull_lock' || hasOpeningRoom(account, tx)));
+
+type PullLockTx = Extract<AccountTx, { type: 'cross_pull_lock' }>;
 
 // Order ids are exact: two that differ only in letter case are two orders, never one cohort.
 const crossJOpeningOrderId = (tx: AccountTx): string | undefined =>
@@ -187,6 +192,12 @@ const crossJOpeningOrderId = (tx: AccountTx): string | undefined =>
 
 const closeOrderId = (tx: AccountTx): string | undefined =>
   tx.type === 'cross_pull_close' ? tx.data.crossJurisdiction.orderId : undefined;
+
+/** The order of this lock or close did not open here, so nothing of it waits for the sibling. */
+const isOfEndedOrder = (state: EntityState, tx: AccountTx): boolean => {
+  const orderId = crossJOpeningOrderId(tx) ?? closeOrderId(tx);
+  return orderId !== undefined && state.crossJurisdictionSwaps?.get(orderId)?.openingRefusal !== undefined;
+};
 
 const sameOrders = (left: ReadonlySet<string>, right: ReadonlySet<string>): boolean =>
   left.size === right.size && [...left].every(orderId => right.has(orderId));
@@ -234,7 +245,9 @@ const frozenLegs = (env: EntityRuntimeContext, state: EntityState, account: Acco
   for (const { sibling } of crossJLegs(state, account.mempool)) {
     const replica = siblingReplica(env, sibling.entityId, sibling.signerId);
     const pending = replica && accountOf(replica.state, sibling.accountId)?.pendingFrame;
-    const legs = pending && legsFor(replica.state, pending.accountTxs, state.entityId, counterpartyOf(state, account));
+    if (!replica || !pending) continue;
+    const halves = pending.accountTxs.filter(tx => !isOfEndedOrder(replica.state, tx));
+    const legs = legsFor(replica.state, halves, state.entityId, counterpartyOf(state, account));
     if (legs) return legs;
   }
   return undefined;
@@ -286,9 +299,11 @@ export const pendingCrossJSiblingLeg = (
  * - a sibling froze halves for this Account: propose exactly those, or no half until they can go;
  * - otherwise propose a half only while the other one is queued too. Closes go first: they free capacity.
  *
- * A lock that came up too late to open waits for no sibling: it opens nothing any more, and its own
- * proposal drops it. Counterexample: one half is dropped first, and the other then waits for it forever, holds a
- * place of this Account and keeps the route.
+ * A half waits for its sibling only while the order can still open. A lock that came up too late or without room is
+ * ordinary work: its own proposal drops it and ends the order in both siblings. A half of an order that is over goes
+ * alone, so that the wallet refuses it and the person sees the reason. It shares its frame with nothing, because its
+ * mark speaks for the whole frame.
+ * Counterexample: one half is dropped, and the other then waits for it without an end.
  *
  * `undefined` means this is an ordinary Account proposal. A half that cannot go yet never holds back other
  * work. `null` means nothing but such halves is queued.
@@ -299,12 +314,18 @@ export const selectCrossJOpeningAccountProposalTxs = (
   account: AccountReplica,
   now = state.timestamp,
 ): AccountTx[] | null | undefined => {
-  const localLegs = crossJLegs(state, account.mempool.filter(tx => !isLateOpeningAccountTx(tx, now)));
+  const opensNothing = (tx: AccountTx): boolean => tx.type === 'cross_pull_lock'
+    && (isLateOpeningAccountTx(tx, now) || (canProposeNow(account, tx) && !hasOpeningRoom(account, tx)));
+  const waitsForSibling = (tx: AccountTx): boolean => !isOfEndedOrder(state, tx) && !opensNothing(tx);
+  const lone = account.mempool.find(tx =>
+    isOfEndedOrder(state, tx) && !opensNothing(tx) && canProposeNow(account, tx));
+  if (lone) return [lone];
+  const localLegs = crossJLegs(state, account.mempool.filter(waitsForSibling));
   if (localLegs.length === 0) return undefined;
   const paired = new Set(localLegs.flatMap(leg => [...leg.closes]));
   const closesAndOtherWork = (closes: ReadonlySet<string>): AccountTx[] | null => {
     const selected = account.mempool.filter(tx => {
-      if (crossJOpeningOrderId(tx) !== undefined) return isLateOpeningAccountTx(tx, now);
+      if (crossJOpeningOrderId(tx) !== undefined) return !waitsForSibling(tx);
       const orderId = closeOrderId(tx);
       return orderId === undefined || !paired.has(orderId) || closes.has(orderId);
     });

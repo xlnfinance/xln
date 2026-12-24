@@ -31,7 +31,7 @@ pub enum BatchAccountSelection {
     WholeMempool,
     Defer,
     Selected(Vec<AccountTx>),
-    /// Openings, and the closes of these orders, still wait for their sibling; everything else goes now.
+    /// The locks and closes of these orders still wait for their sibling; everything else goes now.
     WithoutHeldLegs(BTreeSet<String>),
 }
 

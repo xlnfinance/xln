@@ -11,7 +11,7 @@ export const ENTITY_TX_CROSS_J_SCHEMAS = {
   },
   requestCrossJurisdictionClear: {
     required: { orderId: 'string' },
-    optional: { cancelRemainder: 'boolean' },
+    optional: { cancelRemainder: 'boolean', openingRefusal: 'string' },
   },
   crossJurisdictionForceSiblingDispute: {
     required: { routeId: 'string', observedCounterpartyEntityId: 'string' },

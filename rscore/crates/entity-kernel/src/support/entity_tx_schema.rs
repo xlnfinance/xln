@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
+use xln_rscore_engine::cross_j_route::OpeningRefusal;
 use xln_rscore_protocol::CanonicalValue;
 use xln_rscore_protocol::hex_util::decode_canonical_hex_array;
 
@@ -192,7 +193,7 @@ pub(crate) const SCHEMAS: &[(&str, &str)] = &[
     ),
     (
         "requestCrossJurisdictionClear",
-        "orderId:string cancelRemainder?:boolean",
+        "orderId:string cancelRemainder?:boolean openingRefusal?:string",
     ),
     (
         "crossJurisdictionForceSiblingDispute",
@@ -308,6 +309,12 @@ pub fn require_entity_tx_schema(tx: &CanonicalEntityTx) -> Result<(), EntityKern
         if trusted != value("trustedGatewayEntityId").is_some() {
             return Err(refuse("trustedGatewayEntityId"));
         }
+    }
+    if let Some((name, CanonicalValue::String(reason))) =
+        data.iter().find(|(name, _)| name == "openingRefusal")
+        && OpeningRefusal::parse(reason).is_none()
+    {
+        return Err(refuse(name));
     }
     match data.iter().find(|(name, _)| name == "route") {
         Some((_, route)) if crate::is_cross_jurisdiction_entity_tx_kind(tx.kind) => {

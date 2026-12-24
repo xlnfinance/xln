@@ -785,6 +785,9 @@ pub(crate) struct EntityTransitionResult {
     pub(crate) account_envelope_mutations: Vec<(String, crate::AccountEnvelopeMutation)>,
     pub(crate) paybook_changes: PaybookChanges,
     pub(crate) orderbook_deltas: Vec<SameJOutputDelta>,
+    /// Accounts whose frame on its way goes out once more, each with the number of Accounts that got
+    /// work before it.
+    pub(crate) resends: Vec<(usize, String)>,
 }
 
 impl EntityTransitionResult {
@@ -807,6 +810,7 @@ impl EntityTransitionResult {
             account_envelope_mutations: Vec::new(),
             paybook_changes,
             orderbook_deltas: Vec::new(),
+            resends: Vec::new(),
         }
     }
 }
@@ -1003,6 +1007,7 @@ pub(crate) fn apply_entity_transitions(
     }
     let local_started = Instant::now();
     let mut local_account_txs = Vec::new();
+    let mut resends = Vec::new();
     let mut local_outputs = Vec::new();
     let mut local_events = committed_events;
     let mut local_wake_targets = Vec::new();
@@ -1156,6 +1161,10 @@ pub(crate) fn apply_entity_transitions(
                 account_envelope_mutations.extend(applied.account_envelope_mutations);
                 routed_entity_outputs.extend(applied.outputs);
                 local_events.extend(applied.events);
+                for account in applied.resends {
+                    let earlier = local_account_txs.iter().map(|(account, _)| account);
+                    resends.push((earlier.collect::<BTreeSet<_>>().len(), account));
+                }
                 // TS drafts disputeStart in the same frame once a removal ACK
                 // released the last pending orderbook removal.
                 for account in confirmed {
@@ -1276,6 +1285,7 @@ pub(crate) fn apply_entity_transitions(
         account_envelope_mutations,
         paybook_changes,
         orderbook_deltas: deltas,
+        resends,
     })
 }
 

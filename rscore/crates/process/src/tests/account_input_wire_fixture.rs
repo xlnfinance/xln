@@ -60,7 +60,12 @@ pub(super) fn peer_row(kind: AbiValue) -> AbiValue {
 }
 
 pub(super) fn ack_frame_row() -> AbiValue {
-    peer_row(tuple(vec![AbiValue::Integer(0), ack(), proposal()]))
+    peer_row(tuple(vec![
+        AbiValue::Integer(0),
+        ack(),
+        proposal(),
+        AbiValue::Text("too-late".into()),
+    ]))
 }
 
 pub(super) fn at<'a>(value: &'a AbiValue, path: &[usize]) -> &'a AbiValue {

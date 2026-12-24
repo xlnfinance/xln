@@ -1346,7 +1346,8 @@ pub(crate) fn apply_finalized_j_event_batches_in_frame(
                 let claim = JEventClaimTx {
                     j_height,
                     j_block_hash,
-                    events: canonical_events(&events).map_err(|error| invalid(error.to_string()))?,
+                    events: canonical_events(&events)
+                        .map_err(|error| invalid(error.to_string()))?,
                 };
                 AccountProposalWork {
                     account_id,

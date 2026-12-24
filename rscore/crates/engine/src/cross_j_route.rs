@@ -15,6 +15,59 @@ use sha3::{Digest as _, Keccak256};
 use xln_rscore_protocol::hex_util::encode_hex_lower as hex;
 use xln_rscore_protocol::{CanonicalValue, trim_ecmascript};
 
+/// Why an order between two networks did not open: one text for the wire, the state and people.
+/// TS `CROSS_J_OPENING_REFUSALS`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpeningRefusal {
+    NoPermission,
+    TooLate,
+    Alone,
+    Invalid,
+    NoMoney,
+    AboveLimit,
+    Refused,
+}
+
+impl OpeningRefusal {
+    pub const ALL: [Self; 7] = [
+        Self::NoPermission,
+        Self::TooLate,
+        Self::Alone,
+        Self::Invalid,
+        Self::NoMoney,
+        Self::AboveLimit,
+        Self::Refused,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::NoPermission => "no-permission",
+            Self::TooLate => "too-late",
+            Self::Alone => "alone",
+            Self::Invalid => "invalid",
+            Self::NoMoney => "no-money",
+            Self::AboveLimit => "above-limit",
+            Self::Refused => "refused",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|reason| reason.as_str() == value)
+    }
+
+    /// A leg that has no room: the user pays the source leg, so money is missing. The hub pays the
+    /// target leg, so a limit is reached.
+    pub fn without_room(leg: Option<&str>) -> Self {
+        if leg == Some("source") {
+            Self::NoMoney
+        } else {
+            Self::AboveLimit
+        }
+    }
+}
+
 /// The worst case for putting evidence on a chain. Every window in which somebody has to do it is
 /// this long. TS `RESPONSE_SECONDS`.
 pub const RESPONSE_SECONDS: u32 = 24 * 60 * 60;

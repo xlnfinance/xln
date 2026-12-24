@@ -1,394 +1,39 @@
-import { getBookOrders } from '../../../books/swap/core';
-import { createOrderbookExtState } from '../../../books/swap/types';
-import { storeCrossJurisdictionRoute } from '../../../entity/tx/handlers/cross-j/route-lifetime';
 import { expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { getBytes } from 'ethers';
 
 import { DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR, normalizeAccountCreditPolicyRecord } from '../../../account/credit-policy';
-import type { AccountCreditorPolicyRecord } from '../../../account/credit-policy/types';
 import { accountInputAck } from '../../../account/consensus/flush';
-import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
-import { deliveryAccepted, deliveryDeferred } from '../../../protocol/payments/delivery-result';
-import { provisionEntityEncryptionKey } from '../../../entity/auth/crypto';
-import { buildCertifiedEntityHeadPlan, applyCertifiedEntityHeadPlan } from '../../../entity/consensus/certified-head-plan';
-import { generateLazyEntityId } from '../../../entity/factory';
-import {
-  cloneCrossJurisdictionRoute, getCrossJurisdictionCommittedFillAmounts, withCanonicalCrossJurisdictionRouteHash,
-} from '../../../extensions/cross-j';
-import { applyRuntimeInput, createEmptyEnv, admitAtomicCrossJAccountInputs, closeInfraDb, closeRuntimeDb,
-  loadEnvFromStorageByReplay, persistRestoredEnvToDB, setRuntimeDeliveryReady } from '../../../runtime';
-import { ENV_REPLAY_MODE_KEY, writeRuntimeMetadata } from '../../../runtime/replica/environment';
-import { computeCanonicalStateHashFromEnv } from '../../../node/storage/canonical-hash';
-import { encodeBuffer } from '../../../node/storage/codec/codec';
-import { deriveEntityEncryptionPrivateKey } from '../../../runtime/registration/entity-creation/crypto';
-import { signRuntimeEntityInputsEnvelope } from '../../../runtime/admit/entity-input-envelope-auth';
-import { validateInboundP2PEntityInputsEnvelope, selectMatchedCrossJAccountInputPairs } from '../../../runtime/delivery/topology/entity-routing';
-import { computeFrameHash } from '../../../account/consensus/frame/hash';
-import { signEntityHashes } from '../../../hanko/signing';
-import { dispatchEntityOutputs } from '../../../runtime/delivery/dispatch';
-import { validateDeliverableEntityInput } from '../../../runtime/delivery/topology/routing-validation';
-import { createRuntimeRoutingApi } from '../../../runtime/loop/loop-routing';
-import { notifyRuntimeStateChanged } from '../../../runtime/frame/notifications';
-import { buildPendingNetworkOutputs, groupAtomicCrossJAdmissionOutputs, pruneSettledOutputs } from '../../../runtime/delivery/pending';
-import { crossJCarryAfter, crossJOpeningEnd, crossJPullWindowEnd } from '../../../extensions/cross-j/deadlines';
-import { crossJurisdictionBookOwnerRef } from '../../../extensions/cross-j/market';
-import { createProposeAccountsNowInputs, enqueueSiblingLegResend } from '../../../runtime/mempool/propose-accounts-now';
-import { applyEntityHeightDurabilityBarrier } from '../../../runtime/mempool/entity-height-barrier';
-import { createDueScheduledWakeInputs, refreshScheduledWakeIndex } from '../../../runtime/mempool/scheduled-wake';
-import { attachLiveJAdapter } from '../../../runtime/j-submit/live-jadapters';
-import { carryDueReveals } from '../../../runtime/registration/reveal-carrier';
+import { getBookOrders } from '../../../books/swap/core';
+import { getCrossJurisdictionCommittedFillAmounts, withCanonicalCrossJurisdictionRouteHash } from '../../../extensions/cross-j';
 import { buildJEventsRuntimeInput } from '../../../jurisdiction/adapter/events/manual-event-ingress';
 import type { JEvent } from '../../../jurisdiction/adapter/types';
 import type { JBatch } from '../../../jurisdiction/machine/batch';
-import { TsAccountWorkerAuthority } from '../../../runtime/workers/account';
-import type { EntityTx } from '../../../types/entity-tx';
-import type { RoutedEntityInput, RuntimeInput, RuntimeReplica, RuntimeEntityInputsEnvelope, RuntimeTx } from '../../../runtime/types';
-import { closeRevealChain, fund, jurisdictionOf, paidRatio, startRevealChain, type RevealChain } from '../../fixtures/jurisdiction/reveal-chains';
 import {
-  addReplica, getTestAccountForWrite, installJurisdictions, jref, makeAnchoredJurisdiction, makeJurisdiction, makeState,
-  putTestAccountDelta,
-} from '../../helpers/cross-j';
-
-const AMOUNT = 1_000n;
-const START = 10_000;
-/** An order has no term, so everything after this moment works as on the first day. */
-const YEARS_LATER = START + 200_000_000_000;
-
-const sourceJ = makeJurisdiction('Source', 1, '11', '12');
-const targetJ = makeJurisdiction('Target', 8453, '21', '22');
-
-const makeEnv = (seed: string, ...stacks: (typeof sourceJ)[]) => {
-  const env = createEmptyEnv(seed);
-  env.scenarioMode = true;
-  env.quietRuntimeLogs = true;
-  env.state.timestamp = START;
-  installJurisdictions(env, sourceJ, targetJ, ...stacks);
-  for (const replica of env.state.jReplicas.values()) {
-    Object.assign(replica, {
-      blockNumber: 0n, stateRoot: null, mempool: [], blockDelayMs: 0, lastBlockTimestamp: 0, position: { x: 0, y: 0, z: 0 },
-    });
-  }
-  return env;
-};
-
-const makeRuntime = (name: string, workers: number, env = makeEnv(`overlap-${name}`)) => {
-  const authority = workers > 0 ? new TsAccountWorkerAuthority(env, workers) : undefined;
-  if (authority) {
-    env.accountAuthorityExecutionMode = 'cutover';
-    env.accountAuthorityEntityStageProvider = authority.provider;
-  }
-  const identity = (role: string) => {
-    const slot = `${name}-${role}`;
-    const signer = deriveSignerAddressSync('overlap', slot);
-    registerSignerKey(env, signer, deriveSignerKeySync('overlap', slot));
-    return { env, signer, id: generateLazyEntityId([signer], 1n).toLowerCase() };
-  };
-  return { env, authority, source: identity('source'), target: identity('target') };
-};
-
-/** The user can pay exactly `credit` on the source Account, where it is LEFT. */
-const setup = (
-  workers: number, credit = AMOUNT, orderIds = ['first', 'second'],
-  { hubSeed, userSeed, cohost, targetLimit, targetPolicy, withBook, tokenId = 1, amount = AMOUNT, stacks = [sourceJ, targetJ] }: {
-    hubSeed?: string; userSeed?: string; cohost?: { hub: RuntimeReplica; user: RuntimeReplica }; targetLimit?: bigint; withBook?: boolean;
-    targetPolicy?: AccountCreditorPolicyRecord; tokenId?: number; amount?: bigint;
-    /** The stacks of the source and the target leg. The Hub on the lower chain id keeps the book. */
-    stacks?: readonly [typeof sourceJ, typeof targetJ];
-  } = {},
-) => {
-  const [sourceStack, targetStack] = stacks;
-  const hub = makeRuntime(cohost ? 'other-hub' : 'hub', workers, cohost?.hub ?? (hubSeed ? makeEnv(hubSeed) : undefined));
-  const user = makeRuntime(cohost ? 'other-user' : 'user', workers, cohost?.user ?? (userSeed ? makeEnv(userSeed) : undefined));
-  if (user.source.id > hub.source.id) throw new Error('OVERLAP_USER_MUST_BE_LEFT');
-  // The target hub proposes payment to the target user. Put the hub on
-  // LEFT so the user's later repayment cannot win a same-height collision.
-  if (targetLimit !== undefined && hub.target.id > user.target.id) {
-    const hubTarget = hub.target;
-    hub.target = { ...user.target, env: hub.env };
-    user.target = { ...hubTarget, env: user.env };
-    registerSignerKey(hub.env, hub.target.signer, deriveSignerKeySync('overlap', 'user-target'));
-    registerSignerKey(user.env, user.target.signer, deriveSignerKeySync('overlap', 'hub-target'));
-  }
-  const routes = orderIds.map(orderId => withCanonicalCrossJurisdictionRouteHash({
-    orderId,
-    sourceSignerId: user.source.signer, sourceHubSignerId: hub.source.signer,
-    targetHubSignerId: hub.target.signer, targetSignerId: user.target.signer,
-    source: { jurisdiction: jref(sourceStack), entityId: user.source.id, counterpartyEntityId: hub.source.id, tokenId, amount },
-    target: { jurisdiction: jref(targetStack), entityId: hub.target.id, counterpartyEntityId: user.target.id, tokenId, amount },
-    status: 'intent', createdAt: START, updatedAt: START,
-  }));
-  for (const [self, peer, jurisdiction] of [
-    [hub.source, user.source, sourceStack], [hub.target, user.target, targetStack],
-    [user.source, hub.source, sourceStack], [user.target, hub.target, targetStack],
-  ] as const) {
-    const state = makeState(self.id, self.signer, jurisdiction, peer.id);
-    Object.assign(state, { height: 0, prevFrameHash: 'genesis' });
-    state.profile.isHub = self.env === hub.env;
-    if (withBook && self === hub.source) {
-      const stack = hub.env.state.jReplicas.get(sourceStack.name);
-      if (!stack) throw new Error('Missing source stack');
-      stack.tokenRegistry = [{
-        tokenId: 1, tokenType: 1, externalTokenId: 0n, address: '0x' + 'a1'.repeat(20),
-        symbol: 'USDC', name: 'USD Coin', decimals: 6,
-      }];
-      state.orderbookExt = createOrderbookExtState({
-        entityId: self.id, name: 'source hub', minTradeSize: 0n, referenceTokenId: 1,
-        spreadDistribution: { makerBps: 0, takerBps: 10_000, hubBps: 0, makerReferrerBps: 0, takerReferrerBps: 0 },
-      });
-    }
-    const account = getTestAccountForWrite(state, peer.id);
-    account.proofHeader.nextProofNonce = 1;
-    const delta = { ...account.state.deltas.get(1)!, tokenId };
-    const userLimit = account.state.leftEntity === user.source.id ? 'leftCreditLimit' : 'rightCreditLimit';
-    putTestAccountDelta(account, jurisdiction === sourceStack ? { ...delta, [userLimit]: credit } : delta);
-    if (self === user.target && targetPolicy) state.accountCreditPolicies = { [hub.target.id]: targetPolicy };
-    if (self === user.target && targetLimit !== undefined) {
-      state.accountCreditPolicies = {
-        [hub.target.id]: normalizeAccountCreditPolicyRecord({
-          usdCreditLimitMinor: null, tokenHardLimits: { 1: targetLimit },
-        }, START),
-      };
-    }
-    const intents = new Map(routes.map(route => [route.orderId, cloneCrossJurisdictionRoute(route)]));
-    if (self === hub.source) for (const route of intents.values()) storeCrossJurisdictionRoute(state, route);
-    if (self.env === user.env) state.crossJurisdictionAuthorizations = intents;
-    addReplica(self.env, state, self.signer);
-    const peerRuntimeId = (self.env === hub.env ? user : hub).env.runtimeId!;
-    self.env.infrastructure!.verifiedProfileRoutes ??= new Map();
-    self.env.infrastructure!.verifiedProfileRoutes.set(peer.id, {
-      runtimeId: peerRuntimeId, runtimeSignerId: peer.signer, runtimeEncPubKey: '', lastUpdated: START,
-    });
-  }
-  for (const [env, seedName] of [[hub.env, hubSeed], [user.env, userSeed]] as const) {
-    if (!seedName) continue;
-    // The restore path rederives owner keys from retained custody seeds, never from the test process's RAM.
-    const infra = env.infrastructure!;
-    infra.entityEncryptionPrivateKeys = new Map();
-    infra.entityEncryptionSeeds = new Map();
-    for (const { entityId, state } of env.state.eReplicas.values()) {
-      const seed = `0x${'51'.repeat(64)}`;
-      infra.entityEncryptionSeeds.set(entityId, seed);
-      state.entityEncryptionPublicKey = provisionEntityEncryptionKey(
-        env, entityId, deriveEntityEncryptionPrivateKey(getBytes(seed), entityId),
-      );
-    }
-  }
-  for (const { env } of [hub, user]) applyCertifiedEntityHeadPlan(env, buildCertifiedEntityHeadPlan(env));
-  return { hub, user };
-};
-
-/** Deliver committed outputs the way dispatch does: in order, except what an incomplete half holds back. */
-const createWire = (
-  hub: RuntimeReplica, user: RuntimeReplica, dropRefusal = false, replayUser?: RuntimeReplica, replayHub?: RuntimeReplica,
-) => {
-  type Lane = { from: RuntimeReplica; to: RuntimeReplica; queue: RoutedEntityInput[] };
-  const lanes: Lane[] = [hub, user].flatMap(from => [hub, user].map(to => ({ from, to, queue: [] })));
-  const owns = (env: RuntimeReplica, entityId: string) =>
-    [...env.state.eReplicas.values()].some(replica => replica.entityId === entityId);
-  /** As the Runtime loop does: the barrier selects the inputs of one frame, the rest waits for the next one. */
-  const run = async (env: RuntimeReplica, entityInputs: RoutedEntityInput[], runtimeTxs: RuntimeTx[] = []): Promise<void> => {
-    const selected: RuntimeInput = { runtimeTxs, entityInputs };
-    const waiting: RuntimeInput = { runtimeTxs: [], entityInputs: [] };
-    applyEntityHeightDurabilityBarrier(env, selected, waiting, START);
-    const live = await applyRuntimeInput(env, selected);
-    const { entityOutbox } = live;
-    const twin = env === user ? replayUser : env === hub ? replayHub : undefined;
-    if (twin) {
-      // Replay only the inputs and decision contexts that would reach the WAL.
-      // The discarded source must still be evaluated on each refusal.
-      const refused = entityOutbox.some(output => output.entityTxs?.some(
-        tx => tx.type === 'accountInput' && tx.data.kind === 'dispute',
-      ));
-      if (refused) {
-        expect(live.appliedRuntimeInput.entityInputs).toHaveLength(2);
-        expect(entityOutbox).toHaveLength(1);
-        expect(entityOutbox[0]?.atomicCrossJurisdictionPair).toBeUndefined();
-      }
-      writeRuntimeMetadata(twin, ENV_REPLAY_MODE_KEY, true);
-      twin.infrastructure!.replayEntityContexts = structuredClone(live.entityContexts);
-      const replay = await applyRuntimeInput(twin, structuredClone(live.appliedRuntimeInput));
-      expect([...replay.entityContexts.keys()]).toEqual([...live.entityContexts.keys()]);
-      expect(replay.entityOutbox).toEqual(entityOutbox);
-      expect(computeCanonicalStateHashFromEnv(twin)).toBe(computeCanonicalStateHashFromEnv(env));
-    }
-    for (const output of entityOutbox) {
-      if (dropRefusal && output.entityTxs?.some(tx => tx.type === 'accountInput' && tx.data.kind === 'dispute')) continue;
-      const lane = lanes.find(({ from, to }) => from === env && owns(to, output.entityId))!;
-      lane.queue.push({
-        ...structuredClone(output), from: env.runtimeId!, runtimeId: lane.to.runtimeId!,
-        sourceRuntimeFrame: { height: env.state.height, timestamp: env.state.timestamp },
-      });
-    }
-    if (waiting.entityInputs.length > 0) await run(env, waiting.entityInputs);
-  };
-  const deliver = async (lane: Lane): Promise<boolean> => {
-    const units = groupAtomicCrossJAdmissionOutputs(buildPendingNetworkOutputs(pruneSettledOutputs(lane.from, lane.queue)));
-    const ready = units.filter(unit => unit.complete);
-    lane.queue = units.filter(unit => !unit.complete).flatMap(unit => unit.outputs);
-    for (const leg of lane.queue) enqueueSiblingLegResend(lane.from, leg);
-    const resends = lane.from.runtimeMempool!.entityInputs.splice(0);
-    if (resends.length > 0) await run(lane.from, resends);
-    for (const { outputs } of ready) {
-      // One envelope has one source frame, also when its legs were certified in two.
-      const sourceRuntimeFrame = outputs.at(-1)!.sourceRuntimeFrame!;
-      const enveloped = outputs.map(output => ({ ...output, sourceRuntimeFrame }));
-      await run(lane.to, (await admitAtomicCrossJAccountInputs(lane.to, enveloped, false)).inputs);
-    }
-    return ready.length + resends.length > 0;
-  };
-  const settle = async (): Promise<void> => {
-    for (let round = 0; round < 20; round += 1) {
-      let moved = false;
-      for (const lane of lanes) moved = await deliver(lane) || moved;
-      if (!moved) return;
-    }
-    throw new Error('OVERLAP_WIRE_NOT_QUIET');
-  };
-  return { lanes, run, deliver, settle };
-};
-
-const committedPulls = (...sides: { env: RuntimeReplica }[]) => sides.flatMap(({ env }) =>
-  [...env.state.eReplicas.values()].map(({ state }) =>
-    [...state.accounts.values()].flatMap(account => [...account.state.pulls?.values() ?? []])
-      .map(pull => pull.crossJurisdiction!.orderId).sort()));
-
-const uncommitted = (...sides: { env: RuntimeReplica }[]) => sides.flatMap(({ env }) =>
-  [...env.state.eReplicas.values()].flatMap(({ state }) =>
-    [...state.accounts.values()].flatMap(account =>
-      [...account.mempool, ...account.pendingFrame?.accountTxs ?? []].map(tx => tx.type))));
-
-const clear = (orderId: string): EntityTx =>
-  ({ type: 'requestCrossJurisdictionClear', data: { orderId, cancelRemainder: true } });
-const extendCredit = (counterpartyEntityId: string, amount = 5n): EntityTx =>
-  ({ type: 'extendCredit', data: { counterpartyEntityId, tokenId: 1, amount } });
-
-const restart = async (side: ReturnType<typeof makeRuntime>) => {
-  const prior = side.env;
-  const expected = computeCanonicalStateHashFromEnv(prior);
-  try {
-    await persistRestoredEnvToDB(prior);
-  } finally {
-    await closeRuntimeDb(prior);
-    await closeInfraDb(prior);
-  }
-  const recovered = await loadEnvFromStorageByReplay(prior.runtimeId, prior.runtimeSeed, undefined, { readOnly: true });
-  if (!recovered) throw new Error('CROSS_J_RESTORE_MISSING');
-  side.env = side.target.env = side.source.env = recovered.env;
-  expect(computeCanonicalStateHashFromEnv(side.env)).toBe(expected);
-  side.env.scenarioMode = true;
-  side.env.infrastructure!.verifiedProfileRoutes = new Map(prior.infrastructure!.verifiedProfileRoutes);
-};
-
-test.each([
-  'repay', 'within-limit', 'overpay', 'missing-refusal', 'mixed', 'partial', 'recovered', 'recovered-partial', 'worker',
-] as const)('RC13 target policy, %s', async mode => {
-  const restoreBoth = mode === 'recovered-partial';
-  const restartSeed = `credit-restart-${process.pid}-${Date.now()}`;
-  const targetLimit = mode === 'within-limit' ? 2n * AMOUNT : AMOUNT;
-  const { hub, user } = setup(mode === 'worker' ? 1 : 0, AMOUNT, ['credit'], {
-    targetLimit,
-    ...(mode === 'recovered' || restoreBoth ? { hubSeed: restartSeed } : {}),
-    ...(restoreBoth ? { userSeed: `${restartSeed}-user` } : {}),
-  });
-  const replayUser = mode === 'partial' ? setup(0, AMOUNT, ['credit'], { targetLimit }).user.env : undefined;
-  let { run, settle } = createWire(hub.env, user.env, mode === 'missing-refusal', replayUser);
-  const targetAccount = (side: typeof hub.target, peer: typeof hub.target) =>
-    side.env.state.eReplicas.get(`${side.id}:${side.signer}`)!.state.accounts.get(peer.id)!;
-  const pay = async (from: typeof hub.target, to: typeof hub.target, amount = AMOUNT) => {
-    const payment = (value: bigint): EntityTx => ({
-      type: 'directPayment',
-      data: { tokenId: 1, amount: value, deliveryMode: 'direct', targetEntityId: to.id, route: [from.id, to.id] },
-    });
-    await run(from.env, [{
-      entityId: from.id, signerId: from.signer,
-      entityTxs: mode === 'mixed' && from === user.target
-        ? [payment(1n), payment(amount - 1n)]
-        : [payment(amount)],
-    }]);
-    await settle();
-  };
-  try {
-    expect(hub.target.id < user.target.id).toBe(true);
-    await pay(hub.target, user.target);
-    for (const account of [targetAccount(hub.target, user.target), targetAccount(user.target, hub.target)]) {
-      expect(account.currentHeight).toBe(1);
-      expect(account.state.deltas.get(1)?.offdelta).toBe(-AMOUNT);
-    }
-    await run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [] }]);
-    await settle();
-    if (targetLimit === 2n * AMOUNT) {
-      expect(committedPulls(hub, user)).toEqual(Array(4).fill(['credit']));
-      return;
-    }
-    // Both opening legs must remain uncommitted. The refused opening must
-    // not hold the next Account height against a payment that reduces risk.
-    expect(committedPulls(hub, user)).toEqual([[], [], [], []]);
-    const source = targetAccount(hub.source, user.source);
-    const pending = targetAccount(hub.target, user.target);
-    const recipient = targetAccount(user.target, hub.target);
-    expect(source.pendingFrame?.accountTxs.map(tx => tx.type)).toEqual(['cross_pull_lock']);
-    expect(pending.pendingFrame?.accountTxs.map(tx => tx.type)).toEqual(['cross_pull_lock']);
-    expect(recipient.currentHeight).toBe(1);
-    expect(recipient.currentDisputeProofNonce).toBe(pending.currentDisputeProofNonce! + 1);
-    for (const side of [user.source, user.target]) {
-      const state = side.env.state.eReplicas.get(`${side.id}:${side.signer}`)!.state;
-      expect(state.crossJurisdictionAuthorizations?.has('credit')).toBe(true);
-    }
-    if (mode !== 'missing-refusal') {
-      expect(pending.counterpartyDisputeHash).toBe(recipient.currentDisputeHash);
-      expect(pending.counterpartyDisputeProofHanko).toBeTruthy();
-    }
-    const signedSource = source.pendingFrame!.stateHash;
-    const signedTarget = pending.pendingFrame!.stateHash;
-    const restartPeers = async () => {
-      await restart(hub);
-      if (restoreBoth) await restart(user);
-      ({ run, settle } = createWire(hub.env, user.env));
-    };
-    if (mode === 'recovered' || restoreBoth) await restartPeers();
-    if (mode === 'partial' || restoreBoth) {
-      await pay(user.target, hub.target, AMOUNT / 2n);
-      expect(committedPulls(hub, user)).toEqual([[], [], [], []]);
-      expect(targetAccount(hub.source, user.source).pendingFrame?.stateHash).toBe(signedSource);
-      for (const account of [targetAccount(hub.target, user.target), targetAccount(user.target, hub.target)]) {
-        expect(account.currentHeight).toBe(2);
-        expect(account.state.deltas.get(1)?.offdelta).toBe(-AMOUNT / 2n);
-      }
-      const retry = targetAccount(hub.target, user.target);
-      expect(retry.pendingFrame?.height).toBe(3);
-      expect(retry.counterpartyDisputeProofNonce).toBe(retry.currentDisputeProofNonce! + 1);
-      if (restoreBoth) await restartPeers();
-      await pay(user.target, hub.target, AMOUNT / 2n);
-    } else {
-      await pay(user.target, hub.target, mode === 'overpay' ? AMOUNT + 1n : AMOUNT);
-    }
-    if (mode === 'overpay' || mode === 'missing-refusal' || mode === 'mixed') {
-      if (mode === 'mixed') expect(targetAccount(user.target, hub.target).pendingFrame?.accountTxs).toHaveLength(2);
-      expect(targetAccount(user.target, hub.target).pendingFrame?.accountTxs[0]?.type).toBe('direct_payment');
-      expect(targetAccount(hub.source, user.source).pendingFrame?.stateHash).toBe(signedSource);
-      expect(targetAccount(hub.target, user.target).pendingFrame?.stateHash).toBe(signedTarget);
-      expect(targetAccount(hub.target, user.target).state.deltas.get(1)?.offdelta).toBe(-AMOUNT);
-      expect(committedPulls(hub, user)).toEqual([[], [], [], []]);
-      return;
-    }
-    for (const account of [targetAccount(hub.target, user.target), targetAccount(user.target, hub.target)]) {
-      expect(account.state.deltas.get(1)?.offdelta).toBe(0n);
-      expect(account.currentHeight).toBeGreaterThanOrEqual(2);
-    }
-    expect(committedPulls(hub, user)).toEqual(Array(4).fill(['credit']));
-    expect(targetAccount(hub.source, user.source).currentFrame.stateHash).toBe(signedSource);
-  } finally {
-    await hub.authority?.close();
-    await user.authority?.close();
-    for (const side of restoreBoth ? [hub, user] : mode === 'recovered' ? [hub] : []) {
-      await closeRuntimeDb(side.env);
-      await closeInfraDb(side.env);
-    }
-  }
-}, 20_000);
+  closeInfraDb, closeRuntimeDb, loadEnvFromStorageByReplay, persistRestoredEnvToDB, setRuntimeDeliveryReady,
+} from '../../../runtime';
+import { attachLiveJAdapter } from '../../../runtime/j-submit/live-jadapters';
+import { carryDueReveals } from '../../../runtime/registration/reveal-carrier';
+import { computeCanonicalStateHashFromEnv } from '../../../node/storage/canonical-hash';
+import { encodeBuffer } from '../../../node/storage/codec/codec';
+import {
+  receivedOpeningLocks, refuseOpeningHalves, selectMatchedCrossJAccountInputPairs,
+} from '../../../runtime/delivery/topology/entity-routing';
+import { computeFrameHash } from '../../../account/consensus/frame/hash';
+import { signEntityHashes } from '../../../hanko/signing';
+import { pruneSettledOutputs } from '../../../runtime/delivery/pending';
+import { crossJCarryAfter, crossJOpeningEnd, crossJPullWindowEnd } from '../../../extensions/cross-j/deadlines';
+import { crossJurisdictionBookOwnerRef } from '../../../extensions/cross-j/market';
+import { createProposeAccountsNowInputs } from '../../../runtime/mempool/propose-accounts-now';
+import type { EntityTx } from '../../../types/entity-tx';
+import type { RoutedEntityInput, RuntimeReplica } from '../../../runtime/types';
+import { closeRevealChain, fund, jurisdictionOf, paidRatio, startRevealChain, type RevealChain } from '../../fixtures/jurisdiction/reveal-chains';
+import { makeAnchoredJurisdiction } from '../../helpers/cross-j';
+import {
+  AMOUNT, START, YEARS_LATER, accountStatuses, answers, clear, committedPulls, createWire, dispatch, dispatchPair, extendCredit, fillHalf,
+  incidentCount, makeEnv, receive, restart, routing, setup, sourceJ, statusOf, targetJ, uncommitted, wakeAt,
+} from '../../helpers/consensus/cross-j-openings';
 
 const WETH = 2;
 
@@ -498,24 +143,6 @@ test.each(['a busy leg held the cancel', 'the cancel itself is late'])('an unfil
   expect(uncommitted(hub, user)).toEqual([]);
 });
 
-const statusOf = (env: RuntimeReplica, orderId: string) => [...env.state.eReplicas.values()].map(({ state }) =>
-  state.crossJurisdictionSwaps?.get(orderId)?.status);
-const accountStatuses = (env: RuntimeReplica) => [...env.state.eReplicas.values()].flatMap(({ state }) =>
-  [...state.accounts.values()].map(({ status }) => status ?? 'active'));
-const fillHalf = (orderId: string): EntityTx => ({ type: 'crossJurisdictionFillNotice', data: {
-  orderId, fillSeq: 1,
-  cumulativeExecutionSourceAmount: AMOUNT * 32_768n / 65_535n, cumulativeExecutionTargetAmount: AMOUNT * 32_768n / 65_535n,
-} });
-
-/** Both Runtimes sleep until `at`; then each wakes the Entities whose deadlines came due. */
-const wakeAt = async (run: ReturnType<typeof createWire>['run'], envs: RuntimeReplica[], at: number): Promise<void> => {
-  for (const env of envs) env.state.timestamp = at;
-  for (const env of envs) {
-    refreshScheduledWakeIndex(env);
-    await run(env, createDueScheduledWakeInputs(env, at) as RoutedEntityInput[]);
-  }
-};
-
 // Dec 11: each of three Hubs emitted two Account proposals with nine zero-fill closes at one moment.
 // Exercise the observed timing offsets independently; the failed inputs were not in the WAL.
 const cancelNine = async (delay: number, freshHubSeed?: string) => {
@@ -559,31 +186,6 @@ test.each([1_446, 1_607, 1_619])('nine cancelled orders close on both legs after
   expect(uncommitted(hub, user)).toEqual([]);
   for (const id of orders) expect(statusOf(hub.env, id)).toEqual(['cancelled', 'cancelled']);
 });
-
-const routing = createRuntimeRoutingApi({ notifyEnvChange: notifyRuntimeStateChanged });
-type Lane = ReturnType<typeof createWire>['lanes'][number];
-const dispatch = (lane: Lane, ready: boolean | 'pair-only' = true) => {
-  const envelopes: RuntimeEntityInputsEnvelope[] = [];
-  lane.from.infrastructure!.directEntityInputsDispatch = (target, envelope) => {
-    envelopes.push(signRuntimeEntityInputsEnvelope(lane.from, target, envelope));
-    const accepted = ready === 'pair-only' ? !!envelope.atomicCrossJurisdictionPair : ready;
-    return accepted ? deliveryAccepted() : deliveryDeferred({ outcome: 'deferred', code: 'ROUTE_DIRECT_RECIPIENT_NOT_READY' });
-  };
-  const pending = [...lane.from.pendingNetworkOutputs ?? [], ...lane.queue.splice(0)];
-  const rows = buildPendingNetworkOutputs(pruneSettledOutputs(lane.from, pending));
-  dispatchEntityOutputs(lane.from, rows.map(row => {
-    const output = validateDeliverableEntityInput(row);
-    return { output, targetRuntimeId: output.runtimeId };
-  }), routing.getRuntimeOutputRoutingDeps());
-  return envelopes;
-};
-const dispatchPair = (lane: Lane) => {
-  const envelopes = dispatch(lane);
-  expect(envelopes.map(e => e.entityInputs.length)).toEqual([2]);
-  return envelopes[0]!;
-};
-const receive = (lane: Lane, envelope: RuntimeEntityInputsEnvelope) =>
-  validateInboundP2PEntityInputsEnvelope(lane.to, lane.from.runtimeId!, envelope, routing.getRuntimeEntityRoutingDeps());
 
 test('nine cancelled orders survive WAL restore with late and duplicated ACKs', async () => {
   const { hub, user, orders, lanes, outbound, at, run } =
@@ -914,9 +516,6 @@ test.each([234, 364, 446, 873, 876, 1501, 1552, 2006])('no order of events leave
 
 const ackCarriers = (inputs: readonly { entityTxs?: EntityTx[] }[]) => inputs.flatMap(input => input.entityTxs ?? [])
   .filter(tx => tx.type === 'accountInput' && accountInputAck(tx.data)).length;
-const incidentCount = (...sides: { env: RuntimeReplica }[]) =>
-  sides.map(({ env }) => env.infrastructure?.securityIncidents?.size ?? 0);
-
 const accountHeads = (env: RuntimeReplica) => [...env.state.eReplicas.values()].flatMap(({ state }) =>
   [...state.accounts.values()].map(a => [a.currentHeight, a.currentFrame.stateHash]));
 
@@ -928,7 +527,7 @@ const closeInFlight = async (
 ) => {
   const sides = setup(0, AMOUNT, ['first'], userSeed ? { userSeed } : {});
   const { hub, user } = sides;
-  const wire = createWire(hub.env, user.env, false, undefined, replayHub);
+  const wire = createWire(hub.env, user.env, { hub: replayHub });
   const lane = (from: RuntimeReplica, to: RuntimeReplica) => wire.lanes.find(l => l.from === from && l.to === to)!;
   await wire.run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [] }]);
   await wire.settle();
@@ -1412,6 +1011,72 @@ test('an exact-height committed opening replay retains its atomic marker', async
   expect(selected.rejectedLegs).toEqual([]);
   expect(selected.pairs).toEqual([]);
   expect(selected.inputs.map(input => input.atomicCrossJurisdictionPair?.phase)).toEqual(['proposal', 'proposal']);
+});
+
+const refusalsStored = (env: RuntimeReplica) => [...env.state.eReplicas.values()].map(({ state }) =>
+  state.crossJurisdictionSwaps?.get('first')?.openingRefusal);
+
+// One committed half comes again, alone or beside another frame at the height of its partner. Its ACK is repeated, nothing
+// is refused and the order stays open.
+test.each(['alone', 'beside a false half'] as const)('a committed half that comes again %s is acknowledged again', async mode => {
+  const { hub, user, run, settle, openingInputs, inbound } = await captureOpeningPair();
+  const copies = replayWithNextSourceFrame(openingInputs);
+  const source = copies.find(({ entityId }) => entityId === user.source.id)!;
+  const target = copies.find(({ entityId }) => entityId === user.target.id)!;
+  for (const tx of target.entityTxs ?? []) {
+    if (tx.type === 'accountInput' && tx.data.kind === 'ack_frame') tx.data.proposal.frame.timestamp += 1;
+  }
+  await resignHubProposal(hub, target);
+  await run(user.env, mode === 'alone' ? [refuseOpeningHalves(source, () => 'refused')] : [source, target]);
+  expect(answers(inbound)).toEqual([`signed:${user.source.id}`]);
+  await settle();
+  expect(committedPulls(hub, user)).toEqual(Array(4).fill(['first']));
+  expect(refusalsStored(user.env)).toEqual([undefined, undefined]);
+  expect(uncommitted(hub, user)).toEqual([]);
+  expect(incidentCount(hub, user)).toEqual([0, mode === 'alone' ? 0 : 1]);
+});
+
+// The user permits an order once. Its second pair is refused like any frame without a permission, and nobody tells the
+// person that the open order did not open.
+test('a second pair for an open order is refused and leaves the open order alone', async () => {
+  const { hub, user } = setup(0, 2n * AMOUNT);
+  const { lanes, run, deliver, settle } = createWire(hub.env, user.env);
+  const lane = (from: RuntimeReplica, to: RuntimeReplica) => lanes.find(l => l.from === from && l.to === to)!;
+  const outbound = lane(hub.env, user.env);
+  const inbound = lane(user.env, hub.env);
+  const nextPair = async () => {
+    for (let round = 0; round < 20 && outbound.queue.flatMap(receivedOpeningLocks).length < 2; round += 1) {
+      await run(hub.env, [hub.source, hub.target].map(({ id, signer }) => ({ entityId: id, signerId: signer, entityTxs: [] })));
+      while (await deliver(lane(hub.env, hub.env)));
+    }
+    return receive(outbound, dispatchPair(outbound));
+  };
+  const first = await nextPair();
+  await run(user.env, first);
+  await deliver(inbound);
+  // The halves of 'second' follow both heads. The Hub signs the locks of 'first' in their place.
+  const again = await Promise.all((await nextPair()).map(async input => {
+    const copy = structuredClone(input);
+    const opened = first.find(({ entityId }) => entityId === input.entityId)!;
+    copy.atomicCrossJurisdictionPair = opened.atomicCrossJurisdictionPair!;
+    for (const tx of copy.entityTxs ?? []) {
+      if (tx.type === 'accountInput' && tx.data.kind === 'ack_frame') tx.data.proposal.frame.accountTxs = receivedOpeningLocks(opened);
+    }
+    await resignHubProposal(hub, copy);
+    return copy;
+  }));
+  const heads = accountHeads(user.env);
+  await run(user.env, again);
+  expect(answers(inbound)).toEqual([user.source.id, user.target.id].map(id => `refused:${id}`).sort());
+  expect(accountHeads(user.env)).toEqual(heads);
+  expect(committedPulls(user)).toEqual([['first'], ['first']]);
+  expect(refusalsStored(user.env)).toEqual([undefined, undefined]);
+  await settle();
+  await run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [clear('first')] }]);
+  await settle();
+  expect(committedPulls(hub, user)).toEqual([[], [], [], []]);
+  expect(uncommitted(hub, user)).toEqual([]);
+  expect(incidentCount(hub, user)).toEqual([0, 0]);
 });
 
 // Adversarial control isolating the Pull amount and the route terms (re-signed with real Hub key).

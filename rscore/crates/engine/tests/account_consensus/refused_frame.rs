@@ -59,7 +59,8 @@ fn refusal(outcome: IncomingOutcome) -> CounterpartyDispute {
         panic!("expected a refusal, got {outcome:?}");
     };
     let last = events.last().expect("refusal event");
-    assert!(last.starts_with("⏳ Refused a late frame"), "{last}");
+    let text = "⏳ Refused a frame, signed the committed state again: ";
+    assert!(last.starts_with(text), "{last}");
     *proof
 }
 
@@ -996,4 +997,180 @@ fn a_hub_restored_from_an_older_copy_cannot_take_a_newer_state() {
         );
         assert_eq!(fingerprint(&hub), held);
     }
+}
+
+fn opening_market() -> std::sync::Arc<xln_rscore_engine::SwapMarketPolicy> {
+    use xln_rscore_engine::{SwapMarketPolicy, SwapToken};
+    let token = |token_id, liquid| SwapToken {
+        token_id,
+        decimals: 6,
+        liquid,
+    };
+    let tokens = vec![token(1, true), token(2, false)];
+    std::sync::Arc::new(SwapMarketPolicy::new(tokens, Vec::new()))
+}
+
+/// The source lock of an order that the user on the right side opened at `START`.
+fn opening_lock(hub: &Party, user: &Party) -> AccountTx {
+    use sha3::{Digest as _, Keccak256};
+    use xln_rscore_engine::cross_j_route;
+    let text = |value: &str| CanonicalValue::String(value.into());
+    let number = |value: u64| {
+        let value = xln_rscore_protocol::CanonicalNumber::try_from_u64(value);
+        CanonicalValue::Number(value.expect("number"))
+    };
+    let object = |fields: Vec<(&str, CanonicalValue)>| {
+        let fields = fields.into_iter();
+        CanonicalValue::Object(fields.map(|(name, value)| (name.into(), value)).collect())
+    };
+    let other = |byte: &str| format!("0x{}", byte.repeat(32));
+    let side = |chain: &str, [from, to]: [String; 2], token: u64, amount: i64| {
+        object(vec![
+            ("jurisdiction", text(chain)),
+            ("entityId", text(&from)),
+            ("counterpartyEntityId", text(&to)),
+            ("tokenId", number(token)),
+            ("amount", CanonicalValue::BigInt(amount.into())),
+        ])
+    };
+    let ladder = format!("0x{}", hex::encode(Keccak256::digest([0xbb; 32])));
+    // A negative amount names the left side as the payer.
+    let pull = |id: &str, token: u64, signed: i64| {
+        object(vec![
+            ("pullId", text(id)),
+            ("tokenId", number(token)),
+            ("amount", CanonicalValue::BigInt(signed.abs().into())),
+            ("signedAmount", CanonicalValue::BigInt(signed.into())),
+            ("fullHash", text(&ladder)),
+            ("partialRoot", text(&other("cc"))),
+        ])
+    };
+    let accounts = [user, hub].map(|party| party.entity_id.as_hex().to_string());
+    let route = |source_pull: &str, target_pull: &str| {
+        let target = [other("33"), other("44")];
+        let route = object(vec![
+            ("orderId", text("order-1")),
+            (
+                "source",
+                side(
+                    &format!("stack:31337:0x{}", "88".repeat(20)),
+                    accounts.clone(),
+                    1,
+                    150,
+                ),
+            ),
+            (
+                "target",
+                side(
+                    &format!("stack:31338:0x{}", "77".repeat(20)),
+                    target,
+                    2,
+                    1_000_000_000_000,
+                ),
+            ),
+            ("sourcePull", pull(source_pull, 1, 150)),
+            ("targetPull", pull(target_pull, 2, -1_000_000_000_000)),
+            ("status", text("resting")),
+            ("createdAt", number(START)),
+            ("updatedAt", number(START)),
+        ]);
+        cross_j_route::canonical_route(&route).expect("canonical route")
+    };
+    let draft = route("pull-1", "pull-2");
+    let route_hash = cross_j_route::text(&draft, "routeHash").expect("routeHash");
+    let pull_id = |leg: &str| {
+        let preimage = format!("xln:cross-j:pull-id:v1:{route_hash}:{leg}");
+        format!("0x{}", hex::encode(Keccak256::digest(preimage.as_bytes())))
+    };
+    let route = route(&pull_id("source"), &pull_id("target"));
+    AccountTx::CrossPullLock {
+        data: object(vec![("leg", text("source")), ("route", route)]),
+    }
+}
+
+/// Counterexample: the Hub sends one half twice. The wallet refuses the first copy and signs a payment at the same
+/// height, and the Hub takes that payment. Whatever the wallet has against the second copy, it must repeat its first
+/// answer and keep the payment: the Hub may have committed it already.
+#[test]
+fn a_late_copy_of_a_refused_half_leaves_our_own_frame_alone() {
+    use xln_rscore_engine::cross_j_route::OpeningRefusal;
+    const DAY: u64 = 24 * 60 * 60 * 1_000;
+    let market = opening_market();
+    let (mut hub, mut wallet) = announced(true);
+    let lock = opening_lock(&hub, &wallet);
+    hub.account.admit_txs(vec![lock], "opening").expect("admit");
+    let outcome =
+        propose_account_frame(&mut hub.account, &hub.identity, START, 7, &market).expect("propose");
+    let ProposalOutcome::Proposed(half) = outcome else {
+        panic!("expected a proposal, got {outcome:?}");
+    };
+    let half = incoming_with_dispute(&half, &hub.identity);
+    let answer = |wallet: &mut Party, copy: IncomingFrame, at: u64| {
+        let clock = ReceiverClock {
+            entity_timestamp: at,
+            ..CLOCK
+        };
+        let from = hub.identity.entity_id();
+        let (account, identity) = (&mut wallet.account, &wallet.identity);
+        let outcome = apply_incoming_frame(account, identity, from, clock, copy, &market);
+        let IncomingOutcome::Refused {
+            events,
+            proof,
+            ended_openings,
+            ..
+        } = outcome.expect("verdict")
+        else {
+            panic!("the half must be refused");
+        };
+        assert_eq!(ended_openings.len(), 1);
+        let (order_id, reason) = &ended_openings[0];
+        assert_eq!(order_id, "order-1");
+        let reason = reason.as_str();
+        let text = format!("⏳ Refused a frame, signed the committed state again: {reason}");
+        assert_eq!(events, [text]);
+        (*proof, reason)
+    };
+    let (first, reason) = answer(&mut wallet, half.clone(), START + DAY);
+    assert_eq!(reason, "too-late");
+
+    let pay = payment(&wallet.entity_id, &hub.entity_id, 5);
+    let payment = propose(&mut wallet, vec![pay], START + DAY);
+    let before = fingerprint(&wallet);
+    let late = answer(&mut wallet, half.clone(), START + DAY);
+    assert_eq!(late, (first.clone(), "too-late"));
+    for reason in OpeningRefusal::ALL {
+        let mut told = half.clone();
+        told.opening_refusal = Some(reason);
+        let repeated = answer(&mut wallet, told, START + 1);
+        assert_eq!(repeated, (first.clone(), reason.as_str()));
+    }
+    // Fresh and without a word from the Hub, the copy is still signed below our own refusal.
+    let fresh = answer(&mut wallet, half, START + 1);
+    assert_eq!(fresh, (first.clone(), "invalid"));
+    assert_eq!(fingerprint(&wallet), before);
+
+    // The Hub takes its half back at once, whatever the clocks say, and the payment commits once.
+    assert!(submit(&mut hub, &wallet, &first, START).1);
+    assert!(hub.account.mempool().is_empty());
+    let sent = incoming_with_dispute(&payment, &wallet.identity);
+    let outcome = receive(&mut hub, &wallet, sent, START + DAY);
+    let IncomingOutcome::Committed {
+        ack_hanko,
+        ack_dispute: Some(draft),
+        ..
+    } = outcome
+    else {
+        panic!("expected a commit, got {outcome:?}");
+    };
+    let ack = apply_incoming_ack(
+        &mut wallet.account,
+        hub.identity.entity_id(),
+        2,
+        &payment.state_hash,
+        &ack_hanko,
+        Some(certify_dispute(&hub.identity, &draft)),
+    )
+    .expect("ACK");
+    assert!(matches!(ack, AckOutcome::Committed { .. }), "{ack:?}");
+    assert_eq!(wallet.account.current_height(), 2);
 }

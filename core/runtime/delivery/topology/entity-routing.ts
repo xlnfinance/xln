@@ -5,7 +5,7 @@ import type { EntityInput, EntityReplica } from '../../../entity/types';
 import type { DeliverableEntityInput, RuntimeReplica, RoutedEntityInput, RuntimeEntityInputsEnvelope, RuntimeTx } from '../../types';
 import type { JInput } from '../../../jurisdiction/machine/input';
 import type { EntityTx } from '../../../types/entity-tx';
-import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
+import type { CrossJurisdictionOpeningRefusal, CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 import type { Profile } from '../../../entity/profile';
 import type { RuntimeOutputRoutingDeps } from './output-routing';
 import {
@@ -18,13 +18,15 @@ import { advanceEntityCommandNonce, assertSignedEntityCommand } from '../../../e
 import { senderAccountForOutput } from '../identity';
 import { validateDeliverableEntityInput } from './routing-validation';
 import { openAccountProposal } from '../../../account/consensus/dispute/policy';
-import { accountInputAck, accountInputProposal } from '../../../account/consensus/flush';
+import { accountInputAck, accountInputOpeningRefusal, accountInputProposal } from '../../../account/consensus/flush';
+import { isCrossJOpeningAccountTx } from '../../../account/consensus/dispute/deadline-policy';
 import { verifyAccountFrameHashMatches } from '../../../account/consensus/frame/hash';
 import { isValidPeerHankoForHashSync } from '../../../hanko/signing';
 import { safeStringify } from '../../../protocol/serialization';
 import { cloneCrossJurisdictionRoute, crossJurisdictionLegPull, getCrossJurisdictionCommittedProofRatio } from '../../../extensions/cross-j';
 import { verifyHashLadderBinary } from '../../../protocol/htlc/hash-ladder';
 import { validatePreparedCrossJurisdictionRoute } from '../../../extensions/cross-j/prepared-route';
+import { isCrossJOpeningLate } from '../../../extensions/cross-j/deadlines';
 import { assertRuntimeEntityInputsEnvelopeSource } from '../../admit/entity-input-envelope-auth.ts';
 import { traceAccountDeliveryHop } from '../../../support/performance/account-delivery-trace';
 import { resolveBoardSeatRuntimeId } from './board-seat.ts';
@@ -145,6 +147,11 @@ const crossCloses = (
 ): CrossJCloseTx[] =>
   accountTxs.filter((tx): tx is CrossJCloseTx =>
     tx.type === 'cross_pull_close' && tx.data.crossJurisdiction?.leg === leg);
+
+const crossJOrderId = (tx: AccountTx): string | undefined =>
+  tx.type === 'cross_pull_lock' ? tx.data.route.orderId
+    : tx.type === 'cross_pull_close' ? tx.data.crossJurisdiction.orderId
+      : undefined;
 
 /** Both legs of one close name the same order and carry the same ladder opening. */
 const crossCloseKey = ({ data: { crossJurisdiction, binary } }: CrossJCloseTx): string =>
@@ -474,6 +481,12 @@ const buildCrossJAckFrameCandidate = (
       : null;
   const legs = frame && readCrossJFrameLegs(frame.accountTxs);
   if (!legs) return null;
+  // The other half of an order that is over here was refused, so this ACK has no partner. Only its own signer loses.
+  const replica = direction === 'inbound' ? findInputReplica(env, input) : null;
+  if (frame.accountTxs.some(tx => {
+    const orderId = crossJOrderId(tx);
+    return orderId !== undefined && replica?.state.crossJurisdictionSwaps?.get(orderId)?.openingRefusal !== undefined;
+  })) return null;
   const { routeKeys, ...frameLegs } = legs;
   return {
     inputIndex,
@@ -541,6 +554,7 @@ export const selectPotentialCrossJAccountInputPairs = (
 ): PotentialCrossJAccountInputPair[] => {
   const candidates = inputs.flatMap((input, inputIndex) =>
     effectiveAccountInputs(input).flatMap(accountInput => {
+      if (accountInputOpeningRefusal(accountInput) !== undefined) return [];
       const candidate = buildCrossJProposalFrameCandidate(input, inputIndex, accountInput);
       return candidate ? [candidate] : [];
     }));
@@ -631,6 +645,26 @@ export const selectPotentialCrossJAccountInputPairs = (
   return pairs;
 };
 
+/**
+ * A frame of an order that did not open travels alone. With a lock in it the Account refuses the whole frame, so nothing
+ * in it commits. Without one, a close may only give back a lone Source lock in full: with the Target lock still held
+ * here, the wallet would lose Source and keep nothing.
+ */
+const travelsAlone = (env: RuntimeReplica, { state }: EntityReplica, accountInput: AccountInput): boolean => {
+  if (accountInputOpeningRefusal(accountInput) === undefined) return false;
+  if (openingLocks(accountInput).length > 0) return true;
+  return (accountInputProposal(accountInput)?.frame.accountTxs ?? []).every(tx => {
+    if (tx.type !== 'cross_pull_close') return true;
+    const route = state.crossJurisdictionSwaps?.get(tx.data.crossJurisdiction.orderId);
+    if (tx.data.binary !== '0x' || tx.data.crossJurisdiction.leg !== 'source' || !route?.targetPull) return false;
+    const sibling = env.state.eReplicas.get(
+      `${normalizeEntityKey(route.target.counterpartyEntityId)}:${normalizeEntityKey(route.targetSignerId ?? '')}`,
+    );
+    const target = sibling?.state.accounts.get(normalizeEntityKey(route.target.entityId));
+    return target !== undefined && !target.state.pulls?.has(route.targetPull.pullId);
+  });
+};
+
 const collectCrossJAdmissionCandidates = (
   env: RuntimeReplica,
   inputs: readonly RoutedEntityInput[],
@@ -639,6 +673,7 @@ const collectCrossJAdmissionCandidates = (
   if (!replica) return [];
   const receivingHub = replica.state.profile?.isHub === true;
   return effectiveAccountInputs(input).flatMap(accountInput => {
+    if (!receivingHub && travelsAlone(env, replica, accountInput)) return [];
     const candidate = receivingHub
       ? buildCrossJAckFrameCandidate(env, input, inputIndex, accountInput, 'inbound')
       : buildCrossJProposalFrameCandidate(input, inputIndex, accountInput);
@@ -1332,6 +1367,82 @@ export const selectMatchedCrossJAccountInputPairs = (
   };
 };
 
+const openingLocks = (accountInput: AccountInput): CrossJPullTx[] =>
+  accountInputProposal(accountInput)?.frame.accountTxs.filter(isCrossJOpeningAccountTx) ?? [];
+
+export const receivedOpeningLocks = (input: RoutedEntityInput): CrossJPullTx[] =>
+  effectiveAccountInputs(input).flatMap(openingLocks);
+
+/** The wallet has judged these halves: without a pair marker each goes to its own Account, which refuses it for this reason. */
+export const refuseOpeningHalves = (
+  input: RoutedEntityInput,
+  reasonOf: (accountInput: AccountInput) => CrossJurisdictionOpeningRefusal | undefined,
+): RoutedEntityInput => {
+  const { atomicCrossJurisdictionPair: _marker, ...alone } = input;
+  return {
+    ...alone,
+    entityTxs: (input.entityTxs ?? []).map((tx): EntityTx => {
+      if (tx.type !== 'accountInput' || tx.data.kind !== 'ack_frame') return tx;
+      const openingRefusal = openingLocks(tx.data).length > 0 ? reasonOf(tx.data) : undefined;
+      return openingRefusal === undefined ? tx : { ...tx, data: { ...tx.data, openingRefusal } };
+    }),
+  };
+};
+
+type OpeningHalf = { input: RoutedEntityInput; accountInput: AccountInput; lock: CrossJPullTx };
+
+/** One answer for the order: every question is asked for both halves, Source first, before the next question. */
+const unpairedOpeningRefusal = (
+  env: RuntimeReplica,
+  halves: readonly OpeningHalf[],
+  own: readonly OpeningHalf[],
+): CrossJurisdictionOpeningRefusal => {
+  const cohort = halves
+    .filter(half => own.some(({ lock }) => lock.data.route.orderId === half.lock.data.route.orderId))
+    .map(({ input, lock }) => {
+      const state = findInputReplica(env, input)?.state;
+      return { state, lock, permission: state?.crossJurisdictionAuthorizations?.get(lock.data.route.orderId) };
+    });
+  if (cohort.some(({ permission }) => !permission)) return 'no-permission';
+  if (cohort.some(({ state, permission }) => state && permission &&
+    isCrossJOpeningLate(permission, Math.max(state.timestamp, env.state.timestamp)))) return 'too-late';
+  const hasPartner = own.every(({ lock }) => cohort.some(half =>
+    half.lock.data.route.orderId === lock.data.route.orderId && half.lock.data.leg !== lock.data.leg));
+  return hasPartner ? 'invalid' : 'alone';
+};
+
+/**
+ * A half that forms no pair gets its answer now, or it would block its Account for ever: the Account refuses it, and the
+ * Hub takes it back with that signature. A copy of a committed half needs no partner, its ACK is repeated. A half at or
+ * below the head that never committed here is no opening of ours and stays rejected.
+ */
+export const answerUnpairedOpenings = (
+  env: RuntimeReplica,
+  inputs: readonly RoutedEntityInput[],
+  rejectedLegs: readonly CrossJRejectedAccountInput[],
+): RoutedEntityInput[] => {
+  const halves = inputs.flatMap(input => effectiveAccountInputs(input).flatMap(accountInput =>
+    openingLocks(accountInput).map((lock): OpeningHalf => ({ input, accountInput, lock }))));
+  const refusals = new Map<AccountInput, CrossJurisdictionOpeningRefusal>();
+  const answered = new Set<number>();
+  for (const { inputIndex, accountInput } of rejectedLegs) {
+    const input = requireIndexedInput(inputs, inputIndex);
+    const own = halves.filter(half => half.accountInput === accountInput);
+    const replica = findInputReplica(env, input);
+    const account = replica?.state.accounts.get(normalizeEntityKey(accountInput.fromEntityId));
+    const height = accountInputProposal(accountInput)?.frame.height;
+    if (own.length === 0 || !replica || replica.state.profile?.isHub === true || !account || height === undefined) continue;
+    if (height > account.currentHeight) {
+      refusals.set(accountInput, unpairedOpeningRefusal(env, halves, own));
+    } else if (proposalCommitmentStatus(env, input, accountInput) === 'uncommitted'
+      || !isVerifiedStaleOrCurrentProposal(env, replica, account, accountInput)) continue;
+    answered.add(inputIndex);
+  }
+  return inputs.map((input, inputIndex) => answered.has(inputIndex)
+    ? refuseOpeningHalves(input, accountInput => refusals.get(accountInput))
+    : input);
+};
+
 const runtimeRoutingTimestamp = (env: RuntimeReplica): number => {
   const timestamp = Math.floor(Number(env.state.timestamp ?? 0));
   return Number.isFinite(timestamp) && timestamp >= 0 ? timestamp : 0;
@@ -1829,11 +1940,10 @@ const assertAtomicCrossJEnvelope = (
   atomicPair: AtomicCrossJPair | undefined,
 ): void => {
   const hasCrossJProposal = inputs.some(input =>
-    effectiveAccountInputs(input).some(accountInput => {
-      const proposal = accountInputProposal(accountInput);
-      return proposal?.frame.accountTxs.some(tx =>
-        tx.type === 'cross_pull_lock' || tx.type === 'cross_pull_close') === true;
-    }),
+    effectiveAccountInputs(input).some(accountInput =>
+      accountInputOpeningRefusal(accountInput) === undefined &&
+      accountInputProposal(accountInput)?.frame.accountTxs.some(tx =>
+        tx.type === 'cross_pull_lock' || tx.type === 'cross_pull_close') === true),
   );
   if (!hasCrossJProposal && !atomicPair) return;
   const [solePair, ...extraPairs] = selectPotentialCrossJAccountInputPairs(inputs);

@@ -80,19 +80,17 @@ pub(crate) const fn is_clock_credit_refusable(tx: &AccountTx) -> bool {
     )
 }
 
-/// Non-evictable cross-jurisdiction risk-increasing proposals gated by the
-/// receiver's local creditor policy. They are rejected outright instead of
-/// emitting a refusal proof because they cannot be evicted cleanly on rollback.
-pub(crate) fn is_non_evictable_cross_j_credit_tx(tx: &AccountTx) -> bool {
+/// The lock that opens an order between two networks. It never shares a frame with credit work: a
+/// refusal ends the order, and that work must not end with it.
+/// Parity target: `isCrossJOpeningAccountTx`.
+pub(crate) const fn is_opening_lock(tx: &AccountTx) -> bool {
     matches!(tx, AccountTx::CrossPullLock { .. })
 }
 
 /// Unsolicited incoming proposals gated by the receiver's local creditor risk
 /// policy. Parity target: `isIncomingCreditGatedAccountTx`.
 pub(crate) fn is_incoming_credit_gated(tx: &AccountTx) -> bool {
-    is_credit_refusable(tx)
-        || is_clock_credit_refusable(tx)
-        || is_non_evictable_cross_j_credit_tx(tx)
+    is_credit_refusable(tx) || is_clock_credit_refusable(tx) || is_opening_lock(tx)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -276,11 +274,6 @@ pub fn incoming_deadline_violation(
         .collect();
 
     for tx in &frame.txs {
-        if is_late_opening(tx, clock.entity_timestamp) {
-            return Some(IncomingDeadlineViolation::Stale {
-                reason: format!("CROSS_J_OPENING_LATE: receiver={}", clock.entity_timestamp),
-            });
-        }
         if let Some(violation) = inspect_clock_priced(tx, frame, clock, previous_frame_timestamp)
             .or_else(|| inspect_policy_notice(&mut policies, state, frame, proposer, clock, tx))
         {

@@ -56,11 +56,6 @@ pub(crate) fn admission_error(before: usize, after: usize, tx: &AccountTx) -> Op
     budget_error(after)
 }
 
-pub(crate) fn opening_deferred(tx: &AccountTx, message: &str) -> bool {
-    tx.wire_name() == "cross_pull_lock"
-        && message.starts_with("ACCOUNT_DISPUTE_GAS_BUDGET_EXCEEDED:")
-}
-
 pub(crate) fn budget_error(after: usize) -> Option<String> {
     (after > BUDGET).then(|| format!("ACCOUNT_DISPUTE_GAS_BUDGET_EXCEEDED:{after}/{BUDGET}"))
 }

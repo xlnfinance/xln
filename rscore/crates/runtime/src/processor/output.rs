@@ -212,6 +212,12 @@ fn encode_account_input(input: &AccountInput) -> Result<Value, EntityOutputEncod
                 fields.insert("ack".into(), encode_ack(ack)?);
             }
             fields.insert("proposal".into(), encode_proposal(frame)?);
+            if let Some(reason) = frame.opening_refusal {
+                fields.insert(
+                    "openingRefusal".into(),
+                    Value::String(reason.as_str().into()),
+                );
+            }
         }
         AccountInputKind::Dispute(dispute) => {
             fields.insert("kind".into(), Value::String("dispute".into()));
@@ -535,6 +541,7 @@ mod tests {
             state_hash: [0x55; 32],
             frame_hanko: Some(vec![0x66]),
             dispute: None,
+            opening_refusal: None,
         })
         .expect("encode settlement proposal");
         assert_eq!(

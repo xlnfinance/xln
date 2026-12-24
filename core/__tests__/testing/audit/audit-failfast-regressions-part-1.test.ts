@@ -1490,6 +1490,7 @@ describe('audit fail-fast regressions', () => {
       outputs,
       env.state.timestamp,
       swapOffersCreated,
+      [],
     );
 
     const sourceRoute = sourceHubState.crossJurisdictionSwaps.get(route.orderId);

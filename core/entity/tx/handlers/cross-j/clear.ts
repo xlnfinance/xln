@@ -16,7 +16,11 @@ import { removeBookOrderById } from '../../../../books/swap/cross-j';
 import { prepareEntityTxState } from '../../../state-clone';
 import { getEntityCollectionValueForWrite } from '../../../state/persistent-collection-map';
 import { addMessage } from '../../../frame-events';
-import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
+import type {
+  CrossJurisdictionOpeningRefusal,
+  CrossJurisdictionSwapRoute,
+} from '../../../../types/cross-jurisdiction';
+import type { EntityAccountInputWork } from '../../../consensus/account/canonical-worklist';
 import type { EntityInput, EntityState } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
 import type { EntityTx } from '../../../../types/entity-tx';
@@ -34,6 +38,7 @@ import {
 } from '../../j-events-htlc/cross-j-outputs';
 import { isSourceRevealUnderway, queueSourceReveal } from '../../j-events-htlc';
 import { queueLocalJBatchBroadcast } from '../../j-events-batch';
+import { endCrossJurisdictionOpening, openingAccountWork } from './route-lifetime';
 import type { AccountTxTarget } from '../account';
 
 type CrossJurisdictionClearTx = Extract<EntityTx, { type: 'requestCrossJurisdictionClear' }>;
@@ -43,6 +48,7 @@ type CrossJurisdictionClearResult = {
   newState: EntityState;
   outputs: EntityInput[];
   accountTxs?: AccountTxTarget[];
+  accountInputWorks?: readonly EntityAccountInputWork[];
 };
 
 const cancelOrderbookOfferIfPresent = (
@@ -165,6 +171,21 @@ const requestFilledRouteReveal = (
   return { newState, outputs, accountTxs };
 };
 
+/**
+ * The order did not open in the other Entity of this side, which knows it already. A Hub then sends its own half alone,
+ * so that the wallet refuses it, the person sees the reason and the Account is free again.
+ */
+const endOpeningOfSibling = (
+  state: EntityState,
+  orderId: string,
+  reason: CrossJurisdictionOpeningRefusal,
+): CrossJurisdictionClearResult => {
+  endCrossJurisdictionOpening(state, orderId, reason);
+  const route = state.crossJurisdictionSwaps?.get(orderId);
+  const work = route?.openingRefusal === undefined ? undefined : openingAccountWork(state, route);
+  return { newState: state, outputs: [], ...(work ? { accountInputWorks: [work] } : {}) };
+};
+
 export const handleRequestCrossJurisdictionClearEntityTx = (
   env: EntityRuntimeContext,
   entityState: EntityState,
@@ -172,8 +193,9 @@ export const handleRequestCrossJurisdictionClearEntityTx = (
   storageChanges: RuntimeOverlayRecord[] = [],
   mutableFrameState = false,
 ): CrossJurisdictionClearResult => {
-  const { orderId, cancelRemainder = false } = entityTx.data;
+  const { orderId, cancelRemainder = false, openingRefusal } = entityTx.data;
   const newState = prepareEntityTxState(entityState, mutableFrameState);
+  if (openingRefusal !== undefined) return endOpeningOfSibling(newState, orderId, openingRefusal);
   const outputs: EntityInput[] = [];
   const accountTxs: AccountTxTarget[] = [];
   const routes = newState.crossJurisdictionSwaps;

@@ -26,9 +26,7 @@ import {
   isClockCreditRefusableAccountTx,
   isClockRefusableAccountTx,
   isCreditRefusableAccountTx,
-  isNonEvictableCrossJCreditAccountTx,
-  isolatedTargetPull,
-  isLateOpeningAccountTx,
+  isCrossJOpeningAccountTx,
 } from '../dispute/deadline-policy';
 import {
   beatsDisputeProof,
@@ -38,7 +36,7 @@ import {
 } from '../dispute/hanko';
 import { buildAccountProofBodyFromJurisdictions, getAccountStateDomain, type AccountJurisdictionView } from '../helpers';
 import { accountInputApplied, rejectAccountInput } from '../result';
-import type { HandleAccountInputResult } from '../types';
+import type { AccountEndedOpening, HandleAccountInputResult } from '../types';
 import { evictRefusedPendingFrame, rollbackPendingFrame } from './collision';
 
 /**
@@ -101,10 +99,13 @@ export const refuseStaleFrame = (
   frameProof: ValidatedCounterpartyDisputeHanko | undefined,
   reason: string,
   events: string[],
+  endedOpenings: AccountEndedOpening[] = [],
+  /** The fault in full, for the log of a frame that gets no signed answer. */
+  fault = reason,
 ): HandleAccountInputResult => {
   // No signed state exists before H=1.
   if (account.currentHeight === 0 || hasSignedSettlement(account) || !frameProof) {
-    return rejectAccountInput('ACCOUNT_INPUT_FRAME_DEADLINE_INVALID', reason, events);
+    return rejectAccountInput('ACCOUNT_INPUT_FRAME_DEADLINE_INVALID', fault, events);
   }
 
   // Above F. A RIGHT frame may be older than RIGHT's own refusal: then above that
@@ -126,9 +127,10 @@ export const refuseStaleFrame = (
     replaceLocalDisputeDraft(account, draft);
     account.proofHeader.nextProofNonce = Math.max(account.proofHeader.nextProofNonce, nonce + 1);
   }
-  events.push(`⏳ Refused a late frame, signed the committed state again: ${reason}`);
+  events.push(`⏳ Refused a frame, signed the committed state again: ${reason}`);
   return accountInputApplied({
     events,
+    ...(endedOpenings.length > 0 ? { endedOpenings } : {}),
     response: {
       kind: 'dispute',
       fromEntityId: account.proofHeader.fromEntity,
@@ -142,10 +144,7 @@ export const refuseStaleFrame = (
   });
 };
 
-/** Our pending frame opens a pair that may open no more. An honest peer never signs it. */
-export const isPendingOpeningLate = (account: AccountReplica, entityTimestamp: number): boolean =>
-  Boolean(account.pendingFrame?.accountTxs.some(tx => isLateOpeningAccountTx(tx, entityTimestamp)));
-
+/** The peer will not sign these intents, so they leave the queue for good and the parent Entity learns which. */
 const wasRetriedAfterRefusal = (account: AccountReplica): boolean =>
   Boolean(account.lastRollbackFrameHash)
   && account.lastRollbackFrameHash?.toLowerCase() === account.counterpartyDisputeHash?.toLowerCase()
@@ -153,7 +152,7 @@ const wasRetriedAfterRefusal = (account: AccountReplica): boolean =>
 
 /** The peer refuses for good what this frame carries. The frame goes, and each part is handed on with the reason. */
 const evictPeerRefusedFrame = (account: AccountReplica, events: string[]): HandleAccountInputResult => {
-  const { failedDirectPayments, failedHtlcLocks, refusedTransactions } = evictRefusedPendingFrame(
+  const { failedDirectPayments, failedHtlcLocks, refusedTransactions, endedOpenings } = evictRefusedPendingFrame(
     account,
     events,
     'ACCOUNT_CREDIT_POLICY_PEER_REFUSED',
@@ -164,6 +163,7 @@ const evictPeerRefusedFrame = (account: AccountReplica, events: string[]): Handl
     ...(failedDirectPayments.length > 0 ? { failedDirectPayments } : {}),
     ...(failedHtlcLocks.length > 0 ? { failedHtlcLocks } : {}),
     ...(refusedTransactions.length > 0 ? { refusedTransactions } : {}),
+    ...(endedOpenings.length > 0 ? { endedOpenings } : {}),
   });
 };
 
@@ -178,36 +178,23 @@ export const withdrawRefusedFrame = (
   const pending = account.pendingFrame;
   if (!pending) return undefined;
   const clockRefusable = pending.accountTxs.length > 0 && pending.accountTxs.every(isClockRefusableAccountTx);
-  const creditRefusable =
-    pending.accountTxs.some(isCreditRefusableAccountTx)
-    && !pending.accountTxs.some(isNonEvictableCrossJCreditAccountTx);
+  const opensOrder = pending.accountTxs.some(isCrossJOpeningAccountTx);
+  const creditRefusable = !opensOrder && pending.accountTxs.some(isCreditRefusableAccountTx);
   const belowOwn = isPendingBelowOwnProof(account);
   const retriedAfterRefusal = wasRetriedAfterRefusal(account);
-  // Rolled back like any frame. The late lock then goes without its sibling, fails its own check at the next proposal
-  // and is dropped there.
-  const lateOpening = isPendingOpeningLate(account, entityTimestamp);
   const pendingNonce = account.pendingAccountInput
     ? accountInputProposal(account.pendingAccountInput)?.disputeHanko?.proofNonce
     : undefined;
   // RIGHT may lose any frame to LEFT at any time, so it can drop any. An honest
-  // RIGHT refuses only clock-priced or local credit-policy frames of LEFT.
+  // RIGHT refuses only openings, clock-priced and local credit-policy frames of LEFT.
   const localIsLeft = account.proofHeader.fromEntity.toLowerCase() === account.state.leftEntity.toLowerCase();
-  const targetRefusal = localIsLeft && !belowOwn && !lateOpening && account.currentHeight > 0
-    && proof.proposerIsLeft && pendingNonce === account.currentDisputeProofNonce
-    && pendingNonce !== undefined && isolatedTargetPull(pending) !== undefined;
   if (
-    (localIsLeft && !belowOwn && !clockRefusable && !creditRefusable && !targetRefusal && !lateOpening)
+    (localIsLeft && !belowOwn && !clockRefusable && !creditRefusable && !opensOrder)
     || hasSignedSettlement(account)
     || proof.nonce !== Number(account.currentDisputeProofNonce ?? 0) + 1
     || proof.proofBodyHash.toLowerCase()
       !== buildAccountProofBodyFromJurisdictions(jurisdictions, account).proofBodyHash.toLowerCase()
   ) return undefined;
-  if (targetRefusal) {
-    // Keep the original signed proposal and its sibling. Only a later,
-    // fully validated repayment can supersede this opening at its height.
-    storeCounterpartyDisputeHanko(account, proof);
-    return accountInputApplied({ events });
-  }
   // Nothing resends a frame while both sides stay online, so a refused deposit does not wait. It is signed again once
   // and the second refusal drops it, so it cannot loop.
   if (clockRefusable && !holdsDeposit(pending) && !belowOwn && entityTimestamp - pending.timestamp < REFUSED_FRAME_MIN_AGE_MS) {
@@ -215,6 +202,9 @@ export const withdrawRefusedFrame = (
     return accountInputApplied({ events });
   }
   storeCounterpartyDisputeHanko(account, proof);
+  // The wallet gives one answer for an order, so a refused opening is never proposed again: it could open an order
+  // whose permission is gone.
+  if (opensOrder) return evictPeerRefusedFrame(account, events);
   // Deadline 'stale' refusals exist exclusively on isolated isClockRefusableAccountTx
   // frames (deadline-policy.ts), and on LEFT isBelowRefusal fires only for such a
   // frame too. So any non-clock, non-belowOwn refusal matching a pending credit-refusable

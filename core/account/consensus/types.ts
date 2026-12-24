@@ -2,6 +2,7 @@ import type { AccountFrame, AccountInput, AccountOutput, AccountTx } from '../..
 import type { HankoString } from '../../types/hanko';
 import type { AccountTxRejection } from '../tx/apply-types';
 import type { AccountInputRejectionCode } from '../input/input-rejection';
+import type { CrossJurisdictionOpeningRefusal } from '../../types/cross-jurisdiction';
 
 export type AccountConsensusHashToSign = {
   hash: string;
@@ -42,6 +43,9 @@ export type AccountFailedHtlcLock = {
   hashlock: string;
   reason: string;
 };
+
+/** A lock that left this Account for good before it opened its order. The parent Entity ends the order. */
+export type AccountEndedOpening = Readonly<{ orderId: string; reason: CrossJurisdictionOpeningRefusal }>;
 
 export type AccountInputDisputeRequired = Readonly<{
   reason: string;
@@ -94,6 +98,8 @@ export type HandleAccountInputApplied = Readonly<AccountConsensusOkEffects & {
   failedDirectPayments?: AccountFailedDirectPayment[];
   failedHtlcLocks?: AccountFailedHtlcLock[];
   refusedTransactions?: AccountRefusedTransaction[];
+  /** Openings that this input refused, or that the peer refused with it. */
+  endedOpenings?: AccountEndedOpening[];
 }>;
 
 export type HandleAccountInputRejected = Readonly<
@@ -149,6 +155,7 @@ export type ProposeAccountFrameProposed = Readonly<
       failedDirectPayments?: AccountFailedDirectPayment[];
       refusedTransactions?: AccountRefusedTransaction[];
     failedLendingDisbursements?: AccountFailedLendingDisbursement[];
+      endedOpenings?: AccountEndedOpening[];
     }
 >;
 
@@ -163,6 +170,7 @@ export type ProposeAccountFrameIdle = Readonly<
     failedDirectPayments?: AccountFailedDirectPayment[];
     refusedTransactions?: AccountRefusedTransaction[];
     failedLendingDisbursements?: AccountFailedLendingDisbursement[];
+    endedOpenings?: AccountEndedOpening[];
   }
 >;
 

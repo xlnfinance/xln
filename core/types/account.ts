@@ -1,4 +1,4 @@
-import type { CrossJurisdictionPullBinding, CrossJurisdictionSwapRoute } from './cross-jurisdiction';
+import type { CrossJurisdictionOpeningRefusal, CrossJurisdictionPullBinding, CrossJurisdictionSwapRoute } from './cross-jurisdiction';
 import type { HankoString } from './hanko';
 import type { JurisdictionEvent } from './jurisdiction-events';
 import type { PaymentDeliveryMode } from './finance/payment';
@@ -447,6 +447,11 @@ export type AccountInput =
   | (AccountInputEnvelope & {
       kind: 'ack_frame';
       ack?: AccountAckFrame;
+      /**
+       * The order of this frame did not open. A lock in it is refused with this reason, a close of it commits
+       * alone. Never part of the Account frame: a retained proposal does not hold it.
+       */
+      openingRefusal?: CrossJurisdictionOpeningRefusal;
       proposal: AccountFrameProposal;
     })
   | (AccountInputEnvelope & {

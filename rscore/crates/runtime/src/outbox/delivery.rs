@@ -184,6 +184,9 @@ fn has_cross_proposal(value: &Value) -> bool {
         .any(|tx| tx["type"] == "cross_pull_close" || tx["type"] == "cross_pull_lock")
 }
 
+/// The frames that leave in pairs. A frame of an order that is over travels alone.
 fn proposed_txs(value: &Value) -> impl Iterator<Item = &Vec<Value>> {
-    account_inputs(value).filter_map(|input| input["proposal"]["frame"]["accountTxs"].as_array())
+    account_inputs(value)
+        .filter(|input| input["openingRefusal"].is_null())
+        .filter_map(|input| input["proposal"]["frame"]["accountTxs"].as_array())
 }

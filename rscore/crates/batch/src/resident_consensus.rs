@@ -215,8 +215,9 @@ pub struct ResidentAccountFinancialView {
     pub pending_htlc_lock_ids: BTreeSet<String>,
     pub pulls: BTreeMap<String, CanonicalValue>,
     pub pending_cross_pull_close_ids: std::collections::BTreeSet<String>,
-    /// Requested order ids that queued or proposed work still names.
-    pub queued_order_ids: BTreeSet<String>,
+    /// Requested order ids that queued or proposed work still names, and whether that work is in a
+    /// proposal that the peer can still answer.
+    pub queued_order_ids: BTreeMap<String, bool>,
     /// Every requested lock with its verdict.
     pub pull_preflights: Vec<(CanonicalValue, Result<PullLockPreflight, String>)>,
     pub delta_token_ids: Vec<TokenId>,
@@ -291,12 +292,12 @@ pub struct ResidentCrossJOpeningAccountView {
     pub counterparty_entity_id: String,
     pub mempool: Vec<AccountTx>,
     pub pending_frame_txs: Option<Vec<AccountTx>>,
-    /// Orders whose queued lock cannot go now.
+    /// Orders whose queued lock has no room in this Account any more.
     pub blocked_orders: BTreeSet<String>,
     /// The mempool holds work that waits for no sibling and can go now.
     pub has_other_work: bool,
-    /// A queued close can go as soon as its sibling's close may go with it.
-    pub closes_can_go: bool,
+    /// No signed settlement freezes the queued legs: one can go as soon as nothing holds it.
+    pub legs_can_go: bool,
     /// A disputed Account never proposes again.
     pub active: bool,
 }
@@ -305,7 +306,7 @@ fn is_cross_j_opening(tx: &AccountTx) -> bool {
     matches!(tx, AccountTx::CrossPullLock { .. })
 }
 
-/// The approved workspace hash and, beside waiting legs, the closes that stay held.
+/// The approved workspace hash and, beside waiting legs, the orders that stay held.
 type DeferredApprovalRequest = (String, Option<BTreeSet<String>>);
 /// Bilateral Account frames named by height and state hash.
 type FrameNames = Vec<(u64, [u8; 32])>;
@@ -315,6 +316,21 @@ type ResidentCrossJFrames = BTreeMap<AccountId, Vec<Option<ResidentCrossJFrame>>
 pub struct ResidentCrossJFrame {
     pub committed: bool,
     pub txs: Vec<AccountTx>,
+}
+
+/// Where the next frame of the peer finds its base in this Account.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResidentPeerBase {
+    pub current_height: u64,
+    /// Our own winning frame holds the next height, or a signed settlement holds the next nonces.
+    pub is_taken: bool,
+}
+
+impl ResidentPeerBase {
+    /// Whether this side can sign a frame of the peer at `height` now.
+    pub fn takes(&self, height: u64) -> bool {
+        !self.is_taken && self.current_height.checked_add(1) == Some(height)
+    }
 }
 
 pub fn cross_j_close_order_id(tx: &AccountTx) -> Option<&str> {
@@ -343,10 +359,12 @@ pub fn cross_j_leg_txs(txs: &[AccountTx]) -> Vec<AccountTx> {
         .collect()
 }
 
-/// An opening that waits for its sibling leg, or a close that its sibling does not carry yet.
-fn is_held_leg(tx: &AccountTx, held_closes: &BTreeSet<String>) -> bool {
-    is_cross_j_opening(tx)
-        || cross_j_close_order_id(tx).is_some_and(|order_id| held_closes.contains(order_id))
+/// A lock or a close that waits for the other half of its order.
+fn is_held_leg(tx: &AccountTx, held_orders: &BTreeSet<String>) -> bool {
+    is_cross_j_leg(tx)
+        && tx
+            .cross_j_order_id()
+            .is_some_and(|order_id| held_orders.contains(order_id))
 }
 
 /// Cross-market orders this Account can still open beside its committed ones and those in `uncommitted`.
@@ -360,20 +378,14 @@ fn free_opening_places<'a>(
 
 /// Admission saw room for these locks, but the payer may spend or revoke it before the proposal.
 /// Admission never queues a lock without a funded row, so a missing row is not that race.
-/// A signed settlement freezes every opening, and only its submission, queued behind, ends that.
-/// A disputed Account never proposes again, and a frame on its way to the peer already spends its debits.
+/// A frame on its way to the peer already spends its debits.
 /// Openings commit one by one, so an earlier one, even still on its way to the peer, may take the last place.
-fn blocked_orders(
-    account: &AccountConsensus,
-    opening: &[AccountTx],
-) -> Result<BTreeSet<String>, BatchError> {
+fn blocked_orders(account: &AccountConsensus, opening: &[AccountTx]) -> BTreeSet<String> {
     let pending = account
         .pending()
         .map_or(&[][..], |pending| &pending.frame.txs[..]);
-    let closed = settlement_frozen(account)
-        || !active(account)?
-        || free_opening_places(account, pending.iter()) == 0;
-    Ok(opening
+    let full = free_opening_places(account, pending.iter()) == 0;
+    opening
         .iter()
         .filter_map(|tx| {
             let AccountTx::CrossPullLock { data } = tx else {
@@ -387,7 +399,7 @@ fn blocked_orders(
             };
             let slot =
                 xln_rscore_engine::validate_new_pull_slot(account.replica(), pull_id, order_id);
-            if closed || slot.is_err() {
+            if full || slot.is_err() {
                 return Some(order_id.to_string());
             }
             let (token, amount) = cross_pull_terms(data)?;
@@ -397,7 +409,7 @@ fn blocked_orders(
             let room = capacity.out_capacity - token_debit(account, pending, token, payer);
             (BigInt::from(amount.magnitude().clone()) > room).then(|| order_id.to_string())
         })
-        .collect())
+        .collect()
 }
 
 /// Mirrors outboundDebit in core/entity/tx/handlers/account/orderbook/same/pass.ts:
@@ -677,14 +689,16 @@ fn financial_view(
             pulls.insert(pull_id.to_string(), pull.clone());
         }
     }
+    let is_open = account.open_proposal().is_some();
+    let pending = account.pending().map(|pending| &pending.frame.txs);
     let queued_order_ids = account
-        .pending()
-        .into_iter()
-        .flat_map(|pending| &pending.frame.txs)
-        .chain(account.mempool())
-        .filter_map(AccountTx::cross_j_order_id)
-        .filter(|order_id| order_ids.iter().any(|requested| requested == order_id))
-        .map(str::to_string)
+        .mempool()
+        .iter()
+        .map(|tx| (tx, false))
+        .chain(pending.into_iter().flatten().map(|tx| (tx, is_open)))
+        .filter_map(|(tx, is_open)| Some((tx.cross_j_order_id()?, is_open)))
+        .filter(|(order_id, _)| order_ids.iter().any(|requested| requested == order_id))
+        .map(|(order_id, is_open)| (order_id.to_string(), is_open))
         .collect();
     let pending_cross_pull_close_ids = pending_cross_pull_close_ids(account);
     let dispute = dispute
@@ -1909,12 +1923,12 @@ impl ResidentConsensusEngine {
                 let runnable = runnable(account);
                 Ok(ResidentCrossJOpeningAccountView {
                     counterparty_entity_id: format!("0x{}", root_hex(*account_id.as_bytes())),
-                    blocked_orders: blocked_orders(account, &mempool)?,
+                    blocked_orders: blocked_orders(account, &mempool),
                     has_other_work: account
                         .mempool()
                         .iter()
                         .any(|tx| !is_cross_j_leg(tx) && runnable(tx)),
-                    closes_can_go: !settlement_frozen(account),
+                    legs_can_go: !settlement_frozen(account),
                     active: active(account)?,
                     mempool,
                     pending_frame_txs: account
@@ -1923,6 +1937,31 @@ impl ResidentConsensusEngine {
                 })
             })
             .map(|rows| rows.into_iter().map(|(_, view)| view).collect())
+    }
+
+    /// The base of the peer's next frame in one Account, or `None` without that Account.
+    pub fn peer_base(
+        &mut self,
+        account_id: AccountId,
+    ) -> Result<Option<ResidentPeerBase>, BatchError> {
+        if !self.contains_account(account_id) {
+            return Ok(None);
+        }
+        let bases = self
+            .forest
+            .read_head(vec![(account_id, ())], |_, account, ()| {
+                let replica = account.replica();
+                let signed = replica
+                    .state()
+                    .settlement_workspace()
+                    .is_some_and(|workspace| workspace.field("nonceAtSign").is_some());
+                let wins = replica.owner_side() == Side::Left && account.open_proposal().is_some();
+                Ok(ResidentPeerBase {
+                    current_height: account.current_height(),
+                    is_taken: signed || wins,
+                })
+            })?;
+        Ok(bases.into_iter().next().map(|(_, base)| base))
     }
 
     /// The cross-market work of the Account frames named by height and hash: our
@@ -2075,7 +2114,7 @@ impl ResidentConsensusEngine {
             .forest
             .read_outbound(
                 requests,
-                |account_id, account, _, (approved_hash, held_closes)| {
+                |account_id, account, _, (approved_hash, held_orders)| {
                     let mut account = account.clone();
                     account.drop_stale_settlement_hankos();
                     let transition_queued = account
@@ -2126,7 +2165,7 @@ impl ResidentConsensusEngine {
                     let drains = !active(&account)?
                         || account.mempool().iter().any(|tx| {
                             runnable(tx)
-                                && !held_closes
+                                && !held_orders
                                     .as_ref()
                                     .is_some_and(|held| is_held_leg(tx, held))
                         });
@@ -2303,37 +2342,6 @@ impl ResidentConsensusEngine {
                     .map(|p| (p.frame.height, p.state_hash)),
             })
         })
-    }
-
-    /// Recover only the sealed proposal of the paired source Account. The
-    /// projection must not synthesize a new proposal or read another root.
-    pub fn retained_opening_at(
-        &mut self,
-        root: [u8; 32],
-        id: AccountId,
-    ) -> Result<Option<crate::AccountInput>, BatchError> {
-        let rows = self
-            .forest
-            .read_selected(root, vec![(id, ())], |_, account, ()| {
-                Ok(account
-                    .open_proposal()
-                    .and_then(|_| retained_recovery_input(account)))
-            })?;
-        Ok(rows.into_iter().next().and_then(|(_, input)| input))
-    }
-
-    pub fn retrying_target_at(
-        &mut self,
-        root: [u8; 32],
-        id: AccountId,
-        ack_hash: [u8; 32],
-    ) -> Result<bool, BatchError> {
-        let rows = self
-            .forest
-            .read_selected(root, vec![(id, ack_hash)], |_, account, hash| {
-                Ok(account.retrying_refused_target(&hash))
-            })?;
-        Ok(rows.into_iter().any(|(_, retry)| retry))
     }
 
     pub fn account_status(
@@ -3528,14 +3536,11 @@ fn apply_outbound_work(
         None | Some(BatchAccountSelection::Defer) => None,
         Some(BatchAccountSelection::WholeMempool) => Some(AccountProposalSelection::WholeMempool),
         Some(BatchAccountSelection::Selected(txs)) => Some(AccountProposalSelection::Selected(txs)),
-        Some(BatchAccountSelection::WithoutHeldLegs(held_closes)) => {
+        Some(BatchAccountSelection::WithoutHeldLegs(held_orders)) => {
             let free = account
                 .mempool()
                 .iter()
-                // A late lock waits for no sibling: this proposal drops it.
-                .filter(|tx| {
-                    !is_held_leg(tx, &held_closes) || is_late_cross_j_opening(tx, context.timestamp)
-                })
+                .filter(|tx| !is_held_leg(tx, &held_orders))
                 .cloned()
                 .collect::<Vec<_>>();
             (!free.is_empty()).then_some(AccountProposalSelection::Selected(free))
@@ -3599,6 +3604,7 @@ fn apply_outbound_work(
             failed_htlc_locks: Vec::new(),
             failed_direct_payments: Vec::new(),
             refused_lending_draws: Vec::new(),
+            ended_openings: Vec::new(),
         })
     } else if work.obligation.resend_pending_proposal {
         // `proposeAccountsNow` recovery: an Account that retains nothing owes
@@ -3612,6 +3618,7 @@ fn apply_outbound_work(
             failed_htlc_locks: Vec::new(),
             failed_direct_payments: Vec::new(),
             refused_lending_draws: Vec::new(),
+            ended_openings: Vec::new(),
         })
     } else {
         None

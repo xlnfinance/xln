@@ -255,6 +255,7 @@ mod tests {
                 state_hash: hash,
                 frame_hanko: Some(proposal.hanko),
                 dispute: None,
+                opening_refusal: None,
             },
             &market,
             false,

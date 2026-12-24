@@ -8,16 +8,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
 use num_bigint::BigInt;
+use xln_rscore_engine::cross_j_route::OpeningRefusal;
 use xln_rscore_engine::{
     AccountConsensus, AccountDomain, AccountEnvelope, AccountFrame, AccountIdentity,
     AccountInputEnvelope, AccountOutput, AccountReplica, AccountState, AccountTx, AckFrameOutcome,
     AckFramePhase, AckOutcome, BoardDelays, BoardHankoRefreshInput, CertifiedBoardAuthority,
-    CommittedFrameEvidence, CounterpartyDispute, Disposition, IncomingAck, IncomingFrame,
-    IncomingFrameSecurityContext, IncomingOutcome, ProposalOutcome, Side, SignedIncomingFrame,
-    SigningIdentity, StandaloneInputOutcome, StateError, apply_board_hanko_refresh,
-    apply_incoming_ack_frame_with_authority, apply_incoming_ack_with_authority,
-    apply_incoming_frame_after_precheck, apply_standalone_dispute, canonical_tx_digest,
-    classify_incoming_frame_without_mutation,
+    CommittedFrameEvidence, CounterpartyDispute, Disposition, EndedOpening, IncomingAck,
+    IncomingFrame, IncomingFrameSecurityContext, IncomingOutcome, ProposalOutcome, Side,
+    SignedIncomingFrame, SigningIdentity, StandaloneInputOutcome, StateError,
+    apply_board_hanko_refresh, apply_incoming_ack_frame_with_authority,
+    apply_incoming_ack_with_authority, apply_incoming_frame_after_precheck,
+    apply_standalone_dispute, canonical_tx_digest, classify_incoming_frame_without_mutation,
 };
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
@@ -155,12 +156,12 @@ pub enum AccountInputVerdict {
     /// Our proof of the committed state that lets the peer withdraw a frame
     /// which came too late. The parent Entity certifies `proof` and sends `input`.
     FrameRefused {
-        /// Evaluated against the state before the bundled ACK. No wire field.
-        target_repayment_prefix: bool,
         events: Vec<String>,
         proof: Box<xln_rscore_engine::CounterpartyDispute>,
         signature: Box<[u8; 65]>,
         input: Box<AccountInput>,
+        /// See `ProposalRow::ended_openings`.
+        ended_openings: Vec<EndedOpening>,
     },
     FrameRejected {
         reason: String,
@@ -193,6 +194,8 @@ pub enum AccountInputVerdict {
         pending_frame_withdrawn: bool,
         failed_direct_payments: Vec<(AccountTx, String)>,
         failed_htlc_locks: Vec<FailedHtlcLockRow>,
+        /// See `ProposalRow::ended_openings`.
+        ended_openings: Vec<EndedOpening>,
     },
     DisputeRejected {
         reason: String,
@@ -269,6 +272,9 @@ pub struct ProposalRow {
     pub failed_direct_payments: Vec<(AccountTx, String)>,
     /// Draws that no frame carries, so the bank must free their loans.
     pub refused_lending_draws: Vec<AccountTx>,
+    /// The orders whose lock left this Account for good before it opened anything, and why. The
+    /// parent Entity ends them in this same Entity frame.
+    pub ended_openings: Vec<EndedOpening>,
 }
 
 /// The frame an attempt produced.
@@ -402,6 +408,13 @@ fn failed_htlc_locks(dropped: &[xln_rscore_engine::DroppedTx]) -> Vec<FailedHtlc
         .collect()
 }
 
+fn ended_openings(dropped: &[xln_rscore_engine::DroppedTx]) -> Vec<EndedOpening> {
+    dropped
+        .iter()
+        .filter_map(xln_rscore_engine::DroppedTx::ended_opening)
+        .collect()
+}
+
 fn dropped_rows(
     account_id: AccountId,
     dropped: &[xln_rscore_engine::DroppedTx],
@@ -478,6 +491,7 @@ fn outgoing_account_input(
         state_hash,
         frame_hanko: Some(hanko),
         dispute: dispute.map(dispute_input),
+        opening_refusal: None,
     };
     let kind = match bundled_ack {
         Some(ack) => AccountInputKind::AckFrame {
@@ -581,6 +595,7 @@ pub(crate) fn proposal_row(
             failed_htlc_locks: failed_htlc_locks(&dropped),
             failed_direct_payments: failed_direct_payments(&dropped),
             refused_lending_draws: refused_lending_draws(&dropped, account),
+            ended_openings: ended_openings(&dropped),
             dropped: dropped_rows(account_id, &dropped)?,
         },
         ProposalOutcome::Proposed(proposed) => {
@@ -588,6 +603,7 @@ pub(crate) fn proposal_row(
             let failed_htlc_locks = failed_htlc_locks(&proposed.dropped);
             let failed_direct_payments = failed_direct_payments(&proposed.dropped);
             let refused_lending_draws = refused_lending_draws(&proposed.dropped, account);
+            let ended_openings = ended_openings(&proposed.dropped);
             let dropped = dropped_rows(account_id, &proposed.dropped)?;
             let frame_height = proposed.frame.height;
             let outbound_input = Some(outgoing_account_input(
@@ -618,6 +634,7 @@ pub(crate) fn proposal_row(
                 failed_htlc_locks,
                 failed_direct_payments,
                 refused_lending_draws,
+                ended_openings,
             }
         }
     })
@@ -648,38 +665,24 @@ pub(crate) fn apply_one_after_precheck(
             }
         }
         AccountInputKind::AckFrame { ack, frame } => match ack {
-            Some(ack) => {
-                let target_prefix = account.target_refusal_prefix(&ack, &frame.frame);
-                match apply_incoming_ack_frame_with_authority(
-                    account,
-                    identity,
-                    &input.envelope,
-                    ack,
-                    *frame,
-                    swap_market,
-                    IncomingFrameSecurityContext {
-                        clock,
-                        owning_entity_is_hub: security.owning_entity_is_hub,
-                        peer_certified_board_authority: peer_authority,
-                        local_certified_board_authority: local_authority,
-                        refusal_reason: security.refusal_reason,
-                    },
-                ) {
-                    Ok(outcome) => {
-                        let mut verdict = ack_frame_verdict(account, outcome);
-                        if let AccountInputVerdict::AckFrameApplied { frame, .. } = &mut verdict
-                            && let AccountInputVerdict::FrameRefused {
-                                target_repayment_prefix,
-                                ..
-                            } = frame.as_mut()
-                        {
-                            *target_repayment_prefix = target_prefix;
-                        }
-                        verdict
-                    }
-                    Err(error) => AccountInputVerdict::Failed(error.to_string()),
-                }
-            }
+            Some(ack) => match apply_incoming_ack_frame_with_authority(
+                account,
+                identity,
+                &input.envelope,
+                ack,
+                *frame,
+                swap_market,
+                IncomingFrameSecurityContext {
+                    clock,
+                    owning_entity_is_hub: security.owning_entity_is_hub,
+                    peer_certified_board_authority: peer_authority,
+                    local_certified_board_authority: local_authority,
+                    refusal_reason: security.refusal_reason,
+                },
+            ) {
+                Ok(outcome) => ack_frame_verdict(account, outcome),
+                Err(error) => AccountInputVerdict::Failed(error.to_string()),
+            },
             None => match apply_incoming_frame_after_precheck(
                 account,
                 identity,
@@ -812,6 +815,7 @@ fn standalone_dispute_verdict(outcome: StandaloneInputOutcome) -> AccountInputVe
             pending_frame_withdrawn: false,
             failed_direct_payments: Vec::new(),
             failed_htlc_locks: Vec::new(),
+            ended_openings: Vec::new(),
         },
         StandaloneInputOutcome::Withdrawn {
             events,
@@ -820,6 +824,11 @@ fn standalone_dispute_verdict(outcome: StandaloneInputOutcome) -> AccountInputVe
             let reason = "ACCOUNT_CREDIT_POLICY_PEER_REFUSED".to_string();
             let mut failed_direct_payments = Vec::new();
             let mut failed_htlc_locks = Vec::new();
+            let ended_openings = evicted_txs
+                .iter()
+                .filter(|tx| matches!(tx, AccountTx::CrossPullLock { .. }))
+                .filter_map(|tx| Some((tx.cross_j_order_id()?.into(), OpeningRefusal::Refused)))
+                .collect();
             for tx in evicted_txs {
                 match tx {
                     AccountTx::DirectPayment { .. } => {
@@ -839,6 +848,7 @@ fn standalone_dispute_verdict(outcome: StandaloneInputOutcome) -> AccountInputVe
                 pending_frame_withdrawn: true,
                 failed_direct_payments,
                 failed_htlc_locks,
+                ended_openings,
             }
         }
         StandaloneInputOutcome::Rejected { reason } => {
@@ -920,10 +930,11 @@ fn incoming_verdict(account: &AccountConsensus, outcome: IncomingOutcome) -> Acc
             events,
             proof,
             signature,
+            ended_openings,
         } => AccountInputVerdict::FrameRefused {
-            target_repayment_prefix: false,
             events,
             signature,
+            ended_openings,
             input: Box::new(AccountInput {
                 envelope: outgoing_envelope(account),
                 kind: AccountInputKind::Dispute(proof.as_ref().clone()),

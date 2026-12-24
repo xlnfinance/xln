@@ -13,6 +13,7 @@ import type {
   AccountInput,
   AccountStateDomain,
 } from '../../types/account';
+import { requireCrossJurisdictionOpeningRefusal } from '../../extensions/cross-j/status';
 import { decodeAccountFrame } from './frame-validation';
 import { canonicalAccountDisputeConfig } from '../config/dispute-config';
 
@@ -171,13 +172,16 @@ export const decodeAccountInput = (value: unknown, code: string): AccountInput =
       requireExactBoundaryKeys(
         input,
         [...baseKeys, 'proposal'],
-        [...optionalBaseKeys, 'ack'],
+        [...optionalBaseKeys, 'ack', 'openingRefusal'],
         `${code}_FIELDS`,
       );
       return {
         ...base,
         kind,
         ...(input['ack'] === undefined ? {} : { ack: decodeAckFrame(input['ack'], `${code}_ACK`) }),
+        ...(input['openingRefusal'] === undefined ? {} : {
+          openingRefusal: requireCrossJurisdictionOpeningRefusal(input['openingRefusal'], `${code}_OPENING_REFUSAL`),
+        }),
         proposal: decodeFrameProposal(input['proposal'], `${code}_PROPOSAL`),
       };
     case 'dispute':

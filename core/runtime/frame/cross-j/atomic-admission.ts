@@ -4,6 +4,7 @@ import { keccak256, toUtf8Bytes } from 'ethers';
 import type { RuntimeReplica, RoutedEntityInput } from '../../types';
 import type { RuntimeEntityInputApplyResult } from '../../mempool/entity-inputs';
 import {
+  answerUnpairedOpenings,
   selectMatchedCrossJAccountInputPairs,
   selectPotentialCrossJAccountInputPairs,
 } from '../../delivery/topology/entity-routing';
@@ -203,8 +204,12 @@ export const admitAtomicCrossJAccountInputs = (
   inputs: readonly RoutedEntityInput[],
   isReplay: boolean,
 ): { inputs: RoutedEntityInput[]; pairs: CrossJSelection['pairs'] } => {
-  const coalescedInputs = coalesceExactAtomicProposalRetries(inputs);
-  const initial = selectMatchedCrossJAccountInputPairs(env, coalescedInputs);
+  const received = coalesceExactAtomicProposalRetries(inputs);
+  const matched = selectMatchedCrossJAccountInputPairs(env, received);
+  // The journal already holds the answers, so replay decides nothing again.
+  const answers = !isReplay && matched.rejectedLegs.length > 0;
+  const coalescedInputs = answers ? answerUnpairedOpenings(env, received, matched.rejectedLegs) : received;
+  const initial = answers ? selectMatchedCrossJAccountInputPairs(env, coalescedInputs) : matched;
   if (initial.pairs.length > 0) {
     runtimeLog.info('crossj.atomic_pair_admission', {
       inputCount: coalescedInputs.length,

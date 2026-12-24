@@ -32,9 +32,9 @@ pub use consensus::frame::hash::{
     unsupported_kind as unsupported_frame_tx_kind, wire_tx_value,
 };
 pub use consensus::incoming::apply::{
-    AckOutcome, CommittedFrameEvidence, HtlcEvidenceSecret, IncomingDeadlineViolation,
-    IncomingFrameSecurityContext, IncomingOutcome, ReceiverClock, SignedIncomingFrame,
-    apply_board_hanko_refresh, apply_incoming_ack, apply_incoming_ack_frame,
+    AckOutcome, CommittedFrameEvidence, EndedOpening, HtlcEvidenceSecret,
+    IncomingDeadlineViolation, IncomingFrameSecurityContext, IncomingOutcome, ReceiverClock,
+    SignedIncomingFrame, apply_board_hanko_refresh, apply_incoming_ack, apply_incoming_ack_frame,
     apply_incoming_ack_frame_with_authority, apply_incoming_ack_with_authority,
     apply_incoming_frame, apply_incoming_frame_after_precheck, apply_incoming_frame_with_authority,
     apply_standalone_dispute, classify_incoming_frame_without_mutation, counterparty_refresh_epoch,

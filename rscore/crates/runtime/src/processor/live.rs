@@ -782,8 +782,7 @@ impl ResidentRuntimeService {
                     let operator_key = self.j_submit_operator_key.ok_or_else(|| {
                         ResidentRuntimeServiceError::JSubmit("OPERATOR_KEY_MISSING".into())
                     })?;
-                    let response_deadline =
-                        next_response_deadline(&mut self.processor, &attempt)?;
+                    let response_deadline = next_response_deadline(&mut self.processor, &attempt)?;
                     let result = submit_committed_attempt(
                         self.processor.replica()?,
                         operator_key,
@@ -1205,8 +1204,8 @@ fn evidence_deadlines(
         return Ok(Vec::new());
     };
     let locks = xln_rscore_entity_kernel::locks_of_reveals(&slot.entity, batch).map_err(kernel)?;
-    let sources =
-        xln_rscore_entity_kernel::source_accounts_of_reveals(&slot.entity, batch).map_err(kernel)?;
+    let sources = xln_rscore_entity_kernel::source_accounts_of_reveals(&slot.entity, batch)
+        .map_err(kernel)?;
     let mut deadlines = if locks.is_empty() {
         Vec::new()
     } else {

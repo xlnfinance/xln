@@ -1233,6 +1233,7 @@ describe('audit fail-fast regressions', () => {
         [],
         1,
         [],
+        [],
       ),
     ).toThrow();
   });

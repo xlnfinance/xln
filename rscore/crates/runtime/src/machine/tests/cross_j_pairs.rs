@@ -97,12 +97,20 @@ fn a_leg_without_its_exact_sibling_never_reaches_account_consensus() {
     let mut crowded = source.clone();
     let repeated = crowded["entityTxs"][0].clone();
     crowded["entityTxs"].as_array_mut().unwrap().push(repeated);
+    // The answer to a lock must not carry the ACK beside it past its sibling.
+    let fixture: Value = serde_json::from_str(FIXTURE).expect("opening fixture");
+    let offered = &fixture["frames"][1]["canonicalEntityInputs"][1]["entityTxs"][0]["data"];
+    let mut beside_a_lock = source.clone();
+    let data = &mut beside_a_lock["entityTxs"][0]["data"];
+    data["kind"] = json!("ack_frame");
+    data["proposal"] = offered["proposal"].clone();
     for inputs in [
         vec![target.clone()],
         vec![without_marker(&source)],
         vec![target.clone(), later],
         vec![target.clone(), unknown],
         vec![target.clone(), crowded],
+        vec![beside_a_lock],
     ] {
         let (runtime, legs) = opened();
         let height = runtime.state.height;
@@ -154,23 +162,23 @@ fn a_successor_behind_an_ordinary_input_and_a_pair_waits_for_the_next_frame() {
     let at_hub = &fixture["frames"][2]["canonicalEntityInputs"];
     let payments = [0, 1].map(|i| payment(&at_user[i], &at_hub[i], 1));
     let hub = || runtime_from_initial(&fixture, "hub").unwrap();
-    let mut funding = run(runtime_from_initial(&fixture, "user").unwrap(), &payments);
-    let initial = relay_openings(&mut funding, &hub());
-    let mut funded = run(hub(), &initial);
-    let acks = relay_openings(&mut funded, &funding.replica);
+    let funding = run(runtime_from_initial(&fixture, "user").unwrap(), &payments);
+    let initial = relay_openings(&funding, &hub());
+    let funded = run(hub(), &initial);
+    let acks = relay_openings(&funded, &funding.replica);
     let credited = run(funding.replica, &acks);
     let open = || apply_fixture_frame(run(hub(), &initial).replica, &fixture["frames"][0]).unwrap();
-    let mut opened = open();
-    let pair = relay_openings(&mut opened, &credited.replica);
-    let mut answered = run(credited.replica, &pair);
-    let answers = relay_openings(&mut answered, &opened.replica);
+    let opened = open();
+    let pair = relay_openings(&opened, &credited.replica);
+    let answered = run(credited.replica, &pair);
+    let answers = relay_openings(&answered, &opened.replica);
     assert_eq!(answers.len(), 2);
     let credit = json!({"entityId": at_user[1]["entityId"], "signerId": at_user[1]["signerId"],
         "entityTxs": [{"type": "extendCredit", "data": {
             "counterpartyEntityId": at_hub[1]["entityId"], "tokenId": 1,
             "amount": {"__xlnType": "BigInt", "value": "1000001"}}}]});
-    let mut next = run(answered.replica, &[credit]);
-    let successor = relay_openings(&mut next, &opened.replica);
+    let next = run(answered.replica, &[credit]);
+    let successor = relay_openings(&next, &opened.replica);
     assert_eq!(successor.len(), 1);
     // A repeat of the user's committed payment is the ordinary input in front of the pair.
     let ordinary = initial
@@ -259,15 +267,15 @@ fn a_successor_behind_an_unmarked_pair_replays_in_its_recorded_frame() {
     let user = runtime_from_initial(&fixture, "user").unwrap();
     let mut opened_hub = opened().0;
     let opening = [at_user[0].clone(), at_user[1].clone()];
-    let mut answered = run(user, &opening);
-    let answers = relay_openings(&mut answered, &opened_hub);
+    let answered = run(user, &opening);
+    let answers = relay_openings(&answered, &opened_hub);
     assert_eq!(answers.len(), 2);
     let credit = json!({"entityId": at_user[1]["entityId"], "signerId": at_user[1]["signerId"],
         "entityTxs": [{"type": "extendCredit", "data": {
             "counterpartyEntityId": at_hub[1]["entityId"], "tokenId": 1,
             "amount": {"__xlnType": "BigInt", "value": "1000001"}}}]});
-    let mut next = run(answered.replica, &[credit]);
-    let mut successor = relay_openings(&mut next, &opened_hub);
+    let next = run(answered.replica, &[credit]);
+    let mut successor = relay_openings(&next, &opened_hub);
     assert_eq!(successor.len(), 1);
     // The repeated ACK is optional. Without it this is no second leg of the pair.
     successor[0]["entityTxs"][0]["data"]
@@ -480,46 +488,34 @@ fn wakes_around_a_pair_replay_identically() -> Result<(), RuntimeMachineError> {
     Ok(())
 }
 
-/// Use real signed Account inputs. A recovered source is the same exact
-/// proposal the durable projection emits beside a retried target.
-fn relay_openings(sent: &mut RuntimeApplyResult, recipient: &RuntimeReplica) -> Vec<Value> {
+/// Every signed Account input of a frame, addressed to the peer's signer.
+fn relay_openings(sent: &RuntimeApplyResult, recipient: &RuntimeReplica) -> Vec<Value> {
     let mut rows = Vec::new();
     for entity in &sent.outputs.entities {
-        let key = RuntimeEntityKey::new(entity.entity_id, &entity.signer_id).unwrap();
-        for output in &entity.local_entity_outputs {
-            let sibling = sent
-                .replica
-                .retained_source(&key, output)
-                .expect("retained source");
-            for (origin, output) in std::iter::once((key.clone(), output.clone())).chain(sibling) {
-                let sender = format!("0x{}", hex::encode(origin.entity_id));
-                for mut row in crate::processor::encode_local_entity_outputs(
-                    vec![output],
-                    &sender,
-                    &origin.signer_id,
-                )
+        let sender = format!("0x{}", hex::encode(entity.entity_id));
+        for mut row in crate::processor::encode_local_entity_outputs(
+            entity.local_entity_outputs.clone(),
+            &sender,
+            &entity.signer_id,
+        )
+        .unwrap()
+        {
+            if !row["entityTxs"]
+                .as_array()
                 .unwrap()
-                {
-                    if !row["entityTxs"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .any(|tx| tx["type"] == "accountInput")
-                    {
-                        continue;
-                    }
-                    let destination = recipient
-                        .state
-                        .e_replicas
-                        .keys()
-                        .find(|target| {
-                            row["entityId"] == format!("0x{}", hex::encode(target.entity_id))
-                        })
-                        .unwrap();
-                    row["signerId"] = json!(destination.signer_id);
-                    rows.push(row);
-                }
+                .iter()
+                .any(|tx| tx["type"] == "accountInput")
+            {
+                continue;
             }
+            let destination = recipient
+                .state
+                .e_replicas
+                .keys()
+                .find(|target| row["entityId"] == format!("0x{}", hex::encode(target.entity_id)))
+                .unwrap();
+            row["signerId"] = json!(destination.signer_id);
+            rows.push(row);
         }
     }
     rows
@@ -556,203 +552,334 @@ fn assert_opening_drained(runtime: &mut RuntimeReplica, inputs: &[Value]) {
     }
 }
 
+/// Each Account has one committed frame, so a refusal has a state to sign again. The Hub's pair is on its way.
+struct SentPair {
+    user: RuntimeReplica,
+    hub: RuntimeReplica,
+    pair: Vec<Value>,
+}
+
+fn sent_pair() -> SentPair {
+    let fixture = credit_fixture();
+    let at_user = &fixture["frames"][1]["canonicalEntityInputs"];
+    let at_hub = &fixture["frames"][2]["canonicalEntityInputs"];
+    let payments = [0, 1].map(|i| payment(&at_user[i], &at_hub[i], 1));
+    let hub = runtime_from_initial(&fixture, "hub").unwrap();
+    let funding = run(runtime_from_initial(&fixture, "user").unwrap(), &payments);
+    let initial = relay_openings(&funding, &hub);
+    let funded = run(hub, &initial);
+    let acks = relay_openings(&funded, &funding.replica);
+    let credited = run(funding.replica, &acks);
+    assert_eq!(credited.account_commits.len(), 2);
+    let opened = apply_fixture_frame(funded.replica, &fixture["frames"][0]).unwrap();
+    let pair = relay_openings(&opened, &credited.replica);
+    assert_eq!(pair.len(), 2, "opening proposals: {pair:?}");
+    let mut user = credited.replica;
+    // The user's own clock ends the permission in the same moment. Here the Accounts have to answer.
+    for state in user.state.e_replicas.values_mut() {
+        let crontab = state.entity.crontab.as_mut().expect("crontab");
+        crontab.hooks = ScheduledHookMap::restore(BTreeMap::new()).expect("no hooks");
+    }
+    SentPair {
+        user,
+        hub: opened.replica,
+        pair,
+    }
+}
+
+/// The reason that each Account input of the frame carries.
+fn refusals(result: &RuntimeApplyResult) -> Vec<&str> {
+    let frame = result.applied_frame.as_ref().expect("frame");
+    let rows = frame.entity_inputs.iter();
+    rows.map(|row| {
+        assert!(row.get(MARKER).is_none(), "a refused half travels alone");
+        let reason = row["entityTxs"][0]["data"]["openingRefusal"].as_str();
+        reason.expect("a refused half names its reason")
+    })
+    .collect()
+}
+
+fn assert_refused(answers: &[Value]) {
+    for answer in answers {
+        assert_eq!(answer["entityTxs"][0]["data"]["kind"], "dispute");
+        assert!(
+            answer.get(MARKER).is_none(),
+            "a refusal is no half of a pair"
+        );
+    }
+}
+
 /// TS: 'a pair opens for one day after its creation and is refused after it'. An old signed opening would let the Hub open
 /// the order at a price the user gave long ago. Once open, the order rests for as long as the user wants.
 #[test]
 fn a_pair_opens_for_one_day_and_is_refused_after_it() {
-    let fixture = credit_fixture();
-    // Commit height one on both Accounts before the Hub proposes the locks.
-    // A refusal needs that committed state to sign again.
-    let payments = [0, 1].map(|i| {
-        payment(
-            &fixture["frames"][1]["canonicalEntityInputs"][i],
-            &fixture["frames"][2]["canonicalEntityInputs"][i],
-            1,
-        )
-    });
-    let user = || run(runtime_from_initial(&fixture, "user").unwrap(), &payments);
     for late in [0, 1] {
-        let mut funding = user();
-        let hub = runtime_from_initial(&fixture, "hub").unwrap();
-        let initial = relay_openings(&mut funding, &hub);
-        let mut funded = run(hub, &initial);
-        assert_eq!(funded.account_commits.len(), 2);
-        let acks = relay_openings(&mut funded, &funding.replica);
-        assert_eq!(acks.len(), 2, "funding ACKs: {acks:?}");
-        let credited = run(funding.replica, &acks);
-        assert_eq!(credited.account_commits.len(), 2);
-        let mut opened = apply_fixture_frame(funded.replica, &fixture["frames"][0]).unwrap();
-        let pair = relay_openings(&mut opened, &credited.replica);
-        assert_eq!(pair.len(), 2, "opening proposals: {pair:?}");
+        let SentPair { user, hub, pair } = sent_pair();
         let lock = &pair[0]["entityTxs"][0]["data"]["proposal"]["frame"]["accountTxs"][0]["data"];
         let created_at = lock["route"]["createdAt"].as_u64().expect("createdAt");
         let now = created_at + 24 * 60 * 60 * 1_000 - 1 + late;
-        let mut answered = run_at(credited.replica, &pair, now);
-        assert_replay_matches_live(run(user().replica, &acks).replica, &answered).expect("replay");
-        let answers = relay_openings(&mut answered, &opened.replica);
+        let mut answered = run_at(user, &pair, now);
+        if late == 1 {
+            // Neither half was signed, so nothing is written before both are refused together.
+            assert!(answered.applied_frame.is_none());
+            answered = run_at(answered.replica, &[], now);
+            assert_eq!(refusals(&answered), ["too-late", "too-late"]);
+        }
+        assert_replay_matches_live(sent_pair().user, &answered).expect("replay");
+        let answers = relay_openings(&answered, &hub);
         assert_eq!(answers.len(), 2);
-        let mut hub = run_at(opened.replica, &answers, now);
+        let mut hub = run_at(hub, &answers, now);
         if late == 0 {
             assert_eq!(answered.account_commits.len(), 2);
             assert_eq!(hub.account_commits.len(), 2);
             continue;
         }
         assert!(answered.account_commits.is_empty());
-        assert!(answered.outputs.refused_source_context.is_none());
-        for answer in &answers {
-            assert_eq!(answer["entityTxs"][0]["data"]["kind"], "dispute");
-            assert!(
-                answer.get(MARKER).is_none(),
-                "a refusal is no half of a pair"
-            );
-        }
+        assert_refused(&answers);
         // A lock stranded in either Account queue would also be silent.
         assert_opening_drained(&mut answered.replica, &pair);
         assert_opening_drained(&mut hub.replica, &answers);
         assert!(hub.account_commits.is_empty());
-        assert!(relay_openings(&mut hub, &answered.replica).is_empty());
-        let mut next = run_at(hub.replica, &[], now + 60_000);
-        assert!(relay_openings(&mut next, &answered.replica).is_empty());
+        assert!(relay_openings(&hub, &answered.replica).is_empty());
+        let next = run_at(hub.replica, &[], now + 60_000);
+        assert!(relay_openings(&next, &answered.replica).is_empty());
+        // A late copy of the pair finds no permission any more. It gets the same signed answer, not a second one.
+        let again = run_at(answered.replica, &pair, now);
+        assert_eq!(refusals(&again), ["no-permission", "no-permission"]);
+        assert_eq!(relay_openings(&again, &next.replica), answers);
     }
 }
 
+/// The wallet refuses a lone half at once. The Hub takes it back and sends the other one alone, so that both Accounts
+/// are free again.
 #[test]
-fn credit_refused_target_replays_both_inputs_then_accepts_two_partial_repayments() {
-    target_repayment_case(
+fn a_lone_half_ends_the_order_on_both_sides() {
+    for lone in [0, 1] {
+        let SentPair { user, hub, pair } = sent_pair();
+        let first = run(user, &pair[lone..=lone]);
+        assert_eq!(refusals(&first), ["alone"]);
+        assert_replay_matches_live(sent_pair().user, &first).expect("replay");
+        let answer = relay_openings(&first, &hub);
+        assert_eq!(answer.len(), 1);
+        assert_refused(&answer);
+        let told = run(hub, &answer);
+        let other = relay_openings(&told, &first.replica);
+        assert_eq!(other.len(), 1);
+        assert_eq!(other[0]["entityId"], pair[1 - lone]["entityId"]);
+        let mut second = run(first.replica, &other);
+        assert_eq!(refusals(&second), ["refused"]);
+        let last = relay_openings(&second, &told.replica);
+        assert_eq!(last.len(), 1);
+        assert_refused(&last);
+        let mut hub = run(told.replica, &last);
+        assert_opening_drained(&mut second.replica, &pair);
+        assert_opening_drained(&mut hub.replica, &[answer, last].concat());
+        assert!(relay_openings(&hub, &second.replica).is_empty());
+    }
+}
+
+/// The Hub sends a half twice, and the second copy is late. Meanwhile the wallet signed a payment at the same height above
+/// its refusal, and the Hub took it. The copy gets the first answer again, and the payment commits once.
+#[test]
+fn a_late_copy_of_a_refused_half_leaves_the_payment_alone() {
+    for lone in [0, 1] {
+        let SentPair { user, hub, pair } = sent_pair();
+        let half = &pair[lone..=lone];
+        let first = run(user, half);
+        let answer = relay_openings(&first, &hub);
+        assert_eq!(answer.len(), 1);
+        let paid = run(first.replica, &[payment(&half[0], &answer[0], 1)]);
+        let sent = relay_openings(&paid, &hub);
+        assert_eq!(sent.len(), 1);
+        let taken_back = run(hub, &answer);
+        let taken = run(taken_back.replica, &sent);
+        assert_eq!(taken.account_commits.len(), 1);
+
+        let again = run(paid.replica, half);
+        assert_eq!(refusals(&again), ["no-permission"]);
+        assert!(relay_openings(&again, &taken.replica).contains(&answer[0]));
+        assert!(again.account_commits.is_empty());
+        let ack = relay_openings(&taken, &again.replica);
+        assert_eq!(run(again.replica, &ack).account_commits.len(), 1);
+    }
+}
+
+/// The wallet cannot sign a half that does not follow its head. That is no refusal: the pair is dropped, and opens when it
+/// comes again with the ACK that was missing.
+#[test]
+fn a_pair_above_the_head_waits_and_opens_later() {
+    let fixture = credit_fixture();
+    let at_user = &fixture["frames"][1]["canonicalEntityInputs"];
+    let at_hub = &fixture["frames"][2]["canonicalEntityInputs"];
+    let payments = [0, 1].map(|i| payment(&at_user[i], &at_hub[i], 1));
+    let hub = runtime_from_initial(&fixture, "hub").unwrap();
+    let funding = run(runtime_from_initial(&fixture, "user").unwrap(), &payments);
+    let initial = relay_openings(&funding, &hub);
+    let funded = run(hub, &initial);
+    let opened = apply_fixture_frame(funded.replica, &fixture["frames"][0]).unwrap();
+    let pair = relay_openings(&opened, &funding.replica);
+    let without_ack = pair.iter().map(|half| {
+        let mut half = half.clone();
+        let data = half["entityTxs"][0]["data"].as_object_mut().unwrap();
+        assert!(data.remove("ack").is_some());
+        half
+    });
+    let roots = entity_roots(&funding.replica);
+    let waiting = run(funding.replica, &without_ack.collect::<Vec<_>>());
+    assert!(waiting.applied_frame.is_none());
+    assert!(waiting.replica.mempool.is_empty());
+    assert_eq!(entity_roots(&waiting.replica), roots);
+    let answered = run(waiting.replica, &pair);
+    let answers = relay_openings(&answered, &opened.replica);
+    assert_eq!(answers.len(), 2);
+    assert_eq!(run(opened.replica, &answers).account_commits.len(), 2);
+}
+
+/// Transport can deliver one envelope twice. Two copies of a pair are still that pair, and it opens once.
+#[test]
+fn two_copies_of_one_envelope_open_one_order() {
+    let fixture = credit_fixture();
+    let inputs = fixture["frames"][1]["canonicalEntityInputs"].as_array();
+    let pair = inputs.expect("opening pair");
+    let user = || runtime_from_initial(&fixture, "user").unwrap();
+    let answered = run(user(), &[pair.clone(), pair.clone()].concat());
+    assert_eq!(answered.account_commits.len(), 2);
+    let journalled = &answered
+        .applied_frame
+        .as_ref()
+        .expect("frame")
+        .entity_inputs;
+    assert_eq!(journalled, pair);
+    assert_replay_matches_live(user(), &answered).expect("replay");
+}
+
+/// Both answers are lost, and the Hub sends the pair again. A committed half gets its ACK again, also without its partner:
+/// it moves nothing any more, and refusing it would end an open order.
+#[test]
+fn a_committed_half_gets_its_ack_again() {
+    let SentPair { user, hub, pair } = sent_pair();
+    let signed = run(user, &pair);
+    assert_eq!(signed.account_commits.len(), 2);
+    let again = run(signed.replica, &pair);
+    assert!(again.account_commits.is_empty());
+    let acks = relay_openings(&again, &hub);
+    let alone = run(again.replica, &pair[..1]);
+    assert!(alone.account_commits.is_empty());
+    let ack = relay_openings(&alone, &hub);
+    assert_eq!(ack.len(), 1);
+    assert!(acks.contains(&ack[0]));
+    assert_eq!(run(hub, &acks).account_commits.len(), 2);
+}
+
+/// Only a wallet that broke the rule signs one half and refuses the other. The Hub commits what was signed and gives it
+/// back in full. A wallet that holds the target lock never lets the source lock go alone.
+#[test]
+fn a_hub_commits_a_signed_half_of_an_ended_order_and_gives_it_back() {
+    let SentPair { user, hub, pair } = sent_pair();
+    let is_source = |half: &Value| {
+        let frame = &half["entityTxs"][0]["data"]["proposal"]["frame"];
+        frame["accountTxs"][0]["data"]["leg"] == "source"
+    };
+    let source = pair.iter().position(is_source).expect("source half");
+    let refused = run(sent_pair().user, &pair[1 - source..=1 - source]);
+    let refusal = relay_openings(&refused, &hub);
+    let signed = run(user, &pair);
+    let acks = relay_openings(&signed, &hub);
+    let ack = acks
+        .iter()
+        .find(|ack| ack["entityTxs"][0]["data"]["fromEntityId"] == pair[source]["entityId"])
+        .expect("signed source half");
+    let ended = run(hub, &refusal);
+    assert!(ended.account_commits.is_empty());
+    let returned = run(ended.replica, &[without_marker(ack)]);
+    assert_eq!(returned.account_commits.len(), 1);
+    let closing = relay_openings(&returned, &signed.replica);
+    assert_eq!(closing.len(), 1);
+    assert!(closing[0].get(MARKER).is_none());
+    let data = &closing[0]["entityTxs"][0]["data"];
+    assert_eq!(data["openingRefusal"], "refused");
+    let close = &data["proposal"]["frame"]["accountTxs"][0];
+    assert_eq!(close["type"], "cross_pull_close");
+    assert_eq!(close["data"]["binary"], "0x");
+    let kept = run(signed.replica, &closing);
+    assert!(
+        kept.applied_frame.is_none(),
+        "the target lock is still here"
+    );
+}
+
+#[test]
+fn a_target_half_above_the_own_limit_refuses_the_whole_pair() {
+    refused_pair_case(
         &credit_fixture(),
         |result, _| result.replica,
         |result, _| result.replica,
     );
 }
 
-pub(crate) fn credit_fixture() -> Value {
-    serde_json::from_str(FIXTURE).unwrap()
-}
-
-/// Each side can resume from its own journal at the refusal boundary.
-/// Independent counterexamples and the in-memory replay stay outside those journals.
-pub(crate) fn target_repayment_case(
+/// The own credit limit refuses the target half. The source half was fine, but nothing of a pair is signed alone, so both
+/// are refused for that reason. Each side can resume from its own journal.
+pub(crate) fn refused_pair_case(
     fixture: &Value,
     mut user_step: impl FnMut(RuntimeApplyResult, bool) -> RuntimeReplica,
     mut hub_step: impl FnMut(RuntimeApplyResult, bool) -> RuntimeReplica,
 ) {
-    let target = &fixture["frames"][1]["canonicalEntityInputs"][0];
-    let hub_target = &fixture["frames"][2]["canonicalEntityInputs"][0];
-    let policy = json!({"entityId":target["entityId"],"signerId":target["signerId"],
+    let at_user = &fixture["frames"][1]["canonicalEntityInputs"];
+    let at_hub = &fixture["frames"][2]["canonicalEntityInputs"];
+    let policy = json!({"entityId":at_user[0]["entityId"],"signerId":at_user[0]["signerId"],
     "entityTxs":[{"type":"setAccountCreditPolicy","data":{
-        "counterpartyEntityId":hub_target["entityId"],"usdCreditLimitMinor":null,
+        "counterpartyEntityId":at_hub[0]["entityId"],"usdCreditLimitMinor":null,
         "tokenHardLimits":{"1":{"__xlnType":"BigInt","value":"900"}}
     }}]});
-    let user = || {
-        run(
-            runtime_from_initial(fixture, "user").unwrap(),
-            std::slice::from_ref(&policy),
-        )
+    let start = || {
+        let user = runtime_from_initial(fixture, "user").unwrap();
+        run(user, &[policy.clone(), payment(&at_user[1], &at_hub[1], 1)])
     };
-    let mut hub = run(
-        runtime_from_initial(fixture, "hub").unwrap(),
-        &[payment(hub_target, target, 900)],
-    );
-    let before = user_step(user(), false);
-    let initial = relay_openings(&mut hub, &before);
-    let mut credited = run(before, &initial);
-    let replay = run(user().replica, &initial).replica;
-    let ack = relay_openings(&mut credited, &hub.replica);
-    let funded = run(hub_step(hub, false), &ack);
-    assert_eq!(funded.account_commits.len(), 1);
-    let mut opened = apply_fixture_frame(hub_step(funded, false), &fixture["frames"][0]).unwrap();
-    let pair = relay_openings(&mut opened, &credited.replica);
+    let hub = runtime_from_initial(fixture, "hub").unwrap();
+    let mut funding = vec![payment(&at_hub[0], &at_user[0], 900)];
+    let paying = start();
+    funding.extend(relay_openings(&paying, &hub));
+    let funded = run(hub, &funding);
+    let user = user_step(paying, false);
+    let initial = relay_openings(&funded, &user);
+    let credited = run(user, &initial);
+    let hub = hub_step(funded, false);
+    let acks = relay_openings(&credited, &hub);
+    let funded = run(hub, &acks);
+    let hub = hub_step(funded, false);
+    let opened = apply_fixture_frame(hub, &fixture["frames"][0]).unwrap();
+    let user = user_step(credited, false);
+    let pair = relay_openings(&opened, &user);
     assert_eq!(pair.len(), 2);
-    let roots = entity_roots(&credited.replica);
-    let mut refused = run(user_step(credited, false), &pair);
+
+    let roots = entity_roots(&user);
+    let judged = run(user, &pair);
+    assert!(judged.applied_frame.is_none());
+    assert_eq!(entity_roots(&judged.replica), roots);
+    let refused = run(user_step(judged, false), &[]);
+    assert_eq!(refusals(&refused), ["above-limit", "above-limit"]);
+    let halves = &refused.applied_frame.as_ref().expect("frame").entity_inputs;
+    let first = &halves[0]["entityTxs"][0]["data"]["proposal"]["frame"]["accountTxs"][0]["data"];
+    assert_eq!(first["leg"], "source");
     assert!(refused.account_commits.is_empty());
-    assert!(refused.outputs.refused_source_context.is_some());
-    assert_eq!(refused.outputs.entities.len(), 1);
-    assert_eq!(
-        refused.applied_frame.as_ref().unwrap().entity_inputs.len(),
-        2
-    );
-    let mut replay = assert_replay_matches_live(replay, &refused).unwrap();
-    let signed_source = pair
-        .iter()
-        .find(|row| {
-            row["entityTxs"][0]["data"]["proposal"]["frame"]["accountTxs"][0]["data"]["leg"]
-                == "source"
-        })
-        .expect("source");
-    let mut hub = hub_step(opened, false);
-    for height in [2, 3] {
-        let rejection = relay_openings(&mut refused, &hub);
-        assert_eq!(rejection.len(), 1);
-        assert_eq!(rejection[0]["entityTxs"][0]["data"]["kind"], "dispute");
-        // Try the signed payment before the refusal. LEFT still owns the
-        // opening, so no account can make progress on that input alone.
-        let mut pay = run(
-            user_step(refused, true),
-            &[payment(target, hub_target, 450)],
-        );
-        replay = assert_replay_matches_live(replay, &pay).unwrap();
-        let repayment = relay_openings(&mut pay, &hub);
-        assert_eq!(repayment.len(), 1);
-        let premature = run(hub, &repayment);
-        assert!(premature.account_commits.is_empty());
-        let holding = run(hub_step(premature, false), &rejection);
-        assert!(holding.account_commits.is_empty());
-        let mut holding = hub_step(holding, true);
-        if height == 2 {
-            for overpay in [false, true] {
-                let mut request = payment(target, hub_target, if overpay { 901 } else { 1 });
-                if !overpay {
-                    request["entityTxs"]
-                        .as_array_mut()
-                        .unwrap()
-                        .push(payment(target, hub_target, 899)["entityTxs"][0].clone());
-                }
-                let mut other = run(
-                    run(run(user().replica, &initial).replica, &pair).replica,
-                    &[request],
-                );
-                let messages = relay_openings(&mut other, &holding);
-                assert_eq!(messages.len(), 1);
-                assert_eq!(
-                    messages[0]["entityTxs"][0]["data"]["proposal"]["frame"]["accountTxs"]
-                        .as_array()
-                        .unwrap()
-                        .len(),
-                    if overpay { 1 } else { 2 }
-                );
-                let unchanged = run(holding, &messages);
-                assert!(unchanged.account_commits.is_empty());
-                holding = hub_step(unchanged, false);
-            }
-        }
-        let mut retry = run(holding, &repayment);
-        assert_eq!(retry.account_commits.len(), 1);
-        assert_eq!(retry.account_commits[0].frame_height, height);
-        let resend = relay_openings(&mut retry, &pay.replica);
-        assert_eq!(resend.len(), 2);
-        assert!(resend.contains(signed_source));
-        refused = run(user_step(pay, false), &resend);
-        replay = assert_replay_matches_live(replay, &refused).unwrap();
-        assert!(
-            refused
-                .account_commits
-                .iter()
-                .any(|commit| commit.state_hash == retry.account_commits[0].state_hash)
-        );
-        hub = hub_step(retry, false);
-        if height == 2 {
-            assert_eq!(refused.account_commits.len(), 1);
-            assert!(refused.outputs.refused_source_context.is_some());
-            assert_eq!(entity_roots(&refused.replica)[0], roots[0]);
-        }
-    }
-    assert!(refused.outputs.refused_source_context.is_none());
-    assert_eq!(refused.account_commits.len(), 3);
-    let acks = relay_openings(&mut refused, &hub);
-    assert_eq!(acks.len(), 2);
-    let final_hub = run(hub, &acks);
-    assert_eq!(final_hub.account_commits.len(), 2);
-    user_step(refused, false);
-    hub_step(final_hub, false);
+    let replay = run(start().replica, &initial).replica;
+    assert_replay_matches_live(replay, &refused).expect("replay");
+
+    let hub = hub_step(opened, false);
+    let answers = relay_openings(&refused, &hub);
+    assert_eq!(answers.len(), 2);
+    assert_refused(&answers);
+    let withdrawn = run(hub, &answers);
+    assert!(withdrawn.account_commits.is_empty());
+    let mut user = user_step(refused, true);
+    assert_opening_drained(&mut user, &pair);
+    assert!(relay_openings(&withdrawn, &user).is_empty());
+    let mut hub = hub_step(withdrawn, true);
+    assert_opening_drained(&mut hub, &answers);
+    let next = run_at(hub, &[], 70_000);
+    assert!(relay_openings(&next, &user).is_empty());
+}
+
+pub(crate) fn credit_fixture() -> Value {
+    serde_json::from_str(FIXTURE).unwrap()
 }

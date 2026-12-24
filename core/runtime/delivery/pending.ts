@@ -16,7 +16,7 @@ import { LIMITS } from '../../config/constants';
 import { createStructuredLogger } from '../../support/logger';
 
 import { getEffectiveEntityInputTxs } from '../../entity/consensus/output/envelope';
-import { accountInputAck, accountInputProposal } from '../../account/consensus/flush';
+import { accountInputAck, accountInputOpeningRefusal, accountInputProposal } from '../../account/consensus/flush';
 import {
   deliveryAccepted,
   deliveryDeferred,
@@ -39,7 +39,7 @@ const pendingOutboxLog = createStructuredLogger('runtime.outbox');
 
 const isCrossJAdmissionProposal = (output: RoutedEntityInput): boolean =>
   getEffectiveEntityInputTxs(output).some(tx => {
-    if (tx.type !== 'accountInput') return false;
+    if (tx.type !== 'accountInput' || accountInputOpeningRefusal(tx.data) !== undefined) return false;
     const proposal = accountInputProposal(tx.data);
     return Boolean(
       proposal?.frame.accountTxs.some(

@@ -400,6 +400,7 @@ mod tests {
             state_hash: proposed.state_hash,
             frame_hanko: Some(proposed.hanko),
             dispute: None,
+            opening_refusal: None,
         };
         let (rows, root) = stored(&[record(peer_entity_id, board_hash)]);
         let board_state = restore(&rows, root).expect("checkpoint board records");

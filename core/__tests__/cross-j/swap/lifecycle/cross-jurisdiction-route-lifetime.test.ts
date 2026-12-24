@@ -347,7 +347,10 @@ describe('the life of a cross-chain order in Entity state', () => {
     addReplica(env, user, sourceSigner);
     const authorize = (route: CrossJurisdictionSwapRoute): Promise<{ skippedError?: string; newState: EntityState }> =>
       applyEntityTx(env, user, { type: 'prepareCrossJurisdictionSwap', data: { route } });
-    expect((await authorize(fixture.intent('fresh'))).newState.crossJurisdictionAuthorizations?.has('fresh')).toBe(true);
+    const { newState: authorized } = await authorize(fixture.intent('fresh'));
+    expect(authorized.crossJurisdictionAuthorizations?.has('fresh')).toBe(true);
+    // The Hub may never present the order, so the permission ends by the clock of the user.
+    expect(authorized.crontabState?.hooks.get('cross-j-route:fresh')?.triggerAt).toBe(ROUTE_END);
 
     for (const status of ['resting', 'cancelled'] as const) {
       storeCrossJurisdictionRoute(user, { ...fixture.resting(status), status });

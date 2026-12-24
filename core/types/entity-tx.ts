@@ -2,7 +2,7 @@ import type { JurisdictionEventData } from './jurisdiction-events';
 import type { JHistoryAnchorClaimData } from '../jurisdiction/machine/j-event-range-validation';
 import type { JHistoryAnchorValues } from '../jurisdiction/machine/state-anchor/proven-values-root';
 import type { AccountInput, AccountState, AccountStateDomain, SettlementOp } from './account';
-import type { CrossJurisdictionSwapRoute } from './cross-jurisdiction';
+import type { CrossJurisdictionOpeningRefusal, CrossJurisdictionSwapRoute } from './cross-jurisdiction';
 import type { LendingTermId } from './finance/lending';
 import type { ProposalAction } from '../entity/types';
 import type { PaymentDeliveryMode } from './finance/payment';
@@ -345,6 +345,8 @@ type EntityTxPayload =
       data: {
         orderId: string;
         cancelRemainder?: boolean;
+        /** From the sibling Entity of the same user or Hub: the order did not open there. */
+        openingRefusal?: CrossJurisdictionOpeningRefusal;
       };
     }
   | {

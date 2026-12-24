@@ -329,7 +329,8 @@ fn settlement(workspace: &V) -> Result<V, StateError> {
         (
             "cancellable".into(),
             V::Bool(
-                settlement_is_unsigned(workspace).map_err(StateError::SettlementWorkspaceCorrupt)?,
+                settlement_is_unsigned(workspace)
+                    .map_err(StateError::SettlementWorkspaceCorrupt)?,
             ),
         ),
     ]);

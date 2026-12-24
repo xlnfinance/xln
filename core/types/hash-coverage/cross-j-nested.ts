@@ -1,4 +1,5 @@
 import type {
+  CrossJurisdictionOpeningRefusal,
   CrossJurisdictionPullBinding,
   CrossJurisdictionPullLeg,
   CrossJurisdictionRevealWitness,
@@ -18,6 +19,16 @@ export const CROSS_JURISDICTION_SWAP_STATUSES = [
   'settled',
   'cancelled',
 ] as const satisfies readonly CrossJurisdictionSwapStatus[];
+
+export const CROSS_J_OPENING_REFUSALS = [
+  'no-permission',
+  'too-late',
+  'alone',
+  'invalid',
+  'no-money',
+  'above-limit',
+  'refused',
+] as const satisfies readonly CrossJurisdictionOpeningRefusal[];
 
 export const HASHABLE_CROSS_J_SWAP_LEG_FIELDS = [
   'jurisdiction',
@@ -67,6 +78,7 @@ export const HASHABLE_CROSS_J_SWAP_ROUTE_FIELDS = [
   'targetRegistryFillRatio',
   'sourceReveal',
   'status',
+  'openingRefusal',
   'createdAt',
   'updatedAt',
 ] as const satisfies readonly (keyof CrossJurisdictionSwapRoute)[];
@@ -74,6 +86,7 @@ export const HASHABLE_CROSS_J_SWAP_ROUTE_FIELDS = [
 export type CrossJNestedFieldCoverage = [
   AssertNever<Exclude<CrossJurisdictionSwapStatus, (typeof CROSS_JURISDICTION_SWAP_STATUSES)[number]>>,
   AssertNever<Exclude<(typeof CROSS_JURISDICTION_SWAP_STATUSES)[number], CrossJurisdictionSwapStatus>>,
+  AssertNever<Exclude<CrossJurisdictionOpeningRefusal, (typeof CROSS_J_OPENING_REFUSALS)[number]>>,
   AssertNever<FieldGap<CrossJurisdictionSwapLeg, typeof HASHABLE_CROSS_J_SWAP_LEG_FIELDS>>,
   AssertNever<FieldGap<CrossJurisdictionPullLeg, typeof HASHABLE_CROSS_J_PULL_LEG_FIELDS>>,
   AssertNever<FieldGap<CrossJurisdictionPullBinding, typeof HASHABLE_CROSS_J_PULL_BINDING_FIELDS>>,

@@ -87,7 +87,7 @@ test('review 2: target hub refuses registration of different ladders', async () 
   expect(readEntityFrameEvents(result.newState)).toEqual([{ type: 'status', message: `❌ Cross-j register ${route.orderId} rejected before Account queue: Cross-j pull ladders do not match` }]);
 });
 
-test('an opening counts queued openings, and one that lost its capacity holds back no other work', async () => {
+test('an opening counts queued openings, and one that lost its capacity ends and holds back no other work', async () => {
   const { state, env } = context('sourceHub');
   const target = context('targetHub').state;
   addReplica(env, state, addr('32'));
@@ -126,11 +126,14 @@ test('an opening counts queued openings, and one that lost its capacity holds ba
   const opening = account.mempool.slice(0, 1);
   expect(selectCrossJOpeningAccountProposalTxs(env, state, account)).toEqual(opening);
   putTestAccountDelta(account, { ...funded, leftCreditLimit: 0n });
-  expect(selectCrossJOpeningAccountProposalTxs(env, state, account)).toEqual([work]);
+  // An ordinary proposal drops the lock and ends the order. The other half stays queued until it hears of that.
+  expect(selectCrossJOpeningAccountProposalTxs(env, state, account)).toBeUndefined();
   expect(selectCrossJOpeningAccountProposalTxs(env, target, target.accounts.get(entity('04'))!)).toEqual([work]);
-  await proposeAccountFrame(consensus, account, 1000, 0);
+  expect(await proposeAccountFrame(consensus, account, 1000, 0)).toMatchObject({
+    endedOpenings: [{ orderId: 'first', reason: 'no-money' }],
+  });
   expect(account.pendingFrame?.accountTxs).toEqual([work]);
-  expect(account.mempool).toEqual(opening);
+  expect(account.mempool).toEqual([]);
 });
 
 test('a waiting opening beside a full lock table is not work, and no leg goes while its sibling has a chain event to apply', async () => {
@@ -280,7 +283,7 @@ test('an order that no Account accepts is refused before the hub stores it', asy
   }
 });
 
-test('an opening waits while its Account has no free pull or offer place', async () => {
+test('an opening waits for no free pull or offer place of its own Account, and waits while its sibling has none', async () => {
   const { state, env } = context('sourceHub');
   const target = context('targetHub').state;
   addReplica(env, state, addr('32'));
@@ -303,14 +306,15 @@ test('an opening waits while its Account has no free pull or offer place', async
     const pulls = account.state.pulls;
     const full = Array.from({ length: LIMITS.MAX_ACCOUNT_CROSS_J_SWAP_OFFERS }, (_, index) => [`pull-${index}`, pull]);
     account.state.pulls = new Map(full as never) as unknown as typeof pulls;
-    expect(selected()).toBeNull();
+    // An ordinary proposal drops a lock without a place. One whose sibling has none stays queued until it hears of that.
+    expect(selected()).toBe(account === source ? undefined : null);
     account.state.pulls = pulls;
     expect(selected()).toEqual(opening);
   }
 
   const offers = source.state.swapOffers;
   source.state.swapOffers = new Map([['review-route', {}]]) as unknown as typeof offers;
-  expect(selected()).toBeNull();
+  expect(selected()).toBeUndefined();
   source.state.swapOffers = offers;
   expect(selected()).toEqual(opening);
 });

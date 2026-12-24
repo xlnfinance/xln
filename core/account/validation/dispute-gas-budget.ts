@@ -1,6 +1,5 @@
 import { summarizeCanonicalProofFootprint } from '../../protocol/dispute/proof-builder';
 import { BLOCKCHAIN } from '../../config/constants';
-import type { AccountTxRejection } from '../tx/apply-types';
 import type { AccountState, AccountTx } from '../../types/account';
 
 /** Admission charge for the pinned stock proof program, not eth_estimateGas.
@@ -68,10 +67,3 @@ export const disputeGasAdmissionError = (
   }
   return `ACCOUNT_DISPUTE_GAS_BUDGET_EXCEEDED:${after}/${ACCOUNT_DISPUTE_GAS_BUDGET}`;
 };
-
-/** Cross-j opening work already belongs to a paired Entity cohort. Keep it
- * queued until other obligations resolve; dropping one leg loses the cohort.
- * No over-budget candidate is signed while waiting.
- */
-export const disputeGasOpeningDeferred = (tx: AccountTx, rejection: AccountTxRejection): boolean =>
-  tx.type === 'cross_pull_lock' && rejection.kind === 'dispute_gas_budget_exceeded';

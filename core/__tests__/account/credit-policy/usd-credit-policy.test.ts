@@ -1350,7 +1350,7 @@ describe('USD creditor credit policy', () => {
     ).toThrow('ACCOUNT_CREDIT_POLICY_STALE_REVISION');
   });
 
-  test('RC10: rejects incoming cross_pull_lock above USD cap without signing a refusal proof', async () => {
+  test('RC10: refuses an incoming cross_pull_lock above the USD cap with the unchanged state signed again', async () => {
     const env = createEmptyEnv('rc10-cross-pull-lock');
     installProofJurisdiction(env);
     const leftAccount = makeAccount(LEFT, [makeDelta(1, { rightCreditLimit: 200n * ONE_USDC })], 1);
@@ -1433,9 +1433,12 @@ describe('USD creditor credit policy', () => {
       owningEntityIsHub: true,
       verifyHanko: ctx.verifyHanko,
     };
-    const res = await applyAccountInput(ctx, forkAccountReplicaShell(leftAccount), inbound, security);
-    expect(res.ok).toBe(false);
-    expect(accountInputPeerRejectionCode(res)).toBe('ACCOUNT_INPUT_LOCAL_CREDIT_POLICY_REJECTED');
+    // Without a signed answer the lock would stay pending at its sender for ever.
+    expect(await applyAccountInput(ctx, forkAccountReplicaShell(leftAccount), inbound, security)).toMatchObject({
+      ok: true,
+      endedOpenings: [{ orderId: route.orderId, reason: 'above-limit' }],
+      response: { kind: 'dispute', disputeHanko: { proofNonce: 2 } },
+    });
   });
 
   test('RC10: catches per-tx intermediate risk increase in [swap_resolve, direct_payment]', async () => {

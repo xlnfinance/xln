@@ -1,14 +1,16 @@
-import type { AccountDisputeHanko, AccountFrame, AccountInput, AccountReplica, AccountTx } from '../../../types/account';
+import type { AccountFrame, AccountInput, AccountReplica, AccountTx } from '../../../types/account';
 import {
-  isClockCreditRefusableAccountTx, isCreditRefusableAccountTx, isolatedTargetPull, isTargetRepayment,
+  isClockCreditRefusableAccountTx, isCreditRefusableAccountTx, isCrossJOpeningAccountTx,
 } from '../dispute/deadline-policy';
 import { HEAVY_LOGS } from '../../../support/debug-flags';
 import { createStructuredLogger, shortHash, shortId } from '../../../support/logger';
 import { isLeftEntity } from '../../utils';
 import { accountInputAck, accountInputProposal } from '../flush';
 import { prependUniqueMempoolTxs } from '../helpers';
+import { endedOpenings as openingsOf } from '../opening-refusal';
 import type {
   AccountCommittedFrame,
+  AccountEndedOpening,
   AccountFailedDirectPayment,
   AccountFailedHtlcLock,
   AccountRefusedTransaction,
@@ -97,32 +99,12 @@ export const handleUnmatchedAck = (
   );
 };
 
-// A refusal at n+1 alone cannot end the hub's pending opening at n.
-// Let a subsequent RIGHT payment reach full replay only when it returns
-// existing credit on this very token. The usual proof and state-root
-// checks still run before any rollback or mutation of the pending frame.
-const canReplayTargetRepayment = (
-  account: AccountReplica,
-  pending: AccountFrame,
-  received: AccountFrame,
-  proof: AccountDisputeHanko | undefined,
-): boolean => {
-  const pull = isolatedTargetPull(pending);
-  const n = account.currentDisputeProofNonce;
-  if (!pull || !proof?.hanko || proof.proposerIsLeft || n === undefined
-    || account.state.settlementWorkspace?.nonceAtSign !== undefined
-    || !account.counterpartyDisputeProofHanko || !account.counterpartyDisputeProofProposerIsLeft
-    || account.counterpartyDisputeProofNonce !== n + 1 || proof.proofNonce <= n + 1) return false;
-  return isTargetRepayment(account.state, pull.tokenId, received);
-};
-
 export const resolveSameHeightIncomingFrame = (
   account: AccountReplica,
   receivedFrame: AccountFrame,
   receivedFrameHash: string,
   events: string[],
   committedFrames: AccountCommittedFrame[],
-  proof?: AccountDisputeHanko,
 ): HandleAccountInputResult | true | undefined => {
   if (!account.pendingFrame || receivedFrame.height !== account.pendingFrame.height) {
     return undefined;
@@ -149,7 +131,7 @@ export const resolveSameHeightIncomingFrame = (
       isLeft: localIsLeft,
     });
   }
-  if (localIsLeft && !canReplayTargetRepayment(account, account.pendingFrame, receivedFrame, proof)) {
+  if (localIsLeft) {
     events.push(`📤 LEFT-WINS: Ignored RIGHT's frame ${receivedFrame.height} ` + `(waiting for their ACK)`);
     countOp('account.collision.leftWins');
     collisionLog.debug('frame.left_wins_ignored', {
@@ -195,7 +177,7 @@ export const rollbackPendingFrame = (account: AccountReplica, events: string[]):
   account.rollbackCount += 1;
 };
 
-/** Drop peer-refused credit intents while restoring any non-credit txs to the head of mempool. */
+/** Drop peer-refused openings and credit intents while restoring any other txs to the head of mempool. */
 export const evictRefusedPendingFrame = (
   account: AccountReplica,
   events: string[],
@@ -204,18 +186,22 @@ export const evictRefusedPendingFrame = (
   failedDirectPayments: AccountFailedDirectPayment[];
   failedHtlcLocks: AccountFailedHtlcLock[];
   refusedTransactions: AccountRefusedTransaction[];
+  endedOpenings: AccountEndedOpening[];
 } => {
   const failedDirectPayments: AccountFailedDirectPayment[] = [];
   const failedHtlcLocks: AccountFailedHtlcLock[] = [];
   const refusedTransactions: AccountRefusedTransaction[] = [];
-  if (!account.pendingFrame) return { failedDirectPayments, failedHtlcLocks, refusedTransactions };
+  if (!account.pendingFrame) return { failedDirectPayments, failedHtlcLocks, refusedTransactions, endedOpenings: [] };
   const { height, accountTxs } = account.pendingFrame;
+  const endedOpenings = openingsOf(accountTxs, 'refused');
   const restoredTxs: AccountTx[] = [];
   for (const tx of accountTxs) {
     if (tx.type === 'direct_payment') {
       failedDirectPayments.push({ data: tx.data, reason });
     } else if (tx.type === 'htlc_lock') {
       failedHtlcLocks.push({ hashlock: tx.data.hashlock, reason });
+    } else if (isCrossJOpeningAccountTx(tx)) {
+      continue;
     } else if (isCreditRefusableAccountTx(tx) || isClockCreditRefusableAccountTx(tx)) {
       refusedTransactions.push({ tx, reason });
     } else {
@@ -233,7 +219,7 @@ export const evictRefusedPendingFrame = (
   delete account.pendingAccountInput;
   delete account.lastRollbackFrameHash;
   account.rollbackCount += 1;
-  return { failedDirectPayments, failedHtlcLocks, refusedTransactions };
+  return { failedDirectPayments, failedHtlcLocks, refusedTransactions, endedOpenings };
 };
 
 export const applySameHeightIncomingFrameRollback = (
@@ -243,8 +229,7 @@ export const applySameHeightIncomingFrameRollback = (
   events: string[],
 ): void => {
   /*
-   * RIGHT yields to LEFT. A refused target opening also yields to a
-   * newer certified repayment. The original proposal never became bilateral,
+   * RIGHT yields to LEFT. The original proposal never became bilateral,
    * so it lacks the counterparty Hanko required for on-chain enforcement.
    * Restore its intentions once so they can be proposed above the accepted
    * LEFT frame.

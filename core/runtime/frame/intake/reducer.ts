@@ -178,21 +178,21 @@ const applyRuntimeEntityBatch = async (
       rejectedEntityIds: rejection.entityIds,
       detail: rejection.detail,
     };
-    if (rejection.code === 'CROSS_J_ACCOUNT_PAIR_HEIGHT_CONTESTED'
-      || rejection.code === 'CROSS_J_ACCOUNT_PAIR_REFUSED') {
-      // Neither a collision nor an authenticated refusal is a protocol fault.
+    if (rejection.code === 'CROSS_J_ACCOUNT_PAIR_HEIGHT_CONTESTED') {
+      // Both sides proposed at once: no protocol fault.
       env.info('network', rejection.code, evidence);
     } else {
       env.warn('network', rejection.code, evidence);
       recordRejectedAtomicCrossJInputs(env, rejection.code, rejection.detail);
     }
   }
-  // A rejected pair ends the frame, so no later pair was attempted either.
+  // A rejected or refused pair ends the frame, so no later pair was attempted either. A refused one has no outcome:
+  // its halves come back alone in the next frame.
+  const attempted = new Set(batch.inputOutcomes.map(({ inputIndex }) => inputIndex));
   const accepted = {
     ...prepared,
-    pairs: rejection
-      ? prepared.pairs.filter(pair => pair.sourceInputIndex < rejection.inputIndexes[0])
-      : prepared.pairs,
+    pairs: prepared.pairs.filter(({ sourceInputIndex }) =>
+      attempted.has(sourceInputIndex) && (!rejection || sourceInputIndex < rejection.inputIndexes[0])),
   };
   logAtomicCrossJCommit(accepted, batch);
   profile.mark('entityApply');

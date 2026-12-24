@@ -1856,34 +1856,19 @@ fn assert_replay_matches_live(
         .map(RuntimeEntityInput::decode)
         .collect::<Result<Vec<_>, _>>()?;
     let mut replay_frame_context = live_frame.frame.clone();
-    let mut contexts = live
-        .outputs
-        .entities
-        .iter()
-        .map(|output| {
-            (
-                RuntimeEntityKey {
-                    entity_id: output.entity_id,
-                    signer_id: output.signer_id.clone(),
-                },
-                &output.entity_context,
-            )
-        })
-        .collect::<Vec<_>>();
-    if let Some((key, context)) = &live.outputs.refused_source_context {
-        contexts.push((key.clone(), context));
-    }
-    for (key, context) in contexts {
+    for output in &live.outputs.entities {
+        let key = RuntimeEntityKey::new(output.entity_id, &output.signer_id)?;
         replay_frame_context
             .entity_contexts
             .entry(key)
             .or_default()
             .push_back(super::types::RuntimeEntityFrameContext {
                 execution: crate::entity_context_json::decode_entity_frame_context(
-                    &crate::tagged_json_from_canonical_value(context).expect("stored context"),
+                    &crate::tagged_json_from_canonical_value(&output.entity_context)
+                        .expect("stored context"),
                 )
                 .expect("WAL context decoder"),
-                canonical: context.clone(),
+                canonical: output.entity_context.clone(),
             });
     }
     let replay = apply_runtime(

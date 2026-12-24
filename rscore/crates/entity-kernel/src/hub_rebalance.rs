@@ -604,7 +604,12 @@ fn collect_r2c_targets(
                 .iter()
                 .find(|view| view.account_id == target.account_id)
                 .expect("a target comes from its view");
-            refunds.extend(refund_overdue_request(state, view, target.token_id, effects)?);
+            refunds.extend(refund_overdue_request(
+                state,
+                view,
+                target.token_id,
+                effects,
+            )?);
             continue;
         }
         reserves.insert(target.token_id.get(), reserve - &amount);

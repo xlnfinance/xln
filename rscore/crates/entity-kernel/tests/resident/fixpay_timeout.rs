@@ -184,6 +184,7 @@ fn fixpay_2_refund_waits_for_downstream_finality_and_known_secret_never_refunds(
                                 state_hash: proposed.state_hash,
                                 frame_hanko: Some(proposed.hanko),
                                 dispute: None,
+                                opening_refusal: None,
                             }),
                         },
                     },

@@ -108,11 +108,12 @@ pub use consensus::{
 pub use cross_j::{
     CrossJOpeningLeg, CrossJOpeningProposalSelection, CrossJOpeningRoom,
     CrossJOpeningSelectionError, CrossJOpeningSiblingEntityView,
-    CrossJurisdictionAccountViewRequest, CrossJurisdictionApplyResult, RevealCarry,
-    apply_cross_jurisdiction_entity_txs, authorize_runtime_output, build_proposer_materializations,
-    can_propose_beside_waiting_legs, cross_j_opening_account_ids, open_target_swaps,
-    proposer_clear_source_pulls, proposer_materialization_key, proposer_opening_legs,
-    select_cross_j_opening_proposal, source_accounts_of_reveals,
+    CrossJurisdictionAccountViewRequest, CrossJurisdictionApplyResult, ReceivedOpeningHalf,
+    RevealCarry, apply_cross_jurisdiction_entity_txs, authorize_runtime_output,
+    build_proposer_materializations, can_propose_beside_waiting_legs, cross_j_opening_account_ids,
+    is_opening_permitted, open_target_swaps, proposer_clear_source_pulls,
+    proposer_materialization_key, proposer_opening_legs, select_cross_j_opening_proposal,
+    shares_opening_ladder, source_accounts_of_reveals,
 };
 pub use debt::{
     DebtDirection, DebtEntry, DebtEventType, DebtLedger, canonical_debt_entry,

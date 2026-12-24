@@ -107,10 +107,7 @@ pub(super) fn require_known_tokens(
 
 /// Why the proposer's Pulls do not open the stored intent, or `None`.
 /// TS `validatePreparedCrossJurisdictionRoute`.
-pub(super) fn prepared_route_error(
-    state: &EntityStateSlice,
-    route: &CanonicalValue,
-) -> Option<String> {
+pub(super) fn prepared_route_error(now: u64, route: &CanonicalValue) -> Option<String> {
     if text(route, "status") != Some("target_prepared") {
         return Some("CROSS_J_PREPARED_STATUS_INVALID".into());
     }
@@ -118,10 +115,86 @@ pub(super) fn prepared_route_error(
         return Some("CROSS_J_PREPARED_TIMESTAMP_INVALID".into());
     };
     // Validators have no common millisecond clock.
-    if prepared_at > state.timestamp.saturating_add(crate::TIMESTAMP_DRIFT_MS) {
+    if prepared_at > now.saturating_add(crate::TIMESTAMP_DRIFT_MS) {
         return Some("CROSS_J_PREPARED_TIMESTAMP_FUTURE".into());
     }
     xln_rscore_engine::cross_j_route::validate_pull_binding(route).err()
+}
+
+/// One half of an opening as the wallet receives it: its Entity and signer, and the Hub that sends it.
+#[derive(Clone, Copy)]
+pub struct ReceivedOpeningHalf<'a> {
+    pub state: &'a EntityStateSlice,
+    pub signer_id: &'a str,
+    pub hub: &'a [u8; 32],
+}
+
+fn permission<'a>(
+    state: &'a EntityStateSlice,
+    route: &CanonicalValue,
+) -> Option<&'a CanonicalValue> {
+    let permissions = state.cross_jurisdiction_authorizations.as_ref()?;
+    permissions.get(text(route, "orderId")?)
+}
+
+fn normalized_hash(route: &CanonicalValue) -> Option<String> {
+    text(route, "routeHash").map(normalized)
+}
+
+/// Whether the user gave both Entities the same permission for this order, and each half joins the parties that the
+/// order names. Nothing is signed yet, so a pair that fails here is refused and costs nobody.
+/// TS `authorizeOpeningSourcePull`.
+pub fn is_opening_permitted(
+    source: &ReceivedOpeningHalf,
+    target: &ReceivedOpeningHalf,
+    route: &CanonicalValue,
+    now: u64,
+) -> bool {
+    let given = permission(source.state, route).zip(permission(target.state, route));
+    let Some((given, same)) = given else {
+        return false;
+    };
+    let is_unused = text(given, "status") == Some("intent")
+        && field(given, "sourcePull").is_none()
+        && field(given, "targetPull").is_none();
+    let parties = [
+        normalized(&source.state.entity_id),
+        format!("0x{}", hex(source.hub)),
+        format!("0x{}", hex(target.hub)),
+        normalized(&target.state.entity_id),
+    ];
+    let signs = |name: &str, signer: &str| {
+        text(route, name).is_some_and(|named| normalized(named) == normalized(signer))
+    };
+    let mut prepared = route.clone();
+    is_unused
+        && same_route(given, same, EntityTxKind::PrepareCrossJurisdictionSwap)
+            .is_ok_and(|is_same| is_same)
+        && normalized_hash(given).is_some_and(|hash| normalized_hash(route) == Some(hash))
+        && route_participants(route) == parties
+        && signs("sourceSignerId", source.signer_id)
+        && signs("targetSignerId", target.signer_id)
+        && set(&mut prepared, "status", string("target_prepared")).is_ok()
+        && prepared_route_error(now, &prepared).is_none()
+}
+
+/// Whether another order here hangs on the same ladder. One revealed secret opens every Pull on it, so two orders never
+/// share one. TS `openingSharedHashMaterialFailure`.
+pub fn shares_opening_ladder(state: &EntityStateSlice, route: &CanonicalValue) -> bool {
+    let names_ladder_of = |stored: &CanonicalValue, pull: &str, name: &str| {
+        let own = nested_text(route, "sourcePull", name).map(normalized);
+        own.is_some() && own == nested_text(stored, pull, name).map(normalized)
+    };
+    let routes = state.cross_jurisdiction_swaps.iter();
+    routes
+        .flat_map(|routes| routes.keyed_values())
+        .filter(|(_, stored)| normalized_hash(stored) != normalized_hash(route))
+        .any(|(_, stored)| {
+            ["sourcePull", "targetPull"].into_iter().any(|pull| {
+                names_ladder_of(stored, pull, "fullHash")
+                    || names_ladder_of(stored, pull, "partialRoot")
+            })
+        })
 }
 
 fn canonical_bytes(
@@ -234,6 +307,9 @@ fn authorize_intent(
         route.clone(),
         kind,
     )?;
+    if inserted {
+        route_lifetime::arm(state, route)?;
+    }
     let role = if source_hub.is_some() {
         "source"
     } else {

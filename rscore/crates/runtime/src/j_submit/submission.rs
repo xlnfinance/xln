@@ -540,13 +540,8 @@ impl<'a> JSubmitter<'a> {
         fee_overrides: Option<&JBatchFeeOverrides>,
         authenticated: &[ProcessedBatchEvidence],
     ) -> Result<JSubmitOutcome, JSubmitError> {
-        let raw = self.prepare_calldata(
-            to,
-            calldata,
-            signer_key,
-            fee_overrides,
-            PayerNonce::From(0),
-        )?;
+        let raw =
+            self.prepare_calldata(to, calldata, signer_key, fee_overrides, PayerNonce::From(0))?;
         self.broadcast_prepared(&raw, authenticated)
     }
 

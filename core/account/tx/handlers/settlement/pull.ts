@@ -21,7 +21,6 @@ import { createDefaultDelta } from '../../../state/delta';
 import { ACCOUNT_TX_REJECTION_CODES, type ApplyAccountTxResult } from '../../apply-types';
 import {
   accountTxApplied,
-  accountTxDisputeGasBudgetRejected,
   accountTxExposureCapacityRejected,
   accountTxRejected,
   accountTxValidationRejected,
@@ -108,16 +107,18 @@ export const getPullCapacityError = (account: AccountState, tokenId: number, amo
 const admitOpeningPull = (
   account: AccountState,
   { data }: PullLockTx,
-): { pull: CrossJurisdictionPullLeg } | { error: string } => {
+): { pull: CrossJurisdictionPullLeg } | { error: string; full: boolean } => {
   const routeError = validateCrossJurisdictionPullRoute(account, data);
   const pull = crossJurisdictionLegPull(data.route, data.leg);
-  if (routeError !== null || !pull) return { error: routeError ?? 'Cross-j opening pulls missing' };
+  if (routeError !== null || !pull) return { error: routeError ?? 'Cross-j opening pulls missing', full: false };
   const { pullId, tokenId, signedAmount } = pull;
+  // The person may use this order id for a same-chain offer while our lock waits: no room for it, not our fault.
+  const full = !account.pulls?.has(pullId) && getNewPullSlotError(account, pullId, data.route.orderId) !== null;
   const error = getNewPullSlotError(account, pullId, data.route.orderId) ?? pullLadderCollisionError(account, pull);
-  if (error) return { error };
-  if (tokenId > TOKENS.MAX_TOKEN_ID) return { error: 'Invalid pull tokenId' };
+  if (error) return { error, full };
+  if (tokenId > TOKENS.MAX_TOKEN_ID) return { error: 'Invalid pull tokenId', full: false };
   return absBigInt(signedAmount) > UINT256_MAX
-    ? { error: `Pull amount out of bounds: ${absBigInt(signedAmount)}` }
+    ? { error: `Pull amount out of bounds: ${absBigInt(signedAmount)}`, full: false }
     : { pull };
 };
 
@@ -149,7 +150,11 @@ export async function handlePullLock(
   const events: string[] = [];
 
   const admitted = admitOpeningPull(account, accountTx);
-  if ('error' in admitted) return accountTxValidationRejected(admitted.error, events);
+  if ('error' in admitted) {
+    return admitted.full
+      ? accountTxExposureCapacityRejected(admitted.error, events)
+      : accountTxValidationRejected(admitted.error, events);
+  }
   const { pullId, tokenId, signedAmount: amount, fullHash, partialRoot } = admitted.pull;
   // The peer chooses when its ACK arrives, so a lock queued in time may come up late. It is dropped, never a fault.
   if (isCrossJOpeningLate(route, currentTimestamp)) {
@@ -159,10 +164,8 @@ export async function handlePullLock(
       message: 'Cross-j opening is too late',
     }, events);
   }
-  const capacityError = getPullCapacityError(account, tokenId, amount);
-  if (capacityError) return accountTxExposureCapacityRejected(capacityError, events);
-  const gasBudgetError = getPullLockDisputeGasError(account, accountTx, tokenId);
-  if (gasBudgetError) return accountTxDisputeGasBudgetRejected(gasBudgetError, events);
+  const roomError = getPullCapacityError(account, tokenId, amount) ?? getPullLockDisputeGasError(account, accountTx, tokenId);
+  if (roomError) return accountTxExposureCapacityRejected(roomError, events);
   const absAmount = absBigInt(amount);
 
   const beneficiaryIsLeft = amount > 0n;

@@ -13,6 +13,16 @@ export type CrossJurisdictionSwapStatus =
   | 'settled'
   | 'cancelled';
 
+/** Why an order did not open. `refused` is what a Hub keeps when the wallet said no; the wallet keeps the reason. */
+export type CrossJurisdictionOpeningRefusal =
+  | 'no-permission'
+  | 'too-late'
+  | 'alone'
+  | 'invalid'
+  | 'no-money'
+  | 'above-limit'
+  | 'refused';
+
 export interface CrossJurisdictionSwapLeg {
   jurisdiction: string;
   entityId: string;
@@ -73,6 +83,8 @@ export interface CrossJurisdictionSwapRoute {
   /** The one witness the Source Hub discloses on chain: two ratios of one ladder combine into a larger one. */
   sourceReveal?: CrossJurisdictionRevealWitness;
   status: CrossJurisdictionSwapStatus;
+  /** Only beside status `cancelled`: the order never opened in this Entity, and why. The first reason stays. */
+  openingRefusal?: CrossJurisdictionOpeningRefusal;
   /** Milliseconds. The order may open for one day from here (`crossJOpeningEnd`), and then rests without a term. */
   createdAt: number;
   updatedAt: number;

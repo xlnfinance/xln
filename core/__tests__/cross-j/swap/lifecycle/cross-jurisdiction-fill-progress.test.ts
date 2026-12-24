@@ -394,6 +394,7 @@ describe('cross-j ratio-only fill progress', () => {
       outputs,
       NOW,
       [],
+      [],
       told,
     );
     expect(handled).toBe(true);

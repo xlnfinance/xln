@@ -135,7 +135,7 @@ test('only an explicit cancel closes an unfilled pair, however old the order is'
     expect(computeAccountStateRoot(account.state)).not.toBe(beforeRoot);
     const outputs: EntityInput[] = [];
     const told: EntityCandidateEffect[] = [];
-    applyCommittedCrossJurisdictionAccountTxFollowup(state, peer, tx, outputs, state.timestamp, [], told);
+    applyCommittedCrossJurisdictionAccountTxFollowup(state, peer, tx, outputs, state.timestamp, [], [], told);
     // Only the user's own record tells a person how the order ended.
     expect(told).toEqual([]);
     expect(isCrossJurisdictionTerminalStatus(state.crossJurisdictionSwaps?.get(route.orderId)?.status)).toBe(true);

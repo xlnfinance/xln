@@ -3738,9 +3738,8 @@ mod tests {
     /// `core/__tests__/entity/tx/j-superseded-batch.test.ts`.
     #[test]
     fn a_broadcast_signs_only_fees_that_a_restart_can_read_back() {
-        let number = |value| {
-            CanonicalValue::Number(CanonicalNumber::try_from_i64(value).expect("number"))
-        };
+        let number =
+            |value| CanonicalValue::Number(CanonicalNumber::try_from_i64(value).expect("number"));
         let text = |value: &str| CanonicalValue::String(value.into());
         let decoded = |fees: Vec<(&str, CanonicalValue)>| {
             let tx = CanonicalEntityTx::from_frame_projection(

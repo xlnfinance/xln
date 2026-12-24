@@ -282,6 +282,7 @@ fn incoming_from_left(
                     .sign_frame(&claimed_digest)
                     .expect("sign claimed digest"),
             ),
+            opening_refusal: None,
         },
     )
 }

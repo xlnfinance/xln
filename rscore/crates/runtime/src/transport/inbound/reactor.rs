@@ -166,7 +166,10 @@ impl LiveSession {
     }
 
     fn ping(&mut self) -> Result<(), RuntimeTransportError> {
-        match self.socket.send(tungstenite::Message::Ping(Default::default())) {
+        match self
+            .socket
+            .send(tungstenite::Message::Ping(Default::default()))
+        {
             Ok(()) => Ok(()),
             Err(tungstenite::Error::Io(error))
                 if error.kind() == std::io::ErrorKind::WouldBlock =>

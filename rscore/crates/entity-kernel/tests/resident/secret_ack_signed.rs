@@ -121,6 +121,7 @@ pub(super) fn signed_inbound_lock(
             state_hash: proposed.state_hash,
             frame_hanko: Some(proposed.hanko.clone()),
             dispute: Some(counter),
+            opening_refusal: None,
         },
         &support::market(),
         true,

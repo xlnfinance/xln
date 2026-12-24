@@ -89,7 +89,7 @@ test('existing oversized obligations can cancel, but cannot add new work', () =>
   expect(disputeGasAdmissionError(6_000_000, 6_000_000, { type: 'add_delta', data: { tokenId: 1 } })).toBeUndefined();
 });
 
-test('cross_pull_lock refuses before mutation and remains queued when a concurrent proposal spends its budget', async () => {
+test('cross_pull_lock refuses before mutation and ends its order when a concurrent proposal spends its budget', async () => {
   const jurisdiction = makeJurisdiction('Testnet', 31337, 'dd', 'ee');
   const account = makeAccount(RIGHT, LEFT);
   for (let tokenId = 2; tokenId <= 10; tokenId++) {
@@ -134,8 +134,10 @@ test('cross_pull_lock refuses before mutation and remains queued when a concurre
     frameJHeight: 0,
   });
   expect(result.validTxs).toEqual([]);
-  expect(result.txsToRemove).toEqual([]);
-  expect(result.deferredTxCount).toBe(1);
+  // The other half waits signed at the Hub, so a lock without room ends its order instead of waiting for room.
+  expect(result.txsToRemove).toEqual([tx]);
+  expect(result.endedOpenings).toEqual([{ orderId: route.orderId, reason: 'no-money' }]);
+  expect(result.deferredTxCount).toBe(0);
   expect(account.state.pulls?.size ?? 0).toBe(0);
   expect(account.state.deltas.get(1)?.offdelta).toBe(0n);
 });

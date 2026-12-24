@@ -1082,8 +1082,8 @@ impl AccountConsensus {
         }))
     }
 
-    /// Discard peer-refused credit intents while restoring any non-credit txs
-    /// to the front of the mempool. Returns the text the Entity frame commits.
+    /// Discard peer-refused openings and credit intents while restoring any other
+    /// txs to the front of the mempool. Returns the text the Entity frame commits.
     ///
     /// Parity target: `evictRefusedPendingFrame`
     /// (core/account/consensus/incoming/collision.ts).
@@ -1094,9 +1094,7 @@ impl AccountConsensus {
         let mut evicted = Vec::new();
         let mut restored = Vec::new();
         for tx in pending.frame.txs {
-            if super::incoming::deadline::is_credit_refusable(&tx)
-                || super::incoming::deadline::is_clock_credit_refusable(&tx)
-            {
+            if super::incoming::deadline::is_incoming_credit_gated(&tx) {
                 evicted.push(tx);
             } else {
                 let duplicate = is_deduplicated_on_restore(&tx)

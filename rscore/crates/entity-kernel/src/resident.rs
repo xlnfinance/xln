@@ -18,8 +18,8 @@ use xln_rscore_batch::{
     PreparedEntityOutbound, ProposalRow, ResidentConsensusEngine,
 };
 use xln_rscore_engine::{
-    AccountTx, CommittedFrameEvidence, Disposition, EntityId, HtlcResolveOutcome, HtlcResolveTx,
-    JurisdictionEvent,
+    AccountTx, CommittedFrameEvidence, Disposition, EndedOpening, EntityId, HtlcResolveOutcome,
+    HtlcResolveTx, JurisdictionEvent,
 };
 use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue, SlotOutcome, SlotWork};
@@ -835,8 +835,8 @@ fn select_cross_j_proposal_work(
                 crate::CrossJOpeningProposalSelection::Ordinary => {
                     BatchAccountSelection::WholeMempool
                 }
-                crate::CrossJOpeningProposalSelection::Wait { held_closes } => {
-                    BatchAccountSelection::WithoutHeldLegs(held_closes)
+                crate::CrossJOpeningProposalSelection::Wait { held_orders } => {
+                    BatchAccountSelection::WithoutHeldLegs(held_orders)
                 }
                 crate::CrossJOpeningProposalSelection::Selected(txs) => {
                     BatchAccountSelection::Selected(txs)
@@ -1627,12 +1627,54 @@ fn answered_apart(verdict: &AccountInputVerdict) -> bool {
         AccountInputVerdict::FrameDisputeRequired { .. }
         | AccountInputVerdict::FrameRefused { .. }
         | AccountInputVerdict::FrozenDropped { .. } => true,
-        AccountInputVerdict::DisputeApplied { .. } => verdict_dispute_failures(verdict).is_some(),
+        AccountInputVerdict::DisputeApplied { .. } => {
+            verdict_dispute_failures(verdict).is_some() || !ended_openings(verdict).is_empty()
+        }
         AccountInputVerdict::AckFrameApplied { ack, frame } => {
             answered_apart(ack) || answered_apart(frame)
         }
         _ => false,
     }
+}
+
+/// The orders that one input ended in its Account.
+fn ended_openings(verdict: &AccountInputVerdict) -> Vec<EndedOpening> {
+    match verdict {
+        AccountInputVerdict::DisputeApplied { ended_openings, .. }
+        | AccountInputVerdict::FrameRefused { ended_openings, .. } => ended_openings.clone(),
+        AccountInputVerdict::AckFrameApplied { ack, frame } => {
+            [ended_openings(ack), ended_openings(frame)].concat()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// An order whose lock its Account gave up for good is over in the Entity too.
+fn end_openings(
+    accounts: &mut ResidentConsensusEngine,
+    state: &mut EntityStateSlice,
+    account_id: AccountId,
+    ended: &[EndedOpening],
+) -> Result<(Vec<crate::LocalEntityOutput>, Vec<EntityFrameEvent>), ResidentEntityError> {
+    let account = account_text(account_id);
+    let (mut outputs, mut events) = (Vec::new(), Vec::new());
+    for (order_id, reason) in ended {
+        let pull_ids = crate::cross_j::unanswered_pulls(state, order_id);
+        let mut is_unanswered = !pull_ids.is_empty();
+        if is_unanswered {
+            let request = xln_rscore_batch::ResidentAccountFinancialViewRequest {
+                pull_ids,
+                ..Default::default()
+            };
+            let views = accounts.local_financial_views(vec![(account_id, request)])?;
+            is_unanswered = views.iter().all(|(_, view)| view.pulls.is_empty());
+        }
+        let account = Some(account.as_str());
+        let result = crate::cross_j::end_opening(state, order_id, *reason, account, is_unanswered)?;
+        outputs.extend(result.outputs);
+        events.extend(result.events);
+    }
+    Ok((outputs, events))
 }
 
 /// Fold such a row alone, so its events and outputs keep their place between
@@ -1706,6 +1748,7 @@ fn collect_round_certification(
     inbound: &EntityRoundResult,
     outbound: &EntityRoundResult,
     local_events: Vec<EntityFrameEvent>,
+    ended_openings: &mut BTreeMap<AccountId, Vec<EntityFrameEvent>>,
     collisions: &mut Vec<CollisionFixup>,
 ) -> Result<(Vec<EntityFrameEvent>, Vec<HashToSign>, PresignedManifest), ResidentEntityError> {
     let mut events = Vec::new();
@@ -1730,6 +1773,8 @@ fn collect_round_certification(
     }
     events.extend(local_events);
     for row in &outbound.proposals {
+        // What a proposal gave up stands before what it signed.
+        events.extend(ended_openings.remove(&row.account_id).unwrap_or_default());
         let Some(proposed) = &row.proposed else {
             continue;
         };
@@ -1959,6 +2004,8 @@ impl EntityTransitionAccumulator {
             mut account_envelope_mutations,
             paybook_changes,
             mut orderbook_deltas,
+            // The operation took them already: only it knows their place among the touches.
+            resends: _,
         } = next;
         self.account_creates.append(&mut account_creates);
         merge_proposal_work(&mut self.proposal_work, proposal_work);
@@ -2534,11 +2581,11 @@ fn materialize_deferred_settlement_approvals(
                 siblings,
                 state.timestamp,
             )?;
-            let held_closes = match selection {
-                crate::CrossJOpeningProposalSelection::Wait { held_closes } => Some(held_closes),
+            let held_orders = match selection {
+                crate::CrossJOpeningProposalSelection::Wait { held_orders } => Some(held_orders),
                 _ => None,
             };
-            Ok((id, (hash, held_closes)))
+            Ok((id, (hash, held_orders)))
         })
         .collect::<Result<Vec<_>, ResidentEntityError>>()?;
     let dispositions = accounts.deferred_settlement_approvals(requests)?;
@@ -4237,6 +4284,12 @@ fn apply_resident_entity_round_core_attempt(
     merge_proposal_work(&mut scheduled_transition.proposal_work, scheduled_refunds);
     // Wake is the canonical first EntityTx after physical Account ingress.
     // Keep its evidence before the untouched positional local/Account fold.
+    // Where a frame goes out once more, by its place among the touches of this frame.
+    let mut resends = Vec::<(usize, AccountId)>::new();
+    let first = leading_work.len();
+    for (earlier, account) in std::mem::take(&mut scheduled_transition.resends) {
+        resends.push((first + earlier, account_id(&account)?));
+    }
     for work in &scheduled_transition.proposal_work {
         leading_work.push(account_id(&work.account_id)?);
     }
@@ -4333,6 +4386,7 @@ fn apply_resident_entity_round_core_attempt(
                     &segment,
                     &EntityRoundResult::default(),
                     Vec::new(),
+                    &mut BTreeMap::new(),
                     &mut collisions,
                 )?;
                 for collision in &mut collisions[earlier_collisions..] {
@@ -4531,6 +4585,13 @@ fn apply_resident_entity_round_core_attempt(
                         entity_apply_micros.saturating_add(phase_started.elapsed().as_micros());
                     state = accumulated.merge(next, None);
                 }
+                for row in &segment.applied {
+                    let ended = ended_openings(&row.verdict);
+                    let (outputs, events) =
+                        end_openings(accounts, &mut state, row.account_id, &ended)?;
+                    accumulated.routed_entity_outputs.extend(outputs);
+                    ordered_events.extend(events);
+                }
                 schedule_committed_account_work(&mut state, &segment.applied)?;
                 accumulated.routed_entity_outputs.extend(
                     segment
@@ -4590,6 +4651,10 @@ fn apply_resident_entity_round_core_attempt(
                     }
                     error => ResidentEntityError::Entity(error),
                 })?;
+                let first = input_touch_positions.len();
+                for (earlier, account) in std::mem::take(&mut next.resends) {
+                    resends.push((first + earlier, account_id(&account)?));
+                }
                 for work in &next.proposal_work {
                     input_touch_positions.push((account_id(&work.account_id)?, None));
                 }
@@ -4655,6 +4720,7 @@ fn apply_resident_entity_round_core_attempt(
         account_envelope_mutations: accumulated.account_envelope_mutations,
         paybook_changes: std::mem::take(&mut accumulated.paybook_changes),
         orderbook_deltas: std::mem::take(&mut accumulated.orderbook_deltas),
+        resends: Vec::new(),
     };
     // A signed continuation becomes executable only after the ordered inputs, including the J receipt,
     // have committed its workspace. Reuse the ordinary financial reducers;
@@ -4925,6 +4991,7 @@ fn apply_resident_entity_round_core_attempt(
     // `proposeAccountsNow` recovery, in the exact reducer emission order the
     // marker listed. Ids never choose publication order, so a counterparty
     // discovered only here keeps the position this loop appends it at.
+    let mut resent = Vec::with_capacity(resend_pending_proposals.len() + resends.len());
     for counterparty in &resend_pending_proposals {
         if !kernel.state.known_accounts.contains(counterparty) {
             // No Account for this counterparty is ordinary progress: nothing
@@ -4935,7 +5002,10 @@ fn apply_resident_entity_round_core_attempt(
             );
             continue;
         }
-        let target = account_id(counterparty)?;
+        resent.push(account_id(counterparty)?);
+    }
+    resent.extend(resends.iter().map(|(_, account)| *account));
+    for target in resent {
         if let Some(position) = proposal_positions.get(&target).copied() {
             proposal_work[position].2.resend_pending_proposal = true;
         } else {
@@ -4953,16 +5023,24 @@ fn apply_resident_entity_round_core_attempt(
     // post-stage membership set. Reapply the canonical TS queue: work already
     // pending at frame start, then each Account's first accepted input/local
     // touch. A BTree/radix key order must never become flat-outbox order.
+    // A frame that only goes out once more changes no Account: it takes its place here, and none in
+    // the history of the touched Accounts.
+    let mut proposal_order = Vec::new();
+    if !resends.is_empty() {
+        let mut positions = input_touch_positions.clone();
+        for (position, account) in resends.iter().rev() {
+            positions.insert(*position, (*account, None));
+        }
+        proposal_order = interleave_account_touch_positions(positions, &kernel.proposal_origins)?;
+    }
     let mut touch_candidates =
         interleave_account_touch_positions(input_touch_positions, &kernel.proposal_origins)?
             .into_iter()
             .chain(touch_candidates)
             .collect::<Vec<_>>();
-    let proposal_work = order_proposal_work_by_first_touch(
-        proposal_work,
-        &initially_proposable,
-        &touch_candidates,
-    )?;
+    proposal_order.extend(&touch_candidates);
+    let proposal_work =
+        order_proposal_work_by_first_touch(proposal_work, &initially_proposable, &proposal_order)?;
     let proposal_work = select_cross_j_proposal_work(
         accounts,
         &kernel.state,
@@ -5036,14 +5114,31 @@ fn apply_resident_entity_round_core_attempt(
     let failed_routes_started = Instant::now();
     let followups = failed_proposal_followups(&mut kernel.state, &prepared, &mut kernel.outputs)?;
     let failed_followups = followups.len();
+    let ended = prepared.proposals().iter();
+    let ended = ended
+        .filter(|row| !row.ended_openings.is_empty())
+        .map(|row| (row.account_id, row.ended_openings.clone()))
+        .collect::<Vec<_>>();
+    let mut ended_events = BTreeMap::new();
+    for (account, ended) in ended {
+        let (outputs, events) = end_openings(accounts, &mut kernel.state, account, &ended)?;
+        kernel.routed_entity_outputs.extend(outputs);
+        ended_events.insert(account, events);
+    }
     let failed_routes_micros = failed_routes_started.elapsed().as_micros();
-    let outbound = accounts.finish_entity_outbound(prepared, followups)?;
+    let mut outbound = accounts.finish_entity_outbound(prepared, followups)?;
+    for row in &mut outbound.proposals {
+        if let Some(input) = &mut row.outbound_input {
+            crate::cross_j::mark_ended_opening(&kernel.state, input);
+        }
+    }
     let outbound_micros = phase_started.elapsed().as_micros();
     let phase_started = Instant::now();
     let (mut final_events, mut final_hashes, final_presigned) = collect_round_certification(
         &EntityRoundResult::default(),
         &outbound,
         std::mem::take(&mut kernel.local_events),
+        &mut ended_events,
         &mut collisions,
     )?;
     final_hashes.extend(std::mem::take(&mut kernel.local_hashes_to_sign));
@@ -5091,6 +5186,7 @@ fn apply_resident_entity_round_core_attempt(
     for counterparty in &resend_pending_proposals {
         idle.insert(account_id(counterparty)?);
     }
+    idle.extend(resends.iter().map(|(_, account)| *account));
     let account_touch_order = canonical_account_touch_order(
         leading_touches
             .into_iter()
@@ -5830,6 +5926,7 @@ mod tests {
             failed_htlc_locks: Vec::new(),
             failed_direct_payments: Vec::new(),
             refused_lending_draws: Vec::new(),
+            ended_openings: Vec::new(),
         };
 
         assert!(!proposal_records_account_change(&row(
@@ -5846,6 +5943,7 @@ mod tests {
             &EntityRoundResult::default(),
             &outbound,
             Vec::new(),
+            &mut BTreeMap::new(),
             &mut Vec::new(),
         )
         .expect("certification");
@@ -6077,6 +6175,7 @@ mod tests {
                 failed_htlc_locks: Vec::new(),
                 failed_direct_payments: Vec::new(),
                 refused_lending_draws: Vec::new(),
+                ended_openings: Vec::new(),
                 dropped: Vec::new(),
             }],
             ..EntityRoundResult::default()
@@ -6085,6 +6184,7 @@ mod tests {
             &EntityRoundResult::default(),
             &outbound,
             Vec::new(),
+            &mut BTreeMap::new(),
             &mut Vec::new(),
         )
         .expect("manifest");
@@ -6177,6 +6277,7 @@ mod tests {
             pending_frame_withdrawn: true,
             failed_direct_payments: Vec::new(),
             failed_htlc_locks: Vec::new(),
+            ended_openings: Vec::new(),
         };
         assert!(is_preserved_bundled_ack(&dispute_ok));
         let bundled_dispute_rejected = AccountInputVerdict::AckFrameApplied {

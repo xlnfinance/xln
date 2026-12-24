@@ -30,10 +30,10 @@ pub struct CrossJOpeningSiblingEntityView {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CrossJOpeningProposalSelection {
     Ordinary,
-    /// No opening goes now, and the closes of these orders wait for their other half.
+    /// The locks and closes of these orders wait for their other half.
     /// Neither ever holds back other work: closes free the capacity an opening needs.
     Wait {
-        held_closes: BTreeSet<String>,
+        held_orders: BTreeSet<String>,
     },
     Selected(Vec<AccountTx>),
 }
@@ -227,6 +227,15 @@ fn account_of<'a>(
     accounts.find(|view| normalized(&view.counterparty_entity_id) == account_id)
 }
 
+/// TS `isOfEndedOrder`: the order of this lock or close did not open in the Entity of these routes, so
+/// nothing of it waits for the sibling.
+fn is_of_ended_order(routes: Option<&EntityCanonicalCollection>, tx: &AccountTx) -> bool {
+    opening_order_id(tx)
+        .or(cross_j_close_order_id(tx))
+        .and_then(|order_id| routes?.get(order_id))
+        .is_some_and(|route| route.field("openingRefusal").is_some())
+}
+
 /// TS `frozenLegs`: the legs that a sibling already froze in its pending frame for this Account.
 fn frozen_legs(
     entity_id: &str,
@@ -238,13 +247,15 @@ fn frozen_legs(
         let Some(entity) = sibling_entity(sibling, siblings) else {
             continue;
         };
-        let pending = account_of(entity, &sibling.account_id)
-            .and_then(|account| account.pending_frame_txs.as_deref());
-        let pending = cross_j_legs(
-            &entity.entity_id,
-            entity.routes.as_ref(),
-            pending.unwrap_or(&[]),
-        )?;
+        let routes = entity.routes.as_ref();
+        let halves = account_of(entity, &sibling.account_id)
+            .and_then(|account| account.pending_frame_txs.as_deref())
+            .unwrap_or(&[])
+            .iter()
+            .filter(|tx| !is_of_ended_order(routes, tx))
+            .cloned()
+            .collect::<Vec<_>>();
+        let pending = cross_j_legs(&entity.entity_id, routes, &halves)?;
         if let Some(frozen) = legs_for(pending, entity_id, account_id) {
             return Ok(Some(frozen));
         }
@@ -252,10 +263,15 @@ fn frozen_legs(
     Ok(None)
 }
 
-/// An order whose lock cannot go now on one sibling must be skipped by both,
-/// or one proposes a leg its pair can never join.
+/// TS `canProposeNow`: a signed settlement freezes the legs until its submission, queued behind, ends it.
+/// A disputed Account never proposes.
+fn can_propose_legs(account: &ResidentCrossJOpeningAccountView) -> bool {
+    account.active && account.legs_can_go
+}
+
+/// Both siblings skip an order that fits only one of them, or one proposes a leg its pair cannot join yet.
 fn still_fits(account: &ResidentCrossJOpeningAccountView, order_ids: &BTreeSet<String>) -> bool {
-    order_ids.is_disjoint(&account.blocked_orders)
+    can_propose_legs(account) && order_ids.is_disjoint(&account.blocked_orders)
 }
 
 /// What both siblings can propose for one another now, when neither froze anything yet.
@@ -313,9 +329,11 @@ fn ready_pair(
 /// - a sibling froze halves for this Account: propose exactly those, or no half until they can go;
 /// - otherwise propose a half only while the other one is queued too. Closes go first: they free capacity.
 ///
-/// A lock that came up too late to open waits for no sibling: it opens nothing any more, and
-/// its own proposal drops it. Counterexample: one half is dropped first, and the other then waits for
-/// it forever, holds a place of this Account and keeps the route.
+/// A half waits for its sibling only while the order can still open. A lock that came up too late or
+/// without room is ordinary work: its own proposal drops it and ends the order in both siblings. A half of
+/// an order that is over goes alone, so that the wallet refuses it and the person sees the reason. It shares
+/// its frame with nothing, because its mark speaks for the whole frame.
+/// Counterexample: one half is dropped, and the other then waits for it without an end.
 pub fn select_cross_j_opening_proposal(
     local_entity_id: &str,
     routes: Option<&EntityCanonicalCollection>,
@@ -323,79 +341,85 @@ pub fn select_cross_j_opening_proposal(
     siblings: &[CrossJOpeningSiblingEntityView],
     now_ms: u64,
 ) -> Result<CrossJOpeningProposalSelection, CrossJOpeningSelectionError> {
-    let queued_legs = cross_j_legs(local_entity_id, routes, &local.mempool)?;
-    let on_time = local
+    let can_propose = can_propose_legs(local);
+    let opens_nothing = |tx: &AccountTx| {
+        is_late_cross_j_opening(tx, now_ms)
+            || (can_propose
+                && opening_order_id(tx).is_some_and(|id| local.blocked_orders.contains(id)))
+    };
+    let lone = |tx: &&AccountTx| is_of_ended_order(routes, tx) && !opens_nothing(tx);
+    if can_propose && let Some(tx) = local.mempool.iter().find(lone) {
+        return Ok(CrossJOpeningProposalSelection::Selected(vec![tx.clone()]));
+    }
+    let waiting = local
         .mempool
         .iter()
-        .filter(|tx| !is_late_cross_j_opening(tx, now_ms))
+        .filter(|tx| !is_of_ended_order(routes, tx) && !opens_nothing(tx))
         .cloned()
         .collect::<Vec<_>>();
-    let legs = cross_j_legs(local_entity_id, routes, &on_time)?;
+    let legs = cross_j_legs(local_entity_id, routes, &waiting)?;
     if legs.is_empty() {
-        return Ok(if on_time.len() == local.mempool.len() {
-            CrossJOpeningProposalSelection::Ordinary
-        } else {
-            CrossJOpeningProposalSelection::Wait {
-                held_closes: BTreeSet::new(),
-            }
-        });
+        return Ok(CrossJOpeningProposalSelection::Ordinary);
     }
-    let without_openings = |closes: &BTreeSet<String>| CrossJOpeningProposalSelection::Wait {
-        held_closes: local
-            .mempool
+    let all_but = |released: &BTreeSet<String>| CrossJOpeningProposalSelection::Wait {
+        held_orders: legs
             .iter()
-            .filter_map(cross_j_close_order_id)
-            .filter(|order_id| {
-                legs.iter().any(|legs| legs.closes.contains(*order_id))
-                    && !closes.contains(*order_id)
-            })
-            .map(str::to_string)
+            .flat_map(|legs| legs.openings.iter().chain(&legs.closes))
+            .filter(|order_id| !released.contains(*order_id))
+            .cloned()
             .collect(),
     };
     let none = BTreeSet::new();
     let account_id = &local.counterparty_entity_id;
-    if let Some(frozen) = frozen_legs(local_entity_id, account_id, &queued_legs, siblings)? {
-        let queued = |order_id: &String| {
+    let queued = cross_j_legs(local_entity_id, routes, &local.mempool)?;
+    if let Some(frozen) = frozen_legs(local_entity_id, account_id, &queued, siblings)? {
+        let waits = |order_id: &String| {
             legs.iter()
                 .any(|legs| legs.openings.contains(order_id) || legs.closes.contains(order_id))
         };
-        if !frozen.openings.iter().chain(&frozen.closes).all(queued) {
-            return Ok(without_openings(&none));
+        if !frozen.openings.iter().chain(&frozen.closes).all(waits) {
+            return Ok(all_but(&none));
         }
         if frozen.openings.is_empty() {
-            return Ok(without_openings(&frozen.closes));
+            return Ok(all_but(&frozen.closes));
         }
         return Ok(if still_fits(local, &frozen.openings) {
             let opening = select_opening_txs(&local.mempool, &frozen.openings);
             CrossJOpeningProposalSelection::Selected(opening)
         } else {
-            without_openings(&none)
+            all_but(&none)
         });
     }
     for legs in &legs {
         match ready_pair(local_entity_id, local, legs, siblings)? {
-            Some(ReadyPair::Closes(closes)) => return Ok(without_openings(&closes)),
+            Some(ReadyPair::Closes(closes)) => return Ok(all_but(&closes)),
             Some(ReadyPair::Opening(txs)) => {
                 return Ok(CrossJOpeningProposalSelection::Selected(txs));
             }
             None => {}
         }
     }
-    Ok(without_openings(&none))
+    Ok(all_but(&none))
 }
 
-/// TS `hasProposableAccount` for one Account whose queue holds work: a leg that waits for its
-/// sibling or for capacity is not work yet.
+/// TS `hasAccountWorkNow` for one Account whose queue holds work: a leg that waits for its sibling is not
+/// work yet. A late lock is no work either: it only drops out of the next frame that something else causes.
 pub fn can_propose_beside_waiting_legs(
     selection: &CrossJOpeningProposalSelection,
     local: &ResidentCrossJOpeningAccountView,
+    now_ms: u64,
 ) -> bool {
-    let CrossJOpeningProposalSelection::Wait { held_closes } = selection else {
-        return true;
+    let held = match selection {
+        CrossJOpeningProposalSelection::Selected(_) => return true,
+        CrossJOpeningProposalSelection::Wait { held_orders } => Some(held_orders),
+        CrossJOpeningProposalSelection::Ordinary => None,
     };
-    let mut closes = local.mempool.iter().filter_map(cross_j_close_order_id);
-    local.has_other_work
-        || (local.closes_can_go && closes.any(|order_id| !held_closes.contains(order_id)))
+    let goes_now = |tx: &AccountTx| {
+        let order_id = opening_order_id(tx).or(cross_j_close_order_id(tx));
+        let is_held = |id: &str| held.is_some_and(|held| held.contains(id));
+        !is_late_cross_j_opening(tx, now_ms) && !order_id.is_some_and(is_held)
+    };
+    local.has_other_work || (local.legs_can_go && local.mempool.iter().any(goes_now))
 }
 
 #[cfg(test)]
@@ -486,6 +510,8 @@ mod tests {
                 counterparty_entity_id: account_id.to_string(),
                 mempool,
                 pending_frame_txs,
+                active: true,
+                legs_can_go: true,
                 ..Default::default()
             }],
             ..Default::default()
@@ -501,6 +527,8 @@ mod tests {
         let local = ResidentCrossJOpeningAccountView {
             counterparty_entity_id: counterparty_entity_id.to_string(),
             mempool: mempool.to_vec(),
+            active: true,
+            legs_can_go: true,
             ..Default::default()
         };
         select_cross_j_opening_proposal(local_entity_id, None, &local, siblings, 0)
@@ -560,7 +588,7 @@ mod tests {
                 &[view]
             ),
             Ok(CrossJOpeningProposalSelection::Wait {
-                held_closes: BTreeSet::new()
+                held_orders: ["a".to_string()].into()
             })
         );
     }
@@ -604,7 +632,7 @@ mod tests {
                 &[view]
             ),
             Ok(CrossJOpeningProposalSelection::Wait {
-                held_closes: BTreeSet::new()
+                held_orders: ["a".to_string()].into()
             })
         );
     }

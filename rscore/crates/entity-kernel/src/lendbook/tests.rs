@@ -1067,6 +1067,10 @@ fn a_person_answers_the_open_requests_like_ts() {
             refusal(credit, &reason),
         )
         .unwrap();
-        assert_eq!(crate::decode_local_entity_tx(&tx).is_ok(), accepted, "{reason}");
+        assert_eq!(
+            crate::decode_local_entity_tx(&tx).is_ok(),
+            accepted,
+            "{reason}"
+        );
     }
 }

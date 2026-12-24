@@ -13,6 +13,7 @@ use crate::consensus::signing::{
     CertifiedBoardAuthority, SigningIdentity, verify_ack_hanko_with_authority,
     verify_frame_hanko_with_authority,
 };
+use crate::cross_j_route::OpeningRefusal;
 use crate::dispute::{
     counterparty_dispute_requirement_error, proof_body_hash, validate_counterparty_dispute_hash,
     validate_counterparty_dispute_shape, verify_counterparty_dispute_with_authority,
@@ -29,12 +30,12 @@ use super::types::{
 
 use super::deadline::{
     ACCOUNT_NETWORK_ALLOWANCE_MS, incoming_deadline_violation, is_clock_refusable,
-    is_incoming_credit_gated,
+    is_incoming_credit_gated, is_late_opening, is_opening_lock,
 };
 pub use super::deadline::{HtlcEvidenceSecret, IncomingDeadlineViolation};
 use super::refused_frame::{
     committed_body, has_signed_settlement, is_below_refusal, is_pending_below_own_proof,
-    is_pending_opening_late, refuse_stale_frame, withdraw_refused_frame,
+    refuse_opening, refuse_stale_frame, withdraw_refused_frame,
 };
 
 /// `MAX_ACCOUNT_FRAME_TXS` (core/account/consensus/frame/hash.ts), which is
@@ -103,6 +104,9 @@ pub struct CommittedFrameEvidence {
     pub committed_via_new_frame: bool,
 }
 
+/// An order that did not open, and why.
+pub type EndedOpening = (String, OpeningRefusal);
+
 #[derive(Clone, Debug)]
 pub enum IncomingOutcome {
     /// The frame is now the chain head; the ack is ours to send.
@@ -147,7 +151,8 @@ pub enum IncomingOutcome {
         ack_dispute: Option<Box<crate::consensus::replica::DisputeDraft>>,
     },
     /// Already behind our chain head: an at-least-once retransmission, which
-    /// is applied as a no-op rather than treated as a fault.
+    /// is applied as a no-op rather than treated as a fault. An opening that meets
+    /// a signed settlement gets no answer either.
     Stale {
         height: u64,
         current_height: u64,
@@ -167,6 +172,8 @@ pub enum IncomingOutcome {
         events: Vec<String>,
         proof: Box<crate::CounterpartyDispute>,
         signature: Box<[u8; 65]>,
+        /// The orders whose lock was in the frame, in its order. They are over.
+        ended_openings: Vec<EndedOpening>,
     },
     Rejected {
         reason: String,
@@ -201,6 +208,27 @@ pub(super) fn rejected(reason: impl Into<String>) -> IncomingOutcome {
     IncomingOutcome::Rejected {
         reason: reason.into(),
     }
+}
+
+/// Each side may propose once at a height. If both race, the LEFT entity's
+/// frame wins: the loser's proposal never acquired the counterparty Hanko
+/// it would need to be enforceable. `None` lets the peer's frame go on.
+fn same_height_answer(
+    account: &AccountConsensus,
+    height: u64,
+    state_hash: &[u8; 32],
+) -> Option<IncomingOutcome> {
+    account
+        .pending()
+        .filter(|pending| pending.frame.height == height)?;
+    if account.replica().owner_side() == Side::Left {
+        return Some(IncomingOutcome::CollisionIgnored {
+            height,
+            queued: account.mempool().len(),
+        });
+    }
+    (account.last_rollback_frame_hash() == Some(state_hash))
+        .then(|| rejected(format!("ACCOUNT_INPUT_FRAME_ROLLBACK_DUPLICATE:{height}")))
 }
 
 /// A signed peer frame we refuse is evidence for a dispute. Before H=1 there is
@@ -338,11 +366,7 @@ pub fn apply_standalone_dispute(
     let stored = account
         .counterparty_dispute()
         .map_or((0, false), crate::CounterpartyDispute::rank);
-    // A Target refused for its credit limit first and for its deadline later gets the same proof
-    // twice, and only the second one may withdraw the opening.
-    let repeated =
-        dispute.nonce == stored.0 && is_pending_opening_late(account, clock.entity_timestamp);
-    if (!repeated && dispute.rank() <= stored)
+    if dispute.rank() <= stored
         || (account.pending().is_some()
             && dispute.nonce <= account.dispute().map_or(0, |own| own.nonce))
     {
@@ -698,6 +722,7 @@ pub fn apply_incoming_frame_after_precheck(
         state_hash,
         frame_hanko,
         dispute,
+        opening_refusal,
     } = incoming;
     let current_height = account.current_height();
 
@@ -812,6 +837,39 @@ pub fn apply_incoming_frame_after_precheck(
                 })
         })
     };
+    let collides = account
+        .pending()
+        .is_some_and(|pending| pending.frame.height == frame.height);
+    // An opening is answered once: it commits, or its lock is refused and the order is over. Nobody
+    // holds anything of it yet, so a refusal costs nobody and no answer is ever a dispute.
+    let opening = frame.txs.iter().find(|tx| is_opening_lock(tx));
+    if opening.is_some() {
+        if let Some(answer) = same_height_answer(account, frame.height, &state_hash) {
+            return Ok(answer);
+        }
+        // Nobody may sign above a settlement on its way. The Hub sends the frame again after it.
+        if signed_settlement_tokens(account.replica())
+            .map_err(StateError::TransitionFailed)?
+            .is_some()
+        {
+            return Ok(IncomingOutcome::Stale {
+                height: frame.height,
+                current_height,
+            });
+        }
+        let late = |tx: &AccountTx| is_late_opening(tx, clock.entity_timestamp);
+        let reason = if opening_refusal.is_some() {
+            opening_refusal
+        } else if frame.txs.iter().any(late) {
+            Some(OpeningRefusal::TooLate)
+        } else {
+            violation.as_ref().map(|_| OpeningRefusal::Invalid)
+        };
+        if let Some(reason) = reason {
+            let proof = dispute.as_ref();
+            return refuse_opening(account, identity, proposer, proof, reason, &frame.txs);
+        }
+    }
     let stale = match violation {
         None => None,
         Some(IncomingDeadlineViolation::Stale { reason }) => Some(reason),
@@ -833,30 +891,11 @@ pub fn apply_incoming_frame_after_precheck(
         }
     };
 
-    // Each side may propose once at a height. If both race, the LEFT entity's
-    // frame wins: the loser's proposal never acquired the counterparty Hanko
-    // it would need to be enforceable. The full chain, certificate and
-    // deadline preflight above runs first, matching TypeScript: malformed
-    // same-height traffic is a rejection, not a collision decision.
-    let collides = account
-        .pending()
-        .is_some_and(|pending| pending.frame.height == frame.height);
-    if collides {
-        if account.replica().owner_side() == Side::Left
-            && (stale.is_some()
-                || !super::refused_frame::can_replay_repayment(account, &frame, dispute.as_ref())?)
-        {
-            return Ok(IncomingOutcome::CollisionIgnored {
-                height: frame.height,
-                queued: account.mempool().len(),
-            });
-        }
-        if account.last_rollback_frame_hash() == Some(&state_hash) {
-            return Ok(rejected(format!(
-                "ACCOUNT_INPUT_FRAME_ROLLBACK_DUPLICATE:{}",
-                frame.height
-            )));
-        }
+    // The full chain, certificate and deadline preflight above runs first,
+    // matching TypeScript: malformed same-height traffic is a rejection, not a
+    // collision decision.
+    if let Some(answer) = same_height_answer(account, frame.height, &state_hash) {
+        return Ok(answer);
     }
     if let Some(reason) = stale {
         return refuse_stale_frame(account, identity, proposer, dispute.as_ref(), reason);
@@ -908,6 +947,21 @@ pub fn apply_incoming_frame_after_precheck(
             Vec::new(),
         ))
     };
+    if let Some(lock) = opening {
+        let reason = match dropped.first() {
+            Some(DroppedTx {
+                rejection: AccountRejection::ExposureCapacity { .. },
+                ..
+            }) => Some(OpeningRefusal::without_room(lock.cross_j_leg())),
+            Some(_) => Some(OpeningRefusal::Invalid),
+            None => (candidate.refresh_account_state_root()? != frame.account_state_root)
+                .then_some(OpeningRefusal::Invalid),
+        };
+        if let Some(reason) = reason {
+            let proof = dispute.as_ref();
+            return refuse_opening(account, identity, proposer, proof, reason, &frame.txs);
+        }
+    }
     match classify_replay(account, &frame, dropped.first()) {
         Ok(None) => {}
         Ok(Some(refused)) => return Ok(refused),
@@ -959,80 +1013,6 @@ pub fn apply_incoming_frame_after_precheck(
         && dispute
             .as_ref()
             .is_none_or(|proof| proof.rank() <= own_rank);
-    // Refuse a local credit breach with a signed proof on the unchanged state
-    // so the sender can withdraw its pending frame without starting a dispute.
-    // Only unsolicited credit-gated proposals trigger local creditor checks, and
-    // colliding lower-or-equal-rank proposals must never elicit a refusal proof.
-    if frame.txs.iter().any(is_incoming_credit_gated)
-        && let Some(policy) = &account.creditor
-        && let Some(message) = match first_step_error {
-            Some(msg) => Some(msg),
-            None => policy.transition_error(account.replica(), &candidate)?,
-        }
-    {
-        // RIGHT may have sent a refusal at n+1 while keeping its pending
-        // frame. Repeat that answer only if LEFT still outranks that frame.
-        let repeats_refusal = unproven
-            && dispute.as_ref().is_some_and(|proof| {
-                proof.nonce.checked_add(1) == Some(own_rank.0)
-                    && own_rank.1 == proof.proposer_is_left
-                    && account
-                        .pending()
-                        .and_then(|pending| pending.proposal_dispute())
-                        .is_some_and(|pending| proof.rank() > pending.rank())
-            });
-        // Runtime releases this reply only for a validated pair. Neither
-        // opening is committed. The proof covers the unchanged target.
-        let target_refusal = proposer == Side::Left
-            && account.pending().is_none()
-            && frame.isolated_target_token().is_some()
-            && dispute.as_ref().is_some_and(|proof| proof.proposer_is_left);
-        let can_refuse = (!unproven || repeats_refusal)
-            && account.current_height() > 0
-            && !has_signed_settlement(account)?
-            && expected_proof_body_hash.is_some()
-            && dispute.is_some()
-            && !frame
-                .txs
-                .iter()
-                .any(crate::tx::handlers::settlement::is_settlement_hanko)
-            && (target_refusal
-                || !frame
-                    .txs
-                    .iter()
-                    .any(super::deadline::is_non_evictable_cross_j_credit_tx));
-        if can_refuse {
-            if let Some(reason) = counterparty_dispute_requirement_error(
-                expected_proof_body_hash.as_ref(),
-                effect_preview.counterparty,
-                candidate.state().j_nonce(),
-                dispute.as_ref(),
-                None,
-            ) {
-                return disputed(frame, frame_hanko, reason);
-            }
-            return refuse_stale_frame(account, identity, proposer, dispute.as_ref(), message);
-        }
-        let requirement = if unproven {
-            let nonce = effect_preview.local.map(|own| own.nonce.to_string());
-            Some(format!(
-                "DISPUTE_HANKO_REQUIRED_TO_REPLACE_PENDING_FRAME: localNonce={}",
-                nonce.as_deref().unwrap_or("undefined")
-            ))
-        } else {
-            counterparty_dispute_requirement_error(
-                expected_proof_body_hash.as_ref(),
-                effect_preview.counterparty,
-                candidate.state().j_nonce(),
-                dispute.as_ref(),
-                effect_preview.local,
-            )
-        };
-        if let Some(reason) = requirement {
-            return disputed(frame, frame_hanko, reason);
-        }
-        return Ok(rejected(message));
-    }
     let requirement = if unproven {
         let nonce = effect_preview.local.map(|own| own.nonce.to_string());
         Some(format!(
@@ -1048,6 +1028,66 @@ pub fn apply_incoming_frame_after_precheck(
             effect_preview.local,
         )
     };
+    let credit_breach = match &account.creditor {
+        Some(policy) if frame.txs.iter().any(is_incoming_credit_gated) => match first_step_error {
+            Some(message) => Some(message),
+            None => policy.transition_error(account.replica(), &candidate)?,
+        },
+        _ => None,
+    };
+    if opening.is_some() {
+        let reason = if requirement.is_some() {
+            Some(OpeningRefusal::Invalid)
+        } else {
+            credit_breach.as_ref().map(|_| OpeningRefusal::AboveLimit)
+        };
+        if let Some(reason) = reason {
+            let proof = dispute.as_ref();
+            return refuse_opening(account, identity, proposer, proof, reason, &frame.txs);
+        }
+    }
+    // Refuse a local credit breach with a signed proof on the unchanged state
+    // so the sender can withdraw its pending frame without starting a dispute.
+    // Only unsolicited credit-gated proposals trigger local creditor checks, and
+    // colliding lower-or-equal-rank proposals must never elicit a refusal proof.
+    if let Some(message) = credit_breach {
+        // RIGHT may have sent a refusal at n+1 while keeping its pending
+        // frame. Repeat that answer only if LEFT still outranks that frame.
+        let repeats_refusal = unproven
+            && dispute.as_ref().is_some_and(|proof| {
+                proof.nonce.checked_add(1) == Some(own_rank.0)
+                    && own_rank.1 == proof.proposer_is_left
+                    && account
+                        .pending()
+                        .and_then(|pending| pending.proposal_dispute())
+                        .is_some_and(|pending| proof.rank() > pending.rank())
+            });
+        let can_refuse = (!unproven || repeats_refusal)
+            && account.current_height() > 0
+            && !has_signed_settlement(account)?
+            && expected_proof_body_hash.is_some()
+            && dispute.is_some()
+            && !frame
+                .txs
+                .iter()
+                .any(crate::tx::handlers::settlement::is_settlement_hanko);
+        if can_refuse {
+            if let Some(reason) = counterparty_dispute_requirement_error(
+                expected_proof_body_hash.as_ref(),
+                effect_preview.counterparty,
+                candidate.state().j_nonce(),
+                dispute.as_ref(),
+                None,
+            ) {
+                return disputed(frame, frame_hanko, reason);
+            }
+            return refuse_stale_frame(account, identity, proposer, dispute.as_ref(), message);
+        }
+        if let Some(reason) = requirement {
+            return disputed(frame, frame_hanko, reason);
+        }
+        return Ok(rejected(message));
+    }
     if let Some(reason) = requirement {
         return disputed(frame, frame_hanko, reason);
     }
@@ -2129,12 +2169,9 @@ mod rc10_credit_tests {
     }
 
     #[test]
-    fn unsolicited_cross_j_credit_tx_above_cap_is_rejected_without_refusal_proof() {
+    fn an_opening_above_the_own_limit_is_only_rejected_before_the_first_signed_state() {
         let mut pair = make_pair(0, 0, Vec::new());
         let lock = make_cross_j_lock(&pair.left_entity, &pair.right_entity);
-        assert!(super::super::deadline::is_non_evictable_cross_j_credit_tx(
-            &lock
-        ));
         assert!(is_incoming_credit_gated(&lock));
 
         let market = Arc::new(SwapMarketPolicy::new(
@@ -2172,6 +2209,7 @@ mod rc10_credit_tests {
                 state_hash: proposed.state_hash,
                 frame_hanko: Some(proposed.hanko),
                 dispute: None,
+                opening_refusal: None,
             },
             &market,
             true,
@@ -2179,7 +2217,7 @@ mod rc10_credit_tests {
         .unwrap();
         assert!(
             matches!(&outcome, IncomingOutcome::Rejected { reason }
-                if reason.contains("ACCOUNT_CREDIT_POLICY_")),
+                if reason == "ACCOUNT_INPUT_FRAME_DEADLINE_INVALID:above-limit"),
             "expected Rejected without refusal proof, got {outcome:?}"
         );
     }
@@ -2275,6 +2313,7 @@ mod rc10_credit_tests {
                 state_hash,
                 frame_hanko: Some(frame_hanko),
                 dispute: None,
+                opening_refusal: None,
             },
             &market,
             true,
@@ -2425,23 +2464,15 @@ mod rc10_credit_tests {
         assert!(mixed.dropped.is_empty());
     }
 
+    /// The peer answers an opening once, also when both clocks agree. A lock that went back into the
+    /// queue would be refused again and again.
     #[test]
-    fn withdraw_refused_frame_keeps_mixed_cross_j_and_evictable_credit_pending() {
+    fn a_refused_opening_never_returns_to_the_queue() {
         let pair = make_pair(0, 0, Vec::new());
         let mut replica = pair.left.replica().clone();
         replica.set_clause_evaluator([0x77; 20]);
         let mut left = AccountConsensus::new(replica);
         let lock = make_cross_j_lock(&pair.left_entity, &pair.right_entity);
-        let payment = AccountTx::DirectPayment {
-            token_id: TokenId::new(1).expect("token"),
-            amount: BigInt::from(10),
-            route: vec![pair.right_entity.as_hex().to_owned()],
-            description: None,
-            from_entity_id: pair.left_entity.as_hex().to_owned(),
-            to_entity_id: pair.right_entity.as_hex().to_owned(),
-            delivery_mode: DeliveryMode::Direct,
-            trusted_gateway_entity_id: None,
-        };
         let body = super::super::refused_frame::committed_body(&left)
             .unwrap()
             .expect("proof body");
@@ -2454,7 +2485,7 @@ mod rc10_credit_tests {
             height: 1,
             timestamp: 1_000,
             j_height: 10,
-            txs: vec![lock, payment],
+            txs: vec![lock.clone()],
             prev_frame_hash: left.prev_frame_hash(),
             account_state_root,
         };
@@ -2480,16 +2511,19 @@ mod rc10_credit_tests {
             &mut left,
             &proof,
             ReceiverClock {
-                entity_timestamp: 100_000,
+                entity_timestamp: 1_000,
                 finalized_j_height: 10,
             },
         )
         .unwrap();
-        assert!(
-            outcome.is_none(),
-            "mixed [cross_pull_lock, direct_payment] frame must not withdraw on peer refusal"
-        );
-        assert!(left.pending().is_some());
+        let Some(super::super::types::StandaloneInputOutcome::Withdrawn { evicted_txs, .. }) =
+            &outcome
+        else {
+            panic!("expected a withdrawal, got {outcome:?}");
+        };
+        assert_eq!(*evicted_txs, [lock]);
+        assert!(left.pending().is_none());
+        assert!(left.mempool().is_empty());
     }
 
     #[test]

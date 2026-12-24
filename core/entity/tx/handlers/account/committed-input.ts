@@ -30,6 +30,7 @@ import { failOriginatedPayment, terminatePayment } from '../../../../books/pay/l
 import { failedProposalHtlcFollowup } from '../../../consensus/account/failed-proposal-followups';
 import { findLiveSourcePull } from '../../../../extensions/cross-j/pull-binding';
 import { applyCommittedCrossJurisdictionAccountTxFollowup } from '../account-cross-j-followups';
+import { endCrossJurisdictionOpening } from '../cross-j/route-lifetime';
 import { processCommittedSettlementTransitionFollowup } from '../payments/settle';
 import { applyCommittedAccountFrameFollowups } from './committed-frame-followups';
 import {
@@ -324,6 +325,7 @@ const applyCommittedFrameTransactions = async (
         effects.outputs,
         frame.timestamp,
         effects.swapOffersCreated,
+        effects.accountTxs,
         effects.candidateEffects,
       );
       if (!crossJurisdictionHandled) {
@@ -479,6 +481,9 @@ const applyRefusedAccountIntentFollowups = (
     const resolveTx = followup.input.txs[0];
     if (resolveTx) effects.accountTxs.push({ accountId: followup.accountId, tx: resolveTx });
     terminatePayment(state, failure.hashlock);
+  }
+  for (const { orderId, reason } of result.endedOpenings ?? []) {
+    effects.outputs.push(...endCrossJurisdictionOpening(state, orderId, reason, counterpartyId));
   }
 };
 

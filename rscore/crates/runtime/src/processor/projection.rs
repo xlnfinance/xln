@@ -44,108 +44,6 @@ fn output_key(output: &crate::RuntimeEntityOutputs) -> RuntimeEntityKey {
     }
 }
 
-impl crate::RuntimeReplica {
-    /// A rollback releases the target pull. Its source may already have left
-    /// the outbox, yet the source hub still owns its exact signed proposal.
-    /// Read that proposal from the certified head, once per retried target.
-    pub(crate) fn retained_source(
-        &mut self,
-        target: &RuntimeEntityKey,
-        output: &LocalEntityOutput,
-    ) -> Result<Option<(RuntimeEntityKey, LocalEntityOutput)>, RuntimeFrameProjectionError> {
-        use xln_rscore_batch::AccountId;
-        let [LocalEntityOutputTx::AccountInput(input)] = output.entity_txs.as_slice() else {
-            return Ok(None);
-        };
-        let AccountInputKind::AckFrame {
-            ack: Some(ack),
-            frame,
-        } = &input.kind
-        else {
-            return Ok(None);
-        };
-        let [AccountTx::CrossPullLock { data }] = frame.frame.txs.as_slice() else {
-            return Ok(None);
-        };
-        if frame.frame.isolated_target_token().is_none() {
-            return Ok(None);
-        }
-        let target_state = self
-            .state
-            .e_replicas
-            .get(target)
-            .ok_or(RuntimeFrameProjectionError::CertifiedFrameMissing)?;
-        if !target_state.entity.profile.is_hub {
-            return Ok(None);
-        }
-        let target_live = self
-            .e_replicas
-            .get_mut(target)
-            .ok_or(RuntimeFrameProjectionError::CertifiedFrameMissing)?;
-        if !target_live.accounts.retrying_target_at(
-            target_state.accounts_root,
-            AccountId::from_bytes(input.envelope.to_entity_id),
-            ack.frame_hash,
-        )? {
-            return Ok(None);
-        }
-        let target_data = crate::tagged_json_from_canonical_value(data)?;
-        let route = &target_data["route"];
-        let source = &route["source"];
-        let (Some(hub), Some(user), Some(signer)) = (
-            source["counterpartyEntityId"].as_str(),
-            source["entityId"].as_str(),
-            route["sourceHubSignerId"].as_str(),
-        ) else {
-            return Ok(None);
-        };
-        let key = RuntimeEntityKey::new(parse_digest(hub)?, signer)?;
-        let Some(state) = self.state.e_replicas.get(&key) else {
-            return Ok(None);
-        };
-        if !state.entity.profile.is_hub
-            || !state
-                .entity
-                .known_accounts
-                .contains(&user.to_ascii_lowercase())
-        {
-            return Ok(None);
-        }
-        let live = self
-            .e_replicas
-            .get_mut(&key)
-            .ok_or(RuntimeFrameProjectionError::CertifiedFrameMissing)?;
-        let Some(pending) = live.accounts.retained_opening_at(
-            state.accounts_root,
-            AccountId::from_bytes(parse_digest(user)?),
-        )?
-        else {
-            return Ok(None);
-        };
-        let AccountInputKind::AckFrame {
-            ack: None,
-            frame: opening,
-        } = &pending.kind
-        else {
-            return Ok(None);
-        };
-        let [AccountTx::CrossPullLock { data: lock }] = opening.frame.txs.as_slice() else {
-            return Ok(None);
-        };
-        let source_data = crate::tagged_json_from_canonical_value(lock)?;
-        if source_data["leg"] != "source" || &source_data["route"] != route {
-            return Ok(None);
-        }
-        Ok(Some((
-            key,
-            LocalEntityOutput {
-                entity_id: user.to_ascii_lowercase(),
-                target_signer_id: None,
-                entity_txs: vec![LocalEntityOutputTx::AccountInput(Box::new(pending))],
-            },
-        )))
-    }
-}
 pub(crate) fn checkpoint_graph_due(result: &RuntimeApplyResult) -> bool {
     let checkpoint_barrier = result.applied_frame.as_ref().is_some_and(|frame| {
         frame.runtime_txs.len() == 1
@@ -642,24 +540,18 @@ pub(crate) fn project_durable_frame(
     let mut local_outputs = Vec::new();
     for entity in &mut result.outputs.entities {
         let atomic_pair = entity.atomic_cross_jurisdiction_pair.clone();
-        for output in std::mem::take(&mut entity.local_entity_outputs) {
-            let sibling = if atomic_pair.is_none() {
-                result
-                    .replica
-                    .retained_source(&output_key(entity), &output)?
-            } else {
-                None
-            };
-            local_outputs.push((
-                entity.entity_id,
-                entity.signer_id.clone(),
-                atomic_pair.clone(),
-                output,
-            ));
-            if let Some((key, source)) = sibling {
-                local_outputs.push((key.entity_id, key.signer_id, None, source));
-            }
-        }
+        local_outputs.extend(
+            std::mem::take(&mut entity.local_entity_outputs)
+                .into_iter()
+                .map(|output| {
+                    (
+                        entity.entity_id,
+                        entity.signer_id.clone(),
+                        atomic_pair.clone(),
+                        output,
+                    )
+                }),
+        );
     }
     let local_output_done = prelude_started.elapsed();
     let worker_key = local_outputs
@@ -803,9 +695,6 @@ pub(crate) fn project_durable_frame(
             &format!("{}:{}", entity_id, output.signer_id),
             &output.entity_context,
         )?);
-    }
-    if let Some((source, context)) = &result.outputs.refused_source_context {
-        context_parts.push(prepare_entity_context_rows(&source.replica_id(), context)?);
     }
     let entity_contexts = crate::storage::native::EntityContextPayloadRows::merge(context_parts)?;
     let context_done = phase_started.elapsed();

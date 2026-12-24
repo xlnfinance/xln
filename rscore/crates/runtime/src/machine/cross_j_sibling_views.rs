@@ -148,7 +148,7 @@ fn has_work(
     for view in queued {
         let selection = select_cross_j_opening_proposal(&entity_id, routes, view, siblings, now_ms)
             .map_err(ResidentEntityError::from)?;
-        if can_propose_beside_waiting_legs(&selection, view) {
+        if can_propose_beside_waiting_legs(&selection, view, now_ms) {
             return Ok(true);
         }
     }

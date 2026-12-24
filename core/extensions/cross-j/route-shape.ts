@@ -1,6 +1,7 @@
 /** Exact untrusted-bytes decoder for the canonical cross-j route. */
 
 import type { CrossJurisdictionSwapRoute } from '../../types/cross-jurisdiction';
+import { requireCrossJurisdictionOpeningRefusal } from './status';
 import {
   requireArray,
   requireBigInt,
@@ -15,7 +16,7 @@ const OPTIONAL = [
   'routeHash', 'sourceSignerId', 'sourceHubSignerId', 'targetHubSignerId', 'targetSignerId', 'sourcePull', 'targetPull',
   'fillSeq', 'cumulativeFillRatio',
   'executionSourceAmount', 'executionTargetAmount',
-  'sourceRegistryFillRatio', 'targetRegistryFillRatio', 'sourceReveal',
+  'sourceRegistryFillRatio', 'targetRegistryFillRatio', 'sourceReveal', 'openingRefusal',
 ] as const;
 
 const identityFields = [
@@ -30,7 +31,7 @@ const bigintFields = ['executionSourceAmount', 'executionTargetAmount'] as const
 // so a sender could otherwise claim progress that nobody made.
 const CROSS_J_ROUTE_PROGRESS_FIELDS = [
   'fillSeq', 'cumulativeFillRatio', 'executionSourceAmount', 'executionTargetAmount',
-  'sourceRegistryFillRatio', 'targetRegistryFillRatio', 'sourceReveal',
+  'sourceRegistryFillRatio', 'targetRegistryFillRatio', 'sourceReveal', 'openingRefusal',
 ] as const;
 
 /** What both Accounts sign and the book admits: an order that nobody has traded or closed yet. */
@@ -114,6 +115,10 @@ export function assertCrossJurisdictionSwapRoute(
     'intent', 'target_prepared', 'resting', 'partially_filled', 'clear_requested',
     'clearing', 'settled', 'cancelled',
   ], `${code}_STATUS`);
+  if (route['openingRefusal'] !== undefined) {
+    requireCrossJurisdictionOpeningRefusal(route['openingRefusal'], `${code}_openingRefusal`);
+    if (route['status'] !== 'cancelled') throw new Error(`${code}_openingRefusal_STATUS`);
+  }
   if (route['status'] === 'intent') {
     for (const field of CROSS_J_ROUTE_PROGRESS_FIELDS) if (route[field] !== undefined) throw new Error(`${code}_INTENT_${field}`);
   }

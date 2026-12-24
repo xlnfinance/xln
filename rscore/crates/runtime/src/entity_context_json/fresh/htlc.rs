@@ -374,8 +374,7 @@ pub(super) fn materialize_inbound_htlc_context(
     let mut existing_paybook_obligations = BTreeMap::<(String, u16, String), BigInt>::new();
     for (entity_id, tokens) in &requested {
         // An Account in a dispute takes no new lock, so for a forward it is missing.
-        let Some((active @ true, capacities, committed_locks)) =
-            views.get(&account_id(entity_id)?)
+        let Some((active @ true, capacities, committed_locks)) = views.get(&account_id(entity_id)?)
         else {
             continue;
         };
@@ -586,6 +585,7 @@ mod tests {
             state_hash: [0x77; 32],
             frame_hanko: None,
             dispute: None,
+            opening_refusal: None,
         };
         xln_rscore_batch::AccountInputRow {
             operation_index: 0,

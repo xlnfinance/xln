@@ -61,13 +61,13 @@ pub use htlc_payment::htlc_payment_description_valid;
 pub use types::AccountEnvelopeMutation;
 pub use types::LocalAccountFinancialView;
 pub(crate) use types::PrepareDisputeEntityTx;
-#[cfg(test)]
-pub(crate) use types::{OpenAccountEntityTx, ProcessHtlcTimeoutsEntityTx};
 pub use types::{
     DirectPaymentEntityTx, ExtendCreditEntityTx, HtlcPaymentEntityTx, LocalEntityFinancialTx,
     PlaceSwapOfferEntityTx, ProposeCancelSwapEntityTx, RequestCollateralEntityTx,
     RequestCreditEntityTx,
 };
+#[cfg(test)]
+pub(crate) use types::{OpenAccountEntityTx, ProcessHtlcTimeoutsEntityTx};
 
 pub(crate) struct LocalFinancialResult {
     pub account_creates: Vec<xln_rscore_batch::AccountSeed>,
@@ -378,16 +378,14 @@ pub(crate) fn apply_local_entity_financial_txs_with_atomicity(
             LocalEntityFinancialTx::SettleExecute(tx) => {
                 settlement::apply_execute(state, tx, account_views, &mut account_txs, &mut events)?
             }
-            LocalEntityFinancialTx::SettlePropose(tx) => {
-                settlement::apply_propose(
-                    state,
-                    tx,
-                    account_views,
-                    &mut account_txs,
-                    &mut events,
-                    &mut outputs,
-                )?
-            }
+            LocalEntityFinancialTx::SettlePropose(tx) => settlement::apply_propose(
+                state,
+                tx,
+                account_views,
+                &mut account_txs,
+                &mut events,
+                &mut outputs,
+            )?,
             LocalEntityFinancialTx::SettleReject(tx) => {
                 settlement::apply_reject(state, tx, account_views, &mut account_txs, &mut events)?
             }

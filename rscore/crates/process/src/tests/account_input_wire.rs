@@ -1,5 +1,6 @@
 use xln_rscore_abi::AbiValue;
 use xln_rscore_batch::{AccountId, AccountInputKind, AccountInputResult, AccountInputVerdict};
+use xln_rscore_engine::cross_j_route::OpeningRefusal;
 use xln_rscore_engine::{AccountFrame, AckFramePhase, HtlcEvidenceSecret, SignedIncomingFrame};
 
 use crate::wire_decode::decode_input_row;
@@ -62,6 +63,7 @@ fn exact_peer_variants_round_trip_without_losing_received_fields() {
     assert_eq!(ack_dispute.nonce, 62);
     assert!(ack_dispute.proposer_is_left);
 
+    assert_eq!(frame.opening_refusal, Some(OpeningRefusal::TooLate));
     assert_eq!(frame.frame.height, 41);
     assert_eq!(frame.frame.timestamp, 1_700_000_000_123);
     assert_eq!(frame.frame.j_height, 51);
@@ -81,6 +83,7 @@ fn exact_peer_variants_round_trip_without_losing_received_fields() {
             AbiValue::Integer(0),
             AbiValue::Nil,
             proposal(),
+            AbiValue::Nil,
         ])))
         .expect("ack_frame without ACK")
         .input
@@ -105,6 +108,7 @@ fn exact_peer_variants_round_trip_without_losing_received_fields() {
             AbiValue::Integer(0),
             AbiValue::Nil,
             no_optional_proposal,
+            AbiValue::Nil,
         ])),
         &[2, 4],
         AbiValue::Nil,
@@ -116,6 +120,7 @@ fn exact_peer_variants_round_trip_without_losing_received_fields() {
     };
     assert_eq!(frame.frame_hanko, None);
     assert_eq!(frame.dispute, None);
+    assert_eq!(frame.opening_refusal, None);
 }
 
 #[test]
@@ -225,6 +230,10 @@ fn exact_peer_decoder_rejects_mutated_shapes_widths_and_aliases() {
         ("ack missing", remove_last_at(&canonical, &[2, 5, 1])),
         ("proposal trailing", append_at(&canonical, &[2, 5, 2])),
         ("proposal missing", remove_last_at(&canonical, &[2, 5, 2])),
+        (
+            "unknown reason",
+            replace_at(&canonical, &[2, 5, 3], AbiValue::Text("later".into())),
+        ),
         ("frame trailing", append_at(&canonical, &[2, 5, 2, 0])),
         ("frame missing", remove_last_at(&canonical, &[2, 5, 2, 0])),
         ("dispute trailing", append_at(&canonical, &[2, 5, 2, 2])),

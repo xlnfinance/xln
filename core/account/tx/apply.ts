@@ -72,6 +72,8 @@ export async function applyAccountTx(
     const riskError = previousLendingRisk && lendingRiskAdmissionError(previousLendingRisk, accountLendingRisk(account));
     if (riskError) return accountTxExposureCapacityRejected(riskError, [riskError]);
     const budgetError = disputeGasAdmissionError(previousDisputeGas, accountDisputeGasCharge(account.state), accountTx);
+    // A lock of a cross-network order ends its order when any kind of room is missing, so all of them are one kind.
+    if (budgetError && accountTx.type === 'cross_pull_lock') return accountTxExposureCapacityRejected(budgetError, [budgetError]);
     if (budgetError) return accountTxDisputeGasBudgetRejected(budgetError, [budgetError]);
     candidateEffects.push(...collectSameJurisdictionSwapOutputs(account, accountTx));
   }

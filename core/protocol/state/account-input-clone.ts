@@ -73,6 +73,7 @@ export function cloneIsolatedAccountInput(
         ...base,
         kind: input.kind,
         ...(input.ack === undefined ? {} : { ack: cloneAckFrame(input.ack) }),
+        ...(input.openingRefusal === undefined ? {} : { openingRefusal: input.openingRefusal }),
         proposal: cloneFrameProposal(input.proposal),
       };
     case 'dispute':

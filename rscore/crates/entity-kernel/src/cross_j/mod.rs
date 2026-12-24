@@ -20,6 +20,8 @@ pub use opening_proposal::{
     can_propose_beside_waiting_legs, select_cross_j_opening_proposal,
 };
 pub use reveal_carry::{RevealCarry, open_target_swaps, source_accounts_of_reveals};
+pub(crate) use route_lifetime::{end_opening, mark_ended_opening, unanswered_pulls};
+pub use setup::{ReceivedOpeningHalf, is_opening_permitted, shares_opening_ladder};
 
 use std::collections::BTreeSet;
 
@@ -28,8 +30,8 @@ use ethabi::{ParamType, Token};
 use num_bigint::{BigInt, BigUint, Sign};
 use sha3::{Digest as _, Keccak256};
 use xln_rscore_engine::cross_j_route::{
-    canonical_market_assets, is_opening_late, is_source_reveal_late, opening_time_error,
-    pull_window_end,
+    OpeningRefusal, canonical_market_assets, is_opening_late, is_source_reveal_late,
+    opening_time_error, pull_window_end,
 };
 use xln_rscore_engine::{AccountTx, HashLadderRevealRegisteredEvent};
 use xln_rscore_protocol::hex_util::encode_hex_lower as hex;
@@ -54,6 +56,8 @@ pub struct CrossJurisdictionApplyResult {
     pub(crate) events: Vec<EntityFrameEvent>,
     pub(crate) orderbook_deltas: Vec<SameJOutputDelta>,
     pub(crate) account_envelope_mutations: Vec<(String, crate::AccountEnvelopeMutation)>,
+    /// Accounts whose frame on its way to the peer goes out once more.
+    pub(crate) resends: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -786,16 +790,40 @@ pub(crate) fn cross_jurisdiction_account_view_requests(
             }
             EntityTxKind::RegisterCrossJurisdictionSwap => {
                 // A route that yields no lock is judged by apply itself.
-                let work = registration_route(tx)
-                    .and_then(|route| registration_work(state, &route, tx.kind));
-                for lane in work.unwrap_or_default() {
+                let Ok(route) = registration_route(tx) else {
+                    continue;
+                };
+                for lane in registration_work(state, &route, tx.kind).unwrap_or_default() {
                     let request = requests.entry(lane.account_id.clone()).or_default();
                     request.account_id = lane.account_id;
+                    let pull_ids = route_lifetime::pull_ids(&route).map(str::to_string);
+                    request.pull_ids.extend(pull_ids);
                     let locks = lane.txs.into_iter().filter_map(|tx| match tx {
                         AccountTx::CrossPullLock { data } => Some(data),
                         _ => None,
                     });
                     request.pull_locks.extend(locks);
+                }
+            }
+            // Both may end an order that did not open, so both ask whether its half is committed or on its way.
+            EntityTxKind::RequestCrossJurisdictionClear
+            | EntityTxKind::OrderbookSweepCrossJurisdiction
+                if tx.kind != EntityTxKind::RequestCrossJurisdictionClear
+                    || sibling_refusal(data).is_some() =>
+            {
+                let Some((order_id, route)) = text(data, "orderId").and_then(|order_id| {
+                    let stored = state.cross_jurisdiction_swaps.as_ref();
+                    let stored = stored.and_then(|routes| routes.get(order_id));
+                    let route = stored.or_else(|| route_lifetime::opening_route(state, order_id));
+                    Some((order_id, route?))
+                }) else {
+                    continue;
+                };
+                for account in route_lifetime::local_accounts(state, route) {
+                    add(account.clone(), None, Some(order_id.into()), false);
+                    for pull_id in route_lifetime::pull_ids(route) {
+                        add(account.clone(), Some(pull_id.into()), None, false);
+                    }
                 }
             }
             EntityTxKind::RequestCrossJurisdictionClear
@@ -821,22 +849,6 @@ pub(crate) fn cross_jurisdiction_account_view_requests(
                     .and_then(|pull| text(pull, "pullId"))
                     .map(str::to_string);
                 add(account, pull_id, Some(order_id.into()), true);
-            }
-            EntityTxKind::OrderbookSweepCrossJurisdiction => {
-                let Some((order_id, route)) = text(data, "orderId").and_then(|order_id| {
-                    let routes = state.cross_jurisdiction_swaps.as_ref()?;
-                    Some((order_id, routes.get(order_id)?))
-                }) else {
-                    continue;
-                };
-                for account in route_lifetime::local_accounts(state, route) {
-                    for name in ["sourcePull", "targetPull"] {
-                        let pull_id = field(route, name)
-                            .and_then(|pull| text(pull, "pullId"))
-                            .map(str::to_string);
-                        add(account.clone(), pull_id, Some(order_id.into()), false);
-                    }
-                }
             }
             _ => {}
         }
@@ -1714,6 +1726,8 @@ fn semantic_route<'a>(
         EntityTxKind::PrepareCrossJurisdictionSwap | EntityTxKind::RegisterCrossJurisdictionSwap
     ) {
         tx.frame_data().and_then(|data| field(data, "route"))
+    } else if tx.frame_data().and_then(sibling_refusal).is_some() {
+        route_lifetime::opening_route(state, order_id)
     } else {
         let routes = state.cross_jurisdiction_swaps.as_ref();
         routes.and_then(|routes| routes.get(order_id))
@@ -1801,10 +1815,12 @@ fn authorize_semantic_role(
     let target_hub = nested_text(route, "target", "entityId")
         .map(normalized)
         .unwrap_or_default();
-    let target_user = nested_text(route, "target", "counterpartyEntityId")
-        .map(normalized)
-        .unwrap_or_default();
     let book_owner = route_book_owner(route);
+    let sibling_edge = || {
+        route_lifetime::route_edge(route, source).ok_or_else(|| {
+            runtime_invalid(format!("RUNTIME_OUTPUT_SIBLING_SOURCE_INVALID:{source}"))
+        })
+    };
     match tx.kind {
         EntityTxKind::AdmitCrossJurisdictionBookOrder
         | EntityTxKind::RemoveCrossJurisdictionBookOrder => {
@@ -1826,28 +1842,20 @@ fn authorize_semantic_role(
         EntityTxKind::CrossJurisdictionForceSiblingDispute => {
             // The finalized Account observer notifies its same-role sibling,
             // and must name its own Account counterparty, never another leg.
-            let edges = [
-                (&source_user, &target_user, &source_hub),
-                (&source_hub, &target_hub, &source_user),
-                (&target_user, &source_user, &target_hub),
-                (&target_hub, &source_hub, &target_user),
-            ];
-            let (_, sibling, expected_observed) = edges
-                .into_iter()
-                .find(|(emitter, _, _)| emitter.as_str() == source)
-                .ok_or_else(|| {
-                    runtime_invalid(format!(
-                        "RUNTIME_OUTPUT_SIBLING_DISPUTE_SOURCE_INVALID:{source}"
-                    ))
-                })?;
-            assert_target(tx.kind, target, sibling)?;
+            let edge = sibling_edge()?;
+            assert_target(tx.kind, target, &edge.sibling)?;
             let observed = required_text(data, "observedCounterpartyEntityId", tx)?;
-            if &observed != expected_observed {
+            if observed != edge.partner {
                 return Err(runtime_invalid(format!(
-                    "RUNTIME_OUTPUT_SIBLING_DISPUTE_OBSERVED_MISMATCH:{observed}:{expected_observed}"
+                    "RUNTIME_OUTPUT_SIBLING_DISPUTE_OBSERVED_MISMATCH:{observed}:{}",
+                    edge.partner
                 )));
             }
             Ok(())
+        }
+        // The two Entities of one side end an order that did not open together. No other Entity may end it.
+        EntityTxKind::RequestCrossJurisdictionClear if sibling_refusal(data).is_some() => {
+            assert_target(tx.kind, target, &sibling_edge()?.sibling)
         }
         EntityTxKind::PrepareCrossJurisdictionSwap => {
             assert_source(tx.kind, source, [source_user])?;
@@ -2350,7 +2358,7 @@ fn apply_materialize_swap(
     }
     let route = peer_route(supplied, tx.kind)?;
     validate_route_identity(tx.kind, &route)?;
-    if let Some(error) = setup::prepared_route_error(state, &route) {
+    if let Some(error) = setup::prepared_route_error(state.timestamp, &route) {
         return Err(refuse(&format!("ROUTE_INVALID:{error}")));
     }
     if let Some(error) = setup::usd_cap_error(state, &route, tx.kind)? {
@@ -2571,22 +2579,30 @@ fn apply_register(
     }
     // Only hubs admit signed Account work; users only store the mirror.
     let proposal_work = registration_work(state, &route, tx.kind)?;
+    let mut merged = existing.cloned().unwrap_or_else(|| route.clone());
+    for (key, value) in object(&route).unwrap() {
+        set(&mut merged, key, value.clone())?;
+    }
     for lane in &proposal_work {
         let refusal = registration_refusal(state, account_views, &order_id, lane)?;
         if let Some(detail) = refusal {
-            return Ok(CrossJurisdictionApplyResult {
+            let mut result = CrossJurisdictionApplyResult {
                 events: vec![EntityFrameEvent::Status {
                     message: format!(
                         "❌ Cross-j register {order_id} rejected before Account queue: {detail}"
                     ),
                 }],
                 ..Default::default()
-            });
+            };
+            // The other Hub Entity may queue its half already, so both must know that the order is over.
+            let leg = lane.txs.iter().find_map(AccountTx::cross_j_leg);
+            let reason = OpeningRefusal::without_room(leg);
+            let is_unanswered = is_unanswered_here(state, account_views, &merged)?;
+            route_lifetime::store(state, merged)?;
+            let ended = route_lifetime::end_opening(state, &order_id, reason, None, is_unanswered)?;
+            extend_cross_jurisdiction_result(&mut result, ended);
+            return Ok(result);
         }
-    }
-    let mut merged = existing.cloned().unwrap_or_else(|| route.clone());
-    for (key, value) in object(&route).unwrap() {
-        set(&mut merged, key, value.clone())?;
     }
     route_lifetime::store(state, merged)?;
     Ok(CrossJurisdictionApplyResult {
@@ -3392,6 +3408,9 @@ fn apply_clear_request(
         .frame_data()
         .ok_or_else(|| invalid(tx.kind, "DATA_MISSING"))?;
     let order_id = text(data, "orderId").unwrap_or_default().to_string();
+    if let Some(reason) = sibling_refusal(data) {
+        return end_opening_of_sibling(state, account_views, &order_id, reason);
+    }
     let cancel_remainder = matches!(
         field(data, "cancelRemainder"),
         Some(CanonicalValue::Bool(true))
@@ -3623,9 +3642,61 @@ fn extend_cross_jurisdiction_result(
     target
         .account_envelope_mutations
         .extend(next.account_envelope_mutations);
+    target.resends.extend(next.resends);
+}
+
+/// Why the other Entity of this side ended the order. The cancel of an open order names no reason.
+fn sibling_refusal(data: &CanonicalValue) -> Option<OpeningRefusal> {
+    OpeningRefusal::parse(text(data, "openingRefusal")?)
+}
+
+fn is_unanswered_here(
+    state: &EntityStateSlice,
+    account_views: &std::collections::BTreeMap<
+        String,
+        crate::local_financial::LocalAccountFinancialView,
+    >,
+    route: &CanonicalValue,
+) -> Result<bool, EntityKernelError> {
+    let partner = route_lifetime::unanswered_hub_partner(state, account_views, route)?;
+    Ok(partner.is_some())
+}
+
+/// The order did not open in the other Entity of this side, which knows it already. A Hub then sends its own half
+/// alone, so that the wallet refuses it, the person sees the reason and the Account is free again. A queued half needs
+/// no word here: the order is over, and its Account proposes it in this frame.
+fn end_opening_of_sibling(
+    state: &mut EntityStateSlice,
+    account_views: &std::collections::BTreeMap<
+        String,
+        crate::local_financial::LocalAccountFinancialView,
+    >,
+    order_id: &str,
+    reason: OpeningRefusal,
+) -> Result<CrossJurisdictionApplyResult, EntityKernelError> {
+    let is_unanswered = match route_lifetime::opening_route(state, order_id) {
+        Some(route) => is_unanswered_here(state, account_views, route)?,
+        None => false,
+    };
+    let ended = route_lifetime::end_opening(state, order_id, reason, None, is_unanswered)?;
+    let resends = state
+        .cross_jurisdiction_swaps
+        .as_ref()
+        .and_then(|routes| routes.get(order_id))
+        .filter(|route| field(route, "openingRefusal").is_some())
+        .and_then(|route| route_lifetime::route_edge(route, &state.entity_id))
+        .map(|edge| edge.partner)
+        .filter(|partner| route_lifetime::is_on_its_way(account_views, partner, order_id));
+    Ok(CrossJurisdictionApplyResult {
+        outputs: Vec::new(),
+        resends: resends.into_iter().collect(),
+        ..ended
+    })
 }
 
 /// The wake of one order: forget it once no chain can pay it and nothing here names it. It never closes an order.
+/// A half that never left ends the order now. One that is on its way goes out again instead: the wallet may have signed
+/// it in time, so only its answer ends that order, never this clock.
 fn apply_orderbook_sweep(
     state: &mut EntityStateSlice,
     account_views: &std::collections::BTreeMap<
@@ -3638,28 +3709,54 @@ fn apply_orderbook_sweep(
         .frame_data()
         .and_then(|data| text(data, "orderId"))
         .ok_or_else(|| invalid(tx.kind, "ORDER_ID_MISSING"))?;
-    // A repeated wake of an order that is already forgotten.
     let Some(route) = state
         .cross_jurisdiction_swaps
         .as_ref()
         .and_then(|routes| routes.get(order_id))
         .cloned()
     else {
+        let permissions = state.cross_jurisdiction_authorizations.as_ref();
+        let permission = permissions.and_then(|permissions| permissions.get(order_id));
+        // A repeated wake of an order that is already forgotten.
+        let Some(permission) = permission.cloned() else {
+            return Ok(Default::default());
+        };
+        // The Hub never presented the order, so the user's own clock ends the permission.
+        if is_opening_late(&permission, state.timestamp) {
+            let reason = OpeningRefusal::TooLate;
+            return route_lifetime::end_opening(state, order_id, reason, None, false);
+        }
+        route_lifetime::arm(state, &permission)?;
         return Ok(Default::default());
     };
-    if !is_opening_late(&route, state.timestamp)
-        || route_lifetime::is_needed(state, account_views, &route)?
-    {
+    if !is_opening_late(&route, state.timestamp) {
         route_lifetime::arm(state, &route)?;
         return Ok(Default::default());
     }
-    route_lifetime::forget(state, &route)?;
-    Ok(CrossJurisdictionApplyResult {
-        events: vec![EntityFrameEvent::Status {
+    let partner = route_lifetime::unanswered_hub_partner(state, account_views, &route)?;
+    let mut result = match partner {
+        Some(partner) if route_lifetime::is_on_its_way(account_views, &partner, order_id) => {
+            CrossJurisdictionApplyResult {
+                resends: vec![partner],
+                ..Default::default()
+            }
+        }
+        Some(_) => {
+            route_lifetime::end_opening(state, order_id, OpeningRefusal::TooLate, None, true)?
+        }
+        None => Default::default(),
+    };
+    if route_lifetime::is_refusal_unread(state, &route)
+        || route_lifetime::is_needed(state, account_views, &route)?
+    {
+        route_lifetime::arm(state, &route)?;
+    } else {
+        route_lifetime::forget(state, &route)?;
+        result.events.push(EntityFrameEvent::Status {
             message: format!("🌉 Cross-j order {order_id} forgotten"),
-        }],
-        ..Default::default()
-    })
+        });
+    }
+    Ok(result)
 }
 
 fn projected_amount(total: &BigInt, ratio: u64) -> BigInt {

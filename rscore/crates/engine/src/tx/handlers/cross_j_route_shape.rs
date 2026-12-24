@@ -1,6 +1,7 @@
 //! Exact peer-route boundary, mirroring core/extensions/cross-j/route-shape.ts.
 //! Validate before canonicalization: unhashed metadata is still protocol input.
 
+use crate::cross_j_route::OpeningRefusal;
 use xln_rscore_protocol::CanonicalValue;
 
 mod objects;
@@ -31,6 +32,7 @@ const OPTIONAL: &[&str] = &[
     "sourceRegistryFillRatio",
     "targetRegistryFillRatio",
     "sourceReveal",
+    "openingRefusal",
 ];
 const IDENTITIES: &[&str] = &[
     "orderId",
@@ -50,6 +52,7 @@ pub(crate) const PROGRESS: &[&str] = &[
     "sourceRegistryFillRatio",
     "targetRegistryFillRatio",
     "sourceReveal",
+    "openingRefusal",
 ];
 
 /// What both Accounts sign and the book admits: an order that nobody has traded or closed yet.
@@ -135,6 +138,13 @@ pub fn validate(value: &CanonicalValue) -> Result<(), String> {
         ],
         &format!("{code}_STATUS"),
     )?;
+    if let Some(reason) = get(fields, "openingRefusal") {
+        let reasons = OpeningRefusal::ALL.map(OpeningRefusal::as_str);
+        literal(Some(reason), &reasons, &format!("{code}_openingRefusal"))?;
+        if crate::cross_j_route::text(value, "status") != Some("cancelled") {
+            return Err(format!("{code}_openingRefusal_STATUS"));
+        }
+    }
     if matches!(get(fields, "status"), Some(CanonicalValue::String(status)) if status == "intent")
         && let Some(key) = PROGRESS.iter().find(|key| get(fields, key).is_some())
     {

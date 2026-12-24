@@ -215,7 +215,7 @@ impl AdmittedPull {
 fn admit_pull_lock(
     account: &AccountReplica,
     data: &CanonicalValue,
-) -> Result<AdmittedPull, String> {
+) -> Result<AdmittedPull, AccountRejection> {
     let data = fields(data)?;
     let leg = string(data, "leg")?;
     let route = object(data, "route")?;
@@ -234,7 +234,7 @@ fn admit_pull_lock(
         .ok_or("Invalid pull tokenId")?;
     let absolute = abs(&amount);
     if absolute > (BigInt::from(1) << 256_usize) - 1_u8 {
-        return Err(format!("Pull amount out of bounds: {absolute}"));
+        return Err(format!("Pull amount out of bounds: {absolute}").into());
     }
     let pull = vec![
         ("pullId".into(), CanonicalValue::String(pull_id.clone())),
@@ -311,27 +311,28 @@ pub fn cross_j_free_places(account: &AccountReplica) -> usize {
     MAX_ACCOUNT_CROSS_J_SWAP_OFFERS.saturating_sub(account.state().pull_count())
 }
 
-/// Whether this Account has a free place for one more pull.
+/// Whether this Account has a free place for one more pull. A missing place is missing room, like
+/// capacity: it ends one order. The peer can also take the place of an order that still waits here,
+/// with a swap offer of the same id. Every other error is a fault of whoever wrote the lock.
 pub fn validate_new_pull_slot(
     account: &AccountReplica,
     pull_id: &str,
     order_id: &str,
-) -> Result<(), String> {
+) -> Result<(), AccountRejection> {
     if pull_id.is_empty() || pull_id.contains(':') {
         return Err("Invalid pullId".into());
     }
     if account.state().pull(pull_id).is_some() {
-        return Err(format!("Pull {pull_id} already exists"));
+        return Err(format!("Pull {pull_id} already exists").into());
     }
-    if is_order_id_live(account.state(), order_id) {
-        return Err(format!("Order {order_id} already exists"));
-    }
-    if account.state().pull_count() >= MAX_ACCOUNT_CROSS_J_SWAP_OFFERS {
-        return Err(format!(
-            "Too many open cross-j pulls: max {MAX_ACCOUNT_CROSS_J_SWAP_OFFERS}"
-        ));
-    }
-    Ok(())
+    let message = if is_order_id_live(account.state(), order_id) {
+        format!("Order {order_id} already exists")
+    } else if account.state().pull_count() >= MAX_ACCOUNT_CROSS_J_SWAP_OFFERS {
+        format!("Too many open cross-j pulls: max {MAX_ACCOUNT_CROSS_J_SWAP_OFFERS}")
+    } else {
+        return Ok(());
+    };
+    Err(AccountRejection::ExposureCapacity { message })
 }
 
 /// One reveal must not settle two orders. A validated route spells its hashes in lower case.
@@ -400,7 +401,7 @@ pub fn pull_lock_preflight(
 ) -> Result<Result<PullLockPreflight, String>, StateError> {
     let admitted = match admit_pull_lock(account, data) {
         Ok(admitted) => admitted,
-        Err(error) => return Ok(Err(error)),
+        Err(error) => return Ok(Err(error.message())),
     };
     let payer = admitted.payer();
     let delta = account.state().delta_or_zero(admitted.token_id)?;
@@ -421,7 +422,7 @@ pub(crate) fn apply_pull_lock(
 ) -> Result<MutationDecision, TransitionError> {
     let admitted = match admit_pull_lock(account, data) {
         Ok(value) => value,
-        Err(error) => return Ok(reject(error)),
+        Err(rejection) => return Ok(MutationDecision::rejected(rejection)),
     };
     if is_opening_late(data, current_timestamp) {
         return Ok(MutationDecision::rejected(
@@ -444,7 +445,11 @@ pub(crate) fn apply_pull_lock(
     }
     match opening_gas_error(account, admitted.token_id) {
         Ok(None) => {}
-        Ok(Some(error)) => return Ok(reject(error)),
+        Ok(Some(message)) => {
+            return Ok(MutationDecision::rejected(
+                AccountRejection::ExposureCapacity { message },
+            ));
+        }
         Err(error) => return Ok(reject(error.to_string())),
     }
     if let Err(error) = delta.add_hold(payer, &absolute) {
@@ -994,10 +999,7 @@ mod tests {
             reason.message(),
             "ACCOUNT_DISPUTE_GAS_BUDGET_EXCEEDED:5100000/5000000"
         );
-        assert!(crate::tx::dispute_gas_budget::opening_deferred(
-            &tx,
-            &reason.message()
-        ));
+        assert_eq!(reason.code(), "ACCOUNT_EXPOSURE_CAPACITY");
         assert!(result.candidate().is_none());
         assert!(result.outputs().is_empty());
         assert_eq!(account.state().deltas_root(), root);

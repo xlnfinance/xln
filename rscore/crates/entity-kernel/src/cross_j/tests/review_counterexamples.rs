@@ -62,6 +62,22 @@ fn register(
     apply_register(state, &views, &command)
 }
 
+/// The Hub stored the order and ended it at once, so its other Entity takes back a half that waits there.
+fn assert_ended(state: &EntityStateSlice, refused: &CrossJurisdictionApplyResult, detail: &str) {
+    assert!(refused.proposal_work.is_empty());
+    assert_eq!(refused.outputs.len(), 1);
+    let messages = [
+        format!("❌ Cross-j register order-1 rejected before Account queue: {detail}"),
+        "🌉 Cross-j swap order-1 did not open: above-limit".into(),
+    ];
+    let events = messages.map(|message| EntityFrameEvent::Status { message });
+    assert_eq!(refused.events, events);
+    let routes = state.cross_jurisdiction_swaps.as_ref().unwrap();
+    let route = routes.get("order-1").unwrap();
+    assert_eq!(text(route, "status"), Some("cancelled"));
+    assert_eq!(text(route, "openingRefusal"), Some("above-limit"));
+}
+
 fn resting_route() -> CanonicalValue {
     let mut next = prepared_route(&route("intent", false), "runtime-seed", 1_000).unwrap();
     set(&mut next, "status", string("resting")).unwrap();
@@ -96,17 +112,9 @@ fn registration_counts_locks_staged_in_the_same_entity_frame() {
 
     let mut state = hub();
     let refused = register(&mut state, next.clone(), 2 * need - 1, &staged).unwrap();
-    assert!(refused.proposal_work.is_empty());
-    assert!(state.cross_jurisdiction_swaps.is_none());
-    assert_eq!(
-        refused.events,
-        vec![EntityFrameEvent::Status {
-            message: format!(
-                "❌ Cross-j register order-1 rejected before Account queue: Insufficient pull capacity: need {need}, available {}",
-                need - 1
-            ),
-        }]
-    );
+    let available = need - 1;
+    let detail = format!("Insufficient pull capacity: need {need}, available {available}");
+    assert_ended(&state, &refused, &detail);
 
     let mut unknown = EntityStateSlice::empty(
         "0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3",
@@ -410,13 +418,7 @@ fn review_2_target_hub_rejects_different_ladders() {
     set(&mut next, "targetPull", target).unwrap();
     let result = register(&mut state, next, i64::MAX, &[]);
     let result = result.expect("binding refusal is a committed status, not tx rejection");
-    assert!(result.proposal_work.is_empty());
-    assert!(result.outputs.is_empty());
-    assert!(
-        matches!(&result.events[..], [EntityFrameEvent::Status { message }]
-        if message == "❌ Cross-j register order-1 rejected before Account queue: Cross-j pull ladders do not match")
-    );
-    assert!(state.cross_jurisdiction_swaps.is_none());
+    assert_ended(&state, &result, "Cross-j pull ladders do not match");
 }
 
 #[test]

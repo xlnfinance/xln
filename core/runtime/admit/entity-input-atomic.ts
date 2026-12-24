@@ -1,5 +1,7 @@
 import {
   normalizeEntityKey,
+  receivedOpeningLocks,
+  refuseOpeningHalves,
   removeRejectedCrossJAccountInputsByIndex,
 } from '../delivery/topology/entity-routing.ts';
 import { getEffectiveEntityInputTxs } from '../../entity/consensus/output/envelope';
@@ -7,8 +9,11 @@ import {
   accountInputAck,
   accountInputProposal,
 } from '../../account/consensus/flush.ts';
+import type { EntityReplica } from '../../entity/types.ts';
+import type { CrossJurisdictionOpeningRefusal } from '../../types/cross-jurisdiction';
 import type { RoutedEntityInput, RuntimeReplica } from '../types.ts';
 import { commitEntityFrameCandidateState } from '../../entity/state-clone.ts';
+import { resolveEntityInputReplica } from './entity-input-admission.ts';
 import {
   isCommittedEntityInput,
   RuntimeEntityInputApplyError,
@@ -23,8 +28,6 @@ import {
   type StagedEntityInput,
 } from './entity-input-staging.ts';
 import { openAccountProposal } from '../../account/consensus/dispute/policy';
-import { isolatedTargetPull, isTargetRepayment } from '../../account/consensus/dispute/deadline-policy';
-import { collectRuntimeEntityContext, describeEntityInputCommitShape } from './entity-context-collection';
 import { safeStringify } from '../../protocol/serialization';
 
 export const atomicPairInputsMatch = (
@@ -82,24 +85,18 @@ const expectedAtomicAccountFrame = (
   return expected.length === 1 && onlyExpected ? onlyExpected : null;
 };
 
-const stagedAtomicLegCommitted = (staged: StagedEntityInput): boolean => {
-  if (
-    !isCommittedEntityInput(staged.result.outcome) ||
-    !staged.result.entityFrameCommitted
-  ) {
-    return false;
-  }
-  const expected = expectedAtomicAccountFrame(staged.input);
+const holdsAtomicLeg = (input: RoutedEntityInput, replica: EntityReplica): boolean => {
+  const expected = expectedAtomicAccountFrame(input);
   if (!expected) return false;
-  return collectCommittedAccountFrames(
-    staged.input,
-    staged.result.nextReplica,
-  ).some(frame =>
+  return collectCommittedAccountFrames(input, replica).some(frame =>
     frame.counterpartyEntityId === expected.counterpartyEntityId &&
     frame.height === expected.height &&
     frame.stateHash === expected.stateHash,
   );
 };
+
+const stagedAtomicLegCommitted = ({ input, result }: StagedEntityInput): boolean =>
+  isCommittedEntityInput(result.outcome) && result.entityFrameCommitted && holdsAtomicLeg(input, result.nextReplica);
 
 /** Our own frame holds the height of this leg. Both sides proposed at once: no fault, the peer sends the pair again. */
 const stagedAtomicLegContested = ({ input, result }: StagedEntityInput): boolean => {
@@ -230,104 +227,96 @@ const publishCommittedAtomicPair = async (
   for (const entry of staged) collectStagedEntityInput(env, entry, options, context);
 };
 
-const openingProposal = ({ input }: StagedEntityInput) => {
-  if (input.atomicCrossJurisdictionPair?.phase !== 'proposal') return undefined;
-  const [tx, extra] = getEffectiveEntityInputTxs(input);
-  if (extra || tx?.type !== 'accountInput' || tx.data.kind !== 'ack_frame') return undefined;
-  return tx.data;
-};
-
-// The router already checked both authorizations. Use only a fresh, isolated
-// opening with a valid source candidate and a certified target refusal. No
-// opening frame, source ACK or source-side effect may escape this branch.
-const targetCreditRefusal = (
+const stageAtomicLeg = (
   env: RuntimeReplica,
-  source: StagedEntityInput,
-  target: StagedEntityInput,
-): boolean => {
-  const from = openingProposal(source);
-  const to = openingProposal(target);
-  if (!from || from.ack || !to || !stagedAtomicLegCommitted(source)
-    || !target.result.entityFrameCommitted || !isCommittedEntityInput(target.result.outcome)) return false;
-  const [lock, extra] = from.proposal.frame.accountTxs;
-  const pull = isolatedTargetPull(to.proposal.frame);
-  if (extra || lock?.type !== 'cross_pull_lock' || lock.data.leg !== 'source'
-    || !pull || pull.orderId !== lock.data.route.orderId
-    || pull.routeHash !== lock.data.route.routeHash) return false;
-  const original = env.state.eReplicas.get(source.replicaKey)?.state.accounts.get(from.fromEntityId);
-  const previous = env.state.eReplicas.get(target.replicaKey)?.state.accounts.get(to.fromEntityId);
-  const next = target.result.nextReplica.state.accounts.get(to.fromEntityId);
-  if (!original || original.currentHeight + 1 !== from.proposal.frame.height || original.pendingFrame
-    || !previous || !next || next.pendingFrame || previous.currentHeight === 0
-    || next.currentHeight + 1 !== to.proposal.frame.height || to.fromEntityId !== previous.state.leftEntity
-    || target.result.jOutputs.length !== 0) return false;
-  // The issuer can bundle the ACK of a partial repayment with the next
-  // opening attempt. Preserve only that independently committed prefix.
-  const prefix = previous.pendingFrame;
-  if (prefix) {
-    if (!to.ack || !isTargetRepayment(previous.state, pull.tokenId, prefix)
-      || to.ack.height !== prefix.height || to.ack.frameHash !== prefix.stateHash
-      || next.currentHeight !== prefix.height || next.currentFrame.stateHash !== prefix.stateHash) return false;
-  } else if (previous.currentFrame.stateHash !== next.currentFrame.stateHash
-    || previous.currentHeight !== next.currentHeight
-    || (to.ack && (to.ack.height !== previous.currentHeight || to.ack.frameHash !== previous.currentFrame.stateHash))) {
-    return false;
-  }
-  const [reply, otherReply] = target.result.outputs;
-  if (!reply || otherReply) return false;
-  const [tx, otherTx] = getEffectiveEntityInputTxs(reply);
-  if (otherTx || tx?.type !== 'accountInput' || tx.data.kind !== 'dispute'
-    || tx.data.toEntityId !== to.fromEntityId || tx.data.fromEntityId !== to.toEntityId) return false;
-  const signed = tx.data.disputeHanko;
-  const proposed = to.proposal.disputeHanko;
-  return Boolean(signed.hanko && proposed?.hanko && signed.proposerIsLeft && proposed.proposerIsLeft
-    && signed.proofNonce === proposed.proofNonce + 1 && signed.hash === next.currentDisputeHash
-    && signed.proofBodyHash === next.currentDisputeProofBodyHash);
-};
-
-/** The Account refused the opening and answered with its unchanged state, signed again. */
-const refusesOpening = (staged: StagedEntityInput): boolean => {
-  const { input, result } = staged;
-  if (input.atomicCrossJurisdictionPair?.phase !== 'proposal' || stagedAtomicLegCommitted(staged)) return false;
-  const peer = expectedAtomicAccountFrame(input)?.counterpartyEntityId;
-  return result.entityFrameCommitted && isCommittedEntityInput(result.outcome)
-    && result.outputs.some(output => getEffectiveEntityInputTxs(output).some(tx =>
-      tx.type === 'accountInput' && tx.data.kind === 'dispute' && tx.data.toEntityId.toLowerCase() === peer));
-};
-
-const publishCreditRefusal = (
-  env: RuntimeReplica,
-  staged: readonly [StagedEntityInput, StagedEntityInput],
-  target: StagedEntityInput,
+  input: RoutedEntityInput,
+  inputIndex: number,
   options: RuntimeEntityInputApplyOptions,
-  context: RuntimeEntityInputBatchContext,
-): void => {
-  // Replay must see both original proposals and both decision contexts,
-  // even though the source candidate was never published.
-  commitEntityFrameCandidateState(target.result.nextReplica.state);
-  for (const entry of staged) {
-    if (entry === target) {
-      collectStagedEntityInput(env, entry, options, context);
-      continue;
-    }
-    const { entityContext, appliedInput } = entry.result;
-    if (entityContext) {
-      collectRuntimeEntityContext(context.entityContexts, entry.input.entityId, entry.replicaKey,
-        entityContext, describeEntityInputCommitShape(entry.input), context.entityCommitInputShapes);
-    }
-    context.appliedEntityInputs.push(appliedInput);
-    context.inputOutcomes.push({
-      inputIndex: entry.inputIndex,
-      outcome: { kind: 'rejected', code: 'CROSS_J_ACCOUNT_PAIR_REFUSED' },
-      entityFrameCommitted: false,
-      committedAccountFrames: [],
-    });
+  requiredIndex = requiredAtomicAccountInputIndex(input, inputIndex),
+): Promise<StagedEntityInput> => stageExternalEntityInput(env, input, inputIndex, options, false, false, requiredIndex);
+
+type OpeningHalf = {
+  staged?: StagedEntityInput;
+  /** `later`: this Account cannot sign on the base of the half now, so it has no answer yet. */
+  answer: 'signed' | 'later' | CrossJurisdictionOpeningRefusal;
+};
+
+/** The half does not follow the head, our own winning frame holds its height, or a signed settlement holds the next nonces. */
+const cannotSignOpeningNow = (replica: EntityReplica, input: RoutedEntityInput): boolean => {
+  const expected = expectedAtomicAccountFrame(input);
+  const account = expected && replica.state.accounts.get(expected.counterpartyEntityId);
+  if (!expected || !account) return false;
+  const weAreLeft = account.proofHeader.fromEntity.toLowerCase() === account.state.leftEntity.toLowerCase();
+  return expected.height !== account.currentHeight + 1
+    || (weAreLeft && openAccountProposal(account)?.proposal.frame.height === expected.height)
+    || account.state.settlementWorkspace?.nonceAtSign !== undefined;
+};
+
+/** The verdict of one Account on its half. Nothing of it is published here. */
+const judgeOpeningHalf = async (
+  env: RuntimeReplica,
+  input: RoutedEntityInput,
+  inputIndex: number,
+  options: RuntimeEntityInputApplyOptions,
+): Promise<OpeningHalf> => {
+  const { replica } = resolveEntityInputReplica(env, input);
+  const orderIds = receivedOpeningLocks(input).map(({ data }) => data.route.orderId);
+  // An earlier pair of this Runtime frame may have used the permission up. Only a copy of what it committed is signed again.
+  const permitted = orderIds.every(orderId => replica.state.crossJurisdictionAuthorizations?.has(orderId));
+  if (!permitted && !holdsAtomicLeg(input, replica)) {
+    return { answer: cannotSignOpeningNow(replica, input) ? 'later' : 'no-permission' };
+  }
+  try {
+    const staged = await stageAtomicLeg(env, input, inputIndex, options);
+    if (stagedAtomicLegCommitted(staged)) return { staged, answer: 'signed' };
+    const next = staged.result.nextReplica;
+    const [reason] = orderIds.flatMap(orderId => next.state.crossJurisdictionSwaps?.get(orderId)?.openingRefusal ?? []);
+    return { staged, answer: reason ?? (cannotSignOpeningNow(next, input) ? 'later' : 'invalid') };
+  } catch (error) {
+    if (options.isReplay || !atomicPairProtocolRejection(error)) throw error;
+    return { answer: cannotSignOpeningNow(replica, input) ? 'later' : 'invalid' };
   }
 };
 
 /**
- * Commits both legs and returns null, or commits neither and returns their unrelated payload. When both Accounts
- * refuse the opening, neither leg holds it, so both refusals leave and the Hub withdraws both proposals.
+ * One answer for both halves of an opening: the wallet signs both, or refuses both, or says nothing yet. Returns null
+ * when both are signed. Refused halves come back without a pair marker, each with the first reason, Source first: they
+ * open the next Runtime frame, where each Account refuses its own half and both permissions end.
+ */
+const answerOpeningPair = async (
+  env: RuntimeReplica,
+  pair: readonly [RoutedEntityInput, RoutedEntityInput],
+  indexes: [number, number],
+  options: RuntimeEntityInputApplyOptions,
+  context: RuntimeEntityInputBatchContext,
+): Promise<RoutedEntityInput[] | null> => {
+  const first = await judgeOpeningHalf(env, pair[0], indexes[0], options);
+  const second = await judgeOpeningHalf(env, pair[1], indexes[1], options);
+  if (first.staged && second.staged && first.answer === 'signed' && second.answer === 'signed') {
+    await publishCommittedAtomicPair(env, [first.staged, second.staged], options, context);
+    return null;
+  }
+  if (options.isReplay) throw new Error('RUNTIME_REPLAY_CROSS_J_ACCOUNT_PAIR_NOT_COMMITTED');
+  const halves = [{ input: pair[0], ...first }, { input: pair[1], ...second }];
+  if (receivedOpeningLocks(pair[0])[0]?.data.leg === 'target') halves.reverse();
+  for (const { answer } of halves) {
+    if (answer !== 'signed' && answer !== 'later') return halves.map(({ input }) => refuseOpeningHalves(input, () => answer));
+  }
+  recordAtomicPairRejection(
+    context,
+    indexes,
+    'CROSS_J_ACCOUNT_PAIR_HEIGHT_CONTESTED',
+    safeStringify({
+      reason: 'One or both Accounts cannot sign on the base of this opening now',
+      legs: halves.map(({ staged, answer }) => ({ answer, ...(staged ? describeStagedAtomicLeg(staged) : {}) })),
+    }),
+    [pair[0].entityId, pair[1].entityId],
+  );
+  return retainedNonAtomicInputs(env, pair);
+};
+
+/**
+ * Commits both legs and returns null, or commits neither and returns what the next Runtime frame starts with.
  *
  * This is the rule a cross-chain swap stands on: the user signs both legs or neither, so no moment exists at which the
  * Hub can take Source while Target is open. Do not split it into two messages. A signature that left cannot be taken
@@ -348,32 +337,19 @@ export const applyAtomicEntityInputPair = async (
     firstInputIndex,
     firstInputIndex + 1,
   ];
-  const failuresBefore = context.failedEntityProposals.length;
+  if (pair[0].atomicCrossJurisdictionPair?.phase === 'proposal' && pair.every(input => receivedOpeningLocks(input).length > 0)) {
+    return answerOpeningPair(env, pair, indexes, options, context);
+  }
   let staged: [StagedEntityInput, StagedEntityInput];
   try {
     const requiredIndexes: [number, number] = [
       requiredAtomicAccountInputIndex(pair[0], indexes[0]),
       requiredAtomicAccountInputIndex(pair[1], indexes[1]),
     ];
-    const firstStage = await stageExternalEntityInput(
-      env,
-      pair[0],
-      indexes[0],
-      options,
-      false,
-      false,
-      requiredIndexes[0],
-    );
-    const secondStage = await stageExternalEntityInput(
-      env,
-      pair[1],
-      indexes[1],
-      options,
-      false,
-      false,
-      requiredIndexes[1],
-    );
-    staged = [firstStage, secondStage];
+    staged = [
+      await stageAtomicLeg(env, pair[0], indexes[0], options, requiredIndexes[0]),
+      await stageAtomicLeg(env, pair[1], indexes[1], options, requiredIndexes[1]),
+    ];
   } catch (error) {
     const rejection = atomicPairProtocolRejection(error);
     if (!rejection || options.isReplay) throw error;
@@ -388,27 +364,6 @@ export const applyAtomicEntityInputPair = async (
   }
 
   if (!staged.every(stagedAtomicLegCommitted)) {
-    if (context.failedEntityProposals.length === failuresBefore) {
-      if (staged.every(refusesOpening)) {
-        await publishCommittedAtomicPair(env, staged, options, context);
-        context.rejectedAtomicPairs.push({
-          inputIndexes: indexes, entityIds, code: 'CROSS_J_ACCOUNT_PAIR_REFUSED',
-          detail: 'Both Accounts refused the opening. Neither opening leg committed.',
-        });
-        return [];
-      }
-      for (const [source, target] of [[staged[0], staged[1]], [staged[1], staged[0]]] as const) {
-        if (!targetCreditRefusal(env, source, target)) continue;
-        publishCreditRefusal(env, staged, target, options, context);
-        context.rejectedAtomicPairs.push({
-          inputIndexes: indexes, entityIds, code: 'CROSS_J_ACCOUNT_PAIR_REFUSED',
-          detail: 'Target creditor refused the opening. Neither opening leg committed.',
-        });
-        // End this Runtime frame before another input can reuse the source
-        // Entity height whose decision context is needed for replay.
-        return [];
-      }
-    }
     if (options.isReplay) {
       throw new Error('RUNTIME_REPLAY_CROSS_J_ACCOUNT_PAIR_NOT_COMMITTED');
     }

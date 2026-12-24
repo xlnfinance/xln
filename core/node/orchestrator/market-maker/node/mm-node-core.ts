@@ -1693,9 +1693,8 @@ export const hasCrossSpecBootstrapProgress = (
   if (hasPendingSourceAccountCrossOffer(env, route)) return true;
   // A committed `crossJurisdictionAuthorizations` entry is deliberately NOT
   // progress. It proves only that this MM signed the intent, never that the
-  // route advanced, and nothing prunes it when the route dies — its one
-  // `delete` is the success path in account-cross-j-followups.ts. Counting it
-  // made every failed spec permanently ineligible: the bootstrap wave reported
+  // route advanced, and it stays until the opening is answered or its day
+  // ends. Counting it made every failed spec ineligible: the bootstrap wave reported
   // candidateCount 0 and coverageGaps 0 with 135 offers still unsent and 110
   // specs "in progress", waiting for offers that could never arrive.
   //

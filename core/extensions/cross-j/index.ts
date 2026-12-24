@@ -14,6 +14,7 @@ import { crossJurisdictionBookOwnerRef, deriveCanonicalCrossJurisdictionMarket }
 import { deriveCanonicalSwapFillRatio } from '../../books/swap/swap-execution';
 import { abiSchemaFromType, encodeAbiParams } from '../../protocol/crypto/abi-encode';
 import {
+  requireCrossJurisdictionOpeningRefusal,
   requireCrossJurisdictionSwapStatus,
 } from './status';
 
@@ -274,6 +275,7 @@ export function cloneCrossJurisdictionRoute(route: CrossJurisdictionSwapRoute): 
   if (sourceRegistryFillRatio !== undefined) clone.sourceRegistryFillRatio = sourceRegistryFillRatio;
   if (targetRegistryFillRatio !== undefined) clone.targetRegistryFillRatio = targetRegistryFillRatio;
   if (route.sourceReveal) clone.sourceReveal = cloneCrossJurisdictionRevealWitness(route.sourceReveal);
+  if (route.openingRefusal !== undefined) clone.openingRefusal = requireCrossJurisdictionOpeningRefusal(route.openingRefusal);
   return clone;
 }
 

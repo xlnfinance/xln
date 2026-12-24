@@ -1,5 +1,5 @@
-import type { CrossJurisdictionSwapStatus } from '../../types/cross-jurisdiction';
-import { CROSS_JURISDICTION_SWAP_STATUSES } from '../../types/hash-coverage/cross-j-nested';
+import type { CrossJurisdictionOpeningRefusal, CrossJurisdictionSwapStatus } from '../../types/cross-jurisdiction';
+import { CROSS_J_OPENING_REFUSALS, CROSS_JURISDICTION_SWAP_STATUSES } from '../../types/hash-coverage/cross-j-nested';
 
 const matchCatalog = <T extends string>(
   value: unknown,
@@ -16,3 +16,8 @@ export const requireCrossJurisdictionSwapStatus = (
   value: unknown,
   code = 'CROSS_J_ROUTE_STATUS_INVALID',
 ): CrossJurisdictionSwapStatus => matchCatalog(value, CROSS_JURISDICTION_SWAP_STATUSES, code);
+
+export const requireCrossJurisdictionOpeningRefusal = (
+  value: unknown,
+  code = 'CROSS_J_OPENING_REFUSAL_INVALID',
+): CrossJurisdictionOpeningRefusal => matchCatalog(value, CROSS_J_OPENING_REFUSALS, code);

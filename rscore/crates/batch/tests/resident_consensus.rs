@@ -416,7 +416,8 @@ fn waiting_opening_lets_other_account_work_go() {
     assert!(view.has_other_work);
 
     let mut request = outbound_request(pair.payer_entity, pair.payer_account, Vec::new());
-    request.proposal_work[0].2 = BatchAccountSelection::WithoutHeldLegs(Default::default());
+    let held = ["fits".to_string(), "broke".to_string()].into();
+    request.proposal_work[0].2 = BatchAccountSelection::WithoutHeldLegs(held);
     request.checkpoint_due = true;
     let result = engine.entity_outbound(request).expect("other work");
     assert_eq!(
@@ -444,18 +445,18 @@ fn an_account_that_left_active_opens_nothing() {
     fields.retain(|(name, _)| name != "status");
     fields.push(("status".into(), CanonicalValue::String("disputed".into())));
     let frozen = AccountEnvelope::new(fields, Vec::new()).expect("frozen envelope");
-    let blocked = |seed: AccountSeed| {
+    let active = |seed: AccountSeed| {
         let mut engine = resident(1, "payer-0", REVISION, fixture::market(), vec![seed]);
         enter_resident(&mut engine, pair.payer_entity);
         engine
             .cross_j_opening_account_views(vec![(pair.payer_account, Vec::new())])
             .expect("opening view")
             .remove(0)
-            .blocked_orders
+            .active
     };
-    assert!(blocked(seed.clone()).is_empty());
+    assert!(active(seed.clone()));
     seed.replica.set_envelope(frozen);
-    assert_eq!(blocked(seed), ["free".to_string()].into());
+    assert!(!active(seed));
 }
 
 /// The payer's Account once both sides signed a settlement that the payer submits.
@@ -549,11 +550,12 @@ fn settlement_submission_goes_before_the_opening_it_freezes() {
         .cross_j_opening_account_views(vec![(pair.payer_account, Vec::new())])
         .expect("opening view")
         .remove(0);
-    assert_eq!(view.blocked_orders, ["frozen".to_string()].into());
+    assert!(!view.legs_can_go);
     assert!(view.has_other_work);
 
     let mut request = outbound_request(pair.payer_entity, pair.payer_account, Vec::new());
-    request.proposal_work[0].2 = BatchAccountSelection::WithoutHeldLegs(Default::default());
+    let held = ["frozen".to_string()].into();
+    request.proposal_work[0].2 = BatchAccountSelection::WithoutHeldLegs(held);
     request.checkpoint_due = true;
     let result = engine.entity_outbound(request).expect("submission");
     assert_eq!(

@@ -70,6 +70,7 @@ import {
 } from '../../transition/cross-j-proposer-materialization';
 import { initCrontab } from '../../scheduler';
 import { applyEntityTx, type ApplyEntityTxResult } from '../../tx/apply';
+import { endCrossJurisdictionOpening, withOpeningRefusal } from '../../tx/handlers/cross-j/route-lifetime';
 import {
   processOrderbookCancels,
   processOrderbookSwaps,
@@ -825,6 +826,9 @@ const proposeAccountFrameCandidate = async (
     scheduleAccount(followup.accountId);
     terminatePayment(state, hashlock);
   }
+  for (const { orderId, reason } of ('endedOpenings' in proposal ? proposal.endedOpenings : undefined) ?? []) {
+    context.allOutputs.push(...endCrossJurisdictionOpening(state, orderId, reason, accountKey));
+  }
   return proposal;
 };
 
@@ -869,7 +873,7 @@ const routeFinalAccountInput = (
   // this output to an exact signer before committing its own frame.
   allOutputs.push({
     entityId: input.toEntityId,
-    entityTxs: [{ type: 'accountInput', data: input }],
+    entityTxs: [{ type: 'accountInput', data: withOpeningRefusal(state, input) }],
   });
   if (!proposal) return;
   addMessages(state, proposal.events);

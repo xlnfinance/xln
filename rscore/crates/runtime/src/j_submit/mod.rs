@@ -57,13 +57,11 @@ pub use lifecycle::{
     RetryJSubmitData, apply_j_submit_result, apply_j_submit_retry, build_j_submit_attempt_id,
     decode_pending_j_submit_attempts, encode_j_submit_result, encode_retry_j_submit,
 };
-pub(crate) use prepared_lifecycle::{
-    decode_prepared, is_superseded_batch, superseded_batch_wires,
-};
 pub use prepared_lifecycle::{
     JPreparedTransactionData, apply_j_prepared_transaction, encode_j_prepared_transaction,
     prune_completed_prepared_attempts,
 };
+pub(crate) use prepared_lifecycle::{decode_prepared, is_superseded_batch, superseded_batch_wires};
 pub use provider_lifecycle::{
     DurableEntityRegistryActionAttempt, EntityRegistryActionResultData,
     EntityRegistryActionResultOutcome, RetryEntityRegistryActionData,

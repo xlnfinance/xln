@@ -140,6 +140,7 @@ test('remote removal ack after close/retirement is an exact idempotent no-op', a
     closeOutputs,
     NOW + 1,
     [],
+    [],
   );
   expect(isCrossJurisdictionTerminalStatus(
     sourceState.crossJurisdictionSwaps?.get(route.orderId)?.status,

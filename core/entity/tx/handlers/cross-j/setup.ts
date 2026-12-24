@@ -20,7 +20,8 @@ import {
 } from '../../j-events-htlc/cross-jurisdiction-helpers';
 import { crossJOpeningTimeError } from '../../../../extensions/cross-j/deadlines';
 import { LIMITS } from '../../../../config/constants';
-import { storeCrossJurisdictionRoute } from './route-lifetime';
+import { armCrossJurisdictionRoute, endCrossJurisdictionOpening, storeCrossJurisdictionRoute } from './route-lifetime';
+import { openingWithoutRoom } from '../../../../account/consensus/opening-refusal';
 import { normalizeEntityRef , findAccountKey } from '../../account-key';
 import { prepareEntityTxState } from '../../../state-clone';
 import { ensureEntityCollectionCandidate } from '../../../state/persistent-collection-map';
@@ -132,6 +133,7 @@ const authorizeCrossJurisdictionIntent = (
       route.orderId,
       cloneCrossJurisdictionRoute(route),
     );
+    armCrossJurisdictionRoute(state, route);
   }
   if (role === 'source') {
     outputs.push(buildCrossJurisdictionEntityOutput(
@@ -483,7 +485,9 @@ export const handleRegisterCrossJurisdictionSwapEntityTx = (
     const admissionError = getPullLockAdmissionError(account.state, opening.tx, reserved);
     if (admissionError) {
       addMessage(newState, `❌ Cross-j register ${route.orderId} rejected before Account queue: ${admissionError}`);
-      return { newState, outputs: [] };
+      // The other Hub Entity may queue its half already, so both must know that the order is over.
+      storeCrossJurisdictionRoute(newState, mergeCrossJurisdictionRoute(existing, route));
+      return { newState, outputs: endCrossJurisdictionOpening(newState, route.orderId, openingWithoutRoom(opening.tx.data.leg)) };
     }
   }
   storeCrossJurisdictionRoute(newState, mergeCrossJurisdictionRoute(existing, route));

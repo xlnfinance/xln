@@ -267,6 +267,14 @@ impl AccountTx {
         }
     }
 
+    /// The leg of its order that a lock opens.
+    pub fn cross_j_leg(&self) -> Option<&str> {
+        match self {
+            Self::CrossPullLock { data } => crate::cross_j_route::text(data, "leg"),
+            _ => None,
+        }
+    }
+
     pub const fn wire_name(&self) -> &'static str {
         match self {
             Self::DirectPayment { .. } => "direct_payment",

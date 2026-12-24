@@ -380,13 +380,16 @@ fn decode_input_kind(value: &AbiValue) -> Result<xln_rscore_batch::AccountInputK
     let tag = fields.first().ok_or(ProcessError::Expected("inputTag"))?;
     match integer(tag)? {
         0 => {
-            let fields = exact(fields, 3, "accountAckFrameInput")?;
+            let fields = exact(fields, 4, "accountAckFrameInput")?;
             Ok(xln_rscore_batch::AccountInputKind::AckFrame {
                 ack: match &fields[1] {
                     AbiValue::Nil => None,
                     value => Some(decode_incoming_ack(value)?),
                 },
-                frame: Box::new(decode_incoming_frame(&fields[2])?),
+                frame: Box::new(xln_rscore_engine::IncomingFrame {
+                    opening_refusal: decode_opening_refusal(&fields[3])?,
+                    ..decode_incoming_frame(&fields[2])?
+                }),
             })
         }
         1 => {
@@ -400,6 +403,17 @@ fn decode_input_kind(value: &AbiValue) -> Result<xln_rscore_batch::AccountInputK
             value,
         }),
     }
+}
+
+fn decode_opening_refusal(
+    value: &AbiValue,
+) -> Result<Option<xln_rscore_engine::cross_j_route::OpeningRefusal>, ProcessError> {
+    if matches!(value, AbiValue::Nil) {
+        return Ok(None);
+    }
+    xln_rscore_engine::cross_j_route::OpeningRefusal::parse(text(value)?)
+        .map(Some)
+        .ok_or(ProcessError::Expected("openingRefusal"))
 }
 
 fn decode_incoming_frame(
@@ -422,6 +436,8 @@ fn decode_incoming_frame(
         state_hash: fixed_bytes(&frame[6], "stateHash")?,
         frame_hanko: optional_bytes(&proposal[1], "frameHanko")?,
         dispute: account_abi::counterparty_dispute(&proposal[2])?,
+        // It stands beside the proposal, not in it.
+        opening_refusal: None,
     })
 }
 

@@ -10,8 +10,11 @@ import { EntityCommandRejectionError, MalformedEntityFrameInputError } from '../
 
 import { assertNoConsensusVisibleHtlcPaymentSecrets } from '../../protocol/htlc/consensus-secret-guard';
 import {
+  crossJurisdictionOpeningRoute,
+  crossJurisdictionRouteEdge,
   crossJurisdictionRouteSigner,
   isCrossJurisdictionRouteParticipant,
+  type CrossJurisdictionRouteEdge,
 } from '../../extensions/cross-j/boundary';
 
 const ENTITY_PROPOSAL_ACTION_DOMAIN = 'xln:entity-proposal-action:v1' as const;
@@ -295,6 +298,15 @@ const requireSemanticRoute = (
   return route;
 };
 
+const requireSiblingEdge = (
+  route: CrossJurisdictionSwapRoute | undefined,
+  source: string,
+): CrossJurisdictionRouteEdge => {
+  const edge = route && crossJurisdictionRouteEdge(route, source);
+  if (!edge) throw new RuntimeOutputAuthorityError(`RUNTIME_OUTPUT_SIBLING_DISPUTE_SOURCE_INVALID:${source}`);
+  return edge;
+};
+
 const assertSemanticSource = (txType: string, source: string, expected: readonly string[]): void => {
   const allowed = new Set(expected.map(normalizeEntityRef).filter(Boolean));
   if (!allowed.has(source)) {
@@ -368,20 +380,18 @@ const assertRuntimeCrossJRecoveryAuthority = (
 ): boolean => {
   switch (tx.type) {
     case 'crossJurisdictionForceSiblingDispute': {
-      const route = requireSemanticRoute(currentState, tx.data.routeId);
-      const edges = [
-        [route.source.entityId, route.target.counterpartyEntityId, route.source.counterpartyEntityId],
-        [route.source.counterpartyEntityId, route.target.entityId, route.source.entityId],
-        [route.target.counterpartyEntityId, route.source.entityId, route.target.entityId],
-        [route.target.entityId, route.source.counterpartyEntityId, route.target.counterpartyEntityId],
-      ] as const;
-      const edge = edges.find(([emitter]) => normalizeEntityRef(emitter) === source);
-      if (!edge) throw new RuntimeOutputAuthorityError(`RUNTIME_OUTPUT_SIBLING_DISPUTE_SOURCE_INVALID:${source}`);
-      assertSemanticTarget(tx.type, target, edge[1]);
+      const edge = requireSiblingEdge(requireSemanticRoute(currentState, tx.data.routeId), source);
+      assertSemanticTarget(tx.type, target, edge.sibling);
       const observed = normalizeEntityRef(tx.data.observedCounterpartyEntityId);
-      if (observed !== normalizeEntityRef(edge[2])) {
-        throw new RuntimeOutputAuthorityError(`RUNTIME_OUTPUT_SIBLING_DISPUTE_OBSERVED_MISMATCH:${observed}:${edge[2]}`);
+      if (observed !== edge.partner) {
+        throw new RuntimeOutputAuthorityError(`RUNTIME_OUTPUT_SIBLING_DISPUTE_OBSERVED_MISMATCH:${observed}:${edge.partner}`);
       }
+      return true;
+    }
+    case 'requestCrossJurisdictionClear': {
+      // The two Entities of one side end an order that did not open together. No other Entity may end it.
+      const edge = requireSiblingEdge(crossJurisdictionOpeningRoute(currentState, tx.data.orderId), source);
+      assertSemanticTarget(tx.type, target, edge.sibling);
       return true;
     }
     default:
@@ -489,6 +499,10 @@ const runtimeOutputSemanticRoute = (
   tx: EntityTx,
   currentState: EntityState,
 ): CrossJurisdictionSwapRoute | undefined => {
+  // A cancel of an open order is never such an output: the user sends it through the Account.
+  if (tx.type === 'requestCrossJurisdictionClear' && tx.data.openingRefusal !== undefined) {
+    return crossJurisdictionOpeningRoute(currentState, tx.data.orderId);
+  }
   const routeId = runtimeOutputRouteId(tx);
   if (routeId) return currentState.crossJurisdictionSwaps?.get(routeId);
   if ('data' in tx && tx.data && typeof tx.data === 'object' && 'route' in tx.data) {

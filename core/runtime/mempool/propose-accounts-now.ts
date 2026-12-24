@@ -19,7 +19,7 @@ import {
 import { isEntityActiveLeader } from '../../entity/consensus/leader';
 import { pendingCrossJSiblingLeg } from '../../entity/transition/cross-j-proposer-materialization';
 import { openAccountProposal } from '../../account/consensus/dispute/policy';
-import { accountInputProposal } from '../../account/consensus/flush';
+import { accountInputOpeningRefusal, accountInputProposal } from '../../account/consensus/flush';
 import { compareStableText } from '../../protocol/serialization';
 import { createStructuredLogger, shortId } from '../../support/logger';
 import { ensureRuntimeInfrastructure } from '../envelope/replica-envelope';
@@ -132,7 +132,7 @@ export const enqueueLocalMarkers = (env: RuntimeReplica, inputs: EntityInput[]):
  */
 export const enqueueSiblingLegResend = (env: RuntimeReplica, leg: EntityInput): void => {
   for (const tx of leg.entityTxs ?? []) {
-    if (tx.type !== 'accountInput') continue;
+    if (tx.type !== 'accountInput' || accountInputOpeningRefusal(tx.data) !== undefined) continue;
     const sibling = pendingCrossJSiblingLeg(env, tx.data, accountInputProposal(tx.data)?.frame.accountTxs ?? []);
     if (!sibling || !isEntityActiveLeader(sibling.replica)) continue;
     const { replica, counterparty } = sibling;

@@ -356,6 +356,7 @@ mod tests {
                         nonce: 4,
                         proposer_is_left: true,
                     }),
+                    opening_refusal: None,
                 }),
             },
         };
@@ -429,6 +430,7 @@ mod tests {
                         nonce: 4,
                         proposer_is_left: true,
                     }),
+                    opening_refusal: None,
                 }),
             },
         };

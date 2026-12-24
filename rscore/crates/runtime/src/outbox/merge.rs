@@ -244,6 +244,7 @@ pub(crate) fn proposal_rank(value: &Value) -> usize {
                     .as_str()
                     .is_some_and(|hanko| !hanko.is_empty()),
             ) + usize::from(proposal["disputeHanko"].is_object())
+                + usize::from(tx["data"]["openingRefusal"].is_string())
         })
         .sum()
 }

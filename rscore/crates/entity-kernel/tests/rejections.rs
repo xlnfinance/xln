@@ -732,6 +732,7 @@ fn a_strangers_bad_first_input_is_evicted_and_the_next_round_runs() {
             state_hash: [0x32; 32],
             frame_hanko: None,
             dispute: None,
+            opening_refusal: None,
         }),
     };
 

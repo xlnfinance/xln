@@ -176,6 +176,7 @@ fn deliver(
         dispute: None,
         state_hash: proposed.state_hash,
         frame_hanko: Some(proposed.hanko.clone()),
+        opening_refusal: None,
     };
     let peer_envelope = envelope(&receiver.account, sender.entity_id.as_bytes());
     apply_exact_incoming_frame(

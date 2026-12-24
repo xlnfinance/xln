@@ -10,6 +10,7 @@ use num_bigint::BigInt;
 use serde_json::{Map, Value};
 use thiserror::Error;
 use xln_rscore_batch::{AccountId, AccountInput, AccountInputKind, AccountInputRow};
+use xln_rscore_engine::cross_j_route::OpeningRefusal;
 use xln_rscore_engine::{
     AccountDisputeConfig, AccountDomain, AccountFrame, AccountInputEnvelope, AccountSettledEvent,
     AccountTx, BoardHankoRefreshInput, CounterpartyDispute, DeliveryMode, DepositoryAddress,
@@ -1850,6 +1851,8 @@ fn decode_proposal(
             .get("disputeHanko")
             .map(|value| decode_dispute(value, operation_index, &format!("{path}.disputeHanko")))
             .transpose()?,
+        // It stands beside the proposal, not in it.
+        opening_refusal: None,
     })
 }
 
@@ -1951,7 +1954,7 @@ pub fn decode_account_input_row(
                 "kind",
                 "proposal",
             ],
-            &["watchSeed", "ack"],
+            &["watchSeed", "ack", "openingRefusal"],
         ),
         "dispute" => (
             &[
@@ -2059,11 +2062,17 @@ pub fn decode_account_input_row(
                 .get("ack")
                 .map(|value| decode_ack(value, operation_index, "accountInput.ack"))
                 .transpose()?,
-            frame: Box::new(decode_proposal(
-                field(input, "proposal", operation_index, path)?,
-                operation_index,
-                "accountInput.proposal",
-            )?),
+            frame: Box::new(IncomingFrame {
+                opening_refusal: input
+                    .get("openingRefusal")
+                    .map(|value| decode_opening_refusal(value, operation_index))
+                    .transpose()?,
+                ..decode_proposal(
+                    field(input, "proposal", operation_index, path)?,
+                    operation_index,
+                    "accountInput.proposal",
+                )?
+            }),
         },
         "dispute" => AccountInputKind::Dispute(decode_dispute(
             field(input, "disputeHanko", operation_index, path)?,
@@ -2094,6 +2103,23 @@ pub fn decode_account_input_row(
         local_certified_board_authority: xln_rscore_batch::AccountInputBoardAuthority::Unresolved,
         input: AccountInput { envelope, kind },
     })
+}
+
+/// TS `requireCrossJurisdictionOpeningRefusal`: only a reason from the shared catalog.
+fn decode_opening_refusal(
+    value: &Value,
+    operation_index: u64,
+) -> Result<OpeningRefusal, AccountInputJsonError> {
+    value
+        .as_str()
+        .and_then(OpeningRefusal::parse)
+        .ok_or_else(|| {
+            invalid(
+                operation_index,
+                "accountInput.openingRefusal",
+                "OPENING_REFUSAL_UNKNOWN",
+            )
+        })
 }
 
 /// Decode the exact outer Entity transaction used by canonical HLT recordings.
@@ -2305,6 +2331,28 @@ mod tests {
             AccountInputKind::AckFrame { ack, .. } => assert!(ack.is_none()),
             other => panic!("wrong kind: {other:?}"),
         }
+    }
+
+    /// Only a frame can name why its order did not open, and only with a reason both engines know.
+    #[test]
+    fn a_frame_may_name_why_its_order_did_not_open() {
+        let (owner, counterparty) = (id("11"), id("22"));
+        let mut row = peer(&owner, &counterparty, "ack_frame");
+        for reason in OpeningRefusal::ALL {
+            row["openingRefusal"] = json!(reason.as_str());
+            let decoded = decode_account_input_row(&owner, 7, &row).expect("known reason");
+            let AccountInputKind::AckFrame { frame, .. } = decoded.input.kind else {
+                panic!("ack_frame expected")
+            };
+            assert_eq!(frame.opening_refusal, Some(reason));
+        }
+        for unknown in [json!("later"), json!(""), json!(null), json!(true)] {
+            row["openingRefusal"] = unknown;
+            assert!(decode_account_input_row(&owner, 7, &row).is_err());
+        }
+        let mut ack = peer(&owner, &counterparty, "ack");
+        ack["openingRefusal"] = json!("alone");
+        assert!(decode_account_input_row(&owner, 7, &ack).is_err());
     }
 
     #[test]

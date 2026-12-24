@@ -385,7 +385,7 @@ pub struct LocalAccountFinancialView {
     pub pending_htlc_lock_ids: std::collections::BTreeSet<String>,
     pub pulls: BTreeMap<String, xln_rscore_protocol::CanonicalValue>,
     pub pending_cross_pull_close_ids: std::collections::BTreeSet<String>,
-    pub queued_order_ids: std::collections::BTreeSet<String>,
+    pub queued_order_ids: BTreeMap<String, bool>,
     pub pull_preflights: Vec<(
         xln_rscore_protocol::CanonicalValue,
         Result<xln_rscore_engine::PullLockPreflight, String>,

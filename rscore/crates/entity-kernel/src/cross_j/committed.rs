@@ -10,7 +10,8 @@ use xln_rscore_protocol::CanonicalValue;
 
 use crate::swapbook::SameJOutputDelta;
 use crate::{
-    EntityFrameEvent, EntityKernelError, EntityStateSlice, EntityTxKind, LocalEntityOutput,
+    AccountProposalWork, EntityFrameEvent, EntityKernelError, EntityStateSlice, EntityTxKind,
+    LocalEntityOutput,
 };
 
 use super::{
@@ -125,7 +126,7 @@ fn committed_pull_lock(
     let pull = xln_rscore_engine::cross_j_route::opening_pull(data)
         .ok_or_else(|| committed_invalid(kind, format!("PULL_MISSING:{order_id}")))?;
     let pull_id = required_text(pull, "pullId", kind)?;
-    let (_, source_hub_committed) = pull_role(&route, &local, &counterparty, pull_id)?;
+    let (leg, source_hub_committed) = pull_role(&route, &local, &counterparty, pull_id)?;
 
     let user_leg = nested_text(&route, "source", "entityId")
         .is_some_and(|value| normalized(value) == local)
@@ -146,6 +147,21 @@ fn committed_pull_lock(
             ));
         }
         collection(&mut state.cross_jurisdiction_authorizations).remove(&order_id)?;
+    } else if let Some(ended) = prior.filter(|prior| field(prior, "openingRefusal").is_some()) {
+        // Only a wallet that broke the pair signs one half of an order that did not open. The order stays over: it
+        // trades in no book and its secret is never revealed, so the user gets a locked Source back by a zero close.
+        let mut proposal_work = Vec::new();
+        if leg == "source" {
+            let close = super::pull_close(ended, leg, "0x", EntityTxKind::CrossPullClose)?;
+            proposal_work.push(AccountProposalWork {
+                account_id: counterparty,
+                txs: vec![close],
+            });
+        }
+        return Ok(CrossJurisdictionApplyResult {
+            proposal_work,
+            ..Default::default()
+        });
     }
     set(&mut route, "status", string("resting"))?;
     set(

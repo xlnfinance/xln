@@ -1,5 +1,5 @@
 import type { CrossJurisdictionSwapRoute } from '../../types/cross-jurisdiction';
-import type { EntityInput } from '../../entity/types';
+import type { EntityInput, EntityState } from '../../entity/types';
 import type { EntityTx } from '../../types/entity-tx';
 import { getEffectiveEntityInputTxs } from '../../entity/consensus/output/envelope';
 import { normalizeEntityRef } from '../../support/boundary-guards';
@@ -90,6 +90,38 @@ export const crossJurisdictionRouteSigner = (
     return normalizeEntityRef(route.targetSignerId) || null;
   }
   return null;
+};
+
+/** What an Entity knows of an order that may still open: the user's permission, else the stored route. */
+export const crossJurisdictionOpeningRoute = (
+  state: Pick<EntityState, 'crossJurisdictionAuthorizations' | 'crossJurisdictionSwaps'>,
+  orderId: string,
+): CrossJurisdictionSwapRoute | undefined =>
+  state.crossJurisdictionAuthorizations?.get(orderId) ?? state.crossJurisdictionSwaps?.get(orderId);
+
+export type CrossJurisdictionRouteEdge = Readonly<{
+  /** The other Entity of the same side: of the user or of the Hub. */
+  sibling: string;
+  /** The other party of this Entity's own Account in the order. */
+  partner: string;
+  isHub: boolean;
+}>;
+
+export const crossJurisdictionRouteEdge = (
+  { source, target }: CrossJurisdictionSwapRoute,
+  entityId: string,
+): CrossJurisdictionRouteEdge | undefined => {
+  const sourceUser = normalizeEntityRef(source.entityId);
+  const sourceHub = normalizeEntityRef(source.counterpartyEntityId);
+  const targetUser = normalizeEntityRef(target.counterpartyEntityId);
+  const targetHub = normalizeEntityRef(target.entityId);
+  switch (normalizeEntityRef(entityId)) {
+    case sourceUser: return { sibling: targetUser, partner: sourceHub, isHub: false };
+    case targetUser: return { sibling: sourceUser, partner: targetHub, isHub: false };
+    case sourceHub: return { sibling: targetHub, partner: sourceUser, isHub: true };
+    case targetHub: return { sibling: sourceHub, partner: targetUser, isHub: true };
+    default: return undefined;
+  }
 };
 
 export const isCrossJurisdictionRouteParticipant = (

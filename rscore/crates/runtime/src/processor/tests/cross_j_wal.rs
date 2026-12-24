@@ -1,4 +1,4 @@
-//! Restart each participant from its own native store after each refusal.
+//! Restart each participant from its own native store after a refused opening.
 //! The peer relay transfers every emitted account input between steps.
 use super::super::projection::{
     DurableProjection, ProjectedRuntimeFrame, ProjectionMode, certified_entities,
@@ -7,7 +7,7 @@ use super::super::projection::{
 use super::*;
 use crate::machine::tests::{
     cross_j_lifecycle_fixture::route_table,
-    cross_j_pairs::{credit_fixture, target_repayment_case},
+    cross_j_pairs::{credit_fixture, refused_pair_case},
 };
 use crate::restore::{
     ConcreteCheckpointConfiguration, decode_concrete_runtime_checkpoint,
@@ -49,15 +49,12 @@ fn restart(
     let last = sources.wal.last().expect("refusal must be in the WAL");
     assert_eq!(last.height(), height);
     if role == "user" {
-        assert_eq!(
-            last.entity_contexts().len(),
-            2,
-            "the dropped source context is required for replay"
-        );
-        assert_eq!(last.outputs().len(), 1);
-        let answer = crate::decode_storage_payload(&last.outputs()[0]).unwrap();
-        assert!(answer.get("atomicCrossJurisdictionPair").is_none());
-        assert_eq!(answer["entityTxs"][0]["data"]["kind"], "dispute");
+        assert_eq!(last.outputs().len(), 2, "one answer for each half");
+        for output in last.outputs() {
+            let answer = crate::decode_storage_payload(output).unwrap();
+            assert!(answer.get("atomicCrossJurisdictionPair").is_none());
+            assert_eq!(answer["entityTxs"][0]["data"]["kind"], "dispute");
+        }
     }
     let checkpoint = decode_concrete_runtime_checkpoint(
         sources.checkpoint,
@@ -82,7 +79,6 @@ fn restart(
         reconcile_runtime_input_with_resident_queue(&frame.input, &mut replica.mempool);
         let applied = crate::apply_runtime(replica, frame.input).unwrap();
         if frame.height == height {
-            // The second refusal also commits a repayment acknowledgement.
             let replayed = &applied.applied_frame.as_ref().unwrap().entity_inputs;
             assert_eq!(replayed, expected_inputs, "{role} WAL inputs at {height}");
         }
@@ -161,11 +157,11 @@ fn journal<'a>(
 }
 
 #[test]
-fn credit_refused_target_restarts_both_sides_from_native_wal_before_each_repayment() {
+fn a_refused_pair_restarts_both_sides_from_native_wal() {
     let fixture = credit_fixture();
     let user = path();
     let hub = path();
-    target_repayment_case(
+    refused_pair_case(
         &fixture,
         journal(&user, &fixture, "user"),
         journal(&hub, &fixture, "hub"),

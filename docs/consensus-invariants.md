@@ -63,7 +63,7 @@ Off chain the two legs of a swap commit together or not at all. [CrossJ.lean](..
 
 | Rule | Code | Test | Without it |
 |---|---|---|---|
-| The user signs both legs or neither, at the opening and at the close | `applyAtomicEntityInputPair`, Rust `cross_j_pairs.rs` | `cross-jurisdiction-swap-part-1`, `cross-j-overlapping-openings` | `sequential_legs_loses` |
+| The user signs both legs or neither, at the opening and at the close | `applyAtomicEntityInputPair`, Rust `cross_j_pairs.rs` | `cross-jurisdiction-swap-part-1`, `cross-j-overlapping-openings`, `cross-j-opening-once` | `sequential_legs_loses` |
 | The hub discloses a witness only after both answers to the opening | `queueBookAdmissionOnCommittedPull` | `audit-failfast-regressions-part-1` | `eager_reveal_loses` |
 | The hub discloses one ratio per ladder | `clear.ts`, `materializeCrossJurisdictionClear` | `hash-ladder-single-shot` | `two_witnesses_loses` |
 | The hub has a full day after the Source dispute starts to reveal | `ClauseEvaluator._pullWindowEnd`, `crossJPullWindowEnd` | `ClauseEvaluator.test`, `hash-ladder-reveal-queue` | `short_source_window_loses` |

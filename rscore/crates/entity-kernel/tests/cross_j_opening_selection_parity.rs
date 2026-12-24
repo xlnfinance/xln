@@ -156,7 +156,7 @@ fn view(
             let CanonicalValue::BigInt(amount) = field(pull, "signedAmount") else {
                 panic!("fixture pull amount")
             };
-            (frozen || -amount > BigInt::from(room?))
+            (-amount > BigInt::from(room?))
                 .then(|| text(field(data, "route"), "orderId").to_string())
         })
         .collect();
@@ -166,7 +166,7 @@ fn view(
             "ordinary" => !frozen,
             other => other == "submit",
         }),
-        closes_can_go: !frozen,
+        legs_can_go: !frozen,
         active: true,
         mempool,
         pending_frame_txs,
@@ -450,7 +450,7 @@ fn rust_selector_matches_every_typescript_cross_j_opening_vector() {
         )
         .unwrap_or_else(|error| panic!("{}: {error}", case.name));
         assert_eq!(
-            can_propose_beside_waiting_legs(&selection, &local_view),
+            can_propose_beside_waiting_legs(&selection, &local_view, 0),
             case.expected.work,
             "{} work",
             case.name,
@@ -460,13 +460,13 @@ fn rust_selector_matches_every_typescript_cross_j_opening_vector() {
                 assert_eq!(case.expected.kind, "ordinary", "{} kind", case.name);
                 Vec::new()
             }
-            CrossJOpeningProposalSelection::Wait { held_closes } => {
-                // The Account worker then proposes whatever is no opening and no held close.
+            CrossJOpeningProposalSelection::Wait { held_orders } => {
+                // The Account worker then proposes whatever is no held leg.
                 let free = local_txs
                     .into_iter()
-                    .filter(|tx| match cross_j_close_order_id(tx) {
-                        Some(order_id) => !held_closes.contains(order_id),
-                        None => matches!(label(tx).as_str(), "ordinary" | "submit"),
+                    .filter(|tx| {
+                        tx.cross_j_order_id()
+                            .is_none_or(|order_id| !held_orders.contains(order_id))
                     })
                     .collect::<Vec<_>>();
                 let kind = if free.is_empty() { "wait" } else { "selected" };

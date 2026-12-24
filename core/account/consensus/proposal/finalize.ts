@@ -133,6 +133,7 @@ export const finalizeAccountProposal = (
     ...(effects.failedDirectPayments.length > 0 ? { failedDirectPayments: effects.failedDirectPayments } : {}),
     ...(effects.failedHtlcLocks.length > 0 ? { failedHtlcLocks: effects.failedHtlcLocks } : {}),
     ...(effects.refusedTransactions.length > 0 ? { refusedTransactions: effects.refusedTransactions } : {}),
+    ...(effects.endedOpenings.length > 0 ? { endedOpenings: effects.endedOpenings } : {}),
   });
   return result;
 };

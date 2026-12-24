@@ -1,5 +1,6 @@
 use std::fmt;
 
+use crate::cross_j_route::OpeningRefusal;
 use crate::{AccountConsensus, AccountDisputeConfig, AccountDomain, AccountFrame, WatchSeed};
 
 /// The exact common fields carried by every bilateral Account input.
@@ -24,6 +25,9 @@ pub struct IncomingFrame {
     pub state_hash: [u8; 32],
     pub frame_hanko: Option<Vec<u8>>,
     pub dispute: Option<crate::consensus::replica::CounterpartyDispute>,
+    /// The order of this frame did not open. A lock in it is refused unread, a zero close of it
+    /// commits alone. Outside the frame, its hash and its Hanko.
+    pub opening_refusal: Option<OpeningRefusal>,
 }
 
 /// One exact acknowledgement as received from the peer.

@@ -7,7 +7,7 @@ import { safeStringify } from '../../protocol/serialization';
 import { hashEntityLeaderVoteBody } from '../../entity/consensus/leader';
 import { getEffectiveEntityInputTxs } from '../../entity/consensus/output/envelope';
 import { openAccountProposal } from '../../account/consensus/dispute/policy';
-import { accountInputAck, accountInputProposal } from '../../account/consensus/flush';
+import { accountInputAck, accountInputOpeningRefusal, accountInputProposal } from '../../account/consensus/flush';
 
 export const carriesEntityCommitNotification = (output: RoutedEntityInput): boolean =>
   hasEntityCommitCertificate(output.proposedFrame);
@@ -91,12 +91,14 @@ export const accountProposalOutputIdentity = (output: RoutedEntityInput): string
     ).join(',');
 };
 
+/** A frame whose order is over replaces the same frame without that word: it may not wait for its other half any more. */
 export const accountProposalEvidenceRank = (output: RoutedEntityInput): number =>
   getEffectiveEntityInputTxs(output).reduce((rank, tx) => {
     if (tx.type !== 'accountInput') return rank;
     const proposal = accountInputProposal(tx.data);
     if (!proposal) return rank;
-    return rank + Number(Boolean(proposal.frameHanko)) + Number(Boolean(proposal.disputeHanko));
+    return rank + Number(Boolean(proposal.frameHanko)) + Number(Boolean(proposal.disputeHanko))
+      + Number(accountInputOpeningRefusal(tx.data) !== undefined);
   }, 0);
 
 export const senderAccountForOutput = (

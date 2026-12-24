@@ -9,12 +9,13 @@
 use std::sync::Arc;
 
 use crate::consensus::frame::hash::AccountFrame;
+use crate::consensus::incoming::apply::EndedOpening;
 use crate::consensus::incoming::deadline::{
-    is_clock_refusable, is_credit_refusable, is_non_evictable_cross_j_credit_tx,
+    is_clock_refusable, is_credit_refusable, is_opening_lock,
 };
 use crate::consensus::replica::{AccountConsensus, PendingFrame};
 use crate::consensus::signing::SigningIdentity;
-use crate::cross_j_route::text;
+use crate::cross_j_route::{OpeningRefusal, text};
 use crate::error::StateError;
 use crate::input::mempool::ACCOUNT_MEMPOOL_SIZE;
 use crate::tx::apply::apply_to_candidate;
@@ -35,6 +36,28 @@ pub struct DroppedTx {
     pub disposition: Disposition,
 }
 
+impl DroppedTx {
+    fn new(index: usize, tx: AccountTx, rejection: AccountRejection) -> Self {
+        let disposition = if is_retryable(&tx, &rejection) {
+            Disposition::Deferred
+        } else {
+            Disposition::Removed
+        };
+        Self {
+            index,
+            tx,
+            rejection,
+            disposition,
+        }
+    }
+
+    /// The order that this lock will never open, and why.
+    pub fn ended_opening(&self) -> Option<EndedOpening> {
+        let reason = opening_end(&self.tx, &self.rejection)?;
+        Some((self.tx.cross_j_order_id()?.to_string(), reason))
+    }
+}
+
 /// Parity target: `ACCOUNT_TX_FAILURE_DISPOSITIONS`
 /// (core/account/consensus/proposal/transactions.ts).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +66,20 @@ pub enum Disposition {
     Deferred,
     /// Dropped from the queue: the rejection was about the transaction.
     Removed,
+}
+
+/// Why this queued lock can open its order no more, or `None`. Its user waits for one answer, so a
+/// lock without room is not kept for later. Only a settlement on its way makes it wait.
+fn opening_end(tx: &AccountTx, rejection: &AccountRejection) -> Option<OpeningRefusal> {
+    if !is_opening_lock(tx) {
+        return None;
+    }
+    match rejection {
+        AccountRejection::CrossJOpeningLate => Some(OpeningRefusal::TooLate),
+        AccountRejection::Validation(_)
+        | AccountRejection::SettlementSignedAccountFrozen { .. } => None,
+        _ => Some(OpeningRefusal::without_room(tx.cross_j_leg())),
+    }
 }
 
 /// Whether a rejected transaction goes back on the queue or is dropped.
@@ -66,13 +103,11 @@ fn is_retryable(tx: &AccountTx, rejection: &AccountRejection) -> bool {
         AccountRejection::SettlementSignedAccountFrozen { .. } => {
             !matches!(tx, AccountTx::SettleTransition { .. })
         }
-        // The peer can spend or revoke the capacity a queued fill or opening was
-        // admitted on. Both wait for it to return.
-        AccountRejection::ExposureCapacity { .. } => matches!(
-            tx,
-            AccountTx::SwapResolve { .. } | AccountTx::CrossPullLock { .. }
-        ),
-        _ => crate::tx::dispute_gas_budget::opening_deferred(tx, &rejection.message()),
+        // The peer can spend or revoke the capacity a queued fill was admitted
+        // on. The fill waits for it to return.
+        AccountRejection::ExposureCapacity { .. } => matches!(tx, AccountTx::SwapResolve { .. }),
+        AccountRejection::CreditPolicyDeferred { .. } => !is_opening_lock(tx),
+        _ => false,
     }
 }
 
@@ -86,9 +121,9 @@ fn is_retryable(tx: &AccountTx, rejection: &AccountRejection) -> bool {
 /// step except a user-authored upsert are paired the same way. Fail the
 /// proposal instead.
 fn critical_kind(tx: &AccountTx, rejection: &AccountRejection) -> Option<&'static str> {
-    // The peer chooses when its ACK arrives, so a lock queued in time can come up when the order
-    // may open no more. It opens nothing.
-    if matches!(rejection, AccountRejection::CrossJOpeningLate) {
+    // The peer chooses when its ACK arrives and what it spends meanwhile, so an honest lock can come
+    // up without room or too late. That ends its order, not the Runtime.
+    if opening_end(tx, rejection).is_some() {
         return None;
     }
     let critical = match tx {
@@ -250,9 +285,8 @@ pub(crate) fn execute_window(
         // neutral prefix never lets settlement Hanko mix with debt growth or
         // evictable credit mix with non-evictable cross-J credit.
         let mixes_cross_j_and_evictable_credit = (is_credit_refusable(&admitted_tx)
-            && applied.iter().any(is_non_evictable_cross_j_credit_tx))
-            || (is_non_evictable_cross_j_credit_tx(&admitted_tx)
-                && applied.iter().any(is_credit_refusable));
+            && applied.iter().any(is_opening_lock))
+            || (is_opening_lock(&admitted_tx) && applied.iter().any(is_credit_refusable));
         let other_kind = mixes_cross_j_and_evictable_credit
             || applied.iter().any(|accepted| {
                 is_clock_refusable(accepted) != is_clock_refusable(&admitted_tx)
@@ -287,12 +321,8 @@ pub(crate) fn execute_window(
                             None => policy.transition_error(base, &committed)?,
                         };
                         if let Some(message) = message {
-                            dropped.push(DroppedTx {
-                                index,
-                                tx,
-                                rejection: AccountRejection::CreditPolicyDeferred { message },
-                                disposition: Disposition::Deferred,
-                            });
+                            let rejection = AccountRejection::CreditPolicyDeferred { message };
+                            dropped.push(DroppedTx::new(index, tx, rejection));
                             continue;
                         }
                     }
@@ -307,17 +337,7 @@ pub(crate) fn execute_window(
                 rejection,
                 events: _,
             } => {
-                let disposition = if is_retryable(&tx, &rejection) {
-                    Disposition::Deferred
-                } else {
-                    Disposition::Removed
-                };
-                dropped.push(DroppedTx {
-                    index,
-                    tx,
-                    rejection,
-                    disposition,
-                });
+                dropped.push(DroppedTx::new(index, tx, rejection));
                 if stop_on_rejection {
                     break;
                 }
@@ -592,7 +612,7 @@ mod tests {
     }
 
     /// A rejected half of a pair (matched fill, cross-J leg, settlement step)
-    /// stops the proposal. User-authored work and work after the Source deadline do not.
+    /// stops the proposal. User-authored work and a lock that has no room or comes too late do not.
     #[test]
     fn only_paired_transactions_are_critical() {
         let pull = object("pullId", CanonicalValue::String("pull-1".into()));
@@ -601,12 +621,16 @@ mod tests {
         };
         let invalid = AccountRejection::from(crate::ValidationRejection::SwapOfferId);
         let late = AccountRejection::CrossJOpeningLate;
+        let full = AccountRejection::ExposureCapacity {
+            message: "capacity".into(),
+        };
         let close = AccountTx::CrossPullClose { data: pull.clone() };
         let lock = AccountTx::CrossPullLock { data: pull };
         for (tx, rejection, expected) in [
             (swap_resolve(), &invalid, Some("swap_resolve")),
             (lock.clone(), &invalid, Some("cross_pull_lock")),
-            (lock, &late, None),
+            (lock.clone(), &late, None),
+            (lock, &full, None),
             (swap_offer(), &invalid, None),
             (close, &invalid, Some("cross_pull_close")),
             (settle("sign"), &invalid, Some("settle_transition")),
@@ -622,8 +646,18 @@ mod tests {
     #[test]
     fn only_returning_capacity_and_settlement_freeze_are_retried() {
         let lock = AccountTx::CrossPullLock {
-            data: CanonicalValue::Null,
+            data: object("leg", CanonicalValue::String("source".into())),
         };
+        let policy = AccountRejection::CreditPolicyDeferred {
+            message: "limit".into(),
+        };
+        let late = AccountRejection::CrossJOpeningLate;
+        for (rejection, reason) in [
+            (&policy, Some(OpeningRefusal::NoMoney)),
+            (&late, Some(OpeningRefusal::TooLate)),
+        ] {
+            assert_eq!(opening_end(&lock, rejection), reason);
+        }
         let exposure = AccountRejection::ExposureCapacity {
             message: "capacity".into(),
         };
@@ -638,7 +672,10 @@ mod tests {
             ),
             (payment(), &frozen, true),
             (swap_resolve(), &exposure, true),
-            (lock, &exposure, true),
+            (lock.clone(), &frozen, true),
+            (lock.clone(), &exposure, false),
+            (lock, &policy, false),
+            (payment(), &policy, true),
             (payment(), &exposure, false),
             (
                 payment(),

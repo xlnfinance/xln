@@ -4,6 +4,7 @@
  */
 
 import type { AccountFrame, AccountInput, AccountReplica } from '../../../types/account';
+import type { CrossJurisdictionOpeningRefusal } from '../../../types/cross-jurisdiction';
 import { createStructuredLogger, shortHash, shortId } from '../../../support/logger';
 import { HEAVY_LOGS } from '../../../support/debug-flags';
 import { assertAccountFrameHash, getAccountFrameStructuralError } from '../frame/hash';
@@ -11,10 +12,12 @@ import {
   accountTxAdmissionError,
   accountTxAdmissionInputCode,
 } from '../../tx/admission-policy';
-import { accountInputProposal } from '../flush';
+import { accountInputOpeningRefusal, accountInputProposal } from '../flush';
 import {
   getIncomingAccountDeadlineViolation,
   isClockRefusableAccountTx,
+  isCrossJOpeningAccountTx,
+  isLateOpeningAccountTx,
   type AccountInputSecurityContext,
 } from '../dispute/deadline-policy';
 import { resolveSameHeightIncomingFrame } from './collision';
@@ -37,6 +40,7 @@ export type IncomingFramePreflightResult =
       rollbackPendingFrame: boolean;
     }
   | { kind: 'stale'; receivedFrame: AccountFrame; proposerIsLeft: boolean; reason: string }
+  | { kind: 'refuse_opening'; receivedFrame: AccountFrame; proposerIsLeft: boolean; reason: CrossJurisdictionOpeningRefusal }
   | { kind: 'return'; result: HandleAccountInputResult };
 
 const verifyIncomingFrameHanko = async (
@@ -249,6 +253,9 @@ const validateIncomingFrameDeadline = (
   securityContext: AccountInputSecurityContext,
   events: string[],
 ): { staleReason: string } | { result: HandleAccountInputResult } | undefined => {
+  if (isBelowRefusal(account, receivedFrame, accountInputProposal(input)?.disputeHanko, proposerIsLeft)) {
+    return { staleReason: `ACCOUNT_FRAME_BELOW_REFUSAL: height=${receivedFrame.height}` };
+  }
   const staleByMs = securityContext.entityTimestamp - receivedFrame.timestamp;
   const collateralPriorityRisk = staleByMs > 0 && receivedFrame.accountTxs.some(tx => tx.type === 'request_collateral');
   if (staleByMs > STALE_ACCOUNT_FRAME_WARNING_MS || collateralPriorityRisk) {
@@ -274,6 +281,44 @@ const validateIncomingFrameDeadline = (
       ? rejectAccountInput('ACCOUNT_INPUT_FRAME_DEADLINE_INVALID', violation.reason, events)
       : disputeIncomingFrame(account, input, receivedFrame, violation.reason, violation.evidenceSecrets, events),
   };
+};
+
+/** Why this opening is refused before anyone looks at its money. Once the order is over, the contents decide nothing. */
+const openingRefusalBeforeReplay = (
+  account: AccountReplica,
+  input: AccountInput,
+  receivedFrame: AccountFrame,
+  proposerIsLeft: boolean,
+  securityContext: AccountInputSecurityContext,
+): CrossJurisdictionOpeningRefusal | undefined => {
+  const ended = accountInputOpeningRefusal(input);
+  if (ended) return ended;
+  if (receivedFrame.accountTxs.some(tx => isLateOpeningAccountTx(tx, securityContext.entityTimestamp))) return 'too-late';
+  return isBelowRefusal(account, receivedFrame, accountInputProposal(input)?.disputeHanko, proposerIsLeft)
+    || getIncomingAccountDeadlineViolation(
+      account.state, receivedFrame, proposerIsLeft, securityContext, account.currentFrame?.timestamp,
+    ) ? 'invalid' : undefined;
+};
+
+/** The answer to an opening before anyone looks at its money, or undefined when the money decides. */
+const answerOpeningBeforeReplay = (
+  account: AccountReplica,
+  input: AccountInput,
+  receivedFrame: AccountFrame,
+  proposerIsLeft: boolean,
+  securityContext: AccountInputSecurityContext,
+  events: string[],
+  committedFrames: AccountCommittedFrame[],
+): IncomingFramePreflightResult | undefined => {
+  // The settlement holds the next nonces, so nobody signs on this state until it ends. The Hub keeps the opening.
+  if (account.state.settlementWorkspace?.nonceAtSign !== undefined) {
+    return {
+      kind: 'return',
+      result: accountInputApplied({ events, ...(committedFrames.length > 0 && { committedFrames }) }),
+    };
+  }
+  const reason = openingRefusalBeforeReplay(account, input, receivedFrame, proposerIsLeft, securityContext);
+  return reason && { kind: 'refuse_opening', receivedFrame, proposerIsLeft, reason };
 };
 
 export const preflightIncomingAccountFrame = async (
@@ -336,16 +381,11 @@ export const preflightIncomingAccountFrame = async (
     };
   }
 
-  const deadline = isBelowRefusal(account, receivedFrame, proposal.disputeHanko, proposer.proposerIsLeft)
-    ? { staleReason: `ACCOUNT_FRAME_BELOW_REFUSAL: height=${receivedFrame.height}` }
-    : validateIncomingFrameDeadline(
-      account,
-      input,
-      receivedFrame,
-      proposer.proposerIsLeft,
-      securityContext,
-      events,
-    );
+  // An opening has its own answer below: a refusal, never an error or a dispute.
+  const opensOrder = receivedFrame.accountTxs.some(isCrossJOpeningAccountTx);
+  const deadline = opensOrder ? undefined : validateIncomingFrameDeadline(
+    account, input, receivedFrame, proposer.proposerIsLeft, securityContext, events,
+  );
   if (deadline && 'result' in deadline) return { kind: 'return', result: deadline.result };
 
   /*
@@ -358,11 +398,14 @@ export const preflightIncomingAccountFrame = async (
     receivedFrame.stateHash,
     events,
     committedFrames,
-    proposal.disputeHanko,
   );
   if (sameHeightResolution !== true && sameHeightResolution) {
     return { kind: 'return', result: sameHeightResolution };
   }
+  const openingAnswer = opensOrder ? answerOpeningBeforeReplay(
+    account, input, receivedFrame, proposer.proposerIsLeft, securityContext, events, committedFrames,
+  ) : undefined;
+  if (openingAnswer) return openingAnswer;
   if (deadline) {
     return { kind: 'stale', receivedFrame, proposerIsLeft: proposer.proposerIsLeft, reason: deadline.staleReason };
   }

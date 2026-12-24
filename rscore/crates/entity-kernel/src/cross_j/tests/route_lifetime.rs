@@ -89,7 +89,7 @@ fn anything_that_still_names_the_order_keeps_it() {
                 .insert("source-pull".into(), CanonicalValue::Null);
         }),
         ("queued", |view| {
-            view.queued_order_ids.insert("order-1".into());
+            view.queued_order_ids.insert("order-1".into(), false);
         }),
         ("dispute", |view| view.active = false),
     ];
@@ -126,6 +126,151 @@ fn anything_that_still_names_the_order_keeps_it() {
     let before = state.clone();
     assert!(sweep(&mut state, now, &account_view()).events.is_empty());
     assert_eq!(state, before);
+}
+
+fn refusal(state: &EntityStateSlice) -> Option<&str> {
+    let routes = state.cross_jurisdiction_swaps.as_ref()?;
+    let route = routes.get("order-1")?;
+    assert_eq!(text(route, "status"), Some("cancelled"));
+    text(route, "openingRefusal")
+}
+
+fn permitted(entity: &str, peer: &str) -> EntityStateSlice {
+    let mut state = owner(entity, peer);
+    let intent = route("intent", false);
+    super::super::route_lifetime::arm(&mut state, &intent).expect("arm");
+    collection(&mut state.cross_jurisdiction_authorizations)
+        .insert("order-1".into(), intent)
+        .expect("permission");
+    state
+}
+
+fn has_permission(state: &EntityStateSlice) -> bool {
+    let permissions = state.cross_jurisdiction_authorizations.as_ref();
+    permissions.is_some_and(|permissions| permissions.get("order-1").is_some())
+}
+
+fn did_not_open(reason: &str) -> EntityFrameEvent {
+    EntityFrameEvent::Status {
+        message: format!("🌉 Cross-j swap order-1 did not open: {reason}"),
+    }
+}
+
+/// The Hub never presents the order. The user's own clock ends the permission in both Entities, the person can read why for
+/// one more day, and then nothing is left.
+#[test]
+fn a_permission_ends_with_its_day() {
+    let view = account_view();
+    let mut source = permitted(SOURCE_USER, SOURCE_HUB);
+    assert_eq!(wake(&source), Some(END));
+    let early = sweep(&mut source, END - 1, &view);
+    assert!(early.events.is_empty() && early.outputs.is_empty());
+    assert_eq!((has_permission(&source), wake(&source)), (true, Some(END)));
+
+    let ended = sweep(&mut source, END, &view);
+    assert_eq!(ended.events, [did_not_open("too-late")]);
+    assert_eq!(ended.outputs.len(), 1);
+    assert!(!has_permission(&source));
+    assert_eq!(refusal(&source), Some("too-late"));
+    assert_eq!(wake(&source), Some(END + DAY));
+
+    // The word of the source Entity comes first, then the target's own wake of the same moment.
+    let mut target = permitted(TARGET_USER, TARGET_HUB);
+    target.timestamp = END;
+    let views = BTreeMap::from([(TARGET_HUB.to_string(), account_view())]);
+    let reason = OpeningRefusal::TooLate;
+    end_opening_of_sibling(&mut target, &views, "order-1", reason).expect("command");
+    assert!(sweep(&mut target, END, &view).events.is_empty());
+    for state in [&mut source, &mut target] {
+        assert_eq!(refusal(state), Some("too-late"));
+        assert!(!has_permission(state));
+        let forgotten = sweep(state, END + DAY, &view);
+        let message = "🌉 Cross-j order order-1 forgotten".into();
+        assert_eq!(forgotten.events, [EntityFrameEvent::Status { message }]);
+        assert!(!holds(state));
+    }
+}
+
+/// The wallet may have signed a half that is on its way, so the clock of the Hub never ends that order. A half that never
+/// left ends it.
+#[test]
+fn the_day_ends_only_a_half_that_never_left() {
+    for is_pending in [true, false] {
+        let mut state = owner(SOURCE_HUB, SOURCE_USER);
+        super::super::route_lifetime::store(&mut state, route("resting", true)).expect("store");
+        let mut view = account_view();
+        view.queued_order_ids.insert("order-1".into(), is_pending);
+        let swept = sweep(&mut state, END, &view);
+        if is_pending {
+            assert_eq!(swept.resends, [SOURCE_USER]);
+            assert!(swept.events.is_empty() && swept.outputs.is_empty());
+            let routes = state.cross_jurisdiction_swaps.as_ref().expect("routes");
+            let kept = routes.get("order-1").expect("order");
+            assert!(field(kept, "openingRefusal").is_none());
+        } else {
+            assert_eq!(swept.events, [did_not_open("too-late")]);
+            assert_eq!((swept.resends.len(), swept.outputs.len()), (0, 1));
+            assert_eq!(refusal(&state), Some("too-late"));
+        }
+        assert_eq!(wake(&state), Some(END + DAY));
+    }
+}
+
+/// The other Hub Entity lost its half. This one ends the order once and sends its own half alone, again and again until the
+/// wallet answers. An order that opened here, or a half under a foreign Account, ends nothing.
+#[test]
+fn only_an_order_that_waits_here_ends_with_its_sibling() {
+    let hub = || {
+        let mut state = owner(SOURCE_HUB, SOURCE_USER);
+        super::super::route_lifetime::store(&mut state, route("resting", true)).expect("store");
+        state
+    };
+    let end = |state: &mut EntityStateSlice, view: LocalAccountFinancialView| {
+        let views = BTreeMap::from([(SOURCE_USER.to_string(), view)]);
+        end_opening_of_sibling(state, &views, "order-1", OpeningRefusal::NoMoney).expect("command")
+    };
+    let mut state = hub();
+    for events in [vec![did_not_open("no-money")], Vec::new()] {
+        let mut waiting = account_view();
+        waiting.queued_order_ids.insert("order-1".into(), true);
+        let told = end(&mut state, waiting);
+        assert_eq!(told.events, events);
+        assert!(told.outputs.is_empty(), "the sibling knows it already");
+        assert_eq!(told.resends, [SOURCE_USER]);
+        assert_eq!(refusal(&state), Some("no-money"));
+    }
+
+    let mut opened = hub();
+    let before = opened.clone();
+    let mut view = account_view();
+    view.pulls
+        .insert("source-pull".into(), CanonicalValue::Null);
+    let told = end(&mut opened, view);
+    assert!(told.events.is_empty() && told.resends.is_empty());
+    assert_eq!(opened, before);
+
+    let mut user = permitted(SOURCE_USER, SOURCE_HUB);
+    let before = user.clone();
+    let reason = OpeningRefusal::Refused;
+    let mut half_of = |hub: &str| {
+        let ended = end_opening(&mut user, "order-1", reason, Some(hub), false);
+        ended.expect("ended").events
+    };
+    assert!(half_of(TARGET_HUB).is_empty());
+    assert_eq!(half_of(SOURCE_HUB), [did_not_open("refused")]);
+    assert_ne!(user, before);
+    // No permission is left, so a second pair stores no reason, whether the order opened or is over.
+    let mut open = owner(SOURCE_USER, SOURCE_HUB);
+    super::super::route_lifetime::store(&mut open, route("resting", true)).expect("store");
+    let account = Some(SOURCE_HUB);
+    for mut user in [open, user] {
+        let before = user.clone();
+        for reason in OpeningRefusal::ALL {
+            let again = end_opening(&mut user, "order-1", reason, account, false).expect("nothing");
+            assert!(again.events.is_empty() && again.outputs.is_empty());
+        }
+        assert_eq!(user, before);
+    }
 }
 
 #[test]

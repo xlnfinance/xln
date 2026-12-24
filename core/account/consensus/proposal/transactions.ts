@@ -1,4 +1,3 @@
-import { disputeGasOpeningDeferred } from '../../validation/dispute-gas-budget';
 import { haltRuntimeFailure } from "../../../protocol/errors/failure-taxonomy";
 
 import type { AccountOutput, AccountReplica, AccountTx } from '../../../types/account';
@@ -16,6 +15,7 @@ import { applyAccountTx } from '../../tx/apply';
 import { createStructuredLogger, shortHash } from '../../../support/logger';
 import { getNextSettlementNonce } from '../../../protocol/settlement/operations';
 import type {
+  AccountEndedOpening,
   AccountFailedDirectPayment,
   AccountFailedHtlcLock,
   AccountFailedLendingDisbursement,
@@ -32,8 +32,9 @@ import { accountTxFrameDigest } from '../frame/hash';
 import {
   isClockRefusableAccountTx,
   isCreditRefusableAccountTx,
-  isNonEvictableCrossJCreditAccountTx,
+  isCrossJOpeningAccountTx,
 } from '../dispute/deadline-policy';
+import { endedOpenings, openingWithoutRoom } from '../opening-refusal';
 
 const accountLog = createStructuredLogger('account');
 
@@ -44,6 +45,7 @@ export type ProposalTransactionEffects = {
   failedLendingDisbursements: AccountFailedLendingDisbursement[];
   /** Every other transaction removed for good. */
   refusedTransactions: AccountRefusedTransaction[];
+  endedOpenings: AccountEndedOpening[];
   /** Commit-time effects of the validated txs, kept for the prepared ACK commit. */
   candidateEffects: AccountOutput[];
   timedOutHashlocks: AccountFailedHtlcLock[];
@@ -77,6 +79,7 @@ const createTransactionEffects = (): ProposalTransactionEffects => ({
   failedDirectPayments: [],
   failedLendingDisbursements: [],
   refusedTransactions: [],
+  endedOpenings: [],
   candidateEffects: [],
   timedOutHashlocks: [],
 });
@@ -105,7 +108,7 @@ export const proposalWindowCanUseOptimisticBatch = (txs: readonly AccountTx[]): 
   txs.length > 1 && txs.every(tx => OPTIMISTIC_ACCOUNT_TX_TYPES.has(tx.type));
 
 const hasMixedCrossJAndEvictableCredit = (txs: readonly AccountTx[]): boolean =>
-  txs.some(isCreditRefusableAccountTx) && txs.some(isNonEvictableCrossJCreditAccountTx);
+  txs.some(isCreditRefusableAccountTx) && txs.some(isCrossJOpeningAccountTx);
 
 const shouldUseOptimisticProposalBatch = (
   txs: readonly AccountTx[],
@@ -216,10 +219,9 @@ const throwCriticalProposalFailure = (
       `SWAP_RESOLVE_PROPOSAL_FAILED: offer=${tx.data.offerId} error=${reason}`,
     );
   }
-  // The peer chooses when its ACK arrives, so a lock queued in time can come up when the order may open no more.
-  // It opens nothing: the tx is dropped, never a reason to halt.
-  if (rejection.kind === 'cross_j_opening_late') return;
-  if (tx.type === 'cross_pull_lock') {
+  // A lock that comes up late or without room ends its order. Any other fault cannot come from the peer: our own
+  // admission checked the route and that the order has no second lock.
+  if (tx.type === 'cross_pull_lock' && rejection.kind === 'validation') {
     throw haltRuntimeFailure("CROSS_J_PULL_LOCK_PROPOSAL_FAILED", `CROSS_J_PULL_LOCK_PROPOSAL_FAILED: ` +
       `order=${tx.data.route.orderId} leg=${tx.data.leg} error=${reason}`);
   }
@@ -236,9 +238,8 @@ const proposalFailureDisposition = (
   if (
     (rejection.kind === 'settlement_signed_account_frozen' && tx.type !== 'settle_transition') ||
     rejection.kind === 'htlc_lock_capacity' ||
-    // The peer can spend or revoke the capacity a queued fill or opening was admitted on. Both wait for it to return.
-    (rejection.kind === 'exposure_capacity' && (tx.type === 'swap_resolve' || tx.type === 'cross_pull_lock')) ||
-    disputeGasOpeningDeferred(tx, rejection) ||
+    // The peer can spend or revoke the capacity a queued fill was admitted on. The fill waits for it to return.
+    (rejection.kind === 'exposure_capacity' && tx.type === 'swap_resolve') ||
     isRefreshableStaleSettlementHanko(account, tx, rejection)
   ) {
     return ACCOUNT_TX_FAILURE_DISPOSITIONS.retry;
@@ -266,7 +267,11 @@ const classifyFailedTransaction = (
   });
   if (tx.type === 'direct_payment') effects.failedDirectPayments.push({ data: tx.data, reason: result.rejection.message });
   else if (tx.type === 'lending_disburse') effects.failedLendingDisbursements.push(tx.data);
-  else if (tx.type !== 'htlc_lock') effects.refusedTransactions.push({ tx, reason: result.rejection.message });
+  else if (tx.type === 'cross_pull_lock') {
+    // Nothing waits for room: the other half would stay signed at the Hub without an end.
+    const reason = result.rejection.kind === 'cross_j_opening_late' ? 'too-late' : openingWithoutRoom(tx.data.leg);
+    effects.endedOpenings.push(...endedOpenings([tx], reason));
+  } else if (tx.type !== 'htlc_lock') effects.refusedTransactions.push({ tx, reason: result.rejection.message });
   else {
     effects.failedHtlcLocks.push({
       hashlock: tx.data.hashlock,
@@ -277,22 +282,26 @@ const classifyFailedTransaction = (
   return 'remove';
 };
 
+/** Our own credit policy holds this tx back. An opening ends its order instead: its other half must not wait. */
 const deferCreditorPolicyTx = (
   index: number,
   tx: AccountTx,
   reason: string,
   effects: ProposalTransactionEffects,
   droppedTransactions: ProposalDroppedTransaction[],
-): void => {
+): 'deferred' | 'removed' => {
+  const disposition = isCrossJOpeningAccountTx(tx) ? 'removed' : 'deferred';
+  if (isCrossJOpeningAccountTx(tx)) effects.endedOpenings.push(...endedOpenings([tx], openingWithoutRoom(tx.data.leg)));
   effects.events.push(reason);
-  accountLog.info('tx.deferred', { type: tx.type, reason });
+  accountLog.info('tx.deferred', { type: tx.type, reason, disposition });
   droppedTransactions.push({
     index,
     txDigest: accountTxFrameDigest(tx),
     code: 'ACCOUNT_CREDIT_POLICY_DEFERRED',
     message: reason,
-    disposition: 'deferred',
+    disposition,
   });
+  return disposition;
 };
 
 const validateOptimisticBatch = async (
@@ -338,8 +347,8 @@ const breaksPairIsolation = (accepted: AccountTx, candidate: AccountTx): boolean
   isClockRefusableAccountTx(accepted) !== isClockRefusableAccountTx(candidate)
   || (isSettlementHankoTx(accepted) && canGrowProposerDebtRisk(candidate))
   || (canGrowProposerDebtRisk(accepted) && isSettlementHankoTx(candidate))
-  || (isCreditRefusableAccountTx(accepted) && isNonEvictableCrossJCreditAccountTx(candidate))
-  || (isNonEvictableCrossJCreditAccountTx(accepted) && isCreditRefusableAccountTx(candidate));
+  || (isCreditRefusableAccountTx(accepted) && isCrossJOpeningAccountTx(candidate))
+  || (isCrossJOpeningAccountTx(accepted) && isCreditRefusableAccountTx(candidate));
 
 const breaksProposalFrameIsolation = (acceptedTxs: readonly AccountTx[], tx: AccountTx): boolean =>
   acceptedTxs.some(accepted => breaksPairIsolation(accepted, tx));
@@ -407,8 +416,9 @@ export const validateProposalTransactions = async (
       ?? context.consensusContext.validateLocalCreditorRisk?.(context.account, txMachine);
     if (creditorError) {
       discardAccountTransition(transition);
-      deferredTxCount += 1;
-      deferCreditorPolicyTx(index, tx, creditorError, effects, droppedTransactions);
+      const disposition = deferCreditorPolicyTx(index, tx, creditorError, effects, droppedTransactions);
+      if (disposition === 'deferred') deferredTxCount += 1;
+      else txsToRemove.push(tx);
       continue;
     }
     clonedMachine = commitAccountTransition(transition, 'proposalTx').account;
