@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RuntimeAdapterError } from '../../core/node/api/runtime-adapter/errors';
-import { applyJournalPage, askAboutUnanswered, JournalGate, journalHeight } from '../journal';
+import { applyJournalPage, askAboutUnanswered, assertLedgerFitsDaemon, JournalGate, journalHeight } from '../journal';
 import { Bridge } from '../bridge/bridge-api';
 import type { DaemonFrameLog } from '../daemon-client';
 import { reconcile } from '../reconcile';
@@ -296,4 +296,15 @@ test('a daemon restored from an older copy stops the journal instead of rewindin
   expect(journalHeight(store)).toBe(500);
   page(store, 500);
   expect(journalHeight(store)).toBe(500);
+});
+
+test('a restored ledger is refused unless it comes from the same moment as its daemon', () => {
+  const store = open(':memory:');
+  reserve(store, A);
+  page(store, 10);
+  // The service had not read the last frames yet. It knows the withdrawal and reads them after the restore.
+  expect(() => assertLedgerFitsDaemon(store, 12, [started(A, lockA, 1)])).not.toThrow();
+  // The daemon has paid a withdrawal that this earlier ledger still shows as free money.
+  expect(() => assertLedgerFitsDaemon(store, 12, [started(B, lockB, 1)])).toThrow('CUSTODY_LEDGER_OLDER_THAN_DAEMON:' + B);
+  expect(() => assertLedgerFitsDaemon(store, 9, [])).toThrow('CUSTODY_LEDGER_NEWER_THAN_DAEMON:10->9');
 });

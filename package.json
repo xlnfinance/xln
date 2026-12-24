@@ -138,6 +138,7 @@
     "debug:receipts": "bun core/scripts/operations/diagnostics/read-frame-receipts.ts",
     "debug:disk": "bun core/scripts/operations/diagnostics/debug-disk.ts",
     "debug:persistence": "bun core/scripts/operations/diagnostics/inspect-persistence.ts",
+    "drill:stores": "bun core/scripts/operations/persistence/drill-stores.ts",
     "bench:storage:hub": "bun core/scripts/operations/benchmark/bench-storage-hub.ts",
     "bench:swap:orderbook": "bun core/scripts/operations/benchmark/bench-swap-orderbook-tps.ts --swaps 100000 --warmup 10000 --min-tps 10000",
     "bench:swap:orderbook:rust": "cargo run --quiet --release --manifest-path rscore/Cargo.toml -p xln-rscore-process --bin xlnrs -- orderbook-bench --swaps 100000 --warmup 10000 --levels 32",

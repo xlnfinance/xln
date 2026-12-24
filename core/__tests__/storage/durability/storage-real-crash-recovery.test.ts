@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, rmSync } from 'fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
 import { join } from 'path';
 
 import {
@@ -570,3 +571,34 @@ describe('real process storage crash recovery', () => {
     }, 30_000);
   }
 });
+
+/** The limit makes the operating system refuse the write that would pass it, where a full disk would refuse it too. */
+const runPayments = async (dbRoot: string, fileLimitKiB: string, ...args: string[]) => {
+  const child = Bun.spawn({
+    // Without the trap the refused write would kill the process by a signal, which a full disk never does.
+    cmd: ['bash', '-c', 'trap "" XFSZ; ulimit -f "$1"; shift; exec "$@"', 'bash', fileLimitKiB, process.execPath,
+      join(import.meta.dir, '..', '..', 'fixtures/storage/disk/disk-full-child.ts'), ...args],
+    cwd: join(import.meta.dir, '..', '..', '..', '..'),
+    env: { ...process.env, XLN_DB_PATH: dbRoot, BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0' },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  const [exitCode, stdout, stderr] = await Promise.all([
+    child.exited, new Response(child.stdout).text(), new Response(child.stderr).text(),
+  ]);
+  expect(exitCode, `${stdout.slice(-2_000)}\n${stderr}`).toBe(0);
+  return stdout;
+};
+
+test('a disk that fills up while people pay halts the Runtime, which goes on without a loss after space is made', async () => {
+  const dbRoot = mkdtempSync(join(tmpdir(), 'xln-disk-full-'));
+  try {
+    const stdout = await runPayments(dbRoot, '1024', 'pay');
+    expect(stdout).toMatch(/^HALTED .*(?:File too large|IO error)/m);
+    const last = [...stdout.matchAll(/^PAID (\d+) (\d+)$/gm)].at(-1);
+    if (!last?.[1] || !last[2]) throw new Error(`the disk was full before the first payment:\n${stdout}`);
+    await runPayments(dbRoot, 'unlimited', 'recover', last[1], last[2]);
+  } finally {
+    rmSync(dbRoot, { recursive: true, force: true });
+  }
+}, 60_000);

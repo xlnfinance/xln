@@ -69,10 +69,12 @@ export const putAccount = (owner: Party, peer: Party, account: AccountReplica): 
   owner.replica.state.accounts = accounts.updated(peer.id, account);
 };
 
-/** Replace an Account with exactly what a restarted Runtime reads back from storage. */
-export const restart = (owner: Party, peer: Party): void => putAccount(owner, peer, hydrateAccountDocFromStorage(
+/** Exactly what a restarted Runtime reads back from storage, as a copy of its own. */
+export const storedAccount = (owner: Party, peer: Party): AccountReplica => hydrateAccountDocFromStorage(
   validateStorageAccountDocValue(decodeBuffer(encodeBuffer(projectPortableAccountDoc(accountOf(owner, peer))))),
-));
+);
+
+export const restart = (owner: Party, peer: Party): void => putAccount(owner, peer, storedAccount(owner, peer));
 
 /** One single-signer Entity step: proposal, own precommit, commit. */
 const step = async (env: RuntimeReplica, party: Party, entityTxs: EntityTx[], timestamp: number): Promise<Sent[]> => {

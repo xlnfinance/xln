@@ -1,6 +1,6 @@
 import { mkdirSync, rmSync } from 'fs';
 import { join } from 'path';
-import { assertArchivedWalReplay } from './persistence-archive-drill';
+import { assertArchivedWalReplay, assertStoreDrill } from './persistence-archive-drill';
 import {
   closeInfraDb,
   createEmptyEnv,
@@ -34,6 +34,7 @@ async function main() {
   rmSync(`${namespacePath}-storage-current`, { recursive: true, force: true });
   rmSync(`${namespacePath}-storage-previous`, { recursive: true, force: true });
   rmSync(`${namespacePath}-wal`, { recursive: true, force: true });
+  rmSync(`${namespacePath}-history-views`, { recursive: true, force: true });
   rmSync(`${namespacePath}-events`, { recursive: true, force: true });
   rmSync(`${namespacePath}-infra`, { recursive: true, force: true });
   mkdirSync(dbRoot, { recursive: true });
@@ -177,6 +178,7 @@ async function main() {
   );
 
   assertArchivedWalReplay(dbRoot, runtimeId, seed, latestHeight, verifyFromGenesis.expectedStateHash);
+  assertStoreDrill(dbRoot, runtimeId, seed, latestHeight, verifyFromGenesis.expectedStateHash);
 
   console.log('✅ persistence-wal-smoke passed');
   console.log(JSON.stringify({

@@ -17,7 +17,7 @@ import { safeStringify } from '../../../protocol/serialization';
 import type { AccountDisputeHanko, AccountFrame, AccountReplica, AccountTx } from '../../../types/account';
 import {
   accountOf, balance, createParty, deliver, expectActive, expectBothDirectionsPay, HASHLOCK, heights, hubPolicy, local, lockTx,
-  type Net, openNet, type Party, pay, propose, putAccount, resend, restart, SECRET, type Sent, settle, START, wake,
+  type Net, openNet, type Party, pay, propose, putAccount, resend, restart, SECRET, type Sent, settle, START, storedAccount, wake,
 } from '../../helpers/consensus/entity-net';
 
 const TIMELOCK = START + 70_000;
@@ -879,5 +879,67 @@ describe.each(SIDES)('local USD credit-policy refusal and repayment for a $side 
     expect(accountOf(user, hub).currentHeight).toBeGreaterThan(paid.height);
     expect(accountOf(user, hub).mempool).toEqual([]);
     expectConverged(net);
+  });
+});
+
+/**
+ * Recovery drill: a Hub has lost its store and starts from a copy that is some Account frames old. No message brings
+ * the later frames back, and the Hub cannot know that it has signed them. So it signs a second state at a height and a
+ * proof nonce that it has used before. That is why the runbook forbids to serve from such a copy. What holds even then:
+ * the user keeps the newer state, nobody halts, and the chain prefers the newer state.
+ */
+describe.each(SIDES)('a Hub that serves from an older copy of its store, with a $side user', ({ userIsLeft }) => {
+  test.each([{ newer: 1 }, { newer: 2 }])('$newer frames behind, it cannot take a newer state from the user', async ({ newer }) => {
+    const net = await openNet(userIsLeft);
+    const { hub, user, payer, env } = net;
+    const copy = storedAccount(hub, user);
+    const signedByHub = () => {
+      const { pendingFrame, currentDisputeProofNonce, currentDisputeProofBodyHash } = accountOf(hub, user);
+      if (!pendingFrame) throw new Error('TEST_HUB_FRAME_MISSING');
+      return { height: pendingFrame.height, hash: pendingFrame.stateHash, nonce: currentDisputeProofNonce, body: currentDisputeProofBodyHash };
+    };
+    const signed: ReturnType<typeof signedByHub>[] = [];
+    for (let index = 1; index <= newer; index += 1) {
+      const sent = await pay(net, hub, user, 10n, START + index);
+      signed.push(signedByHub());
+      await settle(net, sent, START + index);
+    }
+    const [height] = heights(net);
+    const now = START + 100;
+    putAccount(hub, user, copy);
+    expect(heights(net)).toEqual([height - newer, height]);
+
+    const second = await pay(net, hub, user, 20n, now);
+    const [first] = signed;
+    const again = signedByHub();
+    expect([again.height, again.nonce]).toEqual([first!.height, first!.nonce]);
+    expect([again.hash === first!.hash, again.body === first!.body]).toEqual([false, false]);
+
+    // The user neither signs the second state nor loses the newer one.
+    const kept = safeStringify(accountOf(user, hub));
+    expect(await refusalKind(net, second, now)).toMatch(/^(?:applied$|malformed-ingress:.*ACCOUNT_INPUT_FRAME_CHAIN_INVALID)/);
+    expect(safeStringify(accountOf(user, hub))).toBe(kept);
+
+    // The Hub starts a dispute with the newest proof that its copy holds. The user answers with the newer state.
+    const account = { ...accountOf(user, hub) };
+    account.activeDispute = {
+      startedByLeft: !userIsLeft, initialNonce: copy.counterpartyDisputeProofNonce!,
+      initialProposerIsLeft: copy.counterpartyDisputeProofProposerIsLeft!, initialProofbodyHash: copy.counterpartyDisputeProofBodyHash!,
+      jNonce: 0, disputeTimeout: now + DAY, disputeStartTimestamp: now, starterInitialArguments: '0x', starterCounterArguments: '0x',
+      starterCounterProofCommitment: `0x${'00'.repeat(32)}`, observedOnChain: true, finalizeQueued: false,
+    };
+    const { state } = user.replica;
+    expect(selectFinalProof(state, state, account, hub.id, env)).toMatchObject({
+      shouldUseCounterProof: true, finalNonce: signed.at(-1)!.nonce, finalProofbodyHash: signed.at(-1)!.body,
+    });
+
+    // The user's next frame is refused alone: the Hub runs on and its other Accounts still pay.
+    const fromUser = await pay(net, user, hub, 5n, now + 1);
+    const held = safeStringify(accountOf(hub, user));
+    expect(await refusalKind(net, fromUser, now + 1)).toMatch(/^malformed-ingress:.*ACCOUNT_INPUT_/);
+    expect(safeStringify(accountOf(hub, user))).toBe(held);
+    const before = balance(hub, payer);
+    await settle(net, await pay(net, payer, hub, 3n, now + 2), now + 2);
+    expect([balance(hub, payer), balance(payer, hub)]).toEqual([before + 3n, -before - 3n]);
   });
 });

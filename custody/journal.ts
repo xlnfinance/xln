@@ -229,3 +229,22 @@ export const applyJournalPage = (
   });
   apply.immediate();
 };
+
+/**
+ * A copied ledger must come from the same moment as the copied store of its daemon. An earlier ledger still shows the
+ * money of a later withdrawal as free, so the customer could take it twice. A later ledger waits for payments that
+ * this daemon has never made. `logs` are the daemon's events after the ledger's cursor.
+ */
+export const assertLedgerFitsDaemon = (
+  store: CustodyStore,
+  daemonHeight: number,
+  logs: readonly DaemonFrameLog[],
+): void => {
+  const cursor = journalHeight(store);
+  if (cursor > daemonHeight) throw new Error(`CUSTODY_LEDGER_NEWER_THAN_DAEMON:${cursor}->${daemonHeight}`);
+  for (const log of logs) {
+    if (log.message !== 'HtlcInitiated') continue;
+    const id = parseWithdrawalId(text(logData(log)['description']));
+    if (id !== null && !store.getWithdrawalById(id)) throw new Error(`CUSTODY_LEDGER_OLDER_THAN_DAEMON:${id}`);
+  }
+};

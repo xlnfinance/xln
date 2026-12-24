@@ -543,27 +543,65 @@ bun run test:rpc-settlement
 Public-chain exit rehearsal (valueless Sepolia only; funded test signer in `PUBLIC_CHAIN_PRIVATE_KEY`):
 `bun jurisdictions/scripts/public-proof-smoke.ts --jurisdiction=ethereum-sepolia` ([deployment.md](deployment.md)).
 
-Store drill on the candidate (assemble; no single script exists, **[open]**):
+Store drill: one command copies the state folder of a stopped service and opens only the copy. Run it before every
+update, and once a month on a second host with an extracted archive as `--state`.
 
-1. Stop the owning service as in [Orchestrator shutdown ownership](#orchestrator-shutdown-ownership); copy `*-wal`,
-   `*-history-views`, `*-storage-current` and `*-storage-previous` when present to protected storage outside the host's
-   failure domain; hash every archived file and verify the hashes after extraction.
-2. Restore into a scratch directory on a second host with the same SHA and pinned Bun version.
-3. Point `XLN_DB_PATH` at the absolute directory in a disposable extraction that contains `<runtime-id>-wal`.
-   Keep the sealed archive unchanged. Opening LevelDB can update manifests and logs in the extraction. For a
-   metadata-only check, run `XLN_DB_PATH="$scratch_db_root" bun run debug:persistence --runtime-id "$runtime_id" --strict --json`.
-4. Verify replay from the latest checkpoint. Owner-authored WAL inputs may need H1's runtime identity.
-   Have the owner's secret manager deliver the existing managed-child `runtimeSeed` JSON envelope on private
-   stdin. The file redirection below accepts a protected file or pipe supplied by the owner.
+1. Stop the owning service as in [Orchestrator shutdown ownership](#orchestrator-shutdown-ownership). Archive its whole
+   state folder at once (`/var/lib/xln-mainnet`; on the testnet the folder in `XLN_MESH_DB_ROOT`). Every Runtime has
+   `*-wal`, `*-history-views`, `*-storage-current` and sometimes `*-storage-previous` in it. Store the archive with its
+   hash outside the host's failure domain, and note the height of every Runtime. The second host needs the same commit
+   and the pinned Bun version. Verify the hash there, keep the sealed archive unchanged and work on an extraction.
+2. Let the owner's secret manager deliver one JSON object with the seed of every Runtime on private stdin, from a
+   protected file or a pipe. The names are free (letters and digits), the values are the seeds. The seed of the
+   exchange's daemon is the custody seed followed by `:runtime`. Nothing prints or stores them.
 
    ```sh
-   XLN_DB_PATH="$scratch_db_root" XLN_CHILD_SECRET_FD=0 bun run debug:persistence \
-     --runtime-id "$runtime_id" --verify --strict --json < "$private_envelope_path"
+   XLN_CHILD_SECRET_FD=0 bun run drill:stores --state "$state" --scratch "$new_folder" \
+     --older-release "$HOME/xln-releases/$previous_commit" < "$private_seeds_path"
    ```
 
-5. Require exit zero, `verification.ok`, the captured source height and its recorded state hash.
-   Compare Runtime/Entity/Account roots and balances with the source before reopening traffic. Missing state
-   or an identity mismatch stops recovery.
+3. Require exit zero and compare the printed heights with the noted ones. Then remove the scratch folder: it holds a
+   copy of all state. After a real restore, also compare the Runtime, Entity and Account roots and the balances with the
+   source before you reopen traffic.
+
+The command refuses a folder that a live process uses or that changes during the copy. It needs free space for one more
+copy of the state. It compares every copied file and replays each TypeScript Runtime store from its last checkpoint to
+the recorded state hash. It covers three cases:
+
+- **Older release** (`--older-release`, a folder with its packages installed): that release opens the copies which this
+  one wrote. `works` means the same height and state hash, `refuses` names its reason. In both cases this release must
+  still read the same state afterwards. When the older release refuses, `deploy:mainnet:rollback` cannot start it on
+  these stores: go forward with a fix.
+- **Exchange:** `custody.sqlite` and the `daemon-db` beside it are one unit. Archive and restore them together, from one
+  moment. The command audits the ledger and compares it with its daemon. A ledger older than its daemon can show money
+  as free that a customer has already withdrawn; a newer one waits for payments which that daemon never made. It cannot
+  see lost trades or native transfers, because no other store holds them. Hence never mix two archives.
+- **Hub:** a copy is good for service only when no frame was signed after it, that is, when its height is the last height
+  that the Hub reached before the loss. **Never let a Hub serve from an older copy.** No message brings the later frames
+  back, neither engine can know that they are missing, and the Hub would sign a second state at a height that it has
+  signed before. Each user keeps the newer state, refuses the second one and wins a dispute with it, but every Account
+  that has moved since the copy stands still. Keep the Hub stopped and look for the newest store first: the disk itself,
+  a disk snapshot or a replica. Without it, the users leave through the chain with the states in their wallets.
+
+**Full disk:** a frame that does not reach the disk is not sent to anybody. The Runtime halts, the service stops after a
+few attempts at most, and it refuses to start until 5 GiB are free (`XLN_MIN_DISK_FREE_BYTES`). Make space outside the
+stores: old logs, releases and archives. Never delete a file inside a store. Then start the service again; it goes on
+from the last committed frame.
+`storage-real-crash-recovery.test.ts` rehearses this in a scratch folder under a file size limit.
+
+To look at one store by hand, point `XLN_DB_PATH` at the absolute folder of a disposable copy that holds
+`<runtime-id>-wal`. Opening LevelDB can change its files, so never do this on the archive. For the metadata only, run
+`XLN_DB_PATH="$scratch_db_root" bun run debug:persistence --runtime-id "$runtime_id" --strict --json`. A replay from the
+latest checkpoint also takes `{"runtimeSeed": "..."}` on private stdin, because inputs which the owner wrote may need the
+identity of that Runtime:
+
+```sh
+XLN_DB_PATH="$scratch_db_root" XLN_CHILD_SECRET_FD=0 bun run debug:persistence \
+  --runtime-id "$runtime_id" --verify --strict --json < "$private_envelope_path"
+```
+
+Require exit zero, `verification.ok`, the noted height and its recorded state hash. Missing state or an identity mismatch
+stops a recovery.
 
 Not yet executed for this revision: restore drill on a real production-format store, an off-laptop run, three
 real-clock disputes on controlled EVM and native TRON chains (todo.md blockers 1, 2, 5).

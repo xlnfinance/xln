@@ -943,3 +943,57 @@ fn credit_policy_refuses_and_evicts_standalone_swap_offer() {
     assert!(user.account.pending().is_none());
     assert!(user.account.mempool().is_empty());
 }
+
+/// Recovery drill: a Hub that serves from an older copy of its store signs a second state at a
+/// height and a proof nonce that it has used before. The user neither signs it nor loses the
+/// newer state, and the Hub refuses that newer state without a change of its own.
+#[test]
+fn a_hub_restored_from_an_older_copy_cannot_take_a_newer_state() {
+    for (hub_is_left, newer) in [(true, 1), (true, 2), (false, 1), (false, 2)] {
+        let (left, right) = parties_with_transformer(Some([0x77; 20]));
+        let (mut hub, mut user) = if hub_is_left {
+            (left, right)
+        } else {
+            (right, left)
+        };
+        let opening = propose_payment(&mut hub, &user, 25);
+        commit_proposal(&mut hub, &mut user, &opening);
+        let copy = hub.account.clone();
+        let mut signed = Vec::new();
+        for _ in 0..newer {
+            let proposed = propose_payment(&mut hub, &user, 10);
+            commit_proposal(&mut hub, &mut user, &proposed);
+            signed.push(proposed);
+        }
+        let first = incoming_with_dispute(&signed[0], &hub.identity);
+        hub.account = copy;
+
+        let second = propose_payment(&mut hub, &user, 20);
+        let second = incoming_with_dispute(&second, &hub.identity);
+        assert_eq!(second.frame.height, first.frame.height);
+        assert_ne!(second.state_hash, first.state_hash);
+        let nonce = |incoming: &IncomingFrame| incoming.dispute.as_ref().expect("proof").nonce;
+        assert_eq!(nonce(&second), nonce(&first));
+
+        let kept = fingerprint(&user);
+        let outcome = receive(&mut user, &hub, second, START);
+        assert!(
+            matches!(
+                outcome,
+                IncomingOutcome::Rejected { .. } | IncomingOutcome::Stale { .. }
+            ),
+            "{outcome:?}"
+        );
+        assert_eq!(fingerprint(&user), kept);
+
+        let from_user = propose_payment(&mut user, &hub, 5);
+        let from_user = incoming_with_dispute(&from_user, &user.identity);
+        let held = fingerprint(&hub);
+        let outcome = receive(&mut hub, &user, from_user, START);
+        assert!(
+            matches!(outcome, IncomingOutcome::Rejected { .. }),
+            "{outcome:?}"
+        );
+        assert_eq!(fingerprint(&hub), held);
+    }
+}
