@@ -3,6 +3,7 @@ import type { LendingBankTerms, LendingFacility, LendingTermId } from '../../typ
 import type { EntityState } from '../../entity/types';
 import { requireBoundaryInteger, requireBoundaryRecord, requireExactBoundaryKeys, requireBigInt, requireMap } from '../../protocol/boundary-validation';
 import { LENDING_TERM_MS } from './state';
+import { decodeLendingRequest, lendingRequestKey } from './requests';
 import { UINT256_MAX } from '../../protocol/boundary/integer-ranges';
 import { assertLendingClock } from '../../protocol/dispute/lending-covenant';
 
@@ -65,7 +66,7 @@ export const decodeLendingFacility = (value: unknown): LendingFacility => {
 
 /** Validate policy authority when restoring, before it may authorize new money. */
 export const validateLendingPolicies = (lending: Record<string, unknown>): void => {
-  requireExactBoundaryKeys(lending, ['savings', 'loans'], ['terms', 'facilities'], 'LENDING_BOOK_FIELDS');
+  requireExactBoundaryKeys(lending, ['savings', 'loans'], ['terms', 'facilities', 'requests'], 'LENDING_BOOK_FIELDS');
   const withdrawalOrders = new Set<number>();
   for (const raw of requireMap(lending['savings'], 'LENDING_SAVINGS_MAP_INVALID').values()) {
     const savings = requireBoundaryRecord(raw, 'LENDING_SAVINGS_INVALID');
@@ -87,6 +88,10 @@ export const validateLendingPolicies = (lending: Record<string, unknown>): void 
   if (lending['facilities'] !== undefined) for (const [key, raw] of requireMap(lending['facilities'], 'LENDING_FACILITIES_MAP_INVALID')) {
     const facility = decodeLendingFacility(raw);
     if (key !== lendingFacilityKey(facility.borrowerEntityId, facility.tokenId, facility.termId)) throw new Error('LENDING_FACILITY_KEY_INVALID');
+  }
+  if (lending['requests'] !== undefined) for (const [key, raw] of requireMap(lending['requests'], 'LENDING_REQUESTS_MAP_INVALID')) {
+    const request = decodeLendingRequest(raw);
+    if (key !== lendingRequestKey(request.borrowerEntityId, request.tokenId, request.termId)) throw new Error('LENDING_REQUEST_KEY_INVALID');
   }
   for (const raw of requireMap(lending['loans'], 'LENDING_LOANS_MAP_INVALID').values()) {
     const loan = requireBoundaryRecord(raw, 'LENDING_LOAN_INVALID');

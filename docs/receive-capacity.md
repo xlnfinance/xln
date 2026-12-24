@@ -84,8 +84,9 @@ The return destination is restricted to the local Pay; the parameters do not all
 Changing Entity/Account/J/token requires a new check, not a continuation with the old authorization.
 
 Requesting credit remains a separate Manage path. It is a bilateral `credit_request` AccountTx
-(`requestCredit` EntityTx); a hub answers after commit by raising its own line to
-`max(current line, min(requested, $1,000 at the committed catalog USD rate))` and never lowers a larger line
+(`requestCredit` EntityTx); a hub grants nothing by itself (`CREDIT_REQUEST_CAP_USD` is 0). The request
+waits in the bank's state for a person, whose answer appears on the same Manage tab. An approval in the
+wallet raises the bank's own line and never lowers a larger one
 ([credit-request.ts](../core/entity/tx/handlers/account/credit-request.ts)). The new Pay does not
 use this path and does not mask missing capacity with a frontend workaround.
 

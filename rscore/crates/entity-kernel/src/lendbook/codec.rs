@@ -131,7 +131,7 @@ pub fn decode_canonical_lending_state(v: &V) -> Result<LendingState, E> {
     exact(
         v,
         &["savings", "loans"],
-        &["terms", "facilities"],
+        &["terms", "facilities", "requests"],
         "LENDING_BOOK_FIELDS",
     )?;
     let book = LendingState {
@@ -139,6 +139,7 @@ pub fn decode_canonical_lending_state(v: &V) -> Result<LendingState, E> {
         loans: rows(get(v, "loans")?)?,
         terms: optional(v, "terms").map(rows).transpose()?,
         facilities: optional(v, "facilities").map(rows).transpose()?,
+        requests: optional(v, "requests").map(rows).transpose()?,
     };
     let mut orders = std::collections::BTreeSet::new();
     for (_, v) in &book.savings {
@@ -176,6 +177,12 @@ pub fn decode_canonical_lending_state(v: &V) -> Result<LendingState, E> {
         validate_facility(v)?;
         if *key != facility_key(v)? {
             return Err(err("LENDING_FACILITY_KEY_INVALID"));
+        }
+    }
+    for (key, v) in book.requests.iter().flatten() {
+        super::requests::validate_request(v)?;
+        if *key != facility_key(v)? {
+            return Err(err("LENDING_REQUEST_KEY_INVALID"));
         }
     }
     for (_, v) in &book.loans {

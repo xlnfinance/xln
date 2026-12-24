@@ -82,6 +82,7 @@ export const ENTITY_TX_OPERATION_SCHEMAS = {
     optional: { expectedJNonce: 'integer' },
     literals: { termId: ['1h', '1d', '1m'] },
   },
+  lendingRefuse: { required: { borrowerEntityId: 'string', requestId: 'string', reason: 'string' } },
   lendingBorrow: {
     required: {
       requestId: 'string', hubEntityId: 'string', tokenId: 'tokenId',

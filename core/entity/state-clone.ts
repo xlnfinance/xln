@@ -73,6 +73,7 @@ const cloneLendingState = (lending: LendingState): LendingState => ({
   ),
   ...(lending.terms === undefined ? {} : { terms: new Map(lending.terms) }),
   ...(lending.facilities === undefined ? {} : { facilities: new Map(lending.facilities) }),
+  ...(lending.requests === undefined ? {} : { requests: new Map(lending.requests) }),
 });
 
 const cloneCrossJurisdictionState = (

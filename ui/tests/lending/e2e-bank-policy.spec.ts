@@ -8,7 +8,7 @@ test(
   'bank officer publishes prices, approves and revokes a real borrower facility',
   { tag: '@functional' },
   async ({ page, browser }) => {
-    test.setTimeout(60_000);
+    test.setTimeout(90_000);
     const wallet = await enterStack(page);
     await flowStep('The borrower gets 100 test USDC.');
     await page.getByTestId('home-faucet').click();
@@ -88,6 +88,39 @@ test(
           return { balance: account.balance, pending: account.pending, mempool: account.mempool };
         })
         .toEqual({ balance: '100000000', pending: false, mempool: 0 });
+      await flowStep('The officer sees the request and refuses it with a reason.');
+      const asked = officer.locator(`[data-testid="bank-request"][data-borrower="${wallet.entityId.toLowerCase()}"]`);
+      const answer = page.getByTestId('bank-answer');
+      await officer.getByTestId('nav-home').locator('visible=true').first().click();
+      await officer.getByTestId('bank-requests-notice').getByRole('button').click();
+      await expect(asked).toContainText('asks for a loan of 1 USDC for 1 day');
+      await expect(answer).toHaveAttribute('data-status', 'open');
+      await asked.getByTestId('bank-request-refuse').click();
+      await officer.getByTestId('bank-refuse-reason').fill('Save with us for a month first.');
+      await officer.getByTestId('bank-refuse-send').click();
+      await expect(asked).toHaveCount(0);
+      await expect(answer).toHaveAttribute('data-status', 'refused');
+      await expect(answer).toContainText('Reason: Save with us for a month first.');
+      await flowStep('The borrower asks for a credit line and the officer approves it.');
+      await page.getByTestId('nav-home').locator('visible=true').first().click();
+      await page.getByTestId('account-row').first().click();
+      await page.getByTestId('account-manage').click();
+      await page.getByTestId('manage-tab-credit').click();
+      await page.getByTestId('credit-amount').fill('50');
+      await page.getByTestId('credit-request').click();
+      await expect(asked).toContainText('asks for a credit line of 50 USDC');
+      await asked.getByTestId('bank-request-approve').click();
+      await expect(asked.getByTestId('bank-approve-send')).toHaveText('Approve 50 USDC');
+      expect((await readAccount(page, ids)).borrowingLimit).toBe('0');
+      await asked.getByTestId('bank-approve-send').click();
+      await expect(asked).toHaveCount(0);
+      await expect.poll(async () => (await readAccount(page, ids)).borrowingLimit).toBe('50000000');
+      await expect(page.getByTestId('credit-request')).toHaveCount(0);
+      await page.getByTestId('account-manage').click();
+      await page.getByTestId('manage-tab-credit').click();
+      await expect(answer).toHaveAttribute('data-status', 'approved');
+      await officer.getByText('Bank administration', { exact: true }).click();
+      await officer.getByTestId('bank-borrower').selectOption(wallet.entityId);
       await flowStep('The officer stops all lending, even with wrong text in the form.');
       for (const field of ['bank-valid-hours', 'bank-late-hours', 'bank-savings-rate', 'bank-loan-rate']) {
         await officer.getByTestId(field).fill('invalid');

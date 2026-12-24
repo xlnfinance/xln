@@ -1,5 +1,8 @@
 import { expect, test } from 'bun:test';
 import { handleLendingPolicy } from '../../../../entity/tx/handlers/payments/lending-policy';
+import { lendingRequestKey, putLendingRequest } from '../../../../books/lend/requests';
+import { validateLendingPolicies } from '../../../../books/lend/policy';
+import { summarizeLendingState } from '../../../../books/lend/state';
 import { safeStringify } from '../../../../protocol/serialization';
 import { addr, entity, makeJurisdiction, makeState } from '../../../helpers/cross-j';
 import type { EntityTx } from '../../../../types/entity-tx';
@@ -100,4 +103,47 @@ test('lendingApprove enforces expectedJNonce when provided across finality bumps
     handleLendingPolicy(state, { type: 'lendingApprove', data: { ...facility, expectedJNonce: 0 } }, true),
   ).toThrow('LENDING_FACILITY_EPOCH_MISMATCH');
   expect(safeStringify(state)).toBe(beforeMismatch);
+});
+
+test('a person at the bank refuses an open request with a reason the borrower reads', () => {
+  const state = makeState(BANK, addr('33'), jurisdiction, BORROWER);
+  const requestId = 'borrow-1111111111111111';
+  const waiting = {
+    requestId, borrowerEntityId: BORROWER, tokenId: 1, termId: '1h' as const,
+    amount: 2_500n, createdAt: 1, status: 'open' as const, reason: '',
+  };
+  state.lending = { savings: new Map(), loans: new Map() };
+  putLendingRequest(state.lending, waiting);
+  const refuse = (data: Partial<Extract<EntityTx, { type: 'lendingRefuse' }>['data']> = {}) => handleLendingPolicy(
+    state, { type: 'lendingRefuse', data: { borrowerEntityId: BORROWER, requestId, reason: 'Too much for now', ...data } });
+  expect(() => refuse()).toThrow('LENDING_POLICY_BANK_REQUIRED');
+  state.profile = { ...state.profile, isHub: true };
+  const before = safeStringify(state);
+  for (const reason of [' late', 'late\uFEFF', 'x'.repeat(281)]) {
+    expect(() => refuse({ reason })).toThrow('LENDING_REFUSAL_REASON_INVALID');
+  }
+  expect(() => refuse({ reason: '' })).toThrow('LENDING_POLICY_INPUT_DATA_REASON');
+  expect(() => refuse({ borrowerEntityId: BANK })).toThrow(`LENDING_REQUEST_NOT_OPEN:${requestId}`);
+
+  const refused = refuse().newState;
+  expect(safeStringify(state)).toBe(before);
+  const answer = { ...waiting, status: 'refused' as const, reason: 'Too much for now' };
+  expect(summarizeLendingState(refused, { userEntityId: BORROWER, tokenId: 1 }).requests).toEqual([answer]);
+  expect(summarizeLendingState(refused, { userEntityId: BANK, tokenId: 1 })).not.toHaveProperty('requests');
+  expect(() => handleLendingPolicy(refused, {
+    type: 'lendingRefuse', data: { borrowerEntityId: BORROWER, requestId, reason: 'Again' },
+  })).toThrow(`LENDING_REQUEST_NOT_OPEN:${requestId}`);
+
+  for (const [maxPrincipal, status] of [[2_499n, 'open'], [2_500n, 'approved']] as const) {
+    const granted = handleLendingPolicy(state, { type: 'lendingApprove', data: { ...facility, maxPrincipal } }).newState;
+    expect([...granted.lending!.requests!.values()]).toEqual([{ ...waiting, status }]);
+  }
+  // A grant after the refusal answers too: the newest word of the bank stands.
+  const later = handleLendingPolicy(refused, { type: 'lendingApprove', data: { ...facility, maxPrincipal: 2_500n } }).newState;
+  expect([...later.lending!.requests!.values()]).toEqual([{ ...waiting, status: 'approved' }]);
+
+  // Storage refuses a row under the key of another borrower.
+  validateLendingPolicies({ ...refused.lending! });
+  const moved = { ...refused.lending!, requests: new Map([[lendingRequestKey(BANK, 1, '1h'), answer]]) };
+  expect(() => validateLendingPolicies(moved)).toThrow('LENDING_REQUEST_KEY_INVALID');
 });

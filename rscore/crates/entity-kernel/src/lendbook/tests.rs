@@ -871,3 +871,170 @@ fn projection_returns_error_instead_of_panicking_on_malformed_updated_at() {
     let result = projection::summarize_lending_state(Some(&book), 100, "", None, None, &accounts);
     assert!(result.is_err());
 }
+#[test]
+fn a_person_answers_the_open_requests_like_ts() {
+    let ask = |term_id: &'static str, request_id: &'static str, created_at: u64| {
+        move |book: &mut LendingState, amount: &num_bigint::BigInt, reason: Option<&str>| {
+            let asked = super::requests::Asked {
+                request_id,
+                borrower: PEER,
+                token_id: 1,
+                term_id,
+                amount,
+                created_at,
+            };
+            match reason {
+                Some(reason) => super::requests::put_declined_loan(book, &asked, reason),
+                None => super::requests::put_credit_request(book, &asked),
+            }
+        }
+    };
+    let amount = num_bigint::BigInt::from(2_500);
+    let mut state = EntityStateSlice::empty(HUB, 1000);
+    state.known_accounts.insert(PEER.into());
+    let mut book = LendingState::default();
+    ask("1d", "borrow-1111111111111111", 20)(&mut book, &amount, Some("no active bank approval"));
+    ask("credit", "credit-2222222222222222", 10)(&mut book, &amount, None);
+    ask("1h", "borrow-3333333333333333", 30)(
+        &mut book,
+        &amount,
+        Some("bank rate exceeds requested maximum"),
+    );
+    // Nothing is kept for terms the bank never published or an amount no Account can hold.
+    ask("1m", "borrow-4444444444444444", 40)(&mut book, &amount, Some("bank terms unavailable"));
+    let above = num_bigint::BigInt::from(1) << 256;
+    ask("1m", "borrow-4444444444444444", 40)(&mut book, &above, Some("no active bank approval"));
+    state.lending = Some(book);
+    let statuses = |state: &EntityStateSlice| {
+        let rows = state.lending.as_ref().unwrap().requests.as_ref().unwrap();
+        rows.iter()
+            .map(|(_, row)| {
+                let of = |key| text(row, key).unwrap().to_string();
+                [of("termId"), of("status"), of("reason")]
+            })
+            .collect::<Vec<_>>()
+    };
+    let row = |term: &str, status: &str, reason: &str| {
+        [term.to_string(), status.to_string(), reason.to_string()]
+    };
+    let too_dear = row("1h", "refused", "bank rate exceeds requested maximum");
+    assert_eq!(
+        statuses(&state),
+        [
+            row("1d", "open", ""),
+            row("credit", "open", ""),
+            too_dear.clone()
+        ]
+    );
+    let waiting = open_lending_requests(state.lending.as_ref()).unwrap();
+    assert_eq!(
+        waiting
+            .iter()
+            .map(|row| text(row, "termId").unwrap())
+            .collect::<Vec<_>>(),
+        ["credit", "1d"]
+    );
+
+    let run = |state: &mut EntityStateSlice, kind, data| {
+        let tx = CanonicalEntityTx::from_frame_projection(kind, data).unwrap();
+        crate::local_financial::apply_local_entity_financial_txs(
+            state,
+            &mut crate::paybook::PaybookChanges::default(),
+            vec![crate::LocalEntityFinancialTx::LendingCommand(tx)],
+            &DeterministicContext::hlt_default(),
+            &BTreeMap::from([(PEER.into(), view())]),
+            None,
+            &crate::EntityTokenUsdAnchors::empty(),
+            None,
+        )
+    };
+    let refusal = |id: &str, reason: &str| {
+        obj(vec![
+            ("borrowerEntityId", s(PEER)),
+            ("requestId", s(id)),
+            ("reason", s(reason)),
+        ])
+    };
+    let credit = "credit-2222222222222222";
+    let refused = |state: &mut EntityStateSlice, expected: &str| {
+        let before = state.clone();
+        let result = run(
+            state,
+            EntityTxKind::LendingRefuse,
+            refusal(credit, "Too much for now"),
+        );
+        assert!(
+            matches!(result, Err(crate::EntityKernelError::RejectedEntityTx { detail, .. }) if detail == expected),
+            "{expected}"
+        );
+        assert_eq!(*state, before);
+    };
+    refused(&mut state, "LENDING_POLICY_BANK_REQUIRED");
+    state.profile.is_hub = true;
+    let result = run(
+        &mut state,
+        EntityTxKind::LendingRefuse,
+        refusal(credit, "Too much for now"),
+    )
+    .unwrap();
+    let message = format!("Bank request refused: {credit}");
+    assert_eq!(result.events, [crate::EntityFrameEvent::Status { message }]);
+    refused(&mut state, &format!("LENDING_REQUEST_NOT_OPEN:{credit}"));
+
+    let approve = |state: &mut EntityStateSlice, term: &str, principal: u64| {
+        let data = obj(vec![
+            ("borrowerEntityId", s(PEER)),
+            ("tokenId", n(1)),
+            ("termId", s(term)),
+            ("maxPrincipal", V::BigInt(principal.into())),
+            ("expiresAt", n(9_000)),
+        ]);
+        run(state, EntityTxKind::LendingApprove, data).unwrap();
+    };
+    // Only a grant that covers the request answers it.
+    for (principal, status) in [(2_499, "open"), (2_500, "approved")] {
+        approve(&mut state, "1d", principal);
+        assert_eq!(
+            statuses(&state),
+            [
+                row("1d", status, ""),
+                row("credit", "refused", "Too much for now"),
+                too_dear.clone()
+            ]
+        );
+    }
+    // It answers a refused one too: the newest word of the bank stands.
+    approve(&mut state, "1h", 2_500);
+    assert_eq!(statuses(&state)[2], row("1h", "approved", ""));
+
+    let book = state.lending.as_ref().unwrap();
+    let projected = |user: &str| {
+        summarize_lending_state(Some(book), 1000, user, Some(1.0), None, &BTreeMap::new()).unwrap()
+    };
+    let V::Array(own) = get(&projected(PEER), "requests").unwrap().clone() else {
+        panic!("requests")
+    };
+    assert_eq!(own.len(), 3);
+    assert!(optional(&projected(HUB), "requests").is_none());
+    let stored = canonical_lending_state(book).unwrap();
+    assert_eq!(&decode_canonical_lending_state(&stored).unwrap(), book);
+    let mut moved = book.clone();
+    moved.requests.as_mut().unwrap()[0].0 = format!("{HUB}:1:1d");
+    let error = decode_canonical_lending_state(&canonical_lending_state(&moved).unwrap());
+    assert_eq!(error, Err(err("LENDING_REQUEST_KEY_INVALID")));
+
+    for (reason, accepted) in [
+        ("Too much for now".to_string(), true),
+        ("\u{1f600}".repeat(140), true),
+        ("\u{1f600}".repeat(141), false),
+        (String::new(), false),
+        ("late\u{feff}".to_string(), false),
+    ] {
+        let tx = CanonicalEntityTx::from_frame_projection(
+            EntityTxKind::LendingRefuse,
+            refusal(credit, &reason),
+        )
+        .unwrap();
+        assert_eq!(crate::decode_local_entity_tx(&tx).is_ok(), accepted, "{reason}");
+    }
+}

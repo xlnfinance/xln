@@ -118,7 +118,7 @@ fn every_typescript_entity_tx_decodes_and_reencodes_byte_identically() {
                 // Launch profile defers lending. The kinds stay in the catalog
                 // and on the wire so historical claims hash; unsigned raw
                 // EntityInput must not execute them.
-                "lendingApprove" | "lendingSetTerms" => {
+                "lendingApprove" | "lendingRefuse" | "lendingSetTerms" => {
                     detail.starts_with("RUNTIME_ENTITY_TX_EXECUTION_UNSUPPORTED:")
                 }
                 // Only an internal protocol proposal can carry the signed

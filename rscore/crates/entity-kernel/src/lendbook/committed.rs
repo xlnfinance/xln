@@ -96,6 +96,18 @@ pub(crate) fn apply_committed_lending_followup(
             let (approval, bps, late) = match approved {
                 Ok(v) => v,
                 Err(reason) => {
+                    super::requests::put_declined_loan(
+                        book,
+                        &super::requests::Asked {
+                            request_id,
+                            borrower: borrower_entity_id,
+                            token_id: token_id.get().into(),
+                            term_id: term_id.wire_name(),
+                            amount,
+                            created_at: now,
+                        },
+                        reason,
+                    );
                     events.push(EntityFrameEvent::Status {
                         message: format!("Lending request {request_id} declined: {reason}"),
                     });
@@ -103,6 +115,15 @@ pub(crate) fn apply_committed_lending_followup(
                 }
             };
             let (draw_token, token_id) = (*token_id, token_id.get());
+            // A funded loan answers whatever this borrower asked before.
+            if let Some(rows) = &mut book.requests {
+                let key = super::requests::request_key(
+                    borrower_entity_id,
+                    token_id.into(),
+                    term_id.wire_name(),
+                );
+                rows.retain(|(id, _)| *id != key);
+            }
             let hash = hex::encode(Keccak256::digest(
                 format!(
                     "loan|{}|{}|{token_id}|{amount}|{}|{now}|{request_id}",

@@ -199,7 +199,7 @@ pub(crate) fn apply_local_entity_financial_txs_with_atomicity(
                 &mut account_txs,
                 &mut events,
                 &mut wake_targets,
-            ),
+            )?,
             LocalEntityFinancialTx::HtlcPayment(tx) => htlc_payment::apply_htlc_payment(
                 state,
                 paybook,

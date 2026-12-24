@@ -15,6 +15,8 @@ import { hasPendingSettlementTransition, settlementSideHasSigned } from '../../.
 import { isUnsignedSettlementWorkspace } from '../../../../account/tx/handlers/settlement/workspace-views';
 import type { SettlementWorkspace } from '../../../../types/account';
 import { accountLendingBalances } from './lending-balances';
+import { openLendingRequests } from '../../../../books/lend/requests';
+import type { LendingRequest } from '../../../../types/finance/lending';
 import {
   emptyPageMeta,
   withDefinedProp,
@@ -38,6 +40,8 @@ type RuntimeAdapterDebtTotals = Readonly<{
 export type RuntimeAdapterEntityCoreView = RuntimeAdapterEntityCoreDoc & {
   /** Full active debt amounts, computed before the bounded detail sample. */
   debtTotals: RuntimeAdapterDebtTotals;
+  /** Requests that wait for a person at this bank. Absent when nobody waits. */
+  lendingRequests?: readonly LendingRequest[];
 };
 
 const debtTotalsByToken = (ledger: StorageEntityCoreDoc['inDebtsByToken']): Map<number, bigint> =>
@@ -507,6 +511,8 @@ export const compactEntityCoreForRemote = (core: RuntimeAdapterEntityCoreDoc): R
   if (orderbookReferrals) compact.orderbookReferrals = orderbookReferrals;
   if (core.orderbookHubProfile) compact.orderbookHubProfile = core.orderbookHubProfile;
   if (core.hubRebalanceConfig) compact.hubRebalanceConfig = core.hubRebalanceConfig;
+  const lendingRequests = openLendingRequests(core.lending);
+  if (lendingRequests.length > 0) compact.lendingRequests = lendingRequests;
   return compact;
 };
 

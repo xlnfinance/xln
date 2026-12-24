@@ -380,6 +380,7 @@ const entityTxDispatchers: EntityTxDispatcherMap = {
   lendingOffer: (_env, state, tx, options) => handleLendingOfferEntityTx(state, tx, options?.mutableFrameState),
   lendingSetTerms: (_env, state, tx, options) => handleLendingPolicy(state, tx, options?.mutableFrameState),
   lendingApprove: (_env, state, tx, options) => handleLendingPolicy(state, tx, options?.mutableFrameState),
+  lendingRefuse: (_env, state, tx, options) => handleLendingPolicy(state, tx, options?.mutableFrameState),
   lendingBorrow: (_env, state, tx, options) => handleLendingBorrowEntityTx(state, tx, options?.mutableFrameState),
   lendingRepay: (_env, state, tx, options) => handleLendingRepayEntityTx(state, tx, options?.mutableFrameState),
   lendingClosePosition: (_env, state, tx, options) =>

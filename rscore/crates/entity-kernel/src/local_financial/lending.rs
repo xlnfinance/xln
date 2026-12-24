@@ -1,6 +1,6 @@
 //! Authenticated Entity commands queue local Account inputs; only bank governance sets policy.
 use super::LocalAccountFinancialView;
-use crate::lendbook::{codec::*, state::*};
+use crate::lendbook::{codec::*, requests::approve_covered, state::*};
 use crate::{
     CanonicalEntityTx, EntityFrameEvent, EntityKernelError as E, EntityStateSlice, EntityTxKind,
 };
@@ -36,11 +36,14 @@ pub(super) fn apply(
         } => {
             let book = state.lending.get_or_insert_with(Default::default);
             if facility {
+                let key = facility_key(&row)?;
+                let granted = big(&row, "maxPrincipal")?;
                 put(
                     book.facilities.get_or_insert_with(Vec::new),
-                    facility_key(&row)?,
+                    key.clone(),
                     row,
                 );
+                approve_covered(Some(book), &key, &granted)?;
             } else {
                 put(
                     book.terms.get_or_insert_with(Vec::new),
@@ -48,6 +51,11 @@ pub(super) fn apply(
                     row,
                 );
             }
+            events.push(EntityFrameEvent::Status { message });
+        }
+        Prepared::Refusal { key, row, message } => {
+            let book = state.lending.get_or_insert_with(Default::default);
+            put(book.requests.get_or_insert_with(Vec::new), key, row);
             events.push(EntityFrameEvent::Status { message });
         }
         Prepared::Account { hub, tx, message } => {
@@ -62,6 +70,11 @@ enum Prepared {
     Policy {
         row: V,
         facility: bool,
+        message: String,
+    },
+    Refusal {
+        key: String,
+        row: V,
         message: String,
     },
     Account {
@@ -79,7 +92,7 @@ fn prepare(
     let kind = tx.kind.as_str();
     if matches!(
         tx.kind,
-        EntityTxKind::LendingSetTerms | EntityTxKind::LendingApprove
+        EntityTxKind::LendingSetTerms | EntityTxKind::LendingApprove | EntityTxKind::LendingRefuse
     ) {
         if !state.profile.is_hub {
             return Err(reject(kind, "LENDING_POLICY_BANK_REQUIRED"));
@@ -96,6 +109,25 @@ fn prepare(
             });
         }
         let borrower = text(d, "borrowerEntityId")?;
+        if tx.kind == EntityTxKind::LendingRefuse {
+            let id = text(d, "requestId")?;
+            let requests = state.lending.as_ref().and_then(|b| b.requests.as_ref());
+            let Some((key, open)) = requests.into_iter().flatten().find(|(_, v)| {
+                text(v, "requestId") == Ok(id)
+                    && text(v, "borrowerEntityId") == Ok(borrower)
+                    && text(v, "status") == Ok("open")
+            }) else {
+                return Err(reject(kind, format!("LENDING_REQUEST_NOT_OPEN:{id}")));
+            };
+            let mut row = open.clone();
+            set(&mut row, "status", s("refused"));
+            set(&mut row, "reason", s(text(d, "reason")?));
+            return Ok(Prepared::Refusal {
+                key: key.clone(),
+                row,
+                message: format!("Bank request refused: {id}"),
+            });
+        }
         let token = account_token(number(d, "tokenId")?)
             .ok_or_else(|| reject(kind, "LENDING_FACILITY_ACCOUNT_UNAVAILABLE"))?;
         let view = views

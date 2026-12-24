@@ -9,7 +9,8 @@ import { computeLendingInterest, normalizeInterestBps, normalizeLendingTerm, len
 import type { LendingRisk } from '@xln/core/account/validation/lending-risk';
 import { parseAmount } from '../format';
 import { decodeLendingBankTerms, decodeLendingFacility } from '@xln/core/books/lend/policy';
-import type { LendingTermId, LendingBankTerms, LendingFacility, LendingLoan as CoreLendingLoan } from '@xln/core/types/finance/lending';
+import { decodeLendingRequest } from '@xln/core/books/lend/requests';
+import type { LendingTermId, LendingBankTerms, LendingFacility, LendingLoan as CoreLendingLoan, LendingRequest } from '@xln/core/types/finance/lending';
 
 export function previewLendingTerms(amount: string, rate: string, decimals: TokenDecimals, late?: { termMs: number; lateMs: number }) {
   if (!amount.trim()) return null;
@@ -111,6 +112,8 @@ export type LendingState = {
 	terms: LendingBankTerms[];
 	facilities: LendingFacility[];
 	requestStatus: CoreLendingLoan['status'] | 'unseen' | 'not-funded' | null;
+	/** What this wallet asked the bank for, with the answer. Absent when it asked nothing. */
+	requests?: LendingRequest[];
 	totals: { savingsPrincipal: bigint; loanPrincipal: bigint; activePrincipal: bigint };
 };
 
@@ -151,6 +154,8 @@ export function decodeLendingState(
   const totals = record(result['totals'], 'totals');
   if (!Array.isArray(result['terms']) || !Array.isArray(result['facilities']))
     throw new Error('Bank lending policy unavailable');
+  const requests = result['requests'];
+  if (requests !== undefined && !Array.isArray(requests)) throw new Error('Bank lending requests unavailable');
   const requestStatus = result['requestStatus'];
   const requestId = input.requestId ?? null;
   if (result['requestId'] !== requestId) throw new Error('Borrower request response mismatch');
@@ -178,6 +183,10 @@ export function decodeLendingState(
         maxPrincipal: money(facility['maxPrincipal'], 'facility.maxPrincipal'),
       });
     }),
+    ...(requests === undefined ? {} : { requests: requests.map((value: unknown) => {
+      const request = record(value, 'request');
+      return decodeLendingRequest({ ...request, amount: money(request['amount'], 'request.amount') });
+    }) }),
     savings: savings.map(pool => ({
       positionId: String(pool['positionId'] || ''),
       hubEntityId: String(pool['hubEntityId'] || ''),

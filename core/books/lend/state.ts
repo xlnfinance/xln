@@ -2,7 +2,7 @@ import { ethers } from 'ethers';
 
 import type { AccountLendingCovenant, AccountState } from '../../types/account';
 import type { EntityState } from '../../entity/types';
-import type { LendingBankTerms, LendingFacility, LendingLoan, LendingSavings, LendingState, LendingTermId } from '../../types/finance/lending';
+import type { LendingBankTerms, LendingFacility, LendingLoan, LendingRequest, LendingSavings, LendingState, LendingTermId } from '../../types/finance/lending';
 import { lendingMaximumAmount, lendingExitAmount, assertLendingCovenant, LENDING_YEAR_MS, type LendingClock } from '../../protocol/dispute/lending-covenant';
 import { deriveDelta } from '../../account/utils';
 import { compareStableText } from '../../protocol/serialization';
@@ -117,6 +117,8 @@ export const summarizeLendingState = (
   loans: LendingLoan[];
   terms: LendingBankTerms[];
   facilities: LendingFacility[];
+  /** Absent when nobody asked, like the bank's own state. */
+  requests?: LendingRequest[];
   requestStatus: LendingLoan['status'] | 'unseen' | 'not-funded' | null;
   totals: {
     savingsPrincipalAmount: string;
@@ -161,12 +163,14 @@ export const summarizeLendingState = (
   const activePrincipalAmount = allLoans
     .filter(loan => loan.status === 'opening' || loan.status === 'active' || loan.status === 'closing')
     .reduce((sum, loan) => sum + loan.principalAmount, 0n);
+  const requests = [...lending.requests?.values() ?? []].filter(value => value.borrowerEntityId === userEntityId && (tokenId === undefined || value.tokenId === tokenId));
   return {
     requestStatus,
     savings,
     loans,
     terms: [...lending.terms?.values() ?? []].filter(value => tokenId === undefined || value.tokenId === tokenId),
     facilities: [...lending.facilities?.values() ?? []].filter(value => value.borrowerEntityId === userEntityId && (tokenId === undefined || value.tokenId === tokenId)),
+    ...(requests.length === 0 ? {} : { requests }),
     totals: {
       savingsPrincipalAmount: savingsPrincipalAmount.toString(),
       loanPrincipalAmount: loanPrincipalAmount.toString(),

@@ -8,6 +8,7 @@ import { createStructuredLogger, shortId } from '../../../../../support/logger';
 import { normalizeRebalanceMatchingStrategy } from '../../../../../extensions/rebalance/policy';
 import { prepareEntityTxState } from '../../../../state-clone';
 import { addMessage } from '../../../../frame-events';
+import { approveCoveredRequest } from '../../../../../books/lend/requests';
 import { checkAutoRebalance } from '../../../../../account/tx/handlers/rebalance/request-collateral';
 import {
   getDefaultRebalanceBaseFee,
@@ -219,6 +220,7 @@ export const handleExtendCreditEntityTx = (
   };
 
   accountTxs.push({ accountId: counterpartyEntityId, tx: accountTx });
+  approveCoveredRequest(newState.lending, counterpartyEntityId, tokenId, 'credit', amount);
   addMessage(newState, `💳 Extended credit of ${amount} to ${counterpartyEntityId.slice(-4)}`);
   log.info('extend_credit.queued', {
     entity: shortId(entityState.entityId),

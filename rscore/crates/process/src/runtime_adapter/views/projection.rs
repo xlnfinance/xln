@@ -104,6 +104,15 @@ pub fn entity_core(
             out.insert(name.into(), map(values)?);
         }
     }
+    let requests = xln_rscore_entity_kernel::open_lending_requests(state.entity.lending.as_ref())
+        .map_err(|error| error.to_string())?;
+    // Requests that wait for a person at this bank. Absent when nobody waits.
+    if !requests.is_empty() {
+        out.insert(
+            "lendingRequests".into(),
+            wire(&CanonicalValue::Array(requests))?,
+        );
+    }
     let mut paybook = wire(&p.paybook)?;
     paybook["entries"] = map(&p.paybook_entries)?;
     out.insert("paybook".into(), paybook);

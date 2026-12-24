@@ -319,6 +319,13 @@ describe('payer-authenticated hub lending', () => {
       expect(state.lending!.loans.size).toBe(0);
       expect(summarizeLendingState(state, { userEntityId: BORROWER, tokenId: 1, requestId: BORROW_REQUEST_ID }).requestStatus).toBe('not-funded');
       expect(summarizeLendingState(state, { userEntityId: LENDER, tokenId: 1, requestId: BORROW_REQUEST_ID }).requestStatus).toBe('unseen');
+      // A missing approval waits for a person. A rate the borrower does not accept is itself the answer.
+      // The expired case has no published terms left, so there is nothing to ask for.
+      expect(summarizeLendingState(state, { userEntityId: BORROWER, tokenId: 1 }).requests).toEqual(constraint === 'expired' ? undefined : [{
+        requestId: BORROW_REQUEST_ID, borrowerEntityId: BORROWER, tokenId: 1, termId: '1d', amount: 2_500n, createdAt: 2_000,
+        ...(constraint === 'rate' ? { status: 'refused', reason: 'bank rate exceeds requested maximum' } : { status: 'open', reason: '' }),
+      }]);
+      expect(summarizeLendingState(state, { userEntityId: LENDER, tokenId: 1 })).not.toHaveProperty('requests');
     });
   }
 

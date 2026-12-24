@@ -566,6 +566,15 @@ type EntityTxPayload =
       };
     }
   | {
+      // The bank refuses one open request for credit or for a loan; the borrower reads the reason.
+      type: 'lendingRefuse';
+      data: {
+        borrowerEntityId: string;
+        requestId: string;
+        reason: string;
+      };
+    }
+  | {
       type: 'lendingBorrow';
       data: {
         requestId: string;

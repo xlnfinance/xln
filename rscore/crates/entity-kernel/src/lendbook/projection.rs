@@ -132,6 +132,18 @@ pub fn summarize_lending_state(
             }
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let requests = book
+        .requests
+        .iter()
+        .flatten()
+        .filter_map(|(_, v)| {
+            match token_matches(v).and_then(|yes| Ok(yes && text(v, "borrowerEntityId")? == user)) {
+                Ok(true) => Some(Ok(v.clone())),
+                Ok(false) => None,
+                Err(e) => Some(Err(e)),
+            }
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let request_status = if let Some(id) = request {
         let loan = book.loans.iter().find(|(_, v)| {
             text(v, "requestId") == Ok(id) && text(v, "borrowerEntityId") == Ok(user)
@@ -149,7 +161,7 @@ pub fn summarize_lending_state(
     } else {
         V::Null
     };
-    Ok(obj(vec![
+    let mut fields = vec![
         ("requestStatus", request_status),
         ("savings", V::Array(savings)),
         ("loans", V::Array(loans)),
@@ -163,5 +175,10 @@ pub fn summarize_lending_state(
                 ("activePrincipalAmount", s(active_total.to_string())),
             ]),
         ),
-    ]))
+    ];
+    // Absent when nobody asked, like the bank's own state.
+    if !requests.is_empty() {
+        fields.push(("requests", V::Array(requests)));
+    }
+    Ok(obj(fields))
 }

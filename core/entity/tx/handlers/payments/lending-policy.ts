@@ -3,6 +3,7 @@ import type { EntityTx } from '../../../../types/entity-tx';
 import { prepareEntityTxState } from '../../../state-clone';
 import { ensureLendingState } from '../../../../books/lend/state';
 import { decodeLendingFacility, lendingFacilityKey, lendingTermsKey } from '../../../../books/lend/policy';
+import { approveCoveredRequest, putLendingRequest } from '../../../../books/lend/requests';
 import { MalformedEntityFrameInputError } from '../../processing/invariant-errors';
 import { addMessage } from '../../../frame-events';
 import { validateEntityTx } from '../../../tx-validation';
@@ -21,7 +22,7 @@ const decodePolicyInput = <T>(txType: string, decode: () => T): T => {
  * A saver/borrower Account frame cannot grant itself this authority. */
 export const handleLendingPolicy = (
   state: EntityState,
-  tx: Extract<EntityTx, { type: 'lendingSetTerms' | 'lendingApprove' }>,
+  tx: Extract<EntityTx, { type: 'lendingSetTerms' | 'lendingApprove' | 'lendingRefuse' }>,
   mutableFrameState = false,
 ) => {
   if (state.profile?.isHub !== true) throw new MalformedEntityFrameInputError(tx.type, 'LENDING_POLICY_BANK_REQUIRED');
@@ -35,6 +36,18 @@ export const handleLendingPolicy = (
     lending.terms ??= new Map();
     lending.terms.set(lendingTermsKey(tx.data), { ...tx.data });
     addMessage(next, `Bank terms set: token=${tx.data.tokenId} term=${tx.data.termId}`);
+    return { newState: next, outputs: [] };
+  }
+  if (tx.type === 'lendingRefuse') {
+    const { borrowerEntityId, requestId, reason } = tx.data;
+    const request = [...state.lending?.requests?.values() ?? []].find(value =>
+      value.requestId === requestId && value.borrowerEntityId === borrowerEntityId && value.status === 'open');
+    if (!request) {
+      throw new MalformedEntityFrameInputError(tx.type, `LENDING_REQUEST_NOT_OPEN:${requestId}`);
+    }
+    const next = prepareEntityTxState(state, mutableFrameState);
+    putLendingRequest(ensureLendingState(next), { ...request, status: 'refused', reason });
+    addMessage(next, `Bank request refused: ${requestId}`);
     return { newState: next, outputs: [] };
   }
   const account = state.accounts.get(tx.data.borrowerEntityId);
@@ -60,6 +73,7 @@ export const handleLendingPolicy = (
   const lending = ensureLendingState(next);
   lending.facilities ??= new Map();
   lending.facilities.set(lendingFacilityKey(facility.borrowerEntityId, facility.tokenId, facility.termId), facility);
+  approveCoveredRequest(lending, facility.borrowerEntityId, facility.tokenId, facility.termId, facility.maxPrincipal);
   addMessage(
     next,
     `Bank facility set: borrower=${tx.data.borrowerEntityId} token=${tx.data.tokenId} term=${tx.data.termId} principal=${tx.data.maxPrincipal}`,

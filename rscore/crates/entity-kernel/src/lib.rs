@@ -143,7 +143,7 @@ pub use j_events::{
 pub use kernel::apply_entity_kernel;
 pub use lendbook::{
     LendingState, OverdueLendingLoan, canonical_lending_state, decode_canonical_lending_state,
-    settle_overdue_lending_loans, summarize_lending_state,
+    open_lending_requests, settle_overdue_lending_loans, summarize_lending_state,
 };
 pub use local_control::{
     EntityPropose, EntityVote, LocalEntityControlTx, ProfileUpdate, apply_local_entity_control_tx,

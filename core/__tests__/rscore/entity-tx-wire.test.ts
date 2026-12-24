@@ -81,6 +81,7 @@ const CASES = [
   { type: 'lendingBorrow', data: { requestId: 'request-1', hubEntityId: B, tokenId: 1, amount: 5n, termId: '1h', maxInterestBps: 100, maxLateMs: 0, expiresAt: 60_000 } },
   { type: 'lendingClosePosition', data: { hubEntityId: B, positionId: 'position-1' } },
   { type: 'lendingOffer', data: { positionId: 'position-1', hubEntityId: B, tokenId: 1, amount: 5n, termId: '1d', interestBps: 100 } },
+  { type: 'lendingRefuse', data: { borrowerEntityId: B, requestId: 'credit-0123456789abcdef', reason: 'Too much for now' } },
   { type: 'lendingRepay', data: { hubEntityId: B, loanId: 'loan-1', tokenId: 1, amount: 5n } },
   { type: 'lendingSetTerms', data: { chainId: 31_337, depositoryAddress: ADDRESS, tokenId: 1, termId: '1d', savingsInterestBps: 100, loanInterestBps: 200, loanLateMs: 0, expiresAt: 60_000 } },
   { type: 'mintReserves', data: { tokenId: 1, amount: 5n } },

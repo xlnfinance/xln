@@ -13,6 +13,8 @@ import { applyCommittedAccountFrameFollowups, type AccountTxTarget } from '../..
 import { handleRequestCreditEntityTx } from '../../../entity/tx/handlers/account/credit-request';
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
 import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
+import { handleExtendCreditEntityTx } from '../../../entity/tx/handlers/account/lifecycle/admin';
+import { openLendingRequests } from '../../../books/lend/requests';
 import { getCreditRequestCap } from '../../../account/config/defaults';
 import { requireCatalogAnchor } from '../../../jurisdiction/machine/config/usd-reference-rate';
 import type { AccountFrame, AccountReplica, AccountTx } from '../../../types/account';
@@ -159,14 +161,48 @@ describe('committed credit_request hub follow-up', () => {
     expect(await commitOnHub(makeState(true), request(5_000n * WHOLE), false)).toEqual([]);
   });
 
+  test('the request waits for a person, and only a grant that covers it answers it', async () => {
+    const state = makeState(true);
+    await commitOnHub(state, request(25n * WHOLE), false);
+    const waiting = {
+      requestId: REQUEST_ID, borrowerEntityId: USER, tokenId: USDC, termId: 'credit',
+      amount: 25n * WHOLE, createdAt: 1_000, status: 'open', reason: '',
+    } as const;
+    expect(openLendingRequests(state.lending)).toEqual([waiting]);
+    const grant = (from: EntityState, amount: bigint) => handleExtendCreditEntityTx(from, {
+      type: 'extendCredit', data: { counterpartyEntityId: USER, tokenId: USDC, amount },
+    });
+    expect(openLendingRequests(grant(state, 24n * WHOLE).newState.lending)).toEqual([waiting]);
+    const approved = grant(state, 25n * WHOLE);
+    expect(approved.accountTxs).toEqual([
+      { accountId: USER, tx: { type: 'set_credit_limit', data: { tokenId: USDC, amount: 25n * WHOLE } } },
+    ]);
+    expect(openLendingRequests(approved.newState.lending)).toEqual([]);
+    expect([...approved.newState.lending!.requests!.values()]).toEqual([{ ...waiting, status: 'approved' }]);
+    // The state before the answer keeps its own copy.
+    expect(openLendingRequests(state.lending)).toEqual([waiting]);
+  });
+
+  test('a newer request replaces the older one, and an amount no Account can hold is not kept', async () => {
+    const state = makeState(true);
+    await commitOnHub(state, request(25n * WHOLE), false);
+    await commitOnHub(state, request(30n * WHOLE, USER, 'credit-2222222222222222'), false);
+    expect(openLendingRequests(state.lending).map(row => [row.requestId, row.amount]))
+      .toEqual([['credit-2222222222222222', 30n * WHOLE]]);
+    await commitOnHub(state, request(1n << 256n, USER, 'credit-3333333333333333'), false);
+    expect(openLendingRequests(state.lending).map(row => row.requestId)).toEqual(['credit-2222222222222222']);
+  });
+
   test('never lowers an existing manually granted credit line', async () => {
     expect(await commitOnHub(makeState(true, 2_000n * WHOLE), request(25n * WHOLE), false)).toEqual([]);
     expect(await commitOnHub(makeState(true, 25n * WHOLE), request(25n * WHOLE), false)).toEqual([]);
   });
 
   test('non-hub ignores, and a hub never answers its own request', async () => {
-    expect(await commitOnHub(makeState(false), request(25n * WHOLE), false)).toEqual([]);
-    expect(await commitOnHub(makeState(true), request(25n * WHOLE, HUB), true)).toEqual([]);
+    const [user, hub] = [makeState(false), makeState(true)];
+    expect(await commitOnHub(user, request(25n * WHOLE), false)).toEqual([]);
+    expect(await commitOnHub(hub, request(25n * WHOLE, HUB), true)).toEqual([]);
+    expect([user.lending, hub.lending]).toEqual([undefined, undefined]);
   });
 });
 

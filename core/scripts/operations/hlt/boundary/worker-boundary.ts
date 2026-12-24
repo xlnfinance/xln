@@ -262,6 +262,7 @@ export const decodeHubCoreRecord = (value: unknown): Record<string, unknown> => 
       'orderbookReferrals',
       'orderbookHubProfile',
       'hubRebalanceConfig',
+      'lendingRequests',
       'paybookOpen',
       'metrics',
       'crontabState',

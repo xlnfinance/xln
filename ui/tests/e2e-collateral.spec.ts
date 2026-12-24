@@ -284,6 +284,11 @@ test(
     await openHubAccount(page);
     await expect(laneRow(page, 'Their credit line to you')).toHaveText('0.00', { timeout: 30_000 });
     expect((await readHubLane(page, hubId)).theirCreditToUs).toBe('0');
+    await flowStep('The wallet says that a person at the bank decides.');
+    await page.getByTestId('account-manage').click();
+    await page.getByTestId('manage-tab-credit').click();
+    await expect(page.getByTestId('bank-answer')).toHaveAttribute('data-status', 'open');
+    await expect(page.getByTestId('bank-answer')).toContainText('a credit line of 50 USDC');
     expect(pageErrors, 'no uncaught browser errors during the flow').toEqual([]);
   },
 );

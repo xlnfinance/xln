@@ -10,6 +10,7 @@ pub struct LendingState {
     pub loans: Rows,
     pub terms: Option<Rows>,
     pub facilities: Option<Rows>,
+    pub requests: Option<Rows>,
 }
 pub fn err(message: impl Into<String>) -> E {
     E::SnapshotInvalid {
@@ -110,6 +111,9 @@ pub fn canonical_lending_state(book: &LendingState) -> Result<V, E> {
     }
     if let Some(rows) = &book.facilities {
         fields.push(("facilities".into(), map(rows)));
+    }
+    if let Some(rows) = &book.requests {
+        fields.push(("requests".into(), map(rows)));
     }
     Ok(V::Object(fields))
 }

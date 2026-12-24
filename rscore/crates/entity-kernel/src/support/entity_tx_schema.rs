@@ -90,6 +90,10 @@ pub(crate) const SCHEMAS: &[(&str, &str)] = &[
         "borrowerEntityId:string tokenId:tokenId termId:string=1h|1d|1m maxPrincipal:bigint expiresAt:integer expectedJNonce?:integer",
     ),
     (
+        "lendingRefuse",
+        "borrowerEntityId:string requestId:string reason:string",
+    ),
+    (
         "lendingBorrow",
         "requestId:string hubEntityId:string tokenId:tokenId amount:bigint termId:string=1h|1d|1m maxInterestBps:integer maxLateMs:integer expiresAt:integer",
     ),

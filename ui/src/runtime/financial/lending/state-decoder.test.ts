@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import type { LendingRequest } from '@xln/core/types/finance/lending';
 import { decodeLendingState } from '../lending';
 
 const hubEntityId = `0x${'11'.repeat(32)}`;
@@ -94,4 +95,17 @@ test('committed savings and loan rates require explicit integral basis points, i
   const decoded = decodeLendingState({ ...response(), savings: [{ ...pool, interestBps: 0 }], loans: [{ ...loan, interestBps: 0 }] }, { hubEntityId });
   expect(decoded.savings[0]?.interestBps).toBe(0);
   expect(decoded.loans[0]?.interestBps).toBe(0);
+});
+
+test('a request keeps its exact amount and the answer of the bank; a malformed one is refused', () => {
+  const request = {
+    requestId: 'credit-1111111111111111', borrowerEntityId: `0x${'22'.repeat(32)}`, tokenId: 1, termId: 'credit',
+    amount: '900719925474099312345', createdAt: 5, status: 'refused', reason: 'Too much for now',
+  };
+  const decode = (requests: unknown) => decodeLendingState({ ...response(), requests }, { hubEntityId }).requests;
+  expect(decode([request])).toEqual([{ ...request, amount: 900719925474099312345n } as LendingRequest]);
+  expect(decode(undefined)).toBeUndefined();
+  expect(() => decode([{ ...request, amount: 1 }])).toThrow('LENDING_MONEY_INVALID:request.amount');
+  expect(() => decode([{ ...request, reason: '' }])).toThrow('LENDING_REQUEST_REASON_INVALID');
+  expect(() => decode({})).toThrow('Bank lending requests unavailable');
 });

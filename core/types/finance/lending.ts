@@ -24,6 +24,22 @@ export type LendingFacility = Readonly<{
   expiresAt: number;
 }>;
 
+/**
+ * What a borrower asked for and what the bank answered. `credit` is a credit
+ * line, which has no term. `open` waits for a person at the bank.
+ */
+export type LendingRequest = Readonly<{
+  requestId: string;
+  borrowerEntityId: string;
+  tokenId: number;
+  termId: Exclude<LendingTermId, 'demand'> | 'credit';
+  amount: bigint;
+  createdAt: number;
+  status: 'open' | 'approved' | 'refused';
+  /** Empty unless refused. The borrower reads it. */
+  reason: string;
+}>;
+
 /** `disputed` retires the Account claim; it does not assert full cash recovery. */
 type LendingSavingsStatus = 'open' | 'queued' | 'closed' | 'disputed';
 /**
@@ -80,4 +96,6 @@ export interface LendingState {
   /** Absence means the bank has authorized no new business. */
   terms?: Map<string, LendingBankTerms>;
   facilities?: Map<string, LendingFacility>;
+  /** Absence means nobody has asked. */
+  requests?: Map<string, LendingRequest>;
 }

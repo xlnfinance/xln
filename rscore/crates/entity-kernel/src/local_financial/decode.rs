@@ -1,4 +1,4 @@
-use crate::lendbook::codec::policy_ranges;
+use crate::lendbook::{codec::policy_ranges, requests::refusal_ranges};
 use num_bigint::BigInt;
 use xln_rscore_engine::{
     AccountDisputeConfig, AccountDomain, CanonicalValue, DeliveryMode, DepositoryAddress, TokenId,
@@ -995,6 +995,10 @@ pub fn decode_local_entity_financial_tx(
         EntityTxKind::HtlcPayment => htlc_payment(tx).map(Some),
         EntityTxKind::LendingApprove | EntityTxKind::LendingSetTerms => {
             policy_ranges(&tx.wire_data, tx.kind == EntityTxKind::LendingApprove)?;
+            Ok(Some(LocalEntityFinancialTx::LendingCommand(tx.clone())))
+        }
+        EntityTxKind::LendingRefuse => {
+            refusal_ranges(&tx.wire_data)?;
             Ok(Some(LocalEntityFinancialTx::LendingCommand(tx.clone())))
         }
         EntityTxKind::LendingOffer

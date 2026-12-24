@@ -233,6 +233,7 @@ export const FLOW_GROUPS: readonly FlowGroup[] = [
       'A bank officer connects to the Runtime of the hub with an access key and publishes the rates.',
       'The officer approves a borrower up to a limit, and the Entity of the hub signs and saves the decision.',
       'The officer withdraws the approval, so the next request gets no loan and no balance changes.',
+      'That request waits at the bank: the officer refuses it with a reason, then approves a credit line, and the borrower reads both answers.',
       'The officer stops all new lending with one button.',
       'After a refused loan the hub still pays people as before, and none of this touches the chain.',
     ], {

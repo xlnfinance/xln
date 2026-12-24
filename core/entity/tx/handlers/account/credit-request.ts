@@ -9,6 +9,8 @@ import { readAccountCreditorPolicy } from '../../../../account/credit-policy';
 import { entityTokenUsdAnchors } from '../../../../jurisdiction/machine/jurisdiction-runtime';
 import { deriveDelta } from '../../../../account/utils';
 import { normalizeEntityRef } from '../../../../support/boundary-guards';
+import { ensureLendingState } from '../../../../books/lend/state';
+import { putLendingRequest } from '../../../../books/lend/requests';
 import type { AccountTxTarget } from './orderbook/queue';
 
 const CREDIT_REQUEST_ID_RE = /^credit-[0-9a-f]{16}$/;
@@ -60,8 +62,10 @@ export const handleRequestCreditEntityTx = (
  * Hub answer to a committed counterparty `credit_request`.
  *
  * Fail-closed when canonical `CREDIT_REQUEST_CAP_USD` is `0`: a hub never grants
- * automatic unsecured credit inside RJEA consensus. If a positive cap were
- * ever enabled, it emits `set_credit_limit` up to `min(requested, cap)`.
+ * automatic unsecured credit inside RJEA consensus. The request waits in the
+ * bank's state for a person, who answers with `extendCredit` or `lendingRefuse`.
+ * If a positive cap were ever enabled, it emits `set_credit_limit` up to
+ * `min(requested, cap)`.
  */
 export function applyCommittedCreditRequestFollowup(
   state: EntityState,
@@ -79,7 +83,13 @@ export function applyCommittedCreditRequestFollowup(
   // INVARIANT: the cap is a USD amount; an unanchored token has none, so the hub grants nothing.
   const anchorOf = entityTokenUsdAnchors(state.config.jurisdiction);
   const cap = getCreditRequestCap(anchorOf(asTokenId(tx.data.tokenId)));
-  if (cap === undefined || cap <= 0n) return;
+  if (cap === undefined || cap <= 0n) {
+    putLendingRequest(ensureLendingState(state), {
+      requestId: tx.data.requestId, borrowerEntityId: counterpartyId, tokenId: tx.data.tokenId,
+      termId: 'credit', amount: tx.data.amount, createdAt: state.timestamp, status: 'open', reason: '',
+    });
+    return;
+  }
   const target = tx.data.amount < cap ? tx.data.amount : cap;
   const delta = account.state.deltas.get(tx.data.tokenId);
   if (!delta) throw new Error('CREDIT_REQUEST_TOKEN_NOT_ENABLED:' + tx.data.tokenId);

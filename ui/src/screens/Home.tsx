@@ -20,6 +20,7 @@ import { walletLendingBalance } from '../runtime/financial/lending-balance';
 import { useWallet } from '../runtime/views';
 import { LedgerJournal } from '../Ledger';
 import { TermChangeNotice } from '../components/TermChangeNotice';
+import { BankRequestsNotice } from '../components/BankRequests';
 
 export function Home() {
   const entityId = useApp(s => s.activeEntityId);
@@ -43,6 +44,7 @@ export function Home() {
     <WalletScale>
       <CreditLimitNotice wallet={wallet} />
       <TermChangeNotice accounts={wallet.accounts} />
+      <BankRequestsNotice wallet={wallet} />
       <header className="page-head">
         <EntitySwitcher name={wallet.name} status={null} />
         <div className="page-actions">

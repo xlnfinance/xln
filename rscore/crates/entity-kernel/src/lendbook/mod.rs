@@ -1,12 +1,14 @@
 pub(crate) mod codec;
 mod committed;
 mod policy;
+pub(crate) mod requests;
 pub(crate) mod state;
 use crate::types::TargetedAccountTx;
 use crate::{EntityKernelError, EntityStateSlice};
 pub use codec::decode_canonical_lending_state;
 pub(crate) use committed::apply_committed_lending_followup;
 use num_bigint::BigInt;
+pub use requests::open_lending_requests;
 pub use state::{LendingState, canonical_lending_state};
 use xln_rscore_engine::TokenId;
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -7,6 +7,7 @@ import { ENTITY_TX_CROSS_J_SCHEMAS } from './cross-j-schemas';
 import { ENTITY_TX_OPERATION_SCHEMAS } from './operation-schemas';
 import { ENTITY_TX_PAYMENT_SCHEMAS } from './payment-schemas';
 import { decodeLendingBankTerms } from '../../books/lend/policy';
+import { requireRefusalReason } from '../../books/lend/requests';
 import { UINT256_MAX } from '../../protocol/boundary/integer-ranges';
 import { requireBoundaryRecord, requireBigInt, requireBoundaryInteger } from '../../protocol/boundary-validation';
 
@@ -71,6 +72,7 @@ export const validateSimpleEntityTxData = (
       requireBoundaryInteger(data['expectedJNonce'], 'LENDING_FACILITY_NONCE_INVALID', 0);
     }
   }
+  if (type === 'lendingRefuse') requireRefusalReason(requireBoundaryRecord(value, code)['reason']);
   if (type === 'directPayment') {
     const data = value as Record<string, unknown>;
     const gateway = data['trustedGatewayEntityId'];

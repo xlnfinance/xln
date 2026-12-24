@@ -45,6 +45,6 @@ describe('shared transaction semantic parity catalog', () => {
 
 test('Rust lending coverage names differential execution evidence', () => {
   const lending = TX_SEMANTIC_CATALOG.filter(entry => entry.type.startsWith('lending'));
-  expect(lending).toHaveLength(13);
+  expect(lending).toHaveLength(14);
   for (const entry of lending) expect(entry.semanticEvidence, entry.type).toBe('covered');
 });

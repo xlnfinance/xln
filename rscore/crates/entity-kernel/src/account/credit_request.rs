@@ -6,8 +6,9 @@
 //! proposed (`committed_via_new_frame`); a hub's own request to a peer hub is
 //! answered by that peer. The answer raises the hub's line to
 //! `max(projected line, min(requested, cap))`, so it never lowers a larger
-//! existing grant. Replays never reach here: the Account intent ledger rejects
-//! a second `credit:<requestId>` before commit.
+//! existing grant. Without an automatic cap the request waits in the bank's
+//! state for a person. Replays never reach here: the Account intent ledger
+//! rejects a second `credit:<requestId>` before commit.
 
 use num_bigint::BigInt;
 use xln_rscore_engine::{AccountTx, TokenId};
@@ -37,7 +38,7 @@ pub(crate) fn credit_request_cap(
 }
 
 pub(crate) fn apply_committed_credit_request_followup(
-    state: &EntityStateSlice,
+    state: &mut EntityStateSlice,
     commit: &OrderedAccountCommit,
     transition: &CommittedAccountTransition,
     account_view: Option<&LocalAccountFinancialView>,
@@ -45,7 +46,10 @@ pub(crate) fn apply_committed_credit_request_followup(
     account_txs: &mut Vec<TargetedAccountTx>,
 ) -> Result<bool, EntityKernelError> {
     let AccountTx::CreditRequest {
-        token_id, amount, ..
+        request_id,
+        token_id,
+        amount,
+        ..
     } = &transition.tx
     else {
         return Ok(false);
@@ -56,10 +60,20 @@ pub(crate) fn apply_committed_credit_request_followup(
     if !state.profile.is_hub || !commit.committed_via_new_frame {
         return Ok(true);
     }
-    let Some(cap) = credit_request_cap(usd_anchors, *token_id)? else {
-        return Ok(true);
-    };
+    let cap = credit_request_cap(usd_anchors, *token_id)?.unwrap_or_default();
     if cap <= BigInt::from(0) {
+        let created_at = state.timestamp;
+        crate::lendbook::requests::put_credit_request(
+            state.lending.get_or_insert_with(Default::default),
+            &crate::lendbook::requests::Asked {
+                request_id,
+                borrower: &commit.account_id,
+                token_id: token_id.get().into(),
+                term_id: "credit",
+                amount,
+                created_at,
+            },
+        );
         return Ok(true);
     }
     let target = std::cmp::min(amount.clone(), cap);
@@ -209,10 +223,11 @@ mod tests {
         state.profile.is_hub = is_hub;
         state.known_accounts.insert(USER.to_string());
         let commit = commit(via_new_frame, request(amount));
+        let waits = is_hub && via_new_frame;
         let mut queued = Vec::new();
         assert!(
             apply_committed_credit_request_followup(
-                &state,
+                &mut state,
                 &commit,
                 &commit.transitions[0],
                 Some(&view(hub_grant)),
@@ -221,6 +236,9 @@ mod tests {
             )
             .expect("credit request followup")
         );
+        // The request waits for a person exactly when nothing answers it here.
+        let requests = state.lending.and_then(|book| book.requests);
+        assert_eq!(requests.map_or(0, |rows| rows.len()), usize::from(waits));
         queued
     }
 

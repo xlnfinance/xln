@@ -41,6 +41,10 @@ const EXTERNAL_RUNTIME_CONSUMERS: Readonly<Record<string, readonly ExternalRunti
     consumer: 'ui/src/runtime/financial/lending.ts',
     specifier: '@xln/core/books/lend/state',
   }],
+  'core/books/lend/requests.ts': [{
+    consumer: 'ui/src/components/BankRequests.tsx',
+    specifier: '@xln/core/books/lend/requests',
+  }],
   'core/node/api/server/rpc/proxy-safety.ts': [{
     consumer: 'frontend/src/routes/rpc-proxy-safety.ts',
     specifier: '@xln/core/node/api/server/rpc/proxy-safety',

@@ -6,6 +6,7 @@ import { getAdapter, requireAdapter } from '../../runtime/adapter';
 import { LoadTestingPanel } from './load-testing/Panel';
 import { loadTestAllowed } from './load-testing/runtime';
 import { Icon } from '../Icons';
+import { BankCreditAnswer } from '../BankAnswer';
 import { ClausesPanel } from './ClausesPanel';
 import { DisputeControls } from './DisputeControls';
 import { useSubmission } from '../../runtime/hooks';
@@ -367,7 +368,7 @@ export function ManageSheet({
             style={{ width: '100%' }}
             disabled={account.disputed || busy || !commandReady || meta.verified !== true || !creditText.trim()}
             onClick={() =>
-              void run('Credit requested from the hub', async () => {
+              void run('Credit requested. The answer of the bank appears on this tab', async () => {
                 if (meta.verified !== true) throw new Error('Token metadata unavailable from Depository');
                 const value = parseAmount(creditText, meta.decimals);
                 if (value <= 0n) throw new Error('Enter a positive amount');
@@ -385,6 +386,8 @@ export function ManageSheet({
           >
             {busy ? 'Asking…' : 'Request credit'}
           </button>
+          <BankCreditAnswer hubEntityId={counterpartyId} entityId={wallet.entityId} tokenId={tokenId} bank={account.label} catalog={catalog}
+            line={tokenRow?.derived.ownCreditLimit ?? 0n} />
         </div>
       ) : null}
 

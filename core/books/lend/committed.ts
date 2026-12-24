@@ -2,6 +2,7 @@ import type { AccountFrame, AccountReplica, AccountTx } from '../../types/accoun
 import type { EntityState } from '../../entity/types';
 import { addMessage } from '../../entity/frame-events';
 import { approvedLendingDraw } from './policy';
+import { lendingRequestKey, putDeclinedLoanRequest } from './requests';
 import type { LendingState } from '../../types/finance/lending';
 import {
   buildLendingLoanId,
@@ -88,6 +89,8 @@ function applyLendingBorrow(
   if (lending.loans.has(loanId)) {
     throw new Error(`LENDING_LOAN_ALREADY_EXISTS:${loanId}`);
   }
+  // A funded loan answers whatever this borrower asked before.
+  lending.requests?.delete(lendingRequestKey(proposer, tx.data.tokenId, tx.data.termId));
   const interestAmount = computeLendingInterest(tx.data.amount, authorized.interestBps);
   lending.loans.set(loanId, {
     requestId: tx.data.requestId,
@@ -213,6 +216,7 @@ export function applyCommittedLendingFollowup(
   if (tx.type === 'lending_borrow_request') {
     const result = applyLendingBorrow(context, tx);
     if (result.status === 'declined') {
+      putDeclinedLoanRequest(context.lending, tx.data, context.now, result.reason);
       addMessage(state, `Lending request ${tx.data.requestId} declined: ${result.reason}`);
     }
     return;

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LENDING_TERM_MS } from '@xln/core/books/lend/state';
 import { HOME, PageHead } from '../components/PageHead';
+import { BankAnswers } from '../components/BankAnswer';
+import { BankRequests } from '../components/BankRequests';
 import { LendingPositionSummary } from '../components/LendingPositionSummary';
 import { TokenIcon } from '../components/TokenPicker';
 import { LendingClose } from '../components/LendingClose';
@@ -223,12 +225,15 @@ export function Lending() {
 					</details>
 				}
 			/>
+			<BankRequests wallet={wallet} />
 			{wallet.frame?.activeEntity?.core.profile?.isHub === true && <BankLendingPolicy wallet={wallet} />}
 			{loanSheet === 'review' && loanTerms && <LoanReview terms={loanTerms} meta={meta} notice={creditDecision} busy={busy} onConfirm={() => void submit()} onClose={() => setLoanSheet('closed')} />}
 			{loanSheet === 'sent' && requestId && <LoanReceipt loan={myLoans.find(loan => loan.requestId === requestId && loan.status !== 'opening')} meta={meta} hubLabel={hub?.label ?? 'the bank'}
 				status={requestText(state, requestId)} onClose={() => setLoanSheet('closed')} />}
 			<div className="two-col">
 				<div>
+					{hub && <BankAnswers requests={state?.requests} kind="loan" bank={hub.label} catalog={tokenCatalog} stands={request => request.termId !== 'credit' &&
+						hasBorrowingFacility(state, { entityId: wallet.entityId, tokenId: request.tokenId, termId: request.termId, hubJNonce: hub.doc.state.jNonce }, request.amount, Date.now())} />}
 					{hubs.length === 0 ? (
 						<p className="note">Lending runs through a hub. Open an account with one first.</p>
 					) : (
