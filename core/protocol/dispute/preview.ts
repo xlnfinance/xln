@@ -50,6 +50,12 @@ const fillIsValid = (swap: RuntimeSwap, { give, want }: SwapFillArg): boolean =>
   && want * swap.addAmount >= give * swap.subAmount
   && ((swap.flags & 2) === 0 || ((swap.flags & 4) !== 0 ? give === swap.addAmount : want === swap.subAmount));
 
+const deltaAt = (deltas: readonly bigint[], index: number): bigint => {
+  const delta = deltas[index];
+  if (delta === undefined) throw new Error(`DISPUTE_PREVIEW_DELTA_INDEX:${index}`);
+  return delta;
+};
+
 /** The clauses of one proof over the allocation of every token, in the order of the contract. */
 export function applyProofClauses(
   before: readonly bigint[],
@@ -61,9 +67,7 @@ export function applyProofClauses(
   const open = { payments: 0, orders: 0, pulls: 0 };
   const next = { left: 0, right: 0 };
   const move = (index: number, amount: bigint): void => {
-    const delta = deltas[index];
-    if (delta === undefined) throw new Error(`DISPUTE_PREVIEW_DELTA_INDEX:${index}`);
-    deltas[index] = delta + amount;
+    deltas[index] = deltaAt(deltas, index) + amount;
   };
   for (const batch of batches) {
     for (const payment of batch.payments) {
@@ -111,7 +115,7 @@ export function previewDispute(account: ProofAccount, evidence: DisputeEvidence)
     tokens: new Map(rows.map(([tokenId, { collateral, ondelta }], index) => {
       const { left, right } = evidence.reserves.get(tokenId) ?? { left: NOTHING, right: NOTHING };
       return [tokenId, deriveDisputeTokenFinalization({
-        tokenId, collateral, ondelta, offdelta: deltas[index]! - ondelta,
+        tokenId, collateral, ondelta, offdelta: deltaAt(deltas, index) - ondelta,
         leftReserve: left.amount, rightReserve: right.amount,
         existingDebtOutstanding: { left: left.debt, right: right.debt },
       })];
