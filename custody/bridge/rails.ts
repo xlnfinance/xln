@@ -157,7 +157,7 @@ export class Rails {
       );
       CREATE INDEX IF NOT EXISTS bridge_history ON bridge_transfers(owner,createdAt);
       CREATE INDEX IF NOT EXISTS bridge_pending ON bridge_transfers(checked) WHERE status IN ('reserved','sent');
-      CREATE INDEX IF NOT EXISTS bridge_held ON bridge_transfers(checked) WHERE status='held';
+      CREATE INDEX IF NOT EXISTS bridge_held_amount ON bridge_transfers(symbol,instr(amount||'.','.'),amount) WHERE status='held';
       CREATE TABLE IF NOT EXISTS bridge_unmatched(
         id TEXT PRIMARY KEY, symbol TEXT NOT NULL, address TEXT NOT NULL, memo TEXT NOT NULL,
         reason TEXT NOT NULL, event TEXT NOT NULL, created INTEGER NOT NULL
@@ -406,27 +406,23 @@ export class Rails {
   }
 
   /**
-   * Credits final deposits of open assets. Rotates so that dust cannot starve a later deposit. An asset whose
-   * gateway is in doubt, for example after a chain reorganization, credits nothing until it is healthy again.
+   * Credits final deposits of open assets. What is below the minimum is neither read nor written, so dust costs nothing
+   * and holds back no later deposit. Amounts are plain decimals: with the point at the same place the text orders them.
+   * An asset whose gateway is in doubt, for example after a chain reorganization, credits nothing until it is healthy.
    */
   private creditHeld(offline: readonly string[]) {
-    const rows = this.db
-      .query<Transfer, [string]>(
-        `SELECT * FROM bridge_transfers WHERE status='held' AND symbol IN (SELECT value FROM json_each(?))
-          ORDER BY checked,rowid LIMIT 200`,
-      )
-      .all(JSON.stringify(this.config.enabled.filter(symbol => !offline.includes(symbol))));
-    for (const row of rows) {
-      const asset = this.native(row.symbol);
+    for (const symbol of this.config.enabled.filter(name => !offline.includes(name))) {
+      const asset = this.native(symbol);
       const floor = depositFloor(this.db, asset);
-      const value = atoms(row.amount, asset);
-      const open = floor !== null && value >= floor;
-      this.db.run('UPDATE bridge_transfers SET checked=?,status=? WHERE id=?', [
-        Date.now(),
-        open ? 'finalized' : 'held',
-        row.id,
-      ]);
-      if (open) this.store.moveAvailable(row.owner, asset.tokenId, value);
+      if (floor === null) continue;
+      const least = units(floor, asset);
+      const rows = this.db
+        .query<{ owner: string; amount: string }, [string, string, string]>(
+          `UPDATE bridge_transfers SET status='finalized' WHERE status='held' AND symbol=?
+            AND (instr(amount||'.','.'),amount) >= (instr(?||'.','.'),?) RETURNING owner,amount`,
+        )
+        .all(symbol, least, least);
+      for (const row of rows) this.store.moveAvailable(row.owner, asset.tokenId, atoms(row.amount, asset));
     }
   }
 

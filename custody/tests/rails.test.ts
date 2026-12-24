@@ -418,6 +418,31 @@ describe('Native transfer reconciliation', () => {
     expect(available()).toBe(1400000n);
     store.close();
   });
+  test('deposits below the minimum are not written again on every poll, and hold back no later one', async () => {
+    const { store, rails, user, page, available } = environment();
+    const operator = { actor: 'operator', note: 'minimum' };
+    const paid = (amount: string, index: number) => ({ ...event, amount, index, confirmations: 3, finalized: true });
+    const changes = () => store.db.query<{ n: number }, []>('SELECT total_changes() AS n').get()!.n;
+    await page();
+    await rails.address(user, 'BTC');
+    rails.listing.change('BTC', { minDeposit: '0.01' }, operator);
+    const dust = Array.from({ length: 200 }, (_, index) => paid(index % 2 ? '0.0099' : '0.00999999', index));
+    await page(...dust.slice(0, 100));
+    await page(...dust.slice(100));
+    await page();
+    const before = changes();
+    for (let poll = 0; poll < 100; poll++) await rails.sync();
+    // The cursor and the time of the last poll are the only rows that a poll writes.
+    expect(changes() - before).toBeLessThanOrEqual(200);
+    await page(paid('0.01', 300), paid('10', 301), paid('0.009', 302));
+    expect(available()).toBe(1_001_000_000n);
+    // A lower minimum credits what waited, each amount by its value and not by its length.
+    rails.listing.change('BTC', { minDeposit: '0.0099' }, operator);
+    await page();
+    expect(available()).toBe(1_001_000_000n + 100n * 990_000n + 100n * 999_999n);
+    expect(rails.waiting().heldDeposits).toBe(1);
+    store.close();
+  });
   test('a paused or capped asset releases no new withdrawal, and everything waiting resumes later', async () => {
     const { store, rails, user, network, page, fund } = environment();
     const operator = { actor: 'operator', note: 'node upgrade' };
