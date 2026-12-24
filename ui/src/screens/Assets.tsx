@@ -6,6 +6,8 @@ import { CopyId } from '../components/CopyId';
 import { ReceiveCapacity } from '../components/ReceiveCapacity';
 import { Icon } from '../components/Icons';
 import { TokenMark } from '../components/Marks';
+import { Picker } from '../components/Picker';
+import { accountChoices, tokenChoices } from '../components/choices';
 import { useApp } from '../runtime/store';
 import { formatMoney, parseAmount, shortId } from '../runtime/format';
 import { getTokenMeta, knownTokenIds } from '../runtime/token-meta';
@@ -251,19 +253,13 @@ export function Assets() {
             </div>
             <div className="field">
               <span className="field-label">Token</span>
-              <div className="mode-grid compact">
-                {knownTokenIds().map(id => (
-                  <button
-                    key={id}
-                    type="button"
-                    className={`mode-card${faucetTokenId === id ? ' active' : ''}`}
-                    onClick={() => setFaucetTokenId(id)}
-                    aria-pressed={faucetTokenId === id}
-                  >
-                    <span className="t">{getTokenMeta(id).symbol}</span>
-                  </button>
-                ))}
-              </div>
+              <Picker
+                label="Token"
+                testId="faucet-token"
+                choices={tokenChoices(knownTokenIds())}
+                value={faucetTokenId}
+                onChange={setFaucetTokenId}
+              />
             </div>
             <div className="field">
               <label className="field-label" htmlFor="faucet-amount">
@@ -282,21 +278,16 @@ export function Assets() {
               </div>
             </div>
             {hubs.length > 1 ? (
-              <label className="field">
-                Receive through
-                <select
-                  className="input"
-                  value={faucetHub?.counterpartyId ?? ''}
-                  onChange={event => setFaucetHubId(event.target.value)}
-                  data-testid="faucet-hub"
-                >
-                  {hubs.map(account => (
-                    <option key={account.counterpartyId} value={account.counterpartyId}>
-                      {account.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <div className="field">
+                <span className="field-label">Receive through</span>
+                <Picker
+                  label="Receive through"
+                  testId="faucet-hub"
+                  choices={accountChoices(hubs)}
+                  value={faucetHub?.counterpartyId ?? null}
+                  onChange={setFaucetHubId}
+                />
+              </div>
             ) : null}
             {!faucetHub ? (
               <p className="note" role="status">

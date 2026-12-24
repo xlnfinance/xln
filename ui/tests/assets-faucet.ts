@@ -7,6 +7,7 @@ import type { RuntimeAdapterViewFrame, RuntimeReplica, XLNModule } from '../../c
 import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
 import { safeStringify } from '../../core/protocol/serialization';
 import { requireBoundaryRecord } from '../../core/protocol/boundary-validation';
+import { choose } from './wallet-ui';
 
 type FaucetKind = 'erc20' | 'gas' | 'reserve' | 'offchain';
 type DebugWindow = Window & {
@@ -129,9 +130,10 @@ export async function exerciseAssetFaucets(
   await page.getByTestId('home-add-money').click();
   await page.getByTestId('add-money-onchain').click();
   await expect(page.getByTestId('faucets')).toBeVisible();
+  await page.getByTestId('faucet-token').click();
   for (const token of ['USDC', 'WETH', 'USDT'])
-    await expect(page.getByTestId('faucets').getByRole('button', { name: token, exact: true })).toBeVisible();
-  await page.getByTestId('faucets').getByRole('button', { name: symbol, exact: true }).click();
+    await expect(page.getByRole('option', { name: new RegExp(`^${token}\\b`) })).toBeVisible();
+  await page.getByRole('option', { name: new RegExp(`^${symbol}\\b`) }).click();
   await expect(page.getByTestId(`external-balance-${symbol}`)).toBeVisible({ timeout: 15_000 });
   await expect
     .poll(
@@ -254,7 +256,7 @@ export async function exerciseAssetFaucets(
     await page.getByTestId('nav-home').locator('visible=true').first().click();
     await page.getByTestId('home-add-money').click();
     await page.getByTestId('add-money-onchain').click();
-    await page.getByTestId('faucets').getByRole('button', { name: symbol, exact: true }).click();
+    await choose(page.getByTestId('faucet-token'), new RegExp(`^${symbol}\\b`));
     await expect(page.getByTestId('faucet-amount')).toHaveValue('100');
   }
   await clickFaucet(page, 'offchain', expect);

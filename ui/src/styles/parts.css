@@ -309,7 +309,7 @@
 
 /* ---------- field ---------- */
 
-:is(.input.boxed, .pill, .wallet-asset-select, .card .field .input:not(.big)) {
+:is(.input.boxed, .pill, .card .field .input:not(.big)) {
 	min-height: var(--press);
 	padding: var(--s2) var(--s3);
 	border: 0;

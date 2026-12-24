@@ -220,7 +220,6 @@
 	.wallet-home .test-money > [role='status'] { padding: 3px 6px; }
 	.wallet-home .panel.wallet-overview .panel-card { padding: 14px 12px; }
 	.wallet-home .panel-head-row { gap: 6px; }
-	.wallet-home .panel-head-row .wallet-asset-select { max-width: 66%; }
 	.wallet-home .panel-amount { margin: 6px 0; }
 	.wallet-home .balance-sheet-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 8px; }
 	.wallet-home .bs-cell { display: flex; flex-direction: column; justify-content: space-between; padding: 7px; }

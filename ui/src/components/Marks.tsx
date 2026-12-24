@@ -109,7 +109,7 @@ function huesOf(id: string): readonly [number, number] {
 /** Two words give two letters. One word or an id gives its first two signs, so H1 and H2 differ. */
 export function initials(name: string): string {
   const words = name.replace(/^0x([0-9a-f]+).*$/i, '$1').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  const [first = '?', second] = words;
+  const [first = name || '?', second] = words;
   return (second ? `${[...first][0]}${[...second][0]}` : [...first].slice(0, 2).join('')).toUpperCase();
 }
 

@@ -165,8 +165,8 @@ async function readBook(page: Page, apiUrl: string, hubId: string, pairId: strin
 async function faucetWeth(page: Page, hubId: string, amount: string, severalHubs: boolean) {
   await flowStep(`Get ${amount} test WETH.`);
   await openSection(page, 'assets');
-  if (severalHubs) await page.getByTestId('faucet-hub').selectOption(hubId);
-  await page.getByTestId('faucets').getByRole('button', { name: 'WETH', exact: true }).click();
+  if (severalHubs) await choose(page.getByTestId('faucet-hub'), hubId);
+  await choose(page.getByTestId('faucet-token'), /^WETH\b/);
   await page.getByTestId('faucet-amount').fill(amount);
   const spectrum = page.getByTestId('receive-spectrum');
   if (await spectrum.isVisible()) {
@@ -364,10 +364,10 @@ const sellMoreThanTheBid =
     await flowStep('Open Swap across networks.');
     await page.getByTestId('nav-home').locator('visible=true').first().click();
     await page.getByTestId('home-swap').click();
-    if (!opened) await page.locator('.chips').getByRole('button', { name: hubName, exact: true }).click();
+    if (!opened) await choose(page.getByTestId('swap-hub'), sourceHubId);
     await page.getByRole('button', { name: 'Across networks', exact: true }).click();
-    const targetOwner = page.locator('.kv').filter({ hasText: 'Your other account' }).locator('select');
-    const targetEntityId = await targetOwner.inputValue();
+    const targetOwner = page.getByTestId('swap-other-account');
+    const targetEntityId = (await targetOwner.getAttribute('data-value'))!;
     expect(targetEntityId).not.toBe(wallet.entityId);
     const openingHubId = await waitForOpeningHub(page, targetEntityId, receive.tokenId);
     const openingLeg = { entityId: targetEntityId, hubId: openingHubId, tokenId: receive.tokenId };
@@ -399,8 +399,8 @@ const sellMoreThanTheBid =
     await expect(wantPicker).toContainText(receive.symbol);
     expect((await readWalletCheckpoint(page)).entityId).toBe(wallet.entityId);
     await flowStep('Choose the hub there and enter more than the offer holds.');
-    await expect(targetOwner).toHaveValue(targetEntityId);
-    await page.locator('.kv').filter({ hasText: 'Hub there' }).locator('select').selectOption(targetHubId);
+    await expect(targetOwner).toHaveAttribute('data-value', targetEntityId);
+    await choose(page.getByTestId('swap-target-hub'), targetHubId);
     await page.getByTestId('swap-give').fill(formatUnits(take.effectiveGive, 18));
     await page.getByTestId('swap-want').fill(formatUnits(take.effectiveWant, 6));
     const target: Leg = { entityId: targetEntityId, hubId: targetHubId, tokenId: receive.tokenId };

@@ -8,6 +8,7 @@ import { expectDollarScale } from './balance-scale';
 import { enterStack, readWalletCheckpoint, reopenStack } from './stack';
 
 import { readAccount, readOrders, readTicket, ticketAtBestLevel, type DebugWindow } from './swap-evidence';
+import { choose } from './wallet-ui';
 
 const directory = process.env['XLN_SWAP_E2E_DIR'] ?? '/tmp/xln-swap-e2e';
 
@@ -234,13 +235,13 @@ async function swapAndLock(page: Page, screenshot: string) {
   await page.getByTestId('nav-home').first().click();
   expect(marketSockets.length).toBeGreaterThan(0);
   await expect.poll(() => marketSockets.every(socket => socket.isClosed())).toBe(true);
-  await expect(page.getByTestId('home-balance-asset')).toHaveValue('0');
-  await page.getByTestId('home-balance-asset').selectOption('1');
+  await expect(page.getByTestId('home-balance-asset')).toHaveAttribute('data-value', '0');
+  await choose(page.getByTestId('home-balance-asset'), '1');
   const headlineUnits = async (decimals: number) => parseUnits(
     (await page.getByTestId('home-total').innerText()).replaceAll(',', '').replace('−', '-'), decimals,
   ).toString();
   await expect.poll(() => headlineUnits(6)).toBe(after.usdc);
-  await page.getByTestId('home-balance-asset').selectOption('2');
+  await choose(page.getByTestId('home-balance-asset'), '2');
   await expect.poll(() => headlineUnits(18)).toBe(after.weth);
   await expect(page.getByTestId('home-send-capacity')).toContainText('WETH');
   await mkdir(directory, { recursive: true });

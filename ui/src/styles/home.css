@@ -3,7 +3,6 @@
 .wallet-overview { padding: 0 0 8px; }
 .wallet-balance-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .wallet-balance-heading .hero-label { margin: 0; }
-.wallet-asset-select { max-width: 65%; min-height: 40px; padding: 6px 10px; }
 .wallet-total { font-size: clamp(40px, 7vw, 64px); line-height: 1.14; letter-spacing: -.055em; margin: 6px 0 12px; overflow-wrap: anywhere; }
 .wallet-overview .note { margin-top: 8px; }
 .wallet-pending { display: inline-flex; align-items: center; gap: 6px; margin-top: 12px; color: var(--ink-2); font-size: 13px; }

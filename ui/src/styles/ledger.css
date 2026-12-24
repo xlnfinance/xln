@@ -143,7 +143,6 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
   mask-image: linear-gradient(105deg, transparent 6%, #000 76%);
 }
 .ledger-app .panel-token { color: var(--ink-2); }
-.ledger-app .wallet-asset-select option { background: var(--surface-solid); }
 .ledger-app .wallet-overview .panel-amount .display {
   font: 600 clamp(44px, 4.5vw, 64px)/1.1 var(--font-num, var(--font-ui));
   font-variant-numeric: tabular-nums;
@@ -214,7 +213,6 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
   .ledger-app .wallet-home .page-head { margin-bottom: 12px; }
   .ledger-app .ledger-money-grid, .wallet-holdings { gap: 16px; }
   .ledger-app .ledger-money-grid .panel-card { padding: 16px; }
-  .ledger-app .wallet-asset-select { max-width: 54%; }
   .ledger-app .wallet-overview .panel-amount .display { font-size: clamp(32px, 11vw, 54px); }
 }
 .ledger-app .appearance-options .setting { flex-wrap: wrap; gap: 10px; }
@@ -224,7 +222,7 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
 .page-failure p { color:var(--ink-2); font-size:15px; }
 /* A finger needs 44 px. A button grows; a word in a line keeps its size and answers on a larger area around it. */
 @media (max-width: 840px) {
-  :is(.ledger-app, .ledger-access) :is(.btn, .pill, .icon-btn, .segc button, .chips button, .tabs button, .pay-switch button, .ledger-filters button, .pro-toggle button, .input, .wallet-asset-select, .entity-switch, .mode-card, .ledger-journal-link) { min-height: 44px; }
+  :is(.ledger-app, .ledger-access) :is(.btn, .pill, .icon-btn, .segc button, .chips button, .tabs button, .pay-switch button, .ledger-filters button, .pro-toggle button, .input, .entity-switch, .mode-card, .ledger-journal-link) { min-height: 44px; }
   .ledger-app .icon-btn { min-width: 44px; }
   .field .input:not(.boxed) { margin-block: -6px; }
   :is(.crumb, .more, .hash.copy, .recipient-stamp-clear, .panel-foot > button, .flip button, details > summary) { position: relative; }

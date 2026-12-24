@@ -11,9 +11,11 @@ import { CreditLimitNotice } from '../components/home/CreditLimitNotice';
 import { OpenAccountSheet } from '../components/home/OpenAccountSheet';
 import { EntitySwitcher } from '../components/EntitySwitcher';
 import { Icon } from '../components/Icons';
+import { CoinMark } from '../components/Marks';
 import { PendingBatch } from '../components/PendingBatch';
+import { Picker } from '../components/Picker';
+import { tokenChoices } from '../components/choices';
 import { Sheet } from '../components/Sheet';
-import { getTokenMeta } from '../runtime/token-meta';
 import { CreditDetails } from '../components/home/CreditDetails';
 import { useApp } from '../runtime/store';
 import { offersTestMoney } from '../runtime/financial/test-money';
@@ -123,20 +125,18 @@ export function Home() {
             token={balanceToken}
             onAddMoney={() => setAddingMoney(true)}
             assetSelector={
-              <select
-                className="wallet-asset-select"
-                aria-label="Balance asset"
-                data-testid="home-balance-asset"
+              <Picker
+                compact
+                label="Balance asset"
+                testId="home-balance-asset"
+                chip={balanceToken ? undefined : '≈ USD'}
+                choices={[
+                  { id: 0, mark: <CoinMark symbol="$" size={28} />, name: 'All assets', note: 'USD estimate' },
+                  ...tokenChoices(balanceTokens.map(token => token.tokenId)),
+                ]}
                 value={balanceToken?.tokenId ?? 0}
-                onChange={event => setSelectedToken(Number(event.target.value))}
-              >
-                <option value={0}>All assets · USD estimate</option>
-                {balanceTokens.map(token => (
-                  <option key={token.tokenId} value={token.tokenId}>
-                    {getTokenMeta(token.tokenId).symbol}
-                  </option>
-                ))}
-              </select>
+                onChange={setSelectedToken}
+              />
             }
           />
         </div>
