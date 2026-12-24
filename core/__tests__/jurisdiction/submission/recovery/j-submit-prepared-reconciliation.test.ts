@@ -522,6 +522,14 @@ test('the wallet learns the balance, the cost and why the sent batch does not ar
   replica.jSubmitState!.lastFailure = { ...replica.jSubmitState!.lastFailure!,
     message: 'insufficient funds for gas * price + value',
     adapterFailure: { category: 'transient', code: 'INSUFFICIENT_FUNDS', message: 'insufficient funds for gas * price + value' } };
+  expect(await read()).toMatchObject({ failure: { final: false, refused: false } });
+  // The contract itself said no. A node may lie, so nothing is final, but the person may take the batch away.
+  const refused = { ...replica.jSubmitState!, lastFailure: { ...replica.jSubmitState!.lastFailure!, message: 'staticCall revert: E4()',
+    adapterFailure: { category: 'transient' as const, code: 'CALL_EXCEPTION', message: 'staticCall revert: E4()' } } };
+  const lowFunds = replica.jSubmitState!;
+  replica.jSubmitState = refused;
+  expect(await read()).toMatchObject({ failure: { final: false, refused: true } });
+  replica.jSubmitState = lowFunds;
   const failure = { message: 'insufficient funds for gas * price + value', failedAt: replica.jSubmitState!.lastFailure!.failedAt };
   // A signed TRON transaction cannot be read without its network, but the reason is still told.
   attempt.rawTransaction = '0x0a02';

@@ -26,8 +26,12 @@ export type JGasCheck = {
    */
   sponsored: boolean;
   chainError: string | null;
-  /** The last answer to the batch that is sent now, unless it only waits for the chain. After a final one nothing sends the batch again. */
-  failure: { message: string; failedAt: number; final: boolean } | null;
+  /**
+   * The last answer to the batch that is sent now, unless it only waits for the chain. After a final one nothing sends
+   * the batch again. `refused` is a no of the contract that one node reports: it may lie, so the wallet goes on trying,
+   * and it may last for ever, so the person can take the batch away.
+   */
+  failure: { message: string; failedAt: number; final: boolean; refused: boolean } | null;
   /** When the first answer, secret or reveal that waits in a batch stops counting. */
   deadline: UnixMs | null;
   failedReveals: FailedReveal[];
@@ -100,7 +104,12 @@ export const collectGasFacts = (env: RuntimeReplica, replica: EntityReplica): Co
     wires: adapter ? signedWires(env, replica, adapter) : null,
     gasUnits: gasUnitsOf(sent ? [sent] : batches),
     signerPays: ((sent ?? draft)?.externalTokenToReserve.length ?? 0) > 0,
-    failure: failure && !onlyWaits ? { message: failure.message, failedAt: failure.failedAt, final: failure === local?.terminalFailure } : null,
+    failure: failure && !onlyWaits ? {
+      message: failure.message,
+      failedAt: failure.failedAt,
+      final: failure === local?.terminalFailure,
+      refused: failure.adapterFailure?.code === 'CALL_EXCEPTION' && !/missing revert data/i.test(failure.message),
+    } : null,
     deadline: firstDeadline(state, batches),
     failedReveals: listFailedReveals(env, state),
   };

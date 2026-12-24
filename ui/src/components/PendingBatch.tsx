@@ -94,8 +94,9 @@ export function PendingBatch({ wallet, compact = false }: { wallet: WalletView; 
 	const replaced = state?.sentBatch?.terminalFailure ? state.sentBatch : null;
 	const feeRead = useChainRead<JFeeQuote>('j-fee', sentCount > 0 && !replaced ? wallet.entityId : null);
 	const gasRead = useChainRead<JGasCheck>('j-gas', replaced ? null : wallet.entityId);
-	// The network refused it for good, so only the person can go on: sign it again or take it away.
-	const refused = sentCount > 0 && gasRead.data?.failure?.final === true;
+	// The network said no, for good or at every attempt, so only the person can go on: sign it again or take it away.
+	const failure = gasRead.data?.failure;
+	const refused = sentCount > 0 && Boolean(failure?.final || failure?.refused);
 	if (!mode || !batch) return null;
 	const chainId = wallet.frame?.activeEntity?.core?.config?.jurisdiction?.chainId;
 	const speedUpCost = feeRead.data ? formatFee(BigInt(feeRead.data.ceilingFeeWei), nativeGasAsset(chainId)) : '';

@@ -69,7 +69,7 @@ test('a missing fee names the coin of the network, the amount, the reason and th
       <MemoryRouter><GasNoticeView read={{ data, error: null }} entityId="0x11" chainId={chainId} network="Here" paidBy={paidBy} /></MemoryRouter>,
     );
   };
-  const failure = { message: 'insufficient funds for gas', failedAt: 1, final: false };
+  const failure = { message: 'insufficient funds for gas', failedAt: 1, final: false, refused: false };
   const tron = render(728126428, 'batch', { native: 5_000_000n, needed: 30_000_000n, failure, deadline: (Date.now() + 60_000) as JGasCheck['deadline'] });
   expect(tron).toContain('You have 5 TRX on Here');
   expect(tron).toContain('add at least 25 TRX');
@@ -79,6 +79,8 @@ test('a missing fee names the coin of the network, the amount, the reason and th
   const refused = render(1, 'batch', { failure: { ...failure, final: true } });
   expect(refused).toContain('The network refused this batch');
   expect(refused).not.toContain('tries again');
+  // A no of the contract can last for ever, and everything else waits behind it.
+  expect(render(1, 'batch', { failure: { ...failure, message: 'staticCall revert: E4()', refused: true } })).toContain('If it never passes, remove it');
   expect(tron.replaceAll('(ETH, or TRX on Tron)', '')).not.toContain('ETH');
   const empty = render(1, 'batch', { needed: 10n ** 15n });
   expect(empty).toContain('You have no ETH on Here');

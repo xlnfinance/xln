@@ -64,7 +64,9 @@ export function GasNoticeView({ read, entityId, chainId, network, paidBy, why, o
         <div className="note st-dispute" role="alert" data-testid="batch-failure">
           {failure.final
             ? `The network refused this batch at ${formatMoment(failure.failedAt)}, so none of it was done. Nothing sends it again by itself.`
-            : `The last attempt at ${formatMoment(failure.failedAt)} did not go through. Your wallet tries again while it is open.`}
+            : failure.refused
+              ? `The network does not accept this batch, last at ${formatMoment(failure.failedAt)}, so none of it was done. Your wallet tries again while it is open. If it never passes, remove it: other batches wait behind it.`
+              : `The last attempt at ${formatMoment(failure.failedAt)} did not go through. Your wallet tries again while it is open.`}
           <ErrorText message={failure.message} />
         </div>
       ) : null}
