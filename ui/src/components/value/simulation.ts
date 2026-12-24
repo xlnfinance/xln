@@ -60,7 +60,7 @@ export function piecesOf(lane: Lane, time: number, weight: bigint, perPixel: big
   const [split, paying, owing] = [done(time, 0), done(time, 1), done(time, 2)];
   const between = (from: number, to: number, share: number) => from + (to - from) * share;
   const claim = lane.weOwe ? 'owe' : 'risk';
-  const [debtor, creditor] = lane.weOwe ? [1, 2] : [2, 1];
+  const [debtor, creditor] = lane.weOwe ? ([1, 2] as const) : ([2, 1] as const);
   const collateral = px(lane.mine + lane.theirs);
   const pieces: Array<Piece & { amount: bigint }> = [
     { id: 'mine', amount: lane.mine, kind: 'secured', x: 0, y: split, opacity: 1, width: px(lane.mine) },
@@ -69,7 +69,7 @@ export function piecesOf(lane: Lane, time: number, weight: bigint, perPixel: big
     { id: 'claim', amount: lane.paid, kind: claim, x: collateral, y: 0, opacity: 1 - paying, width: px(lane.paid) },
     {
       id: 'paid', amount: lane.paid, kind: lane.weOwe ? 'theirs' : 'secured', width: px(lane.paid), opacity: between(0.35, 1, paying),
-      x: between(0, px(lane.weOwe ? lane.theirs : lane.mine), paying), y: between(debtor!, creditor!, paying),
+      x: between(0, px(lane.weOwe ? lane.theirs : lane.mine), paying), y: between(debtor, creditor, paying),
     },
     { id: 'debt', amount: lane.debt, kind: claim, x: between(collateral + px(lane.paid), 0, owing), y: 3 * owing, opacity: 1, width: px(lane.debt) },
   ];
