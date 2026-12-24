@@ -530,6 +530,44 @@ fn payment(from: &Value, to: &Value, amount: u32) -> Value {
     })
 }
 
+/// The Hub hears both refusals in one step. The first one ends the order while the other half is still pending, so that half
+/// goes out once more with the reason, and nothing else does.
+fn half_sent_with_reason(
+    heard: &RuntimeApplyResult,
+    user: &RuntimeReplica,
+    pair: &[Value],
+    reason: &str,
+) -> Vec<Value> {
+    let told = relay_openings(heard, user);
+    assert_eq!(told.len(), 1);
+    assert!(told[0].get(MARKER).is_none(), "it travels alone");
+    let half = pair
+        .iter()
+        .find(|half| half["entityId"] == told[0]["entityId"])
+        .expect("half of the pair");
+    let [data, first] = [&told[0], half].map(|row| &row["entityTxs"][0]["data"]);
+    assert_eq!(data["openingRefusal"], reason);
+    assert_eq!(data["proposal"], first["proposal"]);
+    told
+}
+
+/// The wallet answers that half with the signature it gave before, and the Hub has nothing left to do.
+fn assert_answer_repeated(
+    user: RuntimeReplica,
+    hub: RuntimeReplica,
+    [told, answers]: [&[Value]; 2],
+    now: u64,
+) -> [RuntimeReplica; 2] {
+    let again = run_at(user, told, now);
+    let answer = relay_openings(&again, &hub);
+    assert_eq!(answer.len(), 1);
+    assert!(answers.contains(&answer[0]));
+    let hub = run_at(hub, &answer, now);
+    assert!(hub.account_commits.is_empty());
+    assert!(relay_openings(&hub, &again.replica).is_empty());
+    [again.replica, hub.replica]
+}
+
 fn assert_opening_drained(runtime: &mut RuntimeReplica, inputs: &[Value]) {
     assert_eq!(inputs.len(), 2);
     for leg in inputs {
@@ -640,13 +678,19 @@ fn a_pair_opens_for_one_day_and_is_refused_after_it() {
         assert_opening_drained(&mut answered.replica, &pair);
         assert_opening_drained(&mut hub.replica, &answers);
         assert!(hub.account_commits.is_empty());
-        assert!(relay_openings(&hub, &answered.replica).is_empty());
+        let told = half_sent_with_reason(&hub, &answered.replica, &pair, "too-late");
         let next = run_at(hub.replica, &[], now + 60_000);
         assert!(relay_openings(&next, &answered.replica).is_empty());
+        let [user, hub] = assert_answer_repeated(
+            answered.replica,
+            next.replica,
+            [&told, &answers],
+            now + 60_000,
+        );
         // A late copy of the pair finds no permission any more. It gets the same signed answer, not a second one.
-        let again = run_at(answered.replica, &pair, now);
+        let again = run_at(user, &pair, now + 60_000);
         assert_eq!(refusals(&again), ["no-permission", "no-permission"]);
-        assert_eq!(relay_openings(&again, &next.replica), answers);
+        assert_eq!(relay_openings(&again, &hub), answers);
     }
 }
 
@@ -873,11 +917,12 @@ pub(crate) fn refused_pair_case(
     assert!(withdrawn.account_commits.is_empty());
     let mut user = user_step(refused, true);
     assert_opening_drained(&mut user, &pair);
-    assert!(relay_openings(&withdrawn, &user).is_empty());
+    let told = half_sent_with_reason(&withdrawn, &user, &pair, "refused");
     let mut hub = hub_step(withdrawn, true);
     assert_opening_drained(&mut hub, &answers);
     let next = run_at(hub, &[], 70_000);
     assert!(relay_openings(&next, &user).is_empty());
+    assert_answer_repeated(user, next.replica, [&told, &answers], 70_000);
 }
 
 pub(crate) fn credit_fixture() -> Value {
