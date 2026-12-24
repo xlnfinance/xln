@@ -13,7 +13,9 @@ import type { EntityReplica, EntityState } from '../../../entity/types';
 import { batchAddExternalTokenToReserve, batchAddReserveToCollateral, batchAddReserveToReserve, initJBatch } from '../../../jurisdiction/machine/batch';
 import { provisionTestEntityEncryptionKey } from '../../../qa/entity-creation-fixture';
 import { createEmptyEnv, processRuntime } from '../../../runtime';
-import { collectDueScheduledWakeJobs, createDueScheduledWakeInputs, settleScheduledWakeIndex } from '../../../runtime/mempool/scheduled-wake';
+import {
+  collectDueScheduledWakeJobs, createDueScheduledWakeInputs, getNextScheduledWakeTimestamp, refreshScheduledWakeIndex, settleScheduledWakeIndex,
+} from '../../../runtime/mempool/scheduled-wake';
 import type { AccountReplica } from '../../../types/account';
 import { installJurisdictions, makeAccount, makeJurisdiction, makeState, openWritableEntityAccounts } from '../../helpers/cross-j';
 import { catalogUsdReferenceTokens, createTestJReplica } from '../../helpers/j-replica';
@@ -173,4 +175,71 @@ test('the Entity height of a hub stands still until its reserve is back', async 
   await processRuntime(env, createDueScheduledWakeInputs(env, env.state.timestamp));
   expect(head().state.height).toBeGreaterThan(0);
   expect(head().state.accounts.get(peerId)?.shadow.rebalance.submittedAtByToken.get(1)).toBe(env.state.timestamp);
+});
+
+/** A leading Hub whose question about its Accounts is counted: each one reads the strategy once. */
+const countedHub = (row: Case) => {
+  const env = createEmptyEnv('hub-rebalance-wake-burst');
+  env.state.timestamp = vectors.timestamp;
+  let asked = 0;
+  /** What apply and publish of one frame do to the index. */
+  const frame = (at: number, change: Partial<EntityState> = {}): void => {
+    env.state.timestamp = at;
+    const state: EntityState = { ...(env.state.eReplicas.get(hubId)?.state ?? hubWith(row)), timestamp: at, ...change };
+    state.hubRebalanceConfig = Object.defineProperty({ ...state.hubRebalanceConfig! }, 'matchingStrategy', {
+      enumerable: false, get: () => { asked += 1; return 'amount' as const; },
+    });
+    env.state.eReplicas.set(hubId, { entityId: hubId, signerId: 'hub-signer', entityEncPubKey: '', state, mempool: [], isProposer: true });
+    refreshScheduledWakeIndex(env, new Set([hubId]));
+    settleScheduledWakeIndex(env);
+  };
+  return { env, frame, asked: () => asked };
+};
+const caseNamed = (name: string): Case => {
+  const row = cases.find(candidate => candidate.name === name);
+  if (!row) throw new Error(`TEST_CASE_MISSING:${name}`);
+  return row;
+};
+
+test('a burst of frames asks a blocked Hub once per interval, and an idle Hub is asked no more', () => {
+  const { env, frame, asked } = countedHub(caseNamed('no reserve and a request without a fee'));
+  const start = vectors.timestamp + 1_000;
+  for (let at = start; at < start + 3_000; at += 10) {
+    expect(createDueScheduledWakeInputs(env, at)).toEqual([]);
+    frame(at);
+  }
+  expect(asked()).toBeGreaterThan(0);
+  expect(asked(), '300 frames in 3 seconds').toBeLessThanOrEqual(4);
+
+  // The state of the last frame still gets its own answer, and then nothing polls.
+  const last = getNextScheduledWakeTimestamp(env);
+  expect(last).toBeLessThanOrEqual(start + 4_000);
+  expect(createDueScheduledWakeInputs(env, last!)).toEqual([]);
+  expect(asked()).toBeLessThanOrEqual(5);
+  expect(getNextScheduledWakeTimestamp(env)).toBeNull();
+});
+
+test('a reserve that arrives inside a burst wakes the Hub within one interval', () => {
+  const { env, frame } = countedHub(caseNamed('no reserve and a request without a fee'));
+  const start = vectors.timestamp + 1_000;
+  frame(start);
+  frame(start + 10, { reserves: new Map([[1, 1_000n]]) });
+  let wokenAt: number | null = null;
+  for (let at = start + 20; wokenAt === null && at < start + 5_000; at += 10) {
+    // Frames without a poll between them must not push the deadline ahead of themselves.
+    frame(at);
+    if (at % 50 === 0 && createDueScheduledWakeInputs(env, at).length > 0) wokenAt = at;
+  }
+  expect(wokenAt).not.toBeNull();
+  expect(wokenAt!).toBeLessThanOrEqual(start + 1_100);
+});
+
+test('a last answer that no longer holds signs no wake', () => {
+  const { env, frame } = countedHub(caseNamed('no reserve and a request without a fee'));
+  const start = vectors.timestamp + 1_000;
+  frame(start, { reserves: new Map([[1, 1_000n]]) });
+  expect(getNextScheduledWakeTimestamp(env)).toBeLessThanOrEqual(start);
+  frame(start + 10, { reserves: new Map() });
+  expect(createDueScheduledWakeInputs(env, start + 10)).toEqual([]);
+  expect(getNextScheduledWakeTimestamp(env)).toBeNull();
 });

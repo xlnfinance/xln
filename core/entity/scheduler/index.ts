@@ -67,6 +67,7 @@ import { cancelHook } from './hook-state';
 
 export {
   SENT_BATCH_STALE_MS,
+  hubRebalanceReadsAccounts,
 } from './rebalance';
 export {
   cancelHook,

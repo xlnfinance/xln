@@ -583,6 +583,8 @@ interface RuntimeInfrastructure {
     }>;
     generations: Map<string, number>;
     replicas: Map<string, EntityReplica>;
+    /** The last answer about a Hub's task that had to read every waiting Account, per replica. */
+    hubAnswers: Map<string, { askedAt: number; dueAt: number | null }>;
     initialized: boolean;
   };
   persistencePaused?: boolean;

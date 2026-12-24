@@ -1069,7 +1069,9 @@ pub struct RuntimeEntityReplica {
 
 /// When the Hub's task has work in the state that one certified Entity frame committed.
 pub(crate) struct RebalanceWake {
-    pub(crate) entity_frame_hash: String,
+    pub(crate) entity_frame_hash: Option<String>,
+    /// No other state is asked before this moment.
+    pub(crate) ask_again_at: u64,
     pub(crate) work_at: Option<u64>,
 }
 

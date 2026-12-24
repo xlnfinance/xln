@@ -191,6 +191,21 @@ pub fn scheduled_wake_entity_tx(wake: &ScheduledWake) -> Result<CanonicalEntityT
     })
 }
 
+/// The next tick of the Hub's task and its interval; None without an enabled task.
+pub fn hub_rebalance_tick(state: &CrontabState) -> Result<Option<(u64, u64)>, SchedulerError> {
+    state
+        .tasks
+        .values()
+        .find(|task| task.enabled && task.method == CrontabTaskMethod::HubRebalance)
+        .map(|task| {
+            Ok((
+                task_due_at(task.last_run, task.interval_ms)?,
+                task.interval_ms,
+            ))
+        })
+        .transpose()
+}
+
 /// Canonical Runtime-side due-set calculation. The full set is sorted by
 /// `(dueAt, kind, id)` exactly like TypeScript; callers may put only the first
 /// 1,000 rows in a signed diagnostic wake. The Hub's periodic task has no work

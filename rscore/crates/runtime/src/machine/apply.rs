@@ -974,16 +974,32 @@ fn validate_selected_context(
 }
 
 /// The live loop asks every few milliseconds, and only the next certified frame changes the answer.
+/// The answer reads every waiting Account, and a busy Hub certifies many frames a second.
+///
+/// INVARIANT: the Accounts are read at most once per interval of the task, and never before its
+/// next tick. The loop polls, so a state that is not asked now is asked at the end of the interval.
 fn hub_rebalance_work_at(
     state: &RuntimeEntityState,
     replica: &mut RuntimeEntityReplica,
+    now: u64,
 ) -> Result<Option<u64>, RuntimeMachineError> {
+    let crontab = state.entity.crontab.as_ref();
+    let tick = crontab.map(xln_rscore_entity_kernel::hub_rebalance_tick);
+    let Some((tick_at, interval_ms)) = tick.transpose()?.flatten() else {
+        return Ok(None);
+    };
+    if now < tick_at {
+        return Ok(None);
+    }
     let head = replica.entity_consensus.certified_frame_head.as_ref();
     let frame_hash = head.map(|link| &link.frame.hash);
-    if let Some(known) = &replica.rebalance_wake
-        && frame_hash == Some(&known.entity_frame_hash)
-    {
-        return Ok(known.work_at);
+    if let Some(known) = &replica.rebalance_wake {
+        if frame_hash.is_some() && frame_hash == known.entity_frame_hash.as_ref() {
+            return Ok(known.work_at);
+        }
+        if now < known.ask_again_at {
+            return Ok(None);
+        }
     }
     let accounts = &mut replica.accounts;
     let work_at = xln_rscore_entity_kernel::hub_rebalance_waits_until(
@@ -991,8 +1007,9 @@ fn hub_rebalance_work_at(
         &replica.entity_consensus.state.authority,
         || accounts.selected_rebalance_tick_views(state.accounts_root),
     )?;
-    replica.rebalance_wake = frame_hash.map(|hash| RebalanceWake {
-        entity_frame_hash: hash.clone(),
+    replica.rebalance_wake = Some(RebalanceWake {
+        entity_frame_hash: frame_hash.cloned(),
+        ask_again_at: now.saturating_add(interval_ms),
         work_at,
     });
     Ok(work_at)
@@ -1005,7 +1022,7 @@ fn internal_wake(
     account_mempool: bool,
 ) -> Result<Option<RuntimeWake>, RuntimeMachineError> {
     let entity_mempool = !replica.entity_mempool.is_empty();
-    let rebalance_from = hub_rebalance_work_at(state, replica)?;
+    let rebalance_from = hub_rebalance_work_at(state, replica, frame.timestamp)?;
     let derived = derived_wake_jobs(state, replica, frame.timestamp)?;
     let scheduled =
         scheduled_wake_from_state(state, &replica.signer_id, frame, rebalance_from, derived)?;
@@ -7434,7 +7451,7 @@ mod tests {
     }
 
     #[test]
-    fn the_wake_question_is_asked_once_for_each_certified_frame() {
+    fn the_wake_question_is_asked_once_per_state_and_interval() {
         let (runtime, input) = ordered_observation_fixture();
         let mut runtime = super::apply_runtime_live(
             runtime,
@@ -7450,17 +7467,30 @@ mod tests {
         let owner = crate::machine::tests::owner_bytes();
         let signer = crate::machine::tests::entity_signer_id();
         let (state, live) = runtime.entity_slot_mut(&owner, &signer).expect("slot");
-        assert_eq!(super::hub_rebalance_work_at(state, live).unwrap(), None);
+        let crontab = state.entity.crontab.as_ref().expect("crontab");
+        let (tick_at, interval) = xln_rscore_entity_kernel::hub_rebalance_tick(crontab)
+            .unwrap()
+            .expect("task");
+        let start = tick_at.max(state.entity.timestamp);
+        let work_at =
+            |state: &_, live: &mut _, now| super::hub_rebalance_work_at(state, live, now).unwrap();
+        live.rebalance_wake = None;
+        assert_eq!(work_at(state, live, tick_at - 1), None);
+        assert!(live.rebalance_wake.is_none(), "no question before the tick");
+        assert_eq!(work_at(state, live, start), None);
         state.entity.hub_rebalance_config = Some(CanonicalValue::Object(Vec::new()));
         state.entity.j_batch_state = Some(xln_rscore_entity_kernel::JBatchState {
             recovery_batches: vec![Default::default()],
             ..Default::default()
         });
         // A state changes only by a certified frame, so the same head is not read again.
-        assert_eq!(super::hub_rebalance_work_at(state, live).unwrap(), None);
-        let head = &mut live.entity_consensus.certified_frame_head;
-        head.as_mut().expect("head").frame.hash = "next".into();
-        assert_eq!(super::hub_rebalance_work_at(state, live).unwrap(), Some(0));
+        assert_eq!(work_at(state, live, start + interval), None);
+        // A burst of frames waits for the end of the interval, and the last one gets its answer.
+        for (now, answer) in [(start + 1, None), (start + interval, Some(0))] {
+            let head = &mut live.entity_consensus.certified_frame_head;
+            head.as_mut().expect("head").frame.hash = format!("frame at {now}");
+            assert_eq!(work_at(state, live, now), answer);
+        }
     }
 
     #[test]

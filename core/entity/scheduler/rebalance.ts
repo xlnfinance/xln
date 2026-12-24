@@ -700,6 +700,11 @@ const withdrawStaleBatch = (state: EntityState): EntityInput | null => {
   };
 };
 
+/** Whether `hubRebalanceWorkAt` must read every waiting Account of this state to answer. */
+export const hubRebalanceReadsAccounts = (state: EntityState): boolean =>
+  Boolean(state.hubRebalanceConfig) && !state.jBatchState?.sentBatch &&
+  !state.jBatchState?.recoveryBatches?.length && getRebalanceAccountIds(state).size > 0;
+
 /**
  * The first moment at which a tick moves something: 0 is now, null is never while this state stands.
  *

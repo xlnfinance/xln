@@ -1,7 +1,8 @@
 import type { EntityInput, EntityLeaderTimeoutVote, EntityLeaderTimeoutVoteBody, EntityReplica, EntityState } from '../../entity/types';
 import type { RuntimeReplica } from '../types';
 import type { EntityTx } from '../../types/entity-tx';
-import { crontabTaskDueAt } from '../../entity/scheduler';
+import type { CrontabTaskState } from '../../entity/scheduler/types';
+import { crontabTaskDueAt, hubRebalanceReadsAccounts } from '../../entity/scheduler';
 import { collectDerivedDeadlines, earliestDerivedDeadline } from '../../entity/scheduler/derived-deadlines';
 import {
   MAX_SCHEDULED_WAKE_DIAGNOSTIC_JOBS,
@@ -42,6 +43,7 @@ type DeadlineIndex = {
   consumed: DeadlineEntry[];
   generations: Map<string, number>;
   replicas: Map<string, EntityReplica>;
+  hubAnswers: Map<string, { askedAt: number; dueAt: number | null }>;
   initialized: boolean;
 };
 
@@ -108,7 +110,7 @@ const getIndex = (env: RuntimeReplica): DeadlineIndex => {
   if (!env.infrastructure) env.infrastructure = {};
   let index = env.infrastructure.scheduledWakeIndex;
   if (!index) {
-    index = { heap: [], consumed: [], generations: new Map(), replicas: new Map(), initialized: false };
+    index = { heap: [], consumed: [], generations: new Map(), replicas: new Map(), hubAnswers: new Map(), initialized: false };
     env.infrastructure.scheduledWakeIndex = index;
   }
   return index;
@@ -118,6 +120,7 @@ export const collectDueScheduledWakeJobs = (
   state: EntityState,
   now: number,
   includePeriodicTasks: boolean,
+  taskDueAt: (task: CrontabTaskState) => number | null = task => crontabTaskDueAt(state, task),
 ): ScheduledWakeJob[] => {
   const jobs: ScheduledWakeJob[] = collectDerivedDeadlines(state, now)
     .map(deadline => ({ kind: 'hook' as const, id: deadline.id, dueAt: deadline.triggerAt }));
@@ -126,7 +129,7 @@ export const collectDueScheduledWakeJobs = (
   }
   if (includePeriodicTasks) {
     for (const task of state.crontabState?.tasks?.values() ?? []) {
-      const dueAt = crontabTaskDueAt(state, task);
+      const dueAt = taskDueAt(task);
       if (dueAt !== null && dueAt <= now) jobs.push({ kind: 'task', id: task.method, dueAt });
     }
   }
@@ -164,7 +167,33 @@ const pendingLeaderTimeout = (
   };
 };
 
-const nextReplicaDeadline = (env: RuntimeReplica, replica: EntityReplica): number | null => {
+/**
+ * The question about a Hub's task reads every waiting Account, and a busy Hub commits many frames a second.
+ *
+ * INVARIANT: a frame asks at most once per interval of the task. In between the deadline is the earlier of the last
+ * answer and the end of the interval; `createDueScheduledWakeInputs` asks the state itself before it signs a wake.
+ */
+const askHubTask = (index: DeadlineIndex, key: string, state: EntityState, task: CrontabTaskState, now: number): number | null => {
+  const tickAt = task.lastRun + task.intervalMs;
+  if (!task.enabled || !hubRebalanceReadsAccounts(state)) return crontabTaskDueAt(state, task);
+  if (now < tickAt) return tickAt;
+  const dueAt = crontabTaskDueAt(state, task);
+  index.hubAnswers.set(key, { askedAt: now, dueAt });
+  return dueAt;
+};
+
+const hubTaskDeadline = (
+  index: DeadlineIndex, key: string, state: EntityState, task: CrontabTaskState, now: number, answered: boolean,
+): number | null => {
+  const last = index.hubAnswers.get(key);
+  if (!last || !task.enabled || !hubRebalanceReadsAccounts(state)) return askHubTask(index, key, state, task, now);
+  if (answered && last.askedAt === now) return last.dueAt;
+  const askAgainAt = last.askedAt + task.intervalMs;
+  if (now < last.askedAt || now >= askAgainAt) return askHubTask(index, key, state, task, now);
+  return Math.max(task.lastRun + task.intervalMs, Math.min(last.dueAt ?? Infinity, askAgainAt));
+};
+
+const nextReplicaDeadline = (env: RuntimeReplica, replica: EntityReplica, now: number, answered: boolean): number | null => {
   // A due hook of a silent network waits: it would sign over old chain state (setRuntimeDeliveryReady).
   if (silentEntityIds(env).has(replica.entityId.toLowerCase())) return null;
   if (replica.memberSync) return getMemberSyncDueAt(env, replica);
@@ -176,18 +205,22 @@ const nextReplicaDeadline = (env: RuntimeReplica, replica: EntityReplica): numbe
     next = Math.min(next, hook.triggerAt);
   }
   for (const task of authorityReplica.state.crontabState?.tasks?.values() ?? []) {
-    next = Math.min(next, crontabTaskDueAt(authorityReplica.state, task) ?? Infinity);
+    const key = replicaKey(replica.entityId, replica.signerId);
+    next = Math.min(next, hubTaskDeadline(getIndex(env), key, authorityReplica.state, task, now, answered) ?? Infinity);
   }
   return Number.isFinite(next) ? next : null;
 };
 
-const refreshReplica = (env: RuntimeReplica, replica: EntityReplica): void => {
+/** `answered`: this very state was asked at `now`, so its answer is exact. */
+const refreshReplica = (
+  env: RuntimeReplica, replica: EntityReplica, now = env.state.timestamp, answered = false,
+): void => {
   const index = getIndex(env);
   const key = replicaKey(replica.entityId, replica.signerId);
   index.replicas.set(key, replica);
   const generation = (index.generations.get(key) ?? 0) + 1;
   index.generations.set(key, generation);
-  const dueAt = nextReplicaDeadline(env, replica);
+  const dueAt = nextReplicaDeadline(env, replica, now, answered);
   if (dueAt !== null) {
     heapPush(index.heap, {
       dueAt,
@@ -205,6 +238,7 @@ export const rebuildScheduledWakeIndex = (env: RuntimeReplica): void => {
   index.consumed = [];
   index.generations.clear();
   index.replicas.clear();
+  index.hubAnswers.clear();
   index.initialized = true;
   for (const replica of env.state.eReplicas.values()) refreshReplica(env, replica);
 };
@@ -229,6 +263,7 @@ export const refreshScheduledWakeIndex = (env: RuntimeReplica, entityIds?: Reado
   for (const key of index.replicas.keys()) {
     if (liveKeys.has(key)) continue;
     index.replicas.delete(key);
+    index.hubAnswers.delete(key);
     // Advance and retain the tombstone. Deleting or merely retaining the old
     // generation lets a detached replica's heap entry remain valid until the
     // same signer/entity pair is imported again.
@@ -237,8 +272,8 @@ export const refreshScheduledWakeIndex = (env: RuntimeReplica, entityIds?: Reado
 };
 
 /**
- * Publish boundary of a frame. Afterwards the index equals a full rebuild, at the cost of the
- * replicas the frame replaced: an unchanged replica keeps its entry, and a consumed deadline
+ * Publish boundary of a frame. Afterwards the index equals a full rebuild, except that a Hub's task may
+ * be due for a question (`hubTaskDeadline`), at the cost of the replicas the frame replaced: an unchanged replica keeps its entry, and a consumed deadline
  * returns to the heap as it is.
  */
 export const settleScheduledWakeIndex = (env: RuntimeReplica): void => {
@@ -308,7 +343,7 @@ export const createDueScheduledWakeInputs = (env: RuntimeReplica, now: number): 
     const timedOut = leaderTimeout !== null && leaderTimeout.dueAt <= now;
     const { replica: authorityReplica } = getNextAuthority(env, replica);
     if (!timedOut && !isReplicaProposalLeader(authorityReplica)) {
-      refreshReplica(env, replica);
+      refreshReplica(env, replica, now);
       continue;
     }
     if (timedOut) {
@@ -340,11 +375,12 @@ export const createDueScheduledWakeInputs = (env: RuntimeReplica, now: number): 
     }
     // Jobs are advisory diagnostics. Execution recomputes and drains the full
     // canonical due set from EntityState at frame timestamp.
-    const jobs = collectDueScheduledWakeJobs(replica.state, now, true)
+    const jobs = collectDueScheduledWakeJobs(replica.state, now, true, task =>
+      askHubTask(index, key, replica.state, task, now))
       .slice(0, MAX_SCHEDULED_WAKE_DIAGNOSTIC_JOBS);
     const firstJob = jobs[0];
     if (!firstJob) {
-      refreshReplica(env, replica);
+      refreshReplica(env, replica, now, authorityReplica.state === replica.state);
       continue;
     }
     const tx: ScheduledWakeTx = {
