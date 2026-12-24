@@ -97,7 +97,7 @@ const RUNTIME_CORE_TESTS = [
   'core/__tests__/network/pathfinding/direct-runtime-bun.test.ts',
   'core/__tests__/network/p2p/p2p-connect-idempotent.test.ts',
   'core/__tests__/network/p2p/p2p-direct-policy.test.ts',
-  'core/__tests__/security/dispute/proof-builder.test.ts',
+  'core/__tests__/security/dispute/evidence/proof-builder.test.ts',
   'core/__tests__/security/dispute/dispute-hanko-monotonicity.test.ts',
   'core/__tests__/security/authority/transformer-ordering.test.ts',
   'core/__tests__/orchestrator/health/orchestrator-health-model.test.ts',

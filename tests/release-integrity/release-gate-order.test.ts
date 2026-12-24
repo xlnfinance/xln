@@ -416,7 +416,7 @@ describe('release gate ordering', () => {
       // This runtime-core family executes TS. Required Rust production and
       // semantic gates have their own owner and must be evidenced separately.
       expect(paths.some(path => path.startsWith('core/__tests__/rscore/'))).toBe(false);
-      expect(paths).toContain('core/__tests__/security/dispute/proof-builder.test.ts');
+      expect(paths).toContain('core/__tests__/security/dispute/evidence/proof-builder.test.ts');
       for (const required of [
         'core/__tests__/proofs/fx-admission.test.ts',
         'core/__tests__/runtime/ingress/recovery/lending-production-admission.test.ts',
@@ -426,7 +426,7 @@ describe('release gate ordering', () => {
         'core/__tests__/finance/state/lending.test.ts',
         'core/__tests__/finance/state/lending-funding.test.ts',
         'core/__tests__/storage/durability/lending-real-crash-recovery.test.ts',
-        'core/__tests__/security/dispute/proof-builder.test.ts',
+        'core/__tests__/security/dispute/evidence/proof-builder.test.ts',
         'core/__tests__/storage/recovery/portable/local-commit-outbox-replay.test.ts',
       ])
         expect(paths.filter(path => path === required)).toEqual([required]);
