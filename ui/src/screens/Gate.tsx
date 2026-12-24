@@ -164,6 +164,7 @@ export function Gate() {
   const openForm = (next: 'create' | 'import' | 'remote'): void => {
     openStep(next);
     switchMode(next);
+    if (next === 'create') setRestore(false);
   };
   /** The Back of a form is the Back of the browser, so the two never disagree. */
   const leaveStep = (): void => {
@@ -666,6 +667,17 @@ export function Gate() {
     unlockVault(selected);
   });
 
+  const byWords = mode === 'import' || Boolean(newWords);
+  /** A person who comes back brings a secret of the same two kinds that a new wallet can have. */
+  const chooseSecret = (words: boolean): void => {
+    if (mode === 'import') {
+      if (words) return;
+      setError(null);
+      setRestore(true);
+      setMode('create');
+    } else if (words && restoring) switchMode('import');
+    else setNewWords(words ? newWords || newRecoveryPhrase() : '');
+  };
   const title = mode === 'remote' ? 'Connect a remote runtime'
     : mode === 'create' && !restoring ? 'Create a wallet'
       : mode === 'create' || mode === 'import' ? 'Restore a wallet' : 'Open your wallet';
@@ -849,14 +861,13 @@ export function Gate() {
         )}
 
         {stack && (mode === 'create' || mode === 'import') && <BrowserSafety demo={testNetwork} />}
-        {!failure?.restart && mode === 'create' && (
+        {!failure?.restart && (mode === 'create' || mode === 'import') && (
           <div className="segc" role="group" aria-label="What opens your wallet">
-            <button type="button" className={newWords ? '' : 'active'} aria-pressed={!newWords} onClick={() => setNewWords('')}>
+            <button type="button" className={byWords ? '' : 'active'} aria-pressed={!byWords} onClick={() => chooseSecret(false)}>
               Passphrase
             </button>
-            <button type="button" className={newWords ? 'active' : ''} aria-pressed={Boolean(newWords)}
-              onClick={() => newWords || setNewWords(newRecoveryPhrase())}>
-              24 words
+            <button type="button" className={byWords ? 'active' : ''} aria-pressed={byWords} onClick={() => chooseSecret(true)}>
+              {restoring || mode === 'import' ? 'Recovery phrase' : '24 words'}
             </button>
           </div>
         )}
