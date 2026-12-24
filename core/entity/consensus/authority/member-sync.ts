@@ -2,18 +2,23 @@
  * Seats of one board live on devices that come and go, and a relay loses what it cannot deliver. A seat asks another
  * seat for what it missed. The other seat sends its last certified frame, its own part of the open height, what the
  * asking seat itself signed there, and then one answer that closes the list. A seat that cannot replay the frames it
- * missed takes the books instead (board-books.ts).
+ * missed takes the books instead (board-books.ts). All of it leaves in one frame of the Runtime, so it arrives in one
+ * envelope and is applied in this order: a vote that the seat lost is recorded again before the answer releases it.
  *
- * `memberSync` holds a seat back: it takes frames and books, and signs nothing. A seat gets it when its own replica
- * may not know every frame of the company or every vote of its own:
- * - it joined by an invitation, or its wallet came back from a backup;
- * - its vote to commit a frame of a replaced board ended by the clock (board-activation.ts);
- * - a frame above its own is proven to exist.
- * The seat signs again once it holds the highest certified frame reported to it and every other seat has answered.
- * Seats that stay silent, or claim a higher frame without a proof, are waited for one minute: then those that
- * answered are enough, if they can sign together with this one. No member can hold a seat back for ever.
+ * `memberSync` holds a seat back: it takes frames and books, and signs nothing. Its rules:
+ * - A seat is held when its own replica may not know every frame of the company or every vote of its own: it joined by
+ *   an invitation, its wallet came back from a backup, its watcher shows another board (board-activation.ts), or a
+ *   frame above its own is proven to exist.
+ * - Only a proof raises `signsFrom`, and nothing lowers it: the commit certificate of exactly that frame, or the
+ *   signature of a one-seat board, by a board that the own watcher shows. A claim without a proof counts as silence.
+ * - Only an answer to the last question counts. An earlier one can be older than the loss of this device.
+ * - The seat signs again once it holds the highest proven frame and every other seat has answered. Silent seats are
+ *   waited for one minute: then those that answered are enough, if they can sign together with this one.
+ * So neither silence nor an unproven claim holds a seat for ever. A proven frame does, until somebody hands over its
+ * books: when its only holder keeps them, this seat signs nothing, because it would contradict a real frame.
  *
- * A frame that only an unreachable member knows cannot be known here. That is a limit of any restored signer.
+ * A frame or a lost vote that only an unreachable or silent member knows cannot be known here. That is a limit of any
+ * restored signer.
  */
 import type { EntityRuntimeContext } from '../../runtime-context';
 import type { EntityBftMessage, EntityFrame, EntityOutput, EntityReplica } from '../../types';
@@ -36,6 +41,7 @@ import { getObservedBoards } from './board-activation';
 import { getCertifyingBoard, openBoardBooks, packBoardBooks, type OpenedBooks } from './board-books';
 
 type SyncMessage = Extract<EntityBftMessage, { kind: 'sync' }>;
+type SyncRequest = Extract<SyncMessage, { height: number }>;
 type SyncedMessage = Extract<EntityBftMessage, { kind: 'synced' }>;
 
 /** Time that the other seats have to answer. */
@@ -50,6 +56,10 @@ export const getOtherSeats = (env: EntityRuntimeContext, replica: EntityReplica)
   return [...new Set(boards.flatMap(({ validators }) => validators.map(normalizeEntityRef)))].filter(seat => seat !== local);
 };
 
+/** The secret of a company, its books and its votes belong to the board that the chain names, and to nobody before it. */
+const isOnLatestBoard = (env: EntityRuntimeContext, replica: EntityReplica, seat: string): boolean =>
+  getObservedBoards(env, replica)[0]?.validators.some(validator => normalizeEntityRef(validator) === normalizeEntityRef(seat)) ?? false;
+
 const canSignTogether = (env: EntityRuntimeContext, replica: EntityReplica, others: ReadonlySet<string>): boolean => {
   const latest = getObservedBoards(env, replica)[0];
   const local = normalizeEntityRef(replica.signerId);
@@ -60,13 +70,15 @@ const canSignTogether = (env: EntityRuntimeContext, replica: EntityReplica, othe
 /** A wallet that comes back from a backup may have forgotten frames and its own votes. Its caller stores the hold. */
 export const holdRestoredSeats = (env: EntityRuntimeContext): void => {
   for (const replica of env.state.eReplicas.values()) {
-    if (getOtherSeats(env, replica).length > 0) replica.memberSync = { signsFrom: replica.state.height, answers: new Map() };
+    // Also a seat that is alone here: the chain may have added others since the backup.
+    replica.memberSync = { signsFrom: replica.state.height, answers: new Map() };
   }
 };
 
-/** When a held seat asks again. */
-export const getMemberSyncDueAt = ({ memberSync: sync, state }: EntityReplica): number | null => {
-  if (!sync) return null;
+/** When a held seat asks again. A seat that lost its place on the board signs nothing any more and does not ask. */
+export const getMemberSyncDueAt = (env: EntityRuntimeContext, replica: EntityReplica): number | null => {
+  const { memberSync: sync, state } = replica;
+  if (!sync || !isOnLatestBoard(env, replica, replica.signerId)) return null;
   if (sync.askedAt === undefined) return 0;
   return sync.askedAt + (state.height < sync.signsFrom && sync.answers.size > 0 ? BEHIND_RETRY_MS : ANSWER_WAIT_MS);
 };
@@ -114,20 +126,23 @@ const sendOpenHeight = (context: ApplyEntityInputContext, seat: string): void =>
 };
 
 const askSeats = (context: ApplyEntityInputContext, seats: readonly string[]): void => {
-  const { signerId, state } = context.workingReplica;
-  for (const seat of seats) sendTo(context, seat, { bftMessage: { kind: 'sync', signerId, height: state.height } });
+  const { memberSync, signerId, state: { height } } = context.workingReplica;
+  // Only a held seat counts the answers. The others take the frames and the votes that come with them.
+  const askedAt = memberSync?.askedAt ?? 0;
+  for (const seat of seats) sendTo(context, seat, { bftMessage: { kind: 'sync', signerId, height, askedAt } });
 };
 
-const answerSeat = async (context: ApplyEntityInputContext, seat: string, askedHeight: number): Promise<void> => {
+const answerSeat = async (
+  context: ApplyEntityInputContext,
+  seat: string,
+  { height: askedHeight, askedAt }: SyncRequest,
+): Promise<void> => {
   const { env, booksCodec, workingReplica } = context;
   const { certifiedFrameHead: head, signerId, state } = workingReplica;
   const missed = state.height - askedHeight;
   if (missed === 1) sendCertifiedFrame(context, seat);
   sendOpenHeight(context, seat);
-  // The secret of the company and its books belong to the board that the chain names, and to nobody before or after it.
-  const mayHaveBooks = getObservedBoards(env, workingReplica)[0]?.validators
-    .some(validator => normalizeEntityRef(validator) === seat);
-  const books = head && booksCodec && missed > 1 && mayHaveBooks
+  const books = head && booksCodec && missed > 1 && isOnLatestBoard(env, workingReplica, seat)
     ? await packBoardBooks(env, booksCodec, workingReplica, head)
     : null;
   sendTo(context, seat, {
@@ -135,6 +150,7 @@ const answerSeat = async (context: ApplyEntityInputContext, seat: string, askedH
       kind: 'synced',
       signerId,
       height: state.height,
+      askedAt,
       ...(head && missed > 0 ? { frame: cloneIsolatedProposedEntityFrame(head.frame) } : {}),
       ...(books ? { books } : {}),
     },
@@ -152,11 +168,9 @@ const holdUntil = (replica: EntityReplica, height: number): void => {
 /** This seat got a certified frame with a gap before it. True when the frame is proven and the seat now asks for the rest. */
 export const holdForMissedFrames = (context: ApplyEntityInputContext, frame: EntityFrame): boolean => {
   const { env, workingReplica } = context;
-  const boards = getObservedBoards(env, workingReplica);
-  const local = normalizeEntityRef(workingReplica.signerId);
   if ((workingReplica.memberSync?.signsFrom ?? 0) >= frame.height ||
-    !boards[0]?.validators.some(seat => normalizeEntityRef(seat) === local) ||
-    !getCertifyingBoard(env, workingReplica.entityId, boards, frame)) return false;
+    !isOnLatestBoard(env, workingReplica, workingReplica.signerId) ||
+    !getCertifyingBoard(env, workingReplica.entityId, getObservedBoards(env, workingReplica), frame)) return false;
   holdUntil(workingReplica, frame.height);
   return true;
 };
@@ -188,11 +202,11 @@ const installBooks = (
 const endHold = async (context: ApplyEntityInputContext): Promise<boolean> => {
   const { env, entityOutbox, workingReplica } = context;
   const { memberSync: sync, state } = workingReplica;
-  if (!sync || sync.askedAt === undefined || state.height < sync.signsFrom) return false;
+  if (!sync || state.height < sync.signsFrom) return false;
   const others = getOtherSeats(env, workingReplica);
   const heard = new Set([...sync.answers].flatMap(([seat, height]) => height <= state.height ? [seat] : []));
   // After a much longer time this device was asleep, and so were the answers.
-  const elapsed = env.state.timestamp - sync.askedAt;
+  const elapsed = env.state.timestamp - (sync.askedAt ?? env.state.timestamp);
   const waited = elapsed >= ANSWER_WAIT_MS && elapsed < 2 * ANSWER_WAIT_MS;
   if (!others.every(seat => heard.has(seat)) && !(waited && canSignTogether(env, workingReplica, heard))) return false;
   delete workingReplica.memberSync;
@@ -208,7 +222,6 @@ const askForMissedFrames = async (context: ApplyEntityInputContext, seat: string
   const now = env.state.timestamp;
   if (seat === normalizeEntityRef(workingReplica.signerId)) {
     if (await endHold(context)) return commitEntityConsensusInput(context);
-    // Only answers to this question count from here on.
     const signsFrom = workingReplica.memberSync?.signsFrom ?? workingReplica.state.height;
     workingReplica.memberSync = { signsFrom, askedAt: now, answers: new Map() };
     askSeats(context, getOtherSeats(env, workingReplica));
@@ -216,22 +229,22 @@ const askForMissedFrames = async (context: ApplyEntityInputContext, seat: string
   }
   const { memberSync: sync } = workingReplica;
   const unheard = sync?.answers.size === 0 && !canSignTogether(env, workingReplica, new Set());
-  if (sync && (sync.askedAt === undefined || unheard)) {
-    // This is the first seat within reach: every seat gets the full time from here.
-    workingReplica.memberSync = { signsFrom: sync.signsFrom, askedAt: now, answers: new Map() };
-  }
+  // This is the first seat within reach: a new question starts here, and every seat gets it and the full time.
+  const isFirst = sync && (sync.askedAt === undefined || unheard);
+  if (isFirst) workingReplica.memberSync = { signsFrom: sync.signsFrom, askedAt: now, answers: new Map() };
   sendCertifiedFrame(context, seat);
   sendOpenHeight(context, seat);
-  askSeats(context, [seat]);
+  askSeats(context, isFirst ? getOtherSeats(env, workingReplica) : [seat]);
   return commitEntityConsensusInput(context);
 };
 
 const takeAnswer = async (
   context: ApplyEntityInputContext,
   seat: string,
-  { height, frame, books }: SyncedMessage,
+  { askedAt, height, frame, books }: SyncedMessage,
 ): Promise<ApplyEntityInputResult> => {
   const { booksCodec, env, workingReplica } = context;
+  if (!isOnLatestBoard(env, workingReplica, workingReplica.signerId)) return noopEntityConsensusInput(context, 'BOARD_SYNC_SEAT_REPLACED');
   const held = workingReplica.memberSync !== undefined;
   if (frame && frame.height > workingReplica.state.height) {
     const board = getCertifyingBoard(env, workingReplica.entityId, getObservedBoards(env, workingReplica), frame);
@@ -240,8 +253,8 @@ const takeAnswer = async (
       try {
         if (books && booksCodec) opened = openBoardBooks(env, booksCodec, workingReplica, board, frame, books);
       } catch (error) {
+        // Nothing of them stays, but the frame is proven: this seat needs the books of another member.
         entityLog.warn('member_sync.books_refused', { seat, error: error instanceof Error ? error.message : String(error) });
-        return rejectEntityConsensusInput(context, 'BOARD_BOOKS_REFUSED');
       }
       if (opened?.kind === 'opened') installBooks(context, opened);
       else holdUntil(workingReplica, frame.height);
@@ -251,6 +264,7 @@ const takeAnswer = async (
   }
   const { memberSync: sync } = workingReplica;
   if (sync) {
+    if (askedAt !== sync.askedAt) return commitEntityConsensusInput(context);
     workingReplica.memberSync = { ...sync, answers: new Map([...sync.answers, [seat, height]]) };
     await endHold(context);
   } else if (context.booksInstalled) {
@@ -273,7 +287,7 @@ const applySync = async (
   }
   if (message.kind === 'synced') return takeAnswer(context, seat, message);
   if ('ask' in message) return askForMissedFrames(context, seat);
-  await answerSeat(context, seat, message.height);
+  await answerSeat(context, seat, message);
   return commitEntityConsensusInput(context);
 };
 

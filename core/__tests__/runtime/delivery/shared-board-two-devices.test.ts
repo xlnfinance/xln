@@ -1,13 +1,18 @@
 import { afterEach, expect, setSystemTime, test } from 'bun:test';
+import { computeAddress, getBytes } from 'ethers';
 import * as xln from '../../../runtime';
-import { generateLazyEntityId } from '../../../entity/factory';
 import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';
 import { computeCanonicalEntityConsensusStateHash } from '../../../entity/consensus/state-root';
 import { boardSyncInput, enqueuePeerReadyBoardSync, enqueueRestoredBoardSync } from '../../../runtime/delivery/topology/board-sync';
 import { getEntityLeaderTimeoutMs } from '../../../entity/consensus/leader';
 import { defaultAccountDisputeConfig } from '../../../account/config/dispute-config';
 import { boardNetwork, closeDevices, connect, createDevice, type Device } from '../../helpers/consensus/board-devices';
+import { assertUncoveredAccountParts } from '../../../entity/consensus/authority/account-envelopes';
 import { holdRestoredSeats } from '../../../entity/consensus/authority/member-sync';
+import { encodeBoard, generateLazyEntityId, hashBoard } from '../../../entity/factory';
+import type { EntityState } from '../../../entity/types';
+import { buildSingleSignerHanko } from '../../../hanko/batch';
+import { boardEvent, installEvents, jurisdiction } from '../../helpers/jurisdiction/board-activation';
 import { openBoardBooks, packBoardBooks } from '../../../entity/consensus/authority/board-books';
 import { entityBooksCodec } from '../../../node/storage/recovery/checkpoint';
 import { decodeBinaryPayload, encodeBinaryPayload } from '../../../protocol/serialization/binary-codec';
@@ -243,7 +248,7 @@ test('only the device of a seat may ask for that seat, and nobody may give it or
       sourceRuntimeId: from.env.runtimeId!, sourceRuntimeHeight: 1, sourceRuntimeTimestamp: Date.now(),
       entityInputs: [{
         entityId: company, signerId: desktop.signer, runtimeId: desktop.env.runtimeId!,
-        bftMessage: { kind: 'sync', signerId: phone.signer, ...(ask ? { ask } : { height: 0 }) },
+        bftMessage: { kind: 'sync', signerId: phone.signer, ...(ask ? { ask } : { height: 0, askedAt: 1 }) },
       }],
     }, Date.now(), { envelopeSourceVerified: true });
     return desktop.env.runtimeMempool!.entityInputs.length;
@@ -371,4 +376,64 @@ test('Account parts that no state root covers must match what the board signed',
   expect(() => open(account => { account.currentFrameHanko = link.frame.hankos![0]!; })).toThrow('BOARD_BOOKS_ACCOUNT_REFUSED:currentFrameHanko');
   expect(() => open(account => { delete account.currentDisputeProofHanko; })).toThrow('BOARD_BOOKS_ACCOUNT_REFUSED:currentDisputeProofHanko');
   expect(() => open(account => { account.currentFrame = { ...account.currentFrame, timestamp: 5 }; })).toThrow('FRAME_HASH');
+}, 60_000);
+
+test('own Hankos of a replaced board count only when the chain named that board', async () => {
+  const { company, desktop } = await signWithoutBackup();
+  const { env } = desktop;
+  const { config, ...state } = replica(desktop, company).state;
+  const account = state.accounts.get(desktop.personal)!;
+  const hash = account.currentFrame.stateHash;
+  const [retired, second, third, madeUp] = [1, 2, 3, 4].map(n => `0x${String(n).repeat(64)}`) as [string, string, string, string];
+  const hashes = [retired, second, third].map(key => {
+    const signer = computeAddress(key).toLowerCase();
+    return hashBoard(encodeBoard({ mode: 'proposer-based', threshold: 1n, validators: [signer], shares: { [signer]: 1n } })).toLowerCase();
+  });
+  const observer: EntityState = { ...state, config: { ...config, jurisdiction } };
+  installEvents(env, observer, [
+    boardEvent('FoundationBootstrapped', hashes[0]!),
+    boardEvent('EntityRegistered', hashes[0]!, { entityId: company }),
+    // Both graces have ended, and the Account still waits for a signature of the latest board.
+    ...[1, 2].map(boardEpoch => boardEvent('BoardActivated', hashes[boardEpoch]!, {
+      entityId: company, height: 2 + boardEpoch, boardEpoch, previousBoardHash: hashes[boardEpoch - 1]!, previousBoardValidUntil: 1,
+    })),
+  ]);
+  const open = (key: string): void => {
+    const { currentDisputeProofHanko: _hanko, currentDisputeHash: _hash, ...rest } = account;
+    assertUncoveredAccountParts(env, { ...observer, accounts: new Map([[desktop.personal, {
+      ...rest,
+      currentFrameHanko: buildSingleSignerHanko(company, hash, getBytes(key)),
+      boardHankoRefreshMigration: { boardEpoch: 2, reason: 'pending' },
+    }]]) } as unknown as EntityState);
+  };
+  open(retired);
+  expect(() => open(madeUp)).toThrow('BOARD_BOOKS_ACCOUNT_REFUSED:currentFrameHanko');
+}, 60_000);
+
+test('the vote that a seat lost arrives before the answer that releases it, in one envelope', async () => {
+  const { desktop, phone, company } = await openBoard();
+  await settle([desktop, phone]);
+  // The desktop hears the first vote of the phone. Everything it signs after that is lost.
+  phone.misses = ({ bftMessage, hashPrecommits, proposedFrame }) =>
+    bftMessage !== undefined || hashPrecommits !== undefined || (proposedFrame?.hankos?.length ?? 0) > 0;
+  await propose(desktop, company, 'Open the account');
+  await settle([desktop, phone]);
+  expect(replica(desktop, company).state.height).toBe(0);
+  phone.misses = () => false;
+  const envelopes: string[][] = [];
+  const infrastructure = desktop.env.infrastructure!;
+  const dispatch = infrastructure.directEntityInputsDispatch!;
+  infrastructure.directEntityInputsDispatch = (runtimeId, envelope, timestamp) => {
+    envelopes.push(envelope.entityInputs.flatMap(({ bftMessage: message }) => !message ? [] : [
+      message.kind === 'vote' && message.vote.voterId.toLowerCase() === phone.signer ? 'own vote' : message.kind,
+    ]));
+    return dispatch(runtimeId, envelope, timestamp);
+  };
+  holdRestoredSeats(phone.env);
+  goOnline(phone, [desktop]);
+  await settle([desktop, phone]);
+  const answer = envelopes.find(kinds => kinds.includes('synced'))!;
+  expect(answer).toContain('own vote');
+  expect(answer.at(-1)).toBe('synced');
+  expectSame([desktop, phone], company, 1);
 }, 60_000);

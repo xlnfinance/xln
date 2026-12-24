@@ -105,14 +105,14 @@ export type EntityBftMessage =
    * to ask every other one and to sign nothing before they have answered.
    */
   | { kind: 'sync'; signerId: string; ask: true }
-  /** Seat `signerId` asks for what it missed. `height` is that of its last certified frame. */
-  | { kind: 'sync'; signerId: string; height: number }
+  /** Seat `signerId` asks for what it missed. `height` is that of its last certified frame, `askedAt` names the question. */
+  | { kind: 'sync'; signerId: string; height: number; askedAt: number }
   /**
    * The answer of seat `signerId`, sent after everything else it holds for the asking seat. `height` is that of its
    * last certified frame. An asking seat that is behind gets that frame; one that is behind by more than one frame
    * and sits on the latest board gets the books with it.
    */
-  | { kind: 'synced'; signerId: string; height: number; frame?: EntityFrame; books?: EntityBooks };
+  | { kind: 'synced'; signerId: string; height: number; askedAt: number; frame?: EntityFrame; books?: EntityBooks };
 
 /** The whole Entity right after its last certified frame, for a seat that cannot replay the frames before it. */
 export type EntityBooks = {
@@ -130,7 +130,7 @@ type MemberSync = {
   signsFrom: number;
   /** When this seat last asked. Absent until it asks the board that its watcher shows now. */
   askedAt?: number;
-  /** Certified height that each other seat reported since then. */
+  /** Certified height that each other seat reported in answer to that. */
   answers: Map<string, number>;
 };
 

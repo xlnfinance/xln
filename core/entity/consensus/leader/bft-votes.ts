@@ -13,7 +13,7 @@ import { compareStableText } from '../../../protocol/serialization';
 import { encodeCanonicalConsensusBytes } from '../../../protocol/serialization/binary-codec';
 import { encodeBoard, hashBoard } from '../../factory';
 import type { EntityRuntimeContext } from '../../runtime-context';
-import type { EntityBftMessage, EntityBftPhase, EntityBftQC, EntityBftRoundState, EntityBftVote, EntityBftVoteBody, EntityBftVotedViews, BoardConsensusBounds, ConsensusConfig, EntityState } from '../../types';
+import type { EntityBftMessage, EntityBftPhase, EntityBftQC, EntityBftRoundState, EntityBftVote, EntityBftVoteBody, EntityBftVotedViews, BoardConsensusBounds, ConsensusConfig, EntityFrame, EntityState } from '../../types';
 import { calculateQuorumPower, isSingleSignerBoard } from '../config-validation';
 import { normalizeEntityRef } from '../../../support/boundary-guards';
 
@@ -147,6 +147,22 @@ export const verifyEntityBftQC = (
   }
 };
 
+/**
+ * Did a quorum of this board vote to commit exactly this frame? Prepare votes do not decide a frame, and no other
+ * signature in it names its height, so a frame of a board with several seats proves nothing without this certificate.
+ */
+export const hasValidCommitQC = (
+  env: EntityRuntimeContext,
+  board: ConsensusConfig,
+  entityId: string,
+  { commitQC, hash, height, parentFrameHash }: EntityFrame,
+): boolean => commitQC !== undefined &&
+  normalizeEntityRef(commitQC.entityId) === normalizeEntityRef(entityId) &&
+  commitQC.parentFrameHash === parentFrameHash &&
+  commitQC.height === height &&
+  normalizeEntityRef(commitQC.frameHash) === normalizeEntityRef(hash) &&
+  verifyEntityBftQC(env, board, computeAuthorityBoardHash(env, board), commitQC, 'commit');
+
 export const buildEntityBftQC = (
   body: EntityBftVoteBody,
   votes: ReadonlyMap<string, string>,
@@ -219,15 +235,17 @@ export const validateEntityBftMessageShape = (value: unknown, context: string): 
     validateString(msg['signerId'], `${context}.signerId`);
     if (msg['ask'] === true) requireExactBoundaryKeys(msg, ['kind', 'signerId', 'ask'], [], `${context}_FIELDS`);
     else {
-      requireExactBoundaryKeys(msg, ['kind', 'signerId', 'height'], [], `${context}_FIELDS`);
+      requireExactBoundaryKeys(msg, ['kind', 'signerId', 'height', 'askedAt'], [], `${context}_FIELDS`);
       requireBoundaryInteger(msg['height'], `${context}_HEIGHT`);
+      requireBoundaryInteger(msg['askedAt'], `${context}_ASKED_AT`);
     }
     return msg;
   }
   if (kind === 'synced') {
-    requireExactBoundaryKeys(msg, ['kind', 'signerId', 'height'], ['frame', 'books'], `${context}_FIELDS`);
+    requireExactBoundaryKeys(msg, ['kind', 'signerId', 'height', 'askedAt'], ['frame', 'books'], `${context}_FIELDS`);
     validateString(msg['signerId'], `${context}.signerId`);
     requireBoundaryInteger(msg['height'], `${context}_HEIGHT`);
+    requireBoundaryInteger(msg['askedAt'], `${context}_ASKED_AT`);
     if (msg['books'] === undefined) return msg;
     const books = validateObject(msg['books'], `${context}.books`);
     requireExactBoundaryKeys(books, ['snapshot', 'hankos'], ['accountEnvelopesSignature'], `${context}_BOOKS_FIELDS`);

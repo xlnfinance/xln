@@ -15,7 +15,7 @@ import {
   hasDueLocalJPrefixAdvance,
   hasSignedCurrentRoundJPrefixAttestation,
 } from '../../machine/history/j-prefix-consensus';
-import { getNextAuthority } from '../../../entity/consensus/authority/board-activation';
+import { getNextAuthority, recordReplicaJHistory } from '../../../entity/consensus/authority/board-activation';
 import { markLocalJAuthorityRuntimeTx } from '../../machine/registration-evidence';
 import {
   applyJHistoryRangeIngressTransform,
@@ -234,15 +234,14 @@ export function buildJHistoryRangeRuntimeInput(
       blocks: [],
     });
     if (scanTipObservation) tentativeHistory = scannedHistory;
-    const { replica: authorityReplica, activationHeight, stalled } = getNextAuthority(env, {
-      ...replica,
-      ...(tentativeHistory ? { jHistory: tentativeHistory } : {}),
-    });
+    // What the seat becomes with this page: another board ends its open votes and may make it ask before it votes.
+    const observed = { ...replica };
+    recordReplicaJHistory(env, observed, tentativeHistory);
+    const { replica: authorityReplica, activationHeight, stalled } = getNextAuthority(env, observed);
     // An incoming seat votes once, for the activation of its board. A seat that left has no vote.
     const activationVoted = activationHeight !== null && (
       !authorityReplica.state.config.validators.includes(signerId) ||
-      (getNextAuthority(env, replica).activationHeight === activationHeight &&
-        hasSignedCurrentRoundJPrefixAttestation(authorityReplica)));
+      hasSignedCurrentRoundJPrefixAttestation(authorityReplica));
     const hasDuePrefixAdvance = !stalled && !activationVoted &&
       (activationHeight !== null || hasDueLocalJPrefixAdvance(replica.state, tentativeHistory));
     const hasDueJWork = observations.length > 0 || hasDuePrefixAdvance;

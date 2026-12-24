@@ -1,7 +1,7 @@
 import { keccakBytesHash } from '../../protocol/crypto/keccak-text';
 import { computeIntegrityDigest } from '../../support/bytes/integrity-checksum';
 import { decodeBinaryPayload, encodeBinaryPayload } from '../../protocol/serialization/binary-codec';
-import type { EntityFrameEvent, EntityState } from '../types';
+import type { EntityFrame, EntityFrameEvent, EntityState } from '../types';
 import type { EntityTx } from '../../types/entity-tx';
 import type { JPrefixCertificate } from '../../types/jurisdiction-events';
 import type { EntityInfraContext } from '../../types/entity/infra-context';
@@ -401,6 +401,20 @@ export function createEntityFrameHashFromStateRoot(
   }
   return hash;
 }
+
+/** The hash that this frame must have as a frame of this Entity. It binds the Entity, the height and the parent. */
+export const recomputeEntityFrameHash = (entityId: string, frame: EntityFrame): string => createEntityFrameHashFromStateRoot(
+  frame.parentFrameHash,
+  frame.height,
+  frame.timestamp,
+  frame.txs,
+  frame.events,
+  entityId,
+  frame.stateRoot,
+  frame.authorityRoot,
+  frame.entityContext,
+  frame.jPrefixCertificate,
+);
 
 export async function createEntityFrameHash(
   prevFrameHash: string,

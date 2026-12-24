@@ -800,14 +800,22 @@ describe('audit entity consensus and leadership regressions', () => {
       signerId: v4.signerId,
       proposedFrame: commitNoHankos,
     });
-    expect(overrideReject.outcome).toEqual({ kind: 'rejected', code: 'COMMIT_QC_REQUIRED_FOR_OVERRIDE' });
+    expect(overrideReject.outcome).toEqual({ kind: 'rejected', code: 'COMMIT_QC_REQUIRED' });
+
+    // A seat without a lock refuses it too: its own head would then prove nothing to a seat that is behind.
+    const withoutLock = await applyEntityInput(v4.env, v4.replica, {
+      entityId: four.entityId,
+      signerId: v4.signerId,
+      proposedFrame: structuredClone(commitNoHankos),
+    });
+    expect(withoutLock.outcome).toEqual({ kind: 'rejected', code: 'COMMIT_QC_REQUIRED' });
 
     const framelessLockReject = await applyEntityInput(v4.env, v4WithStaleLock, {
       entityId: four.entityId,
       signerId: v4.signerId,
       proposedFrame: structuredClone(commitNoHankos),
     });
-    expect(framelessLockReject.outcome).toEqual({ kind: 'rejected', code: 'COMMIT_QC_REQUIRED_FOR_OVERRIDE' });
+    expect(framelessLockReject.outcome).toEqual({ kind: 'rejected', code: 'COMMIT_QC_REQUIRED' });
 
     // 6) Wave-3: Late stale-view CommitQC returns noop without overwriting active view commitQC; foreign vote spam does not evict verified buffer slots.
     const lateCommitBody = buildEntityBftVoteBody('commit', four.entityId, boardHash, 'genesis', 1, 0, fView1.hash);
@@ -960,7 +968,7 @@ describe('audit entity consensus and leadership regressions', () => {
         ]),
       },
     });
-    expect(commitOverrideAttempt.outcome).toEqual({ kind: 'rejected', code: 'COMMIT_QC_REQUIRED_FOR_OVERRIDE' });
+    expect(commitOverrideAttempt.outcome).toEqual({ kind: 'rejected', code: 'COMMIT_QC_REQUIRED' });
 
     // 5) 1-of-1 board receiving a foreign BFT QC defers with BFT_QC_BOARD_WAIT instead of noop.
     const solo = createEntityProposalFixture('wave3-solo-qc', 1n, ['1']);

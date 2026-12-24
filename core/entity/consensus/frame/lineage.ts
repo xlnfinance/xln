@@ -9,7 +9,7 @@ import type {
   EntityState,
   EntityFrame,
 } from '../../types';
-import { createEntityFrameHashFromStateRoot } from '../frame';
+import { recomputeEntityFrameHash } from '../frame';
 import { trustLocallyCertifiedEntityFrame } from './validation';
 import { isSingleSignerBoard } from '../replica-validation';
 import {
@@ -85,18 +85,7 @@ export const buildCertifiedEntityFrameLink = (
     );
   }
   if (!verifiedCommitment) {
-    const recomputed = createEntityFrameHashFromStateRoot(
-      frame.parentFrameHash,
-      frame.height,
-      frame.timestamp,
-      frame.txs,
-      frame.events,
-      entityId,
-      postStateRoot,
-      authorityRoot,
-      frame.entityContext,
-      frame.jPrefixCertificate,
-    );
+    const recomputed = recomputeEntityFrameHash(entityId, frame);
     if (recomputed !== frame.hash) {
       throw new Error(`ENTITY_CERTIFIED_LINK_HASH_MISMATCH:expected=${recomputed}:received=${frame.hash}`);
     }

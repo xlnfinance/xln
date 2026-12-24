@@ -10,7 +10,7 @@ import { verifyAccountSignature } from '../../../account/crypto';
 import type { ConsensusConfig, EntityBftQC, EntityCandidate, EntityLeaderCertificate, EntityLeaderTimeoutVote, EntityReplica, EntityState, HashToSign, EntityFrame } from '../../types';
 import type { EntityRuntimeContext } from '../../runtime-context';
 import { entityLog } from '../entity-log';
-import { createEntityFrameHashFromStateRoot } from '../frame';
+import { recomputeEntityFrameHash } from '../frame';
 import {
   assertEntityLeaderVoteMatchesState,
   getEntityLeaderState,
@@ -213,18 +213,7 @@ const validatePreparedFrameEvidence = (
   if (evidence.parentFrameHash !== expectedParent) {
     throw new Error(`ENTITY_PREPARED_PARENT_MISMATCH:${evidence.parentFrameHash}:${expectedParent}`);
   }
-  const recomputedHash = createEntityFrameHashFromStateRoot(
-    evidence.parentFrameHash,
-    evidence.height,
-    evidence.timestamp,
-    evidence.txs,
-    evidence.events,
-    state.entityId,
-    evidence.stateRoot,
-    evidence.authorityRoot,
-    evidence.entityContext,
-    evidence.jPrefixCertificate,
-  );
+  const recomputedHash = recomputeEntityFrameHash(state.entityId, evidence);
   if (recomputedHash !== evidence.hash) {
     throw new Error(`ENTITY_PREPARED_FRAME_HASH_MISMATCH:${recomputedHash}:${evidence.hash}`);
   }
