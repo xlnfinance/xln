@@ -28,11 +28,14 @@ test('the primary wallet retains funding, journal filters and Pro tools in Ledge
   await expect(page.getByTestId('nav-inspector').locator('visible=true').first()).toBeVisible();
   await page.getByTestId('mode-simple').click();
   await page.screenshot({ path: info.outputPath('overview.png'), fullPage: true, animations: 'disabled' });
-  await flowStep('Choose the light appearance.');
+  await flowStep('Without a choice the wallet is light, also on a dark system. Choose dark, then light.');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   await openSection(page, 'settings');
   await page.getByTestId('settings-appearance-tab').click();
   await expect(page.getByTestId('density-comfort')).toHaveAttribute('aria-pressed', 'true');
   await page.screenshot({ path: info.outputPath('appearance.png'), animations: 'disabled' });
+  await page.getByRole('button', { name: 'Dark', exact: true }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await page.getByRole('button', { name: 'Light', exact: true }).click();
   await page.getByTestId('nav-home').locator('visible=true').first().click();
   await expect(page.getByTestId('home-total')).toHaveText('$100.00');

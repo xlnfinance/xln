@@ -163,10 +163,7 @@ export const followStoredVaults = (): void =>
   });
 
 function readInitialTheme(): ThemeName {
-  const stored = getStoredItem(THEME_KEY);
-  if (stored === 'light' || stored === 'dark') return stored;
-  if (typeof document === 'undefined') return 'light';
-  return document.documentElement.dataset['theme'] === 'dark' ? 'dark' : 'light';
+  return getStoredItem(THEME_KEY) === 'dark' ? 'dark' : 'light';
 }
 
 export function clampUsdPerPx(value: number): number {
@@ -354,6 +351,8 @@ export const useApp = create<AppState>((set, get) => ({
   setTheme: theme => {
     localStorage.setItem(THEME_KEY, theme);
     document.documentElement.dataset['theme'] = theme;
+    document.querySelector('meta[name="color-scheme"]')?.setAttribute('content', theme);
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#161616' : '#f4f4f5');
     set({ theme });
   },
 
