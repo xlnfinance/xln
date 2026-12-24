@@ -23,9 +23,11 @@ const countMeaningfulEntityInputs = (
 const emitQueuedJBatches = (env: RuntimeReplica, jOutbox: readonly JInput[]): void => {
   for (const jInput of jOutbox) {
     for (const jTx of jInput.jTxs) {
+      // A share job or a debt sweep ends without HankoBatchProcessed. Recorded as a batch, it would hold up every later one.
+      if (jTx.type !== 'batch') continue;
       env.emit('JBatchQueued', {
         entityId: jTx.entityId,
-        batchSize: (jTx.data as { batchSize?: number } | undefined)?.batchSize,
+        batchSize: jTx.data.batchSize,
         jurisdictionName: jInput.jurisdictionName,
       });
     }

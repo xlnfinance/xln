@@ -76,6 +76,9 @@ import { MemoryRuntimeDb } from '../../fixtures/storage/memory-runtime-db';
 import type { ConsensusConfig, EntityReplica, EntityState } from '../../../entity/types';
 import type { RuntimeReplica } from '../../../runtime/types';
 import { validateRuntimeTx } from '../../../runtime/decode/runtime-tx';
+import { advanceAppliedRuntimeFrame } from '../../../runtime/frame/intake/finalize';
+import { readRuntimeFrameEvents } from '../../../runtime/observability/env-events';
+import { initJBatch } from '../../../jurisdiction/machine/batch';
 import { attachLiveJAdapter } from '../../../runtime/j-submit/live-jadapters';
 import type { EntityTx } from '../../../types/entity-tx';
 import type { JTx } from '../../../types/jurisdiction-runtime';
@@ -1124,6 +1127,20 @@ describe('EntityRegistry action flow', () => {
     expect(fixture.replica.entityRegistryActionSubmitState?.terminalFailure?.message)
       .toBe('ERC1155 receiver rejected');
     expect(getNextEntityRegistryActionRetryTimestamp(fixture.env)).toBeNull();
+  });
+
+  test('a share job of a company is no chain batch, so no money row waits for a batch that never ends', async () => {
+    const fixture = setup('no-batch');
+    const { env, state: { entityId } } = fixture;
+    const { jTx } = await buildPending(fixture);
+    const recorded = (job: JTx): string[] => {
+      const before = readRuntimeFrameEvents(env).length;
+      advanceAppliedRuntimeFrame(env, [], [], true, [], [{ jurisdictionName: 'EntityRegistryActions', jTxs: [job] }], false);
+      return readRuntimeFrameEvents(env).slice(before).map(log => log.message);
+    };
+    expect(recorded(jTx)).toEqual(['RuntimeTick']);
+    expect(recorded({ type: 'batch', entityId, data: { batch: initJBatch().batch, batchSize: 1 }, timestamp: 1 }))
+      .toEqual(['JBatchQueued', 'RuntimeTick']);
   });
 
   test('a release that finds no gas waits for a top-up and is sent again', async () => {
