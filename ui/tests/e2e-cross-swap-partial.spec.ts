@@ -230,7 +230,10 @@ async function disputeToTheMoney(
         const chain = chains[index]!;
         const { signerId, depository, pull } = await readDispute(page, leg, orderId);
         if (!pull) throw new Error(`Cross order has no Pull: ${orderId}`);
-        await chain.send('anvil_setBalance', [signerId, toQuantity(parseEther('1'))]);
+        // A mined transfer: a balance written past the blocks breaks every state proof of the watchers.
+        const funder = (await chain.send('eth_accounts', []) as string[]).at(-1);
+        const funding = await chain.send('eth_sendTransaction', [{ from: funder, to: signerId, value: toQuantity(parseEther('1')) }]);
+        await chain.waitForTransaction(funding);
         const contract = Depository__factory.connect(depository, chain);
         return {
           leg,

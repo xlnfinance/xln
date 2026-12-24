@@ -15,8 +15,8 @@ type Wallet = Readonly<{ page: Page; refused: Promise<never> }>;
 
 /** Shorter than the limit of the hourly runner, so that even a slow walk ends in a step with a name. */
 const WALK_MS = 8 * 60_000;
-/** The wallet repeats a failed reading of chain balances by itself, so its message is not a refusal. */
-const REFUSAL = '[role="alert"]:not([data-testid="asset-snapshot-status"])';
+/** Not refusals: the wallet repeats a failed reading of chain balances by itself, and a missing network fee blocks nothing. */
+const REFUSAL = '[role="alert"]:not([data-testid="asset-snapshot-status"], [data-testid="gas-warning"])';
 /** What a person would read out on the phone: the refusal, what still waits, where they are. */
 const WORDS = [
   REFUSAL, '[data-testid="cross-orders"]', '[data-testid="gate-stack"], [data-testid="gate-busy"]', '[role="status"]', 'h1, h2',

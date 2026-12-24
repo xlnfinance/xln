@@ -557,11 +557,10 @@ async function uploadRuntimeRecoverySnapshot(
   };
   // The committed barrier already owns the writer. Scheduled uploads acquire
   // a read lease only while capturing one exact snapshot and its WAL evidence.
-  const prepared = ownership === 'frame-writer'
+  const bundle = ownership === 'frame-writer'
     ? await prepare()
     : await withRuntimeCommittedRead(env, prepare);
-  if (!prepared) return;
-  const bundle = prepared;
+  if (!bundle) return;
   const backupSlot = 0;
   const encrypted = await xln.encryptRuntimeRecoveryBundle(bundle, runtime.seed);
   const previous = runtimeRecoveryUploadMeta.get(normalizedRuntimeId);
@@ -579,16 +578,8 @@ async function uploadRuntimeRecoverySnapshot(
     const replaces = runtime.recovery?.lastTowerReceipts?.find(receipt =>
       receipt.towerUrl === normalizeTowerBaseUrl(towerUrl) && receipt.towerMode === 'blind_backup')?.bundleHash ?? ZeroHash;
     const message = xln.buildTowerAppointmentOwnerMessage(
-      normalizedRuntimeId,
-      'blind_backup',
-      encrypted.lookupKey,
-      backupSlot,
-      encrypted,
-      signedAt,
-      undefined,
-      replaces,
+      normalizedRuntimeId, 'blind_backup', encrypted.lookupKey, backupSlot, encrypted, signedAt, undefined, replaces,
     );
-    const signature = await new Wallet(derivePrivateKey(runtime.seed, 0)).signMessage(message);
     return {
       type: 'tower_appointment',
       version: 1,
@@ -600,7 +591,7 @@ async function uploadRuntimeRecoverySnapshot(
       ownerProof: {
         runtimeId: normalizedRuntimeId,
         signedAt,
-        signature,
+        signature: await new Wallet(derivePrivateKey(runtime.seed, 0)).signMessage(message),
       },
     };
   };

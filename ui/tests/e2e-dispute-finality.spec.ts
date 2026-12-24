@@ -400,6 +400,7 @@ for (const shortfall of [false, true])
           await page.getByPlaceholder('0x… entity id').fill(hubId);
           await page.getByTestId('move-amount').fill('20');
           await page.getByTestId('move-now').click();
+          await page.getByTestId('withdraw-confirm').click();
           await expect.poll(() => contract._reserves(hubId, 1), WAIT).toBe(20_000_000n);
           await expect.poll(async () => (await readState(page, hubId)).batch.sent, WAIT).toBe(false);
           await openAssets();
