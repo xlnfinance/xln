@@ -438,6 +438,21 @@ test.each([{ signed: 'before', payAt: START + 2 }, { signed: 'after', payAt: LAT
 });
 
 // An old refusal of LEFT arrives after LEFT's next frame was refused in turn.
+test('a device whose wallet was used on another one refuses the next payment and tells nothing of it', async () => {
+  const net = await openNet(false);
+  const { hub, user } = net;
+  const old = storedAccount(user, hub);
+  await settle(net, await pay(net, hub, user, 100n, START + 1), START + 1);
+  putAccount(user, hub, old);
+  const [before, told] = [balance(user, hub), user.events.length];
+  const kind = await refusalKind(net, await pay(net, hub, user, 100n, START + 2), START + 2);
+  // The Runtime discards such an input before its journal, so Activity has no row for this payment.
+  expect(kind).toMatch(/^malformed-ingress:.*ACCOUNT_INPUT_FRAME_CHAIN_INVALID/);
+  expect(balance(user, hub)).toBe(before);
+  expect(user.events.slice(told)).toEqual([]);
+  expectActive(net);
+});
+
 test('a refusal overtaken by a later round is ignored', async () => {
   const net = await openNet(false);
   const { hub, user } = net;

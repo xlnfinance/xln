@@ -14,7 +14,9 @@ import { OpenAccountSheet } from './OpenAccountSheet';
 export const formatFaucetError = (raw: string): string =>
   raw.startsWith('ACCOUNT_FROZEN:')
     ? 'This hub account is frozen by an active dispute.'
-    : `${raw} Check your balance before trying again.`;
+    : raw === 'TIMEOUT: confirmed test payment'
+      ? 'The test money did not reach this device. If this wallet was used on another device since, this one is behind: load the newer state in Settings. Otherwise check your balance before you try again.'
+      : `${raw} Check your balance before trying again.`;
 
 export const shouldOfferFreshTestWallet = (disputedHub: boolean, isTestWallet: boolean): boolean =>
   disputedHub && isTestWallet;

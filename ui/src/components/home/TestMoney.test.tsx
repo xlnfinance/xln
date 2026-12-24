@@ -53,6 +53,9 @@ test('formatFaucetError humanizes ACCOUNT_FROZEN without exposing raw hex', asyn
   const formatted = formatFaucetError('ACCOUNT_FROZEN:0xdfcb344daf018c7e59e0fc6d49a4887a79a9e91550001de907162c94522038a6');
   expect(formatted).toBe('This hub account is frozen by an active dispute.');
   expect(formatted).not.toContain('0x');
+  const lost = formatFaucetError('TIMEOUT: confirmed test payment');
+  expect(lost).toContain('If this wallet was used on another device since, this one is behind: load the newer state in Settings.');
+  expect(lost).not.toContain('TIMEOUT');
   expect(shouldOfferFreshTestWallet(true, true)).toBe(true);
   expect(shouldOfferFreshTestWallet(true, false)).toBe(false);
   expect(shouldOfferFreshTestWallet(false, true)).toBe(false);
