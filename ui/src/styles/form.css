@@ -87,7 +87,7 @@
 	letter-spacing: 0;
 	line-height: 20px;
 }
-.ledger-app :is(.form, .part) textarea.input {
+.ledger-app :is(.form, .part) :is(textarea.input, .field > textarea.input) {
 	min-height: 60px;
 	padding-block: var(--s2);
 }
