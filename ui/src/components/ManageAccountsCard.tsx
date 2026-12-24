@@ -134,7 +134,7 @@ export function ManageAccountsCard({ wallet }: { wallet: WalletView }) {
 			<ValueHead title="All Accounts" sum={formatUsd(sum)} legend />
 			{visible.map(account => (
 				<div key={account.counterpartyId} data-testid="manage-account-row">
-					<AccountCard account={account} sums jurisdiction={wallet.jurisdiction} shows={() => false} />
+					<AccountCard wallet={wallet} account={account} sums shows={() => false} />
 				</div>
 			))}
 			{visible.length === 0 && !wallet.loading && !lookup.loading ? (

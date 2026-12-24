@@ -1193,6 +1193,7 @@ export function Swap() {
                 picture={<TokenMark tokenId={giveTokenId} size={22} catalog={sourceTokens.catalog} />}
                 position={tokenPosition(giveToken, hub, sourceTokens.catalog)}
                 native={{ position: cappedPosition(giveToken, hub.disputed, hub.creditorPolicy ?? null), format: value => formatLimit(value, giveMeta.decimals) }}
+                dispute={{ wallet, accounts: [hub], tokenId: giveTokenId, catalog: sourceTokens.catalog }}
                 testId="swap-account-balance"
               />
               </div>

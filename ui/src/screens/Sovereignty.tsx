@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getDesktopBridge, type DesktopRecoveryStatus } from '../runtime/desktop';
 import { PageHead } from '../components/PageHead';
 import { ValueBar } from '../components/value/VisualValue';
+import { SimulateDispute } from '../components/value/DisputeSimulation';
 import { EVERYWHERE, NO_CLAIMS, useBalancePosition } from '../components/home/money';
 import { CopyId } from '../components/CopyId';
 import { Icon } from '../components/Icons';
@@ -127,6 +128,7 @@ export function Sovereignty() {
 						<p className="note" style={{ marginTop: 10 }}>
 							Green money is yours on the network even if the other side disappears. Violet money is a promise of the other side until collateral covers it.
 						</p>
+						<SimulateDispute scope={{ wallet, accounts: wallet.accounts, total: wallet.accountsPage?.totalItems }} />
 						<details className="disclosure" style={{ marginTop: 6 }}>
 							<summary>How you get your money if a hub fails</summary>
 							<p className="note">

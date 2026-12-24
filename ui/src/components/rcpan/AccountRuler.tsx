@@ -82,7 +82,7 @@ export function AccountRuler({ wallet, account, active, empty, preview, onQuickA
       )}
       {scale ? (
         <VisualValue size="account" name="Account, in dollars" value={usdText(scale.total.signed)} position={scale.total}
-          receive={bounded === null ? 'unknown' : bounded ? 'estimate' : 'exact'} testId="account-ruler">
+          receive={bounded === null ? 'unknown' : bounded ? 'estimate' : 'exact'} dispute={{ wallet, accounts: [account], catalog }} testId="account-ruler">
           <DisputeEstimate wallet={wallet} account={account} tokens={active} weights={scale.weights} format={usdText} />
         </VisualValue>
       ) : active.length > 1 ? <span className="note">No total in dollars: a price is not known</span> : null}
@@ -143,6 +143,7 @@ function TokenRow({ wallet, account, token, catalog, policy, preview, onQuickAct
         receive={policy ? 'exact' : 'unknown'}
         open={open}
         onToggle={() => setOpen(!open)}
+        dispute={{ wallet, accounts: [account], tokenId: id, catalog }}
         testId={testId ?? `asset-ruler-${name}`}
       >
         <DisputeEstimate wallet={wallet} account={account} tokens={[token]} weights={[1n]} format={format} />

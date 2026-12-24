@@ -1,0 +1,39 @@
+.ds { --ds-row: 32px; display: grid; gap: 12px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--ink-2); font-size: 12px; line-height: 16px; }
+.ds > p { margin: 0; }
+.ds-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.ledger-app .ds-controls > .btn { width: 88px; }
+.ds-steps { display: flex; gap: 2px; }
+.ds-steps button { min-height: 32px; margin: 0; padding: 0 10px; border: 0; border-radius: 8px; background: none; color: var(--ink-2); font: 400 12px/16px var(--font-ui); cursor: pointer; }
+.ds-steps button[aria-pressed='true'] { background: var(--vv-control, var(--surface-3)); color: var(--ink); font-weight: 600; }
+.ds-steps button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.ds > .ds-caption { color: var(--ink); font-size: 14px; line-height: 20px; }
+.ds-lane h4 { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; color: var(--ink); font: 600 14px/20px var(--font-ui); }
+.ds-rows { position: relative; }
+.ds-row { display: grid; grid-template-columns: 200px minmax(0, 1fr) 160px; align-items: center; gap: 0 24px; height: var(--ds-row); }
+.ds-row > i { height: 12px; border-radius: 3px; background: var(--vv-control, var(--surface-3)); opacity: .5; }
+.ds-row > span, .ds-row > b { position: relative; z-index: 1; }
+.ds-row > b { grid-column: -2; }
+.ds-row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ds-row > b { color: var(--ink); font-size: 14px; font-weight: 600; text-align: right; white-space: nowrap; }
+.ds-row > b[data-loss='risk'] { color: var(--risk); }
+.ds-row > b[data-loss='owe'] { color: var(--debt); }
+.ds-stage { position: absolute; inset: 0 184px 0 224px; overflow: hidden; pointer-events: none; }
+.ds-stage > i { position: absolute; left: 0; top: calc((var(--ds-row) - 12px) / 2); height: 12px; border-radius: 3px; transform: translate(var(--x), calc(var(--y) * var(--ds-row))); }
+.ds-stage > .vv-secured { background: var(--coll); }
+.ds-stage > .vv-theirs { background: color-mix(in srgb, var(--coll) 45%, var(--surface-solid)); }
+.ds-stage > .vv-risk { background: var(--risk); }
+.ds-stage > .vv-owe { background: var(--debt); }
+.ds .ds-sum { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin: 0; padding-top: 12px; border-top: 1px solid var(--line); }
+.ds-sum > div { display: flex; justify-content: space-between; gap: 16px; }
+.ds-sum dt, .ds .ds-sum p { margin: 0; color: var(--ink-2); }
+.ds .ds-sum dd { margin: 0; color: var(--ink); font-size: 14px; font-weight: 600; }
+
+@media (max-width: 840px) {
+  .ds { --ds-row: 44px; }
+  .ds-steps button { min-height: 44px; }
+  /* The words stand over the bar, which then has the whole width. */
+  .ds-row { grid-template: 20px 12px / minmax(0, 1fr) auto; align-content: center; gap: 4px 12px; }
+  .ds-row > i { grid-area: 2 / 1 / auto / -1; }
+  .ds-stage { inset: 0; }
+  .ds-stage > i { top: 28px; }
+}

@@ -8,6 +8,7 @@ import { getTokenMeta } from '../../runtime/token-meta';
 import type { TokenTotals, WalletView } from '../../runtime/views';
 import { Icon } from '../Icons';
 import { ValueBar } from '../value/VisualValue';
+import { SimulateDispute } from '../value/DisputeSimulation';
 import { CreditDetails } from './CreditDetails';
 import { dollarEstimate, tokenMoney, useBalancePosition, visibleNet } from './money';
 
@@ -128,6 +129,7 @@ export function BalanceCard({ wallet, token, totals, lending }: {
               <p className="note">Unused credit lets you borrow. Incoming payments share one credit limit per Account. Collateral is locked for you in the xln contract. Money at risk is owed to you without collateral.</p>
             </>
           ) : null}
+          {places.accounts ? <SimulateDispute scope={{ wallet, accounts: wallet.accounts, total: wallet.accountsPage?.totalItems, tokenId: token?.tokenId }} /> : null}
           <h3>All places together</h3>
           <dl className="balance-list token-totals">
             {totals.map(total => {

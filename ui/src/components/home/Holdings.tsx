@@ -45,7 +45,7 @@ const accountState = (account: AccountView): string =>
 const claimNotes = (savings: string | null, loan: string | null): string[] =>
   [savings ? `Money at risk includes ${savings} of savings.` : '', loan ? `What you owe includes a loan of ${loan}.` : ''].filter(Boolean);
 
-function TokenRows({ account, shows }: { account: AccountView; shows: (tokenId: number) => boolean }) {
+function TokenRows({ wallet, account, shows }: { wallet: WalletView; account: AccountView; shows: (tokenId: number) => boolean }) {
   const catalog = useApp(s => s.tokenCatalog);
   const lending = walletLendingBalance({ accounts: [account] });
   // Savings or a loan can be in a token in which no payment ever passed.
@@ -68,6 +68,7 @@ function TokenRows({ account, shows }: { account: AccountView; shows: (tokenId: 
             format: value => `${money(value)} ${symbol}`,
           }}
           remember={`${account.counterpartyId}:${tokenId}`}
+          dispute={{ wallet, accounts: [account], tokenId }}
           notes={claimNotes(lent > 0n ? `${money(lent)} ${symbol}` : null, lent < 0n ? `${money(-lent)} ${symbol}` : null)}
         />
       </div>
@@ -75,8 +76,8 @@ function TokenRows({ account, shows }: { account: AccountView; shows: (tokenId: 
   });
 }
 
-export function AccountCard({ account, sums, jurisdiction, shows }: {
-  account: AccountView; sums: boolean; jurisdiction: string; shows: (tokenId: number) => boolean;
+export function AccountCard({ wallet, account, sums, shows }: {
+  wallet: WalletView; account: AccountView; sums: boolean; shows: (tokenId: number) => boolean;
 }) {
   const catalog = useApp(s => s.tokenCatalog);
   const claims = walletLendingBalance({ accounts: [account] });
@@ -101,11 +102,12 @@ export function AccountCard({ account, sums, jurisdiction, shows }: {
               : creditNotes(account.label, own, usdText, limit === null ? null : formatUsdMinor(limit))),
             ...(account.disputed && account.dispute !== 'closed' ? ['This Account is frozen by a dispute. No payment can pass through it.'] : []),
             ...claimNotes(saved > 0 ? formatUsd(saved) : null, borrowed < 0 ? formatUsd(-borrowed) : null),
-            `${account.isHub ? 'Payment hub' : 'Account'}${jurisdiction ? ` · ${jurisdiction}` : ''}`,
+            `${account.isHub ? 'Payment hub' : 'Account'}${wallet.jurisdiction ? ` · ${wallet.jurisdiction}` : ''}`,
           ]}
+          dispute={{ wallet, accounts: [account] }}
           actions={<Link className="btn" to={to} data-testid="account-open">Open {account.label}</Link>}
         >
-          <TokenRows account={account} shows={shows} />
+          <TokenRows wallet={wallet} account={account} shows={shows} />
         </VisualValue>
       ) : (
         // The person hid the balances of Accounts, so there is nothing to open here and the line leads to the Account.
@@ -181,7 +183,7 @@ export function Holdings({ wallet, showZero, onOpenAccount }: { wallet: WalletVi
     <>
       <Group id="accounts" title="Accounts" sum={places.accounts ? accountsUsd : null} legend={legend === 'accounts'}>
         {wallet.accounts.map(account => (
-          <AccountCard key={account.counterpartyId} account={account} sums={places.accounts} jurisdiction={wallet.jurisdiction} shows={shows} />
+          <AccountCard key={account.counterpartyId} wallet={wallet} account={account} sums={places.accounts} shows={shows} />
         ))}
         <button type="button" className="hold-card hold-add" onClick={onOpenAccount} data-testid="home-open-account">
           <Icon name="plus" size={16} />Open an Account

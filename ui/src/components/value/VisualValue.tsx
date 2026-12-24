@@ -4,6 +4,7 @@ import { Icon } from '../Icons';
 import { roundUsdText, USD_UNIT, usdText, valueAt, type Position } from '../rcpan/position';
 import { barMoney, closedBar, length, longStep, nextScale, notches, openedBar } from './scale';
 import { useOnRuler, useUnitsPerPixel, useWidth } from './ruler';
+import { SimulateDispute, type DisputeScope } from './DisputeSimulation';
 import './visual-value.css';
 
 /** The total, an Account, and a token or a place outside Accounts. */
@@ -162,6 +163,8 @@ export type VisualValueProps = {
   children?: ReactNode;
   /** Sentences after them, such as the credit limit. */
   notes?: readonly string[];
+  /** The Accounts behind this balance, for "Simulate dispute". Plain money has none and says so. */
+  dispute?: DisputeScope | undefined;
   /** Buttons at the end of the opened state. */
   actions?: ReactNode;
   /** A key under which the wallet remembers for the visit that this row is open. */
@@ -174,7 +177,7 @@ export type VisualValueProps = {
 
 /** A balance and its bar as one unit. It is closed until a person presses it, and then it says everything. */
 export function VisualValue({
-  name, value, position, native, size = 'token', receive = 'exact', plain = false, picture, tag, sub, children, notes = [], actions, remember, open, onToggle, testId, amountTestId,
+  name, value, position, native, size = 'token', receive = 'exact', plain = false, picture, tag, sub, children, notes = [], dispute, actions, remember, open, onToggle, testId, amountTestId,
 }: VisualValueProps) {
   const id = useId();
   const [ownOpen, setOwnOpen] = useState(() => remember !== undefined && remembered.has(remember));
@@ -225,10 +228,11 @@ export function VisualValue({
             {position ? null : <p>No price</p>}
           </div>
           {children}
-          {notes.length > 0 || actions ? (
+          {notes.length > 0 || actions || dispute || plain ? (
             <div className="vv-more">
               {notes.map(note => <p key={note}>{note}</p>)}
-              {actions ? <div className="vv-actions">{actions}</div> : null}
+              {plain ? <p data-testid="dispute-untouched">A dispute does not touch this money: it is held for you alone, and there is no other side.</p> : null}
+              {dispute ? <SimulateDispute scope={dispute} actions={actions} /> : actions ? <div className="vv-actions">{actions}</div> : null}
             </div>
           ) : null}
         </div>

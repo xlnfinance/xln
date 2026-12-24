@@ -78,7 +78,7 @@ export const USD_UNIT = 10n ** BigInt(USD_DECIMALS);
 const PER_MICRO = 10n ** BigInt(USD_DECIMALS - MICRO_DECIMALS);
 
 /** Dollar units for one unit of the token, or 0 when no price is known. */
-function usdWeight(tokenId: number, catalog: Catalog): bigint {
+export function usdWeight(tokenId: number, catalog: Catalog): bigint {
   const meta = getTokenMeta(tokenId, catalog);
   const digits = USD_DECIMALS - MICRO_DECIMALS - meta.decimals;
   return meta.verified && digits >= 0 ? getAssetUsdMicros(meta.symbol) * 10n ** BigInt(digits) : 0n;

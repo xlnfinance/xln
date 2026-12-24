@@ -58,7 +58,7 @@ export const swapFillClaim = (
   };
 };
 
-const buildPendingSwapFills = (account: AccountReplica, plan: DisputeArgumentPlan): Map<OfferId, SwapFillArg> => {
+const buildPendingSwapFills = (account: Pick<AccountReplica, 'state' | 'pendingFrame' | 'mempool'>, plan: DisputeArgumentPlan): Map<OfferId, SwapFillArg> => {
   const fills = new Map<OfferId, SwapFillArg>();
   const planned = new Set([...plan.leftSwapOfferIds, ...plan.rightSwapOfferIds].map(asOfferId));
   // A resolve can arrive after this side has already built an optimistic frame.
@@ -81,7 +81,7 @@ const buildPendingSwapFills = (account: AccountReplica, plan: DisputeArgumentPla
 const hasArgumentData = (swapFills: readonly SwapFillArg[]): boolean =>
   swapFills.some(fill => fill.give > 0n && fill.want > 0n);
 
-export function buildCurrentDisputeArgumentPlan(account: AccountReplica): DisputeArgumentPlan {
+export function buildCurrentDisputeArgumentPlan(account: Pick<AccountReplica, 'state'>): DisputeArgumentPlan {
   // Dispute preparation freezes the Account before submission. Therefore the
   // one live AccountState is the positional authority until finality. Retaining
   // a historical plan here would create a second, potentially divergent state.
@@ -100,15 +100,22 @@ export function buildCurrentDisputeArgumentPlan(account: AccountReplica): Disput
   return { leftSwapOfferIds, rightSwapOfferIds };
 }
 
+/** The fills that each side would claim for the open orders of the other one, in the order of the signed proof. */
+export const plannedSwapFills = (
+  account: Pick<AccountReplica, 'state' | 'pendingFrame' | 'mempool'>,
+): { left: SwapFillArg[]; right: SwapFillArg[] } => {
+  const plan = buildCurrentDisputeArgumentPlan(account);
+  const fills = buildPendingSwapFills(account, plan);
+  const inOrder = (offerIds: readonly string[]) => offerIds.map(offerId => fills.get(asOfferId(offerId)) ?? ZERO_SWAP_FILL);
+  return { left: inOrder(plan.leftSwapOfferIds), right: inOrder(plan.rightSwapOfferIds) };
+};
+
 export function buildDisputeArgumentsFromState(account: AccountReplica): {
   leftArguments: string;
   rightArguments: string;
   warnings: readonly OptionalDisputeArgumentWarning[];
 } {
-  const plan = buildCurrentDisputeArgumentPlan(account);
-  const swapFills = buildPendingSwapFills(account, plan);
-  const leftSwapFills = plan.leftSwapOfferIds.map(offerId => swapFills.get(asOfferId(offerId)) ?? ZERO_SWAP_FILL);
-  const rightSwapFills = plan.rightSwapOfferIds.map(offerId => swapFills.get(asOfferId(offerId)) ?? ZERO_SWAP_FILL);
+  const { left: leftSwapFills, right: rightSwapFills } = plannedSwapFills(account);
   let leftSwapIndex = 0;
   let rightSwapIndex = 0;
   // Solidity restarts its counterparty-owned swap indexes in every clause.
