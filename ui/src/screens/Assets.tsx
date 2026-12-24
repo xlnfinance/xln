@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { MANAGE, PageHead } from '../components/PageHead';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Bar } from '../components/Bars';
+import { cashPosition } from '../components/rcpan/position';
+import { VisualValue } from '../components/value/VisualValue';
 import { CopyId } from '../components/CopyId';
 import { ReceiveCapacity } from '../components/ReceiveCapacity';
 import { Icon } from '../components/Icons';
@@ -11,9 +12,8 @@ import { accountChoices, tokenChoices } from '../components/choices';
 import { useApp } from '../runtime/store';
 import { formatMoney, parseAmount, shortId } from '../runtime/format';
 import { getTokenMeta, knownTokenIds } from '../runtime/token-meta';
-import { usdOf } from '../runtime/financial/prices';
 import { useWallet } from '../runtime/views';
-import { requestFaucet, requestExternalWalletRefresh, type FaucetKind } from '../runtime/financial/external';
+import { allowanceNote, requestFaucet, requestExternalWalletRefresh, type FaucetKind } from '../runtime/financial/external';
 import { nativeGasAsset, networkAddress } from '../runtime/financial/move';
 import { offersTestMoney } from '../runtime/financial/test-money';
 import { debtGroups, enforceDebts, openDebtsByDebtor, type DebtGroup } from '../runtime/financial/debts';
@@ -21,6 +21,7 @@ import { getAdapter } from '../runtime/adapter';
 import type { DebtEntry } from '@xln/core/types/finance/debt';
 import { accountNetBalance } from '@xln/frontend/lib/utils/ui/accountBalance';
 import { Loading } from '../components/Loading';
+import '../styles/holdings.css';
 
 /**
  * Money outside the bilateral accounts: the signer's on-chain wallet with
@@ -157,35 +158,23 @@ export function Assets() {
                       ) : null}
                     </span>
                   </div>
-                  {external.rows.map(row => (
-                    <div
-                      key={row.tokenId}
-                      className="row"
-                      data-testid={`external-row-${row.symbol}`}
-                    >
-                      <span className="rt">
-                        <TokenMark tokenId={row.tokenId} />
-                        <span className="tx">
-                          <span className="t">{row.symbol}</span>
-                          <span className="s">
-                            {row.error
-                              ? row.error
-                              : row.allowanceError ? `What the XLN contract may take is not known: ${row.allowanceError}` : row.allowance
-                                ? `The XLN contract may take up to ${formatMoney(row.allowance, row.decimals)}`
-                                : row.name}
-                          </span>
-                        </span>
-                        <span className="r">
-                          <span className="v num" data-testid={`external-balance-${row.symbol}`}>
-                            {formatMoney(row.balance, row.decimals)}
-                          </span>
-                        </span>
-                      </span>
-                      <span className="rb" style={{ display: 'block' }}>
-                        <Bar segments={[{ usd: usdOf(row.tokenId, row.balance), kind: 'onchain' }]} height={4} />
-                      </span>
-                    </div>
-                  ))}
+                  <div className="own-address">
+                    {external.rows.map(row => (
+                      <div key={row.tokenId} data-testid={`external-row-${row.symbol}`}>
+                        <VisualValue
+                          plain
+                          name={row.symbol}
+                          picture={<TokenMark tokenId={row.tokenId} size={32} />}
+                          sub={row.error ?? row.name}
+                          value={formatMoney(row.balance, row.decimals)}
+                          amountTestId={`external-balance-${row.symbol}`}
+                          position={cashPosition(row.tokenId, row.balance, 0n, tokenCatalog)}
+                          remember={`onchain:${row.tokenId}`}
+                          notes={[allowanceNote(row) ?? ''].filter(Boolean)}
+                        />
+                      </div>
+                    ))}
+                  </div>
                   <div className="actions" style={{ marginTop: 12 }}>
                     <button type="button" className="btn" onClick={() => navigate('/move?from=external&to=reserve')}>
                       <Icon name="arrow" size={15} />

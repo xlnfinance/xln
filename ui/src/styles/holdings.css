@@ -17,7 +17,7 @@
 .hold-card { display: block; width: 100%; margin: 0 0 var(--gap-block); padding: 0 var(--edge); border-radius: var(--radius-m); background: var(--surface); --vv-behind: var(--surface); overflow: hidden; }
 section > .hold-card:last-child { margin-bottom: 0; }
 /* A logo stands under the middle of the picture of its Account. */
-.hold-card > div + div > .vv { border-top: 1px solid var(--line); }
+.hold-card > div + div > .vv, .own-address > div + div > .vv { border-top: 1px solid var(--line); }
 .hold-tag { padding: 0 6px; border-radius: 6px; background: var(--surface-3); color: var(--ink-2); font-size: 12px; font-weight: 400; line-height: 16px; }
 .hold-card .vv-sub { display: flex; align-items: center; gap: var(--gap-label); }
 .hold-link { display: flex; align-items: center; gap: var(--gap-picture); min-height: 64px; color: inherit; text-decoration: none; }

@@ -9,7 +9,8 @@ import { asTokenId, type TokenId } from '@xln/core/protocol/units';
  */
 import { useEffect, useState } from 'react';
 import { requireExternalSnapshotBigInt } from '@xln/frontend/lib/components/Entity/assets/external-wallet-snapshot';
-import { isAddress } from 'ethers';
+import { isAddress, MaxUint256 } from 'ethers';
+import { formatMoney } from '../format';
 import { postJson, resolveApiBase } from '../http';
 import { useApp } from '../store';
 import type { TokenCatalogEntry } from '../token-meta';
@@ -37,6 +38,14 @@ export type ExternalWalletRow = {
   error?: string;
   allowanceError?: string;
 };
+
+/** What the owner of the address let the Depository take. A person must see this standing permission, also when it is none. */
+export function allowanceNote({ allowance, allowanceError, decimals, symbol }: Pick<ExternalWalletRow, 'allowance' | 'allowanceError' | 'decimals' | 'symbol'>): string | null {
+  if (allowanceError) return `What the xln contract may take is not known: ${allowanceError}`;
+  if (allowance === null) return null;
+  if (allowance === 0n) return `The xln contract may take no ${symbol} from here.`;
+  return `The xln contract may take ${allowance === MaxUint256 ? 'any amount of' : `up to ${formatMoney(allowance, decimals)}`} ${symbol} from here.`;
+}
 
 export type ExternalWallet = {
   owner: string;

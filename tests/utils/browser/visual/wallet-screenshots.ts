@@ -150,7 +150,10 @@ export async function captureReactWalletScreens(
   await openWallet(page, base, hubIds);
   await openSection(page, 'assets');
   await expect(page.getByTestId('external-balance-USDC')).not.toHaveText('—', READY);
-  await expect(page.getByTestId('external-row-USDC').locator('.s')).toContainText('Depository may pull', READY);
+  // The row is closed at first. Opened, it says what the owner of the address let the contract take.
+  const own = page.getByTestId('external-row-USDC');
+  await own.getByRole('button').click();
+  await expect(own).toContainText('The xln contract may take no USDC from here.', READY);
   await expect(page.getByTestId('faucet-account-balance')).toHaveText('100.00 USDC', READY);
   await snap('assets', 'Portfolio', 'On-chain balances and actual funded Account balance.');
   const [firstHub] = hubIds;

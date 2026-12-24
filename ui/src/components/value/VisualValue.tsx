@@ -153,11 +153,12 @@ export type VisualValueProps = {
   open?: boolean | undefined;
   onToggle?: (() => void) | undefined;
   testId?: string | undefined;
+  amountTestId?: string;
 };
 
 /** A balance and its bar as one unit. It is closed until a person presses it, and then it says everything. */
 export function VisualValue({
-  name, value, position, native, size = 'token', plain = false, picture, tag, sub, children, notes = [], actions, remember, open, onToggle, testId,
+  name, value, position, native, size = 'token', plain = false, picture, tag, sub, children, notes = [], actions, remember, open, onToggle, testId, amountTestId,
 }: VisualValueProps) {
   const id = useId();
   const [ownOpen, setOwnOpen] = useState(() => remember !== undefined && remembered.has(remember));
@@ -188,7 +189,7 @@ export function VisualValue({
             {sub ? <span className="vv-sub">{sub}</span> : null}
           </span>
         </span>
-        <span className="vv-amount num" data-zero={spoken?.signed === 0n || undefined}>{value}</span>
+        <span className="vv-amount num" data-zero={spoken?.signed === 0n || undefined} data-testid={amountTestId}>{value}</span>
         {position && (!plain || plainBars) ? <ValueBar position={position} size={size} /> : <span className="vv-bar" />}
         <span className="vv-arrow"><Icon name="chevronDown" size={18} /></span>
       </button>

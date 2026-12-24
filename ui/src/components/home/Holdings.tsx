@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { formatAmount, formatUsd, formatUsdMinor } from '../../runtime/format';
 import { walletLendingBalance } from '../../runtime/financial/lending-balance';
+import { allowanceNote } from '../../runtime/financial/external';
 import { nativeGasAsset } from '../../runtime/financial/move';
 import { claimsUsd, usdOf } from '../../runtime/financial/prices';
 import { useApp } from '../../runtime/store';
@@ -108,8 +109,8 @@ function AccountCard({ account, sums, jurisdiction, shows }: {
   );
 }
 
-function Place({ id, title, note, usd, rows, showZero, legend, children }: {
-  id: 'reserve' | 'onchain'; title: string; note: string; usd: number; rows: PlaceRow[]; showZero: boolean; legend: boolean; children?: ReactNode;
+function Place({ id, title, note, more, usd, rows, showZero, legend, children }: {
+  id: 'reserve' | 'onchain'; title: string; note: string; more?: (tokenId: number) => string | null; usd: number; rows: PlaceRow[]; showZero: boolean; legend: boolean; children?: ReactNode;
 }) {
   const catalog = useApp(s => s.tokenCatalog);
   const shown = rows.filter(row => showZero || row.amount !== 0n || row.pending !== 0n);
@@ -127,7 +128,7 @@ function Place({ id, title, note, usd, rows, showZero, legend, children }: {
                 value={rowMoney(row.tokenId)(row.amount)}
                 position={cashPosition(row.tokenId, row.amount, row.pending, catalog)}
                 remember={`${id}:${row.tokenId}`}
-                notes={[`${money(row.amount)} ${symbol}. ${note}`]}
+                notes={[`${money(row.amount)} ${symbol}. ${note}`, more?.(row.tokenId) ?? ''].filter(Boolean)}
               />
             </div>
           );
@@ -158,6 +159,11 @@ function GasRow() {
 /** The wallet by who holds the money: first the other side of every Account with its tokens, then the reserve, then the own address. */
 export function Holdings({ wallet, showZero, onOpenAccount }: { wallet: WalletView; showZero: boolean; onOpenAccount: () => void }) {
   const places = useApp(s => s.places);
+  const external = useApp(s => s.externalWallet);
+  const allowance = (tokenId: number) => {
+    const row = external?.rows.find(entry => entry.tokenId === tokenId);
+    return row ? allowanceNote(row) : null;
+  };
   const active = new Set(wallet.totals.filter(total => total.active).map(total => total.tokenId));
   const shows = (tokenId: number) => showZero || active.has(tokenId);
   const on = wallet.jurisdiction ? ` on ${wallet.jurisdiction}` : '';
@@ -177,7 +183,7 @@ export function Holdings({ wallet, showZero, onOpenAccount }: { wallet: WalletVi
         <Place id="reserve" title="Reserve" note={`Held for you in the xln contract${on}.`} usd={wallet.usd.reserve} rows={wallet.reserves} showZero={showZero} legend={legend === 'reserve'} />
       ) : null}
       {places.onchain ? (
-        <Place id="onchain" title="External on-chain" note={`In your own address${on}.`} usd={wallet.usd.onchain} rows={wallet.onchain} showZero={showZero} legend={legend === 'onchain'}>
+        <Place id="onchain" title="External on-chain" note={`In your own address${on}.`} more={allowance} usd={wallet.usd.onchain} rows={wallet.onchain} showZero={showZero} legend={legend === 'onchain'}>
           <GasRow />
         </Place>
       ) : null}
