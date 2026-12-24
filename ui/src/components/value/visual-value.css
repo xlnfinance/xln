@@ -25,7 +25,7 @@
   text-align: left;
   cursor: pointer;
 }
-.vv[data-size='account'] > .vv-press { min-height: 64px; }
+.vv[data-size='account'] > .vv-press { min-height: 64px; padding-block: 12px; }
 /* The surface under the pointer goes over the edge of the block, and the numbers stay in their columns. */
 @media (hover: hover) {
   .vv-press:hover { --vv-behind: var(--vv-control); background: var(--vv-control); box-shadow: -12px 0 var(--vv-control), 12px 0 var(--vv-control); }
